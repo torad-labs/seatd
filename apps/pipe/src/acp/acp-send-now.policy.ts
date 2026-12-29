@@ -15,8 +15,8 @@ import type {
  * kept, the answer is `too_late` and nothing moves, so the answer and the effect always agree. When the person presses
  * does not change what it does: a message already on its way to `agy` as they press is work about to run, so Send now
  * on another decides as it would a moment later, once that work runs, and a stop it owes that work is made as the
- * work's turn starts. The session decides by these rows unless it is given others (`sendNowRows`), which only the
- * table's own test does.
+ * work's turn starts. The session decides by these rows unless it is given others (`sendNowRows`), which only a
+ * test of the Send now checker does (`acp-session-send-now-given-back.service.test.ts`).
  *
  * Phases:
  * - `idle`: no turn runs;

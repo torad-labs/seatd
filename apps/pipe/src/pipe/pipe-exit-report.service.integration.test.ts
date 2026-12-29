@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { isJsonObjectValue } from "@seatd/protocol/field-readers";
 import type { JsonValue } from "@seatd/protocol/json-value.types";
 import { type PipeReportEvent, parsePipeReport } from "@seatd/protocol/verb-pipe-seat";
-import { inScene, SEAT } from "./_pipe-scene.ts";
+import { inScene, localRegistration, SEAT } from "./_pipe-scene.ts";
 import { type Answer, scriptedDaemon } from "./_pipe-scripted-daemon.ts";
 import { reportExit } from "./pipe-exit-report.service.ts";
 import type { Registration } from "./pipe-run.types.ts";
@@ -12,22 +12,6 @@ import type { Registration } from "./pipe-run.types.ts";
  * brief unreachable daemon until the exit is accepted, logging a permanent refusal once without retrying, and
  * skipping connection attempts when re-registration was permanently refused with no held socket.
  */
-
-function localRegistration(root: string): Registration {
-  return {
-    plan: { seat: SEAT, token: "tok", argv: [], env: {}, scope: undefined },
-    executable: "/opt/claude",
-    args: [],
-    group: undefined,
-    root,
-    hostSession: undefined,
-    client: undefined,
-    pid: 1,
-    isDone: false,
-    isOutageSaid: false,
-    hasReplaced: false,
-  };
-}
 
 function exitEventOf(payload: JsonValue): PipeReportEvent | undefined {
   if (!(isJsonObjectValue(payload) && isJsonObjectValue(payload.args))) {
@@ -44,19 +28,17 @@ describe("reportExit retries transient failures within its deadline", () => {
   test("reconnects immediately and reports exit when the held socket closes mid-report", async () => {
     let hasClosedFirst = false;
     let receivedExit: PipeReportEvent | undefined;
-    const daemon = await scriptedDaemon(
-      (verb: string, _heard: readonly string[], payload: JsonValue): Answer => {
-        if (verb === "pipeReport:exited") {
-          if (!hasClosedFirst) {
-            hasClosedFirst = true;
-            return "close";
-          }
-          receivedExit = exitEventOf(payload);
-          return { ok: true, result: {} };
+    const daemon = await scriptedDaemon((verb: string, payload: JsonValue): Answer => {
+      if (verb === "pipeReport:exited") {
+        if (!hasClosedFirst) {
+          hasClosedFirst = true;
+          return "close";
         }
+        receivedExit = exitEventOf(payload);
         return { ok: true, result: {} };
-      },
-    );
+      }
+      return { ok: true, result: {} };
+    });
     const lines: string[] = [];
     await inScene({}, async ({ deps }) => {
       try {
@@ -87,14 +69,12 @@ describe("reportExit retries transient failures within its deadline", () => {
 describe("reportExit retries connect when daemon is unreachable", () => {
   test("retries connect when the daemon is briefly unreachable during exit reporting", async () => {
     let receivedExit: PipeReportEvent | undefined;
-    const daemon = await scriptedDaemon(
-      (verb: string, _heard: readonly string[], payload: JsonValue): Answer => {
-        if (verb === "pipeReport:exited") {
-          receivedExit = exitEventOf(payload);
-        }
-        return { ok: true, result: {} };
-      },
-    );
+    const daemon = await scriptedDaemon((verb: string, payload: JsonValue): Answer => {
+      if (verb === "pipeReport:exited") {
+        receivedExit = exitEventOf(payload);
+      }
+      return { ok: true, result: {} };
+    });
     const lines: string[] = [];
     await inScene({}, async ({ deps }) => {
       try {

@@ -11,8 +11,9 @@ import {
   requireString,
   stringOrUndefined,
 } from "./result-field-readers.ts";
+import { SESSION_ID } from "./verb-session-identity.ts";
 import type { VerbShape as ResolveVerbShape } from "./verb-set.types.ts";
-import type { VerbSpec } from "./verb-spec.ts";
+import { CORE_VERB_ACCESS, type VerbSpec } from "./verb-spec.ts";
 
 declare module "./verb-set.types.ts" {
   interface VerbShapes {
@@ -21,14 +22,13 @@ declare module "./verb-set.types.ts" {
 }
 
 /*
- * `resolveSession`, a session reference turned into the seat that runs it (35-durable-turn-inbox.md section 8). It
- * reads seatd's own seat table and nothing else. A reference no live seat of this daemon answers comes back as a
- * refusal by name, in the reply and never as a guess, so a surface reads why and the seat when one was found.
+ * `resolveSession`, a session reference turned into the seat that runs it. It reads seatd's own seat table and
+ * nothing else. A reference no live seat of this daemon answers comes back as a refusal by name, in the reply and
+ * never as a guess, so a surface reads why and the seat when one was found.
  */
 
 const DURABLE_INBOX_CAPABILITY = "durable-inbox";
 const CAPABILITY_PLACE = 41;
-const SESSION_ID = /^[A-Za-z0-9][A-Za-z0-9._-]*$/u;
 const SEAT_IOS = ["pty", "pipe"] as const;
 const RESOLVE_REFUSALS = [
   "session-not-held",
@@ -57,7 +57,7 @@ interface ResolvedSeat {
   readonly seat: string;
   /** The name it is called by now. */
   readonly name: string;
-  /** The start of its process, epoch ms: what a message line carries as `run` (section 6.3). */
+  /** The start of its process, epoch ms: what a message line carries as `run`. */
   readonly run: number;
   readonly io: OrUnknown<SeatIo>;
 }
@@ -98,17 +98,10 @@ function parseResolveSession(args: JsonObject | undefined): ParseResult<ResolveS
     return malformed("desktopId must be a Claude Desktop session id: local_ and a lowercase uuid");
   }
   return ok({
-    ...presentText("sessionId", sessionId.value),
-    ...presentText("desktopId", desktopId.value),
-    ...presentText("seat", seat.value),
+    ...(sessionId.value !== undefined && { sessionId: sessionId.value }),
+    ...(desktopId.value !== undefined && { desktopId: desktopId.value }),
+    ...(seat.value !== undefined && { seat: seat.value }),
   });
-}
-
-function presentText(key: keyof ResolveSessionArguments, value: string | undefined): ResolveSessionArguments {
-  if (value === undefined) {
-    return {};
-  }
-  return { [key]: value };
 }
 
 function readSeat(fields: JsonObject): ParseResult<ResolvedSeat> {
@@ -182,35 +175,26 @@ function resolveSessionJson(result: ResolveSessionResult): JsonObject {
     if (result.seat !== undefined) {
       found = seatJson(result.seat);
     }
-    return { refused: result.reason, ...optionalJson("detail", result.detail), ...found };
+    return {
+      refused: result.reason,
+      ...(result.detail !== undefined && { detail: result.detail }),
+      ...found,
+    };
   }
   return {
     ...seatJson(result),
     inbox: result.inbox,
-    ...optionalJson("desktopId", result.desktopId),
-    ...optionalJson("sessionId", result.sessionId),
+    ...(result.desktopId !== undefined && { desktopId: result.desktopId }),
+    ...(result.sessionId !== undefined && { sessionId: result.sessionId }),
   };
 }
 
-function optionalJson(key: string, value: string | undefined): JsonObject {
-  if (value === undefined) {
-    return {};
-  }
-  return { [key]: value };
-}
-
 const RESOLVE_SESSION_VERB: VerbSpec<ResolveSessionArguments, ResolveSessionResult> = {
-  access: {
-    callers: "everyone",
-    attach: "never",
-    web: "control",
-    mode: "observe",
-    targetRelations: ["self", "owned-child", "granted"],
-  },
+  access: CORE_VERB_ACCESS.observeControl,
   waits: false,
   targetArgument: undefined,
   capability: DURABLE_INBOX_CAPABILITY,
-  addedCapabilities: [{ capability: DURABLE_INBOX_CAPABILITY, place: CAPABILITY_PLACE, optIn: undefined }],
+  addedCapabilities: [{ capability: DURABLE_INBOX_CAPABILITY, place: CAPABILITY_PLACE }],
   parseArguments: parseResolveSession,
   readResult: readResolveSessionResult,
 };
@@ -225,10 +209,4 @@ export type {
   SeatIo,
   SessionResolution,
 };
-export {
-  DURABLE_INBOX_CAPABILITY,
-  NO_INBOX_DETAILS,
-  RESOLVE_REFUSALS,
-  RESOLVE_SESSION_VERB,
-  resolveSessionJson,
-};
+export { DURABLE_INBOX_CAPABILITY, RESOLVE_SESSION_VERB, resolveSessionJson };

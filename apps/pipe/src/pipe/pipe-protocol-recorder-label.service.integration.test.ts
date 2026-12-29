@@ -14,10 +14,10 @@ interface Recorded {
 }
 
 /** Runs a recorded program that sends one line, with no seatd to give it a seat, and gives the files it was recorded to. */
-async function recordedWithout(nameArgs: readonly string[]): Promise<Recorded> {
+async function recordedUnnamed(): Promise<Recorded> {
   const files: string[] = [];
   const { host, deps } = hostDeps(CALLER_ENV);
-  const running = runPipe([...nameArgs, "--record", "/tmp/unnamed-rec", "--", PROGRAM, ...PROGRAM_ARGS], {
+  const running = runPipe(["--record", "/tmp/unnamed-rec", "--", PROGRAM, ...PROGRAM_ARGS], {
     ...deps,
     connect: () => Promise.resolve({ ok: false as const, error: "daemon unreachable" }),
     writeStdout: (): void => undefined,
@@ -35,10 +35,5 @@ async function recordedWithout(nameArgs: readonly string[]): Promise<Recorded> {
 }
 
 test("a recording with no seat and no name goes to local.jsonl", async () => {
-  expect(await recordedWithout([])).toEqual({ code: 0, files: ["/tmp/unnamed-rec/local.jsonl"] });
-});
-
-test("a recording with no seat goes to the file of the name it was given", async () => {
-  const recorded = await recordedWithout(["--name", "desk-notes"]);
-  expect(recorded).toEqual({ code: 0, files: ["/tmp/unnamed-rec/desk-notes.jsonl"] });
+  expect(await recordedUnnamed()).toEqual({ code: 0, files: ["/tmp/unnamed-rec/local.jsonl"] });
 });

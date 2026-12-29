@@ -1,9 +1,10 @@
 import { afterEach, expect, test } from "@seatd/host/_seated-tests";
-import { awaitDelivery, awaitValue } from "./_awaits.ts";
+import { absolute } from "#kernel/_seat-names.ts";
+import { awaitDelivery, awaitPipeRow } from "./_awaits.ts";
 import { createCleanups } from "./_cleanups.ts";
 import { LONG_TEST_TIMEOUT_MS } from "./_cli.ts";
 import { unwrap } from "./_harness.ts";
-import { absolute, memoryHolder, memoryHolderRig } from "./_memory-holder-rig.ts";
+import { memoryHolder, memoryHolderRig } from "./_memory-holder-rig.ts";
 import { desktopSession } from "./_pipe-desktop.ts";
 import { turnTo } from "./_pipe-turn.ts";
 
@@ -42,17 +43,8 @@ test(
         desk.process.kill();
       }
     });
-    await awaitValue(
-      daemon,
-      async () => {
-        const row = unwrap(await daemon.host.list()).seats.find((listed) => listed.seat === SEAT);
-        if (row?.isPipe === true && row.pid !== undefined && row.pid > 0) {
-          return row;
-        }
-      },
-      { what: "the pipe seat running" },
-    );
-    expect(["actuated", "confirmed"]).toContain(await turnTo(daemon, { seat: SEAT, words: "taken" }));
+    await awaitPipeRow(daemon, SEAT);
+    await turnTo(daemon, { seat: SEAT, words: "taken" });
 
     process.kill(desk.process.pid, "SIGSTOP");
     await Bun.sleep(IN_TRANSIT_MS);

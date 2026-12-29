@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { isPidAliveOnError } from "./acp-error.policy.ts";
+import { isAbsentBySignal } from "./_acp-job-probe.adapter.ts";
 import { createHookRunner } from "./acp-hook-run.adapter.ts";
 
 /*
@@ -42,15 +42,6 @@ function translatorEnv(): Record<string, string> {
   return env;
 }
 
-function isAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error: unknown) {
-    return isPidAliveOnError(error);
-  }
-}
-
 async function hookScript(name: string, body: string): Promise<string> {
   const path = `${ROOT}/${name}`;
   await Bun.write(path, `#!/bin/sh\n${body}\n`);
@@ -67,7 +58,7 @@ test("no credential of the translator's reaches a hook, whatever the session add
       'printf "%s|%s|%s" "$present" "$(cat)" "$PWD"',
     ].join("\n"),
   );
-  const runner = createHookRunner({ cwd: ROOT, parentEnv: translatorEnv(), tempDir: ROOT });
+  const runner = createHookRunner({ cwd: ROOT, parentEnv: translatorEnv(), tempDirs: [ROOT] });
   const outcome = await runner.run({
     command: probe,
     timeoutMs: TIMEOUT_MS,
@@ -87,7 +78,7 @@ test("no credential of the translator's reaches a hook, whatever the session add
 });
 
 test("a hook still running at its timeout is killed with its children, and exit 2 keeps its stderr", async () => {
-  const runner = createHookRunner({ cwd: ROOT, parentEnv: translatorEnv(), tempDir: ROOT });
+  const runner = createHookRunner({ cwd: ROOT, parentEnv: translatorEnv(), tempDirs: [ROOT] });
   const startedAt = Date.now();
   const slow = await runner.run({
     command: "sleep 30 & sleep 30",
@@ -107,7 +98,7 @@ test("a hook still running at its timeout is killed with its children, and exit 
 });
 
 test("a timed-out hook settles at its timeout though a grandchild that left its group holds its output open", async () => {
-  const runner = createHookRunner({ cwd: ROOT, parentEnv: translatorEnv(), tempDir: ROOT });
+  const runner = createHookRunner({ cwd: ROOT, parentEnv: translatorEnv(), tempDirs: [ROOT] });
   const marker = `${ROOT}/escaped-${crypto.randomUUID()}`;
   // The grandchild makes a session of its own, so the group kill misses it, and it keeps stdout and stderr.
   const escaping = `perl -MPOSIX -e 'POSIX::setsid(); sleep 3; open(my $m, ">", "${marker}")' & echo started; sleep 3`;
@@ -119,7 +110,7 @@ test("a timed-out hook settles at its timeout though a grandchild that left its 
 });
 
 test("a hook that exits while a child it left running holds its output ends with its own exit and output", async () => {
-  const runner = createHookRunner({ cwd: ROOT, parentEnv: translatorEnv(), tempDir: ROOT });
+  const runner = createHookRunner({ cwd: ROOT, parentEnv: translatorEnv(), tempDirs: [ROOT] });
   const leaving = `perl -MPOSIX -e 'POSIX::setsid(); sleep 3' & printf '{"decision":"block","reason":"no"}'; exit 0`;
   const startedAt = Date.now();
   const outcome = await runner.run({ command: leaving, timeoutMs: TIMEOUT_MS, stdin: "", env: {} });
@@ -133,7 +124,7 @@ test("a hook that exits while a child it left running holds its output ends with
 });
 
 test("the session's end kills a hook still running with its group, and never a finished hook's group", async () => {
-  const runner = createHookRunner({ cwd: ROOT, parentEnv: translatorEnv(), tempDir: ROOT });
+  const runner = createHookRunner({ cwd: ROOT, parentEnv: translatorEnv(), tempDirs: [ROOT] });
   const ending = new AbortController();
   // The hook exits at once and leaves a child in its group, which Claude Code leaves alone too. The child runs only
   // while a file of the test's own exists and the runner that started it does (`kill -0`): the test ends it by the
@@ -162,7 +153,7 @@ test("the session's end kills a hook still running with its group, and never a f
     expect(await running).toMatchObject({ exitCode: undefined, isTimedOut: true });
     expect(Date.now() - startedAt).toBeLessThan(TIMEOUT_MS);
     await Bun.sleep(SHORT_TIMEOUT_MS);
-    expect(isAlive(leftChild)).toBe(true);
+    expect(isAbsentBySignal(leftChild)).toBe(false);
   } finally {
     await Bun.$`rm -f ${keep}`.quiet();
   }
@@ -208,7 +199,7 @@ END`,
 });
 
 test("a removed env file stays empty to the runner even after a hook plants a link at the same path", async () => {
-  const runner = createHookRunner({ cwd: ROOT, parentEnv: translatorEnv(), tempDir: ROOT });
+  const runner = createHookRunner({ cwd: ROOT, parentEnv: translatorEnv(), tempDirs: [ROOT] });
   const envFile = await runner.openEnvFile();
   const input = {
     timeoutMs: TIMEOUT_MS,

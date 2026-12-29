@@ -1,7 +1,6 @@
 import { realPathOf } from "../adapters/host-files/real-path.adapter.ts";
 import { isExpectedFsError } from "./acp-error.policy.ts";
-import { jsonObjectOf } from "./acp-hook-settings.policy.ts";
-import { isJsonRecord, recordField } from "./acp-json.policy.ts";
+import { isJsonRecord, parseJsonRecordLine, recordField } from "./acp-json.policy.ts";
 import { ancestorDirsOf } from "./acp-skill-roots.policy.ts";
 
 const GIT_MARKER = ".git";
@@ -9,12 +8,10 @@ const MAX_TRUST_FILE_BYTES = 8_388_608;
 const TRAILING_SLASHES = /\/+$/u;
 
 interface WorkspaceTrustInput {
-  readonly cwd: string;
   readonly realCwd: string;
   readonly configDir: string | undefined;
   readonly homeDir: string | undefined;
-  readonly isProjectTrusted: boolean | undefined;
-  readonly resolve?: ((path: string) => Promise<string | undefined>) | undefined;
+  resolve(path: string): Promise<string | undefined>;
 }
 
 function normalizedDirOf(dir: string): string {
@@ -150,15 +147,12 @@ async function readTrustVerdict(
   input: WorkspaceTrustInput,
   realDirs: readonly string[],
 ): Promise<boolean | undefined> {
-  let resolved: string | undefined = trustFile;
-  if (input.resolve !== undefined) {
-    resolved = await input.resolve(trustFile);
-  }
+  const resolved = await input.resolve(trustFile);
   if (resolved === undefined) {
     return undefined;
   }
   const projects = recordField(
-    jsonObjectOf(await readBoundedFile(resolved, MAX_TRUST_FILE_BYTES)),
+    parseJsonRecordLine((await readBoundedFile(resolved, MAX_TRUST_FILE_BYTES)) ?? ""),
     "projects",
   );
   const exact = exactTrustInRecord(projects, realDirs);
@@ -168,11 +162,8 @@ async function readTrustVerdict(
   return await canonicalAliasTrustOf(projects, realDirs);
 }
 
-/** Whether Claude Code's trust store marks `cwd` (or its canonical git repo root, excluding `$HOME`) as trusted. */
+/** Whether Claude Code's trust store marks `realCwd` (or its canonical git repo root, excluding `$HOME`) as trusted. */
 async function isWorkspaceTrusted(input: WorkspaceTrustInput): Promise<boolean> {
-  if (input.isProjectTrusted !== undefined) {
-    return input.isProjectTrusted;
-  }
   let realHome: string | undefined;
   if (input.homeDir?.startsWith("/") === true) {
     realHome = (await realPathOf(input.homeDir)) ?? input.homeDir;
@@ -184,5 +175,4 @@ async function isWorkspaceTrusted(input: WorkspaceTrustInput): Promise<boolean> 
   return verdicts.find((verdict) => verdict !== undefined) ?? false;
 }
 
-export type { WorkspaceTrustInput };
 export { isWorkspaceTrusted, readBoundedFile };

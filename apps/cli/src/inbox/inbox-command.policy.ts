@@ -48,13 +48,16 @@ function isDashWord(word: string): boolean {
   return word.startsWith("-") && word.length > 1;
 }
 
-interface ScannedSend {
+interface SendOptions {
+  messageId: string | undefined;
+  fromLabel: string | undefined;
+  isProgram: boolean;
+  isNow: boolean;
+  isWaiting: boolean;
+}
+
+interface ScannedSend extends Readonly<SendOptions> {
   readonly seat: string;
-  readonly messageId: string | undefined;
-  readonly fromLabel: string | undefined;
-  readonly isProgram: boolean;
-  readonly isNow: boolean;
-  readonly isWaiting: boolean;
   readonly textWords: readonly string[];
 }
 
@@ -72,13 +75,7 @@ function inlineOrNext(
 function parseSendFlag(
   word: string,
   nextWord: string | undefined,
-  state: {
-    id: string | undefined;
-    from: string | undefined;
-    isProgram: boolean;
-    isNow: boolean;
-    isWaiting: boolean;
-  },
+  state: SendOptions,
 ): { readonly consumed: number } | { readonly error: string } {
   if (word === "--now") {
     state.isNow = true;
@@ -97,7 +94,7 @@ function parseSendFlag(
     if (taken.value === undefined || taken.value.length === 0) {
       return { error: "--id needs a value" };
     }
-    state.id = taken.value;
+    state.messageId = taken.value;
     return { consumed: taken.consumed };
   }
   if (word === "--from" || word.startsWith("--from=")) {
@@ -105,7 +102,7 @@ function parseSendFlag(
     if (taken.value === undefined || taken.value.length === 0) {
       return { error: "--from needs a value" };
     }
-    state.from = taken.value;
+    state.fromLabel = taken.value;
     return { consumed: taken.consumed };
   }
   return { error: `unknown inbox send option ${word}; text starting with -- goes after --` };
@@ -124,13 +121,13 @@ function misplacedOptionOf(word: string, operandCount: number): string | undefin
 
 function scanSendWords(words: readonly string[], tail: readonly string[]): Result<ScannedSend, string> {
   const operands: string[] = [];
-  const state: {
-    id: string | undefined;
-    from: string | undefined;
-    isProgram: boolean;
-    isNow: boolean;
-    isWaiting: boolean;
-  } = { id: undefined, from: undefined, isProgram: false, isNow: false, isWaiting: false };
+  const state: SendOptions = {
+    messageId: undefined,
+    fromLabel: undefined,
+    isProgram: false,
+    isNow: false,
+    isWaiting: false,
+  };
 
   for (let index = 0; index < words.length; index += 1) {
     const word = words[index] ?? "";
@@ -153,15 +150,7 @@ function scanSendWords(words: readonly string[], tail: readonly string[]): Resul
   if (seat === undefined || seat.length === 0) {
     return err("inbox send needs <seat>");
   }
-  return ok({
-    seat,
-    messageId: state.id,
-    fromLabel: state.from,
-    isProgram: state.isProgram,
-    isNow: state.isNow,
-    isWaiting: state.isWaiting,
-    textWords,
-  });
+  return ok({ seat, ...state, textWords });
 }
 
 function buildActionCommand(

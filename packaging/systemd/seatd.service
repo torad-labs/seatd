@@ -1,4 +1,5 @@
-# seatd, the PTY session daemon, as a systemd user service. README.md says how to install it.
+# seatd, the PTY session daemon, as a systemd user service. docs/getting-started.md, "Install the programs", says how
+# to install it.
 #
 # ExecStart expects the output of `bun run build` copied to ~/.local/lib/seatd, with libseatd_screen.so beside
 # seatd-daemon. Installed anywhere else, change ExecStart with `systemctl --user edit seatd`.
@@ -9,8 +10,7 @@
 #   Environment=SEATD_WATCHDOG_TIMEOUT_MS=15000
 #   WatchdogSec=60s
 #
-# Each setting's old TORAD_* name still works; docs/deployment.md lists both names. No extension ships, so setting
-# SEATD_EXTENSIONS stops the daemon at start.
+# Each setting's old TORAD_* name still works; docs/deployment.md lists both names.
 #
 # The harness profiles live in harness-profiles.json in seatd's root (see docs/deployment.md and
 # docs/harness-profiles.md), and `systemctl --user reload seatd` reads the file again with no seat ended.

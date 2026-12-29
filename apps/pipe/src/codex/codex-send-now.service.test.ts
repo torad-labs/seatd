@@ -3,7 +3,7 @@ import { findControlReply } from "../acp/_acp-fake.ts";
 import { waitUntil } from "../acp/_acp-wait.ts";
 import type { JsonRecord } from "../acp/acp.types.ts";
 import { recordField } from "../acp/acp-json.policy.ts";
-import { holdOf, type Phase } from "./_codex-send-now-phases.ts";
+import { holdOf } from "./_codex-send-now-phases.ts";
 import {
   DEFAULT_EDGES,
   finishEveryTurn,
@@ -17,13 +17,13 @@ import {
   turnIdOf,
   userLine,
 } from "./_codex-send-now-world.ts";
+import type { CodexPhase } from "./codex-stop.policy.ts";
 
 /*
  * Send now on a Codex session, as the person sees it: what Desktop is answered, which turn is stopped, and the order in
  * which Codex is given messages and serves requests. Each phase has the same queue probes; an empty queue
  * first tests the unknown id and the message in hand on the same held session
- * (`codex-send-now.policy.ts` decides every pair). A message cannot be `running` while none is being given to Codex,
- * nor wait in a session that is idle with nothing waiting, so those pairs have no row.
+ * (the phases are those of `codex-stop.policy.ts`).
  */
 
 type Position = "next" | "behind-messages" | "behind-requests" | "behind-requests-among-messages";
@@ -61,7 +61,7 @@ const PLACEMENTS: readonly (readonly [Position, Placement])[] = [
 ];
 
 /** A message being prepared still owes a stop, but not until Codex gives the turn an id. */
-const PHASES: readonly (readonly [Phase, "preparing" | "running" | "ended" | "none"])[] = [
+const PHASES: readonly (readonly [CodexPhase, "preparing" | "running" | "ended" | "none"])[] = [
   ["not-initialized", "none"],
   ["codex-starting", "preparing"],
   ["before-turn", "preparing"],

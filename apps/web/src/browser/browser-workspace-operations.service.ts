@@ -1,7 +1,7 @@
+import { messageOf } from "@seatd/protocol/thrown-error";
 import { readStartResult } from "@seatd/protocol/verb-results-lifecycle";
 import { readWorkspaceResult } from "@seatd/protocol/verb-workspace";
 import { WORKSPACE_LIMITS, type WorkspaceEdit } from "@seatd/protocol/workspace.types";
-import { failureText } from "./browser-labels.policy.ts";
 import type { BrowserWire } from "./browser-wire.adapter.ts";
 import { workspaceParentSplit, workspaceWindow } from "./browser-workspace.policy.ts";
 import type {
@@ -83,7 +83,7 @@ async function mutateWorkspace(
       throw new Error("Choose a pane before stopping a program.");
     }
     await catalog.call("stop", { seat: target.seat });
-    return { stoppedSeat: target.seat };
+    return {};
   }
   if (action === "create") {
     const result = readWorkspaceResult(
@@ -132,13 +132,13 @@ export async function performWorkspaceAction(
   } catch (error) {
     if (createdSeat !== undefined) {
       throw new Error(
-        `Program ${createdSeat} was started and remains available in Seats. The layout was not changed: ${failureText(error)} Select the program in Seats before trying another layout action.`,
+        `Program ${createdSeat} was started and remains available in Seats. The layout was not changed: ${messageOf(error)} Select the program in Seats before trying another layout action.`,
         { cause: error },
       );
     }
     if (options.submission.launch !== undefined) {
       throw new Error(
-        `Launch for ${options.submission.seat} was not confirmed. Check Seats before retrying; the program may already be running. ${failureText(error)}`,
+        `Launch for ${options.submission.seat} was not confirmed. Check Seats before retrying; the program may already be running. ${messageOf(error)}`,
         { cause: error },
       );
     }

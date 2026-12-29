@@ -7,7 +7,6 @@ import {
   committedFile,
   committedLink,
   exportOf,
-  isWithoutGitleaks,
   LONE_80,
   LONE_81,
   type Outcome,
@@ -15,10 +14,9 @@ import {
 } from "./_export-oss-rig.ts";
 
 /**
- * What a third adversarial reading found the export still got wrong: a file named for a credential printed when a
- * second finding named it, an accented name read apart from the same accented text in the markers file, and a link
- * judged by its target's text where the filesystem follows a folder link first. Each runs the real export over a
- * small git tree (_export-oss-rig.ts).
+ * That a file named for a credential is not printed when a second finding names it, that an accented name matches the
+ * same accented text in the markers file, and that a link is judged as the filesystem reads it, which follows a folder
+ * link first, not by its target's text. Each runs the real export over a small git tree (_export-oss-rig.ts).
  */
 
 setDefaultTimeout(TEST_TIMEOUT_MS);
@@ -32,7 +30,7 @@ const LETTER_K = 0x6b;
 /** Commits every new file in `tree` by git's own NUL listing, so no name is read as text on the way in. */
 async function committedByBytes(tree: string): Promise<void> {
   const add = "git add -f --pathspec-from-file=- --pathspec-file-nul";
-  const listing = "git ls-files -z --others --exclude-standard -- . ':!untracked.txt' ':!.programs'";
+  const listing = "git ls-files -z --others --exclude-standard -- . ':!untracked.txt'";
   await setUp(["sh", "-c", `${listing} | ${add}`], { cwd: tree });
   await setUpGit(tree, "commit", "--quiet", "-m", "byte names");
 }
@@ -43,11 +41,8 @@ test("redacts a file named for a credential in every line that names it, a secon
   const path = `fixtures/${key}.txt`;
   const result: Outcome = await exportOf(new Map([[path, `/home/${["some", "one-else"].join("")}\n`]]));
   const redacted = redactedAs("credential", path);
-  // With the stand-in gitleaks, which finds nothing, the path holds no marker and is printed as it is.
-  const withGitleaks = [`gitleaks:aws-access-token\t${redacted}`, `home-path\t${redacted}`];
-  const withStandIn = [`home-path\t${path}`];
-  expect(result.hits).toEqual([withGitleaks, withStandIn][Number(isWithoutGitleaks)] ?? withGitleaks);
-  expect(result.printed.includes(key.slice("AKIA".length))).toBe(isWithoutGitleaks);
+  expect(result.hits).toEqual([`gitleaks:aws-access-token\t${redacted}`, `home-path\t${redacted}`]);
+  expect(result.printed).not.toContain(key.slice("AKIA".length));
 });
 
 test("finds an accented marker in an accented name and its text, and leaves out an accented private folder", async () => {
@@ -111,13 +106,12 @@ testsOn("linux", () => {
       },
     );
     const paths = result.hits.map((hit) => hit.split("\t")[1] ?? "");
-    // With the stand-in gitleaks, which finds nothing, no credential is unattributed and the note's path is printed.
     // Every path but the unattributed finding's own place-holder is redacted, the note's among them.
     const named = paths.filter((path) => path !== "<unattributed>");
     const isRedacted = named.length > 0 && named.every((path) => path.startsWith("<redacted:"));
     expect({ isRedacted, hasNote: result.hits.includes("home-path\tdocs/note.md") }).toEqual({
-      isRedacted: !isWithoutGitleaks,
-      hasNote: isWithoutGitleaks,
+      isRedacted: true,
+      hasNote: false,
     });
   });
 });

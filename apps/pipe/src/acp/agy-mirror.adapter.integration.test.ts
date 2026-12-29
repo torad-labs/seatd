@@ -5,7 +5,7 @@ import { runSequentialWatchLoop } from "./agy-mirror.service.ts";
 import { readActiveOwnedSessions, readAgyToClaudeMap } from "./agy-mirror-ownership.adapter.ts";
 
 /*
- * Integration test for `agy-mirror.adapter.ts`: verifies active ownership checks resolve Desktop's
+ * Integration test for `agy-mirror-ownership.adapter.ts`: verifies active ownership checks resolve Desktop's
  * `<pid>.json` `sessionId` through `acp-map-<sessionId>.json -> agySessionId`, rejects stale PID-reused
  * records, builds persistent reverse maps from `acp-map-*.json`, and keeps watch passes sequential.
  */

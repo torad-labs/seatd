@@ -1,14 +1,9 @@
 import { expect, test } from "bun:test";
+import { replayUuids } from "./_acp-end-turn-helpers.ts";
 import { updateOf } from "./_acp-fake-connection.ts";
-import {
-  END_TURN,
-  promptsOf,
-  promptTextOf,
-  type ReadScene,
-  type SeenAgy,
-  startReadScene,
-} from "./_acp-steer-read-scene.ts";
-import { echoesOf, queueRecordsOf, shownOf } from "./_acp-steer-read-shown.ts";
+import { agyAt, END_TURN, type ReadScene, resultCount, startReadScene } from "./_acp-steer-read-scene.ts";
+import { queueRecordsOf, shownOf } from "./_acp-steer-read-shown.ts";
+import { promptCalls, promptTextOf } from "./_acp-steer-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
 
 /*
@@ -22,21 +17,9 @@ import { waitUntil } from "./_acp-wait.ts";
 const TASK = "mac/task-7";
 const THIRD = 3;
 
-function agyAt(scene: ReadScene, at: number): SeenAgy {
-  const seen = scene.agys[at];
-  if (seen === undefined) {
-    throw new Error(`the scene has no agy ${at}`);
-  }
-  return seen;
-}
-
-function resultCount(scene: ReadScene): number {
-  return scene.harness.emitted.filter((line) => line.type === "result").length;
-}
-
 async function steer(scene: ReadScene, uuid: string, text: string, nth: number): Promise<void> {
   scene.send(uuid, text);
-  await waitUntil(() => promptsOf(agyAt(scene, 0).agy).length === nth, `${uuid} given to agy`);
+  await waitUntil(() => promptCalls(agyAt(scene, 0).agy).length === nth, `${uuid} given to agy`);
 }
 
 test("a message sent while agy thinks, with a command in the background, is shown as taken in at agy's read, not before", async () => {
@@ -54,11 +37,11 @@ test("a message sent while agy thinks, with a command in the background, is show
     updateOf({ sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "Still." } }),
   );
   await scene.quiet();
-  const echoesBeforeTheRead = echoesOf(scene);
+  const echoesBeforeTheRead = replayUuids(scene.harness.emitted);
   const recordsBeforeTheRead = queueRecordsOf(scene);
   scene.read(0, 2);
   await scene.quiet();
-  const echoesAtTheRead = echoesOf(scene);
+  const echoesAtTheRead = replayUuids(scene.harness.emitted);
   const recordsAtTheRead = queueRecordsOf(scene);
   seen.agy.emit(updateOf({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "131" } }));
   seen.finish(2, END_TURN);
@@ -79,10 +62,10 @@ test("two messages sent during one step are each shown at agy's read of it, in t
   await steer(scene, "u-3", "Second aside", THIRD);
   scene.read(0, THIRD);
   await scene.quiet();
-  const echoesAtTheLaterRead = echoesOf(scene);
+  const echoesAtTheLaterRead = replayUuids(scene.harness.emitted);
   scene.read(0, 2);
   await scene.quiet();
-  const echoesAtBothReads = echoesOf(scene);
+  const echoesAtBothReads = replayUuids(scene.harness.emitted);
   seen.finish(THIRD, END_TURN);
   await waitUntil(() => resultCount(scene) === 1, "the turn's result");
   await scene.end();
@@ -116,7 +99,7 @@ test("a message agy had not read when it was stopped or exited is not shown then
     const next = agyAt(scene, agys - 1);
     await steer(scene, "u-2", "An aside", 2);
     await ends(scene);
-    await waitUntil(() => promptsOf(next.agy).length === nth, "the unread message given again");
+    await waitUntil(() => promptCalls(next.agy).length === nth, "the unread message given again");
     await scene.quiet();
     const shownBeforeItsRead = shownOf(scene);
     scene.read(agys - 1, nth);
@@ -138,12 +121,12 @@ test("a seatd inbox message steered into the turn is shown as taken in at agy's 
     seatdInbox: true,
     message: { role: "user", content: "A note from the inbox" },
   });
-  await waitUntil(() => promptsOf(seen.agy).length === 2, "the inbox message given to agy");
+  await waitUntil(() => promptCalls(seen.agy).length === 2, "the inbox message given to agy");
   await scene.quiet();
-  const echoesBeforeTheRead = echoesOf(scene);
+  const echoesBeforeTheRead = replayUuids(scene.harness.emitted);
   scene.read(0, 2);
   await scene.quiet();
-  const echoesAtTheRead = echoesOf(scene);
+  const echoesAtTheRead = replayUuids(scene.harness.emitted);
   seen.finish(2, END_TURN);
   await waitUntil(() => resultCount(scene) === 1, "the turn's result");
   await scene.end();

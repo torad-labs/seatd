@@ -1,6 +1,5 @@
 import { expect, test } from "bun:test";
-import { sessionPeerRig } from "./_holder-session-peer.ts";
-import { waitFor } from "./_holder-wait-peer.ts";
+import { sessionPeerRig, waitFor } from "./_holder-session-peer.ts";
 import { createTerminalHolderAdapter } from "./terminal-holder.adapter.ts";
 
 const START_DEADLINE_MS = 10_000;

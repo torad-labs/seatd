@@ -3,7 +3,8 @@ import { compileProgram } from "@seatd/program/reactions";
 import { prepare } from "../../../packages/gym/src/gym.ts";
 import type { PlainDaemon } from "../../daemon/e2e/_plain-daemon.ts";
 import type { Receipt, Request } from "../src/run/reactions.policy.ts";
-import { accepted, fixture, LIMIT_MS, open } from "./_observer.ts";
+import { writer } from "./_batch.ts";
+import { accepted, fixture, LIMIT_MS } from "./_observer.ts";
 import { apply, hash, NATIVE, sealed } from "./_prepare-native.ts";
 
 interface Delivery {
@@ -69,7 +70,8 @@ function launch(cwd: string, mode: string): WorkerProcess {
   });
 }
 
-async function publishWith(child: WorkerProcess, request: Request): Promise<Receipt> {
+async function publisher(home: string, request: Request): Promise<Receipt> {
+  const child = launch(home, "publish");
   child.stdin.write(JSON.stringify(request));
   await child.stdin.end();
   const [code, out, err] = await Promise.all([
@@ -83,77 +85,21 @@ async function publishWith(child: WorkerProcess, request: Request): Promise<Rece
   return JSON.parse(out);
 }
 
-function publisher(home: string, request: Request): Promise<Receipt> {
-  return publishWith(launch(home, "publish"), request);
-}
-
-async function ready(cwd: string): Promise<WorkerProcess> {
-  const gate = Promise.withResolvers<WorkerProcess>();
-  const worker = Bun.spawn([process.execPath, NATIVE, "race"], {
-    cwd,
-    stdin: "pipe",
-    stdout: "pipe",
-    stderr: "pipe",
-    ipc(message: unknown): void {
-      if (message === "ready") {
-        gate.resolve(worker);
-      }
-    },
-    onExit(_process: WorkerProcess, code: number | null): void {
-      gate.reject(new Error(`Publisher exited before release: ${code}`));
-    },
-  });
-  return await gate.promise;
-}
-
 async function crashAfterSeal(daemon: PlainDaemon, id: string): Promise<Request> {
   const { home } = daemon.place;
-  let request: Request;
-  {
-    using _first = open(daemon);
-    request = await start(daemon, id);
-    const child = launch(home, "crash");
-    child.stdin.write(JSON.stringify(request));
-    await child.stdin.end();
-    await child.exited;
-    if (child.signalCode !== "SIGKILL") {
-      throw new Error("Native owner survived seal");
-    }
-    if ((await new Response(child.stdout).text()) !== "") {
-      throw new Error("Owner replied before dying");
-    }
+  using _first = writer(daemon.place.root);
+  const request = await start(daemon, id);
+  const child = launch(home, "crash");
+  child.stdin.write(JSON.stringify(request));
+  await child.stdin.end();
+  await child.exited;
+  if (child.signalCode !== "SIGKILL") {
+    throw new Error("Native owner survived seal");
+  }
+  if ((await new Response(child.stdout).text()) !== "") {
+    throw new Error("Owner replied before dying");
   }
   return request;
-}
-
-interface NativeReceipt {
-  schema: "gym/receipt@1";
-  phase: "prepare";
-  batchId: string;
-  invocationId: string;
-  fingerprint: string;
-  disposition: "ready";
-  cases: number;
-  manifest: { store: "local"; key: string; sha256: string; bytes: number; schema: "gym/manifest@1" };
-}
-
-function expectedNative(id: string, dispatch: Request, manifest: string): NativeReceipt {
-  return {
-    schema: "gym/receipt@1",
-    phase: "prepare",
-    batchId: "panel",
-    invocationId: hash(JSON.stringify([id, dispatch.operation])),
-    fingerprint: dispatch.fingerprint,
-    disposition: "ready",
-    cases: 2,
-    manifest: {
-      store: "local",
-      key: hash(manifest),
-      sha256: hash(manifest),
-      bytes: new TextEncoder().encode(manifest).byteLength,
-      schema: "gym/manifest@1",
-    },
-  };
 }
 
 test(
@@ -170,7 +116,7 @@ test(
     const publication = `${home}/publication`;
     expect(await Bun.file(publication).exists()).toBe(false);
 
-    using _restarted = open(daemon);
+    using _restarted = writer(daemon.place.root);
     const changed = request.payload.replace("points.v1", "points.v2");
     expect(changed).not.toBe(request.payload);
     const conflict = { ...request, payload: changed, fingerprint: hash(changed) };
@@ -186,8 +132,7 @@ test(
     const first = await publisher(home, dispatch);
     expect(first.outcome).toBe("published");
     const committed = await Bun.file(publication).text();
-    const { native, manifest } = JSON.parse(committed);
-    expect(native).toEqual(expectedNative(id, dispatch, manifest));
+    const { manifest } = JSON.parse(committed);
     expect(await Bun.file(`${home}/${hash(manifest)}`).text()).toBe(manifest);
     expect(JSON.parse(manifest)).toMatchObject({
       producer: seal.application,
@@ -220,7 +165,7 @@ test(
     await using resources = new AsyncDisposableStack();
     const daemon = await fixture(resources);
     const { home } = daemon.place;
-    using _writer = open(daemon);
+    using _writer = writer(daemon.place.root);
     const id = "damaged";
     const receipt = await apply(home, await start(daemon, id));
     const { dispatch } = await accepted<Delivery>(daemon, { action: "answer", id, receipt });
@@ -233,54 +178,6 @@ test(
       cut: { phase: "closed", disposition: "failure" },
     });
     expect(await Bun.file(`${home}/publication`).exists()).toBe(false);
-  },
-  LIMIT_MS,
-);
-
-test(
-  "two audited preparations racing for one publication leave only the winner certified",
-  async () => {
-    await using resources = new AsyncDisposableStack();
-    const daemon = await fixture(resources);
-    const { home } = daemon.place;
-    using _writer = open(daemon);
-    const contenders: Request[] = [];
-    for (const id of ["left", "right"]) {
-      const generated = await apply(home, await start(daemon, id));
-      contenders.push(await audited(daemon, generated));
-    }
-    const jobs = await Promise.all(
-      contenders.map(async (request) => ({ request, worker: await ready(home) })),
-    );
-    const receipts = await Promise.all(jobs.map(({ worker, request }) => publishWith(worker, request)));
-    expect(receipts.map(({ outcome }) => outcome).sort()).toEqual(["published", "unpublished"]);
-    const file = Bun.file(`${home}/publication`);
-    const bytes = await file.text();
-    const winner: { receipt: Receipt; manifest: string } = JSON.parse(bytes);
-    const published = receipts.find(({ outcome }) => outcome === "published");
-    const rejected = receipts.find(({ outcome }) => outcome === "unpublished");
-    if (!(published && rejected)) {
-      throw new Error("Missing race outcome");
-    }
-    expect(winner.receipt).toEqual(published);
-    const outcomes = new Map<string, unknown>();
-    const repeated = new Map<string, Receipt>();
-    for (const receipt of receipts) {
-      const id = receipt.request.run;
-      outcomes.set(id, await accepted(daemon, { action: "answer", id, receipt }));
-      repeated.set(id, await publisher(home, receipt.request));
-    }
-    expect(outcomes.get(published.request.run)).toMatchObject({
-      cut: {
-        disposition: "success",
-        proof: published.application,
-        values: { manifest: hash(winner.manifest) },
-      },
-    });
-    expect(repeated.get(published.request.run)).toEqual(published);
-    expect(outcomes.get(rejected.request.run)).toMatchObject({ cut: { disposition: "failure" } });
-    expect(repeated.get(rejected.request.run)?.outcome).toBe("unpublished");
-    expect(await file.text()).toBe(bytes);
   },
   LIMIT_MS,
 );

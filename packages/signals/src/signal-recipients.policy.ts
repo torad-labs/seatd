@@ -15,11 +15,11 @@ function recipients(
     if (mode !== "model" || actor !== role || actor === "host" || actor === "rule") {
       return exclusion("not-model-owned");
     }
-    if (id.trim() === "" || actor.trim() === "" || checkpoint.trim() === "" || role !== credit.role) {
+    if (id.trim() === "" || checkpoint.trim() === "" || role !== credit.role) {
       return exclusion("ineligible-decision");
     }
     const prior = unique.get(id);
-    if (prior && (prior.actor !== actor || prior.checkpoint !== checkpoint)) {
+    if (prior && prior.checkpoint !== checkpoint) {
       return exclusion("conflicting-decision");
     }
     if (!prior || path === "subject") {

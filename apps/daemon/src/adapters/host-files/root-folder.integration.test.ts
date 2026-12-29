@@ -1,16 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import type { ProofFinding } from "@seatd/protocol/root-folder";
-import { type AbsolutePath, parseAbsolutePath } from "#kernel/absolute-path.ts";
+import { absolute } from "#kernel/_seat-names.ts";
 import { findLegacyProof, prepareRootFolder } from "./root-folder.adapter.ts";
-
-function absolute(raw: string): AbsolutePath {
-  const parsed = parseAbsolutePath(raw);
-  if (!parsed.ok) {
-    throw new Error(`test path refused: ${raw}`);
-  }
-  return parsed.value;
-}
 
 const OWNER_ONLY_DIRECTORY_MODE = 0o700;
 const READABLE_DIRECTORY_MODE = 0o755;

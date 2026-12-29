@@ -3,30 +3,17 @@ import { type CheckObjective, compileReactions } from "@seatd/program/reactions"
 import { verifiedPlan } from "../adapters/sqlite/_verified-plan.ts";
 import { Endpoints } from "../adapters/sqlite/endpoints.sqlite.ts";
 import { type Link, Links } from "../adapters/sqlite/links.sqlite.ts";
-import { reactions } from "../adapters/sqlite/reactions.sqlite.ts";
+import { ReactionStore } from "../adapters/sqlite/reactions.sqlite.ts";
 import { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
 import { childResult } from "../run/child-result.policy.ts";
 import { launch } from "../run/program.service.ts";
+import { rules } from "./_inspection.ts";
 import { returnChild } from "./attachment-continuation.ts";
 
 const ROOT_MS = 60_000;
 const CHILD_MS = 10_000;
 const CLEANUP_MS = 1000;
 const slots = ["first", "second"];
-
-function build(name: string, objective: CheckObjective): ReturnType<typeof compileReactions> {
-  return compileReactions(
-    name,
-    [
-      { id: "open", when: "program.started", intent: objective.action },
-      { id: "accept", when: "check.passed", intent: "success" },
-      { id: "deny", when: "check.failed", intent: "failure" },
-      { id: "lost", when: "check.unknown", intent: "uncertain" },
-      { id: "late", when: "check.expired", intent: "expired" },
-    ],
-    { objective },
-  );
-}
 
 const goal: CheckObjective = {
   action: "inspect",
@@ -42,20 +29,22 @@ const goal: CheckObjective = {
 type Siblings = Parameters<typeof returnChild>[0] & { run: string; active: Link[] };
 
 function siblings(store: WorkflowStore): Siblings {
-  const child = verifiedPlan(build("child", goal));
-  const plan = build("parent", {
-    ...goal,
-    timeoutMs: ROOT_MS,
-    requires: slots.map((id) => ({ id, producer: id, generation: 1, after: [] })),
-    extension: {
-      maxDepth: 1,
-      maxActions: 2,
-      maxChildren: 2,
-      maxProposals: 2,
-      ports: slots.map((id) => ({ id, child: goal, reserveMs: CLEANUP_MS, actions: ["inspect"] })),
+  const child = verifiedPlan(compileReactions("child", rules, { objective: goal }));
+  const plan = compileReactions("parent", rules, {
+    objective: {
+      ...goal,
+      timeoutMs: ROOT_MS,
+      requires: slots.map((id) => ({ id, producer: id, generation: 1, after: [] })),
+      extension: {
+        maxDepth: 1,
+        maxActions: 2,
+        maxChildren: 2,
+        maxProposals: 2,
+        ports: slots.map((id) => ({ id, child: goal, reserveMs: CLEANUP_MS, actions: ["inspect"] })),
+      },
     },
   });
-  const journal = reactions(store);
+  const journal = new ReactionStore(store);
   const links = new Links(store);
   const rows = new Endpoints(store);
   const run = "parent";

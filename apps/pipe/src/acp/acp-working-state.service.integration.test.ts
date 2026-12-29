@@ -14,11 +14,7 @@ import { isJsonRecord, stringField, wireObject } from "./acp-json.policy.ts";
  */
 
 const SETTLE_MS = 50;
-const roots: string[] = [];
-afterAll(async () => {
-  endOwned();
-  await Promise.all(roots.map((root) => Bun.$`rm -rf ${root}`.quiet()));
-});
+afterAll(endOwned);
 
 async function statusIn(recordPath: string): Promise<string | undefined> {
   const record: unknown = await Bun.file(recordPath).json();
@@ -32,9 +28,6 @@ test("a peer's message that arrives while agy works on its own leaves the record
   const answer = Promise.withResolvers<AgentAnswer>();
   const world = await startPeerSession(process.pid, {
     firstPrompt: answer.promise,
-    trackRoot: (root: string): void => {
-      roots.push(root);
-    },
   });
   const sender = await receivePeerReceipt(world.root);
   try {

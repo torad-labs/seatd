@@ -1,4 +1,4 @@
-import { socketPathIn } from "@seatd/client/fleet-connection";
+import { socketPathIn } from "@seatd/client/daemon-address";
 import { externalAddress } from "../adapters/host-files/program-address.adapter.ts";
 
 // Only the bound daemon supplies the override. Never trust a request field

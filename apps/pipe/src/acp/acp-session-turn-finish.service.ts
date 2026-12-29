@@ -1,6 +1,6 @@
+import { messageOf } from "@seatd/protocol/thrown-error";
 import type { AgentAnswer } from "./acp.types.ts";
 import { tellSessionState } from "./acp-desktop-state.service.ts";
-import { describeError } from "./acp-error.policy.ts";
 import { observeStop } from "./acp-hook-tools.service.ts";
 import { finishInboxPrompt, recordInboxOutcome, watchInboxResult } from "./acp-inbox-cancel.service.ts";
 import type { LiveSession } from "./acp-open.service.ts";
@@ -14,6 +14,7 @@ import {
   flushPendingDeadAcpSession,
 } from "./acp-session-detach.service.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
+import { beginPromptTurn } from "./acp-session-turn-begin.service.ts";
 import { endPromptTurn } from "./acp-session-turn-result.service.ts";
 import { isNativeEndTurn, isOpenerUngiven, turnAnswer } from "./acp-turn-end.service.ts";
 import { moveTurn } from "./acp-turn-phase.service.ts";
@@ -31,17 +32,6 @@ interface SavedPromptContext {
   readonly handoff: AcpSessionState["pendingHandoff"];
   readonly skillsRefresh: string | undefined;
   readonly hookPendingContext: string | undefined;
-}
-
-/**
- * Desktop is told the state the session is in once the person's turn ended (`acp-desktop-state.service.ts`). A turn
- * with no result (`isAnswered` false), its message given again as the next turn, is still open for Desktop: it is told
- * nothing, as while `agy` is reopened to be given a prompt again.
- */
-function tellDesktopTurnEnded(state: AcpSessionState, live: LiveSession, isAnswered = true): void {
-  if (isAnswered) {
-    tellSessionState(state, live);
-  }
 }
 
 /**
@@ -94,7 +84,12 @@ async function finishPromptTurn(
     observeStop(state);
     await keepFirstTurnBaseline(state, live);
     if (!state.isClosed) {
-      tellDesktopTurnEnded(state, live, isAnswered);
+      // Desktop is told the state the session is in once the person's turn ended (`acp-desktop-state.service.ts`). A
+      // turn with no result, its message given again as the next turn, is still open for Desktop: it is told nothing,
+      // as while `agy` is reopened to be given a prompt again.
+      if (isAnswered) {
+        tellSessionState(state, live);
+      }
       hasWrittenIdle = true;
       moveTurn(state, "told-ended");
       state.wakeup?.onUserTurnEnded({ isAnswered });
@@ -111,11 +106,11 @@ async function finishPromptTurn(
     // The old cards were closed before the result. A new card can already be waiting on Desktop.
     if (!(hasWrittenIdle || state.isClosed)) {
       dropPendingPermissions(state);
-      tellDesktopTurnEnded(state, live);
+      tellSessionState(state, live);
     }
     if (!hasClearedBusy) {
       await state.sessionRecord.setWorking("prompt", false).catch((error: unknown) => {
-        state.deps.log(`seatd-pipe: could not clear busy record at turn end: ${describeError(error)}`);
+        state.deps.log(`seatd-pipe: could not clear busy record at turn end: ${messageOf(error)}`);
       });
     }
     if (answer.kind === "ended") {
@@ -137,7 +132,7 @@ async function reopenForTurn(state: AcpSessionState): Promise<LiveSession | unde
   try {
     return await state.ensureLive(state.lastParsedMcp);
   } catch (error: unknown) {
-    state.deps.log(`seatd-pipe: agy could not be opened again for its turn: ${describeError(error)}`);
+    state.deps.log(`seatd-pipe: agy could not be opened again for its turn: ${messageOf(error)}`);
     return undefined;
   }
 }
@@ -167,10 +162,6 @@ async function reviveAndResendPrompt(
     readonly pending: InboxPrompt | undefined;
     readonly saved: SavedPromptContext;
     readonly answered: Promise<AgentAnswer>;
-    beginTurn(
-      live: LiveSession,
-      prompt: { readonly answered: Promise<AgentAnswer>; readonly uuid: string; readonly isResent: boolean },
-    ): void;
   },
 ): Promise<
   | {
@@ -211,7 +202,7 @@ async function reviveAndResendPrompt(
   if (options.pending !== undefined) {
     watchInboxResult(state, options.pending, { live: revived, answered });
   }
-  options.beginTurn(revived, { answered, uuid: options.entry.uuid, isResent: true });
+  beginPromptTurn(state, revived, { answered, uuid: options.entry.uuid, isResent: true });
   const answer = await turnAnswer(state);
   return { live: revived, answered, answer };
 }
@@ -230,11 +221,11 @@ async function cleanupAbortedTurn(
     endSteerableTurn(state);
     dropPendingPermissions(state);
     if (!state.isClosed) {
-      tellDesktopTurnEnded(state, live);
+      tellSessionState(state, live);
     }
   }
   await state.sessionRecord.setWorking("prompt", false).catch((error: unknown): void => {
-    state.deps.log(`seatd-pipe: could not clear busy record after turn exit: ${describeError(error)}`);
+    state.deps.log(`seatd-pipe: could not clear busy record after turn exit: ${messageOf(error)}`);
   });
 }
 
@@ -306,7 +297,6 @@ async function canReviveEndedPrompt(
   );
 }
 
-export type { SavedPromptContext };
 export {
   canReviveEndedPrompt,
   cleanupAbortedTurn,

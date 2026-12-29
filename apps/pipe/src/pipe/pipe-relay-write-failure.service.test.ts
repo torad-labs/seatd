@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test";
+import { piecesOf } from "./_pipe-relay-pieces.ts";
 import { CONTROL_PREFIXES } from "./pipe-model-switch.policy.ts";
 import { createRelay, type Insertion } from "./pipe-relay.service.ts";
 
-const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 const TURN = "seatd's turn";
 
@@ -30,18 +30,6 @@ test("managed input can start at a clean boundary without faking caller readines
   expect(await ordinary).toBe("written");
   expect(received).toBe("socket\nhalf line\nordinary\n");
 });
-
-async function* piecesOf(
-  texts: readonly string[],
-  afterFirst: () => Promise<void>,
-): AsyncGenerator<Uint8Array> {
-  const [first, ...rest] = texts;
-  yield encoder.encode(first ?? "");
-  await afterFirst();
-  for (const text of rest) {
-    yield encoder.encode(text);
-  }
-}
 
 test("a write failure the seat takes over says a waiting line uncertain, and the relay stays open for the caller", async () => {
   const written: string[] = [];

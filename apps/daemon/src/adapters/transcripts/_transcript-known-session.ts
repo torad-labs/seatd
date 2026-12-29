@@ -1,6 +1,7 @@
+import { seatNamed } from "#kernel/_seat-names.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import { hostObserver } from "./_process-scope-fixtures.ts";
-import { layoutOf, placeOf, seatNamed, type TranscriptAdapter } from "./_transcript-locator-fixtures.ts";
+import { layoutOf, placeOf, type TranscriptAdapter } from "./_transcript-locator-fixtures.ts";
 import { PROCESS_START_MS, SECOND_MS } from "./_transcript-moments.ts";
 import { codexRoot, writeRollout } from "./_transcript-rollouts.ts";
 import { TABLE_PIN_START_MS } from "./_transcript-table-rows.ts";
@@ -11,12 +12,12 @@ import {
 } from "./transcript.adapter.ts";
 
 /*
- * The timelines of PR 12's reviews of e098361 and cd372e8, under the rule of docs/harness-profiles.md
- * section 4.1. Seat builder-a's process A starts at T. Seat builder-b's process B starts at T+10 and
- * begins RB at T+12. A exits at T+20, and B is looked at after. RB lies in A's window and before A's
- * exit, so only a session A was bound to, by its own launch or its own start, leaves RB to B. A's seat's
- * declaration never binds A: the host's spawn verb starts A fresh under a declaration that pins a
- * session, and a declaration can be removed or declared again while A runs.
+ * The timelines of two seats in one workDir, under the rule of docs/harness-profiles.md section 4.1. Seat
+ * builder-a's process A starts at T. Seat builder-b's process B starts at T+10 and begins RB at T+12. A exits at
+ * T+20, and B is looked at after. RB lies in A's window and before A's exit, so only a session A was bound to, by
+ * its own launch or its own start, leaves RB to B. A's seat's declaration never binds A: the host's spawn verb
+ * starts A fresh under a declaration that pins a session, and a declaration can be removed or declared again while A
+ * runs.
  */
 
 const EARLIER_SEAT = "builder-a";

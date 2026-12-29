@@ -31,7 +31,7 @@ function mint(request: MintRequest): AttachTokenTransition {
     state: { kind: "outstanding", minted, deadlineMs: request.monotonicMs + request.lifetimeMs },
     effects: [
       { kind: "recordMinted", seat, principal },
-      { kind: "issueToken", token, principal, expiresAt: minted.expiresAt },
+      { kind: "issueToken", token, principal },
       { kind: "replyMinted", minted },
     ],
   };
@@ -78,7 +78,7 @@ function outstanding(
       }
       return { state, effects: [] };
     case "seatExited":
-      // Revoking a seat closes its attach tokens too (05-ports.md, `SeatCredentials.revoke`).
+      // Revoking a seat closes its attach tokens too.
       return { state: { kind: "expired", minted }, effects: [purge] };
     default:
       return rejected(state, event);
@@ -89,7 +89,6 @@ function presented(
   state: Extract<AttachTokenState, { kind: "presented" }>,
   event: AttachTokenInput,
 ): AttachTokenTransition {
-  const { principal } = state.minted;
   switch (event.kind) {
     case "presented":
       // Single use: a second presentation finds nothing to resolve.
@@ -100,16 +99,10 @@ function presented(
     case "seatExited":
       return {
         state: { kind: "expired", minted: state.minted },
-        effects: [
-          { kind: "closeConnection", principal },
-          { kind: "releaseSession", principal },
-        ],
+        effects: [{ kind: "closeConnection", principal: state.minted.principal }],
       };
     case "connectionClosed":
-      return {
-        state: { kind: "expired", minted: state.minted },
-        effects: [{ kind: "releaseSession", principal }],
-      };
+      return { state: { kind: "expired", minted: state.minted }, effects: [] };
     default:
       return rejected(state, event);
   }
@@ -137,11 +130,10 @@ function rejected(state: AttachTokenState, event: AttachTokenInput): AttachToken
 }
 
 /**
- * One attach token (06-state-machines.md section 7, `server/auth/Auth.kt`): minted for the host, a
- * role or a seat, on a live seat, good for one connection within its lifetime, purged the moment it is first
- * presented, whether that connect succeeds or not (`Auth.kt:274-294`). The lifetime is a deadline in
- * monotonic ms, so the times its events carry are monotonic too; wall time reaches the machine only
- * to stamp the reply.
+ * One attach token (`server/auth/Auth.kt`): minted for the host, a role or a seat, on a live seat, good for
+ * one connection within its lifetime, purged the moment it is first presented, whether that connect succeeds
+ * or not (`Auth.kt:274-294`). The lifetime is a deadline in monotonic ms, so the times its events carry are
+ * monotonic too; wall time reaches the machine only to stamp the reply.
  */
 export function transitionAttachToken(
   state: AttachTokenState,

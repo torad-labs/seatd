@@ -3,7 +3,7 @@ import { expr } from "@seatd/program/expr";
 import { on, program, reduce } from "@seatd/program/program";
 import { compileProgram, type ProgramPlan } from "@seatd/program/reactions";
 import { Endpoints } from "./adapters/sqlite/endpoints.sqlite.ts";
-import { reactions } from "./adapters/sqlite/reactions.sqlite.ts";
+import { ReactionStore } from "./adapters/sqlite/reactions.sqlite.ts";
 import type { WorkflowStore } from "./adapters/sqlite/workflows.sqlite.ts";
 import { binding, run, terminal } from "./run/_claim-fixture.ts";
 
@@ -50,7 +50,7 @@ function approvalPlan(cwd: string): ProgramPlan {
 
 function waiting(store: WorkflowStore, cwd: string): void {
   const plan = approvalPlan(cwd);
-  const journal = reactions(store);
+  const journal = new ReactionStore(store);
   const at = Date.now();
   const admission = {
     run,

@@ -1,24 +1,13 @@
 import type {
   AdapterCatalog,
   AdapterFact,
-  CoreInterface,
   EvidenceKind,
   Fields,
   InterfaceName,
   PayloadSchema,
 } from "./pipe-interfaces.types.ts";
-import { CORE, isCoreFact, isCoreName, isName } from "./pipe-interfaces-core.ts";
+import { CORE, isCoreFact, isCoreName, isName, isUniqueNames } from "./pipe-interfaces-core.ts";
 
-const INTERFACES: readonly CoreInterface[] = [
-  "process@1",
-  "conversation@1",
-  "prompt@1",
-  "task@1",
-  "tool@1",
-  "usage@1",
-  "drain@1",
-  "progress@1",
-];
 const KINDS: readonly EvidenceKind[] = ["protocol", "process", "transcript", "inferred", "read"];
 const DOMAIN = /^[a-z][\w.-]*\/[a-z][\w.-]*@[1-9]\d*$/u;
 const TYPES = ["object", "string", "number", "integer", "array", "boolean", "null"];
@@ -26,11 +15,11 @@ const TYPES = ["object", "string", "number", "integer", "array", "boolean", "nul
 function isObject(value: unknown): value is Fields {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
-function isList(value: unknown): value is string[] {
-  return Array.isArray(value) && value.every(isName) && new Set(value).size === value.length;
-}
 function isInterface(value: string): value is InterfaceName {
-  return INTERFACES.some((name) => name === value) || DOMAIN.test(value);
+  return Object.values(CORE).some((name) => name === value) || DOMAIN.test(value);
+}
+function isEvidenceKind(value: unknown): value is EvidenceKind {
+  return KINDS.some((kind) => kind === value);
 }
 function isSchema(value: unknown): boolean {
   if (
@@ -40,7 +29,7 @@ function isSchema(value: unknown): boolean {
   ) {
     return false;
   }
-  if (value.required !== undefined && !isList(value.required)) {
+  if (value.required !== undefined && !isUniqueNames(value.required)) {
     return false;
   }
   if (value.properties === undefined) {
@@ -65,12 +54,12 @@ function isAdapterCatalog(value: unknown): value is AdapterCatalog {
     isObject(value) &&
     isName(value.adapter) &&
     isName(value.revision) &&
-    isList(value.interfaces) &&
+    isUniqueNames(value.interfaces) &&
     value.interfaces.every(isInterface) &&
     isMap(value.facts) &&
     isMap(value.actions) &&
-    isList(value.evidenceKinds) &&
-    value.evidenceKinds.every((kind) => KINDS.some((k) => k === kind))
+    isUniqueNames(value.evidenceKinds) &&
+    value.evidenceKinds.every(isEvidenceKind)
   );
 }
 function matchesType(value: unknown, type: string): boolean {
@@ -116,8 +105,8 @@ function isAdapterFact(value: unknown): value is AdapterFact {
     typeof value.generation === "number" &&
     Number.isSafeInteger(value.generation) &&
     value.generation > 0 &&
-    isList(value.parents) &&
-    KINDS.some((kind) => kind === value.evidence) &&
+    isUniqueNames(value.parents) &&
+    isEvidenceKind(value.evidence) &&
     isObject(value.payload)
   );
 }
@@ -131,4 +120,12 @@ function isCatalogFact(value: unknown, catalog: AdapterCatalog): value is Adapte
   );
 }
 
-export { acceptsPayload, isAdapterCatalog, isAdapterFact, isCatalogFact, isInterface, isObject };
+export {
+  acceptsPayload,
+  isAdapterCatalog,
+  isAdapterFact,
+  isCatalogFact,
+  isEvidenceKind,
+  isInterface,
+  isObject,
+};

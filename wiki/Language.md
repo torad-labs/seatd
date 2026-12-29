@@ -115,7 +115,7 @@ Dots in field names are literal, not property traversal; use `expr.state("a", "b
 ## Stateful monitors and keyed scopes
 
 - **Stateful monitors (`spec(name, { observes, state, initial, states, successStates?, isSealed? })`)**: attach `hot`/`cold` state machines to a program or objective. Each state declares `kind: "hot" | "cold"`, `on` transitions (with optional `guard` and `patch` expressions), and an optional `escape` state. If a run closes while a monitor is in a `hot` state, or fails to reach `successStates` when declared, the monitor flags the violation. Setting `isSealed: true` prevents participant rules from reading the monitor's private state.
-- **Keyed scopes (`scope.keyed(id, { keyField, policy, events, cleanupMs? })`)**: partition concurrent instances of declared events by `keyField` under `"replace-by-key"` (superseding an active key's work with cleanup) or `"reject-duplicate"`.
+- **Keyed scopes (`scope.keyed(id, { keyField, policy, events })`)**: partition concurrent instances of declared events by `keyField` under `"replace-by-key"` (superseding an active key's work with cleanup) or `"reject-duplicate"`.
 
 ## Objective fields
 

@@ -9,16 +9,19 @@ const RETIRE_RETRY_BACKOFF_MS = 50;
 function notifyRetiredAncestors(ctx: SettlementContext, run: string): void {
   ctx.host.changed(run);
   const links = new Links(ctx.store);
-  const visited = new Set<string>([run]);
   let current = links.parent(run)?.id;
-  while (current !== undefined && !visited.has(current)) {
-    visited.add(current);
+  while (current !== undefined) {
     ctx.host.changed(current);
     current = links.parent(current)?.id;
   }
 }
 
-function completeDeferredRetirement(ctx: SettlementContext, run: string): boolean {
+/** Settles a deferred retirement, unless another path finished it first. */
+function finishDeferredRetirement(ctx: SettlementContext, run: string, cleanupError?: unknown): boolean {
+  let result: "proven" | "failed" = "proven";
+  if (cleanupError !== undefined) {
+    result = "failed";
+  }
   return ctx.store.db
     .transaction(() => {
       const latest = ctx.rows.read(run);
@@ -28,38 +31,17 @@ function completeDeferredRetirement(ctx: SettlementContext, run: string): boolea
       if (latest.live !== undefined) {
         const { cut, revision } = ctx.journal.read(run);
         if (cut.cleanup === "pending") {
-          const settled = ctx.journal.commit(run, revision, {
-            input: { kind: "settleCleanup", result: "proven" },
-            at: Date.now(),
-          });
-          if (!settled) {
-            throw new Error("Endpoint changed during deferred cleanup");
-          }
+          ctx.journal.commit(run, revision, { input: { kind: "settleCleanup", result }, at: Date.now() });
         }
       }
       const { isRetiring: _pending, ...cleared } = latest;
-      ctx.rows.save({ ...cleared, isRetired: true, settled: true });
+      ctx.rows.save({
+        ...cleared,
+        ...(cleanupError !== undefined && { fault: latest.fault ?? String(cleanupError) }),
+        isRetired: cleanupError === undefined,
+        settled: true,
+      });
       return true;
-    })
-    .immediate();
-}
-
-function failDeferredRetirement(ctx: SettlementContext, run: string, error: unknown): void {
-  ctx.store.db
-    .transaction(() => {
-      const latest = ctx.rows.read(run);
-      if (!latest || latest.isRetired === true || latest.isRetiring !== true) {
-        return;
-      }
-      const fault = latest.fault ?? String(error);
-      if (latest.live !== undefined && ctx.journal.read(run).cut.cleanup === "pending") {
-        ctx.journal.commit(run, ctx.journal.read(run).revision, {
-          input: { kind: "settleCleanup", result: "failed" },
-          at: Date.now(),
-        });
-      }
-      const { isRetiring: _pending, ...cleared } = latest;
-      ctx.rows.save({ ...cleared, fault, isRetired: false, settled: true });
     })
     .immediate();
 }
@@ -79,11 +61,11 @@ async function retireDeferredOnce(
       minCleanupMs: RETIRE_STEP_MIN_MS,
     });
     if (cleanupError !== undefined) {
-      failDeferredRetirement(ctx, run, cleanupError);
+      finishDeferredRetirement(ctx, run, cleanupError);
       notifyRetiredAncestors(ctx, run);
       return "failed";
     }
-    if (completeDeferredRetirement(ctx, run)) {
+    if (finishDeferredRetirement(ctx, run)) {
       notifyRetiredAncestors(ctx, run);
     }
     return "retired";
@@ -92,7 +74,7 @@ async function retireDeferredOnce(
     if (isRetryableRetirementError(error)) {
       return "pending";
     }
-    failDeferredRetirement(ctx, run, error);
+    finishDeferredRetirement(ctx, run, error);
     notifyRetiredAncestors(ctx, run);
     return "failed";
   }

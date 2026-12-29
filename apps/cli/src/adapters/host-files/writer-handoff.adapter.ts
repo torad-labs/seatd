@@ -1,3 +1,5 @@
+import { codeOf } from "@seatd/protocol/thrown-error";
+
 /** A stale socket after a crash is not a running coordinator. Never send credentials. */
 export async function writerHandoff(path: string): Promise<string | undefined> {
   try {
@@ -13,11 +15,8 @@ export async function writerHandoff(path: string): Promise<string | undefined> {
     socket.terminate();
     return path;
   } catch (error) {
-    if (
-      error instanceof Error &&
-      "code" in error &&
-      (error.code === "ENOENT" || error.code === "ECONNREFUSED")
-    ) {
+    const code = codeOf(error);
+    if (code === "ENOENT" || code === "ECONNREFUSED") {
       return;
     }
     // An uninspectable old writer is not safe to replace.

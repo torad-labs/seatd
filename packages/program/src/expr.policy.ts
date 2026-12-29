@@ -4,7 +4,7 @@ type Scalar = boolean | string | number;
 type StateValue = Scalar | null | readonly StateValue[] | { readonly [key: string]: StateValue };
 type Fields = Readonly<Record<string, StateValue>>;
 
-const TOKEN = /^[a-zA-Z][a-zA-Z0-9_.-]{0,127}$/u;
+const TOKEN: RegExp = /^[a-zA-Z][a-zA-Z0-9_.-]{0,127}$/u;
 const MAX_KEYS = 64;
 const MAX_DEPTH = 8;
 const MAX_ARRAY = 256;
@@ -285,4 +285,4 @@ const expr: {
 };
 
 export type { EvalScope, Expr, Fields, IfOptions, QuantifierOptions, Scalar, StateValue };
-export { expr, isStateValue, isToken, MAX_ARRAY, MAX_DEPTH, MAX_KEYS, validateExpr };
+export { expr, isStateValue, isToken, MAX_ARRAY, MAX_DEPTH, MAX_EXPR_DEPTH, MAX_KEYS, TOKEN, validateExpr };

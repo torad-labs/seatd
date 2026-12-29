@@ -1,21 +1,21 @@
 import { afterAll, expect, test } from "bun:test";
 import { hostProcesses } from "../composition/platform.ts";
-import { stopNamed, stopsUnder } from "./_acp-launch-stops-scene.ts";
+import { stopNamed, stopsUnder, watchOf } from "./_acp-launch-stops-scene.ts";
 import {
   CONVERSATION,
+  COUNTING,
   heard,
   inScene,
   isProcessRunning,
   isRunning,
-  type Launched,
   launchCall,
   ownGroup,
   type Scene,
   STEP,
+  serving,
 } from "./_acp-launch-witness-scene.ts";
 import { endOwned, ownFolder } from "./_acp-owned-processes.ts";
 import type { WitnessLaunches } from "./acp-command-stop.adapter.ts";
-import type { CommandStopResult } from "./acp-session-deps.types.ts";
 
 /*
  * A command stop with its real parts: the hook, the shim, real jobs and the real process table. What a stop answers
@@ -31,25 +31,9 @@ const UNTIL_SEEN_MS = 60_000;
 /** A stop given this long answers a command that does not end as still running, at once. */
 const AT_ONCE_MS = 20;
 const SERVE = "echo ready; exec sleep 600";
-/** Says each stop signal it is sent, and goes on. */
-const COUNTING = "trap 'echo term' TERM; echo ready; while :; do sleep 0.05; done";
 
 function stopsOf(scene: Scene, observeMs: number): WitnessLaunches {
   return stopsUnder({ witnessDir: scene.witness.dir, facts: hostProcesses, observeMs });
-}
-
-/** One call as `agy` makes it, once its job has said it is under way. */
-async function serving(scene: Scene, callId: string, command: string): Promise<Launched> {
-  const child = await launchCall(scene, { callId, command });
-  await heard(child).until("ready");
-  return child;
-}
-
-function pendingOf(result: CommandStopResult): { readonly ended: Promise<boolean> } {
-  if (result.outcome !== "pending") {
-    throw new Error(`the stop answered ${result.outcome}, not pending`);
-  }
-  return result;
 }
 
 test("a stop by the native alias stops the command agy made of the call", async () => {
@@ -112,10 +96,10 @@ test("a command that cleans up after the signal ends late, by itself, and the st
       const endGroup = ownGroup(process, child);
       try {
         const result = await stopNamed(stopsOf(scene, AT_ONCE_MS), "call-late");
-        const pending = pendingOf(result);
+        const ended = watchOf(result);
         expect(isProcessRunning(child.pid)).toBe(true);
         await Bun.write(go, "");
-        expect(await pending.ended).toBe(true);
+        expect(await ended).toBe(true);
         await child.exited;
         // Its own exit, with its own code: nothing forced it.
         expect(child.exitCode).toBe(0);
@@ -142,25 +126,14 @@ test("a second and a third stop of a command still running signal it no more, an
       await said.until("term");
       const third = await stopNamed(stops, target);
       expect([first.outcome, second.outcome, third.outcome]).toEqual(["pending", "pending", "pending"]);
-      expect(pendingOf(second).ended).toBe(pendingOf(first).ended);
-      expect(pendingOf(third).ended).toBe(pendingOf(first).ended);
+      expect(watchOf(second)).toBe(watchOf(first));
+      expect(watchOf(third)).toBe(watchOf(first));
       expect(isProcessRunning(child.pid)).toBe(true);
       endGroup();
-      expect(await pendingOf(first).ended).toBe(true);
+      expect(await watchOf(first)).toBe(true);
       expect((await said.rest()).split("\n").filter((line) => line === "term")).toHaveLength(1);
     } finally {
       endGroup();
     }
-  });
-});
-
-test("a command that ended by itself is found not running, and nothing is signalled", async () => {
-  await inScene(PLAIN, async (scene) => {
-    const child = await launchCall(scene, { callId: "call-done", command: "echo ready" });
-    await child.exited;
-    const result = await stopNamed(stopsOf(scene, UNTIL_SEEN_MS), "call-done");
-    expect(result).toEqual({ outcome: "none" });
-    expect(child.exitCode).toBe(0);
-    expect(child.signalCode).toBeNull();
   });
 });

@@ -1,12 +1,13 @@
+import { messageOf } from "@seatd/protocol/thrown-error";
 import type { JsonRecord } from "./acp.types.ts";
 import { atChangeBoundary } from "./acp-change-boundary.service.ts";
 import { CLOSED_BEFORE_ANSWER } from "./acp-control.policy.ts";
 import { controlError, controlOk } from "./acp-control-frames.policy.ts";
-import { describeError } from "./acp-error.policy.ts";
 import { stringField, wireObject } from "./acp-json.policy.ts";
 import { rediscoverSkills } from "./acp-session-commands.service.ts";
 import { loadClaudeMemory } from "./acp-session-context.service.ts";
 import { untilNoOpen } from "./acp-session-detach.service.ts";
+import type { Asked } from "./acp-session-immediate.service.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
 import { addPlace, moveWorkPlace, startSettingsOf } from "./acp-session-places.service.ts";
 
@@ -20,11 +21,6 @@ import { addPlace, moveWorkPlace, startSettingsOf } from "./acp-session-places.s
  * folder it was launched in, as `CLAUDE_PROJECT_DIR` says. A folder the person does not trust yet is answered
  * `needs_trust`: Desktop asks them, and asks again with what they said.
  */
-
-interface Asked {
-  readonly requestId: string;
-  readonly request: JsonRecord;
-}
 
 /** A control or an invisible character: a path that has one is not the path the person reads. */
 const HIDDEN_CHARACTER = /[\p{Cc}\p{Cf}]/u;
@@ -66,10 +62,10 @@ async function atFolderBoundary(
       state.deps.writeLine(controlOk(asked.requestId, reply));
     } catch (error: unknown) {
       const name = stringField(asked.request, "subtype") ?? "";
-      state.deps.writeLine(controlError(asked.requestId, `${name}: ${describeError(error)}`));
+      state.deps.writeLine(controlError(asked.requestId, `${name}: ${messageOf(error)}`));
     }
   };
-  if (live?.connection.atIdle === undefined) {
+  if (live === undefined) {
     await commit();
     return;
   }
@@ -175,7 +171,7 @@ async function moveTo(state: AcpSessionState, folder: string): Promise<JsonRecor
   }
   await loadClaudeMemory(state);
   await rediscoverSkills(state).catch((error: unknown): void => {
-    state.deps.log(`seatd-pipe: could not read the skills of ${folder}: ${describeError(error)}`);
+    state.deps.log(`seatd-pipe: could not read the skills of ${folder}: ${messageOf(error)}`);
   });
   return movedTo(folder, true);
 }
@@ -194,7 +190,7 @@ async function moveSession(state: AcpSessionState, asked: Asked): Promise<void> 
     }
     reply = destination;
   } catch (error: unknown) {
-    state.deps.writeLine(controlError(asked.requestId, `set_cwd: ${describeError(error)}`));
+    state.deps.writeLine(controlError(asked.requestId, `set_cwd: ${messageOf(error)}`));
     return;
   }
   if (!state.isClosed) {

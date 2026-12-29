@@ -1,3 +1,4 @@
+import { messageOf } from "@seatd/protocol/thrown-error";
 import { listRowIdsSync, removeRowSync } from "../adapters/host-files/launch-carry-files.adapter.ts";
 import { isOwnerProven, isRefused } from "./acp-carried-claims.adapter.ts";
 import {
@@ -26,7 +27,6 @@ import { retireFolder } from "./acp-carried-retire.adapter.ts";
 import { statesOf, watch } from "./acp-carried-states.adapter.ts";
 import { releaseFolders, takeOverFolders } from "./acp-carried-takeover.adapter.ts";
 import { hasLostIn, noteRow, noteRowEnded } from "./acp-carried-unkept.adapter.ts";
-import { describeError } from "./acp-error.policy.ts";
 import type {
   CarriedFound,
   CarriedLaunches,
@@ -133,7 +133,7 @@ function forget(runtime: Runtime, rowId: string): boolean {
   try {
     removeRowSync(held.kept.dir, rowId);
   } catch (error: unknown) {
-    runtime.options.log(`seatd-pipe: a row's record could not be removed (${describeError(error)})`);
+    runtime.options.log(`seatd-pipe: a row's record could not be removed (${messageOf(error)})`);
   }
   held.kept.members.delete(rowId);
   runtime.descriptions.delete(rowId);

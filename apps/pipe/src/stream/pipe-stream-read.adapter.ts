@@ -1,5 +1,6 @@
 import { PipeStreamV2Decoder } from "@seatd/protocol/pipe-stream";
 import type { PipeStreamV2Frame } from "@seatd/protocol/pipe-stream.types";
+import { messageOf } from "@seatd/protocol/thrown-error";
 import { openPipeJournalReader } from "../adapters/host-files/pipe-journal-reader.adapter.ts";
 import { trustedPipeStreamV2Socket } from "../adapters/host-files/pipe-stream-socket-bind.adapter.ts";
 import {
@@ -39,13 +40,6 @@ interface LiveReaderState {
   problem: string | undefined;
   hasSnapshotPending: boolean;
   pendingSnapshotLine: Uint8Array;
-}
-
-function errorMessageOf(error: unknown): string {
-  if (error instanceof Error) {
-    return error.message;
-  }
-  return String(error);
 }
 
 function formatSnapshotLine(snapshot: object): Uint8Array {
@@ -123,7 +117,7 @@ async function readFromJournalDisk(
     }
     return EXIT_OK;
   } catch (error: unknown) {
-    await sayError(`cannot read journal at ${directory}: ${errorMessageOf(error)}`);
+    await sayError(`cannot read journal at ${directory}: ${messageOf(error)}`);
     return EXIT_FAILED;
   }
 }
@@ -145,7 +139,7 @@ function writeOut(socket: Bun.Socket, state: LiveReaderState, write: () => Promi
     .then(write)
     .then(() => socket.resume())
     .catch((error: unknown) => {
-      state.problem = errorMessageOf(error);
+      state.problem = messageOf(error);
       socket.terminate();
     });
 }
@@ -153,9 +147,7 @@ function writeOut(socket: Bun.Socket, state: LiveReaderState, write: () => Promi
 function consumeLiveChunk(socket: Bun.Socket, chunk: Uint8Array, state: LiveReaderState): void {
   let bodyChunk = chunk;
   if (state.hasSnapshotPending) {
-    const merged = new Uint8Array(state.pendingSnapshotLine.byteLength + chunk.byteLength);
-    merged.set(state.pendingSnapshotLine, 0);
-    merged.set(chunk, state.pendingSnapshotLine.byteLength);
+    const merged = new Uint8Array(Bun.concatArrayBuffers([state.pendingSnapshotLine, chunk]));
     const newline = merged.indexOf(LINE_FEED);
     if (newline === -1) {
       state.pendingSnapshotLine = merged;
@@ -272,7 +264,7 @@ async function readPipeStreamV2Command(args: readonly string[]): Promise<ReadV2E
     await sink.close();
     return code;
   } catch (error: unknown) {
-    await sayError(`cannot read journal at ${parsed.directory}: ${errorMessageOf(error)}`);
+    await sayError(`cannot read journal at ${parsed.directory}: ${messageOf(error)}`);
     return EXIT_FAILED;
   }
 }

@@ -1,6 +1,6 @@
-import { type CheckObjective, compileReactions, confinedEndpoint } from "@seatd/program/reactions";
+import { type CheckObjective, confinedEndpoint, type ProgramPlan } from "@seatd/program/reactions";
 import { ECHO } from "../src/run/_guest.ts";
-import { TIMEOUT_MS } from "./_batch.ts";
+import { plan, TIMEOUT_MS } from "./_batch.ts";
 
 // All fixture fields fit in one unsigned LEB byte.
 function field(hex: string): string {
@@ -34,7 +34,7 @@ const SPIN = transform("0003400c000b20000b");
 
 interface Submission {
   action: "run";
-  plan: ReturnType<typeof compileReactions>;
+  plan: ProgramPlan;
   objective: CheckObjective;
   subject: string;
 }
@@ -45,18 +45,7 @@ function submission(bytes: Uint8Array, subject: string): Submission {
     timeoutMs: TIMEOUT_MS,
     endpoint: confinedEndpoint({ id: "filter", bytes, cleanupMs: 5000 }),
   };
-  const plan = compileReactions(
-    "filter",
-    [
-      { id: "apply", when: "program.started", intent: "transform" },
-      { id: "accept", when: "check.passed", intent: "success" },
-      { id: "reject", when: "check.failed", intent: "failure" },
-      { id: "resolve", when: "check.unknown", intent: "uncertain" },
-      { id: "expire", when: "check.expired", intent: "expired" },
-    ],
-    { objective },
-  );
-  return { action: "run", plan, objective, subject };
+  return { action: "run", plan: plan("filter", objective), objective, subject };
 }
 
 export { importing, PROBE, SPIN, submission };

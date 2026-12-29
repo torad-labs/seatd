@@ -122,7 +122,6 @@ function panePaint(
   const paneLabel = `${CSI}${rect.y + 1};${rect.x + 1}H${color}${label(`${marker} ${rect.seat} | ${view.activity}`, rect.cols).padEnd(rect.cols)}${CSI}0m`;
   const painted = paintWorkspacePane({
     pane: { col: rect.x, row: rect.y + 1, cols: rect.cols, rows: rect.rows },
-    terminal: options.size,
     screen: {
       cells: view.screen.cells(),
       cursor: view.screen.cursor(),

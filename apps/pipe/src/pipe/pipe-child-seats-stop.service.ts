@@ -1,9 +1,9 @@
 import { err as errOf, type Result } from "@seatd/protocol/protocol-result";
+import { messageOf } from "@seatd/protocol/thrown-error";
 import type { ObservedExit } from "@seatd/protocol/verb-kill-episode";
 import { parseStopSeatRequest, stopTaskAckLine, stopTaskErrorLine } from "./pipe-child-seats.policy.ts";
 import type { ChildSeatClient, EpisodeStop, WatcherState } from "./pipe-child-seats.types.ts";
 import { endTaskByAnswer } from "./pipe-child-seats-end.service.ts";
-import { describeError } from "./pipe-relay-framing.policy.ts";
 
 /*
  * Desktop's `stop_task` for a child seat, sent to the daemon as a Stop of that exact episode. Delivery is acknowledged
@@ -66,7 +66,7 @@ function refuseStop(state: WatcherState, { requestId, seat }: EpisodeStop, reaso
 
 function sendStop(state: WatcherState, client: ChildSeatClient, stop: EpisodeStop): void {
   void deliverStop(state, client, stop).catch((error: unknown) => {
-    state.onError?.(`seatd-pipe: failed to stop child seat ${stop.seat}: ${describeError(error)}`);
+    state.onError?.(`seatd-pipe: failed to stop child seat ${stop.seat}: ${messageOf(error)}`);
   });
 }
 
@@ -77,7 +77,7 @@ async function deliverStop(state: WatcherState, client: ChildSeatClient, stop: E
   try {
     outcome = await client.killEpisode(episodeId);
   } catch (error: unknown) {
-    outcome = errOf(describeError(error));
+    outcome = errOf(messageOf(error));
   } finally {
     releaseStopInFlight(state, seat);
   }

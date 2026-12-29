@@ -1,7 +1,7 @@
 import type { SeatdClient } from "@seatd/client/seatd-client";
+import { messageOf } from "@seatd/protocol/thrown-error";
 import { WORKSPACE_LIMITS, type Workspace, type WorkspaceEdit } from "@seatd/protocol/workspace.types";
 import type { CliEnvironment } from "../cli/cli-environment.types.ts";
-import { detailOf } from "../session/attach-end.policy.ts";
 import { launchWorkspaceSeat } from "./workspace-operations.service.ts";
 import { WorkspacePromptInput } from "./workspace-prompt-input.policy.ts";
 import type { WorkspacePromptSequence } from "./workspace-prompt-sequence.policy.ts";
@@ -48,7 +48,10 @@ function readLaunch(text: string): {
     throw new Error("argv must be an array of literal strings.");
   }
   let workDir: string | undefined;
-  if ("workDir" in parsed && typeof parsed.workDir === "string") {
+  if ("workDir" in parsed) {
+    if (typeof parsed.workDir !== "string") {
+      throw new Error("workDir must be the path of a folder, as text.");
+    }
     ({ workDir } = parsed);
   }
   const { seat, argv } = parsed;
@@ -232,7 +235,7 @@ class WorkspacePrompts {
       );
     } catch (error) {
       throw new Error(
-        `The layout changed; launched seat ${launch.seat} remains reachable with seatd attach. ${detailOf(error)}`,
+        `The layout changed; launched seat ${launch.seat} remains reachable with seatd attach. ${messageOf(error)}`,
         { cause: error },
       );
     }

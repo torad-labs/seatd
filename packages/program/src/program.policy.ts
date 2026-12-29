@@ -17,15 +17,13 @@ import type {
   Source,
   SpecMonitor,
 } from "./program.types.ts";
+import { checkChoiceContext, possibleFromIntent, validatePatch } from "./program-checks.policy.ts";
 import {
-  checkChoiceContext,
-  checkReads,
-  maximum,
-  name,
-  possibleFromIntent,
-  record,
-  validatePatch,
-} from "./program-checks.policy.ts";
+  checkExitReads,
+  MAX_PROGRAM_FIELDS,
+  requireBoundedRecord,
+  requireToken,
+} from "./program-input-checks.policy.ts";
 import { acknowledgement, enqueueDestinations, isSuccessfulStop } from "./proof-events.policy.ts";
 import {
   checkEmitAcyclicity,
@@ -41,12 +39,12 @@ function bind<T extends { id: string; when: string }>(
   ids: Set<string>,
   options: { events: Map<string, Shape> },
 ): Map<string, T> {
-  if (!Array.isArray(rules) || rules.length > maximum) {
+  if (!Array.isArray(rules) || rules.length > MAX_PROGRAM_FIELDS) {
     throw new Error("Expected bounded rules");
   }
   const rows = new Map<string, T>();
   for (const rule of rules) {
-    name(rule.id);
+    requireToken(rule.id);
     if (ids.has(rule.id) || rows.has(rule.when) || !options.events.has(rule.when)) {
       throw new Error(`${rule.id} → ${rule.when}: duplicate or undeclared rule`);
     }
@@ -160,7 +158,7 @@ function checkRuleExits(
 ): void {
   for (const exit of possibleFromIntent(rule.intent, reducer, rule.id)) {
     try {
-      checkReads(exit, source.initial, { spec, when: rule.when });
+      checkExitReads(exit, source.initial, { spec, when: rule.when });
     } catch (error) {
       if (!(error instanceof Error)) {
         throw error;
@@ -222,7 +220,7 @@ function declaredClusters(source: Source, objective: CheckObjective): readonly C
   return union("cluster", [...objective.clusters, ...(source.clusters ?? [])], (unit) => unit.name);
 }
 function checkInitial(source: Source): void {
-  record(source.initial);
+  requireBoundedRecord(source.initial);
   for (const value of Object.values(source.initial)) {
     if (!isStateValue(value)) {
       throw new Error("Expected bounded JSON initial state");
@@ -240,7 +238,7 @@ function indexProgram(
     readonly extraCaps?: readonly Capability[];
   },
 ): Indexes {
-  name(source.name);
+  requireToken(source.name);
   const events = vocabulary(spec, source.schemas);
   checkInitial(source);
   const { controllers, interests, reducers } = buildTables(source, spec, events);
@@ -274,12 +272,9 @@ function indexProgram(
     checkClusterProgress({ ...index, objective: options.objective }, spec, allScopes);
   }
   checkCompletion(index, spec, allScopes);
-  const outcomesByAction = new Map<string, readonly string[]>(
-    Object.entries(spec.effects).map(([action, effect]) => [action, Object.keys(effect.outcomes)]),
-  );
   const roots = seedQueue(allScopes).map((seed) => seed.event);
   const allMonitors = [...(source.specs ?? []), ...(options.extraSpecs ?? [])];
-  const specs = validateMonitors(allMonitors, { roots, events, controllers, outcomesByAction });
+  const specs = validateMonitors(allMonitors, { roots, events, controllers, contract: spec });
   return { ...index, actions, specs };
 }
 

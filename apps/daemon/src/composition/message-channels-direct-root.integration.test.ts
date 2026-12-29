@@ -1,6 +1,5 @@
 import { expect, test } from "@seatd/host/_seated-tests";
 import {
-  hostPidDomain,
   inbox,
   mismatchIdentityFields,
   processWithEnvironment,
@@ -9,19 +8,14 @@ import {
 import { hostObserver } from "#adapters/transcripts/_process-scope-fixtures.ts";
 import {
   claudeTranscriptPath,
-  seatNamed,
   withAsyncHome,
   writeFile,
 } from "#adapters/transcripts/_transcript-locator-fixtures.ts";
 import { holdRollouts } from "#adapters/transcripts/_transcript-rollouts.ts";
-import type { createProcessObserver } from "#adapters/transcripts/process-observation.adapter.ts";
-import { createTranscriptAdapter } from "#adapters/transcripts/transcript.adapter.ts";
-import { builtInProfileOf } from "#features/harnesses/configured-profile.policy.ts";
-import { createSessionBindingRepositoryMemory } from "#features/sessions/session-binding.repository.memory.ts";
-import { claudeStartForms } from "./_message-channel-fixtures.ts";
-import { createMessageChannels } from "./message-channels.ts";
+import type { ProcessObserver } from "#adapters/transcripts/process-observation.types.ts";
+import type { SeatProcess } from "#adapters/transcripts/transcript-locator.adapter.ts";
+import { OWNED_ROOT_KEY, ownedRootMessaging } from "./_message-channel-fixtures.ts";
 
-const OWNED_ROOT_KEY = "SEATD_TEST_ROOT";
 const CHILD_ROLE_KEY = "SEATD_TEST_CHILD_ROLE";
 const PROCESS_PID_FIELD = "runnerPid";
 const PROCESS_START_FIELD = "runnerStart";
@@ -37,7 +31,7 @@ const RECORD_ROOT_CASES = [
 ] as const;
 
 function childWithRole(
-  observer: ReturnType<typeof createProcessObserver>,
+  observer: ProcessObserver,
   owner: { readonly pid: number; readonly startedAtMs: number },
   role: string,
 ): { readonly pid: number; readonly identity: string } {
@@ -62,58 +56,20 @@ function childWithRole(
 
 function directRootMessaging(
   home: string,
-  observer: ReturnType<typeof createProcessObserver>,
-  process: { readonly pid: number; readonly startedAtMs: number },
+  observer: ProcessObserver,
+  process: SeatProcess,
   launchRoot: string,
-): {
-  readonly seat: ReturnType<typeof seatNamed>;
-  readonly sessions: ReturnType<typeof createTranscriptAdapter>;
-  readonly channel: ReturnType<typeof createMessageChannels>;
-} {
-  const template = `\${${OWNED_ROOT_KEY}}`;
-  const layout = {
-    format: "processRecords" as const,
-    recordsDir: `${template}/.claude/sessions`,
-    projectsDir: `${template}/.claude/projects`,
-    pidField: PROCESS_PID_FIELD,
-    procStartField: PROCESS_START_FIELD,
-    procStartForms: claudeStartForms(),
-  };
-  const seat = seatNamed("direct-root");
-  const sessions = createTranscriptAdapter({
-    homeDir: home,
-    processObserver: observer,
-    sessionBindings: createSessionBindingRepositoryMemory(),
-    getDeclaration: () => ({
+): ReturnType<typeof ownedRootMessaging> {
+  return ownedRootMessaging(
+    { home, observer, process, launchRoot },
+    {
+      seat: "direct-root",
       provider: "configured-direct",
-      workDir: home,
-      harnessSessionId: OWNED_SESSION,
-    }),
-    layoutOf: () => layout,
-    getLaunchEnv: () => ({ [OWNED_ROOT_KEY]: launchRoot }),
-    getProcess: () => process,
-    listSeatProcesses: () => [],
-  });
-  return {
-    seat,
-    sessions,
-    channel: createMessageChannels({
-      clock: { now: () => 0 },
-      homeDir: home,
-      observer,
-      pidDomain: hostPidDomain(),
-      sessions,
-      isPipeSeat: () => true,
-      processOf: () => process,
-      envOf: () => ({ [OWNED_ROOT_KEY]: launchRoot }),
-      harnessOf: () => ({
-        ...builtInProfileOf("claude"),
-        transcripts: layout,
-        messageChannel: "claudePeer",
-        messagePacing: { minIntervalMs: 1, duplicateWindowMs: 0, maxOutstanding: 1 },
-      }),
-    }),
-  };
+      sessionId: OWNED_SESSION,
+      pidField: PROCESS_PID_FIELD,
+      procStartField: PROCESS_START_FIELD,
+    },
+  );
 }
 
 function afterStaleIdentity(
@@ -129,7 +85,6 @@ function afterStaleIdentity(
     kind: world.channel.prepare(
       {
         recipient: world.seat,
-        sender: "host",
         messageId: "stale-identity",
         text: OWNED_MESSAGE,
         session: undefined,
@@ -181,7 +136,6 @@ test.each(RECORD_ROOT_CASES)(
           const prepared = world.channel.prepare(
             {
               recipient: world.seat,
-              sender: "host",
               messageId: `direct-root-message-${toolChildren}`,
               text: OWNED_MESSAGE,
               session: undefined,
@@ -234,7 +188,6 @@ test("transcript inspection and native messaging retain a direct root regardless
         const prepared = world.channel.prepare(
           {
             recipient: world.seat,
-            sender: "host",
             messageId: `direct-root-message-${toolChildren}`,
             text: OWNED_MESSAGE,
             session: undefined,

@@ -1,5 +1,6 @@
 import { PLACEMENT_VARIABLES, placedScopeOf } from "@seatd/host/scope-variables";
 import { type BuildIdentity, ownBuildIdentity, starterBuildEntry } from "@seatd/protocol/build-identity";
+import { COMPILED_MODULE_ROOT, isMulticallBinary } from "@seatd/protocol/compiled-program";
 import { ROOT_VARIABLE } from "@seatd/protocol/root-folder";
 import { DATABASE_CHECKPOINT_FLAG } from "#adapters/sqlite/database-checkpoint-child.adapter.ts";
 import { SEAT_READER_FLAG } from "#adapters/transcripts/seat-reader-child.adapter.ts";
@@ -7,26 +8,18 @@ import type { AbsolutePath } from "#kernel/absolute-path.ts";
 import type { ChildLaunch } from "#kernel/child-launch.ts";
 import { isScopeOfRoot, parseScopeName, type ScopeRoot } from "#kernel/scope-name.ts";
 
-declare const SEATD_MULTICALL: boolean | undefined;
-
 /*
  * How the daemon starts a program of its own build: run compiled, the program's executable beside the daemon's, or
  * the multi-call `seatd` binary itself with its applet subcommand; run from source, Bun on the program's entry in the
  * source tree.
  */
 
-/** A compiled daemon's own modules sit under this root inside its executable. */
-const COMPILED_MODULE_ROOT = "/$bunfs/";
 /** The source tree's apps folder, from this file's folder. */
 const APPS_FROM_HERE = "../../..";
 const STANDALONE_DAEMON_NAME = "seatd-daemon";
 
 /** This daemon's build, which `builds` answers, its `--version` prints and its seat readers are told. */
 const DAEMON_BUILD: BuildIdentity = ownBuildIdentity(Bun.version);
-
-function isMulticallBinary(): boolean {
-  return typeof SEATD_MULTICALL === "boolean" && SEATD_MULTICALL;
-}
 
 /** A program of the daemon's build. */
 interface OwnProgram {

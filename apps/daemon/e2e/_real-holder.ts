@@ -1,6 +1,16 @@
 import { onTestFinished } from "bun:test";
 import { reapWithThisRun } from "@seatd/host/_holder-reaper";
+import { createMemoryLogger } from "@seatd/host/logger.memory";
+import { createSystemClock } from "@seatd/host/system-clock.adapter";
+import { createTerminalHolderAdapter } from "#adapters/terminal-holder/terminal-holder.adapter.ts";
 import { hostFacts } from "#adapters/transcripts/_process-scope-fixtures.ts";
+import { holderLaunch } from "#composition/own-build.ts";
+import type { TerminalHolder } from "#features/seats/terminal-holder.port.ts";
+import type { AbsolutePath } from "#kernel/absolute-path.ts";
+import type { Logger } from "#kernel/logger.port.ts";
+import { within } from "../../holder/e2e/_running-holder.ts";
+import type { Cleanups } from "./_cleanups.ts";
+import { type BootedDaemon, bootDaemon, type DaemonHome } from "./_harness.ts";
 
 /*
  * The real terminal holder, `seatd-holder`, run from its source on a test's own root, beside the feature
@@ -8,8 +18,6 @@ import { hostFacts } from "#adapters/transcripts/_process-scope-fixtures.ts";
  */
 
 const HOLDER_MAIN = `${import.meta.dir}/../../holder/src/main.ts`;
-/** How long the holder has to say it listens, and a process to end once it is told to. */
-const WAIT_MS = 8000;
 /** How often a wait asks again. */
 const POLL_MS = 20;
 /** How long a process stopped by its identity has to end on SIGTERM before it is killed. */
@@ -26,8 +34,21 @@ async function collect(
   }
 }
 
+/** Test children must be reaped even when readiness or graceful termination times out. */
+async function stopStartedHolder(holder: Bun.Subprocess<"ignore", "ignore", "pipe">): Promise<void> {
+  // Once Bun has reaped the holder, its pid may be another process's.
+  if (holder.exitCode === null && holder.signalCode === null) {
+    await stopHolderProcess(holder.pid);
+  }
+  await holder.exited;
+}
+
+function identityIn(pid: number, start: unknown): string {
+  return `${pid}@${encodeURIComponent(JSON.stringify(start))}`;
+}
+
 /** Signals `pid`. A process that ended a moment ago, as one its reaper just ended, has nothing left to signal. */
-function signalIfThere(pid: number, signal: "SIGTERM" | "SIGKILL"): void {
+export function signalIfThere(pid: number, signal: "SIGTERM" | "SIGKILL" | "SIGCONT"): void {
   try {
     process.kill(pid, signal);
   } catch (error: unknown) {
@@ -37,60 +58,12 @@ function signalIfThere(pid: number, signal: "SIGTERM" | "SIGKILL"): void {
   }
 }
 
-/** Test children must be reaped even when readiness or graceful termination times out. */
-async function stopStartedHolder(holder: Bun.Subprocess<"ignore", "ignore", "pipe">): Promise<void> {
-  if (holder.exitCode !== null) {
-    await holder.exited;
-    return;
-  }
-  holder.kill("SIGTERM");
-  try {
-    await within(holder.exited, "the holder to exit");
-  } catch (gracefulError: unknown) {
-    holder.kill("SIGKILL");
-    try {
-      await within(holder.exited, "the killed holder to exit");
-    } catch (killError: unknown) {
-      throw new Error(
-        `the holder did not exit after SIGTERM (${String(gracefulError)}) or SIGKILL (${String(killError)})`,
-        { cause: killError },
-      );
-    }
-    process.stderr.write(
-      `real-holder did not exit gracefully on SIGTERM (${String(gracefulError)}); killed with SIGKILL\n`,
-    );
-  }
-}
-
-function identityIn(pid: number, start: unknown): string {
-  return `${pid}@${encodeURIComponent(JSON.stringify(start))}`;
-}
-
 /** One holder process on a root. */
 export interface RealHolder {
   /** The holder's process. */
   readonly pid: number;
-  /** The holder's log lines so far, which are JSON. */
-  logs(): string;
   /** Ends this test's holder and waits for its exit, forcing it if a graceful stop times out. */
   stop(): Promise<void>;
-}
-
-/** Fails with `what` when `promise` has not settled in time. */
-export function within<T>(promise: Promise<T>, what: string): Promise<T> {
-  return new Promise<T>((settle: (value: T) => void, fail: (reason: Error) => void): void => {
-    const timer = setTimeout((): void => fail(new Error(`timed out waiting for ${what}`)), WAIT_MS);
-    promise.then(
-      (value: T): void => {
-        clearTimeout(timer);
-        settle(value);
-      },
-      (reason: unknown): void => {
-        clearTimeout(timer);
-        fail(new Error(`failed waiting for ${what}: ${String(reason)}`));
-      },
-    );
-  });
 }
 
 /**
@@ -137,9 +110,38 @@ export async function startRealHolder(root: string): Promise<RealHolder> {
   }
   return {
     pid: holder.pid,
-    logs: (): string => sink.text,
     stop: (): Promise<void> => stopStartedHolder(holder),
   };
+}
+
+/** The holder on the root, reached as a daemon outside systemd reaches it: one that finds none starts one. */
+export function holderReachedOn(
+  rootDir: AbsolutePath,
+  logger: Logger = createMemoryLogger(),
+): () => TerminalHolder {
+  return () =>
+    createTerminalHolderAdapter({
+      rootDir,
+      isManaged: false,
+      holderMissing: "seatd-holder.service is not running",
+      launch: holderLaunch(rootDir, []),
+      clock: createSystemClock(),
+      logger,
+    });
+}
+
+/** A daemon over the home's database file whose seats run in the holder on its root. It stops after the test. */
+export async function bootOverRealHolder(
+  cleanups: Cleanups,
+  home: DaemonHome,
+  options: { readonly logger?: Logger } = {},
+): Promise<BootedDaemon> {
+  const holder = holderReachedOn(home.rootDir, options.logger);
+  const daemon = await bootDaemon(home, { storage: "sqlite-file", holder });
+  cleanups.add(async () => {
+    await daemon.stop();
+  });
+  return daemon;
 }
 
 /**

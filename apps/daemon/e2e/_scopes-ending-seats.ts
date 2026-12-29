@@ -19,19 +19,12 @@ export function scopesEndingSeats(
   const inScope = new Map<ScopeName, SeatProcess>();
   return {
     scopes: {
-      capabilities: scopes.capabilities,
-      variables: scopes.variables,
-      reclaimCommandOf: (ended: readonly ScopeName[]): string => scopes.reclaimCommandOf(ended),
-      prepare: (...args: Parameters<SeatScopes["prepare"]>): ReturnType<SeatScopes["prepare"]> =>
-        scopes.prepare(...args),
+      ...scopes,
       stop: (scope: ScopeName): Promise<ScopeStopOutcome> => {
         inScope.get(scope)?.signal("SIGKILL");
         inScope.delete(scope);
         return scopes.stop(scope);
       },
-      membership: scopes.membership,
-      listSurvivors: (timeoutMs: number): ReturnType<SeatScopes["listSurvivors"]> =>
-        scopes.listSurvivors(timeoutMs),
     },
     launcher: {
       spawn: async (spec: ProcessSpec): ReturnType<SeatLauncher["spawn"]> => {

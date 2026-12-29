@@ -1,6 +1,9 @@
+import type { Fields } from "@seatd/protocol/pipe-interfaces.types";
+import { isObject } from "@seatd/protocol/pipe-interfaces-catalog";
 import { err, ok, type Result } from "@seatd/protocol/protocol-result";
-import { pathInRoot } from "@seatd/protocol/root-folder";
+import { pathInRoot, ROOT_FILE } from "@seatd/protocol/root-folder";
 import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
+import { messageOf } from "@seatd/protocol/thrown-error";
 import { describeVariableConflict, readVariable } from "@seatd/protocol/variable-names";
 import type { Environment } from "./cli-environment.types.ts";
 
@@ -14,15 +17,12 @@ import type { Environment } from "./cli-environment.types.ts";
  * the judge of everything else (docs/harness-profiles.md section 3).
  */
 
-type Fields = Readonly<Record<string, unknown>>;
-
 interface ProfilesFile {
   readonly path: string;
   /** The file's text, or undefined when there is no file. */
   readonly text: string | undefined;
 }
 
-const HARNESS_PROFILES_FILE = "harness-profiles.json";
 /**
  * The executables of the profiles seatd ships, by the name a file entry may patch each one by: its provider and its
  * executable's name, which are the same word.
@@ -42,20 +42,9 @@ const PATTERN_KEYS: ReadonlySet<string> = new Set(["source", "flags"]);
 const STRAY_SEGMENTS: ReadonlySet<string> = new Set(["", ".", ".."]);
 const SESSION_PLACEHOLDER = "{session}";
 
-function isFields(value: unknown): value is Fields {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function messageOf(error: unknown): string {
-  if (error instanceof Error) {
-    return error.message;
-  }
-  return String(error);
-}
-
 /** Where the daemon reads its profiles file in `root`. */
 function profilesFilePathIn(root: string): string {
-  return pathInRoot(root, HARNESS_PROFILES_FILE);
+  return pathInRoot(root, ROOT_FILE.harnessProfiles);
 }
 
 function nameIn(value: unknown, at: string): Result<string, string> {
@@ -70,7 +59,7 @@ function executableNameOf(raw: unknown): Result<string | undefined, string> {
   if (raw === undefined) {
     return ok(undefined);
   }
-  if (!isFields(raw)) {
+  if (!isObject(raw)) {
     return nameIn(raw, "executable");
   }
   switch (raw.kind) {
@@ -120,7 +109,7 @@ function patternError(value: unknown, at: string): string | undefined {
       .map((element, index) => patternError(element, `${at}[${index}]`))
       .find((found) => found !== undefined);
   }
-  if (!isFields(value)) {
+  if (!isObject(value)) {
     return undefined;
   }
   if (typeof value.source === "string" && Object.keys(value).every((key) => PATTERN_KEYS.has(key))) {
@@ -133,7 +122,7 @@ function patternError(value: unknown, at: string): string | undefined {
 
 /** Why a `sessionFiles` path names no session's file or leaves its folder, or undefined when it does neither. */
 function sessionFilesError(transcripts: unknown): string | undefined {
-  if (!isFields(transcripts) || transcripts.format !== "sessionFiles") {
+  if (!isObject(transcripts) || transcripts.format !== "sessionFiles") {
     return undefined;
   }
   const { path } = transcripts;
@@ -159,7 +148,7 @@ function isProviderTaken(provider: unknown): boolean {
 /** The entry's executable over that of the profile it patches: an object merges field by field, as the daemon merges. */
 function mergedExecutable(entry: Fields, known: ReadonlyMap<string, unknown>): unknown {
   const { provider, executable } = entry;
-  if (!isFields(executable)) {
+  if (!isObject(executable)) {
     return executable;
   }
   const patched = [provider, executable.name, executable.basename].find(
@@ -169,7 +158,7 @@ function mergedExecutable(entry: Fields, known: ReadonlyMap<string, unknown>): u
     return executable;
   }
   const declared = known.get(patched);
-  if (!isFields(declared)) {
+  if (!isObject(declared)) {
     return executable;
   }
   return { ...declared, ...executable };
@@ -186,7 +175,7 @@ interface DeclaredEntry {
  * entry patches the profile it names by provider or by executable; any other declares a new profile, which needs both.
  */
 function judgeEntry(entry: unknown, known: ReadonlyMap<string, unknown>): Result<DeclaredEntry, string> {
-  if (!isFields(entry)) {
+  if (!isObject(entry)) {
     return err("must be an object");
   }
   const merged = mergedExecutable(entry, known);
@@ -227,7 +216,7 @@ function judgeEntries(text: string, known: Map<string, unknown>): Result<number,
   for (const [index, entry] of parsed.entries()) {
     const declared = judgeEntry(entry, known);
     if (!declared.ok) {
-      const label = (isFields(entry) && typeof entry.provider === "string" && entry.provider) || "?";
+      const label = (isObject(entry) && typeof entry.provider === "string" && entry.provider) || "?";
       return err(`profile ${index + 1} (${label}): ${declared.error}`);
     }
     const { names, executable } = declared.value;
@@ -266,5 +255,4 @@ function judgeProfiles(input: {
   return ok(`${sources}, and ${configured.value} configured profile(s) in ${input.file.path}`);
 }
 
-export type { ProfilesFile };
 export { judgeProfiles, profilesFilePathIn };

@@ -13,7 +13,7 @@ import { permissionScopeOf } from "../acp/acp-permission-scope.policy.ts";
  * program's arguments.
  */
 
-type RealPlaceOf = ((path: string) => string | undefined) | undefined;
+type RealPlaceOf = (path: string) => string | undefined;
 
 interface FolderBinding {
   /** The write as it was taken. */
@@ -48,7 +48,7 @@ function realOf(entry: string, home: string | undefined, realPlaceOf: RealPlaceO
   if (folder === undefined) {
     return undefined;
   }
-  return realPlaceOf?.(folder);
+  return realPlaceOf(folder);
 }
 
 function launchPlacesOf(
@@ -58,7 +58,7 @@ function launchPlacesOf(
   const launchPlaces = new Map<string, string | undefined>();
   for (const folder of collectFlagValues(args).get(ADD_DIR_FLAG) ?? []) {
     if (folder.startsWith("/")) {
-      launchPlaces.set(normalPathOf(folder), realPlaceOf?.(normalPathOf(folder)));
+      launchPlaces.set(normalPathOf(folder), realPlaceOf(normalPathOf(folder)));
     }
   }
   return launchPlaces;
@@ -95,7 +95,7 @@ function isLaunchFolderKept(folder: string, binding: FolderBinding, realPlaceOf:
     return true;
   }
   const bound = binding.launchPlaces.get(normalPathOf(folder));
-  return bound !== undefined && bound === realPlaceOf?.(normalPathOf(folder));
+  return bound !== undefined && bound === realPlaceOf(normalPathOf(folder));
 }
 
 /**
@@ -161,7 +161,7 @@ function boundReplayLineOf(
 function boundLaunchOf<Initial extends { readonly plainArgs: readonly string[] }>(launch: {
   readonly initial: Initial;
   readonly folderBinding?: FolderBinding | undefined;
-  readonly deps: { realPlaceOf?(path: string): string | undefined };
+  readonly deps: { realPlaceOf(path: string): string | undefined };
 }): Initial {
   const { initial, folderBinding, deps } = launch;
   return { ...initial, plainArgs: launchArgsBoundOf(initial.plainArgs, folderBinding, deps.realPlaceOf) };

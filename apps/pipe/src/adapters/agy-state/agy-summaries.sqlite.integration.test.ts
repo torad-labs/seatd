@@ -1,6 +1,6 @@
 import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
-import { readAgyConversationSummaries, readAgyConversationSummariesOrThrow } from "./agy-summaries.sqlite.ts";
+import { readAgyConversationSummaries } from "./agy-summaries.sqlite.ts";
 
 const LOCK_HOLD_MS = 100;
 
@@ -38,11 +38,9 @@ test("a database that is there but cannot be read is told apart from one with no
   await Bun.$`mkdir ${directory}`.quiet();
   const path = `${directory}/conversation_summaries.db`;
   try {
-    expect(await readAgyConversationSummariesOrThrow(path)).toEqual([]);
-    await Bun.write(path, "not a database, written whole by something else");
-    await expect(readAgyConversationSummariesOrThrow(path)).rejects.toThrow();
-    // The one-shot mirror still reads a broken database as no conversations, as before.
     expect(await readAgyConversationSummaries(path)).toEqual([]);
+    await Bun.write(path, "not a database, written whole by something else");
+    await expect(readAgyConversationSummaries(path)).rejects.toThrow();
   } finally {
     await Bun.$`rm -rf ${directory}`.quiet();
   }

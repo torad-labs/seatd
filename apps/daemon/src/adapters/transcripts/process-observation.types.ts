@@ -1,5 +1,10 @@
-import type { RunState } from "@seatd/host/process-facts.port";
-import type { StartForm } from "@seatd/host/process-start";
+import type { ProcessStart, StartForm } from "@seatd/host/process-start";
+import type {
+  SeatObservedProcess,
+  SeatProcessCandidate,
+  SeatProcessLineage,
+  SeatProcessObservation,
+} from "#features/seats/seat-process-inspection.port.ts";
 
 export interface ProcessOwner {
   readonly pid: number;
@@ -7,75 +12,6 @@ export interface ProcessOwner {
   readonly scope?: string | undefined;
   readonly startedAtMs?: number | undefined;
 }
-
-export interface ObservedProcess {
-  readonly pid: number;
-  /** Its start, which binds the pid against reuse. */
-  readonly identity: string;
-  readonly run: RunState;
-  readonly cpuTicks: number;
-  readonly tty: number;
-  /** A read of the current controlling tty; this does not prove ownership of the allocated seat PTY. */
-  readonly hasTerminalInputWait: boolean;
-  /** Its threads, each an opaque id: compared and counted, never read. */
-  readonly tasks: readonly string[];
-  /** Its direct children; read through a seat's scope, only those inside that scope. */
-  readonly children: readonly number[];
-}
-
-export type ProcessObservation =
-  | {
-      readonly kind: "known";
-      readonly sampledAt: number;
-      readonly coverage: "scope" | "tree";
-      readonly scopeIdentity: string | undefined;
-      readonly processes: readonly ObservedProcess[];
-    }
-  | { readonly kind: "unknown"; readonly sampledAt: number; readonly reason: string };
-
-/** A process the kernel names one step of a lineage: its start binds the PID, and its parent is the next step. */
-export interface LineageProcess {
-  readonly pid: number;
-  readonly identity: string;
-  readonly parent: number;
-  readonly tty: number;
-}
-
-/** A process as a caller reported it: its start binds the PID against reuse. */
-export interface LineageMember {
-  readonly pid: number;
-  readonly procStart: string;
-}
-
-/**
- * Whether a member descends from the seat's leader through parents that are all in the seat's scope (all alive, in its
- * tree, without one), as one bounded walk up the member's parents saw it, read twice and unchanged.
- * `outside` is proof the member is not the seat's: it is gone, its PID was reused, it is outside the scope, or,
- * without a scope, its parents end without passing the leader. `unresolved` proves neither, as a member reparented
- * away from the leader inside the scope, so the scope's own membership has to answer.
- */
-export type ProcessLineage =
-  | {
-      readonly kind: "descendant";
-      readonly sampledAt: number;
-      readonly leader: LineageProcess;
-      /** From the member up to the leader, both included. */
-      readonly chain: readonly LineageProcess[];
-    }
-  | {
-      readonly kind: "outside";
-      readonly sampledAt: number;
-      readonly leader: LineageProcess;
-      /** What the walk read of the member's parents before it proved the member outside; empty when it is gone. */
-      readonly chain: readonly LineageProcess[];
-    }
-  | {
-      readonly kind: "unresolved";
-      readonly sampledAt: number;
-      readonly leader: LineageProcess;
-      readonly reason: string;
-    }
-  | { readonly kind: "unknown"; readonly sampledAt: number; readonly reason: string };
 
 export type OwnedEnvironment =
   | {
@@ -93,7 +29,7 @@ export type OwnedEnvironment =
 /** Transcript evidence that can prove a direct child, rather than its launched leader, is the harness. */
 export interface OwnedHarnessEvidence {
   /** Avoids reading environments for children with no live profile transcript evidence. */
-  isCandidate(process: ObservedProcess): boolean;
+  isCandidate(process: SeatObservedProcess): boolean;
   /**
    * Whether a candidate's evidence can only be found through its environment, as a process record's can: the record
    * is in the folder the environment names. A candidate whose environment the host does not show then has none and
@@ -102,7 +38,7 @@ export interface OwnedHarnessEvidence {
    */
   readonly isFoundThroughEnvironment?: boolean;
   /** The candidate's profile-resolved root has live evidence written by that process itself. */
-  matches(process: ObservedProcess, values: ReadonlyMap<string, string | undefined>): boolean;
+  matches(process: SeatObservedProcess, values: ReadonlyMap<string, string | undefined>): boolean;
   /** Incomplete competing evidence forbids selecting a child or falling back to the launch root. */
   isInconclusive?(): boolean;
 }
@@ -147,10 +83,10 @@ export type StrayWriters =
   | { readonly kind: "unknown" };
 
 export interface ProcessObserver {
-  observe(owner: ProcessOwner, options?: { readonly isFresh?: boolean }): ProcessObservation;
-  revalidate(owner: ProcessOwner, observation: ProcessObservation): boolean;
+  observe(owner: ProcessOwner, options?: { readonly isFresh?: boolean }): SeatProcessObservation;
+  revalidate(owner: ProcessOwner, observation: SeatProcessObservation): boolean;
   /** One member's lineage up to the leader, read without walking the scope, so a crowded scope still answers. */
-  lineage?(owner: ProcessOwner, member: LineageMember): ProcessLineage;
+  lineage(owner: ProcessOwner, member: SeatProcessCandidate): SeatProcessLineage;
   /**
    * The launched leader's environment, unless one direct child has unique live transcript evidence under
    * its profile-resolved root. Process shape alone never promotes a child over a directly launched harness.
@@ -160,7 +96,7 @@ export interface ProcessObserver {
    * A bounded snapshot of writable regular-file descriptors for the leader and every process observed with it.
    * A missing or unreadable process, changed topology or exhausted budget is unknown, never an empty writer set.
    */
-  writers(owner: number | ProcessOwner, options?: { readonly isFresh?: boolean }): ProcessWriters;
+  writers(owner: ProcessOwner, options?: { readonly isFresh?: boolean }): ProcessWriters;
   /**
    * What a seat's writers scan at `tree` coverage leaves out: the writable regular files of each process carrying one
    * of these seats' placement outside the seat's own members, as one pass over the user's processes finds them, where
@@ -171,5 +107,5 @@ export interface ProcessObserver {
    * An observed process's start (its `identity`) as a program records it in `form`, for comparing a record another
    * program wrote: the host's ProcessFacts' own writing, undefined for a form the host does not write.
    */
-  startAs(identity: string, form: StartForm): string | undefined;
+  startAs(identity: ProcessStart, form: StartForm): string | undefined;
 }

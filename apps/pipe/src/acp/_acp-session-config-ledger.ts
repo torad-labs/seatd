@@ -290,5 +290,5 @@ function pickerRepliesOf(trace: Trace): readonly PickerReply[] {
   return walk.replies;
 }
 
-export type { AgentStand, PickerReply, PickerSubtype, Refusal };
+export type { AgentStand, PickerReply, Refusal };
 export { pickerRepliesOf };

@@ -1,17 +1,10 @@
 import { managed } from "@seatd/client/seatd-client";
 import { afterEach, expect, test } from "@seatd/host/_seated-tests";
 import { MANAGED_UNKNOWN_LAUNCH, type ManagedRequest } from "@seatd/protocol/managed-pipes";
-import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
 import { createCleanups } from "./_cleanups.ts";
 import { unwrap } from "./_harness.ts";
-import { DEADLINE, launchKey, ready, settle } from "./_managed-pipe.ts";
-import {
-  bootPlainDaemon,
-  type PlainDaemon,
-  type PlainPlace,
-  plainPlace,
-  removePlace,
-} from "./_plain-daemon.ts";
+import { DEADLINE, launchKey, managedFixture, ready, settle } from "./_managed-pipe.ts";
+import type { PlainDaemon, PlainPlace } from "./_plain-daemon.ts";
 
 /*
  * A managed session's group where the host keeps no grouping of processes: always on macOS, and here on Linux too, by
@@ -23,26 +16,15 @@ const cleanups = createCleanups();
 afterEach(cleanups.runAll);
 const TEST_MS = 60_000;
 const GROUP = "batch-nightly";
-const LAUNCHER = Bun.fileURLToPath(new URL("../../pipe/src/main.ts", import.meta.url));
+const { home, boot: bootWith } = managedFixture(cleanups);
+
 /** The user's runtime folder is one with no bus in it, which leaves a daemon on Linux without systemd. */
-function settingsAt(place: PlainPlace): Readonly<Record<string, string>> {
-  return Object.fromEntries([
-    [SEATD_VARIABLE.managedLauncher.current, LAUNCHER],
-    [SEATD_VARIABLE.allowUncapped.current, "1"],
+function boot(place: PlainPlace): Promise<PlainDaemon> {
+  const noBus = Object.fromEntries([
     ["XDG_RUNTIME_DIR", place.home],
     ["DBUS_SESSION_BUS_ADDRESS", ""],
   ]);
-}
-
-async function home(): Promise<PlainPlace> {
-  const place = await plainPlace("private");
-  cleanups.add(() => removePlace(place));
-  return place;
-}
-async function boot(place: PlainPlace): Promise<PlainDaemon> {
-  const daemon = await bootPlainDaemon(place, settingsAt(place));
-  cleanups.add(() => daemon.close());
-  return daemon;
+  return bootWith(place, noBus);
 }
 function launchIn(place: PlainPlace, group: string): Extract<ManagedRequest, { op: "launch" }> {
   return {

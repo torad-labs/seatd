@@ -69,20 +69,13 @@ interface CommandWords {
   readonly isPrefix: boolean;
 }
 
-function commandIs(command: string, specifier: CommandSpecifier): boolean {
-  if (specifier.isPrefix) {
-    return command === specifier.text || command.startsWith(`${specifier.text} `);
-  }
-  return command === specifier.text;
-}
-
 /** Whether a rule allows `command`: as spelled, and for a prefix rule only a command with no shell syntax. */
 function commandAllows(command: string | undefined, specifier: CommandSpecifier): boolean {
   const spelled = command?.trim();
   if (spelled === undefined || (specifier.isPrefix && SHELL_SYNTAX.test(spelled))) {
     return false;
   }
-  return commandIs(spelled, specifier);
+  return spelled === specifier.text || (specifier.isPrefix && spelled.startsWith(`${specifier.text} `));
 }
 
 /** A command's words as the shell would read them: quotes and escapes taken out, letter case ignored. */

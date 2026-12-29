@@ -1,16 +1,18 @@
 import { expect, test } from "bun:test";
-import { controlLine, findControlReply } from "./_acp-fake.ts";
+import { controlLine } from "./_acp-fake.ts";
 import {
   commandHook,
   type HooksScene,
   INITIALIZE,
+  sendNow,
   settingsOf,
   startHooksScene,
   userLine,
 } from "./_acp-hooks-scene.ts";
+import { promptsOf } from "./_acp-stop-reopen-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { AgentAnswer, JsonRecord } from "./acp.types.ts";
-import { recordField, stringField, wireObject } from "./acp-json.policy.ts";
+import { stringField } from "./acp-json.policy.ts";
 
 /*
  * Send now on a message whose UserPromptSubmit hooks wait for a mode change queued behind work the runner took for
@@ -105,28 +107,6 @@ async function takenWithModeBehind(ahead: Ahead): Promise<Taken> {
   return taken;
 }
 
-/** Presses Send now on `uuid` and returns the outcome Desktop reads from its answer. */
-async function sendNow(scene: HooksScene, requestId: string, uuid: string): Promise<string | undefined> {
-  const request = wireObject([
-    ["subtype", "update_queued_message"],
-    ["message_uuid", uuid],
-    ["priority", "now"],
-  ]);
-  scene.stdin.push(controlLine(requestId, request));
-  await waitUntil(
-    () => findControlReply(scene.harness.emitted, requestId) !== undefined,
-    "Send now answered",
-  );
-  const response = recordField(findControlReply(scene.harness.emitted, requestId), "response");
-  return stringField(recordField(response, "response"), "outcome");
-}
-
-function promptsOf(scene: HooksScene): readonly string[] {
-  return scene.agy.calls
-    .filter((call) => call.method === "prompt")
-    .map((call) => JSON.stringify(call.params.prompt));
-}
-
 function resultsOf(scene: HooksScene): readonly (string | undefined)[] {
   return scene.harness.emitted
     .filter((line) => line.type === "result")
@@ -151,7 +131,7 @@ test("a mode queued behind taken work lets Send now stop that work even if a set
       taken.admitTaken();
       // Stopped for the message, or, too late, the message given into the taken work's own turn.
       await waitUntil(
-        () => taken.stops() > 0 || promptsOf(scene).length > 1,
+        () => taken.stops() > 0 || promptsOf(scene.agy).length > 1,
         "the message admitted mid-turn",
       );
       taken.endTakenTurn();
@@ -161,7 +141,7 @@ test("a mode queued behind taken work lets Send now stop that work even if a set
     }
     expect(outcome, before).toBe("applied");
     expect(taken.stops(), before).toBe(1);
-    expect(promptsOf(scene), before).toEqual([
+    expect(promptsOf(scene.agy), before).toEqual([
       expect.stringContaining(TAKEN),
       expect.stringContaining(URGENT),
     ]);
@@ -177,7 +157,7 @@ test("a queued rename lets Send now interrupt once and retains the urgent messag
     try {
       outcomes.push(await sendNow(scene, "send-now-1", "u-urgent"));
       taken.admitTaken();
-      await waitUntil(() => promptsOf(scene).length > 0, "the taken work's turn starts");
+      await waitUntil(() => promptsOf(scene.agy).length > 0, "the taken work's turn starts");
       outcomes.push(await sendNow(scene, "send-now-2", "u-urgent"));
       taken.endTakenTurn();
       await waitUntil(() => resultsOf(scene).includes("u-taken"), "the taken work's result");
@@ -186,7 +166,7 @@ test("a queued rename lets Send now interrupt once and retains the urgent messag
     }
     expect(outcomes, before).toEqual(["applied", "applied"]);
     expect(taken.stops(), before).toBe(1);
-    expect(promptsOf(scene), before).toEqual([
+    expect(promptsOf(scene.agy), before).toEqual([
       expect.stringContaining(TAKEN),
       expect.stringContaining(URGENT),
     ]);

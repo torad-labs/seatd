@@ -1,3 +1,4 @@
+import { compareKey } from "./field-schema.policy.ts";
 import type { CheckObjective, Contract, Effect, Fields, Route } from "./program.types.ts";
 import { isProofEvent } from "./proof-events.policy.ts";
 import { named, reservedAction } from "./requirements.policy.ts";
@@ -73,17 +74,7 @@ function canonicalRoute({ action, redirect, intercept, forbid, refusal }: Route)
 
 /** Routes as every plan pins them, whatever order and form their author wrote them in. */
 function canonicalRoutes(routes: readonly Route[]): Route[] {
-  return routes.map(canonicalRoute).toSorted((a, b) => {
-    const left = JSON.stringify(a);
-    const right = JSON.stringify(b);
-    if (left === right) {
-      return 0;
-    }
-    if (left < right) {
-      return -1;
-    }
-    return 1;
-  });
+  return routes.map(canonicalRoute).toSorted((a, b) => compareKey(JSON.stringify(a), JSON.stringify(b)));
 }
 
 function checkRoute(goal: CheckObjective, route: Route): void {

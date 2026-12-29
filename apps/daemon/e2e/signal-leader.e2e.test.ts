@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, test } from "@seatd/host/_seated-tests";
 import { createBunTerminalAdapter } from "#adapters/bun-terminal/seat-launcher.adapter.ts";
-import { awaitSeatGone, awaitValue } from "./_awaits.ts";
+import { awaitAlive, awaitValue } from "./_awaits.ts";
 import { createCleanups } from "./_cleanups.ts";
-import { EXIT_BAD_INVOCATION, jsonOf, seatdAt } from "./_cli.ts";
+import { EXIT_BAD_INVOCATION, EXIT_UNKNOWN_SEAT, jsonOf, seatdAt } from "./_cli.ts";
 import { type BootedDaemon, refusalOf, unwrap } from "./_harness.ts";
 
 /*
@@ -13,7 +13,6 @@ import { type BootedDaemon, refusalOf, unwrap } from "./_harness.ts";
 const cleanups = createCleanups();
 afterEach(cleanups.runAll);
 
-const EXIT_UNKNOWN_SEAT = 3;
 /*
  * How long one turn of the hold lasts, and so the longest a correctly delivered signal can take to be seen. The hold
  * stays in the foreground, with no `wait` and no background job: macOS `/bin/sh` is bash 3.2, which can lose or defer
@@ -80,7 +79,7 @@ describe("signalLeader over the socket", () => {
     expect(
       await awaitValue(daemon, () => markerOf(daemon, "caught"), { what: "the TERM handler's marker" }),
     ).toBe("TERM");
-    await awaitSeatGone(daemon, "sigseat", { what: "the seat ended by its own TERM handler" });
+    await awaitAlive(daemon, "sigseat", { isAlive: false });
 
     expect(refusalOf(await daemon.host.signalLeader("sigseat", "SIGTERM")).error).toBe("UNKNOWN_SEAT");
     expect(refusalOf(await daemon.host.signalLeader("never-started", "SIGTERM")).error).toBe("UNKNOWN_SEAT");

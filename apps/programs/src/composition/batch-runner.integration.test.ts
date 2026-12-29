@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { type Batch, compileReactions } from "@seatd/program/reactions";
+import type { Batch } from "@seatd/program/reactions";
 import type { JsonObject } from "@seatd/protocol/json-value.types";
 import { MANAGED_CAPABILITY } from "@seatd/protocol/managed-pipes";
 import { replayDirectory } from "../adapters/host-files/program-files.adapter.ts";
@@ -7,7 +7,7 @@ import { Batches } from "../adapters/sqlite/batches.sqlite.ts";
 import { Endpoints } from "../adapters/sqlite/endpoints.sqlite.ts";
 import { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
 import { standIn } from "../run/_daemon-stand-in.ts";
-import { objective, rules } from "./_inspection.ts";
+import { workerPlan } from "./_inspection.ts";
 import { BatchRunner } from "./batch-runner.ts";
 import type { Command } from "./program-router.ts";
 import { runCoordinator } from "./run-coordinator.ts";
@@ -15,17 +15,7 @@ import { runCoordinator } from "./run-coordinator.ts";
 const id = "documents";
 const slotId = "first";
 const subject = "page";
-const plan = compileReactions("inspection", rules, {
-  objective: {
-    ...objective,
-    endpoint: {
-      template: { id: "worker", adapter: "test", argv: ["worker"], cwd: "/tmp", workspace: "shared" },
-      catalog: { adapter: "test", revision: "v1" },
-      actions: ["inspect"],
-      cleanupMs: 5000,
-    },
-  },
-});
+const plan = workerPlan("shared");
 const batch: Batch = {
   version: 1,
   slots: [{ id: slotId, subject }],

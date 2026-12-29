@@ -1,19 +1,18 @@
 import { describe, expect, test } from "bun:test";
 import { PASTE_CONFIRM_WINDOW_MS } from "#features/messaging/delivery.policy.ts";
-import type { SendReceipt } from "#features/messaging/delivery.types.ts";
+import { seatNamed } from "#kernel/_seat-names.ts";
 import { formatSeatId } from "#kernel/seat-id.ts";
 import { createDispatcher } from "#server/dispatch.service.ts";
 import { host, replyOf, stringAt } from "./_dispatch-world.ts";
 import {
-  builderA,
   DOWNTIME_PAST_WINDOW_MS,
   type DurabilityDaemons,
   ENTER,
   pastedUnder,
   pasteOf,
 } from "./_durability-world.ts";
-import { pastes } from "./_messaging-outbox.ts";
-import { accepted, type MessagingWorld, seatName, settle } from "./_messaging-world.ts";
+import { builderA, pastes } from "./_messaging-outbox.ts";
+import { accepted, type MessagingWorld, settle } from "./_messaging-world.ts";
 import { startUnawaited } from "./_unawaited.ts";
 
 /** The connection every send here comes on, which the test never drops. */
@@ -53,7 +52,7 @@ function describeEpisodeTargets(daemons: DurabilityDaemons): void {
       const world = await daemons.boot();
       const address = addressOf(world);
       const first = await sendTo(world, address, "first");
-      expect(world.features.seats.rename(builderA, seatName("renamed")).ok).toBe(true);
+      expect(world.features.seats.rename(builderA, seatNamed("renamed")).ok).toBe(true);
       expect(await sendTo(world, address, "retry")).toBe(first);
       await world.pump();
       expect(world.pasted).toEqual([{ seat: builderA, text: "host: first" }]);
@@ -128,23 +127,13 @@ function describeEpisodeRestart(daemons: DurabilityDaemons): void {
   });
 }
 
-function describeMessagingDuplicateSends(daemons: DurabilityDaemons): void {
-  describe("messaging duplicate sends", () => {
-    test("the same key landing while the baseline is read answers with the row that got there first", async () => {
+function describeMessagingEarlierCopies(daemons: DurabilityDaemons): void {
+  describe("messaging copies already in the transcript", () => {
+    test("a copy already in the transcript before the paste is not claimed as the message", async () => {
       const world = await daemons.boot();
-      const request = { recipient: "builder-a", text: "ping", idempotencyKey: "same-key" };
+      const sent = accepted(world.messaging, { recipient: "builder-a", text: "ping" });
 
-      const rival: { receipt?: SendReceipt } = {};
-      world.transcripts.beforeNextRead(() => {
-        rival.receipt = accepted(world.messaging, request);
-      });
-      const sent = accepted(world.messaging, request);
-
-      expect(rival.receipt).toBeDefined();
-      expect(sent.messageId).toBe(rival.receipt?.messageId ?? "");
-      expect(world.outbox.listForRecipient(builderA)).toHaveLength(1);
-
-      // The first copy appears before the paste. Only the second, written on Enter, belongs to the winner.
+      // The first copy appears before the paste. Only the second, written on Enter, is the message's own.
       expect(world.outbox.get(sent.messageId)?.baselineBytes).toBe(0);
       world.transcripts.append(builderA, "host: ping");
       world.terminal("builder-a").onTurn((turn) => world.transcripts.append(builderA, turn));
@@ -255,7 +244,7 @@ function describeMessagingAfterStopOverlap(daemons: DurabilityDaemons): void {
 export function defineRestartContract(daemons: DurabilityDaemons): void {
   describeEpisodeTargets(daemons);
   describeEpisodeRestart(daemons);
-  describeMessagingDuplicateSends(daemons);
+  describeMessagingEarlierCopies(daemons);
   describeMessagingAfterStopWhileWaiting(daemons);
   describeMessagingAfterStopOnLastLook(daemons);
   describeMessagingAfterStopOverlap(daemons);

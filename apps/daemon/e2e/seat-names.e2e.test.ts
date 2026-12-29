@@ -1,15 +1,16 @@
 import { afterEach, describe, expect, setDefaultTimeout, test } from "@seatd/host/_seated-tests";
-import { awaitValue } from "./_awaits.ts";
+import { awaitAlive, awaitValue } from "./_awaits.ts";
 import { createCleanups } from "./_cleanups.ts";
 import { appendTo, BUILDER_SESSION, createFleetWorld, type FleetDaemon, type FleetScene } from "./_fleet.ts";
-import { claudeTranscriptPath, drive, lastSpecOf, refusalOf, scriptOf, unwrap } from "./_harness.ts";
+import { drive, lastSpecOf, refusalOf, scriptOf, unwrap } from "./_harness.ts";
 import { memoryHolder, memoryHolderRig } from "./_memory-holder-rig.ts";
+import { customTitle, seatNames, seededTranscript } from "./_name-watch.ts";
 
 /*
- * One name per seat and its harness session (33-session-names.md), over a booted daemon through the real socket:
- * `seatRename` while the seat's process runs, the old name an alias for that process's life, the next episode under
- * the new name, a takeover calling the seat by its new name, and a session named at launch, at a rename, and
- * followed when a person renames it.
+ * One name per seat and its harness session, over a booted daemon through the real socket: `seatRename` while the
+ * seat's process runs, the old name an alias for that process's life, the next episode under the new name, a
+ * takeover calling the seat by its new name, and a session named at launch, at a rename, and followed when a person
+ * renames it.
  */
 
 // Each test boots a daemon and drives its manual clock; at a high load that took longer than Bun's default 5 s.
@@ -31,17 +32,13 @@ afterEach(async () => {
   await world.runAll();
 });
 
-async function listedRows(host: FleetDaemon["host"]): Promise<readonly { seat: string }[]> {
-  return unwrap(await host.list()).seats.map((row) => ({ seat: row.seat }));
-}
-
 describe("seatRename on a running seat", () => {
   test("lists it by its new name, answers to both names, and its own token says the new one", async () => {
     const daemon = await cleanups.startDaemon();
     const spawned = unwrap(await daemon.host.spawn({ seat: LAUNCHED, provider: "claude" }));
     const renamed = unwrap(await daemon.host.seatRename(LAUNCHED, RENAMED));
     expect(renamed).toEqual({ seat: RENAMED, from: LAUNCHED, launchedAs: LAUNCHED, isSessionNamed: false });
-    expect(await listedRows(daemon.host)).toEqual([{ seat: RENAMED }]);
+    expect(await seatNames(daemon)).toEqual([RENAMED]);
     // A reply names the seat as the call did, so a caller that matches it to its own name keeps working.
     expect(unwrap(await daemon.host.status(RENAMED)).seat).toBe(RENAMED);
     expect(unwrap(await daemon.host.status(LAUNCHED)).seat).toBe(LAUNCHED);
@@ -76,7 +73,7 @@ describe("seatRename on a running seat", () => {
       from: RENAMED,
       launchedAs: LAUNCHED,
     });
-    expect(await listedRows(daemon.host)).toEqual([{ seat: LAUNCHED }]);
+    expect(await seatNames(daemon)).toEqual([LAUNCHED]);
   });
 });
 
@@ -89,16 +86,7 @@ describe("seatRename on a declared seat", () => {
     expect(lastSpecOf(daemon.recording, "builder-a").args.slice(-2)).toEqual(["--name", "builder-a"]);
     unwrap(await daemon.host.seatRename("builder-a", "builder-x"));
     unwrap(await drive(daemon.root, daemon.host.stop("builder-x")));
-    await awaitValue(
-      daemon,
-      async () => {
-        if (unwrap(await daemon.host.alive("builder-a")).isAlive) {
-          return;
-        }
-        return true;
-      },
-      { what: "the renamed seat's process gone" },
-    );
+    await awaitAlive(daemon, "builder-a", { isAlive: false });
     unwrap(await drive(daemon.root, daemon.host.start({ seat: "builder-x" })));
     const next = lastSpecOf(daemon.recording, "builder-x");
     expect(next.env.SEATD_SEAT).toBe("builder-x");
@@ -122,7 +110,7 @@ describe("a renamed seat taken over from the terminal holder", () => {
     unwrap(await first.host.seatRename(LAUNCHED, RENAMED));
     expect(await first.stop()).toBe(0);
     const second = await holders.bootOver(home, holder);
-    expect(await listedRows(second.host)).toEqual([{ seat: RENAMED }]);
+    expect(await seatNames(second)).toEqual([RENAMED]);
     expect(unwrap(await second.host.status(LAUNCHED)).process.pid).toBe(spawned.pid);
     const seat = await second.connect(spawned.token);
     expect(unwrap(await seat.whoami()).seat).toBe(RENAMED);
@@ -158,24 +146,6 @@ async function resumedClaudeSeat(
   return { daemon, scene, transcript };
 }
 
-/** The declared session's transcript, seeded with a turn and whatever `before` adds. */
-async function seededTranscript(scene: FleetScene, before: string): Promise<string> {
-  const transcript = claudeTranscriptPath({
-    transcriptHome: scene.transcriptHome,
-    workDir: scene.workDir,
-    sessionId: BUILDER_SESSION,
-  });
-  await appendTo(
-    transcript,
-    `${JSON.stringify({ type: "user", message: { role: "user", content: "hi" } })}\n${before}`,
-  );
-  return transcript;
-}
-
-function customTitle(name: string): string {
-  return `${JSON.stringify({ type: "custom-title", customTitle: name, sessionId: BUILDER_SESSION })}\n`;
-}
-
 describe("a Claude Code seat's session name", () => {
   test("a resume names the session after the seat, and a rename writes the new name into its transcript", async () => {
     const { daemon, transcript } = await resumedClaudeSeat();
@@ -183,25 +153,27 @@ describe("a Claude Code seat's session name", () => {
     expect(args).toEqual([...RESUME_ARGS, "--name", "builder-a"]);
     const renamed = unwrap(await daemon.host.seatRename("builder-a", "builder-composer"));
     expect(renamed.isSessionNamed).toBe(true);
-    expect(await Bun.file(transcript).text()).toEndWith(customTitle("builder-composer"));
+    expect(await Bun.file(transcript).text()).toEndWith(customTitle("builder-composer", BUILDER_SESSION));
   });
 
   test("a resume respects a person's latest title and follows their next rename", async () => {
     const { daemon, transcript } = await resumedClaudeSeat(
-      `${customTitle("builder-a")}${customTitle("Composer fix")}`,
+      `${customTitle("builder-a", BUILDER_SESSION)}${customTitle("Composer fix", BUILDER_SESSION)}`,
     );
     expect(lastSpecOf(daemon.recording, "builder-a").args).toEqual(RESUME_ARGS);
-    await appendTo(transcript, customTitle("Second thought"));
+    await appendTo(transcript, customTitle("Second thought", BUILDER_SESSION));
     const renamed = await awaitValue(
       daemon,
-      async () => (await listedRows(daemon.host)).find((row) => row.seat === "work-second-thought"),
+      async () => (await seatNames(daemon)).find((seat) => seat === "work-second-thought"),
       { what: "the seat renamed after the record's newest title" },
     );
-    expect(renamed.seat).toBe("work-second-thought");
+    expect(renamed).toBe("work-second-thought");
   });
 
   test("a resume into a session whose newest name is the seat's own names it after the seat again", async () => {
-    const { daemon } = await resumedClaudeSeat(`${customTitle("Composer fix")}${customTitle("builder-a")}`);
+    const { daemon } = await resumedClaudeSeat(
+      `${customTitle("Composer fix", BUILDER_SESSION)}${customTitle("builder-a", BUILDER_SESSION)}`,
+    );
     expect(lastSpecOf(daemon.recording, "builder-a").args.slice(-2)).toEqual(["--name", "builder-a"]);
   });
 
@@ -212,18 +184,18 @@ describe("a Claude Code seat's session name", () => {
     // Past two of the 2 s reads of every running seat's session name.
     daemon.root.clock.advance(TWO_NAME_READS_MS);
     await Bun.sleep(REAL_SETTLE_MS);
-    expect(await listedRows(daemon.host)).toEqual([{ seat: "builder-a" }]);
+    expect(await seatNames(daemon)).toEqual(["builder-a"]);
 
-    await appendTo(transcript, customTitle("Composer fix"));
+    await appendTo(transcript, customTitle("Composer fix", BUILDER_SESSION));
     // The seat works in `work`, outside any repository, so the folder names its project.
     const renamed = await awaitValue(
       daemon,
-      async () => (await listedRows(daemon.host)).find((row) => row.seat === "work-composer-fix"),
+      async () => (await seatNames(daemon)).find((seat) => seat === "work-composer-fix"),
       { what: "the seat named after its session" },
     );
-    expect(renamed.seat).toBe("work-composer-fix");
+    expect(renamed).toBe("work-composer-fix");
     // The person's own wording stays as they wrote it: nothing is written back.
-    expect(await Bun.file(transcript).text()).toEndWith(customTitle("Composer fix"));
+    expect(await Bun.file(transcript).text()).toEndWith(customTitle("Composer fix", BUILDER_SESSION));
     expect(unwrap(await daemon.host.status("builder-a")).seat).toBe("builder-a");
   });
 });
@@ -233,18 +205,21 @@ test("a person's /rename to a name another seat is declared under is counted pas
   unwrap(
     await daemon.host.declare({ seat: "work-composer-fix", provider: "claude", workDir: scene.workDir }),
   );
-  await appendTo(transcript, customTitle("Composer fix"));
+  await appendTo(transcript, customTitle("Composer fix", BUILDER_SESSION));
   const renamed = await awaitValue(
     daemon,
-    async () => (await listedRows(daemon.host)).find((row) => row.seat !== "builder-a"),
+    async () => (await seatNames(daemon)).find((seat) => seat !== "builder-a"),
     { what: "the seat named after its session" },
   );
-  expect(renamed.seat).toBe("work-composer-fix-2");
+  expect(renamed).toBe("work-composer-fix-2");
 });
 
 describe("the name a launch's own arguments set", () => {
   test("the launch's own title leaves the seat alone until a person changes it", async () => {
-    const { daemon, transcript } = await resumedClaudeSeat(customTitle("lab"), ["-n", "lab"]);
+    const { daemon, transcript } = await resumedClaudeSeat(customTitle("lab", BUILDER_SESSION), [
+      "-n",
+      "lab",
+    ]);
     // The starter's own flag names the session, so seatd adds none of its own.
     const { args } = lastSpecOf(daemon.recording, "builder-a");
     expect(args).toContain("-n");
@@ -252,14 +227,14 @@ describe("the name a launch's own arguments set", () => {
     expect(args).not.toContain("--name");
     daemon.root.clock.advance(TWO_NAME_READS_MS);
     await Bun.sleep(REAL_SETTLE_MS);
-    expect(await listedRows(daemon.host)).toEqual([{ seat: "builder-a" }]);
+    expect(await seatNames(daemon)).toEqual(["builder-a"]);
 
-    await appendTo(transcript, customTitle("Composer fix"));
+    await appendTo(transcript, customTitle("Composer fix", BUILDER_SESSION));
     const renamed = await awaitValue(
       daemon,
-      async () => (await listedRows(daemon.host)).find((row) => row.seat === "work-composer-fix"),
+      async () => (await seatNames(daemon)).find((seat) => seat === "work-composer-fix"),
       { what: "the seat renamed after the person's title" },
     );
-    expect(renamed.seat).toBe("work-composer-fix");
+    expect(renamed).toBe("work-composer-fix");
   });
 });

@@ -1,14 +1,6 @@
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "@seatd/host/_seated-tests";
-import {
-  envOf,
-  hasEscape,
-  hasSgr,
-  linesOf,
-  type RichRun,
-  type RichWorld,
-  richWorld,
-  stripEscapes,
-} from "./_rich-cli.ts";
+import { envOf } from "../../cli/src/style/_env-of.ts";
+import { hasEscape, hasSgr, linesOf, type RichRun, type RichWorld, richWorld } from "./_rich-cli.ts";
 
 /*
  * The commands that act on seats, as a person reads them: one line with a check mark, or a cross for a refusal,
@@ -41,7 +33,7 @@ afterAll(async () => {
 
 /** The lines of what the run printed, plain. */
 function plainLines(text: string): string[] {
-  return linesOf(stripEscapes(text)).map((line) => line.trimEnd());
+  return linesOf(Bun.stripANSI(text)).map((line) => line.trimEnd());
 }
 
 /** The fields under the first line, by label, with the column each value begins at. */
@@ -225,7 +217,7 @@ describe("a wait shows a spinner on a terminal, and nothing in a pipe", () => {
     expect(run.code).toBe(EXIT.undelivered);
     const frames = run.raw.split(OVER_LINE);
     expect(frames.some((frame) => SPINNER_FRAME.test(frame))).toBe(true);
-    const after = stripEscapes(frames.at(-1) ?? "");
+    const after = Bun.stripANSI(frames.at(-1) ?? "");
     expect(after).not.toMatch(SPINNER_FRAME);
     expect(after.trimStart()).toStartWith("✗ seatd sendMessage keys: ");
   });

@@ -1,13 +1,15 @@
-import { createSeatdClient, type SeatdClient } from "@seatd/client/seatd-client";
-import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
+import type { SeatdClient } from "@seatd/client/seatd-client";
 import { readSeatInfoResult } from "@seatd/protocol/verb-seat-info";
 import { createEpisodeRepositorySqlite } from "#adapters/sqlite/episode.sqlite.ts";
 import { openSeatdDatabase } from "#adapters/sqlite/seatd-database.ts";
 import { hostFacts } from "#adapters/transcripts/_process-scope-fixtures.ts";
 import type { EpisodeRepository, StoredEpisode } from "#features/seats/episode.repository.ts";
-import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
+import { seatNamed } from "#kernel/_seat-names.ts";
+import type { SeatName } from "#kernel/seat-name.ts";
 import type { Cleanups } from "./_cleanups.ts";
+import { unwrap } from "./_harness.ts";
 import { startOf } from "./_process-reads.ts";
+import { connectedTo, daemonOver } from "./_real-daemon.ts";
 
 /*
  * Real daemons, started from the daemon's own entry over one root and its real terminal holder, one after another as a
@@ -26,10 +28,9 @@ interface Life {
   readonly start: string;
 }
 
-/** What a seat's run recorded: its life, whether its episode is still open, and the scope it names. */
+/** What a seat's run recorded: its life, and the scope its episode names. */
 interface SeatRun {
   readonly life: Life;
-  readonly isEpisodeOpen: boolean;
   readonly scope: string | undefined;
 }
 
@@ -68,24 +69,7 @@ function startDaemon(
   cleanups: Cleanups,
   place: { readonly root: string; readonly home: string },
 ): RunningDaemon {
-  const child = Bun.spawn([process.execPath, "--no-env-file", DAEMON], {
-    cwd: place.home,
-    env: Object.fromEntries([
-      ["HOME", place.home],
-      ["PATH", "/usr/bin:/bin"],
-      [SEATD_VARIABLE.root.current, place.root],
-      ["XDG_RUNTIME_DIR", Bun.env.XDG_RUNTIME_DIR],
-      ["DBUS_SESSION_BUS_ADDRESS", Bun.env.DBUS_SESSION_BUS_ADDRESS],
-    ]),
-    stdin: "ignore",
-    stdout: "ignore",
-    stderr: "ignore",
-  });
-  cleanups.add((): void => {
-    if (child.exitCode === null && child.signalCode === null) {
-      child.kill("SIGKILL");
-    }
-  });
+  const child = daemonOver(DAEMON, { ...place, cleanups, isHeld: true });
   return {
     stop: async (): Promise<number | null> => {
       child.kill("SIGTERM");
@@ -95,43 +79,14 @@ function startDaemon(
   };
 }
 
-/** A host connection to the daemon now serving `root`. Its token is read each try: each daemon writes its own. */
-async function hostOf(root: string): Promise<SeatdClient> {
-  let connected: SeatdClient | undefined;
-  const isConnected = await holdsWithin(async (): Promise<boolean> => {
-    const file = Bun.file(`${root}/host.token`);
-    if (!(await file.exists())) {
-      return false;
-    }
-    const token = (await file.text()).trim();
-    const result = await createSeatdClient({ socketPath: `${root}/seatd.sock`, token });
-    if (result.ok) {
-      connected = result.value;
-    }
-    return result.ok;
-  });
-  if (!isConnected || connected === undefined) {
-    throw new Error(`no daemon answered on ${root}`);
-  }
-  return connected;
-}
-
 /** The seats `list` shows, by name and pid. */
 async function listedSeats(host: SeatdClient): Promise<{ readonly seat: string; readonly pid: number }[]> {
-  const listed = await host.list();
-  if (!listed.ok) {
-    throw new Error(`list failed: ${JSON.stringify(listed.error)}`);
-  }
-  return listed.value.seats.map((row) => ({ seat: row.seat, pid: row.pid }));
+  return unwrap(await host.list()).seats.map((row) => ({ seat: row.seat, pid: row.pid }));
 }
 
 /** How many attached clients view the seat now, as `seatInfo` counts them. */
 async function viewersOf(host: SeatdClient, seat: string): Promise<number> {
-  const described = await host.call("seatInfo", { args: { seat }, read: readSeatInfoResult });
-  if (!described.ok) {
-    throw new Error(`seatInfo failed: ${JSON.stringify(described.error)}`);
-  }
-  return described.value.viewers;
+  return unwrap(await host.call("seatInfo", { args: { seat }, read: readSeatInfoResult })).viewers;
 }
 
 /**
@@ -143,11 +98,8 @@ async function closedAfterItsRelease(
   caller: SeatdClient,
   where: { readonly root: string; readonly seat: string },
 ): Promise<void> {
-  const attached = await caller.attach({ seat: where.seat });
-  if (!attached.ok) {
-    throw new Error(`attach failed: ${JSON.stringify(attached.error)}`);
-  }
-  const observer = await hostOf(where.root);
+  unwrap(await caller.attach({ seat: where.seat }));
+  const observer = await connectedTo(where.root);
   try {
     if ((await viewersOf(observer, where.seat)) !== 1) {
       throw new Error(`seat ${where.seat} is not viewed by its caller alone`);
@@ -166,10 +118,6 @@ function withEpisodes<T>(
   where: { readonly root: string; readonly seat: string },
   use: (episodes: EpisodeRepository, seat: SeatName) => T,
 ): T {
-  const name = parseSeatName(where.seat);
-  if (!name.ok) {
-    throw new Error(`${where.seat} is not a seat name`);
-  }
   using opened = openSeatdDatabase({ path: `${where.root}/seatd.db` });
   const episodes = createEpisodeRepositorySqlite({
     database: opened.database,
@@ -177,7 +125,7 @@ function withEpisodes<T>(
       throw new Error("this reader records no run");
     },
   });
-  return use(episodes, name.value);
+  return use(episodes, seatNamed(where.seat));
 }
 
 /** The seat's latest episode as the root's database records it. */
@@ -213,7 +161,6 @@ function seatRunOf(root: string, seat: string): SeatRun {
   }
   return {
     life: { pid: latest.pid, start: startOf(latest.pid) },
-    isEpisodeOpen: latest.terminal === undefined,
     scope: latest.scope,
   };
 }
@@ -230,7 +177,6 @@ export {
   endEpisodeOf,
   endReasonOf,
   holdsWithin,
-  hostOf,
   isEpisodeOpen,
   isLifeEnded,
   killLife,

@@ -10,8 +10,8 @@ import { recordField, wireObject } from "./acp-json.policy.ts";
 import { runAcpSession } from "./acp-session.service.ts";
 
 /*
- * A model or effort change Desktop sends during a running `agy` turn takes effect then, as in a native session: it is
- * answered before the turn ends, not after it, and what the turn draws after a model switch carries the new model.
+ * What Desktop sends during a running `agy` turn. Permissions hold at once. A model or effort `agy` takes as the turn
+ * ends is answered once the turn's result is told, and what that turn draws keeps the name of the model that ran it.
  */
 
 const UNSUPPORTED_POLICY: { response: Record<string, unknown> } = {
@@ -22,7 +22,7 @@ const UNSUPPORTED_POLICY: { response: Record<string, unknown> } = {
   },
 };
 
-test("permissions, a model and an effort sent mid-turn take effect in it, and one agy has not is named", async () => {
+test("a model and an effort sent mid-turn are answered after it, and an effort agy has not is named within it", async () => {
   const gate = Promise.withResolvers<AgentAnswer>();
   const agy = createFakeAgy(async (method) => {
     if (method === "open") {
@@ -48,21 +48,23 @@ test("permissions, a model and an effort sent mid-turn take effect in it, and on
   await waitUntil(
     () =>
       findControlReply(harness.emitted, "mixed") !== undefined &&
-      findControlReply(harness.emitted, "model-1") !== undefined &&
-      findControlReply(harness.emitted, "effort-1") !== undefined,
+      agy.calls.filter((call) => call.method === "configure").length === 2,
   );
+  const isAnswered = (id: string): boolean => findControlReply(harness.emitted, id) !== undefined;
+  const early = [isAnswered("model-1"), isAnswered("effort-1")];
   const isTurnOver = harness.emitted.some((line) => line.type === "result");
   agy.emit(updateOf({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Switched." } }));
   gate.resolve({ kind: "result", result: { stopReason: "end_turn" } });
   stdin.end();
   await running;
   expect(isTurnOver).toBe(false);
+  expect(early).toEqual([false, false]);
   expect(findControlReply(harness.emitted, "mixed")).toMatchObject({ response: { subtype: "success" } });
   expect(findControlReply(harness.emitted, "effort-1")).toMatchObject({ response: { subtype: "success" } });
   expect(findControlReply(harness.emitted, "model-1")).toMatchObject({ response: { subtype: "success" } });
   const replies = harness.emitted.filter((line) => line.type === "assistant");
   expect(replies.map((line) => recordField(line, "message")?.model)).toEqual([
-    "claude-antigravity--gem-4-argon",
+    "claude-antigravity--gem-4-neon",
   ]);
   expect(askedOf(agy, "effort")).toEqual(["low"]);
   expect(harness.emitted.map((line) => line.content)).toContainEqual(

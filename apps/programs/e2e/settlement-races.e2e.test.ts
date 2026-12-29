@@ -74,7 +74,7 @@ for (const change of changes) {
         expect(await recovered.host.programs.observe({ id, observation: newer })).toMatchObject({
           proofRevision: { state: "invalidated", ordinal: 1, input: { reason: change.reason } },
         });
-        expect(await recovered.host.replayProgram({ id })).toEqual(JSON.parse(JSON.stringify(cut)));
+        expect(await recovered.host.replayProgram({ id })).toEqual<typeof cut>(cut);
         expect(await applications(home, gate)).toHaveLength(1);
       },
       LIMIT_MS,

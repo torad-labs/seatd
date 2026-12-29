@@ -1,11 +1,17 @@
 import { expect, test } from "bun:test";
 import type { AgyUnpinOutcome } from "../adapters/agy-state/agy-pinned-servers.sqlite.ts";
-import { callsOf, contextOf, promptTextOf } from "./_acp-brief-scene.ts";
-import { controlLine, createLineStream, createSessionHarness } from "./_acp-fake.ts";
+import {
+  callsOf,
+  contextOf,
+  DESKTOP_SESSION,
+  PRIOR_TRANSCRIPT,
+  promptTextOf,
+  runTurn,
+} from "./_acp-brief-scene.ts";
+import { createSessionHarness } from "./_acp-fake.ts";
 import { createFakeAgy, ROSTER_RESULT } from "./_acp-fake-connection.ts";
 import type { AcpSessionDeps, AcpSessionMapping, AgentAnswer, JsonRecord } from "./acp.types.ts";
 import { stringField } from "./acp-json.policy.ts";
-import { runAcpSession } from "./acp-session.service.ts";
 
 /*
  * A Gemini conversation created by a seatd that handed it Desktop's servers keeps them, at its creating
@@ -17,24 +23,7 @@ import { runAcpSession } from "./acp-session.service.ts";
  * open found clean, and that it is handed over as before when its store cannot be made clean.
  */
 
-const DESKTOP_SESSION = "claude-sess-1";
 const OLD_AGY = "agy-old-1";
-const PRIOR_TRANSCRIPT = [
-  JSON.stringify({
-    type: "user",
-    uuid: "prior-u1",
-    parentUuid: null,
-    sessionId: DESKTOP_SESSION,
-    message: { role: "user", content: "We are shipping seatd." },
-  }),
-  JSON.stringify({
-    type: "assistant",
-    uuid: "prior-a1",
-    parentUuid: "prior-u1",
-    sessionId: DESKTOP_SESSION,
-    message: { role: "assistant", content: [{ type: "text", text: "Release notes drafted." }] },
-  }),
-].join("\n");
 const DEAD_BRIDGE: JsonRecord = { name: "ccd_turn", url: "http://127.0.0.1:44829/mcp/ccd_turn" };
 
 /** `agy`'s store: the servers each conversation it knows holds from when it was created. */
@@ -82,15 +71,6 @@ function worldOf(options: {
     }),
   };
   return { deps, store, harness, agy };
-}
-
-async function runTurn(deps: AcpSessionDeps, text: string): Promise<void> {
-  const stdin = createLineStream();
-  const running = runAcpSession(deps, stdin.iterable);
-  stdin.push(controlLine("init-1", { subtype: "initialize", sdkMcpServers: ["ccd_turn"] }));
-  stdin.push({ type: "user", uuid: `u-${text}`, message: { role: "user", content: text } });
-  stdin.end();
-  await running;
 }
 
 /** The real store's answer: a conversation with bridge servers comes out clean, without them. */

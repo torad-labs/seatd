@@ -7,11 +7,11 @@ import type { JsonRecord } from "./acp.types.ts";
 import { arrayField, recordField, stringField, wireObject } from "./acp-json.policy.ts";
 
 /*
- * Claude Code's settings hooks around an `agy` session, ported from Splice's DesktopAcpHooksTest: SessionStart before
- * `agy` starts and its CLAUDE_ENV_FILE exports in `agy`'s environment (Splice's `splice peer attach --hook`), a fresh
- * session announced as `startup` and a resumed one as `resume` (Splice's `/hooks/resume/door` script matches
- * `startup` only), PreToolUse and PostToolUse around each tool call with its id (Splice's `/hooks/foreground/door`),
- * Stop at each turn's end and SessionEnd at close, each with Claude Code's JSON payload.
+ * Claude Code's settings hooks around an `agy` session: SessionStart before `agy` starts and its CLAUDE_ENV_FILE
+ * exports in `agy`'s environment (Splice's `splice peer attach --hook`), a fresh session announced as `startup` and a
+ * resumed one as `resume` (Splice's `/hooks/resume/door` script matches `startup` only), PreToolUse and
+ * PostToolUse around each tool call with its id (Splice's `/hooks/foreground/door`), Stop at each turn's end and
+ * SessionEnd at close, each with Claude Code's JSON payload.
  */
 
 const DOOR_START = "/state/splice-door-start-hook.sh";

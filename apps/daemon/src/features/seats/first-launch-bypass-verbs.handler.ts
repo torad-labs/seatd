@@ -4,7 +4,7 @@ import { handlerOf, type VerbContext, type VerbHandler } from "#kernel/verb-hand
 import type { FirstLaunchBypass } from "./first-launch-bypass.service.ts";
 
 /*
- * `bypassOnFirstLaunch` (docs/architecture.md section 3): records the one-shot fact that a session's first
+ * `bypassOnFirstLaunch`: records the one-shot fact that a session's first
  * matching launch runs in bypass. The daemon holds it in memory for ten minutes; a restart of the daemon
  * lapses it early. It names no seat, and it checks none: the fact waits for a launch that matches, and
  * one that never comes lapses.

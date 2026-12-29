@@ -1,5 +1,6 @@
+import { messageOf } from "@seatd/protocol/thrown-error";
 import type { JsonRecord } from "../acp/acp.types.ts";
-import { describeError } from "../acp/acp-error.policy.ts";
+import { contextSizeOf } from "../acp/acp-control.policy.ts";
 import { namingEvery, readerOf } from "../acp/acp-every-name.policy.ts";
 import { recordField, stringField } from "../acp/acp-json.policy.ts";
 import type { CodexConnection, CodexLineState, CodexState } from "./codex.types.ts";
@@ -17,7 +18,7 @@ import { loggedNoticeLineOf, type NoticeDecision, noticeDecisionOf } from "./cod
 import { endStep, noteStepStarted } from "./codex-stop-step.service.ts";
 import { planToldOf, settingsToldOf } from "./codex-told.policy.ts";
 import { noteTurnError } from "./codex-turn-completion.service.ts";
-import { codexUsageOf, contextTokensOf } from "./codex-usage.policy.ts";
+import { codexUsageOf } from "./codex-usage.policy.ts";
 
 /*
  * Every line `codex app-server` sends, handled as its method's row says (`codex-notifications.policy.ts`). A line
@@ -92,7 +93,7 @@ function updateUsage(state: CodexLineState, line: LiveLine): void {
   }
   // A shrink can arrive after the compaction item. Only a new call ends the pre-compaction baseline.
   if (isCompactedSize) {
-    state.preCompactionTokens ??= contextTokensOf(state.lastUsage);
+    state.preCompactionTokens ??= contextSizeOf(state.lastUsage);
   } else {
     state.preCompactionTokens = undefined;
   }
@@ -268,13 +269,13 @@ function drainCodexIncoming(state: CodexState, connection: CodexConnection): voi
     try {
       await readIncoming(state, connection, { dispatch: dispatchCodexLine, takeStarting: takeStartingLine });
     } catch (error: unknown) {
-      state.deps.log(`seatd-pipe --codex: incoming stream failed: ${describeError(error)}`);
+      state.deps.log(`seatd-pipe --codex: incoming stream failed: ${messageOf(error)}`);
     }
     detachDeadCodexSession(state, connection);
     // What it ran ended with it, so a question about ending that has nothing left to ask.
     state.wake();
   })().catch((error: unknown) => {
-    state.deps.log(`seatd-pipe --codex: incoming drain failed: ${describeError(error)}`);
+    state.deps.log(`seatd-pipe --codex: incoming drain failed: ${messageOf(error)}`);
     detachDeadCodexSession(state, connection);
   });
 }

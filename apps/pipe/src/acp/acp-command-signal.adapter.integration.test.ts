@@ -1,5 +1,6 @@
 import { afterAll, expect, test } from "bun:test";
 import { hostProcesses, hostSignals } from "../composition/platform.ts";
+import { ROW } from "./_acp-carried-fixtures.ts";
 import { inCarriedWorld, servingIn } from "./_acp-carried-scene.ts";
 import { stopNamed, stopsUnder } from "./_acp-launch-stops-scene.ts";
 
@@ -12,8 +13,6 @@ import { endOwned } from "./_acp-owned-processes.ts";
  */
 
 afterAll(endOwned);
-
-const ROW = "acp-task-00000000-0000-4000-8000-000000000001";
 
 test("a stop of a command whose group has ended says it is no longer running and leaves no record of a signal", async () => {
   await inCarriedWorld(async (world) => {

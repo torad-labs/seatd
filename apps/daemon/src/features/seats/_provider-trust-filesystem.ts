@@ -1,5 +1,5 @@
 import { type AbsolutePath, parseAbsolutePath } from "#kernel/absolute-path.ts";
-import type { ProviderFileFacts, ProviderTrustSettings } from "./provider-trust.policy.ts";
+import type { ProviderFileFacts, ProviderTrustSettings } from "./provider-trust.types.ts";
 
 const HOME = "/home/u";
 
@@ -32,11 +32,13 @@ function filesystem(paths: {
     }
     return undefined;
   };
+  const isFile = (path: AbsolutePath): boolean => {
+    const real = followed(path);
+    return real !== undefined && files.has(real);
+  };
   return {
-    isRegularFile: (path: AbsolutePath): boolean => {
-      const real = followed(path);
-      return real !== undefined && files.has(real);
-    },
+    isRegularFile: isFile,
+    isExecutableFile: isFile,
     isDirectory: (path: AbsolutePath): boolean => {
       const real = followed(path);
       return real !== undefined && dirs.has(real);

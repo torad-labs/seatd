@@ -1,28 +1,8 @@
 import { assemble, type Definition, type Unit } from "./authoring.ts";
 import type { Binding, Port } from "./bindings.ts";
-import { union } from "./declarations.policy.ts";
-import { compose, type Fragment } from "./fragments.ts";
+import { identity } from "./declarations.policy.ts";
+import { compareKey } from "./field-schema.policy.ts";
 import type { Capability, ClusterBudget, ClusterSpec, ClusterWire, Source } from "./program-data.types.ts";
-
-const token = /^[a-zA-Z][a-zA-Z0-9_.-]{0,127}$/u;
-type Order = -1 | 0 | 1;
-
-function compare(left: string, right: string): Order {
-  if (left < right) {
-    return -1;
-  }
-  if (left > right) {
-    return 1;
-  }
-  return 0;
-}
-
-function identity(key: unknown): string {
-  if (typeof key !== "string" || !token.test(key) || Object.hasOwn(Object.prototype, key)) {
-    throw new Error(`Invalid cluster identity: ${String(key)}`);
-  }
-  return key;
-}
 
 /** Compute reverse-dependency drain order (dependents drain before their dependencies). */
 function computeDrainOrder(caps: readonly Capability[]): string[] {
@@ -33,7 +13,7 @@ function computeDrainOrder(caps: readonly Capability[]): string[] {
   function visit(id: string): void {
     color.set(id, 1);
     const entry = byId.get(id);
-    for (const dep of [...(entry?.dependsOn ?? [])].toSorted(compare)) {
+    for (const dep of [...(entry?.dependsOn ?? [])].toSorted(compareKey)) {
       if (!byId.has(dep)) {
         throw new Error(`Unknown capability dependency: ${id} → ${dep}`);
       }
@@ -49,7 +29,7 @@ function computeDrainOrder(caps: readonly Capability[]): string[] {
     topo.push(id);
   }
 
-  for (const id of [...byId.keys()].toSorted(compare)) {
+  for (const id of [...byId.keys()].toSorted(compareKey)) {
     if (color.get(id) === undefined) {
       visit(id);
     }
@@ -61,9 +41,6 @@ interface ClusterOptions {
   readonly caps: readonly Capability[];
   readonly wires?: readonly ClusterWire[];
   readonly budget: ClusterBudget;
-  readonly drainOrder?: readonly string[];
-  readonly fragments?: readonly Fragment[];
-  readonly terminals?: readonly string[];
 }
 
 function ownedSpec(spec: ClusterSpec, source: Source): ClusterSpec {
@@ -72,64 +49,40 @@ function ownedSpec(spec: ClusterSpec, source: Source): ClusterSpec {
   const children = nested
     .map((unit) => unit.name)
     .filter((name) => !contained.has(name))
-    .toSorted(compare);
-  const ruleIds = source.rules.map((rule) => rule.id).toSorted(compare);
+    .toSorted(compareKey);
+  const ruleIds = source.rules.map((rule) => rule.id).toSorted(compareKey);
   return { ...spec, ...(children.length > 0 && { children }), ...(ruleIds.length > 0 && { ruleIds }) };
 }
 
-/** Compose multiple capabilities and fragments into one cluster with reverse-dependency drain order. */
+/** Compose multiple capabilities into one cluster with reverse-dependency drain order. */
 function group(
   name: string,
   options: ClusterOptions,
 ): {
   readonly spec: ClusterSpec;
   readonly caps: readonly Capability[];
-  readonly source?: Source;
 } {
-  const clusterName = identity(name);
+  const clusterName = identity("cluster", name);
   const capsById = new Map<string, Capability>();
   for (const entry of options.caps) {
-    const id = identity(entry.id);
+    const id = identity("cluster", entry.id);
     if (capsById.has(id)) {
       throw new Error(`Duplicate cluster capability: ${id}`);
     }
     capsById.set(id, entry);
   }
-  const composed =
-    options.fragments && compose(clusterName, options.fragments, { terminals: options.terminals ?? [] });
-  const sortedCaps = union(
-    "cluster capability",
-    [...capsById.values(), ...(composed?.caps ?? [])],
-    (entry) => entry.id,
-  ).toSorted((a, b) => compare(a.id, b.id));
-  let drainOrder: string[];
-  if (options.drainOrder === undefined) {
-    drainOrder = computeDrainOrder(sortedCaps);
-  } else {
-    drainOrder = [...options.drainOrder];
-  }
+  const sortedCaps = [...capsById.values()].toSorted((a, b) => compareKey(a.id, b.id));
   const wires = (options.wires ?? []).toSorted((a, b) =>
-    compare(`${a.from}:${a.to}:${a.port}`, `${b.from}:${b.to}:${b.port}`),
+    compareKey(`${a.from}:${a.to}:${a.port}`, `${b.from}:${b.to}:${b.port}`),
   );
   const clusterSpec: ClusterSpec = {
     name: clusterName,
     caps: sortedCaps.map((entry) => entry.id),
     wires,
     budget: options.budget,
-    drainOrder,
+    drainOrder: computeDrainOrder(sortedCaps),
   };
-  if (composed === undefined) {
-    return { spec: clusterSpec, caps: sortedCaps };
-  }
-  return {
-    spec: ownedSpec(clusterSpec, composed),
-    caps: sortedCaps,
-    source: {
-      ...composed,
-      caps: sortedCaps,
-      clusters: [...(composed.clusters ?? []), ownedSpec(clusterSpec, composed)],
-    },
-  };
+  return { spec: clusterSpec, caps: sortedCaps };
 }
 
 interface ProgramCluster extends Omit<Definition, "name" | "caps" | "limit" | "timeoutMs"> {

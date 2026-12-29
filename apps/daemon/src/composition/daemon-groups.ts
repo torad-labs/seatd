@@ -8,14 +8,14 @@ export interface GroupsDeps {
   readonly config: Pick<DaemonConfig, "groupCapCeilings">;
   readonly seats: {
     seatOfScope(scope: string): SeatName | undefined;
-    /** What a seat is called now, which a group's status names it by (docs/architecture.md section 5). */
+    /** What a seat is called now, which a group's status names it by. */
     nameOf(seat: SeatName): SeatName;
   };
   /** Where groups' seats run together, as composition/containment.ts chose it. */
   readonly containment: GroupContainment;
 }
 
-/** Seat groups over the host's containment (28-seat-groups.md). */
+/** Seat groups over the host's containment. */
 export function buildGroups(deps: GroupsDeps): GroupsService {
   return createGroupsService({
     containment: deps.containment,

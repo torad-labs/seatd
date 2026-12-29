@@ -1,6 +1,5 @@
 import { expect, test } from "bun:test";
-import { becomes } from "../../daemon/e2e/_real-daemon.ts";
-import { cli, isolated, LIMIT_MS, snapshot } from "./_program-session.ts";
+import { cli, finished, isolated, LIMIT_MS, snapshot } from "./_program-session.ts";
 
 async function waiting(resources: AsyncDisposableStack): ReturnType<typeof isolated> {
   const session = await isolated(resources);
@@ -26,16 +25,6 @@ export default program({name:"watch",caps:[feed,job],requires:[
   return session;
 }
 
-async function completed(daemon: Parameters<typeof snapshot>[0]): ReturnType<typeof snapshot> {
-  const final = await becomes("the required event or coverage loss", async () => {
-    const current = await snapshot(daemon, "reader");
-    if (current.cut.phase === "closed" && current.cut.cleanup !== "pending") {
-      return current;
-    }
-  });
-  return final;
-}
-
 test(
   "a daemon subscription restart without the required event never licenses a dispatch",
   async () => {
@@ -44,7 +33,7 @@ test(
     const idle = await snapshot(session.daemon, "reader");
     expect(idle.cut).toMatchObject({ phase: "waiting", frontier: { mailbox: [], consumed: [] } });
     const daemon = await session.restart();
-    const final = await completed(daemon);
+    const final = await finished(daemon, "reader");
     expect(await cli(daemon.place, "replay", "reader")).toMatchObject({ disposition: final.cut.disposition });
     expect(final.history.entries.filter((row) => row.input.kind === "dispatch")).toHaveLength(0);
     expect(final.cut).toMatchObject({
@@ -71,7 +60,7 @@ test(
     expect(idle.cut).toMatchObject({ phase: "waiting", frontier: { mailbox: [], consumed: [] } });
     const started = await daemon.host.spawn({ seat: "actual", provider: "cat", workDir: daemon.place.home });
     expect(started.ok).toBe(true);
-    const final = await completed(daemon);
+    const final = await finished(daemon, "reader");
     expect(await cli(daemon.place, "replay", "reader")).toMatchObject({ disposition: final.cut.disposition });
     expect(final.history.entries.filter((row) => row.input.kind === "dispatch")).toHaveLength(1);
     expect(final.cut).toMatchObject({

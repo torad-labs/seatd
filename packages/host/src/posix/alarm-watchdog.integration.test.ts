@@ -11,7 +11,7 @@ const CHILD = `${import.meta.dir}/_alarm-child.ts`;
 const PLATFORM = ofThisPlatform({ linux: "linux", darwin: "darwin" });
 const TWO_SECONDS_MS = 2000;
 const ONE_SECOND_MS = 1000;
-/** The longest a held process may take to die past a 2 s limit (milestone 12's acceptance: under 3 s). */
+/** The longest a held process may take to die past a 2 s limit (under 3 s). */
 const DEAD_BY_MS = 3000;
 /** Long enough past every limit here that a process still holding would be seen holding. */
 const HOLD_LONG_MS = 20_000;
@@ -23,17 +23,9 @@ const CHILD_SLEEP_MS = 3000;
 /** How a child ended: its exit code or signal, how long after it armed, and the lines it said after arming. */
 interface Ended {
   readonly code: number | null;
-  readonly signal: string | null;
+  readonly signal: string | number | null;
   readonly armedForMs: number;
   readonly said: readonly Record<string, unknown>[];
-}
-
-/** A signal's name as Bun reports it, which its types also allow as a number. */
-function signalNameOf(signal: number | string | null): string | null {
-  if (signal === null) {
-    return null;
-  }
-  return String(signal);
 }
 
 async function run(
@@ -53,7 +45,7 @@ async function run(
   const armedAt = Number(lines[0]?.at ?? endedAt);
   return {
     code: child.exitCode,
-    signal: signalNameOf(child.signalCode),
+    signal: child.signalCode,
     armedForMs: endedAt - armedAt,
     said: lines.slice(1),
   };

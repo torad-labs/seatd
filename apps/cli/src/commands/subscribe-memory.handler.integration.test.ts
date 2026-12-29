@@ -1,9 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import { isJsonObjectValue } from "@seatd/protocol/field-readers";
-import { encodeFrame, FrameDecoder } from "@seatd/protocol/frame-codec";
+import { FrameDecoder } from "@seatd/protocol/frame-codec";
 import type { JsonObject, JsonValue } from "@seatd/protocol/json-value.types";
 import { MEMORY_WAIT_CAPABILITY } from "@seatd/protocol/verb-memory-wait";
 import { runSeatd } from "../cli/seatd-run.service.ts";
+import { hello } from "./_inspect-daemon.ts";
+import { makeRoot, removeRoot } from "./_pipe-control-cli.ts";
+import { sendFrame } from "./_wait-wire.ts";
 
 /**
  * `seatd subscribe --memory-below` against what a real daemon does not do on cue: hold a round to its deadline with
@@ -25,33 +28,12 @@ interface StandIn {
   readonly answers: readonly JsonValue[];
 }
 
-function makeRoot(): string {
-  const made = Bun.spawnSync(["mktemp", "-d", "/tmp/seatd-subscribe-memory.XXXXXX"]);
-  if (made.exitCode !== 0) {
-    throw new Error(made.stderr.toString());
-  }
-  return made.stdout.toString().trim();
-}
-
-function sendFrame(socket: Bun.Socket<undefined>, payload: JsonValue): void {
-  const encoded = encodeFrame(payload);
-  if (encoded.ok) {
-    socket.write(encoded.value);
-  }
-}
-
 function startStandIn(root: string, standIn: StandIn): { stop(): void } {
   const decoder = new FrameDecoder();
   const answers = [...standIn.answers];
-  const hello = {
-    authenticated: true,
-    protocolVersion: 1,
-    capabilities: [...standIn.capabilities],
-    writeEnc: ["latin1", "base64"],
-  };
   const answer = (socket: Bun.Socket<undefined>, request: JsonObject): void => {
     if (typeof request.token === "string") {
-      sendFrame(socket, { ok: true, result: hello });
+      sendFrame(socket, hello(standIn.capabilities));
       return;
     }
     const result = answers.shift();
@@ -104,7 +86,7 @@ async function linesThrough(
     return { code, lines };
   } finally {
     daemon.stop();
-    Bun.spawnSync(["rm", "-rf", "--", root]);
+    removeRoot(root);
   }
 }
 

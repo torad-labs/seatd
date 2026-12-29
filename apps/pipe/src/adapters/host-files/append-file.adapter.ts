@@ -10,6 +10,7 @@ import {
   unlinkSync,
   writeSync,
 } from "node:fs";
+import { codeOf } from "@seatd/protocol/thrown-error";
 
 /*
  * Confined `node:fs` O_APPEND file writer for multi-process JSONL transcripts (`seatd-pipe --agy`, `--codex`,
@@ -53,13 +54,6 @@ function writeAllBytesSync(
     }
     offset += written;
   }
-}
-
-function codeOf(error: unknown): unknown {
-  if (error instanceof Error && "code" in error) {
-    return error.code;
-  }
-  return undefined;
 }
 
 /** A mode's owner digit is its quotient by this, taken modulo `MODE_DIGIT`. */

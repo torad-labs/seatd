@@ -5,11 +5,8 @@ import { createScreenService, type ScreenService } from "#features/screen/screen
 import type { ScreenEngineFactory } from "#features/screen/screen-engine-factory.port.ts";
 import type { SeatService } from "#features/seats/seat.service.ts";
 import type { SeatFact, SeatFacts } from "#features/seats/seat-facts.port.ts";
-import type { SeatNotices } from "#features/seats/seat-notices.port.ts";
-import type { SeatScreens } from "#features/seats/seat-screens.port.ts";
 import { createDraftSubmitService, type DraftSubmitService } from "#features/submit/draft-submit.service.ts";
 import { isInputBoxScrolled } from "#features/submit/input-line.policy.ts";
-import type { SeatKeyboard } from "#features/submit/seat-keyboard.port.ts";
 import { createSubmitService, type SubmitService } from "#features/submit/submit.service.ts";
 import type { SubmitLimits, SubmitRequest } from "#features/submit/submit.types.ts";
 import type { Clock } from "#kernel/clock.port.ts";
@@ -23,9 +20,10 @@ import { frameOf } from "./turn-frame.ts";
 import { createTurnScreenBridge } from "./turn-screen-bridge.ts";
 
 /*
- * The bridges the root writes between the seat service and the features beside it: events, screens
- * and submit, and the feed of seat changes the server's waiting calls watch. The root builds the seats graph from them (`daemon-seats.ts`), and the server's test
- * world builds its own from the same ones, over its doubles (`server-world/memory-core.memory.ts`).
+ * The bridges the root writes between the seat service and the features beside it: events, screens and submit, and the
+ * feed of seat changes the server's waiting calls watch. The root builds the seats graph from them
+ * (`daemon-seats.ts`), and the server's test world builds its own from the same ones, over its doubles
+ * (`server-world/memory-core.memory.ts`).
  */
 
 /**
@@ -35,10 +33,6 @@ import { createTurnScreenBridge } from "./turn-screen-bridge.ts";
  */
 export interface ReplySlot {
   sink: Pick<SeatService, "reply"> | undefined;
-}
-
-export function createReplySlot(): ReplySlot {
-  return { sink: undefined };
 }
 
 /** What the screen service is built from: the screen library, the events it feeds, and the reply slot. */
@@ -72,21 +66,6 @@ export function createSeatScreenService(deps: SeatScreenServiceDeps): ScreenServ
     clock: deps.clock,
     logger,
   });
-}
-
-/** The screen operations the seat service drives, and only those. */
-export function seatScreensOf(screens: ScreenService): SeatScreens {
-  return {
-    open: screens.open,
-    feed: screens.feed,
-    resize: screens.resize,
-    reset: screens.reset,
-    markTruncated: screens.markTruncated,
-    close: screens.close,
-    freeze: screens.freeze,
-    checkpoint: screens.checkpoint,
-    restore: screens.restore,
-  };
 }
 
 /**
@@ -129,12 +108,9 @@ export function createSeatChangeFeed(logger: Logger): SeatChangeFeed {
     watch,
     hasCommittedRun: (seat: SeatName): boolean => committed.has(seat),
     subscribe: (reader: (fact: SeatFact) => void): (() => void) => {
-      const own = (fact: SeatFact): void => {
-        reader(fact);
-      };
-      readers.add(own);
+      readers.add(reader);
       return (): void => {
-        readers.delete(own);
+        readers.delete(reader);
       };
     },
     published: (fact: SeatFact): void => {
@@ -155,16 +131,6 @@ export function createSeatChangeFeed(logger: Logger): SeatChangeFeed {
   };
 }
 
-/** The seat service's notices of a seat starting, its leader changing and exiting, which events hands to the seat's observers. */
-export function seatNoticesOf(events: EventService): SeatNotices {
-  return {
-    started: events.started,
-    spawned: events.spawned,
-    replaced: events.replaced,
-    exited: events.exited,
-  };
-}
-
 /** What submit is built from: the seats it types into, the screens it watches, and its turn and limits. */
 export interface SeatSubmitDeps {
   readonly seats: SeatService;
@@ -174,7 +140,6 @@ export interface SeatSubmitDeps {
   harnessOf(seat: SeatName): HarnessProfile | undefined;
   readonly clock: Clock;
   readonly limits: SubmitLimits;
-  readonly logger?: Logger | undefined;
 }
 
 /**
@@ -184,15 +149,10 @@ export interface SeatSubmitDeps {
  */
 export function createSeatSubmit(deps: SeatSubmitDeps): SubmitService {
   const { seats, screens } = deps;
-  const keyboard: SeatKeyboard = {
-    sendBytes: (seat: SeatName, bytes: Uint8Array): ReturnType<SeatKeyboard["sendBytes"]> =>
-      seats.writeNow(seat, bytes),
-  };
   return createSubmitService({
-    keyboard,
+    keyboard: { sendBytes: seats.writeNow },
     screen: createScreenObserverBridge({
       screens,
-      logger: deps.logger,
       boxOf: (seat: SeatName): InputBox | undefined => deps.harnessOf(seat)?.inputBox,
       composerOf: (seat: SeatName): InputComposer | undefined => inputComposerOf(deps.harnessOf(seat)),
     }),
@@ -220,10 +180,7 @@ export function createSeatSubmit(deps: SeatSubmitDeps): SubmitService {
 export function createSeatDraftSubmit(deps: SeatSubmitDeps): DraftSubmitService {
   const { seats } = deps;
   return createDraftSubmitService({
-    keyboard: {
-      sendBytes: (seat: SeatName, bytes: Uint8Array): ReturnType<SeatKeyboard["sendBytes"]> =>
-        seats.writeNow(seat, bytes),
-    },
+    keyboard: { sendBytes: seats.writeNow },
     screen: createTurnScreenBridge({ screens: deps.screens, harnessOf: deps.harnessOf }),
     clock: deps.clock,
     limits: deps.limits,

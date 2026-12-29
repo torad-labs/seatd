@@ -4,9 +4,8 @@ import { dirname } from "node:path";
 import type { PipeStreamV2Frame } from "@seatd/protocol/pipe-stream.types";
 import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
 import { PEER_PATH } from "../../drivers/_stdio-peer.adapter.ts";
+import { ENTRY } from "./_managed-launch.ts";
 import { openPipeJournalReader } from "./pipe-journal-reader.adapter.ts";
-
-const ENTRY = Bun.fileURLToPath(new URL("../../main.ts", import.meta.url));
 
 function folder(): string {
   return mkdtempSync(`${realpathSync("/tmp")}/pvg-`);

@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { createProcessSignalsMemory } from "@seatd/host/process-signals.memory";
 import { UNOBSERVED_EXIT } from "#features/seats/seat.types.ts";
-import { type AbsolutePath, parseAbsolutePath } from "#kernel/absolute-path.ts";
+import { absolute, seatNamed } from "#kernel/_seat-names.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import {
   createSeatWorld,
@@ -9,7 +9,6 @@ import {
   exitsHeard,
   outputHeard,
   type SeatWorld,
-  seatNamed,
   spawnRequest,
   until,
 } from "./_seat-world.ts";
@@ -38,22 +37,14 @@ const EXIT_CODE_THREE = 3;
 /** How many failed scope stops come before the one that succeeds. */
 const FAILED_STOPS_BEFORE_SUCCESS = 3;
 
-function unwrapPath(raw: string): AbsolutePath {
-  const parsed = parseAbsolutePath(raw);
-  if (!parsed.ok) {
-    throw new Error(`test path ${raw} is not absolute`);
-  }
-  return parsed.value;
-}
-
 function listedSeats(world: SeatWorld): SeatName[] {
   return world.seats.list().map((summary) => summary.seat);
 }
 
 /** What a spawn of `claude` by the gym ran, in the daemon's own folder, from the world's first moment. */
 const GYM_LAUNCH = {
-  argv: [unwrapPath("/usr/bin/claude")],
-  workDir: unwrapPath("/srv/seatd"),
+  argv: [absolute("/usr/bin/claude")],
+  workDir: absolute("/srv/seatd"),
   requester: "gym",
   startedAt: 1_000_000,
 };
@@ -73,7 +64,7 @@ function expectedExitedSummary(seat: {
     hasExited: true,
     exit: { code: 0, signal: undefined },
     // A spawn that named no folder ran in the daemon's own, which the exited seat's row still names.
-    workDir: unwrapPath("/srv/seatd"),
+    workDir: absolute("/srv/seatd"),
     group: undefined,
     work: undefined,
     isPipe: false,

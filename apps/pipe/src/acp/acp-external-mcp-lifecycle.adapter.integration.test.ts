@@ -43,7 +43,7 @@ async function useBridge(respond: Upstream): Promise<{
 }> {
   const upstream = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: respond });
   const target = { name: SERVER, type: "http" as const, url: upstream.url.href, headers: [] };
-  const { share } = parseMcpShare(JSON.stringify({ servers: { [SERVER]: { eager: [] } } }));
+  const { share } = parseMcpShare(JSON.stringify({ servers: { [SERVER]: { bridgeHttp: true } } }));
   const bridge = await startSdkMcpBridge({
     share,
     externalHttpOf: (name: string, routeId: string) => {

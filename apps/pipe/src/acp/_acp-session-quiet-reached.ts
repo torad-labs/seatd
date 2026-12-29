@@ -7,9 +7,9 @@ import { recordField, stringField } from "./acp-json.policy.ts";
 import { START_SESSION } from "./acp-launch-rules.policy.ts";
 
 /*
- * What a quiet-model run reached, for its coverage check: each operation the lead named taking effect (Desktop still
- * listening for its own; `agy` gone for an exit; a card shown for a start-session approval), and each state check
- * having something to check (a person's turn open, a card open, none open).
+ * What a quiet-model run reached, for its coverage check: each operation taking effect (Desktop still listening for its
+ * own; `agy` gone for an exit; a card shown for a start-session approval), and each state check having something to
+ * check (a person's turn open, a card open, none open).
  */
 
 function isStartSessionCard(line: JsonRecord): boolean {

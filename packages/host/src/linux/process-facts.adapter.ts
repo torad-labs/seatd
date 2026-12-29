@@ -1,26 +1,21 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
-import type {
-  OpenFiles,
-  ProcessCpu,
-  ProcessFact,
-  ProcessFacts,
-  ProcessIdentity,
-  ProcessUse,
-  Read,
+import { MAX_ENVIRONMENT_BYTES } from "../environment-variables.ts";
+import {
+  type OpenFiles,
+  type ProcessCpu,
+  type ProcessFact,
+  type ProcessFacts,
+  type ProcessIdentity,
+  type ProcessUse,
+  type Read,
+  unreadable,
 } from "../process-facts.port.ts";
+import { codeOf } from "../thrown-error.ts";
 import { childrenOf } from "./children-read.ts";
-import { MAX_ENVIRONMENT_BYTES, variablesAt } from "./environment.ts";
+import { variablesAt } from "./environment.ts";
 import { foreignTableOf } from "./foreign-table.ts";
 import { openFilesOf, openPathsOf } from "./open-files.ts";
-import {
-  boundedRead,
-  codeOf,
-  failedRead,
-  identityOf,
-  isIgnorableProcError,
-  type ProcRoot,
-  unreadable,
-} from "./proc-root.ts";
+import { boundedRead, failedRead, identityOf, isIgnorableProcError, type ProcRoot } from "./proc-root.ts";
 import { factAt, groupMembersOf, isOfUser, isOnTerminal, listed } from "./process-lists.ts";
 import { linuxStartsAs } from "./start-forms.ts";
 import { factOf, isExitedLine, ticksOf, USEC_PER_TICK } from "./stat-line.ts";
@@ -75,10 +70,7 @@ function descriptorsAt<Value>(
     }
     return { kind: "known", value };
   } catch (error) {
-    if (codeOf(error) !== undefined) {
-      return failedRead(error, { proc, path });
-    }
-    return unreadable(`${path} cannot be read: ${String(error)}`);
+    return failedRead(error, { proc, path });
   }
 }
 
@@ -112,9 +104,6 @@ function cpuOf(proc: ProcRoot, pid: number): Read<ProcessCpu> {
     return fact;
   }
   const ticks = ticksOf(line);
-  if (ticks === undefined) {
-    return unreadable(`${path} names no CPU time`);
-  }
   return {
     kind: "known",
     value: { cpuUserUsec: ticks.user * USEC_PER_TICK, cpuSystemUsec: ticks.system * USEC_PER_TICK },

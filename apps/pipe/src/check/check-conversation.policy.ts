@@ -25,7 +25,7 @@ function isForgetCommand(args: readonly string[]): boolean {
 
 /** The arguments that ask the agent to delete conversation `id`; none when the command or the id is not sound. */
 function forgetArgsOf(args: readonly string[], id: string): readonly string[] | undefined {
-  if (args.length === 0 || !isForgetCommand(args) || !PLAIN_ID.test(id)) {
+  if (!(isForgetCommand(args) && PLAIN_ID.test(id))) {
     return undefined;
   }
   return args.map((arg) => {

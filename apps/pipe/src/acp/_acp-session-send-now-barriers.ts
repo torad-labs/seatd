@@ -3,11 +3,11 @@ import type { JsonRecord } from "./acp.types.ts";
 import { recordField, stringField } from "./acp-json.policy.ts";
 
 /*
- * The changes of Desktop's a message sent now may not pass (`sendNowBarrierOf`, `isSendNowBarrier`): a mode change
- * that waits its turn, and a change of model or effort that waits its turn. A change of model or effort is served
- * from its place in the queue, and once the session began serving it, it holds nothing more, though `agy` may not have
- * been sent it yet and its answer may still be owed: so it stops being one where its `control` event says it was
- * served (`servedAt`). Once answered, none is one.
+ * The changes of Desktop's a message sent now may not pass (`sendNowBarrierOf`, `isSendNowBarrier`): a change of
+ * mode, model or effort, a folder added, or an MCP server toggled, while it waits its turn. A change of model or effort
+ * is served from its place in the queue, and once the session began serving it, it holds nothing more, though `agy` may
+ * not have been sent it yet and its answer may still be owed: so it stops being one where its `control` event says it
+ * was served (`servedAt`). Once answered, none is one.
  */
 
 type ControlEvent = Extract<TraceEvent, { readonly kind: "control" }>;
@@ -33,8 +33,8 @@ function isChange(request: JsonRecord): boolean {
 }
 
 /**
- * Notes `event`, sent at `at`, among `barriers` if it is a change of mode, model or effort; the same change sent again
- * under the id of one still waiting is served with it, and is no barrier of its own.
+ * Notes `event`, sent at `at`, among `barriers` if it is such a change; the same change sent again under the id of one
+ * still waiting is served with it, and is no barrier of its own.
  */
 function noteBarrier(barriers: Map<string, Barrier>, event: ControlEvent, at: number): void {
   if (!barriers.has(event.id) && isChange(event.request)) {

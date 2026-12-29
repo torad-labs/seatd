@@ -1,15 +1,16 @@
 import { afterEach, describe, expect, setDefaultTimeout, test } from "@seatd/host/_seated-tests";
+import { createMemoryLogger } from "@seatd/host/logger.memory";
 import { HOLDER_ENDED_CAUSE } from "#features/seats/seat.types.ts";
 import { createSeatScopesMemory } from "#features/seats/seat-scopes.memory.ts";
-import { createMemoryLogger } from "#kernel/logger.memory.ts";
+import { absolute } from "#kernel/_seat-names.ts";
 import { awaitAlive, awaitValue } from "./_awaits.ts";
 import { createCleanups } from "./_cleanups.ts";
 import { drive, unwrap } from "./_harness.ts";
 import {
-  absolute,
   awaitStamp,
   hashShowing,
   interruptedSeat,
+  type MemoryHolderRig,
   memoryHolder,
   memoryHolderRig,
   onlyOpenEpisode,
@@ -21,10 +22,9 @@ import {
 } from "./_memory-holder-rig.ts";
 
 /*
- * A feature release over the terminal holder (20-terminal-holder.md sections 6.2 to 6.4), with two daemons
- * over one home and one memory holder between them, through the real socket, the real screen engine and
- * the real database: the first daemon stops for the release and hands its seats on, and the next takes
- * them over with the same process, token and screen, and no new episode.
+ * A feature release over the terminal holder, with two daemons over one home and one memory holder between them,
+ * through the real socket, the real screen engine and the real database: the first daemon stops for the release and
+ * hands its seats on, and the next takes them over with the same process, token and screen, and no new episode.
  */
 
 const encoder = new TextEncoder();
@@ -45,7 +45,8 @@ const PRIOR_BOOT_CLOCK_MS = 1_000_000;
 setDefaultTimeout(TEST_TIMEOUT_MS);
 
 const cleanups = createCleanups();
-const { freshHome, bootOver } = memoryHolderRig(cleanups);
+const rig = memoryHolderRig(cleanups);
+const { freshHome, bootOver }: MemoryHolderRig = rig;
 
 afterEach(cleanups.runAll);
 
@@ -203,11 +204,9 @@ describe("a terminal this release does not own", () => {
   });
 });
 
-const interruptedCommand = (): ReturnType<typeof interruptedSeat> => interruptedSeat({ freshHome, bootOver });
-
 describe("durable pending restoration", () => {
   test("an unknown scope baseline keeps intent and retries after the user bus recovers", async () => {
-    const { home, holder } = await interruptedCommand();
+    const { home, holder } = await interruptedSeat(rig);
     const logger = createMemoryLogger();
     const scopes = createSeatScopesMemory({ isCapping: false });
     scopes.failNextScans(2);
@@ -221,7 +220,7 @@ describe("durable pending restoration", () => {
   });
 
   test("a failed launch followed by a daemon crash retains intent for the next start in the same boot", async () => {
-    const { home, holder } = await interruptedCommand();
+    const { home, holder } = await interruptedSeat(rig);
     holder.failNextSpawn("loaded holder");
     const logger = createMemoryLogger();
     const daemon = await bootOver(home, holder, { logger, bootId: "restoring-boot" });
@@ -241,7 +240,7 @@ describe("durable pending restoration", () => {
 describe("cancelling pending restoration", () => {
   test("stop and undeclare both cancel pending intent durably before a retry", async () => {
     for (const verb of ["stop", "undeclare"] as const) {
-      const { home, holder } = await interruptedCommand();
+      const { home, holder } = await interruptedSeat(rig);
       holder.failNextSpawn("temporarily unavailable");
       const logger = createMemoryLogger();
       const daemon = await bootOver(home, holder, { logger, bootId: "cancel-boot" });
@@ -262,7 +261,7 @@ describe("cancelling pending restoration", () => {
 
 describe("pending recovery generation checks", () => {
   test("a stale labeled kill preserves pending intent and the later restored generation", async () => {
-    const { home, holder } = await interruptedCommand();
+    const { home, holder } = await interruptedSeat(rig);
     holder.failNextSpawn("temporarily unavailable");
     const logger = createMemoryLogger();
     const daemon = await bootOver(home, holder, { logger, bootId: "guarded-boot" });
@@ -276,7 +275,7 @@ describe("pending recovery generation checks", () => {
   });
 
   test("a completed restored script with unacknowledged intent is not run again after a crash", async () => {
-    const { home, holder } = await interruptedCommand();
+    const { home, holder } = await interruptedSeat(rig);
     const daemon = await bootOver(home, holder, { bootId: "finite-script-boot" });
     await awaitAlive(daemon, SEAT, { isAlive: true });
     const episode = await onlyOpenEpisode(home);

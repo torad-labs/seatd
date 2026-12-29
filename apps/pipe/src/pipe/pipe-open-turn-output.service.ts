@@ -1,4 +1,5 @@
-import { parsedSeatLine, type SeatFrame, type SeatLine, seatLineOfFrame } from "./pipe-open-turn.policy.ts";
+import { parseJsonRecordLine } from "../acp/acp-json.policy.ts";
+import { type SeatFrame, type SeatLine, seatLineOfFrame } from "./pipe-open-turn.policy.ts";
 import { isLedgerOpen, type Ledger } from "./pipe-open-turn-inputs.service.ts";
 import { forgetReplayedTurn, readOutput } from "./pipe-open-turn-ledger.service.ts";
 import { endsTurn, isHistory, type ResultRead, readResultFrame } from "./pipe-result.policy.ts";
@@ -56,7 +57,7 @@ function readSpentResult(state: OutputState, observers: OutputObservers, result:
 }
 
 function readChildLine(state: OutputState, observers: OutputObservers, line: string): void {
-  const frame = parsedSeatLine(line);
+  const frame = parseJsonRecordLine(line);
   if (frame === undefined) {
     return;
   }

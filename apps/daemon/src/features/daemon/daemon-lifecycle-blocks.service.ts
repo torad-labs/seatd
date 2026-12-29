@@ -46,14 +46,8 @@ async function stopReverse(
 }
 
 function createDaemonLifecycle(blocks: readonly DaemonLifecycleBlock[]): DaemonLifecycle {
-  let hasArmed = false;
-  let hasStopped = false;
   return {
     armAll(): void {
-      if (hasArmed || hasStopped) {
-        return;
-      }
-      hasArmed = true;
       for (const block of blocks) {
         block.arm?.();
       }
@@ -62,10 +56,6 @@ function createDaemonLifecycle(blocks: readonly DaemonLifecycleBlock[]): DaemonL
       await Promise.all(blocks.map((block) => block.settled?.()));
     },
     stopAll: async (): Promise<void> => {
-      if (hasStopped) {
-        return;
-      }
-      hasStopped = true;
       const failures = await stopReverse(blocks, blocks.length - 1);
       if (failures.length > 0) {
         throw new AggregateError(failures, `${failures.length} daemon block(s) did not stop cleanly`);

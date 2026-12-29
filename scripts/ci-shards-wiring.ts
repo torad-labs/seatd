@@ -8,8 +8,6 @@ import { mappingOf, namesOf, sequenceOf } from "./ci-shards-matrix.ts";
 
 /** Whitespace between a command's words. */
 const SPACES = /\s+/u;
-/** A shard spelled out in a workflow's text, wherever it sits. */
-const SPELLED_SHARD = /\d+\/\d+/u;
 /** Every shard spelled out in one piece of text. */
 const SPELLED_SHARDS = /\d+\/\d+/gu;
 /** What a `bun test` is given for its `--shard=`. */
@@ -76,30 +74,6 @@ function shardArgumentOf(run: string): string {
 /** A step of a sharded job, as this rule reads one. */
 type Step = Readonly<Record<string, unknown>>;
 
-/**
- * What is wrong with how the leg's part reaches Bun: no `--shard=` at all, or one given a shard of its own rather
- * than the part, so every leg runs that same one and the rest of the suite runs nowhere.
- */
-function shardArgumentFindings(shardSteps: readonly Step[], job: string): string[] {
-  const findings: string[] = [];
-  if (shardSteps.length === 0) {
-    findings.push(
-      `no step of \`${job}\` passes its \`matrix.part\` to \`bun test --shard\`: the parts held here would not be ` +
-        "the shards Bun cuts",
-    );
-  }
-  for (const step of shardSteps) {
-    const argument = shardArgumentOf(String(step.run ?? ""));
-    if (SPELLED_SHARD.test(argument)) {
-      findings.push(
-        `a \`bun test\` of \`${job}\` is given \`--shard=${argument}\` outright: every leg would run that one ` +
-          "shard and the rest of the suite would run nowhere",
-      );
-    }
-  }
-  return findings;
-}
-
 /** How a finding names what `--shard=` was given. */
 function describeArgument(argument: string): string {
   if (argument === "") {
@@ -115,10 +89,10 @@ function variableRead(argument: string): string {
 }
 
 /**
- * What is wrong with where the `--shard=` argument comes from: it has to be the leg's own part, written as the
- * expression or taken from a variable this step or its job sets from it. A step that mentions `matrix.part` in some
- * other variable while `--shard=` reads one set to a shard of its own would otherwise pass, and every leg would run
- * that same shard.
+ * What is wrong with how the leg's part reaches Bun: no `--shard=` at all, or one that is not the leg's own part,
+ * written as the expression or taken from a variable this step or its job sets from it. A step that mentions
+ * `matrix.part` in some other variable while `--shard=` reads one set to a shard of its own would otherwise pass, and
+ * every leg would run that same shard.
  */
 function shardSourceFindings(
   jobs: Readonly<Record<string, unknown>>,
@@ -126,6 +100,12 @@ function shardSourceFindings(
   shardSteps: readonly Step[],
 ): string[] {
   const findings: string[] = [];
+  if (shardSteps.length === 0) {
+    findings.push(
+      `no step of \`${job}\` passes its \`matrix.part\` to \`bun test --shard\`: the parts held here would not be ` +
+        "the shards Bun cuts",
+    );
+  }
   const jobEnvironment = mappingOf(mappingOf(jobs[job]).env);
   for (const step of shardSteps) {
     const argument = shardArgumentOf(String(step.run ?? ""));
@@ -264,7 +244,6 @@ function wiringFindings(jobs: Readonly<Record<string, unknown>>, job: string): s
   const steps = stepsOfJob(jobs[job]);
   const shardSteps = steps.filter((step) => String(step.run ?? "").includes("--shard="));
   const findings: string[] = [
-    ...shardArgumentFindings(shardSteps, job),
     ...shardSourceFindings(jobs, job, shardSteps),
     ...leftOutFindings(jobs, job, shardSteps),
     ...excusedLegFindings(jobs, job, steps),
@@ -283,7 +262,6 @@ function wiringFindings(jobs: Readonly<Record<string, unknown>>, job: string): s
   );
   if (readers.length === 0) {
     findings.push(`no job needs \`${job}\`, so nothing reads whether its jobs passed`);
-    return [...findings, ...jobGateFindings(jobs, job, readers)];
   }
   for (const [name, reader] of readers) {
     const readsResult =

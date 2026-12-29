@@ -1,7 +1,6 @@
 import type { JsonObject, JsonValue } from "./json-value.types.ts";
 import { malformed, ok, type ParseResult } from "./protocol-result.ts";
-import type { VerbShape as ProtocolVerbShape } from "./verb-set.types.ts";
-import type { VerbSpec } from "./verb-spec.ts";
+import type { VerbAccess, VerbSpec } from "./verb-spec.ts";
 import { type NoArguments, parseNothing } from "./verbs-seat-or-nothing.ts";
 import {
   WORKSPACE_LIMITS,
@@ -44,11 +43,11 @@ interface WorkspaceDeleteResult extends JsonObject {
 }
 declare module "./verb-set.types.ts" {
   interface VerbShapes {
-    readonly workspaceList: ProtocolVerbShape<NoArguments, WorkspaceListResult>;
-    readonly workspaceGet: ProtocolVerbShape<WorkspaceGetArguments, WorkspaceResult>;
-    readonly workspaceCreate: ProtocolVerbShape<WorkspaceCreateArguments, WorkspaceResult>;
-    readonly workspaceEdit: ProtocolVerbShape<WorkspaceEditArguments, WorkspaceResult>;
-    readonly workspaceDelete: ProtocolVerbShape<WorkspaceDeleteArguments, WorkspaceDeleteResult>;
+    readonly workspaceList: VerbShape<NoArguments, WorkspaceListResult>;
+    readonly workspaceGet: VerbShape<WorkspaceGetArguments, WorkspaceResult>;
+    readonly workspaceCreate: VerbShape<WorkspaceCreateArguments, WorkspaceResult>;
+    readonly workspaceEdit: VerbShape<WorkspaceEditArguments, WorkspaceResult>;
+    readonly workspaceDelete: VerbShape<WorkspaceDeleteArguments, WorkspaceDeleteResult>;
   }
 }
 function parseWorkspaceGet(args: JsonObject | undefined): ParseResult<WorkspaceGetArguments> {
@@ -175,73 +174,53 @@ function readWorkspaceDeleteResult(result: JsonValue): ParseResult<WorkspaceDele
   }
   return malformed("reply has no isDeleted boolean");
 }
+const VIEW_ACCESS: VerbAccess = {
+  callers: "everyone",
+  attach: "never",
+  web: "watch",
+  mode: "observe",
+  targetRelations: ["granted", "host"],
+};
+const CHANGE_ACCESS: VerbAccess = {
+  callers: "everyone",
+  attach: "never",
+  web: "control",
+  mode: "partitioned",
+  targetRelations: ["granted", "host"],
+};
 const common = {
+  waits: false,
   targetArgument: undefined,
   capability: WORKSPACE_CAPABILITY,
 } as const;
 const WORKSPACE_LIST_VERB: VerbSpec<NoArguments, WorkspaceListResult> = {
   ...common,
-  access: {
-    callers: "everyone",
-    attach: "never",
-    web: "watch",
-    mode: "observe",
-    targetRelations: ["granted", "host"],
-  },
-  waits: false,
-  addedCapabilities: [{ capability: WORKSPACE_CAPABILITY, place: CAPABILITY_PLACE, optIn: undefined }],
+  access: VIEW_ACCESS,
+  addedCapabilities: [{ capability: WORKSPACE_CAPABILITY, place: CAPABILITY_PLACE }],
   parseArguments: parseNothing,
   readResult: readWorkspaceListResult,
 };
 const WORKSPACE_GET_VERB: VerbSpec<WorkspaceGetArguments, WorkspaceResult> = {
   ...common,
-  access: {
-    callers: "everyone",
-    attach: "never",
-    web: "watch",
-    mode: "observe",
-    targetRelations: ["granted", "host"],
-  },
-  waits: false,
+  access: VIEW_ACCESS,
   parseArguments: parseWorkspaceGet,
   readResult: readWorkspaceResult,
 };
 const WORKSPACE_CREATE_VERB: VerbSpec<WorkspaceCreateArguments, WorkspaceResult> = {
   ...common,
-  access: {
-    callers: "everyone",
-    attach: "never",
-    web: "control",
-    mode: "partitioned",
-    targetRelations: ["granted", "host"],
-  },
-  waits: false,
+  access: CHANGE_ACCESS,
   parseArguments: parseWorkspaceCreate,
   readResult: readWorkspaceResult,
 };
 const WORKSPACE_EDIT_VERB: VerbSpec<WorkspaceEditArguments, WorkspaceResult> = {
   ...common,
-  access: {
-    callers: "everyone",
-    attach: "never",
-    web: "control",
-    mode: "partitioned",
-    targetRelations: ["granted", "host"],
-  },
-  waits: false,
+  access: CHANGE_ACCESS,
   parseArguments: parseWorkspaceEdit,
   readResult: readWorkspaceResult,
 };
 const WORKSPACE_DELETE_VERB: VerbSpec<WorkspaceDeleteArguments, WorkspaceDeleteResult> = {
   ...common,
-  access: {
-    callers: "everyone",
-    attach: "never",
-    web: "control",
-    mode: "partitioned",
-    targetRelations: ["granted", "host"],
-  },
-  waits: false,
+  access: CHANGE_ACCESS,
   parseArguments: parseWorkspaceDelete,
   readResult: readWorkspaceDeleteResult,
 };
@@ -257,7 +236,6 @@ export type {
 };
 export {
   parseWorkspaceCreate,
-  parseWorkspaceDelete,
   parseWorkspaceEdit,
   parseWorkspaceGet,
   readWorkspaceDeleteResult,

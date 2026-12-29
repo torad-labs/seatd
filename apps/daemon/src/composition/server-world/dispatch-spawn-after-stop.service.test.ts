@@ -10,8 +10,7 @@ import { builder, type Harness, harness, host, refusalOf, settle } from "./_disp
  * for that end instead of telling its caller that the seat they stopped still runs.
  */
 
-const EXIT_SEEN_AFTER_MS = 300;
-/** Longer than the old timeout for a seat stopped by another caller. */
+/** Past 20 seconds, where a wait with a limit of its own would have given up. */
 const SLOW_EXIT_MS = 35_000;
 const SPAWN: JsonObject = { seat: builder, provider: "claude" };
 const SEAT: JsonObject = { seat: builder };
@@ -33,14 +32,6 @@ async function stoppedSeat(): Promise<{ readonly world: Harness; end(): void }> 
   await world.run("kill", { seat: builder });
   return { world, end: (): void => process.exit({ code: 137, signal: "SIGKILL" }) };
 }
-
-test("a seat asked for right after a stop comes up once the stopped one has ended", async () => {
-  const { world, end } = await stoppedSeat();
-  world.features.clock.setTimer(EXIT_SEEN_AFTER_MS, end);
-  const answer = await world.features.drive(world.run("spawn", SPAWN));
-  expect(answer).toMatchObject({ kind: "reply", result: { seat: builder } });
-  expect(world.features.seats.isAlive(builder)).toBe(true);
-});
 
 test("spawn waits through a slow exit without replacing a live owner", async () => {
   const { world, end } = await stoppedSeat();

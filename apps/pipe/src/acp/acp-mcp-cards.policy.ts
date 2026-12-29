@@ -101,14 +101,11 @@ function directMcpCardOf(
   };
 }
 
-function mcpToolCardOf(call: JsonRecord, raw: JsonRecord, title: string): ToolCard | undefined {
+function mcpToolCardOf(raw: JsonRecord, title: string): ToolCard | undefined {
   const serverName = stringField(raw, "ServerName");
   const toolName = stringField(raw, "ToolName");
   const isMcp =
     serverName !== undefined && serverName.length > 0 && toolName !== undefined && toolName.length > 0;
-  if (!isMcp && stringField(call, "name") !== "call_mcp_tool") {
-    return undefined;
-  }
   if (!isMcp) {
     return undefined;
   }

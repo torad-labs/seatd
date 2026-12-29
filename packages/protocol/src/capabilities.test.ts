@@ -12,26 +12,12 @@ describe("the capability list", () => {
 });
 
 describe("a capability asked for by name", () => {
-  const Before10e = ["write-enc", "fleet-lifecycle", "fleet-messaging", "fleet-status"];
+  const advertised = ["write-enc", "seat-lifecycle"];
 
-  test("each modern capability matches exactly its own spelling and its legacy alias", () => {
-    const names: readonly string[] = [
-      CAPABILITY.seatLifecycle,
-      CAPABILITY.seatMessaging,
-      CAPABILITY.seatStatus,
-    ];
-    const legacy = ["fleet-lifecycle", "fleet-messaging", "fleet-status"];
-    for (const advertised of [...names, ...legacy]) {
-      expect(names.filter((name) => isCapabilityAdvertised([advertised], name))).toEqual([
-        advertised.replace("fleet-", "seat-"),
-      ]);
-    }
-  });
-
-  test("a name with no other is advertised only when it is in the hello", () => {
-    expect(isCapabilityAdvertised(Before10e, CAPABILITY.writeEnc)).toBe(true);
-    expect(isCapabilityAdvertised(Before10e, CAPABILITY.exitDetail)).toBe(false);
-    expect(isCapabilityAdvertised(Before10e, "something-newer")).toBe(false);
+  test("a capability is advertised only when it is in the hello", () => {
+    expect(isCapabilityAdvertised(advertised, CAPABILITY.writeEnc)).toBe(true);
+    expect(isCapabilityAdvertised(advertised, CAPABILITY.exitDetail)).toBe(false);
+    expect(isCapabilityAdvertised(advertised, "something-newer")).toBe(false);
     expect(isCapabilityAdvertised(["something-newer"], "something-newer")).toBe(true);
   });
 });

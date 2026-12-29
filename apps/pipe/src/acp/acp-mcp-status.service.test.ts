@@ -1,4 +1,6 @@
 import { expect, test } from "bun:test";
+import { plainAgy } from "./_acp-brief-scene.ts";
+import { connectorRowOf, connectorRows } from "./_acp-desktop-side.ts";
 import {
   controlLine,
   createLineStream,
@@ -6,12 +8,11 @@ import {
   findControlReply,
   type SessionHarness,
 } from "./_acp-fake.ts";
-import { createFakeAgy, ROSTER_RESULT } from "./_acp-fake-connection.ts";
 import type { FakeContextOptions } from "./_acp-fake-stores.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { JsonRecord } from "./acp.types.ts";
 import type { AgyCatalogServer } from "./acp-context.types.ts";
-import { arrayField, isJsonRecord, recordField, stringField, wireObject } from "./acp-json.policy.ts";
+import { stringField, wireObject } from "./acp-json.policy.ts";
 import { ownMcpServersOf } from "./acp-mcp-status.policy.ts";
 import { runAcpSession } from "./acp-session.service.ts";
 
@@ -66,18 +67,6 @@ interface SceneOptions extends FakeContextOptions {
   readonly desktopServers?: JsonRecord;
 }
 
-/** Connectors' rows, as Desktop asks for them under `id`. */
-async function rowsAt(
-  harness: SessionHarness,
-  stdin: ReturnType<typeof createLineStream>,
-  id: string,
-): Promise<readonly JsonRecord[]> {
-  stdin.push(controlLine(id, { subtype: "mcp_status" }));
-  await waitUntil(() => findControlReply(harness.emitted, id) !== undefined, id);
-  const body = recordField(recordField(findControlReply(harness.emitted, id), "response"), "response");
-  return arrayField(body, "mcpServers").filter(isJsonRecord);
-}
-
 /** A session whose first message was answered: `early` as its turn ended, `rows` once `agy` had its time to connect. */
 async function statusScene(
   context: SceneOptions,
@@ -88,13 +77,11 @@ async function statusScene(
   readonly early: readonly JsonRecord[];
   readonly rows: readonly JsonRecord[];
 }> {
-  const agy = createFakeAgy((method) => {
-    if (method === "open" || method === "reopen") {
-      return { kind: "result", result: ROSTER_RESULT };
-    }
-    return { kind: "result", result: { stopReason: "end_turn" } };
+  const harness = createSessionHarness({
+    argv: ["--model=claude-antigravity--gem-4-neon"],
+    agy: plainAgy(),
+    ...context,
   });
-  const harness = createSessionHarness({ argv: ["--model=claude-antigravity--gem-4-neon"], agy, ...context });
   const clock = { ahead: 0 };
   const deps = { ...harness.deps, now: (): number => harness.deps.now() + clock.ahead };
   const stdin = createLineStream();
@@ -109,37 +96,33 @@ async function statusScene(
   );
   stdin.push({ type: "user", uuid: "u-1", message: { role: "user", content: "Hello" } });
   await waitUntil(() => harness.emitted.some((line) => line.type === "result"), "the first turn's end");
-  const early = await rowsAt(harness, stdin, "status-early");
+  const early = await connectorRows({ stdin, emitted: harness.emitted }, "status-early");
   await more(harness, stdin);
   clock.ahead = PAST_GRACE_MS;
-  const rows = await rowsAt(harness, stdin, "status-1");
+  const rows = await connectorRows({ stdin, emitted: harness.emitted }, "status-1");
   stdin.end();
   await running;
   return { harness, early, rows };
-}
-
-function rowOf(rows: readonly JsonRecord[], name: string): JsonRecord | undefined {
-  return rows.find((row) => stringField(row, "name") === name);
 }
 
 test("an external server agy catalogued after the open is connected; one it did not, or only before, is failed", async () => {
   const { harness, early, rows } = await statusScene({
     agyCatalog: [folder("qdesk", AFTER_OPEN_MS, ["show_pane"]), folder("qhttp", BEFORE_OPEN_MS)],
   });
-  expect(rowOf(early, "qstdio")).toMatchObject({ status: "pending", config: { type: "stdio" } });
-  expect(rowOf(rows, "qdesk")).toMatchObject({
+  expect(connectorRowOf(early, "qstdio")).toMatchObject({ status: "pending", config: { type: "stdio" } });
+  expect(connectorRowOf(rows, "qdesk")).toMatchObject({
     status: "connected",
     scope: "dynamic",
     serverInfo: { name: "qdesk", version: "2.1.0" },
     tools: [{ name: "show_pane", description: "Shows a pane" }, { name: "hide_pane" }],
   });
-  expect(rowOf(rows, "qdesk")).not.toHaveProperty("config");
-  expect(rowOf(rows, "qstdio")).toMatchObject({
+  expect(connectorRowOf(rows, "qdesk")).not.toHaveProperty("config");
+  expect(connectorRowOf(rows, "qstdio")).toMatchObject({
     status: "failed",
     error: "agy did not connect this server",
     config: { type: "stdio" },
   });
-  expect(rowOf(rows, "qhttp")).toMatchObject({ status: "failed", config: { type: "http" } });
+  expect(connectorRowOf(rows, "qhttp")).toMatchObject({ status: "failed", config: { type: "http" } });
   const init = harness.emitted.find((line) => line.type === "system" && line.subtype === "init");
   expect(init?.mcp_servers).toEqual([
     { name: "qstdio", status: "pending" },
@@ -186,13 +169,16 @@ test("fresh catalogs describe unverified servers under Desktop names without exp
       folder("qdesk", AFTER_OPEN_MS, ["show_pane"]),
     ],
   });
-  expect(rowOf(rows, "qdesk")).toMatchObject({ status: "failed", error: "agy did not connect this server" });
-  expect(rowOf(rows, browser)).toMatchObject({ status: "pending", tools: [{ name: "navigate" }] });
+  expect(connectorRowOf(rows, "qdesk")).toMatchObject({
+    status: "failed",
+    error: "agy did not connect this server",
+  });
+  expect(connectorRowOf(rows, browser)).toMatchObject({ status: "pending", tools: [{ name: "navigate" }] });
   const init = harness.emitted.find((line) => line.type === "system" && line.subtype === "init");
   const shown = JSON.stringify([rows, init?.mcp_servers]);
   expect(shown).not.toContain("qsecret");
   expect(shown).not.toContain("mcp.example.test");
-  expect(rowOf(rows, "qhttp")).toEqual({
+  expect(connectorRowOf(rows, "qhttp")).toEqual({
     name: "qhttp",
     status: "pending",
     error: expect.stringContaining("shared catalog"),
@@ -200,15 +186,19 @@ test("fresh catalogs describe unverified servers under Desktop names without exp
     config: { type: "http" },
     tools: [{ name: "qtool", description: "qtool does it" }],
   });
-  expect(rowOf(rows, "qurl")).toMatchObject({
+  expect(connectorRowOf(rows, "qurl")).toMatchObject({
     status: "pending",
     error: expect.stringContaining("shared catalog"),
     scope: "user",
     tools: [{ name: "qtool" }],
   });
-  expect(rowOf(early, "qcmd")).toMatchObject({ status: "pending", scope: "user", config: { type: "stdio" } });
-  expect(rowOf(rows, "qcmd")).toMatchObject({ status: "failed", scope: "user" });
-  expect(rowOf(rows, "qoff")).toMatchObject({ status: "disabled", scope: "user" });
+  expect(connectorRowOf(early, "qcmd")).toMatchObject({
+    status: "pending",
+    scope: "user",
+    config: { type: "stdio" },
+  });
+  expect(connectorRowOf(rows, "qcmd")).toMatchObject({ status: "failed", scope: "user" });
+  expect(connectorRowOf(rows, "qoff")).toMatchObject({ status: "disabled", scope: "user" });
   expect(rows.filter((row) => stringField(row, "name") === "qhttp")).toEqual([
     expect.objectContaining({ scope: "dynamic" }),
   ]);
@@ -226,10 +216,10 @@ test("re-adding a listed relay keeps it connected while a new one waits for this
       }),
     );
     await waitUntil(() => findControlReply(harness.emitted, "set-1") !== undefined);
-    const before = await rowsAt(harness, stdin, "status-0");
-    expect(rowOf(before, "qdesk")?.status).toBe("connected");
-    expect(rowOf(before, "qadded")?.status).toBe("pending");
+    const before = await connectorRows({ stdin, emitted: harness.emitted }, "status-0");
+    expect(connectorRowOf(before, "qdesk")?.status).toBe("connected");
+    expect(connectorRowOf(before, "qadded")?.status).toBe("pending");
     harness.agyListsTools("qadded");
   });
-  expect(rowOf(rows, "qadded")?.status).toBe("connected");
+  expect(connectorRowOf(rows, "qadded")?.status).toBe("connected");
 });

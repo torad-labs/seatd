@@ -1,10 +1,20 @@
 import { expect, test } from "bun:test";
 import { listenerOf, message } from "#features/messaging/_turn-queue-world.ts";
+import { takeLine } from "#features/seats/_pipe-take.ts";
 import { PIPE_GONE_AFTER_MS, PIPE_HOLD_MS } from "#features/seats/seat-pipe-input.service.ts";
-import type { PipeLineOut } from "#features/seats/seat-pipe-input.types.ts";
 import { PIPE_FIRST_TARGET_WAIT_MS } from "#features/seats/seat-pipe-input-targets.service.ts";
 import type { PipeTarget } from "#kernel/pipe-target.ts";
-import { pipeInboxOf, type Rig, WORDS, withRig } from "./_pipe-inbox-rig.ts";
+import { lineIn, pipeInboxOf, WORDS, withRig } from "./_pipe-inbox-rig.ts";
+import {
+  askLauncher,
+  FIRST_REPLACED_PID,
+  reportReplaced,
+  reportReplacing,
+  SECOND_REPLACED_PID,
+  TARGET_A,
+  TARGET_B,
+  TARGET_C,
+} from "./_pipe-replacing-launcher.ts";
 import { SEAT } from "./_pipe-seat-world.ts";
 
 /*
@@ -12,57 +22,8 @@ import { SEAT } from "./_pipe-seat-world.ts";
  * target from that generation survives it, and a message awaiting a fresh target is held while its launcher is silent.
  */
 
-const TARGET_A = { childId: "child-a", cancelScope: "scope-a" };
-const TARGET_B = { childId: "child-b", cancelScope: "scope-b" };
-const TARGET_C = { childId: "child-c", cancelScope: "scope-c" };
-const FIRST_REPLACED_PID = 7200;
-const SECOND_REPLACED_PID = 7201;
 const LAUNCHER_GONE_WAIT_MS = 30_000;
 const REPLACING_ELAPSED_MS = 9000;
-
-function reportReplacing(rig: Rig, replacement: number): void {
-  const reported = rig.again.next.seats.pipes.report(SEAT, {
-    token: rig.token,
-    event: { kind: "replacing" },
-    replacement,
-  });
-  if (!reported.ok) {
-    throw new Error(reported.error);
-  }
-}
-
-function reportReplaced(rig: Rig, pid: number, replacement: number): void {
-  rig.again.next.pids.run(pid);
-  const reported = rig.again.next.seats.pipes.report(SEAT, {
-    token: rig.token,
-    event: { kind: "replaced", pid },
-    replacement,
-  });
-  if (!reported.ok) {
-    throw new Error(reported.error);
-  }
-}
-
-function askLauncher(
-  rig: Rig,
-  target: PipeTarget,
-  options: { readonly written?: string; readonly replacement?: number },
-): ReturnType<Rig["again"]["next"]["seats"]["pipes"]["inputs"]["take"]> {
-  return rig.again.next.seats.pipes.inputs.take(SEAT, {
-    token: rig.token,
-    written: options.written,
-    ...target,
-    replacement: options.replacement,
-  });
-}
-
-/** The line the launcher's ask was answered with. */
-function lineIn(answer: Awaited<ReturnType<typeof askLauncher>>): PipeLineOut {
-  if (!answer.ok || answer.value === undefined) {
-    throw new Error("the launcher was handed no line");
-  }
-  return answer.value;
-}
 
 test("an adopted process waits for its own fresh target and receives the message pinned to it", async () => {
   await withRig(async (rig) => {
@@ -127,7 +88,7 @@ test("a message admitted before the first poll after a restart reaches the survi
       const { inputs } = world.seats.pipes;
       const { token } = seat.plan;
       world.scopes.takeLeader(seat.scope);
-      const askA = inputs.take(SEAT, { token, written: undefined, ...TARGET_A, replacement: 0 });
+      const askA = takeLine(inputs, { seat: SEAT, token, written: undefined, ...TARGET_A, replacement: 0 });
       expect(inputs.target(SEAT)).toEqual(TARGET_A);
       const replacing = world.seats.pipes.report(SEAT, {
         token,
@@ -147,7 +108,7 @@ test("a message admitted before the first poll after a restart reaches the survi
       if (!replaced.ok) {
         throw new Error(replaced.error);
       }
-      const askB = inputs.take(SEAT, { token, written: undefined, ...TARGET_B, replacement: 1 });
+      const askB = takeLine(inputs, { seat: SEAT, token, written: undefined, ...TARGET_B, replacement: 1 });
       expect(inputs.target(SEAT)).toEqual(TARGET_B);
       world.clock.advance(PIPE_HOLD_MS);
       expect(await askB).toEqual({ ok: true, value: undefined });
@@ -234,7 +195,8 @@ test("a previous child's stale poll does not shorten the new adoption's first-ta
     await withRig(async (rig) => {
       const { inputs } = rig.again.next.seats.pipes;
       const lost = new AbortController();
-      const askA = inputs.take(SEAT, {
+      const askA = takeLine(inputs, {
+        seat: SEAT,
         token: rig.token,
         written: undefined,
         ...TARGET_A,

@@ -10,7 +10,7 @@ import { NATURAL_EXIT } from "./_seats-fixtures.ts";
 /*
  * A Claude Desktop session's launcher shows the seats its program starts as the session's tasks. It is told on its
  * held `pipeInput` ask the moment one of them begins, changes activity or ends, so it reads the roster then, never
- * on a clock (32-pipe-seats.md). Over the real seat service, with the host in memory; the clock moves only where a test
+ * on a clock. Over the real seat service, with the host in memory; the clock moves only where a test
  * lets a hold run out, so any other ask answered here was answered by the news.
  */
 

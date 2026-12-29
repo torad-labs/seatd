@@ -1,17 +1,12 @@
 import { expect, test } from "bun:test";
 import type { JsonRecord } from "./acp.types.ts";
-import {
-  cardOutcomeOf,
-  declinedResultOf,
-  permissionInputKey,
-  refusalWordsOf,
-} from "./acp-card-decision.policy.ts";
-import { wireObject } from "./acp-json.policy.ts";
+import { cardOutcomeOf, declinedResultOf, refusalWordsOf } from "./acp-card-decision.policy.ts";
+import { canonicalJsonOf, wireObject } from "./acp-json.policy.ts";
 
 /* What Desktop's answer to one approval card decides, read once, for the exact call the card showed. */
 
 const SHOWN = { cwd: "/elsewhere", tags: ["a", "b"], nested: { x: 1, y: 2 } };
-const CALL = { inputKey: permissionInputKey(SHOWN), toolUseId: "tool-1" };
+const CALL = { inputKey: canonicalJsonOf(SHOWN), toolUseId: "tool-1" };
 
 function allow(body: JsonRecord): JsonRecord {
   return { subtype: "success", response: { behavior: "allow", ...body } };

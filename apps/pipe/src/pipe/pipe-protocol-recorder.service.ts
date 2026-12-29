@@ -1,7 +1,7 @@
+import { messageOf } from "@seatd/protocol/thrown-error";
 import { sessionIdOf } from "./pipe-model-switch.policy.ts";
 import { DEFAULT_DRAIN_GRACE_MS } from "./pipe-open-turn.service.ts";
 import { createProtocolRecorder, type ProtocolRecorder } from "./pipe-protocol-recorder.policy.ts";
-import { describeError } from "./pipe-relay-framing.policy.ts";
 import type { PipeChild, PipeRunDeps, Registration } from "./pipe-run.types.ts";
 import { createDrainTrigger, type DrainTrigger, readStreamWithDrain } from "./pipe-stream-drain.service.ts";
 
@@ -18,21 +18,14 @@ interface AttachedProtocolRecorder {
   finish(): Promise<void>;
 }
 
-function teeInput(source: AsyncIterable<Uint8Array>, recorder: ProtocolRecorder): AsyncIterable<Uint8Array> {
-  return {
-    [Symbol.asyncIterator]: (): AsyncIterator<Uint8Array> => {
-      const inner = source[Symbol.asyncIterator]();
-      return {
-        next: async (): Promise<IteratorResult<Uint8Array>> => {
-          const read = await inner.next();
-          if (read.done !== true) {
-            recorder.observe("app->cli", read.value);
-          }
-          return read;
-        },
-      };
-    },
-  };
+async function* teeInput(
+  source: AsyncIterable<Uint8Array>,
+  recorder: ProtocolRecorder,
+): AsyncGenerator<Uint8Array> {
+  for await (const bytes of source) {
+    recorder.observe("app->cli", bytes);
+    yield bytes;
+  }
 }
 
 async function pumpStdout(
@@ -52,7 +45,7 @@ async function pumpStdout(
       onError: options.onError,
     });
   } catch (error: unknown) {
-    options.onError(`seatd-pipe: recorded stdout stream failed: ${describeError(error)}`);
+    options.onError(`seatd-pipe: recorded stdout stream failed: ${messageOf(error)}`);
   }
 }
 
@@ -60,10 +53,7 @@ function seatLabelOf(planSeat: string, optionName: string | undefined): string {
   if (planSeat.length > 0) {
     return planSeat;
   }
-  if (optionName !== undefined && optionName.length > 0) {
-    return optionName;
-  }
-  return "local";
+  return optionName ?? "local";
 }
 
 /** Attaches passive stdin/stdout recording when `--record <dir>` is set; undefined when disabled. */

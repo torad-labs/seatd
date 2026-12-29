@@ -2,7 +2,6 @@ import {
   type AnonymousInput,
   type InputKey,
   isOwnFrame,
-  parsedSeatLine,
   type SeatFrame,
   signatureOf,
 } from "./pipe-open-turn.policy.ts";
@@ -47,15 +46,6 @@ function replayedEchoOfFrame(frame: SeatFrame): string | undefined {
   return undefined;
 }
 
-/** String-entry wrapper for policy tests that pass raw JSON lines. */
-function replayedEchoOf(line: string): string | undefined {
-  const frame = parsedSeatLine(line);
-  if (frame === undefined) {
-    return undefined;
-  }
-  return replayedEchoOfFrame(frame);
-}
-
 /**
  * The identity a decoded user frame is remembered by. A replayed echo is remembered by its own. A frame that paid for
  * the message Desktop named `paid` and carries no mark is that message's first echo only when the whole frame says so:
@@ -70,15 +60,6 @@ function shownEchoOfFrame(frame: SeatFrame, paid: InputKey | undefined): string 
     return paid;
   }
   return undefined;
-}
-
-/** String-entry wrapper for tests calling `shownEchoOf` directly on a JSON line. */
-function shownEchoOf(line: string, paid: InputKey | undefined): string | undefined {
-  const frame = parsedSeatLine(line);
-  if (frame === undefined) {
-    return undefined;
-  }
-  return shownEchoOfFrame(frame, paid);
 }
 
 /** Prefer an exact message and origin. Only a streamed head with no visible UUID or full message needs FIFO. */
@@ -116,11 +97,4 @@ function anonymousEchoOfFrame(frame: SeatFrame, pending: ReadonlySet<InputKey>):
   return undefined;
 }
 
-export {
-  anonymousEchoOfFrame,
-  ownUserUuidOf,
-  replayedEchoOf,
-  replayedEchoOfFrame,
-  shownEchoOf,
-  shownEchoOfFrame,
-};
+export { anonymousEchoOfFrame, ownUserUuidOf, replayedEchoOfFrame, shownEchoOfFrame };

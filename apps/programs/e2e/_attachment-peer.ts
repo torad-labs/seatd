@@ -1,14 +1,8 @@
-import { changed } from "../src/run/endpoint-wait.adapter.ts";
 import type { Receipt, Request } from "../src/run/reactions.policy.ts";
-import { type Application, limit } from "./_batch-peer.ts";
+import { type Application, type Delivery, waitForRelease } from "./_batch-peer.ts";
 
 const PRESS: string = import.meta.path;
 const WIDTH = 12;
-
-interface Delivery {
-  readonly id: string;
-  readonly request: Request;
-}
 
 interface Copy {
   readonly subject: string;
@@ -53,11 +47,7 @@ async function press(home: string, action: string): Promise<void> {
     }
     const receipt = await apply(home, request);
     if (action === "typeset") {
-      await changed(home, limit(), async () => {
-        if (await Bun.file(`${home}/release`).exists()) {
-          return true;
-        }
-      });
+      await waitForRelease(home, "release");
     }
     await Bun.stdout.write(`${JSON.stringify({ id, receipt })}\n`);
   }

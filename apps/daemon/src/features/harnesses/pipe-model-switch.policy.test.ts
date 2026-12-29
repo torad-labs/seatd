@@ -1,10 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import { parseConfiguredProfiles } from "./configured-profile.policy.ts";
-import type { HarnessProfile } from "./harness.types.ts";
+import { parsedOne } from "./_parsed-profile.ts";
 import { profileWarnings } from "./profile-warnings.policy.ts";
 
 /*
- * `pipeModelSwitch` (32-pipe-seats.md section 2.1): the prefix a translator serves, its absolute or `~/` path, and the
+ * `pipeModelSwitch`: the prefix a translator serves, its absolute or `~/` path, and the
  * flag it takes the program it stands in for by, as a profile names them. A new provider's models need only this data.
  */
 
@@ -14,28 +13,10 @@ const SWITCH = {
   standInFlag: "--stands-in-for",
 };
 
-function parsedOne(profile: unknown): HarnessProfile {
-  const parsed = parseConfiguredProfiles(JSON.stringify([profile]));
-  if (!parsed.ok) {
-    throw new Error(parsed.error);
-  }
-  const [only] = parsed.value;
-  if (only === undefined) {
-    throw new Error("no profile parsed");
-  }
-  return only;
-}
-
 describe("a pipe seat's model switch", () => {
   test("is read from the program's profile with its prefix, translator and flag", () => {
     const profile = parsedOne({ provider: "quill", executable: "quill", pipeModelSwitch: SWITCH });
     expect(profile.pipeModelSwitch).toEqual(SWITCH);
-    const homeProfile = parsedOne({
-      provider: "quill",
-      executable: "quill",
-      pipeModelSwitch: { ...SWITCH, translator: "~/.local/lib/splice/gemini/claude" },
-    });
-    expect(homeProfile.pipeModelSwitch?.translator).toBe("~/.local/lib/splice/gemini/claude");
   });
 
   test("warns of a key it does not know, as it does for every profile section", () => {

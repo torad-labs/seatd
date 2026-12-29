@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { CODEX_PROFILE } from "./codex.policy.ts";
+import { builtInProfileOf } from "./configured-profile.policy.ts";
 
 const START_DIR = "/home/m/start";
 const CODEX = "/usr/local/bin/codex";
@@ -169,7 +169,7 @@ test("the working root must be unambiguous after directory options, session sele
         expected = workDir;
       }
       expect(
-        CODEX_PROFILE.workDirOf({ executable: CODEX, workDir, args: row.args }),
+        builtInProfileOf("codex").workDirOf({ executable: CODEX, workDir, args: row.args }),
         `${row.why} from ${workDir}`,
       ).toBe(expected);
     }
@@ -177,7 +177,7 @@ test("the working root must be unambiguous after directory options, session sele
 });
 
 describe("a codex seat's sessions", () => {
-  const { sessions } = CODEX_PROFILE;
+  const { sessions } = builtInProfileOf("codex");
   test("unmodified declared flags survive a fresh start and a restart that must ask for the live session", () => {
     for (const args of [
       ["--model", "gpt-5"],

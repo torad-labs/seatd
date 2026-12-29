@@ -1,9 +1,9 @@
 import type { SeatdClient } from "@seatd/client/seatd-client";
 import { afterEach, describe, expect, test } from "@seatd/host/_seated-tests";
+import { absolute } from "#kernel/_seat-names.ts";
 import { awaitDelivery } from "./_awaits.ts";
 import {
   ACTUATED_OR_TERMINAL,
-  absolute,
   advanceTo,
   appendTo,
   createFleetWorld,

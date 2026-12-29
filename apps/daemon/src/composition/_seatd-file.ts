@@ -124,5 +124,5 @@ function seatStoresOver(seatd: DaemonConnection): (clock: Pick<Clock, "now">) =>
   };
 }
 
-export type { DaemonConnection, RefusedWrite };
+export type { DaemonConnection };
 export { fillDisk, holdWriteLock, newSeatdFile, openDaemonConnection, refuseWrites, seatStoresOver };

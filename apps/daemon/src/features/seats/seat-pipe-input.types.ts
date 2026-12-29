@@ -1,15 +1,8 @@
 import type { Clock } from "#kernel/clock.port.ts";
 import type { EpisodeId } from "#kernel/episode-id.ts";
-import type { PipeTarget } from "#kernel/pipe-target.ts";
+import type { PipeTarget, PipeTargetLookup, PipeTargetSnapshot } from "#kernel/pipe-target.ts";
 import type { Result } from "#kernel/result.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
-
-/** What a pipe message takes from the current child: its target, replacement generation, and whether one is awaited. */
-interface PipeTargetSnapshot {
-  readonly target: PipeTarget | undefined;
-  readonly generation: number;
-  readonly isPending: boolean;
-}
 
 /** The replacement generation an ask came from, absent from older launchers. */
 interface ReplacementOptions {
@@ -32,15 +25,6 @@ interface BeginningOptions extends ReplacementOptions {
 interface TargetLookupOptions {
   readonly generation: number;
 }
-
-/**
- * What a replacement generation's target is now: ready, still awaited, or gone before a child named it. `generation`
- * is the one that answers: a later one than asked for when every replacement since went on with the conversation.
- */
-type PipeTargetLookup =
-  | { readonly kind: "waiting" }
-  | { readonly kind: "gone" }
-  | { readonly kind: "target"; readonly target: PipeTarget | undefined; readonly generation: number };
 
 /**
  * What a line that did not go in waits for, when it may go in later. `launcher-busy`: another line waits in the seat's
@@ -136,15 +120,6 @@ interface PipeRunning {
   readonly session: EpisodeId;
 }
 
-/** What the daemon tells the target book of a running pipe seat when its program is replaced. */
-interface PipeReplacements {
-  /** The caller adopted a new process under the seat; its previous target is retired and a fresh one awaited. */
-  adopted(seat: SeatName, token: string, options: EndedOptions): void;
-  began(seat: SeatName, token: string, options: BeginningOptions): void;
-  ended(seat: SeatName, token: string, options: EndedOptions): void;
-  cleared(seat: SeatName, token: string): void;
-}
-
 interface PipeInputsDeps {
   /** An adopted launcher keeps its action ledger across daemon incarnations. */
   readonly generation: string;
@@ -202,8 +177,6 @@ interface PipeInputs {
   endedReplacing(seat: SeatName, token: string, options: EndedOptions): void;
   /** Note that an unfinished replacement ended without a new program, restoring the last fresh target. */
   clearedReplacing(seat: SeatName, token: string): void;
-  /** Acknowledge the last line and ask for the next line (kept for line-only callers). */
-  take(seat: SeatName, ask: PipeAsk): Promise<Result<PipeLineOut | undefined, string>>;
   /** Acknowledge the last line or control outcome and ask for the next line or control command. */
   takeInput(seat: SeatName, ask: PipeAsk): Promise<Result<PipeTakeResult, string>>;
   /** Why the seat's launcher is demonstrably not asking for input, if it is not. */
@@ -258,11 +231,8 @@ export type {
   PipeLineOut,
   PipeNotTaken,
   PipeOffer,
-  PipeReplacements,
   PipeRunning,
   PipeTakeResult,
-  PipeTargetLookup,
-  PipeTargetSnapshot,
   SentLineOptions,
   TargetLookupOptions,
 };

@@ -21,3 +21,8 @@ export function parseAbsolutePath(raw: string): Result<AbsolutePath, AbsolutePat
   }
   return err({ kind: "containsNul" });
 }
+
+/** The last segment of a path, or the whole of a bare name. */
+export function basenameOf(path: string): string {
+  return path.slice(path.lastIndexOf("/") + 1);
+}

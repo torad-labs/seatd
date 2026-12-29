@@ -168,9 +168,9 @@ function prepareStatements(database: Database): DeliveryStatements {
 /**
  * Outbox schema, appended to SEATD_MIGRATIONS (docs/cli-reference.md §4.1).
  * screen_hash, actuated_at, held_at, hold_reason, claim_path and claim_ordinal preserve restart driver state.
- * hold_reason is why a held row gives up (§4.5); last_check retains the pending confirmation reason (§4.4).
- * baseline_bytes is NULL for an unknown transcript baseline, never the empty 0.
- * delivery and native_session_id arrive in later migrations (29-native-messaging.md).
+ * hold_reason is why a held row gives up; last_check retains the pending confirmation reason. baseline_bytes
+ * is NULL for an unknown transcript baseline, never the empty 0. delivery and native_session_id arrive in
+ * later migrations.
  */
 const DELIVERIES_MIGRATION_SQL = `
   CREATE TABLE message_outbox (

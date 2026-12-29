@@ -34,11 +34,11 @@ export interface OutboxStorage {
 }
 
 /**
- * What the messaging service must show over any outbox that restarts with its daemon (docs/cli-reference.md
- * §4): the enqueue lands whole or not at all, a stopped daemon's rows are picked up and never pasted twice,
- * the modal window and the transcript claims outlive the daemon, and the baseline is the transcript as of
- * the send. Each daemon is the real seat, screen, submit and messaging services wired as the root wires
- * them; a restart is the next daemon on the same machine, over the same outbox and transcript files.
+ * What the messaging service must show over any outbox that restarts with its daemon: the enqueue lands
+ * whole or not at all, a stopped daemon's rows are picked up and never pasted twice, the modal window and
+ * the transcript claims outlive the daemon, and the baseline is the transcript as of the send. Each
+ * daemon is the real seat, screen, submit and messaging services wired as the root wires them; a restart
+ * is the next daemon on the same machine, over the same outbox and transcript files.
  */
 export function runMessagingDurabilityContract(name: string, createStorage: () => OutboxStorage): void {
   describe(`${name} keeps the messaging durability contract`, () => {

@@ -92,5 +92,4 @@ function dueAt(
   }
 }
 
-export type { Due };
 export { dueAt };

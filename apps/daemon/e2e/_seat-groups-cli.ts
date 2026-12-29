@@ -1,7 +1,8 @@
 import { expect } from "bun:test";
+import { isJsonObjectValue } from "@seatd/protocol/field-readers";
 import type { JsonObject, JsonValue } from "@seatd/protocol/json-value.types";
 import { type GroupStatusResult, readGroupStatusResult } from "@seatd/protocol/verb-group";
-import { SEATD_ENTRY } from "./_cli.ts";
+import { type CliOptions, EXIT_FAILED, seatdAt } from "./_cli.ts";
 import { type HolderActivityRig, until } from "./_holder-activity-rig.ts";
 
 /*
@@ -15,15 +16,6 @@ const PERCENT = 100;
 /** The IO weight a cgroup has when nothing set one, as the kernel and systemd both default it. */
 const DEFAULT_IO_WEIGHT = 100;
 const DIGITS = /^\d+$/u;
-/** What a capability refusal, a ceiling refusal or a malformed request leaves the command exiting with. */
-const REFUSED_EXIT = 4;
-/** Variables that would make the command act as some other principal or root than this daemon's host. */
-const SCRUBBED: ReadonlySet<string> = new Set([
-  "SEATD_SEAT_TOKEN",
-  "TORAD_SEAT_TOKEN",
-  "SEATD_ATTACH_TOKEN",
-  "TORAD_FLEET_ROOT",
-]);
 /** Each cap's `groupSet` flag. */
 const CAP_FLAGS: ReadonlyMap<string, string> = new Map([
   ["memoryHigh", "--memory-high"],
@@ -62,13 +54,9 @@ interface SeatGroupsCli {
   workDir(): string;
 }
 
-function isObject(value: JsonValue | undefined): value is JsonObject {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
 /** The pid a spawn or a start answered. */
 function pidOf(result: JsonValue): number {
-  if (isObject(result) && typeof result.pid === "number") {
+  if (isJsonObjectValue(result) && typeof result.pid === "number") {
     return result.pid;
   }
   throw new Error(`no pid in ${JSON.stringify(result)}`);
@@ -76,14 +64,14 @@ function pidOf(result: JsonValue): number {
 
 /** The seat rows of a `list` result. */
 function rowsOf(result: JsonValue): readonly JsonObject[] {
-  if (!isObject(result)) {
+  if (!isJsonObjectValue(result)) {
     throw new Error(`no seats in ${JSON.stringify(result)}`);
   }
   const { seats } = result;
   if (!Array.isArray(seats)) {
     throw new Error(`no seats in ${JSON.stringify(result)}`);
   }
-  return seats.filter((entry: JsonValue): entry is JsonObject => isObject(entry));
+  return seats.filter((entry: JsonValue): entry is JsonObject => isJsonObjectValue(entry));
 }
 
 /** The seat names of list rows. */
@@ -101,31 +89,13 @@ function capFlags(caps: Readonly<Record<string, string>>): readonly string[] {
   return Object.entries(caps).flatMap(([name, amount]) => [CAP_FLAGS.get(name) ?? `--${name}`, amount]);
 }
 
-/** The command's environment: this process's, less what would make it another principal, with the rig's root. */
-function environmentOf(rig: HolderActivityRig): Record<string, string> {
-  const inherited = Object.entries(Bun.env).filter(
-    (entry): entry is [string, string] => entry[1] !== undefined && !SCRUBBED.has(entry[0]),
-  );
-  return Object.fromEntries([...inherited, ["SEATD_ROOT", `${rig.home}/state`]]);
-}
-
 function seatGroupsCli(rig: () => HolderActivityRig): SeatGroupsCli {
   const seatd = async (args: readonly string[], request?: JsonObject): Promise<CliRun> => {
-    let stdin: "ignore" | Blob = "ignore";
+    let options: CliOptions = {};
     if (request !== undefined) {
-      stdin = new Blob([JSON.stringify(request)]);
+      options = { stdin: JSON.stringify(request) };
     }
-    const child = Bun.spawn([process.execPath, SEATD_ENTRY, "--json", ...args], {
-      env: environmentOf(rig()),
-      stdin,
-      stdout: "pipe",
-      stderr: "pipe",
-    });
-    const [exitCode, stdout, stderr] = await Promise.all([
-      child.exited,
-      new Response(child.stdout).text(),
-      new Response(child.stderr).text(),
-    ]);
+    const { exitCode, stdout, stderr } = await seatdAt(`${rig().home}/state`, ["--json", ...args], options);
     const last = stdout.trim().split("\n").at(-1) ?? "";
     let reply: JsonObject = {};
     if (last.startsWith("{")) {
@@ -219,7 +189,7 @@ async function cpuUsageUsec(folder: string): Promise<number> {
 
 /**
  * A slice's IO weight: the kernel's `io.weight`, else, on a kernel built without iocost and BFQ, which has no such file
- * (Docker's machine on a Mac, where scripts/remote-check.sh may run), the weight systemd holds for the slice and would apply.
+ * (as Docker's machine on a Mac), the weight systemd holds for the slice and would apply.
  */
 async function ioWeightOf(folder: string): Promise<string> {
   if (await Bun.file(`${folder}/io.weight`).exists()) {
@@ -268,14 +238,14 @@ async function capsInFiles(folder: string): Promise<Caps> {
 
 /** A command refused as malformed: a group name systemd could not nest, or a cap that is not a value. */
 const MALFORMED_REFUSAL: { readonly exitCode: number; readonly reply: JsonObject } = {
-  exitCode: REFUSED_EXIT,
+  exitCode: EXIT_FAILED,
   reply: { ok: false, error: "MALFORMED" },
 };
 
 /** A command refused against a ceiling, naming the setting that raises it. */
 function deniedFor(setting: string): { readonly exitCode: number; readonly reply: Record<string, unknown> } {
   return {
-    exitCode: REFUSED_EXIT,
+    exitCode: EXIT_FAILED,
     reply: { ok: false, error: "BACKEND_DENIED", reason: expect.stringContaining(setting) },
   };
 }

@@ -1,5 +1,4 @@
 import { describe, expect, test } from "bun:test";
-import { pipeBindings } from "../composition/pipe-bindings.ts";
 import { answerDrain } from "./_pipe-clear-scene.ts";
 import { asDesktop } from "./_pipe-desktop.ts";
 import { answerLine, askLine, modesOn, saidLine, toldOf, untilRead } from "./_pipe-mode-scene.ts";
@@ -58,7 +57,7 @@ describe("a replaced program's answer still on its way to Desktop", () => {
     const args = [...PLAIN_ARGS, `${MODE_FLAG}=default`];
     await inScene({ pipeSpawn: switchPlan(PROGRAM, args) }, async ({ daemon, host, deps }) => {
       wireHost(host);
-      const desktop = asDesktop(deps, { session: DESKTOP_SESSION, bridge: pipeBindings.process.desktop });
+      const desktop = asDesktop(deps, { session: DESKTOP_SESSION });
       const stalled = heldAtStall(desktop.deps);
       host.send(`${INITIALIZE}\n`);
       const running = runPipe(cliArgv(daemon.root, PROGRAM, args), stalled.deps);
@@ -108,7 +107,7 @@ describe("a program that says the mode it was launched in", () => {
     });
     await inScene({ pipeSpawn: plan }, async ({ daemon, host, deps }) => {
       wireHost(host);
-      const desktop = asDesktop(deps, { session: DESKTOP_SESSION, bridge: pipeBindings.process.desktop });
+      const desktop = asDesktop(deps, { session: DESKTOP_SESSION });
       host.send(`${INITIALIZE}\n`);
       const running = runPipe(cliArgv(daemon.root, PROGRAM, PLAIN_ARGS), desktop.deps);
       await until(() => host.started.length === 1 && daemon.reports().length === 1, "started");

@@ -1,4 +1,4 @@
-import { argumentsOf, rawField } from "./field-readers.ts";
+import { argumentsOf } from "./field-readers.ts";
 import type { JsonObject, JsonValue } from "./json-value.types.ts";
 import { malformed, ok, type ParseResult } from "./protocol-result.ts";
 import { objectOf, requireString } from "./result-field-readers.ts";
@@ -10,7 +10,7 @@ import {
   SUBSCRIBE_EVENTS_FILTER_PLACE,
   type SubscribeEventsFilter,
 } from "./subscribe-events-filter.ts";
-import type { VerbSpec } from "./verb-spec.ts";
+import { CORE_VERB_ACCESS, type VerbSpec } from "./verb-spec.ts";
 
 /*
  * `subscribeEvents`: group-scoped and daemon-wide push event stream (`seatd subscribe --group / --all`).
@@ -58,8 +58,7 @@ function withFilter<Value extends object>(
 
 function parseSubscribeEvents(args: JsonObject | undefined): ParseResult<SubscribeEventsArguments> {
   const fields = argumentsOf(args);
-  const scope = rawField(fields, "scope");
-  const group = rawField(fields, "group");
+  const { scope, group } = fields;
   const filter = readSubscribeEventsFilter(fields, "subscribeEvents");
   if (!filter.ok) {
     return filter;
@@ -106,29 +105,14 @@ function readSubscribeEventsAck(result: JsonValue): ParseResult<SubscribeEventsA
 }
 
 const SUBSCRIBE_EVENTS_VERB: VerbSpec<SubscribeEventsArguments, SubscribeEventsAck> = {
-  access: {
-    callers: "everyone",
-    attach: "never",
-    web: "watch",
-    mode: "observe",
-    targetRelations: ["self", "owned-child", "granted"],
-    isRealmFiltered: true,
-  },
+  access: CORE_VERB_ACCESS.observeWatchFiltered,
   waits: false,
   targetArgument: undefined,
   capability: SUBSCRIBE_EVENTS_CAPABILITY,
   addedCapabilities: [
-    { capability: SUBSCRIBE_EVENTS_CAPABILITY, place: CAPABILITY_PLACE, optIn: undefined },
-    {
-      capability: SUBSCRIBE_EVENTS_FILTER_CAPABILITY,
-      place: SUBSCRIBE_EVENTS_FILTER_PLACE,
-      optIn: undefined,
-    },
-    {
-      capability: SUBSCRIBE_EVENTS_ASSESSED_CAPABILITY,
-      place: SUBSCRIBE_EVENTS_ASSESSED_PLACE,
-      optIn: undefined,
-    },
+    { capability: SUBSCRIBE_EVENTS_CAPABILITY, place: CAPABILITY_PLACE },
+    { capability: SUBSCRIBE_EVENTS_FILTER_CAPABILITY, place: SUBSCRIBE_EVENTS_FILTER_PLACE },
+    { capability: SUBSCRIBE_EVENTS_ASSESSED_CAPABILITY, place: SUBSCRIBE_EVENTS_ASSESSED_PLACE },
   ],
   parseArguments: parseSubscribeEvents,
   readResult: readSubscribeEventsAck,

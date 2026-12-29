@@ -1,8 +1,9 @@
+import { messageOf } from "@seatd/protocol/thrown-error";
 import type { TurnEnd } from "./acp.types.ts";
 import { GONE_SUMMARY } from "./acp-carried-launches.policy.ts";
-import { describeError } from "./acp-error.policy.ts";
 import { STOP_SETTLE_MS } from "./acp-session-stop.policy.ts";
-import { launchOf } from "./acp-task-launch.service.ts";
+import { isDrawerClosed } from "./acp-subagent-stop.service.ts";
+import { type LaunchBinding, launchOf } from "./acp-task-launch.service.ts";
 import { isOwnRow, lifecycleOfName, logLifecycle, siblingRowOf } from "./acp-task-lifecycle.service.ts";
 import type { TaskLifecycle, TurnEnding } from "./acp-task-lifecycle.types.ts";
 import { keepUnfinishedCommand } from "./acp-task-release.service.ts";
@@ -10,7 +11,6 @@ import { endCallReportedLate, keepUnreportedEnd, owedUsesOf } from "./acp-task-u
 import { sleepOnTimer, timerOf } from "./acp-timer.service.ts";
 import type { DrawerState } from "./acp-turn-drawer.types.ts";
 import { isUngrantedCommand } from "./acp-turn-leave.service.ts";
-import { isDrawerClosed } from "./acp-turn-stop.service.ts";
 import { completeTrackedTask, retireTrackedTask, taskStatusOf } from "./acp-turn-tasks.service.ts";
 import { backgroundTaskFromText } from "./acp-wakeup.policy.ts";
 
@@ -88,48 +88,79 @@ function endUnconfirmedCommand(state: DrawerState, taskId: string, seenBy: SeenB
   }
   if (record.phase === "released" && record.owner === "launch" && seenBy === "stop") {
     endReleasedUnlessReported(state, taskId).catch((error: unknown): void => {
-      state.deps.log?.(`seatd-pipe: the end of a released command was not drawn (${describeError(error)})`);
+      state.deps.log?.(`seatd-pipe: the end of a released command was not drawn (${messageOf(error)})`);
     });
   }
   return false;
 }
 
+/** A row to end once every process of its command's launch is seen gone. */
+interface ExitWatch {
+  readonly taskId: string;
+  readonly token: LaunchBinding;
+  /** Whether `agy` is first left a moment to report the command's own outcome. */
+  readonly isAgyFirst: boolean;
+  /** What the log says when the end could not be drawn. */
+  readonly failure: string;
+  /** Ends the row, which is still the one the watch began for. */
+  endRow(): void;
+}
+
 /**
- * Watches the launch of a command just left unconfirmed by its turn's end, through the connection's own witness and
- * with no signal. Once its group is seen gone, `agy` is left a moment to report the command's own outcome, and the
- * row then ends if it is still the same row and still unconfirmed. A launch the witness cannot verify is not watched,
- * and neither is a command bound to no launch as its turn ended, which is bound to none by its call's id from then
- * on: the row stays listed until `agy` reports it or a stop of it finds it gone.
+ * Watches a command's launch through the connection's own witness, with no signal, and ends its row once the launch
+ * is seen gone. False when there is nothing to watch: no row, a command bound to no one launch, or one the witness
+ * cannot verify.
  */
-function watchUnfinishedCommand(state: DrawerState, toolCallId: string): void {
-  const rowId = state.trackedTasks.get(toolCallId)?.rowId;
-  const record = lifecycleOfName(state, toolCallId);
-  if (record?.phase !== "unconfirmed" || rowId === undefined) {
-    return;
+function watchExit(state: DrawerState, watch: ExitWatch): boolean {
+  const { taskId, token } = watch;
+  const rowId = state.trackedTasks.get(taskId)?.rowId;
+  if (rowId === undefined || token === undefined || token === "ambiguous" || token === "conflict") {
+    return false;
   }
-  // The launch the call's invocation was bound to as its turn ended (`bindAtTurnEnd`), and never one found by the id
-  // Desktop knows the call by, or one its call's id finds from here on.
-  const token = launchOf(state, record);
-  if (token === undefined || token === "ambiguous" || token === "conflict") {
-    return;
-  }
-  const seen = state.deps.watchLaunch?.({ taskId: toolCallId, token });
+  const seen = state.deps.watchLaunch?.({ taskId, token });
   if (seen === undefined) {
-    return;
+    return false;
   }
   const endOnceGone = async (isGone: boolean): Promise<void> => {
     if (!isGone) {
       return;
     }
-    await sleepOnTimer(timerOf(state.deps), state.deps.stopSettleMs ?? STOP_SETTLE_MS);
-    if (state.trackedTasks.get(toolCallId)?.rowId === rowId) {
-      endUnconfirmedCommand(state, toolCallId, "watch");
+    if (watch.isAgyFirst) {
+      await sleepOnTimer(timerOf(state.deps), state.deps.stopSettleMs ?? STOP_SETTLE_MS);
+    }
+    // A drawer closed meanwhile has handed its rows over: what it would draw now is stale.
+    if (!isDrawerClosed(state) && state.trackedTasks.get(taskId)?.rowId === rowId) {
+      watch.endRow();
     }
   };
   void seen.then(endOnceGone).catch((error: unknown): void => {
-    state.deps.log?.(
-      `seatd-pipe: the end of a command its turn left unfinished was not drawn (${describeError(error)})`,
-    );
+    state.deps.log?.(`seatd-pipe: ${watch.failure} (${messageOf(error)})`);
+  });
+  return true;
+}
+
+/**
+ * Watches the launch of a command just left unconfirmed by its turn's end. Once its group is seen gone, `agy` is
+ * left a moment to report the command's own outcome, and the row then ends if it is still unconfirmed. A command
+ * bound to no launch as its turn ended is bound to none by its call's id from then on, and is not watched: the row
+ * stays listed until `agy` reports it or a stop of it finds it gone.
+ */
+function watchUnfinishedCommand(state: DrawerState, toolCallId: string): void {
+  const record = lifecycleOfName(state, toolCallId);
+  if (record?.phase !== "unconfirmed") {
+    return;
+  }
+  // The launch the call's invocation was bound to as its turn ended (`bindAtTurnEnd`), and never one found by the id
+  // Desktop knows the call by, or one its call's id finds from here on.
+  const token = launchOf(state, record);
+  watchExit(state, {
+    taskId: toolCallId,
+    token,
+    isAgyFirst: true,
+    failure: "the end of a command its turn left unfinished was not drawn",
+    endRow: (): void => {
+      endUnconfirmedCommand(state, toolCallId, "watch");
+    },
   });
 }
 
@@ -193,37 +224,21 @@ function usesShownOf(state: DrawerState, callId: string): number {
  * A named task report or Stop can settle it first. Never follow a reused task name to another row.
  */
 function awaitOwnExit(state: DrawerState, record: TaskLifecycle, task: string): boolean {
-  const row = state.trackedTasks.get(task)?.rowId;
   const token = launchOf(state, record);
-  if (
-    row === undefined ||
-    token === undefined ||
-    token === "conflict" ||
-    token === "ambiguous" ||
-    record.owner !== "launch" ||
-    !record.isTurnOver
-  ) {
+  if (record.owner !== "launch" || !record.isTurnOver) {
     return false;
   }
-  const seen = state.deps.watchLaunch?.({ taskId: task, token });
-  if (seen === undefined) {
-    return false;
-  }
-  void seen
-    .then((gone): void => {
-      if (
-        gone &&
-        !isDrawerClosed(state) &&
-        state.trackedTasks.get(task)?.rowId === row &&
-        record.phase !== "ended"
-      ) {
+  return watchExit(state, {
+    taskId: task,
+    token,
+    isAgyFirst: false,
+    failure: "could not confirm command exit",
+    endRow: (): void => {
+      if (record.phase !== "ended") {
         endUnreported(state, task, "late_result_exit_seen_by_watch");
       }
-    })
-    .catch((error: unknown): void => {
-      state.deps.log?.(`seatd-pipe: could not confirm command exit: ${describeError(error)}`);
-    });
-  return true;
+    },
+  });
 }
 
 /**
@@ -275,4 +290,4 @@ function endCallLate(
 }
 
 export type { HowEnded };
-export { endCallLate, endUnconfirmedCommand, endUnreported, settleUnfinishedCall };
+export { endCallLate, endUnconfirmedCommand, endUnreported, settleUnfinishedCall, watchExit };

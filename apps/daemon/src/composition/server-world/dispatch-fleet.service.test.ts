@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { seatNamed } from "#kernel/_seat-names.ts";
 import {
   builder,
   DECLARE_ARGS,
@@ -7,7 +8,6 @@ import {
   refusalOf,
   replyOf,
   reviewer,
-  seatNamed,
   typedInto,
   WAKE_TEXT,
 } from "./_dispatch-world.ts";

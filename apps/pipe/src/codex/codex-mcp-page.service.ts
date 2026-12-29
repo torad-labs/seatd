@@ -1,6 +1,6 @@
+import { messageOf } from "@seatd/protocol/thrown-error";
 import type { JsonRecord } from "../acp/acp.types.ts";
 import { controlError, controlOk } from "../acp/acp-control-frames.policy.ts";
-import { describeError } from "../acp/acp-error.policy.ts";
 import { arrayField, stringField } from "../acp/acp-json.policy.ts";
 import type { CodexAsked, CodexState } from "./codex.types.ts";
 import { codexServerNameOf } from "./codex-mcp-servers.policy.ts";
@@ -44,7 +44,7 @@ async function pageAnswerOf(state: CodexState, { requestId, request }: CodexAske
 function writeCodexMcpPage(state: CodexState, asked: CodexAsked): void {
   void pageAnswerOf(state, asked).then(
     (answer) => state.deps.writeLine(answer),
-    (error: unknown) => state.deps.writeLine(controlError(asked.requestId, describeError(error))),
+    (error: unknown) => state.deps.writeLine(controlError(asked.requestId, messageOf(error))),
   );
 }
 

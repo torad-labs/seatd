@@ -1,3 +1,5 @@
+import { hasControlCharacter } from "./session-id.policy.ts";
+
 /**
  * The model endpoint a seat's harness calls, for a provider that takes one. It must stay on this
  * machine so an episode's prompts and trajectories never leave it (Fleet `SeatTable.kt`
@@ -11,9 +13,6 @@ const IPV6_LOOPBACK_AUTHORITY_PREFIX = "[::1]:";
 const UNIX_ENDPOINT_PREFIX = "unix:";
 const PORT_DIGITS = /^\d+$/u;
 const AUTHORITY_END = /[/?#]/u;
-/** The last C0 control character, and DEL: the codes an environment value must not carry. */
-const LAST_C0_CONTROL_CODE = 0x1f;
-const DEL_CODE = 0x7f;
 
 function isPort(text: string): boolean {
   return PORT_DIGITS.test(text);
@@ -29,17 +28,6 @@ function isLoopbackAuthority(authority: string): boolean {
     return false;
   }
   return LOOPBACK_HOSTS.includes(authority.slice(0, colon)) && isPort(authority.slice(colon + 1));
-}
-
-/** A C0 control character or DEL, which an environment value must not carry. */
-function hasControlCharacter(value: string): boolean {
-  for (let index = 0; index < value.length; index += 1) {
-    const code = value.charCodeAt(index);
-    if (code <= LAST_C0_CONTROL_CODE || code === DEL_CODE) {
-      return true;
-    }
-  }
-  return false;
 }
 
 /** What a refused endpoint is told, the shape Fleet names. */

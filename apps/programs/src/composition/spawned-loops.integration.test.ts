@@ -12,7 +12,7 @@ import {
 import type { JsonObject } from "@seatd/protocol/json-value.types";
 import { MANAGED_CAPABILITY, MANAGED_LAUNCH_SCOPED_CAPABILITY } from "@seatd/protocol/managed-pipes";
 import { replayDirectory } from "../adapters/host-files/program-files.adapter.ts";
-import { reactions } from "../adapters/sqlite/reactions.sqlite.ts";
+import { ReactionStore } from "../adapters/sqlite/reactions.sqlite.ts";
 import { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
 import { standIn } from "../run/_daemon-stand-in.ts";
 import { type Cut, replay } from "../run/reactions.policy.ts";
@@ -152,7 +152,7 @@ function refuseLaunch({ launchKey = "", session = "", seat = "" }: JsonObject): 
 type Dispatch = ReturnType<typeof startProgramCoordinators>["dispatch"];
 function start(store: WorkflowStore, root: string, resources: DisposableStack): Dispatch {
   return startProgramCoordinators(store, root, {
-    journal: reactions(store),
+    journal: new ReactionStore(store),
     resources,
     failed: () => undefined,
   }).dispatch;
@@ -167,7 +167,7 @@ async function until(isDone: () => boolean): Promise<void> {
 
 /** The parent's last cut, as its stored history replays to it. */
 async function finished(store: WorkflowStore): Promise<Cut> {
-  const journal = reactions(store);
+  const journal = new ReactionStore(store);
   await until(() => {
     const { phase, cleanup } = journal.read(parent).cut;
     return phase === "closed" && cleanup !== "pending";
@@ -226,7 +226,10 @@ test("a spawned loop interrupted by a restart while it opens still wakes its par
     const dispatch = start(store, dir.path, resources);
     await dispatch({ action: "run", id: parent, plan: spawnParent(child), subject: "sample" });
     await until(() => daemon.asked.some(({ op }) => op === "launch"));
-    expect(reactions(store).read(parent).cut).toMatchObject({ phase: "waiting", values: { woke: "" } });
+    expect(new ReactionStore(store).read(parent).cut).toMatchObject({
+      phase: "waiting",
+      values: { woke: "" },
+    });
   }
   using _daemon = standIn(dir.path, advertised, { launch: refuseLaunch });
   using resources = new DisposableStack();

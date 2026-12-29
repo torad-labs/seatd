@@ -2,8 +2,8 @@ import { describe, expect, test } from "bun:test";
 import { composeModelSwitches, readDesktopHarnessMap, type SwitchLayers } from "./pipe-plan.ts";
 
 /*
- * How a program's model switches are laid from their sources (16-provider-profiles.md, "Desktop model switches from
- * Splice's harness map"), for the rows of Splice's map that only a hand-edited file holds.
+ * How a program's model switches are laid from their sources, for the rows of Splice's map that
+ * only a hand-edited file holds.
  */
 
 const AGY = {

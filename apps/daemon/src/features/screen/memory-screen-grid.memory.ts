@@ -5,6 +5,7 @@ import { DEFAULT_CELL_STYLE } from "./screen.types.ts";
 import { cellWidth } from "./screen-cell-width.policy.ts";
 
 const BLANK = " ";
+const SCROLLBACK_LINES = 10_000;
 
 /** The three modes the in-memory screen tracks, set and cleared as the program asks. */
 interface MemoryModes {
@@ -52,7 +53,7 @@ function scrollUp(state: ScreenState): void {
   const removed = state.grid.shift();
   if (removed !== undefined && !state.modes.isAlternateScreen) {
     state.history.push(renderRow(removed));
-    if (state.history.length > state.scrollbackLines) {
+    if (state.history.length > SCROLLBACK_LINES) {
       state.history.shift();
     }
   }
@@ -128,7 +129,6 @@ function blankBrokenGlyphs(state: ScreenState, target: SnapshotCell[]): void {
 
 export interface ScreenState {
   readonly history: string[];
-  readonly scrollbackLines: number;
   cols: number;
   rows: number;
   grid: SnapshotCell[][];
@@ -161,7 +161,6 @@ export function renderFrame(state: ScreenState): string {
 export function createScreenState(size: GridSize): ScreenState {
   const state: ScreenState = {
     history: [],
-    scrollbackLines: 10_000,
     cols: size.cols,
     rows: size.rows,
     grid: blankGrid(size),

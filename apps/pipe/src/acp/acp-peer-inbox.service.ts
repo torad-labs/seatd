@@ -1,4 +1,4 @@
-import { describeError } from "./acp-error.policy.ts";
+import { messageOf } from "@seatd/protocol/thrown-error";
 import type {
   PeerDelivery,
   PeerEnv,
@@ -63,7 +63,7 @@ class InboxDelivery implements PeerDelivery {
     try {
       await record();
     } catch (error: unknown) {
-      this.#log?.(`seatd-pipe: peer message record failed: ${describeError(error)}`);
+      this.#log?.(`seatd-pipe: peer message record failed: ${messageOf(error)}`);
       this.drop(FAILED);
       return false;
     }
@@ -75,12 +75,9 @@ class InboxDelivery implements PeerDelivery {
     try {
       isGiven = give();
     } catch (error: unknown) {
-      this.#log?.(`seatd-pipe: peer message handoff failed: ${describeError(error)}`);
-      isGiven = false;
+      this.#log?.(`seatd-pipe: peer message handoff failed: ${messageOf(error)}`);
       this.#phase = "recording";
       this.drop(FAILED);
-    }
-    if (this.#phase !== "giving") {
       return false;
     }
     if (!isGiven) {
@@ -105,8 +102,8 @@ class InboxDelivery implements PeerDelivery {
 
 /** The peer messages still on their way, each with the outcome its receipt will carry. */
 interface PeerDeliveries {
-  /** A delivery for `message`, handed to `enqueue`; the outcome its receipt carries. */
-  accept(message: PeerWireMessage, enqueue: (delivery: PeerDelivery) => void): Promise<PeerOutcome>;
+  /** A delivery for one message, handed to `enqueue`; the outcome its receipt carries. */
+  accept(enqueue: (delivery: PeerDelivery) => void): Promise<PeerOutcome>;
   /** Drops every message still on its way, as the session closes. */
   dropAll(): void;
 }
@@ -114,13 +111,13 @@ interface PeerDeliveries {
 function createPeerDeliveries(log?: (line: string) => void): PeerDeliveries {
   const pending = new Set<InboxDelivery>();
   return {
-    accept: (_message: PeerWireMessage, enqueue: (delivery: PeerDelivery) => void): Promise<PeerOutcome> => {
+    accept: (enqueue: (delivery: PeerDelivery) => void): Promise<PeerOutcome> => {
       const delivery = new InboxDelivery(log);
       pending.add(delivery);
       try {
         enqueue(delivery);
       } catch (error: unknown) {
-        log?.(`seatd-pipe: peer message enqueue failed: ${describeError(error)}`);
+        log?.(`seatd-pipe: peer message enqueue failed: ${messageOf(error)}`);
         delivery.drop(FAILED);
       }
       return delivery.outcome.finally(() => pending.delete(delivery));
@@ -159,17 +156,12 @@ async function openAcpPeerInbox(
     pid: options.pid,
     log: options.log,
     onMessage: (message: PeerWireMessage): Promise<PeerOutcome> =>
-      deliveries.accept(message, (delivery: PeerDelivery): void => options.enqueue(message, delivery)),
+      deliveries.accept((delivery: PeerDelivery): void => options.enqueue(message, delivery)),
   });
   if (socket === undefined) {
     return undefined;
   }
-  let closeStarted = false;
   const beginShutdown = (): void => {
-    if (closeStarted) {
-      return;
-    }
-    closeStarted = true;
     socket.beginShutdown();
     deliveries.dropAll();
   };
@@ -182,10 +174,9 @@ async function openAcpPeerInbox(
     },
     closeSync: (): void => {
       beginShutdown();
-      socket.closeSync?.();
+      socket.closeSync();
     },
   };
 }
 
-export type { PeerDeliveries };
 export { createPeerDeliveries, openAcpPeerInbox };

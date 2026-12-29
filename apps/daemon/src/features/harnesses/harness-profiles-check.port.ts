@@ -1,6 +1,6 @@
 /*
  * What the daemon would make of its profiles file now, read again as a reload reads it but taken by nothing
- * (docs/harness-profiles.md section 3): `harnessProfilesCheck` answers it, so `seatd doctor` reports the daemon's own
+ * (docs/harness-profiles.md): `harnessProfilesCheck` answers it, so `seatd doctor` reports the daemon's own
  * verdict, with the daemon's environment and denylist, rather than one of its own.
  */
 

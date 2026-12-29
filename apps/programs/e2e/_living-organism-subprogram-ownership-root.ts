@@ -238,25 +238,30 @@ async function buildSubprogramOwnershipOrganism(home: string): Promise<{
   readonly ownerRootPlan: ProgramPlan;
 }> {
   const peerScript = await writeLoopPeerScript(home);
-  const topProtectedPlan = buildParkedTargetPlan(home, {
-    peerScript,
-    name: "top-protected",
-    timeoutMs: OWNER_ROOT_TIMEOUT_MS,
-  });
-  const ownedLoopPlan = buildParkedTargetPlan(home, { peerScript, name: "root-owned-loop" });
-  const childSource = buildAttackerHierarchy(JSON.stringify(buildLeafStepSource()));
   const workerCap = cap.program("worker", {
     cmd: [process.execPath, peerScript, "shared-worker"],
     cwd: home,
     io: "jsonl",
     actions: { step: { input: {}, outcomes: { stepDone: { worker: "string" } } } },
   });
-  const rootSub = cap.subprogram("rootSub", { cwd: home });
   const parkedScope = scope.keyed("targetControl", {
     keyField: "cmd",
     policy: "replace-by-key",
     events: ["releaseTarget"],
   });
+  const parked = { worker: workerCap, control: parkedScope };
+  const topProtectedPlan = buildParkedTargetPlan({
+    ...parked,
+    name: "top-protected",
+    timeoutMs: OWNER_ROOT_TIMEOUT_MS,
+  });
+  const ownedLoopPlan = buildParkedTargetPlan({
+    ...parked,
+    name: "root-owned-loop",
+    timeoutMs: OWNER_LEAF_TIMEOUT_MS,
+  });
+  const childSource = buildAttackerHierarchy(JSON.stringify(buildLeafStepSource()));
+  const rootSub = cap.subprogram("rootSub", { cwd: home });
   const rootControl = scope.keyed("ownerControl", {
     keyField: "cmd",
     policy: "replace-by-key",
@@ -268,17 +273,14 @@ async function buildSubprogramOwnershipOrganism(home: string): Promise<{
       name: "owner-root",
       caps: [workerCap, rootSub],
       scopes: [rootControl],
-      initial: { childId: "", shouldFinish: false },
+      initial: { childId: "" },
       effects: {
         childHijack: {
           input: { proposal: "string" },
           outcomes: { childDone: { child: "string" }, childRefused: { reason: "string" } },
         },
       },
-      reducers: [
-        reduce({ id: "save-child", when: "childDone" }, { childId: "child" }),
-        reduce({ id: "mark-finish", when: "finishOwner" }, {}, { compute: { shouldFinish: expr.lit(true) } }),
-      ],
+      reducers: [reduce({ id: "save-child", when: "childDone" }, { childId: "child" })],
       rules: buildOwnerRootRules(ownedLoopPlan, childSource),
     }),
     buildOwnerRootObjective({ workerCap, rootSub, rootControl, rootSubPort, childAttachPort }),

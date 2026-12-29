@@ -1,30 +1,11 @@
 import { describe, expect, test } from "bun:test";
-import type { EpisodeId } from "#kernel/episode-id.ts";
-import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
+import { seatNamed } from "#kernel/_seat-names.ts";
+import { episodeIdOf } from "#kernel/episode-id.ts";
 import type { SeatNameRepository, StoredSeatName } from "./seat-name.repository.ts";
-
-function seatNamed(raw: string): SeatName {
-  const parsed = parseSeatName(raw);
-  if (!parsed.ok) {
-    throw new Error(`bad seat name in contract: ${raw}`);
-  }
-  return parsed.value;
-}
-
-function isEpisodeId(value: number): value is EpisodeId {
-  return Number.isInteger(value) && value > 0;
-}
-
-function episode(value: number): EpisodeId {
-  if (!isEpisodeId(value)) {
-    throw new Error(`not an episode id: ${value}`);
-  }
-  return value;
-}
 
 /** A terminal seat's rename: the holder hands the seat to the next daemon. */
 function held(seat: string, name: string, id: number): StoredSeatName {
-  return { seat: seatNamed(seat), name: seatNamed(name), episode: episode(id), isPipe: false };
+  return { seat: seatNamed(seat), name: seatNamed(name), episode: episodeIdOf(id), isPipe: false };
 }
 
 /** The renames of running seats, as every store of them keeps them for the next daemon (docs/architecture.md). */

@@ -1,13 +1,12 @@
-import { controlLine, createLineStream, findControlReply, type LineStream } from "../acp/_acp-fake.ts";
+import { controlLine, findControlReply } from "../acp/_acp-fake.ts";
 import { waitUntil } from "../acp/_acp-wait.ts";
 import type { JsonRecord } from "../acp/acp.types.ts";
 import { parseClaudeArgs } from "../acp/acp-args.policy.ts";
 import { stringField } from "../acp/acp-json.policy.ts";
+import { type CodexEventsWorld, launchCodexWorld } from "./_codex-events-world.ts";
 import { createFakeCodex, type FakeCodex, NO_ACTIVE_TURN } from "./_codex-fake-server.ts";
-import type { CodexSessionDeps } from "./codex.types.ts";
+import { userLine } from "./_codex-send-now-world.ts";
 import type { CodexAnswer } from "./codex-connection.types.ts";
-import { CODEX_MODEL_PREFIX } from "./codex-protocol.policy.ts";
-import { runCodexSession } from "./codex-session.service.ts";
 
 /*
  * A Codex session whose app-server holds `turn/started` back until the test sends it, as codex-cli 0.170.0 sends it
@@ -32,12 +31,8 @@ interface StartWorldOptions {
   onRecord?(line: string): void;
 }
 
-interface StartWorld {
+interface StartWorld extends CodexEventsWorld {
   readonly codex: FakeCodex;
-  readonly emitted: JsonRecord[];
-  readonly logs: string[];
-  readonly stdin: LineStream;
-  readonly running: Promise<void>;
   /** Codex answers its `turn`-th `turn/start` now, when the world holds the answer. */
   answerTurnStart(turn: number): void;
 }
@@ -95,73 +90,36 @@ function startWorldCodex(
   );
 }
 
-function sessionDeps(
-  world: Pick<StartWorld, "codex" | "emitted" | "logs">,
-  options: StartWorldOptions,
-): CodexSessionDeps {
-  const { earlier, onRecord } = options;
-  const sessionId = options.sessionId ?? "desktop-turn-start";
-  let seq = 0;
+function openStartWorld(options: StartWorldOptions): StartWorld {
+  const { earlier, sessionId = "desktop-turn-start", onRecord } = options;
+  const answers = new Map<number, PromiseWithResolvers<void>>();
+  const codex = startWorldCodex(options, answers);
+  const transcript: string[] = [];
   let session = `--session-id=${sessionId}`;
   if (earlier !== undefined) {
+    transcript.push(earlier);
     session = `--resume=${sessionId}`;
   }
-  return {
-    cwd: "/workspace/project",
-    prefix: CODEX_MODEL_PREFIX,
-    realFolderOf: (path: string): string => path,
-    saveAttached: (): string => "/attached/file",
-    moveSession: (): void => undefined,
+  const world = launchCodexWorld([codex], [], {
     launch: parseClaudeArgs(["--model=claude-oai--6.2-sol", session]),
-    now: () => Date.now(),
-    uuid: (): string => {
-      seq += 1;
-      return `c-${seq}`;
-    },
-    writeLine: (line: JsonRecord): void => {
-      world.emitted.push(line);
-    },
-    log: (line: string): void => {
-      world.logs.push(line);
-    },
-    startCodex: () => Promise.resolve({ connection: world.codex.connection, reason: "" }),
-    startSdkBridge: () =>
-      Promise.resolve({ urlPrefix: "http://127.0.0.1:1/mcp", token: "t", close: (): void => undefined }),
-    openTranscript: () => ({
-      readExisting: () => Promise.resolve(earlier),
-      appendLine: (line: string): Promise<void> => {
-        onRecord?.(line);
-        return Promise.resolve();
-      },
-    }),
-    openSessionRecord: () => ({ write: () => Promise.resolve(), remove: () => Promise.resolve() }),
-  };
-}
-
-function openStartWorld(options: StartWorldOptions): StartWorld {
-  const answers = new Map<number, PromiseWithResolvers<void>>();
-  const parts = { codex: startWorldCodex(options, answers), emitted: [], logs: [] };
-  const stdin = createLineStream();
-  const running = runCodexSession(sessionDeps(parts, options), stdin.iterable);
-  const answerTurnStart = (turn: number): void => answers.get(turn)?.resolve();
-  return { ...parts, stdin, running, answerTurnStart };
-}
-
-function userLine(uuid: string): JsonRecord {
-  return { type: "user", uuid, message: { role: "user", content: `message ${uuid}` } };
+    transcript,
+    ...(onRecord !== undefined && { onRecord }),
+  });
+  return { ...world, codex, answerTurnStart: (turn: number): void => answers.get(turn)?.resolve() };
 }
 
 function callsOf(world: StartWorld, method: string): readonly JsonRecord[] {
   return world.codex.calls.filter((call) => call.method === method).map((call) => call.params);
 }
 
-function resultsOf(world: StartWorld): readonly JsonRecord[] {
-  return world.emitted.filter((frame) => frame.type === "result");
+/** Codex says `turn/started` for `turnId`, and the session has taken it (its lines are handled in one pass). */
+async function codexStarts(world: StartWorld, turnId: string): Promise<void> {
+  world.codex.startTurn(turnId);
+  await Bun.sleep(0);
 }
 
 /** The session is initialized and Codex is given its first turn: `u-1`, including any prior history. */
 async function firstTurnGiven(world: StartWorld): Promise<void> {
-  world.stdin.push(controlLine("init-1", { subtype: "initialize" }));
   await waitUntil(() => findControlReply(world.emitted, "init-1") !== undefined, "initialize answered");
   world.stdin.push(userLine("u-1"));
   await waitUntil(() => callsOf(world, "turn/start").length === 1, "the first turn/start");
@@ -183,15 +141,5 @@ async function closeWorld(world: StartWorld): Promise<void> {
   await world.running;
 }
 
-export type { OnInterrupt, StartWorld, StartWorldOptions };
-export {
-  callsOf,
-  closeWorld,
-  completion,
-  firstTurnGiven,
-  inputOf,
-  openStartWorld,
-  pressStop,
-  resultsOf,
-  userLine,
-};
+export type { StartWorld };
+export { callsOf, closeWorld, codexStarts, completion, firstTurnGiven, inputOf, openStartWorld, pressStop };

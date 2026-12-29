@@ -4,11 +4,10 @@ import { testsOn } from "@seatd/host/_platform-tests";
 import type { JsonValue } from "@seatd/protocol/json-value.types";
 import { SEAT, SEAT_TOKEN } from "../../pipe/_pipe-scene.ts";
 import { standIn } from "../../pipe/_pipe-stand-in.ts";
+import { ENTRY } from "./_managed-launch.ts";
 import { groupCpusCommand } from "./group-cpus.adapter.ts";
 
 const GROUP = "checks";
-/** The launcher as its caller starts it. */
-const PIPE = Bun.fileURLToPath(new URL("../../main.ts", import.meta.url));
 const TASKSET = "/usr/bin/taskset";
 /** A CPU no host here has. */
 const ABSENT_CPU = "8191";
@@ -70,7 +69,7 @@ async function launchedHeldTo(config: string): Promise<string> {
   try {
     await Bun.write(`${daemon.root}/config/seatd/client.json`, config);
     const seated = ["--root", daemon.root, "--name", SEAT, "--group", GROUP, "--"];
-    const launcher = Bun.spawn([process.execPath, PIPE, ...seated, ...program], {
+    const launcher = Bun.spawn([process.execPath, ENTRY, ...seated, ...program], {
       env: Object.fromEntries([
         ["PATH", Bun.env.PATH],
         ["HOME", daemon.root],

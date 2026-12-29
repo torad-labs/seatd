@@ -128,7 +128,7 @@ export interface MessagingState {
 }
 
 /**
- * The transcript occurrences confirmed rows have already taken (docs/cli-reference.md §4.4: one claim per
+ * The transcript occurrences confirmed rows have already taken (docs/cli-reference.md: one claim per
  * outbox row, ever). The claims live on the confirmed rows themselves, so a restart loses nothing: the first
  * time this run needs a key it reads that key's taken ordinals from the outbox. The map is only a cache of
  * those reads, holding at most `maxClaimKeys` keys. A full cache drops the key used longest ago, and a key

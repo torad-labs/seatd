@@ -1,7 +1,7 @@
 import type { HelloMessage } from "@seatd/holder-protocol/holder-messages.types";
 
 /*
- * Whether a controller's `hello` is let in (doc 20 section 4): it must speak the holder's protocol and carry the
+ * Whether a controller's `hello` is let in: it must speak the holder's protocol and carry the
  * contents of `holder.token`. Like the host token, the token keeps out a program that does not know it, not one that
  * runs as the same user and reads the file. It is still compared in a time that does not depend on where it differs.
  */

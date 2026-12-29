@@ -79,7 +79,7 @@ test("only the registered owner recovers a lost admission, without a second deli
   });
   server.ready(pipe);
   expect(writes).toEqual([message]);
-  expect(() => new ActionServer({ ...launch, status: "reserved" }, ports)).toThrow();
+  expect(() => new ActionServer({ ...launch, status: "exited" }, ports)).toThrow();
   expect(() => new ActionServer(conflicting, ports)).toThrow();
   const recovered = new ActionServer({ ...launch, status: "ready" }, ports);
   const auth = { token: recovered.ownerToken };
@@ -159,7 +159,6 @@ test("a setting still queued when the program is replaced is given to the next o
   server.ready({ ...pipe, generation: 2 });
   expect(writes).toEqual([model, { ...effort, expectedGeneration: 2 }]);
   server.evidence({ ...effort, outcome: "applied", generation: 2 });
-  expect(server.configuration("effort").applied?.desired).toBe("high");
   expect(server.socket({ token: owner, action: effort })).toMatchObject({ outcome: "applied" });
 });
 test("the receiver accounts for blocked messages in drain and cancellation receipts", () => {
@@ -186,26 +185,29 @@ test("readiness gates a config ticket and late failures cannot overwrite its suc
   expect(writes).toEqual([]);
   server.ready(pipe);
   expect(writes).toEqual([barrier]);
-  expect(server.configuration("mode").desired?.desired).toBe("plan");
-  expect(server.configuration("mode").applied).toBeUndefined();
+  expect(server.socket({ token, lookup: barrier })).toMatchObject({ outcome: "uncertain" });
   server.evidence({ ...message, outcome: "applied", generation: 1 });
-  expect(server.configuration("mode").applied?.desired).toBe("plan");
+  expect(server.socket({ token, lookup: barrier })).toMatchObject({ outcome: "applied" });
   expect(writes.at(-1)?.id).toBe("held");
   server.evidence({ ...message, id: "held", outcome: "entered", generation: 1 });
   server.socket({ token, action: { ...message, id: "model", kind: "set_model", payload: "v1" } });
   const evidence = { id: "model", sender: message.sender, generation: 1, outcome: "refused" } as const;
   server.evidence({ ...evidence, outcome: "entered" });
-  expect(server.configuration("model").desired?.status).toBe("pending");
+  expect(server.socket({ token, lookup: evidence })).toMatchObject({ outcome: "uncertain" });
   server.evidence({ ...evidence, failure: { kind: "closedBeforeAnswer" } });
   server.evidence({ ...evidence, failure: { kind: "launchFailed", words: "spawn" } });
-  expect(server.configuration("model").desired?.status).toEqual({ kind: "launchFailed", words: "spawn" });
+  expect(server.socket({ token, lookup: evidence })).toMatchObject({
+    failure: { kind: "launchFailed", words: "spawn" },
+  });
   server.socket({ token, action: { ...message, id: "next", kind: "set_model", payload: "v2" } });
   server.evidence({ ...evidence, detail: "unavailable" });
   server.evidence({ ...evidence, failure: { kind: "closedBeforeAnswer" } });
   expect(server.socket({ token, lookup: { ...message, id: "model" } })).toMatchObject({
     failure: { kind: "refused", words: "unavailable" },
   });
-  expect(server.configuration("model").desired?.desired).toBe("v2");
+  expect(server.socket({ token, lookup: { ...message, id: "next" } })).toMatchObject({
+    outcome: "uncertain",
+  });
   server.retire("the program is gone");
   expect(server.socket({ token, action: { ...message, id: "new" } })).toMatchObject({
     reason: "retired",

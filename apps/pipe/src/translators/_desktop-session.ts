@@ -15,17 +15,14 @@ const LIVE_CATALOG: AdapterCatalog = {
 };
 
 async function openDesktop(catalog: AdapterCatalog = DESKTOP_FULL_CATALOG): Promise<TranslatorSession> {
-  const opened = await openTranslator(desktopTranslator({ model: "gem-4-neon" }), {
+  const { session } = await openTranslator(desktopTranslator({ model: "gem-4-neon" }), {
     source: "pipe:endings",
     sessionId: "endings",
     actor: "desktop",
     generation: 1,
     catalog,
   });
-  if (!opened.ok) {
-    throw new Error(opened.negotiation.reason);
-  }
-  return opened.session;
+  return session;
 }
 
 function user(uuid: string, content = "hello"): string {

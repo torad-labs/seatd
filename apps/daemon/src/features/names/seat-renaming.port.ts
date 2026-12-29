@@ -2,7 +2,7 @@ import type { Result } from "#kernel/result.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 
 /**
- * Why a seat was not renamed (docs/architecture.md section 5): it is neither running nor declared, it is starting or
+ * Why a seat was not renamed (docs/architecture.md): it is neither running nor declared, it is starting or
  * ending, its stored declaration is damaged, the new name is another seat's, or no seat may have it. A pipe seat is
  * renamed by a caller only, never after the session its caller keeps.
  */
@@ -31,7 +31,7 @@ export type RenameCause = "caller" | "session";
 
 /**
  * Renames a seat, running or declared, and everything that follows its name: its declaration, the workspace panes
- * that show it, and, for a caller's rename, its harness session (docs/architecture.md sections 3 and 5). Composition
+ * that show it, and, for a caller's rename, its harness session (docs/architecture.md). Composition
  * joins the features it reaches.
  */
 export interface SeatRenaming {

@@ -1,4 +1,4 @@
-import { awardIdentity, type EvaluatedEvidence } from "./signal-evaluator.policy.ts";
+import { awardIdentity, digest, type EvaluatedEvidence } from "./signal-evaluator.policy.ts";
 import { exclusion, recipients, weightKey } from "./signal-recipients.policy.ts";
 import { transferValue } from "./signal-transfer.policy.ts";
 import type {
@@ -234,11 +234,7 @@ function memberKey(record: SignalRecordValue, rule: SignalRule): string {
 
 function recordId(id: string, record: SignalRecordValue, rule: SignalRule): string {
   if (rule.profile && record.kind === "allocation") {
-    return Bun.CryptoHasher.hash(
-      "sha256",
-      JSON.stringify([id, rule.profile.credit.policy, record.recipient.id]),
-      "hex",
-    );
+    return digest([id, rule.profile.credit.policy, record.recipient.id]);
   }
   return id;
 }

@@ -18,13 +18,12 @@ interface Recording {
 // Process closure and drain require the host and extra actions. Scene.verify
 // checks the unmodified six-interface catalog through actual launcher closure.
 function connected(recording: Recording): PipeAdapter {
-  const { driver, catalog, observers } = recording.create();
+  const { driver, catalog } = recording.create();
   return {
     catalog: {
       ...catalog,
       interfaces: catalog.interfaces.filter((name) => name !== "process@1" && name !== "drain@1"),
     },
-    observers,
     driver: {
       async initialize(generation: number): Promise<DriverResult> {
         const first = await driver.initialize(generation);
@@ -50,11 +49,7 @@ function rpcContract(name: string, recording: Recording): void {
   });
 }
 
-const OPTIONS = {
-  owner: "owner",
-  cwd: "/work",
-  grant: (): { delegate: string; capability: string } => ({ delegate: "guest", capability: "grant" }),
-};
+const OPTIONS = { owner: "owner", cwd: "/work" };
 function line(frame: Fields): string {
   return `${JSON.stringify({ jsonrpc: "2.0", ...frame })}\n`;
 }
@@ -85,9 +80,7 @@ class Scene {
   }
   async start(): Promise<DriverResult> {
     const reply = this.keep(await this.adapter.driver.initialize(this.generation));
-    this.facts.push(
-      ...this.adapter.process(this.generation, { kind: "start", process: "agent", parent: null }),
-    );
+    this.facts.push(...this.adapter.process(this.generation, { kind: "start", process: "agent" }));
     return reply;
   }
   async replace(): Promise<DriverResult> {
@@ -128,8 +121,8 @@ class Scene {
     await this.refuse("permission", { ...payload, call: "wrong" });
     await this.refuse("permission", { ...payload, native: "wrong" });
     await this.refuse("question", { ...payload, answers: {} });
-    await this.refuse("permission", { ...payload, capability: "bad" }, "guest");
-    const answer = await this.act("permission", payload, undefined, "guest");
+    await this.refuse("permission", payload, "guest");
+    const answer = await this.act("permission", payload);
     await this.refuse("permission", payload);
     return answer;
   }

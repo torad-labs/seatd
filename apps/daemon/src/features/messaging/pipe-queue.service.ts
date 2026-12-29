@@ -7,13 +7,13 @@ import { newMessage, restoreMessages } from "./pipe-queue-message.service.ts";
 import { refusal } from "./pipe-queue-session.service.ts";
 import type { PipeMessage, PipeQueueDeps, PipeState } from "./pipe-queue-state.service.ts";
 import { holdWaiting, newMessageTargetOf, sendOne, waitingOrder } from "./pipe-queue-write.service.ts";
-import { driveQueue } from "./queue-driver.service.ts";
 import { pending, status } from "./turn-queue-actions.service.ts";
 import { admitLine } from "./turn-queue-admission.service.ts";
-import { deliver, endOpenMessage } from "./turn-queue-answers.service.ts";
-import { forgetOver } from "./turn-queue-rebuild.service.ts";
-import { acceptsRequest, type QueueRequest } from "./turn-queue-request.service.ts";
-import type { InboxFollower, StoredIdentity, TurnQueue } from "./turn-queue-state.service.ts";
+import { endOpenMessage } from "./turn-queue-answers.service.ts";
+import { isQueueActive } from "./turn-queue-marks.service.ts";
+import { type QueuePass, sharedCalls, startPass } from "./turn-queue-passes.service.ts";
+import { acceptsRequest } from "./turn-queue-request.service.ts";
+import type { InboxFollower, QueueRequest, StoredIdentity, TurnQueue } from "./turn-queue-state.service.ts";
 
 /** How long a launcher may take to its first poll before a message that waits for it says so. */
 const FIRST_POLL_WINDOW_MS = 10_000;
@@ -36,7 +36,7 @@ function waitsForLauncher(state: PipeState): boolean {
 /** Writes every waiting message, one after another, those sent ahead first, until one cannot be handed over. */
 async function sendAll(state: PipeState): Promise<void> {
   const [next] = waitingOrder(state);
-  if (next === undefined || state.isEnded || state.isCurrent?.() === false || waitsForLauncher(state)) {
+  if (next === undefined || !isQueueActive(state) || waitsForLauncher(state)) {
     return;
   }
   if (await sendOne(state, next)) {
@@ -51,16 +51,21 @@ async function pass(state: PipeState): Promise<void> {
   }
   await advanceQueuedNow(state);
   await sendAll(state);
-  if (!state.isEnded && state.isCurrent?.() !== false) {
+  if (isQueueActive(state)) {
     look(state);
   }
 }
 
-/** How often the transcript is read while a cancel is judged. */
+/** How often the transcript is read while a cancel is judged: the program acts on one within milliseconds. */
 const CANCEL_LOOK_MS = 50;
 
+const PASS: QueuePass<PipeState> = {
+  failure: "the pipe inbox could not take a message in",
+  run: pass,
+};
+
 function kick(state: PipeState): void {
-  driveQueue(state, pass);
+  startPass(state, PASS);
 }
 
 /** After the settle window the regular tick keeps watching for a scoped verdict. */
@@ -151,14 +156,6 @@ function receive(queue: PipeQueueParts, request: QueueRequest, follower: InboxFo
         answer: stopTaskOf(state, request.task),
       });
       return;
-    case "refused":
-      deliver(state, follower, {
-        id: request.id,
-        receipt: "refused",
-        reason: request.reason,
-        detail: request.detail,
-      });
-      return;
     default: {
       const unreachable: never = request;
       throw new Error(`unreachable inbox request ${JSON.stringify(unreachable)}`);
@@ -209,15 +206,10 @@ function createPipeQueue(deps: PipeQueueDeps): TurnQueue {
   restoreMessages(state, waiting);
   const queue: PipeQueueParts = { state, actions: createPendingActions(state) };
   return {
-    receive: (request: InboxRequest, follower: InboxFollower): void => {
+    ...sharedCalls(state, () => kick(state)),
+    receive: (request: QueueRequest, follower: InboxFollower): void => {
       if (acceptsRequest({ state, follower }, request)) {
         receive(queue, request, follower);
-      }
-    },
-    drop: (follower: InboxFollower): void => {
-      state.seatFollowers.delete(follower);
-      for (const message of state.messages) {
-        message.followers.delete(follower);
       }
     },
     ready: (): void => {
@@ -229,20 +221,11 @@ function createPipeQueue(deps: PipeQueueDeps): TurnQueue {
         kick(state);
       }
     },
-    tick: (): void => {
-      if (state.isReady()) {
-        kick(state);
-      }
-    },
     seatEnded: (reason: string): void => seatEnded(queue, reason),
     detach: (): void => {
       state.isDetached = true;
       stopLooking(state);
       queue.actions.drop();
-    },
-    forgetOver: (cutoff: number): void => forgetOver(state, cutoff),
-    settled: async (): Promise<void> => {
-      await state.busy;
     },
   };
 }

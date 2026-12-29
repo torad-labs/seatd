@@ -1,6 +1,6 @@
+import { messageOf } from "@seatd/protocol/thrown-error";
 import type { AgentAnswer } from "./acp.types.ts";
 import { controlError, controlOk } from "./acp-control-frames.policy.ts";
-import { describeError } from "./acp-error.policy.ts";
 import { wireObject } from "./acp-json.policy.ts";
 import type { LiveSession } from "./acp-open.service.ts";
 import { type PromptRead, withRead } from "./acp-prompt-reads.policy.ts";
@@ -82,30 +82,8 @@ async function persistInboxDrop(state: AcpSessionState, drop: InboxDrop): Promis
     }
     return true;
   } catch (error: unknown) {
-    state.deps.log(`seatd-pipe: could not record inbox outcome (${reason}): ${describeError(error)}`);
+    state.deps.log(`seatd-pipe: could not record inbox outcome (${reason}): ${messageOf(error)}`);
     return false;
-  }
-}
-
-async function replyInboxWithdrawal(
-  state: AcpSessionState,
-  withdrawal: {
-    readonly live: LiveSession | undefined;
-    readonly uuid: string;
-    readonly requests: readonly string[];
-  },
-): Promise<void> {
-  const { live, uuid, requests } = withdrawal;
-  const isRecorded = await persistInboxDrop(state, { live, uuid, reason: "cleared_on_cancel" });
-  if (state.isClosed) {
-    return;
-  }
-  for (const requestId of requests) {
-    if (isRecorded) {
-      replyWithdrawn(state, requestId, uuid);
-    } else {
-      state.deps.writeLine(controlError(requestId, "cancel_async_message: withdrawal could not be recorded"));
-    }
   }
 }
 
@@ -121,7 +99,19 @@ async function cancelInboxPrompt(state: AcpSessionState, uuid: string, requestId
   }
   if (pending.onTaken === undefined) {
     state.steer.inboxPrompts.delete(uuid);
-    await replyInboxWithdrawal(state, { live: state.live, uuid, requests: [requestId] });
+    const isRecorded = await persistInboxDrop(state, {
+      live: state.live,
+      uuid,
+      reason: "cleared_on_cancel",
+    });
+    if (state.isClosed) {
+      return true;
+    }
+    if (isRecorded) {
+      replyWithdrawn(state, requestId, uuid);
+    } else {
+      state.deps.writeLine(controlError(requestId, "cancel_async_message: withdrawal could not be recorded"));
+    }
   } else {
     pending.cancels.push(requestId);
   }
@@ -215,7 +205,7 @@ function watchInboxResult(
     trackImmediate(state, reading);
   };
   void request.answered.then(settle, (error: unknown): void => {
-    state.deps.log(`seatd-pipe: prompt answer rejected while settling inbox: ${describeError(error)}`);
+    state.deps.log(`seatd-pipe: prompt answer rejected while settling inbox: ${messageOf(error)}`);
     settle({ kind: "ended" });
   });
 }
@@ -230,7 +220,6 @@ export {
   readSettled,
   recordInboxOutcome,
   recordWithdrawal,
-  replyInboxWithdrawal,
   replyWithdrawn,
   stillAdmitted,
   watchInboxPrompt,

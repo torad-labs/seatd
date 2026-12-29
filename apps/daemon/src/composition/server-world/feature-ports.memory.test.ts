@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { createSocketLeaseMemory } from "@seatd/host/socket-lease.memory";
+import { settle } from "#composition/_pipe-seat-world.ts";
+import { until } from "#composition/_seat-world.ts";
 import {
   bootDaemon,
   bootReady,
@@ -11,10 +13,8 @@ import {
   messagesOf,
   QUIESCE_DEADLINE_MS,
   START_MS,
-  settle,
   socketPath,
   startInBackground,
-  until,
   WATCHDOG_MS,
 } from "./_daemon-world.ts";
 

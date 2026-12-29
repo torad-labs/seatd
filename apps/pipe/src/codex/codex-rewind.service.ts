@@ -2,9 +2,9 @@ import { EMPTY_USAGE } from "../acp/acp-control.policy.ts";
 import { controlError, controlOk } from "../acp/acp-control-frames.policy.ts";
 import { recordsOfJsonl } from "../acp/acp-handoff.policy.ts";
 import { stringField } from "../acp/acp-json.policy.ts";
+import { sessionTranscriptOf } from "../acp/acp-session-commands.service.ts";
 import { rewindMarkOf } from "../acp/acp-transcript-rewind.policy.ts";
 import type { CodexAsked, CodexState } from "./codex.types.ts";
-import { codexTranscriptOf } from "./codex-aside.service.ts";
 import { runningWorkOf } from "./codex-background.service.ts";
 import { ensureLiveCodex } from "./codex-open.service.ts";
 import { isPersonMessage } from "./codex-owed.policy.ts";
@@ -61,7 +61,7 @@ async function rewindCodexConversation(state: CodexState, { requestId, request }
     return;
   }
   await live?.drawer.flushTranscript();
-  const { sessionId, transcript } = codexTranscriptOf(state);
+  const { sessionId, transcript } = sessionTranscriptOf(state);
   const rewind = rewindOf(await transcript.readExisting(), {
     target,
     lastSeen: stringField(request, "last_seen_user_message_uuid"),

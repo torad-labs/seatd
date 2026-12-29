@@ -2,8 +2,7 @@ import { expect, test } from "bun:test";
 import type { PipeTarget } from "#kernel/pipe-target.ts";
 import { takingTurns, world } from "./_inbox-sockets-world.ts";
 import { messageFor, RUN, SEAT } from "./_turn-inbox-contract-fixtures.ts";
-import type { PipeMark } from "./pipe-session.port.ts";
-import type { PipeFacts, StoredTurnMessage } from "./turn-inbox.types.ts";
+import type { PipeFacts, StoredTurnMessage, TranscriptMark } from "./turn-inbox.types.ts";
 import { answerOf, storedAnswerOf } from "./turn-inbox-answers.service.ts";
 
 /*
@@ -22,7 +21,7 @@ interface Handed {
   readonly target?: PipeTarget | undefined;
   readonly name?: string;
   readonly uuid?: string;
-  readonly mark?: PipeMark;
+  readonly mark?: TranscriptMark;
   /** How the row was admitted, when not the fixture's default. */
   readonly admitted?: Parameters<typeof messageFor>[1];
 }

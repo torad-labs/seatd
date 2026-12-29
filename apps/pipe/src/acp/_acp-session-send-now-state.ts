@@ -42,7 +42,7 @@ interface Pressed {
 interface SendNowWalk {
   /** The trace event being walked, counted from one. */
   at: number;
-  /** Each change a message sent now may not pass (`BARRIERS`). */
+  /** Each change a message sent now may not pass (`noteBarrier`). */
   readonly barriers: Map<string, Barrier>;
   /** The last prompt that carried each message, over the whole run. */
   readonly lastPromptOf: ReadonlyMap<string, number>;
@@ -286,14 +286,12 @@ function returnedBeforeSettings(walk: SendNowWalk, message: string): boolean {
 }
 
 export {
-  INVARIANT,
   isOverAtPress,
   noteReturned,
   type OpenTurn,
   onApplied,
   onTooLate,
   onWithdrawalAnswered,
-  type Pressed,
   precedesChange,
   report,
   returnedBeforeSettings,

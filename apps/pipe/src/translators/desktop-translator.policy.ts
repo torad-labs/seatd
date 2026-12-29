@@ -3,9 +3,11 @@ import { isObject } from "@seatd/protocol/pipe-interfaces-catalog";
 import { isName } from "@seatd/protocol/pipe-interfaces-core";
 import type { TranslatorRequirements } from "@seatd/protocol/pipe-translators.types";
 import type { CardOwner } from "../acp/acp-card-decision.policy.ts";
-import { canUseToolRequest } from "../acp/acp-control-frames.policy.ts";
+import { canUseToolRequest, controlCancelRequest } from "../acp/acp-control-frames.policy.ts";
+import { sessionStateChangedFrame } from "../acp/acp-frames.policy.ts";
 import { isJsonRecord } from "../acp/acp-json.policy.ts";
 import type { CanUseToolMcpMetadata } from "../acp/acp-mcp-cards.policy.ts";
+import { notificationFrame } from "../acp/acp-notifications.policy.ts";
 import { SESSION_REQUESTS } from "../acp/acp-record-actions.policy.ts";
 import { framedWire, wireObject } from "./translator-wire.policy.ts";
 
@@ -22,7 +24,6 @@ const DESKTOP_REQUIREMENTS: TranslatorRequirements = {
     "set_model",
     "set_effort",
     "set_mode",
-    "clear",
     "stop_task",
     "stop_carried_task",
     "interrupt_session",
@@ -32,60 +33,12 @@ const DESKTOP_REQUIREMENTS: TranslatorRequirements = {
   ],
 };
 
-const CLEAR_COMMAND_PATTERN = /^\/(?<name>[\w:-]+)(?=\s|$)/u;
-
-const CLEAR_COMMAND_NAMES: ReadonlySet<string> = new Set(["clear", "reset", "new"]);
-
-interface DesktopClearRequest {
-  readonly uuid: string;
-  readonly line: string;
-  readonly oldSessionId: string;
-  readonly fromGeneration: number;
-}
-
 /** A connection may name a call differently from the session. Only the scoped call is ever an action target. */
 function displayedCallOf({ call, nativeCall }: Fields & { readonly call: string }): string {
   if (isName(nativeCall)) {
     return nativeCall;
   }
   return call;
-}
-
-function desktopTextOf(content: unknown): string {
-  if (typeof content === "string") {
-    return content;
-  }
-  if (!Array.isArray(content)) {
-    return "";
-  }
-  const parts: string[] = [];
-  for (const block of content) {
-    if (isObject(block) && block.type === "text" && typeof block.text === "string") {
-      parts.push(block.text);
-    }
-  }
-  return parts.join("");
-}
-
-function parseDesktopClear(
-  line: string,
-  options: { readonly record: Fields; readonly sessionId: string; readonly generation: number },
-): DesktopClearRequest | undefined {
-  const { record, sessionId, generation } = options;
-  if (record.type !== "user" || typeof record.uuid !== "string" || record.uuid.length === 0) {
-    return undefined;
-  }
-  if (isObject(record.origin) && record.origin.kind !== "human") {
-    return undefined;
-  }
-  if (!isObject(record.message)) {
-    return undefined;
-  }
-  const matched = CLEAR_COMMAND_PATTERN.exec(desktopTextOf(record.message.content).trim())?.groups?.name;
-  if (matched === undefined || !CLEAR_COMMAND_NAMES.has(matched)) {
-    return undefined;
-  }
-  return { uuid: record.uuid, line, oldSessionId: sessionId, fromGeneration: generation };
 }
 
 function systemInitFrame(options: {
@@ -113,28 +66,13 @@ function sessionStateFrame(
   state: "running" | "idle" | "requires_action",
   options: { readonly uuid: string },
 ): string {
-  return framedWire(
-    wireObject([
-      ["type", "system"],
-      ["subtype", "session_state_changed"],
-      ["state", state],
-      ["uuid", options.uuid],
-      ["session_id", sessionId],
-    ]),
-  );
+  return framedWire(sessionStateChangedFrame({ sessionId, uuid: (): string => options.uuid }, state));
 }
 
 /** A line of the program's own in the transcript, which is nobody's message. */
 function noticeFrame(sessionId: string, content: string, options: { readonly uuid: string }): string {
   return framedWire(
-    wireObject([
-      ["type", "system"],
-      ["subtype", "informational"],
-      ["level", "notice"],
-      ["content", content],
-      ["uuid", options.uuid],
-      ["session_id", sessionId],
-    ]),
+    notificationFrame(sessionId, options.uuid, { subtype: "informational", level: "notice", content }),
   );
 }
 
@@ -212,23 +150,15 @@ function canUseToolFrame(options: {
 }
 
 function cancelCardFrame(requestId: string): string {
-  return framedWire(
-    wireObject([
-      ["type", "control_cancel_request"],
-      ["request_id", requestId],
-    ]),
-  );
+  return framedWire(controlCancelRequest(requestId));
 }
 
-export type { DesktopClearRequest };
 export {
   cancelCardFrame,
   canUseToolFrame,
   DESKTOP_REQUIREMENTS,
-  desktopTextOf,
   displayedCallOf,
   noticeFrame,
-  parseDesktopClear,
   sessionStateFrame,
   systemInitFrame,
   toolOwnerOf,

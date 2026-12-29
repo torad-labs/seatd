@@ -6,9 +6,9 @@ import { EXIT_CODE_MEANINGS } from "./exit-code-meanings.policy.ts";
 import { EXIT_CODE } from "./exit-codes.policy.ts";
 import { groupOf, SHORT_SUMMARIES, SIBLING_BINARIES, stdoutKindOf } from "./help-content.policy.ts";
 import { examplesOf } from "./help-examples.policy.ts";
-import { HELP_FAMILY_NAMES, type HelpFamilyName, helpFamilyOf } from "./help-family.policy.ts";
+import { HELP_FAMILIES, HELP_FAMILY_NAMES, type HelpFamilyName } from "./help-family.policy.ts";
 import { helpFlagsOf, helpOperandsOf } from "./help-flags.policy.ts";
-import { requestExampleOf } from "./help-requests.policy.ts";
+import { REQUEST_EXAMPLES } from "./help-requests.policy.ts";
 import { splitSynopsis } from "./help-view.policy.ts";
 import { GENERAL_OPTIONS, usageLineOf } from "./usage.policy.ts";
 
@@ -55,7 +55,7 @@ function exitCodesJson(): JsonValue {
 
 /** A stdin command's minimal request, as `requestExample`; nothing for a command that reads none. */
 function requestJson(command: CommandName): JsonObject {
-  const request = requestExampleOf(command);
+  const request = REQUEST_EXAMPLES[command];
   if (request === undefined) {
     return {};
   }
@@ -90,7 +90,7 @@ function helpCommandJson(command: CommandName): JsonObject {
 
 /** A family's entry in the index: its names, words, each action as its page lists it, and examples. */
 function helpFamilyJson(family: HelpFamilyName): JsonObject {
-  const { usage, actions, notes } = helpFamilyOf(family);
+  const { usage, actions, notes } = HELP_FAMILIES[family];
   return {
     name: family,
     aliases: [],

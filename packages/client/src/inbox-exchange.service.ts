@@ -2,6 +2,7 @@ import { isJsonObjectValue } from "@seatd/protocol/field-readers";
 import { INBOX_MAX_LINE_BYTES, INBOX_PROTOCOL_VERSION } from "@seatd/protocol/inbox";
 import type { JsonObject, JsonValue } from "@seatd/protocol/json-value.types";
 import { err, type Result } from "@seatd/protocol/protocol-result";
+import { messageOf } from "@seatd/protocol/thrown-error";
 
 /*
  * Unix socket line-exchange driver for `@seatd/client/inbox` (`<root>/inbox/<seat>.sock`, docs/harness-profiles.md).
@@ -61,26 +62,6 @@ interface ExchangeBridge<Outcome> {
   finish(outcome: Result<Outcome, InboxExchangeFailure>): void;
 }
 
-function errorMessageOf(error: unknown): string {
-  if (error instanceof Error) {
-    return error.message;
-  }
-  return String(error);
-}
-
-function concatBytes(left: Uint8Array, right: Uint8Array): Uint8Array {
-  if (left.byteLength === 0) {
-    return right;
-  }
-  if (right.byteLength === 0) {
-    return left;
-  }
-  const joined = new Uint8Array(left.byteLength + right.byteLength);
-  joined.set(left);
-  joined.set(right, left.byteLength);
-  return joined;
-}
-
 function parseAnswerLine(line: string): JsonObject | undefined {
   let parsed: JsonValue;
   try {
@@ -101,19 +82,11 @@ function lineTooLongFailure(): Result<never, InboxExchangeFailure> {
   return err({ code: "PROTOCOL", reason: `inbox answer line exceeds ${INBOX_MAX_LINE_BYTES} bytes` });
 }
 
-function doesFirstLineExceedLimit(carryBytes: number, chunk: Uint8Array): boolean {
-  const firstNewline = chunk.indexOf(LINE_FEED);
-  if (firstNewline === -1) {
-    return carryBytes + chunk.byteLength > INBOX_MAX_LINE_BYTES;
-  }
-  return carryBytes + firstNewline > INBOX_MAX_LINE_BYTES;
-}
-
 function writeSocketChunk(socket: InboxSocket, bytes: Uint8Array): number | string {
   try {
     return socket.write(bytes);
   } catch (error) {
-    return errorMessageOf(error);
+    return messageOf(error);
   }
 }
 
@@ -126,26 +99,21 @@ function drainOutbound(
   socket: InboxSocket,
   onFailed: (reason: string) => void,
 ): void {
-  while (outbound.length > 0) {
-    const [head] = outbound;
-    if (head === undefined) {
-      outbound.shift();
-    } else {
-      const written = writeSocketChunk(socket, head);
-      if (typeof written === "string") {
-        onFailed(written);
-        return;
-      }
-      if (written < 0) {
-        onFailed("inbox socket write failed");
-        return;
-      }
-      if (written < head.byteLength) {
-        outbound[0] = head.subarray(written);
-        return;
-      }
-      outbound.shift();
+  for (let [head] = outbound; head !== undefined; [head] = outbound) {
+    const written = writeSocketChunk(socket, head);
+    if (typeof written === "string") {
+      onFailed(written);
+      return;
     }
+    if (written < 0) {
+      onFailed("inbox socket write failed");
+      return;
+    }
+    if (written < head.byteLength) {
+      outbound[0] = head.subarray(written);
+      return;
+    }
+    outbound.shift();
   }
 }
 
@@ -213,21 +181,14 @@ function createExchangeCallbacks<Outcome>(bridge: ExchangeBridge<Outcome>): Inbo
   return {
     open(opened: InboxSocket): void {
       bridge.setSocket(opened);
-      bridge.flush();
-      if (!bridge.isSettled()) {
-        bridge.handlers.onOpen();
-      }
+      bridge.handlers.onOpen();
     },
     chunk(_opened: InboxSocket, received: Uint8Array): void {
       if (bridge.isSettled() || received.byteLength === 0) {
         return;
       }
-      if (doesFirstLineExceedLimit(carry.byteLength, received)) {
-        carry = EMPTY_BYTES;
-        bridge.finish(lineTooLongFailure());
-        return;
-      }
-      carry = drainCombinedLines(concatBytes(carry, received), decoder, bridge);
+      const combined = new Uint8Array(Bun.concatArrayBuffers([carry, received]));
+      carry = drainCombinedLines(combined, decoder, bridge);
     },
     drain: (): void => bridge.flush(),
     close: (): void => {
@@ -290,18 +251,10 @@ async function runInboxExchange<Outcome>(
   try {
     await (options?.connect ?? connectUnixSocket)(socketPath, callbacks);
   } catch (error) {
-    finish(err({ code: "UNREACHABLE", reason: `no turn inbox at ${socketPath} (${errorMessageOf(error)})` }));
+    finish(err({ code: "UNREACHABLE", reason: `no turn inbox at ${socketPath} (${messageOf(error)})` }));
   }
   return await deferred.promise;
 }
 
-export type {
-  InboxExchangeFailure,
-  InboxExchangeHandlers,
-  InboxExchangeOptions,
-  InboxIo,
-  InboxSocket,
-  InboxSocketCallbacks,
-  InboxSocketConnect,
-};
+export type { InboxExchangeFailure, InboxIo, InboxSocket, InboxSocketCallbacks, InboxSocketConnect };
 export { runInboxExchange };

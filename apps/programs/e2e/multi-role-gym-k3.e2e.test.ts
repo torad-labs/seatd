@@ -7,13 +7,12 @@ import { TIMEOUT_MS, W2_CLEAN, W3_CLEAN, W4_CLEAN } from "./_multi-role-gym-k3-e
 import { replayGymK3Campaign, runLiveGymK3Campaign } from "./_multi-role-gym-k3-runner.ts";
 import { prepareGymK3Paths, runAttemptLeaseChecks } from "./_multi-role-gym-k3-setup.ts";
 
-const HOLDER_ENV = "SEATD_TERMINAL_HOLDER";
 const EXPECTED_EXAM_WAVES = 3;
 const FORBIDDEN_LAYER2 = /gym|signal|allocation|credit|reward|episode/iu;
 const LAUNCHER = Bun.fileURLToPath(new URL("../../pipe/src/main.ts", import.meta.url));
 
 const settings: Readonly<Record<string, string>> = {
-  [HOLDER_ENV]: "on",
+  [SEATD_VARIABLE.terminalHolder.current]: "on",
   [SEATD_VARIABLE.managedLauncher.current]: LAUNCHER,
   [SEATD_VARIABLE.allowUncapped.current]: "1",
   [SEATD_VARIABLE.roles.current]: "student,analyst",

@@ -1,11 +1,8 @@
 import { afterAll, expect, test } from "bun:test";
-import { LAUNCHER, NO_ONE } from "./_acp-carried-fixtures.ts";
-import { inCarriedWorld, run, type Translator, taken } from "./_acp-carried-scene.ts";
+import { ASKED, NOBODYS, OTHER_ROW, ROW, SESSION } from "./_acp-carried-fixtures.ts";
+import { inCarriedWorld, launchesSaidIn, run, type Translator, taken } from "./_acp-carried-scene.ts";
 import { CONVERSATION, isProcessRunning, type Launched, STEP } from "./_acp-launch-witness-scene.ts";
 import { endOwned } from "./_acp-owned-processes.ts";
-import type { AskedSession } from "./acp-carried-launches.policy.ts";
-import type { FolderSession } from "./acp-carried-records.policy.ts";
-import { parseJsonRecordLine, stringField } from "./acp-json.policy.ts";
 import { launchBindingsOf } from "./acp-launch-bindings.adapter.ts";
 import type { LaunchWitness } from "./acp-launch-witness.adapter.ts";
 
@@ -23,10 +20,6 @@ import type { LaunchWitness } from "./acp-launch-witness.adapter.ts";
 
 afterAll(endOwned);
 
-const ROW = "acp-task-00000000-0000-4000-8000-000000000001";
-const OTHER_ROW = "acp-task-00000000-0000-4000-8000-000000000002";
-const SESSION: FolderSession = { id: "session-a", launcher: LAUNCHER };
-const ASKED: AskedSession = { ...NO_ONE, resumeId: SESSION.id, launcher: LAUNCHER };
 const CALL = "call-a";
 /** The task `agy` makes of the call the carried world's hook announces, at that hook's step. */
 const TASK_OF_CALL = `${CONVERSATION}/task-${STEP}`;
@@ -35,19 +28,6 @@ const SETTLE_MS = 300;
 /** A folder its owner may list and read, and nobody may write to. */
 const NOT_WRITABLE = "500";
 const OWNER_ONLY = "700";
-const NOBODYS = {
-  kind: "unresolved",
-  words: "State unknown: more than one launch claims it, so it could not be verified.",
-} as const;
-
-/** What each row's record in the folder says of its launch, in the order of their ids. */
-async function launchesSaidIn(witness: LaunchWitness): Promise<readonly (string | undefined)[]> {
-  const names = await Array.fromAsync(new Bun.Glob("*.json").scan({ cwd: `${witness.dir}/rows` }));
-  const texts = await Promise.all(
-    names.toSorted().map((name) => Bun.file(`${witness.dir}/rows/${name}`).text()),
-  );
-  return texts.map((text) => stringField(parseJsonRecordLine(text.trim()), "launch"));
-}
 
 /** The launches the folder records as nobody's, by their tokens. */
 async function refusedIn(witness: LaunchWitness): Promise<readonly string[]> {

@@ -1,7 +1,7 @@
 import { parseSeatGroup, type SeatGroup } from "#kernel/seat-group.ts";
 
 /*
- * The user slice a group's seats run in, `app-seatd-<group>.slice` (28-seat-groups.md). systemd nests a slice by the
+ * The user slice a group's seats run in, `app-seatd-<group>.slice`. systemd nests a slice by the
  * dashes in its name, which is how group `a-b` runs inside group `a`, and `a`'s caps hold both.
  */
 

@@ -1,12 +1,12 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { parseSeatGroup, type SeatGroup } from "#kernel/seat-group.ts";
-import { LIMITS, newScopes, seatNamed } from "./_seat-scopes-fixtures.ts";
+import { groupNamed, seatNamed } from "#kernel/_seat-names.ts";
+import { LIMITS, newScopes } from "./_seat-scopes-fixtures.ts";
 import { scratchFolders } from "./_seat-scopes-host.ts";
 
 /*
- * A seat placed in a group (28-seat-groups.md): its scope starts in the group's slice, `app-seatd-<group>.slice`,
- * which systemd nests inside `app.slice` by its dashes, under the caps the spawn asked of the scope itself. `prepare`
- * needs no systemd, only programs to find, so this runs on every host.
+ * A seat placed in a group: its scope starts in the group's slice, `app-seatd-<group>.slice`, which systemd nests
+ * inside `app.slice` by its dashes, under the caps the spawn asked of the scope itself. `prepare` needs no systemd,
+ * only programs to find, so this runs on every host.
  */
 
 const CPU_WEIGHT = 20;
@@ -19,14 +19,6 @@ beforeAll(async () => {
   toolsFolder = await scratch.folderWith(["systemd-run", "true"], ["systemctl", "true"], ["choom", "true"]);
 });
 afterAll(scratch.removeAll);
-
-function groupNamed(raw: string): SeatGroup {
-  const group = parseSeatGroup(raw);
-  if (!group.ok) {
-    throw new Error(`test group ${raw} is refused`);
-  }
-  return group.value;
-}
 
 /** The `systemd-run` options a launch starts with, before the command. */
 function runOptions(argv: readonly string[] | undefined): readonly string[] {

@@ -9,14 +9,14 @@ import { watchChild } from "./pipe-child-watch.service.ts";
 import { PERMISSIONS_KEY, replayedStateKeysOf } from "./pipe-control-replay.policy.ts";
 import { isStopLine } from "./pipe-held-stop.policy.ts";
 import { fixedChildController } from "./pipe-intercept-only.service.ts";
-import { launchModes, type ModeWatch, modeWatchOf } from "./pipe-mode-watch.service.ts";
-import { usesAgyMode, wrapperOf } from "./pipe-model-launch.policy.ts";
+import { createModeWatch, launchModes, type ModeWatch } from "./pipe-mode-watch.service.ts";
+import { wrapperOf } from "./pipe-model-launch.policy.ts";
 import {
   CONTROL_PREFIXES,
   type InitialProgram,
   initialActiveSwitchOf,
-  initialProgramOf,
   isInitializeControlLine,
+  launchedProgramOf,
   modelOfControlLine,
   sessionIdOf,
 } from "./pipe-model-switch.policy.ts";
@@ -29,8 +29,8 @@ import {
   untilAnswered,
 } from "./pipe-model-switch-answer.service.ts";
 import { type ClearEnding, type ClearHooks, decideTypedClear } from "./pipe-model-switch-clear.service.ts";
-import { settleFailedSwap, whileNotSwitching } from "./pipe-model-switch-span.service.ts";
-import { executeModelSwap } from "./pipe-model-switch-swap.service.ts";
+import { endFailedSwap, whileNotSwitching } from "./pipe-model-switch-span.service.ts";
+import { executeModelSwap, newCancelScope } from "./pipe-model-switch-swap.service.ts";
 import type {
   ChildStartedOptions,
   SwitchOpenTurn,
@@ -38,9 +38,7 @@ import type {
   SwitchWork,
 } from "./pipe-model-switch-swap.types.ts";
 import { stopHeldMessages } from "./pipe-model-switch-wait.service.ts";
-import { USER_LINE_PREFIX } from "./pipe-open-turn.service.ts";
 import type { ControlDecision, RelayOptions, SwapResult } from "./pipe-relay.types.ts";
-import { describeError } from "./pipe-relay-framing.policy.ts";
 import { prepareReplayLine, rememberAddedFolder, rememberFolders } from "./pipe-replay-line.service.ts";
 import type {
   ChildExit,
@@ -55,7 +53,7 @@ import type { SwitchStdoutRelay } from "./pipe-stdout-relay.service.ts";
 import { heldChangeWords, leaveUnanswered, lookAgain } from "./pipe-switch-consent.service.ts";
 import { routeModel } from "./pipe-switch-routes.service.ts";
 
-// A model change can replace the child, but keeps the Desktop session, scope, and seat (doc 32 section 2.1).
+// A model change can replace the child, but keeps the Desktop session, scope, and seat.
 interface ControllerInput {
   refreshSwitches?(): Promise<readonly PipeModelSwitch[] | undefined>;
   mapRouteOf?(model: string): Promise<PipeModelSwitch | undefined>;
@@ -78,16 +76,6 @@ interface ControllerInput {
   readonly modes?: ModeWatch | undefined;
   /** The seat's one record of the model and effort accepted, where the launcher keeps one; its own otherwise. */
   readonly settings?: AcceptedSettings | undefined;
-}
-
-function newCancelScope(
-  state: Pick<SwitchState, "deps" | "switches" | "wrapper">,
-  argv: readonly string[],
-): string | undefined {
-  if (usesAgyMode(argv.slice(state.wrapper.length), { self: state.deps.self(), switches: state.switches })) {
-    return crypto.randomUUID();
-  }
-  return undefined;
 }
 
 function sayNoSession(state: SwitchState, model: string): void {
@@ -165,12 +153,7 @@ function switchDecision(
     untilAnswered: () => untilAnswered(state, line),
     onFailed: (): void => {
       forgetAnswer(state, line);
-      void settleFailedSwap(state, line, { model, by: "modelChange", hasTakenOver }).catch(
-        (error: unknown) => {
-          state.deps.err(`seatd-pipe: failed to settle failed swap for ${model}: ${describeError(error)}`);
-          state.finished.resolve(state.failedExit ?? { code: 1, signal: undefined });
-        },
-      );
+      endFailedSwap(state, line, { model, by: "modelChange", hasTakenOver });
     },
   };
 }
@@ -180,7 +163,6 @@ function relayOptionsOf(state: SwitchState): RelayOptions {
     controlPrefixes: CONTROL_PREFIXES,
     onControlLine: (line: string): ControlDecision | Promise<() => ControlDecision> =>
       decideAnswered(state, line) ?? decideControl(state, line),
-    onError: state.deps.err,
     isInitLine: isInitializeControlLine,
     replayStateKeysOf: (line: string): readonly string[] => {
       if (state.openTurn === undefined && state.activeSwitch !== undefined) {
@@ -196,8 +178,7 @@ function relayOptionsOf(state: SwitchState): RelayOptions {
       rememberAddedFolder(state, line);
     },
     afterAcceptance: () => state.openTurn?.onAccepted,
-    userPrefix: USER_LINE_PREFIX,
-    onUserLine: (text?: string) => state.openTurn?.onUserLine(text, state.activeSwitch !== undefined),
+    onUserLine: (text: string) => state.openTurn?.onUserLine(text, state.activeSwitch !== undefined),
     decideUserLine: (line: string): ControlDecision => decideTypedClear(state, line, clearHooksOf(state)),
     onHeldUnwritten: (line: string, isTerminal: boolean): void =>
       settleHeldUnwritten(state, line, isTerminal),
@@ -209,36 +190,26 @@ function relayOptionsOf(state: SwitchState): RelayOptions {
 function clearHooksOf(state: SwitchState): ClearHooks {
   return {
     watch: (child: PipeChild): void => watchChild(state, child),
-    settleFailed: (clearLine: string, ending: ClearEnding): void => {
-      void settleFailedSwap(state, clearLine, { ...ending, by: "clear" }).catch((error: unknown) => {
-        state.deps.err(
-          `seatd-pipe: failed to settle failed clear on ${ending.model}: ${describeError(error)}`,
-        );
-        state.finished.resolve(state.failedExit ?? { code: 1, signal: undefined });
-      });
-    },
+    settleFailed: (clearLine: string, ending: ClearEnding): void =>
+      endFailedSwap(state, clearLine, { ...ending, by: "clear" }),
   };
 }
-function initialOf(input: ControllerInput, first: PipeModelSwitch | undefined): InitialProgram {
-  const { executable, args } = input;
-  let parsed: InitialProgram = { isTranslating: false, plainExecutable: executable, plainArgs: args };
-  if (first !== undefined) {
-    parsed = initialProgramOf({ executable, args, standInFlag: first.standInFlag });
-  }
-  return { ...parsed, plainArgs: [...parsed.plainArgs, ...(input.extraSuffix ?? [])] };
+
+function initialOf(input: ControllerInput, switches: readonly PipeModelSwitch[]): InitialProgram {
+  const launched = launchedProgramOf(switches, input);
+  return { ...launched, plainArgs: [...launched.plainArgs, ...(input.extraSuffix ?? [])] };
 }
 
 function createModelSwitchController(input: ControllerInput): ModelSwitchController {
   const { deps, plan, executable, args, firstChild } = input;
   const wrapper = wrapperOf(plan, executable, args);
   const switches = modelSwitchesOf(plan);
-  const cancelScope = newCancelScope({ deps, switches, wrapper }, input.firstChildArgv);
-  const [firstSwitch] = switches;
+  const cancelScope = newCancelScope({ deps, wrapper }, input.firstChildArgv, switches);
   const childId = crypto.randomUUID();
-  if (firstSwitch === undefined && input.refreshSwitches === undefined) {
+  if (switches.length === 0 && input.refreshSwitches === undefined) {
     return fixedChildController(input, { childId, cancelScope });
   }
-  const initial = initialOf(input, firstSwitch);
+  const initial = initialOf(input, switches);
   const initialSwitch = initialActiveSwitchOf(switches, initial);
   const state: SwitchState = {
     ...input,
@@ -262,7 +233,7 @@ function createModelSwitchController(input: ControllerInput): ModelSwitchControl
     cancelScope,
     childId,
     sessionId: sessionIdOf(initial.plainArgs),
-    modes: modeWatchOf(launchModes(initial.plainArgs, input.extraSuffix ?? []), input),
+    modes: input.modes ?? createModeWatch(launchModes(initial.plainArgs, input.extraSuffix ?? [])),
     addedPlaces: new Map(),
     firstLaunchSuffix: input.extraSuffix ?? [],
     isNoSessionSaid: false,

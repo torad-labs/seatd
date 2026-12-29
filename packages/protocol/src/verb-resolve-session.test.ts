@@ -8,8 +8,8 @@ import {
 } from "./verb-resolve-session.ts";
 
 /*
- * `resolveSession` on the wire (35-durable-turn-inbox.md section 8): a session reference with at least one field, and
- * a reply that is the seat and its socket, or a refusal by name that names the seat only for `no-inbox`.
+ * `resolveSession` on the wire: a session reference with at least one field, and a reply that is the seat and its
+ * socket, or a refusal by name that names the seat only for `no-inbox`.
  */
 
 const DESKTOP = "local_0b9f3c2e-6a1d-4e2f-9c3b-7d8e9f0a1b2c";

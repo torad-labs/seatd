@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { postJson } from "./_acp-external-mcp-route.ts";
 import type { JsonRecord, SdkMcpManifest } from "./acp.types.ts";
 import { stringField } from "./acp-json.policy.ts";
 import { startSdkMcpBridge } from "./acp-mcp-bridge.adapter.ts";
@@ -22,14 +23,6 @@ const ID_FIRST = 1;
 const ID_SECOND = 2;
 const ID_THIRD = 3;
 const ID_FOURTH = 4;
-
-function postJson(target: string, token: string, body: JsonRecord): Promise<Response> {
-  return fetch(target, {
-    method: "POST",
-    headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
-    body: JSON.stringify(body),
-  });
-}
 
 test("returns JSON-RPC -32603 instead of empty result when forward resolves undefined or throws", async () => {
   const logs: string[] = [];

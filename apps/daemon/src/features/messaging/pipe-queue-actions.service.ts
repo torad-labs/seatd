@@ -5,30 +5,11 @@ import { dropped, endUnconfirmed, refusal } from "./pipe-queue-session.service.t
 import type { PipeMessage, PipeState } from "./pipe-queue-state.service.ts";
 import { unwritten } from "./pipe-queue-write.service.ts";
 import type { PipeTaskStop, PipeWrite } from "./pipe-session.port.ts";
+import { afterPass, tooLate } from "./turn-queue-actions.service.ts";
 import { unheldReason } from "./turn-queue-admission.service.ts";
 import { emit } from "./turn-queue-answers.service.ts";
+import { isQueueActive } from "./turn-queue-marks.service.ts";
 import { keep, keepOrLog, STORE_FAILED } from "./turn-queue-store.service.ts";
-
-const ALREADY_ENTERED = "already-entered";
-const ALREADY_FINAL = "already-final";
-const NO_INTERRUPT = "no-interrupt";
-
-/** Waits for the pass in flight, so an action is decided on what its writes came to. */
-async function afterPass(state: PipeState): Promise<void> {
-  const { busy } = state;
-  if (busy === undefined) {
-    return;
-  }
-  await busy;
-  await afterPass(state);
-}
-
-function tooLate(message: PipeMessage): typeof ALREADY_FINAL | typeof ALREADY_ENTERED {
-  if (message.status === "final") {
-    return ALREADY_FINAL;
-  }
-  return ALREADY_ENTERED;
-}
 
 /**
  * Writes the program's cancel for a message in its queue. The transcript is read to its end first, so a message
@@ -36,7 +17,7 @@ function tooLate(message: PipeMessage): typeof ALREADY_FINAL | typeof ALREADY_EN
  */
 async function sendCancel(state: PipeState, message: PipeMessage): Promise<PipeWrite | undefined> {
   return await serially(state, async (): Promise<PipeWrite | undefined> => {
-    if (state.isEnded || state.isCurrent?.() === false) {
+    if (!isQueueActive(state)) {
       return undefined;
     }
     look(state);
@@ -62,7 +43,7 @@ function cancelNotWritten(
   if (message.dequeue === "seen") {
     message.dequeue = "none";
     dropped(state, message);
-    return refusal(cancelIntent, message.id, { reason: ALREADY_FINAL });
+    return refusal(cancelIntent, message.id, { reason: INBOX_ACTION_REFUSAL.alreadyFinal });
   }
   if (message.target?.cancelScope !== undefined) {
     const detail = unwritten(written).detail ?? "the cancel did not reach the original bridge";
@@ -108,13 +89,17 @@ function answerAs(
 ): InboxActionAnswer {
   if (answer.receipt === "refused") {
     // The original won the race. Send now has reached its goal; Cancel has not.
-    if (intent === "now" && message.target?.cancelScope !== undefined && answer.reason === ALREADY_ENTERED) {
+    if (
+      intent === "now" &&
+      message.target?.cancelScope !== undefined &&
+      answer.reason === INBOX_ACTION_REFUSAL.alreadyEntered
+    ) {
       return { now: message.id, receipt: "done" };
     }
     return refusal(intent, message.id, { reason: answer.reason, detail: answer.detail });
   }
   if (intent === "now" && "cancel" in answer) {
-    return refusal("now", message.id, { reason: ALREADY_FINAL });
+    return refusal("now", message.id, { reason: INBOX_ACTION_REFUSAL.alreadyFinal });
   }
   return answer;
 }
@@ -158,12 +143,7 @@ async function writeCancel(
     return refusal(intent, message.id, { reason: STORE_FAILED });
   }
   const written = await sendCancel(state, message);
-  if (
-    state.isEnded ||
-    state.isCurrent?.() === false ||
-    written === undefined ||
-    message.phase !== "cancelling"
-  ) {
+  if (!isQueueActive(state) || written === undefined || message.phase !== "cancelling") {
     message.dequeue = "none";
     const last = message.answers.at(-1);
     if (last?.receipt === "uncertain") {
@@ -204,14 +184,14 @@ function cancelWaiting(
   emit(state, message, { id: message.id, receipt: "cancelled", left: "none" });
   const { nowAsker } = message;
   message.nowAsker = undefined;
-  nowAsker?.answer(refusal("now", message.id, { reason: ALREADY_FINAL }));
+  nowAsker?.answer(refusal("now", message.id, { reason: INBOX_ACTION_REFUSAL.alreadyFinal }));
   return { cancel: message.id, receipt: "done" };
 }
 
 /** `cancel`: a message not yet written ends at once; one in the session is asked back from the program. */
 async function cancelOf(state: PipeState, id: string): Promise<InboxActionAnswer> {
   await afterPass(state);
-  if (state.isEnded || state.isCurrent?.() === false) {
+  if (!isQueueActive(state)) {
     return refusal("cancel", id, { reason: "seat-gone" });
   }
   const message = state.byId.get(id);
@@ -241,7 +221,7 @@ async function cancelOf(state: PipeState, id: string): Promise<InboxActionAnswer
  */
 async function nowOf(state: PipeState, id: string): Promise<InboxActionAnswer> {
   await afterPass(state);
-  if (state.isEnded || state.isCurrent?.() === false) {
+  if (!isQueueActive(state)) {
     return refusal("now", id, { reason: "seat-gone" });
   }
   const message = state.byId.get(id);
@@ -277,7 +257,7 @@ async function stopOf(state: PipeState): Promise<InboxActionAnswer> {
     return { stop: true, receipt: "done" };
   }
   if (written.kind === "noLine") {
-    return { stop: true, receipt: "refused", reason: NO_INTERRUPT };
+    return { stop: true, receipt: "refused", reason: INBOX_ACTION_REFUSAL.noInterrupt };
   }
   return { stop: true, receipt: "refused", ...unwritten(written) };
 }

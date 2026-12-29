@@ -1,15 +1,16 @@
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
-import { createCryptoIdSource } from "#adapters/crypto-id-source/crypto-id-source.adapter.ts";
+import { createCryptoIdSource } from "@seatd/host/crypto-id-source.adapter";
+import { createMemoryLogger } from "@seatd/host/logger.memory";
 import { installScript, scratchFolders } from "#adapters/systemd/_seat-scopes-host.ts";
-import { type AbsolutePath, parseAbsolutePath } from "#kernel/absolute-path.ts";
-import { createMemoryLogger } from "#kernel/logger.memory.ts";
+import { absolute } from "#kernel/_seat-names.ts";
+import { configOf } from "./_uncapped-config.ts";
 import {
   type ContainmentPlan,
   containmentOf,
   planContainment,
   resolveContainmentHost,
 } from "./containment.ts";
-import { type DaemonConfig, loadDaemonConfig } from "./daemon-config.ts";
+import type { DaemonConfig } from "./daemon-config.ts";
 import { platformHost, seatReaderHost } from "./platform.ts";
 
 /*
@@ -18,8 +19,6 @@ import { platformHost, seatReaderHost } from "./platform.ts";
  */
 
 const TEST_TIMEOUT_MS = 30_000;
-const SOCKET_PATH_BYTES = 108;
-const BLANK_USER_BUS = { xdgRuntimeDir: "  ", dbusSessionBusAddress: "" };
 
 setDefaultTimeout(TEST_TIMEOUT_MS);
 
@@ -50,48 +49,6 @@ beforeAll(async () => {
 
 afterAll(scratch.removeAll);
 
-function absolute(raw: string): AbsolutePath {
-  const parsed = parseAbsolutePath(raw);
-  if (!parsed.ok) {
-    throw new Error(`not absolute: ${raw}`);
-  }
-  return parsed.value;
-}
-
-function configOf(options: {
-  readonly rootDir: AbsolutePath;
-  readonly isUncappedAllowed: boolean;
-  readonly xdgRuntimeDir?: string | undefined;
-  readonly dbusSessionBusAddress?: string | undefined;
-  readonly fallbackRuntimeDir?: string | undefined;
-}): DaemonConfig {
-  const entries: [string, string][] = [
-    ["SEATD_ROOT", options.rootDir],
-    ["HOME", options.rootDir],
-    ["SEATD_TERMINAL_HOLDER", "off"],
-  ];
-  if (options.isUncappedAllowed) {
-    entries.push(["SEATD_ALLOW_UNCAPPED", "1"]);
-  }
-  if (options.xdgRuntimeDir !== undefined) {
-    entries.push(["XDG_RUNTIME_DIR", options.xdgRuntimeDir]);
-  }
-  if (options.dbusSessionBusAddress !== undefined) {
-    entries.push(["DBUS_SESSION_BUS_ADDRESS", options.dbusSessionBusAddress]);
-  }
-  return loadDaemonConfig({
-    env: Object.fromEntries(entries),
-    pid: process.pid,
-    cwd: options.rootDir,
-    execPath: process.execPath,
-    hostMemoryBytes: undefined,
-    serviceManager: { isManaged: false, ownVariables: [] },
-    socketPathBytes: SOCKET_PATH_BYTES,
-    findLegacyProof: () => ({ kind: "none" }),
-    findUserRuntimeDir: () => options.fallbackRuntimeDir,
-  });
-}
-
 const rootDir = absolute("/tmp/seatd-plan-test");
 function linuxPlan(config: DaemonConfig, directory: string): Promise<ContainmentPlan> {
   return planContainment(config, {
@@ -116,12 +73,10 @@ test("uncapped Linux seats fall back to sessions with the failed systemd prerequ
     kind: "session",
     fallbackReason: "systemctl is not installed beside systemd-run",
   });
-  for (const config of [noBus, { ...noBus, userBus: BLANK_USER_BUS }]) {
-    expect(await linuxPlan(config, workingSystemdDir), JSON.stringify(config.userBus)).toMatchObject({
-      kind: "session",
-      fallbackReason: expect.stringContaining("XDG_RUNTIME_DIR and DBUS_SESSION_BUS_ADDRESS"),
-    });
-  }
+  expect(await linuxPlan(noBus, workingSystemdDir)).toMatchObject({
+    kind: "session",
+    fallbackReason: expect.stringContaining("XDG_RUNTIME_DIR and DBUS_SESSION_BUS_ADDRESS"),
+  });
   expect(await linuxPlan(runtime, brokenUserManagerDir)).toMatchObject({
     kind: "session",
     fallbackReason: expect.stringContaining("Failed to connect to bus"),
@@ -152,11 +107,9 @@ test("a reachable user bus or mandatory caps keeps systemd containment", async (
 });
 
 test("a Linux session fallback aligns containment and reader membership and warns about missing caps", async () => {
-  const baseHost = platformHost();
-  const linuxHost = { ...baseHost, platform: "linux" as const };
   const config = configOf({ rootDir, isUncappedAllowed: true });
   const resolved = await resolveContainmentHost(config, {
-    host: linuxHost,
+    host: { ...platformHost(), platform: "linux" as const },
     systemdBinaryDirectories: ["/nonexistent"],
   });
   expect(resolved.plan).toEqual({ kind: "session", fallbackReason: "systemd-run is not installed" });
@@ -164,7 +117,7 @@ test("a Linux session fallback aligns containment and reader membership and warn
 
   const logger = createMemoryLogger();
   const containment = containmentOf(config, {
-    host: linuxHost,
+    host: resolved.host,
     ids: createCryptoIdSource(),
     logger,
     holding: undefined,

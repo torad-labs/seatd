@@ -55,7 +55,7 @@ function revokeIsolateScope(scopeKey: string, broker: Broker, upToEpoch?: number
       if (epoch <= ceiling) {
         activeGrantKeys.delete(bucket);
         for (const grantKey of keys) {
-          broker.revokeGrant(grantKey);
+          broker.revoke(grantKey);
         }
       }
     }
@@ -173,27 +173,27 @@ function invocation(
   return { ...input, argv: [...argv, ...input.argv] };
 }
 
+/** The receipt of an artifact this operation already committed. Revocation does not withdraw it. */
+function recorded(options: IsolateCheckerOptions, request: Request): Receipt | undefined {
+  const opId = digest([request.run, request.operation]);
+  const artifact = options.broker.grants.boundArtifact(request.run, opId);
+  return artifact && declaredReceipt(options, buildArtifactReceipt(request, artifact));
+}
+
 async function runIsolatedRequest(
   options: IsolateCheckerOptions,
-  receipts: Map<string, Receipt>,
   request: Request,
 ): Promise<Receipt | undefined> {
   const { root, broker, endpoint, live, deadline, signal } = options;
-  const prior = receipts.get(request.operation);
+  const prior = recorded(options, request);
   if (prior !== undefined) {
     return prior;
-  }
-  const opId = digest([request.run, request.operation]);
-  const existing = broker.boundArtifact(request.run, opId);
-  if (existing !== undefined) {
-    const receipt = declaredReceipt(options, buildArtifactReceipt(request, existing));
-    receipts.set(request.operation, receipt);
-    return receipt;
   }
   if (signal.aborted || isEpochRevoked(live.launchKey, live.epoch)) {
     return undefined;
   }
   const command = invocation(options, request);
+  const opId = digest([request.run, request.operation]);
   const grantKey = digest([live.launchKey, String(live.epoch), opId]).slice(0, GRANT_KEY_LENGTH);
   trackGrantKey(live.launchKey, live.epoch, grantKey);
   const hostHome = hostHomeDir();
@@ -228,12 +228,10 @@ async function runIsolatedRequest(
     if (result.artifact === undefined) {
       return undefined;
     }
-    const receipt = declaredReceipt(options, buildArtifactReceipt(request, result.artifact));
-    receipts.set(request.operation, receipt);
-    return receipt;
+    return declaredReceipt(options, buildArtifactReceipt(request, result.artifact));
   } finally {
     signal.removeEventListener("abort", onAbort);
-    broker.revokeGrant(grantKey);
+    broker.revoke(grantKey);
   }
 }
 
@@ -242,35 +240,16 @@ async function runIsolatedRequest(
  * with `(run, realm, launchKey, epoch)`-bound `SEATD_BROKER_FD` and immediate broker revocation on abort/retire.
  */
 function isolateChecker(options: IsolateCheckerOptions): Checker {
-  const { broker, live, signal } = options;
-  const receipts = new Map<string, Receipt>();
-
+  const { live, signal } = options;
   return {
     current(): Binding | undefined {
-      if (
-        signal.aborted ||
-        isEpochRevoked(live.launchKey, live.epoch) ||
-        broker.boundStatus(live.launchKey)?.isRevoked === true
-      ) {
+      if (signal.aborted || isEpochRevoked(live.launchKey, live.epoch)) {
         return undefined;
       }
       return live.binding;
     },
-    send: (request: Request): Promise<Receipt | undefined> => runIsolatedRequest(options, receipts, request),
-    lookup(request: Request): Promise<Receipt | undefined> {
-      const prior = receipts.get(request.operation);
-      if (prior !== undefined) {
-        return Promise.resolve(prior);
-      }
-      const opId = digest([request.run, request.operation]);
-      const existing = broker.boundArtifact(request.run, opId);
-      if (existing !== undefined) {
-        const receipt = declaredReceipt(options, buildArtifactReceipt(request, existing));
-        receipts.set(request.operation, receipt);
-        return Promise.resolve(receipt);
-      }
-      return Promise.resolve(undefined);
-    },
+    send: (request: Request): Promise<Receipt | undefined> => runIsolatedRequest(options, request),
+    lookup: (request: Request): Promise<Receipt | undefined> => Promise.resolve(recorded(options, request)),
   };
 }
 

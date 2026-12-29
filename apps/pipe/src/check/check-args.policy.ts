@@ -1,4 +1,5 @@
 import { ALL_QUESTION_IDS } from "./check-questions.policy.ts";
+import { TRIGGERS } from "./check-record.policy.ts";
 import type { CheckTrigger } from "./check-record.types.ts";
 import type { QuestionId } from "./check-result.types.ts";
 
@@ -19,11 +20,6 @@ const CHECK_USAGE =
 /** A flag and its value written as one word, `--flag=value`: the first `=` splits them. */
 const INLINE_VALUE = /[=](?<value>.*)/su;
 const VALUE_FLAGS: ReadonlySet<string> = new Set(["--keep", "--root", "--trigger", "--answer", "--only"]);
-const TRIGGERS: ReadonlyMap<string, CheckTrigger> = new Map<string, CheckTrigger>([
-  ["command", "command"],
-  ["install", "install"],
-  ["agentChange", "agentChange"],
-]);
 
 interface CheckArgs {
   readonly isStatus: boolean;
@@ -96,7 +92,7 @@ function parseCheckArgs(args: readonly string[]): ParsedArgs {
     return { ok: false, error: `name one check at most\n${CHECK_USAGE}` };
   }
   const rawTrigger = split.values.get("--trigger") ?? "command";
-  const trigger = TRIGGERS.get(rawTrigger);
+  const trigger = TRIGGERS.find((one) => one === rawTrigger);
   if (trigger === undefined) {
     return { ok: false, error: `--trigger is install or agentChange\n${CHECK_USAGE}` };
   }

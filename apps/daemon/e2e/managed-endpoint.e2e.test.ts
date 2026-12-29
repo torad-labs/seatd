@@ -1,21 +1,26 @@
 import { managed, type SeatdClient } from "@seatd/client/seatd-client";
 import { afterEach, expect, test } from "@seatd/host/_seated-tests";
 import type { ManagedRequest } from "@seatd/protocol/managed-pipes";
-import type { ActionReceipt } from "@seatd/protocol/pipe-actions.types";
 import { PipeStreamV2Decoder } from "@seatd/protocol/pipe-stream";
 import type { PipeStreamV2Frame } from "@seatd/protocol/pipe-stream.types";
-import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
 import { createCleanups } from "./_cleanups.ts";
 import { loseResponse } from "./_endpoint-loss.ts";
 import { catalog, PEER } from "./_endpoint-peer.ts";
 import { refusalOf, unwrap } from "./_harness.ts";
-import { DEADLINE, launchKey, type Ready, ready, settle } from "./_managed-pipe.ts";
-import { bootPlainDaemon, plainPlace, removePlace } from "./_plain-daemon.ts";
+import { until } from "./_holder-activity-rig.ts";
+import {
+  DEADLINE,
+  launchKey,
+  managedFixture,
+  type Ready,
+  ready,
+  receiptFor,
+  settle,
+} from "./_managed-pipe.ts";
 
 const cleanups = createCleanups();
 afterEach(cleanups.runAll);
-const LAUNCHER = Bun.fileURLToPath(new URL("../../pipe/src/main.ts", import.meta.url));
-const STEP = 25;
+const { home, boot } = managedFixture(cleanups);
 const task = { id: "sum", attempt: 1 };
 const bundle = "arithmetic";
 const changes = [
@@ -54,18 +59,14 @@ async function journal(row: Ready): Promise<readonly PipeStreamV2Frame[]> {
 }
 
 async function totalFor(row: Ready, key: string): Promise<PipeStreamV2Frame> {
-  const until = Date.now() + DEADLINE;
-  do {
-    const frames = await journal(row);
-    const total = frames.find(
-      (frame) => frame.kind === "fact" && frame.fact === "total" && frame.payload.key === key,
-    );
-    if (total !== undefined) {
-      return total;
-    }
-    await Bun.sleep(STEP);
-  } while (Date.now() < until);
-  throw new Error(`missing counter result for ${key}`);
+  return await until(
+    async () =>
+      (await journal(row)).find(
+        (frame) => frame.kind === "fact" && frame.fact === "total" && frame.payload.key === key,
+      ),
+    `the counter result for ${key}`,
+    DEADLINE,
+  );
 }
 
 async function result(row: Ready, change: (typeof changes)[number]): Promise<void> {
@@ -81,20 +82,8 @@ async function result(row: Ready, change: (typeof changes)[number]): Promise<voi
   });
 }
 
-async function outcomeFor(host: SeatdClient, id: string): Promise<ActionReceipt> {
-  const until = Date.now() + DEADLINE;
-  do {
-    const { receipt } = unwrap(await managed(host, { op: "lookup", launchKey, id }));
-    if (receipt !== null && receipt.outcome !== "accepted" && receipt.outcome !== "uncertain") {
-      return receipt;
-    }
-    await Bun.sleep(STEP);
-  } while (Date.now() < until);
-  throw new Error(`missing transport outcome for ${id}`);
-}
-
 async function applied(host: SeatdClient, row: Ready, id: string): Promise<void> {
-  const receipt = await outcomeFor(host, id);
+  const receipt = await receiptFor(host, id);
   expect(receipt).toMatchObject({ id, sender: row.seat, generation: row.generation, outcome: "applied" });
 }
 
@@ -110,13 +99,8 @@ async function rejectStale(host: SeatdClient, row: Ready, delta: number): Promis
 test(
   "one assignment recovers a lost counter reply by key and rejects an old generation",
   async () => {
-    const place = await plainPlace("private");
-    cleanups.add(() => removePlace(place));
-    const daemon = await bootPlainDaemon(place, {
-      [SEATD_VARIABLE.managedLauncher.current]: LAUNCHER,
-      [SEATD_VARIABLE.allowUncapped.current]: "1",
-    });
-    cleanups.add(() => daemon.close());
+    const place = await home();
+    const daemon = await boot(place);
     const { host } = daemon;
     const ledger = `${place.home}/ledger`;
     const argv = [process.execPath, PEER, ledger];

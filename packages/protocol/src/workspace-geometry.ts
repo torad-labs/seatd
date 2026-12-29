@@ -93,35 +93,6 @@ function workspaceGeometry(root: WorkspaceNode, options: WorkspaceGeometryOption
   place(root, { x: 0, y: 0, cols: options.cols, rows: options.rows });
   return { isCompact: false, panes, dividers };
 }
-/** Mouse coordinates are pane-local and one-based on the PTY wire; divider hits never target input. */
-function workspacePointer(
-  geometry: WorkspaceGeometry,
-  point: {
-    readonly x: number;
-    readonly y: number;
-  },
-):
-  | {
-      readonly paneId: string;
-      readonly seat: string;
-      readonly col: number;
-      readonly row: number;
-    }
-  | undefined {
-  const pane = geometry.panes.find(
-    (rect) =>
-      point.x >= rect.x && point.y >= rect.y && point.x < rect.x + rect.cols && point.y < rect.y + rect.rows,
-  );
-  if (pane === undefined) {
-    return undefined;
-  }
-  return {
-    paneId: pane.paneId,
-    seat: pane.seat,
-    col: Math.floor(point.x - pane.x) + 1,
-    row: Math.floor(point.y - pane.y) + 1,
-  };
-}
 
 export type {
   WorkspaceDividerRect,
@@ -130,4 +101,4 @@ export type {
   WorkspacePaneRect,
   WorkspaceRect,
 };
-export { minimum as workspaceMinimum, workspaceGeometry, workspacePointer };
+export { minimum as workspaceMinimum, workspaceGeometry };

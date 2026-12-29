@@ -10,14 +10,9 @@ import {
   THIRD_PROMPT,
   URGENT,
 } from "./_acp-held-order-scene.ts";
-import {
-  END_TURN,
-  promptsOf,
-  promptTextOf,
-  type ReadScene,
-  startReadScene,
-} from "./_acp-steer-read-scene.ts";
+import { END_TURN, type ReadScene, startReadScene } from "./_acp-steer-read-scene.ts";
 import { shownOf } from "./_acp-steer-read-shown.ts";
+import { promptCalls, promptTextOf } from "./_acp-steer-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
 
 /*
@@ -47,7 +42,7 @@ async function behindInbox(
   await scene.quiet();
   await scene.control("stop-1", { subtype: "interrupt" });
   hold.release();
-  await waitUntil(() => promptsOf(next.agy).length > 0, "the inbox's message given");
+  await waitUntil(() => promptCalls(next.agy).length > 0, "the inbox's message given");
   return { scene, next };
 }
 
@@ -93,7 +88,7 @@ async function ungivenPastStopped(...typed: readonly string[]): Promise<Omit<Reo
   await scene.control("stop-1", { subtype: "interrupt" });
   next.ungiven.add(2);
   hold.release();
-  await waitUntil(() => promptsOf(next.agy).length === 2, "t-2 sent into the turn of t-1");
+  await waitUntil(() => promptCalls(next.agy).length === 2, "t-2 sent into the turn of t-1");
   return { scene, next };
 }
 
@@ -114,11 +109,11 @@ test("a message agy was never given goes ahead of one sent after it that waits b
   const { scene, next } = await ungivenPastStopped("u-3", "u-5");
   await scene.control("stop-2", { subtype: "interrupt" });
 
-  await waitUntil(() => promptsOf(next.agy).length >= THIRD_PROMPT, "the next message given to agy");
+  await waitUntil(() => promptCalls(next.agy).length >= THIRD_PROMPT, "the next message given to agy");
   expect(promptTextOf(next.agy, THIRD_PROMPT)).toBe(ASIDE);
   await scene.quiet();
   next.finish(THIRD_PROMPT, END_TURN);
-  await waitUntil(() => promptsOf(next.agy).length === FOURTH_PROMPT, "the last message given to agy");
+  await waitUntil(() => promptCalls(next.agy).length === FOURTH_PROMPT, "the last message given to agy");
   expect(promptTextOf(next.agy, FOURTH_PROMPT)).toBe(LATER_ASIDE);
   next.finish(FOURTH_PROMPT, END_TURN);
   await scene.end();
@@ -131,13 +126,13 @@ test("a message agy let go of unread keeps its place ahead of those sent after i
     tellTaskEnded(opening, "t-4", "A last aside");
     opening.send("u-5", "Then rest");
   });
-  await waitUntil(() => promptsOf(next.agy).length === 2, "t-3 sent into the turn of i-1");
+  await waitUntil(() => promptCalls(next.agy).length === 2, "t-3 sent into the turn of i-1");
   next.ungiven.add(2);
   next.finish(1, END_TURN);
 
-  await waitUntil(() => promptsOf(next.agy).length >= THIRD_PROMPT, "the next message given to agy");
+  await waitUntil(() => promptCalls(next.agy).length >= THIRD_PROMPT, "the next message given to agy");
   await scene.quiet();
-  const prompts = promptsOf(next.agy).map((_, at) => promptTextOf(next.agy, at + 1));
+  const prompts = promptCalls(next.agy).map((_, at) => promptTextOf(next.agy, at + 1));
   expect(prompts.slice(2)).toEqual([ASIDE, LATER_ASIDE, "A last aside"]);
   next.finish(THIRD_PROMPT, END_TURN);
   await scene.end();
@@ -160,9 +155,9 @@ test("two messages that yield to one sent now behind a stopped one keep the orde
   const { scene, next } = await ungivenPastStopped("u-3", "u-5");
   scene.sendLine({ uuid: "u-4", priority: "now", message: { role: "user", content: URGENT } });
 
-  await waitUntil(() => promptsOf(next.agy).length >= THIRD_PROMPT, "the next message given to agy");
+  await waitUntil(() => promptCalls(next.agy).length >= THIRD_PROMPT, "the next message given to agy");
   await scene.quiet();
-  const prompts = promptsOf(next.agy).map((_, at) => promptTextOf(next.agy, at + 1));
+  const prompts = promptCalls(next.agy).map((_, at) => promptTextOf(next.agy, at + 1));
   expect(prompts.slice(2)).toEqual([URGENT, ASIDE, LATER_ASIDE]);
   next.finish(prompts.length, END_TURN);
   await scene.end();

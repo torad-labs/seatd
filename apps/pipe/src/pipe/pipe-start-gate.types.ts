@@ -23,6 +23,7 @@ interface StartGate {
 
 interface StartGateOptions extends IntentWriter {
   readonly follow: StartFollow;
+  onError(line: string): void;
   /** Writes Desktop a call the gate kept to rewrite. */
   writeToDesktop(line: string): void;
   /** The launcher answered one of the program's calls itself, so Desktop never heard of it. */

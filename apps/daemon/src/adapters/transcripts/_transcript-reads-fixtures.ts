@@ -1,6 +1,6 @@
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
+import { seatNamed } from "#kernel/_seat-names.ts";
 import { hostObserver } from "./_process-scope-fixtures.ts";
 import { harnessLayoutOf } from "./_transcript-layouts.ts";
 import { createTranscriptAdapter } from "./transcript.adapter.ts";
@@ -37,14 +37,6 @@ export const WORK_DIR = "/home/m/x";
 
 export function byteLength(text: string): number {
   return encoder.encode(text).length;
-}
-
-export function seatNamed(raw: string): SeatName {
-  const parsed = parseSeatName(raw);
-  if (!parsed.ok) {
-    throw new Error(`bad seat name: ${raw}`);
-  }
-  return parsed.value;
 }
 
 /** A home with one pinned claude seat, whose transcript path exists as a folder but not yet as a file. */

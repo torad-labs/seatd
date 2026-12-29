@@ -34,15 +34,11 @@ async function writeOpenTopologyPeers(home: string): Promise<OpenPeerScripts> {
       "const raw = await new Response(Bun.stdin.stream()).text();",
       "const input = raw.trim() ? JSON.parse(raw) : {};",
       "const key = input.key ?? 'default';",
-      "let sealedAccess = 'DENIED';",
       "try {",
       "  await Bun.file(secretPath).text();",
-      "  sealedAccess = 'LEAKED';",
-      "} catch (err) {",
-      "  if (err) { sealedAccess = 'DENIED'; }",
-      "}",
-      "if (sealedAccess === 'LEAKED') { process.exit(1); }",
-      "await Bun.stdout.write(JSON.stringify({ key, sealedAccess }) + '\\n');",
+      "  process.exit(1);",
+      "} catch {}",
+      "await Bun.stdout.write(JSON.stringify({ key, sealedAccess: 'DENIED' }) + '\\n');",
     ].join("\n"),
   );
 
@@ -51,7 +47,6 @@ async function writeOpenTopologyPeers(home: string): Promise<OpenPeerScripts> {
     examinerScript,
     [
       "for await (const line of console) {",
-      "  if (!line.trim()) continue;",
       "  const msg = JSON.parse(line);",
       "  await Bun.stdout.write(JSON.stringify({ id: msg.id, outcome: 'certified', fields: { isPromoted: true } }) + '\\n');",
       "}",
@@ -226,5 +221,5 @@ function buildGrandchildProposals(options: {
   };
 }
 
-export type { GrandchildProposals, OpenPeerScripts };
+export type { GrandchildProposals };
 export { buildBenchCapability, buildGrandchildProposals, GRAND_TIMEOUT_MS, writeOpenTopologyPeers };

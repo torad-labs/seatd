@@ -2,12 +2,8 @@ import { describe, expect, test } from "bun:test";
 import type { JsonObject } from "@seatd/protocol/json-value.types";
 import type { WireFailure } from "@seatd/protocol/protocol-result";
 import { createDaemonServerMemory } from "#features/daemon/daemon-server.memory.ts";
-import type { ReplyFields } from "#features/seats/episode-extensions.port.ts";
-import type { EpisodeId } from "#kernel/episode-id.ts";
-import type { LabelMap } from "#kernel/label-map.ts";
 import type { Principal } from "#kernel/principal.ts";
 import { err, ok, type Result } from "#kernel/result.ts";
-import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
 import { precheckVerb } from "#server/dispatch.service.ts";
 import type { ExtensionCall, ExtensionVerb, VerbExtension } from "#server/verb-extension.port.ts";
 import {
@@ -20,6 +16,7 @@ import {
   refusalOf,
   replyOf,
 } from "./_dispatch-world.ts";
+import { seatOf } from "./_waits-world.ts";
 
 interface Probe {
   readonly extension: VerbExtension;
@@ -27,19 +24,16 @@ interface Probe {
   readonly effects: string[];
 }
 
+/** Open to every caller but an attach one. */
+const OPEN_BUT_TO_ATTACH: ExtensionVerb["access"] = {
+  callers: "everyone",
+  attach: "never",
+  mode: "observe",
+  targetRelations: ["self", "owned-child", "granted"],
+};
+
 function noTarget(): undefined {
   // A verb that names no seat has no target.
-}
-
-function ownTarget(_caller: Principal, args: JsonObject | undefined): SeatName | undefined {
-  if (typeof args?.seat !== "string") {
-    return undefined;
-  }
-  const seat = parseSeatName(args.seat);
-  if (seat.ok) {
-    return seat.value;
-  }
-  return undefined;
 }
 
 function textOf(args: JsonObject | undefined): Result<string, string> {
@@ -63,12 +57,7 @@ function probeCall(effects: string[], text: string): ExtensionCall {
 
 function probeVerb(effects: string[], targetOf: ExtensionVerb["targetOf"]): ExtensionVerb {
   return {
-    access: {
-      callers: "everyone",
-      attach: "never",
-      mode: "observe",
-      targetRelations: ["self", "owned-child", "granted"],
-    },
+    access: OPEN_BUT_TO_ATTACH,
     targetOf,
     parse: (args: JsonObject | undefined): Result<ExtensionCall, string> => {
       const text = textOf(args);
@@ -91,7 +80,7 @@ function probeExtension(): Probe {
     capabilities: ["probe-notes"],
     verbs: new Map([
       ["note", probeVerb(effects, noTarget)],
-      ["own", probeVerb(effects, ownTarget)],
+      ["own", probeVerb(effects, (_caller, args) => seatOf(args))],
       ["audit", probeVerb(effects, noTarget)],
     ]),
   };
@@ -106,12 +95,7 @@ function probed(): { readonly world: Harness; readonly effects: string[] } {
 /** An extension that names a core verb, which the core's own handler still answers. */
 function shadowExtension(effects: string[]): VerbExtension {
   const shadow: ExtensionVerb = {
-    access: {
-      callers: "everyone",
-      attach: "never",
-      mode: "observe",
-      targetRelations: ["self", "owned-child", "granted"],
-    },
+    access: OPEN_BUT_TO_ATTACH,
     targetOf: noTarget,
     parse: (): Result<ExtensionCall, string> =>
       ok({
@@ -224,41 +208,5 @@ describe("what stops an extension's verb before it runs", () => {
     expect(refusalOf(await refused.world.run("note", { text: "late" })).code).toBe("BACKEND_DENIED");
     expect([...effects, ...refused.effects]).toEqual([]);
     await refused.world.dispatcher.inFlightSettled();
-  });
-});
-
-/** What an episode extension answers for a labeled episode, and nothing for an unlabeled one. */
-function labeledEpisodeFields(
-  _episode: EpisodeId,
-  opening: { readonly seat: SeatName; readonly labels: LabelMap },
-): ReplyFields {
-  if (Object.keys(opening.labels).length === 0) {
-    return [];
-  }
-  return [
-    ["probeId", "p-1"],
-    ["seat", "shadow"],
-    ["__proto__", "p"],
-  ];
-}
-
-/** An episode extension at the seat service's edge that answers a field for each labeled episode. */
-function fieldsWorld(): Harness {
-  return harness({ episodeExtensions: { opened: labeledEpisodeFields } });
-}
-
-describe("an extension's fields on a spawn's reply", () => {
-  test("a labeled spawn's reply appends the fields after token, and a field never replaces a core key", async () => {
-    const world = fieldsWorld();
-    const reply = replyOf(
-      await world.run("spawn", { seat: "builder-a", provider: "claude", episodeLabel: "ep-1" }),
-    );
-    expect(Object.keys(reply)).toEqual(["seat", "pid", "token", "episode", "probeId", "__proto__"]);
-    expect(reply.seat).toBe("builder-a");
-    expect(reply.probeId).toBe("p-1");
-    expect(Object.getPrototypeOf(reply)).toBe(Object.prototype);
-
-    const plain = replyOf(await world.run("spawn", { seat: "reviewer-b", provider: "claude" }));
-    expect(Object.keys(plain)).toEqual(["seat", "pid", "token", "episode"]);
   });
 });

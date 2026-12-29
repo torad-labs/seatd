@@ -57,13 +57,6 @@ function declarationRowOf(read: DeclarationRead | undefined): DeclarationRows {
     return undefined;
   }
   const declaration = read.value;
-  if (declaration.harnessSessionId === undefined) {
-    return {
-      provider: declaration.provider,
-      workDir: declaration.workDir,
-      bindingTemplate: bindingTemplateOf(read),
-    };
-  }
   return {
     provider: declaration.provider,
     workDir: declaration.workDir,
@@ -81,9 +74,6 @@ function launchedRowOf(reads: TableReads, seat: SeatName): DeclarationRows {
     return undefined;
   }
   const bindingTemplate = JSON.stringify(["launch", known.process.pid, known.process.startedAtMs]);
-  if (known.launchedSessionId === undefined) {
-    return { provider, workDir, bindingTemplate };
-  }
   return { provider, workDir, bindingTemplate, harnessSessionId: known.launchedSessionId };
 }
 

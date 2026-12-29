@@ -5,7 +5,6 @@ import {
   CLEAN,
   exported,
   FOUND,
-  HELD_PATHS,
   hitsOf,
   listing,
   MATCHED_TEXTS,
@@ -63,9 +62,7 @@ test("the report covers exactly the public tracked copy, preserving links and mo
       "tool\tsrc/tool-regex.ts",
       "tool\tsrc/tool.ts",
     ]);
-    expect(run.stdout.trimEnd().split("\n").at(-1)).toBe(
-      `summary: 3 hits under held paths (${HELD_PATHS}), 14 hits elsewhere`,
-    );
+    expect(run.stdout.trimEnd().split("\n").at(-1)).toBe("summary: 17 hits");
     const printed = `${run.stdout}\n${run.stderr}`.toLowerCase();
     expect(MATCHED_TEXTS.filter((text) => printed.includes(text))).toEqual([]);
   });
@@ -79,7 +76,7 @@ test("passes a tree of neutral homes, example mailboxes and allowed tool words, 
     expect(await listing(run.folder)).toContain("src/api.ts");
     expect({ exit: run.exit, stdout: run.stdout }, run.stderr).toEqual({
       exit: CLEAN,
-      stdout: `summary: 0 hits under held paths (${HELD_PATHS}), 0 hits elsewhere\n`,
+      stdout: "summary: 0 hits\n",
     });
   });
 });

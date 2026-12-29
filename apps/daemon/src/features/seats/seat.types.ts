@@ -58,14 +58,14 @@ export interface DeferredStamp {
 
 /**
  * The cause a seat's episode is stamped `faultTruncated` with when the terminal holder that held its
- * process ended, or never handed it over (docs/architecture.md section 6.4).
+ * process ended, or never handed it over.
  */
 export const HOLDER_ENDED_CAUSE = "the terminal holder ended";
 
 /**
  * The cause a pipe seat's episode is stamped `faultTruncated` with at a planned stop that hands the seats to the
  * terminal holder: the holder never held its process, which runs on with its caller, and the next daemon opens a new
- * episode once the caller registers it again (docs/architecture.md section 4).
+ * episode once the caller registers it again.
  */
 export const PIPE_LEFT_RUNNING_CAUSE =
   "seatd stopped while the seat's caller held its process; a new episode opens when the caller registers it again";
@@ -95,7 +95,7 @@ export type SeatState =
    * A kill was issued. A seat with no scope is stopped as one whose scope is gone: its leader is what the stop ends. A
    * request to kill is not a kill that landed, so the episode is stamped only on proof: `isStamped` is whether it already
    * has its end, because a stop that ended the scope or the leader, a SIGKILL exit or a Stop by episode that was
-   * delivered proved the kill, or because a hard cap truncated it. `isScopeStopConfirmed` is whether a stop answered
+   * delivered proved the kill. `isScopeStopConfirmed` is whether a stop answered
    * `stopped` or `gone`.
    */
   | (ScopeStopProgress & {
@@ -150,7 +150,7 @@ export type SeatLifecycleEvent =
   | { readonly kind: "spawnFailed"; readonly reason: string }
   /**
    * A terminal the terminal holder kept across a restart of this daemon belongs to this seat, whose
-   * episode is still open (docs/architecture.md section 6.2). Its process runs on: nothing is started.
+   * episode is still open. Its process runs on: nothing is started.
    */
   | {
       readonly kind: "adopted";
@@ -180,9 +180,9 @@ export type SeatLifecycleEvent =
    */
   | { readonly kind: "killRequested"; readonly isAlreadyDelivered?: boolean }
   /**
-   * A pipe seat's caller replaced the program under the seat, and this is the new process's pid (docs/architecture.md
-   * section 2.1). The seat, its episode and its name stay; only the pid its transcript is found by and signals go to
-   * changes. A seat being killed ends that process too.
+   * A pipe seat's caller replaced the program under the seat, and this is the new process's pid. The seat, its episode
+   * and its name stay; only the pid its transcript is found by and signals go to changes. A seat being killed ends that
+   * process too.
    */
   | { readonly kind: "leaderReplaced"; readonly pid: number }
   /**
@@ -190,11 +190,6 @@ export type SeatLifecycleEvent =
    * says why none was, where that is known; `isLifeEnded` that the leader's recorded life is proven ended.
    */
   | { readonly kind: "leaderVanished"; readonly cause?: string; readonly isLifeEnded?: boolean }
-  /**
-   * The screen engine refused a chunk (`events/SeatAttach.kt:652-667`). The name is the legacy's, whose hard cap
-   * on unparsed output is gone here: nothing waits ahead of the parser (06-state-machines.md, section 4).
-   */
-  | { readonly kind: "backlogHardCap"; readonly cause: string }
   /**
    * The containment answered `stopped` or `gone`. Either proves the scope empty; only `stopped` proves a kill landed,
    * since `gone` found nothing to stop.
@@ -215,8 +210,6 @@ export type SeatEffect =
   | { readonly kind: "restoreToken" }
   /** An adopted seat's screen opens rebuilt from its terminal's replay. */
   | { readonly kind: "restoreScreen" }
-  /** The running extensions hear of the episode, after its screen opened (docs/architecture.md section 6.3). */
-  | { readonly kind: "extendEpisode" }
   /** Stops the seat's scope, and its leader where that leaves it; a seat with no scope has only its leader to stop. */
   | { readonly kind: "stopScope"; readonly scope: ScopeName | undefined; readonly attempt: number }
   | {
@@ -229,7 +222,7 @@ export type SeatEffect =
   | { readonly kind: "killProcess" }
   /**
    * The open episode's pid becomes the replacement program's pid, so transcript lookups dated by this episode find the
-   * program now running under the seat (docs/architecture.md section 2.1). Its start stays the process's, the launch's.
+   * program now running under the seat. Its start stays the process's, the launch's.
    */
   | { readonly kind: "replaceProcessPid"; readonly pid: number }
   /** First stamp wins. `cause` is journaled beside it as `episode_truncation_cause` when this stamp won. */
@@ -259,8 +252,7 @@ export const EPISODE_END_NAMES: Readonly<Record<EpisodeEnd, string>> = {
 };
 
 /**
- * A JSON value: what the terminal holder keeps beside a terminal for the daemon, reading none of it
- * (docs/architecture.md section 4, `tag`).
+ * A JSON value: what the terminal holder keeps beside a terminal for the daemon, reading none of it.
  */
 export type HeldTag =
   | null
@@ -305,7 +297,7 @@ export interface SpawnRequest {
   readonly model: string | undefined;
   /**
    * The opaque labels the episode is stamped with, protocol 1's fields mapped in. The core reads
-   * only `episodeLabel`, which `episodeLabel` above already carries (docs/architecture.md section 1.3).
+   * only `episodeLabel`, which `episodeLabel` above already carries.
    */
   readonly labels: LabelMap;
   /** Who asked. Spawn refusals are journaled once per requester and failure class. */
@@ -326,7 +318,7 @@ export interface SpawnRequest {
   readonly work?: WorkLabel | undefined;
   /**
    * The harness session the launch resumes, which no verb answers: the argv `seatInfo` and `status` show has it
-   * written as `{session}` (docs/cli-reference.md section 5). Undefined for a launch that resumes none.
+   * written as `{session}`. Undefined for a launch that resumes none.
    */
   readonly session?: string | undefined;
   /** Optional classification (`"interactive"` default or `"worker"`), persisted on the episode and holder tag. */
@@ -350,12 +342,6 @@ export interface SeatRecord {
   /** Wall-clock start of this generation's open episode, not of this daemon's attachment. */
   readonly run?: number | undefined;
   readonly isKillRequested: boolean;
-}
-
-/** The seat has no process to take the request: it was never spawned, or it has exited. */
-export interface SeatGone {
-  readonly kind: "seatGone";
-  readonly seat: SeatName;
 }
 
 /** The seat's leader is this daemon itself, which ends no seat by ending itself. */

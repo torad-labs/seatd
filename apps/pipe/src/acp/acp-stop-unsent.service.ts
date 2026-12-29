@@ -197,6 +197,5 @@ export {
   isPersonsMessage,
   priorityNowPlaceOf,
   recordUnshownGone,
-  sendNowBarrierOf,
   stopUnsentMessages,
 };

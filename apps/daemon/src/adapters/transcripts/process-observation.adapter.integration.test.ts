@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
+import { seatNamed } from "#kernel/_seat-names.ts";
 import { hostFacts, hostObserver, processScopeFixture } from "./_process-scope-fixtures.ts";
-import { seatNamed, withAsyncHome } from "./_transcript-locator-fixtures.ts";
+import { withAsyncHome } from "./_transcript-locator-fixtures.ts";
 import { codexRoot, detachedRollout, holdRollouts, writeRollout } from "./_transcript-rollouts.ts";
 import type { ProcessObserver, ProcessOwner } from "./process-observation.adapter.ts";
 import { createTranscriptAdapter } from "./transcript.adapter.ts";

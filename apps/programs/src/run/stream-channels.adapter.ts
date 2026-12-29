@@ -102,9 +102,6 @@ async function pollChannels(root: string, options: ObserveStreamOptions): Promis
     await receiveChannels(root, options, { cursor, observations, channelReadIds });
   }
   const cursorUpdate = { run, capId, source, cursor: cursor + observations.length, channelReadIds };
-  if (options.shouldAutoSaveCursor !== false) {
-    store.saveStreamCursor(cursorUpdate);
-  }
   return { observations, cursorUpdate };
 }
 

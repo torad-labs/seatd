@@ -1,18 +1,13 @@
+import { mergeFields } from "@seatd/pipe-plan/profile-fields";
+import { basenameOf } from "#kernel/absolute-path.ts";
 import { err, ok, type Result } from "#kernel/result.ts";
-import { AGY_PROFILE } from "./agy.policy.ts";
-import { CLAUDE_CODE_PROFILE } from "./claude-code.policy.ts";
-import { CODEX_PROFILE } from "./codex.policy.ts";
-import { mergeProfileFields, profileFromDefinition } from "./configured-profile.policy.ts";
+import { builtInProfileOf, profileFromDefinition } from "./configured-profile.policy.ts";
 import type { HarnessProfile, LaunchedCommand } from "./harness.types.ts";
-import { OPENCLAW_PROFILE } from "./openclaw.policy.ts";
 
 /** Optional defaults, including their UI aliases, come entirely from reloadable profile data. */
-const BUILT_IN_PROFILES: readonly HarnessProfile[] = [
-  CLAUDE_CODE_PROFILE,
-  CODEX_PROFILE,
-  OPENCLAW_PROFILE,
-  AGY_PROFILE,
-];
+const BUILT_IN_PROFILES: readonly HarnessProfile[] = ["claude", "codex", "openclaw", "agy"].map(
+  builtInProfileOf,
+);
 
 /** What a launch says of the harness it started: the executable's path, and whether trust started it as a login shell. */
 interface LaunchIdentity {
@@ -35,10 +30,6 @@ function executableNameOf(profile: HarnessProfile): string | undefined {
       throw new Error(`unknown executable rule: ${JSON.stringify(unreachable)}`);
     }
   }
-}
-
-function basenameOf(path: string): string {
-  return path.slice(path.lastIndexOf("/") + 1);
 }
 
 /**
@@ -115,17 +106,6 @@ function catalogOf(profiles: readonly HarnessProfile[]): HarnessCatalog {
   };
 }
 
-/** Every profile the daemon knows, and what each consumer reads from them. */
-function patchedProfile(
-  known: HarnessProfile | undefined,
-  patch: Readonly<Record<string, unknown>>,
-): Result<HarnessProfile, string> {
-  if (known?.definition === undefined) {
-    return err("the original profile has no JSON definition");
-  }
-  return profileFromDefinition(mergeProfileFields(known.definition, patch), patch);
-}
-
 export interface HarnessCatalog {
   /** The built-in profiles first, then the configured ones in the order they were given. */
   readonly profiles: readonly HarnessProfile[];
@@ -157,12 +137,20 @@ export function addConfiguredProfiles(
   for (const [index, profile] of configured.entries()) {
     const patch = profile.overrides ?? profile.definition;
     const match = profiles.findIndex(
-      (known) =>
-        known.provider === profile.provider ||
-        (executableNameOf(profile) !== undefined && executableNameOf(known) === executableNameOf(profile)),
+      (candidate) =>
+        candidate.provider === profile.provider ||
+        (executableNameOf(profile) !== undefined &&
+          executableNameOf(candidate) === executableNameOf(profile)),
     );
-    if (match >= 0 && patch !== undefined) {
-      const updated = patchedProfile(profiles[match], patch);
+    const known = profiles[match];
+    if (known === undefined) {
+      const collision = collisionOf(profile, profiles);
+      if (collision !== undefined) {
+        return err(`profile ${index + 1} (${profile.provider}): ${collision}`);
+      }
+      profiles.push(profile);
+    } else {
+      const updated = profileFromDefinition(mergeFields(known.definition, patch), patch);
       if (!updated.ok) {
         return err(`profile ${index + 1} (${profile.provider}): ${updated.error}`);
       }
@@ -174,12 +162,6 @@ export function addConfiguredProfiles(
         return err(`profile ${index + 1} (${profile.provider}): ${collision}`);
       }
       profiles[match] = updated.value;
-    } else {
-      const collision = collisionOf(profile, profiles);
-      if (collision !== undefined) {
-        return err(`profile ${index + 1} (${profile.provider}): ${collision}`);
-      }
-      profiles.push(profile);
     }
   }
   return ok(catalogOf(profiles));
@@ -196,6 +178,7 @@ export function buildHarnessCatalog(configured: readonly HarnessProfile[]): Resu
 export function plainProfileOf(provider: string): HarnessProfile {
   return {
     provider,
+    definition: { provider, executable: provider },
     executable: { kind: "bareName", name: provider },
     sessions: {
       freshStart: (extraArgs: readonly string[]) => ({ extraArgs, runningSessionId: undefined }),

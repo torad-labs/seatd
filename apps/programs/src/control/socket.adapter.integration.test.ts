@@ -7,7 +7,7 @@ import { MANAGED_CAPABILITY } from "@seatd/protocol/managed-pipes";
 import { replayDirectory } from "../adapters/host-files/program-files.adapter.ts";
 import { HOST_TOKEN, standIn } from "../run/_daemon-stand-in.ts";
 import { bindDaemonAddress } from "../run/daemon-address.adapter.ts";
-import { exchangeDedicated as exchange, exchange as programExchange, serve } from "./_socket.ts";
+import { exchange, serve } from "./_socket.ts";
 import { type OwnerMatch, requireWorkflowPeer } from "./authority.adapter.ts";
 
 // These cases run both listeners and the peer lookup on the test event loop.
@@ -71,7 +71,7 @@ test("both program clients and Wire-1 share a custom socket without filename neg
     },
   });
   const token = HOST_TOKEN;
-  expect(await programExchange(socketPath, { action: "list", token })).toEqual({
+  expect(await exchange(socketPath, { action: "list", token })).toEqual({
     ok: true,
     reply: ["running"],
   });
@@ -86,7 +86,7 @@ test("both program clients and Wire-1 share a custom socket without filename neg
   } finally {
     linked.value.close();
   }
-  expect(await programExchange(socketPath, { action: "list", token: "wrong" })).toMatchObject({
+  expect(await exchange(socketPath, { action: "list", token: "wrong" })).toMatchObject({
     ok: false,
   });
 });

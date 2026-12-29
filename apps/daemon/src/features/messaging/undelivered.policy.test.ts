@@ -1,30 +1,21 @@
 import { describe, expect, test } from "bun:test";
-import type { EpisodeId } from "#kernel/episode-id.ts";
+import { type EpisodeId, episodeIdOf } from "#kernel/episode-id.ts";
 import { deliveryFor } from "./_delivery-contract-fixtures.ts";
 import { messageFor } from "./_turn-inbox-contract-fixtures.ts";
 import type { DeliveryStateKind, StoredDelivery } from "./delivery.types.ts";
 import type { TurnInboxStage } from "./turn-inbox.types.ts";
 import { undeliveredOf } from "./undelivered.policy.ts";
 
-function isEpisodeId(value: number): value is EpisodeId {
-  return Number.isInteger(value) && value > 0;
-}
-
-function episode(value: number): EpisodeId {
-  if (!isEpisodeId(value)) {
-    throw new Error(`not an episode id: ${value}`);
-  }
-  return value;
-}
-
 const THE_RUN = 7;
 const EARLIER_RUN = 6;
-const RUN = episode(THE_RUN);
+const RUN = episodeIdOf(THE_RUN);
 const RUN_STARTED_AT = 50_000;
 
 function rowIn(state: DeliveryStateKind, recipientEpisode?: EpisodeId): StoredDelivery {
   return { ...deliveryFor(`m-${state}`, "builder-a", { state }), recipientEpisode };
 }
+
+const NOTHING_IN_HAND = { isWorkInHand: (): boolean => false };
 
 const DELIVERY_TABLE: readonly (readonly [DeliveryStateKind, number, number])[] = [
   ["queued", 1, 0],
@@ -47,7 +38,10 @@ const TURN_TABLE: readonly (readonly [TurnInboxStage, number])[] = [
 describe("what has not reached a seat's run", () => {
   test("only unfinished outbox states count, and only actuated messages are unconfirmed", () => {
     for (const [state, queued, unconfirmed] of DELIVERY_TABLE) {
-      expect(undeliveredOf({ deliveries: [rowIn(state)], turns: [], episode: RUN }), state).toEqual({
+      expect(
+        undeliveredOf({ ...NOTHING_IN_HAND, deliveries: [rowIn(state)], turns: [], episode: RUN }),
+        state,
+      ).toEqual({
         queued,
         unconfirmed,
         turns: 0,
@@ -57,7 +51,8 @@ describe("what has not reached a seat's run", () => {
 
   test("a message pinned to this run counts, and one pinned to another run does not", () => {
     const counts = undeliveredOf({
-      deliveries: [rowIn("queued", RUN), rowIn("queued", episode(EARLIER_RUN))],
+      ...NOTHING_IN_HAND,
+      deliveries: [rowIn("queued", RUN), rowIn("queued", episodeIdOf(EARLIER_RUN))],
       turns: [],
       episode: RUN,
     });
@@ -69,6 +64,7 @@ describe("what has not reached a seat's run", () => {
     const typedSince = { ...rowIn("actuated"), messageId: "m-since", actuatedAt: RUN_STARTED_AT };
     const pinnedBefore = { ...rowIn("actuated", RUN), messageId: "m-pinned", actuatedAt: RUN_STARTED_AT - 1 };
     const counts = undeliveredOf({
+      ...NOTHING_IN_HAND,
       deliveries: [typedBefore, typedSince, pinnedBefore, rowIn("queued")],
       turns: [],
       episode: RUN,
@@ -104,7 +100,10 @@ describe("what still blocks a Done", () => {
   test("only turns the seat has not taken count against the run", () => {
     for (const [stage, turns] of TURN_TABLE) {
       const turn = { ...messageFor("t1"), stage };
-      expect(undeliveredOf({ deliveries: [], turns: [turn], episode: RUN }), stage).toEqual({
+      expect(
+        undeliveredOf({ ...NOTHING_IN_HAND, deliveries: [], turns: [turn], episode: RUN }),
+        stage,
+      ).toEqual({
         queued: 0,
         unconfirmed: 0,
         turns,

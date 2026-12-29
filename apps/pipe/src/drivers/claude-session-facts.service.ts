@@ -1,6 +1,7 @@
 import type { AdapterFact, Fields } from "@seatd/protocol/pipe-interfaces.types";
 import { isObject } from "@seatd/protocol/pipe-interfaces-catalog";
 import { isName } from "@seatd/protocol/pipe-interfaces-core";
+import { blocksOf } from "./claude-tools.service.ts";
 import type { Evidence } from "./pipe-evidence.service.ts";
 
 /** Tools a program keeps its plan with, and where their input holds its steps. */
@@ -43,14 +44,11 @@ class ClaudeSessionFacts {
   }
   /** The plan a message's calls set. */
   planned(message: unknown, turn: string | undefined): AdapterFact[] {
-    if (!(isObject(message) && Array.isArray(message.content))) {
-      return [];
-    }
-    return message.content.filter(isObject).flatMap((block) => {
-      if (block.type !== "tool_use" || !isObject(block.input)) {
+    return blocksOf(message, "tool_use").flatMap(({ name, input }) => {
+      if (!isObject(input)) {
         return [];
       }
-      return this.called(block.name, block.input, turn);
+      return this.called(name, input, turn);
     });
   }
   /** The plan a call of `tool` sets, if it is one that keeps it. */

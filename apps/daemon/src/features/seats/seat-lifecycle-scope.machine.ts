@@ -69,11 +69,7 @@ function endOfKilledSeat(
   if (state.scope === undefined && isSigkillExit(event.exit)) {
     return { reason: "killed", cause: undefined };
   }
-  const { reason, cause } = classifySeatExit(event.exit, {
-    uptimeMs: undefined,
-    isMemoryCapHeld: event.isMemoryCapHeld,
-  });
-  return { reason, cause };
+  return classifySeatExit(event.exit, { uptimeMs: undefined, isMemoryCapHeld: event.isMemoryCapHeld });
 }
 
 function stampEffects(stamp: DeferredStamp | undefined): readonly SeatEffect[] {
@@ -161,9 +157,6 @@ function deferredStampEffects(
   state: StateOf<"exitedAwaitingScope">,
   event: Extract<SeatLifecycleEvent, { readonly kind: "scopeStopped" }>,
 ): readonly SeatEffect[] {
-  if (state.deferredStamp === undefined) {
-    return [];
-  }
   if (state.isKillUnconfirmed && event.outcome === "stopped") {
     return [KILLED_STAMP];
   }

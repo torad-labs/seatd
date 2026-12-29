@@ -6,7 +6,7 @@ import { changeOrderViolations } from "./_acp-session-change-order-checks.ts";
 import { configViolations } from "./_acp-session-config-checks.ts";
 import { flowViolations } from "./_acp-session-flow-checks.ts";
 import { giveBackViolations } from "./_acp-session-give-back-checks.ts";
-import type { Violation } from "./_acp-session-invariants.ts";
+import type { Invariant, Violation } from "./_acp-session-invariants.ts";
 import { joinViolations } from "./_acp-session-join-checks.ts";
 import { readViolations } from "./_acp-session-read-checks.ts";
 import { sendNowViolations } from "./_acp-session-send-now-checks.ts";
@@ -219,4 +219,9 @@ function violationsOf(trace: Trace, options: { readonly isEnd: boolean }): reado
   ];
 }
 
-export { violationsOf };
+/** The invariants a whole hand-built trace breaks, each once, in the order first broken. */
+function brokenBy(trace: Trace): readonly Invariant[] {
+  return [...new Set(violationsOf(trace, { isEnd: true }).map((violation) => violation.invariant))];
+}
+
+export { brokenBy, violationsOf };

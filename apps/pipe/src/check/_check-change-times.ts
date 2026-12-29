@@ -1,5 +1,5 @@
-import type { Step } from "./_check-agy-records.ts";
-import { CHECK, STEP } from "./_check-change-frames.ts";
+import { CHECK, type Step } from "./_check-agy-records.ts";
+import { STEP } from "./_check-change-frames.ts";
 import type { ScenarioName } from "./check-data.types.ts";
 import type { SentRequest } from "./check-timeline.types.ts";
 

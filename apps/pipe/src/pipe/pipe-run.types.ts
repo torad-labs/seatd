@@ -124,7 +124,7 @@ export interface PipeRunDeps {
       readonly isStdoutRelayed?: boolean;
     },
   ): PipeChild;
-  /** Desktop stream-json output and the bridge's frame/session policy. */
+  /** Where the stream-json Desktop reads is written. */
   readonly desktop?: DesktopOutput;
   readonly programFacts?: ProgramFacts | undefined;
   /**
@@ -172,8 +172,8 @@ export interface PipeRunDeps {
    * itself; undefined where neither can.
    */
   openProcessEvents?(root: string | undefined): Promise<ProcessEvents | undefined>;
-  /** Binds the active relayed stdin inserter into the Stream v2 managed action driver. */
   namePipeSource?(seat: string): void;
+  /** Binds the active relayed stdin inserter into the Stream v2 managed action driver. */
   bindManagedRelay?(insert: Relay["insertManaged"], isIdle: () => boolean): void;
   /** Routes daemon `pipeInput` lines through the Stream v2 durable action ledger. */
   putManagedLine?(input: {
@@ -195,7 +195,7 @@ export interface PipeRunDeps {
     at: { readonly cwd: string; readonly env: Readonly<Record<string, string | undefined>> },
   ): Promise<boolean>;
   /** A path's real place, links followed; undefined when it cannot be known. */
-  realPlaceOf?(path: string): string | undefined;
+  realPlaceOf(path: string): string | undefined;
   /** Stops lingering descendants and unloads a transient scope unit before a swap reuses its unit name. */
   releaseScope?(scope: string, env: Record<string, string>): Promise<void>;
   sleep(ms: number): Promise<void>;
@@ -215,7 +215,7 @@ export interface Registration {
   /** The program and its arguments as seatd was first asked to run them, which a registration again names. */
   readonly executable: string;
   readonly args: readonly string[];
-  /** The group the seat was asked to run in (28-seat-groups.md), which a registration again asks for too. */
+  /** The group the seat was asked to run in, which a registration again asks for too. */
   readonly group: string | undefined;
   /** The root the launcher was told to use, if any, so a reconnect finds the same daemon. */
   readonly root: string | undefined;

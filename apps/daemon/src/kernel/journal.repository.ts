@@ -3,15 +3,8 @@ import type { SeatName } from "./seat-name.ts";
 
 declare const journalSeqBrand: unique symbol;
 
-/**
- * Every record kind this build journals. The legacy names are kept, so a reader of the old journal
- * ports by mapping names (docs/architecture.md, "Journal record kinds"). A database a
- * build with claims wrote also holds that extension's kinds, which nothing reads now
- * (docs/architecture.md section 6.5).
- */
+/** Every record kind this build journals. A database another build wrote may hold kinds that are not here. */
 export type JournalKind =
-  | "seatd_daemon_started"
-  | "seatd_daemon_graceful_shutdown"
   | "episode_terminated"
   | "episode_truncation_cause"
   | "spawn_rejected_provider"
@@ -19,7 +12,6 @@ export type JournalKind =
   | "episode_labels_stamped"
   | "attach_token_minted"
   | "attach_write"
-  | "submit_refused_shell_seat"
   /** A running seat was renamed (docs/architecture.md section 5): `{ from, to }`, keyed by its launched name. */
   | "seat_renamed"
   /**

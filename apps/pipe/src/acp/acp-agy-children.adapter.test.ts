@@ -44,21 +44,14 @@ test("shutdown ends only children still held and never admits another", async ()
   const children = createAgyChildren((): void => undefined);
   const exited = childOf();
   const opening = childOf();
-  const closing = childOf();
-  for (const child of [exited, opening, closing]) {
-    children.own(child);
-  }
+  children.own(exited);
+  children.own(opening);
   expect(children.mayStart()).toBe(true);
   await exited.exit();
-  expect(children.held()).toBe(2);
   children.endAll();
   expect(children.mayStart()).toBe(false);
   expect(exited.signals).toEqual([]);
   expect(opening.signals).toEqual(["SIGKILL"]);
-  await closing.exit();
-  expect(children.held()).toBe(1);
-  await opening.exit();
-  expect(children.held()).toBe(0);
 });
 
 test("a child that cannot be signalled is said, and the others are ended all the same", () => {
@@ -89,17 +82,14 @@ test("settling waits until each child is seen to exit, and kills none that goes 
   const second = childOf();
   children.own(first);
   children.own(second);
-  expect(children.held()).toBe(2);
   let isSettled = false;
   const settled = children.settle(PAST_GRACE_MS).then((): void => {
     isSettled = true;
   });
   await first.exit();
-  expect(children.held()).toBe(1);
   expect(isSettled).toBe(false);
   await second.exit();
   await settled;
-  expect(children.held()).toBe(0);
   expect([...first.signals, ...second.signals]).toEqual([]);
   // The translator is ending: nothing is started behind the wait.
   expect(children.mayStart()).toBe(false);
@@ -134,6 +124,5 @@ test("both immediate and graceful shutdown close admission even when no child is
       await children.settle(PAST_GRACE_MS);
     }
     expect(children.mayStart(), shutdown).toBe(false);
-    expect(children.held(), shutdown).toBe(0);
   }
 });

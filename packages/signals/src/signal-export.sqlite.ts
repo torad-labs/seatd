@@ -1,4 +1,6 @@
 import type { Database } from "bun:sqlite";
+import { identifier } from "./signal-consumption.sqlite.ts";
+import { digest } from "./signal-evaluator.policy.ts";
 import {
   type ExportGrant,
   exportEligibility,
@@ -72,18 +74,8 @@ interface OfflineView {
   readonly value: number;
 }
 
-function digest(parts: readonly unknown[]): string {
-  return Bun.CryptoHasher.hash("sha256", JSON.stringify(parts), "hex");
-}
-
 function excluded(reason: string): Publication {
   return { status: "excluded", reason };
-}
-
-function requireName(input: string): void {
-  if (typeof input !== "string" || input.trim() === "" || input.includes("\0")) {
-    throw new Error("Expected an export identity");
-  }
 }
 
 interface Allocation {
@@ -157,7 +149,7 @@ class SignalExports {
       return excluded("foreign-run");
     }
     const { allocation, consumer, purpose } = grant;
-    requireName(consumer);
+    identifier(consumer);
     const delivery = digest([run, subscriber, revision, allocation, consumer, purpose]);
     if (grant.revoked && this.db.query("SELECT 1 FROM export_deliveries WHERE delivery=?").get(delivery)) {
       this.revoke(consumer, delivery);
@@ -210,7 +202,7 @@ class SignalExports {
   }
 
   acknowledge(consumer: string, delivery: string, receipt: string): void {
-    requireName(receipt);
+    identifier(receipt);
     const result = this.db.run(
       `UPDATE export_deliveries SET receipt=? WHERE consumer=? AND delivery=?
        AND withdrawn=0 AND (receipt IS NULL OR receipt=?) AND ${activeDelivery}`,
@@ -233,7 +225,7 @@ class SignalExports {
   }
 
   acknowledgeWithdrawal(consumer: string, delivery: string, receipt: string): void {
-    requireName(receipt);
+    identifier(receipt);
     const result = this.db.run(
       `UPDATE export_deliveries SET withdrawal_receipt=? WHERE consumer=? AND delivery=?
        AND withdrawn=1 AND (withdrawal_receipt IS NULL OR withdrawal_receipt=?)`,
@@ -252,7 +244,7 @@ class SignalExports {
     rule: string,
     values: Readonly<Record<string, number>>,
   ): OfflineView {
-    requireName(rule);
+    identifier(rule);
     const row = this.db
       .query<{ label: string }, [string, string]>(
         `SELECT label FROM export_deliveries WHERE consumer=? AND delivery=?

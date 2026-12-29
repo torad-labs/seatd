@@ -1,15 +1,17 @@
 import { fixtureBrainOf } from "../adapters/agy-state/_agy-state-fixture.ts";
-import type { JsonRecord } from "./acp.types.ts";
+import type { JsonRecord, SubagentStepEvent } from "./acp.types.ts";
 import { wireObject } from "./acp-json.policy.ts";
 
 /*
  * The scene of the subagent transcript watcher's integration tests: a disposable home whose brain holds real
- * `transcript.jsonl` files, a spawn of a subagent, and the wait for what the watcher draws from them.
+ * `transcript.jsonl` files, a spawn of a subagent, and the bounded wait for what the watcher
+ * draws from them.
  */
 
 const POLL_MS = 20;
-const WAIT_STEP_MS = 10;
-const MAX_WAIT_ATTEMPTS = 100;
+/** The watcher's half-second clock, and half a second for a loaded machine. */
+const DRAWN_WITHIN_MS = 1000;
+const LOOK_MS = 10;
 const REVIEW_PROMPT = "Review the changes";
 
 // bunfig runs these cases concurrently; each one removes only its own home.
@@ -24,12 +26,21 @@ function subagentFixture(): { readonly home: string; readonly brain: string } & 
   };
 }
 
-async function waitFor(predicate: () => boolean, attempt = 0): Promise<void> {
-  if (predicate() || attempt >= MAX_WAIT_ATTEMPTS) {
-    return;
+/** Whether `predicate` comes to hold within the bound a step is drawn in. */
+async function holdsWithin(predicate: () => boolean): Promise<boolean> {
+  const started = performance.now();
+  while (performance.now() - started < DRAWN_WITHIN_MS) {
+    if (predicate()) {
+      return true;
+    }
+    await Bun.sleep(LOOK_MS);
   }
-  await Bun.sleep(WAIT_STEP_MS);
-  await waitFor(predicate, attempt + 1);
+  return false;
+}
+
+/** Whether `steps` comes to hold `count` steps within that bound. */
+function drawnWithin(steps: readonly SubagentStepEvent[], count: number): Promise<boolean> {
+  return holdsWithin((): boolean => steps.length >= count);
 }
 
 /** The `invoke_subagent` call `agy` makes to start a reviewer. */
@@ -57,4 +68,4 @@ async function writeReview(brain: string, id: string, ...steps: string[]): Promi
   );
 }
 
-export { POLL_MS, REVIEW_PROMPT, spawnForReview, subagentFixture, waitFor, writeReview };
+export { drawnWithin, holdsWithin, POLL_MS, REVIEW_PROMPT, spawnForReview, subagentFixture, writeReview };

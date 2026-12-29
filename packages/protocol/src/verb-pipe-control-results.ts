@@ -6,14 +6,17 @@ import { objectOf, requireBoolean, requireString, stringOrUndefined } from "./re
 
 type PipeControlSetModelVia = "desktop" | "pipe";
 
-interface PipeControlSetModelSwitched {
+/** A model or effort switch that was made. */
+interface PipeControlSwitched {
   readonly seat: string;
-  readonly kind: "setModel";
-  readonly model: string;
   readonly via: PipeControlSetModelVia;
   readonly isPersistedInDesktop: boolean;
   readonly note?: string | undefined;
-  /** A Desktop call that went unanswered may still land and switch Desktop too; on the wire, `mayStillLand`. */
+  /**
+   * On the wire, `mayStillLand`. For a model: a Desktop call that went unanswered may still land and switch Desktop
+   * too. For an effort: it was sent and unanswered, so the level may still take effect and a caller does not retry
+   * blindly.
+   */
   readonly canStillLand?: true | undefined;
 }
 
@@ -22,32 +25,30 @@ interface PipeControlSetModelSwitched {
  * effect, so a caller says it was sent and not confirmed, and does not retry blindly. A program reads `status`, never
  * `reason`, which is wording for people.
  */
-interface PipeControlSetModelUnswitched {
+interface PipeControlUnswitched {
   readonly seat: string;
-  readonly kind: "setModel";
   readonly status: "unsupported" | "uncertain";
   readonly reason: string;
+}
+
+interface PipeControlSetModelSwitched extends PipeControlSwitched {
+  readonly kind: "setModel";
+  readonly model: string;
+}
+
+interface PipeControlSetModelUnswitched extends PipeControlUnswitched {
+  readonly kind: "setModel";
 }
 
 type PipeControlSetModelResult = PipeControlSetModelSwitched | PipeControlSetModelUnswitched;
 
-interface PipeControlSetEffortSet {
-  readonly seat: string;
+interface PipeControlSetEffortSet extends PipeControlSwitched {
   readonly kind: "setEffort";
   readonly effort: string;
-  readonly via: PipeControlSetModelVia;
-  readonly isPersistedInDesktop: boolean;
-  readonly note?: string | undefined;
-  /** Sent and unanswered: the level may still take effect, so a caller does not retry blindly. */
-  readonly canStillLand?: true | undefined;
 }
 
-/** An effort not set: `unsupported`, nothing here can set it; `uncertain`, it may still take effect. */
-interface PipeControlSetEffortUnset {
-  readonly seat: string;
+interface PipeControlSetEffortUnset extends PipeControlUnswitched {
   readonly kind: "setEffort";
-  readonly status: "unsupported" | "uncertain";
-  readonly reason: string;
 }
 
 type PipeControlSetEffortResult = PipeControlSetEffortSet | PipeControlSetEffortUnset;
@@ -79,31 +80,35 @@ type PipeControlResult =
   | PipeControlSetEffortResult
   | PipeControlAnswerQuestionResult;
 
-function readSetModelResult(fields: JsonObject, seat: string): ParseResult<PipeControlSetModelResult> {
+/** A switch's reply, whose new setting the wire names by `key`. */
+function readSwitchReply(
+  fields: JsonObject,
+  seat: string,
+  key: "model" | "effort",
+): ParseResult<PipeControlUnswitched | (PipeControlSwitched & { readonly setting: string })> {
   const { status } = fields;
   if (status === "unsupported" || status === "uncertain") {
     const reason = requireString(fields, "reason");
     if (!reason.ok) {
       return reason;
     }
-    return ok({ seat, kind: "setModel", status, reason: reason.value });
+    return ok({ seat, status, reason: reason.value });
   }
-  const model = requireString(fields, "model");
-  const isPersistedInDesktop = requireBoolean(fields, "persistedInDesktop");
-  if (!model.ok) {
-    return model;
+  const setting = requireString(fields, key);
+  if (!setting.ok) {
+    return setting;
   }
   if (fields.via !== "desktop" && fields.via !== "pipe") {
     return malformed("reply via must be desktop or pipe");
   }
+  const isPersistedInDesktop = requireBoolean(fields, "persistedInDesktop");
   if (!isPersistedInDesktop.ok) {
     return isPersistedInDesktop;
   }
   const note = stringOrUndefined(fields, "note");
   return ok({
     seat,
-    kind: "setModel",
-    model: model.value,
+    setting: setting.value,
     via: fields.via,
     isPersistedInDesktop: isPersistedInDesktop.value,
     ...(note !== undefined && { note }),
@@ -111,36 +116,28 @@ function readSetModelResult(fields: JsonObject, seat: string): ParseResult<PipeC
   });
 }
 
+function readSetModelResult(fields: JsonObject, seat: string): ParseResult<PipeControlSetModelResult> {
+  const reply = readSwitchReply(fields, seat, "model");
+  if (!reply.ok) {
+    return reply;
+  }
+  if ("status" in reply.value) {
+    return ok({ kind: "setModel", ...reply.value });
+  }
+  const { setting, ...switched } = reply.value;
+  return ok({ kind: "setModel", model: setting, ...switched });
+}
+
 function readSetEffortResult(fields: JsonObject, seat: string): ParseResult<PipeControlSetEffortResult> {
-  const { status } = fields;
-  if (status === "unsupported" || status === "uncertain") {
-    const reason = requireString(fields, "reason");
-    if (!reason.ok) {
-      return reason;
-    }
-    return ok({ seat, kind: "setEffort", status, reason: reason.value });
+  const reply = readSwitchReply(fields, seat, "effort");
+  if (!reply.ok) {
+    return reply;
   }
-  const effort = requireString(fields, "effort");
-  const isPersistedInDesktop = requireBoolean(fields, "persistedInDesktop");
-  if (!effort.ok) {
-    return effort;
+  if ("status" in reply.value) {
+    return ok({ kind: "setEffort", ...reply.value });
   }
-  if (fields.via !== "desktop" && fields.via !== "pipe") {
-    return malformed("reply via must be desktop or pipe");
-  }
-  if (!isPersistedInDesktop.ok) {
-    return isPersistedInDesktop;
-  }
-  const note = stringOrUndefined(fields, "note");
-  return ok({
-    seat,
-    kind: "setEffort",
-    effort: effort.value,
-    via: fields.via,
-    isPersistedInDesktop: isPersistedInDesktop.value,
-    ...(note !== undefined && { note }),
-    ...(fields.mayStillLand === true && { canStillLand: true }),
-  });
+  const { setting, ...switched } = reply.value;
+  return ok({ kind: "setEffort", effort: setting, ...switched });
 }
 
 function readAnswerQuestionResult(
@@ -200,53 +197,43 @@ function readPipeControlResult(result: JsonValue): ParseResult<PipeControlResult
   return malformed("reply kind must be setModel, setEffort or answerQuestion");
 }
 
-function pipeControlResultOf(result: PipeControlResult): JsonObject {
+/** The new setting as the wire names it. */
+function settingJson(result: PipeControlSetModelSwitched | PipeControlSetEffortSet): JsonObject {
   if (result.kind === "setModel") {
-    if ("status" in result) {
-      return { seat: result.seat, kind: result.kind, status: result.status, reason: result.reason };
-    }
-    return {
-      seat: result.seat,
-      kind: result.kind,
-      model: result.model,
-      via: result.via,
-      persistedInDesktop: result.isPersistedInDesktop,
-      ...(result.note !== undefined && { note: result.note }),
-      ...(result.canStillLand === true && { mayStillLand: true }),
-    };
+    return { model: result.model };
   }
-  if (result.kind === "setEffort") {
-    if ("status" in result) {
-      return { seat: result.seat, kind: result.kind, status: result.status, reason: result.reason };
-    }
-    return {
-      seat: result.seat,
-      kind: result.kind,
-      effort: result.effort,
-      via: result.via,
-      persistedInDesktop: result.isPersistedInDesktop,
-      ...(result.note !== undefined && { note: result.note }),
-      ...(result.canStillLand === true && { mayStillLand: true }),
-    };
+  return { effort: result.effort };
+}
+
+function pipeControlResultOf(result: PipeControlResult): JsonObject {
+  const { seat, kind } = result;
+  if ("status" in result && result.status !== "answered") {
+    return { seat, kind, status: result.status, reason: result.reason };
   }
-  if (result.status !== "answered") {
-    return { seat: result.seat, kind: result.kind, status: result.status, reason: result.reason };
+  if (result.kind === "answerQuestion") {
+    return {
+      seat,
+      kind,
+      status: result.status,
+      requestId: result.requestId,
+      toolUseId: result.toolUseId,
+      behavior: result.behavior,
+    };
   }
   return {
-    seat: result.seat,
-    kind: result.kind,
-    status: result.status,
-    requestId: result.requestId,
-    toolUseId: result.toolUseId,
-    behavior: result.behavior,
+    seat,
+    kind,
+    ...settingJson(result),
+    via: result.via,
+    persistedInDesktop: result.isPersistedInDesktop,
+    ...(result.note !== undefined && { note: result.note }),
+    ...(result.canStillLand === true && { mayStillLand: true }),
   };
 }
 
 export type {
-  PipeControlAnswerQuestionAnswered,
   PipeControlAnswerQuestionResult,
   PipeControlAnswerQuestionUnanswered,
-  PipeControlQuestionBehavior,
   PipeControlResult,
   PipeControlSetEffortResult,
   PipeControlSetEffortSet,
@@ -254,6 +241,5 @@ export type {
   PipeControlSetModelResult,
   PipeControlSetModelSwitched,
   PipeControlSetModelUnswitched,
-  PipeControlSetModelVia,
 };
 export { pipeControlResultOf, readPipeControlResult };

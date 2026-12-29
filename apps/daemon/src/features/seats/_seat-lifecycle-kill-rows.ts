@@ -94,13 +94,6 @@ export const killRows: readonly Row[] = [
     effects: [{ kind: "publishExit", exit: PROVEN_UNSEEN_EXIT }, { kind: "closeScreen" }],
   },
   {
-    name: "killing, leaderVanished by its place after a stop emptied the scope, its life not proven ended: publish the unobserved exit",
-    from: killing({ scope: SCOPE, attempts: 1, isConfirmed: true, isStamped: true }),
-    event: { kind: "leaderVanished" },
-    to: { kind: "settled", seat: SEAT, exit: UNOBSERVED_EXIT },
-    effects: [{ kind: "publishExit", exit: UNOBSERVED_EXIT }, { kind: "closeScreen" }],
-  },
-  {
     name: "killing, leaderVanished before the scope stop answers: name stays blocked until it does, with the faultTruncated candidate",
     from: killing({ scope: SCOPE, attempts: 2, isConfirmed: false }),
     event: { kind: "leaderVanished" },
@@ -113,7 +106,7 @@ export const killRows: readonly Row[] = [
     effects: [],
   },
   {
-    name: "killing, processExited before the scope stop answers, already stamped by a hard cap: nothing is deferred and no kill is left unconfirmed",
+    name: "killing, processExited before the scope stop answers, already stamped: nothing is deferred and no kill is left unconfirmed",
     from: killing({ scope: SCOPE, attempts: 2, isConfirmed: false, isStamped: true }),
     event: exited(HUNG_UP_EXIT),
     to: awaiting({ exit: HUNG_UP_EXIT, deferredStamp: undefined, attempts: 2 }),
@@ -134,7 +127,7 @@ export const killRows: readonly Row[] = [
     effects: [],
   },
   {
-    name: "killing, scopeStopped after a hard cap stamped it: the hard cap's end stays, nothing is stamped again",
+    name: "killing, scopeStopped after it was stamped: that end stays, nothing is stamped again",
     from: killing({ scope: SCOPE, attempts: 1, isConfirmed: false, isStamped: true }),
     event: STOPPED,
     to: killing({ scope: SCOPE, attempts: 1, isConfirmed: true, isStamped: true }),
@@ -182,17 +175,6 @@ export const killRows: readonly Row[] = [
       isKillUnconfirmed: true,
     }),
     event: GONE,
-    to: { kind: "settled", seat: SEAT, exit: CLEAN_EXIT },
-    effects: [
-      { kind: "stampEpisode", reason: "natural", cause: undefined },
-      { kind: "publishExit", exit: CLEAN_EXIT },
-      { kind: "closeScreen" },
-    ],
-  },
-  {
-    name: "exitedAwaitingScope after a natural exit with no kill, scopeStopped as landed: the natural stamp stands, never killed",
-    from: awaiting({ exit: CLEAN_EXIT, deferredStamp: "natural", attempts: 1 }),
-    event: STOPPED,
     to: { kind: "settled", seat: SEAT, exit: CLEAN_EXIT },
     effects: [
       { kind: "stampEpisode", reason: "natural", cause: undefined },

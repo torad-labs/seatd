@@ -7,12 +7,11 @@ import {
   findControlReply,
   type SessionHarness,
 } from "./_acp-fake.ts";
-import { createFakeAgy, ROSTER_RESULT, updateOf } from "./_acp-fake-connection.ts";
+import { createFakeAgy, ROSTER_RESULT, said, thought } from "./_acp-fake-connection.ts";
 import { createFakeWakeupWatch } from "./_acp-fake-stores.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { JsonRecord } from "./acp.types.ts";
 import { stringField } from "./acp-json.policy.ts";
-import type { AgyNews } from "./agy-connection.types.ts";
 
 /*
  * Where a turn of `agy`'s own begins and ends depends on whether a step of the session's transcript was ever read.
@@ -59,10 +58,6 @@ async function startScene(): Promise<Scene> {
   return { harness, agy, transcript, stdin, running };
 }
 
-function said(kind: "agent_message_chunk" | "agent_thought_chunk", text: string): AgyNews {
-  return updateOf({ sessionUpdate: kind, content: { type: "text", text } });
-}
-
 function results(scene: Scene): readonly JsonRecord[] {
   return scene.harness.emitted.filter((line) => line.type === "result");
 }
@@ -96,7 +91,7 @@ async function personsTurn(scene: Scene, uuid: string): Promise<void> {
 test("with no transcript step read, a turn of agy's own thoughts opens as they are streamed and ends at its quiet, and Desktop is told once why", async () => {
   const scene = await startScene();
   await personsTurn(scene, "u-1");
-  scene.agy.emit(said("agent_thought_chunk", "[thinking alone]"));
+  scene.agy.emit(thought("[thinking alone]"));
   await waitUntil(() => results(scene).length === 2);
   await personsTurn(scene, "u-2");
   scene.stdin.end();
@@ -129,7 +124,7 @@ async function readTurn(scene: Scene): Promise<void> {
 test("once a transcript step was read, what agy says with no turn open is drawn at once as its own turn, which a Stop ends as stopped", async () => {
   const scene = await startScene();
   await readTurn(scene);
-  scene.agy.emit(said("agent_message_chunk", "[said on its own]"));
+  scene.agy.emit(said("[said on its own]"));
   await waitUntil(() => shown(scene).includes("drawn [said on its own]"));
   scene.stdin.push(controlLine("stop", { subtype: "interrupt" }));
   await waitUntil(() => findControlReply(scene.harness.emitted, "stop") !== undefined);
@@ -155,8 +150,8 @@ test("once a transcript step was read, what agy says with no turn open is drawn 
 test("once a transcript step was read, a thought and words agy says after its reply are drawn at once as its own turn, never inside the person's next turn", async () => {
   const scene = await startScene();
   await readTurn(scene);
-  scene.agy.emit(said("agent_thought_chunk", "[a thought of its own]"));
-  scene.agy.emit(said("agent_message_chunk", "[words of its own]"));
+  scene.agy.emit(thought("[a thought of its own]"));
+  scene.agy.emit(said("[words of its own]"));
   await waitUntil(() => shown(scene).includes("drawn [words of its own]"));
   await personsTurn(scene, "u-2");
   scene.stdin.end();

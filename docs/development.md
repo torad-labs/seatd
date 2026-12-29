@@ -638,8 +638,8 @@ And when each wave itself is an entire multi-slot `@seatd/gym` batch (`lesson("w
    - Built-in `NativeSpan` (`prompt`, `generated`, `mask`, plus `behavior.sampled` token IDs and `behavior.logProbabilities` for `"on-policy"`) validates exact token-span alignment before an optimizer claim is granted.
 3. **Adding first-class multimodal / continuous span schemas to Layer 2:**
    - When a continuous or multimodal trainer benefits from database-enforced span invariants (for example, checking `frameCount > 0`, `sampleRateHz`, `carrierDim`, `teacherDigest`, and `studentSlotDigest` inside `exports.publish` just as `NativeSpan` checks token arrays), **extend `@seatd/signals` directly**:
-     - Add the typed span union (e.g., `ContinuousLatentSpan` alongside `NativeSpan`) in `packages/signals/src/signal-exports.types.ts` (or `packages/signals/src/signals.types.ts`);
-     - Validate its alignment invariants in `packages/signals/src/signal-exports.policy.ts` and persist it in `packages/signals/src/signal-exports.sqlite.ts`;
+     - Add the typed span union (e.g., `ContinuousLatentSpan` alongside `NativeSpan`) in `packages/signals/src/signal-export.policy.ts`;
+     - Validate its alignment invariants there and persist it in `packages/signals/src/signal-export.sqlite.ts`;
      - Bind its sample manifest in `packages/signals/src/signal-consumption.sqlite.ts`.
    - Because `@seatd/signals` is pure Layer-2 library code with its own `signals.sqlite`, extending export schemas requires **zero changes to `seatd-daemon`, `seatd-holder`, or `workflows.sqlite`**.
 
@@ -793,7 +793,7 @@ Every source file under `apps/*/src/` and structured feature directories names i
   - Contradiction (`sign: -1` withdrawal + `exclusion("disputed")`) always takes precedence over eligibility, even when the contradicting report carries no causal decision edges;
   - Restricted splits (`split !== "train" && split !== "training"`) and permission restrictions redact `operation`/`subject`/`version` before recording exclusions so held-out exam identities never leak into `signals.sqlite`;
   - Multi-recipient allocations (`shared@1` / `weighted@1`) pin the full group in `claimValue` atomically.
-- **Exports & optimizer consumption:** `packages/signals/src/{signal-exports.sqlite.ts, signal-consumption.sqlite.ts}` separate **delivery** (`exports.publish` / `acknowledge` / `withdrawals`) from **scheduled optimizer execution** (`consumption.plan` / `claim` / `confirm`). A retry after an interrupted trainer call must return `"reconcile"`, never a second `"dispatch"`.
+- **Exports & optimizer consumption:** `packages/signals/src/{signal-export.sqlite.ts, signal-consumption.sqlite.ts}` separate **delivery** (`exports.publish` / `acknowledge` / `withdrawals`) from **scheduled optimizer execution** (`consumption.plan` / `claim` / `confirm`). A retry after an interrupted trainer call must return `"reconcile"`, never a second `"dispatch"`.
 
 ### 6.4 Extending `seatd-pipe` drivers, translators, or harness profiles
 

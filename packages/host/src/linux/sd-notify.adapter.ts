@@ -4,9 +4,9 @@ import { err, ok, type Result } from "../result.ts";
 import { type WatchdogLimit, watchdogLimitOf } from "../watchdog-limit.ts";
 
 /*
- * systemd as the host's service manager (.dev/plans/macos-support, milestone 05): sd_notify datagrams to
- * NOTIFY_SOCKET, sent from this process through libc, so a loaded host never has to schedule a helper to send one. It
- * serves the daemon and the holder alike (`Main.kt:832-1226`).
+ * systemd as the host's service manager: sd_notify datagrams to NOTIFY_SOCKET, sent from this process through libc,
+ * so a loaded host never has to schedule a helper to send one. It serves the daemon and the holder alike
+ * (`Main.kt:832-1226`).
  */
 
 /** The variables systemd sets in a service's environment, which nothing the service starts may inherit. */
@@ -79,9 +79,6 @@ function watchdogOf(start: SdNotifyStart): WatchdogLimit | undefined {
 function addressOf(socket: string): Result<Uint8Array, NotifyFailure> {
   if (!(socket.startsWith("/") || socket.startsWith("@"))) {
     return err({ reason: "NOTIFY_SOCKET must be an absolute path or an @ abstract socket" });
-  }
-  if (socket.includes("\0")) {
-    return err({ reason: "NOTIFY_SOCKET contains a NUL byte" });
   }
   const path = new TextEncoder().encode(socket);
   const isAbstract = socket.startsWith("@");
@@ -157,9 +154,6 @@ async function sendMessage(start: SdNotifyStart, message: string): Promise<Resul
   try {
     libc ??= dlopen("libc.so.6", LIBC_SYMBOLS);
     const timeout = start.notificationTimeoutMs ?? NOTIFICATION_TIMEOUT_MS;
-    if (!Number.isFinite(timeout) || timeout <= 0) {
-      return err({ reason: "notification timeout must be positive and finite" });
-    }
     return await sendDatagram(libc, { address: address.value, message }, timeout);
   } catch (error) {
     return err({ reason: `in-process ${message} notification failed: ${String(error)}` });

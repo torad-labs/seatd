@@ -37,6 +37,17 @@ function byFileThenRule(
   return leftFrom.localeCompare(rightFrom) || leftRule.localeCompare(rightRule);
 }
 
+/** A rule, the lines that show what it reports, the files it covers and those it leaves out. */
+interface RuleScope {
+  readonly ruleId: string;
+  readonly cases: readonly SourceLine[];
+  readonly covered: readonly string[];
+  readonly left: readonly string[];
+}
+
+/** The lines each file holds that a rule reports, by file. */
+type LinesByFile = Readonly<Record<string, readonly number[]>>;
+
 /** A line of a source file a test writes, and how many times the rule under test reports it. */
 export interface SourceLine {
   readonly code: string;
@@ -58,7 +69,9 @@ export const FEATURE = "apps/daemon/src/features/widgets";
 
 /** Runs ast-grep with the repository's own rules over a tree, from the repository, as check does. */
 export function astGrepFindings(files: Readonly<Record<string, string>>): Promise<Finding[]> {
-  const sgconfig = { "sgconfig.yml": `ruleDirs: [${REPO}ast-grep/rules]\n` };
+  const sgconfig = {
+    "sgconfig.yml": `ruleDirs: [${REPO}ast-grep/rules]\nutilDirs: [${REPO}ast-grep/utils]\n`,
+  };
   return inTree({ ...files, ...sgconfig }, async (tree) => {
     const run = await runToEnd(
       toolCommand("ast-grep", "scan", "--config", `${tree}sgconfig.yml`, "--json=compact", tree),
@@ -95,6 +108,24 @@ export function linesReportedBy(
     .filter((finding) => finding.ruleId === ruleId && finding.file === file)
     .map((finding) => finding.line)
     .sort((left, right) => left - right);
+}
+
+/** The lines the rule reports, and those it should: what `cases` say in each file it covers, none in the others. */
+export async function ruleScope({ ruleId, cases, covered, left }: RuleScope): Promise<{
+  readonly reported: LinesByFile;
+  readonly expected: LinesByFile;
+}> {
+  const sample = sourceOf(cases);
+  const files = [...covered, ...left];
+  const findings = await astGrepFindings(Object.fromEntries(files.map((file) => [file, sample])));
+  const reported = Object.fromEntries(
+    files.map((file) => [file, linesReportedBy(findings, { ruleId, file })]),
+  );
+  const expected = Object.fromEntries([
+    ...covered.map((file) => [file, expectedLinesOf(cases)]),
+    ...left.map((file) => [file, []]),
+  ]);
+  return { reported, expected };
 }
 
 /**

@@ -3,7 +3,7 @@ import { isJsonObjectValue } from "@seatd/protocol/field-readers";
 import type { JsonObject, JsonValue } from "@seatd/protocol/json-value.types";
 import { parseRespawn } from "@seatd/protocol/verb-respawn";
 import { parseSpawn } from "@seatd/protocol/verbs-spawn-labels";
-import { PLAIN_LOOK } from "../style/look.policy.ts";
+import { PLAIN_LOOK } from "../style/_plain-look.ts";
 import { plainText } from "../style/paint.policy.ts";
 import { examplesOf } from "./help-examples.policy.ts";
 import { helpCommandJson } from "./help-json.policy.ts";

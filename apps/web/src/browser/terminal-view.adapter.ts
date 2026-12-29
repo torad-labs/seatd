@@ -23,7 +23,7 @@ export interface TerminalViewOptions {
   readonly element: HTMLElement;
   readonly isControl: boolean;
   onInput(bytes: string, options?: { readonly isBinary: boolean }): void;
-  onResize(size: { cols: number; rows: number }): void;
+  onResize(): void;
   onOverflow(): void;
   onCtrlChange?(): void;
 }
@@ -87,7 +87,7 @@ export class TerminalView {
       this.#geometry.invalidate();
     }
     this.#terminal.resize(fitted.cols, fitted.rows);
-    this.#options.onResize({ cols: this.#terminal.cols, rows: this.#terminal.rows });
+    this.#options.onResize();
   }
 
   size(): { cols: number; rows: number } {
@@ -236,10 +236,9 @@ export class TerminalView {
     this.#terminal.options.disableStdin = !(isReady && this.#options.isControl && this.#isVisible);
   }
 
-  toggleCtrl(): boolean {
+  toggleCtrl(): void {
     this.#isCtrl = !this.#isCtrl;
     this.#options.onCtrlChange?.();
-    return this.#isCtrl;
   }
   get isCtrl(): boolean {
     return this.#isCtrl;

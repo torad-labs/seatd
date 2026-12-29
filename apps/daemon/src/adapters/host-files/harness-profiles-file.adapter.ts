@@ -1,3 +1,4 @@
+import { codeOf, messageOf } from "@seatd/protocol/thrown-error";
 import type {
   HarnessProfilesFile,
   ProfilesFileRead,
@@ -7,24 +8,6 @@ import type { AbsolutePath } from "#kernel/absolute-path.ts";
 /** No profiles file this daemon reads whole is larger (4 MiB): past it the read is refused, never held in memory. */
 const MAX_PROFILES_BYTES = 4_194_304;
 const DECODER: TextDecoder = new TextDecoder();
-
-/** The system's code on a failed read, when it gave one. */
-function codeOf(readError: unknown): string | undefined {
-  if (typeof readError !== "object" || readError === null || !("code" in readError)) {
-    return undefined;
-  }
-  if (typeof readError.code === "string") {
-    return readError.code;
-  }
-  return undefined;
-}
-
-function reasonOf(readError: unknown): string {
-  if (readError instanceof Error) {
-    return readError.message;
-  }
-  return String(readError);
-}
 
 /**
  * The harness profiles file at `path`, read whole each time it is asked, through `Bun.file`, and never
@@ -48,7 +31,7 @@ export function createHarnessProfilesFile(path: AbsolutePath): HarnessProfilesFi
         if (codeOf(readError) === "ENOENT") {
           return { kind: "absent" };
         }
-        return { kind: "unreadable", reason: reasonOf(readError) };
+        return { kind: "unreadable", reason: messageOf(readError) };
       }
     },
   };

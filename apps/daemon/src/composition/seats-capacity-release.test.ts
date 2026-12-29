@@ -1,14 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { createProcessSignalsMemory } from "@seatd/host/process-signals.memory";
 import type { CapacityWaitOutcome } from "#features/seats/seat-capacity-wait.types.ts";
-import {
-  createSeatWorld,
-  exitsHeard,
-  type SeatWorld,
-  seatNamed,
-  spawnRequest,
-  until,
-} from "./_seat-world.ts";
+import { seatNamed } from "#kernel/_seat-names.ts";
+import { createSeatWorld, exitsHeard, type SeatWorld, spawnRequest, until } from "./_seat-world.ts";
 import { CAPACITY_RECHECK_MS, type HeldWait, holdOne, look, released } from "./_seats-capacity.ts";
 import {
   LONG_AFTER_RETRIES_MS,
@@ -24,9 +18,9 @@ import {
  * Each change that frees a slot releases a caller held at the ceiling (docs/architecture.md, "Waiting for a seat
  * slot"), over the real seat service wired as the daemon root wires it (`_seat-world.ts`): every lifecycle transition
  * that leaves a slot-holding state for one that holds none (the list `seats-capacity-wait.test.ts` derives from the
- * machine's table), a transition that keeps the slot releasing no one, and the openings the host alone knows of,
- * which the period of asking again finds. Each test holds one caller at a ceiling of one, frees the slot, and expects
- * the caller answered and the next spawn let in.
+ * machine's table, which proves `live to settled` itself), a transition that keeps the slot releasing no one, and the
+ * openings the host alone knows of, which the period of asking again finds. Each test holds one caller at a ceiling of
+ * one, frees the slot, and expects the caller answered and the next spawn let in.
  */
 
 /** How long after a seat sticks its caller is held: off every period of asking the host, as the heal is. */

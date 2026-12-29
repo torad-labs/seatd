@@ -1,5 +1,5 @@
+import { messageOf } from "@seatd/protocol/thrown-error";
 import type { AgentAnswer, JsonRecord } from "./acp.types.ts";
-import { describeError } from "./acp-error.policy.ts";
 import { recordField } from "./acp-json.policy.ts";
 import type { LiveSession } from "./acp-open.service.ts";
 import { PEER_READ_REASON } from "./acp-peer-owed.policy.ts";
@@ -60,9 +60,13 @@ function markPeerRead(state: AcpSessionState, uuid: string): void {
 
 /** Records that the conversation holds the message, which waits for its reply; not waited for. */
 function notePeerRead(state: AcpSessionState, live: LiveSession, uuid: string): void {
-  void persistPeerRead(state, live, { uuid, isAnswered: false }).catch((error: unknown): void => {
-    state.deps.log(`seatd-pipe: could not record agy's receipt of a peer message: ${describeError(error)}`);
-  });
+  void persistPeerRead(live, { uuid, isAnswered: false }).catch(unrecordedRead(state));
+}
+
+/** What is done when a read could not be recorded: it is logged, and the session goes on. */
+function unrecordedRead(state: AcpSessionState): (error: unknown) => void {
+  return (error: unknown): void =>
+    state.deps.log(`seatd-pipe: could not record agy's receipt of a peer message: ${messageOf(error)}`);
 }
 
 /**
@@ -70,7 +74,6 @@ function notePeerRead(state: AcpSessionState, live: LiveSession, uuid: string): 
  * `answered` belongs to every conversation: a turn of the one that read the message has ended with its reply.
  */
 function persistPeerRead(
-  state: AcpSessionState,
   live: LiveSession,
   mark: { readonly uuid: string; readonly isAnswered: boolean },
 ): Promise<void> {
@@ -78,17 +81,13 @@ function persistPeerRead(
   if (mark.isAnswered) {
     origin = { ...origin, answered: true };
   }
-  return live.drawer
-    .persistQueueOperation({
-      operation: "remove",
-      commandUuid: mark.uuid,
-      content: undefined,
-      reason: PEER_READ_REASON,
-      origin,
-    })
-    .catch((error: unknown): void =>
-      state.deps.log(`seatd-pipe: could not record agy's receipt of a peer message: ${describeError(error)}`),
-    );
+  return live.drawer.persistQueueOperation({
+    operation: "remove",
+    commandUuid: mark.uuid,
+    content: undefined,
+    reason: PEER_READ_REASON,
+    origin,
+  });
 }
 
 /**
@@ -125,7 +124,9 @@ async function settleAnsweredPeers(
   }
   const answered = [...live.unansweredPeers];
   live.unansweredPeers.clear();
-  await Promise.all(answered.map((uuid) => persistPeerRead(state, live, { uuid, isAnswered: true })));
+  await Promise.all(
+    answered.map((uuid) => persistPeerRead(live, { uuid, isAnswered: true }).catch(unrecordedRead(state))),
+  );
 }
 
 export { markPeerRead, markPeersTold, settleAnsweredPeers, takenOf };

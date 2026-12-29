@@ -28,14 +28,12 @@ describe("access service: the host's token", () => {
     const { access, clientTokens, ids } = createFixture();
     const path = parseAbsolutePath("/home/user/.torad/host.token");
     clientTokens.refuseWrites({
-      step: "rename",
       path: expectOk(path),
       reason: "EACCES: permission denied",
     });
 
-    const failure = expectErr(access.publishClientTokens());
+    expectErr(access.publishClientTokens());
 
-    expect(failure.step).toBe("rename");
     expect(clientTokens.stored(host)).toBeUndefined();
     const [refused] = ids.tokensDrawn();
     expect(refused).toBeDefined();
@@ -79,7 +77,6 @@ describe("access service: the roles' tokens", () => {
     const { access, clientTokens, ids } = createFixture(defaultLimits, ["gym", "orchestrator"]);
     clientTokens.refuseWrites(
       {
-        step: "writeTemp",
         path: expectOk(parseAbsolutePath("/home/user/.torad/gym.token")),
         reason: "EISDIR: illegal operation on a directory",
       },
@@ -108,7 +105,7 @@ describe("access service: seat and attach tokens", () => {
 
     const unused = expectOk(access.mintAttachToken(mintCommand()));
     expect(minted.expiresAt).toBe(startedAt + defaultLimits.lifetimeMs);
-    clock.advanceBy(defaultLimits.lifetimeMs);
+    clock.advance(defaultLimits.lifetimeMs);
     expect(access.identify(minted.token)).toBeUndefined();
     expect(expectOk(access.authenticate(minted.token))).toEqual({
       kind: "attach",
@@ -117,7 +114,7 @@ describe("access service: seat and attach tokens", () => {
     });
     expect(expectErr(access.authenticate(minted.token))).toEqual({ kind: "tokenUnknown" });
     expect(expectOk(access.authenticate(token))).toEqual({ kind: "seat", seat });
-    clock.advanceBy(1);
+    clock.advance(1);
     expect(expectErr(access.authenticate(unused.token))).toEqual({ kind: "attachTokenExpired" });
   });
 
@@ -127,7 +124,7 @@ describe("access service: seat and attach tokens", () => {
     const expiring = expectOk(access.mintAttachToken(mintCommand()));
     expect(access.identify("")).toBeUndefined();
     expect(access.identify("f".repeat(TOKEN_LENGTH))).toBeUndefined();
-    clock.advanceBy(defaultLimits.lifetimeMs + 1);
+    clock.advance(defaultLimits.lifetimeMs + 1);
     expect(expectErr(access.authenticate("deadbeef"))).toEqual({ kind: "tokenUnknown" });
     expect(expectErr(access.authenticate(expiring.token))).toEqual({ kind: "tokenUnknown" });
     expect(expectErr(access.authenticate(""))).toEqual({ kind: "tokenEmpty" });

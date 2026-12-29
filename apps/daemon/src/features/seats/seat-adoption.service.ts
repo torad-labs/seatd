@@ -3,7 +3,6 @@ import type { EpisodeId } from "#kernel/episode-id.ts";
 import { classificationOf, type SeatClassification } from "#kernel/seat-classification.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import type { StoredEpisode } from "./episode.repository.ts";
-import { NO_REPLY_FIELDS } from "./episode-extensions.port.ts";
 import type { SeatRecord, SpawnRequest } from "./seat.types.ts";
 import { killSeat } from "./seat-control.service.ts";
 import type { SeatCore, SeatGeneration, SeatRuntime } from "./seat-core.service.ts";
@@ -20,22 +19,14 @@ import { readSeatTag, type SeatTag } from "./seat-tag.policy.ts";
 import { endUnowned } from "./seat-unowned-end.service.ts";
 
 /*
- * Taking over, at start, the seats an earlier daemon left running in the terminal holder
- * (docs/architecture.md section 6.2). Each terminal's tag names its seat and token, the seat's open
- * episode is found by the seat and the pid, and the seat comes back live through the machine's
- * `adopted` event, which restores its token and rebuilds its screen and starts nothing.
+ * Taking over, at start, the seats an earlier daemon left running in the terminal holder. Each terminal's tag names its
+ * seat and token, the seat's open episode is found by the seat and the pid, and the seat comes back live through the
+ * machine's `adopted` event, which restores its token and rebuilds its screen and starts nothing.
  */
 
 /** The open episode of the seat whose process has this pid, as the run that spawned it recorded it. */
 function openEpisodeOf(core: SeatCore, seat: SeatName, pid: number): StoredEpisode | undefined {
-  const { episodes } = core.deps;
-  for (const open of episodes.listOpen().filter((episode) => episode.seat === seat)) {
-    const stored = episodes.get(open.id);
-    if (stored?.pid === pid) {
-      return stored;
-    }
-  }
-  return undefined;
+  return core.deps.episodes.openOf(seat).find((episode) => episode.pid === pid);
 }
 
 /**
@@ -54,10 +45,6 @@ function releaseUnowned(
   endUnowned(core, { taken, seat: unowned.seat });
 }
 
-/**
- * The spawn the seat's launch stands for, so a respawn starts it again; undefined for a tag an earlier release
- * wrote, which kept no launch.
- */
 function adoptedClassificationOf(tag: SeatTag, episode: StoredEpisode): SeatClassification {
   return classificationOf({
     kind: tag.launch?.kind ?? episode.kind,
@@ -66,6 +53,10 @@ function adoptedClassificationOf(tag: SeatTag, episode: StoredEpisode): SeatClas
   });
 }
 
+/**
+ * The spawn the seat's launch stands for, so a respawn starts it again; undefined for a tag an earlier release
+ * wrote, which kept no launch.
+ */
 function requestOf(tag: SeatTag, episode: StoredEpisode): SpawnRequest | undefined {
   if (tag.launch === undefined) {
     return undefined;
@@ -122,7 +113,6 @@ function runtimeOf(
     },
     process: taken.process,
     token: tag.token || undefined,
-    extensionFields: NO_REPLY_FIELDS,
     isScreenOpen: false,
     isFeeding: false,
     stopTimer: undefined,
@@ -195,7 +185,7 @@ function adoptTerminal(core: SeatCore, holding: SeatHolding, taken: TakenTermina
   const tag = readSeatTag(taken.terminal.tag);
   if (!tag.ok) {
     core.deps.isolation?.unrecognized(taken.process.holderInstance, taken.terminal.id);
-    // A record no reader understands is kept as written and reported (docs/agent-integration.md section 3.3).
+    // A record no reader understands is kept as written and reported.
     logger.warn("a held terminal's tag cannot be read; it is left held, untouched", {
       terminal: taken.terminal.id,
       pid: taken.terminal.pid,

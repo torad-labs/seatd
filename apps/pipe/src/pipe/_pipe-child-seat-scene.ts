@@ -1,8 +1,8 @@
 import type { Result } from "@seatd/protocol/protocol-result";
 import type { ObservedExit } from "@seatd/protocol/verb-kill-episode";
 import type { SeatRow } from "@seatd/protocol/verb-results-roster";
+import { isJsonRecord } from "../acp/acp-json.policy.ts";
 import { makeRow, parseEmittedFrames, stopTaskLine } from "./_pipe-child-seat-fixtures.ts";
-import { isPlainRecord } from "./pipe-child-seats.policy.ts";
 import { type ChildSeatClient, createChildSeatWatcher } from "./pipe-child-seats.service.ts";
 import { createStdoutRelay } from "./pipe-stdout-relay.service.ts";
 
@@ -44,16 +44,14 @@ function scene(delivery?: Delivery): Scene {
   if (delivery !== undefined) {
     daemon.resolve(delivery);
   }
-  const stdout = createStdoutRelay(
-    (bytes: Uint8Array): void => {
-      const frame = decoder.decode(bytes);
-      emitted.push(frame);
-      if (frame.includes("control_response")) {
-        answered.resolve();
-      }
-    },
-    { initialSessionId: "session" },
-  );
+  const relay = createStdoutRelay((bytes: Uint8Array): void => {
+    const frame = decoder.decode(bytes);
+    emitted.push(frame);
+    if (frame.includes("control_response")) {
+      answered.resolve();
+    }
+  });
+  const stdout = { ...relay, sessionId: (): string => "session" };
   const watcher = createChildSeatWatcher({
     source: {
       parentSeat: "parent",
@@ -93,7 +91,7 @@ function notifications(frames: readonly Record<string, unknown>[]): readonly Rec
 /** What Desktop was told of its Stop: one word for each answer. */
 function answersOf(frames: readonly Record<string, unknown>[]): readonly unknown[] {
   return frames.flatMap(({ type, response }) => {
-    if (type === "control_response" && isPlainRecord(response)) {
+    if (type === "control_response" && isJsonRecord(response)) {
       return [response.subtype];
     }
     return [];
@@ -106,5 +104,4 @@ function drawerOf(frames: readonly Record<string, unknown>[]): unknown {
 
 const UNREPORTED = "Seat no longer listed as running; its exit status was not reported";
 
-export type { Delivery, Scene };
 export { answersOf, drawerOf, ENDED_BY_SIGKILL, exitedWith, notifications, scene, TASK, UNREPORTED };

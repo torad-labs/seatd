@@ -1,5 +1,3 @@
-/** Pure parser for `seatd-pipe --read-v2 DIR [--after SEQ | --range A:B | --snapshot [SEQ]]`. */
-
 type ReadV2Mode =
   | { readonly mode: "after"; readonly cursorSeq: number }
   | { readonly mode: "range"; readonly fromSeq: number; readonly toSeq: number }

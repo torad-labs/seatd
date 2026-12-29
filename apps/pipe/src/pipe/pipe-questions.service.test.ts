@@ -1,11 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import {
-  askUserQuestionLine,
-  createScene,
-  desktopReplyLine,
-  TURN_LINE,
-  wireOf,
-} from "./_pipe-question-scene.ts";
+import { wireObject } from "../acp/acp-json.policy.ts";
+import { askUserQuestionLine, createScene, desktopReplyLine, TURN_LINE } from "./_pipe-question-scene.ts";
 import { createRelay } from "./pipe-relay.service.ts";
 
 describe("QuestionTracker allow flow", () => {
@@ -36,7 +31,7 @@ describe("QuestionTracker allow flow", () => {
       type: "control_response",
       response: {
         subtype: "success",
-        ...wireOf([["request_id", "req-q1"]]),
+        ...wireObject([["request_id", "req-q1"]]),
         response: {
           behavior: "allow",
           updatedInput: {
@@ -44,12 +39,12 @@ describe("QuestionTracker allow flow", () => {
             answers: { "Which model?": "Gemini 4 Carbon" },
             annotations: { "Which model?": { notes: "fast" } },
           },
-          ...wireOf([["toolUseID", "toolu_q1"]]),
+          ...wireObject([["toolUseID", "toolu_q1"]]),
         },
       },
     });
     expect(scene.toDesktop).toEqual([
-      JSON.stringify({ type: "control_cancel_request", ...wireOf([["request_id", "req-q1"]]) }),
+      JSON.stringify({ type: "control_cancel_request", ...wireObject([["request_id", "req-q1"]]) }),
     ]);
 
     const lateReply = desktopReplyLine("req-q1", "deny");
@@ -60,10 +55,10 @@ describe("QuestionTracker allow flow", () => {
 
 const bareQuestion = JSON.stringify({
   type: "control_request",
-  ...wireOf([["request_id", "req-bare"]]),
+  ...wireObject([["request_id", "req-bare"]]),
   request: {
     subtype: "can_use_tool",
-    ...wireOf([["tool_name", "AskUserQuestion"]]),
+    ...wireObject([["tool_name", "AskUserQuestion"]]),
     input: { questions: [] },
   },
 });
@@ -99,15 +94,15 @@ describe("QuestionTracker disambiguation and deny", () => {
     const rejection = { behavior: "deny", message: "The user declined to answer these questions." };
     const reply = (id: string, response: object): Record<string, unknown> => ({
       type: "control_response",
-      response: { subtype: "success", ...wireOf([["request_id", id]]), response },
+      response: { subtype: "success", ...wireObject([["request_id", id]]), response },
     });
     expect(scene.toChild.map((line) => JSON.parse(line))).toEqual([
-      reply("req-2", { ...rejection, ...wireOf([["toolUseID", "toolu_2"]]) }),
+      reply("req-2", { ...rejection, ...wireObject([["toolUseID", "toolu_2"]]) }),
       reply("req-bare", rejection),
     ]);
     expect(scene.toDesktop).toEqual(
       ["req-2", "req-bare"].map((id) =>
-        JSON.stringify({ type: "control_cancel_request", ...wireOf([["request_id", id]]) }),
+        JSON.stringify({ type: "control_cancel_request", ...wireObject([["request_id", id]]) }),
       ),
     );
   });

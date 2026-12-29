@@ -1,7 +1,7 @@
 import { Batches } from "../adapters/sqlite/batches.sqlite.ts";
 import { Endpoints } from "../adapters/sqlite/endpoints.sqlite.ts";
 import { type Link, type LinkCommand, Links } from "../adapters/sqlite/links.sqlite.ts";
-import { reactions } from "../adapters/sqlite/reactions.sqlite.ts";
+import { ReactionStore } from "../adapters/sqlite/reactions.sqlite.ts";
 import type { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
 import type { ChildResult } from "../run/child-result.types.ts";
 import type { Request } from "../run/reactions.policy.ts";
@@ -33,10 +33,10 @@ const MAX_DELAY = 2_147_483_647;
 class Attachments {
   private readonly store: WorkflowStore;
   private readonly managed: ReturnType<typeof runCoordinator>;
-  private readonly groups: BatchRunner | undefined;
+  private readonly groups: BatchRunner;
   private readonly batches: Batches;
   private readonly links: Links;
-  private readonly journal: ReturnType<typeof reactions>;
+  private readonly journal: ReactionStore;
   private readonly rows: Endpoints;
   private readonly signal: AbortSignal;
   private readonly pending = new Map<string, Promise<void>>();
@@ -45,14 +45,14 @@ class Attachments {
   constructor(
     store: WorkflowStore,
     managed: ReturnType<typeof runCoordinator>,
-    options: { signal: AbortSignal; failed(error: unknown): void; groups?: BatchRunner },
+    options: { signal: AbortSignal; groups: BatchRunner },
   ) {
     this.store = store;
     this.managed = managed;
     this.groups = options.groups;
     this.batches = new Batches(store);
     this.links = new Links(store);
-    this.journal = reactions(store);
+    this.journal = new ReactionStore(store);
     this.rows = new Endpoints(store);
     this.signal = options.signal;
     managed.bindAttachments(

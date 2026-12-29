@@ -23,10 +23,7 @@ const typeImport = (name: string, from: string): string => `import type { ${name
 const valueImport = (name: string, from: string): string => `import { ${name} } from "${from}";\n`;
 const uses = (name: string): string => `export type Uses = ${name};\n`;
 
-/**
- * The files of one tree. `probe` is a test extension: no extension ships, so this tree is what keeps the
- * rules for one honest.
- */
+/** The files of one tree, in which `probe` is a test extension. */
 const extensionTree = (): Record<string, string> => ({
   // What the extension may reach.
   [`${SRC}/kernel/kernel-value.ts`]: "export const kernelValue = 1;\n",
@@ -113,7 +110,7 @@ describe("the apps' own boundaries", () => {
   });
 });
 
-describe("the platform seam (macOS plan, milestone 01)", () => {
+describe("the platform seam", () => {
   test("only an app's composition/platform.ts and the platform test helper read which platform this is", async () => {
     const reads = "export const which = (): string => process.platform;\n";
     const findings = await astGrepFindings({
@@ -160,7 +157,7 @@ describe("the platform seam (macOS plan, milestone 01)", () => {
   });
 });
 
-describe("the host service contracts (macOS plan, milestone 05)", () => {
+describe("the host service contracts", () => {
   test("@seatd/host keeps I/O out of memory implementations and FFI inside platform folders", async () => {
     const reads = 'import { readFileSync } from "node:fs";\nexport const read = readFileSync;\n';
     const opens = 'import { dlopen } from "bun:ffi";\nexport const open = dlopen;\n';

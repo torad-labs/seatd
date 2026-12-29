@@ -6,7 +6,6 @@ import {
   handlerOf,
   type VerbContext,
   type VerbHandler,
-  type WaitingVerbContext,
   type WaitingVerbHandler,
   waitingHandlerOf,
 } from "#kernel/verb-handler.ts";
@@ -22,10 +21,7 @@ type ChannelsContext = VerbContext<ChannelsVerbPorts>;
  * whose connection closes first ends then, unsignaled, and no one hears it. A signaled answer hands the signal to
  * the connection, which delivers it by writing the reply or returns it to the channel when it cannot.
  */
-async function runWaitFor(
-  context: WaitingVerbContext<ChannelsVerbPorts>,
-  args: WaitForArguments,
-): Promise<WaitForAnswer> {
+async function runWaitFor(context: ChannelsContext, args: WaitForArguments): Promise<WaitForAnswer> {
   const end = await context.features.channels.wait(args.channel, {
     timeoutMs: args.timeoutMs,
     lifetime: context.connectionLost,

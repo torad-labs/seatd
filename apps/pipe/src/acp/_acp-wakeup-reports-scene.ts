@@ -3,7 +3,7 @@ import { createFakeAgy, ROSTER_RESULT, updateOf } from "./_acp-fake-connection.t
 import { createFakeWakeupWatch } from "./_acp-fake-stores.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { AgentAnswer, JsonRecord, WakeupTranscriptStep } from "./acp.types.ts";
-import { arrayField, isJsonRecord, wireObject } from "./acp-json.policy.ts";
+import { wireObject } from "./acp-json.policy.ts";
 import { runAcpSession } from "./acp-session.service.ts";
 import { parseWakeupStepsFromChunk } from "./acp-wakeup.policy.ts";
 import type { AgyNews } from "./agy-connection.types.ts";
@@ -126,21 +126,14 @@ async function twoAlikeTasks(): Promise<Scene> {
   });
   const wake = createFakeWakeupWatch();
   const harness = createSessionHarness({ argv: [], agy, wakeupWatch: wake.port });
-  const logs: string[] = [];
-  const deps = {
-    ...harness.deps,
-    log: (line: string): void => {
-      logs.push(line);
-    },
-  };
   const stdin = createLineStream();
-  const running = runAcpSession(deps, stdin.iterable);
+  const running = runAcpSession(harness.deps, stdin.iterable);
   stdin.push(controlLine("init-1", { subtype: "initialize" }));
   stdin.push({ type: "user", uuid: "u-1", message: { role: "user", content: "Run both" } });
   await waitUntil(() => harness.emitted.some((line) => line.type === "result"));
   return {
     emitted: harness.emitted,
-    logs,
+    logs: harness.logs,
     wake,
     holdTurn: async (): Promise<void> => {
       stdin.push({ type: "user", uuid: "u-2", message: { role: "user", content: "Keep going" } });
@@ -162,14 +155,6 @@ function endsOf(emitted: readonly JsonRecord[], taskId: string): readonly unknow
   return taskFrames(emitted, "task_notification", taskId).map((line) => line.status);
 }
 
-/** The rows Desktop was last told are running in the background. */
-function runningRows(emitted: readonly JsonRecord[]): readonly unknown[] {
-  const last = emitted.findLast((line) => line.subtype === "background_tasks_changed");
-  return arrayField(last, "tasks")
-    .filter(isJsonRecord)
-    .map((task) => task.task_id);
-}
-
 /** What the log holds of the messages that changed no task, and nothing else of them. */
 function loggedOf(logs: readonly string[]): readonly string[] {
   return logs.map((line) => {
@@ -186,7 +171,6 @@ export {
   type Line,
   loggedOf,
   messageStep,
-  runningRows,
   STRANGER,
   TASK_A,
   TASK_B,

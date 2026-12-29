@@ -1,3 +1,4 @@
+import { mergeFields } from "@seatd/pipe-plan/profile-fields";
 import { isJsonRecord, recordField } from "../acp/acp-json.policy.ts";
 import type { JsonRecord } from "../acp/acp-json.types.ts";
 import { forgetProblems } from "./check-conversation.policy.ts";
@@ -51,27 +52,11 @@ const SCENARIO_NAMES: readonly ScenarioName[] = [
   "startsSession",
 ];
 const ANCHORS: readonly Anchor[] = ["firstCommand", "background", "afterBackground", "ownCommand"];
-const UNSAFE_KEYS: ReadonlySet<string> = new Set(["__proto__", "constructor", "prototype"]);
 
 /** Every agent check that reads whole, by harness id, and what made any other one unusable. */
 interface AgentChecks {
   readonly checks: Readonly<Record<string, AgentCheck>>;
   readonly problems: readonly string[];
-}
-
-/** `patch` laid over `base` as a profiles file overrides a profile: objects merge, anything else replaces. */
-function mergeFields(base: JsonRecord, patch: JsonRecord): JsonRecord {
-  const merged: Record<string, JsonRecord[string]> = { ...base };
-  for (const [key, value] of Object.entries(patch)) {
-    if (!UNSAFE_KEYS.has(key)) {
-      const before = merged[key];
-      merged[key] = value;
-      if (isJsonRecord(value) && isJsonRecord(before)) {
-        merged[key] = mergeFields(before, value);
-      }
-    }
-  }
-  return merged;
 }
 
 /** What one profile's harness entry says of its check: a record to merge, null to remove it, or nothing. */
@@ -90,11 +75,8 @@ function overrideOf(harness: unknown): JsonRecord | null | undefined {
 }
 
 /** The check overrides a profiles file names, by harness id, later profiles laid over earlier ones. */
-function overridesIn(profiles: unknown): ReadonlyMap<string, JsonRecord | null> {
+function overridesIn(profiles: readonly JsonRecord[]): ReadonlyMap<string, JsonRecord | null> {
   const found = new Map<string, JsonRecord | null>();
-  if (!Array.isArray(profiles)) {
-    return found;
-  }
   for (const profile of profiles) {
     const harnesses = recordField(recordField(profile, "pipeHarnessMap"), "harnesses") ?? {};
     for (const [id, harness] of Object.entries(harnesses)) {
@@ -108,19 +90,6 @@ function overridesIn(profiles: unknown): ReadonlyMap<string, JsonRecord | null> 
     }
   }
   return found;
-}
-
-function builtInRaws(builtIn: unknown): Map<string, JsonRecord> {
-  const raws = new Map<string, JsonRecord>();
-  if (!isJsonRecord(builtIn)) {
-    return raws;
-  }
-  for (const [harness, raw] of Object.entries(builtIn)) {
-    if (isJsonRecord(raw)) {
-      raws.set(harness, raw);
-    }
-  }
-  return raws;
 }
 
 /** By harness, the names of the daemon's profile that ships it, as the built-in data gives them. */
@@ -231,8 +200,8 @@ function timesAndBoundsOf(reader: FieldReader): Pick<AgentCheck, "times" | "boun
 }
 
 /** The delete command the built-in data gives `harness`, which an override may not widen. */
-function shippedForgetOf(builtIn: unknown, harness: string): readonly string[] {
-  const raw = builtInRaws(builtIn).get(harness);
+function shippedForgetOf(builtIn: ReadonlyMap<string, JsonRecord>, harness: string): readonly string[] {
+  const raw = builtIn.get(harness);
   if (raw === undefined) {
     return [];
   }
@@ -275,8 +244,12 @@ function readAgentCheck(
 }
 
 /** The checks the built-in data and a profiles file's overrides give together. */
-function readAgentChecks(input: { readonly builtIn: unknown; readonly profiles: unknown }): AgentChecks {
-  const raws = builtInRaws(input.builtIn);
+function readAgentChecks(input: {
+  readonly builtIn: Readonly<Record<string, JsonRecord>>;
+  readonly profiles: unknown;
+}): AgentChecks {
+  const builtIn = new Map(Object.entries(input.builtIn));
+  const raws = new Map(builtIn);
   const accepted = acceptedProfiles(input.profiles, profileNamesOf(raws));
   for (const [harness, patch] of overridesIn(accepted.profiles)) {
     const before = raws.get(harness);
@@ -288,7 +261,7 @@ function readAgentChecks(input: { readonly builtIn: unknown; readonly profiles: 
   const checks: Record<string, AgentCheck> = {};
   const problems: string[] = [...accepted.problems];
   for (const [harness, raw] of raws) {
-    const read = readAgentCheck(harness, { raw, shippedForget: shippedForgetOf(input.builtIn, harness) });
+    const read = readAgentCheck(harness, { raw, shippedForget: shippedForgetOf(builtIn, harness) });
     problems.push(...read.problems);
     if (read.problems.length === 0) {
       checks[harness] = read.check;

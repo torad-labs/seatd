@@ -1,4 +1,5 @@
-import { type SafeRenderOptions, SafeRenderParser } from "./safe-render.policy.ts";
+import { SafeRenderParser } from "./safe-render.policy.ts";
+import { MAX_CONTROL_LENGTH, MAX_CSI_LENGTH } from "./terminal-units.policy.ts";
 
 /** What the `--safe` sanitizer's tests share: the control characters they build sequences from, and parsers to run them. */
 
@@ -16,11 +17,15 @@ export const C1_DCS = "\u0090";
 export const C1_OSC = "\u009d";
 export const C1_ST = "\u009c";
 
-/** A cap small enough for a few units to pass it, on a control string or on a CSI. */
-export const SMALL_CAP = 8;
+/** `text` over again until a control string that holds it, introducer and all, is past its cap. */
+export function pastTheControlCap(text: string): string {
+  return text.repeat(Math.ceil(MAX_CONTROL_LENGTH / text.length));
+}
 
-/** How many times a unit repeats to put a CSI past `SMALL_CAP`: its parameters then run twelve units or more. */
-export const CSI_REPEATS_PAST_THE_CAP = 12;
+/** `parameters` over again until a CSI that holds them, introducer and all, is past its cap. */
+export function pastTheCsiCap(parameters: string): string {
+  return parameters.repeat(Math.ceil(MAX_CSI_LENGTH / parameters.length));
+}
 
 /** The text a sequence leaves once the parser has taken in each of the pieces in turn, as chunks of a terminal's output. */
 export function renderInPieces(parser: SafeRenderParser, pieces: readonly string[]): string {
@@ -39,14 +44,11 @@ export interface ReportingParser {
   readonly reports: BlockedReport[];
 }
 
-/** A `--safe` parser, with the caps a test gives it, that keeps each drop it reports. */
-export function reportingParser(
-  limits: Pick<SafeRenderOptions, "maxCsiLength" | "maxControlLength"> = {},
-): ReportingParser {
+/** A `--safe` parser that keeps each drop it reports. */
+export function reportingParser(): ReportingParser {
   const reports: BlockedReport[] = [];
   const parser = new SafeRenderParser({
     isSafe: true,
-    ...limits,
     onBlocked: (family: string, length: number): void => {
       reports.push({ family, length });
     },

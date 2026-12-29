@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { createManualClock } from "#kernel/manual-clock.memory.ts";
+import { createManualClock } from "@seatd/host/manual-clock.memory";
 import { type ChannelService, createChannelService } from "./channels.service.ts";
 
 const DEADLINE_MS = 1000;

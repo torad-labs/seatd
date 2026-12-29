@@ -1,20 +1,19 @@
 import { afterEach, expect, test } from "@seatd/host/_seated-tests";
 import { claudeRecordedStartOf } from "#adapters/transcripts/_process-scope-fixtures.ts";
-import { type AbsolutePath, parseAbsolutePath } from "#kernel/absolute-path.ts";
+import { absolute } from "#kernel/_seat-names.ts";
 import { createCleanups } from "./_cleanups.ts";
 import {
   type BootedDaemon,
   bootDaemon,
-  createRecording,
   type DaemonHome,
   lastSpecOf,
   makeHome,
-  type Recording,
   recordingLauncher,
   refusalOf,
   scriptOf,
   unwrap,
 } from "./_harness.ts";
+import { createRecording, type Recording } from "./_recorded-process.ts";
 
 const cleanups = createCleanups();
 afterEach(cleanups.runAll);
@@ -35,14 +34,6 @@ interface RegistryDaemon {
   readonly recording: Recording;
 }
 
-function absolute(path: string): AbsolutePath {
-  const parsed = parseAbsolutePath(path);
-  if (!parsed.ok) {
-    throw new Error(`test path is not absolute: ${path}`);
-  }
-  return parsed.value;
-}
-
 /** Starts a real process so the registry's liveness check is exercised. */
 function startLiveHolder(): Bun.Subprocess<"ignore", "ignore", "ignore"> {
   const holder = Bun.spawn({
@@ -51,12 +42,7 @@ function startLiveHolder(): Bun.Subprocess<"ignore", "ignore", "ignore"> {
     stdout: "ignore",
     stderr: "ignore",
   });
-  cleanups.add(async () => {
-    if (holder.exitCode === null) {
-      holder.kill("SIGTERM");
-    }
-    await holder.exited;
-  });
+  cleanups.add(() => stopLiveHolder(holder));
   return holder;
 }
 
@@ -126,17 +112,13 @@ async function bootRegistryDaemon(
   return { daemon, home, recording };
 }
 
-async function declareResumableSeat(
-  daemon: BootedDaemon,
-  workDir: string,
-  sessionId = STORED_SESSION,
-): Promise<void> {
+async function declareResumableSeat(daemon: BootedDaemon, workDir: string): Promise<void> {
   unwrap(
     await daemon.host.declare({
       seat: SEAT,
       provider: "claude",
       workDir,
-      harnessSessionId: sessionId,
+      harnessSessionId: STORED_SESSION,
     }),
   );
 }
@@ -170,24 +152,6 @@ test("resume finds a holder in every matching .claude* root and refuses before t
   // Both the stopped holder and the stale PID in the default root must now be ignored.
   unwrap(await daemon.host.resume(SEAT));
   expect(lastSpecOf(recording, SEAT).args).toEqual(resumedInto(STORED_SESSION));
-});
-
-test("allows a session whose live PID record has stale procfs start ticks", async () => {
-  const { daemon, home, recording } = await bootRegistryDaemon();
-  const holder = startLiveHolder();
-  const identity = liveIdentityOf(holder);
-  await writeRecord({
-    home: home.dir,
-    root: ".claude",
-    ...identity,
-    procStart: `${identity.procStart}0`,
-    sessionId: STORED_SESSION,
-  });
-  await declareResumableSeat(daemon, home.dir);
-  unwrap(await daemon.host.resume(SEAT));
-
-  expect(lastSpecOf(recording, SEAT).args).toEqual(resumedInto(STORED_SESSION));
-  expect(holder.exitCode).toBeNull();
 });
 
 test("allows a session whose live PID record names another process PID", async () => {

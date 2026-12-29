@@ -1,27 +1,30 @@
 import { afterEach, describe, expect, setDefaultTimeout, test } from "@seatd/host/_seated-tests";
+import { createMemoryLogger, type MemoryLogger } from "@seatd/host/logger.memory";
 import { createUserManagerMemory, type UserManagerMemory } from "#features/daemon/user-manager.memory.ts";
-import type { MemoryTerminal } from "#features/seats/terminal-holder.memory.ts";
-import { createMemoryLogger, type MemoryLogger, type MemoryLogLine } from "#kernel/logger.memory.ts";
 import { awaitValue } from "./_awaits.ts";
 import { createCleanups } from "./_cleanups.ts";
+import { linesSaying, RESUMED, waitQuietly } from "./_drain-machine.ts";
 import { type BootedDaemon, drive, unwrap } from "./_harness.ts";
 import {
+  argsOf,
   awaitStamp,
   memoryHolder,
   memoryHolderRig,
   onlyOpenEpisode,
+  openTerminalsOf,
   pauseHolderSpawns,
   pendingRecovery,
   stampOf,
+  startPinnedClaude,
   terminalOf,
 } from "./_memory-holder-rig.ts";
 
 /*
  * The resume after a stop of the whole user manager, at a reboot, a shutdown or a logout, with the seats in a
- * memory terminal holder (15-fleet-commands.md section 2.5), over daemons booted one after another on the same
- * home and real database file, through the real socket and the real screen engine. The manager stops the
- * holder and every seat's scope beside the daemon, so the daemon ends its seats itself and records the stop,
- * and the next daemon resumes every seat that stop ended. A holder that crashed still resumes nothing.
+ * memory terminal holder, over daemons booted one after another on the same home and real database file,
+ * through the real socket and the real screen engine. The manager stops the holder and every seat's scope
+ * beside the daemon, so the daemon ends its seats itself and records the stop, and the next daemon resumes
+ * every seat that stop ended. A holder that crashed still resumes nothing.
  */
 
 // A test boots two daemons over one holder and drives each one's stop, which took over Bun's default 5 s under load.
@@ -35,40 +38,14 @@ const { freshHome, bootOver } = memoryHolderRig(cleanups);
 afterEach(cleanups.runAll);
 
 const SEAT = "builder-a";
-const RESUMED = "resumed the seats the graceful stop ended";
 const STOP_RECORDED =
   "the user manager is stopping as a whole; the seats end with this stop and resume at the next start";
-/** How many clock slices a test waits, after the next daemon serves, to see that nothing was started. */
-const QUIET_SLICES = 50;
 const SLICE_MS = 20;
-
-type Holder = ReturnType<typeof memoryHolder>;
-
-/** The arguments a terminal's process was started with, after its executable. */
-function argsOf(terminal: MemoryTerminal): readonly string[] {
-  return terminal.spawn.argv.slice(1);
-}
-
-function linesSaying(logger: MemoryLogger, message: string): readonly MemoryLogLine[] {
-  return logger.lines().filter((line) => line.message === message);
-}
-
-/** The terminals open in the holder's current life. */
-function openTerminalsOf(holder: Holder): readonly MemoryTerminal[] {
-  return holder.terminals.filter((terminal) => terminal.isOpen);
-}
-
-async function waitQuietly(daemon: BootedDaemon): Promise<void> {
-  for (let slice = 0; slice < QUIET_SLICES; slice += 1) {
-    daemon.root.clock.advance(SLICE_MS);
-    await Bun.sleep(1);
-  }
-}
 
 /** A daemon over a memory holder and user manager, with the claude seat declared and started, and the session its start pinned. */
 async function startedSeat(): Promise<{
   readonly daemon: BootedDaemon;
-  readonly holder: Holder;
+  readonly holder: ReturnType<typeof memoryHolder>;
   readonly userManager: UserManagerMemory;
   readonly logger: MemoryLogger;
   readonly pinned: string;
@@ -80,14 +57,7 @@ async function startedSeat(): Promise<{
   const userManager = createUserManagerMemory();
   const logger = createMemoryLogger();
   const daemon = await bootOver(home, holder, { logger, userManager });
-  unwrap(await daemon.host.declare({ seat: SEAT, provider: "claude", workDir: home.rootDir }));
-  const { pid } = unwrap(await daemon.host.start({ seat: SEAT }));
-  const args = argsOf(terminalOf(holder, pid));
-  const at = args.indexOf("--session-id");
-  const pinned = args[at + 1];
-  if (at < 0 || pinned === undefined) {
-    throw new Error(`the start pinned no session: ${args.join(" ")}`);
-  }
+  const { pid, pinned } = await startPinnedClaude(daemon, { holder, seat: SEAT, workDir: home.rootDir });
   return { daemon, holder, userManager, logger, pinned, pid, home };
 }
 

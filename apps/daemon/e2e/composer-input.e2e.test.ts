@@ -3,7 +3,8 @@ import { PASTE_CONFIRM_WINDOW_MS } from "#features/messaging/delivery.policy.ts"
 import type { ProcessSpec } from "#features/seats/seat-launcher.port.ts";
 import { awaitDelivery } from "./_awaits.ts";
 import { createCleanups } from "./_cleanups.ts";
-import { createRecording, drive, recordingLauncher, scriptOf, unwrap } from "./_harness.ts";
+import { drive, recordingLauncher, scriptOf, unwrap } from "./_harness.ts";
+import { createRecording } from "./_recorded-process.ts";
 import { CLEAR_SCREEN } from "./_terminal-codes.ts";
 
 const cleanups = createCleanups();
@@ -17,6 +18,7 @@ function frame(text: string): string {
 
 test("only fully dim suggestions allow repeated submits, and only while the profile recognizes them", async () => {
   const suggestion = frame("\u001b[2mSay hello again.\u001b[0m");
+  const nextSuggestion = frame("\u001b[2mSay goodbye.\u001b[0m");
   const drafts = new Map([
     ["typed", frame("Say hello again.")],
     ["partial", frame("Say \u001b[2mhello again.\u001b[0m")],
@@ -26,7 +28,7 @@ test("only fully dim suggestions allow repeated submits, and only while the prof
     launcher: recordingLauncher(recording, {
       scriptFor: (spec: ProcessSpec) =>
         scriptOf(
-          [frame(MESSAGE), suggestion, frame(MESSAGE), suggestion],
+          [frame(MESSAGE), nextSuggestion, frame(MESSAGE), nextSuggestion],
           drafts.get(spec.owner.seat) ?? suggestion,
         )(spec),
     }),
@@ -44,6 +46,8 @@ test("only fully dim suggestions allow repeated submits, and only while the prof
       await drive(daemon.root, daemon.host.submit({ seat: "suggestion", text: MESSAGE })),
     );
     expect(receipt).toMatchObject({ isSubmitted: true, attempts: 1 });
+    // The hash is of the screen the submit ended on, not of the one it found or pasted into.
+    expect(unwrap(await daemon.host.readScreen("suggestion"))).toMatchObject({ hash: receipt.screenHash });
   }
   const beforeReload = [...recording.typedInto("suggestion")];
   await Bun.write(

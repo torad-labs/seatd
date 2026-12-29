@@ -13,10 +13,9 @@ function evalBinaryMath(op: "add" | "sub" | "mul", left: StateValue, right: Stat
   return left * right;
 }
 
-function evalNumericCmp(op: "gt" | "gte" | "lt" | "lte", left: StateValue, right: StateValue): boolean {
-  if (typeof left !== "number" || typeof right !== "number") {
-    return false;
-  }
+type Comparison = "gt" | "gte" | "lt" | "lte";
+
+function compareOrdered(op: Comparison, left: string | number, right: string | number): boolean {
   if (op === "gt") {
     return left > right;
   }
@@ -29,6 +28,10 @@ function evalNumericCmp(op: "gt" | "gte" | "lt" | "lte", left: StateValue, right
   return left <= right;
 }
 
+function evalNumericCmp(op: Comparison, left: StateValue, right: StateValue): boolean {
+  return typeof left === "number" && typeof right === "number" && compareOrdered(op, left, right);
+}
+
 function scalar(value: StateValue, op: string): Scalar | null {
   if (value !== null && typeof value === "object") {
     throw new Error(`Expected scalar operands for ${op}`);
@@ -36,20 +39,7 @@ function scalar(value: StateValue, op: string): Scalar | null {
   return value;
 }
 
-function compareStrings(op: "lt" | "lte" | "gt" | "gte", left: string, right: string): boolean {
-  if (op === "lt") {
-    return left < right;
-  }
-  if (op === "lte") {
-    return left <= right;
-  }
-  if (op === "gt") {
-    return left > right;
-  }
-  return left >= right;
-}
-
-function scalarOperation(op: "add" | "lt" | "lte" | "gt" | "gte", a: StateValue, b: StateValue): Scalar {
+function scalarOperation(op: "add" | Comparison, a: StateValue, b: StateValue): Scalar {
   const left = scalar(a, op);
   const right = scalar(b, op);
   // Paths and indexes use null for missing data. It is not a numeric zero.
@@ -66,7 +56,7 @@ function scalarOperation(op: "add" | "lt" | "lte" | "gt" | "gte", a: StateValue,
     return Number(left) + Number(right);
   }
   if (typeof left === "string" && typeof right === "string") {
-    return compareStrings(op, left, right);
+    return compareOrdered(op, left, right);
   }
   return evalNumericCmp(op, Number(left), Number(right));
 }

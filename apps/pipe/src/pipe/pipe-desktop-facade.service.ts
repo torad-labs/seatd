@@ -13,12 +13,11 @@ import {
   clientOfSeatd,
   createChildSeatWatcher,
 } from "./pipe-child-seats.service.ts";
-import type { DesktopOutput, DesktopRecord } from "./pipe-desktop.port.ts";
 import { createDesktopCalls, type DesktopCalls } from "./pipe-desktop-calls.service.ts";
 import type { DesktopMcpChannel } from "./pipe-desktop-control.service.ts";
 import { createFleetReport, type FleetReport } from "./pipe-fleet-report.service.ts";
 import { createModeWatch, launchModes, type ModeWatch } from "./pipe-mode-watch.service.ts";
-import { initialProgramOf } from "./pipe-model-switch.policy.ts";
+import { launchedProgramOf } from "./pipe-model-switch.policy.ts";
 import type { ChildStartedOptions, SwitchWork } from "./pipe-model-switch-swap.types.ts";
 import type { RequestAnswer } from "./pipe-open-turn.policy.ts";
 import { createOpenTurnWatch, type OpenTurnWatch } from "./pipe-open-turn.service.ts";
@@ -31,7 +30,6 @@ import { createStartGate } from "./pipe-start-gate.service.ts";
 import type { StartGate } from "./pipe-start-gate.types.ts";
 import { type LateStart, lateStartOf } from "./pipe-start-late.service.ts";
 import { notesSessionsOf } from "./pipe-start-launch.policy.ts";
-import type { JsonObject } from "./pipe-start-model.policy.ts";
 import { createStdoutRelay, type StdoutRelay, type SwitchStdoutRelay } from "./pipe-stdout-relay.service.ts";
 import { createSwitchWork } from "./pipe-switch-work.service.ts";
 
@@ -77,7 +75,6 @@ function createChildSeatSource(registration: Registration): ChildSeatSource {
 }
 
 function buildDesktopFacade(input: {
-  readonly desktop: DesktopOutput;
   readonly stdout: StdoutRelay;
   readonly openTurn: OpenTurnWatch;
   readonly calls: DesktopCalls;
@@ -90,7 +87,7 @@ function buildDesktopFacade(input: {
   readonly settings: AcceptedSettings;
   readonly work: SwitchWork;
 }): DesktopOutputFacade {
-  const { desktop, stdout, openTurn, calls, gate, questions, baseChildSeats, modes, settings, work } = input;
+  const { stdout, openTurn, calls, gate, questions, baseChildSeats, modes, settings, work } = input;
   return {
     childSeats: {
       ...baseChildSeats,
@@ -102,14 +99,7 @@ function buildDesktopFacade(input: {
         baseChildSeats.stop();
       },
     },
-    desktopMcp: {
-      bridge: desktop.startSession,
-      forwardMcp: (
-        serverName: string,
-        message: DesktopRecord,
-        callOptions?: { readonly timeoutMs?: number },
-      ): Promise<JsonObject | undefined> => calls.forward(serverName, message, callOptions),
-    },
+    desktopMcp: { forwardMcp: calls.forward },
     questions,
     openTurn,
     stdout,
@@ -146,12 +136,7 @@ function buildDesktopFacade(input: {
 
 /** The program's own launch arguments, whichever program the launch names: plain, or a translator standing in. */
 function programArgsOf(registration: Registration): readonly string[] {
-  const [firstSwitch] = modelSwitchesOf(registration.plan);
-  if (firstSwitch === undefined) {
-    return registration.args;
-  }
-  const { executable, args } = registration;
-  return initialProgramOf({ executable, args, standInFlag: firstSwitch.standInFlag }).plainArgs;
+  return launchedProgramOf(modelSwitchesOf(registration.plan), registration).plainArgs;
 }
 
 /** The launcher's start gate, which answers the program's `start_session` calls and reads the seat's mode watch. */
@@ -221,7 +206,6 @@ function createDesktopOutputFacade(
   if (hostSession === undefined || desktop === undefined) {
     return undefined;
   }
-  const { frames } = desktop;
   const fleet = fleetReportOf(deps, registration);
   const work = createSwitchWork(() => ({ stdout, questions, late }));
   const stdout = createStdoutRelay(desktop.write, {
@@ -231,7 +215,6 @@ function createDesktopOutputFacade(
     onWorkChanged: work.changed,
   });
   const openTurn = createOpenTurnWatch(stdout, {
-    frames,
     onTurn: (isOpen: boolean): void => {
       fleet?.onTurn(isOpen);
       late?.onTurn(isOpen);
@@ -252,7 +235,7 @@ function createDesktopOutputFacade(
   });
   const gate = startGateOf({ deps, hostSession, args, calls, stdout, openTurn, modes, settings });
   const late = lateStartOf(deps, { registration, hostSession, args, calls, stdout });
-  const questions = createQuestionTracker({ bridge: desktop.startSession, frames, stdout, openTurn });
+  const questions = createQuestionTracker({ stdout, openTurn });
   openTurn.attach(firstChild);
   const baseChildSeats = createChildSeatWatcher({
     source: createChildSeatSource(registration),
@@ -260,7 +243,6 @@ function createDesktopOutputFacade(
     onError: deps.err,
   });
   return buildDesktopFacade({
-    desktop,
     stdout,
     openTurn,
     calls,

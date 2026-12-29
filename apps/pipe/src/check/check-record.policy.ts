@@ -40,16 +40,11 @@ function conversationJson(conversation: ConversationMark | undefined): JsonValue
 }
 
 function conversationOf(raw: JsonRecord | undefined): ConversationMark | undefined {
-  const id = stringField(raw, "id");
   const isRemoved = raw?.isRemoved;
   if (typeof isRemoved !== "boolean") {
     return undefined;
   }
-  // A conversation never named was never deleted: a mark that says otherwise is not read.
-  if (id === undefined && isRemoved === true) {
-    return undefined;
-  }
-  return { id, isRemoved, reason: stringField(raw, "reason") };
+  return { id: stringField(raw, "id"), isRemoved, reason: stringField(raw, "reason") };
 }
 
 function onlyJson(only: readonly QuestionId[] | undefined): JsonValue {
@@ -197,4 +192,5 @@ export {
   isSameFile,
   readRecordLine,
   recordLineOf,
+  TRIGGERS,
 };

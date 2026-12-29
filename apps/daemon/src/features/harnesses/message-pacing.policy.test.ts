@@ -1,18 +1,6 @@
 import { expect, test } from "bun:test";
+import { parsedOne } from "./_parsed-profile.ts";
 import { parseConfiguredProfiles } from "./configured-profile.policy.ts";
-import type { HarnessProfile } from "./harness.types.ts";
-
-function parsedOne(profile: unknown): HarnessProfile {
-  const parsed = parseConfiguredProfiles(JSON.stringify([profile]));
-  if (!parsed.ok) {
-    throw new Error(parsed.error);
-  }
-  const [only] = parsed.value;
-  if (only === undefined) {
-    throw new Error("no profile parsed");
-  }
-  return only;
-}
 
 test("optional message pacing preserves fractional intervals and zero duplicate windows, ignoring future keys", () => {
   const tool = { provider: "quill", executable: "quill" };
@@ -35,17 +23,17 @@ function refusal(field: string, value: string): string {
 }
 
 test("zero is legal only for a duplicate window, and neither timer accepts infinity", () => {
-  const interval = "messagePacing.minIntervalMs must be a positive finite";
+  const interval = "messagePacing.minIntervalMs must be a number above 0";
   expect(refusal("minIntervalMs", "-1")).toContain(interval);
   expect(refusal("minIntervalMs", "0")).toContain(interval);
   expect(refusal("minIntervalMs", "1e400")).toContain(interval);
-  const window = "messagePacing.duplicateWindowMs must be a finite nonnegative";
+  const window = "messagePacing.duplicateWindowMs must be 0 or a number above it";
   expect(refusal("duplicateWindowMs", "-1")).toContain(window);
   expect(refusal("duplicateWindowMs", "1e400")).toContain(window);
 });
 
-test("unlike a time interval, the outstanding count must be a positive safe integer", () => {
-  const error = "messagePacing.maxOutstanding must be a positive safe integer";
+test("unlike a time interval, the outstanding count must be a whole number", () => {
+  const error = "messagePacing.maxOutstanding must be a whole number above 0";
   expect(refusal("maxOutstanding", "0")).toContain(error);
   expect(refusal("maxOutstanding", "1.5")).toContain(error);
   expect(refusal("maxOutstanding", "9007199254740992")).toContain(error);

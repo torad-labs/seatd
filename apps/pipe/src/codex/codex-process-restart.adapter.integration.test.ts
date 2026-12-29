@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { controlLine } from "../acp/_acp-fake.ts";
-import { bytesOfReadable, linesOfBytes } from "../acp/acp-files.adapter.ts";
+import { linesOfBytes } from "../acp/acp-files.adapter.ts";
+import { readUntil } from "./_codex-bridge-lines.ts";
 
 /*
  * A connector change through the real bridge and real processes: the Codex running is ended, and only once it has gone
@@ -25,17 +26,6 @@ for await (const line of console) {
   }
 }
 `;
-
-async function readUntil(lines: AsyncIterator<string>, text: string): Promise<string> {
-  const next = await lines.next();
-  if (next.done === true) {
-    throw new Error(`the bridge ended before writing ${text}`);
-  }
-  if (next.value.includes(text)) {
-    return next.value;
-  }
-  return readUntil(lines, text);
-}
 
 interface Bridge {
   readonly home: string;
@@ -63,7 +53,7 @@ async function withBridge(use: (bridge: Bridge) => Promise<void>): Promise<void>
     stdout: "pipe",
     stderr: "ignore",
   });
-  const lines = linesOfBytes(bytesOfReadable(bridge.stdout));
+  const lines = linesOfBytes(bridge.stdout);
   try {
     await use({
       home,

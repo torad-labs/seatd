@@ -1,23 +1,21 @@
-import { createSeatdClient, type SeatdClient } from "@seatd/client/seatd-client";
 import type { DeliveryStatusResult } from "@seatd/protocol/verb-results-messaging";
-import { createTestRoot, type TestRoot } from "#composition/test-root.ts";
 import { testHomeOf } from "#composition/test-root-home.ts";
 import { PASTE_CONFIRM_WINDOW_MS } from "#features/messaging/delivery.policy.ts";
-import { type AbsolutePath, parseAbsolutePath } from "#kernel/absolute-path.ts";
+import { absolute } from "#kernel/_seat-names.ts";
+import type { AbsolutePath } from "#kernel/absolute-path.ts";
 import { awaitDelivery } from "./_awaits.ts";
 import { createCleanups } from "./_cleanups.ts";
 import { fleetSettingsOf } from "./_fleet-settings.ts";
 import {
-  createRecording,
+  type BootedDaemon,
+  bootDaemon,
   type DaemonHome,
-  drive,
   makeHome,
-  type Recording,
   type RecordingLauncherOptions,
   recordingLauncher,
   unwrap,
 } from "./_harness.ts";
-import { connectHostWhenReady, watchExit } from "./_host-ready.ts";
+import { createRecording, type Recording } from "./_recorded-process.ts";
 import { CLEAR_SCREEN } from "./_terminal-codes.ts";
 
 /**
@@ -36,35 +34,11 @@ const ADVANCE_SLICE_MS = 500;
 const BEFORE_WINDOW_END_MS = 1000;
 /** The slice `advanceSlices` moves the clock by. */
 const CLOCK_SLICE_MS = 20;
-function absolute(raw: string): AbsolutePath {
-  const parsed = parseAbsolutePath(raw);
-  if (!parsed.ok) {
-    throw new Error(`test path refused: ${raw}`);
-  }
-  return parsed.value;
-}
 
-/** A daemon stopped once however many times it is asked to. */
-function stopOnce(root: TestRoot, host: SeatdClient, exited: Promise<number>): () => Promise<number> {
-  let stopped: Promise<number> | undefined;
-  return (): Promise<number> => {
-    stopped ??= (async (): Promise<number> => {
-      host.close();
-      root.signals.raise("SIGTERM");
-      const code = await drive(root, exited);
-      await root[Symbol.asyncDispose]();
-      return code;
-    })();
-    return stopped;
-  };
-}
-
-/** Boots a daemon over a home and connects the host once its token answers a handshake. */
+/** Boots a daemon over a home, its seats recorded and its settings the fleet's. */
 async function bootFleet(home: DaemonHome, options: FleetBootOptions): Promise<FleetDaemon> {
   const recording = options.recording ?? createRecording();
-  const root = await createTestRoot({
-    rootDir: home.rootDir,
-    providerBinDir: home.providerBinDir,
+  const daemon = await bootDaemon(home, {
     launcher: recordingLauncher(recording, {
       scriptFor: options.scriptFor,
       firstPid: options.firstPid ?? FIRST_SIM_PID,
@@ -77,18 +51,7 @@ async function bootFleet(home: DaemonHome, options: FleetBootOptions): Promise<F
       transcriptHomeDir: options.transcriptHomeDir ?? testHomeOf(home.rootDir),
     }),
   });
-  const exited = root.run();
-  const { host, token } = await connectHostWhenReady(root, watchExit(exited));
-  return {
-    home,
-    root,
-    host,
-    recording,
-    exited,
-    connect: async (): Promise<SeatdClient> =>
-      unwrap(await createSeatdClient({ socketPath: root.config.socketPath, token })),
-    stop: stopOnce(root, host, exited),
-  };
+  return { ...daemon, recording };
 }
 
 /** A working folder for a seat, and the folder the harness transcripts live under. */
@@ -117,17 +80,8 @@ const NEIGHBOUR_SESSION = "9e41b3f0-neighbour-session";
 const FAST_TEST_TIMEOUT_MS = 30_000;
 const SLOW_TEST_TIMEOUT_MS = 60_000;
 
-export interface FleetDaemon {
-  readonly home: DaemonHome;
-  readonly root: TestRoot;
-  readonly host: SeatdClient;
+export interface FleetDaemon extends BootedDaemon {
   readonly recording: Recording;
-  /** The daemon's life; settles with its exit code. */
-  readonly exited: Promise<number>;
-  /** Another connection on the host token. */
-  connect(): Promise<SeatdClient>;
-  /** Raises SIGTERM, drives the manual clock until the daemon exits, and disposes the root. */
-  stop(): Promise<number>;
 }
 
 export interface FleetBootOptions {
@@ -228,7 +182,7 @@ export async function advanceTo(daemon: FleetDaemon, targetMs: number): Promise<
 }
 
 /** Advances the manual clock a fixed number of slices, yielding to real I/O between them. */
-export async function advanceSlices(daemon: FleetDaemon, slices: number): Promise<void> {
+export async function advanceSlices(daemon: Pick<BootedDaemon, "root">, slices: number): Promise<void> {
   for (let slice = 0; slice < slices; slice += 1) {
     daemon.root.clock.advance(CLOCK_SLICE_MS);
     await Bun.sleep(1);
@@ -251,7 +205,6 @@ export async function acrossConfirmWindow(
 
 export {
   ACTUATED_OR_TERMINAL,
-  absolute,
   BUILDER_SESSION,
   DELIVERY_SCRIPT,
   FAST_TEST_TIMEOUT_MS,

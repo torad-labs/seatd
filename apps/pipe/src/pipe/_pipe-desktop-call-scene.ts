@@ -1,43 +1,79 @@
-import { pipeBindings } from "../composition/pipe-bindings.ts";
-import type { DesktopRecord } from "./pipe-desktop.port.ts";
+import { isJsonRecord, recordField, stringField, wireObject } from "../acp/acp-json.policy.ts";
+import type { JsonRecord } from "../acp/acp-json.types.ts";
+import {
+  createPipeControl,
+  type PipeControlOptions,
+  type PipeControlRunner,
+} from "./pipe-control.service.ts";
+import { createDesktopCalls, type DesktopCalls } from "./pipe-desktop-calls.service.ts";
 
-/* Desktop's side of a control call in tests: the reply it writes back, and what the launcher sent it. */
+/* A pipe control that calls Desktop in tests: what the launcher sent it, and the reply it writes back. */
 
-function mcpReplyLine(requestId: string, mcpResponse: DesktopRecord): string {
-  const bridge = pipeBindings.process.desktop.startSession;
+interface DesktopCallScene {
+  readonly control: PipeControlRunner;
+  readonly interceptor: DesktopCalls;
+  readonly toDesktop: string[];
+  readonly errors: string[];
+}
+
+/** Calls are numbered (`u-1`, `u-2`), so that a late answer to one is told from the answer to the next. */
+function desktopCallScene(
+  options?: Pick<PipeControlOptions, "relay" | "desktopTimeoutMs" | "timer">,
+): DesktopCallScene {
+  const toDesktop: string[] = [];
+  const errors: string[] = [];
+  let calls = 0;
+  const interceptor = createDesktopCalls({
+    onError: (message: string): number => errors.push(message),
+    writeToDesktop: (line: string): number => toDesktop.push(line),
+    uuid: (): string => {
+      calls += 1;
+      return `u-${calls}`;
+    },
+  });
+  const control = createPipeControl({
+    ...options,
+    desktopMcp: { forwardMcp: interceptor.forward },
+    uuid: (): string => "test",
+  });
+  return { control, interceptor, toDesktop, errors };
+}
+
+function mcpReplyLine(requestId: string, mcpResponse: JsonRecord): string {
   return JSON.stringify({
     type: "control_response",
     response: {
       subtype: "success",
-      ...bridge.wireObject([["request_id", requestId]]),
-      response: bridge.wireObject([["mcp_response", mcpResponse]]),
+      ...wireObject([["request_id", requestId]]),
+      response: wireObject([["mcp_response", mcpResponse]]),
     },
   });
 }
 
 function parseSentMcp(raw: string): {
   readonly requestId: string;
+  readonly rpcId: string | undefined;
   readonly subtype: string | undefined;
   readonly serverName: string | undefined;
   readonly toolName: string | undefined;
-  readonly toolArgs: DesktopRecord | undefined;
+  readonly toolArgs: JsonRecord | undefined;
 } {
-  const bridge = pipeBindings.process.desktop.startSession;
   const parsed: unknown = JSON.parse(raw);
-  if (!bridge.isJsonRecord(parsed)) {
+  if (!isJsonRecord(parsed)) {
     throw new Error("expected JSON record");
   }
-  const requestId = bridge.stringField(parsed, "request_id") ?? "";
-  const request = bridge.recordField(parsed, "request");
-  const message = bridge.recordField(request, "message");
-  const params = bridge.recordField(message, "params");
+  const requestId = stringField(parsed, "request_id") ?? "";
+  const request = recordField(parsed, "request");
+  const message = recordField(request, "message");
+  const params = recordField(message, "params");
   return {
     requestId,
-    subtype: bridge.stringField(request, "subtype"),
-    serverName: bridge.stringField(request, "server_name"),
-    toolName: bridge.stringField(params, "name"),
-    toolArgs: bridge.recordField(params, "arguments"),
+    rpcId: stringField(message, "id"),
+    subtype: stringField(request, "subtype"),
+    serverName: stringField(request, "server_name"),
+    toolName: stringField(params, "name"),
+    toolArgs: recordField(params, "arguments"),
   };
 }
 
-export { mcpReplyLine, parseSentMcp };
+export { desktopCallScene, mcpReplyLine, parseSentMcp };

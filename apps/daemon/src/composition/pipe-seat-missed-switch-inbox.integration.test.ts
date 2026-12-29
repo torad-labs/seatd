@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { listenerOf, message } from "#features/messaging/_turn-queue-world.ts";
+import { takeLine } from "#features/seats/_pipe-take.ts";
 import { PIPE_HOLD_MS } from "#features/seats/seat-pipe-input.service.ts";
 import { pipeInboxOf, type Rig, WORDS, withRig } from "./_pipe-inbox-rig.ts";
 import {
@@ -116,7 +117,8 @@ test("a daemon started since the switch takes what was sent before it for the pr
     const carried = { replacement: 1, conversationSince };
     const { next } = await registeredWith(restarted, { ...seat, pid: CALLER_PID }, carried);
     const { inputs } = next.seats.pipes;
-    const asking = inputs.take(SEAT, {
+    const asking = takeLine(inputs, {
+      seat: SEAT,
       token: seat.plan.token,
       written: undefined,
       ...TARGET_B,

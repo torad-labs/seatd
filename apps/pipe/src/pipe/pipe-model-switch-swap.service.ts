@@ -1,12 +1,8 @@
 import { err as errOf, ok, type Result } from "@seatd/protocol/protocol-result";
+import { messageOf } from "@seatd/protocol/thrown-error";
 import type { PipeModelSwitch } from "@seatd/protocol/verb-pipe-seat-results";
 import { stopAbandonedChild, stopOutgoingChild } from "./pipe-child-stop.service.ts";
-import {
-  nativeAdapterOf,
-  replacementArgvOf,
-  rollbackArgvOf,
-  usesAgyMode,
-} from "./pipe-model-launch.policy.ts";
+import { nativeAdapterOf, replacementArgvOf, usesAgyMode } from "./pipe-model-launch.policy.ts";
 import { awaitAnswer } from "./pipe-model-switch-answer.service.ts";
 import {
   abortIfSignalled,
@@ -29,7 +25,6 @@ import type {
 } from "./pipe-model-switch-swap.types.ts";
 import type { ReplacedBy } from "./pipe-open-turn-words.policy.ts";
 import type { RelaySink, SwapResult } from "./pipe-relay.types.ts";
-import { describeError } from "./pipe-relay-framing.policy.ts";
 import type { ChildExit, PipeChild } from "./pipe-run.types.ts";
 import { arrivalIn } from "./pipe-scope.service.ts";
 
@@ -54,10 +49,23 @@ interface StartFailure {
   readonly exit: ChildExit | undefined;
 }
 
+/** The scope that cancels a program started as `argv`: a random one for an `agy` translator, none for any other. */
+function newCancelScope(
+  state: Pick<SwitchState, "deps" | "wrapper">,
+  argv: readonly string[],
+  switches: readonly PipeModelSwitch[],
+): string | undefined {
+  if (usesAgyMode(argv.slice(state.wrapper.length), { self: state.deps.self(), switches })) {
+    return crypto.randomUUID();
+  }
+  return undefined;
+}
+
 async function tryStartChild(
   state: SwitchState,
   options: ChildStart,
 ): Promise<Result<StartSuccess, StartFailure>> {
+  const switches = [options.targetSwitch].filter((route) => route !== undefined);
   let spawned: PipeChild | undefined;
   try {
     spawned = state.deps.start(toldArgvOf(state, options), {
@@ -65,11 +73,7 @@ async function tryStartChild(
       env: state.env,
       isRelayed: true,
       isCandidate: true,
-      nativeAdapter: nativeAdapterOf(
-        options.argv.slice(state.wrapper.length),
-        state.deps.self(),
-        [options.targetSwitch].filter((route) => route !== undefined),
-      ),
+      nativeAdapter: nativeAdapterOf(options.argv.slice(state.wrapper.length), state.deps.self(), switches),
       isStdoutRelayed: state.isStdoutRelayed,
     });
     state.spawningChild = spawned;
@@ -94,21 +98,15 @@ async function tryStartChild(
         exit: await stopAbandonedChild(state.deps, spawned),
       });
     }
-    let cancelScope: string | undefined;
-    const target = options.targetSwitch;
-    if (
-      target !== undefined &&
-      usesAgyMode(options.argv.slice(state.wrapper.length), { self: state.deps.self(), switches: [target] })
-    ) {
-      cancelScope = crypto.randomUUID();
-    }
+    // The target alone: a rollback can go to a translator the refreshed switches no longer hold.
+    const cancelScope = newCancelScope(state, options.argv, switches);
     return ok({ child: spawned, input: spawned.input, cancelScope });
   } catch (error: unknown) {
     let exit: ChildExit | undefined;
     if (spawned !== undefined) {
       exit = await stopAbandonedChild(state.deps, spawned);
     }
-    return errOf({ reason: describeError(error), exit });
+    return errOf({ reason: messageOf(error), exit });
   } finally {
     state.spawningChild = undefined;
   }
@@ -242,9 +240,9 @@ async function rollBack(
   await state.openTurn?.untilOutputRead();
   const prevFresh = await isFreshSessionFor(state, previous.previousSwitch);
   const previousModel = state.settings.model();
-  const prevArgv = rollbackArgvOf(nextLaunchOf(state), {
+  const prevArgv = replacementArgvOf(nextLaunchOf(state), {
     model: previousModel,
-    previousSwitch: previous.previousSwitch,
+    nextSwitch: previous.previousSwitch,
     isFreshSession: prevFresh,
   });
   await abortIfSignalled(state);
@@ -308,4 +306,4 @@ async function executeModelSwap(state: SwitchState, request: SwapRequest): Promi
   });
 }
 
-export { executeModelSwap };
+export { executeModelSwap, newCancelScope };

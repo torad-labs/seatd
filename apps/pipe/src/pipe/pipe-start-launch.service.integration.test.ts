@@ -1,5 +1,4 @@
 import { expect, test } from "bun:test";
-import { pipeBindings } from "../composition/pipe-bindings.ts";
 import { asDesktop } from "./_pipe-desktop.ts";
 import { inScene, PROGRAM, until } from "./_pipe-scene.ts";
 import {
@@ -26,18 +25,19 @@ import {
 } from "./_pipe-start-scene.ts";
 import { cliArgv, desktopInputOf, switchPlan, TRANSLATOR, wireHost } from "./_pipe-switch-scene.ts";
 import { BRIEF, INITIALIZE } from "./_pipe-turn-scene.ts";
+import { modelOfArgs } from "./pipe-model-switch.policy.ts";
 import { runPipe } from "./pipe-run.service.ts";
+import { effortOfArgs } from "./pipe-start-model.policy.ts";
 import { createMemoryStartRecords } from "./pipe-start-records.memory.ts";
 import type { StartRecordStore } from "./pipe-start-records.port.ts";
 
 /*
- * A session Claude Desktop starts for a `start_session` call that asked for a model Desktop dropped
- * (32-pipe-seats.md section 2.1), driven through the whole launcher: Desktop launches it on the asking session's
- * model, and its launcher, finding what the call asked addressed to it, starts the program for the model asked
- * instead, before its first turn. Its brief reaches that one program once: nothing is stopped, cleared or sent again.
+ * A session Claude Desktop starts for a `start_session` call that asked for a model Desktop dropped, driven through
+ * the whole launcher: Desktop launches it on the asking session's model, and its launcher, finding what the call
+ * asked addressed to it, starts the program for the model asked instead, before its first turn. Its brief reaches
+ * that one program once: nothing is stopped, cleared or sent again.
  */
 
-/** Longer than the 300 seconds the removed repair watched a card for. */
 const TEN_MINUTES_MS = 600_000;
 
 interface Started {
@@ -63,7 +63,7 @@ async function startChild(
     { pipeSpawn: switchPlan(PROGRAM, options.planned ?? args, { modelSwitches: SWITCHES }) },
     async ({ daemon, host, deps, lines }) => {
       wireHost(host);
-      const desktop = asDesktop(deps, { session: CHILD, bridge: pipeBindings.process.desktop });
+      const desktop = asDesktop(deps, { session: CHILD });
       const childDeps = {
         ...desktop.deps,
         env: { ...desktop.deps.env, ...env },
@@ -92,14 +92,6 @@ async function startChild(
   return started;
 }
 
-function modelOf(argv: readonly string[]): string | undefined {
-  return argv.find((arg) => arg.startsWith("--model="))?.slice("--model=".length);
-}
-
-function effortOf(argv: readonly string[]): string | undefined {
-  return argv.find((arg) => arg.startsWith("--effort="))?.slice("--effort=".length);
-}
-
 test("the first launch routes one brief to the requested provider and claims the same model", async () => {
   for (const [picked, askerModel, model, runsOn, entry] of [
     [FABLE_LAUNCH, FABLE, NEON, NEON, "--agy"],
@@ -116,7 +108,7 @@ test("the first launch routes one brief to the requested provider and claims the
     expect(started.askedOfSeatd, model).toContain(`--model=${model}`);
     expect(started.argv, model).toContain(entry);
     expect(started.argv.includes(TRANSLATOR), model).toBe(entry !== PROGRAM);
-    expect(modelOf(started.argv), model).toBe(model);
+    expect(modelOfArgs(started.argv), model).toBe(model);
     expect(started.programs, model).toBe(1);
     expect(started.read, model).toBe(`${INITIALIZE}\n${BRIEF}\n`);
     expect(claimIn(store), model).toMatchObject({
@@ -130,7 +122,7 @@ test("the first launch routes one brief to the requested provider and claims the
     // A second launch does not start on a new address: its launcher holds it until the turn that runs is over.
     leaveAddressed(store, { model: SOL });
     const later = await startChild(store, args);
-    expect(modelOf(later.argv), model).toBe(picked);
+    expect(modelOfArgs(later.argv), model).toBe(picked);
     expect(later.programs, model).toBe(1);
     expect(kept(store, "a"), model).toEqual([]);
   }
@@ -142,7 +134,7 @@ test("a card the user starts minutes after it was proposed comes up on the model
   const started = await startChild(store, desktopArgs({ model: FABLE_LAUNCH }));
 
   expect(started.argv).toContain("--agy");
-  expect(modelOf(started.argv)).toBe(NEON);
+  expect(modelOfArgs(started.argv)).toBe(NEON);
   expect(started.programs).toBe(1);
   expect(started.read).toBe(`${INITIALIZE}\n${BRIEF}\n`);
   expect(claimIn(store)).toMatchObject({ asker: ASKER, child: CHILD, runsOn: NEON, setModel: NEON });
@@ -157,8 +149,8 @@ test("the model is applied with a capped effort, but never with a non-level argu
     const store = createMemoryStartRecords();
     leaveAddressed(store, { model, effort, askerEffort });
     const started = await startChild(store, desktopArgs({ model: FABLE_LAUNCH, effort: askerEffort }));
-    expect(modelOf(started.argv), effort).toBe(model);
-    expect(effortOf(started.argv), effort).toBe(runsAt);
+    expect(modelOfArgs(started.argv), effort).toBe(model);
+    expect(effortOfArgs(started.argv), effort).toBe(runsAt);
     expect(started.argv, effort).not.toContain("--dangerously");
     expect(claimIn(store)?.setEffort, effort).toBe(setEffort);
     expect(claimIn(store), effort).toMatchObject({ runsOn: model, runsAt, askedEffort: effort });
@@ -176,7 +168,7 @@ test("a launch that cannot apply an address keeps Desktop's model and accounts f
     const store = createMemoryStartRecords();
     leaveAddressed(store, fields);
     const started = await startChild(store, desktopArgs({ model: FABLE_LAUNCH, more }));
-    expect(modelOf(started.argv), why).toBe(FABLE_LAUNCH);
+    expect(modelOfArgs(started.argv), why).toBe(FABLE_LAUNCH);
     expect(kept(store, "a"), why).toHaveLength(remaining);
     const claim = claimIn(store);
     expect(claim?.canApply, why).toBe(claimed);

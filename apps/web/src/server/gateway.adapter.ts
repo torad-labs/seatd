@@ -1,12 +1,10 @@
-import { createWebAccessStore, type WebAccessStore } from "../control/web-access.memory.ts";
+import { WebAccessMemory } from "../control/web-access.memory.ts";
 import { startWebControl } from "../control/web-control-server.adapter.ts";
 import { openBrowserBridge } from "./browser-bridge.adapter.ts";
 import type { BrowserPeer, GatewayOptions, RunningGateway } from "./gateway.types.ts";
 import { MAX_BROWSER_MESSAGE_BYTES, MAX_BROWSER_OUTBOUND_BYTES } from "./web-limits.policy.ts";
 
 const CREDENTIAL_BYTES = 32;
-const HEXADECIMAL_RADIX = 16;
-const HEXADECIMAL_BYTE_CHARACTERS = 2;
 const MAX_HTTP_BODY_BYTES = 4096;
 const MAX_BROWSER_PEERS = 128;
 const WS_IDLE_SECONDS = 120;
@@ -32,16 +30,14 @@ const DOCUMENT_HEADERS: Readonly<Record<string, string>> = {
 interface RequestContext {
   readonly rootDir: string;
   readonly publicOrigin: string;
-  readonly access: WebAccessStore;
+  readonly access: WebAccessMemory;
   readonly peers: Set<Bun.ServerWebSocket<BrowserPeer>>;
   readonly pageRoute: string;
   pageHtml: string | undefined;
 }
 
 function createCredential(): string {
-  return Array.from(crypto.getRandomValues(new Uint8Array(CREDENTIAL_BYTES)), (byte) =>
-    byte.toString(HEXADECIMAL_RADIX).padStart(HEXADECIMAL_BYTE_CHARACTERS, "0"),
-  ).join("");
+  return crypto.getRandomValues(new Uint8Array(CREDENTIAL_BYTES)).toHex();
 }
 function isEqualCredential(candidate: string, expected: string): boolean {
   const encoder = new TextEncoder();
@@ -187,16 +183,12 @@ async function dispatchRequest(
   }
   return respondJson({ reason: "Not found" }, HTTP_NOT_FOUND);
 }
-function validateOrigin(publicOrigin: string): string {
+function requireSecureOrigin(publicOrigin: string): void {
   const parsed = new URL(publicOrigin);
-  if (parsed.origin !== publicOrigin || !["http:", "https:"].includes(parsed.protocol)) {
-    throw new Error("publicOrigin must be one exact HTTP(S) origin without a path");
-  }
   const isLoopback = ["localhost", "127.0.0.1", "[::1]"].includes(parsed.hostname);
   if (parsed.protocol !== "https:" && !isLoopback) {
     throw new Error("Remote browser access requires an HTTPS publicOrigin");
   }
-  return parsed.origin;
 }
 function createWebSocketHandlers(
   peers: Set<Bun.ServerWebSocket<BrowserPeer>>,
@@ -231,9 +223,10 @@ function createWebSocketHandlers(
 
 /** HTTP: POST /api/pair {code}, GET/DELETE /api/session (Bearer). WebSocket: /api/terminal. */
 export async function startGateway(options: GatewayOptions): Promise<RunningGateway> {
-  const publicOrigin = validateOrigin(options.publicOrigin);
-  const access = createWebAccessStore({
-    now: () => Date.now(),
+  const { publicOrigin } = options;
+  requireSecureOrigin(publicOrigin);
+  const access = new WebAccessMemory({
+    now: (): number => Date.now(),
     credential: createCredential,
     isEqualCredential,
   });

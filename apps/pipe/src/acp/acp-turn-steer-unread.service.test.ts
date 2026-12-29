@@ -2,11 +2,10 @@ import { expect, test } from "bun:test";
 import {
   agyReads,
   backgroundTheSuite,
-  countOf,
   createSteerableAgy,
-  PEER_ORIGIN,
   promptCalls,
-  type SteerWorld,
+  pushPeer,
+  resultsOf,
   startTurn,
   UNSTEERED_WAIT_MS,
 } from "./_acp-steer-scene.ts";
@@ -24,10 +23,6 @@ const SECOND = 2;
 const THIRD = 3;
 const REPLY_SETTLE_MS = 5;
 
-function results(world: SteerWorld): number {
-  return countOf(world.harness.emitted, (line) => line.type === "result");
-}
-
 function reply(content: string): WakeupTranscriptStep {
   return { kind: "planner", thinking: "", content, toolCalls: [], usage: undefined };
 }
@@ -38,15 +33,6 @@ function reply(content: string): WakeupTranscriptStep {
  */
 function unnamedReadOf(words: string): WakeupTranscriptStep {
   return { kind: "user_input", content: words };
-}
-
-function pushPeer(world: SteerWorld, uuid: string, content: string): void {
-  world.stdin.push({
-    type: "user",
-    uuid,
-    origin: PEER_ORIGIN,
-    message: { role: "user", content },
-  });
 }
 
 test("a turn does not end at agy's reply while agy has yet to read a message given in it", async () => {
@@ -61,13 +47,13 @@ test("a turn does not end at agy's reply while agy has yet to read a message giv
   world.wakeup.emit(unnamedReadOf("First peer"));
   backgroundTheSuite(world);
   await Bun.sleep(UNSTEERED_WAIT_MS);
-  const resultsBeforeItsRead = results(world);
+  const resultsBeforeItsRead = resultsOf(world).length;
   agyReads(world, THIRD);
   world.wakeup.emit(reply("Both noted."));
   let resultsAfterItsRead = 0;
   try {
-    await waitUntil(() => results(world) === 1, "the turn's end at agy's reply");
-    resultsAfterItsRead = results(world);
+    await waitUntil(() => resultsOf(world).length === 1, "the turn's end at agy's reply");
+    resultsAfterItsRead = resultsOf(world).length;
   } finally {
     firstPrompt.resolve(END);
     world.stdin.end();
@@ -89,13 +75,13 @@ test("a peer message given again after its turn failed is waited on once: its tu
   await waitUntil(() => promptCalls(agy).length === THIRD, "the message given again");
   backgroundTheSuite(world);
   await Bun.sleep(UNSTEERED_WAIT_MS);
-  const resultsBeforeItsRead = results(world);
+  const resultsBeforeItsRead = resultsOf(world).length;
   agyReads(world, THIRD);
   world.wakeup.emit(reply("Noted."));
   let resultsAfterItsRead = 0;
   try {
-    await waitUntil(() => results(world) === SECOND, "the turn's end at agy's reply");
-    resultsAfterItsRead = results(world);
+    await waitUntil(() => resultsOf(world).length === SECOND, "the turn's end at agy's reply");
+    resultsAfterItsRead = resultsOf(world).length;
   } finally {
     again.resolve(END);
     world.stdin.end();
@@ -117,14 +103,14 @@ test("a prior turn’s late read cannot end a chat answer’s turn; its own askQ
     replySettleMs: REPLY_SETTLE_MS,
   });
   firstPrompt.resolve(END);
-  await waitUntil(() => results(world) === 1, "the first turn's end");
+  await waitUntil(() => resultsOf(world).length === 1, "the first turn's end");
   world.stdin.push({ type: "user", uuid: "t-chat", message: { role: "user", content: "AC Comp first" } });
   await waitUntil(() => promptCalls(agy).length === SECOND);
   // The first turn's read reaches the transcript only now.
   agyReads(world, 1);
   world.wakeup.emit(reply("Looking."));
   await Bun.sleep(UNSTEERED_WAIT_MS);
-  const resultsBeforeItsRead = results(world);
+  const resultsBeforeItsRead = resultsOf(world).length;
   world.wakeup.emit({
     kind: "tool_result",
     status: "DONE",
@@ -135,8 +121,8 @@ test("a prior turn’s late read cannot end a chat answer’s turn; its own askQ
   world.wakeup.emit(reply("Launching direction board."));
   let resultsAfterItsRead = 0;
   try {
-    await waitUntil(() => results(world) === SECOND, "the second turn's end at agy's reply");
-    resultsAfterItsRead = results(world);
+    await waitUntil(() => resultsOf(world).length === SECOND, "the second turn's end at agy's reply");
+    resultsAfterItsRead = resultsOf(world).length;
   } finally {
     second.resolve(END);
     world.stdin.end();

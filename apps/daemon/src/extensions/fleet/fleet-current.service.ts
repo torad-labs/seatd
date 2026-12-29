@@ -62,7 +62,7 @@ function currentClaim(
   { task, seatId }: { readonly task: FleetTask; readonly seatId: string },
 ): FleetCurrentWork | undefined {
   const record = store.get(task.id, task.attempt);
-  if (record === undefined || record.isArchived || record.task.seatId !== task.seatId) {
+  if (record === undefined) {
     return undefined;
   }
   const failedCount = failedCountOf(store, record.task);

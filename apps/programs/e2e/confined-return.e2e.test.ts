@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { ECHO } from "../src/run/_guest.ts";
-import { fixture, KEY, plan, publication, ROLE, send } from "./_attachment.ts";
-import { TIMEOUT_MS, writer } from "./_batch.ts";
+import { fixture, KEY, publication, ROLE, send } from "./_attachment.ts";
+import { plan, TIMEOUT_MS, writer } from "./_batch.ts";
 import { submission } from "./_confined.ts";
 
 test(

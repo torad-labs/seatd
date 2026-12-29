@@ -1,4 +1,5 @@
 import type { DeliveryStatusResult } from "@seatd/protocol/verb-results-messaging";
+import type { SeatRow } from "@seatd/protocol/verb-results-roster";
 import { type BootedDaemon, unwrap } from "./_harness.ts";
 
 /** What a wait needs of a daemon: its manual clock, and a host connection to ask through. */
@@ -84,24 +85,6 @@ export function awaitHold(
   );
 }
 
-/** Waits until the daemon no longer holds the seat alive. `what` says so in the error if it never happens. */
-export async function awaitSeatGone(
-  daemon: WaitedDaemon,
-  seat: string,
-  options: AwaitOptions,
-): Promise<void> {
-  await awaitValue(
-    daemon,
-    async (): Promise<true | undefined> => {
-      if (unwrap(await daemon.host.alive(seat)).isAlive) {
-        return undefined;
-      }
-      return true;
-    },
-    options,
-  );
-}
-
 /**
  * Waits until the daemon answers `alive` for the seat, and the answer is the expected one. A refused
  * answer is looked at again.
@@ -117,5 +100,17 @@ export async function awaitAlive(daemon: WaitedDaemon, seat: string, expected: A
       return undefined;
     },
     { what: `seat ${seat} alive=${expected.isAlive}` },
+  );
+}
+
+/** Waits until the pipe seat's program runs, and answers the seat's row in `list`. */
+export function awaitPipeRow(daemon: WaitedDaemon, seat: string): Promise<SeatRow> {
+  return awaitValue(
+    daemon,
+    async () =>
+      unwrap(await daemon.host.list()).seats.find(
+        (row) => row.seat === seat && row.isPipe && row.pid > 0 && !row.hasExited,
+      ),
+    { what: `pipe seat ${seat} running` },
   );
 }

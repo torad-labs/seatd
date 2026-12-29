@@ -1,9 +1,9 @@
 import { afterEach, expect, test } from "bun:test";
+import { newScratchFolder, removeFolder } from "./_scratch-folder.ts";
 
 /*
  * The daemon's entry takes no arguments: `seatd-daemon --help` answers what configures it, `--version` which build it
- * is, and any other word is refused, and none of them starts a daemon or writes anything to a root. On November 19,
- * 2026 `seatd-daemon --help`, run to read its usage, started a daemon on the default root and left a database there.
+ * is, and any other word is refused, and none of them starts a daemon or writes anything to a root.
  */
 
 const ENTRY = Bun.fileURLToPath(new URL("../src/main.ts", import.meta.url));
@@ -11,18 +11,8 @@ const USAGE_EXIT = 64;
 const folders: string[] = [];
 
 afterEach(async () => {
-  for (const folder of folders.splice(0)) {
-    await Bun.spawn(["rm", "-rf", "--", folder]).exited;
-  }
+  await Promise.all(folders.splice(0).map(removeFolder));
 });
-
-/** A new folder under /tmp, made as the other e2e worlds make theirs (node:fs is the host-files adapters' alone). */
-async function newFolder(): Promise<string> {
-  const made = Bun.spawn(["mktemp", "-d", "/tmp/seatd-daemon-arguments-XXXXXX"], { stdout: "pipe" });
-  const folder = (await new Response(made.stdout).text()).trim();
-  await made.exited;
-  return folder;
-}
 
 /** Which of the folders a daemon writes, its root and its state, are in `home`. */
 async function daemonFoldersIn(home: string): Promise<string[]> {
@@ -42,7 +32,7 @@ async function daemonFoldersIn(home: string): Promise<string[]> {
 async function runEntry(
   words: readonly string[],
 ): Promise<{ code: number; stdout: string; stderr: string; left: string[] }> {
-  const home = await newFolder();
+  const home = await newScratchFolder("seatd-daemon-arguments-");
   folders.push(home);
   const child = Bun.spawn([process.execPath, ENTRY, ...words], {
     cwd: home,

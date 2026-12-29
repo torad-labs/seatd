@@ -1,7 +1,6 @@
 import { expect, test } from "bun:test";
-import { RUNNING_BUN_ENV, runToEnd, setUp, setUpGit, withTree } from "./_temp-tree.ts";
+import { commitOnMain, RUNNING_BUN_ENV, runToEnd, setUp, setUpGit, withTree } from "./_temp-tree.ts";
 import { withVariable } from "./environment.ts";
-import { commitOnMain } from "./lint-scope/_lint-scope-tree.ts";
 
 const JOB_URL = "https://github.com/example/project/actions/runs/123/job/456";
 const script = Bun.fileURLToPath(new URL("land-ci.ts", import.meta.url));

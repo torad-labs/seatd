@@ -3,7 +3,7 @@ import { admitPair, run } from "./_causal.ts";
 import { Batches } from "./batches.sqlite.ts";
 import { consoleRead } from "./console.sqlite.ts";
 import { schema } from "./link-state.sqlite.ts";
-import { reactions } from "./reactions.sqlite.ts";
+import { ReactionStore } from "./reactions.sqlite.ts";
 import { WorkflowStore } from "./workflows.sqlite.ts";
 
 const endTime = 22;
@@ -46,7 +46,7 @@ test("the overview names relatives outside the phase filter and distinguishes hu
   store.db.run("INSERT INTO extension_links VALUES(?, 'left','child','private-pin','host',1,'running')", [
     run,
   ]);
-  const query = new URLSearchParams({ overview: "1", q: "review" });
+  const query = new URLSearchParams({ q: "review" });
   expect(consoleRead(store.db, query)).toMatchObject({
     overview: { total: 2, needsYou: 1, running: 1 },
     runs: [
@@ -73,13 +73,13 @@ const slotCount: number = pageSize + 1;
 test("a batch split across pages counts matching slots before pagination and omits subjects", () => {
   using store = new WorkflowStore(":memory:");
   admitPair(store, {});
-  new Batches(store).admit("work", reactions(store).admission(run).plan, {
+  new Batches(store).admit("work", new ReactionStore(store).admission(run).plan, {
     version: 1,
     capacity: 1,
     maxActions: slotCount,
     slots: Array.from({ length: slotCount }, (_, i) => ({ id: `item-${i}`, subject: `private-${i}` })),
   });
-  const query = new URLSearchParams({ overview: "1", q: "item-" });
+  const query = new URLSearchParams({ q: "item-" });
   const first = consoleRead(store.db, query);
   expect(first).toMatchObject({ overview: { total: slotCount, queued: slotCount }, more: true, offset: 0 });
   expect(first.runs).toHaveLength(pageSize);
@@ -118,7 +118,7 @@ test("uncertain and invalidated outcomes do not inflate failures or finishes", (
       [disposition, disposition, disposition, run],
     );
   }
-  const query = new URLSearchParams({ overview: "1", phase: "closed" });
+  const query = new URLSearchParams({ phase: "closed" });
   expect(consoleRead(store.db, query).overview).toEqual({
     total: outcomes.length,
     needsYou: 0,

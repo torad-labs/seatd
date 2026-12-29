@@ -54,9 +54,6 @@ function saveTo(
   releaseWork?: (record: Registration) => void,
 ): TaskStore["save"] {
   return (task: Task, mode: "claimed" | "visible" | "archived", { revision }: { revision: number }): void => {
-    if (!Number.isSafeInteger(revision) || revision < 1) {
-      throw new RangeError("invalid fleet task revision");
-    }
     // Close the receiver fence before relinquishing the claim, including supervision and archive paths.
     if (mode !== "claimed" && releaseWork !== undefined) {
       const record = managed.workLaunch(task);

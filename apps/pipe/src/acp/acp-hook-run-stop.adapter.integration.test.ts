@@ -33,7 +33,7 @@ async function beatsIn(path: string): Promise<number> {
 
 test("a forced end kills the hook still running and leaves a child a finished hook left in its group", async () => {
   const parentEnv = Object.fromEntries([["PATH", Bun.env.PATH ?? "/usr/bin:/bin"]]);
-  const runner = createHookRunner({ cwd: ROOT, parentEnv, tempDir: ROOT });
+  const runner = createHookRunner({ cwd: ROOT, parentEnv, tempDirs: [ROOT] });
   // The hook exits at once and leaves a child in its group that writes a mark each time it looks about. The child runs
   // only while a file of the test's own exists and the runner's process does, so the test ends it by the file.
   const keep = `${ROOT}/keep`;
@@ -61,7 +61,7 @@ test("a forced end kills the hook still running and leaves a child a finished ho
 
 test("a hook told that what it holds for is over is told to stop with all it started, and ends by itself", async () => {
   const parentEnv = Object.fromEntries([["PATH", Bun.env.PATH ?? "/usr/bin:/bin"]]);
-  const runner = createHookRunner({ cwd: ROOT, parentEnv, tempDir: ROOT });
+  const runner = createHookRunner({ cwd: ROOT, parentEnv, tempDirs: [ROOT] });
   const ready = `${ROOT}/ready-over`;
   const told = `${ROOT}/told-over`;
   const over = new AbortController();

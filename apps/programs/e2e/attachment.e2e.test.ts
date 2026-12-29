@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import type { PlainDaemon } from "../../daemon/e2e/_plain-daemon.ts";
 import { Endpoints } from "../src/adapters/sqlite/endpoints.sqlite.ts";
-import { reactions } from "../src/adapters/sqlite/reactions.sqlite.ts";
+import { ReactionStore } from "../src/adapters/sqlite/reactions.sqlite.ts";
 import { WorkflowStore } from "../src/adapters/sqlite/workflows.sqlite.ts";
 import type { Observation } from "../src/run/evidence.policy.ts";
 import { command } from "../src/run/managed.adapter.ts";
@@ -182,7 +182,10 @@ test(
     }
     const launch = await command(root, { op: "inspect", launchKey: row.key });
     expect(launch.status).toBe("settled");
-    expect(reactions(store).read(child).cut).toMatchObject({ phase: "closed", invalidated: "cancelled" });
+    expect(new ReactionStore(store).read(child).cut).toMatchObject({
+      phase: "closed",
+      invalidated: "cancelled",
+    });
     expect(await ledger(home)).toHaveLength(1);
   },
   TIMEOUT_MS,

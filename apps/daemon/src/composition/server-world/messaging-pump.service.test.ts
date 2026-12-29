@@ -1,9 +1,9 @@
 import { expect, test } from "bun:test";
+import { createMemoryLogger } from "@seatd/host/logger.memory";
+import { createManualClock } from "@seatd/host/manual-clock.memory";
 import type { DeliveryRepository } from "#features/messaging/delivery.repository.ts";
 import type { StoredDelivery } from "#features/messaging/delivery.types.ts";
 import { createMessagingPump } from "#features/messaging/messaging-pump.service.ts";
-import { createMemoryLogger } from "#kernel/logger.memory.ts";
-import { createManualClock } from "#kernel/manual-clock.memory.ts";
 import { outboxOnDisk, pastes } from "./_messaging-outbox.ts";
 import { accepted, createMessagingWorld, settle } from "./_messaging-world.ts";
 

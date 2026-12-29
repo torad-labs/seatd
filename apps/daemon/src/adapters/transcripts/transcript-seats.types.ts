@@ -3,10 +3,10 @@ import type { SessionBindingRepository } from "#features/sessions/session-bindin
 import type { Logger } from "#kernel/logger.port.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import type { ProcessObserver } from "./process-observation.adapter.ts";
+import type { StartOfProcess } from "./rollout-search.ts";
 import type {
   DayFoldersLayout,
   SeatProcess,
-  StartOfProcess,
   TranscriptLocator,
   TranscriptLookup,
 } from "./transcript-locator.adapter.ts";
@@ -16,21 +16,13 @@ export interface TranscriptAdapterDeps {
   readonly processObserver: ProcessObserver;
   readonly homeDir: string;
   readonly logger?: Logger | undefined;
-  persistBoundSession?(
-    seat: SeatName,
-    choice: {
-      readonly sessionId: string | undefined;
-      readonly expectedSessionId: string | undefined;
-      readonly template: string;
-    },
-  ): void;
+  persistBoundSession?(seat: SeatName, choice: BoundSessionChoice): void;
   getDeclaration(seat: SeatName):
     | {
         readonly provider: string;
         readonly bindingTemplate?: string;
         readonly workDir: string;
-        readonly harnessSessionId?: string;
-        readonly launchEnv?: Readonly<Record<string, string>>;
+        readonly harnessSessionId?: string | undefined;
       }
     | undefined;
   /**

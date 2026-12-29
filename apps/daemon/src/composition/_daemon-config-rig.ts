@@ -1,6 +1,5 @@
 import type { ServiceManager } from "@seatd/host/host-service.port";
 import type { ProofFinding } from "@seatd/protocol/root-folder";
-import { type AbsolutePath, parseAbsolutePath } from "#kernel/absolute-path.ts";
 import { type DaemonConfig, loadDaemonConfig } from "./daemon-config.ts";
 
 /*
@@ -10,8 +9,6 @@ import { type DaemonConfig, loadDaemonConfig } from "./daemon-config.ts";
  */
 
 const DEFAULT_ENTRIES: readonly EnvEntry[] = [["HOME", "/home/tester"]];
-/** A daemon no service manager runs, as a developer starts one by hand. */
-const UNMANAGED: ServiceManager = { isManaged: false, ownVariables: [] };
 
 function entriesOrHome(entries: readonly EnvEntry[]): readonly EnvEntry[] {
   if (entries.length === 0) {
@@ -23,9 +20,10 @@ function entriesOrHome(entries: readonly EnvEntry[]): readonly EnvEntry[] {
 /** An environment variable and its value, or `undefined` for one the daemon does not have. */
 export type EnvEntry = readonly [string, string | undefined];
 
-/** The user's runtime folder as the host has it. */
+/** What the host answers for the daemon beside its environment. */
 export interface RuntimeOptions {
-  readonly found: string | undefined;
+  /** The user's runtime folder. */
+  readonly found?: string | undefined;
   /** The service manager that runs the daemon; absent, none does. */
   readonly serviceManager?: ServiceManager;
   /** The longest socket path the host binds; absent, the config bounds no name by it. */
@@ -47,18 +45,10 @@ export const HOST_MEMORY_BYTES = 68_719_476_736;
 /** Optional defaults for actual programs: claude, codex, openclaw and agy. */
 export const BUILT_IN_PROFILES = 4;
 
-export function absolute(raw: string): AbsolutePath {
-  const parsed = parseAbsolutePath(raw);
-  if (!parsed.ok) {
-    throw new Error(`test path refused: ${raw}`);
-  }
-  return parsed.value;
-}
-
 export function loadWith(
   proof: { readonly finding: ProofFinding },
   entries: readonly EnvEntry[],
-  runtime: RuntimeOptions = { found: undefined },
+  runtime: RuntimeOptions = {},
 ): DaemonConfig {
   const env = Object.fromEntries(entriesOrHome(entries));
   return loadDaemonConfig({
@@ -67,7 +57,7 @@ export function loadWith(
     cwd: "/work",
     execPath: "/opt/seatd/bin/seatd",
     hostMemoryBytes: HOST_MEMORY_BYTES,
-    serviceManager: runtime.serviceManager ?? UNMANAGED,
+    serviceManager: runtime.serviceManager,
     socketPathBytes: runtime.socketPathBytes,
     findLegacyProof: (path: string): ProofFinding => {
       if (path === `${env.HOME}/.torad/host.token`) {
@@ -84,14 +74,9 @@ export function load(...entries: readonly EnvEntry[]): DaemonConfig {
   return loadWith({ finding: { kind: "none" } }, entries);
 }
 
-/** The config of a daemon the service manager `serviceManager` runs. */
-export function loadManaged(serviceManager: ServiceManager, ...entries: readonly EnvEntry[]): DaemonConfig {
-  return loadWith({ finding: { kind: "none" } }, entries, { found: undefined, serviceManager });
-}
-
 /** The config of a daemon on a host that binds socket paths of at most `socketPathBytes`. */
 export function loadOnHost(socketPathBytes: number, ...entries: readonly EnvEntry[]): DaemonConfig {
-  return loadWith({ finding: { kind: "none" } }, entries, { found: undefined, socketPathBytes });
+  return loadWith({ finding: { kind: "none" } }, entries, { socketPathBytes });
 }
 
 /** Why the daemon refuses to start on an environment; a start it accepts fails the test. */
@@ -105,9 +90,4 @@ export function refusalOf(...entries: readonly EnvEntry[]): string {
     return String(refusal);
   }
   throw new Error("the daemon started on an environment it should refuse");
-}
-
-/** The config over an environment, on a host where the user's runtime folder is `found`. */
-export function loadFinding(found: string | undefined, ...entries: readonly EnvEntry[]): DaemonConfig {
-  return loadWith({ finding: { kind: "none" } }, entries, { found });
 }

@@ -1,5 +1,3 @@
-import type { Principal } from "#kernel/principal.ts";
-
 /**
  * The limits the connection machine decides by. The composition root passes the protocol's values:
  * 32 unauthenticated connections, a 5 s auth deadline, a 5 min idle lease
@@ -17,17 +15,8 @@ export type StreamingVerb = "attach" | "subscribe" | "watch" | "subscribeEvents"
 /** Why a token frame was refused (`SocketServer.kt:1517-1531`). */
 export type TokenRefusal = "invalidToken" | "alreadyConnected";
 
-/** A server-side cap the connection broke. Each destroys it (docs/agent-integration.md, limits). */
-export type ConnectionLimit =
-  | "inboundBudget"
-  | "outboundBuffer"
-  | "framesPerChunk"
-  | "pendingFrames"
-  | "frameSize"
-  | "incompleteFrame";
-
 export type TokenOutcome =
-  | { readonly kind: "resolved"; readonly principal: Principal; readonly token: string }
+  | { readonly kind: "resolved" }
   | { readonly kind: "refused"; readonly refusal: TokenRefusal };
 
 export type ConnectionState =
@@ -41,13 +30,11 @@ export type ConnectionState =
   | {
       readonly kind: "authenticated";
       readonly limits: ConnectionLimits;
-      readonly principal: Principal;
       readonly isVerbRunning: boolean;
     }
   | {
       readonly kind: "streaming";
       readonly limits: ConnectionLimits;
-      readonly principal: Principal;
       readonly isVerbRunning: boolean;
     }
   /** Ending. Every frame is ignored. Holds whether the slot of an unauthenticated peer is still taken. */
@@ -90,7 +77,8 @@ export type ConnectionInput =
   | { readonly kind: "idleDeadline" }
   | { readonly kind: "lastObserverGone" }
   | { readonly kind: "tokenRevoked" }
-  | { readonly kind: "limitExceeded"; readonly limit: ConnectionLimit }
+  /** The connection broke a server-side cap, which destroys it. */
+  | { readonly kind: "limitExceeded" }
   | { readonly kind: "socketClosed" };
 
 export type ConnectionEffect =
@@ -100,8 +88,6 @@ export type ConnectionEffect =
   | { readonly kind: "cancelAuthDeadline" }
   | { readonly kind: "armIdleLease"; readonly ms: number }
   | { readonly kind: "suspendIdleLease" }
-  /** One live connection per token, so a replayed token is refused (`SocketServer.kt:1520-1537`). */
-  | { readonly kind: "bindSession"; readonly principal: Principal; readonly token: string }
   | { readonly kind: "sendHello" }
   /** Reply `PRINCIPAL_DENIED` with the refusal's reason, then end the socket. */
   | { readonly kind: "refuseToken"; readonly refusal: TokenRefusal }

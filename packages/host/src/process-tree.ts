@@ -1,9 +1,8 @@
 import type { ProcessFacts, Read } from "./process-facts.port.ts";
 
 /*
- * The walk of a process's tree (.dev/plans/macos-support, milestone 10), written once over ProcessFacts: the daemon's
- * observer walks a leader's tree for a seat with no scope, and session containment walks it to find a seat's
- * processes. It does no I/O of its own.
+ * The walk of a process's tree, written once over ProcessFacts: the daemon's observer walks a leader's tree for a
+ * seat with no scope, and session containment walks it to find a seat's processes. It does no I/O of its own.
  */
 
 /** How much one walk may cost, counted in the processes it reads (containment-membership.port.ts's MemberBudget). */
@@ -67,5 +66,5 @@ function descendantsOf(
   });
 }
 
-export type { Visited, WalkBudget };
+export type { Visited };
 export { descendantsOf, walkTree };

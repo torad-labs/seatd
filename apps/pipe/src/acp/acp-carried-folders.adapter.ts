@@ -1,5 +1,6 @@
 import type { HeldPathLease, PathLease } from "@seatd/host/path-lease.port";
 import type { ProcessFacts } from "@seatd/host/process-facts.port";
+import { messageOf } from "@seatd/protocol/thrown-error";
 import {
   ensureRecoveryRootSync,
   listWitnessCandidatesSync,
@@ -9,14 +10,11 @@ import {
 import { removeLaunchWitnessDirSync } from "../adapters/host-files/launch-witness-files.adapter.ts";
 import {
   type CarriedRowRecord,
-  type FolderOrigin,
   type FolderOwner,
   type FolderSession,
   ownerTextOf,
 } from "./acp-carried-records.policy.ts";
 import { type WitnessLaunches, witnessLaunchesOf } from "./acp-command-stop.adapter.ts";
-import { describeError } from "./acp-error.policy.ts";
-import type { ArrivalForm } from "./acp-launch-identity.policy.ts";
 import type { ActiveTaskSummary } from "./acp-task.types.ts";
 
 /*
@@ -57,8 +55,6 @@ interface RuntimeFoldersOptions {
   /** The host's process reads; none on a platform seatd does not run on, where nothing is verified or kept. */
   facts(): ProcessFacts | undefined;
   readonly host: { readonly pidDomain: string | undefined; readonly bootId: string | undefined };
-  /** The form this host writes its own starts in; the platform's unless given. */
-  readonly ownForm?: ArrivalForm | undefined;
   /** What a folder is held by; none where the host has no lease, and then no folder outlives its connection. */
   readonly lease: PathLease | undefined;
   /** What one start's sweep is bounded by; the build's own bounds unless given. */
@@ -77,8 +73,6 @@ interface KeptFolder {
    */
   readonly owner: FolderOwner;
   readonly generation: string;
-  /** Where the folder's launches were recorded, as its owner record has said since it was made. */
-  readonly origin: FolderOrigin;
   readonly launches: WitnessLaunches;
   /**
    * What the folder records is not known whole: a record of it could not be read, reads as no record of the folder,
@@ -195,7 +189,7 @@ function factsOf(options: RuntimeFoldersOptions): ProcessFacts | undefined {
   try {
     return options.facts();
   } catch (error: unknown) {
-    options.log(`seatd-pipe: the host's process reads could not be made (${describeError(error)})`);
+    options.log(`seatd-pipe: the host's process reads could not be made (${messageOf(error)})`);
     return undefined;
   }
 }
@@ -279,13 +273,11 @@ function keep(
     disputed: new Set(),
     owner,
     generation: owner.generation,
-    origin: owner.origin,
     launches: witnessLaunchesOf({
       witnessDir: dir,
       facts: (): ProcessFacts | undefined => options.facts(),
       origin: owner.origin,
       host: options.host,
-      ownForm: options.ownForm,
       log: (line: string): void => options.log(line),
     }),
   });

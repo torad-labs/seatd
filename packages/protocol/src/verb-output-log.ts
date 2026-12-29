@@ -1,10 +1,10 @@
-import { argumentsOf, rawField, requireStringField } from "./field-readers.ts";
+import { argumentsOf, requireStringField } from "./field-readers.ts";
 import type { JsonObject, JsonValue } from "./json-value.types.ts";
 import { BOUNDED_OUTPUT_LOG_CAPABILITY, parseOutputLogLimit, parseOutputLogPath } from "./output-log-path.ts";
 import { ok, type ParseResult } from "./protocol-result.ts";
 import { isString, objectOf, requireNullable, requireString } from "./result-field-readers.ts";
 import type { VerbShape as OutputLogVerbShape } from "./verb-set.types.ts";
-import type { VerbSpec } from "./verb-spec.ts";
+import { CORE_VERB_ACCESS, type VerbSpec } from "./verb-spec.ts";
 
 declare module "./verb-set.types.ts" {
   interface VerbShapes {
@@ -41,11 +41,11 @@ export function parseLogOutput(args: JsonObject | undefined): ParseResult<LogOut
   if (!seat.ok) {
     return seat;
   }
-  const path = parseOutputLogPath(rawField(present, "path"));
+  const path = parseOutputLogPath(present.path);
   if (!path.ok) {
     return path;
   }
-  const limit = parseOutputLogLimit(rawField(present, "maxBytes"), path.value);
+  const limit = parseOutputLogLimit(present.maxBytes, path.value);
   if (!limit.ok) {
     return limit;
   }
@@ -74,19 +74,13 @@ export function readLogOutputResult(result: JsonValue): ParseResult<LogOutputRes
 
 /** The daemon writes the file. The host, a role and a seat may name one; an attach principal may not. */
 export const LOG_OUTPUT_VERB: VerbSpec<LogOutputArguments, LogOutputResult> = {
-  access: {
-    callers: "everyone",
-    attach: "never",
-    web: "control",
-    mode: "exclusive",
-    targetRelations: ["self", "owned-child", "granted"],
-  },
+  access: CORE_VERB_ACCESS.exclusiveSelf,
   waits: false,
   targetArgument: "seat",
   capability: OUTPUT_LOG_CAPABILITY,
   addedCapabilities: [
-    { capability: OUTPUT_LOG_CAPABILITY, place: CAPABILITY_PLACE, optIn: undefined },
-    { capability: BOUNDED_OUTPUT_LOG_CAPABILITY, place: BOUNDED_CAPABILITY_PLACE, optIn: undefined },
+    { capability: OUTPUT_LOG_CAPABILITY, place: CAPABILITY_PLACE },
+    { capability: BOUNDED_OUTPUT_LOG_CAPABILITY, place: BOUNDED_CAPABILITY_PLACE },
   ],
   parseArguments: parseLogOutput,
   readResult: readLogOutputResult,

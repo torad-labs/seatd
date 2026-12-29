@@ -18,13 +18,6 @@ import type { SeatFleet } from "./seat-fleet.port.ts";
 import type { ShutdownSignals } from "./shutdown-signals.port.ts";
 import type { UserManager } from "./user-manager.port.ts";
 
-function messageOf(error: unknown): string {
-  if (error instanceof Error) {
-    return error.message;
-  }
-  return String(error);
-}
-
 interface Machine {
   state: DaemonState;
 }
@@ -57,7 +50,7 @@ function createDaemonCore(
    */
   function crash(error: unknown): void {
     logger.error("daemon effect failed", { error, state: machine.state.kind });
-    dispatch({ kind: "uncaughtError", message: messageOf(error) });
+    dispatch({ kind: "uncaughtError" });
   }
 
   function inBackground(work: Promise<void>): void {
@@ -112,7 +105,7 @@ function listenForShutdown(deps: Pick<DaemonServiceDeps, "signals" | "logger">, 
   });
   signals.onFatal((error) => {
     logger.error("uncaught error", { error, state: core.state().kind });
-    core.dispatch({ kind: "uncaughtError", message: messageOf(error) });
+    core.dispatch({ kind: "uncaughtError" });
   });
 }
 
@@ -168,12 +161,11 @@ export interface DaemonService {
 }
 
 /**
- * Runs the daemon lifecycle machine (06-state-machines.md, section 2) and carries out its effects
- * through the ports. The machine decides; this executes. Each transition's effects run in the order
- * the machine gave them, after the dispatch that produced them returns. An effect whose result is an
- * event starts its work and feeds the event back when the work ends. Effect lists do not wait for one
- * another, so neither a slow drain nor a server that never closes holds up the force deadline.
- * Nothing runs after the exit.
+ * Runs the daemon lifecycle machine and carries out its effects through the ports. The machine
+ * decides; this executes. Each transition's effects run in the order the machine gave them, after the
+ * dispatch that produced them returns. An effect whose result is an event starts its work and feeds
+ * the event back when the work ends. Effect lists do not wait for one another, so neither a slow
+ * drain nor a server that never closes holds up the force deadline. Nothing runs after the exit.
  */
 export function createDaemonService(deps: DaemonServiceDeps): DaemonService {
   const core = createDaemonCore(deps, (effects) => runner.run(effects));

@@ -1,4 +1,5 @@
-import { describeError, errorCode } from "./acp-error.policy.ts";
+import { codeOf, messageOf } from "@seatd/protocol/thrown-error";
+import { bytesOfReader } from "./acp-files.adapter.ts";
 
 /*
  * One output pipe of a hook, read as it comes, so that what arrived is kept when the run stops waiting on it. Stopping
@@ -10,7 +11,6 @@ import { describeError, errorCode } from "./acp-error.policy.ts";
 /** Most bytes retained from a single hook's stdout or stderr; extra output is still drained without buffering. */
 const MAX_HOOK_OUTPUT_BYTES = 1_048_576;
 
-/** One output pipe read as it comes, so what arrived is kept when the run stops waiting on it. */
 interface PipeCapture {
   readonly ended: Promise<void>;
   text(): string;
@@ -18,12 +18,9 @@ interface PipeCapture {
 }
 
 async function drainChunks(
-  nextChunk: () => Promise<IteratorResult<Uint8Array>>,
+  source: AsyncIterable<Uint8Array>,
   append: (bytes: Uint8Array) => void,
 ): Promise<void> {
-  const source: AsyncIterable<Uint8Array> = {
-    [Symbol.asyncIterator]: (): AsyncIterator<Uint8Array> => ({ next: nextChunk }),
-  };
   for await (const chunk of source) {
     append(chunk);
   }
@@ -41,22 +38,11 @@ function captureOf(stream: ReadableStream<Uint8Array>): PipeCapture {
       text += decoder.decode();
     }
   };
-  const nextChunk = async (): Promise<IteratorResult<Uint8Array>> => {
-    const read = await reader.read();
-    if (read.done) {
-      return { value: undefined, done: true };
-    }
-    return { value: read.value, done: false };
-  };
-  const ended = drainChunks(nextChunk, (bytes: Uint8Array): void => {
+  const ended = drainChunks(bytesOfReader(reader), (bytes: Uint8Array): void => {
     if (isFlushed) {
       return;
     }
     const remaining = MAX_HOOK_OUTPUT_BYTES - retainedBytes;
-    if (remaining <= 0) {
-      flush();
-      return;
-    }
     let slice = bytes;
     if (bytes.byteLength > remaining) {
       slice = bytes.subarray(0, remaining);
@@ -69,8 +55,8 @@ function captureOf(stream: ReadableStream<Uint8Array>): PipeCapture {
   })
     .then(flush)
     .catch((error: unknown) => {
-      if (errorCode(error) !== "ERR_INVALID_STATE") {
-        process.stderr.write(`seatd-pipe: hook output read failed: ${describeError(error)}\n`);
+      if (codeOf(error) !== "ERR_INVALID_STATE") {
+        process.stderr.write(`seatd-pipe: hook output read failed: ${messageOf(error)}\n`);
       }
       flush();
     });
@@ -80,8 +66,8 @@ function captureOf(stream: ReadableStream<Uint8Array>): PipeCapture {
     stop: (): void => {
       flush();
       reader.cancel().catch((error: unknown) => {
-        if (errorCode(error) !== "ERR_INVALID_STATE") {
-          process.stderr.write(`seatd-pipe: could not cancel hook output reader: ${describeError(error)}\n`);
+        if (codeOf(error) !== "ERR_INVALID_STATE") {
+          process.stderr.write(`seatd-pipe: could not cancel hook output reader: ${messageOf(error)}\n`);
         }
       });
     },

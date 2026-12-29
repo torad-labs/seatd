@@ -79,11 +79,11 @@ function takeUnreadAtTurnStart(steer: TurnSteerState, uuid: string): string[] {
 /** Applies a transcript read whose whole text did not match one prompt directly (`withUnnamedRead`). */
 function readUnnamedPrompt(
   state: AcpSessionState,
-  options?: { readonly cut?: string | undefined; readonly body?: string | undefined },
+  cut: string | undefined,
 ): { readonly read: string | undefined; readonly joined: readonly string[]; readonly isByOrder: boolean } {
   const { steer } = state;
   const counted = withUnnamedRead(steer.reads, {
-    cut: options?.cut,
+    cut,
     oldest: steer.unreadPrompts[0],
     own: steer.ownBodies,
     isPlanMode: state.permissionMode === "plan",

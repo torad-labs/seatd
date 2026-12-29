@@ -3,12 +3,15 @@ import { managed } from "@seatd/client/seatd-client";
 import { ofThisPlatform } from "@seatd/host/_platform-tests";
 import { linuxPeerSupport } from "@seatd/host/linux/socket-peer.adapter";
 import type { ManagedLaunch, ManagedRequest } from "@seatd/protocol/managed-pipes";
+import type { ActionReceipt } from "@seatd/protocol/pipe-actions.types";
 import { ROOT_FILE } from "@seatd/protocol/root-folder";
 import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
 import { openFleetStore } from "#adapters/sqlite/fleet.sqlite.ts";
 import { hostFacts } from "#adapters/transcripts/_process-scope-fixtures.ts";
 import type { Cleanups } from "./_cleanups.ts";
+import { PIPE_ENTRY } from "./_cli.ts";
 import { unwrap } from "./_harness.ts";
+import { until } from "./_holder-activity-rig.ts";
 import {
   bootPlainDaemon,
   type PlainDaemon,
@@ -17,9 +20,8 @@ import {
   removePlace,
 } from "./_plain-daemon.ts";
 
-const LAUNCHER = Bun.fileURLToPath(new URL("../../pipe/src/main.ts", import.meta.url));
 const settings: Readonly<Record<string, string>> = {
-  [SEATD_VARIABLE.managedLauncher.current]: LAUNCHER,
+  [SEATD_VARIABLE.managedLauncher.current]: PIPE_ENTRY,
   [SEATD_VARIABLE.allowUncapped.current]: "1",
 };
 
@@ -45,7 +47,7 @@ const DEADLINE = 30_000;
 const STEP = 25;
 type Ready = ManagedLaunch & Required<Pick<ManagedLaunch, "source" | "episode" | "child" | "generation">>;
 async function ready(host: SeatdClient, key = launchKey): Promise<Ready> {
-  const until = Date.now() + DEADLINE;
+  const deadline = Date.now() + DEADLINE;
   let last = "unknown";
   do {
     const receipt = unwrap(await managed(host, { op: "inspect", launchKey: key }));
@@ -64,30 +66,34 @@ async function ready(host: SeatdClient, key = launchKey): Promise<Ready> {
       throw new Error(`launcher ended early: ${receipt.reason ?? status}`);
     }
     await Bun.sleep(STEP);
-  } while (Date.now() < until);
+  } while (Date.now() < deadline);
   throw new Error(`launcher never became ready: ${last}`);
 }
 async function settle(host: SeatdClient, episode: string, key = launchKey): Promise<void> {
-  const until = Date.now() + DEADLINE;
-  do {
-    const row = unwrap(await managed(host, { op: "retire", launchKey: key, episode }));
-    if (row.status === "settled") {
-      return;
-    }
-    await Bun.sleep(STEP);
-  } while (Date.now() < until);
-  throw new Error("managed retirement never settled");
+  await until(
+    async () => {
+      const row = unwrap(await managed(host, { op: "retire", launchKey: key, episode }));
+      return row.status === "settled" || undefined;
+    },
+    "the managed retirement to settle",
+    DEADLINE,
+  );
 }
-async function applied(host: SeatdClient): Promise<string> {
-  const until = Date.now() + DEADLINE;
-  do {
-    const { receipt } = unwrap(await managed(host, { op: "lookup", launchKey, id: "brief" }));
-    if (receipt !== null && receipt.outcome !== "accepted" && receipt.outcome !== "uncertain") {
-      return receipt.outcome;
-    }
-    await Bun.sleep(STEP);
-  } while (Date.now() < until);
-  throw new Error("input never applied");
+/** The launcher's receipt for an action, once it says what became of it. */
+async function receiptFor(host: SeatdClient, id: string): Promise<ActionReceipt> {
+  return await until(
+    async () => {
+      const { receipt } = unwrap(await managed(host, { op: "lookup", launchKey, id }));
+      if (receipt !== null && receipt.outcome !== "accepted" && receipt.outcome !== "uncertain") {
+        return receipt;
+      }
+    },
+    `the outcome of ${id}`,
+    DEADLINE,
+  );
+}
+async function applied(host: SeatdClient): Promise<ActionReceipt["outcome"]> {
+  return (await receiptFor(host, "brief")).outcome;
 }
 
 const SESSION = "run-a:producer";
@@ -181,6 +187,7 @@ export {
   peerSupport,
   type Ready,
   ready,
+  receiptFor,
   request,
   restoreReservation,
   SESSION,

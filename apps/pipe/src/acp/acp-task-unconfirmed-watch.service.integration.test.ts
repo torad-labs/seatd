@@ -5,23 +5,23 @@ import {
   commandRun,
   endedInForeground,
   inSessionScene,
-  type SessionScene,
+  runningInForeground,
   served,
   taskOf,
 } from "./_acp-launch-session-scene.ts";
 import {
   announcedCommand,
+  COUNTING,
   commandCall,
   heard,
-  type Launched,
   ownGroup,
   recorded,
   STEP,
 } from "./_acp-launch-witness-scene.ts";
 import { endOwned } from "./_acp-owned-processes.ts";
+import { listedRowsOf, toldGone } from "./_acp-stop-frames.ts";
 import { untilGroupGone } from "./_acp-unreaped-processes.ts";
 import { waitUntil } from "./_acp-wait.ts";
-import { arrayField, isJsonRecord } from "./acp-json.policy.ts";
 
 /*
  * Which commands the watch begun at an interrupt ends the row of, and which it leaves alone, over real jobs: the
@@ -35,53 +35,16 @@ import { arrayField, isJsonRecord } from "./acp-json.policy.ts";
 // A scene whose test Bun timed out never reached its `finally`: the file's own scope ends what it left.
 afterAll(endOwned);
 
-/** Says each stop signal it is sent, and goes on. */
-const COUNTING = "trap 'echo term' TERM; echo ready; while :; do sleep 0.05; done";
 /** Longer than the watch leaves between two looks this soon after it began, so an exit it watched was seen. */
 const SEEN_MS = 1500;
 /** Longer than one look of the watch takes. */
 const LOOK_MS = 300;
-const GONE = "No longer running; its outcome was not reported.";
 const SEEN_BY_WATCH = "outcome=interrupted_exit_seen_by_watch";
-
-/** `agy` begins a command in the open turn: its hook is asked, the call is told, its shell runs. It is not answered. */
-async function runningInForeground(
-  world: SessionScene,
-  call: { readonly id: string; readonly step: number },
-): Promise<Launched> {
-  const line = await announcedCommand(world.scene.witness, {
-    ...commandCall(call.id, COUNTING),
-    stepIdx: call.step,
-  });
-  world.agy.emit(commandRun(call.id, COUNTING));
-  await waitUntil(
-    () => world.emitted.some((frame) => frame.subtype === "task_started" && frame.tool_use_id === call.id),
-    "the call's row",
-  );
-  const shell = world.scene.launch(line);
-  await recorded(world.scene.witness, call.id);
-  await heard(shell).until("ready");
-  return shell;
-}
-
-/** The rows of Desktop's latest background list. */
-function listed(world: SessionScene): readonly unknown[] {
-  const latest = world.emitted.findLast((frame) => frame.subtype === "background_tasks_changed");
-  return arrayField(latest, "tasks")
-    .filter(isJsonRecord)
-    .map((task) => task.task_id);
-}
-
-/** How often a row was told that it no longer runs, its outcome unreported. */
-function toldGone(world: SessionScene, row: string): number {
-  return world.emitted.filter(
-    (frame) => frame.subtype === "task_progress" && frame.task_id === row && frame.summary === GONE,
-  ).length;
-}
 
 test("agy's own report of an interrupted command is its one end, and its processes seen gone afterwards add none", async () => {
   await inSessionScene(async (world) => {
-    const shell = await runningInForeground(world, { id: "call-a", step: STEP });
+    const shell = await runningInForeground(world, { callId: "call-a", step: STEP, command: COUNTING });
+    await heard(shell).until("ready");
     const endGroup = ownGroup(process, shell);
     try {
       const row = taskRowId(world.emitted, "call-a");
@@ -96,7 +59,7 @@ test("agy's own report of an interrupted command is its one end, and its process
       await untilGroupGone(process, shell.pid);
       await Bun.sleep(SEEN_MS);
       expect(world.endsOf("call-a")).toEqual(["failed"]);
-      expect(toldGone(world, row)).toBe(0);
+      expect(toldGone(world.emitted, row)).toBe(0);
       expect(world.logs.some((line) => line.includes(SEEN_BY_WATCH))).toBe(false);
     } finally {
       endGroup();
@@ -106,7 +69,8 @@ test("agy's own report of an interrupted command is its one end, and its process
 
 test("a watch that ended with its connection saw nothing: the row is told no end and stays listed though its command then exits", async () => {
   await inSessionScene(async (world) => {
-    const shell = await runningInForeground(world, { id: "call-a", step: STEP });
+    const shell = await runningInForeground(world, { callId: "call-a", step: STEP, command: COUNTING });
+    await heard(shell).until("ready");
     const endGroup = ownGroup(process, shell);
     try {
       const row = taskRowId(world.emitted, "call-a");
@@ -120,8 +84,8 @@ test("a watch that ended with its connection saw nothing: the row is told no end
       await untilGroupGone(process, shell.pid);
       await Bun.sleep(SEEN_MS);
       expect(world.endsOf("call-a")).toEqual([]);
-      expect(toldGone(world, row)).toBe(0);
-      expect(listed(world)).toEqual([row]);
+      expect(toldGone(world.emitted, row)).toBe(0);
+      expect(listedRowsOf(world.emitted)).toEqual([row]);
     } finally {
       endGroup();
     }
@@ -132,23 +96,27 @@ test("the interrupt's watch retires the interrupted command's row alone: a task 
   await inSessionScene(async (world) => {
     const released = await served(world, { callId: "call-r", step: STEP, command: COUNTING });
     const endReleased = ownGroup(process, released);
-    const shell = await runningInForeground(world, { id: "call-f", step: STEP + 1 });
+    const shell = await runningInForeground(world, { callId: "call-f", step: STEP + 1, command: COUNTING });
+    await heard(shell).until("ready");
     const endGroup = ownGroup(process, shell);
     try {
       const releasedRow = taskRowId(world.emitted, taskOf(STEP));
       const foregroundRow = taskRowId(world.emitted, "call-f");
       await world.interrupt();
-      expect(listed(world)).toEqual([releasedRow, foregroundRow]);
+      expect(listedRowsOf(world.emitted)).toEqual([releasedRow, foregroundRow]);
 
       endReleased();
       endGroup();
       await Promise.all([released.exited, shell.exited]);
-      await waitUntil(() => !listed(world).includes(foregroundRow), "the interrupted row's retirement");
+      await waitUntil(
+        () => !listedRowsOf(world.emitted).includes(foregroundRow),
+        "the interrupted row's retirement",
+      );
       await Bun.sleep(SEEN_MS);
-      expect(toldGone(world, foregroundRow)).toBe(1);
+      expect(toldGone(world.emitted, foregroundRow)).toBe(1);
       // The released task is `agy`'s to report: nothing watched it, and it is told nothing.
-      expect(listed(world)).toEqual([releasedRow]);
-      expect(toldGone(world, releasedRow)).toBe(0);
+      expect(listedRowsOf(world.emitted)).toEqual([releasedRow]);
+      expect(toldGone(world.emitted, releasedRow)).toBe(0);
       expect(world.ends(STEP)).toEqual([]);
     } finally {
       endReleased();
@@ -175,13 +143,13 @@ test("an interrupted call shown under an id another command was launched under i
       await recorded(world.scene.witness, "call-x_r2");
       await heard(other).until("ready");
       await world.interrupt();
-      expect(listed(world)).toEqual([row]);
+      expect(listedRowsOf(world.emitted)).toEqual([row]);
 
       endOther();
       await other.exited;
       await Bun.sleep(SEEN_MS);
-      expect(listed(world)).toEqual([row]);
-      expect(toldGone(world, row)).toBe(0);
+      expect(listedRowsOf(world.emitted)).toEqual([row]);
+      expect(toldGone(world.emitted, row)).toBe(0);
       expect(world.endsOf("call-x_r2")).toEqual([]);
       expect(world.logs.some((entry) => entry.includes(SEEN_BY_WATCH))).toBe(false);
     } finally {

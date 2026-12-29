@@ -26,7 +26,7 @@ export interface MessageHold {
   readonly since: string;
 }
 
-/** What the store fixed of a message when it was admitted (35-durable-turn-inbox.md section 3.1). */
+/** What the store fixed of a message when it was admitted. */
 export interface StoredIdentity {
   readonly senderPeer?: SenderEvidence | undefined;
   /** seatd's uuid for the message: its row's key. */
@@ -38,7 +38,7 @@ export interface StoredIdentity {
 
 /**
  * What every queue keeps of a message to answer for it and to store it: where it is, its answers, who listens, and
- * the facts of its seam (section 4), which the queue that holds it reads from it.
+ * the facts of its seam, which the queue that holds it reads from it.
  */
 export interface AnsweredMessage {
   readonly id: string;
@@ -52,17 +52,20 @@ export interface AnsweredMessage {
   answers: InboxMessageAnswer[];
   readonly followers: Set<InboxFollower>;
   hold: MessageHold | undefined;
-  /** Entered, and still watched: it is not settled until the watch ends. */
+  /**
+   * Entered, and still watched, so not settled until the watch ends: any of Up, Escape or a rejected request can bring
+   * it back into the box.
+   */
   isWatched: boolean;
   /** The facts of the seam that carries it, as its row keeps them. */
   seam(): TurnSeamFacts;
 }
 
-/** Where a queue keeps its messages, so a restart of seatd loses none of them (35-durable-turn-inbox.md). */
+/** Where a queue keeps its messages, so a restart of seatd loses none of them. */
 export interface StoringDeps {
   /** Every message's row is written before what it records is sent to a connection or reaches the seat. */
   readonly inbox: TurnInboxRepository;
-  /** The run of the seat its messages are sent to (section 5.3). */
+  /** The run of the seat its messages are sent to. */
   readonly run: WallMs;
   readonly waiting?: readonly StoredTurnMessage[] | undefined;
   isCurrent?(): boolean;
@@ -92,14 +95,8 @@ export interface AnsweringState extends StoringDeps {
 
 /** One message of the seat, with the answers it has had and everyone listening to it. */
 export interface QueuedMessage extends AnsweredMessage {
-  readonly id: string;
   /** The text without whitespace, which is how the box is searched for it. */
   readonly squeezed: string;
-  status: MessageStatus;
-  /** Its answers so far: accepted, its latest hold, then entered, returned and its final one. */
-  answers: InboxMessageAnswer[];
-  readonly followers: Set<InboxFollower>;
-  hold: MessageHold | undefined;
   /** The owner asked to send it ahead of the running turn; larger is later. 0 when he did not. */
   nowOrder: number;
   /** The running turn was stopped for it already, once. */
@@ -109,8 +106,6 @@ export interface QueuedMessage extends AnsweredMessage {
    * there, and cancelling it takes them back.
    */
   typedPieces: number;
-  /** Entered, and not yet seen idle with an empty box: any of Up, Escape or a rejected request can bring it back. */
-  isWatched: boolean;
   /** When it was entered, ms: the watch cannot end on a look taken in that same instant, before the program moved. */
   watchFrom: number;
   /**
@@ -151,10 +146,13 @@ export interface QueueState extends TurnQueueDeps {
   nowCount: number;
 }
 
+/** What a connection hands its seat's queue: it answers a line it could not read, and a hello, itself. */
+export type QueueRequest = Exclude<InboxRequest, { readonly kind: "hello" | "refused" }>;
+
 /** One seat's in-memory queue of messages, spoken only through the inbox socket (docs/harness-profiles.md). */
 export interface TurnQueue {
   /** Takes one request a connection read, answering it and everything that follows from it to `follower`. */
-  receive(request: InboxRequest, follower: InboxFollower): void;
+  receive(request: QueueRequest, follower: InboxFollower): void;
   /** A connection closed: nothing is lost, its messages stay queued. */
   drop(follower: InboxFollower): void;
   /** Once a second: the head tries again, and the box is looked at for messages that came back. */

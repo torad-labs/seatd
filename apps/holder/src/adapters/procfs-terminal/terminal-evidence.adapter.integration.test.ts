@@ -7,8 +7,8 @@ import {
   terminalEvidenceContract,
   type WorldTerminal,
 } from "#features/terminals/terminal-evidence.contract.ts";
-import type { TerminalEvidence, TerminalWatch } from "#features/terminals/terminal-evidence.port.ts";
-import { BASH, launchOn, POLL_MS, startOf, WAIT_MS } from "./_procfs-terminal-world.ts";
+import type { TerminalEvidence } from "#features/terminals/terminal-evidence.port.ts";
+import { BASH, isProvenWithin, launchOn, POLL_MS, startOf, WAIT_MS } from "./_procfs-terminal-world.ts";
 import { createProcfsTerminalEvidence } from "./terminal-evidence.adapter.ts";
 
 /*
@@ -81,21 +81,6 @@ function linuxWorld(): EvidenceWorld {
   };
 }
 
-/** Asks until the watch proves a wait, or fails once the shell had time enough to reach its prompt. */
-async function untilProven(watch: TerminalWatch, start: string): Promise<void> {
-  const deadline = Date.now() + WAIT_MS;
-  for (;;) {
-    const answer = await watch.observe(start);
-    if (answer.hasTerminalInputWait) {
-      return;
-    }
-    if (Date.now() > deadline) {
-      throw new Error(`the shell was never seen waiting at its prompt: ${answer.reason}`);
-    }
-    await Bun.sleep(POLL_MS);
-  }
-}
-
 testsOn("linux", () => {
   terminalEvidenceContract("Linux, over /proc", linuxWorld);
 
@@ -107,7 +92,7 @@ testsOn("linux", () => {
         const shell = await launchOn(evidence, BASH);
         try {
           const start = startOf(shell.subprocess.pid);
-          await untilProven(shell.watch, start);
+          expect(await isProvenWithin(shell.watch, { start, ms: WAIT_MS })).toBe(true);
           await shell.close();
           expect(await shell.watch.observe(start)).toMatchObject({ hasTerminalInputWait: false });
         } finally {

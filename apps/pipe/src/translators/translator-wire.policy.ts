@@ -1,9 +1,9 @@
-import type { JsonValue } from "@seatd/protocol/json-value.types";
 import { isControlKind } from "@seatd/protocol/pipe-actions";
 import type { ActionReceipt, PipeAction, TargetEntity } from "@seatd/protocol/pipe-actions.types";
 import type { Fields } from "@seatd/protocol/pipe-interfaces.types";
 import { isObject } from "@seatd/protocol/pipe-interfaces-catalog";
 import { isName } from "@seatd/protocol/pipe-interfaces-core";
+import { jsonObjectOf } from "@seatd/protocol/pipe-stream-facts";
 import type { TranslatorAction, TranslatorOutput } from "@seatd/protocol/pipe-translators.types";
 
 /** What a pipe calls an answer that an adapter names by what it answers. */
@@ -35,13 +35,7 @@ function parseTargetEntity(value: unknown): TargetEntity | undefined {
 }
 
 function wireObject(entries: readonly (readonly [string, unknown])[]): Fields {
-  const present: [string, unknown][] = [];
-  for (const [key, value] of entries) {
-    if (value !== undefined) {
-      present.push([key, value]);
-    }
-  }
-  return Object.fromEntries(present);
+  return Object.fromEntries(entries.filter(([, value]) => value !== undefined));
 }
 
 function framedWire(value: unknown): string {
@@ -66,29 +60,21 @@ function parseWireLine(line: string): Fields | undefined {
   return undefined;
 }
 
-function toJsonValue(value: unknown): JsonValue {
-  if (value === null || typeof value === "string" || typeof value === "boolean") {
-    return value;
+/** The text of a message's content, which is a plain string or a list of blocks. */
+function textOf(content: unknown): string {
+  if (typeof content === "string") {
+    return content;
   }
-  if (typeof value === "number") {
-    if (Number.isFinite(value)) {
-      return value;
+  if (!Array.isArray(content)) {
+    return "";
+  }
+  const parts: string[] = [];
+  for (const block of content) {
+    if (isObject(block) && block.type === "text" && typeof block.text === "string") {
+      parts.push(block.text);
     }
-    return 0;
   }
-  if (Array.isArray(value)) {
-    return value.map((entry) => toJsonValue(entry));
-  }
-  if (isObject(value)) {
-    const pairs: [string, JsonValue][] = [];
-    for (const [key, entry] of Object.entries(value)) {
-      if (entry !== undefined) {
-        pairs.push([key, toJsonValue(entry)]);
-      }
-    }
-    return Object.fromEntries(pairs);
-  }
-  return null;
+  return parts.join("");
 }
 
 interface ActionBuildOptions {
@@ -115,7 +101,7 @@ function buildTranslatorAction(options: ActionBuildOptions): TranslatorAction {
     expectedGeneration: options.generation,
     class: lane,
     kind,
-    payload: toJsonValue(options.payload),
+    payload: jsonObjectOf(options.payload),
     ...(options.targetEntity !== undefined && { targetEntity: options.targetEntity }),
     ...(options.workId !== undefined && { workId: options.workId }),
   };
@@ -166,7 +152,6 @@ function mergeTranslatorOutputs(outputs: readonly TranslatorOutput[]): Translato
   };
 }
 
-export type { ActionBuildOptions };
 export {
   buildTranslatorAction,
   emptyTranslatorOutput,
@@ -175,5 +160,6 @@ export {
   parseTargetEntity,
   parseWireLine,
   refusalOf,
+  textOf,
   wireObject,
 };

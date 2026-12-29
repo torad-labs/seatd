@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { replayDirectory } from "../adapters/host-files/program-files.adapter.ts";
 import { verifiedPlan } from "../adapters/sqlite/_verified-plan.ts";
-import { reactions } from "../adapters/sqlite/reactions.sqlite.ts";
+import { ReactionStore } from "../adapters/sqlite/reactions.sqlite.ts";
 import { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
 import { admission, run } from "./_inspection.ts";
 
@@ -13,7 +13,7 @@ test("SQLITE_FULL leaves the acknowledged pending revision intact across reopen"
   const path = `${dir.path}/limited.sqlite`;
   {
     using store = new WorkflowStore(path);
-    const journal = reactions(store);
+    const journal = new ReactionStore(store);
     journal.admit({ ...admission, plan: verifiedPlan(admission.plan) }, 1);
     const pages = store.db
       .query<{ pages: number }, []>("SELECT page_count AS pages FROM pragma_page_count")
@@ -32,7 +32,7 @@ test("SQLITE_FULL leaves the acknowledged pending revision intact across reopen"
     expect(journal.list()).toEqual([run]);
   }
   using reopened = new WorkflowStore(path);
-  const journal = reactions(reopened);
+  const journal = new ReactionStore(reopened);
   expect(journal.read(run)).toMatchObject({ revision: 0, cut: { phase: "pending" } });
   expect(journal.commit(run, 0, { input: { kind: "reduce" }, at: 3 })).toMatchObject({ phase: "committed" });
   expect(journal.commit(run, 0, { input: { kind: "reduce" }, at: 4 })).toBeUndefined();

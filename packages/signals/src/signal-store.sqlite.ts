@@ -215,18 +215,18 @@ class SqliteSignalStore implements SignalStore, Disposable {
     if (delta.source === "reaction") {
       const receipt = extractReceiptFact(delta);
       if (receipt) {
+        // Nothing reads has_raw_operation, but schema version 1 has the column and it takes no null.
         this.db.run(
           `INSERT OR REPLACE INTO signal_receipts
                (view,operation,seq,action,version,application_digest,has_raw_operation,fields)
-               VALUES (?,?,?,?,?,?,?,?)`,
+               VALUES (?,?,?,?,?,?,0,?)`,
           [
             viewId,
             receipt.operation,
-            receipt.seq,
+            delta.seq,
             receipt.action,
             receipt.version,
             receipt.applicationDigest,
-            Number(receipt.hasRawOperation),
             JSON.stringify(receipt.fields),
           ],
         );

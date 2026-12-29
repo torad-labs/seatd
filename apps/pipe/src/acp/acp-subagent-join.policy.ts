@@ -18,14 +18,17 @@
  *   driver, on the spawn's own call.
  */
 
-/** Whose transcript a step was read from: the parent conversation, and the connection it was watched for. */
+/** Whose rows a drawer holds: the parent conversation's, on the connection the drawer draws. */
 interface TranscriptScope {
-  readonly parentConversationId: string | undefined;
+  readonly parentConversationId: string;
   readonly generation: string | undefined;
 }
 
 /** A spawn `agy` acknowledged in the parent's transcript, as the watcher read it. */
-interface SubagentAcknowledgement extends TranscriptScope {
+interface SubagentAcknowledgement {
+  /** The conversation whose transcript the step was read from, and the connection it was watched for. */
+  readonly parentConversationId: string | undefined;
+  readonly generation: string | undefined;
   /** The step of that transcript the acknowledgement is. */
   readonly stepIndex: number | undefined;
   /** The conversation it says the spawn made. */
@@ -98,7 +101,6 @@ function readAcknowledgement(
   if (
     parentConversationId === undefined ||
     generation === undefined ||
-    scope.parentConversationId === undefined ||
     scope.generation === undefined ||
     stepIndex === undefined ||
     !Number.isSafeInteger(stepIndex) ||
@@ -168,7 +170,6 @@ function joinOf(options: {
     spawn === undefined ||
     spawn.hasEnded ||
     spawn.invocationId === undefined ||
-    parentConversationId === undefined ||
     generation === undefined
   ) {
     return { kind: "unpaired" };
@@ -187,7 +188,6 @@ function joinOf(options: {
 }
 
 export type {
-  AcknowledgementReading,
   HeldAcknowledgement,
   JoinVerdict,
   SpawnCandidate,

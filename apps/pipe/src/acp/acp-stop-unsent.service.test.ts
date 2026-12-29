@@ -1,6 +1,5 @@
 import { expect, test } from "bun:test";
 import {
-  controlLine,
   createLineStream,
   createSessionHarness,
   findControlReply,
@@ -11,6 +10,7 @@ import {
   done,
   failingAgy,
   MODEL_ARG,
+  pressStop,
   promptsOf,
   resultsOf,
   scriptedAgy,
@@ -18,13 +18,7 @@ import {
   TURN_END,
 } from "./_acp-stop-reopen-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
-import type {
-  AcpSessionDeps,
-  AcpSessionMapping,
-  AgentAnswer,
-  JsonRecord,
-  SessionRecordStore,
-} from "./acp.types.ts";
+import type { AcpSessionDeps, AcpSessionMapping, AgentAnswer, SessionRecordStore } from "./acp.types.ts";
 import { runAcpSession } from "./acp-session.service.ts";
 
 /*
@@ -34,8 +28,6 @@ import { runAcpSession } from "./acp-session.service.ts";
  * message is never given to `agy` and has one result saying it was stopped, as a stopped turn says it (stop reason
  * `cancelled`); a message sent after the Stop runs.
  */
-
-const STOP = controlLine("stop-1", { subtype: "interrupt" });
 
 /** The session's busy record, whose next write saying `isBusy` is held from when `arm` is called until `release`. */
 interface HeldRecord {
@@ -73,12 +65,6 @@ function heldRecordOf(harness: SessionHarness): HeldRecord {
     reached: reached.promise,
     release: released.resolve,
   };
-}
-
-/** Desktop's Stop, read and answered. */
-async function pressStop(stdin: { push(line: JsonRecord): void }, harness: SessionHarness): Promise<void> {
-  stdin.push(STOP);
-  await waitUntil(() => findControlReply(harness.emitted, "stop-1") !== undefined, "the Stop answered");
 }
 
 test("Stop during a busy-record write reaches only the message not yet given, on either edge of the turn", async () => {

@@ -3,10 +3,14 @@ import {
   controlLine,
   createLineStream,
   createSessionHarness,
+  findControlReply,
   type LineStream,
   type SessionHarness,
 } from "./_acp-fake.ts";
 import { createFakeAgy, type FakeAgy, ROSTER_RESULT, updateOf } from "./_acp-fake-connection.ts";
+import { createFakeWakeupWatch } from "./_acp-fake-stores.ts";
+import { BACKGROUND_TASK } from "./_acp-steer-scene.ts";
+import { waitUntil } from "./_acp-wait.ts";
 import type { AcpSessionDeps, AgentAnswer, JsonRecord, WakeupWatchPort } from "./acp.types.ts";
 import type {
   HookEnvFile,
@@ -18,7 +22,7 @@ import type {
 import { envFileExportsOf } from "./acp-hook-env.policy.ts";
 import { hookTableOf } from "./acp-hook-settings.policy.ts";
 import { hooksListingOf } from "./acp-hooks-listing.policy.ts";
-import { stringField, wireObject } from "./acp-json.policy.ts";
+import { recordField, stringField, wireObject } from "./acp-json.policy.ts";
 
 /*
  * A Desktop session over a fake `agy` whose settings hooks run through a fake subprocess edge: each hook "command" is
@@ -158,9 +162,7 @@ function startHooksScene(options: SceneOptions): HooksScene {
   const deps: AcpSessionDeps = {
     ...harness.deps,
     hooks: fakeHooks(hookTableOf(options.settings), { runs, removed, answers: options.answers }),
-    hooksListing: hooksListingOf([
-      { origin: "user", isManaged: false, scope: "user", settings: options.settings },
-    ]),
+    hooksListing: hooksListingOf([{ origin: "user", scope: "user", settings: options.settings }]),
     startAgy: (started: { readonly hookEnv: Readonly<Record<string, string>> }) => {
       agyEnvs.push(started.hookEnv);
       return harness.deps.startAgy(started);
@@ -198,5 +200,64 @@ function userLine(uuid: string, content: string, extra: JsonRecord = {}): JsonRe
 
 const INITIALIZE = controlLine("init-1", { subtype: "initialize" });
 
+/** Presses Send now on `uuid` and returns the outcome Desktop reads from its answer. */
+async function sendNow(scene: HooksScene, requestId: string, uuid: string): Promise<string | undefined> {
+  const request = wireObject([
+    ["subtype", "update_queued_message"],
+    ["message_uuid", uuid],
+    ["priority", "now"],
+  ]);
+  scene.stdin.push(controlLine(requestId, request));
+  await waitUntil(
+    () => findControlReply(scene.harness.emitted, requestId) !== undefined,
+    "Send now answered",
+  );
+  const response = recordField(findControlReply(scene.harness.emitted, requestId), "response");
+  return stringField(recordField(response, "response"), "outcome");
+}
+
+/**
+ * A session whose first turn, on the message `words`, ended with `agy` working on its own: a turn it began itself and
+ * holds open until `ownTurn` settles. `promptHook` answers the UserPromptSubmit hook of each message.
+ */
+async function startOwnTurn(options: {
+  readonly words: string;
+  readonly ownTurn: Promise<AgentAnswer>;
+  promptHook(payload: JsonRecord): HookAnswer;
+}): Promise<HooksScene> {
+  const wakeup = createFakeWakeupWatch();
+  const hook = "/state/prompt-hook.sh";
+  const scene = startHooksScene({
+    settings: settingsOf([["UserPromptSubmit", [commandHook(hook)]]]),
+    wakeupWatch: wakeup.port,
+    answers: { [hook]: options.promptHook },
+    turnUpdates: [[{ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Started." } }]],
+    prompt: (index: number): Promise<AgentAnswer> | AgentAnswer => {
+      if (index === 0) {
+        return options.ownTurn;
+      }
+      return TURN_END;
+    },
+  });
+  scene.stdin.push(INITIALIZE);
+  scene.stdin.push(userLine("u-own", options.words));
+  await waitUntil(() => scene.harness.emitted.some((line) => JSON.stringify(line).includes("Started.")));
+  wakeup.emit({ kind: "user_input", content: `<USER_REQUEST>\n${options.words}\n</USER_REQUEST>` });
+  wakeup.emit({
+    kind: "tool_result",
+    status: "RUNNING",
+    content: `Tool is running as a background task with task id: ${BACKGROUND_TASK}`,
+    backgroundTaskId: BACKGROUND_TASK,
+    backgroundDescription: "suite",
+  });
+  wakeup.emit({ kind: "planner", thinking: "", content: "Waiting.", toolCalls: [], usage: undefined });
+  await waitUntil(() => scene.harness.emitted.some((line) => line.type === "result"));
+  scene.agy.emit(
+    updateOf({ sessionUpdate: "tool_call", toolCallId: "own-tool", title: "check", kind: "execute" }),
+  );
+  await waitUntil(() => JSON.stringify(scene.harness.emitted).includes("own-tool"));
+  return scene;
+}
+
 export type { HookAnswer, HookResponder, HookRun, HooksScene };
-export { commandHook, fakeHooks, INITIALIZE, settingsOf, startHooksScene, userLine };
+export { commandHook, fakeHooks, INITIALIZE, sendNow, settingsOf, startHooksScene, startOwnTurn, userLine };

@@ -1,11 +1,11 @@
 import { afterEach, expect, test } from "@seatd/host/_seated-tests";
 import { RioScreen } from "@seatd/screen-engine";
+import { CSI } from "@seatd/screen-engine/terminal-style";
 import { runAttach } from "../../cli/src/commands/attach.handler.ts";
 import { createFakeTerminal, until } from "../../cli/src/session/_fake-terminal.ts";
 import { createCleanups } from "./_cleanups.ts";
-import { createRecording, recordingLauncher, scriptOf, unwrap } from "./_harness.ts";
+import { recordingLauncher, scriptOf, unwrap } from "./_harness.ts";
 import {
-  CSI,
   canonicalGrid,
   environment,
   PREFIX,
@@ -14,6 +14,7 @@ import {
   viewer,
   workspaceFor,
 } from "./_native-workspace.ts";
+import { createRecording } from "./_recorded-process.ts";
 
 const cleanups = createCleanups();
 afterEach(cleanups.runAll);
@@ -30,7 +31,7 @@ test(
     const initial = await canonicalGrid(daemon, "left");
     expect(initial).toEqual({ cols: 80, rows: 24 });
     const options = { daemon, workspace, cleanups, isReadOnly: true, shouldUseCli: true };
-    const watch = await viewer({ ...options, ...INITIAL_WATCH_SIZE });
+    const watch = viewer({ ...options, ...INITIAL_WATCH_SIZE });
     await until(
       () => watch.screen.frame().includes("Watch") && watch.screen.frame().includes("ready"),
       "oversized Watch paint",
@@ -40,7 +41,7 @@ test(
     expect(recording.resizesOf("left")).toEqual([]);
     expect(recording.resizesOf("right")).toEqual([]);
 
-    const smaller = await viewer({ ...options, ...SMALL_WATCH_SIZE });
+    const smaller = viewer({ ...options, ...SMALL_WATCH_SIZE });
     await until(() => smaller.screen.frame().includes("ready"), "independent smaller Watch");
     watch.screen.resize(LARGER_WATCH_SIZE.cols, LARGER_WATCH_SIZE.rows);
     watch.tty.resize(LARGER_WATCH_SIZE);
@@ -80,7 +81,7 @@ test("plain read-only attach never resizes the program on attach or a later wind
   const tty = createFakeTerminal({ size: SMALL_WATCH_SIZE });
   const ending = runAttach({
     seat: "left",
-    attach: { isRawTransport: false, isSafeRender: false, isReadOnly: true },
+    attach: { isSafeRender: false, isReadOnly: true },
     environment: environment(daemon),
     rootFlag: undefined,
     tty,
@@ -125,7 +126,7 @@ test("a raw attach survives an early resize refusal while the program is still s
   const tty = createFakeTerminal({ size: SMALL_WATCH_SIZE });
   const ending = runAttach({
     seat: "left",
-    attach: { isRawTransport: true, isSafeRender: false },
+    attach: { isSafeRender: false },
     environment: environment(daemon),
     rootFlag: undefined,
     tty,
@@ -167,7 +168,7 @@ test("raw attach fits its first complete paint to the physical window before any
   });
   const ending = runAttach({
     seat: "left",
-    attach: { isRawTransport: true, isSafeRender: false },
+    attach: { isSafeRender: false },
     environment: environment(daemon),
     rootFlag: undefined,
     tty,
@@ -192,7 +193,7 @@ test(
   async () => {
     const { daemon, recording } = await recordedPair(cleanups);
     const workspace = await workspaceFor(daemon);
-    const { tty, screen, ended } = await viewer({ daemon, workspace, cleanups, shouldUseCli: true });
+    const { tty, screen, ended } = viewer({ daemon, workspace, cleanups, shouldUseCli: true });
     await until(() => screen.frame().includes("ready"), "Control paint");
     const sequence = `${PREFIX}${CSI}Ad`;
     tty.type(sequence);
@@ -226,7 +227,7 @@ test(
   async () => {
     const { daemon, recording } = await recordedPair(cleanups);
     const workspace = await workspaceFor(daemon);
-    const { tty, screen, ended } = await viewer({
+    const { tty, screen, ended } = viewer({
       daemon,
       workspace,
       cleanups,
@@ -255,7 +256,7 @@ test(
     for (const sequence of ["\u001bOA", "\u001bé", "\u001b🌍"]) {
       const { daemon, recording } = await recordedPair(cleanups);
       const workspace = await workspaceFor(daemon);
-      const { tty, screen, ended } = await viewer({ daemon, workspace, cleanups, shouldUseCli: true });
+      const { tty, screen, ended } = viewer({ daemon, workspace, cleanups, shouldUseCli: true });
       await until(() => screen.frame().includes("ready"), "Control paint");
       const root = workspace.windows[0]?.root;
       if (root?.kind !== "split") {

@@ -1,10 +1,10 @@
-import type { WakeupTranscriptStep } from "./acp.types.ts";
+import type { PlannerStep, ToolResultStep, WakeupTranscriptStep } from "./acp.types.ts";
 import { backgroundedToolOf } from "./acp-open-tools.policy.ts";
 import { noteStepUsage } from "./acp-session-context.service.ts";
 import { discardSelfTurnAttempt } from "./acp-turn-discard.service.ts";
 import { isPromptHeld } from "./acp-turn-end.service.ts";
 import { textPastStep } from "./acp-turn-reply.policy.ts";
-import { noteBackgroundTask, type ToolResultStep } from "./acp-wakeup-background.service.ts";
+import { noteBackgroundTask } from "./acp-wakeup-background.service.ts";
 import { pastRecentTurn } from "./acp-wakeup-copies.service.ts";
 import { releaseOwedReply } from "./acp-wakeup-lines.service.ts";
 import { endAtToldReply } from "./acp-wakeup-own-state.service.ts";
@@ -22,8 +22,6 @@ import {
  * step, and drawn from both it would show twice. The steps say when that turn is over: its reply, a step with no tool
  * calls, ends it once the driver has told all of it.
  */
-
-type PlannerStep = Extract<WakeupTranscriptStep, { readonly kind: "planner" }>;
 
 /**
  * A planner step no ended turn drew whole: the driver told it, or tells it next. It may record what turns that ended

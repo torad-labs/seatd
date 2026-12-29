@@ -22,7 +22,7 @@ interface ReadingTimes {
   readonly maxEntries: number;
 }
 
-const DEFAULT_READING_TIMES: ReadingTimes = {
+const READING_TIMES: ReadingTimes = {
   freshMs: 1000,
   waitMs: 1500,
   expireMs: 10_000,
@@ -64,7 +64,6 @@ interface ReadingCache<Value> {
 interface CacheState<Value> {
   readonly clock: Clock;
   readonly logger?: Logger | undefined;
-  readonly times: ReadingTimes;
   readonly entries: Map<string, Entry<Value>>;
   readonly flights: Map<string, Flight<Value>>;
 }
@@ -76,7 +75,7 @@ function keep<Value>(state: CacheState<Value>, key: string, entry: Entry<Value>)
   }
   state.entries.delete(key);
   state.entries.set(key, entry);
-  if (state.entries.size > state.times.maxEntries) {
+  if (state.entries.size > READING_TIMES.maxEntries) {
     const [oldest] = state.entries.keys();
     if (oldest !== undefined) {
       state.entries.delete(oldest);
@@ -174,7 +173,7 @@ function newestOf<Value>(
   version: string,
 ): { readonly value: Value } | undefined {
   const entry = keptOf(state, key, version);
-  if (entry === undefined || state.clock.monotonicMs() - entry.takenAt >= state.times.expireMs) {
+  if (entry === undefined || state.clock.monotonicMs() - entry.takenAt >= READING_TIMES.expireMs) {
     return undefined;
   }
   return { value: entry.value };
@@ -185,17 +184,17 @@ async function readOf<Value>(
   key: string,
   ask: ReadingAsk<Value>,
 ): Promise<Value | undefined> {
-  const { times } = state;
   const entry = keptOf(state, key, ask.version);
   const isKept = entry !== undefined && ask.isNow !== true;
-  if (isKept && state.clock.monotonicMs() - entry.takenAt < times.freshMs) {
+  if (isKept && state.clock.monotonicMs() - entry.takenAt < READING_TIMES.freshMs) {
     return entry.value;
   }
   const flight = flightOf(state, key, ask);
   if (isKept) {
     return newestOf(state, key, ask.version)?.value;
   }
-  const taken = await within(state, flight, times.waitMs - (state.clock.monotonicMs() - flight.startedAt));
+  const waitedMs = state.clock.monotonicMs() - flight.startedAt;
+  const taken = await within(state, flight, READING_TIMES.waitMs - waitedMs);
   if (taken !== undefined) {
     return taken.value;
   }
@@ -205,12 +204,10 @@ async function readOf<Value>(
 function createReadingCache<Value>(deps: {
   readonly clock: Clock;
   readonly logger?: Logger | undefined;
-  readonly times?: Partial<ReadingTimes> | undefined;
 }): ReadingCache<Value> {
   const state: CacheState<Value> = {
     clock: deps.clock,
     logger: deps.logger,
-    times: { ...DEFAULT_READING_TIMES, ...deps.times },
     entries: new Map(),
     flights: new Map(),
   };

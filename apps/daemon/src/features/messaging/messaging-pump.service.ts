@@ -3,7 +3,7 @@ import type { LogFields, Logger } from "#kernel/logger.port.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import type { MessagingService } from "./messaging.service.ts";
 
-/** How often the messaging pump looks at the outbox (docs/cli-reference.md section 4.2). */
+/** How often the messaging pump looks at the outbox (docs/cli-reference.md). */
 const MESSAGING_PUMP_INTERVAL_MS = 1000;
 
 /**
@@ -96,21 +96,16 @@ function notePumpFailure(deps: MessagingPumpDeps, state: PumpState, pumpError: u
 }
 
 function runPumpCycle(deps: MessagingPumpDeps, state: PumpState, recipient?: SeatName): void {
-  const cycle = deps.messaging.pump(recipient).then(
-    (): void => countFailures(deps, state, 0),
-    (pumpError: unknown): void => notePumpFailure(deps, state, pumpError),
-  );
-  const tracked = cycle
-    .catch((error: unknown): void => {
-      deps.logger.error("messaging pump cycle handler failed unexpectedly", { error });
-    })
+  const cycle = deps.messaging
+    .pump(recipient)
+    .then(
+      (): void => countFailures(deps, state, 0),
+      (pumpError: unknown): void => notePumpFailure(deps, state, pumpError),
+    )
     .finally((): void => {
-      state.cycles.delete(tracked);
+      state.cycles.delete(cycle);
     });
-  state.cycles.add(tracked);
-  void tracked.catch((error: unknown): void => {
-    deps.logger.error("messaging pump cycle cleanup failed unexpectedly", { error });
-  });
+  state.cycles.add(cycle);
 }
 
 /**

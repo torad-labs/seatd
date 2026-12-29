@@ -3,8 +3,9 @@ import type { PipeSpawnArguments } from "@seatd/protocol/verb-pipe-seat";
 import type { ScopedSeatEvent } from "#features/events/event.types.ts";
 import { createFirstLaunchBypass } from "#features/seats/first-launch-bypass.service.ts";
 import { pipeVerbs } from "#features/seats/seat-pipe-verbs.handler.ts";
-import { CALLER_PID, SEAT, scopeNamed } from "./_pipe-seat-world.ts";
-import { createSeatWorld, type SeatWorld, seatNamed, spawnRequest } from "./_seat-world.ts";
+import { scopeNamed, seatNamed } from "#kernel/_seat-names.ts";
+import { CALLER_PID, SEAT } from "./_pipe-seat-world.ts";
+import { createSeatWorld, KEPT_CONNECTION, type SeatWorld, spawnRequest } from "./_seat-world.ts";
 
 /*
  * Who launched a seat, as its scoped events carry it for a subscriber that filters by requester: the principal that
@@ -12,7 +13,6 @@ import { createSeatWorld, type SeatWorld, seatNamed, spawnRequest } from "./_sea
  * that caller did not launch it and who did is not kept. The seat and events services are the real ones.
  */
 
-const KEPT_CONNECTION: AbortSignal = new AbortController().signal;
 const KEPT_TOKEN = "7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a";
 const SURVIVING_SCOPE = scopeNamed("seatd-spawn-desk-1-0abc.scope");
 

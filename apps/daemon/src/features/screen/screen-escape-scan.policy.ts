@@ -74,17 +74,6 @@ function scanControl(text: string, start: number): EscapeScan {
   return INCOMPLETE;
 }
 
-function parameterNumber(part: string): number {
-  if (part === "") {
-    return 0;
-  }
-  const value = Number.parseInt(part, 10);
-  if (Number.isNaN(value)) {
-    return 0;
-  }
-  return value;
-}
-
 /** What reading one escape sequence found. */
 export type EscapeScan =
   /** The text ends inside the sequence, so the caller keeps it for the next feed. */
@@ -125,7 +114,7 @@ export function readControlParameters(parameters: string): ControlParameters {
   if (isPrivate) {
     digits = parameters.slice(1);
   }
-  return { isPrivate, numbers: digits.split(";").map(parameterNumber) };
+  return { isPrivate, numbers: digits.split(";").map((part) => Number.parseInt(part, 10) || 0) };
 }
 
 export const ESCAPE_CODE = 0x1b;

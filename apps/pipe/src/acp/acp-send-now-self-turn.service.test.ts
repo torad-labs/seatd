@@ -1,22 +1,12 @@
 import { expect, test } from "bun:test";
 import { controlLine, createLineStream, createSessionHarness, findControlReply } from "./_acp-fake.ts";
 import { createFakeAgy, ROSTER_RESULT, updateOf } from "./_acp-fake-connection.ts";
-import { createFakeWakeupWatch } from "./_acp-fake-stores.ts";
-import {
-  commandHook,
-  type HookAnswer,
-  type HooksScene,
-  INITIALIZE,
-  settingsOf,
-  startHooksScene,
-  userLine,
-} from "./_acp-hooks-scene.ts";
+import { type HookAnswer, type HooksScene, startOwnTurn, userLine } from "./_acp-hooks-scene.ts";
 import {
   agyReads,
-  BACKGROUND_TASK,
   backgroundTheSuite,
-  countOf,
   createSteerableAgy,
+  inboxPrompt,
   promptCalls,
   startTurn,
   UNSTEERED_WAIT_MS,
@@ -39,17 +29,11 @@ import type { AgyNews } from "./agy-connection.types.ts";
 
 const END: AgentAnswer = { kind: "result", result: { stopReason: "end_turn" } };
 const CANCELLED: AgentAnswer = { kind: "result", result: { stopReason: "cancelled" } };
-const GATE_HOOK = "/state/gate-hook.sh";
-const GATE_SETTINGS: JsonRecord = settingsOf([["UserPromptSubmit", [commandHook(GATE_HOOK)]]]);
 const SECOND = 2;
 const THIRD = 3;
 const FOURTH = 4;
 const SHORT_IDLE_MS = 25;
 const PAST_IDLE_MS = 80;
-
-function inboxPrompt(uuid: string, priority: "next" | "now", content: string): JsonRecord {
-  return { type: "user", uuid, priority, seatdInbox: true, message: { role: "user", content } };
-}
 
 function textChunk(text: string): AgyNews {
   return updateOf({ sessionUpdate: "agent_message_chunk", content: { type: "text", text } });
@@ -66,41 +50,15 @@ function gateHookAnswer(payload: JsonRecord, allowGate: PromiseWithResolvers<voi
   return { stdout: "" };
 }
 
-async function openHookedSelfTurn(
+function openHookedSelfTurn(
   firstPrompt: PromiseWithResolvers<AgentAnswer>,
   allowGate: PromiseWithResolvers<void>,
 ): Promise<HooksScene> {
-  const wakeup = createFakeWakeupWatch();
-  const scene = startHooksScene({
-    settings: GATE_SETTINGS,
-    wakeupWatch: wakeup.port,
-    answers: { [GATE_HOOK]: (payload: JsonRecord) => gateHookAnswer(payload, allowGate) },
-    turnUpdates: [[{ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Started." } }]],
-    prompt: (index: number) => {
-      if (index === 0) {
-        return firstPrompt.promise;
-      }
-      return END;
-    },
+  return startOwnTurn({
+    words: "Run background",
+    ownTurn: firstPrompt.promise,
+    promptHook: (payload: JsonRecord) => gateHookAnswer(payload, allowGate),
   });
-  scene.stdin.push(INITIALIZE);
-  scene.stdin.push(userLine("u-1", "Run background"));
-  await waitUntil(() => scene.harness.emitted.some((line) => JSON.stringify(line).includes("Started.")));
-  wakeup.emit({ kind: "user_input", content: "<USER_REQUEST>\nRun background\n</USER_REQUEST>" });
-  wakeup.emit({
-    kind: "tool_result",
-    status: "RUNNING",
-    content: `Tool is running as a background task with task id: ${BACKGROUND_TASK}`,
-    backgroundTaskId: BACKGROUND_TASK,
-    backgroundDescription: "suite",
-  });
-  wakeup.emit({ kind: "planner", thinking: "", content: "Waiting.", toolCalls: [], usage: undefined });
-  await waitUntil(() => countOf(scene.harness.emitted, (line) => line.type === "result") === 1);
-  scene.agy.emit(
-    updateOf({ sessionUpdate: "tool_call", toolCallId: "self-tool", title: "check", kind: "execute" }),
-  );
-  await waitUntil(() => JSON.stringify(scene.harness.emitted).includes("self-tool"));
-  return scene;
 }
 
 test("priority now behind a queued control while a normal prompt opens runs cleanly without livelock", async () => {
@@ -145,13 +103,13 @@ test("a hook-held priority now during a selfTurn keeps the selfTurn alive when b
   await waitUntil(() => scene.runs.some((run) => run.payload.prompt === "Allow me now"));
   await Bun.sleep(UNSTEERED_WAIT_MS);
   const cancelsWhileHeld = scene.agy.calls.filter((call) => call.method === "stop").length;
-  const resultsWhileHeld = countOf(scene.harness.emitted, (line) => line.type === "result");
+  const resultsWhileHeld = scene.harness.emitted.filter((line) => line.type === "result").length;
   allowGate.resolve();
   await waitUntil(() => scene.agy.calls.some((call) => call.method === "stop"));
   await Bun.sleep(UNSTEERED_WAIT_MS);
   const promptsBeforeCancelSettled = promptCalls(scene.agy).length;
   firstPrompt.resolve(CANCELLED);
-  await waitUntil(() => countOf(scene.harness.emitted, (line) => line.type === "result") === FOURTH);
+  await waitUntil(() => scene.harness.emitted.filter((line) => line.type === "result").length === FOURTH);
   scene.stdin.end();
   await scene.running;
 
@@ -170,7 +128,7 @@ test("what agy still streams of a turn being stopped never opens a phantom selfT
   const agy = createSteerableAgy(firstPrompt, () => secondPrompt.promise);
   const world = await startTurn(agy, { firstPrompt, unsolicitedIdleMs: SHORT_IDLE_MS });
   backgroundTheSuite(world);
-  await waitUntil(() => countOf(world.harness.emitted, (line) => line.type === "result") === 1);
+  await waitUntil(() => world.harness.emitted.filter((line) => line.type === "result").length === 1);
   agy.emit(updateOf({ sessionUpdate: "tool_call", toolCallId: "self-work", title: "lint", kind: "execute" }));
   await waitUntil(() => JSON.stringify(world.harness.emitted).includes("self-work"));
   world.stdin.push(inboxPrompt("u-now", "now", "Interrupt cleanly"));
@@ -184,10 +142,10 @@ test("what agy still streams of a turn being stopped never opens a phantom selfT
   agyReads(world, SECOND);
   // Wait well past unsolicitedIdleMs while u-now is still running; no phantom idle timer may end it early.
   await Bun.sleep(PAST_IDLE_MS);
-  const resultsWhileRunning = countOf(world.harness.emitted, (line) => line.type === "result");
+  const resultsWhileRunning = world.harness.emitted.filter((line) => line.type === "result").length;
   agy.emit(textChunk("Real reply"));
   secondPrompt.resolve(END);
-  await waitUntil(() => countOf(world.harness.emitted, (line) => line.type === "result") === THIRD);
+  await waitUntil(() => world.harness.emitted.filter((line) => line.type === "result").length === THIRD);
   world.stdin.end();
   await world.running;
 
@@ -201,7 +159,7 @@ test("a standalone interrupt during a selfTurn clears cancellingPrompt once sett
   const agy = createSteerableAgy(firstPrompt, () => END);
   const world = await startTurn(agy, { firstPrompt, unsolicitedIdleMs: SHORT_IDLE_MS });
   backgroundTheSuite(world);
-  await waitUntil(() => countOf(world.harness.emitted, (line) => line.type === "result") === 1);
+  await waitUntil(() => world.harness.emitted.filter((line) => line.type === "result").length === 1);
   agy.emit(updateOf({ sessionUpdate: "tool_call", toolCallId: "self-stop", title: "lint", kind: "execute" }));
   await waitUntil(() => JSON.stringify(world.harness.emitted).includes("self-stop"));
   world.stdin.push(controlLine("stop-only", { subtype: "interrupt" }));

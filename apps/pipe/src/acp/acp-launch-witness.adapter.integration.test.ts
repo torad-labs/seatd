@@ -6,7 +6,6 @@ import {
   CONVERSATION,
   commandCall,
   inScene,
-  isRunning,
   launchCall,
   runHook,
   runHookOn,
@@ -56,18 +55,6 @@ test("colliding task names never take either call or a literal dash spelling wit
   });
 });
 
-test("an unmarked shell cannot take an announced call, even when the command is identical", async () => {
-  await inScene(PLAIN, async ({ witness, launch }) => {
-    const command = "printf unmarked";
-    await runHook(witness, commandCall("call_pending", command));
-    // An older hook or an agent that ignores overwrite can only run unmarked input.
-    const child = launch(command);
-    expect(await new Response(child.stdout).text()).toBe("unmarked");
-    expect(await child.exited).toBe(0);
-    expect(recordedLaunchOf(witness.dir, "call_pending")?.identity.kind).toBe("unidentified");
-  });
-});
-
 test("identical commands bind by marker in reverse order and a duplicate spoils only its own binding", async () => {
   await inScene(PLAIN, async ({ witness, launch }) => {
     const command = "printf ready";
@@ -112,17 +99,6 @@ test("the shim records its shell's start as the host itself reads it, so one lif
     expect(own).toBeDefined();
     expect(identity.form === own).toBe(true);
     expect(identity.start).toBe(read.value.start);
-  });
-});
-
-test("a command no launch was recorded for is answered as not identified while it runs, never as ended", async () => {
-  await inScene(PLAIN, async ({ witness, launch }) => {
-    // No hook announced it, and `exec` leaves no shell showing its command line.
-    const cmd = "exec sh -c 'printf r; exec sleep 600'";
-    const child = launch(cmd);
-    await waitReady(child);
-    expect(await stop(witness.dir, "call_unseen")).toBe("unidentified");
-    expect(isRunning(child)).toBe(true);
   });
 });
 

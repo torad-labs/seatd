@@ -2,20 +2,12 @@ import { ofThisPlatform } from "@seatd/host/_platform-tests";
 import { afterEach, describe, expect, test } from "@seatd/host/_seated-tests";
 import { createTestRoot } from "#composition/test-root.ts";
 import { createCleanups } from "./_cleanups.ts";
-import {
-  type BootedDaemon,
-  bootDaemon,
-  connectRaw,
-  drive,
-  makeHome,
-  type RawConnection,
-  refusalOf,
-  unwrap,
-} from "./_harness.ts";
+import { type BootedDaemon, bootDaemon, crash, drive, makeHome, refusalOf, unwrap } from "./_harness.ts";
+import { connectRaw, type RawConnection } from "./_raw-connection.ts";
 
 /**
- * The daemon's error codes and its own life over a real socket with sim seats (14-build-order.md,
- * phase 6): the refusals, the lease, recovery after a crash, and the screen library that will not open.
+ * The daemon's error codes and its own life over a real socket with sim seats: the refusals, the lease, recovery
+ * after a crash, and the screen library that will not open.
  */
 
 /** How many times the host token's connection is tried while the daemon sees the first one close. */
@@ -55,7 +47,7 @@ describe("error codes", () => {
 
     const spawned = unwrap(await daemon.host.spawn({ seat: "insider", provider: "claude" }));
     const seatClient = await daemon.connect(spawned.token);
-    // A seat's token may call what the host's may, on any seat (November 11, 2026): it starts another seat,
+    // A seat's token may call what the host's may, on any seat: it starts another seat,
     // and what it asks wrongly gets the host's answer, not a refusal of the seat.
     expect(unwrap(await seatClient.spawn({ seat: "other", provider: "claude" })).seat).toBe("other");
     expect(refusalOf(await seatClient.readScreen("ghost")).error).toBe("UNKNOWN_SEAT");
@@ -69,17 +61,6 @@ describe("error codes", () => {
     raw.sendPayload('{"verb":123}');
     const malformed = await raw.next();
     expect(malformed.error).toBe("MALFORMED");
-
-    // The legacy's snapshot, restore and reward-write never had a handler and left the table, so
-    // each is a verb the daemon does not know (17-evaluation-layer.md section 5).
-    for (const verb of ["snapshot", "restore", "reward-write"]) {
-      raw.send({ verb, args: { seat: "alpha" } });
-      expect(await raw.next()).toEqual({
-        ok: false,
-        error: "MALFORMED",
-        reason: `${verb} is not a registered verb`,
-      });
-    }
 
     // A verb the table never named is a malformed frame, as the legacy's guard answers it
     // (`server/FrameGuard.kt:131-135`, and Dispatch's "no handler for verb" else branch).
@@ -120,10 +101,7 @@ describe("daemon life: recovering", () => {
     const first = await bootDaemon(home, { storage: "sqlite-file" });
     unwrap(await first.host.spawn({ seat: "survivor", provider: "claude", episodeLabel: "ep-crash" }));
 
-    first.host.close();
-    first.root.signals.fail(new Error("e2e crash"));
-    expect(await drive(first.root, first.exited)).toBe(1);
-    await first.root[Symbol.asyncDispose]();
+    expect(await crash(first)).toBe(1);
 
     const second = await bootDaemon(home, { storage: "sqlite-file" });
     cleanups.add(async () => {

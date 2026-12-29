@@ -278,13 +278,10 @@ export function createTaskSignals(
       onPromptCounts(seat: SeatName, counts: Parameters<typeof prompts>[1]): void {
         const task = tasks.get(seat);
         if (task?.isExtended === true) {
-          const changes = prompts(task, counts);
-          if (changes.length > 0) {
-            publishBatch(
-              task,
-              changes.map((detail) => eventOf(source, task, detail)),
-            );
-          }
+          publishBatch(
+            task,
+            prompts(task, counts).map((detail) => eventOf(source, task, detail)),
+          );
         }
       },
       onFleetOutcome(seat: SeatName, outcome: Parameters<typeof fleetOutcome>[1]): void {

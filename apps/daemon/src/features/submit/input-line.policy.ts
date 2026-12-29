@@ -1,4 +1,3 @@
-import { hasPasteEndMarker as protocolHasPasteEndMarker } from "@seatd/protocol/paste-end-marker.policy";
 import type { InputBox, InputComposer } from "#kernel/input-box.ts";
 import { isInputUnfocused } from "#kernel/input-focus.ts";
 import { readComposer } from "./composer-line.policy.ts";
@@ -59,7 +58,6 @@ function isRule(row: string | undefined, box: InputBox): boolean {
     return false;
   }
   if (box.rulePattern !== undefined) {
-    box.rulePattern.lastIndex = 0;
     return box.rulePattern.test(row);
   }
   return row.replaceAll(box.ruleGlyph, "").length === 0;
@@ -155,7 +153,6 @@ function isScrolledTop(rows: readonly string[], top: number, box: InputBox): boo
   if (scrolledRule === undefined || !isRule(rows[top], box)) {
     return false;
   }
-  scrolledRule.lastIndex = 0;
   if (!scrolledRule.test(rows[top] ?? "")) {
     return false;
   }
@@ -177,7 +174,6 @@ function hasScrolledRow(rows: readonly string[], top: number, box: InputBox): bo
   if (scrolledRow === undefined) {
     return false;
   }
-  scrolledRow.lastIndex = 0;
   if (!scrolledRow.test(withoutPrompt(rows[top + 1] ?? "", box.prompt))) {
     return false;
   }
@@ -222,6 +218,8 @@ function readInputBox(rows: readonly string[], reading: InputBoxReading): InputL
   return readBoxFrom(rows, live, reading);
 }
 
+export const ENTER = "\r";
+export const PASTE_START_MARKER = "\u001b[200~";
 /** The canonical 7-bit bracketed-paste end marker. Text holding 7-bit/8-bit CSI 0*201~ would leave paste mode early. */
 export const PASTE_END_MARKER = "\u001b[201~";
 
@@ -292,8 +290,4 @@ export function readInputLine(frame: string, options: InputLineOptions): InputLi
 
 export function isInputEmpty(line: InputLine): boolean {
   return line.length === 0;
-}
-
-export function hasPasteEndMarker(text: string): boolean {
-  return protocolHasPasteEndMarker(text);
 }

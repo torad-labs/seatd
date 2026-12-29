@@ -5,7 +5,7 @@ import { controlError, controlOk } from "./acp-control-frames.policy.ts";
 import { unsupportedReplyOf } from "./acp-desktop-commands.policy.ts";
 import { stringField } from "./acp-json.policy.ts";
 import { isServedWhileAgyOpen, requestNameOf } from "./acp-request-decisions.policy.ts";
-import { admitToQueue, reviseQueued, takeFromQueue } from "./acp-scheduler.service.ts";
+import { admitToQueue, removeFromQueue, reviseQueued } from "./acp-scheduler.service.ts";
 import { sendNowDecisionOf } from "./acp-send-now.policy.ts";
 import type { SendNowPhase, SendNowPosition } from "./acp-send-now.types.ts";
 import { carryServedChanges } from "./acp-served-change.service.ts";
@@ -109,10 +109,9 @@ function takenMessageOf(state: AcpSessionState): QueuedUserAction | undefined {
  * press, not because the other is sure to go first. A false `applied` would tell the person their press took effect
  * when it did not; a false `too_late` under-promises. The second reading covers a line sent at priority "now" while
  * no turn runs, which carries no `stopsFor`, so counting a taken message as busy in `arrivalStopOf` to give it one is
- * not needed. It would also cover a message Send now moved during a turn `agy` began itself, which owes its stop to no
- * message, were the runner to take another past it and that one to wait: a route inferred in review, not shown. What
- * stays open is `too_late` on a taken message that then runs first, untouched: the other is refused by its hooks
- * after the press, its hooks or a mode change outlast this one's yield or turn, or this one was already past its yield.
+ * not needed. What stays open is `too_late` on a taken message that then runs first, untouched: the other is refused
+ * by its hooks after the press, its hooks or a mode change outlast this one's yield or turn, or this one was already
+ * past its yield.
  */
 function takenPositionOf(
   state: AcpSessionState,
@@ -220,7 +219,7 @@ function atPriority(state: AcpSessionState, waiting: QueuedUserAction, priority:
 function sendWaitingNow(state: AcpSessionState, waiting: QueuedUserAction, stop: Stop): void {
   const sentAt = state.queuedActions.indexOf(waiting);
   // Taken out to be sent now: its copy at priority "now" joins again at the place Send now gives it.
-  takeFromQueue(state, waiting);
+  removeFromQueue(state, waiting);
   enqueuePriorityNow(state, atPriority(state, waiting, "now"), { stop, sentAt });
   state.kickActions();
 }
@@ -341,7 +340,7 @@ function sendNow(state: AcpSessionState, requestId: string, uuid: string): void 
   const stop = sendNowStopOf(state, { waiting, taken });
   const named = waiting ?? taken;
   const isStillWaiting = stop === "none" && named !== undefined && !closesCardsFor(state, named);
-  if (stop === undefined || (waiting === undefined && taken === undefined) || isStillWaiting) {
+  if (stop === undefined || isStillWaiting) {
     state.deps.writeLine(controlOk(requestId, { outcome: TOO_LATE }));
     return;
   }

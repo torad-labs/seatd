@@ -10,6 +10,7 @@ import { childEnvWith } from "./acp-hook-env.policy.ts";
 import { createHookRunner } from "./acp-hook-run.adapter.ts";
 import { readHookSettings } from "./acp-hook-settings.adapter.ts";
 import { launchBindingsOf } from "./acp-launch-bindings.adapter.ts";
+import { runtimeRootsOf } from "./acp-launch-witness.adapter.ts";
 
 /*
  * The Claude Code settings hooks of a `seatd-pipe --agy` process, and the `agy` it starts with what SessionStart's
@@ -17,25 +18,9 @@ import { launchBindingsOf } from "./acp-launch-bindings.adapter.ts";
  * translator's credentials before they are merged (`acp-hook-env.policy.ts`), so no hook can bring a credential back.
  */
 
-const DEFAULT_TEMP_DIR = "/tmp";
 /** Why no `agy` is started: what it asks reaches the session through its private folder. */
 const NO_FOLDER =
   "no private folder could be made for the session's hooks in the runtime folder, TMPDIR or /tmp";
-const TRAILING_SLASHES = /\/+$/u;
-
-/** Candidate folders for a `CLAUDE_ENV_FILE`'s private folder, in order of preference, absolute and deduplicated. */
-function runtimeFoldersOf(env: Readonly<Record<string, string | undefined>>): readonly string[] {
-  const folders: string[] = [];
-  for (const raw of [env.XDG_RUNTIME_DIR, env.TMPDIR, DEFAULT_TEMP_DIR]) {
-    if (raw?.startsWith("/") === true) {
-      const normalized = raw.replace(TRAILING_SLASHES, "") || "/";
-      if (!folders.includes(normalized)) {
-        folders.push(normalized);
-      }
-    }
-  }
-  return folders;
-}
 
 interface HookProcessOptions {
   readonly bridge: AcpBridgeConfig;
@@ -100,7 +85,7 @@ async function hookEdgesOf(
   if (Object.keys(table).length === 0) {
     return { startAgy, hooks: undefined, hooksListing: listing };
   }
-  const runner = createHookRunner({ cwd, parentEnv: env, tempDirs: runtimeFoldersOf(env) });
+  const runner = createHookRunner({ cwd, parentEnv: env, tempDirs: runtimeRootsOf(env) });
   const override = Number(env.CLAUDE_CODE_SESSIONEND_HOOKS_TIMEOUT_MS);
   let sessionEndOverrideMs: number | undefined;
   if (Number.isFinite(override) && override > 0) {

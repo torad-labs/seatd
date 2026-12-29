@@ -130,11 +130,11 @@ describe("capture and attach", () => {
 
   test("attach, start --attach and seatd-attach agree on raw and safe transport; read-only stays a viewport", () => {
     const seat = "builder-a";
-    const raw = { isRawTransport: true, isSafeRender: false };
-    const safe = { ...raw, isSafeRender: true };
-    const readOnly = { isRawTransport: false, isSafeRender: false, isReadOnly: true };
+    const raw = { isSafeRender: false };
+    const safe = { isSafeRender: true };
+    const readOnly = { isSafeRender: false, isReadOnly: true };
     const standalone = (...flags: string[]): ReturnType<typeof parseAttachInvocation> =>
-      parseAttachInvocation(["bun", "seatd-attach", ...flags, seat]);
+      parseAttachInvocation([...flags, seat]);
     expect(standalone()).toEqual({ seat, ...raw });
     expect(standalone("--raw")).toEqual({ seat, ...raw });
     expect(standalone("--safe")).toEqual({ seat, ...safe });

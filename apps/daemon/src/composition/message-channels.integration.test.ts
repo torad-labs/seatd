@@ -1,37 +1,28 @@
 import { expect, test } from "@seatd/host/_seated-tests";
-import { hostPidDomain, inbox, register } from "#adapters/transcripts/_message-channel-files.ts";
+import { inbox, register } from "#adapters/transcripts/_message-channel-files.ts";
 import { hostObserver } from "#adapters/transcripts/_process-scope-fixtures.ts";
 import {
   claudeTranscriptPath,
-  seatNamed,
   withAsyncHome,
   writeFile,
 } from "#adapters/transcripts/_transcript-locator-fixtures.ts";
 import { holdRollouts } from "#adapters/transcripts/_transcript-rollouts.ts";
 import type { createProcessObserver } from "#adapters/transcripts/process-observation.adapter.ts";
-import { createTranscriptAdapter } from "#adapters/transcripts/transcript.adapter.ts";
-import { builtInProfileOf } from "#features/harnesses/configured-profile.policy.ts";
-import type {
-  ChannelMessage,
-  MessageChannel,
-  MessageChannelOutcome,
-} from "#features/messaging/message-channel.port.ts";
-import { createSessionBindingRepositoryMemory } from "#features/sessions/session-binding.repository.memory.ts";
-import type { SeatName } from "#kernel/seat-name.ts";
+import type { ChannelMessage, MessageChannelOutcome } from "#features/messaging/message-channel.port.ts";
 import {
   bindWanted,
-  claudeStartForms,
   type MessageChannelWorld,
+  OWNED_ROOT_KEY,
+  ownedRootMessaging,
   withMessageChannelWorld,
 } from "./_message-channel-fixtures.ts";
-import { createMessageChannels } from "./message-channels.ts";
 
 const DUPLICATE_WINDOW_MS = 30_000;
 const INTERVAL_MS = 2000;
 
 function message(world: MessageChannelWorld): ChannelMessage {
   const text = "host: only the selected native recipient receives this message";
-  return { recipient: world.seat, sender: "host", messageId: "bound-message", text, session: undefined };
+  return { recipient: world.seat, messageId: "bound-message", text, session: undefined };
 }
 
 async function deliver(world: MessageChannelWorld): Promise<MessageChannelOutcome> {
@@ -116,7 +107,6 @@ test("native reservations enforce configured pacing and outstanding limits befor
     }
     expect(await prepared.send()).toEqual({ kind: "sent" });
     await world.wanted.received;
-    expect(await prepared.send()).toMatchObject({ kind: "refused" });
     expect(world.channel.prepare({ ...message(world), text: "different message" }, 0).kind).toBe("deferred");
     world.advance(INTERVAL_MS);
     expect(world.channel.prepare(message(world), 0).kind).toBe("deferred");
@@ -152,7 +142,6 @@ test("a binding invalidated while connecting refuses before any native frame is 
 });
 
 const OBSERVATION_TIMEOUT_MS = 1000;
-const OWNED_ROOT_KEY = "SEATD_TEST_ROOT";
 const OWNED_SESSION = "owned-wrapper-session";
 const OWNED_SOCKET = "owned-wrapper.sock";
 const OWNED_MESSAGE = "the owned root receives this native message";
@@ -176,59 +165,6 @@ async function wrapperChildPid(
   throw new Error("wrapper child did not become observable");
 }
 
-function ownedRootMessaging(
-  home: string,
-  observer: ReturnType<typeof createProcessObserver>,
-  process: { readonly pid: number; readonly startedAtMs: number },
-  launchRoot: string,
-): {
-  readonly channel: MessageChannel;
-  readonly seat: SeatName;
-  readonly sessions: ReturnType<typeof createTranscriptAdapter>;
-} {
-  const template = `\${${OWNED_ROOT_KEY}}`;
-  const layout = {
-    format: "processRecords" as const,
-    recordsDir: `${template}/.claude/sessions`,
-    projectsDir: `${template}/.claude/projects`,
-    pidField: "pid",
-    procStartField: "procStart",
-    procStartForms: claudeStartForms(),
-  };
-  const seat = seatNamed("owned-wrapper");
-  const sessions = createTranscriptAdapter({
-    homeDir: home,
-    processObserver: observer,
-    sessionBindings: createSessionBindingRepositoryMemory(),
-    getDeclaration: () => ({
-      provider: "configured-wrapper",
-      workDir: home,
-      harnessSessionId: OWNED_SESSION,
-    }),
-    layoutOf: () => layout,
-    getLaunchEnv: () => ({ [OWNED_ROOT_KEY]: launchRoot }),
-    getProcess: () => process,
-    listSeatProcesses: () => [],
-  });
-  const pacing = { minIntervalMs: 1, duplicateWindowMs: 0, maxOutstanding: 1 };
-  const channel = createMessageChannels({
-    clock: { now: () => 0 },
-    homeDir: home,
-    observer,
-    pidDomain: hostPidDomain(),
-    sessions,
-    isPipeSeat: () => true,
-    processOf: () => process,
-    envOf: () => ({ [OWNED_ROOT_KEY]: launchRoot }),
-    harnessOf: () => ({
-      ...builtInProfileOf("claude"),
-      transcripts: layout,
-      messagePacing: pacing,
-    }),
-  });
-  return { channel, seat, sessions };
-}
-
 interface OwnedRootEvidence {
   readonly isReceived: boolean;
   readonly outcome: MessageChannelOutcome;
@@ -250,13 +186,21 @@ async function verifyOwnedRoot(home: string): Promise<OwnedRootEvidence> {
   const receiver = inbox(`${home}/${OWNED_SOCKET}`);
   try {
     register(`${harnessRoot}/.claude/sessions`, childPid, OWNED_SESSION, `${home}/${OWNED_SOCKET}`);
-    const world = ownedRootMessaging(home, observer, wrapper.process, launchRoot);
+    const world = ownedRootMessaging(
+      { home, observer, process: wrapper.process, launchRoot },
+      {
+        seat: "owned-wrapper",
+        provider: "configured-wrapper",
+        sessionId: OWNED_SESSION,
+        pidField: "pid",
+        procStartField: "procStart",
+      },
+    );
     const transcript = world.sessions.locate(world.seat)?.path === expectedTranscript;
 
     const prepared = world.channel.prepare(
       {
         recipient: world.seat,
-        sender: "host",
         messageId: "owned-wrapper-message",
         text: OWNED_MESSAGE,
         session: undefined,

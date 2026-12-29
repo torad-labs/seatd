@@ -1,13 +1,13 @@
 import type { NoInboxDetail, SeatIo } from "@seatd/protocol/verb-resolve-session";
 import type { SeatName } from "#kernel/seat-name.ts";
 
-/** A live seat as resolution reads it (35-durable-turn-inbox.md section 8). */
+/** A live seat as resolution reads it. */
 export interface ResolvableSeat {
   /** The name its process was launched under, which stays its key. */
   readonly seat: SeatName;
   /** The name it is called by now: `seat`, or the one a rename gave it while it runs. */
   readonly name: SeatName;
-  /** The start of its process, epoch ms: its run (section 5.3). */
+  /** The start of its process, epoch ms: its run. */
   readonly run: number;
   readonly io: SeatIo;
   /** The Claude Desktop session that started a pipe seat, `local_` and a uuid. */
@@ -21,7 +21,7 @@ export interface ResolvableSeat {
 }
 
 /**
- * Which conversation a seat's program writes, as the session evidence reads it (26-session-identity.md): `known` only
+ * Which conversation a seat's program writes, as the session evidence reads it: `known` only
  * where the inspection says `bound` or `known`, `ambiguous` with the sessions it could be writing, `unknown` otherwise.
  */
 export type SeatSessionRead =

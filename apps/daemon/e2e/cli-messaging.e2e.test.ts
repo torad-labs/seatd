@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test } from "@seatd/host/_seated-tests";
+import { absolute } from "#kernel/_seat-names.ts";
 import { awaitValue } from "./_awaits.ts";
 import {
   bootWithWorkDir,
@@ -14,7 +15,6 @@ import {
   startSeat,
 } from "./_cli.ts";
 import {
-  absolute,
   appendTo,
   BUILDER_SESSION,
   createFleetWorld,
@@ -137,12 +137,8 @@ async function waitedSendRecordedAs(written: string): Promise<CliRun> {
 
   const waiting = seatd(daemon, EARLY_WAIT_JSON);
   // Nothing confirms until the turn is in the transcript: wait for the text to reach the seat first.
-  const isTyped = (): true | undefined => {
-    if (daemon.recording.typedInto("builder-a").join("").includes("host: hello builder")) {
-      return true;
-    }
-    return undefined;
-  };
+  const isTyped = (): true | undefined =>
+    daemon.recording.typedInto("builder-a").join("").includes("host: hello builder") || undefined;
   await awaitValue(daemon, isTyped, { what: "the message typed into the seat" });
   await appendTo(transcript, written);
   return await drive(daemon.root, waiting);

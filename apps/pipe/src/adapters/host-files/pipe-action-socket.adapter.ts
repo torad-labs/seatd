@@ -1,11 +1,11 @@
-import { chmodSync, linkSync, lstatSync, unlinkSync } from "node:fs";
-import { SEATED_PLATFORMS, socketPathBytesOf } from "@seatd/host/host-platform";
+import { unlinkSync } from "node:fs";
 import type { HeldPathLease, PathLease } from "@seatd/host/path-lease.port";
 import { encodeFrame, FrameDecoder } from "@seatd/protocol/frame-codec";
 import type { JsonValue } from "@seatd/protocol/json-value.types";
 import { AUTH_DEADLINE_MS, MAX_UNAUTHENTICATED_CONNECTIONS } from "@seatd/protocol/limits";
 import type { ActionReply } from "../../actions/action-server.port.ts";
 import { privateFolderRefusalSync } from "./private-record.adapter.ts";
+import { bindPrivateSocket, checkSocketPath, ownedIdentity } from "./private-socket.adapter.ts";
 
 interface Peer {
   readonly decoder: FrameDecoder;
@@ -88,8 +88,7 @@ function handlers(peers: Map<Bun.Socket, Peer>, options: SocketOptions): Bun.Soc
     },
   };
 }
-const SOCKET_MODE = 0o600;
-const RANDOM_LENGTH = 10;
+const SOCKET_NAME = "actions.sock";
 function openActionSocket(directory: string, options: SocketOptions): { path: string; close(): void } {
   if (privateFolderRefusalSync(directory) !== undefined) {
     throw new Error("private socket directory required");
@@ -114,45 +113,29 @@ function bind(
   options: SocketOptions,
   lease: HeldPathLease,
 ): { path: string; close(): void } {
-  const path = `${directory}/actions.sock`;
+  const path = `${directory}/${SOCKET_NAME}`;
+  checkSocketPath(path);
   // The host drops the writer lease even on SIGKILL. Only its next holder
   // may unlink a socket left by the previous writer in this private directory.
-  if (new TextEncoder().encode(path).length > Math.min(...SEATED_PLATFORMS.map(socketPathBytesOf))) {
-    throw new Error("action socket path too long");
-  }
-  const prior = lstatSync(path, { throwIfNoEntry: false });
-  if (prior?.isSocket() === true && prior.uid === process.getuid?.()) {
+  if (ownedIdentity(path, "socket") !== undefined) {
     unlinkSync(path);
   }
-  const staging = `${directory}/.${crypto.randomUUID().slice(0, RANDOM_LENGTH)}`;
   const peers = new Map<Bun.Socket, Peer>();
-  const listener = Bun.listen({ unix: staging, socket: handlers(peers, options) });
-  try {
-    chmodSync(staging, SOCKET_MODE);
-    const identity = lstatSync(staging);
-    linkSync(staging, path);
-    unlinkSync(staging);
-    return {
-      path,
-      close(): void {
-        try {
-          listener.stop();
-          for (const socket of peers.keys()) {
-            socket.terminate();
-          }
-          const current = lstatSync(path, { throwIfNoEntry: false });
-          if (current?.ino === identity.ino && current.dev === identity.dev) {
-            unlinkSync(path);
-          }
-        } finally {
-          lease.release();
+  const bound = bindPrivateSocket({ directory, name: SOCKET_NAME }, handlers(peers, options));
+  return {
+    path,
+    close(): void {
+      try {
+        bound.stop();
+        for (const socket of peers.keys()) {
+          socket.terminate();
         }
-      },
-    };
-  } catch (error) {
-    listener.stop();
-    throw error;
-  }
+        bound.unlink();
+      } finally {
+        lease.release();
+      }
+    },
+  };
 }
 
 export { openActionSocket };

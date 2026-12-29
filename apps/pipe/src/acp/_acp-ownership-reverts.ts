@@ -1,8 +1,9 @@
 import { loseAgent, restartTranslator } from "./_acp-ownership-agent-ops.ts";
-import { isFolder } from "./_acp-ownership-evidence.ts";
+import { textIn } from "./_acp-ownership-evidence.ts";
 import type { Kept, ModelOp } from "./_acp-ownership-model-ops.ts";
 import { openConnection, type Run, rowRecordOf, skipped } from "./_acp-ownership-run.ts";
 import { isExpectedFsError } from "./acp-error.policy.ts";
+import { isFolder } from "./acp-work-folders.adapter.ts";
 
 /*
  * Records that say again what they said before a Stop wrote them, in a run of the ownership model
@@ -95,7 +96,7 @@ async function revertRecord(run: Run, op: Extract<ModelOp, { kind: "revert" }>):
     path = rowRecordOf(row);
   }
   const was = run.presses.at(-1)?.before.get(path ?? "");
-  if (path === undefined || was === undefined || (await textOf(path)) === was) {
+  if (path === undefined || was === undefined || (await textIn(path)) === was) {
     skipped(run, "the last Stop did not write that row's record");
     return;
   }
@@ -158,7 +159,7 @@ function choiceOf(path: string, drawn: ReadonlyMap<string, Kept>): Kept {
 
 /** What a record the Stop wrote is left saying: what it said before, nothing, or its mark's intent. */
 async function leave(path: string, was: string | undefined, kept: Kept): Promise<Kept> {
-  if (kept === "midway" && (await textOf(path)) === SENT) {
+  if (kept === "midway" && (await textIn(path)) === SENT) {
     await Bun.write(path, INTENT);
     Bun.spawnSync(["chmod", PRIVATE, path]);
     return "midway";
@@ -205,15 +206,6 @@ async function unwrite(run: Run, kept: readonly Kept[]): Promise<void> {
   }
   run.notes.push(`unwritten: ${left.join(", ")}`);
   await restartTranslator(run, "resume");
-}
-
-/** What the record says now; what it said before when it is no longer there, so that nothing is put back. */
-async function textOf(path: string): Promise<string | undefined> {
-  const record = Bun.file(path);
-  if (await record.exists()) {
-    return await record.text();
-  }
-  return undefined;
 }
 
 export { revertRecord, rowTexts, unwrite };

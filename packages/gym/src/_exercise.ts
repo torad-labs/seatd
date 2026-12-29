@@ -15,7 +15,7 @@ import {
   type Source,
 } from "@seatd/program/program";
 import type { Rule } from "./binding.ts";
-import type { ExerciseConfig, episode, GradingSuite } from "./gym.ts";
+import type { ExerciseConfig, episode, exercise, GradingSuite } from "./gym.ts";
 
 const input: Port = port("Candidate", { subject: "string" });
 const result: Port = port("Finding", { answer: "boolean" });
@@ -76,7 +76,7 @@ const config: ExerciseConfig = {
   labels,
 };
 
-function hosted(trial: ReturnType<typeof episode>): Source {
+function hosted(trial: ReturnType<typeof exercise>): Source {
   const open: Controller & { ports: Record<string, Port["schema"]> } = {
     id: "host.start",
     when: "program.started",

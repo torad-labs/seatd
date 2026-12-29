@@ -1,3 +1,4 @@
+import { messageOf } from "@seatd/protocol/thrown-error";
 import type { AgentAnswer, JsonRecord } from "./acp.types.ts";
 import {
   CLOSED_BEFORE_ANSWER,
@@ -8,7 +9,6 @@ import {
   unusableReasonOf,
   usageOfPromptResult,
 } from "./acp-control.policy.ts";
-import { describeError } from "./acp-error.policy.ts";
 import { errorResultFrame } from "./acp-frames.policy.ts";
 import {
   confirmInboxPrompt,
@@ -46,7 +46,7 @@ async function resolveTurnUsage(
     return fromDriver;
   }
   const fromTranscript = await state.deps.readAgyUsage?.(live.agySessionId).catch((error: unknown) => {
-    state.deps.log(`seatd-pipe: could not read agy turn usage: ${describeError(error)}`);
+    state.deps.log(`seatd-pipe: could not read agy turn usage: ${messageOf(error)}`);
   });
   if (fromTranscript !== undefined && hasNonZeroUsage(fromTranscript)) {
     noteStepUsage(state, fromTranscript);

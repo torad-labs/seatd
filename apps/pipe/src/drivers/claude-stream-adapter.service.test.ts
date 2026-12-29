@@ -138,7 +138,7 @@ test("permission is answered only on its live card by its owner, even after nati
   expect((await adapter.driver.act(answer)).input[0]).toContain('"updatedInput":{"path":"a"}');
   expect((await adapter.driver.act({ ...answer, id: "late" })).outcome).toBe("refused");
   await adapter.driver.replace(2);
-  const [next] = (await adapter.observers[0]?.observe({ generation: 2, chunk: ask })) ?? [];
+  const [next] = (await adapter.driver.receive({ generation: 2, chunk: ask })).facts;
   expect(next?.payload.prompt).not.toBe(card?.payload.prompt);
   expect((await adapter.driver.act({ ...answer, generation: 2 })).outcome).toBe("refused");
 });

@@ -1,6 +1,7 @@
 import { mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { expect, test } from "../_darwin-tests.ts";
-import type { Result } from "../result.ts";
+import { firstLine } from "../posix/_signal-world.ts";
+import { run } from "../posix/_socket-files.ts";
 import { procPidFdInfo, procPidInfo } from "./libsystem.ts";
 import { descriptorBuffers, type OpenFilesReads, openFilesOf } from "./open-files.ts";
 
@@ -65,22 +66,6 @@ interface Scene {
   readonly signal: string;
   readonly proceed: string;
   readonly target: Bun.Subprocess<"ignore", "pipe", "ignore">;
-}
-
-async function run(command: readonly string[]): Promise<void> {
-  await Bun.spawn([...command], { stdin: "ignore", stdout: "ignore", stderr: "ignore" }).exited;
-}
-
-/** The first line a child writes. */
-async function firstLine(child: Bun.Subprocess<"ignore", "pipe", "ignore">): Promise<string> {
-  let written = "";
-  for await (const chunk of child.stdout) {
-    written += new TextDecoder().decode(chunk);
-    if (written.includes("\n")) {
-      break;
-    }
-  }
-  return written.slice(0, written.indexOf("\n"));
 }
 
 /** Ends the processes `programs` and removes `folder`, however the test body ends. */
@@ -161,11 +146,8 @@ async function withScene(
 function pausingReads(scene: Scene, pauses: number): OpenFilesReads {
   let paused = 0;
   return {
-    pidInfo(
-      request: { readonly pid: number; readonly flavor: number },
-      into: Uint8Array,
-    ): Result<number, number> {
-      const answer = procPidInfo(request, into);
+    pidInfo: (...call: Parameters<typeof procPidInfo>): ReturnType<typeof procPidInfo> => {
+      const answer = procPidInfo(...call);
       if (paused < pauses) {
         paused += 1;
         writeFileSync(scene.signal, "paused\n");
@@ -173,12 +155,7 @@ function pausingReads(scene: Scene, pauses: number): OpenFilesReads {
       }
       return answer;
     },
-    pidFdInfo(
-      request: { readonly pid: number; readonly descriptor: number; readonly flavor: number },
-      into: Uint8Array,
-    ): Result<number, number> {
-      return procPidFdInfo(request, into);
-    },
+    pidFdInfo: procPidFdInfo,
   };
 }
 

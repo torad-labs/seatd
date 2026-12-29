@@ -1,7 +1,6 @@
 import type { ObserveWaitMessage, WaitObservedMessage } from "./holder-messages.types.ts";
 import { count, type FieldScope, flag, refuse, terminalId, text } from "./json-fields.ts";
 
-const MAX_START = 32;
 const MAX_INSTANCE = 128;
 const MAX_REASON = 240;
 const START_IDENTITY = /^[0-9]{1,32}$/u;
@@ -15,7 +14,7 @@ function boundedText(scope: FieldScope, name: string, max: number): string {
 }
 
 export function observeWaitFields(scope: FieldScope): ObserveWaitMessage {
-  const startIdentity = boundedText(scope, "startIdentity", MAX_START);
+  const startIdentity = text(scope, "startIdentity");
   const pid = count(scope, "pid");
   if (!START_IDENTITY.test(startIdentity) || pid < 1) {
     refuse(scope, "a wait observation needs a positive pid and a decimal process start identity");

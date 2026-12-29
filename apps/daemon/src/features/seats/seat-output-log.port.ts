@@ -15,7 +15,7 @@ export interface OutputLogSink {
 
 /**
  * Where a seat's output is copied, as `tmux pipe-pane -O 'cat >> file'` copies a pane's: a file opened for
- * append, created owner-only when missing, and never truncated (05-ports.md, Seats).
+ * append, created owner-only when missing, and never truncated.
  */
 export interface SeatOutputLogs {
   open(path: AbsolutePath, maxBytes?: number): Result<OutputLogSink, OutputLogFailure>;

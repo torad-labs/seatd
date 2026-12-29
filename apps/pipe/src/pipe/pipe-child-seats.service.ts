@@ -2,12 +2,10 @@ import { describeFailure } from "@seatd/client/client-failure";
 import type { SeatdClient } from "@seatd/client/seatd-client";
 import { err as errOf, ok, type Result } from "@seatd/protocol/protocol-result";
 import { isSeatEpisodeId } from "@seatd/protocol/seat-episode-id";
-import {
-  KILL_EPISODE_CAPABILITY,
-  KILL_EPISODE_VERB,
-  type ObservedExit,
-} from "@seatd/protocol/verb-kill-episode";
+import { messageOf } from "@seatd/protocol/thrown-error";
+import { KILL_EPISODE_VERB, type ObservedExit } from "@seatd/protocol/verb-kill-episode";
 import { activityOfRow, readListResult, type SeatRow } from "@seatd/protocol/verb-results-roster";
+import type { FrameContext } from "../acp/acp-frames.policy.ts";
 import {
   childBackgroundTasksLine,
   childTaskProgressLine,
@@ -24,9 +22,8 @@ import type {
   ChildSeatWatcher,
   WatcherState,
 } from "./pipe-child-seats.types.ts";
-import { endTask } from "./pipe-child-seats-end.service.ts";
+import { endTask, frameContextOf } from "./pipe-child-seats-end.service.ts";
 import { interceptStopSeat, refuseHeldStops, sendHeldStops } from "./pipe-child-seats-stop.service.ts";
-import { describeError } from "./pipe-relay-framing.policy.ts";
 import type { StdoutRelay } from "./pipe-stdout-relay.service.ts";
 
 /*
@@ -38,13 +35,13 @@ import type { StdoutRelay } from "./pipe-stdout-relay.service.ts";
  * Stop, which may be the only place an exit is told when the seat is reaped the moment it ends. A delivered Stop is
  * acknowledged to Desktop and ends nothing by itself. Each task ends once, whichever source tells of its exit first.
  *
- * The roster is read every one and a half seconds, as it always was, unless the daemon tells the launcher's held ask
- * of each change to a seat the program started (`pipe-child-seats-changed`). Then it is read on that news, once when
- * the news begins (on every new connection), and on a thirty-second safety pass while no task is running. The news is
- * heard only while an ask is out: while the launcher puts a line in between two asks the old clock reads, and the
- * next ask reads once. While a task runs the old clock stays, since the daemon reads a seat's activity afresh only
- * when it is asked, so a change of what a task is doing is noticed as soon as before. A read that fails or cannot run
- * keeps the old clock until one succeeds.
+ * The roster is read every one and a half seconds, unless the daemon tells the launcher's held ask of each change to a
+ * seat the program started (`pipe-child-seats-changed`). Then it is read on that news, once when the news begins (on
+ * every new connection), and on a thirty-second safety pass while no task is running. The news is heard only while an
+ * ask is out: while the launcher puts a line in between two asks the short clock reads, and the next ask reads once.
+ * While a task runs the short clock stays, since the daemon reads a seat's activity afresh only when it is asked, so a
+ * change of what a task is doing is noticed no later than without the news. A read that fails or cannot run keeps the
+ * short clock until one succeeds.
  */
 
 const POLL_INTERVAL_MS = 1500;
@@ -74,7 +71,7 @@ function trackedChild(key: string, row: SeatRow): TrackedChildSeat {
 
 function reconcileLiveChildren(
   state: WatcherState,
-  sessionId: string,
+  context: FrameContext,
   childrenBySeat: ReadonlyMap<string, SeatRow>,
 ): boolean {
   let hasChangedList = false;
@@ -84,7 +81,7 @@ function reconcileLiveChildren(
       const next = trackedChild(key, row);
       if (existing === undefined) {
         state.active.set(key, next);
-        state.stdout.insertLine(childTaskStartedLine(next, { sessionId, uuid: state.uuid() }));
+        state.stdout.insertLine(childTaskStartedLine(context, next));
         hasChangedList = true;
       } else if (
         existing.description !== next.description ||
@@ -92,8 +89,7 @@ function reconcileLiveChildren(
         existing.work !== next.work
       ) {
         state.active.set(key, next);
-        const meta = { sessionId, uuid: state.uuid(), summary: progressSummaryOfSeat(row) };
-        state.stdout.insertLine(childTaskProgressLine(next, meta));
+        state.stdout.insertLine(childTaskProgressLine(context, next, progressSummaryOfSeat(row)));
       }
     }
   }
@@ -107,7 +103,7 @@ function isAwaitingStopAnswer(state: WatcherState, key: string, outcome: ExitOut
 
 function reconcileExitedChildren(
   state: WatcherState,
-  sessionId: string,
+  context: FrameContext,
   childrenBySeat: ReadonlyMap<string, SeatRow>,
 ): boolean {
   let hasChangedList = false;
@@ -115,14 +111,14 @@ function reconcileExitedChildren(
     const row = childrenBySeat.get(key);
     const outcome = exitOutcomeOfSeat(row);
     if ((row === undefined || row.hasExited) && !isAwaitingStopAnswer(state, key, outcome)) {
-      endTask(state, { sessionId, key, tracked, outcome });
+      endTask(state, { context, key, tracked, outcome });
       hasChangedList = true;
     }
   }
   return hasChangedList;
 }
 
-function reconcileRows(state: WatcherState, sessionId: string, rows: readonly SeatRow[]): void {
+function reconcileRows(state: WatcherState, context: FrameContext, rows: readonly SeatRow[]): void {
   const childrenBySeat = new Map<string, SeatRow>();
   for (const row of rows) {
     if (row.requester === state.parentRequester && row.seat !== state.parentSeat) {
@@ -134,12 +130,10 @@ function reconcileRows(state: WatcherState, sessionId: string, rows: readonly Se
       state.endedByAnswer.delete(key);
     }
   }
-  const liveChanged = reconcileLiveChildren(state, sessionId, childrenBySeat);
-  const exitedChanged = reconcileExitedChildren(state, sessionId, childrenBySeat);
+  const liveChanged = reconcileLiveChildren(state, context, childrenBySeat);
+  const exitedChanged = reconcileExitedChildren(state, context, childrenBySeat);
   if (liveChanged || exitedChanged) {
-    state.stdout.insertLine(
-      childBackgroundTasksLine([...state.active.values()], { sessionId, uuid: state.uuid() }),
-    );
+    state.stdout.insertLine(childBackgroundTasksLine(context, state.active.values()));
   }
 }
 
@@ -155,7 +149,7 @@ async function pollChildren(state: WatcherState): Promise<void> {
   }
   const sessionId = state.stdout.sessionId();
   const client = state.source.client();
-  // Only a clean read catches up; one that fails or cannot run leaves the old clock on.
+  // Only a clean read catches up; one that fails or cannot run leaves the short clock on.
   state.isCaughtUp = false;
   if (sessionId === undefined || client === undefined) {
     return;
@@ -165,12 +159,12 @@ async function pollChildren(state: WatcherState): Promise<void> {
   try {
     const seats = await client.listSeats();
     if (seats !== undefined && !state.isStopped) {
-      reconcileRows(state, sessionId, seats);
+      reconcileRows(state, frameContextOf(sessionId), seats);
       sendHeldStops(state, client);
       state.isCaughtUp = !state.hasPendingPoll;
     }
   } catch (error: unknown) {
-    state.onError?.(`seatd-pipe: child-seat list failed: ${describeError(error)}`);
+    state.onError?.(`seatd-pipe: child-seat list failed: ${messageOf(error)}`);
   } finally {
     state.isPolling = false;
   }
@@ -205,9 +199,7 @@ function readsOf(
   function readNow(): void {
     void pollChildren(state)
       .finally(reschedule)
-      .catch((error: unknown) =>
-        state.onError?.(`seatd-pipe: child-seat poll failed: ${describeError(error)}`),
-      );
+      .catch((error: unknown) => state.onError?.(`seatd-pipe: child-seat poll failed: ${messageOf(error)}`));
   }
   return { readNow, reschedule, stop: (): void => clearTimeout(timer) };
 }
@@ -222,9 +214,6 @@ function clientOfSeatd(client: SeatdClient): ChildSeatClient {
       return undefined;
     },
     killEpisode: async (episodeId: string): Promise<Result<ObservedExit | undefined, string>> => {
-      if (!client.hasCapability(KILL_EPISODE_CAPABILITY)) {
-        return errOf("the daemon does not support stopping an exact seat episode");
-      }
       const killed = await client.call("killEpisode", {
         args: { episodeId },
         read: KILL_EPISODE_VERB.readResult,
@@ -247,7 +236,6 @@ function createChildSeatWatcher(options: {
   readonly pollMs?: number;
   readonly safetyPassMs?: number;
   onError?(line: string): void;
-  uuid?(): string;
 }): ChildSeatWatcher {
   const state: WatcherState = {
     parentRequester: `seat:${options.source.parentSeat}`,
@@ -259,7 +247,6 @@ function createChildSeatWatcher(options: {
     heldStops: [],
     endedByAnswer: new Set(),
     onError: options.onError,
-    uuid: options.uuid ?? ((): string => crypto.randomUUID()),
     isStopped: false,
     isPolling: false,
     hasPendingPoll: false,

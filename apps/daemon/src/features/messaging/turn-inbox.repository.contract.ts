@@ -33,17 +33,14 @@ function defineInsertTests(create: CreateTurnInboxRepository): void {
     const first = messageFor("m-1", { id: "same" });
     const other = messageFor("m-2", { id: "same", seat: OTHER_SEAT });
     expect(repository.find(SEAT, "same")).toBeUndefined();
-    expect(repository.findByMessageId("m-1")).toBeUndefined();
     expect(repository.openOf(SEAT)).toEqual([]);
     repository.insert(first);
     expect(() => repository.insert({ ...other, seat: SEAT, text: "other words" })).toThrow();
-    expect(repository.findByMessageId("m-2")).toBeUndefined();
     expect(() => repository.insert({ ...other, messageId: "m-1" })).toThrow();
     expect(repository.find(OTHER_SEAT, "same")).toBeUndefined();
     repository.insert(other);
     expect(repository.find(SEAT, "same")).toEqual(first);
     expect(repository.find(OTHER_SEAT, "same")).toEqual(other);
-    expect(repository.findByMessageId("m-1")).toEqual(first);
     expect(repository.openOf(SEAT)).toEqual([first]);
     expect(repository.openOf(OTHER_SEAT)).toEqual([other]);
   });
@@ -92,7 +89,6 @@ function defineUpdateTests(create: CreateTurnInboxRepository): void {
     const { id } = message;
     expect(() => repository.update(message)).toThrow();
     expect(repository.find(SEAT, id)).toBeUndefined();
-    expect(repository.findByMessageId("m-1")).toBeUndefined();
     expect(repository.openOf(SEAT)).toEqual([]);
     repository.insert(message);
     const typing = typingOf(message);
@@ -100,7 +96,6 @@ function defineUpdateTests(create: CreateTurnInboxRepository): void {
       ...typing,
       seat: OTHER_SEAT,
       id: "replacement",
-      origin: "verb",
       sender: "host",
       textHash: "another-hash",
       run: RUN + 1,
@@ -111,7 +106,7 @@ function defineUpdateTests(create: CreateTurnInboxRepository): void {
 
     const entered = enteredOf(typing);
     repository.update(entered);
-    expect(repository.findByMessageId("m-1")).toEqual(entered);
+    expect(repository.find(SEAT, id)).toEqual(entered);
     expect(repository.openOf(SEAT)).toEqual([entered]);
 
     // The last answer of a message that is over can still be replaced.
@@ -121,13 +116,13 @@ function defineUpdateTests(create: CreateTurnInboxRepository): void {
       at: FINAL_AT + 1,
     });
     repository.update(corrected);
-    expect(repository.findByMessageId("m-1")).toEqual({ ...corrected, text: "", sent: NO_TURN_ITEM });
+    expect(repository.find(SEAT, id)).toEqual({ ...corrected, text: "", sent: NO_TURN_ITEM });
     expect(repository.openOf(SEAT)).toEqual([]);
   });
 }
 
 function definePipeFactsTests(create: CreateTurnInboxRepository): void {
-  test("a pipe message's facts come back as they were stored, its mark and its cancel among them", () => {
+  test("a pipe message's facts come back as they were stored, its mark among them", () => {
     const repository = create();
     const message: StoredTurnMessage = { ...messageFor("m-1"), seam: PIPE_WAITING };
     repository.insert(message);
@@ -140,7 +135,6 @@ function definePipeFactsTests(create: CreateTurnInboxRepository): void {
         isNow: true,
         mark: { path: "/home/u/.claude/projects/p/s.jsonl", offset: 4096 },
         write: "written",
-        cancel: { intent: "now", isWritten: true, judgeAt: 2500 },
       },
       updatedAt: LATER,
     };
@@ -194,14 +188,12 @@ function definePruneTests(create: CreateTurnInboxRepository): void {
     );
 
     expect(repository.prune(now - TURN_INBOX_KEPT_MS)).toBe(1);
-    expect(repository.findByMessageId("m-old")).toBeUndefined();
     expect(repository.find(SEAT, overSevenDays.id)).toBeUndefined();
-    expect(repository.findByMessageId("m-recent")?.finalAt).toBe(FINAL_AT + 1);
+    expect(repository.find(SEAT, overAlmostSevenDays.id)?.finalAt).toBe(FINAL_AT + 1);
     expect(repository.openOf(SEAT)).toEqual([openLongAgo]);
     const again = messageFor("m-retry", { id: overSevenDays.id, admittedAt: now });
     repository.insert(again);
     expect(repository.find(SEAT, overSevenDays.id)).toEqual(again);
-    expect(repository.findByMessageId("m-old")).toBeUndefined();
     expect(repository.openOf(SEAT)).toEqual([openLongAgo, again]);
 
     expect(repository.prune(now + TURN_INBOX_KEPT_MS)).toBe(1);
@@ -221,18 +213,18 @@ function defineRefusalTests(create: CreateTurnInboxRepository): void {
     ] as const;
     for (const [label, row] of invalid) {
       expect(() => repository.insert(row), label).toThrow();
-      expect(repository.findByMessageId(message.messageId), label).toBeUndefined();
+      expect(repository.find(SEAT, message.id), label).toBeUndefined();
     }
     repository.insert(message);
     for (const [label, row] of invalid) {
       expect(() => repository.update({ ...row, updatedAt: FINAL_AT }), label).toThrow();
-      expect(repository.findByMessageId(message.messageId), label).toEqual(message);
+      expect(repository.find(SEAT, message.id), label).toEqual(message);
       expect(repository.openOf(SEAT), label).toEqual([message]);
     }
   });
 }
 
-/** The behavior every TurnInboxRepository adapter must show, SQLite included (35-durable-turn-inbox.md section 3). */
+/** The behavior every TurnInboxRepository adapter must show, SQLite included. */
 export function runTurnInboxRepositoryContract(name: string, create: CreateTurnInboxRepository): void {
   describe(`${name} keeps the turn inbox repository contract`, () => {
     defineInsertTests(create);

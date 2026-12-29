@@ -1,4 +1,3 @@
-import type { JsonObject } from "@seatd/protocol/json-value.types";
 import type { AdapterCatalog, AdapterFact, Fields } from "@seatd/protocol/pipe-interfaces.types";
 import {
   boundText,
@@ -21,13 +20,13 @@ import type { Evidence } from "./pipe-evidence.service.ts";
 
 interface PendingPrompt {
   readonly actionId: string;
-  readonly expectedSchema?: JsonObject;
+  readonly expectedSchema?: Fields;
 }
 
 interface ActiveTurn {
   readonly actionId: string;
   readonly turnId: string;
-  readonly expectedSchema?: JsonObject;
+  readonly expectedSchema?: Fields;
   /** The facts that opened and ended it, one of which each usage of it names as a parent. */
   readonly bounds: Set<string>;
   readonly tools: Map<string, string>;
@@ -39,23 +38,20 @@ interface ActiveTurn {
 
 class AgentTurnTranslator {
   readonly catalog: AdapterCatalog;
-  readonly initialProvenance: AgentTurnProvenance;
   generation = 0;
   evidence: Evidence | undefined;
-  provenance: AgentTurnProvenance;
+  provenance: AgentTurnProvenance = {};
   pendingPrompt: PendingPrompt | undefined;
   activeTurn: ActiveTurn | undefined;
 
-  constructor(catalog: AdapterCatalog, initialProvenance: AgentTurnProvenance) {
+  constructor(catalog: AdapterCatalog) {
     this.catalog = catalog;
-    this.initialProvenance = initialProvenance;
-    this.provenance = { ...initialProvenance };
   }
 
   reset(generation: number, evidence: Evidence): void {
     this.generation = generation;
     this.evidence = evidence;
-    this.provenance = { ...this.initialProvenance };
+    this.provenance = {};
     this.pendingPrompt = undefined;
     this.activeTurn = undefined;
   }
@@ -294,5 +290,4 @@ class AgentTurnTranslator {
   }
 }
 
-export type { ActiveTurn, PendingPrompt };
 export { AgentTurnTranslator };

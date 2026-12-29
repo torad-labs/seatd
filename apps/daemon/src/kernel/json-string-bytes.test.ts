@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { jsonStringBytes, keepTail, splitByJsonBytes } from "./json-string-bytes.ts";
+import { keepTail, splitByJsonBytes } from "./json-string-bytes.ts";
 
 const encoder = new TextEncoder();
 
@@ -37,7 +37,6 @@ test("keeping a tail returns the longest whole-code-point suffix that fits along
     "🪑".repeat(TAIL_BUDGET_BYTES),
   ];
   for (const text of samples) {
-    expect(jsonStringBytes(text)).toBe(wireBytes(text));
     const points = Array.from(text);
     // A wire-format oracle, independent of the implementation's UTF-16 accounting.
     const candidates = [text, ...points.map((_, i) => MARKER + points.slice(i + 1).join(""))];

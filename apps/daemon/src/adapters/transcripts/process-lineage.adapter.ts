@@ -1,37 +1,33 @@
-import type { ContainmentKey, ContainmentMembership } from "@seatd/host/containment-membership.port";
+import type { ContainmentKey } from "@seatd/host/containment-membership.port";
 import type { ProcessFacts } from "@seatd/host/process-facts.port";
+import { messageOf } from "@seatd/protocol/thrown-error";
 import type {
-  LineageMember,
-  LineageProcess,
-  ProcessLineage,
-  ProcessOwner,
-} from "./process-observation.types.ts";
+  SeatLineageProcess,
+  SeatProcessCandidate,
+  SeatProcessLineage,
+} from "#features/seats/seat-process-inspection.port.ts";
+import type { Host } from "./harness-processes.ts";
+import type { ProcessOwner } from "./process-observation.types.ts";
 import { LEADER_NOT_IN_SCOPE, seatScopeOf } from "./process-reads.policy.ts";
 
 /** Parents a member may stand below its leader. A harness runs a handful deep; past this the scope answers. */
 const MAX_DEPTH = 32;
 
-/** What the walk reads the host through. */
-interface Host {
-  readonly facts: ProcessFacts;
-  readonly membership: ContainmentMembership;
-}
-
 interface LineageRequest {
   readonly owner: ProcessOwner;
-  readonly member: LineageMember;
+  readonly member: SeatProcessCandidate;
   /** The seat's scope, which every step must be in; undefined for a seat without one. */
   readonly containment: ContainmentKey | undefined;
 }
 
-type WalkAnswer = Exclude<ProcessLineage, { readonly kind: "unknown" }>;
+type WalkAnswer = Exclude<SeatProcessLineage, { readonly kind: "unknown" }>;
 
 /**
  * One process's parent, terminal and start, or undefined when it is gone. One the host cannot read throws. Its
  * identity, not its fact: a walk climbs through processes of other users (sshd-session, login and launchd above every
  * process of the user on a Mac), whose fact a host may refuse.
  */
-function stepOf(facts: ProcessFacts, pid: number): LineageProcess | undefined {
+function stepOf(facts: ProcessFacts, pid: number): SeatLineageProcess | undefined {
   const read = facts.identity(pid);
   if (read.kind === "absent") {
     return undefined;
@@ -43,7 +39,7 @@ function stepOf(facts: ProcessFacts, pid: number): LineageProcess | undefined {
   return { pid, identity: start, parent, tty: terminal };
 }
 
-function requiredStep(facts: ProcessFacts, pid: number): LineageProcess {
+function requiredStep(facts: ProcessFacts, pid: number): SeatLineageProcess {
   const step = stepOf(facts, pid);
   if (step === undefined) {
     throw new Error("a process in the lineage ended while it was read");
@@ -93,7 +89,7 @@ function endOfParents(request: LineageRequest): Exclude<Climb, { readonly kind: 
 }
 
 /** Climbs from the chain's member up its parents to the leader: whether it got there, proved it never will, or why not. */
-function climb(host: Host, request: LineageRequest, chain: LineageProcess[]): Climb {
+function climb(host: Host, request: LineageRequest, chain: SeatLineageProcess[]): Climb {
   let current = chain.at(-1);
   while (current !== undefined && current.pid !== request.owner.pid) {
     if (chain.length > MAX_DEPTH) {
@@ -120,7 +116,7 @@ function walk(host: Host, request: LineageRequest, sampledAt: number): WalkAnswe
   if (first === undefined || first.identity !== member.procStart) {
     return { kind: "outside", sampledAt, leader, chain: [] };
   }
-  const chain = [first];
+  const chain: [SeatLineageProcess, ...SeatLineageProcess[]] = [first];
   if (!isInside(host, request, member.pid)) {
     return { kind: "outside", sampledAt, leader, chain };
   }
@@ -137,7 +133,7 @@ function walk(host: Host, request: LineageRequest, sampledAt: number): WalkAnswe
   return { kind: "descendant", sampledAt, leader, chain };
 }
 
-function isSameStep(facts: ProcessFacts, before: LineageProcess): boolean {
+function isSameStep(facts: ProcessFacts, before: SeatLineageProcess): boolean {
   const after = stepOf(facts, before.pid);
   return after !== undefined && after.identity === before.identity && after.parent === before.parent;
 }
@@ -163,8 +159,8 @@ function isUnchanged(host: Host, request: LineageRequest, answer: WalkAnswer): b
  */
 export function traceLineage(
   host: Host,
-  request: { readonly owner: ProcessOwner; readonly member: LineageMember },
-): ProcessLineage {
+  request: { readonly owner: ProcessOwner; readonly member: SeatProcessCandidate },
+): SeatProcessLineage {
   const sampledAt = Date.now();
   try {
     const scope = seatScopeOf(request.owner);
@@ -179,16 +175,12 @@ export function traceLineage(
     }
     return answer;
   } catch (error) {
-    let reason = "lineage observation failed";
-    if (error instanceof Error) {
-      reason = error.message;
-    }
-    return { kind: "unknown", sampledAt, reason };
+    return { kind: "unknown", sampledAt, reason: messageOf(error) };
   }
 }
 
 /** The leader's identity a known lineage read, for the identity guard every observation of a seat's leader keeps. */
-export function lineageLeaderIdentity(answer: ProcessLineage): string | undefined {
+export function lineageLeaderIdentity(answer: SeatProcessLineage): string | undefined {
   if (answer.kind === "unknown") {
     return undefined;
   }

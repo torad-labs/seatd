@@ -1,7 +1,9 @@
+import { inWorld } from "./_in-world.ts";
 import { describe, expect, test } from "./_seated-tests.ts";
 import type { HeldPathLease, PathLease, PathLeaseRefused } from "./path-lease.port.ts";
 import type { Result } from "./result.ts";
 
+/** The lease `acquired` took, or a failure that says why it was refused. */
 /*
  * What every PathLease promises (`path-lease.port.ts`), stated once and run against each implementation: Linux's
  * abstract name on Linux, macOS's lock file on a Mac. The world gives the suite paths of its own and other processes
@@ -11,32 +13,11 @@ import type { Result } from "./result.ts";
  * a copy of this process's descriptors from its fork until its exec closes them.
  */
 
-function reasonOf(acquired: Result<HeldPathLease, PathLeaseRefused>): PathLeaseRefused["reason"] | "taken" {
-  if (acquired.ok) {
-    return "taken";
-  }
-  return acquired.error.reason;
-}
-
-/** The lease `acquired` took, or a failure that says why it was refused. */
 function heldOf(acquired: Result<HeldPathLease, PathLeaseRefused>): HeldPathLease {
   if (!acquired.ok) {
     throw new Error(`the lease was refused: ${acquired.error.detail}`);
   }
   return acquired.value;
-}
-
-/** Runs one test in a world of its own, and ends every process and file it made, however the test ends. */
-async function inWorld(
-  makeWorld: () => PathLeaseWorld,
-  body: (world: PathLeaseWorld) => Promise<void>,
-): Promise<void> {
-  const world = makeWorld();
-  try {
-    await body(world);
-  } finally {
-    await world.end();
-  }
 }
 
 function exclusionTests(makeWorld: () => PathLeaseWorld): void {
@@ -125,6 +106,16 @@ function pathTests(makeWorld: () => PathLeaseWorld): void {
       expect(reasonOf(world.lease().begin(path))).toBe("unreadable");
     }),
   );
+}
+
+/** Why the lease was refused, or `taken`. */
+export function reasonOf(
+  acquired: Result<HeldPathLease, PathLeaseRefused>,
+): PathLeaseRefused["reason"] | "taken" {
+  if (acquired.ok) {
+    return "taken";
+  }
+  return acquired.error.reason;
 }
 
 /** Another process that holds a lease, as the world started it. */

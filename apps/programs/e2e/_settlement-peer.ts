@@ -1,4 +1,4 @@
-import { changed } from "../src/run/endpoint-wait.adapter.ts";
+import { waitForRelease } from "./_batch-peer.ts";
 
 const DEADLINE_MS = 90_000;
 const peer: string = import.meta.path;
@@ -10,15 +10,7 @@ async function serve(home: string, hold: string): Promise<void> {
     const { id, name }: { id: string; name: string } = JSON.parse(line);
     await Bun.write(`${home}/${name}-${crypto.randomUUID()}.applied`, id);
     if (name === hold) {
-      await changed(
-        home,
-        { signal: new AbortController().signal, deadline: Date.now() + DEADLINE_MS },
-        async () => {
-          if (await Bun.file(`${home}/resume`).exists()) {
-            return true;
-          }
-        },
-      );
+      await waitForRelease(home, "resume", DEADLINE_MS);
     }
     let outcome = `${name}.ok`;
     if (hold === "reject" && name === "release") {

@@ -1,5 +1,5 @@
+import { messageOf } from "@seatd/protocol/thrown-error";
 import type { JsonRecord } from "../acp/acp.types.ts";
-import { describeError } from "../acp/acp-error.policy.ts";
 import type { CodexConnection, CodexLineState, CodexState } from "./codex.types.ts";
 import { detachDeadCodexSession } from "./codex-events.service.ts";
 import { type LiveLine, liveLineOf, type RequestLine } from "./codex-live-line.service.ts";
@@ -69,7 +69,7 @@ async function readIncoming(
     const boundary = dispatch(state, line);
     if (boundary !== undefined) {
       writing = finish(boundary).catch((error: unknown) => {
-        state.deps.log(`seatd-pipe --codex: compaction failed: ${describeError(error)}`);
+        state.deps.log(`seatd-pipe --codex: compaction failed: ${messageOf(error)}`);
         queued.length = 0;
         detachDeadCodexSession(state, connection);
       });

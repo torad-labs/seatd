@@ -1,15 +1,11 @@
 import { isJsonObjectValue } from "@seatd/protocol/field-readers";
-import { encodeFrame, FrameDecoder } from "@seatd/protocol/frame-codec";
+import { FrameDecoder } from "@seatd/protocol/frame-codec";
 import type { JsonValue } from "@seatd/protocol/json-value.types";
 import type { Page } from "playwright";
+import { readFrames } from "./_terminal-resize.adapter.ts";
 
 const WAIT_MS = 15_000;
 const POLL_MS = 20;
-
-// lib.dom omits Bun's documented options overload. No runtime binding is emitted.
-declare const WebSocket: {
-  new (url: string, options: Bun.WebSocketOptions): Bun.WebSocket;
-};
 
 interface ViewportSize {
   readonly cols: number;
@@ -50,23 +46,9 @@ function observeTerminalSizes(page: Page): {
   page.on("websocket", (socket) => {
     const sent = new FrameDecoder();
     const received = new FrameDecoder();
-    const read = (payload: string | Uint8Array, decoder: FrameDecoder): JsonValue[] => {
-      let bytes: Uint8Array;
-      if (typeof payload === "string") {
-        bytes = new TextEncoder().encode(payload);
-      } else {
-        bytes = payload;
-      }
-      return decoder.push(bytes).frames.flatMap((frame) => {
-        if (frame.kind === "payload") {
-          return [frame.payload];
-        }
-        return [];
-      });
-    };
     const pending: (ViewportResize | undefined)[] = [];
     socket.on("framesent", ({ payload }) => {
-      for (const request of read(payload, sent)) {
+      for (const request of readFrames(payload, sent)) {
         requests.push(request);
         const viewport = requestedViewport(request);
         pending.push(viewport);
@@ -76,7 +58,7 @@ function observeTerminalSizes(page: Page): {
       }
     });
     socket.on("framereceived", ({ payload }) => {
-      for (const reply of read(payload, received)) {
+      for (const reply of readFrames(payload, received)) {
         responses.push(reply);
         if (isJsonObjectValue(reply) && typeof reply.ok === "boolean") {
           const viewport = pending.shift();
@@ -129,113 +111,6 @@ async function waitForCurrentViewportSize(
   throw new Error("The current acknowledged viewport did not draw the PTY's size report.");
 }
 
-/** Set up a legal wide seat through the same HTTP pairing and WebSocket API as a remote controller. */
-async function setCanonicalGrid(options: {
-  readonly origin: string;
-  readonly invitation: string;
-  readonly seat: string;
-  readonly cols: number;
-  readonly rows: number;
-}): Promise<void> {
-  const credential = await exchangeInvitation(options.origin, options.invitation);
-  const url = new URL("/api/terminal", options.origin);
-  const isSecure = url.protocol === "https:";
-  url.protocol = "ws:";
-  if (isSecure) {
-    url.protocol = "wss:";
-  }
-  const socket = new WebSocket(url.href, {
-    protocols: ["seatd-v1", `seatd-session.${credential}`],
-    headers: { origin: options.origin },
-  });
-  socket.binaryType = "arraybuffer";
-  try {
-    await resizeCanonicalSocket(socket, options);
-  } finally {
-    socket.close();
-  }
-}
-
-async function exchangeInvitation(origin: string, invitation: string): Promise<string> {
-  const code = new URLSearchParams(new URL(invitation).hash.slice(1)).get("code");
-  const paired = await fetch(new URL("/api/pair", origin), {
-    method: "POST",
-    headers: { origin, "Content-Type": "application/json" },
-    body: JSON.stringify({ code }),
-  });
-  const session: unknown = await paired.json();
-  if (
-    !paired.ok ||
-    typeof session !== "object" ||
-    session === null ||
-    !("credential" in session) ||
-    typeof session.credential !== "string"
-  ) {
-    throw new Error("Canonical-grid setup invitation was refused.");
-  }
-  return session.credential;
-}
-
-function isSuccessfulReply(payload: JsonValue): boolean {
-  return typeof payload === "object" && payload !== null && "ok" in payload && payload.ok === true;
-}
-
-async function resizeCanonicalSocket(
-  socket: Bun.WebSocket,
-  options: { readonly seat: string; readonly cols: number; readonly rows: number },
-): Promise<void> {
-  const decoder = new FrameDecoder();
-  const request = encodeFrame({
-    verb: "resize",
-    args: { seat: options.seat, cols: options.cols, rows: options.rows },
-  });
-  if (!request.ok) {
-    throw new Error("Canonical-grid setup request exceeds the frame limit.");
-  }
-  let isAuthenticated = false;
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    await new Promise<void>((resolve, reject) => {
-      timer = setTimeout(() => reject(new Error("Canonical-grid setup timed out.")), WAIT_MS);
-      socket.addEventListener("close", () => reject(new Error("Canonical-grid connection closed.")));
-      socket.addEventListener("error", () => reject(new Error("Canonical-grid connection failed.")));
-      const reply = (payload: JsonValue): void => {
-        if (!isSuccessfulReply(payload)) {
-          reject(new Error("Canonical-grid setup was refused."));
-          return;
-        }
-        if (isAuthenticated) {
-          resolve();
-          return;
-        }
-        isAuthenticated = true;
-        socket.send(request.value);
-      };
-      socket.addEventListener("message", (event: Event) => {
-        try {
-          readSocketFrames(event, decoder).forEach(reply);
-        } catch (error) {
-          reject(error);
-        }
-      });
-    });
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-function readSocketFrames(event: Event, decoder: FrameDecoder): JsonValue[] {
-  if (!("data" in event && event.data instanceof ArrayBuffer)) {
-    throw new Error("Canonical-grid setup received a non-binary frame.");
-  }
-  return decoder.push(new Uint8Array(event.data)).frames.map((frame) => {
-    if (frame.kind !== "payload") {
-      throw new Error("Canonical-grid setup received a malformed frame.");
-    }
-    return frame.payload;
-  });
-}
-
 /**
  * xterm's public rendered cell and screen boxes reveal the actual allocated column count. The first
  * char-measure element always holds one character repeated: it is the last character xterm measured for its
@@ -257,10 +132,4 @@ async function readRenderedGrid(page: Page): Promise<{ cols: number; rows: numbe
   };
 }
 
-export {
-  observeTerminalSizes,
-  readRenderedGrid,
-  setCanonicalGrid,
-  waitForCurrentViewportSize,
-  waitForViewportSize,
-};
+export { observeTerminalSizes, readRenderedGrid, waitForCurrentViewportSize, waitForViewportSize };

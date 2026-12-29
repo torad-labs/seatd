@@ -1,4 +1,3 @@
-import { pipeBindings } from "../composition/pipe-bindings.ts";
 import { asDesktop } from "./_pipe-desktop.ts";
 import type { FakeProcess, Host } from "./_pipe-host.ts";
 import { inScene, PROGRAM, until } from "./_pipe-scene.ts";
@@ -74,7 +73,7 @@ async function inModeScene<Played>(
   let played: { readonly value: Played } | undefined;
   await inScene({ pipeSpawn: switchPlan(PROGRAM, args) }, async ({ daemon, host, deps }) => {
     wireHost(host);
-    const desktop = asDesktop(deps, { session: DESKTOP_SESSION, bridge: pipeBindings.process.desktop });
+    const desktop = asDesktop(deps, { session: DESKTOP_SESSION });
     host.send(`${INITIALIZE}\n`);
     const running = runPipe(cliArgv(daemon.root, PROGRAM, args), desktop.deps);
     await until(() => host.started.length === 1 && daemon.reports().length === 1, "started");

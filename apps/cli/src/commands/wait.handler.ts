@@ -112,9 +112,9 @@ function reportTimeout(command: SeatWaitCommand, context: Pick<CommandContext, "
   });
 }
 
-function reportClosed(command: SeatWaitCommand, context: CommandContext, detail: string | undefined): number {
+function reportClosed(command: SeatWaitCommand, context: CommandContext): number {
   let reason = `connection ended while waiting on ${command.seat}`;
-  const cause = detail ?? context.client.failure?.reason;
+  const cause = context.client.failure?.reason;
   if (cause !== undefined && cause.length > 0) {
     reason = `${reason}: ${cause}`;
   }
@@ -244,14 +244,14 @@ async function waitLoop(
       return reportTimeout(command, context);
     }
     if (signal === "closed") {
-      return reportClosed(command, context, wake.pump.closedReason);
+      return reportClosed(command, context);
     }
     const settled = await settledByStatus(command, context, { budget, silence: wake.silence });
     if (settled !== undefined) {
       return settled;
     }
   }
-  return reportClosed(command, context, wake.pump.closedReason);
+  return reportClosed(command, context);
 }
 
 async function waitCommand(

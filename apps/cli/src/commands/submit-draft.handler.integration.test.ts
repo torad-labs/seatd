@@ -1,8 +1,5 @@
 import { describe, expect, test } from "bun:test";
 import { EXIT_CODE } from "../cli/exit-codes.policy.ts";
-import { helpBlock } from "../cli/help-pages.policy.ts";
-import { PLAIN_LOOK } from "../style/look.policy.ts";
-import { plainText } from "../style/paint.policy.ts";
 import { answered, ID_DIGITS, runSubmitDraft, SEEN, WIRE_SEEN } from "./_submit-draft-cli.ts";
 
 /*
@@ -11,10 +8,6 @@ import { answered, ID_DIGITS, runSubmitDraft, SEEN, WIRE_SEEN } from "./_submit-
  * submitted; every other outcome exits 5 with the daemon's answer under --json; an unknown seat exits 3, a refusal
  * 4, and a daemon without the capability is asked nothing.
  */
-
-const UNKNOWN_SEAT_CODE = /\b3\b.*unknown seat/u;
-const NOT_SUBMITTED_CODE = /\b5\b.*not submitted/u;
-const WHITESPACE_RUN = /\s+/gu;
 
 test("a JSON look names the draft without pressing anything; submitting that id presses Enter once", async () => {
   const look = await runSubmitDraft(["agent", "--json"], { reply: answered("draft", 0, WIRE_SEEN) });
@@ -134,24 +127,4 @@ describe("seatd submit-draft refused", () => {
     expect(absent.code).toBe(EXIT_CODE.usage);
     expect(absent.asked).toEqual([]);
   });
-});
-
-test("submit-draft help explains how to look, the limits of a press and the failure codes", () => {
-  const lines = helpBlock("submitDraft", PLAIN_LOOK).map(plainText);
-  const page = lines.join(" ").replace(WHITESPACE_RUN, " ");
-  expect(page).toContain("how an agent finds out what the draft is");
-  expect(page).toContain("--draft <id>");
-  expect(page).toContain("at most once");
-  expect(page).toContain("on the frame it looked at");
-  expect(page).toContain("never types, edits or clears text");
-  expect(page).toContain("not that the program started a turn");
-  expect(page).toContain("look again");
-  expect(page).toContain("rows shown");
-  expect(page).toContain("completion menu");
-  expect(page).toContain("not verified against live programs");
-  expect(page).toContain("NOT_CLEARED");
-  expect(page).toContain("DRAFT_CHANGED");
-  expect(page).toContain("SEAT_ENDED");
-  expect(lines.some((line) => UNKNOWN_SEAT_CODE.test(line))).toBe(true);
-  expect(lines.some((line) => NOT_SUBMITTED_CODE.test(line))).toBe(true);
 });

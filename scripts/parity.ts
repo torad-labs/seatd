@@ -21,15 +21,9 @@ interface Verdict {
   readonly isPass: boolean;
 }
 
-/** Orders names by UTF-16 code unit, as a bare `sort()` does. */
-const byCodeUnit = (first: string, second: string): number => Number(first > second) - Number(first < second);
-
 const listFixtures = async (): Promise<string[]> => {
-  const names: string[] = [];
-  for await (const file of new Bun.Glob(`*${ANSI_SUFFIX}`).scan({ cwd: FIXTURE_DIR })) {
-    names.push(file.slice(0, -ANSI_SUFFIX.length));
-  }
-  return names.sort(byCodeUnit);
+  const files = await Array.fromAsync(new Bun.Glob(`*${ANSI_SUFFIX}`).scan({ cwd: FIXTURE_DIR }));
+  return files.map((file) => file.slice(0, -ANSI_SUFFIX.length)).sort();
 };
 
 const toLiveStream = (ansi: string): string => {

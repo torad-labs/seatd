@@ -1,7 +1,6 @@
 import { isJsonRecord } from "./json-shape.ts";
 import { err, ok, type Result } from "./result.ts";
 
-const SEAT_KINDS = ["interactive", "worker"] as const;
 const DEFAULT_SEAT_KIND: SeatKind = "interactive";
 const MAX_SEAT_TAGS = 16;
 const MAX_SEAT_TAG_VALUE_LENGTH = 128;
@@ -13,21 +12,13 @@ const TAG_KEY_PATTERN = /^[A-Za-z0-9._:/-]{1,64}$/u;
 const CONTROL_CHARACTER_PATTERN = /\p{Cc}/u;
 const LONE_SURROGATE_PATTERN = /\p{Cs}/u;
 
-type SeatKind = (typeof SEAT_KINDS)[number];
+type SeatKind = "interactive" | "worker";
 
 /** Normalized classification carried by a seat generation and persisted with its episode. */
 interface SeatClassification {
   readonly kind: SeatKind;
   readonly isEphemeral: boolean;
   readonly tags: Readonly<Record<string, string>>;
-}
-
-function isSeatKind(value: string): value is SeatKind {
-  return value === "interactive" || value === "worker";
-}
-
-function cloneTags(tags: Readonly<Record<string, string>> | undefined): Readonly<Record<string, string>> {
-  return Object.fromEntries(Object.entries(tags ?? {}));
 }
 
 function parseSeatTags(value: unknown): Result<Readonly<Record<string, string>>, string> {
@@ -66,7 +57,7 @@ function parseSeatTags(value: unknown): Result<Readonly<Record<string, string>>,
 }
 
 function parseSeatKind(value: unknown): Result<SeatKind, string> {
-  if (typeof value === "string" && isSeatKind(value)) {
+  if (value === "interactive" || value === "worker") {
     return ok(value);
   }
   return err('kind must be "interactive" or "worker"');
@@ -80,20 +71,9 @@ function classificationOf(input: {
   return {
     kind: input.kind ?? DEFAULT_SEAT_KIND,
     isEphemeral: input.isEphemeral === true,
-    tags: cloneTags(input.tags),
+    tags: { ...input.tags },
   };
 }
 
 export type { SeatClassification, SeatKind };
-export {
-  classificationOf,
-  cloneTags,
-  DEFAULT_SEAT_KIND,
-  isSeatKind,
-  MAX_SEAT_TAG_VALUE_LENGTH,
-  MAX_SEAT_TAGS,
-  MAX_SEAT_TAGS_BYTES,
-  parseSeatKind,
-  parseSeatTags,
-  SEAT_KINDS,
-};
+export { classificationOf, parseSeatKind, parseSeatTags };

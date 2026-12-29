@@ -5,11 +5,9 @@ import { encodeRawFrame, type FrameTooLarge } from "./holder-frames.ts";
 import type {
   BytesFields,
   CheckpointFields,
-  ControllerMessage,
   ExitedFields,
   HelloFields,
   HolderExit,
-  HolderMessage,
   ObserveWaitFields,
   RefusedFields,
   ResizeFields,
@@ -24,14 +22,12 @@ import type {
   TerminalRef,
   WaitObservedFields,
   WelcomeFields,
-  WelcomeHeard,
 } from "./holder-messages.types.ts";
 import { HOLDER_FRAME_KIND, MAX_TERMINAL_ID, TERMINAL_ID_BYTES } from "./holder-protocol.ts";
 
 /*
- * One encoder per frame kind, and one per direction over its union. Each answers the whole frame, or
- * `oversized` when it would pass 4 MiB, so nothing is ever written that a reader refuses. A terminal id outside
- * 1..MAX_TERMINAL_ID is a bug in the caller, and throws.
+ * One encoder per frame kind. Each answers the whole frame, or `oversized` when it would pass 4 MiB, so nothing is
+ * ever written that a reader refuses. A terminal id outside 1..MAX_TERMINAL_ID is a bug in the caller, and throws.
  */
 
 const textEncoder = new TextEncoder();
@@ -54,22 +50,6 @@ function bytesFrame(kind: number, fields: BytesFields): EncodedFrame {
 
 function exitJson(exit: HolderExit): JsonObject {
   return { code: exit.code ?? null, signal: exit.signal ?? null };
-}
-
-/** A `welcome` as it was heard, with no build when the holder that sent it named none, as an older one does. */
-function welcomeFrameOf(fields: WelcomeHeard): EncodedFrame {
-  const { protocol, capabilities, holder, replayBytes, build } = fields;
-  const { pid, instance, startedAt } = holder;
-  const payload: Record<string, JsonValue> = {
-    protocol,
-    capabilities,
-    holder: { pid, instance, startedAt },
-    replayBytes,
-  };
-  if (build !== undefined) {
-    payload.build = buildIdentityWire(build);
-  }
-  return jsonFrame(HOLDER_FRAME_KIND.welcome, payload);
 }
 
 /** One encoded frame, or `oversized` when it would pass 4 MiB. */
@@ -114,7 +94,15 @@ export function encodeDetach(): EncodedFrame {
 
 /** The holder's `welcome`, which always names its build. */
 export function encodeWelcome(fields: WelcomeFields): EncodedFrame {
-  return welcomeFrameOf(fields);
+  const { protocol, capabilities, holder, replayBytes, build } = fields;
+  const { pid, instance, startedAt } = holder;
+  return jsonFrame(HOLDER_FRAME_KIND.welcome, {
+    protocol,
+    capabilities,
+    holder: { pid, instance, startedAt },
+    replayBytes,
+    build: buildIdentityWire(build),
+  });
 }
 
 export function encodeRefused(fields: RefusedFields): EncodedFrame {
@@ -170,6 +158,10 @@ export function encodeExited(fields: ExitedFields): EncodedFrame {
   return jsonFrame(HOLDER_FRAME_KIND.exited, { id: fields.id, ...exitJson(fields) });
 }
 
+export function encodeOutputGap(fields: TerminalRef): EncodedFrame {
+  return jsonFrame(HOLDER_FRAME_KIND.outputGap, { id: fields.id });
+}
+
 export function encodeStopping(fields: StoppingFields): EncodedFrame {
   return jsonFrame(HOLDER_FRAME_KIND.stopping, { deadlineMs: fields.deadlineMs });
 }
@@ -190,76 +182,4 @@ export function encodeStopExact(fields: StopExactFields): EncodedFrame {
 export function encodeStopAnswered(fields: StopAnsweredFields): EncodedFrame {
   const { request, id, isDelivered } = fields;
   return jsonFrame(HOLDER_FRAME_KIND.stopAnswered, { request, id, delivered: isDelivered });
-}
-
-/** Any message a controller sends, by its kind. */
-export function encodeControllerMessage(message: ControllerMessage): EncodedFrame {
-  switch (message.kind) {
-    case "hello":
-      return encodeHello(message);
-    case "spawn":
-      return encodeSpawn(message);
-    case "observeWait":
-      return encodeObserveWait(message);
-    case "stopExact":
-      return encodeStopExact(message);
-    case "write":
-      return encodeWrite(message);
-    case "resize":
-      return encodeResize(message);
-    case "signal":
-      return encodeSignal(message);
-    case "checkpoint":
-      return encodeCheckpoint(message);
-    case "release":
-      return encodeRelease(message);
-    case "detach":
-      return encodeDetach();
-    default: {
-      const unreachable: never = message;
-      throw new Error(`a controller message this build does not know: ${JSON.stringify(unreachable)}`);
-    }
-  }
-}
-
-/** Any message the holder sends, by its kind. */
-export function encodeHolderMessage(message: HolderMessage): EncodedFrame {
-  switch (message.kind) {
-    case "welcome":
-      return welcomeFrameOf(message);
-    case "refused":
-      return encodeRefused(message);
-    case "superseded":
-      return encodeSuperseded();
-    case "terminal":
-      return encodeTerminal(message);
-    case "replayData":
-      return encodeReplayData(message);
-    case "replayResize":
-      return encodeReplayResize(message);
-    case "replayEnd":
-      return encodeReplayEnd(message);
-    case "heldEnd":
-      return encodeHeldEnd();
-    case "spawned":
-      return encodeSpawned(message);
-    case "spawnFailed":
-      return encodeSpawnFailed(message);
-    case "data":
-      return encodeData(message);
-    case "exited":
-      return encodeExited(message);
-    case "outputGap":
-      return jsonFrame(HOLDER_FRAME_KIND.outputGap, { id: message.id });
-    case "stopping":
-      return encodeStopping(message);
-    case "waitObserved":
-      return encodeWaitObserved(message);
-    case "stopAnswered":
-      return encodeStopAnswered(message);
-    default: {
-      const unreachable: never = message;
-      throw new Error(`a holder message this build does not know: ${JSON.stringify(unreachable)}`);
-    }
-  }
 }

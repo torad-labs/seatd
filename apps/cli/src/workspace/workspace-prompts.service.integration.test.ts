@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { until } from "../session/_fake-terminal.ts";
-import { startWorkspaceDaemon } from "./_workspace-daemon.ts";
+import { WorkspaceDaemon } from "./_workspace-daemon.ts";
 import { closeViewer, openViewer, shows, type Viewer } from "./_workspace-viewer.ts";
 
 /*
@@ -11,10 +11,7 @@ import { closeViewer, openViewer, shows, type Viewer } from "./_workspace-viewer
 const PREFIX = "\u0001";
 
 /** A viewer on the daemon's workspace, both of whose panes are drawn, closed once `use` is done with it. */
-async function withViewer(
-  daemon: ReturnType<typeof startWorkspaceDaemon>,
-  use: (viewer: Viewer) => Promise<void>,
-): Promise<void> {
+async function withViewer(daemon: WorkspaceDaemon, use: (viewer: Viewer) => Promise<void>): Promise<void> {
   const viewer = await openViewer(daemon);
   try {
     await until(() => shows(viewer, "left ready") && shows(viewer, "right ready"), "both panes");
@@ -25,7 +22,7 @@ async function withViewer(
 }
 
 test("keys pasted after a pane removal, and those typed while it runs, reach the pane left, in order", async () => {
-  using daemon = startWorkspaceDaemon();
+  using daemon = new WorkspaceDaemon();
   await withViewer(daemon, async ({ tty }) => {
     tty.type(`${PREFIX}xyes\rfirst `);
     tty.type("second");
@@ -38,7 +35,7 @@ test("keys pasted after a pane removal, and those typed while it runs, reach the
 });
 
 test("a new window's name and seat typed in one read answer its two prompts", async () => {
-  using daemon = startWorkspaceDaemon();
+  using daemon = new WorkspaceDaemon();
   await withViewer(daemon, async ({ tty }) => {
     tty.type(`${PREFIX}cextra\rright\r`);
 

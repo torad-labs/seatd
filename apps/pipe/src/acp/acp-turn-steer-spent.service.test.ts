@@ -1,14 +1,15 @@
 import { expect, test } from "bun:test";
 import { parsedRecord } from "./_acp-fake.ts";
 import {
+  agyAt,
   CANCELLED,
   END_TURN,
-  promptsOf,
   type ReadScene,
   type SeenAgy,
   startReadScene,
 } from "./_acp-steer-read-scene.ts";
 import { echoesAndWarningsOf, queueRecordsOf } from "./_acp-steer-read-shown.ts";
+import { promptCalls } from "./_acp-steer-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { AgentAnswer, JsonRecord } from "./acp.types.ts";
 import { handoffPromptOf } from "./acp-handoff.policy.ts";
@@ -33,13 +34,6 @@ const NOT_READ =
   "agy did not show that it read the message above, so it was not given a third time. It is yours to send again.";
 /** What the person is shown of the two messages at a Stop: each once as their own, the line under each. */
 const SHOWN_UNREAD: readonly string[] = ["echo u-2", NOT_READ, "echo u-3", NOT_READ];
-function agyOf(scene: ReadScene): SeenAgy {
-  const [seen] = scene.agys;
-  if (seen === undefined) {
-    throw new Error("the scene has no agy");
-  }
-  return seen;
-}
 
 function resultsOf(scene: ReadScene, uuid: string): readonly JsonRecord[] {
   return scene.harness.emitted.filter((line) => line.type === "result" && line.user_message_uuid === uuid);
@@ -61,12 +55,12 @@ async function givenBackScene(
   second: JsonRecord = {},
 ): Promise<ReadScene> {
   const scene = await startReadScene(agys, { uuid: "u-1", text: "Run the suite" });
-  const seen = agyOf(scene);
+  const seen = agyAt(scene, 0);
   scene.send("u-2", "Also check linux");
   scene.sendLine({ uuid: "u-3", message: { role: "user", content: "And the docs" }, ...second });
-  await waitUntil(() => promptsOf(seen.agy).length === THIRD_PROMPT, "both messages given");
+  await waitUntil(() => promptCalls(seen.agy).length === THIRD_PROMPT, "both messages given");
   await letGo(scene, seen);
-  await waitUntil(() => promptsOf(seen.agy).length === FOURTH_PROMPT, "both given back in one prompt");
+  await waitUntil(() => promptCalls(seen.agy).length === FOURTH_PROMPT, "both given back in one prompt");
   return scene;
 }
 
@@ -135,10 +129,10 @@ test("two messages agy let go of unread at a Stop and then failed when given bac
     [{ origin: { kind: "coordinator" } }, SECOND_UNSHOWN, null, true],
   ] as const) {
     const scene = await givenBackScene((stopped) => stop(stopped, "stop-1"), 1, second);
-    agyOf(scene).finish(FOURTH_PROMPT, FAILED);
+    agyAt(scene, 0).finish(FOURTH_PROMPT, FAILED);
     await settled(scene);
 
-    expect(promptsOf(agyOf(scene).agy)).toHaveLength(FOURTH_PROMPT);
+    expect(promptCalls(agyAt(scene, 0).agy)).toHaveLength(FOURTH_PROMPT);
     expect(fateOf(scene)).toEqual(fate);
     expect(endOf(resultsOf(scene, "u-3")[0])).toEqual([true, end]);
     expect(JSON.stringify(resultsOf(scene, "u-3")).includes("not sent a third time")).toBe(isSaid);
@@ -150,13 +144,13 @@ test("messages agy let go of unread twice are each shown once at the Stop with t
   // `agy` exits as the given-back turn's result is written, before the runner reaches the second message's answer.
   scene.atLine(
     (line) => line.type === "result" && line.user_message_uuid === "u-2",
-    () => agyOf(scene).exit(),
+    () => agyAt(scene, 0).exit(),
   );
   await stop(scene, "stop-2");
   await settled(scene);
 
   expect(fateOf(scene)).toEqual(SHOWN_AND_ANSWERED);
-  expect(scene.agys.flatMap((seen) => promptsOf(seen.agy))).toHaveLength(FOURTH_PROMPT);
+  expect(scene.agys.flatMap((seen) => promptCalls(seen.agy))).toHaveLength(FOURTH_PROMPT);
   // The line is the person's alone. The messages' own words are rows like any shown message's: a later hand-over
   // tells them as what was said before, and never the line.
   expect(givenToAgy(scene)).not.toContain(NOT_READ);
@@ -174,24 +168,24 @@ test("messages given again to the agy started after an exit, the first in a turn
   }
   scene.send("u-2", "Also check linux");
   scene.send("u-3", "And the docs");
-  await waitUntil(() => promptsOf(first.agy).length === THIRD_PROMPT, "both messages given");
+  await waitUntil(() => promptCalls(first.agy).length === THIRD_PROMPT, "both messages given");
   first.exit();
   await waitUntil(
-    () => promptsOf(second.agy).length === 1,
+    () => promptCalls(second.agy).length === 1,
     "both given again with the turn's own to the next agy",
   );
   second.finish(1, FAILED);
-  await waitUntil(() => promptsOf(second.agy).length === 2, "both given back");
+  await waitUntil(() => promptCalls(second.agy).length === 2, "both given back");
   second.finish(2, CANCELLED);
   await answered(scene);
 
-  expect(promptsOf(second.agy)).toHaveLength(2);
+  expect(promptCalls(second.agy)).toHaveLength(2);
   expect(fateOf(scene)).toEqual(SHOWN_AND_ANSWERED);
   expect(endOf(resultsOf(scene, "u-3")[0])).toEqual([true, "cancelled"]);
 
   // In the next turn `agy`'s transcript shows it read the prompt that gave both back, long after they were answered.
   scene.send("u-4", "One more");
-  await waitUntil(() => promptsOf(second.agy).length === THIRD_PROMPT, "the next message given");
+  await waitUntil(() => promptCalls(second.agy).length === THIRD_PROMPT, "the next message given");
   scene.read(1, 2);
   await scene.quiet();
   second.finish(THIRD_PROMPT, END_TURN);

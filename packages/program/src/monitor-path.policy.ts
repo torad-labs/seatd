@@ -147,33 +147,4 @@ function unsafeSuccess(monitor: SpecMonitor, states: readonly Transition[]): str
   }
 }
 
-function nextEventsFromExit(
-  exit: Exit,
-  outcomesByAction: ReadonlyMap<string, readonly string[]>,
-): readonly string[] {
-  switch (exit.kind) {
-    case "emit":
-      return [exit.port];
-    case "request": {
-      const outcomes = outcomesByAction.get(exit.action) ?? [];
-      if (!exit.reply) {
-        return outcomes;
-      }
-      const { accepted, wake } = exit.reply;
-      return [
-        ...outcomes.filter((event) => event !== accepted),
-        ...nextEventsFromExit(wake, outcomesByAction),
-      ];
-    }
-    case "awakeable":
-      return [exit.port];
-    case "attach":
-      return outcomesByAction.get(exit.port) ?? [exit.port];
-    case "stop":
-      return [];
-    default:
-      return [];
-  }
-}
-
-export { nextEventsFromExit, paths, possible, unsafeSuccess };
+export { paths, possible, unsafeSuccess };

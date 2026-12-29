@@ -1,9 +1,9 @@
+import { messageOf } from "@seatd/protocol/thrown-error";
 import type { AgyConnection } from "./acp.types.ts";
 import type { CancelledBy } from "./acp-card-decision.policy.ts";
 import { withdrawCard } from "./acp-card-settle.service.ts";
 import { endHookCalls } from "./acp-desktop-check.service.ts";
 import { tellSessionState } from "./acp-desktop-state.service.ts";
-import { describeError } from "./acp-error.policy.ts";
 import { cancelMcpCalls } from "./acp-mcp-forward.service.ts";
 import { warningFrame } from "./acp-notifications.policy.ts";
 import { resetAgyMcp } from "./acp-session-bridge.service.ts";
@@ -132,36 +132,43 @@ function interruptAgyTurn(state: AcpSessionState): void {
   state.wakeup?.onInterrupt();
 }
 
-function runDetachStep(log: (line: string) => void, label: string, step: () => void): void {
-  try {
-    step();
-  } catch (error: unknown) {
-    log(`seatd-pipe: detach step (${label}) failed: ${describeError(error)}`);
-  }
+/** Runs each step of a session's `close` or an `agy`'s `detach` it is given: one that throws is logged, and skips none. */
+function stepRunner(
+  log: (line: string) => void,
+  kind: "close" | "detach",
+): (label: string, step: () => void) => void {
+  return (label: string, step: () => void): void => {
+    try {
+      step();
+    } catch (error: unknown) {
+      log(`seatd-pipe: ${kind} step (${label}) failed: ${messageOf(error)}`);
+    }
+  };
 }
 
 /** Clears every live-session cache, closes the drawer and connection, and forgets `live`. */
 function detachLiveSession(state: AcpSessionState, live: NonNullable<AcpSessionState["live"]>): void {
   const { log } = state.deps;
-  runDetachStep(log, "cancel pending changes", (): void => live.cancelChanges?.());
-  runDetachStep(log, "drop cards", (): void => dropCards(state, "all-over"));
+  const runStep = stepRunner(log, "detach");
+  runStep("cancel pending changes", (): void => live.cancelChanges?.());
+  runStep("drop cards", (): void => dropCards(state, "all-over"));
   // Wakeup detach first: `closeSelfTurn` needs `state.live` set to emit the final result, idle and cursor.
-  runDetachStep(log, "detach wakeup", (): void => state.wakeup?.detachLive?.());
+  runStep("detach wakeup", (): void => state.wakeup?.detachLive());
   state.live = undefined;
   state.promptStop?.backoff?.end();
   state.interaction.release(live.connection);
   state.steer.heldPrompt = undefined;
   state.steer.cancellingPrompt = undefined;
-  runDetachStep(log, "reset MCP", (): void => resetAgyMcp(state));
-  runDetachStep(log, "drawer close", (): void => live.drawer.close());
-  runDetachStep(log, "flush transcript", (): void => {
+  runStep("reset MCP", (): void => resetAgyMcp(state));
+  runStep("drawer close", (): void => live.drawer.close());
+  runStep("flush transcript", (): void => {
     const flushed = live.drawer.flushTranscript().catch((error: unknown): void => {
-      log(`seatd-pipe: could not flush transcript while detaching dead agy: ${describeError(error)}`);
+      log(`seatd-pipe: could not flush transcript while detaching dead agy: ${messageOf(error)}`);
     });
     state.pendingTranscriptFlush = state.pendingTranscriptFlush.then(() => flushed);
     trackImmediate(state, flushed);
   });
-  runDetachStep(log, "close live agy", (): void => live.connection.close());
+  runStep("close live agy", (): void => live.connection.close());
 }
 
 /**
@@ -174,7 +181,7 @@ function abandonOpenedAcpSession(state: AcpSessionState, live: NonNullable<AcpSe
     return;
   }
   state.interaction.retire(live.connection);
-  runDetachStep(state.deps.log, "close live agy", (): void => live.connection.close());
+  stepRunner(state.deps.log, "detach")("close live agy", (): void => live.connection.close());
 }
 
 /**
@@ -231,7 +238,7 @@ async function untilNoOpen(state: AcpSessionState): Promise<void> {
   }
   await opening.catch((error: unknown): void => {
     // The open's own callers answer its failure; what waited is then done to whatever the open left.
-    state.deps.log(`seatd-pipe: a change waited for an open of agy that failed: ${describeError(error)}`);
+    state.deps.log(`seatd-pipe: a change waited for an open of agy that failed: ${messageOf(error)}`);
   });
   await untilNoOpen(state);
 }
@@ -259,6 +266,7 @@ export {
   dropPendingPermissions,
   flushPendingDeadAcpSession,
   interruptAgyTurn,
+  stepRunner,
   untilNoOpen,
   waitForFinalization,
   withdrawAgentRequest,

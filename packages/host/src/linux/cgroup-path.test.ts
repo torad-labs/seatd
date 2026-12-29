@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { type CgroupPath, scopeCgroupPathOf } from "./cgroup-path.ts";
+import type { Result } from "../result.ts";
+import { scopeCgroupPathOf } from "./cgroup-path.ts";
 
 /*
  * Where a seat's scope sits in the cgroup tree, read from its leader's `/proc/<pid>/cgroup`: the unified line, cut at
@@ -8,8 +9,11 @@ import { type CgroupPath, scopeCgroupPathOf } from "./cgroup-path.ts";
 
 const SCOPE = "seatd-spawn-files-00ab.scope";
 const SLICE = "/user.slice/user-1000.slice/user@1000.service/app.slice";
-const OUTSIDE: CgroupPath = { ok: false, error: "the leader is outside its authoritative seat scope" };
-const UNAVAILABLE: CgroupPath = { ok: false, error: "unified scope membership is unavailable" };
+const OUTSIDE: Result<string, string> = {
+  ok: false,
+  error: "the leader is outside its authoritative seat scope",
+};
+const UNAVAILABLE: Result<string, string> = { ok: false, error: "unified scope membership is unavailable" };
 
 describe("the cgroup path of a leader's scope", () => {
   test("only the unique unified scope prefix counts, never a descendant, sibling or climb", () => {

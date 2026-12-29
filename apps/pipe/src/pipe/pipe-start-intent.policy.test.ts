@@ -1,14 +1,12 @@
 import { expect, test } from "bun:test";
-import { ASKER, CHILD, FABLE, NOW_MS, OPUS, TITLE } from "./_pipe-start-scene.ts";
-import { wireOf } from "./_pipe-start-wire.ts";
+import { ASKER, CHILD, claimWith, FABLE, NOW_MS, OPUS, TITLE } from "./_pipe-start-scene.ts";
 import {
   ADDRESSED_TTL_MS,
-  CLAIM_TTL_MS,
   cardLifeMsOf,
   claimOf,
   expiryOf,
   intentOf,
-  isRecordFor,
+  isAddressedTo,
   isRecordOf,
   kindOf,
   NOTICE_TTL_MS,
@@ -16,13 +14,12 @@ import {
   recordNameOf,
   SELF_TTL_MS,
   STARTED_TTL_MS,
-  type StartClaim,
   startRecordsDirOf,
 } from "./pipe-start-intent.policy.ts";
 
 /*
- * What one launcher leaves for another about a `start_session` call (32-pipe-seats.md section 2.1): the records'
- * names by kind, their texts, how long each stands, and the folder they are kept in.
+ * What one launcher leaves for another about a `start_session` call: the records' names by kind,
+ * their texts, how long each stands, and the folder they are kept in.
  */
 
 const OTHER_SESSION = "local_0a0a0a0a-1111-4222-8333-444444444444";
@@ -45,27 +42,10 @@ function stateEnvOf(
   stateHome: string | undefined,
   home: string | undefined,
 ): Record<string, string | undefined> {
-  return wireOf([
+  return Object.fromEntries([
     ["XDG_STATE_HOME", stateHome],
     ["HOME", home],
   ]);
-}
-
-function claimWith(more: Partial<StartClaim> = {}): StartClaim {
-  return {
-    asker: ASKER,
-    child: CHILD,
-    runsOn: OPUS,
-    runsAt: "high",
-    setModel: OPUS,
-    setEffort: undefined,
-    insteadOf: FABLE,
-    canApply: true,
-    askedModel: OPUS,
-    askedEffort: undefined,
-    expiresAtMs: NOW_MS + CLAIM_TTL_MS,
-    ...more,
-  };
 }
 
 function intentTextWith(more: Record<string, unknown> = {}): string {
@@ -183,29 +163,18 @@ test("each record names its kind and owner; a temp file or a different owner nev
     expect(isRecordOf(`${name}.tmp`, kind, ASKER), kind).toBe(false);
     expect(kindOf(`${name}.tmp`), kind).toBeUndefined();
   }
-  const notice = recordNameOf("notice", ASKER, "one");
-  const card = recordNameOf("card", ASKER, "task_1");
-  expect(isRecordOf(notice, "notice", ASKER)).toBe(true);
-  expect(isRecordOf(notice, "notice", OTHER_SESSION)).toBe(false);
-  expect(isRecordOf(notice, "card", ASKER)).toBe(false);
-  expect(isRecordOf(card, "card", ASKER)).toBe(true);
-  expect(isRecordOf(`${card}.tmp`, "card", ASKER)).toBe(false);
+  expect(isRecordOf(recordNameOf("notice", ASKER, "one"), "card", ASKER)).toBe(false);
   for (const name of [`i.${ASKER}.one.json`, "notes.txt", ""]) {
     expect(kindOf(name), name).toBeUndefined();
   }
 });
 
-test("addressed records and claims select the recipient independently of the writer", () => {
-  for (const [kind, other] of [
-    ["addressed", "claim"],
-    ["claim", "addressed"],
-  ] as const) {
-    const name = recordNameOf(kind, ASKER, CHILD);
-    expect(isRecordFor(name, kind, CHILD), kind).toBe(true);
-    expect(isRecordFor(name, kind, OTHER_SESSION), kind).toBe(false);
-    expect(isRecordFor(name, other, CHILD), kind).toBe(false);
-    expect(isRecordFor(`${name}.tmp`, kind, CHILD), kind).toBe(false);
-  }
+test("an addressed record selects its recipient whoever wrote it, and a claim naming that session is none", () => {
+  const name = recordNameOf("addressed", ASKER, CHILD);
+  expect(isAddressedTo(name, CHILD)).toBe(true);
+  expect(isAddressedTo(name, OTHER_SESSION)).toBe(false);
+  expect(isAddressedTo(`${name}.tmp`, CHILD)).toBe(false);
+  expect(isAddressedTo(recordNameOf("claim", ASKER, CHILD), CHILD)).toBe(false);
 });
 
 test("a card's life is what Desktop's answer says, in days or one day, else Desktop's seven days", () => {

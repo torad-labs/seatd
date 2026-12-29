@@ -1,13 +1,10 @@
 import { afterAll, expect, test } from "bun:test";
 import { peerPathExists } from "../adapters/host-files/peer-files.adapter.ts";
-import { removeAgyFolder } from "./_acp-fake-agy-control.adapter.ts";
-import type { FakeAgyPlan } from "./_acp-fake-agy-wire.adapter.ts";
-import { endOwned } from "./_acp-owned-processes.ts";
+import { ended } from "./_acp-peer-crash-bridge.ts";
+import { occurrences } from "./_acp-peer-crash-scene.ts";
 import { peerMessage, receivePeerReceipt, sendPeerLines } from "./_acp-peer-scene.ts";
 import {
-  type Bridge,
-  ended,
-  occurrences,
+  endBridges,
   peerViewOf,
   replayedTo,
   SEAT_IDENTITY,
@@ -23,8 +20,7 @@ import { recordField, wireObject } from "./acp-json.policy.ts";
  * A real `seatd-pipe --agy` that a seatd daemon seat holds, as its environment says, and a peer that knows nothing
  * of it but the session record it wrote: what Splice's `splice peer` and a Claude Code session's own messaging read
  * (`<config>/sessions/<pid>.json`, and the key beside it named for the socket). The cases are the receipts Splice's
- * peer inbox tests define (37-splice-bundled-seatd.md section 8), run where the daemon also reaches the session
- * through the seat's pipe input.
+ * peer inbox tests define, run where the daemon also reaches the session through the seat's pipe input.
  */
 
 const MODE_RANGE = 0o1000;
@@ -37,24 +33,7 @@ const WRONG_TOKEN = "f".repeat(TOKEN_DIGITS);
 /** Each case runs a real bridge and its `agy` to the end, which the default per-test deadline does not cover. */
 const SEATED_TEST_MS = 30_000;
 
-const roots: string[] = [];
-afterAll(async () => {
-  endOwned();
-  await Promise.all(roots.map(removeAgyFolder));
-});
-
-function start(options: {
-  readonly identity: readonly (readonly [string, string])[];
-  readonly plan?: FakeAgyPlan;
-  readonly peerSocket?: "on" | "off" | undefined;
-}): Promise<Bridge> {
-  return startBridge({
-    ...options,
-    trackRoot: (root: string): void => {
-      roots.push(root);
-    },
-  });
-}
+afterAll(endBridges);
 
 async function modeOf(path: string): Promise<number> {
   return (await Bun.file(path).stat()).mode % MODE_RANGE;
@@ -68,7 +47,7 @@ test.each([
 ])(
   "a session %s is found by its record alone, and a peer's message is delivered to agy once",
   async (_who, identity, peerSocket) => {
-    const bridge = await start({ identity, peerSocket });
+    const bridge = await startBridge({ identity, peerSocket });
     try {
       const peer = await peerViewOf(bridge);
       expect(peer.record).toMatchObject({
@@ -114,7 +93,7 @@ test.each([
       await bridge.child.exited;
       expect([peer.socketPath, peer.keyPath, bridge.recordPath].filter(peerPathExists)).toEqual([]);
     } finally {
-      await ended(bridge);
+      await ended(bridge.child);
     }
   },
   SEATED_TEST_MS,
@@ -123,7 +102,7 @@ test.each([
 test(
   "a seated inbox refuses oversized and unauthenticated frames, then delivers only the valid turn",
   async () => {
-    const bridge = await start({ identity: SEAT_IDENTITY, peerSocket: "on" });
+    const bridge = await startBridge({ identity: SEAT_IDENTITY, peerSocket: "on" });
     try {
       const peer = await peerViewOf(bridge);
       const sender = await receivePeerReceipt(bridge.root, { ending: bridge.ending });
@@ -179,7 +158,7 @@ test(
       expect(occurrences(prompts, "now it may")).toBe(1);
       expect(replayedTo(bridge.said())).toHaveLength(1);
     } finally {
-      await ended(bridge);
+      await ended(bridge.child);
     }
   },
   SEATED_TEST_MS,
@@ -188,7 +167,7 @@ test(
 test(
   "a seated session whose agy cannot open answers a peer dropped, never delivered",
   async () => {
-    const bridge = await start({ identity: SEAT_IDENTITY, plan: SIGNED_OUT, peerSocket: "on" });
+    const bridge = await startBridge({ identity: SEAT_IDENTITY, plan: SIGNED_OUT, peerSocket: "on" });
     try {
       const peer = await peerViewOf(bridge);
       const sender = await receivePeerReceipt(bridge.root, { ending: bridge.ending });
@@ -207,7 +186,7 @@ test(
       }
       expect(replayedTo(bridge.said())).toEqual([]);
     } finally {
-      await ended(bridge);
+      await ended(bridge.child);
     }
   },
   SEATED_TEST_MS,

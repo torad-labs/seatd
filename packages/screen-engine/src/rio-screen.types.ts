@@ -4,12 +4,12 @@ export interface RioScreenOptions {
   readonly cols: number;
   readonly rows: number;
   /** Lines kept above the viewport. Defaults to 10,000. */
-  readonly scrollback?: number;
+  readonly scrollback?: number | undefined;
   /**
    * The library to open. A path given here is the only place looked. Without one, a compiled
    * executable looks beside itself and source execution looks in the source tree (`findScreenLibrary`).
    */
-  readonly libraryPath?: string;
+  readonly libraryPath?: string | undefined;
 }
 
 export interface ScreenCursor {
@@ -37,9 +37,7 @@ export type RioScreenColorKind = 0 | 1 | 2;
  * (`screen/Snapshot.kt:66-136`): the base character plus any zerowidth marks, the terminal width
  * (0 for a wide glyph's continuation, which owns no text), and the resolved style. `isDefault`
  * is true when the library judges the style untouched, with no color, foreground included, and no
- * attribute; it keys the paint's trailing-blank trim. Overline is the one seatd patch to the
- * vendored rio-vt, `StyleFlags::OVERLINE` (`1 << 13` there, `native/vendor/rio-vt/PATCHES.md`),
- * and the snapshot carries it in its attrs bit 8, which `isOverline` reads.
+ * attribute; it keys the paint's trailing-blank trim. The snapshot carries overline in attrs bit 8.
  */
 export interface RioScreenCellStyle {
   readonly fgKind: RioScreenColorKind;

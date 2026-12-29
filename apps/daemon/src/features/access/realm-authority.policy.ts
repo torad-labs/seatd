@@ -17,8 +17,28 @@ interface ScopedRealmCheck {
   readonly partition?: string | undefined;
 }
 
-function realmDenied(reason: string, realmRefusal: RealmRefusal): AuthorizationDecision {
-  return { kind: "denied", denial: "realmDenied", reason, realmRefusal };
+const ALLOWED: AuthorizationDecision = { kind: "allowed" };
+
+/** A refusal whose reason says, after what was refused, how the parent realm grants it. */
+function realmDenied(
+  { realm, access }: ScopedRealmCheck,
+  refused: Pick<RealmRefusal, "target" | "howToGrant"> & {
+    readonly reason: string;
+    /** What the call needed, where that is not its verb's own mode. */
+    readonly requiredMode?: RealmRefusal["requiredMode"];
+  },
+): AuthorizationDecision {
+  const { target, howToGrant, reason, requiredMode = access.mode } = refused;
+  return {
+    kind: "denied",
+    denial: "realmDenied",
+    reason: `${reason}; ${howToGrant}`,
+    realmRefusal: { heldRealm: realm.realmId, requiredMode, target, howToGrant },
+  };
+}
+
+function grantOf({ realm, access }: ScopedRealmCheck, target: string): string {
+  return `Grant mode "${access.mode}" on "${target}" at the parent port for realm ${realm.realmId}`;
 }
 
 function isHostOnlyRelation(relations: readonly TargetRelation[]): boolean {
@@ -38,51 +58,35 @@ function matchingGrant(
 }
 
 function checkOutputPath(check: ScopedRealmCheck): AuthorizationDecision | undefined {
-  const { realm, outputPath, access } = check;
+  const { realm, outputPath } = check;
   if (outputPath === undefined) {
     return undefined;
   }
   if (isPathInsideWorkspace(outputPath, realm.workspaceDir)) {
     return undefined;
   }
-  const refusal: RealmRefusal = {
-    heldRealm: realm.realmId,
-    requiredMode: access.mode,
+  return realmDenied(check, {
+    reason: `output destination ${outputPath} is outside scoped realm ${realm.realmId}`,
     target: outputPath,
     howToGrant: `Use an output path inside the realm workspace or grant destination access at the parent port for realm ${realm.realmId}.`,
-  };
-  return realmDenied(
-    `output destination ${outputPath} is outside scoped realm ${realm.realmId}; ${refusal.howToGrant}`,
-    refusal,
-  );
+  });
 }
 
 function checkUntargeted(check: ScopedRealmCheck): AuthorizationDecision {
   const { realm, verb, access, partition } = check;
   const { mode } = access;
   if (access.callers !== "hostOnly" && mode === "observe" && access.isRealmFiltered === true) {
-    return {
-      kind: "allowed",
-      reason: `scoped realm ${realm.realmId} may observe realm-filtered ${verb}`,
-    };
+    return ALLOWED;
   }
   const wildcard = matchingGrant(realm.grants, "*", { partition, requiredMode: mode });
   if (wildcard !== undefined && bindingModeAllows(wildcard.mode, mode)) {
-    return {
-      kind: "allowed",
-      reason: `scoped realm ${realm.realmId} holds ${wildcard.mode} grant for ${verb}`,
-    };
+    return ALLOWED;
   }
-  const refusal: RealmRefusal = {
-    heldRealm: realm.realmId,
-    requiredMode: mode,
+  return realmDenied(check, {
+    reason: `scoped realm ${realm.realmId} lacks "${mode}" grant for ${verb}`,
     target: verb,
-    howToGrant: `Grant mode "${mode}" on "*" at the parent port for realm ${realm.realmId} to call ${verb}.`,
-  };
-  return realmDenied(
-    `scoped realm ${realm.realmId} lacks "${mode}" grant for ${verb}; ${refusal.howToGrant}`,
-    refusal,
-  );
+    howToGrant: `${grantOf(check, "*")} to call ${verb}.`,
+  });
 }
 
 function checkSelfTarget(check: ScopedRealmCheck, target: string): AuthorizationDecision {
@@ -90,40 +94,27 @@ function checkSelfTarget(check: ScopedRealmCheck, target: string): Authorization
   const { mode } = access;
   const targetRelations: readonly TargetRelation[] = access.targetRelations;
   if (!targetRelations.includes("self")) {
-    const refusal: RealmRefusal = {
-      heldRealm: realm.realmId,
-      requiredMode: mode,
+    return realmDenied(check, {
+      reason: `scoped realm ${realm.realmId} cannot target self (${target}) with ${verb}`,
       target,
-      howToGrant: `Grant mode "${mode}" on "${target}" at the parent port for realm ${realm.realmId}; self-targeting is not allowed for ${verb}.`,
-    };
-    return realmDenied(
-      `scoped realm ${realm.realmId} cannot target self (${target}) with ${verb}; ${refusal.howToGrant}`,
-      refusal,
-    );
+      howToGrant: `${grantOf(check, target)}; self-targeting is not allowed for ${verb}.`,
+    });
   }
   if (mode === "observe" || mode === "shared-service") {
-    return { kind: "allowed", reason: `scoped realm ${realm.realmId} may ${mode} self (${target})` };
+    return ALLOWED;
   }
   const explicit = matchingGrant(realm.grants, target, { partition, requiredMode: mode });
   if (explicit !== undefined && bindingModeAllows(explicit.mode, mode)) {
-    return {
-      kind: "allowed",
-      reason: `scoped realm ${realm.realmId} holds ${explicit.mode} on self (${target})`,
-    };
+    return ALLOWED;
   }
   if (mode === "exclusive") {
-    return { kind: "allowed", reason: `scoped realm ${realm.realmId} controls self (${target})` };
+    return ALLOWED;
   }
-  const refusal: RealmRefusal = {
-    heldRealm: realm.realmId,
-    requiredMode: mode,
+  return realmDenied(check, {
+    reason: `scoped realm ${realm.realmId} lacks "${mode}" on ${target}`,
     target,
-    howToGrant: `Grant mode "${mode}" on "${target}" at the parent port for realm ${realm.realmId}.`,
-  };
-  return realmDenied(
-    `scoped realm ${realm.realmId} lacks "${mode}" on ${target}; ${refusal.howToGrant}`,
-    refusal,
-  );
+    howToGrant: `${grantOf(check, target)}.`,
+  });
 }
 
 function checkChildTarget(check: ScopedRealmCheck, target: string): AuthorizationDecision {
@@ -131,34 +122,24 @@ function checkChildTarget(check: ScopedRealmCheck, target: string): Authorizatio
   const { mode } = access;
   const targetRelations: readonly TargetRelation[] = access.targetRelations;
   if (!targetRelations.includes("owned-child")) {
-    const refusal: RealmRefusal = {
-      heldRealm: realm.realmId,
-      requiredMode: mode,
+    return realmDenied(check, {
+      reason: `scoped realm ${realm.realmId} cannot call ${verb} on owned child ${target}`,
       target,
-      howToGrant: `Grant mode "${mode}" on "${target}" at the parent port for realm ${realm.realmId}.`,
-    };
-    return realmDenied(
-      `scoped realm ${realm.realmId} cannot call ${verb} on owned child ${target}; ${refusal.howToGrant}`,
-      refusal,
-    );
+      howToGrant: `${grantOf(check, target)}.`,
+    });
   }
   if (mode !== "admin") {
-    return { kind: "allowed", reason: `scoped realm ${realm.realmId} owns child ${target}` };
+    return ALLOWED;
   }
   const explicit = matchingGrant(realm.grants, target, { partition, requiredMode: mode });
   if (explicit !== undefined && explicit.mode === "admin") {
-    return { kind: "allowed", reason: `scoped realm ${realm.realmId} holds admin grant on ${target}` };
+    return ALLOWED;
   }
-  const refusal: RealmRefusal = {
-    heldRealm: realm.realmId,
-    requiredMode: "admin",
+  return realmDenied(check, {
+    reason: `scoped realm ${realm.realmId} needs explicit admin grant for ${verb} on ${target}`,
     target,
     howToGrant: `Grant explicit "admin" maintenance access on "${target}" at the parent port for realm ${realm.realmId}.`,
-  };
-  return realmDenied(
-    `scoped realm ${realm.realmId} needs explicit admin grant for ${verb} on ${target}; ${refusal.howToGrant}`,
-    refusal,
-  );
+  });
 }
 
 function checkGrantedTarget(check: ScopedRealmCheck, target: string): AuthorizationDecision {
@@ -167,50 +148,20 @@ function checkGrantedTarget(check: ScopedRealmCheck, target: string): Authorizat
   const targetRelations: readonly TargetRelation[] = access.targetRelations;
   const grant = matchingGrant(realm.grants, target, { partition, requiredMode: mode });
   if (grant === undefined || !targetRelations.includes("granted")) {
-    const refusal: RealmRefusal = {
-      heldRealm: realm.realmId,
-      requiredMode: mode,
+    return realmDenied(check, {
+      reason: `scoped realm ${realm.realmId} has no grant for ${verb} on ${target}`,
       target,
-      howToGrant: `Grant mode "${mode}" on "${target}" at the parent port for realm ${realm.realmId}.`,
-    };
-    return realmDenied(
-      `scoped realm ${realm.realmId} has no grant for ${verb} on ${target}; ${refusal.howToGrant}`,
-      refusal,
-    );
-  }
-  if (
-    grant.mode === "partitioned" &&
-    grant.partition !== undefined &&
-    partition === undefined &&
-    mode === "partitioned"
-  ) {
-    const refusal: RealmRefusal = {
-      heldRealm: realm.realmId,
-      requiredMode: "partitioned",
-      target,
-      howToGrant: `Specify partition "${grant.partition}" or widen the grant on "${target}" at the parent port for realm ${realm.realmId}.`,
-    };
-    return realmDenied(
-      `scoped realm ${realm.realmId} must stay within partition ${grant.partition} on ${target}; ${refusal.howToGrant}`,
-      refusal,
-    );
+      howToGrant: `${grantOf(check, target)}.`,
+    });
   }
   if (!bindingModeAllows(grant.mode, mode)) {
-    const refusal: RealmRefusal = {
-      heldRealm: realm.realmId,
-      requiredMode: mode,
+    return realmDenied(check, {
+      reason: `scoped realm ${realm.realmId} holds "${grant.mode}" on ${target} but ${verb} requires "${mode}"`,
       target,
       howToGrant: `Upgrade grant on "${target}" from "${grant.mode}" to "${mode}" at the parent port for realm ${realm.realmId}.`,
-    };
-    return realmDenied(
-      `scoped realm ${realm.realmId} holds "${grant.mode}" on ${target} but ${verb} requires "${mode}"; ${refusal.howToGrant}`,
-      refusal,
-    );
+    });
   }
-  return {
-    kind: "allowed",
-    reason: `scoped realm ${realm.realmId} holds "${grant.mode}" grant on ${target}`,
-  };
+  return ALLOWED;
 }
 
 /**
@@ -220,16 +171,12 @@ function checkGrantedTarget(check: ScopedRealmCheck, target: string): Authorizat
 function authorizeScopedRealm(check: ScopedRealmCheck): AuthorizationDecision {
   const { realm, verb, access, target } = check;
   if (access.callers === "hostOnly" || isHostOnlyRelation(access.targetRelations)) {
-    const refusal: RealmRefusal = {
-      heldRealm: realm.realmId,
+    return realmDenied(check, {
+      reason: `${verb} requires the owner's Root Realm, not scoped realm ${realm.realmId}`,
       requiredMode: "host",
       target: target ?? verb,
       howToGrant: `Run ${verb} from the owner's Root Realm outside scoped realm ${realm.realmId}.`,
-    };
-    return realmDenied(
-      `${verb} requires the owner's Root Realm, not scoped realm ${realm.realmId}; ${refusal.howToGrant}`,
-      refusal,
-    );
+    });
   }
   const outputRefusal = checkOutputPath(check);
   if (outputRefusal !== undefined) {

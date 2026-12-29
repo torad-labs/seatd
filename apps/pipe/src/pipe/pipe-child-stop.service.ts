@@ -1,4 +1,5 @@
-import { describeError } from "./pipe-relay-framing.policy.ts";
+import { messageOf } from "@seatd/protocol/thrown-error";
+import { isClosedPipeError } from "../acp/acp-error.policy.ts";
 import type { ChildExit, PipeChild, PipeRunDeps } from "./pipe-run.types.ts";
 
 /*
@@ -7,21 +8,6 @@ import type { ChildExit, PipeChild, PipeRunDeps } from "./pipe-run.types.ts";
  */
 
 const SWAP_TERM_TIMEOUT_MS = 5000;
-const CLOSED_PIPE_CODES: ReadonlySet<string> = new Set([
-  "EPIPE",
-  "ERR_STREAM_DESTROYED",
-  "ECONNRESET",
-  "EBADF",
-]);
-
-function isClosedPipeError(error: unknown): boolean {
-  return (
-    error instanceof Error &&
-    "code" in error &&
-    typeof error.code === "string" &&
-    CLOSED_PIPE_CODES.has(error.code)
-  );
-}
 
 export async function stopOutgoingChild(
   deps: Pick<PipeRunDeps, "sleep" | "err">,
@@ -31,7 +17,7 @@ export async function stopOutgoingChild(
     if (isClosedPipeError(error)) {
       return;
     }
-    deps.err(`seatd-pipe: closing outgoing child input failed: ${describeError(error)}`);
+    deps.err(`seatd-pipe: closing outgoing child input failed: ${messageOf(error)}`);
   });
   child.signal("SIGTERM");
   let hasExited = false;
@@ -47,7 +33,7 @@ export async function stopOutgoingChild(
       }
     })
     .catch((error: unknown) => {
-      deps.err(`seatd-pipe: outgoing child SIGKILL escalation failed: ${describeError(error)}`);
+      deps.err(`seatd-pipe: outgoing child SIGKILL escalation failed: ${messageOf(error)}`);
     });
   return await waited;
 }
@@ -61,7 +47,7 @@ export async function stopAbandonedChild(
   try {
     return await stopOutgoingChild(deps, child);
   } catch (error: unknown) {
-    deps.err(`seatd-pipe: stopping abandoned replacement failed: ${describeError(error)}`);
+    deps.err(`seatd-pipe: stopping abandoned replacement failed: ${messageOf(error)}`);
     return undefined;
   }
 }

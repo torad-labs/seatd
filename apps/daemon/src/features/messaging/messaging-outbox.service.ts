@@ -1,6 +1,6 @@
-import { transitionDelivery } from "./delivery.machine.ts";
+import { isTerminal, transitionDelivery } from "./delivery.machine.ts";
 import { draftWaitOf } from "./delivery.policy.ts";
-import type { DeliveryState, StoredDelivery, StoredFailureKind } from "./delivery.types.ts";
+import type { DeliveryState, StoredDelivery } from "./delivery.types.ts";
 import { type MessagingState, waitFor } from "./messaging-state.service.ts";
 import { isTooShortToMatch, keepsTranscript } from "./messaging-transcript.service.ts";
 
@@ -46,7 +46,7 @@ export function commit(state: MessagingState, next: StoredDelivery): void {
   state.repository.update(next);
   state.blocked.get(next.messageId)?.();
   state.blocked.delete(next.messageId);
-  if (next.state === "confirmed" || next.state === "unverifiable" || next.state === "failed") {
+  if (isTerminal(next.state)) {
     state.baselinePaths.delete(next.messageId);
     state.waits.delete(next.messageId);
   }
@@ -70,10 +70,10 @@ export function advance(
   return next;
 }
 
-/** The row's state inside its turn: a queued row starts actuating (docs/cli-reference.md §4.2), a held one is. */
+/** The row's state inside its turn: a queued row starts actuating (docs/cli-reference.md), a held one is. */
 export function actuating(delivery: StoredDelivery): DeliveryState {
   if (delivery.state === "queued") {
-    return transitionDelivery({ kind: "queued" }, { kind: "actuationStarted" }).state;
+    return transitionDelivery({ kind: "queued" }, { kind: "actuationStarted" });
   }
   return { kind: delivery.state };
 }
@@ -105,30 +105,27 @@ export function waitForText(
  */
 export function defer(state: MessagingState, ready: StoredDelivery): void {
   advance(state, ready, {
-    to: transitionDelivery({ kind: "actuating" }, { kind: "actuationDeferred" }).state,
+    to: transitionDelivery({ kind: "actuating" }, { kind: "actuationDeferred" }),
     changes: { heldAt: undefined, holdReason: undefined },
   });
 }
 
-/** What a row fails with. */
-export interface RefuseOptions {
-  readonly reason: string;
-  readonly failureKind?: StoredFailureKind | undefined;
-}
-
 /** Fails the row with `reason`; a queued row passes through `actuating` on the way, in the same write. */
-export function refuse(state: MessagingState, delivery: StoredDelivery, options: RefuseOptions): void {
-  const { reason, failureKind } = options;
+export function refuse(
+  state: MessagingState,
+  delivery: StoredDelivery,
+  options: { readonly reason: string },
+): void {
+  const { reason } = options;
   advance(state, delivery, {
-    to: transitionDelivery(actuating(delivery), { kind: "actuationRefused", reason }).state,
-    ...(failureKind !== undefined && { changes: { failureKind } }),
+    to: transitionDelivery(actuating(delivery), { kind: "actuationRefused", reason }),
   });
 }
 
 /**
  * The row once its submit was answered: confirmed or unverifiable right away when no transcript can say, else
  * actuated. A body under 4 characters is inside too many turns for a transcript to tell its own
- * (docs/cli-reference.md §4.4), so no file is read for it: the closed loop's answer decides, confirmed when the
+ * (docs/cli-reference.md), so no file is read for it: the closed loop's answer decides, confirmed when the
  * loop saw the text submitted and unverifiable when it did not.
  */
 export function settleActuated(
@@ -136,20 +133,16 @@ export function settleActuated(
   delivery: StoredDelivery,
   answered: SettleOptions,
 ): StoredDelivery {
-  const actuated = transitionDelivery({ kind: "actuating" }, { kind: "actuationOk" }).state;
+  const actuated = transitionDelivery({ kind: "actuating" }, { kind: "actuationOk" });
   if (isTooShortToMatch(state, delivery)) {
     return settledAs(
       delivery,
       answered,
-      transitionDelivery(actuated, { kind: "tooShort", isSubmitSeen: answered.isSubmitSeen }).state,
+      transitionDelivery(actuated, { kind: "tooShort", isSubmitSeen: answered.isSubmitSeen }),
     );
   }
   if (!keepsTranscript(state, delivery.recipient)) {
-    return settledAs(
-      delivery,
-      answered,
-      transitionDelivery(actuated, { kind: "providerNotConfirmable" }).state,
-    );
+    return settledAs(delivery, answered, transitionDelivery(actuated, { kind: "providerNotConfirmable" }));
   }
   return settledAs(delivery, answered, actuated);
 }

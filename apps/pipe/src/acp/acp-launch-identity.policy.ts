@@ -1,10 +1,9 @@
 /**
  * The form an arrival's start is written in. `ticks` is Linux's own: clock ticks since boot, `/proc/<pid>/stat`'s
  * field 22. `micros` is macOS's own: microseconds since 1970, the process's `kinfo_proc` start. Each names one life
- * of a pid on the host that writes it. `ctime` is the start's second as `ps -o lstart=` prints it in UTC: two lives
- * of one pid inside that second read the same, so it never says which life a process is.
+ * of a pid on the host that writes it.
  */
-type ArrivalForm = "ticks" | "micros" | "ctime";
+type ArrivalForm = "ticks" | "micros";
 
 /**
  * Only the shell carrying this hook invocation's marker may append to this record. `start` is the start of that
@@ -19,39 +18,20 @@ type LaunchIdentity =
  * The version every arrival begins with. A shim of an older build wrote `<pid> <start>` with none, in forms this
  * build no longer reads as its own (a start in epoch seconds reads like one in clock ticks): such a line, or one of a
  * version this build does not know, is `unversioned`. It says a launch was recorded and nothing of which process it
- * is, so it is answered as unknown, never as a process that has gone. One such line alone is read further, by a stop
- * on the connection that witnessed it and by nothing else: the build before this one's (`earlierArrivalOf`).
+ * is, so it is answered as unknown, never as a process that has gone.
  */
 const ARRIVAL_VERSION = "v1";
-const ARRIVAL = /^v1 (?<pid>[1-9]\d*) (?<form>ticks|micros|ctime) (?<start>\S.*?)\s*$/u;
+/** Its start is a positive decimal, as `@seatd/host/process-start` writes one. */
+const ARRIVAL = /^v1 (?<pid>[1-9]\d*) (?<form>ticks|micros) (?<start>[1-9]\d{0,31})$/u;
 /** A whole line that is an arrival of some version, this one's or not: a pid and a start, with or without a tag. */
 const ANY_ARRIVAL = /^(?:v\d+ )?[1-9]\d* +\S/u;
-/** An arrival as the shim of the build before this one wrote it itself: its pid and the second it arrived in. */
-const EARLIER_ARRIVAL = /^(?<pid>[1-9]\d*) (?<seconds>[1-9]\d*)$/u;
-const MS_PER_SECOND = 1000;
-/**
- * What the program a shim asks to record its arrival answers it with (`acp-launch-start.adapter.ts`). A program that
- * answers neither is not that program: the file at its path is a build that has none.
- */
-const ARRIVAL_ANSWERS = { recorded: "recorded", refused: "refused" } as const;
-/** A host's own start: a positive decimal, as `@seatd/host/process-start` writes one. */
-const OWN_START = /^[1-9]\d{0,31}$/u;
-/** A second as C's ctime writes it. */
-const CTIME_START = /^[A-Z][a-z]{2} [A-Z][a-z]{2} [ \d]\d \d{2}:\d{2}:\d{2} \d{4}$/u;
 
 function isArrivalForm(form: string | undefined): form is ArrivalForm {
-  return form === "ticks" || form === "micros" || form === "ctime";
-}
-
-function isStartOf(form: ArrivalForm, start: string): boolean {
-  if (form === "ctime") {
-    return CTIME_START.test(start);
-  }
-  return OWN_START.test(start);
+  return form === "ticks" || form === "micros";
 }
 
 /** The form this host writes its own starts in, by its platform; none where seatd does not run. */
-function ownFormOf(platform: string): "ticks" | "micros" | undefined {
+function ownFormOf(platform: string): ArrivalForm | undefined {
   if (platform === "linux") {
     return "ticks";
   }
@@ -90,35 +70,10 @@ function launchIdentityOf(arrivals: string): LaunchIdentity {
   const pid = Number(fields?.pid);
   const form = fields?.form;
   const start = fields?.start;
-  if (
-    pid <= 1 ||
-    !Number.isSafeInteger(pid) ||
-    start === undefined ||
-    !isArrivalForm(form) ||
-    !isStartOf(form, start)
-  ) {
+  if (pid <= 1 || !Number.isSafeInteger(pid) || start === undefined || !isArrivalForm(form)) {
     return { kind: "unidentified" };
   }
   return { kind: "one", pid, start, form };
-}
-
-/**
- * The arrival of a record that holds one line and no more, written as the build before this one wrote it: read as
- * that build read it, and nothing for any other record. A record with a line of this build's beside it is two
- * arrivals, which no reading takes for one, so such a line never stands in for this build's own or beside it.
- */
-function earlierArrivalOf(arrivals: string): { readonly pid: number; readonly atMs: number } | undefined {
-  const end = arrivals.indexOf("\n");
-  if (end < 0 || end !== arrivals.length - 1) {
-    return undefined;
-  }
-  const fields = EARLIER_ARRIVAL.exec(arrivals.slice(0, end))?.groups;
-  const pid = Number(fields?.pid);
-  const atMs = Number(fields?.seconds) * MS_PER_SECOND;
-  if (pid <= 1 || !Number.isSafeInteger(pid) || !Number.isSafeInteger(atMs)) {
-    return undefined;
-  }
-  return { pid, atMs };
 }
 
 /** Whether what a name's launch was recorded as is that launch's own token, and not that none can be told. */
@@ -127,12 +82,4 @@ function isToken(found: string | undefined): found is string {
 }
 
 export type { ArrivalForm, LaunchIdentity };
-export {
-  ARRIVAL_ANSWERS,
-  ARRIVAL_VERSION,
-  arrivalLineOf,
-  earlierArrivalOf,
-  isToken,
-  launchIdentityOf,
-  ownFormOf,
-};
+export { arrivalLineOf, isToken, launchIdentityOf, ownFormOf };

@@ -15,11 +15,11 @@ import type { LiveHarnesses } from "./harness-profiles.ts";
 import { ABSENT, type HeldMap, lookedAt } from "./model-switch-maps.ts";
 
 /*
- * A pipe seat's model switches while the daemon runs (docs/harness-profiles.md, "Desktop model switches from Splice's
- * harness map"): each profile's own switches, with the Splice map it names laid over them. A plan looks at the map as
- * it is composed, and reads it again only when the look says it changed, so a choice made in Splice reaches the next
- * pipe seat with no reload. The start and each reload look too, for the log and `seatd doctor`. Each change in what a
- * map gives is logged once, wherever it is first seen; a map missing from the first look on is no change.
+ * A pipe seat's model switches while the daemon runs (docs/harness-profiles.md): each profile's own switches, with the
+ * Splice map it names laid over them. A plan looks at the map as it is composed, and reads it again only when the look
+ * says it changed, so a choice made in Splice reaches the next pipe seat with no reload. The start and each reload
+ * look too, for the log and `seatd doctor`. Each change in what a map gives is logged once, wherever it is first seen;
+ * a map missing from the first look on is no change.
  */
 
 /** What a pipe seat's plan carries: the switch older launchers read alone, and every switch, longest prefix first. */
@@ -52,8 +52,6 @@ interface ModelSwitchSourceDeps {
   readonly allowHomeHarnessMap?: boolean | undefined;
   /** Where each change in what a map gives is logged; absent, nowhere. */
   readonly logger?: Logger | undefined;
-  /** The files a map is looked at and read through; absent, the host's. */
-  readonly files?: HarnessMapFiles | undefined;
 }
 
 function stateOf(read: DesktopHarnessMapRead): string {
@@ -234,7 +232,7 @@ function describeProfile(state: SourceState, profile: HarnessProfile): readonly 
 
 /** The model switches of every profile, over the Splice maps they name, as the daemon holds them. */
 function createModelSwitchSource(deps: ModelSwitchSourceDeps): ModelSwitchSource {
-  const state: SourceState = { deps, files: deps.files ?? createHarnessMapFiles(), held: new Map() };
+  const state: SourceState = { deps, files: createHarnessMapFiles(), held: new Map() };
   return {
     planSwitchesOf: (executable: AbsolutePath): PlanSwitches => planSwitchesFor(state, executable),
     refresh: (): readonly MapChange[] => refreshMaps(state),

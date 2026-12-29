@@ -4,10 +4,9 @@ import { isObject } from "@seatd/protocol/pipe-interfaces-catalog";
 import { isName } from "@seatd/protocol/pipe-interfaces-core";
 import type { TranslatorOutput } from "@seatd/protocol/pipe-translators.types";
 import { isOwnFrame } from "../pipe/pipe-open-turn.policy.ts";
-import { desktopTextOf } from "./desktop-translator.policy.ts";
 import { passthroughTranslator } from "./passthrough-translator.service.ts";
 import type { PipeTranslator, TranslatorSessionContext } from "./pipe-translator.port.ts";
-import { buildTranslatorAction, parseWireLine } from "./translator-wire.policy.ts";
+import { buildTranslatorAction, parseWireLine, textOf } from "./translator-wire.policy.ts";
 
 /*
  * When the program already speaks the client's protocol, translate the intent but never reconstruct the wire.
@@ -29,7 +28,7 @@ function nativeMessage(
   ) {
     return undefined;
   }
-  const text = desktopTextOf(frame.message.content);
+  const text = textOf(frame.message.content);
   if (line.length > MAX_RECORDED_CHARS) {
     return { id: frame.uuid, payload: { text: text.slice(0, MAX_RECORDED_CHARS), isClipped: true } };
   }

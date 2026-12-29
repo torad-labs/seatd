@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { createSeatWorld, seatNamed, spawnRequest, until } from "./_seat-world.ts";
-
-const SCOPE_STOP_RETRY_MS = 2000;
+import { seatNamed } from "#kernel/_seat-names.ts";
+import { createSeatWorld, spawnRequest, until } from "./_seat-world.ts";
+import { STOP_RETRY_DELAY_MS } from "./_seats-fixtures.ts";
 
 describe("runScopeStop rejection handling", () => {
   test("a rejecting scopes.stop does not crash or wedge a seat in killing, and retries cleanly", async () => {
@@ -15,7 +15,7 @@ describe("runScopeStop rejection handling", () => {
 
     const killing = world.seats.kill(seatNamed("lab-1"));
     await until(() => world.logger.lines().some((line) => line.message === "stopping a seat's scope threw"));
-    world.clock.advance(SCOPE_STOP_RETRY_MS - 1);
+    world.clock.advance(STOP_RETRY_DELAY_MS - 1);
     expect(world.scopes.running).toHaveLength(1);
     world.clock.advance(1);
     const killed = await killing;
@@ -48,7 +48,7 @@ test.each(["failed", "threw", "rejected"])(
     expect((await world.seats.killEpisode(episode)).isStopped).toBe(false);
     expect(world.scopes.running).toHaveLength(1);
     world.scopes.stop = stop;
-    world.clock.advance(SCOPE_STOP_RETRY_MS);
+    world.clock.advance(STOP_RETRY_DELAY_MS);
     await until(() => world.scopes.running.length === 0);
   },
 );

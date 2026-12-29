@@ -1,82 +1,19 @@
 import { expect, test } from "bun:test";
-import { controlLine, createLineStream } from "../acp/_acp-fake.ts";
+import { createLineStream } from "../acp/_acp-fake.ts";
 import { waitUntil } from "../acp/_acp-wait.ts";
-import type { JsonRecord, SdkBridgeOptions } from "../acp/acp.types.ts";
-import { parseClaudeArgs } from "../acp/acp-args.policy.ts";
-import { stringField } from "../acp/acp-json.policy.ts";
+import type { JsonRecord } from "../acp/acp.types.ts";
+import { notifyFrom, openCodexWorld, resultsOf, userLine } from "./_codex-events-world.ts";
 import type { FakeRpc } from "./_codex-fake-rpc.ts";
-import { createFakeCodex } from "./_codex-fake-server.ts";
-import type { CodexSessionDeps } from "./codex.types.ts";
-import type { CodexAnswer, CodexRpc } from "./codex-connection.types.ts";
-import { CODEX_MODEL_PREFIX } from "./codex-protocol.policy.ts";
+import { createFakeCodex, oneTurnCodex } from "./_codex-fake-server.ts";
+import { codexDeps } from "./_codex-session-deps.ts";
+import type { CodexRpc } from "./codex-connection.types.ts";
 import { runCodexSession } from "./codex-session.service.ts";
 
 /*
- * Resilience tests for Codex incoming events and controls: `detachDeadCodexSession` always closes the child
- * connection (including on rollout I/O errors during compaction), stale `turn/completed` notifications with a
- * mismatched `turnId` are ignored, and `turn/interrupt` refusals are logged.
+ * Resilience tests for Codex incoming events: `detachDeadCodexSession` always closes the child connection (including
+ * on rollout I/O errors during compaction), and stale `turn/completed` notifications with a mismatched `turnId` are
+ * ignored.
  */
-
-const CLOCK_MS = 1_700_000_000_000;
-const INTERRUPT_REFUSED_CODE = -32_001;
-
-interface EventsWorld {
-  readonly deps: CodexSessionDeps;
-  readonly emitted: JsonRecord[];
-  readonly logs: string[];
-  forward(serverName: string, message: JsonRecord): Promise<JsonRecord | undefined>;
-}
-
-function createEventsWorld(options: {
-  readonly readRolloutTail?: ((path: string) => Promise<string | undefined>) | undefined;
-  start(): CodexRpc | undefined;
-}): EventsWorld {
-  const emitted: JsonRecord[] = [];
-  const logs: string[] = [];
-  let bridge: SdkBridgeOptions | undefined;
-  let seq = 0;
-  const deps: CodexSessionDeps = {
-    cwd: "/workspace/project",
-    prefix: CODEX_MODEL_PREFIX,
-    realFolderOf: (path: string): string => path,
-    saveAttached: (): string => "/attached/file",
-    moveSession: (): void => undefined,
-    launch: parseClaudeArgs([]),
-    now: () => CLOCK_MS,
-    uuid: () => {
-      seq += 1;
-      return `e-${seq}`;
-    },
-    writeLine: (line: JsonRecord): void => {
-      emitted.push(line);
-    },
-    log: (line: string): void => {
-      logs.push(line);
-    },
-    startCodex: () => Promise.resolve({ connection: options.start(), reason: "unavailable" }),
-    startSdkBridge: (bridgeOptions: SdkBridgeOptions) => {
-      bridge = bridgeOptions;
-      return Promise.resolve({
-        urlPrefix: "http://127.0.0.1:42000/mcp",
-        token: "tok",
-        close: (): void => undefined,
-      });
-    },
-    openTranscript: () => ({
-      readExisting: () => Promise.resolve(undefined),
-      appendLine: () => Promise.resolve(),
-    }),
-    openSessionRecord: () => ({ write: () => Promise.resolve(), remove: () => Promise.resolve() }),
-    ...(options.readRolloutTail !== undefined && { readRolloutTail: options.readRolloutTail }),
-  };
-  return {
-    deps,
-    emitted,
-    logs,
-    forward: (serverName: string, message: JsonRecord) =>
-      bridge?.forward(serverName, message) ?? Promise.resolve(undefined),
-  };
-}
 
 function trackClose(codex: FakeRpc): { readonly connection: CodexRpc; closeCount(): number } {
   const counts = { closed: 0 };
@@ -122,15 +59,20 @@ test("rollout I/O error during compaction detaches the dead session and always c
   });
   const connections: CodexRpc[] = [trackedFirst.connection, secondCodex.connection];
   let starts = 0;
-  const world = createEventsWorld({
-    readRolloutTail: (): Promise<string | undefined> => Promise.reject(new Error("EIO rollout read")),
-    start: () => {
-      starts += 1;
-      return connections.shift();
+  const emitted: JsonRecord[] = [];
+  const logs: string[] = [];
+  const deps = codexDeps(emitted, {
+    log: (line: string): void => {
+      logs.push(line);
     },
+    startCodex: () => {
+      starts += 1;
+      return Promise.resolve({ connection: connections.shift(), reason: "unavailable" });
+    },
+    readRolloutTail: () => Promise.reject(new Error("EIO rollout read")),
   });
   const stdin = createLineStream();
-  const running = runCodexSession(world.deps, stdin.iterable);
+  const running = runCodexSession(deps, stdin.iterable);
   stdin.push({ type: "user", uuid: "u-1", message: { role: "user", content: "Compact me" } });
   await waitUntil(() => firstCodex.calls.some((call) => call.method === "turn/start"));
   firstCodex.emit({
@@ -138,70 +80,32 @@ test("rollout I/O error during compaction detaches the dead session and always c
     method: "item/completed",
     params: { turnId: "turn-1", item: { id: "cmp-1", type: "contextCompaction" } },
   });
-  await waitUntil(() => world.emitted.filter((line) => line.type === "result").length === 1);
+  await waitUntil(() => emitted.filter((line) => line.type === "result").length === 1);
   expect(trackedFirst.closeCount()).toBeGreaterThanOrEqual(1);
-  expect(world.logs.some((line) => line.includes("EIO rollout read"))).toBe(true);
+  expect(logs.some((line) => line.includes("EIO rollout read"))).toBe(true);
 
   stdin.push({ type: "user", uuid: "u-2", message: { role: "user", content: "Next turn" } });
-  await waitUntil(() => world.emitted.filter((line) => line.type === "result").length === 2);
+  await waitUntil(() => emitted.filter((line) => line.type === "result").length === 2);
   stdin.end();
   await running;
   expect(starts).toBe(2);
-  expect(world.emitted.filter((line) => line.type === "result")[1]?.is_error).toBe(false);
+  expect(emitted.filter((line) => line.type === "result")[1]?.is_error).toBe(false);
 });
 
-test("a stale completion and a refused interrupt leave the current turn open until its own completion", async () => {
-  const codex = createFakeCodex((method): CodexAnswer => {
-    if (method === "thread/start") {
-      return { kind: "result", result: { thread: { id: "thread-1" } } };
-    }
-    if (method === "turn/start") {
-      return { kind: "result", result: { turn: { id: "turn-active" } } };
-    }
-    if (method === "turn/interrupt") {
-      return { kind: "refused", code: INTERRUPT_REFUSED_CODE, message: "turn already finishing" };
-    }
-    return { kind: "result", result: {} };
-  });
-  const world = createEventsWorld({ start: () => codex.connection });
-  const stdin = createLineStream();
-  const running = runCodexSession(world.deps, stdin.iterable);
-  stdin.push({ type: "user", uuid: "u-1", message: { role: "user", content: "Long run" } });
-  await waitUntil(() => codex.calls.some((call) => call.method === "turn/start"));
-  await Promise.resolve();
-  await Promise.resolve();
+test("a stale completion leaves the current turn open until its own completion", async () => {
+  const codex = oneTurnCodex();
+  const world = await openCodexWorld([codex]);
+  world.stdin.push(userLine("u-1", "Long run"));
+  await waitUntil(() => codex.hasStarted("turn-1"), "the turn started");
 
-  codex.emit({
-    jsonrpc: "2.0",
-    method: "turn/completed",
-    params: { turn: { id: "turn-stale", status: "interrupted" } },
-  });
-  await Promise.resolve();
-  await Promise.resolve();
-  expect(world.emitted.filter((line) => line.type === "result")).toHaveLength(0);
+  notifyFrom(codex, "turn/completed", { turn: { id: "turn-stale", status: "interrupted" } });
+  await Bun.sleep(0);
+  expect(resultsOf(world)).toEqual([]);
 
-  stdin.push(controlLine("int-1", { subtype: "interrupt" }));
-  await waitUntil(() =>
-    world.logs.some(
-      (line) =>
-        line.includes("turn/interrupt") &&
-        line.includes(String(INTERRUPT_REFUSED_CODE)) &&
-        line.includes("turn already finishing"),
-    ),
-  );
-  expect(world.emitted.filter((line) => line.type === "result")).toEqual([]);
-  codex.emit({
-    jsonrpc: "2.0",
-    method: "turn/completed",
-    params: { turn: { id: "turn-active", status: "completed" } },
-  });
-  await waitUntil(() => world.emitted.some((line) => stringField(line, "type") === "result"));
-  stdin.end();
-  await running;
+  notifyFrom(codex, "turn/completed", { turn: { id: "turn-1", status: "completed" } });
+  await waitUntil(() => resultsOf(world).length > 0, "the turn over");
+  world.stdin.end();
+  await world.running;
 
-  expect(world.logs.some((line) => line.includes("turn already finishing"))).toBe(true);
-  expect(world.emitted.filter((line) => line.type === "result")).toHaveLength(1);
-  const finalResult = world.emitted.find((line) => line.type === "result");
-  expect(finalResult?.is_error).toBe(false);
-  expect(finalResult?.stop_reason).toBe("end_turn");
+  expect(resultsOf(world).map((line) => [line.is_error, line.stop_reason])).toEqual([[false, "end_turn"]]);
 });

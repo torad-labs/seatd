@@ -1,15 +1,18 @@
 import { expect, test } from "bun:test";
 import { inbox, registerPeerKey } from "#adapters/transcripts/_message-channel-files.ts";
-import { seatNamed, withAsyncHome } from "#adapters/transcripts/_transcript-locator-fixtures.ts";
+import { withAsyncHome } from "#adapters/transcripts/_transcript-locator-fixtures.ts";
 import { holdRollouts } from "#adapters/transcripts/_transcript-rollouts.ts";
 import { hasNativePeerReceipt } from "#adapters/transcripts/peer-receipt.policy.ts";
+import { takeLine } from "#features/seats/_pipe-take.ts";
+import { seatNamed } from "#kernel/_seat-names.ts";
 import {
   buildBridgeScene,
   COLD_START_ADVANCE_MS,
+  HELLO,
   SEAT_TOKEN,
-  SESSION,
   TOKEN_DIGITS,
 } from "./_message-channel-bridge-scene.ts";
+import { lineIn } from "./_pipe-inbox-rig.ts";
 
 /*
  * A pipe seat on `seatd-pipe --agy` whose record names the peer socket the bridge serves for other senders. The
@@ -19,8 +22,6 @@ import {
 
 const MESSAGE_ID_KEY = "msg_id";
 const PEER_TOKEN = "b".repeat(TOKEN_DIGITS);
-/** A message the research seat sends to the session the seat's process runs. */
-const HELLO = { sender: "research", text: "research: hello", session: SESSION } as const;
 
 /**
  * What a seated `seatd-pipe --agy` registers: its record, which names the peer socket it serves for other senders
@@ -64,7 +65,8 @@ test("a seated bridge that names its peer socket still gets seatd's message over
       });
       expect(socket.frames).toEqual([]);
 
-      const waitingAsk = scene.pipeInputs.take(scene.seat, {
+      const waitingAsk = takeLine(scene.pipeInputs, {
+        seat: scene.seat,
         token: SEAT_TOKEN,
         written: undefined,
         connectionLost: launcherGone.signal,
@@ -81,18 +83,16 @@ test("a seated bridge that names its peer socket still gets seatd's message over
         socket.received.then((): string => "peer socket"),
       ]);
       expect(route).toBe("pipe input");
-      const taken = await waitingAsk;
-      if (!taken.ok || taken.value === undefined) {
-        throw new Error("expected launcher take to receive the pipeTurn line");
-      }
-      await scene.pipeInputs.take(scene.seat, {
+      const taken = lineIn(await waitingAsk);
+      await takeLine(scene.pipeInputs, {
+        seat: scene.seat,
         token: SEAT_TOKEN,
-        written: taken.value.id,
+        written: taken.id,
         connectionLost: AbortSignal.abort(),
       });
       expect(await sending).toEqual({ kind: "sent" });
 
-      const frame: unknown = JSON.parse(taken.value.line);
+      const frame: unknown = JSON.parse(taken.line);
       expect(frame).toMatchObject({
         type: "user",
         origin: { kind: "peer", [MESSAGE_ID_KEY]: messageId, verifiedPeerPid: scene.pid },
@@ -116,7 +116,8 @@ test("a message the seated bridge's launcher hands back, its session clearing, w
     try {
       const scene = seatedBridgeScene(home, bridgeProc.process, socketPath);
       scene.clock.advance(COLD_START_ADVANCE_MS);
-      const waitingAsk = scene.pipeInputs.take(scene.seat, {
+      const waitingAsk = takeLine(scene.pipeInputs, {
+        seat: scene.seat,
         token: SEAT_TOKEN,
         written: undefined,
         connectionLost: launcherGone.signal,
@@ -129,15 +130,13 @@ test("a message the seated bridge's launcher hands back, its session clearing, w
         throw new Error(`expected ready, got ${prepared.kind}`);
       }
       const sending = prepared.send();
-      const taken = await waitingAsk;
-      if (!taken.ok || taken.value === undefined) {
-        throw new Error("expected launcher take to receive the pipeTurn line");
-      }
+      const taken = lineIn(await waitingAsk);
       const why = "a /clear typed in the session runs first";
-      await scene.pipeInputs.take(scene.seat, {
+      await takeLine(scene.pipeInputs, {
+        seat: scene.seat,
         token: SEAT_TOKEN,
         written: undefined,
-        unwritten: taken.value.id,
+        unwritten: taken.id,
         unwrittenReason: why,
         connectionLost: AbortSignal.abort(),
       });

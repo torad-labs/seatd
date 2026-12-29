@@ -20,11 +20,10 @@ import {
 
 type EventOf<K extends SeatLifecycleEvent["kind"]> = Extract<SeatLifecycleEvent, { readonly kind: K }>;
 
-/** Every episode opens the same way, labeled or not: the labels are the extensions' to read. */
+/** Every episode opens the same way, labeled or not. */
 const EPISODE_EFFECTS: readonly SeatEffect[] = Object.freeze([
   { kind: "openEpisode" },
   { kind: "openScreen" },
-  { kind: "extendEpisode" },
 ]);
 
 /** What an adopted seat takes again: the token its tag holds and the screen its replay rebuilds. */
@@ -35,7 +34,7 @@ const ADOPTION_EFFECTS: readonly SeatEffect[] = Object.freeze([
 
 /**
  * A seat the terminal holder kept goes live as it was: no token is minted, no episode opened and no
- * process started (docs/architecture.md section 6.2).
+ * process started.
  */
 function adoptionEffects(event: EventOf<"adopted">): readonly SeatEffect[] {
   if (event.isIsolated === true) {
@@ -184,24 +183,16 @@ function vanishFromLive(state: StateOf<"live">): SeatTransition {
 }
 
 /**
- * Kill and hard-cap share one path: stop the seat's scope and leader; revoke. A hard cap stamps its truncation at once,
- * since it is the reason the seat is ending. A kill stamps nothing: asking is not a kill that landed, so `killed` waits
- * for proof, a stop that ended the seat or a SIGKILL exit. A Stop by episode already delivered is that proof and that
- * first stop, so it is stamped now and nothing is asked again.
+ * Stops the seat's scope and leader, and revokes its token. A kill stamps nothing: asking is not a kill that landed, so
+ * `killed` waits for proof, a stop that ended the seat or a SIGKILL exit. A Stop by episode already delivered is that
+ * proof and that first stop, so it is stamped now and nothing is asked again.
  */
-function killFromLive(
-  state: StateOf<"live">,
-  options: { stamp: SeatEffect | undefined; isAlreadyDelivered?: boolean | undefined },
-): SeatTransition {
-  const effects: SeatEffect[] = [];
-  const isAlreadyDelivered = options.isAlreadyDelivered === true;
-  if (!isAlreadyDelivered) {
-    effects.push({ kind: "stopScope", scope: state.scope, attempt: 1 });
+function killFromLive(state: StateOf<"live">, event: EventOf<"killRequested">): SeatTransition {
+  const isAlreadyDelivered = event.isAlreadyDelivered === true;
+  let first: SeatEffect = { kind: "stopScope", scope: state.scope, attempt: 1 };
+  if (isAlreadyDelivered) {
+    first = { kind: "stampEpisode", reason: "killed", cause: undefined };
   }
-  if (options.stamp !== undefined) {
-    effects.push(options.stamp);
-  }
-  effects.push({ kind: "revokeToken" });
   return {
     state: {
       kind: "killing",
@@ -211,15 +202,15 @@ function killFromLive(
       scopeStopAttempts: 1,
       isScopeStopConfirmed: isAlreadyDelivered,
       isScopeStopOutdated: false,
-      isStamped: options.stamp !== undefined,
+      isStamped: isAlreadyDelivered,
       scopeStops: state.scopeStops,
     },
-    effects,
+    effects: [first, { kind: "revokeToken" }],
   };
 }
 
 /**
- * A pipe seat's program was replaced under the seat (docs/architecture.md section 2.1): the seat stays live and keeps the
+ * A pipe seat's program was replaced under the seat: the seat stays live and keeps the
  * start it began at, since its episode is still the session it runs; only the pid the transcript is found by, and
  * signals go to, changes.
  */
@@ -230,14 +221,6 @@ function replacedFromLive(state: StateOf<"live">, event: EventOf<"leaderReplaced
   };
 }
 
-/** The stamp a kill request writes at once: `killed` only when a Stop by episode was already delivered. */
-function killStampFor(event: EventOf<"killRequested">): SeatEffect | undefined {
-  if (event.isAlreadyDelivered === true) {
-    return { kind: "stampEpisode", reason: "killed", cause: undefined };
-  }
-  return undefined;
-}
-
 function fromLive(state: StateOf<"live">, event: SeatLifecycleEvent): SeatTransition {
   switch (event.kind) {
     case "processExited":
@@ -245,16 +228,9 @@ function fromLive(state: StateOf<"live">, event: SeatLifecycleEvent): SeatTransi
     case "leaderReplaced":
       return replacedFromLive(state, event);
     case "killRequested":
-      return killFromLive(state, {
-        stamp: killStampFor(event),
-        isAlreadyDelivered: event.isAlreadyDelivered,
-      });
+      return killFromLive(state, event);
     case "leaderVanished":
       return vanishFromLive(state);
-    case "backlogHardCap":
-      return killFromLive(state, {
-        stamp: { kind: "stampEpisode", reason: "faultTruncated", cause: event.cause },
-      });
     default:
       return rejected(state, event);
   }
@@ -275,7 +251,7 @@ function fromStuck(state: StateOf<"stuck">, event: SeatLifecycleEvent): SeatTran
 }
 
 /**
- * The seat lifecycle (06-state-machines.md, section 1). Pure and total: an event that does not
+ * The seat lifecycle. Pure and total: an event that does not
  * apply returns the same state and one `rejected` effect. Exit is published only on entering
  * `settled` or `stuck`, and a seat enters one of them once.
  */

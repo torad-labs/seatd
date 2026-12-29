@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { renderScreenHash } from "@seatd/protocol/wire-refusals";
-import { type DraftWorld, draftWorld, ENTER, idOf, lookAt, pressOn, seat } from "./_draft-submit-world.ts";
+import { draftWorld, idOf, lookAt, pressOn } from "./_draft-submit-world.ts";
+import { ENTER, hashOf } from "./_submit-world.ts";
 import { INPUT_UNAVAILABLE } from "./input-line.policy.ts";
 
 /*
@@ -15,14 +16,6 @@ const DRAFT = "fix the failing test";
 const OTHER = "fix the failing test, then the docs";
 const LOWER_HEX_16 = /^[0-9a-f]{16}$/u;
 
-function hashNow(world: DraftWorld): string {
-  const hash = world.screen.readHash(seat);
-  if (!hash.ok) {
-    throw new Error("the seat has no screen");
-  }
-  return renderScreenHash(hash.value);
-}
-
 test("a draft id follows only the visible text, and only the current id buys one Enter", async () => {
   for (const isScrolled of [false, true]) {
     const label = `scrolled=${isScrolled}`;
@@ -30,7 +23,12 @@ test("a draft id follows only the visible text, and only the current id buys one
     const original = { id: idOf(DRAFT), text: DRAFT, scrolledPastStart: isScrolled };
     const shown = {
       kind: "reply",
-      result: { outcome: "draft", enterPresses: 0, screenHash: hashNow(world), draft: original },
+      result: {
+        outcome: "draft",
+        enterPresses: 0,
+        screenHash: renderScreenHash(hashOf(world.screen)),
+        draft: original,
+      },
     } as const;
     expect(original.id, label).toMatch(LOWER_HEX_16);
     expect(await lookAt(world), label).toEqual(shown);
@@ -41,7 +39,7 @@ test("a draft id follows only the visible text, and only the current id buys one
     world.setBox(OTHER);
     const changed = { id: idOf(OTHER), text: OTHER, scrolledPastStart: isScrolled };
     expect(changed.id, label).not.toBe(original.id);
-    const current = { enterPresses: 0, screenHash: hashNow(world), draft: changed };
+    const current = { enterPresses: 0, screenHash: renderScreenHash(hashOf(world.screen)), draft: changed };
     expect(await lookAt(world), label).toEqual({ kind: "reply", result: { ...current, outcome: "draft" } });
     expect(await pressOn(world, original.id), label).toEqual({
       kind: "reply",
@@ -67,7 +65,7 @@ test("look and press agree when no readable draft may be sent", async () => {
     const world = draftWorld(options);
     const expected = {
       kind: "reply",
-      result: { outcome, enterPresses: 0, screenHash: hashNow(world) },
+      result: { outcome, enterPresses: 0, screenHash: renderScreenHash(hashOf(world.screen)) },
     } as const;
     expect(await lookAt(world), label).toEqual(expected);
     expect(await pressOn(world, idOf(DRAFT)), label).toEqual(expected);

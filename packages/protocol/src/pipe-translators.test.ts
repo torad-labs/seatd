@@ -2,7 +2,6 @@ import { expect, test } from "bun:test";
 import type { AdapterCatalog } from "./pipe-interfaces.types.ts";
 import {
   isTranslatorRequirements,
-  isTranslatorStreamEvent,
   mergeTranslatorRequirements,
   negotiateTranslator,
 } from "./pipe-translators.ts";
@@ -31,11 +30,6 @@ const DESKTOP_REQUIREMENTS: TranslatorRequirements = {
   requiredActions: ["input"],
   optionalActions: ["interrupt", "permission", "set_model"],
 };
-
-const TIME_ONE = 100;
-const TIME_TWO = 200;
-const TIME_THREE = 300;
-const SEQ_THREE = 3;
 
 test("negotiateTranslator accepts matching required capabilities and reports missing optional ones as unavailable", () => {
   const verdict = negotiateTranslator(FULL_CATALOG, DESKTOP_REQUIREMENTS);
@@ -93,7 +87,7 @@ test("negotiateTranslator refuses cleanly naming every missing required interfac
   expect(reason).toContain("interrupt");
 });
 
-test("invalid requirements and invalid catalogs are identified before negotiation", () => {
+test("invalid requirements are identified before negotiation", () => {
   const overlapping: TranslatorRequirements = {
     translator: "bad",
     requiredInterfaces: ["conversation@1"],
@@ -105,18 +99,6 @@ test("invalid requirements and invalid catalogs are identified before negotiatio
   expect(negotiateTranslator(FULL_CATALOG, overlapping)).toMatchObject({
     ok: false,
     reason: "invalid translator requirements",
-  });
-  const broken: AdapterCatalog = {
-    adapter: "",
-    revision: "1",
-    interfaces: [],
-    facts: {},
-    actions: {},
-    evidenceKinds: [],
-  };
-  expect(negotiateTranslator(broken, DESKTOP_REQUIREMENTS)).toMatchObject({
-    ok: false,
-    reason: "invalid adapter catalog",
   });
 });
 
@@ -135,46 +117,4 @@ test("mergeTranslatorRequirements promotes optional capabilities to required whe
     requiredActions: ["input", "stop_task"],
     optionalActions: ["interrupt", "permission", "set_model"],
   });
-});
-
-test("isTranslatorStreamEvent validates stream event kinds and rejects malformed envelopes", () => {
-  expect(
-    isTranslatorStreamEvent({
-      kind: "output",
-      child: 1,
-      seq: 1,
-      at: TIME_ONE,
-      descriptor: "stdout",
-      text: "hello\n",
-    }),
-  ).toBe(true);
-  expect(
-    isTranslatorStreamEvent({
-      kind: "closed",
-      child: 1,
-      seq: 2,
-      at: TIME_TWO,
-      isComplete: true,
-    }),
-  ).toBe(true);
-  expect(
-    isTranslatorStreamEvent({
-      kind: "catalog",
-      child: 1,
-      seq: SEQ_THREE,
-      at: TIME_THREE,
-      catalog: FULL_CATALOG,
-    }),
-  ).toBe(true);
-  expect(isTranslatorStreamEvent({ kind: "unknown", child: 1, seq: 1, at: 1 })).toBe(false);
-  expect(
-    isTranslatorStreamEvent({
-      kind: "output",
-      child: -1,
-      seq: 1,
-      at: 1,
-      descriptor: "stdout",
-      text: "",
-    }),
-  ).toBe(false);
 });

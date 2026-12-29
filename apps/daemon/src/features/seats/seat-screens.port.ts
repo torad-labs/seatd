@@ -2,7 +2,7 @@ import type { GridSize } from "#kernel/grid-size.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import type { TerminalReplay } from "./terminal-holder.port.ts";
 
-/** A seat's screen drawn as bytes that redraw it on a blank screen of `size` (docs/architecture.md section 5). */
+/** A seat's screen drawn as bytes that redraw it on a blank screen of `size`. */
 export interface ScreenDrawing {
   readonly screen: Uint8Array;
   readonly size: GridSize;

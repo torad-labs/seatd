@@ -1,14 +1,9 @@
-import { err, ok, type Result } from "#kernel/result.ts";
-import type {
-  CheckpointOrder,
-  GridSize,
-  ReplayEntry,
-  ReplaySnapshot,
-  TerminalRefusal,
-} from "./terminal.types.ts";
+import { err, ok, type Result } from "@seatd/host/result";
+import { compactFront } from "#kernel/front-list.ts";
+import type { CheckpointOrder, GridSize, ReplaySnapshot, TerminalRefusal } from "./terminal.types.ts";
 
 /*
- * One terminal's replay (doc 20 section 5): the last checkpoint, then every chunk read after its offset and every
+ * One terminal's replay: the last checkpoint, then every chunk read after its offset and every
  * resize after it, in order, up to the cap. Past the cap the oldest bytes go, the replay is marked truncated, and
  * the checkpoint goes with them, since the bytes between it and what is kept are gone. A new checkpoint makes the
  * replay whole again. The cap counts chunk bytes only.
@@ -19,7 +14,6 @@ type StoredEntry =
   | { readonly kind: "chunk"; readonly bytes: Uint8Array; readonly endOffset: number }
   | { readonly kind: "resize"; readonly size: GridSize; readonly atOffset: number };
 
-/** Dropped entries are compacted away once this many sit at the front, and they are half the list. */
 const COMPACT_AFTER_ENTRIES = 1024;
 
 interface ReplayState {
@@ -38,13 +32,6 @@ interface ReplayState {
   /** Every byte the terminal has read. */
   endOffset: number;
   isTruncated: boolean;
-}
-
-function _compact(state: ReplayState): void {
-  if (state.head >= COMPACT_AFTER_ENTRIES && state.head * 2 >= state.entries.length) {
-    state.entries = state.entries.slice(state.head);
-    state.head = 0;
-  }
 }
 
 /** Drops the front of the oldest chunk, or all of it, so the chunks come nearer the cap. */
@@ -83,7 +70,7 @@ function _trimToCap(state: ReplayState): void {
     }
     front = state.entries[state.head];
   }
-  _compact(state);
+  compactFront(state, COMPACT_AFTER_ENTRIES);
 }
 
 function _checkpointRefusal(state: ReplayState, offset: number): TerminalRefusal | undefined {
@@ -130,20 +117,16 @@ function _dropCoveredEntries(state: ReplayState, offset: number): void {
   while (front !== undefined && _dropIfCovered(state, front, offset)) {
     front = state.entries[state.head];
   }
-  _compact(state);
+  compactFront(state, COMPACT_AFTER_ENTRIES);
 }
 
 function _snapshot(state: ReplayState): ReplaySnapshot {
-  const entries: ReplayEntry[] = [];
-  for (let index = state.head; index < state.entries.length; index += 1) {
-    const entry = state.entries[index];
-    if (entry?.kind === "chunk") {
-      entries.push({ kind: "chunk", bytes: entry.bytes });
-    } else if (entry?.kind === "resize") {
-      entries.push({ kind: "resize", size: entry.size });
-    }
-  }
-  return { size: state.baseSize, isTruncated: state.isTruncated, screen: state.screen, entries };
+  return {
+    size: state.baseSize,
+    isTruncated: state.isTruncated,
+    screen: state.screen,
+    entries: state.entries.slice(state.head),
+  };
 }
 
 /** One terminal's replay and its count of bytes read. */

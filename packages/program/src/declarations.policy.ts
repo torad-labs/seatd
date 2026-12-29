@@ -1,15 +1,15 @@
+import { isToken } from "./expr.policy.ts";
+import { byKey } from "./field-schema.policy.ts";
 import type { Source } from "./program-data.types.ts";
 
 type Metadata = Omit<Source, "name" | "rules" | "initial" | "reducers" | "caps" | "clusters">;
 
-function compare(left: string, right: string): -1 | 0 | 1 {
-  if (left < right) {
-    return -1;
+/** The given name, once it is one a cluster or fragment may use. */
+function identity(kind: "cluster" | "fragment", key: unknown): string {
+  if (!isToken(key)) {
+    throw new Error(`Invalid ${kind} identity: ${String(key)}`);
   }
-  if (left > right) {
-    return 1;
-  }
-  return 0;
+  return key;
 }
 
 function canonical(value: unknown): string {
@@ -17,7 +17,7 @@ function canonical(value: unknown): string {
     if (field === null || typeof field !== "object" || Array.isArray(field)) {
       return field;
     }
-    return Object.fromEntries(Object.entries(field).toSorted(([left], [right]) => compare(left, right)));
+    return Object.fromEntries(Object.entries(field).toSorted(byKey));
   });
 }
 
@@ -177,4 +177,4 @@ function declarations(parts: readonly Metadata[]): Metadata {
   };
 }
 
-export { agreement, canonical, compare, completion, declarations, dictionary, union };
+export { agreement, canonical, completion, declarations, dictionary, identity, union };

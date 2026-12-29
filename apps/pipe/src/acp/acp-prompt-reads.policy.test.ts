@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import type { JsonRecord } from "./acp.types.ts";
+import { CLOSE, NOTE_OPEN, OPEN, stepOf, text } from "./_acp-prompt-steps.ts";
 import { bodyOfRead } from "./acp-prompt-read-match.policy.ts";
 import {
   createPromptReads,
@@ -18,26 +18,8 @@ import {
  * same rule over generated schedules is in `acp-prompt-reads-schedules.policy.test.ts`.
  */
 
-const OPEN = "<USER_REQUEST>";
-const CLOSE = "</USER_REQUEST>";
-const NOTE_OPEN = "<ADDITIONAL_METADATA>";
-const NOTE = `${NOTE_OPEN}\nThe current local time is: 2026-11-27T10:00:00-06:00.\n</ADDITIONAL_METADATA>`;
 const REPORT = "Also write a report";
 const KEPT = 64;
-
-interface Step {
-  readonly content: string | undefined;
-  readonly isTruncated: boolean;
-}
-
-function text(words: string): JsonRecord {
-  return { type: "text", text: words };
-}
-
-/** The step `agy` writes when it reads a prompt whose text is `body`. */
-function stepOf(body: string): Step {
-  return { content: `${OPEN}\n${body}\n${CLOSE}\n${NOTE}`, isTruncated: false };
-}
 
 function sent(reads: PromptReads, uuid: string, words: string): PromptReads {
   return withPromptSent(reads, uuid, [text(words)]);
@@ -103,7 +85,7 @@ test("a read agy cut short is the read of the first copy given whose text starts
 
 test("a cut read an earlier prompt of this agy's also fits credits nothing, nor by order: the later message waits for its own read", () => {
   const reads = sent(createPromptReads(), "later", "message 10");
-  const own = ["message 1", "message 10"];
+  const own = [{ body: "message 1" }, { body: "message 10" }];
 
   const ambiguous = withCutRead(reads, "message 1", own);
   expect(ambiguous.read).toBeUndefined();
@@ -120,7 +102,7 @@ test("a cut read an earlier prompt of this agy's also fits credits nothing, nor 
 
 test("a message given again stands in place of every prompt that carried it, which agy let go of unread", () => {
   const blocks = [text("first words"), text("\n\n"), text("An aside")];
-  const before = withPromptSent(createPromptReads(), "turn", blocks, ["aside"]);
+  const before = withPromptSent(createPromptReads(), "turn", blocks, { joined: ["aside"] });
 
   const again = sent(before, "aside", REPORT);
 
@@ -131,7 +113,7 @@ test("a message given again stands in place of every prompt that carried it, whi
 
 test("one prompt giving several messages is the read of each of them, the first named and the rest with it", () => {
   const blocks = [text("message one"), text("message two"), text("message three")];
-  const reads = withPromptSent(createPromptReads(), "one", blocks, ["two", "three"]);
+  const reads = withPromptSent(createPromptReads(), "one", blocks, { joined: ["two", "three"] });
 
   const seen = withRead(reads, stepOf("message onemessage twomessage three"));
 
@@ -141,7 +123,7 @@ test("one prompt giving several messages is the read of each of them, the first 
 });
 
 test("a read whose text matches no prompt is, by order, the read of the prompt carrying the oldest message waited on", () => {
-  const given = withPromptSent(createPromptReads(), "turn", [text("Count tilings")], ["joined"]);
+  const given = withPromptSent(createPromptReads(), "turn", [text("Count tilings")], { joined: ["joined"] });
   const reads = sent(given, "steer", "An aside");
 
   const counted = withUnnamedRead(reads, { cut: undefined, oldest: "joined" });
@@ -153,7 +135,9 @@ test("a read whose text matches no prompt is, by order, the read of the prompt c
 
 test("a prompt given with another message awaits its read as that prompt until agy shows it", () => {
   const alone = sent(createPromptReads(), "one", "first");
-  const reads = withPromptSent(alone, "one", [text("first"), text("\n\n"), text("second")], ["two"]);
+  const reads = withPromptSent(alone, "one", [text("first"), text("\n\n"), text("second")], {
+    joined: ["two"],
+  });
 
   expect(isJoinedPromptAwaitingRead(alone, "one", [{ uuid: "two" }])).toBe(false);
   expect(isJoinedPromptAwaitingRead(reads, "one", [{ uuid: "two" }])).toBe(true);

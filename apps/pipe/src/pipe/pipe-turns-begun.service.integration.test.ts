@@ -1,10 +1,8 @@
 import { expect, test } from "bun:test";
-import type { SeatdClient } from "@seatd/client/seatd-client";
-import { ok, type Result } from "@seatd/protocol/protocol-result";
-import { pipeBindings } from "../composition/pipe-bindings.ts";
+import { ok } from "@seatd/protocol/protocol-result";
 import { type FakeSpawnedChild, makeFakeChild } from "./_pipe-fake-child.ts";
 import { FIRST_PID, hasLineWith, MARKER_LINE, SECOND_PID } from "./_pipe-local-control-scene.ts";
-import { inScene, PLAN, SEAT, until } from "./_pipe-scene.ts";
+import { connected, inScene, localRegistration, PLAN, until } from "./_pipe-scene.ts";
 import type { StandIn } from "./_pipe-stand-in.ts";
 import { createOpenTurnWatch, type OpenTurnWatch } from "./pipe-open-turn.service.ts";
 import { keepRegistered } from "./pipe-registration.service.ts";
@@ -23,13 +21,6 @@ const COMPLETED = "5eed0000-0000-4000-8000-000000000003";
 const NEVER_COMPLETED = "5eed0000-0000-4000-8000-000000000004";
 const REPLACED = "5eed0000-0000-4000-8000-000000000005";
 const DESKTOPS = "de5c0000-0000-4000-8000-000000000001";
-const ACCEPTED = { ok: true, result: {} };
-
-/** An answer for each report a test makes of one seatd, which takes them as it gives them. */
-function accepts(): (typeof ACCEPTED)[] {
-  return [ACCEPTED, ACCEPTED, ACCEPTED, ACCEPTED];
-}
-
 function lifecycle(uuid: string, state: string): string {
   return JSON.stringify({
     type: "command_lifecycle",
@@ -55,27 +46,17 @@ interface Told {
 }
 
 /** A launcher connected to a stand-in seatd, following a program whose output is the test's to say. */
-async function withTold(hasPipeControl: boolean, body: (told: Told) => Promise<void>): Promise<void> {
-  const script = { hasPipeControl, pipeInput: accepts() };
-  await inScene(script, async ({ daemon, deps }) => {
+async function withTold(body: (told: Told) => Promise<void>): Promise<void> {
+  await inScene({}, async ({ daemon, deps }) => {
     const registration: Registration = {
-      plan: { seat: SEAT, token: "tok", argv: [], env: {}, scope: undefined },
-      executable: "/opt/claude",
-      args: [],
-      group: undefined,
-      root: daemon.root,
-      hostSession: undefined,
+      ...localRegistration(daemon.root),
       client: await connected(deps, daemon.root),
-      pid: 1,
-      isDone: false,
-      isOutageSaid: false,
-      hasReplaced: false,
     };
     const toDesktop: string[] = [];
     const stdout = createStdoutRelay((bytes: Uint8Array): void => {
       toDesktop.push(new TextDecoder().decode(bytes));
     });
-    const openTurn = createOpenTurnWatch(stdout, { frames: pipeBindings.process.desktop.frames });
+    const openTurn = createOpenTurnWatch(stdout);
     const first = makeFakeChild(FIRST_PID);
     openTurn.attach(first.child);
     const program = { childId: (): string => "child-1", cancelScope: (): undefined => undefined };
@@ -84,14 +65,6 @@ async function withTold(hasPipeControl: boolean, body: (told: Told) => Promise<v
     registration.isDone = true;
     registration.client?.close();
   });
-}
-
-async function connected(deps: PipeRunDeps, root: string): Promise<SeatdClient> {
-  const made: Result<SeatdClient, string> = await deps.connect(root);
-  if (!made.ok) {
-    throw new Error("the stand-in daemon refused a connection");
-  }
-  return made.value;
 }
 
 /** What the daemon was told so far: one connection answers in order, so it read every report once it answers this. */
@@ -108,7 +81,7 @@ async function replaceProgram({ openTurn, first, toDesktop }: Told): Promise<voi
 }
 
 test("seatd is told of a message of its own once the program began it, not when it queued it, and of none of Desktop's", async () => {
-  await withTold(true, async (told) => {
+  await withTold(async (told) => {
     told.onLineGiven(lineOf(OURS));
     told.openTurn.onChildLine(lifecycle(OURS, "queued"));
     told.openTurn.onChildLine(lifecycle(DESKTOPS, "started"));
@@ -120,16 +93,8 @@ test("seatd is told of a message of its own once the program began it, not when 
   });
 });
 
-test("a seatd that takes no such report is sent none, since it would hold it as an ask for lines", async () => {
-  await withTold(false, async (told) => {
-    told.onLineGiven(lineOf(OURS));
-    told.openTurn.onChildLine(lifecycle(OURS, "started"));
-    expect(await reportsSoFar(told)).toEqual([]);
-  });
-});
-
 test("a seatd that restarts is told again of what still runs, also of what began while it was away, and of nothing that is over", async () => {
-  await withTold(true, async (told) => {
+  await withTold(async (told) => {
     const { daemon, deps, registration, openTurn } = told;
     const isUp = Promise.withResolvers<void>();
     const keeping = keepRegistered(
@@ -154,7 +119,7 @@ test("a seatd that restarts is told again of what still runs, also of what began
     openTurn.onChildLine(lifecycle(OURS, "started"));
     const before = await reportsSoFar(told);
 
-    daemon.restart({ hasPipeControl: true, pipeSpawn: PLAN, pipeInput: accepts() });
+    daemon.restart({ pipeSpawn: PLAN });
     await until(() => registration.client === undefined, "the launcher lost seatd");
     openTurn.onChildLine(lifecycle(MEANWHILE, "started"));
     isUp.resolve();

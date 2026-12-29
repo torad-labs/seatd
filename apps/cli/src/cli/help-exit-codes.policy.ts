@@ -105,7 +105,4 @@ function exitCodesOf(command: CommandName): readonly HelpExitCode[] {
   return codes;
 }
 
-/** The heading the top-level page lists a topic under. */
-
-export type { HelpExitCode };
 export { exitCodesOf };

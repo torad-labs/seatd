@@ -34,14 +34,7 @@ async function turnRig(): Promise<{
   unwrap(
     await daemon.host.declare({ seat: "turns", provider: "claude", workDir, harnessSessionId: session }),
   );
-  const spawned = unwrap(
-    await daemon.host.spawn({
-      seat: "turns",
-      provider: "claude",
-      workDir,
-      extraArgs: ["-c", "while :; do :; done"],
-    }),
-  );
+  const spawned = unwrap(await daemon.host.spawn({ seat: "turns", provider: "claude", workDir }));
   return { daemon, projects, path, recordPath: `${projects}/records/${spawned.pid}.json`, pid: spawned.pid };
 }
 

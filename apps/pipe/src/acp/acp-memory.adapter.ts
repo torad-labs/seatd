@@ -13,6 +13,7 @@ import {
   rulePathsInByteOrder,
 } from "./acp-memory.policy.ts";
 import { isRuleImport, ruleBodyOf } from "./acp-memory-rules.policy.ts";
+import { ancestorDirsOf } from "./acp-skill-roots.policy.ts";
 
 const MAX_IMPORT_DEPTH = 5;
 const MAX_FILE_BYTES = 262_144;
@@ -76,17 +77,11 @@ async function confinedPathOf(source: MemorySource, confinement: Confinement): P
   return undefined;
 }
 
+/** The session's folder and every one above it but the root, outermost first. */
 function projectFoldersOf(cwd: string): readonly string[] {
-  const upward: string[] = [];
-  for (let dir = cwd; dir !== "/"; ) {
-    upward.push(dir);
-    const slash = dir.lastIndexOf("/");
-    if (slash < 0) {
-      break;
-    }
-    dir = dir.slice(0, slash) || "/";
-  }
-  return upward.reverse();
+  return ancestorDirsOf(cwd)
+    .filter((dir) => dir !== "/")
+    .toReversed();
 }
 
 function sourcesOf(options: MemoryOptions): readonly MemorySource[] {

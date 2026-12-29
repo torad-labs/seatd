@@ -19,7 +19,7 @@ interface PipePlan {
   readonly argv: readonly string[];
   readonly env: Readonly<Record<string, string>>;
   readonly scope: ScopeName | undefined;
-  /** The model switch the program's profile names (docs/architecture.md section 2.1); absent, the caller relays only. */
+  /** The model switch the program's profile names; absent, the caller relays only. */
   readonly modelSwitch: PipeModelSwitch | undefined;
   /** All configured model switches for this program (multi-provider switching: Gemini, Codex, etc.). */
   readonly modelSwitches?: readonly PipeModelSwitch[] | undefined;

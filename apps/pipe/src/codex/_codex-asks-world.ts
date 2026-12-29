@@ -1,4 +1,4 @@
-import { controlLine } from "../acp/_acp-fake.ts";
+import { controlLine, findControlReply } from "../acp/_acp-fake.ts";
 import { waitUntil } from "../acp/_acp-wait.ts";
 import type { JsonRecord } from "../acp/acp.types.ts";
 import { isJsonRecord, recordField, stringField, wireObject } from "../acp/acp-json.policy.ts";
@@ -9,7 +9,7 @@ import {
   resultsOf,
   userLine,
 } from "./_codex-events-world.ts";
-import { createFakeCodex, type FakeCodex } from "./_codex-fake-server.ts";
+import { type FakeCodex, oneTurnCodex } from "./_codex-fake-server.ts";
 
 /* A Codex turn in which Codex asks the person something, and Desktop's side of the asking. */
 
@@ -21,12 +21,7 @@ interface Scene {
 }
 
 async function working(mode?: string): Promise<Scene> {
-  const server = createFakeCodex((method) => {
-    if (method === "thread/start") {
-      return { kind: "result", result: { thread: { id: "thread-1" } } };
-    }
-    return { kind: "result", result: { turn: { id: "turn-1" } } };
-  });
+  const server = oneTurnCodex();
   const world = await openCodexWorld([server]);
   if (mode !== undefined) {
     setMode(world, mode);
@@ -77,6 +72,17 @@ function withdrawnIn({ world }: Scene): readonly unknown[] {
     .map((line) => line.request_id);
 }
 
+/** What Desktop's request was answered, once it is. */
+async function answerTo({ world }: Scene, requestId: string): Promise<JsonRecord | undefined> {
+  await waitUntil(() => findControlReply(world.emitted, requestId) !== undefined, `${requestId} answered`);
+  return findControlReply(world.emitted, requestId);
+}
+
+/** How each row that ended was said to end. */
+function rowEndsOf({ world }: Scene): readonly unknown[] {
+  return world.emitted.filter((line) => line.subtype === "task_notification").map((line) => line.status);
+}
+
 /** The turn ends and the session closes; whatever was still to come has come. */
 async function close({ server, world }: Scene): Promise<void> {
   notifyFrom(server, "turn/completed", { turn: { id: "turn-1", status: "completed" } });
@@ -100,4 +106,17 @@ function drawnResultOf({ world }: Scene, toolUseId: string): unknown {
 }
 
 export type { Scene };
-export { ASK_ID, answer, ask, askedOf, close, drawnResultOf, onlyAsk, setMode, withdrawnIn, working };
+export {
+  ASK_ID,
+  answer,
+  answerTo,
+  ask,
+  askedOf,
+  close,
+  drawnResultOf,
+  onlyAsk,
+  rowEndsOf,
+  setMode,
+  withdrawnIn,
+  working,
+};

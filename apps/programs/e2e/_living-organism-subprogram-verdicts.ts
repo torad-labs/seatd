@@ -1,14 +1,11 @@
 import type { PlainDaemon } from "../../daemon/e2e/_plain-daemon.ts";
 import { Links } from "../src/adapters/sqlite/links.sqlite.ts";
-import { reactions } from "../src/adapters/sqlite/reactions.sqlite.ts";
+import { ReactionStore } from "../src/adapters/sqlite/reactions.sqlite.ts";
 import { type SpawnedLoopRecord, SpawnedLoopStore } from "../src/adapters/sqlite/spawned-loops.sqlite.ts";
 import { WorkflowStore } from "../src/adapters/sqlite/workflows.sqlite.ts";
 import { replay } from "../src/run/reactions.policy.ts";
-import { reasonsForOutcome, waitSettledEndpoint } from "./_living-organism-driver.ts";
-import { snapshot } from "./_program-session.ts";
-
-const POLL_WAIT_MS = 25;
-const OWNER_WAIT_TIMEOUT_MS = 45_000;
+import { reasonsForOutcome } from "./_living-organism-driver.ts";
+import { snapshot, waitSettledEndpoint, waitUntil } from "./_program-session.ts";
 
 interface SubprogramGrantVerdicts {
   readonly childDisposition: string | undefined;
@@ -50,7 +47,7 @@ function readStringValue(candidate: unknown): string {
 
 function readSubprogramGrantVerdicts(root: string, childRunId: string): SubprogramGrantVerdicts {
   using store = new WorkflowStore(`${root}/workflows.sqlite`);
-  const journal = reactions(store);
+  const journal = new ReactionStore(store);
   const childCut = journal.read(childRunId).cut;
   const childHistory = journal.history(childRunId);
   const grandRunId = readStringValue(childCut.values?.grandId);
@@ -69,9 +66,7 @@ function readSubprogramGrantVerdicts(root: string, childRunId: string): Subprogr
 }
 
 async function waitForOwnerChildSettled(daemon: PlainDaemon): Promise<string> {
-  const deadline = Date.now() + OWNER_WAIT_TIMEOUT_MS;
-
-  async function poll(): Promise<string> {
+  return await waitUntil("owner-root child attacker to settle", async () => {
     const snap = await snapshot(daemon, "owner-root");
     const cid = readStringValue(snap.cut.values?.childId);
     if (snap.cut.phase === "waiting" && cid.startsWith("child:")) {
@@ -80,19 +75,12 @@ async function waitForOwnerChildSettled(daemon: PlainDaemon): Promise<string> {
     if (snap.endpoint.settled === true) {
       throw new Error(`owner-root settled early: ${snap.cut.disposition ?? "unknown"}`);
     }
-    if (Date.now() >= deadline) {
-      throw new Error("Timed out waiting for owner-root child attacker to settle");
-    }
-    await Bun.sleep(POLL_WAIT_MS);
-    return await poll();
-  }
-
-  return await poll();
+  });
 }
 
 function readOwnershipSqliteVerdicts(root: string, childRunId: string): OwnershipSqliteVerdicts {
   using store = new WorkflowStore(`${root}/workflows.sqlite`);
-  const journal = reactions(store);
+  const journal = new ReactionStore(store);
   const loopStore = new SpawnedLoopStore(store);
   const topLoopEntry = loopStore.read("top-protected");
   const ownedLoop = loopStore.read("root-owned-loop");
@@ -160,7 +148,7 @@ interface OpenChildVerdicts {
 
 function readOpenChildVerdicts(root: string, childRunId: string): OpenChildVerdicts {
   using store = new WorkflowStore(`${root}/workflows.sqlite`);
-  const childJournal = reactions(store);
+  const childJournal = new ReactionStore(store);
   const childCut = childJournal.read(childRunId).cut;
   const childHistory = childJournal.history(childRunId);
   return {

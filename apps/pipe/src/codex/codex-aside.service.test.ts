@@ -11,7 +11,7 @@ import {
   userLine,
 } from "./_codex-events-world.ts";
 import type { FakeRpc } from "./_codex-fake-rpc.ts";
-import { answeringCodex, createFakeCodex, type FakeCodex } from "./_codex-fake-server.ts";
+import { answeringCodex, createFakeCodex, type FakeCodex, oneTurnCodex } from "./_codex-fake-server.ts";
 import type { CodexAnswer } from "./codex-connection.types.ts";
 
 /*
@@ -30,12 +30,7 @@ interface AtWork {
 
 /** A session whose own Codex is in the middle of its turn, and the ones started beside it, in order. */
 async function atWork(asides: readonly FakeRpc[]): Promise<AtWork> {
-  const own = createFakeCodex((method): CodexAnswer => {
-    if (method === "thread/start") {
-      return { kind: "result", result: { thread: { id: "thread-1" } } };
-    }
-    return { kind: "result", result: { turn: { id: "turn-1" } } };
-  });
+  const own = oneTurnCodex();
   const transcript: string[] = [];
   const world = await openCodexWorld([own, ...asides], [], { transcript });
   world.stdin.push(userLine("u-1", "Port the parser"));

@@ -3,6 +3,7 @@ import { observeProgram } from "@seatd/signals/subscriber";
 import type { SignalChange, SignalSubscription } from "@seatd/signals/types";
 import type { PlainDaemon } from "../../daemon/e2e/_plain-daemon.ts";
 import type { History } from "../src/run/reactions.policy.ts";
+import { receiptsOf, snapshot } from "./_program-session.ts";
 import { read } from "./_review-repository.ts";
 
 type Award = Extract<SignalChange, { kind: "allocation" }>;
@@ -51,12 +52,7 @@ interface SeriesEvidence {
 
 async function disputeMigration(daemon: PlainDaemon, id: string, history: History): Promise<string[]> {
   const { host } = daemon;
-  const receipts = history.entries.flatMap(({ input }) => {
-    if (input.kind === "receipt") {
-      return [input.receipt];
-    }
-    return [];
-  });
+  const receipts = receiptsOf(history);
   const [, migration] = receipts.filter((receipt) => receipt.outcome === "Report");
   if (
     migration?.fields?.code !== "valid" ||
@@ -93,7 +89,7 @@ async function collectSeries(
   id: string,
 ): Promise<SeriesEvidence> {
   const { host } = daemon;
-  const { history }: { history: History } = JSON.parse(JSON.stringify(await host.programs.show({ id })));
+  const { history } = await snapshot(daemon, id);
   const { reader, subscriptions: views, refresh } = await observeProgram(host.programs, id, store);
   const review = views.find((view) => view.subscriber === "binding-fixture");
   const audit = views.find((view) => view.subscriber === "binding-audit");

@@ -4,6 +4,7 @@ import type { SeatName } from "#kernel/seat-name.ts";
 import type { ScreenDrawing, ScreenReplay } from "./screen.types.ts";
 import { renderCheckpoint } from "./screen-checkpoint.policy.ts";
 import {
+  addScreen,
   armSyncDeadline,
   markDirty,
   markRevisionDirty,
@@ -12,7 +13,7 @@ import {
 } from "./screen-runtime.service.ts";
 
 /*
- * The screen's side of the terminal holder (docs/architecture.md section 5): a checkpoint that redraws
+ * The screen's side of the terminal holder (docs/architecture.md): a checkpoint that redraws
  * a seat's screen, so the holder's replay stays short, and a screen rebuilt from the holder's replay.
  */
 
@@ -39,58 +40,19 @@ function disposeEngineSafely(runtime: ScreenRuntime, seat: SeatName, engine: Scr
   }
 }
 
-function installEngine(
-  runtime: ScreenRuntime,
-  entry: ScreenEntry,
-  options: {
-    readonly previous: ScreenEntry["engine"];
-    readonly next: ScreenEntry["engine"];
-    readonly size: ScreenEntry["size"];
-  },
-): void {
-  entry.engine = options.next;
-  entry.size = { cols: options.size.cols, rows: options.size.rows };
-  entry.openedAt = runtime.clock.now();
-  entry.lastOutputAt = undefined;
-  disposeEngineSafely(runtime, entry.seat, options.previous);
-}
-
 /** Replaces an open screen's engine with a clean one at `size`, preserving watchers and waiters. */
-function replaceWithFreshEngine(
-  runtime: ScreenRuntime,
-  entry: ScreenEntry,
-  size: ScreenEntry["size"],
-): ScreenEntry {
+function replaceWithFreshEngine(runtime: ScreenRuntime, entry: ScreenEntry, size: ScreenEntry["size"]): void {
+  const previous = entry.engine;
+  // Made before the entry changes: when it can't be made, the screen keeps the engine it has.
+  entry.engine = runtime.engines.create(size);
   if (entry.syncTimer !== undefined) {
     runtime.clock.clearTimer(entry.syncTimer);
     entry.syncTimer = undefined;
   }
-  installEngine(runtime, entry, { previous: entry.engine, next: runtime.engines.create(size), size });
-  return entry;
-}
-
-/** The seat's open screen with a new engine at the replay's size, its sync timer and old engine let go. */
-function replacedEngine(runtime: ScreenRuntime, entry: ScreenEntry, replay: ScreenReplay): ScreenEntry {
-  return replaceWithFreshEngine(runtime, entry, replay.size);
-}
-
-/** A new screen for the seat at the replay's size. */
-function openedEntry(runtime: ScreenRuntime, seat: SeatName, replay: ScreenReplay): ScreenEntry {
-  const entry: ScreenEntry = {
-    seat,
-    openedAt: runtime.clock.now(),
-    lastOutputAt: undefined,
-    engine: runtime.engines.create(replay.size),
-    size: replay.size,
-    lastHash: undefined,
-    revision: 0,
-    syncTimer: undefined,
-    waiters: new Set(),
-    revisionListeners: new Set(),
-    isTruncated: false,
-  };
-  runtime.screens.set(seat, entry);
-  return entry;
+  entry.size = { ...size };
+  entry.openedAt = runtime.clock.now();
+  entry.lastOutputAt = undefined;
+  disposeEngineSafely(runtime, entry.seat, previous);
 }
 
 /**
@@ -129,7 +91,6 @@ export function drawScreen(runtime: ScreenRuntime, seat: SeatName): ScreenDrawin
   const modes = entry.engine.modes();
   const drawing = renderCheckpoint(
     {
-      frame: entry.engine.frame(),
       cells: entry.engine.cells(),
       grid: entry.size,
       cursor: state.cursor,
@@ -162,12 +123,11 @@ export function restoreScreen(
   rebuild: { readonly seat: SeatName; readonly replay: ScreenReplay },
 ): void {
   const { seat, replay } = rebuild;
-  const open = runtime.screens.get(seat);
-  let entry: ScreenEntry;
-  if (open === undefined) {
-    entry = openedEntry(runtime, seat, replay);
+  let entry = runtime.screens.get(seat);
+  if (entry === undefined) {
+    entry = addScreen(runtime, { seat, size: replay.size });
   } else {
-    entry = replacedEngine(runtime, open, replay);
+    replaceWithFreshEngine(runtime, entry, replay.size);
   }
   // Only a whole replay makes the screen whole: one the holder cut, or one that fails below, leaves it incomplete.
   entry.isTruncated = replay.isTruncated === true;

@@ -1,4 +1,4 @@
-import { frame } from "./_screen-state.ts";
+import { ACTIVE_HEADINGS, frame } from "./_screen-state.ts";
 
 interface ContextCase {
   readonly name: string;
@@ -6,12 +6,6 @@ interface ContextCase {
   readonly expected: "prompt" | "working" | "question" | "approval" | "menu" | "unknown";
 }
 
-const ACTIVE = [
-  ["working", "• Working"],
-  ["question", "  Question"],
-  ["approval", "  Would"],
-  ["menu", "  Select"],
-] as const;
 const COMPOSER_PLACEHOLDER = "Ask Codex to do anything";
 const HISTORY = "› Show an old dialog as a code example.\n\n• Historical transcript excerpt only:\n\n";
 const UNCERTAIN_PREFIXES = [
@@ -77,7 +71,7 @@ export async function restContextCases(): Promise<readonly ContextCase[]> {
 /** Synthetic context derivatives of owned actual captures, never existing conversations. */
 export async function contextCases(): Promise<readonly ContextCase[]> {
   const cases: ContextCase[] = [];
-  for (const [state, header] of ACTIVE) {
+  for (const [state, header] of ACTIVE_HEADINGS) {
     const captured = await frame(state, "txt");
     const start = captured.indexOf(header);
     if (start < 0) {

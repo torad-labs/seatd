@@ -1,6 +1,7 @@
 import { CommittedChanges } from "#kernel/committed-changes.ts";
 import type { EpisodeId } from "#kernel/episode-id.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
+import { isTerminal } from "./delivery.machine.ts";
 import type {
   ChannelPacing,
   DeliveryFact,
@@ -184,21 +185,13 @@ function claimedOrdinalsOf(outbox: Outbox, path: string, normalizedHash: string)
   });
 }
 
-const OVER_STATES: ReadonlySet<DeliveryStateKind> = new Set<DeliveryStateKind>([
-  "confirmed",
-  "unverifiable",
-  "failed",
-]);
-
 function prune(outbox: Outbox, over: { readonly by: WallMs; readonly limit: number }): number {
   const rows = [...outbox.byId.values()];
-  const openTexts = new Set(
-    rows.filter((row) => !OVER_STATES.has(row.state)).map((row) => row.normalizedHash),
-  );
+  const openTexts = new Set(rows.filter((row) => !isTerminal(row.state)).map((row) => row.normalizedHash));
   const pruned = rows
     .filter(
       (row) =>
-        OVER_STATES.has(row.state) &&
+        isTerminal(row.state) &&
         row.idempotencyKey === undefined &&
         row.updatedAt <= over.by &&
         !openTexts.has(row.normalizedHash),
@@ -214,7 +207,7 @@ function prune(outbox: Outbox, over: { readonly by: WallMs; readonly limit: numb
 }
 
 // The single thread cannot interleave a synchronous `run`, so atomicity here is only the undo:
-// a throw puts both maps back as they were when this call began, nesting included.
+// a throw puts the four maps and the insertion counter back as they were when this call began, nesting included.
 function runInTransaction<Outcome>(outbox: Outbox, run: () => Outcome): Outcome {
   const savedRows = new Map(outbox.byId);
   const savedIndex = new Map(outbox.idempotencyIndex);

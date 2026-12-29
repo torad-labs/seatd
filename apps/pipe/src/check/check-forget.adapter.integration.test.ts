@@ -1,13 +1,8 @@
 import { expect, test } from "bun:test";
-import {
-  makePrivateFolderSync,
-  readTextSync,
-  removeFolderSync,
-  writeExecutableSync,
-} from "../adapters/host-files/check-files.adapter.ts";
-import { readAgentChecks } from "./check-data.policy.ts";
+import { readTextSync, writeExecutableSync } from "../adapters/host-files/check-files.adapter.ts";
+import { CHECK } from "./_check-agy-records.ts";
+import { endHolder, inFolder } from "./_check-run-scene.adapter.ts";
 import type { AgentCheck } from "./check-data.types.ts";
-import builtIn from "./check-defaults.json" with { type: "json" };
 import { type CheckEnv, checkEnvOf } from "./check-env.policy.ts";
 import { forgetConversation } from "./check-forget.adapter.ts";
 
@@ -19,18 +14,6 @@ import { forgetConversation } from "./check-forget.adapter.ts";
  * check says, whatever holds its pipes.
  */
 
-/** The shipped check of agy. */
-function shippedCheck(): AgentCheck {
-  const check = Object.values(readAgentChecks({ builtIn, profiles: undefined }).checks).find(
-    (each: AgentCheck) => each.harness === "antigravity",
-  );
-  if (check === undefined) {
-    throw new Error("no built-in antigravity check");
-  }
-  return check;
-}
-
-const CHECK: AgentCheck = shippedCheck();
 const ID = crypto.randomUUID();
 const NO_VARIABLES: CheckEnv = checkEnvOf({});
 /** A run nobody stops. */
@@ -38,16 +21,6 @@ const GOING: AbortSignal = new AbortController().signal;
 const SHORT_FORGET_MS = 500;
 /** Well past the short bound, and far short of the holder's life: a delete that waited on its pipes would pass it. */
 const ENDS_WITHIN_MS = 10_000;
-
-/** Runs `body` in a private folder of its own, removed when it ends. */
-async function inFolder(body: (folder: string) => Promise<void>): Promise<void> {
-  const folder = makePrivateFolderSync(Bun.env.TMPDIR ?? "/tmp", "seatd-check-forget-unit-");
-  try {
-    await body(folder);
-  } finally {
-    removeFolderSync(folder);
-  }
-}
 
 /** A scripted agent that notes its arguments, one per line, and exits with `code`. */
 function scriptedAgent(folder: string, code: number): string {
@@ -57,7 +30,7 @@ function scriptedAgent(folder: string, code: number): string {
 }
 
 test("only a successful agent delete with the exact conversation id counts as removed", () =>
-  inFolder(async (folder) => {
+  inFolder("seatd-check-forget-unit-", async (folder) => {
     const forget = (agent: string): ReturnType<typeof forgetConversation> =>
       forgetConversation(CHECK, { agent, id: ID, env: NO_VARIABLES, stop: GOING });
     const missing = await forget(`${folder}/no-such-agent`);
@@ -89,22 +62,10 @@ function hangingAgent(folder: string): string {
   return agent;
 }
 
-/** Ends the process the hanging agent left holding its output, if it started one. */
-function endHolder(folder: string): void {
-  const pid = Number(readTextSync(`${folder}/holder`));
-  if (Number.isSafeInteger(pid) && pid > 0) {
-    try {
-      process.kill(pid, "SIGKILL");
-    } catch (error: unknown) {
-      process.stderr.write(`the holder ${String(pid)} was already gone: ${String(error)}\n`);
-    }
-  }
-}
-
 test(
   "a delete that hangs while a process it left holds its output ends at its bound, or at a stop",
   () =>
-    inFolder(async (folder) => {
+    inFolder("seatd-check-forget-unit-", async (folder) => {
       const agent = hangingAgent(folder);
       const short: AgentCheck = { ...CHECK, times: { ...CHECK.times, forgetMs: SHORT_FORGET_MS } };
       const stopper = new AbortController();
@@ -112,7 +73,7 @@ test(
         const started = Date.now();
         const timedOut = await forgetConversation(short, { agent, id: ID, env: NO_VARIABLES, stop: GOING });
         const timedMs = Date.now() - started;
-        endHolder(folder);
+        endHolder(`${folder}/holder`);
         setTimeout(() => stopper.abort(), SHORT_FORGET_MS);
         const stopped = await forgetConversation(CHECK, {
           agent,
@@ -127,7 +88,7 @@ test(
         expect(timedMs).toBeLessThan(ENDS_WITHIN_MS);
         expect(stopped).toStartWith("a second stop signal ended the run while");
       } finally {
-        endHolder(folder);
+        endHolder(`${folder}/holder`);
       }
     }),
   ENDS_WITHIN_MS * 2,

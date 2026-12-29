@@ -2,7 +2,7 @@ import { type Artifact, grade, type Report } from "../../../examples/programs/cu
 import type { PlainDaemon } from "../../daemon/e2e/_plain-daemon.ts";
 import { Endpoints } from "../src/adapters/sqlite/endpoints.sqlite.ts";
 import { Links } from "../src/adapters/sqlite/links.sqlite.ts";
-import { reactions } from "../src/adapters/sqlite/reactions.sqlite.ts";
+import { ReactionStore } from "../src/adapters/sqlite/reactions.sqlite.ts";
 import type { WorkflowStore } from "../src/adapters/sqlite/workflows.sqlite.ts";
 import type { History } from "../src/run/reactions.policy.ts";
 import { buildProposal } from "./_curriculum-attachment.ts";
@@ -72,7 +72,7 @@ class Providers {
     const { candidate, reports } = this;
     const { store, id, sealed } = this.session;
     const update = candidate ?? error("No candidate");
-    const { entries } = reactions(store).history(id);
+    const { entries } = new ReactionStore(store).history(id);
     const practice = entries.findLast(
       ({ input }) =>
         input.kind === "receipt" &&
@@ -131,7 +131,7 @@ class Providers {
     }
     const link = new Links(store).parent(child);
     const row = new Endpoints(store).read(child);
-    const journal = reactions(store);
+    const journal = new ReactionStore(store);
     if (
       link?.id !== id ||
       !link.continuation ||
@@ -266,31 +266,5 @@ class Providers {
     return Response.json({ id: frame.id, ...result });
   }
 }
-interface Bindings {
-  labels: number[];
-  reports: Report[];
-  history: History[];
-  writes: string[];
-  slots: number[];
-  fetch(request: Request): Promise<Response>;
-}
 
-function bindings(session: Session): Bindings {
-  const providers = new Providers(session);
-  const {
-    reports,
-    history,
-    writes,
-    world: { labels, slots },
-  } = providers;
-  return {
-    reports,
-    history,
-    writes,
-    labels,
-    slots,
-    fetch: (request: Request): Promise<Response> => providers.fetch(request),
-  };
-}
-
-export { bindings, type Session };
+export { Providers };

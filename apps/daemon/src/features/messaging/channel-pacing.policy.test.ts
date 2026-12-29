@@ -12,7 +12,8 @@ test("cold start, bursts and duplicates respect their windows without spending a
   const pacer = createChannelPacer(START_MS);
   const first = START_MS + DUPLICATE_MS;
   const second = first + INTERVAL_MS;
-  expect(pacer.reserve("session", "one", { now: first - 1, limits })).toBe(false);
+  expect(pacer.isColdStarting(first - 1, limits)).toBe(true);
+  expect(pacer.isColdStarting(first, limits)).toBe(false);
   expect(pacer.reserve("session", "one", { now: first, limits })).toBe(true);
   expect(pacer.reserve("session", "two", { now: second - 1, limits })).toBe(false);
   expect(pacer.reserve("session", "two", { now: second, limits })).toBe(true);

@@ -56,10 +56,7 @@ interface ObserveStreamOptions {
   readonly capability: StreamCapability;
   readonly store: StreamCursorStore;
   readonly limit: Limit;
-  readonly rootPid?: number;
   readonly maxEvents?: number;
-  /** When false, returns `cursorUpdate` for atomic commit with journal observations instead of saving immediately. */
-  readonly shouldAutoSaveCursor?: boolean;
 }
 
 export type {

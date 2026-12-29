@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { seatNamed } from "#kernel/_seat-names.ts";
 import { err } from "#kernel/result.ts";
 import {
   answeredAtOnce,
@@ -8,7 +9,6 @@ import {
   launchedAs,
   newestOf,
   runningAdHoc,
-  seatNamed,
   storedBy,
 } from "./_declarations-world.ts";
 import { createMemoryFeatures } from "./feature-ports.memory.ts";

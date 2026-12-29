@@ -96,10 +96,7 @@ function parseExternalServer(name: string, spec: JsonRecord): AcpMcpServer | str
 
 function parseManifests(rawManifests: JsonRecord | undefined): ReadonlyMap<string, SdkMcpManifest> {
   const manifests = new Map<string, SdkMcpManifest>();
-  if (rawManifests === undefined) {
-    return manifests;
-  }
-  for (const [name, entry] of Object.entries(rawManifests)) {
+  for (const [name, entry] of Object.entries(rawManifests ?? {})) {
     if (name.length > 0 && isJsonRecord(entry)) {
       const initializeResult = recordField(entry, "initializeResult");
       const toolsListResult = recordField(entry, "toolsListResult");
@@ -147,22 +144,13 @@ function parseDesktopMcpServers(rawServers: JsonRecord | undefined): RequestedMc
  */
 function parseInitializeMcpRequest(request: JsonRecord): RequestedMcpServers {
   const base = parseDesktopMcpServers(recordField(request, "mcpServers") ?? recordField(request, "servers"));
-  const sdkSet = new Set<string>(base.sdkNames);
-  const allNames = [...base.allNames];
-  const allSet = new Set<string>(base.allNames);
-  for (const entry of arrayField(request, "sdkMcpServers")) {
-    if (typeof entry === "string" && entry.length > 0) {
-      sdkSet.add(entry);
-      if (!allSet.has(entry)) {
-        allSet.add(entry);
-        allNames.push(entry);
-      }
-    }
-  }
+  const relayed = arrayField(request, "sdkMcpServers").filter(
+    (entry): entry is string => typeof entry === "string" && entry.length > 0,
+  );
   return {
     external: base.external,
-    sdkNames: [...sdkSet],
-    allNames,
+    sdkNames: [...new Set([...base.sdkNames, ...relayed])],
+    allNames: [...new Set([...base.allNames, ...relayed])],
     manifests: parseManifests(recordField(request, "sdkMcpServerManifests")),
     errors: base.errors,
   };
@@ -201,24 +189,15 @@ function withLaunchMcpConfigs(
   mcpConfigs: readonly string[] | undefined,
   ownMcpServers?: readonly OwnMcpServer[],
 ): ParsedMcpServers {
-  if (mcpConfigs === undefined || mcpConfigs.length === 0) {
-    return parsed;
-  }
-  const existing = new Set<string>(parsed.allNames);
-  for (const own of ownMcpServers ?? []) {
-    existing.add(own.name);
-  }
+  const existing = new Set([...parsed.allNames, ...(ownMcpServers ?? []).map((own) => own.name)]);
   const added: AcpMcpServer[] = [];
-  for (const configText of mcpConfigs) {
+  for (const configText of mcpConfigs ?? []) {
     for (const server of parseInlineMcpConfig(configText)?.external ?? []) {
       if (!existing.has(server.name)) {
         existing.add(server.name);
         added.push(server);
       }
     }
-  }
-  if (added.length === 0) {
-    return parsed;
   }
   return {
     ...parsed,
@@ -232,15 +211,8 @@ function sessionCardServerNamesOf(
   parsed: ParsedMcpServers,
   ownMcpServers?: readonly OwnMcpServer[],
 ): readonly string[] {
-  const names = [...parsed.allNames];
-  const seen = new Set<string>(names);
-  for (const own of ownMcpServers ?? []) {
-    if (!(own.isDisabled || seen.has(own.name))) {
-      seen.add(own.name);
-      names.push(own.name);
-    }
-  }
-  return names;
+  const own = (ownMcpServers ?? []).filter((server) => !server.isDisabled).map((server) => server.name);
+  return [...new Set([...parsed.allNames, ...own])];
 }
 
 /** The servers Desktop configured that `share` keeps from `agy`, in Desktop's order. */

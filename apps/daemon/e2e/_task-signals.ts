@@ -2,7 +2,8 @@ import { expect } from "@seatd/host/_seated-tests";
 import type { JsonObject } from "@seatd/protocol/json-value.types";
 import { createCleanups } from "./_cleanups.ts";
 import { type JsonReply, jsonOf, seatdAt } from "./_cli.ts";
-import { type BootedDaemon, connectRaw } from "./_harness.ts";
+import type { BootedDaemon } from "./_harness.ts";
+import { verbWire } from "./_verb-wire.ts";
 
 const cleanups = createCleanups();
 
@@ -42,16 +43,11 @@ async function enable(
   return { event, id: event.task_id, first: event.event_id };
 }
 
-async function wire(
+function wire(
   daemon: BootedDaemon,
   token = daemon.hostToken,
 ): Promise<(args: JsonObject) => Promise<JsonObject>> {
-  const raw = await connectRaw(daemon.root.config.socketPath, token);
-  cleanups.add(() => raw.close());
-  return (args: JsonObject) => {
-    raw.send({ verb: "taskSignals", args });
-    return raw.next();
-  };
+  return verbWire(cleanups, { daemon, token, verb: "taskSignals" });
 }
 
 export { cleanups, cli, EPISODE, enable, FIELDS, fleet, SEAT, wire };

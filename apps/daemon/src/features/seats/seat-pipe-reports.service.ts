@@ -3,9 +3,8 @@ import type { Logger } from "#kernel/logger.port.ts";
 import { err, ok, type Result } from "#kernel/result.ts";
 import type { ScopeName } from "#kernel/scope-name.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
-import type { SeatExit } from "./seat.types.ts";
 import type { ProcessSpawnFailure, SeatProcess } from "./seat-launcher.port.ts";
-import type { PipeReplacements } from "./seat-pipe-input.types.ts";
+import type { PipeInputs } from "./seat-pipe-input.types.ts";
 import type { KilledLaunches } from "./seat-pipe-killed.service.ts";
 import type { PipeEvent, PipePlan, PipeReport } from "./seat-pipe-launch.port.ts";
 import type { PipeLeader } from "./seat-pipe-leader.service.ts";
@@ -22,7 +21,7 @@ interface Waiting {
   settle(result: Result<SeatProcess, ProcessSpawnFailure>): void;
 }
 
-/** A process the machine runs, under the token its caller reports with. `key` tells this generation from a later one. */
+/** A process the machine runs, under the token its caller reports with. */
 interface Running {
   readonly token: string;
   /** The containment the seat's program runs in, which a replacement keeps. */
@@ -31,8 +30,7 @@ interface Running {
   readonly plan: PipePlan;
   /** The program's pid now, which a replacement moves. */
   pid: number;
-  readonly key: object;
-  /** The watcher a replacement moves from the old leader to the new one. */
+  /** The watcher a replacement moves from the old leader to the new one. Each run has its own, which tells it apart. */
   readonly started: RunningPipe;
   /** The authenticated socket that last reported this leader live: lost with its launcher, or closed as idle. */
   reportConnection: AbortSignal | undefined;
@@ -40,7 +38,6 @@ interface Running {
   replacement: number;
   /** A replacement of the program is under way, until its new pid is reported. */
   isReplacing: boolean;
-  finish(exit: SeatExit): void;
 }
 
 interface PipeState {
@@ -56,9 +53,12 @@ type RunningLeader = PipeLeader & {
 interface ReportDeps {
   readonly clock: Clock;
   readonly logger: Logger;
-  readonly onProcessReplaced?: ((seat: SeatName, pid: number) => void) | undefined;
-  readonly replacements?: PipeReplacements | undefined;
+  readonly inputs: Pick<
+    PipeInputs,
+    "adoptedReplacing" | "beganReplacing" | "endedReplacing" | "clearedReplacing"
+  >;
   readonly killed: KilledLaunches;
+  onProcessReplaced(seat: SeatName, pid: number): void;
   startRunning(leader: RunningLeader): SeatProcess;
 }
 
@@ -98,10 +98,10 @@ function reportStart(
   return ok();
 }
 
-/** Handles `replacing` and `replaced` for a running pipe seat (docs/architecture.md s2.1). */
+/** Handles `replacing` and `replaced` for a running pipe seat (docs/architecture.md). */
 function reportReplacing(
   running: Running,
-  deps: Pick<ReportDeps, "replacements">,
+  deps: Pick<ReportDeps, "inputs">,
   sent: {
     readonly seat: SeatName;
     readonly token: string;
@@ -117,15 +117,15 @@ function reportReplacing(
   running.isReplacing = true;
   running.started.beginReplace((): void => {
     running.isReplacing = false;
-    deps.replacements?.cleared(seat, token);
+    deps.inputs.clearedReplacing(seat, token);
   });
-  deps.replacements?.began(seat, token, { replacement, keepsConversation });
+  deps.inputs.beganReplacing(seat, token, { replacement, keepsConversation });
   return ok();
 }
 
 function reportReplaced(
   state: PipeState,
-  deps: Pick<ReportDeps, "killed" | "onProcessReplaced" | "replacements">,
+  deps: Pick<ReportDeps, "killed" | "onProcessReplaced" | "inputs">,
   sent: {
     readonly seat: SeatName;
     readonly token: string;
@@ -162,9 +162,9 @@ function reportReplaced(
   running.isReplacing = false;
   const { conversationSince } = event;
   if (sent.isAdoption === true) {
-    deps.replacements?.adopted(seat, token, { replacement, conversationSince });
+    deps.inputs.adoptedReplacing(seat, token, { replacement, conversationSince });
   } else {
-    deps.replacements?.ended(seat, token, { replacement, conversationSince });
+    deps.inputs.endedReplacing(seat, token, { replacement, conversationSince });
   }
   running.pid = event.pid;
   if (sent.connectionLost !== undefined) {
@@ -172,7 +172,7 @@ function reportReplaced(
   }
   running.started.replace({ seat, pid: event.pid, scope: running.scope });
   // The seat's process is the new program by now, so a seat being killed ends that one.
-  deps.onProcessReplaced?.(seat, event.pid);
+  deps.onProcessReplaced(seat, event.pid);
   return ok();
 }
 
@@ -198,7 +198,7 @@ function reportPipeEvent(
   if (running === undefined || running.token !== token) {
     return err(`no process of pipe seat ${seat} runs under that token`);
   }
-  running.finish(event.exit);
+  running.started.finish(event.exit);
   return ok();
 }
 

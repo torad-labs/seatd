@@ -1,8 +1,5 @@
-import type { ScopeName } from "#kernel/scope-name.ts";
+import { isScopeName, SCOPE_PREFIX, SCOPE_SUFFIX, type ScopeName } from "#kernel/scope-name.ts";
 
-/** The prefix and suffix of every seat scope's unit; the id's grammar is the kernel's (kernel/scope-name.ts). */
-const SCOPE_PREFIX = "seatd-spawn-";
-const SCOPE_SUFFIX = ".scope";
 const PROPERTY_BLOCK_BREAK = /\n\s*\n/u;
 const ROOT_TAG_PREFIX = "r";
 const ROOT_TAG_HEX = 8;
@@ -11,11 +8,6 @@ const ROOT_TAG_HEX = 8;
 export function rootTagOf(rootPath: string): string {
   const digest = new Bun.CryptoHasher("sha256").update(rootPath).digest("hex");
   return `${ROOT_TAG_PREFIX}${digest.slice(0, ROOT_TAG_HEX)}`;
-}
-
-/** Whether `unit` is named as a seat scope: the seat scope prefix and suffix are all this checks. */
-export function isScopeName(unit: string): unit is ScopeName {
-  return unit.startsWith(SCOPE_PREFIX) && unit.endsWith(SCOPE_SUFFIX);
 }
 
 /**

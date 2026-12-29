@@ -97,9 +97,7 @@ function attachRelayedProgram(deps: PipeRunDeps, input: RelayedInput): RelayedPr
   });
   if (child.input !== undefined) {
     const attached = createRelay(child.input, program.relayOptions, activeDeps.err);
-    const insertLine = (line: string, isCurrent?: () => boolean): ReturnType<Relay["insert"]> =>
-      attached.insert(line, isCurrent);
-    facade?.bindInput(insertLine);
+    facade?.bindInput(attached.insert);
     activeDeps.bindManagedRelay?.(attached.insertManaged, () =>
       desktopIdle(attached, facade, { registration }),
     );

@@ -1,5 +1,4 @@
-import type { OpenFile, OpenFiles, Read } from "../process-facts.port.ts";
-import type { Result } from "../result.ts";
+import { type OpenFile, type OpenFiles, type Read, unreadable } from "../process-facts.port.ts";
 import { procPidFdInfo, procPidInfo } from "./libsystem.ts";
 import {
   descriptorAt,
@@ -10,34 +9,28 @@ import {
   viewOf,
   vnodeFileOf,
 } from "./proc-info.ts";
+import { failed } from "./read-failures.ts";
 
 /*
- * A macOS process's open regular files, from libproc (.dev/plans/macos-support, milestone 09): its one process-wide
- * descriptor table listed with `PROC_PIDLISTFDS` and each vnode read with `PROC_PIDFDVNODEPATHINFO`. The table is one
- * for every thread, so there is no per-thread union and a table that shrinks is not a union's harmless subset: a
- * pass is read whole, and a table that moves while it is read (a listing differs, or a descriptor closes) discards
- * that pass and reads it again from the start. A pass whose two listings agree and whose descriptors were all read
- * names each regular file of the table those listings name, and only when no pass holds still within MAX_PASSES
- * passes is it `unreadable`, never a partial list. The listing names each descriptor's number and type, not the
- * file it holds, so a vnode replaced on the same open descriptor number is not a change the two listings can see.
- * The paths alone (`openPathsOf`) are read from one listing, as only the descriptors held throughout matter to them.
+ * A macOS process's open regular files, from libproc: its one process-wide descriptor table listed with
+ * `PROC_PIDLISTFDS` and each vnode read with `PROC_PIDFDVNODEPATHINFO`. The table is one for every thread, so there
+ * is no per-thread union and a table that shrinks is not a union's harmless subset: a pass is read whole, and a
+ * table that moves while it is read (a listing differs, or a descriptor closes) discards that pass and reads it
+ * again from the start. A pass whose two listings agree and whose descriptors were all read names each regular file
+ * of the table those listings name, and only when no pass holds still within MAX_PASSES passes is it `unreadable`,
+ * never a partial list. The listing names each descriptor's number and type, not the file it holds, so a vnode
+ * replaced on the same open descriptor number is not a change the two listings can see. The paths alone
+ * (`openPathsOf`) are read from one listing, as only the descriptors held throughout matter to them.
  */
 
-const ESRCH = 3;
 const EBADF = 9;
 /** The passes of one process's descriptor table a read may make; one whose table never settles is unreadable. */
 const MAX_PASSES = 8;
 
 /** The libproc calls a descriptor-table pass makes, injected in tests to hold the reader at one call. */
 interface OpenFilesReads {
-  pidInfo(
-    request: { readonly pid: number; readonly flavor: number },
-    into: Uint8Array,
-  ): Result<number, number>;
-  pidFdInfo(
-    request: { readonly pid: number; readonly descriptor: number; readonly flavor: number },
-    into: Uint8Array,
-  ): Result<number, number>;
+  readonly pidInfo: typeof procPidInfo;
+  readonly pidFdInfo: typeof procPidFdInfo;
 }
 
 const LIBPROC_READS: OpenFilesReads = { pidInfo: procPidInfo, pidFdInfo: procPidFdInfo };
@@ -50,10 +43,6 @@ interface DescriptorBuffers {
 }
 
 type PassRead = Read<OpenFiles> | "moved";
-
-function unreadable<Value>(reason: string): Read<Value> {
-  return { kind: "unreadable", reason };
-}
 
 /** Room for one more descriptor than `limit`, so a table past it shows as one. */
 function listingsFor(buffers: DescriptorBuffers, limit: number): readonly [Uint8Array, Uint8Array] {
@@ -70,10 +59,7 @@ function listed(reads: OpenFilesReads, pid: number, into: Uint8Array): Read<numb
   if (read.ok) {
     return { kind: "known", value: read.value };
   }
-  if (read.error === ESRCH) {
-    return { kind: "absent" };
-  }
-  return unreadable(`proc_pidinfo PROC_PIDLISTFDS failed with errno ${read.error}`);
+  return failed("proc_pidinfo PROC_PIDLISTFDS", read.error);
 }
 
 /** The regular file at `descriptor`, undefined for any other vnode, why it could not be read, or `moved` if closed. */
@@ -84,13 +70,10 @@ function fileAt(
 ): Read<OpenFile | undefined> | "moved" {
   const read = reads.pidFdInfo({ ...request, flavor: PROC_PIDFDVNODEPATHINFO }, into);
   if (!read.ok) {
-    if (read.error === ESRCH) {
-      return { kind: "absent" };
-    }
     if (read.error === EBADF) {
       return "moved";
     }
-    return unreadable(`proc_pidfdinfo failed with errno ${read.error}`);
+    return failed("proc_pidfdinfo", read.error);
   }
   if (read.value !== VNODE_PATH_INFO_BYTES) {
     return unreadable(`vnode_fdinfowithpath is ${read.value} bytes, not ${VNODE_PATH_INFO_BYTES}`);
@@ -188,24 +171,14 @@ function pathAt(
   request: { readonly pid: number; readonly descriptor: number },
   into: Uint8Array,
 ): Read<string | undefined> {
-  const read = procPidFdInfo({ ...request, flavor: PROC_PIDFDVNODEPATHINFO }, into);
-  if (!read.ok) {
-    if (read.error === ESRCH) {
-      return { kind: "absent" };
-    }
-    if (read.error === EBADF) {
-      return { kind: "known", value: undefined };
-    }
-    return unreadable(`proc_pidfdinfo failed with errno ${read.error}`);
-  }
-  if (read.value !== VNODE_PATH_INFO_BYTES) {
-    return unreadable(`vnode_fdinfowithpath is ${read.value} bytes, not ${VNODE_PATH_INFO_BYTES}`);
-  }
-  const file = vnodeFileOf(into);
-  if (!file.isRegular) {
+  const file = fileAt(LIBPROC_READS, request, into);
+  if (file === "moved") {
     return { kind: "known", value: undefined };
   }
-  return { kind: "known", value: file.path };
+  if (file.kind !== "known") {
+    return file;
+  }
+  return { kind: "known", value: file.value?.path };
 }
 
 /**

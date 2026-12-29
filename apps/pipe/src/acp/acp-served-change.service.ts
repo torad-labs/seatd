@@ -1,5 +1,5 @@
 import { isSettingsChange } from "./acp-request-decisions.policy.ts";
-import { holdInPlace, isHeldInPlace, reorderQueue, takeFromQueue } from "./acp-scheduler.service.ts";
+import { holdInPlace, isHeldInPlace, removeFromQueue, reorderQueue } from "./acp-scheduler.service.ts";
 import type { AcpSessionState, QueuedAction, QueuedControlAction } from "./acp-session-mcp.service.ts";
 import { steerQueuedUser } from "./acp-turn-steer.service.ts";
 
@@ -32,7 +32,7 @@ function serveQueuedControl(
   serve: () => Promise<void>,
 ): Promise<void> {
   if (!isHeldWhileServed(action)) {
-    takeFromQueue(state, action);
+    removeFromQueue(state, action);
     return serve();
   }
   // Marked before `serve` runs, so a change sent to `agy` at once is still found and released.
@@ -49,7 +49,7 @@ function serveQueuedControl(
 type Onward = "turn" | "next-turn";
 
 function release(state: AcpSessionState, action: QueuedAction | undefined, onward: Onward): void {
-  if (action === undefined || !takeFromQueue(state, action)) {
+  if (action === undefined || !removeFromQueue(state, action)) {
     return;
   }
   if (action.kind === "control") {

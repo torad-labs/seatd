@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { inWorld } from "@seatd/host/_in-world";
 import type { UserManager } from "./user-manager.port.ts";
 
 /*
@@ -9,18 +10,6 @@ import type { UserManager } from "./user-manager.port.ts";
 
 /** Timer slack on a loaded host, past the adapter's own limit. */
 const SLACK_MS = 500;
-
-async function inWorld(
-  makeWorld: () => UserManagerWorld,
-  body: (world: UserManagerWorld) => Promise<void>,
-): Promise<void> {
-  const world = makeWorld();
-  try {
-    await body(world);
-  } finally {
-    await world.end();
-  }
-}
 
 function answerTests(makeWorld: () => UserManagerWorld, options: UserManagerContractOptions): void {
   test("an unmanaged daemon asks nothing; only a managed, system-wide stop qualifies", () =>

@@ -27,7 +27,7 @@ async function guardedChild(ending: string): Promise<{ stdout: string; stderr: s
     `import { installTerminalGuard } from ${JSON.stringify(handlerPath)};`,
     `import { createProcessEndAdapter } from ${JSON.stringify(processEndPath)};`,
     "let isRaw = false;",
-    "const tty = { isInputTty: true, isOutputTty: true, getDimensions: async () => undefined,",
+    "const tty = { getDimensions: async () => undefined,",
     `  enterRawMode() { isRaw = true; }, exitRawMode() { if (isRaw) console.log("restored"); isRaw = false; },`,
     "  writeSegment: () => true, drained: async () => {}, writeNotice() {}, writeLast: async () => {},",
     `  writeBeforeExit(segment) { console.error("written:" + JSON.stringify(segment)); },`,

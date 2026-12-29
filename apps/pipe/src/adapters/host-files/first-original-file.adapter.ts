@@ -9,6 +9,7 @@ import {
   rmSync,
 } from "node:fs";
 import { writePrivateFile } from "@seatd/host/files/private-file";
+import { codeOf } from "@seatd/protocol/thrown-error";
 import { noteWritten } from "./replace-file.adapter.ts";
 
 /*
@@ -37,17 +38,13 @@ type FirstOriginal =
   /** Something was already at its place and was left there: its bytes when it is a regular file, else none. */
   | { readonly kind: "found"; readonly existing: Uint8Array | undefined };
 
-function hasCode(error: unknown, code: string): boolean {
-  return error instanceof Error && "code" in error && error.code === code;
-}
-
 /** The bytes at `path` when it is a regular file; none for a link, a folder or anything else. */
 function regularFileBytesSync(path: string): Uint8Array | undefined {
   let descriptor: number;
   try {
     descriptor = openSync(path, READ_WITHOUT_FOLLOWING);
   } catch (error: unknown) {
-    if (hasCode(error, "ELOOP")) {
+    if (codeOf(error) === "ELOOP") {
       return undefined;
     }
     throw error;
@@ -87,7 +84,7 @@ function keepFirstOriginalSync(dir: string, name: string, bytes: Uint8Array): Fi
     isHidden: true,
   });
   if (!written.ok) {
-    if (!hasCode(written.error.cause, "EEXIST")) {
+    if (codeOf(written.error.cause) !== "EEXIST") {
       throw written.error.cause;
     }
     return { kind: "found", existing: regularFileBytesSync(place) };

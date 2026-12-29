@@ -2,9 +2,10 @@ import { expect, test } from "bun:test";
 import { createProcessFactsMemory } from "@seatd/host/process-facts.memory";
 import { failureKindOf, WITHDRAWN } from "#features/messaging/delivery.policy.ts";
 import type { ProcessSpec } from "#features/seats/seat-launcher.port.ts";
+import { seatNamed } from "#kernel/_seat-names.ts";
 import { endingTerminal, terminalTurn } from "../extensions/fleet/managed-terminal.service.ts";
 import { world as channelWorld } from "./_messaging-channel-world.ts";
-import { createSeatWorld, type SeatWorld, seatNamed, spawnRequest, until } from "./_seat-world.ts";
+import { createSeatWorld, type SeatWorld, spawnRequest, until } from "./_seat-world.ts";
 
 /* A managed session's terminal ends with its launcher, over the real seat service, at moments no host gives on request. */
 

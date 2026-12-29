@@ -1,5 +1,5 @@
-import { OFFERED_MODELS, UNOFFERED_MODEL } from "./_acp-model-config.ts";
-import type { ModelOp } from "./_acp-session-model-ops.ts";
+import { DEFAULT_FLAGS } from "./_acp-model-config.ts";
+import { ASK, END_TURN, type ModelOp, TO_UNOFFERED, UNREAD_ASK, USER } from "./_acp-session-model-ops.ts";
 import type { Regression } from "./_acp-session-model-regressions.ts";
 
 /*
@@ -15,17 +15,8 @@ import type { Regression } from "./_acp-session-model-regressions.ts";
  * Each holds every invariant, run on every check as `REGRESSIONS` are.
  */
 
-const NEON: string = OFFERED_MODELS[0]?.desktop ?? UNOFFERED_MODEL;
-const USER: ModelOp = { kind: "user" };
-const END_TURN: ModelOp = { kind: "finish", end: "end_turn" };
 const CLOSE: ModelOp = { kind: "close_input" };
-const ASK: ModelOp = {
-  kind: "ask",
-  ask: "leave",
-  isUnread: false,
-};
-const UNREAD_ASK: ModelOp = { ...ASK, isUnread: true };
-const ELICIT: ModelOp = { ...ASK, ask: "question" };
+const ELICIT: ModelOp = { kind: "ask", ask: "question", isUnread: false };
 
 /** `agy` opens slowly; a message, one for later, and a model change wait; a turn ends and a message is typed. */
 function upTo(change: ModelOp): readonly ModelOp[] {
@@ -40,29 +31,24 @@ function upTo(change: ModelOp): readonly ModelOp[] {
   ];
 }
 
-const TO_UNOFFERED: ModelOp = { kind: "set_model", isOffered: false, pick: 0 };
 const TO_OFFERED: ModelOp = { kind: "set_model", isOffered: true, pick: 0 };
 
 const CLOSE_REGRESSIONS: readonly Regression[] = [
   {
     name: "a message waiting for a card agy asks after Desktop's input closed reaches agy",
     ops: [...upTo(TO_UNOFFERED), CLOSE, END_TURN, END_TURN, ASK],
-    flags: { model: NEON, effort: undefined },
   },
   {
     name: "the same with the question read only after the input closed",
     ops: [...upTo(TO_UNOFFERED), CLOSE, END_TURN, END_TURN, UNREAD_ASK],
-    flags: { model: NEON, effort: undefined },
   },
   {
     name: "the same after a change to a model agy offers",
     ops: [...upTo(TO_OFFERED), CLOSE, END_TURN, END_TURN, ASK],
-    flags: { model: NEON, effort: undefined },
   },
   {
     name: "the same with a question card agy asks after the input closed",
     ops: [...upTo(TO_UNOFFERED), CLOSE, END_TURN, END_TURN, ELICIT],
-    flags: { model: NEON, effort: undefined },
   },
   {
     // Hosted seed 463451707: a settings change `agy` held slow while running is still answered when the session closes.
@@ -75,7 +61,7 @@ const CLOSE_REGRESSIONS: readonly Regression[] = [
       CLOSE,
       { kind: "advance", milliseconds: 1000 },
     ],
-    flags: { model: NEON, effort: "low" },
+    flags: { ...DEFAULT_FLAGS, effort: "low" },
   },
   {
     // Hosted seed 24: a message behind a settings change agy held slow reaches agy after Desktop's input closes.
@@ -91,7 +77,6 @@ const CLOSE_REGRESSIONS: readonly Regression[] = [
       CLOSE,
       { kind: "advance", milliseconds: 1000 },
     ],
-    flags: { model: NEON, effort: undefined },
   },
   {
     // Hosted seed 29 (same with two settings changes and two timer advances).
@@ -107,7 +92,7 @@ const CLOSE_REGRESSIONS: readonly Regression[] = [
       { kind: "advance", milliseconds: 1000 },
       { kind: "advance", milliseconds: 1000 },
     ],
-    flags: { model: NEON, effort: "low" },
+    flags: { ...DEFAULT_FLAGS, effort: "low" },
   },
   {
     // Hosted seed -1841811935: a mode change, not a model change, is what held the message.
@@ -123,23 +108,19 @@ const CLOSE_REGRESSIONS: readonly Regression[] = [
       END_TURN,
       ASK,
     ],
-    flags: { model: NEON, effort: undefined },
   },
   {
     name: "the card asked before Desktop's input closed holds no message past the close",
     ops: [...upTo(TO_UNOFFERED), ASK, CLOSE, END_TURN, END_TURN],
-    flags: { model: NEON, effort: undefined },
   },
   {
     promoted: "user-5",
     name: "a Send now in place of the close, then the card, leaves every message to run",
     ops: [...upTo(TO_UNOFFERED), { kind: "send_now", pick: 0 }, END_TURN, END_TURN, ASK],
-    flags: { model: NEON, effort: undefined },
   },
   {
     name: "a Stop in place of the close, then the card, leaves every message to run or stopped",
     ops: [...upTo(TO_UNOFFERED), { kind: "interrupt" }, END_TURN, END_TURN, ASK],
-    flags: { model: NEON, effort: undefined },
   },
   {
     name: "a card agy asks as the closing session lets it go, a mode change unanswered, is answered before it closes",
@@ -152,7 +133,6 @@ const CLOSE_REGRESSIONS: readonly Regression[] = [
       ASK,
       { kind: "advance", milliseconds: 1000 },
     ],
-    flags: { model: NEON, effort: undefined },
   },
   {
     name: "a change sent again as the session closes on an agy still being started is answered as cut off",
@@ -167,7 +147,7 @@ const CLOSE_REGRESSIONS: readonly Regression[] = [
       END_TURN,
       { kind: "advance", milliseconds: 1000 },
     ],
-    flags: { model: NEON, effort: "low" },
+    flags: { ...DEFAULT_FLAGS, effort: "low" },
   },
 ];
 

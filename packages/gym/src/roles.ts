@@ -1,3 +1,5 @@
+import { computeDrainOrder } from "@seatd/program/cluster";
+import { compareKey } from "@seatd/program/field-schema";
 import type {
   Capability,
   ClusterSpec,
@@ -17,10 +19,6 @@ import type {
   Trial,
   WorldRole,
 } from "./gym.types.ts";
-
-function compareText(left: string, right: string): number {
-  return Number(left > right) - Number(left < right);
-}
 
 function isPositive(value: number): boolean {
   return Number.isSafeInteger(value) && value > 0;
@@ -56,38 +54,6 @@ function slotsFor(name: string, trialList: readonly Trial[], maxSteps: number, r
       return { id: key, subject };
     });
   });
-}
-
-function computeDrainOrder(caps: readonly Capability[]): string[] {
-  const byId = new Map<string, Capability>(caps.map((entry) => [entry.id, entry]));
-  const color = new Map<string, 1 | 2>();
-  const topo: string[] = [];
-
-  function visit(id: string): void {
-    color.set(id, 1);
-    const entry = byId.get(id);
-    for (const dep of [...(entry?.dependsOn ?? [])].toSorted(compareText)) {
-      if (!byId.has(dep)) {
-        throw new Error(`Unknown capability dependency: ${id} → ${dep}`);
-      }
-      const state = color.get(dep);
-      if (state === 1) {
-        throw new Error(`Cyclic capability dependency: ${id} → ${dep}`);
-      }
-      if (state === undefined) {
-        visit(dep);
-      }
-    }
-    color.set(id, 2);
-    topo.push(id);
-  }
-
-  for (const id of [...byId.keys()].toSorted(compareText)) {
-    if (color.get(id) === undefined) {
-      visit(id);
-    }
-  }
-  return topo.toReversed();
 }
 
 function validateWorldRole(world: WorldRole): EndpointCapability {
@@ -271,12 +237,12 @@ function environment(name: string, config: EnvironmentConfig): EnvironmentDescri
     }
     seenIds.add(entry.id);
   }
-  const sortedCaps = allCaps.toSorted((left, right) => compareText(left.id, right.id));
+  const sortedCaps = allCaps.toSorted((left, right) => compareKey(left.id, right.id));
   const clusterSpec: ClusterSpec = {
     name,
     caps: sortedCaps.map((entry) => entry.id),
     wires: [...(config.wires ?? [])].toSorted((left, right) =>
-      compareText(`${left.from}:${left.to}:${left.port}`, `${right.from}:${right.to}:${right.port}`),
+      compareKey(`${left.from}:${left.to}:${left.port}`, `${right.from}:${right.to}:${right.port}`),
     ),
     budget: config.budget,
     drainOrder: computeDrainOrder(sortedCaps),

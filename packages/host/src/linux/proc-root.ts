@@ -1,5 +1,6 @@
-import { closeSync, openSync, readlinkSync, readSync, statSync } from "node:fs";
-import type { Read } from "../process-facts.port.ts";
+import { closeSync, openSync, readFileSync, readlinkSync, readSync, statSync } from "node:fs";
+import { type Read, unreadable } from "../process-facts.port.ts";
+import { codeOf, hasErrorCode } from "../thrown-error.ts";
 import { MAX_STAT_BYTES } from "./stat-line.ts";
 
 /*
@@ -31,17 +32,33 @@ const UNREADABLE_FOLDER_CODES: ReadonlySet<string> = new Set([
   "ELOOP",
 ]);
 
+const UNREADABLE_FILE_CODES: ReadonlySet<string> = new Set([
+  "ENOENT",
+  "EACCES",
+  "EPERM",
+  "ENOTDIR",
+  "EISDIR",
+]);
+
 /** What names a process in /proc, and in a `children` file. */
 export const POSITIVE_ID: RegExp = /^[1-9]\d*$/u;
 
 export function isIgnorableProcError(error: unknown): boolean {
-  const code = codeOf(error);
-  return code !== undefined && IGNORABLE_PROC_CODES.has(code);
+  return hasErrorCode(error, IGNORABLE_PROC_CODES);
 }
 
-export function codeOf(error: unknown): string | undefined {
-  if (typeof error === "object" && error !== null && "code" in error && typeof error.code === "string") {
-    return error.code;
+/** A file's text, trimmed; undefined for one that is empty or cannot be read. */
+export function textOf(path: string): string | undefined {
+  try {
+    const text = readFileSync(path, "utf8").trim();
+    if (text.length > 0) {
+      return text;
+    }
+  } catch (error) {
+    if (hasErrorCode(error, UNREADABLE_FILE_CODES)) {
+      return undefined;
+    }
+    throw error;
   }
   return undefined;
 }
@@ -58,17 +75,12 @@ export function boundedRead(path: string): string {
   }
 }
 
-export function unreadable<Value>(reason: string): Read<Value> {
-  return { kind: "unreadable", reason };
-}
-
 /** Whether the table at `root` numbers processes as this process does: its `self` names this process's own pid. */
 export function isOwnTable(root: string): boolean {
   try {
     return readlinkSync(`${root}/self`) === String(process.pid);
   } catch (error) {
-    const code = codeOf(error);
-    if (code === "EINVAL" || (code !== undefined && UNREADABLE_FOLDER_CODES.has(code))) {
+    if (codeOf(error) === "EINVAL" || hasErrorCode(error, UNREADABLE_FOLDER_CODES)) {
       return false;
     }
     throw error;
@@ -81,8 +93,7 @@ export function identityOf(folder: string): string | undefined {
     const record = statSync(folder, { bigint: true });
     return `${record.dev}:${record.ino}`;
   } catch (error) {
-    const code = codeOf(error);
-    if (code !== undefined && UNREADABLE_FOLDER_CODES.has(code)) {
+    if (hasErrorCode(error, UNREADABLE_FOLDER_CODES)) {
       return undefined;
     }
     throw error;

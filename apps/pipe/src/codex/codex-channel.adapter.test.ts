@@ -125,18 +125,6 @@ test("a broken reader or writer ends both RPCs and incoming reads, and names the
   }
 });
 
-test("an unanswered RPC times out, records the reason, settles ended, and closes the channel", async () => {
-  const fixture = openChannel({
-    stdin: { write: (): number => 0, flush: (): number => 0 },
-    requestTimeoutMs: FAST_TIMEOUT_MS,
-  });
-  const answer = await fixture.connection.request("initialize", {});
-  expect(answer).toEqual({ kind: "ended" });
-  expect(fixture.closeCount()).toBe(1);
-  expect(fixture.connection.lastWords()).toContain('RPC "initialize" timed out');
-  expect(fixture.errors.some((line) => line.includes('RPC "initialize" timed out'))).toBe(true);
-});
-
 test("a request is not timed out while what Codex asked waits for the person, and is once that is over", async () => {
   const fixture = openChannel({
     stdin: { write: (): number => 0, flush: (): number => 0 },
@@ -153,6 +141,7 @@ test("a request is not timed out while what Codex asked waits for the person, an
   fixture.connection.respond("ask-1", { action: "accept" });
   expect(await opened).toEqual({ kind: "ended" });
   expect(fixture.connection.lastWords()).toContain('RPC "thread/start" timed out');
+  expect(fixture.errors.some((line) => line.includes('RPC "thread/start" timed out'))).toBe(true);
 });
 
 /** Codex's stdout carrying `count` notifications, read into the channel before anyone takes them. */

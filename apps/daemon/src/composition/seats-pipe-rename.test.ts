@@ -1,45 +1,33 @@
 import { describe, expect, test } from "bun:test";
 import { createDeclarationRepositoryMemory } from "#features/declarations/declaration.repository.memory.ts";
 import { createWorkspaceRepositoryMemory } from "#features/workspaces/workspace.repository.memory.ts";
+import { seatNamed } from "#kernel/_seat-names.ts";
 import {
   CALLER_PID,
   HANDOVER_DEADLINE_MS,
   HOLDING,
   nextWorldOver,
+  RENAMED,
   RESTART,
   registerAgain,
   registeredWith,
+  renamedPipe,
   restartedOver,
+  rows,
   SEAT,
   started,
 } from "./_pipe-seat-world.ts";
-import { createSeatWorld, type SeatWorld, seatNamed, spawnRequest } from "./_seat-world.ts";
+import { createSeatWorld, type SeatWorld, spawnRequest } from "./_seat-world.ts";
 import { createSeatRenames } from "./seat-renames.ts";
 
 /*
- * A running pipe seat called by a new name (33-session-names.md section 5, 32-pipe-seats.md section 4), over the real
- * seat service wired as the daemon root wires it: its caller keeps the process and the name it was launched under,
- * and the seat keeps its new name while that caller registers the same process again, whether this daemon still
- * holds it or a restart took it.
+ * A running pipe seat called by a new name, over the real seat service wired as the daemon root wires it: its caller
+ * keeps the process and the name it was launched under, and the seat keeps its new name while that caller registers
+ * the same process again, whether this daemon still holds it or a restart took it.
  */
 
-const RENAMED = seatNamed("desk-reviews");
 const LATER_PID = 7300;
 const NOW_MS = 2000;
-
-/** `desk-1` started by its caller and called `desk-reviews`, or the test fails with the refusal. */
-async function renamedPipe(world: SeatWorld): Promise<Awaited<ReturnType<typeof started>>> {
-  const seat = await started(world);
-  const renamed = world.seats.rename(SEAT, RENAMED);
-  if (!renamed.ok) {
-    throw new Error(`rename refused: ${JSON.stringify(renamed.error)}`);
-  }
-  return seat;
-}
-
-function rows(world: SeatWorld): readonly (readonly [string, string])[] {
-  return world.seats.list().map((row) => [row.seat, row.name] as const);
-}
 
 describe("a renamed pipe seat across a restart of the daemon", () => {
   test("is called by its new name again once its caller registers the same process, through each restart", async () => {

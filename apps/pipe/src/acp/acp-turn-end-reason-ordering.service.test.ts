@@ -13,26 +13,18 @@ import {
 import { controlLine, findControlReply } from "./_acp-fake.ts";
 import { updateOf } from "./_acp-fake-connection.ts";
 import { endTurnFrameViolations } from "./_acp-session-end-turn-checks.ts";
-import { createSteerableAgy, startTurn } from "./_acp-steer-scene.ts";
+import { CANCELLED, END_TURN } from "./_acp-steer-read-scene.ts";
+import { createSteerableAgy, sessionStates, startTurn } from "./_acp-steer-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
-import type { AgentAnswer, JsonRecord } from "./acp.types.ts";
-import { stringField } from "./acp-json.policy.ts";
+import type { AgentAnswer } from "./acp.types.ts";
 
 /*
  * Regression tests for Stop and `set_message_waiting` ordering during async turn finalization,
  * and chunk-independent / trailing-whitespace-safe mid-turn reply boundaries.
  */
 
-const END_TURN: AgentAnswer = { kind: "result", result: { stopReason: "end_turn" } };
-const CANCELLED: AgentAnswer = { kind: "result", result: { stopReason: "cancelled" } };
 const SETTLE_WAIT_MS = 50;
 const LONG_IDLE_CHECK_MS = 500_000;
-
-function statesOf(frames: readonly JsonRecord[]): readonly (string | undefined)[] {
-  return frames
-    .filter((line) => line.type === "system" && line.subtype === "session_state_changed")
-    .map((line) => stringField(line, "state"));
-}
 
 test("Stop during a held final poll preserves only text from before Stop, whichever side of release agy answers", async () => {
   for (const answer of ["before release", "after release"]) {
@@ -65,7 +57,7 @@ test("Stop during a held final poll preserves only text from before Stop, whiche
     expect(transcript, answer).toContain("Pre-stop progress.");
     expect(transcript, answer).not.toContain("Post-stop suppressed.");
     expect(transcript, answer).not.toContain("Post-release still cancelling.");
-    expect(statesOf(world.harness.emitted), answer).toEqual(["running", "idle", "running", "idle"]);
+    expect(sessionStates(world), answer).toEqual(["running", "idle", "running", "idle"]);
     expect(endTurnFrameViolations(world.harness.emitted), answer).toEqual([]);
   }
 });
@@ -95,7 +87,7 @@ test("a buffered thought ends cleanly whether waiting input or agy's held answer
     }
     world.stdin.end();
     await world.running;
-    expect(statesOf(emitted), label).toEqual(["running", "idle", "running", "idle"]);
+    expect(sessionStates(world), label).toEqual(["running", "idle", "running", "idle"]);
     expect(
       emitted.filter((line) => line.type === "result"),
       label,

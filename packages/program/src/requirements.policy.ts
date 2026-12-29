@@ -1,14 +1,14 @@
 import { isControlKind } from "@seatd/protocol/pipe-actions";
+import { TOKEN } from "./expr.policy.ts";
+import { compareKey } from "./field-schema.policy.ts";
 import type { CheckObjective, Criterion, Duty, EvidencePort } from "./program.types.ts";
-
-const identifier = /^[a-zA-Z][a-zA-Z0-9_.-]{0,127}$/u;
 
 function reservedAction(name: string): boolean {
   return name === "program.cancel" || isControlKind(name);
 }
 
 function named(value: unknown): value is string {
-  return typeof value === "string" && identifier.test(value);
+  return typeof value === "string" && TOKEN.test(value);
 }
 
 const maxDuties = 64;
@@ -85,12 +85,7 @@ function evidence(ports: readonly EvidencePort[]): EvidencePort[] {
     }
     done.add(next.id);
   }
-  return result.toSorted((a, b) => {
-    if (a.id < b.id) {
-      return -1;
-    }
-    return 1;
-  });
+  return result.toSorted((a, b) => compareKey(a.id, b.id));
 }
 
 function certify(criterion: Criterion): Criterion {

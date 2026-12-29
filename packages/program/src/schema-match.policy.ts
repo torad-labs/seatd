@@ -34,10 +34,9 @@ function matchesObject(
 function matchesFieldSchema(
   schema: FieldSchema,
   value: unknown,
-  options: { readonly registry?: SchemaRegistry; readonly depth?: number } = {},
+  options: { readonly registry: SchemaRegistry; readonly depth?: number },
 ): boolean {
-  const depth = options.depth ?? 0;
-  const registry = options.registry ?? {};
+  const { registry, depth = 0 } = options;
   if (depth > MAX_DEPTH) {
     return false;
   }

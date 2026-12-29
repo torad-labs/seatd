@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { load } from "./_daemon-config-rig.ts";
 
-/** How many changes of activity the daemon keeps per seat (09-wire-protocol.md, activityHistory). */
+/** How many changes of activity the daemon keeps per seat. */
 
 const DEFAULT_ENTRIES = 1440;
 const FEWER = 120;

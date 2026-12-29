@@ -24,14 +24,13 @@ export async function attachBrowserViewport(
   stream: BrowserWire,
   size: NamedViewport,
   options: {
-    readonly isControl: boolean;
     readonly terminal: TerminalView;
-    readonly shouldResizeCanonical?: boolean;
+    readonly shouldResizeCanonical: boolean;
   },
 ): Promise<JsonValue> {
   const grid = fitBrowserViewport(size);
   const onReply = options.terminal.prepareViewportReply();
-  if (options.shouldResizeCanonical ?? options.isControl) {
+  if (options.shouldResizeCanonical) {
     await stream.call("resize", { seat: size.seat, ...grid });
   }
   return await stream.callWithReply({
@@ -45,14 +44,13 @@ export async function resizeBrowserViewport(
   stream: BrowserWire,
   size: NamedViewport,
   options: {
-    readonly isControl: boolean;
     readonly terminal: TerminalView;
-    readonly shouldResizeCanonical?: boolean;
+    readonly shouldResizeCanonical: boolean;
   },
 ): Promise<void> {
   const grid = { seat: size.seat, ...fitBrowserViewport(size) };
   const onReply = options.terminal.prepareViewportReply();
-  if (options.shouldResizeCanonical ?? options.isControl) {
+  if (options.shouldResizeCanonical) {
     await stream.call("resize", grid);
   }
   await stream.callWithReply({ verb: "watchResize", args: { ...grid, viewport: true }, onReply });

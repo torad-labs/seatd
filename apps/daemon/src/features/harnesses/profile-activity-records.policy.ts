@@ -1,6 +1,7 @@
-import { isFields, optional, readFields, readText } from "@seatd/pipe-plan/profile-fields";
+import { optional, readFields, readText } from "@seatd/pipe-plan/profile-fields";
 import type { ActivityRecordRules } from "#kernel/activity-record.ts";
 import { err, ok, type Result } from "#kernel/result.ts";
+import { readStringMap } from "./configured-profile-fields.policy.ts";
 import type { TerminalTurnRules, TurnEndRecord, TurnRecord } from "./harness.types.ts";
 import {
   ACTIVITY_RECORD_KEYS,
@@ -10,18 +11,13 @@ import {
   TURN_RECORD_KEYS,
 } from "./profile-keys.policy.ts";
 
+/** At least one field: an empty match would take every record. */
 function readMatch(raw: unknown, at: string): Result<Readonly<Record<string, string>>, string> {
-  if (!isFields(raw) || Object.keys(raw).length === 0) {
-    return err(`${at} must be a nonempty object of literal string fields`);
+  const match = readStringMap(raw, at);
+  if (match.ok && Object.keys(match.value).length === 0) {
+    return err(`${at} must name at least one field`);
   }
-  const strings: Record<string, string> = Object.create(null);
-  for (const [key, value] of Object.entries(raw)) {
-    if (typeof value !== "string") {
-      return err(`${at} values must be strings`);
-    }
-    strings[key] = value;
-  }
-  return ok(strings);
+  return match;
 }
 
 /** Event field values are literal strings, not regexes against serialized user content. */

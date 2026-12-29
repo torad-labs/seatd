@@ -1,12 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import {
-  createHarness,
-  declarationFor,
-  LIVE_PROCESS,
-  seatNamed,
-  statusFailure,
-  statusValue,
-} from "./_status-world.ts";
+import { seatNamed } from "#kernel/_seat-names.ts";
+import { createHarness, declarationFor, LIVE_PROCESS, statusFailure, statusValue } from "./_status-world.ts";
 
 const builder = seatNamed("builder-a");
 const other = seatNamed("builder-b");

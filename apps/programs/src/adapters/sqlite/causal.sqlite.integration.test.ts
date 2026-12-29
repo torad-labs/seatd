@@ -5,14 +5,14 @@ import type { Cut, Input } from "../../run/reactions.types.ts";
 import { admitPair, binding, type Permissions, run } from "./_causal.ts";
 import { withTapStore } from "./_tap.ts";
 import { Choices } from "./choices.sqlite.ts";
-import { reactions } from "./reactions.sqlite.ts";
+import { ReactionStore } from "./reactions.sqlite.ts";
 import { Taps } from "./taps.sqlite.ts";
 import { WorkflowStore } from "./workflows.sqlite.ts";
 
 const reportAndClose = 2;
 
 function advancePair(store: WorkflowStore): (input: Input) => Cut {
-  const journal = reactions(store);
+  const journal = new ReactionStore(store);
   return (input: Input): Cut => {
     const { revision } = journal.read(run);
     const cut = journal.commit(run, revision, { input, at: revision + 1 });
@@ -108,7 +108,7 @@ interface Reports {
 }
 
 function lastReport(store: WorkflowStore): Reports {
-  const journal = reactions(store);
+  const journal = new ReactionStore(store);
   const replayed = replay(journal.history(run));
   const taps = new Taps(store);
   taps.activate(run);
@@ -234,7 +234,7 @@ test("only the policy role may attest the served checkpoint for its exact outsta
   expect(first.reply).toEqual({ accepted: true, revision: choice.revision });
   expect(choices.submit(message, "author").reply).toEqual(first.reply);
   expect(() => choices.submit({ id: run, action: "select", selection }, "author")).toThrow("Conflicting");
-  expect(reactions(store).history(run).entries.at(-1)?.input).toMatchObject({
+  expect(new ReactionStore(store).history(run).entries.at(-1)?.input).toMatchObject({
     kind: "select",
     actor: "author",
     servedCheckpoint: "original",

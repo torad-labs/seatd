@@ -1,4 +1,5 @@
 import { linkSync, lstatSync, mkdirSync, readdirSync, rmdirSync, unlinkSync } from "node:fs";
+import { peerPathExists } from "./peer-files.adapter.ts";
 
 /*
  * Moves the files Claude keeps of a session to the folder of the project the session moved to. Bun has no move of its
@@ -11,10 +12,6 @@ const OWNER_DIR = 0o700;
 interface Move {
   readonly from: string;
   readonly to: string;
-}
-
-function isThere(path: string): boolean {
-  return lstatSync(path, { throwIfNoEntry: false }) !== undefined;
 }
 
 function moveSync({ from, to }: Move): void {
@@ -32,8 +29,8 @@ function moveSync({ from, to }: Move): void {
 
 /** Moves each file or folder that is there to `folder`; throws, having moved none, when a name there is taken. */
 function moveSessionFilesSync(folder: string, moves: readonly Move[]): void {
-  const found = moves.filter(({ from }) => isThere(from));
-  const taken = found.find(({ to }) => isThere(to));
+  const found = moves.filter(({ from }) => peerPathExists(from));
+  const taken = found.find(({ to }) => peerPathExists(to));
   if (taken !== undefined) {
     throw new Error(`${taken.to} is already there; move it away first`);
   }

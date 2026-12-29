@@ -44,18 +44,6 @@ const POLL_RETURNED_OFFSET = 6;
 const INFINITE_INT = 0xffffffffn;
 const INFINITE_LONG = 0xffffffffffffffffn;
 
-interface Interest {
-  readonly fd: number | undefined;
-  readonly memory:
-    | {
-        readonly pointer: number;
-        readonly length: number;
-        readonly format: "select" | "poll";
-        readonly limit: number;
-      }
-    | undefined;
-}
-
 function pointerOf(register: bigint | undefined): number | undefined {
   if (register === undefined || register <= 0n || register > BigInt(Number.MAX_SAFE_INTEGER - MAX_FDS)) {
     return undefined;
@@ -63,7 +51,7 @@ function pointerOf(register: bigint | undefined): number | undefined {
   return Number(register);
 }
 
-function selectInterest(registers: readonly bigint[]): Interest | undefined {
+function selectInterest(registers: readonly bigint[]): InputInterest | undefined {
   const [count, address] = registers;
   const pointer = pointerOf(address);
   if (
@@ -88,7 +76,7 @@ function selectInterest(registers: readonly bigint[]): Interest | undefined {
   };
 }
 
-function pollInterest(registers: readonly bigint[]): Interest | undefined {
+function pollInterest(registers: readonly bigint[]): InputInterest | undefined {
   const [address, count] = registers;
   const pointer = pointerOf(address);
   if (pointer === undefined || count !== 1n) {
@@ -97,7 +85,7 @@ function pollInterest(registers: readonly bigint[]): Interest | undefined {
   return { fd: undefined, memory: { pointer, length: WORD_BYTES, format: "poll", limit: MAX_FDS + 1 } };
 }
 
-function readInterest(registers: readonly bigint[]): Interest | undefined {
+function readInterest(registers: readonly bigint[]): InputInterest | undefined {
   const [fd] = registers;
   if (fd !== undefined && fd >= 0n && fd <= BigInt(MAX_FDS)) {
     return { fd: Number(fd), memory: undefined };
@@ -133,7 +121,17 @@ function selectedFd(memory: Uint8Array): number | undefined {
   return selected;
 }
 
-export type InputInterest = Interest;
+export interface InputInterest {
+  readonly fd: number | undefined;
+  readonly memory:
+    | {
+        readonly pointer: number;
+        readonly length: number;
+        readonly format: "select" | "poll";
+        readonly limit: number;
+      }
+    | undefined;
+}
 
 export function hasNativeAbi(header: Uint8Array, arch: string): boolean {
   if (header.length < ABI_HEADER_BYTES) {
@@ -152,7 +150,7 @@ export function hasNativeAbi(header: Uint8Array, arch: string): boolean {
 export function inputInterest(
   syscall: string,
   options: { readonly channel: string; readonly arch: string },
-): Interest | undefined {
+): InputInterest | undefined {
   const { channel, arch } = options;
   const fields = syscall.trim().split(SPACE);
   const numbers = SYSCALLS[arch];
@@ -185,7 +183,7 @@ export function inputInterest(
   return undefined;
 }
 
-export function interestedFd(interest: Interest, memory: Uint8Array): number | undefined {
+export function interestedFd(interest: InputInterest, memory: Uint8Array): number | undefined {
   if (interest.memory === undefined) {
     return interest.fd;
   }

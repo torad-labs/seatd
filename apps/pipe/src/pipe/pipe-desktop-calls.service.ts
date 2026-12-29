@@ -1,11 +1,11 @@
+import { parseJsonRecordLine, recordField } from "../acp/acp-json.policy.ts";
+import type { JsonRecord } from "../acp/acp-json.types.ts";
 import { controlResponseRequestIdOf } from "./pipe-control-replay.policy.ts";
-import type { JsonObject } from "./pipe-start-model.policy.ts";
-import { parsedObject, recordIn } from "./pipe-start-model.policy.ts";
 import { type PipeTimer, SYSTEM_TIMER, within } from "./pipe-timer.service.ts";
 
 /*
  * The calls a Desktop pipe seat's launcher makes on Claude Desktop's own servers itself, over the program's channel
- * (docs/architecture.md section 2.1): `set_session_model` for a seat's model verb, and for a session this one started.
+ * (docs/desktop-pipe-bridge.md): `set_session_model` for a seat's model verb, and for a session this one started.
  * The program never asked them, so it never hears their answers: each goes out under an id of the launcher's own and
  * its answer is taken off the program's input. A call Desktop does not answer in time is given up, so a Desktop that
  * hangs cannot hold the launcher.
@@ -19,9 +19,9 @@ interface DesktopCalls {
   /** Calls `message` on Desktop's `serverName`: its answer, or nothing when none came in time. */
   forward(
     serverName: string,
-    message: JsonObject,
+    message: JsonRecord,
     options?: { readonly timeoutMs?: number },
-  ): Promise<JsonObject | undefined>;
+  ): Promise<JsonRecord | undefined>;
   /** Takes Desktop's answer to one of the launcher's own calls off the program's input: true when `line` was one. */
   tryTakeAnswer(line: string): boolean;
   stop(): void;
@@ -31,12 +31,11 @@ interface DesktopCallsOptions {
   writeToDesktop(line: string): void;
   onError?(line: string): void;
   uuid?(): string;
-  readonly timeoutMs?: number;
   readonly timer?: PipeTimer;
 }
 
 /** The line that asks Desktop's `serverName` for `message`, under the launcher's own `requestId`. */
-function callLineOf(requestId: string, serverName: string, message: JsonObject): string {
+function callLineOf(requestId: string, serverName: string, message: JsonRecord): string {
   const request = Object.fromEntries([
     ["subtype", "mcp_message"],
     ["server_name", serverName],
@@ -51,8 +50,8 @@ function callLineOf(requestId: string, serverName: string, message: JsonObject):
 }
 
 /** The answer a line of Desktop's carries to one of the launcher's calls. */
-function replyIn(line: string): JsonObject | undefined {
-  const envelope = recordIn(parsedObject(line), "response");
+function replyIn(line: string): JsonRecord | undefined {
+  const envelope = recordField(parseJsonRecordLine(line), "response");
   if (envelope?.subtype === "error") {
     const message = envelope.error;
     if (typeof message === "string" && message.length > 0) {
@@ -63,11 +62,11 @@ function replyIn(line: string): JsonObject | undefined {
   if (envelope?.subtype !== "success") {
     return undefined;
   }
-  return recordIn(recordIn(envelope, "response"), "mcp_response");
+  return recordField(recordField(envelope, "response"), "mcp_response");
 }
 
 function createDesktopCalls(options: DesktopCallsOptions): DesktopCalls {
-  const waiting = new Map<string, PromiseWithResolvers<JsonObject | undefined>>();
+  const waiting = new Map<string, PromiseWithResolvers<JsonRecord | undefined>>();
   const unanswered = new Set<string>();
   const timer = options.timer ?? SYSTEM_TIMER;
   const timers = new Set<() => void>();
@@ -76,15 +75,15 @@ function createDesktopCalls(options: DesktopCallsOptions): DesktopCalls {
   return {
     forward: async (
       serverName: string,
-      message: JsonObject,
+      message: JsonRecord,
       callOptions?: { readonly timeoutMs?: number },
-    ): Promise<JsonObject | undefined> => {
+    ): Promise<JsonRecord | undefined> => {
       if (isStopped) {
         return undefined;
       }
-      const timeoutMs = callOptions?.timeoutMs ?? options.timeoutMs ?? CALL_TIMEOUT_MS;
+      const timeoutMs = callOptions?.timeoutMs ?? CALL_TIMEOUT_MS;
       const requestId = `${OWN_REQUEST_PREFIX}${uuid()}`;
-      const answered = Promise.withResolvers<JsonObject | undefined>();
+      const answered = Promise.withResolvers<JsonRecord | undefined>();
       waiting.set(requestId, answered);
       options.writeToDesktop(callLineOf(requestId, serverName, message));
       const outcome = await within(timer, answered.promise, {

@@ -51,11 +51,7 @@ function terminal(event: string): "uncertain" | "expired" | "failure" {
 }
 
 function resumeWindow(admission: Admission, before: Cut, step: Omit<Entry, "cut">): Cut {
-  if (
-    before.deadline === Number.MAX_SAFE_INTEGER &&
-    (before.mode === "service" || before.mode === "attended") &&
-    step.input.kind !== "invalidate"
-  ) {
+  if (before.deadline === Number.MAX_SAFE_INTEGER && step.input.kind !== "invalidate") {
     return { ...before, deadline: step.at + admission.objective.timeoutMs };
   }
   return before;

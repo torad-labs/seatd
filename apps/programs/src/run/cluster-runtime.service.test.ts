@@ -9,30 +9,13 @@ import {
 } from "./cluster-order.policy.ts";
 import { catalogOf } from "./endpoint-catalog.policy.ts";
 import { Evidence } from "./endpoint-evidence.policy.ts";
+import { beginCleanup, finishCleanup, handleDrainFinalizer } from "./finalizer.policy.ts";
 import type { Request } from "./reactions.policy.ts";
-import { ServicePool, type ServiceTicketRecord, type ServiceTicketStore } from "./service-pool.service.ts";
+import type { Cut } from "./reactions.types.ts";
 
-const WAIT_DEADLINE_MS = 5000;
+const CLEANUP_MS = 5000;
 const USAGE_TOKENS = 42;
 const UUID_V4_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
-
-class MemoryTicketStore implements ServiceTicketStore {
-  private readonly rows = new Map<string, ServiceTicketRecord>();
-
-  listServiceTickets(serviceId: string): ServiceTicketRecord[] {
-    return [...this.rows.values()]
-      .filter((row) => row.serviceId === serviceId)
-      .toSorted((a, b) => a.seq - b.seq);
-  }
-
-  saveServiceTicket(record: ServiceTicketRecord): void {
-    this.rows.set(`${record.serviceId}:${record.run}`, record);
-  }
-
-  deleteServiceTicket(serviceId: string, run: string): void {
-    this.rows.delete(`${serviceId}:${run}`);
-  }
-}
 
 const endpoint = {
   template: { id: "w", cwd: "/tmp/work", workspace: "shared" as const, argv: ["w"], adapter: "t" },
@@ -67,6 +50,37 @@ test("startupOrder starts dependencies first and teardownOrder drains dependents
     drainOrder: ["agent", "checker", "term"],
   };
   expect(teardownOrder(caps, [clusterSpec]).map((entry) => entry.id)).toEqual(["checker", "agent", "term"]);
+});
+
+const requested: Cut = {
+  phase: "closed",
+  disposition: "graduated",
+  event: "verified",
+  cause: 1,
+  deadline: 1,
+  remaining: 0,
+  state: {},
+  finalizers: [
+    { id: "workspace", action: "release", seq: 1, epoch: 1, status: "armed" },
+    { id: "client", action: "close", seq: 2, epoch: 1, status: "armed" },
+  ],
+};
+
+test("graduation waits for the whole LIFO stack and retirement; a failed cleanup fences a late drain", () => {
+  const pending = beginCleanup(requested);
+  expect(pending.disposition).toBe("settling");
+  expect(() => handleDrainFinalizer(pending, "workspace")).toThrow("LIFO");
+  const partial = handleDrainFinalizer(pending, "client");
+  expect(() => finishCleanup(partial, "proven")).toThrow("Missing finalizer evidence");
+  const drained = handleDrainFinalizer(partial, "workspace");
+  expect(drained.disposition).toBe("settling");
+  expect(finishCleanup(drained, "proven").disposition).toBe("graduated");
+
+  const failed = finishCleanup(partial, "failed");
+  expect(failed.disposition).toBe("failure");
+  expect(failed.finalizers?.[0]).toMatchObject({ id: "workspace", status: "draining" });
+  expect(() => handleDrainFinalizer(failed, "workspace")).toThrow();
+  expect(() => finishCleanup(failed, "proven")).toThrow();
 });
 
 test("resolveCapabilityAction routes qualified and unique unqualified actions and rejects ambiguity", () => {
@@ -104,57 +118,13 @@ test("resolveCapabilityAction routes qualified and unique unqualified actions an
   expect(routed("lab.measure")).toBeUndefined();
 });
 
-test("ServicePool enforces capacity + queue and releases only the cancelled client's ticket", async () => {
-  const store = new MemoryTicketStore();
-  const pool = new ServicePool(store);
-  const service = cap.service("builds", {
-    mode: "shared-service",
-    revision: "r1",
-    capacity: 2,
-    queue: 1,
-    actions: ["compile"],
-  });
-  const abort = new AbortController();
-  const deadline = Date.now() + WAIT_DEADLINE_MS;
-
-  const clientA = await pool.acquire("run-a", service, { signal: abort.signal, deadline });
-  const clientB = await pool.acquire("run-b", service, { signal: abort.signal, deadline });
-  expect(pool.activeRuns("builds")).toEqual(["run-a", "run-b"]);
-
-  const queuedC = pool.acquire("run-c", service, { signal: abort.signal, deadline });
-  await expect(pool.acquire("run-d", service, { signal: abort.signal, deadline })).rejects.toThrow("full");
-
-  pool.release("builds", "run-a", service.capacity);
-  const clientC = await queuedC;
-  expect(pool.isTicketActive("builds", "run-a", clientA.ticketId)).toBe(false);
-  expect(pool.isTicketActive("builds", "run-b", clientB.ticketId)).toBe(true);
-  expect(pool.isTicketActive("builds", "run-c", clientC.ticketId)).toBe(true);
-});
-
-test("deterministicUuidV4 produces stable UUIDv4 IDs and pre-aborted ServicePool acquire rejects immediately", async () => {
+test("deterministicUuidV4 produces stable UUIDv4 IDs", () => {
   const first = deterministicUuidV4(["server", "/tmp/work", "server"]);
   const second = deterministicUuidV4(["server", "/tmp/work", "server"]);
   const other = deterministicUuidV4(["server", "/tmp/other", "server"]);
   expect(first).toBe(second);
   expect(first).not.toBe(other);
   expect(first).toMatch(UUID_V4_RE);
-
-  const pool = new ServicePool(new MemoryTicketStore());
-  const service = cap.service("builds", {
-    mode: "shared-service",
-    revision: "r1",
-    capacity: 1,
-    queue: 1,
-    actions: ["compile"],
-  });
-  const deadline = Date.now() + WAIT_DEADLINE_MS;
-  await pool.acquire("run-1", service, { signal: new AbortController().signal, deadline });
-  const preAborted = new AbortController();
-  preAborted.abort(new Error("already-aborted"));
-  await expect(pool.acquire("run-2", service, { signal: preAborted.signal, deadline })).rejects.toThrow(
-    "already-aborted",
-  );
-  expect(pool.activeRuns("builds")).toEqual(["run-1"]);
 });
 
 function buildAgentTurnCatalogFrame(): PipeStreamV2Frame {
@@ -251,7 +221,7 @@ test("Evidence validates seatd/agent-turn@1 catalogs and captures turn facts + p
     },
     catalog: { adapter: "agent-turn:mock", revision: "1" },
     actions: ["prompt"],
-    cleanupMs: WAIT_DEADLINE_MS,
+    cleanupMs: CLEANUP_MS,
   };
   const verifiedCatalog = catalogOf(agentEndpoint, buildAgentTurnCatalogFrame());
   const request: Request = {

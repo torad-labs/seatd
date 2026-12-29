@@ -1,16 +1,24 @@
 import { afterEach, describe, expect, setDefaultTimeout, test } from "@seatd/host/_seated-tests";
 import { readSpawnResult } from "@seatd/protocol/verb-results-spawn";
-import { readSeatInfoResult, type SeatInfoResult } from "@seatd/protocol/verb-seat-info";
+import type { SeatInfoResult } from "@seatd/protocol/verb-seat-info";
 import { awaitValue } from "./_awaits.ts";
 import { createCleanups } from "./_cleanups.ts";
 import { type BootedDaemon, unwrap } from "./_harness.ts";
-import { hashShowing, memoryHolder, memoryHolderRig, SEAT, terminalOf } from "./_memory-holder-rig.ts";
+import {
+  hashShowing,
+  memoryHolder,
+  memoryHolderRig,
+  SEAT,
+  seatInfo,
+  stopGracefully,
+  terminalOf,
+} from "./_memory-holder-rig.ts";
 
 /*
- * What a seat was launched with outlives the daemon that launched it (20-terminal-holder.md section 6.2). A
- * caller that asked for a retained exit, a bounded diagnostic file and an initial grid gets the same seat from
- * the next daemon: its exit stays readable, its file keeps receiving output inside the same budget, and a
- * respawn that changes nothing starts the same program at the same grid.
+ * What a seat was launched with outlives the daemon that launched it. A caller that asked for a retained exit, a
+ * bounded diagnostic file and an initial grid gets the same seat from the next daemon: its exit stays readable, its
+ * file keeps receiving output inside the same budget, and a respawn that changes nothing starts the same program at
+ * the same grid.
  */
 
 const encoder = new TextEncoder();
@@ -30,10 +38,6 @@ const cleanups = createCleanups();
 const { freshHome, bootOver } = memoryHolderRig(cleanups);
 
 afterEach(cleanups.runAll);
-
-async function seatInfo(daemon: BootedDaemon): Promise<SeatInfoResult> {
-  return unwrap(await daemon.host.call("seatInfo", { args: { seat: SEAT }, read: readSeatInfoResult }));
-}
 
 async function launchedThenRestarted(): Promise<{
   readonly second: BootedDaemon;
@@ -65,10 +69,7 @@ async function launchedThenRestarted(): Promise<{
   terminalOf(holder, spawned.pid).emit(encoder.encode(BEFORE));
   await hashShowing(first, "before restart");
   const { launch } = await seatInfo(first);
-  const stopped = await first.stop();
-  if (stopped !== 0) {
-    throw new Error(`the first daemon stopped with ${stopped}`);
-  }
+  await stopGracefully(first);
   const second = await bootOver(home, holder);
   return { second, holder, pid: spawned.pid, log, launch };
 }

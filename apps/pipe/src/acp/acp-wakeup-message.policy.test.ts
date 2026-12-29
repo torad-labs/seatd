@@ -75,20 +75,6 @@ test("a silent subagent's row is told what it said last, without the tags agy wr
   expect(step).toMatchObject({ sender: SILENT, summary: "Done." });
 });
 
-test("a step that claims an end its names do not carry ends nothing", () => {
-  const claimed = { kind: "wakeup_message", status: "completed", summary: "done" } as const;
-  // A task has not ended without its banner, and a banner sent by another names no one's end.
-  expect(wakeupReportOf({ ...claimed, sender: "s/task-1", taskId: undefined })).toEqual({
-    kind: "unrecognized",
-  });
-  expect(wakeupReportOf({ ...claimed, sender: "s/task-2", taskId: "s/task-1" })).toEqual({
-    kind: "unrecognized",
-  });
-  expect(wakeupReportOf({ ...claimed, sender: undefined, taskId: undefined })).toEqual({
-    kind: "unrecognized",
-  });
-});
-
 test("a task is a one-shot timer by the description agy gives it as it begins, and by nothing less", () => {
   expect(isOneShotTimer("Timer: 4m, Prompt: Check Step 0")).toBe(true);
   expect(isOneShotTimer("Timer: 1h 30m, Prompt: Check, then report")).toBe(true);

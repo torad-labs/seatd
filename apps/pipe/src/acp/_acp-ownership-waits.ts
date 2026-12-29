@@ -1,8 +1,8 @@
+import { codeOf } from "@seatd/protocol/thrown-error";
 import { hostProcesses } from "../composition/platform.ts";
 import { isRunning } from "./_acp-launch-witness-scene.ts";
 import { runningFile } from "./_acp-owned-processes.ts";
 import type { DeskState, Run, Shell } from "./_acp-ownership-run.ts";
-import { errorCode } from "./acp-error.policy.ts";
 
 /*
  * What a run of the ownership model waits for (`_acp-ownership-model.ts`), each a thing that happens and never a
@@ -121,7 +121,7 @@ function isGone(run: Run, shell: Shell): boolean {
   try {
     run.host.kill(-pgid, 0);
   } catch (error: unknown) {
-    const code = errorCode(error);
+    const code = codeOf(error);
     if (code === "ESRCH" || code === "EPERM") {
       return true;
     }

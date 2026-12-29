@@ -1,4 +1,5 @@
 import { rmSync } from "node:fs";
+import { TOKEN } from "./launch-carry-files.adapter.ts";
 import { forgetLaunchesSync } from "./launch-stop-ledger-files.adapter.ts";
 import { mintLaunchTokenSync } from "./launch-token.adapter.ts";
 import {
@@ -19,15 +20,15 @@ import {
  * A binding and an arrival are written as private records too, by that file's one rule: the hook's bindings here, and
  * the arrival by the program the launch's shell asks to write it (`acp-launch-start.adapter.ts`), never by the shell
  * itself. What could not be written that way is not written anywhere, and a launch with no binding or no arrival is
- * one no stop is made of. What the folder holds whole, its hook, shims and owner, and what an older translator's
- * shim reads, is written in `launch-witness-folder.adapter.ts`.
+ * one no stop is made of. What the folder holds whole, its hook, shims and owner, is written in
+ * `launch-witness-folder.adapter.ts`.
  */
-const TOKEN = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/u;
 const CALL_NAME = /^[\w-]{1,128}$/u;
 const TASK_NAME = /^[\w-]{1,128}\/task-\d+$/u;
 /** The longest a binding or an arrival record can be: a name many launches claim, each on a line of its own. */
 const RECORD_BYTES = 65_536;
 
+/** The text of a binding or an arrival record; nothing when it is not there. What cannot be read as one throws. */
 function readIfPresent(path: string): string | undefined {
   const read = readPrivateRecordSync(path, RECORD_BYTES);
   if (read.kind === "refused") {
@@ -275,9 +276,9 @@ function removeEndedLaunchDirSync(dir: string, ended: readonly string[]): void {
   forgetLaunchesSync(dir, ended);
 }
 
-export type { AnnouncedCall };
 export {
   announceLaunchSync,
+  readIfPresent,
   readLaunchArrivalsSync,
   readLaunchBindingSync,
   readLaunchCallSync,

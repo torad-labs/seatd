@@ -4,6 +4,7 @@ import {
   astGrepFindings,
   expectedLinesOf,
   linesReportedBy,
+  ruleScope,
   type SourceLine,
   sourceOf,
 } from "./_check-rules-tree.ts";
@@ -60,7 +61,6 @@ const SHELLS: readonly SourceLine[] = [
   },
   // Through the helper, which is where the group is registered; a spawn that leads no group; and data that only says so.
   { code: 'const owned = startShell(ends, ["bash", "-c", "x"], { env: Bun.env });' },
-  { code: "const agent = openOwnedConnection(launch, { bridge, cwd, env });" },
   { code: 'const same = Bun.spawn(["bash"], { detached: false });' },
   { code: 'const plain = Bun.spawn(["bash"], { stdin: "ignore" });' },
   { code: 'const spread = Bun.spawn(["bash"], { env: { ...Bun.env, A: "b" }, stdin: "ignore" });' },
@@ -87,20 +87,13 @@ const KILLS: readonly SourceLine[] = [
 const scenes: readonly string[] = [TEST_FILE, UNIT_TEST_FILE, SCENE_FILE];
 const outside: readonly string[] = [PRODUCT_FILE, OTHER_FOLDER];
 
-for (const [ruleId, lines] of [
+for (const [ruleId, cases] of [
   [SHELL_RULE, SHELLS],
   [KILL_RULE, KILLS],
 ] as const) {
   test(`${ruleId} applies only to ACP tests and their helpers`, async () => {
-    const source = sourceOf(lines);
-    const files = [...scenes, ...outside];
-    const findings = await astGrepFindings(Object.fromEntries(files.map((file) => [file, source])));
-    for (const file of scenes) {
-      expect(linesReportedBy(findings, { ruleId, file }), file).toEqual(expectedLinesOf(lines));
-    }
-    for (const file of outside) {
-      expect(linesReportedBy(findings, { ruleId, file }), file).toEqual([]);
-    }
+    const { reported, expected } = await ruleScope({ ruleId, cases, covered: scenes, left: outside });
+    expect(reported).toEqual(expected);
   });
 }
 

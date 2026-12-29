@@ -2,24 +2,7 @@ import type { JsonObject } from "@seatd/protocol/json-value.types";
 import { isExitSignal, TASK_KEYS } from "@seatd/protocol/task-signals";
 import type { ExitedSeatFacts } from "#features/seats/seat.service.ts";
 import type { StatusReading } from "#features/status/status-readings.port.ts";
-
-type Outcome =
-  | { readonly kind: "completion" | "intervention" }
-  | { readonly kind: "retry"; readonly attempt: number }
-  | {
-      readonly kind: "verifier";
-      readonly result: "pass" | "fail";
-      readonly checkExitCode?: number;
-      readonly checkCommit?: string;
-      readonly checkDigest?: string;
-      readonly checkKey?: string;
-    }
-  | {
-      readonly kind: "budget_exceeded";
-      readonly tokens: number;
-      readonly budgetTokens: number;
-      readonly budgetKey: string;
-    };
+import type { TaskOutcome } from "#kernel/task-outcome.ts";
 
 interface Observations {
   readonly isExtended: boolean;
@@ -121,7 +104,7 @@ function remember(keys: Set<string>, key: string): boolean {
 
 function verifier(
   task: Observations,
-  outcome: Extract<Outcome, { kind: "verifier" }>,
+  outcome: Extract<TaskOutcome, { kind: "verifier" }>,
 ): JsonObject | undefined {
   if (outcome.checkKey !== undefined && !remember(task.failedCheckKeys, outcome.checkKey)) {
     return undefined;
@@ -138,7 +121,7 @@ function verifier(
   };
 }
 
-function fleetOutcome(task: Observations, outcome: Outcome): JsonObject | undefined {
+function fleetOutcome(task: Observations, outcome: TaskOutcome): JsonObject | undefined {
   const { kind } = outcome;
   switch (kind) {
     case "verifier":

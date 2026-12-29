@@ -1,10 +1,9 @@
 import { afterEach, expect, test } from "@seatd/host/_seated-tests";
 import { createCleanups } from "./_cleanups.ts";
-import { childEnvironment } from "./_cli.ts";
+import { childEnvironment, PIPE_ENTRY } from "./_cli.ts";
 
 const cleanups = createCleanups();
 afterEach(cleanups.runAll);
-const entry = Bun.fileURLToPath(new URL("../../pipe/src/main.ts", import.meta.url));
 const contract = new URL("../../../fixtures/desktop-cli-protocol/protocol-contract.json", import.meta.url);
 
 test("native Desktop notifications leave the real launcher byte for byte, including the last frame at EOF", async () => {
@@ -12,7 +11,7 @@ test("native Desktop notifications leave the real launcher byte for byte, includ
     harnessProfiles: JSON.stringify([{ provider: "echo", executable: "cat", pipeUsage: "turn" }]),
   });
   const desktop = ["CLAUDE_CODE_HOST_SESSION_ID", "local_2c9c7404-6835-4311-8fff-b11ab2550f01"] as const;
-  const child = Bun.spawn([process.execPath, entry, "--name", "native", "--", "/bin/cat"], {
+  const child = Bun.spawn([process.execPath, PIPE_ENTRY, "--name", "native", "--", "/bin/cat"], {
     env: childEnvironment({ env: [desktop] }, daemon.home.rootDir),
     cwd: daemon.home.dir,
     stdin: "pipe",

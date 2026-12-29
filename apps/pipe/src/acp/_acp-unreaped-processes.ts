@@ -1,6 +1,6 @@
+import { codeOf } from "@seatd/protocol/thrown-error";
 import type { Killer } from "./_acp-owned-processes.ts";
 import { waitUntil } from "./_acp-wait.ts";
-import { errorCode } from "./acp-error.policy.ts";
 
 /*
  * What the tests of a process that has exited and is not yet reaped ask of the system about it. A test starts a
@@ -53,7 +53,7 @@ function isGroupHeld(host: Killer, pgid: number): boolean {
   try {
     host.kill(-pgid, 0);
   } catch (error: unknown) {
-    const code = errorCode(error);
+    const code = codeOf(error);
     if (code === "ESRCH") {
       return false;
     }

@@ -55,7 +55,6 @@ function preparedSwap(input: { readonly missing?: string | undefined } = {}): Pr
     to: "2.0.0",
     fromOpens: A_OPENS,
     toOpens: B_OPENS,
-    keptOpens: A_OPENS,
   });
   if (!swap.ok) {
     throw new Error(swap.error.reason);
@@ -68,7 +67,7 @@ function cutOff(placed: number, input: { readonly missing?: string | undefined }
   const prepared = preparedSwap(input);
   moveJournal(prepared.swap, "placing");
   for (const entry of prepared.swap.journal.names.slice(0, placed)) {
-    placeName(prepared.swap, entry.name);
+    placeName(prepared.swap, entry);
   }
   return prepared;
 }

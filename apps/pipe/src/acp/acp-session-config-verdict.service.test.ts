@@ -1,23 +1,7 @@
 import { expect, test } from "bun:test";
-import {
-  ADOPTION_BOOM,
-  ARGON,
-  adoptingDeps,
-  loseAgy,
-  NEON,
-  refusedWith,
-  settingsSaying,
-} from "./_acp-adopt-helpers.ts";
-import {
-  askedOf,
-  letSessionRun,
-  scriptedAgy,
-  startingInTurn,
-  turnResults,
-  userLine,
-} from "./_acp-config-scene.ts";
+import { ARGON, loseAgy, NEON, refusedWith } from "./_acp-adopt-helpers.ts";
+import { askedOf, letSessionRun, scriptedAgy, startingInTurn } from "./_acp-config-scene.ts";
 import { controlLine, createLineStream, createSessionHarness, findControlReply } from "./_acp-fake.ts";
-import type { FakeAgy } from "./_acp-fake-connection.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { JsonRecord } from "./acp.types.ts";
 import { recordField, stringField } from "./acp-json.policy.ts";
@@ -31,9 +15,7 @@ import { runAcpSession } from "./acp-session.service.ts";
  * - a model `agy` refuses as it is started for the change is answered with `agy`'s own words. A running `agy` refuses none;
  * - a model or a level that is not on `agy`'s list is refused at once, naming what is;
  * - a change sent after an `initialize` whose open failed with an error is not kept as a launch flag: `agy` is started
- *   for it, and the answer is what `agy` said;
- * - a change whose open throws after adopting `agy` closes that `agy`, restores the prior value, and agrees with
- *   session state.
+ *   for it, and the answer is what `agy` said.
  */
 
 const NO_ARGON = "Model gemini-4-argon is not available to this account";
@@ -177,39 +159,4 @@ test("a change sent while an open that then fails is in flight starts the next a
   expect(findControlReply(harness.emitted, "reconnect-1")).toMatchObject(refusedWith(STORE_LOCKED));
   expect(findControlReply(harness.emitted, "model-1")).toMatchObject({ response: { subtype: "success" } });
   expect(askedOf(third, "model")).toEqual(["gemini-4-argon"]);
-});
-
-test("a change whose open throws after adopting agy closes that agy, restores the prior model, and agrees with session state", async () => {
-  let isClosed = false;
-  const first = scriptedAgy();
-  const raw = scriptedAgy();
-  const close = (): void => {
-    isClosed = true;
-    raw.connection.close();
-  };
-  const second: FakeAgy = { ...raw, connection: { ...raw.connection, close } };
-  const third = scriptedAgy();
-  const harness = createSessionHarness({ argv: [`--model=${NEON}`], agy: first });
-  const stdin = createLineStream();
-  const deps = adoptingDeps(startingInTurn(harness, [first, second, third]), { nth: 2 });
-  const running = runAcpSession(deps, stdin.iterable);
-
-  stdin.push(controlLine("init-1", { subtype: "initialize" }));
-  await waitUntil(() => findControlReply(harness.emitted, "init-1") !== undefined);
-  await loseAgy(harness, first);
-  stdin.push(controlLine("model-1", TO_ARGON));
-  await waitUntil(() => findControlReply(harness.emitted, "model-1") !== undefined, "the model failure");
-  const wasClosedAtFailure = isClosed;
-  stdin.push(controlLine("settings-1", { subtype: "get_settings" }));
-  await waitUntil(() => findControlReply(harness.emitted, "settings-1") !== undefined, "the settings read");
-  stdin.push(userLine("u-1"));
-  await waitUntil(() => turnResults(harness.emitted).length === 1, "the next turn on a fresh agy");
-  stdin.end();
-  await running;
-
-  expect(findControlReply(harness.emitted, "model-1")).toMatchObject(refusedWith(ADOPTION_BOOM));
-  expect(wasClosedAtFailure).toBe(true);
-  expect(findControlReply(harness.emitted, "settings-1")).toMatchObject(settingsSaying(NEON, ADOPTION_BOOM));
-  expect(askedOf(second, "model")).toEqual(["gemini-4-argon"]);
-  expect(askedOf(third, "model")).toEqual(["gemini-4-neon"]);
 });

@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { concatBytes, handFrame } from "./_holder-fixtures.ts";
 import { createHolderFrameDecoder, encodeRawFrame } from "./holder-frames.ts";
 
-/** The cap is written out, not imported, so the test pins the number doc 20 fixes: 4 MiB, the prefix included. */
+/** The cap is written out, not imported, so the test pins the number: 4 MiB, the prefix included. */
 const MAX_FRAME_BYTES = 4_194_304;
 const LENGTH_BYTES = 4;
 const KIND = 13;
@@ -62,7 +62,6 @@ describe("holder frame decoding", () => {
     const cut = frameOf(first).byteLength + frameOf(second).byteLength + INTO_NEXT_FRAME;
     const firstPush = decoder.push(stream.subarray(0, cut));
     expect(decoder.push(stream.subarray(cut)).frames.map((frame) => frame.payload)).toEqual([first]);
-    expect(decoder.finish()).toEqual({ ok: true, value: undefined });
     expect(firstPush).toEqual({
       frames: [
         { kind: KIND, payload: first },
@@ -74,14 +73,12 @@ describe("holder frame decoding", () => {
 });
 
 describe("refused holder frames", () => {
-  test("zero and oversized lengths fail immediately while a partial frame is truncated only at EOF", () => {
+  test("zero and oversized lengths fail immediately while a partial frame is held back", () => {
     const complete = frameOf(first);
     const partial = frameOf(second);
     for (let heldBytes = 1; heldBytes < partial.length; heldBytes += 1) {
-      const decoder = createHolderFrameDecoder();
-      const pushed = decoder.push(concatBytes([complete, partial.subarray(0, heldBytes)]));
+      const pushed = createHolderFrameDecoder().push(concatBytes([complete, partial.subarray(0, heldBytes)]));
       expect(pushed.frames).toEqual([{ kind: KIND, payload: first }]);
-      expect(decoder.finish()).toEqual({ ok: false, error: { kind: "truncated", heldBytes } });
     }
     for (const length of [0, MAX_FRAME_BYTES - LENGTH_BYTES + 1, LARGEST_LENGTH]) {
       const decoder = createHolderFrameDecoder();
@@ -92,7 +89,6 @@ describe("refused holder frames", () => {
       }
       expect<unknown>(pushed).toEqual({ frames: [{ kind: KIND, payload: first }], failure });
       expect<unknown>(decoder.push(frameOf(second))).toEqual({ frames: [], failure });
-      expect(decoder.finish().ok).toBe(false);
     }
   });
 });

@@ -1,5 +1,5 @@
 import { expect, test, vi } from "bun:test";
-import { PLAIN_LOOK } from "../style/look.policy.ts";
+import { PLAIN_LOOK } from "../style/_plain-look.ts";
 import type { Output } from "./cli-environment.types.ts";
 import { startSpinner } from "./spinner.service.ts";
 

@@ -6,9 +6,6 @@ import { TEST_TIMEOUT_MS } from "./test-timeout.ts";
 setDefaultTimeout(TEST_TIMEOUT_MS);
 
 const LOCK_MISMATCH = /lock file[^\n]*--locked/u;
-const HOST_ENV: Record<string, string> = Object.fromEntries(
-  Object.entries(RUNNING_BUN_ENV).filter((entry): entry is [string, string] => entry[1] !== undefined),
-);
 
 const engine = "packages/screen-engine";
 const script = "scripts/build-native.ts";
@@ -35,7 +32,7 @@ test("the native build refuses an out-of-sync lockfile without rewriting it", as
     [cargoLock]: locked,
   };
   await withTree(files, async (tree) => {
-    const built = await runToEnd(["bun", script], { cwd: tree, env: HOST_ENV });
+    const built = await runToEnd(["bun", script], { cwd: tree });
     expect(built.exit).not.toBe(0);
     expect(built.stderr).toMatch(LOCK_MISMATCH);
     expect(await Bun.file(`${tree}/${cargoLock}`).text()).toBe(locked);
@@ -58,7 +55,7 @@ test("a worker's Cargo target directory cannot divert the library from the sourc
     [`${crate}/Cargo.lock`]: 'version = 3\n\n[[package]]\nname = "seatd_screen"\nversion = "0.1.0"\n',
   };
   await withTree(files, async (tree) => {
-    const env = { ...HOST_ENV, ...Object.fromEntries([["CARGO_TARGET_DIR", `${tree}/elsewhere`]]) };
+    const env = { ...RUNNING_BUN_ENV, ...Object.fromEntries([["CARGO_TARGET_DIR", `${tree}/elsewhere`]]) };
     const built = await runToEnd(["bun", script], { cwd: tree, env });
     expect(built.exit, built.stderr).toBe(0);
     const library = DEFAULT_LIBRARY_PATH.split("/").at(-1);

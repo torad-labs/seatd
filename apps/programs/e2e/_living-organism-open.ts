@@ -19,7 +19,27 @@ import {
 const ROOT_TIMEOUT_MS = 60_000;
 const CHILD_TIMEOUT_MS = 35_000;
 const RESERVE_MS = 500;
-const EXPECTED_GRANDCHILD_REFUSALS = 5;
+
+const BENCH_EFFECTS = {
+  "bench.probe": {
+    cap: "bench",
+    input: { key: "string" },
+    outcomes: { probed: { stdout: "string", exitCode: "number" }, probeFailed: {} },
+  },
+  "bench.drill": {
+    cap: "bench",
+    input: { key: "string" },
+    outcomes: { drilled: { stdout: "string", exitCode: "number" }, drillFailed: {} },
+  },
+} as const;
+
+interface OpenTopologyParts {
+  readonly workDir: string;
+  readonly benchCap: ReturnType<typeof cap.program>;
+  readonly examinerCap: ReturnType<typeof cap.program>;
+  readonly sealedPromotion: SpecMonitor;
+  readonly proposals: GrandchildProposals;
+}
 
 function attachGrandchildChoice(
   handles: Handles,
@@ -102,24 +122,12 @@ function buildChildExtensionPort(
   benchCap: ReturnType<typeof cap.program>,
   sealedPromotion: SpecMonitor,
 ): ExtensionPort {
-  const baseEffects = {
-    "bench.probe": {
-      cap: "bench",
-      input: { key: "string" },
-      outcomes: { probed: { stdout: "string", exitCode: "number" }, probeFailed: {} },
-    },
-    "bench.drill": {
-      cap: "bench",
-      input: { key: "string" },
-      outcomes: { drilled: { stdout: "string", exitCode: "number" }, drillFailed: {} },
-    },
-  } as const;
   const grandchildEnvelope: CheckObjective = {
     action: "bench.probe",
     timeoutMs: GRAND_TIMEOUT_MS,
     caps: [benchCap.declaration],
     specs: [sealedPromotion],
-    contract: spec({ scope: "grand-envelope", limit: 4, proof: "probed", effects: baseEffects }),
+    contract: spec({ scope: "grand-envelope", limit: 4, proof: "probed", effects: BENCH_EFFECTS }),
   };
   const grandchildPort: ExtensionPort = {
     id: "grandchildDrill",
@@ -136,7 +144,7 @@ function buildChildExtensionPort(
       limit: 8,
       proof: "probed",
       effects: {
-        ...baseEffects,
+        ...BENCH_EFFECTS,
         grandchildDrill: {
           input: { proposal: "string" },
           outcomes: { grandDone: { child: "string" }, grandRefused: { reason: "string" } },
@@ -154,28 +162,30 @@ function buildChildExtensionPort(
   };
 }
 
-function buildRootObjective(options: {
-  readonly benchCap: ReturnType<typeof cap.program>;
-  readonly examinerCap: ReturnType<typeof cap.program>;
-  readonly sealedPromotion: SpecMonitor;
-  readonly childPort: ExtensionPort;
-}): CheckObjective {
+interface BranchRoot {
+  readonly name: string;
+  readonly childSource: Source;
+  readonly timeoutMs: number;
+  /** Its one port is `evolveBranch`. */
+  readonly extension: NonNullable<CheckObjective["extension"]>;
+}
+
+function buildBranchRootObjective(
+  { benchCap, examinerCap, sealedPromotion }: OpenTopologyParts,
+  options: BranchRoot,
+): CheckObjective {
   return {
     action: "bench.probe",
-    timeoutMs: ROOT_TIMEOUT_MS,
-    caps: [options.benchCap.declaration, options.examinerCap.declaration],
-    specs: [options.sealedPromotion],
-    extension: { maxProposals: 14, maxChildren: 4, maxActions: 24, maxDepth: 2, ports: [options.childPort] },
+    timeoutMs: options.timeoutMs,
+    caps: [benchCap.declaration, examinerCap.declaration],
+    specs: [sealedPromotion],
+    extension: options.extension,
     contract: spec({
-      scope: "root-open-organism",
+      scope: options.name,
       limit: 6,
       proof: "certified",
       effects: {
-        "bench.probe": {
-          cap: "bench",
-          input: { key: "string" },
-          outcomes: { probed: { stdout: "string", exitCode: "number" }, probeFailed: {} },
-        },
+        "bench.probe": BENCH_EFFECTS["bench.probe"],
         evolveBranch: {
           input: { proposal: "string" },
           outcomes: { branchDone: { child: "string" }, branchRefused: { reason: "string" } },
@@ -190,42 +200,40 @@ function buildRootObjective(options: {
   };
 }
 
-function buildRootOpenSource(options: {
-  readonly benchCap: ReturnType<typeof cap.program>;
-  readonly examinerCap: ReturnType<typeof cap.program>;
-  readonly sealedPromotion: SpecMonitor;
-  readonly childSource: Source;
-}): Source {
-  return program({
-    name: "root-open-organism",
-    caps: [options.benchCap, options.examinerCap],
-    specs: [options.sealedPromotion],
-    initial: { childId: "", isPromoted: false },
-    reducers: [
-      reduce({ id: "save-child", when: "branchDone" }, { childId: "child" }),
-      reduce({ id: "save-cert", when: "certified" }, { isPromoted: "isPromoted" }),
-    ],
-    rules: [
-      on({ id: "initial-fast-probe", when: "program.started" }, ({ request }) =>
-        request("bench.probe", {}, { payload: { key: expr.lit("era-1") } }),
-      ),
-      on({ id: "initial-probe-fail", when: "probeFailed" }, ({ stop }) => stop("failure")),
-      on({ id: "open-child", when: "probed", attaches: ["evolveBranch"] }, ({ attach }) =>
-        attach("evolveBranch", {}, { payload: { proposal: expr.lit(JSON.stringify(options.childSource)) } }),
-      ),
-      on({ id: "certify", when: "branchDone", reads: ["childId"] }, ({ request }) =>
-        request("examiner.certify", { candidate: "childId" }),
-      ),
-      on({ id: "branch-refused", when: "branchRefused" }, ({ stop }) => stop("failure")),
-      on({ id: "finish", when: "certified" }, ({ stop }) => stop("success")),
-    ],
-  });
+/** A root that probes its bench, attaches one open branch and has the examiner certify what the branch returns. */
+function buildBranchRootPlan(parts: OpenTopologyParts, options: BranchRoot): ProgramPlan {
+  const { benchCap, examinerCap, sealedPromotion } = parts;
+  const childProposal = expr.lit(JSON.stringify(options.childSource));
+  return compileProgram(
+    program({
+      name: options.name,
+      caps: [benchCap, examinerCap],
+      specs: [sealedPromotion],
+      initial: { childId: "", isPromoted: false },
+      reducers: [
+        reduce({ id: "save-child", when: "branchDone" }, { childId: "child" }),
+        reduce({ id: "save-cert", when: "certified" }, { isPromoted: "isPromoted" }),
+      ],
+      rules: [
+        on({ id: "start-probe", when: "program.started" }, ({ request }) =>
+          request("bench.probe", {}, { payload: { key: expr.lit("root") } }),
+        ),
+        on({ id: "probe-fail", when: "probeFailed" }, ({ stop }) => stop("failure")),
+        on({ id: "open-child", when: "probed", attaches: ["evolveBranch"] }, ({ attach }) =>
+          attach("evolveBranch", {}, { payload: { proposal: childProposal } }),
+        ),
+        on({ id: "branch-fail", when: "branchRefused" }, ({ stop }) => stop("failure")),
+        on({ id: "certify", when: "branchDone", reads: ["childId"] }, ({ request }) =>
+          request("examiner.certify", { candidate: "childId" }),
+        ),
+        on({ id: "done", when: "certified" }, ({ stop }) => stop("success")),
+      ],
+    }),
+    buildBranchRootObjective(parts, options),
+  );
 }
 
-async function buildOpenTopologyOrganism(home: string): Promise<{
-  readonly rootPlan: ProgramPlan;
-  readonly expectedRefusals: number;
-}> {
+async function buildOpenTopologyParts(home: string): Promise<OpenTopologyParts> {
   const peers = await writeOpenTopologyPeers(home);
   const benchCap = buildBenchCapability(peers);
   const examinerCap = cap.program("examiner", {
@@ -244,13 +252,20 @@ async function buildOpenTopologyOrganism(home: string): Promise<{
     states: { ready: { kind: "cold", on: { probed: "ready" } } },
   });
   const proposals = buildGrandchildProposals({ ...peers, benchCap, examinerCap, sealedPromotion });
-  const childSource = buildOpenChildSource(proposals, sealedPromotion);
-  const childPort = buildChildExtensionPort(benchCap, sealedPromotion);
-  const rootPlan = compileProgram(
-    buildRootOpenSource({ benchCap, examinerCap, sealedPromotion, childSource }),
-    buildRootObjective({ benchCap, examinerCap, sealedPromotion, childPort }),
-  );
-  return { rootPlan, expectedRefusals: EXPECTED_GRANDCHILD_REFUSALS };
+  return { workDir: peers.workDir, benchCap, examinerCap, sealedPromotion, proposals };
 }
 
-export { buildOpenTopologyOrganism };
+async function buildOpenTopologyOrganism(home: string): Promise<ProgramPlan> {
+  const parts = await buildOpenTopologyParts(home);
+  const { benchCap, proposals, sealedPromotion } = parts;
+  const childPort = buildChildExtensionPort(benchCap, sealedPromotion);
+  return buildBranchRootPlan(parts, {
+    name: "root-open-organism",
+    childSource: buildOpenChildSource(proposals, sealedPromotion),
+    timeoutMs: ROOT_TIMEOUT_MS,
+    extension: { maxProposals: 14, maxChildren: 4, maxActions: 24, maxDepth: 2, ports: [childPort] },
+  });
+}
+
+export type { OpenTopologyParts };
+export { BENCH_EFFECTS, buildBranchRootPlan, buildOpenTopologyOrganism, buildOpenTopologyParts };

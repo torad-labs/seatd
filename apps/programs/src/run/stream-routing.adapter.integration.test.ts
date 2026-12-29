@@ -4,7 +4,7 @@ import type { JsonObject } from "@seatd/protocol/json-value.types";
 import { WAIT_FOR_CAPABILITY } from "@seatd/protocol/verb-channels";
 import { replayDirectory } from "../adapters/host-files/program-files.adapter.ts";
 import { Endpoints } from "../adapters/sqlite/endpoints.sqlite.ts";
-import { reactions } from "../adapters/sqlite/reactions.sqlite.ts";
+import { ReactionStore } from "../adapters/sqlite/reactions.sqlite.ts";
 import { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
 import { standIn } from "./_daemon-stand-in.ts";
 import { admit, combined, first, run, second, timeoutMs } from "./_stream-fixture.ts";
@@ -29,13 +29,12 @@ test(
       using db = new WorkflowStore(path);
       admit(db);
       const store = new Endpoints(db);
-      const journal = reactions(db);
+      const journal = new ReactionStore(db);
       const batch = await pollDaemonStreamBatch(root.path, {
         run,
         capability: second,
         store,
         limit,
-        shouldAutoSaveCursor: false,
       });
       expect(batch.observations).toMatchObject([{ kind: "event", eventKind: "finished" }]);
       expect(pending.has("ready")).toBe(true);
@@ -56,7 +55,7 @@ test(
     expect(() =>
       store.commitStreamBatch(run, {
         ...gap,
-        journal: reactions(db),
+        journal: new ReactionStore(db),
         at: Date.now(),
         subject: "sample",
       }),
@@ -84,7 +83,6 @@ test(
       run,
       capability: second,
       limit: { deadline: Date.now() + timeoutMs, signal: new AbortController().signal },
-      shouldAutoSaveCursor: false,
     };
     async function interruptedRead(): Promise<StreamPollBatch> {
       using db = new WorkflowStore(path);
@@ -98,7 +96,7 @@ test(
     {
       using db = new WorkflowStore(path);
       const store = new Endpoints(db);
-      const journal = reactions(db);
+      const journal = new ReactionStore(db);
       const capture = { journal, at: Date.now(), subject: "sample" };
       expect(store.readStreamCursor(run, second.id)).toBeUndefined();
       const recovered = await pollDaemonStreamBatch(root.path, { ...options, store });
@@ -116,12 +114,12 @@ test(
     }
     using db = new WorkflowStore(path);
     const store = new Endpoints(db);
-    expect(reactions(db).read(run).cut).toMatchObject({
+    expect(new ReactionStore(db).read(run).cut).toMatchObject({
       phase: "closed",
       invalidated: "withdrawn",
       frontier: { mailbox: [], consumed: [] },
     });
-    expect(reactions(db).history(run).entries.at(-1)?.input).toMatchObject({
+    expect(new ReactionStore(db).history(run).entries.at(-1)?.input).toMatchObject({
       kind: "invalidate",
       gap: expect.stringContaining("delivery uncertain"),
     });
@@ -146,7 +144,7 @@ test("two channels on one binding fill only matching ports and repeated kinds do
   using db = new WorkflowStore(":memory:");
   admit(db, true);
   const store = new Endpoints(db);
-  const journal = reactions(db);
+  const journal = new ReactionStore(db);
   const limit = { deadline: Date.now() + timeoutMs, signal: new AbortController().signal };
   const capture = async (eventKind: string): Promise<number> => {
     pending.add(eventKind);
@@ -155,7 +153,6 @@ test("two channels on one binding fill only matching ports and repeated kinds do
       capability: combined,
       store,
       limit,
-      shouldAutoSaveCursor: false,
     });
     expect(batch.observations).toMatchObject([{ kind: "event", eventKind }]);
     return store.commitStreamBatch(run, { ...batch, journal, at: Date.now(), subject: "sample" });
@@ -185,14 +182,13 @@ test("a ready alternate in the accepted prefix survives a gap on the other chann
   using db = new WorkflowStore(":memory:");
   admit(db, true, true);
   const store = new Endpoints(db);
-  const journal = reactions(db);
+  const journal = new ReactionStore(db);
   const limit = { deadline: Date.now() + timeoutMs, signal: new AbortController().signal };
   const batch = await pollDaemonStreamBatch(root.path, {
     run,
     capability: combined,
     store,
     limit,
-    shouldAutoSaveCursor: false,
   });
   expect(batch.observations).toMatchObject([{ kind: "event", eventKind: "ready" }]);
   const gap = {

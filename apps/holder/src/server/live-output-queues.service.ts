@@ -1,3 +1,4 @@
+import { compactFront } from "#kernel/front-list.ts";
 import type { Transport } from "./socket-listener.port.ts";
 
 /*
@@ -6,100 +7,70 @@ import type { Transport } from "./socket-listener.port.ts";
  * cleanly without blocking healthy terminals or dropping the shared controller connection.
  */
 
-const MAX_TERMINAL_UNSENT_DEFAULT = 2_097_152;
-const ROUND_ROBIN_QUANTUM_DEFAULT = 65_536;
 const COMPACT_AFTER_TERMINAL_FRAMES = 128;
 
 interface TerminalQueue {
-  frames: Uint8Array[];
+  entries: Uint8Array[];
   head: number;
   unsentBytes: number;
   /** The terminal's exit frame, which no later output evicts. */
   exit: Uint8Array | undefined;
 }
 
-interface FloodEpisode {
-  droppedBytes: number;
-  hasNotified: boolean;
-}
-
 interface LiveQueuesState {
   readonly maxTerminalUnsentBytes: number;
   readonly roundRobinQuantumBytes: number;
   readonly onTerminalFlood: ((notice: TerminalFloodNotice) => void) | undefined;
+  /**
+   * The terminals with unsent output, in the order their turns come. An insertion-ordered Map gives O(1) front lookup,
+   * O(1) mid-ring deletion, and O(1) back rotation.
+   */
   readonly queues: Map<number, TerminalQueue>;
-  /** Insertion-ordered Set gives O(1) front lookup, O(1) mid-ring deletion, and O(1) back rotation. */
-  readonly activeTerminals: Set<number>;
-  readonly floodEpisodes: Map<number, FloodEpisode>;
-  totalUnsentBytes: number;
-}
-
-function _compactQueue(queue: TerminalQueue): void {
-  if (queue.head >= COMPACT_AFTER_TERMINAL_FRAMES && queue.head * 2 >= queue.frames.length) {
-    queue.frames = queue.frames.slice(queue.head);
-    queue.head = 0;
-  }
+  /** The terminals whose loss was told, each until its queue empties. */
+  readonly floodedTerminals: Set<number>;
 }
 
 function _evictOldestToFit(state: LiveQueuesState, queue: TerminalQueue, neededBytes: number): number {
   let evictedBytes = 0;
   let passedExit: Uint8Array | undefined;
-  while (queue.head < queue.frames.length && queue.unsentBytes + neededBytes > state.maxTerminalUnsentBytes) {
-    const oldest = queue.frames[queue.head];
+  while (
+    queue.head < queue.entries.length &&
+    queue.unsentBytes + neededBytes > state.maxTerminalUnsentBytes
+  ) {
+    const oldest = queue.entries[queue.head];
     queue.head += 1;
     if (oldest !== undefined && oldest === queue.exit) {
       passedExit = oldest;
     } else if (oldest !== undefined) {
       queue.unsentBytes -= oldest.byteLength;
-      state.totalUnsentBytes -= oldest.byteLength;
       evictedBytes += oldest.byteLength;
     }
   }
   if (passedExit !== undefined) {
     // Everything before the exit is gone, so it leads what is left.
     queue.head -= 1;
-    queue.frames[queue.head] = passedExit;
+    queue.entries[queue.head] = passedExit;
   }
-  _compactQueue(queue);
+  compactFront(queue, COMPACT_AFTER_TERMINAL_FRAMES);
   return evictedBytes;
 }
 
 function _recordFlood(state: LiveQueuesState, terminalId: number, evictedBytes: number): void {
-  let episode = state.floodEpisodes.get(terminalId);
-  if (episode === undefined) {
-    episode = { droppedBytes: 0, hasNotified: false };
-    state.floodEpisodes.set(terminalId, episode);
-  }
-  episode.droppedBytes += evictedBytes;
-  if (!episode.hasNotified) {
-    episode.hasNotified = true;
-    state.onTerminalFlood?.({ terminalId, droppedBytes: episode.droppedBytes });
+  if (!state.floodedTerminals.has(terminalId)) {
+    state.floodedTerminals.add(terminalId);
+    state.onTerminalFlood?.({ terminalId, droppedBytes: evictedBytes });
   }
 }
 
 function _enqueue(state: LiveQueuesState, terminalId: number, frame: Uint8Array): void {
   let queue = state.queues.get(terminalId);
-  let evictedBytes = 0;
-  if (queue !== undefined) {
-    evictedBytes = _evictOldestToFit(state, queue, frame.byteLength);
-  }
-  if (frame.byteLength > state.maxTerminalUnsentBytes) {
-    evictedBytes += frame.byteLength;
-    if (queue !== undefined && queue.head >= queue.frames.length) {
-      state.queues.delete(terminalId);
-      state.activeTerminals.delete(terminalId);
-    }
-    _recordFlood(state, terminalId, evictedBytes);
-    return;
-  }
   if (queue === undefined) {
-    queue = { frames: [], head: 0, unsentBytes: 0, exit: undefined };
+    queue = { entries: [], head: 0, unsentBytes: 0, exit: undefined };
     state.queues.set(terminalId, queue);
   }
-  queue.frames.push(frame);
+  const evictedBytes = _evictOldestToFit(state, queue, frame.byteLength);
+  queue.entries.push(frame);
   queue.unsentBytes += frame.byteLength;
-  state.totalUnsentBytes += frame.byteLength;
-  state.activeTerminals.add(terminalId);
   if (evictedBytes > 0) {
     _recordFlood(state, terminalId, evictedBytes);
   }
@@ -107,51 +78,45 @@ function _enqueue(state: LiveQueuesState, terminalId: number, frame: Uint8Array)
 
 function _finishTurn(state: LiveQueuesState, terminalId: number, shouldRotate: boolean): void {
   const queue = state.queues.get(terminalId);
-  if (queue === undefined || queue.head >= queue.frames.length) {
+  if (queue === undefined || queue.head >= queue.entries.length) {
     state.queues.delete(terminalId);
-    state.activeTerminals.delete(terminalId);
-    state.floodEpisodes.delete(terminalId);
+    state.floodedTerminals.delete(terminalId);
     return;
   }
-  _compactQueue(queue);
+  compactFront(queue, COMPACT_AFTER_TERMINAL_FRAMES);
   if (shouldRotate) {
-    state.activeTerminals.delete(terminalId);
-    state.activeTerminals.add(terminalId);
+    state.queues.delete(terminalId);
+    state.queues.set(terminalId, queue);
   }
 }
 
-function _consumeFront(state: LiveQueuesState, queue: TerminalQueue, frame: Uint8Array): void {
+function _consumeFront(queue: TerminalQueue, frame: Uint8Array): void {
   queue.head += 1;
   queue.unsentBytes -= frame.byteLength;
-  state.totalUnsentBytes -= frame.byteLength;
 }
 
 function _pumpOneTurn(state: LiveQueuesState, transport: Transport): LiveTurnOutcome {
-  const terminalId = state.activeTerminals.values().next().value;
-  if (terminalId === undefined) {
+  const front = state.queues.entries().next().value;
+  if (front === undefined) {
     return { kind: "empty" };
   }
-  const queue = state.queues.get(terminalId);
-  if (queue === undefined) {
-    state.activeTerminals.delete(terminalId);
-    return { kind: "continued" };
-  }
+  const [terminalId, queue] = front;
   let writtenThisTurn = 0;
   while (writtenThisTurn < state.roundRobinQuantumBytes) {
-    const frame = queue.frames[queue.head];
+    const frame = queue.entries[queue.head];
     if (frame === undefined) {
       _finishTurn(state, terminalId, false);
       return { kind: "continued" };
     }
     const taken = transport.write(frame);
     if (taken === frame.byteLength) {
-      _consumeFront(state, queue, frame);
+      _consumeFront(queue, frame);
       writtenThisTurn += taken;
     } else if (taken === 0) {
       _finishTurn(state, terminalId, writtenThisTurn > 0);
       return { kind: "backpressured" };
     } else {
-      _consumeFront(state, queue, frame);
+      _consumeFront(queue, frame);
       _finishTurn(state, terminalId, true);
       return { kind: "partial", remaining: frame.subarray(taken) };
     }
@@ -161,35 +126,28 @@ function _pumpOneTurn(state: LiveQueuesState, transport: Transport): LiveTurnOut
 }
 
 function _dropTerminal(state: LiveQueuesState, terminalId: number): number {
-  const queue = state.queues.get(terminalId);
+  const droppedBytes = state.queues.get(terminalId)?.unsentBytes ?? 0;
   state.queues.delete(terminalId);
-  state.activeTerminals.delete(terminalId);
-  state.floodEpisodes.delete(terminalId);
-  if (queue === undefined) {
-    return 0;
-  }
-  const droppedBytes = queue.unsentBytes;
-  state.totalUnsentBytes -= droppedBytes;
+  state.floodedTerminals.delete(terminalId);
   return droppedBytes;
 }
 
 /** Keep a healthy tail in the fair ring. One final exit frame may follow it without evicting any data. */
 function _appendExit(state: LiveQueuesState, id: number, frame: Uint8Array): boolean {
   const queue = state.queues.get(id);
-  if (queue === undefined || state.floodEpisodes.has(id)) {
+  if (queue === undefined || state.floodedTerminals.has(id)) {
     return false;
   }
-  queue.frames.push(frame);
+  queue.entries.push(frame);
   queue.exit = frame;
   queue.unsentBytes += frame.byteLength;
-  state.totalUnsentBytes += frame.byteLength;
   return true;
 }
 
 /** Default unread live output cap per terminal: 2 MiB. */
-export const DEFAULT_MAX_TERMINAL_UNSENT_BYTES: number = MAX_TERMINAL_UNSENT_DEFAULT;
+export const DEFAULT_MAX_TERMINAL_UNSENT_BYTES = 2_097_152;
 /** Default live bytes drained from one terminal per round-robin turn: 64 KiB. */
-export const DEFAULT_ROUND_ROBIN_QUANTUM_BYTES: number = ROUND_ROBIN_QUANTUM_DEFAULT;
+export const DEFAULT_ROUND_ROBIN_QUANTUM_BYTES = 65_536;
 
 export interface TerminalFloodNotice {
   readonly terminalId: number;
@@ -214,21 +172,16 @@ export interface LiveOutputQueues {
   dropTerminal(terminalId: number): number;
   appendExit(id: number, frame: Uint8Array): boolean;
   clear(): void;
-  unsentBytes(): number;
-  terminalUnsentBytes(terminalId: number): number;
-  activeTerminalCount(): number;
   hasPending(): boolean;
 }
 
 export function createLiveOutputQueues(options: LiveOutputQueuesOptions = {}): LiveOutputQueues {
   const state: LiveQueuesState = {
-    maxTerminalUnsentBytes: options.maxTerminalUnsentBytes ?? MAX_TERMINAL_UNSENT_DEFAULT,
-    roundRobinQuantumBytes: options.roundRobinQuantumBytes ?? ROUND_ROBIN_QUANTUM_DEFAULT,
+    maxTerminalUnsentBytes: options.maxTerminalUnsentBytes ?? DEFAULT_MAX_TERMINAL_UNSENT_BYTES,
+    roundRobinQuantumBytes: options.roundRobinQuantumBytes ?? DEFAULT_ROUND_ROBIN_QUANTUM_BYTES,
     onTerminalFlood: options.onTerminalFlood,
     queues: new Map(),
-    activeTerminals: new Set(),
-    floodEpisodes: new Map(),
-    totalUnsentBytes: 0,
+    floodedTerminals: new Set(),
   };
   return {
     enqueue: (terminalId: number, frame: Uint8Array): void => _enqueue(state, terminalId, frame),
@@ -237,13 +190,8 @@ export function createLiveOutputQueues(options: LiveOutputQueuesOptions = {}): L
     appendExit: (id: number, frame: Uint8Array): boolean => _appendExit(state, id, frame),
     clear: (): void => {
       state.queues.clear();
-      state.activeTerminals.clear();
-      state.floodEpisodes.clear();
-      state.totalUnsentBytes = 0;
+      state.floodedTerminals.clear();
     },
-    unsentBytes: (): number => state.totalUnsentBytes,
-    terminalUnsentBytes: (terminalId: number): number => state.queues.get(terminalId)?.unsentBytes ?? 0,
-    activeTerminalCount: (): number => state.activeTerminals.size,
-    hasPending: (): boolean => state.activeTerminals.size > 0,
+    hasPending: (): boolean => state.queues.size > 0,
   };
 }

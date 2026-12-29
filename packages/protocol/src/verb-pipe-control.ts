@@ -1,4 +1,4 @@
-import { argumentsOf, isJsonObjectValue, requireStringField } from "./field-readers.ts";
+import { argumentsOf, hasControlCharacter, isJsonObjectValue, requireStringField } from "./field-readers.ts";
 import type { JsonObject } from "./json-value.types.ts";
 import {
   annotationsJsonOf,
@@ -8,9 +8,8 @@ import {
 } from "./pipe-control-fields.ts";
 import { malformed, ok, type ParseResult } from "./protocol-result.ts";
 import { type PipeControlResult, readPipeControlResult } from "./verb-pipe-control-results.ts";
-import { PIPE_INPUT_VERB, type PipeInputArguments, type PipeInputResult } from "./verb-pipe-input.ts";
 import type { VerbShape as PipeControlVerbShape } from "./verb-set.types.ts";
-import type { VerbSpec } from "./verb-spec.ts";
+import { CORE_VERB_ACCESS, type VerbSpec } from "./verb-spec.ts";
 
 /*
  * `pipeControl`: unified control verb for live pipe seats, covering Desktop-backed or pipe-local
@@ -31,8 +30,6 @@ const PIPE_CONTROL_EFFORT_CAPABILITY = "pipe-control-effort";
 const PIPE_CONTROL_EFFORT_PLACE = 59;
 const MAX_MODEL_LENGTH = 256;
 const MAX_EFFORT_LENGTH = 64;
-const ASCII_PRINTABLE_MIN = 0x20;
-const ASCII_DEL = 0x7f;
 
 interface PipeControlSetModelAction {
   readonly kind: "setModel";
@@ -69,42 +66,24 @@ interface PipeControlArguments {
   readonly shouldReportUncertain?: true | undefined;
 }
 
-function hasControlCharacter(text: string): boolean {
-  for (let index = 0; index < text.length; index += 1) {
-    const code = text.charCodeAt(index);
-    if (code < ASCII_PRINTABLE_MIN || code === ASCII_DEL) {
-      return true;
-    }
+/** The model or effort an action asks for, trimmed. */
+function parseSetting(
+  action: JsonObject,
+  setting: { readonly kind: string; readonly key: "model" | "effort"; readonly maxLength: number },
+): ParseResult<string> {
+  const { kind, key, maxLength } = setting;
+  const given = action[key];
+  if (typeof given !== "string") {
+    return malformed(`pipeControl ${kind} requires ${key}`);
   }
-  return false;
-}
-
-function parseSetModelAction(action: JsonObject): ParseResult<PipeControlSetModelAction> {
-  if (typeof action.model !== "string") {
-    return malformed("pipeControl setModel requires model");
+  if (hasControlCharacter(given)) {
+    return malformed(`pipeControl ${key} must not contain control characters`);
   }
-  if (hasControlCharacter(action.model)) {
-    return malformed("pipeControl model must not contain control characters");
+  const text = given.trim();
+  if (text.length === 0 || text.length > maxLength) {
+    return malformed(`pipeControl ${key} must be 1 to ${maxLength} characters`);
   }
-  const model = action.model.trim();
-  if (model.length === 0 || model.length > MAX_MODEL_LENGTH) {
-    return malformed(`pipeControl model must be 1 to ${MAX_MODEL_LENGTH} characters`);
-  }
-  return ok({ kind: "setModel", model });
-}
-
-function parseSetEffortAction(action: JsonObject): ParseResult<PipeControlSetEffortAction> {
-  if (typeof action.effort !== "string") {
-    return malformed("pipeControl setEffort requires effort");
-  }
-  if (hasControlCharacter(action.effort)) {
-    return malformed("pipeControl effort must not contain control characters");
-  }
-  const effort = action.effort.trim();
-  if (effort.length === 0 || effort.length > MAX_EFFORT_LENGTH) {
-    return malformed(`pipeControl effort must be 1 to ${MAX_EFFORT_LENGTH} characters`);
-  }
-  return ok({ kind: "setEffort", effort });
+  return ok(text);
 }
 
 function parseAnswerMeta(
@@ -173,18 +152,18 @@ function parsePipeControl(args: JsonObject | undefined): ParseResult<PipeControl
     ...(fields.acceptUncertain === true && { shouldReportUncertain: true as const }),
   };
   if (action.kind === "setModel") {
-    const parsed = parseSetModelAction(action);
-    if (!parsed.ok) {
-      return parsed;
+    const model = parseSetting(action, { kind: action.kind, key: "model", maxLength: MAX_MODEL_LENGTH });
+    if (!model.ok) {
+      return model;
     }
-    return ok({ ...request, action: parsed.value });
+    return ok({ ...request, action: { kind: "setModel", model: model.value } });
   }
   if (action.kind === "setEffort") {
-    const parsed = parseSetEffortAction(action);
-    if (!parsed.ok) {
-      return parsed;
+    const effort = parseSetting(action, { kind: action.kind, key: "effort", maxLength: MAX_EFFORT_LENGTH });
+    if (!effort.ok) {
+      return effort;
     }
-    return ok({ ...request, action: parsed.value });
+    return ok({ ...request, action: { kind: "setEffort", effort: effort.value } });
   }
   if (action.kind === "answerQuestion") {
     const parsed = parseAnswerQuestionAction(action);
@@ -222,39 +201,22 @@ function pipeControlArgumentsOf(args: PipeControlArguments): JsonObject {
 }
 
 const PIPE_CONTROL_VERB: VerbSpec<PipeControlArguments, PipeControlResult> = {
-  access: {
-    callers: "everyone",
-    attach: "never",
-    web: "control",
-    mode: "exclusive",
-    targetRelations: ["owned-child", "granted"],
-  },
+  access: CORE_VERB_ACCESS.exclusiveChild,
   waits: false,
   targetArgument: "seat",
   capability: PIPE_CONTROL_CAPABILITY,
   addedCapabilities: [
-    { capability: PIPE_CONTROL_CAPABILITY, place: CAPABILITY_PLACE, optIn: undefined },
-    {
-      capability: PIPE_CONTROL_EFFORT_CAPABILITY,
-      place: PIPE_CONTROL_EFFORT_PLACE,
-      optIn: undefined,
-    },
+    { capability: PIPE_CONTROL_CAPABILITY, place: CAPABILITY_PLACE },
+    { capability: PIPE_CONTROL_EFFORT_CAPABILITY, place: PIPE_CONTROL_EFFORT_PLACE },
   ],
   parseArguments: parsePipeControl,
   readResult: readPipeControlResult,
 };
 
-const PIPE_RUNTIME_VERBS: {
-  readonly pipeInput: VerbSpec<PipeInputArguments, PipeInputResult>;
-  readonly pipeControl: VerbSpec<PipeControlArguments, PipeControlResult>;
-} = { pipeInput: PIPE_INPUT_VERB, pipeControl: PIPE_CONTROL_VERB };
-
 export type { PipeControlQuestionAnnotation } from "./pipe-control-fields.ts";
 export type {
-  PipeControlAnswerQuestionAnswered,
   PipeControlAnswerQuestionResult,
   PipeControlAnswerQuestionUnanswered,
-  PipeControlQuestionBehavior,
   PipeControlResult,
   PipeControlSetEffortResult,
   PipeControlSetEffortSet,
@@ -262,7 +224,6 @@ export type {
   PipeControlSetModelResult,
   PipeControlSetModelSwitched,
   PipeControlSetModelUnswitched,
-  PipeControlSetModelVia,
 } from "./verb-pipe-control-results.ts";
 export type {
   PipeControlAction,
@@ -274,9 +235,7 @@ export type {
 export {
   PIPE_CONTROL_CAPABILITY,
   PIPE_CONTROL_EFFORT_CAPABILITY,
-  PIPE_CONTROL_EFFORT_PLACE,
   PIPE_CONTROL_VERB,
-  PIPE_RUNTIME_VERBS,
   parsePipeControl,
   pipeControlArgumentsOf,
 };

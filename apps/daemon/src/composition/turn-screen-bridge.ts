@@ -1,11 +1,10 @@
 import type { HarnessProfile } from "#features/harnesses/harness.types.ts";
 import { inputComposerOf } from "#features/harnesses/input-composer.policy.ts";
 import type { ScreenService } from "#features/screen/screen.service.ts";
-import type { SeatGone } from "#features/submit/submit.types.ts";
 import type { EntryView } from "#features/submit/turn-entry.types.ts";
 import type { TurnScreen } from "#features/submit/turn-screen.port.ts";
 import { err, ok, type Result } from "#kernel/result.ts";
-import type { SeatName } from "#kernel/seat-name.ts";
+import type { SeatGone, SeatName } from "#kernel/seat-name.ts";
 import { createScreenObserverBridge } from "./screen-observer-bridge.ts";
 import { frameOf, viewOf } from "./turn-frame.ts";
 

@@ -88,16 +88,16 @@ function readAnswerCommand(fields: JsonObject, id: string): ParseResult<PipeAnsw
   });
 }
 
-const COMMAND_READERS: Readonly<
-  Record<string, (fields: JsonObject, id: string) => ParseResult<PipeControlCommand>>
-> = {
-  answerQuestion: readAnswerCommand,
-  desktopSetEffort: readDesktopSetEffort,
-  desktopSetModel: readDesktopSetModel,
-  pipeSetEffort: readLocalSetEffort,
-  pipeSetModel: readLocalSetModel,
-  stopTask: readStopTask,
-};
+type CommandReader = (fields: JsonObject, id: string) => ParseResult<PipeControlCommand>;
+
+const COMMAND_READERS = new Map<string, CommandReader>([
+  ["answerQuestion", readAnswerCommand],
+  ["desktopSetEffort", readDesktopSetEffort],
+  ["desktopSetModel", readDesktopSetModel],
+  ["pipeSetEffort", readLocalSetEffort],
+  ["pipeSetModel", readLocalSetModel],
+  ["stopTask", readStopTask],
+]);
 
 function readPipeControlCommand(value: JsonValue): ParseResult<PipeControlCommand> {
   if (!isJsonObjectValue(value)) {
@@ -111,10 +111,7 @@ function readPipeControlCommand(value: JsonValue): ParseResult<PipeControlComman
   if (!kind.ok) {
     return kind;
   }
-  if (!Object.hasOwn(COMMAND_READERS, kind.value)) {
-    return malformed(`unknown pipeInput control kind: ${kind.value}`);
-  }
-  const read = COMMAND_READERS[kind.value];
+  const read = COMMAND_READERS.get(kind.value);
   if (read === undefined) {
     return malformed(`unknown pipeInput control kind: ${kind.value}`);
   }

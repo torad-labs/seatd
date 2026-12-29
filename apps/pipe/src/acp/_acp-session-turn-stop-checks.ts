@@ -123,11 +123,6 @@ function onResult(
   });
 }
 
-/** The turn `opener` opened ended with no result, its message given back to the queue. */
-function settleGivenBack(turns: TurnStops, opener: string): void {
-  turns.ended.delete(opener);
-}
-
 function tellLost(turns: TurnStops, opener: string, isPresented: (message: string) => boolean): void {
   const isKept = (message: string): boolean =>
     endingOf(turns, turns.lastPrompt.get(message)) === "ended" &&
@@ -243,4 +238,4 @@ function turnStopPromptViolations(turns: TurnStops, message: string): readonly V
   return [];
 }
 
-export { createTurnStops, noteTurnStop, settleGivenBack, turnStopPromptViolations };
+export { createTurnStops, noteTurnStop, turnStopPromptViolations };

@@ -1,16 +1,9 @@
 import type { SeatName } from "#kernel/seat-name.ts";
 import { SCREEN_HOLDS_TEXT } from "./delivery.policy.ts";
-import type { HoldReason, StoredDelivery, WaitReason } from "./delivery.types.ts";
+import type { HoldReason, StoredDelivery } from "./delivery.types.ts";
 import type { MessageChannelOutcome } from "./message-channel.port.ts";
 import { deliverOverChannel, holdNative, prepareChannel } from "./messaging-channel.service.ts";
-import {
-  actuating,
-  advance,
-  defer,
-  type RefuseOptions,
-  refuse,
-  waitForText,
-} from "./messaging-outbox.service.ts";
+import { actuating, advance, defer, refuse, waitForText } from "./messaging-outbox.service.ts";
 import { paste } from "./messaging-paste.service.ts";
 import { isCurrentRecipient, type MessagingState, waitFor } from "./messaging-state.service.ts";
 import { baselineBeforePaste, baselineChanges } from "./messaging-transcript.service.ts";
@@ -32,30 +25,22 @@ type Gated =
     }
   | Waited;
 
-/** What the modal probe saw: a clear frame, a modal, or a frame it could not read. */
+/** What the modal probe saw: a clear frame, or why the paste is held, a modal or a frame it could not read. */
 type ModalProbe =
   | { readonly kind: "clear" }
-  | { readonly kind: "modal" }
-  | { readonly kind: "failed"; readonly error: unknown };
+  | { readonly kind: "modal-held" }
+  | { readonly kind: "modal-probe-failed"; readonly error: unknown };
 
 /** Reads the frame for a modal; a probe that throws says so instead of answering either way. */
 function probeModal(state: MessagingState, seat: SeatName): ModalProbe {
   try {
     if (state.submit.isModalHeld?.(seat) ?? false) {
-      return { kind: "modal" };
+      return { kind: "modal-held" };
     }
     return { kind: "clear" };
   } catch (error) {
-    return { kind: "failed", error };
+    return { kind: "modal-probe-failed", error };
   }
-}
-
-/** The reason a hold is held for, by what the probe saw: a modal, or a frame it could not read. */
-function holdCauseOf(probe: { readonly kind: "modal" | "failed" }): HoldReason {
-  if (probe.kind === "modal") {
-    return "modal-held";
-  }
-  return "modal-probe-failed";
 }
 
 /** What a gate that keeps a row from its paste came to: the row waits on, or it is settled failed. */
@@ -66,7 +51,7 @@ interface Paused {
 }
 
 /**
- * Holds the paste for as long as a modal shows (docs/cli-reference.md §4.5): it closes when someone answers it, and
+ * Holds the paste for as long as a modal shows (docs/cli-reference.md): it closes when someone answers it, and
  * the row goes on the first clear frame. The stamp is written when the hold starts or its reason changes, and is
  * the stored proof that nothing was pasted.
  */
@@ -98,19 +83,6 @@ function waitForDraft(state: MessagingState, row: StoredDelivery): Waited {
   return { kind: "paused" };
 }
 
-/** One look of a wait that has an end, since what it waits for may never come: past the window the row fails. */
-function waitWithin(
-  state: MessagingState,
-  row: StoredDelivery,
-  wait: { readonly reason: WaitReason; readonly windowMs: number; readonly failure: RefuseOptions },
-): Waited {
-  if (waitFor(state, row, wait.reason) < wait.windowMs) {
-    return { kind: "paused" };
-  }
-  refuse(state, row, wait.failure);
-  return { kind: "settled" };
-}
-
 /**
  * Waits for the current owner's launcher. Each pass checks the recipient again before writing anything.
  * The sender can withdraw the row throughout this wait.
@@ -125,7 +97,7 @@ function waitForLauncher(state: MessagingState, row: StoredDelivery, refusal: La
  * its outcome is written. That is what lets a restart retry a held or queued row but never one in this state.
  *
  * The baseline is taken again here, just before the paste, from the file the seat writes now
- * (docs/cli-reference.md §4.4). Every copy of the message in that file at this moment is an older one, since
+ * (docs/cli-reference.md). Every copy of the message in that file at this moment is an older one, since
  * the row is pasted only after this write. So a seat that started a new session (`/clear`) after the send has
  * its baseline read from the new file the paste lands in, never from the old file's size, and a seat with no
  * transcript at the send takes one now when it can be found. A transcript that cannot be found or read here
@@ -203,15 +175,11 @@ function passGates(state: MessagingState, row: StoredDelivery, failures: unknown
     row.recipientEpisode !== undefined &&
     state.submit.isReconnecting?.(row.recipient, row.recipientEpisode) === true
   ) {
-    if (isCurrentRecipient(state.submit, row)) {
-      waitFor(state, row, "seat-reconnecting");
+    const waitedMs = waitFor(state, row, "seat-reconnecting");
+    // A recipient that is not there yet may never come: past the window the row fails below.
+    if (isCurrentRecipient(state.submit, row) || waitedMs < state.inputWaitWindowMs) {
       return { kind: "paused" };
     }
-    return waitWithin(state, row, {
-      reason: "seat-reconnecting",
-      windowMs: state.inputWaitWindowMs,
-      failure: { reason: "seat gone" },
-    });
   }
   if (!isCurrentRecipient(state.submit, row)) {
     refuse(state, row, { reason: "seat gone" });
@@ -228,11 +196,11 @@ function passGates(state: MessagingState, row: StoredDelivery, failures: unknown
     return { kind: "settled" };
   }
   const probe = probeModal(state, row.recipient);
-  if (probe.kind === "failed") {
+  if (probe.kind === "modal-probe-failed") {
     failures.push(probe.error);
   }
   if (probe.kind !== "clear") {
-    return holdForModal(state, row, holdCauseOf(probe));
+    return holdForModal(state, row, probe.kind);
   }
   if (!(state.submit.isInputShown?.(row.recipient) ?? true)) {
     // Nothing was typed, and a program slow to start draws its box when it can: a seat that ends settles the row.
@@ -274,7 +242,7 @@ function takeTurn(state: MessagingState, listed: StoredDelivery, failures: unkno
   if (gated.kind === "settled") {
     return Promise.resolve("passed");
   }
-  if (row.delivery === "channel") {
+  if (gated.send !== undefined) {
     return deliverOverChannel(state, gated.row, { failures, send: gated.send, heldSince: row.heldAt });
   }
   return paste(state, gated.row, { failures });
@@ -284,7 +252,7 @@ function takeTurn(state: MessagingState, listed: StoredDelivery, failures: unkno
  * One seat/route lane's rows, one after another in enqueue order: the held rows and the queued ones, each list already
  * oldest first, merged by when they were enqueued (a stable sort keeps a held row first on a tie). The lane
  * stops at the first row its turn leaves before the paste, held for a modal or left as it was by a failure,
- * so no newer row is ever pasted ahead of it (docs/cli-reference.md §6); the rows behind it wait for the next
+ * so no newer row is ever pasted ahead of it (docs/cli-reference.md); the rows behind it wait for the next
  * look. A row that settles, failed included, does not stop them. The lane resolves with every failure and
  * never rejects.
  */

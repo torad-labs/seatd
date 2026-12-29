@@ -16,7 +16,7 @@ import {
 } from "./spawn-options.ts";
 import { readSpawnResult, type SpawnResult } from "./verb-results-spawn.ts";
 import type { VerbShape as RespawnVerbShape } from "./verb-set.types.ts";
-import type { VerbSpec } from "./verb-spec.ts";
+import { CORE_VERB_ACCESS, type VerbSpec } from "./verb-spec.ts";
 
 declare module "./verb-set.types.ts" {
   interface VerbShapes {
@@ -89,20 +89,14 @@ export function parseRespawn(args: JsonObject | undefined): ParseResult<RespawnA
 
 /** As `spawn`: the host, a role and a seat may call it; an attach principal may not. */
 export const RESPAWN_VERB: VerbSpec<RespawnArguments, SpawnResult> = {
-  access: {
-    callers: "everyone",
-    attach: "never",
-    web: "control",
-    mode: "exclusive",
-    targetRelations: ["owned-child", "granted"],
-  },
+  access: CORE_VERB_ACCESS.exclusiveChild,
   waits: false,
   targetArgument: "seat",
   capability: SPAWN_OPTIONS_CAPABILITY,
   addedCapabilities: [
-    { capability: SPAWN_OPTIONS_CAPABILITY, place: CAPABILITY_PLACE, optIn: undefined },
-    { capability: SPAWN_GRID_CAPABILITY, place: GRID_CAPABILITY_PLACE, optIn: undefined },
-    { capability: SPAWN_DETACHED_CAPABILITY, place: DETACHED_CAPABILITY_PLACE, optIn: undefined },
+    { capability: SPAWN_OPTIONS_CAPABILITY, place: CAPABILITY_PLACE },
+    { capability: SPAWN_GRID_CAPABILITY, place: GRID_CAPABILITY_PLACE },
+    { capability: SPAWN_DETACHED_CAPABILITY, place: DETACHED_CAPABILITY_PLACE },
   ],
   parseArguments: parseRespawn,
   readResult: readSpawnResult,

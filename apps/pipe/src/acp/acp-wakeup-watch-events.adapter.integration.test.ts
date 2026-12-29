@@ -23,10 +23,6 @@ const SLEEP_MS = 20;
 /** How long a line written while the watch may not be live yet waits for it before another is written: a cadence. */
 const LIVE_RETRY_MS = 200;
 
-async function removeTempDir(dir: string): Promise<void> {
-  await Bun.$`rm -rf ${dir}`.quiet();
-}
-
 /**
  * Appends a line to the transcript, again each `LIVE_RETRY_MS`, until the watch delivers one, and answers the
  * transcript as it then stands. With the fallback poll a minute away, only the watch can deliver it. There is no
@@ -98,6 +94,6 @@ test("delivers appended and atomically replaced lines via fs.watch without waiti
     expect(steps[seen + 1]).toMatchObject({ kind: "planner", content: "After atomic rename" });
   } finally {
     watcher.stop();
-    await removeTempDir(root);
+    await Bun.$`rm -rf ${root}`.quiet();
   }
 });

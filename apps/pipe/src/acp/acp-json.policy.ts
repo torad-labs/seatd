@@ -10,10 +10,7 @@ function isJsonRecord(value: JsonValue | unknown): value is JsonRecord {
 }
 
 function stringField(record: JsonRecord | undefined, key: string): string | undefined {
-  if (record === undefined) {
-    return undefined;
-  }
-  const raw = record[key];
+  const raw = record?.[key];
   if (typeof raw === "string") {
     return raw;
   }
@@ -21,10 +18,7 @@ function stringField(record: JsonRecord | undefined, key: string): string | unde
 }
 
 function numberField(record: JsonRecord | undefined, key: string): number | undefined {
-  if (record === undefined) {
-    return undefined;
-  }
-  const raw = record[key];
+  const raw = record?.[key];
   if (typeof raw === "number" && Number.isFinite(raw)) {
     return raw;
   }
@@ -32,10 +26,7 @@ function numberField(record: JsonRecord | undefined, key: string): number | unde
 }
 
 function arrayField(record: JsonRecord | undefined, key: string): readonly JsonValue[] {
-  if (record === undefined) {
-    return [];
-  }
-  const raw = record[key];
+  const raw = record?.[key];
   if (Array.isArray(raw)) {
     return raw;
   }
@@ -43,10 +34,7 @@ function arrayField(record: JsonRecord | undefined, key: string): readonly JsonV
 }
 
 function recordField(record: JsonRecord | undefined, key: string): JsonRecord | undefined {
-  if (record === undefined) {
-    return undefined;
-  }
-  const raw = record[key];
+  const raw = record?.[key];
   if (isJsonRecord(raw)) {
     return raw;
   }

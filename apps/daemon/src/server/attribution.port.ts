@@ -19,11 +19,10 @@ export interface AttributionRequest {
 }
 
 /**
- * What the server needs to attribute a human attach write. Declared here in the
- * server's own words (05-ports.md): the verb handler journals the mint identity
- * and byte count before the PTY write, and the repository only stores what the
- * writer gives it. A throw means the journal could not be written and the write
- * must be refused.
+ * What the server needs to attribute a human attach write. Declared here in the server's own words:
+ * the verb handler journals the mint identity and byte count before the PTY write, and the
+ * repository only stores what the writer gives it. A throw means the journal could not be written
+ * and the write must be refused.
  */
 export interface ServerAttribution {
   recordAttachWrite(request: AttributionRequest): void;

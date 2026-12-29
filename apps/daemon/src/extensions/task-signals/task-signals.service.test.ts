@@ -1,9 +1,9 @@
 import { expect, test } from "bun:test";
+import { createManualClock } from "@seatd/host/manual-clock.memory";
 import type { JsonObject } from "@seatd/protocol/json-value.types";
 import type { ParseResult } from "@seatd/protocol/protocol-result";
 import { TASK_KEYS } from "@seatd/protocol/task-signals";
 import type { ExitedSeatFacts } from "#features/seats/seat.service.ts";
-import { createManualClock } from "#kernel/manual-clock.memory.ts";
 import { parseSeatId } from "#kernel/seat-id.ts";
 import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
 import type { ExtensionVerb, ExtensionWaits } from "#server/verb-extension.port.ts";
@@ -16,9 +16,8 @@ const waits: ExtensionWaits = {
   seat: (seat: SeatName) =>
     Promise.resolve({
       kind: "met",
-      view: { seat, state: "running", pid: 1, episodeLabel: undefined, exit: undefined },
+      view: { seat, state: "running" },
     }),
-  screen: () => Promise.reject(new Error("no screen view")),
 };
 
 interface Scene {

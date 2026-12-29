@@ -76,7 +76,7 @@ function isSettled(state: AcpSessionState, live: LiveSession): boolean {
 
 /** What `agy` says next is a message of its own, and what it said before is no part of the turn's reply. */
 function startReply(state: AcpSessionState, live: LiveSession): void {
-  live.drawer.flushOpenMessage("pause_turn");
+  live.drawer.flushOpenMessage();
   state.interaction.restartReply(live.connection, "");
   state.hookState.lastAssistantText = "";
 }

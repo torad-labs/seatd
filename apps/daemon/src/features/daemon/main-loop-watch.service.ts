@@ -6,7 +6,7 @@ import type { DaemonServer } from "./daemon-server.port.ts";
 import { LATE_LOOP_MS, lateLoopLine, verbsOver } from "./late-loop.policy.ts";
 
 /*
- * The watch on the daemon's main loop (docs/agent-integration.md, section 10.1). A timer on the loop fires every TICK_MS, and
+ * The watch on the daemon's main loop. A timer on the loop fires every TICK_MS, and
  * each time it notes when it ran and which verbs had entered. A tick that runs more than LATE_LOOP_MS after it was
  * due means the loop was held that long, by work that did not yield or by the process being stopped: once the loop
  * runs again, the tick writes one warning that says how late it ran, the verbs in flight over that stretch, and how

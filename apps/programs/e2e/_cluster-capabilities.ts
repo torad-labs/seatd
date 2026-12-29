@@ -10,35 +10,22 @@ const toolCommand: PayloadSchema = {
   properties: { id: { type: "string" }, request: { type: "object" } },
 };
 
-const checkerCatalog: AdapterCatalog = {
-  adapter: "gate1-checker",
-  revision: "1",
-  interfaces: ["example/gate1-checker@1"],
-  evidenceKinds: ["protocol"],
-  actions: { verify: toolCommand, closeChecker: toolCommand },
-  facts: {
-    application: {
-      type: "object",
-      required: ["id", "receipt"],
-      properties: { id: { type: "string" }, receipt: { type: "object" } },
-    },
-  },
+const appFact: PayloadSchema = {
+  type: "object",
+  required: ["id", "receipt"],
+  properties: { id: { type: "string" }, receipt: { type: "object" } },
 };
 
-const buildsCatalog: AdapterCatalog = {
-  adapter: "gate1-builds",
-  revision: "1",
-  interfaces: ["example/gate1-builds@1"],
-  evidenceKinds: ["protocol"],
-  actions: { compile: toolCommand },
-  facts: {
-    application: {
-      type: "object",
-      required: ["id", "receipt"],
-      properties: { id: { type: "string" }, receipt: { type: "object" } },
-    },
-  },
-};
+function toolCatalog(adapter: string, actions: readonly string[]): AdapterCatalog {
+  return {
+    adapter,
+    revision: "1",
+    interfaces: [`example/${adapter}@1`],
+    evidenceKinds: ["protocol"],
+    actions: Object.fromEntries(actions.map((name) => [name, toolCommand])),
+    facts: { application: appFact },
+  };
+}
 
 const agentCatalog: AdapterCatalog = {
   adapter: "agent-turn:gate1-agent",
@@ -69,36 +56,66 @@ const agentCatalog: AdapterCatalog = {
       required: ["id", "turnId", "outcome", "generation"],
       properties: { id: { type: "string" }, turnId: { type: "string" }, outcome: { type: "string" } },
     },
-    application: {
-      type: "object",
-      required: ["id", "receipt"],
-      properties: { id: { type: "string" }, receipt: { type: "object" } },
-    },
+    application: appFact,
   },
 };
 
-interface ToolFrame {
-  readonly sequence: number;
-  readonly generation: number;
-  readonly kind: string;
-  readonly action: {
-    readonly id: string;
-    readonly name: string;
-    readonly payload: { readonly id: string; readonly request: Request };
-  };
-  readonly chunk: string;
+interface ToolAction {
+  readonly id: string;
+  readonly name: string;
+  readonly payload: { readonly id: string; readonly request: Request };
 }
 
-interface AgentFrame {
+interface AgentAction {
+  readonly id: string;
+  readonly name: string;
+  readonly payload: { readonly brief: string };
+}
+
+/** Where a result was read: the frame it came in, and how many facts that frame already gave. */
+interface FactPlace {
   readonly sequence: number;
   readonly generation: number;
-  readonly kind: string;
-  readonly action: {
-    readonly id: string;
-    readonly name: string;
-    readonly payload: { readonly brief: string };
-  };
-  readonly chunk: string;
+  readonly index: number;
+}
+
+interface Mapping<Action, Result> {
+  /** What the native process is told of an action, as one JSON line. */
+  inputOf(action: Action): unknown;
+  /** The facts in one JSON line of the native process. */
+  factsOf(result: Result, place: FactPlace): readonly unknown[];
+}
+
+/** An executable adapter: it introduces its catalog, then answers each frame with input and facts. */
+async function runAdapter<Action, Result>(
+  catalog: AdapterCatalog,
+  { inputOf, factsOf }: Mapping<Action, Result>,
+): Promise<void> {
+  await Bun.stdout.write(`${JSON.stringify(catalog)}\n`);
+  let tail = "";
+  for await (const line of console) {
+    const frame: {
+      readonly sequence: number;
+      readonly generation: number;
+      readonly kind: string;
+      readonly action: Action;
+      readonly chunk: string;
+    } = JSON.parse(line);
+    const { sequence, generation } = frame;
+    const input: string[] = [];
+    if (frame.kind === "action") {
+      input.push(`${JSON.stringify(inputOf(frame.action))}\n`);
+    }
+    const facts: unknown[] = [];
+    if (frame.kind === "output") {
+      const lines = (tail + frame.chunk).split("\n");
+      tail = lines.pop() ?? "";
+      for (const result of lines) {
+        facts.push(...factsOf(JSON.parse(result), { sequence, generation, index: facts.length }));
+      }
+    }
+    await Bun.stdout.write(`${JSON.stringify({ sequence, input, facts, outcome: "accepted" })}\n`);
+  }
 }
 
 async function readPriorText(path: string): Promise<string> {
@@ -108,35 +125,21 @@ async function readPriorText(path: string): Promise<string> {
   return "";
 }
 
-async function runToolAdapter(catalog: AdapterCatalog, prefix: string): Promise<void> {
-  await Bun.stdout.write(`${JSON.stringify(catalog)}\n`);
-  let tail = "";
-  for await (const line of console) {
-    const frame: ToolFrame = JSON.parse(line);
-    const { sequence, generation } = frame;
-    const input: string[] = [];
-    if (frame.kind === "action") {
-      input.push(`${JSON.stringify(frame.action.payload)}\n`);
-    }
-    const facts: unknown[] = [];
-    if (frame.kind === "output") {
-      const lines = (tail + frame.chunk).split("\n");
-      tail = lines.pop() ?? "";
-      for (const result of lines) {
-        const payload: unknown = JSON.parse(result);
-        facts.push({
-          id: `${prefix}-${sequence}-${facts.length}`,
-          generation,
-          revision: catalog.revision,
-          parents: [],
-          evidence: "protocol",
-          name: "application",
-          payload,
-        });
-      }
-    }
-    await Bun.stdout.write(`${JSON.stringify({ sequence, input, facts, outcome: "accepted" })}\n`);
-  }
+function deliveryOf({ payload }: ToolAction): unknown {
+  return payload;
+}
+
+async function runToolAdapter(
+  catalog: AdapterCatalog,
+  prefix: string,
+  inputOf: (action: ToolAction) => unknown = deliveryOf,
+): Promise<void> {
+  await runAdapter(catalog, {
+    inputOf,
+    factsOf: (payload: Record<string, unknown>, { sequence, generation, index }: FactPlace) => [
+      makeFact(`${prefix}-${sequence}-${index}`, "application", { generation, payload }),
+    ],
+  });
 }
 
 async function runToolProcess(
@@ -179,12 +182,17 @@ function makeFact(
   };
 }
 
+/** A turn as the native process of an agent reports it. */
+interface AgentTurn {
+  readonly id: string;
+  readonly turnId: string;
+  readonly brief: string;
+}
+
 function agentTurnFacts(
-  msg: { readonly id: string; readonly turnId: string; readonly brief: string },
-  options: { readonly sequence: number; readonly generation: number; readonly index: number },
+  { id, turnId, brief }: AgentTurn,
+  { sequence, generation, index }: FactPlace,
 ): unknown[] {
-  const { id, turnId, brief } = msg;
-  const { sequence, generation, index } = options;
   const usage = { quantity: 10, unit: "tokens", measurement: "exact" };
   const summary = `done:${brief}`;
   return [
@@ -232,34 +240,22 @@ function agentTurnFacts(
   ];
 }
 
-async function runAgentAdapter(): Promise<void> {
-  await Bun.stdout.write(`${JSON.stringify(agentCatalog)}\n`);
-  let tail = "";
-  for await (const line of console) {
-    const frame: AgentFrame = JSON.parse(line);
-    const { sequence, generation } = frame;
-    const input: string[] = [];
-    if (frame.kind === "action") {
-      input.push(`${JSON.stringify({ id: frame.action.id, brief: frame.action.payload.brief })}\n`);
-    }
-    const facts: unknown[] = [];
-    if (frame.kind === "output") {
-      const lines = (tail + frame.chunk).split("\n");
-      tail = lines.pop() ?? "";
-      for (const raw of lines) {
-        facts.push(...agentTurnFacts(JSON.parse(raw), { sequence, generation, index: facts.length }));
-      }
-    }
-    await Bun.stdout.write(`${JSON.stringify({ sequence, input, facts, outcome: "accepted" })}\n`);
-  }
+async function runAgentAdapter<Result>(
+  catalog: AdapterCatalog,
+  factsOf: Mapping<AgentAction, Result>["factsOf"],
+): Promise<void> {
+  await runAdapter(catalog, {
+    inputOf: ({ id, payload }: AgentAction) => ({ id, brief: payload.brief }),
+    factsOf,
+  });
 }
 
-async function runAgentProcess(ledgerPath: string): Promise<void> {
+async function runAgentProcess(ledgerPath: string, prefix: string): Promise<void> {
   let count = 0;
   for await (const line of console) {
     const { id, brief }: { readonly id: string; readonly brief: string } = JSON.parse(line);
     count += 1;
-    const turnId = `turn-${count}`;
+    const turnId = `${prefix}-${count}`;
     const prior = await readPriorText(ledgerPath);
     await Bun.write(ledgerPath, `${prior}${JSON.stringify({ turnId, brief })}\n`);
     await Bun.stdout.write(`${JSON.stringify({ id, turnId, brief })}\n`);
@@ -269,7 +265,7 @@ async function runAgentProcess(ledgerPath: string): Promise<void> {
 if (Bun.main === PEER) {
   const [, , mode, ledgerPath] = process.argv;
   if (mode === "checker-adapter") {
-    await runToolAdapter(checkerCatalog, "checker");
+    await runToolAdapter(toolCatalog("gate1-checker", ["verify", "closeChecker"]), "checker");
   } else if (mode === "checker-proc" && ledgerPath !== undefined) {
     await runToolProcess(ledgerPath, "chk", (action) => {
       if (action.endsWith("closeChecker")) {
@@ -278,15 +274,26 @@ if (Bun.main === PEER) {
       return "checker.verified";
     });
   } else if (mode === "builds-adapter") {
-    await runToolAdapter(buildsCatalog, "builds");
+    await runToolAdapter(toolCatalog("gate1-builds", ["compile"]), "builds");
   } else if (mode === "builds-proc" && ledgerPath !== undefined) {
     await runToolProcess(ledgerPath, "bld", () => "build.compiled");
   } else if (mode === "agent-adapter") {
-    await runAgentAdapter();
+    await runAgentAdapter(agentCatalog, agentTurnFacts);
   } else if (mode === "agent-proc" && ledgerPath !== undefined) {
-    await runAgentProcess(ledgerPath);
+    await runAgentProcess(ledgerPath, "turn");
   }
 }
 
-export type { AgentFrame };
-export { agentCatalog, makeFact, PEER, readPriorText };
+export type { AgentAction, AgentTurn, FactPlace, ToolAction };
+export {
+  agentCatalog,
+  appFact,
+  makeFact,
+  PEER,
+  readPriorText,
+  runAdapter,
+  runAgentAdapter,
+  runAgentProcess,
+  runToolAdapter,
+  toolCatalog,
+};

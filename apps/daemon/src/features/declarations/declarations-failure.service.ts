@@ -1,6 +1,6 @@
-import { newSeatNameRefusalReason, type SeatName } from "#kernel/seat-name.ts";
+import { newSeatNameRefusalReason, type SeatGone, type SeatName } from "#kernel/seat-name.ts";
 import type { CorruptDeclaration } from "./declaration.types.ts";
-import type { SeatGone, SeatStartFailure } from "./seat-control.port.ts";
+import type { SeatStartFailure } from "./seat-control.port.ts";
 
 type DeclarationsFailure =
   | { readonly kind: "malformed"; readonly reason: string }
@@ -19,8 +19,6 @@ function startFailureReason(failure: DeclarationsFailure): string {
   switch (failure.kind) {
     case "alreadyLive":
       return "seat already spawned";
-    case "notDeclared":
-      return "not declared";
     case "labelTaken":
       return `label taken: ${failure.label}`;
     case "capacityExhausted":

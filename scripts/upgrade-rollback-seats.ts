@@ -6,9 +6,8 @@
 import type { SeatdClient } from "../packages/client/src/seatd-client.ts";
 import { SPAWN_DETACHED_CAPABILITY } from "../packages/protocol/src/spawn-options.ts";
 import { readSpawnResult } from "../packages/protocol/src/verb-results-spawn.ts";
+import { waitFor } from "./systemd-acceptance/systemd-scope-rig.ts";
 
-const WAIT_MS = 20_000;
-const POLL_MS = 50;
 const NEWLINE = "\n";
 
 /** The folder a run keeps its seats' files under, and how many seats it launches. */
@@ -31,33 +30,13 @@ async function fileHolds(
   options: { readonly seat: string; readonly expected: readonly string[] },
 ): Promise<void> {
   const { seat, expected } = options;
-  await until(
-    async () => {
-      const lines = (await textOf(linesFile(run, seat))).split(NEWLINE).filter((line) => line.length > 0);
-      if (lines.length > expected.length || lines.some((line, index) => line !== expected[index])) {
-        throw new Error(`${seat}'s file reads [${lines.join(", ")}], not [${expected.join(", ")}]`);
-      }
-      return lines.length === expected.length || undefined;
-    },
-    `${seat}'s file to read [${expected.join(", ")}]`,
-  );
-}
-
-/** Polls `read` until it answers, or throws once the wait runs out. */
-export async function until<T>(read: () => Promise<T | undefined>, what: string): Promise<T> {
-  const deadline = Date.now() + WAIT_MS;
-  const attempt = async (): Promise<T> => {
-    const value = await read();
-    if (value !== undefined) {
-      return value;
+  await waitFor(`${seat}'s file to read [${expected.join(", ")}]`, async () => {
+    const lines = (await textOf(linesFile(run, seat))).split(NEWLINE).filter((line) => line.length > 0);
+    if (lines.length > expected.length || lines.some((line, index) => line !== expected[index])) {
+      throw new Error(`${seat}'s file reads [${lines.join(", ")}], not [${expected.join(", ")}]`);
     }
-    if (Date.now() > deadline) {
-      throw new Error(`Timed out waiting for ${what}`);
-    }
-    await Bun.sleep(POLL_MS);
-    return await attempt();
-  };
-  return await attempt();
+    return lines.length === expected.length || undefined;
+  });
 }
 
 /** A file's text, or nothing while it has not been written yet. */
@@ -138,12 +117,12 @@ export async function seatsHold(
   const startedAt = performance.now();
   await Promise.all(
     [...fleet.pids].map(([seat, pid]) =>
-      until(async () => {
+      waitFor(`${seat} with pid ${pid}`, async () => {
         const status = await host.status(seat);
         return (
           (status.ok && status.value.process.pid === pid && !status.value.process.hasExited) || undefined
         );
-      }, `${seat} with pid ${pid}`),
+      }),
     ),
   );
   const backMs = Math.round(performance.now() - startedAt);

@@ -4,34 +4,18 @@ import { unsupportedReplyOf } from "../acp/acp-desktop-commands.policy.ts";
 import { isSessionRequest } from "../acp/acp-record-actions.policy.ts";
 import type { DesktopHost, PendingControl } from "./desktop-translator.types.ts";
 import { controlErrorFrame, controlOkFrame } from "./desktop-translator-replies.policy.ts";
-import { unrunMessageFrame } from "./desktop-translator-turn.policy.ts";
 import { unrunMessage } from "./desktop-translator-turns.service.ts";
 import { framedWire, refusalOf } from "./translator-wire.policy.ts";
 
 /* What became of what Desktop asked or sent, told to it once: whatever got no further is said to have not. */
 
-/** A `/clear` that will not happen ends as any message no turn ran, and so does each that joined it. */
-function refusedClear(host: DesktopHost, error: string): string[] {
-  const { pendingClear } = host;
-  if (pendingClear === undefined) {
-    return [];
-  }
-  host.pendingClear = undefined;
-  return [pendingClear, ...host.joinedClears.splice(0)].map(({ uuid }) =>
-    unrunMessageFrame(host.sessionId, { uuid, error }, { uuid: host.nextUuid() }),
-  );
-}
-
 /** Everything Desktop asked that has no answer yet is answered, as nobody will answer it later. */
 function refusePendingControls(host: DesktopHost, error: string): string[] {
-  const frames: string[] = [];
-  for (const { requestId, subtype } of host.pendingControls.values()) {
-    if (subtype !== "clear") {
-      frames.push(controlErrorFrame(requestId, error));
-    }
-  }
+  const frames = Array.from(host.pendingControls.values(), ({ requestId }) =>
+    controlErrorFrame(requestId, error),
+  );
   host.pendingControls.clear();
-  return [...frames, ...refusedClear(host, error)];
+  return frames;
 }
 
 /** Takes in a setting that is now in force. What Desktop is told of it. */
@@ -75,12 +59,6 @@ function handleDesktopControlOutcome(
   }
   host.pendingControls.delete(receipt.id);
   const isFailed = receipt.outcome === "refused";
-  if (pending.subtype === "clear") {
-    if (isFailed) {
-      return refusedClear(host, error);
-    }
-    return [];
-  }
   if (isFailed && pending.isUnsupported === true) {
     return [framedWire(unsupportedReplyOf(pending.requestId, error))];
   }
@@ -90,4 +68,4 @@ function handleDesktopControlOutcome(
   return [controlOkFrame(pending.requestId, settled(host, pending))];
 }
 
-export { handleDesktopControlOutcome, refusedClear, refusePendingControls };
+export { handleDesktopControlOutcome, refusePendingControls };

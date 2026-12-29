@@ -57,8 +57,7 @@ function admitMessage(deps: DoneMessagesDeps, message: MessageAdmission): string
 
 /**
  * The latest message accepted for a run defines its current work: one with a work id makes that work current, and
- * one without clears it. A message pinned to another run changes nothing here, and a message bound once is never
- * bound again, so nothing moves the work back.
+ * one without clears it. A message pinned to another run changes nothing here.
  */
 function noteMessage(deps: DoneMessagesDeps, sent: AcceptedMessage): void {
   const run = deps.runs.liveRun(sent.seat);
@@ -77,10 +76,8 @@ function noteMessage(deps: DoneMessagesDeps, sent: AcceptedMessage): void {
     deps.results.clearWork(run.episode);
     return;
   }
-  if (deps.results.workOfMessage(sent.messageId) === undefined) {
-    const { workId, messageId } = sent;
-    deps.results.setWork({ episode: run.episode, workId, messageId, setAt: deps.clock.now() });
-  }
+  const { workId, messageId } = sent;
+  deps.results.setWork({ episode: run.episode, workId, messageId, setAt: deps.clock.now() });
 }
 
 export type { AcceptedMessage, MessageAdmission };

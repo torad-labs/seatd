@@ -1,5 +1,5 @@
 import { afterAll, expect, test } from "bun:test";
-import { CARRIED_TEST_MS, listedNow, lose, lostWithCommand } from "./_acp-carried-rows-scene.ts";
+import { CARRIED_TEST_MS, listedNow, lose, lostWithCommand, SETTLE_MS } from "./_acp-carried-rows-scene.ts";
 import { intentLeftIn } from "./_acp-launch-stops-scene.ts";
 import { isProcessRunning } from "./_acp-launch-witness-scene.ts";
 import { type End, endEach, endOwned } from "./_acp-owned-processes.ts";
@@ -18,9 +18,6 @@ import { recordField, stringField } from "./acp-json.policy.ts";
  */
 
 afterAll(endOwned);
-
-/** Long enough for a signal that was sent to have ended the shell. */
-const SETTLE_MS = 300;
 
 test(
   "a Stop refused with no agy open lists the session's own schedule beside the still-running carried row",

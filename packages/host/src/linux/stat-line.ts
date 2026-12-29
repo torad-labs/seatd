@@ -1,4 +1,4 @@
-import type { ProcessFact, Read, RunState } from "../process-facts.port.ts";
+import { type ProcessFact, type Read, type RunState, unreadable } from "../process-facts.port.ts";
 import { type ProcessStart, parseProcessStart } from "../process-start.ts";
 
 /*
@@ -42,10 +42,6 @@ const RUN_STATES: ReadonlyMap<string, RunState | "gone"> = new Map([
   ["X", "gone"],
   ["x", "gone"],
 ]);
-
-function unreadable<Value>(reason: string): Read<Value> {
-  return { kind: "unreadable", reason };
-}
 
 /** The device number as stat(2) gives it in `rdev`, so a terminal's holder can compare the two. */
 function unsignedDevice(printed: number): number {
@@ -157,16 +153,13 @@ function isExitedLine(line: string): boolean {
   return fields[0] === ZOMBIE && threads === LAST_THREAD;
 }
 
-/** The ticks of user and system CPU time a stat line names, or undefined when it names none. */
-function ticksOf(line: string): { readonly user: number; readonly system: number } | undefined {
+/** The ticks of user and system CPU time a stat line `factOf` read names. */
+function ticksOf(line: string): { readonly user: number; readonly system: number } {
   const fields = line
     .slice(line.lastIndexOf(") ") + 2)
     .trim()
     .split(WHITESPACE);
-  const [user, system] = numbersAt(fields, [USER_TICKS, SYSTEM_TICKS]) ?? [];
-  if (user === undefined || system === undefined) {
-    return undefined;
-  }
+  const [user = 0, system = 0] = numbersAt(fields, [USER_TICKS, SYSTEM_TICKS]) ?? [];
   return { user, system };
 }
 

@@ -1,5 +1,5 @@
-import { changed } from "../src/run/endpoint-wait.adapter.ts";
 import type { Request } from "../src/run/reactions.policy.ts";
+import { waitForRelease } from "./_batch-peer.ts";
 
 const peer: string = import.meta.path;
 const limitMs = 60_000;
@@ -24,15 +24,7 @@ async function respond(home: string, message: Message): Promise<void> {
   const { head } = args;
   await Bun.write(`${home}/${head}-${crypto.randomUUID()}.applied`, id);
   if (head === "old") {
-    await changed(
-      home,
-      { signal: new AbortController().signal, deadline: Date.now() + limitMs },
-      async () => {
-        if (await Bun.file(`${home}/release`).exists()) {
-          return true;
-        }
-      },
-    );
+    await waitForRelease(home, "release", limitMs);
   }
   let outcome = "Reviewed";
   if (head === "ready") {

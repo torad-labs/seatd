@@ -10,6 +10,7 @@ import type { TerminalWaitObservation } from "#features/terminals/terminal-wait.
 import {
   allocationIsCurrent,
   type BoundedAllocation,
+  describeError,
   type TerminalAllocation,
 } from "./terminal-allocation.adapter.ts";
 import { samePeer, terminalPeerLoadFailure } from "./terminal-peer.adapter.ts";
@@ -18,16 +19,6 @@ const BUDGET_MS = 100;
 const ELF_HEADER_BYTES = 64;
 /** `syscall` and `wchan` are one short line each; nothing past this is read. */
 const MAX_PROC_BYTES = 4096;
-
-function describeError(error: unknown): string {
-  if (error instanceof Error) {
-    if ("code" in error && typeof error.code === "string") {
-      return `${error.code}: ${error.message}`;
-    }
-    return error.message;
-  }
-  return String(error);
-}
 
 function unknownWait(reason: string): TerminalWaitObservation {
   return { sampledAt: Date.now(), hasTerminalInputWait: false, cpuTicks: null, reason };

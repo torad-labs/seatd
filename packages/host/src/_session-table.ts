@@ -1,15 +1,15 @@
+import { startOf } from "./_start-of.ts";
 import {
   createProcessFactsMemory,
   type MemoryProcess,
   type ProcessFactsMemory,
 } from "./process-facts.memory.ts";
 import type { ProcessFact } from "./process-facts.port.ts";
-import { parseProcessStart } from "./process-start.ts";
 import { SCOPE_GROUP_VARIABLE, SCOPE_VARIABLE } from "./scope-variables.ts";
 
 /*
- * A scripted process table for session containment's tests (.dev/plans/macos-support, milestone 10): processes put by
- * pid, parent, terminal and placement, over the memory ProcessFacts.
+ * A scripted process table for session containment's tests: processes put by pid, parent, terminal and placement,
+ * over the memory ProcessFacts.
  */
 
 /** The table's first process, every orphan's parent: the init of the table. */
@@ -41,14 +41,6 @@ interface SessionTable {
   restart(pid: number): void;
 }
 
-function startOf(count: number): ProcessFact["start"] {
-  const start = parseProcessStart(String(FIRST_START + count));
-  if (start === undefined) {
-    throw new Error("the table's clock gave no start");
-  }
-  return start;
-}
-
 function createSessionTable(): SessionTable {
   const facts = createProcessFactsMemory();
   let made = 0;
@@ -57,7 +49,7 @@ function createSessionTable(): SessionTable {
     const terminal = scripted.terminal ?? 0;
     return {
       pid: scripted.pid,
-      start: startOf(made),
+      start: startOf(String(FIRST_START + made)),
       parent: scripted.parent ?? INIT,
       group: scripted.pid,
       terminal,
@@ -104,5 +96,5 @@ function createSessionTable(): SessionTable {
   };
 }
 
-export type { Scripted, SessionTable };
-export { createSessionTable, INIT };
+export type { SessionTable };
+export { createSessionTable };

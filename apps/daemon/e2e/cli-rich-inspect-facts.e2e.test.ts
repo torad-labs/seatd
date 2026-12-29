@@ -1,6 +1,16 @@
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "@seatd/host/_seated-tests";
+import { envOf } from "../../cli/src/style/_env-of.ts";
 import { startOf } from "./_process-reads.ts";
-import { envOf, hasEscape, hasSgr, linesOf, type RichWorld, richWorld, stripEscapes } from "./_rich-cli.ts";
+import {
+  hasEscape,
+  hasSgr,
+  isAligned,
+  linesOf,
+  lineWith,
+  type RichWorld,
+  richWorld,
+  rowsOf,
+} from "./_rich-cli.ts";
 import { untilScreenShows } from "./_rich-screen.ts";
 
 /*
@@ -17,8 +27,6 @@ const ESC = "\u001b";
 const SGR = { green: `${ESC}[32m`, bold: `${ESC}[1m` } as const;
 const JSON_COLUMNS = 40;
 const FIRST_NON_ASCII = 0x80;
-/** A panel row, or a row under a heading: its label, two spaces or more, and where its value begins. */
-const ROW = /^(?<lead>│ | {2})(?<label>[a-z][a-z ]*?) {2,}(?=\S)/u;
 const SEAT_INFO_ROWS = ["state", "pid", "foreground", "viewers", "kept on exit", "output log"];
 const LAUNCH_ROWS = ["runs", "in", "started by", "started"];
 const VERSION_REACHABLE =
@@ -44,27 +52,6 @@ beforeAll(async () => {
 afterAll(async () => {
   await world.close();
 });
-
-/** The rows of the text as labels and the column each value begins at. */
-function rowsOf(text: string): { readonly label: string; readonly valueAt: number }[] {
-  return linesOf(stripEscapes(text)).flatMap((line) => {
-    const match = ROW.exec(line);
-    if (match?.groups?.label === undefined) {
-      return [];
-    }
-    return [{ label: match.groups.label, valueAt: match[0].length }];
-  });
-}
-
-/** The first line that holds the word, in the plain text. */
-function lineWith(text: string, word: string): string {
-  return linesOf(stripEscapes(text)).find((line) => line.includes(word)) ?? "";
-}
-
-/** Whether every row's value begins at one column. */
-function isAligned(text: string): boolean {
-  return new Set(rowsOf(text).map((row) => row.valueAt)).size === 1;
-}
 
 describe("seatInfo and seatProcessCheck show aligned labelled rows", () => {
   test("the live pid in seatInfo selects the same process in text and JSON checks", async () => {

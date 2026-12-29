@@ -2,8 +2,7 @@ import { expect, test } from "bun:test";
 import { DONE, FIRST_DELAY, gaveUp, type Scene, startSession } from "./_acp-backend-drop-scene.ts";
 import { emitText } from "./_acp-end-turn-helpers.ts";
 import { updateOf } from "./_acp-fake-connection.ts";
-import { promptsOf } from "./_acp-steer-read-scene.ts";
-import { readStepOf } from "./_acp-steer-scene.ts";
+import { promptCalls, readStepOf } from "./_acp-steer-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
 
 /*
@@ -31,7 +30,7 @@ const OWED = [
 
 /** The first message, with what came before it. */
 function handedTo(scene: Scene): string {
-  return JSON.stringify(promptsOf(scene.agy)[0]);
+  return JSON.stringify(promptCalls(scene.agy)[0]);
 }
 
 /** What the next session is handed, on what this one's transcript holds. */
@@ -63,7 +62,7 @@ async function failedOnFollowUp(scene: Scene): Promise<void> {
   scene.stdin.push({ type: "user", uuid: "second", message: { role: "user", content: SECOND } });
   await waitUntil(() => scene.harness.transcriptLines.join("").includes(SECOND));
   await scene.goOn();
-  await waitUntil(() => promptsOf(scene.agy).length === THIRD_PROMPT);
+  await waitUntil(() => promptCalls(scene.agy).length === THIRD_PROMPT);
   scene.wakeup.emit(readStepOf(scene.agy, THIRD_PROMPT));
   emitText(scene.agy, "Let me go on.");
   await waitUntil(() => JSON.stringify(scene.harness.emitted).includes("Let me go on."));

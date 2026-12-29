@@ -1,5 +1,6 @@
 import type { ProcessFacts } from "@seatd/host/process-facts.port";
-import type { ProcessObservation, ProcessOwner } from "./process-observation.types.ts";
+import type { SeatProcessObservation } from "#features/seats/seat-process-inspection.port.ts";
+import type { ProcessOwner } from "./process-observation.types.ts";
 
 const MAX_ROOT_IDENTITIES = 4096;
 const MAX_RETIREMENT_PROBES = 64;
@@ -94,7 +95,10 @@ function retain<Owner extends ProcessOwner, Answer extends SampledAnswer>(
 }
 
 /** The leader's identity in an ownership snapshot, the one every scan reads its leader into. */
-export function observedLeaderIdentity(answer: ProcessObservation, owner: ProcessOwner): string | undefined {
+export function observedLeaderIdentity(
+  answer: SeatProcessObservation,
+  owner: ProcessOwner,
+): string | undefined {
   if (answer.kind === "unknown") {
     return undefined;
   }

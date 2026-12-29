@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import type { ProcessEvent, ProcessEvents } from "@seatd/host/process-events.port";
 import type { ProcessEventsReply, ProcessEventsRequest, ToldProcess } from "@seatd/protocol/process-events";
+import { AT_ONCE } from "../pipe/_manual-pipe-timer.ts";
 import type { PipeTimer } from "../pipe/pipe-timer.service.ts";
 import { daemonProcessEvents } from "./daemon-process-events.service.ts";
 
@@ -8,15 +9,6 @@ const LAUNCHER = 10;
 const PROGRAM = 11;
 const HELPER = 12;
 const TOOL = 13;
-
-const AT_ONCE: PipeTimer = {
-  now: () => 0,
-  monotonicNow: () => 0,
-  after: (_milliseconds: number, fire: () => void): (() => void) => {
-    queueMicrotask(fire);
-    return (): void => undefined;
-  },
-};
 
 function started(pid: number, parent: number): ToldProcess {
   return { kind: "started", pid, parent, command: "sh", workDir: "/", at: 1 };

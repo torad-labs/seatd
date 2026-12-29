@@ -3,11 +3,8 @@ import { parseSeatId } from "./seat-id.ts";
 
 declare const seatNameBrand: unique symbol;
 
-const C0_CONTROL_END = 0x1f;
-const DELETE_CODE = 0x7f;
-const C1_CONTROL_START = 0x80;
-const C1_CONTROL_END = 0x9f;
-const COLON_CODE = 0x3a;
+/** A colon, or a control character: C0, DEL or C1. */
+const FORBIDDEN_PATTERN = /[\p{Cc}:]/u;
 
 /**
  * A UTF-16 surrogate that is not half of a pair. In `u` mode a pair reads as one code point past the
@@ -17,25 +14,14 @@ const LONE_SURROGATE_PATTERN = /\p{Cs}/u;
 
 const utf8 = new TextEncoder();
 
-function isForbiddenCode(code: number): boolean {
-  return (
-    code <= C0_CONTROL_END ||
-    code === DELETE_CODE ||
-    code === COLON_CODE ||
-    (code >= C1_CONTROL_START && code <= C1_CONTROL_END)
-  );
+function isSeatName(raw: string): raw is SeatName {
+  return raw.length > 0 && !FORBIDDEN_PATTERN.test(raw);
 }
 
-function isSeatName(raw: string): raw is SeatName {
-  if (raw.length === 0) {
-    return false;
-  }
-  for (let index = 0; index < raw.length; index += 1) {
-    if (isForbiddenCode(raw.charCodeAt(index))) {
-      return false;
-    }
-  }
-  return true;
+/** The seat has no process to take the request: it was never spawned, or it has exited. */
+export interface SeatGone {
+  readonly kind: "seatGone";
+  readonly seat: SeatName;
 }
 
 /** A seat's name, checked against the canonical label rules. Only `parseSeatName` makes one. */
@@ -48,7 +34,7 @@ export type SeatNameFailure =
 
 /**
  * The canonical label rules: not empty, no `:` (the attach principal's separator), no control
- * characters. Checked per UTF-16 code unit, as the legacy does (`server/auth/Auth.kt:61-76`).
+ * characters (`server/auth/Auth.kt:61-76`).
  */
 export function parseSeatName(raw: string): Result<SeatName, SeatNameFailure> {
   if (isSeatName(raw)) {
@@ -57,8 +43,7 @@ export function parseSeatName(raw: string): Result<SeatName, SeatNameFailure> {
   if (raw.length === 0) {
     return err({ kind: "empty" });
   }
-  const index = raw.split("").findIndex((unit) => isForbiddenCode(unit.charCodeAt(0)));
-  return err({ kind: "forbiddenCharacter", index });
+  return err({ kind: "forbiddenCharacter", index: raw.search(FORBIDDEN_PATTERN) });
 }
 
 /**

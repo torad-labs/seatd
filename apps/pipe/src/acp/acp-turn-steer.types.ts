@@ -1,4 +1,4 @@
-import type { AgentAnswer, AgyConnection, JsonRecord, WakeupTranscriptStep } from "./acp.types.ts";
+import type { AgentAnswer, AgyConnection, JsonRecord, ToolResultStep } from "./acp.types.ts";
 import type { PeerDelivery } from "./acp-peer.types.ts";
 import type { OwnPrompt } from "./acp-prompt-read-match.policy.ts";
 import type { PromptReads } from "./acp-prompt-reads.policy.ts";
@@ -90,12 +90,10 @@ interface OpenTool {
   readonly workflowKey?: string | undefined;
 }
 
-type BackgroundedStep = Extract<WakeupTranscriptStep, { readonly kind: "tool_result" }>;
-
 /** What ties a command `agy` sent to the background to its call (`acp-turn-background.service.ts`). */
 interface BackgroundTies {
   /** Tasks the launch witness ties to a call `agy` has not announced yet, by that call's id, with their result. */
-  readonly awaited: Map<string, BackgroundedStep>;
+  readonly awaited: Map<string, ToolResultStep>;
   /** The calls `agy` announced through the driver in the turn. */
   readonly announced: Set<string>;
   /** How many calls `agy`'s transcript says the turn made. */
@@ -178,7 +176,6 @@ interface TurnSteerState {
 
 export type {
   ActivePrompt,
-  BackgroundedStep,
   BackgroundTies,
   InboxPrompt,
   OpenTool,

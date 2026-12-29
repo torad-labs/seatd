@@ -11,7 +11,7 @@ import type { JsonObject, JsonValue } from "@seatd/protocol/json-value.types";
 const BASE_36 = 36;
 
 function hello(canWatch: boolean): JsonValue {
-  const capabilities = ["fleet-messaging"];
+  const capabilities = ["seat-messaging"];
   if (canWatch) {
     capabilities.push("delivery-state-wait");
   }

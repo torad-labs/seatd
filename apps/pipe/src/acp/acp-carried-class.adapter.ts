@@ -1,12 +1,12 @@
+import { messageOf } from "@seatd/protocol/thrown-error";
 import { readLaunchArrivalsSync } from "../adapters/host-files/launch-witness-files.adapter.ts";
 import { hostStartForm } from "../composition/platform.ts";
 import { claimedTokenIn } from "./acp-carried-claims.adapter.ts";
 import { factsOf, type KeptFolder, type Runtime } from "./acp-carried-folders.adapter.ts";
 import { type CarriedClass, carriedClassOf, originScopeOf } from "./acp-carried-launches.policy.ts";
 import type { CarriedRowRecord, FolderOrigin } from "./acp-carried-records.policy.ts";
-import { type GroupReads, groupStateFrom, groupStateOf } from "./acp-command-group.adapter.ts";
+import { groupStateOf } from "./acp-command-group.adapter.ts";
 import { type WitnessedGroup, witnessedGroupOf } from "./acp-command-stop.policy.ts";
-import { describeError } from "./acp-error.policy.ts";
 import { type LaunchIdentity, launchIdentityOf } from "./acp-launch-identity.policy.ts";
 
 /*
@@ -42,9 +42,8 @@ function sweptLaunchIn(dir: string, row: CarriedRowRecord): LaunchIdentity | und
 async function classOf(
   runtime: Runtime,
   origin: FolderOrigin,
-  asked: { readonly launch: LaunchIdentity | undefined; readonly reads?: GroupReads | undefined },
+  launch: LaunchIdentity | undefined,
 ): Promise<CarriedClass> {
-  const { launch, reads } = asked;
   const scope = originScopeOf(origin, runtime.options.host);
   let group: WitnessedGroup | undefined;
   let isGroupEmpty: boolean | undefined;
@@ -52,12 +51,10 @@ async function classOf(
   if (scope === "same" && launch?.kind === "one" && facts !== undefined) {
     group = witnessedGroupOf(launch, {
       fact: facts.fact(launch.pid),
-      ownForm: runtime.options.ownForm ?? hostStartForm(),
+      ownForm: hostStartForm(),
       scope,
     });
-    if (group.kind === "leaderless" && reads !== undefined) {
-      isGroupEmpty = (await groupStateFrom(group.pgid, reads)) === "gone";
-    } else if (group.kind === "leaderless") {
+    if (group.kind === "leaderless") {
       // The recorded shell does not lead the group. What is left of it is known by its number, the shell's own pid.
       isGroupEmpty = (await groupStateOf(group.pgid)) === "gone";
     }
@@ -68,16 +65,16 @@ async function classOf(
 /** What the host says now of the launch `token` names, in the folder it was recorded in. */
 function classUnder(
   runtime: Runtime,
-  folder: Pick<KeptFolder, "dir" | "origin">,
+  folder: Pick<KeptFolder, "dir" | "owner">,
   token: string | "ambiguous" | undefined,
 ): Promise<CarriedClass> {
   let launch: LaunchIdentity | undefined;
   try {
     launch = launchUnder(folder.dir, token);
   } catch (error: unknown) {
-    runtime.options.log(`seatd-pipe: a carried launch could not be read (${describeError(error)})`);
+    runtime.options.log(`seatd-pipe: a carried launch could not be read (${messageOf(error)})`);
   }
-  return classOf(runtime, folder.origin, { launch });
+  return classOf(runtime, folder.owner.origin, launch);
 }
 
 export { classOf, classUnder, sweptLaunchIn };

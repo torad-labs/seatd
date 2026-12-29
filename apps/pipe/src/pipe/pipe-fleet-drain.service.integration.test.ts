@@ -1,7 +1,6 @@
 import { expect, test } from "bun:test";
 import type { JsonObject } from "@seatd/protocol/json-value.types";
-import { pipeBindings } from "../composition/pipe-bindings.ts";
-import { asDesktop } from "./_pipe-desktop.ts";
+import { asDesktop, blockedAt } from "./_pipe-desktop.ts";
 import { ACCEPTED, BOTH_TOKENS, launch, NEXT, PLAN, RESULT } from "./_pipe-meter-scene.ts";
 import { argvFor, inScene, type Scene, until } from "./_pipe-scene.ts";
 import { wireHost } from "./_pipe-switch-scene.ts";
@@ -13,21 +12,12 @@ async function drainLastResult(
   duringDrain: () => void,
 ): Promise<{ isBlocked: boolean; hasFlushed: boolean; code: number }> {
   wireHost(host);
-  const bridge = pipeBindings.process.desktop;
-  const desktop = asDesktop(deps, { session: DESKTOP_SESSION, bridge });
+  const desktop = asDesktop(deps, { session: DESKTOP_SESSION });
   const release = Promise.withResolvers<void>();
   const blocked = '{"type":"assistant"}';
   const running = runPipe(argvFor(daemon.root), {
     ...desktop.deps,
-    desktop: {
-      ...bridge,
-      write: async (bytes: Uint8Array): Promise<void> => {
-        await desktop.deps.desktop?.write(bytes);
-        if (desktop.seen().at(-1) === blocked) {
-          return release.promise;
-        }
-      },
-    },
+    desktop: blockedAt(desktop, blocked, release.promise),
   });
   const latest = (): JsonObject | undefined => daemon.sent("fleetMeter").at(-1);
   await until(() => latest()?.results === 0, "accepted");

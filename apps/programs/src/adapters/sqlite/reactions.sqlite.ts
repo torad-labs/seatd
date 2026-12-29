@@ -11,16 +11,12 @@ import {
   type History,
   initial,
 } from "../../run/reactions.policy.ts";
-import type { AwakeableRecord, FinalizerRecord } from "../../run/reactions.types.ts";
 import { Broker } from "./broker.sqlite.ts";
 import { recordOrigin } from "./causal.sqlite.ts";
 import { type Cursors, positions, project } from "./projections.sqlite.ts";
 import { type Capture, captureProof } from "./proof-revisions.sqlite.ts";
 import { ReactionQueries } from "./reaction-queries.sqlite.ts";
 import {
-  findAwakeableRun,
-  readAwakeables,
-  readFinalizers,
   repeatedTurn,
   staleKey,
   syncSideTables,
@@ -181,28 +177,6 @@ class ReactionStore {
     return cut;
   }
 
-  resolveAwakeable(token: string, payload: Fields, options: { readonly at: number }): Cut | undefined {
-    return this.db
-      .transaction(() => {
-        const run = findAwakeableRun(this.db, token);
-        const prior = this.priorWake(run, token, payload);
-        if (prior) {
-          return prior;
-        }
-        const { revision } = this.current(run);
-        return this.commit(run, revision, { input: { kind: "awake", token, payload }, at: options.at });
-      })
-      .immediate();
-  }
-
-  awakeables(run: string): AwakeableRecord[] {
-    return readAwakeables(this.db, run);
-  }
-
-  finalizers(run: string): FinalizerRecord[] {
-    return readFinalizers(this.db, run);
-  }
-
   private reconcile(
     input: CommitOptions["input"],
     admission: Admission,
@@ -283,8 +257,4 @@ class ReactionStore {
   }
 }
 
-function reactions(store: WorkflowStore): ReactionStore {
-  return new ReactionStore(store);
-}
-
-export { reactions };
+export { ReactionStore };

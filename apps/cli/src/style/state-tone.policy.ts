@@ -1,3 +1,4 @@
+import { pieceIn } from "./paint.policy.ts";
 import type { Piece, Tone } from "./rich-line.types.ts";
 
 /**
@@ -12,7 +13,6 @@ const STATE_TONES: Readonly<Record<string, Tone>> = {
   active: "good",
   confirmed: "good",
   owned: "good",
-  ok: "good",
   prompt: "good",
   waiting: "warn",
   queued: "warn",
@@ -21,26 +21,19 @@ const STATE_TONES: Readonly<Record<string, Tone>> = {
   question: "warn",
   approval: "warn",
   menu: "warn",
-  skipped: "warn",
   idle: "dim",
   inactive: "dim",
   unknown: "warn",
   exited: "bad",
   dead: "bad",
   failed: "bad",
-  fail: "bad",
   unverifiable: "bad",
   signal: "bad",
-  gone: "bad",
 };
 
 /** Text drawn in the tone of a state word, as a state's glyph is, or plain where the state has none. */
 export function inStateTone(state: string, text: string): Piece {
-  const tone = STATE_TONES[state];
-  if (tone === undefined) {
-    return text;
-  }
-  return { text, tone };
+  return pieceIn(STATE_TONES[state], text);
 }
 
 /** A state word in its tone, or plain where it has none. */

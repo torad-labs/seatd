@@ -1,11 +1,12 @@
 import { isHostSession } from "@seatd/protocol/host-session";
-import { parsedObject, trimmed } from "./pipe-start-model.policy.ts";
+import { parseJsonRecordLine } from "../acp/acp-json.policy.ts";
+import { trimmed } from "./pipe-start-model.policy.ts";
 
 /*
- * What the launcher of a session that calls `start_session` leaves for the launcher of the session it starts
- * (docs/architecture.md section 2.1). Claude Desktop starts the new session on the caller's model whenever its own rule
- * does not rank the one asked for, so the caller's launcher writes what was asked and the new session's launcher
- * starts its program by it, before its first turn.
+ * What the launcher of a session that calls `start_session` leaves for the launcher of the session it starts.
+ * Claude Desktop starts the new session on the caller's model whenever its own rule does not rank the one asked
+ * for, so the caller's launcher writes what was asked and the new session's launcher starts its program by it,
+ * before its first turn.
  *
  * Desktop's answer to a start names the new session, and every launcher knows the session it runs: so what a call
  * asked is addressed to that session and taken by no other, whatever its title and however many start at once. The
@@ -84,8 +85,9 @@ interface StartIntent {
 interface StartClaim {
   readonly asker: string;
   readonly child: string;
-  /** The model its program started on, its context-window tag if any, and the effort it started at. */
+  /** The model its program started on, as the picker lists it, and the effort it started at. */
   readonly runsOn: string | undefined;
+  /** That model's context-window tag in lower case, when it has one. */
   readonly runsWindow?: string | undefined;
   readonly runsAt: string | undefined;
   /** The model and effort the launcher put in place of Desktop's; neither when Desktop's own were left. */
@@ -120,12 +122,7 @@ function kindOf(name: string): RecordKind | undefined {
   if (!name.endsWith(RECORD_SUFFIX)) {
     return undefined;
   }
-  for (const kind of KINDS) {
-    if (name.startsWith(PREFIXES[kind])) {
-      return kind;
-    }
-  }
-  return undefined;
+  return KINDS.find((kind) => name.startsWith(PREFIXES[kind]));
 }
 
 /** Whether `name` is a record of `kind` that `asker`'s launcher left, or, for a claim, that is left for it. */
@@ -133,9 +130,9 @@ function isRecordOf(name: string, kind: RecordKind, asker: string): boolean {
   return name.startsWith(`${PREFIXES[kind]}${asker}.`) && name.endsWith(RECORD_SUFFIX);
 }
 
-/** Whether `name` is a record of `kind` kept for the session `child`: what is addressed to it, or its claim. */
-function isRecordFor(name: string, kind: "addressed" | "claim", child: string): boolean {
-  return name.startsWith(PREFIXES[kind]) && name.endsWith(`.${child}${RECORD_SUFFIX}`);
+/** Whether `name` is a record addressed to the session `child`, whoever left it. */
+function isAddressedTo(name: string, child: string): boolean {
+  return name.startsWith(PREFIXES.addressed) && name.endsWith(`.${child}${RECORD_SUFFIX}`);
 }
 
 function finiteNumber(value: unknown): number | undefined {
@@ -147,7 +144,7 @@ function finiteNumber(value: unknown): number | undefined {
 
 /** The intent a record's text holds; nothing for text that is not one whole intent. */
 function intentOf(text: string): StartIntent | undefined {
-  const record = parsedObject(text);
+  const record = parseJsonRecordLine(text);
   const asker = trimmed(record, "asker");
   const madeAtMs = finiteNumber(record?.madeAtMs);
   const expiresAtMs = finiteNumber(record?.expiresAtMs);
@@ -172,7 +169,7 @@ function intentOf(text: string): StartIntent | undefined {
 
 /** The claim a record's text holds; nothing for text that is not one whole claim. */
 function claimOf(text: string): StartClaim | undefined {
-  const record = parsedObject(text);
+  const record = parseJsonRecordLine(text);
   const asker = trimmed(record, "asker");
   const child = trimmed(record, "child");
   const expiresAtMs = finiteNumber(record?.expiresAtMs);
@@ -185,11 +182,11 @@ function claimOf(text: string): StartClaim | undefined {
   ) {
     return undefined;
   }
-  const runsWindow = trimmed(record, "runsWindow");
-  const claim: StartClaim = {
+  return {
     asker,
     child,
     runsOn: trimmed(record, "runsOn"),
+    runsWindow: trimmed(record, "runsWindow"),
     runsAt: trimmed(record, "runsAt"),
     setModel: trimmed(record, "setModel"),
     setEffort: trimmed(record, "setEffort"),
@@ -199,15 +196,11 @@ function claimOf(text: string): StartClaim | undefined {
     askedEffort: trimmed(record, "askedEffort"),
     expiresAtMs,
   };
-  if (runsWindow !== undefined) {
-    return { ...claim, runsWindow };
-  }
-  return claim;
 }
 
 /** When a record's text says it stops counting; nothing for text that does not say. */
 function expiryOf(text: string): number | undefined {
-  return finiteNumber(parsedObject(text)?.expiresAtMs);
+  return finiteNumber(parseJsonRecordLine(text)?.expiresAtMs);
 }
 
 /** How long the card Desktop's answer `text` proposed lasts: what the answer says, else Desktop's seven days. */
@@ -240,7 +233,7 @@ export {
   claimOf,
   expiryOf,
   intentOf,
-  isRecordFor,
+  isAddressedTo,
   isRecordOf,
   kindOf,
   NOTICE_TTL_MS,

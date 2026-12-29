@@ -39,7 +39,6 @@ const SEATD_VARIABLE = {
   // The daemon's own settings.
   maxSeats: { current: "SEATD_MAX_SEATS", former: ["TORAD_SEATD_MAX_SEATS"] },
   logLevel: { current: "SEATD_LOG_LEVEL", former: ["TORAD_SEATD_LOG_LEVEL"] },
-  extensions: { current: "SEATD_EXTENSIONS", former: ["TORAD_SEATD_EXTENSIONS"] },
   roles: { current: "SEATD_ROLES", former: ["TORAD_SEATD_ROLES"] },
   screenEngineLibrary: {
     current: "SEATD_SCREEN_ENGINE_LIBRARY",
@@ -79,7 +78,6 @@ const SEATD_VARIABLE = {
 
   // How a message is delivered and a screen kept.
   scrollbackLines: { current: "SEATD_SCROLLBACK_LINES", former: [] },
-  submitMaxAttempts: { current: "SEATD_SUBMIT_MAX_ATTEMPTS", former: [] },
   submitWaitMs: { current: "SEATD_SUBMIT_WAIT_MS", former: [] },
   submitPollMs: { current: "SEATD_SUBMIT_POLL_MS", former: [] },
   watchdogTimeoutMs: { current: "SEATD_WATCHDOG_TIMEOUT_MS", former: [] },

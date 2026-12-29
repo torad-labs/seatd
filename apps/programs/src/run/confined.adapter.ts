@@ -1,25 +1,25 @@
 import type { Endpoint, EndpointTemplate } from "@seatd/program/reactions";
+import { COMPILED_MODULE_ROOT, isMulticallBinary } from "@seatd/protocol/compiled-program";
 import type { AdapterCatalog, PayloadSchema } from "@seatd/protocol/pipe-interfaces.types";
 import { Broker } from "../adapters/sqlite/broker.sqlite.ts";
 import { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
+import type { Delivery } from "./confined-grant.policy.ts";
 import { bareActionName } from "./endpoint-evidence.policy.ts";
 import { prepareGuest } from "./guest.adapter.ts";
-import type { Receipt, Request } from "./reactions.types.ts";
+import type { Receipt } from "./reactions.types.ts";
 import { digest } from "./values.policy.ts";
 
-declare const SEATD_MULTICALL: boolean | undefined;
 const NAME = "seatd:confined";
 const RECEIVER = "--confined-receiver";
 const ADAPTER = "--confined-adapter";
 const VM = "--confined-vm";
 const READY = "wasm-v1";
-const COMPILED = "/$bunfs/";
 
 function self(): string[] {
-  if (!import.meta.path.startsWith(COMPILED)) {
+  if (!import.meta.path.startsWith(COMPILED_MODULE_ROOT)) {
     return [process.execPath, "--no-install", Bun.fileURLToPath(new URL("../main.ts", import.meta.url))];
   }
-  if (typeof SEATD_MULTICALL === "boolean" && SEATD_MULTICALL === true) {
+  if (isMulticallBinary()) {
     return [process.execPath, "workflows"];
   }
   return [process.execPath];
@@ -59,10 +59,6 @@ const catalog: AdapterCatalog = {
     },
   },
 };
-interface Delivery {
-  id: string;
-  request: Request;
-}
 interface Frame {
   sequence: number;
   generation: number;

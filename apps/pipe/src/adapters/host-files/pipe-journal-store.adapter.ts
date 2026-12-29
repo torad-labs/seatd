@@ -1,22 +1,15 @@
 import { closeSync, rmSync } from "node:fs";
 import type { PipeStreamV2Body, PipeStreamV2Frame } from "@seatd/protocol/pipe-stream.types";
 import { applyIdentityPatch, createIdentityMapping } from "../../stream/pipe-identity.policy.ts";
-import type {
-  PipeIdentityMapping,
-  PipeIdentityPatch,
-  PipeJournalState,
-} from "../../stream/pipe-journal.types.ts";
+import { isEndedJournal } from "../../stream/pipe-journal.machine.ts";
 import { createJournalBroker } from "../../stream/pipe-journal-broker.memory.ts";
 import { appendToStore, sealStore } from "./pipe-journal-append.adapter.ts";
-import { writeIdentityReceiptSync, writingFor } from "./pipe-journal-dir.adapter.ts";
+import { writePrivateJsonAtomic, writingFor } from "./pipe-journal-dir.adapter.ts";
 import {
-  applyStoreTransition,
   buildFileJournalFacade,
   type FileJournalOptions,
-  isTerminalStoreState,
   type LiveJournalStore,
   type OpenedFileJournal,
-  syncStoreIdentity,
 } from "./pipe-journal-facade.adapter.ts";
 import { APPEND_FLAGS, truncateTailSync } from "./pipe-journal-files.adapter.ts";
 import {
@@ -87,7 +80,6 @@ function beginStore(
       source,
       ...(options.seat !== undefined && { seat: options.seat }),
       ...(options.episode !== undefined && { episode: options.episode }),
-      ...(options.catalogRev !== undefined && { catalogRev: options.catalogRev }),
       at: clock(),
     });
   const store: LiveJournalStore = {
@@ -95,7 +87,7 @@ function beginStore(
     fd,
     frames,
     watermarks: new Map(Object.entries(watermarks)),
-    broker: createJournalBroker("fsub"),
+    broker: createJournalBroker(),
     clock,
     options,
     state,
@@ -107,7 +99,7 @@ function beginStore(
     isReceiptStale: false,
   };
   try {
-    writeIdentityReceiptSync(paths.identityFile, store.identity, writingFor(options.isRequired !== false));
+    writePrivateJsonAtomic(paths.identityFile, store.identity, writingFor(options.isRequired !== false));
   } catch (error) {
     closeSync(fd);
     throw error;
@@ -120,7 +112,7 @@ function openPipeJournalFiles(options: FileJournalOptions): OpenedFileJournal {
   const clock = options.now ?? ((): number => Date.now());
   const { store, truncatedBytes } = initStore(options, clock);
   let gapFrame: PipeStreamV2Frame | undefined;
-  if (truncatedBytes > 0 && !isTerminalStoreState(store.state)) {
+  if (truncatedBytes > 0 && !isEndedJournal(store.state)) {
     const gap = appendToStore(
       store,
       {
@@ -136,27 +128,15 @@ function openPipeJournalFiles(options: FileJournalOptions): OpenedFileJournal {
       gapFrame = gap.frame;
     }
   }
-  const journal = buildFileJournalFacade({
-    paths: store.paths,
-    writing: writingFor(options.isRequired !== false),
-    frames: store.frames,
-    watermarks: store.watermarks,
-    broker: store.broker,
-    clock,
-    state: (): PipeJournalState => store.state,
-    identity: (): PipeIdentityMapping => store.identity,
-    syncIdentity: (patch: PipeIdentityPatch, opts: { readonly at: number; readonly isPersisted: boolean }) =>
-      syncStoreIdentity(store, patch, opts),
-    descriptorOpened: (): void => applyStoreTransition(store, { kind: "descriptorOpened" }, clock()),
-    descriptorSettled: (): void => applyStoreTransition(store, { kind: "descriptorSettled" }, clock()),
-    append: (body: PipeStreamV2Body, opts?: { readonly child?: number; readonly at?: number }) =>
-      appendToStore(store, body, opts),
-    seal: (exitCode: number, opts?: { readonly at?: number }) => sealStore(store, exitCode, opts),
+  const journal = buildFileJournalFacade(store, {
+    append: (body: PipeStreamV2Body, appendOptions?: { readonly child?: number; readonly at?: number }) =>
+      appendToStore(store, body, appendOptions),
+    seal: (exitCode: number, sealOptions?: { readonly at?: number }) =>
+      sealStore(store, exitCode, sealOptions),
   });
   return {
     journal,
-    paths: store.paths,
-    recovery: { committedSeq: store.frames.lastSeq, truncatedBytes, gapFrame },
+    recovery: { truncatedBytes, gapFrame },
     close: (): void => {
       store.isClosed = true;
       if (!store.isFdClosed) {

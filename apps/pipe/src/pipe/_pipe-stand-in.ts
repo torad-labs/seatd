@@ -5,12 +5,10 @@ import { encodeFrame, FrameDecoder } from "@seatd/protocol/frame-codec";
 import type { JsonObject, JsonValue } from "@seatd/protocol/json-value.types";
 import { err, ok, type Result } from "@seatd/protocol/protocol-result";
 import { pathInRoot, ROOT_FILE } from "@seatd/protocol/root-folder";
-import { PIPE_CONTROL_CAPABILITY } from "@seatd/protocol/verb-pipe-control";
 import { CHILD_SEATS_CHANGED_CAPABILITY } from "@seatd/protocol/verb-pipe-input";
 import { PIPE_MODEL_SWITCHES_CAPABILITY } from "@seatd/protocol/verb-pipe-model-switches";
 import {
   PIPE_PEER_SOCKET_CAPABILITY,
-  PIPE_SWAP_REPORTS_CAPABILITY,
   type PipeReportEvent,
   parsePipeReport,
 } from "@seatd/protocol/verb-pipe-seat";
@@ -24,26 +22,19 @@ import { PIPE_SEAT_RENAME_CAPABILITY } from "@seatd/protocol/verb-seat-rename";
 
 const HOST_TOKEN_DIGITS = 64;
 const HOST_TOKEN = "a".repeat(HOST_TOKEN_DIGITS);
-/** The hello: a daemon scripted with lines for the program says it sends them. */
 function helloOf(script: Script): JsonValue {
-  const capabilities = ["pipe-seats", "token-identify"];
+  const capabilities = ["token-identify"];
+  if (script.hasPipeSeats !== false) {
+    capabilities.push("pipe-seats");
+  }
   if (script.routes !== undefined) {
     capabilities.push(PIPE_MODEL_SWITCHES_CAPABILITY);
-  }
-  if (script.pipeInput !== undefined) {
-    capabilities.push("pipe-input");
-  }
-  if (script.hasSwapReports !== false) {
-    capabilities.push(PIPE_SWAP_REPORTS_CAPABILITY);
   }
   if (script.hasPeerSocket !== false) {
     capabilities.push(PIPE_PEER_SOCKET_CAPABILITY);
   }
   if (script.fleetMeter !== undefined) {
     capabilities.push(FLEET_CAPABILITY);
-  }
-  if (script.hasPipeControl === true) {
-    capabilities.push(PIPE_CONTROL_CAPABILITY);
   }
   if (script.hasPipeSeatRename === true) {
     capabilities.push(PIPE_SEAT_RENAME_CAPABILITY);
@@ -85,12 +76,11 @@ interface Script {
   readonly identify?: JsonValue | "never";
   /** Advertise fleet and answer its meter, or hold it like a stalled daemon. */
   readonly fleetMeter?: JsonValue | "never";
-  readonly hasSwapReports?: boolean;
+  /** False for a daemon from before seatd, which runs no pipe seats. */
+  readonly hasPipeSeats?: boolean;
   readonly shouldHoldReports?: boolean;
   /** False for a daemon from before the peer-socket route rule, which a current launcher must not tell a bridge of. */
   readonly hasPeerSocket?: boolean;
-  /** True for a daemon that hands control commands over on `pipeInput`. */
-  readonly hasPipeControl?: boolean;
   /** True for a daemon that handles held-seat `pipeSpawn` adopt (`pipes.again`) without launching. */
   readonly hasPipeSeatRename?: boolean;
   /** True for a daemon that tells a launcher's held ask when a seat its program started changes. */
@@ -99,7 +89,7 @@ interface Script {
   readonly seats?: { rows: readonly JsonObject[] };
   /**
    * The answers to `pipeInput`, one per ask, oldest first; once they run out an ask is held unanswered, as a daemon
-   * with no line holds it. Absent, the daemon sends no lines.
+   * with no line holds it. A launcher's report on control is no ask, and is answered at once.
    */
   readonly pipeInput?: JsonValue[];
 }
@@ -161,6 +151,9 @@ function answerTo(request: Request, script: Script): JsonValue | "never" {
     case "identify":
       return script.identify ?? UNKNOWN_TOKEN;
     case "pipeInput":
+      if (request.args.isControlReport === true) {
+        return ACCEPTED;
+      }
       return script.pipeInput?.shift() ?? "never";
     default:
       return ACCEPTED;

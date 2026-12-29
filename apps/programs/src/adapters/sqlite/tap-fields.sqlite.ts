@@ -1,3 +1,4 @@
+import { compareKey } from "@seatd/program/field-schema";
 import type { Endpoint, Fields } from "@seatd/program/reactions";
 import { isJsonObjectValue } from "@seatd/protocol/field-readers";
 import type { JsonValue } from "@seatd/protocol/json-value.types";
@@ -85,7 +86,7 @@ function paths(fields: unknown): string[] {
     }
     names.push(field);
   }
-  return names.toSorted((left, right) => Number(left > right) - Number(left < right));
+  return names.toSorted(compareKey);
 }
 
 function profile(value: JsonValue | undefined): TapProfile {
@@ -202,5 +203,5 @@ function declarations(admission: Admission, owner: string): readonly BindingRule
   return cap.endpoint?.signals ?? [];
 }
 
-export type { TapProfile };
+export type { BindingRule, TapProfile };
 export { attestations, declarations, identifier, MAX_FIELDS, numberIn, profile, project, select, training };

@@ -1,6 +1,6 @@
 import type { Fields } from "@seatd/protocol/pipe-interfaces.types";
 import { isObject } from "@seatd/protocol/pipe-interfaces-catalog";
-import { describeError } from "../pipe/pipe-relay-framing.policy.ts";
+import { messageOf } from "@seatd/protocol/thrown-error";
 import { SYSTEM_TIMER, within } from "../pipe/pipe-timer.service.ts";
 import { framed, Lines, textReader } from "./pipe-lines.policy.ts";
 
@@ -113,7 +113,7 @@ class HelperProcess {
       if (this.#lastWords.length > 0) {
         said = `; it last said: ${this.#lastWords}`;
       }
-      throw new Error(`the ${this.#options.what} failed: ${describeError(error)}${said}`, { cause: error });
+      throw new Error(`the ${this.#options.what} failed: ${messageOf(error)}${said}`, { cause: error });
     } finally {
       this.#isAnswering = false;
     }

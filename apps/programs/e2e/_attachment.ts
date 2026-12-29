@@ -1,17 +1,11 @@
-import { type CheckObjective, compileReactions, type ProgramPlan } from "@seatd/program/reactions";
+import type { CheckObjective } from "@seatd/program/reactions";
 import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
-import {
-  bootTransportDaemon,
-  type PlainDaemon,
-  plainPlace,
-  removePlace,
-} from "../../daemon/e2e/_plain-daemon.ts";
-import { exchangeDedicated as exchange } from "../src/control/_socket.ts";
-import { client } from "../src/control/client.adapter.ts";
+import type { PlainDaemon } from "../../daemon/e2e/_plain-daemon.ts";
+import { exchange } from "../src/control/_socket.ts";
 import { PRESS } from "./_attachment-peer.ts";
+import { plan, fixture as programDaemon } from "./_batch.ts";
 import { PEER } from "./_endpoint-peer.ts";
 
-const LAUNCHER = Bun.fileURLToPath(new URL("../../pipe/src/main.ts", import.meta.url));
 const PORT = "sheet";
 const ROLE = "editor";
 const PRINT_MS = 20_000;
@@ -37,20 +31,6 @@ function objective(cwd: string, action: string, timeoutMs: number): CheckObjecti
   };
 }
 
-function plan(name: string, goal: CheckObjective): ProgramPlan {
-  return compileReactions(
-    name,
-    [
-      { id: "start", when: "program.started", intent: goal.action },
-      { id: "accept", when: "check.passed", intent: "success" },
-      { id: "reject", when: "check.failed", intent: "failure" },
-      { id: "resolve", when: "check.unknown", intent: "uncertain" },
-      { id: "timeout", when: "check.expired", intent: "expired" },
-    ],
-    { objective: goal },
-  );
-}
-
 function publication(home: string, child: CheckObjective): CheckObjective {
   return {
     ...objective(home, "publish", PUBLISH_MS),
@@ -65,17 +45,8 @@ function publication(home: string, child: CheckObjective): CheckObjective {
   };
 }
 
-async function fixture(resources: AsyncDisposableStack): Promise<PlainDaemon> {
-  const place = await plainPlace("private");
-  resources.defer(() => removePlace(place));
-  const daemon = await bootTransportDaemon(place, {
-    [SEATD_VARIABLE.managedLauncher.current]: LAUNCHER,
-    [SEATD_VARIABLE.allowUncapped.current]: "1",
-    [SEATD_VARIABLE.roles.current]: ROLE,
-  });
-  resources.defer(() => daemon.close());
-  await client(["init", "--program-root", place.root]);
-  return daemon;
+function fixture(resources: AsyncDisposableStack): Promise<PlainDaemon> {
+  return programDaemon(resources, { [SEATD_VARIABLE.roles.current]: ROLE });
 }
 
 interface Command {
@@ -116,4 +87,4 @@ async function attach(daemon: PlainDaemon, subject: string): Promise<Record<stri
   return { started, forged, pinned, changed, parent };
 }
 
-export { attach, fixture, KEY, PORT, plan, publication, ROLE, send };
+export { attach, fixture, KEY, PORT, publication, ROLE, send };

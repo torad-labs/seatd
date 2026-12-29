@@ -12,14 +12,14 @@ import {
 } from "./abstract-names.ts";
 
 /*
- * The one-holder-per-socket lease over Linux's abstract unix sockets (.dev/plans/macos-support, milestone 05), the
- * daemon's and the holder's alike. A lease name is a prefix plus the hex SHA-256 of the canonical parent folder
- * joined to the socket's base name (`abstract-names.ts`), so two links to one folder name one lease and any path fits
- * the abstract namespace's length limit (`server/SocketServer.kt:595-612,681-718`). A lease may hold several names
- * over that digest, bound in the order given: the daemon holds `\0torad-seatd-`, which every daemon before 10e takes,
- * then seatd's own `\0seatd-lease-` (docs/cli-reference.md section 4), so an older daemon and this one still exclude each
- * other. Holding every name is holding the lease. A bind the kernel refuses is `held`, and the names taken before it
- * are released. The kernel drops an abstract name when its last descriptor closes, so a process's death releases it.
+ * The one-holder-per-socket lease over Linux's abstract unix sockets, the daemon's and the holder's alike. A lease
+ * name is a prefix plus the hex SHA-256 of the canonical parent folder joined to the socket's base name
+ * (`abstract-names.ts`), so two links to one folder name one lease and any path fits the abstract namespace's length
+ * limit (`server/SocketServer.kt:595-612,681-718`). A lease may hold several names over that digest, bound in the
+ * order given: the daemon holds `\0torad-seatd-`, which every daemon before 10e takes, then seatd's own
+ * `\0seatd-lease-` (docs/cli-reference.md section 4), so an older daemon and this one still exclude each other.
+ * Holding every name is holding the lease. A bind the kernel refuses is `held`, and the names taken before it are
+ * released. The kernel drops an abstract name when its last descriptor closes, so a process's death releases it.
  *
  * Once the names are held the path is settled (posix/socket-settle.ts): a stale socket this user owns is removed,
  * anything else there refuses the lease. The parent folder is canonicalized and never the socket path itself, so a
@@ -42,17 +42,7 @@ function holdLeaseNames(socketPath: string, names: readonly string[]): Result<Bo
 
 /** The held lease: disposing it releases the names, once. A throw from a stop rejects. */
 function heldLease(bound: BoundName[]): HeldLease {
-  let isReleased = false;
-  return {
-    [Symbol.asyncDispose]: (): Promise<void> =>
-      new Promise<void>((resolve: () => void): void => {
-        if (!isReleased) {
-          isReleased = true;
-          releaseNames(bound);
-        }
-        resolve();
-      }),
-  };
+  return { [Symbol.asyncDispose]: (): Promise<void> => Promise.try(() => releaseNames(bound)) };
 }
 
 /** Which names a lease holds: the prefixes before the digest, in the order they are bound. */

@@ -17,6 +17,8 @@ const CONFIG_FOLDER_VARIABLE = "CLAUDE_CONFIG_DIR";
 const CHECK_RUN_VARIABLE: string = SEATD_VARIABLE.agentCheckRun.current;
 const RECORDER_SELF_VARIABLE: string = SEATD_VARIABLE.checkRecordSelf.current;
 const RECORDER_LEAD_VARIABLE: string = SEATD_VARIABLE.checkRecordLead.current;
+const RECORD_FILE_VARIABLE: string = SEATD_VARIABLE.checkRecordWire.current;
+const REAL_AGENT_VARIABLE: string = SEATD_VARIABLE.checkRecordAgent.current;
 /** The file the translator keeps its interaction witness in (`acp-interaction-witness.adapter.ts`). */
 const WITNESS_VARIABLE: string = SEATD_VARIABLE.checkInteractionWitness.current;
 const CHECK_RECORD_FLAG = "--check-record";
@@ -32,7 +34,6 @@ fi
 exec "$${RECORDER_SELF_VARIABLE}" ${CHECK_RECORD_FLAG} "$@"
 `;
 
-/** The run's own places. */
 interface RunFolders {
   readonly bin: string;
   readonly work: string;
@@ -54,8 +55,6 @@ function translatorEnvOf(
     readonly runMark: string;
     readonly self: SelfCommand;
     readonly realAgent: string;
-    readonly recordFileVariable: string;
-    readonly realAgentVariable: string;
   },
 ): Record<string, string> {
   const path = [input.folders.bin, variableOf(env, PATH_VARIABLE)]
@@ -68,8 +67,8 @@ function translatorEnvOf(
     [CHECK_RUN_VARIABLE]: input.runMark,
     [RECORDER_SELF_VARIABLE]: input.self.path,
     [RECORDER_LEAD_VARIABLE]: input.self.leadingArgs.join(" "),
-    [input.recordFileVariable]: input.folders.wire,
-    [input.realAgentVariable]: input.realAgent,
+    [RECORD_FILE_VARIABLE]: input.folders.wire,
+    [REAL_AGENT_VARIABLE]: input.realAgent,
     [WITNESS_VARIABLE]: input.folders.witness,
   };
 }

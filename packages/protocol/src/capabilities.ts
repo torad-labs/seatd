@@ -1,4 +1,4 @@
-import { PROTOCOL_VERSION_1 } from "./protocol-version.ts";
+export const ISOLATED_SEATS_CAPABILITY = "isolated-seats-v1";
 
 /**
  * The capability strings the core's hello advertises. The legacy's four are ordered exactly as
@@ -6,8 +6,6 @@ import { PROTOCOL_VERSION_1 } from "./protocol-version.ts";
  * (`server/ProtocolHelloTest.kt` in the legacy's tests at commit `7bbbbca`), so the order is part of the wire. An
  * extension's own capability is not here: the extension names it, and the hello lists it after these.
  */
-export const ISOLATED_SEATS_CAPABILITY = "isolated-seats-v1";
-
 export const CAPABILITY = {
   attachEventDiverged: "attach-event-diverged",
   attachStream: "attach-stream",
@@ -63,19 +61,9 @@ export const PORT_CAPABILITIES: readonly string[] = Object.freeze([
   CAPABILITY.killEpisodeLabel,
 ]);
 
-/**
- * Whether a hello's capabilities offer `capability`: the string itself, or, for a seatd name, the old
- * name an older daemon advertises in its place (`fleet-*` vs `seat-*`). A client asks by the seatd name,
- * and either one in the hello answers.
- */
+/** Whether a hello's capabilities offer `capability`. */
 export function isCapabilityAdvertised(advertised: readonly string[], capability: string): boolean {
-  const formerCapabilityName: Readonly<Partial<Record<string, string>>> = Object.freeze({
-    [CAPABILITY.seatLifecycle]: CAPABILITY.fleetLifecycle,
-    [CAPABILITY.seatMessaging]: CAPABILITY.fleetMessaging,
-    [CAPABILITY.seatStatus]: CAPABILITY.fleetStatus,
-  });
-  const former = formerCapabilityName[capability];
-  return advertised.includes(capability) || (former !== undefined && advertised.includes(former));
+  return advertised.includes(capability);
 }
 
 /**
@@ -84,12 +72,7 @@ export function isCapabilityAdvertised(advertised: readonly string[], capability
  * table's added capabilities, then each running extension's.
  */
 export function helloCapabilities(offered: readonly string[]): readonly string[] {
-  return Object.freeze([
-    ...new Set([
-      ...PORT_CAPABILITIES,
-      ...offered.filter((capability) => !PORT_CAPABILITIES.includes(capability)),
-    ]),
-  ]);
+  return Object.freeze([...new Set([...PORT_CAPABILITIES, ...offered])]);
 }
 
 /** How `write` may encode its `bytes` argument (`server/Dispatch.kt:745-752`). Absent means UTF-8 text. */
@@ -108,26 +91,4 @@ export const WRITE_ENCODINGS: readonly WriteEncoding[] = Object.freeze([
 
 export function isWriteEncoding(value: unknown): value is WriteEncoding {
   return value === WRITE_ENCODING.latin1 || value === WRITE_ENCODING.base64;
-}
-
-/**
- * The hello's `result`. It is the reply to the token frame, not to a verb
- * (`server/SocketServer.kt:460-470`). `authenticated` and `protocolVersion` keep their wire
- * spelling here because this object is serialized as-is.
- */
-export interface HelloResult {
-  readonly authenticated: true;
-  readonly protocolVersion: typeof PROTOCOL_VERSION_1;
-  readonly capabilities: readonly string[];
-  readonly writeEnc: readonly WriteEncoding[];
-}
-
-/** Builds the hello the daemon replies with. Defaults to the port's list; the daemon passes its whole own. */
-export function buildHelloResult(capabilities: readonly string[] = PORT_CAPABILITIES): HelloResult {
-  return {
-    authenticated: true,
-    protocolVersion: PROTOCOL_VERSION_1,
-    capabilities,
-    writeEnc: WRITE_ENCODINGS,
-  };
 }

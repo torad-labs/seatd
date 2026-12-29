@@ -41,5 +41,4 @@ function agyAtWork(
   };
 }
 
-export type { FirstReader };
 export { agyAtWork, FIRST_READERS };

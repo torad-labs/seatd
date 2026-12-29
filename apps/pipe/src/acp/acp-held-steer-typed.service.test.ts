@@ -2,21 +2,13 @@ import { expect, test } from "bun:test";
 import { OFFERED_MODELS, UNOFFERED_MODEL } from "./_acp-model-config.ts";
 import { resultOf, type Trace } from "./_acp-model-trace.ts";
 import { runModel, unexcused } from "./_acp-session-model-exceptions.ts";
-import type { ModelOp } from "./_acp-session-model-ops.ts";
+import { END_TURN, UNREAD_ASK, USER } from "./_acp-session-model-ops.ts";
 
 /*
  * A message typed while a question of `agy`'s is open, with a steer already in the turn. The typed message closes the
  * question's card, and closing the last card wakes what waited for it (`closeCard`): the typed message joins the
  * running turn at once, as one typed in place of an answer is meant to. The turn's one result settles all three.
  */
-
-const USER: ModelOp = { kind: "user" };
-const UNREAD_ASK: ModelOp = {
-  kind: "ask",
-  ask: "leave",
-  isUnread: true,
-};
-const END_TURN: ModelOp = { kind: "finish", end: "end_turn" };
 
 interface Seen {
   /** Each message `agy` was given, in order, as indexes into those Desktop sent. */

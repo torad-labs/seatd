@@ -1,12 +1,9 @@
 import { type ServiceCapability, SUBPROGRAM_ADAPTER } from "@seatd/program/capabilities";
 import {
   type Batch,
-  compileOpenTopologySource,
-  compileProgram,
   type ExtensionPort,
   type Fields,
   type ProgramPlan,
-  type Source,
   verifyBatch,
   verifyLink,
 } from "@seatd/program/reactions";
@@ -14,6 +11,7 @@ import { isJsonObjectValue } from "@seatd/protocol/field-readers";
 import type { JsonValue } from "@seatd/protocol/json-value.types";
 import { type BatchRecord, summary as batchSummaryOf } from "../adapters/sqlite/batch-summary.sqlite.ts";
 import type { Lifetime } from "../adapters/sqlite/endpoints.sqlite.ts";
+import { compileCandidatePlan } from "../adapters/sqlite/link-proposal.sqlite.ts";
 import type { SpawnedLoopRecord } from "../adapters/sqlite/spawned-loops.sqlite.ts";
 import { requireExecutables } from "../control/native-preflight.adapter.ts";
 import { requireBoundServices, requireFit } from "../control/program-frames.policy.ts";
@@ -28,19 +26,6 @@ interface CompiledSubprogramProposal {
   readonly plan: ProgramPlan;
   readonly port: ExtensionPort;
   readonly batch?: Batch;
-}
-
-function errorReasonOf(error: unknown): string {
-  if (error instanceof Error) {
-    return error.message;
-  }
-  if (typeof error === "string") {
-    return error;
-  }
-  if (typeof error === "number" || typeof error === "boolean" || typeof error === "bigint") {
-    return `${error}`;
-  }
-  return "subprogram proposal rejected";
 }
 
 function decodeRequestArguments(request: Request): Readonly<Record<string, JsonValue>> {
@@ -89,17 +74,6 @@ function subprogramPortOf(parentPlan: ProgramPlan, actionName: string): Extensio
   return port;
 }
 
-function compileCandidateAgainstPort(candidate: Record<string, JsonValue>, port: ExtensionPort): ProgramPlan {
-  if (candidate.version !== undefined) {
-    return JSON.parse(JSON.stringify(candidate));
-  }
-  if (port.isOpenTopology === true) {
-    return compileOpenTopologySource(candidate, port);
-  }
-  const source: Source = JSON.parse(JSON.stringify(candidate));
-  return compileProgram(source, port.child);
-}
-
 function compileSubprogramProposal(
   parentPlan: ProgramPlan,
   options: { readonly request: Request; readonly rawProposal: string; readonly rawBatch: string },
@@ -109,7 +83,7 @@ function compileSubprogramProposal(
   if (!isJsonObjectValue(candidate)) {
     throw new Error("Expected a data-only subprogram proposal");
   }
-  const candidatePlan = compileCandidateAgainstPort(candidate, port);
+  const candidatePlan = compileCandidatePlan(candidate, port);
   const plan = verifyLink(parentPlan, port.id, candidatePlan);
   requireFit(plan);
   requireBoundServices(plan);
@@ -215,7 +189,6 @@ export {
   collectServiceCapabilities,
   compileSubprogramProposal,
   decodeRequestArguments,
-  errorReasonOf,
   readStringField,
   resolveChildRunId,
 };

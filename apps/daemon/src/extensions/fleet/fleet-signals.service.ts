@@ -7,7 +7,7 @@ import type { Mutation } from "./task.service.ts";
 import type { StoredTask } from "./task-store.port.ts";
 
 interface Deps extends Evidence {
-  readonly signals?: FleetSignalsSink;
+  readonly signals: FleetSignalsSink;
 }
 
 function hasChanged(task: FleetTask | undefined, next: FleetTask): boolean {
@@ -22,7 +22,7 @@ function hasChanged(task: FleetTask | undefined, next: FleetTask): boolean {
 function noteBudget(deps: Deps, task: FleetTask, seat: SeatName | undefined): void {
   const { budgetTokens, tokens = 0 } = task;
   if (seat !== undefined && budgetTokens !== undefined && tokens >= budgetTokens) {
-    deps.signals?.onFleetOutcome(seat, {
+    deps.signals.onFleetOutcome(seat, {
       kind: "budget_exceeded",
       tokens,
       budgetTokens,
@@ -34,7 +34,7 @@ function noteBudget(deps: Deps, task: FleetTask, seat: SeatName | undefined): vo
 function noteChange(deps: Deps, next: FleetTask, request: Mutation): void {
   const { signals } = deps;
   const owner = ownerOf(deps, next);
-  if (signals === undefined || owner === undefined) {
+  if (owner === undefined) {
     return;
   }
   const { seat } = owner;
@@ -85,7 +85,7 @@ function noteFailedCheck(
   if (owner !== undefined) {
     const checkCommit = commit.toLowerCase();
     const checkDigest = digest.toLowerCase();
-    deps.signals?.onFleetOutcome(owner.seat, {
+    deps.signals.onFleetOutcome(owner.seat, {
       kind: "verifier",
       result: "fail",
       checkExitCode: exitCode,

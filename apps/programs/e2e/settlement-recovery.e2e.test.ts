@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { ATTEMPT_LEASES_VERB, readAttemptLeaseReply } from "@seatd/protocol/attempt-leases";
 import { Endpoints } from "../src/adapters/sqlite/endpoints.sqlite.ts";
 import { Links } from "../src/adapters/sqlite/links.sqlite.ts";
-import { reactions } from "../src/adapters/sqlite/reactions.sqlite.ts";
+import { ReactionStore } from "../src/adapters/sqlite/reactions.sqlite.ts";
 import { WorkflowStore } from "../src/adapters/sqlite/workflows.sqlite.ts";
 import { changed } from "../src/run/endpoint-wait.adapter.ts";
 import { isolated, LIMIT_MS, snapshot } from "./_program-session.ts";
@@ -32,7 +32,7 @@ test(
     using store = new WorkflowStore(`${root}/workflows.sqlite`);
     const links = new Links(store);
     const childId = links.read(id, port)?.child;
-    if (childId === undefined || childId === "") {
+    if (childId === undefined) {
       throw new Error("No admitted child");
     }
     await observed(daemon, childId, "failed");
@@ -42,7 +42,9 @@ test(
       settled: true,
       fault: expect.stringContaining("release.failed"),
     });
-    expect(reactions(store).read(childId).cut.finalizers?.at(-1)?.receipt?.outcome).toBe("release.failed");
+    expect(new ReactionStore(store).read(childId).cut.finalizers?.at(-1)?.receipt?.outcome).toBe(
+      "release.failed",
+    );
     expect(await daemon.host.status("neighbor")).toMatchObject({ ok: true });
     expect(await programs.show({ id })).toMatchObject({
       cut: { frontier: { consumed: [{ fact: { isPositive: false } }] } },
@@ -79,7 +81,7 @@ test(
     expect(after.cut.disposition).toBe("success");
     expect(await applications(home, "release")).toHaveLength(1);
     expect(await applications(home, "archiveProof")).toHaveLength(1);
-    expect(await reopened.host.replayProgram({ id })).toEqual(JSON.parse(JSON.stringify(after.cut)));
+    expect(await reopened.host.replayProgram({ id })).toEqual<typeof after.cut>(after.cut);
   },
   LIMIT_MS,
 );
@@ -93,7 +95,7 @@ async function stopBeforeRelease(daemon: Parameters<typeof snapshot>[0], id: str
   lock.db.run("ATTACH DATABASE ? AS leases", [`${root}/attempt-leases.sqlite`]);
   lock.db.run("BEGIN IMMEDIATE");
   using store = new WorkflowStore(`${root}/workflows.sqlite`);
-  const journal = reactions(store);
+  const journal = new ReactionStore(store);
   await Bun.write(`${home}/resume`, "return");
   await changed(root, { signal: new AbortController().signal, deadline: Date.now() + LIMIT_MS }, () => {
     const { cut } = journal.read(id);
@@ -166,7 +168,7 @@ for (const scenario of [
           ],
         },
       });
-      expect(await reopened.host.replayProgram({ id })).toEqual(JSON.parse(JSON.stringify(after.cut)));
+      expect(await reopened.host.replayProgram({ id })).toEqual<typeof after.cut>(after.cut);
     },
     LIMIT_MS,
   );
@@ -188,8 +190,8 @@ test(
     {
       // Simulate the capture writer dying after commit, before the wake is delivered.
       using store = new WorkflowStore(`${root}/workflows.sqlite`);
-      reactions(store).capture(id, { at: Date.now(), input: { kind: "observe", fact } });
-      expect(reactions(store).read(id).cut.phase).toBe("waiting");
+      new ReactionStore(store).capture(id, { at: Date.now(), input: { kind: "observe", fact } });
+      expect(new ReactionStore(store).read(id).cut.phase).toBe("waiting");
     }
     const reopened = await session.restart();
     await observed(reopened, id, "proven");

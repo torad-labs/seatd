@@ -1,4 +1,6 @@
 import { expect, test } from "bun:test";
+import { receipt } from "./_signal-credit.ts";
+import { withLedger } from "./_signal-ledger-file.ts";
 import { bindSignals } from "./signal-rules.policy.ts";
 import { SqliteSignalStore } from "./signal-store.sqlite.ts";
 import type { ReactionTapDelta, TapDelta } from "./signals.types.ts";
@@ -26,29 +28,17 @@ const subscription = bindSignals({
 });
 const left = { id: "left", actor: "packer", role: "packer", mode: "model", checkpoint: "a" };
 const right = { id: "right", actor: "packer", role: "packer", mode: "model", checkpoint: "a" };
-const delta: ReactionTapDelta = {
-  source: "reaction",
-  seq: 1,
-  sign: 1,
-  cursor: 1,
-  causality: [right, left, left],
-  fields: {
-    "input.kind": "receipt",
+const delta: ReactionTapDelta = receipt(
+  1,
+  {
     operation: "pack",
     action: "quality.checked",
-    issuer: "inspector",
     suite: "consistency@1",
-    split: "train",
     subject: "shipment",
-    version: 1,
     code: "approved",
-    "receipt.fields.applied": "sealed",
-    "receipt.fields.proposed": "sealed",
-    "receipt.fields.baselineClean": true,
-    "receipt.fields.unassisted": true,
-    "receipt.fields.completeContributors": true,
   },
-};
+  [right, left, left],
+);
 
 function ingest(store: SqliteSignalStore, report: TapDelta): void {
   store.ingestPage(address, {
@@ -85,13 +75,8 @@ function registerHistorical(store: SqliteSignalStore): void {
   });
 }
 
-test("a legacy revision keeps offsets and one share per recipient, retracting each once after upgrade", () => {
-  const directory = Bun.spawnSync(["mktemp", "-d", "/tmp/seatd-signals.XXXXXX"]).stdout.toString().trim();
-  if (!directory) {
-    throw new Error("Missing temporary directory");
-  }
-  const path = `${directory}/signals.sqlite`;
-  try {
+test("a legacy revision keeps offsets and one share per recipient, retracting each once after upgrade", () =>
+  withLedger((path) => {
     let through = 0;
     {
       using store = new SqliteSignalStore(path);
@@ -138,18 +123,10 @@ test("a legacy revision keeps offsets and one share per recipient, retracting ea
       { kind: "exclusion", sign: 1, reason: "disputed" },
     ]);
     expect(last.gaps).toContainEqual({ reason: "disputed" });
-  } finally {
-    Bun.spawnSync(["rm", "-rf", "--", directory]);
-  }
-});
+  }));
 
-test("an automatic report can precede its applied edges across restart without a second label", () => {
-  const directory = Bun.spawnSync(["mktemp", "-d", "/tmp/seatd-origins.XXXXXX"]).stdout.toString().trim();
-  if (directory.length === 0) {
-    throw new Error("Missing temporary directory");
-  }
-  const path = `${directory}/views.sqlite`;
-  try {
+test("an automatic report can precede its applied edges across restart without a second label", () =>
+  withLedger((path) => {
     let after = 0;
     {
       using first = new SqliteSignalStore(path);
@@ -187,7 +164,4 @@ test("an automatic report can precede its applied edges across restart without a
     expect(next.changes[1]?.id).not.toBe(resolved.changes[1]?.id);
     const replay = reopened.page({ ...address, after: 0, limit: 32 });
     expect(replay.changes.at(-1)).toMatchObject({ recipient: { checkpoint: left.checkpoint } });
-  } finally {
-    Bun.spawnSync(["rm", "-rf", "--", directory]);
-  }
-});
+  }));

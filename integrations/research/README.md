@@ -90,10 +90,9 @@ Supply a trusted local repository containing the target revision and a
 directory of freshly built `seatd`, `seatd-daemon`,
 `seatd-pipe` and the screen library. The verifier fetches only a temporary
 checkout from that local history. It checks collision refusal, installation,
-the target's Python and Bun tests, the real CLI/daemon cutover and rollback
-with a deterministic local protocol peer, and source removal with an unrelated
-staged file intact. The optional last argument runs the legacy engine's
-reviewed fixture in the disposable Linux checkout. **Use only trusted
+the target's Python and Bun tests, the real CLI/daemon cutover and rollback,
+and source removal with an unrelated staged file intact. The optional last
+argument runs the legacy engine's reviewed fixture in the disposable Linux checkout. **Use only trusted
 revisions**; the fixtures and project hooks are executable code.
 
 ```bash

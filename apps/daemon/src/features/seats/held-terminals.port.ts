@@ -4,7 +4,7 @@ import type { Logger } from "#kernel/logger.port.ts";
 import type { TerminalHolder } from "./terminal-holder.port.ts";
 
 /*
- * What the seat processes the terminal holder keeps are driven with (docs/architecture.md section 6): the holder, the
+ * What the seat processes the terminal holder keeps are driven with: the holder, the
  * host's answers about its process, and how long a lost connection is retried.
  */
 

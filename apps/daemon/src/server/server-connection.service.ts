@@ -92,11 +92,11 @@ export type {
 } from "./connection-context.types.ts";
 
 /**
- * One live socket (06-state-machines.md section 5): the machine decides, this service runs. The
- * token frame comes first and skips the guard, every later frame passes it, verbs run one at a
- * time in arrival order so replies stay ordered, and each stream owns a `SeatObserver` whose
- * queue is one tagged FIFO shared with the replies. A decoder-malformed frame and a client
- * reply both answer `MALFORMED`, the port's text, in their turn in the queue.
+ * One live socket: the machine decides, this service runs. The token frame comes first and skips
+ * the guard, every later frame passes it, verbs run one at a time in arrival order so replies stay
+ * ordered, and each stream owns a `SeatObserver` whose queue is one tagged FIFO shared with the
+ * replies. A decoder-malformed frame and a client reply both answer `MALFORMED`, the port's text,
+ * in their turn in the queue.
  *
  * The adapter calls `closed` after any end or destroy, refused orLimit or peer-driven alike, and
  * that call releases everything. The service clears its timers on destroy, so a peer that never

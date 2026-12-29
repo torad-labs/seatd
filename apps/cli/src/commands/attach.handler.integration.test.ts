@@ -6,13 +6,13 @@ import { standInSocketPath } from "../session/_stand-in-wire.ts";
 import {
   attachRun,
   ESC,
+  INTERACTIVE,
   isolated,
   newRoot,
   SEAT,
   startRun,
   TOKEN,
   TOKEN_LENGTH,
-  VIEWPORT,
 } from "./_attach-run-fixtures.ts";
 
 /**
@@ -45,7 +45,7 @@ describe("seatd attach says what the seat runs", () => {
     isolated(async (cleanups) => {
       const { tty, exit, errLines } = await attachRun({
         cleanups,
-        attach: VIEWPORT,
+        attach: INTERACTIVE,
         credential: "SEATD_SEAT_TOKEN",
         daemon: { answers: { seatInfo } },
       });
@@ -70,7 +70,7 @@ describe("seatd attach says what the seat runs", () => {
     isolated(async (cleanups) => {
       const { tty, exit, errLines } = await attachRun({
         cleanups,
-        attach: VIEWPORT,
+        attach: INTERACTIVE,
         daemon: { answers: { seatInfo } },
       });
       tty.type("\u0001d");
@@ -89,11 +89,11 @@ describe("seatd attach's credential", () => {
     "a token path becoming unreadable changes the attach error from missing to its system cause",
     isolated(async (cleanups) => {
       const root = await newRoot(cleanups);
-      const missing = startRun({ attach: VIEWPORT, root, env: noTokenEnv });
+      const missing = startRun({ attach: INTERACTIVE, root, env: noTokenEnv });
       expect(await missing.exit).toBe(1);
       expect(missing.errLines.map((entry) => entry.line)).toEqual(["attach: no attach credential"]);
       await Bun.write(`${root}/host.token/inside`, "x");
-      const { exit, errLines } = startRun({ attach: VIEWPORT, root, env: noTokenEnv });
+      const { exit, errLines } = startRun({ attach: INTERACTIVE, root, env: noTokenEnv });
       expect(await exit).toBe(1);
       const lines = errLines.map((entry) => entry.line);
       expect(lines).toHaveLength(1);
@@ -109,7 +109,7 @@ describe("seatd attach's credential", () => {
       const parent = await newRoot(cleanups);
       const root = `${parent}/title${ESC}]0;owned\u0007`;
       await Bun.write(`${root}/host.token`, " \n");
-      const { exit, errLines } = startRun({ attach: VIEWPORT, root, env: noTokenEnv });
+      const { exit, errLines } = startRun({ attach: INTERACTIVE, root, env: noTokenEnv });
       expect(await exit).toBe(1);
       expect(errLines.map((entry) => entry.line)).toEqual([
         `attach: the host token at ${parent}/title\\u001b]0;owned\\u0007/host.token cannot be read: the file is empty`,
@@ -131,13 +131,13 @@ describe("seatd attach's credential conflicts", () => {
         ["SEATD_ATTACH_PREFIX", "^B"],
         ["TORAD_ATTACH_PREFIX", "^A"],
       ]);
-      const { exit, errLines } = startRun({ attach: VIEWPORT, root, env });
+      const { exit, errLines } = startRun({ attach: INTERACTIVE, root, env });
       expect(await exit).toBe(1);
       expect(errLines.map((entry) => entry.line)).toEqual([
         "attach: SEATD_ATTACH_TOKEN and TORAD_ATTACH_TOKEN name one setting and hold different values: unset one, or set both alike",
       ]);
       env.TORAD_ATTACH_TOKEN = TOKEN;
-      const matched = startRun({ attach: VIEWPORT, root, env });
+      const matched = startRun({ attach: INTERACTIVE, root, env });
       expect(await matched.exit).toBe(1);
       expect(matched.errLines.map((entry) => entry.line)).toEqual([
         "attach: SEATD_ATTACH_PREFIX and TORAD_ATTACH_PREFIX name one setting and hold different values: unset one, or set both alike",

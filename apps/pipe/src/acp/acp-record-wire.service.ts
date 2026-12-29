@@ -1,10 +1,15 @@
 import type { AcpSessionDeps, JsonRecord } from "./acp.types.ts";
-import { permissionInputKey } from "./acp-card-decision.policy.ts";
 import { controlError, controlOk } from "./acp-control-frames.policy.ts";
 import type { PromptOpenedFact } from "./acp-interaction.types.ts";
 import { drawnCallOf } from "./acp-interaction-calls.policy.ts";
 import type { SessionFact } from "./acp-interaction-work.types.ts";
-import { parseJsonRecordLine, recordField, stringField, wireObject } from "./acp-json.policy.ts";
+import {
+  canonicalJsonOf,
+  parseJsonRecordLine,
+  recordField,
+  stringField,
+  wireObject,
+} from "./acp-json.policy.ts";
 import { askedLineOf, recordActionOf } from "./acp-record-actions.policy.ts";
 import { createDisplayReader } from "./acp-record-display.policy.ts";
 
@@ -130,7 +135,7 @@ function cardLabels(card: PromptOpenedFact, line: JsonRecord): JsonRecord {
     request.tool_name !== card.tool ||
     request.tool_use_id !== drawnCallOf(card.call) ||
     input === undefined ||
-    permissionInputKey(input) !== permissionInputKey(card.input)
+    canonicalJsonOf(input) !== canonicalJsonOf(card.input)
   ) {
     return {};
   }

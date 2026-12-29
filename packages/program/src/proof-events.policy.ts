@@ -22,55 +22,62 @@ function outcomesFor(spec: Contract, action: string): Effect["outcomes"] {
   return effect.outcomes;
 }
 
+/** The events an exit itself raises, without those of a wait that expires. */
+function directEvents(exit: Exit, spec: Contract): string[] {
+  if (exit.kind === "stop") {
+    return [];
+  }
+  if (exit.kind === "emit" || exit.kind === "awakeable") {
+    return [exit.port];
+  }
+  if (exit.kind === "attach") {
+    const effect: Effect | undefined = spec.effects[exit.port];
+    if (effect) {
+      return Object.keys(effect.outcomes);
+    }
+    return [exit.port];
+  }
+  const outcomes = Object.keys(outcomesFor(spec, exit.action));
+  if (!exit.reply) {
+    return outcomes;
+  }
+  const { accepted, wake } = exit.reply;
+  return [...outcomes.filter((event) => event !== accepted), wake.port];
+}
+
+/** The exit taken when the wait this one starts expires. */
+function expiryOf(exit: Exit): Exit | undefined {
+  if (exit.kind === "awakeable") {
+    return exit.onExpire;
+  }
+  if (exit.kind === "request") {
+    return exit.reply?.wake.onExpire;
+  }
+  return undefined;
+}
+
 function destinations(exits: readonly Exit[], spec: Contract): string[] {
   return exits.flatMap((exit) => {
-    if (exit.kind === "stop") {
-      return [];
+    const events = directEvents(exit, spec);
+    const expiry = expiryOf(exit);
+    if (expiry) {
+      return [...events, ...destinations([expiry], spec)];
     }
-    if (exit.kind === "emit") {
-      return [exit.port];
-    }
-    if (exit.kind === "awakeable") {
-      return [exit.port, ...destinations([exit.onExpire], spec)];
-    }
-    if (exit.kind === "attach") {
-      const effect: Effect | undefined = spec.effects[exit.port];
-      if (effect) {
-        return Object.keys(effect.outcomes);
-      }
-      return [exit.port];
-    }
-    const outcomes = Object.keys(outcomesFor(spec, exit.action));
-    if (!exit.reply) {
-      return outcomes;
-    }
-    const { accepted, wake } = exit.reply;
-    return [...outcomes.filter((event) => event !== accepted), ...destinations([wake], spec)];
+    return events;
   });
 }
 
+/** Queues what an exit raises, and returns the exit its expiry takes, for the caller to charge and follow. */
 function enqueueDestinations<T extends { event: string }>(
   queue: T[],
   next: T,
   exit: Exit,
   contract: Contract,
 ): Exit | undefined {
-  if (exit.kind === "awakeable") {
-    queue.push({ ...next, event: exit.port });
-    return exit.onExpire;
-  }
-  if (exit.kind === "request" && exit.reply) {
-    for (const event of Object.keys(outcomesFor(contract, exit.action))) {
-      if (event !== exit.reply.accepted) {
-        queue.push({ ...next, event });
-      }
-    }
-    return exit.reply.wake;
-  }
-  for (const event of destinations([exit], contract)) {
+  for (const event of directEvents(exit, contract)) {
     queue.push({ ...next, event });
   }
-  return undefined;
+  return expiryOf(exit);
 }
 
 function acknowledgement(source: Source, spec: Contract, exit: RequestIntent): string | undefined {
@@ -83,4 +90,4 @@ function acknowledgement(source: Source, spec: Contract, exit: RequestIntent): s
   return expected;
 }
 
-export { acknowledgement, destinations, enqueueDestinations, isProofEvent, isSuccessfulStop };
+export { acknowledgement, destinations, directEvents, enqueueDestinations, isProofEvent, isSuccessfulStop };

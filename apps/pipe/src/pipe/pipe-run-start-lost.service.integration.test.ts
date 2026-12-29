@@ -7,12 +7,12 @@ import { UNKNOWN_TOKEN } from "./_pipe-stand-in.ts";
 import { runPipe } from "./pipe-run.service.ts";
 
 /*
- * The launcher's report that its program started, while seatd goes away (32-pipe-seats.md sections 2 and 4): seatd
- * planned the seat, then stopped, restarted or began to shut down before it answered the report. The program runs on
- * in its scope, so the report is lost, not refused: the launcher lets the connection go and registers the program
- * again once a seatd answers, as after any restart, asks for seatd's lines, and reports the program's exit. Only a
- * refusal for good leaves the program without a seat. The daemon answers by the verb it hears
- * (`_pipe-scripted-daemon.ts`); the program is the host's process table (`_pipe-host.ts`).
+ * The launcher's report that its program started, while seatd goes away: seatd planned the seat, then stopped,
+ * restarted or began to shut down before it answered the report. The program runs on in its scope, so the report is
+ * lost, not refused: the launcher lets the connection go and registers the program again once a seatd answers, as
+ * after any restart, asks for seatd's lines, and reports the program's exit. Only a refusal for good leaves the
+ * program without a seat. The daemon answers by the verb it hears (`_pipe-scripted-daemon.ts`); the program is the
+ * host's process table (`_pipe-host.ts`).
  */
 
 const REGISTERED_AGAIN = `seatd-pipe: seat ${SEAT} registered again with seatd`;

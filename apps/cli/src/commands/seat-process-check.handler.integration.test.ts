@@ -1,68 +1,26 @@
 import { expect, test } from "bun:test";
-import type { JsonValue } from "@seatd/protocol/json-value.types";
 import { runSeatd } from "../cli/seatd-run.service.ts";
-import { startDaemon } from "./_inspect-daemon.ts";
+import { TOKEN } from "./_attach-run-fixtures.ts";
+import { sink } from "./_messaging-run-fixtures.ts";
+import { runCli } from "./_pipe-control-cli.ts";
 
-const TOKEN_LENGTH = 64;
 const SEAT = "bridge-a";
 const PID = 4242;
 const PROC_START = "123456";
-const TOKEN = "a".repeat(TOKEN_LENGTH);
-const TOKEN_ENV: Readonly<Record<string, string>> = Object.fromEntries([["SEATD_SEAT_TOKEN", TOKEN]]);
 
-function tempRoot(): string {
-  const made = Bun.spawnSync(["mktemp", "-d", "/tmp/seatd-process-check.XXXXXX"]);
-  if (made.exitCode !== 0) {
-    throw new Error(made.stderr.toString());
-  }
-  return made.stdout.toString().trim();
-}
-
-function removeRoot(root: string): void {
-  const removed = Bun.spawnSync(["rm", "-rf", "--", root]);
-  if (removed.exitCode !== 0) {
-    throw new Error(removed.stderr.toString());
-  }
-}
-
-async function run(
-  argv: readonly string[],
-  response: JsonValue,
-): Promise<{ readonly code: number; readonly out: string[]; readonly err: string[] }> {
-  const root = tempRoot();
-  const daemon = startDaemon(response, {
-    verb: "seatProcessCheck",
-    root,
-    capabilities: ["seat-process-check"],
-  });
-  try {
-    return await invoke(argv, root);
-  } finally {
-    daemon.stop();
-    removeRoot(root);
-  }
-}
-
+/** The command with no daemon in `root`. */
 async function invoke(
   argv: readonly string[],
   root: string,
 ): Promise<{ readonly code: number; readonly out: string[]; readonly err: string[] }> {
-  const out: string[] = [];
-  const err: string[] = [];
+  const { out, err, output } = sink();
   const code = await runSeatd({
     argv: [...argv, "--root", root],
     environment: {
-      env: TOKEN_ENV,
+      env: Object.fromEntries([["SEATD_SEAT_TOKEN", TOKEN]]),
       cwd: "/",
       isStdinTty: false,
-      output: {
-        out: (line: string): void => {
-          out.push(line);
-        },
-        err: (line: string): void => {
-          err.push(line);
-        },
-      },
+      output,
       readStdin: async () => "",
     },
   });
@@ -79,9 +37,10 @@ test("seatProcessCheck prints observational owned and not-owned verdicts as succ
   };
   const notOwned = { ...owned, state: "not-owned", isForeground: false };
   for (const reply of [owned, notOwned]) {
-    const result = await run(["seatProcessCheck", SEAT, String(PID), PROC_START, "--json"], {
-      ok: true,
-      result: reply,
+    const result = await runCli(["seatProcessCheck", SEAT, String(PID), PROC_START, "--json"], {
+      reply: { ok: true, result: reply },
+      verb: "seatProcessCheck",
+      capabilities: ["seat-process-check"],
     });
     expect(result.code).toBe(0);
     expect(result.err).toEqual([]);

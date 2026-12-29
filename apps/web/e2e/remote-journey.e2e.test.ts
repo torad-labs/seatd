@@ -1,4 +1,4 @@
-import { beforeAll, expect, test } from "@seatd/host/_seated-tests";
+import { expect, test } from "@seatd/host/_seated-tests";
 import type {
   Response as BrowserResponse,
   WebSocket as BrowserSocket,
@@ -6,8 +6,9 @@ import type {
   WebSocketRoute,
 } from "playwright";
 import { chromium } from "playwright";
-import { journeyContexts } from "./_browser-lifetime.adapter.ts";
-import { startBrowserWorld } from "./_browser-world.adapter.ts";
+import { browserJourney } from "./_browser-lifetime.adapter.ts";
+import { credentialOf } from "./_browser-navigation.adapter.ts";
+import type { Invitations } from "./_browser-world.adapter.ts";
 import {
   endSeat,
   pasteCommands,
@@ -16,11 +17,6 @@ import {
   waitForTerminal,
 } from "./_terminal-journey.adapter.ts";
 
-const invitationFile: string | undefined = Bun.env.SEATD_WEB_TEST_INVITATIONS;
-let preparedInvitations: Invitations | undefined;
-let stopWorld: (() => Promise<void>) | undefined;
-const FIXTURE_TIMEOUT_MS = 300_000;
-const CLEANUP_TIMEOUT_MS = 90_000;
 const POLL_ATTEMPTS = 30;
 const POLL_DELAY_MS = 250;
 const JOURNEY_TIMEOUT_MS = 90_000;
@@ -32,35 +28,6 @@ const HTTP_OK = 200;
 const HTTP_UNAUTHORIZED = 401;
 const LIVE_ACTIVITY = /idle|working|waiting|running|unknown/u;
 const CONNECTED_WATCH = /^Watch · connected$/u;
-
-interface Invitations {
-  readonly control: string;
-  readonly watch: string;
-  readonly seat: string;
-}
-
-async function readInvitations(): Promise<Invitations> {
-  if (preparedInvitations !== undefined) {
-    return preparedInvitations;
-  }
-  if (invitationFile === undefined) {
-    throw new Error("SEATD_WEB_TEST_INVITATIONS is required");
-  }
-  const invitations: unknown = await Bun.file(invitationFile).json();
-  if (
-    typeof invitations !== "object" ||
-    invitations === null ||
-    !("control" in invitations) ||
-    !("watch" in invitations) ||
-    !("seat" in invitations) ||
-    typeof invitations.control !== "string" ||
-    typeof invitations.watch !== "string" ||
-    typeof invitations.seat !== "string"
-  ) {
-    throw new Error("Invalid acceptance invitations");
-  }
-  return { control: invitations.control, watch: invitations.watch, seat: invitations.seat };
-}
 
 async function waitForHistory(page: Page, marker: string): Promise<string> {
   let text = "";
@@ -133,20 +100,12 @@ async function navigateViewers(options: {
   );
   const control = await options.control.goto(options.invitations.control);
   const watch = await options.watch.goto(options.invitations.watch);
-  const grant: unknown = await (await pairing).json();
-  if (
-    typeof grant !== "object" ||
-    grant === null ||
-    !("credential" in grant) ||
-    typeof grant.credential !== "string"
-  ) {
-    throw new Error("No browser session was issued");
-  }
+  const watchCredential = credentialOf(await (await pairing).json());
   await options.control.locator("#seat-select").selectOption(options.invitations.seat);
   await options.watch.getByRole("button", { name: options.invitations.seat, exact: true }).click();
   await options.control.locator("#activity").filter({ hasText: LIVE_ACTIVITY }).waitFor();
   await options.watch.locator("#activity").filter({ hasText: LIVE_ACTIVITY }).waitFor();
-  return { control, watch, watchCredential: grant.credential };
+  return { control, watch, watchCredential };
 }
 
 async function reconnectWatch(options: {
@@ -180,26 +139,12 @@ async function revokeWatch(options: {
   return { deleted, rejected: rejected.status() };
 }
 
-beforeAll(async () => {
-  if (invitationFile === undefined) {
-    const world = await startBrowserWorld();
-    preparedInvitations = world.invitations;
-    stopWorld = (): Promise<void> => world.stop();
-  }
-}, FIXTURE_TIMEOUT_MS);
-
-const newBrowserContext = journeyContexts(
-  chromium,
-  async () => {
-    await stopWorld?.();
-  },
-  CLEANUP_TIMEOUT_MS,
-);
+const { startedWorld, newBrowserContext } = browserJourney(chromium, JOURNEY_TIMEOUT_MS);
 
 test(
   "phone control, live watch, history, transport recovery and revocation",
   async () => {
-    const invitations = await readInvitations();
+    const { invitations } = startedWorld();
     const { close, control, watch, errors, controlSockets } = await openViewers();
     try {
       const routes: WebSocketRoute[] = [];

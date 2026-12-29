@@ -83,5 +83,4 @@ function isServerOff(state: AcpSessionState, serverName: string | undefined): bo
   return [...state.serversOff].some((name) => agyCatalogNameOf(name) === called);
 }
 
-export type { AskedCall };
 export { isServerOff, unpromptedOf, verdictOf };

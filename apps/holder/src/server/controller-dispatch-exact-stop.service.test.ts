@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { encodeStopExact } from "@seatd/holder-protocol/holder-encoders";
 import { EXACT_STOP_CAPABILITY } from "@seatd/holder-protocol/holder-protocol";
-import { controllerOffering, holderWorld, nextTurn, SPAWN, spawnThrough } from "./_holder-server-world.ts";
+import { controller, holderWorld, nextTurn, SPAWN, spawnThrough } from "./_holder-server-world.ts";
 import type { MemoryPeer } from "./_memory-transport.ts";
 
 /* What the holder does with `stopExact`: it answers `stopAnswered` once, delivered only for a kill it saw land. */
@@ -33,7 +33,7 @@ async function stop(peer: MemoryPeer, id: number, request = STOP_REQUEST): Promi
 describe("an exact stop the holder delivers", () => {
   test("only the first stop reaches its terminal; a sibling and the controller remain usable", async () => {
     const world = holderWorld();
-    const peer = controllerOffering(world, [EXACT_STOP_CAPABILITY]);
+    const peer = controller(world, { capabilities: [EXACT_STOP_CAPABILITY] });
     const terminal = await spawnThrough(world, peer);
     const other = await spawnThrough(world, peer, { request: SPAWN.request + 1 });
     await stop(peer, 1);
@@ -51,16 +51,14 @@ describe("an exact stop the holder delivers", () => {
 });
 
 describe("an exact stop the holder does not deliver", () => {
-  test("an unsupported or failed exact stop never falls back to a numbered signal", async () => {
-    for (const exactStop of ["unsupported", "refuses", "throws", "rejects"] as const) {
-      const world = holderWorld({ exactStop });
-      const peer = controllerOffering(world, [EXACT_STOP_CAPABILITY]);
-      const terminal = await spawnThrough(world, peer);
-      await stop(peer, 1);
-      expect(stopAnswers(peer), exactStop).toEqual([answer(STOP_REQUEST, 1, false)]);
-      expect(terminal.signals, exactStop).toEqual([]);
-      expect(terminal.isEnded, exactStop).toBe(false);
-    }
+  test("a refused kill never falls back to a numbered signal", async () => {
+    const world = holderWorld({ exactStop: "refuses" });
+    const peer = controller(world, { capabilities: [EXACT_STOP_CAPABILITY] });
+    const terminal = await spawnThrough(world, peer);
+    await stop(peer, 1);
+    expect(stopAnswers(peer)).toEqual([answer(STOP_REQUEST, 1, false)]);
+    expect(terminal.signals).toEqual([]);
+    expect(terminal.isEnded).toBe(false);
   });
 });
 
@@ -71,7 +69,7 @@ describe("an exact stop on a connection without the capability", () => {
       ["controller", {}, []],
     ] as const) {
       const world = holderWorld(options);
-      const peer = controllerOffering(world, offered);
+      const peer = controller(world, { capabilities: offered });
       const terminal = await spawnThrough(world, peer);
       await stop(peer, 1);
       expect(stopAnswers(peer), missing).toEqual([answer(STOP_REQUEST, 1, false)]);

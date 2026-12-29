@@ -1,13 +1,13 @@
 import type { ServiceCapability } from "@seatd/program/capabilities";
+import { capBinding } from "./cluster-order.policy.ts";
 import type { ServiceLive } from "./lifetime.types.ts";
-import type { Binding } from "./reactions.policy.ts";
 
 interface ServiceTicketRecord {
   readonly serviceId: string;
   readonly run: string;
   readonly ticketId: string;
   readonly revision: string;
-  readonly state: "active" | "queued" | "released";
+  readonly state: "active" | "queued";
   readonly seq: number;
   readonly capacity: number | null;
 }
@@ -31,18 +31,12 @@ function waiterKey(serviceId: string, run: string): string {
 }
 
 function toServiceLive(capability: ServiceCapability, record: ServiceTicketRecord): ServiceLive {
-  const binding: Binding = {
-    launch: record.ticketId,
-    realm: { run: record.run, id: capability.id, revision: 1 },
-    child: capability.id,
-    generation: 1,
-  };
   return {
     kind: "service",
     serviceId: capability.id,
     revision: capability.revision,
     ticketId: record.ticketId,
-    binding,
+    binding: capBinding(record.run, capability.id, record.ticketId),
   };
 }
 
@@ -60,7 +54,7 @@ class ServicePool {
 
   acquire(run: string, capability: ServiceCapability, options: AdmissionOptions): Promise<ServiceLive> {
     const existing = this.store.listServiceTickets(capability.id);
-    const mine = existing.find((entry) => entry.run === run && entry.state !== "released");
+    const mine = existing.find((entry) => entry.run === run);
     if (options.signal.aborted || options.deadline <= Date.now()) {
       if (mine?.state === "queued") {
         this.release(capability.id, run, capability.capacity);
@@ -142,10 +136,6 @@ class ServicePool {
     capability: ServiceCapability,
     options: { readonly signal: AbortSignal; readonly deadline: number },
   ): Promise<ServiceLive> {
-    if (options.signal.aborted) {
-      this.release(capability.id, run, capability.capacity);
-      return Promise.reject(options.signal.reason);
-    }
     const key = waiterKey(capability.id, run);
     const waiter = this.waiters.get(key) ?? Promise.withResolvers<ServiceTicketRecord>();
     this.waiters.set(key, waiter);

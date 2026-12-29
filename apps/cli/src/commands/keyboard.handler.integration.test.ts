@@ -1,11 +1,13 @@
 import { describe, expect, test } from "bun:test";
 import { createSeatdClient } from "@seatd/client/seatd-client";
-import type { Output } from "../cli/cli-environment.types.ts";
+import { isJsonObjectValue } from "@seatd/protocol/field-readers";
 import type { CommandContext } from "../cli/command-context.types.ts";
 import { type ParsedCommand, parseCommandLine } from "../cli/command-line.policy.ts";
 import { EXIT_CODE } from "../cli/exit-codes.policy.ts";
-import { PLAIN_LOOKS } from "../style/look.policy.ts";
-import { type KeyboardDaemon, startKeyboardDaemon } from "./_stand-in-keyboard-daemon.ts";
+import { PLAIN_LOOKS } from "../style/_plain-look.ts";
+import { TOKEN } from "./_attach-run-fixtures.ts";
+import { startDaemon } from "./_inspect-daemon.ts";
+import { sink } from "./_messaging-run-fixtures.ts";
 import { sendKeysCommand, typeCommand } from "./keyboard.handler.ts";
 
 /**
@@ -13,38 +15,29 @@ import { sendKeysCommand, typeCommand } from "./keyboard.handler.ts";
  * what the stand-in daemon's `write` received. Each test keeps one keyboard stream across commands.
  */
 
-/** A seat or host token is 64 hex digits long. */
-const TOKEN_LENGTH = 64;
-const TOKEN = "a".repeat(TOKEN_LENGTH);
 const ESCAPE = "\u001b";
 const C1_CSI = "\u009b";
 
 interface Run {
   readonly code: number;
   readonly err: readonly string[];
-  /** What each `write` typed into the seat, in order. */
+  /** What each `write` so far typed into the seat, in order. */
   readonly typed: readonly string[];
 }
 
-/** Runs the parsed keyboard command against `daemon` over a client of its own. */
+/** Runs the parsed keyboard command over a client of its own to the daemon at `socketPath`. */
 async function runAgainst(input: {
-  readonly daemon: KeyboardDaemon;
+  readonly socketPath: string;
   readonly command: ParsedCommand;
   readonly stdin: string;
-}): Promise<Run> {
-  const { daemon, command, stdin } = input;
-  const opened = await createSeatdClient({ socketPath: daemon.socketPath, token: TOKEN });
+}): Promise<Omit<Run, "typed">> {
+  const { socketPath, command, stdin } = input;
+  const opened = await createSeatdClient({ socketPath, token: TOKEN });
   if (!opened.ok) {
     throw new Error(`the client did not connect: ${opened.error.reason}`);
   }
   const client = opened.value;
-  const err: string[] = [];
-  const output: Output = {
-    out: (): void => undefined,
-    err: (text: string): void => {
-      err.push(text);
-    },
-  };
+  const { err, output } = sink();
   const context: CommandContext = {
     client,
     report: { command: command.name, isJson: false, output, looks: PLAIN_LOOKS },
@@ -59,7 +52,7 @@ async function runAgainst(input: {
     } else {
       throw new Error(`not a keyboard command: ${command.name}`);
     }
-    return { code, err, typed: daemon.writes.map((written) => written.bytes) };
+    return { code, err };
   } finally {
     client.close();
   }
@@ -70,14 +63,24 @@ function keyboard(): {
   run(argv: readonly string[], stdin?: string): Promise<Run>;
   [Symbol.dispose](): void;
 } {
-  const daemon = startKeyboardDaemon();
+  const typed: string[] = [];
+  const daemon = startDaemon(
+    ({ args }) => {
+      if (isJsonObjectValue(args) && typeof args.bytes === "string") {
+        typed.push(args.bytes);
+      }
+      return { ok: true, result: {} };
+    },
+    { verb: "write", capabilities: [] },
+  );
   return {
-    run(argv: readonly string[], stdin = ""): Promise<Run> {
+    async run(argv: readonly string[], stdin = ""): Promise<Run> {
       const line = parseCommandLine({ argv, cwd: "/" });
       if (line.kind !== "run") {
         throw new Error(`the line did not parse: ${JSON.stringify(line)}`);
       }
-      return runAgainst({ daemon, command: line.command, stdin });
+      const ran = await runAgainst({ socketPath: daemon.socketPath, command: line.command, stdin });
+      return { ...ran, typed: [...typed] };
     },
     [Symbol.dispose]: daemon.stop,
   };

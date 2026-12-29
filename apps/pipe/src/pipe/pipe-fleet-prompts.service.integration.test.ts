@@ -14,13 +14,12 @@ import {
   typed,
 } from "./_pipe-clear-scene.ts";
 import type { FakeProcess } from "./_pipe-host.ts";
-import { identity, launch, PLAN } from "./_pipe-meter-scene.ts";
+import { ACCEPTED, identity, launch, PLAN } from "./_pipe-meter-scene.ts";
 import { askUserQuestionLine, createScene, desktopReplyLine } from "./_pipe-question-scene.ts";
 import { inScene, PROGRAM, until } from "./_pipe-scene.ts";
 import { cliArgv, switchPlan } from "./_pipe-switch-scene.ts";
 import { INITIALIZE, PLAIN_ARGS, SET_TRANSLATOR } from "./_pipe-turn-scene.ts";
 
-const ACCEPTED = { ok: true, result: { ok: true } };
 const ASK = askUserQuestionLine({
   requestId: "q",
   toolUseId: "tool",

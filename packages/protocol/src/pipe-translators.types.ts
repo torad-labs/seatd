@@ -1,6 +1,10 @@
 import type { ActionReceipt, PipeAction } from "./pipe-actions.types.ts";
 import type { AdapterCatalog, AdapterFact, Fields, InterfaceName } from "./pipe-interfaces.types.ts";
-import type { PipeActionFrameBody, PipeProcessFrameBody } from "./pipe-stream.types.ts";
+import type {
+  PipeActionFrameBody,
+  PipeProcessFrameBody,
+  PipeStreamV2Descriptor,
+} from "./pipe-stream.types.ts";
 
 interface TranslatorRequirements {
   readonly translator: string;
@@ -33,70 +37,32 @@ type NegotiationResult =
       readonly reason: string;
     };
 
-type OutputDescriptor = "stdout" | "stderr";
+interface TranslatorEventEnvelope {
+  readonly child: number;
+  readonly seq: number;
+  readonly at: number;
+}
 
-type TranslatorOutputEvent =
-  | {
-      readonly kind: "output";
-      readonly child: number;
-      readonly seq: number;
-      readonly at: number;
-      readonly descriptor: OutputDescriptor;
-      readonly text: string;
-      readonly base64?: undefined;
-      readonly isPartial?: boolean;
-    }
-  | {
-      readonly kind: "output";
-      readonly child: number;
-      readonly seq: number;
-      readonly at: number;
-      readonly descriptor: OutputDescriptor;
-      readonly base64: string;
-      readonly text?: undefined;
-      readonly isPartial?: boolean;
-    };
+type TranslatorOutputBody = {
+  readonly kind: "output";
+  readonly descriptor: PipeStreamV2Descriptor;
+  readonly isPartial?: boolean;
+} & (
+  | { readonly text: string; readonly base64?: undefined }
+  | { readonly base64: string; readonly text?: undefined }
+);
 
-type TranslatorStreamEvent =
-  | TranslatorOutputEvent
-  | ({ readonly child: number; readonly seq: number; readonly at: number } & PipeProcessFrameBody)
-  | ({ readonly child: number; readonly seq: number; readonly at: number } & PipeActionFrameBody)
-  | {
-      readonly kind: "fact";
-      readonly child: number;
-      readonly seq: number;
-      readonly at: number;
-      readonly fact: AdapterFact;
-    }
-  | {
-      readonly kind: "outcome";
-      readonly child: number;
-      readonly seq: number;
-      readonly at: number;
-      readonly receipt: ActionReceipt;
-    }
-  | {
-      readonly kind: "catalog";
-      readonly child: number;
-      readonly seq: number;
-      readonly at: number;
-      readonly catalog: AdapterCatalog;
-    }
-  | {
-      readonly kind: "gap";
-      readonly child: number;
-      readonly seq: number;
-      readonly at: number;
-      readonly reason: string;
-      readonly detail?: string;
-    }
-  | {
-      readonly kind: "closed";
-      readonly child: number;
-      readonly seq: number;
-      readonly at: number;
-      readonly isComplete: boolean;
-    };
+type TranslatorStreamEvent = TranslatorEventEnvelope &
+  (
+    | TranslatorOutputBody
+    | PipeProcessFrameBody
+    | PipeActionFrameBody
+    | { readonly kind: "fact"; readonly fact: AdapterFact }
+    | { readonly kind: "outcome"; readonly receipt: ActionReceipt }
+    | { readonly kind: "catalog"; readonly catalog: AdapterCatalog }
+    | { readonly kind: "gap"; readonly reason: string; readonly detail?: string }
+    | { readonly kind: "closed"; readonly isComplete: boolean }
+  );
 
 interface TranslatorAction {
   readonly id: string;
@@ -117,7 +83,6 @@ interface TranslatorOutput {
 export type {
   CapabilitySet,
   NegotiationResult,
-  OutputDescriptor,
   TranslatorAction,
   TranslatorOutput,
   TranslatorRequirements,

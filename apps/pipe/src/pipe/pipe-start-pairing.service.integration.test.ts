@@ -1,7 +1,6 @@
 import { expect, test } from "bun:test";
 import { mcpReplyLine } from "./_pipe-launch-conformance-helpers.ts";
 import { until } from "./_pipe-scene.ts";
-import { createBrokenStore } from "./_pipe-start-broken-store.ts";
 import {
   answerRecording,
   inAskerScene,
@@ -18,10 +17,10 @@ import { createMemoryStartRecords } from "./pipe-start-records.memory.ts";
 import type { StartRecordStore } from "./pipe-start-records.port.ts";
 
 /*
- * Which session takes which model (32-pipe-seats.md section 2.1). Sessions are started several at once, often under
- * one title or titles that open alike, so what a call asked is addressed to the session Desktop's answer names and
- * taken by no other: a session never starts on the model a sibling's call asked for, what a call asked is never
- * left for a later session to take.
+ * Which session takes which model. Sessions are started several at once, often under one title or titles that open
+ * alike, so what a call asked is addressed to the session Desktop's answer names and taken by no other: a session
+ * never starts on the model a sibling's call asked for, what a call asked is never left for a later session to
+ * take.
  */
 
 const SIBLING = "local_9b2e4d10-3c5f-4a77-9e21-6f0d8c1b2a34";
@@ -129,9 +128,9 @@ test("a model asked for without a window keeps the window Desktop gave it", asyn
   });
 });
 
-test("a broken record store neither blocks the start nor hides from the caller that its request was lost", async () => {
-  const launch = { model: FABLE_LAUNCH, store: createBrokenStore() };
-  await inAskerScene(launch, async ({ program, host, seen }) => {
+test("a store that keeps nothing neither blocks the start nor hides from the caller that its request was lost", async () => {
+  const store = { ...createMemoryStartRecords(), write: (): boolean => false };
+  await inAskerScene({ model: FABLE_LAUNCH, store }, async ({ program, host, seen }) => {
     program.say(startCall("ask-1", { model: NEON, effort: "high" }));
     await until(() => callsOn(seen(), SESSION_SERVER).length === 1, "Desktop read the call");
     host.send(`${mcpReplyLine("ask-1", startedText(CHILD))}\n`);
@@ -143,7 +142,7 @@ test("a broken record store neither blocks the start nor hides from the caller t
       `[seatd-pipe: "${NEON}" at high effort could not be left for the new session`,
     );
     expect(told?.text).toContain("get_session shows what it runs on");
-    const launched = await launchChild(launch.store, FABLE_LAUNCH);
+    const launched = await launchChild(store, FABLE_LAUNCH);
     expect(launched.join(" ")).toContain(`--model=${FABLE_LAUNCH}`);
   });
 });

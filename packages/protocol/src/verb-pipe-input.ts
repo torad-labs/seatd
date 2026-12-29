@@ -11,6 +11,7 @@ import {
 } from "./pipe-control-wire.ts";
 import { malformed, ok, type ParseResult } from "./protocol-result.ts";
 import { objectOf, requireString } from "./result-field-readers.ts";
+import { optionalGeneration } from "./verb-pipe-report.ts";
 import type { VerbSpec } from "./verb-spec.ts";
 
 /**
@@ -123,17 +124,6 @@ function parseControlFields(
   });
 }
 
-function parseReplacement(fields: JsonObject): ParseResult<number | undefined> {
-  const value = fields.replacement;
-  if (value === undefined || value === null) {
-    return ok(undefined);
-  }
-  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0) {
-    return malformed("pipeInput replacement must be a non-negative safe integer");
-  }
-  return ok(value);
-}
-
 function parsePipeInput(args: JsonObject | undefined): ParseResult<PipeInputArguments> {
   const fields = argumentsOf(args);
   const seat = requireStringField(fields, "seat");
@@ -162,7 +152,10 @@ function parsePipeInput(args: JsonObject | undefined): ParseResult<PipeInputArgu
   if (!control.ok) {
     return control;
   }
-  const replacement = parseReplacement(fields);
+  const replacement = optionalGeneration(
+    fields.replacement,
+    "pipeInput replacement must be a non-negative safe integer",
+  );
   if (!replacement.ok) {
     return replacement;
   }
@@ -180,38 +173,20 @@ function parsePipeInput(args: JsonObject | undefined): ParseResult<PipeInputArgu
 
 /** The arguments `pipeInput` is sent with, as `parsePipeInput` reads them. */
 function pipeInputArgumentsOf(args: PipeInputArguments): JsonObject {
-  let json: JsonObject = { seat: args.seat, token: args.token };
-  if (args.written !== undefined) {
-    json = { ...json, written: args.written };
-  }
-  if (args.unwritten !== undefined) {
-    json = { ...json, unwritten: args.unwritten };
-  }
-  if (args.unwrittenReason !== undefined) {
-    json = { ...json, unwrittenReason: args.unwrittenReason };
-  }
-  if (args.childId !== undefined) {
-    json = { ...json, childId: args.childId };
-  }
-  if (args.cancelScope !== undefined) {
-    json = { ...json, cancelScope: args.cancelScope };
-  }
-  if (args.capabilities !== undefined) {
-    json = { ...json, capabilities: [...args.capabilities] };
-  }
-  if (args.controlResult !== undefined) {
-    json = { ...json, controlResult: pipeControlOutcomeJson(args.controlResult) };
-  }
-  if (args.begunMessage !== undefined) {
-    json = { ...json, begunMessage: args.begunMessage };
-  }
-  if (args.isControlReport === true) {
-    json = { ...json, isControlReport: true };
-  }
-  if (args.replacement !== undefined) {
-    json = { ...json, replacement: args.replacement };
-  }
-  return json;
+  return {
+    seat: args.seat,
+    token: args.token,
+    ...(args.written !== undefined && { written: args.written }),
+    ...(args.unwritten !== undefined && { unwritten: args.unwritten }),
+    ...(args.unwrittenReason !== undefined && { unwrittenReason: args.unwrittenReason }),
+    ...(args.childId !== undefined && { childId: args.childId }),
+    ...(args.cancelScope !== undefined && { cancelScope: args.cancelScope }),
+    ...(args.capabilities !== undefined && { capabilities: [...args.capabilities] }),
+    ...(args.controlResult !== undefined && { controlResult: pipeControlOutcomeJson(args.controlResult) }),
+    ...(args.begunMessage !== undefined && { begunMessage: args.begunMessage }),
+    ...(args.isControlReport === true && { isControlReport: true }),
+    ...(args.replacement !== undefined && { replacement: args.replacement }),
+  };
 }
 
 function readPipeInputResult(result: JsonValue): ParseResult<PipeInputResult> {
@@ -290,8 +265,8 @@ const PIPE_INPUT_VERB: VerbSpec<PipeInputArguments, PipeInputResult> = {
   targetArgument: "seat",
   capability: PIPE_INPUT_CAPABILITY,
   addedCapabilities: [
-    { capability: PIPE_INPUT_CAPABILITY, place: CAPABILITY_PLACE, optIn: undefined },
-    { capability: CHILD_SEATS_CHANGED_CAPABILITY, place: CHILD_SEATS_CHANGED_PLACE, optIn: undefined },
+    { capability: PIPE_INPUT_CAPABILITY, place: CAPABILITY_PLACE },
+    { capability: CHILD_SEATS_CHANGED_CAPABILITY, place: CHILD_SEATS_CHANGED_PLACE },
   ],
   parseArguments: parsePipeInput,
   readResult: readPipeInputResult,
@@ -300,7 +275,6 @@ const PIPE_INPUT_VERB: VerbSpec<PipeInputArguments, PipeInputResult> = {
 export type { PipeInputArguments, PipeInputResult, PipeLine };
 export {
   CHILD_SEATS_CHANGED_CAPABILITY,
-  PIPE_INPUT_CAPABILITY,
   PIPE_INPUT_VERB,
   parsePipeInput,
   pipeInputArgumentsOf,

@@ -54,14 +54,12 @@ function restoreWaiting(deps: Recovery, seat: InboxSeat): readonly StoredTurnMes
 async function checkSeat(deps: Recovery, seat: SeatName): Promise<boolean> {
   try {
     const rows = deps.inbox.openOf(seat);
-    const currentRun = (): number | undefined =>
-      deps.seats.list().find((candidate) => candidate.key === seat)?.run;
-    const initialRun = currentRun();
+    const initialRun = deps.seats.list().find((candidate) => candidate.key === seat)?.run;
     const absent = new Map<number, Promise<boolean>>();
     let isUnresolved = false;
     for (const row of rows) {
       if (initialRun === undefined && row.seam.kind === "pipe" && !absent.has(row.run)) {
-        absent.set(row.run, deps.seats.isPipeRunAlive?.({ seat, run: row.run }) ?? Promise.resolve(false));
+        absent.set(row.run, deps.seats.isPipeRunAlive({ seat, run: row.run }));
       }
     }
     const results = await Promise.all([...absent].map(async ([run, live]) => [run, await live] as const));

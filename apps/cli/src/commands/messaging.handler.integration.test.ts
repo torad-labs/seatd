@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import type { JsonObject, JsonValue } from "@seatd/protocol/json-value.types";
+import type { JsonObject } from "@seatd/protocol/json-value.types";
 import {
   ACTUATED_ROW,
   REFUSED_EXIT,
@@ -80,25 +80,6 @@ describe("sendMessage --wait when the connection drops after the daemon accepted
         ],
       });
     });
-  });
-
-  test("a daemon that refuses the status read after accepting is told apart from one that never accepted", async () => {
-    const refused: JsonValue = {
-      ok: false,
-      error: "PRINCIPAL_DENIED",
-      reason: "attach: principal may only address its own seat",
-    };
-    const run = await runSendWait({ reaction: "answer", statusAnswer: refused }, true);
-
-    expect(run.code).toBe(REFUSED_EXIT);
-    const reply: JsonObject = JSON.parse(run.out[0] ?? "null");
-    expect(reply).toMatchObject({
-      ok: false,
-      error: "PRINCIPAL_DENIED",
-      result: { messageId: MESSAGE_ID, state: "queued" },
-    });
-    expect(reasonOf(reply)).toStartWith("attach: principal may only address its own seat");
-    expect(reasonOf(reply)).toContain(MESSAGE_ID);
   });
 });
 

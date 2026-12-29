@@ -1,5 +1,6 @@
 import { describe, expect, test } from "@seatd/host/_seated-tests";
-import { collect, envWith, scopeNamed, scriptSpec, specOf, start } from "./_seat-launcher-fixtures.ts";
+import { scopeNamed } from "#kernel/_seat-names.ts";
+import { collect, envWith, scriptSpec, specOf, start } from "./_seat-launcher-fixtures.ts";
 import { createBunTerminalAdapter } from "./seat-launcher.adapter.ts";
 
 /** Ctrl-C: the byte a terminal's line discipline turns into SIGINT. */

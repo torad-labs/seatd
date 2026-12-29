@@ -157,7 +157,7 @@ function executeDrainAndExit(context: EffectContext, effect: DrainAndExitEffect)
       context.runs.markGraceful();
       return;
     case "stampLiveSeats":
-      deps.emergency.stampLiveSeats(effect.reason);
+      deps.emergency.stampLiveSeats();
       return;
     case "killAllSeats":
       deps.emergency.killAllSeats();
@@ -222,8 +222,6 @@ async function runEffects(context: EffectContext, effects: readonly DaemonEffect
     }
   }
 }
-
-/** What the effects need from the daemon service's own ports and configuration. */
 
 /** Tells the service manager the stop is a shutdown. Best effort: a failure is logged, and the stop goes on. */
 async function stoppingTold(deps: {

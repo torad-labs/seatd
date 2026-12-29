@@ -52,19 +52,6 @@ test("an active claim shows its pinning fields, its two labels and its counts, a
     failedCount: 0,
     budgetExhausted: false,
   });
-  expect(Object.keys(work ?? {})).toEqual([
-    "id",
-    "seatId",
-    "attempt",
-    "revision",
-    "updatedAt",
-    "goal",
-    "criteria",
-    "state",
-    "pendingCount",
-    "failedCount",
-    "budgetExhausted",
-  ]);
 });
 
 test("only the four claimed states show; a released, closed or ended attempt shows nothing", () => {

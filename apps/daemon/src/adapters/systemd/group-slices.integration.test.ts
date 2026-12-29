@@ -1,13 +1,14 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import type { GroupedScope, GroupReading } from "#features/groups/group-containment.port.ts";
+import { groupNamed } from "#kernel/_seat-names.ts";
 import type { Result } from "#kernel/result.ts";
 import type { CapName } from "#kernel/seat-caps.ts";
-import { cgroupHolding, groupNamed, shownFor, slicesOver, standIn } from "./_group-slices-stand-in.ts";
+import { cgroupHolding, shownFor, slicesOver, standIn } from "./_group-slices-stand-in.ts";
 import { ran } from "./_process-runs.ts";
 import { createSystemdGroupSlices } from "./group-slices.adapter.ts";
 
 /*
- * A group's slice as systemd and the kernel keep it (28-seat-groups.md): caps set with `systemctl set-property
+ * A group's slice as systemd and the kernel keep it: caps set with `systemctl set-property
  * --runtime`, and read back with `systemctl show` and the slice's cgroup files. Here a stand-in `systemctl` records
  * what it was asked and answers as systemd does, and a folder stands in for `/sys/fs/cgroup`, so every answer systemd
  * gives is read the way the real one is. The e2e test `seat-groups.e2e.test.ts` runs the same against the real ones.

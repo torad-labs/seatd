@@ -2,11 +2,21 @@ import { expect, test } from "bun:test";
 import { controlLine, createLineStream, createSessionHarness, findControlReply } from "./_acp-fake.ts";
 import { createFakeAgy, updateOf } from "./_acp-fake-connection.ts";
 import {
+  A,
+  close,
+  END,
+  REPLY_SETTLE_MS,
+  removals,
+  SECOND,
+  standaloneInbox,
+  submit,
+  WORDS,
+} from "./_acp-inbox-scene.ts";
+import {
   agyReads,
   createSteerableAgy,
   emitReply,
   promptCalls,
-  type SteerWorld,
   startTurn,
   transcriptRecords,
 } from "./_acp-steer-scene.ts";
@@ -16,53 +26,23 @@ import { compareText, wireObject } from "./acp-json.policy.ts";
 import { openHandoffOf } from "./acp-open-handoff.policy.ts";
 import { runAcpSession } from "./acp-session.service.ts";
 
-const A = "5eed0000-0000-4000-8000-000000000001";
-const WORDS = "Also write a report";
-const END: AgentAnswer = { kind: "result", result: { stopReason: "end_turn" } };
 const FAILED: AgentAnswer = { kind: "refused", message: "Internal error" };
-const SECOND = 2;
-const REPLY_SETTLE_MS = 5;
-
-function submit(world: SteerWorld, uuid: string, marks: JsonRecord = {}): void {
-  world.stdin.push({
-    type: "user",
-    uuid,
-    seatdInbox: true,
-    ...marks,
-    message: { role: "user", content: WORDS },
-  });
-}
-
-function removal(world: SteerWorld, uuid: string): JsonRecord | undefined {
-  return transcriptRecords(world).find(
-    (line) => line.type === "queue-operation" && line.operation === "remove" && line.commandUuid === uuid,
-  );
-}
-
-function desktopHasEnded(world: SteerWorld): boolean {
-  return world.harness.emitted.some((line) => line.type === "result");
-}
-
-async function close(world: SteerWorld): Promise<void> {
-  world.stdin.end();
-  await world.running;
-}
 
 test("an inbox message sent for later starts its own turn after the running one and enters on read", async () => {
   const firstPrompt = Promise.withResolvers<AgentAnswer>();
   const secondPrompt = Promise.withResolvers<AgentAnswer>();
   const agy = createSteerableAgy(firstPrompt, () => secondPrompt.promise);
   const world = await startTurn(agy, { firstPrompt, replySettleMs: REPLY_SETTLE_MS });
-  submit(world, A, { priority: "later" });
+  submit(world, { marks: { priority: "later" } });
   await emitReply(world, "Finishing first turn.");
   firstPrompt.resolve(END);
   await waitUntil(() => promptCalls(agy).length === SECOND, "queued inbox message started its own turn");
   agyReads(world, SECOND);
-  await waitUntil(() => removal(world, A) !== undefined);
+  await waitUntil(() => removals(world).length > 0);
   secondPrompt.resolve(END);
   await close(world);
 
-  expect(removal(world, A)?.reason).toBe("inbox_entered");
+  expect(removals(world)).toEqual(["inbox_entered"]);
   expect(promptCalls(agy)).toHaveLength(SECOND);
 });
 
@@ -97,12 +77,12 @@ test("an inbox message is shown and recorded under the author its line names, wi
     const secondPrompt = Promise.withResolvers<AgentAnswer>();
     const agy = createSteerableAgy(firstPrompt, () => secondPrompt.promise);
     const world = await startTurn(agy, { firstPrompt, replySettleMs: REPLY_SETTLE_MS });
-    submit(world, A, { ...marks, priority: "later" });
+    submit(world, { marks: { ...marks, priority: "later" } });
     await emitReply(world, "Finishing first turn.");
     firstPrompt.resolve(END);
     await waitUntil(() => promptCalls(agy).length === SECOND, "the message started its own turn");
     agyReads(world, SECOND);
-    await waitUntil(() => removal(world, A) !== undefined);
+    await waitUntil(() => removals(world).length > 0);
     secondPrompt.resolve(END);
     await close(world);
 
@@ -149,30 +129,15 @@ test("a native open failure publishes a rejection in the bridge transcript befor
   );
 });
 
-async function idleInbox(): Promise<{
-  readonly world: SteerWorld;
-  readonly submitted: PromiseWithResolvers<AgentAnswer>;
-}> {
-  const firstPrompt = Promise.withResolvers<AgentAnswer>();
-  const submitted = Promise.withResolvers<AgentAnswer>();
-  const agy = createSteerableAgy(firstPrompt, () => submitted.promise);
-  const world = await startTurn(agy, { firstPrompt });
-  firstPrompt.resolve(END);
-  await waitUntil(() => desktopHasEnded(world));
-  submit(world, A);
-  await waitUntil(() => promptCalls(agy).length === SECOND);
-  return { world, submitted };
-}
-
 test("the standalone user line precedes its tool and becomes history only after native intake", async () => {
-  const { world, submitted } = await idleInbox();
+  const { world, submitted } = await standaloneInbox();
   const toolCallId = "inbox-tool";
   world.agy.emit(updateOf({ sessionUpdate: "tool_call", toolCallId, title: "run_command", kind: "execute" }));
   world.agy.emit(updateOf({ sessionUpdate: "tool_call_update", toolCallId, status: "completed" }));
   await waitUntil(() => world.harness.transcriptLines.some((line) => line.includes("tool_result")));
   const before = world.harness.transcriptLines.join("\n");
   submitted.resolve(END);
-  await waitUntil(() => removal(world, A) !== undefined);
+  await waitUntil(() => removals(world).length > 0);
   await close(world);
 
   const lines = world.harness.transcriptLines;
@@ -182,7 +147,7 @@ test("the standalone user line precedes its tool and becomes history only after 
   expect(userAt).toBeGreaterThanOrEqual(0);
   expect(toolAt).toBeGreaterThan(userAt);
   expect(resultAt).toBeGreaterThan(toolAt);
-  expect(removal(world, A)?.reason).toBe("inbox_entered");
+  expect(removals(world)).toEqual(["inbox_entered"]);
   const handoff = { resumeId: "s-1", agySessionId: "agy-sess-1", lastSyncedUuid: null };
   const textOf = (jsonl: string, isResumed: boolean): string =>
     openHandoffOf(jsonl, { ...handoff, isResumed }).pendingHandoff?.text ?? "";

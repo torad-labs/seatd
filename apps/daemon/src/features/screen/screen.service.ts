@@ -6,6 +6,7 @@ import type { SeatName } from "#kernel/seat-name.ts";
 import type {
   NoScreen,
   RawPaintState,
+  ScreenActivity,
   ScreenCapture,
   ScreenDrawing,
   ScreenHash,
@@ -17,12 +18,12 @@ import type {
   WaitFailure,
   WaitOptions,
 } from "./screen.types.ts";
-import { DEFAULT_CAPTURE_LINES } from "./screen-capture.policy.ts";
 import { captureScreen, freezeScreen } from "./screen-capture.service.ts";
 import { drawScreen, resetScreen, restoreScreen } from "./screen-checkpoint.service.ts";
 import type { ScreenEngineFactory } from "./screen-engine-factory.port.ts";
 import type { ScreenEvents } from "./screen-events.port.ts";
 import {
+  addScreen,
   armSyncDeadline,
   closeScreen,
   createScreenRuntime,
@@ -41,19 +42,7 @@ function openScreen(runtime: ScreenRuntime, seat: SeatName, size: GridSize): voi
     throw new Error(`a screen is already open for seat ${seat}`);
   }
   runtime.frozen.delete(seat);
-  runtime.screens.set(seat, {
-    seat,
-    openedAt: runtime.clock.now(),
-    lastOutputAt: undefined,
-    engine: runtime.engines.create(size),
-    size,
-    lastHash: undefined,
-    revision: 0,
-    syncTimer: undefined,
-    waiters: new Set(),
-    revisionListeners: new Set(),
-    isTruncated: false,
-  });
+  addScreen(runtime, { seat, size });
 }
 
 function feedScreen(runtime: ScreenRuntime, seat: SeatName, chunk: Uint8Array): Uint8Array {
@@ -135,7 +124,6 @@ function paintScreen(
   return ok(
     paintViewport(
       {
-        frame: entry.engine.frame(),
         cells: entry.engine.cells(),
         grid: entry.size,
         cursor: entry.engine.cursor(),
@@ -158,13 +146,18 @@ function watchScreenRevision(
     return () => undefined;
   }
   entry.revisionListeners.add(onRevision);
-  let isWatching = true;
   return () => {
-    if (isWatching) {
-      isWatching = false;
-      entry.revisionListeners.delete(onRevision);
-    }
+    entry.revisionListeners.delete(onRevision);
   };
+}
+
+export interface ScreenServiceDeps {
+  readonly engines: ScreenEngineFactory;
+  readonly events: ScreenEvents;
+  /** Where a deadline flush's query answers go, since no `feed` call is there to return them. */
+  readonly replies: SeatReplies;
+  readonly clock: Clock;
+  readonly logger: Logger;
 }
 
 /**
@@ -176,26 +169,15 @@ function watchScreenRevision(
  * `Clock.defer`, because rebuilding a frame per chunk costs more than parsing one
  * (docs/architecture.md).
  */
-export interface ScreenServiceDeps {
-  readonly engines: ScreenEngineFactory;
-  readonly events: ScreenEvents;
-  /** Where a deadline flush's query answers go, since no `feed` call is there to return them. */
-  readonly replies: SeatReplies;
-  readonly clock: Clock;
-  readonly logger: Logger;
-}
-
 export interface ScreenService {
   /** Query-free input state for raw attach after its bounded replay. */
   inputModes(seat: SeatName): string | undefined;
   rawPaintState(seat: SeatName): RawPaintState | undefined;
-  capture(seat: SeatName, lines?: number): Result<ScreenCapture, NoScreen>;
+  capture(seat: SeatName, lines: number): Result<ScreenCapture, NoScreen>;
   /** A copy of the canonical grid, without flushing, painting or resizing the screen. */
   sizeOf(seat: SeatName): GridSize | undefined;
   /** Epoch timestamps of this screen's observation lifetime and last actual PTY output. */
-  activityOf(
-    seat: SeatName,
-  ): { readonly openedAt: number; readonly lastOutputAt: number | undefined } | undefined;
+  activityOf(seat: SeatName): ScreenActivity | undefined;
   /** Opens a seat's screen at its spawn grid. Opening one twice for the same live seat is a bug. */
   open(seat: SeatName, size: GridSize): void;
   /** Feeds one PTY chunk and returns the replies the engine owes that seat's process. */
@@ -223,7 +205,7 @@ export interface ScreenService {
   isIncomplete(seat: SeatName): boolean;
   /**
    * Bytes that redraw the seat's screen as it stands, and finish what the parser is part way through, for the
-   * terminal holder's checkpoint (docs/architecture.md section 5). Undefined when it has no screen, holds a
+   * terminal holder's checkpoint. Undefined when it has no screen, holds a
    * synchronized update, lost output, or is in a state no redraw can say; the holder then keeps the raw replay.
    */
   checkpoint(seat: SeatName): ScreenDrawing | undefined;
@@ -278,11 +260,9 @@ export function createScreenService(deps: ScreenServiceDeps): ScreenService {
       }
       return { ...entry.size };
     },
-    capture: (seat: SeatName, lines = DEFAULT_CAPTURE_LINES): Result<ScreenCapture, NoScreen> =>
+    capture: (seat: SeatName, lines: number): Result<ScreenCapture, NoScreen> =>
       captureScreen(runtime, { seat, lines }),
-    activityOf: (
-      seat: SeatName,
-    ): { readonly openedAt: number; readonly lastOutputAt: number | undefined } | undefined => {
+    activityOf: (seat: SeatName): ScreenActivity | undefined => {
       const entry = runtime.screens.get(seat);
       if (entry === undefined) {
         return undefined;

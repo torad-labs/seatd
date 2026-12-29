@@ -1,16 +1,16 @@
 import { expect, test } from "bun:test";
 import { plainPlace, removePlace } from "../../daemon/e2e/_plain-daemon.ts";
+import { CLI, cli } from "./_program-session.ts";
 
 const TIMEOUT_MS = 60_000;
 const DELETED = /proof|publish|objective|Measured/u;
 const SUBSTITUTE = /PhaseManifest|ViewExported|objective/u;
-const cli = Bun.fileURLToPath(new URL("../../cli/src/cli/seatd-entry.ts", import.meta.url));
 
 function declaration(receipt?: string): string {
   let operation = "";
   let handler = "";
   let proof = "Measured";
-  if (receipt !== undefined && receipt !== "") {
+  if (receipt !== undefined) {
     proof = receipt;
     operation = `, publish:{input:{},outcomes:{${receipt}:{},Rejected:{}}}`;
     handler = 'on({when:"Measured",requests:[tool.actions.publish]},()=>tool.actions.publish({})),';
@@ -32,27 +32,6 @@ test(
   "CLI rejects rebuilding away the required view export and substituting a phase manifest",
   async () => {
     const place = await plainPlace("private");
-    async function invoke(...args: string[]): Promise<string> {
-      const child = Bun.spawn([process.execPath, cli, "--root", place.root, "--json", ...args], {
-        cwd: place.home,
-        env: Object.fromEntries([
-          ["HOME", place.home],
-          ["PATH", Bun.env.PATH],
-        ]),
-        stdout: "pipe",
-        stderr: "pipe",
-        stdin: "ignore",
-      });
-      const [code, stdout, stderr] = await Promise.all([
-        child.exited,
-        new Response(child.stdout).text(),
-        new Response(child.stderr).text(),
-      ]);
-      if (code !== 0) {
-        throw new Error(stderr + stdout);
-      }
-      return stdout;
-    }
     try {
       for (const [id, proof] of [
         ["original", "ViewExported"],
@@ -60,13 +39,14 @@ test(
         ["substitute", "PhaseManifest"],
       ] as const) {
         await Bun.write(`${place.home}/${id}.ts`, declaration(proof));
-        await invoke("build", `${id}.ts`, "-o", `${id}.json`);
-        await invoke("check", `${id}.json`);
+        await cli(place, "build", `${id}.ts`, "-o", `${id}.json`);
+        await cli(place, "check", `${id}.json`);
       }
       const plan = await Bun.file(`${place.home}/original.json`).json();
       expect(plan.objective.contract.proof).toBe("ViewExported");
       await Bun.write(`${place.home}/objective.json`, JSON.stringify(plan.objective));
-      const check = (file: string): Promise<string> => invoke("check", file, "--objective", "objective.json");
+      const check = (file: string): Promise<unknown> =>
+        cli(place, "check", file, "--objective", "objective.json");
       await check("original.json");
       await expect(check("deleted.json")).rejects.toThrow(DELETED);
       await expect(check("substitute.json")).rejects.toThrow(SUBSTITUTE);
@@ -90,7 +70,7 @@ test("offline service reports must answer the admitted client revision", async (
           reports: [{ application: "lookup", served, outcome: "Missing", fields: {} }],
         }),
       );
-      const result = Bun.spawnSync([process.execPath, cli, "--root", place.root, "test", service, fixture], {
+      const result = Bun.spawnSync([process.execPath, CLI, "--root", place.root, "test", service, fixture], {
         cwd: place.home,
         env: Object.fromEntries([
           ["HOME", place.home],

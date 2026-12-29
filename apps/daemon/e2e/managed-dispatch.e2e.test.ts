@@ -4,20 +4,14 @@ import { readFleetReply } from "@seatd/protocol/fleet";
 import { FrameDecoder } from "@seatd/protocol/frame-codec";
 import { readActionRequest } from "@seatd/protocol/pipe-actions";
 import type { ActionRequest } from "@seatd/protocol/pipe-actions.types";
-import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
 import { exchangeAction } from "#adapters/unix-socket/managed-action.adapter.ts";
 import { createCleanups } from "./_cleanups.ts";
 import { unwrap } from "./_harness.ts";
-import { DEADLINE, launchKey, ready, settle } from "./_managed-pipe.ts";
-import { bootPlainDaemon, plainPlace, removePlace } from "./_plain-daemon.ts";
+import { DEADLINE, launchKey, managedFixture, ready, settle } from "./_managed-pipe.ts";
 
 const cleanups = createCleanups();
 afterEach(cleanups.runAll);
-const LAUNCHER = Bun.fileURLToPath(new URL("../../pipe/src/main.ts", import.meta.url));
-const settings: Readonly<Record<string, string>> = {
-  [SEATD_VARIABLE.managedLauncher.current]: LAUNCHER,
-  [SEATD_VARIABLE.allowUncapped.current]: "1",
-};
+const { home, boot } = managedFixture(cleanups);
 const task = { id: "brief", attempt: 1 };
 const dispatch = { action: "dispatch", ...task, text: "exact brief" } as const;
 
@@ -59,10 +53,8 @@ async function intercept(directory: string, relay: string): Promise<PromiseWithR
 test(
   "a committed Fleet brief survives daemon SIGKILL before the launcher's reply and worker exit",
   async () => {
-    const place = await plainPlace("private");
-    cleanups.add(() => removePlace(place));
-    const first = await bootPlainDaemon(place, settings);
-    cleanups.add(() => first.close());
+    const place = await home();
+    const first = await boot(place);
     const { host } = first;
     const template = {
       id: "cat",
@@ -87,8 +79,7 @@ test(
     await first.kill();
     expect((await pending).ok).toBe(false);
     await run(["mv", "-f", `${place.home}/actions.sock`, `${directory}/actions.sock`]);
-    const second = await bootPlainDaemon(place, settings);
-    cleanups.add(() => second.close());
+    const second = await boot(place);
     await settle(second.host, (await ready(second.host)).episode);
     const messageId = committed.id;
     const expected = { task: { ...task, messageId, deliveryState: "confirmed" } };

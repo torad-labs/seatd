@@ -1,12 +1,12 @@
-import type { SeatdClient } from "@seatd/client/seatd-client";
 import { afterEach, describe, expect, test } from "@seatd/host/_seated-tests";
-import type { DeliveryStatusResult } from "@seatd/protocol/verb-results-messaging";
 import type { SubmitResult } from "@seatd/protocol/verb-results-seat-input";
 import { DRAFT_WAIT_WINDOW_MS } from "#features/messaging/delivery.policy.ts";
-import { awaitHold } from "./_awaits.ts";
+import { awaitDelivery, awaitHold } from "./_awaits.ts";
 import { createCleanups } from "./_cleanups.ts";
+import { ACTUATED_OR_TERMINAL } from "./_fleet.ts";
 import { type BootedDaemon, bootDaemon, drive, makeHome, unwrap } from "./_harness.ts";
 import { ENTER, type LineSeat, lineSeatLauncher, pasteOf } from "./_line-seat.ts";
+import { advance } from "./_name-watch.ts";
 
 /**
  * One writer at a time per seat, through the daemon graph the daemon runs (kernel/seat-input-gate.ts): the
@@ -16,12 +16,9 @@ import { ENTER, type LineSeat, lineSeatLauncher, pasteOf } from "./_line-seat.ts
  * long as the test wants.
  */
 
-/** States a delivery leaves `actuating` for once its closed loop has answered. */
-const PAST_ACTUATING: readonly string[] = ["actuated", "confirmed", "unverifiable", "failed"];
-/** How many looks a wait takes with the clock still, how far a slice moves the clock, and the budgets in ms. */
+/** How many looks a wait takes with the clock still, how far a slice moves the clock, and real time limits in ms. */
 const STILL_CLOCK_LOOKS = 2000;
 const CLOCK_SLICE_MS = 20;
-const DELIVERY_BUDGET_MS = 10_000;
 const ANSWER_LIMIT_MS = 1000;
 const WRITER_TURN_TIMEOUT_MS = 60_000;
 /** Keys that put no text on a seat's input line, as an operator's Esc does not. */
@@ -94,45 +91,15 @@ async function advanceUntil(
 }
 
 /**
- * One look of the pump at the outbox and a slice more: it looks once a second (the daemon root's pump timer,
- * 15-fleet-commands.md §4.2), so a cycle has taken up a message queued before the clock moved this far. It
- * stays under the 2 s a closed loop waits for a held echo.
+ * One look of the pump at the outbox and a slice more: it looks once a second (the daemon root's
+ * pump timer), so a cycle has taken up a message queued before the clock moved this far. It stays
+ * under the 2 s a closed loop waits for a held echo.
  */
 const PUMP_LOOK_MS = 1100;
-
-/** Advances the manual clock by `ms`, a slice at a time, yielding to real I/O between the slices. */
-async function advanceBy(daemon: BootedDaemon, ms: number): Promise<void> {
-  for (let moved = 0; moved < ms; moved += CLOCK_SLICE_MS) {
-    daemon.root.clock.advance(CLOCK_SLICE_MS);
-    await Bun.sleep(1);
-  }
-}
 
 /** Answers with the call's value, or undefined if it has not answered after a second of real time. */
 function answeredSoon<T>(pending: Promise<T>): Promise<T | undefined> {
   return Promise.race([pending, Bun.sleep(ANSWER_LIMIT_MS).then(() => undefined)]);
-}
-
-/** The row's state, asked on a connection with no verb in flight: a connection runs one verb at a time. */
-async function deliveryState(client: SeatdClient, messageId: string): Promise<DeliveryStatusResult> {
-  return unwrap(await client.deliveryStatus(messageId));
-}
-
-/** Drives the clock until the delivery's closed loop has answered and the row has left `actuating`. */
-async function untilPastActuating(
-  daemon: BootedDaemon,
-  options: { readonly client: SeatdClient; readonly messageId: string; readonly budgetMs?: number },
-): Promise<DeliveryStatusResult> {
-  const { client, messageId } = options;
-  await advanceUntil(
-    daemon,
-    { budgetMs: options.budgetMs ?? DELIVERY_BUDGET_MS, what: "the delivery past actuating" },
-    async () => {
-      const { state } = await deliveryState(client, messageId);
-      return PAST_ACTUATING.includes(state);
-    },
-  );
-  return deliveryState(client, messageId);
 }
 
 /** builder-b's keys and a whole closed loop. Throws if the submit waits on builder-a's loop. */
@@ -180,10 +147,7 @@ describe("one writer at a time per seat: the pump's loop", () => {
       builderA.releaseEcho();
       const receipt = unwrap(await drive(daemon.root, operatorSubmit));
       expect(receipt).toMatchObject({ isSubmitted: true, attempts: 1 });
-      const delivered = await untilPastActuating(daemon, {
-        client: daemon.host,
-        messageId: queued.messageId,
-      });
+      const delivered = await awaitDelivery(daemon, queued.messageId, { states: ACTUATED_OR_TERMINAL });
       expect(delivered.state).toBe("actuated");
       expect(builderA.typed).toEqual([
         pasteOf("host: pump note"),
@@ -215,8 +179,9 @@ describe("one writer at a time per seat: the submit verb's loop", () => {
       // inside its seat's turn, so while it waits the row is still queued, and nothing is typed.
       const operator = await daemon.connect(daemon.hostToken);
       const queued = unwrap(await operator.sendMessage({ seat: "builder-a", text: "pump note" }));
-      await advanceBy(daemon, PUMP_LOOK_MS);
-      expect((await deliveryState(operator, queued.messageId)).state).toBe("queued");
+      await advance(daemon, PUMP_LOOK_MS);
+      // Asked on the operator's connection: a connection runs one verb at a time, and the submit holds the host's.
+      expect(unwrap(await operator.deliveryStatus(queued.messageId)).state).toBe("queued");
       expect(unwrap(await operator.write({ seat: "builder-a", bytes: ESCAPE }))).toEqual({});
       expect(builderA.typed).toEqual([pasteOf("verb note")]);
 
@@ -224,7 +189,9 @@ describe("one writer at a time per seat: the submit verb's loop", () => {
       builderA.releaseEcho();
       const receipt = unwrap(await drive(daemon.root, verbSubmit));
       expect(receipt).toMatchObject({ isSubmitted: true, attempts: 1 });
-      const delivered = await untilPastActuating(daemon, { client: operator, messageId: queued.messageId });
+      const delivered = await awaitDelivery({ root: daemon.root, host: operator }, queued.messageId, {
+        states: ACTUATED_OR_TERMINAL,
+      });
       expect(delivered.state).toBe("actuated");
       await untilWithClockStill(() => builderA.typed.includes(ESCAPE), "the operator's keys");
       expect(builderA.typed).toEqual([
@@ -283,10 +250,7 @@ describe("a draft in a seat's input", () => {
 
       // The operator sends the draft, and the input is empty: the message that waited is typed whole, once.
       unwrap(await daemon.host.write({ seat: "builder-a", bytes: ENTER }));
-      const delivered = await untilPastActuating(daemon, {
-        client: daemon.host,
-        messageId: queued.messageId,
-      });
+      const delivered = await awaitDelivery(daemon, queued.messageId, { states: ACTUATED_OR_TERMINAL });
       expect(delivered.state).toBe("actuated");
       expect(builderA.typed).toEqual([DRAFT, ENTER, pasteOf("host: pump note"), ENTER]);
     },

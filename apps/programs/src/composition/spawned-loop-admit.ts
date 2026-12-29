@@ -3,7 +3,7 @@ import type { Batches } from "../adapters/sqlite/batches.sqlite.ts";
 import type { Endpoints } from "../adapters/sqlite/endpoints.sqlite.ts";
 import { checkTime, type Escrow, remaining, reserveWithin } from "../adapters/sqlite/link-escrow.sqlite.ts";
 import type { Links } from "../adapters/sqlite/links.sqlite.ts";
-import type { reactions } from "../adapters/sqlite/reactions.sqlite.ts";
+import type { ReactionStore } from "../adapters/sqlite/reactions.sqlite.ts";
 import type {
   SpawnedLoopKind,
   SpawnedLoopRecord,
@@ -24,7 +24,7 @@ interface SubprogramAdmissionContext {
   readonly batches: Batches;
   readonly links: Links;
   readonly loops: SpawnedLoopStore;
-  readonly journal: ReturnType<typeof reactions>;
+  readonly journal: ReactionStore;
 }
 
 interface SubprogramAdmissionRequest {
@@ -159,7 +159,7 @@ function buildAdmittedLoopRecord(
 function admitSubprogramExecution(
   ctx: SubprogramAdmissionContext,
   req: SubprogramAdmissionRequest,
-): { readonly record: SpawnedLoopRecord; readonly isReused: boolean } {
+): SpawnedLoopRecord {
   return ctx.store.db
     .transaction(() => {
       const existing = ctx.loops.read(req.childRunId);
@@ -167,7 +167,7 @@ function admitSubprogramExecution(
         if (!isSameOwnedExecution(existing, req)) {
           throw new Error(`Subprogram run ID ${req.childRunId} is already in use`);
         }
-        return { record: existing, isReused: true };
+        return existing;
       }
       const limits = ensureProposalBudget(ctx, req.parentPlan, { parentRun: req.parentRun });
       if (isRunIdTakenAnywhere(ctx, req.childRunId)) {
@@ -192,7 +192,7 @@ function admitSubprogramExecution(
       const record = buildAdmittedLoopRecord(req, { escrow, deadline });
       ctx.loops.recordAttempt(req.parentRun, req.operation, true);
       ctx.loops.register(record);
-      return { record, isReused: false };
+      return record;
     })
     .immediate();
 }

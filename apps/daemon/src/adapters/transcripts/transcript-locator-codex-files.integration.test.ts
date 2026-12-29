@@ -1,10 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import { appendFileSync } from "node:fs";
 import { join } from "node:path";
+import { seatNamed } from "#kernel/_seat-names.ts";
 import {
   adapterFor,
   jsonLines,
-  seatNamed,
   symlinkedWorkDir,
   withHome,
   writeFile,

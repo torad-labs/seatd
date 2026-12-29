@@ -1,4 +1,5 @@
 import type { SeatdClient } from "@seatd/client/seatd-client";
+import { awaitAlive, awaitValue } from "../../e2e/_awaits.ts";
 import { drive, lastSpecOf, unwrap } from "../../e2e/_harness.ts";
 import type { CodexDaemon } from "./_codex-daemon.ts";
 
@@ -8,62 +9,19 @@ import type { CodexDaemon } from "./_codex-daemon.ts";
  * work on real I/O.
  */
 
-/** How many slices `awaitValue` moves the clock before it gives up, and how far each slice moves it. */
-const MAX_WAIT_SLICES = 5000;
-const WAIT_SLICE_MS = 20;
-
 /** `advance` moves the clock a quarter second at a time, yielding to real I/O between. */
 const ADVANCE_STEP_MS = 250;
 
 /** The length of `YYYY-MM-DDTHH:MM:SS`, which is what a rollout's file name carries of its start. */
 const ROLLOUT_STAMP_LENGTH = 19;
 
-/** A resume ends in `exec`, `resume` and the session's id. */
+/** A resume ends in `resume` and the session's id. */
 const RESUME_WORD_COUNT = 2;
 
 /** The reply status reads for a seat, and whether it came from the seat's transcript or its screen. */
 interface Reply {
   readonly text: string;
   readonly source: string;
-}
-
-/** The probe `awaitValue` asks until it answers, and what it is waiting for. */
-interface ValueWait<T> {
-  probe(): Promise<T | undefined>;
-  readonly what: string;
-}
-
-/**
- * Advances the manual clock one slice at a time, yielding to real I/O, until the probe answers. A
- * seat's exit, the scope it settles and a restart's reap check all wait on this clock.
- */
-async function awaitValue<T>(daemon: CodexDaemon, wait: ValueWait<T>): Promise<T> {
-  for (let slice = 0; slice < MAX_WAIT_SLICES; slice += 1) {
-    const found = await wait.probe();
-    if (found !== undefined) {
-      return found;
-    }
-    daemon.root.clock.advance(WAIT_SLICE_MS);
-    await Bun.sleep(1);
-  }
-  throw new Error(`the daemon never showed ${wait.what}`);
-}
-
-/** Answers `true` once the seat's process has exited, as the daemon sees it. */
-async function goneProbe(daemon: CodexDaemon, seat: string): Promise<true | undefined> {
-  const alive = unwrap(await daemon.host.alive(seat));
-  if (alive.isAlive) {
-    return undefined;
-  }
-  return true;
-}
-
-/** Answers `true` once the survivor scan the test holds has been asked for, and otherwise after a moment. */
-async function askedProbe(scan: { readonly asked: Promise<void> }): Promise<true | undefined> {
-  return await Promise.race([
-    scan.asked.then((): true => true),
-    Bun.sleep(1).then((): undefined => undefined),
-  ]);
 }
 
 /** The seat the tests drive, and a second one beside it. */
@@ -74,7 +32,7 @@ export const LATER_SEAT = "builder-b";
 export const RUNNING_SESSION = "019a2b3c-0000-7000-8000-000000000001";
 export const SPAWNED_SESSION = "019a2b3c-0000-7000-8000-000000000002";
 export const OLD_ROW_SESSION = "019a2b3c-0000-7000-8000-000000000003";
-/** A session the row is declared with, whose rollout is nowhere on disk. */
+/** An older session a row is declared with; its rollout is on disk only where a test writes it. */
 export const OLDER_SESSION = "019a2b3c-0000-7000-8000-000000000004";
 /** The sessions of two seats' processes started about 10 s apart in one checkout. */
 export const EARLIER_SESSION = "019a2b3c-0000-7000-8000-000000000005";
@@ -115,9 +73,15 @@ export function replyIn(sessionId: string): string {
  */
 export async function writeRollout(
   daemon: CodexDaemon,
-  rollout: { readonly sessionId: string; readonly cwd: string; readonly sessionsDir?: string },
+  rollout: {
+    readonly sessionId: string;
+    readonly cwd: string;
+    readonly sessionsDir?: string | undefined;
+    /** When its session began, which may be before the file is written; now by default. */
+    readonly beganAt?: number;
+  },
 ): Promise<void> {
-  const iso = new Date(daemon.root.clock.now()).toISOString();
+  const iso = new Date(rollout.beganAt ?? daemon.root.clock.now()).toISOString();
   const day = iso.slice(0, 10).replaceAll("-", "/");
   const stamp = iso.slice(0, ROLLOUT_STAMP_LENGTH).replaceAll(":", "-");
   const sessionsDir = rollout.sessionsDir ?? ".codex/sessions";
@@ -136,6 +100,22 @@ export async function writeRollout(
     },
   };
   await Bun.write(path, `${JSON.stringify(meta)}\n${JSON.stringify(reply)}\n`);
+}
+
+/** Codex's session index, under the home the daemon's Codex keeps. */
+export function indexPathOf(daemon: CodexDaemon): string {
+  return `${daemon.folders.harnessHome}/.codex/session_index.jsonl`;
+}
+
+/** Adds a line to Codex's session index, as Codex writes a session's name there. */
+export async function appendIndex(
+  daemon: CodexDaemon,
+  line: { readonly id: string; readonly name: string },
+): Promise<void> {
+  const file = Bun.file(indexPathOf(daemon));
+  const before = await file.text();
+  const at = new Date(daemon.root.clock.now()).toISOString();
+  await Bun.write(file, `${before}{"id":"${line.id}","thread_name":"${line.name}","updated_at":"${at}"}\n`);
 }
 
 /** The reply status reads for a seat, and whether it came from the seat's transcript or its screen. */
@@ -157,26 +137,26 @@ export async function isAlive(daemon: CodexDaemon): Promise<boolean> {
 }
 
 /** Waits until the seat's process has exited, as the daemon sees it. */
-export async function awaitSeatExited(daemon: CodexDaemon, seat: string): Promise<void> {
-  await awaitValue(daemon, {
-    probe: (): Promise<true | undefined> => goneProbe(daemon, seat),
-    what: `${seat} gone`,
-  });
+export function awaitSeatExited(daemon: CodexDaemon, seat: string): Promise<void> {
+  return awaitAlive(daemon, seat, { isAlive: false });
 }
 
 export function awaitExited(daemon: CodexDaemon): Promise<void> {
   return awaitSeatExited(daemon, SEAT);
 }
 
-/** Waits until a survivor scan the test holds has been asked for. */
-export async function awaitScanAsked(
-  daemon: CodexDaemon,
-  scan: { readonly asked: Promise<void> },
-): Promise<void> {
-  await awaitValue(daemon, {
-    probe: (): Promise<true | undefined> => askedProbe(scan),
-    what: "the start's survivor scan",
-  });
+/** Waits until the daemon has asked for another survivor scan than the `scansBefore` it had asked for. */
+export async function awaitScanAsked(daemon: CodexDaemon, scansBefore: number): Promise<void> {
+  await awaitValue(
+    daemon,
+    (): true | undefined => {
+      if (daemon.scopes.asked.scans > scansBefore) {
+        return true;
+      }
+      return undefined;
+    },
+    { what: "the start's survivor scan" },
+  );
 }
 
 /** The arguments the seat's newest process was started with. */

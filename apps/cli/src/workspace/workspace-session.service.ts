@@ -1,7 +1,7 @@
 import type { SeatdClient } from "@seatd/client/seatd-client";
+import { messageOf } from "@seatd/protocol/thrown-error";
 import type { Workspace, WorkspaceEdit } from "@seatd/protocol/workspace.types";
 import type { TerminalDimensions } from "../adapters/tty/tty.adapter.ts";
-import { detailOf } from "../session/attach-end.policy.ts";
 import { restoreTerminal } from "../session/attach-session.service.ts";
 import { HELD_INPUT_WAIT_MS } from "./workspace-held-input.policy.ts";
 import { WorkspaceInput } from "./workspace-input.policy.ts";
@@ -131,10 +131,10 @@ class WorkspaceSession {
     void this.redraw().catch((error: unknown): void => this.failRedraw(error));
   }
   private noteError(error: unknown): void {
-    this.notice = detailOf(error);
+    this.notice = messageOf(error);
   }
   private failRedraw(error: unknown): void {
-    this.notice = detailOf(error);
+    this.notice = messageOf(error);
     this.finish();
   }
   private redraw(): Promise<void> {
@@ -277,14 +277,14 @@ class WorkspaceSession {
       }
       await this.redraw();
     } catch (error) {
-      this.notice = detailOf(error);
+      this.notice = messageOf(error);
       await this.redraw();
     } finally {
       this.state.isRefreshing = false;
     }
   }
   private async failed(error: unknown): Promise<void> {
-    this.notice = `${detailOf(error)}. Refresh and repeat the action.`;
+    this.notice = `${messageOf(error)}. Refresh and repeat the action.`;
     await this.refresh();
     await this.redraw();
   }

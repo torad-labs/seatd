@@ -1,6 +1,6 @@
 import { isAside, putBack } from "./_acp-ownership-absences.ts";
-import { isExpectedFsError } from "./acp-error.policy.ts";
 import { isJsonRecord } from "./acp-json.policy.ts";
+import { isFolder } from "./acp-work-folders.adapter.ts";
 
 /*
  * The evidence a Stop is decided on, as it lies in a runtime folder, for the ownership oracle
@@ -75,22 +75,6 @@ function kindOf(within: string): EvidenceKind {
     return "owner";
   }
   return KINDS.find((known) => within.startsWith(known.under))?.kind ?? "other";
-}
-
-/**
- * Whether `path` is a folder, as the system says of the path itself, a link followed: `test -d`'s own question, put
- * to the system by this process. A spawned `test` stops every run the worker plays side by side for as long as it
- * takes, and a run asks after each operation.
- */
-async function isFolder(path: string): Promise<boolean> {
-  try {
-    return (await Bun.file(path).stat()).isDirectory();
-  } catch (error: unknown) {
-    if (isExpectedFsError(error)) {
-      return false;
-    }
-    throw error;
-  }
 }
 
 /** The entries of a folder, by name; none when there is no such folder. */
@@ -307,4 +291,4 @@ async function rowSaid(
 }
 
 export type { EvidenceFile, EvidenceKind, Fault, FaultKind };
-export { evidenceIn, faulted, isFolder, isInForce, nameRecordOf, namesIn, repaired, rowSaid };
+export { evidenceIn, faulted, isInForce, nameRecordOf, namesIn, repaired, rowSaid, textIn };

@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { until } from "../session/_fake-terminal.ts";
-import { startWorkspaceDaemon } from "./_workspace-daemon.ts";
+import { WorkspaceDaemon } from "./_workspace-daemon.ts";
 import { closeViewer, openViewer, requestsOf, shows, streamingDaemon, within } from "./_workspace-viewer.ts";
 
 /** Two of the one-second clock's ticks, and some slack: long enough for a polling viewer to read again. */
@@ -15,7 +15,7 @@ const TIMEOUT_MS = 30_000;
 test(
   "a lost subscribe reply reconnects without a refusal",
   async () => {
-    using daemon = streamingDaemon(startWorkspaceDaemon());
+    using daemon = streamingDaemon(new WorkspaceDaemon());
     daemon.state.subscribes = "disconnect";
     const viewer = await openViewer(daemon);
     try {
@@ -33,7 +33,7 @@ test(
 test(
   "a status without activity does not make repeated working events trigger fresh reads",
   async () => {
-    using daemon = streamingDaemon(startWorkspaceDaemon());
+    using daemon = streamingDaemon(new WorkspaceDaemon());
     const viewer = await openViewer(daemon);
     try {
       await until(() => daemon.scopedStreams === 1 && shows(viewer, "left | idle"), "initial activity");
@@ -55,7 +55,7 @@ test(
 test(
   "two viewers, one with its terminal output stalled, show the same activity and neither polls status",
   async () => {
-    using daemon = streamingDaemon(startWorkspaceDaemon());
+    using daemon = streamingDaemon(new WorkspaceDaemon());
     const live = await openViewer(daemon);
     const stalled = await openViewer(daemon);
     try {
@@ -84,7 +84,7 @@ test(
 test(
   "a viewer that ends while its stream's subscribe is unanswered leaves no connection open",
   async () => {
-    using daemon = streamingDaemon(startWorkspaceDaemon());
+    using daemon = streamingDaemon(new WorkspaceDaemon());
     daemon.state.subscribes = "hold";
     const viewer = await openViewer(daemon);
     await until(() => daemon.heldSubscribes.length === 1, "the subscribe in flight");
@@ -102,7 +102,7 @@ test(
 test(
   "a viewer that ends while a status read is held leaves no connection open",
   async () => {
-    using daemon = streamingDaemon(startWorkspaceDaemon());
+    using daemon = streamingDaemon(new WorkspaceDaemon());
     daemon.state.shouldHoldStatuses = true;
     const viewer = await openViewer(daemon);
     await until(() => daemon.scopedStreams === 1 && daemon.heldStatuses.length > 0, "a read in flight");
@@ -117,7 +117,7 @@ test(
 test(
   "a daemon that refuses the stream is told once, and the viewer keeps reading status every second",
   async () => {
-    using daemon = streamingDaemon(startWorkspaceDaemon());
+    using daemon = streamingDaemon(new WorkspaceDaemon());
     daemon.state.subscribes = "refuse";
     const viewer = await openViewer(daemon);
     try {
@@ -139,7 +139,7 @@ test(
 test(
   "when the stream ends, the one-second reads take its place at once",
   async () => {
-    using daemon = streamingDaemon(startWorkspaceDaemon());
+    using daemon = streamingDaemon(new WorkspaceDaemon());
     const viewer = await openViewer(daemon);
     try {
       await until(() => shows(viewer, "right | idle"), "first reads");
@@ -165,7 +165,7 @@ test(
 test(
   "a read dropped by a second reported loss is made again at once",
   async () => {
-    using daemon = streamingDaemon(startWorkspaceDaemon());
+    using daemon = streamingDaemon(new WorkspaceDaemon());
     const viewer = await openViewer(daemon);
     try {
       await until(() => shows(viewer, "left | idle") && shows(viewer, "right | idle"), "first reads");

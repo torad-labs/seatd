@@ -1,7 +1,7 @@
+import { messageOf } from "@seatd/protocol/thrown-error";
 import { carriedLabelOf } from "./acp-carried-launches.policy.ts";
 import { descriptionOf, endRow, relist, viewOf } from "./acp-carried-launches.service.ts";
 import { type CommandStopped, finishCommandStop, type OtherWay } from "./acp-command-stop-ask.service.ts";
-import { describeError } from "./acp-error.policy.ts";
 import type {
   CarriedLaunches,
   CarriedRow,
@@ -249,7 +249,7 @@ function applyStop(
     }
   } else if ("ended" in result) {
     endOnceSeen(state, port, { asked, row, ended: result.ended }).catch((error: unknown): void => {
-      state.deps.log(`seatd-pipe: a carried command's late end was not drawn (${describeError(error)})`);
+      state.deps.log(`seatd-pipe: a carried command's late end was not drawn (${messageOf(error)})`);
     });
   }
 }

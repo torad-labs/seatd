@@ -4,10 +4,10 @@ import { unsupportedReplyOf } from "../acp/acp-desktop-commands.policy.ts";
 import { flagWriteOf, settingsAnswerOf } from "../acp/acp-flag-settings.policy.ts";
 import { recordField, stringField, wireObject } from "../acp/acp-json.policy.ts";
 import { appliedReplyOf, settingsRefusalOf } from "../acp/acp-refusal-names.policy.ts";
+import { sessionTranscriptOf } from "../acp/acp-session-commands.service.ts";
 import { appendUserSessionTitle } from "../acp/acp-session-title.service.ts";
 import { ownNameOf } from "../translators/desktop-task-row-call.policy.ts";
 import type { CodexAsked, CodexState } from "./codex.types.ts";
-import { codexTranscriptOf } from "./codex-aside.service.ts";
 import { declineApprovals } from "./codex-asks.service.ts";
 import { stopCommand } from "./codex-background.service.ts";
 import { unpromptedDecisionOf } from "./codex-permission.policy.ts";
@@ -96,7 +96,7 @@ function answerCodexBackgroundTasks(state: CodexState, { requestId, request }: C
   if (toolUseId !== undefined) {
     named = drawerNameOf(state, toolUseId);
   }
-  const isBackgrounded = state.live?.drawer.backgroundTasks(named) ?? false;
+  const isBackgrounded = state.live?.drawer.backgroundingOf({ toolUseId: named }).isReleased ?? false;
   if (toolUseId === undefined) {
     state.deps.writeLine(controlOk(requestId));
     return;
@@ -172,7 +172,7 @@ async function renameCodexSession(state: CodexState, { requestId, request }: Cod
     state.deps.writeLine(controlError(requestId, "rename_session: title must be a non-empty string"));
     return;
   }
-  const { sessionId, transcript } = codexTranscriptOf(state);
+  const { sessionId, transcript } = sessionTranscriptOf(state);
   const userTitle = { name: title, since: state.deps.now() };
   await appendUserSessionTitle(transcript, { sessionId, title: userTitle });
   if (

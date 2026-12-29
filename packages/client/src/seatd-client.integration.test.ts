@@ -4,6 +4,7 @@ import {
   connectTo,
   frameWriterOf,
   HELLO,
+  helloWith,
   startFakeDaemon,
   TOKEN,
   temporarySocketPath,
@@ -67,15 +68,7 @@ describe("the handshake", () => {
     const daemon = startFakeDaemon((frame, send) => {
       seen.push(frame);
       if (typeof frame.token === "string") {
-        send({
-          ok: true,
-          result: {
-            authenticated: true,
-            protocolVersion: 1,
-            capabilities,
-            writeEnc: ["latin1", "base64"],
-          },
-        });
+        send(helloWith(...capabilities));
       }
     });
     const client = await connectTo(daemon);
@@ -117,11 +110,7 @@ describe("the handshake's refusals", () => {
       socketPath: temporarySocketPath("absent"),
       token: TOKEN,
     });
-    expect(opened.ok).toBe(false);
-    if (opened.ok) {
-      throw new Error("connecting to an absent socket should not succeed");
-    }
-    expect(opened.error.kind).toBe("transport");
+    expect(opened).toMatchObject({ ok: false, error: { kind: "transport" } });
   });
 
   test("a hello that claims another protocol version is refused", async () => {

@@ -1,4 +1,6 @@
 import { describe, expect, test } from "bun:test";
+import { createMemoryLogger, type MemoryLogLine } from "@seatd/host/logger.memory";
+import { createManualClock, type ManualClock } from "@seatd/host/manual-clock.memory";
 import { createProcessSignalsMemory, type ProcessSignalsMemory } from "@seatd/host/process-signals.memory";
 import type { ExactProcess } from "@seatd/host/process-signals.port";
 import { specFor } from "#features/seats/_held-terminals-world.ts";
@@ -7,11 +9,10 @@ import {
   createTerminalHolderMemory,
   type TerminalHolderMemory,
 } from "#features/seats/terminal-holder.memory.ts";
+import { scopeNamed, seatNamed } from "#kernel/_seat-names.ts";
 import { NO_LABELS } from "#kernel/label-map.ts";
-import { createMemoryLogger, type MemoryLogLine } from "#kernel/logger.memory.ts";
-import { createManualClock, type ManualClock } from "#kernel/manual-clock.memory.ts";
-import { parseScopeName, type ScopeName } from "#kernel/scope-name.ts";
-import { createSeatWorld, type SeatWorld, seatNamed, until } from "./_seat-world.ts";
+import type { ScopeName } from "#kernel/scope-name.ts";
+import { createSeatWorld, type SeatWorld, until } from "./_seat-world.ts";
 
 /*
  * A terminal the holder still holds whose seat's episode has ended, as one spawned without `detached` has once its
@@ -27,14 +28,6 @@ const ANOTHER_RUN_PID = 9100;
 const ENDED = "a held terminal no seat owns was hung up and its scope stopped; its process has ended";
 const NOT_PROVEN = "a held terminal no seat owns was hung up, but its process is not proven ended";
 const NO_SCOPE = "a held terminal no seat owns was hung up; no ended run of its recorded a scope to stop";
-
-function scopeNamed(raw: string): ScopeName {
-  const parsed = parseScopeName(raw);
-  if (!parsed.ok) {
-    throw new Error(`not a scope name: ${raw}`);
-  }
-  return parsed.value;
-}
 
 const SCOPE = scopeNamed("seatd-spawn-lab-1-0a1.scope");
 const ANOTHER_SCOPE = scopeNamed("seatd-spawn-lab-1-0b2.scope");

@@ -14,17 +14,7 @@ import {
 } from "./_acp-stop-commands.ts";
 import { isEndOf, isRowShown, listedRowsOf, refusalIn, rowsOf } from "./_acp-stop-frames.ts";
 import { finishingCommand, notingCommand, plainCommand } from "./_acp-stop-jobs.ts";
-import {
-  answer,
-  closeSession,
-  control,
-  inSession,
-  rowEnded,
-  type Session,
-  say,
-  stop,
-  turn,
-} from "./_acp-stop-scene.ts";
+import { answer, control, inSession, rowEnded, type Session, say, stop, turn } from "./_acp-stop-scene.ts";
 import { agyDies } from "./_acp-stop-session-scene.ts";
 import { transcriptOf } from "./_acp-stop-transcript.ts";
 import type { JsonRecord } from "./acp.types.ts";
@@ -109,7 +99,7 @@ test("a command left running is told Desktop under the call it drew, to one end,
     await endsByItself(session, built);
     await reportFinishedAgain(session, built.job);
     await turn(session, "Is it done?");
-    expect(await closeSession(session)).toBe(0);
+    expect(await session.world.close()).toBe(0);
 
     expect(toolUsesOf(frames, built.row)).toEqual([callId]);
     expect(frames.filter((frame) => frame.tool_use_id === taskId)).toEqual([]);
@@ -136,7 +126,7 @@ test("a command that fails while its turn waits for it has its row end before th
     await gone(session, failing);
     await reportFailed(session, failing, 1);
     await answer(session, "It failed.");
-    expect(await closeSession(session)).toBe(0);
+    expect(await session.world.close()).toBe(0);
 
     const row = rowsOf(frames, failing.callId).at(0) ?? "";
     const endAt = frames.findIndex((frame) => isEndOf(frame, row));
@@ -167,7 +157,7 @@ test("a Stop from the task list ends the row of a command left running, which De
     expect(refusalIn(await stop(session, target.row))).toBe("");
     await gone(session, target.job);
     await rowEnded(session, target.row);
-    expect(await closeSession(session)).toBe(0);
+    expect(await session.world.close()).toBe(0);
 
     expect(frames.find((frame) => isEndOf(frame, target.row))).toMatchObject(
       wireObject([
@@ -193,7 +183,7 @@ test("a row shown again once agy is lost stays under the call Desktop drew, and 
     // Its Stop is made on it alone and ends its row once; a second Stop finds no task, and tells Desktop no more.
     expect(await accountCarried(session, { job: left.job, row: left.row, from })).toEqual([]);
     expect((await stop(session, left.row)).kind).toBe("gone");
-    expect(await closeSession(session)).toBe(0);
+    expect(await session.world.close()).toBe(0);
 
     expect(toolUsesOf(frames, left.row)).toEqual(["call-a"]);
     expect(frames.filter((frame) => frame.tool_use_id === left.job.taskId)).toEqual([]);
@@ -250,7 +240,7 @@ test("a call made again under the id of a command left running is shown under an
     expect(await backgroundedOf(session, "call-a")).toEqual({ backgrounded: true });
 
     expect(await accountCarried(session, { job: left.job, row: left.row, from })).toEqual([]);
-    expect(await closeSession(session)).toBe(0);
+    expect(await session.world.close()).toBe(0);
     expect(falseEnds(session)).toEqual([]);
   });
 });

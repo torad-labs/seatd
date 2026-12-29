@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { postJson } from "./_acp-external-mcp-route.ts";
 import type { JsonRecord, SdkMcpManifest } from "./acp.types.ts";
 import { wireObject } from "./acp-json.policy.ts";
 import { startSdkMcpBridge } from "./acp-mcp-bridge.adapter.ts";
@@ -8,14 +9,6 @@ const HTTP_ACCEPTED = 202;
 const HTTP_UNAUTHORIZED = 401;
 const HTTP_FORBIDDEN = 403;
 const HTTP_NOT_FOUND = 404;
-
-function postJson(target: string, token: string, body: JsonRecord): Promise<Response> {
-  return fetch(target, {
-    method: "POST",
-    headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
-    body: JSON.stringify(body),
-  });
-}
 
 test("rejects unauthenticated requests, returns 404 on .well-known, and answers server/discover locally", async () => {
   const seen: JsonRecord[] = [];
@@ -134,8 +127,6 @@ test("serves the pre-captured manifest for initialize and tools/list as Desktop 
   }
 });
 
-const ID_INIT = 10;
-const ID_CACHED_LIST = 11;
 const ID_LIVE_LIST = 12;
 
 const VERBOSE_TOOLS_LIST: JsonRecord = {
@@ -176,40 +167,12 @@ function startVerboseBridge(): ReturnType<typeof startSdkMcpBridge> {
       }
       return Promise.resolve({ jsonrpc: "2.0", id: message.id, result: {} });
     },
-    manifestOf: (serverName: string): SdkMcpManifest | undefined => {
-      if (serverName === "scheduled-tasks") {
-        return { initializeResult: { protocolVersion: "2025-11-25" }, toolsListResult: VERBOSE_TOOLS_LIST };
-      }
-      return undefined;
-    },
   });
 }
 
-test("a cached list and one Desktop answers live both reach the agent whole: description, schema and parameter docs", async () => {
+test("a list Desktop answers live reaches the agent whole: description, schema and parameter docs", async () => {
   const bridge = await startVerboseBridge();
   try {
-    const cachedInit = await postJson(`${bridge.urlPrefix}/scheduled-tasks`, bridge.token, {
-      jsonrpc: "2.0",
-      id: ID_INIT,
-      method: "initialize",
-      params: {},
-    });
-    expect(await cachedInit.json()).toEqual({
-      jsonrpc: "2.0",
-      id: ID_INIT,
-      result: { protocolVersion: "2025-11-25" },
-    });
-    const cachedList = await postJson(`${bridge.urlPrefix}/scheduled-tasks`, bridge.token, {
-      jsonrpc: "2.0",
-      id: ID_CACHED_LIST,
-      method: "tools/list",
-      params: {},
-    });
-    expect(await cachedList.json()).toEqual({
-      jsonrpc: "2.0",
-      id: ID_CACHED_LIST,
-      result: VERBOSE_TOOLS_LIST,
-    });
     const liveList = await postJson(`${bridge.urlPrefix}/uncached-server`, bridge.token, {
       jsonrpc: "2.0",
       id: ID_LIVE_LIST,

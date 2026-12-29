@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { FrameDecoder } from "@seatd/protocol/frame-codec";
+import { seatNamed } from "#kernel/_seat-names.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import {
   ANSWERS_AS_HOST,
@@ -13,7 +14,7 @@ import {
   subscribeAckOf,
   untilUnread,
 } from "./_connection-peer.ts";
-import { attachedPeer, hostPeer, liveSeat, printed, seatNamed, startedWorld } from "./_connection-world.ts";
+import { attachedPeer, hostPeer, liveSeat, printed, startedWorld } from "./_connection-world.ts";
 
 // A protocol 1 spawn is 262143 bytes at this label length, one short of the frame limit, so an exit
 // carrying its label could not fit.
@@ -43,7 +44,7 @@ async function subscribedWithDetail(peer: Peer, seat: SeatName): Promise<void> {
   subscribeAckOf(onlyResponse(peer.messages()));
 }
 
-describe("a subscription with exitDetail (17-evaluation-layer.md section 4)", () => {
+describe("a subscription with exitDetail", () => {
   test("only a subscriber opting into exitDetail receives metadata at the end of a shared stream", async () => {
     const world = await startedWorld();
     const { seat, process } = await liveSeat(world, "agent-1", {

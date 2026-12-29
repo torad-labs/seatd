@@ -1,14 +1,11 @@
+import type { DeclareRequest } from "@seatd/client/seatd-client";
+import type { StartResult } from "@seatd/protocol/verb-results-lifecycle";
 import type { SessionInspection } from "@seatd/protocol/verb-session-identity";
-import { createSystemClock } from "#adapters/system-clock/system-clock.adapter.ts";
-import { createTerminalHolderAdapter } from "#adapters/terminal-holder/terminal-holder.adapter.ts";
 import { codexRoot, writeRollout } from "#adapters/transcripts/_transcript-rollouts.ts";
-import { holderLaunch } from "#composition/own-build.ts";
-import type { TerminalHolder } from "#features/seats/terminal-holder.port.ts";
-import { createMemoryLogger } from "#kernel/logger.memory.ts";
 import { awaitValue } from "./_awaits.ts";
-import { type BootedDaemon, bootDaemon, type DaemonHome, makeHome, unwrap } from "./_harness.ts";
+import { type BootedDaemon, bootDaemon, type DaemonHome, drive, makeHome, unwrap } from "./_harness.ts";
 import { argumentsOf } from "./_process-reads.ts";
-import { startRealHolder } from "./_real-holder.ts";
+import { holderReachedOn, startRealHolder } from "./_real-holder.ts";
 
 const SCRIPT = `#!/bin/sh
 stty raw -echo
@@ -27,19 +24,9 @@ interface SessionIdentityRig extends AsyncDisposable {
 async function prepareSessionProgram(
   home: DaemonHome,
 ): Promise<{ readonly firstPath: string; readonly secondPath: string }> {
-  const paths = { firstPath: "", secondPath: "" };
-  paths.firstPath = writeRollout({
-    root: codexRoot(home.dir),
-    sessionId: "first-session",
-    cwd: home.dir,
-    startedAtMs: Date.now(),
-  });
-  paths.secondPath = writeRollout({
-    root: codexRoot(home.dir),
-    sessionId: "chosen-session",
-    cwd: home.dir,
-    startedAtMs: Date.now(),
-  });
+  const rollout = (sessionId: string): string =>
+    writeRollout({ root: codexRoot(home.dir), sessionId, cwd: home.dir, startedAtMs: Date.now() });
+  const paths = { firstPath: rollout("first-session"), secondPath: rollout("chosen-session") };
   await Bun.write(`${home.providerBinDir}/codex`, SCRIPT);
   await Bun.spawn(["chmod", "755", `${home.providerBinDir}/codex`]).exited;
   return paths;
@@ -48,20 +35,11 @@ async function prepareSessionProgram(
 async function sessionIdentityRig(): Promise<SessionIdentityRig> {
   const home = await makeHome();
   const holder = await startRealHolder(home.rootDir);
-  const holderFactory = (): TerminalHolder =>
-    createTerminalHolderAdapter({
-      rootDir: home.rootDir,
-      isManaged: false,
-      holderMissing: "seatd-holder.service is not running",
-      launch: holderLaunch(home.rootDir, []),
-      clock: createSystemClock(),
-      logger: createMemoryLogger(),
-    });
   const paths = await prepareSessionProgram(home);
   const boot = (): Promise<BootedDaemon> =>
     bootDaemon(home, {
       storage: "sqlite-file",
-      holder: holderFactory,
+      holder: holderReachedOn(home.rootDir),
       transcriptHomeDir: home.rootDir,
       roles: ["operator"],
       harnessProfiles: JSON.stringify([
@@ -130,25 +108,41 @@ function inspectWriter(rig: SessionIdentityRig): Promise<SessionInspection> {
   );
 }
 
+/** The writer's declaration, which gives it both of its session files. */
+function writerDeclaration(rig: SessionIdentityRig): DeclareRequest {
+  return {
+    seat: SESSION_SEAT,
+    provider: "codex",
+    workDir: rig.home.dir,
+    extraArgs: ["--future-arity", "resume", "--future-switch=value"],
+    env: Object.fromEntries([
+      ["FIRST_TRANSCRIPT", rig.firstPath],
+      ["SECOND_TRANSCRIPT", rig.secondPath],
+    ]),
+  };
+}
+
+/** Declares and starts the writer, and answers its start once it holds both of its session files open. */
+async function startWriter(rig: SessionIdentityRig): Promise<StartResult> {
+  const { daemon } = rig;
+  unwrap(await daemon.host.declare(writerDeclaration(rig)));
+  const started = unwrap(await drive(daemon.root, daemon.host.start({ seat: SESSION_SEAT })));
+  await inspectWriter(rig);
+  return started;
+}
+
 async function declareWriterSession(
   rig: SessionIdentityRig,
   options: { readonly sessionId: string; readonly model: string },
 ): Promise<void> {
   unwrap(
     await rig.daemon.host.declare({
-      seat: SESSION_SEAT,
-      provider: "codex",
-      workDir: rig.home.dir,
+      ...writerDeclaration(rig),
       model: options.model,
       harnessSessionId: options.sessionId,
-      extraArgs: ["--future-arity", "resume", "--future-switch=value"],
-      env: Object.fromEntries([
-        ["FIRST_TRANSCRIPT", rig.firstPath],
-        ["SECOND_TRANSCRIPT", rig.secondPath],
-      ]),
     }),
   );
 }
 
 export type { SessionIdentityRig };
-export { declareWriterSession, inspectWriter, resumeArgs, SESSION_SEAT, sessionIdentityRig };
+export { declareWriterSession, inspectWriter, resumeArgs, SESSION_SEAT, sessionIdentityRig, startWriter };

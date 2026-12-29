@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { without } from "./_verb-result-rows.ts";
 import {
   MAX_PROC_START_LENGTH,
   parseSeatProcessCheck,
@@ -46,11 +47,7 @@ describe("seatProcessCheck", () => {
       value: { ...VALID_REPLY, isForeground: undefined },
     });
     for (const key of Object.keys(VALID_REPLY)) {
-      expect(
-        readSeatProcessCheckResult(
-          Object.fromEntries(Object.entries(VALID_REPLY).filter(([name]) => name !== key)),
-        ).ok,
-      ).toBe(false);
+      expect(readSeatProcessCheckResult(without(VALID_REPLY, key)).ok).toBe(false);
     }
   });
 });

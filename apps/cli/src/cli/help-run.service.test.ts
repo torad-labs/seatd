@@ -1,52 +1,24 @@
 import { describe, expect, test } from "bun:test";
-import type { CliEnvironment } from "./cli-environment.types.ts";
-import { runSeatd } from "./seatd-run.service.ts";
+import { isJsonObjectValue } from "@seatd/protocol/field-readers";
+import type { JsonObject, JsonValue } from "@seatd/protocol/json-value.types";
+import { run } from "./_run-seatd.ts";
 
 /** The command families help lists beside the commands. */
 const FAMILIES: readonly string[] = ["workspace", "inbox", "workflow"];
 
-type JsonRecord = Readonly<Record<string, unknown>>;
-
-function isRecord(value: unknown): value is JsonRecord {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function jsonRecordOf(line: string | undefined): JsonRecord {
-  const parsed: unknown = JSON.parse(line ?? "");
-  if (!isRecord(parsed)) {
+function jsonObjectOf(line: string | undefined): JsonObject {
+  const parsed: JsonValue = JSON.parse(line ?? "");
+  if (!isJsonObjectValue(parsed)) {
     throw new Error("the line was not a JSON object");
   }
   return parsed;
 }
 
-function resultOf(envelope: JsonRecord): JsonRecord {
-  if (!isRecord(envelope.result)) {
+function resultOf(envelope: JsonObject): JsonObject {
+  if (!isJsonObjectValue(envelope.result)) {
     throw new Error("the envelope carries no result object");
   }
   return envelope.result;
-}
-
-async function run(
-  ...argv: string[]
-): Promise<{ readonly code: number; readonly out: string[]; readonly err: string[] }> {
-  const out: string[] = [];
-  const err: string[] = [];
-  const environment: CliEnvironment = {
-    env: {},
-    cwd: "/work/here",
-    isStdinTty: true,
-    output: {
-      out: (line: string): void => {
-        out.push(line);
-      },
-      err: (line: string): void => {
-        err.push(line);
-      },
-    },
-    readStdin: async () => "",
-  };
-  const code = await runSeatd({ argv, environment });
-  return { code, out, err };
 }
 
 test("all top-level help spellings print the same summary on stdout and exit 0", async () => {
@@ -88,15 +60,20 @@ describe("family pages", () => {
       const structured = await run("help", family, "--json");
       expect(structured.code).toBe(result.code);
       expect(structured.out).toHaveLength(1);
-      const envelope = jsonRecordOf(structured.out[0]);
-      expect(envelope).toMatchObject({ ok: true, command: "help", result: { name: family, aliases: [] } });
-      const entry = resultOf(envelope);
-      expect(result.out[0]).toBe(`usage: seatd ${String(entry.synopsis)}`);
-      const { actions } = entry;
-      if (!(Array.isArray(actions) && actions.every(isRecord) && actions.length > 0)) {
+      const envelope = jsonObjectOf(structured.out[0]);
+      expect(envelope).toMatchObject({
+        ok: true,
+        command: "help",
+        result: { name: family, aliases: [], synopsis: `${family} <action> [arguments]` },
+      });
+      const { actions } = resultOf(envelope);
+      if (!Array.isArray(actions)) {
         throw new Error(`no actions in help for ${family}`);
       }
-      for (const action of actions) {
+      const entries = actions.filter(isJsonObjectValue);
+      expect(entries).not.toBeEmpty();
+      expect(entries).toHaveLength(actions.length);
+      for (const action of entries) {
         const name = String(action.name);
         expect(
           result.out.some((line) => line.trimStart().startsWith(name)),
@@ -114,25 +91,25 @@ describe("help --json", () => {
     const result = await run("help", "--json");
     expect(result.code).toBe(0);
     expect(result.out.length).toBe(1);
-    const envelope = jsonRecordOf(result.out[0]);
+    const envelope = jsonObjectOf(result.out[0]);
     expect(envelope.ok).toBe(true);
     expect(envelope.command).toBe("help");
     const body = resultOf(envelope);
     expect(body.schemaVersion).toBe(1);
-    const commands: unknown = body.commands;
+    const { commands } = body;
     if (!Array.isArray(commands)) {
       throw new Error("the index carries no commands array");
     }
     expect(await run("--json")).toEqual(result);
     expect(await run("help", "options", "--json")).toEqual(result);
 
-    const entries = commands.filter(isRecord);
+    const entries = commands.filter(isJsonObjectValue);
     const single = await run("help", "sendMessage", "--json");
     expect(single.code).toBe(0);
     expect(single.out).toHaveLength(1);
     const message = entries.find((entry) => entry.name === "send-message");
     expect(message).toMatchObject({ internalName: "sendMessage", aliases: ["sendMessage"] });
-    expect(jsonRecordOf(single.out[0])).toEqual({ ok: true, command: "help", result: message });
+    expect<unknown>(jsonObjectOf(single.out[0])).toEqual({ ok: true, command: "help", result: message });
     expect(await run("--json", "help", "send-message")).toEqual(single);
     expect(await run("send-message", "--help", "--json")).toEqual(single);
     const human = await run("help", "sendMessage");
@@ -158,9 +135,9 @@ describe("help --json refusals", () => {
     ] as const) {
       const result = await run(...argv, "--json");
       expect({ argv, code: result.code, lines: result.out.length }).toEqual({ argv, code: 2, lines: 1 });
-      expect(jsonRecordOf(result.out[0])).toMatchObject({ ok: false, error: "USAGE", reason });
+      expect(jsonObjectOf(result.out[0])).toMatchObject({ ok: false, error: "USAGE", reason });
     }
-    const typo = jsonRecordOf((await run("help", "status", "--jsn", "--json")).out[0]);
+    const typo = jsonObjectOf((await run("help", "status", "--jsn", "--json")).out[0]);
     expect(typo).toMatchObject({ ok: false, error: "USAGE", suggestion: "--json" });
   });
 });

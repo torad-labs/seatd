@@ -1,6 +1,7 @@
 import { lstatSync, realpathSync } from "node:fs";
 import { sayOnStderr } from "@seatd/host/stderr/say-on-stderr";
 import { hasPasteEndMarker } from "@seatd/protocol/paste-end-marker.policy";
+import { messageOf } from "@seatd/protocol/thrown-error";
 import type { MessageChannelOutcome } from "#features/messaging/message-channel.port.ts";
 import { incompletePeerWrite } from "./peer-write.policy.ts";
 
@@ -30,7 +31,7 @@ interface ClaudePeerSender {
  * The socket's identity, once its real folder and the socket itself are proven this user's own and private. The folder
  * is followed to its real path and checked there, so a path through a system link (macOS's `/tmp` and `/var` are links
  * into `/private`) is checked where it leads; the socket itself is never a link. It is never `realpath` of the socket:
- * Bun's fails on a unix socket on macOS (EOPNOTSUPP, 31-container-check.md).
+ * Bun's fails on a unix socket on macOS (EOPNOTSUPP).
  */
 function checkedSocket(path: string): string {
   const slash = path.lastIndexOf("/");
@@ -61,15 +62,11 @@ function peerTranscriptText(text: string): string {
   return text.replace(ENVELOPE_START, "<\\");
 }
 
-function peerMessageText(text: string): string {
-  return `<cross-session-message from-name="seatd">\n${peerTranscriptText(text)}\n</cross-session-message>`;
-}
-
 function validatePeerMessageContent(text: string): string {
   if (hasPasteEndMarker(text)) {
     throw new Error("message contains the refused paste end marker");
   }
-  const content = peerMessageText(text);
+  const content = `<cross-session-message from-name="seatd">\n${peerTranscriptText(text)}\n</cross-session-message>`;
   if (encoder.encode(content).byteLength > MAX_TEXT_BYTES) {
     throw new Error("native message exceeds the peer text limit");
   }
@@ -101,7 +98,6 @@ function frameOf(request: PeerSend): Uint8Array {
 }
 
 interface WriteOptions {
-  readonly timeoutMs: number;
   readonly identity: string;
   readonly bytes: Uint8Array;
 }
@@ -123,7 +119,7 @@ function closeSocket(socket: Bun.Socket | undefined): void {
   try {
     socket.end();
   } catch (error) {
-    sayOnStderr(`seatd: claude peer socket end failed: ${errorDetail(error)}`);
+    sayOnStderr(`seatd: claude peer socket end failed: ${messageOf(error)}`);
   }
 }
 
@@ -137,13 +133,6 @@ function finish(send: PendingSend, outcome: MessageChannelOutcome): void {
   send.resolve(outcome);
 }
 
-function errorDetail(error: unknown): string {
-  if (error instanceof Error && error.message.length > 0) {
-    return error.message;
-  }
-  return String(error);
-}
-
 function flush(send: PendingSend, socket: Bun.Socket): void {
   if (send.isDone) {
     return;
@@ -154,22 +143,18 @@ function flush(send: PendingSend, socket: Bun.Socket): void {
       finish(send, incompletePeerWrite(send.offset, "native socket write failed with -1"));
       return;
     }
-    if (written > 0) {
-      send.offset += written;
-    }
+    send.offset += written;
     if (send.offset === send.options.bytes.byteLength) {
       finish(send, { kind: "sent" });
     }
   } catch (error) {
-    finish(send, { kind: "uncertain", reason: `native socket write failed: ${errorDetail(error)}` });
+    finish(send, { kind: "uncertain", reason: `native socket write failed: ${messageOf(error)}` });
   }
 }
 
+/** Why a message was refused before anything was written for its receiver. */
 function validationReason(error: unknown): string {
-  if (error instanceof Error) {
-    return `native inbox validation failed: ${error.message}`;
-  }
-  return "native inbox or message failed validation";
+  return `native inbox validation failed: ${messageOf(error)}`;
 }
 
 function validationRefusal(error: unknown): MessageChannelOutcome {
@@ -223,7 +208,7 @@ function writeOnce(request: PeerSend, options: WriteOptions): Promise<MessageCha
     };
     send.timer = setTimeout(
       () => finish(send, incompletePeerWrite(send.offset, "native socket send timed out")),
-      options.timeoutMs,
+      SEND_TIMEOUT_MS,
     );
     void Bun.connect({
       unix: request.socketPath,
@@ -241,12 +226,12 @@ function writeOnce(request: PeerSend, options: WriteOptions): Promise<MessageCha
         },
       },
     }).catch((error: unknown) =>
-      finish(send, incompletePeerWrite(send.offset, `native inbox is unreachable: ${errorDetail(error)}`)),
+      finish(send, incompletePeerWrite(send.offset, `native inbox is unreachable: ${messageOf(error)}`)),
     );
   });
 }
 
-function createClaudePeerSender(options: { readonly timeoutMs?: number } = {}): ClaudePeerSender {
+function createClaudePeerSender(): ClaudePeerSender {
   return {
     send: (request: PeerSend): Promise<MessageChannelOutcome> => {
       try {
@@ -259,7 +244,7 @@ function createClaudePeerSender(options: { readonly timeoutMs?: number } = {}): 
         }
         const identity = checkedSocket(request.socketPath);
         const bytes = frameOf(request);
-        return writeOnce(request, { identity, bytes, timeoutMs: options.timeoutMs ?? SEND_TIMEOUT_MS });
+        return writeOnce(request, { identity, bytes });
       } catch (error) {
         return Promise.resolve(validationRefusal(error));
       }
@@ -267,5 +252,10 @@ function createClaudePeerSender(options: { readonly timeoutMs?: number } = {}): 
   };
 }
 
-export type { ClaudePeerSender, PeerSend };
-export { createClaudePeerSender, MAX_FRAME_BYTES, peerTranscriptText, validatePeerMessageContent };
+export {
+  createClaudePeerSender,
+  MAX_FRAME_BYTES,
+  peerTranscriptText,
+  validatePeerMessageContent,
+  validationReason,
+};

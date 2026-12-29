@@ -120,10 +120,9 @@ export function formatPrincipal(principal: Principal): string {
 
 /**
  * Whether a principal may do what the host may, on any seat: the host, every configured role and
- * every seat. Since November 11, 2026 seatd refuses a seat nothing: it is to work as
- * tmux does, so that one agent can drive another's seat. Until then a seat's token reached its own
- * seat only. An attach principal is the one kind that stays narrow. Each kind is named, so a kind
- * added later has no rights here until someone says which it has.
+ * every seat. seatd refuses a seat nothing: it works as tmux does, so that one agent can drive another's
+ * seat. An attach principal is the one kind that stays narrow. Each kind is named, so a kind added later
+ * has no rights here until someone says which it has.
  */
 export function hasHostRights(principal: Principal): boolean {
   switch (principal.kind) {

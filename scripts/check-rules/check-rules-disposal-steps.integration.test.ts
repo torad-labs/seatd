@@ -1,12 +1,6 @@
 import { expect, setDefaultTimeout, test } from "bun:test";
 import { TEST_TIMEOUT_MS } from "../test-timeout.ts";
-import {
-  astGrepFindings,
-  expectedLinesOf,
-  linesReportedBy,
-  type SourceLine,
-  sourceOf,
-} from "./_check-rules-tree.ts";
+import { ruleScope, type SourceLine } from "./_check-rules-tree.ts";
 
 setDefaultTimeout(TEST_TIMEOUT_MS);
 
@@ -50,16 +44,11 @@ const CASES: readonly SourceLine[] = [
 ];
 
 test("only the disposal-step helpers may register an unnamed step inside the boundary", async () => {
-  const sample = sourceOf(CASES);
-  const covered = [HELD];
-  const excluded = [MAKER, ELSEWHERE];
-  const findings = await astGrepFindings(
-    Object.fromEntries([...covered, ...excluded].map((file) => [file, sample])),
-  );
-  for (const file of covered) {
-    expect(linesReportedBy(findings, { ruleId: RULE, file }), file).toEqual(expectedLinesOf(CASES));
-  }
-  for (const file of excluded) {
-    expect(linesReportedBy(findings, { ruleId: RULE, file }), file).toEqual([]);
-  }
+  const { reported, expected } = await ruleScope({
+    ruleId: RULE,
+    cases: CASES,
+    covered: [HELD],
+    left: [MAKER, ELSEWHERE],
+  });
+  expect(reported).toEqual(expected);
 });

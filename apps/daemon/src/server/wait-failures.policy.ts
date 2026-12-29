@@ -1,8 +1,7 @@
 import type { WireFailure } from "@seatd/protocol/protocol-result";
 
 /**
- * Why the daemon answered a waiting verb itself, rather than with the verb's own answer
- * (docs/agent-integration.md, Waiting verbs):
+ * Why the daemon answered a waiting verb itself, rather than with the verb's own answer:
  *
  * - `quiesced`: the quiesce cut it short, so the drain does not wait out its deadline;
  * - `unanswered`: its extension did not answer by its deadline and the grace after it;

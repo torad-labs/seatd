@@ -1,7 +1,8 @@
 import { type PipeTarget, samePipeTarget } from "#kernel/pipe-target.ts";
 import { judge } from "./pipe-queue-session.service.ts";
 import type { PipeMessage, PipeState } from "./pipe-queue-state.service.ts";
-import type { PipeMark, PipeRead } from "./pipe-session.port.ts";
+import type { PipeRead } from "./pipe-session.port.ts";
+import type { TranscriptMark } from "./turn-inbox.types.ts";
 
 /** If the active transcript moved during a swap, consume any last verdict in the original before closing the item. */
 function readForMessage(
@@ -65,7 +66,7 @@ function isTargetLost(
  * A restored line's read on its own cursor, by its uuid alone, so neither another line's mark nor a record half written
  * when the daemon looked can hide what it shows.
  */
-function ownRead(state: PipeState, message: PipeMessage, ownMark: PipeMark): PipeRead {
+function ownRead(state: PipeState, message: PipeMessage, ownMark: TranscriptMark): PipeRead {
   const { uuid } = message;
   const read = state.session.read(state.seat, {
     from: ownMark,

@@ -39,10 +39,6 @@ function upstreamCodexModelOf(
   if (exact !== undefined) {
     return exact.id;
   }
-  const withGpt = roster.models.find((entry) => entry.id === `gpt-${stripped}`);
-  if (withGpt !== undefined) {
-    return withGpt.id;
-  }
   const neutralized = roster.models.find((entry) => entry.id.replace(GPT_PREFIX, "") === stripped);
   if (neutralized !== undefined) {
     return neutralized.id;

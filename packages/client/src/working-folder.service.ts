@@ -118,8 +118,8 @@ export async function workingFoldersOf(input: {
   readonly folders: readonly string[];
 }): Promise<ReadonlyMap<string, WorkingFolder>> {
   const folders = [...new Set(input.folders)];
-  const places = await Promise.all(folders.map((folder) => placeOf(input.files, folder)));
-  return new Map(
-    folders.map((folder, index): [string, WorkingFolder] => [folder, places[index] ?? { kind: "unknown" }]),
+  const places = folders.map(
+    async (folder): Promise<[string, WorkingFolder]> => [folder, await placeOf(input.files, folder)],
   );
+  return new Map(await Promise.all(places));
 }

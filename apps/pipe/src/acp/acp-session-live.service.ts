@@ -1,3 +1,4 @@
+import { messageOf } from "@seatd/protocol/thrown-error";
 import type { AcpMcpServer, AgyCommand, AgyConnection, ParsedMcpServers } from "./acp.types.ts";
 import {
   ensureModelIds,
@@ -5,7 +6,6 @@ import {
   registerMcpServers,
   sessionBriefTextOf,
 } from "./acp-delivery.service.ts";
-import { describeError } from "./acp-error.policy.ts";
 import { runSessionStart } from "./acp-hooks.service.ts";
 import type { TurnOutput } from "./acp-interaction-work.types.ts";
 import { withLaunchMcpConfigs } from "./acp-mcp.policy.ts";
@@ -42,7 +42,7 @@ async function loadDiscoveredSkills(state: AcpSessionState): Promise<void> {
   try {
     state.discovered = await state.deps.discoverSkills();
   } catch (error: unknown) {
-    state.deps.log(`seatd-pipe: could not discover skills: ${describeError(error)}`);
+    state.deps.log(`seatd-pipe: could not discover skills: ${messageOf(error)}`);
   }
 }
 
@@ -209,7 +209,7 @@ async function ensureLiveSession(
   } catch (error: unknown) {
     // An open that threw failed as one that returned none did: no agent was adopted, the session is past its
     // launch flags, and it says why.
-    state.unusableReason = describeError(error);
+    state.unusableReason = messageOf(error);
     throw error;
   } finally {
     state.liveOpening = undefined;
@@ -218,7 +218,7 @@ async function ensureLiveSession(
         resetAgyMcp(state);
       } catch (error: unknown) {
         // A cleanup that throws must not replace an in-flight adoption error.
-        state.deps.log(`seatd-pipe: reset MCP after a failed open failed: ${describeError(error)}`);
+        state.deps.log(`seatd-pipe: reset MCP after a failed open failed: ${messageOf(error)}`);
       }
     }
   }

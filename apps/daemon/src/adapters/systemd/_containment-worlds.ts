@@ -1,12 +1,13 @@
+import { linesUntilReady } from "@seatd/host/_stray-world";
 import type { GroupWorld } from "#features/groups/group-containment.contract.ts";
 import type { SeatScopes } from "#features/seats/seat-scopes.port.ts";
 import type { UsageProgram, UsageWorld } from "#features/usage/scope-usage.contract.ts";
 import type { ScopeLeader } from "#features/usage/scope-usage.port.ts";
-import { parseScopeName, type ScopeName } from "#kernel/scope-name.ts";
-import { parseSeatGroup, type SeatGroup } from "#kernel/seat-group.ts";
-import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
+import { groupNamed, scopeNamed, seatNamed } from "#kernel/_seat-names.ts";
+import type { ScopeName } from "#kernel/scope-name.ts";
+import type { SeatGroup } from "#kernel/seat-group.ts";
 import { runToText } from "./_process-runs.ts";
-import { linesUntilReady, programArgv, scopesOf } from "./_scope-world.ts";
+import { endScopes, programArgv, type Started, scopesOf } from "./_scope-world.ts";
 import { sliceOfGroup } from "./group-slice-name.ts";
 import { createSystemdGroupSlices } from "./group-slices.adapter.ts";
 import { createCgroupScopeUsage } from "./scope-usage.adapter.ts";
@@ -23,14 +24,6 @@ const BUSY_MOMENT_MS = 300;
 const ENTRY_WAIT_MS = 200;
 const HELD_MEBIBYTES = 64;
 const LIMITS = { stopTimeoutSeconds: 1 };
-
-function seatNamed(raw: string): SeatName {
-  const parsed = parseSeatName(raw);
-  if (!parsed.ok) {
-    throw new Error(`not a seat's name: ${raw}`);
-  }
-  return parsed.value;
-}
 
 /** The argv of the program the usage suite asks for. */
 function usageArgv(program: UsageProgram): readonly string[] {
@@ -67,7 +60,7 @@ function startedScopes(scopes: SeatScopes): {
   start(seat: string, options: ScopedStart): Promise<StartedInScope>;
   end(): Promise<void>;
 } {
-  const started: { readonly scope: ScopeName; readonly subprocess: Bun.Subprocess }[] = [];
+  const started: Started = [];
   return {
     start: async (seat: string, options: ScopedStart): Promise<StartedInScope> => {
       const launch = scopes.prepare(seatNamed(seat), LIMITS, { group: options.group });
@@ -84,16 +77,7 @@ function startedScopes(scopes: SeatScopes): {
       await linesUntilReady(subprocess);
       return { scope: launch.scope, leader: subprocess.pid };
     },
-    end: async (): Promise<void> => {
-      await Promise.all(
-        started.map(async ({ scope, subprocess }): Promise<void> => {
-          await runToText(["systemctl", "--user", "kill", "--signal=SIGKILL", scope]);
-          await runToText(["systemctl", "--user", "stop", scope]);
-          subprocess.kill("SIGKILL");
-          await subprocess.exited;
-        }),
-      );
-    },
+    end: () => endScopes(started),
   };
 }
 
@@ -113,12 +97,9 @@ function realUsageWorld(): UsageWorld {
     stranger: async (): Promise<ScopeLeader> => {
       const stranger = Bun.spawn(["sleep", "600"], { stdin: "ignore", stdout: "ignore", stderr: "ignore" });
       strangers.push(stranger);
-      const scope = parseScopeName(`seatd-spawn-usage-${run}-stranger.scope`);
-      if (!scope.ok) {
-        throw new Error("the stranger's scope id is not a seat scope's");
-      }
+      const scope = scopeNamed(`seatd-spawn-usage-${run}-stranger.scope`);
       await Bun.sleep(1);
-      return { pid: stranger.pid, scope: scope.value };
+      return { pid: stranger.pid, scope };
     },
     pass: (): Promise<void> => Bun.sleep(BUSY_MOMENT_MS),
     end: async (): Promise<void> => {
@@ -139,13 +120,9 @@ function realGroupWorld(): GroupWorld {
     groups: createSystemdGroupSlices({ controlEnv: undefined }),
     hasGroupCaps: true,
     group: (outer?: SeatGroup): SeatGroup => {
-      const raw = [outer ?? `contract${run}`, `g${made.length}`].join("-");
-      const group = parseSeatGroup(raw);
-      if (!group.ok) {
-        throw new Error(`the group world made a name that is not a group's: ${raw}`);
-      }
-      made.push(group.value);
-      return group.value;
+      const group = groupNamed([outer ?? `contract${run}`, `g${made.length}`].join("-"));
+      made.push(group);
+      return group;
     },
     place: async (group: SeatGroup): Promise<string> => {
       const argv = programArgv({ kind: "idle" });

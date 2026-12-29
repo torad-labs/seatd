@@ -1,11 +1,11 @@
 import { parseAbsolutePath } from "#kernel/absolute-path.ts";
+import { ISOLATION_PROFILE_NAME, ISOLATION_RESOURCE_ID } from "#kernel/isolation.ts";
 import { err, ok, type Result } from "#kernel/result.ts";
 import { parseSeatName } from "#kernel/seat-name.ts";
 import type { HeldTag } from "./seat.types.ts";
 import type { IsolationIdentity } from "./seat-isolation.types.ts";
 import type { SeatTag } from "./seat-tag.types.ts";
 
-const RESOURCE = /^res_[a-f0-9]{32}$/u;
 const KEYS = [
   "kind",
   "version",
@@ -39,7 +39,6 @@ function writeIsolatedTag(tag: SeatTag, identity: IsolationIdentity): HeldTag {
   return fields;
 }
 
-const PROFILE = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$/u;
 function readIdentity(
   resourceId: string,
   fields: { isolationMode: string; profileName: HeldTag | undefined; argv: readonly unknown[] },
@@ -55,7 +54,11 @@ function readIdentity(
   if (isolationMode === "ephemeral" && profileName === undefined) {
     return { resourceId, isolationMode, argv };
   }
-  if (isolationMode === "openshell" && typeof profileName === "string" && PROFILE.test(profileName)) {
+  if (
+    isolationMode === "openshell" &&
+    typeof profileName === "string" &&
+    ISOLATION_PROFILE_NAME.test(profileName)
+  ) {
     return { resourceId, isolationMode, argv, profileName };
   }
 }
@@ -69,7 +72,7 @@ function readIsolatedTag(tag: Readonly<Record<string, HeldTag>>): Result<SeatTag
     typeof isShell !== "boolean" ||
     typeof remainOnExit !== "boolean" ||
     typeof resourceId !== "string" ||
-    !RESOURCE.test(resourceId)
+    !ISOLATION_RESOURCE_ID.test(resourceId)
   ) {
     return err("invalid isolated tag");
   }

@@ -19,11 +19,7 @@ function releaseWaiter(
   if (waiter.timer !== undefined) {
     runtime.clock.clearTimer(waiter.timer);
   }
-  try {
-    waiter.settle(result);
-  } catch (error) {
-    runtime.logger.error("a screen change waiter threw", { seat: entry.seat, error });
-  }
+  waiter.settle(result);
 }
 
 function wake(runtime: ScreenRuntime, entry: ScreenEntry, hash: ScreenHash): void {
@@ -137,6 +133,28 @@ export function createScreenRuntime(ports: ScreenRuntimePorts): ScreenRuntime {
   };
 }
 
+/** Puts a new blank screen for the seat among the open ones. */
+export function addScreen(
+  runtime: ScreenRuntime,
+  screen: { readonly seat: SeatName; readonly size: GridSize },
+): ScreenEntry {
+  const entry: ScreenEntry = {
+    seat: screen.seat,
+    openedAt: runtime.clock.now(),
+    lastOutputAt: undefined,
+    engine: runtime.engines.create(screen.size),
+    size: screen.size,
+    lastHash: undefined,
+    revision: 0,
+    syncTimer: undefined,
+    waiters: new Set(),
+    revisionListeners: new Set(),
+    isTruncated: false,
+  };
+  runtime.screens.set(screen.seat, entry);
+  return entry;
+}
+
 export function markDirty(runtime: ScreenRuntime, seat: SeatName): void {
   runtime.dirty.add(seat);
   scheduleFlush(runtime);
@@ -216,18 +234,7 @@ export function waitForScreenChange(
     return Promise.resolve(ok(hash));
   }
   return new Promise<Result<ScreenHash, WaitFailure>>((resolve) => {
-    let isSettled = false;
-    const waiter: Waiter = {
-      sinceHash: options.sinceHash,
-      timer: undefined,
-      settle: (result: Result<ScreenHash, WaitFailure>): void => {
-        if (isSettled) {
-          return;
-        }
-        isSettled = true;
-        resolve(result);
-      },
-    };
+    const waiter: Waiter = { sinceHash: options.sinceHash, timer: undefined, settle: resolve };
     waiter.timer = runtime.clock.setTimer(options.timeoutMs, () => {
       entry.waiters.delete(waiter);
       let currentHash = entry.lastHash ?? hash;

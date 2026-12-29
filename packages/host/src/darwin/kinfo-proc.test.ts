@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { parseProcessStart } from "../process-start.ts";
+import { startOf } from "../_start-of.ts";
 import {
   identityIn,
   isExitedIn,
@@ -53,14 +53,6 @@ function written(
   view.setInt32(AT.parent, PARENT, true);
   view.setUint32(AT.device, fields.device ?? NO_DEVICE, true);
   return bytes;
-}
-
-function startOf(text: string): NonNullable<ReturnType<typeof parseProcessStart>> {
-  const start = parseProcessStart(text);
-  if (start === undefined) {
-    throw new Error(`${text} is no start`);
-  }
-  return start;
 }
 
 /** The start the written bytes say: the seconds, then the microseconds in six digits. */

@@ -240,11 +240,9 @@ export interface SendMessageRequest {
  *
  * Every call answers with a `Result`: a refusal from the daemon is an outcome, not an exception.
  *
- * The fleet verbs sit behind three capabilities: `seat-lifecycle` for declare through recover,
- * `seat-messaging` for sendMessage and deliveryStatus, `seat-status` for status. A daemon from before
- * 10e advertises them as `fleet-lifecycle`, `fleet-messaging` and `fleet-status`, and a seatd name
- * answers for either (docs/cli-reference.md section 5). A daemon that never advertised one refuses its verbs,
- * and `hasCapability` says up front whether it will.
+ * The fleet verbs sit behind three capabilities: `seat-lifecycle` for declare through recover, `seat-messaging` for
+ * sendMessage and deliveryStatus, `seat-status` for status. A daemon that never advertised one refuses its verbs, and
+ * `hasCapability` says up front whether it will.
  */
 export interface SeatdClient
   extends ProgramVerbs,

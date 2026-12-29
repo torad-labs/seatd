@@ -163,8 +163,8 @@ describe("sd_notify: datagrams from this process", () => {
     expect(receiver.readAll()).toEqual(["WATCHDOG=1"]);
   });
 
-  test("a relative, NUL-bearing or oversized address is refused before libc is called", async () => {
-    for (const notifySocket of ["relative.sock", "/bad\0suffix", `/${"x".repeat(UNIX_PATH_BYTES)}`]) {
+  test("a relative or oversized address is refused before libc is called", async () => {
+    for (const notifySocket of ["relative.sock", `/${"x".repeat(UNIX_PATH_BYTES)}`]) {
       expect((await serviceWith([["NOTIFY_SOCKET", notifySocket]]).ready()).ok).toBe(false);
     }
   });

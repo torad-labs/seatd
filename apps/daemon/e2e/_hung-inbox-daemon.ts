@@ -1,4 +1,4 @@
-import { createSystemClock } from "#adapters/system-clock/system-clock.adapter.ts";
+import { createSystemClock } from "@seatd/host/system-clock.adapter";
 import type { Clock, TimerId } from "#kernel/clock.port.ts";
 import { runDaemonEntry } from "../src/daemon-entry.ts";
 import { neverClosing } from "./_never-closing-inbox.ts";

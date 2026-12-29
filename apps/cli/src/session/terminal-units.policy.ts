@@ -93,12 +93,6 @@ function codeOf(unit: string): number {
   return unit.charCodeAt(0);
 }
 
-/** Any C0 control, DEL or C1 control: a title carrying one could re-emit a hostile sequence. */
-function isControlUnit(unit: string): boolean {
-  const code = codeOf(unit);
-  return code <= C0_LAST_CODE || code === DELETE_CODE || isC1(unit);
-}
-
 /** An introducer is one unit, and one more when it starts with `ESC`: `ESC [` and `ESC ]` against C1's one. */
 function introducerLengthOf(text: string): number {
   return 1 + Number(text.startsWith(ESC));
@@ -194,13 +188,18 @@ export function isC1(unit: string): boolean {
   return code >= C1_FIRST_CODE && code <= C1_LAST_CODE;
 }
 
+/** Any C0 control, DEL or C1 control: a title carrying one could re-emit a hostile sequence. */
+export function isControlUnit(unit: string): boolean {
+  const code = codeOf(unit);
+  return code <= C0_LAST_CODE || code === DELETE_CODE || isC1(unit);
+}
+
 /** Tab, newline, carriage return and backspace, and anything that is not a C0, DEL or C1 control. */
 export function isAllowedText(unit: string): boolean {
   if (unit === "\t" || unit === "\n" || unit === "\r" || unit === "\b") {
     return true;
   }
-  const code = codeOf(unit);
-  return code > C0_LAST_CODE && code !== DELETE_CODE && !isC1(unit);
+  return !isControlUnit(unit);
 }
 
 /** The bytes `0x20` to `0x2F` that follow an `ESC` before its final byte. */
@@ -256,12 +255,7 @@ export function isPlainOscTitle(family: string, buffer: string): boolean {
   if (!(body.startsWith("0;") || body.startsWith("2;"))) {
     return false;
   }
-  for (let index = 0; index < title.length; index += 1) {
-    if (isControlUnit(title.charAt(index))) {
-      return false;
-    }
-  }
-  return true;
+  return ![...title].some(isControlUnit);
 }
 
 /** What `--safe` passes of a private mode switch, and whether that is the whole switch. */
@@ -310,23 +304,17 @@ export function isAllowedCsi(sequence: string): boolean {
   if (body === NEW_LINE_MODE_BODY && final === "l") {
     return true;
   }
-  for (let index = 0; index < body.length; index += 1) {
-    if (!isCsiParameter(body.charAt(index))) {
-      return false;
-    }
-  }
-  if (!VISUAL_CSI_FINALS.has(final)) {
+  if (!([...body].every(isCsiParameter) && VISUAL_CSI_FINALS.has(final))) {
     return false;
   }
   return (final !== "s" && final !== "u") || body.length === 0;
 }
 
 /**
- * What a generated viewport paint may switch beyond `isAllowedCsi`: newline mode, set as well as reset.
+ * What a generated viewport paint may switch beyond `isAllowedCsi`: newline mode's set.
  * Raw output never uses this policy, even if it carries paint metadata.
  */
 export function isViewportInputCsi(sequence: string): boolean {
   const body = sequence.slice(introducerLengthOf(sequence), -1);
-  const final = sequence.at(-1);
-  return (final === "h" || final === "l") && body === NEW_LINE_MODE_BODY;
+  return sequence.endsWith("h") && body === NEW_LINE_MODE_BODY;
 }

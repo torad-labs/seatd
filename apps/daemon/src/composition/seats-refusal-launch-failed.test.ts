@@ -1,28 +1,18 @@
 import { describe, expect, test } from "bun:test";
 import { REFUSAL_LOG_WINDOW_MS } from "#features/seats/seat-refusal-log.service.ts";
-import type { MemoryLogLine } from "#kernel/logger.memory.ts";
 import { planned } from "./_pipe-seat-world.ts";
-import { createSeatWorld, type SeatWorld, spawnRequest } from "./_seat-world.ts";
+import { fieldsOf, REFUSED, refusalLines } from "./_refusal-lines.ts";
+import { createSeatWorld, spawnRequest } from "./_seat-world.ts";
 
 /*
  * A program that could not be started after its seat was admitted, by the holder or by a pipe launcher's report, over
- * the real seat service wired as the daemon root wires it (`_seat-world.ts`). It used to leave nothing in the daemon's
- * log. It is told through the one refusal log, by its kind alone, so the log's rate limit and held-back count apply.
+ * the real seat service wired as the daemon root wires it (`_seat-world.ts`). It is told through the one refusal log,
+ * by its kind alone, so the log's rate limit and held-back count apply.
  */
 
-const REFUSED = "a spawn was refused";
-const HELD_BACK = "spawns were refused and their lines held back";
 const RETRIES = 12;
 /** What a failing launch says for itself; it names things a line must never carry. */
 const LAUNCH_REASON = "cannot execute /srv/private-dir/tool --private-argument";
-
-function refusalLines(world: SeatWorld): readonly MemoryLogLine[] {
-  return world.logger.lines().filter((line) => line.message === REFUSED || line.message === HELD_BACK);
-}
-
-function fieldsOf(world: SeatWorld): readonly unknown[] {
-  return refusalLines(world).map((line) => line.fields);
-}
 
 describe("a program the holder could not start", () => {
   test("logs only a category, kind and requester of a failed launch burst, not its reason or a successful start", async () => {

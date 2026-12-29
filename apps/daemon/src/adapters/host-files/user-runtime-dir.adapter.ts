@@ -1,4 +1,5 @@
 import { statSync } from "node:fs";
+import { isExpectedPathError } from "./path-errors.ts";
 
 /** Where systemd-logind makes each user's runtime folder, named by the user's id. */
 const USER_RUNTIME_PARENT = "/run/user";
@@ -18,17 +19,7 @@ export function findUserRuntimeDir(uid: number, parent: string = USER_RUNTIME_PA
     }
     return undefined;
   } catch (error) {
-    const isExpectedError =
-      error instanceof Error &&
-      "code" in error &&
-      typeof error.code === "string" &&
-      (error.code === "ENOENT" ||
-        error.code === "ENOTDIR" ||
-        error.code === "EACCES" ||
-        error.code === "EPERM" ||
-        error.code === "ELOOP" ||
-        error.code === "ENAMETOOLONG");
-    if (isExpectedError) {
+    if (isExpectedPathError(error)) {
       // No folder, or one this user cannot look at: either way it is not the user's to use.
       return undefined;
     }

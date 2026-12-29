@@ -16,8 +16,8 @@ import { parseProtocolContract } from "../pipe/pipe-protocol-corpus.policy.ts";
 import { createConformanceCodex } from "./_codex-conformance-server.ts";
 import type { FakeRpc } from "./_codex-fake-rpc.ts";
 import { answeringCodex } from "./_codex-fake-server.ts";
+import { codexDeps } from "./_codex-session-deps.ts";
 import type { CodexSessionDeps, CodexStartOptions } from "./codex.types.ts";
-import { CODEX_MODEL_PREFIX } from "./codex-protocol.policy.ts";
 import { CODEX_DECISION_ROWS } from "./codex-request-decisions.policy.ts";
 import { runCodexSession } from "./codex-session.service.ts";
 
@@ -35,8 +35,6 @@ const EXPECTED_APP_SUBTYPES = 62;
 const SYNTHETIC_PID = 5150;
 const INITIAL_CODEX_MODEL = "claude-oai--6.2-sol";
 const SWITCHED_CODEX_MODEL = "claude-oai--6.2-astra";
-const CLOCK_START = 1_700_000_000_000;
-const CLOCK_STEP = 25;
 const DESKTOP_SERVER = "ccd_turn";
 
 const CODEX_TIERS: RunnerTierSets = {
@@ -92,44 +90,19 @@ function createCodexConformanceHarness(...codexes: FakeRpc[]): {
 } {
   const emitted: JsonRecord[] = [];
   const transcriptLines: string[] = [];
-  let seq = 0;
-  let clock = CLOCK_START;
-  const deps: CodexSessionDeps = {
-    cwd: "/workspace/project",
-    prefix: CODEX_MODEL_PREFIX,
-    realFolderOf: (path: string): string => path,
-    saveAttached: (): string => "/attached/file",
-    moveSession: (): void => undefined,
+  const deps = codexDeps(emitted, {
     pid: SYNTHETIC_PID,
     launch: parseClaudeArgs([
       "--stands-in-for=/opt/claude/2.1.330/claude",
       `--model=${INITIAL_CODEX_MODEL}`,
       "--session-id=codex-conformance-1",
     ]),
-    now: () => {
-      clock += CLOCK_STEP;
-      return clock;
-    },
-    uuid: () => {
-      seq += 1;
-      return `cx-${seq}`;
-    },
-    writeLine: (line: JsonRecord): void => {
-      emitted.push(line);
-    },
-    log: (): void => undefined,
     startCodex: ({ desktopServers }: CodexStartOptions) => {
       if (emitted.length > 0 && desktopServers.length === 0) {
         return Promise.resolve({ connection: answeringCodex("Check the wire").connection, reason: "" });
       }
       return Promise.resolve({ connection: codexes.shift()?.connection, reason: "" });
     },
-    startSdkBridge: () =>
-      Promise.resolve({
-        urlPrefix: "http://127.0.0.1:42100/mcp",
-        token: "tok",
-        close: (): void => undefined,
-      }),
     openTranscript: () => ({
       readExisting: () => Promise.resolve(undefined),
       appendLine: (line: string): Promise<void> => {
@@ -137,8 +110,7 @@ function createCodexConformanceHarness(...codexes: FakeRpc[]): {
         return Promise.resolve();
       },
     }),
-    openSessionRecord: () => ({ write: () => Promise.resolve(), remove: () => Promise.resolve() }),
-  };
+  });
   return { deps, emitted, transcriptLines };
 }
 

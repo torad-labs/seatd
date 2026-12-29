@@ -22,7 +22,7 @@ interface TableReads {
   readonly episodes: Pick<EpisodeRepository, "openOf">;
   /** The seat processes the log knows: from the build's one listing while a table is built, the log's otherwise. */
   knownProcesses(): readonly KnownSeatProcess[];
-  /** Builds a table with one read of each; a build inside another uses the outer one's. */
+  /** Builds a table with one read of each. */
   once<Value>(build: () => Value): Value;
 }
 
@@ -53,9 +53,6 @@ function createTableReads(log: Pick<SeatProcessLog, "episodes" | "list">): Table
     },
     knownProcesses: (): readonly KnownSeatProcess[] => building.read?.known ?? log.list(),
     once: <Value>(build: () => Value): Value => {
-      if (building.read !== undefined) {
-        return build();
-      }
       building.read = readBoth(log);
       try {
         return build();

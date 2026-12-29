@@ -1,7 +1,6 @@
-import type { WakeupTranscriptStep } from "./acp.types.ts";
+import type { ToolResultStep } from "./acp.types.ts";
 import type { LiveSession } from "./acp-open.service.ts";
 import { noteTaskBegan, type TaskReports } from "./acp-wakeup-reports.service.ts";
-import { registerBackgroundTask } from "./acp-wakeup-state.service.ts";
 
 /*
  * A transcript result that says a command went to the background, as the wakeup coordinator reads it
@@ -9,8 +8,6 @@ import { registerBackgroundTask } from "./acp-wakeup-state.service.ts";
  * (`acp-turn-external-tasks.service.ts`), and the report ledger is told the task began and what `agy` said it is
  * (`acp-wakeup-reports.service.ts`), so an end read before the task was known is drawn now.
  */
-
-type ToolResultStep = Extract<WakeupTranscriptStep, { readonly kind: "tool_result" }>;
 
 /** A result that may say a task went to the background, and the open call that task came from, when one is known. */
 interface BackgroundedResult {
@@ -22,8 +19,13 @@ interface BackgroundedResult {
 /** Shows the task a result says went to the background, and tells the reports what `agy` said the task is. */
 function noteBackgroundTask(reports: TaskReports, live: LiveSession, result: BackgroundedResult): void {
   const { step, origin } = result;
-  registerBackgroundTask(live, step, origin);
   if (step.status === "RUNNING" && step.backgroundTaskId !== undefined) {
+    live.drawer.registerExternalTask({
+      taskId: step.backgroundTaskId,
+      description: step.backgroundDescription ?? "Background command",
+      command: step.backgroundDescription,
+      originToolUseId: origin,
+    });
     noteTaskBegan(reports, live.drawer, {
       name: step.backgroundTaskId,
       description: step.backgroundDescription,
@@ -31,5 +33,4 @@ function noteBackgroundTask(reports: TaskReports, live: LiveSession, result: Bac
   }
 }
 
-export type { ToolResultStep };
 export { noteBackgroundTask };

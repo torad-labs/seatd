@@ -35,16 +35,12 @@ function guardStops(signalExit: (signal: string) => number): void {
  * with the call that gives them back.
  */
 function forwardSignals(forward: (signal: string) => void): () => void {
-  const handlers: { signal: string; handler(): void }[] = [];
+  const handler = (signal: string): void => forward(signal);
   for (const signal of FORWARDED_SIGNALS) {
-    const handler = (): void => {
-      forward(signal);
-    };
     process.on(signal, handler);
-    handlers.push({ signal, handler });
   }
   return (): void => {
-    for (const { signal, handler } of handlers) {
+    for (const signal of FORWARDED_SIGNALS) {
       process.off(signal, handler);
     }
   };

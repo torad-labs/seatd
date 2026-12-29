@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
-import { type CreateRepository, deliveryFor, seatName } from "./_delivery-contract-fixtures.ts";
+import { seatNamed } from "#kernel/_seat-names.ts";
+import { type CreateRepository, deliveryFor } from "./_delivery-contract-fixtures.ts";
 
 export function defineTransactionTests(create: CreateRepository): void {
   test("a failed transaction releases its key for a new, readable and durable write", () => {
@@ -16,7 +17,7 @@ export function defineTransactionTests(create: CreateRepository): void {
     ).toThrow("the baseline read failed");
 
     expect(repository.get("msg-1")).toBeUndefined();
-    expect(repository.findByIdempotency(seatName("builder-a"), "key-1")).toBeUndefined();
+    expect(repository.findByIdempotency(seatNamed("builder-a"), "key-1")).toBeUndefined();
     expect(repository.get("msg-0")).toEqual(kept);
     // The key the undone insert held is free again.
     const retry = deliveryFor("msg-2", "builder-a", { idempotencyKey: "key-1" });

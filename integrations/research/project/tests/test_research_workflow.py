@@ -57,7 +57,7 @@ class Seatd:
         self.runs = {}
         self.cut_at = ""
 
-    def __call__(self, root, action, *args, protocol=""):
+    def __call__(self, root, action, *args):
         if action == self.cut_at:
             self.cut_at = ""
             raise ValueError("cut short at " + action)
@@ -97,6 +97,9 @@ class Seatd:
             self.ask(run, "confirm")
         elif outcome == "turn.done" and fields["done"]:
             self.ask(run, "final-receipt")
+        elif outcome == "final-receipt.done":
+            disposition = "success" if fields["ok"] else "failure"
+            self.runs[run]["cut"] = {"phase": "closed", "disposition": disposition}
         else:
             self.ask(run, "snapshot")
 
@@ -120,23 +123,30 @@ class WorkflowTests(unittest.TestCase):
         self.assertTrue(exp["human_decision_pending"])
         run = dict(id="synthetic", cut=dict(phase="sent", request=dict(operation="op1", action="framing")))
         meta = dict(binding=binding)
+        folder = root.parent / "run"
+        folder.mkdir()
         verdict(root, True)
         with self.assertRaisesRegex(ValueError, "uncommitted"):
-            workflow.resolve(root, run, "sync_approval", PROTOCOL, meta=meta)
+            workflow.resolve(root, run, "sync_approval", PROTOCOL, folder, meta)
         with self.assertRaisesRegex(ValueError, "only a paused"):
-            workflow.resolve(root, run, "resume", PROTOCOL, meta=meta)
+            workflow.resolve(root, run, "resume", PROTOCOL, folder, meta)
         commit(root, APPROVAL)
-        with patch.object(workflow, "cli") as cli:
-            workflow.resolve(root, run, "sync_approval", PROTOCOL, meta=meta)
-            answer = json.loads(cli.call_args.args[-1])
-            self.assertIs(answer["approved"], True)
-        prior = {"valid": True, "approval": answer["approval_sha256"]}
+        answers = []
+
+        def cli(_root, action, *args):
+            if action == "answer":
+                answers.append(json.loads(Path(args[1]).read_text()))
+
+        with patch.object(workflow, "cli", cli):
+            workflow.resolve(root, run, "sync_approval", PROTOCOL, folder, meta)
+        self.assertEqual([answer["fields"] for answer in answers], [{"approved": True}])
+        prior = {"valid": True, "approval": meta["approval_sha256"]}
         self.assertFalse(framing(root, PROTOCOL, prior)[0]["human_decision_pending"])
         path = root / PROTOCOL
         path.write_text(path.read_text().replace("Synthetic hypotheses", "Changed hypotheses"))
         self.assertTrue(framing(root, PROTOCOL, prior)[0]["human_decision_pending"])
         with self.assertRaisesRegex(ValueError, "framing changed"):
-            workflow.resolve(root, run, "sync_approval", PROTOCOL, meta=meta)
+            workflow.resolve(root, run, "sync_approval", PROTOCOL, folder, meta)
 
     def test_delegation_and_refusal_on_disk_or_head(self):
         path = f"research/review-policy/{FIXTURE_EXP_ID.partition('/')[0]}.json"
@@ -195,6 +205,35 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn(CHANNEL, brief)
         with self.assertRaisesRegex(ValueError, "waits for turn"):
             self.call("loop", "resume")
+
+    def finish_with_a_supervisor(self, ok):
+        """End the run's one turn with a supervisor at work, whose receipt then lands."""
+        seatd = self.use_seatd()
+        turn = self.approved_turn()
+        self.answer_turn(seatd, turn, done=True, channel=CHANNEL, next_step="", evidence="room")
+        waiting = self.call("loop", "resume")
+        path = rt.completion_path(signals.signals_dir_for_experiment(self.root, FIXTURE_EXP_ID), CHANNEL)
+        self.assertEqual((waiting["pending"], waiting["waiting_for"]), ("final-receipt", str(path)))
+        path.write_text(json.dumps(dict(completion_channel=CHANNEL, ok=ok, mode="room")))
+
+    def test_a_done_turn_ends_the_run_once_its_supervisor_succeeded(self):
+        self.finish_with_a_supervisor(True)
+        self.assertEqual(self.call("loop", "resume")["status"], "end")
+
+    def test_a_failed_supervisor_aborts_the_run(self):
+        self.finish_with_a_supervisor(False)
+        self.assertEqual(self.call("loop", "resume")["status"], "abort")
+
+    def test_a_done_turn_with_no_supervisor_ends_the_run(self):
+        seatd = self.use_seatd()
+        self.answer_turn(seatd, self.approved_turn(), done=True, channel="", next_step="", evidence="probe")
+        self.assertEqual(self.call("loop", "resume")["status"], "end")
+
+    def test_a_final_receipt_does_not_carry_across_a_framing_change(self):
+        self.finish_with_a_supervisor(True)
+        path = self.root / PROTOCOL
+        path.write_text(path.read_text().replace("Synthetic hypotheses", "Changed hypotheses"))
+        self.assertEqual(self.call("loop", "resume")["status"], "abort")
 
     def test_the_same_label_finishes_a_start_that_was_cut_short(self):
         seatd = self.use_seatd()

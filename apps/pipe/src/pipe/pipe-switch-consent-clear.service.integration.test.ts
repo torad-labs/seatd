@@ -17,9 +17,9 @@ import { oldProgramAnswers } from "./_pipe-switch-queued-scene.ts";
 import { acceptSwitch } from "./_pipe-switch-scene.ts";
 
 /*
- * A clear typed on a translator that still runs background commands or subagents, which would end with it
- * (32-pipe-seats.md section 2.1): the person is asked as for a model switch, and what they type meanwhile waits for
- * the new conversation.
+ * A clear typed on a translator that still runs background commands or subagents, which would end
+ * with it: the person is asked as for a model switch, and what they type meanwhile waits for the
+ * new conversation.
  */
 
 const SERVER = { id: "bg-1", words: "bun run dev" };

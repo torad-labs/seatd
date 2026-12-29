@@ -1,7 +1,7 @@
 import type { JsonObject } from "@seatd/protocol/json-value.types";
-import { pipeBindings } from "../composition/pipe-bindings.ts";
+import { wireObject } from "../acp/acp-json.policy.ts";
 import { asDesktop } from "./_pipe-desktop.ts";
-import { askUserQuestionLine, wireOf } from "./_pipe-question-scene.ts";
+import { askUserQuestionLine } from "./_pipe-question-scene.ts";
 import { argvFor, PROGRAM, PROGRAM_ARGS, type Scene, SEAT, SEAT_TOKEN } from "./_pipe-scene.ts";
 import { switchPlan, wireHost } from "./_pipe-switch-scene.ts";
 import { DESKTOP_SESSION } from "./_pipe-turn-scene.ts";
@@ -25,18 +25,18 @@ function reading(input: { session: string; total: number | null; uuid?: string }
     type: "result",
     subtype: "success",
     uuid: input.uuid ?? crypto.randomUUID(),
-    ...wireOf([
+    ...wireObject([
       ["session_id", input.session],
       ["total_cost_usd", input.total],
     ]),
-    usage: wireOf([
+    usage: wireObject([
       ["input_tokens", 1],
       ["output_tokens", 2],
     ]),
   });
 }
 
-const DESKTOP = { session: DESKTOP_SESSION, bridge: pipeBindings.process.desktop } as const;
+const DESKTOP = { session: DESKTOP_SESSION } as const;
 
 function identity(pid: number | undefined): JsonObject {
   if (pid === undefined) {

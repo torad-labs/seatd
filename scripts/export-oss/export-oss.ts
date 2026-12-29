@@ -193,7 +193,7 @@ async function markersOf(
 
 /** Writes the copy of the tree it runs in into the folder `request` names, and gives the report of its checks. */
 async function exported(request: Request, work: string): Promise<string[]> {
-  const top = await git(["rev-parse", "--show-toplevel"], { step: "git", cwd: process.cwd(), log: work });
+  const top = await git(["rev-parse", "--show-toplevel"], { cwd: process.cwd(), log: work });
   const root = await realPathOf(new TextDecoder().decode(top).trim());
   if (root === undefined) {
     throw new Refusal("run it inside the git tree to export");

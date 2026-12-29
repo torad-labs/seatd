@@ -1,3 +1,4 @@
+import type { ManualClock } from "@seatd/host/manual-clock.memory";
 import { seatOf } from "@seatd/protocol/seatd-environment";
 import type { DaemonExitCode, DaemonService } from "#features/daemon/daemon.service.ts";
 import type { DaemonServer } from "#features/daemon/daemon-server.port.ts";
@@ -5,8 +6,8 @@ import type { SpawnedSeat } from "#features/seats/seat.service.ts";
 import type { MemoryProcess } from "#features/seats/seat-launcher.memory.ts";
 import type { EpisodeId } from "#kernel/episode-id.ts";
 import type { LabelMap } from "#kernel/label-map.ts";
-import type { ManualClock } from "#kernel/manual-clock.memory.ts";
 import type { ClientPrincipal, Principal } from "#kernel/principal.ts";
+import type { SeatGroup } from "#kernel/seat-group.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import type { MemoryCore } from "./memory-core.memory.ts";
 import type { DaemonRunState } from "./memory-daemon.memory.ts";
@@ -22,13 +23,6 @@ const DRIVE_TURN_LIMIT = 2000;
 const DRIVE_STEP_MS = 20;
 /** How many queued microtasks' worth of turns `flushMicrotasks` waits. */
 const MICROTASK_TURNS = 20;
-
-/** What a test may say about the seat it spawns. */
-interface MemorySpawnOptions {
-  readonly episodeLabel?: string;
-  readonly provider?: string;
-  readonly labels?: LabelMap;
-}
 
 /** The seat that was spawned, and the process the launcher started for it. */
 interface MemorySpawn {
@@ -83,7 +77,8 @@ async function spawnSeatOf(
     env: {},
     model: undefined,
     labels: spawnLabels(spawnOptions),
-    requester: { kind: "host" },
+    requester: spawnOptions?.requester ?? { kind: "host" },
+    group: spawnOptions?.group,
   });
   if (!spawned.ok) {
     throw new Error(`memory: the spawn of ${raw} was refused: ${spawned.error.kind}`);
@@ -120,7 +115,7 @@ function endOf(parts: MemoryDrivingParts, episode: EpisodeId | undefined): strin
 async function runDaemonOver(parts: MemoryDrivingParts, given: DaemonServer): Promise<void> {
   const { daemon, run } = parts;
   run.server = given;
-  run.running = daemon.run();
+  void daemon.run().catch(reportError);
   for (let turn = 0; turn < READY_TURN_LIMIT && daemon.state().kind !== "ready"; turn += 1) {
     await flushMicrotasks();
   }
@@ -148,9 +143,19 @@ async function driveClock<T>(clock: ManualClock, pending: Promise<T>): Promise<T
   return watched;
 }
 
+/** What a test may say about the seat it spawns. */
+export interface MemorySpawnOptions {
+  readonly episodeLabel?: string;
+  readonly provider?: string;
+  readonly labels?: LabelMap;
+  readonly group?: SeatGroup;
+  /** Who asks for the seat; absent, the host. */
+  readonly requester?: Principal;
+}
+
 /** Driving the world: spawning seats, reading tokens, booting the daemon, and turning the clock. */
 export interface MemoryDriving {
-  /** Spawns a seat as the host, through the real seat service, and hands back its process. */
+  /** Spawns a seat, as the host unless told otherwise, through the real seat service, and hands back its process. */
   spawnSeat(raw: string, options?: MemorySpawnOptions): Promise<MemorySpawn>;
   /** The newest process started under the seat's name. */
   processOf(seat: SeatName): MemoryProcess;

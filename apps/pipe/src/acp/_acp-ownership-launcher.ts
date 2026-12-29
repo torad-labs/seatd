@@ -62,13 +62,15 @@ interface Watched {
 
 function watchedBy(host: LauncherHost, log: (line: string) => void): Watched {
   const children = createAgyChildren(log);
-  const parent = watchParent({ pollMs: POLL_MS, launcher: host.launcher, identity: readsOf(host) });
+  const identity = readsOf(host);
+  const parent = watchParent({ pollMs: POLL_MS, launcher: host.launcher, identity });
   const watch = launcherWatchOf({
     boundMs: BOUND_MS,
     endWithin: (): void => undefined,
     endChildren: (): void => children.endAll(),
     log,
     parent,
+    identity,
   });
   // The stage sees no agent's exit but through its connection: each is held until the stage is over.
   const never = new Promise<void>((): void => undefined);

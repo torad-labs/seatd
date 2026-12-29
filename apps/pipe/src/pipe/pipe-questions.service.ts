@@ -1,6 +1,7 @@
 import type { PipeAnswerQuestionCommand, PipeControlOutcome } from "@seatd/protocol/pipe-control-wire";
-import type { DesktopStartSession, DesktopTurnFrames } from "./pipe-desktop.port.ts";
-import { parsedSeatLine, type SeatFrame, seatLineOf, seatLineOfFrame } from "./pipe-open-turn.policy.ts";
+import { controlCancelRequest } from "../acp/acp-control-frames.policy.ts";
+import { isJsonRecord, parseJsonRecordLine, recordField, stringField } from "../acp/acp-json.policy.ts";
+import { type SeatFrame, seatLineOf, seatLineOfFrame } from "./pipe-open-turn.policy.ts";
 import type { OpenTurnWatch } from "./pipe-open-turn.service.ts";
 import type { DecodedChildLine } from "./pipe-open-turn-output.service.ts";
 import { createOwnQuestions, type OwnQuestions } from "./pipe-own-questions.service.ts";
@@ -41,11 +42,7 @@ interface QuestionTracker {
 /** An open permission request, observed only. */
 type Approval = Pick<PendingQuestion, "toolUseId" | "isTurns">;
 
-interface TrackerState {
-  readonly bridge: Pick<DesktopStartSession, "isJsonRecord" | "recordField" | "stringField" | "wireObject">;
-  readonly frames: Pick<DesktopTurnFrames, "controlCancelRequest">;
-  readonly stdout: Pick<StdoutRelay, "insertLine">;
-  readonly openTurn: Pick<OpenTurnWatch, "clearProgramRequest" | "hasTurnStarted">;
+interface TrackerState extends Pick<QuestionTrackerOptions, "stdout" | "openTurn"> {
   readonly pending: Map<string, PendingQuestion>;
   readonly own: OwnQuestions;
   readonly approvals: Map<string, Approval>;
@@ -55,7 +52,6 @@ interface TrackerState {
   /** Counts the programs that have run under the seat; an answer is written only to the one that asked. */
   generation: number;
   readonly timer: PipeTimer;
-  readonly answerTimeoutMs: number;
   isStopped: boolean;
 }
 
@@ -81,20 +77,19 @@ function endTurnPrompts(state: TrackerState): void {
 }
 
 function observePermission(state: TrackerState, frame: SeatFrame, requestId: string): void {
-  const { bridge } = state;
-  if (!bridge.isJsonRecord(frame)) {
+  if (!isJsonRecord(frame)) {
     return;
   }
-  const request = bridge.recordField(frame, "request");
-  const tool = bridge.stringField(request, "tool_name");
+  const request = recordField(frame, "request");
+  const tool = stringField(request, "tool_name");
   if (tool === undefined || tool.trim().length === 0) {
     return;
   }
-  const toolUseId = bridge.stringField(request, "tool_use_id") ?? "";
-  const isTurns = bridge.stringField(request, "agent_id") === undefined && state.openTurn.hasTurnStarted();
+  const toolUseId = stringField(request, "tool_use_id") ?? "";
+  const isTurns = stringField(request, "agent_id") === undefined && state.openTurn.hasTurnStarted();
   if (tool === ASK_USER_QUESTION_TOOL) {
     state.approvals.delete(requestId);
-    const input = bridge.recordField(request, "input") ?? {};
+    const input = recordField(request, "input") ?? {};
     // The queued answer belongs to this prompt object. A replay is not a replacement.
     const current = state.pending.get(requestId);
     if (current?.toolUseId === toolUseId && Bun.deepEquals(current.input, input, true)) {
@@ -116,7 +111,7 @@ function observeChildLine(state: TrackerState, line: string, decoded?: DecodedCh
     if (!(line.includes("control_") || line.includes('"result"'))) {
       return;
     }
-    const frame = parsedSeatLine(line);
+    const frame = parseJsonRecordLine(line);
     if (frame === undefined) {
       return;
     }
@@ -143,12 +138,8 @@ function interceptStdinLine(state: TrackerState, line: string): boolean {
   const oldTool = state.answered.get(read.requestId);
   if (oldTool !== undefined) {
     const current = (state.pending.get(read.requestId) ?? state.approvals.get(read.requestId))?.toolUseId;
-    const parsed = parsedSeatLine(line);
-    if (!state.bridge.isJsonRecord(parsed)) {
-      return false;
-    }
-    const outer = state.bridge.recordField(parsed, "response");
-    const tool = state.bridge.stringField(state.bridge.recordField(outer, "response"), "toolUseID");
+    const outer = recordField(parseJsonRecordLine(line), "response");
+    const tool = stringField(recordField(outer, "response"), "toolUseID");
     if (current === undefined || tool === oldTool || tool !== current) {
       state.answered.delete(read.requestId);
       return true;
@@ -169,7 +160,7 @@ function failedAnswer(
 /** Once the program has the answer: it no longer waits on the prompt, and Desktop closes its own. */
 function closeAnswered(state: TrackerState, requestId: string): void {
   state.openTurn.clearProgramRequest(requestId);
-  state.stdout.insertLine(JSON.stringify(state.frames.controlCancelRequest(requestId)));
+  state.stdout.insertLine(JSON.stringify(controlCancelRequest(requestId)));
 }
 
 /**
@@ -221,7 +212,7 @@ async function answerPending(
   const { match } = selected;
   const askedIn = state.generation;
   const gate = answerGate(state, match);
-  const inserted = insert(responseLineOf(state.bridge, match, command), gate.isCurrent);
+  const inserted = insert(responseLineOf(match, command), gate.isCurrent);
   // However late it is written, the program then has its answer, so Desktop's prompt is closed.
   const delivered = inserted.then((result: Insertion): Insertion => {
     if (result === "written" && state.generation === askedIn && !state.pending.has(match.requestId)) {
@@ -231,14 +222,14 @@ async function answerPending(
     }
     return result;
   });
-  const bounded = await within(state.timer, delivered, { milliseconds: state.answerTimeoutMs });
+  const bounded = await within(state.timer, delivered, { milliseconds: ANSWER_TIMEOUT_MS });
   if (bounded.kind === "timeout") {
     gate.giveUp();
     if (gate.isWriting) {
-      const reason = `the answer was still being written to the program when ${state.answerTimeoutMs} ms ran out; it may still land`;
+      const reason = `the answer was still being written to the program when ${ANSWER_TIMEOUT_MS} ms ran out; it may still land`;
       return failedAnswer(command.id, reason, "uncertain");
     }
-    const reason = `the answer could not be written to the program within ${state.answerTimeoutMs} ms; nothing was written and the question is still open`;
+    const reason = `the answer could not be written to the program within ${ANSWER_TIMEOUT_MS} ms; nothing was written and the question is still open`;
     return failedAnswer(command.id, reason, "transport");
   }
   const insertion = bounded.value;
@@ -269,28 +260,22 @@ async function answerPending(
 }
 
 interface QuestionTrackerOptions {
-  readonly bridge: Pick<DesktopStartSession, "isJsonRecord" | "recordField" | "stringField" | "wireObject">;
-  readonly frames: Pick<DesktopTurnFrames, "controlCancelRequest">;
   readonly stdout: Pick<StdoutRelay, "insertLine">;
   readonly openTurn: Pick<OpenTurnWatch, "clearProgramRequest" | "hasTurnStarted">;
   readonly timer?: PipeTimer | undefined;
-  readonly answerTimeoutMs?: number | undefined;
 }
 
 function createQuestionTracker(options: QuestionTrackerOptions): QuestionTracker {
   const state: TrackerState = {
-    bridge: options.bridge,
-    frames: options.frames,
     stdout: options.stdout,
     openTurn: options.openTurn,
     pending: new Map(),
-    own: createOwnQuestions(options),
+    own: createOwnQuestions(options.stdout),
     approvals: new Map(),
     answered: new Map(),
     insertToChild: undefined,
     generation: 0,
     timer: options.timer ?? SYSTEM_TIMER,
-    answerTimeoutMs: options.answerTimeoutMs ?? ANSWER_TIMEOUT_MS,
     isStopped: false,
   };
   return {

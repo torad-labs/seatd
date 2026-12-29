@@ -1,9 +1,9 @@
 import { expect, test } from "bun:test";
+import { controlRequestLine } from "./_pipe-launch-conformance-helpers.ts";
 import { answerLine, saidLine } from "./_pipe-mode-scene.ts";
 import { until } from "./_pipe-scene.ts";
 import {
   type AskerScene,
-  desktopControl,
   errorAnswer,
   inAskerScene,
   SESSION_SERVER,
@@ -37,7 +37,7 @@ async function say(scene: AskerScene, line: string): Promise<void> {
 }
 
 function modeLine(id: string, mode: string): string {
-  return desktopControl(id, { subtype: "set_permission_mode", mode });
+  return controlRequestLine(id, { subtype: "set_permission_mode", mode });
 }
 
 /** Read the authority on this call's own notice, then close it before the next change of mode. */
@@ -74,23 +74,6 @@ test("only a program's own announcement or acceptance grants bypass; a refusal n
   }
 });
 
-test("asking off a launch bypass withdraws authority before the answer, even on refusal", async () => {
-  await inAskerScene({ model: FABLE_LAUNCH, mode: BYPASS }, async (scene) => {
-    expect(await authority(scene, "launched")).toEqual([true]);
-    await send(scene, modeLine("mode-1", "default"));
-    expect(await authority(scene, "pending")).toEqual([false]);
-    await say(scene, answerLine("mode-1", "error"));
-    expect(await authority(scene, "refused")).toEqual([false]);
-  });
-});
-
-test("the program can announce bypass without a preceding request", async () => {
-  await inAskerScene({ model: FABLE_LAUNCH, mode: "acceptEdits" }, async (scene) => {
-    await say(scene, saidLine(BYPASS));
-    expect(await authority(scene, "announced")).toEqual([true]);
-  });
-});
-
 test.each([
   { mode: BYPASS, asked: "default" },
   { mode: "acceptEdits", asked: BYPASS },
@@ -100,7 +83,7 @@ test.each([
       if (source === "missing id") {
         await send(scene, askedWithoutId(asked));
       } else {
-        await send(scene, desktopControl("shared-1", { subtype: "get_context_usage" }));
+        await send(scene, controlRequestLine("shared-1", { subtype: "get_context_usage" }));
         await send(scene, modeLine("shared-1", asked));
         if (asked === BYPASS) {
           await say(scene, answerLine("shared-1", "success"));

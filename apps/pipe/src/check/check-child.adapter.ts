@@ -1,3 +1,4 @@
+import { codeOf } from "@seatd/protocol/thrown-error";
 import { hostSignals } from "../composition/platform.ts";
 import type { ByteReader } from "../pipe/pipe-stream.types.ts";
 import { type CheckEnv, variablesOf } from "./check-env.policy.ts";
@@ -27,13 +28,6 @@ interface Capture {
   readonly ended: Promise<void>;
   text(): string;
   stop(): void;
-}
-
-function codeOf(error: unknown): unknown {
-  if (error instanceof Error && "code" in error) {
-    return error.code;
-  }
-  return undefined;
 }
 
 async function readAll(reader: ByteReader, add: (bytes: Uint8Array) => void): Promise<void> {
@@ -102,9 +96,6 @@ async function firstEnd(
     cut.resolve("stopped");
   };
   input.stop.addEventListener("abort", onStop, { once: true });
-  if (input.stop.aborted) {
-    onStop();
-  }
   try {
     return await Promise.race([child.exited.then((): ChildEnd["how"] => "exited"), cut.promise]);
   } finally {

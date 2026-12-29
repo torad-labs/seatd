@@ -1,6 +1,7 @@
 import type { Delivery, ExactProcess } from "@seatd/host/process-signals.port";
 import type { SelfCommand } from "@seatd/pipe-plan/local-plan";
 import { expandHomePath } from "@seatd/pipe-plan/model-switch";
+import { linesOfBytes } from "../acp/acp-files.adapter.ts";
 import { numberField, parseJsonRecordLine, stringField } from "../acp/acp-json.policy.ts";
 import type { JsonRecord } from "../acp/acp-json.types.ts";
 import { appendFileTextSync } from "../adapters/host-files/append-file.adapter.ts";
@@ -26,7 +27,6 @@ import {
 } from "./check-launch.policy.ts";
 import { watchProcesses } from "./check-processes.adapter.ts";
 import type { ProcessRow } from "./check-processes.policy.ts";
-import { REAL_AGENT_VARIABLE, RECORD_FILE_VARIABLE } from "./check-recorder.adapter.ts";
 import { scrubbedRecord, scrubbedText } from "./check-scrub.policy.ts";
 import type { CheckSession } from "./check-session.port.ts";
 import type { EndedNow } from "./check-table.adapter.ts";
@@ -113,13 +113,8 @@ function timelineIn(file: string): Timeline {
 }
 
 async function eachLine(stream: ReadableStream<Uint8Array>, onLine: (line: string) => void): Promise<void> {
-  const decoder = new TextDecoder();
-  let pending = "";
-  for await (const chunk of stream) {
-    pending += decoder.decode(chunk, { stream: true });
-    const lines = pending.split("\n");
-    pending = lines.pop() ?? "";
-    lines.forEach(onLine);
+  for await (const line of linesOfBytes(stream)) {
+    onLine(line);
   }
 }
 
@@ -151,8 +146,6 @@ function spawnTranslator(
       runMark: input.runMark,
       self: start.self,
       realAgent: start.realAgent,
-      recordFileVariable: RECORD_FILE_VARIABLE,
-      realAgentVariable: REAL_AGENT_VARIABLE,
     }),
     stdin: "pipe",
     stdout: "pipe",

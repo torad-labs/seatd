@@ -1,11 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import type { StatusActivity, StatusResult } from "@seatd/protocol/verb-results-status";
+import { PLAIN_LOOK } from "../style/_plain-look.ts";
 import type { Look } from "../style/look.policy.ts";
 import { plainText } from "../style/paint.policy.ts";
 import { clockText } from "./age-text.policy.ts";
 import { statusBlock } from "./status-view.policy.ts";
 
-const WIDE: Look = { isColor: false, isAscii: false, width: undefined, isLive: false };
 const NARROW_CELLS = 40;
 const LAST_TEXT_ROWS = 3;
 const OBSERVED_AT = 3000;
@@ -43,7 +43,7 @@ const evidenced: StatusActivity = {
 };
 
 /** The panel's rows as a pipe prints them, the frame's sides dropped. */
-function rowsOf(result: StatusResult, look: Look = WIDE): string[] {
+function rowsOf(result: StatusResult, look: Look = PLAIN_LOOK): string[] {
   return statusBlock(result, look)
     .map(plainText)
     .slice(1, -1)
@@ -55,7 +55,7 @@ test("a narrow status keeps the incomplete-screen warning and shortens long last
   expect(rowsOf(flagged)).toContain(
     "screen       9f2c  output missing; may not match the terminal  [screen]",
   );
-  const lines = statusBlock(flagged, { ...WIDE, width: NARROW_CELLS }).map(plainText);
+  const lines = statusBlock(flagged, { ...PLAIN_LOOK, width: NARROW_CELLS }).map(plainText);
   expect(lines[0]).toStartWith("╭─ b ─");
   // The frame's sides and both its edges end at the same cell.
   expect(lines.map((line) => Bun.stringWidth(line))).toEqual(lines.map(() => NARROW_CELLS));
@@ -86,9 +86,10 @@ describe("what a person reads of a seat under pressure", () => {
       pressure: { inputRefused: [{ reason: "holderAsleep", count: 1 }] },
     });
     expect(unfamiliar).toContain("pressure     input refused this run: holderAsleep 1");
-    const colored = statusBlock({ ...status, pressure: { outputGaps: 1 } }, { ...WIDE, isColor: true }).find(
-      (line) => plainText(line).includes("output dropped"),
-    );
+    const colored = statusBlock(
+      { ...status, pressure: { outputGaps: 1 } },
+      { ...PLAIN_LOOK, isColor: true },
+    ).find((line) => plainText(line).includes("output dropped"));
     expect(colored?.some((piece) => typeof piece !== "string" && piece.tone === "warn")).toBe(true);
   });
 });
@@ -104,8 +105,8 @@ describe("what a person reads of a status", () => {
       "    line one",
       `    ${LONG_LINE}`,
     ]);
-    expect(plainText(statusBlock(status, WIDE)[0] ?? [])).toStartWith("╭─ b ─");
-    const head = plainText(statusBlock({ ...status, activity: evidenced }, WIDE)[0] ?? []);
+    expect(plainText(statusBlock(status, PLAIN_LOOK)[0] ?? [])).toStartWith("╭─ b ─");
+    const head = plainText(statusBlock({ ...status, activity: evidenced }, PLAIN_LOOK)[0] ?? []);
     expect(head).toStartWith("╭─ b · unknown ─");
     const rows = rowsOf({ ...status, activity: evidenced });
     expect(rows.slice(0, 2)).toEqual([
@@ -203,7 +204,7 @@ describe("what a person reads of a seat whose program draws nothing", () => {
         ...status,
         launch: { argv: undefined, isArgvCut: false, workDir: "/w", requester: undefined, startedAt },
       },
-      WIDE,
+      PLAIN_LOOK,
       { now: READ_AT },
     ).map(plainText);
     expect(aged.some((line) => line.includes(`started      14m ago, at ${clockText(startedAt)}`))).toBe(true);

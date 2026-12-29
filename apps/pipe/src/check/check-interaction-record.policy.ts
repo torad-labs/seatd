@@ -11,13 +11,6 @@ import type { JsonRecord, JsonValue } from "../acp/acp-json.types.ts";
 
 const WORD = /[\p{L}\p{N}]+/gu;
 
-interface WitnessReply {
-  readonly length: number;
-  readonly digest: string;
-  readonly words: readonly string[];
-  readonly evidence: string;
-}
-
 /** One fact of the trace, as a judge reads it back. */
 interface InteractionWitness {
   readonly salt: string;
@@ -33,10 +26,9 @@ interface InteractionWitness {
   readonly opener: string | null | undefined;
   /** What confirmed an input's entry, or a turn's opener's. */
   readonly evidence: string | undefined;
-  /** The other inputs confirmed to have taken part in an ended turn. */
-  readonly contributors: readonly string[];
   readonly outcome: string | undefined;
-  readonly reply: WitnessReply | undefined;
+  /** The digest of each word of an ended turn's reply; undefined when it had none. */
+  readonly replyWords: readonly string[] | undefined;
 }
 
 function digestOf(salt: string, text: string): string {
@@ -121,15 +113,12 @@ function witnessRecordOf(fact: InteractionFact, salt: string): JsonRecord {
 
 const KINDS: readonly InteractionFact["kind"][] = ["generation", "input", "turn", "prompt"];
 
-function witnessReplyOf(record: JsonRecord | undefined): WitnessReply | undefined {
-  const length = numberField(record, "length");
-  const digest = stringField(record, "digest");
-  const evidence = stringField(record, "evidence");
-  if (length === undefined || digest === undefined || evidence === undefined) {
+function replyWordsOf(record: JsonRecord): readonly string[] | undefined {
+  const reply = recordField(record, "reply");
+  if (reply === undefined) {
     return undefined;
   }
-  const words = arrayField(record, "words").filter((word): word is string => typeof word === "string");
-  return { length, digest, words, evidence };
+  return arrayField(reply, "words").filter((word): word is string => typeof word === "string");
 }
 
 function openerOf(record: JsonRecord): string | null | undefined {
@@ -166,13 +155,10 @@ function readWitness(record: JsonRecord): InteractionWitness | undefined {
     turn: stringField(record, "turn"),
     opener: openerOf(record),
     evidence: stringField(record, "evidence"),
-    contributors: arrayField(record, "contributors").filter(
-      (input): input is string => typeof input === "string",
-    ),
     outcome: stringField(record, "outcome"),
-    reply: witnessReplyOf(recordField(record, "reply")),
+    replyWords: replyWordsOf(record),
   };
 }
 
-export type { InteractionWitness, WitnessReply };
-export { digestOf, readWitness, witnessRecordOf, wordDigestsOf };
+export type { InteractionWitness };
+export { readWitness, witnessRecordOf, wordDigestsOf };

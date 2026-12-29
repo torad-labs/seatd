@@ -14,8 +14,6 @@ interface ProgramAuth {
   readonly role?: string;
 }
 
-type ProgramAuthProvider = ProgramAuth | (() => ProgramAuth | Promise<ProgramAuth>);
-
 type ProgramClientErrorCode = "connect" | "disconnected" | "timeout" | "aborted" | "protocol" | "refused";
 
 interface ProgramCallOptions {
@@ -24,8 +22,6 @@ interface ProgramCallOptions {
 }
 
 interface ProgramClientOptions {
-  /** Only explicit standalone legacy servers speak unprefixed frames. */
-  readonly transport?: "mux" | "dedicated";
   readonly timeoutMs?: number;
   readonly signal?: AbortSignal;
 }
@@ -173,19 +169,6 @@ interface ProgramResetWorkspaceRequest {
   readonly workspace: string;
 }
 
-interface ProgramStreamDeltasRequest {
-  readonly id: string;
-  readonly subscriber: string;
-  readonly revision: number;
-  readonly after?: number;
-  readonly slotId?: string | undefined;
-}
-
-interface ProgramStreamDeltasOptions extends ProgramCallOptions {
-  readonly limit?: number;
-  readonly shouldAck?: boolean;
-}
-
 interface ProgramSlotRequest {
   readonly id: string;
   readonly slotId: string;
@@ -244,10 +227,6 @@ interface ProgramClient {
   subscribe(request: ProgramSubscribeRequest, options?: ProgramCallOptions): Promise<ProgramJsonValue>;
   annotate(request: ProgramAnnotateRequest, options?: ProgramCallOptions): Promise<ProgramJsonValue>;
   deltas(request: ProgramDeltasRequest, options?: ProgramCallOptions): Promise<ProgramDeltasPage>;
-  streamDeltas(
-    request: ProgramStreamDeltasRequest,
-    options?: ProgramStreamDeltasOptions,
-  ): AsyncGenerator<ProgramDeltasPage, void, void>;
   ack(request: ProgramAckRequest, options?: ProgramCallOptions): Promise<ProgramJsonValue>;
   revoke(request: ProgramRevokeRequest, options?: ProgramCallOptions): Promise<ProgramJsonValue>;
   awakeable(request: ProgramAwakeableRequest, options?: ProgramCallOptions): Promise<ProgramJsonValue>;
@@ -265,13 +244,11 @@ export type {
   ProgramAnswerRequest,
   ProgramAttachRequest,
   ProgramAuth,
-  ProgramAuthProvider,
   ProgramAwakeableRequest,
   ProgramBatchRequest,
   ProgramCallOptions,
   ProgramCancelRequest,
   ProgramClient,
-  ProgramClient as WorkflowProgramClient,
   ProgramClientErrorCode,
   ProgramClientOptions,
   ProgramDecisionsRequest,
@@ -279,7 +256,6 @@ export type {
   ProgramDeltasRequest,
   ProgramEpochRequest,
   ProgramJsonObject,
-  ProgramJsonObject as WorkflowJsonObject,
   ProgramJsonPrimitive,
   ProgramJsonValue,
   ProgramKeyedRequest,
@@ -297,7 +273,5 @@ export type {
   ProgramSelectRequest,
   ProgramShowRequest,
   ProgramSlotRequest,
-  ProgramStreamDeltasOptions,
-  ProgramStreamDeltasRequest,
   ProgramSubscribeRequest,
 };

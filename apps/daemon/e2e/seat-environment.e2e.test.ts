@@ -1,6 +1,7 @@
 import { afterEach, expect, test } from "@seatd/host/_seated-tests";
 import { createCleanups } from "./_cleanups.ts";
-import { createRecording, lastSpecOf, recordingLauncher, scriptOf, unwrap } from "./_harness.ts";
+import { lastSpecOf, recordingLauncher, scriptOf, unwrap } from "./_harness.ts";
+import { createRecording } from "./_recorded-process.ts";
 
 /*
  * The environment a seat launched through the daemon starts with, for a caller that hands it every kind of variable:

@@ -2,15 +2,15 @@ import type { Clock } from "#kernel/clock.port.ts";
 import { isPassingRefusal, refusalEffect, type SeatInputRefused } from "#kernel/input-refusal.ts";
 import { err, ok, type Result } from "#kernel/result.ts";
 import type { SeatInputGate } from "#kernel/seat-input-gate.ts";
-import type { SeatName } from "#kernel/seat-name.ts";
+import type { SeatGone, SeatName } from "#kernel/seat-name.ts";
 import { INPUT_UNAVAILABLE, isInputEmpty } from "./input-line.policy.ts";
+import { nextTick, startWaiting, typeKeys, type Waiting } from "./input-watch.service.ts";
 import type { ScreenObserver } from "./screen-observer.port.ts";
 import type { SeatKeyboard } from "./seat-keyboard.port.ts";
 import { attemptOf, transitionSubmit } from "./submit.machine.ts";
 import type {
   InputNotTaken,
   SeatClosing,
-  SeatGone,
   SubmitEffect,
   SubmitInput,
   SubmitLimits,
@@ -20,20 +20,8 @@ import type {
   SubmitState,
 } from "./submit.types.ts";
 
-type AwaitInput = Extract<SubmitEffect, { kind: "awaitInput" }>;
-
-/** What the keyboard's answer to a send is as the machine reads it. */
-type SentInput = Extract<SubmitInput, { kind: "bytesSent" | "seatGone" }>;
-
 /** What a wait on the screen ends in. */
 type ObservedInput = Extract<SubmitInput, { kind: "observed" | "deadline" | "seatGone" }>;
-
-/** One wait the machine asked for: its deadline on the monotonic clock, and whether it has looked yet. */
-interface Waiting {
-  readonly deadlineMs: number;
-  readonly pollMs: number;
-  hasLooked: boolean;
-}
 
 /** What one step's effects came to: the wait now open, the input they produced at once, or the end of the loop. */
 type LoopFailure = Exclude<SubmitFailure, SeatClosing>;
@@ -44,36 +32,8 @@ interface EffectsRun {
   readonly concluded: Result<SubmitReceipt, LoopFailure> | undefined;
 }
 
-const encoder = new TextEncoder();
-
-/** The keyboard's answer: the machine's input, or a refusal that ends the loop before the machine hears of it. */
-function send(deps: SubmitServiceDeps, seat: SeatName, keys: string): SentInput | SeatInputRefused {
-  const sent = deps.keyboard.sendBytes(seat, encoder.encode(keys));
-  if (sent.ok) {
-    return { kind: "bytesSent" };
-  }
-  if (sent.error.kind === "inputRefused") {
-    return sent.error;
-  }
-  return { kind: "seatGone" };
-}
-
-/** Resolves when the frame changes or the next tick is due; false when the seat went away. */
-async function nextTick(deps: SubmitServiceDeps, seat: SeatName, waiting: Waiting): Promise<boolean> {
-  const { clock, screen } = deps;
-  const remaining = waiting.deadlineMs - clock.monotonicMs();
-  if (remaining <= 0) {
-    return true;
-  }
-  const stop = new AbortController();
-  const timer = clock.setTimer(Math.min(waiting.pollMs, remaining), () => stop.abort());
-  const changed = await screen.waitForChange(seat, { signal: stop.signal });
-  clock.clearTimer(timer);
-  return changed.ok || changed.error.kind === "cancelled";
-}
-
 async function observe(deps: SubmitServiceDeps, seat: SeatName, waiting: Waiting): Promise<ObservedInput> {
-  if (waiting.hasLooked && !(await nextTick(deps, seat, waiting))) {
+  if (waiting.hasLooked && !(await nextTick(deps, { seat, waiting }))) {
     return { kind: "seatGone" };
   }
   waiting.hasLooked = true;
@@ -87,34 +47,23 @@ async function observe(deps: SubmitServiceDeps, seat: SeatName, waiting: Waiting
   return { kind: "observed", inputLine: reading.value };
 }
 
-function startWaiting(deps: SubmitServiceDeps, effect: AwaitInput): Waiting {
-  return { deadlineMs: deps.clock.monotonicMs() + effect.timeoutMs, pollMs: effect.pollMs, hasLooked: false };
-}
-
 function conclude(
   deps: SubmitServiceDeps,
   seat: SeatName,
   outcome: SubmitOutcome,
 ): Result<SubmitReceipt, LoopFailure> {
-  switch (outcome.kind) {
-    case "seatGone":
-      return err({ kind: "seatGone", seat });
-    case "pasteMarkerInText": {
-      // The legacy looks the screen up before it checks the text (`server/Dispatch.kt:982-984`).
-      const hash = deps.screen.readHash(seat);
-      if (!hash.ok) {
-        return err(hash.error);
-      }
-      return err({ kind: "pasteMarkerInText" });
-    }
-    default: {
-      const hash = deps.screen.readHash(seat);
-      if (!hash.ok) {
-        return err(hash.error);
-      }
-      return ok({ outcome: { kind: outcome.kind, attempts: outcome.attempts }, screenHash: hash.value });
-    }
+  if (outcome.kind === "seatGone") {
+    return err({ kind: "seatGone", seat });
   }
+  // The legacy looks the screen up before it checks the text (`server/Dispatch.kt:982-984`).
+  const hash = deps.screen.readHash(seat);
+  if (!hash.ok) {
+    return err(hash.error);
+  }
+  if (outcome.kind === "pasteMarkerInText") {
+    return err({ kind: "pasteMarkerInText" });
+  }
+  return ok({ outcome: { kind: outcome.kind, attempts: outcome.attempts }, screenHash: hash.value });
 }
 
 /** Carries out one step's effects in order, until one of them ends the loop. */
@@ -130,7 +79,7 @@ function runEffects(
     switch (effect.kind) {
       case "sendKeys": {
         waiting = undefined;
-        const sent = send(deps, seat, effect.keys);
+        const sent = typeKeys(deps, { seat, keys: effect.keys });
         if (sent.kind === "inputRefused") {
           // The seat lives: the machine's seatGone would say it does not. The loop ends with the refusal itself.
           return { waiting, next, concluded: err(sent) };
@@ -283,7 +232,7 @@ export interface SubmitService {
 }
 
 /**
- * Runs the closed-loop submit machine (06-state-machines.md section 3) against one seat: it sends the
+ * Runs the closed-loop submit machine against one seat: it sends the
  * keys the machine asks for and feeds back what the screen shows. A wait reads the input line at once,
  * as the legacy checks before it sleeps (`submit/ClosedLoop.kt:67-71`), then again on each frame change
  * or poll tick, and once more at the deadline.

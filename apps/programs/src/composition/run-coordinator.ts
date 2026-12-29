@@ -1,6 +1,6 @@
 /** Single-run execution coordinator for managed programs, capabilities and clusters. */
 import { Endpoints, type Lifetime } from "../adapters/sqlite/endpoints.sqlite.ts";
-import { reactions } from "../adapters/sqlite/reactions.sqlite.ts";
+import { ReactionStore } from "../adapters/sqlite/reactions.sqlite.ts";
 import type { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
 import type { Observation } from "../run/evidence.policy.ts";
 import { recoverLeases } from "../run/lease-recovery.adapter.ts";
@@ -14,7 +14,7 @@ import { awaitDeferredCallerRow, createDeferredRetirements } from "./deferred-re
 import { reconcileDisplaced } from "./displaced-requests.ts";
 import { acceptCaller, offerCaller } from "./managed-caller.ts";
 import type { Command } from "./program-router.ts";
-import { admit } from "./run-admission.ts";
+import { admit, hasManagedCapabilities } from "./run-admission.ts";
 import type { CancelDisplacedAttachment, ContinueRun, Controller, Host } from "./run-host.types.ts";
 import { captureObservation, resumeInput } from "./run-input.ts";
 import {
@@ -47,10 +47,6 @@ interface Context extends SettlementContext {
   store: WorkflowStore;
   renewals: Map<string, ReturnType<typeof setInterval>>;
   host: Host;
-}
-
-function hasManagedCapabilities(plan: Command["plan"]): boolean {
-  return plan?.endpoint !== undefined || (plan?.caps !== undefined && plan.caps.length > 0);
 }
 
 async function awaitFinalCallerOutcome(
@@ -248,7 +244,7 @@ function runCoordinator(store: WorkflowStore, root: string, host: Host): Control
   host.signal.throwIfAborted();
   const rows = new Endpoints(store);
   const binding = Promise.withResolvers<ContinueRun>();
-  const journal = reactions(store);
+  const journal = new ReactionStore(store);
   const pending = rows.pending().filter((row) => isReadablePendingRun(row, journal, host));
   let scheduleDeferred: ((id: string) => void) | undefined;
   let waitDeferred: ((id: string, signal: AbortSignal) => Promise<void>) | undefined;

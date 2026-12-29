@@ -9,7 +9,7 @@
 // `check:changed` runs it when code of a Gemini session changed. It takes about a minute and some of the quota, and
 // needs `agy` signed in, so it cannot run on GitHub.
 
-import { describeError } from "../apps/pipe/src/acp/acp-error.policy.ts";
+import { messageOf } from "../packages/protocol/src/thrown-error.ts";
 import { LiveSession, looksUntil, type Turn } from "./agy-live-session.ts";
 import { TEMP_FOLDER } from "./environment.ts";
 
@@ -54,10 +54,6 @@ type Scenario = (open: Open, folder: string) => Promise<void>;
 
 const fresh = (): string[] => ["--session-id", crypto.randomUUID()];
 
-async function isWritten(path: string): Promise<boolean> {
-  return await Bun.file(path).exists();
-}
-
 /** Has `agy` leave a command running that writes `done.txt` once it is over. */
 async function leavesCommand(session: LiveSession): Promise<void> {
   assertAnswered(
@@ -65,7 +61,7 @@ async function leavesCommand(session: LiveSession): Promise<void> {
       `Run this shell command as a background task and do not wait for it: sleep ${COMMAND_SECONDS}; echo finished > ${session.folder}/done.txt. Then reply with just: started.`,
     ),
   );
-  if (await isWritten(`${session.folder}/done.txt`)) {
+  if (await Bun.file(`${session.folder}/done.txt`).exists()) {
     throw new Error("the command was over before the next message, so nothing ran beside it");
   }
 }
@@ -82,12 +78,12 @@ const SCENARIOS: Readonly<Record<string, Scenario>> = {
     await leavesCommand(session);
     const turn = await session.ask(STORY);
     assertStreamed(turn);
-    if (await isWritten(`${folder}/done.txt`)) {
+    if (await Bun.file(`${folder}/done.txt`).exists()) {
       throw new Error("the reply was over only after the command was");
     }
     await looksUntil(
       "the end of the background command",
-      async () => (await isWritten(`${folder}/done.txt`)) || undefined,
+      async () => (await Bun.file(`${folder}/done.txt`).exists()) || undefined,
     );
   },
   "a message sent while a reply is written is answered": async (open: Open) => {
@@ -156,7 +152,7 @@ async function run(
   try {
     await scenario(open, folder);
   } catch (error: unknown) {
-    verdict = `FAIL  ${name}: ${describeError(error)}`;
+    verdict = `FAIL  ${name}: ${messageOf(error)}`;
     hasPassed = false;
   }
   await Promise.all(sessions.map((session) => session.close()));

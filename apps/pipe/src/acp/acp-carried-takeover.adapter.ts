@@ -1,4 +1,5 @@
 import type { HeldPathLease } from "@seatd/host/path-lease.port";
+import { messageOf } from "@seatd/protocol/thrown-error";
 import {
   retireLaunchWitnessDirSync,
   witnessDirStateSync,
@@ -19,7 +20,6 @@ import { noteAsked } from "./acp-carried-rivals.adapter.ts";
 import { sweepEach } from "./acp-carried-sweep.adapter.ts";
 import { eachBatch } from "./acp-carried-turns.adapter.ts";
 import { loseRow } from "./acp-carried-unkept.adapter.ts";
-import { describeError } from "./acp-error.policy.ts";
 
 /*
  * How a runtime folder changes hands (`acp-carried-launches.policy.ts`): kept by its own translator when its
@@ -41,7 +41,7 @@ import { describeError } from "./acp-error.policy.ts";
  * otherwise, or cannot be read, is never written over. The folder is then left as it is, as one found so would have
  * been: it is not held, so the session its record names now may still take it, and nothing is done through its rows
  * (`acp-carried-rivals.adapter.ts`). Desktop is still shown those rows, as rows whose state is not known
- * (`showLeft`).
+ * (`keepUnread`).
  *
  * Taking over looks at every folder under the recovery roots, once, at start: which folder is this session's is never
  * decided by a sample. It looks at them a bounded batch at a time, with the event loop turning between batches, and
@@ -101,28 +101,6 @@ function isAsFound(text: string, owner: FolderOwner): boolean {
 }
 
 /**
- * Shows the rows of a folder a take-over left because its owner record changed under it: the folder is not held, so
- * the session its owner record now names may still take it, and nothing of it is written, removed or signalled
- * through. Desktop was shown each of its rows by the translator that recorded it, and nothing here says what became
- * of it: each is listed by its id, as a row whose state is not known, for as long as this translator runs, and a Stop
- * of it is answered as one that could not be verified. The rows whose records could not be read are shown so too.
- */
-function showLeft(
-  runtime: Runtime,
-  dir: string,
-  left: {
-    readonly generation: string;
-    readonly rows: readonly CarriedRowRecord[];
-    readonly unread: readonly string[];
-  },
-): void {
-  keepUnread(runtime, dir, {
-    generation: left.generation,
-    rowIds: [...left.rows.map((row) => row.rowId), ...left.unread],
-  });
-}
-
-/**
  * Keeps a folder whose lease is in hand as this translator's own, of the session it runs. What the folder records
  * is read first, a bounded batch at a time: its owner record names this session only once its rows were read whole
  * under the lease. A folder whose rows could not all be read is held as unproven, its owner record left as it was. A
@@ -160,7 +138,10 @@ async function adopt(
     runtime.options.log(
       `seatd-pipe: a runtime folder's owner record changed while the folder was being taken over; it is left as it is, nothing is done through its rows, and they are shown as unresolved (connection ${owner.generation})`,
     );
-    showLeft(runtime, dir, { generation: owner.generation, rows: rows.rows, unread: rows.unread });
+    keepUnread(runtime, dir, {
+      generation: owner.generation,
+      rowIds: [...rows.rows.map((row) => row.rowId), ...rows.unread],
+    });
     return;
   }
   retireLaunchWitnessDirSync(dir);
@@ -201,7 +182,7 @@ async function takeOrLeave(runtime: Runtime, dir: string, taking: Taking): Promi
       await adopt(runtime, dir, { lease, owner: read.owner, epoch: taking.epoch });
     }
   } catch (error: unknown) {
-    options.log(`seatd-pipe: a runtime folder could not be taken over (${describeError(error)})`);
+    options.log(`seatd-pipe: a runtime folder could not be taken over (${messageOf(error)})`);
   }
   if (runtime.leases.get(dir) !== lease) {
     lease.release();
@@ -279,7 +260,7 @@ function takeOverFolders(
     .then(
       (): void => undefined,
       (error: unknown): void => {
-        options.log(`seatd-pipe: the runtime folders could not be taken over (${describeError(error)})`);
+        options.log(`seatd-pipe: the runtime folders could not be taken over (${messageOf(error)})`);
       },
     )
     .then((): void => {
@@ -292,7 +273,7 @@ function takeOverFolders(
     .then(
       (): void => undefined,
       (error: unknown): void => {
-        options.log(`seatd-pipe: a runtime folder could not be swept (${describeError(error)})`);
+        options.log(`seatd-pipe: a runtime folder could not be swept (${messageOf(error)})`);
       },
     );
   return { taken, swept };

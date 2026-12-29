@@ -1,16 +1,11 @@
-import { OFFERED_MODELS, UNOFFERED_MODEL } from "./_acp-model-config.ts";
-import type { ModelOp } from "./_acp-session-model-ops.ts";
+import { DEFAULT_FLAGS, UNOFFERED_MODEL } from "./_acp-model-config.ts";
+import { SLOW_OPEN, TO_UNOFFERED } from "./_acp-session-model-ops.ts";
 import type { Regression } from "./_acp-session-model-regressions.ts";
 
 /*
  * Sequences in which Desktop sent a change again under an id it already used, which showed a message held behind the
  * change's second copy. Each is run on every check and holds every invariant, as `REGRESSIONS` do.
  */
-
-const NEON_NAME: string = OFFERED_MODELS[0]?.desktop ?? UNOFFERED_MODEL;
-/** `agy` holds its opens and changes of settings until delivered. */
-const SLOW_OPEN: ModelOp = { kind: "slow_open", isSlow: true };
-const TO_XENON: ModelOp = { kind: "set_model", isOffered: false, pick: 0 };
 
 const RESENT_REGRESSIONS: readonly Regression[] = [
   {
@@ -19,21 +14,21 @@ const RESENT_REGRESSIONS: readonly Regression[] = [
       SLOW_OPEN,
       { kind: "user" },
       { kind: "initialize" },
-      TO_XENON,
+      TO_UNOFFERED,
       { kind: "initialize" },
       { kind: "control_again", pick: 1 },
       { kind: "finish", end: "end_turn" },
       { kind: "control_again", pick: 1 },
       { kind: "user" },
     ],
-    flags: { model: NEON_NAME, effort: "low" },
+    flags: { ...DEFAULT_FLAGS, effort: "low" },
   },
   {
     name: "a model change sent while agy opened, queued behind the turn that then ran, holds no message out of that turn",
     ops: [
       SLOW_OPEN,
       { kind: "initialize" },
-      TO_XENON,
+      TO_UNOFFERED,
       { kind: "user" },
       { kind: "get_settings" },
       // The model change again, under its own id (the second request Desktop sent).
@@ -41,7 +36,6 @@ const RESENT_REGRESSIONS: readonly Regression[] = [
       { kind: "finish", end: "end_turn" },
       { kind: "user" },
     ],
-    flags: { model: NEON_NAME, effort: undefined },
   },
   {
     name: "a mode change Desktop sent again under its id during a turn holds no message past its first answer",
@@ -55,7 +49,6 @@ const RESENT_REGRESSIONS: readonly Regression[] = [
       { kind: "deliver" },
       { kind: "user" },
     ],
-    flags: { model: NEON_NAME, effort: undefined },
   },
   {
     name: "an effort change Desktop sent again under its id while agy opened holds no message past its first answer",
@@ -70,7 +63,6 @@ const RESENT_REGRESSIONS: readonly Regression[] = [
       { kind: "deliver" },
       { kind: "user" },
     ],
-    flags: { model: NEON_NAME, effort: undefined },
   },
   {
     name: "an effort change sent again after agy exited with a permission card open holds no message out of the next turn",
@@ -87,7 +79,6 @@ const RESENT_REGRESSIONS: readonly Regression[] = [
       { kind: "finish", end: "end_turn" },
       { kind: "user" },
     ],
-    flags: { model: NEON_NAME, effort: undefined },
   },
   {
     name: "a model change sent again after agy exited while opening holds no message out of the next turn",
@@ -102,7 +93,7 @@ const RESENT_REGRESSIONS: readonly Regression[] = [
       { kind: "deliver" },
       { kind: "user" },
     ],
-    flags: { model: NEON_NAME, effort: "low" },
+    flags: { ...DEFAULT_FLAGS, effort: "low" },
   },
   {
     name: "a mode change sent again while agy opened holds no message out of the turn",
@@ -114,7 +105,7 @@ const RESENT_REGRESSIONS: readonly Regression[] = [
       { kind: "deliver" },
       { kind: "user" },
     ],
-    flags: { model: NEON_NAME, effort: "low" },
+    flags: { ...DEFAULT_FLAGS, effort: "low" },
   },
   {
     name: "an effort change sent again while agy is opened again holds no message out of the turn given again there",
@@ -131,7 +122,7 @@ const RESENT_REGRESSIONS: readonly Regression[] = [
       { kind: "deliver" },
       { kind: "user" },
     ],
-    flags: { model: NEON_NAME, effort: "low" },
+    flags: { ...DEFAULT_FLAGS, effort: "low" },
   },
   {
     name: "an effort change sent again after agy exited during a turn holds no message out of the turn given again",
@@ -146,7 +137,6 @@ const RESENT_REGRESSIONS: readonly Regression[] = [
       { kind: "finish", end: "end_turn" },
       { kind: "user" },
     ],
-    flags: { model: NEON_NAME, effort: undefined },
   },
   {
     name: "a model change sent again while an earlier copy of it is unanswered holds no message agy was given it before",
@@ -187,7 +177,7 @@ const EXCUSED_RESENT_REGRESSIONS: readonly Regression[] = [
       { kind: "finish", end: "end_turn" },
       { kind: "user" },
     ],
-    flags: { model: NEON_NAME, effort: "low" },
+    flags: { ...DEFAULT_FLAGS, effort: "low" },
   },
 ];
 

@@ -1,54 +1,21 @@
-import type { APIResponse, Page, Route, WebSocketRoute } from "playwright";
+import { isJsonObjectValue } from "@seatd/protocol/field-readers";
+import { FrameDecoder } from "@seatd/protocol/frame-codec";
+import type { JsonObject, JsonValue } from "@seatd/protocol/json-value.types";
+import type { Page, Route, WebSocketRoute } from "playwright";
 import { Observed } from "./_browser-observed.adapter.ts";
+import { deliver, type HeldResponse } from "./_browser-reconnect.adapter.ts";
 import { RosterHold } from "./_browser-roster-hold.adapter.ts";
+import { readFrames } from "./_terminal-resize.adapter.ts";
 
 type WireMessage = Parameters<WebSocketRoute["send"]>[0];
-const FRAME_HEADER_BYTES = 4;
 const PAIR_URL = "**/api/pair";
 const HTTP_OK = 200;
-const decoder = new TextDecoder();
-const encoder = new TextEncoder();
 
-function isObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function objectOf(value: unknown): Record<string, unknown> | undefined {
-  if (isObject(value)) {
+function objectOf(value: JsonValue | undefined): JsonObject | undefined {
+  if (isJsonObjectValue(value)) {
     return value;
   }
   return undefined;
-}
-
-/** Read documented length-prefixed JSON at the network boundary, including split/coalesced frames. */
-function wireReader(): { read(message: WireMessage): unknown[] } {
-  let pending = new Uint8Array(0);
-  return {
-    read(message: WireMessage): unknown[] {
-      let bytes: Uint8Array;
-      if (typeof message === "string") {
-        bytes = encoder.encode(message);
-      } else {
-        bytes = message;
-      }
-      const joined = new Uint8Array(pending.length + bytes.length);
-      joined.set(pending);
-      joined.set(bytes, pending.length);
-      const values: unknown[] = [];
-      let offset = 0;
-      while (offset + FRAME_HEADER_BYTES <= joined.length) {
-        const length = new DataView(joined.buffer).getUint32(offset);
-        const end = offset + FRAME_HEADER_BYTES + length;
-        if (end > joined.length) {
-          break;
-        }
-        values.push(JSON.parse(decoder.decode(joined.subarray(offset + FRAME_HEADER_BYTES, end))));
-        offset = end;
-      }
-      pending = joined.slice(offset);
-      return values;
-    },
-  };
 }
 
 /** A genuine request/reply exchange can pause before sending or after the server has answered. */
@@ -57,8 +24,8 @@ class HeldExchange {
   readonly #seat: string;
   readonly #client: WireMessage[] = [];
   readonly #server: WireMessage[] = [];
-  readonly #reader = wireReader();
-  readonly replies: unknown[] = [];
+  readonly #decoder = new FrameDecoder();
+  readonly replies: JsonValue[] = [];
   readonly #observed = new Observed();
   #browser: WebSocketRoute | undefined;
   #upstream: WebSocketRoute | undefined;
@@ -71,7 +38,7 @@ class HeldExchange {
     this.#isRequestHeld = options.shouldPauseRequest;
   }
 
-  matches(value: unknown): boolean {
+  matches(value: JsonValue): boolean {
     const request = objectOf(value);
     return request?.verb === this.#verb && objectOf(request.args)?.seat === this.#seat;
   }
@@ -95,7 +62,7 @@ class HeldExchange {
       return false;
     }
     this.#server.push(message);
-    this.replies.push(...this.#reader.read(message));
+    this.replies.push(...readFrames(message, this.#decoder));
     this.#observed.changed();
     return true;
   }
@@ -130,7 +97,7 @@ class HeldExchange {
   }
 }
 
-function verbsOf(values: readonly unknown[]): string[] {
+function verbsOf(values: readonly JsonValue[]): string[] {
   return values.flatMap((value) => {
     const verb = objectOf(value)?.verb;
     if (typeof verb === "string") {
@@ -140,16 +107,16 @@ function verbsOf(values: readonly unknown[]): string[] {
   });
 }
 
-function isRosterPoll(value: unknown): boolean {
+function isRosterPoll(value: JsonValue): boolean {
   return objectOf(value)?.verb === "list";
 }
 
-function claims(held: HeldExchange | undefined, values: readonly unknown[]): held is HeldExchange {
+function claims(held: HeldExchange | undefined, values: readonly JsonValue[]): held is HeldExchange {
   return held !== undefined && values.some((value) => held.matches(value));
 }
 
 function acknowledgeReplies(
-  replies: readonly unknown[],
+  replies: readonly JsonValue[],
   queues: { readonly pending: string[]; readonly accepted: string[] },
 ): void {
   for (const reply of replies) {
@@ -170,7 +137,7 @@ async function terminalReceipts(page: Page): Promise<{
   accepted(verb: string): number;
   disconnect(): Promise<void>;
 }> {
-  const requests: unknown[] = [];
+  const requests: JsonValue[] = [];
   const accepted: string[] = [];
   const upstreams: WebSocketRoute[] = [];
   let next: HeldExchange | undefined;
@@ -178,12 +145,12 @@ async function terminalReceipts(page: Page): Promise<{
   await page.routeWebSocket("**/api/terminal", (browser) => {
     const upstream = browser.connectToServer();
     upstreams.push(upstream);
-    const reader = wireReader();
-    const replies = wireReader();
+    const sent = new FrameDecoder();
+    const received = new FrameDecoder();
     const pending: string[] = [];
     let exchange: HeldExchange | undefined;
     browser.onMessage((message) => {
-      const values = reader.read(message);
+      const values = readFrames(message, sent);
       requests.push(...values);
       pending.push(...verbsOf(values));
       if (roster.waits(browser, values.some(isRosterPoll))) {
@@ -201,7 +168,7 @@ async function terminalReceipts(page: Page): Promise<{
       }
     });
     upstream.onMessage((message) => {
-      acknowledgeReplies(replies.read(message), { pending, accepted });
+      acknowledgeReplies(readFrames(message, received), { pending, accepted });
       if (exchange === undefined || !exchange.receive(message)) {
         browser.send(message);
       }
@@ -224,18 +191,6 @@ async function terminalReceipts(page: Page): Promise<{
   };
 }
 
-async function deliverPair(route: Route, response: APIResponse): Promise<void> {
-  try {
-    await route.fulfill({ response });
-  } catch (error) {
-    if (route.request().failure() === null) {
-      throw error;
-    }
-  } finally {
-    await response.dispose();
-  }
-}
-
 async function delayPairing(page: Page): Promise<{
   statuses(): number[];
   requests(): number;
@@ -244,7 +199,7 @@ async function delayPairing(page: Page): Promise<{
   stop(): Promise<void>;
 }> {
   const statuses: number[] = [];
-  const held: { route: Route; response: APIResponse }[] = [];
+  const held: HeldResponse[] = [];
   const observed = new Observed();
   let requested = 0;
   let isHolding = true;
@@ -256,13 +211,13 @@ async function delayPairing(page: Page): Promise<{
       held.push({ route, response });
       observed.changed();
     } else {
-      await deliverPair(route, response);
+      await deliver({ route, response });
     }
   };
   await page.route(PAIR_URL, interceptPair);
   const release = async (): Promise<void> => {
     isHolding = false;
-    await Promise.all(held.splice(0).map(({ route, response }) => deliverPair(route, response)));
+    await Promise.all(held.splice(0).map(deliver));
   };
   return {
     statuses: () => [...statuses],

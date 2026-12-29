@@ -18,9 +18,9 @@ import type { AgentAnswer, DiscoveredSkills } from "./acp.types.ts";
 import { wireObject } from "./acp-json.policy.ts";
 
 /*
- * Behavior tests for typed skills in a running session, ported from Splice's DesktopSkillsTest and AcpSkillsTest:
- * attachments stay attached, and a mid-turn `reload_skills` re-reads the disk. Pre-initialization reload and
- * what the opening brief carries are in `acp-session-skills-open.service.test.ts`.
+ * Behavior tests for typed skills in a running session: attachments stay attached, and a mid-turn `reload_skills`
+ * re-reads the disk. Pre-initialization reload and what the opening brief carries are in
+ * `acp-session-skills-open.service.test.ts`.
  */
 
 const DEPLOY: DiscoveredSkills = {

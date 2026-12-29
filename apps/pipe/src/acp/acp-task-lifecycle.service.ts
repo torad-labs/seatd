@@ -63,11 +63,8 @@ function faceOf(state: DrawerState, callId: string): string {
   return state.lifecycle.byCall.get(callId)?.faceId ?? callId;
 }
 
-function moveLifecycle(record: TaskLifecycle, event: LifecycleEvent): boolean {
-  const next = nextPhaseOf(record.phase, event);
-  const isChanged = next !== record.phase;
-  record.phase = next;
-  return isChanged;
+function moveLifecycle(record: TaskLifecycle, event: LifecycleEvent): void {
+  record.phase = nextPhaseOf(record.phase, event);
 }
 
 /**
@@ -104,7 +101,6 @@ function openCall(
     hasCall: true,
     owner: ownerOfKind(kind),
     phase: "foreground",
-    callRowId: undefined,
     taskRowId: undefined,
     alias: undefined,
     isTurnOver: false,

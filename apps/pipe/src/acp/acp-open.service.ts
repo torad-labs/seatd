@@ -1,7 +1,7 @@
+import { messageOf } from "@seatd/protocol/thrown-error";
 import type { AcpSessionDeps, AcpSessionMapping, AgyConnection, AgyRoster } from "./acp.types.ts";
 import { desktopModelOf, upstreamModelOf } from "./acp-args.policy.ts";
 import { unstartedReasonOf } from "./acp-control.policy.ts";
-import { describeError } from "./acp-error.policy.ts";
 import type { TurnOutput } from "./acp-interaction-work.types.ts";
 import { agyCatalogNameOf, unwaitedWatchOf } from "./acp-mcp-status.policy.ts";
 import type { McpWatch } from "./acp-mcp-status.types.ts";
@@ -113,7 +113,7 @@ async function buildLiveSession(deps: AcpSessionDeps, opened: OpenedAgy): Promis
   const watched = watchesAtOpen(sessionOptions, opened.agyStartedAt);
   const drawer = drawerOf(deps, {
     witnessMcp: (server: string) =>
-      callWitness(watched.mcpWatches, { server, owner: () => connection.workAtRisk?.().owner }),
+      callWitness(watched.mcpWatches, { server, owner: () => connection.workAtRisk().owner }),
     sessionId,
     transcript,
     parentSessionId: agySessionId,
@@ -244,7 +244,7 @@ async function openLiveAcpSession(
   try {
     roster = await deps.readAgyRoster();
   } catch (error: unknown) {
-    return failedOpen(connection, { currentModel, reason: unstartedReasonOf(describeError(error)) });
+    return failedOpen(connection, { currentModel, reason: unstartedReasonOf(messageOf(error)) });
   }
   const { resumeId, mapped, existing, resume, hasCleanStore } = await resumePlanOf(deps, options);
   connection.instruct(options.brief());

@@ -102,8 +102,6 @@ function prune(inbox: Inbox, overBy: WallMs): number {
 /** The turn inbox in memory, for tests: the contract the SQLite adapter keeps, with nothing outliving it. */
 export function createTurnInboxRepositoryMemory(): TurnInboxRepository {
   const inbox: Inbox = { byMessageId: new Map(), bySeatId: new Map(), nextSeq: 1 };
-  const findByMessageId = (messageId: string): StoredTurnMessage | undefined =>
-    inbox.byMessageId.get(messageId)?.message;
   return {
     insert: (message: StoredTurnMessage): void => insert(inbox, message),
     update: (message: StoredTurnMessage): void => update(inbox, message),
@@ -114,9 +112,8 @@ export function createTurnInboxRepositoryMemory(): TurnInboxRepository {
       if (messageId === undefined) {
         return undefined;
       }
-      return findByMessageId(messageId);
+      return inbox.byMessageId.get(messageId)?.message;
     },
-    findByMessageId,
     prune: (overBy: WallMs): number => prune(inbox, overBy),
   };
 }

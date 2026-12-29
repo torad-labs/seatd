@@ -1,12 +1,13 @@
-import { isPlainRecord, stringProperty } from "./pipe-child-seats.policy.ts";
+import { parseJsonRecordLine, recordField, stringField } from "../acp/acp-json.policy.ts";
+import type { JsonRecord } from "../acp/acp-json.types.ts";
 
 /*
- * The models and efforts a `ccd_session.start_session` call may name (docs/architecture.md section 2.1). Claude Desktop
- * ranks a requested model by the family word in its name (haiku, sonnet, opus, fable) and starts the session on the
- * caller's own model, saying nothing, whenever either name has none, as every gateway model's does. So the launcher
- * checks the model itself against the picker's own list, which Desktop hands every launch in `--managed-settings`,
- * and refuses a name the list does not hold with the list, as `set_session_model` does. A name that is a listed id in
- * another letter case reaches Desktop as the listed id; any other call reaches it as the session wrote it.
+ * The models and efforts a `ccd_session.start_session` call may name. Claude Desktop ranks a requested model by the
+ * family word in its name (haiku, sonnet, opus, fable) and starts the session on the caller's own model, saying
+ * nothing, whenever either name has none, as every gateway model's does. So the launcher checks the model itself
+ * against the picker's own list, which Desktop hands every launch in `--managed-settings`, and refuses a name the
+ * list does not hold with the list, as `set_session_model` does. A name that is a listed id in another letter case
+ * reaches Desktop as the listed id; any other call reaches it as the session wrote it.
  */
 
 /** The mode in which Desktop changes a session's model at another session's word without asking the user. */
@@ -22,41 +23,13 @@ const PERMISSION_MODE_FLAG = "--permission-mode";
 /** Desktop's effort levels, lowest first. */
 const EFFORTS: readonly string[] = ["low", "medium", "high", "xhigh", "max"];
 
-type JsonObject = Readonly<Record<string, unknown>>;
-
 /** `record[key]` as text, trimmed, when it holds any. */
-function trimmed(record: JsonObject | undefined, key: string): string | undefined {
-  if (record === undefined) {
-    return undefined;
-  }
-  const value = stringProperty({ ...record }, key)?.trim();
-  if (value === undefined || value.length === 0) {
+function trimmed(record: JsonRecord | undefined, key: string): string | undefined {
+  const value = stringField(record, key)?.trim();
+  if (value === "") {
     return undefined;
   }
   return value;
-}
-
-function recordIn(record: JsonObject | undefined, key: string): JsonObject | undefined {
-  const value = record?.[key];
-  if (isPlainRecord(value)) {
-    return value;
-  }
-  return undefined;
-}
-
-/** The JSON object `text` holds; nothing for any other text. */
-function parsedObject(text: string): JsonObject | undefined {
-  try {
-    const parsed: unknown = JSON.parse(text);
-    if (isPlainRecord(parsed)) {
-      return parsed;
-    }
-  } catch (error: unknown) {
-    if (!(error instanceof SyntaxError)) {
-      throw error;
-    }
-  }
-  return undefined;
 }
 
 /** A model's name as Desktop's picker lists it: without a context-window tag. */
@@ -113,7 +86,7 @@ function withFlagValue(args: readonly string[], flag: string, value: string): st
 
 /** The ids Desktop's model picker offers, as Desktop gave them to this launch; none when it gave no list. */
 function pickerModelsOf(args: readonly string[]): readonly string[] {
-  const listed = parsedObject(flagValueOf(args, MANAGED_SETTINGS_FLAG) ?? "")?.availableModels;
+  const listed = parseJsonRecordLine(flagValueOf(args, MANAGED_SETTINGS_FLAG) ?? "")?.availableModels;
   if (!Array.isArray(listed)) {
     return [];
   }
@@ -160,8 +133,8 @@ function unknownModelTextOf(asked: string, models: readonly string[]): string {
 
 /** `effort`, lowered to the highest level Desktop's settings on this launch allow `model`, when they cap it. */
 function effortFor(args: readonly string[], model: string, effort: string): string {
-  const caps = recordIn(parsedObject(flagValueOf(args, SETTINGS_FLAG) ?? ""), "modelSettings");
-  const cap = trimmed(recordIn(caps, pickerFormOf(model)), "maxEffortLevel");
+  const caps = recordField(parseJsonRecordLine(flagValueOf(args, SETTINGS_FLAG) ?? ""), "modelSettings");
+  const cap = trimmed(recordField(caps, pickerFormOf(model)), "maxEffortLevel");
   if (cap === undefined) {
     return effort;
   }
@@ -193,22 +166,21 @@ function permissionModeOfArgs(args: readonly string[]): string | undefined {
   return flagValueOf(args, PERMISSION_MODE_FLAG);
 }
 
-export type { JsonObject };
 export {
   BYPASS_MODE,
   effortFor,
   effortOfArgs,
+  flagValueOf,
   isEffort,
   isExactModel,
   isSameModel,
   listedIdOf,
-  parsedObject,
   permissionModeOfArgs,
   pickerFormOf,
   pickerModelsOf,
-  recordIn,
   trimmed,
   unknownModelTextOf,
   windowTagOf,
   withEffort,
+  withFlagValue,
 };

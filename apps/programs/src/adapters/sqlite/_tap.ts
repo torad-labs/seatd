@@ -1,6 +1,7 @@
 import { on, program } from "@seatd/program/program";
-import { compileProgram, compileReactions } from "@seatd/program/reactions";
-import { reactions } from "./reactions.sqlite.ts";
+import { compileProgram, compileReactions, type ProgramPlan } from "@seatd/program/reactions";
+import type { Request } from "../../run/reactions.types.ts";
+import { ReactionStore } from "./reactions.sqlite.ts";
 import type { WorkflowStore } from "./workflows.sqlite.ts";
 
 const objective = { action: "inspect", timeoutMs: 100 };
@@ -40,20 +41,13 @@ const auditPlan = compileProgram(
   },
 );
 
-function start(db: WorkflowStore, run: string, split?: string): string {
-  const journal = reactions(db);
-  let admitted = plan;
-  let outcome = "check.passed";
-  if (split !== undefined) {
-    admitted = auditPlan;
-    outcome = "inspected";
-  }
-  const binding = { launch: run, realm: { run, id: run, revision: 1 }, child: run, generation: 1 };
+function admitHost(db: WorkflowStore, run: string, admitted: ProgramPlan): ReactionStore {
+  const journal = new ReactionStore(db);
   journal.admit(
     {
       principal: "host",
       launchKey: run,
-      binding,
+      binding: { launch: run, realm: { run, id: run, revision: 1 }, child: run, generation: 1 },
       input: "private",
       version: 1,
       plan: admitted,
@@ -61,11 +55,28 @@ function start(db: WorkflowStore, run: string, split?: string): string {
     },
     0,
   );
+  return journal;
+}
+
+function dispatchFirst(journal: ReactionStore, run: string): Request {
   const request = journal.commit(run, 0, { input: { kind: "reduce" }, at: 1 })?.request;
   if (!request) {
     throw new Error("Missing committed request");
   }
+  const { binding } = journal.admission(run);
   journal.commit(run, 1, { input: { kind: "dispatch", binding }, at: 2 });
+  return request;
+}
+
+function start(db: WorkflowStore, run: string, split?: string): string {
+  let admitted = plan;
+  let outcome = "check.passed";
+  if (split !== undefined) {
+    admitted = auditPlan;
+    outcome = "inspected";
+  }
+  const journal = admitHost(db, run, admitted);
+  const request = dispatchFirst(journal, run);
   const receipt = {
     request,
     application: "private",
@@ -97,4 +108,4 @@ function withTapStore(run: (path: string) => void): void {
   run(`${directory.path}/workflows.sqlite`);
 }
 
-export { start, storeDirectory, withTapStore };
+export { admitHost, dispatchFirst, start, storeDirectory, withTapStore };

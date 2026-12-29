@@ -1,12 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import type { DeliveryStatusResult } from "@seatd/protocol/verb-results-messaging";
 import { deliveryRowWire } from "../cli/wire-json.policy.ts";
-import type { Look } from "../style/look.policy.ts";
+import { PLAIN_LOOK } from "../style/_plain-look.ts";
 import { plainText } from "../style/paint.policy.ts";
 import { deliveryBlock } from "./delivery-view.policy.ts";
 import { queuedBlock } from "./message-view.policy.ts";
 
-const WIDE: Look = { isColor: false, isAscii: false, width: undefined, isLive: false };
 const NOW = 180_600_000;
 const QUEUED_AT = 180_480_000;
 const CHANGED_AT = 180_595_000;
@@ -34,14 +33,14 @@ const row: DeliveryStatusResult = {
 };
 
 function linesOf(delivery: DeliveryStatusResult): string[] {
-  return deliveryBlock(delivery, { look: WIDE, now: NOW }).map(plainText);
+  return deliveryBlock(delivery, { look: PLAIN_LOOK, now: NOW }).map(plainText);
 }
 
 test("the queue receipt names the same message and seat shown by delivery status", () => {
   const receipt = queuedBlock({
     seat: row.recipient,
     result: { messageId: row.messageId, state: "queued" },
-    look: WIDE,
+    look: PLAIN_LOOK,
   });
   expect(receipt.map(plainText)).toEqual([
     "✓ accepted a message for b; not delivered yet",

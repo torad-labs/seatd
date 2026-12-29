@@ -20,7 +20,7 @@ export function createScreenStateClassifier(deps: {
       } else {
         profile = deps.harnessOf(source.seat);
       }
-      return { state: classifyScreen(frame, profile?.screenState) };
+      return classifyScreen(frame, profile?.screenState);
     },
   };
 }

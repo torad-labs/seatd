@@ -84,7 +84,7 @@ function count(value: JsonValue | undefined): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 }
 
-function cost(value: JsonValue | undefined): boolean {
+function cost(value: JsonValue | undefined): value is number {
   return typeof value === "number" && Number.isFinite(value) && value >= 0;
 }
 
@@ -104,15 +104,7 @@ function rows<T extends JsonValue>(
   value: JsonValue | undefined,
   isRow: (entry: JsonValue) => entry is T,
 ): value is readonly T[] {
-  if (!Array.isArray(value)) {
-    return false;
-  }
-  for (const entry of value) {
-    if (!isRow(entry)) {
-      return false;
-    }
-  }
-  return true;
+  return Array.isArray(value) && value.every(isRow);
 }
 
 function dependencies(value: JsonValue | undefined, id: JsonValue | undefined): boolean {

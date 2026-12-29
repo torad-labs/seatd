@@ -3,7 +3,7 @@ import { peerPathExists } from "../adapters/host-files/peer-files.adapter.ts";
 import { endOwned, ownChild } from "./_acp-owned-processes.ts";
 import {
   inboxKeyPath,
-  peerFolder,
+  ownPeerFolder,
   peerMessage,
   receivePeerReceipt,
   sendPeerLines,
@@ -15,7 +15,6 @@ import type { PeerWireMessage } from "./acp-peer.types.ts";
 import { openAcpPeerInbox } from "./acp-peer-inbox.service.ts";
 import { openAcpPeerSocket } from "./acp-peer-socket.adapter.ts";
 
-const roots: string[] = [];
 const PID = 23_456;
 const MODE_RANGE = 0o1000;
 const OWNER_DIR_MODE = 0o700;
@@ -23,10 +22,7 @@ const OWNER_FILE_MODE = 0o600;
 const TOKEN_CHARS = 32;
 const OVERSIZED_UTF8_COUNT = 16_385;
 
-afterAll(async () => {
-  endOwned();
-  await Promise.all(roots.map((root) => Bun.$`rm -rf ${root}`.quiet()));
-});
+afterAll(endOwned);
 
 async function scene(): Promise<{
   readonly root: string;
@@ -34,8 +30,7 @@ async function scene(): Promise<{
   readonly messages: PeerWireMessage[];
   open(): ReturnType<typeof openAcpPeerSocket>;
 }> {
-  const root = await peerFolder();
-  roots.push(root);
+  const root = await ownPeerFolder();
   const messages: PeerWireMessage[] = [];
   return {
     root,

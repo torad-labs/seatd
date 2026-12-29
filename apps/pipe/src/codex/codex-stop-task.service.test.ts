@@ -1,8 +1,9 @@
 import { expect, test } from "bun:test";
-import { controlLine, findControlReply } from "../acp/_acp-fake.ts";
+import { controlLine } from "../acp/_acp-fake.ts";
 import { waitUntil } from "../acp/_acp-wait.ts";
 import type { JsonRecord } from "../acp/acp.types.ts";
 import { wireObject } from "../acp/acp-json.policy.ts";
+import { answerTo, rowEndsOf } from "./_codex-asks-world.ts";
 import {
   type CodexEventsWorld,
   notifyFrom,
@@ -63,17 +64,8 @@ function pressStop({ world }: Scene, requestId: string, task = "cmd-1"): void {
   world.stdin.push(controlLine(requestId, request));
 }
 
-async function answerTo({ world }: Scene, requestId: string): Promise<JsonRecord | undefined> {
-  await waitUntil(() => findControlReply(world.emitted, requestId) !== undefined, `${requestId} answered`);
-  return findControlReply(world.emitted, requestId);
-}
-
 function terminalsEnded({ server }: Scene): readonly JsonRecord[] {
   return server.calls.filter(({ method }) => method.endsWith("/terminate")).map(({ params }) => params);
-}
-
-function rowEndsOf({ world }: Scene): readonly unknown[] {
-  return world.emitted.filter((line) => line.subtype === "task_notification").map((line) => line.status);
 }
 
 /** The turn goes on to its own end, and whether it was still its own to reach: the stop of a command never ends it. */

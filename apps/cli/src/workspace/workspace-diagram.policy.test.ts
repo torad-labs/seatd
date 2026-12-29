@@ -1,10 +1,9 @@
 import { expect, test } from "bun:test";
 import type { WorkspaceWindow } from "@seatd/protocol/workspace.types";
-import type { Look } from "../style/look.policy.ts";
+import { PLAIN_LOOK } from "../style/_plain-look.ts";
 import { plainText } from "../style/paint.policy.ts";
 import { windowDiagram } from "./workspace-diagram.policy.ts";
 
-const PLAIN: Look = { isColor: false, isAscii: false, width: undefined, isLive: false };
 const WIDTH = 30;
 const NESTED_WIDTH = 60;
 /** Narrower than the three panes need side by side: each needs ten cells and a border. */
@@ -44,7 +43,7 @@ const activities = new Map([
 
 test("the same panes share split borders when they fit and stack at full width when they do not", () => {
   const drawn = (width: number): string[] =>
-    windowDiagram({ window, activities, width, look: PLAIN }).map(plainText);
+    windowDiagram({ window, activities, width, look: PLAIN_LOOK }).map(plainText);
   expect(drawn(WIDTH)).toEqual([
     "┌──────────────┬ split-ab ───┐",
     "│ pane-a00     │ pane-b00    │",
@@ -86,7 +85,7 @@ test("gives a nested split the room its panes need, whatever ratio the outer spl
       second: { kind: "pane", id: "pane-gamma", seat: "gamma" },
     },
   };
-  const lines = windowDiagram({ window: nested, activities, width: NESTED_WIDTH, look: PLAIN }).map(
+  const lines = windowDiagram({ window: nested, activities, width: NESTED_WIDTH, look: PLAIN_LOOK }).map(
     plainText,
   );
   expect(lines[0]).toBe("┌──────────┬ inner000 ┬ outer000 ──────────────────────────┐");
@@ -100,7 +99,7 @@ test("cuts a wide seat name in cells, so its row stays as wide as the diagram", 
     name: "code",
     root: { kind: "pane", id: "pane-wide", seat: WIDE_SEAT },
   };
-  const lines = windowDiagram({ window: wide, activities, width: WIDTH, look: PLAIN }).map(plainText);
+  const lines = windowDiagram({ window: wide, activities, width: WIDTH, look: PLAIN_LOOK }).map(plainText);
   expect(lines[2]).toBe(`│ ${"界".repeat(WIDE_KEPT)} │`);
   expect(lines.every((line) => Bun.stringWidth(line) === WIDTH)).toBe(true);
 });

@@ -13,8 +13,12 @@ import {
   SESSION_START_SKEW_MS,
   sessionRootsOf,
 } from "./rollout-days.ts";
-import { couldHaveBegun, createSessionMetaReader, findRolloutsOfProcesses } from "./rollout-search.ts";
-import { findSessionFile, sessionIdOfSessionFile } from "./session-files-layout.adapter.ts";
+import {
+  couldHaveBegun,
+  createSessionMetaReader,
+  findRolloutsOfProcesses,
+  type StartOfProcess,
+} from "./rollout-search.ts";
 import { isSessionFileName, parseProcessSessionRecord, withoutTrailingSlash } from "./transcript.policy.ts";
 import {
   createDirectoryResolver,
@@ -38,7 +42,10 @@ const PROCESS_RECORD_MAX_BYTES = 65_536;
  * file that is not there as unreadable. A pinned id that is not a plain file name names no file, so
  * the path joined from it never leaves the project folder.
  */
-function findPinnedTranscript(layout: ProcessRecordsLayout, lookup: TranscriptLookup): string | undefined {
+export function findPinnedTranscript(
+  layout: ProcessRecordsLayout,
+  lookup: TranscriptLookup,
+): string | undefined {
   if (lookup.sessionId === undefined || !isSessionFileName(lookup.sessionId)) {
     return undefined;
   }
@@ -55,7 +62,7 @@ function findPinnedTranscript(layout: ProcessRecordsLayout, lookup: TranscriptLo
  * is not the seat's workDir. The harness rewrites the record when the seat starts a new session, so
  * the transcript follows a `/clear`.
  */
-function readProcessRecord(
+export function readProcessRecord(
   layout: ProcessRecordsLayout,
   lookup: ProcessLookup,
 ): { readonly text: string; readonly cwd: string; readonly sessionId: string } | undefined {
@@ -81,7 +88,7 @@ function readProcessRecord(
   return { text: file.text, cwd: record.cwd, sessionId: record.sessionId };
 }
 
-function findTranscriptOfProcess(
+export function findTranscriptOfProcess(
   layout: ProcessRecordsLayout,
   lookup: ProcessLookup,
 ): RecordedTranscript | undefined {
@@ -103,7 +110,7 @@ function findTranscriptOfProcess(
  * file name, so an id with no rollout on disk yet leaves nothing to point at, and neither does one
  * that is not a plain file name.
  */
-function findPinnedRollout(layout: DayFoldersLayout, lookup: TranscriptLookup): string | undefined {
+export function findPinnedRollout(layout: DayFoldersLayout, lookup: TranscriptLookup): string | undefined {
   if (lookup.sessionId === undefined || !isSessionFileName(lookup.sessionId)) {
     return undefined;
   }
@@ -116,8 +123,6 @@ function findPinnedRollout(layout: DayFoldersLayout, lookup: TranscriptLookup): 
 export type ProcessRecordsLayout = Extract<TranscriptLayout, { readonly format: "processRecords" }>;
 /** A layout whose sessions are filed in day folders. */
 export type DayFoldersLayout = Extract<TranscriptLayout, { readonly format: "dayFolders" }>;
-/** A layout whose sessions are filed in a `{session}` path template. */
-export type SessionFilesLayout = Extract<TranscriptLayout, { readonly format: "sessionFiles" }>;
 
 /**
  * How far apart two process starts can be while their session windows still overlap, so that one rollout
@@ -165,35 +170,8 @@ export interface ProcessesLookup {
   readonly seats: readonly SeatAtWork[];
 }
 
-/**
- * A process start a rollout may have been begun from: the folders the process's harness files rollouts
- * in, the directory it works in, absent when it may work in any, and when its exit was seen, absent
- * while it runs or when its exit was never seen.
- */
-export interface StartOfProcess {
-  readonly homeDir: string;
-  readonly layout: DayFoldersLayout;
-  readonly process: SeatProcess;
-  readonly workDir: string | undefined;
-  readonly exitedAtMs: number | undefined;
-}
-
+/** The rollout lookups, which share what they have read of each rollout's `session_meta`. */
 export interface TranscriptLocator {
-  findPinnedTranscript(layout: ProcessRecordsLayout, lookup: TranscriptLookup): string | undefined;
-  findSessionFile(layout: SessionFilesLayout, lookup: TranscriptLookup): string | undefined;
-  sessionIdOfSessionFile(
-    layout: SessionFilesLayout,
-    options: { readonly homeDir: string; readonly workDir: string; readonly filePath: string },
-  ): string | undefined;
-  findTranscriptOfProcess(
-    layout: ProcessRecordsLayout,
-    lookup: ProcessLookup,
-  ): RecordedTranscript | undefined;
-  readProcessRecord(
-    layout: ProcessRecordsLayout,
-    lookup: ProcessLookup,
-  ): { readonly text: string } | undefined;
-  findPinnedRollout(layout: DayFoldersLayout, lookup: TranscriptLookup): string | undefined;
   /** Each seat's rollout, in the order the seats are given. One walk of the day folders serves them all. */
   findRolloutsOfProcesses(layout: DayFoldersLayout, lookup: ProcessesLookup): readonly (string | undefined)[];
   /** The session id a rollout's `session_meta` names; undefined while its first line is not whole, or names none. */
@@ -212,12 +190,6 @@ export interface TranscriptLocator {
 export function createTranscriptLocator(): TranscriptLocator {
   const sessionMetaOf = createSessionMetaReader();
   return {
-    findPinnedTranscript,
-    findSessionFile,
-    sessionIdOfSessionFile,
-    findTranscriptOfProcess,
-    readProcessRecord,
-    findPinnedRollout,
     findRolloutsOfProcesses: (
       layout: DayFoldersLayout,
       lookup: ProcessesLookup,
@@ -257,12 +229,6 @@ export function createFolderMatcher(
     answers.set(other, answer);
     return answer;
   };
-}
-
-/** Tells whether two paths name one file, as written or through their symlinks, each resolved once for the matcher's one look. */
-export function createFileMatcher(): (left: string, right: string) => boolean {
-  const resolve = createDirectoryResolver();
-  return (left: string, right: string): boolean => left === right || resolve(left) === resolve(right);
 }
 
 /**

@@ -7,11 +7,10 @@ import { screenLibraryState } from "../adapters/screen-library/screen-library.ad
 import type { CliEnvironment, Environment } from "../cli/cli-environment.types.ts";
 import { buildCommit, CLI_BUILD, CLI_VERSION } from "../cli/cli-version.ts";
 import { type DoctorCheck, doctorWire, failedChecks } from "../cli/doctor.policy.ts";
-import type { HeardBuilds } from "../cli/doctor-build.policy.ts";
 import { type CliFailure, EXIT_CODE } from "../cli/exit-codes.policy.ts";
 import { connectToDaemon } from "../cli/fleet-connection.adapter.ts";
 import { printOut, type ReportContext, reportFailure, reportSuccess } from "../cli/report.service.ts";
-import { doctorBlock, versionBlock } from "../views/setup-view.policy.ts";
+import { doctorBlock, type ReachableDaemon, versionBlock } from "../views/setup-view.policy.ts";
 import { daemonBuildsOf } from "./daemon-builds.service.ts";
 import { runChecks } from "./diagnostics-checks.service.ts";
 import { hostFacts, sourceCommit } from "./diagnostics-host.adapter.ts";
@@ -45,12 +44,7 @@ function reportChecks(report: ReportContext, checks: readonly DoctorCheck[]): nu
 /** The daemon half of `version`: its protocol, capabilities and build and its holder's, or why they are not known. */
 type DaemonSection =
   | { readonly reachable: false; readonly reason: string; readonly hint?: string | undefined }
-  | {
-      readonly reachable: true;
-      readonly protocolVersion: number;
-      readonly capabilities: readonly string[];
-      readonly builds: HeardBuilds;
-    };
+  | ReachableDaemon;
 
 async function daemonSection(input: {
   readonly env: Environment;

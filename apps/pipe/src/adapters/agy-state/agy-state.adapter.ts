@@ -17,9 +17,7 @@ import {
   isWithinRoot,
   logsDirOf,
   MCP_CONFIG,
-  messagesDirOf,
   pathUnderRoot,
-  ruleRelativeOf,
   STORE_SILENT_NOTE,
   SUMMARIES_DB,
   TRANSCRIPT_NAME,
@@ -37,8 +35,6 @@ import type {
   WatchTranscriptOptions,
 } from "./agy-state.types.ts";
 
-const READ_LIST = "read.json";
-
 function createHomeRootLookup(
   home: string | undefined,
   resolvePath: ResolvePath,
@@ -48,23 +44,22 @@ function createHomeRootLookup(
     if (home === undefined || home.length === 0) {
       return Promise.resolve(undefined);
     }
-    homeRootTask ??= Promise.resolve()
-      .then(() => resolvePath(home))
-      .then(
-        (resolved) => {
-          if (resolved !== undefined) {
-            const root = agyRootOf(resolved);
-            if (root !== undefined) {
-              return root;
-            }
-          }
+    homeRootTask ??= resolvePath(home).then(
+      (resolved) => {
+        let root: string | undefined;
+        if (resolved !== undefined) {
+          root = agyRootOf(resolved);
+        }
+        if (root === undefined) {
           homeRootTask = undefined;
-        },
-        (error: unknown) => {
-          homeRootTask = undefined;
-          throw error;
-        },
-      );
+        }
+        return root;
+      },
+      (error: unknown) => {
+        homeRootTask = undefined;
+        throw error;
+      },
+    );
     return homeRootTask;
   };
 }
@@ -190,43 +185,13 @@ function transcriptOf(fileName: string, files: Files, options: StateOptions): Tr
   };
 }
 
-/** The names in `agy`'s list of read messages; none that can be told while it is being written. */
-function readIdsOf(text: string): ReadonlySet<string> | undefined {
-  try {
-    return new Set(Object.keys(JSON.parse(text)));
-  } catch (error: unknown) {
-    if (error instanceof SyntaxError) {
-      return undefined;
-    }
-    throw error;
-  }
-}
-
-async function unreadMessagesOf(files: Files, id: string): Promise<readonly string[]> {
-  const relative = messagesDirOf(id);
-  const names = await entriesOf(await files.path(relative), "*.json");
-  const ids = readIdsOf((await textOf(await files.path(`${relative}/${READ_LIST}`))) ?? "{}");
-  if (ids === undefined) {
-    return [];
-  }
-  const unread = names.filter((name) => name !== READ_LIST && !ids.has(name.slice(0, -".json".length)));
-  const texts = await Promise.all(
-    unread.map(async (name) => await textOf(await files.path(`${relative}/${name}`))),
-  );
-  return texts.filter((text) => text !== undefined);
-}
-
 function createAgyState(options: StateOptions): AgyState {
   const files = filesOf(options.home, options.resolvePath);
   return {
     ...transcriptOf(TRANSCRIPT_NAME, files, options),
     whole: transcriptOf(FULL_TRANSCRIPT_NAME, files, options),
-    async readFullTranscriptTail(id: string, length: number): Promise<TranscriptSlice | undefined> {
-      return sliceOf(await files.path(transcriptRelative(id, FULL_TRANSCRIPT_NAME)), { tail: length });
-    },
     readTaskLogTail: async (task: string, length: number): Promise<TranscriptSlice | undefined> =>
       sliceOf(await files.path(taskLogOf(task)), { tail: length }),
-    readUnreadMessages: (id: string): Promise<readonly string[]> => unreadMessagesOf(files, id),
     async listTranscriptIds(): Promise<readonly string[]> {
       return (await entriesOf(await files.path(BRAIN_DIR), "*")).filter(isSessionId);
     },
@@ -235,9 +200,9 @@ function createAgyState(options: StateOptions): AgyState {
     listCatalogServers: (): Promise<readonly string[]> => catalogServersOf(files),
     readMcpConfig: (overridePath?: string): Promise<string | undefined> =>
       readConfig(files, options, overridePath),
-    ruleRealPath: (name: AgyRuleName): Promise<string | undefined> => files.path(ruleRelativeOf(name)),
+    ruleRealPath: (name: AgyRuleName): Promise<string | undefined> => files.path(name),
     async readRule(name: AgyRuleName): Promise<RuleFile | undefined> {
-      const path = await files.path(ruleRelativeOf(name));
+      const path = await files.path(name);
       const text = await textOf(path);
       if (path !== undefined && text !== undefined) {
         return { path, text };

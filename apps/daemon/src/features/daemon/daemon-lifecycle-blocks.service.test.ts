@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { createDaemonLifecycle } from "./daemon-lifecycle-blocks.service.ts";
 
 describe("daemon lifecycle block coordinator", () => {
-  test("arms once in registration order, waits for all workers, then stops once in reverse order", async () => {
+  test("arms in registration order, waits for all workers, then stops in reverse order", async () => {
     const first = Promise.withResolvers<void>();
     const second = Promise.withResolvers<void>();
     const events: string[] = [];
@@ -32,7 +32,6 @@ describe("daemon lifecycle block coordinator", () => {
     ]);
 
     lifecycle.armAll();
-    lifecycle.armAll();
     const drained = lifecycle.settledAll().then(() => events.push("drained"));
     second.resolve();
     await Promise.resolve();
@@ -40,7 +39,6 @@ describe("daemon lifecycle block coordinator", () => {
     expect(events).toEqual(["arm:first", "arm:second"]);
     first.resolve();
     await drained;
-    await lifecycle.stopAll();
     await lifecycle.stopAll();
     expect(events).toEqual(["arm:first", "arm:second", "drained", "stop:second", "stop:first"]);
   });

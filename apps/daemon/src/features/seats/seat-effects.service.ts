@@ -11,7 +11,7 @@ import { pidOf, scopeOf } from "./seat-state-view.policy.ts";
 /**
  * When the episode of the seat's process opens: now, as its process starts. A pipe seat's process its caller registers
  * again after a restart of the daemon, which carries the token it was started with, began before this daemon did, so
- * its episode opens when the process began, as the store dates it (docs/architecture.md section 4): the transcript
+ * its episode opens when the process began, as the store dates it: the transcript
  * lookups and status date the process's evidence by its episode's start, and one dated now would take everything the
  * process wrote before the restart for an earlier process's.
  */
@@ -45,7 +45,7 @@ export function openEpisode(generation: SeatGeneration, record: SeatRecord): Sea
   const { labels } = runtime;
   const start = episodeStart(generation, { pid, scope });
   // The row carries the labels, and a non-empty map is journaled in the same transaction, so
-  // the stamp and its line land together or not at all (docs/architecture.md section 1.4).
+  // the stamp and its line land together or not at all.
   const episode = deps.storage.transaction(() => {
     const opened = deps.episodes.open({
       seat,
@@ -80,13 +80,6 @@ export function replaceEpisodeProcess(
     generation.core.deps.episodes.replaceProcess(record.episode, { pid, leaderStart });
   }
   return { ...record, pid };
-}
-
-export function extendEpisode(generation: SeatGeneration, record: SeatRecord): void {
-  const { core, seat, runtime } = generation;
-  if (record.episode !== undefined) {
-    runtime.extensionFields = core.deps.extensions.opened(record.episode, { seat, labels: runtime.labels });
-  }
 }
 
 /**

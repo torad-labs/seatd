@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { type Draws, drawsFrom } from "./_generated-inputs.ts";
+import { groupNamed } from "./_seat-names.ts";
 import type { Result } from "./result.ts";
-import { groupLineage, parseSeatGroup, SEAT_GROUP_MAX_LENGTH, type SeatGroup } from "./seat-group.ts";
+import { groupLineage, parseSeatGroup, SEAT_GROUP_MAX_LENGTH } from "./seat-group.ts";
 
 /*
  * A seat group nests by the dashes in its name, so `a-b` sits inside `a`. Whatever name is accepted must be one whose
@@ -29,14 +30,6 @@ function generatedGroupName(draws: Draws): string {
     ),
   );
   return segments.join("-");
-}
-
-function groupNamed(raw: string): SeatGroup {
-  const group = parseSeatGroup(raw);
-  if (!group.ok) {
-    throw new Error(`generated name ${raw} was refused: ${group.error}`);
-  }
-  return group.value;
 }
 
 describe("seat group names", () => {

@@ -1,11 +1,11 @@
 import { createSeatdClient } from "@seatd/client/seatd-client";
 import { readCaptureResult } from "@seatd/protocol/verb-capture";
-import { readAttachAck } from "@seatd/protocol/verb-results-streams";
 import type { Workspace } from "@seatd/protocol/workspace.types";
 import { RioScreen } from "@seatd/screen-engine";
 import type { Cleanups } from "./_cleanups.ts";
 import { unwrap } from "./_harness.ts";
 import { type HolderActivityRig, holderActivityRig, until } from "./_holder-activity-rig.ts";
+import { splitWorkspace, watchedGrid } from "./_native-workspace.ts";
 
 const CONTROL_SIZE = { cols: 100, rows: 30 };
 const WATCH_SIZE = { cols: 20, rows: 12 };
@@ -74,20 +74,7 @@ function ptyViewer(input: {
 }
 
 async function pairedWorkspace(rig: HolderActivityRig): Promise<Workspace> {
-  let { workspace } = unwrap(
-    await rig.host.workspaceCreate({ name: "native-reconnect", seat: "left", windowName: "main" }),
-  );
-  const paneId = workspace.windows[0]?.root.id;
-  if (paneId === undefined) {
-    throw new Error("missing initial pane");
-  }
-  ({ workspace } = unwrap(
-    await rig.host.workspaceEdit({
-      workspaceId: workspace.id,
-      expectedRevision: workspace.revision,
-      edit: { kind: "splitPane", paneId, seat: "right", axis: "horizontal", ratio: 0.5 },
-    }),
-  ));
+  const workspace = await splitWorkspace(rig.host, "native-reconnect");
   return unwrap(
     await rig.host.workspaceEdit({
       workspaceId: workspace.id,
@@ -168,16 +155,7 @@ async function canonicalPtyGrid(
     }),
   );
   try {
-    const ack = unwrap(
-      await observer.call("watch", {
-        args: { seat: "right", viewport: CONTROL_SIZE },
-        read: readAttachAck,
-      }),
-    );
-    if (ack.viewport === undefined) {
-      throw new Error("missing observer geometry acknowledgement");
-    }
-    return { cols: ack.viewport.canonicalCols, rows: ack.viewport.canonicalRows };
+    return await watchedGrid(observer, "right", CONTROL_SIZE);
   } finally {
     observer.close();
   }

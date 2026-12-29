@@ -1,5 +1,6 @@
 import { closeSync, fstatSync, lstatSync, openSync, unlinkSync } from "node:fs";
 import { err, ok, type Result } from "../result.ts";
+import { codeOf, messageOf } from "../thrown-error.ts";
 
 /*
  * A file opened with its exclusive advisory lock, on macOS: what the socket lease (`flock-lease.adapter.ts`) and the
@@ -45,23 +46,6 @@ interface LockRefused {
   readonly message: string;
 }
 
-function readErrorCode(error: unknown): string | undefined {
-  if (typeof error === "object" && error !== null && "code" in error) {
-    const code: unknown = error.code;
-    if (typeof code === "string") {
-      return code;
-    }
-  }
-  return undefined;
-}
-
-function readMessage(error: unknown): string {
-  if (error instanceof Error) {
-    return error.message;
-  }
-  return String(error);
-}
-
 function kindOf(code: string | undefined): LockRefused["kind"] {
   if (code === "EAGAIN" || code === "EWOULDBLOCK") {
     return "held";
@@ -83,8 +67,8 @@ function openLocked(lockPath: string, file: LockedFile): Result<number, LockRefu
   try {
     return ok(openSync(lockPath, FLAGS[file], LOCK_MODE));
   } catch (error) {
-    const code = readErrorCode(error);
-    return err({ kind: kindOf(code), code, message: readMessage(error) });
+    const code = codeOf(error);
+    return err({ kind: kindOf(code), code, message: messageOf(error) });
   }
 }
 
@@ -98,7 +82,7 @@ function isFileAt(descriptor: number, lockPath: string): boolean {
     const named = lstatSync(lockPath);
     return held.dev === named.dev && held.ino === named.ino;
   } catch (error) {
-    if (readErrorCode(error) === "ENOENT") {
+    if (codeOf(error) === "ENOENT") {
       return false;
     }
     throw error;
@@ -121,5 +105,5 @@ function removeLocked(descriptor: number, lockPath: string): void {
   }
 }
 
-export type { LockedFile, LockRefused };
+export type { LockRefused };
 export { closeLocked, isFileAt, openLocked, removeLocked };

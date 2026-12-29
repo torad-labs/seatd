@@ -1,7 +1,7 @@
-import type { ProcessSignals } from "@seatd/host/process-signals.port";
+import type { PidOnly, Presence, ProcessSignals } from "@seatd/host/process-signals.port";
 import { parseProcessStart } from "@seatd/host/process-start";
 import type { SeatSignal } from "#features/seats/seat.types.ts";
-import type { PidControl, PidIdentity, PidOnly, PidPresence } from "#features/seats/seat-pipe.port.ts";
+import type { PidControl, PidIdentity } from "#features/seats/seat-pipe.port.ts";
 
 /** The start of the life `pid` names now, when that is a life this user may signal. */
 function startOf(signals: ProcessSignals, pid: number): string | undefined {
@@ -13,7 +13,7 @@ function startOf(signals: ProcessSignals, pid: number): string | undefined {
 }
 
 /** Whether that life is still there; a start that is not one the host gives names no life it can answer for. */
-function presenceOf(signals: ProcessSignals, target: PidIdentity | PidOnly): PidPresence {
+function presenceOf(signals: ProcessSignals, target: PidIdentity | PidOnly): Presence {
   if (target.start === undefined) {
     return signals.presenceOf({ pid: target.pid });
   }
@@ -46,7 +46,7 @@ function signalLife(signals: ProcessSignals, target: PidIdentity, signal: SeatSi
 export function createPidControl(deps: { readonly signals: ProcessSignals }): PidControl {
   return {
     startOf: (pid: number): Promise<string | undefined> => Promise.resolve(startOf(deps.signals, pid)),
-    presenceOf: (target: PidIdentity | PidOnly): Promise<PidPresence> =>
+    presenceOf: (target: PidIdentity | PidOnly): Promise<Presence> =>
       Promise.resolve(presenceOf(deps.signals, target)),
     signal: (target: PidIdentity, signal: SeatSignal): Promise<void> =>
       signalLife(deps.signals, target, signal),

@@ -1,5 +1,7 @@
 import { chmodSync, mkdirSync } from "node:fs";
-import { type PrivateFileStep, replacePrivateFile } from "@seatd/host/files/private-file";
+import { replacePrivateFile } from "@seatd/host/files/private-file";
+import { pathInRoot } from "@seatd/protocol/root-folder";
+import { messageOf } from "@seatd/protocol/thrown-error";
 import type {
   ClientTokenRepository,
   ClientTokenWriteFailure,
@@ -15,34 +17,6 @@ const OWNER_ONLY_FILE_MODE = 0o600;
 /** The random bytes in a token file's temporary sibling name, which is 32 hex characters. */
 const TEMP_NAME_BYTES = 16;
 
-function describeFailure(error: unknown): string {
-  if (error instanceof Error) {
-    return error.message;
-  }
-  return String(error);
-}
-
-/** The repository's name for each step of the shared whole-file write. */
-const STEP_NAMES: Readonly<Record<PrivateFileStep, ClientTokenWriteFailure["step"]>> = {
-  write: "writeTemp",
-  check: "rename",
-  rename: "rename",
-};
-
-/** Runs one step of the write, and names the step and the file if it throws. */
-function attempt(options: {
-  readonly step: ClientTokenWriteFailure["step"];
-  readonly path: AbsolutePath;
-  run(): void;
-}): Result<void, ClientTokenWriteFailure> {
-  try {
-    options.run();
-    return ok();
-  } catch (error) {
-    return err({ step: options.step, path: options.path, reason: describeFailure(error) });
-  }
-}
-
 interface ClientTokenRepositoryDeps {
   /** The daemon's root folder, which holds `host.token` and each role's `<role>.token`. */
   readonly root: AbsolutePath;
@@ -56,14 +30,10 @@ interface ClientTokenRepositoryDeps {
  * A role's name is lowercase letters, digits and `-`, so the name is always one plain file name.
  */
 function clientTokenPathOf(root: AbsolutePath, client: ClientPrincipal): AbsolutePath {
-  const name = `${formatPrincipal(client)}.token`;
-  let joined = `${root}/${name}`;
-  if (root === "/") {
-    joined = `/${name}`;
-  }
-  const parsed = parseAbsolutePath(joined);
+  const path = pathInRoot(root, `${formatPrincipal(client)}.token`);
+  const parsed = parseAbsolutePath(path);
   if (!parsed.ok) {
-    throw new Error(`the token path for ${name} under ${root} is not absolute`);
+    throw new Error(`the token path ${path} is not absolute`);
   }
   return parsed.value;
 }
@@ -81,17 +51,12 @@ function createClientTokenRepository(deps: ClientTokenRepositoryDeps): ClientTok
   return {
     write(client: ClientPrincipal, token: string): Result<void, ClientTokenWriteFailure> {
       const path = clientTokenPathOf(root, client);
-      const prepared = attempt({
-        step: "prepareRoot",
-        path,
-        run: () => {
-          mkdirSync(root, { recursive: true, mode: OWNER_ONLY_DIRECTORY_MODE });
-          // A root created 0755 by an older boot is not covered by mkdir's mode.
-          chmodSync(root, OWNER_ONLY_DIRECTORY_MODE);
-        },
-      });
-      if (!prepared.ok) {
-        return prepared;
+      try {
+        mkdirSync(root, { recursive: true, mode: OWNER_ONLY_DIRECTORY_MODE });
+        // A root created 0755 by an older boot is not covered by mkdir's mode.
+        chmodSync(root, OWNER_ONLY_DIRECTORY_MODE);
+      } catch (error) {
+        return err({ path, reason: messageOf(error) });
       }
       const replaced = replacePrivateFile(path, new TextEncoder().encode(token), {
         mode: OWNER_ONLY_FILE_MODE,
@@ -101,18 +66,18 @@ function createClientTokenRepository(deps: ClientTokenRepositoryDeps): ClientTok
         if (replaced.value.folderSync === "unconfirmed") {
           logger.warn("the client token is written, but its folder could not be synced", {
             path,
-            reason: describeFailure(replaced.value.cause),
+            reason: messageOf(replaced.value.cause),
           });
         }
         return ok();
       }
-      const { step, cause, leftover } = replaced.error;
-      let reason = describeFailure(cause);
+      const { cause, leftover } = replaced.error;
+      let reason = messageOf(cause);
       if (leftover !== undefined) {
         // A leftover 0600 sibling in a 0700 root is no leak, but it is said.
         reason = `${reason}; temp sibling cleanup failed: ${leftover}`;
       }
-      return err({ step: STEP_NAMES[step], path, reason });
+      return err({ path, reason });
     },
   };
 }

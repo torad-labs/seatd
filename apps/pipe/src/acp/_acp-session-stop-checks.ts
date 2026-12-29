@@ -1,11 +1,6 @@
 import { resultOf, type TraceEvent } from "./_acp-model-trace.ts";
 import type { Violation } from "./_acp-session-invariants.ts";
-import {
-  createTurnStops,
-  noteTurnStop,
-  settleGivenBack,
-  turnStopPromptViolations,
-} from "./_acp-session-turn-stop-checks.ts";
+import { createTurnStops, noteTurnStop, turnStopPromptViolations } from "./_acp-session-turn-stop-checks.ts";
 import { stringField } from "./acp-json.policy.ts";
 
 /*
@@ -66,7 +61,7 @@ interface StopLedger {
   promptViolations(message: string): readonly Violation[];
   /** At the end: each message owed a stopped answer that nothing settled (`isSettled`) and never got one. */
   endViolations(isSettled: (message: string) => boolean): readonly Violation[];
-  /** The turn `opener` opened ended with no result, its message given back to the queue (`settleGivenBack`). */
+  /** The turn `opener` opened ended with no result, its message given back to the queue. */
   givenBack(opener: string): void;
 }
 
@@ -236,10 +231,10 @@ function createStopLedger(): StopLedger {
       unansweredViolations([...owed].filter((message) => !(stopped.has(message) || isSettled(message)))),
     givenBack: (opener: string): void => {
       noteLetGoTwice(turns, seenTurns, { opener, event: undefined });
-      settleGivenBack(turns, opener);
+      turns.ended.delete(opener);
     },
   };
 }
 
-export type { DesktopView, StopLedger };
+export type { StopLedger };
 export { createAgyActivity, createStopLedger };

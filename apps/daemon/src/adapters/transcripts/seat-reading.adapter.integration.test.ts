@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { seatNamed } from "#kernel/_seat-names.ts";
 import type { ActivityRecordRules } from "#kernel/activity-record.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import { hostObserver } from "./_process-scope-fixtures.ts";
@@ -7,7 +8,6 @@ import {
   claudeTurns,
   jsonLines,
   layoutOf,
-  seatNamed,
   withHome,
   writeClaudeRecord,
   writeFile,

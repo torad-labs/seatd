@@ -1,14 +1,12 @@
 import { expect, test } from "bun:test";
 import { wireObject } from "../acp/acp-json.policy.ts";
+import { CHECK, FIRST, sent } from "./_check-agy-records.ts";
 import { type Asked, askedOfDesktop } from "./_check-desktop-scene.ts";
-import { readAgentChecks } from "./check-data.policy.ts";
-import type { AgentCheck } from "./check-data.types.ts";
-import builtIn from "./check-defaults.json" with { type: "json" };
 import { answerQuestion } from "./check-questions.policy.ts";
 import { answeredAgainLines } from "./check-report.policy.ts";
 import type { QuestionResult } from "./check-result.types.ts";
 import { NOTHING_SENT } from "./check-send.service.ts";
-import type { Observation, SentMessage } from "./check-timeline.types.ts";
+import type { Observation } from "./check-timeline.types.ts";
 
 /*
  * A session the person asks for in another folder. This protects that a build whose first call Desktop refuses fails
@@ -16,20 +14,11 @@ import type { Observation, SentMessage } from "./check-timeline.types.ts";
  * an agent that never called the tool passes nothing.
  */
 
-const CHECK: AgentCheck = readCheck(readAgentChecks({ builtIn, profiles: undefined }).checks.antigravity);
-const FIRST: SentMessage = { label: "the first message", uuid: "u-first", marker: "m-first", reply: "DONE" };
 const AT = { sent: 100, called: 1000, asked: 1100, end: 9000 } as const;
 const HOOKED: readonly Asked[] = [
   { kind: "hook", id: "t-1" },
   { kind: "call", id: "t-1" },
 ];
-
-function readCheck(check: AgentCheck | undefined): AgentCheck {
-  if (check === undefined) {
-    throw new Error("the shipped check did not read");
-  }
-  return check;
-}
 
 /** The agent's own record of calling the tool. */
 function agentCalled(at: number): Observation {
@@ -45,9 +34,8 @@ function agentCalled(at: number): Observation {
 }
 
 function answerOf(after: readonly Observation[]): QuestionResult {
-  const sent: Observation = { at: AT.sent, source: "desktopIn", record: { type: "user", uuid: FIRST.uuid } };
   const run = { ...NOTHING_SENT, name: "startsSession", first: FIRST, endAt: AT.end } as const;
-  return answerQuestion([sent, ...after], { check: CHECK, run });
+  return answerQuestion([sent(AT.sent, FIRST), ...after], { check: CHECK, run });
 }
 
 function askedAnswer(requests: readonly Asked[]): QuestionResult {

@@ -1,7 +1,8 @@
+import { messageOf } from "@seatd/protocol/thrown-error";
 import type { JsonRecord } from "../acp/acp.types.ts";
-import { describeError, errorCode } from "../acp/acp-error.policy.ts";
-import { bytesOfReadable, linesOfBytes } from "../acp/acp-files.adapter.ts";
-import { isJsonRecord, numberField, recordField, stringField } from "../acp/acp-json.policy.ts";
+import { isClosedPipeError } from "../acp/acp-error.policy.ts";
+import { linesOfBytes } from "../acp/acp-files.adapter.ts";
+import { numberField, parseJsonRecordLine, recordField, stringField } from "../acp/acp-json.policy.ts";
 import type { CodexAnswer } from "./codex-connection.types.ts";
 import { noticeDecisionOf } from "./codex-notifications.policy.ts";
 
@@ -33,17 +34,6 @@ interface PendingRequest {
 }
 
 const STDERR_TAIL_LIMIT = 4096;
-const CLOSED_PIPE_CODES: ReadonlySet<string> = new Set([
-  "EPIPE",
-  "ERR_STREAM_DESTROYED",
-  "ECONNRESET",
-  "EBADF",
-]);
-
-function isClosedPipeError(error: unknown): boolean {
-  const code = errorCode(error);
-  return code !== undefined && CLOSED_PIPE_CODES.has(code);
-}
 
 function appendStderrTail(channel: CodexChannel, line: string): void {
   channel.stderrTail = `${channel.stderrTail}${line}\n`.slice(-STDERR_TAIL_LIMIT);
@@ -54,14 +44,14 @@ function reportChannelMessage(channel: CodexChannel, message: string): void {
   channel.edges.onError?.(message);
 }
 
-function failWrite(channel: CodexChannel, label: string, error: unknown): void {
+function failWrite(channel: CodexChannel, error: unknown): void {
   if (isClosedPipeError(error)) {
     // What Codex said before it closed its input is still read.
     scheduleExitGrace(channel);
     return;
   }
   if (!channel.isEnded) {
-    reportChannelMessage(channel, `seatd-pipe --codex: ${label} failed: ${describeError(error)}`);
+    reportChannelMessage(channel, `seatd-pipe --codex: stdin write failed: ${messageOf(error)}`);
   }
   finishChannel(channel);
 }
@@ -84,10 +74,8 @@ interface CodexChannel {
 }
 
 function clearExitGrace(channel: CodexChannel): void {
-  if (channel.exitGraceTimer !== undefined) {
-    clearTimeout(channel.exitGraceTimer);
-    channel.exitGraceTimer = undefined;
-  }
+  clearTimeout(channel.exitGraceTimer);
+  channel.exitGraceTimer = undefined;
 }
 
 function finishChannel(channel: CodexChannel): void {
@@ -97,9 +85,7 @@ function finishChannel(channel: CodexChannel): void {
   channel.isEnded = true;
   clearExitGrace(channel);
   for (const entry of channel.pending.values()) {
-    if (entry.timer !== undefined) {
-      clearTimeout(entry.timer);
-    }
+    clearTimeout(entry.timer);
     entry.deferred.resolve({ kind: "ended" });
   }
   channel.pending.clear();
@@ -136,13 +122,7 @@ function writeChannelJson(channel: CodexChannel, payload: JsonRecord): boolean {
   if (channel.isEnded) {
     return false;
   }
-  let bytes: Uint8Array;
-  try {
-    bytes = channel.encoder.encode(`${JSON.stringify(payload)}\n`);
-  } catch (error: unknown) {
-    failWrite(channel, "stdin encode", error);
-    return false;
-  }
+  const bytes = channel.encoder.encode(`${JSON.stringify(payload)}\n`);
   // Serialize write + flush so concurrent RPCs/notifications never interleave, and settle pending on error.
   const nextWrite = channel.writeChain.then(async (): Promise<void> => {
     if (channel.isEnded) {
@@ -152,7 +132,7 @@ function writeChannelJson(channel: CodexChannel, payload: JsonRecord): boolean {
     await channel.edges.stdin.flush();
   });
   channel.writeChain = nextWrite.catch((error: unknown): void => {
-    failWrite(channel, "stdin write", error);
+    failWrite(channel, error);
   });
   return true;
 }
@@ -163,9 +143,7 @@ function resolvePendingResponse(channel: CodexChannel, id: number, parsed: JsonR
     return;
   }
   channel.pending.delete(id);
-  if (entry.timer !== undefined) {
-    clearTimeout(entry.timer);
-  }
+  clearTimeout(entry.timer);
   const errorRecord = recordField(parsed, "error");
   if (errorRecord !== undefined) {
     entry.deferred.resolve({
@@ -183,21 +161,9 @@ function resolvePendingResponse(channel: CodexChannel, id: number, parsed: JsonR
 }
 
 function handleCodexLine(channel: CodexChannel, line: string): void {
-  const trimmed = line.trim();
+  const parsed = parseJsonRecordLine(line);
   // A channel the session closed hands nothing out, including what its child writes after.
-  if (trimmed.length === 0 || channel.isClosed) {
-    return;
-  }
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(trimmed);
-  } catch (error: unknown) {
-    if (error instanceof SyntaxError) {
-      return;
-    }
-    throw error;
-  }
-  if (!isJsonRecord(parsed)) {
+  if (parsed === undefined || channel.isClosed) {
     return;
   }
   const id = numberField(parsed, "id");
@@ -227,7 +193,7 @@ function watchExit(channel: CodexChannel): void {
       scheduleExitGrace(channel);
     },
     (error: unknown) => {
-      reportChannelMessage(channel, `seatd-pipe --codex: child exit watch failed: ${describeError(error)}`);
+      reportChannelMessage(channel, `seatd-pipe --codex: child exit watch failed: ${messageOf(error)}`);
       finishChannel(channel);
     },
   );
@@ -237,7 +203,7 @@ function startDrains(channel: CodexChannel): void {
   watchExit(channel);
   void (async (): Promise<void> => {
     try {
-      for await (const line of linesOfBytes(bytesOfReadable(channel.edges.stdout))) {
+      for await (const line of linesOfBytes(channel.edges.stdout)) {
         if (channel.isEnded) {
           break;
         }
@@ -247,17 +213,17 @@ function startDrains(channel: CodexChannel): void {
       finishChannel(channel);
     }
   })().catch((error: unknown) => {
-    reportChannelMessage(channel, `seatd-pipe --codex: stdout read failed: ${describeError(error)}`);
+    reportChannelMessage(channel, `seatd-pipe --codex: stdout read failed: ${messageOf(error)}`);
     finishChannel(channel);
   });
   void (async (): Promise<void> => {
-    for await (const line of linesOfBytes(bytesOfReadable(channel.edges.stderr))) {
+    for await (const line of linesOfBytes(channel.edges.stderr)) {
       appendStderrTail(channel, line);
     }
   })().catch((error: unknown) => {
-    reportChannelMessage(channel, `seatd-pipe --codex: stderr read failed: ${describeError(error)}`);
+    reportChannelMessage(channel, `seatd-pipe --codex: stderr read failed: ${messageOf(error)}`);
   });
 }
 
 export type { CodexChannel, CodexChannelEdges, PendingRequest };
-export { closeCodexChannel, isClosedPipeError, reportChannelMessage, startDrains, writeChannelJson };
+export { closeCodexChannel, reportChannelMessage, startDrains, writeChannelJson };

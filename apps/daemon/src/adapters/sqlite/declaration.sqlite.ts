@@ -5,6 +5,7 @@ import type {
   DeclarationRead,
   StoredDeclaration,
 } from "#features/declarations/declaration.types.ts";
+import { isJsonRecord } from "#kernel/json-shape.ts";
 import { err, ok, type Result } from "#kernel/result.ts";
 import { parseSeatGroup, type SeatGroup } from "#kernel/seat-group.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
@@ -32,45 +33,43 @@ function isStringArray(value: unknown): value is readonly string[] {
   return Array.isArray(value) && value.every((element) => typeof element === "string");
 }
 
-/** The `extra_args` cell as a string array, or why it is not one. Never the cell's content. */
-function parseExtraArgs(cell: string): Result<readonly string[], string> {
+function isStringRecord(value: unknown): value is Readonly<Record<string, string>> {
+  return isJsonRecord(value) && Object.values(value).every((entry) => typeof entry === "string");
+}
+
+/** The JSON in a row's cell when it `isExpected`, or why it is not. Never the cell's content. */
+function parseJsonCell<Value>(
+  cell: string,
+  expected: { readonly column: string; readonly shape: string; isExpected(value: unknown): value is Value },
+): Result<Value, string> {
   let parsed: unknown;
   try {
     parsed = JSON.parse(cell);
   } catch (error) {
     if (error instanceof SyntaxError) {
-      return err("extra_args is not valid JSON");
+      return err(`${expected.column} is not valid JSON`);
     }
     throw error;
   }
-  if (!isStringArray(parsed)) {
-    return err("extra_args is not an array of strings");
+  if (!expected.isExpected(parsed)) {
+    return err(`${expected.column} is not ${expected.shape}`);
   }
   return ok(parsed);
+}
+
+function parseExtraArgs(cell: string): Result<readonly string[], string> {
+  return parseJsonCell(cell, {
+    column: "extra_args",
+    shape: "an array of strings",
+    isExpected: isStringArray,
+  });
 }
 
 function parseEnv(cell: string | null): Result<Readonly<Record<string, string>> | undefined, string> {
   if (cell === null) {
     return ok(undefined);
   }
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(cell);
-  } catch (error) {
-    if (error instanceof SyntaxError) {
-      return err("env is not valid JSON");
-    }
-    throw error;
-  }
-  if (
-    typeof parsed !== "object" ||
-    parsed === null ||
-    Array.isArray(parsed) ||
-    Object.values(parsed).some((value) => typeof value !== "string")
-  ) {
-    return err("env is not an object of strings");
-  }
-  return ok(Object.fromEntries(Object.entries(parsed)));
+  return parseJsonCell(cell, { column: "env", shape: "an object of strings", isExpected: isStringRecord });
 }
 
 /** The `seat_group` cell as a group, or why it is not one. */
@@ -181,32 +180,6 @@ function rowToDeclaration(row: DeclarationRow): DeclarationRead {
 }
 
 /**
- * Rewrites, once, the `env` cell of every row an earlier daemon stored with seatd's authority in it, a caller's seat or
- * attach token among them, so no row keeps it at rest. Only that cell changes, and only in a row whose cell reads as an
- * environment: a damaged one stays as the operator will find it.
- */
-function cleanStoredEnvs(database: Database): void {
-  const rows = database
-    .query<{ seat: string; env: string }, []>("SELECT seat, env FROM seat_declarations WHERE env IS NOT NULL")
-    .all();
-  const update = database.query<Record<string, never>, [string, string]>(
-    "UPDATE seat_declarations SET env = ? WHERE seat = ?",
-  );
-  database.transaction(() => {
-    for (const row of rows) {
-      const env = parseEnv(row.env);
-      // A cell already clean is left byte for byte as it is: only a row that held a dropped key is written.
-      if (env.ok && env.value !== undefined) {
-        const storable = storableLaunchEnv(env.value) ?? {};
-        if (Object.keys(storable).length !== Object.keys(env.value).length) {
-          update.run(JSON.stringify(storable), row.seat);
-        }
-      }
-    }
-  })();
-}
-
-/**
  * Every declaration's mark, from the index that holds them, so that none of the rows is read. The index is named, since
  * SQLite takes the other one by seat, and with it every row, where an old `ANALYZE` counted few declarations.
  */
@@ -218,15 +191,11 @@ export function selectMarks(
   );
 }
 
-/**
- * Declarations in `seatd.db`, table `seat_declarations` (§2.1). Every row is written without seatd's authority, and
- * the rows an earlier daemon wrote with it are cleaned when the repository is made, as the daemon opens its database.
- */
+/** Declarations in `seatd.db`, table `seat_declarations`. Every row is written without seatd's authority. */
 export function createDeclarationRepositorySqlite(options: {
   readonly database: Database;
 }): DeclarationRepository {
   const { database } = options;
-  cleanStoredEnvs(database);
 
   const selectOne = database.query<DeclarationRow, [string]>(
     "SELECT seat, provider, work_dir AS workDir, model, effort, extra_args AS extraArgs, env, seat_group AS seatGroup, work_label AS workLabel, harness_session_id AS harnessSessionId, endpoint, declared_at AS declaredAt, updated_at AS updatedAt FROM seat_declarations WHERE seat = ?",

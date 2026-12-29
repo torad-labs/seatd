@@ -53,30 +53,6 @@ class World {
     return labels.length === warmup.length && ref === digest([warmup, labels]);
   }
 
-  private async select(
-    rows: string[],
-    {
-      subject,
-      target,
-      other,
-      operation,
-      index,
-    }: { subject: string; target: string; other: string; operation: string; index: number },
-  ): Promise<string | undefined> {
-    const { config } = this;
-    if (!config.interact) {
-      return rows[0];
-    }
-    const [correct] = await config.interact({ unit: subject, subjects: [target], operation, starter: index });
-    if (typeof correct !== "boolean") {
-      return error("Missing starter evidence");
-    }
-    if (correct) {
-      return target;
-    }
-    return other;
-  }
-
   async play(frame: Frame, shouldDuplicate: boolean | undefined): Promise<Reply> {
     const { labels, warmup, home } = this;
     const index = labels.length;
@@ -97,13 +73,7 @@ class World {
       rows.reverse();
     }
 
-    const selected = await this.select(rows, {
-      subject: observed.subject,
-      target,
-      other,
-      operation: frame.id,
-      index,
-    });
+    const [selected] = rows;
     const changed = rows.map((key) => ({ key, marked: key === selected }));
     await Bun.write(path, JSON.stringify({ ticket: observed.id, trace: frame.id, changed }));
     const reopened: { ticket: string; trace: string; changed: unknown } = await Bun.file(path).json();
@@ -117,18 +87,8 @@ class World {
   }
 
   private async apply(operation: string, unit: Course["units"][number]): Promise<Reply> {
-    const { saved, config, expected } = this;
+    const { saved } = this;
     const records: RecordRow[] = await Bun.file(saved).json();
-    if (config.interact) {
-      const verifiedRows = await config.interact({
-        unit: expected,
-        subjects: records.map((row) => row.id),
-        operation,
-      });
-      if (verifiedRows.length !== unit.size || !verifiedRows.every(Boolean)) {
-        error("Incomplete practice");
-      }
-    }
     const practice = await demonstrate(
       this.home,
       operation,

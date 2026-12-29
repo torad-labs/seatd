@@ -1,11 +1,11 @@
 import type { Endpoints, Lifetime } from "../adapters/sqlite/endpoints.sqlite.ts";
-import type { reactions } from "../adapters/sqlite/reactions.sqlite.ts";
+import type { ReactionStore } from "../adapters/sqlite/reactions.sqlite.ts";
 import { cleanupBudgetFor } from "../run/cluster-lifecycle.service.ts";
 import { LEASE_RENEW_INTERVAL_MS, verifyAndRenewLease } from "../run/lease-fence.adapter.ts";
-import { releaseDaemonStreams } from "../run/stream-observer.adapter.ts";
+import { releaseDaemonStreams } from "../run/stream-subscription.adapter.ts";
 
 interface TimerContext {
-  readonly journal: ReturnType<typeof reactions>;
+  readonly journal: ReactionStore;
   readonly rows: Endpoints;
   readonly timers: Map<string, ReturnType<typeof setTimeout>>;
   readonly host: { readonly signal: AbortSignal };
@@ -155,7 +155,7 @@ function registerAbortCleanup(ctx: {
 
 function isReadablePendingRun(
   row: { readonly run: string; readonly live?: unknown },
-  journal: ReturnType<typeof reactions>,
+  journal: ReactionStore,
   host: { failed(error: unknown): void },
 ): boolean {
   try {
@@ -168,7 +168,7 @@ function isReadablePendingRun(
 
 function restorePendingRuns(
   ctx: {
-    readonly journal: ReturnType<typeof reactions>;
+    readonly journal: ReactionStore;
     readonly active: ReadonlyMap<string, { readonly result: Promise<unknown> }>;
     wake(id: string): void;
   },
@@ -216,7 +216,6 @@ export {
   createCoordinatorRestorer,
   isReadablePendingRun,
   registerAbortCleanup,
-  restorePendingRuns,
   scheduleDeadline,
   startRenewal,
 };

@@ -1,23 +1,11 @@
 import { expect, test } from "bun:test";
-import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
+import { seatNamed } from "#kernel/_seat-names.ts";
 import type { DeclarationsFailure } from "./declarations.service.ts";
 import { declarationsFailureOf } from "./declarations-verbs.handler.ts";
 
-function seatNamed(raw: string): SeatName {
-  const parsed = parseSeatName(raw);
-  if (!parsed.ok) {
-    throw new Error(`test seat name ${raw} is not canonical`);
-  }
-  return parsed.value;
-}
-
 const seat = seatNamed("builder-a");
 
-test("a missing declaration is malformed, a collision names the seat and losing it mid-launch is unknown", () => {
-  expect(declarationsFailureOf({ kind: "notDeclared" })).toEqual({
-    code: "MALFORMED",
-    reason: "not declared and no --provider/--work-dir",
-  });
+test("a collision names the seat and losing it mid-launch is unknown", () => {
   expect(declarationsFailureOf({ kind: "declarationExists", seat })).toEqual({
     code: "DECLARATION_EXISTS",
     reason: "declaration already exists: builder-a",

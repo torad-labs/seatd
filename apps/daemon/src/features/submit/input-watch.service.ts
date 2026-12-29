@@ -1,6 +1,7 @@
 import type { Clock } from "#kernel/clock.port.ts";
 import type { SeatInputRefused } from "#kernel/input-refusal.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
+import type { ScreenObserver } from "./screen-observer.port.ts";
 import type { SeatKeyboard } from "./seat-keyboard.port.ts";
 import type { InputLine } from "./submit.types.ts";
 import type { EntryView } from "./turn-entry.types.ts";
@@ -9,7 +10,11 @@ import type { TurnScreen } from "./turn-screen.port.ts";
 const encoder = new TextEncoder();
 
 /** Resolves when the frame changes or the next tick is due; false when the seat went away. */
-async function nextTick(deps: InputWatchDeps, seat: SeatName, waiting: Waiting): Promise<boolean> {
+export async function nextTick(
+  deps: Pick<InputWatchDeps, "clock"> & { readonly screen: ScreenObserver },
+  wait: { readonly seat: SeatName; readonly waiting: Waiting },
+): Promise<boolean> {
+  const { seat, waiting } = wait;
   const { clock, screen } = deps;
   const remaining = waiting.deadlineMs - clock.monotonicMs();
   if (remaining <= 0) {
@@ -51,7 +56,7 @@ export type ObservedInput =
  * them. A loop that must tell the last two apart to its caller uses this.
  */
 export function typeKeys(
-  deps: InputWatchDeps,
+  deps: Pick<InputWatchDeps, "keyboard">,
   to: { readonly seat: SeatName; readonly keys: string },
 ): SentInput | SeatInputRefused {
   const sent = deps.keyboard.sendBytes(to.seat, encoder.encode(to.keys));
@@ -80,7 +85,7 @@ export function sendKeys(
 }
 
 export function startWaiting(
-  deps: InputWatchDeps,
+  deps: Pick<InputWatchDeps, "clock">,
   wait: { readonly timeoutMs: number; readonly pollMs: number },
 ): Waiting {
   return { deadlineMs: deps.clock.monotonicMs() + wait.timeoutMs, pollMs: wait.pollMs, hasLooked: false };
@@ -95,7 +100,7 @@ export async function observeInput(
   wait: { readonly seat: SeatName; readonly waiting: Waiting },
 ): Promise<ObservedInput> {
   const { seat, waiting } = wait;
-  if (waiting.hasLooked && !(await nextTick(deps, seat, waiting))) {
+  if (waiting.hasLooked && !(await nextTick(deps, wait))) {
     return { kind: "seatGone" };
   }
   waiting.hasLooked = true;

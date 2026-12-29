@@ -88,5 +88,4 @@ function defineRivalryScene(scene: RivalryScene): void {
   );
 }
 
-export type { RivalryScene };
 export { defineRivalryScene };

@@ -1,13 +1,15 @@
 import { type PipeModelSwitch, switchForModel } from "@seatd/pipe-plan/model-switch";
 import { sessionSelectorsOf } from "../acp/acp-claude-flags.policy.ts";
+import { parseJsonRecordLine, recordField } from "../acp/acp-json.policy.ts";
+import type { JsonRecord } from "../acp/acp-json.types.ts";
 import { topLevelStringOf } from "./pipe-json-field.policy.ts";
+import { flagValueOf, withFlagValue } from "./pipe-start-model.policy.ts";
 
 /*
- * `seatd-pipe`'s model switch (docs/architecture.md section 2.1): Claude Desktop writes a `set_model` control line on the
- * running program's input when a person picks a model. A model whose name shares the profile's prefix belongs to the
- * translator, and every other belongs to the plain program. Pure decisions live here: parsing the control line,
- * detecting whether the launch began on the translator already, deciding whether a model crosses programs, and
- * building the argv for either side.
+ * `seatd-pipe`'s model switch: Claude Desktop writes a `set_model` control line on the running program's input when a
+ * person picks a model. A model whose name shares the profile's prefix belongs to the translator, and every other
+ * belongs to the plain program. Pure decisions live here: parsing the control line, detecting whether the launch
+ * began on the translator already, deciding whether a model crosses programs, and building the argv for either side.
  */
 
 /** Prefixes Desktop writes for control requests and responses, regardless of key order. */
@@ -33,32 +35,12 @@ interface InitialProgram {
   readonly plainArgs: readonly string[];
 }
 
-function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
-  return typeof value === "object" && value !== null;
-}
-
-function controlRequestOf(line: string): Readonly<Record<string, unknown>> | undefined {
+function controlRequestOf(line: string): JsonRecord | undefined {
   // Read by its own `type` first: a user message megabytes long is not parsed whole to learn it is no request.
   if (topLevelStringOf(line, "type") !== "control_request") {
     return undefined;
   }
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(line);
-  } catch (error: unknown) {
-    if (error instanceof SyntaxError) {
-      return undefined;
-    }
-    throw error;
-  }
-  if (!isRecord(parsed) || parsed.type !== "control_request") {
-    return undefined;
-  }
-  const { request } = parsed;
-  if (!isRecord(request)) {
-    return undefined;
-  }
-  return request;
+  return recordField(parseJsonRecordLine(line), "request");
 }
 
 /** Whether `line` is a Desktop `initialize` control request that must be replayed after a swap. */
@@ -133,52 +115,31 @@ function initialProgramOf(input: {
   return { isTranslating: false, plainExecutable: executable, plainArgs: args };
 }
 
-/** Replaces `--model` in either spelling, or appends `--model=<model>` when the launch named none. */
-function withModel(args: readonly string[], model: string): string[] {
-  const replaced = [...args];
-  for (const [index, arg] of replaced.entries()) {
-    if (arg === MODEL_FLAG && index + 1 < replaced.length) {
-      replaced[index + 1] = model;
-      return replaced;
-    }
-    if (arg.startsWith(`${MODEL_FLAG}=`)) {
-      replaced[index] = `${MODEL_FLAG}=${model}`;
-      return replaced;
-    }
+/** What a launch names: the plain program, or the first of `switches` standing in for it. */
+function launchedProgramOf(
+  switches: readonly PipeModelSwitch[],
+  launch: { readonly executable: string; readonly args: readonly string[] },
+): InitialProgram {
+  const { executable, args } = launch;
+  const [first] = switches;
+  if (first === undefined) {
+    return { isTranslating: false, plainExecutable: executable, plainArgs: args };
   }
-  return [...replaced, `${MODEL_FLAG}=${model}`];
+  return initialProgramOf({ executable, args, standInFlag: first.standInFlag });
 }
 
-function flagValueAt(args: readonly string[], index: number, flag: string): string | undefined {
-  const arg = args[index];
-  if (arg === undefined) {
-    return undefined;
-  }
-  if (arg === flag) {
-    const value = args[index + 1];
-    if (value !== undefined && value.length > 0) {
-      return value;
-    }
-    return undefined;
-  }
-  if (arg.startsWith(`${flag}=`)) {
-    const value = arg.slice(flag.length + 1);
-    if (value.length > 0) {
-      return value;
-    }
-  }
-  return undefined;
+/** Replaces `--model` in either spelling, or appends `--model=<model>` when the launch named none. */
+function withModel(args: readonly string[], model: string): string[] {
+  return withFlagValue(args, MODEL_FLAG, model);
 }
 
 /** The model named on argv, from `--model <m>` or `--model=<m>`, when present. */
 function modelOfArgs(args: readonly string[]): string | undefined {
-  for (let index = 0; index < args.length; index += 1) {
-    const value = flagValueAt(args, index, MODEL_FLAG);
-    if (value !== undefined) {
-      return value;
-    }
+  const model = flagValueOf(args, MODEL_FLAG);
+  if (model === "") {
+    return undefined;
   }
-  return undefined;
+  return model;
 }
 
 /**
@@ -239,20 +200,23 @@ function withSessionId(args: readonly string[], session: string): string[] {
   return withSessionFlag(fresh, SESSION_ID_FLAG, session);
 }
 
-/** The arguments a swapped-in program starts by: model updated and, when known, resuming or pinning `session`. */
+/** A swapped-in program's arguments: on `model` when one is given, resuming or pinning `session` when it is known. */
 function returnArgs(
   args: readonly string[],
-  model: string,
+  model: string | undefined,
   session: string | undefined,
   options?: { readonly isFreshSession?: boolean },
 ): string[] {
-  let base = args;
+  let base = [...args];
   if (session !== undefined) {
     if (options?.isFreshSession === true) {
       base = withSessionId(args, session);
     } else {
       base = withResume(args, session);
     }
+  }
+  if (model === undefined) {
+    return base;
   }
   return withModel(base, model);
 }
@@ -296,6 +260,7 @@ export {
   initialProgramOf,
   isInitializeControlLine,
   isMoveLine,
+  launchedProgramOf,
   modelOfArgs,
   modelOfControlLine,
   permissionModeOfControlLine,

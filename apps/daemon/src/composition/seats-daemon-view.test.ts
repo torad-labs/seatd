@@ -2,12 +2,12 @@ import { describe, expect, test } from "bun:test";
 import type { MemoryObserver } from "#features/events/seat-observer.memory.ts";
 import { HOLDER_ENDED_CAUSE } from "#features/seats/seat.types.ts";
 import type { HoldingListener, SeatHolding } from "#features/seats/seat-holding.port.ts";
+import { seatNamed } from "#kernel/_seat-names.ts";
 import { ok } from "#kernel/result.ts";
-import { createSeatWorld, exitsHeard, seatNamed, spawnRequest, until } from "./_seat-world.ts";
+import { createSeatWorld, exitsHeard, spawnRequest, until } from "./_seat-world.ts";
 import {
   DRAIN_DEADLINE_MS,
   KILL_EXIT,
-  OLD_SCOPE,
   STOP_FAILURES_WITHOUT_END,
   STOP_RETRY_DELAY_MS,
   scopeOf,
@@ -16,7 +16,7 @@ import {
 /*
  * What the daemon asks of the seat service as a whole, over the real seat service wired as the daemon
  * root wires it (`_seat-world.ts`): recovering the episodes a crashed run left open, draining at
- * shutdown, scanning the scopes a previous run left, and the emergency stop of every seat.
+ * shutdown, and the emergency stop of every seat.
  */
 
 /** An episode a crashed run left in `seatd.db`, to which a test adds the time it started. */
@@ -42,8 +42,8 @@ describe("recovering open episodes", () => {
   });
 
   test("after a graceful run, stamps each episode left open as ended with the terminal holder", () => {
-    // A graceful run stamped every seat it ended, so an episode it left open was a seat it handed to the
-    // holder, and one the holder did not hand back ended with it (20-terminal-holder.md section 6.2).
+    // A graceful run stamped every seat it ended, so an episode it left open was a seat it handed to the holder, and
+    // one the holder did not hand back ended with it.
     const world = createSeatWorld();
     const handedOn = world.episodes.open({ ...OLD_EPISODE, startedAt: 1 });
     expect(world.seats.recoverOpenEpisodes({ isPreviousRunGraceful: true })).toBe(1);
@@ -51,7 +51,7 @@ describe("recovering open episodes", () => {
       reason: "faultTruncated",
       cause: HOLDER_ENDED_CAUSE,
     });
-    expect(world.episodes.listOpen()).toHaveLength(0);
+    expect(world.episodes.listOpenEpisodes()).toHaveLength(0);
   });
 });
 
@@ -67,6 +67,7 @@ describe("a completed leader awaiting scope cleanup at shutdown", () => {
         leave: (): void => undefined,
         checkpoint: (): void => undefined,
         detach: (): void => undefined,
+        detachAndDrain: (): Promise<void> => Promise.resolve(),
       };
       const world = createSeatWorld({ isCapping: true, holding });
       world.scopes.failNextStops(1);
@@ -125,16 +126,7 @@ describe("drain", () => {
   });
 });
 
-describe("the daemon's foreign-scope scan and emergency stop", () => {
-  test("a foreign-scope scan makes a survivor count against capacity at once", async () => {
-    const world = createSeatWorld({ isCapping: true, maxSeats: 2 });
-    await world.spawned(spawnRequest("lab-1"));
-    world.scopes.seedSurvivor(OLD_SCOPE);
-    await world.seats.scanForeignScopes();
-    const refused = await world.seats.spawn(spawnRequest("lab-2"));
-    expect(refused.ok === false && refused.error.kind).toBe("capacityExhausted");
-  });
-
+describe("the daemon's emergency stop", () => {
   test("stampLiveSeats truncates live seats and leaves a settled natural exit alone", async () => {
     const world = createSeatWorld();
     const first = await world.spawned(spawnRequest("lab-1", { episodeLabel: "ep-1" }));
@@ -142,7 +134,7 @@ describe("the daemon's foreign-scope scan and emergency stop", () => {
     const watched = world.watch(second.seat);
     world.processOf(second).exit({ code: 0, signal: undefined });
     await until(() => exitsHeard(watched).length === 1);
-    world.seats.stampLiveSeats("faultTruncated");
+    world.seats.stampLiveSeats();
     expect(world.stampOf(first.episode)?.reason).toBe("faultTruncated");
     expect(world.stampOf(second.episode)?.reason).toBe("natural");
 
@@ -162,7 +154,6 @@ describe("killing every seat in an emergency", () => {
     const secondProcess = world.processOf(second);
     const firstScope = scopeOf(world, first);
     const secondScope = scopeOf(world, second);
-    const originalSignal = firstProcess.signal;
     firstProcess.signal = (): never => {
       throw new Error("kill denied");
     };
@@ -171,6 +162,5 @@ describe("killing every seat in an emergency", () => {
     expect(secondProcess.signals).toEqual(["SIGKILL"]);
     expect(world.logger.lines().some((line) => line.message.includes("emergency kill"))).toBe(true);
     expect([...world.scopes.stops].sort()).toEqual([firstScope, secondScope].sort());
-    firstProcess.signal = originalSignal;
   });
 });

@@ -5,9 +5,7 @@ import {
   readTextSync,
   removeFolderSync,
 } from "../adapters/host-files/check-files.adapter.ts";
-import { readAgentChecks } from "./check-data.policy.ts";
-import type { AgentCheck } from "./check-data.types.ts";
-import builtIn from "./check-defaults.json" with { type: "json" };
+import { CHECK } from "./_check-agy-records.ts";
 import { enderOf } from "./check-end.adapter.ts";
 import { checkEnvOf } from "./check-env.policy.ts";
 import type { ProcessRow } from "./check-processes.policy.ts";
@@ -28,16 +26,6 @@ const NO_AGENT = "/nonexistent/agy";
 const OUTLIVER: ProcessRow = { pid: 4242, ppid: 1, args: "agy --agy" };
 /** A forced end that ended every process of the run. */
 const ALL_ENDED: EndedNow = { left: [], isConfirmed: true, hasReading: true };
-
-function shippedCheck(): AgentCheck {
-  const check = Object.values(readAgentChecks({ builtIn, profiles: undefined }).checks).find(
-    (each: AgentCheck) => each.harness === "antigravity",
-  );
-  if (check === undefined) {
-    throw new Error("no built-in antigravity check");
-  }
-  return check;
-}
 
 /** Runs `body` with a run's folder, in a private folder of its own removed when it ends. */
 async function withRunFolder(body: (runFolder: string) => Promise<void>): Promise<void> {
@@ -62,7 +50,7 @@ function enderFor(
   session: { readonly conversation: string | undefined; readonly forced?: EndedNow },
 ): ReturnType<typeof enderOf> {
   return enderOf({
-    check: shippedCheck(),
+    check: CHECK,
     env: checkEnvOf({}),
     isKept: false,
     folder: runFolder,

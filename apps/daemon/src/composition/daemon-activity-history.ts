@@ -14,7 +14,7 @@ import type { SeatName } from "#kernel/seat-name.ts";
 import { type DaemonSlot, isDaemonReady } from "./daemon-base.ts";
 import type { DaemonConfig } from "./daemon-config.ts";
 import { deferStep } from "./disposal-steps.ts";
-import { createHistoryReadingsBridge, createNamedSeatsBridge } from "./reading-bridges.ts";
+import { createNamedSeatsBridge } from "./reading-bridges.ts";
 import { DEFAULT_ACTIVITY_HISTORY_ENTRIES } from "./runtime-settings.ts";
 
 /*
@@ -83,7 +83,7 @@ function activityHistoryOf(parts: ActivityHistoryParts, clock: Pick<Clock, "now"
   return createActivityHistoryService({
     recorder: parts.recorder,
     seats: createNamedSeatsBridge(parts.seats),
-    readings: createHistoryReadingsBridge(parts.status),
+    readings: { read: (seat: SeatName) => parts.status.activityStateOf(seat) },
     clock,
     sweepIntervalMs: SWEEP_INTERVAL_MS,
   });

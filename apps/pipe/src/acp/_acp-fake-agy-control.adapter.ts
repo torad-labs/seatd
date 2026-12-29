@@ -154,6 +154,7 @@ export {
   agysIn,
   agysStartedIn,
   hasAgyDone,
+  isThere,
   layFakeAgy,
   messagesGivenIn,
   removeAgyFolder,

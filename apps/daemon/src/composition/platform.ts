@@ -19,11 +19,11 @@ import { createSessionMembership } from "@seatd/host/session-membership";
 import type { SocketLease } from "@seatd/host/socket-lease.port";
 
 /**
- * The daemon's lease names, before the digest of its socket's path, in the order they are bound: the one every daemon
- * before 10e takes, so an old and a new daemon exclude each other, then seatd's own (docs/cli-reference.md section 4).
+ * The daemon's lease names, before the digest of its socket's path, in the order they are bound: the one every earlier
+ * daemon takes, so an old and a new daemon exclude each other, then seatd's own (docs/cli-reference.md).
  */
 const DAEMON_LEASE_PREFIXES: readonly string[] = ["torad-seatd-", "seatd-lease-"];
-/** The labels the daemon's and the holder's launchd jobs are loaded under (milestone 15's plists). */
+/** The labels the daemon's and the holder's launchd jobs are loaded under. */
 const DAEMON_LAUNCHD_LABEL = "ai.torad.seatd";
 const HOLDER_LAUNCHD_LABEL = "ai.torad.seatd-holder";
 
@@ -58,7 +58,7 @@ export interface PlatformHost {
 
 /**
  * What a managed daemon that finds no holder says first, in the service manager's own words: systemd's unit is not
- * running; launchd's job is not loaded, with the line that loads it from where milestone 15 installs its plist.
+ * running; launchd's job is not loaded, with the line that loads it from where its plist is installed.
  */
 export function holderMissingOf(platform: HostPlatform, uid: number): string {
   if (platform === "linux") {
@@ -84,12 +84,12 @@ export function seatReaderHost(containment?: "cgroup" | "session"): {
 }
 
 /**
- * The host for the platform the daemon runs on, read once at its start and nowhere else (.dev/plans/macos-support,
- * milestones 01 to 05). The daemon and its seat reader each build theirs here. On macOS the process reads are
- * libproc's (milestone 09), built first so that a macOS whose structures moved stops the daemon with the layout
- * canary's own line; the service is launchd's job `ai.torad.seatd` with its kernel-alarm watchdog, the lease a lock
- * file beside the socket, the machine's facts sysctl's (12), and who is in a seat's containment is session
- * membership's evidence over those facts (10), since macOS keeps no grouping of a seat's processes.
+ * The host for the platform the daemon runs on, read once at its start and nowhere else. The daemon and its seat
+ * reader each build theirs here. On macOS the process reads are libproc's, built first so that a macOS whose
+ * structures moved stops the daemon with the layout canary's own line; the service is launchd's job `ai.torad.seatd`
+ * with its kernel-alarm watchdog, the lease a lock file beside the socket, the machine's facts sysctl's, and who is in
+ * a seat's containment is session membership's evidence over those facts, since macOS keeps no grouping of a seat's
+ * processes.
  */
 export function platformHost(): PlatformHost {
   const platform = hostPlatformOf(process.platform);

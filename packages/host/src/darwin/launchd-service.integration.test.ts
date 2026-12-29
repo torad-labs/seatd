@@ -13,7 +13,7 @@ testsOn("darwin", () => {
 });
 
 const TWO_SECONDS_MS = 2000;
-/** Milestone 12's acceptance: a process armed at 2 s whose main thread is held is dead in under 3 s. */
+/** A process armed at 2 s whose main thread is held is dead in under 3 s. */
 const DEAD_BY_MS = 3000;
 const HOLD_LONG_MS = 20_000;
 /** A process that told the stop is still alive this long after it began to hold. */
@@ -28,7 +28,7 @@ describe("launchd's service: a held main thread", () => {
       const job = world.managedProcess(TWO_SECONDS_MS);
       expect((await job.service.ready()).ok).toBe(true);
       const armedAt = Date.now();
-      await job.hold(HOLD_LONG_MS);
+      job.hold(HOLD_LONG_MS);
       const ended = await job.ended();
       expect(ended.signal).toBe("SIGALRM");
       expect(ended.at - armedAt).toBeLessThan(DEAD_BY_MS);
@@ -46,7 +46,7 @@ describe("launchd's service: a held main thread", () => {
         expect((await job.service.ready()).ok).toBe(true);
         expect((await job.service.heartbeat()).ok).toBe(true);
         expect((await job.service.stopping()).ok).toBe(true);
-        await job.hold(ALIVE_AT_MS + TWO_SECONDS_MS);
+        job.hold(ALIVE_AT_MS + TWO_SECONDS_MS);
         const ended = await Promise.race([job.ended(), Bun.sleep(ALIVE_AT_MS).then(() => "alive")]);
         expect(ended).toBe("alive");
       } finally {

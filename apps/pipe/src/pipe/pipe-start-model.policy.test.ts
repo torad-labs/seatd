@@ -22,8 +22,8 @@ import {
 } from "./pipe-start-model.policy.ts";
 
 /*
- * What a `start_session` call may name (32-pipe-seats.md section 2.1): whether the picker lists the name the
- * caller gave, the picker's list as Desktop hands it to a launch, and the effort a model allows.
+ * What a `start_session` call may name: whether the picker lists the name the caller gave, the
+ * picker's list as Desktop hands it to a launch, and the effort a model allows.
  */
 
 const NOT_A_MODEL = 7;

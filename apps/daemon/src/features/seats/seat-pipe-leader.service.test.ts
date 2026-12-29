@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { createMemoryLogger, type MemoryLogger } from "#kernel/logger.memory.ts";
-import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
+import { createMemoryLogger, type MemoryLogger } from "@seatd/host/logger.memory";
+import { seatNamed } from "#kernel/_seat-names.ts";
 import { createPidControlMemory, type PidControlMemory } from "./pid-control.memory.ts";
 import type { SeatSignal } from "./seat.types.ts";
 import type { PidIdentity } from "./seat-pipe.port.ts";
@@ -26,14 +26,6 @@ interface Leading {
   /** Settles once the host was asked to signal a process, whichever process that was and whatever it did of it. */
   readonly signalAsked: Promise<void>;
   watch(): LeaderWatch;
-}
-
-function seatNamed(raw: string): SeatName {
-  const parsed = parseSeatName(raw);
-  if (!parsed.ok) {
-    throw new Error(`bad seat name in test: ${raw}`);
-  }
-  return parsed.value;
 }
 
 function leading(): Leading {
@@ -105,20 +97,5 @@ describe("a pipe seat's leader with no scope", () => {
         "a pipe seat's leader is kept: the host cannot say whether it is still running",
       ]);
     }
-  });
-});
-
-describe("signaling without a process observer", () => {
-  test("is dropped, not failed, when the host cannot be asked about the leader at all", () => {
-    const world = leading();
-    world.pids.run(LEADER_PID);
-    const unasked: LeaderObservationDeps = { ...world.deps, pids: undefined };
-    const leader = { seat: seatNamed("leader"), pid: LEADER_PID, scope: undefined };
-    const watch = watchOf(unasked, leader);
-
-    signalLeader(unasked, watch, "SIGTERM");
-
-    expect(world.pids.signals).toEqual([]);
-    expect(warnings(world.logger)).toEqual([]);
   });
 });

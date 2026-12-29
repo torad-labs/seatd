@@ -1,5 +1,6 @@
 import { isJsonObjectValue } from "./field-readers.ts";
 import type { JsonObject } from "./json-value.types.ts";
+import { isEvidenceKind } from "./pipe-interfaces-catalog.ts";
 import type {
   PipeActionFrameBody,
   PipeClosedFrameBody,
@@ -11,7 +12,6 @@ import type {
 } from "./pipe-stream.types.ts";
 import {
   isEntityKind,
-  isFactEvidence,
   isGapReason,
   isGapStream,
   isNonEmptyString,
@@ -58,7 +58,7 @@ function parseFactBody(fields: JsonObject): PipeFactFrameBody | undefined {
     isPositive(catalogRev) &&
     isWhole(generation) &&
     isNonEmptyString(fact) &&
-    isFactEvidence(evidence) &&
+    isEvidenceKind(evidence) &&
     isJsonObjectValue(payload);
   const strings = parseOptionalFactStrings(fields);
   if (!(isValidHeader && strings.isValid)) {

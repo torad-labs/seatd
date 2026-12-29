@@ -1,10 +1,10 @@
 import { isJsonRecord } from "./acp-json.policy.ts";
 
 /*
- * The Desktop skills plugin's `manifest.json`, read the way Splice's Kotlin `DesktopSkillManifest` reads it, within
- * a 512 KiB bound: a top-level object's `skills` array, each entry named by a non-blank `name`, `id` or `skillId`,
- * and an `enabled` flag that, when present, must be a boolean. One malformed entry, or text that will not parse,
- * makes the whole manifest malformed, and every plugin skill stays enabled.
+ * The Desktop skills plugin's `manifest.json`, read within a 512 KiB bound: a top-level object's `skills` array, each
+ * entry named by a non-blank `name`, `id` or `skillId`, and an `enabled` flag that, when present, must be a boolean.
+ * One malformed entry, or text that will not parse, makes the whole manifest malformed, and every plugin skill stays
+ * enabled.
  */
 
 // Allow large Desktop skill lists without handing unbounded JSON to the parser (512 KiB).

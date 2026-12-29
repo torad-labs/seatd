@@ -16,15 +16,14 @@ import {
   SCANNED,
   SIGINT,
   SIGTERM,
-  stoppedClean,
-  stoppedFailed,
+  stopped,
   TOKEN_WRITTEN,
 } from "./_daemon-lifecycle-fixtures.ts";
 import type { DaemonLifecycleEvent, DaemonState } from "./daemon.types.ts";
 import { transitionDaemon } from "./daemon-lifecycle.machine.ts";
 
-// One row per row of 06-state-machines.md section 2, in its order. "any" and the two-state rows
-// expand to each state they name.
+// One row per transition of the lifecycle. "any" and the two-state rows expand to each state they
+// name.
 const tableRows: readonly Row[] = [
   {
     name: "booting, configLoaded: leased, take the lease and start the foreign scope scan",
@@ -36,8 +35,8 @@ const tableRows: readonly Row[] = [
   {
     name: "leased, leaseRefused: stopped, exit 1",
     from: leased,
-    event: { kind: "leaseRefused", reason: "live peer" },
-    to: stoppedFailed,
+    event: { kind: "leaseRefused" },
+    to: stopped,
     effects: [{ kind: "exit", code: 1 }],
   },
   {
@@ -50,7 +49,7 @@ const tableRows: readonly Row[] = [
   {
     name: "bound, recoveryDone: recovered, write the host token",
     from: bound,
-    event: { kind: "recoveryDone", recoveredEpisodes: 3 },
+    event: { kind: "recoveryDone" },
     to: recovered,
     effects: [{ kind: "writeHostToken" }],
   },
@@ -107,21 +106,21 @@ const tableRows: readonly Row[] = [
     name: "draining, forceDeadline: stopped, exit 0 with no graceful mark",
     from: draining,
     event: { kind: "forceDeadline" },
-    to: stoppedClean,
+    to: stopped,
     effects: [{ kind: "exit", code: 0 }],
   },
   {
     name: "finalizing, finalized: stopped, exit 0",
     from: finalizing,
     event: { kind: "finalized" },
-    to: stoppedClean,
+    to: stopped,
     effects: [{ kind: "exit", code: 0 }],
   },
   {
     name: "finalizing, forceDeadline: stopped, exit 0 so a held socket cannot stall the exit",
     from: finalizing,
     event: { kind: "forceDeadline" },
-    to: stoppedClean,
+    to: stopped,
     effects: [{ kind: "exit", code: 0 }],
   },
   ...[booting, leased, bound, recovered, ready, quiesced, draining, finalizing].map(
@@ -133,13 +132,6 @@ const tableRows: readonly Row[] = [
       effects: CRASH_EFFECTS,
     }),
   ),
-  {
-    name: "ready, heartbeatFailed: ready, stop heartbeats so systemd's watchdog restarts the unit",
-    from: ready,
-    event: { kind: "heartbeatFailed", reason: "systemd-notify exited 1" },
-    to: ready,
-    effects: [{ kind: "stopHeartbeat" }],
-  },
 ];
 
 describe("daemon lifecycle machine", () => {
@@ -154,7 +146,7 @@ describe("daemon lifecycle machine", () => {
       { kind: "configLoaded" },
       { kind: "listening" },
       { kind: "foreignScopesScanned" },
-      { kind: "recoveryDone", recoveredEpisodes: 0 },
+      { kind: "recoveryDone" },
       { kind: "hostTokenWritten" },
       SIGTERM,
       SIGINT,
@@ -168,7 +160,7 @@ describe("daemon lifecycle machine", () => {
       state = nextState;
       kinds.push(...effects.map((effect) => effect.kind));
     }
-    expect(state).toEqual(stoppedClean);
+    expect(state).toEqual(stopped);
     expect(kinds).toEqual([
       "scanForeignScopes",
       "takeLease",

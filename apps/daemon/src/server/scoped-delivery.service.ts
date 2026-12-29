@@ -1,6 +1,6 @@
 import { buildScopedEventFrame } from "@seatd/protocol/frame-builders";
 import type { DeliveryOutcome, ScopedSeatEvent } from "#features/events/event.types.ts";
-import { signalNumberOf } from "#features/seats/seat-signal.policy.ts";
+import { signalNumberOf } from "#features/seats/seat-signal-number.service.ts";
 import { isSeatVisibleToRealm } from "#kernel/realm.policy.ts";
 import type { ConnectionContext, ScopedStream } from "./connection-context.types.ts";
 import { enqueueCounted, enqueueUncounted } from "./outbound-queue.service.ts";

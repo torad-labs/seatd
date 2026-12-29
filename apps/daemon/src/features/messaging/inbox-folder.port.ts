@@ -9,7 +9,7 @@ export interface InboxFolderError {
 /**
  * The files of `<root>/inbox` (docs/harness-profiles.md): the folder, one socket per seat, and an alias link for a rename.
  * The socket's permissions are the authority. Failures come back as values; nothing here throws. No path-length
- * rule: seatd checks none for `seatd.sock` either (docs/agent-integration.md section 2.4).
+ * rule: seatd checks none for `seatd.sock` either (docs/agent-integration.md).
  */
 export interface InboxFolder {
   /** The absolute folder the sockets live in. */
@@ -29,6 +29,6 @@ export interface InboxFolder {
   remove(name: string): Result<void, InboxFolderError>;
   /** The names of the `.sock` entries present, without the suffix. */
   entries(): Result<readonly string[], InboxFolderError>;
-  /** Optional liveness probe for an existing socket path; true when a listener accepts connections on it. */
-  isSocketAlive?(path: string): Promise<boolean>;
+  /** Whether a listener accepts connections on an existing socket path. */
+  isSocketAlive(path: string): Promise<boolean>;
 }

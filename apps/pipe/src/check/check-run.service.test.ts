@@ -1,10 +1,9 @@
 import { expect, test } from "bun:test";
 import { stringField, wireObject } from "../acp/acp-json.policy.ts";
 import type { JsonRecord } from "../acp/acp-json.types.ts";
+import { CHECK } from "./_check-agy-records.ts";
 import { desktopResult } from "./_check-interaction-witness.ts";
-import { readAgentChecks } from "./check-data.policy.ts";
 import type { AgentCheck, ScenarioName } from "./check-data.types.ts";
-import builtIn from "./check-defaults.json" with { type: "json" };
 import type { QuestionResult } from "./check-result.types.ts";
 import { runScenarios } from "./check-run.service.ts";
 import type { Observation } from "./check-timeline.types.ts";
@@ -22,17 +21,9 @@ const LONG_MS = 3000;
 /** What the two scenarios send between them: `parallelCommands` one message, `replyEndsTurn` two. */
 const MESSAGES = 3;
 
-function readCheck(check: AgentCheck | undefined): AgentCheck {
-  if (check === undefined) {
-    throw new Error("the shipped check did not read");
-  }
-  return check;
-}
-
 function shortCheck(scenarioMs: number): AgentCheck {
-  const check = readCheck(readAgentChecks({ builtIn, profiles: undefined }).checks.antigravity);
-  const times = { ...check.times, scenarioMs, stopMs: SHORT_MS, quietMs: 1 };
-  return { ...check, backgroundMs: 0, times, bounds: { ...check.bounds, turnEndMs: SHORT_MS } };
+  const times = { ...CHECK.times, scenarioMs, stopMs: SHORT_MS, quietMs: 1 };
+  return { ...CHECK, backgroundMs: 0, times, bounds: { ...CHECK.bounds, turnEndMs: SHORT_MS } };
 }
 
 interface Played {

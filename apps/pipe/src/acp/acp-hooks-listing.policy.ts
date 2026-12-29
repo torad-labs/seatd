@@ -7,7 +7,6 @@ import {
   POST_TOOL_USE_FAILURE,
   type SettingsScope,
   type SettingsSource,
-  scopeOf,
 } from "./acp-hook-settings.policy.ts";
 
 /*
@@ -67,7 +66,7 @@ function hookRowOf(
 /** The rows of one source's hooks for `event`, in file order. */
 function rowsOf(source: SettingsSource, event: HookEvent): readonly JsonRecord[] {
   return (hookTableOf(source.settings)[event] ?? []).flatMap(({ matcher, commands }) =>
-    commands.map((command) => hookRowOf(command, { event, matcher, scope: scopeOf(source) })),
+    commands.map((command) => hookRowOf(command, { event, matcher, scope: source.scope })),
   );
 }
 

@@ -3,7 +3,7 @@ import { compileReactions } from "@seatd/program/reactions";
 import { MANAGED_CAPABILITY } from "@seatd/protocol/managed-pipes";
 import { replayDirectory } from "../adapters/host-files/program-files.adapter.ts";
 import { Endpoints, type Lifetime } from "../adapters/sqlite/endpoints.sqlite.ts";
-import { reactions } from "../adapters/sqlite/reactions.sqlite.ts";
+import { ReactionStore } from "../adapters/sqlite/reactions.sqlite.ts";
 import { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
 import { standIn } from "../run/_daemon-stand-in.ts";
 import { replay } from "../run/reactions.policy.ts";
@@ -16,7 +16,7 @@ const SHORT_CLEANUP_MS = 80;
 
 function context(store: WorkflowStore, root: string): SettlementContext {
   const rows = new Endpoints(store);
-  const journal = reactions(store);
+  const journal = new ReactionStore(store);
   return {
     root,
     store,

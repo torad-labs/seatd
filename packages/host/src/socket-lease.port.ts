@@ -1,10 +1,9 @@
 import type { Result } from "./result.ts";
 
 /*
- * One holder per socket path (.dev/plans/macos-support, milestone 05): the daemon and the holder each take the lease
- * for their socket before they touch it, and the host gives it back when the process ends, however it ends. Linux
- * holds it as abstract socket names, macOS as a lock on a file beside the socket (milestone 12). Its suite is
- * socket-lease.contract.ts.
+ * One holder per socket path: the daemon and the holder each take the lease for their socket before they touch it,
+ * and the host gives it back when the process ends, however it ends. Linux holds it as abstract socket names, macOS
+ * as a lock on a file beside the socket. Its suite is socket-lease.contract.ts.
  */
 
 /**

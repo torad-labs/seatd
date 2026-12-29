@@ -12,7 +12,6 @@ import type {
   PipeControlOutcomeIn,
   PipeInputs,
   PipeInputsDeps,
-  PipeLineOut,
   PipeNotTaken,
   PipeOffer,
   PipeTakeResult,
@@ -60,7 +59,7 @@ function offerControl(
       errorKind: "transport",
     });
   }
-  const askedIn = lanes.waiters.snapshot(seat, running.token);
+  const askedIn = lanes.waiters.targets.snapshot(seat, running.token);
   return lanes.controls.enqueue(seat, {
     token: running.token,
     command,
@@ -69,7 +68,7 @@ function offerControl(
       cancelled: AbortSignal.any([connectionLost, lanes.deps.quiesced]),
       isCurrent: (): boolean => {
         const owner = lanes.deps.runningOf(seat);
-        const now = lanes.waiters.snapshot(seat, running.token);
+        const now = lanes.waiters.targets.snapshot(seat, running.token);
         return (
           owner?.token === running.token &&
           owner.session === running.session &&
@@ -156,7 +155,11 @@ function isReady(lanes: Lanes, seat: SeatName): boolean {
   if (running === undefined) {
     return false;
   }
-  return lanes.waiters.isReady(seat, { token: running.token, goneAfterMs: PIPE_GONE_AFTER_MS });
+  const silence = lanes.waiters.livenessRefusal(seat, {
+    token: running.token,
+    goneAfterMs: PIPE_GONE_AFTER_MS,
+  });
+  return silence === undefined;
 }
 function endSeat(lanes: Lanes, seat: SeatName, token: string): void {
   lanes.controls.clearSeat(seat, token);
@@ -168,17 +171,6 @@ function endSeat(lanes: Lanes, seat: SeatName, token: string): void {
     settlePending(lanes, seat, discardedAs(pending, PROCESS_ENDED));
   }
   lanes.waiters.end(seat, token);
-}
-async function takeLineOnly(
-  lanes: Lanes,
-  seat: SeatName,
-  ask: PipeAsk,
-): Promise<Result<PipeLineOut | undefined, string>> {
-  const taken = await takeInput(lanes, seat, ask);
-  if (taken.ok) {
-    return ok(taken.value.next);
-  }
-  return taken;
 }
 function createLanes(deps: PipeInputsDeps): Lanes {
   const pending = new Map<SeatName, PendingLine>();
@@ -243,8 +235,6 @@ function createPipeInputs(deps: PipeInputsDeps): PipeInputs {
       sessionOf: (seat: SeatName): SentLineOptions["session"] => lanes.deps.runningOf(seat)?.session,
       takeInput: (seat: SeatName, ask: PipeAsk): Promise<Result<PipeTakeResult, string>> =>
         takeInput(lanes, seat, ask),
-      take: (seat: SeatName, ask: PipeAsk): Promise<Result<PipeLineOut | undefined, string>> =>
-        takeLineOnly(lanes, seat, ask),
       isReady: (seat: SeatName): boolean => isReady(lanes, seat),
       quiesced: deps.quiesced,
       untilAsking: (seat: SeatName, connectionLost?: AbortSignal): Promise<boolean> =>

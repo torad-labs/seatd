@@ -1,10 +1,11 @@
 import { expect, test } from "bun:test";
-import { decodeOutputFrameBytes } from "@seatd/protocol/pipe-stream";
-import type { PipeStreamV2Descriptor, PipeStreamV2Frame } from "@seatd/protocol/pipe-stream.types";
+import type { PipeStreamV2Frame } from "@seatd/protocol/pipe-stream.types";
 import { until } from "../adapters/host-files/_wait-for-file.ts";
 import { openPipeJournalReader } from "../adapters/host-files/pipe-journal-reader.adapter.ts";
 import { realPathOf } from "../adapters/host-files/real-path.adapter.ts";
+import { firstChunk } from "../pipe/_pipe-launcher-scene.adapter.ts";
 import { type Answer, scriptedDaemon } from "../pipe/_pipe-scripted-daemon.ts";
+import { outputBytesOf } from "./_recorded-output.ts";
 import { submitInput } from "./_stream-input.ts";
 
 const ENTRY = Bun.fileURLToPath(new URL("../main.ts", import.meta.url));
@@ -19,19 +20,6 @@ function baseEnv(): Record<string, string> {
   return env;
 }
 
-function collectOutputBytes(
-  frames: readonly PipeStreamV2Frame[],
-  descriptor: PipeStreamV2Descriptor,
-): Uint8Array {
-  const pieces = frames.flatMap((frame) => {
-    if (frame.kind === "output" && frame.descriptor === descriptor) {
-      return [decodeOutputFrameBytes(frame)];
-    }
-    return [];
-  });
-  return new Uint8Array(Bun.concatArrayBuffers(pieces));
-}
-
 function parseNdjsonLines(text: string): readonly PipeStreamV2Frame[] {
   return text
     .trim()
@@ -41,16 +29,6 @@ function parseNdjsonLines(text: string): readonly PipeStreamV2Frame[] {
       const parsed: PipeStreamV2Frame = JSON.parse(line);
       return parsed;
     });
-}
-
-async function firstChunk(stream: ReadableStream<Uint8Array>): Promise<Uint8Array> {
-  const reader = stream.getReader();
-  const first = await reader.read();
-  reader.releaseLock();
-  if (first.done) {
-    throw new Error("stream ended before the first write");
-  }
-  return first.value;
 }
 
 function removeTree(path: string): void {
@@ -148,8 +126,8 @@ test("seatd-pipe --stream-v2 fast-exiting command is discoverable after exit wit
     expect(after.code).toBe(0);
     const frames = parseNdjsonLines(after.text);
     expect(frames.find((frame) => frame.kind === "process")).toMatchObject({ coverage: "partial" });
-    expect(collectOutputBytes(frames, "stdout")).toEqual(rawStdout);
-    expect(collectOutputBytes(frames, "stderr")).toEqual(textEncoder.encode("err-tail"));
+    expect(outputBytesOf(frames, "stdout")).toEqual(rawStdout);
+    expect(outputBytesOf(frames, "stderr")).toEqual(textEncoder.encode("err-tail"));
     expect(summarizeCapturedFrames(frames)).toEqual({
       hasPasswordPrompt: true,
       hasBinaryFrame: true,
@@ -213,7 +191,7 @@ test("seatd-pipe --read-v2 live late subscription receives historical catch-up a
     expect(readerCode).toBe(0);
     const readerText = new TextDecoder().decode(Bun.concatArrayBuffers([history, ...tail]));
     const frames = parseNdjsonLines(readerText);
-    expect(new TextDecoder().decode(collectOutputBytes(frames, "stdout"))).toBe("before\nafter\n");
+    expect(new TextDecoder().decode(outputBytesOf(frames, "stdout"))).toBe("before\nafter\n");
     expect(frames.at(-1)).toMatchObject({ kind: "closed", code: 0, sealed: true });
   } finally {
     launcher.kill();

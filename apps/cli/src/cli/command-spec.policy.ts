@@ -10,15 +10,15 @@ const DECLARATION_FLAGS = [
   "--env",
 ] as const;
 
-/** Each cap `groupSet` takes, by its flag, and the cap's name on the wire (28-seat-groups.md). */
-const GROUP_CAP_TABLE = {
+/** Each cap `groupSet` takes, by its flag, and the cap's name on the wire. */
+const GROUP_CAP_FLAGS: Readonly<Record<string, string>> = {
   "--memory-high": "memoryHigh",
   "--memory-max": "memoryMax",
   "--cpu-quota": "cpuQuota",
   "--tasks-max": "tasksMax",
   "--cpu-weight": "cpuWeight",
   "--io-weight": "ioWeight",
-} as const;
+};
 
 /** A command's spec: what the parts leave out is nothing required, no flags and no tail. */
 function spec(parts: Partial<CommandSpec>): CommandSpec {
@@ -161,7 +161,7 @@ const SPEC_TABLE = {
   interrupt: spec({ operands: ["seat"] }),
   signal: spec({ operands: ["seat", "signal"] }),
   submitDraft: spec({ operands: ["seat"], valueFlags: ["--draft"] }),
-  groupSet: spec({ operands: ["group"], valueFlags: Object.keys(GROUP_CAP_TABLE) }),
+  groupSet: spec({ operands: ["group"], valueFlags: Object.keys(GROUP_CAP_FLAGS) }),
   groupStatus: spec({ operands: ["group"] }),
   seatUsage: spec({ isOperandList: true }),
   activityHistory: spec({ isOperandList: true, valueFlags: ["--since"] }),
@@ -206,8 +206,5 @@ export function isFlagToken(token: string): boolean {
 /** What each `seatd <command>` takes, by the command's name. */
 export const COMMAND_SPECS: Readonly<Record<CommandName, CommandSpec>> = SPEC_TABLE;
 
-/** Each cap `groupSet` takes, by its flag, and the cap's name on the wire. */
-export const GROUP_CAP_FLAGS: Readonly<Record<string, string>> = GROUP_CAP_TABLE;
-
 export type { CommandName };
-export { isCommandName };
+export { GROUP_CAP_FLAGS, isCommandName };

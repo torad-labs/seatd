@@ -1,8 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import type { HarnessProfile } from "#features/harnesses/harness.types.ts";
+import { builtInProfileOf } from "#features/harnesses/configured-profile.policy.ts";
 import type { StatusActivityObservation, StatusActivityState } from "#features/status/status.types.ts";
 import { activityOf } from "#features/status/status-activity.policy.ts";
-import { harnessCatalogFrom } from "./harness-profile-config.ts";
 import { type TurnFrame, viewOf } from "./turn-frame.ts";
 
 /** Working seats' screens that seatd once called waiting (fixtures/busy-claude-screens/README.md). */
@@ -12,18 +11,7 @@ const BUSY_SCREENS = ["code-on-screen.txt", "quoted-message.txt", "test-diff.txt
 const QUESTION_WORDS = "  const footer = /Enter to confirm|Esc to cancel/u;";
 const SPINNER = /^\S [^\n]+… \(/u;
 
-const catalog = harnessCatalogFrom("[]");
-
-function claude(): HarnessProfile {
-  if (!catalog.ok) {
-    throw new Error(catalog.error);
-  }
-  const profile = catalog.value.profileOf("claude");
-  if (profile === undefined) {
-    throw new Error("the shipped catalog has no claude profile");
-  }
-  return profile;
-}
+const claude = builtInProfileOf("claude");
 
 /** The seat as seatd reads it: Claude Code's live record says what it does, and the screen may refine that. */
 function stateOf(frame: string, program: "working" | "idle"): StatusActivityState {
@@ -33,7 +21,7 @@ function stateOf(frame: string, program: "working" | "idle"): StatusActivityStat
     startedAt: 1000,
     lastOutputAt: 9000,
     frame,
-    patterns: claude().status,
+    patterns: claude.status,
     processes: {
       sampledAt: 10_000,
       coverage: "scope",
@@ -62,7 +50,7 @@ function quietObservation(frame: string, terminalInputCount: number): StatusActi
     startedAt: 1000,
     lastOutputAt: undefined,
     frame,
-    patterns: claude().status,
+    patterns: claude.status,
     processes: {
       sampledAt: 10_000,
       coverage: "scope",
@@ -79,11 +67,10 @@ function quietObservation(frame: string, terminalInputCount: number): StatusActi
 }
 
 function turnOf(frame: string): TurnFrame {
-  const profile = claude();
-  if (profile.inputBox === undefined) {
+  if (claude.inputBox === undefined) {
     throw new Error("the shipped claude profile has no input box");
   }
-  return { frame, profile, box: profile.inputBox, rows: 24, columns: 80 };
+  return { frame, profile: claude, box: claude.inputBox, rows: 24, columns: 80 };
 }
 
 async function screen(file: string): Promise<string> {

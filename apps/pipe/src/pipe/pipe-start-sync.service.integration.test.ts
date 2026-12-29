@@ -1,9 +1,8 @@
 import { expect, test } from "bun:test";
-import { pipeBindings } from "../composition/pipe-bindings.ts";
 import { asDesktop } from "./_pipe-desktop.ts";
 import type { FakeProcess } from "./_pipe-host.ts";
+import { controlRequestLine } from "./_pipe-launch-conformance-helpers.ts";
 import { inScene, PROGRAM, until } from "./_pipe-scene.ts";
-import { desktopControl } from "./_pipe-start-gate-scene.ts";
 import {
   CHILD,
   desktopArgs,
@@ -24,10 +23,10 @@ import { createMemoryStartRecords } from "./pipe-start-records.memory.ts";
 /*
  * Once a new session has started on the model asked, the asking session's launcher has Claude Desktop record that
  * model, and Desktop then sends the new session a `set_model` naming it, in Desktop's own form: the same model,
- * with a context-window tag where the picker's row prefers the larger window (32-pipe-seats.md section 2.1). That
- * control reaches a session that may already hold its brief. Whenever it lands (before the brief's turn, while it
- * runs, or after it ended) the launcher passes it to the one program it started: no program is stopped or started,
- * the turn is not ended, and the brief is neither cleared nor sent again.
+ * with a context-window tag where the picker's row prefers the larger window. That control reaches a session that
+ * may already hold its brief. Whenever it lands (before the brief's turn, while it runs, or after it ended) the
+ * launcher passes it to the one program it started: no program is stopped or started, the turn is not ended, and
+ * the brief is neither cleared nor sent again.
  */
 
 const TURN_STARTED = `{"type":"stream_event","event":{"type":"message_start"},"session_id":"${SESSION_ID}"}`;
@@ -60,7 +59,7 @@ interface Synced {
  * follows the record sync, at `when` in the life of the brief's turn.
  */
 async function syncAt(model: string, when: "before" | "during" | "after"): Promise<Synced> {
-  const sync = desktopControl("sync-1", { subtype: "set_model", model: `${model}[1m]` });
+  const sync = controlRequestLine("sync-1", { subtype: "set_model", model: `${model}[1m]` });
   const store = createMemoryStartRecords();
   leaveAddressed(store, { model });
   const args = desktopArgs({ model: FABLE_LAUNCH });
@@ -68,7 +67,7 @@ async function syncAt(model: string, when: "before" | "during" | "after"): Promi
   const plan = switchPlan(PROGRAM, desktopArgs({ model }), { modelSwitches: SWITCHES });
   await inScene({ pipeSpawn: plan }, async ({ daemon, host, deps }) => {
     wireHost(host);
-    const desktop = asDesktop(deps, { session: CHILD, bridge: pipeBindings.process.desktop });
+    const desktop = asDesktop(deps, { session: CHILD });
     const env = { ...desktop.deps.env, ...Object.fromEntries([["CLAUDE_CODE_SESSION_NAME", TITLE]]) };
     const childDeps = { ...desktop.deps, env, startRecords: store, now: (): number => NOW_MS };
     host.send(FIRST_INPUT[when].replace("<sync>", sync));

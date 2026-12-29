@@ -7,7 +7,8 @@ import type { SeatTable } from "#adapters/transcripts/seat-reader.types.ts";
 import { createDeclarationRepositoryMemory } from "#features/declarations/declaration.repository.memory.ts";
 import { createSessionBindingRepositoryMemory } from "#features/sessions/session-binding.repository.memory.ts";
 import type { SessionBindingRepository } from "#features/sessions/session-binding.repository.ts";
-import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
+import { seatNamed } from "#kernel/_seat-names.ts";
+import type { SeatName } from "#kernel/seat-name.ts";
 import {
   CODEX_IN_SHARED,
   FIRST_START_MS,
@@ -104,14 +105,6 @@ function countedDatabase(database: Database, executions: Executions): Database {
 
 function openMemoryDatabase(): Database {
   return openDatabases.use(openSeatdDatabase({ path: ":memory:" })).database;
-}
-
-function seatNamed(raw: string): SeatName {
-  const parsed = parseSeatName(raw);
-  if (!parsed.ok) {
-    throw new Error(`test seat name refused: ${raw}`);
-  }
-  return parsed.value;
 }
 
 interface World {

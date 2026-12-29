@@ -25,10 +25,7 @@ const A_CARD_AT_REST: readonly QuietOp[] = [
 /** `agy` says words of its own and its transcript records them as a reply: that turn of its own ends. */
 const AN_OWN_REPLY: readonly QuietOp[] = [{ kind: "say", word: 0 }, { kind: "reply" }];
 
-/**
- * Hosted CI's draw `ACP_QUIET_SEED=-828126570`, shrunk: with the card open, `agy`'s own reply, a thought after it, and
- * the card denied.
- */
+/** With the card open, `agy`'s own reply, a thought after it, and the card denied. */
 const A_THOUGHT_AFTER_AN_OWN_REPLY_WITH_A_CARD_AT_REST: readonly QuietOp[] = [
   ...A_CARD_AT_REST,
   ...AN_OWN_REPLY,
@@ -37,7 +34,7 @@ const A_THOUGHT_AFTER_AN_OWN_REPLY_WITH_A_CARD_AT_REST: readonly QuietOp[] = [
   { kind: "quiet" },
 ];
 
-/** The same draw's neighbours: the card allowed, a call instead of the thought, the card answered first, two cards. */
+/** Its neighbours: the card allowed, a call instead of the thought, the card answered first, two cards. */
 const NEIGHBOURS: readonly (readonly [string, readonly QuietOp[]])[] = [
   ["the card allowed", [...A_CARD_AT_REST, ...AN_OWN_REPLY, THOUGHT, ALLOW, { kind: "quiet" }]],
   [

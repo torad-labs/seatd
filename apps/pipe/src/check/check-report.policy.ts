@@ -3,6 +3,7 @@ import type { JsonRecord, JsonValue } from "../acp/acp-json.types.ts";
 import { ALL_QUESTION_IDS } from "./check-questions.policy.ts";
 import type { CheckRecord } from "./check-record.types.ts";
 import type { Measure, QuestionResult } from "./check-result.types.ts";
+import { seconds } from "./check-waiting.policy.ts";
 
 /*
  * The check's report: one line for the run, one line per question (passed or failed, each measured time against its
@@ -11,7 +12,6 @@ import type { Measure, QuestionResult } from "./check-result.types.ts";
  * that the others were not asked, so it is not read as the build's check.
  */
 
-const MS_PER_SECOND = 1000;
 const MOST_SAID = 3;
 const VERDICT_WORDS = {
   passed: "PASS",
@@ -23,7 +23,6 @@ const VERDICT_WORDS = {
 /** What the report says of the run beyond its questions. */
 interface ReportFacts {
   readonly record: CheckRecord;
-  readonly conversation: string | undefined;
   readonly questions: readonly QuestionResult[];
   /** Processes the check started that were still running after it ended them. */
   readonly left: readonly { readonly pid: number; readonly args: string }[];
@@ -33,17 +32,13 @@ interface ReportFacts {
   readonly isInterrupted: boolean;
 }
 
-function secondsOf(ms: number): string {
-  return `${(ms / MS_PER_SECOND).toFixed(1)} s`;
-}
-
 function measureText(measure: Measure): string {
   let bound = "information, not judged";
   if (!measure.isInformation) {
     bound = "judged by order";
   }
   if (measure.boundMs !== undefined) {
-    bound = `bound ${secondsOf(measure.boundMs)}`;
+    bound = `bound ${seconds(measure.boundMs)}`;
   }
   if (measure.ms === undefined && measure.isEndSeen) {
     // One judged by a count or an order, not a time: what was seen is its note.
@@ -52,9 +47,9 @@ function measureText(measure: Measure): string {
   if (measure.ms === undefined) {
     return `${measure.name}: not measured, ${measure.note ?? "no reason recorded"}`;
   }
-  let said = `${measure.name} ${secondsOf(measure.ms)} (${bound})`;
+  let said = `${measure.name} ${seconds(measure.ms)} (${bound})`;
   if (!measure.isEndSeen) {
-    said = `${measure.name}: not seen in ${secondsOf(measure.ms)} (${bound})`;
+    said = `${measure.name}: not seen in ${seconds(measure.ms)} (${bound})`;
   }
   if (measure.waitingBehind.length > 0) {
     said += `, waiting behind ${measure.waitingBehind.slice(0, MOST_SAID).join("; ")}`;
@@ -206,7 +201,7 @@ function reportJson(facts: ReportFacts): string {
     outcome: record.outcome,
     reason: record.reason ?? null,
     only: onlyJson(record),
-    conversation: facts.conversation ?? null,
+    conversation: record.conversation?.id ?? null,
     conversationRemoved: record.conversation?.isRemoved ?? null,
     questions: facts.questions.map(questionJson),
     left: facts.left.map((entry) => entry.pid),

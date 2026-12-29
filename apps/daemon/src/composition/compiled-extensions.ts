@@ -6,7 +6,6 @@ import {
 import { prepareAttemptFile } from "#adapters/host-files/database-files.adapter.ts";
 import { openAttemptStore } from "#adapters/sqlite/attempt-leases.sqlite.ts";
 import { unknownMessageFailure } from "#features/messaging/messaging-verbs.handler.ts";
-import { type EpisodeExtensions, NO_EPISODE_EXTENSIONS } from "#features/seats/episode-extensions.port.ts";
 import type { FeatureServices, VerbExtensionFactory } from "#server/feature-ports.port.ts";
 import type { VerbExtension } from "#server/verb-extension.port.ts";
 import { memoryAttemptStore } from "../extensions/attempt-leases/attempt-lease-store.memory.ts";
@@ -21,7 +20,6 @@ import { adoptStep } from "./disposal-steps.ts";
 
 interface DaemonExtensions {
   readonly verbs: readonly VerbExtensionFactory[];
-  readonly episodes: EpisodeExtensions;
 }
 
 interface AttemptLimits {
@@ -47,6 +45,7 @@ function compiledExtensions(
       createAttemptLeases({
         clock: base.clock,
         ids: base.ids,
+        logger: base.logger,
         seats,
         seatChanges,
         ...parts.attemptLimits,
@@ -92,7 +91,6 @@ function compiledExtensions(
       withdrawal,
       ...scopedLaunches,
     ],
-    episodes: NO_EPISODE_EXTENSIONS,
   };
 }
 
@@ -102,7 +100,7 @@ interface SupervisionOptions {
   readonly daemon: DaemonSlot;
   readonly config: DaemonConfig;
   readonly parts: {
-    readonly storage?: "memory" | "sqlite";
+    readonly storage?: "memory" | "sqlite" | undefined;
     readonly bootId?: string;
     readonly extensions?: DaemonExtensions;
     readonly taskSignalStallMs?: number;

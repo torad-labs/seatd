@@ -6,7 +6,6 @@ export interface StatusDeclarationsMemory extends StatusDeclarationsPort {
   set(declaration: StoredDeclaration): void;
   /** The seat's row is stored, but its cells no longer read back as a declaration. */
   damage(seat: SeatName): void;
-  remove(seat: SeatName): void;
 }
 
 export function createStatusDeclarationsMemory(): StatusDeclarationsMemory {
@@ -18,9 +17,6 @@ export function createStatusDeclarationsMemory(): StatusDeclarationsMemory {
     },
     damage: (seat: SeatName): void => {
       entries.set(seat, { kind: "damaged" });
-    },
-    remove: (seat: SeatName): void => {
-      entries.delete(seat);
     },
   };
 }

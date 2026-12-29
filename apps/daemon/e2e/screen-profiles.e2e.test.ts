@@ -1,25 +1,24 @@
 import { afterEach, describe, expect, test } from "@seatd/host/_seated-tests";
 import { DRAFT_WAIT_WINDOW_MS, SCREEN_HOLDS_TEXT } from "#features/messaging/delivery.policy.ts";
-import { awaitDelivery, awaitHold, awaitSeatGone } from "./_awaits.ts";
+import { awaitAlive, awaitDelivery, awaitHold } from "./_awaits.ts";
 import { createCleanups } from "./_cleanups.ts";
 import {
   type BootedDaemon,
   bootDaemon,
-  createRecording,
   type DaemonHome,
   drive,
   makeHome,
-  type Recording,
   recordingLauncher,
   scriptOf,
   unwrap,
 } from "./_harness.ts";
+import { createRecording, type Recording } from "./_recorded-process.ts";
 import { CLEAR_SCREEN } from "./_terminal-codes.ts";
 
 /**
- * Each seat's screen is read as the harness its executable is (16-provider-profiles.md section 4),
- * through the real root, socket and screen engine. Only the PTY is a fake: a sim seat plays one
- * scripted screen for each write a caller makes, and a recording launcher keeps what was typed.
+ * Each seat's screen is read as the harness its executable is, through the real root, socket and
+ * screen engine. Only the PTY is a fake: a sim seat plays one scripted screen for each write a
+ * caller makes, and a recording launcher keeps what was typed.
  *
  * The same screens are shown to seats of different harnesses: Claude Code's input box with a banner
  * above it and a status row under it, and a trust dialog. Claude Code's profile reads the box, Codex's
@@ -64,14 +63,6 @@ async function homeWithAgents(): Promise<DaemonHome> {
   return home;
 }
 
-/** The boot option that carries the profiles, or none when a test configures none. */
-function harnessProfilesOption(harnessProfiles: string | undefined): { readonly harnessProfiles?: string } {
-  if (harnessProfiles === undefined) {
-    return {};
-  }
-  return { harnessProfiles };
-}
-
 /**
  * Boots a daemon whose seats each play `screens`, one for each write, from their first. With `start`, each has
  * drawn that screen already when it comes up.
@@ -90,7 +81,7 @@ async function bootPlaying(
       scriptFor: scriptOf(options.screens, options.start),
       firstPid: FIRST_SIM_PID,
     }),
-    ...harnessProfilesOption(options.harnessProfiles),
+    ...(options.harnessProfiles !== undefined && { harnessProfiles: options.harnessProfiles }),
   });
   cleanups.add(async () => {
     await daemon.stop();
@@ -106,7 +97,7 @@ async function submitThrough(
   unwrap(await daemon.host.spawn({ seat: seat.name, provider: seat.provider }));
   const receipt = unwrap(await drive(daemon.root, daemon.host.submit({ seat: seat.name, text: seat.text })));
   unwrap(await drive(daemon.root, daemon.host.kill(seat.name)));
-  await awaitSeatGone(daemon, seat.name, { what: `${seat.name} gone` });
+  await awaitAlive(daemon, seat.name, { isAlive: false });
   return { isSubmitted: receipt.isSubmitted, attempts: receipt.attempts };
 }
 

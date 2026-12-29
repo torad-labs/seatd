@@ -1,12 +1,7 @@
 import { describe, expect, test } from "bun:test";
+import { wireObject } from "../acp/acp-json.policy.ts";
 import { manualPipeTimer } from "./_manual-pipe-timer.ts";
-import {
-  askUserQuestionLine,
-  createScene,
-  desktopReplyLine,
-  TURN_LINE,
-  wireOf,
-} from "./_pipe-question-scene.ts";
+import { askUserQuestionLine, createScene, desktopReplyLine, TURN_LINE } from "./_pipe-question-scene.ts";
 import { until } from "./_pipe-scene.ts";
 import { createRelay } from "./pipe-relay.service.ts";
 import type { Relay } from "./pipe-relay.types.ts";
@@ -133,8 +128,8 @@ describe("QuestionTracker answer deadline", () => {
     await until(() => hasWritten(input, "req-2"), "the answer landed");
     await until(() => scene.toDesktop.length === 2, "Desktop's prompt closed");
     expect(scene.toDesktop).toEqual([
-      JSON.stringify({ type: "control_cancel_request", ...wireOf([["request_id", "req-1"]]) }),
-      JSON.stringify({ type: "control_cancel_request", ...wireOf([["request_id", "req-2"]]) }),
+      JSON.stringify({ type: "control_cancel_request", ...wireObject([["request_id", "req-1"]]) }),
+      JSON.stringify({ type: "control_cancel_request", ...wireObject([["request_id", "req-2"]]) }),
     ]);
   });
 });
@@ -153,7 +148,7 @@ describe("QuestionTracker answer at the moment of writing", () => {
     });
     const withdrawn = JSON.stringify({
       type: "control_cancel_request",
-      ...wireOf([["request_id", "req-1"]]),
+      ...wireObject([["request_id", "req-1"]]),
     });
     const stale = { ok: false, errorKind: "not-pending" };
     for (const [reason, frame, expected, delivered] of [

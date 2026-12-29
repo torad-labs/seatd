@@ -4,9 +4,9 @@ import type { OpenFile, ProcessFact, ProcessIdentity } from "./process-facts.por
 import type { ProcessWorld, WorldFile } from "./process-world.types.ts";
 
 /*
- * What every ProcessFacts promises (.dev/plans/macos-support, milestone 02), stated once and run against each
- * implementation: the memory one everywhere, Linux's over /proc on Linux, macOS's on a Mac. A world gives the suite
- * real things to look at without the suite knowing how they were made.
+ * What every ProcessFacts promises, stated once and run against each implementation: the memory one everywhere,
+ * Linux's over /proc on Linux, macOS's on a Mac. A world gives the suite real things to look at without the suite
+ * knowing how they were made.
  */
 
 /** Long enough apart that two children's starts differ on a host that counts in 10 ms ticks. */

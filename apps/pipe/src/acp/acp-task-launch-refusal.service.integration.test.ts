@@ -1,5 +1,5 @@
 import { afterAll, expect, test } from "bun:test";
-import { LAUNCHER, NO_ONE } from "./_acp-carried-fixtures.ts";
+import { ASKED, SESSION } from "./_acp-carried-fixtures.ts";
 import { inCarriedWorld, run, SERVE, taken } from "./_acp-carried-scene.ts";
 import {
   announcedCommand,
@@ -13,9 +13,8 @@ import {
 } from "./_acp-launch-witness-scene.ts";
 import { startShell } from "./_acp-owned-groups.ts";
 import { type End, endEach, endOwned } from "./_acp-owned-processes.ts";
+import { nameRecordOf } from "./_acp-ownership-evidence.ts";
 import { beginCommand, rowsOf, type Scene, STEP_D, sceneOf, taskName } from "./_acp-task-lifecycle-scene.ts";
-import type { AskedSession } from "./acp-carried-launches.policy.ts";
-import type { FolderSession } from "./acp-carried-records.policy.ts";
 import { launchBindingsOf } from "./acp-launch-bindings.adapter.ts";
 import type { LaunchWitness } from "./acp-launch-witness.adapter.ts";
 import type { WitnessedRow } from "./acp-task-lifecycle.types.ts";
@@ -37,8 +36,6 @@ import type { WitnessedRow } from "./acp-task-lifecycle.types.ts";
 
 afterAll(endOwned);
 
-const SESSION: FolderSession = { id: "session-a", launcher: LAUNCHER };
-const ASKED: AskedSession = { ...NO_ONE, resumeId: SESSION.id, launcher: LAUNCHER };
 const CALL = "call-a";
 const OTHER_CALL = "call-other";
 /** The task `agy` makes of a call the hook is asked about at the scene's step. */
@@ -132,11 +129,6 @@ async function recordedLaunchOf(witness: LaunchWitness, row: string): Promise<un
   return record.launch;
 }
 
-/** The record a witness's folder keeps of the launches announced with a call's id. */
-function idRecordOf(witness: LaunchWitness, callId: string): string {
-  return `${witness.dir}/names/call.${new Bun.CryptoHasher("sha256").update(callId).digest("hex")}`;
-}
-
 /** A command bound to its launch on a connection still open, and what then makes the launch nobody's there. */
 interface Refusal {
   /** Every row that was shown, the ones recorded again by the refusal in the order it records them. */
@@ -173,7 +165,7 @@ async function launchUnderTwoCalls(
   beginCommand(scene, { id: OTHER_CALL, step: STEP_D, command: SERVE, isAnnounced: false });
   const holderRow = rowOf(scene, CALL);
   const otherRow = rowOf(scene, OTHER_CALL);
-  const record = idRecordOf(at.witness, OTHER_CALL);
+  const record = nameRecordOf(at.witness.dir, OTHER_CALL);
   await Bun.write(record, `${at.token} ${CALL} ${TASK} ${OTHER_CALL}\n`);
   run("chmod", OWNER_ONLY, record);
   return {

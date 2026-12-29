@@ -2,10 +2,10 @@ import {
   integer,
   isAttemptEndReason,
   isAttemptId,
-  only,
   validateAttemptEvidenceRecord,
 } from "./attempt-evidence.ts";
 import { isJsonObjectValue } from "./field-readers.ts";
+import { only } from "./fleet-fields.ts";
 import type { JsonObject, JsonValue } from "./json-value.types.ts";
 import { malformed, ok, type ParseResult } from "./protocol-result.ts";
 import { isSeatEpisodeId } from "./seat-episode-id.ts";
@@ -45,7 +45,7 @@ type AttemptLeaseRequest =
       readonly timeoutMs?: number;
     };
 
-function validBinding(value: JsonObject): boolean {
+function validBinding(value: JsonObject): value is JsonObject & Binding {
   return (
     isAttemptId(value.environmentId) &&
     isAttemptId(value.leaseId) &&
@@ -196,4 +196,5 @@ export {
   ATTEMPT_LEASES_VERB,
   parseAttemptLease,
   readAttemptLeaseReply,
+  validBinding,
 };

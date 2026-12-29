@@ -14,14 +14,12 @@ import {
 import { waitUntil } from "../acp/_acp-wait.ts";
 import { interactionWitnessOf } from "../acp/acp-interaction-witness.adapter.ts";
 import { makePrivateFolderSync, removeFolderSync } from "../adapters/host-files/check-files.adapter.ts";
-import { readAgentChecks } from "./check-data.policy.ts";
-import type { AgentCheck } from "./check-data.types.ts";
-import builtIn from "./check-defaults.json" with { type: "json" };
+import { CHECK, FIRST } from "./_check-agy-records.ts";
 import { followWitness, WITNESS_FILE } from "./check-interaction.adapter.ts";
 import { answerQuestion } from "./check-questions.policy.ts";
 import type { QuestionResult } from "./check-result.types.ts";
 import { NOTHING_SENT } from "./check-send.service.ts";
-import type { Observation, SentMessage } from "./check-timeline.types.ts";
+import type { Observation } from "./check-timeline.types.ts";
 
 /*
  * The driver witness from end to end, offline: the real session, observed by the translator's witness adapter into a
@@ -30,8 +28,6 @@ import type { Observation, SentMessage } from "./check-timeline.types.ts";
  * `agy` began on its own, which leaves that question failed or unanswered, never passed.
  */
 
-const FIRST: SentMessage = { label: "the first message", uuid: "u-first", marker: "m-first", reply: "DONE" };
-const CHECK: AgentCheck = shipped(readAgentChecks({ builtIn, profiles: undefined }).checks.antigravity);
 const shared = { folder: "" };
 
 beforeAll(() => {
@@ -41,13 +37,6 @@ beforeAll(() => {
 afterAll(() => {
   removeFolderSync(shared.folder);
 });
-
-function shipped(check: AgentCheck | undefined): AgentCheck {
-  if (check === undefined) {
-    throw new Error("no built-in antigravity check");
-  }
-  return check;
-}
 
 /** A real session whose witness the translator's adapter keeps in `file`. */
 async function witnessedScene(file: string): Promise<InteractionScene> {

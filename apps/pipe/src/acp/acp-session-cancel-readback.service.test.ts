@@ -1,8 +1,10 @@
 import { expect, test } from "bun:test";
+import { scriptedAgy, startingInTurn } from "./_acp-config-scene.ts";
 import { controlLine, createLineStream, createSessionHarness, findControlReply } from "./_acp-fake.ts";
-import { createFakeAgy, ROSTER_RESULT, updateOf } from "./_acp-fake-connection.ts";
+import { createFakeAgy, type FakeAgy, ROSTER_RESULT, updateOf } from "./_acp-fake-connection.ts";
+import { createFakeWakeupWatch } from "./_acp-fake-stores.ts";
 import { waitUntil } from "./_acp-wait.ts";
-import type { AgentAnswer, WakeupTranscriptStep } from "./acp.types.ts";
+import type { AgentAnswer } from "./acp.types.ts";
 import { arrayField, isJsonRecord, recordField, stringField, wireObject } from "./acp-json.policy.ts";
 import { readOwnMcpServers } from "./acp-own-mcp.adapter.ts";
 import { runAcpSession } from "./acp-session.service.ts";
@@ -14,84 +16,55 @@ import { runAcpSession } from "./acp-session.service.ts";
 
 const SHORT_CANCEL_TIMEOUT_MS = 30;
 
-function createHungAndRevivedAgents(
-  hungPrompt: PromiseWithResolvers<AgentAnswer>,
-  onFirstPrompt: () => void,
-): {
-  readonly firstAgy: ReturnType<typeof createFakeAgy>;
-  readonly secondAgy: ReturnType<typeof createFakeAgy>;
-} {
-  const firstAgy = createFakeAgy((method, _params, self) => {
+/** An `agy` that says its reply and never ends the turn; `onPrompt` is called as it is given each prompt. */
+function hungAgy(hungPrompt: Promise<AgentAnswer>, onPrompt: () => void): FakeAgy {
+  return createFakeAgy((method, _params, self) => {
     if (method === "open") {
       return { kind: "result", result: ROSTER_RESULT };
     }
     if (method === "prompt") {
-      onFirstPrompt();
+      onPrompt();
       self.emit(updateOf({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Done." } }));
-      return hungPrompt.promise;
+      return hungPrompt;
     }
     return { kind: "result", result: {} };
   });
-  const secondAgy = createFakeAgy((method) => {
-    if (method === "reopen" || method === "open") {
-      return { kind: "result", result: ROSTER_RESULT };
-    }
-    if (method === "prompt") {
-      return { kind: "result", result: { stopReason: "end_turn" } };
-    }
-    return { kind: "result", result: {} };
-  });
-  return { firstAgy, secondAgy };
 }
 
 test("detaches hung agy when cancelling held prompt times out and auto-revives for next turn", async () => {
   const hungPrompt = Promise.withResolvers<AgentAnswer>();
   let firstPrompts = 0;
-  const { firstAgy, secondAgy } = createHungAndRevivedAgents(hungPrompt, (): void => {
+  const firstAgy = hungAgy(hungPrompt.promise, (): void => {
     firstPrompts += 1;
   });
-  let spawns = 0;
-  let emitStep: ((step: WakeupTranscriptStep) => void) | undefined;
+  const secondAgy = scriptedAgy();
+  const wakeup = createFakeWakeupWatch();
   const harness = createSessionHarness({
     argv: ["--model=claude-antigravity--gem-4-neon"],
     agy: firstAgy,
-    wakeupWatch: {
-      watch: (options: { readonly agySessionId: string; onStep(step: WakeupTranscriptStep): void }) => {
-        emitStep = options.onStep;
-        return {
-          resumeFromEnd: (): Promise<void> => Promise.resolve(),
-          stop: (): void => undefined,
-        };
-      },
-    },
+    wakeupWatch: wakeup.port,
   });
   const deps = {
-    ...harness.deps,
+    ...startingInTurn(harness, [firstAgy, secondAgy]),
     replySettleMs: 1,
     cancelTimeoutMs: SHORT_CANCEL_TIMEOUT_MS,
-    startAgy: () => {
-      spawns += 1;
-      let target = secondAgy;
-      if (spawns === 1) {
-        target = firstAgy;
-      }
-      return { connection: target.connection, reason: "" };
-    },
   };
   const stdin = createLineStream();
   const running = runAcpSession(deps, stdin.iterable);
   stdin.push(controlLine("init-1", { subtype: "initialize" }));
   stdin.push({ type: "user", uuid: "u-1", message: { role: "user", content: "Turn 1" } });
-  await waitUntil(() => firstPrompts === 1 && emitStep !== undefined);
-  emitStep?.({ kind: "user_input" });
-  emitStep?.({ kind: "planner", thinking: "", content: "Done.", toolCalls: [], usage: undefined });
+  await waitUntil(() => firstPrompts === 1);
+  wakeup.emit({ kind: "user_input" });
+  wakeup.emit({ kind: "planner", thinking: "", content: "Done.", toolCalls: [], usage: undefined });
   await waitUntil(() => harness.emitted.filter((line) => line.type === "result").length === 1);
   stdin.push({ type: "user", uuid: "u-now", priority: "now", message: { role: "user", content: "Urgent" } });
   await waitUntil(() => harness.emitted.filter((line) => line.type === "result").length === 2);
   stdin.end();
   await running;
 
-  expect(spawns).toBe(2);
+  const isOpen = (call: FakeAgy["calls"][number]): boolean =>
+    call.method === "open" || call.method === "reopen";
+  expect(secondAgy.calls.filter(isOpen)).toHaveLength(1);
   expect(secondAgy.calls.filter((call) => call.method === "prompt")).toHaveLength(1);
 });
 
@@ -101,22 +74,15 @@ test("readOwnMcpServers returns undefined without logging contents and readMcpSt
   const parsed = await readOwnMcpServers(
     { readMcpConfig: () => Promise.resolve(`{ "broken": "${secretToken}`) },
     undefined,
-    {
-      log: (line: string): void => {
-        logged.push(line);
-      },
+    (line: string): void => {
+      logged.push(line);
     },
   );
   expect(parsed).toBeUndefined();
   expect(logged).toHaveLength(1);
   expect(logged[0]).not.toContain(secretToken);
 
-  const agy = createFakeAgy((method) => {
-    if (method === "open") {
-      return { kind: "result", result: ROSTER_RESULT };
-    }
-    return { kind: "result", result: {} };
-  });
+  const agy = scriptedAgy();
   const harness = createSessionHarness({ argv: ["--model=claude-antigravity--gem-4-neon"], agy });
   const stdin = createLineStream();
   const running = runAcpSession(

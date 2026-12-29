@@ -7,9 +7,7 @@ function executableAt(path: string, context: ProviderTrustContext): AbsolutePath
   if (!parsed.ok) {
     return undefined;
   }
-  const isExecutable =
-    context.files.isExecutableFile?.(parsed.value) ?? context.files.isRegularFile(parsed.value);
-  if (isExecutable) {
+  if (context.files.isExecutableFile(parsed.value)) {
     return parsed.value;
   }
   return undefined;
@@ -38,14 +36,6 @@ function candidatesOf(
     .split(":")
     .map((dir) => `${fromWorkDir(dir, workDir)}/${provider}`);
 }
-
-export type {
-  ProviderFileFacts,
-  ProviderLaunchOptions,
-  ProviderTrustContext,
-  ProviderTrustSettings,
-  ProviderVerdict,
-} from "./provider-trust.types.ts";
 
 /** The same PATH is used for command lookup and for the process and its children. */
 export function buildSeatSearchPath(

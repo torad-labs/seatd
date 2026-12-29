@@ -8,68 +8,18 @@ import {
 } from "../../daemon/e2e/_plain-daemon.ts";
 import { startRealHolder } from "../../daemon/e2e/_real-holder.ts";
 import { Links } from "../src/adapters/sqlite/links.sqlite.ts";
-import { reactions } from "../src/adapters/sqlite/reactions.sqlite.ts";
+import { ReactionStore } from "../src/adapters/sqlite/reactions.sqlite.ts";
 import { WorkflowStore } from "../src/adapters/sqlite/workflows.sqlite.ts";
-import type { Cut, History } from "../src/run/reactions.policy.ts";
+import type { Cut } from "../src/run/reactions.policy.ts";
 import { wire } from "./_curriculum-attachment.ts";
-import { bindings } from "./_curriculum-bindings.ts";
+import { Providers } from "./_curriculum-bindings.ts";
 import type { Course } from "./_curriculum-evidence.ts";
 import { Interruption } from "./_curriculum-interrupt.ts";
 import { campaign } from "./_curriculum-program.ts";
+import { ENV } from "./_native-binding-cli.ts";
+import { stripped } from "./_stripped-replay.ts";
 
-const LAUNCHER = Bun.fileURLToPath(new URL("../../pipe/src/main.ts", import.meta.url));
-const REPLAY = Bun.fileURLToPath(new URL("./_curriculum-replay.ts", import.meta.url));
-const HOME_KEY = "HOME";
 const REQUEST_SECONDS = 120;
-const OPTIONAL = /(?:@seatd|packages)\/(?:gym|signals)(?:\/|$)/u;
-
-async function stripped(home: string, histories: History[]): Promise<void> {
-  const built = await Bun.build({
-    entrypoints: [REPLAY],
-    target: "bun",
-    format: "esm",
-    plugins: [
-      {
-        name: "core-only",
-        setup(builder: Bun.PluginBuilder): void {
-          builder.onResolve({ filter: OPTIONAL }, ({ path }) => {
-            throw new Error(`Optional dependency in executor: ${path}`);
-          });
-        },
-      },
-    ],
-  });
-  const [entry] = built.outputs;
-  if (!entry || built.outputs.length !== 1) {
-    throw new Error("Expected a single executable module");
-  }
-  const file = `${home}/executor.mjs`;
-  await Bun.write(file, entry);
-  const processRun = Bun.spawn([process.execPath, "--no-install", file], {
-    cwd: home,
-    env: { [HOME_KEY]: home },
-    stdin: Response.json(histories),
-    stdout: "pipe",
-    stderr: "pipe",
-  });
-  const [status, text, failure] = await Promise.all([
-    processRun.exited,
-    new Response(processRun.stdout).text(),
-    new Response(processRun.stderr).text(),
-  ]);
-  if (status !== 0) {
-    throw new Error(failure);
-  }
-  const replayed: Cut[] = JSON.parse(text);
-  if (
-    !Bun.deepEquals(
-      replayed,
-      histories.map(({ entries }) => entries.at(-1)?.cut),
-    )
-  ) {
-    throw new Error("Stripped replay changed the committed cut");
-  }
-}
 
 interface Run
   extends Record<"reverse", boolean>,
@@ -89,9 +39,9 @@ interface Result {
 
 async function replayResult(
   store: WorkflowStore,
-  { home, id, providers }: { home: string; id: string; providers: ReturnType<typeof bindings> },
+  { home, id, providers }: { home: string; id: string; providers: Providers },
 ): Promise<Result> {
-  const journal = reactions(store);
+  const journal = new ReactionStore(store);
   const { cut, revision } = journal.read(id);
   const history = journal.history(id);
   const links = new Links(store).list(id);
@@ -132,8 +82,8 @@ async function replayResult(
   return {
     cut,
     reports: providers.reports,
-    labels: providers.labels,
-    slots: providers.slots,
+    labels: providers.world.labels,
+    slots: providers.world.slots,
     writes: providers.writes,
     trace,
   };
@@ -148,8 +98,7 @@ async function runCourse(options: Run): Promise<Result> {
   resources.defer(() => holder.stop());
   const settings = {
     [SEATD_VARIABLE.terminalHolder.current]: "on",
-    [SEATD_VARIABLE.managedLauncher.current]: LAUNCHER,
-    [SEATD_VARIABLE.allowUncapped.current]: "1",
+    ...ENV,
   };
   let daemon = await bootPlainDaemon(place, settings);
   resources.defer(() => daemon.close());
@@ -158,7 +107,7 @@ async function runCourse(options: Run): Promise<Result> {
   const sealed = `${place.dir}/sealed`;
   await Bun.write(`${sealed}/exam.json`, JSON.stringify({ run: id, coverage: 100 }), { createPath: true });
   using store = new WorkflowStore(`${root}/workflows.sqlite`);
-  const providers = bindings({
+  const providers = new Providers({
     config: options.config,
     shouldReverse: options.reverse,
     shouldDuplicate: options.duplicate,
@@ -183,7 +132,7 @@ async function runCourse(options: Run): Promise<Result> {
       daemon = await bootPlainDaemon(place, settings);
       return daemon;
     });
-    const journal = reactions(store);
+    const journal = new ReactionStore(store);
     const prior = journal.history(id);
     const duplicate = await wire<{ cut: Cut }>(daemon, request);
     if (
@@ -200,7 +149,7 @@ async function runCourse(options: Run): Promise<Result> {
 function serveCourse(
   transport: AsyncDisposableStack,
   socket: string,
-  providers: ReturnType<typeof bindings>,
+  providers: Providers,
   interrupt: number | undefined,
 ): Interruption | undefined {
   let interruption: Interruption | undefined;
@@ -212,7 +161,7 @@ function serveCourse(
     fetch(request: Request, connection: Bun.Server<undefined>): Promise<Response> {
       connection.timeout(request, REQUEST_SECONDS);
       if (interruption) {
-        return interruption.intercept(request, providers.fetch);
+        return interruption.intercept(request, (forwarded) => providers.fetch(forwarded));
       }
       return providers.fetch(request);
     },

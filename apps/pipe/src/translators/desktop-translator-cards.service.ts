@@ -2,8 +2,8 @@ import type { CoreFact, Fields } from "@seatd/protocol/pipe-interfaces.types";
 import { isObject } from "@seatd/protocol/pipe-interfaces-catalog";
 import { isName } from "@seatd/protocol/pipe-interfaces-core";
 import type { TranslatorAction, TranslatorOutput } from "@seatd/protocol/pipe-translators.types";
-import { cardOutcomeOf, permissionInputKey } from "../acp/acp-card-decision.policy.ts";
-import { isJsonRecord } from "../acp/acp-json.policy.ts";
+import { cardOutcomeOf } from "../acp/acp-card-decision.policy.ts";
+import { canonicalJsonOf, isJsonRecord } from "../acp/acp-json.policy.ts";
 import {
   cancelCardFrame,
   canUseToolFrame,
@@ -103,7 +103,7 @@ function decisionOf(card: OpenPromptCard, response: Fields): Fields {
   if (!(isJsonRecord(response) && isJsonRecord(card.input))) {
     return { decision: "deny" };
   }
-  const shown = { inputKey: permissionInputKey(card.input), toolUseId: card.toolUseId };
+  const shown = { inputKey: canonicalJsonOf(card.input), toolUseId: card.toolUseId };
   const outcome = cardOutcomeOf(response, shown, card.owner);
   if (outcome.kind === "approved") {
     return { decision: "allow", ...(outcome.input !== undefined && { updatedInput: outcome.input }) };
@@ -140,7 +140,7 @@ function handleDesktopControlResponse(host: DesktopHost, record: Fields): Transl
   if (!(isObject(response) && isName(response.request_id))) {
     return emptyTranslatorOutput();
   }
-  const sdk = answerSdk(host, response);
+  const sdk = answerSdk(host, response.request_id, response);
   if (sdk !== undefined) {
     return { frames: [], actions: [sdk] };
   }

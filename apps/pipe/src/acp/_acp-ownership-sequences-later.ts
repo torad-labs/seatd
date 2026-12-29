@@ -1,4 +1,4 @@
-import type { Control } from "./_acp-ownership-controls.ts";
+import { type Control, DONE, REFUSED } from "./_acp-ownership-controls.ts";
 import {
   type Amid,
   FIRST_STEP,
@@ -211,9 +211,6 @@ const NAMED_LATER: readonly Named[] = [
   },
 ];
 
-/** A Stop that was refused, and ended nothing. */
-const REFUSED = { answer: "refused", ended: 0 } as const;
-const DONE = { answer: "stopped", ended: 1 } as const;
 /** The row of the task call `b` owns beside call `other`'s of the same name. */
 const OWNED_TASK_ROW = 3;
 

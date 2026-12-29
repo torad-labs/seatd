@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { askedOf, turnResults } from "./_acp-config-scene.ts";
+import { askedOf, scriptedAgy, turnResults } from "./_acp-config-scene.ts";
 import {
   controlLine,
   createLineStream,
@@ -7,7 +7,7 @@ import {
   findControlReply,
   parsedRecord,
 } from "./_acp-fake.ts";
-import { createFakeAgy, type FakeAgy, ROSTER_RESULT, updateOf } from "./_acp-fake-connection.ts";
+import type { FakeAgy } from "./_acp-fake-connection.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { AcpSessionMapping, JsonRecord } from "./acp.types.ts";
 import { stringField, wireObject } from "./acp-json.policy.ts";
@@ -24,17 +24,6 @@ import { runAcpSession } from "./acp-session.service.ts";
 /** Desktop's own appendSystemPrompt, which agy is given whole in the session's brief. */
 const COLD_DESKTOP_APPEND = "Desktop-only cold-handoff rule lambda-77.";
 const EXPECTED_TRANSCRIPT_LINES = 2;
-
-/** An `agy` that answers every message; it has each conversation it is asked for. */
-function answeringAgy(): FakeAgy {
-  return createFakeAgy((method, _params, self) => {
-    if (method === "prompt") {
-      self.emit(updateOf({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "reply" } }));
-      return { kind: "result", result: { stopReason: "end_turn" } };
-    }
-    return { kind: "result", result: ROSTER_RESULT };
-  });
-}
 
 /** What `agy` was given with each message: the person's blocks, and what it was told beside them. */
 function promptsOf(agy: FakeAgy): readonly JsonRecord[] {
@@ -57,7 +46,7 @@ const COLD_PRIOR_TRANSCRIPT = [
 ].join("\n");
 
 test("a cold handoff tells agy the conversation so far, takes agy's own models and refuses any other", async () => {
-  const agy = answeringAgy();
+  const agy = scriptedAgy();
   const harness = createSessionHarness({
     argv: ["--resume=claude-sess-99", "--model=claude-antigravity--gem-4-neon"],
     agy,
@@ -89,7 +78,7 @@ test("a cold handoff tells agy the conversation so far, takes agy's own models a
 });
 
 test("a cold handoff gives agy the brief, never with the message, and again with the message after a server change", async () => {
-  const agy = answeringAgy();
+  const agy = scriptedAgy();
   const harness = createSessionHarness({
     argv: ["--resume=claude-sess-99", "--model=claude-antigravity--gem-4-neon"],
     agy,
@@ -146,7 +135,7 @@ const WARM_MAPPINGS: ReadonlyMap<string, AcpSessionMapping> = new Map([
 ]);
 
 test("resumes warm agy session via sessionMap and tells only the turns added after lastSyncedUuid", async () => {
-  const agy = answeringAgy();
+  const agy = scriptedAgy();
   const harness = createSessionHarness({
     argv: ["--resume=claude-sess-7", "--model=claude-antigravity--gem-4-neon"],
     agy,
@@ -185,7 +174,7 @@ test("at a cold or warm handoff what was said before is agy's context once, and 
     ["cold", "claude-sess-99", COLD_PRIOR_TRANSCRIPT, "We are debugging seatd."],
     ["warm", "claude-sess-7", WARM_RESUME_TRANSCRIPT, "Claude middle turn"],
   ] as const) {
-    const agy = answeringAgy();
+    const agy = scriptedAgy();
     const harness = createSessionHarness({
       argv: [`--resume=${resume}`, "--model=claude-antigravity--gem-4-neon"],
       agy,

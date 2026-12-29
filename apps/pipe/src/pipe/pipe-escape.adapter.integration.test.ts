@@ -18,10 +18,10 @@ test.each([
     deps.guardStops();
     if (${forwarded.length > 0}) {
       const release = deps.onSignal((signal) => process.stdout.write(signal + "\\n"));
-      process.emit("SIGTERM");
+      process.emit("SIGTERM", "SIGTERM");
       release();
     }
-    process.emit("SIGTERM");
+    process.emit("SIGTERM", "SIGTERM");
   `;
   const child = Bun.spawn([process.execPath, "-e", script], { stdout: "pipe", stderr: "inherit" });
   const [exit, stdout] = await Promise.all([child.exited, new Response(child.stdout).text()]);

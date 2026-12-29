@@ -6,9 +6,9 @@ import { createSeatWorld, exitsHeard, type SeatWorld, spawnRequest, until } from
 import { runStopRetries, STOP_ATTEMPT_LIMIT, STUCK_SCOPE_HEAL_MS } from "./_seats-fixtures.ts";
 
 /*
- * A stuck seat's background heal of its wedged scope (06-state-machines.md, `stuck`), over the real seat service wired
- * as the daemon root wires it (`_seat-world.ts`): a stop the host's containment throws on is tried again on the next
- * tick of the heal, as a failed one is, and a planned stop that hands the seats to the holder leaves no heal armed.
+ * A stuck seat's background heal of its wedged scope, over the real seat service wired as the daemon root wires it
+ * (`_seat-world.ts`): a stop the host's containment throws on is tried again on the next tick of the heal, as a failed
+ * one is, and a planned stop that hands the seats to the holder leaves no heal armed.
  */
 
 /** A world with one seat whose scope would not stop, now stuck, holding its name and its slot. */

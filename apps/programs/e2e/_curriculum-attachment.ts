@@ -1,32 +1,23 @@
+import { connectPrograms } from "@seatd/client/program-client";
 import type { Capability, CheckObjective, Source } from "@seatd/program/reactions";
 import type { PlainDaemon } from "../../daemon/e2e/_plain-daemon.ts";
 import { Broker } from "../src/adapters/sqlite/broker.sqlite.ts";
 import type { WorkflowStore } from "../src/adapters/sqlite/workflows.sqlite.ts";
 import { runConfinedOs } from "../src/run/confined-os.adapter.ts";
+import { BROKER_RPC } from "./_confined-k3.ts";
 import { PEER } from "./_curriculum-peer.ts";
 
 const CHILD_MS = 30_000;
 const CLEANUP_MS = 5000;
 const PORT = "exercise";
 const ACTIONS = ["reset", "apply", "recheck"];
-const BUILDER: string = String.raw`
+const BUILDER: string = `
 import { readSync, writeSync } from "node:fs";
 const fd = Number(process.env.SEATD_BROKER_FD);
 if (!Number.isInteger(fd) || fd < 3) throw Error("Missing broker channel");
-function rpc(message) {
-  writeSync(fd, JSON.stringify(message) + "\n");
-  const buf = Buffer.alloc(16384);
-  let data = "";
-  while (!data.includes("\n")) {
-    const size = readSync(fd, buf, 0, buf.length, null);
-    if (!size) throw Error("Broker closed");
-    data += buf.subarray(0, size).toString();
-  }
-  const reply = JSON.parse(data);
-  if (!reply.ok) { throw Error(reply.error); }
-  return reply;
-}
+${BROKER_RPC.join("\n")}
 const claim = rpc({op:"claim"});
+if (!claim.ok) throw Error(claim.error);
 const {files,sockets,unit,reverse} = JSON.parse(process.argv[2]);
 for (const file of files) {
   try { await Bun.file(file).text(); throw Error("Unexpected file access"); }
@@ -51,7 +42,8 @@ const proposal = {
   clusters:[{name:"practice",caps:["bench"],wires:[],budget:{maxActions:3,timeoutMs:30000},drainOrder:["bench"]}],
 };
 const content = JSON.stringify({operation:claim.binding.operationId, proposal});
-rpc({op:"complete",kind:"json",path:"proposal.json",mediaType:"application/json",content});
+const completed = rpc({op:"complete",kind:"json",path:"proposal.json",mediaType:"application/json",content});
+if (!completed.ok) throw Error(completed.error);
 `;
 
 interface Context {
@@ -65,13 +57,16 @@ interface Context {
 }
 
 async function wire<T>(daemon: PlainDaemon, command: Record<string, unknown>): Promise<T> {
-  const { action, ...fields } = command;
+  const { action, role, ...fields } = command;
   if (typeof action !== "string") {
     throw new Error("Missing operation");
   }
-  const result = await daemon.host.programs.call(action, JSON.parse(JSON.stringify(fields)), {
-    timeoutMs: 120_000,
-  });
+  let { programs } = daemon.host;
+  if (typeof role === "string") {
+    const token = (await Bun.file(`${daemon.place.root}/${role}.token`).text()).trim();
+    programs = connectPrograms(daemon.socketPath, { role, token });
+  }
+  const result = await programs.call(action, JSON.parse(JSON.stringify(fields)), { timeoutMs: 120_000 });
   return JSON.parse(JSON.stringify(result));
 }
 
@@ -162,11 +157,11 @@ async function buildProposal(context: Context, id: string): Promise<string> {
       argv: [process.execPath, script, controls],
     },
   });
-  broker.revokeGrant(launchKey);
-  if (broker.boundStatus(launchKey)?.isRevoked !== true) {
+  broker.revoke(launchKey);
+  if (broker.grants.boundStatus(launchKey)?.isRevoked !== true) {
     throw new Error("Builder still has a live grant");
   }
-  const artifact = broker.boundArtifact(id, operation);
+  const artifact = broker.grants.boundArtifact(id, operation);
   if (
     result.exitCode !== 0 ||
     !artifact ||

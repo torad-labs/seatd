@@ -282,6 +282,7 @@ function hostDeps(env: Readonly<Record<string, string>>): {
     signals: signalNumbersOf("linux"),
     sessionIdOfPid: table.sessionIdOfPid,
     hasTranscript: table.hasTranscript,
+    realPlaceOf: (): undefined => undefined,
     releaseScope: table.releaseScope,
     sleep: (ms: number): Promise<void> => {
       if (ms === ADMIT_DEADLINE_MS) {

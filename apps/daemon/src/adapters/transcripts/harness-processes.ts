@@ -4,8 +4,13 @@ import type {
   Membership,
 } from "@seatd/host/containment-membership.port";
 import type { ProcessFact, ProcessFacts } from "@seatd/host/process-facts.port";
+import { messageOf } from "@seatd/protocol/thrown-error";
+import type {
+  SeatObservedProcess,
+  SeatProcessObservation,
+} from "#features/seats/seat-process-inspection.port.ts";
 import { MAX_PROCESSES, ownReadFrom, topologyOf, withChildrenAmong } from "./observed-processes.ts";
-import type { ObservedProcess, ProcessObservation, ProcessOwner } from "./process-observation.types.ts";
+import type { ProcessOwner } from "./process-observation.types.ts";
 import { knownValue, LEADER_NOT_IN_SCOPE, seatScopeOf } from "./process-reads.policy.ts";
 
 /*
@@ -16,7 +21,7 @@ import { knownValue, LEADER_NOT_IN_SCOPE, seatScopeOf } from "./process-reads.po
  * activity, descriptors and peers are read from. Its answer carries no scope mark, as it is not checked against one.
  */
 
-/** What the harness's processes are read through. */
+/** What a seat's processes are read through. */
 interface Host {
   readonly facts: ProcessFacts;
   readonly membership: ContainmentMembership;
@@ -38,7 +43,7 @@ function coverageOf(host: Host): "scope" | "tree" {
 function childOf(
   host: Host,
   child: { readonly containment: ContainmentKey | undefined; readonly pid: number },
-): ObservedProcess[] {
+): SeatObservedProcess[] {
   const { containment, pid } = child;
   // A child that cannot be shown to be in the seat's scope cannot be shown to be the seat's.
   if (containment !== undefined && host.membership.membership(containment, pid) !== "inside") {
@@ -68,7 +73,7 @@ function listedHarness(
   host: Host,
   owner: ProcessOwner,
   containment: ContainmentKey | undefined,
-): ObservedProcess[] {
+): SeatObservedProcess[] {
   const placed = leaderPlacementOf(host, owner, containment);
   if (placed !== "inside") {
     throw new Error(LEADER_NOT_IN_SCOPE[placed]);
@@ -99,7 +104,7 @@ function factsOf(facts: ProcessFacts, pids: readonly number[]): ProcessFact[] | 
  * thread's list is read. Undefined when the members cannot all be read within one scan's budget, for the leader's own
  * lists to be read instead.
  */
-function memberHarness(host: Host, containment: ContainmentKey): ObservedProcess[] | undefined {
+function memberHarness(host: Host, containment: ContainmentKey): SeatObservedProcess[] | undefined {
   const members = host.membership.members(containment, { processes: MAX_PROCESSES });
   if (members.kind !== "known") {
     return undefined;
@@ -127,21 +132,14 @@ function memberHarness(host: Host, containment: ContainmentKey): ObservedProcess
   );
 }
 
-function reasonOf(error: unknown, otherwise: string): string {
-  if (error instanceof Error) {
-    return error.message;
-  }
-  return otherwise;
-}
-
 /** A fresh read of the leader and its direct children in its scope (in its tree without one). */
-function harnessScan(host: Host, owner: ProcessOwner): ProcessObservation {
+function harnessScan(host: Host, owner: ProcessOwner): SeatProcessObservation {
   const sampledAt = Date.now();
   try {
     const scope = seatScopeOf(owner);
     let containment: ContainmentKey | undefined;
     let coverage: "scope" | "tree" = "tree";
-    let processes: ObservedProcess[] | undefined;
+    let processes: SeatObservedProcess[] | undefined;
     if (scope !== undefined) {
       containment = { id: scope, leader: owner.pid };
       coverage = coverageOf(host);
@@ -152,8 +150,8 @@ function harnessScan(host: Host, owner: ProcessOwner): ProcessObservation {
     processes ??= listedHarness(host, owner, containment);
     return { kind: "known", sampledAt, coverage, scopeIdentity: undefined, processes };
   } catch (error) {
-    return { kind: "unknown", sampledAt, reason: reasonOf(error, "harness observation failed") };
+    return { kind: "unknown", sampledAt, reason: messageOf(error) };
   }
 }
 
-export { coverageOf, harnessScan, reasonOf };
+export { coverageOf, type Host, harnessScan };

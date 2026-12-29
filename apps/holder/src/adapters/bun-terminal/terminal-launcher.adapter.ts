@@ -1,4 +1,8 @@
-import { killProcessExactly } from "@seatd/host/exact-stop";
+import type { Clock } from "@seatd/host/clock.port";
+import { killProcessExactly, processExitOf } from "@seatd/host/exact-stop";
+import type { Logger } from "@seatd/host/logger.port";
+import { err, ok, type Result } from "@seatd/host/result";
+import { messageOf } from "@seatd/protocol/thrown-error";
 import type {
   GridSize,
   TerminalExit,
@@ -17,38 +21,16 @@ import type {
   TerminalLauncher,
   TerminalOutput,
 } from "#features/terminals/terminal-launcher.port.ts";
-import type { Clock } from "#kernel/clock.port.ts";
-import type { Logger } from "#kernel/logger.port.ts";
-import { err, ok, type Result } from "#kernel/result.ts";
 
 /*
  * The real `TerminalLauncher`: one pseudo-terminal per process through `Bun.spawn({ terminal })`. The process gets
  * exactly the argv, working folder, environment, size and terminal name it is given: the holder adds nothing, since
- * every decision about a seat's environment is the feature daemon's (doc 20 section 2). Each chunk Bun reads goes
- * on as the same `Uint8Array`, never decoded or copied. Bun reports the pseudo-terminal's end, its EOF or read
- * error, apart from the process's exit, and the table waits for both before it reports the exit. An exact stop kills
- * through the subprocess handle and says delivered only once it has seen the process end by SIGKILL after the request. What the holder can
+ * every decision about a seat's environment is the feature daemon's. Each chunk Bun reads goes on as the same
+ * `Uint8Array`, never decoded or copied. Bun reports the pseudo-terminal's end, its EOF or read error, apart from the
+ * process's exit, and the table waits for both before it reports the exit. An exact stop kills through the subprocess
+ * handle and says delivered only once it has seen the process end by SIGKILL after the request. What the holder can
  * prove about a terminal's input is the evidence it is given (terminal-evidence.port.ts); given none, it proves nothing.
  */
-
-/** A process killed by a signal has no exit code. Bun names the signal, or gives its number when it has no name. */
-function _exitOf(subprocess: Bun.Subprocess): TerminalExit {
-  const { signalCode } = subprocess;
-  if (signalCode === null) {
-    return { code: subprocess.exitCode ?? undefined, signal: undefined };
-  }
-  if (typeof signalCode === "number") {
-    return { code: undefined, signal: `SIG${signalCode}` };
-  }
-  return { code: undefined, signal: signalCode };
-}
-
-function _reasonOf(error: unknown): string {
-  if (error instanceof Error) {
-    return error.message;
-  }
-  return String(error);
-}
 
 function _closeMaster(terminal: Bun.Terminal, pid: number, logger: Logger | undefined): void {
   if (terminal.closed) {
@@ -57,7 +39,7 @@ function _closeMaster(terminal: Bun.Terminal, pid: number, logger: Logger | unde
   try {
     terminal.close();
   } catch (error: unknown) {
-    logger?.warn("closing a terminal failed", { pid, reason: _reasonOf(error) });
+    logger?.warn("closing a terminal failed", { pid, reason: messageOf(error) });
   }
 }
 
@@ -72,19 +54,8 @@ function _killSubprocess(
     logger?.warn("signaling a terminal process failed", {
       pid: subprocess.pid,
       signal,
-      reason: _reasonOf(error),
+      reason: messageOf(error),
     });
-  }
-}
-
-function _invalidateWatch(watch: TerminalWatch | undefined, pid: number, logger: Logger | undefined): void {
-  if (watch === undefined) {
-    return;
-  }
-  try {
-    watch.invalidate();
-  } catch (error: unknown) {
-    logger?.warn("invalidating a terminal watch failed", { pid, reason: _reasonOf(error) });
   }
 }
 
@@ -109,11 +80,11 @@ function _launchedOf(
       terminal.resize(size.cols, size.rows);
     },
     signal: (signal: TerminalSignal): void => {
-      _invalidateWatch(watch, subprocess.pid, logger);
+      watch?.invalidate();
       _killSubprocess(subprocess, signal, logger);
     },
     stopExact: (): Promise<Result<void, TerminalRefusal>> => {
-      _invalidateWatch(watch, subprocess.pid, logger);
+      watch?.invalidate();
       return killProcessExactly(subprocess, { clock, logger });
     },
     // The master's close hangs the terminal up, and the kernel sends its session SIGHUP. With evidence it closes in the
@@ -123,16 +94,16 @@ function _launchedOf(
         _closeMaster(terminal, subprocess.pid, logger);
         return;
       }
-      _invalidateWatch(watch, subprocess.pid, logger);
+      watch.invalidate();
       void watch
         .close((): void => _closeMaster(terminal, subprocess.pid, logger))
         .catch((error: unknown): void => {
-          logger?.warn("closing a terminal watch failed", { pid: subprocess.pid, reason: _reasonOf(error) });
+          logger?.warn("closing a terminal watch failed", { pid: subprocess.pid, reason: messageOf(error) });
         });
     },
     exited: subprocess.exited.then((): TerminalExit => {
-      _invalidateWatch(watch, subprocess.pid, logger);
-      return _exitOf(subprocess);
+      watch?.invalidate();
+      return processExitOf(subprocess);
     }),
   };
   if (watch === undefined) {
@@ -172,7 +143,7 @@ function _launch(
   } catch (error) {
     bracket?.abandoned();
     // The system's own words name no folder when the working folder is the missing part, so both are said.
-    return err({ reason: `nothing was started for ${spec.argv[0]} in ${spec.cwd}: ${_reasonOf(error)}` });
+    return err({ reason: `nothing was started for ${spec.argv[0]} in ${spec.cwd}: ${messageOf(error)}` });
   }
   const { terminal } = subprocess;
   if (terminal === undefined) {

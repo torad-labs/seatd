@@ -1,9 +1,9 @@
 import { expect, test } from "bun:test";
 import { NEON } from "./_acp-adopt-helpers.ts";
 import { askedOf, scriptedAgy, startingInTurn } from "./_acp-config-scene.ts";
-import { controlLine, createLineStream, createSessionHarness, findControlReply } from "./_acp-fake.ts";
+import { askSession } from "./_acp-desktop-side.ts";
+import { createLineStream, createSessionHarness } from "./_acp-fake.ts";
 import { ROSTER } from "./_acp-fake-connection.ts";
-import { waitUntil } from "./_acp-wait.ts";
 import type { AgyRoster, JsonRecord } from "./acp.types.ts";
 import { recordField } from "./acp-json.policy.ts";
 import { runAcpSession } from "./acp-session.service.ts";
@@ -41,11 +41,8 @@ async function inSession(
     },
   };
   const running = runAcpSession(deps, stdin.iterable);
-  const ask = async (id: string, request: JsonRecord): Promise<JsonRecord | undefined> => {
-    stdin.push(controlLine(id, request));
-    await waitUntil(() => findControlReply(harness.emitted, id) !== undefined, `the answer to ${id}`);
-    return recordField(findControlReply(harness.emitted, id), "response");
-  };
+  const ask = (id: string, request: JsonRecord): Promise<JsonRecord | undefined> =>
+    askSession({ stdin, emitted: harness.emitted }, id, request);
   await ask("init", { subtype: "initialize" });
   await body({
     agy,

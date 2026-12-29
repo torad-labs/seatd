@@ -1,12 +1,12 @@
 import { describe, expect, test } from "bun:test";
+import { inWorld } from "./_in-world.ts";
 import type { ManagerMessage, ToldMessage } from "./host-service.memory.ts";
 import type { HostService } from "./host-service.port.ts";
 
 /*
- * What every HostService promises (.dev/plans/macos-support, milestone 05), stated once and run against each
- * implementation: the memory one everywhere, systemd's notifications on Linux, macOS's launchd and the kernel alarm
- * on a Mac (milestone 12). The world plays the manager: it starts services as the manager would, and records what
- * reaches it and when.
+ * What every HostService promises, stated once and run against each implementation: systemd's notifications on Linux,
+ * macOS's launchd and the kernel alarm on a Mac. The world plays the manager: it starts services as the manager would,
+ * and records what reaches it and when.
  */
 
 /** The limit the suite's watchdog is armed with: long enough for a loaded host to beat at its interval. */
@@ -15,19 +15,6 @@ const LIMIT_MS = 900;
 const BEATS = 3;
 /** How far past the limit the suite waits once the beats stop, so the miss is a miss on a loaded host too. */
 const PAST_LIMIT_MS = 300;
-
-/** Runs one test in a world of its own: integration tests run concurrently (bunfig.toml), so none is shared. */
-async function inWorld(
-  makeWorld: () => ManagerWorld,
-  body: (world: ManagerWorld) => Promise<void>,
-): Promise<void> {
-  const world = makeWorld();
-  try {
-    await body(world);
-  } finally {
-    world.end();
-  }
-}
 
 function messagesOf(world: ManagerWorld): readonly ManagerMessage[] {
   return world.received().map((told) => told.message);

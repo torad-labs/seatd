@@ -1,11 +1,10 @@
+import { codeOf, messageOf } from "@seatd/protocol/thrown-error";
 import { realPathOf } from "../adapters/host-files/real-path.adapter.ts";
 import type { JsonRecord } from "./acp.types.ts";
-import { describeError, errorCode } from "./acp-error.policy.ts";
 import type { HookTable } from "./acp-hook-edge.types.ts";
 import {
   brokenMatchersOf,
   hookTableOf,
-  jsonObjectOf,
   keptSourcesOf,
   mergeHookSources,
   type SettingsScope,
@@ -13,6 +12,7 @@ import {
   settingsFlagValuesOf,
 } from "./acp-hook-settings.policy.ts";
 import { hooksListingOf } from "./acp-hooks-listing.policy.ts";
+import { parseJsonRecordLine } from "./acp-json.policy.ts";
 import { isInsideFolder } from "./acp-memory.policy.ts";
 import { isWorkspaceTrusted, readBoundedFile } from "./acp-workspace-trust.adapter.ts";
 
@@ -34,6 +34,8 @@ const INLINE_JSON_START = "{";
 const MAX_SETTINGS_BYTES = 1_048_576;
 const ABSENT_DIR_CODES = new Set(["ENOENT", "ENOTDIR", "EACCES", "EPERM"]);
 
+type ResolvePath = (path: string) => Promise<string | undefined>;
+
 interface HookSettingsPlaces {
   readonly cwd: string;
   /** The managed settings folders; Claude Code's own when left out. */
@@ -42,14 +44,12 @@ interface HookSettingsPlaces {
   readonly configDir: string | undefined;
   /** The user's home folder, used to locate `~/.claude.json` for workspace trust checks. */
   readonly homeDir?: string | undefined;
-  /** Explicit workspace trust override (for tests or callers that already verified trust). */
-  readonly isProjectTrusted?: boolean | undefined;
   /** Claude's own arguments, where Desktop's `--settings` is. */
   readonly claudeArgs: readonly string[];
   readonly extraSettingsPaths: readonly string[];
   log(line: string): void;
-  /** The real path a settings file is read at, or none when it may not be read; every path's own when left out. */
-  resolve?(path: string): Promise<string | undefined>;
+  /** The real path a settings file is read at, or none when it may not be read. */
+  readonly resolve: ResolvePath;
 }
 
 function absoluteOf(path: string, cwd: string): string {
@@ -61,17 +61,9 @@ function absoluteOf(path: string, cwd: string): string {
 
 async function textAt(
   path: string,
-  options: {
-    readonly confinedTo?: string | undefined;
-    readonly resolve?: ((path: string) => Promise<string | undefined>) | undefined;
-  },
+  options: { readonly confinedTo?: string | undefined; readonly resolve: ResolvePath },
 ): Promise<string | undefined> {
-  let real: string | undefined = path;
-  if (options.resolve !== undefined) {
-    real = await options.resolve(path);
-  } else if (options.confinedTo !== undefined) {
-    real = await realPathOf(path);
-  }
+  const real = await options.resolve(path);
   if (real === undefined) {
     return undefined;
   }
@@ -88,32 +80,29 @@ async function fileSource(
     readonly isNamed?: boolean;
     readonly confinedTo?: string | undefined;
     log(line: string): void;
-    resolve?: ((path: string) => Promise<string | undefined>) | undefined;
+    readonly resolve: ResolvePath;
   },
 ): Promise<SettingsSource> {
   const text = await textAt(path, { confinedTo: options.confinedTo, resolve: options.resolve });
-  const settings = jsonObjectOf(text);
+  const settings = parseJsonRecordLine(text ?? "");
   if (text === undefined && options.isNamed === true) {
     options.log(`seatd-pipe: ${path} was given as settings but cannot be read; its hooks are not run`);
   } else if (text !== undefined && settings === undefined) {
     options.log(`seatd-pipe: ${path} is not a JSON object; its hooks are not run`);
   }
-  return { origin: path, isManaged: options.scope === "managed", scope: options.scope, settings };
+  return { origin: path, scope: options.scope, settings };
 }
 
 /** A managed folder's `managed-settings.json`, then its drop-ins in name order (hidden ones left out). */
 async function managedPathsOf(
   folder: string,
   options: {
-    readonly resolve: ((path: string) => Promise<string | undefined>) | undefined;
+    readonly resolve: ResolvePath;
     log(line: string): void;
   },
 ): Promise<readonly string[]> {
   const base = `${folder}/managed-settings.json`;
-  let dropInFolder: string | undefined = `${folder}/${DROP_IN_FOLDER}`;
-  if (options.resolve !== undefined) {
-    dropInFolder = await options.resolve(dropInFolder);
-  }
+  const dropInFolder = await options.resolve(`${folder}/${DROP_IN_FOLDER}`);
   if (dropInFolder === undefined) {
     return [base];
   }
@@ -124,9 +113,9 @@ async function managedPathsOf(
     }
   } catch (error: unknown) {
     // No drop-in folder: the base file alone.
-    const code = errorCode(error);
+    const code = codeOf(error);
     if (code === undefined || !ABSENT_DIR_CODES.has(code)) {
-      options.log(`seatd-pipe: could not scan managed settings ${dropInFolder}: ${describeError(error)}`);
+      options.log(`seatd-pipe: could not scan managed settings ${dropInFolder}: ${messageOf(error)}`);
     }
   }
   dropIns.sort((left, right) => left.localeCompare(right, "en"));
@@ -142,11 +131,11 @@ function flagSource(value: string, places: HookSettingsPlaces): Promise<Settings
       resolve: places.resolve,
     });
   }
-  const settings = jsonObjectOf(value);
+  const settings = parseJsonRecordLine(value);
   if (settings === undefined) {
     places.log("seatd-pipe: an inline --settings value is not a JSON object; its hooks are not run");
   }
-  return Promise.resolve({ origin: "--settings", isManaged: false, scope: "extra", settings });
+  return Promise.resolve({ origin: "--settings", scope: "extra", settings });
 }
 
 async function hasAnyFile(paths: readonly string[], log: (line: string) => void): Promise<boolean> {
@@ -155,9 +144,9 @@ async function hasAnyFile(paths: readonly string[], log: (line: string) => void)
       Bun.file(path)
         .exists()
         .catch((error: unknown) => {
-          const code = errorCode(error);
+          const code = codeOf(error);
           if (code === undefined || !ABSENT_DIR_CODES.has(code)) {
-            log(`seatd-pipe: could not check settings file ${path}: ${describeError(error)}`);
+            log(`seatd-pipe: could not check settings file ${path}: ${messageOf(error)}`);
           }
           return false;
         }),
@@ -176,11 +165,9 @@ async function readSettingsSources(places: HookSettingsPlaces): Promise<readonly
       groups.flat(),
     ),
     isWorkspaceTrusted({
-      cwd,
       realCwd,
       configDir,
       homeDir: places.homeDir,
-      isProjectTrusted: places.isProjectTrusted,
       resolve,
     }),
   ]);
@@ -224,5 +211,4 @@ async function readHookSettings(
   return { table: mergeHookSources(sources), listing: hooksListingOf(sources) };
 }
 
-export type { HookSettingsPlaces };
 export { readHookSettings };

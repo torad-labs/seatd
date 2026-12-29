@@ -1,15 +1,12 @@
 import { malformed, ok, type ParseResult } from "@seatd/protocol/protocol-result";
-import {
-  parseWorkspaceCreate,
-  parseWorkspaceDelete,
-  parseWorkspaceEdit,
-  type WorkspaceCreateArguments,
-  type WorkspaceDeleteArguments,
-  type WorkspaceEditArguments,
+import type {
+  WorkspaceCreateArguments,
+  WorkspaceDeleteArguments,
+  WorkspaceEditArguments,
 } from "@seatd/protocol/verb-workspace";
 import type { Workspace, WorkspaceSummary } from "@seatd/protocol/workspace.types";
 import { editWorkspace } from "@seatd/protocol/workspace-edit";
-import { readWorkspace, workspaceSeats } from "@seatd/protocol/workspace-reader";
+import { workspaceSeats } from "@seatd/protocol/workspace-reader";
 import type { IdSource } from "#kernel/id-source.port.ts";
 import type { WorkspaceRepository } from "./workspace.repository.ts";
 import { workspaceWithSeatNames } from "./workspace-panes.service.ts";
@@ -91,14 +88,9 @@ function currentWorkspace(
 }
 function createWorkspace(
   deps: WorkspacesServiceDeps,
-  given: WorkspaceCreateArguments,
+  args: WorkspaceCreateArguments,
 ): ParseResult<Workspace> {
-  const parsed = parseWorkspaceCreate(given);
-  if (!parsed.ok) {
-    return parsed;
-  }
-  const args = parsed.value;
-  const workspace = readWorkspace({
+  const workspace: Workspace = {
     id: deps.ids.uuid(),
     name: args.name,
     revision: 1,
@@ -110,11 +102,8 @@ function createWorkspace(
       },
     ],
     layouts: [],
-  });
-  if (!workspace.ok) {
-    return workspace;
-  }
-  const checked = seatRefusal(deps, workspace.value);
+  };
+  const checked = seatRefusal(deps, workspace);
   if (!checked.ok) {
     return checked;
   }
@@ -137,12 +126,7 @@ function checkEditedSeats(
   }
   return ok(workspace);
 }
-function updateWorkspace(deps: WorkspacesServiceDeps, given: WorkspaceEditArguments): ParseResult<Workspace> {
-  const parsed = parseWorkspaceEdit(given);
-  if (!parsed.ok) {
-    return parsed;
-  }
-  const args = parsed.value;
+function updateWorkspace(deps: WorkspacesServiceDeps, args: WorkspaceEditArguments): ParseResult<Workspace> {
   const row = currentWorkspace(deps, args);
   if (!row.ok) {
     return row;
@@ -160,12 +144,7 @@ function updateWorkspace(deps: WorkspacesServiceDeps, given: WorkspaceEditArgume
   }
   return store(deps, { workspace: checked.value, expectedRevision: args.expectedRevision });
 }
-function removeWorkspace(deps: WorkspacesServiceDeps, given: WorkspaceDeleteArguments): ParseResult<boolean> {
-  const parsed = parseWorkspaceDelete(given);
-  if (!parsed.ok) {
-    return parsed;
-  }
-  const args = parsed.value;
+function removeWorkspace(deps: WorkspacesServiceDeps, args: WorkspaceDeleteArguments): ParseResult<boolean> {
   const row = currentWorkspace(deps, args);
   if (!row.ok) {
     return row;

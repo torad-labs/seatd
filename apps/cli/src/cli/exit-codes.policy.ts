@@ -4,7 +4,7 @@ import type { RootRefusal } from "@seatd/protocol/root-folder";
 import type { SeatEnd } from "@seatd/protocol/seat-end";
 import { describeVariableConflict, type VariableConflict } from "@seatd/protocol/variable-names";
 
-/** The reason `deliveryStatus` gives for a message id the outbox never issued (§3.4). */
+/** The reason `deliveryStatus` gives for a message id the outbox never issued. */
 const UNKNOWN_MESSAGE_REASON = "unknown message id";
 
 /**
@@ -62,23 +62,14 @@ export interface CliFailure {
 export function failureOf(failure: ClientFailure): CliFailure {
   switch (failure.kind) {
     case "refused": {
-      const isUnknown =
+      let exitCode: number = EXIT_CODE.refused;
+      if (
         failure.error === "UNKNOWN_SEAT" ||
-        (failure.error === "BACKEND_DENIED" && failure.reason.startsWith(UNKNOWN_MESSAGE_REASON));
-      if (isUnknown) {
-        return {
-          exitCode: EXIT_CODE.unknown,
-          error: failure.error,
-          reason: failure.reason,
-          ended: failure.ended,
-        };
+        (failure.error === "BACKEND_DENIED" && failure.reason.startsWith(UNKNOWN_MESSAGE_REASON))
+      ) {
+        exitCode = EXIT_CODE.unknown;
       }
-      return {
-        exitCode: EXIT_CODE.refused,
-        error: failure.error,
-        reason: failure.reason,
-        ended: failure.ended,
-      };
+      return { exitCode, error: failure.error, reason: failure.reason, ended: failure.ended };
     }
     case "protocol":
       return { exitCode: EXIT_CODE.refused, error: "PROTOCOL", reason: failure.reason };

@@ -16,10 +16,10 @@ import { holdWriteLock, newSeatdFile, refuseWrites } from "./_seatd-file.ts";
 import { createSeatRenames } from "./seat-renames.ts";
 
 /*
- * A seat's rename over `seatd.db` on disk, when the disk refuses a write (33-session-names.md sections 3 to 5): a
- * rename is kept whole or not at all, in memory and on disk alike, so neither an answer nor the next daemon finds a
- * seat under two names, or under a name its store never kept. The seat service, the rename and the fold are wired as
- * the root wires them, the episodes, the journal, the stored renames and the declarations on one connection.
+ * A seat's rename over `seatd.db` on disk, when the disk refuses a write: a rename is kept whole or not at all, in
+ * memory and on disk alike, so neither an answer nor the next daemon finds a seat under two names, or under a name its
+ * store never kept. The seat service, the rename and the fold are wired as the root wires them, the episodes, the
+ * journal, the stored renames and the declarations on one connection.
  */
 
 /** How long a drain may take before a seat it waits on counts as unsettled. */

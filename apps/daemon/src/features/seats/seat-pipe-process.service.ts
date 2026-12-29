@@ -58,10 +58,7 @@ interface ExitLatch {
 }
 
 function exitLatch(onFinish: () => void): ExitLatch {
-  let settle: (exit: SeatExit) => void = () => undefined;
-  const exited = new Promise<SeatExit>((resolve) => {
-    settle = resolve;
-  });
+  const { promise: exited, resolve } = Promise.withResolvers<SeatExit>();
   let isDone = false;
   return {
     exited,
@@ -72,7 +69,7 @@ function exitLatch(onFinish: () => void): ExitLatch {
       }
       isDone = true;
       onFinish();
-      settle(exit);
+      resolve(exit);
     },
   };
 }
@@ -164,7 +161,6 @@ interface PipeSlot {
   watch: LeaderWatch;
   stopWatching(): void;
   replaceTimer: TimerId | undefined;
-  currentPid: number;
 }
 
 function clearReplaceTimer(clock: Clock, slot: PipeSlot): void {
@@ -231,7 +227,6 @@ function startPipeProcess(
     watch: watchOf(deps, leader),
     stopWatching: () => undefined,
     replaceTimer: undefined,
-    currentPid: leader.pid,
   };
   const stopAll = (): void => {
     slot.stopWatching();
@@ -245,12 +240,11 @@ function startPipeProcess(
     cancelReplace: (): void => cancelReplace(deps, slot, latch),
     replace: (nextLeader: PipeLeader): void => {
       stopAll();
-      slot.currentPid = nextLeader.pid;
       watchSlot(deps, slot, latch, watchOf(deps, nextLeader));
     },
     process: {
       get pid(): number {
-        return slot.currentPid;
+        return slot.watch.leader.pid;
       },
       write: (): never => {
         throw new Error(pipeInputRefusal(leader.seat));

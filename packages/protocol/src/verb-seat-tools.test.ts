@@ -1,12 +1,12 @@
 import { describe, expect, test } from "bun:test";
-import type { JsonObject } from "./json-value.types.ts";
+import { without } from "./_verb-result-rows.ts";
 import { MAX_OUTPUT_LOG_PATH } from "./output-log-path.ts";
 import { MAX_UNSET_ENV } from "./spawn-options.ts";
 import {
-  parseSignalChannel,
   parseWaitFor,
   readSignalChannelResult,
   readWaitForResult,
+  SIGNAL_CHANNEL_VERB,
 } from "./verb-channels.ts";
 import { parseLogOutput, readLogOutputResult } from "./verb-output-log.ts";
 import { parseRespawn } from "./verb-respawn.ts";
@@ -76,10 +76,7 @@ describe("readStyledScreen and seatInfo replies", () => {
       },
     });
     for (const key of Object.keys(LIVE_INFO)) {
-      const missing: JsonObject = Object.fromEntries(
-        Object.entries(LIVE_INFO).filter(([sent]) => sent !== key),
-      );
-      expect(readSeatInfoResult(missing).ok).toBe(false);
+      expect(readSeatInfoResult(without(LIVE_INFO, key)).ok).toBe(false);
     }
 
     const read = readSeatInfoResult({ ...LIVE_INFO, state: "paused" });
@@ -101,7 +98,7 @@ describe("waitFor and signalChannel", () => {
       expect(parseWaitFor({ channel: "c", timeoutMs }).ok).toBe(false);
     }
     for (const channel of ["", "-lead", "a b", "x".repeat(LONGEST_CHANNEL + 1)]) {
-      expect(parseSignalChannel({ channel }).ok).toBe(false);
+      expect(SIGNAL_CHANNEL_VERB.parseArguments({ channel }).ok).toBe(false);
     }
   });
 

@@ -1,4 +1,4 @@
-import { readTextList } from "@seatd/pipe-plan/profile-fields";
+import { isFields, readTextList } from "@seatd/pipe-plan/profile-fields";
 import { err, ok, type Result } from "#kernel/result.ts";
 import type { RecordedStartForm } from "./harness.types.ts";
 import { SESSION_PLACEHOLDER } from "./session-flags.policy.ts";
@@ -7,6 +7,8 @@ import { SESSION_PLACEHOLDER } from "./session-flags.policy.ts";
 const START_FORMS: readonly RecordedStartForm[] = ["start", "utc-ctime-seconds"];
 /** A flag: a dash and a name, with no `=` or space, so it can be matched exactly. */
 const FLAG_SHAPE = /^-[^\s=]+$/u;
+/** What a refusal of a count says it must be, by the least it may be. */
+const COUNT_WORDS = { 0: "0 or a whole number above it", 1: "a whole number above 0" } as const;
 /** The words a refusal of a template needs to say whether it must hold `{session}`: "" or "not ". */
 function holdPrefix(isSessionNamed: boolean): "" | "not " {
   if (isSessionNamed) {
@@ -15,15 +17,59 @@ function holdPrefix(isSessionNamed: boolean): "" | "not " {
   return "not ";
 }
 
-/** An error's message, or `fallback` for a thrown value that is no error. */
-export function messageOf(error: unknown, fallback: string): string {
+export function messageOf(error: unknown): string {
   if (error instanceof Error) {
     return error.message;
   }
-  return fallback;
+  return String(error);
 }
 
-/** A list of flags, each a dash and a name, with no `=` or space, so it can be matched exactly. */
+/** A whole number a double holds exactly, `least` (0 or 1) or more. */
+export function readCount(
+  raw: unknown,
+  options: { readonly at: string; readonly least: 0 | 1 },
+): Result<number, string> {
+  const { at, least } = options;
+  if (typeof raw !== "number" || !Number.isSafeInteger(raw) || raw < least) {
+    return err(`${at} must be ${COUNT_WORDS[least]}`);
+  }
+  return ok(raw);
+}
+
+/** An object whose every value is a string. */
+export function readStringMap(raw: unknown, at: string): Result<Readonly<Record<string, string>>, string> {
+  if (!isFields(raw)) {
+    return err(`${at} must be an object of strings`);
+  }
+  const entries: [string, string][] = [];
+  for (const [key, value] of Object.entries(raw)) {
+    if (typeof value !== "string") {
+      return err(`${at}.${key} must be a string`);
+    }
+    entries.push([key, value]);
+  }
+  return ok(Object.fromEntries(entries));
+}
+
+/** A list of rules, each read by `read`, which is told where in the list it stands. */
+export function readList<Rule>(
+  raw: unknown,
+  options: { readonly at: string; read(entry: unknown, at: string): Result<Rule, string> },
+): Result<readonly Rule[], string> {
+  if (!Array.isArray(raw)) {
+    return err(`${options.at} must be a list of rules`);
+  }
+  const rules: Rule[] = [];
+  for (const [index, entry] of raw.entries()) {
+    const rule = options.read(entry, `${options.at}[${index}]`);
+    if (!rule.ok) {
+      return rule;
+    }
+    rules.push(rule.value);
+  }
+  return ok(rules);
+}
+
 export function readFlagList(raw: unknown, at: string): Result<readonly string[], string> {
   const flags = readTextList(raw, at);
   if (!flags.ok) {

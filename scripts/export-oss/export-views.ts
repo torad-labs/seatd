@@ -135,17 +135,6 @@ function decodedText(bytes: Uint8Array): string | undefined {
   }
 }
 
-/** `chunks` joined in their order, as a recording's PTY delivered them. */
-function joined(chunks: readonly Uint8Array[]): Uint8Array {
-  const all = new Uint8Array(chunks.reduce((length, chunk) => length + chunk.length, 0));
-  let offset = 0;
-  for (const chunk of chunks) {
-    all.set(chunk, offset);
-    offset += chunk.length;
-  }
-  return all;
-}
-
 /** The bytes a JSON array of base64 strings holds, its chunks decoded and joined in order, or undefined. */
 function recordedStream(text: string): Uint8Array | undefined {
   if (!text.trimStart().startsWith("[")) {
@@ -172,7 +161,7 @@ function recordedStream(text: string): Uint8Array | undefined {
   if (!chunks.every((chunk) => chunk !== undefined)) {
     return undefined;
   }
-  return joined(chunks.filter((chunk) => chunk !== undefined));
+  return new Uint8Array(Bun.concatArrayBuffers(chunks));
 }
 
 /** `text`, and what reading its JSON escapes, its percent-encoding and its terminal controls each leave. */

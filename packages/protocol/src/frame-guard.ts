@@ -1,4 +1,4 @@
-import { isErrorCode } from "./error-codes.ts";
+import { isJsonObjectValue } from "./field-readers.ts";
 import type { JsonObject, JsonValue } from "./json-value.types.ts";
 import { MAX_JSON_DEPTH, MAX_JSON_NODES } from "./limits.ts";
 import { err, ok, type Result } from "./protocol-result.ts";
@@ -7,10 +7,6 @@ import { isVerbName } from "./verbs.ts";
 interface DepthNode {
   readonly node: JsonValue;
   readonly depth: number;
-}
-
-function isJsonObject(value: JsonValue): value is JsonObject {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 /**
@@ -46,7 +42,7 @@ function checkPayloadStructure(root: JsonObject): Result<void, GuardViolation> {
     let children: readonly (JsonValue | undefined)[] = [];
     if (Array.isArray(entry.node)) {
       children = entry.node;
-    } else if (isJsonObject(entry.node)) {
+    } else if (isJsonObjectValue(entry.node)) {
       children = Object.values(entry.node);
     }
     for (const node of children) {
@@ -69,27 +65,12 @@ function guardVerbFrame(
   }
   const { args } = payload;
   if (isAbsent(args)) {
-    return ok({ kind: "verb", verb });
+    return ok({ verb });
   }
-  if (!isJsonObject(args)) {
+  if (!isJsonObjectValue(args)) {
     return err("argsNotAnObject");
   }
-  return ok({ kind: "verb", verb, args });
-}
-
-/** A frame with no `verb` and an `ok` key: `true` passes whole, `false` must carry a known error code. */
-function guardResponseFrame(payload: JsonObject, isOk: JsonValue): Result<GuardedFrame, GuardViolation> {
-  if (isOk === true) {
-    return ok({ kind: "response", payload });
-  }
-  if (isOk === false) {
-    const wireError = payload.error;
-    if (typeof wireError !== "string" || !isErrorCode(wireError)) {
-      return err("unknownErrorCode");
-    }
-    return ok({ kind: "response", payload });
-  }
-  return err("neitherVerbNorOk");
+  return ok({ verb, args });
 }
 
 /** Which rule a frame broke. Every one of them is answered on the wire with `MALFORMED`. */
@@ -99,17 +80,13 @@ type GuardViolation =
   | "nodeBudgetExceeded"
   | "unknownVerb"
   | "argsNotAnObject"
-  | "unknownErrorCode"
-  | "neitherVerbNorOk";
+  | "missingVerb";
 
-/**
- * A frame that passed the guard. A response frame is handed back whole and unshaped: the legacy
- * returns an `ok == true` payload unvalidated, which is what lets the daemon add result keys
- * without an older guard rejecting them (`server/SocketServer.kt:450-455`).
- */
-type GuardedFrame =
-  | { readonly kind: "verb"; readonly verb: string; readonly args?: JsonObject }
-  | { readonly kind: "response"; readonly payload: JsonObject };
+/** A verb frame that passed the guard. */
+interface GuardedFrame {
+  readonly verb: string;
+  readonly args?: JsonObject;
+}
 
 /**
  * Schema conformance on an already-decoded payload, run before any verb's own parser. The token
@@ -121,7 +98,7 @@ function guardFrame(
   payload: JsonValue,
   isRegisteredVerb: (verb: string) => boolean = isVerbName,
 ): Result<GuardedFrame, GuardViolation> {
-  if (!isJsonObject(payload)) {
+  if (!isJsonObjectValue(payload)) {
     return err("notAnObject");
   }
 
@@ -131,16 +108,10 @@ function guardFrame(
   }
 
   const { verb } = payload;
-  if (!isAbsent(verb)) {
-    return guardVerbFrame(payload, verb, isRegisteredVerb);
+  if (isAbsent(verb)) {
+    return err("missingVerb");
   }
-
-  const isOk = payload.ok;
-  if (!isAbsent(isOk)) {
-    return guardResponseFrame(payload, isOk);
-  }
-
-  return err("neitherVerbNorOk");
+  return guardVerbFrame(payload, verb, isRegisteredVerb);
 }
 
 export type { GuardedFrame, GuardViolation };

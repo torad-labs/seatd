@@ -1,9 +1,8 @@
 import { expect, test } from "bun:test";
 import { cap, on, program } from "@seatd/program/program";
 import { compileProgram, type ProgramPlan } from "@seatd/program/reactions";
-import { storeDirectory } from "./_tap.ts";
+import { admitHost, dispatchFirst, storeDirectory } from "./_tap.ts";
 import { verifiedPlan } from "./_verified-plan.ts";
-import { reactions } from "./reactions.sqlite.ts";
 import { Taps } from "./taps.sqlite.ts";
 import { WorkflowStore } from "./workflows.sqlite.ts";
 
@@ -65,29 +64,11 @@ function inspectionPlan(): ProgramPlan {
 function observation(suite: string, split: string): { manual: string; bound: string } {
   using dir = storeDirectory();
   using store = new WorkflowStore(`${dir.path}/workflows.sqlite`);
-  const plan = verifiedPlan(inspectionPlan());
-  const journal = reactions(store);
   const id = "exercise";
-  const binding = { launch: id, realm: { run: id, id, revision: 1 }, child: id, generation: 1 };
-  journal.admit(
-    {
-      principal: "host",
-      launchKey: id,
-      binding,
-      input: "document",
-      version: 1,
-      plan,
-      objective: plan.objective,
-    },
-    0,
-  );
+  const journal = admitHost(store, id, verifiedPlan(inspectionPlan()));
   const taps = new Taps(store);
   taps.activate(id);
-  const request = journal.commit(id, 0, { input: { kind: "reduce" }, at: 1 })?.request;
-  if (!request) {
-    throw new Error("Missing transfer inspection");
-  }
-  journal.commit(id, 1, { input: { kind: "dispatch", binding }, at: 2 });
+  const request = dispatchFirst(journal, id);
   const fields = {
     subject: "lesson",
     code: "valid",

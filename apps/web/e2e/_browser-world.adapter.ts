@@ -2,8 +2,7 @@ import { signalOwnGroup } from "@seatd/host/_own-group";
 import { SHUTDOWN_DEADLINE_MS } from "../../daemon/src/features/daemon/daemon.types.ts";
 import { HOLDER_STOP_BUDGET_MS } from "../../holder/src/server/holder-stop.service.ts";
 import { builtPrograms } from "./_browser-build.adapter.ts";
-import { forgetBrowserFolder, ownedBrowserFolder } from "./_browser-folders.adapter.ts";
-import { type Invitations, readInvitations } from "./_browser-invitations.adapter.ts";
+import { ownedBrowserFolder } from "./_browser-folders.adapter.ts";
 import { withinDeadline } from "./_browser-observed.adapter.ts";
 
 const BUILD_TIMEOUT_MS = 240_000;
@@ -16,12 +15,18 @@ const POLL_MS = 50;
 const LOG_LIMIT = 32_768;
 const SEAT = "browser-acceptance";
 const BASH_FLAGS = ["--provider", "/bin/bash", "--json", "--", "--noprofile", "--norc"];
+interface Invitations {
+  readonly control: string;
+  readonly controlPeer: string;
+  readonly watch: string;
+  readonly seat: string;
+}
 interface BrowserWorld {
   readonly origin: string;
   readonly invitations: Invitations;
-  command?(args: readonly string[]): Promise<string>;
-  controlInvitation?(): Promise<string>;
-  watchInvitation?(): Promise<string>;
+  command(args: readonly string[]): Promise<string>;
+  controlInvitation(): Promise<string>;
+  watchInvitation(): Promise<string>;
   stop(): Promise<void>;
 }
 interface Child {
@@ -47,21 +52,6 @@ interface CommandOptions {
   readonly env?: Record<string, string>;
   readonly cwd: string;
   readonly timeout?: number;
-}
-async function externalWorld(): Promise<BrowserWorld | undefined> {
-  const origin = Bun.env.SEATD_WEB_TEST_URL;
-  const invitations = Bun.env.SEATD_WEB_TEST_INVITATIONS;
-  if (origin === undefined && invitations === undefined) {
-    return undefined;
-  }
-  if (origin === undefined || invitations === undefined) {
-    throw new Error("Supply both SEATD_WEB_TEST_URL and SEATD_WEB_TEST_INVITATIONS, or neither");
-  }
-  return {
-    origin,
-    invitations: readInvitations(await Bun.file(invitations).json()),
-    stop: () => Promise.resolve(),
-  };
 }
 async function collect(stream: ReadableStream<Uint8Array>, child: { log: string }): Promise<void> {
   const decoder = new TextDecoder();
@@ -206,9 +196,9 @@ async function stopFixture(fixture: Fixture): Promise<void> {
   for (const service of fixture.services.toReversed()) {
     await stopService(service).catch((error: unknown) => failures.push(error));
   }
-  await requireCommand({ command: ["/bin/rm", "-rf", fixture.folder], cwd: "/tmp" })
-    .then(() => forgetBrowserFolder(fixture.folder))
-    .catch((error: unknown) => failures.push(error));
+  await requireCommand({ command: ["/bin/rm", "-rf", fixture.folder], cwd: "/tmp" }).catch((error: unknown) =>
+    failures.push(error),
+  );
   if (failures.length > 0) {
     throw new AggregateError(failures, "Browser fixture cleanup failed");
   }
@@ -273,15 +263,16 @@ async function startFixture(fixture: Fixture): Promise<BrowserWorld> {
   };
 }
 async function startBrowserWorld(): Promise<BrowserWorld> {
-  const external = await externalWorld();
-  if (external !== undefined) {
-    return external;
-  }
   const out = await builtPrograms(requireCommand);
-  const services: Service[] = [];
-  const folder = await ownedBrowserFolder(() => services.map(({ child }) => child.process));
+  const folder = await ownedBrowserFolder();
   await requireCommand({ command: ["/bin/mkdir", "-m", "700", folder], cwd: "/tmp" });
-  const fixture: Fixture = { folder, out, state: `${folder}/state`, env: environmentOf(folder), services };
+  const fixture: Fixture = {
+    folder,
+    out,
+    state: `${folder}/state`,
+    env: environmentOf(folder),
+    services: [],
+  };
   try {
     return await startFixture(fixture);
   } catch (error) {
@@ -292,4 +283,5 @@ async function startBrowserWorld(): Promise<BrowserWorld> {
   }
 }
 
+export type { BrowserWorld, Invitations };
 export { startBrowserWorld };

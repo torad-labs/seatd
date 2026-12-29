@@ -1,4 +1,5 @@
 import { lstatSync, realpathSync, statSync } from "node:fs";
+import { codeOf } from "@seatd/protocol/thrown-error";
 
 /*
  * The real place an absolute path names, for deciding a permission rule or a folder grant by where a call lands
@@ -10,13 +11,6 @@ import { lstatSync, realpathSync, statSync } from "node:fs";
 const MISSING = new Set(["ENOENT", "ENOTDIR"]);
 /** The root alone, which a missing tail is joined to without a second slash. */
 const ROOT_ONLY = /^\/$/u;
-
-function codeOf(error: unknown): string | undefined {
-  if (error instanceof Error && "code" in error && typeof error.code === "string") {
-    return error.code;
-  }
-  return undefined;
-}
 
 /** `path` followed if it exists; "missing" when nothing is there; undefined when it cannot be read. */
 function existingRealOf(path: string): string | "missing" | undefined {

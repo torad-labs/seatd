@@ -3,7 +3,6 @@ import { hostPidDomain } from "#adapters/transcripts/_message-channel-files.ts";
 import { hostObserver } from "#adapters/transcripts/_process-scope-fixtures.ts";
 import {
   claudeTranscriptPath,
-  seatNamed,
   withAsyncHome,
   writeFile,
 } from "#adapters/transcripts/_transcript-locator-fixtures.ts";
@@ -12,30 +11,28 @@ import { hasNativePeerReceipt } from "#adapters/transcripts/peer-receipt.policy.
 import { createTranscriptAdapter } from "#adapters/transcripts/transcript.adapter.ts";
 import { builtInProfileOf } from "#features/harnesses/configured-profile.policy.ts";
 import type { HarnessProfile } from "#features/harnesses/harness.types.ts";
+import { takeLine } from "#features/seats/_pipe-take.ts";
 import { PIPE_HOLD_MS } from "#features/seats/seat-pipe-input.service.ts";
 import { createSessionBindingRepositoryMemory } from "#features/sessions/session-binding.repository.memory.ts";
-import type { SeatName } from "#kernel/seat-name.ts";
+import { seatNamed } from "#kernel/_seat-names.ts";
+import { episodeIdOf } from "#kernel/episode-id.ts";
 import {
   buildBridgeScene,
   COLD_START_ADVANCE_MS,
+  HELLO,
   SEAT_TOKEN,
   SESSION,
 } from "./_message-channel-bridge-scene.ts";
-import { episodeId } from "./_seats-fixtures.ts";
+import { lineIn } from "./_pipe-inbox-rig.ts";
 import { createMessageChannels } from "./message-channels.ts";
 
 const HOME = "/nonexistent-home";
 const PASTE_END = "\u001b[201~";
 const MESSAGE_ID_KEY = "msg_id";
-/** A message the research seat sends to the session the seat's process runs. */
-const HELLO = { sender: "research", text: "research: hello", session: SESSION } as const;
 /** A session of the seat other than the one its process runs, as one before it. */
-const ANOTHER_SESSION = episodeId(2);
+const ANOTHER_SESSION = episodeIdOf(2);
 
-function channelsFor(
-  pipes: readonly SeatName[],
-  profile: HarnessProfile = builtInProfileOf("claude"),
-): ReturnType<typeof createMessageChannels> {
+function channelsFor(profile: HarnessProfile): ReturnType<typeof createMessageChannels> {
   const observer = hostObserver();
   const sessions = createTranscriptAdapter({
     homeDir: HOME,
@@ -53,22 +50,17 @@ function channelsFor(
     observer,
     pidDomain: hostPidDomain(),
     sessions,
-    isPipeSeat: (seat: SeatName): boolean => pipes.includes(seat),
+    isPipeSeat: () => true,
     processOf: () => undefined,
     envOf: () => ({}),
     harnessOf: (): HarnessProfile => profile,
   });
 }
 
-test("native delivery is pipe-only and requires a configured inbox", () => {
-  const desktop = seatNamed("desktop-session");
-  const terminal = seatNamed("terminal-session");
-  const channels = channelsFor([desktop]);
-  expect([channels.supports(desktop), channels.supports(terminal)]).toEqual([true, false]);
-  const disabled = channelsFor([desktop], { ...builtInProfileOf("claude"), messageChannel: undefined });
+test("native delivery requires a configured inbox", () => {
+  const disabled = channelsFor({ ...builtInProfileOf("claude"), messageChannel: undefined });
   const message = {
-    recipient: desktop,
-    sender: "host",
+    recipient: seatNamed("desktop-session"),
     messageId: "message-1",
     text: "host: hello",
     session: undefined,
@@ -89,7 +81,11 @@ test("verified seatd-pipe bridge delivers over real pipeInputs with peer-origin 
       record: { sessionId: "sess-acp-zero-turn", bridge: "seatd-pipe" },
     });
     scene.clock.advance(COLD_START_ADVANCE_MS);
-    const waitingAsk = scene.pipeInputs.take(scene.seat, { token: SEAT_TOKEN, written: undefined });
+    const waitingAsk = takeLine(scene.pipeInputs, {
+      seat: scene.seat,
+      token: SEAT_TOKEN,
+      written: undefined,
+    });
 
     const refusedPaste = scene.channels.prepare(
       { recipient: scene.seat, messageId: "msg-bad", ...HELLO, text: `bad ${PASTE_END}` },
@@ -104,18 +100,16 @@ test("verified seatd-pipe bridge delivers over real pipeInputs with peer-origin 
     }
     expect(prepared.target).toEqual({ sessionId: "sess-acp-zero-turn" });
     const sending = prepared.send();
-    const taken = await waitingAsk;
-    if (!taken.ok || taken.value === undefined) {
-      throw new Error("expected launcher take to receive the pipeTurn line");
-    }
-    await scene.pipeInputs.take(scene.seat, {
+    const taken = lineIn(await waitingAsk);
+    await takeLine(scene.pipeInputs, {
+      seat: scene.seat,
       token: SEAT_TOKEN,
-      written: taken.value.id,
+      written: taken.id,
       connectionLost: AbortSignal.abort(),
     });
     expect(await sending).toEqual({ kind: "sent" });
 
-    const frame: unknown = JSON.parse(taken.value.line);
+    const frame: unknown = JSON.parse(taken.line);
     expect(frame).toMatchObject({
       type: "user",
       priority: "next",
@@ -126,7 +120,7 @@ test("verified seatd-pipe bridge delivers over real pipeInputs with peer-origin 
       },
     });
     expect(hasNativePeerReceipt(frame, "msg-acp-1")).toBe(true);
-    writeFile(claudeTranscriptPath(home, home, "sess-acp-zero-turn"), `${taken.value.line}\n`);
+    writeFile(claudeTranscriptPath(home, home, "sess-acp-zero-turn"), `${taken.line}\n`);
     expect(scene.sessions.inspectSession(scene.seat).sessionId).toBe("sess-acp-zero-turn");
   });
 });
@@ -141,7 +135,11 @@ test("a message sent to another session of the bridge's pipe seat is refused at 
       record: { sessionId: "sess-acp-another", bridge: "seatd-pipe" },
     });
     scene.clock.advance(COLD_START_ADVANCE_MS);
-    const waitingAsk = scene.pipeInputs.take(scene.seat, { token: SEAT_TOKEN, written: undefined });
+    const waitingAsk = takeLine(scene.pipeInputs, {
+      seat: scene.seat,
+      token: SEAT_TOKEN,
+      written: undefined,
+    });
     const message = { recipient: scene.seat, messageId: "msg-another", ...HELLO, session: ANOTHER_SESSION };
     const prepared = scene.channels.prepare(message, 0);
     if (prepared.kind !== "ready") {
@@ -168,7 +166,8 @@ test("never falls back to pipeTurn for booting or incompatible plain Claude reco
       record: { sessionId: "sess-plain-booting" },
     });
     scene.clock.advance(COLD_START_ADVANCE_MS);
-    await scene.pipeInputs.take(scene.seat, {
+    await takeLine(scene.pipeInputs, {
+      seat: scene.seat,
       token: SEAT_TOKEN,
       written: undefined,
       connectionLost: AbortSignal.abort(),
@@ -177,7 +176,6 @@ test("never falls back to pipeTurn for booting or incompatible plain Claude reco
       scene.channels.prepare(
         {
           recipient: scene.seat,
-          sender: "host",
           messageId: "msg-plain",
           text: "host: hi",
           session: SESSION,

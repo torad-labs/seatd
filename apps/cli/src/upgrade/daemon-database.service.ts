@@ -139,16 +139,12 @@ async function databaseNow(
   return withWorkflowState(paths, decided);
 }
 
-const WORKFLOW_SUFFIX = /workflows\.sqlite$/u;
 async function withWorkflowState(paths: Set<string>, decided: DatabaseNow): Promise<DatabaseNow> {
   const workflowChecks = await Promise.all(
     [...paths].map(async (dbPath) => {
-      const slash = dbPath.lastIndexOf("/");
-      let workflowsPath = "workflows.sqlite";
-      if (slash >= 0) {
-        workflowsPath = `${dbPath.slice(0, slash)}/workflows.sqlite`;
-      }
-      const writer = await writerHandoff(workflowsPath.replace(WORKFLOW_SUFFIX, "workflows.sock"));
+      const folder = dbPath.slice(0, dbPath.lastIndexOf("/"));
+      const workflowsPath = `${folder}/workflows.sqlite`;
+      const writer = await writerHandoff(`${folder}/workflows.sock`);
       const state = await activeLegacyWorkflowsAt(workflowsPath);
       return { path: workflowsPath, state, writer };
     }),

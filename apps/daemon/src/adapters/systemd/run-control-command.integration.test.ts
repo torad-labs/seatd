@@ -17,7 +17,7 @@ const RACE_COMMAND_TIMEOUT_MS = 30_000;
 /**
  * A race case starts three processes per run, so its time is set by how fast this host spawns them.
  * At a load average of 107 on 16 threads, 40 runs took past Bun's default 5 s. The budget is one
- * second a run, well under the 5 s timeout each run's command has of its own.
+ * second a run.
  */
 const RACE_RUN_BUDGET_MS = 1000;
 const RACE_CASE_TIMEOUT_MS: number = RACE_RUNS * RACE_RUN_BUDGET_MS;

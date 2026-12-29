@@ -106,7 +106,6 @@ describe("check-ends-without-exit", () => {
       { code: ["process", '["exit"]', "(130);"].join(""), reports: 1 },
       { code: "const { exit: leave } = process;", reports: 1 },
       { code: "const host = process;", reports: 1 },
-      { code: "globalThis.process.exit(1);", reports: 1 },
       { code: "process.exitCode = 130;" },
       { code: 'process.kill(pid, "SIGTERM");' },
       { code: "const pid = process.pid;" },

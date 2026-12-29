@@ -72,7 +72,7 @@ test("the hook program ends only once agy has all of its session's answer, howev
   await inFolder(async (dir) => {
     const reply = { injectSteps: [{ systemMessage: { systemMessage: "x".repeat(LARGE_CHARS) } }] };
     const listener = listenForHooks(dir, (asked) => asked.answer(reply));
-    const program = `"$0" "$1" --acp-launch-hook "$2" --bound-launch --ask-session`;
+    const program = `"$0" "$1" --acp-launch-hook "$2" --ask-session`;
     const agy = Bun.spawn(["sh", "-c", `${program} | { sleep 1; cat; }`, process.execPath, PIPE_ENTRY, dir], {
       stdin: new Blob([JSON.stringify({ hookEventName: "PreInvocation", conversationId: "conversation-1" })]),
       stderr: "inherit",

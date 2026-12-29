@@ -31,21 +31,7 @@ interface TerminalTurn {
   readonly others: readonly Said[];
 }
 
-type JsonRecord = Record<string, unknown>;
-
-function recordOf(line: string): JsonRecord | undefined {
-  try {
-    const value: unknown = JSON.parse(line);
-    if (typeof value === "object" && value !== null && !Array.isArray(value)) {
-      return Object.fromEntries(Object.entries(value));
-    }
-  } catch (error) {
-    if (!(error instanceof SyntaxError)) {
-      throw error;
-    }
-  }
-  return undefined;
-}
+type JsonRecord = Readonly<Record<string, unknown>>;
 
 /** What somebody said to the program: not a note the program wrote to itself, nor a helper's own conversation. */
 function saidIn(record: JsonRecord): string | undefined {
@@ -113,4 +99,4 @@ function isCopy(record: JsonRecord, seen: Set<string>): boolean {
 }
 
 export type { JsonRecord, Said, TerminalTurn };
-export { addedTo, isCopy, RunningTurn, recordOf, saidIn };
+export { addedTo, isCopy, RunningTurn, saidIn };

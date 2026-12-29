@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import {
+  answerQuestion,
   askPermission,
   barrier,
   callTool,
@@ -11,14 +12,13 @@ import {
   frames,
   type InteractionScene,
   interactionScene,
+  questionIds,
   results,
   say,
   send,
 } from "./_acp-interaction-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
-import type { JsonRecord } from "./acp.types.ts";
 import type { InputFact } from "./acp-interaction.types.ts";
-import { recordField, stringField } from "./acp-json.policy.ts";
 
 /*
  * One whole interaction through the real session, told by the trace in one order with nothing extra: a message seatd
@@ -42,23 +42,9 @@ const RESULTS_AFTER_U = 3;
 const RESULTS_AFTER_N = 4;
 const RESULTS_AFTER_C = 5;
 
-function answerAsk(scene: InteractionScene, count: number): Promise<void> {
-  return waitUntil(() => questionIds(scene).length === count, "Desktop asked").then(() => {
-    scene.stdin.push({
-      type: "control_response",
-      response: Object.fromEntries([
-        ["subtype", "success"],
-        ["request_id", questionIds(scene)[count - 1] ?? ""],
-        ["response", { behavior: "allow" }],
-      ]),
-    });
-  });
-}
-
-function questionIds(scene: InteractionScene): readonly string[] {
-  return frames(scene)
-    .filter((line: JsonRecord) => recordField(line, "request")?.subtype === "can_use_tool")
-    .map((line: JsonRecord) => stringField(line, "request_id") ?? "");
+async function answerAsk(scene: InteractionScene, count: number): Promise<void> {
+  await waitUntil(() => questionIds(scene).length === count, "Desktop asked");
+  answerQuestion(scene, questionIds(scene)[count - 1] ?? "", { behavior: "allow" });
 }
 
 /** A's turn: a permission, progress, a tool, and a split final answer, with B sent later meanwhile. */

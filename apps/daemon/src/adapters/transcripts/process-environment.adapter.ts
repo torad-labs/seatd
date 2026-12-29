@@ -1,16 +1,13 @@
 import type { ProcessFacts } from "@seatd/host/process-facts.port";
 import type {
-  ObservedProcess,
-  OwnedEnvironment,
-  OwnedHarnessEvidence,
-  ProcessObservation,
-  ProcessOwner,
-} from "./process-observation.types.ts";
+  SeatObservedProcess,
+  SeatProcessObservation,
+} from "#features/seats/seat-process-inspection.port.ts";
+import type { OwnedEnvironment, OwnedHarnessEvidence, ProcessOwner } from "./process-observation.types.ts";
 import { knownValue, ProcessReadUnavailableError } from "./process-reads.policy.ts";
 import { isExpectedFsError } from "./transcript-files.ts";
 
 const MAX_ENVIRONMENT_KEYS = 16;
-const ENVIRONMENT_KEY = /^[A-Za-z_][A-Za-z0-9_]*$/u;
 
 interface EnvironmentSnapshot {
   readonly pid: number;
@@ -22,28 +19,12 @@ interface EnvironmentObservation {
   /** Whose environment reads are bounded by the host: never a whole environment past its byte bound. */
   readonly facts: ProcessFacts;
   /** A fresh read of the leader and its direct children, the only processes a selection looks at. */
-  observeHarness(owner: ProcessOwner): ProcessObservation;
-}
-
-function environmentKeys(keys: readonly string[]): readonly string[] {
-  const unique = [...new Set(keys)];
-  if (unique.length > MAX_ENVIRONMENT_KEYS || unique.some((key) => !ENVIRONMENT_KEY.test(key))) {
-    throw new ProcessReadUnavailableError("environment request is outside its bounded path-template keys");
-  }
-  return unique;
-}
-
-function readEnvironment(
-  facts: ProcessFacts,
-  process: ObservedProcess,
-  keys: readonly string[],
-): ReadonlyMap<string, string | undefined> {
-  return knownValue(facts.environment(process.pid, keys));
+  observeHarness(owner: ProcessOwner): SeatProcessObservation;
 }
 
 interface SelectionContext {
   readonly source: EnvironmentObservation;
-  readonly observation: ProcessObservation;
+  readonly observation: SeatProcessObservation;
   readonly owner: ProcessOwner;
   readonly keys: readonly string[];
   readonly evidence: OwnedHarnessEvidence | undefined;
@@ -59,25 +40,21 @@ function selectedProcess(context: SelectionContext): EnvironmentSnapshot {
   if (observation.kind === "unknown") {
     throw new ProcessReadUnavailableError(observation.reason);
   }
-  const processes = new Map(observation.processes.map((process) => [process.pid, process]));
-  const leader = processes.get(owner.pid);
+  const leader = observation.processes.find((process) => process.pid === owner.pid);
   if (leader === undefined) {
     throw new ProcessReadUnavailableError("the leader is absent from its process observation");
   }
-  const from = (process: ObservedProcess): EnvironmentSnapshot => ({
+  const from = (process: SeatObservedProcess): EnvironmentSnapshot => ({
     pid: process.pid,
     identity: process.identity,
-    values: readEnvironment(source.facts, process, keys),
+    values: knownValue(source.facts.environment(process.pid, keys)),
   });
   const launched = from(leader);
   if (evidence === undefined || (evidence.isCandidate(leader) && evidence.matches(leader, launched.values))) {
     return launched;
   }
-  const matches = leader.children.flatMap((pid): EnvironmentSnapshot[] => {
-    const child = processes.get(pid);
-    if (child === undefined) {
-      throw new ProcessReadUnavailableError("the harness descendant is outside the owned observation");
-    }
+  const children = observation.processes.filter((process) => process !== leader);
+  const matches = children.flatMap((child): EnvironmentSnapshot[] => {
     if (!evidence.isCandidate(child)) {
       return [];
     }
@@ -98,24 +75,6 @@ function selectedProcess(context: SelectionContext): EnvironmentSnapshot {
     throw new ProcessReadUnavailableError("transcript descriptor evidence is unavailable");
   }
   return matches[0] ?? launched;
-}
-
-function sameEnvironment(
-  before: ReadonlyMap<string, string | undefined>,
-  after: ReadonlyMap<string, string | undefined>,
-): boolean {
-  return (
-    before.size === after.size &&
-    [...before].every(([key, value]) => after.has(key) && after.get(key) === value)
-  );
-}
-
-function sameSnapshot(before: EnvironmentSnapshot, after: EnvironmentSnapshot): boolean {
-  return (
-    before.pid === after.pid &&
-    before.identity === after.identity &&
-    sameEnvironment(before.values, after.values)
-  );
 }
 
 function snapshot(
@@ -147,14 +106,17 @@ export function resolveOwnedEnvironment(
   },
 ): OwnedEnvironment {
   try {
-    const keys = environmentKeys(options.requested);
+    const keys = options.requested;
+    if (keys.length > MAX_ENVIRONMENT_KEYS) {
+      throw new ProcessReadUnavailableError("environment request is past its budget of path-template keys");
+    }
     const seen = snapshot(source, owner, keys, options.evidence);
     return {
       kind: "resolved",
       values: seen.values,
       isCurrent: (): boolean => {
         try {
-          return sameSnapshot(seen, snapshot(source, owner, keys, options.evidence));
+          return Bun.deepEquals(seen, snapshot(source, owner, keys, options.evidence));
         } catch (error) {
           if (error instanceof ProcessReadUnavailableError || isExpectedFsError(error)) {
             return false;

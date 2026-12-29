@@ -1,3 +1,4 @@
+import { messageOf } from "@seatd/protocol/thrown-error";
 import { listRowIdsSync } from "../adapters/host-files/launch-carry-files.adapter.ts";
 import {
   readLaunchBindingSync,
@@ -9,7 +10,6 @@ import { DOUBT_WORDS, doubtOf, ownerIn, rowIn, rowOfRead } from "./acp-carried-r
 import type { CarriedRowRecord } from "./acp-carried-records.policy.ts";
 import { recalledIn, refuseLaunch } from "./acp-carried-refusals.adapter.ts";
 import { eachBatch } from "./acp-carried-turns.adapter.ts";
-import { describeError } from "./acp-error.policy.ts";
 import { type LaunchOwnership, launchOwnershipOf } from "./acp-launch-owner.policy.ts";
 import { launchNameOfTask } from "./acp-launch-witness.policy.ts";
 
@@ -61,11 +61,6 @@ interface Claim {
   readonly tokens: readonly string[];
   /** What is recorded under the row's name cannot be one launch of its invocation alone. */
   readonly isContradicted: boolean;
-}
-
-/** What is gathered of a folder's claims while its rows are read. */
-interface Tally {
-  readonly claims: Claim[];
 }
 
 /**
@@ -150,7 +145,7 @@ function claimIn(dir: string, row: CarriedRowRecord): Claim | "unknown" {
  */
 function tallyClaim(
   runtime: Runtime,
-  tally: Tally,
+  tally: Claim[],
   claimed: { readonly kept: KeptFolder; readonly row: CarriedRowRecord },
 ): void {
   const { kept, row } = claimed;
@@ -158,20 +153,20 @@ function tallyClaim(
   try {
     claim = claimIn(kept.dir, row);
   } catch (error: unknown) {
-    runtime.options.log(`seatd-pipe: a carried launch could not be read (${describeError(error)})`);
+    runtime.options.log(`seatd-pipe: a carried launch could not be read (${messageOf(error)})`);
   }
   if (claim === "unknown") {
     markUnproven(runtime, kept, "what a row of it waits for its launch by could not be read whole");
     return;
   }
-  tally.claims.push(claim);
+  tally.push(claim);
 }
 
 /**
  * Holds one row of the folder to what the translator knows of it, and adds its claim. The record is read now: only a
  * record that is there and is what the translator recorded leaves the folder as it was.
  */
-function tallyRow(runtime: Runtime, kept: KeptFolder, tally: Tally, rowId: string): void {
+function tallyRow(runtime: Runtime, kept: KeptFolder, tally: Claim[], rowId: string): void {
   const member = kept.members.get(rowId);
   const read = rowIn(kept, rowId);
   const doubt = doubtOf(member, read);
@@ -201,14 +196,14 @@ function claimantOf(row: CarriedRowRecord): string {
  * the one record of that (`refuseLaunch`), as is every launch the folder already records so. The rows lost with the
  * folder's connection lay their claims too: nothing records them, and what they were shown as is still a claim.
  */
-function settled(runtime: Runtime, kept: KeptFolder, tally: Tally): Claims {
+function settled(runtime: Runtime, kept: KeptFolder, tally: Claim[]): Claims {
   for (const lost of runtime.lost.values()) {
     if (lost.dir === kept.dir) {
       tallyClaim(runtime, tally, { kept, row: lost.row });
     }
   }
   const claimants = new Map<string, Set<string>>();
-  for (const claim of tally.claims) {
+  for (const claim of tally) {
     for (const token of claim.tokens) {
       const laying = claimants.get(token) ?? new Set<string>();
       claimants.set(token, laying);
@@ -249,7 +244,7 @@ function claimsNow(runtime: Runtime, kept: KeptFolder): Claims {
   if (kept.isUnproven) {
     return { isComplete: false };
   }
-  const tally: Tally = { claims: [] };
+  const tally: Claim[] = [];
   for (const rowId of rowIdsOf(runtime, kept)) {
     tallyRow(runtime, kept, tally, rowId);
   }
@@ -261,7 +256,7 @@ async function claimsInTurns(runtime: Runtime, kept: KeptFolder): Promise<Claims
   if (kept.isUnproven) {
     return { isComplete: false };
   }
-  const tally: Tally = { claims: [] };
+  const tally: Claim[] = [];
   await eachBatch(rowIdsOf(runtime, kept), (rowIds): boolean => {
     for (const rowId of rowIds) {
       tallyRow(runtime, kept, tally, rowId);
@@ -327,7 +322,7 @@ function isRefused(runtime: Runtime, kept: KeptFolder, row: CarriedRowRecord): b
       claim === "unknown" || claim.isContradicted || claim.tokens.some((token) => kept.disputed.has(token))
     );
   } catch (error: unknown) {
-    runtime.options.log(`seatd-pipe: a carried launch could not be read (${describeError(error)})`);
+    runtime.options.log(`seatd-pipe: a carried launch could not be read (${messageOf(error)})`);
     return true;
   }
 }

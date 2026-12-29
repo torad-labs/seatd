@@ -5,15 +5,14 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync,
 import { resolve } from "node:path";
 import { register } from "../.splice/mods/research/hooks/register.ts";
 import { choose } from "../.seatd/workflows/research-policy.ts";
-import { finalReceipt, readerDigest } from "../.seatd/workflows/research-checks.ts";
 
 const seatd = realpathSync(process.argv[2]);
 const archive = process.argv[3] && process.argv[3] !== "--failed-final" && realpathSync(process.argv[3]);
 const place = mkdtempSync(realpathSync("/tmp") + "/rw-");
-const root = place + "/s", bin = place + "/bin", repo = place + "/repo";
+const root = place + "/s", repo = place + "/repo";
 const source = resolve(import.meta.dir, "..");
 const env = {
-  PATH: bin + ":" + seatd + ":" + process.env.PATH, HOME: place, XDG_STATE_HOME: place + "/state",
+  PATH: seatd + ":" + process.env.PATH, HOME: place, XDG_STATE_HOME: place + "/state",
   SEATD_ROOT: root, SEATD_TERMINAL_HOLDER: "off", SPLICE_PROJECT_ROOT: repo,
   SEATD_MANAGED_LAUNCHER: seatd + "/seatd-pipe",
   ...(process.env.XDG_RUNTIME_DIR && { XDG_RUNTIME_DIR: process.env.XDG_RUNTIME_DIR }),
@@ -37,8 +36,8 @@ function python(code: string) {
   assert.equal(run.exitCode, 0, run.stderr.toString());
   return run.stdout.toString().trim();
 }
-function start(entry: string) {
-  const child = Bun.spawn([seatd + "/seatd-" + entry], {
+function startDaemon() {
+  const child = Bun.spawn([seatd + "/seatd-daemon"], {
     cwd: place, env, stdin: "ignore", stdout: "ignore", stderr: "inherit",
   });
   children.push(child);
@@ -52,9 +51,9 @@ function seatdWorkflow(...args: string[]) {
 }
 
 // Subscribe before reading, including at startup and across an atomic file replacement.
-function when<T>(description: string, read: () => T | undefined, folder = root): Promise<T> {
+function when<T>(description: string, read: () => T | undefined): Promise<T> {
   return new Promise((resolve, reject) => {
-    const watcher = watch(folder, () => check(false));
+    const watcher = watch(root, () => check(false));
     const limit = setTimeout(() => check(true), 30_000);
     function finish(error?: unknown, value?: T) {
       clearTimeout(limit);
@@ -74,7 +73,7 @@ function when<T>(description: string, read: () => T | undefined, folder = root):
 }
 
 try {
-  for (const dir of [root, repo, bin]) mkdirSync(dir, { mode: 0o700 });
+  for (const dir of [root, repo]) mkdirSync(dir, { mode: 0o700 });
   for (const path of ["scripts", ".seatd"]) cpSync(source + "/" + path, repo + "/" + path, { recursive: true });
   writeFileSync(place + "/.cutover-test", "");
   for (const applet of ["seatd", "seatd-pipe", "seatd-daemon"]) {
@@ -99,28 +98,7 @@ try {
     console.log("legacy fixture cases:", cases.length);
   }
   const protocol_path = python("fixture(root); print(PROTOCOL)");
-  if (!process.argv.includes("--failed-final")) {
-    const delegated = place + "/delegated";
-    cpSync(repo + "/scripts", delegated + "/scripts", { recursive: true });
-    const expected = JSON.parse(python(
-      'root = root.parent / "delegated"; fixture(root); ' +
-      'rule = "research/review-policy/" + FIXTURE_EXP_ID.partition("/")[0] + ".json"; ' +
-      '(root / rule).parent.mkdir(); (root / rule).write_text(json.dumps(dict(human_review="delegated", ' +
-      'from_experiment=1, require_human=[], authority="Test delegation"))); commit(root, rule); ' +
-      'print(json.dumps(framing(root, PROTOCOL, {})[1])); ' +
-      'path = rt.completion_path(signals.signals_dir_for_experiment(root, FIXTURE_EXP_ID), CHANNEL); ' +
-      'path.write_text(json.dumps(dict(completion_channel=CHANNEL, ok=True, mode="room")))'));
-    const settings = { root: delegated, protocol: protocol_path, state: env.XDG_STATE_HOME, reader: readerDigest(delegated) };
-    const turn = { channel: python("print(CHANNEL)"), next_step: "", evidence: "" };
-    const read = () => finalReceipt({ inputs: [settings, turn, {}, expected] });
-    assert.equal((await read()).output.ok, true);
-    python('root = root.parent / "delegated"; p = root / PROTOCOL; ' +
-      'p.write_text(p.read_text().replace("Synthetic hypotheses", "Changed hypotheses")); ' +
-      'assert not framing(root, PROTOCOL, {})[0]["human_decision_pending"]');
-    assert.equal((await read()).output.ok, false);
-    console.log("unchanged delegated receipt accepted; changed protocol refused");
-  }
-  start("daemon");
+  startDaemon();
   await when("seatd socket", () => existsSync(root + "/seatd.sock") ? true : undefined);
 
   const first = await tool("start", { protocol_path });
@@ -213,14 +191,10 @@ try {
   const waitingFinal = await tool("status");
   assert.equal(waitingFinal.status, "running", "done with an outstanding supervisor must not end the run");
   assert.equal(waitingFinal.pending, "final-receipt");
-
-  writeFileSync(receiptFile, JSON.stringify({
-    request: waitingFinal.request,
-    application: "final-1",
-    outcome: "final-receipt.done",
-    fields: { ok },
-  }));
-  seatdWorkflow("answer", restored.id, receiptFile);
+  const waitingSupervisor = await tool("resume");
+  assert.equal(waitingSupervisor.pending, "final-receipt");
+  writeFileSync(waitingSupervisor.waiting_for, JSON.stringify({ completion_channel: finalChannel, ok, mode: "room" }));
+  await tool("resume");
 
   const after = await tool("history");
   assert.equal(after.status, ok ? "end" : "abort");

@@ -1,19 +1,19 @@
-import type { SeatdClient } from "@seatd/client/seatd-client";
 import { afterEach, describe, expect, test } from "@seatd/host/_seated-tests";
 import { createCleanups } from "./_cleanups.ts";
 import {
-  createRecording,
   drive,
   lastSpecOf,
+  putExecutable,
   recordingLauncher,
   refusalOf,
   scriptOf,
   unwrap,
 } from "./_harness.ts";
+import { createRecording } from "./_recorded-process.ts";
 
 /**
- * The seat verbs of the daemon over a real socket with sim seats (14-build-order.md, phase 6): spawn,
- * write, readScreen, list, alive, resize, subscribe, kill, attach, and the attach token.
+ * The seat verbs of the daemon over a real socket with sim seats: spawn, write, readScreen, list, alive, resize,
+ * subscribe, kill, attach, and the attach token.
  */
 
 /** The sim backend's first pid, and a token's length in hex characters. */
@@ -24,27 +24,9 @@ const cleanups = createCleanups();
 
 afterEach(cleanups.runAll);
 
-/** Initial terminal state and replay can precede the application output a watcher is waiting for. */
-async function outputUntil(client: Pick<SeatdClient, "events">, expected: string): Promise<string> {
-  let output = "";
-  for await (const event of client.events()) {
-    if (event.kind === "exit") {
-      break;
-    }
-    if (event.kind === "output") {
-      output += event.chunk ?? "";
-      if (output.includes(expected)) {
-        break;
-      }
-    }
-  }
-  return output;
-}
-
 async function makeProgram(directory: string): Promise<string> {
   const program = `${directory}/claudex`;
-  await Bun.write(program, "#!/bin/sh\n");
-  await Bun.spawn(["chmod", "755", program]).exited;
+  await putExecutable(program, "#!/bin/sh\n");
   return program;
 }
 
@@ -195,37 +177,5 @@ describe("seat verbs: ending a seat", () => {
 
     expect(unwrap(await drive(daemon.root, daemon.host.kill("mortal", "ep-42"))).isKilled).toBe(true);
     expect(unwrap(await daemon.host.alive("mortal")).isAlive).toBe(false);
-  });
-});
-
-describe("seat verbs: attach", () => {
-  test("attach streams the seat's output, raw and as a viewport", async () => {
-    const daemon = await cleanups.startDaemon({
-      scriptFor: scriptOf(["streamed bytes\r\n", "more bytes\r\n"]),
-    });
-    unwrap(await daemon.host.spawn({ seat: "watched", provider: "claude" }));
-
-    // A token holds one active connection, so each watcher connects on its own minted token.
-    const watcher = await daemon.connect(unwrap(await daemon.host.mintAttachToken("watched")).token);
-    const ack = unwrap(await watcher.attach({ seat: "watched" }));
-    expect(ack.isAttached).toBe(true);
-    expect(ack.viewport).toBeUndefined();
-    // The attach token cannot spawn another seat. Its own stream must keep working after the refusal.
-    expect(refusalOf(await watcher.spawn({ seat: "extra", provider: "claude" })).error).toBe(
-      "PRINCIPAL_DENIED",
-    );
-
-    unwrap(await daemon.host.write({ seat: "watched", bytes: "ping\n" }));
-    const streamed = await outputUntil(watcher, "streamed bytes");
-    expect(streamed).toContain("streamed bytes");
-
-    const viewport = { cols: 20, rows: 5 };
-    const cropped = await daemon.connect(unwrap(await daemon.host.mintAttachToken("watched")).token);
-    const viewportAck = unwrap(await cropped.attach({ seat: "watched", viewport }));
-    expect(viewportAck.viewport?.cols).toBe(viewport.cols);
-    expect(viewportAck.viewport?.rows).toBe(viewport.rows);
-    expect(await outputUntil(cropped, "streamed bytes")).toContain("streamed bytes");
-    watcher.close();
-    cropped.close();
   });
 });

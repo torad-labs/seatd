@@ -9,7 +9,6 @@ import {
   gone,
   home,
   inspect,
-  isThere,
   LIMIT,
   launchOf,
   once,
@@ -17,6 +16,7 @@ import {
   pidIn,
   SEAT,
 } from "./_managed-restore.ts";
+import { isRunning } from "./_real-holder.ts";
 
 /* What ends a managed session that comes back for good (docs/managed-pipes.md). */
 
@@ -53,7 +53,7 @@ test(
     // The caller has not heard of the second one.
     await settle(host, first.episode);
     await settle(host, first.episode);
-    expect(isThere(await pidIn(second, "launcher.pid"))).toBe(false);
+    expect(await isRunning(await pidIn(second, "launcher.pid"))).toBe(false);
     expect(await inspect(host)).toMatchObject({ source: second.source, status: "settled" });
 
     const key = "waits";

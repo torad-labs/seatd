@@ -1,7 +1,9 @@
+import { messageOf } from "@seatd/protocol/thrown-error";
 import type { AgyState, CatalogToolFile } from "../adapters/agy-state/agy-state.adapter.ts";
 import { realPathOf } from "../adapters/host-files/real-path.adapter.ts";
 import { replacePrivateFileSync } from "../adapters/host-files/replace-file.adapter.ts";
 import type { TurnUsage } from "./acp.types.ts";
+import { safeIdOf } from "./acp-args.policy.ts";
 import type {
   AgyCatalogServer,
   AgyCatalogTool,
@@ -10,11 +12,11 @@ import type {
   MemoryFileText,
   TaskPrinted,
 } from "./acp-context.types.ts";
-import { describeError, errorCode } from "./acp-error.policy.ts";
 import { isJsonRecord, numberField, stringField } from "./acp-json.policy.ts";
 import { agyCatalogNameOf } from "./acp-mcp-status.policy.ts";
 import { isInsideFolder } from "./acp-memory.policy.ts";
 import { parseAgyTranscriptHead, parseAgyTranscriptUsage } from "./acp-transcript.policy.ts";
+import { readBoundedFile } from "./acp-workspace-trust.adapter.ts";
 
 /*
  * Bun-native reads behind `get_context_usage` on `seatd-pipe --agy`: the head of `agy`'s transcript, `agy`'s MCP
@@ -28,8 +30,6 @@ const TASK_LOG_TAIL_BYTES = 8192;
 const CUT_CHARACTER = /^\uFFFD+/u;
 const MAX_RULE_FILE_BYTES = 262_144;
 const MAX_BASELINE_BYTES = 4096;
-const SAFE_ID_PATTERN = /[^a-zA-Z0-9._-]/gu;
-const UNREADABLE_FILE_CODES = new Set(["ENOENT", "ENOTDIR", "EISDIR", "EACCES", "EPERM"]);
 const decoder = new TextDecoder();
 
 async function readAgyTranscriptHead(
@@ -109,23 +109,6 @@ async function readAgyCatalog(
   return servers.filter((server) => server !== undefined);
 }
 
-async function readText(path: string, maxBytes: number): Promise<string | undefined> {
-  try {
-    const file = Bun.file(path);
-    const stat = await file.stat();
-    if (!stat.isFile() || stat.size > maxBytes) {
-      return undefined;
-    }
-    return await file.slice(0, maxBytes).text();
-  } catch (error: unknown) {
-    const code = errorCode(error);
-    if (code !== undefined && UNREADABLE_FILE_CODES.has(code)) {
-      return undefined;
-    }
-    throw error;
-  }
-}
-
 async function readProjectRule(
   agy: AgyState,
   path: string,
@@ -135,7 +118,7 @@ async function readProjectRule(
   if (real === undefined || !isInsideFolder(real, realCwd)) {
     return undefined;
   }
-  const text = await readText(real, MAX_RULE_FILE_BYTES);
+  const text = await readBoundedFile(real, MAX_RULE_FILE_BYTES);
   if (text !== undefined && text.trim().length > 0) {
     return { path, type: "Project", text };
   }
@@ -161,13 +144,13 @@ async function readAgyRuleFiles(agy: AgyState, cwd: string): Promise<readonly Me
 
 function createContextBaselineStore(sessionsDir: string | undefined): ContextBaselineStore {
   const pathOf = (agySessionId: string): string =>
-    `${sessionsDir}/acp-context-${agySessionId.replace(SAFE_ID_PATTERN, "_")}.json`;
+    `${sessionsDir}/acp-context-${safeIdOf(agySessionId)}.json`;
   return {
     read: async (agySessionId: string): Promise<number | undefined> => {
       if (sessionsDir === undefined || agySessionId.length === 0) {
         return undefined;
       }
-      const text = await readText(pathOf(agySessionId), MAX_BASELINE_BYTES);
+      const text = await readBoundedFile(pathOf(agySessionId), MAX_BASELINE_BYTES);
       try {
         const parsed: unknown = JSON.parse(text ?? "null");
         if (isJsonRecord(parsed)) {
@@ -193,7 +176,7 @@ function createContextBaselineStore(sessionsDir: string | undefined): ContextBas
       } catch (error: unknown) {
         // A baseline that cannot be kept is measured again from the transcript head.
         process.stderr.write(
-          `seatd-pipe: could not save context baseline for ${agySessionId}: ${describeError(error)}\n`,
+          `seatd-pipe: could not save context baseline for ${agySessionId}: ${messageOf(error)}\n`,
         );
       }
       return Promise.resolve();

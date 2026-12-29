@@ -3,13 +3,18 @@ import { readSeatInfoResult } from "@seatd/protocol/verb-seat-info";
 import { ISOLATED_SPAWN, ISOLATION_RECONCILE, ISOLATION_STATUS } from "@seatd/protocol/verb-spawn-isolated";
 import { createSeatScopesMemory } from "#features/seats/seat-scopes.memory.ts";
 import type { TerminalHolderMemory } from "#features/seats/terminal-holder.memory.ts";
-import type { HolderEvents, TerminalSpawn } from "#features/seats/terminal-holder.port.ts";
 import { parseScopeName } from "#kernel/scope-name.ts";
-import { awaitSeatGone, awaitValue } from "./_awaits.ts";
+import { awaitAlive, awaitValue } from "./_awaits.ts";
 import { createCleanups } from "./_cleanups.ts";
 import { type BootedDaemon, drive, refusalOf, unwrap } from "./_harness.ts";
 import { resource } from "./_isolation.ts";
-import { memoryHolder, memoryHolderRig, pauseHolderSpawns, terminalOf } from "./_memory-holder-rig.ts";
+import {
+  interceptSpawns,
+  memoryHolder,
+  memoryHolderRig,
+  pauseHolderSpawns,
+  terminalOf,
+} from "./_memory-holder-rig.ts";
 
 const cleanups = createCleanups();
 afterEach(cleanups.runAll);
@@ -88,7 +93,7 @@ test("a live native owner can be stopped even when admission would stall on a su
     gate.resolve();
     expect(refusalOf(await collision).error).toBe("SPAWN_FAILED");
     expect(unwrap(stopped).isKilled).toBe(true);
-    await awaitSeatGone(daemon, seat, { what: "native seat exited" });
+    await awaitAlive(daemon, seat, { isAlive: false });
     expect(terminal.isOpen).toBe(false);
   } finally {
     gate.resolve();
@@ -170,34 +175,21 @@ test("an isolated seat's output log goes on across a daemon restart", async () =
 
 // The holder is an edge: keep a syntactically valid tag but return the wrong owner on takeover.
 function changeHeldIdentity(holder: TerminalHolderMemory): void {
-  const { connect, identity } = holder;
-  holder.connect = async (events: HolderEvents): ReturnType<TerminalHolderMemory["connect"]> => {
-    const connected = await connect(events);
-    if (!connected.ok) {
-      return connected;
+  const { identity } = holder;
+  interceptSpawns(holder, (spawn, request) => {
+    const { tag } = request;
+    if (tag === null || typeof tag !== "object" || Array.isArray(tag)) {
+      throw new Error("missing tag");
     }
-    const connection = connected.value;
-    return {
-      ...connected,
-      value: {
-        ...connection,
-        spawn(request: TerminalSpawn): ReturnType<typeof connection.spawn> {
-          const { tag } = request;
-          if (tag === null || typeof tag !== "object" || Array.isArray(tag)) {
-            throw new Error("missing tag");
-          }
-          if (holder.identity.instance !== identity.instance) {
-            return connection.spawn(request);
-          }
-          expect(tag).toHaveProperty("kind", "isolated");
-          expect(tag).not.toHaveProperty("token");
-          expect(tag).not.toHaveProperty("env");
-          expect(tag).not.toHaveProperty("launch");
-          return connection.spawn({ ...request, tag: { ...tag, seat: "other" } });
-        },
-      },
-    };
-  };
+    if (holder.identity.instance !== identity.instance) {
+      return spawn(request);
+    }
+    expect(tag).toHaveProperty("kind", "isolated");
+    expect(tag).not.toHaveProperty("token");
+    expect(tag).not.toHaveProperty("env");
+    expect(tag).not.toHaveProperty("launch");
+    return spawn({ ...request, tag: { ...tag, seat: "other" } });
+  });
 }
 
 test("mismatched holder identity quarantines only that life, not a native seat reusing its id", async () => {

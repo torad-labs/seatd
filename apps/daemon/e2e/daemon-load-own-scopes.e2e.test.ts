@@ -8,11 +8,11 @@ import {
 } from "./_plain-daemon.ts";
 
 /*
- * A daemon counts against its seat limit, and names in a capacity refusal, only the seat scopes its own root
- * started; a scope whose name says nothing of its root counts for the daemon of the default root alone
- * (19-contracts.md, sections 10.2 and 10.4). Every daemon is an isolated one started from source on a place of its
- * own under /tmp. The machine's other seat scopes stay live meanwhile, and none of them is counted by a daemon of a
- * private root either. The test stops only the scopes it started.
+ * A daemon counts against its seat limit, and names in a capacity refusal, only the seat scopes its own root started;
+ * a scope whose name says nothing of its root counts for the daemon of the default root alone. Every daemon is an
+ * isolated one started from source on a place of its own under /tmp. The machine's other seat scopes stay live
+ * meanwhile, and none of them is counted by a daemon of a private root either. The test stops only the scopes it
+ * started.
  */
 
 const SLEEPER = ["-c", "exec sleep 900"];
@@ -26,11 +26,6 @@ const POLL_MS = 100;
 const TEST_MS = 90_000;
 const HEX_DIGITS = 8;
 const CGROUP_SEGMENT_BREAK = /[/\n]/u;
-
-interface Seat {
-  readonly name: string;
-  readonly scope: string;
-}
 
 const started: string[] = [];
 const daemons: PlainDaemon[] = [];
@@ -93,7 +88,7 @@ async function placeOf(kind: "private" | "default"): Promise<PlainPlace> {
 async function spawn(
   daemon: PlainDaemon,
   seat: { readonly name: string; readonly args: readonly string[] },
-): Promise<{ readonly seat?: Seat; readonly refusal?: string }> {
+): Promise<{ readonly scope?: string; readonly refusal?: string }> {
   const spawned = await daemon.host.spawn({
     seat: seat.name,
     provider: "/bin/sh",
@@ -105,15 +100,20 @@ async function spawn(
   }
   const scope = await scopeOf(spawned.value.pid);
   started.push(scope);
-  return { seat: { name: seat.name, scope } };
+  return { scope };
 }
 
-async function admitted(daemon: PlainDaemon, name: string, args: readonly string[] = SLEEPER): Promise<Seat> {
-  const { seat, refusal } = await spawn(daemon, { name, args });
-  if (seat === undefined) {
+/** The scope of a seat that must be admitted. */
+async function admitted(
+  daemon: PlainDaemon,
+  name: string,
+  args: readonly string[] = SLEEPER,
+): Promise<string> {
+  const { scope, refusal } = await spawn(daemon, { name, args });
+  if (scope === undefined) {
     throw new Error(`${name} was refused: ${refusal}`);
   }
-  return seat;
+  return scope;
 }
 
 /** The words of a seat's refusal for capacity; a seat admitted, or refused for anything else, fails the test. */
@@ -167,7 +167,7 @@ test(
   "a daemon limited to 2 starts 2 while another root runs 3, and its refusal names none of the other root's scopes",
   async () => {
     const other = await daemonOn(await placeOf("private"), OTHER_SEATS + 1);
-    const theirs: Seat[] = [];
+    const theirs: string[] = [];
     for (let index = 0; index < OTHER_SEATS; index += 1) {
       theirs.push(await admitted(other, `other-${index}`));
     }
@@ -175,7 +175,7 @@ test(
     await admitted(limited, "own-0");
     await admitted(limited, "own-1");
     const refusal = await refused(limited, "own-2");
-    expect(scopesNamedIn(refusal).filter((scope) => theirs.some((seat) => seat.scope === scope))).toEqual([]);
+    expect(scopesNamedIn(refusal).filter((scope) => theirs.includes(scope))).toEqual([]);
     // The other root's daemon still has a place of its own beside the limited one's two.
     await admitted(other, `other-${OTHER_SEATS}`);
   },
@@ -192,8 +192,8 @@ test(
     const next = await daemonOn(place, LIMIT);
     await admitted(next, "new-0");
     const refusal = await refused(next, "new-1");
-    expect(scopesNamedIn(refusal)).toEqual([survivor.scope]);
-    await Bun.spawn(["systemctl", "--user", "stop", survivor.scope]).exited;
+    expect(scopesNamedIn(refusal)).toEqual([survivor]);
+    await Bun.spawn(["systemctl", "--user", "stop", survivor]).exited;
     await admitted(next, "new-2");
   },
   TEST_MS,

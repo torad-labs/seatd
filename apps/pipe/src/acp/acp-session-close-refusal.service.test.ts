@@ -13,8 +13,9 @@ import {
 } from "./_acp-fake.ts";
 import { createFakeAgy, ROSTER_RESULT, updateOf } from "./_acp-fake-connection.ts";
 import { createFakeWakeupWatch } from "./_acp-fake-stores.ts";
+import { repliesTo } from "./_acp-stop-connection-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
-import type { AgentAnswer, JsonRecord } from "./acp.types.ts";
+import type { AgentAnswer } from "./acp.types.ts";
 
 /*
  * Desktop asks for an effort as `agy` is lost in the middle of a turn, the `agy` started for it refuses the effort, and
@@ -113,13 +114,6 @@ test("the same effort, whose read ends after the close stopped waiting for it, a
  * session. The first is answered with agy's refusal. The second was asked of no `agy` yet: Close tells Desktop it was
  * cut short, since nothing tried it and failed, so the first one's refusal is not its reason.
  */
-
-function repliesTo(emitted: readonly JsonRecord[], requestId: string): readonly JsonRecord[] {
-  return emitted.filter(
-    (line: JsonRecord): boolean =>
-      line.type === "control_response" && findControlReply([line], requestId) !== undefined,
-  );
-}
 
 test("an effort line sent again under its id, still unanswered at the close, is not given the first one's refusal", async () => {
   const { harness, stdin, clock, running, release } = await refusedWhileTakenIn();

@@ -75,7 +75,3 @@ export function choose(facts: Facts, memory: Memory) {
   const brief = lines.filter(Boolean).join("\n");
   return { outcome: "wake", output: { memory: { woke_at_progress: facts.progress, stalled }, reason, brief, channels, wait_ids } };
 }
-
-export function decide({ inputs: [facts, previous] }: { inputs: [Facts, Memory] }) {
-  return choose(facts, previous);
-}

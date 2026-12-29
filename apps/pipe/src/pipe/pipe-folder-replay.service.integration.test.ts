@@ -1,6 +1,5 @@
 import { expect, test } from "bun:test";
 import { wireObject } from "../acp/acp-json.policy.ts";
-import { pipeBindings } from "../composition/pipe-bindings.ts";
 import { asDesktop } from "./_pipe-desktop.ts";
 import { inScene, PROGRAM, until } from "./_pipe-scene.ts";
 import { acceptSwitch, cliArgv, switchPlan, wireHost } from "./_pipe-switch-scene.ts";
@@ -39,7 +38,7 @@ test("a granted or launch folder whose link moved after the grant is not given t
   };
   await inScene({ pipeSpawn: switchPlan(PROGRAM, ARGS) }, async ({ daemon, host, deps }) => {
     wireHost(host);
-    const desktop = asDesktop(deps, { session: DESKTOP_SESSION, bridge: pipeBindings.process.desktop });
+    const desktop = asDesktop(deps, { session: DESKTOP_SESSION });
     host.send(`${GRANT}\n${INITIALIZE}\n`);
     const running = runPipe(cliArgv(daemon.root, PROGRAM, ARGS), { ...desktop.deps, realPlaceOf });
     await until(() => daemon.reports().length === 1, "program started");

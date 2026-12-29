@@ -66,18 +66,22 @@ function readChunk(state: DiscoveryReader, chunk: Uint8Array): JsonRecord | unde
   return undefined;
 }
 
-/** Reads just the matching reply; leaving the stream iterator cancels later SSE events. */
-async function readMcpRpc(response: Response, id: JsonValue | undefined): Promise<JsonRecord | undefined> {
-  if (id === undefined || response.body === null) {
-    return undefined;
-  }
-  const state: DiscoveryReader = {
+function readerOf(response: Response, id: JsonValue | undefined): DiscoveryReader {
+  return {
     id,
     decoder: new TextDecoder(),
     isSse: response.headers.get("content-type")?.toLowerCase().startsWith(EVENT_CONTENT_TYPE) === true,
     buffer: "",
     bytes: 0,
   };
+}
+
+/** Reads just the matching reply; leaving the stream iterator cancels later SSE events. */
+async function readMcpRpc(response: Response, id: JsonValue | undefined): Promise<JsonRecord | undefined> {
+  if (id === undefined || response.body === null) {
+    return undefined;
+  }
+  const state = readerOf(response, id);
   for await (const chunk of response.body) {
     const reply = readChunk(state, chunk);
     if (reply !== undefined) {
@@ -100,13 +104,7 @@ function observeMcpRpc(
   if (!response.ok || response.body === null) {
     return response;
   }
-  const state: DiscoveryReader = {
-    id,
-    decoder: new TextDecoder(),
-    buffer: "",
-    bytes: 0,
-    isSse: response.headers.get("content-type")?.toLowerCase().startsWith(EVENT_CONTENT_TYPE) === true,
-  };
+  const state = readerOf(response, id);
   let done = false;
   function inspect(read: () => JsonRecord | undefined): void {
     if (done) {

@@ -1,5 +1,6 @@
 import {
   argumentsOf,
+  hasControlCharacter,
   requireStringField,
   strictOptionalBooleanField,
   strictOptionalStringArrayField,
@@ -11,22 +12,6 @@ import { malformed, ok, type ParseResult } from "./protocol-result.ts";
 import { parseGroupField } from "./seat-placement.ts";
 import { launchArguments } from "./verbs-spawn-labels.ts";
 import { parseWorkLabelFields, type WorkLabelFields } from "./work-label.ts";
-
-/** The last C0 control character's code, U+001F. */
-const LAST_C0_CONTROL_CODE = 0x1f;
-/** DEL's code, U+007F. */
-const DELETE_CODE = 0x7f;
-
-/** A session id is rejected on a C0 control character or DEL, whatever it would resume. */
-function hasControlCharacter(value: string): boolean {
-  for (let index = 0; index < value.length; index += 1) {
-    const code = value.charCodeAt(index);
-    if (code <= LAST_C0_CONTROL_CODE || code === DELETE_CODE) {
-      return true;
-    }
-  }
-  return false;
-}
 
 /** A session id that is not a string is refused before its characters are looked at. */
 function optionalSessionIdField(args: JsonObject, key: string): ParseResult<string | undefined> {
@@ -203,9 +188,9 @@ export function parseStart(args: JsonObject | undefined): ParseResult<StartArgum
     return launch;
   }
   const present = launch.value;
-  const env = stringRecordField(present, "env");
-  if (!env.ok) {
-    return env;
+  const environment = declareEnvironment(present);
+  if (!environment.ok) {
+    return environment;
   }
   const seat = requireStringField(present, "seat");
   if (!seat.ok) {
@@ -239,12 +224,8 @@ export function parseStart(args: JsonObject | undefined): ParseResult<StartArgum
   if (!placement.ok) {
     return placement;
   }
-  const environment: { env?: Readonly<Record<string, string>> } = {};
-  if (present.env !== undefined && present.env !== null) {
-    environment.env = env.value;
-  }
   return ok({
-    ...environment,
+    ...environment.value,
     ...placement.value,
     seat: seat.value,
     provider: provider.value,

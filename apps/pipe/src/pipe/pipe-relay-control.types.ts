@@ -5,14 +5,15 @@ import type { RelayOptions, RelaySink } from "./pipe-relay.types.ts";
 
 interface RelayControlState extends ReplayStore {
   sink: RelaySink;
-  isFirstLineDone: boolean;
+  readonly isFirstLineDone: boolean;
   isAtBoundary: boolean;
   hasFirstLine: boolean;
   readonly options: RelayOptions | undefined;
   readonly onError: ((line: string) => void) | undefined;
 }
 
-interface RelayControlActions {
+interface RelayControlHost {
+  readonly state: RelayControlState;
   close(): void;
   preparing(line: Uint8Array | undefined): void;
   isClosed(): boolean;
@@ -26,13 +27,4 @@ interface RelayControlActions {
   noteFirstLine(): void;
 }
 
-interface RelayControlHost extends ReplayStore, RelayControlActions {
-  sink: RelaySink;
-  isFirstLineDone: boolean;
-  isAtBoundary: boolean;
-  hasFirstLine: boolean;
-  readonly options: RelayOptions | undefined;
-  readonly onError: ((line: string) => void) | undefined;
-}
-
-export type { RelayControlActions, RelayControlHost, RelayControlState };
+export type { RelayControlHost };

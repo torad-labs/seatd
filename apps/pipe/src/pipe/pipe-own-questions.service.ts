@@ -1,6 +1,6 @@
 import type { PipeAnswerQuestionCommand } from "@seatd/protocol/pipe-control-wire";
-import type { DesktopStartSession, DesktopTurnFrames } from "./pipe-desktop.port.ts";
-import { parsedSeatLine } from "./pipe-open-turn.policy.ts";
+import { controlCancelRequest } from "../acp/acp-control-frames.policy.ts";
+import { parseJsonRecordLine, recordField, stringField, wireObject } from "../acp/acp-json.policy.ts";
 import { type PendingQuestion, selectPending } from "./pipe-questions.policy.ts";
 import type { StdoutRelay } from "./pipe-stdout-relay.service.ts";
 
@@ -37,15 +37,13 @@ interface OwnQuestions {
 }
 
 interface OwnState {
-  readonly bridge: DesktopStartSession;
-  readonly frames: Pick<DesktopTurnFrames, "controlCancelRequest">;
   readonly stdout: Pick<StdoutRelay, "insertLine">;
   readonly open: Map<string, PendingQuestion>;
   readonly onAnswer: Map<string, OnAnswer>;
 }
 
-function cardOf({ bridge }: OwnState, { requestId, toolUseId, input }: PendingQuestion): string {
-  const request = bridge.wireObject([
+function cardOf({ requestId, toolUseId, input }: PendingQuestion): string {
+  const request = wireObject([
     ["subtype", "can_use_tool"],
     ["tool_name", "AskUserQuestion"],
     ["input", input],
@@ -54,7 +52,7 @@ function cardOf({ bridge }: OwnState, { requestId, toolUseId, input }: PendingQu
     ["display_name", "AskUserQuestion"],
   ]);
   return JSON.stringify(
-    bridge.wireObject([
+    wireObject([
       ["type", "control_request"],
       ["request_id", requestId],
       ["request", request],
@@ -71,7 +69,7 @@ function closeQuestion(state: OwnState, requestId: string): OnAnswer | undefined
 }
 
 function withdrawCard(state: OwnState, requestId: string): void {
-  state.stdout.insertLine(JSON.stringify(state.frames.controlCancelRequest(requestId)));
+  state.stdout.insertLine(JSON.stringify(controlCancelRequest(requestId)));
 }
 
 function askQuestion(state: OwnState, asked: LauncherQuestion, onAnswer: OnAnswer): () => void {
@@ -81,7 +79,7 @@ function askQuestion(state: OwnState, asked: LauncherQuestion, onAnswer: OnAnswe
   const pending = { requestId, toolUseId: `toolu_${requestId}`, input, isTurns: false };
   state.open.set(requestId, pending);
   state.onAnswer.set(requestId, onAnswer);
-  state.stdout.insertLine(cardOf(state, pending));
+  state.stdout.insertLine(cardOf(pending));
   return (): void => {
     if (closeQuestion(state, requestId) !== undefined) {
       withdrawCard(state, requestId);
@@ -93,9 +91,8 @@ function takeDesktopAnswer(state: OwnState, line: string): boolean {
   if (!line.includes(OWN_ID_PREFIX)) {
     return false;
   }
-  const { isJsonRecord, recordField, stringField } = state.bridge;
-  const frame = parsedSeatLine(line);
-  if (!isJsonRecord(frame) || frame.type !== "control_response") {
+  const frame = parseJsonRecordLine(line);
+  if (frame?.type !== "control_response") {
     return false;
   }
   const response = recordField(frame, "response");
@@ -130,9 +127,8 @@ function selectQuestion(
   return { ok: false, outcome: { ...answered, behavior: "allow" } };
 }
 
-function createOwnQuestions(options: Pick<OwnState, "bridge" | "frames" | "stdout">): OwnQuestions {
-  const { bridge, frames, stdout } = options;
-  const state: OwnState = { bridge, frames, stdout, open: new Map(), onAnswer: new Map() };
+function createOwnQuestions(stdout: OwnState["stdout"]): OwnQuestions {
+  const state: OwnState = { stdout, open: new Map(), onAnswer: new Map() };
   return {
     ask: (asked: LauncherQuestion, onAnswer: OnAnswer): (() => void) => askQuestion(state, asked, onAnswer),
     tryTake: (line: string): boolean => takeDesktopAnswer(state, line),

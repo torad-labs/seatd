@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { err, ok, type Result } from "@seatd/protocol/protocol-result";
+import { messageOf } from "@seatd/protocol/thrown-error";
 import { type DatabaseState, mayOpenLess } from "../../upgrade/database-guard.policy.ts";
 import {
   directionOf,
@@ -8,7 +9,7 @@ import {
   type SwapPhase,
 } from "../../upgrade/swap-journal.policy.ts";
 import type { DiskFlush } from "./durable-files.adapter.ts";
-import { causeOf, entryAt } from "./folder-entry.adapter.ts";
+import { entryAt } from "./folder-entry.adapter.ts";
 import type { InstallRefusal } from "./install-folder.adapter.ts";
 import {
   draftOf,
@@ -133,7 +134,7 @@ async function recoverSwap(
   } catch (error: unknown) {
     return err({
       code: "INSTALL_INTERRUPTED",
-      reason: `an earlier upgrade from ${rest.from} to ${rest.to} was cut off at "${phase}", and settling it failed: ${causeOf(error)}; its journal is kept at ${path}`,
+      reason: `an earlier upgrade from ${rest.from} to ${rest.to} was cut off at "${phase}", and settling it failed: ${messageOf(error)}; its journal is kept at ${path}`,
     });
   }
 }

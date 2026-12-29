@@ -1,12 +1,13 @@
 import type { Extension } from "@seatd/program/reactions";
+import { text } from "@seatd/program/schema";
 import type { ChildResult } from "../../run/child-result.types.ts";
 import type { Admission, Request } from "../../run/reactions.policy.ts";
 import type { Broker } from "./broker.sqlite.ts";
-import { fingerprint, type LinkCommand, named } from "./link-command.sqlite.ts";
+import { fingerprint, type LinkCommand } from "./link-command.sqlite.ts";
 import { admit, checkTime, type Reservation, remaining, waiting } from "./link-escrow.sqlite.ts";
 import { hashedReservation, populateDynamicProposal } from "./link-proposal.sqlite.ts";
 import { authorize, decode, type Final, type Link, open, type Row, schema } from "./link-state.sqlite.ts";
-import { reactions } from "./reactions.sqlite.ts";
+import { ReactionStore } from "./reactions.sqlite.ts";
 import {
   ancestorCeilingOf,
   readSubprogramEscrowUsage,
@@ -16,11 +17,11 @@ import type { WorkflowStore } from "./workflows.sqlite.ts";
 
 class Links {
   private readonly db: WorkflowStore["db"];
-  private readonly journal: ReturnType<typeof reactions>;
+  private readonly journal: ReactionStore;
 
   constructor(store: WorkflowStore) {
     this.db = store.db;
-    this.journal = reactions(store);
+    this.journal = new ReactionStore(store);
     this.db
       .transaction(() => {
         this.db.run(schema);
@@ -234,7 +235,7 @@ class Links {
 
   apply(command: LinkCommand, actor: string): Link {
     const { id, port, trigger, action } = command;
-    if (![id, port, trigger].every(named)) {
+    if (![id, port, trigger].every(text)) {
       throw new Error("Expected parent, port and trigger identities");
     }
     const result = this.db

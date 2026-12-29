@@ -1,51 +1,25 @@
 import { expect, test } from "bun:test";
 import {
-  ASKER,
+  askedIntent,
   desktopArgs,
   FABLE,
   FABLE_LAUNCH,
   NEON,
   NEON_LAUNCH,
-  NOW_MS,
   OPUS,
   OPUS_TAGGED,
-  TITLE,
 } from "./_pipe-start-scene.ts";
 import { modelOfArgs } from "./pipe-model-switch.policy.ts";
-import type { StartIntent } from "./pipe-start-intent.policy.ts";
 import { launchWith } from "./pipe-start-launch.policy.ts";
 import { effortOfArgs } from "./pipe-start-model.policy.ts";
 
 /*
- * What a launch's program starts by when an intent was left for it (32-pipe-seats.md section 2.1): a direct start
- * gets the model asked whatever Desktop launched, a card's session only has Desktop's own fallback replaced, and
- * nothing is put that the launch's own picker or Desktop's levels do not hold.
+ * What a launch's program starts by when an intent was left for it: a direct start gets the model asked whatever
+ * Desktop launched, a card's session only has Desktop's own fallback replaced, and nothing is put that the
+ * launch's own picker or Desktop's levels do not hold.
  */
 
-const SOON_MS = 1000;
 const WINDOW_200K = "claude-opus-5-5[200k]";
-
-function intentWith(more: Partial<StartIntent> = {}): StartIntent {
-  return {
-    asker: ASKER,
-    family: [ASKER],
-    askerModel: FABLE,
-    askerEffort: "high",
-    canApply: true,
-    title: TITLE,
-    model: OPUS,
-    effort: undefined,
-    isFromCard: false,
-    madeAtMs: NOW_MS,
-    expiresAtMs: NOW_MS + SOON_MS,
-    ...more,
-  };
-}
-
-/** What a proposal card's session asks: the same, from a card. */
-function cardWith(more: Partial<StartIntent> = {}): StartIntent {
-  return intentWith({ isFromCard: true, ...more });
-}
 
 const CAN_APPLY_ARGS = desktopArgs({ model: FABLE_LAUNCH, effort: "high" });
 test("only a card protects a person's model and effort choices from an explicit request", () => {
@@ -58,7 +32,7 @@ test("only a card protects a person's model and effort choices from an explicit 
     [NEON_LAUNCH, "high", true, undefined, undefined, undefined, NEON],
   ] as const) {
     const before = `${picked} at ${effort}, card: ${fromCard}`;
-    const intent = intentWith({ effort: "low", isFromCard: fromCard });
+    const intent = askedIntent({ effort: "low", isFromCard: fromCard });
     const args = desktopArgs({ model: picked, effort });
     const launch = launchWith(intent, args);
     const runsAt = setEffort ?? effort;
@@ -89,7 +63,7 @@ test("a direct start puts the listed id with the requested window on argv and ke
     [`${OPUS}[1M]`, OPUS, OPUS_TAGGED, OPUS],
     [WINDOW_200K, OPUS_TAGGED, WINDOW_200K, OPUS],
   ] as const) {
-    const launch = launchWith(intentWith({ model }), desktopArgs({ model: launched }));
+    const launch = launchWith(askedIntent({ model }), desktopArgs({ model: launched }));
     expect(modelOfArgs(launch.args), model).toBe(expected);
     expect(launch.claim, model).toMatchObject({
       askedModel: model,
@@ -113,7 +87,7 @@ test("no implicit window change on the same model, and no override of a card's p
     [OPUS, OPUS_TAGGED, OPUS, true],
   ] as const) {
     const args = desktopArgs({ model: picked });
-    const launch = launchWith(intentWith({ model, isFromCard }), args);
+    const launch = launchWith(askedIntent({ model, isFromCard }), args);
     const change = `${picked} to ${model}, card: ${isFromCard}`;
     expect(launch.args, change).toEqual(args);
     expect(launch.claim, change).toMatchObject({
@@ -135,7 +109,7 @@ test("without a listed target neither model nor effort can change, and the claim
     [CAN_APPLY_ARGS, OPUS, "high", false],
   ] as const) {
     const label = `${model} with ${args.join(" ")}`;
-    const launch = launchWith(intentWith({ model, canApply, effort: "low" }), args);
+    const launch = launchWith(askedIntent({ model, canApply, effort: "low" }), args);
     expect(launch.args, label).toEqual(args);
     expect(launch.claim, label).toEqual({
       runsOn: FABLE,
@@ -152,7 +126,7 @@ test("without a listed target neither model nor effort can change, and the claim
 });
 
 test("an effort that is not one of Desktop's levels is never put on a launch", () => {
-  const launch = launchWith(intentWith({ model: OPUS, effort: "turbo" }), CAN_APPLY_ARGS);
+  const launch = launchWith(askedIntent({ model: OPUS, effort: "turbo" }), CAN_APPLY_ARGS);
 
   expect(effortOfArgs(launch.args)).toBe("high");
   expect(launch.claim).toMatchObject({ setEffort: undefined, askedEffort: "turbo", setModel: OPUS });
@@ -160,7 +134,7 @@ test("an effort that is not one of Desktop's levels is never put on a launch", (
 
 test("effort alone follows the caller, never a different card pick, and is idempotent", () => {
   for (const isFromCard of [false, true]) {
-    const intent = intentWith({ model: undefined, effort: "low", isFromCard });
+    const intent = askedIntent({ model: undefined, effort: "low", isFromCard });
     const launch = launchWith(intent, CAN_APPLY_ARGS);
     expect(launch.args).toEqual(desktopArgs({ model: FABLE_LAUNCH, effort: "low" }));
     expect(modelOfArgs(launch.args)).toBe(FABLE_LAUNCH);
@@ -171,7 +145,7 @@ test("effort alone follows the caller, never a different card pick, and is idemp
     expect(again.claim.setEffort).toBeUndefined();
   }
   const args = desktopArgs({ model: NEON_LAUNCH });
-  const picked = launchWith(cardWith({ model: undefined, effort: "low" }), args);
+  const picked = launchWith(askedIntent({ model: undefined, effort: "low", isFromCard: true }), args);
   expect(picked.args).toEqual(args);
   expect(picked.claim).toMatchObject({ setModel: undefined, setEffort: undefined, runsAt: "high" });
 });

@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { compileReactions, type EvidencePort } from "@seatd/program/reactions";
 import { replayDirectory } from "../adapters/host-files/program-files.adapter.ts";
-import { reactions } from "../adapters/sqlite/reactions.sqlite.ts";
+import { ReactionStore } from "../adapters/sqlite/reactions.sqlite.ts";
 import { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
 import { admission, objective, rules, run } from "../composition/_inspection.ts";
 import { replayProgram } from "./_replay-program.ts";
@@ -21,11 +21,11 @@ function arrive(db: WorkflowStore, id: string): void {
     reference: id,
     isPositive: true,
   };
-  reactions(db).capture(run, { input: { kind: "observe", fact }, at: 1 });
+  new ReactionStore(db).capture(run, { input: { kind: "observe", fact }, at: 1 });
 }
 
 function step(db: WorkflowStore, input: Input): void {
-  const journal = reactions(db);
+  const journal = new ReactionStore(db);
   const { revision } = journal.read(run);
   journal.commit(run, revision, { input, at: 2 });
 }
@@ -35,7 +35,7 @@ function rootless(): void {
   const requires = [{ ...port("a"), anyOf: ["b", "c"] }, port("b", ["a"]), port("c"), port("d")];
   const goal = { ...objective, requires };
   const plan = compileReactions("cycle", rules, { objective: goal });
-  const journal = reactions(db);
+  const journal = new ReactionStore(db);
   journal.admit({ ...admission, objective: goal, plan }, 0);
   arrive(db, "d");
   step(db, { kind: "reduce" });
@@ -69,25 +69,25 @@ for (const winner of ["primary", "first", "second"]) {
     const plan = compileReactions("join", rules, { objective: goal });
     {
       using db = new WorkflowStore(path);
-      reactions(db).admit({ ...admission, objective: goal, plan }, 0);
+      new ReactionStore(db).admit({ ...admission, objective: goal, plan }, 0);
       arrive(db, "finish");
       arrive(db, winner);
       arrive(db, winner);
       arrive(db, "gate");
       step(db, { kind: "reduce" });
-      expect(reactions(db).read(run).cut.phase).toBe("waiting");
+      expect(new ReactionStore(db).read(run).cut.phase).toBe("waiting");
     }
     using db = new WorkflowStore(path);
     step(db, { kind: "reduce" });
-    expect(reactions(db).read(run).cut.phase).toBe("waiting");
+    expect(new ReactionStore(db).read(run).cut.phase).toBe("waiting");
     step(db, { kind: "reduce" });
-    const { cut } = reactions(db).read(run);
+    const { cut } = new ReactionStore(db).read(run);
     expect(cut.phase).toBe("pending");
     expect(cut.frontier?.consumed.map(({ fact }) => fact.id).sort()).toEqual(
       [winner, "gate", "finish"].sort(),
     );
     step(db, { kind: "reduce" });
-    const journal = reactions(db);
+    const journal = new ReactionStore(db);
     expect(journal.read(run).cut.request?.action).toBe("inspect");
     step(db, { kind: "dispatch", binding: admission.binding });
     const { request } = journal.read(run).cut;

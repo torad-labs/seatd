@@ -6,9 +6,9 @@ import { parseSeatName } from "#kernel/seat-name.ts";
 import { handlerOf, type VerbContext, type VerbHandler } from "#kernel/verb-handler.ts";
 import type { SeatRenameFailure, SeatRenaming } from "./seat-renaming.port.ts";
 
-/** What `seatRename` takes from the root: the renaming composition joins. Absent, the daemon renames nothing. */
+/** What `seatRename` takes from the root: the renaming composition joins. */
 interface NamesVerbPorts {
-  readonly names?: SeatRenaming | undefined;
+  readonly names: SeatRenaming;
 }
 
 function renameRefusal(failure: SeatRenameFailure): WireFailure {
@@ -52,11 +52,7 @@ async function runSeatRename(
       failure: { code: "MALFORMED", reason: `not a seat name: ${JSON.stringify(args.to)}` },
     };
   }
-  const { names } = context.features;
-  if (names === undefined) {
-    return { kind: "refused", failure: { code: "BACKEND_DENIED", reason: "this daemon renames no seat" } };
-  }
-  const renamed = await names.rename(seat.value, { to: to.value, cause: "caller" });
+  const renamed = await context.features.names.rename(seat.value, { to: to.value, cause: "caller" });
   if (!renamed.ok) {
     return { kind: "refused", failure: renameRefusal(renamed.error) };
   }
@@ -71,7 +67,7 @@ export interface NamesVerbs {
   readonly seatRename: VerbHandler<SeatRenameArguments, VerbReply>;
 }
 
-/** `seatRename` (docs/architecture.md section 5): a seat called by a new name while its process runs. */
+/** `seatRename` (docs/architecture.md): a seat called by a new name while its process runs. */
 export function namesVerbs(features: NamesVerbPorts): NamesVerbs {
   return { seatRename: handlerOf(features, { run: runSeatRename }) };
 }

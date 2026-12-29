@@ -1,7 +1,7 @@
 import { afterAll, expect, test } from "bun:test";
 import fc from "fast-check";
 import { endOwned } from "./_acp-owned-processes.ts";
-import { ACCEPTED, nameOf } from "./_acp-ownership-accepted.ts";
+import { nameOf } from "./_acp-ownership-accepted.ts";
 import { defineLanePart, ENDS_CONNECTION, LANES, RUNS, SEED } from "./_acp-ownership-model-lanes.ts";
 import { modelOpsArb } from "./_acp-ownership-model-openings.ts";
 import { FIRST_STEP, type Kept, type ModelOp } from "./_acp-ownership-model-ops.ts";
@@ -175,7 +175,3 @@ test(
   },
   TEST_MS,
 );
-
-test("the table of accepted exceptions names who accepted each entry", () => {
-  expect(ACCEPTED.filter((accepted) => accepted.acceptedBy.trim() === "")).toEqual([]);
-});

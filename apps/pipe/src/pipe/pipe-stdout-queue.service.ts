@@ -1,4 +1,4 @@
-import { describeError } from "./pipe-relay-framing.policy.ts";
+import { messageOf } from "@seatd/protocol/thrown-error";
 
 /*
  * The launcher's writes to its own standard output, one after another. A write that is still under way holds the
@@ -26,7 +26,7 @@ function createStdoutQueue(
   const state: QueueState = { chain: Promise.resolve(), pending: 0, hasFailed: false };
   const fail = (error: unknown): void => {
     state.hasFailed = true;
-    onError?.(`seatd-pipe: stdout write failed: ${describeError(error)}`);
+    onError?.(`seatd-pipe: stdout write failed: ${messageOf(error)}`);
   };
   const run = (bytes: Uint8Array): void | Promise<void> => {
     if (state.hasFailed) {

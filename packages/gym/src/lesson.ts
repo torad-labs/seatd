@@ -40,7 +40,7 @@ function failOn(when: string): Controller {
 }
 
 const remember: Reducer = reduce({ id: "pin", when: "program.started" }, { subject: "subject" });
-const finish = on({ id: "complete", when: "closed" }, ({ stop }) => stop("success"));
+const finish: Controller = on({ id: "complete", when: "closed" }, ({ stop }) => stop("success"));
 
 const refused = "lesson.observationRejected";
 
@@ -294,4 +294,4 @@ function lesson(name: string, config: LessonConfig): LessonPlan {
   };
 }
 
-export { interactiveBody, lesson, refused, startWithCleanup };
+export { closedShape, failOn, finish, interactiveBody, lesson, refused, remember, startWithCleanup };

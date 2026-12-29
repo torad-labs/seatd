@@ -10,7 +10,8 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { TranscriptLayout } from "#features/harnesses/harness.types.ts";
-import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
+import { seatNamed } from "#kernel/_seat-names.ts";
+import type { SeatName } from "#kernel/seat-name.ts";
 import { hostObserver } from "./_process-scope-fixtures.ts";
 import { harnessLayoutOf } from "./_transcript-layouts.ts";
 import { SECOND_MS } from "./_transcript-moments.ts";
@@ -32,16 +33,6 @@ interface SeatFixture {
   readonly workDir: string;
   readonly harnessSessionId?: string;
   readonly process?: SeatProcess;
-  /** Its process was started fresh under its pin, as the host's spawn verb starts one, rather than resuming it. */
-  readonly isLaunchedFresh?: boolean;
-}
-
-function seatNamed(raw: string): SeatName {
-  const parsed = parseSeatName(raw);
-  if (!parsed.ok) {
-    throw new Error(`bad seat name: ${raw}`);
-  }
-  return parsed.value;
 }
 
 /**
@@ -140,7 +131,7 @@ function runningProcessOf(seat: string, fixture: SeatFixture): KnownSeatProcess[
     return [];
   }
   const launched: { launchedSessionId?: string } = {};
-  if (fixture.harnessSessionId !== undefined && fixture.isLaunchedFresh !== true) {
+  if (fixture.harnessSessionId !== undefined) {
     launched.launchedSessionId = fixture.harnessSessionId;
   }
   return [
@@ -175,10 +166,9 @@ function recorderInto(recorded: string[]): NonNullable<TranscriptAdapterDeps["re
 }
 
 /**
- * An adapter over seats declared in `seats`, each with the process the daemon knows for it. The seats
- * with a process are the running ones, launched as they are declared: one pinned to a session resumed
- * it, as the declarations service's resume launches one, unless it was launched fresh. The daemon lists
- * them with `others`.
+ * An adapter over seats declared in `seats`, each with the process the daemon knows for it. The seats with a process
+ * are the running ones, launched as they are declared: one pinned to a session resumed it, as the declarations
+ * service's resume launches one. The daemon lists them with `others`.
  */
 function adapterFor(
   homeDir: string,
@@ -266,7 +256,6 @@ export {
   ROLLOUTS_IN_ONE_AGENT,
   ROLLOUTS_THROUGH_LINK,
   SCOUT_AGENT_ROOT,
-  seatNamed,
   setModifiedAt,
   symlinkedWorkDir,
   withAsyncHome,

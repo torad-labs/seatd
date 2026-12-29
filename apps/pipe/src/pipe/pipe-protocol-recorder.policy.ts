@@ -1,4 +1,6 @@
 import type { ProtocolDirection } from "@seatd/protocol/pipe-recording";
+import { messageOf } from "@seatd/protocol/thrown-error";
+import { isJsonRecord } from "../acp/acp-json.policy.ts";
 
 /*
  * Pure protocol line framing and NDJSON record serialization for `seatd-pipe --record <dir>`
@@ -8,7 +10,6 @@ import type { ProtocolDirection } from "@seatd/protocol/pipe-recording";
  */
 
 interface ProtocolRecorder {
-  readonly filePath: string;
   observe(direction: ProtocolDirection, bytes: Uint8Array): void;
   flush(): void;
 }
@@ -32,10 +33,6 @@ const SAFE_SEAT_CHAR = /[^A-Za-z0-9._-]/gu;
 const TRAILING_SLASHES = /\/+$/u;
 const TRAILING_CR = /\r$/u;
 
-function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
 /** Builds `<recordDir>/<safeSeat>.jsonl`, stripping trailing slashes and unsafe seat filename characters. */
 function recordFilePathOf(recordDir: string, seat: string): string {
   const dir = recordDir.replace(TRAILING_SLASHES, "");
@@ -44,14 +41,11 @@ function recordFilePathOf(recordDir: string, seat: string): string {
   if (safeSeat.length > 0 && safeSeat !== "." && safeSeat !== "..") {
     name = safeSeat;
   }
-  if (dir.length === 0) {
-    return `/${name}.jsonl`;
-  }
   return `${dir}/${name}.jsonl`;
 }
 
 function sessionIdFromFrame(frame: unknown): string | undefined {
-  if (!isRecord(frame)) {
+  if (!isJsonRecord(frame)) {
     return undefined;
   }
   const value = frame.session_id;
@@ -59,13 +53,6 @@ function sessionIdFromFrame(frame: unknown): string | undefined {
     return value;
   }
   return undefined;
-}
-
-function describeError(error: unknown): string {
-  if (error instanceof Error) {
-    return error.message;
-  }
-  return String(error);
 }
 
 function parseLinePayload(rawLine: string): { readonly frame: unknown } | { readonly raw: string } {
@@ -77,33 +64,6 @@ function parseLinePayload(rawLine: string): { readonly frame: unknown } | { read
     }
     throw error;
   }
-}
-
-function formatRecordLine(input: {
-  readonly ts: string;
-  readonly dir: ProtocolDirection;
-  readonly seat: string;
-  readonly hostSession: string | undefined;
-  readonly cliSessionId: string | undefined;
-  readonly payload: { readonly frame: unknown } | { readonly raw: string };
-}): string {
-  const record: Record<string, unknown> = {
-    ts: input.ts,
-    dir: input.dir,
-    seat: input.seat,
-  };
-  if (input.hostSession !== undefined) {
-    record.hostSession = input.hostSession;
-  }
-  if (input.cliSessionId !== undefined) {
-    record.cliSessionId = input.cliSessionId;
-  }
-  if ("frame" in input.payload) {
-    record.frame = input.payload.frame;
-  } else {
-    record.raw = input.payload.raw;
-  }
-  return `${JSON.stringify(record)}\n`;
 }
 
 function emitLine(
@@ -127,22 +87,22 @@ function emitLine(
       state.cliSessionId = learned;
     }
   }
-  const encoded = formatRecordLine({
+  const record = JSON.stringify({
     ts: new Date(state.options.now()).toISOString(),
     dir: direction,
     seat: state.options.seat,
     hostSession: state.options.hostSession,
     cliSessionId: state.cliSessionId,
-    payload,
+    ...payload,
   });
   try {
-    state.options.writeLine(state.filePath, encoded);
+    state.options.writeLine(state.filePath, `${record}\n`);
   } catch (error: unknown) {
     // Recording is strictly passive; report the first write failure without disturbing the relayed session.
     if (!state.hasReportedWriteError) {
       state.hasReportedWriteError = true;
       state.options.onError?.(
-        `seatd-pipe: protocol recording write to ${state.filePath} failed: ${describeError(error)}`,
+        `seatd-pipe: protocol recording write to ${state.filePath} failed: ${messageOf(error)}`,
       );
     }
   }
@@ -172,11 +132,7 @@ function createProtocolRecorder(options: RecorderOptions): ProtocolRecorder {
     "cli->app": { decoder: new TextDecoder(), buffered: "" },
   };
   return {
-    filePath,
     observe: (direction: ProtocolDirection, bytes: Uint8Array): void => {
-      if (bytes.length === 0) {
-        return;
-      }
       const target = buffers[direction];
       target.buffered += target.decoder.decode(bytes, { stream: true });
       drainCompleteLines(target, (line) => emitLine(state, direction, line));
@@ -184,13 +140,9 @@ function createProtocolRecorder(options: RecorderOptions): ProtocolRecorder {
     flush: (): void => {
       for (const direction of ["app->cli", "cli->app"] as const) {
         const target = buffers[direction];
-        target.buffered += target.decoder.decode();
-        drainCompleteLines(target, (line) => emitLine(state, direction, line));
-        if (target.buffered.length > 0) {
-          const tail = target.buffered;
-          target.buffered = "";
-          emitLine(state, direction, tail);
-        }
+        const tail = target.buffered + target.decoder.decode();
+        target.buffered = "";
+        emitLine(state, direction, tail);
       }
     },
   };

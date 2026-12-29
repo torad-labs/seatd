@@ -116,7 +116,7 @@ async function runCue(world: World, cue: JsonObject): Promise<JsonObject> {
   }
   if (kind === "launch") {
     const callId = textOf(cue, "callId") ?? "";
-    return startJob(world, { callId, isUnmarked: cue.isUnmarked === true, shell: textOf(cue, "shell") });
+    return startJob(world, { callId, isUnmarked: cue.isUnmarked === true });
   }
   if (kind === "mcp") {
     return await callMcp(world, {

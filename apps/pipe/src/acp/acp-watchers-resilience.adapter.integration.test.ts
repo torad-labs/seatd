@@ -37,9 +37,7 @@ function stubAgy(overrides: {
     readCatalog: () => Promise.resolve(undefined),
     listCatalogServers: () => Promise.resolve([]),
     readTaskLogTail: () => Promise.resolve(undefined),
-    readUnreadMessages: () => Promise.resolve([]),
     listTranscriptIds: overrides.listTranscriptIds ?? ((): Promise<readonly string[]> => Promise.resolve([])),
-    readFullTranscriptTail: () => Promise.resolve(undefined),
     retryPasswordStore: () => Promise.resolve(false),
   };
 }
@@ -92,56 +90,6 @@ test("wakeup watcher recovers after watchTranscript and statTranscript throw wit
     await watcher.pollNow?.();
     expect(steps).toEqual([
       { kind: "planner", thinking: "", content: "Recovered step", toolCalls: [], usage: undefined },
-    ]);
-  } finally {
-    watcher.stop();
-  }
-});
-
-test("an append while the first wakeup is delivered is not lost or replayed", async () => {
-  let notify: (() => void) | undefined;
-  const complete = Promise.withResolvers<void>();
-  const line = (content: string): string => `${JSON.stringify({ type: "PLANNER_RESPONSE", content })}\n`;
-  let bytes = encoder.encode("");
-  const agy = stubAgy({
-    watchTranscript: (_id: string, callbacks: Parameters<AgyState["watchTranscript"]>[1]) => {
-      notify = callbacks.onEvent;
-      return Promise.resolve({ close: (): void => undefined });
-    },
-    statTranscript: () => Promise.resolve({ size: bytes.byteLength, mtimeMs: Date.now(), ino: 1, dev: 1 }),
-    readTranscript: (_id: string, range: Parameters<AgyState["readTranscript"]>[1]) => {
-      let from = 0;
-      if ("from" in range) {
-        ({ from } = range);
-      }
-      return Promise.resolve({ bytes: bytes.subarray(from), from });
-    },
-  });
-  const events: WakeupTranscriptStep[] = [];
-  const watcher = createWakeupWatchPort(agy, { pollMs: LONG_POLL_MS }).watch({
-    agySessionId: "wakeup",
-    onStep: (step: WakeupTranscriptStep): void => {
-      events.push(step);
-      if (events.length === 1) {
-        bytes = encoder.encode(`${line("one")}${line("two")}`);
-        notify?.();
-      } else {
-        complete.resolve();
-      }
-    },
-  });
-  try {
-    await watcher.resumeFromEnd();
-    bytes = encoder.encode(line("one"));
-    if (notify === undefined) {
-      throw new Error("the transcript is not watched");
-    }
-    notify();
-    await complete.promise;
-    await watcher.pollNow?.();
-    expect(events).toMatchObject([
-      { kind: "planner", content: "one" },
-      { kind: "planner", content: "two" },
     ]);
   } finally {
     watcher.stop();

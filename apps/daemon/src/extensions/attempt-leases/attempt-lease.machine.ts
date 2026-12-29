@@ -1,4 +1,3 @@
-import { sameBinding } from "./attempt-lease.policy.ts";
 import type { Active, Binding, EndReason, Environment, Quarantine } from "./attempt-lease.types.ts";
 
 type Change =
@@ -16,6 +15,15 @@ interface Transition {
   readonly isReplay: boolean;
 }
 
+function sameBinding(left: Binding, right: Binding): boolean {
+  return (
+    left.environmentId === right.environmentId &&
+    left.leaseId === right.leaseId &&
+    left.generation === right.generation &&
+    left.fence === right.fence
+  );
+}
+
 function endLease(row: Active, endReason: EndReason): Quarantine {
   return { ...row, state: "quarantined", endReason };
 }
@@ -25,9 +33,6 @@ function reserve(
   event: Extract<Change, { action: "reserve" }>,
 ): Transition | undefined {
   const { admission } = event;
-  if (row !== undefined && row.environmentId !== admission.environmentId) {
-    return undefined;
-  }
   if (row === undefined || row.state === "available") {
     const fence = (row?.fence ?? 0) + 1;
     if (!Number.isSafeInteger(fence)) {
@@ -49,7 +54,6 @@ function reserve(
 function changeBinding(
   row: Active | Quarantine,
   event: Exclude<Change, { action: "reserve" }>,
-  now: number,
 ): Transition | undefined {
   switch (event.action) {
     case "renew":
@@ -59,7 +63,7 @@ function changeBinding(
       if (event.previous !== undefined) {
         return { row: { ...row, expiresAtMs: event.previous }, isReplay: true };
       }
-      if (event.canRenew && event.expiresAtMs > now && Number.isSafeInteger(event.expiresAtMs)) {
+      if (event.canRenew) {
         return { row: { ...row, expiresAtMs: event.expiresAtMs }, isReplay: false };
       }
       return undefined;
@@ -107,7 +111,6 @@ export function transitionLease(
     if (
       event.action === "reset" &&
       row.fence === event.fence &&
-      row.environmentId === event.environmentId &&
       options.receipt !== undefined &&
       sameBinding(event, options.receipt)
     ) {
@@ -118,7 +121,7 @@ export function transitionLease(
   if (!sameBinding(row, event)) {
     return undefined;
   }
-  return changeBinding(row, event, options.now);
+  return changeBinding(row, event);
 }
 
 export type { Change };

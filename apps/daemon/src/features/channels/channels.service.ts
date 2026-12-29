@@ -64,25 +64,12 @@ function forgetIfEmpty(state: ChannelState, name: string, channel: Channel): voi
   }
 }
 
-/** Forgets oldest kept signals past the cap. A channel with waits is never chosen. */
+/** Forgets the oldest kept signal once there is one past the cap. Its channel has no waits, so it goes too. */
 function trimKeptSignals(state: ChannelState): void {
-  while (state.keptSignalNames.size > MAX_KEPT_SIGNALS) {
-    let hasEvicted = false;
-    for (const name of state.keptSignalNames) {
-      const channel = state.channels.get(name);
-      if (channel === undefined || channel.waiters.size === 0) {
-        state.keptSignalNames.delete(name);
-        if (channel !== undefined) {
-          channel.isSignalKept = false;
-          forgetIfEmpty(state, name, channel);
-        }
-        hasEvicted = true;
-        break;
-      }
-    }
-    if (!hasEvicted) {
-      return;
-    }
+  const [oldest] = state.keptSignalNames;
+  if (oldest !== undefined && state.keptSignalNames.size > MAX_KEPT_SIGNALS) {
+    state.keptSignalNames.delete(oldest);
+    state.channels.delete(oldest);
   }
 }
 

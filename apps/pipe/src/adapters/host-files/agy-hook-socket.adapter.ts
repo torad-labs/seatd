@@ -32,16 +32,24 @@ interface WaitingHook {
   answer(reply: JsonRecord): void;
 }
 
-/** Writes on as the socket takes it, and ends it once all of it went. */
-function sendRest(connection: Bun.Socket<Peer>): void {
+/** Writes what the socket takes now of what is unsent. */
+function sendUnsent(connection: Bun.Socket<Peer>): void {
   const { data: exchange } = connection;
+  if (exchange.unsent.byteLength === 0) {
+    return;
+  }
   const sent = connection.write(exchange.unsent);
   if (sent < 0) {
     connection.terminate();
     return;
   }
   exchange.unsent = exchange.unsent.subarray(sent);
-  if (exchange.unsent.byteLength === 0) {
+}
+
+/** Writes on as the socket takes it, and ends it once all of it went. */
+function sendRest(connection: Bun.Socket<Peer>): void {
+  sendUnsent(connection);
+  if (connection.data.unsent.byteLength === 0) {
     connection.end();
   }
 }
@@ -124,7 +132,7 @@ async function askSession(dir: string, payload: JsonRecord): Promise<JsonRecord>
         received += decoder.decode(chunk, { stream: true });
       },
       drain(open: Bun.Socket<Peer>): void {
-        sendQuestion(open);
+        sendUnsent(open);
       },
       close(): void {
         const reply = parseJsonRecordLine(received);
@@ -136,21 +144,8 @@ async function askSession(dir: string, payload: JsonRecord): Promise<JsonRecord>
       },
     },
   });
-  sendQuestion(connection);
+  sendUnsent(connection);
   return await answered.promise;
-}
-
-function sendQuestion(connection: Bun.Socket<Peer>): void {
-  const { data: exchange } = connection;
-  if (exchange.unsent.byteLength === 0) {
-    return;
-  }
-  const sent = connection.write(exchange.unsent);
-  if (sent < 0) {
-    connection.terminate();
-    return;
-  }
-  exchange.unsent = exchange.unsent.subarray(sent);
 }
 
 export type { HookSocket, WaitingHook };

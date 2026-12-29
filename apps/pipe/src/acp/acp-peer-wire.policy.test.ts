@@ -11,7 +11,6 @@ import {
   userReplayFrame,
 } from "./acp-user-author.policy.ts";
 
-const DETAIL_LIMIT = 200;
 const ORIGIN_BODY_LIMIT = 8000;
 const IDLE_LEAD = "Another Claude session sent a message:\n<";
 const WORKING_LEAD = "Another Claude session sent a message while you were working:\n<";
@@ -40,27 +39,6 @@ test("decodes block text, frame sender precedence, and envelope sender fallback"
     address: "uds:/fallback.sock",
     name: "owner",
   });
-});
-
-test("reads legacy receipt reasons, caps detail, and ignores unrelated or unknown control frames", () => {
-  const receipt = wireObject([
-    ["type", "control"],
-    ["action", "peer_message_status"],
-    ["status", "dropped"],
-    ["orig_msg_id", "m0"],
-  ]);
-  expect(
-    decodePeerFrame(
-      JSON.stringify({ ...receipt, ...wireObject([["drop_reason", "x".repeat(DETAIL_LIMIT + 1)]]) }),
-    ),
-  ).toMatchObject({
-    kind: "receipt",
-    id: "m0",
-    status: "dropped",
-    detail: "x".repeat(DETAIL_LIMIT),
-  });
-  expect(decodePeerFrame(JSON.stringify({ ...receipt, status: "unknown" }))).toBeUndefined();
-  expect(decodePeerFrame(JSON.stringify({ ...receipt, action: "interrupt" }))).toBeUndefined();
 });
 
 test("defuses opening and closing tags and never interpolates unsafe sender attributes", () => {

@@ -9,9 +9,9 @@ import {
   emitReply,
   promptCalls,
   queueFollowUp,
+  resultsOf,
   SETTLE_MS,
   type SteerWorld,
-  sendSuiteToBackground,
   sessionStates,
   startTurn,
   transcriptRecords,
@@ -25,7 +25,7 @@ import { wireObject } from "./acp-json.policy.ts";
  * Behavior tests for where a Desktop turn on `agy` ends. `agy` keeps the prompt unanswered while work it started in
  * the background runs, though its reply is given; the Desktop turn ends at that reply, as a Claude Code turn ends when
  * Claude stops, so Desktop's next message goes in at once as a turn of its own and what `agy` does later is a turn of
- * its own. The research-lead sequence of November 24, 2026 is the first test.
+ * its own.
  */
 
 const VERIFIER_CONVERSATION = "3c61f2e4-cdd6-4ec3-9ac7-1a66bdbf60f3";
@@ -37,16 +37,12 @@ const TRANSCRIPT_USAGE: TurnUsage = {
   cacheReadInputTokens: 0,
   cacheCreationInputTokens: 0,
 };
-/** The research-lead sequence's turns: his, the message he sent next, and `agy`'s own when the verifier reports. */
+/** The first test's turns: the person's two, and `agy`'s own when the verifier reports. */
 const SEQUENCE_TURNS = 3;
 const HELD_ANSWER: AgentAnswer = {
   kind: "result",
   result: { stopReason: "end_turn", usage: HELD_PROMPT_USAGE },
 };
-
-function resultsOf(world: SteerWorld): readonly JsonRecord[] {
-  return world.harness.emitted.filter((line) => line.type === "result");
-}
 
 async function startVerifier(world: SteerWorld): Promise<void> {
   world.agy.emit(
@@ -78,13 +74,9 @@ async function startVerifier(world: SteerWorld): Promise<void> {
   await waitUntil(() => wasDrawn(world, `"tool_use_id":"call-verifier"`));
 }
 
-test("the research-lead sequence: a turn ends at agy's reply while its subagent runs, and the next message goes in", async () => {
+test("a turn ends at agy's reply while its subagent runs, and the next message goes in", async () => {
   const firstPrompt = Promise.withResolvers<AgentAnswer>();
-  const secondPrompt = Promise.withResolvers<AgentAnswer>();
-  const agy = createSteerableAgy(firstPrompt, () => {
-    firstPrompt.resolve(HELD_ANSWER);
-    return secondPrompt.promise;
-  });
+  const agy = createSteerableAgy(firstPrompt, () => HELD_ANSWER);
   const world = await startTurn(agy, {
     firstPrompt,
     subagentWatch: createFakeSubagentWatch().port,
@@ -108,7 +100,7 @@ test("the research-lead sequence: a turn ends at agy's reply while its subagent 
   });
   await emitReply(world, "The verifier confirmed the patch.");
   await waitUntil(() => resultsOf(world).length === SEQUENCE_TURNS);
-  secondPrompt.resolve(HELD_ANSWER);
+  firstPrompt.resolve(HELD_ANSWER);
   await Bun.sleep(SETTLE_MS);
   world.stdin.end();
   await world.running;
@@ -141,33 +133,6 @@ test("a turn with no background work ends on agy's answer, not on its reply step
   await world.running;
 
   expect(resultsBeforeAnswer).toBe(0);
-  expect(resultsOf(world)).toHaveLength(1);
-  expect(sessionStates(world)).toEqual(["running", "idle"]);
-});
-
-test("a reply step before agy has read a steered message does not end the turn; its reply to that message does", async () => {
-  const firstPrompt = Promise.withResolvers<AgentAnswer>();
-  const secondPrompt = Promise.withResolvers<AgentAnswer>();
-  const agy = createSteerableAgy(firstPrompt, () => {
-    firstPrompt.resolve({ kind: "result", result: { stopReason: "end_turn" } });
-    return secondPrompt.promise;
-  });
-  const world = await startTurn(agy, { firstPrompt });
-  sendSuiteToBackground(world);
-  queueFollowUp(world);
-  await waitUntil(() => promptCalls(agy).length === 2);
-  await emitReply(world, "Waiting for the mac suite.");
-  await Bun.sleep(SETTLE_MS);
-  const resultsBeforeRead = resultsOf(world).length;
-  world.wakeup.emit({ kind: "user_input" });
-  await emitReply(world, "Linux checked too.");
-  await waitUntil(() => resultsOf(world).length === 1);
-  secondPrompt.resolve(HELD_ANSWER);
-  await Bun.sleep(SETTLE_MS);
-  world.stdin.end();
-  await world.running;
-
-  expect(resultsBeforeRead).toBe(0);
   expect(resultsOf(world)).toHaveLength(1);
   expect(sessionStates(world)).toEqual(["running", "idle"]);
 });

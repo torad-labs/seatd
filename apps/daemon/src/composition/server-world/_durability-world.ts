@@ -1,5 +1,6 @@
+import { seatNamed } from "#kernel/_seat-names.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
-import { type MessagingWorld, type PastedText, seatName } from "./_messaging-world.ts";
+import type { MessagingWorld, PastedText } from "./_messaging-world.ts";
 
 // What the parts of the messaging durability contract share: the daemons each test boots, the seats and
 // keys it looks for, and the times and counts the memory world is set to.
@@ -17,8 +18,6 @@ export interface DurabilityDaemons {
   /** A daemon whose claim cache holds `FLOOD_CLAIM_KEYS` keys, with the flood's seats spawned. */
   bootFlood(): Promise<MessagingWorld>;
 }
-
-export const builderA = seatName("builder-a");
 
 export const ENTER = "\r";
 
@@ -40,7 +39,7 @@ export const LOOP_MAX_ATTEMPTS = 1;
  */
 export const FLOOD_CLAIM_KEYS = 8;
 export function floodSeat(n: number): SeatName {
-  return seatName(`seat-${n % FLOOD_SEATS}`);
+  return seatNamed(`seat-${n % FLOOD_SEATS}`);
 }
 
 /** builder-a and the flood's seats. */

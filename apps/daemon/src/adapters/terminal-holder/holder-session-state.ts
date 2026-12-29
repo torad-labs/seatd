@@ -52,10 +52,6 @@ type Sent = Result<void, InputRefusal>;
 /** What a byte-carrying frame adds to its bytes: the length prefix, the kind and the terminal id. */
 const FRAME_OVERHEAD_BYTES: number = MAX_HOLDER_FRAME_BYTES - MAX_FRAME_DATA_BYTES;
 
-function hasEnded(session: Session): boolean {
-  return session.phase.kind === "ended";
-}
-
 /** A frame to queue, and how it meets the limit. */
 interface Queuing {
   readonly frame: EncodedFrame;
@@ -95,6 +91,11 @@ function enqueue(session: Session, queuing: Queuing): Sent {
     return err("holderLost");
   }
   return ok();
+}
+
+/** Whether the session is over, for a second look after a call that may end it: the compiler keeps a phase it saw read. */
+export function hasEnded(session: Session): boolean {
+  return session.phase.kind === "ended";
 }
 
 /** Why a spawn in flight failed when its connection ended before the holder answered it. */
@@ -189,9 +190,6 @@ export function sizeOf(fields: { readonly cols: number; readonly rows: number })
 
 export function flush(session: Session): void {
   while (session.unsent.length > 0) {
-    if (session.phase.kind === "ended") {
-      return;
-    }
     const [next] = session.unsent;
     if (next === undefined) {
       return;

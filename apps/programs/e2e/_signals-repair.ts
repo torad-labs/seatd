@@ -1,37 +1,16 @@
 import { on, program, reduce } from "@seatd/program/program";
 import { type CheckObjective, compileProgram } from "@seatd/program/reactions";
-import type { AdapterCatalog, PayloadSchema } from "@seatd/protocol/pipe-interfaces.types";
 import type { SignalRule, TapDeltaSource } from "@seatd/signals/types";
 import type { PlainDaemon } from "../../daemon/e2e/_plain-daemon.ts";
 import type { TapProfile } from "../src/adapters/sqlite/tap-fields.sqlite.ts";
 import type { History, Receipt, Request } from "../src/run/reactions.policy.ts";
+import { runToolAdapter, toolCatalog } from "./_cluster-capabilities.ts";
 import { accepted, LIMIT_MS } from "./_observer.ts";
 
 const REPAIR_PEER: string = import.meta.path;
 const CLEANUP_MS = 5000;
 const APP_ID_LEN = 8;
 const EDITOR_ROLE = "clerk";
-
-const toolSchema: PayloadSchema = {
-  type: "object",
-  required: ["id", "request"],
-  properties: { id: { type: "string" }, request: { type: "object" } },
-};
-
-const repairCatalog: AdapterCatalog = {
-  adapter: "git-repair",
-  revision: "1",
-  interfaces: ["example/git-repair@1"],
-  evidenceKinds: ["protocol"],
-  actions: { edit: toolSchema, check: toolSchema },
-  facts: {
-    application: {
-      type: "object",
-      required: ["id", "receipt"],
-      properties: { id: { type: "string" }, receipt: { type: "object" } },
-    },
-  },
-};
 
 const REPAIR_PROFILE: TapProfile = {
   id: "git-repair-signals",
@@ -125,43 +104,6 @@ function brokenTapSource(): TapDeltaSource {
   };
 }
 
-async function runRepairAdapter(): Promise<void> {
-  await Bun.stdout.write(`${JSON.stringify(repairCatalog)}\n`);
-  let tail = "";
-  for await (const line of console) {
-    const frame: {
-      readonly sequence: number;
-      readonly generation: number;
-      readonly kind: string;
-      readonly action: { readonly payload: unknown };
-      readonly chunk: string;
-    } = JSON.parse(line);
-    const input: string[] = [];
-    if (frame.kind === "action") {
-      input.push(`${JSON.stringify(frame.action.payload)}\n`);
-    }
-    const facts: unknown[] = [];
-    if (frame.kind === "output") {
-      const lines = (tail + frame.chunk).split("\n");
-      tail = lines.pop() ?? "";
-      for (const result of lines) {
-        facts.push({
-          id: `rep-${frame.sequence}-${facts.length}`,
-          generation: frame.generation,
-          revision: repairCatalog.revision,
-          parents: [],
-          evidence: "protocol",
-          name: "application",
-          payload: JSON.parse(result),
-        });
-      }
-    }
-    await Bun.stdout.write(
-      `${JSON.stringify({ sequence: frame.sequence, input, facts, outcome: "accepted" })}\n`,
-    );
-  }
-}
-
 async function runRepairProc(): Promise<void> {
   let edits = 0;
   for await (const line of console) {
@@ -185,7 +127,7 @@ async function runRepairProc(): Promise<void> {
 if (Bun.main === REPAIR_PEER) {
   const [, , mode] = process.argv;
   if (mode === "adapter") {
-    await runRepairAdapter();
+    await runToolAdapter(toolCatalog("git-repair", ["edit", "check"]), "rep");
   } else if (mode === "proc") {
     await runRepairProc();
   }

@@ -103,8 +103,15 @@ function callGateway(request: GatewayRequest): Promise<JsonValue> {
   });
 }
 
+type GatewayCall = (verb: string, args: JsonObject) => Promise<JsonValue>;
+
+/** Calls the gateway as the browser session that holds `credential`. */
+function gatewayFor(origin: string, credential: string): GatewayCall {
+  return (verb: string, args: JsonObject): Promise<JsonValue> =>
+    callGateway({ origin, credential, verb, args });
+}
+
 interface InspectorWriter {
-  readonly folder: string;
   readonly declaration: JsonObject;
   remove(): Promise<void>;
 }
@@ -167,7 +174,6 @@ for await (const line of console) {
     throw new Error("Cannot make the inspector fixture executable.");
   }
   return {
-    folder,
     declaration: {
       seat,
       provider,
@@ -183,4 +189,4 @@ for await (const line of console) {
   };
 }
 
-export { callGateway, createInspectorWriter };
+export { callGateway, createInspectorWriter, type GatewayCall, gatewayFor };

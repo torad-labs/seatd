@@ -1,5 +1,5 @@
+import { messageOf } from "@seatd/protocol/thrown-error";
 import type { SeatRow } from "@seatd/protocol/verb-results-roster";
-import { failureText } from "./browser-labels.policy.ts";
 import {
   appendProgramFields,
   formText,
@@ -219,7 +219,7 @@ export class BrowserWorkspaceEditor {
       submission = this.#submission();
     } catch (error) {
       // No request has left the form. Keep the exact revision and all editable fields.
-      this.#state.textContent = failureText(error);
+      this.#state.textContent = messageOf(error);
       this.#dialog.scrollTop = 0;
       return;
     }
@@ -236,7 +236,7 @@ export class BrowserWorkspaceEditor {
       }
     } catch (error) {
       if (this.#current === current) {
-        this.#state.textContent = failureText(error);
+        this.#state.textContent = messageOf(error);
         if (submission.launch === undefined) {
           this.#state.append(" Cancel and reopen this action to use the refreshed workspace.");
         } else {

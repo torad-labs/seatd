@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { FABLE, GEMINI, inputOf, PERMISSION_ANSWER, SET_FABLE } from "./_pipe-clear-scene.ts";
+import { mcpReplyLine, parseSentMcp } from "./_pipe-desktop-call-scene.ts";
 import { until } from "./_pipe-scene.ts";
 import {
   type AnswerScene,
@@ -15,12 +16,12 @@ import {
 } from "./_pipe-switch-answer-scene.ts";
 
 /*
- * What a person sees while the program started for a model switch has not yet answered it (32-pipe-seats.md section
- * 2.1), through the whole launcher with the production translator, whose `agy` answers which model it opens on only
- * when the test lets it. Messages and other switches wait for the answer; Desktop's other requests and answers go on
- * to the new program meanwhile. A Stop meanwhile is in `pipe-stop-held-switch.service.integration.test.ts`. Desktop
- * closing its input, a stop signal, a new program that ends before it answers, or a switch whose program before is
- * itself a translator each leave one honest outcome.
+ * What a person sees while the program started for a model switch has not yet answered it, through the whole
+ * launcher with the production translator, whose `agy` answers which model it opens on only when the test lets it.
+ * Messages and other switches wait for the answer; Desktop's other requests and answers go on to the new program
+ * meanwhile. A Stop meanwhile is in `pipe-stop-held-switch.service.integration.test.ts`. Desktop closing its input,
+ * a stop signal, a new program that ends before it answers, or a switch whose program before is itself a translator
+ * each leave one honest outcome.
  */
 
 const SECOND = 2;
@@ -36,9 +37,19 @@ const FABLE_REFUSAL =
 const ENDED_UNANSWERED = "stopped before it took the switch, so the model was not changed";
 const SET_MODEL_COMMAND: Readonly<Record<string, string>> = {
   id: "c-1",
-  kind: "pipeSetModel",
+  kind: "desktopSetModel",
+  hostSession: "self",
   model: GEMINI,
 };
+
+/** Desktop makes the switch it was asked to: it answers the call and sends the switch as its own. */
+async function desktopSwitches({ host, seen }: AnswerScene): Promise<void> {
+  const call = (): string | undefined => seen().find((line) => line.includes("set_session_model"));
+  await until(() => call() !== undefined, "Desktop was asked to switch");
+  const { requestId, rpcId } = parseSentMcp(call() ?? "");
+  const reply = { jsonrpc: "2.0", id: rpcId, result: { content: [{ type: "text", text: "Model updated" }] } };
+  host.send(`${mcpReplyLine(requestId, reply)}\n${TO_GEMINI}\n`);
+}
 
 /** The translator started `index`-th has read the switch `requestId`, and has not answered it. */
 async function opening(scene: AnswerScene, requestId: string, index = 0): Promise<RunningTranslator> {
@@ -124,8 +135,9 @@ test("a daemon set-model while the switch waits for its answer waits too, then s
       host.send(`${TO_ARGON}\n`);
       const refusing = await opening(scene, "to-argon");
       daemon.offer({ ok: true, result: { control: SET_MODEL_COMMAND } });
+      await desktopSwitches(scene);
       await Bun.sleep(PAUSE_MS);
-      const hasControlWaited = !inputOf(refusing.process).includes("seatd-pipe-set-model");
+      const hasSwitchWaited = !inputOf(refusing.process).includes('"to-gemini"');
       gate.resolve();
       await until(() => host.started.length === FOURTH, "the daemon's switch started its program");
       await until(
@@ -133,17 +145,18 @@ test("a daemon set-model while the switch waits for its answer waits too, then s
         "the daemon heard how its switch ended",
       );
       const report = daemon.requests("pipeInput").find((each) => each.args.controlResult !== undefined);
-      expect(hasControlWaited).toBe(true);
+      await until(() => answersTo(seen(), "to-gemini").length > 0, "Desktop's switch was answered");
+      expect(hasSwitchWaited).toBe(true);
       expect(answersTo(seen(), "to-argon")).toHaveLength(1);
       expect(modelOf(host.started[2])).not.toBe(GEMINI);
       expect(modelOf(host.started[3])).toBe(GEMINI);
-      expect(report?.args.controlResult).toMatchObject({ id: "c-1", ok: true });
-      expect(seen().some((line) => line.includes("seatd-pipe-set-model"))).toBe(false);
+      expect(report?.args.controlResult).toMatchObject({ id: "c-1", ok: true, via: "desktop" });
+      expect(answersTo(seen(), "to-gemini")).toEqual(["success"]);
       await translators.at(-1)?.stop();
       host.started[3]?.end({ code: 0, signal: undefined });
       expect(await scene.running).toBe(0);
     },
-    { gate: gate.promise, hasSeatdLines: true, hasPipeControl: true },
+    { gate: gate.promise, hasSeatdLines: true },
   );
 });
 

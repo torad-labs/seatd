@@ -1,4 +1,5 @@
-import { hasPasteEndMarker, isInputEmpty } from "./input-line.policy.ts";
+import { hasPasteEndMarker } from "@seatd/protocol/paste-end-marker.policy";
+import { isInputEmpty } from "./input-line.policy.ts";
 import type {
   TurnEnterRequest,
   TurnEntryInput,
@@ -43,7 +44,7 @@ function start(state: TurnEntryState, event: TurnEntryInput): TurnEntryTransitio
   }
   const { request } = event;
   if (request.kind === "erase") {
-    return erase(request, { after: { kind: "none" }, presses: 0 });
+    return erase(request, { kind: "none" });
   }
   return startEnter(request);
 }
@@ -128,12 +129,12 @@ function awaitingEcho(state: StateOf<"awaitingEcho">, event: TurnEntryInput): Tu
   }
   return erase(
     { text: typed(request, piece + 1), limits: request.limits },
-    { after: { kind: "notSeen", piece: piece + 1 }, presses: 0 },
+    { kind: "notSeen", piece: piece + 1 },
   );
 }
 
 /**
- * The turn-entry machine (06-state-machines.md section 3a). An enter request looks at the frame and goes only
+ * The turn-entry machine. An enter request looks at the frame and goes only
  * when the box is drawn with no dialog and is empty; pastes each piece and sees it in the box before the next
  * goes, or waits `settleMs` after a piece that is only whitespace; looks again just before every key; presses
  * Enter once, after the last piece, and sees the box clear. A piece never seen is erased with one DEL per code unit
@@ -142,7 +143,7 @@ function awaitingEcho(state: StateOf<"awaitingEcho">, event: TurnEntryInput): Tu
  * `boxChanged`; a dialog that takes focus stops the typing with nothing sent into it. An erase request alone empties a
  * box holding text seatd entered. It never sends Ctrl-A, Ctrl-K or Esc, so a draft is never touched and a
  * running turn never interrupted. Two effects announce what is about to reach the seat, so the caller can store a
- * mark first (35-durable-turn-inbox.md section 4): `typingStarts` before the first key of every attempt, a resumed
+ * mark first: `typingStarts` before the first key of every attempt, a resumed
  * one too, and `enterStarts` before the one Enter.
  */
 export function transitionTurnEntry(state: TurnEntryState, event: TurnEntryInput): TurnEntryTransition {
@@ -160,20 +161,11 @@ export function transitionTurnEntry(state: TurnEntryState, event: TurnEntryInput
     case "awaitingEcho":
       return awaitingEcho(state, event);
     case "entering":
-      return sentThen(state, event, {
-        kind: "awaitingCleared",
-        request: state.request,
-        presses: state.presses,
-      });
+      return sentThen(state, event, { kind: "awaitingCleared", request: state.request });
     case "awaitingCleared":
       return awaitingCleared(state, event);
     case "erasing":
-      return sentThen(state, event, {
-        kind: "awaitingErased",
-        limits: state.limits,
-        after: state.after,
-        presses: state.presses,
-      });
+      return sentThen(state, event, { kind: "awaitingErased", limits: state.limits, after: state.after });
     case "awaitingErased":
       return awaitingErased(state, event);
     case "entered":

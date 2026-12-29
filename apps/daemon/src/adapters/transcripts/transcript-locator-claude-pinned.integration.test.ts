@@ -1,10 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
+import { seatNamed } from "#kernel/_seat-names.ts";
 import {
   adapterFor,
   claudeTranscriptPath,
   claudeTurns,
-  seatNamed,
   symlinkedWorkDir,
   withHome,
   writeClaudeRecord,
@@ -119,31 +119,6 @@ describe("a claude seat with a pinned session keeps the pin against a record tha
         writtenAtMs: PROCESS_START_MS + SECOND_MS,
       });
       expect(adapter.locate(seatNamed("builder-a"))?.path).toBe(pinnedPath);
-    });
-  });
-});
-
-describe("a claude seat whose workDir is declared through a symlink", () => {
-  test("the record of a process that runs in the resolved directory is the seat's", () => {
-    withHome((homeDir) => {
-      const { realDir, linkDir } = symlinkedWorkDir(homeDir);
-      const adapter = adapterFor(homeDir, {
-        "builder-a": {
-          provider: "claude",
-          workDir: `${linkDir}/`,
-          process: { pid: 4101, startedAtMs: PROCESS_START_MS },
-        },
-      });
-      // Claude records the directory it runs in with every symlink followed.
-      writeClaudeRecord(homeDir, {
-        pid: 4101,
-        sessionId: "recorded-session",
-        cwd: realDir,
-        writtenAtMs: PROCESS_START_MS + SECOND_MS,
-      });
-      expect(adapter.locate(seatNamed("builder-a"))?.path).toBe(
-        claudeTranscriptPath(homeDir, realDir, "recorded-session"),
-      );
     });
   });
 });

@@ -1,14 +1,10 @@
+import { INBOX_HOLD } from "@seatd/protocol/inbox";
+import { squeezed } from "#kernel/input-box.ts";
 import type { TurnEntryAnswer } from "./turn-entry.port.ts";
 import { emit, endOpenMessage, hold, refuse } from "./turn-queue-answers.service.ts";
-import { enterHead, hasStartedTyping, isQueueActive, raisedAnswer } from "./turn-queue-marks.service.ts";
+import { enterHead, isQueueActive } from "./turn-queue-marks.service.ts";
 import type { QueuedMessage, QueueState } from "./turn-queue-state.service.ts";
 import { keepOrLog } from "./turn-queue-store.service.ts";
-import { squeezed } from "./turn-queue-text.policy.ts";
-
-/** The hold a draft in the box is when the box holds a message that came back, not his own words. */
-const RETURNED_IN_BOX = "returned-in-box";
-const DRAFT_IN_BOX = "draft-in-box";
-const QUESTION_OPEN = "question-open";
 
 /** The messages waiting to go, in the order they go: those he sent ahead (the latest ask first), then the rest as they came. */
 function waitingOrder(state: QueueState): QueuedMessage[] {
@@ -29,9 +25,10 @@ function holdsReturned(state: QueueState, box: string | undefined): boolean {
   return state.messages.some((message) => message.status === "returned" && shown.includes(message.squeezed));
 }
 
+/** A draft in the box is no draft of his when the box holds a message that came back. */
 function holdReasonOf(state: QueueState, answer: Extract<TurnEntryAnswer, { kind: "held" }>): string {
-  if (answer.reason === DRAFT_IN_BOX && holdsReturned(state, answer.box)) {
-    return RETURNED_IN_BOX;
+  if (answer.reason === INBOX_HOLD.draftInBox && holdsReturned(state, answer.box)) {
+    return INBOX_HOLD.returnedInBox;
   }
   return answer.reason;
 }
@@ -55,11 +52,16 @@ function endUnfinished(state: QueueState, reason: string): void {
 /** Stops the running turn for a send-now message when the box is empty and the seat is working. */
 async function interruptFor(state: QueueState, message: QueuedMessage): Promise<void> {
   const seen = await state.entry.look(state.seat);
-  if (!isActive(state) || seen.kind !== "seen" || seen.box.kind !== "empty" || seen.activity !== "working") {
+  if (
+    !isQueueActive(state) ||
+    seen.kind !== "seen" ||
+    seen.box.kind !== "empty" ||
+    seen.activity !== "working"
+  ) {
     return;
   }
   const sent = await state.entry.interrupt(state.seat);
-  if (isActive(state) && sent.kind === "sent") {
+  if (isQueueActive(state) && sent.kind === "sent") {
     message.isInterrupted = true;
     keepOrLog(state, message);
   }
@@ -146,7 +148,7 @@ function settleHead(state: QueueState, head: QueuedMessage, answer: TurnEntryAns
     if (!hold(state, head, { reason: answer.reason })) {
       return "stop";
     }
-    holdAll(state, { reason: QUESTION_OPEN });
+    holdAll(state, { reason: INBOX_HOLD.questionOpen });
     return "stop";
   }
   if (answer.kind === "uncertain") {
@@ -167,18 +169,6 @@ function settleHead(state: QueueState, head: QueuedMessage, answer: TurnEntryAns
   return settleRefused(state, head, { reason: answer.reason, detail: answer.detail, hasPressedEnter });
 }
 
-function recoverEntering(state: QueueState, head: QueuedMessage, error: unknown): void {
-  state.logger.error("the turn queue's head pass raised an error", { seat: state.seat, id: head.id, error });
-  if (head.status !== "entering") {
-    return;
-  }
-  if (hasStartedTyping(head)) {
-    settleHead(state, head, raisedAnswer(head));
-  } else {
-    head.status = "waiting";
-  }
-}
-
 async function takeHead(state: QueueState, head: QueuedMessage): Promise<HeadOutcome> {
   if (head.nowOrder > 0 && !head.isInterrupted && head.hold === undefined) {
     try {
@@ -195,14 +185,14 @@ async function takeHead(state: QueueState, head: QueuedMessage): Promise<HeadOut
       return "stop";
     }
   }
-  if (!isActive(state)) {
+  if (!isQueueActive(state)) {
     if (head.status === "entering") {
       head.status = "waiting";
     }
     return "stop";
   }
   const answer = await enterHead(state, head);
-  if (!isActive(state) || head.status !== "entering") {
+  if (!isQueueActive(state) || head.status !== "entering") {
     return "stop";
   }
   return settleHead(state, head, answer);
@@ -210,11 +200,11 @@ async function takeHead(state: QueueState, head: QueuedMessage): Promise<HeadOut
 
 /** One pass over the queue: the head enters, then the next tries at once until held or none waits. */
 async function drivePass(state: QueueState): Promise<void> {
-  if (!(isActive(state) && state.isReady())) {
+  if (!(isQueueActive(state) && state.isReady())) {
     return;
   }
   if (state.messages.some((message) => message.status === "afterEnter")) {
-    holdAll(state, { reason: QUESTION_OPEN });
+    holdAll(state, { reason: INBOX_HOLD.questionOpen });
     return;
   }
   const [head] = waitingOrder(state);
@@ -222,20 +212,9 @@ async function drivePass(state: QueueState): Promise<void> {
     return;
   }
   head.status = "entering";
-  let outcome: HeadOutcome;
-  try {
-    outcome = await takeHead(state, head);
-  } catch (error) {
-    recoverEntering(state, head, error);
-    return;
-  }
-  if (outcome === "next") {
+  if ((await takeHead(state, head)) === "next") {
     await drivePass(state);
   }
 }
 
-function isActive(state: QueueState): boolean {
-  return isQueueActive(state);
-}
-
-export { drivePass, endUnfinished, isActive, waitingOrder };
+export { drivePass, endUnfinished, waitingOrder };

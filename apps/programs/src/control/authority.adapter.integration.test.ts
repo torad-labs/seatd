@@ -2,9 +2,9 @@ import { expect, test } from "bun:test";
 import { MANAGED_CAPABILITY } from "@seatd/protocol/managed-pipes";
 import { replayDirectory } from "../adapters/host-files/program-files.adapter.ts";
 import { standIn } from "../run/_daemon-stand-in.ts";
-import { requireWorkflowPeer, WorkflowRealmError } from "./authority.adapter.ts";
+import { requireWorkflowPeer } from "./authority.adapter.ts";
 
-test("requireWorkflowPeer refuses a scoped peer with structured RealmRefusal and howToGrant", async () => {
+test("requireWorkflowPeer refuses a scoped peer with the daemon's own refusal and how to grant it", async () => {
   using dir = replayDirectory();
   using _daemon = standIn(dir.path, [MANAGED_CAPABILITY.peerAuthority], {
     peerAuthority: () => ({
@@ -20,20 +20,7 @@ test("requireWorkflowPeer refuses a scoped peer with structured RealmRefusal and
       },
     }),
   });
-  let caught: unknown;
-  try {
-    await requireWorkflowPeer(dir.path, { pid: process.pid, start: "1" });
-  } catch (error) {
-    caught = error;
-  }
-  expect(caught).toBeInstanceOf(WorkflowRealmError);
-  expect(caught).toMatchObject({
-    message: expect.stringContaining("Root Realm"),
-    realmRefusal: {
-      heldRealm: "scoped:pid:4242",
-      requiredMode: "host",
-      target: "seatd.sock",
-      howToGrant: "Run this control operation from the owner's Root Realm outside the scoped child.",
-    },
-  });
+  await expect(requireWorkflowPeer(dir.path, { pid: process.pid, start: "1" })).rejects.toThrow(
+    "(scoped:pid:4242 lacks host on seatd.sock; Run this control operation from the owner's Root Realm outside the scoped child.)",
+  );
 });

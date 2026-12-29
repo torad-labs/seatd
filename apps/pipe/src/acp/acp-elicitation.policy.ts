@@ -109,7 +109,6 @@ function questionBatchesOf(specs: readonly RawQuestionSpec[]): readonly Elicitat
       normalizeQuestion(spec, { globalNumber: offset + idx + 1, seenQuestions }),
     );
     batches.push({
-      batchIndex: batches.length,
       questions,
       cardInput: wireObject([["questions", questions.map((question) => question.cardQuestion)]]),
     });
@@ -134,27 +133,38 @@ function specsFromRawInput(raw: JsonRecord): readonly RawQuestionSpec[] {
   return specs;
 }
 
+/** The card a batch of questions is asked on. */
+function questionCardOf(batch: ElicitationBatch): ToolCard {
+  return {
+    name: "AskUserQuestion",
+    input: batch.cardInput,
+    title: "AskUserQuestion",
+    trackedTask: undefined,
+  };
+}
+
 /** Builds the initial `AskUserQuestion` `ToolCard` for `agy`'s `ask_question` `tool_call` update. */
 function askQuestionToolCardOf(raw: JsonRecord): ToolCard | undefined {
   const [first] = questionBatchesOf(specsFromRawInput(raw));
   if (first === undefined) {
     return undefined;
   }
-  return {
-    name: "AskUserQuestion",
-    input: first.cardInput,
-    title: "AskUserQuestion",
-    trackedTask: undefined,
-  };
+  return questionCardOf(first);
 }
 
 /** The batches the questions of the call `toolCallId` are asked in; nothing when it holds no question. */
 function elicitationPlanOf(toolCallId: string, raw: JsonRecord): ElicitationPlan | undefined {
-  const batches = questionBatchesOf(specsFromRawInput(raw));
-  if (batches.length === 0) {
+  const [first, ...rest] = questionBatchesOf(specsFromRawInput(raw));
+  if (first === undefined) {
     return undefined;
   }
-  return { toolCallId, batches };
+  return { toolCallId, batches: [first, ...rest] };
 }
 
-export { askQuestionToolCardOf, elicitationPlanOf, MIN_OPTIONS_PER_QUESTION, questionBatchesOf };
+export {
+  askQuestionToolCardOf,
+  elicitationPlanOf,
+  MIN_OPTIONS_PER_QUESTION,
+  questionBatchesOf,
+  questionCardOf,
+};

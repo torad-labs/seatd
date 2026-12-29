@@ -14,8 +14,8 @@ import { hostSignals } from "../composition/platform.ts";
  * way is taken over the same way, and no run is refused for good by a run that is gone. A token is never reused, so a
  * slow taker of an old lock finds the lock changed and refuses. A lock that holds no holder (one an older build was
  * writing when it died) is taken over as one whose holder died. Each temporary a lock or marker is written in is
- * named for its writer's pid (`<path>.<pid>.<token>.<uuid>.tmp`, or `<path>.<pid>.<token>.draft` from a build before
- * it), so one left by a writer that died before linking it is removed by the next run.
+ * named for its writer's pid (`<path>.<pid>.<token>.<uuid>.tmp`), so one left by a writer that died before linking it
+ * is removed by the next run.
  */
 
 interface LockHolder {
@@ -25,12 +25,9 @@ interface LockHolder {
 
 /** The token a lock that holds no holder is taken over by. */
 const NO_HOLDER = "no-holder";
-/** The end of a draft an earlier build wrote a lock in. */
-const DRAFT_SUFFIX = ".draft";
 /** The end of the temporary the one whole-file write makes a lock in: a random UUID, then `.tmp`. */
 const TEMPORARY_END = /\.[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.tmp$/u;
 
-/** The lock's place for one check under the root. */
 function lockFileOf(root: string, harness: string): string {
   return `${root}/agent-checks/${harness}.lock`;
 }
@@ -52,7 +49,7 @@ function holderOf(path: string): LockHolder | undefined {
 /**
  * Whether the holder named by `pid` may still run. The lock names its holder by pid alone, so the host says it is gone
  * when it has no process of the number, and never that it is alive. Anything but gone, alive or not known, keeps the
- * lock: a lock is taken over, and a draft removed, only when its writer is gone.
+ * lock: a lock is taken over, and a temporary removed, only when its writer is gone.
  */
 function isRunning(pid: number): boolean {
   if (pid <= 0) {
@@ -69,37 +66,25 @@ function putLock(path: string, me: LockHolder): boolean {
   });
 }
 
-/** `name` less its temporary's or draft's end, `<path>.<pid>.<token>`; undefined when it is neither. */
-function writerNameOf(name: string): string | undefined {
-  if (name.endsWith(DRAFT_SUFFIX)) {
-    return name.slice(0, -DRAFT_SUFFIX.length);
-  }
-  const end = TEMPORARY_END.exec(name);
-  if (end === null) {
-    return undefined;
-  }
-  return name.slice(0, end.index);
-}
-
-/** The pid a temporary or draft of the lock at `path` is named for, or undefined when `name` is neither. */
-function draftPidOf(path: string, name: string): number | undefined {
+/** The pid a temporary of the lock at `path` is named for, or undefined when `name` is none. */
+function temporaryPidOf(path: string, name: string): number | undefined {
   const lockName = path.slice(path.lastIndexOf("/") + 1);
-  const writer = writerNameOf(name);
-  if (!(name.startsWith(`${lockName}.`) && writer !== undefined)) {
+  const end = TEMPORARY_END.exec(name);
+  if (!name.startsWith(`${lockName}.`) || end === null) {
     return undefined;
   }
-  const pid = Number(writer.split(".").at(-2));
+  const pid = Number(name.slice(0, end.index).split(".").at(-2));
   if (!(Number.isSafeInteger(pid) && pid > 0)) {
     return undefined;
   }
   return pid;
 }
 
-/** Removes the drafts of the lock at `path`, and of its markers, whose writer died before linking them in place. */
-function removeDeadDrafts(path: string): void {
+/** Removes the temporaries of the lock at `path`, and of its markers, whose writer died before linking them in place. */
+function removeDeadTemporaries(path: string): void {
   const folder = path.slice(0, path.lastIndexOf("/"));
   for (const name of folderNamesSync(folder) ?? []) {
-    const pid = draftPidOf(path, name);
+    const pid = temporaryPidOf(path, name);
     if (pid !== undefined && !isRunning(pid)) {
       removeFolderSync(`${folder}/${name}`);
     }
@@ -141,7 +126,7 @@ function takeLock(
   input: { readonly harness: string; readonly me: LockHolder },
 ): string | undefined {
   const path = lockFileOf(root, input.harness);
-  removeDeadDrafts(path);
+  removeDeadTemporaries(path);
   if (claim(path, input.me)) {
     return undefined;
   }

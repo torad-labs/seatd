@@ -1,15 +1,16 @@
+import { createManualClock, type ManualClock } from "@seatd/host/manual-clock.memory";
 import type { VerbReply } from "@seatd/protocol/verb-reply.types";
-import { createManualClock, type ManualClock } from "#kernel/manual-clock.memory.ts";
 import { err, ok, type Result } from "#kernel/result.ts";
 import { createSeatInputGate, type SeatInputGate } from "#kernel/seat-input-gate.ts";
-import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
+import type { SeatGone, SeatName } from "#kernel/seat-name.ts";
+import { ENTER, limits, START_MS, seat, settle } from "./_submit-world.ts";
 import { createDraftSubmitService } from "./draft-submit.service.ts";
 import { type DraftSubmitVerbs, draftSubmitVerbs } from "./draft-submit-verbs.handler.ts";
 import { INPUT_UNAVAILABLE } from "./input-line.policy.ts";
 import { createScreenObserverMemory, type ScreenObserverMemory } from "./screen-observer.memory.ts";
 import type { WaitFailure, WaitOptions } from "./screen-observer.port.ts";
 import { createSeatKeyboardMemory, type SeatKeyboardMemory } from "./seat-keyboard.memory.ts";
-import type { InputLine, ScreenHash, SeatGone, SubmitLimits } from "./submit.types.ts";
+import type { InputLine, ScreenHash } from "./submit.types.ts";
 import type { EntryView } from "./turn-entry.types.ts";
 import type { TurnScreen } from "./turn-screen.port.ts";
 
@@ -22,12 +23,6 @@ const KEPT_CONNECTION: AbortSignal = new AbortController().signal;
  * edge, is played here.
  */
 
-const MAX_CLOCK_STEPS = 10_000;
-const MICROTASK_TURNS = 200;
-const START_MS = 1000;
-const WAIT_MS = 2000;
-const POLL_MS = 5;
-const ENTER = "\r";
 /** The wire's draft id: the first 16 hex digits of the text's SHA-256, written out here so the tests pin it. */
 const DRAFT_ID_DIGITS = 16;
 /** Eight parts of eight hex digits: 64, as SHA-256 writes. Each part starts from its own seed. */
@@ -39,18 +34,6 @@ const DIGEST_MODULUS = 268_435_399;
 const DIGEST_PART_DIGITS = 8;
 const HEX_RADIX = 16;
 const HOST = { kind: "host" } as const;
-
-const limits: SubmitLimits = { maxAttempts: 3, waitMs: WAIT_MS, pollMs: POLL_MS };
-
-function seatNamed(raw: string): SeatName {
-  const parsed = parseSeatName(raw);
-  if (!parsed.ok) {
-    throw new Error(`test seat name ${raw} is not canonical`);
-  }
-  return parsed.value;
-}
-
-const seat: SeatName = seatNamed("builder-a");
 
 /**
  * What the seat's program does with Enter on a box holding text: takes the text as a turn and empties the box, takes
@@ -97,35 +80,6 @@ interface Program {
   box: string;
   view: EntryView;
   isScrolled: boolean;
-}
-
-/** Runs the clock's timers until `pending` settles. */
-async function settle<Settled>(clock: ManualClock, pending: Promise<Settled>): Promise<Settled> {
-  let outcome: { readonly value: Settled } | { readonly error: unknown } | undefined;
-  void pending.then(
-    (value: Settled): void => {
-      outcome = { value };
-    },
-    (error: unknown): void => {
-      outcome = { error };
-    },
-  );
-  const isSettled = (): boolean => outcome !== undefined;
-  for (let step = 0; step < MAX_CLOCK_STEPS; step += 1) {
-    for (let turn = 0; turn < MICROTASK_TURNS && !isSettled(); turn += 1) {
-      await Promise.resolve();
-    }
-    if (outcome !== undefined) {
-      if ("error" in outcome) {
-        throw outcome.error;
-      }
-      return outcome.value;
-    }
-    if (!clock.runNextTimer()) {
-      throw new Error("the draft submit is waiting with no timer pending");
-    }
-  }
-  throw new Error("the draft submit never settled");
 }
 
 /**
@@ -250,7 +204,7 @@ function verbsOf(
 }
 
 function draftWorld(options: DraftWorldOptions = {}): DraftWorld {
-  const clock = createManualClock({ startMs: START_MS });
+  const clock = createManualClock(START_MS);
   const keyboard = createSeatKeyboardMemory();
   const screen = createScreenObserverMemory();
   const gate = createSeatInputGate();
@@ -306,4 +260,4 @@ function pressOn(world: DraftWorld, draft: string, target: SeatName = seat): Pro
 }
 
 export type { DraftWorld, DraftWorldOptions };
-export { draftWorld, ENTER, HOST, idOf, lookAt, pressOn, seat, seatNamed, settle, WAIT_MS };
+export { draftWorld, HOST, idOf, lookAt, pressOn };

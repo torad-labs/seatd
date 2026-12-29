@@ -5,10 +5,7 @@ import { stringField } from "./acp-json.policy.ts";
 
 /*
  * The quiet model's known violations, judged and excused here only so the model can keep checking everything else.
- * By design, as on main: what `agy` says while a Stop given with no person's turn open cancels the prompt it still
- * holds is not drawn. A test runs each minimal sequence to show the exception still happens. The launcher's drain held
- * by a turn `agy` began itself (#86) is answered when `agy` exits or the session closes
- * (`acp-drain-after-exit.service.test.ts`), so it is no longer excused.
+ * A test runs each minimal sequence to show the exception still happens.
  */
 
 interface QuietException {
@@ -16,9 +13,6 @@ interface QuietException {
   readonly name: string;
   readonly invariant: QuietViolation["invariant"];
   readonly subject: string;
-  readonly verdict: "defect" | "by design";
-  readonly why: string;
-  readonly cite: string;
   holdsFor(trace: Trace, about: string | undefined): boolean;
   readonly minimal: readonly QuietOp[];
 }
@@ -51,16 +45,12 @@ function isCancelledAt(trace: Trace, saidAt: number): boolean {
 }
 
 const QUIET_EXCEPTIONS: readonly QuietException[] = [
+  // By design (`handleUnsolicitedUpdate`, `interruptAgyTurn`): the person asked `agy` to stop, so what it says until it
+  // answers the cancel is not drawn. A real `agy` answers at once; the model's may never answer.
   {
     name: "what agy says while a Stop cancels the prompt it holds",
     invariant: QUIET_INVARIANTS.text,
     subject: "a text Desktop never saw",
-    verdict: "by design",
-    why:
-      "A Stop with no person's turn open cancels the prompt agy still holds after its reply; until agy answers the " +
-      "cancel, what it says is not drawn, as on main: the person asked it to stop. A real agy answers at once; the " +
-      "model's agy may never answer.",
-    cite: "handleUnsolicitedUpdate (steer.cancellingPrompt), interruptAgyTurn",
     holdsFor: isSaidWhileStopCancels,
     minimal: [
       { kind: "user" },
@@ -84,5 +74,4 @@ function exceptionFor(violation: QuietViolation, trace: Trace): QuietException |
   );
 }
 
-export type { QuietException };
 export { exceptionFor, QUIET_EXCEPTIONS };

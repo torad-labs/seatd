@@ -1,4 +1,5 @@
 import { err, ok, type Result } from "@seatd/protocol/protocol-result";
+import { messageOf } from "@seatd/protocol/thrown-error";
 import { isTrustedUrl } from "../../upgrade/release-assets.policy.ts";
 
 /*
@@ -20,19 +21,12 @@ const LAST_REDIRECT = 399;
 /** How many redirects a file is followed through: GitHub's download takes one or two. */
 const MOST_REDIRECTS = 10;
 
-function causeOf(error: unknown): string {
-  if (error instanceof Error) {
-    return error.message;
-  }
-  return String(error);
-}
-
 /** The response to `url`, or why none came. */
 async function answerOf(url: string, init: RequestInit): Promise<Result<Response, string>> {
   try {
     return ok(await fetch(url, init));
   } catch (error: unknown) {
-    return err(`${url} did not answer: ${causeOf(error)}`);
+    return err(`${url} did not answer: ${messageOf(error)}`);
   }
 }
 
@@ -104,7 +98,7 @@ async function releaseFile(
   try {
     return ok(await response.bytes());
   } catch (error: unknown) {
-    return err(`${url} stopped before its end: ${causeOf(error)}`);
+    return err(`${url} stopped before its end: ${messageOf(error)}`);
   }
 }
 

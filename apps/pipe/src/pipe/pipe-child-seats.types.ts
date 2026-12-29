@@ -51,7 +51,6 @@ interface WatcherState {
   /** Tasks whose exit a Stop's answer told, until the roster stops listing them as running. */
   readonly endedByAnswer: Set<string>;
   readonly onError: ((line: string) => void) | undefined;
-  uuid(): string;
   isStopped: boolean;
   isPolling: boolean;
   /** A read was asked for while one ran, so one more follows it. */

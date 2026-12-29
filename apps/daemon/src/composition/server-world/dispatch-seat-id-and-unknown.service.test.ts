@@ -1,14 +1,15 @@
 import { describe, expect, test } from "bun:test";
+import { isJsonObjectValue } from "@seatd/protocol/field-readers";
 import { createTurnInboxRepositoryMemory } from "#features/messaging/turn-inbox.repository.memory.ts";
-import type { SeatName } from "#kernel/seat-name.ts";
+import { seatNamed } from "#kernel/_seat-names.ts";
 import {
   arrayAt,
+  BUILDER_SOCKET,
   harness,
-  isJsonObject,
   refusalOf,
   replyOf,
-  seatNamed,
   settle,
+  socketOf,
   stringAt,
 } from "./_dispatch-world.ts";
 
@@ -17,15 +18,7 @@ import {
  */
 
 const ELAPSED_MS = 18_000;
-const BUILDER_SOCKET = "/root/inbox/builder-a.sock";
 const SEAT_ID_PATTERN = /^seat_[1-9]\d*$/u;
-
-function socketOf(name: SeatName): typeof BUILDER_SOCKET | undefined {
-  if (name === seatNamed("builder-a")) {
-    return BUILDER_SOCKET;
-  }
-  return undefined;
-}
 
 describe("stable seat_<episode> ids", () => {
   test("list emits id on every row, verbs accept it across renames, and a respawned seat gets a new id", async () => {
@@ -33,7 +26,7 @@ describe("stable seat_<episode> ids", () => {
     await world.features.spawnSeat("builder-a");
 
     const listed = replyOf(await world.run("list", {}));
-    const [firstRow] = arrayAt(listed, "seats").filter(isJsonObject);
+    const [firstRow] = arrayAt(listed, "seats").filter(isJsonObjectValue);
     expect(firstRow).toBeDefined();
     const firstId = stringAt(firstRow ?? {}, "id");
     expect(firstId).toMatch(SEAT_ID_PATTERN);
@@ -74,7 +67,7 @@ describe("stable seat_<episode> ids", () => {
 
     const secondList = replyOf(await world.run("list", {}));
     const renamedRow = arrayAt(secondList, "seats")
-      .filter(isJsonObject)
+      .filter(isJsonObjectValue)
       .find((row) => row.seat === "builder-renamed" && row.exited === false);
     const secondId = stringAt(renamedRow ?? {}, "id");
     expect(secondId).not.toBe(firstId);

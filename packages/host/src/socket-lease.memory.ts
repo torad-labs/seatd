@@ -16,15 +16,10 @@ export interface SocketLeaseMemory extends SocketLease {
   fileAt(socketPath: string): MemorySocketFile | undefined;
 }
 
-export interface SocketLeaseMemoryOptions {
-  /** The longest path the memory host binds, in bytes. Absent, Linux's 107. */
-  readonly limitBytes?: number | undefined;
-}
-
-export function createSocketLeaseMemory(options: SocketLeaseMemoryOptions = {}): SocketLeaseMemory {
+export function createSocketLeaseMemory(): SocketLeaseMemory {
   const held = new Set<string>();
   const files = new Map<string, MemorySocketFile>();
-  const limitBytes = options.limitBytes ?? socketPathBytesOf("linux");
+  const limitBytes = socketPathBytesOf("linux");
 
   function refusalOf(socketPath: string): LeaseRefused | undefined {
     const bytes = new TextEncoder().encode(socketPath).byteLength;

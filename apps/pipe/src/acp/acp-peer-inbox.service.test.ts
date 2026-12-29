@@ -1,5 +1,5 @@
 import { expect, jest, test } from "bun:test";
-import type { PeerDelivery, PeerWireMessage } from "./acp-peer.types.ts";
+import type { PeerDelivery } from "./acp-peer.types.ts";
 import { createPeerDeliveries } from "./acp-peer-inbox.service.ts";
 
 /*
@@ -9,7 +9,6 @@ import { createPeerDeliveries } from "./acp-peer-inbox.service.ts";
  * waiting (`acp-peer-owed.policy.ts`).
  */
 
-const MESSAGE: PeerWireMessage = { kind: "message", text: "the cache is stale" };
 /** Far longer than any wait a session puts a message through: opening `agy`, a long turn, a card left open. */
 const HOUR_MS = 3_600_000;
 
@@ -20,7 +19,7 @@ function accepted(): {
 } {
   const deliveries = createPeerDeliveries();
   const held = Promise.withResolvers<PeerDelivery>();
-  const outcome = deliveries.accept(MESSAGE, (delivery: PeerDelivery): void => held.resolve(delivery));
+  const outcome = deliveries.accept((delivery: PeerDelivery): void => held.resolve(delivery));
   return { deliveries, delivery: held.promise, outcome };
 }
 

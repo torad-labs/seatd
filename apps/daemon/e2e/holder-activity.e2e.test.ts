@@ -3,11 +3,11 @@ import type { StatusResult } from "@seatd/protocol/verb-results-status";
 import {
   type HolderActivityRig,
   holderActivityRig,
-  startIdentity,
   statusWhen,
   until,
   unwrap,
 } from "./_holder-activity-rig.ts";
+import { identityOf } from "./_real-holder.ts";
 
 const TEST_MS = 30_000;
 const QUIET_MS = 2500;
@@ -73,7 +73,8 @@ test(
           workDir: `${rig.home}/work`,
         }),
       );
-      const identity = await startIdentity(pid);
+      const identity = identityOf(pid);
+      expect(identity).toBeDefined();
       expect(pid).not.toBe(rig.holderPid);
       expect(pid).not.toBe(rig.daemonPid);
       const cgroup = await until(async () => {
@@ -100,7 +101,7 @@ test(
       await rig.restart();
       const adopted = await statusWhen(rig, "ordinary-bash", { accepts: isIdle });
       expect(adopted.process.pid).toBe(pid);
-      expect(await startIdentity(pid)).toBe(identity);
+      expect(identityOf(pid)).toBe(identity);
       expect(adopted.activity?.evidence?.sampledAt).toBeGreaterThan(
         second.activity?.evidence?.sampledAt ?? 0,
       );

@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test";
 import { adoptingDeps, loseAgy } from "./_acp-adopt-helpers.ts";
-import { controlLine } from "./_acp-fake.ts";
 import { type FakeAgy, ROSTER_RESULT } from "./_acp-fake-connection.ts";
-import { userLine } from "./_acp-hooks-scene.ts";
+import { INITIALIZE, userLine } from "./_acp-hooks-scene.ts";
+import { INTERRUPTED, PEER_WORDS } from "./_acp-peer-recovery-scene.ts";
 import {
   failingAgy,
   LOST,
@@ -26,28 +26,9 @@ import { arrayField } from "./acp-json.policy.ts";
  * whether or not the session map moved on at the open before.
  */
 
-const PEER_WORDS = "the cache is stale";
 const WARM_ID = "agy-warm-99";
 const RESUME_ARGV: readonly string[] = ["--resume=claude-sess-7", MODEL_ARG];
-const INITIALIZE = controlLine("init-1", { subtype: "initialize" });
 const WARM_ROSTER: JsonRecord = { ...ROSTER_RESULT, sessionId: WARM_ID };
-
-const INTERRUPTED = [
-  JSON.stringify({ type: "user", uuid: "prior-u1", message: { role: "user", content: "We are debugging." } }),
-  JSON.stringify({
-    type: "queue-operation",
-    operation: "enqueue",
-    commandUuid: "p-1",
-    content: PEER_WORDS,
-    origin: { kind: "peer", from: "builder" },
-  }),
-  JSON.stringify({ type: "queue-operation", operation: "dequeue", commandUuid: "p-1" }),
-  JSON.stringify({
-    type: "assistant",
-    uuid: "prior-a1",
-    message: { role: "assistant", content: [{ type: "text", text: "Checking the build." }] },
-  }),
-].join("\n");
 
 const SAID_TO_ANOTHER_MODEL = "We moved to the parser.";
 const SWITCHED = [

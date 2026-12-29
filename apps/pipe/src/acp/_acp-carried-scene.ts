@@ -1,7 +1,7 @@
 import type { PathLease } from "@seatd/host/path-lease.port";
 import { recoveryRootOf } from "../adapters/host-files/launch-carry-files.adapter.ts";
 import { readLaunchRecordSync } from "../adapters/host-files/launch-witness-files.adapter.ts";
-import { hostBootId, hostPidDomain, hostProcesses } from "../composition/platform.ts";
+import { hostBootId, hostFolderLease, hostPidDomain } from "../composition/platform.ts";
 import { type TranslatorProcess, translatorProcessIn } from "./_acp-carried-process-scene.ts";
 import {
   announcedCommand,
@@ -18,9 +18,10 @@ import type { SweepBounds } from "./acp-carried-folders.adapter.ts";
 import type { AskedSession } from "./acp-carried-launches.policy.ts";
 import { type FolderSession, ownerOf } from "./acp-carried-records.policy.ts";
 import { type ConnectionWitnesses, createConnectionWitnesses } from "./acp-connection-witnesses.adapter.ts";
+import { parseJsonRecordLine, stringField } from "./acp-json.policy.ts";
 import { launchBindingsOf } from "./acp-launch-bindings.adapter.ts";
-import { launchIdentityOf } from "./acp-launch-identity.policy.ts";
-import { createGenerations, type LaunchWitness, recordedLaunchOf } from "./acp-launch-witness.adapter.ts";
+import { type ArrivalForm, launchIdentityOf } from "./acp-launch-identity.policy.ts";
+import type { LaunchWitness } from "./acp-launch-witness.adapter.ts";
 
 /*
  * The world of the carried-launch tests: one runtime folder of the test's own, and in it as many translators as the
@@ -89,8 +90,6 @@ function translatorIn(root: string, ends: End[], options: TranslatorOptions): Tr
     env: runtimeEnvOf(root),
     isScheduleDenied: false,
     session: options.session,
-    generations: createGenerations(),
-    facts: hostProcesses,
     host: options.host ?? { pidDomain: hostPidDomain(), bootId: hostBootId() },
     sweep: options.sweep,
     ...lease,
@@ -229,20 +228,59 @@ async function servingIn(
   return { first, witness, shell };
 }
 
-/** The file a witness's shim recorded a call's launch in, and the start it recorded. */
+/** The file a witness's shim recorded a call's launch in, and the start it recorded, with its form. */
 function launchFileOf(
   witness: LaunchWitness,
   callId: string,
-): { readonly path: string; readonly start: string } {
+): { readonly path: string; readonly start: string; readonly form: ArrivalForm } {
   const record = readLaunchRecordSync(witness.dir, callId);
-  const launch = recordedLaunchOf(witness.dir, callId)?.identity;
-  if (record === undefined || record === "ambiguous" || launch?.kind !== "one") {
+  if (record === undefined || record === "ambiguous") {
     throw new Error(`no one launch is recorded for ${callId}`);
   }
-  if (launchIdentityOf(record.arrivals).kind !== "one") {
+  const identity = launchIdentityOf(record.arrivals);
+  if (identity.kind !== "one") {
     throw new Error(`the launch recorded for ${callId} names no one shell`);
   }
-  return { path: `${witness.dir}/launches/${record.token}`, start: launch.start };
+  const { start, form } = identity;
+  return { path: `${witness.dir}/launches/${record.token}`, start, form };
+}
+
+/** What each row's record in the folder says of its launch, in the order of their ids. */
+async function launchesSaidIn(witness: LaunchWitness): Promise<readonly (string | undefined)[]> {
+  const names = await Array.fromAsync(new Bun.Glob("*.json").scan({ cwd: `${witness.dir}/rows` }));
+  const texts = await Promise.all(
+    names.toSorted().map((name) => Bun.file(`${witness.dir}/rows/${name}`).text()),
+  );
+  return texts.map((text) => stringField(parseJsonRecordLine(text.trim()), "launch"));
+}
+
+/** What a folder keeps as evidence in `folders`, by its paths from it, sorted: its records, and any stop's mark. */
+async function recordsIn(
+  witness: LaunchWitness,
+  folders = "rows,launches,names,signalled",
+): Promise<readonly string[]> {
+  const names = await Array.fromAsync(new Bun.Glob(`{${folders}}/**`).scan({ cwd: witness.dir }));
+  return names.toSorted();
+}
+
+/** The name of a witness's folder under the world's root of folders. */
+function nameOf(world: CarriedWorld, witness: LaunchWitness): string {
+  return witness.dir.slice(world.folders.length + 1);
+}
+
+/** Waits until nobody holds the folder: a lease just given back may be refused for a moment (see the head). */
+async function unheld(dir: string): Promise<void> {
+  await waitFor(
+    (): boolean => {
+      const lease = hostFolderLease()?.take(dir);
+      if (lease?.ok === true) {
+        lease.value.release();
+      }
+      return lease?.ok === true;
+    },
+    "the folder's lease given back",
+    (): boolean => false,
+  );
 }
 
 /** Every file and folder under `dir`, by its path from there, sorted. */
@@ -263,13 +301,17 @@ export type { CarriedWorld, Translator };
 export {
   foldersUnder,
   inCarriedWorld,
+  launchesSaidIn,
   launchFileOf,
+  nameOf,
   namesUnder,
   ownerIn,
+  recordsIn,
   rowsOf,
   run,
   SERVE,
   serve,
   servingIn,
   taken,
+  unheld,
 };

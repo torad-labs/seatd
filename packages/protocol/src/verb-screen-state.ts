@@ -3,7 +3,7 @@ import type { JsonObject, JsonValue } from "./json-value.types.ts";
 import { malformed, ok, type ParseResult } from "./protocol-result.ts";
 import { objectOf, requireString } from "./result-field-readers.ts";
 import type { VerbShape as ScreenStateVerbShape } from "./verb-set.types.ts";
-import type { VerbSpec } from "./verb-spec.ts";
+import { CORE_VERB_ACCESS, type VerbSpec } from "./verb-spec.ts";
 
 declare module "./verb-set.types.ts" {
   interface VerbShapes {
@@ -59,18 +59,12 @@ export function readScreenStateResult(result: JsonValue): ParseResult<ScreenStat
 }
 
 export const SCREEN_STATE_VERB: VerbSpec<ScreenStateArguments, ScreenStateResult> = {
-  access: {
-    callers: "everyone",
-    attach: "never",
-    web: "control",
-    mode: "observe",
-    targetRelations: ["self", "owned-child", "granted"],
-  },
+  access: CORE_VERB_ACCESS.observeControl,
   waits: false,
   targetArgument: "seat",
   isTargetOptional: true,
   capability: "screen-state",
-  addedCapabilities: [{ capability: "screen-state", place: 31, optIn: undefined }],
+  addedCapabilities: [{ capability: "screen-state", place: 31 }],
   parseArguments: parseScreenState,
   readResult: readScreenStateResult,
 };

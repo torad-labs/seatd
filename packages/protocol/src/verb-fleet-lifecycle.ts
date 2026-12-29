@@ -7,7 +7,7 @@ import {
   readUndeclareResult,
 } from "./verb-results-lifecycle.ts";
 import type { VerbArgumentMap, VerbResultMap } from "./verb-set.types.ts";
-import type { VerbSpec } from "./verb-spec.ts";
+import { CORE_VERB_ACCESS, type VerbSpec } from "./verb-spec.ts";
 import { DECLARE_IF_ABSENT_CAPABILITY, parseDeclare, parseResume, parseStart } from "./verbs-lifecycle.ts";
 import { parseNothing, parseSeatOnly } from "./verbs-seat-or-nothing.ts";
 import { WORK_LABEL_CAPABILITY } from "./work-label.ts";
@@ -16,37 +16,25 @@ type FleetLifecycleName = "declare" | "undeclare" | "start" | "stop" | "resume" 
 
 /**
  * The fleet verbs, rows of the protocol's one table (`verbs.ts`), which spreads them in their place. All seven are
- * behind `seat-lifecycle`, which an older daemon calls `fleet-lifecycle`. A seat drives lifecycle, as the host does.
+ * behind `seat-lifecycle`. A seat drives lifecycle, as the host does.
  */
 export const FLEET_LIFECYCLE_VERBS: {
   readonly [Name in FleetLifecycleName]: VerbSpec<VerbArgumentMap[Name], VerbResultMap[Name]>;
 } = {
   declare: {
-    access: {
-      callers: "everyone",
-      attach: "never",
-      web: "control",
-      mode: "exclusive",
-      targetRelations: ["owned-child", "granted"],
-    },
+    access: CORE_VERB_ACCESS.exclusiveChild,
     waits: false,
     targetArgument: "seat",
     capability: CAPABILITY.seatLifecycle,
     addedCapabilities: [
-      { capability: DECLARE_IF_ABSENT_CAPABILITY, place: 29, optIn: undefined },
-      { capability: WORK_LABEL_CAPABILITY, place: 32, optIn: undefined },
+      { capability: DECLARE_IF_ABSENT_CAPABILITY, place: 29 },
+      { capability: WORK_LABEL_CAPABILITY, place: 32 },
     ],
     parseArguments: parseDeclare,
     readResult: readDeclareResult,
   },
   undeclare: {
-    access: {
-      callers: "everyone",
-      attach: "never",
-      web: "control",
-      mode: "exclusive",
-      targetRelations: ["owned-child", "granted"],
-    },
+    access: CORE_VERB_ACCESS.exclusiveChild,
     waits: false,
     targetArgument: "seat",
     capability: CAPABILITY.seatLifecycle,
@@ -54,13 +42,7 @@ export const FLEET_LIFECYCLE_VERBS: {
     readResult: readUndeclareResult,
   },
   start: {
-    access: {
-      callers: "everyone",
-      attach: "never",
-      web: "control",
-      mode: "exclusive",
-      targetRelations: ["owned-child", "granted"],
-    },
+    access: CORE_VERB_ACCESS.exclusiveChild,
     waits: false,
     targetArgument: "seat",
     capability: CAPABILITY.seatLifecycle,
@@ -68,13 +50,7 @@ export const FLEET_LIFECYCLE_VERBS: {
     readResult: readStartResult,
   },
   stop: {
-    access: {
-      callers: "everyone",
-      attach: "never",
-      web: "control",
-      mode: "exclusive",
-      targetRelations: ["owned-child", "granted"],
-    },
+    access: CORE_VERB_ACCESS.exclusiveChild,
     waits: false,
     targetArgument: "seat",
     capability: CAPABILITY.seatLifecycle,
@@ -82,13 +58,7 @@ export const FLEET_LIFECYCLE_VERBS: {
     readResult: readStopResult,
   },
   resume: {
-    access: {
-      callers: "everyone",
-      attach: "never",
-      web: "control",
-      mode: "exclusive",
-      targetRelations: ["owned-child", "granted"],
-    },
+    access: CORE_VERB_ACCESS.exclusiveChild,
     waits: false,
     targetArgument: "seat",
     capability: CAPABILITY.seatLifecycle,
@@ -96,13 +66,7 @@ export const FLEET_LIFECYCLE_VERBS: {
     readResult: readStartResult,
   },
   restart: {
-    access: {
-      callers: "everyone",
-      attach: "never",
-      web: "control",
-      mode: "exclusive",
-      targetRelations: ["owned-child", "granted"],
-    },
+    access: CORE_VERB_ACCESS.exclusiveChild,
     waits: false,
     targetArgument: "seat",
     capability: CAPABILITY.seatLifecycle,
@@ -110,13 +74,7 @@ export const FLEET_LIFECYCLE_VERBS: {
     readResult: readStartResult,
   },
   recover: {
-    access: {
-      callers: "everyone",
-      attach: "never",
-      web: "control",
-      mode: "admin",
-      targetRelations: ["host"],
-    },
+    access: CORE_VERB_ACCESS.adminHost,
     waits: false,
     targetArgument: undefined,
     capability: CAPABILITY.seatLifecycle,

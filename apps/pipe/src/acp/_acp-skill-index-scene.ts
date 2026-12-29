@@ -72,5 +72,4 @@ async function openedOver(catalog: SkillCatalog, typed: readonly string[] = []):
   };
 }
 
-export type { Opened };
 export { described, openedOver, outsideMenu, realOf };

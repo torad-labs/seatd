@@ -50,11 +50,11 @@ function readEpisode(
   episodes: StatusEpisodesPort,
   seat: SeatName,
 ): Reading<StatusEpisodeSnapshot, StatusResult["episodeSource"]> {
-  const episodeSnapshot = episodes.openFor(seat);
-  if (episodeSnapshot === undefined) {
-    return { value: undefined, source: "none" };
+  const value = episodes.openFor(seat);
+  if (value === undefined) {
+    return { value, source: "none" };
   }
-  return { value: { label: episodeSnapshot.label, startedAt: episodeSnapshot.startedAt }, source: "episode" };
+  return { value, source: "episode" };
 }
 
 // A damaged row is not shown, and its source says it is there, so it never reads as a seat that had none.
@@ -72,24 +72,16 @@ function readDeclaration(
   return { value: undefined, source: "none" };
 }
 
-function trimmedOrUndefined(text: string | undefined): string | undefined {
-  const trimmed = text?.trim();
-  if (trimmed === undefined || trimmed.length === 0) {
-    return undefined;
-  }
-  return trimmed;
-}
-
 function lastAssistantOf(
   transcriptText: string | undefined,
   screen: StatusScreenPort,
   seat: SeatName,
 ): StatusAssistantSnapshot {
-  const text = trimmedOrUndefined(transcriptText);
+  const text = (transcriptText ?? "").trim() || undefined;
   if (text !== undefined) {
     return { text, source: "transcript" };
   }
-  const screenLine = trimmedOrUndefined(screen.lastLine(seat));
+  const screenLine = (screen.lastLine(seat) ?? "").trim() || undefined;
   if (screenLine !== undefined) {
     return { text: screenLine, source: "screen" };
   }
@@ -168,9 +160,10 @@ export interface StatusService {
    * seat.
    */
   activityStateOf(seat: SeatName): Promise<StatusActivityState>;
-  /** The activity state of each seat, in order, as `activityStateOf` reads it: what `list` shows in one call. */
-  activityStatesOf(seats: readonly SeatName[]): Promise<StatusActivityState[]>;
-  /** The same reading of each seat, with the assessed state beside the reported one: what a `list` row carries. */
+  /**
+   * Each seat's activity, in order, as `activityStateOf` reads it, with the assessed state beside the reported one:
+   * what a `list` row carries, for every row in one call.
+   */
   listedActivitiesOf(seats: readonly SeatName[]): Promise<ListedActivity[]>;
 }
 
@@ -186,8 +179,6 @@ export function createStatusService(deps: StatusServiceDeps): StatusService {
       reportedOf(
         await readActivity(deps, { seat, kept, isNow: false, current: deps.process.describe(seat) }),
       ),
-    activityStatesOf: async (seats: readonly SeatName[]): Promise<StatusActivityState[]> =>
-      (await readListActivity(deps, { seats, kept })).map((listed) => listed.reported),
     listedActivitiesOf: (seats: readonly SeatName[]): Promise<ListedActivity[]> =>
       readListActivity(deps, { seats, kept }),
   };

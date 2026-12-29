@@ -9,7 +9,7 @@ import {
   type SpecMonitor,
 } from "@seatd/program/reactions";
 import { replayDirectory } from "../adapters/host-files/program-files.adapter.ts";
-import { reactions } from "../adapters/sqlite/reactions.sqlite.ts";
+import { ReactionStore } from "../adapters/sqlite/reactions.sqlite.ts";
 import { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
 import { admission, objective, rules, run } from "../composition/_inspection.ts";
 import { borrowed, loaded, sampled, verified } from "./_borrowed.ts";
@@ -23,7 +23,7 @@ const ready = "Ready";
 const saved = "Saved";
 
 function step(db: WorkflowStore, input: Input, at = 1): Cut {
-  const journal = reactions(db);
+  const journal = new ReactionStore(db);
   const { revision } = journal.read(run);
   const next = journal.commit(run, revision, { input, at });
   if (!next) {
@@ -33,7 +33,7 @@ function step(db: WorkflowStore, input: Input, at = 1): Cut {
 }
 
 function respond(db: WorkflowStore, outcome: string): void {
-  const { binding } = reactions(db).admission(run);
+  const { binding } = new ReactionStore(db).admission(run);
   const { request } = step(db, { kind: "dispatch", binding });
   if (!request) {
     throw new Error("Missing operation");
@@ -94,14 +94,14 @@ function monitored(onExpire: Exit): ProgramPlan {
 function startWait(path: string, onExpire: Exit = { kind: "stop", disposition: "failure" }): Cut {
   using db = new WorkflowStore(path);
   const plan = monitored(onExpire);
-  reactions(db).admit(launch({ plan, run, input: "document" }, "writer"), 0);
+  new ReactionStore(db).admit(launch({ plan, run, input: "document" }, "writer"), 0);
   step(db, { kind: "reduce" });
   respond(db, ready);
   return step(db, { kind: "reduce" });
 }
 
 function pendingWake(db: WorkflowStore): AwakeableRecord {
-  const [wake] = Object.values(reactions(db).read(run).cut.awakeables ?? {});
+  const [wake] = Object.values(new ReactionStore(db).read(run).cut.awakeables ?? {});
   if (!wake) {
     throw new Error("No pending callback");
   }
@@ -113,7 +113,7 @@ test("a hot wait closes on the declared success witness after reopen", async () 
   const path = `${root.path}/monitor.sqlite`;
   expect(startWait(path).monitors?.commit?.state).toBe("pending");
   using db = new WorkflowStore(path);
-  const journal = reactions(db);
+  const journal = new ReactionStore(db);
   const { token, deadline } = pendingWake(db);
   expect(step(db, { kind: "awake", token, payload: {} }, deadline - 1)).toMatchObject({
     disposition: "success",
@@ -127,7 +127,7 @@ test("a hot wait closes on bounded failure after reopen", async () => {
   const path = `${root.path}/monitor.sqlite`;
   expect(startWait(path).monitors?.commit?.state).toBe("pending");
   using db = new WorkflowStore(path);
-  const journal = reactions(db);
+  const journal = new ReactionStore(db);
   const { token, deadline } = pendingWake(db);
   const failed = step(db, { kind: "expire" }, deadline);
   expect(failed).toMatchObject({
@@ -150,7 +150,7 @@ for (const route of [
     const path = `${root.path}/expiry.sqlite`;
     startWait(path, route.intent);
     using db = new WorkflowStore(path);
-    const journal = reactions(db);
+    const journal = new ReactionStore(db);
     const { token, deadline } = pendingWake(db);
     const end = step(db, { kind: "expire" }, deadline);
     expect(end.disposition).toBe(route.disposition);
@@ -168,7 +168,7 @@ test("expiry retry consumes its own request and cannot renew the action allowanc
   const path = `${root.path}/retry.sqlite`;
   const initial = startWait(path, { kind: "request", action: "prepare", reads: {} });
   using db = new WorkflowStore(path);
-  const journal = reactions(db);
+  const journal = new ReactionStore(db);
   const { token, deadline } = pendingWake(db);
   const retry = step(db, { kind: "expire" }, deadline);
   expect(retry.phase).toBe("committed");
@@ -212,7 +212,7 @@ function alternatives(hasPrerequisites: boolean): Admission {
 for (const id of ["lint", "review"]) {
   test(`mutual alternatives reject hard cycles but accept an independent ${id} producer without a phantom sibling`, async () => {
     using db = new WorkflowStore(":memory:");
-    const journal = reactions(db);
+    const journal = new ReactionStore(db);
     expect(() => journal.admit(alternatives(true), 0)).toThrow("WAIT_CYCLE");
     journal.admit(alternatives(false), 0);
     const fact = {
@@ -245,7 +245,7 @@ test("a root request uses one root action, leaving both shared borrowers their o
   const path = `${root.path}/study.sqlite`;
   {
     using db = new WorkflowStore(path);
-    reactions(db).admit(launch({ plan: borrowed(timeoutMs), run, input: "sample" }, "reader"), 0);
+    new ReactionStore(db).admit(launch({ plan: borrowed(timeoutMs), run, input: "sample" }, "reader"), 0);
     const first = step(db, { kind: "reduce" });
     expect(first.remaining).toBe(2);
     expect(first.clusterActions ?? {}).toEqual({});
@@ -258,5 +258,5 @@ test("a root request uses one root action, leaving both shared borrowers their o
   respond(db, verified);
   const end = step(db, { kind: "reduce" });
   expect(end.disposition).toBe("success");
-  expect(await replayProgram(reactions(db).history(run))).toEqual(end);
+  expect(await replayProgram(new ReactionStore(db).history(run))).toEqual(end);
 });

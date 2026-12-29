@@ -3,7 +3,7 @@ import { holdDrain } from "../acp/acp-action-drain.service.ts";
 import { controlOk } from "../acp/acp-control-frames.policy.ts";
 import { brokenLineReplyOf } from "../acp/acp-desktop-commands.policy.ts";
 import { namingEvery, readerOf } from "../acp/acp-every-name.policy.ts";
-import { binaryVersionResponse, sessionUsageResponse } from "../acp/acp-frames.policy.ts";
+import { sessionUsageOf } from "../acp/acp-frames.policy.ts";
 import { recordField, stringField } from "../acp/acp-json.policy.ts";
 import type { CodexAsked, CodexState } from "./codex.types.ts";
 import { answerCodexSideQuestion, writeCodexGeneratedTitle } from "./codex-aside.service.ts";
@@ -59,7 +59,7 @@ const AT_ONCE = readerOf<CodexServedOn<"at-once">, Served>(
     [
       "get_binary_version",
       (state: CodexState, { requestId }: CodexAsked): void => {
-        state.deps.writeLine(binaryVersionResponse(requestId, state.deps.launch.version));
+        state.deps.writeLine(controlOk(requestId, { version: state.deps.launch.version }));
       },
     ],
     [
@@ -70,7 +70,7 @@ const AT_ONCE = readerOf<CodexServedOn<"at-once">, Served>(
           model: state.currentModel,
           contextWindow: state.contextWindow,
         };
-        state.deps.writeLine(sessionUsageResponse(requestId, usage));
+        state.deps.writeLine(controlOk(requestId, sessionUsageOf(usage)));
       },
     ],
     [

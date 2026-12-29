@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
+import { seatNamed } from "#kernel/_seat-names.ts";
+import { collectingObserver } from "./_event-harness.ts";
 import { DEFAULT_EVENT_LIMITS, type ScopedSeatEvent } from "./event.types.ts";
 import { createEventService } from "./events.service.ts";
-import type { ScopedSeatObserver } from "./seat-observer.port.ts";
 
 /*
  * What a scoped subscriber hears of the state the daemon assessed. `activity` keeps protocol 1's words, which report
@@ -12,30 +12,6 @@ import type { ScopedSeatObserver } from "./seat-observer.port.ts";
 
 const FIRST_PID = 1001;
 const SECOND_PID = 2002;
-
-function seatNamed(raw: string): SeatName {
-  const parsed = parseSeatName(raw);
-  if (!parsed.ok) {
-    throw new Error(`bad test seat ${raw}`);
-  }
-  return parsed.value;
-}
-
-function collectingObserver(): {
-  readonly observer: ScopedSeatObserver;
-  readonly received: ScopedSeatEvent[];
-} {
-  const received: ScopedSeatEvent[] = [];
-  return {
-    received,
-    observer: {
-      deliver(event: ScopedSeatEvent): "queued" {
-        received.push(event);
-        return "queued";
-      },
-    },
-  };
-}
 
 /** What each delivered activity event says: the word every subscriber hears, and what the reading assessed. */
 function activityWords(received: readonly ScopedSeatEvent[]): string[] {

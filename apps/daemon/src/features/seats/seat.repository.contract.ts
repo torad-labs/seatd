@@ -1,24 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { type AbsolutePath, parseAbsolutePath } from "#kernel/absolute-path.ts";
-import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
+import { absolute, seatNamed } from "#kernel/_seat-names.ts";
 import type { SeatRepository } from "./seat.repository.ts";
 import type { SeatRecord } from "./seat.types.ts";
-
-function seatNamed(raw: string): SeatName {
-  const parsed = parseSeatName(raw);
-  if (!parsed.ok) {
-    throw new Error(`bad seat name in contract: ${raw}`);
-  }
-  return parsed.value;
-}
-
-function executableAt(raw: string): AbsolutePath {
-  const parsed = parseAbsolutePath(raw);
-  if (!parsed.ok) {
-    throw new Error(`bad path in contract: ${raw}`);
-  }
-  return parsed.value;
-}
 
 const FIRST_PID = 10;
 const REPLACEMENT_PID = 11;
@@ -30,7 +13,7 @@ function recordFor(raw: string, pid: number): SeatRecord {
   return {
     seat,
     state: { kind: "settled", seat, exit: { code: 0, signal: undefined } },
-    executable: executableAt("/usr/bin/claude"),
+    executable: absolute("/usr/bin/claude"),
     isShell: false,
     pid,
     episode: undefined,

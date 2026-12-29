@@ -98,6 +98,11 @@ function pictureOf(folder: string): Readonly<Record<string, string>> {
   return picture;
 }
 
+/** What a folder holds of the swap's own files, which must all be gone once it is settled. */
+function leftovers(folder: string): readonly string[] {
+  return readdirSync(folder).filter((name) => name.startsWith(".seatd-upgrade"));
+}
+
 /** Sets a folder's permission bits, as a test makes one that cannot be written and gives it back. */
 function setFolderMode(folder: string, mode: number): void {
   chmodSync(folder, mode);
@@ -109,4 +114,4 @@ function removeEntry(path: string): void {
 }
 
 export type { BuildSays };
-export { APPLETS, buildScript, makeInstalled, pictureOf, removeEntry, setFolderMode };
+export { APPLETS, buildScript, leftovers, makeInstalled, pictureOf, removeEntry, setFolderMode };

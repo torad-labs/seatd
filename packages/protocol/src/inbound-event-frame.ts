@@ -6,7 +6,7 @@
  * silently dropped field.
  */
 import { SEAT_EVENT_KIND } from "./event-kinds.ts";
-import { isJsonObjectValue } from "./field-readers.ts";
+import { isJsonObjectValue, optionalStringField } from "./field-readers.ts";
 import type { JsonObject, JsonValue } from "./json-value.types.ts";
 import type { SeatEventMessage } from "./messages.types.ts";
 import { malformed, ok, type ParseResult } from "./protocol-result.ts";
@@ -54,7 +54,7 @@ function isStringArray(value: JsonValue | undefined): value is readonly string[]
  * the frame were left out, an array of their keys (docs/architecture.md section 4). A frame that
  * names one of the first three carries all of them, so a wrong type in any is a malformed frame.
  */
-function readDetailedExit(frame: JsonObject, seat: string): ParseResult<SeatEventMessage> {
+function readDetailedExit(frame: JsonObject, seat: string): ParseResult<ExitMessage> {
   const { end, pid, labels, omittedLabels } = frame;
   if (end !== null && typeof end !== "string") {
     return malformed("detailed exit has no end");
@@ -120,9 +120,6 @@ function readExitEvent(frame: JsonObject, seat: string): ParseResult<SeatEventMe
     if (!detailedExit.ok) {
       return detailedExit;
     }
-    if (detailedExit.value.kind !== "exit") {
-      return detailedExit;
-    }
     return ok(withCodes(detailedExit.value, codes));
   }
   const scoped = readScopedFields(frame);
@@ -132,9 +129,8 @@ function readExitEvent(frame: JsonObject, seat: string): ParseResult<SeatEventMe
   return ok(withCodes({ kind: "exit", seat, ...scoped.value }, codes));
 }
 
-/** Reads one event frame. */
 function readOutputEvent(frame: JsonObject, seat: string): ParseResult<SeatEventMessage> {
-  const chunk = stringOf(frame, "data");
+  const chunk = optionalStringField(frame, "data");
   const scoped = readScopedFields(frame);
   if (!scoped.ok) {
     return scoped;
@@ -168,11 +164,11 @@ function readScopedKind(
 }
 
 export function readEventFrame(frame: JsonObject): ParseResult<SeatEventMessage> {
-  const seat = stringOf(frame, "seat");
+  const seat = optionalStringField(frame, "seat");
   if (seat === undefined) {
     return malformed("event frame has no seat");
   }
-  const eventName = stringOf(frame, "event");
+  const eventName = optionalStringField(frame, "event");
   if (eventName === undefined) {
     return malformed("event frame has no event kind");
   }
@@ -199,13 +195,4 @@ export function readEventFrame(frame: JsonObject): ParseResult<SeatEventMessage>
     return readSilenceEvent(frame, { seat, kind: eventName });
   }
   return ok({ kind: "unrecognized", eventName, seat });
-}
-
-/** Reads a string field, or undefined when it is absent or not a string. */
-export function stringOf(frame: JsonObject, key: string): string | undefined {
-  const value = frame[key];
-  if (typeof value === "string") {
-    return value;
-  }
-  return undefined;
 }

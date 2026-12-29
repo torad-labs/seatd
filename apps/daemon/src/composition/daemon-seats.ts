@@ -7,11 +7,10 @@ import { createProcForeground } from "#adapters/process-observation/foreground.a
 import { createSeatProcessInspection } from "#adapters/process-observation/seat-process-inspection.adapter.ts";
 import { createPidControl } from "#adapters/process-signals/pid-control.adapter.ts";
 import { createSessionNameLines } from "#adapters/transcripts/session-name-lines.adapter.ts";
-import { createTranscriptLocator } from "#adapters/transcripts/transcript-locator.adapter.ts";
+import { DEFAULT_EVENT_LIMITS } from "#features/events/event.types.ts";
 import { createEventService, type EventService } from "#features/events/events.service.ts";
 import type { HarnessProfile } from "#features/harnesses/harness.types.ts";
 import type { ScreenService } from "#features/screen/screen.service.ts";
-import type { EpisodeExtensions } from "#features/seats/episode-extensions.port.ts";
 import { createSeatRepositoryMemory } from "#features/seats/seat.repository.memory.ts";
 import {
   createSeatService,
@@ -38,15 +37,13 @@ import { type LaunchNamingParts, launchArgumentsOf } from "./launch-naming.ts";
 import type { ModelSwitchSource } from "./model-switch-source.ts";
 import { cleanCancelledRecoveryScopes } from "./recovery-scopes.ts";
 import {
-  createReplySlot,
   createSeatChangeFeed,
   createSeatDraftSubmit,
   createSeatScreenService,
   createSeatSubmit,
+  type ReplySlot,
   type SeatChangeFeed,
   type SeatSubmitDeps,
-  seatNoticesOf,
-  seatScreensOf,
 } from "./seat-bridges.ts";
 import { isolationFor } from "./seat-isolation.ts";
 import { foldRenamedSeat } from "./seat-renames.ts";
@@ -62,7 +59,6 @@ interface SeatServiceParts {
   readonly scopes: SeatScopes;
   readonly membership: ContainmentMembership;
   readonly trees: TreeStop;
-  readonly episodes: EpisodeExtensions;
   readonly seatChanges: SeatChangeFeed;
   /** A pipe seat's model switches, its profile's with the Splice map it names laid over them. */
   readonly modelSwitches: ModelSwitchSource;
@@ -86,7 +82,6 @@ function seatNamingOf(
       config.harnesses.profileOfLaunch(launch),
     homeDir: transcriptHomeDir ?? config.trustSettings.homeDir,
     lines: createSessionNameLines(),
-    locator: createTranscriptLocator(),
   };
   return {
     seatNames: base.storage.seatNames,
@@ -113,7 +108,7 @@ function seatNamingOf(
  * and which life each seat's leader is.
  */
 function processControlsOf(base: RootBase, trees: TreeStop): Pick<SeatServiceDeps, "pids" | "lives"> {
-  const signals = createProcessSignals({ facts: base.processFacts });
+  const signals = createProcessSignals({ facts: base.host.facts });
   return { pids: { ...createPidControl({ signals }), ...trees }, lives: signals };
 }
 
@@ -124,10 +119,10 @@ function createSeats(parts: SeatServiceParts): SeatService {
     isolation: isolationFor(parts),
     launcher: base.seatProcesses.launcher,
     outputLogs: createOutputLogs(config.rootDir),
-    foreground: createProcForeground({ facts: base.processFacts }),
+    foreground: createProcForeground({ facts: base.host.facts }),
     processInspector: createSeatProcessInspection({
       observer: base.processObserver,
-      facts: base.processFacts,
+      facts: base.host.facts,
     }),
     ...processControlsOf(base, parts.trees),
     daemonPid: config.pid,
@@ -145,11 +140,9 @@ function createSeats(parts: SeatServiceParts): SeatService {
     journal: base.storage.journal,
     storage: base.storage.seatStorage,
     credentials: parts.credentials,
-    screens: seatScreensOf(screens),
+    screens,
     facts: seatChanges,
-    // What the extensions answer for an episode, the spawn reply appends after the core's keys.
-    extensions: parts.episodes,
-    notices: seatNoticesOf(events),
+    notices: events,
     trust: { settings: config.trustSettings, files: createExecutableLookup() },
     clock: base.clock,
     logger: base.logger,
@@ -183,8 +176,6 @@ export interface SeatsDeps {
   readonly edges: {
     readonly transcriptHomeDir?: string | undefined;
   };
-  /** What the extensions this daemon runs answer for an episode that opens. */
-  readonly episodes: EpisodeExtensions;
   /** A pipe seat's model switches (model-switch-source.ts). */
   readonly modelSwitches: ModelSwitchSource;
 }
@@ -201,7 +192,7 @@ export interface SeatsGraph {
   readonly draftSubmit: DraftSubmitService;
   /** Every change to a seat's record or screen, which the server's waiting calls watch. */
   readonly seatChanges: SeatChangeFeed;
-  /** A seat's screen is read as the harness its executable is, declared or not (docs/harness-profiles.md section 4). */
+  /** A seat's screen is read as the harness its executable is, declared or not (docs/harness-profiles.md). */
   harnessOf(seat: SeatName): HarnessProfile | undefined;
   cleanupRecoveryScopes(): Promise<boolean>;
 }
@@ -218,10 +209,10 @@ export function buildSeats(deps: SeatsDeps): SeatsGraph {
   const { config, base } = deps;
   let seatsOrUndefined: SeatService | undefined;
   const events = nudgingParents(
-    createEventService({ limits: config.eventLimits, logger: base.logger }),
+    createEventService({ limits: DEFAULT_EVENT_LIMITS, logger: base.logger }),
     () => seatsOrUndefined,
   );
-  const replies = createReplySlot();
+  const replies: ReplySlot = { sink: undefined };
   const screens = createSeatScreenService({
     engines: base.screenEngines,
     events,
@@ -246,7 +237,6 @@ export function buildSeats(deps: SeatsDeps): SeatsGraph {
     scopes,
     membership,
     trees,
-    episodes: deps.episodes,
     seatChanges,
     modelSwitches: deps.modelSwitches,
     cleanupRecoveryScopes,
@@ -262,7 +252,6 @@ export function buildSeats(deps: SeatsDeps): SeatsGraph {
     harnessOf,
     clock: base.clock,
     limits: config.submitLimits,
-    logger: base.logger,
   });
   return { events, screens, seats, seatInput, ...submits, seatChanges, harnessOf, cleanupRecoveryScopes };
 }

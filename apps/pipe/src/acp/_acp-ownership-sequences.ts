@@ -214,9 +214,9 @@ const NAMED: readonly Named[] = [
     ops: [...LATE_BINDING_NEW, LOSE, ...RESUMED, stopped(1)],
   },
   {
-    // Found by the generated runs (seed 20261216), shrunk by hand. Call `b`'s first use is answered as left running
-    // as the task of its step (row 1), and no launch of it is announced. The hook is then asked under the same id at
-    // a later step: command 0 is that next use's, and the id is all it shares with row 1.
+    // Call `b`'s first use is answered as left running as the task of its step (row 1), and no launch of it is
+    // announced. The hook is then asked under the same id at a later step: command 0 is that next use's, and the id
+    // is all it shares with row 1.
     name: "a launch announced under a waiting use's id for the id's next use, on the connection",
     ops: [backgrounded("b", FIRST_STEP), witnessed("b", LATER_STEP), stopped(1)],
   },

@@ -1,13 +1,11 @@
 import { afterEach, expect, test } from "@seatd/host/_seated-tests";
 import { ATTEMPT_EVENT_MAX_BYTES, validateAttemptEvidenceStream } from "@seatd/protocol/attempt-evidence";
 import type { JsonObject } from "@seatd/protocol/json-value.types";
-import { NO_EPISODE_EXTENSIONS } from "#features/seats/episode-extensions.port.ts";
 import { binding, cleanups, ENVIRONMENT, EPISODE, OTHER, RUN, SEAT } from "./_attempt-leases.ts";
-import { jsonOf, seatdAt } from "./_cli.ts";
+import { EXIT_FAILED, jsonOf, seatdAt } from "./_cli.ts";
 import { type BootedDaemon, unwrap } from "./_harness.ts";
 import { objectOf } from "./_json-reading.ts";
 
-const REFUSED = 4;
 afterEach(cleanups.runAll);
 
 function lines(jsonl: string): JsonObject[] {
@@ -85,10 +83,10 @@ test("the CLI follows the sealed example lifecycle in JSONL and JSON with no pos
 });
 
 test("absent capability, blank credentials, seat and attach aliases never fall back to the host", async () => {
-  const plain = await cleanups.startDaemon({ extensions: { verbs: [], episodes: NO_EPISODE_EXTENSIONS } });
+  const plain = await cleanups.startDaemon({ extensions: { verbs: [] } });
   const args = ["attempt-leases", "inspect", "--json"];
   const missing = await seatdAt(plain.home.rootDir, args);
-  expect(missing.exitCode).toBe(REFUSED);
+  expect(missing.exitCode).toBe(EXIT_FAILED);
   expect(jsonOf(missing)).toMatchObject({ error: "BACKEND_DENIED" });
   const daemon = await cleanups.startDaemon();
   for (const variable of [
@@ -101,7 +99,7 @@ test("absent capability, blank credentials, seat and attach aliases never fall b
       const denied = await seatdAt(daemon.home.rootDir, args, { env: [[variable, value]] });
       const source = `${variable} (length ${value.length})`;
       expect(jsonOf(denied), source).toMatchObject({ error: "PRINCIPAL_DENIED" });
-      expect(denied.exitCode, source).toBe(REFUSED);
+      expect(denied.exitCode, source).toBe(EXIT_FAILED);
     }
   }
   const remote = await seatdAt(daemon.home.rootDir, ["--remote", "invalid", ...args]);

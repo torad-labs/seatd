@@ -100,7 +100,8 @@ interface WakeupHooks {
 /** The wakeup coordinator in full: the session's hooks, and what the live session and its updates give it. */
 interface WakeupCoordinator extends WakeupHooks {
   attachLive(live: LiveSession): void;
-  detachLive?(): void;
+  /** `agy` is gone, or the session closes: its watcher and timers stop, and a turn of its own that is open ends. */
+  detachLive(): void;
   onTurnUpdate(update: JsonRecord): void;
   onUnsolicitedUpdate(update: JsonRecord): void;
   /**
@@ -108,7 +109,6 @@ interface WakeupCoordinator extends WakeupHooks {
    * can be.
    */
   drawWithheld(): void;
-  close(): void;
 }
 
 /** Where the session's folders are, each as spelled and as it really was when it was bound. */

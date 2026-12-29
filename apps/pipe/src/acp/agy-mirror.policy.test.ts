@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
+import { stepLine, userLine } from "./_agy-mirror-world.ts";
 import type { JsonRecord, JsonValue } from "./acp.types.ts";
-import { isJsonRecord, stringField, wireObject } from "./acp-json.policy.ts";
+import { parseJsonRecordLine, stringField, wireObject } from "./acp-json.policy.ts";
 import { mirrorAgyChunkToClaudeLines } from "./agy-mirror.policy.ts";
 import {
   cwdFromWorkspaceUris,
@@ -30,16 +31,28 @@ function wrapUser(body: string, extra?: string): string {
   return `${base}\n<${META_TAG}>\n${extra}\n</${META_TAG}>`;
 }
 
-function stepLine(entries: readonly (readonly [string, JsonValue | undefined])[]): string {
-  return JSON.stringify(wireObject(entries));
+function parseLine(raw: string | undefined): JsonRecord {
+  return parseJsonRecordLine(raw ?? "") ?? {};
 }
 
-function parseLine(raw: string | undefined): JsonRecord {
-  const parsed: unknown = JSON.parse(raw ?? "{}");
-  if (isJsonRecord(parsed)) {
-    return parsed;
-  }
-  return {};
+/** What the mirror makes of `chunk`, the first of its conversation, with `pending` tool calls open before it. */
+function mirrored(
+  chunk: string,
+  pending: readonly string[] = [],
+): ReturnType<typeof mirrorAgyChunkToClaudeLines> {
+  let seq = 0;
+  return mirrorAgyChunkToClaudeLines(chunk, {
+    owner: OWNER,
+    initialParentUuid: null,
+    minStepTimestampMs: undefined,
+    initialPendingToolIds: pending,
+    mcpServerNames: [],
+    now: () => "2026-11-22T20:00:00Z",
+    uuid: () => {
+      seq += 1;
+      return `u-${seq}`;
+    },
+  });
 }
 
 test("extracts local cwd from workspace_uris and strips USER_REQUEST metadata wrappers", () => {
@@ -86,22 +99,11 @@ function sampleTurnChunk(): string {
       ["content", "Working tree is clean."],
     ],
   ];
-  return records.map((entries, index) => stepLine([["step_index", index], ...entries])).join("\n");
+  return records.map((entries, index) => stepLine([["step_index", index], ...entries])).join("");
 }
 
 test("translates USER_INPUT, PLANNER_RESPONSE (thinking + text + tool_calls), and GENERIC results into chained Claude JSONL", () => {
-  let seq = 0;
-  const out = mirrorAgyChunkToClaudeLines(sampleTurnChunk(), {
-    owner: OWNER,
-    initialParentUuid: null,
-    minStepTimestampMs: undefined,
-    initialPendingToolIds: [],
-    mcpServerNames: [],
-    uuid: () => {
-      seq += 1;
-      return `u-${seq}`;
-    },
-  });
+  const out = mirrored(sampleTurnChunk());
   expect(out.lines).toHaveLength(EXPECTED_TRANSLATED_LINES);
   const [first, second, third, fourth] = out.lines.map(parseLine);
   expect(first).toMatchObject({ parentUuid: null, type: "user", message: { content: "Check git status" } });
@@ -117,7 +119,6 @@ test("translates USER_INPUT, PLANNER_RESPONSE (thinking + text + tool_calls), an
 
 /** Whether the mirrored result of a command is an error, its step recorded as done with `exitCode` and `content`. */
 function isMirroredCommandError(exitCode: number, content: string): boolean {
-  let seq = 0;
   const command = [
     stepLine([
       ["source", "MODEL"],
@@ -133,23 +134,12 @@ function isMirroredCommandError(exitCode: number, content: string): boolean {
       ["created_at", "2026-12-28T20:00:01Z"],
       ["content", content],
     ]),
-  ].join("\n");
-  const mirrored = mirrorAgyChunkToClaudeLines(command, {
-    owner: OWNER,
-    initialParentUuid: null,
-    minStepTimestampMs: undefined,
-    initialPendingToolIds: [],
-    mcpServerNames: [],
-    uuid: () => {
-      seq += 1;
-      return `c-${seq}`;
-    },
-  });
-  return JSON.stringify(parseLine(mirrored.lines.at(-1))).includes('"is_error":true');
+  ].join("");
+  const { lines } = mirrored(command);
+  return JSON.stringify(parseLine(lines.at(-1))).includes('"is_error":true');
 }
 
 test("resets pendingToolIds on new USER_INPUT, preserves error details on ERROR steps, and marks a command an error by its recorded exit code", () => {
-  let seq = 0;
   const chunk = [
     stepLine([
       ["source", "MODEL"],
@@ -157,12 +147,7 @@ test("resets pendingToolIds on new USER_INPUT, preserves error details on ERROR 
       ["created_at", "2026-11-22T20:00:00Z"],
       ["tool_calls", [{ name: "read_file", args: wireObject([["Path", '"/a"']]) }]],
     ]),
-    stepLine([
-      ["source", "USER_EXPLICIT"],
-      ["type", "USER_INPUT"],
-      ["created_at", "2026-11-22T20:01:00Z"],
-      ["content", wrapUser("Next turn")],
-    ]),
+    userLine("Next turn", "2026-11-22T20:01:00Z"),
     stepLine([
       ["source", "MODEL"],
       ["type", "PLANNER_RESPONSE"],
@@ -177,18 +162,8 @@ test("resets pendingToolIds on new USER_INPUT, preserves error details on ERROR 
       ["content", ""],
       ["error", "exit status 1"],
     ]),
-  ].join("\n");
-  const out = mirrorAgyChunkToClaudeLines(chunk, {
-    owner: OWNER,
-    initialParentUuid: null,
-    minStepTimestampMs: undefined,
-    initialPendingToolIds: ["stale-unpaired-id"],
-    mcpServerNames: [],
-    uuid: () => {
-      seq += 1;
-      return `e-${seq}`;
-    },
-  });
+  ].join("");
+  const out = mirrored(chunk, ["stale-unpaired-id"]);
   const resultRecord = parseLine(out.lines.at(-1));
   const syntheticRecord = parseLine(out.lines[1]);
   expect(JSON.stringify(syntheticRecord)).toContain('"tool_use_id":"stale-unpaired-id"');
@@ -205,12 +180,7 @@ test("resets pendingToolIds on new USER_INPUT, preserves error details on ERROR 
 /** A user turn, the `CHECKPOINT` `agy` writes when it compacts, and the next user turn. */
 function compactionChunk(): string {
   return [
-    stepLine([
-      ["type", "USER_INPUT"],
-      ["source", "USER_EXPLICIT"],
-      ["created_at", "2026-11-22T19:40:00Z"],
-      ["content", wrapUser("Run the suites")],
-    ]),
+    userLine("Run the suites", "2026-11-22T19:40:00Z"),
     stepLine([
       ["type", "CHECKPOINT"],
       ["source", "SYSTEM"],
@@ -219,28 +189,12 @@ function compactionChunk(): string {
       ["cache_read_tokens", CHECKPOINT_CACHED_TOKENS],
       ["content", "# Resuming from a compaction\n\nThe mac suite passed."],
     ]),
-    stepLine([
-      ["type", "USER_INPUT"],
-      ["source", "USER_EXPLICIT"],
-      ["created_at", "2026-11-22T19:51:00Z"],
-      ["content", wrapUser("Now linux")],
-    ]),
-  ].join("\n");
+    userLine("Now linux", "2026-11-22T19:51:00Z"),
+  ].join("");
 }
 
 test("a compaction agy made in a standalone session ends the mirrored transcript there, with its summary first", () => {
-  let seq = 0;
-  const out = mirrorAgyChunkToClaudeLines(compactionChunk(), {
-    owner: OWNER,
-    initialParentUuid: null,
-    minStepTimestampMs: undefined,
-    initialPendingToolIds: [],
-    mcpServerNames: [],
-    uuid: () => {
-      seq += 1;
-      return `c-${seq}`;
-    },
-  });
+  const out = mirrored(compactionChunk());
 
   const [before, boundary, summary, after] = out.lines.map(parseLine);
   expect(before).toMatchObject({ type: "user", message: { content: "Run the suites" } });

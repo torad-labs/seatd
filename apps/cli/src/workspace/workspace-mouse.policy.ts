@@ -10,6 +10,7 @@ const RELEASE = 3;
 const BUTTON_FIELDS = 4;
 const LEGACY_MAX = 223;
 const UTF8_MAX = 2015;
+/** A mouse report in the SGR encoding, after its `ESC [`. */
 const MOUSE = /^<(?<button>\d+);(?<col>\d+);(?<row>\d+)(?<end>[Mm])$/u;
 function mouseBytes(
   text: string,
@@ -29,9 +30,6 @@ function mouseBytes(
   }
   const col = x - target.rect.x + 1 + target.viewport.col;
   const row = y - target.rect.y + 1 + target.viewport.row;
-  if (![col, row].every((value) => Number.isSafeInteger(value) && value > 0)) {
-    return undefined;
-  }
   const button = Number(match.button);
   const encoding = target.viewport.mouseEncoding;
   if (encoding === "sgr") {
@@ -55,4 +53,4 @@ function mouseBytes(
   return { target, bytes };
 }
 
-export { mouseBytes };
+export { MOUSE, mouseBytes };

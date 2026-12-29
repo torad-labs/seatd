@@ -1,11 +1,12 @@
 import { expect, test } from "bun:test";
 import type { JsonValue } from "@seatd/protocol/json-value.types";
 import { PipeEventDecoder, type PipeEventStream } from "@seatd/protocol/pipe-events";
-import { decodeOutputFrameBytes } from "@seatd/protocol/pipe-stream";
 import type { PipeStreamV2Frame } from "@seatd/protocol/pipe-stream.types";
 import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
 import { openPipeJournalReader } from "../adapters/host-files/pipe-journal-reader.adapter.ts";
 import { realPathOf } from "../adapters/host-files/real-path.adapter.ts";
+import { firstChunk } from "../pipe/_pipe-launcher-scene.adapter.ts";
+import { outputBytesOf } from "./_recorded-output.ts";
 import { submitInput } from "./_stream-input.ts";
 
 const ENTRY = Bun.fileURLToPath(new URL("../main.ts", import.meta.url));
@@ -27,16 +28,6 @@ function joined(chunks: Uint8Array[]): Uint8Array {
   return new Uint8Array(Bun.concatArrayBuffers(chunks));
 }
 
-async function firstBytes(stream: ReadableStream<Uint8Array>): Promise<Uint8Array> {
-  const reader = stream.getReader();
-  const first = await reader.read();
-  reader.releaseLock();
-  if (first.done) {
-    throw new Error("expected child or subscriber output");
-  }
-  return first.value;
-}
-
 async function run(isRecorded: boolean): Promise<Result> {
   const root = (await Bun.$`mktemp -d ${await realPathOf("/tmp")}/pc-XXXXXX`.text()).trim();
   const registry = `${root}/.seatd-pipes`;
@@ -51,7 +42,7 @@ async function run(isRecorded: boolean): Promise<Result> {
   const launcher = Bun.spawn(args, { env, stdin: "pipe", stdout: "pipe", stderr: "pipe" });
   let reader: Bun.Subprocess<"ignore", "pipe", "inherit"> | undefined;
   try {
-    const header = await firstBytes(launcher.stdout);
+    const header = await firstChunk(launcher.stdout);
     const directory = `${registry}/${new TextDecoder().decode(header).trim()}`;
     reader = Bun.spawn([process.execPath, ENTRY, "--subscribe", path], {
       env,
@@ -59,13 +50,13 @@ async function run(isRecorded: boolean): Promise<Result> {
       stdout: "pipe",
       stderr: "inherit",
     });
-    const first = await firstBytes(reader.stdout);
+    const first = await firstChunk(reader.stdout);
     const tail = Array.fromAsync(reader.stdout);
     const echoes: Uint8Array[] = [];
     let receipt: JsonValue | undefined;
     if (isRecorded) {
       receipt = await submitInput(directory, "injected");
-      echoes.push(await firstBytes(launcher.stdout));
+      echoes.push(await firstChunk(launcher.stdout));
     }
     launcher.stdin.write(BINARY);
     await launcher.stdin.end();
@@ -137,19 +128,8 @@ test.each([true, false])(
       { event: "started", child: 1, pid },
       { event: "exited", child: 1, pid, code: EXIT },
     ]);
-    expect(outputOf(frames, "stdout")).toEqual(stdout);
-    expect(outputOf(frames, "stderr")).toEqual(BINARY);
+    expect(outputBytesOf(frames, "stdout")).toEqual(stdout);
+    expect(outputBytesOf(frames, "stderr")).toEqual(BINARY);
     expect(frames.at(-1)).toMatchObject({ kind: "closed", code: EXIT });
   },
 );
-
-function outputOf(frames: readonly PipeStreamV2Frame[], stream: "stdout" | "stderr"): Uint8Array {
-  return joined(
-    frames.flatMap((frame) => {
-      if (frame.kind === "output" && frame.descriptor === stream) {
-        return [decodeOutputFrameBytes(frame)];
-      }
-      return [];
-    }),
-  );
-}

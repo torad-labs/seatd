@@ -11,9 +11,9 @@ import type { FolderSession } from "./acp-carried-records.policy.ts";
  * with real witnesses, records, leases and shells (`_acp-carried-scene.ts`). A session goes on by a resume of that
  * very session, under whatever launcher the host answered for, or by a clear the launcher that ran it says it made.
  * Everything else a translator can be started with takes nothing and leaves the folder exactly as it was: a resume
- * under no launcher that was checked (`acp-succession.adapter.integration.test.ts`) among them. Desktop's id for the
- * session, which every process under the session inherits, is not something a translator is started with here at
- * all. What each case left running is asked of the system.
+ * under no launcher that was checked among them. Desktop's id for the session, which every process under the session
+ * inherits, is not something a translator is started with here at all. What each case left running is asked of the
+ * system.
  */
 
 afterAll(endOwned);

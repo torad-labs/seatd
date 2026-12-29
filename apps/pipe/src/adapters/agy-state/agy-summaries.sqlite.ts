@@ -1,15 +1,9 @@
 import { Database, SQLiteError } from "bun:sqlite";
+import type { AgyConversationSummary } from "../../acp/agy-mirror.types.ts";
 
 /*
  * Read-only SQLite adapter over `agy`'s `~/.gemini/antigravity-cli/conversation_summaries.db`.
  */
-
-interface AgySummaryRow {
-  readonly conversationId: string;
-  readonly title: string;
-  readonly stepCount: number;
-  readonly workspaceUris: string;
-}
 
 const SQLITE_PRIMARY_CODE_RANGE = 256;
 const SQLITE_BUSY = 5;
@@ -26,11 +20,11 @@ function isLockContention(error: unknown): boolean {
   return code === SQLITE_BUSY || code === SQLITE_LOCKED;
 }
 
-function readSummaries(dbPath: string): readonly AgySummaryRow[] {
+function readSummaries(dbPath: string): readonly AgyConversationSummary[] {
   using db = new Database(dbPath, { readonly: true });
   db.exec(`PRAGMA busy_timeout = ${BUSY_TIMEOUT_MS}`);
   return db
-    .query<AgySummaryRow, []>(
+    .query<AgyConversationSummary, []>(
       "SELECT conversation_id AS conversationId, title, step_count AS stepCount, workspace_uris AS workspaceUris " +
         "FROM conversation_summaries WHERE parent_conversation_id = '' AND step_count > 0 " +
         "ORDER BY last_modified_time DESC",
@@ -42,7 +36,7 @@ function readSummaries(dbPath: string): readonly AgySummaryRow[] {
 async function readUnlockedSummaries(
   dbPath: string,
   delayMs = FIRST_LOCK_BACKOFF_MS,
-): Promise<readonly AgySummaryRow[]> {
+): Promise<readonly AgyConversationSummary[]> {
   try {
     return readSummaries(dbPath);
   } catch (error) {
@@ -58,24 +52,13 @@ async function readUnlockedSummaries(
  * Lists all non-empty root `agy` conversations ordered by most recently modified, or throws when the database is
  * there but cannot be read, so a caller can tell a failed read from no conversations.
  */
-async function readAgyConversationSummariesOrThrow(
+async function readAgyConversationSummaries(
   dbPath: string | undefined,
-): Promise<readonly AgySummaryRow[]> {
+): Promise<readonly AgyConversationSummary[]> {
   if (dbPath === undefined || !(await Bun.file(dbPath).exists())) {
     return [];
   }
   return await readUnlockedSummaries(dbPath);
 }
 
-/** Lists all non-empty root `agy` conversations ordered by most recently modified; a failed read lists none. */
-async function readAgyConversationSummaries(dbPath: string | undefined): Promise<readonly AgySummaryRow[]> {
-  try {
-    return await readAgyConversationSummariesOrThrow(dbPath);
-  } catch (error) {
-    process.stderr.write(`[seatd-pipe --sync-agy] failed to read ${dbPath}: ${String(error)}\n`);
-    return [];
-  }
-}
-
-export type { AgySummaryRow };
-export { readAgyConversationSummaries, readAgyConversationSummariesOrThrow };
+export { readAgyConversationSummaries };

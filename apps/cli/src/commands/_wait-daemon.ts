@@ -4,7 +4,8 @@ import { FrameDecoder } from "@seatd/protocol/frame-codec";
 import type { JsonObject, JsonValue } from "@seatd/protocol/json-value.types";
 import type { Output } from "../cli/cli-environment.types.ts";
 import type { CommandContext } from "../cli/command-context.types.ts";
-import { PLAIN_LOOKS } from "../style/look.policy.ts";
+import { PLAIN_LOOKS } from "../style/_plain-look.ts";
+import { hello } from "./_inspect-daemon.ts";
 import type { ManualClock } from "./_wait-clock.ts";
 import { type RefusalReply, refusalFrame, sendFrame } from "./_wait-wire.ts";
 import { waitCommand } from "./wait.handler.ts";
@@ -25,15 +26,7 @@ function helloReply(hasActivityStream: boolean): JsonValue {
   if (hasActivityStream) {
     capabilities.push("seat-activity-wait");
   }
-  return {
-    ok: true,
-    result: {
-      authenticated: true,
-      protocolVersion: 1,
-      capabilities,
-      writeEnc: ["latin1", "base64"],
-    },
-  };
+  return hello(capabilities);
 }
 
 type SeatState = "working" | "waiting" | "idle" | "dead";
@@ -292,9 +285,16 @@ async function untilBlocked(rig: WaitRig, time: ManualClock, reads: number): Pro
   }
 }
 
+/** Until the daemon has received a status read, for a wait that may hold no timer. */
+async function untilRead(rig: WaitRig): Promise<void> {
+  while (rig.statusReads() === 0) {
+    await Bun.sleep(1);
+  }
+}
+
 function matchedOf(out: readonly string[]): unknown {
   return JSON.parse(out[0] ?? "{}").result?.matched;
 }
 
 export type { SeatEvidence, SeatState, WaitRig };
-export { HANG_GUARD_MS, matchedOf, runWaitAgainst, settledWithin, startWaitDaemon, untilBlocked };
+export { HANG_GUARD_MS, matchedOf, runWaitAgainst, settledWithin, startWaitDaemon, untilBlocked, untilRead };

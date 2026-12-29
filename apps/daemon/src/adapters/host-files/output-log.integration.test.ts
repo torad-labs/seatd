@@ -1,52 +1,29 @@
-import { afterAll, describe, expect, test } from "bun:test";
-import {
-  existsSync,
-  mkdtempSync,
-  readdirSync,
-  readFileSync,
-  rmSync,
-  symlinkSync,
-  writeFileSync,
-} from "node:fs";
-import type { OutputLogSink } from "#features/seats/seat-output-log.port.ts";
-import { type AbsolutePath, parseAbsolutePath } from "#kernel/absolute-path.ts";
+import { describe, expect, test } from "bun:test";
+import { existsSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import type { OutputLogSink, SeatOutputLogs } from "#features/seats/seat-output-log.port.ts";
+import { absolute } from "#kernel/_seat-names.ts";
+import type { AbsolutePath } from "#kernel/absolute-path.ts";
+import { temporaryFolders } from "./_temp-folders.ts";
 import { createOutputLogs } from "./output-log.adapter.ts";
 
 const SHARED_CAP = 5;
 const REOPENED_TIMES = 20;
 
-const folders: string[] = [];
-
-// The tests of an integration file run at once (bunfig.toml, concurrentTestGlob), so the folders go when all
-// of them are done.
-afterAll(() => {
-  for (const folder of folders.splice(0)) {
-    rmSync(folder, { recursive: true, force: true });
-  }
-});
+const newFolder = temporaryFolders("/tmp/seatd-output-log-");
 
 const encode = (text: string): Uint8Array => new TextEncoder().encode(text);
 
 function logPathInNewFolder(): AbsolutePath {
-  const folder = mkdtempSync("/tmp/seatd-output-log-");
-  folders.push(folder);
-  const parsed = parseAbsolutePath(`${folder}/seat.out`);
-  if (!parsed.ok) {
-    throw new Error(`test path refused: ${folder}`);
-  }
-  return parsed.value;
+  return absolute(`${newFolder()}/seat.out`);
 }
 
-function absolute(path: string): AbsolutePath {
-  const parsed = parseAbsolutePath(path);
-  if (!parsed.ok) {
-    throw new Error(`test path refused: ${path}`);
-  }
-  return parsed.value;
+/** The logs of a daemon whose own folder holds none of the test's paths. */
+function outputLogs(): SeatOutputLogs {
+  return createOutputLogs(absolute(newFolder()));
 }
 
 function sinkAt(path: AbsolutePath): OutputLogSink {
-  const opened = createOutputLogs().open(path, SHARED_CAP);
+  const opened = outputLogs().open(path, SHARED_CAP);
   if (!opened.ok) {
     throw new Error(`output log refused: ${opened.error.reason}`);
   }
@@ -85,32 +62,22 @@ describe("a seat output log", () => {
 
 describe("unsafe output log paths", () => {
   test("refuses a symlink and a FIFO without following or blocking", async () => {
-    const folder = mkdtempSync("/tmp/seatd-output-log-unsafe-");
-    folders.push(folder);
+    const folder = newFolder();
     const target = `${folder}/target.out`;
     writeFileSync(target, "keep");
     const link = `${folder}/link.out`;
     symlinkSync(target, link);
-    const parsedLink = parseAbsolutePath(link);
-    if (!parsedLink.ok) {
-      throw new Error("link path rejected");
-    }
-    expect(createOutputLogs().open(parsedLink.value, SHARED_CAP).ok).toBe(false);
+    expect(outputLogs().open(absolute(link), SHARED_CAP).ok).toBe(false);
     expect(readFileSync(target, "utf8")).toBe("keep");
 
     const fifo = `${folder}/seat.fifo`;
     await Bun.$`mkfifo ${fifo}`.quiet();
-    const parsedFifo = parseAbsolutePath(fifo);
-    if (!parsedFifo.ok) {
-      throw new Error("fifo path rejected");
-    }
-    expect(createOutputLogs().open(parsedFifo.value, SHARED_CAP).ok).toBe(false);
+    expect(outputLogs().open(absolute(fifo), SHARED_CAP).ok).toBe(false);
   });
 
   test("refuses a log in the daemon's own folder, named directly or through a linked folder, and creates nothing", () => {
-    const own = mkdtempSync("/tmp/seatd-output-log-root-");
-    const outside = mkdtempSync("/tmp/seatd-output-log-outside-");
-    folders.push(own, outside);
+    const own = newFolder();
+    const outside = newFolder();
     symlinkSync(own, `${outside}/into-root`);
     const logs = createOutputLogs(absolute(own));
 

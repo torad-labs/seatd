@@ -1,6 +1,8 @@
-import { createMemoryLogger } from "#kernel/logger.memory.ts";
-import { createManualClock } from "#kernel/manual-clock.memory.ts";
-import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
+import { createMemoryLogger } from "@seatd/host/logger.memory";
+import { createManualClock } from "@seatd/host/manual-clock.memory";
+import { seatNamed } from "#kernel/_seat-names.ts";
+import { settle as settleTurns } from "#kernel/_settle.ts";
+import type { SeatName } from "#kernel/seat-name.ts";
 import { digestOf } from "./_turn-queue-world.ts";
 import { createInboxFolderMemory } from "./inbox-folder.memory.ts";
 import { createInboxListenerMemory } from "./inbox-listener.memory.ts";
@@ -18,14 +20,6 @@ const START_MS = 1_795_125_845_000;
 const SETTLE_TURNS = 50;
 const OWNER_ONLY_FOLDER = 0o700;
 const OWNER_ONLY_SOCKET = 0o600;
-
-function seatNamed(raw: string): SeatName {
-  const parsed = parseSeatName(raw);
-  if (!parsed.ok) {
-    throw new Error(`test seat name ${raw} is not canonical`);
-  }
-  return parsed.value;
-}
 
 function takingTurns(raw: string, names: readonly string[] = [raw]): InboxSeat {
   return { key: seatNamed(raw), run: 1, names, canTakeTurns: true, isPipe: false };
@@ -45,7 +39,7 @@ function world(
   seats: InboxSeat[],
   options: {
     readonly inbox?: ReturnType<typeof createTurnInboxRepositoryMemory>;
-    readonly isPipeRunAlive?: NonNullable<InboxSeats["isPipeRunAlive"]>;
+    readonly isPipeRunAlive?: InboxSeats["isPipeRunAlive"];
     /** Whether the daemon serves; always, unless a test takes its lease away for a while. */
     isReady?(): boolean;
   } = {},
@@ -59,7 +53,10 @@ function world(
   const sockets = createInboxSockets({
     seats: {
       list: (): readonly InboxSeat[] => seats,
-      ...(options.isPipeRunAlive !== undefined && { isPipeRunAlive: options.isPipeRunAlive }),
+      runOf: (seat: SeatName): number | undefined => seats.find((row) => row.key === seat)?.run,
+      isClosing: (): boolean => false,
+      inputAccepted: (): void => undefined,
+      isPipeRunAlive: options.isPipeRunAlive ?? ((): Promise<boolean> => Promise.resolve(false)),
     },
     listener,
     folder,
@@ -71,7 +68,7 @@ function world(
       lastId += 1;
       return `uuid-${lastId}`;
     },
-    clock: createManualClock({ startMs: START_MS }),
+    clock: createManualClock(START_MS),
     logger: createMemoryLogger(),
     isReady: options.isReady ?? ((): boolean => true),
   });
@@ -82,10 +79,8 @@ function line(value: unknown): Uint8Array {
   return encoder.encode(`${JSON.stringify(value)}\n`);
 }
 
-async function settle(): Promise<void> {
-  for (let turn = 0; turn < SETTLE_TURNS; turn += 1) {
-    await Promise.resolve();
-  }
+function settle(): Promise<void> {
+  return settleTurns(SETTLE_TURNS);
 }
 
-export { line, OWNER_ONLY_FOLDER, OWNER_ONLY_SOCKET, ROOT, seatNamed, settle, takingTurns, world };
+export { line, OWNER_ONLY_FOLDER, OWNER_ONLY_SOCKET, ROOT, settle, takingTurns, world };

@@ -20,14 +20,6 @@ interface ProviderFields {
   readonly harnessSessionId: string | undefined;
 }
 
-/** The endpoint the stored declaration keeps, when it is a declaration of the same provider. */
-function storedEndpointOf(existing: StoredDeclaration | undefined, provider: string): string | undefined {
-  if (existing?.provider === provider) {
-    return existing.endpoint;
-  }
-  return undefined;
-}
-
 /** A provider that takes no endpoint carries none, and naming one for it is refused. */
 function endpointRefusedFor(input: EndpointDeclaration): Result<string | undefined, DeclarationsFailure> {
   if (input.given === undefined) {
@@ -37,6 +29,17 @@ function endpointRefusedFor(input: EndpointDeclaration): Result<string | undefin
     kind: "malformed",
     reason: `an endpoint is declared only for provider ${input.endpointProviders.join(" or ")}, not ${input.provider}`,
   });
+}
+
+/** The endpoint the stored declaration keeps, when it is a declaration of the same provider. */
+export function storedEndpointOf(
+  existing: StoredDeclaration | undefined,
+  provider: string,
+): string | undefined {
+  if (existing?.provider === provider) {
+    return existing.endpoint;
+  }
+  return undefined;
 }
 
 /** Whether the provider's harness takes a declared loopback endpoint. */
@@ -66,8 +69,8 @@ export function declaredEndpoint(
 }
 
 /**
- * What a declaration of `provider` keeps from the stored row for the fields the call leaves out
- * (§2.2). The model, the extra args and the harness session are the stored provider's: its model
+ * What a declaration of `provider` keeps from the stored row for the fields the call leaves out.
+ * The model, the extra args and the harness session are the stored provider's: its model
  * name, its flags, and a conversation its harness keeps. Declaring the seat as another provider drops
  * them, as it drops the endpoint, so a seat never runs with another harness's flags or resumes another
  * harness's conversation. Effort is not one provider's, so it is kept whatever the provider.
@@ -94,13 +97,8 @@ export function endpointStartRefusal(
   declaration: StoredDeclaration,
   harness: DeclaredHarness | undefined,
 ): string | undefined {
-  if (harness === undefined || !takesEndpoint(harness)) {
-    return undefined;
-  }
-  if (declaration.endpoint === undefined) {
-    return undefined;
-  }
-  if (isLocalEndpoint(declaration.endpoint)) {
+  const endpoint = endpointToSpawn(declaration, harness);
+  if (endpoint === undefined || isLocalEndpoint(endpoint)) {
     return undefined;
   }
   return `declared ${LOCAL_ENDPOINT_RULE}`;

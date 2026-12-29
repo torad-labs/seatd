@@ -28,28 +28,28 @@ function windowOf(workspace: Workspace, selection: WorkspaceSelection): Workspac
 }
 function reconcileSelection(
   workspace: Workspace,
-  selection?: {
+  selection: {
     readonly windowId?: string | undefined;
     readonly paneId?: string | undefined;
     readonly isZoomed?: boolean | undefined;
   },
 ): WorkspaceSelection {
   const window =
-    workspace.windows.find((candidate) => candidate.id === selection?.windowId) ??
-    workspace.windows.find((candidate) => candidate.name === selection?.windowId) ??
+    workspace.windows.find((candidate) => candidate.id === selection.windowId) ??
+    workspace.windows.find((candidate) => candidate.name === selection.windowId) ??
     workspace.windows[0];
   if (window === undefined) {
     throw new Error("workspace has no windows");
   }
   const panes = panesOf(window.root);
   const pane =
-    panes.find((candidate) => candidate.id === selection?.paneId) ??
-    panes.find((candidate) => candidate.seat === selection?.paneId) ??
+    panes.find((candidate) => candidate.id === selection.paneId) ??
+    panes.find((candidate) => candidate.seat === selection.paneId) ??
     panes[0];
   if (pane === undefined) {
     throw new Error("workspace has no panes");
   }
-  return { windowId: window.id, paneId: pane.id, isZoomed: selection?.isZoomed ?? false };
+  return { windowId: window.id, paneId: pane.id, isZoomed: selection.isZoomed ?? false };
 }
 function initialSelection(
   workspace: Workspace,
@@ -94,7 +94,7 @@ function geometryOf(input: {
 function nearestSplit(input: {
   readonly node: WorkspaceNode;
   readonly paneId: string;
-  readonly axis?: WorkspaceSplit["axis"];
+  readonly axis: WorkspaceSplit["axis"];
 }): WorkspaceSplit | undefined {
   const { node, paneId, axis } = input;
   if (node.kind === "pane") {
@@ -110,7 +110,7 @@ function nearestSplit(input: {
   if (found !== undefined) {
     return found;
   }
-  if (axis === undefined || axis === node.axis) {
+  if (axis === node.axis) {
     return node;
   }
   return undefined;

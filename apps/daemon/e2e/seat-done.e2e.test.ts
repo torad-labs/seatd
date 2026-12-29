@@ -1,7 +1,7 @@
 import { createSeatdClient } from "@seatd/client/seatd-client";
 import { afterEach, expect, test } from "@seatd/host/_seated-tests";
 import { DONE_RESULT_MAX_BYTES } from "@seatd/protocol/verb-done";
-import { awaitAlive, awaitSeatGone } from "./_awaits.ts";
+import { awaitAlive } from "./_awaits.ts";
 import {
   bootWithWorkDir,
   EXIT_BAD_INVOCATION,
@@ -45,7 +45,7 @@ test(
     expect(finished.exitCode).toBe(0);
     const receipt = jsonOf(finished).result;
     expect(receipt).toMatchObject({ seat: SEAT, repeated: false });
-    await awaitSeatGone(daemon, SEAT, { what: "the seat ended by its own Done" });
+    await awaitAlive(daemon, SEAT, { isAlive: false });
     unwrap(await daemon.host.start({ seat: OTHER }));
 
     const read = await seatd(daemon, ["--json", "result", SEAT, "--episode", String(receipt?.episode)]);
@@ -136,7 +136,7 @@ test(
     expect(again).toEqual({ ...first, isRepeated: true });
 
     asSeat.close();
-    await awaitSeatGone(daemon, SEAT, { what: "the seat ended once its caller hung up" });
+    await awaitAlive(daemon, SEAT, { isAlive: false });
     expect(await resultOf(daemon, { seat: SEAT })).toMatchObject({
       state: "done",
       episode: first.episode,

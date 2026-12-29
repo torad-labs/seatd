@@ -1,4 +1,9 @@
 import type { Binding, Controller, Fields, Port, Reducer, Shape } from "@seatd/program";
+import type {
+  REVIEW_AUDIT_INPUT_SHAPE,
+  REVIEW_COMPLETED_SHAPE,
+  REVIEW_SKIPPED_SHAPE,
+} from "./review-shapes.policy.ts";
 
 interface ReviewFinding {
   readonly evidence: string;
@@ -49,7 +54,6 @@ type RentalHostVerdict =
 interface RentalHostCheckOptions {
   readonly hostname?: string | undefined;
   readonly allowedHosts?: readonly string[] | undefined;
-  readonly isMarkedRental?: boolean | undefined;
 }
 
 interface ReviewPromptOptions {
@@ -84,26 +88,26 @@ interface TrainingReviewRulesOptions {
   readonly when: string | Port;
   readonly reads?: Partial<Record<keyof ReviewAuditInput, string>> | undefined;
   readonly defaults?: Partial<ReviewAuditInput> | undefined;
-  readonly settledEvent?: string | undefined;
-  readonly statePrefix?: string | undefined;
 }
 
 interface AuthoredController extends Controller {
   readonly ports?: Readonly<Record<string, Shape>>;
 }
 
+interface ReviewSettled {
+  readonly reviewStatus: string;
+  readonly proposedChange: string;
+  readonly predictedResult: string;
+  readonly verdict: string;
+  readonly isNoChange: boolean;
+  readonly skipReason: string;
+}
+
 interface TrainingReviewRules {
   readonly initial: Fields;
   readonly reducers: readonly Reducer[];
   readonly rules: readonly AuthoredController[];
-  readonly settledPort: Port<{
-    readonly reviewStatus: string;
-    readonly proposedChange: string;
-    readonly predictedResult: string;
-    readonly verdict: string;
-    readonly isNoChange: boolean;
-    readonly skipReason: string;
-  }>;
+  readonly settledPort: Port<ReviewSettled>;
 }
 
 interface TrainingReviewUnit {
@@ -111,34 +115,9 @@ interface TrainingReviewUnit {
   readonly config: TrainingReviewConfig;
   readonly capability: Binding<{
     readonly audit: {
-      readonly input: {
-        readonly triggerEvent: "string";
-        readonly triesPath: "string";
-        readonly logsPath: "string";
-        readonly dataPath: "string";
-        readonly mlflowUri: "string";
-        readonly historyPath: "string";
-        readonly contextSummary: "string";
-      };
+      readonly input: typeof REVIEW_AUDIT_INPUT_SHAPE;
       readonly outcomes: Readonly<
-        Record<
-          string,
-          | {
-              readonly status: "string";
-              readonly evidence: "string";
-              readonly cause: "string";
-              readonly strongestOtherCause: "string";
-              readonly proposedChange: "string";
-              readonly predictedResult: "string";
-              readonly verdict: "string";
-              readonly isNoChange: "boolean";
-            }
-          | {
-              readonly status: "string";
-              readonly reason: "string";
-              readonly detail: "string";
-            }
-        >
+        Record<string, typeof REVIEW_COMPLETED_SHAPE | typeof REVIEW_SKIPPED_SHAPE>
       >;
     };
   }>;
@@ -155,6 +134,7 @@ export type {
   ReviewFinding,
   ReviewFindingValidation,
   ReviewPromptOptions,
+  ReviewSettled,
   TrainingReviewConfig,
   TrainingReviewOutcomes,
   TrainingReviewRules,

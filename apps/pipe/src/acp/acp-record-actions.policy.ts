@@ -69,10 +69,7 @@ const INPUT_FLAGS = [
   "initiator",
 ] as const;
 function messageOf(id: string, payload: JsonRecord): AskedLine | undefined {
-  let content: JsonValue | undefined = stringField(payload, "text");
-  if (Array.isArray(payload.blocks)) {
-    content = inputBlocksOf(payload.blocks);
-  }
+  const content = payload.blocks ?? stringField(payload, "text");
   if (content === undefined) {
     return undefined;
   }

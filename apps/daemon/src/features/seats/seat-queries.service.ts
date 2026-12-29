@@ -122,7 +122,7 @@ export function isSeatNameHeld(core: SeatCore, seat: SeatName): boolean {
   if (isSeatAlive(core, seat) || core.spawnsInFlight.has(seat)) {
     return true;
   }
-  // A running seat renamed to this name answers to it, so no other seat may take it (docs/architecture.md section 5).
+  // A running seat renamed to this name answers to it, so no other seat may take it.
   const renamed = core.keysByName.get(seat);
   return renamed !== undefined && renamed !== seat && isSeatAlive(core, renamed);
 }

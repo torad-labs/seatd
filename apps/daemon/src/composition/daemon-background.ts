@@ -55,8 +55,8 @@ export function daemonLifecycleOf(options: {
     },
     {
       name: "drained-recovery",
-      settled: (): Promise<void> => resumeDrained.settled?.() ?? Promise.resolve(),
-      stop: (): void => resumeDrained.stop?.(),
+      settled: (): Promise<void> => resumeDrained.settled(),
+      stop: (): void => resumeDrained.stop(),
     },
   ]);
   deferStep(

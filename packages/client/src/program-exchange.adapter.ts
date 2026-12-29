@@ -1,9 +1,11 @@
 import type { JsonValue } from "@seatd/protocol/json-value.types";
 import { FRAME_HEADER_BYTES, MAX_FRAME_BYTES, PROGRAM_PREFACE } from "@seatd/protocol/limits";
+import { messageOf } from "@seatd/protocol/thrown-error";
 import type { ProgramCallOptions, ProgramClientErrorCode } from "./program-client.types.ts";
 import { encodeProgramMessage, ProgramMessageReader } from "./program-frames.policy.ts";
 
 const DEFAULT_TIMEOUT_MS = 30_000;
+const PREFACE_BYTES = 1;
 
 class ProgramClientError extends Error {
   readonly code: ProgramClientErrorCode;
@@ -13,13 +15,6 @@ class ProgramClientError extends Error {
     this.name = "ProgramClientError";
     this.code = code;
   }
-}
-
-function reasonOf(error: unknown): string {
-  if (error instanceof Error) {
-    return error.message;
-  }
-  return String(error);
 }
 
 function writeRemaining(socket: Bun.Socket, state: { pending: Uint8Array }): boolean {
@@ -43,7 +38,7 @@ function connectErrorOf(socketPath: string, error: unknown): ProgramClientError 
   ) {
     return new ProgramClientError("connect", `cannot connect to ${socketPath}: ${error.message}`);
   }
-  return new ProgramClientError("connect", reasonOf(error));
+  return new ProgramClientError("connect", messageOf(error));
 }
 
 interface ExchangeState {
@@ -55,17 +50,14 @@ interface ExchangeState {
 }
 
 function socketHandlers(state: ExchangeState): Bun.SocketHandler<undefined> {
+  const flush = (connected: Bun.Socket): void => {
+    if (!writeRemaining(connected, state)) {
+      state.fail(new ProgramClientError("disconnected", "workflow socket write failed"));
+    }
+  };
   return {
-    open(connected: Bun.Socket): void {
-      if (!writeRemaining(connected, state)) {
-        state.fail(new ProgramClientError("disconnected", "workflow socket write failed"));
-      }
-    },
-    drain(connected: Bun.Socket): void {
-      if (!writeRemaining(connected, state)) {
-        state.fail(new ProgramClientError("disconnected", "workflow socket write failed"));
-      }
-    },
+    open: flush,
+    drain: flush,
     data(_connected: Bun.Socket, bytes: Uint8Array): void {
       try {
         const reply = state.reader.read(bytes);
@@ -73,7 +65,7 @@ function socketHandlers(state: ExchangeState): Bun.SocketHandler<undefined> {
           state.succeed(reply);
         }
       } catch (error) {
-        state.fail(new ProgramClientError("protocol", reasonOf(error)));
+        state.fail(new ProgramClientError("protocol", messageOf(error)));
       }
     },
     end(): void {
@@ -88,14 +80,11 @@ function socketHandlers(state: ExchangeState): Bun.SocketHandler<undefined> {
   };
 }
 
-function programRequest(transport: "mux" | "dedicated", request: unknown): Uint8Array {
+function programRequest(request: unknown): Uint8Array {
   const frames = encodeProgramMessage(request);
-  if (transport === "dedicated") {
-    return frames;
-  }
-  const bytes = new Uint8Array(frames.length + 1);
+  const bytes = new Uint8Array(PREFACE_BYTES + frames.length);
   bytes[0] = PROGRAM_PREFACE;
-  bytes.set(frames, 1);
+  bytes.set(frames, PREFACE_BYTES);
   return bytes;
 }
 
@@ -103,7 +92,6 @@ async function exchangeProgramFrame(
   socketPath: string,
   request: unknown,
   options: ProgramCallOptions = {},
-  transport: "mux" | "dedicated" = "mux",
 ): Promise<JsonValue> {
   const { signal, timeoutMs = DEFAULT_TIMEOUT_MS } = options;
   if (signal?.aborted === true) {
@@ -134,10 +122,9 @@ async function exchangeProgramFrame(
     socket?.terminate();
   }, timeoutMs);
   try {
-    const pending = programRequest(transport, request);
-    const prefaceBytes = Number(transport === "mux");
+    const pending = programRequest(request);
     let reason = "workflow service disconnected";
-    if (pending.byteLength > MAX_FRAME_BYTES + FRAME_HEADER_BYTES + prefaceBytes) {
+    if (pending.byteLength > MAX_FRAME_BYTES + FRAME_HEADER_BYTES + PREFACE_BYTES) {
       reason +=
         " during a multi-frame request; delivery is unknown. A compatible daemon accepts multiple frames. Use seatd inspect ID to reconcile the original operation.";
     }
@@ -168,10 +155,4 @@ async function exchangeProgramFrame(
   }
 }
 
-export {
-  DEFAULT_TIMEOUT_MS,
-  exchangeProgramFrame,
-  exchangeProgramFrame as exchangeWorkflowFrame,
-  ProgramClientError,
-  ProgramClientError as WorkflowClientError,
-};
+export { DEFAULT_TIMEOUT_MS, exchangeProgramFrame, ProgramClientError };

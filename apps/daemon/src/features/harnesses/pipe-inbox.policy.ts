@@ -1,15 +1,26 @@
 import { readPipeHarnessMap, readPipeModelSwitch, readPipeModelSwitches } from "@seatd/pipe-plan/profile";
 import { type Fields, isFields, optional, readFields, readTextList } from "@seatd/pipe-plan/profile-fields";
 import { err, ok, type Result } from "#kernel/result.ts";
+import { readCount } from "./configured-profile-fields.policy.ts";
 import type { HarnessProfile, PipeAdapterSpec } from "./harness.types.ts";
 import type { PipeInbox, PipeLineTemplate, PipeSlotValues } from "./pipe-inbox.types.ts";
 import { readRecords } from "./pipe-inbox-records.policy.ts";
+import {
+  filled,
+  REQUEST_SLOT,
+  SLOTS,
+  type Slot,
+  slotCount,
+  TEXT_SLOT,
+  TOOL_USE_SLOT,
+  UUID_SLOT,
+} from "./pipe-line-slots.policy.ts";
 import { readPipeTurn } from "./pipe-turn.policy.ts";
 import { readTerminalTurn } from "./profile-activity-records.policy.ts";
 import { PIPE_INBOX_KEYS } from "./profile-keys.policy.ts";
 
 /*
- * `pipeInbox` (docs/harness-profiles.md section 14): what a pipe seat's inbox knows about its program, as profile data, so a
+ * `pipeInbox` (docs/harness-profiles.md): what a pipe seat's inbox knows about its program, as profile data, so a
  * program that changes what it reads or writes needs only its profile. It names the lines seatd puts into the
  * program's input, each a JSON object whose string values `{text}`, `{uuid}`, `{request}` and `{toolUse}` take the
  * words, the message's uuid, seatd's request id and a running tool use's id; `program`, what a message's line also
@@ -20,27 +31,6 @@ import { PIPE_INBOX_KEYS } from "./profile-keys.policy.ts";
  * `toolStarted` and `toolEnded`, which say which tool uses still run. The records' rules are
  * pipe-inbox-records.policy.ts.
  */
-
-const TEXT_SLOT = "{text}";
-const UUID_SLOT = "{uuid}";
-const REQUEST_SLOT = "{request}";
-const TOOL_USE_SLOT = "{toolUse}";
-const SLOTS = [TEXT_SLOT, UUID_SLOT, REQUEST_SLOT, TOOL_USE_SLOT] as const;
-
-type Slot = (typeof SLOTS)[number];
-
-function slotCount(raw: unknown, slot: Slot): number {
-  if (raw === slot) {
-    return 1;
-  }
-  if (Array.isArray(raw)) {
-    return raw.reduce((count: number, member: unknown) => count + slotCount(member, slot), 0);
-  }
-  if (isFields(raw)) {
-    return Object.values(raw).reduce((count: number, member: unknown) => count + slotCount(member, slot), 0);
-  }
-  return 0;
-}
 
 function readTemplate(
   raw: unknown,
@@ -58,24 +48,6 @@ function readTemplate(
   return ok(raw);
 }
 
-function readMs(raw: unknown, at: string): Result<number, string> {
-  if (typeof raw !== "number" || !Number.isSafeInteger(raw) || raw <= 0) {
-    return err(`${at} must be a whole number of milliseconds above 0`);
-  }
-  return ok(raw);
-}
-
-/** A line the program may do without: absent, seatd never writes it. */
-function readOptionalLine(
-  raw: unknown,
-  options: { readonly at: string; readonly slots: readonly Slot[] },
-): Result<PipeLineTemplate | undefined, string> {
-  if (raw === undefined) {
-    return ok(undefined);
-  }
-  return readTemplate(raw, options);
-}
-
 function readLines(
   fields: Fields,
 ): Result<Pick<PipeInbox, "message" | "sendNow" | "program" | "cancel" | "interrupt" | "detach">, string> {
@@ -87,7 +59,9 @@ function readLines(
   if (!sendNow.ok) {
     return sendNow;
   }
-  const program = readOptionalLine(fields.program, { at: "pipeInbox.program", slots: [] });
+  const program = optional(fields.program, (present) =>
+    readTemplate(present, { at: "pipeInbox.program", slots: [] }),
+  );
   if (!program.ok) {
     return program;
   }
@@ -95,14 +69,15 @@ function readLines(
   if (!cancel.ok) {
     return cancel;
   }
-  const interrupt = readOptionalLine(fields.interrupt, { at: "pipeInbox.interrupt", slots: [REQUEST_SLOT] });
+  const interrupt = optional(fields.interrupt, (present) =>
+    readTemplate(present, { at: "pipeInbox.interrupt", slots: [REQUEST_SLOT] }),
+  );
   if (!interrupt.ok) {
     return interrupt;
   }
-  const detach = readOptionalLine(fields.detach, {
-    at: "pipeInbox.detach",
-    slots: [TOOL_USE_SLOT, REQUEST_SLOT],
-  });
+  const detach = optional(fields.detach, (present) =>
+    readTemplate(present, { at: "pipeInbox.detach", slots: [TOOL_USE_SLOT, REQUEST_SLOT] }),
+  );
   if (!detach.ok) {
     return detach;
   }
@@ -125,11 +100,11 @@ function readPipeInbox(raw: unknown): Result<PipeInbox, string> {
   if (!lines.ok) {
     return lines;
   }
-  const cancelSettleMs = readMs(fields.value.cancelSettleMs, "pipeInbox.cancelSettleMs");
+  const cancelSettleMs = readCount(fields.value.cancelSettleMs, { at: "pipeInbox.cancelSettleMs", least: 1 });
   if (!cancelSettleMs.ok) {
     return cancelSettleMs;
   }
-  const queuedAfterMs = readMs(fields.value.queuedAfterMs, "pipeInbox.queuedAfterMs");
+  const queuedAfterMs = readCount(fields.value.queuedAfterMs, { at: "pipeInbox.queuedAfterMs", least: 1 });
   if (!queuedAfterMs.ok) {
     return queuedAfterMs;
   }
@@ -230,34 +205,6 @@ function readPipeSections(profile: Fields): Result<Pick<HarnessProfile, PipeSect
     pipeHarnessMap: pipeHarnessMap.value,
     bypassArgs: bypassArgs.value,
   });
-}
-
-function slotValue(raw: string, values: PipeSlotValues): string {
-  switch (raw) {
-    case TEXT_SLOT:
-      return values.text ?? raw;
-    case UUID_SLOT:
-      return values.uuid ?? raw;
-    case REQUEST_SLOT:
-      return values.request ?? raw;
-    case TOOL_USE_SLOT:
-      return values.toolUse ?? raw;
-    default:
-      return raw;
-  }
-}
-
-function filled(raw: unknown, values: PipeSlotValues): unknown {
-  if (typeof raw === "string") {
-    return slotValue(raw, values);
-  }
-  if (Array.isArray(raw)) {
-    return raw.map((member: unknown) => filled(member, values));
-  }
-  if (isFields(raw)) {
-    return Object.fromEntries(Object.entries(raw).map(([key, member]) => [key, filled(member, values)]));
-  }
-  return raw;
 }
 
 /** One line for the program's input, without its newline: JSON escapes every newline the words hold. */

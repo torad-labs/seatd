@@ -1,14 +1,14 @@
 import { describe, expect, test } from "bun:test";
+import { settle } from "#composition/_pipe-seat-world.ts";
+import { until } from "#composition/_seat-world.ts";
+import { absolute } from "#kernel/_seat-names.ts";
 import {
-  absolutePathOf,
   bootDaemon,
   bootRunning,
   createHost,
   heartbeatsIn,
   messagesOf,
   SHUTDOWN_DEADLINE_MS,
-  settle,
-  until,
   WATCHDOG_MS,
 } from "./_daemon-world.ts";
 
@@ -62,8 +62,7 @@ describe("daemon service: what a crash logs and stops", () => {
     const host = createHost();
     const booted = bootDaemon(host);
     booted.features.clientTokens.refuseWrites({
-      step: "writeTemp",
-      path: absolutePathOf("/home/seat/.torad/host.token"),
+      path: absolute("/home/seat/.torad/host.token"),
       reason: "EACCES",
     });
 

@@ -1,6 +1,7 @@
 import { optional, readFields } from "@seatd/pipe-plan/profile-fields";
 import { err, ok, type Result } from "#kernel/result.ts";
 import { SCREEN_VERDICTS } from "#kernel/screen-verdict.ts";
+import { readList } from "./configured-profile-fields.policy.ts";
 import { readPattern } from "./configured-profile-sections.policy.ts";
 import { SCREEN_RULE_KEYS, SCREEN_STATE_KEYS } from "./profile-keys.policy.ts";
 import type { ScreenStateRule, ScreenStateRules } from "./screen-state.types.ts";
@@ -31,9 +32,9 @@ function readIndexedPattern(raw: unknown, at: string): Result<RegExp, string> {
   return ok(indexed(pattern.value));
 }
 
-function readRule(raw: unknown): Result<ScreenStateRule, string> {
+function readRule(raw: unknown, at: string): Result<ScreenStateRule, string> {
   const fields = readFields(raw, {
-    at: "screenState.rules[]",
+    at,
     keys: SCREEN_RULE_KEYS,
   });
   if (!fields.ok) {
@@ -44,24 +45,20 @@ function readRule(raw: unknown): Result<ScreenStateRule, string> {
   if (state === undefined) {
     return err("screenState rule has an invalid state");
   }
-  const pattern = readPattern(value.pattern, "screenState.rules[].pattern");
+  const pattern = readPattern(value.pattern, `${at}.pattern`);
   if (!pattern.ok) {
     return pattern;
   }
-  const rejectBefore = optional(value.rejectBefore, (present) =>
-    readPattern(present, "screenState.rules[].rejectBefore"),
-  );
+  const rejectBefore = optional(value.rejectBefore, (present) => readPattern(present, `${at}.rejectBefore`));
   if (!rejectBefore.ok) {
     return rejectBefore;
   }
-  const restContext = optional(value.restContext, (present) =>
-    readPattern(present, "screenState.rules[].restContext"),
-  );
+  const restContext = optional(value.restContext, (present) => readPattern(present, `${at}.restContext`));
   if (!restContext.ok) {
     return restContext;
   }
   if (value.requiresEmpty !== undefined && typeof value.requiresEmpty !== "boolean") {
-    return err("screenState.rules[].requiresEmpty must be a boolean");
+    return err(`${at}.requiresEmpty must be a boolean`);
   }
   if (state === "prompt" && (value.requiresEmpty !== true || restContext.value === undefined)) {
     return err("prompt requires an empty composer and complete rest context");
@@ -107,22 +104,15 @@ export function readScreenStateRules(raw: unknown): Result<ScreenStateRules, str
   if (!echoPattern.ok) {
     return echoPattern;
   }
-  if (!Array.isArray(fields.value.rules)) {
-    return err("screenState.rules must be a list");
-  }
-  const rules: ScreenStateRule[] = [];
-  for (const definition of fields.value.rules) {
-    const rule = readRule(definition);
-    if (!rule.ok) {
-      return rule;
-    }
-    rules.push(rule.value);
+  const rules = readList(fields.value.rules, { at: "screenState.rules", read: readRule });
+  if (!rules.ok) {
+    return rules;
   }
   return ok({
     placeholder: placeholder.value,
     defaultContext: wholePrefix(defaultContext.value),
     typedComposer: typedComposer.value,
     echoPattern: echoPattern.value,
-    rules,
+    rules: rules.value,
   });
 }

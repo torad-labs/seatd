@@ -8,7 +8,7 @@ import {
   type OwnedSchedules,
   type OwnedScheduleTiming,
 } from "./acp-owned-schedules.service.ts";
-import { admitOwnMessage, withdrawQueuedWhere } from "./acp-scheduler.service.ts";
+import { admitOwnMessage, removeQueuedWhere } from "./acp-scheduler.service.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
 import type { TurnDrawer } from "./acp-turn.service.ts";
 
@@ -104,9 +104,7 @@ function registerOwnedSchedule(drawer: TurnDrawer, task: OwnedSchedule): void {
   drawer.registerExternalTask({
     taskId: task.id,
     rowId: task.id,
-    taskType: "local_bash",
-    description: task.description ?? "Scheduled wakeup",
-    isBackgrounded: true,
+    description: task.description,
   });
 }
 
@@ -152,7 +150,7 @@ function armOwnedSchedule(state: AcpSessionState, id: JsonValue, args: JsonRecor
 
 function listOwnedSchedules(state: AcpSessionState, id: JsonValue): JsonRecord {
   const lines = (state.ownedSchedules?.active() ?? []).map(
-    (task) => `${task.id}: ${task.description ?? "Scheduled wakeup"}; prompt: ${task.prompt}`,
+    (task) => `${task.id}: ${task.description}; prompt: ${task.prompt}`,
   );
   if (lines.length === 0) {
     return scheduleText(id, "No schedule is running.");
@@ -212,7 +210,7 @@ function stopOwnedSchedule(state: AcpSessionState, id: string): boolean {
   if (state.ownedSchedules?.stop(id) !== true) {
     return false;
   }
-  withdrawQueuedWhere(
+  removeQueuedWhere(
     state,
     (action) =>
       action.kind === "user" && action.origin?.kind === SCHEDULE_ORIGIN && action.origin.taskId === id,

@@ -1,4 +1,6 @@
+import { isObject } from "@seatd/protocol/pipe-interfaces-catalog";
 import { err, ok, type Result } from "@seatd/protocol/protocol-result";
+import { messageOf } from "@seatd/protocol/thrown-error";
 import { releasePlatformOf } from "../../upgrade/release-assets.policy.ts";
 
 /*
@@ -22,19 +24,8 @@ interface BuildFacts {
   readonly screenLibrary?: { readonly isLoaded: boolean; readonly reason?: string | undefined } | undefined;
 }
 
-function causeOf(error: unknown): string {
-  if (error instanceof Error) {
-    return error.message;
-  }
-  return String(error);
-}
-
-function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
 function libraryOf(value: unknown): BuildFacts["screenLibrary"] {
-  if (!isRecord(value) || typeof value.loads !== "boolean") {
+  if (!isObject(value) || typeof value.loads !== "boolean") {
     return undefined;
   }
   if (typeof value.reason === "string") {
@@ -45,7 +36,7 @@ function libraryOf(value: unknown): BuildFacts["screenLibrary"] {
 
 /** The facts in a `version --json` reply, or undefined when it names no version. */
 function factsInReply(reply: unknown): BuildFacts | undefined {
-  if (!(isRecord(reply) && isRecord(reply.result)) || typeof reply.result.version !== "string") {
+  if (!(isObject(reply) && isObject(reply.result)) || typeof reply.result.version !== "string") {
     return undefined;
   }
   const { version, platform, arch, schema, screenLibrary } = reply.result;
@@ -86,7 +77,7 @@ async function buildFacts(
       killSignal: "SIGKILL",
     });
   } catch (error: unknown) {
-    return err(`${executable} does not run here: ${causeOf(error)}`);
+    return err(`${executable} does not run here: ${messageOf(error)}`);
   }
   const [exitCode, stdout, stderr] = await Promise.all([
     child.exited,
@@ -103,7 +94,7 @@ async function buildFacts(
   try {
     reply = JSON.parse(stdout);
   } catch (error: unknown) {
-    return err(`${executable} printed no version: ${causeOf(error)}`);
+    return err(`${executable} printed no version: ${messageOf(error)}`);
   }
   const facts = factsInReply(reply);
   if (facts === undefined) {

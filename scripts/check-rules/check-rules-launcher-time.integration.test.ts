@@ -1,12 +1,6 @@
 import { expect, setDefaultTimeout, test } from "bun:test";
 import { TEST_TIMEOUT_MS } from "../test-timeout.ts";
-import {
-  astGrepFindings,
-  expectedLinesOf,
-  linesReportedBy,
-  type SourceLine,
-  sourceOf,
-} from "./_check-rules-tree.ts";
+import { ruleScope, type SourceLine } from "./_check-rules-tree.ts";
 
 setDefaultTimeout(TEST_TIMEOUT_MS);
 
@@ -44,16 +38,11 @@ const CASES: readonly SourceLine[] = [
 ];
 
 test("capture refuses real-time waits and clock reads; the shared drain still permits them", async () => {
-  const sample = sourceOf(CASES);
-  const covered = HELD;
-  const excluded = [SHARED];
-  const findings = await astGrepFindings(
-    Object.fromEntries([...covered, ...excluded].map((file) => [file, sample])),
-  );
-  for (const file of covered) {
-    expect(linesReportedBy(findings, { ruleId: RULE, file }), file).toEqual(expectedLinesOf(CASES));
-  }
-  for (const file of excluded) {
-    expect(linesReportedBy(findings, { ruleId: RULE, file }), file).toEqual([]);
-  }
+  const { reported, expected } = await ruleScope({
+    ruleId: RULE,
+    cases: CASES,
+    covered: HELD,
+    left: [SHARED],
+  });
+  expect(reported).toEqual(expected);
 });

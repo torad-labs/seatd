@@ -1,31 +1,19 @@
 import { afterEach, expect, test } from "@seatd/host/_seated-tests";
 import { awaitValue } from "./_awaits.ts";
-import {
-  bootWithWorkDir,
-  type CliRun,
-  childEnvironment,
-  jsonOf,
-  LONG_TEST_TIMEOUT_MS,
-  seatd,
-} from "./_cli.ts";
+import { bootWithWorkDir, type CliRun, type CliScene, jsonOf, LONG_TEST_TIMEOUT_MS, seatd } from "./_cli.ts";
 import { createFleetWorld, type FleetDaemon } from "./_fleet.ts";
-import { claudeTranscriptPath, drive, scriptOf } from "./_harness.ts";
+import { drive, scriptOf } from "./_harness.ts";
+import { DESKTOP_FIRST, type DesktopSession, desktopSession } from "./_pipe-desktop.ts";
 
 /*
- * A person's own turn into a Claude Code session Claude Desktop runs (32-pipe-seats.md): Desktop's input goes
- * through `seatd-pipe` to the program unchanged, `seatd sendMessage --verbatim` puts his words in between Desktop's
- * lines as the line Desktop writes for a message, and the session's transcript confirms them (November 20,
- * 2026: a person's words from their app reach a Desktop session as their own turn).
+ * A person's own turn into a Claude Code session Claude Desktop runs: Desktop's input goes through `seatd-pipe` to
+ * the program unchanged, `seatd sendMessage --verbatim` puts his words in between Desktop's lines as the line
+ * Desktop writes for a message, and the session's transcript confirms them (November 20, 2026: a person's words
+ * from their app reach a Desktop session as their own turn).
  */
 
-const PIPE_ENTRY = Bun.fileURLToPath(new URL("../../pipe/src/main.ts", import.meta.url));
-const STAND_IN = Bun.fileURLToPath(new URL("./_pipe-claude.ts", import.meta.url));
 const SESSION = "5e55a0f0-0000-4000-8000-000000000001";
 const HIS_WORDS = "Ship it tonight, then tell me when it's live on the box";
-const DESKTOP_FIRST =
-  '{"type":"control_request","request_id":"desktop-1","request":{"subtype":"initialize"}}';
-/** Owner may read, write and run it; the rest may read and run it. */
-const EXECUTABLE = "755";
 /**
  * Desktop's line for a message sent while a turn runs, his words in place: what the program reads for his turn.
  * `priority: "next"` has Claude Code take it at the turn's next tool call, as it takes Desktop's own, rather than
@@ -43,15 +31,6 @@ const DESKTOP_SESSION = "local_2c9c7404-6835-4311-8fff-b11ab2550f7c";
 
 const world = createFleetWorld();
 afterEach(world.runAll);
-
-/** A program named `claude`, so Claude's profile is its own, that runs the stand-in. */
-async function claudeAt(dir: string, args: readonly string[]): Promise<string> {
-  const path = `${dir}/claude`;
-  const quoted = [process.execPath, STAND_IN, ...args].map((word) => `'${word}'`).join(" ");
-  await Bun.write(path, `#!/bin/sh\nexec ${quoted}\n`);
-  await Bun.spawn(["chmod", EXECUTABLE, path]).exited;
-  return path;
-}
 
 /**
  * Whether the session has begun: Claude Code keeps its record from its start, before it reads a line. A turn sent
@@ -71,28 +50,10 @@ function hasRecord(recordsDir: string): true | undefined {
   return undefined;
 }
 
-/** Desktop's start of a Code session: `seatd-pipe` runs the stand-in as seat `desk`, and Desktop's first line goes in. */
-async function desktopSession(
-  scene: { readonly daemon: FleetDaemon; readonly workDir: string; readonly transcriptHome: string },
-  env: ReadonlyArray<readonly [string, string]>,
-): Promise<Bun.Subprocess<"pipe", "pipe", "pipe">> {
-  const { daemon, workDir, transcriptHome } = scene;
-  const transcript = claudeTranscriptPath({ transcriptHome, workDir, sessionId: SESSION });
-  const program = await claudeAt(`${workDir}/.bin`, [
-    `${transcriptHome}/.claude/sessions`,
-    transcript,
-    SESSION,
-  ]);
-  const desktop = Bun.spawn([process.execPath, PIPE_ENTRY, "--name", "desk", "--", program], {
-    cwd: workDir,
-    env: childEnvironment({ env }, daemon.home.rootDir),
-    stdin: "pipe",
-    stdout: "pipe",
-    stderr: "pipe",
-  });
-  desktop.stdin.write(`${DESKTOP_FIRST}\n`);
-  await desktop.stdin.flush();
-  await awaitValue(daemon, () => hasRecord(`${transcriptHome}/.claude/sessions`), {
+/** Desktop's Code session as seat `desk`, once it has begun. */
+async function begunSession(scene: CliScene, hostSession?: string): Promise<DesktopSession> {
+  const desktop = await desktopSession(scene, SESSION, hostSession);
+  await awaitValue(scene.daemon, () => hasRecord(`${scene.transcriptHome}/.claude/sessions`), {
     what: "the session's record",
   });
   return desktop;
@@ -122,15 +83,12 @@ test(
   "a verbatim turn reaches a Desktop session between Desktop's lines, as Desktop's own message line, and is confirmed",
   async () => {
     // As installed: any program may run in a seat; allowlisting is opt-in (the PTY server contract).
-    const { daemon, workDir, transcriptHome } = await bootWithWorkDir(world, {
-      scriptFor: scriptOf([]),
-      execPolicy: "any",
-    });
-    const desktop = await desktopSession({ daemon, workDir, transcriptHome }, []);
+    const scene = await bootWithWorkDir(world, { scriptFor: scriptOf([]), execPolicy: "any" });
+    const { daemon } = scene;
+    const desktop = await begunSession(scene);
     const sent = await turnTo(daemon, "desk");
     expect(jsonOf(sent).result).toMatchObject({ state: "confirmed", text: HIS_WORDS });
-    await desktop.stdin.end();
-    const [code, stdout] = await Promise.all([desktop.exited, new Response(desktop.stdout).text()]);
+    const { code, stdout } = await desktop.end();
     expect(code).toBe(0);
     const read = stdout
       .trim()
@@ -144,13 +102,9 @@ test(
 test(
   "the Desktop session that started a seat is listed and described with it, and its id reaches the seat until it ends",
   async () => {
-    const { daemon, workDir, transcriptHome } = await bootWithWorkDir(world, {
-      scriptFor: scriptOf([]),
-      execPolicy: "any",
-    });
-    const desktop = await desktopSession({ daemon, workDir, transcriptHome }, [
-      ["CLAUDE_CODE_HOST_SESSION_ID", DESKTOP_SESSION],
-    ]);
+    const scene = await bootWithWorkDir(world, { scriptFor: scriptOf([]), execPolicy: "any" });
+    const { daemon } = scene;
+    const desktop = await begunSession(scene, DESKTOP_SESSION);
     const sent = await turnTo(daemon, DESKTOP_SESSION);
     expect(jsonOf(sent).result).toMatchObject({ state: "confirmed", text: HIS_WORDS });
     const listed = jsonOf(await seatd(daemon, ["--json", "list"])).result?.seats;
@@ -161,8 +115,7 @@ test(
     expect(described.result).toMatchObject({ seat: "desk", hostSession: DESKTOP_SESSION });
     const status = jsonOf(await seatd(daemon, ["--json", "status", DESKTOP_SESSION]));
     expect(status.ok).toBe(true);
-    await desktop.stdin.end();
-    expect(await desktop.exited).toBe(0);
+    expect((await desktop.end()).code).toBe(0);
     // The seat leaves with its session, and the id names no seat after it.
     const gone = await awaitValue(
       daemon,

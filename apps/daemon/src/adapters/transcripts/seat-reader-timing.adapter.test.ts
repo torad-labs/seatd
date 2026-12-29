@@ -1,17 +1,18 @@
 import { expect, test } from "bun:test";
-import { createMemoryLogger } from "#kernel/logger.memory.ts";
-import { createManualClock } from "#kernel/manual-clock.memory.ts";
-import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
+import { createMemoryLogger } from "@seatd/host/logger.memory";
+import { createManualClock } from "@seatd/host/manual-clock.memory";
+import type { SeatProcessObservation } from "#features/seats/seat-process-inspection.port.ts";
+import { seatNamed } from "#kernel/_seat-names.ts";
 import { memoryReaders } from "./_seat-reader-channels.ts";
-import type { ProcessObservation, ProcessObserver, ProcessOwner } from "./process-observation.types.ts";
+import type { ProcessObserver, ProcessOwner } from "./process-observation.types.ts";
 import { createSeatReader } from "./seat-reader.adapter.ts";
 import { type ReaderChannel, serveSeatReader } from "./seat-reader-child.adapter.ts";
 
 /*
- * How long each read took, as the seat reader's own code says it and the daemon's code takes it (10-hot-path-and-
- * performance.md, A seat whose files do not answer). The daemon's code and the reader's both run, over a channel in
- * memory, on one clock the test moves: the slow seat's processes are observed by an observer that moves the clock
- * while it looks, and nothing else takes time. So each read took as long as the test made it, whatever the machine.
+ * How long each read took, as the seat reader's own code says it and the daemon's code takes it. The daemon's code
+ * and the reader's both run, over a channel in memory, on one clock the test moves: the slow seat's processes are
+ * observed by an observer that moves the clock while it looks, and nothing else takes time. So each read took as
+ * long as the test made it, whatever the machine.
  */
 
 /** Far from zero, so a time that is read off the clock rather than taken between two reads shows. */
@@ -20,15 +21,7 @@ const SLOW_PID = 4001;
 const FAST_PID = 4002;
 /** Past the reader's 2 s, and under the 5 s after which a reader is taken to be stuck. */
 const SLOW_READ_MS = 2300;
-const UNKNOWN: ProcessObservation = { kind: "unknown", sampledAt: 0, reason: "scripted" };
-
-function seatNamed(raw: string): SeatName {
-  const parsed = parseSeatName(raw);
-  if (!parsed.ok) {
-    throw new Error(`bad seat name in test: ${raw}`);
-  }
-  return parsed.value;
-}
+const UNKNOWN: SeatProcessObservation = { kind: "unknown", sampledAt: 0, reason: "scripted" };
 
 /** The host's process reads, an edge: looking at the slow seat's process takes the time the test says. */
 function observerTaking(options: {
@@ -37,13 +30,14 @@ function observerTaking(options: {
   look(ms: number): void;
 }): ProcessObserver {
   return {
-    observe: (owner: ProcessOwner): ProcessObservation => {
+    observe: (owner: ProcessOwner): SeatProcessObservation => {
       if (owner.pid === options.slowPid) {
         options.look(options.ms);
       }
       return UNKNOWN;
     },
     revalidate: (): boolean => false,
+    lineage: () => ({ kind: "unknown", sampledAt: 0, reason: "scripted" }),
     writers: () => ({ kind: "unknown" }),
     startAs: (): undefined => undefined,
   };

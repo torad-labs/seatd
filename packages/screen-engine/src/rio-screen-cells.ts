@@ -1,4 +1,4 @@
-// Decodes the cell snapshot sd_cells writes into rows of cells. A short or mistyped buffer throws.
+// Decodes what sd_cells, sd_pen and sd_checkpoint write. A short or mistyped buffer throws.
 import type {
   RioScreenCell,
   RioScreenCellRow,
@@ -51,6 +51,10 @@ interface CellReader {
   offset: number;
 }
 
+function readerOver(bytes: Uint8Array): CellReader {
+  return { bytes, view: new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength), offset: 0 };
+}
+
 function readU32(reader: CellReader): number {
   const value = reader.view.getUint32(reader.offset, true);
   reader.offset += U32_BYTES;
@@ -85,7 +89,7 @@ function readStyle(reader: CellReader): RioScreenCellStyle {
   const bg = readU32(reader);
   const attrs = readU16(reader);
   const underlineStyle = readU8(reader);
-  if (underlineStyle < 0 || underlineStyle > MAX_UNDERLINE_STYLE) {
+  if (underlineStyle > MAX_UNDERLINE_STYLE) {
     throw new Error(`the screen engine sent an underline style of ${underlineStyle}`);
   }
   const underlineColorKind = decodeColorKind(readU8(reader));
@@ -121,7 +125,7 @@ function readCell(reader: CellReader): RioScreenCell {
   return { text, width, style: readStyle(reader) };
 }
 
-// sd_checkpoint's flag bits, and the sizes of the fixed parts of its layout.
+// sd_checkpoint's flag bits.
 const FLAG_AUTOWRAP = 1;
 const FLAG_ORIGIN_MODE = 2;
 const FLAG_INSERT_MODE = 4;
@@ -136,11 +140,7 @@ function readCursor(reader: CellReader): RioScreenCheckpointCursor {
 
 /** Decodes sd_pen's one exact style record. */
 export function decodePen(bytes: Uint8Array): RioScreenCellStyle {
-  const reader: CellReader = {
-    bytes,
-    view: new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength),
-    offset: 0,
-  };
+  const reader = readerOver(bytes);
   const pen = readStyle(reader);
   if (reader.offset !== bytes.byteLength) {
     throw new Error(`the screen engine sent ${bytes.byteLength} pen bytes, expected ${reader.offset}`);
@@ -150,11 +150,7 @@ export function decodePen(bytes: Uint8Array): RioScreenCellStyle {
 
 /** Decodes an sd_cells snapshot into rows of cells. A short or mistyped buffer throws. */
 export function decodeCells(bytes: Uint8Array): RioScreenCellRow[] {
-  const reader: CellReader = {
-    bytes,
-    view: new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength),
-    offset: 0,
-  };
+  const reader = readerOver(bytes);
   const cols = readU32(reader);
   const rows = readU32(reader);
   const grid: RioScreenCellRow[] = [];
@@ -170,11 +166,7 @@ export function decodeCells(bytes: Uint8Array): RioScreenCellRow[] {
 
 /** Decodes an sd_checkpoint report. A short or mistyped buffer throws. */
 export function decodeCheckpoint(bytes: Uint8Array): RioScreenCheckpoint {
-  const reader: CellReader = {
-    bytes,
-    view: new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength),
-    offset: 0,
-  };
+  const reader = readerOver(bytes);
   const isRedrawable = readU8(reader) === 1;
   const flags = readU8(reader);
   const top = readU16(reader);
@@ -192,7 +184,7 @@ export function decodeCheckpoint(bytes: Uint8Array): RioScreenCheckpoint {
   if (historyCount > 0) {
     history = historyText.slice(0, -1).split("\n");
   }
-  if (history.length !== historyCount && historyCount > 0) {
+  if (history.length !== historyCount) {
     throw new Error(`the screen engine sent ${history.length} history rows, expected ${historyCount}`);
   }
   let primary: RioScreenCheckpoint["primary"];

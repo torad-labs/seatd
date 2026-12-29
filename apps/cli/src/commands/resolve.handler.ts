@@ -12,10 +12,10 @@ import type { Field } from "../style/blocks.policy.ts";
 import { actionBlock, named, textField } from "../views/action-view.policy.ts";
 
 /*
- * `seatd resolve`: a session reference turned into the live seat that runs it, its run and its inbox socket
- * (35-durable-turn-inbox.md sections 6.8 and 8). `--json` writes the daemon's reply as it is. A reference no live
- * seat answers is a refusal by name: 3 when no seat runs it, 4 when one does and gives no socket or the fields
- * disagree. Nothing is typed anywhere, whatever the answer.
+ * `seatd resolve`: a session reference turned into the live seat that runs it, its run and its inbox socket.
+ * `--json` writes the daemon's reply as it is. A reference no live seat answers is a refusal by name: 3 when no
+ * seat runs it, 4 when one does and gives no socket or the fields disagree. Nothing is typed anywhere, whatever
+ * the answer.
  */
 
 /** The refusals that say no live seat of this daemon is the one asked for. */

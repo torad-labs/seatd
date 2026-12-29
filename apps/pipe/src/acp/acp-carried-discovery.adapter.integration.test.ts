@@ -1,10 +1,8 @@
 import { afterAll, expect, test } from "bun:test";
-import { LAUNCHER, NO_ONE } from "./_acp-carried-fixtures.ts";
+import { ASKED, ROW, SESSION } from "./_acp-carried-fixtures.ts";
 import { inCarriedWorld, launchFileOf, rowsOf, run, servingIn, taken } from "./_acp-carried-scene.ts";
 import { isProcessRunning } from "./_acp-launch-witness-scene.ts";
 import { endOwned } from "./_acp-owned-processes.ts";
-import type { AskedSession } from "./acp-carried-launches.policy.ts";
-import type { FolderSession } from "./acp-carried-records.policy.ts";
 
 /*
  * What a translator says of what an earlier one left when it cannot look at all of it, with the real witnesses,
@@ -16,9 +14,6 @@ import type { FolderSession } from "./acp-carried-records.policy.ts";
 
 afterAll(endOwned);
 
-const ROW = "acp-task-00000000-0000-4000-8000-000000000001";
-const SESSION: FolderSession = { id: "session-a", launcher: LAUNCHER };
-const ASKED: AskedSession = { ...NO_ONE, resumeId: SESSION.id, launcher: LAUNCHER };
 /** Anybody may enter it: it is not this user's own any more, and nothing under it is read. */
 const ANYBODY_ENTERS = "755";
 const OWNER_ONLY = "700";

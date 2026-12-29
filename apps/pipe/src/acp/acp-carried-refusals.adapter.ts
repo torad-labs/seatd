@@ -1,3 +1,4 @@
+import { messageOf } from "@seatd/protocol/thrown-error";
 import {
   listDisputedLaunchesSync,
   writeDisputedLaunchSync,
@@ -7,7 +8,6 @@ import {
   writeLedgerSync,
 } from "../adapters/host-files/launch-stop-ledger-files.adapter.ts";
 import { type KeptFolder, markUnproven, type Runtime } from "./acp-carried-folders.adapter.ts";
-import { describeError } from "./acp-error.policy.ts";
 
 /*
  * What a kept folder records of the launches that are nobody's (`acp-carried-claims.adapter.ts`).
@@ -38,28 +38,16 @@ import { describeError } from "./acp-error.policy.ts";
  * (`refuseLaunch`).
  */
 function recalledIn(runtime: Runtime, kept: KeptFolder): ReadonlySet<string> {
-  let names: readonly string[] = [];
-  let both: readonly string[] = [];
-  let isWhole = false;
-  try {
-    const listed = listDisputedLaunchesSync(kept.dir);
-    const ledger = listLedgerDisputesSync(kept.dir);
-    const beside = new Set(ledger.names);
-    names = [...new Set([...listed.names, ...beside])];
-    both = listed.names.filter((token) => beside.has(token));
-    isWhole = listed.isComplete && ledger.isComplete;
-  } catch (error: unknown) {
-    runtime.options.log(
-      `seatd-pipe: a carried folder's refusals could not be read (${describeError(error)})`,
-    );
-  }
-  if (!isWhole) {
+  const listed = listDisputedLaunchesSync(kept.dir);
+  const ledger = listLedgerDisputesSync(kept.dir);
+  if (!(listed.isComplete && ledger.isComplete)) {
     markUnproven(runtime, kept, "the launches it records as nobody's could not all be listed");
   }
-  for (const token of names) {
+  for (const token of [...listed.names, ...ledger.names]) {
     kept.disputed.add(token);
   }
-  return new Set(both);
+  const beside = new Set(ledger.names);
+  return new Set(listed.names.filter((token) => beside.has(token)));
 }
 
 /**
@@ -74,17 +62,8 @@ function refuseLaunch(
 ): void {
   const { token, recorded } = refused;
   kept.disputed.add(token);
-  if (recorded.has(token) || kept.isUnproven || !runtime.leases.has(kept.dir)) {
-    return;
-  }
-  try {
-    // Beside the folder first: a translator that ends between the two leaves the record a restore cannot take back.
-    writeLedgerSync(kept.dir, "disputed", token);
-    writeDisputedLaunchSync(kept.dir, token);
-  } catch (error: unknown) {
-    runtime.options.log(
-      `seatd-pipe: a carried launch's refusal could not be recorded (${describeError(error)})`,
-    );
+  if (!(recorded.has(token) || kept.isUnproven)) {
+    refuseOpenLaunch(runtime, kept.dir, token);
   }
 }
 
@@ -102,7 +81,7 @@ function refuseOpenLaunch(runtime: Runtime, dir: string, token: string): void {
     writeLedgerSync(dir, "disputed", token);
     writeDisputedLaunchSync(dir, token);
   } catch (error: unknown) {
-    runtime.options.log(`seatd-pipe: a launch's refusal could not be recorded (${describeError(error)})`);
+    runtime.options.log(`seatd-pipe: a launch's refusal could not be recorded (${messageOf(error)})`);
   }
 }
 

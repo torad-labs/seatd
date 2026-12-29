@@ -22,8 +22,6 @@ const BURN_EVERY_MS = 200;
 
 interface CappedDaemon {
   readonly daemon: GroupDaemon;
-  readonly group: string;
-  readonly caps: typeof GROUP_CAPS;
   /** Grows the seat's CPU time as half a CPU would, until the returned stop is called. */
   burn(seat: keyof typeof HIGHS): () => void;
   close(): Promise<void>;
@@ -61,8 +59,6 @@ async function cappedDaemon(): Promise<CappedDaemon> {
   }
   return {
     daemon,
-    group: GROUP,
-    caps: GROUP_CAPS,
     burn: (seat: keyof typeof HIGHS): (() => void) => {
       const timer = setInterval(() => {
         const files = laid.get(seat);

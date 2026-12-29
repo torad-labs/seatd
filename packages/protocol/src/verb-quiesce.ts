@@ -1,5 +1,5 @@
 import { type QuiesceResult, readQuiesceResult } from "./verb-results-roster.ts";
-import type { VerbSpec } from "./verb-spec.ts";
+import { CORE_VERB_ACCESS, type VerbSpec } from "./verb-spec.ts";
 import { type NoArguments, parseNothing } from "./verbs-seat-or-nothing.ts";
 
 /**
@@ -7,13 +7,7 @@ import { type NoArguments, parseNothing } from "./verbs-seat-or-nothing.ts";
  * on. The host and the configured roles call it; it takes nothing and names no seat.
  */
 export const QUIESCE_VERB: VerbSpec<NoArguments, QuiesceResult> = {
-  access: {
-    callers: "everyone",
-    attach: "never",
-    web: "control",
-    mode: "admin",
-    targetRelations: ["host"],
-  },
+  access: CORE_VERB_ACCESS.adminHost,
   waits: false,
   targetArgument: undefined,
   capability: undefined,

@@ -1,12 +1,12 @@
 import { expect, test } from "bun:test";
 import { taskRowId } from "./_acp-fake.ts";
+import { listedRowsOf } from "./_acp-stop-frames.ts";
 import {
   COMMAND,
   endsOf,
   FIRST_STEP,
   loggedOf,
   messageStep,
-  runningRows,
   STRANGER,
   TASK_A,
   TASK_B,
@@ -37,7 +37,7 @@ function observed(
   readonly progress: readonly unknown[];
 } {
   const after = scene.emitted.slice(before);
-  const running = runningRows(scene.emitted);
+  const running = listedRowsOf(scene.emitted);
   return {
     a: endsOf(after, TASK_A),
     b: endsOf(after, TASK_B),

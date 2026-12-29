@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "
 import { describeBuild, readBuildIdentity } from "../packages/protocol/src/build-identity.ts";
 import { LIBRARY_FILE_NAME } from "../packages/screen-engine/src/rio-screen-library.ts";
 import { APPLETS } from "./_build-files.ts";
-import { RUNNING_BUN_ENV } from "./_temp-tree.ts";
+import { runToEnd } from "./_temp-tree.ts";
 
 /*
  * A real compiled seatd, built by `scripts/build.ts` and moved into a folder of its own as `seatd upgrade` stages a
@@ -16,27 +16,12 @@ const BUILD_TIMEOUT_MS = 120_000;
 
 setDefaultTimeout(TEST_TIMEOUT_MS);
 
+const CHECKOUT = Bun.fileURLToPath(new URL("..", import.meta.url));
 const root = `/tmp/seatd-staged-build-${crypto.randomUUID()}`;
 const out = `${root}/out`;
-const HOST_ENV: Record<string, string> = Object.fromEntries(
-  Object.entries(RUNNING_BUN_ENV).filter((entry): entry is [string, string] => entry[1] !== undefined),
-);
 
 /** A build's own id, drawn once per build. */
 const BUILD_ID = /^[0-9a-f]{12}$/u;
-
-async function run(
-  command: readonly string[],
-  env: Record<string, string>,
-): Promise<{ readonly exitCode: number; readonly stdout: string; readonly stderr: string }> {
-  const child = Bun.spawn([...command], { env, stdout: "pipe", stderr: "pipe" });
-  const [exitCode, stdout, stderr] = await Promise.all([
-    child.exited,
-    new Response(child.stdout).text(),
-    new Response(child.stderr).text(),
-  ]);
-  return { exitCode, stdout, stderr };
-}
 
 /** The build's seatd and, unless left out, its library copied into `folder`, as an upgrade's private folder holds them. */
 async function staged(folder: string, input: { readonly hasLibrary: boolean }): Promise<string> {
@@ -49,10 +34,9 @@ async function staged(folder: string, input: { readonly hasLibrary: boolean }): 
 }
 
 beforeAll(async () => {
-  const build = Bun.fileURLToPath(new URL("build.ts", import.meta.url));
-  const built = await run(["bun", build, "--out", out, "seatd"], HOST_ENV);
-  if (built.exitCode !== 0) {
-    throw new Error(`the build failed with ${built.exitCode}: ${built.stdout}${built.stderr}`);
+  const built = await runToEnd(["bun", "scripts/build.ts", "--out", out, "seatd"], { cwd: CHECKOUT });
+  if (built.exit !== 0) {
+    throw new Error(`the build failed with ${built.exit}: ${built.stdout}${built.stderr}`);
   }
 }, BUILD_TIMEOUT_MS);
 
@@ -64,9 +48,12 @@ describe("the compiled seatd in a staged folder", () => {
   test("says it loads the library beside it there, and the schema it opens", async () => {
     const seatd = await staged(`${root}/staging/next`, { hasLibrary: true });
 
-    const version = await run([seatd, "--json", "version", "--root", `${root}/staging`], {});
+    const version = await runToEnd([seatd, "--json", "version", "--root", `${root}/staging`], {
+      cwd: root,
+      env: {},
+    });
 
-    expect(version.exitCode).toBe(0);
+    expect(version.exit).toBe(0);
     const { result } = JSON.parse(version.stdout);
     expect(result.schema).toBeInteger();
     expect(result.screenLibrary.loads).toBe(true);
@@ -76,9 +63,12 @@ describe("the compiled seatd in a staged folder", () => {
   test("with no library beside it, says it does not load, which the trial refuses", async () => {
     const seatd = await staged(`${root}/staging-bare/next`, { hasLibrary: false });
 
-    const version = await run([seatd, "--json", "version", "--root", `${root}/staging-bare`], {});
+    const version = await runToEnd([seatd, "--json", "version", "--root", `${root}/staging-bare`], {
+      cwd: root,
+      env: {},
+    });
 
-    expect(version.exitCode).toBe(0);
+    expect(version.exit).toBe(0);
     expect(JSON.parse(version.stdout).result.screenLibrary.loads).toBe(false);
   });
 });
@@ -91,7 +81,10 @@ describe("every program of one build names that build", () => {
       await Bun.spawn(["ln", "-s", "seatd", `${folder}/${name}`]).exited;
     }
 
-    const version = await run([seatd, "--json", "version", "--root", `${root}/linked-root`], {});
+    const version = await runToEnd([seatd, "--json", "version", "--root", `${root}/linked-root`], {
+      cwd: root,
+      env: {},
+    });
     const own = readBuildIdentity(JSON.parse(version.stdout).result.build);
     if (own?.kind !== "built") {
       throw new Error(`the compiled seatd names no build: ${version.stdout}`);
@@ -99,10 +92,10 @@ describe("every program of one build names that build", () => {
     expect(own.bun).toBe(Bun.version);
     expect(own.id).toMatch(BUILD_ID);
     for (const name of APPLETS) {
-      const answered = await run([`${folder}/${name}`, "--version"], {});
+      const answered = await runToEnd([`${folder}/${name}`, "--version"], { cwd: root, env: {} });
       expect({ name, ...answered }).toEqual({
         name,
-        exitCode: 0,
+        exit: 0,
         stdout: `${own.version}\n${describeBuild(own)}\n`,
         stderr: "",
       });

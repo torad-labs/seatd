@@ -15,7 +15,7 @@ type AccessContext = VerbContext<AccessVerbPorts>;
 
 /**
  * `identify` on a token that names no live seat: unknown, empty, the host's, a role's, an attach
- * token, or a seat's revoked at its exit (docs/architecture.md section 3). One text for all, so
+ * token, or a seat's revoked at its exit. One text for all, so
  * the answer says nothing about which kind of token it was.
  */
 function noLiveSeatFailure(): WireFailure {
@@ -23,8 +23,8 @@ function noLiveSeatFailure(): WireFailure {
 }
 
 /**
- * The seat field's value: a seat's bare name, the one it is called by now when it was renamed while its process runs
- * (docs/architecture.md section 5), else the principal's spelling.
+ * The seat field's value: a seat's bare name, the one it is called by now when it was renamed while its process runs,
+ * else the principal's spelling.
  */
 function whoamiSeatOf(context: AccessContext): string {
   const { principal } = context;
@@ -36,7 +36,7 @@ function whoamiSeatOf(context: AccessContext): string {
 
 /**
  * Who the caller's token says it is. Asked with `kind`, the reply names the principal's kind after its
- * seat field, so a seat named `host` is told from the host (docs/agent-integration.md section 4.1).
+ * seat field, so a seat named `host` is told from the host.
  */
 function runWhoami(context: AccessContext, args: WhoamiArguments): Promise<VerbReply> {
   const { principal } = context;
@@ -106,7 +106,7 @@ export function mintFailureOf(refusal: MintRefusal): WireFailure {
  */
 export interface AccessVerbPorts {
   readonly access: {
-    /** The live seat a token names, without spending it, or undefined (docs/architecture.md section 3). */
+    /** The live seat a token names, without spending it, or undefined. */
     identify(token: string): SeatName | undefined;
     mintAttachToken(command: AttachMintCommand): Result<MintedToken, MintRefusal>;
   };

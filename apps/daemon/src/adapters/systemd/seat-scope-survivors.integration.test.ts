@@ -1,6 +1,7 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { testsOn } from "@seatd/host/_platform-tests";
-import { newScopes, scopeNamed, TEST_ROOT } from "./_seat-scopes-fixtures.ts";
+import { scopeNamed } from "#kernel/_seat-names.ts";
+import { newScopes, TEST_ROOT } from "./_seat-scopes-fixtures.ts";
 import {
   canStartRealScopes,
   installScript,

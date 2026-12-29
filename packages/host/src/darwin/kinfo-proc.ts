@@ -6,10 +6,9 @@ import { hasFlag, isEnded, STATUS_ZOMBIE, startFrom, terminalDeviceOf } from "./
 /*
  * The layout of `struct kinfo_proc` (sys/sysctl.h), which `sysctl {CTL_KERN, KERN_PROC, KERN_PROC_PID, pid}` fills
  * for any process, another user's included, and which ps reads: libproc's `proc_pidinfo` refuses another user's
- * process with EPERM, so a walk up a process's parents reads its steps here (.dev/plans/macos-support, milestone 13).
- * Every offset was read from the SDK's header with offsetof on an Apple Silicon Mac (macOS 15.6, arm64, Xcode
- * 26.4.1's SDK), and `kinfoRefusal` checks them against the reading process's own facts before an adapter answers anything.
- * Nothing here does I/O.
+ * process with EPERM, so a walk up a process's parents reads its steps here. Every offset was read from the SDK's
+ * header with offsetof on an Apple Silicon Mac (macOS 15.6, arm64, Xcode 26.4.1's SDK), and `kinfoRefusal` checks
+ * them against the reading process's own facts before an adapter answers anything. Nothing here does I/O.
  */
 
 /** The MIB of one process's `kinfo_proc`, before its pid. */

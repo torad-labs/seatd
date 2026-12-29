@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { seatNamed } from "#kernel/_seat-names.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import {
   adapterFor,
@@ -10,12 +11,11 @@ import {
   codexSessionMeta,
   codexUserLine,
   locatedPath,
-  seatNamed,
   sizeOf,
   userLine,
-  withHome,
   writeTranscript,
 } from "./_transcript-adapter-fixtures.ts";
+import { withHome } from "./_transcript-locator-fixtures.ts";
 import { normalizeTranscriptText } from "./transcript.policy.ts";
 
 const IDENTICAL_SENDS_WRITTEN = 3;

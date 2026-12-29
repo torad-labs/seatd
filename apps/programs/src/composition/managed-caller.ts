@@ -1,6 +1,6 @@
 import type { ProgramPlan } from "@seatd/program/reactions";
 import type { Endpoints, Lifetime } from "../adapters/sqlite/endpoints.sqlite.ts";
-import type { reactions } from "../adapters/sqlite/reactions.sqlite.ts";
+import type { ReactionStore } from "../adapters/sqlite/reactions.sqlite.ts";
 import { programStatus } from "../run/program-status.policy.ts";
 import { matchesReceipt } from "../run/proposal-issue.policy.ts";
 import type { Cut, Receipt, Request } from "../run/reactions.policy.ts";
@@ -9,7 +9,7 @@ import type { Host } from "./run-host.types.ts";
 
 interface CallerContext {
   readonly rows: Endpoints;
-  readonly journal: ReturnType<typeof reactions>;
+  readonly journal: ReactionStore;
   readonly host: Pick<Host, "signal" | "changed">;
 }
 
@@ -51,12 +51,8 @@ function offerCaller(ctx: CallerContext, row: Lifetime, result: unknown): unknow
   return { cut: claimed, dispatch: cut.request };
 }
 
-function isCallerAction(plan: ProgramPlan, request: Request | undefined | null): boolean {
-  return (
-    request !== undefined &&
-    request !== null &&
-    plan.objective.contract?.effects[request.action]?.caller === true
-  );
+function isCallerAction(plan: ProgramPlan, request: Request | undefined): boolean {
+  return request !== undefined && plan.objective.contract?.effects[request.action]?.caller === true;
 }
 
 function acceptCaller(ctx: CallerContext, row: Lifetime, receipt: Receipt): void {

@@ -9,13 +9,13 @@ import {
   runCommand,
   say,
   startTurn,
-  transcriptRecords,
 } from "./_acp-compaction-world.ts";
 import { updateOf } from "./_acp-fake-connection.ts";
+import { transcriptRecords } from "./_acp-steer-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { JsonRecord } from "./acp.types.ts";
 import { recordField, wireObject } from "./acp-json.policy.ts";
-import { fullCheckpointSummaryOf, parseWakeupStepsFromChunk } from "./acp-wakeup.policy.ts";
+import { parseWakeupStepsFromChunk } from "./acp-wakeup.policy.ts";
 
 /*
  * Behavior tests for `agy` compacting its own context mid-conversation: the Claude transcript of the same
@@ -24,11 +24,6 @@ import { fullCheckpointSummaryOf, parseWakeupStepsFromChunk } from "./acp-wakeup
  */
 
 const PRE_TOKENS_OF_LINE = 520_585;
-const UNWRITTEN_STEP = 999;
-
-function indexWhere(records: readonly JsonRecord[], predicate: (line: JsonRecord) => boolean): number {
-  return records.findIndex(predicate);
-}
 
 test("the transcript ends where agy compacted, and what follows continues from agy's summary", async () => {
   const world = await startTurn();
@@ -39,7 +34,7 @@ test("the transcript ends where agy compacted, and what follows continues from a
   await endTurn(world);
 
   const records = transcriptRecords(world);
-  const boundaryAt = indexWhere(records, (line) => line.subtype === "compact_boundary");
+  const boundaryAt = records.findIndex((line) => line.subtype === "compact_boundary");
   const boundary = records[boundaryAt];
   const before = records[boundaryAt - 1];
   const summary = records[boundaryAt + 1];
@@ -91,8 +86,8 @@ test("a tool call still running when agy compacts is one agy no longer holds: th
   await endTurn(world);
 
   const records = transcriptRecords(world);
-  const callAt = indexWhere(records, (line) => JSON.stringify(line.message ?? {}).includes('"id":"cmd-1"'));
-  const boundaryAt = indexWhere(records, (line) => line.subtype === "compact_boundary");
+  const callAt = records.findIndex((line) => JSON.stringify(line.message ?? {}).includes('"id":"cmd-1"'));
+  const boundaryAt = records.findIndex((line) => line.subtype === "compact_boundary");
   expect(whenCompacted.at(-1)).toMatchObject({ type: "user", isCompactSummary: true });
   expect(callAt).toBeGreaterThanOrEqual(0);
   expect(boundaryAt).toBeGreaterThan(callAt);
@@ -120,7 +115,7 @@ test("what agy drew after it compacted follows the boundary when the compaction 
   await endTurn(world);
 
   const records = transcriptRecords(world);
-  const boundaryAt = indexWhere(records, (line) => line.subtype === "compact_boundary");
+  const boundaryAt = records.findIndex((line) => line.subtype === "compact_boundary");
   // What a model resuming the transcript reads: the summary, then the words, the call and its result, in one chain.
   const resumed = records.slice(boundaryAt + 1);
   const [summary, words, call, result] = resumed;
@@ -144,13 +139,12 @@ test("what agy drew after it compacted follows the boundary when the compaction 
   );
 });
 
-test("a cut CHECKPOINT preserves the pre-token count and identifies the full summary by step", () => {
+test("a cut CHECKPOINT preserves the pre-token count and its step", () => {
   const line =
     '{"step_index":446,"source":"SYSTEM","type":"CHECKPOINT","created_at":"2026-11-22T13:01:16Z","input_tokens":20309,"cache_read_tokens":500276,' +
     '"content":"# Resuming from a compaction","truncated_fields":["content"]}';
 
-  const steps = parseWakeupStepsFromChunk(line);
-  expect(steps).toEqual([
+  expect(parseWakeupStepsFromChunk(line)).toEqual([
     {
       kind: "checkpoint",
       stepIndex: CHECKPOINT_STEP,
@@ -160,17 +154,4 @@ test("a cut CHECKPOINT preserves the pre-token count and identifies the full sum
       createdAtMs: Date.parse("2026-11-22T13:01:16Z"),
     },
   ]);
-  const stepIndex = steps[0]?.stepIndex;
-  if (stepIndex === undefined) {
-    throw new Error("checkpoint lost its transcript position");
-  }
-  const full = [
-    "ed line of an earlier step",
-    '{"step_index":174,"type":"CHECKPOINT","content":"older summary"}',
-    '{"step_index":446,"type":"CHECKPOINT","content":"the whole summary"}',
-    '{"step_index":447,"type":"PLANNER_RESPONSE","content":"mentions CHECKPOINT"}',
-  ].join("\n");
-
-  expect(fullCheckpointSummaryOf(full, stepIndex)).toBe("the whole summary");
-  expect(fullCheckpointSummaryOf(full, UNWRITTEN_STEP)).toBeUndefined();
 });

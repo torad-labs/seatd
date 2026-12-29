@@ -1,17 +1,17 @@
-import type { TranscriptLayout } from "#features/harnesses/harness.types.ts";
 import type { TranscriptSource } from "#features/messaging/transcript.port.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import { recordedTranscriptOf, transcriptAfterRecord } from "./harness-record.adapter.ts";
-import { locateRollout, processOf } from "./seat-rollout.adapter.ts";
+import { locateRollout, processOf, tellRunningSession } from "./seat-rollout.adapter.ts";
 import { boundTranscript } from "./session-binding.adapter.ts";
 import type { SessionQuery } from "./session-candidates.adapter.ts";
+import { findSessionFile, type SessionFilesLayout } from "./session-files-layout.adapter.ts";
 import { inspectSession } from "./session-inspection.adapter.ts";
 import { resolveOwnedTranscriptLayout } from "./transcript-layout.adapter.ts";
-import type {
-  ProcessRecordsLayout,
-  SeatProcess,
-  SessionFilesLayout,
-  TranscriptLookup,
+import {
+  findPinnedTranscript,
+  type ProcessRecordsLayout,
+  type SeatProcess,
+  type TranscriptLookup,
 } from "./transcript-locator.adapter.ts";
 import type { RolloutState, TranscriptAdapterDeps } from "./transcript-seats.types.ts";
 
@@ -20,14 +20,9 @@ import type { RolloutState, TranscriptAdapterDeps } from "./transcript-seats.typ
  * `sessionFiles` layouts.
  */
 
-interface SeatLookup {
-  readonly layout: TranscriptLayout | undefined;
-  readonly lookup: TranscriptLookup;
+/** Where a seat's transcript is looked for, and whether its layout is still the one the process uses. */
+interface SeatLookup extends SessionQuery {
   isCurrent(): boolean;
-}
-
-function unavailableLayout(): boolean {
-  return false;
 }
 
 function sourceIfCurrent(lookup: SeatLookup, path: string | undefined): TranscriptSource | undefined {
@@ -55,16 +50,19 @@ function lookupOf(deps: TranscriptAdapterDeps, seat: SeatName): SeatLookup | und
   if (declaration === undefined) {
     return undefined;
   }
-  const launchEnv = deps.getLaunchEnv?.(seat) ?? declaration.launchEnv;
+  const launchEnv = deps.getLaunchEnv?.(seat);
   const resolved = resolveOwnedTranscriptLayout(deps.layoutOf(declaration.provider, launchEnv), {
     homeDir: deps.homeDir,
     env: launchEnv,
     observer: deps.processObserver,
     owner: processOf(deps, seat),
   });
+  if (resolved === undefined) {
+    return undefined;
+  }
   return {
-    layout: resolved?.layout,
-    isCurrent: resolved?.isCurrent ?? unavailableLayout,
+    layout: resolved.layout,
+    isCurrent: resolved.isCurrent,
     lookup: {
       homeDir: deps.homeDir,
       workDir: declaration.workDir,
@@ -85,7 +83,7 @@ function locateByRecord(
   const { layout, lookup, isCurrent } = options;
   const seatProcess = processOf(state.deps, seat);
   if (seatProcess === undefined) {
-    return transcriptAfterRecord(state, seat, lookup) ?? state.locator.findPinnedTranscript(layout, lookup);
+    return transcriptAfterRecord(state, seat, lookup) ?? findPinnedTranscript(layout, lookup);
   }
   const recorded = recordedTranscriptOf(state, seat, { layout, lookup, process: seatProcess, isCurrent });
   if (recorded !== undefined) {
@@ -95,7 +93,7 @@ function locateByRecord(
   if (inspected.result.state === "known") {
     return inspected.files.find((candidate) => candidate.sessionId === inspected.result.sessionId)?.path;
   }
-  return state.locator.findPinnedTranscript(layout, lookup);
+  return findPinnedTranscript(layout, lookup);
 }
 
 function locateSessionFilesTranscript(
@@ -114,21 +112,12 @@ function locateSessionFilesTranscript(
     const { sessionId } = inspected.result;
     if (inspected.result.state === "known" && sessionId !== null) {
       if (sessionId !== lookup.sessionId && isCurrent()) {
-        try {
-          state.deps.recordRunningSession?.(seat, sessionId, seatProcess);
-        } catch (error) {
-          // Recording failures never block locate.
-          state.deps.logger?.warn("recording running session from session files failed", {
-            seat,
-            sessionId,
-            error,
-          });
-        }
+        tellRunningSession(state.deps, { seat, sessionId, process: seatProcess });
       }
       return inspected.files.find((candidate) => candidate.sessionId === sessionId)?.path;
     }
   }
-  return state.locator.findSessionFile(layout, lookup);
+  return findSessionFile(layout, lookup);
 }
 
 function runningSessionFilesOf(
@@ -155,22 +144,18 @@ function runningSessionFilesOf(
 }
 
 function locateExplicitSession(
-  state: RolloutState,
   seatLookup: SeatLookup,
   nativeSessionId: string,
 ): TranscriptSource | undefined {
   const { layout, lookup } = seatLookup;
-  if (layout?.format === "processRecords") {
+  if (layout.format === "processRecords") {
     return sourceIfCurrent(
       seatLookup,
-      state.locator.findPinnedTranscript(layout, { ...lookup, sessionId: nativeSessionId }),
+      findPinnedTranscript(layout, { ...lookup, sessionId: nativeSessionId }),
     );
   }
-  if (layout?.format === "sessionFiles") {
-    return sourceIfCurrent(
-      seatLookup,
-      state.locator.findSessionFile(layout, { ...lookup, sessionId: nativeSessionId }),
-    );
+  if (layout.format === "sessionFiles") {
+    return sourceIfCurrent(seatLookup, findSessionFile(layout, { ...lookup, sessionId: nativeSessionId }));
   }
   return undefined;
 }
@@ -181,16 +166,14 @@ function locateSource(
   options: { seatLookup: SeatLookup | undefined; nativeSessionId?: string | undefined },
 ): TranscriptSource | undefined {
   const { seatLookup, nativeSessionId } = options;
-  if (seatLookup?.layout === undefined) {
+  if (seatLookup === undefined) {
     return undefined;
   }
   if (nativeSessionId !== undefined) {
-    return locateExplicitSession(state, seatLookup, nativeSessionId);
+    return locateExplicitSession(seatLookup, nativeSessionId);
   }
   const { layout, lookup, isCurrent } = seatLookup;
-  const binding = boundTranscript(state, seat, {
-    query: { layout, lookup, isCurrent },
-  });
+  const binding = boundTranscript(state, seat, { query: seatLookup });
   if (binding.kind === "bound") {
     return sourceIfCurrent(seatLookup, binding.path);
   }
@@ -225,54 +208,34 @@ function runningSessionOf(
   options: { seatLookup: SeatLookup | undefined },
 ): { readonly sessionId: string; readonly process: SeatProcess | undefined } | undefined {
   const { seatLookup } = options;
-  if (seatLookup?.layout !== undefined) {
-    const binding = boundTranscript(state, seat, {
-      query: {
-        layout: seatLookup.layout,
-        lookup: seatLookup.lookup,
-        isCurrent: seatLookup.isCurrent,
-      },
-    });
-    if (binding.kind === "bound") {
-      if (!seatLookup.isCurrent()) {
-        return undefined;
-      }
-      return { sessionId: binding.sessionId, process: processOf(state.deps, seat) };
-    }
-    if (binding.kind === "blocked") {
-      return undefined;
-    }
-  }
-  if (seatLookup?.layout?.format === "sessionFiles") {
-    if (!seatLookup.isCurrent()) {
-      return undefined;
-    }
-    return runningSessionFilesOf(state, seat, {
-      layout: seatLookup.layout,
-      lookup: seatLookup.lookup,
-      seatProcess: processOf(state.deps, seat),
-    });
-  }
-  if (seatLookup?.layout?.format !== "dayFolders") {
+  if (seatLookup === undefined) {
     return undefined;
   }
-  const rollout = locateRollout(state, seat, {
-    layout: seatLookup.layout,
-    lookup: seatLookup.lookup,
-    isCurrent: seatLookup.isCurrent,
-  });
-  if (rollout?.sessionId === undefined || !seatLookup.isCurrent()) {
+  const { layout, lookup, isCurrent } = seatLookup;
+  const binding = boundTranscript(state, seat, { query: seatLookup });
+  if (binding.kind === "bound") {
+    if (!isCurrent()) {
+      return undefined;
+    }
+    return { sessionId: binding.sessionId, process: processOf(state.deps, seat) };
+  }
+  if (binding.kind === "blocked") {
+    return undefined;
+  }
+  if (layout.format === "sessionFiles") {
+    if (!isCurrent()) {
+      return undefined;
+    }
+    return runningSessionFilesOf(state, seat, { layout, lookup, seatProcess: processOf(state.deps, seat) });
+  }
+  if (layout.format !== "dayFolders") {
+    return undefined;
+  }
+  const rollout = locateRollout(state, seat, { layout, lookup, isCurrent });
+  if (rollout?.sessionId === undefined || !isCurrent()) {
     return undefined;
   }
   return { sessionId: rollout.sessionId, process: rollout.process };
 }
 
-function sessionQueryOf(deps: TranscriptAdapterDeps, seat: SeatName): SessionQuery | undefined {
-  const query = lookupOf(deps, seat);
-  if (query?.layout === undefined) {
-    return undefined;
-  }
-  return { layout: query.layout, lookup: query.lookup, isCurrent: query.isCurrent };
-}
-
-export { locateSource, lookupOf, runningSessionOf, type SeatLookup, sessionQueryOf };
+export { locateSource, lookupOf, runningSessionOf, type SeatLookup };

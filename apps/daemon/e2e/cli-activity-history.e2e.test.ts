@@ -1,14 +1,10 @@
 import type { SeatdClient } from "@seatd/client/seatd-client";
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "@seatd/host/_seated-tests";
-import {
-  ACTIVITY_HISTORY_CAPABILITY,
-  type ActivityChange,
-  type SeatActivityHistory,
-} from "@seatd/protocol/verb-activity-history";
+import type { ActivityChange, SeatActivityHistory } from "@seatd/protocol/verb-activity-history";
+import { envOf } from "../../cli/src/style/_env-of.ts";
 import { activityEdge, EXIT_AT_FIRST_WRITE, recordOf, SWEEP_MS, sweepUntil } from "./_activity-rig.ts";
 import { type BootedDaemon, bootDaemon, type DaemonHome, makeHome, unwrap } from "./_harness.ts";
-import { cliOn, envOf, hasEscape, hasSgr, linesOf, type RichWorld, stripEscapes } from "./_rich-cli.ts";
-import { standInDaemon } from "./_roster-rig.ts";
+import { cliOn, hasEscape, hasSgr, linesOf, type RichWorld } from "./_rich-cli.ts";
 
 /*
  * `seatd activityHistory [<seat>...] [--since <minutes>]` reads the daemon's record of each change of the activity
@@ -151,22 +147,6 @@ describe("which seats it answers", () => {
       expect(JSON.parse(run.out).error).toBe("PRINCIPAL_DENIED");
     }
   });
-
-  test("the client sends nothing to a daemon whose hello lacks activity-history, and the command fails", async () => {
-    const { capabilities } = daemon.host.hello;
-    expect(capabilities).toContain(ACTIVITY_HISTORY_CAPABILITY);
-    const standIn = await standInDaemon({
-      capabilities: capabilities.filter((name) => name !== ACTIVITY_HISTORY_CAPABILITY),
-    });
-    try {
-      const run = await standIn.run(["activityHistory", "--json"]);
-      expect(run.code).toBe(EXIT.refused);
-      expect(run.out).toContain(ACTIVITY_HISTORY_CAPABILITY);
-      expect(standIn.verbs()).toEqual([]);
-    } finally {
-      await standIn.close();
-    }
-  });
 });
 
 describe("activityHistory as a person reads it", () => {
@@ -180,13 +160,13 @@ describe("activityHistory as a person reads it", () => {
     expect(lines[1]).toEndWith("now");
     expect(lines[2]).toContain("✗");
     const statesOf = (text: string): string[] =>
-      linesOf(stripEscapes(text)).flatMap((line) => CHANGE_LINE.exec(line)?.groups?.state ?? []);
+      linesOf(Bun.stripANSI(text)).flatMap((line) => CHANGE_LINE.exec(line)?.groups?.state ?? []);
     const expected = flipChanges.map(({ state }) => state);
     expect(statesOf(run.out)).toEqual(expected);
     const terminal = await cli.pty(["activityHistory", "flip", "quiet"], { env });
     expect(terminal.code).toBe(EXIT.ok);
     expect(hasSgr(terminal.out)).toBe(true);
-    const [flip, quiet] = stripEscapes(terminal.out).split("quiet  record began");
+    const [flip, quiet] = Bun.stripANSI(terminal.out).split("quiet  record began");
     expect(statesOf(flip ?? "")).toEqual(expected);
     expect(quiet).toContain("unknown");
   });

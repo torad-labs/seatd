@@ -1,5 +1,5 @@
 import type { AcpSessionState, QueuedAction } from "./acp-session-mcp.service.ts";
-import type { QueuedOrigin, QueuedUserAction } from "./acp-turn-steer.types.ts";
+import type { QueuedOrigin } from "./acp-turn-steer.types.ts";
 import { type OwnMessage, ownUserLine } from "./acp-user-author.policy.ts";
 
 /*
@@ -13,14 +13,11 @@ import { type OwnMessage, ownUserLine } from "./acp-user-author.policy.ts";
  *                 admitOwnMessage        a message the translator itself has for `agy`, at the end
  *   promotion     reorderQueue           the same members in a new order: nothing joins or leaves
  *   revision      reviseQueued           one waiting action replaced by its revision, in its place
- *   withdrawal    withdrawFromQueue      taken out without being given (cancelled, dropped, read already)
- *                 withdrawQueuedWhere
- *   handoff       takeFromQueue          taken out to be given to `agy` or served
- *                 takeQueuedWhere
- *                 putBackInQueue         taken but not given, so it waits again at its decided place
+ *   removal       removeFromQueue        taken out: given to `agy`, served, withdrawn or dropped
+ *                 removeQueuedWhere
  *
- * Withdrawal and handoff remove alike; they are named apart so each caller says which happened. An action is found
- * by identity, never by a copy, so a revision made while a caller awaited is still the action it names.
+ * An action taken out but not given joins again through `admitToQueue`. An action is found by identity, never by a
+ * copy, so a revision made while a caller awaited is still the action it names.
  */
 
 type Queue = AcpSessionState["queuedActions"];
@@ -90,28 +87,14 @@ function admitOwnMessage(state: AcpSessionState, origin: QueuedOrigin, own: OwnM
 }
 
 /**
- * The queue's members in `order`, which must hold exactly the members waiting now: a promotion moves work, it never
- * admits or drops any. An order that is not the same members is refused and changes nothing.
+ * The queue's members in `order`, which holds exactly the members waiting now: a promotion moves work, it never
+ * admits or drops any.
  */
-function reorderQueue(
-  state: Pick<AcpSessionState, "queuedActions">,
-  order: readonly QueuedAction[],
-): boolean {
+function reorderQueue(state: Pick<AcpSessionState, "queuedActions">, order: readonly QueuedAction[]): void {
   const queue = writableOf(state);
-  if (order.length !== queue.length) {
-    return false;
-  }
-  // Each place in `order` must name a member not named before; a hole names none.
-  const unplaced = new Set(queue);
-  for (const action of order) {
-    if (!unplaced.delete(action)) {
-      return false;
-    }
-  }
   for (const [at, action] of order.entries()) {
     queue[at] = action;
   }
-  return true;
 }
 
 /** Replaces the waiting `current` with its revision `next`, in its place; false when `current` no longer waits. */
@@ -129,7 +112,8 @@ function reviseQueued(
   return true;
 }
 
-function removeOne(state: Pick<AcpSessionState, "queuedActions">, action: QueuedAction): boolean {
+/** Takes `action` out; false when it no longer waits. */
+function removeFromQueue(state: Pick<AcpSessionState, "queuedActions">, action: QueuedAction): boolean {
   const queue = writableOf(state);
   const at = queue.indexOf(action);
   if (at < 0) {
@@ -139,7 +123,8 @@ function removeOne(state: Pick<AcpSessionState, "queuedActions">, action: Queued
   return true;
 }
 
-function removeWhere(
+/** Takes out the waiting actions `isRemoved` names, and returns them in order. */
+function removeQueuedWhere(
   state: Pick<AcpSessionState, "queuedActions">,
   isRemoved: (action: QueuedAction) => boolean,
 ): QueuedAction[] {
@@ -161,42 +146,6 @@ function removeWhere(
   return removed;
 }
 
-/** Takes `action` out without giving it to `agy`; false when it no longer waits. */
-function withdrawFromQueue(state: Pick<AcpSessionState, "queuedActions">, action: QueuedAction): boolean {
-  return removeOne(state, action);
-}
-
-/** Takes out, without giving them to `agy`, the waiting actions `isWithdrawn` names, and returns them in order. */
-function withdrawQueuedWhere(
-  state: Pick<AcpSessionState, "queuedActions">,
-  isWithdrawn: (action: QueuedAction) => boolean,
-): QueuedAction[] {
-  return removeWhere(state, isWithdrawn);
-}
-
-/** Takes `action` out to give it to `agy` or serve it; false when it no longer waits. */
-function takeFromQueue(state: Pick<AcpSessionState, "queuedActions">, action: QueuedAction): boolean {
-  return removeOne(state, action);
-}
-
-/** Takes out, to give them to `agy`, the waiting actions `isTaken` names, and returns them in order. */
-function takeQueuedWhere(
-  state: Pick<AcpSessionState, "queuedActions">,
-  isTaken: (action: QueuedAction) => boolean,
-): QueuedAction[] {
-  return removeWhere(state, isTaken);
-}
-
-/** A message taken out but not given to `agy` waits again, at `place.at`. */
-function putBackInQueue(
-  state: Pick<AcpSessionState, "queuedActions">,
-  entry: QueuedUserAction,
-  place: { readonly at: number },
-): void {
-  const queue = writableOf(state);
-  queue.splice(place.at, 0, entry);
-}
-
 /**
  * An active turn owns the drain, but a request at the head of the queue no longer has any earlier prompt to wait for:
  * a mode change begins, and a request its route can serve now is served, as it would be had it come now. Nothing
@@ -214,7 +163,7 @@ function releaseReadyHead(state: AcpSessionState): void {
         return;
       }
     } else {
-      takeFromQueue(state, head);
+      removeFromQueue(state, head);
       head.beginMode();
     }
   }
@@ -226,12 +175,9 @@ export {
   createQueue,
   holdInPlace,
   isHeldInPlace,
-  putBackInQueue,
   releaseReadyHead,
+  removeFromQueue,
+  removeQueuedWhere,
   reorderQueue,
   reviseQueued,
-  takeFromQueue,
-  takeQueuedWhere,
-  withdrawFromQueue,
-  withdrawQueuedWhere,
 };

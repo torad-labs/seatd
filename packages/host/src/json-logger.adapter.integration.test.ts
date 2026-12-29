@@ -1,0 +1,167 @@
+import { describe, expect, test } from "bun:test";
+import { linesOf, parseObject, withLogFile } from "./_log-file.ts";
+import { createJsonLogger } from "./json-logger.adapter.ts";
+
+/** Three calls, one per level. */
+const CALLS = 3;
+const ONE_MINUTE_MS = 60_000;
+
+describe("json logger, the lines it writes", () => {
+  test("writes one JSON object per line with time, level, message and the fields", async () => {
+    await withLogFile(async (file) => {
+      const logger = createJsonLogger({ sink: file, level: "info" });
+      logger.info("seat spawned", { seat: "lab-7", pid: 4242, total: 9_007_199_254_740_993n });
+      expect(await linesOf(file)).toHaveLength(1);
+      logger.warn("capacity\nnear", { live: 48, text: "a\r\nb" });
+      expect(await linesOf(file)).toHaveLength(2);
+      logger.error("scope stuck", { error: new TypeError("no such file", { cause: "ENOENT" }) });
+
+      const lines = await linesOf(file);
+      expect(lines).toHaveLength(CALLS);
+      expect(lines[0]).toMatchObject({
+        level: "info",
+        message: "seat spawned",
+        seat: "lab-7",
+        pid: 4242,
+        total: "9007199254740993",
+      });
+      expect(lines[1]).toMatchObject({ level: "warn", message: "capacity\nnear", live: 48, text: "a\r\nb" });
+      expect(lines[2]).toMatchObject({
+        level: "error",
+        message: "scope stuck",
+        error: { name: "TypeError", message: "no such file", cause: "ENOENT", stack: expect.any(String) },
+      });
+      expect(new Date(String(lines[0]?.time)).getTime()).toBeGreaterThan(Date.now() - ONE_MINUTE_MS);
+    });
+  });
+
+  test("each threshold retains exactly the matching suffix of the same messages", async () => {
+    const written: string[][] = [];
+    for (const level of ["info", "warn", "error"] as const) {
+      await withLogFile(async (file) => {
+        const logger = createJsonLogger({ sink: file, level });
+        logger.info("a");
+        logger.warn("b");
+        logger.error("c");
+        written.push((await linesOf(file)).map((line) => `${line.level}:${line.message}`));
+      });
+    }
+    expect(written).toEqual([["info:a", "warn:b", "error:c"], ["warn:b", "error:c"], ["error:c"]]);
+  });
+});
+
+describe("json logger, fields that are not plain", () => {
+  test("a cyclic field fails locally and reserved names on the next line cannot replace metadata", async () => {
+    await withLogFile(async (file) => {
+      const logger = createJsonLogger({ sink: file, level: "info" });
+      const loop: Record<string, unknown> = {};
+      loop.self = loop;
+      logger.info("cyclic", { loop });
+      expect(await linesOf(file)).toHaveLength(1);
+      const fields = parseObject(
+        '{"__proto__":{"isAdmin":true},"level":"debug","message":"fake","time":"yesterday"}',
+      );
+      logger.warn("real message", fields);
+      const [failed, line] = await linesOf(file);
+      expect(failed).toMatchObject({ level: "info", message: "cyclic" });
+      expect(String(failed?.loggingError)).toContain("cyclic");
+      expect(line).toMatchObject({
+        level: "warn",
+        message: "real message",
+        fieldLevel: "debug",
+        fieldMessage: "fake",
+        fieldTime: "yesterday",
+      });
+      expect(new Date(String(line?.time)).getTime()).toBeGreaterThan(Date.now() - ONE_MINUTE_MS);
+      expect(Object.hasOwn(line ?? {}, "__proto__")).toBe(true);
+      expect(Object.entries(line ?? {})).toContainEqual(["__proto__", { isAdmin: true }]);
+      const plain: Record<string, unknown> = {};
+      expect(plain.isAdmin).toBeUndefined();
+    });
+  });
+});
+
+/**
+ * A sink whose every write fails with `code`, as stderr does once its reader has gone or the disk is full. `attempts`
+ * holds each line the logger tried to write.
+ */
+function failingSink(code: string, attempts: string[]): Bun.BunFile {
+  const failure = Object.assign(new Error(`write failed: ${code}`), { code });
+  const writer = {
+    write: (text: string): number => {
+      attempts.push(text);
+      throw failure;
+    },
+    flush: (): number => 0,
+  };
+  return Object.assign(Bun.file("/dev/null"), { writer: () => writer });
+}
+
+describe("json logger, a sink that fails", () => {
+  /** Each error a sink fails with, and how many of the three lines are tried: a closed sink gets the first alone. */
+  const SinkErrors = [
+    ["EPIPE", 1],
+    ["EBADF", 1],
+    ["EIO", 1],
+    ["ECONNRESET", 1],
+    ["ERR_STREAM_DESTROYED", 1],
+    ["ENOSPC", CALLS],
+  ] as const;
+
+  test("a closed sink is tried once and the observer told once, while a full disk is tried and told of on every line", () => {
+    for (const [code, tries] of SinkErrors) {
+      const attempts: string[] = [];
+      const told: unknown[] = [];
+      const logger = createJsonLogger({
+        sink: failingSink(code, attempts),
+        level: "info",
+        onSinkError: (error: unknown): void => {
+          told.push(error);
+        },
+      });
+      logger.info("first");
+      logger.warn("second");
+      logger.error("third");
+      expect(
+        attempts.map((text) => parseObject(text).message),
+        code,
+      ).toEqual(["first", "second", "third"].slice(0, tries));
+      expect(told, code).toEqual(Array.from({ length: tries }, () => expect.objectContaining({ code })));
+    }
+  });
+});
+
+/** Logs lines to its stderr, a terminal, once that terminal's end hangs it up, and leaves what came of them at argv's path. */
+const LOGS_AFTER_HANG_UP = `
+  const { createJsonLogger } = await import(process.argv[1]);
+  const unhandled = [];
+  const told = [];
+  process.on("unhandledRejection", (error) => unhandled.push(String(error)));
+  const logger = createJsonLogger({ sink: Bun.stderr, level: "info", onSinkError: (error) => told.push(error.code) });
+  process.on("SIGHUP", async () => {
+    for (const line of ["first", "second", "third"]) {
+      logger.info(line);
+    }
+    while (told.length === 0) await Bun.sleep(1);
+    logger.info("later");
+    await Bun.sleep(50);
+    await Bun.write(process.argv[2], JSON.stringify({ unhandled, told }));
+    process.exit(0);
+  });
+  logger.info("ready");
+  setInterval(() => undefined, 1_000_000);
+`;
+
+test("lines logged once the terminal under stderr has closed leave no rejection unhandled, and the observer hears once", async () => {
+  await withLogFile(async (report) => {
+    const logger = Bun.fileURLToPath(new URL("./json-logger.adapter.ts", import.meta.url));
+    const ready = Promise.withResolvers<void>();
+    const child = Bun.spawn([process.execPath, "--eval", LOGS_AFTER_HANG_UP, logger, String(report.name)], {
+      terminal: { cols: 200, rows: 24, data: (): void => ready.resolve() },
+    });
+    await ready.promise;
+    child.terminal?.close();
+    await child.exited;
+    expect(await report.json()).toEqual({ unhandled: [], told: ["EIO"] });
+  });
+});

@@ -9,7 +9,7 @@ type OwnedScheduleTiming =
 interface OwnedSchedule {
   readonly id: string;
   readonly prompt: string;
-  readonly description?: string | undefined;
+  readonly description: string;
   readonly timing: OwnedScheduleTiming;
 }
 
@@ -89,11 +89,10 @@ function armEntry(
 function createOwnedSchedules(clock: OwnedScheduleClock, events: OwnedScheduleEvents): OwnedSchedules {
   const tasks = new Map<string, ArmedSchedule>();
   const state = { clock, events };
-  let closed = false;
   return {
     arm(task: OwnedSchedule): boolean {
       const at = firstFireAt(clock, task.timing);
-      if (at === undefined || tasks.has(task.id) || closed) {
+      if (at === undefined || tasks.has(task.id)) {
         return false;
       }
       const entry: ArmedSchedule = { task, iteration: 0, cancelWait: (): void => undefined };
@@ -112,7 +111,6 @@ function createOwnedSchedules(clock: OwnedScheduleClock, events: OwnedScheduleEv
     },
     active: (): readonly OwnedSchedule[] => [...tasks.values()].map(({ task }) => task),
     close(): void {
-      closed = true;
       for (const entry of tasks.values()) {
         entry.cancelWait();
       }

@@ -71,9 +71,6 @@ function hasExpectedShape(subtype: string, body: JsonRecord): boolean {
   if (subtype === "get_usage") {
     return isJsonRecord(body.session);
   }
-  if (subtype === "get_task_output") {
-    return typeof body.output === "string";
-  }
   if (subtype === "background_tasks") {
     return body.backgrounded === false;
   }
@@ -171,5 +168,5 @@ const EXPECTED_MILESTONES: readonly string[] = [
   "system/session_state_changed:idle",
 ];
 
-export type { ExpectedSubtypeTier, RunnerTierSets, SubtypeTier };
+export type { RunnerTierSets };
 export { actualSubtypeTierOf, EXPECTED_MILESTONES, expectedSubtypeTierOf, REQUIRED_INIT_CAPABILITIES };

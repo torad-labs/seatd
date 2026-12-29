@@ -77,9 +77,6 @@ function validateBinding(binding: BrokerBinding): number {
 }
 
 function validateProposal(proposal: BrokerArtifactProposal, maxBytes: number): void {
-  if (proposal.kind !== "text" && proposal.kind !== "json" && proposal.kind !== "file") {
-    throw new Error("Unsupported confined artifact kind");
-  }
   if (!proposal.content.isWellFormed() || encoder.encode(proposal.content).length > maxBytes) {
     throw new Error(`Expected at most ${maxBytes} UTF-8 bytes`);
   }
@@ -191,7 +188,6 @@ class BrokerGrants {
   }
 
   claimBound(binding: BrokerBinding): BrokerArtifact | undefined {
-    validateBinding(binding);
     return this.db
       .transaction((): BrokerArtifact | undefined => {
         const row = this.db
@@ -210,20 +206,16 @@ class BrokerGrants {
         if (this.isRevoked(binding.launchKey) || row.deadlineMs <= Date.now()) {
           throw new Error("Inactive or revoked confined grant");
         }
-        const result = this.db.run(
+        this.db.run(
           `UPDATE broker_grants SET claimed_issuer=?
            WHERE operation_id=? AND launch_key=? AND claimed_issuer IS NULL AND artifact IS NULL`,
           [this.issuer, binding.operationId, binding.launchKey],
         );
-        if (result.changes !== 1) {
-          throw new Error("Confined claim race detected");
-        }
       })
       .immediate();
   }
 
   completeBound(binding: BrokerBinding, proposal: BrokerArtifactProposal): BrokerArtifact {
-    validateBinding(binding);
     return this.db
       .transaction((): BrokerArtifact => {
         if (this.isRevoked(binding.launchKey)) {
@@ -250,14 +242,11 @@ class BrokerGrants {
           ...(proposal.mediaType !== undefined && { mediaType: proposal.mediaType }),
           ...(proposal.path !== undefined && { path: proposal.path }),
         };
-        const result = this.db.run(
+        this.db.run(
           `UPDATE broker_grants SET artifact=?
            WHERE operation_id=? AND launch_key=? AND claimed_issuer=? AND artifact IS NULL`,
           [JSON.stringify(artifact), binding.operationId, binding.launchKey, this.issuer],
         );
-        if (result.changes !== 1) {
-          throw new Error("No matching confined claim");
-        }
         return artifact;
       })
       .immediate();

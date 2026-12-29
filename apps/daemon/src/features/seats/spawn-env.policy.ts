@@ -6,10 +6,7 @@ import { isSeatAuthorityKey } from "#kernel/seatd-authority-env.ts";
  * Whether a key names one variable, the whole key. An environment entry is `name=value` and its name ends
  * at the first `=`, so a key `PATH=/tmp/x` with the value `:/usr/bin` is the entry `PATH=/tmp/x:/usr/bin`,
  * and a reader that takes the first `PATH` gets the caller's, after every check below compared the whole key
- * and passed it. An empty key names no variable. `f87e8f6` and the legacy (`server/Dispatch.kt:345`) let both
- * through. A NUL needs no check here: `Bun.spawn` refuses one in the key or value of an entry that reaches
- * the seat, so the launch fails and nothing runs. An entry this filter drops never reaches `Bun.spawn`, so a
- * NUL in it changes nothing.
+ * and passed it. An empty key names no variable, and `Bun.spawn` refuses a NUL.
  */
 function isOneVariableName(key: string): boolean {
   return key.length > 0 && !key.includes("=") && !key.includes("\u0000");
@@ -20,7 +17,7 @@ function isOneVariableName(key: string): boolean {
  * authority of seatd's. The denylist an operator sets replaces the default one, and never that last check, so no
  * setting lets a seat inherit seatd's identity, tokens or settings under any of their names. The service manager's
  * variables are the daemon's too: the config adds them to the denylist a spawn is given, as the host's platform names
- * them (`HostService.ownVariables`, .dev/plans/macos-support milestone 05).
+ * them (`HostService.ownVariables`).
  */
 function isCallerAdmittedKey(key: string, denylist: readonly string[] = DEFAULT_ENV_DENYLIST): boolean {
   return isOneVariableName(key) && !isDenied(key, denylist) && !isSeatAuthorityKey(key);
@@ -28,7 +25,7 @@ function isCallerAdmittedKey(key: string, denylist: readonly string[] = DEFAULT_
 
 /**
  * A non-blank model, or none. The lineage's model id, which fills a blank one, was taken in the
- * spawn's parse (`server/Dispatch.kt:374-385`; docs/architecture.md section 1.2).
+ * spawn's parse (`server/Dispatch.kt:374-385`).
  */
 function seatModelOf(request: SpawnEnvRequest): string | undefined {
   if (request.model !== undefined && request.model.trim().length > 0) {
@@ -114,7 +111,7 @@ export function buildSpawnEnv(request: SpawnEnvRequest): Readonly<Record<string,
     }
   };
   // Advisory identity: the whoami verb over the seat's token is the authority; this saves the
-  // round trip for tools that only need the name (agreed with the tools that read it, 2026-10-17).
+  // round trip for tools that only need the name.
   setBoth(SEATD_VARIABLE.seat, request.seatName);
   setBoth(SEATD_VARIABLE.seatToken, request.seatToken);
   env.set("PATH", request.trustedSearchPath);

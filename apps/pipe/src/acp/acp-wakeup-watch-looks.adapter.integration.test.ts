@@ -16,10 +16,6 @@ const LONG_POLL_MS = 60_000;
 const EXPECTED_TURN_END_STEPS = 3;
 const BOTH_WAKEUPS = 2;
 
-async function removeTempDir(dir: string): Promise<void> {
-  await Bun.$`rm -rf ${dir}`.quiet();
-}
-
 test("resumeFromEnd delivers the wakeups the person's turn left unread and passes over the turn's own reply", async () => {
   const root = `/tmp/seatd-wakeup-turn-end-${crypto.randomUUID()}`;
   const transcriptPath = `${fixtureBrainOf(root)}/conv-turn-end/.system_generated/logs/transcript.jsonl`;
@@ -57,7 +53,7 @@ test("resumeFromEnd delivers the wakeups the person's turn left unread and passe
     expect(steps[2]).toMatchObject({ kind: "wakeup_message", sender: "sub-gap", summary: "Gap done" });
   } finally {
     watcher.stop();
-    await removeTempDir(root);
+    await Bun.$`rm -rf ${root}`.quiet();
   }
 });
 
@@ -86,7 +82,7 @@ test("a wakeup written while a look reads, just before resumeFromEnd, is deliver
     expect(wakeupSendersOf(steps)).toEqual(["sub-mid", "sub-gap"]);
   } finally {
     watcher.stop();
-    await removeTempDir(root);
+    await Bun.$`rm -rf ${root}`.quiet();
   }
 });
 
@@ -121,6 +117,6 @@ test("a wakeup the watch reports while a look reads is delivered by the look tha
     expect(wakeupSendersOf(steps)).toEqual(["sub-first", "sub-second"]);
   } finally {
     watcher.stop();
-    await removeTempDir(root);
+    await Bun.$`rm -rf ${root}`.quiet();
   }
 });

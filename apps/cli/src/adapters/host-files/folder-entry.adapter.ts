@@ -1,8 +1,9 @@
 import { lstatSync, readlinkSync } from "node:fs";
+import { hasErrorCode } from "@seatd/protocol/thrown-error";
 
 /*
- * What stands at a path in an installed folder, as `seatd upgrade` judges it before and while it replaces a build, and
- * the words a file error carries. Shared by the install folder, the unpacked release and the swap.
+ * What stands at a path in an installed folder, as `seatd upgrade` judges it before and while it replaces a build.
+ * Shared by the install folder, the unpacked release and the swap.
  */
 
 const ABSENT_CODES: ReadonlySet<string> = new Set(["ENOENT", "ENOTDIR"]);
@@ -17,21 +18,6 @@ type Entry =
   | { readonly kind: "link"; readonly target: string }
   | { readonly kind: "folder" }
   | { readonly kind: "other" };
-
-/** The error's system code, as EACCES, or undefined when it carries none. */
-function codeOf(error: unknown): string | undefined {
-  if (typeof error === "object" && error !== null && "code" in error && typeof error.code === "string") {
-    return error.code;
-  }
-  return undefined;
-}
-
-function causeOf(error: unknown): string {
-  if (error instanceof Error) {
-    return error.message;
-  }
-  return String(error);
-}
 
 function entryAt(path: string): Entry {
   try {
@@ -48,8 +34,7 @@ function entryAt(path: string): Entry {
     }
     return { kind: "other" };
   } catch (error: unknown) {
-    const code = codeOf(error);
-    if (code !== undefined && ABSENT_CODES.has(code)) {
+    if (hasErrorCode(error, ABSENT_CODES)) {
       return { kind: "absent" };
     }
     throw error;
@@ -57,4 +42,4 @@ function entryAt(path: string): Entry {
 }
 
 export type { Entry };
-export { causeOf, codeOf, entryAt };
+export { entryAt };

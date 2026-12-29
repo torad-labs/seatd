@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { isObject } from "@seatd/protocol/pipe-interfaces-catalog";
 import { parseInboxCommand } from "../inbox/inbox-command.policy.ts";
 import { parseWorkspaceCommand } from "../workspace/workspace-command.policy.ts";
 import { parse } from "./_command-line-fixtures.ts";
@@ -7,7 +8,7 @@ import { aliasesOf, canonicalNameOf } from "./command-alias.policy.ts";
 import { COMMAND_SPECS, isCommandName } from "./command-spec.policy.ts";
 import { EXIT_CODE } from "./exit-codes.policy.ts";
 import { examplesOf } from "./help-examples.policy.ts";
-import { helpFamilyOf } from "./help-family.policy.ts";
+import { HELP_FAMILIES } from "./help-family.policy.ts";
 import { helpCommandJson, helpFamilyJson, helpIndexJson } from "./help-json.policy.ts";
 
 /*
@@ -26,15 +27,11 @@ const ONE_FLAG_WORD = /^--[a-z][a-z-]*$/u;
 
 type JsonRecord = Readonly<Record<string, unknown>>;
 
-function isRecord(value: unknown): value is JsonRecord {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
 function recordsOf(value: unknown): readonly JsonRecord[] {
   if (!Array.isArray(value)) {
     throw new Error("expected an array in the help index");
   }
-  if (!value.every(isRecord)) {
+  if (!value.every(isObject)) {
     throw new Error("non-object in the help index");
   }
   return value;
@@ -130,7 +127,7 @@ test("each family lists its page actions and the example argv selects the advert
   const entries = recordsOf(helpIndexJson().commands);
   for (const family of FAMILIES) {
     const entry = helpFamilyJson(family);
-    const { usage, actions } = helpFamilyOf(family);
+    const { usage, actions } = HELP_FAMILIES[family];
     expect(entry).toMatchObject({ name: family, aliases: [], group: expect.any(String), synopsis: usage[0] });
     expect(entry.group).not.toBe("");
     expect(typeof entry.summary).toBe("string");

@@ -1,8 +1,9 @@
 import { afterAll, expect, test } from "bun:test";
-import { LAUNCHER, NO_ONE, OTHER_LAUNCHER } from "./_acp-carried-fixtures.ts";
+import { ASKED, ROW, SESSION, SWEEPS, UNRELATED } from "./_acp-carried-fixtures.ts";
 import {
   type CarriedWorld,
   inCarriedWorld,
+  nameOf,
   namesUnder,
   ownerIn,
   rowsOf,
@@ -11,9 +12,6 @@ import {
 } from "./_acp-carried-scene.ts";
 import { isProcessRunning } from "./_acp-launch-witness-scene.ts";
 import { endOwned } from "./_acp-owned-processes.ts";
-import type { AskedSession } from "./acp-carried-launches.policy.ts";
-import type { FolderSession } from "./acp-carried-records.policy.ts";
-import type { LaunchWitness } from "./acp-launch-witness.adapter.ts";
 
 /*
  * How a launch witness's folder changes hands between real translators, with nothing given in place of any part: the
@@ -25,12 +23,6 @@ import type { LaunchWitness } from "./acp-launch-witness.adapter.ts";
 
 afterAll(endOwned);
 
-const ROW = "acp-task-00000000-0000-4000-8000-000000000001";
-const SESSION: FolderSession = { id: "session-a", launcher: LAUNCHER };
-const UNRELATED: FolderSession = { id: "session-z", launcher: OTHER_LAUNCHER };
-/** It resumes the session, started by a launcher the host answered for: a resume under none takes nothing. */
-const RESUMES: AskedSession = { ...NO_ONE, resumeId: SESSION.id, launcher: LAUNCHER };
-const SWEEPS: AskedSession = { ...NO_ONE, resumeId: UNRELATED.id, launcher: OTHER_LAUNCHER };
 const PRIVATE_FOLDER = 0o700;
 const PRIVATE_FILE = 0o600;
 const PERMISSIONS = 0o1000;
@@ -41,11 +33,6 @@ const BRIEFLY_MS = 300;
 
 async function modeOf(path: string): Promise<number> {
   return (await Bun.file(path).stat()).mode % PERMISSIONS;
-}
-
-/** The name of a witness's folder under the world's root of folders. */
-function nameOf(world: CarriedWorld, witness: LaunchWitness): string {
-  return witness.dir.slice(world.folders.length + 1);
 }
 
 /** A translator of `SESSION` with one command running on a connection of its own. */
@@ -106,7 +93,7 @@ test("a folder is made where the translator's own environment says, whatever its
     const shell = await world.serve(witness, { callId: "call-a", rowId: ROW });
     first.witnesses.closeAll();
     const next = world.translator({ session: SESSION });
-    await taken(next, RESUMES, ROW);
+    await taken(next, ASKED, ROW);
     expect(await next.witnesses.carried.stateOf(ROW)).toEqual({ kind: "restored" });
     expect(isProcessRunning(shell.pid)).toBe(true);
   });
@@ -122,7 +109,7 @@ test("a translator killed outright leaves its folder to the one that resumes its
     expect(await Bun.file(`${witness.dir}/.agents/hooks.json`).exists()).toBe(true);
     // Another launcher runs the session now, and no launcher at all need be known for a resume.
     const next = world.translator({ session: { id: SESSION.id, launcher: undefined } });
-    await taken(next, RESUMES, ROW);
+    await taken(next, ASKED, ROW);
     expect(rowsOf(next)).toEqual([ROW]);
     expect(await next.witnesses.carried.stateOf(ROW)).toEqual({ kind: "restored" });
     expect(await Bun.file(`${witness.dir}/.agents/hooks.json`).exists()).toBe(false);
@@ -140,14 +127,14 @@ test("a translator that only hangs keeps its folder: it is not taken and not swe
     const before = await namesUnder(witness.dir);
     // Its own session's next translator, and another session's, which would sweep a folder nobody held.
     const next = world.translator({ session: SESSION });
-    await next.witnesses.takeOver(RESUMES).swept;
+    await next.witnesses.takeOver(ASKED).swept;
     const other = world.translator({ session: UNRELATED });
     await other.witnesses.takeOver(SWEEPS).swept;
     expect(rowsOf(next)).toEqual([]);
     expect(await next.witnesses.carried.whereIs(ROW)).toBe("elsewhere");
     expect(await namesUnder(witness.dir)).toEqual(before);
     await hung.kill();
-    await taken(next, RESUMES, ROW);
+    await taken(next, ASKED, ROW);
     expect(await next.witnesses.carried.stateOf(ROW)).toEqual({ kind: "gone" });
   });
 });
@@ -157,7 +144,7 @@ test("of translators in processes of their own that ask for one folder at once, 
     const { first, witness, shell } = await serving(world);
     const contenders = await Promise.all(Array.from({ length: CONTENDERS }, () => world.process(SESSION)));
     first.witnesses.closeAll();
-    const held = await Promise.all(contenders.map((contender) => contender.takeOver(RESUMES)));
+    const held = await Promise.all(contenders.map((contender) => contender.takeOver(ASKED)));
     expect(held.filter((rows) => rows.length > 0)).toEqual([[ROW]]);
     const winner = contenders[held.findIndex((rows) => rows.length > 0)];
     if (winner === undefined) {
@@ -165,17 +152,17 @@ test("of translators in processes of their own that ask for one folder at once, 
     }
     // The folder has a holder that runs: nobody else takes it, and nobody sweeps it.
     const late = world.translator({ session: SESSION });
-    await late.witnesses.takeOver(RESUMES).swept;
+    await late.witnesses.takeOver(ASKED).swept;
     expect(rowsOf(late)).toEqual([]);
     const others = contenders.filter((contender) => contender !== winner);
-    expect(await Promise.all(others.map((other) => other.takeOver(RESUMES, BRIEFLY_MS)))).toEqual(
+    expect(await Promise.all(others.map((other) => other.takeOver(ASKED, BRIEFLY_MS)))).toEqual(
       others.map(() => []),
     );
     expect(await winner.rows()).toEqual([ROW]);
     expect((await ownerIn(witness))?.session).toEqual(SESSION);
     // The winner ends, and the folder goes on to the next that asks: nothing of it was lost in the contest.
     await winner.kill();
-    await taken(late, RESUMES, ROW);
+    await taken(late, ASKED, ROW);
     expect(await late.witnesses.carried.stateOf(ROW)).toEqual({ kind: "restored" });
     expect(isProcessRunning(shell.pid)).toBe(true);
   });

@@ -1,13 +1,12 @@
-import { createSeatdClient, type SeatdClient } from "@seatd/client/seatd-client";
+import type { SeatdClient } from "@seatd/client/seatd-client";
 import { reapWithThisRun } from "@seatd/host/_holder-reaper";
 import type { StatusResult } from "@seatd/protocol/verb-results-status";
 import { DEFAULT_LIBRARY_PATH } from "@seatd/screen-engine/rio-screen-library";
+import { tryHandshake } from "./_host-ready.ts";
 
 const ROOT = Bun.fileURLToPath(new URL("../../..", import.meta.url)).replace(/\/$/u, "");
 const WAIT_MS = 10_000;
 const POLL_MS = 50;
-const START_INDEX = 19;
-const SPACE = /\s+/u;
 const ENTRIES = { holder: "apps/holder/src/main.ts", daemon: "apps/daemon/src/main.ts" };
 const OMITTED_ENV = new Set([
   "TORAD_FLEET_ROOT",
@@ -32,8 +31,8 @@ function unwrap<T>(
   }
   return result.value;
 }
-async function until<T>(read: () => Promise<T | undefined>, what: string): Promise<T> {
-  const deadline = Date.now() + WAIT_MS;
+async function until<T>(read: () => Promise<T | undefined>, what: string, limitMs = WAIT_MS): Promise<T> {
+  const deadline = Date.now() + limitMs;
   while (Date.now() < deadline) {
     const value = await read();
     if (value !== undefined) {
@@ -68,36 +67,18 @@ function spawn(
   });
 }
 async function connect(state: State): Promise<SeatdClient> {
-  let lastError: unknown;
+  const place = { hostTokenPath: `${state.root}/host.token`, socketPath: `${state.root}/seatd.sock` };
   try {
-    return await until(async () => {
+    const { host } = await until(() => {
       if (state.daemon !== undefined && state.daemon.exitCode !== null) {
-        throw new Error(`Daemon ended: ${await Bun.file(`${state.home}/daemon.log`).text()}`);
+        throw new Error(`Daemon ended with code ${state.daemon.exitCode}`);
       }
-      let token: string;
-      try {
-        token = (await Bun.file(`${state.root}/host.token`).text()).trim();
-      } catch (error: unknown) {
-        if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) {
-          throw error;
-        }
-        lastError = error;
-        return;
-      }
-      if (token.length === 0) {
-        return;
-      }
-      const connected = await createSeatdClient({ socketPath: `${state.root}/seatd.sock`, token });
-      if (connected.ok) {
-        return connected.value;
-      }
-      lastError = connected.error;
+      return tryHandshake(place);
     }, "the independent daemon socket");
+    return host;
   } catch (error: unknown) {
-    if (lastError !== undefined) {
-      throw new Error(`${String(error)} (last startup error: ${String(lastError)})`, { cause: error });
-    }
-    throw error;
+    const log = await Bun.file(`${state.home}/daemon.log`).text();
+    throw new Error(`${String(error)}\n${log}`, { cause: error });
   }
 }
 async function close(state: State): Promise<void> {
@@ -233,15 +214,4 @@ export async function statusWhen(
       { cause: error },
     );
   }
-}
-export async function startIdentity(pid: number): Promise<string> {
-  const stat = await Bun.file(`/proc/${pid}/stat`).text();
-  const value = stat
-    .slice(stat.lastIndexOf(") ") + 2)
-    .trim()
-    .split(SPACE)[START_INDEX];
-  if (value === undefined) {
-    throw new Error("No live PID start identity");
-  }
-  return value;
 }

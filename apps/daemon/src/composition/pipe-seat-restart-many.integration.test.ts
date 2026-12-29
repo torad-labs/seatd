@@ -1,19 +1,15 @@
 import { expect, test } from "bun:test";
 import { createFirstLaunchBypass } from "#features/seats/first-launch-bypass.service.ts";
 import { pipeVerbs } from "#features/seats/seat-pipe-verbs.handler.ts";
-import { scopeNamed } from "./_pipe-seat-world.ts";
-import { createSeatWorld, type SeatWorld, seatNamed } from "./_seat-world.ts";
-
-/** The connection every call here comes on, which the test never drops. */
-const KEPT_CONNECTION: AbortSignal = new AbortController().signal;
+import { scopeNamed, seatNamed } from "#kernel/_seat-names.ts";
+import { createSeatWorld, KEPT_CONNECTION, type SeatWorld } from "./_seat-world.ts";
 
 /*
  * Every Claude Desktop session's launcher registering its running program again at once with a daemon that has just
- * restarted (32-pipe-seats.md section 4), as 44 did at 22:48 on November 23, 2026: each comes back a second after the
- * old daemon's connections closed, all in the same moment. The fleet is at its ceiling, every slot held by one of
- * their surviving scopes, so each registration takes the slot its own scope already holds, and none is refused for
- * the others' scopes, whatever order they land in. A launch of a new seat at that ceiling is still refused. The verbs
- * run as the daemon root wires them, over the real seat service.
+ * restarted: each comes back a second after the old daemon's connections closed, all in the same moment. The fleet is
+ * at its ceiling, every slot held by one of their surviving scopes, so each registration takes the slot its own scope
+ * already holds, and none is refused for the others' scopes, whatever order they land in. A launch of a new seat at
+ * that ceiling is still refused. The verbs run as the daemon root wires them, over the real seat service.
  */
 
 const SESSIONS = 44;

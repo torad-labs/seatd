@@ -17,8 +17,7 @@ import { err, ok } from "#kernel/result.ts";
 import { parseSeatName, SEAT_NAME_MAX_BYTES, type SeatName, seatNameByteLength } from "#kernel/seat-name.ts";
 import { isScopedPeer, senderPeer } from "#server/launch-lineage.service.ts";
 import type { Transport } from "#server/socket-listener.port.ts";
-import type { DaemonSlot, RootBase } from "./daemon-base.ts";
-import { isDaemonReady } from "./daemon-base.ts";
+import { type DaemonSlot, isDaemonReady, type RootBase } from "./daemon-base.ts";
 import type { DaemonConfig } from "./daemon-config.ts";
 import { inputWatcher, type SeatsGraph } from "./daemon-seats.ts";
 import { createPipeSessionBridge } from "./pipe-session-bridge.ts";
@@ -73,7 +72,7 @@ function inboxSeatsOf(deps: InboxWiringDeps): InboxSeats {
   } = deps;
   const nameMaxBytes = config.seatLimits.nameMaxBytes ?? SEAT_NAME_MAX_BYTES;
   const bootId = deps.bootId ?? base.host.machine.bootId();
-  const pids = createPidControl({ signals: createProcessSignals({ facts: base.processFacts }) });
+  const pids = createPidControl({ signals: createProcessSignals({ facts: base.host.facts }) });
   return {
     runOf: (seat: SeatName): number | undefined => {
       const summary = seats.summary(seat);

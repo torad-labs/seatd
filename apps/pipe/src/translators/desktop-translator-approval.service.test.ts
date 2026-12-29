@@ -192,13 +192,12 @@ test("a deny written beside an effort beats the card that is already open", asyn
   const route = await translatorRoute();
   try {
     const { requestId, shown } = await cardOn(route);
-    const write = async (id: string, settings: JsonRecord): Promise<JsonRecord | undefined> => {
-      await route.say(controlLine(id, { subtype: "apply_flag_settings", settings }));
-      await waitUntil(() => findControlReply(route.shown, id) !== undefined, id);
-      return recordField(findControlReply(route.shown, id), "response");
-    };
-    const permissions = { deny: ["Edit", "Write"] };
-    expect((await write("mixed", { effortLevel: "high", permissions }))?.subtype).toBe("success");
+    const settings = { effortLevel: "high", permissions: { deny: ["Edit", "Write"] } };
+    await route.say(controlLine("mixed", { subtype: "apply_flag_settings", settings }));
+    await waitUntil(
+      () => route.scene.agys[0]?.calls.some((call) => call.method === "configure") === true,
+      "agy was given the effort",
+    );
     await route.say({
       type: "control_response",
       response: { ...allowed({ updatedInput: shown.input }), ...wireObject([["request_id", requestId]]) },
@@ -207,6 +206,9 @@ test("a deny written beside an effort beats the card that is already open", asyn
       route.scene.agys[0]?.replies.find((reply) => reply.id === ASKED);
     await waitUntil(() => told() !== undefined, "agy received the decision");
     expect(told()?.decision).toBe("refuse");
+    route.scene.prompts[0]?.resolve(END_TURN);
+    await waitUntil(() => findControlReply(route.shown, "mixed") !== undefined, "the write was answered");
+    expect(findControlReply(route.shown, "mixed")).toMatchObject({ response: { subtype: "success" } });
   } finally {
     await closeScene(route.scene);
   }

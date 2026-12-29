@@ -1,6 +1,7 @@
-import { findPeerKey, isPrivatePeerSocket } from "../adapters/host-files/peer-files.adapter.ts";
+import { messageOf } from "@seatd/protocol/thrown-error";
+import { isPrivatePeerSocket } from "../adapters/host-files/peer-files.adapter.ts";
+import { findPeerKey } from "../adapters/host-files/peer-key-files.adapter.ts";
 import { hostSignals } from "../composition/platform.ts";
-import { describeError } from "./acp-error.policy.ts";
 import type { PeerOutcome, PeerWireMessage } from "./acp-peer.types.ts";
 import { encodePeerReceipt } from "./acp-peer-wire.policy.ts";
 
@@ -41,14 +42,6 @@ function releaseWriteSlot(): void {
   }
 }
 
-function logReceiptWarning(log: ((line: string) => void) | undefined, message: string): void {
-  if (log === undefined) {
-    process.stderr.write(`${message}\n`);
-  } else {
-    log(message);
-  }
-}
-
 function findPeerKeyAcross(sessionsDirs: readonly string[], suffix: string): string | undefined {
   for (const dir of sessionsDirs) {
     const token = findPeerKey(dir, suffix, { processes: hostSignals() });
@@ -84,7 +77,7 @@ function writeReceipt(
   options: {
     readonly parent: string;
     readonly wire: string;
-    readonly log?: ((line: string) => void) | undefined;
+    log(line: string): void;
   },
 ): Promise<boolean> {
   const completed = Promise.withResolvers<boolean>();
@@ -141,10 +134,7 @@ function writeReceipt(
       close: (): void => finish(false),
     },
   }).catch((error: unknown) => {
-    logReceiptWarning(
-      options.log,
-      `seatd-pipe: peer receipt connect to ${path} failed: ${describeError(error)}`,
-    );
+    options.log(`seatd-pipe: peer receipt connect to ${path} failed: ${messageOf(error)}`);
     finish(false);
   });
   return completed.promise;
@@ -157,7 +147,7 @@ async function returnPeerReceipt(
     readonly socketPath: string;
     readonly parent: string;
     readonly sessionsDirs: readonly string[];
-    readonly log?: ((line: string) => void) | undefined;
+    log(line: string): void;
   },
 ): Promise<boolean> {
   if (message.id === undefined || message.address === undefined) {
@@ -176,10 +166,7 @@ async function returnPeerReceipt(
       token = findPeerKeyAcross(options.sessionsDirs, suffix);
     }
     if (token === undefined) {
-      logReceiptWarning(
-        options.log,
-        `seatd-pipe: peer key not found for ${path}; sending unauthenticated receipt`,
-      );
+      options.log(`seatd-pipe: peer key not found for ${path}; sending unauthenticated receipt`);
     } else {
       auth = `${JSON.stringify({ type: "auth", token })}\n`;
     }

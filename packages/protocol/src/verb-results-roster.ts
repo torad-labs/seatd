@@ -5,6 +5,7 @@ import type { JsonObject, JsonValue } from "./json-value.types.ts";
 import { malformed, ok, type ParseResult } from "./protocol-result.ts";
 import {
   booleanOrUndefined,
+  eachOf,
   memberOrUnknown,
   numberOrUndefined,
   type OrUnknown,
@@ -86,7 +87,7 @@ export interface SeatRow extends SeatClassificationResult, ScopedSeat {
   readonly signal: number | undefined;
   /** The absolute folder the seat's program was launched in; undefined from a daemon that does not say. */
   readonly workDir: string | undefined;
-  /** The seat's resource group (28-seat-groups.md), when it has one. */
+  /** The seat's resource group, when it has one. */
   readonly group: string | undefined;
   /** The state `status` reports for the seat; `unknown` without evidence, from an older daemon, or for a state this build cannot name. */
   readonly activity: OrUnknown<(typeof STATUS_ACTIVITY_STATES)[number]>;
@@ -98,9 +99,9 @@ export interface SeatRow extends SeatClassificationResult, ScopedSeat {
    */
   readonly isPipe: boolean;
   /**
-   * The name a seat renamed while its process runs was launched under, which its process carries in `SEATD_SEAT`
-   * and which still reaches it and stays held against every other seat (docs/architecture.md section 5). Undefined
-   * for a seat called what it was launched as, and from an older daemon.
+   * The name a seat renamed while its process runs was launched under, which its process carries in `SEATD_SEAT` and
+   * which still reaches it and stays held against every other seat. Undefined for a seat called what it was launched
+   * as, and from an older daemon.
    */
   readonly launchedAs: string | undefined;
   /**
@@ -117,8 +118,7 @@ export interface SeatRow extends SeatClassificationResult, ScopedSeat {
   readonly assessedActivity?: SeatRow["activity"] | undefined;
   /**
    * Behind `pipe-seats`: Claude Desktop's id for the Code session that started a pipe seat, `local_` and a uuid, which
-   * a verb may name in place of the seat (docs/architecture.md section 3). Appended last; undefined for every other seat
-   * and from an older daemon.
+   * a verb may name in place of the seat. Appended last; undefined for every other seat and from an older daemon.
    */
   readonly hostSession?: string | undefined;
   /**
@@ -179,19 +179,11 @@ export function readListResult(result: JsonValue): ParseResult<ListResult> {
   if (!shape.ok) {
     return shape;
   }
-  const rows = shape.value.seats;
-  if (!Array.isArray(rows)) {
-    return malformed("reply has no seats");
+  const seats = eachOf(shape.value, "seats", { read: readSeatRow });
+  if (!seats.ok) {
+    return seats;
   }
-  const seats: SeatRow[] = [];
-  for (const row of rows) {
-    const parsed = readSeatRow(row);
-    if (!parsed.ok) {
-      return parsed;
-    }
-    seats.push(parsed.value);
-  }
-  return ok({ seats });
+  return ok({ seats: seats.value });
 }
 
 export function readQuiesceResult(result: JsonValue): ParseResult<QuiesceResult> {

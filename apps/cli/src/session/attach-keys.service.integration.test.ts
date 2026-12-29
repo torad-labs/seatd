@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import type { JsonValue } from "@seatd/protocol/json-value.types";
 import { inSession } from "./_attach-fixture.ts";
 import { until } from "./_fake-terminal.ts";
-import { bytesOfWrite, type StandInDaemon } from "./_stand-in-daemon.ts";
+import { bytesOfWrite, inputOf, type StandInDaemon } from "./_stand-in-daemon.ts";
 import { DETACH_WRITE_WAIT_MS } from "./attach-session.service.ts";
 import { DETACH_PREFIX_WAIT_MS } from "./detach-gate.policy.ts";
 
@@ -20,10 +20,6 @@ const MOUSE_LITERAL_WAIT_MS = 35;
 const WELL_PAST_THE_WAITS_MS: number = DETACH_PREFIX_WAIT_MS * 2;
 
 const refusal = (reason: string): JsonValue => ({ ok: false, error: "UNKNOWN_SEAT", reason });
-
-function inputOf(daemon: StandInDaemon): string {
-  return daemon.writes.map((write) => new TextDecoder().decode(bytesOfWrite(write))).join("");
-}
 
 for (const segments of [["\u0001\u001b"], ["\u0001", "\u001b"]]) {
   test(

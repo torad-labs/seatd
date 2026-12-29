@@ -6,7 +6,6 @@ import type {
 } from "./journal.repository.ts";
 
 interface JournalRepositoryMemory extends JournalRepository {
-  readonly entries: readonly StoredJournalEntry[];
   all(): readonly StoredJournalEntry[];
   /** Notes the journal as it stands; the returned function drops every line appended since. */
   checkpoint(): () => void;
@@ -46,9 +45,6 @@ export function createJournalRepositoryMemory(
       );
       entries.splice(0, entries.length, ...entries.filter((stored) => !pruned.has(stored)));
       return pruned.size;
-    },
-    get entries(): readonly StoredJournalEntry[] {
-      return entries;
     },
     all(): readonly StoredJournalEntry[] {
       return entries;

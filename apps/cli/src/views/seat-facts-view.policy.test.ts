@@ -1,10 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import { whoamiWire } from "../cli/wire-json.policy.ts";
-import type { Look } from "../style/look.policy.ts";
+import { PLAIN_LOOK } from "../style/_plain-look.ts";
 import { plainText } from "../style/paint.policy.ts";
 import { seatInfoBlock, seatProcessCheckBlock, whoamiBlock } from "./seat-facts-view.policy.ts";
 
-const WIDE: Look = { isColor: false, isAscii: false, width: undefined, isLive: false };
 const PID = 42;
 const EXIT_CODE = 3;
 
@@ -90,13 +89,15 @@ describe("seatProcessCheck", () => {
 
 describe("whoami", () => {
   test("who the token names, and its kind when the daemon says", () => {
-    expect(whoamiBlock({ seat: "host", kind: "host" }, WIDE).map(plainText)).toEqual(["host · host token"]);
+    expect(whoamiBlock({ seat: "host", kind: "host" }, PLAIN_LOOK).map(plainText)).toEqual([
+      "host · host token",
+    ]);
     // A seat can be named "host"; neither view should infer a kind from its name.
     const named = { seat: "host", kind: "seat" } as const;
-    expect(whoamiBlock(named, WIDE).map(plainText)).toEqual(["host · seat token"]);
+    expect(whoamiBlock(named, PLAIN_LOOK).map(plainText)).toEqual(["host · seat token"]);
     expect(JSON.stringify(whoamiWire(named))).toBe('{"seat":"host","kind":"seat"}');
     const older = { seat: "host" };
-    expect(whoamiBlock(older, WIDE).map(plainText)).toEqual(["host"]);
+    expect(whoamiBlock(older, PLAIN_LOOK).map(plainText)).toEqual(["host"]);
     expect(JSON.stringify(whoamiWire(older))).toBe('{"seat":"host"}');
   });
 });

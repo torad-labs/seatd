@@ -108,8 +108,7 @@ describe("a real terminal", () => {
         child.kill("SIGHUP");
         expect(await child.exited).toBe(0);
         expect(terminal.localFlags & Icanon).toBe(Icanon);
-        // As in the test above, the child's last lines can reach the terminal after its exit is seen. A whole check
-        // of 24b233c in the check machine, on November 18, 2026, read them before they arrived.
+        // As in the test above, the child's last lines can reach the terminal after its exit is seen.
         await until(() => printed.includes(DETACHED_LINE), "the attach's last line to reach the terminal");
         // The restore reached the terminal whole, and ahead of the line that says why the attach ended.
         expect(printed).toContain(TERMINAL_RESTORE);

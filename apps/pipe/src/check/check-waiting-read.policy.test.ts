@@ -1,10 +1,7 @@
 import { expect, test } from "bun:test";
 import { wireObject } from "../acp/acp-json.policy.ts";
 import type { JsonRecord } from "../acp/acp-json.types.ts";
-import { given, toldOf } from "./_check-agy-records.ts";
-import { readAgentChecks } from "./check-data.policy.ts";
-import type { AgentCheck } from "./check-data.types.ts";
-import builtIn from "./check-defaults.json" with { type: "json" };
+import { CHECK, given, LATER, toldOf } from "./_check-agy-records.ts";
 import { answerQuestion } from "./check-questions.policy.ts";
 import type { QuestionResult, ScenarioRun } from "./check-result.types.ts";
 import { NOTHING_SENT } from "./check-send.service.ts";
@@ -18,9 +15,7 @@ import type { Observation, ObservationSource, SentMessage } from "./check-timeli
  * all do. Word the agent is given that a background command ended is no step it went on to.
  */
 
-const CHECK: AgentCheck = readCheck(readAgentChecks({ builtIn, profiles: undefined }).checks.antigravity);
 const FIRST: SentMessage = { label: "the first message", uuid: "u-first", marker: "m-first", reply: "571" };
-const LATER: SentMessage = { label: "the later message", uuid: "u-later", marker: "m-later", reply: "PONG" };
 /** The run's clock: a whole second, as the agent's `created_at` is. */
 const T0 = Date.parse("2026-12-17T13:00:00Z");
 const MS_PER_SECOND = 1000;
@@ -37,13 +32,6 @@ const AT = {
   end: 90_000,
 };
 const STEP = { command: 3, think: 4, read: 5, next: 6 };
-
-function readCheck(check: AgentCheck | undefined): AgentCheck {
-  if (check === undefined) {
-    throw new Error("the shipped check did not read");
-  }
-  return check;
-}
 
 function seen(at: number, source: ObservationSource, record: JsonRecord): Observation {
   return { at: T0 + at, source, record };

@@ -23,7 +23,7 @@ function agyEdgesOf(options: {
   readonly files: { readonly cwd: string };
   readonly agy: AgyState;
   readonly configDir: string | undefined;
-  readonly canSeeWrites?: boolean;
+  readonly canSeeWrites: boolean;
 }): Partial<AcpSessionDeps> {
   const { files, agy, configDir, canSeeWrites } = options;
   return {
@@ -38,7 +38,7 @@ function agyEdgesOf(options: {
     readAgyTaskLog: (task: string): Promise<TaskPrinted | undefined> => readAgyTaskLog(agy, task),
     readClaudeMemory: (): Promise<readonly MemoryFileText[]> =>
       readClaudeMemory({ cwd: files.cwd, configDir, home: Bun.env.HOME }),
-    subagentWatch: createSubagentWatchPort(agy, { canSeeWrites: canSeeWrites === true }),
+    subagentWatch: createSubagentWatchPort(agy, { canSeeWrites }),
     wakeupWatch: createWakeupWatchPort(agy),
   };
 }

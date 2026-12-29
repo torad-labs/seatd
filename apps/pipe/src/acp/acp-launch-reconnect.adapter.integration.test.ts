@@ -1,10 +1,11 @@
 import { afterAll, expect, test } from "bun:test";
 import { createAgyConnection } from "../drivers/agy/agy-connection.adapter.ts";
-import { backgroundedCall, TASK } from "./_acp-carried-rows-scene.ts";
+import { backgroundedCall, lose, TASK } from "./_acp-carried-rows-scene.ts";
 import { foldersUnder } from "./_acp-carried-scene.ts";
 import { taskRowId } from "./_acp-fake.ts";
 import { agyLogIn } from "./_acp-fake-agy-control.adapter.ts";
 import { attributedPid } from "./_acp-launch-attribution.ts";
+import { witnessOf } from "./_acp-launch-reuse-scene.ts";
 import { commandEnd, commandRun } from "./_acp-launch-session-scene.ts";
 import {
   commandAllowedBySession,
@@ -14,7 +15,7 @@ import {
   STEP,
   waitReady,
 } from "./_acp-launch-witness-scene.ts";
-import { type End, endEach, endOwned, ownFolder, waitFor } from "./_acp-owned-processes.ts";
+import { type End, endEach, endOwned, ownFolder } from "./_acp-owned-processes.ts";
 import {
   COMMAND,
   CONVERSATION,
@@ -55,18 +56,10 @@ async function folderExists(witness: LaunchWitness): Promise<boolean> {
 /** The first connection's call is announced and its `agy` killed before any shell read it: no end of the call comes. */
 async function firstConnectionLost(scene: ReconnectScene): Promise<{ old: LaunchWitness; shim: string }> {
   await scene.begin("first");
-  const [old] = scene.witnesses;
-  if (old === undefined) {
-    throw new Error("the first connection never started");
-  }
+  const old = witnessOf(scene);
   await commandAllowedBySession(old, commandCall(OLD_CALL, COMMAND, CONVERSATION));
   const shim = await Bun.file(`${old.binDir}/bash`).text();
-  scene.crashAgy(0);
-  await waitFor(
-    async () => !(await folderExists(old)),
-    "the dead connection's folder go",
-    () => scene.isOver(),
-  );
+  await lose(scene, old);
   return { old, shim };
 }
 

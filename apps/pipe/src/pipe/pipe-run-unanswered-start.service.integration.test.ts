@@ -8,12 +8,12 @@ import { runPipe } from "./pipe-run.service.ts";
 
 /*
  * A Desktop session that switches its model while seatd has not answered the launcher's report that its program
- * started (32-pipe-seats.md section 2.1), as when seatd takes the plan and then stalls, or restarts, before it answers.
- * Desktop's input waits at a `set_model` line until the swap is allowed, so the swap must not wait for seatd's answer:
- * the report is written on the connection the replacement's reports go out on, and seatd answers a connection's
- * requests in the order they came, so it still hears of the start before the replacement. And the launcher ends with
- * its program, as Desktop's session does, whether or not seatd answered. The daemon here answers the plan and nothing
- * after it; the program is the host's process table (`_pipe-host.ts`).
+ * started, as when seatd takes the plan and then stalls, or restarts, before it answers. Desktop's input waits at a
+ * `set_model` line until the swap is allowed, so the swap must not wait for seatd's answer: the report is written on
+ * the connection the replacement's reports go out on, and seatd answers a connection's requests in the order they
+ * came, so it still hears of the start before the replacement. And the launcher ends with its program, as Desktop's
+ * session does, whether or not seatd answered. The daemon here answers the plan and nothing after it; the program is
+ * the host's process table (`_pipe-host.ts`).
  */
 
 const PLAIN_ARGS = ["--input-format", "stream-json", "--resume=cfb182dd-0000-4000-8000-000000000001"];

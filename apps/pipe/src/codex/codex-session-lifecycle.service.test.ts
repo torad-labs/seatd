@@ -1,29 +1,18 @@
 import { expect, test } from "bun:test";
 import { controlLine, createLineStream, parsedRecord } from "../acp/_acp-fake.ts";
 import { waitUntil } from "../acp/_acp-wait.ts";
-import type { AcpSessionMapping, JsonRecord, SdkBridgeOptions } from "../acp/acp.types.ts";
+import type { JsonRecord, SdkBridgeOptions } from "../acp/acp.types.ts";
 import { parseClaudeArgs } from "../acp/acp-args.policy.ts";
-import type { FakeRpc } from "./_codex-fake-rpc.ts";
-import { createFakeCodex } from "./_codex-fake-server.ts";
+import { codexServer, completeTurn, createFakeCodex } from "./_codex-fake-server.ts";
+import { BRIDGE, codexDeps, sessionMapIn } from "./_codex-session-deps.ts";
 import type { CodexSessionDeps } from "./codex.types.ts";
-import type { CodexAnswer, CodexRpc } from "./codex-connection.types.ts";
-import { CODEX_MODEL_PREFIX } from "./codex-protocol.policy.ts";
+import type { CodexRpc } from "./codex-connection.types.ts";
 import { runCodexSession } from "./codex-session.service.ts";
 
 /*
  * Lifecycle tests for `seatd-pipe --codex`: the `<pid>.json` record from startup to EOF, a failed start that closes
- * its child and is retried next turn, a visible first turn with prior history, SDK MCP calls released when codex dies, and queued messages' text and origin.
+ * its child and is retried next turn, SDK MCP calls released when codex dies, and queued messages' text and origin.
  */
-
-const CLOCK_MS = 1_700_000_000_000;
-const EXISTING_TRANSCRIPT = [
-  JSON.stringify({ type: "user", uuid: "t-1", message: { role: "user", content: "Earlier question" } }),
-  JSON.stringify({
-    type: "assistant",
-    uuid: "t-2",
-    message: { role: "assistant", content: [{ type: "text", text: "Earlier answer" }] },
-  }),
-].join("\n");
 
 interface CodexWorld {
   readonly deps: CodexSessionDeps;
@@ -34,20 +23,8 @@ interface CodexWorld {
   forward(serverName: string, message: JsonRecord): Promise<JsonRecord | undefined>;
 }
 
-function mapStore(): NonNullable<CodexSessionDeps["sessionMap"]> {
-  const mappings = new Map<string, AcpSessionMapping>();
-  return {
-    read: (id: string) => Promise.resolve(mappings.get(id)),
-    write: (id: string, mapping: AcpSessionMapping): Promise<void> => {
-      mappings.set(id, mapping);
-      return Promise.resolve();
-    },
-  };
-}
-
 function createCodexWorld(options: {
   readonly argv: readonly string[];
-  readonly existingTranscript?: string;
   start(): CodexRpc | undefined;
 }): CodexWorld {
   const emitted: JsonRecord[] = [];
@@ -55,32 +32,15 @@ function createCodexWorld(options: {
   const records: { readonly isBusy: boolean; readonly sessionId: string }[] = [];
   let bridge: SdkBridgeOptions | undefined;
   let isRemoved = false;
-  let seq = 0;
-  const deps: CodexSessionDeps = {
-    cwd: "/workspace/project",
-    prefix: CODEX_MODEL_PREFIX,
-    realFolderOf: (path: string): string => path,
-    saveAttached: (): string => "/attached/file",
-    moveSession: (): void => undefined,
+  const deps = codexDeps(emitted, {
     launch: parseClaudeArgs(options.argv),
-    now: () => CLOCK_MS,
-    uuid: () => {
-      seq += 1;
-      return `c-${seq}`;
-    },
-    writeLine: (line: JsonRecord): unknown => emitted.push(line),
-    log: (): void => undefined,
     startCodex: () => Promise.resolve({ connection: options.start(), reason: "codex not installed" }),
     startSdkBridge: (bridgeOptions: SdkBridgeOptions) => {
       bridge = bridgeOptions;
-      return Promise.resolve({
-        urlPrefix: "http://127.0.0.1:42000/mcp",
-        token: "t",
-        close: (): void => undefined,
-      });
+      return Promise.resolve(BRIDGE);
     },
     openTranscript: () => ({
-      readExisting: () => Promise.resolve(options.existingTranscript),
+      readExisting: () => Promise.resolve(undefined),
       appendLine: (line: string): Promise<void> => {
         transcriptLines.push(line);
         return Promise.resolve();
@@ -96,8 +56,8 @@ function createCodexWorld(options: {
         return Promise.resolve();
       },
     }),
-    sessionMap: mapStore(),
-  };
+    sessionMap: sessionMapIn(new Map()),
+  });
   return {
     deps,
     emitted,
@@ -107,23 +67,6 @@ function createCodexWorld(options: {
     forward: (serverName: string, message: JsonRecord) =>
       bridge?.forward(serverName, message) ?? Promise.resolve(undefined),
   };
-}
-
-function codexServer(onTurn: (input: string, self: FakeRpc) => CodexAnswer | Promise<CodexAnswer>): FakeRpc {
-  return createFakeCodex((method, params, self) => {
-    if (method === "thread/start" || method === "thread/resume") {
-      return { kind: "result", result: { thread: { id: "thread-1" } } };
-    }
-    if (method === "turn/start") {
-      return onTurn(JSON.stringify(params.input), self);
-    }
-    return { kind: "result", result: {} };
-  });
-}
-
-function completeTurn(self: FakeRpc, id: string): CodexAnswer {
-  self.emit({ jsonrpc: "2.0", method: "turn/completed", params: { turn: { id, status: "completed" } } });
-  return { kind: "result", result: { turn: { id } } };
 }
 
 function resultsOf(world: CodexWorld): readonly JsonRecord[] {
@@ -184,35 +127,6 @@ test("a failed start closes the child it started, and the next turn starts codex
   expect(isBrokenClosed).toBe(true);
   expect(starts).toBe(2);
   expect(resultsOf(world).map((line) => line.is_error)).toEqual([true, false]);
-});
-
-test("the first Codex turn includes history and the actual request, with no hidden execution", async () => {
-  const turns: string[] = [];
-  const respawned = codexServer((input, self) => {
-    turns.push(input);
-    return completeTurn(self, `turn-${turns.length}`);
-  });
-  let starts = 0;
-  const world = createCodexWorld({
-    argv: ["--resume=desktop-r", "--model=claude-oai--6.2-sol"],
-    existingTranscript: EXISTING_TRANSCRIPT,
-    start: () => {
-      starts += 1;
-      return respawned.connection;
-    },
-  });
-  const stdin = createLineStream();
-  const running = runCodexSession(world.deps, stdin.iterable);
-  stdin.push({ type: "user", uuid: "u-1", message: { role: "user", content: "Continue please" } });
-  await waitUntil(() => resultsOf(world).length === 1);
-  stdin.end();
-  await running;
-
-  expect(starts).toBe(1);
-  expect(turns).toHaveLength(1);
-  expect(turns[0]).toContain("Earlier question");
-  expect(turns[0]).toContain("Continue please");
-  expect(resultsOf(world)[0]?.is_error).toBe(false);
 });
 
 test("an SDK MCP call codex was waiting on is answered when codex dies mid-turn", async () => {

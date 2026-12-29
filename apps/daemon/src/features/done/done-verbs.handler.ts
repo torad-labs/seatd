@@ -11,12 +11,10 @@ import { refusalReason } from "./done.policy.ts";
 import type { DoneReceipt, DoneService } from "./done.service.ts";
 import type { DoneRecord, DoneRefusal, RecordedEnd, RunReading } from "./done.types.ts";
 
-/** What the Done block takes from the root: the Done service. Absent, the daemon records no Done. */
+/** What the Done block takes from the root: the Done service. */
 interface DoneVerbPorts {
-  readonly done?: DoneService | undefined;
+  readonly done: DoneService;
 }
-
-const NO_DONE: WireFailure = { code: "BACKEND_DENIED", reason: "this daemon records no Done" };
 
 function refusalOf(refusal: DoneRefusal): WireFailure {
   if (refusal.kind === "notASeat") {
@@ -60,13 +58,6 @@ function endJson(end: RecordedEnd): JsonObject {
   return { reason: end.reason, at: end.at, exitCode: end.exitCode ?? null, signal: end.signal ?? null };
 }
 
-function refusalNoteOf(lastRefusal: string | undefined): JsonObject {
-  if (lastRefusal === undefined) {
-    return {};
-  }
-  return { lastRefusal };
-}
-
 /** One run's answer on the wire. Absent facts are left out, never sent as guesses. */
 function readingJson(reading: RunReading): JsonObject {
   switch (reading.state) {
@@ -78,7 +69,7 @@ function readingJson(reading: RunReading): JsonObject {
         seat: reading.seat,
         episode: formatSeatId(reading.episode),
         ...workOf(reading.workId),
-        ...refusalNoteOf(reading.lastRefusal),
+        ...(reading.lastRefusal !== undefined && { lastRefusal: reading.lastRefusal }),
       };
     case "exited":
       return {
@@ -98,11 +89,7 @@ function readingJson(reading: RunReading): JsonObject {
 }
 
 function runDone(context: VerbContext<DoneVerbPorts>, args: DoneArguments): Promise<VerbReply> {
-  const { done } = context.features;
-  if (done === undefined) {
-    return Promise.resolve({ kind: "refused", failure: NO_DONE });
-  }
-  const outcome = done.done({
+  const outcome = context.features.done.done({
     principal: context.principal,
     result: args.result,
     workId: args.workId,
@@ -115,10 +102,6 @@ function runDone(context: VerbContext<DoneVerbPorts>, args: DoneArguments): Prom
 }
 
 function runResult(context: VerbContext<DoneVerbPorts>, args: ResultArguments): Promise<VerbReply> {
-  const { done } = context.features;
-  if (done === undefined) {
-    return Promise.resolve({ kind: "refused", failure: NO_DONE });
-  }
   const seat = parseSeatName(args.seat);
   if (!seat.ok) {
     return Promise.resolve({ kind: "refused", failure: invalidSeatNameFailure(args.seat) });
@@ -133,7 +116,10 @@ function runResult(context: VerbContext<DoneVerbPorts>, args: ResultArguments): 
       });
     }
   }
-  return Promise.resolve({ kind: "reply", result: readingJson(done.read(seat.value, episode)) });
+  return Promise.resolve({
+    kind: "reply",
+    result: readingJson(context.features.done.read(seat.value, episode)),
+  });
 }
 
 export interface DoneVerbs {

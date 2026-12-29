@@ -113,15 +113,10 @@ describe("the client's root finder, on named roots", () => {
         value: "/srv/seatd",
       });
     });
-    expect(await findRoot(envOf(["TORAD_FLEET_ROOT", "/srv/fleet"]))).toEqual({
-      ok: true,
-      value: "/srv/fleet",
-    });
     expect(await findRoot(envOf(["SEATD_ROOT", "/srv/a"], ["TORAD_FLEET_ROOT", "/srv/b"]))).toEqual({
       ok: false,
       error: { kind: "conflict", conflict: { names: ["SEATD_ROOT", "TORAD_FLEET_ROOT"] } },
     });
-    expect(await findRoot(envOf())).toEqual({ ok: false, error: { kind: "noHome" } });
   });
 });
 

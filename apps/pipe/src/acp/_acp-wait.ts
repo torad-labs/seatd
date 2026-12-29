@@ -164,10 +164,6 @@ class EndedWait extends Error {
   }
 }
 
-function endedError(what: string, file: string): Error {
-  return new EndedWait(what, file);
-}
-
 /**
  * Waits for `predicate` to hold. A process that is over before it does fails the wait at once with what was
  * awaited and why it cannot come; a predicate that holds as the process ends still counts, since it is read after
@@ -183,7 +179,7 @@ async function lookUntil(
   try {
     for (;;) {
       if (owned.isOver()) {
-        throw endedError(what, owned.file);
+        throw new EndedWait(what, owned.file);
       }
       // Nothing is awaited between two looks but the sleep, and a predicate that answers at once is not awaited: a
       // test resumes in the same turn of the event loop as when this wait was only a loop over a sleep, so what two
@@ -235,7 +231,7 @@ function waitUntil(
 /** Rejects when the owner ends. */
 function interrupted(owned: Owned, what: string): Promise<never> {
   return new Promise<never>((_resolve, reject) => {
-    owned.stopping.signal.addEventListener("abort", () => reject(endedError(what, owned.file)), {
+    owned.stopping.signal.addEventListener("abort", () => reject(new EndedWait(what, owned.file)), {
       once: true,
     });
   });

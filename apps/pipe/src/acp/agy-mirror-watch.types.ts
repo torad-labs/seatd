@@ -51,7 +51,7 @@ interface WatchState {
   nextFullAt: number | undefined;
   /** When the mirror looks again after a change to the summaries. */
   lookAgainAt: number | undefined;
-  /** The last pass threw, so the next comes on the old clock, never at once. */
+  /** The last pass threw, so the next comes five seconds later, never at once. */
   hasFailedPass: boolean;
   /** A full pass has begun, so a later one finding the summaries changed unannounced makes their watch again. */
   hasRunFullPass: boolean;

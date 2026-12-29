@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { createProcessSignalsMemory } from "@seatd/host/process-signals.memory";
 import { UNOBSERVED_EXIT } from "#features/seats/seat.types.ts";
+import { HUNG_UP } from "#features/seats/terminal-holder-terminals.memory.ts";
 import { LEFT_BEHIND, MANY_LOOKS, move, movedPipe } from "./_changed-scope-world.ts";
 import { CALLER_PID, lookOnce, looks, SEAT } from "./_pipe-seat-world.ts";
 import { createSeatWorld, exitsHeard, spawnRequest, until } from "./_seat-world.ts";
@@ -11,8 +12,6 @@ import { episodeOf, KILL_EXIT, NATURAL_EXIT, scopeOf } from "./_seats-fixtures.t
  * it (`_seat-world.ts`) and a host in memory. The program keeps its pid, so it is still the seat's leader: the seat runs
  * until that program ends, says that it changed scope, and a kill of the seat ends the program where it is.
  */
-
-const HUNG_UP = { code: undefined, signal: "SIGHUP" } as const;
 
 describe("a pipe seat whose program moved to another scope", () => {
   test("runs on, said to have changed scope, until its launcher reports the program's exit, which is recorded", async () => {

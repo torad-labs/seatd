@@ -134,12 +134,9 @@ async function committedByteNames(
     await Bun.write(Uint8Array.from([...root, ...name]), "kept\n");
   }
   const add = "git add -f --pathspec-from-file=- --pathspec-file-nul";
-  await setUp(
-    ["sh", "-c", `git ls-files -z --others --exclude-standard -- . ':!untracked.txt' ':!.programs' | ${add}`],
-    {
-      cwd: tree,
-    },
-  );
+  await setUp(["sh", "-c", `git ls-files -z --others --exclude-standard -- . ':!untracked.txt' | ${add}`], {
+    cwd: tree,
+  });
   await setUp(
     ["sh", "-c", `git ls-files -z --others --ignored --exclude-standard -- 'ign-*' 'k*' | ${add}`],
     {

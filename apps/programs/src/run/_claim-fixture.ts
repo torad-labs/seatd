@@ -2,7 +2,7 @@ import { cap } from "@seatd/program/capabilities";
 import { on, program, spec } from "@seatd/program/program";
 import { compileProgram, type Endpoint } from "@seatd/program/reactions";
 import { verifiedPlan } from "../adapters/sqlite/_verified-plan.ts";
-import type { reactions } from "../adapters/sqlite/reactions.sqlite.ts";
+import type { ReactionStore } from "../adapters/sqlite/reactions.sqlite.ts";
 import type { Binding } from "./reactions.types.ts";
 
 const run = "cleanup-restart";
@@ -23,7 +23,7 @@ function terminal(cwd: string): Endpoint {
   };
 }
 
-function cancelWithCleanup(journal: ReturnType<typeof reactions>, cwd: string): void {
+function cancelWithCleanup(journal: ReactionStore, cwd: string): void {
   const term = cap.endpoint("term", { kind: "terminal", mode: "partitioned", endpoint: terminal(cwd) });
   const source = program({
     name: "cleanup",

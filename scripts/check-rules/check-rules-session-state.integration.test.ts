@@ -1,16 +1,10 @@
 import { expect, setDefaultTimeout, test } from "bun:test";
 import { TEST_TIMEOUT_MS } from "../test-timeout.ts";
-import {
-  astGrepFindings,
-  expectedLinesOf,
-  linesReportedBy,
-  type SourceLine,
-  sourceOf,
-} from "./_check-rules-tree.ts";
+import { ruleScope, type SourceLine } from "./_check-rules-tree.ts";
 
 setDefaultTimeout(TEST_TIMEOUT_MS);
 
-/** Lines the agy translator wrote before one function told Desktop its state, each deciding the state itself. */
+/** Lines that build the frame telling Desktop its state, each deciding the state itself, and lines that do not. */
 const SITE_CASES: readonly SourceLine[] = [
   { code: 'import { sessionStateChangedFrame } from "./acp-frames.policy.ts";', reports: 1 },
   { code: 'import * as frames from "./acp-frames.policy.ts";' },
@@ -34,18 +28,11 @@ const TEST_FILE = "apps/pipe/src/acp/acp-card-site.service.test.ts";
 const HELPER = "apps/pipe/src/acp/_acp-card-scene.ts";
 
 test("session-state-told-once refuses naming the state frame's builder anywhere in the translator but its one teller", async () => {
-  const source = sourceOf(SITE_CASES);
-  const findings = await astGrepFindings({
-    [SITE]: source,
-    [TOLD]: source,
-    [TEST_FILE]: source,
-    [HELPER]: source,
+  const { reported, expected } = await ruleScope({
+    ruleId: "session-state-told-once",
+    cases: SITE_CASES,
+    covered: [SITE],
+    left: [TOLD, TEST_FILE, HELPER],
   });
-
-  expect(linesReportedBy(findings, { ruleId: "session-state-told-once", file: SITE })).toEqual(
-    expectedLinesOf(SITE_CASES),
-  );
-  for (const file of [TOLD, TEST_FILE, HELPER]) {
-    expect(linesReportedBy(findings, { ruleId: "session-state-told-once", file })).toEqual([]);
-  }
+  expect(reported).toEqual(expected);
 });

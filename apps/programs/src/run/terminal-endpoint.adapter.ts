@@ -1,6 +1,7 @@
 import type { SeatdClient } from "@seatd/client/seatd-client";
 import type { Endpoint } from "@seatd/program/reactions";
 import { readSeatInfoResult } from "@seatd/protocol/verb-seat-info";
+import { capBinding } from "./cluster-order.policy.ts";
 import { withDaemon } from "./daemon-connection.adapter.ts";
 import { declaredReceipt } from "./endpoint-driver.policy.ts";
 import { bareActionName } from "./endpoint-evidence.policy.ts";
@@ -26,8 +27,7 @@ const RECONNECT_POLL_MS = 100;
 const READ_ONLY_TERMINAL_VERBS = new Set<string>(["readScreen", "inspect", "status", "waitExit", "result"]);
 
 function seatNameOf(key: string, capId: string): string {
-  const hash = digest([key, capId]).slice(0, SEAT_LENGTH);
-  return `term-${hash}`.slice(0, SEAT_LENGTH);
+  return `term-${digest([key, capId])}`.slice(0, SEAT_LENGTH);
 }
 
 async function withRetryDaemon<T>(
@@ -35,26 +35,23 @@ async function withRetryDaemon<T>(
   operation: (client: SeatdClient) => Promise<T>,
   limit: Limit,
 ): Promise<T> {
-  async function attempt(): Promise<T> {
-    checkTime(limit);
-    try {
-      return await withDaemon(root, operation, limit);
-    } catch (error) {
-      if (limit.signal.aborted || Date.now() >= limit.deadline) {
-        throw error;
-      }
-      let message = String(error);
-      if (error instanceof Error) {
-        ({ message } = error);
-      }
-      if (!message.includes("daemon connection unavailable")) {
-        throw error;
-      }
-      await Bun.sleep(Math.min(RECONNECT_POLL_MS, Math.max(1, limit.deadline - Date.now())));
-      return await attempt();
+  checkTime(limit);
+  try {
+    return await withDaemon(root, operation, limit);
+  } catch (error) {
+    if (limit.signal.aborted || Date.now() >= limit.deadline) {
+      throw error;
     }
+    let message = String(error);
+    if (error instanceof Error) {
+      ({ message } = error);
+    }
+    if (!message.includes("daemon connection unavailable")) {
+      throw error;
+    }
+    await Bun.sleep(Math.min(RECONNECT_POLL_MS, Math.max(1, limit.deadline - Date.now())));
+    return await withRetryDaemon(root, operation, limit);
   }
-  return await attempt();
 }
 
 async function verifyEpisode(
@@ -85,12 +82,7 @@ async function openTerminalEndpoint(
   return await withRetryDaemon(
     root,
     async (client) => {
-      const binding: Binding = {
-        launch: spec.key,
-        realm: { run: spec.run, id: spec.capId, revision: 1 },
-        child: seat,
-        generation: 1,
-      };
+      const binding = capBinding(spec.run, spec.capId, spec.key, seat);
       const current = await client.result({ seat });
       if (current.ok && current.value.episode !== undefined) {
         const { episode } = current.value;

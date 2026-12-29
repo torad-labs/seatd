@@ -3,7 +3,22 @@
  * Platform implementations live under `linux/` and `darwin/` and are chosen in each app's composition root.
  */
 
-export type ConfinementBackendKind = "linux-bwrap" | "darwin-sandbox-exec" | "memory";
+/** Collects the deduplicated list of absolute paths denied to a confined child. */
+function collectDeniedPaths(spec: Pick<ConfinementLaunchSpec, "deniedPaths" | "homeDir">): readonly string[] {
+  const unique = new Set<string>();
+  for (const entry of spec.deniedPaths) {
+    unique.add(normalizeAbsolutePath(entry));
+  }
+  if (spec.homeDir !== undefined && spec.homeDir.length > 0) {
+    const home = normalizeAbsolutePath(spec.homeDir);
+    for (const sub of DEFAULT_DENIED_HOME_SUBDIRS) {
+      unique.add(`${home}/${sub}`);
+    }
+  }
+  return [...unique];
+}
+
+export type ConfinementBackendKind = "linux-bwrap" | "darwin-sandbox-exec";
 
 export type ConfinementAvailability =
   | { readonly available: true; readonly backend: ConfinementBackendKind }
@@ -14,8 +29,6 @@ export interface ConfinementLaunchSpec {
   readonly argv: readonly string[];
   /** Fresh disposable writable workspace directory exposed to the confined child as its cwd and HOME. */
   readonly workspace: string;
-  /** Optional private writable temporary directory; defaults to a private tmpfs or workspace temp dir. */
-  readonly scratchDir?: string;
   /** Absolute paths that the confined child must not stat, read, write, or connect to. */
   readonly deniedPaths: readonly string[];
   /** Optional host home directory whose credential subdirectories must be excluded. */
@@ -31,14 +44,10 @@ export interface ConfinementLaunchSpec {
 }
 
 export interface BrokerChannel {
-  /** Host-side descriptor of the pre-connected AF_UNIX socketpair. */
-  readonly hostFd: number;
-  /** Child-side descriptor number exposed in SEATD_BROKER_FD (closed in the host after spawn). */
-  readonly childFd: number;
   /** Whether the host end has been closed. */
   readonly isClosed: boolean;
-  /** Reads up to maxBytes from the host end; resolves to null on EOF or close. */
-  read(maxBytes?: number): Promise<Uint8Array | null>;
+  /** Reads the next bytes from the host end; resolves to null on EOF or close. */
+  read(): Promise<Uint8Array | null>;
   /** Writes UTF-8 text or raw bytes to the host end. */
   write(chunk: Uint8Array | string): Promise<void>;
   /** Immediately severs and closes the host end. Idempotent. */
@@ -113,27 +122,9 @@ export function isPathWithin(candidate: string, parent: string): boolean {
   return normalizedCandidate === normalizedParent || normalizedCandidate.startsWith(`${normalizedParent}/`);
 }
 
-/** Collects the deduplicated list of absolute paths denied to a confined child. */
-export function collectDeniedPaths(
-  spec: Pick<ConfinementLaunchSpec, "deniedPaths" | "homeDir">,
-): readonly string[] {
-  const unique = new Set<string>();
-  for (const entry of spec.deniedPaths) {
-    unique.add(normalizeAbsolutePath(entry));
-  }
-  if (spec.homeDir !== undefined && spec.homeDir.length > 0) {
-    const home = normalizeAbsolutePath(spec.homeDir);
-    for (const sub of DEFAULT_DENIED_HOME_SUBDIRS) {
-      unique.add(`${home}/${sub}`);
-    }
-  }
-  return [...unique];
-}
-
 /** Validates basic K3 confinement launch invariants before invoking any OS backend. */
 export function validateConfinementSpec(spec: ConfinementLaunchSpec): {
   readonly workspace: string;
-  readonly scratchDir?: string;
   readonly denied: readonly string[];
 } {
   if (spec.argv.length === 0 || spec.argv[0] === undefined || spec.argv[0].length === 0) {
@@ -143,24 +134,11 @@ export function validateConfinementSpec(spec: ConfinementLaunchSpec): {
   if (workspace === "/") {
     throw new Error("confinement_invalid_spec: workspace must not be /");
   }
-  let scratchDir: string | undefined;
-  if (spec.scratchDir !== undefined) {
-    scratchDir = normalizeAbsolutePath(spec.scratchDir);
-    if (scratchDir === "/") {
-      throw new Error("confinement_invalid_spec: scratchDir must not be /");
-    }
-  }
   const denied = collectDeniedPaths(spec);
   for (const blocked of denied) {
     if (isPathWithin(workspace, blocked) || isPathWithin(blocked, workspace)) {
       throw new Error(`confinement_invalid_spec: workspace overlaps denied path ${blocked}`);
     }
-    if (
-      scratchDir !== undefined &&
-      (isPathWithin(scratchDir, blocked) || isPathWithin(blocked, scratchDir))
-    ) {
-      throw new Error(`confinement_invalid_spec: scratchDir overlaps denied path ${blocked}`);
-    }
   }
-  return { workspace, ...(scratchDir !== undefined && { scratchDir }), denied };
+  return { workspace, denied };
 }

@@ -7,7 +7,7 @@ import {
 } from "../adapters/host-files/check-files.adapter.ts";
 import { writePrivateFileSync } from "../adapters/host-files/replace-file.adapter.ts";
 import { CHECK_WORKSPACE_MARK, CHECK_WORKSPACE_MARK_TEXT } from "../check/check-workspace.policy.ts";
-import { createMirrorWorld } from "./_agy-mirror-world.ts";
+import { createMirrorWorld, userLine } from "./_agy-mirror-world.ts";
 import { ASIDE_WORKSPACE_MARK, ASIDE_WORKSPACE_MARK_TEXT } from "./acp-aside.policy.ts";
 import { syncAgySessionsOnce } from "./agy-mirror.service.ts";
 import type { AgyConversationSummary } from "./agy-mirror.types.ts";
@@ -37,17 +37,6 @@ function summaryOf(conversationId: string, workspace: string): AgyConversationSu
   };
 }
 
-function userStep(text: string): string {
-  return `${JSON.stringify(
-    Object.fromEntries([
-      ["source", "USER_EXPLICIT"],
-      ["type", "USER_INPUT"],
-      ["created_at", "2026-12-17T06:30:00Z"],
-      ["content", `<USER_REQUEST>\n${text}\n</USER_REQUEST>`],
-    ]),
-  )}\n`;
-}
-
 test("the mirror copies the person's conversations and leaves out an agent check's, one asked aside, another program's and a removed folder's", async () => {
   const folder = makePrivateFolderSync(Bun.env.TMPDIR ?? "/tmp", "seatd-mirror-test-");
   folders.push(folder);
@@ -72,11 +61,11 @@ test("the mirror copies the person's conversations and leaves out an agent check
       summaryOf("gone-chat", `${folder}/removed`),
     ],
     agyLogs: new Map([
-      ["persons-chat", userStep("Hello")],
-      ["checks-chat", userStep("Reply with the single word DONE.")],
-      ["aside-chat", userStep("What next?")],
-      ["programs-chat", userStep("Read all 132 pages before acting.")],
-      ["gone-chat", userStep("Hello")],
+      ["persons-chat", userLine("Hello")],
+      ["checks-chat", userLine("Reply with the single word DONE.")],
+      ["aside-chat", userLine("What next?")],
+      ["programs-chat", userLine("Read all 132 pages before acting.")],
+      ["gone-chat", userLine("Hello")],
     ]),
   });
   const deps = {

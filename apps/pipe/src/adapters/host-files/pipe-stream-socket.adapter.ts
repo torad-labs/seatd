@@ -1,6 +1,7 @@
 import { encodePipeStreamV2Frame } from "@seatd/protocol/pipe-stream";
 import type { PipeStreamV2Frame } from "@seatd/protocol/pipe-stream.types";
 import type { PipeJournal } from "../../stream/pipe-journal.port.ts";
+import { writePending } from "./pipe-events.adapter.ts";
 import {
   bindStreamV2Socket,
   MAX_REQUEST_BYTES,
@@ -8,7 +9,6 @@ import {
   parseSocketRequest,
   type SocketClientState,
   type SocketRequest,
-  writeQueuedSocketBytes,
 } from "./pipe-stream-socket-bind.adapter.ts";
 
 /*
@@ -34,7 +34,6 @@ interface PipeStreamV2SocketOptions {
 interface PipeStreamV2SocketServer {
   readonly socketPath: string;
   readonly drained: Promise<void>;
-  clientCount(): number;
   close(): void;
 }
 
@@ -94,22 +93,19 @@ function attachLiveSubscription(
   client: SocketClientState,
 ): void {
   client.isReplaying = false;
-  client.subscription = server.journal.subscribe(
-    { kind: "after", cursorSeq: Math.max(0, client.nextReplaySeq - 1) },
-    {
-      onFrame: (frame: PipeStreamV2Frame): boolean => {
-        const encoded = encodePipeStreamV2Frame(frame);
-        if (!encoded.ok) {
-          return false;
-        }
-        return enqueueLive(server, socket, client, encoded.value);
-      },
-      onEnd: (): void => {
-        client.isClosing = true;
-        drainClient(server, socket);
-      },
+  client.subscription = server.journal.subscribe(client.nextReplaySeq - 1, {
+    onFrame: (frame: PipeStreamV2Frame): boolean => {
+      const encoded = encodePipeStreamV2Frame(frame);
+      if (!encoded.ok) {
+        return false;
+      }
+      return enqueueLive(server, socket, client, encoded.value);
     },
-  );
+    onEnd: (): void => {
+      client.isClosing = true;
+      drainClient(server, socket);
+    },
+  });
 }
 
 function stepReplay(server: SocketServerState, socket: Bun.Socket, client: SocketClientState): boolean {
@@ -132,7 +128,7 @@ function stepReplay(server: SocketServerState, socket: Bun.Socket, client: Socke
   }
   client.chunks.push(encoded.value);
   client.pendingBytes += encoded.value.byteLength;
-  if (!writeQueuedSocketBytes(socket, client)) {
+  if (!writePending(socket, client)) {
     disconnectClient(server, socket);
     return false;
   }
@@ -145,7 +141,7 @@ function drainClient(server: SocketServerState, socket: Bun.Socket): void {
     return;
   }
   try {
-    if (!writeQueuedSocketBytes(socket, client)) {
+    if (!writePending(socket, client)) {
       disconnectClient(server, socket);
       return;
     }
@@ -273,7 +269,6 @@ function openPipeStreamV2Socket(options: PipeStreamV2SocketOptions): PipeStreamV
   return {
     socketPath: bound.socketPath,
     drained: server.drained.promise,
-    clientCount: (): number => server.clients.size,
     close(): void {
       if (server.isClosed) {
         return;
@@ -297,5 +292,4 @@ function openPipeStreamV2Socket(options: PipeStreamV2SocketOptions): PipeStreamV
   };
 }
 
-export type { PipeStreamV2SocketOptions, PipeStreamV2SocketServer };
 export { openPipeStreamV2Socket };

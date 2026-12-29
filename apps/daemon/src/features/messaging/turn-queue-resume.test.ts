@@ -2,8 +2,8 @@ import { describe, expect, test } from "bun:test";
 import { message, queueWorld } from "./_turn-queue-world.ts";
 
 /*
- * The pieces an interrupted entry left in the box are the queue's to keep, not the adapter's
- * (35-durable-turn-inbox.md section 4): a `held` answer says how many, and the message's next entry carries the
+ * The pieces an interrupted entry left in the box are the queue's to keep, not the adapter's:
+ * a `held` answer says how many, and the message's next entry carries the
  * number back as `resumeAt`.
  */
 

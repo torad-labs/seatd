@@ -1,9 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import { absolute, type EnvEntry, load, refusalOf } from "./_daemon-config-rig.ts";
+import { absolute } from "#kernel/_seat-names.ts";
+import { type EnvEntry, load, refusalOf } from "./_daemon-config-rig.ts";
 
 /*
- * What the daemon reads for the profiles file and for the resume after a graceful drain
- * (16-provider-profiles.md section 3; 15-fleet-commands.md section 2.5).
+ * What the daemon reads for the profiles file and for the resume after a graceful drain.
  */
 
 const HOME: EnvEntry = ["HOME", "/h"];

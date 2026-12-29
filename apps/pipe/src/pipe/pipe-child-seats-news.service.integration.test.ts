@@ -12,7 +12,7 @@ import { inScene, SEAT, until } from "./_pipe-scene.ts";
  * of seatd's in, and after seatd restarts.
  */
 
-/** The launcher's old clock, and a second for a loaded machine. */
+/** The launcher's short clock, and a second for a loaded machine. */
 const DRAWN_WITHIN_MS = 2500;
 const LOOK_MS = 10;
 const TEST_MS = 30_000;
@@ -56,10 +56,10 @@ async function drawnWithin(seen: () => readonly string[], subtype: string): Prom
 }
 
 test(
-  "a seat the program starts, a change of its activity and its end are each drawn within the old clock",
+  "a seat the program starts, a change of its activity and its end are each drawn within the short clock",
   async () => {
     const seats: { rows: readonly JsonObject[] } = { rows: [] };
-    const script = { pipeSpawn: PLAN, hasPipeControl: true, hasChildSeatNews: true, pipeInput: [], seats };
+    const script = { pipeSpawn: PLAN, hasChildSeatNews: true, pipeInput: [], seats };
     await inScene(script, async (scene) => {
       const { daemon, host } = scene;
       const { finish, seen } = launch(scene);
@@ -87,10 +87,10 @@ test(
 );
 
 test(
-  "a seat the program starts while the launcher is putting a line in is drawn within the old clock",
+  "a seat the program starts while the launcher is putting a line in is drawn within the short clock",
   async () => {
     const seats: { rows: readonly JsonObject[] } = { rows: [] };
-    const script = { pipeSpawn: PLAN, hasPipeControl: true, hasChildSeatNews: true, pipeInput: [], seats };
+    const script = { pipeSpawn: PLAN, hasChildSeatNews: true, pipeInput: [], seats };
     await inScene(script, async (scene) => {
       const { daemon, host } = scene;
       const { finish, seen } = launch(scene);
@@ -112,10 +112,10 @@ test(
 );
 
 test(
-  "a seat the program starts on a seatd that restarted is drawn within the old clock",
+  "a seat the program starts on a seatd that restarted is drawn within the short clock",
   async () => {
     const seats: { rows: readonly JsonObject[] } = { rows: [] };
-    const script = { pipeSpawn: PLAN, hasPipeControl: true, hasChildSeatNews: true, pipeInput: [], seats };
+    const script = { pipeSpawn: PLAN, hasChildSeatNews: true, pipeInput: [], seats };
     await inScene(script, async (scene) => {
       const { daemon, host } = scene;
       const { finish, seen } = launch(scene);

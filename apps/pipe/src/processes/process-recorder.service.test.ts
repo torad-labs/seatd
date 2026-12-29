@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import type { ProcessEvent, ProcessEvents } from "@seatd/host/process-events.port";
 import type { PipeProcessFrameBody } from "@seatd/protocol/pipe-stream.types";
-import type { PipeTimer } from "../pipe/pipe-timer.service.ts";
+import { type ManualPipeTimer, manualPipeTimer } from "../pipe/_manual-pipe-timer.ts";
 import { ProcessRecorder } from "./process-recorder.service.ts";
 
 const PROGRAM = 10;
@@ -11,40 +11,8 @@ const SIGTERM = 15;
 const BECOMES_MS = 100;
 const LAST_NEWS_MS = 1000;
 
-/** A clock that fires only what the test lets it reach. */
-class Hand implements PipeTimer {
-  time = 0;
-  readonly #due = new Set<{ readonly at: number; fire(): void }>();
-
-  now(): number {
-    return this.time;
-  }
-
-  monotonicNow(): number {
-    return this.time;
-  }
-
-  after(milliseconds: number, fire: () => void): () => void {
-    const entry = { at: this.time + milliseconds, fire };
-    this.#due.add(entry);
-    return (): void => {
-      this.#due.delete(entry);
-    };
-  }
-
-  pass(milliseconds: number): void {
-    this.time += milliseconds;
-    for (const entry of this.#due) {
-      if (entry.at <= this.time) {
-        this.#due.delete(entry);
-        entry.fire();
-      }
-    }
-  }
-}
-
 interface Scene {
-  readonly clock: Hand;
+  readonly clock: ManualPipeTimer;
   readonly frames: string[];
   readonly recorder: ProcessRecorder;
   hear(event: ProcessEvent): void;
@@ -56,7 +24,7 @@ function say(frame: PipeProcessFrameBody, at: number | undefined): string {
 }
 
 function scene(): Scene {
-  const clock = new Hand();
+  const clock = manualPipeTimer();
   const frames: string[] = [];
   let told: (event: ProcessEvent) => void = (): void => undefined;
   const events: ProcessEvents = {
@@ -91,7 +59,7 @@ test("a helper is told of as what it became, with when it started and how it end
   hear({ kind: "replaced", pid: HELPER, command: "git", workDir: "/repo", at: 6 });
   hear({ kind: "exited", pid: HELPER, code: 1, signal: null, at: 9 });
   hear({ ...started(TOOL, PROGRAM, "sh"), at: 10 });
-  clock.pass(BECOMES_MS);
+  clock.advance(BECOMES_MS);
   expect(frames.at(-1)).toBe(`10 started ${TOOL} sh /w`);
   hear({ kind: "exited", pid: TOOL, code: null, signal: SIGTERM, at: 200 });
   expect(frames).toEqual([
@@ -102,7 +70,7 @@ test("a helper is told of as what it became, with when it started and how it end
   ]);
   const later = scene();
   later.hear(started(HELPER, PROGRAM, "sh"));
-  later.clock.pass(BECOMES_MS);
+  later.clock.advance(BECOMES_MS);
   later.hear({ kind: "replaced", pid: HELPER, command: "sh", workDir: "/w" });
   later.hear({ kind: "replaced", pid: HELPER, command: "node", workDir: "/w" });
   expect(later.frames).toEqual([`0 started ${HELPER} sh /w`, `${BECOMES_MS} started ${HELPER} node /w`]);
@@ -143,7 +111,7 @@ test("the program's end waits for the news before it, but not for news that neve
 
   const silent = scene();
   const late = silent.recorder.end();
-  silent.clock.pass(LAST_NEWS_MS);
+  silent.clock.advance(LAST_NEWS_MS);
   await late;
-  expect(clock.time).toBe(0);
+  expect(clock.now()).toBe(0);
 });

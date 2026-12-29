@@ -3,14 +3,14 @@ import type { ProcessEvents } from "@seatd/host/process-events.port";
 import type { AdapterCatalog, AdapterFact } from "@seatd/protocol/pipe-interfaces.types";
 import { DEFAULT_QUIET_FLUSH_MS } from "@seatd/protocol/pipe-line-framer";
 import type { PipeCatalogFrameBody, PipeStreamV2Body } from "@seatd/protocol/pipe-stream.types";
-import { adapterFactFromFrame, factBodyFromAdapterFact } from "@seatd/protocol/pipe-stream-facts";
+import { factBodyFromAdapterFact } from "@seatd/protocol/pipe-stream-facts";
+import { messageOf } from "@seatd/protocol/thrown-error";
 import { writePrivateJsonAtomic, writingFor } from "../adapters/host-files/pipe-journal-dir.adapter.ts";
 import { JournalRetention } from "../adapters/host-files/pipe-journal-retention.adapter.ts";
 import { openPipeJournalFiles } from "../adapters/host-files/pipe-journal-store.adapter.ts";
 import { openPipeStreamV2Socket } from "../adapters/host-files/pipe-stream-socket.adapter.ts";
 import type { PipeReader } from "../drivers/pipe-adapter.port.ts";
 import type { PipeObservation } from "../pipe/pipe-observation.adapter.ts";
-import { describeError } from "../pipe/pipe-relay-framing.policy.ts";
 import type { PipeChild, PipeRunDeps } from "../pipe/pipe-run.types.ts";
 import type { PipeTimer } from "../pipe/pipe-timer.service.ts";
 import { AdapterReader } from "./pipe-adapter-reader.service.ts";
@@ -32,7 +32,6 @@ interface ChildOptions {
   readonly processEvents?: Promise<ProcessEvents | undefined> | undefined;
   readonly timer: PipeTimer;
   readonly parentPid?: number | null;
-  readonly quietFlushMs?: number;
   readonly isDriven?: boolean;
   readonly hasTranslator?: boolean;
   readonly isManaged?: boolean;
@@ -51,24 +50,19 @@ interface PipeStreamV2Options extends ChildOptions {
   readonly parentSource?: string;
   readonly seat?: string;
   readonly episode?: string;
-  readonly launchKey?: string;
-  readonly session?: string;
-  readonly catalog?: PipeCatalogFrameBody;
+  readonly catalog: PipeCatalogFrameBody;
   /** The adapter that reads the program, where that is all it does. */
   readonly reader?: { readonly catalog: AdapterCatalog; readonly reader: PipeReader } | undefined;
   /** The bytes all journals beside this one may hold, as the user set it. */
   readonly journalBytes?: string | undefined;
-  readonly meter?: { recordTurnEntry(fact: AdapterFact): unknown };
   onUnhealthy?(reason: string): void;
   err(line: string): void;
 }
 
 interface PipeStreamV2Session {
   readonly journal: PipeJournal;
-  readonly socketPath: string;
   readonly actions: StreamV2ManagedActions;
   readonly start: PipeRunDeps["start"];
-  canAdmitInput(): boolean;
   publish(body: PipeStreamV2Body, options?: { readonly child?: number }): boolean;
   publishAdapterFacts(facts: readonly AdapterFact[], options?: { readonly child?: number }): boolean;
   drain(): Promise<void>;
@@ -77,25 +71,12 @@ interface PipeStreamV2Session {
 
 const SWEEP_DELAY_MS = 5000;
 
-const DEFAULT_RAW_CATALOG: PipeCatalogFrameBody = {
-  kind: "catalog",
-  catalogRev: 1,
-  adapter: "raw",
-  facts: {},
-  actions: { input: { type: "object", required: ["text"] }, interrupt: { type: "object" } },
-  interfaces: ["process@1"],
-};
-
 function publishers(
   journal: PipeJournal,
   options: PipeStreamV2Options,
 ): Pick<PipeStreamV2Session, "publish" | "publishAdapterFacts"> {
   function publish(body: PipeStreamV2Body, meta?: { readonly child?: number }): boolean {
-    const result = journal.append(body, { ...meta, at: options.timer.now() });
-    if (result.ok && result.frame.kind === "fact") {
-      options.meter?.recordTurnEntry(adapterFactFromFrame(result.frame));
-    }
-    return result.ok;
+    return journal.append(body, { ...meta, at: options.timer.now() }).ok;
   }
   return {
     publish,
@@ -156,7 +137,7 @@ function openResources(options: PipeStreamV2Options, retention: JournalRetention
     opened.close();
     throw error;
   }
-  const first = opened.journal.append(options.catalog ?? DEFAULT_RAW_CATALOG, {
+  const first = opened.journal.append(options.catalog, {
     child: 0,
     at: options.timer.now(),
   });
@@ -192,6 +173,7 @@ async function closeResources(
 
 type StreamChildren = Pick<PipeStreamV2Session, "start" | "drain">;
 
+/** Starts the program's children. A launch without its journal loses the recording and actions, not the live events. */
 function streamChildren(
   options: ChildOptions,
   actions?: StreamV2ManagedActions,
@@ -205,7 +187,7 @@ function streamChildren(
     processEvents: options.processEvents,
     pending: new Set(),
     timer: options.timer,
-    quietFlushMs: options.quietFlushMs ?? DEFAULT_QUIET_FLUSH_MS,
+    quietFlushMs: DEFAULT_QUIET_FLUSH_MS,
     parentPid: options.parentPid ?? null,
     generation: 0,
   };
@@ -225,11 +207,6 @@ function streamChildren(
   };
 }
 
-/** An unavailable journal costs the launch its recording and actions, not its live events. */
-function openUnrecordedStream(options: ChildOptions): StreamChildren {
-  return streamChildren(options);
-}
-
 /** Opens a durable v2 stream session (journal directory + identity receipt + live stream & action sockets). */
 function openPipeStreamV2(options: PipeStreamV2Options): PipeStreamV2Session {
   const retention = new JournalRetention({
@@ -240,9 +217,9 @@ function openPipeStreamV2(options: PipeStreamV2Options): PipeStreamV2Session {
     now: (): number => options.timer.now(),
   });
   const resources = openResources(options, retention);
-  const { opened, socketServer, managedActions } = resources;
+  const { opened, managedActions } = resources;
   const sweepFailed = (error: unknown): void => {
-    options.err(`seatd-pipe: old journals could not be removed: ${describeError(error)}`);
+    options.err(`seatd-pipe: old journals could not be removed: ${messageOf(error)}`);
   };
   // After the program is up: it does not wait for old journals to go.
   const stopSweep = options.timer.after(SWEEP_DELAY_MS, () => {
@@ -264,9 +241,7 @@ function openPipeStreamV2(options: PipeStreamV2Options): PipeStreamV2Session {
 
   return {
     journal: opened.journal,
-    socketPath: socketServer.socketPath,
     actions: managedActions,
-    canAdmitInput: (): boolean => opened.journal.canAdmitInput(),
     ...published,
     start,
     drain,
@@ -292,4 +267,4 @@ function openPipeStreamV2(options: PipeStreamV2Options): PipeStreamV2Session {
 }
 
 export type { PipeStreamV2Options, PipeStreamV2Session };
-export { DEFAULT_RAW_CATALOG, openPipeStreamV2, openUnrecordedStream };
+export { openPipeStreamV2, streamChildren };

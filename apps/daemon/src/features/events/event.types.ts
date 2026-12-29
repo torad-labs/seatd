@@ -11,7 +11,7 @@ const REPLAY_SCREENFULS = 16;
 
 /**
  * How a seat ended, in the events feature's own words (`events/SeatEvent.kt:24-29`). `end`, `pid`
- * and `labels` are what a detailed subscriber hears (docs/architecture.md section 4); the rest of
+ * and `labels` are what a detailed subscriber hears (docs/architecture.md); the rest of
  * the daemon's observers read only the exit code and signal.
  */
 export interface SeatExitNotice {
@@ -155,7 +155,7 @@ export interface EventLimits {
 }
 
 /**
- * The legacy numbers, as the daemon runs them until `daemon-config.ts` supplies its own.
+ * The legacy numbers, which the daemon runs with.
  *
  * The replay budget is sixteen screenfuls: 30,720 in the legacy's UTF-16 code units of decoded text
  * (`events/SeatEventBus.kt:32-40`), counted here in UTF-8 BYTES because the port never decodes a

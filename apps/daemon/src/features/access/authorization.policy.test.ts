@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import type { Principal } from "#kernel/principal.ts";
+import { roleOf } from "./_access-world.ts";
 import {
   attach,
   HOST_ONLY,
@@ -7,7 +8,6 @@ import {
   OWN_SEAT,
   other,
   own,
-  roleOf,
   SEAT_ONLY,
   seat,
   targets,

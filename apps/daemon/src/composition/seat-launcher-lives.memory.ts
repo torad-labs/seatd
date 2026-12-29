@@ -25,8 +25,11 @@ function endLife(lives: WorldLives, life: ExactProcess): void {
   }
 }
 
-/** The launcher, each of whose processes runs as a life of its pid on `lives` until it exits. */
-function launchingOn(launcher: SeatLauncher, lives: WorldLives): SeatLauncher {
+/** The launcher, each of whose processes runs as a life of its pid on `lives` until it exits; without lives, itself. */
+function launchingOn(launcher: SeatLauncher, lives: WorldLives | undefined): SeatLauncher {
+  if (lives === undefined) {
+    return launcher;
+  }
   return {
     spawn: async (spec: ProcessSpec): Promise<Result<SeatProcess, ProcessSpawnFailure>> => {
       const launched = await launcher.spawn(spec);

@@ -1,18 +1,11 @@
 import type { RecordRule } from "#kernel/record-rules.ts";
+
 /*
- * The shape of `pipeInbox`, a pipe seat's inbox as profile data (docs/harness-profiles.md section 14). Its reader and its
+ * The shape of `pipeInbox`, a pipe seat's inbox as profile data (docs/harness-profiles.md). Its reader and its
  * lines are pipe-inbox.policy.ts.
  */
 
-/** A line's template, as JSON. */
 export type PipeLineTemplate = Readonly<Record<string, unknown>>;
-
-/**
- * A record whose fields equal `match` (a dotted name reaches into an object). With `each`, the record's list at that
- * name is read item by item, and an item whose fields equal `where` counts; `field` is read on the item, else on the
- * record.
- */
-export type PipeRecordRule = RecordRule;
 
 /** A record that names nothing, known by its fields alone. */
 export interface PipeRecordMatch {
@@ -20,13 +13,13 @@ export interface PipeRecordMatch {
 }
 
 export interface PipeInboxRecords {
-  readonly started: readonly PipeRecordRule[];
-  readonly absorbed: readonly PipeRecordRule[];
-  readonly dropped: readonly PipeRecordRule[];
-  readonly withdrawn?: readonly PipeRecordRule[];
-  readonly uncertain?: readonly PipeRecordRule[];
+  readonly started: readonly RecordRule[];
+  readonly absorbed: readonly RecordRule[];
+  readonly dropped: readonly RecordRule[];
+  readonly withdrawn?: readonly RecordRule[];
+  readonly uncertain?: readonly RecordRule[];
   readonly provisional?: readonly PipeRecordMatch[];
-  readonly queued: readonly PipeRecordRule[];
+  readonly queued: readonly RecordRule[];
   /** The field a scoped bridge uses to name the UUID on an enqueue. */
   readonly queuedUuidField?: string | undefined;
   /**
@@ -35,8 +28,8 @@ export interface PipeInboxRecords {
    */
   readonly dequeued: readonly PipeRecordMatch[];
   /** A tool use the running turn started, and its result: one started with no result yet still runs. */
-  readonly toolStarted: readonly PipeRecordRule[];
-  readonly toolEnded: readonly PipeRecordRule[];
+  readonly toolStarted: readonly RecordRule[];
+  readonly toolEnded: readonly RecordRule[];
 }
 
 export interface PipeInbox {

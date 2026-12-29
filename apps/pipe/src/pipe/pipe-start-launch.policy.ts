@@ -1,4 +1,5 @@
 import { isHostSession } from "@seatd/protocol/host-session";
+import { ADD_DIR_FLAG, collectFlagValues } from "../acp/acp-claude-flags.policy.ts";
 import { modelOfArgs, withModel } from "./pipe-model-switch.policy.ts";
 import type { KeptIntent, StartClaim, StartIntent } from "./pipe-start-intent.policy.ts";
 import {
@@ -15,14 +16,13 @@ import {
 
 /*
  * What the launcher of a session Claude Desktop has just started reads off its own launch, and how it starts its
- * program by what was left for it (docs/architecture.md section 2.1, `pipe-start-intent.policy.ts`). A launch names its
- * family by the notes folder Desktop hands it, the folder of the session that started it or of the first session
- * of its line, and its title by the name Desktop gives its process. Nothing a record holds reaches the launch
- * unchecked: a model must be one the launch's own picker lists, an effort one of Desktop's levels.
+ * program by what was left for it (`pipe-start-intent.policy.ts`). A launch names its family by the notes folder
+ * Desktop hands it, the folder of the session that started it or of the first session of its line, and its title
+ * by the name Desktop gives its process. Nothing a record holds reaches the launch unchecked: a model must be
+ * one the launch's own picker lists, an effort one of Desktop's levels.
  */
 
 const NOTES_FOLDER = "/side-session-notes/";
-const ADD_DIR_FLAG = "--add-dir";
 /** The flags that continue a session that has had its first turn. */
 const RESUME_FLAGS = ["--resume", "-r", "--continue", "-c"] as const;
 /** How many characters, as a person counts them, Desktop keeps of a title when it names a session's process. */
@@ -64,15 +64,10 @@ function processNameOf(title: string): string {
 
 /** The sessions whose notes folder a launch was given: the session that started it, or the first of its line. */
 function notesSessionsOf(args: readonly string[]): readonly string[] {
-  return args.flatMap((arg, index) => {
-    let folder: string | undefined;
-    if (arg === ADD_DIR_FLAG) {
-      folder = args[index + 1];
-    } else if (arg.startsWith(`${ADD_DIR_FLAG}=`)) {
-      folder = arg.slice(ADD_DIR_FLAG.length + 1);
-    }
-    const at = folder?.indexOf(NOTES_FOLDER) ?? -1;
-    const session = folder?.slice(at + NOTES_FOLDER.length).split("/")[0];
+  const folders = collectFlagValues(args).get(ADD_DIR_FLAG) ?? [];
+  return folders.flatMap((folder) => {
+    const at = folder.indexOf(NOTES_FOLDER);
+    const [session] = folder.slice(at + NOTES_FOLDER.length).split("/");
     if (at < 0 || session === undefined || !isHostSession(session)) {
       return [];
     }
@@ -238,26 +233,23 @@ function launchWith(
   let runsWindow: string | undefined;
   if (model !== undefined) {
     runsOn = pickerFormOf(model);
-    const tag = windowTagOf(model).toLowerCase();
-    if (tag !== "") {
-      runsWindow = tag;
-    }
+    runsWindow = windowTagOf(model).toLowerCase() || undefined;
   }
   const { canApply, model: askedModel, effort: askedEffort } = intent;
-  const baseClaim = {
-    runsOn,
-    runsAt: effortOfArgs(next),
-    setModel,
-    setEffort,
-    insteadOf,
-    canApply,
-    askedModel,
-    askedEffort,
+  return {
+    args: next,
+    claim: {
+      runsOn,
+      runsWindow,
+      runsAt: effortOfArgs(next),
+      setModel,
+      setEffort,
+      insteadOf,
+      canApply,
+      askedModel,
+      askedEffort,
+    },
   };
-  if (runsWindow !== undefined) {
-    return { args: next, claim: { ...baseClaim, runsWindow } };
-  }
-  return { args: next, claim: baseClaim };
 }
 
 export type { Launch };

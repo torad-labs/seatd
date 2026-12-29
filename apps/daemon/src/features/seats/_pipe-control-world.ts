@@ -1,12 +1,12 @@
+import { createManualClock, type ManualClock } from "@seatd/host/manual-clock.memory";
 import type { PipeControlCapability, PipeControlOutcome } from "@seatd/protocol/pipe-control-wire";
 import type { PipeControlArguments } from "@seatd/protocol/verb-pipe-control";
 import { type PipeControlResult, readPipeControlResult } from "@seatd/protocol/verb-pipe-control-results";
 import type { VerbReply } from "@seatd/protocol/verb-reply.types";
-import type { EpisodeId } from "#kernel/episode-id.ts";
-import { createManualClock, type ManualClock } from "#kernel/manual-clock.memory.ts";
+import { seatNamed } from "#kernel/_seat-names.ts";
+import { episodeIdOf } from "#kernel/episode-id.ts";
 import type { Result } from "#kernel/result.ts";
-import { parseSeatId } from "#kernel/seat-id.ts";
-import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
+import type { SeatName } from "#kernel/seat-name.ts";
 import { pipeControlVerbs } from "./seat-pipe-control.handler.ts";
 import { createPipeInputs, type PipeInputs } from "./seat-pipe-input.service.ts";
 import type { PipeControlCommandOut, PipeTakeResult } from "./seat-pipe-input.types.ts";
@@ -17,19 +17,10 @@ import type { SeatSummary } from "./seat-service-deps.port.ts";
  * with each launcher's poll and report made by the test.
  */
 
-/** The first episode `seatd.db` numbers, as its `seat_<episode>` id spells it. */
-function firstSession(): EpisodeId {
-  const parsed = parseSeatId("seat_1");
-  if (parsed === undefined) {
-    throw new Error("seat_1 is not a seat id");
-  }
-  return parsed;
-}
-
 const START_MS = 1_700_000_000_000;
 const FAKE_PID = 1000;
 /** The session every running fake seat's process runs. */
-const SESSION: EpisodeId = firstSession();
+const SESSION = episodeIdOf(1);
 
 interface FakeSeat {
   readonly seat: SeatName;
@@ -40,11 +31,7 @@ interface FakeSeat {
 }
 
 function makeSeat(raw: string, hostSession?: string, isPipe = true): FakeSeat {
-  const parsed = parseSeatName(raw);
-  if (!parsed.ok) {
-    throw new Error(`bad test seat name ${raw}`);
-  }
-  return { seat: parsed.value, token: `tok-${raw}`, isPipe, hostSession, hasExited: false };
+  return { seat: seatNamed(raw), token: `tok-${raw}`, isPipe, hostSession, hasExited: false };
 }
 
 function summaryOf(entry: FakeSeat): SeatSummary {

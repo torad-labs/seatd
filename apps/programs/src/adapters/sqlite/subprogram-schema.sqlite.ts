@@ -1,6 +1,6 @@
 import { type Escrow, waiting } from "./link-escrow.sqlite.ts";
 import { decode, type Row } from "./link-state.sqlite.ts";
-import type { reactions } from "./reactions.sqlite.ts";
+import type { ReactionStore } from "./reactions.sqlite.ts";
 import type { WorkflowStore } from "./workflows.sqlite.ts";
 
 const SUBPROGRAM_SCHEMA = `
@@ -54,25 +54,12 @@ function readSubprogramEscrowUsage(
   };
 }
 
-function hasBatchItemsTable(db: WorkflowStore["db"]): boolean {
-  return (
-    db
-      .query<{ ok: number }, []>(
-        "SELECT 1 AS ok FROM sqlite_master WHERE type='table' AND name='batch_items' LIMIT 1",
-      )
-      .get() !== null
-  );
-}
-
 function hasForeignRunReference(db: WorkflowStore["db"], id: string): boolean {
   const linkRow = db
     .query<{ ok: number }, [string]>("SELECT 1 AS ok FROM extension_links WHERE child=? LIMIT 1")
     .get(id);
   if (linkRow !== null) {
     return true;
-  }
-  if (!hasBatchItemsTable(db)) {
-    return false;
   }
   return (
     db.query<{ ok: number }, [string]>("SELECT 1 AS ok FROM batch_items WHERE run=? LIMIT 1").get(id) !== null
@@ -81,7 +68,7 @@ function hasForeignRunReference(db: WorkflowStore["db"], id: string): boolean {
 
 function stepAncestorOf(
   db: WorkflowStore["db"],
-  journal: ReturnType<typeof reactions>,
+  journal: ReactionStore,
   current: string,
 ): { readonly next: string | null; readonly deadline: number } {
   if (current.startsWith("child:")) {
@@ -96,7 +83,7 @@ function stepAncestorOf(
     }
     return { next: link.id, deadline: link.deadline };
   }
-  if (current.startsWith("batch:") && hasBatchItemsTable(db)) {
+  if (current.startsWith("batch:")) {
     const slotRow = db
       .query<{ client: string; state: string }, [string]>("SELECT client, state FROM batch_items WHERE run=?")
       .get(current);
@@ -123,14 +110,12 @@ function stepAncestorOf(
 
 function ancestorCeilingOf(
   db: WorkflowStore["db"],
-  journal: ReturnType<typeof reactions>,
+  journal: ReactionStore,
   options: { readonly run: string },
 ): number {
   let deadline = Number.MAX_SAFE_INTEGER;
   let current: string | null = options.run;
-  const visited = new Set<string>();
-  while (current !== null && !visited.has(current)) {
-    visited.add(current);
+  while (current !== null) {
     const step = stepAncestorOf(db, journal, current);
     deadline = Math.min(deadline, step.deadline);
     current = step.next;

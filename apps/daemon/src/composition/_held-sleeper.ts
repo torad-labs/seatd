@@ -8,10 +8,10 @@ import { DEFAULT_HOLDING_LIMITS } from "#features/seats/held-terminals.service.t
 import { END_WAIT_MS, POLL_MS } from "./_real-scopes-daemon.ts";
 
 /*
- * A seat running a sleep in a terminal holder, on this host's real user manager, for the tests of its Stop once that
- * holder is lost (`seat-stop-holder-lost.integration.test.ts`) or silent
- * (`seat-stop-holder-silent.integration.test.ts`): its leader and program by their lives, what a Stop of it came to, and
- * the end of all the tests started.
+ * A seat running a sleep, on this host's real user manager, for the tests of its Stop before its wrapper asked for its
+ * scope (`seat-stop-entering.integration.test.ts`), and once its terminal holder is lost
+ * (`seat-stop-holder-lost.integration.test.ts`) or silent (`seat-stop-holder-silent.integration.test.ts`): its leader
+ * and program by their lives, what a Stop of it came to, and the end of all the tests started.
  */
 
 const SEAT = "held-1";

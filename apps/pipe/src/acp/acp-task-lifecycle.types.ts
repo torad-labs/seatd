@@ -54,8 +54,6 @@ interface TaskLifecycle {
   phase: LifecyclePhase;
   /** Why the command was left unconfirmed, so its later exit is not attributed to an interrupt that never came. */
   unconfirmedBy?: TurnEnding;
-  /** Desktop's row for the call. */
-  callRowId: string | undefined;
   /** Desktop's row for the task `agy` left of the call. */
   taskRowId: string | undefined;
   /** The second name `agy` gave the invocation when it left it running: `<conversation>/task-<step>`. */

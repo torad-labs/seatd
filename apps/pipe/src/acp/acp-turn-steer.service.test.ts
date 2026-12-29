@@ -3,7 +3,6 @@ import { updateOf } from "./_acp-fake-connection.ts";
 import {
   agyReads,
   BACKGROUND_TASK,
-  countOf,
   createSteerableAgy,
   emitReply,
   isReplayOf,
@@ -56,7 +55,7 @@ test("a message queued while a background command runs before agy replies steers
     queueFollowUp(world);
     await waitUntil(() => promptCalls(agy).length === 2);
     await Bun.sleep(SETTLE_MS);
-    const resultsWhileSteered = countOf(world.harness.emitted, (line) => line.type === "result");
+    const resultsWhileSteered = world.harness.emitted.filter((line) => line.type === "result").length;
     firstPrompt.resolve(END);
     await waitUntil(() => world.harness.emitted.some((line) => line.type === "result"));
     world.stdin.end();
@@ -68,12 +67,9 @@ test("a message queued while a background command runs before agy replies steers
       agy.calls.some((call) => call.method === "stop"),
       label,
     ).toBe(false);
-    expect(
-      countOf(world.harness.emitted, (line) => line.type === "result"),
-      label,
-    ).toBe(1);
+    expect(world.harness.emitted.filter((line) => line.type === "result").length, label).toBe(1);
     expect(sessionStates(world), label).toEqual(["running", "idle"]);
-    expect(countOf(world.harness.emitted, isReplayOf("u-2")), label).toBe(1);
+    expect(world.harness.emitted.filter(isReplayOf("u-2")).length, label).toBe(1);
     const told = world.harness.emitted
       .filter((line) => line.type === "command_lifecycle")
       .map((line) => `${String(line.state)} ${String(line.command_uuid)}`);
@@ -106,17 +102,19 @@ test("two peer messages a failed turn left unread are given again in order, the 
   firstPrompt.resolve(FAILED);
   await waitUntil(() => promptCalls(agy).length === STEERED_TWICE + 2, "both given again");
   again.resolve(END);
-  await waitUntil(() => countOf(world.harness.emitted, (line) => line.type === "result") === 2);
+  await waitUntil(() => world.harness.emitted.filter((line) => line.type === "result").length === 2);
   world.stdin.end();
   await world.running;
 
-  expect(countOf(world.harness.emitted, (line) => line.type === "result")).toBe(2);
+  expect(world.harness.emitted.filter((line) => line.type === "result").length).toBe(2);
   const given = promptCalls(agy).map((call) => JSON.stringify(call.prompt));
   expect(given.slice(STEERED_TWICE).map((prompt) => prompt.includes("First peer"))).toEqual([true, false]);
   expect(given.slice(STEERED_TWICE).map((prompt) => prompt.includes("Second peer"))).toEqual([false, true]);
-  expect(countOf(world.harness.emitted, (line) => line.type === "result" && line.is_error === true)).toBe(1);
-  expect(countOf(world.harness.emitted, isReplayOf("t-1"))).toBe(1);
-  expect(countOf(world.harness.emitted, isReplayOf("t-2"))).toBe(1);
+  expect(
+    world.harness.emitted.filter((line) => line.type === "result" && line.is_error === true).length,
+  ).toBe(1);
+  expect(world.harness.emitted.filter(isReplayOf("t-1")).length).toBe(1);
+  expect(world.harness.emitted.filter(isReplayOf("t-2")).length).toBe(1);
 });
 
 test("a peer message agy read and answered is not given again when agy fails after the turn ended at its reply", async () => {
@@ -132,55 +130,12 @@ test("a peer message agy read and answered is not given again when agy fails aft
   await waitUntil(() => promptCalls(agy).length === 2);
   agyReads(world, 2);
   await emitReply(world, "Waiting on the background worker.");
-  await waitUntil(() => countOf(world.harness.emitted, (line) => line.type === "result") === 1);
+  await waitUntil(() => world.harness.emitted.filter((line) => line.type === "result").length === 1);
   firstPrompt.resolve(FAILED);
   await Bun.sleep(UNSTEERED_WAIT_MS);
   world.stdin.end();
   await world.running;
 
   expect(promptCalls(agy)).toHaveLength(2);
-  expect(countOf(world.harness.emitted, isReplayOf("t-1"))).toBe(1);
-});
-
-test("a message sent for later stays queued until the turn ends", async () => {
-  const firstPrompt = Promise.withResolvers<AgentAnswer>();
-  const agy = createSteerableAgy(firstPrompt, () => END);
-  const world = await startTurn(agy, { firstPrompt });
-  world.stdin.push({
-    type: "user",
-    uuid: "u-2",
-    priority: "later",
-    message: { role: "user", content: "Also check linux" },
-  });
-  await Bun.sleep(UNSTEERED_WAIT_MS);
-  const promptsWhileWaiting = promptCalls(agy).length;
-  firstPrompt.resolve(END);
-  await waitUntil(() => countOf(world.harness.emitted, (line) => line.type === "result") === 2);
-  world.stdin.end();
-  await world.running;
-
-  expect(promptsWhileWaiting).toBe(1);
-  expect(promptCalls(agy)).toHaveLength(2);
-  expect(sessionStates(world)).toEqual(["running", "idle", "running", "idle"]);
-});
-
-test("a human message arriving while a turn runs steers immediately into agy without queueing", async () => {
-  const firstPrompt = Promise.withResolvers<AgentAnswer>();
-  const agy = createSteerableAgy(firstPrompt, () => END);
-  const world = await startTurn(agy, { firstPrompt });
-  world.stdin.push({
-    type: "user",
-    uuid: "human-1",
-    priority: "next",
-    message: { role: "user", content: "Steer me right in" },
-  });
-  await waitUntil(() => promptCalls(agy).length === 2);
-  firstPrompt.resolve(END);
-  await waitUntil(() => countOf(world.harness.emitted, (line) => line.type === "result") === 1);
-  world.stdin.end();
-  await world.running;
-
-  expect(promptCalls(agy)).toHaveLength(2);
-  expect(JSON.stringify(promptCalls(agy)[1]?.prompt)).toContain("Steer me right in");
-  expect(countOf(world.harness.emitted, isReplayOf("human-1"))).toBe(1);
+  expect(world.harness.emitted.filter(isReplayOf("t-1")).length).toBe(1);
 });

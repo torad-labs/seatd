@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
-import { buildProgram } from "@seatd/program/compiler";
+import { buildSource } from "@seatd/program/compiler";
+import { compileProgram, type Source } from "@seatd/program/reactions";
 import { SpawnedLoopStore } from "../src/adapters/sqlite/spawned-loops.sqlite.ts";
 import { WorkflowStore } from "../src/adapters/sqlite/workflows.sqlite.ts";
 import { simulateProgram } from "../src/composition/program-router.ts";
@@ -9,9 +10,8 @@ import {
   inspectStatuses,
   pruneAlphaBranch,
   restartTickAndSettleRoot,
-  waitSettledEndpoint,
 } from "./_living-organism-driver.ts";
-import { LIVING_ORGANISM_OBJECTIVE } from "./_living-organism-example-objective.ts";
+import { livingOrganismObjective } from "./_living-organism-example-objective.ts";
 import { buildMultiDayLoopOrganism } from "./_living-organism-loop-root.ts";
 import { runNoWakeBatchLoopSigkillDuringFirstSlot } from "./_living-organism-nowake-loop-restart.ts";
 import { buildOpenTopologyOrganism } from "./_living-organism-open.ts";
@@ -24,7 +24,7 @@ import {
 } from "./_living-organism-subprogram-verdicts.ts";
 import { runAllSyncRestartScenarios } from "./_living-organism-sync-restart.ts";
 import { buildWakeCrashOrganism, waitForSettledBeforeWake } from "./_living-organism-wake-crash.ts";
-import { isolated, LIMIT_MS } from "./_program-session.ts";
+import { isolated, LIMIT_MS, waitSettledEndpoint } from "./_program-session.ts";
 
 const LIVING_EXAMPLE = `${import.meta.dir}/../../../examples/programs/living-organism.ts`;
 const BUDGET_REFUSAL_RE = /budget/iu;
@@ -46,7 +46,7 @@ test(
     const session = await isolated(resources);
     const { daemon } = session;
     const { home, root } = daemon.place;
-    const { rootPlan, expectedRefusals } = await buildOpenTopologyOrganism(home);
+    const rootPlan = await buildOpenTopologyOrganism(home);
 
     await daemon.host.programs.run({
       id: "open-root",
@@ -63,7 +63,7 @@ test(
     expect(childRunId.startsWith("child:")).toBe(true);
     expect(readOpenChildVerdicts(root, childRunId)).toEqual({
       disposition: "success",
-      refusals: expectedRefusals,
+      refusals: FIVE_GRANT_PATTERNS.length,
       isReplayExact: true,
       grandReasons: FIVE_GRANT_PATTERNS,
       linkStates: ["returned"],
@@ -230,7 +230,8 @@ test(
 test(
   "the living-organism example compiles cleanly and simulates zero-LLM fast gate completion",
   async () => {
-    const plan = await buildProgram(LIVING_EXAMPLE, LIVING_ORGANISM_OBJECTIVE);
+    const source: Source = JSON.parse(JSON.stringify(await buildSource(LIVING_EXAMPLE)));
+    const plan = compileProgram(source, livingOrganismObjective(source));
     expect(plan).toMatchObject({ version: 2, name: "living-organism" });
 
     const cleanHistory = await simulateProgram(plan, {

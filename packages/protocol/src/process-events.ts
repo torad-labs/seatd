@@ -1,6 +1,7 @@
 import { isJsonObjectValue } from "./field-readers.ts";
 import { count, only } from "./fleet-fields.ts";
 import type { JsonObject, JsonValue } from "./json-value.types.ts";
+import { isPositive } from "./pipe-stream-fields.ts";
 import { malformed, ok, type ParseResult } from "./protocol-result.ts";
 import { parseWaitTimeout, WAIT_TIMEOUT_ARGUMENT } from "./waits.ts";
 
@@ -43,14 +44,10 @@ type ProcessEventsReply = Readonly<{
   events: readonly ToldProcess[];
 }>;
 
-function isPid(value: JsonValue | undefined): value is number {
-  return count(value) && value > 0;
-}
-
 function isRequest(args: JsonObject): args is JsonObject & ProcessEventsRequest {
   return (
     only(args, ["root", "watch", "after", WAIT_TIMEOUT_ARGUMENT]) &&
-    isPid(args.root) &&
+    isPositive(args.root) &&
     ((args.watch === undefined && args.after === undefined) ||
       (typeof args.watch === "string" && count(args.after)))
   );
@@ -76,7 +73,7 @@ function isCountOrNull(value: JsonValue | undefined): boolean {
 }
 
 function isTold(value: JsonValue): boolean {
-  if (!(isJsonObjectValue(value) && isPid(value.pid) && count(value.at))) {
+  if (!(isJsonObjectValue(value) && isPositive(value.pid) && count(value.at))) {
     return false;
   }
   if (value.kind === "exited") {

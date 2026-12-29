@@ -1,6 +1,7 @@
 import { chmodSync, linkSync, mkdirSync, readdirSync, renameSync, symlinkSync } from "node:fs";
 import { err, ok, type Result } from "@seatd/protocol/protocol-result";
-import { causeOf, type Entry, entryAt } from "./folder-entry.adapter.ts";
+import { messageOf } from "@seatd/protocol/thrown-error";
+import { type Entry, entryAt } from "./folder-entry.adapter.ts";
 import type { InstallRefusal } from "./install-folder.adapter.ts";
 
 /*
@@ -34,10 +35,11 @@ type Part = "file" | "executable" | "link";
  */
 function placingOrder(parts: ReadonlyMap<string, Part>): readonly string[] {
   const rank: Readonly<Record<Part, number>> = { file: 0, executable: 1, link: 2 };
-  return [...parts.keys()].sort(
-    (left, right) =>
-      rank[parts.get(left) ?? "file"] - rank[parts.get(right) ?? "file"] || left.localeCompare(right),
-  );
+  return [...parts]
+    .sort(
+      ([left, leftPart], [right, rightPart]) => rank[leftPart] - rank[rightPart] || left.localeCompare(right),
+    )
+    .map(([name]) => name);
 }
 
 /** Whether a build folder's entry is part of the build, left out, or a reason the whole build is refused. */
@@ -85,7 +87,7 @@ function modeOf(name: string): typeof LIBRARY_MODE | typeof PROGRAM_MODE {
   return PROGRAM_MODE;
 }
 
-/** Moves the parts from `from` into a new `next/` in `staging`, links made new, and gives each its mode. */
+/** Moves the parts from `from` into a new `next/` in `staging`, links made new. */
 function readyFrom(
   staging: string,
   input: {
@@ -119,7 +121,7 @@ function setModes(ready: ReadyBuild, parts: ReadonlyMap<string, Part>): void {
 function notReady(error: unknown): InstallRefusal {
   return {
     code: "INSTALL_FAILED",
-    reason: `the build cannot be made ready beside the installed one: ${causeOf(error)}; nothing was replaced`,
+    reason: `the build cannot be made ready beside the installed one: ${messageOf(error)}; nothing was replaced`,
   };
 }
 
@@ -150,7 +152,7 @@ async function unpackRelease(
   } catch (error: unknown) {
     return err({
       code: "RELEASE_INVALID",
-      reason: `the archive cannot be unpacked: ${causeOf(error)}; nothing was replaced`,
+      reason: `the archive cannot be unpacked: ${messageOf(error)}; nothing was replaced`,
     });
   }
   const from = archiveFolderIn(unpacked, input.archiveFolder);

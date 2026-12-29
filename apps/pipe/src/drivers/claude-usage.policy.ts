@@ -1,3 +1,4 @@
+import { isPositive, isWhole } from "@seatd/protocol/pipe-stream-fields";
 import { recordOf } from "../pipe/pipe-open-turn.policy.ts";
 
 interface Reading {
@@ -12,12 +13,8 @@ const CACHE_CREATED = "cache_creation_input_tokens";
 const SESSION = "session_id";
 const COST = "total_cost_usd";
 
-function isCount(value: unknown): value is number {
-  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
-}
-
 function positiveCount(value: unknown): number | undefined {
-  if (isCount(value) && value > 0) {
+  if (isPositive(value)) {
     return value;
   }
   return undefined;
@@ -32,7 +29,7 @@ function tokensOf(frame: Readonly<Record<string, unknown>>): number | undefined 
   const input = usage[INPUT];
   const output = usage[OUTPUT];
   const { [CACHE_READ]: read = 0, [CACHE_CREATED]: written = 0 } = usage;
-  if (!(isCount(input) && isCount(output) && isCount(read) && isCount(written))) {
+  if (!(isWhole(input) && isWhole(output) && isWhole(read) && isWhole(written))) {
     return undefined;
   }
   return positiveCount(input + output + read + written);

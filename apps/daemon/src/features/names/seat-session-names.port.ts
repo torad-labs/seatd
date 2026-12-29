@@ -6,7 +6,7 @@ export interface SessionNameRead {
 }
 
 /**
- * Each running seat's harness session, as the names that follow it see it (docs/architecture.md sections 2 to 4).
+ * Each running seat's harness session, as the names that follow it see it (docs/architecture.md).
  * Composition reads it from the seat's bound session, its harness profile's `sessions.name`, and the files the
  * harness keeps its names in.
  */
@@ -34,7 +34,7 @@ export interface SeatSessionNames {
   nameNewSession(seat: SeatName): void;
   /**
    * The name the standard gives the seat for a session `session`, `<project>-<worktree>-<session>` where the seat
-   * works, counted past every name another seat holds or answers to (docs/architecture.md section 1).
+   * works, counted past every name another seat holds or answers to (docs/architecture.md).
    */
   seatNameFor(seat: SeatName, session: string): Promise<SeatName | undefined>;
 }

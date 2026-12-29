@@ -1,7 +1,7 @@
 import type { CapAmounts } from "#kernel/seat-caps.ts";
 
 /**
- * A seat's own caps as its scope's properties take them (28-seat-groups.md): memory in bytes written as a size, a
+ * A seat's own caps as its scope's properties take them: memory in bytes written as a size, a
  * quota as a percent, and the rest as numbers. A cap the spawn did not ask for is absent, so the daemon's holds.
  */
 interface ScopeCaps {
@@ -37,5 +37,4 @@ function scopeCapsOf(asked: CapAmounts | undefined): ScopeCaps {
   return caps;
 }
 
-export type { ScopeCaps };
 export { scopeCapsOf };

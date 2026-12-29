@@ -1,4 +1,5 @@
 import { lstatSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { codeOf } from "../thrown-error.ts";
 import { replacePrivateFile, writePrivateFile } from "./private-file.ts";
 
 /*
@@ -30,13 +31,6 @@ interface Cut {
   readonly dir: string;
   readonly isPartWay: boolean;
   readonly atName: "nothing" | "whole" | "part";
-}
-
-function codeOf(cause: unknown): string | undefined {
-  if (cause instanceof Error && "code" in cause && typeof cause.code === "string") {
-    return cause.code;
-  }
-  return undefined;
 }
 
 async function write(path: string, size: number): Promise<void> {

@@ -1,4 +1,4 @@
-import { isPlainRecord } from "./pipe-child-seats.policy.ts";
+import { isJsonRecord } from "../acp/acp-json.policy.ts";
 import { topLevelTaskFrame } from "./pipe-task-roster.service.ts";
 
 /*
@@ -56,7 +56,7 @@ function createRunningWork(): RunningWork {
       }
       running = new Map();
       for (const task of frame.tasks) {
-        if (isPlainRecord(task) && typeof task.task_id === "string") {
+        if (isJsonRecord(task) && typeof task.task_id === "string") {
           running.set(task.task_id, wordsOf(task));
         }
       }

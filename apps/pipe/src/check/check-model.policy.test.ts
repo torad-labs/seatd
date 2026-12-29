@@ -1,9 +1,8 @@
 import { expect, test } from "bun:test";
 import { wireObject } from "../acp/acp-json.policy.ts";
 import type { JsonRecord } from "../acp/acp-json.types.ts";
-import { readAgentChecks } from "./check-data.policy.ts";
+import { CHECK as SHIPPED } from "./_check-agy-records.ts";
 import type { AgentCheck } from "./check-data.types.ts";
-import builtIn from "./check-defaults.json" with { type: "json" };
 import { nextPick } from "./check-model.policy.ts";
 import type { QuestionResult } from "./check-result.types.ts";
 import { runScenarios } from "./check-run.service.ts";
@@ -21,16 +20,9 @@ const CONDUCTOR = "claude-antigravity--gem-conductor";
 const OTHER = "claude-antigravity--gem-5-xenon";
 
 const CHECK: AgentCheck = {
-  ...readCheck(readAgentChecks({ builtIn, profiles: undefined }).checks.antigravity),
+  ...SHIPPED,
   launch: ["--agy", `--model=${ONE}`, "--effort=high"],
 };
-
-function readCheck(check: AgentCheck | undefined): AgentCheck {
-  if (check === undefined) {
-    throw new Error("the shipped check did not read");
-  }
-  return check;
-}
 
 function offering(models: readonly string[]): Observation {
   return listing(models.map((value) => ({ value, supportedEffortLevels: ["high", "low"] })));

@@ -1,11 +1,11 @@
-import { STRAY_PROGRAM, SYSTEM_SHELL_PROGRAM } from "@seatd/host/_stray-world";
+import { arrival, linesUntilReady, STRAY_PROGRAM, SYSTEM_SHELL_PROGRAM } from "@seatd/host/_stray-world";
 import type { ContainmentMembership } from "@seatd/host/containment-membership.port";
+import { createCryptoIdSource } from "@seatd/host/crypto-id-source.adapter";
 import { createCgroupMembership } from "@seatd/host/linux/cgroup-membership.adapter";
 import { createLinuxProcessFacts } from "@seatd/host/linux/process-facts.adapter";
+import { createMemoryLogger } from "@seatd/host/logger.memory";
 import type { Program, ScopeWorld, StartedProgram } from "#features/seats/seat-scopes.contract.ts";
 import type { ScopeLaunch, SeatScopes } from "#features/seats/seat-scopes.port.ts";
-import type { IdSource, TokenBytes } from "#kernel/id-source.port.ts";
-import { createMemoryLogger } from "#kernel/logger.memory.ts";
 import { runToText } from "./_process-runs.ts";
 import { rootTagOf } from "./seat-scope-units.ts";
 import { createSystemdScopeAdapter, type SystemdScopesDeps } from "./seat-scopes.adapter.ts";
@@ -17,8 +17,6 @@ import { createSystemdScopeAdapter, type SystemdScopesDeps } from "./seat-scopes
  * suites that use it register only where one answers.
  */
 
-const HEX_RADIX = 16;
-const HEX_DIGITS_PER_BYTE = 2;
 const MILLIS_PER_SECOND = 1000;
 /** The stop timeout the suite's scopes run under, and how much longer `systemctl stop` may take. */
 const STOP_TIMEOUT_SECONDS = 1;
@@ -36,33 +34,6 @@ const GONE_POLL_MS = 25;
 /** How long the host is given to end a program past a cap. */
 const HOST_ACTS_MS = 1500;
 const ROOT_SUFFIX_LENGTH = 8;
-
-const ids: IdSource = {
-  uuid: () => crypto.randomUUID(),
-  token: (bytes: TokenBytes) =>
-    Array.from(crypto.getRandomValues(new Uint8Array(bytes)), (byte) =>
-      byte.toString(HEX_RADIX).padStart(HEX_DIGITS_PER_BYTE, "0"),
-    ).join(""),
-};
-
-/** How long a process started through a second scope's launch may take to arrive in it, and how often it is looked for. */
-const ARRIVAL_MS = 20_000;
-const ARRIVAL_LOOK_MS = 25;
-
-/** Waits until `pid` is inside scope `id`, as a launch with a wrapper places it a moment after it starts. */
-async function arrival(
-  membership: ContainmentMembership,
-  placed: { readonly id: string; readonly pid: number; readonly until: number },
-): Promise<void> {
-  if (membership.membership({ id: placed.id, leader: placed.pid }, placed.pid) === "inside") {
-    return;
-  }
-  if (performance.now() > placed.until) {
-    throw new Error(`process ${placed.pid} never arrived in ${placed.id}`);
-  }
-  await Bun.sleep(ARRIVAL_LOOK_MS);
-  await arrival(membership, placed);
-}
 
 /** The argv of the kinds every containment's world starts alike: the stray program's, and the host's own shell. */
 function sharedArgv(program: Program): readonly string[] | undefined {
@@ -117,24 +88,9 @@ function programArgv(program: Program): readonly string[] {
   return ["/bin/sh", "-c", "sleep 600 & echo $!; echo ready; wait"];
 }
 
-/** The lines a program printed up to its `ready`. */
-async function linesUntilReady(subprocess: Bun.Subprocess<"ignore", "pipe", "ignore">): Promise<string[]> {
-  const reader = subprocess.stdout.getReader();
-  let seen = "";
-  while (!seen.split("\n").includes("ready")) {
-    const chunk = await reader.read();
-    if (chunk.done) {
-      throw new Error(`the scoped program ended before it was ready, having printed '${seen}'`);
-    }
-    seen += new TextDecoder().decode(chunk.value);
-  }
-  reader.releaseLock();
-  return seen.split("\n");
-}
-
 function scopesOf(root: string, overrides: Partial<SystemdScopesDeps> = {}): SeatScopes {
   return createSystemdScopeAdapter({
-    ids,
+    ids: createCryptoIdSource(),
     logger: createMemoryLogger(),
     root: { tag: rootTagOf(root), isDefault: false },
     isUncappedAllowed: false,
@@ -163,15 +119,24 @@ async function startScoped(
     stderr: "ignore",
   });
   world.started.push({ scope: launch.scope, subprocess });
-  const [child, ...strays] = (await linesUntilReady(subprocess)).filter(
-    (line) => line !== "" && line !== "ready",
-  );
+  const [child = 0, ...strays] = await linesUntilReady(subprocess);
   if (program.kind === "nests") {
     world.started.push({ scope: program.inner.scope, subprocess });
-    const until = performance.now() + ARRIVAL_MS;
-    await arrival(world.membership, { id: program.inner.scope, pid: Number(child), until });
+    await arrival(world.membership, { id: program.inner.scope, pid: child });
   }
-  return { leader: subprocess.pid, child: Number(child), strays: strays.map(Number) };
+  return { leader: subprocess.pid, child, strays };
+}
+
+/** Kills and stops every scope a world started, and waits for the processes it started in them. */
+async function endScopes(started: Started): Promise<void> {
+  await Promise.all(
+    started.map(async ({ scope, subprocess }): Promise<void> => {
+      await runToText(["systemctl", "--user", "kill", "--signal=SIGKILL", scope]);
+      await runToText(["systemctl", "--user", "stop", scope]);
+      subprocess.kill("SIGKILL");
+      await subprocess.exited;
+    }),
+  );
 }
 
 /** A world over real scopes; `failingTools` is a folder whose systemctl fails, for the scan that cannot answer. */
@@ -213,17 +178,9 @@ function realScopeWorld(failingTools: string): ScopeWorld {
       return facts.fact(leader).kind === "known";
     },
     now: (): number => performance.now(),
-    end: async (): Promise<void> => {
-      await Promise.all(
-        started.map(async ({ scope, subprocess }): Promise<void> => {
-          await runToText(["systemctl", "--user", "kill", "--signal=SIGKILL", scope]);
-          await runToText(["systemctl", "--user", "stop", scope]);
-          subprocess.kill("SIGKILL");
-          await subprocess.exited;
-        }),
-      );
-    },
+    end: () => endScopes(started),
   };
 }
 
-export { linesUntilReady, programArgv, realScopeWorld, scopesOf };
+export type { Started };
+export { endScopes, programArgv, realScopeWorld, scopesOf };

@@ -9,12 +9,10 @@ import { type LauncherIdentity, launcherFlagsOf } from "../acp/acp-launcher-iden
 import {
   type InitialProgram,
   initialActiveSwitchOf,
-  initialProgramOf,
+  launchedProgramOf,
   modelOfArgs,
   returnArgs,
   translatorArgvOf,
-  withResume,
-  withSessionId,
 } from "./pipe-model-switch.policy.ts";
 import { withPermissionMode } from "./pipe-permission-mode.policy.ts";
 
@@ -145,15 +143,7 @@ function plannedArgvOf(
   },
 ): readonly string[] {
   const switches = modelSwitchesOf(plan);
-  const [firstSwitch] = switches;
-  if (firstSwitch === undefined) {
-    return [...plan.argv, ...options.extraSuffix];
-  }
-  const initial = initialProgramOf({
-    executable: options.executable,
-    args: options.args,
-    standInFlag: firstSwitch.standInFlag,
-  });
+  const initial = launchedProgramOf(switches, options);
   const matched: PipeModelSwitch | undefined = switchForModel(switches, modelOfArgs(options.args));
   if (initial.isTranslating || matched === undefined) {
     return [...plan.argv, ...options.extraSuffix];
@@ -173,16 +163,7 @@ function isNativeDesktopProgram(input: {
   readonly plan: PipeSpawnResult;
 }): boolean {
   const switches = modelSwitchesOf(input.plan);
-  const [first] = switches;
-  if (first === undefined) {
-    return true;
-  }
-  const initial = initialProgramOf({
-    executable: input.executable,
-    args: input.args,
-    standInFlag: first.standInFlag,
-  });
-  return initialActiveSwitchOf(switches, initial) === undefined;
+  return initialActiveSwitchOf(switches, launchedProgramOf(switches, input)) === undefined;
 }
 
 /** `args` without `ending` when they end with it. */
@@ -202,11 +183,12 @@ function replacementArgvOf(
     readonly sessionId: string | undefined;
     /** The mode the session moved to since the first launch, by Desktop's word or the program's, when it moved. */
     readonly permissionMode: string | undefined;
-    /** The one-time bypass arguments the first launch ended with (docs/architecture.md section 3), when it had any. */
+    /** The one-time bypass arguments the first launch ended with, when it had any. */
     readonly firstLaunchSuffix: readonly string[];
   },
   target: {
-    readonly model: string;
+    /** The model it is started on; none leaves the one the saved argv names. */
+    readonly model: string | undefined;
     readonly nextSwitch: PipeModelSwitch | undefined;
     readonly isFreshSession: boolean;
   },
@@ -226,49 +208,6 @@ function replacementArgvOf(
     return translatorArgvOf({
       wrapper,
       settings: nextSwitch,
-      plainExecutable: initial.plainExecutable,
-      args,
-    });
-  }
-  return [...wrapper, initial.plainExecutable, ...args];
-}
-
-/** Builds rollback argv for the previous program when starting a model-switch replacement fails. */
-function rollbackArgvOf(
-  launch: Parameters<typeof replacementArgvOf>[0],
-  target: {
-    readonly model: string | undefined;
-    readonly previousSwitch: PipeModelSwitch | undefined;
-    readonly isFreshSession: boolean;
-  },
-): readonly string[] {
-  if (target.model !== undefined) {
-    return replacementArgvOf(launch, {
-      model: target.model,
-      nextSwitch: target.previousSwitch,
-      isFreshSession: target.isFreshSession,
-    });
-  }
-  const { wrapper, initial, sessionId } = launch;
-  let { plainArgs } = initial;
-  if (launch.permissionMode !== undefined) {
-    plainArgs = withoutEnding(plainArgs, launch.firstLaunchSuffix);
-  }
-  let args = [...plainArgs];
-  if (sessionId !== undefined) {
-    if (target.isFreshSession) {
-      args = withSessionId(args, sessionId);
-    } else {
-      args = withResume(args, sessionId);
-    }
-  }
-  if (launch.permissionMode !== undefined) {
-    args = withPermissionMode(args, launch.permissionMode);
-  }
-  if (target.previousSwitch !== undefined) {
-    return translatorArgvOf({
-      wrapper,
-      settings: target.previousSwitch,
       plainExecutable: initial.plainExecutable,
       args,
     });
@@ -299,7 +238,6 @@ export {
   nativeAdapterOf,
   notFoundTextOf,
   replacementArgvOf,
-  rollbackArgvOf,
   usesAgyMode,
   withLauncherFlags,
   wrapperOf,

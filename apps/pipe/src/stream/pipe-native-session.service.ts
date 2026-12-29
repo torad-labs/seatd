@@ -1,11 +1,11 @@
 import type { AdapterFact, Fields } from "@seatd/protocol/pipe-interfaces.types";
 import type { TranslatorAction } from "@seatd/protocol/pipe-translators.types";
+import { messageOf } from "@seatd/protocol/thrown-error";
 import { CATALOG } from "../drivers/claude-catalog.policy.ts";
 import { claudeWire } from "../drivers/claude-stream-adapter.service.ts";
 import { Lines, textReader } from "../drivers/pipe-lines.policy.ts";
-import { describeError } from "../pipe/pipe-relay-framing.policy.ts";
 import type { PipeChild, PipeRunDeps } from "../pipe/pipe-run.types.ts";
-import { runUntilDone } from "../pipe/pipe-stream-drain.service.ts";
+import { eachRow } from "../pipe/pipe-stream-drain.service.ts";
 import { nativeDesktop } from "../translators/native-desktop.service.ts";
 import type { TranslatorSession } from "../translators/pipe-translator.port.ts";
 import { openTranslator } from "../translators/pipe-translator.service.ts";
@@ -58,7 +58,7 @@ class NativeSession {
   async open(): Promise<TranslatorSession> {
     const { owner, source } = this.launch;
     const { adapter } = this.wire;
-    const opened = await openTranslator(
+    const { session } = await openTranslator(
       nativeDesktop((frame) => this.control(frame)),
       {
         source,
@@ -68,11 +68,8 @@ class NativeSession {
         catalog: adapter.catalog,
       },
     );
-    if (!opened.ok) {
-      throw new Error(opened.negotiation.reason);
-    }
     await adapter.driver.initialize(this.generation);
-    return opened.session;
+    return session;
   }
 
   control(frame: Fields): void {
@@ -92,7 +89,7 @@ class NativeSession {
     }
     this.isIncomplete = true;
     this.launch.stream?.publish(
-      { kind: "gap", stream: "journal", reason: "adapter-stopped", detail: describeError(error) },
+      { kind: "gap", stream: "journal", reason: "adapter-stopped", detail: messageOf(error) },
       { child: this.generation },
     );
   }
@@ -148,17 +145,12 @@ class NativeSession {
         { child: this.generation },
       );
     }
-    await runUntilDone(0, async (index) => {
-      const line = lines[index];
-      if (line === undefined) {
-        return { kind: "done" };
-      }
+    await eachRow(lines, async (line) => {
       const { actions } = await session.onClient(line);
       const [message] = actions;
       if (message !== undefined) {
         await this.dispatch(message);
       }
-      return { kind: "continue", next: index + 1 };
     });
     return this.answers.splice(0);
   }

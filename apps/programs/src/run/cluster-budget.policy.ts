@@ -1,5 +1,5 @@
 import { clustersForAction } from "@seatd/program/reactions";
-import { cancelAllAwakeables, drainFinalizers } from "./finalizer.policy.ts";
+import { released } from "./finalizer.policy.ts";
 import type { RequestCut } from "./proposal-issue.policy.ts";
 import type { Admission, Cut, Entry } from "./reactions.types.ts";
 
@@ -14,13 +14,10 @@ function restoreWindow(cut: Cut): Cut {
 
 function exhausted(admission: Admission, cut: Cut, priorFinalizers: Cut["finalizers"]): Cut {
   const { request: _request, ...rest } = restoreWindow(cut);
-  // This acquisition never reached the outbox. Only earlier owners need cleanup.
-  const finalizers = drainFinalizers(priorFinalizers ?? cut.finalizers);
-  const awakeables = cancelAllAwakeables(cut.awakeables);
   return {
     ...rest,
-    ...(finalizers && { finalizers }),
-    ...(awakeables && { awakeables }),
+    // This acquisition never reached the outbox. Only earlier owners need cleanup.
+    ...released({ ...cut, ...(priorFinalizers && { finalizers: priorFinalizers }) }),
     remaining: cut.remaining + 1,
     disposition: "exhausted",
     phase: "closed",

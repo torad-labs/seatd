@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import type { Workspace } from "@seatd/protocol/workspace.types";
 import { workspaceWithSeatRenamed } from "./workspace-panes.service.ts";
 
-/** A renamed seat's workspace panes follow it (33-session-names.md section 5). */
+/** A renamed seat's workspace panes follow it. */
 
 const REVISION = 3;
 

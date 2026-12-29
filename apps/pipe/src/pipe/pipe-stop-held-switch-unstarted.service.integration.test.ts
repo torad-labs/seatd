@@ -11,7 +11,7 @@ import {
   typed,
 } from "./_pipe-clear-scene.ts";
 import { until } from "./_pipe-scene.ts";
-import { answersTo, resultsFor } from "./_pipe-switch-answer-scene.ts";
+import { answersTo, NEXT, NEXT_WORDS, resultsFor } from "./_pipe-switch-answer-scene.ts";
 
 /*
  * A Stop while a model switch is in progress and the translator before it holds a message `agy` has not been given
@@ -29,8 +29,6 @@ const FIRST_WORDS = "Run the brief.";
 const FIRST = typed(FIRST_WORDS, "", "first-1");
 /** What the translator answers a message it holds that `agy` was never given: a stopped result (#159). */
 const FIRST_STOPPED = `{"type":"result","subtype":"success","is_error":false,"session_id":"${OLD_ID}","user_message_uuid":"first-1","result":"stopped","stop_reason":"cancelled"}`;
-const NEXT_WORDS = "What next?";
-const NEXT = typed(NEXT_WORDS, "", "next-1");
 const FIRST_RUNNING = `{"type":"system","subtype":"session_state_changed","state":"running","session_id":"${OLD_ID}"}`;
 const FIRST_IDLE = `{"type":"system","subtype":"session_state_changed","state":"idle","session_id":"${OLD_ID}"}`;
 const FIRST_RESULT = `{"type":"result","subtype":"success","is_error":false,"session_id":"${OLD_ID}","user_message_uuid":"first-1","result":"stopped"}`;

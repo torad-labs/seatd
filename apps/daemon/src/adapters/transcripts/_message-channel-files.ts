@@ -15,17 +15,12 @@ interface Inbox {
   readonly frames: string[];
 }
 
-/** The host's own machine facts, its platform's adapter. */
-function hostMachine(): HostFacts {
+/** The pid space this host's records name (HostFacts' `pidDomain`), which the daemon gives its message channels. */
+function hostPidDomain(): string | undefined {
   return ofThisPlatform({
     linux: (): HostFacts => createLinuxHostFacts(),
     darwin: (): HostFacts => createDarwinHostFacts(),
-  })();
-}
-
-/** The pid space this host's records name (HostFacts' `pidDomain`), which the daemon gives its message channels. */
-function hostPidDomain(): string | undefined {
-  return hostMachine().pidDomain();
+  })().pidDomain();
 }
 
 function register(records: string, pid: number, sessionId: string, socketPath: string): void {

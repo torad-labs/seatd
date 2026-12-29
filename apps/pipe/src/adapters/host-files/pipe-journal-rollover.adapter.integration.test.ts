@@ -22,9 +22,7 @@ test("a journal goes on in new files and reads as one, from any place in it", as
     expect(outputs(all)).toEqual(lines);
     expect(all.map((frame) => frame.seq)).toEqual(all.map((_, index) => index + 1));
     const middle = all.at(LINES / 2);
-    expect(journal.range(middle?.seq ?? 0, middle?.seq ?? 0)).toEqual(
-      [middle].filter((it) => it !== undefined),
-    );
+    expect([...journal.from(middle?.seq ?? 0)]).toEqual(all.slice(LINES / 2));
     expect(journal.seal(0).ok).toBe(true);
     opened.close();
     expect(filesOf(directory).length).toBeGreaterThan(2);
@@ -79,7 +77,7 @@ test("a journal over its budget loses its oldest files, and what is left can sti
 test("frames the disk does not take still reach live readers, and the journal says what it lacks", async () => {
   await inFolder((root) => {
     const directory = `${root}/journal`;
-    let failure: { reason: string; isPersistent: boolean } | undefined;
+    let failure: string | undefined;
     const opened = openPipeJournalFiles({
       directory,
       isRequired: false,
@@ -87,14 +85,11 @@ test("frames the disk does not take still reach live readers, and the journal sa
     });
     const { journal } = opened;
     const live: PipeStreamV2Frame[] = [];
-    journal.subscribe(
-      { kind: "after", cursorSeq: 0 },
-      { onFrame: (frame: PipeStreamV2Frame): boolean => live.push(frame) > 0 },
-    );
+    journal.subscribe(0, { onFrame: (frame: PipeStreamV2Frame): boolean => live.push(frame) > 0 });
     const say = (text: string): boolean =>
       journal.append({ kind: "output", descriptor: "stdout", text }, CHILD).ok;
     expect(say("kept\n")).toBe(true);
-    failure = { reason: "ENOSPC", isPersistent: true };
+    failure = "ENOSPC";
     expect(say("lost 1\n")).toBe(true);
     expect(say("lost 2\n")).toBe(true);
     expect(journal.canAdmitInput()).toBe(true);
@@ -121,19 +116,16 @@ test("a journal whose end the disk does not take ends for its live readers all t
     const opened = openPipeJournalFiles({
       directory: `${root}/journal`,
       isRequired: false,
-      failAppend: () => ({ reason: "ENOSPC", isPersistent: true }),
+      failAppend: () => "ENOSPC",
     });
     let hasEnded = false;
     const live: PipeStreamV2Frame[] = [];
-    opened.journal.subscribe(
-      { kind: "after", cursorSeq: 0 },
-      {
-        onFrame: (frame: PipeStreamV2Frame): boolean => live.push(frame) > 0,
-        onEnd(): void {
-          hasEnded = true;
-        },
+    opened.journal.subscribe(0, {
+      onFrame: (frame: PipeStreamV2Frame): boolean => live.push(frame) > 0,
+      onEnd(): void {
+        hasEnded = true;
       },
-    );
+    });
     opened.journal.append({ kind: "output", descriptor: "stdout", text: "said\n" }, CHILD);
     opened.journal.seal(0);
     opened.close();

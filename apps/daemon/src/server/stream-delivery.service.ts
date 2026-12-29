@@ -6,7 +6,7 @@ import {
 } from "@seatd/protocol/frame-builders";
 import type { JsonObject } from "@seatd/protocol/json-value.types";
 import type { DeliveryOutcome, SeatEvent, SeatExitNotice } from "#features/events/event.types.ts";
-import { signalNumberOf } from "#features/seats/seat-signal.policy.ts";
+import { signalNumberOf } from "#features/seats/seat-signal-number.service.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import type {
   ActiveStream,
@@ -49,8 +49,7 @@ function exitFrameFor(flavor: SeatStreamFlavor, seat: SeatName, exit: SeatExitNo
 /**
  * A subscriber's notification is counted like output, so a subscriber that stops reading diverges
  * and drops its notifications until it drains, and never grows the connection's queue to the cap
- * that destroys it with every stream it carries. The legacy pauses a backed-up subscriber the same
- * way and keeps the connection (`server/SocketServer.kt:1234-1244`).
+ * that destroys it with every stream it carries.
  */
 function deliverOutput(ctx: ConnectionContext, stream: SeatStream, bytes: Uint8Array): DeliveryOutcome {
   if (stream.flavor.kind === "viewport" || stream.isDroppingOutput) {
@@ -61,7 +60,7 @@ function deliverOutput(ctx: ConnectionContext, stream: SeatStream, bytes: Uint8A
   }
   const encoded = encodeOutputFrames(stream.label, stream.decoder.decode(bytes, { stream: true }));
   if (!encoded.ok) {
-    destroyForLimit(ctx, "frameSize");
+    destroyForLimit(ctx);
     return "queued";
   }
   for (const frame of encoded.value) {
@@ -128,8 +127,6 @@ function resyncThenReport(ctx: ConnectionContext, stream: SeatStream): void {
   }
   // The resync was attempted: divergence is over even when the paint itself failed, and
   // the cleared digest lets the next revision repaint. Report without painting again.
-  stream.shouldResyncPaint = false;
-  stream.shouldReportDrain = false;
   ctx.features.events.observerDrained(stream.seat, stream);
 }
 

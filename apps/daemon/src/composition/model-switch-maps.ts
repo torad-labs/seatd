@@ -22,13 +22,7 @@ function keyOf(look: MapFileLook): string {
   return JSON.stringify(look);
 }
 
-function readOf(files: HarnessMapFiles, path: AbsolutePath, look: MapFileLook): DesktopHarnessMapRead {
-  if (look.kind === "absent") {
-    return ABSENT;
-  }
-  if (look.kind === "unreadable") {
-    return { kind: "unusable", reason: `could not be read: ${look.reason}` };
-  }
+function readOf(files: HarnessMapFiles, path: AbsolutePath): DesktopHarnessMapRead {
   const read = files.read(path);
   if (read.kind === "absent") {
     return ABSENT;
@@ -55,7 +49,7 @@ function lookedAt(files: HarnessMapFiles, path: string, before: HeldMap | undefi
   if (before?.key === key) {
     return undefined;
   }
-  return { key, read: readOf(files, absolute.value, look) };
+  return { key, read: readOf(files, absolute.value) };
 }
 
 export type { HeldMap };

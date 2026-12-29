@@ -27,14 +27,14 @@ interface Buffered<Event> {
  * One consumer at a time. A second concurrent iterator would take the first one's place.
  */
 class EventQueue<Event> {
-  readonly #limits: EventQueueLimits | undefined;
+  readonly #limits: EventQueueLimits;
   readonly #buffered: Buffered<Event>[] = [];
   #bufferedWeight = 0;
   #waiting: ((event: Event | undefined) => void) | undefined;
   #isEnded: boolean;
   #consumer = 0;
 
-  constructor(limits?: EventQueueLimits) {
+  constructor(limits: EventQueueLimits) {
     this.#limits = limits;
     this.#isEnded = false;
   }
@@ -74,11 +74,8 @@ class EventQueue<Event> {
   }
 
   #wouldOverflow(weight: number): boolean {
-    const limits = this.#limits;
-    if (limits === undefined) {
-      return false;
-    }
-    return this.#buffered.length + 1 > limits.maxEvents || this.#bufferedWeight + weight > limits.maxWeight;
+    const { maxEvents, maxWeight } = this.#limits;
+    return this.#buffered.length + 1 > maxEvents || this.#bufferedWeight + weight > maxWeight;
   }
 
   #take(): Event | undefined {

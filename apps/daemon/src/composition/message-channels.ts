@@ -197,15 +197,6 @@ function selectRoute(deps: MessageChannelDeps, message: ChannelMessage): Selecte
   return selected;
 }
 
-function escapedReceipt(
-  receipt: { readonly text: string; readonly at: number } | undefined,
-): { readonly text: string; readonly at: number } | undefined {
-  if (receipt === undefined) {
-    return undefined;
-  }
-  return { ...receipt, text: peerTranscriptText(receipt.text) };
-}
-
 function readyChannelMessage(
   deps: MessageChannelDeps,
   selected: Exclude<SelectedPeer, { readonly kind: "refused" }>,
@@ -216,7 +207,6 @@ function readyChannelMessage(
     readonly reservedAt: number;
   },
 ): PreparedMessage {
-  let used = false;
   let sessionId: string;
   if (selected.kind === "pipe") {
     ({ sessionId } = selected);
@@ -227,10 +217,6 @@ function readyChannelMessage(
     kind: "ready",
     target: { sessionId },
     send: async (): Promise<MessageChannelOutcome> => {
-      if (used) {
-        return { kind: "refused", reason: "native reservation was already used" };
-      }
-      used = true;
       let outcome: MessageChannelOutcome;
       if (selected.kind === "pipe" && deps.pipeInputs !== undefined) {
         outcome = await sendOverPipe(deps.pipeInputs, context.recipient, { fallback: selected });
@@ -251,10 +237,6 @@ function createMessageChannels(deps: MessageChannelDeps): MessageChannel {
   const sender = createClaudePeerSender();
   const pacer = createChannelPacer(deps.clock.now());
   return {
-    // A terminal seat is typed into, a person's own turn (29-native-messaging.md). A pipe seat has no terminal,
-    // so its program's own inbox, the protocol its profile names, is how a message reaches it (docs/architecture.md).
-    supports: (seat: SeatName): boolean =>
-      deps.isPipeSeat(seat) && deps.harnessOf(seat)?.messageChannel === "claudePeer",
     prepare: (
       message: ChannelMessage,
       outstanding: number,
@@ -279,7 +261,7 @@ function createMessageChannels(deps: MessageChannelDeps): MessageChannel {
         !pacer.reserve(selected.key, peerTranscriptText(message.text), {
           now: reservedAt,
           limits,
-          receipt: escapedReceipt(receipt),
+          receipt: receipt && { ...receipt, text: peerTranscriptText(receipt.text) },
         })
       ) {
         return { kind: "deferred" };

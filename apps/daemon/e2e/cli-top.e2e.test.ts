@@ -32,7 +32,7 @@ const SPARK = /[▁▂▃▄▅▆▇█]/gu;
 const PERCENT = /\d(?:\.\d)?%/u;
 const INJECTED = "\u001b]0;top-pwn\u0007";
 const GONE = /lost the daemon|not answering/u;
-/** The seats are swept to unknown before the tests, and the header counts those apart from working (20701b11). */
+/** The seats are swept to unknown before the tests, and the header counts those apart from working. */
 const TOTALS = /3 seats: \d working, \d idle, \d waiting, 3 unknown, \d exited/u;
 /** A group's memory as `seatd groupStatus` draws it: the bar against its caps, then 192M of its 8G max and 6G high. */
 const GROUP_MEMORY = /memory\s+[█░╎┃]+\s+192M of 8G max · high 6G/u;
@@ -123,17 +123,9 @@ describe("what it shows", () => {
     const text = await pty.until("the seats", showsSeats);
     expect(pty.isAlternate()).toBe(true);
     expect(text).toMatch(TOTALS);
-    const [gadgets, develop, bee, widgets, main, ant] = [
-      "acme/gadgets",
-      "develop",
-      " bee ",
-      "acme/widgets",
-      "main",
-      " ant ",
-    ].map((needle) => rowOf(pty, needle));
-    expect([gadgets, develop, bee, widgets, main, ant]).toEqual(
-      [...[gadgets, develop, bee, widgets, main, ant]].toSorted((a = 0, b = 0) => a - b),
-    );
+    const needles = ["acme/gadgets", "develop", " bee ", "acme/widgets", "main", " ant "];
+    const rows = needles.map((needle) => rowOf(pty, needle));
+    expect(rows).toEqual(rows.toSorted((a, b) => a - b));
     expect(lineOf(pty, " ant ")).toMatch(STRIP);
     await press(pty, "g", "g");
     await pty.until(
@@ -263,7 +255,6 @@ describe("a daemon that reports less", () => {
       expect(lineOf(pty, " cat ")).not.toMatch(STRIP);
       expect(lineOf(pty, " cat ")).not.toMatch(PERCENT);
       expect(pty.raw()).not.toContain(INJECTED.slice(0, -1));
-      expect(served.verbs().map((frame) => frame.verb)).not.toContain("seatUsage");
     } finally {
       await served.close();
     }

@@ -1,4 +1,4 @@
-/** Stands in an argv for the harness session it resumes, which no verb answers (docs/cli-reference.md section 5). */
+/** Stands in an argv for the harness session it resumes, which no verb answers. */
 const SESSION_STAND_IN = "{session}";
 
 /** The argv the verbs show of a launch: the session it resumes is written as `{session}` wherever it appears. */

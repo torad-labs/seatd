@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { taskRowId } from "./_acp-fake.ts";
+import { listedRowsOf } from "./_acp-stop-frames.ts";
 import {
   beganStep,
   endsOf,
@@ -7,7 +8,6 @@ import {
   type Line,
   loggedOf,
   messageStep,
-  runningRows,
   STRANGER,
   TASK_A,
   taskFrames,
@@ -32,7 +32,7 @@ const SCHEDULED_STEPS = 2;
 type Scene = Awaited<ReturnType<typeof twoAlikeTasks>>;
 
 function runningSchedules(scene: Scene): readonly string[] {
-  const rows = runningRows(scene.emitted);
+  const rows = listedRowsOf(scene.emitted);
   return [TIMER.name, CRON.name, TASK_A].filter((name) => rows.includes(taskRowId(scene.emitted, name)));
 }
 
@@ -127,7 +127,7 @@ test("a firing read before its timer is known ends the timer when it appears, an
     expect(subtypes(LATE_TIMER.name)).toEqual(["task_started", "task_notification"]);
     expect(endsOf(scene.emitted, LATE_TIMER.name)).toEqual(["completed"]);
     expect(subtypes(LATE_CRON.name)).toEqual(["task_started"]);
-    expect(runningRows(scene.emitted).includes(taskRowId(scene.emitted, LATE_CRON.name))).toBe(true);
+    expect(listedRowsOf(scene.emitted).includes(taskRowId(scene.emitted, LATE_CRON.name))).toBe(true);
   } finally {
     await scene.end();
   }

@@ -11,7 +11,7 @@ import {
 import type { DiskFlush } from "../adapters/host-files/durable-files.adapter.ts";
 import type { Output } from "../cli/cli-environment.types.ts";
 import type { UpgradeMode } from "../cli/upgrade-command.policy.ts";
-import { PLAIN_LOOKS } from "../style/look.policy.ts";
+import { PLAIN_LOOKS } from "../style/_plain-look.ts";
 import { upgradeCommand } from "./upgrade.handler.ts";
 
 /*
@@ -142,7 +142,7 @@ async function releaseServer(
 }
 
 /** A fresh home: an installed folder of an older build, whose seatd-holder is a copy, as an older hand install made. */
-function newHome(says: BuildSays = {}): {
+function newHome(): {
   readonly home: string;
   readonly installed: string;
   readonly root: string;
@@ -151,7 +151,7 @@ function newHome(says: BuildSays = {}): {
   folders.push(home);
   const installed = `${home}/lib/seatd`;
   makeInstalled(installed, {
-    executable: buildScript(OLD_BUILD, says),
+    executable: buildScript(OLD_BUILD),
     library: `library ${OLD_BUILD}`,
     copies: ["seatd-holder"],
   });
@@ -233,15 +233,11 @@ async function upgrade(input: {
 }
 
 /** What a folder holds with the build of `version` installed in it, every applet a link. */
-function installedBuild(
-  version: string,
-  says: BuildSays = RELEASE_SAYS,
-  applets: readonly string[] = APPLETS,
-): Readonly<Record<string, string>> {
+function installedBuild(version: string, says: BuildSays = RELEASE_SAYS): Readonly<Record<string, string>> {
   return {
     "/libseatd_screen.so": `file 644: library ${version}`,
     "/seatd": `file 755: ${buildScript(version, says)}`,
-    ...Object.fromEntries(applets.map((applet) => [`/${applet}`, "link -> seatd"])),
+    ...Object.fromEntries(APPLETS.map((applet) => [`/${applet}`, "link -> seatd"])),
   };
 }
 
@@ -281,5 +277,6 @@ export {
   PLATFORM,
   RELEASE_SAYS,
   releaseServer,
+  run,
   upgrade,
 };

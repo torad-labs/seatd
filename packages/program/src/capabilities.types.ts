@@ -1,4 +1,5 @@
 import { cap as capabilities } from "./bindings.ts";
+import { actionsOf as capabilityActions } from "./capability-actions.policy.ts";
 import type { KeyedScopeSpec } from "./capability-data.types.ts";
 import {
   type SubprogramOperations,
@@ -6,6 +7,7 @@ import {
   SUBPROGRAM_OPERATIONS as subprogramOperations,
 } from "./subprogram-binding.policy.ts";
 
+const actionsOf: typeof capabilityActions = capabilityActions;
 const cap: typeof capabilities = capabilities;
 const SUBPROGRAM_ADAPTER: typeof subprogramAdapter = subprogramAdapter;
 const SUBPROGRAM_OPERATIONS: SubprogramOperations = subprogramOperations;
@@ -41,4 +43,4 @@ export type {
   StreamCapability,
 } from "./capability-data.types.ts";
 export type { SubprogramOperations, SubprogramOptions } from "./subprogram-binding.policy.ts";
-export { cap, SUBPROGRAM_ADAPTER, SUBPROGRAM_OPERATIONS, scope };
+export { actionsOf, cap, SUBPROGRAM_ADAPTER, SUBPROGRAM_OPERATIONS, scope };

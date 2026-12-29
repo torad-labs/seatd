@@ -6,6 +6,7 @@ import {
   edgeOf,
   envOf,
   HANDOFF_DIR,
+  nextTurn,
   SIGKILL_EXIT,
   SIGTERM_EXIT,
   UNCLAIMED_EXIT,
@@ -19,11 +20,6 @@ import { KILL_GIVE_UP_TICKS, TERM_ESCALATE_TICKS } from "./pipe-escape-watch.ser
 const PROGRAM_EXIT_255 = 255;
 const SIGINT_EXIT = 130;
 const TERM_TO_CHILD: { pid: number; signal: string } = { pid: CHILD_PID, signal: "SIGTERM" };
-
-async function nextTurn(): Promise<"waiting"> {
-  await Bun.sleep(0);
-  return "waiting";
-}
 
 interface LateRun {
   readonly exit: number | undefined;

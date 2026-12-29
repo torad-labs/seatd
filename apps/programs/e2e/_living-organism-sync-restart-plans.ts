@@ -27,7 +27,6 @@ async function writeGatedWorkerScript(home: string): Promise<string> {
       "  process.on('SIGHUP', hold);",
       "}",
       "for await (const line of console) {",
-      "  if (!line.trim()) continue;",
       "  const msg = JSON.parse(line);",
       "  if (role === 'slow-service') {",
       "    appendFileSync(gateDir + '/invocations.log', 'svc\\n');",
@@ -62,6 +61,8 @@ function buildGatedChildPlan(
   return compileProgram(
     program({
       name: "gated-sync-child",
+      limit: 2,
+      timeoutMs: CHILD_TIMEOUT_MS,
       caps: [worker],
       initial: { subjectTag: "" },
       reducers: [reduce({ id: "capture-subject", when: "program.started" }, { subjectTag: "subject" })],
@@ -72,23 +73,6 @@ function buildGatedChildPlan(
         on({ id: "done", when: "computed" }, ({ stop }) => stop("success")),
       ],
     }),
-    {
-      action: "worker.compute",
-      timeoutMs: CHILD_TIMEOUT_MS,
-      caps: [worker.declaration],
-      contract: spec({
-        scope: "gated-sync-child",
-        limit: 2,
-        proof: "computed",
-        effects: {
-          "worker.compute": {
-            cap: "worker",
-            input: { tag: "string" },
-            outcomes: { computed: { answer: "string" } },
-          },
-        },
-      }),
-    },
   );
 }
 
@@ -111,6 +95,8 @@ function buildSlowServiceChildPlan(
   return compileProgram(
     program({
       name: "finished-sync-child",
+      limit: 2,
+      timeoutMs: CHILD_TIMEOUT_MS,
       caps: [svcClient],
       initial: {},
       reducers: [],
@@ -119,19 +105,6 @@ function buildSlowServiceChildPlan(
         on({ id: "done", when: "computed" }, ({ stop }) => stop("success")),
       ],
     }),
-    {
-      action: "svc.compute",
-      timeoutMs: CHILD_TIMEOUT_MS,
-      caps: [svcClient.declaration],
-      contract: spec({
-        scope: "finished-sync-child",
-        limit: 2,
-        proof: "computed",
-        effects: {
-          "svc.compute": { cap: "svc", input: {}, outcomes: { computed: { answer: "string" } } },
-        },
-      }),
-    },
   );
 }
 
@@ -197,13 +170,12 @@ function buildSyncParentPlan(home: string, options: SyncParentOptions): ProgramP
     program({
       name: "sync-restart-parent",
       caps: [sub],
-      initial: { childDisposition: "", successCount: 0, failReason: "" },
+      initial: { childDisposition: "", successCount: 0 },
       reducers: [
         reduce(
           { id: "save-completed", when: "subprogramCompleted" },
           { childDisposition: "disposition", successCount: "success" },
         ),
-        reduce({ id: "save-fail", when: "subprogramFailed" }, { failReason: "reason" }),
       ],
       rules: [
         on({ id: "call-sub", when: "program.started" }, ({ request }) =>

@@ -1,6 +1,6 @@
 import { afterAll, expect, test } from "bun:test";
-import { LAUNCHER, NO_ONE } from "./_acp-carried-fixtures.ts";
-import { atNextTurn, ownerAs, putSessionId, tellingLease } from "./_acp-carried-gate.ts";
+import { ASKED, LAUNCHER, NO_ONE, ROW, SESSION } from "./_acp-carried-fixtures.ts";
+import { ownerAs, putSessionId, tellingLease } from "./_acp-carried-gate.ts";
 import {
   type CarriedWorld,
   inCarriedWorld,
@@ -12,8 +12,6 @@ import {
 } from "./_acp-carried-scene.ts";
 import { isProcessRunning, type Launched } from "./_acp-launch-witness-scene.ts";
 import { endOwned, waitFor } from "./_acp-owned-processes.ts";
-import type { AskedSession } from "./acp-carried-launches.policy.ts";
-import type { FolderSession } from "./acp-carried-records.policy.ts";
 
 /*
  * What a take-over does with a folder whose owner record changes after the take-over read it and before it keeps the
@@ -26,9 +24,6 @@ import type { FolderSession } from "./acp-carried-records.policy.ts";
 
 afterAll(endOwned);
 
-const ROW = "acp-task-00000000-0000-4000-8000-000000000001";
-const SESSION: FolderSession = { id: "session-a", launcher: LAUNCHER };
-const ASKED: AskedSession = { ...NO_ONE, resumeId: SESSION.id, launcher: LAUNCHER };
 /** Long enough for a signal that was sent to have ended the shell. */
 const SETTLE_MS = 300;
 const CHANGED = "changed while the folder was being taken over";
@@ -57,7 +52,7 @@ async function askedFor(world: CarriedWorld, change: (dir: string) => void): Pro
   const lease = tellingLease(dir, (): void => {
     if (!isGiven) {
       isGiven = true;
-      atNextTurn((): void => {
+      setImmediate((): void => {
         change(dir);
         changedTo = ownerAs(dir);
       });

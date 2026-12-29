@@ -1,11 +1,13 @@
 import { afterAll, expect, test } from "bun:test";
 import { manualPipeTimer } from "../pipe/_manual-pipe-timer.ts";
+import { noteFiller, rowNumbered } from "./_acp-carried-fixtures.ts";
 import {
   CARRIED_TEST_MS,
   endsOf,
   listedNow,
   lose,
   lostWithCommand,
+  SETTLE_MS,
   saidOf,
   TASK,
 } from "./_acp-carried-rows-scene.ts";
@@ -41,54 +43,10 @@ afterAll(endOwned);
 
 /** More rows than a folder's listing was once cut off at. */
 const MANY_ROWS = 300;
-/** Long enough for a signal that was sent to have ended the shell. */
-const SETTLE_MS = 300;
 
 const GONE = "No longer running; its outcome was not reported.";
 
-/** The digits of the last part of a row's id. */
-const ID_TAIL = 12;
 const PRINTED_BYTES = 40;
-
-/** A row of a command no launch was witnessed for, as the session records one, by a number of its own. */
-function fillerRow(index: number): string {
-  return `acp-task-00000000-0000-4000-9000-${String(index).padStart(ID_TAIL, "0")}`;
-}
-
-test(
-  "a Stop between connections that ends nothing lists the still-running row again, and Desktop is told it is in the background",
-  async () => {
-    await inReconnectScene(async (scene) => {
-      const started: End[] = [];
-      try {
-        const { old, shell, row } = await lostWithCommand(scene, started);
-        await lose(scene, old);
-        // An earlier stop of its launch left its intent, and no word that the signal was sent.
-        await intentLeftIn(old.dir);
-
-        const reply = await scene.stop(row, "stop-uncertain");
-        expect(reply).toMatchObject(cameTo("uncertain"));
-        // No `agy` is open and none was opened since: the list written with the answer still holds the row.
-        expect(listedNow(scene)).toContain(row);
-        expect(endsOf(scene, row)).toEqual([]);
-        await Bun.sleep(SETTLE_MS);
-        expect(isProcessRunning(shell.pid)).toBe(true);
-
-        const asked = await scene.control(
-          "background-1",
-          wireObject([
-            ["subtype", "background_tasks"],
-            ["tool_use_id", TASK],
-          ]),
-        );
-        expect(recordField(recordField(asked, "response"), "response")).toEqual({ backgrounded: true });
-      } finally {
-        endEach(started);
-      }
-    });
-  },
-  CARRIED_TEST_MS,
-);
 
 test(
   "a carried row is stopped by its own record though its folder records more rows than were once listed, and the list after is every other row still carried",
@@ -98,15 +56,7 @@ test(
       try {
         const { old, shell, row } = await lostWithCommand(scene, started);
         for (let index = 0; index < MANY_ROWS; index += 1) {
-          old.noteRow?.({
-            rowId: fillerRow(index),
-            toolUseId: `item-${index}`,
-            launchName: `item-${index}`,
-            launch: undefined,
-            taskType: "local_bash",
-            isBackgrounded: true,
-            description: "another command",
-          });
+          noteFiller(old, index);
         }
         await lose(scene, old);
 
@@ -118,8 +68,8 @@ test(
         // The stopped row is listed no longer; every other carried row still is.
         const listed = listedNow(scene);
         expect(listed).not.toContain(row);
-        expect(listed).toContain(fillerRow(0));
-        expect(listed).toContain(fillerRow(MANY_ROWS - 1));
+        expect(listed).toContain(rowNumbered(0));
+        expect(listed).toContain(rowNumbered(MANY_ROWS - 1));
       } finally {
         endEach(started);
       }

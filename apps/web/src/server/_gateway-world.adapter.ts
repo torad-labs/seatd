@@ -2,6 +2,7 @@ import { isJsonObjectValue } from "@seatd/protocol/field-readers";
 import { encodeFrame, FrameDecoder } from "@seatd/protocol/frame-codec";
 import type { JsonObject, JsonValue } from "@seatd/protocol/json-value.types";
 import { MANAGED_CAPABILITY } from "@seatd/protocol/managed-pipes";
+import { sessionOf } from "../browser/browser-auth.adapter.ts";
 import type { WebSession } from "../control/web-access.types.ts";
 import { requestWebLink } from "../control/web-control-client.adapter.ts";
 import { GatewayBrowser } from "./_gateway-browser.adapter.ts";
@@ -76,28 +77,6 @@ function startTestDaemon(rootDir: string): TestDaemon {
   };
   return daemon;
 }
-function readSession(payload: unknown): WebSession {
-  if (
-    typeof payload !== "object" ||
-    payload === null ||
-    !("credential" in payload) ||
-    !("role" in payload) ||
-    !("mode" in payload) ||
-    !("expiresAt" in payload) ||
-    typeof payload.credential !== "string" ||
-    typeof payload.role !== "string" ||
-    typeof payload.expiresAt !== "number" ||
-    (payload.mode !== "watch" && payload.mode !== "control")
-  ) {
-    throw new Error("Invalid browser session response");
-  }
-  return {
-    credential: payload.credential,
-    role: payload.role,
-    mode: payload.mode,
-    expiresAt: payload.expiresAt,
-  };
-}
 
 function sessionHeaders(credential: string, origin = PUBLIC_ORIGIN): Headers {
   return new Headers([
@@ -141,7 +120,7 @@ class GatewayWorld {
     if (response.status !== HTTP_OK) {
       throw new Error("Browser invitation refused");
     }
-    const session = readSession(await response.json());
+    const session = sessionOf(await response.json());
     return { session, replay: await request() };
   }
 

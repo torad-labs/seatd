@@ -8,10 +8,7 @@ interface SubprogramRuntime {
     options: { readonly request: Request; readonly signal: AbortSignal },
   ): Promise<Receipt | undefined>;
   lookupReceipt(parentRun: string, operation: string): Receipt | undefined;
-  closeChildrenOf(
-    parentRun: string,
-    options: { readonly signal: AbortSignal; readonly closingRuns?: ReadonlySet<string> },
-  ): Promise<void>;
+  closeChildrenOf(parentRun: string, options: { readonly signal: AbortSignal }): Promise<void>;
   onRunChanged(runId: string): void;
 }
 

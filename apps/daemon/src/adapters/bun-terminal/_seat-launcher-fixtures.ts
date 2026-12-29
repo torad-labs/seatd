@@ -1,30 +1,12 @@
 import type { ProcessSpec, SeatProcess } from "#features/seats/seat-launcher.port.ts";
-import { type AbsolutePath, parseAbsolutePath } from "#kernel/absolute-path.ts";
+import { absolute, testOwner } from "#kernel/_seat-names.ts";
+import type { AbsolutePath } from "#kernel/absolute-path.ts";
 import type { GridSize } from "#kernel/grid-size.ts";
-import { parseScopeName, type ScopeName } from "#kernel/scope-name.ts";
-import { parseSeatName } from "#kernel/seat-name.ts";
 import { createBunTerminalAdapter } from "./seat-launcher.adapter.ts";
-
-/** The seat a test process runs for; only the terminal holder reads it. */
-function testOwner(): ProcessSpec["owner"] {
-  const seat = parseSeatName("launcher-test");
-  if (!seat.ok) {
-    throw new Error("the test seat name is not a seat name");
-  }
-  return { seat: seat.value, token: "test-token", isShell: false };
-}
 
 const DEFAULT_COLS = 80;
 const DEFAULT_ROWS = 24;
 const WAIT_LIMIT_MS = 4000;
-
-function absolute(raw: string): AbsolutePath {
-  const parsed = parseAbsolutePath(raw);
-  if (!parsed.ok) {
-    throw new Error(`test path is not absolute: ${raw}`);
-  }
-  return parsed.value;
-}
 
 const SHELL = absolute("/bin/sh");
 /** Variable names are upper case, which the naming rule reads as property names, so entries spell them. */
@@ -44,25 +26,6 @@ function executableOf(raw: string | undefined): AbsolutePath {
     return SHELL;
   }
   return absolute(raw);
-}
-
-function concat(chunks: readonly Uint8Array[]): Uint8Array {
-  const joined = new Uint8Array(chunks.reduce((total, chunk) => total + chunk.length, 0));
-  let offset = 0;
-  for (const chunk of chunks) {
-    joined.set(chunk, offset);
-    offset += chunk.length;
-  }
-  return joined;
-}
-
-/** A scope name the real systemd would accept, which the launcher only passes through. */
-export function scopeNamed(raw: string): ScopeName {
-  const parsed = parseScopeName(raw);
-  if (!parsed.ok) {
-    throw new Error(`test scope name is not a seat scope: ${raw}`);
-  }
-  return parsed.value;
 }
 
 /** The base environment plus these variables, which win over it. */
@@ -109,7 +72,7 @@ export interface Output {
 export function collect(seatProcess: SeatProcess): Output {
   const chunks: Uint8Array[] = [];
   const waiters: { needle: string; resolve(): void }[] = [];
-  const text = (): string => new TextDecoder().decode(concat(chunks));
+  const text = (): string => new TextDecoder().decode(Bun.concatArrayBuffers(chunks));
   seatProcess.onData((chunk: Uint8Array): void => {
     chunks.push(chunk);
     const seen = text();
@@ -120,7 +83,7 @@ export function collect(seatProcess: SeatProcess): Output {
   });
   return {
     chunks,
-    bytes: (): Uint8Array => concat(chunks),
+    bytes: (): Uint8Array => new Uint8Array(Bun.concatArrayBuffers(chunks)),
     text,
     waitFor: (needle: string): Promise<void> =>
       new Promise<void>((resolve, reject) => {

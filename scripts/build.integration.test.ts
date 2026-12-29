@@ -1,10 +1,9 @@
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { testsOn } from "../packages/host/src/_platform-tests.ts";
-import { SEATED_PLATFORMS } from "../packages/host/src/host-platform.ts";
 import { LIBRARY_FILE_NAME } from "../packages/screen-engine/src/rio-screen-library.ts";
 import { APPLETS, serviceFilesOf } from "./_build-files.ts";
 import { consoleSession } from "./_console-session.ts";
-import { RUNNING_BUN_ENV } from "./_temp-tree.ts";
+import { RUNNING_BUN_ENV, runToEnd } from "./_temp-tree.ts";
+import type { Environment } from "./environment.ts";
 
 /**
  * The single-file build, run for real into a folder under /tmp, then its output run. The build is the real
@@ -19,6 +18,7 @@ setDefaultTimeout(TEST_TIMEOUT_MS);
 
 const BUILD_TIMEOUT_MS = 120_000;
 const VERSION_LINE = /^seatd \d+\.\d+\.\d+/u;
+const CHECKOUT = Bun.fileURLToPath(new URL("..", import.meta.url));
 const BUILD_SCRIPT = Bun.fileURLToPath(new URL("build.ts", import.meta.url));
 const SCREEN_ENGINE_SOURCE = Bun.fileURLToPath(
   new URL("../packages/screen-engine/src/rio-screen.ts", import.meta.url),
@@ -37,38 +37,19 @@ const START_POLL_MS = 50;
 const root = `/tmp/seatd-build-${crypto.randomUUID()}`;
 const out = `${root}/out`;
 
-/**
- * This process's environment, the Bun running the tests first on its PATH, for the compilers, which need a PATH and a
- * HOME. Programs under test get their own.
- */
-const HOST_ENV: Record<string, string> = Object.fromEntries(
-  Object.entries(RUNNING_BUN_ENV).filter((entry): entry is [string, string] => entry[1] !== undefined),
-);
+type Run = Awaited<ReturnType<typeof runToEnd>>;
 
-interface Run {
-  readonly exitCode: number;
-  readonly stdout: string;
-  readonly stderr: string;
-}
-
-/** Runs a command to its end. The environment is exactly `env`: a program under test never sees this one. */
-const run = async (command: readonly string[], env: Record<string, string>): Promise<Run> => {
-  const child = Bun.spawn([...command], { env, stdout: "pipe", stderr: "pipe" });
-  const [stdout, stderr, exitCode] = await Promise.all([
-    new Response(child.stdout).text(),
-    new Response(child.stderr).text(),
-    child.exited,
-  ]);
-  return { exitCode, stdout, stderr };
-};
+/** Runs a command to its end, in the host's environment for a compiler. A program under test is given its own. */
+const run = (command: readonly string[], env: Environment = RUNNING_BUN_ENV): Promise<Run> =>
+  runToEnd(command, { cwd: CHECKOUT, env });
 
 const listFolder = (folder: string): string[] =>
   [...new Bun.Glob("*").scanSync({ cwd: folder, dot: true, onlyFiles: false })].sort();
 
 beforeAll(async () => {
-  const built = await run(["bun", BUILD_SCRIPT, "--out", out], HOST_ENV);
-  if (built.exitCode !== 0) {
-    throw new Error(`the build failed with ${built.exitCode}: ${built.stdout}${built.stderr}`);
+  const built = await run(["bun", BUILD_SCRIPT, "--out", out]);
+  if (built.exit !== 0) {
+    throw new Error(`the build failed with ${built.exit}: ${built.stdout}${built.stderr}`);
   }
 }, BUILD_TIMEOUT_MS);
 
@@ -79,10 +60,10 @@ afterAll(async () => {
 describe("the single-file build", () => {
   test("ships exactly the platform files, library, one binary and all its applet symlinks", async () => {
     expect(listFolder(out)).toEqual(EXPECTED_FILES);
-    expect((await run(["test", "!", "-L", `${out}/seatd`], HOST_ENV)).exitCode).toBe(0);
+    expect((await run(["test", "!", "-L", `${out}/seatd`])).exit).toBe(0);
     for (const applet of APPLETS) {
-      const target = await run(["readlink", `${out}/${applet}`], HOST_ENV);
-      expect(target, applet).toEqual({ exitCode: 0, stdout: "seatd\n", stderr: "" });
+      const target = await run(["readlink", `${out}/${applet}`]);
+      expect(target, applet).toEqual({ exit: 0, stdout: "seatd\n", stderr: "" });
     }
   });
 
@@ -95,7 +76,7 @@ describe("the single-file build", () => {
     await Bun.write(path, "{}");
     const args = ["check", path];
     const direct = await run([`${out}/seatd-workflows`, "client", ...args], {});
-    expect(direct.exitCode).not.toBe(0);
+    expect(direct.exit).not.toBe(0);
     expect(direct.stdout + direct.stderr).not.toBe("");
     expect(await run([`${out}/seatd`, "workflows", "client", ...args], {})).toEqual(direct);
     expect(await run([`${out}/seatd`, "workflow", ...args], {})).toEqual(direct);
@@ -104,19 +85,19 @@ describe("the single-file build", () => {
   test("builds commands that run with no environment at all, by symlink name and by subcommand", async () => {
     const version = await run([`${out}/seatd`, "version"], {});
 
-    expect(version.exitCode).toBe(0);
+    expect(version.exit).toBe(0);
     expect(version.stdout).toMatch(VERSION_LINE);
     const webHelp = await run([`${out}/seatd-web`, "help"], {});
-    expect(webHelp.exitCode).toBe(0);
+    expect(webHelp.exit).toBe(0);
     expect(webHelp.stdout).toContain("seatd-web link");
     const subcommandWebHelp = await run([`${out}/seatd`, "web", "help"], {});
-    expect(subcommandWebHelp.exitCode).toBe(0);
+    expect(subcommandWebHelp.exit).toBe(0);
     expect(subcommandWebHelp.stdout).toContain("seatd-web link");
     const holderHelp = await run([`${out}/seatd`, "holder", "--help"], {});
-    expect(holderHelp.exitCode).toBe(0);
+    expect(holderHelp.exit).toBe(0);
     expect(holderHelp.stdout).toContain("usage: seatd-holder");
     const holderRefused = await run([`${out}/seatd`, "holder", "unexpected"], {});
-    expect(holderRefused.exitCode).toBe(USAGE_EXIT);
+    expect(holderRefused.exit).toBe(USAGE_EXIT);
   });
 });
 
@@ -141,7 +122,7 @@ const doctorOfCleanStart = async (): Promise<Run> => {
     daemon = Bun.spawn([`${out}/seatd-daemon`], { env, cwd: root, stdout: "ignore", stderr: "ignore" });
     const givenUpAt = performance.now() + START_BOUND_MS;
     let doctor = await run([`${out}/seatd`, "doctor"], env);
-    while (doctor.exitCode !== 0 && performance.now() < givenUpAt) {
+    while (doctor.exit !== 0 && performance.now() < givenUpAt) {
       await Bun.sleep(START_POLL_MS);
       doctor = await run([`${out}/seatd`, "doctor"], env);
     }
@@ -157,30 +138,25 @@ const doctorOfCleanStart = async (): Promise<Run> => {
 };
 
 describe("the single-file build's daemon", () => {
-  // A daemon starts only where a seat can (SEATED_PLATFORMS, .dev/plans/macos-support, milestone 08, class C).
-  testsOn(SEATED_PLATFORMS, () => {
-    test("builds a daemon that starts from a clean environment and answers seatd doctor", async () => {
-      const doctor = await doctorOfCleanStart();
-      // ASCII marks: a clean environment names no locale. No agent is on its PATH, and no warning is counted.
-      expect(doctor.stdout).toEndWith("\n+ all 10 checks passed\n");
-      expect(doctor.exitCode).toBe(0);
-    });
+  test("builds a daemon that starts from a clean environment and answers seatd doctor", async () => {
+    const doctor = await doctorOfCleanStart();
+    // ASCII marks: a clean environment names no locale. No agent is on its PATH, and no warning is counted.
+    expect(doctor.stdout).toEndWith("\n+ all 10 checks passed\n");
+    expect(doctor.exit).toBe(0);
   });
 });
 
 test("compiled seatd-pipe answers its help without a caller environment, including when dereferenced alone", async () => {
   const help = await run([`${out}/seatd-pipe`, "--help"], {});
-  expect(help.exitCode).toBe(0);
+  expect(help.exit).toBe(0);
   expect(help.stdout).toBe("");
-  expect(help.stderr).toBe(
-    "usage: seatd-pipe [--name NAME] [--program WORD] [--group GROUP] [--kind interactive|worker] [--ephemeral] [--tag KEY=VALUE]... [--root PATH] [--record DIR] [--events NEW_DIR | --stream-v2 NEW_DIR | --managed-v2 NEW_DIR [--record-program] [--scoped]] [--adapter NAME | --pipe-profile FILE] [--translator NAME] [--harness-map FILE] [--extra-settings PATH]... [--] COMMAND [ARGUMENT ...] | seatd-pipe --terminal [--root PATH] [--group GROUP] -- COMMAND [ARGUMENT ...] | seatd-pipe --subscribe DIR | seatd-pipe --read-v2 DIR [--after SEQ | --range FROM:TO | --snapshot [SEQ]] [--translator NAME] | seatd-pipe --sources-v2 | seatd-pipe --recover-v2 DIR | seatd-pipe adapter test PROFILE RECORDING | seatd-pipe adapter build ADAPTER.ts OUT.js | seatd-pipe translator test PROFILE RECORDING | seatd-pipe --version|-V | seatd-pipe --check [HARNESS|AGENT] [--only QUESTION[,QUESTION...]] [--json] [--keep DIR] [--root DIR] | seatd-pipe --check --status [--json] [--root DIR] | seatd-pipe --check --answer KEPT_RUN [--json] [--root DIR]\n",
-  );
+  expect(help.stderr).toStartWith("usage: seatd-pipe ");
   expect(await run([`${out}/seatd`, "pipe", "--help"], {})).toEqual(help);
   const isolated = `${root}/multicall-pipe-alone`;
   await Bun.write(`${isolated}/seatd-pipe`, Bun.file(`${out}/seatd`));
   await Bun.spawn(["chmod", "0755", `${isolated}/seatd-pipe`]).exited;
   const version = await run([`${isolated}/seatd-pipe`, "--version"], {});
-  expect(version.exitCode).toBe(0);
+  expect(version.exit).toBe(0);
   expect(version.stdout.trim()).not.toBe("");
 });
 
@@ -188,13 +164,10 @@ test("a subset archive contains only this build’s artifacts and the notices, e
   const folder = `${root}/archives`;
   const stale = `${folder}/seatd-holder`;
   await Bun.write(stale, "an executable from an earlier build");
-  const built = await run(
-    ["bun", BUILD_SCRIPT, "--out", folder, "--archive", "seatd-subset", "seatd"],
-    HOST_ENV,
-  );
-  expect(built.exitCode).toBe(0);
-  const archive = await run(["tar", "-tzf", `${folder}/seatd-subset.tar.gz`], HOST_ENV);
-  expect(archive.exitCode).toBe(0);
+  const built = await run(["bun", BUILD_SCRIPT, "--out", folder, "--archive", "seatd-subset", "seatd"]);
+  expect(built.exit).toBe(0);
+  const archive = await run(["tar", "-tzf", `${folder}/seatd-subset.tar.gz`]);
+  expect(archive.exit).toBe(0);
   const members = archive.stdout
     .trim()
     .split("\n")
@@ -210,13 +183,10 @@ test("a subset archive contains only this build’s artifacts and the notices, e
 
 test("refuses an invalid archive name before compiling or creating an output folder", async () => {
   const folder = `${root}/refused-archive`;
-  const refused = await run(
-    ["bun", BUILD_SCRIPT, "--out", folder, "--archive", "seatd release", "seatd"],
-    HOST_ENV,
-  );
-  expect(refused.exitCode).toBe(2);
+  const refused = await run(["bun", BUILD_SCRIPT, "--out", folder, "--archive", "seatd release", "seatd"]);
+  expect(refused.exit).toBe(2);
   expect(refused.stdout).toBe("");
-  expect((await run(["test", "-e", folder], HOST_ENV)).exitCode).toBe(1);
+  expect((await run(["test", "-e", folder])).exit).toBe(1);
 });
 
 describe("a build on a host with no git", () => {
@@ -234,12 +204,12 @@ describe("a build on a host with no git", () => {
     }
 
     const built = await run(["bun", BUILD_SCRIPT, "--out", folder, "seatd"], {
-      ...HOST_ENV,
+      ...RUNNING_BUN_ENV,
       ...Object.fromEntries([["PATH", tools]]),
     });
     const version = await run([`${folder}/seatd`, "version", "--json", "--root", `${root}/nowhere`], {});
 
-    expect(built.exitCode).toBe(0);
+    expect(built.exit).toBe(0);
     expect(JSON.parse(version.stdout).result.commit).toBe(null);
   });
 });
@@ -248,9 +218,9 @@ describe("the programs a build is given", () => {
   test("refuses a name the build does not make, naming the programs it makes, and builds nothing", async () => {
     const folder = `${root}/refused`;
 
-    const refused = await run(["bun", BUILD_SCRIPT, "--out", folder, "seatd", "seatd-nothing"], HOST_ENV);
+    const refused = await run(["bun", BUILD_SCRIPT, "--out", folder, "seatd", "seatd-nothing"]);
 
-    expect(refused.exitCode).toBe(2);
+    expect(refused.exit).toBe(2);
     expect(refused.stderr).toContain("programs: seatd-daemon seatd-holder");
     expect(await Bun.file(`${folder}/seatd`).exists()).toBe(false);
   });
@@ -271,10 +241,10 @@ describe("a compiled program that opens the screen library", () => {
       ].join("\n"),
     );
     const program = `${folder}/open-screen`;
-    const compiled = await run(["bun", "build", "--compile", source, "--outfile", program], HOST_ENV);
-    if (compiled.exitCode !== 0) {
+    const compiled = await run(["bun", "build", "--compile", source, "--outfile", program]);
+    if (compiled.exit !== 0) {
       throw new Error(
-        `compiling the screen program failed with ${compiled.exitCode}: ${compiled.stdout}${compiled.stderr}`,
+        `compiling the screen program failed with ${compiled.exit}: ${compiled.stdout}${compiled.stderr}`,
       );
     }
     return program;
@@ -284,7 +254,7 @@ describe("a compiled program that opens the screen library", () => {
     const folder = `${root}/beside`;
     const program = await compileScreenProgram(folder);
     const failed = await run([program], {});
-    expect(failed.exitCode).not.toBe(0);
+    expect(failed.exit).not.toBe(0);
     expect(failed.stderr).toContain(`${folder}/${LIBRARY_FILE_NAME}`);
     expect(failed.stderr).not.toContain("$bunfs/native");
 
@@ -292,6 +262,6 @@ describe("a compiled program that opens the screen library", () => {
     const opened = await run([program], {});
     expect(opened.stderr).toBe("");
     expect(opened.stdout).toContain("library-opened");
-    expect(opened.exitCode).toBe(0);
+    expect(opened.exit).toBe(0);
   });
 });

@@ -1,5 +1,5 @@
+import { codeOf, messageOf } from "@seatd/protocol/thrown-error";
 import { highestSemverOf, standInVersionOf } from "./acp-args.policy.ts";
-import { describeError, errorCode } from "./acp-error.policy.ts";
 
 const EXPECTED_DIR_CODES = new Set(["ENOENT", "ENOTDIR", "EACCES", "EPERM"]);
 
@@ -17,10 +17,6 @@ function desktopVersionDirsOf(home: string): readonly string[] {
   ];
 }
 
-function cliVersionDirsOf(home: string): readonly string[] {
-  return [`${home}/.local/share/claude/versions`];
-}
-
 async function scanDirNames(dir: string): Promise<readonly string[]> {
   const names: string[] = [];
   try {
@@ -30,9 +26,9 @@ async function scanDirNames(dir: string): Promise<readonly string[]> {
     }
   } catch (error: unknown) {
     // Missing or unreadable version directory; ignore expected FS errors and log anything else.
-    const code = errorCode(error);
+    const code = codeOf(error);
     if (code === undefined || !EXPECTED_DIR_CODES.has(code)) {
-      process.stderr.write(`seatd-pipe: could not scan Claude version dir ${dir}: ${describeError(error)}\n`);
+      process.stderr.write(`seatd-pipe: could not scan Claude version dir ${dir}: ${messageOf(error)}\n`);
     }
   }
   return names;
@@ -55,7 +51,7 @@ async function resolveInstalledClaudeVersion(
   if (fromDesktop !== undefined) {
     return fromDesktop;
   }
-  return await highestVersionInDirs(cliVersionDirsOf(home));
+  return await highestVersionInDirs([`${home}/.local/share/claude/versions`]);
 }
 
 /** Resolves the fallback Claude Code version only when `--stands-in-for` in `argv` carries no semver. */

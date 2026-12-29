@@ -5,12 +5,12 @@ import { createCleanups } from "./_cleanups.ts";
 import { seatdAt } from "./_cli.ts";
 import { type DaemonHome, makeHome } from "./_harness.ts";
 import { startOf } from "./_process-reads.ts";
+import { connectedTo } from "./_real-daemon.ts";
 import { startRealHolder } from "./_real-holder.ts";
 import {
   closedAfterItsRelease,
   endEpisodeOf,
   holdsWithin,
-  hostOf,
   isEpisodeOpen,
   isLifeEnded,
   killLife,
@@ -64,7 +64,7 @@ async function sceneOverHolder(): Promise<Scene> {
   const holder = await startRealHolder(home.rootDir);
   cleanups.add(holder.stop);
   const first = startDaemon(cleanups, { root: home.rootDir, home: home.dir });
-  const host = await hostOf(home.rootDir);
+  const host = await connectedTo(home.rootDir);
   return { home, first, host };
 }
 
@@ -83,7 +83,7 @@ async function restarted(scene: Scene, meanwhile?: () => void): Promise<SeatdCli
   expect(await scene.first.stop()).toBe(0);
   meanwhile?.();
   startDaemon(cleanups, { root: scene.home.rootDir, home: scene.home.dir });
-  const next = await hostOf(scene.home.rootDir);
+  const next = await connectedTo(scene.home.rootDir);
   cleanups.add((): void => next.close());
   return next;
 }
@@ -159,28 +159,6 @@ async function lifeNamedIn(path: string): Promise<Life> {
   return life;
 }
 
-/**
- * Releases a program that starts each child `starts` names and ends at the hang-up itself, and answers the run and
- * each child's life, read while it ran.
- */
-async function releasedLeaving(
-  starts: readonly string[],
-): Promise<{ readonly released: Released; readonly children: readonly Life[] }> {
-  let base = "";
-  const children: Life[] = [];
-  const released = await releasedAtRestart({
-    provider: "/bin/sh",
-    argsIn: (home: string): string[] => {
-      base = `${home}/child`;
-      return ["-c", `${starts.join("; ")}; wait`, base, process.execPath];
-    },
-    whileRunning: async (): Promise<void> => {
-      children.push(await lifeNamedIn(`${base}.readable`));
-    },
-  });
-  return { released, children };
-}
-
 /** A run whose process has ended, its run having recorded a scope, with nothing listed. */
 const ENDED: RunEnd = { isLifeEnded: true, hasScope: true, listed: [] };
 
@@ -210,7 +188,18 @@ describe("a terminal the next daemon releases, its seat's episode recorded ended
   });
 
   test("a child that ignores the hang-up, left in the scope by a program that ended at it, is ended", async () => {
-    const { released, children } = await releasedLeaving([READABLE_CHILD]);
+    let base = "";
+    const children: Life[] = [];
+    const released = await releasedAtRestart({
+      provider: "/bin/sh",
+      argsIn: (home: string): string[] => {
+        base = `${home}/child`;
+        return ["-c", `${READABLE_CHILD}; wait`, base, process.execPath];
+      },
+      whileRunning: async (): Promise<void> => {
+        children.push(await lifeNamedIn(`${base}.readable`));
+      },
+    });
     expect(await holdsWithin(() => children.every(isLifeEnded), FORCED_END_MS)).toBe(true);
     expect(await endOf(released)).toEqual(ENDED);
   });
@@ -238,11 +227,11 @@ test("the next daemon adopts open episodes started with detached, by CLI, and by
   expect(started.exitCode).toBe(0);
   const command = runOf(scene, "cli");
   // The command's connection closed as it exited, before this host attached to the seat.
-  const viewer = await hostOf(scene.home.rootDir);
+  const viewer = await connectedTo(scene.home.rootDir);
   await closedAfterItsRelease(viewer, { root: scene.home.rootDir, seat: "cli" });
   expect(isEpisodeOpen(scene.home.rootDir, "cli")).toBe(true);
 
-  const caller = await hostOf(scene.home.rootDir);
+  const caller = await connectedTo(scene.home.rootDir);
   expect((await caller.spawn({ seat: "connected", provider: "/bin/cat", workDir: scene.home.dir })).ok).toBe(
     true,
   );

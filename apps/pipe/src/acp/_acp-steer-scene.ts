@@ -28,6 +28,7 @@ const BACKGROUND_TASK = "agy-sess-1/task-160";
 const SETTLE_MS = 5;
 const UNSTEERED_WAIT_MS = 20;
 const PEER_ORIGIN: JsonRecord = { kind: "peer", from: "builder" };
+/** The note `agy` writes after a prompt it read. */
 const READ_NOTE =
   "<ADDITIONAL_METADATA>\nThe current local time is: 2026-11-27T10:15:01-06:00.\n</ADDITIONAL_METADATA>";
 
@@ -46,20 +47,31 @@ function promptCalls(agy: FakeAgy): readonly JsonRecord[] {
   return agy.calls.filter((call) => call.method === "prompt").map((call) => call.params);
 }
 
-/**
- * The step `agy` writes when it reads the `nth` prompt it was given: the prompt's text blocks, joined with nothing
- * between them, inside its request marks, and then its own note, which holds the time. A real one's shape.
- */
-function readStepOf(agy: FakeAgy, nth: number): WakeupTranscriptStep {
-  const body = arrayField(promptCalls(agy)[nth - 1], "prompt")
+/** The text of a prompt given with `params`: its text blocks, joined with nothing between them. */
+function textOfPrompt(params: JsonRecord | undefined): string {
+  return arrayField(params, "prompt")
     .filter(isJsonRecord)
     .filter((block) => block.type === "text")
     .map((block) => stringField(block, "text") ?? "")
     .join("");
-  return {
-    kind: "user_input",
-    content: `<USER_REQUEST>\n${body}\n</USER_REQUEST>\n${READ_NOTE}`,
-  };
+}
+
+/** The text of the `nth` prompt `agy` was given, counted from one. */
+function promptTextOf(agy: FakeAgy, nth: number): string {
+  return textOfPrompt(promptCalls(agy)[nth - 1]);
+}
+
+/**
+ * What `agy` writes when it reads a prompt given with `params`: the prompt's text inside its request marks, and then
+ * its own note, which holds the time. A real one's shape.
+ */
+function readContentOf(params: JsonRecord | undefined): string {
+  return `<USER_REQUEST>\n${textOfPrompt(params)}\n</USER_REQUEST>\n${READ_NOTE}`;
+}
+
+/** The step `agy` writes when it reads the `nth` prompt it was given. */
+function readStepOf(agy: FakeAgy, nth: number): WakeupTranscriptStep {
+  return { kind: "user_input", content: readContentOf(promptCalls(agy)[nth - 1]) };
 }
 
 /** `agy`'s transcript shows it read the `nth` prompt it was given, and the bridge has seen the step. */
@@ -198,17 +210,38 @@ function queueFollowUp(world: SteerWorld): void {
   });
 }
 
-function countOf(lines: readonly JsonRecord[], predicate: (line: JsonRecord) => boolean): number {
-  return lines.filter(predicate).length;
+/** A line seatd's inbox delivered, sent at `priority`. */
+function inboxPrompt(uuid: string, priority: "next" | "now", content: string): JsonRecord {
+  return { type: "user", uuid, priority, seatdInbox: true, message: { role: "user", content } };
 }
 
-function transcriptRecords(world: SteerWorld): readonly JsonRecord[] {
+/** A line of another session's: a peer's message to this one. */
+function peerLine(uuid: string, content: string): JsonRecord {
+  return { type: "user", uuid, origin: PEER_ORIGIN, message: { role: "user", content } };
+}
+
+function pushPeer(world: SteerWorld, uuid: string, content: string): void {
+  world.stdin.push(peerLine(uuid, content));
+}
+
+/** The results Desktop was given, one for each turn that ended. */
+function resultsOf(world: SteerWorld): readonly JsonRecord[] {
+  return world.harness.emitted.filter((line) => line.type === "result");
+}
+
+function assistantFramesWith(world: SteerWorld, text: string): readonly JsonRecord[] {
+  return world.harness.emitted.filter(
+    (line) => line.type === "assistant" && JSON.stringify(line).includes(text),
+  );
+}
+
+function transcriptRecords(world: Pick<SteerWorld, "harness">): readonly JsonRecord[] {
   return world.harness.transcriptLines
     .map((line) => parsedRecord(line))
     .filter((line): line is JsonRecord => line !== undefined);
 }
 
-function sessionStates(world: SteerWorld): readonly (string | undefined)[] {
+function sessionStates(world: Pick<SteerWorld, "harness">): readonly (string | undefined)[] {
   return world.harness.emitted
     .filter((line) => line.type === "system" && line.subtype === "session_state_changed")
     .map((line) => stringField(line, "state"));
@@ -221,16 +254,23 @@ function isReplayOf(uuid: string): (line: JsonRecord) => boolean {
 export type { SteerWorld };
 export {
   agyReads,
+  assistantFramesWith,
   BACKGROUND_TASK,
   backgroundTheSuite,
-  countOf,
   createSteerableAgy,
   emitReply,
+  inboxPrompt,
   isReplayOf,
   PEER_ORIGIN,
+  peerLine,
   promptCalls,
+  promptTextOf,
+  pushPeer,
   queueFollowUp,
+  READ_NOTE,
+  readContentOf,
   readStepOf,
+  resultsOf,
   SETTLE_MS,
   sendSuiteToBackground,
   sessionStates,

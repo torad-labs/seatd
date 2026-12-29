@@ -14,7 +14,6 @@ import {
   claimHandoffSync,
   createHandoffDirSync,
   readHandoffSync,
-  readReadySync,
   removeHandoffDirSync,
   writeHandoffSync,
   writeReadySync,
@@ -70,13 +69,13 @@ test("only the owner can read a fresh private ticket; even a refused read leaves
   }
   const uid = ownUidOf(root);
   const path = `${dir}/env.json`;
-  expect(readHandoffSync(path, uid)).toEqual({ kind: "absent" });
+  expect(readHandoffSync(path, uid)).toBeUndefined();
   expect(writeHandoffSync(path, CONTENTS)).toBe(true);
   expect(statSync(path).mode % (PERMISSION_BITS + 1)).toBe(OWNER_ONLY);
   expect(writeHandoffSync(path, "other")).toBe(false);
-  expect(readHandoffSync(path, uid + 1)).toEqual({ kind: "refused" });
+  expect(readHandoffSync(path, uid + 1)).toBeUndefined();
   expect(existsSync(path)).toBe(true);
-  expect(readHandoffSync(path, uid)).toEqual({ kind: "read", text: CONTENTS });
+  expect(readHandoffSync(path, uid)).toBe(CONTENTS);
   expect(existsSync(path)).toBe(true);
   expect(claimHandoffSync(path)).toBe("claimed");
   expect(claimHandoffSync(path)).toBe("absent");
@@ -84,19 +83,19 @@ test("only the owner can read a fresh private ticket; even a refused read leaves
 
   expect(writeHandoffSync(path, CONTENTS)).toBe(true);
   chmodSync(path, READABLE_BY_ALL);
-  expect(readHandoffSync(path, uid)).toEqual({ kind: "refused" });
+  expect(readHandoffSync(path, uid)).toBeUndefined();
   expect(existsSync(path)).toBe(true);
   expect(claimHandoffSync(path)).toBe("claimed");
   expect(claimHandoffSync(path)).toBe("absent");
   expect(existsSync(path)).toBe(false);
-  expect(readHandoffSync(path, uid)).toEqual({ kind: "absent" });
+  expect(readHandoffSync(path, uid)).toBeUndefined();
 
   // Cleanup must also reclaim an abandoned ticket and any ready pid, and tolerate a second removal.
   expect(writeHandoffSync(path, CONTENTS)).toBe(true);
   expect(writeReadySync(`${dir}/ready`, CHILD_PID)).toBe(true);
   removeHandoffDirSync(dir);
   expect(existsSync(dir)).toBe(false);
-  expect(readHandoffSync(path, uid)).toEqual({ kind: "absent" });
+  expect(readHandoffSync(path, uid)).toBeUndefined();
   removeHandoffDirSync(dir);
 });
 
@@ -107,7 +106,7 @@ test("claim takes a refused link, not its target, and distinguishes absence from
   writeFileSync(target, CONTENTS, { mode: OWNER_ONLY });
   const path = `${root}/env.json`;
   symlinkSync(target, path);
-  expect(readHandoffSync(path, uid)).toEqual({ kind: "refused" });
+  expect(readHandoffSync(path, uid)).toBeUndefined();
   expect(lstatSync(path).isSymbolicLink()).toBe(true);
   expect(claimHandoffSync(path)).toBe("claimed");
   expect(existsSync(path)).toBe(false);
@@ -125,13 +124,13 @@ test("a ready file atomically replaces even a dangling link without following it
   symlinkSync(`${root}/missing-target`, path);
   expect(writeReadySync(path, CHILD_PID)).toBe(true);
   expect(lstatSync(path).isSymbolicLink()).toBe(false);
-  expect(readReadySync(path, uid)).toBe(`${CHILD_PID}\n`);
+  expect(readHandoffSync(path, uid)).toBe(`${CHILD_PID}\n`);
   expect(existsSync(`${root}/missing-target`)).toBe(false);
   expect(writeReadySync(path, OTHER_PID)).toBe(true);
   expect(statSync(path).mode % (PERMISSION_BITS + 1)).toBe(OWNER_ONLY);
-  expect(readReadySync(path, uid)).toBe(`${OTHER_PID}\n`);
-  expect(readReadySync(path, uid + 1)).toBeUndefined();
-  expect(readReadySync(`${root}/absent`, uid)).toBeUndefined();
+  expect(readHandoffSync(path, uid)).toBe(`${OTHER_PID}\n`);
+  expect(readHandoffSync(path, uid + 1)).toBeUndefined();
+  expect(readHandoffSync(`${root}/absent`, uid)).toBeUndefined();
   expect(existsSync(path)).toBe(true);
   expect(readdirSync(root).filter((name) => name.includes(".tmp"))).toEqual([]);
 });
@@ -142,7 +141,7 @@ test("something left at a name the pid could predict does not keep the run from 
   const path = `${root}/ready`;
   writeFileSync(`${path}.${CHILD_PID}.tmp`, "left by an earlier run of the same pid");
   expect(writeReadySync(path, CHILD_PID)).toBe(true);
-  expect(readReadySync(path, uid)).toBe(`${CHILD_PID}\n`);
+  expect(readHandoffSync(path, uid)).toBe(`${CHILD_PID}\n`);
   expect(readFileSync(`${path}.${CHILD_PID}.tmp`, "utf8")).toBe("left by an earlier run of the same pid");
 });
 

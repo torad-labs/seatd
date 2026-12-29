@@ -1,4 +1,3 @@
-import { createExecutableLookup } from "#adapters/host-files/executable-lookup.adapter.ts";
 import { createLiveSessionRegistry } from "#adapters/host-files/live-session-registry.adapter.ts";
 import { createProcessActivityReader } from "#adapters/transcripts/process-activity.adapter.ts";
 import type { SeatReader } from "#adapters/transcripts/seat-reader.types.ts";
@@ -79,7 +78,7 @@ function liveSessionRegistryOf(deps: FleetDeps): ReturnType<typeof createLiveSes
     homeDir: deps.transcriptHomeDir ?? deps.config.trustSettings.homeDir,
     registryOf: (provider: string): SessionRegistryLayout | undefined =>
       deps.config.harnesses.profileOf(provider)?.sessionRegistry,
-    facts: deps.base.processFacts,
+    facts: deps.base.host.facts,
   });
 }
 
@@ -196,14 +195,12 @@ interface ManagedSeam {
 
 /** What the fleet is built from: the base and the seats beneath it, and where the daemon will be. */
 export interface FleetDeps {
-  readonly managed?: ManagedSeam | undefined;
-  readonly onActivityReading?: StatusReadingsPort["noted"];
-  readonly observer?:
-    | (StatusReadingsPort & {
-        readonly fact: Parameters<SeatsGraph["seatChanges"]["subscribe"]>[0];
-        renamed(seat: SeatName): void;
-      })
-    | undefined;
+  readonly managed: ManagedSeam;
+  readonly onActivityReading: StatusReadingsPort["noted"];
+  readonly observer: StatusReadingsPort & {
+    readonly fact: Parameters<SeatsGraph["seatChanges"]["subscribe"]>[0];
+    renamed(seat: SeatName): void;
+  };
   readonly config: DaemonConfig;
   readonly base: RootBase;
   readonly seatsGraph: SeatsGraph;
@@ -222,7 +219,7 @@ export interface FleetGraph {
   readonly managed?: ManagedSeam | undefined;
   readonly renamed?: ((seat: SeatName) => void) | undefined;
   readonly sessions?: SessionIdentity;
-  /** Where each seat's transcript is, which a pipe seat's inbox reads (docs/harness-profiles.md section 14). */
+  /** Where each seat's transcript is, which a pipe seat's inbox reads. */
   readonly transcripts: Pick<TranscriptPort, "locate">;
   /** Each running seat's harness session as the names that follow it read it (docs/architecture.md). */
   readonly seatSessions?: SeatSessionNames | undefined;
@@ -234,13 +231,12 @@ export interface FleetGraph {
 }
 
 /**
- * One declaration repository feeds all four readers: the declarations service writes it, and the
- * transcript lookup and the status bend read it, so none of them can see a different seat template.
- * The declarations service and the transcript lookup meet both ways: restart asks the lookup which
- * session a live seat runs when its profile finds sessions rather than pins them, and the lookup hands
- * every session it finds from a seat's process to the service to record. Both come with the process
- * that found them, so the service records a session from a process it started or took over, and never from a launch argument over one it recorded
- * (docs/cli-reference.md section 3.3).
+ * One declaration repository feeds all four readers: the declarations service writes it, and the transcript lookup
+ * and the status bend read it, so none of them can see a different seat template. The declarations service and the
+ * transcript lookup meet both ways: restart asks the lookup which session a live seat runs when its profile finds
+ * sessions rather than pins them, and the lookup hands every session it finds from a seat's process to the service
+ * to record. Both come with the process that found them, so the service records a session from a process it started
+ * or took over, and never from a launch argument over one it recorded.
  */
 export function buildFleet(deps: FleetDeps): FleetGraph {
   const { config, base, seatsGraph } = deps;
@@ -251,7 +247,6 @@ export function buildFleet(deps: FleetDeps): FleetGraph {
     seats: createSeatControlBridge({
       seats,
       config,
-      files: createExecutableLookup(),
       recovery: base.storage.recovery,
     }),
     clock: base.clock,
@@ -271,9 +266,7 @@ export function buildFleet(deps: FleetDeps): FleetGraph {
   });
   const messaging = messagingOf(deps, transcripts);
   const activityRecorder = activityRecorderOf(config);
-  if (deps.observer !== undefined) {
-    seatsGraph.seatChanges.subscribe(deps.observer.fact);
-  }
+  seatsGraph.seatChanges.subscribe(deps.observer.fact);
   const status = statusOf(deps, reader, {
     readDeclaration,
     readings: {
@@ -289,8 +282,8 @@ export function buildFleet(deps: FleetDeps): FleetGraph {
             seatsGraph.events.activityChanged(seat, reading.state);
           }
         }
-        deps.observer?.noted(seat, reading);
-        deps.onActivityReading?.(seat, reading);
+        deps.observer.noted(seat, reading);
+        deps.onActivityReading(seat, reading);
       },
     },
   });
@@ -302,7 +295,7 @@ export function buildFleet(deps: FleetDeps): FleetGraph {
     sessions: transcripts,
     transcripts,
     seatSessions: seatSessionsOf(deps, transcripts),
-    renamed: deps.observer?.renamed,
+    renamed: deps.observer.renamed,
     activityRecorder,
   };
 }

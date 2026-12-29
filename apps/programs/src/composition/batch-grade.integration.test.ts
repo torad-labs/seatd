@@ -4,7 +4,7 @@ import { storeDirectory } from "../adapters/sqlite/_tap.ts";
 import { verifiedPlan } from "../adapters/sqlite/_verified-plan.ts";
 import { summary } from "../adapters/sqlite/batch-summary.sqlite.ts";
 import { Batches } from "../adapters/sqlite/batches.sqlite.ts";
-import { reactions } from "../adapters/sqlite/reactions.sqlite.ts";
+import { ReactionStore } from "../adapters/sqlite/reactions.sqlite.ts";
 import { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
 import type { Cut, Input } from "../run/reactions.types.ts";
 import { admission, binding } from "./_inspection.ts";
@@ -13,7 +13,6 @@ import { measured } from "./batch-grade.ts";
 function exercisePlan(): ProgramPlan {
   const path = Bun.fileURLToPath(new URL("../../../../packages/gym/src/_gym-consumer.ts", import.meta.url));
   const result = Bun.spawnSync([process.execPath, "--no-install", path], {
-    stdin: new TextEncoder().encode(JSON.stringify({ batchGrade: true })),
     stdout: "pipe",
     stderr: "pipe",
   });
@@ -24,7 +23,7 @@ function exercisePlan(): ProgramPlan {
 }
 
 function execute(db: WorkflowStore, plan: ProgramPlan, run: string, reward: number): Cut {
-  const journal = reactions(db);
+  const journal = new ReactionStore(db);
   journal.admit(
     {
       ...admission,

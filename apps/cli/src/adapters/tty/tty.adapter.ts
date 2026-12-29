@@ -1,4 +1,6 @@
-import { readTerminalSize } from "./tty-dimensions.adapter.ts";
+import { codeOf } from "@seatd/protocol/thrown-error";
+import { isClosedIoError } from "../../cli/closed-io.policy.ts";
+import { readTerminalSize, type TerminalDimensions } from "./tty-dimensions.adapter.ts";
 import { createOutputQueue } from "./tty-output.adapter.ts";
 
 /** The signals that end an attach as a detach (`attach/Cli.kt:610,656-667`). */
@@ -6,42 +8,10 @@ const DETACH_SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
 
 const BYTES_PER_KIBIBYTE = 1024;
 const HIGH_WATER_KIBIBYTES = 64;
-const CLOSED_TTY_CODES: ReadonlySet<string> = new Set([
-  "EBADF",
-  "ENOTTY",
-  "EIO",
-  "EPIPE",
-  "EINVAL",
-  "ENXIO",
-  "ENODEV",
-  "ECONNRESET",
-  "ERR_STREAM_DESTROYED",
-]);
 
+/** A closed terminal, or an input whose raw mode the system will no longer change. */
 function isClosedTtyError(error: unknown): boolean {
-  if (typeof error === "object" && error !== null && "code" in error && typeof error.code === "string") {
-    return CLOSED_TTY_CODES.has(error.code);
-  }
-  return false;
-}
-
-/** What the standard input of a terminal can do: be put in raw mode, and say whether it already was. */
-interface RawModeStream {
-  readonly isRaw?: boolean | undefined;
-  setRawMode(isEnabled: boolean): void;
-}
-
-/** A stream raw mode can be set on. Only a terminal's input has `setRawMode`. */
-function isRawModeStream(stream: object): stream is RawModeStream {
-  return "setRawMode" in stream && typeof stream.setRawMode === "function";
-}
-
-/** The stream as one raw mode can be set on, or nothing when it is not a terminal's. */
-function rawModeStreamOf(stream: object): RawModeStream | undefined {
-  if (isRawModeStream(stream)) {
-    return stream;
-  }
-  return undefined;
+  return isClosedIoError(error) || codeOf(error) === "EINVAL";
 }
 
 /** Raw mode of this process's input: entering it, and leaving it for what it was before. */
@@ -65,21 +35,16 @@ function createRawModeControl(isInputTty: boolean): RawModeControl {
   let didEnterRawMode = false;
   return {
     enter(): void {
-      if (!isInputTty) {
-        return;
-      }
-      const stdin = rawModeStreamOf(process.stdin);
-      if (stdin === undefined || didEnterRawMode) {
+      if (!isInputTty || didEnterRawMode) {
         return;
       }
       // An attach that reconnects enters raw mode again while it is still on. The mode to go back to is
       // the one found the first time, or leaving would keep the shell in raw mode.
-      wasRawMode = Boolean(stdin.isRaw);
+      wasRawMode = process.stdin.isRaw;
       try {
-        stdin.setRawMode(true);
+        process.stdin.setRawMode(true);
         didEnterRawMode = true;
       } catch (error: unknown) {
-        didEnterRawMode = false;
         if (!isClosedTtyError(error)) {
           throw error;
         }
@@ -92,7 +57,7 @@ function createRawModeControl(isInputTty: boolean): RawModeControl {
         return;
       }
       try {
-        rawModeStreamOf(process.stdin)?.setRawMode(wasRawMode);
+        process.stdin.setRawMode(wasRawMode);
       } catch (error: unknown) {
         if (!isClosedTtyError(error)) {
           throw error;
@@ -116,56 +81,31 @@ function listenToInput(handler: (bytes: Uint8Array) => void): () => void {
   };
   process.stdin.on("data", wrapper);
   return () => {
-    try {
-      if (typeof process.stdin.off === "function") {
-        process.stdin.off("data", wrapper);
-      } else {
-        process.stdin.removeListener("data", wrapper);
-      }
-    } catch (error: unknown) {
-      if (!isClosedTtyError(error)) {
-        throw error;
-      }
-    }
+    process.stdin.off("data", wrapper);
   };
 }
 
 function listenToResize(handler: () => void): () => void {
   process.on("SIGWINCH", handler);
   return () => {
-    try {
-      process.off("SIGWINCH", handler);
-    } catch (error: unknown) {
-      if (!isClosedTtyError(error)) {
-        throw error;
-      }
-    }
+    process.off("SIGWINCH", handler);
   };
 }
 
 function listenToDetachSignals(listener: () => void): () => void {
-  // Its own function, so removing it takes off only this listener, however many share `listener`.
-  const onSignal = (): void => {
-    listener();
-  };
   for (const signal of DETACH_SIGNALS) {
-    process.on(signal, onSignal);
+    process.on(signal, listener);
   }
   return () => {
     for (const signal of DETACH_SIGNALS) {
-      process.off(signal, onSignal);
+      process.off(signal, listener);
     }
   };
 }
 
-export interface TerminalDimensions {
-  readonly cols: number;
-  readonly rows: number;
-}
+export type { TerminalDimensions } from "./tty-dimensions.adapter.ts";
 
 export interface TtyPort {
-  readonly isInputTty: boolean;
-  readonly isOutputTty: boolean;
   getDimensions(): Promise<TerminalDimensions | undefined>;
   enterRawMode(): void;
   exitRawMode(): void;
@@ -235,8 +175,6 @@ export function createTtyAdapter(options: { readonly sizeFile?: string | undefin
     isErrorTty: Boolean(process.stderr.isTTY),
   });
   return {
-    isInputTty,
-    isOutputTty,
     ...output,
 
     getDimensions(): Promise<TerminalDimensions | undefined> {

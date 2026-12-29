@@ -2,16 +2,9 @@ import { describe, expect, test } from "bun:test";
 import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type AbsolutePath, parseAbsolutePath } from "#kernel/absolute-path.ts";
+import { absolute } from "#kernel/_seat-names.ts";
+import type { AbsolutePath } from "#kernel/absolute-path.ts";
 import { createExecutableLookup } from "./executable-lookup.adapter.ts";
-
-function absolute(raw: string): AbsolutePath {
-  const parsed = parseAbsolutePath(raw);
-  if (!parsed.ok) {
-    throw new Error(`test path is not absolute: ${raw}`);
-  }
-  return parsed.value;
-}
 
 /** Tests in this file run concurrently, so each works in a folder of its own and removes it. */
 function withTempDirectory(run: (directory: string) => void): void {
@@ -37,7 +30,7 @@ function facts(path: AbsolutePath): {
   return {
     isFile: lookup.isRegularFile(path),
     isDirectory: lookup.isDirectory(path),
-    isExecutable: lookup.isExecutableFile?.(path),
+    isExecutable: lookup.isExecutableFile(path),
     real: lookup.realPathOf(path),
   };
 }

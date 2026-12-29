@@ -1,15 +1,16 @@
+import { squeezed } from "#kernel/input-box.ts";
 import type { TurnBox, TurnLook } from "./turn-entry.port.ts";
-import { emit } from "./turn-queue-answers.service.ts";
+import { emit, emitAs } from "./turn-queue-answers.service.ts";
+import { isQueueActive } from "./turn-queue-marks.service.ts";
 import type { QueuedMessage, QueueState } from "./turn-queue-state.service.ts";
 import { keepOrLog } from "./turn-queue-store.service.ts";
-import { squeezed } from "./turn-queue-text.policy.ts";
 
 /**
  * How long a watch may run without one look later than the enter seeing the box clear again. The watch's own pace
  * is a look a second, so this is ninety of them: an honest program's box is seen clear at the first, since Enter
  * left it empty, and every wait the profiles and lane timings name is far under it — `pasteFold.settleMs`
  * (Claude's: 150 ms) and the pipe input lane's 3 s to 6 s windows. A box that never clears is called within a
- * minute and a half, not hours (docs/harness-profiles.md section 7).
+ * minute and a half, not hours (docs/harness-profiles.md).
  */
 const WATCH_CONFIRMED_BOUND_MS = 90_000;
 
@@ -29,14 +30,7 @@ function boxText(box: TurnBox): string {
 
 /** A message that is no longer anyone's concern: it ends, or it was taken and left the box. */
 function endAtDesk(state: QueueState, message: QueuedMessage): void {
-  const previousStatus = message.status;
-  const previousWatched = message.isWatched;
-  message.status = "final";
-  message.isWatched = false;
-  if (!emit(state, message, { id: message.id, receipt: "handled-at-desk" })) {
-    message.status = previousStatus;
-    message.isWatched = previousWatched;
-  }
+  emitAs(state, message, "final", { id: message.id, receipt: "handled-at-desk" });
 }
 
 /**
@@ -44,11 +38,7 @@ function endAtDesk(state: QueueState, message: QueuedMessage): void {
  * answer says only that the watch ended, not that a turn ran; it is the last a follower reads.
  */
 function settleWatch(state: QueueState, message: QueuedMessage): void {
-  const previousWatched = message.isWatched;
-  message.isWatched = false;
-  if (!emit(state, message, { id: message.id, receipt: "settled" })) {
-    message.isWatched = previousWatched;
-  }
+  emitAs(state, message, "entered", { id: message.id, receipt: "settled" });
 }
 
 /** The box holds the whole text of the message, or is scrolled and shows nothing but its end. */
@@ -63,14 +53,7 @@ function holdsMessage(box: TurnBox, message: QueuedMessage): boolean {
 /** The box holds a message that was entered: the program moved it back, unsent. */
 function returnIfInBox(state: QueueState, message: QueuedMessage, box: TurnBox): void {
   if (message.isWatched && message.status === "entered" && holdsMessage(box, message)) {
-    const previousStatus = message.status;
-    const previousWatched = message.isWatched;
-    message.status = "returned";
-    message.isWatched = false;
-    if (!emit(state, message, { id: message.id, receipt: "returned" })) {
-      message.status = previousStatus;
-      message.isWatched = previousWatched;
-    }
+    emitAs(state, message, "returned", { id: message.id, receipt: "returned" });
   }
 }
 
@@ -105,11 +88,7 @@ function judgeAfterEnter(
     return;
   }
   if (seen.box.kind === "text" && holdsMessage(seen.box, message)) {
-    const previousStatus = message.status;
-    message.status = "returned";
-    if (!emit(state, message, { id: message.id, receipt: "returned" })) {
-      message.status = previousStatus;
-    }
+    emitAs(state, message, "returned", { id: message.id, receipt: "returned" });
     return;
   }
   if (seen.activity === "working") {
@@ -146,20 +125,12 @@ function unconfirmPastBound(state: QueueState, message: QueuedMessage, now: numb
   ) {
     return;
   }
-  const previousStatus = message.status;
-  const previousWatched = message.isWatched;
-  message.status = "final";
-  message.isWatched = false;
-  const isStored = emit(state, message, {
+  emitAs(state, message, "final", {
     id: message.id,
     receipt: "unconfirmed",
     reason: "box-never-cleared",
     detail: "the words were seen enter the box, and no look afterwards saw the box clear",
   });
-  if (!isStored) {
-    message.status = previousStatus;
-    message.isWatched = previousWatched;
-  }
 }
 
 /**
@@ -199,11 +170,11 @@ function settleWatched(state: QueueState, seen: Extract<TurnLook, { kind: "seen"
  * message to watch is looked at, so no other seat pays for it.
  */
 async function watchBox(state: QueueState): Promise<void> {
-  if (state.isEnded || state.isCurrent?.() === false || !isWatching(state)) {
+  if (!(isQueueActive(state) && isWatching(state))) {
     return;
   }
   const seen = await state.entry.look(state.seat);
-  if (state.isEnded || state.isCurrent?.() === false || seen.kind !== "seen") {
+  if (!isQueueActive(state) || seen.kind !== "seen") {
     return;
   }
   const now = state.clock.now();
@@ -227,4 +198,4 @@ async function watchBox(state: QueueState): Promise<void> {
   }
 }
 
-export { WATCH_CONFIRMED_BOUND_MS, watchBox };
+export { watchBox };

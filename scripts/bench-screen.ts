@@ -1,7 +1,5 @@
-// Benchmark of the screen engine on the recorded corpus, kept as a tool. Replays each recording as the daemon
-// would feed it, one chunk at a time, and reports parse and hash throughput, idle reads and the memory of 50
-// screens. The comparison with @xterm/headless is gone with the package; fixtures/screen-corpus/frames holds
-// xterm's answers, and the corpus test checks the engine against them.
+// Benchmark of the screen engine on the recorded corpus. Replays each recording as the daemon would feed it, one
+// chunk at a time, and reports parse and hash throughput, idle reads and the memory of 50 screens.
 import { decodeRecording } from "../packages/screen-engine/src/recording.ts";
 import { RioScreen } from "../packages/screen-engine/src/rio-screen.ts";
 

@@ -3,10 +3,11 @@ import { createProcessSignalsMemory } from "@seatd/host/process-signals.memory";
 import { REFUSAL_REASON } from "@seatd/protocol/error-codes";
 import type { PipeSpawnArguments } from "@seatd/protocol/verb-pipe-seat";
 import { readPipeSpawnResult } from "@seatd/protocol/verb-pipe-seat-results";
+import { takeLine } from "#features/seats/_pipe-take.ts";
 import { createFirstLaunchBypass } from "#features/seats/first-launch-bypass.service.ts";
 import { pipeVerbs } from "#features/seats/seat-pipe-verbs.handler.ts";
 import { SEAT, settle, started } from "./_pipe-seat-world.ts";
-import { createSeatWorld, type SeatWorld, until } from "./_seat-world.ts";
+import { createSeatWorld, KEPT_CONNECTION, type SeatWorld, until } from "./_seat-world.ts";
 import { runStopRetries } from "./_seats-fixtures.ts";
 import { BACK_PID, betweenPrograms, NEXT_PID } from "./_switching-pipe-world.ts";
 
@@ -15,7 +16,6 @@ import { BACK_PID, betweenPrograms, NEXT_PID } from "./_switching-pipe-world.ts"
  * given its plan once it has, instead of being told that the seat it follows still runs.
  */
 
-const KEPT_CONNECTION: AbortSignal = new AbortController().signal;
 /** Far below the time a launch waits for a seat that never ends. */
 const LOOKED_AT_WITHIN_MS = 1000;
 
@@ -184,7 +184,7 @@ test("a launcher that registers again for a killed seat leaves the launch that w
     await until(() => inputs.sessionOf(SEAT) !== undefined);
     expect(inputs.targetSnapshot(SEAT)).toEqual({ target: undefined, generation: 0, isPending: false });
     const target = { childId: "child-new" };
-    const asked = inputs.take(SEAT, { token, written: undefined, ...target, replacement: 0 });
+    const asked = takeLine(inputs, { seat: SEAT, token, written: undefined, ...target, replacement: 0 });
     inputs.offer(SEAT, "{}", { session: inputs.sessionOf(SEAT), target }).catch(reportError);
     expect(await asked).toMatchObject({ ok: true, value: { line: "{}" } });
   }

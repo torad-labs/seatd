@@ -3,6 +3,7 @@ import { isJsonObjectValue } from "@seatd/protocol/field-readers";
 import { encodeFrame, FrameDecoder } from "@seatd/protocol/frame-codec";
 import type { JsonObject, JsonValue } from "@seatd/protocol/json-value.types";
 import { TOKEN_HEX_LENGTH } from "./_cli.ts";
+import { unwrap } from "./_harness.ts";
 import { type HolderActivityRig, holderActivityRig } from "./_holder-activity-rig.ts";
 import { cliOn, type PipeShape, type PtyShape, type RichRun } from "./_rich-cli.ts";
 import { rowsOf, type SeatGroupsCli, seatGroupsCli } from "./_seat-groups-cli.ts";
@@ -100,10 +101,7 @@ async function rosterDaemon(settings: Readonly<Record<string, string>> = {}): Pr
           value: result,
         }),
       });
-      if (!listed.ok) {
-        throw new Error(`list failed: ${JSON.stringify(listed.error)}`);
-      }
-      return rowsOf(listed.value);
+      return rowsOf(unwrap(listed));
     },
   };
 }
@@ -192,13 +190,8 @@ async function standInDaemon(options: {
     verbs: (): readonly JsonObject[] => seen.filter((frame) => frame.token === undefined),
     run: pipe,
     pty,
-    client: async (): Promise<SeatdClient> => {
-      const opened = await createSeatdClient({ socketPath: `${root}/seatd.sock`, token: STAND_IN_TOKEN });
-      if (!opened.ok) {
-        throw new Error(`the client did not connect: ${JSON.stringify(opened.error)}`);
-      }
-      return opened.value;
-    },
+    client: async (): Promise<SeatdClient> =>
+      unwrap(await createSeatdClient({ socketPath: `${root}/seatd.sock`, token: STAND_IN_TOKEN })),
     close: async (): Promise<void> => {
       server.stop(true);
       await Bun.spawn(["rm", "-rf", "--", root]).exited;

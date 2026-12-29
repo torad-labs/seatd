@@ -3,13 +3,8 @@ import {
   readOwnerSync,
   readRowSync,
 } from "../adapters/host-files/launch-carry-files.adapter.ts";
-import {
-  type CarriedRowRecord,
-  type FolderOwner,
-  ownerOf,
-  rowOf,
-  rowTextOf,
-} from "./acp-carried-records.policy.ts";
+import type { OwnerRead } from "./acp-carried-owner.policy.ts";
+import { type CarriedRowRecord, ownerOf, rowOf, rowTextOf } from "./acp-carried-records.policy.ts";
 import { eachBatch } from "./acp-carried-turns.adapter.ts";
 
 /*
@@ -18,12 +13,6 @@ import { eachBatch } from "./acp-carried-turns.adapter.ts";
  * reads as no record of its folder are both not known, and never nothing: only what is there lets anything be done
  * through it, and only what is known not to be there lets anything be removed or called gone or absent.
  */
-
-/** A folder's owner record: the owner it names, that it has none, or that what it has could not be read as one. */
-type OwnerRead =
-  | { readonly kind: "owner"; readonly owner: FolderOwner }
-  | { readonly kind: "absent" }
-  | { readonly kind: "unknown" };
 
 function ownerIn(dir: string, options: { log(line: string): void }): OwnerRead {
   const read = readOwnerSync(dir);
@@ -154,5 +143,5 @@ function doubtOf(member: CarriedRowRecord | undefined, read: RowRead): RecordDou
   return undefined;
 }
 
-export type { OwnerRead, RecordDoubt, RowRead, RowsRead };
+export type { RecordDoubt, RowRead, RowsRead };
 export { DOUBT_WORDS, doubtOf, ownerIn, rowIn, rowOfRead, rowsInTurns };

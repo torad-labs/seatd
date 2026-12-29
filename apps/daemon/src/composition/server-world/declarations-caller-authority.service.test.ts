@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { launchedAs, newestOf, seatNamed, storedBy } from "./_declarations-world.ts";
+import { seatNamed } from "#kernel/_seat-names.ts";
+import { launchedAs, newestOf, storedBy } from "./_declarations-world.ts";
 import { createMemoryFeatures } from "./feature-ports.memory.ts";
 
 /** A token is 32 random bytes as hex. */

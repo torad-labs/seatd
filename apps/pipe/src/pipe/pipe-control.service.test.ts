@@ -1,14 +1,12 @@
 import { expect, test } from "bun:test";
-import { pipeBindings } from "../composition/pipe-bindings.ts";
-import { mcpReplyLine, parseSentMcp } from "./_pipe-desktop-call-scene.ts";
-import { createPipeControl, type PipeControlRunner } from "./pipe-control.service.ts";
-import { createDesktopCalls, type DesktopCalls } from "./pipe-desktop-calls.service.ts";
+import { wireObject } from "../acp/acp-json.policy.ts";
+import { desktopCallScene, mcpReplyLine, parseSentMcp } from "./_pipe-desktop-call-scene.ts";
+import { createPipeControl } from "./pipe-control.service.ts";
 
 const SHORT_TIMEOUT_MS = 40;
 
 test("a bare tag is refused locally; a retry uses the picker id and ignores the previous call's late reply", async () => {
-  const { control, interceptor, toDesktop } = desktopScene();
-  const bridge = pipeBindings.process.desktop.startSession;
+  const { control, interceptor, toDesktop } = desktopCallScene({ desktopTimeoutMs: SHORT_TIMEOUT_MS });
   expect(control.capabilities()).not.toContain("desktop-set-model");
   expect(
     await control.execute({
@@ -38,7 +36,7 @@ test("a bare tag is refused locally; a retry uses the picker id and ignores the 
   expect(sent.serverName).toBe("ccd_session_mgmt");
   expect(sent.toolName).toBe("set_session_model");
   expect(sent.toolArgs).toEqual({
-    ...bridge.wireObject([["session_id", "local_target"]]),
+    ...wireObject([["session_id", "local_target"]]),
     model: "claude-opus-4-6",
   });
 
@@ -60,33 +58,8 @@ test("a bare tag is refused locally; a retry uses the picker id and ignores the 
   interceptor.stop();
 });
 
-function desktopScene(): {
-  readonly control: PipeControlRunner;
-  readonly interceptor: DesktopCalls;
-  readonly toDesktop: string[];
-} {
-  const bridge = pipeBindings.process.desktop.startSession;
-  const toDesktop: string[] = [];
-  let nextId = 0;
-  const interceptor = createDesktopCalls({
-    writeToDesktop: (line: string): number => toDesktop.push(line),
-    uuid: (): string => {
-      nextId += 1;
-      return `u-${nextId}`;
-    },
-  });
-  const control = createPipeControl({
-    desktopMcp: {
-      bridge,
-      forwardMcp: interceptor.forward,
-    },
-    desktopTimeoutMs: SHORT_TIMEOUT_MS,
-    uuid: (): string => "test",
-  });
-  return { control, interceptor, toDesktop };
-}
 test("only an explicit rejection at the envelope, RPC or tool layer makes a failed switch certain", async () => {
-  const { control, interceptor, toDesktop } = desktopScene();
+  const { control, interceptor, toDesktop } = desktopCallScene({ desktopTimeoutMs: SHORT_TIMEOUT_MS });
   const rpc = { jsonrpc: "2.0", id: "seatd-set-model-test" };
   const incomplete =
     "Desktop returned an unmatched or incomplete model reply; the switch may still take effect";
@@ -122,7 +95,7 @@ test("only an explicit rejection at the envelope, RPC or tool layer makes a fail
     const pending = control.execute({ id, kind: "desktopSetModel", hostSession, model });
     const sent = parseSentMcp(toDesktop.at(-1) ?? "");
     expect(sent.toolArgs, id).toEqual({
-      ...pipeBindings.process.desktop.startSession.wireObject([["session_id", hostSession]]),
+      ...wireObject([["session_id", hostSession]]),
       model,
     });
     let answer: string;
@@ -143,9 +116,8 @@ test("only an explicit rejection at the envelope, RPC or tool layer makes a fail
 });
 
 test("an unanswered Desktop switch says what the launcher holds it for; an effort it does not hold says nothing of it", async () => {
-  const bridge = pipeBindings.process.desktop.startSession;
   const control = createPipeControl({
-    desktopMcp: { bridge, forwardMcp: () => Promise.resolve(undefined) },
+    desktopMcp: { forwardMcp: () => Promise.resolve(undefined) },
     heldChange: () => "the session first waits for what its program still runs to end: bun run dev",
   });
   const target = { id: "ctrl", hostSession: "self" } as const;

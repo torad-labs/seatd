@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import type { ProofFinding } from "@seatd/protocol/root-folder";
 import { loadHolderConfig } from "./holder-config.ts";
 
-/* Doc 20 section 3: the holder's root and its replay size, under their two names. */
+/* The holder's root and its replay size, under their two names. */
 
 const ROOT = "/tmp/seatd-holder-root";
 const HOME = "/home/someone";

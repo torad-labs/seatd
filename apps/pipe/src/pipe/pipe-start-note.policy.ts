@@ -3,9 +3,8 @@ import { isExactModel, isSameModel, pickerFormOf, windowTagOf } from "./pipe-sta
 
 /*
  * What a session's program is told, with Claude Desktop's answer to its `start_session` call, about the model and
- * effort it asked for (docs/architecture.md section 2.1): what the new session started on, or plainly why it is not on
- * what was asked. One sentence in square brackets after Desktop's own words, so a program reads it as the
- * launcher's and not as Desktop's.
+ * effort it asked for: what the new session started on, or plainly why it is not on what was asked. One sentence
+ * in square brackets after Desktop's own words, so a program reads it as the launcher's and not as Desktop's.
  */
 
 interface Asked {
@@ -78,11 +77,11 @@ function modelMatchOf(
     return { isOnModel: true, ranModel: claim.runsOn };
   }
   const askedWindow = windowTagOf(askedModel).toLowerCase();
-  const actualWindow = (claim.runsWindow ?? windowTagOf(claim.runsOn ?? "")).toLowerCase();
+  const actualWindow = claim.runsWindow ?? "";
   const isOnModel =
     isExactModel(claim.runsOn, askedModel) && (askedWindow === "" || actualWindow === askedWindow);
   let ranModel = claim.runsOn;
-  if (ranModel !== undefined && askedWindow !== "" && actualWindow !== "" && windowTagOf(ranModel) === "") {
+  if (ranModel !== undefined && askedWindow !== "" && actualWindow !== "") {
     ranModel = `${ranModel}${actualWindow}`;
   }
   return { isOnModel, ranModel };

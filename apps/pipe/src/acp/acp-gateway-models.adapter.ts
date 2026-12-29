@@ -1,4 +1,4 @@
-import { errorCode } from "./acp-error.policy.ts";
+import { codeOf } from "@seatd/protocol/thrown-error";
 import {
   type GatewayModels,
   gatewayAuthHeadersOf,
@@ -26,7 +26,7 @@ function failureOf(error: unknown): Extract<GatewayModels, { kind: "none" }> {
   if (error instanceof DOMException && (error.name === "TimeoutError" || error.name === "AbortError")) {
     return { kind: "none", reason: "the gateway did not answer in time" };
   }
-  if (error instanceof TypeError || errorCode(error) !== undefined) {
+  if (error instanceof TypeError || codeOf(error) !== undefined) {
     return { kind: "none", reason: "the gateway could not be reached" };
   }
   throw error;

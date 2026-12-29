@@ -5,8 +5,8 @@ import { runToEnd, setUp } from "./_temp-tree.ts";
 /**
  * The pipe program built alone, as a release that ships it without the daemon builds it: the real `scripts/build.ts`
  * compiles `seatd-pipe` and nothing else into a folder under /tmp, and the program is then run from a folder that
- * holds only it. It starts and answers with no library, source tree or other program beside it
- * (37-splice-bundled-seatd.md 4.3), its version on the first line as scripts read it and its build on the second.
+ * holds only it. It starts and answers with no library, source tree or other program beside it, its version on the
+ * first line as scripts read it and its build on the second.
  */
 
 const TEST_TIMEOUT_MS = 60_000;

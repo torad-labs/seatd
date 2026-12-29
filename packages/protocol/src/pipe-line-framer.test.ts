@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { PipeLineFramer } from "./pipe-line-framer.ts";
+import { PipeLineFramer, type PipeLineFramerOptions } from "./pipe-line-framer.ts";
 import { decodeOutputFrameBytes } from "./pipe-stream.ts";
 import type { PipeFramerTimer, PipeOutputFrameBody } from "./pipe-stream.types.ts";
 
@@ -63,32 +63,34 @@ function createManualFramerTimer(): ManualFramerTimer {
   };
 }
 
-function reconstruct(frames: readonly PipeOutputFrameBody[]): Uint8Array {
-  const chunks = frames.map((frame) => decodeOutputFrameBytes(frame));
-  let total = 0;
-  for (const chunk of chunks) {
-    total += chunk.byteLength;
-  }
-  const merged = new Uint8Array(total);
-  let offset = 0;
-  for (const chunk of chunks) {
-    merged.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return merged;
-}
-
-test("PipeLineFramer preserves LF at frame end and passes CR untouched", () => {
+/** A framer over a manual clock, and the frames it gave. */
+function recordingFramer(
+  options: Partial<Pick<PipeLineFramerOptions, "descriptor" | "maxFrameBytes">> = {},
+): {
+  readonly timer: ManualFramerTimer;
+  readonly frames: PipeOutputFrameBody[];
+  readonly framer: PipeLineFramer;
+} {
   const timer = createManualFramerTimer();
   const frames: PipeOutputFrameBody[] = [];
   const framer = new PipeLineFramer({
     descriptor: "stdout",
+    ...options,
     timer,
     quietFlushMs: QUIET_MS,
     onFrame: (body: PipeOutputFrameBody): void => {
       frames.push(body);
     },
   });
+  return { timer, frames, framer };
+}
+
+function reconstruct(frames: readonly PipeOutputFrameBody[]): Uint8Array {
+  return Uint8Array.from(frames.flatMap((frame) => [...decodeOutputFrameBytes(frame)]));
+}
+
+test("PipeLineFramer preserves LF at frame end and passes CR untouched", () => {
+  const { timer, frames, framer } = recordingFramer();
   const raw = textEncoder.encode("10%\r50%\r100%\ndone\r\n");
   framer.push(raw);
   framer.close();
@@ -101,16 +103,7 @@ test("PipeLineFramer preserves LF at frame end and passes CR untouched", () => {
 });
 
 test("PipeLineFramer flushes unfinished prompt bytes as partial: true after quiet period and resets on activity", () => {
-  const timer = createManualFramerTimer();
-  const frames: PipeOutputFrameBody[] = [];
-  const framer = new PipeLineFramer({
-    descriptor: "stdout",
-    timer,
-    quietFlushMs: QUIET_MS,
-    onFrame: (body: PipeOutputFrameBody): void => {
-      frames.push(body);
-    },
-  });
+  const { timer, frames, framer } = recordingFramer();
   framer.push(textEncoder.encode("Pass"));
   timer.advance(HALF_QUIET_MS);
   expect(frames).toEqual([]);
@@ -130,16 +123,7 @@ test("PipeLineFramer flushes unfinished prompt bytes as partial: true after quie
 });
 
 test("PipeLineFramer flushes unfinished trailing bytes as partial: true on close without waiting for quiet timer", () => {
-  const timer = createManualFramerTimer();
-  const frames: PipeOutputFrameBody[] = [];
-  const framer = new PipeLineFramer({
-    descriptor: "stderr",
-    timer,
-    quietFlushMs: QUIET_MS,
-    onFrame: (body: PipeOutputFrameBody): void => {
-      frames.push(body);
-    },
-  });
+  const { timer, frames, framer } = recordingFramer({ descriptor: "stderr" });
   framer.push(textEncoder.encode("Continue? [y/N] "));
   expect(timer.pendingCount()).toBe(1);
   framer.close();
@@ -152,17 +136,7 @@ test("the byte cap cuts at a complete character and reconstructs the line exactl
     [SMALL_LIMIT, "abcdefgh", "ijk\n"],
     [EMOJI_LIMIT, "😀😀", "😀\n"],
   ] as const) {
-    const timer = createManualFramerTimer();
-    const frames: PipeOutputFrameBody[] = [];
-    const framer = new PipeLineFramer({
-      descriptor: "stdout",
-      timer,
-      maxFrameBytes,
-      quietFlushMs: QUIET_MS,
-      onFrame: (body: PipeOutputFrameBody): void => {
-        frames.push(body);
-      },
-    });
+    const { timer, frames, framer } = recordingFramer({ maxFrameBytes });
     const raw = textEncoder.encode(first + last);
     framer.push(raw);
     framer.close();
@@ -176,16 +150,7 @@ test("the byte cap cuts at a complete character and reconstructs the line exactl
 });
 
 test("PipeLineFramer preserves arbitrary non-UTF-8 binary bytes, BOM bytes, and heavy control bytes losslessly", () => {
-  const timer = createManualFramerTimer();
-  const frames: PipeOutputFrameBody[] = [];
-  const framer = new PipeLineFramer({
-    descriptor: "stdout",
-    timer,
-    quietFlushMs: QUIET_MS,
-    onFrame: (body: PipeOutputFrameBody): void => {
-      frames.push(body);
-    },
-  });
+  const { frames, framer } = recordingFramer();
   const binaryLine = Uint8Array.of(HIGH_BYTE_A, HIGH_BYTE_B, HIGH_BYTE_C, LINE_FEED);
   const bomLine = Uint8Array.of(BOM_0, BOM_1, BOM_2, LETTER_H, LETTER_I, LINE_FEED);
   const twoBomLine = Uint8Array.of(BOM_0, BOM_1, BOM_2, ...bomLine);

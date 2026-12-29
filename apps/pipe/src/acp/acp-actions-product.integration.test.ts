@@ -4,7 +4,6 @@ import { agysIn } from "./_acp-fake-agy-control.adapter.ts";
 import { endSuite } from "./_acp-job-probe.adapter.ts";
 import {
   answer,
-  closeSession,
   control,
   controlReply,
   held,
@@ -57,7 +56,7 @@ test("withdrawal before the hook leaves an identical steer and the same worker r
     expect((await promptsOf(session)).filter((prompt) => prompt.includes(text))).toEqual([text]);
     await answer(session, "Done");
     expect((await session.world.agy()).pid).toBe(owner);
-    expect(await closeSession(session)).toBe(0);
+    expect(await session.world.close()).toBe(0);
   });
 });
 
@@ -76,7 +75,7 @@ test("an inbox steer can be taken back before the next model call and sent now e
     await held(session, text);
     await answer(session, "Finished");
     expect((await promptsOf(session)).filter((prompt) => prompt.includes(text))).toEqual([text]);
-    expect(await closeSession(session)).toBe(0);
+    expect(await session.world.close()).toBe(0);
   });
 });
 
@@ -94,7 +93,7 @@ test("Send Now reclaims an unsent steer once and keeps the owner through interru
     expect((await promptsOf(session)).filter((prompt) => prompt.includes("Change course"))).toHaveLength(1);
     expect((await session.world.agy()).pid).toBe(owner);
     await answer(session, "Changed course");
-    expect(await closeSession(session)).toBe(0);
+    expect(await session.world.close()).toBe(0);
   });
 });
 
@@ -115,7 +114,7 @@ test("cancelling a deferred folder addition leaves the current owner and the nex
     const rules = await control(session, { subtype: "list_permission_rules" });
     expect(JSON.stringify(rules)).not.toContain(folder);
     expect((await session.world.agy()).pid).toBe(owner);
-    expect(await closeSession(session)).toBe(0);
+    expect(await session.world.close()).toBe(0);
   });
 });
 
@@ -153,7 +152,7 @@ test("native Reconnect rejects a shared catalog refresh as proof of this owner",
     });
     expect(await nativeStatus(session)).toMatchObject({ status: "pending" });
     expect((await agysIn(world.root)).filter((agent) => agent.pid === original)).toHaveLength(0);
-    expect(await closeSession(session)).toBe(0);
+    expect(await session.world.close()).toBe(0);
   });
 });
 
@@ -184,6 +183,6 @@ test("a server turned off and on while its Reconnect waits for the turn is watch
       what: "the listing to count for the new owner",
       settled: async () => JSON.stringify(await nativeStatus(session)).includes("shared catalog"),
     });
-    expect(await closeSession(session)).toBe(0);
+    expect(await session.world.close()).toBe(0);
   });
 });

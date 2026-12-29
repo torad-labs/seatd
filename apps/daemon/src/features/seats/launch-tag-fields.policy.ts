@@ -4,47 +4,50 @@ import { err, ok, type Result } from "#kernel/result.ts";
 import type { HeldTag } from "./seat.types.ts";
 
 /*
- * Readers for the fields of a seat's launch as its tag holds them (`seat-launch-tag.policy.ts`): each says what it
- * found, or why the field is not what a launch writes there, naming the field.
+ * Readers for the fields of a seat's tag and of the launch it holds (`seat-tag.policy.ts`, `seat-launch-tag.policy.ts`):
+ * each says what it found, or why the field is not what was written there, naming the field.
  */
 
-export interface LaunchFields {
+export interface TagFields {
   readonly [field: string]: HeldTag;
 }
 
-export function isFields(value: HeldTag | undefined): value is LaunchFields {
+export function isFields(value: HeldTag | undefined): value is TagFields {
   return isJsonRecord(value);
 }
 
 export function stringsOf(value: HeldTag | undefined, name: string): Result<readonly string[], string> {
   if (!Array.isArray(value)) {
-    return err(`its launch ${name} is not a list`);
+    return err(`its ${name} are not a list`);
   }
   const strings: string[] = [];
   for (const argument of value) {
     if (typeof argument !== "string") {
-      return err(`its launch ${name} is not all strings`);
+      return err(`its ${name} are not all strings`);
     }
     strings.push(argument);
   }
   return ok(strings);
 }
 
-export function stringMapOf(value: HeldTag | undefined): Result<Readonly<Record<string, string>>, string> {
+export function stringMapOf(
+  value: HeldTag | undefined,
+  name: string,
+): Result<Readonly<Record<string, string>>, string> {
   if (!isFields(value)) {
-    return err("its launch env is not a string map");
+    return err(`its ${name} is not a string map`);
   }
   const entries: [string, string][] = [];
   for (const [key, entry] of Object.entries(value)) {
     if (typeof entry !== "string") {
-      return err("its launch env is not a string map");
+      return err(`its ${name} is not a string map`);
     }
     entries.push([key, entry]);
   }
   return ok(Object.fromEntries(entries));
 }
 
-export function optionalPath(fields: LaunchFields, name: string): Result<AbsolutePath | undefined, string> {
+export function optionalPath(fields: TagFields, name: string): Result<AbsolutePath | undefined, string> {
   const raw = fields[name];
   if (raw === undefined) {
     return ok(undefined);
@@ -61,7 +64,7 @@ export function optionalPath(fields: LaunchFields, name: string): Result<Absolut
 
 /** The field `name` when the launch has it and it is of the kind `isKind` takes. */
 export function optionalOf<T extends HeldTag>(
-  fields: LaunchFields,
+  fields: TagFields,
   field: { readonly name: string; isKind(value: HeldTag): value is T },
 ): Result<T | undefined, string> {
   const { name } = field;

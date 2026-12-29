@@ -19,15 +19,15 @@ export interface ChannelPacing {
   readonly receipt?: { readonly text: string; readonly at: number };
 }
 
-/**
- * The messaging outbox: one row per sendMessage (docs/cli-reference.md §4.1).
- * Synchronous; each operation commits its row atomically, and `transaction` groups several of them.
- */
 export interface DeliveryFact {
   readonly messageId: string;
   readonly state: DeliveryStateKind;
 }
 
+/**
+ * The messaging outbox: one row per sendMessage (docs/cli-reference.md).
+ * Synchronous; each operation commits its row atomically, and `transaction` groups several of them.
+ */
 export interface DeliveryRepository {
   nextChange(messageId: string, signal: AbortSignal): Promise<DeliveryFact | undefined>;
   /** Persists one stamped delivery. Throws when the idempotency key is already taken for this recipient. */
@@ -62,7 +62,7 @@ export interface DeliveryRepository {
    */
   prune(overBy: WallMs, limit: number): number;
   /**
-   * Runs `run` as one unit (docs/cli-reference.md §4.1: the enqueue's dedup lookup, transcript baseline and
+   * Runs `run` as one unit (docs/cli-reference.md: the enqueue's dedup lookup, transcript baseline and
    * insert land together). Every write `run` makes commits with it; when `run` throws they are all undone
    * and the error reaches the caller. Calls may nest: an inner throw undoes only the inner writes.
    */

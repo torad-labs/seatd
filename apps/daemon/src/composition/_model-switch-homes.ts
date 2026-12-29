@@ -1,7 +1,8 @@
 import type { PipeModelSwitch } from "@seatd/pipe-plan/model-switch";
 import { createHarnessProfilesFile } from "#adapters/host-files/harness-profiles-file.adapter.ts";
 import type { HarnessProfilesCheck } from "#features/harnesses/harness-profiles-check.port.ts";
-import { absolute, type EnvEntry, load } from "./_daemon-config-rig.ts";
+import { absolute } from "#kernel/_seat-names.ts";
+import { type EnvEntry, load } from "./_daemon-config-rig.ts";
 import { loadLiveHarnesses } from "./harness-profiles.ts";
 import { createModelSwitchSource, type ModelSwitchSource } from "./model-switch-source.ts";
 import { profilesCheckWithSwitches } from "./model-switch-wiring.ts";

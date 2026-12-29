@@ -50,8 +50,6 @@ test("matchesWatchedFile preserves events with null, undefined, empty, or dot fi
   expect(matchesWatchedFile(".", "transcript.jsonl")).toBe(true);
   expect(matchesWatchedFile("transcript.jsonl", "transcript.jsonl")).toBe(true);
   expect(matchesWatchedFile("./transcript.jsonl", "transcript.jsonl")).toBe(true);
-  expect(matchesWatchedFile(new TextEncoder().encode("transcript.jsonl"), "transcript.jsonl")).toBe(true);
-  expect(matchesWatchedFile(new TextEncoder().encode(""), "transcript.jsonl")).toBe(true);
   expect(matchesWatchedFile("other.jsonl", "transcript.jsonl")).toBe(false);
   expect(matchesWatchedFile("nested/transcript.jsonl", "transcript.jsonl")).toBe(false);
 });

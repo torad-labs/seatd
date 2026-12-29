@@ -14,21 +14,12 @@ import {
   userLine,
   type World,
 } from "./_codex-send-now-world.ts";
+import type { CodexPhase } from "./codex-stop.policy.ts";
 
 /*
  * How a Send now test holds a Codex session in each phase Send now can arrive in, and lets it go on. Each hold says
  * what Codex is given before the messages Send now concerns: the first message `u-1` when one is being given to Codex, or a rename being served.
  */
-
-type Phase =
-  | "not-initialized"
-  | "codex-starting"
-  | "before-turn"
-  | "user-turn-running"
-  | "after-turn"
-  | "codex-restarting"
-  | "idle-with-queue"
-  | "idle-empty";
 
 interface PhaseHold {
   readonly edges: Edges;
@@ -179,7 +170,7 @@ function holdIdleEmpty(): PhaseHold {
   return { edges: DEFAULT_EDGES, before: [], reach: initialized, release: noRelease };
 }
 
-const HOLDS: readonly (readonly [Phase, () => PhaseHold])[] = [
+const HOLDS: readonly (readonly [CodexPhase, () => PhaseHold])[] = [
   ["not-initialized", holdNotInitialized],
   ["codex-starting", holdCodexStarting],
   ["before-turn", holdBeforeTurn],
@@ -190,7 +181,7 @@ const HOLDS: readonly (readonly [Phase, () => PhaseHold])[] = [
   ["idle-empty", holdIdleEmpty],
 ];
 
-function holdOf(phase: Phase): PhaseHold {
+function holdOf(phase: CodexPhase): PhaseHold {
   const hold = HOLDS.find(([name]) => name === phase)?.[1];
   if (hold === undefined) {
     throw new Error(`no way to hold a session in ${phase}`);
@@ -198,5 +189,5 @@ function holdOf(phase: Phase): PhaseHold {
   return hold();
 }
 
-export type { Phase, PhaseHold };
+export type { PhaseHold };
 export { holdOf };

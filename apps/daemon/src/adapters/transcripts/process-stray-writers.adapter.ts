@@ -7,13 +7,12 @@ import { ProcessReadUnavailableError } from "./process-reads.policy.ts";
 import { isExpectedFsError } from "./transcript-files.ts";
 
 /*
- * The writers a seat's own scan cannot reach on a host where a process can leave its seat (26-session-identity.md,
- * "Where a process can leave its seat"). There a seat's scan reads its leader's tree and terminal, and a process that
- * left both is still the seat's by the placement variable it carries. One pass over the user's processes finds every
- * one that carries a seat's placement outside the seat's members, and only those strays' descriptors are read here:
- * the seat's own scan read the rest. A process whose environment the host will not show (every Apple binary on macOS)
- * and that stands in no seat's tree or terminal is outside every seat by all the host can tell, as it is to the seat's
- * stop, and is not read.
+ * The writers a seat's own scan cannot reach on a host where a process can leave its seat. There a seat's scan reads
+ * its leader's tree and terminal, and a process that left both is still the seat's by the placement variable it
+ * carries. One pass over the user's processes finds every one that carries a seat's placement outside the seat's
+ * members, and only those strays' descriptors are read here: the seat's own scan read the rest. A process whose
+ * environment the host will not show (every Apple binary on macOS) and that stands in no seat's tree or terminal is
+ * outside every seat by all the host can tell, as it is to the seat's stop, and is not read.
  */
 
 /** The work budget of one seat's strays, as of one seat's own writers scan: every descriptor read counts. */

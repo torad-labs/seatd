@@ -1,14 +1,7 @@
 import { expect, test } from "bun:test";
 import { controlLine, createLineStream, createSessionHarness } from "./_acp-fake.ts";
-import {
-  type AgentReply,
-  askOf,
-  createFakeAgy,
-  type FakeAgy,
-  questionOf,
-  ROSTER_RESULT,
-  updateOf,
-} from "./_acp-fake-connection.ts";
+import { type AgentReply, askOf, type FakeAgy, questionOf, updateOf } from "./_acp-fake-connection.ts";
+import { scriptedAgy } from "./_acp-stop-reopen-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { AcpSessionDeps, AgentAnswer, TranscriptStore } from "./acp.types.ts";
 import { runAcpSession } from "./acp-session.service.ts";
@@ -56,19 +49,6 @@ function heldTranscript(open: AcpSessionDeps["openTranscript"]): HeldTranscript 
   };
 }
 
-/** An `agy` that ends its turn when told, then goes on with a call of its own. */
-function agyWorkingOn(turn: Promise<AgentAnswer>): FakeAgy {
-  return createFakeAgy((method) => {
-    if (method === "open" || method === "reopen") {
-      return { kind: "result", result: ROSTER_RESULT };
-    }
-    if (method === "prompt") {
-      return turn;
-    }
-    return { kind: "result", result: {} };
-  });
-}
-
 function workOnItsOwn(agy: FakeAgy): void {
   agy.emit(updateOf({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "more" } }));
   const call = { toolCallId: OWN_CALL, name: "view_file", title: "Read", kind: "read", status: "pending" };
@@ -82,7 +62,7 @@ function askCardAndQuestion(agy: FakeAgy): void {
 
 test("a card and a question agy asks while the close writes the transcript are answered first", async () => {
   const turn = Promise.withResolvers<AgentAnswer>();
-  const agy = agyWorkingOn(turn.promise);
+  const agy = scriptedAgy(() => turn.promise);
   const harness = createSessionHarness({ argv: ["--session-id=desktop-1"], agy });
   const transcript = heldTranscript(harness.deps.openTranscript);
   const resultCount = (): number => harness.emitted.filter((line) => line.type === "result").length;

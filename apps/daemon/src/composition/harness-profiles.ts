@@ -3,13 +3,13 @@ import type { HarnessProfile } from "#features/harnesses/harness.types.ts";
 import type { HarnessCatalog } from "#features/harnesses/harness-catalog.policy.ts";
 import type { HarnessProfilesCheck, ProfilesCheck } from "#features/harnesses/harness-profiles-check.port.ts";
 import type { HarnessProfilesFile } from "#features/harnesses/harness-profiles-file.port.ts";
-import type { ProviderTrustSettings } from "#features/seats/provider-trust.policy.ts";
+import type { ProviderTrustSettings } from "#features/seats/provider-trust.types.ts";
 import type { Logger } from "#kernel/logger.port.ts";
 import { err, ok, type Result } from "#kernel/result.ts";
 import { type FileProfiles, fileProfilesOver } from "./harness-profile-config.ts";
 
 /*
- * The harness profiles while the daemon runs (docs/harness-profiles.md section 3): the built-in ones and
+ * The harness profiles while the daemon runs (docs/harness-profiles.md): the built-in ones and
  * the ones `SEATD_HARNESS_PROFILES` set at start, which never change, then the profiles file's, which a
  * reload reads again. Every consumer holds the live catalog, so a reload reaches the next declare, start
  * and launch without a restart, and ends no seat.
@@ -23,27 +23,23 @@ async function loadFrom(
   file: HarnessProfilesFile,
   envDenylist: readonly string[] | undefined,
 ): Promise<Result<FileProfiles, string>> {
-  try {
-    const read = await file.read();
-    switch (read.kind) {
-      case "absent":
-        return ok({ catalog: fixed, providers: [], switchOverrides: new Map() });
-      case "unreadable":
-        return err(`${file.path} could not be read: ${read.reason}`);
-      case "read": {
-        const loaded = fileProfilesOver(fixed, read.text, { envDenylist });
-        if (!loaded.ok) {
-          return err(`${file.path} ${loaded.error}`);
-        }
-        return loaded;
+  const read = await file.read();
+  switch (read.kind) {
+    case "absent":
+      return ok({ catalog: fixed, providers: [], switchOverrides: new Map() });
+    case "unreadable":
+      return err(`${file.path} could not be read: ${read.reason}`);
+    case "read": {
+      const loaded = fileProfilesOver(fixed, read.text, { envDenylist });
+      if (!loaded.ok) {
+        return err(`${file.path} ${loaded.error}`);
       }
-      default: {
-        const unreachable: never = read;
-        return err(`${file.path} gave an unknown read: ${JSON.stringify(unreachable)}`);
-      }
+      return loaded;
     }
-  } catch (loadError) {
-    return err(`${file.path} could not be loaded: ${String(loadError)}`);
+    default: {
+      const unreachable: never = read;
+      return err(`${file.path} gave an unknown read: ${JSON.stringify(unreachable)}`);
+    }
   }
 }
 
@@ -89,7 +85,6 @@ function warningsIn(catalog: HarnessCatalog): readonly string[] {
   );
 }
 
-/** What one reload came to: the file's profiles now in use, or the reason the catalog was kept. */
 function logProfileWarnings(catalog: HarnessCatalog, logger: Logger): void {
   for (const profile of catalog.profiles) {
     for (const warning of profile.warnings ?? []) {
@@ -98,6 +93,7 @@ function logProfileWarnings(catalog: HarnessCatalog, logger: Logger): void {
   }
 }
 
+/** What one reload came to: the file's profiles now in use, or the reason the catalog was kept. */
 export type ProfilesReload =
   | { readonly kind: "reloaded"; readonly providers: readonly string[] }
   | { readonly kind: "kept"; readonly reason: string };

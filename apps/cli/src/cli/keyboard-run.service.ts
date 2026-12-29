@@ -16,7 +16,6 @@ type KeyboardCommand = CommandOf<
   "sendKey" | "sendKeys" | "type" | "interrupt" | "signal" | "submitDraft" | "resize" | "answer"
 >;
 
-/** Runs one of them. */
 export function runKeyboard(command: KeyboardCommand, context: CommandContext): Promise<number> {
   switch (command.name) {
     case "resize":

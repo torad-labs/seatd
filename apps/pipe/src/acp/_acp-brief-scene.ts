@@ -50,6 +50,24 @@ const MANIFESTS = wireObject([
   ["ccd_view", { toolsListResult: { tools: [{ name: "show_pane", description: "Shows a pane." }] } }],
 ]);
 const MODEL_IDS = ["claude-fable-5-2", "claude-opus-5-5"];
+const DESKTOP_SESSION = "claude-sess-1";
+/** What a resumed Desktop session's transcript holds: one turn. */
+const PRIOR_TRANSCRIPT = [
+  JSON.stringify({
+    type: "user",
+    uuid: "prior-u1",
+    parentUuid: null,
+    sessionId: DESKTOP_SESSION,
+    message: { role: "user", content: "We are shipping seatd." },
+  }),
+  JSON.stringify({
+    type: "assistant",
+    uuid: "prior-a1",
+    parentUuid: "prior-u1",
+    sessionId: DESKTOP_SESSION,
+    message: { role: "assistant", content: [{ type: "text", text: "Release notes drafted." }] },
+  }),
+].join("\n");
 
 function initLine(sdkMcpServers: readonly string[] = ["ccd_session"]): JsonRecord {
   return controlLine("init-1", {
@@ -104,6 +122,14 @@ async function runLines(deps: AcpSessionDeps, lines: readonly JsonRecord[]): Pro
   await running;
 }
 
+/** A whole Desktop session over `deps` whose one message is `text`. */
+async function runTurn(deps: AcpSessionDeps, text: string): Promise<void> {
+  await runLines(deps, [
+    controlLine("init-1", { subtype: "initialize", sdkMcpServers: ["ccd_turn"] }),
+    userLine(`u-${text}`, text),
+  ]);
+}
+
 /** What a whole brief holds of this scene, by name. */
 const WHOLE_PARTS: readonly (readonly [string, string])[] = [
   ["Desktop's system prompt", SYSTEM_PROMPT],
@@ -120,15 +146,17 @@ function missingFrom(text: string | undefined): readonly string[] {
 }
 
 export {
-  APPEND_PROMPT,
   ARGV,
   callsOf,
   contextOf,
+  DESKTOP_SESSION,
   initLine,
   MODEL_IDS,
   missingFrom,
+  PRIOR_TRANSCRIPT,
   plainAgy,
   promptTextOf,
   runLines,
+  runTurn,
   userLine,
 };

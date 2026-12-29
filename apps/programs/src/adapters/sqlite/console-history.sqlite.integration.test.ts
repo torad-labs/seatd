@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { admitPair, binding, run } from "./_causal.ts";
 import { consoleRead } from "./console.sqlite.ts";
-import { reactions } from "./reactions.sqlite.ts";
+import { ReactionStore } from "./reactions.sqlite.ts";
 import { WorkflowStore } from "./workflows.sqlite.ts";
 
 const receiptSeq = 3;
@@ -10,7 +10,7 @@ const choiceSeq = 4;
 test("receipt causes survive a choice without turning the previous request into a new effect", () => {
   using store = new WorkflowStore(":memory:");
   admitPair(store, {});
-  const journal = reactions(store);
+  const journal = new ReactionStore(store);
   journal.commit(run, 0, { at: 1, input: { kind: "reduce" } });
   const request = journal.commit(run, 1, { at: 2, input: { kind: "dispatch", binding } })?.request;
   if (!request) {

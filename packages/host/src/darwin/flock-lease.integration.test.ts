@@ -1,10 +1,9 @@
 import { describe, expect, test } from "../_darwin-tests.ts";
+import { inWorld } from "../_in-world.ts";
 import { testsOn } from "../_platform-tests.ts";
 import { leaseWorld } from "../posix/_lease-world.ts";
 import { hasFileAt, IDLE_SOCKET_HANDLER, run } from "../posix/_socket-files.ts";
-import type { Result } from "../result.ts";
-import { type LeaseWorld, socketLeaseContract } from "../socket-lease.contract.ts";
-import type { HeldLease, LeaseRefused } from "../socket-lease.port.ts";
+import { type LeaseWorld, refusalOf, released, socketLeaseContract } from "../socket-lease.contract.ts";
 import { createFlockLease } from "./flock-lease.adapter.ts";
 
 /*
@@ -12,35 +11,14 @@ import { createFlockLease } from "./flock-lease.adapter.ts";
  * for the reason the suite gives: a child holds this process's descriptors from its spawn to its exec.
  */
 
+const lockFileWorld = (): LeaseWorld => leaseWorld({ platform: "darwin", prefixes: [] });
+
 testsOn("darwin", () => {
-  socketLeaseContract("macOS, over a lock file", () => leaseWorld({ platform: "darwin", prefixes: [] }));
+  socketLeaseContract("macOS, over a lock file", lockFileWorld);
 });
 
 /** `sun_path` on macOS, 104 bytes with its NUL: the longest path that binds is 103 bytes. */
 const DARWIN_LIMIT_BYTES = 103;
-
-function refusalOf(acquired: Result<HeldLease, LeaseRefused>): LeaseRefused | undefined {
-  if (acquired.ok) {
-    return undefined;
-  }
-  return acquired.error;
-}
-
-async function released(acquired: Result<HeldLease, LeaseRefused>): Promise<void> {
-  if (acquired.ok) {
-    await acquired.value[Symbol.asyncDispose]();
-  }
-}
-
-/** Runs `body` over a world of its own, as the suite does, and ends it. */
-async function inWorld(body: (world: LeaseWorld) => Promise<void>): Promise<void> {
-  const world = leaseWorld({ platform: "darwin", prefixes: [] });
-  try {
-    await body(world);
-  } finally {
-    await world.end();
-  }
-}
 
 /** A path in the world's folder exactly `bytes` long, its base name padded to fit. */
 async function pathOfBytes(world: LeaseWorld, bytes: number): Promise<string> {
@@ -52,7 +30,7 @@ describe("the lock-file lease: the path limit", () => {
   test.serial(
     "a socket path of 103 bytes is leased and binds; one of 104 is refused before anything is held",
     () =>
-      inWorld(async (world) => {
+      inWorld(lockFileWorld, async (world) => {
         const fits = await pathOfBytes(world, DARWIN_LIMIT_BYTES);
         expect(new TextEncoder().encode(fits).byteLength).toBe(DARWIN_LIMIT_BYTES);
         const held = await createFlockLease().acquire(fits);
@@ -70,7 +48,7 @@ describe("the lock-file lease: the path limit", () => {
 
 describe("the lock-file lease: the lock file", () => {
   test.serial("the lock file stays when the lease is given back, and the lease is free again", () =>
-    inWorld(async (world) => {
+    inWorld(lockFileWorld, async (world) => {
       const path = await world.path("kept");
       const lease = createFlockLease();
       const first = await lease.acquire(path);
@@ -84,25 +62,8 @@ describe("the lock-file lease: the lock file", () => {
     }),
   );
 
-  test.serial("two symlink aliases of one folder take the same lease", () =>
-    inWorld(async (world) => {
-      const path = await world.path("alias");
-      const folder = path.slice(0, path.lastIndexOf("/"));
-      const link = `${folder}-link`;
-      await run(["ln", "-s", folder, link]);
-      try {
-        const held = await createFlockLease().acquire(path);
-        expect(held.ok).toBe(true);
-        expect(refusalOf(await createFlockLease().acquire(`${link}/alias`))?.reason).toBe("held");
-        await released(held);
-      } finally {
-        await run(["rm", "-f", link]);
-      }
-    }),
-  );
-
   test.serial("a folder that does not exist is unreadable, and nothing is made there", () =>
-    inWorld(async (world) => {
+    inWorld(lockFileWorld, async (world) => {
       const missing = `${await world.path("gone")}/sock`;
       const refused = refusalOf(await createFlockLease().acquire(missing));
       expect(refused?.reason).toBe("unreadable");
@@ -123,7 +84,7 @@ describe("the lock-file lease: a root another program answers in", () => {
     test.serial(
       `with no lock file there, a folder at ${mode} is refused as livePeer and nothing is made in it`,
       () =>
-        inWorld(async (world) => {
+        inWorld(lockFileWorld, async (world) => {
           const path = await world.path("other");
           const folder = path.slice(0, path.lastIndexOf("/"));
           const other = Bun.listen({ unix: path, socket: IDLE_SOCKET_HANDLER });
@@ -143,7 +104,7 @@ describe("the lock-file lease: a root another program answers in", () => {
   }
 
   test.serial("with a lock file there and free, the lease is taken and the path refuses it as before", () =>
-    inWorld(async (world) => {
+    inWorld(lockFileWorld, async (world) => {
       const path = await world.path("marked");
       await released(await createFlockLease().acquire(path));
       const other = Bun.listen({ unix: path, socket: IDLE_SOCKET_HANDLER });

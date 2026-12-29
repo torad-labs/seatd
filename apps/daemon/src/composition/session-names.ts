@@ -6,17 +6,17 @@ import { launchNameIn, launchNamingOf, namingEntryOf } from "#features/harnesses
 import { namedEntriesIn, personNameOf } from "#features/harnesses/session-person-name.policy.ts";
 import type { SeatSessionNames, SessionNameRead } from "#features/names/seat-session-names.port.ts";
 import type { SessionNameLines } from "#features/names/session-name-lines.port.ts";
+import type { ScreenActivity } from "#features/screen/screen.types.ts";
 import type { SeatService } from "#features/seats/seat.service.ts";
 import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
 import type { SeatMarks } from "./session-look.policy.ts";
 import { createSessionLookups, folderMarksOf, type SessionLookups, seatMarksOf } from "./session-lookups.ts";
 
 /*
- * Each running seat's harness session as the names that follow it read it (docs/architecture.md sections 2 to 4):
- * the session the seat's process runs, as its transcript lookup binds it (26-session-identity.md), the file its
- * harness keeps its names in, as its profile's `sessions.name` says, and the names that file holds, read as it grows.
- * The watch's reads look a seat's session up again when the seat or its folder changed, and once a minute
- * (session-lookups.ts).
+ * Each running seat's harness session as the names that follow it read it (docs/architecture.md): the session the
+ * seat's process runs, as its transcript lookup binds it, the file its harness keeps its names in, as its profile's
+ * `sessions.name` says, and the names that file holds, read as it grows. The watch's reads look a seat's session up
+ * again when the seat or its folder changed, and once a minute (session-lookups.ts).
  */
 
 const KIBIBYTE = 1024;
@@ -40,9 +40,7 @@ interface NamedSession {
 interface SeatSessionNamesParts {
   readonly seats: SeatService;
   /** When each seat's screen was opened and its program last drew, as the screens keep them. */
-  activityOf(
-    seat: SeatName,
-  ): { readonly openedAt: number; readonly lastOutputAt: number | undefined } | undefined;
+  activityOf(seat: SeatName): ScreenActivity | undefined;
   /** The session an operator bound the seat to, as its binding row says it, if any. */
   bindingOf(seat: SeatName): string | undefined;
   /** A seat's harness, as its executable is (docs/harness-profiles.md). */
@@ -99,11 +97,6 @@ function lookSession(parts: SeatSessionNamesParts, seat: SeatName): NamedSession
   return { naming, sessionId, file: path };
 }
 
-/** The seat's session, as the watch last looked it up unless the seat changed since. */
-function sessionOf(state: NamesState, seat: SeatName): NamedSession | undefined {
-  return state.lookups.of(seat);
-}
-
 /** The names the session's file holds for it, oldest first, the file read as far as it has grown. */
 function namesOf(state: NamesState, session: NamedSession): readonly string[] {
   const { file, naming } = session;
@@ -130,7 +123,7 @@ function seatNamesOf(state: NamesState, seat: SeatName): ReadonlySet<string> {
 }
 
 function personNameOfSeat(state: NamesState, seat: SeatName): SessionNameRead | undefined {
-  const session = sessionOf(state, seat);
+  const session = state.lookups.of(seat);
   if (session === undefined) {
     return undefined;
   }
@@ -139,8 +132,8 @@ function personNameOfSeat(state: NamesState, seat: SeatName): SessionNameRead | 
     seatNames: seatNamesOf(state, seat),
   });
   // The name the launch's own arguments set is the launch speaking, never a person's naming: a seat its starter
-  // launched with `-n lab` keeps the name it was declared as while the session's newest is still lab. A restart
-  // holds too, since the adoption reads the same launch from the holder's tag (docs/architecture.md section 2).
+  // launched with `-n lab` keeps the name it was declared as while the session's newest is still lab. A restart holds
+  // too, since the adoption reads the same launch from the holder's tag (docs/architecture.md).
   const launched = state.parts.seats.summary(seat)?.launch?.argv;
   if (launched !== undefined && launchNameIn(session.naming, launched) === person) {
     return { person: undefined };
@@ -176,7 +169,7 @@ function nameSession(
  * seat's names already or a person's, or seatd could not read far enough back to tell.
  */
 function nameNewSession(state: NamesState, seat: SeatName): void {
-  const session = sessionOf(state, seat);
+  const session = state.lookups.of(seat);
   const executable = state.parts.seats.executableOf(seat);
   if (session === undefined || executable === undefined) {
     return;

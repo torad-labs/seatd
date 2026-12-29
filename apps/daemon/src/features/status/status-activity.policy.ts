@@ -18,10 +18,7 @@ function questionRows(frame: string): string {
 }
 
 function matchesAny(patterns: readonly RegExp[], text: string): boolean {
-  return patterns.some((pattern) => {
-    pattern.lastIndex = 0;
-    return pattern.test(text);
-  });
+  return patterns.some((pattern) => pattern.test(text));
 }
 
 function patternState(

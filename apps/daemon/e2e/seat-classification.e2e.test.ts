@@ -1,19 +1,10 @@
 import { afterEach, expect, setDefaultTimeout, test } from "@seatd/host/_seated-tests";
-import type { SeatRow } from "@seatd/protocol/verb-results-roster";
-import { awaitValue } from "./_awaits.ts";
+import { awaitPipeRow } from "./_awaits.ts";
 import { createCleanups } from "./_cleanups.ts";
-import {
-  type CliOptions,
-  type CliRun,
-  childEnvironment,
-  EXIT_BAD_INVOCATION,
-  jsonOf,
-  SEATD_ENTRY,
-} from "./_cli.ts";
-import { type BootedDaemon, unwrap } from "./_harness.ts";
+import { type CliRun, childEnvironment, EXIT_BAD_INVOCATION, jsonOf, PIPE_ENTRY, seatdAt } from "./_cli.ts";
+import type { BootedDaemon } from "./_harness.ts";
 import { memoryHolder, memoryHolderRig } from "./_memory-holder-rig.ts";
 
-const PIPE_ENTRY = Bun.fileURLToPath(new URL("../../pipe/src/main.ts", import.meta.url));
 const TEST_TIMEOUT_MS = 60_000;
 const CLOSE_SETTLE_MS = 300;
 setDefaultTimeout(TEST_TIMEOUT_MS);
@@ -21,27 +12,6 @@ setDefaultTimeout(TEST_TIMEOUT_MS);
 const cleanups = createCleanups();
 const { freshHome, bootOver } = memoryHolderRig(cleanups);
 afterEach(cleanups.runAll);
-
-async function runCli(rootDir: string, args: readonly string[], stdin?: string): Promise<CliRun> {
-  let stdinSource: "ignore" | Blob = "ignore";
-  let options: CliOptions = {};
-  if (stdin !== undefined) {
-    stdinSource = new Blob([stdin]);
-    options = { stdin };
-  }
-  const child = Bun.spawn([process.execPath, SEATD_ENTRY, ...args], {
-    env: childEnvironment(options, rootDir),
-    stdin: stdinSource,
-    stdout: "pipe",
-    stderr: "pipe",
-  });
-  const [exitCode, stdout, stderr] = await Promise.all([
-    child.exited,
-    new Response(child.stdout).text(),
-    new Response(child.stderr).text(),
-  ]);
-  return { exitCode, stdout, stderr };
-}
 
 function resultOf(run: CliRun): Record<string, unknown> {
   expect(run.exitCode).toBe(0);
@@ -79,35 +49,27 @@ function startPipe(
   return child;
 }
 
-function waitForPipeSeat(daemon: BootedDaemon, seat: string): Promise<SeatRow> {
-  return awaitValue(
-    daemon,
-    async () => {
-      const row = unwrap(await daemon.host.list()).seats.find((entry) => entry.seat === seat);
-      if (row?.pid !== undefined && row.pid > 0) {
-        return row;
-      }
-    },
-    { what: `pipe seat ${seat} running` },
-  );
-}
-
 async function seedClassifiedSeats(
   rootDir: string,
   workDir: string,
   daemon: BootedDaemon,
 ): Promise<Bun.Subprocess<"pipe", "pipe", "pipe">> {
-  const interactiveSpawn = await runCli(
-    rootDir,
-    ["spawn", "--json"],
-    JSON.stringify({ seat: "human-1", provider: "claude" }),
-  );
+  const interactiveSpawn = await seatdAt(rootDir, ["spawn", "--json"], {
+    stdin: JSON.stringify({ seat: "human-1", provider: "claude" }),
+  });
   expect(interactiveSpawn.exitCode).toBe(0);
 
-  const workerSpawn = await runCli(
+  const workerSpawn = await seatdAt(
     rootDir,
     ["spawn", "--json", "--kind", "worker", "--ephemeral", "--tag", "run=r-1", "--tag", "role=reviewer"],
-    JSON.stringify({ seat: "term-worker", provider: "claude", kind: "interactive", tags: { base: "kept" } }),
+    {
+      stdin: JSON.stringify({
+        seat: "term-worker",
+        provider: "claude",
+        kind: "interactive",
+        tags: { base: "kept" },
+      }),
+    },
   );
   expect(workerSpawn.exitCode).toBe(0);
 
@@ -126,12 +88,12 @@ async function seedClassifiedSeats(
     "-c",
     "read line",
   ]);
-  await waitForPipeSeat(daemon, "pipe-worker");
+  await awaitPipeRow(daemon, "pipe-worker");
   return pipeChild;
 }
 
 async function verifySurfacesAndFilters(rootDir: string): Promise<void> {
-  const allRows = seatsOf(await runCli(rootDir, ["list", "--json"]));
+  const allRows = seatsOf(await seatdAt(rootDir, ["list", "--json"]));
   expect(allRows.find((row) => row.seat === "human-1")).toMatchObject({
     kind: "interactive",
     ephemeral: false,
@@ -149,32 +111,29 @@ async function verifySurfacesAndFilters(rootDir: string): Promise<void> {
   });
 
   expect(
-    seatsOf(await runCli(rootDir, ["list", "--kind", "interactive", "--json"])).map((r) => r.seat),
+    seatsOf(await seatdAt(rootDir, ["list", "--kind", "interactive", "--json"])).map((r) => r.seat),
   ).toEqual(["human-1"]);
   expect(
-    seatsOf(await runCli(rootDir, ["list", "--kind", "worker", "--json"]))
+    seatsOf(await seatdAt(rootDir, ["list", "--kind", "worker", "--json"]))
       .map((r) => String(r.seat))
       .sort(),
   ).toEqual(["pipe-worker", "term-worker"]);
   expect(
-    seatsOf(await runCli(rootDir, ["list", "--exclude-ephemeral", "--json"])).map((r) => r.seat),
+    seatsOf(await seatdAt(rootDir, ["list", "--exclude-ephemeral", "--json"])).map((r) => r.seat),
   ).toEqual(["human-1"]);
-  expect(resultOf(await runCli(rootDir, ["status", "term-worker", "--json"]))).toMatchObject({
+  expect(resultOf(await seatdAt(rootDir, ["status", "term-worker", "--json"]))).toMatchObject({
     kind: "worker",
     ephemeral: true,
     tags: { base: "kept", run: "r-1", role: "reviewer" },
   });
-  expect(resultOf(await runCli(rootDir, ["seat-info", "pipe-worker", "--json"]))).toMatchObject({
+  expect(resultOf(await seatdAt(rootDir, ["seat-info", "pipe-worker", "--json"]))).toMatchObject({
     kind: "worker",
     ephemeral: true,
     tags: { run: "r-2", note: "a=b" },
   });
 }
 
-async function verifyValidationFailures(rootDir: string): Promise<void> {
-  expect((await runCli(rootDir, ["spawn", "--kind", "batch"], "{}")).exitCode).toBe(EXIT_BAD_INVOCATION);
-  expect((await runCli(rootDir, ["spawn", "--tag", "noequals"], "{}")).exitCode).toBe(EXIT_BAD_INVOCATION);
-  expect((await runCli(rootDir, ["list", "--kind", "batch", "--json"])).exitCode).toBe(EXIT_BAD_INVOCATION);
+async function verifyPipeRefusesUnknownKind(): Promise<void> {
   const badPipe = Bun.spawn([process.execPath, PIPE_ENTRY, "--kind", "batch", "--", "/bin/sh"], {
     stdout: "pipe",
     stderr: "pipe",
@@ -191,14 +150,14 @@ test("spawn, seatd-pipe, list filters, status, seat-info, validation, and daemon
 
   const pipeChild = await seedClassifiedSeats(home.rootDir, workDir, first);
   await verifySurfacesAndFilters(home.rootDir);
-  await verifyValidationFailures(home.rootDir);
+  await verifyPipeRefusesUnknownKind();
 
   await Bun.sleep(CLOSE_SETTLE_MS);
   expect(await first.stop()).toBe(0);
   const second = await bootOver(home, holder);
-  await waitForPipeSeat(second, "pipe-worker");
+  await awaitPipeRow(second, "pipe-worker");
 
-  const afterRestart = seatsOf(await runCli(home.rootDir, ["list", "--json"]));
+  const afterRestart = seatsOf(await seatdAt(home.rootDir, ["list", "--json"]));
   expect(afterRestart.find((row) => row.seat === "term-worker")).toMatchObject({
     kind: "worker",
     ephemeral: true,
@@ -209,7 +168,7 @@ test("spawn, seatd-pipe, list filters, status, seat-info, validation, and daemon
     ephemeral: true,
     tags: { run: "r-2", note: "a=b" },
   });
-  expect(resultOf(await runCli(home.rootDir, ["status", "term-worker", "--json"]))).toMatchObject({
+  expect(resultOf(await seatdAt(home.rootDir, ["status", "term-worker", "--json"]))).toMatchObject({
     kind: "worker",
     ephemeral: true,
     tags: { base: "kept", run: "r-1", role: "reviewer" },

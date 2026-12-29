@@ -374,8 +374,6 @@ function noteRow(
   launchOf(state, record);
   if (row.isTask) {
     record.taskRowId = row.rowId;
-  } else {
-    record.callRowId = row.rowId;
   }
   state.lifecycle.byRow.set(row.rowId, record);
   if (record.owner === "launch") {

@@ -1,11 +1,14 @@
 import { describe, expect, test } from "bun:test";
+import { linesOf, withLogFile } from "@seatd/host/_log-file";
 import { createHostServiceMemory } from "@seatd/host/host-service.memory";
+import { createJsonLogger } from "@seatd/host/json-logger.adapter";
+import { createMemoryLogger } from "@seatd/host/logger.memory";
 import { createSocketLeaseMemory } from "@seatd/host/socket-lease.memory";
-import { createJsonLogger } from "#adapters/json-logger/json-logger.adapter.ts";
 import { pumpFailureFields } from "#features/messaging/messaging-pump.service.ts";
 import { createMemoryScreenEngineFactory } from "#features/screen/screen-engine-factory.memory.ts";
-import { type AbsolutePath, parseAbsolutePath } from "#kernel/absolute-path.ts";
-import { createMemoryLogger } from "#kernel/logger.memory.ts";
+import { absolute } from "#kernel/_seat-names.ts";
+import type { AbsolutePath } from "#kernel/absolute-path.ts";
+import { isJsonRecord } from "#kernel/json-shape.ts";
 import { buildBase } from "./daemon-base.ts";
 import { type DaemonConfig, loadDaemonConfig } from "./daemon-config.ts";
 import { reloadWithMaps } from "./model-switch-wiring.ts";
@@ -15,44 +18,21 @@ import { platformHost } from "./platform.ts";
 const LOGGED_ROW_ERRORS = 5;
 /** More row errors than a line names, so the cut shows. */
 const ROW_ERRORS_IN_A_CYCLE = 8;
-/** Each test owns its log file and removes it itself. */
-async function withLogFile(run: (file: Bun.BunFile) => Promise<void>): Promise<void> {
-  const file = Bun.file(`/tmp/seatd-daemon-root-${crypto.randomUUID()}.log`);
-  try {
-    await run(file);
-  } finally {
-    if (await file.exists()) {
-      await file.delete();
-    }
-  }
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
 
 /** The JSON object a value is, or a failure naming what it was instead. */
-function recordOf(value: unknown): Record<string, unknown> {
-  if (!isRecord(value)) {
+function recordOf(value: unknown): Readonly<Record<string, unknown>> {
+  if (!isJsonRecord(value)) {
     throw new Error(`expected a JSON object, got ${JSON.stringify(value)}`);
   }
   return value;
 }
 
 /** The JSON objects a value is a list of, or a failure naming what it was instead. */
-function recordsOf(value: unknown): Record<string, unknown>[] {
+function recordsOf(value: unknown): readonly Readonly<Record<string, unknown>>[] {
   if (!Array.isArray(value)) {
     throw new Error(`expected a list of JSON objects, got ${JSON.stringify(value)}`);
   }
   return value.map(recordOf);
-}
-
-/** Every line written, each parsed as the JSON object the logger writes. */
-async function linesOf(file: Bun.BunFile): Promise<readonly Record<string, unknown>[]> {
-  return (await file.text())
-    .split("\n")
-    .filter((line) => line.length > 0)
-    .map((line) => recordOf(JSON.parse(line)));
 }
 
 describe("a failed messaging pump cycle is logged whole", () => {
@@ -107,14 +87,6 @@ describe("a failed messaging pump cycle is logged whole", () => {
   });
 });
 
-function absolute(raw: string): AbsolutePath {
-  const parsed = parseAbsolutePath(raw);
-  if (!parsed.ok) {
-    throw new Error(`not absolute: ${raw}`);
-  }
-  return parsed.value;
-}
-
 function configAt(rootDir: AbsolutePath, host: ReturnType<typeof platformHost>): DaemonConfig {
   return loadDaemonConfig({
     env: Object.fromEntries([
@@ -125,7 +97,6 @@ function configAt(rootDir: AbsolutePath, host: ReturnType<typeof platformHost>):
     cwd: rootDir,
     execPath: process.execPath,
     hostMemoryBytes: host.machine.memoryBytes(),
-    serviceManager: { isManaged: false, ownVariables: [] },
     socketPathBytes: 108,
     findLegacyProof: () => ({ kind: "none" }),
     findUserRuntimeDir: () => undefined,
@@ -195,7 +166,7 @@ describe("SIGHUP model switch reload isolation", () => {
           planSwitchesOf: () => ({ modelSwitch: undefined, modelSwitches: undefined }),
           describe: () => [],
         },
-        { logger },
+        logger,
       ),
     ).resolves.toBeUndefined();
     expect(logger.errors()).toEqual([

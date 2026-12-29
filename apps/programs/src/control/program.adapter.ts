@@ -214,11 +214,7 @@ async function linkRequest(words: string[], role: string | undefined): Promise<R
   }
   const link = { id, port: required(port), trigger: required(trigger) };
   if (action === "attach") {
-    const revision = Number(version);
-    if (!Number.isSafeInteger(revision) || revision < 0 || String(revision) !== version) {
-      throw new Error("Expected a nonnegative parent revision");
-    }
-    return { ...link, revision, child: await json<ProgramPlan>(file) };
+    return { ...link, revision: position(version, "parent revision"), child: await json<ProgramPlan>(file) };
   }
   let epoch = 1;
   if (action === "activate" || transferred) {

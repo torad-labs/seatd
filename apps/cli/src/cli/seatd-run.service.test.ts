@@ -1,31 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import type { CliEnvironment } from "./cli-environment.types.ts";
-import { runSeatd } from "./seatd-run.service.ts";
+import { run } from "./_run-seatd.ts";
 
 /** The command line as a script meets it: what reaches standard output and standard error, and the exit code. */
-
-async function run(
-  ...argv: string[]
-): Promise<{ readonly code: number; readonly out: string[]; readonly err: string[] }> {
-  const out: string[] = [];
-  const err: string[] = [];
-  const environment: CliEnvironment = {
-    env: {},
-    cwd: "/work/here",
-    isStdinTty: true,
-    output: {
-      out: (line: string): void => {
-        out.push(line);
-      },
-      err: (line: string): void => {
-        err.push(line);
-      },
-    },
-    readStdin: async () => "",
-  };
-  const code = await runSeatd({ argv, environment });
-  return { code, out, err };
-}
 
 describe("a malformed global option", () => {
   test("--json adds one refusal envelope but does not change the diagnostic or exit status", async () => {

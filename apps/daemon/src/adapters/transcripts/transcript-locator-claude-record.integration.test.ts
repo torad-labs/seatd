@@ -1,13 +1,13 @@
 import { describe, expect, test } from "bun:test";
 import { rmSync } from "node:fs";
 import { join } from "node:path";
+import { seatNamed } from "#kernel/_seat-names.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import { hostObserver } from "./_process-scope-fixtures.ts";
 import {
   claudeTranscriptPath,
   claudeTurns,
   layoutOf,
-  seatNamed,
   withHome,
   writeClaudeRecord,
   writeFile,

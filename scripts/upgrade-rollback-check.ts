@@ -16,15 +16,8 @@
 import { createSeatdClient, type SeatdClient } from "../packages/client/src/seatd-client.ts";
 import { DATABASE_SCHEMA } from "../packages/protocol/src/database-schema.ts";
 import { SEATD_VARIABLE } from "../packages/protocol/src/seatd-variables.ts";
-import { runCommand } from "./systemd-acceptance/systemd-scope-rig.ts";
-import {
-  type Fleet,
-  launch,
-  loadBeforeHandover,
-  seatsHold,
-  textOf,
-  until,
-} from "./upgrade-rollback-seats.ts";
+import { runCommand, waitFor } from "./systemd-acceptance/systemd-scope-rig.ts";
+import { type Fleet, launch, loadBeforeHandover, seatsHold, textOf } from "./upgrade-rollback-seats.ts";
 
 const TRAILING_SLASH = /\/$/u;
 const HERE = Bun.fileURLToPath(new URL("..", import.meta.url)).replace(TRAILING_SLASH, "");
@@ -104,7 +97,7 @@ function start(run: Run, tree: string, entry: string, log: string): Bun.Subproce
 }
 
 async function connect(run: Run, daemon: Bun.Subprocess): Promise<SeatdClient> {
-  return await until(async () => {
+  return await waitFor("the daemon's socket", async () => {
     if (daemon.exitCode !== null) {
       throw new Error(`The daemon ended with ${daemon.exitCode}`);
     }
@@ -116,13 +109,7 @@ async function connect(run: Run, daemon: Bun.Subprocess): Promise<SeatdClient> {
     if (connected.ok) {
       return connected.value;
     }
-  }, "the daemon's socket");
-}
-
-async function stopDaemon(host: SeatdClient | undefined, daemon: Bun.Subprocess): Promise<number> {
-  host?.close();
-  daemon.kill("SIGTERM");
-  return await daemon.exited;
+  });
 }
 
 /** A step's checks; its failure is a failed row, never the end of the run. */
@@ -140,7 +127,8 @@ async function rollback(run: Run, steps: Step[]): Promise<void> {
   await step(steps, "release daemon over the moved schema", async () => {
     const log = await Bun.file(`${run.home}/daemon-rollback.log`).text();
     if (ended === undefined) {
-      await stopDaemon(undefined, release);
+      release.kill("SIGTERM");
+      await release.exited;
       throw new Error("the release daemon kept running over a database it cannot read");
     }
     const refusal = NEWER_DATABASE.exec(log)?.groups;
@@ -177,7 +165,9 @@ async function endDaemon(running: Running): Promise<void> {
   running.daemon = undefined;
   running.host = undefined;
   if (daemon !== undefined) {
-    await stopDaemon(host, daemon);
+    host?.close();
+    daemon.kill("SIGTERM");
+    await daemon.exited;
   }
 }
 
@@ -187,9 +177,9 @@ async function check(run: Run): Promise<readonly Step[]> {
   const holder = start(run, run.from, HOLDER_ENTRY, "holder.log");
   const running: Running = { daemon: undefined, host: undefined };
   try {
-    await until(
-      async () => (await textOf(`${run.home}/holder.log`)).includes(HOLDER_READY) || undefined,
+    await waitFor(
       "the release's holder",
+      async () => (await textOf(`${run.home}/holder.log`)).includes(HOLDER_READY) || undefined,
     );
     let host = await runDaemon(run, running, { tree: run.from, log: "daemon-release.log" });
     const fleet: Fleet = { pids: await launch(run, host), written: new Map() };

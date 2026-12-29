@@ -3,7 +3,7 @@ import type { JsonObject, JsonValue } from "./json-value.types.ts";
 import { malformed, ok, type ParseResult } from "./protocol-result.ts";
 import { objectOf, requireBoolean, requireNumber, requireString } from "./result-field-readers.ts";
 import type { VerbShape as ChannelVerbShape } from "./verb-set.types.ts";
-import type { VerbSpec } from "./verb-spec.ts";
+import { CORE_VERB_ACCESS, type VerbSpec } from "./verb-spec.ts";
 import { parseWaitTimeout } from "./waits.ts";
 
 declare module "./verb-set.types.ts" {
@@ -72,10 +72,6 @@ export function parseWaitFor(args: JsonObject | undefined): ParseResult<WaitForA
   return ok({ ...named.value, timeoutMs: timeoutMs.value });
 }
 
-export function parseSignalChannel(args: JsonObject | undefined): ParseResult<ChannelArguments> {
-  return parseChannel(args);
-}
-
 export function readWaitForResult(result: JsonValue): ParseResult<WaitForResult> {
   const shape = objectOf(result);
   if (!shape.ok) {
@@ -113,32 +109,20 @@ export function readSignalChannelResult(result: JsonValue): ParseResult<SignalCh
  * waits for the host to signal it, as `tmux wait-for <channel> && exec ...` does in a pane.
  */
 export const WAIT_FOR_VERB: VerbSpec<WaitForArguments, WaitForResult, true> = {
-  access: {
-    callers: "everyone",
-    attach: "never",
-    web: "control",
-    mode: "observe",
-    targetRelations: ["self", "owned-child", "granted"],
-  },
+  access: CORE_VERB_ACCESS.observeControl,
   waits: true,
   targetArgument: undefined,
   capability: WAIT_FOR_CAPABILITY,
-  addedCapabilities: [{ capability: WAIT_FOR_CAPABILITY, place: CAPABILITY_PLACE, optIn: undefined }],
+  addedCapabilities: [{ capability: WAIT_FOR_CAPABILITY, place: CAPABILITY_PLACE }],
   parseArguments: parseWaitFor,
   readResult: readWaitForResult,
 };
 
 export const SIGNAL_CHANNEL_VERB: VerbSpec<ChannelArguments, SignalChannelResult> = {
-  access: {
-    callers: "everyone",
-    attach: "never",
-    web: "control",
-    mode: "shared-service",
-    targetRelations: ["self", "owned-child", "granted"],
-  },
+  access: CORE_VERB_ACCESS.sharedSelf,
   waits: false,
   targetArgument: undefined,
   capability: WAIT_FOR_CAPABILITY,
-  parseArguments: parseSignalChannel,
+  parseArguments: parseChannel,
   readResult: readSignalChannelResult,
 };

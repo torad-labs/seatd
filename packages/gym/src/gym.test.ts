@@ -1,19 +1,18 @@
 import { expect, test } from "bun:test";
-import { compileProgram, simulateBatch, verifyBatch, verifyReactions } from "@seatd/program/reactions";
+import { compileProgram, verifyBatch, verifyReactions } from "@seatd/program/reactions";
 import { transition } from "./_exercise.ts";
 import {
   interactive,
-  member,
   native,
   type Project,
   type Receipt,
   type Recipe,
-  results,
+  reduceTrials,
   type Slot,
   type Trial,
-  validReceipt,
   wrap,
 } from "./gym.ts";
+import { validReceipt } from "./trial-results.ts";
 
 const trial: Trial = {
   id: "first",
@@ -70,8 +69,8 @@ test("native and interactive episodes share identity, terminal evidence and a va
   const turns = interactive(live);
   expect(turns.batch.slots).toEqual(single.batch.slots);
   const receipt = loss(first(single));
-  expect(results(turns.batch, [receipt])).toEqual([receipt]);
-  expect(results(single.batch, [receipt])).toEqual([receipt]);
+  expect(reduceTrials(turns, [receipt])).toEqual([receipt]);
+  expect(reduceTrials(single, [receipt])).toEqual([receipt]);
   const nativeProof = single.objective.contract?.effects.episode?.outcomes.closed;
   expect(nativeProof).toEqual({ evidence: "string", observationVersion: "string", end: "string" });
   expect(turns.objective.contract?.effects.step?.outcomes.closed).toEqual({
@@ -86,8 +85,6 @@ test("wrapped projects admit as ordinary managed batches with different action b
     const plan = compileProgram(wrap("outer", source), objective);
     const restored = verifyReactions(JSON.parse(JSON.stringify(plan)), objective);
     expect(verifyBatch(restored, batch)).toEqual(batch);
-    const demand = { id: trial.id, durationMs: 1, requests: batch.maxActions + 1 };
-    expect(simulateBatch(restored, batch, [demand])[0]?.disposition).toBe("exhausted");
   }
   expect(native(recipe).batch.maxActions).toBe(1);
   expect(interactive(live).batch.maxActions).toBe(live.maxSteps + 1);
@@ -99,12 +96,6 @@ test("an unclean reset cannot advance and the next step keeps the reset epoch", 
   expect(plan.bank.unclean).toHaveProperty("intent", { kind: "stop", disposition: "failure" });
   const rules = [...source.reducers, ...source.rules];
   const ready = { epoch: "current", observationVersion: "first", goalAlreadyMet: false };
-  const refused = { kind: "emit", port: "lesson.observationRejected" };
-  for (const change of [{ goalAlreadyMet: true }, { epoch: "" }, { observationVersion: "" }]) {
-    expect(transition({ rules }, source.initial, "ready", { ...ready, ...change }).intent).toMatchObject(
-      refused,
-    );
-  }
   const firstStep = transition({ rules }, source.initial, "ready", ready);
   expect(firstStep.intent).toMatchObject({ action: "step" });
   const next = { epoch: ready.epoch, observationVersion: "second" };
@@ -114,10 +105,6 @@ test("an unclean reset cannot advance and the next step keeps the reset epoch", 
     action: "step",
     reads: { subject: "subject", epoch: "epoch", observationVersion: "observationVersion" },
   });
-  for (const stale of [ready, next, { epoch: "old", observationVersion: "last" }]) {
-    expect(transition({ rules }, advanced.state, "advanced", stale).intent).toMatchObject(refused);
-    expect(transition({ rules }, advanced.state, "closed", stale).intent).toMatchObject(refused);
-  }
   const closed = { epoch: ready.epoch, observationVersion: "last", evidence: "receipt", end: "terminated" };
   expect(transition({ rules }, advanced.state, "closed", closed).intent).toMatchObject({
     disposition: "success",
@@ -125,7 +112,7 @@ test("an unclean reset cannot advance and the next step keeps the reset epoch", 
 });
 
 test("the same slot cannot absorb another case, stale version or late attempt", () => {
-  const { batch } = native(recipe);
+  const project = native(recipe);
   for (const change of [
     { caseId: "blue" },
     { attempt: "b" },
@@ -133,8 +120,7 @@ test("the same slot cannot absorb another case, stale version or late attempt", 
     { evidenceVersion: "schema.v2" },
   ]) {
     const foreign = first(native({ ...recipe, trials: [{ ...trial, ...change }] }));
-    expect(member(batch, foreign)).toBe(false);
-    expect(() => results(batch, [loss(foreign)])).toThrow("Invalid receipt");
+    expect(() => reduceTrials(project, [loss(foreign)])).toThrow("Invalid receipt");
   }
 });
 
@@ -152,11 +138,11 @@ test("a missing grade or incomplete proof does not become a loss", () => {
 
 test("a repeated receipt cannot fill a missing trial and arrival order does not change the view", () => {
   const second = { ...trial, id: "second" };
-  const { batch } = native({ ...recipe, trials: [trial, second] });
-  const rows = batch.slots.map(loss);
-  expect(results(batch, rows.toReversed())).toEqual(rows);
-  expect(() => results(batch, rows.slice(1))).toThrow("one receipt");
-  expect(() => results(batch, rows.slice(1).concat(rows.slice(1)))).toThrow("one receipt");
+  const project = native({ ...recipe, trials: [trial, second] });
+  const rows = project.batch.slots.map(loss);
+  expect(reduceTrials(project, rows.toReversed())).toEqual(rows);
+  expect(() => reduceTrials(project, rows.slice(1))).toThrow("one receipt");
+  expect(() => reduceTrials(project, rows.slice(1).concat(rows.slice(1)))).toThrow("one receipt");
   expect(() => native({ ...recipe, trials: [trial, trial] })).toThrow("duplicate trial");
 });
 

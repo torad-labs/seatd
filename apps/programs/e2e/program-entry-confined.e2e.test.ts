@@ -36,7 +36,7 @@ test(
         outcome: "process.ok",
         fields: { exitCode: 0, stdout: result.stdout },
       });
-      expect(broker.boundArtifact(binding.run, binding.operationId)).toEqual(result.artifact);
+      expect(broker.grants.boundArtifact(binding.run, binding.operationId)).toEqual(result.artifact);
       const limit = 512;
       const repetitions = 60_000;
       const input = '𝄞"'.repeat(repetitions);

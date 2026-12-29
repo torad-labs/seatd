@@ -18,10 +18,10 @@ import { effectiveRealmOf } from "./launch-realm.service.ts";
 import { pump, queueVerbFrame } from "./verb-pump.service.ts";
 
 /**
- * The shared budget bounds buffered input, not lifetime traffic (docs/agent-integration.md:161,
- * SocketServer.kt:1578-1583): after every decode the connection holds only the decoder's
- * retained tail, and only that remainder is released on close. Malformed frames and the
- * frame-cap drop land here too, since the reconcile runs on every push.
+ * The shared budget bounds buffered input, not lifetime traffic (SocketServer.kt:1578-1583): after
+ * every decode the connection holds only the decoder's retained tail, and only that remainder is
+ * released on close. Malformed frames and the frame-cap drop land here too, since the reconcile
+ * runs on every push.
  */
 function refundConsumedInbound(ctx: ConnectionContext): void {
   const retained = ctx.decoder.bufferedByteLength;
@@ -41,7 +41,7 @@ function noteBuffered(ctx: ConnectionContext, finished: readonly DecodedFrame[])
   if (isHoldingPart && ctx.timers.incomplete === undefined && !ctx.isEnded) {
     ctx.timers.incomplete = ctx.clock.setTimer(INCOMPLETE_FRAME_DEADLINE_MS, (): void => {
       ctx.timers.incomplete = undefined;
-      destroyForLimit(ctx, "incompleteFrame");
+      destroyForLimit(ctx);
     });
   }
 }
@@ -113,7 +113,7 @@ function handleTokenFrame(ctx: ConnectionContext, payload: JsonValue): void {
   ctx.principal = principal;
   ctx.realm = realm;
   ctx.boundToken = token;
-  ctx.steer.feed({ kind: "tokenFrame", outcome: { kind: "resolved", principal, token } });
+  ctx.steer.feed({ kind: "tokenFrame", outcome: { kind: "resolved" } });
 }
 
 function handleMalformedFrame(ctx: ConnectionContext): void {
@@ -141,7 +141,7 @@ function handleFrames(ctx: ConnectionContext, frames: readonly DecodedFrame[]): 
     if (ctx.refusedForBacklog > 0 || ctx.pending.length >= MAX_QUEUED_VERB_FRAMES) {
       // Preserve reply order without retaining overflow payloads or admitting more verbs.
       if (ctx.refusedForBacklog >= MAX_FRAMES_PER_CHUNK) {
-        destroyForLimit(ctx, "pendingFrames");
+        destroyForLimit(ctx);
         return;
       }
       ctx.refusedForBacklog += 1;
@@ -164,14 +164,14 @@ export function receiveChunk(ctx: ConnectionContext, chunk: Uint8Array): void {
   }
   const isAuthenticated = ctx.state.kind === "authenticated" || ctx.state.kind === "streaming";
   if (!ctx.host.chargeInbound(chunk.byteLength, isAuthenticated)) {
-    destroyForLimit(ctx, "inboundBudget");
+    destroyForLimit(ctx);
     return;
   }
   ctx.chargedBytes += chunk.byteLength;
   const outcome = ctx.decoder.push(chunk);
   refundConsumedInbound(ctx);
   if (outcome.hasHitFrameCap) {
-    destroyForLimit(ctx, "framesPerChunk");
+    destroyForLimit(ctx);
     return;
   }
   noteBuffered(ctx, outcome.frames);

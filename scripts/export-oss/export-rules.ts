@@ -8,8 +8,6 @@ const EXCLUDE_RULE = /^exclude\s+(?<path>\S.*)$/u;
 const RULE = /^(?<kind>[a-z][a-z0-9-]*)\s+(?<marker>.+)$/u;
 const REGEX_RULE = /^\/(?<source>.+)\/$/u;
 const SPACES = /\s+/u;
-/** The characters a regex gives a meaning to, which a marker read as words matches as themselves. */
-const REGEX_SYNTAX = /[.*+?^${}()|[\]\\]/gu;
 const RULE_FORMS =
   "`<class> <words>`, `<class> /<regex>/`, `allow <class> <glob> /<regex>/` or `exclude <path>`";
 
@@ -31,17 +29,15 @@ interface Rules {
 /** A rule one line gives: a marker, an allowance, or a path the copy leaves out. */
 type Rule = Shape | Allowance | { readonly excluded: string };
 
-/** `text` with each character a regex gives a meaning to matched as itself. */
-function literal(text: string): string {
-  return text.replace(REGEX_SYNTAX, String.raw`\$&`);
-}
-
 /**
  * A marker the markers file names as words, matched whole: no letter, digit or `_` touches either end. Its words are
  * put in canonical form, and NFKC, so they match a text a marker is looked for in whichever form it is in.
  */
 function wordsPattern(marker: string): RegExp {
-  const words = marker.normalize("NFKC").split(SPACES).map(literal);
+  const words = marker
+    .normalize("NFKC")
+    .split(SPACES)
+    .map((word) => RegExp.escape(word));
   return new RegExp(String.raw`(?<![\p{L}\p{N}_])${words.join(String.raw`\s+`)}(?![\p{L}\p{N}_])`, "giu");
 }
 
@@ -137,4 +133,4 @@ function rulesOf(text: string): Rules {
   return { shapes, allowances, excludes };
 }
 
-export { type Allowed, Refusal, type Rules, rulesOf };
+export { Refusal, type Rules, rulesOf };

@@ -5,11 +5,8 @@ import {
   pastedUnder,
   WORLD_START_MS,
 } from "./_durability-world.ts";
-import { accepted, cycleFailures } from "./_messaging-world.ts";
+import { AN_HOUR_MS, accepted, cycleFailures } from "./_messaging-world.ts";
 import { startUnawaited } from "./_unawaited.ts";
-
-/** Far longer than any wait of the daemon's own: a person answers a dialog when they are back. */
-const AN_HOUR_MS = 3_600_000;
 
 function describeMessagingModalHold(daemons: DurabilityDaemons): void {
   describe("messaging modal hold", () => {

@@ -1,3 +1,4 @@
+import { messageOf } from "@seatd/protocol/thrown-error";
 import {
   createExitPatience,
   type ExitPatience,
@@ -6,11 +7,11 @@ import {
 } from "./pipe-exit-patience.service.ts";
 import { DEFAULT_DRAIN_GRACE_MS } from "./pipe-open-turn.service.ts";
 import type { RelaySink } from "./pipe-relay.types.ts";
-import { describeError, ProgramEnded } from "./pipe-relay-framing.policy.ts";
+import { ProgramEnded } from "./pipe-relay-framing.policy.ts";
 import type { ChildExit } from "./pipe-run.types.ts";
 import type { ByteRead, OutputReader } from "./pipe-stream.types.ts";
-import { createDrainTrigger, type DrainTrigger, type TimeoutOutcome } from "./pipe-stream-drain.service.ts";
-import type { PipeTimer } from "./pipe-timer.service.ts";
+import { createDrainTrigger, type DrainTrigger } from "./pipe-stream-drain.service.ts";
+import type { PipeTimer, TimeoutOutcome } from "./pipe-timer.service.ts";
 
 type Output = "stdout" | "stderr";
 type OutputCut = "drain-timeout" | "post-exit-limit" | "stream-incomplete";
@@ -128,7 +129,7 @@ class ChildCapture {
     }
     if (cut !== undefined) {
       void reader.cancel().catch((error: unknown) => {
-        process.stderr.write(`seatd-pipe: could not close a child output pipe: ${describeError(error)}\n`);
+        process.stderr.write(`seatd-pipe: could not close a child output pipe: ${messageOf(error)}\n`);
       });
     }
     this.#settle();
@@ -160,16 +161,12 @@ class ChildCapture {
     this.#settle();
   }
 
-  abandonOutput(): void {
-    if (this.#isStdoutRelayed) {
-      this.incomplete("stdout");
-    }
-  }
-
   async finish(): Promise<void> {
     if (this.#exit !== undefined) {
       // The caller is done draining its own reader, or never attached one (e.g. a failed scope).
-      this.abandonOutput();
+      if (this.#isStdoutRelayed) {
+        this.incomplete("stdout");
+      }
       const failure = await this.#finished.promise;
       if (failure !== undefined) {
         throw failure.error;
@@ -204,7 +201,7 @@ class ChildCapture {
           }
         } catch (error) {
           if (!(error instanceof ProgramEnded)) {
-            this.incompleteInput(describeError(error));
+            this.incompleteInput(messageOf(error));
           }
           throw error;
         } finally {

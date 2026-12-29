@@ -16,15 +16,10 @@ export function createChannelPacingQuery(database: Database): (recipient: SeatNa
     "SELECT text, updated_at AS at FROM message_outbox WHERE recipient = ? AND delivery = 'channel' AND state = 'confirmed' ORDER BY updated_at DESC, rowid DESC LIMIT 1",
   );
   return (recipient: SeatName): ChannelPacing => {
-    const counted = outstanding.get(recipient);
     const receipt = latestReceipt.get(recipient);
-    let pending = 0;
-    if (counted !== null) {
-      pending = counted.outstanding;
-    }
-    if (receipt === null) {
-      return { outstanding: pending };
-    }
-    return { outstanding: pending, receipt };
+    return {
+      outstanding: outstanding.get(recipient)?.outstanding ?? 0,
+      ...(receipt !== null && { receipt }),
+    };
   };
 }

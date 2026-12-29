@@ -18,9 +18,10 @@ function activeScopeOf(cut: Cut): { readonly id?: string; readonly state?: Keyed
   return {};
 }
 
-function cancelScopeAwakeables(
+/** Without a scope key, every pending awakeable is cancelled. */
+function cancelAwakeables(
   awakeables: Cut["awakeables"],
-  scopeKey: string,
+  scopeKey?: string,
   scopeId?: string,
 ): Cut["awakeables"] {
   if (!awakeables) {
@@ -28,29 +29,15 @@ function cancelScopeAwakeables(
   }
   const cancelled: Record<string, AwakeableRecord> = {};
   for (const [token, record] of Object.entries(awakeables)) {
+    const matchesKey = scopeKey === undefined || record.scopeKey === scopeKey;
     const matchesScope = scopeId === undefined || record.scopeId === undefined || record.scopeId === scopeId;
-    if (record.status === "pending" && record.scopeKey === scopeKey && matchesScope) {
+    if (record.status === "pending" && matchesKey && matchesScope) {
       cancelled[token] = { ...record, status: "cancelled" };
     } else {
       cancelled[token] = record;
     }
   }
   return cancelled;
-}
-
-function cancelAllAwakeables(awakeables: Cut["awakeables"]): Cut["awakeables"] {
-  if (!awakeables) {
-    return undefined;
-  }
-  const updated: Record<string, AwakeableRecord> = {};
-  for (const [token, record] of Object.entries(awakeables)) {
-    if (record.status === "pending") {
-      updated[token] = { ...record, status: "cancelled" };
-    } else {
-      updated[token] = record;
-    }
-  }
-  return updated;
 }
 
 function drainFinalizers(
@@ -73,6 +60,18 @@ function drainFinalizers(
     }
     return { ...entry, status: "draining" as const };
   });
+}
+
+type Held = Pick<Cut, "finalizers" | "awakeables">;
+
+/** What a run still holds, as it stands once the run closes. Spread it over the closing cut. */
+function released(cut: Held): Held {
+  const finalizers = drainFinalizers(cut.finalizers);
+  const awakeables = cancelAwakeables(cut.awakeables);
+  return {
+    ...(finalizers !== undefined && { finalizers }),
+    ...(awakeables !== undefined && { awakeables }),
+  };
 }
 
 function pushFinalizers(
@@ -176,11 +175,11 @@ function handleDrainFinalizer(before: Cut, id: string): Cut {
 export {
   activeScopeOf,
   beginCleanup,
-  cancelAllAwakeables,
-  cancelScopeAwakeables,
+  cancelAwakeables,
   drainFinalizers,
   finishCleanup,
   handleDrainFinalizer,
   nextFinalizer,
   pushFinalizers,
+  released,
 };

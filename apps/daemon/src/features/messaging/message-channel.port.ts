@@ -17,7 +17,6 @@ export interface ChannelWait extends LauncherWait {
 
 export interface ChannelMessage {
   readonly recipient: SeatName;
-  readonly sender: string;
   readonly messageId: string;
   readonly text: string;
   /** The session the message was sent to (`StoredDelivery.recipientSession`): a pipe seat's input takes no other's. */
@@ -41,7 +40,6 @@ export type PreparedMessage =
 
 /** A configured native channel never falls back to terminal input when discovery or sending fails. */
 export interface MessageChannel {
-  supports(seat: SeatName): boolean;
   /** Resolve and reserve before durable intent. Deferred means no bytes and no intent. */
   prepare(
     message: ChannelMessage,

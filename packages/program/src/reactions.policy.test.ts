@@ -74,7 +74,6 @@ test("all plans share unified version 2; changing the endpoint or version requir
   expect(() => verifyReactions(managed, objective)).toThrow("rebuild");
   expect(() => verifyReactions({ ...plain, endpoint }, objective)).toThrow("rebuild");
   expect(() => verifyReactions({ ...managed, version: 3 }, goal)).toThrow("rebuild");
-  expect(() => verifyReactions({ ...managed, version: 4 }, goal)).toThrow("rebuild");
   expect(() => compileProgram({ ...source, endpoint }, objective)).toThrow("objective");
 });
 

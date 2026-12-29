@@ -28,7 +28,7 @@ function defaultRoot(env: Environment): string {
 
 function sourceRoot(env: Environment): string {
   const root = defaultRoot(env);
-  verifyTrustedAncestors(root);
+  verifyTrustedAncestors(root, "stream-v2");
   if (privateFolderRefusalSync(root) === "absent") {
     try {
       mkdirSync(root, { mode: PRIVATE_DIR_MODE });

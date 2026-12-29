@@ -25,21 +25,10 @@ interface SpawnedLoopRecord {
   readonly plan: ProgramPlan;
 }
 
-interface StoredLoopRow {
-  readonly child: string;
-  readonly parent: string;
-  readonly operation: string;
-  readonly kind: SpawnedLoopKind;
-  readonly subject: string;
+interface StoredLoopRow extends Omit<SpawnedLoopRecord, "isBatch" | "escrow" | "isWakePending" | "plan"> {
   readonly isBatch: number;
-  readonly batchJson: string | null;
   readonly escrowJson: string;
-  readonly wakeScope: string;
-  readonly wakeKey: string;
-  readonly wakeEvent: string;
   readonly wakePending: number;
-  readonly deadline: number;
-  readonly state: SpawnedLoopState;
   readonly planJson: string;
 }
 
@@ -61,23 +50,19 @@ const LOOP_SELECT_COLUMNS = `
   plan_json AS planJson
 `;
 
-function decodeRow(row: StoredLoopRow): SpawnedLoopRecord {
+function decodeRow({
+  isBatch,
+  escrowJson,
+  wakePending,
+  planJson,
+  ...unchanged
+}: StoredLoopRow): SpawnedLoopRecord {
   return {
-    child: row.child,
-    parent: row.parent,
-    operation: row.operation,
-    kind: row.kind,
-    subject: row.subject,
-    isBatch: row.isBatch !== 0,
-    batchJson: row.batchJson,
-    escrow: JSON.parse(row.escrowJson),
-    wakeScope: row.wakeScope,
-    wakeKey: row.wakeKey,
-    wakeEvent: row.wakeEvent,
-    isWakePending: row.wakePending !== 0,
-    deadline: row.deadline,
-    state: row.state,
-    plan: JSON.parse(row.planJson),
+    ...unchanged,
+    isBatch: isBatch !== 0,
+    escrow: JSON.parse(escrowJson),
+    isWakePending: wakePending !== 0,
+    plan: JSON.parse(planJson),
   };
 }
 
@@ -90,14 +75,6 @@ class SpawnedLoopStore {
   }
 
   register(record: SpawnedLoopRecord): void {
-    let batchFlag = 0;
-    if (record.isBatch) {
-      batchFlag = 1;
-    }
-    let wakePendingFlag = 0;
-    if (record.isWakePending) {
-      wakePendingFlag = 1;
-    }
     this.db.run(
       `INSERT INTO spawned_loops(
          child, parent, operation, kind, subject, is_batch, batch_json, escrow_json,
@@ -109,13 +86,13 @@ class SpawnedLoopStore {
         record.operation,
         record.kind,
         record.subject,
-        batchFlag,
+        Number(record.isBatch),
         record.batchJson,
         JSON.stringify(record.escrow),
         record.wakeScope,
         record.wakeKey,
         record.wakeEvent,
-        wakePendingFlag,
+        Number(record.isWakePending),
         record.deadline,
         record.state,
         JSON.stringify(record.plan),
@@ -124,14 +101,10 @@ class SpawnedLoopStore {
   }
 
   recordAttempt(parent: string, operation: string, isAccepted: boolean): void {
-    let acceptedFlag = 0;
-    if (isAccepted) {
-      acceptedFlag = 1;
-    }
     this.db.run("INSERT OR IGNORE INTO subprogram_attempts(parent, operation, accepted) VALUES(?,?,?)", [
       parent,
       operation,
-      acceptedFlag,
+      Number(isAccepted),
     ]);
   }
 

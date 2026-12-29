@@ -274,28 +274,16 @@ function createInboxSocketHandler(socket: {
         safeEnd(transport, socket.logger);
         return NOOP_INBOX_CONNECTION;
       }
-      let connection: InboxConnection | undefined;
-      connection = createInboxConnection({
+      const connection: InboxConnection = createInboxConnection({
         queue: socket.queue,
         transport,
         logger: socket.logger,
         onEnded: (): void => {
-          if (connection !== undefined) {
-            socket.connections.delete(connection);
-          }
+          socket.connections.delete(connection);
         },
       });
       socket.connections.add(connection);
-      const live = connection;
-      return {
-        received: (chunk: Uint8Array): void => live.received(chunk),
-        drained: (): void => live.drained(),
-        closed: (): void => {
-          socket.connections.delete(live);
-          live.closed();
-        },
-        end: (): void => live.end(),
-      };
+      return connection;
     },
   };
 }

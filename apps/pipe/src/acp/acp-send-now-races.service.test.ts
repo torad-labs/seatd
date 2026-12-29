@@ -4,9 +4,9 @@ import { updateOf } from "./_acp-fake-connection.ts";
 import {
   agyReads,
   backgroundTheSuite,
-  countOf,
   createSteerableAgy,
   emitReply,
+  inboxPrompt,
   PEER_ORIGIN,
   promptCalls,
   sendSuiteToBackground,
@@ -41,22 +41,12 @@ function replyOf(emitted: readonly JsonRecord[], requestId: string): JsonRecord 
   return recordField(recordField(findControlReply(emitted, requestId), "response"), "response");
 }
 
-function inboxPrompt(uuid: string, priority: "next" | "now", content: string): JsonRecord {
-  return { type: "user", uuid, priority, seatdInbox: true, message: { role: "user", content } };
-}
-
 test("a message sent now waits for the stopped turn to end, though agy writes its reply before that", async () => {
   const firstPrompt = Promise.withResolvers<AgentAnswer>();
   const agy = createSteerableAgy(firstPrompt, () => END);
   const world = await startTurn(agy, { firstPrompt });
   sendSuiteToBackground(world);
-  world.stdin.push({
-    type: "user",
-    uuid: "u-now",
-    priority: "now",
-    seatdInbox: true,
-    message: { role: "user", content: "Force through" },
-  });
+  world.stdin.push(inboxPrompt("u-now", "now", "Force through"));
   await waitUntil(() => agy.calls.some((call) => call.method === "stop"));
   // A reply step lands before agy has stopped: it must not release u-now early.
   world.wakeup.emit({ kind: "planner", thinking: "", content: "Done.", toolCalls: [], usage: undefined });
@@ -65,7 +55,7 @@ test("a message sent now waits for the stopped turn to end, though agy writes it
   firstPrompt.resolve(CANCELLED);
   await waitUntil(() => promptCalls(agy).length === SECOND);
   agyReads(world, SECOND);
-  await waitUntil(() => countOf(world.harness.emitted, (line) => line.type === "result") === SECOND);
+  await waitUntil(() => world.harness.emitted.filter((line) => line.type === "result").length === SECOND);
   world.stdin.end();
   await world.running;
 
@@ -146,9 +136,9 @@ async function interruptOpenCommand(): Promise<{
   // The interrupted command is not known to run: a planner step must not end Turn 2 early on its account.
   await emitReply(world, "Still working.");
   await Bun.sleep(UNSTEERED_WAIT_MS);
-  const resultsBeforeSecondEnd = countOf(world.harness.emitted, (line) => line.type === "result");
+  const resultsBeforeSecondEnd = world.harness.emitted.filter((line) => line.type === "result").length;
   secondPrompt.resolve(END);
-  await waitUntil(() => countOf(world.harness.emitted, (line) => line.type === "result") === SECOND);
+  await waitUntil(() => world.harness.emitted.filter((line) => line.type === "result").length === SECOND);
   world.stdin.end();
   await world.running;
   return { emitted: world.harness.emitted, resultsBeforeSecondEnd };
@@ -178,7 +168,7 @@ test("in a turn agy began itself, a person's next message runs at once, and one 
   const firstPrompt = Promise.withResolvers<AgentAnswer>();
   const agy = createSteerableAgy(firstPrompt, () => END);
   const world = await startTurn(agy, { firstPrompt });
-  const results = (): number => countOf(world.harness.emitted, (line) => line.type === "result");
+  const results = (): number => world.harness.emitted.filter((line) => line.type === "result").length;
   const beginOwnTurn = async (toolCallId: string): Promise<void> => {
     agy.emit(updateOf({ sessionUpdate: "tool_call", toolCallId, title: "bun test", kind: "execute" }));
     await waitUntil(() => JSON.stringify(world.harness.emitted).includes(toolCallId));

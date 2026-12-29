@@ -1,19 +1,19 @@
 import { afterAll, expect, test } from "bun:test";
 import { fixtureBrainOf } from "../adapters/agy-state/_agy-state-fixture.ts";
-import { createLineStream, createSessionHarness, parsedRecord } from "./_acp-fake.ts";
+import { createLineStream, createSessionHarness, removalReasonsIn } from "./_acp-fake.ts";
 import { createFakeAgy, ROSTER_RESULT } from "./_acp-fake-connection.ts";
 import { endOwned, ownFolder } from "./_acp-owned-processes.ts";
+import { promptCalls, readContentOf } from "./_acp-steer-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import { appendTo, drivenWatchOf } from "./_acp-wakeup-watch-scene.ts";
 import type {
   AgentAnswer,
-  JsonRecord,
   JsonValue,
   WakeupTranscriptStep,
   WakeupWatcher,
   WakeupWatchPort,
 } from "./acp.types.ts";
-import { arrayField, isJsonRecord, stringField, wireObject } from "./acp-json.policy.ts";
+import { wireObject } from "./acp-json.policy.ts";
 import { runAcpSession } from "./acp-session.service.ts";
 import { createWakeupWatchPort } from "./acp-wakeup-watch.adapter.ts";
 
@@ -34,8 +34,6 @@ const CUT_CHARS = 4096;
 const LONG_POLL_MS = 60_000;
 const READ_STEP = 1;
 const STOPPED: AgentAnswer = { kind: "result", result: { stopReason: "cancelled" } };
-const READ_NOTE =
-  "<ADDITIONAL_METADATA>\nThe current local time is: 2026-12-22T14:23:01-06:00.\n</ADDITIONAL_METADATA>";
 
 type WatchInput = Parameters<WakeupWatchPort["watch"]>[0];
 
@@ -53,28 +51,6 @@ function userInputLine(options: {
     fields.push(["truncated_fields", ["content"]]);
   }
   return `${JSON.stringify(wireObject(fields))}\n`;
-}
-
-function sentPromptBody(calls: readonly { readonly method: string; readonly params: JsonRecord }[]): string {
-  const promptCall = calls.find((call) => call.method === "prompt");
-  return arrayField(promptCall?.params, "prompt")
-    .filter(isJsonRecord)
-    .filter((block) => block.type === "text")
-    .map((block) => stringField(block, "text") ?? "")
-    .join("");
-}
-
-function removalsOf(lines: readonly string[]): readonly (string | undefined)[] {
-  return lines
-    .map((line) => parsedRecord(line))
-    .filter(
-      (line): line is JsonRecord =>
-        line !== undefined &&
-        line.type === "queue-operation" &&
-        line.operation === "remove" &&
-        line.commandUuid === INBOX_UUID,
-    )
-    .map((line) => stringField(line, "reason"));
 }
 
 interface LaggingWatchScene {
@@ -95,18 +71,21 @@ async function createLaggingWatchScene(root: string): Promise<LaggingWatchScene>
   let tailReads = 0;
   const laggingAgyState = {
     ...driven.agy,
-    readFullTranscriptTail: async (
-      ...args: Parameters<typeof driven.agy.readFullTranscriptTail>
-    ): ReturnType<typeof driven.agy.readFullTranscriptTail> => {
-      tailReads += 1;
-      const slice = await driven.agy.readFullTranscriptTail(...args);
-      if (tailReads === 1 && pendingFull.length > 0) {
-        await Bun.write(
-          `${logs}/transcript_full.jsonl`,
-          userInputLine({ stepIndex: READ_STEP, content: pendingFull }),
-        );
-      }
-      return slice;
+    whole: {
+      ...driven.agy.whole,
+      readTranscript: async (
+        ...args: Parameters<typeof driven.agy.whole.readTranscript>
+      ): ReturnType<typeof driven.agy.whole.readTranscript> => {
+        tailReads += 1;
+        const slice = await driven.agy.whole.readTranscript(...args);
+        if (tailReads === 1 && pendingFull.length > 0) {
+          await Bun.write(
+            `${logs}/transcript_full.jsonl`,
+            userInputLine({ stepIndex: READ_STEP, content: pendingFull }),
+          );
+        }
+        return slice;
+      },
     },
   };
   const basePort = createWakeupWatchPort(laggingAgyState, { pollMs: LONG_POLL_MS });
@@ -170,17 +149,18 @@ test("a truncated >4 KiB seatd inbox prompt records inbox_entered while held ope
       () => agy.calls.some((call) => call.method === "prompt"),
       "agy receiving the >4 KiB prompt",
     );
-    await scene.emitCutBeforeFull(
-      `<USER_REQUEST>\n${sentPromptBody(agy.calls)}\n</USER_REQUEST>\n${READ_NOTE}`,
-    );
+    await scene.emitCutBeforeFull(readContentOf(promptCalls(agy)[0]));
     await waitUntil(() => scene.stepsDelivered() === 1, "the watcher delivering the user_input step");
-    const whileHeldOpen = removalsOf(harness.transcriptLines);
+    const whileHeldOpen = removalReasonsIn(harness.transcriptLines, INBOX_UUID);
 
     submitted.resolve(STOPPED);
-    await waitUntil(() => removalsOf(harness.transcriptLines).length > 0, "the turn's inbox verdict");
+    await waitUntil(
+      () => removalReasonsIn(harness.transcriptLines, INBOX_UUID).length > 0,
+      "the turn's inbox verdict",
+    );
 
     expect(whileHeldOpen).toEqual(["inbox_entered"]);
-    expect(removalsOf(harness.transcriptLines)).toEqual(["inbox_entered"]);
+    expect(removalReasonsIn(harness.transcriptLines, INBOX_UUID)).toEqual(["inbox_entered"]);
   } finally {
     submitted.resolve(STOPPED);
     stdin.end();

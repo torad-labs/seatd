@@ -10,12 +10,8 @@ import { isSeatVisibleToRealm } from "#kernel/realm.policy.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import type { VerbContext } from "#kernel/verb-handler.ts";
 import type { SeatService, SeatSummary } from "./seat.service.ts";
-import { signalNumberOf } from "./seat-signal.policy.ts";
+import { signalNumberOf } from "./seat-signal-number.service.ts";
 
-/**
- * A `list` row: the legacy's fields first, as they always were, then what this port added after them, so a
- * client built before reads the row as it did (docs/agent-integration.md section 3.1).
- */
 const UTF8_ENCODER = new TextEncoder();
 
 function nonDefaultClassificationFields(row: SeatSummary): JsonObject {
@@ -33,8 +29,12 @@ function nonDefaultClassificationFields(row: SeatSummary): JsonObject {
   return json;
 }
 
+/**
+ * A `list` row: the legacy's fields first, as they always were, then what this port added after them, so a
+ * client built before reads the row as it did.
+ */
 function listRowBaseOf(row: SeatSummary, listed: ListedActivityOfRow, inbox: string | undefined): JsonObject {
-  // A seat renamed while its process runs is listed by the name it is called by (docs/architecture.md section 5).
+  // A seat renamed while its process runs is listed by the name it is called by.
   let json: JsonObject = { seat: row.name, pid: row.pid ?? 0, exited: row.hasExited };
   if (row.episodeLabel !== undefined) {
     json = { ...json, episodeLabel: row.episodeLabel };
@@ -59,7 +59,7 @@ function listRowBaseOf(row: SeatSummary, listed: ListedActivityOfRow, inbox: str
     json = { ...json, io: "pipe" };
   }
   if (row.name !== row.seat) {
-    // The name its process carries in SEATD_SEAT, which still reaches it (docs/architecture.md section 5).
+    // The name its process carries in SEATD_SEAT, which still reaches it.
     json = { ...json, launchedAs: row.seat };
   }
   if (listed.assessed !== undefined) {
@@ -67,11 +67,11 @@ function listRowBaseOf(row: SeatSummary, listed: ListedActivityOfRow, inbox: str
     json = { ...json, assessedActivity: listed.assessed };
   }
   if (inbox !== undefined) {
-    // The seat's turn-inbox socket under the name the row shows (docs/harness-profiles.md), last of the added fields.
+    // The seat's turn-inbox socket under the name the row shows (docs/harness-profiles.md).
     json = { ...json, inbox };
   }
   if (row.hostSession !== undefined) {
-    // The Claude Desktop session that started a pipe seat, which reaches it (docs/architecture.md), appended last.
+    // The Claude Desktop session that started a pipe seat, which reaches it (docs/architecture.md).
     json = { ...json, hostSession: row.hostSession };
   }
   if (row.launch?.requester !== undefined) {
@@ -114,39 +114,31 @@ export interface SeatListPorts {
 /**
  * The legacy's list (`server/Dispatch.kt`, `pty/Lifecycle.kt:897`): protocol 1 always carries `pid`
  * as a number, and 0 when the seat has none yet, a spawning row before its process exists. `status`
- * is a port verb whose absent fields are all `null`, so it reports the same missing pid as `null`
- * (docs/cli-reference.md section 5). A caller of list treats 0 as "no pid", never as a kill target.
- * The signal is the number the seat died from, by the same table as an attach's exit frame. Each row's
- * activity is the state `status` would report, read here for every seat at once (with the assessed state beside it when the daemon took a reading), so one call answers
- * for the whole fleet and no caller asks `status` seat by seat. Each row answers its own seat's newest
- * reading, whichever seat's reading the call waited for.
+ * is a port verb whose absent fields are all `null`, so it reports the same missing pid as `null`. A caller of list
+ * treats 0 as "no pid", never as a kill target. The signal is the number the seat died from, by the same table as an
+ * attach's exit frame. Each row's activity is the state `status` would report, read here for every seat at once (with
+ * the assessed state beside it when the daemon took a reading), so one call answers for the whole fleet and no caller
+ * asks `status` seat by seat. Each row answers its own seat's newest reading, whichever seat's reading the call waited
+ * for.
  */
 export async function runList(context: VerbContext<SeatListPorts>): Promise<VerbReply> {
   const { seats, status, inboxOf } = context.features;
   const summaries = seats.list().filter((row) => isSeatVisibleToRealm(context.realm, row.seat, row.group));
   const activities = await status.listedActivitiesOf(summaries.map((row) => row.seat));
-  const baseRows = summaries.map((row, index) =>
-    listRowBaseOf(row, activities[index] ?? NOT_READ, inboxOf?.(row.name)),
-  );
-  const scopeFields = activities.map(changedScopeFields);
-  const fullRows = baseRows.map((base, index) => {
-    const row = summaries[index];
-    if (row === undefined) {
-      return base;
-    }
-    return { ...base, ...writeSeatClassificationFields(row), ...scopeFields[index] };
-  });
+  const rowsWith = (classificationFields: (row: SeatSummary) => JsonObject): JsonObject[] =>
+    summaries.map((row, index) => {
+      const listed = activities[index] ?? NOT_READ;
+      return {
+        ...listRowBaseOf(row, listed, inboxOf?.(row.name)),
+        ...classificationFields(row),
+        ...changedScopeFields(listed),
+      };
+    });
+  const fullRows = rowsWith(writeSeatClassificationFields);
   const { byteLength } = UTF8_ENCODER.encode(JSON.stringify(buildOkFrame({ seats: fullRows })));
   if (byteLength <= MAX_FRAME_BYTES) {
     return { kind: "reply", result: { seats: fullRows } };
   }
   // Keep previously fitting large rosters inside MAX_FRAME_BYTES by omitting default classification fields.
-  const compactRows = baseRows.map((base, index) => {
-    const row = summaries[index];
-    if (row === undefined) {
-      return base;
-    }
-    return { ...base, ...nonDefaultClassificationFields(row), ...scopeFields[index] };
-  });
-  return { kind: "reply", result: { seats: compactRows } };
+  return { kind: "reply", result: { seats: rowsWith(nonDefaultClassificationFields) } };
 }

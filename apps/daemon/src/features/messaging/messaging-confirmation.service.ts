@@ -33,7 +33,7 @@ function deadlineOf(state: MessagingState, stored: StoredDelivery): number | und
 }
 
 /**
- * Writes what a look found when it changes the row (docs/cli-reference.md §4.4): a reason other than the one
+ * Writes what a look found when it changes the row (docs/cli-reference.md): a reason other than the one
  * the row carries, or the baseline the look took. A row whose reason and baseline stand is not written again.
  */
 function record(
@@ -69,7 +69,7 @@ function leave(
     return record(state, delivery, lastCheck, context.adopted);
   }
   return advance(state, delivery, {
-    to: transitionDelivery({ kind: "actuated" }, { kind: "confirmExpired" }).state,
+    to: transitionDelivery({ kind: "actuated" }, { kind: "confirmExpired" }),
     changes: { ...baselineChanges(context.adopted), lastCheck, updatedAt: context.now },
   });
 }
@@ -115,7 +115,7 @@ function confirmCounted(
     event = "lateNativeTranscriptMatch";
   }
   const confirmed = advance(state, delivery, {
-    to: transitionDelivery({ kind: delivery.state }, { kind: event }).state,
+    to: transitionDelivery({ kind: delivery.state }, { kind: event }),
     changes: { claim: { path, ordinal }, lastCheck: undefined, updatedAt: context.now },
   });
   taken.add(ordinal);
@@ -125,7 +125,7 @@ function confirmCounted(
 /**
  * One look at an actuated row's transcript: it confirms on the smallest occurrence past the baseline that no
  * confirmed row holds, or records why not. Anything the transcript cannot answer leaves the row actuated and
- * says why; it never silently confirms (§4.4). Once the 180 s window has ended the look is the row's last:
+ * says why; it never silently confirms. Once the 180 s window has ended the look is the row's last:
  * whatever keeps it from confirming then settles it unverifiable with that reason. Only an outbox that cannot
  * say which occurrences are taken keeps it waiting past its window, since its text may be there; that failure
  * joins `failures`, and the next cycle looks again. Answers the row as it now stands.
@@ -145,7 +145,7 @@ function confirm(state: MessagingState, delivery: StoredDelivery, failures: unkn
 }
 
 /**
- * The row as the outbox keeps it (docs/cli-reference.md §4.4). An actuated row past its window gets its last
+ * The row as the outbox keeps it (docs/cli-reference.md). An actuated row past its window gets its last
  * look here, the same one the pump gives it, and the answer is the row that look leaves in the outbox:
  * confirmed when the text is there, unverifiable when it is not, or still actuated with `claims-unreadable`
  * when the outbox cannot say which occurrences are taken. Never a state the outbox does not hold: a caller

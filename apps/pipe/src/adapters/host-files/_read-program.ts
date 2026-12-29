@@ -1,9 +1,9 @@
-import type { Fields } from "@seatd/protocol/pipe-interfaces.types";
+import type { AdapterCatalog, Fields } from "@seatd/protocol/pipe-interfaces.types";
 import { ENTRY, env, framesOf, launchProgram } from "./_managed-launch.ts";
 
 /* A program that an adapter with no action reads, what the journal has of it, and that read once more. */
 
-const CATALOG = {
+const CATALOG: AdapterCatalog = {
   adapter: "tests",
   revision: "1",
   interfaces: ["progress@1"],

@@ -1,7 +1,8 @@
 import { expect, test } from "bun:test";
 import { makeEnvRecord, makeScratchFolder, removeScratchFolder } from "./_review-scratch.ts";
 import type { ReviewAuditInput } from "./review.types.ts";
-import { executeTrainingReview, type ReviewWorkerConfig } from "./review-worker.adapter.ts";
+import type { ReviewWorkerConfig } from "./review-cli.policy.ts";
+import { executeTrainingReview } from "./review-worker.adapter.ts";
 
 const MAX_TURNS = 4;
 const REVIEW_TIMEOUT_MS = 15_000;

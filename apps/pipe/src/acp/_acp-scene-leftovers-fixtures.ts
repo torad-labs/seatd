@@ -90,7 +90,7 @@ import { afterAll, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
 import type { Read } from "@seatd/host/process-facts.port";
 import { hostProcesses } from "${here}/../composition/platform.ts";
-import { neverReapingShell, ownedStoppedGroup } from "${here}/_acp-earlier-arrival-scene.ts";
+import { neverReapingShell, ownedStoppedGroup } from "${here}/_acp-never-reaping-shell.ts";
 import { inScene } from "${here}/_acp-launch-witness-scene.ts";
 import { endOwned } from "${here}/_acp-owned-processes.ts";
 

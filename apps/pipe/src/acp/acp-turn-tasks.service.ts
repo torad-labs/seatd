@@ -14,7 +14,6 @@ import {
 } from "./acp-task-end.service.ts";
 import { noteRow, recordStopOf } from "./acp-task-launch.service.ts";
 import { lifecycleOfName, noteRowEnded, siblingRowOf } from "./acp-task-lifecycle.service.ts";
-import { backgroundingOf } from "./acp-task-release.service.ts";
 import type { DrawerState } from "./acp-turn-drawer.types.ts";
 import { emitBackgroundTasksSnapshot } from "./acp-turn-stream.service.ts";
 
@@ -101,27 +100,30 @@ function stopSubagentWatcher(state: DrawerState, taskId: string): void {
   }
 }
 
-function emitTaskProgress(state: DrawerState, toolCallId: string, update: JsonRecord): void {
-  const tracked = state.trackedTasks.get(toolCallId);
-  if (tracked === undefined) {
+/** Tells Desktop how the task of a running row goes on, when there is anything to say. */
+function writeTaskProgress(state: DrawerState, taskId: string, text: string): void {
+  const tracked = state.trackedTasks.get(taskId);
+  if (tracked === undefined || text.length === 0) {
     return;
   }
+  state.deps.writeLine(
+    taskProgressFrame(state.frameContext, {
+      taskId: tracked.rowId,
+      toolUseId: taskId,
+      taskType: tracked.taskType,
+      description: tracked.description,
+      isBackgrounded: tracked.isBackgrounded,
+      summary: text,
+    }),
+  );
+}
+
+function emitTaskProgress(state: DrawerState, toolCallId: string, update: JsonRecord): void {
   let text = toolResultTextOf(update).trim();
   if (text.length === 0) {
     text = stringField(update, "title")?.trim() ?? "";
   }
-  if (text.length > 0) {
-    state.deps.writeLine(
-      taskProgressFrame(state.frameContext, {
-        taskId: tracked.rowId,
-        toolUseId: toolCallId,
-        taskType: tracked.taskType,
-        description: tracked.description,
-        isBackgrounded: tracked.isBackgrounded,
-        summary: text,
-      }),
-    );
-  }
+  writeTaskProgress(state, toolCallId, text);
 }
 
 /** The one line a row is told its end by: its terminal status, or, of an unreported end, that it no longer runs. */
@@ -249,10 +251,6 @@ function hasBackgroundTasks(state: DrawerState): boolean {
   return false;
 }
 
-function backgroundTrackedTasks(state: DrawerState, toolUseId: string | undefined): boolean {
-  return backgroundingOf(state, { toolUseId }).isReleased;
-}
-
 /** Stops every subagent transcript watcher and forgets what each was bound to. */
 function closeSubagentWatchers(state: DrawerState): void {
   for (const watcher of state.subagentWatchers.values()) {
@@ -283,9 +281,7 @@ function isTerminalToolStatus(status: string | undefined): status is "completed"
   return status === "completed" || status === "failed" || status === "cancelled";
 }
 
-export type { ExternalTaskCompletion } from "./acp-task-end.service.ts";
 export {
-  backgroundTrackedTasks,
   closeSubagentWatchers,
   completeKilledSubagents,
   completeTrackedTask,
@@ -297,4 +293,5 @@ export {
   startTrackedToolTask,
   stopSubagentWatcher,
   taskStatusOf,
+  writeTaskProgress,
 };

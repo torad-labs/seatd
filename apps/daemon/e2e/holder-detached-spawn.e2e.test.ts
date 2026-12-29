@@ -1,15 +1,14 @@
 import { afterEach, describe, expect, setDefaultTimeout, test } from "@seatd/host/_seated-tests";
 import { readSpawnResult } from "@seatd/protocol/verb-results-spawn";
-import { readSeatInfoResult, type SeatInfoResult } from "@seatd/protocol/verb-seat-info";
+import { readSeatInfoResult } from "@seatd/protocol/verb-seat-info";
 import { createCleanups } from "./_cleanups.ts";
 import { type BootedDaemon, unwrap } from "./_harness.ts";
-import { memoryHolder, memoryHolderRig, SEAT } from "./_memory-holder-rig.ts";
+import { memoryHolder, memoryHolderRig, SEAT, seatInfo, stopGracefully } from "./_memory-holder-rig.ts";
 
 /*
- * A caller that asks for a detached terminal gets one that outlives its own connection
- * (20-terminal-holder.md section 6.2). The seatd command is such a caller: it connects, spawns
- * and exits, so without this every terminal it started was stamped lost the moment it closed,
- * and the next daemon released the seat instead of taking it over.
+ * A caller that asks for a detached terminal gets one that outlives its own connection. The seatd command is such a
+ * caller: it connects, spawns and exits, so without this every terminal it started was stamped lost the moment it
+ * closed, and the next daemon released the seat instead of taking it over.
  */
 
 /** Long enough for the daemon to have handled the closed connection before it is stopped. */
@@ -23,10 +22,6 @@ const cleanups = createCleanups();
 const { freshHome, bootOver } = memoryHolderRig(cleanups);
 
 afterEach(cleanups.runAll);
-
-async function seatInfo(daemon: BootedDaemon): Promise<SeatInfoResult> {
-  return unwrap(await daemon.host.call("seatInfo", { args: { seat: SEAT }, read: readSeatInfoResult }));
-}
 
 /** Runs one call on a connection of its own, closes it, and gives the daemon time to see it close. */
 async function onClosingConnection(
@@ -45,10 +40,7 @@ async function restarted(
   first: BootedDaemon,
   holder: ReturnType<typeof memoryHolder>,
 ): Promise<BootedDaemon> {
-  const stopped = await first.stop();
-  if (stopped !== 0) {
-    throw new Error(`the first daemon stopped with ${stopped}`);
-  }
+  await stopGracefully(first);
   return bootOver(first.home, holder);
 }
 

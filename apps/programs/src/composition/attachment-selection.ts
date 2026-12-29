@@ -2,9 +2,10 @@ import type { JsonObject } from "@seatd/protocol/json-value.types";
 import type { Endpoints } from "../adapters/sqlite/endpoints.sqlite.ts";
 import { wakeAt } from "../adapters/sqlite/link-escrow.sqlite.ts";
 import type { Link, LinkCommand, Links } from "../adapters/sqlite/links.sqlite.ts";
-import type { reactions } from "../adapters/sqlite/reactions.sqlite.ts";
+import type { ReactionStore } from "../adapters/sqlite/reactions.sqlite.ts";
 import { childResult } from "../run/child-result.policy.ts";
 import type { ChildResult } from "../run/child-result.types.ts";
+import type { Cut } from "../run/reactions.types.ts";
 import type { Command } from "./program-router.ts";
 
 const OPERATIONS = new Set(["attach", "prepare", "ready", "barrier", "activate", "trigger", "links"]);
@@ -50,11 +51,7 @@ function cancellationTarget(links: Links, command: LinkCommand, actor: string): 
   return selected;
 }
 
-function deadlineForLink(
-  link: Link,
-  rows: Endpoints,
-  options: { readonly journal: ReturnType<typeof reactions> },
-): number {
+function deadlineForLink(link: Link, rows: Endpoints, options: { readonly journal: ReactionStore }): number {
   const row = rows.read(link.child);
   if (
     row &&
@@ -75,26 +72,21 @@ function hasProvenSettledChild(rows: Endpoints, child: string, status: "cancelle
   return stopped?.settled === true && stopped.fault === undefined && stopped.cancelled !== true;
 }
 
-function isReadyChildLink(
-  link: Link,
-  rows: Endpoints,
-  options: { readonly journal: ReturnType<typeof reactions> },
-): boolean {
-  const { child, id, plan, deadline } = link;
-  const { cut } = options.journal.read(id);
+function isReadyChildLink(link: Link, parent: Cut, hasStarted: boolean): boolean {
+  const { plan, deadline } = link;
   const now = Date.now();
-  let canReturn = cut.phase === "waiting";
+  let canReturn = parent.phase === "waiting";
   if (link.continuation) {
-    canReturn = cut.phase === "sent" && cut.request?.operation === link.trigger;
+    canReturn = parent.phase === "sent" && parent.request?.operation === link.trigger;
   }
-  const hasBudget = Boolean(rows.read(child)) || now + plan.objective.timeoutMs <= deadline;
+  const hasBudget = hasStarted || now + plan.objective.timeoutMs <= deadline;
   return canReturn && now < deadline && hasBudget;
 }
 
 function assertSettledPortReturn(
   command: Command,
   rows: Endpoints,
-  options: { readonly journal: ReturnType<typeof reactions> },
+  options: { readonly journal: ReactionStore },
 ): boolean {
   const { id } = command;
   const row = rows.read(id);
@@ -115,7 +107,7 @@ function assertSettledPortReturn(
 function settledChildOutcome(
   link: Link,
   rows: Endpoints,
-  options: { readonly journal: ReturnType<typeof reactions> },
+  options: { readonly journal: ReactionStore },
 ): ChildResult | "pending" {
   const row = rows.read(link.child);
   if (!row?.settled) {
@@ -134,10 +126,7 @@ function settledChildOutcome(
   return childResult(cut);
 }
 
-function isDisplacedContinuation(
-  link: Link,
-  options: { readonly journal: ReturnType<typeof reactions> },
-): boolean {
+function isDisplacedContinuation(link: Link, options: { readonly journal: ReactionStore }): boolean {
   if (!link.continuation || link.state !== "running") {
     return false;
   }
@@ -169,7 +158,7 @@ function restoreAttachments(
   ctx: {
     readonly rows: Endpoints;
     readonly links: Links;
-    readonly journal: ReturnType<typeof reactions>;
+    readonly journal: ReactionStore;
   },
   callbacks: {
     cancelChild(run: string): void;

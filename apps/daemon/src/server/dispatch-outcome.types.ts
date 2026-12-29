@@ -55,8 +55,7 @@ export interface DispatchRequest {
   readonly args: JsonObject | undefined;
   /**
    * Aborts when the connection the call came on is released, which ends a waiting call, a core verb's or an
-   * extension's (docs/agent-integration.md, Waiting verbs). Every call carries one: a call made off the wire, as a test
-   * makes one, gives its own.
+   * extension's. Every call carries one: a call made off the wire, as a test makes one, gives its own.
    */
   readonly connectionLost: AbortSignal;
 }

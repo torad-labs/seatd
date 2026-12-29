@@ -18,8 +18,8 @@ import {
 import { DEFAULT_HOLDING_LIMITS } from "./held-terminals.service.ts";
 
 /*
- * What the host says of the holder's process once the holder has been unreachable past the reconnect window
- * (20-terminal-holder.md section 6.4), over the memory holder and the memory host: seats end only when that very
+ * What the host says of the holder's process once the holder has been unreachable past the reconnect window,
+ * over the memory holder and the memory host: seats end only when that very
  * process is gone. A live holder, and one the host cannot answer for, keep every seat and are retried.
  */
 
@@ -56,13 +56,7 @@ describe("a live stalled holder unreachable past the window", () => {
     const { process, read } = await spawned(world, "lab-1");
     const seen = exitOf(process);
     const terminal = terminalOf(world, process.pid);
-    world.holder.isReachable = false;
-    world.holder.dropConnection();
-    await settle();
-
-    for (let attempt = 1; attempt <= RETRIES_IN_THE_WINDOW + 2; attempt += 1) {
-      await retry(world, DEFAULT_HOLDING_LIMITS.backgroundRetryMs);
-    }
+    await lostPastTheWindow(world);
     expect(world.heard.endings).toEqual([]);
     expect(seen.exit).toBeUndefined();
     expect(
@@ -122,22 +116,11 @@ describe("a holder whose process the host cannot answer for, unreachable past th
     const { process } = await spawned(world, "lab-1");
     const seen = exitOf(process);
     world.processes.obscure(HOLDER_PID);
-    world.holder.isReachable = false;
-    world.holder.dropConnection();
-    await settle();
-
-    for (let attempt = 1; attempt <= RETRIES_IN_THE_WINDOW + 2; attempt += 1) {
-      await retry(world, DEFAULT_HOLDING_LIMITS.backgroundRetryMs);
-    }
+    await lostPastTheWindow(world);
     expect(world.heard.endings).toEqual([]);
     expect(seen.exit).toBeUndefined();
     expect(world.logger.errors()).toEqual([]);
-    const unknown = world.logger
-      .lines()
-      .filter((line) => line.level === "warn" && line.fields?.presence === "unknown");
-    expect(unknown.map((line) => line.message)).toEqual([
-      "the terminal holder stayed unreachable past the window, and whether its process is still there cannot be told; keeping seats alive and retrying",
-    ]);
+    expect(keptWarnings(world)).toEqual([{ message: UNKNOWN, presence: "unknown" }]);
 
     world.holder.isReachable = true;
     await retry(world, DEFAULT_HOLDING_LIMITS.backgroundRetryMs);
@@ -187,7 +170,6 @@ describe("a holder whose life could not be read when it answered, as an older re
 });
 
 describe("a welcome whose pid cannot name a process, unreachable past the window", () => {
-  // The numbers the boolean reading this replaced held never alive, so a dead holder's seats were still cleaned up.
   test("an invalid welcome pid cannot extend the retry window", async () => {
     for (const holderPid of [0, -1, Number.NaN, HALF, PAST_LARGEST_PID, -HOLDER_PID]) {
       const label = `holder pid: ${holderPid}`;

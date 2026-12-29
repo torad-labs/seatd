@@ -1,10 +1,8 @@
-import { wireOf } from "./_pipe-start-wire.ts";
 import type { ToolCall } from "./pipe-start-call.policy.ts";
 import { toolCallOf } from "./pipe-start-call.policy.ts";
 
 /*
- * The lines of a `ccd_session` call and its answer that the call and answer tests of the `start_session` model share
- * (docs/architecture.md section 2.1).
+ * The lines of a `ccd_session` call and its answer that the call and answer tests of the `start_session` model share.
  */
 
 const SERVER = "ccd_session";
@@ -13,10 +11,10 @@ const RPC_ID = 7;
 function callLine(args: Record<string, unknown>, more: Record<string, unknown> = {}): string {
   return JSON.stringify({
     type: "control_request",
-    ...wireOf([["request_id", "req-1"]]),
+    ...Object.fromEntries([["request_id", "req-1"]]),
     request: {
       subtype: "mcp_message",
-      ...wireOf([["server_name", SERVER]]),
+      ...Object.fromEntries([["server_name", SERVER]]),
       message: {
         jsonrpc: "2.0",
         id: RPC_ID,
@@ -41,8 +39,8 @@ function answerLine(mcpResponse: Record<string, unknown>, requestId = "req-1"): 
     type: "control_response",
     response: {
       subtype: "success",
-      ...wireOf([["request_id", requestId]]),
-      response: wireOf([["mcp_response", mcpResponse]]),
+      ...Object.fromEntries([["request_id", requestId]]),
+      response: Object.fromEntries([["mcp_response", mcpResponse]]),
     },
   });
 }

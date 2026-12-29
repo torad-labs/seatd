@@ -1,3 +1,4 @@
+import { receipt } from "./_signal-credit.ts";
 import type { ExportGrant, NativeSpan } from "./signal-export.policy.ts";
 import { bindSignals } from "./signal-rules.policy.ts";
 import type { SqliteSignalStore } from "./signal-store.sqlite.ts";
@@ -35,31 +36,9 @@ const pins = {
 const span: NativeSpan = { ...pins, terminal: true, prompt: [1], generated: [2], mask: [true] };
 
 function evidence(cursor: number, subject: string, code: string): ReactionTapDelta {
-  return {
-    source: "reaction",
-    cursor,
-    seq: cursor,
-    sign: 1,
-    fields: {
-      "input.kind": "receipt",
-      operation: subject,
-      event: "verified",
-      issuer: "inspector",
-      suite: "audit@1",
-      version: 1,
-      split: "train",
-      subject,
-      code,
-      "receipt.fields.applied": "verified-bytes",
-      "receipt.fields.proposed": "verified-bytes",
-      "receipt.fields.baselineClean": true,
-      "receipt.fields.unassisted": true,
-      "receipt.fields.completeContributors": true,
-    },
-    causality: [
-      { id: pins.decision, checkpoint: pins.checkpoint, mode: "model", role: "writer", actor: "writer" },
-    ],
-  };
+  return receipt(cursor, { operation: subject, subject, event: "verified", suite: "audit@1", code }, [
+    { id: pins.decision, checkpoint: pins.checkpoint, mode: "model", role: "writer", actor: "writer" },
+  ]);
 }
 
 function issue(allocation: string): ExportGrant {

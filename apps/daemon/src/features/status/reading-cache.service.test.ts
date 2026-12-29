@@ -1,22 +1,17 @@
 import { expect, test } from "bun:test";
-import { createManualClock } from "#kernel/manual-clock.memory.ts";
+import { createManualClock } from "@seatd/host/manual-clock.memory";
+import { settle } from "#kernel/_settle.ts";
 import { createReadingCache } from "./reading-cache.service.ts";
 
 /** Enough turns of the microtask queue for a finished read to reach every call waiting on it. */
 const SETTLE_TURNS = 5;
-
-async function settled(): Promise<void> {
-  for (let turn = 0; turn < SETTLE_TURNS; turn += 1) {
-    await Promise.resolve();
-  }
-}
 
 const TIMES = { freshMs: 1000, waitMs: 1500, expireMs: 10_000 };
 const OLD_AGE_MS = 5000;
 
 test("cold readers share a result; only the freshness boundary triggers a background refresh", async () => {
   const clock = createManualClock();
-  const cache = createReadingCache<string>({ clock, times: TIMES });
+  const cache = createReadingCache<string>({ clock });
   const initial = Promise.withResolvers<string>();
   const first = cache.read("one", { version: "1", read: () => initial.promise });
   const other = { version: "1", read: () => Promise.resolve("not shared") };
@@ -27,19 +22,19 @@ test("cold readers share a result; only the freshness boundary triggers a backgr
 
   clock.advance(TIMES.freshMs - 1);
   expect(await cache.read("one", other)).toBe("idle");
-  await settled();
+  await settle(SETTLE_TURNS);
   expect(cache.newest("one", "1")).toEqual({ value: "idle" });
   clock.advance(1);
   const refresh = Promise.withResolvers<string>();
   expect(await cache.read("one", { version: "1", read: () => refresh.promise })).toBe("idle");
   refresh.resolve("working");
-  await settled();
+  await settle(SETTLE_TURNS);
   expect(await cache.read("one", other)).toBe("working");
 });
 
 test("a list serves stale rows without waiting for a list or status refresh, then drops both at expiry", async () => {
   const clock = createManualClock();
-  const cache = createReadingCache<string>({ clock, times: TIMES });
+  const cache = createReadingCache<string>({ clock });
   const initial = { version: "1", read: () => Promise.resolve("idle") };
   expect(await cache.read("slow", initial)).toBe("idle");
   expect(await cache.read("slower", initial)).toBe("idle");
@@ -56,20 +51,20 @@ test("a list serves stale rows without waiting for a list or status refresh, the
   expect(await cache.read("slow", initial)).toBeUndefined();
   expect(await cache.read("slower", initial)).toBeUndefined();
   pending.resolve("working");
-  await settled();
+  await settle(SETTLE_TURNS);
   expect(cache.newest("slow", "1")).toEqual({ value: "working" });
   expect(cache.newest("slower", "1")).toEqual({ value: "working" });
 });
 
 test("one stalled read has one wait budget; later readers cannot restart it", async () => {
   const clock = createManualClock();
-  const cache = createReadingCache<string>({ clock, times: TIMES });
+  const cache = createReadingCache<string>({ clock });
   const stuck = Promise.withResolvers<string>();
   const first = cache.read("stuck", { version: "1", read: () => stuck.promise });
   const alternative = { version: "1", read: () => Promise.resolve("unexpected retry") };
   const pending = Symbol("pending");
   clock.advance(TIMES.waitMs - 1);
-  await settled();
+  await settle(SETTLE_TURNS);
   expect(await Promise.race([first, pending])).toBe(pending);
   const second = cache.read("stuck", alternative);
   clock.advance(1);
@@ -80,7 +75,7 @@ test("one stalled read has one wait budget; later readers cannot restart it", as
 
 test("a replacement process never inherits its predecessor's reading, even when the new read fails or the old one ends late", async () => {
   const clock = createManualClock();
-  const cache = createReadingCache<string>({ clock, times: TIMES });
+  const cache = createReadingCache<string>({ clock });
   const previous = { version: "pid 1", read: () => Promise.resolve("working") };
   expect(await cache.read("one", previous)).toBe("working");
   const failing = (): Promise<string> => Promise.reject(new Error("unreadable"));
@@ -102,7 +97,7 @@ test("a replacement process never inherits its predecessor's reading, even when 
 
 test("status bypasses a fresh result; a late replacement falls back without rolling back newer evidence", async () => {
   const clock = createManualClock();
-  const cache = createReadingCache<string>({ clock, times: TIMES });
+  const cache = createReadingCache<string>({ clock });
   const ask = { version: "1", read: () => Promise.resolve("idle") };
   expect(await cache.read("one", ask)).toBe("idle");
   const late = Promise.withResolvers<string>();
@@ -114,6 +109,6 @@ test("status bypasses a fresh result; a late replacement falls back without roll
   clock.advance(TIMES.waitMs - 1);
   expect(await waiting).toBe("working");
   late.resolve("stale");
-  await settled();
+  await settle(SETTLE_TURNS);
   expect(cache.newest("one", "1")).toEqual({ value: "working" });
 });

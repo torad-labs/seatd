@@ -1,12 +1,6 @@
-import { frame } from "./_screen-state.ts";
+import { ACTIVE_HEADINGS, frame } from "./_screen-state.ts";
 
 /** Synthetic truncations of owned captures, not additional alleged actual CLI recordings. */
-const ACTIVE_STARTS = [
-  ["working", "• Working"],
-  ["question", "  Question"],
-  ["approval", "  Would"],
-  ["menu", "  Select"],
-] as const;
 const DIALOG_DETAIL =
   /^[ \t]*(?:(?:Environment|Reason):|\$ |(?:›[ \t]*)?\d+\. |tab to add notes|Press enter|enter select|↓)/u;
 
@@ -22,7 +16,7 @@ function headerFragments(header: string): string[] {
 
 export async function partialUiFrames(composer: string): Promise<readonly string[]> {
   const frames: string[] = [];
-  for (const [name, start] of ACTIVE_STARTS) {
+  for (const [name, start] of ACTIVE_HEADINGS) {
     const rows = (await frame(name, "txt")).trimEnd().split("\n");
     const at = rows.findIndex((row) => row.startsWith(start));
     if (at < 0) {
@@ -33,7 +27,7 @@ export async function partialUiFrames(composer: string): Promise<readonly string
     for (const fragment of headerFragments(header)) {
       frames.push(partialFrame(fragment, composer));
     }
-    // Cut at every row boundary after the header, never just the reviewer's chosen boundary.
+    // Cut at every row boundary after the header.
     for (let end = 1; end < active.length; end += 1) {
       frames.push(partialFrame(active.slice(0, end).join("\n"), composer));
     }

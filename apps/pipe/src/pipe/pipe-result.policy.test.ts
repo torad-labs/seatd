@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
-import { asEscapedChild, wireOf } from "./_pipe-question-scene.ts";
-import { endsTurn, type ResultDisposition, readResult } from "./pipe-result.policy.ts";
+import { parseJsonRecordLine, wireObject } from "../acp/acp-json.policy.ts";
+import { asEscapedChild } from "./_pipe-question-scene.ts";
+import { endsTurn, type ResultDisposition, readResultFrame } from "./pipe-result.policy.ts";
 
 /*
  * Which result lines end a turn: the first sighting of an identity and a result with no identity do; a replay, a copy
@@ -26,8 +27,8 @@ test("only a fresh top-level result reserves its normalized UUID; legacy results
       [
         resultLine({ uuid: SECOND }),
         resultLine({ uuid: SECOND.toUpperCase() }),
-        resultLine({ uuid: SECOND, ...wireOf([["user_message_uuid", null]]) }),
-        resultLine({ uuid: SECOND, ...wireOf([["parent_tool_use_id", null]]) }),
+        resultLine({ uuid: SECOND, ...wireObject([["user_message_uuid", null]]) }),
+        resultLine({ uuid: SECOND, ...wireObject([["parent_tool_use_id", null]]) }),
       ],
     ],
     ["duplicate", false, undefined, [FIRST, FIRST.toUpperCase()].map((uuid) => resultLine({ uuid }))],
@@ -37,10 +38,10 @@ test("only a fresh top-level result reserves its normalized UUID; legacy results
       false,
       undefined,
       [
-        resultLine({ uuid: SECOND, ...wireOf([["parent_tool_use_id", "child"]]) }),
+        resultLine({ uuid: SECOND, ...wireObject([["parent_tool_use_id", "child"]]) }),
         asEscapedChild(resultLine({ uuid: SECOND })),
-        resultLine({ uuid: SECOND, ...wireOf([["parent_tool_use_id", ""]]) }),
-        resultLine({ uuid: SECOND, ...wireOf([["parent_tool_use_id", 0]]) }),
+        resultLine({ uuid: SECOND, ...wireObject([["parent_tool_use_id", ""]]) }),
+        resultLine({ uuid: SECOND, ...wireObject([["parent_tool_use_id", 0]]) }),
         resultLine({ uuid: SECOND, isSidechain: true }),
         `{"type":"result","uuid":"${SECOND}","type":"assistant"}`,
         resultLine({ uuid: SECOND, isReplay: true, isSidechain: true }),
@@ -51,12 +52,13 @@ test("only a fresh top-level result reserves its normalized UUID; legacy results
   ];
   for (const [expected, isEnd, key, lines] of cases) {
     for (const line of lines) {
-      const read = readResult(seen, line);
+      const read = readResultFrame(seen, parseJsonRecordLine(line));
       expect([read.disposition, endsTurn(read.disposition), read.key], line).toEqual([expected, isEnd, key]);
       expect(read.frame === undefined, line).toBe(expected === "unreadable");
     }
   }
   // The frame is handed on whole, for whoever reads its usage.
-  const usage = wireOf([["input_tokens", 2]]);
-  expect(readResult(seen, resultLine({ uuid: SECOND, usage })).frame).toMatchObject({ uuid: SECOND, usage });
+  const usage = wireObject([["input_tokens", 2]]);
+  const read = readResultFrame(seen, parseJsonRecordLine(resultLine({ uuid: SECOND, usage })));
+  expect(read.frame).toMatchObject({ uuid: SECOND, usage });
 });

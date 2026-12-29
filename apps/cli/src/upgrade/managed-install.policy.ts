@@ -48,5 +48,4 @@ function managedRefusal(managed: ManagedBy): { readonly reason: string; readonly
   };
 }
 
-export type { ManagedBy };
 export { managedByOf, managedRefusal };

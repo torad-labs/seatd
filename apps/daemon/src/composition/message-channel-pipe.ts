@@ -1,5 +1,9 @@
 import type { StartForm } from "@seatd/host/process-start";
-import { MAX_FRAME_BYTES, validatePeerMessageContent } from "#adapters/transcripts/claude-peer.adapter.ts";
+import {
+  MAX_FRAME_BYTES,
+  validatePeerMessageContent,
+  validationReason,
+} from "#adapters/transcripts/claude-peer.adapter.ts";
 import { findPipeBridgePeer } from "#adapters/transcripts/pipe-bridge-target.adapter.ts";
 import type { ProcessObserver, ProcessOwner } from "#adapters/transcripts/process-observation.types.ts";
 import type { PipeTurn } from "#features/harnesses/pipe-turn.policy.ts";
@@ -73,10 +77,7 @@ function buildPipeBridgeLine(
     }
     return { ok: true, line };
   } catch (error) {
-    if (error instanceof Error) {
-      return { ok: false, reason: `native inbox validation failed: ${error.message}` };
-    }
-    return { ok: false, reason: "native inbox or message failed validation" };
+    return { ok: false, reason: validationReason(error) };
   }
 }
 

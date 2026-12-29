@@ -1,24 +1,15 @@
 import { describe, expect, test } from "bun:test";
+import { seatNamed } from "./_seat-names.ts";
 import {
   newSeatNameRefusal,
   newSeatNameRefusalReason,
   parseSeatName,
-  type SeatName,
   seatNameByteLength,
 } from "./seat-name.ts";
 
 // The canonical label rules, from legacy server/auth/Auth.kt:61-76 (SeatLabelContract).
 const LATIN_1_SIZE = 256;
 const CONTROL = /^\p{Cc}$/u;
-
-/** The name as the parser brands it, failing the test when it is not a seat name at all. */
-function seatNamed(raw: string): SeatName {
-  const parsed = parseSeatName(raw);
-  if (!parsed.ok) {
-    throw new Error(`not a seat name: ${raw}`);
-  }
-  return parsed.value;
-}
 
 describe("seat name", () => {
   test("the empty string alone gets the empty diagnostic", () => {

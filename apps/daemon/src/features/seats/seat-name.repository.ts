@@ -2,7 +2,7 @@ import type { EpisodeId } from "#kernel/episode-id.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 
 /**
- * A live seat renamed while its process runs (docs/architecture.md section 5): the name its process was launched
+ * A live seat renamed while its process runs: the name its process was launched
  * under, which its `SEATD_SEAT` carries and every part of the daemon keys it by, and the name it is called now. Kept
  * for the episode that was running at the rename, so the next daemon that takes the seat over from the terminal
  * holder calls it by the new name and still answers to the old one.

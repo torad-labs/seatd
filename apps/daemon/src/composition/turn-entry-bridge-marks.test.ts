@@ -7,7 +7,7 @@ import { bridgeWorld } from "./_turn-bridge-world.ts";
 /** Seven lines, cut into several pieces under the box's fold rule. */
 const TEXT = ["one", "two", "three", "four", "five", "six", "seven"].join("\n");
 
-describe("the marks a caller stores before something reaches the seat (35-durable-turn-inbox.md section 4)", () => {
+describe("the marks a caller stores before something reaches the seat", () => {
   test("calls the Enter hook once, when every piece is in and before the one Enter", async () => {
     const world = await bridgeWorld();
     let atEnter: readonly string[] | undefined;

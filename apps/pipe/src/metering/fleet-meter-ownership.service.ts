@@ -1,46 +1,23 @@
 import type { MeterCoreFact } from "./fleet-meter.policy.ts";
-import type { AttemptMeterTotals, SeatOwnerBinding } from "./fleet-meter.types.ts";
-import {
-  attemptTotals,
-  leaveProgram,
-  type MutableAttempt,
-  newAttempt,
-} from "./fleet-meter-attempt.service.ts";
+import type { SeatOwnerBinding } from "./fleet-meter.types.ts";
 
 type DeferredAccounting = Map<string, (binding: SeatOwnerBinding) => void>;
 
 const UNASSIGNED_OWNER: SeatOwnerBinding = { attemptId: "unassigned", owner: "unassigned" };
 
-function turnKey(generation: number, turn: string): string {
-  return `${generation}:${turn}`;
-}
-
-function openerKey(generation: number, opener: string): string {
-  return `${generation}:${opener}`;
+/** What a map keeps a turn or an input under: another program may name its own the same. */
+function keyIn(generation: number, id: string): string {
+  return `${generation}:${id}`;
 }
 
 class MeterOwnershipTable {
-  readonly attempts = new Map<string, MutableAttempt>();
   readonly turnBindings = new Map<string, SeatOwnerBinding>();
   readonly waitingTurns = new Map<string, DeferredAccounting>();
   readonly waitingFacts = new Map<string, DeferredAccounting>();
   readonly openerToTurn = new Map<string, string>();
   readonly inputBindings = new Map<string, SeatOwnerBinding>();
   readonly factBindings = new Map<string, SeatOwnerBinding>();
-  readonly promptBindings = new Map<
-    string,
-    { readonly attempt: SeatOwnerBinding; readonly kind: "permission" | "question" }
-  >();
-
-  ensureAttempt(binding: SeatOwnerBinding): MutableAttempt {
-    const existing = this.attempts.get(binding.attemptId);
-    if (existing !== undefined) {
-      return existing;
-    }
-    const created = newAttempt(binding);
-    this.attempts.set(binding.attemptId, created);
-    return created;
-  }
+  readonly promptBindings = new Map<string, SeatOwnerBinding>();
 
   resolveParent(parents: readonly string[]): SeatOwnerBinding | undefined {
     for (const parentId of parents) {
@@ -53,7 +30,7 @@ class MeterOwnershipTable {
   }
 
   // Dispatch is not entry. Hold the opening and its dependents together, without
-  // exposing an attempt or charging the owner who happened to dispatch it.
+  // charging the owner who happened to dispatch it.
   defer(fact: MeterCoreFact, apply: (binding: SeatOwnerBinding) => void): boolean {
     let pending: DeferredAccounting | undefined;
     for (const parent of fact.parents) {
@@ -63,7 +40,7 @@ class MeterOwnershipTable {
       }
     }
     if (fact.name === "usage") {
-      pending ??= this.waitingTurns.get(turnKey(fact.generation, fact.payload.scope));
+      pending ??= this.waitingTurns.get(keyIn(fact.generation, fact.payload.scope));
     }
     if (pending === undefined) {
       return false;
@@ -98,12 +75,12 @@ class MeterOwnershipTable {
       return undefined;
     }
     const { generation, payload } = core;
-    const inputKey = openerKey(generation, payload.input);
+    const inputKey = keyIn(generation, payload.input);
     const turn = payload.turn ?? this.openerToTurn.get(inputKey);
     let key: string | undefined;
     let priorTurn: SeatOwnerBinding | undefined;
     if (turn !== undefined) {
-      key = turnKey(generation, turn);
+      key = keyIn(generation, turn);
       priorTurn = this.turnBindings.get(key);
     }
     const binding =
@@ -125,17 +102,15 @@ class MeterOwnershipTable {
     activeOwner: SeatOwnerBinding | undefined,
   ): void {
     const { turn, opener } = core.payload;
-    const key = turnKey(core.generation, turn);
+    const key = keyIn(core.generation, turn);
     let binding = this.turnBindings.get(key);
     if (opener !== null) {
-      const inputKey = openerKey(core.generation, opener);
+      const inputKey = keyIn(core.generation, opener);
       this.openerToTurn.set(inputKey, turn);
       binding ??= this.inputBindings.get(inputKey);
       if (binding === undefined) {
-        const pending: DeferredAccounting = new Map();
-        pending.set(core.id, (owner) => {
-          this.ensureAttempt(owner).turnsOpened += 1;
-        });
+        // The opening charges nothing itself, but bindTurn gives every fact held here its owner.
+        const pending: DeferredAccounting = new Map([[core.id, (): void => undefined]]);
         this.waitingFacts.set(core.id, pending);
         this.waitingTurns.set(key, pending);
         return;
@@ -144,17 +119,15 @@ class MeterOwnershipTable {
     binding ??= activeOwner ?? this.resolveParent(core.parents) ?? UNASSIGNED_OWNER;
     this.bindTurn(key, binding);
     this.factBindings.set(core.id, binding);
-    this.ensureAttempt(binding).turnsOpened += 1;
   }
 
   bindEntry(core: MeterCoreFact, activeOwner: SeatOwnerBinding | undefined): SeatOwnerBinding | undefined {
     if (core.name === "input") {
       return this.bindInputEntry(core, activeOwner);
     }
-    // A self-started turn has no later input entry. Capture ownership now;
-    // only consumeFact counts the opening, even if observation is repeated.
+    // A self-started turn has no later input entry. Capture ownership now.
     if (core.name === "turnOpened" && core.payload.opener === null) {
-      const key = turnKey(core.generation, core.payload.turn);
+      const key = keyIn(core.generation, core.payload.turn);
       const binding =
         this.turnBindings.get(key) ?? activeOwner ?? this.resolveParent(core.parents) ?? UNASSIGNED_OWNER;
       this.bindTurn(key, binding);
@@ -163,22 +136,6 @@ class MeterOwnershipTable {
     }
     return undefined;
   }
-
-  /** Closes what the program that ran asked, and forgets the size of its window. */
-  leaveProgram(at: number): void {
-    for (const attempt of this.attempts.values()) {
-      leaveProgram(attempt, at);
-    }
-    this.promptBindings.clear();
-  }
-
-  snapshotAttempts(at: number | undefined): Readonly<Record<string, AttemptMeterTotals>> {
-    const entries: [string, AttemptMeterTotals][] = [];
-    for (const [id, attempt] of this.attempts) {
-      entries.push([id, attemptTotals(attempt, at)]);
-    }
-    return Object.fromEntries(entries);
-  }
 }
 
-export { MeterOwnershipTable, turnKey, UNASSIGNED_OWNER };
+export { keyIn, MeterOwnershipTable, UNASSIGNED_OWNER };

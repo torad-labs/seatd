@@ -1,5 +1,5 @@
 import { STRAY_PROGRAM } from "@seatd/host/_stray-world";
-import { createMemoryLogger } from "#kernel/logger.memory.ts";
+import { createMemoryLogger } from "@seatd/host/logger.memory";
 import { parseScopeName } from "#kernel/scope-name.ts";
 import { hostFacts, pidsOver } from "./_session-worlds.ts";
 import type { OwnProcess } from "./own-processes.ts";

@@ -67,7 +67,7 @@ test("a malformed replacement input cannot grant a one-time launch", async () =>
   }
 });
 
-test("a matching Desktop approval is consumed once by the corresponding MCP launch", async () => {
+test("the MCP launch matching an approval of agy's own card runs under that card's id", async () => {
   const started = await openWorld();
   try {
     askAcpStart(started);
@@ -85,7 +85,7 @@ test("a matching Desktop approval is consumed once by the corresponding MCP laun
       reply(requests(started.emitted, "can_use_tool")[0], { behavior: "allow", updatedInput: INPUT }),
     );
     await waitUntil(() => started.driverAnswer() !== undefined);
-    const first = started.call(INPUT, {
+    const calling = started.call(INPUT, {
       meta: { [TOOL_USE_ID_META_KEY]: "caller-spoof", "trace/id": "keep-me" },
     });
     await waitUntil(() => requests(started.emitted, "mcp_message").length === 1);
@@ -97,23 +97,7 @@ test("a matching Desktop approval is consumed once by the corresponding MCP laun
       [TOOL_USE_ID_META_KEY]: approvedToolUseId,
     });
     completeMcp(started, requests(started.emitted, "mcp_message")[0]);
-    expect(await first).toMatchObject({ result: OK_RESULT });
-    const repeated = started.call();
-    await waitUntil(
-      () =>
-        requests(started.emitted, "can_use_tool").length + requests(started.emitted, "mcp_message").length >
-        2,
-    );
-    const [, forwarded] = requests(started.emitted, "mcp_message");
-    if (forwarded === undefined) {
-      started.stdin.push(
-        reply(requests(started.emitted, "can_use_tool")[1], { behavior: "deny", message: "No" }),
-      );
-    } else {
-      completeMcp(started, forwarded);
-    }
-    expect(await repeated).toMatchObject({ result: { isError: true } });
-    expect(requests(started.emitted, "mcp_message")).toHaveLength(1);
+    expect(await calling).toMatchObject({ result: OK_RESULT });
   } finally {
     await started.close();
   }

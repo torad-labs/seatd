@@ -1,7 +1,8 @@
 import { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
-import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
-import { ownDatabasePath, removeOwnDatabase } from "./_own-database-file.ts";
+import { seatNamed } from "#kernel/_seat-names.ts";
+import { migrate } from "./_older-schema.ts";
+import { withOwnDatabase } from "./_own-database-file.ts";
 import { createDoneRepositorySqlite } from "./done.sqlite.ts";
 import { SEATD_MIGRATIONS } from "./migrations.ts";
 import { mintEpisodeId } from "./row-values.policy.ts";
@@ -11,30 +12,10 @@ const SCHEMA_28 = 28;
 const LIVE_EPISODE_ID = 3;
 const PIPE_LIVE_ADOPTION_EPISODE_ID = 7;
 
-function seatNamed(raw: string): SeatName {
-  const parsed = parseSeatName(raw);
-  if (!parsed.ok) {
-    throw new Error(`bad seat name in test: ${raw}`);
-  }
-  return parsed.value;
-}
-
-function withDatabaseFile(run: (path: string) => void): void {
-  const path = ownDatabasePath("sqlite-done-keys-migration");
-  try {
-    run(path);
-  } finally {
-    removeOwnDatabase(path);
-  }
-}
-
 function seedSchema28Database(path: string): void {
   const database = new Database(path, { create: true, strict: true });
   try {
-    for (const sql of SEATD_MIGRATIONS.slice(0, SCHEMA_28)) {
-      database.run(sql);
-    }
-    database.run(`PRAGMA user_version = ${SCHEMA_28}`);
+    migrate(database, { to: SCHEMA_28 });
     database.run("INSERT INTO daemon_runs (id, pid, started_at) VALUES (1, 100, 500)");
 
     // Episode 1: launched as builder-a, renamed and already folded to builder-b before upgrade.
@@ -113,7 +94,7 @@ function seedPipeEpisodes(database: Database): void {
 
 describe("schema 28 to 30 upgrade (message_keys backfill)", () => {
   test("backfills tagged and untagged keys for already-folded and folded-after-upgrade runs", () => {
-    withDatabaseFile((path) => {
+    withOwnDatabase("sqlite-done-keys-migration", (path) => {
       seedSchema28Database(path);
       using upgraded = openSeatdDatabase({ path });
       const version = upgraded.database
@@ -164,7 +145,7 @@ describe("schema 28 to 30 upgrade (message_keys backfill)", () => {
 
 describe("schema 28 to 30 upgrade (re-registered pipe seats)", () => {
   test("resolves re-registered pipe seats via pipe_origin for both previously-folded and post-upgrade-folded runs", () => {
-    withDatabaseFile((path) => {
+    withOwnDatabase("sqlite-done-keys-migration", (path) => {
       seedSchema28Database(path);
       using upgraded = openSeatdDatabase({ path });
       const done = createDoneRepositorySqlite(upgraded.database);

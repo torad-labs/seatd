@@ -1,19 +1,10 @@
 import { describe, expect, test } from "bun:test";
+import { envOf } from "./_env-of.ts";
 import { type Look, lookOf } from "./look.policy.ts";
 
 const COLUMNS = { terminal: 80, pipe: 60 } as const;
 const TERMINAL: { isTty: boolean; columns: number } = { isTty: true, columns: COLUMNS.terminal };
 const PIPE: { isTty: boolean; columns: undefined } = { isTty: false, columns: undefined };
-
-/** Environment variables from `NAME=value` words, as a shell spells them. */
-function envOf(...assignments: readonly string[]): Record<string, string> {
-  return Object.fromEntries(
-    assignments.map((assignment) => {
-      const at = assignment.indexOf("=");
-      return [assignment.slice(0, at), assignment.slice(at + 1)];
-    }),
-  );
-}
 
 /** A UTF-8 terminal's environment, with more variables when given. */
 function utf8(...more: readonly string[]): Record<string, string> {

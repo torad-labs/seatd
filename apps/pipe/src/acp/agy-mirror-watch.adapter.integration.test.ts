@@ -2,21 +2,21 @@ import { afterAll, expect, test } from "bun:test";
 import { fixtureBrainOf } from "../adapters/agy-state/_agy-state-fixture.ts";
 import { openSummariesScene, type SummariesScene } from "../adapters/agy-state/_agy-summaries-scene.ts";
 import { type End, endOwned, ownChild, ownFolder } from "./_acp-owned-processes.ts";
-import type { AcpSessionMapping, AcpSessionMapStore, JsonValue } from "./acp.types.ts";
+import { stepLine, userLine } from "./_agy-mirror-world.ts";
+import type { AcpSessionMapping, AcpSessionMapStore } from "./acp.types.ts";
 import { claudeProjectFolderOf } from "./acp-args.policy.ts";
 import { claudeTranscriptPathOf, createSessionMapStore } from "./acp-files.adapter.ts";
-import { wireObject } from "./acp-json.policy.ts";
 
 /*
  * `seatd-pipe --sync-agy --watch` as its user service runs it, over a home of the test's own: a conversation `agy`
  * goes on writing, one it starts while the mirror runs, and one it renames all reach the shared Claude transcripts
- * within the mirror's old five-second clock. The bound holds on that clock and on file events alike, so the test says
- * what reaches the mirror and how soon, not how. A conversation a closed Desktop session holds, whose own transcript
+ * within five seconds. The bound holds on file events and on a look every five seconds alike, so the test says what
+ * reaches the mirror and how soon, not how. A conversation a closed Desktop session holds, whose own transcript
  * is in another project's folder than `agy`'s workspace, is passed over at every pass: no second transcript is begun
  * under the session's id, and the session's hand-over cursor stays where its bridge left it.
  */
 
-/** The old five-second clock, and two seconds for a loaded machine to run the pass. */
+/** The five seconds the mirror has, and two seconds for a loaded machine to run the pass. */
 const REACHED_WITHIN_MS = 7000;
 const LOOK_MS = 50;
 const TEST_MS = 60_000;
@@ -29,19 +29,6 @@ const DESKTOP_SESSION = "de5c0000-0000-4000-8000-000000000001";
 const BRIDGE_MAP: AcpSessionMapping = { agySessionId: HELD, lastSyncedUuid: "desktop-row-1" };
 
 afterAll(endOwned);
-
-function stepLine(entries: readonly (readonly [string, JsonValue | undefined])[]): string {
-  return `${JSON.stringify(wireObject(entries))}\n`;
-}
-
-function userLine(text: string): string {
-  return stepLine([
-    ["source", "USER_EXPLICIT"],
-    ["type", "USER_INPUT"],
-    ["created_at", "2026-12-20T20:00:00Z"],
-    ["content", `<USER_REQUEST>\n${text}\n</USER_REQUEST>`],
-  ]);
-}
 
 function modelLine(text: string): string {
   return stepLine([

@@ -28,7 +28,7 @@ function brokerRecord(
     throw new Error("No proposal-producing operation");
   }
   const operation = digest([request.run, producer]);
-  const artifact = broker.boundArtifact(request.run, operation);
+  const artifact = broker.grants.boundArtifact(request.run, operation);
   if (
     artifact?.kind !== "json" ||
     artifact.id !== artifactId ||
@@ -104,13 +104,9 @@ function compileBatchProposal(broker: Broker, request: Request, parent: ProgramP
   if (rawBatch === undefined) {
     return { plan, ...(subject !== undefined && { subject }) };
   }
-  const verified = verifyBatch(plan, parseJsonCandidate(rawBatch));
   return {
     plan,
-    batch: {
-      ...verified,
-      completion: verified.completion ?? {},
-    },
+    batch: verifyBatch(plan, parseJsonCandidate(rawBatch)),
     ...(subject !== undefined && { subject }),
   };
 }
@@ -145,4 +141,4 @@ function populateDynamicProposal(
   }
 }
 
-export { compileBatchProposal, hashedReservation, populateDynamicProposal };
+export { compileBatchProposal, compileCandidatePlan, hashedReservation, populateDynamicProposal };

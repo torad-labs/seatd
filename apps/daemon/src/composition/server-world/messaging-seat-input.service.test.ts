@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { SubmitFailure, SubmitReceipt } from "#features/submit/submit.service.ts";
+import { seatNamed } from "#kernel/_seat-names.ts";
 import type { Result } from "#kernel/result.ts";
 import { builderA, outboxOnDisk, pastes } from "./_messaging-outbox.ts";
 import {
@@ -7,7 +8,6 @@ import {
   createMessagingWorld,
   cycleFailures,
   type MessagingWorld,
-  seatName,
   settle,
 } from "./_messaging-world.ts";
 import { startUnawaited } from "./_unawaited.ts";
@@ -27,7 +27,7 @@ interface OperatorLoop {
  */
 async function operatorLoop(world: MessagingWorld, raw: string): Promise<OperatorLoop> {
   const release = world.terminal(raw).holdEcho();
-  const loop = world.features.submit.submit(seatName(raw), "the operator's own words");
+  const loop = world.features.submit.submit(seatNamed(raw), "the operator's own words");
   await settle();
   return { release, loop };
 }

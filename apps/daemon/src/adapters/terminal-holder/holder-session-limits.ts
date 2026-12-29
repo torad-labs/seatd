@@ -7,15 +7,11 @@ import {
 import { CONTROL_TAG_BYTES } from "@seatd/host/control-channel";
 import type { Logger } from "#kernel/logger.port.ts";
 
-/*
- * How much may wait for a holder's socket (docs/architecture.md section 4), so a holder that is not reading holds up
- * the seats it serves and not this daemon's memory.
- */
-
 /**
- * The most bytes queued for a holder whose socket is not taking them. A write that would pass it is refused and a
- * checkpoint is skipped, so a stalled holder holds up the seats it serves and not this daemon's memory. One frame
- * is always taken onto an empty queue, so a single write of the most a frame carries still goes.
+ * The most bytes queued for a holder whose socket is not taking them (docs/architecture.md section 4). A write that
+ * would pass it is refused and a checkpoint is skipped, so a stalled holder holds up the seats it serves and not this
+ * daemon's memory. One frame is always taken onto an empty queue, so a single write of the most a frame carries still
+ * goes.
  */
 const MAX_UNSENT_BYTES: number = MAX_HOLDER_FRAME_BYTES;
 

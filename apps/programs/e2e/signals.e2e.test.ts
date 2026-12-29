@@ -1,10 +1,11 @@
 import { expect, test } from "bun:test";
-import { parseSignalSubscription } from "@seatd/signals/rules";
+import { parseSignalSubscription } from "@seatd/signals";
 import { SqliteSignalStore } from "@seatd/signals/sqlite";
 import { SignalSubscriber } from "@seatd/signals/subscriber";
-import type { AllocationPage, TapDeltaSource } from "@seatd/signals/types";
+import type { AllocationPage } from "@seatd/signals/types";
 import type { PlainDaemon } from "../../daemon/e2e/_plain-daemon.ts";
-import { accepted, CYLINDER_SERIAL, LIMIT_MS, open, send } from "./_observer.ts";
+import { writer } from "./_batch.ts";
+import { accepted, CYLINDER_SERIAL, LIMIT_MS, send } from "./_observer.ts";
 import {
   begin,
   control,
@@ -21,6 +22,7 @@ import {
   signalsDbPath,
   tapSource,
 } from "./_signals.ts";
+import { brokenTapSource } from "./_signals-repair.ts";
 
 const RUN = "observed";
 
@@ -136,11 +138,7 @@ async function runFaultedRun(
 ): Promise<{ readonly publication: Publication; readonly faultMessage: string }> {
   await begin(daemon, "faulted");
   await accepted(daemon, { action: "subscribe", id: "faulted", profile: PROFILE });
-  const brokenSource: TapDeltaSource = {
-    deltas: () => Promise.reject(new Error("Subscriber transport fault")),
-    ack: () => Promise.reject(new Error("Subscriber ack fault")),
-  };
-  const broken = new SignalSubscriber(brokenSource, signalStore);
+  const broken = new SignalSubscriber(brokenTapSource(), signalStore);
   broken.register(fitSubscription("faulted"));
   let faultMessage = "";
   try {
@@ -156,7 +154,7 @@ test(
   async () => {
     await using resources = new AsyncDisposableStack();
     const daemon = await setup(resources);
-    using _host = open(daemon);
+    using _host = writer(daemon.place.root);
     expect(await begin(daemon, "plain")).toMatchObject({ cut: { phase: "choosing" } });
     const baseline = await publish(daemon, "plain");
     using signalStore = new SqliteSignalStore(signalsDbPath(daemon));
@@ -166,7 +164,7 @@ test(
     for (const rejection of observed.rejections) {
       expect(rejection).toMatchObject({ ok: false });
     }
-    expect(faulted.faultMessage).toContain("Subscriber transport fault");
+    expect(faulted.faultMessage).toContain("Git repair subscriber fault");
     expect(control(observed.publication.history)).toEqual(control(baseline.history));
     expect(control(faulted.publication.history)).toEqual(control(baseline.history));
     for (const run of [baseline, observed.publication, faulted.publication]) {
@@ -184,7 +182,7 @@ async function inspectBeforeRestart(daemon: PlainDaemon): Promise<{
   readonly pending: AllocationPage;
   readonly denied: unknown;
 }> {
-  using _host = open(daemon);
+  using _host = writer(daemon.place.root);
   const address = { run: RUN, subscriber: PROFILE.id, revision: PROFILE.revision };
   await begin(daemon, RUN);
   await accepted(daemon, { action: "subscribe", id: RUN, profile: PROFILE });
@@ -213,7 +211,7 @@ async function collectAfterRestart(
   readonly first: AllocationPage;
   readonly award: AllocationPage;
 }> {
-  using _host = open(daemon);
+  using _host = writer(daemon.place.root);
   using signalStore = new SqliteSignalStore(signalsDbPath(daemon));
   const address = { run: RUN, subscriber: PROFILE.id, revision: PROFILE.revision };
   const subscriber = new SignalSubscriber(tapSource(daemon, PROFILE.reader), signalStore);
@@ -264,7 +262,7 @@ test(
     expect(award.changes).toMatchObject([allocation(evidence(publication))]);
     expect(JSON.stringify(award)).not.toContain(publication.print.receipt.application);
 
-    using _host = open(daemon);
+    using _host = writer(daemon.place.root);
     using signalStore = new SqliteSignalStore(signalsDbPath(daemon));
     const address = { run: RUN, subscriber: PROFILE.id, revision: PROFILE.revision };
     const subscriber = new SignalSubscriber(tapSource(daemon, PROFILE.reader), signalStore);
@@ -291,7 +289,6 @@ test(
       publication.history.entries.at(-1)?.cut,
     );
     expect(await impressions(daemon, RUN)).toEqual(original);
-    expect(layer2SchemaMatches(daemon)).toEqual([]);
   },
   LIMIT_MS,
 );

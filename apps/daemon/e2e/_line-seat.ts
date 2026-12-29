@@ -1,8 +1,9 @@
 import type { SeatExit, SeatSignal } from "#features/seats/seat.types.ts";
 import type { WriteOutcome } from "#features/seats/seat-input.types.ts";
-import type { ProcessSpawnFailure, ProcessSpec, SeatProcess } from "#features/seats/seat-launcher.port.ts";
-import { ok, type Result } from "#kernel/result.ts";
+import type { SeatProcess } from "#features/seats/seat-launcher.port.ts";
+import { ok } from "#kernel/result.ts";
 import type { BootOptions } from "./_harness.ts";
+import { namedSeatLauncher } from "./_named-seats.ts";
 import { CLEAR_SCREEN } from "./_terminal-codes.ts";
 
 const PASTE_START = "\u001b[200~";
@@ -88,13 +89,8 @@ function createLineSeat(pid: number): { readonly controls: LineSeat; readonly se
   };
 }
 
-/** The seat name the daemon put in the process's environment, or a placeholder where it put none. */
-function seatNameOf(env: Readonly<Record<string, string | undefined>>): string {
-  return env.TORAD_SEAT ?? "unnamed";
-}
-
-export /** One fake seat's controls: what it was sent, and its echo. */
-interface LineSeat {
+/** One fake seat's controls: what it was sent, and its echo. */
+export interface LineSeat {
   /** Every write the seat received, decoded, one entry per write, in the order they arrived. */
   readonly typed: string[];
   /** Stops showing the input line, as a harness too busy to redraw would. */
@@ -103,17 +99,9 @@ interface LineSeat {
   releaseEcho(): void;
 }
 
-export /** A launcher of line seats, each reachable by the seat name it was started under. */
-function lineSeatLauncher(seats: Map<string, LineSeat>): NonNullable<BootOptions["launcher"]> {
-  let nextPid = FIRST_PID;
-  return () => ({
-    spawn: (spec: ProcessSpec): Promise<Result<SeatProcess, ProcessSpawnFailure>> => {
-      const { controls, seatProcess } = createLineSeat(nextPid);
-      nextPid += 1;
-      seats.set(seatNameOf(spec.env), controls);
-      return Promise.resolve(ok(seatProcess));
-    },
-  });
+/** A launcher of line seats, each reachable by the seat name it was started under. */
+export function lineSeatLauncher(seats: Map<string, LineSeat>): NonNullable<BootOptions["launcher"]> {
+  return namedSeatLauncher(seats, { firstPid: FIRST_PID, create: createLineSeat });
 }
 
 export function pasteOf(text: string): string {

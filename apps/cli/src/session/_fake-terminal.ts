@@ -19,7 +19,6 @@ interface OutputSide {
   drained(): Promise<void>;
   writeNotice(line: string): void;
   writeLast(segment: string): Promise<void>;
-  writeBeforeExit(segment: string): void;
   stall(): void;
   catchUp(): void;
   delayOutput(): void;
@@ -95,13 +94,6 @@ function createOutputSide(options: {
         written.push(segment);
         receipt.write(segment);
       }
-    },
-    writeBeforeExit(segment: string): void {
-      if (writeError !== undefined) {
-        throw writeError;
-      }
-      written.push(segment);
-      receipt.write(segment);
     },
     stall(): void {
       if (stalled !== undefined) {
@@ -218,8 +210,6 @@ export function createFakeTerminal(
   const resizeHandlers = createListenerSet();
   const signalListeners = createListenerSet();
   return {
-    isInputTty: true,
-    isOutputTty: true,
     written: output.written,
     notices: output.notices,
     get isRaw(): boolean {
@@ -242,14 +232,10 @@ export function createFakeTerminal(
     drained: output.drained,
     writeNotice: output.writeNotice,
     writeLast: output.writeLast,
-    writeBeforeExit: output.writeBeforeExit,
+    writeBeforeExit: output.writeSegment,
     onInput: keyboard.onInput,
     onResize: resizeHandlers.add,
-    onDetachSignal(listener: () => void): () => void {
-      return signalListeners.add((): void => {
-        listener();
-      });
-    },
+    onDetachSignal: signalListeners.add,
     type: keyboard.type,
     resize(next: TerminalDimensions): void {
       size = next;

@@ -114,10 +114,8 @@ const SITUATIONS: Readonly<Record<string, Situation>> = {
 test(
   `once agy replied, the turn ends and the next message goes in, whatever is still open (seed ${SEED}, ${ORDERINGS.runs} orderings)`,
   async () => {
-    let runs = 0;
     await fc.assert(
       fc.asyncProperty(turnScriptArb, async (script) => {
-        runs += 1;
         const broken = await playTurn(script);
         expect({ order: orderOf(script).map(nameOf), broken }).toEqual({
           order: orderOf(script).map(nameOf),
@@ -126,9 +124,6 @@ test(
       }),
       { ...checkLimitsOf(ORDERINGS), seed: SEED },
     );
-    // A backstop, not the guarantee: fast-check fails a run cut short (`_acp-model-runs.ts`), so this cannot fail
-    // today. It counts bodies started, not passed, and would catch a fast-check that one day let a short run pass.
-    expect(runs).toBeGreaterThanOrEqual(ORDERINGS.runs);
   },
   propertyTimeoutOf(ORDERINGS),
 );

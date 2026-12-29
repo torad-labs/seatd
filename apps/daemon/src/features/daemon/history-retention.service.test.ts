@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
-import { createMemoryLogger } from "#kernel/logger.memory.ts";
-import { createManualClock } from "#kernel/manual-clock.memory.ts";
+import { createMemoryLogger } from "@seatd/host/logger.memory";
+import { createManualClock } from "@seatd/host/manual-clock.memory";
 import { createHistoryRetention, HISTORY_KEPT_MS } from "./history-retention.service.ts";
 
 const HOUR_MS = 3_600_000;

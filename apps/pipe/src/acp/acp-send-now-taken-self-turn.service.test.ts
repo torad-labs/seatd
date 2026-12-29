@@ -1,22 +1,13 @@
 import { expect, test } from "bun:test";
 import { controlLine, findControlReply } from "./_acp-fake.ts";
-import { updateOf } from "./_acp-fake-connection.ts";
-import { createFakeWakeupWatch } from "./_acp-fake-stores.ts";
-import {
-  commandHook,
-  type HooksScene,
-  INITIALIZE,
-  settingsOf,
-  startHooksScene,
-  userLine,
-} from "./_acp-hooks-scene.ts";
-import { BACKGROUND_TASK, countOf, promptCalls } from "./_acp-steer-scene.ts";
+import { type HooksScene, sendNow, startOwnTurn, userLine } from "./_acp-hooks-scene.ts";
+import { promptCalls } from "./_acp-steer-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { AgentAnswer, JsonRecord } from "./acp.types.ts";
-import { recordField, stringField, wireObject } from "./acp-json.policy.ts";
+import { recordField, wireObject } from "./acp-json.policy.ts";
 
 /*
- * The sequence review inferred could answer a false `applied` on a turn `agy` began itself, on the real translator with
+ * A sequence on a turn `agy` began itself where Send now must not answer a false `applied`, on the real translator with
  * only its edges faked: a message typed with its hook holding, a second sent and moved by Send now while that turn
  * runs, which owes its stop to no message since none was taken, then a Stop. It does not reach a taken message: the
  * Stop ends `agy`'s own turn, so the runner takes the message sent now, held at its hook, and the first one still
@@ -27,9 +18,7 @@ import { recordField, stringField, wireObject } from "./acp-json.policy.ts";
  * for the other's hooks, so the `applied` holds. It waits for nothing once they refuse that one, or it is withdrawn.
  */
 
-const END: AgentAnswer = { kind: "result", result: { stopReason: "end_turn" } };
 const CANCELLED: AgentAnswer = { kind: "result", result: { stopReason: "cancelled" } };
-const PROMPT_HOOK = "/state/prompt-hook.sh";
 const OWN = "Run background";
 const TAKEN = "the task typed first";
 const MOVED = "the task sent now";
@@ -46,64 +35,21 @@ interface Gates {
   readonly movedHookSays?: string;
 }
 
-/** A session whose first turn ended with `agy` working on its own, a turn it began itself and still holds open. */
-async function startOwnTurn(gates: Gates): Promise<HooksScene> {
-  const wakeup = createFakeWakeupWatch();
-  const scene = startHooksScene({
-    settings: settingsOf([["UserPromptSubmit", [commandHook(PROMPT_HOOK)]]]),
-    wakeupWatch: wakeup.port,
-    answers: {
-      [PROMPT_HOOK]: (payload: JsonRecord) => {
-        if (payload.prompt === TAKEN) {
-          return { until: gates.taken.promise };
-        }
-        if (payload.prompt === MOVED) {
-          return { until: gates.moved.promise, stdout: gates.movedHookSays ?? "" };
-        }
-        return {};
-      },
-    },
-    turnUpdates: [[{ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Started." } }]],
-    prompt: (index: number): Promise<AgentAnswer> | AgentAnswer => {
-      if (index === 0) {
-        return gates.ownTurn.promise;
+/** `agy`'s own turn, each of the two messages' hooks held at its gate. */
+function startGated(gates: Gates): Promise<HooksScene> {
+  return startOwnTurn({
+    words: OWN,
+    ownTurn: gates.ownTurn.promise,
+    promptHook: (payload: JsonRecord) => {
+      if (payload.prompt === TAKEN) {
+        return { until: gates.taken.promise };
       }
-      return END;
+      if (payload.prompt === MOVED) {
+        return { until: gates.moved.promise, stdout: gates.movedHookSays ?? "" };
+      }
+      return {};
     },
   });
-  scene.stdin.push(INITIALIZE);
-  scene.stdin.push(userLine("u-own", OWN));
-  await waitUntil(() => scene.harness.emitted.some((line) => JSON.stringify(line).includes("Started.")));
-  wakeup.emit({ kind: "user_input", content: `<USER_REQUEST>\n${OWN}\n</USER_REQUEST>` });
-  wakeup.emit({
-    kind: "tool_result",
-    status: "RUNNING",
-    content: `Tool is running as a background task with task id: ${BACKGROUND_TASK}`,
-    backgroundTaskId: BACKGROUND_TASK,
-    backgroundDescription: "suite",
-  });
-  wakeup.emit({ kind: "planner", thinking: "", content: "Waiting.", toolCalls: [], usage: undefined });
-  await waitUntil(() => countOf(scene.harness.emitted, (line) => line.type === "result") === 1);
-  scene.agy.emit(
-    updateOf({ sessionUpdate: "tool_call", toolCallId: "own-tool", title: "check", kind: "execute" }),
-  );
-  await waitUntil(() => JSON.stringify(scene.harness.emitted).includes("own-tool"));
-  return scene;
-}
-
-async function sendNow(scene: HooksScene, requestId: string, uuid: string): Promise<string | undefined> {
-  const request = wireObject([
-    ["subtype", "update_queued_message"],
-    ["message_uuid", uuid],
-    ["priority", "now"],
-  ]);
-  scene.stdin.push(controlLine(requestId, request));
-  await waitUntil(
-    () => findControlReply(scene.harness.emitted, requestId) !== undefined,
-    "Send now answered",
-  );
-  const response = recordField(findControlReply(scene.harness.emitted, requestId), "response");
-  return stringField(recordField(response, "response"), "outcome");
 }
 
 /** Whether `agy` was sent a cancel after the prompt carrying `text` and before the next prompt. */
@@ -131,7 +77,7 @@ test("Send now during agy's own turn, then a Stop: Send now on the message behin
     taken: Promise.withResolvers<void>(),
     moved: Promise.withResolvers<void>(),
   };
-  const scene = await startOwnTurn(gates);
+  const scene = await startGated(gates);
   const outcomes: (string | undefined)[] = [];
   try {
     scene.stdin.push(userLine("u-taken", TAKEN));
@@ -185,7 +131,7 @@ async function firstAdmittedBeforeMoved(
     moved: Promise.withResolvers<void>(),
     ...(movedHookSays !== undefined && { movedHookSays }),
   };
-  const scene = await startOwnTurn(gates);
+  const scene = await startGated(gates);
   let outcome: string | undefined;
   try {
     scene.stdin.push(userLine("u-taken", TAKEN));

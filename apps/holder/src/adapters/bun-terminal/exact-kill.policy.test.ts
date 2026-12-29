@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { EXACT_STOP_OBSERVE_MS, type KillableProcess, killProcessExactly } from "@seatd/host/exact-stop";
-import { createMemoryLogger } from "#kernel/logger.memory.ts";
-import { createManualClock } from "#kernel/manual-clock.memory.ts";
+import { createMemoryLogger } from "@seatd/host/logger.memory";
+import { createManualClock } from "@seatd/host/manual-clock.memory";
 
 /* The kill behind an exact stop, over a process handle the test drives. A kill that returns proves nothing. */
 

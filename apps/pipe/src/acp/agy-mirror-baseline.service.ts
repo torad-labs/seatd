@@ -21,11 +21,7 @@ interface SyncBaseline {
   readonly startOffset: number;
 }
 
-function baselineFromTranscript(
-  existing: string | undefined,
-  startOffset: number,
-  shouldCheckTitle: boolean,
-): SyncBaseline {
+function baselineFromTranscript(existing: string | undefined, startOffset: number): SyncBaseline {
   if (existing === undefined || existing.trim().length === 0) {
     return {
       parentUuid: null,
@@ -40,11 +36,12 @@ function baselineFromTranscript(
   if (existingTs !== undefined) {
     minStepTimestampMs = existingTs + WATERMARK_GRACE_MS;
   }
-  const hasTitle = existing.includes('"type":"custom-title"') || existing.includes('"type": "custom-title"');
+  const hasTitleAlready =
+    existing.includes('"type":"custom-title"') || existing.includes('"type": "custom-title"');
   return {
     parentUuid: lastUuidOfTranscript(existing),
     minStepTimestampMs,
-    hasTitleAlready: shouldCheckTitle && hasTitle,
+    hasTitleAlready,
     initialPendingToolIds: [],
     startOffset,
   };
@@ -88,11 +85,7 @@ async function resolveBaseline(
 ): Promise<SyncBaseline> {
   const { cursor } = options;
   if (cursor === undefined) {
-    return baselineFromTranscript(
-      await deps.readClaudeTranscript(options.cwd, options.conversationId),
-      0,
-      true,
-    );
+    return baselineFromTranscript(await deps.readClaudeTranscript(options.cwd, options.conversationId), 0);
   }
   const isTruncated = options.agySize < cursor.byteOffset;
   let startOffset = cursor.byteOffset;
@@ -109,7 +102,7 @@ async function resolveBaseline(
   if (!isTruncated && lastUuidOfTranscript(tail) === cursor.lastSyncedUuid) {
     return cursorBaselineOf(cursor, startOffset);
   }
-  return baselineFromTranscript(tail, startOffset, false);
+  return baselineFromTranscript(tail, startOffset);
 }
 
 export type { SyncBaseline };

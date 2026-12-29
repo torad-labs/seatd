@@ -215,8 +215,6 @@ function createExternalMcpProxy(
   readResource(target: RemoteMcpServer, rpc: JsonRecord): Promise<JsonRecord | undefined>;
   descriptionOf(target: RemoteMcpServer): SdkMcpManifest | undefined;
   listedToolsOf(target: RemoteMcpServer): JsonRecord | undefined;
-  /** What the server's `initialize` answered on this route, its `instructions` among it. */
-  initializedOf(target: RemoteMcpServer): JsonRecord | undefined;
   clear(): void;
   retain(targets: ReadonlySet<RemoteMcpServer>): void;
 } {
@@ -244,7 +242,6 @@ function createExternalMcpProxy(
     },
     descriptionOf: (target: RemoteMcpServer) => descriptions.get(target),
     listedToolsOf: (target: RemoteMcpServer) => sessions.get(target)?.listedTools,
-    initializedOf: (target: RemoteMcpServer) => sessions.get(target)?.initializeResult,
     serve: async (route: ExternalRoute): Promise<Response> => {
       const { request } = route;
       let rpc: JsonRecord | undefined;

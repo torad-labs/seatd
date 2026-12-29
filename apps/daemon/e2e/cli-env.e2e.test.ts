@@ -1,9 +1,8 @@
 import { afterEach, expect, test } from "@seatd/host/_seated-tests";
-import { bootWithWorkDir, declareArgs, jsonOf, LONG_TEST_TIMEOUT_MS, seatd } from "./_cli.ts";
+import { bootWithWorkDir, declareArgs, EXIT_FAILED, jsonOf, LONG_TEST_TIMEOUT_MS, seatd } from "./_cli.ts";
 import { createFleetWorld } from "./_fleet.ts";
 import { lastSpecOf, scriptOf } from "./_harness.ts";
 
-const REFUSED = 4;
 const world = createFleetWorld();
 afterEach(world.runAll);
 const CHOSEN = [
@@ -44,7 +43,7 @@ test(
         extra: ["--if-absent", "--json", "--env", "HOME=/replacement", "--", "--replacement"],
       }),
     );
-    expect(refused.exitCode).toBe(REFUSED);
+    expect(refused.exitCode).toBe(EXIT_FAILED);
     expect(jsonOf(refused)).toMatchObject({
       ok: false,
       command: "declare",

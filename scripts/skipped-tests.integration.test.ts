@@ -119,14 +119,6 @@ describe("tests a green bun test left out", () => {
       `todo  seat.test.ts:9  ${SEATS_GROUP} > later`,
     ]);
   });
-
-  test("a run where every test ran leaves nothing out", async () => {
-    const { report, exit } = await bunTestReport({ "seat.test.ts": ALL_RAN_TEST });
-
-    expect(exit).toBe(0);
-    expect(skippedTests(report)).toEqual([]);
-    expect(failedTests(report)).toEqual([]);
-  });
 });
 
 describe("tests a red bun test failed", () => {

@@ -1,6 +1,7 @@
 import { describeFailure } from "@seatd/client/client-failure";
 import type { SeatdClient } from "@seatd/client/seatd-client";
 import { resolveWorkDir } from "@seatd/client/working-directory";
+import { messageOf } from "@seatd/protocol/thrown-error";
 import type {
   WorkspaceDeleteResult,
   WorkspaceListResult,
@@ -179,10 +180,7 @@ async function applyChange(input: {
   try {
     return { workspace: await editWorkspace({ client, workspace, edit: change }) };
   } catch (error) {
-    let detail = String(error);
-    if (error instanceof Error) {
-      detail = error.message;
-    }
+    let detail = messageOf(error);
     if (isLaunch) {
       detail += `; seat ${seat} was launched and remains reachable with seatd attach ${seat}`;
     }

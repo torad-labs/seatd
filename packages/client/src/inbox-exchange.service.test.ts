@@ -34,17 +34,6 @@ interface FakeSocketEdge {
   deliverInbound(text: string): void;
 }
 
-function joinChunks(chunks: readonly Uint8Array[]): Uint8Array {
-  const total = chunks.reduce((sum, part) => sum + part.byteLength, 0);
-  const combined = new Uint8Array(total);
-  let offset = 0;
-  for (const part of chunks) {
-    combined.set(part, offset);
-    offset += part.byteLength;
-  }
-  return combined;
-}
-
 function createFakeSocketEdge(onWrite: (bytes: Uint8Array, callIndex: number) => number): FakeSocketEdge {
   const captured: Uint8Array[] = [];
   let callbacksRef: InboxSocketCallbacks | undefined;
@@ -79,7 +68,7 @@ function createFakeSocketEdge(onWrite: (bytes: Uint8Array, callIndex: number) =>
 
   return {
     connect,
-    receivedBytes: (): Uint8Array => joinChunks(captured),
+    receivedBytes: (): Uint8Array => new Uint8Array(Bun.concatArrayBuffers(captured)),
     isTerminated: (): boolean => isSocketTerminated,
     triggerDrain: (): void => {
       if (socketRef !== undefined) {

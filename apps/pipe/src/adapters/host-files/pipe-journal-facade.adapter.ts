@@ -1,11 +1,12 @@
-import type { PipeStreamV2Body } from "@seatd/protocol/pipe-stream.types";
 import { advanceConsumerWatermark, applyIdentityPatch } from "../../stream/pipe-identity.policy.ts";
-import { canAdmitPipeInput, transitionPipeJournal } from "../../stream/pipe-journal.machine.ts";
+import {
+  canAdmitPipeInput,
+  isEndedJournal,
+  transitionPipeJournal,
+} from "../../stream/pipe-journal.machine.ts";
 import type {
   PipeJournal,
-  PipeJournalAppendResult,
   PipeJournalListener,
-  PipeJournalReadRequest,
   PipeJournalRecovery,
   PipeJournalSubscription,
 } from "../../stream/pipe-journal.port.ts";
@@ -17,13 +18,7 @@ import type {
   PipeStreamSnapshot,
 } from "../../stream/pipe-journal.types.ts";
 import type { JournalBroker } from "../../stream/pipe-journal-broker.memory.ts";
-import {
-  type JournalPaths,
-  type RecordWriting,
-  writeIdentityReceiptSync,
-  writeWatermarksReceiptSync,
-  writingFor,
-} from "./pipe-journal-dir.adapter.ts";
+import { type JournalPaths, writePrivateJsonAtomic, writingFor } from "./pipe-journal-dir.adapter.ts";
 import type { JournalFrames } from "./pipe-journal-frames.adapter.ts";
 import { journalSnapshot } from "./pipe-journal-reader.adapter.ts";
 
@@ -32,7 +27,6 @@ interface FileJournalOptions {
   readonly source?: string;
   readonly seat?: string;
   readonly episode?: string;
-  readonly catalogRev?: number;
   readonly isExisting?: boolean;
   now?(): number;
   /**
@@ -44,7 +38,8 @@ interface FileJournalOptions {
   readonly segmentBytes?: number;
   /** The bytes this journal may keep, asked when a file is full. Nothing is deleted without it. */
   keptBytes?(isAfterLoss: boolean): Promise<number>;
-  failAppend?(): { readonly reason: string; readonly isPersistent: boolean } | undefined;
+  /** Why the disk refuses the next frame, for a test. */
+  failAppend?(): string | undefined;
   onUnhealthy?(reason: string): void;
 }
 
@@ -58,7 +53,6 @@ interface Lost {
 interface OpenedFileJournal {
   readonly journal: PipeJournal;
   readonly recovery: PipeJournalRecovery;
-  readonly paths: JournalPaths;
   close(): void;
 }
 
@@ -80,100 +74,52 @@ interface LiveJournalStore {
   isReceiptStale: boolean;
 }
 
-interface JournalFacadeHooks {
-  readonly paths: JournalPaths;
-  readonly writing: RecordWriting;
-  readonly frames: JournalFrames;
-  readonly watermarks: Map<string, PipeConsumerWatermark>;
-  readonly broker: JournalBroker;
-  clock(): number;
-  state(): PipeJournalState;
-  identity(): PipeIdentityMapping;
-  syncIdentity(
-    patch: PipeIdentityPatch,
-    options: { readonly at: number; readonly isPersisted: boolean },
-  ): PipeIdentityMapping;
-  descriptorOpened(): void;
-  descriptorSettled(): void;
-  append(
-    body: PipeStreamV2Body,
-    options?: { readonly child?: number; readonly at?: number },
-  ): PipeJournalAppendResult;
-  seal(exitCode: number, options?: { readonly at?: number }): PipeJournalAppendResult;
-}
-
-function buildFileJournalFacade(hooks: JournalFacadeHooks): PipeJournal {
-  const snapshotOf = (seq?: number): PipeStreamSnapshot =>
-    journalSnapshot(hooks.frames, seq, {
-      identity: hooks.identity(),
-      health: hooks.state().kind,
-      watermarks: Object.fromEntries(hooks.watermarks),
-    });
-  const acknowledge = (
-    consumer: string,
-    seq: number,
-    ackOptions?: { readonly at?: number },
-  ): PipeConsumerWatermark => {
-    const updated = advanceConsumerWatermark(hooks.watermarks.get(consumer), {
+/** The open store as the journal's port. `write` appends and seals (`pipe-journal-append.adapter.ts`). */
+function buildFileJournalFacade(
+  store: LiveJournalStore,
+  write: Pick<PipeJournal, "append" | "seal">,
+): PipeJournal {
+  const { frames, watermarks, broker } = store;
+  const acknowledge = (consumer: string, seq: number): PipeConsumerWatermark => {
+    const updated = advanceConsumerWatermark(watermarks.get(consumer), {
       consumer,
       ackSeq: seq,
-      committedSeq: hooks.frames.lastSeq,
-      at: ackOptions?.at ?? hooks.clock(),
+      committedSeq: frames.lastSeq,
+      at: store.clock(),
     });
-    hooks.watermarks.set(consumer, updated);
-    writeWatermarksReceiptSync(
-      hooks.paths.watermarksFile,
-      Object.fromEntries(hooks.watermarks),
-      hooks.writing,
+    watermarks.set(consumer, updated);
+    writePrivateJsonAtomic(
+      store.paths.watermarksFile,
+      Object.fromEntries(watermarks),
+      writingFor(store.options.isRequired !== false),
     );
     return updated;
   };
   return {
-    identity: hooks.identity,
-    health: hooks.state,
-    canAdmitInput: (): boolean => canAdmitPipeInput(hooks.state()),
-    updateIdentity: (
-      patch: PipeIdentityPatch,
-      updateOptions?: { readonly at?: number },
-    ): PipeIdentityMapping =>
-      hooks.syncIdentity(patch, { at: updateOptions?.at ?? hooks.clock(), isPersisted: true }),
-    descriptorOpened: hooks.descriptorOpened,
-    descriptorSettled: hooks.descriptorSettled,
-    append: hooks.append,
-    seal: hooks.seal,
-    range: (fromSeq: number, toSeq: number) => hooks.frames.range(fromSeq, toSeq),
-    after: (cursorSeq: number, readOptions?: { readonly limit?: number }) =>
-      hooks.frames.after(cursorSeq, readOptions?.limit),
-    from: (seq: number) => hooks.frames.from(seq),
-    snapshotAt: snapshotOf,
+    identity: (): PipeIdentityMapping => store.identity,
+    health: (): PipeJournalState => store.state,
+    canAdmitInput: (): boolean => canAdmitPipeInput(store.state),
+    updateIdentity: (patch: PipeIdentityPatch): PipeIdentityMapping =>
+      syncStoreIdentity(store, patch, { at: store.clock(), isPersisted: true }),
+    descriptorOpened: (): void => applyStoreTransition(store, { kind: "descriptorOpened" }, store.clock()),
+    descriptorSettled: (): void => applyStoreTransition(store, { kind: "descriptorSettled" }, store.clock()),
+    append: write.append,
+    seal: write.seal,
+    after: (cursorSeq: number) => frames.after(cursorSeq),
+    from: (seq: number) => frames.from(seq),
+    snapshotAt: (seq?: number): PipeStreamSnapshot =>
+      journalSnapshot(frames, seq, {
+        identity: store.identity,
+        health: store.state.kind,
+        watermarks: Object.fromEntries(watermarks),
+      }),
     acknowledge,
-    watermarkOf: (consumer: string): PipeConsumerWatermark | undefined => hooks.watermarks.get(consumer),
-    subscribe: (request: PipeJournalReadRequest, listener: PipeJournalListener): PipeJournalSubscription => {
-      const { kind } = hooks.state();
-      return hooks.broker.subscribe(request, listener, {
-        isClosed: kind === "sealed" || kind === "closedUnsealed",
-        range: (fromSeq: number, toSeq: number) => hooks.frames.range(fromSeq, toSeq),
-        after: (cursorSeq: number) => hooks.frames.from(cursorSeq + 1),
-        snapshotAt: snapshotOf,
-      });
-    },
-    subscriberCount: (): number => hooks.broker.count(),
+    subscribe: (cursorSeq: number, listener: PipeJournalListener): PipeJournalSubscription =>
+      broker.subscribe(listener, {
+        frames: frames.from(cursorSeq + 1),
+        isEnded: isEndedJournal(store.state),
+      }),
   };
-}
-
-function isTerminalStoreState(state: PipeJournalState): boolean {
-  return state.kind === "sealed" || state.kind === "closedUnsealed";
-}
-
-function isAllowedStoreClosedFrame(store: LiveJournalStore, body: PipeStreamV2Body): boolean {
-  if (body.kind !== "closed") {
-    return true;
-  }
-  if (store.state.kind !== "sealing") {
-    return false;
-  }
-  const canSeal = store.state.openDescriptors === 0 && !store.state.isUnhealthy;
-  return body.isSealed === canSeal;
 }
 
 function syncStoreIdentity(
@@ -188,7 +134,7 @@ function syncStoreIdentity(
   });
   if (options.isPersisted) {
     try {
-      writeIdentityReceiptSync(
+      writePrivateJsonAtomic(
         store.paths.identityFile,
         store.identity,
         writingFor(store.options.isRequired !== false),
@@ -222,11 +168,5 @@ function applyStoreTransition(
   }
 }
 
-export type { FileJournalOptions, JournalFacadeHooks, LiveJournalStore, OpenedFileJournal };
-export {
-  applyStoreTransition,
-  buildFileJournalFacade,
-  isAllowedStoreClosedFrame,
-  isTerminalStoreState,
-  syncStoreIdentity,
-};
+export type { FileJournalOptions, LiveJournalStore, OpenedFileJournal };
+export { applyStoreTransition, buildFileJournalFacade, syncStoreIdentity };

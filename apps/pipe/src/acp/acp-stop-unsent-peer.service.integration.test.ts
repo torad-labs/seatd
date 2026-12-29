@@ -1,9 +1,10 @@
 import { afterAll, expect, test } from "bun:test";
 import { controlLine, findControlReply } from "./_acp-fake.ts";
+import { endOwned } from "./_acp-owned-processes.ts";
 import { peerMessage, receivePeerReceipt, sendPeerLines } from "./_acp-peer-scene.ts";
 import { startPeerSession, TURN_END } from "./_acp-peer-session-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
-import type { AgentAnswer, JsonRecord } from "./acp.types.ts";
+import type { AgentAnswer } from "./acp.types.ts";
 import { stringField, wireObject } from "./acp-json.policy.ts";
 
 /*
@@ -12,18 +13,7 @@ import { stringField, wireObject } from "./acp-json.policy.ts";
  * and is answered as stopped after it, never given to `agy`.
  */
 
-const roots: string[] = [];
-afterAll(async () => {
-  await Promise.all(roots.map((root) => Bun.$`rm -rf ${root}`.quiet()));
-});
-
-/** The receipt a peer's sender gets once its message was delivered. */
-function deliveredReceiptOf(id: string): JsonRecord {
-  return wireObject([
-    ["status", "delivered"],
-    ["orig_msg_id", id],
-  ]);
-}
+afterAll(endOwned);
 
 test("a message a Stop reached while a peer's message waited is not steered into the peer's turn, and is stopped", async () => {
   const peerTurn = Promise.withResolvers<AgentAnswer>();
@@ -34,9 +24,6 @@ test("a message a Stop reached while a peer's message waited is not steered into
     beforeBusyWrite: async (): Promise<void> => {
       busy.resolve();
       await written.promise;
-    },
-    trackRoot: (root: string): void => {
-      roots.push(root);
     },
   });
   const sender = await receivePeerReceipt(world.root);
@@ -72,7 +59,10 @@ test("a message a Stop reached while a peer's message waited is not steered into
     expect(prompts()).toEqual([expect.stringContaining("the peer's task")]);
     expect(resultOf("u-1")).toBe("true cancelled");
     // The Stop left the peer's message to run, and its sender is told it was delivered.
-    expect(await sender.receipt).toMatchObject(deliveredReceiptOf("p-1"));
+    expect(await sender.receipt).toMatchObject({
+      status: "delivered",
+      ...wireObject([["orig_msg_id", "p-1"]]),
+    });
   } finally {
     sender.close();
     written.resolve();

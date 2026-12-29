@@ -1,4 +1,6 @@
+import { envOf } from "../../cli/src/style/_env-of.ts";
 import { SEATD_ENTRY } from "./_cli.ts";
+import { bootPlainDaemon, plainPlace, removePlace } from "./_plain-daemon.ts";
 import { makeFolders, newScratchFolder, removeFolder } from "./_scratch-folder.ts";
 
 /*
@@ -8,13 +10,7 @@ import { makeFolders, newScratchFolder, removeFolder } from "./_scratch-folder.t
  * person's shell would give it, with no token or root of the caller's.
  */
 
-const REPOSITORY = Bun.fileURLToPath(new URL("../../..", import.meta.url)).replace(/\/$/u, "");
-const DAEMON_ENTRY = `${REPOSITORY}/apps/daemon/src/main.ts`;
 const RUN_TIMEOUT_MS = 20_000;
-/** Long enough for a wait's spinner to turn, and well inside a run's time. */
-const DRAFT_WAIT_MS = 1500;
-const BOOT_TIMEOUT_MS = 15_000;
-const POLL_MS = 100;
 /** How long a PTY is read after its program ends, for the last bytes to arrive. */
 const SETTLE_MS = 150;
 const DEFAULT_GRID = { cols: 100, rows: 50 };
@@ -27,42 +23,15 @@ const LAST_NEWLINE = /\n$/u;
  */
 const TERMINAL_LINE_END = /\r+\n/gu;
 const ESC = "\u001b";
-/** The seat cap counts every seat scope of the user, the fleet's and other tests' too, so a private daemon takes the most it may. */
-const MAX_SEATS = "256";
-/** Variables of the caller's that would point the daemon at another root, token or service manager. */
-const FOREIGN_VARIABLES = new Set(["CODEX_HOME", "CLAUDE_CONFIG_DIR", "NOTIFY_SOCKET", "INVOCATION_ID"]);
-
-/** Environment variables from `NAME=value` words, so a test spells them as a shell does. */
-function envOf(...assignments: readonly string[]): Record<string, string> {
-  return Object.fromEntries(
-    assignments.map((assignment) => {
-      const at = assignment.indexOf("=");
-      return [assignment.slice(0, at), assignment.slice(at + 1)];
-    }),
-  );
-}
-
-/** The daemon's environment: this process's, less anything that names another root, token or service. */
-function daemonEnv(home: string, root: string): Record<string, string> {
-  const kept = Object.entries(Bun.env).filter(
-    (entry): entry is [string, string] =>
-      entry[1] !== undefined &&
-      !entry[0].startsWith("SEATD_") &&
-      !entry[0].startsWith("TORAD_") &&
-      !FOREIGN_VARIABLES.has(entry[0]),
-  );
-  return {
-    ...Object.fromEntries(kept),
-    ...envOf(
-      `HOME=${home}`,
-      `SEATD_ROOT=${root}`,
-      "SEATD_TERMINAL_HOLDER=off",
-      `SEATD_MAX_SEATS=${MAX_SEATS}`,
-      // A plain program's whole screen is its input, so a message to one waits out this window on the real clock.
-      `SEATD_DRAFT_WAIT_WINDOW_MS=${DRAFT_WAIT_MS}`,
-    ),
-  };
-}
+const DAEMON_SETTINGS = envOf(
+  // The seat cap counts every seat scope of the user, the fleet's and other tests' too, so take the most it may be.
+  "SEATD_MAX_SEATS=256",
+  // A plain program's whole screen is its input, so a message to one waits out this window on the real clock: long
+  // enough for a wait's spinner to turn, and well inside a run's time.
+  "SEATD_DRAFT_WAIT_WINDOW_MS=1500",
+);
+/** A panel row, or a row under a heading: its label, two spaces or more, and where its value begins. */
+const PANEL_ROW = /^(?<lead>│ | {2})(?<label>[a-z][a-z ]*?) {2,}(?=\S)/u;
 
 /** What a person's shell gives the CLI: a UTF-8 locale and a color terminal, and the private root. */
 function cliEnv(input: {
@@ -137,7 +106,7 @@ async function ptyRun(
         },
       },
     });
-    const timer = setTimeout(() => child.kill("SIGKILL"), shape.timeoutMs ?? RUN_TIMEOUT_MS);
+    const timer = setTimeout(() => child.kill("SIGKILL"), RUN_TIMEOUT_MS);
     const code = await child.exited;
     clearTimeout(timer);
     await Bun.sleep(SETTLE_MS);
@@ -147,16 +116,6 @@ async function ptyRun(
   } finally {
     await removeFolder(dir);
   }
-}
-
-/** Stops the daemon, by SIGKILL when SIGTERM is not enough, and removes its folder. */
-async function closeDaemon(daemon: Bun.Subprocess, dir: string): Promise<void> {
-  if (daemon.exitCode === null) {
-    daemon.kill("SIGTERM");
-    await Promise.race([daemon.exited, Bun.sleep(BOOT_TIMEOUT_MS)]);
-    daemon.kill("SIGKILL");
-  }
-  await removeFolder(dir);
 }
 
 /** The result of a `--json` run, which must have succeeded. */
@@ -185,7 +144,6 @@ export interface PtyShape {
   readonly isErrOnTerminal?: boolean;
   /** All output so far, so a test can respond to text split over several reads. */
   onData?(output: string, terminal: Bun.Terminal): void;
-  readonly timeoutMs?: number;
   /** More environment for the program. */
   readonly env?: Readonly<Record<string, string>>;
 }
@@ -236,29 +194,14 @@ export function cliOn(input: {
 export async function richWorld(
   boot: { readonly daemonEnv?: Readonly<Record<string, string>> } = {},
 ): Promise<RichWorld> {
-  const dir = await newScratchFolder("rich-cli-e2e-");
-  const root = `${dir}/root`;
-  const home = `${dir}/home`;
+  const place = await plainPlace("private");
+  const { dir, home, root } = place;
   const work = `${dir}/work`;
-  await Promise.all([makeFolders([root], "700"), makeFolders([home, work])]);
-  const daemon = Bun.spawn([process.execPath, DAEMON_ENTRY], {
-    env: { ...daemonEnv(home, root), ...boot.daemonEnv },
-    stdin: "ignore",
-    stdout: "ignore",
-    stderr: Bun.file(`${dir}/daemon.log`),
-  });
+  await makeFolders([work]);
+  const daemon = await bootPlainDaemon(place, { ...DAEMON_SETTINGS, ...boot.daemonEnv });
   const { pipe, pty } = cliOn({ home, root });
   const json = async (args: readonly string[], input = ""): Promise<Record<string, unknown>> =>
     resultOf(await pipe([...args, "--json"], { input }), args);
-  const deadline = Date.now() + BOOT_TIMEOUT_MS;
-  while ((await pipe(["whoami", "--json"])).code !== 0) {
-    if (daemon.exitCode !== null || Date.now() > deadline) {
-      const log = await readIfThere(`${dir}/daemon.log`);
-      await closeDaemon(daemon, dir);
-      throw new Error(`the private daemon did not answer: ${log}`);
-    }
-    await Bun.sleep(POLL_MS);
-  }
   return {
     dir,
     root,
@@ -276,18 +219,16 @@ export async function richWorld(
         JSON.stringify({ seat, provider: "sh", workDir: work, extraArgs: ["-c", script], ...options }),
       );
     },
-    close: (): Promise<void> => closeDaemon(daemon, dir),
+    close: async (): Promise<void> => {
+      await daemon.close();
+      await removePlace(place);
+    },
   };
-}
-
-/** The text with every escape sequence removed. */
-export function stripEscapes(text: string): string {
-  return Bun.stripANSI(text);
 }
 
 /** Whether the text holds color or emphasis, as `seatd` draws it with SGR. */
 export function hasSgr(text: string): boolean {
-  return text.includes(`${ESC}[`) && stripEscapes(text) !== text;
+  return text.includes(`${ESC}[`) && Bun.stripANSI(text) !== text;
 }
 
 /** Whether the text holds any escape character at all. */
@@ -300,9 +241,30 @@ export function linesOf(text: string): string[] {
   return text.replace(LAST_NEWLINE, "").split("\n");
 }
 
-/** The terminal cells the widest printed line takes. */
-export function widestCells(text: string): number {
-  return Math.max(0, ...linesOf(stripEscapes(text)).map((line) => Bun.stringWidth(line)));
+/** The rows of the text as labels and the column each value begins at. */
+export function rowsOf(text: string): { readonly label: string; readonly valueAt: number }[] {
+  return linesOf(Bun.stripANSI(text)).flatMap((line) => {
+    const match = PANEL_ROW.exec(line);
+    if (match?.groups?.label === undefined) {
+      return [];
+    }
+    return [{ label: match.groups.label, valueAt: match[0].length }];
+  });
 }
 
-export { envOf, ptyRun };
+/** The first line that holds the word, in the plain text. */
+export function lineWith(text: string, word: string): string {
+  return linesOf(Bun.stripANSI(text)).find((line) => line.includes(word)) ?? "";
+}
+
+/** Whether every row's value begins at one column. */
+export function isAligned(text: string): boolean {
+  return new Set(rowsOf(text).map((row) => row.valueAt)).size === 1;
+}
+
+/** The terminal cells the widest printed line takes. */
+export function widestCells(text: string): number {
+  return Math.max(0, ...linesOf(Bun.stripANSI(text)).map((line) => Bun.stringWidth(line)));
+}
+
+export { ptyRun };

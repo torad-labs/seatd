@@ -1,4 +1,5 @@
 import { HOLDER_ROOT_FILE } from "@seatd/holder-protocol/holder-protocol";
+import { err, ok, type Result } from "@seatd/host/result";
 import {
   chooseRoot,
   describeRootRefusal,
@@ -13,11 +14,10 @@ import {
   readVariable,
   type VariableNames,
 } from "@seatd/protocol/variable-names";
-import { err, ok, type Result } from "#kernel/result.ts";
 
 /*
- * The holder's settings, read once at start (doc 20 section 3): the root, by the rule every reader of seatd's root
- * shares (doc 19 section 2.1), and the replay's size, under its two names (doc 19 section 1). The config does no
+ * The holder's settings, read once at start: the root, by the rule every reader of seatd's root
+ * shares, and the replay's size, under its two names. The config does no
  * I/O of its own: whether the legacy root's token is there is asked of the caller.
  */
 

@@ -1,5 +1,5 @@
-import { WorkspaceInput, type WorkspaceInputTarget } from "./workspace-input.policy.ts";
-import type { WorkspaceInputSnapshot } from "./workspace-input.types.ts";
+import { WorkspaceInput } from "./workspace-input.policy.ts";
+import type { WorkspaceInputSnapshot, WorkspaceInputTarget } from "./workspace-input.types.ts";
 
 const RIGHT_COL = 21;
 const CSI = "\u001b[";

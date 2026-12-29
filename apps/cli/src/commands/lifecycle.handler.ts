@@ -86,13 +86,6 @@ async function sendStop(client: SeatdClient, command: CommandOf<"stop">): Promis
   if (!(isUnknown && client.hasCapability("program-control-v1"))) {
     return { outcome: seat, isSent: true };
   }
-  const identity = await client.whoami();
-  if (!identity.ok) {
-    if (identity.error.kind === "refused") {
-      return { outcome: seat, isSent: true };
-    }
-    return { outcome: identity, isSent: false };
-  }
   const programs = await programIdsOf(client);
   if (!programs.ok) {
     const { kind, reason } = programs.error;

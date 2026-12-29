@@ -1,21 +1,21 @@
 import type { InputKind } from "#kernel/input-box.ts";
 
 /**
- * The shortest normalized message body a transcript may confirm (docs/cli-reference.md §4.4). A shorter one is
+ * The shortest normalized message body a transcript may confirm (docs/cli-reference.md). A shorter one is
  * part of too many turns: `host: ok` is inside `host: okay, go ahead`.
  */
 export const MIN_MATCH_LENGTH = 4;
 
-/** Paste confirm window in wall ms (docs/cli-reference.md §4.2). */
+/** Paste confirm window in wall ms (docs/cli-reference.md). */
 export const PASTE_CONFIRM_WINDOW_MS = 180_000;
 
 /**
  * How many distinct transcript claim keys a daemon run caches, unless its root passes another bound
- * (docs/cli-reference.md §4.4). Only the cache is bounded: a key it dropped is read back from the outbox.
+ * (docs/cli-reference.md). Only the cache is bounded: a key it dropped is read back from the outbox.
  */
 export const DEFAULT_MAX_CLAIM_KEYS = 2048;
 
-/** How long a refused native message is offered again before it fails (docs/cli-reference.md §4.5). */
+/** How long a refused native message is offered again before it fails (docs/cli-reference.md). */
 export const MODAL_HOLD_WINDOW_MS = 20_000;
 
 /**
@@ -111,23 +111,16 @@ export function normalizeText(text: string): string {
 }
 
 /**
- * Collapses the caller's text so a body cannot forge a sender line (docs/cli-reference.md §4.3).
- * Runs of whitespace including newlines become one space; leading and trailing space is removed.
- */
-export function collapseWhitespace(text: string): string {
-  return normalizeText(text);
-}
-
-/**
  * Stamps the delivery with its sender (`${sender}: ${collapsed}`) byte-for-byte, so the
- * Fleet normalization on both sides compares like with like (docs/cli-reference.md §4.3).
+ * Fleet normalization on both sides compares like with like (docs/cli-reference.md). The caller's text is collapsed,
+ * so a body cannot forge a sender line.
  */
 export function stampMessage(sender: string, text: string): string {
-  return `${sender}: ${collapseWhitespace(text)}`;
+  return `${sender}: ${normalizeText(text)}`;
 }
 
 /**
- * The caller's text inside a stamped message, what follows `${sender}: ` (docs/cli-reference.md §4.3). Every
+ * The caller's text inside a stamped message, what follows `${sender}: ` (docs/cli-reference.md). Every
  * message from one sender starts with the same stamp, so only the body tells one message's turn from another's.
  */
 export function messageBody(stamped: string, sender: string): string {
@@ -136,13 +129,4 @@ export function messageBody(stamped: string, sender: string): string {
     return stamped.slice(stamp.length);
   }
   return stamped;
-}
-
-/**
- * The match text stored over the stamped text: the normalized stamped text itself, which is what
- * TranscriptPort.countMatches counts (docs/cli-reference.md §4.4). The messaging service takes it from the
- * transcript port's own `normalize`, so it is made by the function the turns it is matched against are.
- */
-export function normalizedHash(stamped: string): string {
-  return normalizeText(stamped);
 }

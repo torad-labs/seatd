@@ -1,9 +1,10 @@
+import { codeOf, messageOf } from "@seatd/protocol/thrown-error";
 import type { AgyState } from "../adapters/agy-state/agy-state.adapter.ts";
 import { replacePrivateFileSync } from "../adapters/host-files/replace-file.adapter.ts";
 import { moveSessionFilesSync } from "../adapters/host-files/session-files-move.adapter.ts";
+import type { ByteReader } from "../pipe/pipe-stream.types.ts";
 import type { AcpSessionMapping, AcpSessionMapStore, TranscriptStore } from "./acp.types.ts";
-import { claudeProjectFolderOf } from "./acp-args.policy.ts";
-import { describeError, errorCode } from "./acp-error.policy.ts";
+import { claudeProjectFolderOf, safeIdOf } from "./acp-args.policy.ts";
 import { mappingAfterWrite, sessionMappingOf } from "./acp-pinned-servers.policy.ts";
 import { type TranscriptMendPlaces, transcriptRepairRootsOf } from "./acp-transcript-repair.adapter.ts";
 import { createTranscriptStore } from "./acp-transcript-store.adapter.ts";
@@ -14,7 +15,6 @@ import { createTranscriptStore } from "./acp-transcript-store.adapter.ts";
  * under `<config>/sessions/acp-map-<sessionId>.json`. Nothing here reads `agy`'s own files (`agy-state.adapter.ts`).
  */
 
-const SAFE_ID_PATTERN = /[^a-zA-Z0-9._-]/gu;
 const TRAILING_SLASHES = /\/+$/u;
 const TRANSCRIPT_SUFFIX = ".jsonl";
 
@@ -51,19 +51,6 @@ function claudeConfigDirOf(env: Record<string, string | undefined>): string | un
   return undefined;
 }
 
-function transcriptMendPlacesOf(
-  env: Record<string, string | undefined>,
-  agyState: AgyState,
-): TranscriptMendPlaces {
-  return {
-    roots: transcriptRepairRootsOf(env, agyState),
-    sessionsDir: claudeSessionsDirOf(claudeConfigDirOf(env)),
-    log: (line: string): void => {
-      process.stderr.write(`${line}\n`);
-    },
-  };
-}
-
 async function* linesOfBytes(source: AsyncIterable<Uint8Array>): AsyncGenerator<string> {
   const decoder = new TextDecoder();
   let buffer = "";
@@ -82,32 +69,30 @@ async function* linesOfBytes(source: AsyncIterable<Uint8Array>): AsyncGenerator<
   }
 }
 
-function bytesOfReadable(stream: ReadableStream<Uint8Array>): AsyncIterable<Uint8Array> {
+/** What `reader` reads, for a caller that keeps the reader to cancel or release it. */
+function bytesOfReader(reader: ByteReader): AsyncIterable<Uint8Array> {
   return {
-    [Symbol.asyncIterator]: (): AsyncIterator<Uint8Array> => {
-      const reader = stream.getReader();
-      return {
-        next: async (): Promise<IteratorResult<Uint8Array>> => {
-          const read = await reader.read();
-          if (read.done) {
-            return { value: undefined, done: true };
-          }
-          return { value: read.value, done: false };
-        },
-      };
-    },
+    [Symbol.asyncIterator]: (): AsyncIterator<Uint8Array> => ({
+      next: async (): Promise<IteratorResult<Uint8Array>> => {
+        const read = await reader.read();
+        if (read.done) {
+          return { value: undefined, done: true };
+        }
+        return { value: read.value, done: false };
+      },
+    }),
   };
 }
 
 function claudeSessionsDirOf(configDir: string | undefined): string | undefined {
-  if (configDir !== undefined && configDir.length > 0) {
+  if (configDir !== undefined) {
     return `${configDir}/sessions`;
   }
   return undefined;
 }
 
 function claudeSessionRecordPathOf(sessionsDir: string | undefined, pid: number): string | undefined {
-  if (sessionsDir !== undefined && sessionsDir.length > 0) {
+  if (sessionsDir !== undefined) {
     return `${sessionsDir}/${pid}.json`;
   }
   return undefined;
@@ -117,16 +102,14 @@ function claudeTranscriptPathOf(
   configDir: string | undefined,
   options: { readonly projectSlug: string; readonly sessionId: string },
 ): string | undefined {
-  if (configDir !== undefined && configDir.length > 0) {
-    const safeId = options.sessionId.replace(SAFE_ID_PATTERN, "_");
-    return `${configDir}/projects/${options.projectSlug}/${safeId}${TRANSCRIPT_SUFFIX}`;
+  if (configDir !== undefined) {
+    return `${configDir}/projects/${options.projectSlug}/${safeIdOf(options.sessionId)}${TRANSCRIPT_SUFFIX}`;
   }
   return undefined;
 }
 
 function mapFilePathOf(sessionsDir: string, sessionId: string, filePrefix: string): string {
-  const safeId = sessionId.replace(SAFE_ID_PATTERN, "_");
-  return `${sessionsDir}/${filePrefix}${safeId}.json`;
+  return `${sessionsDir}/${filePrefix}${safeIdOf(sessionId)}.json`;
 }
 
 function createSessionMapStore(
@@ -139,15 +122,11 @@ function createSessionMapStore(
     if (sessionsDir === undefined || sessionId.length === 0) {
       return undefined;
     }
-    const file = Bun.file(mapFilePathOf(sessionsDir, sessionId, filePrefix));
-    if (!(await file.exists())) {
-      return undefined;
-    }
     try {
-      return sessionMappingOf(JSON.parse(await file.text()));
+      return sessionMappingOf(await Bun.file(mapFilePathOf(sessionsDir, sessionId, filePrefix)).json());
     } catch (error: unknown) {
-      if (errorCode(error) !== "ENOENT") {
-        options?.log?.(`seatd-pipe: could not read session map for ${sessionId}: ${describeError(error)}`);
+      if (codeOf(error) !== "ENOENT") {
+        options?.log?.(`seatd-pipe: could not read session map for ${sessionId}: ${messageOf(error)}`);
       }
       return undefined;
     }
@@ -168,7 +147,7 @@ function createSessionMapStore(
         } catch (error: unknown) {
           // Desktop's turns go on, but a later resume of this id cannot find agy's conversation: say so.
           options?.log?.(
-            `seatd-pipe: could not save the session map for ${sessionId}; a resume will hand over text (${describeError(error)})`,
+            `seatd-pipe: could not save the session map for ${sessionId}; a resume will hand over text (${messageOf(error)})`,
           );
         } finally {
           if (writeChains.get(sessionId) === done.promise) {
@@ -198,7 +177,13 @@ function translatorFilesOf(
   const configDir = claudeConfigDirOf(env);
   const sessionsDir = claudeSessionsDirOf(configDir);
   let cwd = launchFolder;
-  const mend = transcriptMendPlacesOf(env, agyState);
+  const mend: TranscriptMendPlaces = {
+    roots: transcriptRepairRootsOf(env, agyState),
+    sessionsDir,
+    log: (line: string): void => {
+      process.stderr.write(`${line}\n`);
+    },
+  };
   const transcriptPathOf = (sessionId: string): string | undefined =>
     claudeTranscriptPathOf(configDir, { projectSlug: claudeProjectFolderOf(cwd), sessionId });
   return {
@@ -227,7 +212,7 @@ function translatorFilesOf(
 }
 
 export {
-  bytesOfReadable,
+  bytesOfReader,
   claudeConfigDirOf,
   claudeSessionRecordPathOf,
   claudeSessionsDirOf,

@@ -1,11 +1,11 @@
 /*
- * Liveness without a manager's watchdog (.dev/plans/macos-support, milestone 12). launchd notices only that a job
- * exited, so a process whose main thread hangs would stay hung. Each beat asks the kernel for SIGALRM at the limit,
- * replacing the one it asked for before; when the main thread stops beating nothing replaces it, the kernel delivers
- * SIGALRM, whose default action ends the process, and the manager starts it again. One C call, `alarm(2)`, with no
- * thread and no timer of the runtime's, which a hung event loop would hang too. The alarm is the process's, one per
- * process, so a process keeps one watchdog. A child does not inherit it: a forked or spawned child starts with none
- * (measured on macOS 15.6 with Bun.spawn, milestone 12's canary).
+ * Liveness without a manager's watchdog. launchd notices only that a job exited, so a process whose main thread
+ * hangs would stay hung. Each beat asks the kernel for SIGALRM at the limit, replacing the one it asked for before;
+ * when the main thread stops beating nothing replaces it, the kernel delivers SIGALRM, whose default action ends the
+ * process, and the manager starts it again. One C call, `alarm(2)`, with no thread and no timer of the runtime's,
+ * which a hung event loop would hang too. The alarm is the process's, one per process, so a process keeps one
+ * watchdog. A child does not inherit it: a forked or spawned child starts with none (measured on macOS 15.6 with
+ * Bun.spawn).
  *
  * The file names no library: the caller gives it `alarm`, macOS's from darwin/libsystem.ts. Linux does not use it,
  * since systemd's own watchdog does this there, and two watchdogs with one limit would race.

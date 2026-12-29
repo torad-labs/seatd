@@ -183,9 +183,6 @@ async function pollDaemonEvents(root: string, options: ObserveStreamOptions): Pr
     }
   }
   const cursorUpdate = { run, capId, source, watch: feed.watch, cursor: feed.cursor };
-  if (options.shouldAutoSaveCursor !== false) {
-    store.saveStreamCursor(cursorUpdate);
-  }
   return { observations: [...feed.buffered], cursorUpdate };
 }
 

@@ -2,7 +2,7 @@ import { MAX_OBSERVER_QUEUE_BYTES, MAX_OBSERVER_QUEUE_FRAMES } from "@seatd/prot
 import { sgrFor } from "@seatd/screen-engine/terminal-style";
 import type { SeatEvent } from "#features/events/event.types.ts";
 import type { ConnectionContext, SeatStream } from "./connection-context.types.ts";
-import { enqueueStreamFrames, flush } from "./outbound-queue.service.ts";
+import { totalBytes } from "./outbound-queue.service.ts";
 import { encodeOutputFrames } from "./output-frames.policy.ts";
 
 const ESCAPE = 0x1b;
@@ -223,20 +223,16 @@ export interface RawInitialPaintRequest {
   readonly inputModes: string | undefined;
 }
 
-export interface RawPaintDelivery {
-  readonly stream: SeatStream;
-  readonly paint: string;
-}
-
 /**
  * Replay reconstructs native scrollback and retained input modes, then a complete paint repairs
  * any cells missing from that bounded history. An unfinished parser suffix goes after the paint
- * so the next live bytes finish the same CSI, OSC, DCS or UTF-8 glyph.
+ * so the next live bytes finish the same CSI, OSC, DCS or UTF-8 glyph. The answer is the output frames
+ * that carry the paint, split as live output is.
  */
 export function rawInitialPaint(
   ctx: { readonly features: Pick<ConnectionContext["features"], "screens"> },
   request: RawInitialPaintRequest,
-): string | undefined {
+): readonly Uint8Array[] | undefined {
   const { stream, retained, inputModes } = request;
   if (stream.flavor.kind !== "raw") {
     return undefined;
@@ -264,27 +260,12 @@ export function rawInitialPaint(
   if (
     !framed.ok ||
     framed.value.length > MAX_OBSERVER_QUEUE_FRAMES ||
-    framed.value.reduce((total, frame) => total + frame.byteLength, 0) > MAX_OBSERVER_QUEUE_BYTES
+    totalBytes(framed.value) > MAX_OBSERVER_QUEUE_BYTES
   ) {
     // Keep the ordinary bounded replay and its divergence recovery when a whole paint cannot fit.
     return undefined;
   }
   // Only the unfinished UTF-8 bytes need state in the live decoder; terminal escapes are in paint.
   stream.decoder.decode(suffix, { stream: true });
-  return paint;
-}
-
-/** A complete raw redraw can exceed a wire frame, so it takes the same safe split as live output. */
-export function sendRawPaint(ctx: ConnectionContext, delivery: RawPaintDelivery): void {
-  const { stream, paint } = delivery;
-  if (ctx.isEnded || ctx.hasReleased || stream.isGone) {
-    return;
-  }
-  const framed = encodeOutputFrames(stream.label, paint);
-  if (!framed.ok) {
-    throw new Error("raw screen checkpoint could not be framed");
-  }
-  if (enqueueStreamFrames(ctx, { stream, frames: framed.value })) {
-    flush(ctx);
-  }
+  return framed.value;
 }

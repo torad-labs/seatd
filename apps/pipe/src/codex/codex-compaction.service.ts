@@ -1,3 +1,4 @@
+import { contextSizeOf } from "../acp/acp-control.policy.ts";
 import { recordField, stringField } from "../acp/acp-json.policy.ts";
 import type { CodexLineState, LiveCodex } from "./codex.types.ts";
 import {
@@ -7,7 +8,6 @@ import {
   transcriptCompactionOf,
 } from "./codex-compaction.policy.ts";
 import type { CodexCompactionSource } from "./codex-compaction.types.ts";
-import { contextTokensOf } from "./codex-usage.policy.ts";
 
 /*
  * Ends the Claude transcript where Codex compacted its thread, so it stays the size Codex holds and another model
@@ -87,7 +87,7 @@ async function compactCodexThread(
   if (!admitted.isNew) {
     return;
   }
-  const preTokens = state.preCompactionTokens ?? contextTokensOf(state.lastUsage);
+  const preTokens = state.preCompactionTokens ?? contextSizeOf(state.lastUsage);
   state.preCompactionTokens = undefined;
   const source = await compactionSourceOf(state, live, event.turnId);
   if (!event.isStillLive()) {

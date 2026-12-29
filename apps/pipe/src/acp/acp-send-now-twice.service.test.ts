@@ -1,8 +1,7 @@
 import { expect, test } from "bun:test";
-import { type LaunchFlags, OFFERED_MODELS, UNOFFERED_MODEL } from "./_acp-model-config.ts";
 import { answeredIdOf, type Trace } from "./_acp-model-trace.ts";
 import { runModel, unexcused } from "./_acp-session-model-exceptions.ts";
-import type { ModelOp } from "./_acp-session-model-ops.ts";
+import { LATER, type ModelOp, SLOW_OPEN, USER } from "./_acp-session-model-ops.ts";
 import { recordField, stringField } from "./acp-json.policy.ts";
 
 /*
@@ -14,11 +13,6 @@ import { recordField, stringField } from "./acp-json.policy.ts";
  * edges faked, as the session model does, and every invariant but those a named exception excuses holds.
  */
 
-const FLAGS: LaunchFlags = { model: OFFERED_MODELS[0]?.desktop ?? UNOFFERED_MODEL, effort: undefined };
-const USER: ModelOp = { kind: "user" };
-const LATER: ModelOp = { kind: "user", priority: "later" };
-/** `agy` holds its opens and changes of settings until delivered. */
-const SLOW_OPEN: ModelOp = { kind: "slow_open", isSlow: true };
 const MODE: ModelOp = { kind: "mode", mode: "default" };
 /** Send now on the message sent `back` before the latest one. */
 function sendNow(back: number): Extract<ModelOp, { readonly kind: "send_now" }> {
@@ -57,14 +51,14 @@ function givenOrderOf(trace: Trace): readonly string[] {
 }
 
 test("Send now twice in one turn, the second on the message on its way to agy: the first is applied and its message goes first, the second is too late", async () => {
-  const found = await runModel([...TAKEN, LATER, sendNow(0), sendNow(1)], FLAGS);
+  const found = await runModel([...TAKEN, LATER, sendNow(0), sendNow(1)]);
   expect(sendNowAnswersOf(found.trace)).toEqual(["user-2: applied", "user-1: too_late"]);
   expect(givenOrderOf(found.trace)).toEqual(["user-2", "user-1"]);
   expect(unexcused(found)).toEqual([]);
 });
 
 test("Send now twice in one turn on two waiting messages, while another is on its way to agy: both are applied, and the later goes first", async () => {
-  const found = await runModel([...TAKEN, LATER, LATER, sendNow(1), sendNow(0)], FLAGS);
+  const found = await runModel([...TAKEN, LATER, LATER, sendNow(1), sendNow(0)]);
   expect(sendNowAnswersOf(found.trace)).toEqual(["user-2: applied", "user-3: applied"]);
   expect(givenOrderOf(found.trace)).toEqual(["user-3", "user-2", "user-1"]);
   expect(unexcused(found)).toEqual([]);
@@ -85,7 +79,7 @@ test("Send now on the message on its way to agy is applied when the message sent
     { kind: "exit" },
     sendNow(0),
   ];
-  const found = await runModel(ops, FLAGS);
+  const found = await runModel(ops);
   expect(sendNowAnswersOf(found.trace)).toEqual(["user-3: applied", "user-4: applied", "user-4: applied"]);
   expect(givenOrderOf(found.trace)).toEqual(["user-1", "user-4", "user-3"]);
   expect(unexcused(found)).toEqual([]);

@@ -1,13 +1,14 @@
+import { messageOf } from "@seatd/protocol/thrown-error";
 import type { WebSession } from "../control/web-access.types.ts";
 import { pairWithCode, restoreWebSession, signOut, takeInvitation } from "./browser-auth.adapter.ts";
-import { accessLabel, failureText } from "./browser-labels.policy.ts";
+import { accessLabel } from "./browser-labels.policy.ts";
 import type { BrowserView } from "./browser-view.adapter.ts";
 import { BrowserWire } from "./browser-wire.adapter.ts";
 
 interface LifecycleOptions {
   readonly view: BrowserView;
   onDisconnect(): void;
-  onConnected(catalog: BrowserWire): Promise<void>;
+  onConnected(): Promise<void>;
 }
 
 /** One attempt owns authentication, catalog and callbacks until the next disconnect invalidates it. */
@@ -76,7 +77,7 @@ export class BrowserSessionLifecycle {
     if (this.#catalog === undefined) {
       this.#options.view.connection("Disconnected", false);
     }
-    this.#options.view.notice(failureText(error));
+    this.#options.view.notice(messageOf(error));
   }
 
   async logout(): Promise<void> {
@@ -145,12 +146,11 @@ export class BrowserSessionLifecycle {
       const catalog = this.#openCatalog(session);
       this.#catalog = catalog;
       await catalog.ready;
-      if (signal.aborted || this.#catalog !== catalog) {
-        catalog.close();
+      if (signal.aborted) {
         return;
       }
       this.#options.view.connection(`${accessLabel(session.mode)} · connected`, true);
-      await this.#options.onConnected(catalog);
+      await this.#options.onConnected();
     } catch (error) {
       if (!signal.aborted) {
         throw error;

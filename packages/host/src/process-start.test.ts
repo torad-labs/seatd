@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { startOf } from "./_start-of.ts";
 import { isRecordedStart, parseProcessStart, startAsItself } from "./process-start.ts";
 
 /** The wire's `procStart` holds at most this many digits. */
@@ -16,10 +17,7 @@ test("only canonical positive decimal starts up to 32 digits survive without num
 });
 
 test("a recorded start matches in a form the host writes it in, and in no form it cannot write", () => {
-  const start = parseProcessStart("1763740953000007");
-  if (start === undefined) {
-    throw new Error("the start did not parse");
-  }
+  const start = startOf("1763740953000007");
   const startAs = startAsItself;
   expect(isRecordedStart("1763740953000007", { start, forms: ["start"], startAs })).toBe(true);
   expect(isRecordedStart("1763740953000008", { start, forms: ["start"], startAs })).toBe(false);

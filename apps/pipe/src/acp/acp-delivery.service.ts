@@ -1,10 +1,9 @@
+import { messageOf } from "@seatd/protocol/thrown-error";
 import type { AcpMcpServer, JsonRecord, ParsedMcpServers, SdkMcpManifest } from "./acp.types.ts";
-import { agyServerNameOf } from "./acp-agy-registration.policy.ts";
 import { type BriefServer, sessionBriefOf, toolRecordsOf } from "./acp-brief.policy.ts";
-import { describeError } from "./acp-error.policy.ts";
 import { stringField } from "./acp-json.policy.ts";
 import { offServerNamesOf } from "./acp-mcp.policy.ts";
-import { unwaitedWatchOf } from "./acp-mcp-status.policy.ts";
+import { agyCatalogNameOf, unwaitedWatchOf } from "./acp-mcp-status.policy.ts";
 import { claudeMemorySectionOf } from "./acp-memory.policy.ts";
 import { briefModelIdsOf } from "./acp-model-ids.policy.ts";
 import type { LiveSession } from "./acp-open.service.ts";
@@ -28,7 +27,7 @@ const NO_GATEWAY = { kind: "none", reason: "no gateway on this machine is config
 
 /** Whether `agy`'s own config has an enabled server under the name `serverName` is registered by. */
 function isAgentsOwn(state: AcpSessionState, serverName: string): boolean {
-  const registered = agyServerNameOf(serverName);
+  const registered = agyCatalogNameOf(serverName);
   return state.ownMcpServers.some(
     (own) => !own.isDisabled && (own.name === serverName || own.name === registered),
   );
@@ -70,7 +69,7 @@ async function ensureModelIds(state: AcpSessionState): Promise<void> {
   try {
     state.modelIds = briefModelIdsOf(desktopIds, await state.deps.readGatewayModels());
   } catch (error: unknown) {
-    state.deps.log(`seatd-pipe: could not list gateway models: ${describeError(error)}`);
+    state.deps.log(`seatd-pipe: could not list gateway models: ${messageOf(error)}`);
     state.modelIds = briefModelIdsOf(desktopIds, { kind: "none", reason: "the gateway could not be asked" });
   }
 }
@@ -95,7 +94,7 @@ function briefServerOf(state: AcpSessionState, name: string): BriefServer {
     listed = description?.toolsListResult;
   }
   return {
-    name: agyServerNameOf(name),
+    name: agyCatalogNameOf(name),
     instructions: stringField(initialized, "instructions"),
     tools: toolRecordsOf(listed),
     isAgentsOwn: isAgentsOwn(state, name),

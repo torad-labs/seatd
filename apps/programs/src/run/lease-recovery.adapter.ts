@@ -5,7 +5,7 @@ import { capLaunchKey, deterministicUuidV4 } from "./cluster-order.policy.ts";
 import { withDaemon } from "./daemon-connection.adapter.ts";
 import { inspectEndpoint } from "./endpoint.adapter.ts";
 import type { Limit } from "./endpoint-wait.adapter.ts";
-import { acquireExclusiveLease } from "./lease-fence.adapter.ts";
+import { acquireExclusiveLease, inspectEnvironment } from "./lease-fence.adapter.ts";
 import type { LeaseFenceRecord, Lifetime } from "./lifetime.types.ts";
 
 interface Recovery {
@@ -83,10 +83,7 @@ async function handBack(row: Lifetime, id: string, options: Recovery): Promise<L
   return await withDaemon(
     root,
     async (client) => {
-      const inspected = await client.call(ATTEMPT_LEASES_VERB, {
-        args: { action: "inspect", environmentId: lease.environmentId },
-        read: readAttemptLeaseReply,
-      });
+      const inspected = await inspectEnvironment(client, lease.environmentId);
       if (!inspected.ok) {
         throw new Error(inspected.error.reason);
       }
@@ -168,7 +165,7 @@ async function reacquire(
     environmentId: lease.environmentId,
     ttlMs: limit.deadline - Date.now(),
   });
-  if (!next || next.generation !== expectedEpisode || next.fence <= lease.fence) {
+  if (next.generation !== expectedEpisode || next.fence <= lease.fence) {
     throw new Error("Lease owner changed during recovery");
   }
   return next;

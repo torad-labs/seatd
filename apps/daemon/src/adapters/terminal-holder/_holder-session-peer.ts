@@ -2,12 +2,15 @@ import { type EncodedFrame, encodeHeldEnd, encodeWelcome } from "@seatd/holder-p
 import { createHolderFrameDecoder } from "@seatd/holder-protocol/holder-frames";
 import type { ControllerMessage } from "@seatd/holder-protocol/holder-messages.types";
 import { readControllerFrame } from "@seatd/holder-protocol/holder-readers";
+import { createMemoryLogger, type MemoryLogger } from "@seatd/host/logger.memory";
+import { createManualClock, type ManualClock } from "@seatd/host/manual-clock.memory";
 import type { HolderDisconnect, HolderEvents } from "#features/seats/terminal-holder.port.ts";
-import { type AbsolutePath, parseAbsolutePath } from "#kernel/absolute-path.ts";
+import { absolute } from "#kernel/_seat-names.ts";
+import type { AbsolutePath } from "#kernel/absolute-path.ts";
 import type { ChildLaunch } from "#kernel/child-launch.ts";
-import { createMemoryLogger, type MemoryLogger } from "#kernel/logger.memory.ts";
-import { createManualClock, type ManualClock } from "#kernel/manual-clock.memory.ts";
-import { waitFor } from "./_holder-wait-peer.ts";
+
+const WAIT_MS = 2000;
+const POLL_MS = 5;
 
 interface ReceivingPeer {
   readonly view: SessionPeer;
@@ -123,11 +126,7 @@ function listen(
 }
 
 async function makeRoot(stack: AsyncDisposableStack): Promise<AbsolutePath> {
-  const root = parseAbsolutePath(`/tmp/seatd-holder-session-${crypto.randomUUID()}`);
-  if (!root.ok) {
-    throw new Error("The fixture needs an absolute root");
-  }
-  const rootDir = root.value;
+  const rootDir = absolute(`/tmp/seatd-holder-session-${crypto.randomUUID()}`);
   if ((await Bun.spawn(["mkdir", "-m", "700", rootDir]).exited) !== 0) {
     throw new Error("The holder fixture root could not be created");
   }
@@ -137,6 +136,18 @@ async function makeRoot(stack: AsyncDisposableStack): Promise<AbsolutePath> {
     }
   });
   return rootDir;
+}
+
+export async function waitFor<T>(read: () => T | undefined): Promise<T> {
+  const deadline = Date.now() + WAIT_MS;
+  while (Date.now() < deadline) {
+    const result = read();
+    if (result !== undefined) {
+      return result;
+    }
+    await Bun.sleep(POLL_MS);
+  }
+  throw new Error("Framed holder fixture did not reach its expected boundary");
 }
 
 export interface SessionPeer {

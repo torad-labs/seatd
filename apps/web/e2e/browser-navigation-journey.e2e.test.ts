@@ -10,7 +10,7 @@ import {
   pairWithoutTerminal,
   terminalRequests,
 } from "./_browser-navigation.adapter.ts";
-import { startBrowserWorld } from "./_browser-world.adapter.ts";
+import { type BrowserWorld, startBrowserWorld } from "./_browser-world.adapter.ts";
 import { callGateway } from "./_inspector-world.adapter.ts";
 import { typeMarker, waitForTerminal } from "./_terminal-journey.adapter.ts";
 import { pairWorkspaceViewer, waitUntil, workspacePane } from "./_workspace-journey.adapter.ts";
@@ -20,13 +20,10 @@ const JOURNEY_TIMEOUT_MS = 90_000;
 const DESKTOP = { width: 1440, height: 1000 };
 const TARGET = "z-initial-navigation-fixture";
 const VIEWPORT_VERBS = ["watch", "watchResize", "resize"];
-let world: Awaited<ReturnType<typeof startBrowserWorld>> | undefined;
+let world: BrowserWorld | undefined;
 
 beforeAll(async () => {
   world = await startBrowserWorld();
-  if (world.command === undefined) {
-    throw new Error("Initial navigation tests require an isolated owned fixture.");
-  }
   await world.command([
     "start",
     TARGET,
@@ -43,8 +40,8 @@ const newBrowserContext = journeyContexts(
   chromium,
   async () => {
     try {
-      await world?.command?.(["stop", TARGET]);
-      await world?.command?.(["undeclare", TARGET]);
+      await world?.command(["stop", TARGET]);
+      await world?.command(["undeclare", TARGET]);
     } finally {
       await world?.stop();
     }
@@ -52,11 +49,11 @@ const newBrowserContext = journeyContexts(
   JOURNEY_TIMEOUT_MS,
 );
 
-function fixtureOf(): NonNullable<typeof world> & { controlInvitation(): Promise<string> } {
-  if (world?.controlInvitation === undefined) {
-    throw new Error("Initial navigation needs the isolated invitation endpoint.");
+function fixtureOf(): BrowserWorld {
+  if (world === undefined) {
+    throw new Error("The isolated browser fixture did not start.");
   }
-  return { ...world, controlInvitation: world.controlInvitation };
+  return world;
 }
 
 test(

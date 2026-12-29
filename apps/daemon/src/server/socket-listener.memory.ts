@@ -105,7 +105,6 @@ interface OpenedConnection {
  */
 interface MemoryListener extends SocketListener, RunningListener {
   readonly isStopped: boolean;
-  readonly opened: readonly OpenedConnection[];
   /** A peer connects. Throws once the listener stopped, which is a bug in the test. */
   openConnection(): OpenedConnection;
   /** The next `listen` is refused with this reason, once. */
@@ -116,7 +115,6 @@ function createMemoryListener(): MemoryListener {
   let boundPath: AbsolutePath | undefined;
   let handler: ServerConnectionHandler | undefined;
   let isStopped = false;
-  const opened: OpenedConnection[] = [];
   const refusals: string[] = [];
 
   const listener: MemoryListener = {
@@ -144,10 +142,7 @@ function createMemoryListener(): MemoryListener {
         throw new Error("no listener is bound");
       }
       const transport = createMemoryTransport();
-      const hooks = current.opened(transport);
-      const connection: OpenedConnection = { transport, hooks };
-      opened.push(connection);
-      return connection;
+      return { transport, hooks: current.opened(transport) };
     },
     refuseNextListen: (reason: string): void => {
       refusals.push(reason);
@@ -160,9 +155,6 @@ function createMemoryListener(): MemoryListener {
     },
     get isStopped(): boolean {
       return isStopped;
-    },
-    get opened(): OpenedConnection[] {
-      return opened;
     },
   };
   return listener;

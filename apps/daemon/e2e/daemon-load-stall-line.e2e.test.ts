@@ -6,12 +6,12 @@ import { readWaitForResult } from "@seatd/protocol/verb-channels";
 import { bootPlainDaemon, type LogLine, type PlainDaemon, plainPlace, removePlace } from "./_plain-daemon.ts";
 
 /*
- * When the daemon's main loop runs more than 5 s late, its log says so once the loop runs again
- * (19-contracts.md, section 10.1). Isolated daemons, started from source on private roots, each with a watchdog
- * armed as systemd arms one and a receiver of the test's own where systemd's socket would be. One, with a watchdog of
- * 40 s, is made late by stopping it with SIGSTOP and continuing it. The other beats every second, and only its main
- * thread is held, with ptrace, while its other threads go on running: the beat stays on the main loop, so no beat
- * reaches the socket meanwhile, which freezing the whole process could not show.
+ * When the daemon's main loop runs more than 5 s late, its log says so once the loop runs again. Isolated daemons,
+ * started from source on private roots, each with a watchdog armed as systemd arms one and a receiver of the test's
+ * own where systemd's socket would be. One, with a watchdog of 40 s, is made late by stopping it with SIGSTOP and
+ * continuing it. The other beats every second, and only its main thread is held, with ptrace, while its other threads
+ * go on running: the beat stays on the main loop, so no beat reaches the socket meanwhile, which freezing the whole
+ * process could not show.
  */
 
 const WATCHDOG_USEC = 40_000_000;
@@ -48,15 +48,11 @@ interface HeldRun {
   readonly beats: number[];
 }
 
-type HeldRunOutcome =
-  | { readonly ok: true; readonly value: HeldRun }
-  | { readonly ok: false; readonly error: unknown };
-
 /**
  * The held daemon's run, started with the file: it waits a long hold in real time on a daemon of its own, so it runs while
  * the stopped daemon's tests wait theirs instead of after them (a check machine at 2 CPUs took 51 s over this file).
  */
-let heldRun: Promise<HeldRunOutcome>;
+let heldRun: Promise<[PromiseSettledResult<HeldRun>]>;
 
 async function warningsFrom(from: number, of: PlainDaemon = daemon): Promise<LogLine[]> {
   return (await of.logLines()).slice(from).filter((line) => line.level === "warn");
@@ -127,16 +123,9 @@ async function runHeldDaemon(): Promise<HeldRun> {
   }
 }
 
-async function startHeldDaemon(): Promise<HeldRunOutcome> {
-  try {
-    return { ok: true, value: await runHeldDaemon() };
-  } catch (error: unknown) {
-    return { ok: false, error };
-  }
-}
-
 beforeAll(async () => {
-  heldRun = startHeldDaemon();
+  // Settled, so that a run that fails before its tests await it is no unhandled rejection.
+  heldRun = Promise.allSettled([runHeldDaemon()]);
   receiver = notificationSocket();
   const watchdog = Object.fromEntries([
     ["NOTIFY_SOCKET", receiver.path],
@@ -221,9 +210,9 @@ describe("a daemon whose main thread alone is held for 8 s", () => {
   let beats: number[] = [];
 
   beforeAll(async () => {
-    const outcome = await heldRun;
-    if (!outcome.ok) {
-      throw outcome.error;
+    const [outcome] = await heldRun;
+    if (outcome.status === "rejected") {
+      throw outcome.reason;
     }
     ({ hold, warnings, beats } = outcome.value);
   }, HOLD_SETUP_MS);

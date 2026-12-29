@@ -9,7 +9,6 @@ import type { ScopeName } from "#kernel/scope-name.ts";
 import type { SeatClassification } from "#kernel/seat-classification.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import type { TerminalStamp } from "./episode.repository.ts";
-import type { ReplyFields } from "./episode-extensions.port.ts";
 import type { EpisodeEnd, SeatRecord, SpawnRequest } from "./seat.types.ts";
 import type { CapacityWaiter } from "./seat-capacity-wait.types.ts";
 import { createSeatFactOutbox, type SeatFactOutbox, screensPublishing } from "./seat-fact-outbox.service.ts";
@@ -24,7 +23,7 @@ import type { TerminalReplay } from "./terminal-holder.port.ts";
 /**
  * What one generation's process was started as: the argv it was executed with, the profile's arguments included, and
  * when it started on the wall clock. An adopted seat's comes from its terminal's tag and the holder's spawn time, so
- * it survives a restart of the daemon (docs/architecture.md section 6.2).
+ * it survives a restart of the daemon.
  */
 export interface SeatLaunched {
   /** The argv as the verbs show it (`shownArgvOf`), written once here as every read of the seat's row answers it. */
@@ -44,7 +43,6 @@ export interface SeatRuntime {
    */
   leader?: ExactProcess | undefined;
   token: string | undefined;
-  extensionFields: ReplyFields;
   /** Whether the screen service holds a screen for the seat, or the text a frozen one kept (`SeatScreens.freeze`). */
   isScreenOpen: boolean;
   /** False once the screen's parser failed, so no further chunk reaches it. */
@@ -55,20 +53,20 @@ export interface SeatRuntime {
   stopTimer: TimerId | undefined;
   /** The scope stop most recently started; a kill waits for it to answer. */
   pendingStop: Promise<ScopeStopOutcome> | undefined;
-  /** The labels the spawn stamps on this generation's episode (docs/architecture.md section 1.4). */
+  /** The labels the spawn stamps on this generation's episode. */
   readonly labels: LabelMap;
   /** First-class classification (`kind`, `ephemeral`, `tags`), kept from spawn or adoption across restarts. */
   readonly classification: SeatClassification;
   /**
    * What rebuilds an adopted seat's screen, held from its adoption until `restoreScreen` opens the
-   * screen with it (docs/architecture.md section 6.2). Undefined for a seat this daemon spawned.
+   * screen with it. Undefined for a seat this daemon spawned.
    */
   replay: TerminalReplay | undefined;
   /** The screen revision the last checkpoint drew, so an unchanged screen is not drawn again. */
   checkpointedRevision: number | undefined;
   /**
-   * The spawn this generation came from, which `respawn` starts the seat again from. Undefined for a seat
-   * adopted from the terminal holder, whose spawn an earlier daemon took.
+   * The spawn this generation came from, which `respawn` starts the seat again from. An adopted seat's comes from its
+   * terminal's tag, and is undefined for a tag that kept no launch.
    */
   readonly request: SpawnRequest | undefined;
   /**
@@ -134,8 +132,7 @@ export interface SeatCore {
   /**
    * How each episode ended, by the stamp that won, written or still pending, kept until its
    * generation's exit is published with it. The exit reads the end from here, never from storage,
-   * so a disk that stops reading after the stamp landed cannot take the end from the exit
-   * (docs/architecture.md section 4).
+   * so a disk that stops reading after the stamp landed cannot take the end from the exit.
    */
   readonly winningEnds: Map<EpisodeId, EpisodeEnd>;
   /** Every launch not yet answered, by the name it was asked for: what `awaitSpawns` waits on. */
@@ -177,13 +174,13 @@ export interface SeatCore {
   isDraining: boolean;
   /**
    * Whether the drain under way hands the seats to the terminal holder for the next daemon instead
-   * of ending them (docs/architecture.md section 6.3). It stays set once the handover is done.
+   * of ending them. It stays set once the handover is done.
    */
   isHandingOver: boolean;
   stampRetry: TimerId | undefined;
   /**
    * What each renamed seat is called, by the name its process was launched under, which stays its key here for the
-   * process's life (docs/architecture.md section 5).
+   * process's life.
    */
   readonly callings: Map<SeatName, SeatCalling>;
   /** The launched name of the seat each new name calls. */
@@ -247,6 +244,14 @@ export function isCurrent(generation: SeatGeneration): boolean {
 /** Whether the seat's running leader is this daemon itself: the kill of that seat would be the daemon's own. */
 export function isLedByDaemon(core: SeatCore, record: SeatRecord): boolean {
   return record.state.kind === "live" && record.state.pid === core.deps.daemonPid;
+}
+
+/** Lets go of the seat's armed stop: a retry of a scope's stop, or a stuck seat's heal. */
+export function cancelStopTimer(core: SeatCore, runtime: SeatRuntime): void {
+  if (runtime.stopTimer !== undefined) {
+    core.deps.clock.clearTimer(runtime.stopTimer);
+    runtime.stopTimer = undefined;
+  }
 }
 
 export function appendJournal(

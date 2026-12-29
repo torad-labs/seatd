@@ -1,9 +1,10 @@
+import { messageOf } from "@seatd/protocol/thrown-error";
 import { ok, type Result } from "#kernel/result.ts";
 import type { SpawnRequest } from "./seat.types.ts";
 import type { SeatGeneration } from "./seat-core.service.ts";
 import type { ScopeLaunch } from "./seat-scopes.port.ts";
 import type { SpawnFailure } from "./seat-service-deps.port.ts";
-import { errorReasonOf, failLaunch } from "./seat-spawn-cleanup.service.ts";
+import { failLaunch } from "./seat-spawn-cleanup.service.ts";
 import { openSpawnLog } from "./seat-spawn-output.service.ts";
 import { prepareScope, recordRecoveryScope } from "./seat-spawn-scope.service.ts";
 
@@ -44,7 +45,7 @@ function prepareLaunch(
     recordRecoveryScope(generation, request, { scope });
     return ok({ token, scope });
   } catch (error) {
-    return failLaunch(generation, { scope, reason: errorReasonOf(error) });
+    return failLaunch(generation, { scope, reason: messageOf(error) });
   }
 }
 

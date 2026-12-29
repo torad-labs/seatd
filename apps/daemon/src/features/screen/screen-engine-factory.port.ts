@@ -13,7 +13,7 @@ import type {
 
 /**
  * One terminal screen, parsed and held outside JavaScript. The screen service makes one per seat on
- * spawn and disposes it when the seat's screen closes (04-dependency-injection.md, per-seat objects).
+ * spawn and disposes it when the seat's screen closes.
  *
  * Bytes stay bytes: `feed` takes what the PTY delivered, and text is produced only by `frame`, when a
  * client asks for it (docs/architecture.md).

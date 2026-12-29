@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, test } from "bun:test";
+import { seatNamed } from "#kernel/_seat-names.ts";
 import {
   attachObserver,
   createHarness,
@@ -9,7 +10,6 @@ import {
   outputEvents,
   SCREEN_HASH,
   seat,
-  seatNamed,
   subscribed,
   subscriberObserver,
 } from "./_event-harness.ts";
@@ -50,7 +50,7 @@ test("the cap is per seat and unsubscribing twice releases only one observer's p
   const initial = subscribed(capped, extra);
   initial.unsubscribe();
   initial.unsubscribe();
-  expect(capped.events.observerCount(seat)).toBe(0);
+  expect(capped.events.viewerCount(seat)).toBe(0);
   const one = subscribed(capped, first);
   const two = subscribed(capped, second);
   expect(capped.events.subscribe(seat, { observer: extra, replay: "none" })).toEqual({
@@ -58,7 +58,7 @@ test("the cap is per seat and unsubscribing twice releases only one observer's p
     error: { kind: "observerCapReached", seat, limit: 2 },
   });
 
-  expect(capped.events.observerCount(seat)).toBe(2);
+  expect(capped.events.viewerCount(seat)).toBe(2);
   const other = seatNamed("builder-b");
   const peer = attachObserver();
   expect(capped.events.subscribe(other, { observer: peer, replay: "none" }).ok).toBe(true);
@@ -69,9 +69,9 @@ test("the cap is per seat and unsubscribing twice releases only one observer's p
   expect(extra.accepted).toHaveLength(0);
   one.unsubscribe();
   one.unsubscribe();
-  expect(capped.events.observerCount(seat)).toBe(1);
+  expect(capped.events.viewerCount(seat)).toBe(1);
   const subscriber = subscriberObserver();
-  const replacement = subscribed(capped, subscriber);
+  subscribed(capped, subscriber);
   two.unsubscribe();
   expect(capped.events.viewerCount(seat)).toBe(0);
   capped.events.output(seat, encoder.encode("after"));
@@ -83,8 +83,6 @@ test("the cap is per seat and unsubscribing twice releases only one observer's p
   expect(kindsOf(second.accepted)).toEqual(["output"]);
   expect(extra.accepted).toEqual([]);
   expect(outputEvents(peer)).toEqual(["elsewhere"]);
-  replacement.unsubscribe();
-  expect(capped.events.observerCount(seat)).toBe(0);
 });
 
 describe("the replay ring", () => {

@@ -25,9 +25,8 @@ const DEFAULT_STOP_TIMEOUT_MS = 10_000;
 /** `systemctl stop` of a unit that is not loaded. A scope is collected the moment its cgroup empties (`pty/Lifecycle.kt:466-487`). */
 const NO_SUCH_UNIT_EXIT_CODE = 5;
 /**
- * Where this adapter looks for its binaries unless told otherwise: the folders only root can
- * write on Linux. The legacy also looked in `/opt/homebrew/bin`, macOS's Homebrew folder, which its
- * user owns. The daemon runs what it finds here, and systemd does not exist on macOS.
+ * Where the systemd adapters look for their binaries unless told otherwise: the folders only root can write on Linux,
+ * and never PATH, since the daemon runs what it finds here and its PATH is operator-supplied.
  */
 const DEFAULT_BINARY_DIRECTORIES: readonly string[] = ["/usr/bin", "/bin", "/usr/local/bin"];
 
@@ -52,12 +51,10 @@ const SYSTEMCTL_MISSING =
  */
 const SYSTEMD_SCOPE_VARIABLES: readonly string[] = ["XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS"];
 
-/** What a systemd scope does: the kernel holds every cap, a group's slice holds caps, and nothing leaves a cgroup. */
+/** What a systemd scope does: the kernel holds every cap, and nothing leaves a cgroup. */
 const SYSTEMD_CAPABILITIES: ContainmentCapabilities = {
   enforcedCaps: [...CAP_NAMES, "memorySwapMax"],
-  hasGroupCaps: true,
   canLeave: false,
-  usage: "accounted",
 };
 
 interface Binaries {
@@ -287,4 +284,4 @@ export function createSystemdScopeAdapter(deps: SystemdScopesDeps): SeatScopes {
   };
 }
 
-export { DEFAULT_BINARY_DIRECTORIES, findBinaries, SYSTEMD_SCOPE_VARIABLES, USER_BUS_UNNAMED };
+export { DEFAULT_BINARY_DIRECTORIES, findBinaries, SYSTEMD_SCOPE_VARIABLES, searchPathOf, USER_BUS_UNNAMED };

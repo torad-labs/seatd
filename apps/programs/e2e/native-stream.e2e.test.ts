@@ -1,14 +1,10 @@
 import { expect, test } from "bun:test";
 import { cap } from "@seatd/program/capabilities";
-import { becomes } from "../../daemon/e2e/_real-daemon.ts";
 import { Endpoints } from "../src/adapters/sqlite/endpoints.sqlite.ts";
 import { WorkflowStore } from "../src/adapters/sqlite/workflows.sqlite.ts";
-import {
-  pollDaemonStreamBatch,
-  releaseDaemonStreams,
-  type StreamPollBatch,
-} from "../src/run/stream-observer.adapter.ts";
-import { cli, isolated, LIMIT_MS, snapshot } from "./_program-session.ts";
+import { pollDaemonStreamBatch, type StreamPollBatch } from "../src/run/stream-observer.adapter.ts";
+import { releaseDaemonStreams } from "../src/run/stream-subscription.adapter.ts";
+import { cli, finished, isolated, LIMIT_MS } from "./_program-session.ts";
 
 test(
   "an idle poll leaves the subscription open; uncommitted events repeat and reconnect exposes a gap",
@@ -23,7 +19,7 @@ test(
     const capability = cap.stream("jobs", { source: "daemon-events", events: ["spawned"] });
     const limit = { deadline: Date.now() + LIMIT_MS, signal: new AbortController().signal };
     const poll = (): Promise<StreamPollBatch> =>
-      pollDaemonStreamBatch(root, { run: "reader", capability, store, limit, shouldAutoSaveCursor: false });
+      pollDaemonStreamBatch(root, { run: "reader", capability, store, limit });
     const idle = await poll();
     expect(idle.observations).toEqual([]);
     expect((await daemon.host.spawn({ seat: "between", provider: "cat", workDir: home })).ok).toBe(true);
@@ -75,15 +71,7 @@ export default program({name:"timeline",caps:[feed,tail],requires:[
     const spawn = await daemon.host.spawn({ seat: "producer", provider: "cat", workDir: place.home });
     expect(spawn.ok).toBe(true);
     expect((await daemon.host.kill("producer")).ok).toBe(true);
-    const result = await becomes("program consumption of both events", async () => {
-      const state = await snapshot(daemon, id);
-      if (
-        (state.cut.phase === "closed" && state.cut.cleanup !== "pending") ||
-        state.endpoint.fault !== undefined
-      ) {
-        return state;
-      }
-    });
+    const result = await finished(daemon, id);
     expect(result.endpoint.fault).toBeUndefined();
     expect(result.cut.disposition).toBe("success");
     expect(result.cut.frontier?.consumed.map((row) => row.fact.id)).toEqual(["began", "ended"]);

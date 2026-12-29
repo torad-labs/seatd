@@ -45,14 +45,14 @@ function journalPathsOf(directory: string): JournalPaths {
 }
 
 /** Refuses relative paths, dot segments, control chars, symlinks, and non-sticky shared ancestors. */
-function verifyTrustedAncestors(directory: string): void {
+function verifyTrustedAncestors(directory: string, name: "events" | "stream-v2"): void {
   const parts = directory.slice(1).split("/");
   if (
     !directory.startsWith("/") ||
     UNSAFE_PATH.test(directory) ||
     parts.some((part) => part === "" || part === "." || part === "..")
   ) {
-    throw new Error("the stream-v2 directory must be an absolute path without empty, . or .. components");
+    throw new Error(`the ${name} directory must be an absolute path without empty, . or .. components`);
   }
   let parent = "";
   for (const part of parts.slice(0, -1)) {
@@ -65,14 +65,14 @@ function verifyTrustedAncestors(directory: string): void {
       (stat.uid !== 0 && stat.uid !== process.getuid?.()) ||
       (canOthersWrite && !isSticky)
     ) {
-      throw new Error("the stream-v2 directory must sit under real directories no other user can replace");
+      throw new Error(`the ${name} directory must sit under real directories no other user can replace`);
     }
   }
 }
 
 /** Verifies an existing journal directory is owned by this user alone with mode 0700 (no group/other bits). */
 function verifyExistingPrivateJournalDir(directory: string): JournalPaths {
-  verifyTrustedAncestors(directory);
+  verifyTrustedAncestors(directory, "stream-v2");
   const stat = lstatSync(directory, { throwIfNoEntry: false });
   if (stat === undefined) {
     throw new Error("there is no stream-v2 journal directory at that path");
@@ -86,7 +86,7 @@ function verifyExistingPrivateJournalDir(directory: string): JournalPaths {
 
 /** Creates a brand-new 0700 journal directory, failing if the path already exists. */
 function createPrivateJournalDir(directory: string): JournalPaths {
-  verifyTrustedAncestors(directory);
+  verifyTrustedAncestors(directory, "stream-v2");
   mkdirSync(directory, { mode: PRIVATE_DIR_MODE });
   try {
     chmodSync(directory, PRIVATE_DIR_MODE);
@@ -114,22 +114,6 @@ function writePrivateJsonAtomic(filePath: string, value: object | number, writin
   if (!written.ok) {
     throw new Error(`could not atomically persist ${filePath}: ${String(written.error.cause)}`);
   }
-}
-
-function writeIdentityReceiptSync(
-  identityFile: string,
-  identity: PipeIdentityMapping,
-  writing?: RecordWriting,
-): void {
-  writePrivateJsonAtomic(identityFile, identity, writing);
-}
-
-function writeWatermarksReceiptSync(
-  watermarksFile: string,
-  watermarks: Readonly<Record<string, PipeConsumerWatermark>>,
-  writing?: RecordWriting,
-): void {
-  writePrivateJsonAtomic(watermarksFile, watermarks, writing);
 }
 
 function readIdentityReceiptSync(identityFile: string): PipeIdentityMapping | undefined {
@@ -220,18 +204,12 @@ function readWatermarksReceiptSync(watermarksFile: string): Readonly<Record<stri
 export type { JournalPaths, RecordWriting };
 export {
   createPrivateJournalDir,
-  IDENTITY_FILE_NAME,
-  JOURNAL_FILE_NAME,
-  journalPathsOf,
   PRIVATE_DIR_MODE,
   PRIVATE_FILE_MODE,
   readIdentityReceiptSync,
   readWatermarksReceiptSync,
   verifyExistingPrivateJournalDir,
   verifyTrustedAncestors,
-  WATERMARKS_FILE_NAME,
-  writeIdentityReceiptSync,
   writePrivateJsonAtomic,
-  writeWatermarksReceiptSync,
   writingFor,
 };

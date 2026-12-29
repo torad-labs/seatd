@@ -3,10 +3,11 @@ import type { FileIdentity } from "./process-observation.types.ts";
 import { runtimeRolloutOf, runtimeSharingOf } from "./process-rollout.adapter.ts";
 import { neighboursOf, rememberSessionOf, workDirOf } from "./seat-neighbours.adapter.ts";
 import { isPresent } from "./transcript-bytes.adapter.ts";
+import { resolveDirectory } from "./transcript-files.ts";
 import {
-  createFileMatcher,
   createTranscriptLocator,
   type DayFoldersLayout,
+  findPinnedRollout,
   type SeatProcess,
   type TranscriptLookup,
 } from "./transcript-locator.adapter.ts";
@@ -20,23 +21,6 @@ import type {
 
 /** A pinned rollout never moves, so its path is remembered; this bounds the memory. */
 const ROLLOUT_PATH_CAP = 256;
-
-/** Hands the session on to be recorded. A failure to record it costs the lookup nothing: it is tried again next look. */
-function tellRunningSession(
-  deps: TranscriptAdapterDeps,
-  found: { readonly seat: SeatName; readonly sessionId: string; readonly process: SeatProcess },
-): void {
-  try {
-    deps.recordRunningSession?.(found.seat, found.sessionId, found.process);
-  } catch (error) {
-    // The recorder reports its own failures; locate never throws.
-    deps.logger?.warn("recording running session from rollout failed", {
-      seat: found.seat,
-      sessionId: found.sessionId,
-      error,
-    });
-  }
-}
 
 // The pump locates a transcript once a second per unconfirmed delivery, and finding a pinned rollout
 // walks every rollout on disk. The path of a session's rollout never changes once it exists.
@@ -57,7 +41,7 @@ function locatePinnedRollout(
     return known;
   }
   rolloutPaths.delete(key);
-  const found = state.locator.findPinnedRollout(layout, lookup);
+  const found = findPinnedRollout(layout, lookup);
   if (found !== undefined) {
     if (rolloutPaths.size >= ROLLOUT_PATH_CAP) {
       rolloutPaths.clear();
@@ -84,7 +68,7 @@ function couldHaveWritten(
     }
     const its = locatePinnedRollout(state, session.layout, session.lookup);
     if (its !== undefined) {
-      return createFileMatcher()(its, rollout.path);
+      return its === rollout.path || resolveDirectory(its) === resolveDirectory(rollout.path);
     }
   }
   return start !== undefined && state.locator.couldHaveBegun(rollout.path, start);
@@ -252,6 +236,23 @@ export function locateRollout(
     return undefined;
   }
   return rolloutOfStart(state, seat, { layout, lookup, own, isCurrent });
+}
+
+/** Hands the session on to be recorded. A failure to record it costs the lookup nothing: it is tried again next look. */
+export function tellRunningSession(
+  deps: TranscriptAdapterDeps,
+  found: { readonly seat: SeatName; readonly sessionId: string; readonly process: SeatProcess },
+): void {
+  try {
+    deps.recordRunningSession?.(found.seat, found.sessionId, found.process);
+  } catch (error) {
+    // The recorder reports its own failures; locate never throws.
+    deps.logger?.warn("recording running session failed", {
+      seat: found.seat,
+      sessionId: found.sessionId,
+      error,
+    });
+  }
 }
 
 /** The seat's running process; undefined when it has none, or it cannot be read. */

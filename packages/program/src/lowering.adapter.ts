@@ -1,7 +1,7 @@
 import ts from "typescript";
 import type { ConstructorScope } from "./constructor-scope.adapter.ts";
 import { constructors } from "./constructors.adapter.ts";
-import { type HelperScope, helperScope } from "./helper-scope.adapter.ts";
+import type { HelperScope } from "./helper-scope.adapter.ts";
 import { lower } from "./lower-branches.adapter.ts";
 import { fail, properties } from "./lower-expression.adapter.ts";
 import { signatureOf } from "./signature.adapter.ts";
@@ -182,20 +182,12 @@ function tagDeclaration(
     position,
   }: { name: string; arg: ts.Expression; tag: string | undefined; position: string },
 ): void {
-  const declaration =
-    (name === "on" &&
-      (ts.isObjectLiteralExpression(arg) ||
-        ts.isIdentifier(call.expression) ||
-        ctx.namespaces.has(call.expression.getText().split(".")[0] ?? ""))) ||
-    name === "reduce";
-  if (
-    tag !== undefined &&
-    tag !== "" &&
-    declaration &&
-    (name !== "reduce" ||
-      ts.isIdentifier(call.expression) ||
-      ctx.namespaces.has(call.expression.getText().split(".")[0] ?? ""))
-  ) {
+  const isSdkCall =
+    ts.isIdentifier(call.expression) || ctx.namespaces.has(call.expression.getText().split(".")[0] ?? "");
+  const isDeclaration =
+    ((name === "on" || name === "reduce") && isSdkCall) ||
+    (name === "on" && ts.isObjectLiteralExpression(arg));
+  if (tag !== undefined && isDeclaration) {
     const start = call.getStart();
     ctx.edits.push({ start, end: start, value: "({...(" });
     ctx.edits.push({
@@ -237,9 +229,9 @@ function planSource(
   file: string,
   options: {
     scope: ConstructorScope;
-    isModule?: boolean;
-    library?: HelperScope;
-    locations?: Map<string, string>;
+    isModule: boolean;
+    library: HelperScope;
+    locations: Map<string, string>;
     helpers: Readonly<Record<string, string>>;
   },
 ): (guard: string) => string {
@@ -247,23 +239,23 @@ function planSource(
   const source = options.scope.source(file);
   const { text } = source;
   const ctx: Context = {
-    library: options.library ?? helperScope(() => undefined),
+    library: options.library,
     helpers,
     aliases: new Map(),
     namespaces: new Set(),
     scope: options.scope,
-    isModule: options.isModule ?? false,
-    marker: options.locations?.get("@tag"),
+    isModule: options.isModule,
+    marker: options.locations.get("@tag"),
     sealed: new Set(),
     edits: [],
   };
   collect(source, ctx);
   function visit(node: ts.Node): void {
-    if (ts.isCallExpression(node) && options.locations) {
+    if (ts.isCallExpression(node)) {
       locate(node, ctx, options.locations);
-    }
-    if (ts.isCallExpression(node) && rewrite(node, ctx)) {
-      return;
+      if (rewrite(node, ctx)) {
+        return;
+      }
     }
     ts.forEachChild(node, visit);
   }

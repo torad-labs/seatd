@@ -27,7 +27,7 @@ const LEFT_BEHIND = ["nothing", "something"] as const;
 
 type LeftBehind = (typeof LEFT_BEHIND)[number];
 
-/** Looks enough to have ended a leader never seen in its scope, when there was a time limit on that. */
+/** Looks enough to end a leader never seen in its scope, were there a limit on how long it may take. */
 const MANY_LOOKS = 20;
 
 /** A pipe seat whose program moved, the host it runs on, and its launcher's connection. */

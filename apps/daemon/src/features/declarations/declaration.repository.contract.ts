@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test";
+import { seatNamed } from "#kernel/_seat-names.ts";
 import { parseSeatGroup } from "#kernel/seat-group.ts";
 import { parseWorkLabel } from "#kernel/work-label.ts";
-import { type CreateRepository, declarationFor, seatNamed, whole } from "./_declaration-contract-fixtures.ts";
+import { type CreateRepository, declarationFor, whole } from "./_declaration-contract-fixtures.ts";
 import { defineMarkTests } from "./declaration-marks.repository.contract.ts";
 
 function defineStoredRowTests(create: CreateRepository): void {

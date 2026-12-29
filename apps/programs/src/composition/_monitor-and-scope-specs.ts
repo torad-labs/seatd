@@ -1,6 +1,6 @@
 import { cap, scope } from "@seatd/program/capabilities";
 import { type CheckObjective, on, program, reduce, spec } from "@seatd/program/program";
-import { compileProgram } from "@seatd/program/reactions";
+import { compileProgram, type Endpoint, type Source } from "@seatd/program/reactions";
 import type { JsonObject } from "@seatd/protocol/json-value.types";
 import { PEER } from "../../e2e/_cluster-capabilities.ts";
 
@@ -20,6 +20,29 @@ const ISOLATE_SCRIPT = [
 interface CompiledPair {
   readonly plan: JsonObject;
   readonly objective: JsonObject;
+}
+
+function compiled(source: Source, objective: CheckObjective): CompiledPair {
+  return {
+    plan: JSON.parse(JSON.stringify(compileProgram(source, objective))),
+    objective: JSON.parse(JSON.stringify(objective)),
+  };
+}
+
+function isolateEndpoint(cwd: string, scriptPath: string): Endpoint {
+  return {
+    template: {
+      id: "builder",
+      cwd,
+      workspace: "isolated",
+      argv: [process.execPath, scriptPath],
+      adapter: "isolate",
+    },
+    catalog: { adapter: "isolate", revision: "1" },
+    actions: ["build"],
+    cleanupMs: CLEANUP_MS,
+    confinement: { provider: "isolate", profile: "test", hasBrokerFd: true },
+  };
 }
 
 function buildStreamSpec(cwd: string): CompiledPair {
@@ -62,30 +85,14 @@ function buildStreamSpec(cwd: string): CompiledPair {
       on({ id: "s1", when: "terminal.ok" }, ({ stop }) => stop("success")),
     ],
   });
-  return {
-    plan: JSON.parse(JSON.stringify(compileProgram(source, objective))),
-    objective: JSON.parse(JSON.stringify(objective)),
-  };
+  return compiled(source, objective);
 }
 
 function buildIsolateOnExpireSpec(cwd: string, scriptPath: string): CompiledPair {
-  const endpoint = {
-    template: {
-      id: "builder",
-      cwd,
-      workspace: "isolated" as const,
-      argv: [process.execPath, scriptPath],
-      adapter: "isolate",
-    },
-    catalog: { adapter: "isolate", revision: "1" },
-    actions: ["build"],
-    cleanupMs: CLEANUP_MS,
-    confinement: { provider: "isolate" as const, profile: "test", hasBrokerFd: true },
-  };
   const objective: CheckObjective = {
     action: "build",
     timeoutMs: TIMEOUT_MS,
-    endpoint,
+    endpoint: isolateEndpoint(cwd, scriptPath),
     contract: spec({
       scope: "b5-single",
       limit: 2,
@@ -113,31 +120,15 @@ function buildIsolateOnExpireSpec(cwd: string, scriptPath: string): CompiledPair
       on({ id: "s2", when: "build.ok" }, ({ stop }) => stop("success")),
     ],
   });
-  return {
-    plan: JSON.parse(JSON.stringify(compileProgram(source, objective))),
-    objective: JSON.parse(JSON.stringify(objective)),
-  };
+  return compiled(source, objective);
 }
 
 function buildIsolateKeyedSpec(cwd: string, scriptPath: string): CompiledPair {
   const scopes = [scope.keyed("rev", { keyField: "rev", policy: "replace-by-key", events: ["rev.push"] })];
-  const endpoint = {
-    template: {
-      id: "builder",
-      cwd,
-      workspace: "isolated" as const,
-      argv: [process.execPath, scriptPath],
-      adapter: "isolate",
-    },
-    catalog: { adapter: "isolate", revision: "1" },
-    actions: ["build"],
-    cleanupMs: CLEANUP_MS,
-    confinement: { provider: "isolate" as const, profile: "test", hasBrokerFd: true },
-  };
   const objective: CheckObjective = {
     action: "build",
     timeoutMs: TIMEOUT_MS,
-    endpoint,
+    endpoint: isolateEndpoint(cwd, scriptPath),
     scopes,
     contract: spec({
       scope: "b11",
@@ -169,10 +160,7 @@ function buildIsolateKeyedSpec(cwd: string, scriptPath: string): CompiledPair {
       on({ id: "s2", when: "build.ok" }, ({ stop }) => stop("success")),
     ],
   });
-  return {
-    plan: JSON.parse(JSON.stringify(compileProgram(source, objective))),
-    objective: JSON.parse(JSON.stringify(objective)),
-  };
+  return compiled(source, objective);
 }
 
 function buildFailingOnExitSpec(cwd: string): CompiledPair {
@@ -217,10 +205,7 @@ function buildFailingOnExitSpec(cwd: string): CompiledPair {
       on({ id: "s1", when: "terminal.ok" }, ({ stop }) => stop("success")),
     ],
   });
-  return {
-    plan: JSON.parse(JSON.stringify(compileProgram(source, objective))),
-    objective: JSON.parse(JSON.stringify(objective)),
-  };
+  return compiled(source, objective);
 }
 
 function buildSharedServiceSpec(cwd: string, ledger: string): CompiledPair {
@@ -264,10 +249,7 @@ function buildSharedServiceSpec(cwd: string, ledger: string): CompiledPair {
       on({ id: "s1", when: "build.compiled" }, ({ stop }) => stop("success")),
     ],
   });
-  return {
-    plan: JSON.parse(JSON.stringify(compileProgram(source, objective))),
-    objective: JSON.parse(JSON.stringify(objective)),
-  };
+  return compiled(source, objective);
 }
 
 export {

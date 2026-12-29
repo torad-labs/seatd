@@ -73,13 +73,12 @@ describe("an outbound queue", () => {
     queue.finish();
     const emptied = queue.whenEmpty();
     expect(socket.isEnded).toBe(false);
-    expect(queue.unsentBytes()).toBe(FRAME_BYTES - SECOND);
+    expect(socket.written).toEqual([...frameOf(FIRST), SECOND, SECOND]);
     socket.room = FRAME_BYTES;
     queue.drained();
     await emptied;
     expect(socket.isEnded).toBe(true);
     expect(socket.written).toEqual(framesOf([FIRST, SECOND]));
-    expect(queue.unsentBytes()).toBe(0);
   });
 
   test("clear preserves the partial frame but a later close drops even partial and live output", async () => {
@@ -90,7 +89,6 @@ describe("an outbound queue", () => {
     const emptied = queue.whenEmpty();
     queue.clear();
     await emptied;
-    expect(queue.unsentBytes()).toBe(FRAME_BYTES - 1);
     queue.send(frameOf(THIRD));
     socket.room = Number.MAX_SAFE_INTEGER;
     queue.drained();
@@ -99,11 +97,13 @@ describe("an outbound queue", () => {
     queue.send(frameOf(FOURTH));
     queue.sendLive(TERMINAL_A, frameOf(FIFTH));
     const pending = queue.whenEmpty();
-    expect(queue.unsentBytes()).toBe(TWO_FRAMES - 1);
+    const takenBeforeClose = [...framesOf([FIRST, THIRD]), FOURTH];
+    expect(socket.written).toEqual(takenBeforeClose);
     queue.closed();
     await pending;
-    expect(queue.unsentBytes()).toBe(0);
-    expect(queue.activeLiveTerminalCount()).toBe(0);
+    socket.room = Number.MAX_SAFE_INTEGER;
+    queue.drained();
+    expect(socket.written).toEqual(takenBeforeClose);
     await queue.whenEmpty();
   });
 });
@@ -124,28 +124,29 @@ describe("an outbound queue's lazy frames", () => {
     queue.sendLazily(lazy);
     queue.send(frameOf(LAST));
     expect(made).toBe(0);
-    expect(queue.unsentBytes()).toBe(FRAME_BYTES + FRAME_BYTES);
+    expect(queue.controlUnsentBytes()).toBe(FRAME_BYTES + FRAME_BYTES);
     socket.room = FRAME_BYTES + FRAME_BYTES;
     queue.drained();
     // The socket refused the second lazy frame whole. Take it in two parts before the last control frame.
     expect(made).toBe(SECOND);
-    expect(queue.unsentBytes()).toBe(TWO_FRAMES);
+    expect(queue.controlUnsentBytes()).toBe(TWO_FRAMES);
     socket.room = 1;
     queue.drained();
     expect(made).toBe(SECOND);
-    expect(queue.unsentBytes()).toBe(TWO_FRAMES - 1);
+    // The rest of a frame the socket took in part is no longer a waiting control frame.
+    expect(queue.controlUnsentBytes()).toBe(FRAME_BYTES);
     socket.room = FRAME_BYTES - 1;
     queue.drained();
-    expect(queue.unsentBytes()).toBe(TWO_FRAMES);
+    expect(queue.controlUnsentBytes()).toBe(TWO_FRAMES);
     socket.room = Number.MAX_SAFE_INTEGER;
     queue.drained();
     expect(socket.written).toEqual(framesOf([NOTHING, FIRST, SECOND, THIRD, LAST]));
-    expect(queue.unsentBytes()).toBe(0);
+    expect(queue.controlUnsentBytes()).toBe(0);
   });
 });
 
 describe("flood isolation", () => {
-  test("flood eviction, repeat notices and terminal removal never touch another terminal's live queue, and output after an exit never evicts it", () => {
+  test("flood eviction, repeat notices and terminal removal never touch another terminal's live queue, and output after an exit never evicts it", async () => {
     const socket = fakeSocket(0);
     const notices: TerminalFloodNotice[] = [];
     const queue = createOutboundQueue(socket.transport, {
@@ -160,12 +161,9 @@ describe("flood isolation", () => {
     queue.sendLive(TERMINAL_A, frameOf(THIRD));
     queue.sendLive(TERMINAL_A, frameOf(FOURTH));
     expect(notices).toEqual([{ terminalId: TERMINAL_A, droppedBytes: FRAME_BYTES }]);
-    expect(queue.terminalUnsentBytes(TERMINAL_A)).toBe(TWO_FRAMES);
-    expect(queue.terminalUnsentBytes(TERMINAL_B)).toBe(FRAME_BYTES);
     socket.room = Number.MAX_SAFE_INTEGER;
     queue.drained();
     expect(socket.written).toEqual(framesOf([THIRD, FOURTH, LAST]));
-    expect(queue.activeLiveTerminalCount()).toBe(0);
     socket.room = 0;
     queue.sendLive(TERMINAL_A, frameOf(FIRST));
     queue.sendLive(TERMINAL_A, frameOf(SECOND));
@@ -173,8 +171,6 @@ describe("flood isolation", () => {
     expect(notices).toHaveLength(2);
     queue.sendLive(TERMINAL_B, frameOf(SECOND));
     expect(queue.dropTerminal(TERMINAL_A)).toBe(TWO_FRAMES);
-    expect(queue.terminalUnsentBytes(TERMINAL_A)).toBe(0);
-    expect(queue.activeLiveTerminalCount()).toBe(1);
     socket.room = Number.MAX_SAFE_INTEGER;
     queue.drained();
     expect(socket.written).toEqual(framesOf([THIRD, FOURTH, LAST, SECOND]));
@@ -184,17 +180,16 @@ describe("flood isolation", () => {
     expect(queue.appendExit(TERMINAL_A, frameOf(LAST))).toBe(true);
     for (const fill of [SECOND, THIRD, FOURTH]) {
       queue.sendLive(TERMINAL_A, frameOf(fill));
-      expect(queue.terminalUnsentBytes(TERMINAL_A)).toBe(TWO_FRAMES);
     }
     socket.room = Number.MAX_SAFE_INTEGER;
     queue.drained();
     expect(socket.written).toEqual(framesOf([LAST, FOURTH]));
-    expect(queue.unsentBytes()).toBe(0);
+    await queue.whenEmpty();
   });
 });
 
 describe("fair round-robin and terminal cleanup", () => {
-  test("drains concurrent terminals in fair round-robin turns bounded by the quantum", () => {
+  test("drains concurrent terminals in fair round-robin turns bounded by the quantum", async () => {
     const socket = fakeSocket(0);
     const queue = createOutboundQueue(socket.transport, { roundRobinQuantumBytes: FRAME_BYTES });
     queue.sendLive(TERMINAL_A, frameOf(FIRST));
@@ -207,7 +202,7 @@ describe("fair round-robin and terminal cleanup", () => {
     socket.room = Number.MAX_SAFE_INTEGER;
     queue.drained();
     expect(socket.written).toEqual(framesOf([CONTROL_FILL, FIRST, FOURTH, SECOND, FIFTH, THIRD, SIXTH]));
-    expect(queue.activeLiveTerminalCount()).toBe(0);
+    await queue.whenEmpty();
   });
 
   test("rotates to the next terminal after a partial live frame finishes", () => {
@@ -240,7 +235,7 @@ describe("an outbound queue's end", () => {
     await emptied;
     expect(socket.isDestroyed).toBe(true);
     expect(errors).toHaveLength(1);
-    expect(queue.unsentBytes()).toBe(0);
+    expect(queue.controlUnsentBytes()).toBe(0);
     await queue.whenEmpty();
     socket.isGone = false;
     socket.room = Number.MAX_SAFE_INTEGER;

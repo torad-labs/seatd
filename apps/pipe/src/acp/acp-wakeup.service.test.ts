@@ -6,16 +6,10 @@ import type { JsonRecord } from "./acp.types.ts";
 import { recordField, stringField } from "./acp-json.policy.ts";
 import { runAcpSession } from "./acp-session.service.ts";
 
-/*
- * End-to-end pure session tests for reactive between-turn support on `seatd-pipe --agy`:
- * - Path B: what `agy` says between turns, and the context size it tells;
- * - The backgrounded-`run_command` flows live in `acp-wakeup-background-labels.test.ts`.
- */
-
 const LIVE_USED = 45_000;
 const FAST_IDLE_MS = 25;
 
-test("Path B: what agy says between turns is a turn of its own on Desktop, and the context size it tells is taken", async () => {
+test("what agy says between turns is a turn of its own on Desktop, and the context size it tells is taken", async () => {
   const agy = createFakeAgy((method) => {
     if (method === "open") {
       return { kind: "result", result: ROSTER_RESULT };

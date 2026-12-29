@@ -1,22 +1,7 @@
 import { expect, test } from "bun:test";
-import type { AdapterFact } from "@seatd/protocol/pipe-interfaces.types";
-import { isObject } from "@seatd/protocol/pipe-interfaces-catalog";
+import { findFact, hostAct, receiptOf } from "./_agent-turn-host.ts";
 import { createAgentTurnAdapter } from "./agent-turn-adapter.service.ts";
 import { claudeStreamAdapter } from "./claude-stream-adapter.service.ts";
-import type { PipeDriver } from "./pipe-adapter.port.ts";
-import type { DriverResult } from "./pipe-adapter.types.ts";
-
-function findFact(facts: readonly AdapterFact[], name: string): AdapterFact | undefined {
-  return facts.find((fact) => fact.name === name);
-}
-
-function receiptOf(fact: AdapterFact | undefined): Record<string, unknown> {
-  const receipt = fact?.payload.receipt;
-  if (!isObject(receipt)) {
-    throw new Error("expected receipt object on application fact");
-  }
-  return receipt;
-}
 
 const CODEX_INIT_LINE = '{"type":"system","subtype":"init","model":"codex-5","session_id":"codex-ckpt-9"}\n';
 const CODEX_OPEN_LINE =
@@ -39,18 +24,8 @@ const CLAUDE_STEERED_LINES =
 const CLAUDE_CANCEL_LINE =
   '{"type":"result","subtype":"error_during_execution","is_error":true,"result":"Interrupted","usage":{"input_tokens":20,"output_tokens":2}}\n';
 
-/** What the host asks of `driver` in its first generation. */
-function hostAct(
-  driver: PipeDriver,
-  action: Pick<Parameters<PipeDriver["act"]>[0], "id" | "name" | "payload">,
-): Promise<DriverResult> {
-  return driver.act({ generation: 1, actor: "host", ...action });
-}
-
 test("Codex stream session correlates prompt, provenance, tool, steer fencing, and receipt", async () => {
-  const adapter = createAgentTurnAdapter(claudeStreamAdapter("host", "codex"), {
-    checkpoint: "codex-ckpt-9",
-  });
+  const adapter = createAgentTurnAdapter(claudeStreamAdapter("host", "codex"));
   await adapter.driver.initialize(1);
   await adapter.driver.receive({ generation: 1, chunk: CODEX_INIT_LINE });
 
@@ -71,7 +46,6 @@ test("Codex stream session correlates prompt, provenance, tool, steer fencing, a
   expect(findFact(opened.facts, "turn.started")?.payload).toMatchObject({
     id: "act-codex-1",
     model: "codex-5",
-    checkpoint: "codex-ckpt-9",
   });
   expect(findFact(opened.facts, "turn.tool")?.payload.tool).toBe("bash");
 
@@ -103,45 +77,31 @@ test("Codex stream session correlates prompt, provenance, tool, steer fencing, a
   expect(receipt.usage).toEqual({ quantity: 60, unit: "tokens", measurement: "tokens" });
 });
 
-function switchModel(driver: PipeDriver): Promise<DriverResult> {
-  return driver.act({
-    generation: 1,
+test("Claude-stream session supports targeted steer, cancelTurn without killing seat, and refuses hijack", async () => {
+  const adapter = createAgentTurnAdapter(claudeStreamAdapter("host", "claude-stream"));
+  await adapter.driver.initialize(1);
+
+  const hijack = await hostAct(adapter.driver, {
     id: "hijack-1",
-    actor: "host",
     name: "switchModel",
     payload: { model: "x" },
   });
-}
+  expect(hijack.outcome).toBe("refused");
 
-test("Claude-stream session supports targeted steer, cancelTurn without killing seat, and refuses hijack", async () => {
-  const adapter = createAgentTurnAdapter(claudeStreamAdapter("host", "claude-stream"), {
-    model: "claude-opus",
-    checkpoint: "ckpt-claude-1",
-  });
-  await adapter.driver.initialize(1);
-
-  expect((await switchModel(adapter.driver)).outcome).toBe("refused");
-
-  await adapter.driver.act({
-    generation: 1,
+  await hostAct(adapter.driver, {
     id: "act-claude-1",
-    actor: "host",
     name: "prompt",
     payload: { brief: "Draft" },
   });
   await adapter.driver.receive({ generation: 1, chunk: CLAUDE_OPEN_LINE });
 
-  const steer = await adapter.driver.act({
-    generation: 1,
+  const steer = await hostAct(adapter.driver, {
     id: "st-1",
-    actor: "host",
     name: "steer",
     payload: { turnActionId: "act-claude-1", guidance: "Be concise" },
   });
-  const cancel = await adapter.driver.act({
-    generation: 1,
+  const cancel = await hostAct(adapter.driver, {
     id: "cancel-1",
-    actor: "host",
     name: "cancelTurn",
     payload: { turnActionId: "act-claude-1", reason: "user requested stop" },
   });
@@ -162,10 +122,8 @@ test("Claude-stream session supports targeted steer, cancelTurn without killing 
     lastSteer: { action: "st-1", actor: "host" },
     usage: { quantity: 33 },
   });
-  const next = await adapter.driver.act({
-    generation: 1,
+  const next = await hostAct(adapter.driver, {
     id: "act-claude-2",
-    actor: "host",
     name: "prompt",
     payload: { brief: "Next" },
   });

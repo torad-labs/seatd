@@ -38,17 +38,12 @@ function configEntryOf(server: AcpMcpServer): JsonRecord {
   return { command: server.command, args: [...server.args], env: recordOfPairs(server.env) };
 }
 
-/** The name `agy` is given for the server Desktop calls `serverName`, and so the one its tools are called under. */
-function agyServerNameOf(serverName: string): string {
-  return agyCatalogNameOf(serverName);
-}
-
 /** The `mcp_config.json` that registers `servers` with `agy`, the last of two with one name standing. */
 function agyMcpConfigOf(servers: readonly AcpMcpServer[]): JsonRecord {
   return {
     mcpServers: Object.fromEntries(
       servers
-        .map((server) => ({ name: agyServerNameOf(server.name), entry: configEntryOf(server) }))
+        .map((server) => ({ name: agyCatalogNameOf(server.name), entry: configEntryOf(server) }))
         .sort(byName)
         .map(({ name, entry }) => [name, entry]),
     ),
@@ -84,4 +79,4 @@ function isFolderOwnerDead(
   return scope === "rebooted";
 }
 
-export { agyMcpConfigOf, agyServerNameOf, folderOwnerJsonOf, isFolderOwnerDead };
+export { agyMcpConfigOf, folderOwnerJsonOf, isFolderOwnerDead };

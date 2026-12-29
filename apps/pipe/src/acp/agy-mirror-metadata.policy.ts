@@ -74,11 +74,11 @@ function stripAgyUserRequest(content: string): string {
 }
 
 /** Maps an `agy` step model id (e.g. `gemini-4-neon-xhigh`) to Desktop's model picker name. */
-function desktopModelFromAgyStep(rawModel: string | undefined, prefix: string = MODEL_PREFIX): string {
+function desktopModelFromAgyStep(rawModel: string | undefined): string {
   if (rawModel === undefined || rawModel.trim().length === 0) {
-    return `${prefix}default`;
+    return `${MODEL_PREFIX}default`;
   }
-  return desktopModelOf(rawModel.trim().replace(EFFORT_SUFFIX_PATTERN, ""), prefix);
+  return desktopModelOf(rawModel.trim().replace(EFFORT_SUFFIX_PATTERN, ""));
 }
 
 /** Returns the epoch-ms timestamp of the latest timestamped record in a Claude JSONL transcript. */

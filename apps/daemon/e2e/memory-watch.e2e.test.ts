@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, test } from "@seatd/host/_seated-tests";
 import { createHostFactsMemory } from "@seatd/host/host-facts.memory";
 import type { HostFacts } from "@seatd/host/host-facts.port";
-import { runSeatd } from "../../cli/src/cli/seatd-run.service.ts";
 import { createCleanups } from "./_cleanups.ts";
+import { type CliRun, startCli } from "./_cli-in-process.ts";
 import { type BootedDaemon, drive, unwrap } from "./_harness.ts";
 
 /*
@@ -51,40 +51,6 @@ function machineWith(availableBytes: number | undefined): Machine {
     }),
   };
   return machine;
-}
-
-interface CliRun {
-  readonly lines: string[];
-  readonly errors: string[];
-  readonly code: Promise<number>;
-  closeStdin(): void;
-}
-
-function startCli(daemon: BootedDaemon, argv: readonly string[]): CliRun {
-  const lines: string[] = [];
-  const errors: string[] = [];
-  const stdin = Promise.withResolvers<string>();
-  const code = runSeatd({
-    argv,
-    environment: {
-      env: Object.fromEntries([
-        ["SEATD_ROOT", daemon.home.rootDir],
-        ["HOME", daemon.home.rootDir],
-      ]),
-      cwd: daemon.home.rootDir,
-      isStdinTty: false,
-      output: {
-        out: (line: string): void => {
-          lines.push(...line.split("\n").filter((part) => part.length > 0));
-        },
-        err: (line: string): void => {
-          errors.push(line);
-        },
-      },
-      readStdin: (): Promise<string> => stdin.promise,
-    },
-  });
-  return { lines, errors, code, closeStdin: (): void => stdin.resolve("") };
 }
 
 /** Resolves once the run printed `events` event lines after its acknowledgement. */

@@ -42,9 +42,6 @@ class WorkspacePromptSequence {
   }
   /** Return only the independent suffix, including a fresh byte after a genuine bare Escape. */
   accept(bytes: Uint8Array): Uint8Array {
-    if (!this.hasPendingInput) {
-      return bytes;
-    }
     for (let index = 0; index < bytes.length; index += 1) {
       const kind = this.acceptByte(bytes[index] ?? 0);
       if (kind !== undefined) {

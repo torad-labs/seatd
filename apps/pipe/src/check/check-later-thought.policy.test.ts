@@ -1,12 +1,21 @@
 import { expect, test } from "bun:test";
-import { given, readStep, type Step, stepEnded, stepStarted, thought, toldOf } from "./_check-agy-records.ts";
-import { readAgentChecks } from "./check-data.policy.ts";
-import type { AgentCheck } from "./check-data.types.ts";
-import builtIn from "./check-defaults.json" with { type: "json" };
+import {
+  CHECK,
+  FIRST,
+  given,
+  LATER,
+  readStep,
+  type Step,
+  sent,
+  stepEnded,
+  stepStarted,
+  thought,
+  toldOf,
+} from "./_check-agy-records.ts";
 import { answerQuestion } from "./check-questions.policy.ts";
 import type { QuestionResult } from "./check-result.types.ts";
 import { NOTHING_SENT } from "./check-send.service.ts";
-import type { Observation, SentMessage } from "./check-timeline.types.ts";
+import type { Observation } from "./check-timeline.types.ts";
 
 /*
  * A message sent while the agent waits on its background command can find the agent in a thought, a model step that
@@ -17,9 +26,6 @@ import type { Observation, SentMessage } from "./check-timeline.types.ts";
  * given.
  */
 
-const CHECK: AgentCheck = readCheck(readAgentChecks({ builtIn, profiles: undefined }).checks.antigravity);
-const FIRST: SentMessage = { label: "the first message", uuid: "u-first", marker: "m-first", reply: "DONE" };
-const LATER: SentMessage = { label: "the later message", uuid: "u-later", marker: "m-later", reply: "PONG" };
 const BACKGROUND: Step = { index: 2, command: "sleep 45" };
 const NEXT: Step = { index: 6, command: "sleep 6" };
 const THOUGHT_INDEX = 4;
@@ -48,17 +54,6 @@ const OVER = { ms: 1000 };
 const LATE_MS: number = CHECK.bounds.afterStepMs + OVER.ms;
 const HELD_MS: number = CHECK.bounds.readAfterUpdateMs + OVER.ms;
 const READ_NAME = 'read after the agent\'s "PLANNER_RESPONSE" ended';
-
-function readCheck(check: AgentCheck | undefined): AgentCheck {
-  if (check === undefined) {
-    throw new Error("the shipped check did not read");
-  }
-  return check;
-}
-
-function sent(at: number, message: SentMessage): Observation {
-  return { at, source: "desktopIn", record: { type: "user", uuid: message.uuid } };
-}
 
 /** The background command and the thought after it, the message given at `givenAt`, and what came `after`. */
 function answerOf(givenAt: number, after: readonly Observation[]): QuestionResult {

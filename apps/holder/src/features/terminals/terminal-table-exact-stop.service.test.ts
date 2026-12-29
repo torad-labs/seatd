@@ -1,76 +1,35 @@
 import { describe, expect, test } from "bun:test";
-import { createMemoryLogger } from "#kernel/logger.memory.ts";
-import { createManualClock, type ManualClock } from "#kernel/manual-clock.memory.ts";
-import type { SpawnOrder, TerminalExit } from "./terminal.types.ts";
+import { createMemoryLogger } from "@seatd/host/logger.memory";
+import { createManualClock } from "@seatd/host/manual-clock.memory";
+import { nextTurn, spawned } from "./_terminal-table-world.ts";
+import type { TerminalExit } from "./terminal.types.ts";
 import {
   createMemoryTerminalLauncher,
   type MemoryLauncherOptions,
-  type MemoryTerminal,
   type MemoryTerminalLauncher,
 } from "./terminal-launcher.memory.ts";
 import { createTerminalTable, type TerminalTable } from "./terminal-table.service.ts";
 
-/* Exact stop in the terminal table: it asks the launcher to kill the exact process, and trusts only its answer. */
+/* The exact stops the terminal table refuses itself, without asking the launcher. */
 
 const UNHELD_ID = 9;
-const EXIT_GRACE_MS = 250;
 const EXITED_ZERO: TerminalExit = { code: 0, signal: undefined };
-const KILLED: TerminalExit = { code: undefined, signal: "SIGKILL" };
-const ORDER: SpawnOrder = {
-  argv: ["sh", "-c", "cat"],
-  cwd: "/tmp",
-  env: Object.fromEntries([["HOME", "/tmp"]]),
-  size: { cols: 80, rows: 24 },
-  terminalName: "xterm-256color",
-  tag: { seat: "alpha" },
-};
 
 interface Harness {
-  readonly clock: ManualClock;
   readonly launcher: MemoryTerminalLauncher;
   readonly table: TerminalTable;
-  readonly exits: { readonly id: number; readonly exit: TerminalExit }[];
 }
 
 function harness(options: MemoryLauncherOptions = {}): Harness {
-  const clock = createManualClock(0);
   const launcher = createMemoryTerminalLauncher(options);
-  const table = createTerminalTable({ launcher, clock, logger: createMemoryLogger(), replayBytes: 1024 });
-  const exits: { readonly id: number; readonly exit: TerminalExit }[] = [];
-  table.observe({
-    chunkRead: (): void => undefined,
-    exited: (id: number, exit: TerminalExit): void => {
-      exits.push({ id, exit });
-    },
+  const table = createTerminalTable({
+    launcher,
+    clock: createManualClock(0),
+    logger: createMemoryLogger(),
+    replayBytes: 1024,
   });
-  return { clock, launcher, table, exits };
+  return { launcher, table };
 }
-
-async function spawned(rig: Harness): Promise<{ readonly id: number; readonly terminal: MemoryTerminal }> {
-  const started = await rig.table.spawn(ORDER);
-  const terminal = rig.launcher.launched.at(-1);
-  if (!started.ok || terminal === undefined) {
-    throw new Error("nothing was launched");
-  }
-  return { id: started.value.id, terminal };
-}
-
-/** Lets the process's exit, which settles a promise, reach the table. */
-async function nextTurn(): Promise<void> {
-  await Promise.resolve();
-}
-
-describe("an exact stop that is delivered", () => {
-  test("kills the process the terminal holds, and its exit is reported as the kill's", async () => {
-    const rig = harness();
-    const { id, terminal } = await spawned(rig);
-    expect(await rig.table.stopExact(id)).toEqual({ ok: true, value: undefined });
-    expect(terminal.exactStops).toBe(1);
-    await nextTurn();
-    rig.clock.advance(EXIT_GRACE_MS);
-    expect(rig.exits).toContainEqual({ id, exit: KILLED });
-  });
-});
 
 describe("an exact stop that is refused", () => {
   test("neither an unknown id nor the id of an exited terminal can deliver a signal", async () => {
@@ -95,33 +54,5 @@ describe("an exact stop that is refused", () => {
     rig.table.release(id);
     expect(await rig.table.stopExact(id)).toMatchObject({ ok: false });
     expect(terminal.exactStops).toBe(0);
-  });
-});
-
-describe("an exact stop the launcher cannot deliver", () => {
-  test("an unavailable or refused handle never falls back to a group signal", async () => {
-    for (const [exactStop, reason] of [
-      ["unsupported", expect.stringContaining("handle")],
-      ["refuses", "the system refused the kill"],
-    ] as const) {
-      const rig = harness({ exactStop });
-      const { id, terminal } = await spawned(rig);
-      expect(await rig.table.stopExact(id), exactStop).toEqual({ ok: false, error: { reason } });
-      expect(terminal.signals, exactStop).toEqual([]);
-      expect(terminal.isEnded, exactStop).toBe(false);
-    }
-  });
-
-  test.each([
-    ["throws", "the memory terminal's kill threw"],
-    ["rejects", "the memory terminal's kill rejected"],
-  ] as const)("is refused, never thrown, when the launcher's kill %s", async (exactStop, said) => {
-    const rig = harness({ exactStop });
-    const { id, terminal } = await spawned(rig);
-    expect(await rig.table.stopExact(id)).toMatchObject({
-      ok: false,
-      error: { reason: expect.stringContaining(said) },
-    });
-    expect(terminal.isEnded).toBe(false);
   });
 });

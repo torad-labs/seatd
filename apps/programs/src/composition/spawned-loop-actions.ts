@@ -1,4 +1,5 @@
 import type { ProgramPlan } from "@seatd/program/reactions";
+import { messageOf } from "@seatd/protocol/thrown-error";
 import type { SpawnedLoopKind, SpawnedLoopRecord } from "../adapters/sqlite/spawned-loops.sqlite.ts";
 import type { Receipt, Request } from "../run/reactions.types.ts";
 import { IDENTIFIER } from "./program-router.ts";
@@ -12,7 +13,6 @@ import {
   buildSubprogramReceipt,
   compileSubprogramProposal,
   decodeRequestArguments,
-  errorReasonOf,
   readStringField,
   resolveChildRunId,
 } from "./spawned-loop-proposal.ts";
@@ -143,7 +143,7 @@ function compileAndAdmitSubprogram(
     wakeKey: options.wakeKey,
     wakeEvent: options.wakeEvent,
     compiled,
-  }).record;
+  });
 }
 
 async function executeSyncRunAction(
@@ -175,7 +175,7 @@ async function executeSyncRunAction(
     });
     const receipt = buildSubprogramReceipt(options.request, "subprogramFailed", {
       childRunId,
-      fields: { childRunId, reason: errorReasonOf(error) },
+      fields: { childRunId, reason: messageOf(error) },
     });
     return commitReceipt(ctx, parentRun, { request: options.request, receipt });
   }
@@ -236,7 +236,7 @@ function executeSpawnLoopAction(
     });
     const receipt = buildSubprogramReceipt(options.request, "loopSpawnFailed", {
       childRunId,
-      fields: { childRunId, reason: errorReasonOf(error) },
+      fields: { childRunId, reason: messageOf(error) },
     });
     return commitReceipt(ctx, parentRun, { request: options.request, receipt });
   }
@@ -281,7 +281,6 @@ async function executeCancelLoopAction(
   if (existing !== undefined) {
     await closeLoopSubtree(ctx, childRunId, {
       signal: options.signal,
-      finalState: "cancelled",
       shouldIncludeRoot: true,
     });
   }
@@ -293,4 +292,4 @@ async function executeCancelLoopAction(
 }
 
 export type { LoopActionExecutor };
-export { executeCancelLoopAction, executeSpawnLoopAction, executeSyncRunAction };
+export { executeCancelLoopAction, executeSpawnLoopAction, executeSyncRunAction, startBackgroundLoop };

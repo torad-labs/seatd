@@ -1,10 +1,10 @@
 import { afterAll, expect, test } from "bun:test";
-import { decodeOutputFrameBytes } from "@seatd/protocol/pipe-stream";
 import type { PipeStreamV2Descriptor, PipeStreamV2Frame } from "@seatd/protocol/pipe-stream.types";
 import { ownGroup } from "../acp/_acp-launch-witness-scene.ts";
 import { endOwned, ownFolder, waitFor } from "../acp/_acp-owned-processes.ts";
 import { openPipeJournalReader } from "../adapters/host-files/pipe-journal-reader.adapter.ts";
 import { realPathOf } from "../adapters/host-files/real-path.adapter.ts";
+import { outputBytesOf } from "../stream/_recorded-output.ts";
 
 /*
  * What a recorded program meets when the terminal or the pipe its launcher writes to has closed. A program that
@@ -122,13 +122,7 @@ function recordIn(home: string): readonly PipeStreamV2Frame[] {
 }
 
 function saidOn(frames: readonly PipeStreamV2Frame[], descriptor: PipeStreamV2Descriptor): string {
-  const pieces = frames.flatMap((frame) => {
-    if (frame.kind === "output" && frame.descriptor === descriptor) {
-      return [decodeOutputFrameBytes(frame)];
-    }
-    return [];
-  });
-  return new TextDecoder().decode(Bun.concatArrayBuffers(pieces));
+  return new TextDecoder().decode(outputBytesOf(frames, descriptor));
 }
 
 /** What the record says it lacks of the program's output. The closed terminal may be the launcher's stdin too. */

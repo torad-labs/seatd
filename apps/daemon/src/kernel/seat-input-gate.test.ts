@@ -1,17 +1,9 @@
 import { expect, test } from "bun:test";
+import { seatNamed } from "./_seat-names.ts";
 import { createSeatInputGate } from "./seat-input-gate.ts";
-import { parseSeatName, type SeatName } from "./seat-name.ts";
 
-function seatName(raw: string): SeatName {
-  const parsed = parseSeatName(raw);
-  if (!parsed.ok) {
-    throw new Error(`bad seat name ${raw}`);
-  }
-  return parsed.value;
-}
-
-const firstSeat = seatName("builder-a");
-const otherSeat = seatName("builder-b");
+const firstSeat = seatNamed("builder-a");
+const otherSeat = seatNamed("builder-b");
 
 test("a busy seat queues every writer in order while another seat drains and accepts immediate input", async () => {
   const gate = createSeatInputGate();

@@ -159,11 +159,7 @@ function takeNextControl(
   if (list === undefined) {
     return undefined;
   }
-  while (list.length > 0) {
-    const next = list.shift();
-    if (next === undefined) {
-      break;
-    }
+  for (let next = list.shift(); next !== undefined; next = list.shift()) {
     next.stopWaiting();
     if (next.command.kind === "answerQuestion" && next.isCurrent?.() === false) {
       next.settle({
@@ -187,18 +183,14 @@ function takeNextControl(
   return undefined;
 }
 
-function matchesToken(entryToken: string, token: string | undefined): boolean {
-  return token === undefined || entryToken === token;
-}
-
-function clearQueuedControls(state: QueueState, seat: SeatName, token?: string): void {
+function clearQueuedControls(state: QueueState, seat: SeatName, token: string): void {
   const list = state.queued.get(seat);
   if (list === undefined) {
     return;
   }
   const kept: QueuedControl[] = [];
   for (const entry of list) {
-    if (matchesToken(entry.token, token)) {
+    if (entry.token === token) {
       entry.stopWaiting();
       entry.settle(transportFailure(entry.command.id, "the seat's process ended"));
     } else {
@@ -212,14 +204,13 @@ function clearQueuedControls(state: QueueState, seat: SeatName, token?: string):
   }
 }
 
-function clearSeatControls(state: QueueState, seat: SeatName, token?: string): void {
-  const recorded = state.capabilities.get(seat);
-  if (recorded !== undefined && matchesToken(recorded.token, token)) {
+function clearSeatControls(state: QueueState, seat: SeatName, token: string): void {
+  if (state.capabilities.get(seat)?.token === token) {
     state.capabilities.delete(seat);
   }
   clearQueuedControls(state, seat, token);
   for (const [id, entry] of [...state.inFlight.entries()]) {
-    if (entry.seat === seat && matchesToken(entry.token, token)) {
+    if (entry.seat === seat && entry.token === token) {
       state.inFlight.delete(id);
       state.clock.clearTimer(entry.timer);
       entry.settle(uncertainFailure(id, "the seat's process ended before it answered the control command"));
@@ -276,7 +267,7 @@ function createPipeControlQueue(
       state.clock.clearTimer(pending.timer);
       pending.settle(options.outcome);
     },
-    clearSeat: (seat: SeatName, token?: string): void => clearSeatControls(state, seat, token),
+    clearSeat: (seat: SeatName, token: string): void => clearSeatControls(state, seat, token),
   };
 }
 

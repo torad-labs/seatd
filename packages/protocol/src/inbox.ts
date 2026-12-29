@@ -74,15 +74,8 @@ function readMessage(request: JsonObject): InboxRequest {
   if (program !== undefined && typeof program !== "boolean") {
     return refused(id, "malformed", "program must be true or false");
   }
-  const from = usableFrom(request.from);
+  const from = usableId(request.from) ?? DEFAULT_FROM;
   return { kind: "message", id, text: written, from, ...(program === true && { isProgram: true }) };
-}
-
-function usableFrom(value: JsonValue | undefined): string {
-  if (typeof value === "string" && value !== "") {
-    return value;
-  }
-  return DEFAULT_FROM;
 }
 
 function readIdRequest(request: JsonObject, key: "status" | "cancel" | "now"): InboxRequest {
@@ -105,9 +98,6 @@ function readStopTask(request: JsonObject): InboxRequest {
 function readSeatRequest(request: JsonObject, key: "stop" | "pending" | "hello"): InboxRequest {
   if (request[key] !== true) {
     return refused(undefined, "malformed", `${key} must be true`);
-  }
-  if (key === "hello") {
-    return { kind: "hello" };
   }
   return { kind: key };
 }

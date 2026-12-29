@@ -142,13 +142,13 @@ const HIGH = controlLine("effort", { ...LOW, settings: { effortLevel: "high" } }
 const FLAGS = controlLine("effort", { ...LOW, settings: { ...LOW.settings, ultracode: false } });
 
 test.each([
-  ["the change reopening agy", [CHANGE], APPLIED],
-  ["the change queued behind the open", [REOPEN, CHANGE], APPLIED],
-  ["a different effort under its id", [HIGH], APPLIED],
-  ["a different write translated to the same effort", [FLAGS], APPLIED],
-  ["the same effort under a different id", [controlLine("other", LOW)], APPLIED],
-  ["only an already answered change", [REOPEN], APPLIED],
-] as const)("Send now when Desktop repeats an effort with %s", async (_name, opening, expected) => {
+  ["the change reopening agy", [CHANGE]],
+  ["the change queued behind the open", [REOPEN, CHANGE]],
+  ["a different effort under its id", [HIGH]],
+  ["a different write translated to the same effort", [FLAGS]],
+  ["the same effort under a different id", [controlLine("other", LOW)]],
+  ["only an already answered change", [REOPEN]],
+] as const)("Send now when Desktop repeats an effort with %s", async (_name, opening) => {
   const first = scriptedAgy();
   const seen = await sendBehindChange(first, runAgyDesktop, async (stdin, harness, second) => {
     stdin.push(CHANGE);
@@ -160,7 +160,7 @@ test.each([
     await waitUntil(() => second.calls.some((call) => call.method === "reopen"));
   });
   const requests = [CHANGE, ...opening, CHANGE].filter((line) => line.request_id === "effort");
-  expect(seen).toEqual({ ...expected, replies: requests.map(() => "success") });
+  expect(seen).toEqual({ ...APPLIED, replies: requests.map(() => "success") });
 });
 
 /** `agy` is lost in the middle of a turn, so both changes wait for that turn; the next `agy` refuses to start. */

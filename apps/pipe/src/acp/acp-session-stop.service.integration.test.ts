@@ -1,20 +1,22 @@
 import { afterAll, expect, test } from "bun:test";
-import { findControlReply, taskRowId } from "./_acp-fake.ts";
+import { taskRowId } from "./_acp-fake.ts";
 import {
   backgrounded,
   COMMAND,
   inSessionScene,
+  replied,
   type SessionScene,
   served,
   taskOf,
 } from "./_acp-launch-session-scene.ts";
-import { heard, isProcessRunning, ownGroup, STEP, waitReady } from "./_acp-launch-witness-scene.ts";
+import { COUNTING, heard, isProcessRunning, ownGroup, STEP, waitReady } from "./_acp-launch-witness-scene.ts";
 import { endOwned } from "./_acp-owned-processes.ts";
+import { listedAfter } from "./_acp-stop-frames.ts";
 import { cameTo } from "./_acp-stop-outcome.ts";
 import { untilGroupGone } from "./_acp-unreaped-processes.ts";
 import { waitUntil } from "./_acp-wait.ts";
-import type { JsonRecord, JsonValue } from "./acp.types.ts";
-import { arrayField, isJsonRecord, recordField } from "./acp-json.policy.ts";
+import type { JsonValue } from "./acp.types.ts";
+import { isJsonRecord } from "./acp-json.policy.ts";
 
 /*
  * What Desktop is told of a `stop_task` that ended nothing, with nothing given in place of any part of it: the
@@ -26,8 +28,6 @@ import { arrayField, isJsonRecord, recordField } from "./acp-json.policy.ts";
 // A scene whose test Bun timed out never reached its `finally`: the file's own scope ends what it left.
 afterAll(endOwned);
 
-/** Says each stop signal it is sent, and goes on. */
-const COUNTING = "trap 'echo term' TERM; echo ready; while :; do sleep 0.05; done";
 /** A stop given this long answers a command that does not end as still running, at once. */
 const AT_ONCE_MS = 20;
 /** Longer than the wait of no length the session is given here, so what a stop's watch saw has been drawn. */
@@ -39,26 +39,6 @@ const AGY_FIRST_MS = 5000;
 const COMMAND_WORDS = /trap|sleep 0\.05/u;
 const ROW_FRAME = /^task_|^background_tasks_changed$/u;
 const NAMES_A_PID = /pid/iu;
-
-/** The body of the reply to `requestId`. */
-function replied(world: SessionScene, requestId: string): JsonRecord | undefined {
-  return recordField(findControlReply(world.emitted, requestId), "response");
-}
-
-/** The rows listed to Desktop in the frame written right after the reply to `requestId`; none when it is no list. */
-function listedAfter(world: SessionScene, requestId: string): readonly unknown[] | undefined {
-  const reply = findControlReply(world.emitted, requestId);
-  if (reply === undefined) {
-    return undefined;
-  }
-  const next = world.emitted[world.emitted.indexOf(reply) + 1];
-  if (next?.subtype !== "background_tasks_changed") {
-    return undefined;
-  }
-  return arrayField(next, "tasks")
-    .filter(isJsonRecord)
-    .map((task) => task.task_id);
-}
 
 /** What the log says of the stop `requestId`. */
 function stopLogs(world: SessionScene, requestId: string): readonly string[] {
@@ -77,7 +57,7 @@ test("a stop of a command no hook announced ends nothing, has its row listed aga
     await backgrounded(world, "call-a", STEP);
     const row = taskRowId(world.emitted, taskOf(STEP));
     expect(await world.stop(row, "stop-1")).toMatchObject(cameTo("unidentified"));
-    expect(listedAfter(world, "stop-1")).toEqual([row]);
+    expect(listedAfter(world.emitted, "stop-1")).toEqual([row]);
     expect(world.ends(STEP)).toEqual([]);
     world.endTask(STEP);
     expect(world.ends(STEP)).toEqual(["completed"]);
@@ -94,7 +74,7 @@ test("a stop of a command whose processes cannot be told apart signals nothing, 
     await waitReady(shell);
     const row = taskRowId(world.emitted, taskOf(STEP));
     expect(await world.stop(row, "stop-1")).toMatchObject(cameTo("unverified"));
-    expect(listedAfter(world, "stop-1")).toEqual([row]);
+    expect(listedAfter(world.emitted, "stop-1")).toEqual([row]);
     expect(isProcessRunning(shell.pid)).toBe(true);
     expect(world.ends(STEP)).toEqual([]);
     expect(stopLogs(world, "stop-1")).toEqual([
@@ -114,7 +94,7 @@ test("a stop of a command that had failed by itself finds it gone, and the row e
     const row = taskRowId(world.emitted, taskOf(STEP));
     expect(await world.stop(row, "stop-1")).toMatchObject(cameTo("none"));
     // `agy` has not said how it ended: the row stays, and is shown running until it does.
-    expect(listedAfter(world, "stop-1")).toEqual([row]);
+    expect(listedAfter(world.emitted, "stop-1")).toEqual([row]);
     expect(world.ends(STEP)).toEqual([]);
     world.endTask(STEP, "failed");
     world.endTask(STEP, "failed");
@@ -143,7 +123,7 @@ test.each([
           await heard(shell).until("ready");
           const row = taskRowId(world.emitted, taskOf(STEP));
           expect(await world.stop(row, "stop-1")).toMatchObject(cameTo("pending"));
-          expect(listedAfter(world, "stop-1")).toEqual([row]);
+          expect(listedAfter(world.emitted, "stop-1")).toEqual([row]);
           world.endTask(STEP, status);
           expect(world.ends(STEP)).toEqual(immediate);
           expect(isProcessRunning(shell.pid)).toBe(true);

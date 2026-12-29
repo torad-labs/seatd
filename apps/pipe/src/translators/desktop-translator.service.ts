@@ -1,19 +1,8 @@
-import type { TargetEntity } from "@seatd/protocol/pipe-actions.types";
 import type { Fields } from "@seatd/protocol/pipe-interfaces.types";
 import { isCoreFact } from "@seatd/protocol/pipe-interfaces-core";
-import type {
-  TranslatorAction,
-  TranslatorOutput,
-  TranslatorStreamEvent,
-} from "@seatd/protocol/pipe-translators.types";
+import type { TranslatorOutput, TranslatorStreamEvent } from "@seatd/protocol/pipe-translators.types";
 import type { TaskRowCalls } from "./desktop-task-row-call.policy.ts";
-import {
-  cancelCardFrame,
-  DESKTOP_REQUIREMENTS,
-  type DesktopClearRequest,
-  noticeFrame,
-  parseDesktopClear,
-} from "./desktop-translator.policy.ts";
+import { cancelCardFrame, DESKTOP_REQUIREMENTS, noticeFrame } from "./desktop-translator.policy.ts";
 import type {
   DesktopHost,
   DesktopTranslatorOptions,
@@ -32,11 +21,7 @@ import { DesktopMessages, inputOf } from "./desktop-translator-messages.service.
 import { noticesOf } from "./desktop-translator-notices.service.ts";
 import { handleDesktopControlOutcome, refusePendingControls } from "./desktop-translator-outcomes.service.ts";
 import { noteSettings, UNSET } from "./desktop-translator-settings.service.ts";
-import {
-  clearedFrames,
-  clearHandshakeFrames,
-  type DesktopTaskRecord,
-} from "./desktop-translator-tasks.policy.ts";
+import type { DesktopTaskRecord } from "./desktop-translator-tasks.policy.ts";
 import { endAbandoned, heldInterruptOf } from "./desktop-translator-turns.service.ts";
 import type {
   ClientRefusal,
@@ -44,25 +29,21 @@ import type {
   ReplacementNotice,
   TranslatorSessionContext,
 } from "./pipe-translator.port.ts";
-import { buildTranslatorAction, emptyTranslatorOutput, parseWireLine } from "./translator-wire.policy.ts";
+import { TranslatorState } from "./translator-state.service.ts";
+import { emptyTranslatorOutput, parseWireLine } from "./translator-wire.policy.ts";
 
-class DesktopTranslatorState implements PipeTranslator, DesktopHost {
+class DesktopTranslatorState extends TranslatorState implements PipeTranslator, DesktopHost {
   readonly name = "desktop";
   readonly requirements = DESKTOP_REQUIREMENTS;
   readonly options: DesktopTranslatorOptions;
-  context: TranslatorSessionContext | undefined;
   sessionId = "";
-  generation = 0;
   model: string;
   effort: string | undefined;
   permissionMode: string;
   hasEmittedInit = false;
   frameSequence = 0;
-  actionSequence = 0;
   activeTurn: OpenTurn | undefined;
   hookReply: DesktopHost["hookReply"];
-  pendingClear: DesktopClearRequest | undefined;
-  readonly joinedClears: DesktopClearRequest[] = [];
   readonly messages = new DesktopMessages();
   readonly openCalls = new Map<string, string>();
   toldState: SessionStateTold = "idle";
@@ -81,44 +62,16 @@ class DesktopTranslatorState implements PipeTranslator, DesktopHost {
   thinkingBeatAt: number | undefined;
 
   constructor(options: DesktopTranslatorOptions = {}) {
+    super();
     this.options = options;
     this.model = options.model ?? UNSET;
     this.effort = options.effort;
     this.permissionMode = options.permissionMode ?? UNSET;
-    this.contextWindow = options.contextWindow;
   }
 
   nextUuid(): string {
     this.frameSequence += 1;
     return this.options.uuid?.() ?? `${this.sessionId}:frame:${this.frameSequence}`;
-  }
-
-  nextActionId(prefix: string): string {
-    this.actionSequence += 1;
-    return `${prefix}:${this.generation}:${this.actionSequence}`;
-  }
-
-  hasAction(actionName: string): boolean {
-    return this.context?.negotiation.available.actions.includes(actionName) ?? false;
-  }
-
-  makeAction(
-    id: string,
-    name: string,
-    options: { readonly payload: Fields; readonly target?: TargetEntity },
-  ): TranslatorAction {
-    if (this.context === undefined) {
-      throw new Error("desktop translator not opened");
-    }
-    return buildTranslatorAction({
-      id,
-      source: this.context.source,
-      actor: this.context.actor,
-      generation: this.generation,
-      name,
-      payload: options.payload,
-      targetEntity: options.target,
-    });
   }
 
   open(context: TranslatorSessionContext): TranslatorOutput {
@@ -129,27 +82,6 @@ class DesktopTranslatorState implements PipeTranslator, DesktopHost {
   }
 
   handleUserLine(line: string, record: Fields): TranslatorOutput {
-    const clear = parseDesktopClear(line, {
-      record,
-      sessionId: this.sessionId,
-      generation: this.generation,
-    });
-    if (clear !== undefined && this.hasAction("clear")) {
-      if (this.pendingClear !== undefined) {
-        const isKnown = [this.pendingClear, ...this.joinedClears].some((asked) => asked.uuid === clear.uuid);
-        if (!isKnown) {
-          this.joinedClears.push(clear);
-        }
-        return emptyTranslatorOutput();
-      }
-      this.pendingClear = clear;
-      const actionId = this.nextActionId("clear");
-      this.pendingControls.set(actionId, { requestId: clear.uuid, subtype: "clear" });
-      return {
-        frames: [],
-        actions: [this.makeAction(actionId, "clear", { payload: { trigger: "clear" } })],
-      };
-    }
     const uuid = this.messages.admit(line, record, this.options.uuid?.() ?? this.nextActionId("user"));
     if (uuid === undefined) {
       return emptyTranslatorOutput();
@@ -228,35 +160,7 @@ class DesktopTranslatorState implements PipeTranslator, DesktopHost {
     );
     this.generation = notice.generation;
     if (this.context !== undefined) {
-      this.context = {
-        ...this.context,
-        generation: notice.generation,
-        catalog: notice.catalog,
-        negotiation: notice.negotiation,
-      };
-    }
-    const clear = this.pendingClear;
-    if (clear !== undefined) {
-      const isPending = Array.from(this.pendingControls.values()).some(
-        (control) => control.subtype === "clear",
-      );
-      if (!isPending && notice.generation === clear.fromGeneration + 1) {
-        this.pendingClear = undefined;
-        this.tasks.clear();
-        this.taskCalls.clear();
-        this.sessionId = `${clear.oldSessionId}:g${notice.generation}`;
-        const session = { newSessionId: this.sessionId, nextUuid: (): string => this.nextUuid() };
-        frames.push(
-          ...clearHandshakeFrames(clear, {
-            ...session,
-            model: this.model,
-            permissionMode: this.permissionMode,
-            capabilities: notice.negotiation.available.actions,
-            timestamp: this.options.timestamp?.() ?? "1970-01-01T00:00:00.000Z",
-          }),
-          ...this.joinedClears.splice(0).flatMap((joined) => clearedFrames(joined, session)),
-        );
-      }
+      this.context = { ...this.context, ...notice };
     }
     frames.push(...refusePendingControls(this, "the program was replaced before it answered"));
     return { frames, actions: [] };

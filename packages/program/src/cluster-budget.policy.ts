@@ -1,3 +1,4 @@
+import { actionsOf } from "./capability-actions.policy.ts";
 import { compareKey } from "./field-schema.policy.ts";
 import {
   type Capability,
@@ -36,18 +37,8 @@ interface Membership {
   readonly objective: { readonly contract?: Contract };
 }
 
-function actionNames(cap: Exclude<Capability, { kind: "daemon-stream" }>): readonly string[] {
-  if (cap.kind === "service") {
-    return cap.actions;
-  }
-  return cap.endpoint.actions;
-}
-
 function owns(cap: Capability, action: string): boolean {
-  if (cap.kind === "daemon-stream") {
-    return false;
-  }
-  const names = actionNames(cap);
+  const names = actionsOf(cap);
   if (!action.includes(".")) {
     return names.includes(action);
   }

@@ -5,7 +5,6 @@ import { controlLine, createLineStream, createSessionHarness, findControlReply }
 import { askOf, createFakeAgy, ROSTER_RESULT, updateOf } from "./_acp-fake-connection.ts";
 import {
   agyReads,
-  countOf,
   createSteerableAgy,
   promptCalls,
   type SteerWorld,
@@ -54,7 +53,7 @@ function cancelAnswer(world: SteerWorld): JsonRecord | undefined {
 }
 
 function userLines(world: SteerWorld, uuid = records.uuid): number {
-  return countOf(transcriptRecords(world), (line) => line.type === "user" && line.uuid === uuid);
+  return transcriptRecords(world).filter((line) => line.type === "user" && line.uuid === uuid).length;
 }
 
 async function openTool(world: SteerWorld): Promise<void> {
@@ -97,7 +96,7 @@ test("two identical inbox messages read across a foreground tool boundary are ea
   agyReads(world, third);
   await waitUntil(() => userLines(world, nextUuid) === 1);
   firstPrompt.resolve(end);
-  await waitUntil(() => countOf(world.harness.emitted, (line) => line.type === "result") === 1);
+  await waitUntil(() => world.harness.emitted.filter((line) => line.type === "result").length === 1);
   world.stdin.end();
   await world.running;
 
@@ -135,7 +134,7 @@ test("an inbox message held behind an open permission withdraws immediately on c
   firstPrompt.resolve({ kind: "result", result: { stopReason: "cancelled" } });
   await waitUntil(() => promptCalls(agy).length === 2);
   agyReads(world, 2);
-  await waitUntil(() => countOf(world.harness.emitted, (line) => line.type === "result") === 2);
+  await waitUntil(() => world.harness.emitted.filter((line) => line.type === "result").length === 2);
   world.stdin.end();
   await world.running;
 

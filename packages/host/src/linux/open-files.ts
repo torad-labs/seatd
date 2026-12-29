@@ -1,7 +1,7 @@
 import { existsSync, readdirSync, readlinkSync, statSync } from "node:fs";
 import type { OpenFile, OpenFiles } from "../process-facts.port.ts";
+import { codeOf } from "../thrown-error.ts";
 import { filesOfTable, isClosed, listingOf, type Refused } from "./descriptor-table.ts";
-import { codeOf } from "./proc-root.ts";
 import { sharesTable } from "./shared-tables.ts";
 
 /*
@@ -218,3 +218,5 @@ export function openPathsOf(
   const paths = listed.flatMap((descriptor) => linkTargetOf(table, descriptor) ?? []);
   return paths.filter((path) => path.startsWith("/"));
 }
+
+export { TASK_FOLDER_LINKS };

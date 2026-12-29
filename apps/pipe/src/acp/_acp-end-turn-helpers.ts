@@ -2,8 +2,7 @@ import { manualPipeTimer } from "../pipe/_manual-pipe-timer.ts";
 import { controlLine, createLineStream, createSessionHarness, findControlReply } from "./_acp-fake.ts";
 import { createFakeAgy, type FakeAgy, ROSTER_RESULT, updateOf } from "./_acp-fake-connection.ts";
 import { createFakeWakeupWatch } from "./_acp-fake-stores.ts";
-import { promptsOf, promptTextOf } from "./_acp-steer-read-scene.ts";
-import { BACKGROUND_TASK, readStepOf } from "./_acp-steer-scene.ts";
+import { BACKGROUND_TASK, promptCalls, promptTextOf, READ_NOTE, readStepOf } from "./_acp-steer-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type {
   AgentAnswer,
@@ -16,9 +15,6 @@ import { arrayField, isJsonRecord, recordField, stringField } from "./acp-json.p
 import { runAcpSession } from "./acp-session.service.ts";
 
 /* Shared frame-inspection helpers for the mid-turn `stop_reason` and settlement regression tests. */
-
-const READ_NOTE =
-  "<ADDITIONAL_METADATA>\nThe current local time is: 2026-12-19T17:27:22-06:00.\n</ADDITIONAL_METADATA>";
 
 function assistantTexts(frames: readonly JsonRecord[]): readonly string[] {
   return frames
@@ -193,12 +189,7 @@ async function startHeldPollReply(
     }
     if (method === "prompt") {
       if (initialText.length > 0) {
-        self.emit(
-          updateOf({
-            sessionUpdate: "agent_message_chunk",
-            content: { type: "text", text: initialText },
-          }),
-        );
+        emitText(self, initialText);
       }
       return firstPrompt.promise;
     }
@@ -224,7 +215,7 @@ async function startHeldPollReply(
   stdin.push(controlLine("init-1", { subtype: "initialize" }));
   await waitUntil(() => findControlReply(harness.emitted, "init-1") !== undefined, "init");
   stdin.push({ type: "user", uuid: "u-1", message: { role: "user", content: "Run mac suite" } });
-  await waitUntil(() => promptsOf(agy).length === 1, "first prompt");
+  await waitUntil(() => promptCalls(agy).length === 1, "first prompt");
   if (initialText.length > 0) {
     await waitUntil(() => JSON.stringify(harness.emitted).includes(initialText), "initial text");
   }
@@ -239,16 +230,14 @@ async function startHeldPollReply(
   return { firstPrompt, agy, wakeup, turnTimer, harness, stdin, running };
 }
 
-export type { HeldPollWakeup, HeldPollWorld };
+export type { HeldPollWorld };
 export {
   assistantStopReasons,
   assistantTexts,
-  createHeldPollWakeup,
   emitPlannerReply,
   emitPlanRead,
   emitText,
   endTurnFrameCount,
-  READ_NOTE,
   replayUuids,
   startHeldPollReply,
   startPlanModeSession,

@@ -1,19 +1,11 @@
 import { describe, expect, test } from "bun:test";
+import { seatNamed } from "#kernel/_seat-names.ts";
 import { parseSeatId } from "#kernel/seat-id.ts";
-import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
 import { submitFailureOf } from "./submit-verbs.handler.ts";
 
 const EPISODE = parseSeatId("seat_7");
 if (EPISODE === undefined) {
   throw new Error("expected valid episode id");
-}
-
-function seatNamed(raw: string): SeatName {
-  const parsed = parseSeatName(raw);
-  if (!parsed.ok) {
-    throw new Error(`test seat name ${raw} is not canonical`);
-  }
-  return parsed.value;
 }
 
 describe("submit failures", () => {

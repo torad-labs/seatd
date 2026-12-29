@@ -4,7 +4,7 @@ import type { JournalRepository, JournalSeq } from "./journal.repository.ts";
 const BEFORE_CUTOFF = 1000;
 const CUTOFF = 2000;
 const AFTER_CUTOFF = 2001;
-const RECORD = { kind: "seatd_daemon_started", seat: undefined, episode: undefined } as const;
+const RECORD = { kind: "seat_renamed", seat: undefined, episode: undefined } as const;
 
 /** What every journal store does with its old records. `start` is a position before any record's. */
 export function runJournalPruneContract(

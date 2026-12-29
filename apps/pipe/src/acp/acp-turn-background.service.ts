@@ -1,8 +1,8 @@
-import type { WakeupTranscriptStep } from "./acp.types.ts";
+import type { PlannerStep, ToolResultStep } from "./acp.types.ts";
 import { backgroundedToolOf, firstLineOf, isScheduleDescription } from "./acp-open-tools.policy.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
 import { showSteered } from "./acp-turn-prompt.service.ts";
-import type { BackgroundedStep, BackgroundTies } from "./acp-turn-steer.types.ts";
+import type { BackgroundTies } from "./acp-turn-steer.types.ts";
 import { toolResultUpdateOf } from "./acp-wakeup.policy.ts";
 
 /*
@@ -44,7 +44,7 @@ function awaitedCallOf(state: AcpSessionState, taskName: string): string | undef
  * and that only once every call of the turn is announced, since its own call may be still to come. A task whose
  * call the witness names and `agy` has not announced settles no other.
  */
-function backgroundedCallOf(state: AcpSessionState, step: BackgroundedStep): string | undefined {
+function backgroundedCallOf(state: AcpSessionState, step: ToolResultStep): string | undefined {
   const name = step.backgroundTaskId;
   const { live, steer } = state;
   if (live === undefined || name === undefined || awaitedCallOf(state, name) !== undefined) {
@@ -65,7 +65,7 @@ function backgroundedCallOf(state: AcpSessionState, step: BackgroundedStep): str
  */
 function observeToolBackgrounded(
   state: AcpSessionState,
-  step: BackgroundedStep,
+  step: ToolResultStep,
   chosen: string | undefined,
 ): void {
   const name = step.backgroundTaskId ?? "";
@@ -95,10 +95,7 @@ function observeCallAnnounced(state: AcpSessionState, toolCallId: string): void 
 }
 
 /** A step of the turn that stands: the calls it makes are calls the turn made. */
-function observeStepCalls(
-  state: AcpSessionState,
-  step: Extract<WakeupTranscriptStep, { readonly kind: "planner" }>,
-): void {
+function observeStepCalls(state: AcpSessionState, step: PlannerStep): void {
   if (step.isDiscarded !== true) {
     state.steer.background.callsMade += step.toolCalls.length;
   }

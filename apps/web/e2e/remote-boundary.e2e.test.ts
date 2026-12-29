@@ -1,8 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "@seatd/host/_seated-tests";
-import { startBrowserWorld } from "./_browser-world.adapter.ts";
+import { type BrowserWorld, startBrowserWorld } from "./_browser-world.adapter.ts";
 
-let origin: string | undefined = Bun.env.SEATD_WEB_TEST_URL;
-let stopWorld: (() => Promise<void>) | undefined;
+let world: BrowserWorld | undefined;
 const FIXTURE_TIMEOUT_MS = 300_000;
 const CLEANUP_TIMEOUT_MS = 90_000;
 const HTTP_OK = 200;
@@ -10,22 +9,19 @@ const HTTP_UNAUTHORIZED = 401;
 const HTTP_FORBIDDEN = 403;
 
 beforeAll(async () => {
-  if (origin === undefined) {
-    const world = await startBrowserWorld();
-    ({ origin } = world);
-    stopWorld = (): Promise<void> => world.stop();
-  }
+  world = await startBrowserWorld();
 }, FIXTURE_TIMEOUT_MS);
 
 afterAll(async () => {
-  await stopWorld?.();
+  await world?.stop();
 }, CLEANUP_TIMEOUT_MS);
 
 describe("browser authorization", () => {
   test("remote terminal page and authorization boundaries", async () => {
-    if (origin === undefined) {
-      throw new Error("SEATD_WEB_TEST_URL is required");
+    if (world === undefined) {
+      throw new Error("The isolated browser fixture did not start.");
     }
+    const { origin } = world;
     const page = await fetch(origin);
     expect(page.status).toBe(HTTP_OK);
     expect(page.headers.get("content-type")).toContain("text/html");

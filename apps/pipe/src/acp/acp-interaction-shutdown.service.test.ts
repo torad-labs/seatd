@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { parsedRecord } from "./_acp-fake.ts";
+import { removalReasonsIn } from "./_acp-fake.ts";
 import {
   barrier,
   closeScene,
@@ -60,12 +60,7 @@ for (const { unread, uuid, given } of [
     } finally {
       await closeScene(scene);
     }
-    const removals = scene.harness.transcriptLines
-      .map((line) => parsedRecord(line))
-      .filter(
-        (row) => row?.type === "queue-operation" && row.operation === "remove" && row.commandUuid === uuid,
-      );
-    expect(removals.map((row) => row?.reason)).toEqual(["inbox_unconfirmed"]);
+    expect(removalReasonsIn(scene.harness.transcriptLines, uuid)).toEqual(["inbox_unconfirmed"]);
     expect(endedTurns(scene)).toMatchObject([{ outcome: "lost", contributors: [] }]);
     expect(factLines(scene).filter((line) => line.includes(uuid) && line.includes("absorbed"))).toEqual([]);
     expect(scene.prompts).toHaveLength(given);

@@ -16,9 +16,9 @@ import { ADMIT_DEADLINE_MS } from "./pipe-admit.service.ts";
 import { runPipe } from "./pipe-run.service.ts";
 
 /*
- * What a launcher says when its program runs without a seat (32-pipe-seats.md), over a real unix socket to the stand-in
- * daemon, with the program in the host's process table: one plain line on its own error output, naming why, and the
- * program running all the same, on the arguments it was given. Said once per run, however seatd answers later.
+ * What a launcher says when its program runs without a seat, over a real unix socket to the stand-in daemon, with
+ * the program in the host's process table: one plain line on its own error output, naming why, and the program
+ * running all the same, on the arguments it was given. Said once per run, however seatd answers later.
  */
 
 const REFUSAL = "SEAT_CAPACITY_EXHAUSTED: 8/8 seats occupied";

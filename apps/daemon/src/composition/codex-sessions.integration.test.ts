@@ -24,11 +24,10 @@ import {
 } from "./_codex-probes.ts";
 
 /*
- * A codex seat's session through the whole cycle the daemon runs it in, as the daemon root wires it:
- * the transcript lookup finds the rollout a seat's process began, hands its session to the
- * declarations service to record, and restart asks the same lookup which session the seat runs before
- * it stops the seat (15-fleet-commands.md §2.3, §3.3, §8). Everything goes through the real socket.
- * Only the PTY (sim seats that play a script), systemd (memory scopes) and the clock are fakes; the
+ * A codex seat's session through the whole cycle the daemon runs it in, as the daemon root wires it: the transcript
+ * lookup finds the rollout a seat's process began, hands its session to the declarations service to record, and
+ * restart asks the same lookup which session the seat runs before it stops the seat. Everything goes through the
+ * real socket. Only the PTY (sim seats that play a script), systemd (memory scopes) and the clock are fakes; the
  * rollouts are files the test writes where Codex writes them.
  */
 
@@ -166,13 +165,14 @@ describe("a codex seat's session, when its row is declared elsewhere", () => {
     await using daemon = await bootCodexDaemon();
     const { declared, elsewhere } = daemon.folders;
     unwrap(await daemon.host.declare({ seat: SEAT, provider: "codex", workDir: declared }));
-    const scan = daemon.held.hold();
+    const scansBefore = daemon.scopes.asked.scans;
+    const scan = daemon.scopes.holdNextScan();
     const starting = daemon.host.start({ seat: SEAT });
-    await awaitScanAsked(daemon, scan);
+    await awaitScanAsked(daemon, scansBefore);
     // The launch was built from the row as declared; the row changes before the process exists.
     const other = await daemon.connect();
     unwrap(await other.declare({ seat: SEAT, provider: "codex", workDir: elsewhere }));
-    scan.release();
+    scan.answer();
     unwrap(await drive(daemon.root, starting));
     await writeRollout(daemon, { sessionId: OLD_ROW_SESSION, cwd: declared });
 

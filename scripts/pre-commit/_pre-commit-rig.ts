@@ -2,7 +2,7 @@
 // in a git repository written under /tmp. bun, Biome and ast-grep are stand-ins at the edge: scripts that log how
 // they were called, so a test reads which tools the hook ran on the staged files.
 import { linkedPrograms, runToEnd, setUp, withTree } from "../_temp-tree.ts";
-import { folderOf } from "../lint-scope/tree-texts.ts";
+import { folderOf } from "../folder-path.ts";
 
 const HOOK = Bun.fileURLToPath(new URL("../pre-commit.sh", import.meta.url));
 /** The lines the hook drops from what ast-grep says, which it reads beside itself. */
@@ -84,22 +84,6 @@ async function hookPath(tree: string, options: HookOptions): Promise<string> {
   return [`${tree}bin`, await linkedPrograms(`${tree}without-bun`, SYSTEM_PROGRAMS)].join(":");
 }
 
-function isMissingFile(error: unknown): boolean {
-  return typeof error === "object" && error !== null && "code" in error && error.code === "ENOENT";
-}
-
-/** The bytes of the tree's `.git/index`, or empty bytes when no index exists yet. */
-async function indexOf(tree: string): Promise<Uint8Array> {
-  try {
-    return await Bun.file(`${tree}.git/index`).bytes();
-  } catch (error) {
-    if (isMissingFile(error)) {
-      return new Uint8Array(0);
-    }
-    throw error;
-  }
-}
-
 /** runHook in the tree at `tree`, a new folder whose path ends in a slash, which holds the hook and `files`. */
 async function hookIn(
   tree: string,
@@ -132,9 +116,9 @@ async function hookIn(
     await setUp(["git", "add", "--", ...staged], { cwd: tree, env });
   }
   await options.afterStaging?.(tree);
-  const before = await indexOf(tree);
+  const before = await Bun.file(`${tree}.git/index`).bytes();
   const hook = await runToEnd(hookCommand(tree, staged, options), { cwd: tree, env });
-  const after = await indexOf(tree);
+  const after = await Bun.file(`${tree}.git/index`).bytes();
   const nodeModules = await runToEnd(["sh", "-c", "[ -e node_modules ] || [ -L node_modules ]"], {
     cwd: tree,
   });
@@ -212,31 +196,10 @@ export const INSTALLING_RUNNER: Readonly<Record<string, string>> = {
   ].join("\n"),
 };
 
-/**
- * A package.json and the bun.lock that pins it, as a checkout has, so an install a hook guards with either still runs.
- * Its one dependency is a folder beside it, so a real `bun install --frozen-lockfile` fills node_modules offline.
- */
+/** A package.json and a bun.lock, as a checkout has, so an install a hook guards with either still runs. */
 export const INSTALLABLE_PACKAGES: Readonly<Record<string, string>> = {
-  "package.json": `{ "name": "seatd-tree", "private": true, "dependencies": { "seat-stub": "file:./seat-stub" } }\n`,
-  "seat-stub/package.json": `{ "name": "seat-stub", "version": "0.0.0" }\n`,
-  "bun.lock": [
-    "{",
-    '  "lockfileVersion": 2,',
-    '  "configVersion": 1,',
-    '  "workspaces": {',
-    '    "": {',
-    '      "name": "seatd-tree",',
-    '      "dependencies": {',
-    '        "seat-stub": "file:./seat-stub",',
-    "      },",
-    "    },",
-    "  },",
-    '  "packages": {',
-    '    "seat-stub": ["seat-stub@file:seat-stub", {}],',
-    "  }",
-    "}",
-    "",
-  ].join("\n"),
+  "package.json": "{}\n",
+  "bun.lock": "{}\n",
 };
 
 /** The TypeScript file every run writes, and stages unless a test says otherwise. */

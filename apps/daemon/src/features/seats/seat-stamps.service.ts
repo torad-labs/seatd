@@ -70,17 +70,15 @@ function retryOneStamp(core: SeatCore, decided: DecidedStamp, outcome: RetryOutc
  * throws was undone whole, so the stamp is kept pending rather than forgotten, and it counts as
  * won. Never throws.
  */
-function decideStamp(core: SeatCore, decided: DecidedStamp): boolean {
+function decideStamp(core: SeatCore, decided: DecidedStamp): void {
   retryPendingStamps(core);
   if (core.winningEnds.has(decided.episode) || core.pendingStamps.has(decided.episode)) {
-    return false;
+    return;
   }
   try {
-    const isWon = writeStamp(core, decided);
-    if (isWon) {
+    if (writeStamp(core, decided)) {
       core.winningEnds.set(decided.episode, decided.terminal.reason);
     }
-    return isWon;
   } catch (stampError) {
     core.pendingStamps.set(decided.episode, decided);
     core.winningEnds.set(decided.episode, decided.terminal.reason);
@@ -91,7 +89,6 @@ function decideStamp(core: SeatCore, decided: DecidedStamp): boolean {
       stampError: String(stampError),
     });
     armStampRetry(core);
-    return true;
   }
 }
 

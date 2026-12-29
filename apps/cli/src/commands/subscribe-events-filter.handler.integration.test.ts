@@ -1,6 +1,5 @@
 import { describe, expect, test } from "bun:test";
 import { isJsonObjectValue } from "@seatd/protocol/field-readers";
-import { encodeFrame, FrameDecoder } from "@seatd/protocol/frame-codec";
 import type { JsonObject, JsonValue } from "@seatd/protocol/json-value.types";
 import {
   SUBSCRIBE_EVENTS_ASSESSED_CAPABILITY,
@@ -9,6 +8,8 @@ import {
 import { SUBSCRIBE_EVENTS_CAPABILITY } from "@seatd/protocol/verb-subscribe-events";
 import type { OutWrite } from "../cli/cli-environment.types.ts";
 import { runSeatd } from "../cli/seatd-run.service.ts";
+import { startDaemon } from "./_inspect-daemon.ts";
+import { makeRoot, removeRoot } from "./_pipe-control-cli.ts";
 
 /*
  * `seatd subscribe --all|--group` with `--events`, `--requester` and `--assessed`, against a daemon on a socket that
@@ -21,40 +22,12 @@ const TOKEN = "a".repeat(TOKEN_LENGTH);
 const REFUSED_EXIT = 4;
 const USAGE_EXIT = 2;
 
-function makeRoot(): string {
-  const made = Bun.spawnSync(["mktemp", "-d", "/tmp/seatd-sub-filter-cli.XXXXXX"]);
-  if (made.exitCode !== 0) {
-    throw new Error(made.stderr.toString());
+/** Acknowledges a subscription as a daemon that applies the filter: with everything it was asked for. */
+function acknowledged(request: JsonObject): JsonValue {
+  if (!isJsonObjectValue(request.args)) {
+    throw new Error(`subscribeEvents came without arguments: ${JSON.stringify(request)}`);
   }
-  return made.stdout.toString().trim();
-}
-
-function sendFrame(socket: Bun.Socket<undefined>, payload: JsonValue): void {
-  const encoded = encodeFrame(payload);
-  if (encoded.ok) {
-    socket.write(encoded.value);
-  }
-}
-
-/** Answers the hello, records each request, and acknowledges a subscription as a daemon that applies the filter. */
-function answer(socket: Bun.Socket<undefined>, request: JsonObject, daemon: FakeDaemon): void {
-  if (typeof request.token === "string") {
-    sendFrame(socket, {
-      ok: true,
-      result: { authenticated: true, protocolVersion: 1, capabilities: [...daemon.capabilities] },
-    });
-    return;
-  }
-  daemon.requests.push(request);
-  if (request.verb === "subscribeEvents" && isJsonObjectValue(request.args)) {
-    sendFrame(socket, { ok: true, result: { subscribed: true, ...request.args } });
-    socket.end();
-  }
-}
-
-interface FakeDaemon {
-  readonly capabilities: readonly string[];
-  readonly requests: JsonObject[];
+  return { ok: true, result: { subscribed: true, ...request.args } };
 }
 
 async function subscribeAgainst(
@@ -66,21 +39,14 @@ async function subscribeAgainst(
   readonly requests: readonly JsonObject[];
 }> {
   const root = makeRoot();
-  const daemon: FakeDaemon = { capabilities, requests: [] };
-  const decoder = new FrameDecoder();
-  const server = Bun.listen({
-    unix: `${root}/seatd.sock`,
-    socket: {
-      binaryType: "uint8array",
-      data(socket: Bun.Socket<undefined>, chunk: Uint8Array): void {
-        for (const frame of decoder.push(chunk).frames) {
-          if (frame.kind === "payload" && isJsonObjectValue(frame.payload)) {
-            answer(socket, frame.payload, daemon);
-          }
-        }
-      },
+  const requests: JsonObject[] = [];
+  const daemon = startDaemon(
+    (request: JsonObject): JsonValue => {
+      requests.push(request);
+      return acknowledged(request);
     },
-  });
+    { verb: "subscribeEvents", root, capabilities, shouldCloseAfterReply: true },
+  );
   const out: string[] = [];
   try {
     const code = await runSeatd({
@@ -102,10 +68,10 @@ async function subscribeAgainst(
         readStdin: (): Promise<string> => Promise.resolve(""),
       },
     });
-    return { code, out, requests: daemon.requests };
+    return { code, out, requests };
   } finally {
-    server.stop(true);
-    Bun.spawnSync(["rm", "-rf", "--", root]);
+    daemon.stop();
+    removeRoot(root);
   }
 }
 

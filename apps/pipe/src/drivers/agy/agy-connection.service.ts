@@ -1,5 +1,5 @@
+import { messageOf } from "@seatd/protocol/thrown-error";
 import type { WakeupTranscriptStep, WakeupWatcher } from "../../acp/acp.types.ts";
-import { describeError } from "../../acp/acp-error.policy.ts";
 import { stringField } from "../../acp/acp-json.policy.ts";
 import type {
   AgentAnswer,
@@ -63,7 +63,7 @@ class AgySession {
       if (error instanceof AgyEndedEarly) {
         return { kind: "failed", reason: undefined };
       }
-      const reason = describeError(error);
+      const reason = messageOf(error);
       if (conversation === undefined || !isUnknownConversation(reason)) {
         return { kind: "failed", reason };
       }
@@ -106,9 +106,7 @@ class AgySession {
   }
 
   stop(): void {
-    this.pipe.stop().catch((error: unknown): void => {
-      this.edges.log(`seatd-pipe: could not stop agy's turn: ${describeError(error)}`);
-    });
+    this.pipe.stop();
   }
 
   end(): void {

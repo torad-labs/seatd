@@ -1,5 +1,5 @@
-import { type Principal, parseRoleName } from "#kernel/principal.ts";
-import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
+import { seatNamed } from "#kernel/_seat-names.ts";
+import type { Principal } from "#kernel/principal.ts";
 import type {
   AttachTokenEffect,
   AttachTokenInput,
@@ -15,24 +15,7 @@ const TOKEN_LENGTH = 64;
 /** The legacy's lifetime for an attach token (`Auth.kt:25`). */
 const LIFETIME_MS = 60_000;
 
-function seatName(raw: string): SeatName {
-  const parsed = parseSeatName(raw);
-  if (!parsed.ok) {
-    throw new Error(`test seat name ${raw} is not canonical`);
-  }
-  return parsed.value;
-}
-
-/** A configured role's principal, by the name `SEATD_ROLES` would give it. */
-export function roleOf(raw: string): Principal {
-  const parsed = parseRoleName(raw);
-  if (!parsed.ok) {
-    throw new Error(`test role name ${raw} is not valid`);
-  }
-  return { kind: "role", role: parsed.value };
-}
-
-export const seat = seatName("builder-a");
+export const seat = seatNamed("builder-a");
 export const token = "c".repeat(TOKEN_LENGTH);
 export const mintId = "0000000000000001";
 // The wall clock and the monotonic clock read different numbers, as they do on a real machine: the
@@ -71,7 +54,7 @@ export const purge: AttachTokenEffect = { kind: "purgeToken", token };
 // The journal line comes first: a journal write that fails must leave no grant behind.
 export const mintedEffects: readonly AttachTokenEffect[] = [
   { kind: "recordMinted", seat, principal: attachPrincipal },
-  { kind: "issueToken", token, principal: attachPrincipal, expiresAt },
+  { kind: "issueToken", token, principal: attachPrincipal },
   { kind: "replyMinted", minted },
 ];
 

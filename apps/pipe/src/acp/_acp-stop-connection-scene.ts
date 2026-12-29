@@ -71,22 +71,9 @@ interface Replaced {
   finish(): Promise<void>;
 }
 
-function harnessOver(
-  agy: FakeAgy,
-  options: { readonly subagentWatch: SubagentWatchPort | undefined; readonly argv: readonly string[] },
-): SessionHarness {
-  const { argv, subagentWatch } = options;
-  if (subagentWatch === undefined) {
-    return createSessionHarness({ argv, agy });
-  }
-  return createSessionHarness({ argv, agy, subagentWatch });
-}
-
 interface SessionOptions {
   /** Desktop's launch (`--resume=<id>` opens a conversation that is not new). */
   readonly argv?: readonly string[];
-  /** How long a subagent stop waits for `agy` to tell the subagent's end; no time to speak of, unless given. */
-  readonly stopConfirmMs?: number;
 }
 
 /** A session whose connections are `agents` in the order it starts them, as when its `agy` dies and it resumes. */
@@ -99,11 +86,16 @@ function sessionOver(
   if (first === undefined) {
     throw new Error("a session needs an agent");
   }
-  const harness = harnessOver(first, { subagentWatch, argv: options.argv ?? ARGV });
+  const harness = createSessionHarness({
+    argv: options.argv ?? ARGV,
+    agy: first,
+    ...(subagentWatch !== undefined && { subagentWatch }),
+  });
   let started = 0;
   const deps = {
     ...harness.deps,
-    stopConfirmMs: options.stopConfirmMs ?? UNCONFIRMED_AT_ONCE_MS,
+    stopConfirmMs: UNCONFIRMED_AT_ONCE_MS,
+    subagentKillMs: UNCONFIRMED_AT_ONCE_MS,
     startAgy: (): { readonly connection: AgyConnection | undefined; readonly reason: string } => {
       const agent = agents[Math.min(started, agents.length - 1)];
       started += 1;
@@ -128,13 +120,9 @@ function sessionOver(
   return replaced;
 }
 
-function resultsOf(emitted: readonly JsonRecord[]): number {
-  return emitted.filter((line) => line.type === "result").length;
-}
-
 function cancelsOf(agent: FakeAgy): readonly unknown[] {
   return agent.calls.filter((call) => call.method === "stopSubagent").map((call) => call.params.sessionId);
 }
 
 export type { Replaced };
-export { cancelsOf, endsOf, openingAgy, repliesTo, resultsOf, sessionOver, stopLine, UNCONFIRMED_AT_ONCE_MS };
+export { cancelsOf, endsOf, openingAgy, repliesTo, sessionOver, stopLine, UNCONFIRMED_AT_ONCE_MS };

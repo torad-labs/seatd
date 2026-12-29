@@ -1,17 +1,22 @@
 import type { JsonObject, JsonValue } from "@seatd/protocol/json-value.types";
+import { isJsonRecord } from "../acp/acp-json.policy.ts";
 import type { FakeProcess, Host } from "./_pipe-host.ts";
 import { GROUP, SCOPE, SEAT, SEAT_TOKEN, until, WRAPPER } from "./_pipe-scene.ts";
-import { isPlainRecord } from "./pipe-child-seats.policy.ts";
+import { EXIT_REPORT_MS } from "./pipe-exit-report.service.ts";
+import type { PipeRunDeps } from "./pipe-run.types.ts";
+import { ROUTE_WAIT_MS } from "./pipe-switch-routes.service.ts";
+import { type PipeTimer, SYSTEM_TIMER } from "./pipe-timer.service.ts";
 
 /*
- * The plan and host wiring of a pipe seat whose model can switch between plain Claude and a translator
- * (docs/architecture.md section 2.1), shared by the model-switch integration tests.
+ * The plan and host wiring of a pipe seat whose model can switch between plain Claude and a
+ * translator, shared by the model-switch integration tests.
  */
 
 const TRANSLATOR = "/home/user/.local/bin/seatd-pipe";
 const TRANSLATOR_ARGS = ["--agy"] as const;
 const REPLAY_ID_PREFIX = "seatd-pipe-replay-";
 const REQUEST_ID_FIELD = "request_id";
+const BRISK_WAIT_MS = 50;
 
 /** The Desktop payload delivered to the program. Only translators have a private input identification protocol. */
 function desktopInputOf(program: FakeProcess | undefined): string {
@@ -38,7 +43,7 @@ function replayedLinesMatch(raw: string, originalInit: string, expectedTail: rea
   try {
     const parsedFirst: unknown = JSON.parse(first);
     const parsedOrig: unknown = JSON.parse(originalInit);
-    if (!(isPlainRecord(parsedFirst) && isPlainRecord(parsedOrig))) {
+    if (!(isJsonRecord(parsedFirst) && isJsonRecord(parsedOrig))) {
       return false;
     }
     const replayedId = parsedFirst[REQUEST_ID_FIELD];
@@ -116,8 +121,39 @@ function cliArgv(root: string, executable: string, args: readonly string[]): rea
   return ["--root", root, "--name", SEAT, "--group", GROUP, "--", executable, ...args];
 }
 
+/** The host's clock, on which waiting for seatd's routes takes a moment, or never ends while `isStuck` says so. */
+function briskTimer(isStuck: () => boolean = (): boolean => false): PipeTimer {
+  return {
+    ...SYSTEM_TIMER,
+    after: (milliseconds: number, fire: () => void): (() => void) => {
+      if (milliseconds !== ROUTE_WAIT_MS) {
+        return SYSTEM_TIMER.after(milliseconds, fire);
+      }
+      if (isStuck()) {
+        return (): void => undefined;
+      }
+      return SYSTEM_TIMER.after(BRISK_WAIT_MS, fire);
+    },
+  };
+}
+
+/** The exit of a seat whose seatd is silent is reported for as long as this lasts, so it is short here. */
+function briskDeps(deps: PipeRunDeps): PipeRunDeps {
+  return {
+    ...deps,
+    sleep: (milliseconds: number): Promise<void> => {
+      if (milliseconds === EXIT_REPORT_MS) {
+        return Bun.sleep(BRISK_WAIT_MS);
+      }
+      return deps.sleep(milliseconds);
+    },
+  };
+}
+
 export {
   acceptSwitch,
+  briskDeps,
+  briskTimer,
   cliArgv,
   desktopInputOf,
   REPLAY_ID_PREFIX,

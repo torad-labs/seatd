@@ -7,7 +7,6 @@ import {
   startWaiting,
   type Waiting,
 } from "./input-watch.service.ts";
-import type { SeatKeyboard } from "./seat-keyboard.port.ts";
 import type { ScreenHash, SubmitLimits } from "./submit.types.ts";
 import { transitionTurnEntry } from "./turn-entry.machine.ts";
 import type {
@@ -19,7 +18,6 @@ import type {
   TurnEntryState,
 } from "./turn-entry.types.ts";
 import { splitTurnText, type TurnPieceRule } from "./turn-pieces.policy.ts";
-import type { TurnScreen } from "./turn-screen.port.ts";
 
 /** `onTyping` runs right before the first key of the attempt goes to the seat, `onEnter` right before the one Enter. */
 interface TurnEntryHooks {
@@ -173,11 +171,7 @@ async function erase(deps: TurnEntryServiceDeps, seat: SeatName, text: string): 
 }
 
 export interface TurnEntryServiceDeps extends InputWatchDeps {
-  /** Types without taking the seat's input turn: the caller holds that turn around the whole entry. */
-  readonly keyboard: SeatKeyboard;
-  readonly screen: TurnScreen;
-  readonly clock: Clock;
-  /** The closed loop's numbers: each wait's length and poll, and the most Enter presses. */
+  /** The closed loop's numbers: each wait's length and poll. */
   readonly limits: SubmitLimits;
 }
 
@@ -229,8 +223,8 @@ export type TurnEraseOutcome = "erased" | "notErased" | "seatGone";
 
 export interface TurnEntryService {
   /**
-   * Enters one whole message into the seat's input box as the owner's own turn (06-state-machines.md section
-   * 3a), for a caller that already holds the seat's input gate: taking it again would wait on itself.
+   * Enters one whole message into the seat's input box as the owner's own turn, for a caller that already holds the
+   * seat's input gate: taking it again would wait on itself.
    */
   enterInHeldTurn(seat: SeatName, entry: TurnEntryText): Promise<TurnEntryOutcome>;
   /** Erases `text` from the box, for a caller that already holds the seat's input gate. */

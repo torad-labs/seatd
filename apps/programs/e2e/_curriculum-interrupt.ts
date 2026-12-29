@@ -1,7 +1,7 @@
 import type { PlainDaemon } from "../../daemon/e2e/_plain-daemon.ts";
 import { Endpoints } from "../src/adapters/sqlite/endpoints.sqlite.ts";
 import { type Link, Links } from "../src/adapters/sqlite/links.sqlite.ts";
-import { reactions } from "../src/adapters/sqlite/reactions.sqlite.ts";
+import { ReactionStore } from "../src/adapters/sqlite/reactions.sqlite.ts";
 import type { WorkflowStore } from "../src/adapters/sqlite/workflows.sqlite.ts";
 import { digest } from "./_curriculum-evidence.ts";
 import type { Frame } from "./_curriculum-world.ts";
@@ -58,7 +58,7 @@ class Interruption {
           throw new Error("Parent closed before child application");
         }),
       ]);
-      const journal = reactions(store);
+      const journal = new ReactionStore(store);
       const parent = journal.read(id).cut;
       const original = new Links(store).list(id).find((attachment) => attachment.state === "running");
       if (!original || parent.phase !== "sent" || parent.request?.operation !== original.trigger) {

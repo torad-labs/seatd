@@ -7,7 +7,7 @@ import { canNamePeerSocket, peerRecordFields } from "./acp-peer-record.policy.ts
  * seated Gemini session reachable. seatd's own daemon reads the same record: it must keep its own messages on the
  * seat's pipe input, where it stamps the sender's verified identity and counts the seat's one outstanding message. A
  * daemon from before that route rule would take the socket instead, so a launcher under such a daemon tells the
- * bridge nothing and the record stays as it was (37-splice-bundled-seatd.md section 8).
+ * bridge nothing and the record stays as it was.
  */
 
 const SEAT = "seatd-dev-desktop";

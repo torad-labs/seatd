@@ -1,32 +1,37 @@
 import { INBOX_ACTION_REFUSAL, type InboxRequest } from "@seatd/protocol/inbox";
 import type { TimerId } from "#kernel/clock.port.ts";
+import { squeezed } from "#kernel/input-box.ts";
 import { createPendingActions, type PendingActions } from "./pending-actions.service.ts";
-import { driveQueue } from "./queue-driver.service.ts";
 import type { StoredTurnMessage, TerminalFacts } from "./turn-inbox.types.ts";
 import { aheadOf, cancel, pending, sendNow, status, stop } from "./turn-queue-actions.service.ts";
 import { admitLine } from "./turn-queue-admission.service.ts";
 import { deliver } from "./turn-queue-answers.service.ts";
 import { drivePass, endUnfinished } from "./turn-queue-entry.service.ts";
-import { forgetOver, identityOf, restoreAnswers } from "./turn-queue-rebuild.service.ts";
-import { acceptsRequest, type QueueRequest } from "./turn-queue-request.service.ts";
+import { type QueuePass, sharedCalls, startPass } from "./turn-queue-passes.service.ts";
+import { identityOf, restoreAnswers } from "./turn-queue-rebuild.service.ts";
+import { acceptsRequest } from "./turn-queue-request.service.ts";
 import type {
   InboxFollower,
   QueuedMessage,
+  QueueRequest,
   QueueState,
   StoredIdentity,
   TurnQueue,
   TurnQueueDeps,
 } from "./turn-queue-state.service.ts";
-import { squeezed } from "./turn-queue-text.policy.ts";
 import { watchBox } from "./turn-queue-watch.service.ts";
 
-async function pass(state: QueueState): Promise<void> {
-  await drivePass(state);
-  await watchBox(state);
-}
+/** One pass over the queue and one look at the box. */
+const PASS: QueuePass<QueueState> = {
+  failure: "the turn queue could not take a message in",
+  run: async (state: QueueState): Promise<void> => {
+    await drivePass(state);
+    await watchBox(state);
+  },
+};
 
 function kick(state: QueueState): void {
-  driveQueue(state, pass);
+  startPass(state, PASS);
 }
 
 /** A time the queue keeps as 0 while it has none, as its row keeps it: absent. */
@@ -37,7 +42,7 @@ function whenSet(at: number): number | undefined {
   return at;
 }
 
-/** What a terminal message's row keeps of its seam (35-durable-turn-inbox.md section 4). */
+/** What a terminal message's row keeps of its seam. */
 function terminalFactsOf(message: QueuedMessage): TerminalFacts {
   return {
     kind: "terminal",
@@ -149,15 +154,6 @@ function receive(queue: TurnQueueParts, request: QueueRequest, follower: InboxFo
         detail: "this session runs in a terminal, and one of its tasks can only be stopped there",
       });
       return;
-    case "refused":
-      // The connection answers a line it could not read itself; a queue is handed only what was read.
-      deliver(state, follower, {
-        id: request.id,
-        receipt: "refused",
-        reason: request.reason,
-        detail: request.detail,
-      });
-      return;
     default: {
       const unreachable: never = request;
       throw new Error(`unreachable inbox request ${JSON.stringify(unreachable)}`);
@@ -236,23 +232,13 @@ function createTurnQueue(deps: TurnQueueDeps): TurnQueue {
   seedWaiting(state, waiting ?? []);
   const queue: TurnQueueParts = { state, actions: createPendingActions(state) };
   return {
-    receive: (request: InboxRequest, follower: InboxFollower): void => {
+    ...sharedCalls(state, () => kick(state)),
+    receive: (request: QueueRequest, follower: InboxFollower): void => {
       if (acceptsRequest({ state, follower }, request)) {
         receive(queue, request, follower);
       }
     },
-    drop: (follower: InboxFollower): void => {
-      state.seatFollowers.delete(follower);
-      for (const message of state.messages) {
-        message.followers.delete(follower);
-      }
-    },
     ready: inputReady(state),
-    tick: (): void => {
-      if (state.isReady()) {
-        kick(state);
-      }
-    },
     seatEnded: (reason: string): void => {
       state.isEnded = true;
       // Before any message is answered from the close, so no entry can type once it has been.
@@ -266,10 +252,6 @@ function createTurnQueue(deps: TurnQueueDeps): TurnQueue {
       state.isEnded = true;
       state.lifetime.abort();
       queue.actions.drop();
-    },
-    forgetOver: (cutoff: number): void => forgetOver(state, cutoff),
-    settled: async (): Promise<void> => {
-      await state.busy;
     },
   };
 }

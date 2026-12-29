@@ -1,15 +1,19 @@
 import { afterAll, expect, test } from "bun:test";
 import { replacePrivateFileSync } from "../adapters/host-files/replace-file.adapter.ts";
 import { hostProcesses } from "../composition/platform.ts";
-import { LAUNCHER, NO_ONE, OTHER_LAUNCHER } from "./_acp-carried-fixtures.ts";
-import { inCarriedWorld, ownerIn, servingIn, taken } from "./_acp-carried-scene.ts";
+import { ASKED, OTHER_LAUNCHER, OTHER_ROW, ownerWith, ROW, SESSION } from "./_acp-carried-fixtures.ts";
+import {
+  inCarriedWorld,
+  launchesSaidIn,
+  ownerIn,
+  recordsIn,
+  servingIn,
+  taken,
+} from "./_acp-carried-scene.ts";
 import { stopNamed, stopsUnder, watchNamed } from "./_acp-launch-stops-scene.ts";
 import { isProcessRunning } from "./_acp-launch-witness-scene.ts";
 import { endOwned } from "./_acp-owned-processes.ts";
-import type { AskedSession } from "./acp-carried-launches.policy.ts";
-import { type FolderSession, ownerOf, ownerTextOf } from "./acp-carried-records.policy.ts";
-import { parseJsonRecordLine, stringField } from "./acp-json.policy.ts";
-import type { LaunchWitness } from "./acp-launch-witness.adapter.ts";
+import type { FolderSession } from "./acp-carried-records.policy.ts";
 
 /*
  * Which rows a translator may act on, of the folders it holds, with the real witnesses, hook, shims, leases, shells
@@ -20,29 +24,8 @@ import type { LaunchWitness } from "./acp-launch-witness.adapter.ts";
 
 afterAll(endOwned);
 
-const ROW = "acp-task-00000000-0000-4000-8000-000000000001";
-const SESSION: FolderSession = { id: "session-a", launcher: LAUNCHER };
-/** A translator that resumes the session, started by a launcher it read alive. */
-const ASKED: AskedSession = { ...NO_ONE, resumeId: SESSION.id, launcher: LAUNCHER };
 /** Long enough for a signal that was sent to have ended the shell. */
 const SETTLE_MS = 300;
-
-const OTHER_ROW = "acp-task-00000000-0000-4000-8000-000000000002";
-
-/** What each row's record in the folder says of its launch, in the order of their ids. */
-async function launchesSaidIn(witness: LaunchWitness): Promise<readonly (string | undefined)[]> {
-  const names = await Array.fromAsync(new Bun.Glob("*.json").scan({ cwd: `${witness.dir}/rows` }));
-  const texts = await Promise.all(
-    names.toSorted().map((name) => Bun.file(`${witness.dir}/rows/${name}`).text()),
-  );
-  return texts.map((text) => stringField(parseJsonRecordLine(text.trim()), "launch"));
-}
-
-/** The records a folder keeps, by their paths from it, sorted. */
-async function recordsIn(witness: LaunchWitness): Promise<readonly string[]> {
-  const names = await Array.fromAsync(new Bun.Glob("{rows,launches,names}/**").scan({ cwd: witness.dir }));
-  return names.toSorted();
-}
 
 test("a Stop begun before its translator let the folder go dispatches nothing after: the command runs on, and the translator that took the folder stops it", async () => {
   await inCarriedWorld(async (world) => {
@@ -107,15 +90,6 @@ test("a connection's stops that were closed start no Stop and no watch: the comm
   });
 });
 
-/** The owner record `text` of another session: the one thing in it that is not what its holder wrote. */
-function ofAnotherSession(text: string): string {
-  const owner = ownerOf(text);
-  if (owner === undefined) {
-    throw new Error("the folder's owner record did not read as one");
-  }
-  return ownerTextOf({ ...owner, session: { ...owner.session, id: "session-b" } });
-}
-
 /** An owner record that is not the one its translator wrote: how the written text is damaged, and what to call it. */
 interface Damage {
   readonly label: string;
@@ -125,7 +99,11 @@ interface Damage {
 const DAMAGES: readonly Damage[] = [
   { label: "is not a record this build reads", damage: (): string => "{}\n" },
   { label: "is cut short", damage: (): string => '{"format":2,"generation":"' },
-  { label: "names another session, and all else as it was written", damage: ofAnotherSession },
+  {
+    label: "names another session, and all else as it was written",
+    damage: (text: string): string =>
+      ownerWith(text, (owner) => ({ ...owner, session: { ...owner.session, id: "session-b" } })),
+  },
 ];
 
 test("an unreadable or changed owner at close preserves the row as unresolved and unsignalled", async () => {

@@ -4,7 +4,7 @@ import type { CliEnvironment } from "../cli/cli-environment.types.ts";
 import { DEFAULT_LEVELS } from "../roster/roster-groups.policy.ts";
 import { createFakeTerminal, type FakeTerminal, until } from "../session/_fake-terminal.ts";
 import { fieldsOf } from "../session/_stand-in-wire.ts";
-import { PLAIN_LOOK } from "../style/look.policy.ts";
+import { PLAIN_LOOK } from "../style/_plain-look.ts";
 import { statusReply } from "../workspace/_workspace-status-reply.ts";
 import { startTopDaemon, type TopDaemon } from "./_top-daemon.ts";
 import { runTopView } from "./top-run.service.ts";

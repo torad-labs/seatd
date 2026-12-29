@@ -49,7 +49,7 @@ interface PathContext {
   /** Folders, each as spelled and as it really was when it was granted. */
   readonly folders: readonly string[];
   /** A path's real form, symbolic links followed; undefined when it cannot be known. */
-  readonly realPlaceOf: ((path: string) => string | undefined) | undefined;
+  realPlaceOf(path: string): string | undefined;
 }
 
 interface VerdictContext extends PathContext {
@@ -125,7 +125,7 @@ function pathViewsOf(facts: CallFacts, context: PathContext): readonly PathView[
     if (!path.startsWith("/")) {
       spelled = normalPathOf(`${context.cwd}/${path}`);
     }
-    return { spelled, real: context.realPlaceOf?.(spelled), isPlain };
+    return { spelled, real: context.realPlaceOf(spelled), isPlain };
   });
 }
 
@@ -200,13 +200,13 @@ function ruleAllows(rule: PermissionRule, facts: CallFacts, places: CallPlaces):
  */
 function folderPlacesOf(
   folders: readonly string[],
-  realPlaceOf: ((path: string) => string | undefined) | undefined,
+  realPlaceOf: (path: string) => string | undefined,
 ): readonly string[] {
   return folders
     .filter((folder) => folder.startsWith("/"))
     .flatMap((folder) => {
       const spelled = normalPathOf(folder);
-      const real = realPlaceOf?.(spelled);
+      const real = realPlaceOf(spelled);
       if (real === undefined) {
         return [spelled];
       }
@@ -272,5 +272,5 @@ function ruleVerdictOf(facts: CallFacts, context: VerdictContext): RuleVerdict |
   return undefined;
 }
 
-export type { RuleVerdict, VerdictContext };
+export type { RuleVerdict };
 export { folderPlacesOf, isInsideFolders, ruleVerdictOf };

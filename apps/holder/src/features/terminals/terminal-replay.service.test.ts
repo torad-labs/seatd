@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import type { GridSize, ReplayEntry } from "./terminal.types.ts";
 import { createTerminalReplay, type TerminalReplay } from "./terminal-replay.service.ts";
 
-/* Doc 20 section 5: a terminal's replay, its checkpoint and its cap. */
+/* A terminal's replay, its checkpoint and its cap. */
 
 const START: GridSize = { cols: 80, rows: 24 };
 const WIDE: GridSize = { cols: 120, rows: 40 };

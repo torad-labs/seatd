@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { PASTE_CONFIRM_WINDOW_MS } from "#features/messaging/delivery.policy.ts";
-import { builderA, type DurabilityDaemons, FLOOD_CLAIM_KEYS, floodSeat } from "./_durability-world.ts";
-import { builderB } from "./_messaging-outbox.ts";
+import { type DurabilityDaemons, FLOOD_CLAIM_KEYS, floodSeat } from "./_durability-world.ts";
+import { builderA, builderB } from "./_messaging-outbox.ts";
 import { accepted, type MessagingWorld } from "./_messaging-world.ts";
 
 async function floodClaimCache(world: MessagingWorld): Promise<string[]> {

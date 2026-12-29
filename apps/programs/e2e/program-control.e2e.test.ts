@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
-import { becomes } from "../../daemon/e2e/_real-daemon.ts";
+import { waitForRelease } from "./_batch-peer.ts";
 import { cli, invoke, isolated, LIMIT_MS, snapshot } from "./_program-session.ts";
 
 const attended = `
@@ -81,11 +81,7 @@ test(
     expect(await Bun.spawn(["chmod", "700", path]).exited).toBe(0);
     const request = { id: "bound", cwd: place.home, argv: [path] };
     await host.runProgram(request);
-    await becomes("the script to open before unlink", async () => {
-      if (await Bun.file(`${place.home}/started`).exists()) {
-        return true;
-      }
-    });
+    await waitForRelease(place.home, "started");
     const original = await host.result({ seat: request.id });
     await Bun.file(path).unlink();
     await host.runProgram(request);

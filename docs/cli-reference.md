@@ -2028,10 +2028,9 @@ When answering during reconnect, pass `--tool-use ID` so the answer can reach on
 
 `set-model` (also `setModel`) asks the target seat's own Desktop connection to call
 `set_session_model` for `self`. Desktop applies its normal consent rules. On success the model chip and
-stored model follow (`"via":"desktop"`, `"persistedInDesktop":true`). A launcher without Desktop control can
-switch locally instead (`"via":"pipe"`, `"persistedInDesktop":false`); Desktop still shows and restores its
-stored model. A refusal ends the operation. A switch sent but not confirmed returns `"status":"uncertain"`
-and `"error":"UNCERTAIN"`. It may still take effect: seatd never repeats it through another session or path.
+stored model follow (`"via":"desktop"`, `"persistedInDesktop":true`). A refusal ends the operation. A switch sent
+but not confirmed returns `"status":"uncertain"` and `"error":"UNCERTAIN"`. It may still take effect: seatd never
+repeats it through another session or path.
 That is also the answer while the switch waits for background commands or subagents of the running program, which it
 would end: the person is asked in Desktop, and `answer` can answer that question (`Wait` or `Switch now`). The `reason`
 says so, and names what runs.
@@ -2041,13 +2040,10 @@ has reported its new session ID. The replacement does not fork again or discard 
 
 `set-effort` (also `setEffort`) sets the thinking effort the seat runs at. `EFFORT` is the level the program itself
 names (`low`, `medium`, `high`, `max`, whatever that program offers): seatd carries the word and holds no list of
-levels, so a program's new level needs no seatd release. A level that is not offered is refused in the words of
-whoever refused it: the program's on the launcher's own route, Desktop's on the Desktop one, where Desktop takes only
-the levels it knows. A launcher with Desktop control asks the seat's own Desktop session
-(`set_session_effort` for `self`), so Desktop keeps the level (`"via":"desktop"`, `"persistedInDesktop":true`); one
-without it writes the level to the program alone (`"via":"pipe"`, `"persistedInDesktop":false`), which takes effect at
-once and lasts until Desktop next pushes its own. A write waits for an open turn to end, as a model switch does, and
-one sent but not confirmed returns `"status":"uncertain"`.
+levels, so a program's new level needs no seatd release. The launcher asks the seat's own Desktop session
+(`set_session_effort` for `self`), so Desktop keeps the level (`"via":"desktop"`, `"persistedInDesktop":true`).
+Desktop takes only the levels it knows, and a level it does not take is refused in its words. A change sent but not
+confirmed returns `"status":"uncertain"`.
 
 `answer` answers or denies the program's pending `AskUserQuestion` and closes Desktop's dialog. `--tool-use` (or
 `--tool-use-id`) picks one prompt when more than one is open, by a unique tool use id or request id.
@@ -2061,7 +2057,6 @@ may still land, so a caller does not answer again blindly.
 
 ```json
 {"ok":true,"command":"setModel","seat":"worker","model":"claude-opus-4-6","via":"desktop","persistedInDesktop":true,"note":"…","result":{…}}
-{"ok":true,"command":"setModel","seat":"worker","model":"claude-opus-4-6","via":"pipe","persistedInDesktop":false,"note":"…","mayStillLand":true,"result":{…}}
 {"ok":false,"command":"setModel","status":"uncertain","seat":"worker","error":"UNCERTAIN","reason":"…","result":{…}}
 {"ok":true,"command":"setEffort","seat":"worker","effort":"high","via":"desktop","persistedInDesktop":true,"note":"…","result":{…}}
 {"ok":false,"command":"setEffort","status":"unsupported","seat":"worker","error":"UNSUPPORTED","reason":"…","result":{…}}
@@ -2447,7 +2442,7 @@ Runs eight checks in order, then, for an installed `seatd`, the agent lines belo
 | `socket` | A root was chosen and `<root>/seatd.sock` exists and is a socket. |
 | `token` | The selected token source exists and is readable (its value is never printed). |
 | `hello` | An authenticated protocol 1 handshake succeeds. |
-| `capabilities` | The daemon advertises `attach-event-diverged`, `attach-stream`, `viewport-attach`, `write-enc`, `seat-lifecycle`, `seat-messaging` and `seat-status` (the three `seat-*` capabilities also accept their older `fleet-*` names). |
+| `capabilities` | The daemon advertises `attach-event-diverged`, `attach-stream`, `viewport-attach`, `write-enc`, `seat-lifecycle`, `seat-messaging` and `seat-status`. |
 | `profiles` | Harness profiles: a verdict, the profile count, and any warnings or model switches — from the daemon's own `harnessProfilesCheck` when available; otherwise, when the root is known, a local check of the built-in names, `SEATD_HARNESS_PROFILES` and `<root>/harness-profiles.json`, labeled as not the daemon's verdict. |
 | `holder` | The terminal holder answers at `<root>/holder.sock`. It fails when neither it nor the daemon is running, and warns when the daemon answers without one (`SEATD_TERMINAL_HOLDER=off`). |
 | `systemd` | On Linux, this shell reaches the user's systemd, through which every seat's scope starts. An unreachable bus or a missing `systemd-run` warns; a Mac needs none. |

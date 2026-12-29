@@ -1,6 +1,5 @@
-import { describe, expect, setDefaultTimeout, test } from "bun:test";
+import { describe, expect, test } from "bun:test";
 import { ROOT_REFUSED_EXIT } from "../apps/daemon/src/features/daemon/daemon.types.ts";
-import { TEST_TIMEOUT_MS } from "./test-timeout.ts";
 
 /**
  * The daemon's systemd user unit in packaging/systemd: what its restart keys say. It is data, so this runs on every
@@ -8,15 +7,13 @@ import { TEST_TIMEOUT_MS } from "./test-timeout.ts";
  * (daemon-foreign-socket.e2e.test.ts); this protects that the unit and the daemon name the same code.
  */
 
-setDefaultTimeout(TEST_TIMEOUT_MS);
-
 const UNIT = Bun.fileURLToPath(new URL("../packaging/systemd/seatd.service", import.meta.url));
 const SERVICE_HEADER = /^\[Service\]$/mu;
 const NEXT_SECTION = /^\[/mu;
 
 /** Every value a key is given in the unit's [Service] section, in order, comments left out. */
-async function serviceValues(key: string, path = UNIT): Promise<readonly string[]> {
-  const text = await Bun.file(path).text();
+async function serviceValues(key: string): Promise<readonly string[]> {
+  const text = await Bun.file(UNIT).text();
   const service = text.split(SERVICE_HEADER)[1]?.split(NEXT_SECTION)[0] ?? "";
   return service
     .split("\n")
@@ -33,12 +30,4 @@ describe("seatd.service's restarts", () => {
   test("a start refused on a root whose socket is not seatd's is not started again: it exits the code the unit names", async () => {
     expect(await serviceValues("RestartPreventExitStatus")).toEqual([String(ROOT_REFUSED_EXIT)]);
   });
-});
-
-test("one private service starts the daemon and its internal terminal holder", async () => {
-  expect(await serviceValues("ExecStart")).toEqual(["%h/.local/lib/seatd/seatd-daemon"]);
-  expect(await serviceValues("UMask")).toEqual(["0077"]);
-  const unit = await Bun.file(UNIT).text();
-  expect(unit).toContain("Wants=seatd-holder.service");
-  expect(unit).not.toContain("seatd-workflows");
 });

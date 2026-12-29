@@ -96,13 +96,13 @@ function keepLocalAgentAlive(
 }
 
 /** Closes the open message mid-turn without ever emitting `end_turn` (only `finishTurn` emits `end_turn`). */
-function flushOpenMessage(state: DrawerState, stopReason: "pause_turn" | "tool_use"): void {
-  let resolvedReason: "pause_turn" | "tool_use" = stopReason;
+function flushOpenMessage(state: DrawerState): void {
+  let stopReason: "pause_turn" | "tool_use" = "pause_turn";
   if (state.messageBlocks.some((block) => block.type === "tool_use")) {
-    resolvedReason = "tool_use";
+    stopReason = "tool_use";
   }
   if (state.messageId !== undefined) {
-    closeMessage(state, resolvedReason);
+    closeMessage(state, stopReason);
     state.deps.onTurnOutput?.({ kind: "message-end" });
   }
 }

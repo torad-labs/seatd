@@ -29,10 +29,7 @@ class DriverState {
   readonly hasConversation: boolean;
   readonly hasSession: boolean;
   configuration: PipeAction | undefined;
-  readonly readiness = new AbortController();
-  get isReady(): boolean {
-    return this.readiness.signal.aborted;
-  }
+  isReady: boolean;
 
   get hasOpenTurn(): boolean {
     return [...this.entities.values()].some((entity) => entity.kind === "turn");
@@ -50,11 +47,12 @@ class DriverState {
     });
     this.hasConversation = hasConversation;
     this.hasSession = hasSession;
+    this.isReady = false;
   }
 
   ready(): void {
     if (!this.isReady) {
-      this.readiness.abort();
+      this.isReady = true;
       this.actions.ready(this.generation);
     }
   }

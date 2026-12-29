@@ -108,7 +108,7 @@ function buildFields(own: BuildIdentity, builds: HeardBuilds, look: Look): Field
 }
 
 /** A daemon that answered: its protocol and capabilities from its hello, its build and its holder's from `builds`. */
-interface ReachableDaemon {
+export interface ReachableDaemon {
   readonly reachable: true;
   readonly protocolVersion: number;
   readonly capabilities: readonly string[];

@@ -2,43 +2,35 @@ import { expect, test } from "bun:test";
 import type { VerbReply } from "@seatd/protocol/verb-reply.types";
 import { builtInProfileOf } from "#features/harnesses/configured-profile.policy.ts";
 import type { HarnessProfile } from "#features/harnesses/harness.types.ts";
+import { takeLine } from "#features/seats/_pipe-take.ts";
 import { PIPE_HOLD_MS } from "#features/seats/seat-pipe-input.service.ts";
 import type { PipeAsk } from "#features/seats/seat-pipe-input.types.ts";
 import { PIPE_FIRST_TARGET_WAIT_MS } from "#features/seats/seat-pipe-input-targets.service.ts";
 import { submitVerbs } from "#features/submit/submit-verbs.handler.ts";
-import { SEAT, started } from "./_pipe-seat-world.ts";
+import { lineIn } from "./_pipe-inbox-rig.ts";
+import { SEAT, settle, started } from "./_pipe-seat-world.ts";
 import { createSeatWorld, type SeatWorld } from "./_seat-world.ts";
 import { createServerSubmit } from "./pipe-turn-submit.ts";
 import { createSeatSubmit } from "./seat-bridges.ts";
 
 /*
- * `submit` on a pipe seat (32-pipe-seats.md): the seat has no screen to type into, so its launcher is handed the turn
- * as the line its program reads as a person's own, as `send-message` hands one. The verb runs over the real seat
- * service and its pipe inputs; the launcher's asks and the clock are the test's.
+ * `submit` on a pipe seat: the seat has no screen to type into, so its launcher is handed the turn as the line its
+ * program reads as a person's own, as `send-message` hands one. The verb runs over the real seat service and its pipe
+ * inputs; the launcher's asks and the clock are the test's.
  */
 
-const LIMITS = { maxAttempts: 3, waitMs: 10, pollMs: 1 };
+const LIMITS = { waitMs: 10, pollMs: 1 };
 const WORDS = "ship it";
 const CLAUDE = builtInProfileOf("claude");
-const SETTLE_TURNS = 20;
 /** Far below the 5 s a quiesce waits for the calls that run. */
 const ENDS_WITHIN_MS = 500;
-
-/** Lets the promises able to run take their turn, so a wait sets its timer before the clock moves. */
-async function settle(): Promise<void> {
-  for (let turn = 0; turn < SETTLE_TURNS; turn += 1) {
-    await Promise.resolve();
-  }
-}
 
 interface Rig {
   readonly world: SeatWorld;
   submit(connectionLost?: AbortSignal): Promise<VerbReply>;
   /** The launcher begins to replace the seat's program, or gives the replacement up. */
   replacing(isBeginning: boolean): void;
-  asks(
-    sent: Pick<PipeAsk, "written" | "unwritten" | "unwrittenReason">,
-  ): ReturnType<SeatWorld["seats"]["pipes"]["inputs"]["take"]>;
+  asks(sent: Ack): ReturnType<typeof takeLine>;
 }
 
 type Ack = Pick<PipeAsk, "written" | "unwritten" | "unwrittenReason">;
@@ -69,17 +61,13 @@ async function rigged(profile: HarnessProfile = CLAUDE): Promise<Rig> {
       }
     },
     asks: (sent: Ack): ReturnType<Rig["asks"]> =>
-      seats.pipes.inputs.take(SEAT, { token: plan.token, ...sent }),
+      takeLine(seats.pipes.inputs, { seat: SEAT, token: plan.token, ...sent }),
   };
 }
 
 /** The turn the launcher's next ask is handed, and the id it is acknowledged by. */
 async function handedTurn(rig: Rig): Promise<{ readonly id: string; readonly line: string }> {
-  const taken = await rig.asks({ written: undefined });
-  if (!taken.ok || taken.value === undefined) {
-    throw new Error("the launcher was handed no line");
-  }
-  return taken.value;
+  return lineIn(await rig.asks({ written: undefined }));
 }
 
 test("a turn submitted before the launcher asks waits for it, goes in once, and is answered submitted", async () => {

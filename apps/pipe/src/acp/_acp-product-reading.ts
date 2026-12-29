@@ -1,4 +1,5 @@
 import type { JsonRecord } from "./acp.types.ts";
+import { linesOfBytes } from "./acp-files.adapter.ts";
 import { parseJsonRecordLine } from "./acp-json.policy.ts";
 
 /*
@@ -147,19 +148,8 @@ async function frameOf(reading: Reading, wait: FrameWait): Promise<JsonRecord> {
 
 /** Reads `stream` to its end, a line at a time. */
 async function readLines(stream: ReadableStream<Uint8Array>, onLine: (line: string) => void): Promise<void> {
-  const decoder = new TextDecoder();
-  let unread = "";
-  for await (const chunk of stream) {
-    unread += decoder.decode(chunk, { stream: true });
-    let end = unread.indexOf("\n");
-    while (end >= 0) {
-      onLine(unread.slice(0, end));
-      unread = unread.slice(end + 1);
-      end = unread.indexOf("\n");
-    }
-  }
-  if (unread.length > 0) {
-    onLine(unread);
+  for await (const line of linesOfBytes(stream)) {
+    onLine(line);
   }
 }
 

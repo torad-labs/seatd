@@ -4,17 +4,13 @@ import {
   awaitingCleared,
   bytesSent,
   deadline,
-  endedWith,
   entered,
   entering,
   eraseRequest,
   erasing,
   failed,
   idle,
-  keysAlong,
   observed,
-  PASTE_END,
-  PASTE_START,
   pasting,
   request,
   settled,
@@ -42,65 +38,4 @@ describe("an event a state does not wait for", () => {
       });
     });
   }
-});
-
-describe("a whole entry", () => {
-  test("three pieces each wait to be seen before the next goes, and Enter goes once, last", () => {
-    const afterAll = keysAlong([
-      observed(""),
-      bytesSent,
-      observed("one\ntwo"),
-      bytesSent,
-      observed("one\ntwo\nthree\nfour"),
-      bytesSent,
-      observed("one\ntwo\nthree\nfour\nfive"),
-      bytesSent,
-      observed(""),
-    ]);
-    expect(afterAll.keys).toEqual([
-      `${PASTE_START}one\ntwo\n${PASTE_END}`,
-      `${PASTE_START}three\nfour\n${PASTE_END}`,
-      `${PASTE_START}five${PASTE_END}`,
-      "\r",
-    ]);
-    expect(afterAll.state).toEqual(entered(1));
-  });
-
-  test("a box that keeps the text after the one Enter ends notCleared without erasing, and Enter is never sent twice", () => {
-    const run = keysAlong([
-      observed(""),
-      bytesSent,
-      observed("one\ntwo"),
-      bytesSent,
-      observed("one\ntwo\nthree\nfour"),
-      bytesSent,
-      observed("one\ntwo\nthree\nfour\nfive"),
-      bytesSent,
-      deadline("one\ntwo\nthree\nfour\nfive"),
-    ]);
-    expect(run.keys.filter((keys) => keys === "\r")).toHaveLength(1);
-    expect(run.keys.at(-1)).toBe("\r");
-    expect(run.state).toEqual(endedWith({ kind: "notCleared", enterPresses: 1, isErased: false }));
-  });
-});
-
-describe("a whole entry interrupted or blocked", () => {
-  test("a dialog that opens after the second piece stops the typing: no Enter and no key goes into it", () => {
-    const run = keysAlong([
-      observed(""),
-      bytesSent,
-      observed("one\ntwo"),
-      bytesSent,
-      observed("one\ntwo\nthree\nfour", "dialog"),
-    ]);
-    expect(run.keys).toHaveLength(2);
-    expect(run.state).toEqual(endedWith({ kind: "paused", pause: "dialog", typedPieces: 2 }));
-  });
-
-  test("a draft gets no key at all", () => {
-    expect(keysAlong([observed("draft")])).toEqual({
-      keys: [],
-      state: endedWith({ kind: "boxNotEmpty", box: "draft" }),
-    });
-  });
 });

@@ -8,7 +8,7 @@ import type { ManagedDelivery, Registration } from "./managed.port.ts";
 import { cancelInput } from "./managed-cancellation.service.ts";
 import { liveEpisode } from "./managed-observation.service.ts";
 import { createTaskManager, type Mutation } from "./task.service.ts";
-import { BUDGET_EXHAUSTED } from "./task-accounting.policy.ts";
+import { BUDGET_EXHAUSTED, isBudgetExhausted } from "./task-accounting.policy.ts";
 import type { ManagedDeps, StoredTask, TaskStore } from "./task-store.port.ts";
 
 type Reply = ParseResult<JsonObject>;
@@ -61,11 +61,7 @@ function perTask(ctx: Context, request: Action): string | undefined {
   if (current.state === "pending") {
     return "work has unmet dependencies";
   }
-  if (
-    action.class === "ordinary" &&
-    current.budgetTokens !== undefined &&
-    (current.tokens ?? 0) >= current.budgetTokens
-  ) {
+  if (action.class === "ordinary" && isBudgetExhausted(current)) {
     return BUDGET_EXHAUSTED;
   }
 }

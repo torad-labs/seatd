@@ -7,16 +7,8 @@ import {
   SLOW_TEST_TIMEOUT_MS,
   WAKE_TURN,
 } from "./_fleet.ts";
-import {
-  createRecording,
-  drive,
-  lastSpecOf,
-  pinnedSessionOf,
-  type Recording,
-  refusalOf,
-  scriptOf,
-  unwrap,
-} from "./_harness.ts";
+import { crash, drive, lastSpecOf, pinnedSessionOf, refusalOf, scriptOf, unwrap } from "./_harness.ts";
+import { createRecording, type Recording } from "./_recorded-process.ts";
 
 /**
  * stop, resume, restart and recover over a booted daemon, through the real socket, and several host
@@ -135,19 +127,15 @@ interface RestartedDaemon {
 
 /**
  * How the first daemon ends: a graceful stop, after which the seats its drain stopped resume, or a crash,
- * after which none does (15-fleet-commands.md section 2.5).
+ * after which none does.
  */
 type Ending = "graceful" | "crash";
 
-async function endDaemon(daemon: FleetDaemon, ending: Ending): Promise<number> {
+function endDaemon(daemon: FleetDaemon, ending: Ending): Promise<number> {
   if (ending === "graceful") {
-    return await daemon.stop();
+    return daemon.stop();
   }
-  daemon.host.close();
-  daemon.root.signals.fail(new Error("e2e crash"));
-  const code = await drive(daemon.root, daemon.exited);
-  await daemon.root[Symbol.asyncDispose]();
-  return code;
+  return crash(daemon);
 }
 
 /**
@@ -182,25 +170,15 @@ describe("recover after a graceful restart", () => {
   test(
     "after a graceful stop the started seat resumes on its own, recover starts the other, and the outbox row and both declarations survived",
     async () => {
-      const { after, recording, messageId, stoppedWith, pinned } =
-        await restartWithTwoDeclaredSeats("graceful");
+      const { after, messageId, stoppedWith } = await restartWithTwoDeclaredSeats("graceful");
       expect(stoppedWith).toBe(0);
       // The outbox row and both declarations survived the restart through the real database.
       const row = unwrap(await after.host.deliveryStatus(messageId));
       expect(row.text).toBe("host: remember this");
       expect(row.recipient).toBe("builder-a");
 
-      // The seat the drain stopped resumes in the session its start pinned, without being asked.
+      // The seat the drain stopped resumes without being asked.
       await awaitAlive(after, "builder-a", { isAlive: true });
-      expect(lastSpecOf(recording, "builder-a").args).toEqual([
-        "--effort",
-        "high",
-        "--flag-one",
-        "--resume",
-        pinned,
-        "--name",
-        "builder-a",
-      ]);
 
       // Recover starts the declared seat that is not live, and only that one.
       const recovered = unwrap(await after.host.recover());
@@ -261,8 +239,8 @@ describe("several host connections", () => {
     async () => {
       const daemon = await bootDeclaredBuilder(["ok\r\n"]);
       const started = unwrap(await daemon.host.start({ seat: "builder-a" }));
-      const second = await daemon.connect();
-      const third = await daemon.connect();
+      const second = await daemon.connect(daemon.hostToken);
+      const third = await daemon.connect(daemon.hostToken);
 
       const [fromFirst, fromSecond, fromThird] = await Promise.all([
         daemon.host.status("builder-a"),

@@ -1,7 +1,6 @@
 import { expect, test } from "bun:test";
 import { scriptedAgy, startingInTurn, userLine } from "./_acp-config-scene.ts";
 import { controlLine, createLineStream, createSessionHarness, findControlReply } from "./_acp-fake.ts";
-import { createFakeAgy, ROSTER_RESULT, updateOf } from "./_acp-fake-connection.ts";
 import { commandHook, settingsOf } from "./_acp-hooks-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { DiscoveredSkills } from "./acp.types.ts";
@@ -18,16 +17,7 @@ import { runAcpSession } from "./acp-session.service.ts";
 const HOOK_DELAY_MS = 10;
 
 test("after a spawn error the queued prompt still completes and returns to idle despite an unavailable usage store", async () => {
-  const agy = createFakeAgy((method, _params, self) => {
-    if (method === "open") {
-      return { kind: "result", result: ROSTER_RESULT };
-    }
-    if (method === "prompt") {
-      self.emit(updateOf({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "ok" } }));
-      return { kind: "result", result: { stopReason: "end_turn" } };
-    }
-    return { kind: "result", result: {} };
-  });
+  const agy = scriptedAgy();
   let openCount = 0;
   const harness = createSessionHarness({ argv: ["--model=claude-antigravity--gem-4-neon"], agy });
   const deps = {
@@ -57,22 +47,10 @@ test("after a spawn error the queued prompt still completes and returns to idle 
   expect(harness.records.at(-1)?.isBusy).toBe(false);
 });
 
-function respondingAgent(): ReturnType<typeof createFakeAgy> {
-  return createFakeAgy((method) => {
-    if (method === "open") {
-      return { kind: "result", result: ROSTER_RESULT };
-    }
-    if (method === "prompt") {
-      return { kind: "result", result: { stopReason: "end_turn" } };
-    }
-    return { kind: "result", result: {} };
-  });
-}
-
 test("EOF drains a hook-held turn and still closes agy and runs SessionEnd when removing the record fails", async () => {
   let isAgyClosed = false;
   let isSessionEndCalled = false;
-  const agy = respondingAgent();
+  const agy = scriptedAgy();
   const hookDone = Promise.withResolvers<HookRunOutcome>();
   const wrappedAgy = {
     ...agy,

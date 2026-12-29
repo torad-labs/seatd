@@ -1,11 +1,10 @@
-import { pipeBindings } from "../composition/pipe-bindings.ts";
+import { openOutput } from "./_pipe-desktop.ts";
 import { createOpenTurnWatch } from "./pipe-open-turn.service.ts";
 import type { PipeChild } from "./pipe-run.types.ts";
 import { createStdoutRelay } from "./pipe-stdout-relay.service.ts";
 
 /* A seat's turn watch over stand-in programs: what each program writes, and every line Desktop is handed. */
 
-const encoder = new TextEncoder();
 const LAST_LINE_WAIT_MS = 2000;
 const CANCELLED = '{"type":"control_cancel_request"';
 const STOPPED = '{"type":"result","subtype":"error_during_execution","is_error":true';
@@ -18,12 +17,7 @@ interface Program {
 }
 
 function createProgram(pid: number): Program {
-  let controller: ReadableStreamDefaultController<Uint8Array> | undefined;
-  const output = new ReadableStream<Uint8Array>({
-    start: (started: ReadableStreamDefaultController<Uint8Array>): void => {
-      controller = started;
-    },
-  });
+  const { output, say, close } = openOutput();
   const child: PipeChild = {
     pid,
     exited: Promise.withResolvers<never>().promise,
@@ -31,11 +25,7 @@ function createProgram(pid: number): Program {
     input: undefined,
     output,
   };
-  return {
-    child,
-    say: (line: string): void => controller?.enqueue(encoder.encode(`${line}\n`)),
-    stop: (): void => controller?.close(),
-  };
+  return { child, say, stop: close };
 }
 
 interface Seat {
@@ -64,7 +54,6 @@ function createSeat(): Seat {
     { onLine: (line: string): void => watch?.onChildLine(line) },
   );
   watch = createOpenTurnWatch(stdout, {
-    frames: pipeBindings.process.desktop.frames,
     uuid: () => "uuid-1",
     onTurn: (isOpen: boolean): void => {
       openSaid.push(isOpen);

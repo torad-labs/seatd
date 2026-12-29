@@ -1,12 +1,13 @@
 import { describe, expect, test } from "bun:test";
 import { testsOn } from "../_platform-tests.ts";
-import type { ProcessFact, Read } from "../process-facts.port.ts";
-import { writeOwnSelf } from "./_own-proc.ts";
+import { known } from "../_process-facts-run.ts";
+import { run } from "../posix/_socket-files.ts";
+import { withProc, writeOwnSelf } from "./_own-proc.ts";
 import { openPathsOf } from "./open-files.ts";
 import { createLinuxProcessFacts } from "./process-facts.adapter.ts";
 
 /*
- * What only Linux's reader can get wrong in the reads milestone 03's algorithms use: a /proc replaced under it, each
+ * What only Linux's reader can get wrong in the reads the containment algorithms use: a /proc replaced under it, each
  * thread's own children and descriptor table, the environment's bound, and the terminal-read proof over a real child.
  * The written cases hold no real process; the terminal case starts one, so it runs on Linux alone.
  */
@@ -30,37 +31,19 @@ const TOO_FEW = 2;
 /** fdinfo's flags for a descriptor open to write (O_WRONLY | O_APPEND) and one open to read (O_RDONLY). */
 const WRITE_FLAGS = "02001";
 const READ_FLAGS = "0100000";
-const SELF_STAT = "1 (self) S 0 1 1 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 1 0\n";
 const COLUMNS = 80;
 const ROWS = 24;
-
-async function run(command: readonly string[]): Promise<void> {
-  await Bun.spawn([...command], { stdin: "ignore", stdout: "ignore", stderr: "ignore" }).exited;
-}
-
-/** A private /proc and one reader, even when a thread's files change between reads. */
-async function withProc(
-  body: (root: string, facts: ReturnType<typeof createLinuxProcessFacts>) => Promise<void>,
-): Promise<void> {
-  const root = `/tmp/seatd-proc-reads-${crypto.randomUUID()}`;
-  try {
-    await writeOwnSelf(root, SELF_STAT);
-    await body(root, createLinuxProcessFacts({ procRoot: root }));
-  } finally {
-    await run(["rm", "-rf", "--", root]);
-  }
-}
 
 function replacedRootTests(): void {
   test("a /proc replaced since the reader was made reads a missing pid as unreadable, never absent", async () => {
     const root = `/tmp/seatd-proc-reads-${crypto.randomUUID()}`;
     try {
-      await writeOwnSelf(root, SELF_STAT);
+      await writeOwnSelf(root);
       const facts = createLinuxProcessFacts({ procRoot: root });
       expect(facts.fact(NOBODY).kind).toBe("absent");
       // Moved aside, not removed, so the new folder cannot be given the old one's inode.
       await run(["mv", "--", root, `${root}-before`]);
-      await writeOwnSelf(root, SELF_STAT);
+      await writeOwnSelf(root);
       expect(facts.fact(NOBODY).kind).toBe("unreadable");
       expect(facts.threads(NOBODY).kind).toBe("unreadable");
     } finally {
@@ -140,15 +123,11 @@ function openFilesTests(): void {
 
 function unreadableDescriptorTests(): void {
   test("a descriptor whose access mode cannot be read leaves the open files unreadable, never a shorter list", async () => {
-    const write = async (root: string): Promise<unknown> => {
+    await withProc(async (root, facts) => {
       const table = `${root}/${PID}/task/${PID}`;
       await Bun.write(`${root}/files/log`, "");
       await run(["mkdir", "-p", `${table}/fd`, `${table}/fdinfo/${LOG}`]);
       await run(["ln", "-s", `${root}/files/log`, `${table}/fd/${LOG}`]);
-      return undefined;
-    };
-    await withProc(async (root, facts) => {
-      await write(root);
       expect(facts.openFiles(PID, ROOMY).kind).toBe("unreadable");
     });
   });
@@ -156,15 +135,11 @@ function unreadableDescriptorTests(): void {
 
 function openPathsTests(): void {
   test("open paths are read from the links alone: a file that is not there is still named, a socket is not", async () => {
-    const write = async (root: string): Promise<unknown> => {
+    await withProc(async (root) => {
       await run(["mkdir", "-p", `${root}/${PID}/fd`]);
       // Nothing is at this path: a read that touched the file, as a stat does, could not name it.
       await run(["ln", "-s", "/nowhere/hung-mount/seatd.db", `${root}/${PID}/fd/${LOG}`]);
       await run(["ln", "-s", "socket:[4242]", `${root}/${PID}/fd/${NOTES}`]);
-      return undefined;
-    };
-    await withProc(async (root) => {
-      await write(root);
       expect(openPathsOf(root, { pid: PID, limit: ROOMY })).toEqual(["/nowhere/hung-mount/seatd.db"]);
       expect(openPathsOf(root, { pid: PID, limit: 1 })).toBeUndefined();
     });
@@ -199,14 +174,6 @@ describe("Linux's /proc reader, for the observation core", () => {
   openPathsTests();
   environmentTests();
 });
-
-/** The fact a read knew, failing the test when it knew none. */
-function known(read: Read<ProcessFact>): ProcessFact {
-  if (read.kind !== "known") {
-    throw new Error(`expected a known fact, read ${JSON.stringify(read)}`);
-  }
-  return read.value;
-}
 
 testsOn("linux", () => {
   describe("Linux's terminal-read proof", () => {

@@ -1,7 +1,7 @@
 import { type Fields, optional, readFields, readText } from "@seatd/pipe-plan/profile-fields";
 import { err, ok, type Result } from "#kernel/result.ts";
 import { readCommandGrammar } from "./configured-command.policy.ts";
-import { messageOf, readFlagList, readTemplate } from "./configured-profile-fields.policy.ts";
+import { messageOf, readCount, readFlagList, readTemplate } from "./configured-profile-fields.policy.ts";
 import type { HarnessProfile, PaneDialog } from "./harness.types.ts";
 import { MESSAGE_PACING_KEYS, PATTERN_KEYS, SESSION_KEYS } from "./profile-keys.policy.ts";
 import type { SessionFlags } from "./session-flags.policy.ts";
@@ -43,7 +43,7 @@ function readPattern(raw: unknown, at: string): Result<RegExp, string> {
   try {
     return ok(new RegExp(source.value, flags));
   } catch (compileError) {
-    return err(`${at} does not compile: ${messageOf(compileError, "invalid")}`);
+    return err(`${at} does not compile: ${messageOf(compileError)}`);
   }
 }
 
@@ -99,10 +99,7 @@ export function readDialogs(raw: unknown): Result<readonly PaneDialog[], string>
 }
 
 export function readSessions(raw: unknown): Result<Omit<SessionFlags, "isRunningSessionAsked">, string> {
-  if (raw === undefined || raw === null) {
-    return ok({ pin: undefined, idFlags: [], switches: [], resume: undefined, continueArgs: undefined });
-  }
-  const fields = readFields(raw, { at: "sessions", keys: SESSION_KEYS });
+  const fields = readFields(raw ?? {}, { at: "sessions", keys: SESSION_KEYS });
   if (!fields.ok) {
     return fields;
   }
@@ -162,15 +159,16 @@ export function readMessagePacing(
   }
   const { minIntervalMs, duplicateWindowMs, maxOutstanding } = fields.value;
   if (typeof minIntervalMs !== "number" || !Number.isFinite(minIntervalMs) || minIntervalMs <= 0) {
-    return err("messagePacing.minIntervalMs must be a positive finite number");
+    return err("messagePacing.minIntervalMs must be a number above 0");
   }
   if (typeof duplicateWindowMs !== "number" || !Number.isFinite(duplicateWindowMs) || duplicateWindowMs < 0) {
-    return err("messagePacing.duplicateWindowMs must be a finite nonnegative number");
+    return err("messagePacing.duplicateWindowMs must be 0 or a number above it");
   }
-  if (typeof maxOutstanding !== "number" || !Number.isSafeInteger(maxOutstanding) || maxOutstanding <= 0) {
-    return err("messagePacing.maxOutstanding must be a positive safe integer");
+  const outstanding = readCount(maxOutstanding, { at: "messagePacing.maxOutstanding", least: 1 });
+  if (!outstanding.ok) {
+    return outstanding;
   }
-  return ok({ minIntervalMs, duplicateWindowMs, maxOutstanding });
+  return ok({ minIntervalMs, duplicateWindowMs, maxOutstanding: outstanding.value });
 }
 
 export { readEndpointEnv, readMessageChannel, readPattern };

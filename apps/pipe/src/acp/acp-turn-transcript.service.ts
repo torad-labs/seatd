@@ -1,4 +1,4 @@
-import { describeError } from "./acp-error.policy.ts";
+import { messageOf } from "@seatd/protocol/thrown-error";
 import { type TranscriptLineInput, transcriptLineOf } from "./acp-transcript.policy.ts";
 import type { DrawerState } from "./acp-turn-drawer.types.ts";
 
@@ -10,20 +10,25 @@ import type { DrawerState } from "./acp-turn-drawer.types.ts";
 /** Last parent UUID committed by `queueTranscript` per drawer, so compaction jumps are preserved while failures never advance `parentUuid`. */
 const committedParentByDrawer = new WeakMap<DrawerState, string | null>();
 
+/** Writes after every line before it. A write that fails is logged, and rejects only for the caller that requires it. */
+function queueWrite(state: DrawerState, write: () => Promise<void>, isRequired: boolean): Promise<void> {
+  const queued = state.transcriptChain.then(write, write);
+  state.transcriptChain = queued.catch((error: unknown): void => {
+    state.deps.log?.(`seatd-pipe: transcript append failed: ${messageOf(error)}`);
+  });
+  if (isRequired) {
+    return queued;
+  }
+  return state.transcriptChain;
+}
+
 function queueRawTranscriptLine(
   state: DrawerState,
   line: string,
   options?: { readonly isRequired: boolean },
 ): Promise<void> {
   const write = (): Promise<void> => state.deps.transcript.appendLine(line, options);
-  const queued = state.transcriptChain.then(write, write);
-  state.transcriptChain = queued.catch((error: unknown): void => {
-    state.deps.log?.(`seatd-pipe: transcript append failed: ${describeError(error)}`);
-  });
-  if (options?.isRequired === true) {
-    return queued;
-  }
-  return state.transcriptChain;
+  return queueWrite(state, write, options?.isRequired === true);
 }
 
 function queueTranscript(
@@ -65,14 +70,7 @@ function queueTranscript(
       state.parentUuid = input.uuid;
     }
   };
-  const queued = state.transcriptChain.then(write, write);
-  state.transcriptChain = queued.catch((error: unknown): void => {
-    state.deps.log?.(`seatd-pipe: transcript append failed: ${describeError(error)}`);
-  });
-  if (options.isRequired) {
-    return queued;
-  }
-  return state.transcriptChain;
+  return queueWrite(state, write, options.isRequired);
 }
 
 function recordTranscript(
@@ -81,7 +79,7 @@ function recordTranscript(
   label: string,
 ): void {
   void queueTranscript(state, input).catch((error: unknown): void => {
-    state.deps.log?.(`seatd-pipe: ${label} transcript write failed: ${describeError(error)}`);
+    state.deps.log?.(`seatd-pipe: ${label} transcript write failed: ${messageOf(error)}`);
   });
 }
 

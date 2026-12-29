@@ -151,8 +151,7 @@ export interface WaitingCallRun {
 }
 
 /**
- * Runs one waiting extension call (docs/agent-integration.md, Waiting verbs). It counts as in flight until it
- * answers, and answers once, with the first of:
+ * Runs one waiting extension call. It counts as in flight until it answers, and answers once, with the first of:
  *
  * - the call's own reply, when a wait was met or ended at the deadline;
  * - `BACKEND_DENIED` when the call has not answered `WAIT_ANSWER_GRACE_MS` past its deadline;

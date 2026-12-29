@@ -1,6 +1,5 @@
-import { parsedSeatLine } from "../pipe/pipe-open-turn.policy.ts";
 import type { JsonRecord } from "./acp.types.ts";
-import { arrayField, isJsonRecord, stringField, wireObject } from "./acp-json.policy.ts";
+import { arrayField, isJsonRecord, parseJsonRecordLine, stringField, wireObject } from "./acp-json.policy.ts";
 
 /** Program settings a config option holds, by the option's id. */
 const SETTING_OPTIONS: ReadonlyMap<string, string> = new Map([
@@ -31,7 +30,7 @@ function isToldLine(line: string): boolean {
   if (!line.includes(`"${TOLD}"`)) {
     return false;
   }
-  const frame = parsedSeatLine(line);
+  const frame = parseJsonRecordLine(line);
   return frame?.type === "system" && frame.subtype === TOLD;
 }
 

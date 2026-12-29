@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import type { JsonValue } from "@seatd/protocol/json-value.types";
+import { isJsonRecord, wireObject } from "../acp/acp-json.policy.ts";
 import { ACCEPTED, ASK, launch, NEXT, PLAN, RESULT } from "./_pipe-meter-scene.ts";
-import { asEscapedChild, TURN_LINE, wireOf } from "./_pipe-question-scene.ts";
+import { asEscapedChild, TURN_LINE } from "./_pipe-question-scene.ts";
 import { inScene, PROGRAM, type Scene, SEAT, PLAN as SEAT_PLAN, until } from "./_pipe-scene.ts";
 import { type Script, UNKNOWN_TOKEN } from "./_pipe-stand-in.ts";
 import { acceptSwitch, cliArgv, switchPlan } from "./_pipe-switch-scene.ts";
@@ -26,19 +27,15 @@ const AFTER_ANSWER = '{"type":"system","subtype":"after-the-answer"}';
 const DECLINE = { id: "q1", kind: "answerQuestion", toolUseId: "tool", deny: true };
 const REGISTERED_AGAIN = `seatd-pipe: seat ${SEAT} registered again with seatd`;
 
-function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
-  return typeof value === "object" && value !== null;
-}
-
 function fieldOf(value: unknown, key: string): unknown {
-  if (isRecord(value)) {
+  if (isJsonRecord(value)) {
     return value[key];
   }
   return undefined;
 }
 
 function withFields(frame: unknown, fields: Readonly<Record<string, unknown>>): string {
-  if (!isRecord(frame)) {
+  if (!isJsonRecord(frame)) {
     throw new Error("expected a frame");
   }
   return JSON.stringify({ ...frame, ...fields });
@@ -49,8 +46,8 @@ const HISTORY: readonly string[] = [
   withFields(NEXT_FRAME, { isReplay: true }),
   RESULT,
   withFields(EARLIER_FRAME, { uuid: EARLIER_ID.toUpperCase() }),
-  withFields(EARLIER_FRAME, wireOf([["total_cost_usd", ANOTHER_TOTAL]])),
-  withFields(NEXT_FRAME, wireOf([["parent_tool_use_id", "child"]])),
+  withFields(EARLIER_FRAME, wireObject([["total_cost_usd", ANOTHER_TOTAL]])),
+  withFields(NEXT_FRAME, wireObject([["parent_tool_use_id", "child"]])),
   asEscapedChild(NEXT),
   '{"type":"user","isReplay":true,"uuid":"0d1e2f30-0000-4000-8000-0000000000a1","message":{"role":"user","content":"earlier"}}',
   '{"type":"result","uuid":"d746f299',
@@ -183,7 +180,7 @@ const REASKED: Seen = {
 };
 const UNMETERED: Daemon = { name: "no fleet", script: {}, hasMeter: false };
 const LEGACY = '{"type":"result","subtype":"success","is_error":false,"session_id":"same"}';
-const AUTONOMOUS = withFields(NEXT_FRAME, wireOf([["user_message_uuid", null]]));
+const AUTONOMOUS = withFields(NEXT_FRAME, wireObject([["user_message_uuid", null]]));
 
 test.each([
   ...DAEMONS.map((daemon) => ({
@@ -205,7 +202,7 @@ test.each([
     probes: [{ before, frames, command: DECLINE, expected }],
   })),
 ])("only a real turn end dismisses a live question: $name", async ({ daemon, name, probes }) => {
-  await inScene({ hasPipeControl: true, pipeInput: [], ...daemon.script }, async (scene) => {
+  await inScene({ pipeInput: [], ...daemon.script }, async (scene) => {
     const { host, daemon: peer } = scene;
     host.send(`${INITIALIZE}\n`);
     const running = launch(scene);
@@ -214,10 +211,9 @@ test.each([
     program?.say(RESULT);
     for (const [index, { before, frames, command, expected }] of probes.entries()) {
       if (index > 0) {
-        // Acknowledge the control report and the poll, in either order. Only the input socket asks again.
+        // The report is answered at once; the poll is held until it is acknowledged here, and then asks again.
         const reportAndPoll = 3;
         await until(() => peer.sent("pipeInput").length === reportAndPoll, "report and next poll");
-        peer.offer({ ok: true, result: {} }, "pipeInput");
         peer.offer({ ok: true, result: {} }, "pipeInput");
         await until(() => peer.sent("pipeInput").length > reportAndPoll, "fresh poll");
       }
@@ -235,7 +231,7 @@ test.each([
 
 describe("a question open while the daemon that metered the seat goes away", () => {
   test("is answered through the daemon that comes back without fleet, once, while the program runs", async () => {
-    const script = { hasPipeControl: true, pipeInput: [], fleetMeter: ACCEPTED };
+    const script = { pipeInput: [], fleetMeter: ACCEPTED };
     await inScene(script, async (scene) => {
       const { host, daemon, lines } = scene;
       host.send(`${INITIALIZE}\n`);
@@ -251,7 +247,7 @@ describe("a question open while the daemon that metered the seat goes away", () 
       );
       const metered = daemon.sent("fleetMeter").length;
       const asked = daemon.sent("pipeInput").length;
-      daemon.restart({ pipeSpawn: SEAT_PLAN, identify: UNKNOWN_TOKEN, hasPipeControl: true, pipeInput: [] });
+      daemon.restart({ pipeSpawn: SEAT_PLAN, identify: UNKNOWN_TOKEN, pipeInput: [] });
       await until(() => lines.includes(REGISTERED_AGAIN), "the seat registered again");
       await until(
         () => daemon.sent("pipeInput").length > asked,
@@ -273,7 +269,7 @@ describe.each([
 ])("a program replaced under the seat, on $name", ({ fleet }) => {
   test("that repeats a result of the program before it keeps its own question answerable", async () => {
     const pipeSpawn = switchPlan(PROGRAM, PLAIN_ARGS);
-    await inScene({ pipeSpawn, hasPipeControl: true, pipeInput: [], ...fleet }, async (scene) => {
+    await inScene({ pipeSpawn, pipeInput: [], ...fleet }, async (scene) => {
       const { host, daemon } = scene;
       host.send(`${INITIALIZE}\n`);
       const running = launch(scene, cliArgv(daemon.root, PROGRAM, PLAIN_ARGS));

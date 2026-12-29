@@ -173,8 +173,8 @@ class Conversation {
       this.trace.openTurn(this, input);
     }
   }
-  confirm(input: string, evidence: "read" | "protocol" = "protocol"): void {
-    this.trace.confirm(this, { input, evidence });
+  confirm(input: string): void {
+    this.trace.confirm(this, { input, evidence: "protocol" });
   }
   finish(outcome: TurnOutcome, wasRefused = false): void {
     const { active } = this;

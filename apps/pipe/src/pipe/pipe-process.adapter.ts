@@ -16,7 +16,7 @@ import { ProgramEnded } from "./pipe-relay-framing.policy.ts";
 import type { ChildExit, PipeChild, PipeHost, PipeLaunchDeps, StartMark } from "./pipe-run.types.ts";
 import { freeSeatNameIn, type UnnamedSeat } from "./pipe-seat-name.service.ts";
 import { forwardSignals, guardStops } from "./pipe-signals.adapter.ts";
-import { signalExitOf, signalNumberOf } from "./pipe-signals.policy.ts";
+import { signalExitOf } from "./pipe-signals.policy.ts";
 import { startRecordsDirOf } from "./pipe-start-intent.policy.ts";
 import { startMarkDirPrefixesOf } from "./pipe-start-mark.policy.ts";
 import { releaseSystemdScope } from "./pipe-systemd-scope.adapter.ts";
@@ -112,7 +112,7 @@ function childOf(
     ...(options.output !== undefined && { output: options.output }),
     exited,
     signal: (signal: string): void => {
-      const number = signalNumberOf(options.signals, signal);
+      const number = options.signals.get(signal);
       if (number !== undefined && child.exitCode === null && child.signalCode === null) {
         child.kill(number);
       }
@@ -188,7 +188,7 @@ function createPipeProcessDeps(host: PipeHost, bindings: PipeProcessBindings): P
     startMark: () => startMarkOn(env),
     groupCpusCommand: (group: string) =>
       groupCpusCommand({ env, group, taskset: systemProgram("taskset"), err }),
-    desktop: { ...bindings.desktop, write: writeStdoutWithBackpressure },
+    desktop: { write: writeStdoutWithBackpressure },
     writeStdout: forwardToStdout,
     appendRecordLine: bindings.appendRecordLine,
     now: (): number => Date.now(),

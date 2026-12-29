@@ -12,8 +12,8 @@ import type {
   SeatStreamFlavor,
 } from "./connection-context.types.ts";
 import type { DispatchOutcome } from "./dispatch-outcome.types.ts";
-import { enqueueFrame } from "./outbound-queue.service.ts";
-import { rawInitialPaint, sendRawPaint } from "./raw-initial-paint.service.ts";
+import { enqueueFrame, enqueueStreamFrames, flush } from "./outbound-queue.service.ts";
+import { rawInitialPaint } from "./raw-initial-paint.service.ts";
 import { startScopedStreamFlow } from "./scoped-stream-start.service.ts";
 import { deliverToStream } from "./stream-delivery.service.ts";
 import { removeStream } from "./stream-registry.service.ts";
@@ -111,9 +111,9 @@ function newStream(
     shouldReceiveOutput: flavor.kind !== "subscriber",
     shouldWatchActivity: flavor.kind === "subscriber" && flavor.shouldWatchActivity === true,
     deliver(event: SeatEvent): DeliveryOutcome {
-      // Ack-before-replay (docs/agent-integration.md:143-144, SocketServer.kt:1424-1429,1495-1500):
-      // the events service delivers retained history synchronously inside `subscribe`, so hold
-      // it locally until the ack has entered the outbound FIFO, then release it in order below.
+      // Ack-before-replay (SocketServer.kt:1424-1429,1495-1500): the events service delivers retained
+      // history synchronously inside `subscribe`, so hold it locally until the ack has entered the
+      // outbound FIFO, then release it in order below.
       if (stream.isHolding) {
         stream.held.push(event);
         return "queued";
@@ -145,12 +145,6 @@ function subscribeStream(ctx: ConnectionContext, stream: SeatStream): boolean {
   if (!subscribed.ok) {
     removeStream(ctx, stream);
     enqueueFrame(ctx, buildErrorFrame(observerCapFailure(stream.label, flavor.kind === "viewport")));
-    ctx.steer.feed({ kind: "observerRegistrationFailed" });
-    return false;
-  }
-  if (ctx.isEnded || ctx.hasReleased || stream.isGone) {
-    subscribed.value.unsubscribe();
-    removeStream(ctx, stream);
     ctx.steer.feed({ kind: "observerRegistrationFailed" });
     return false;
   }
@@ -244,10 +238,6 @@ export type StreamOutcome = Extract<
  * held replay behind it.
  */
 export function startStreamFlow(ctx: ConnectionContext, outcome: StreamOutcome): void {
-  if (ctx.principal === undefined) {
-    ctx.steer.feed({ kind: "observerRegistrationFailed" });
-    return;
-  }
   if (outcome.kind === "subscribeEventsStream") {
     startScopedStreamFlow(ctx, outcome);
     return;
@@ -280,18 +270,17 @@ export function startStreamFlow(ctx: ConnectionContext, outcome: StreamOutcome):
   }
   announceStream(ctx, stream, streamAck(label, setup));
   if (rawPaint !== undefined) {
-    sendRawPaint(ctx, { stream, paint: rawPaint });
+    if (enqueueStreamFrames(ctx, { stream, frames: rawPaint })) {
+      flush(ctx);
+    }
   } else if (inputModes !== undefined) {
     sendInputModes(ctx, stream, inputModes);
   }
   if (initialPaint !== undefined) {
     // One current snapshot after the ack, independently of retained history
-    // (docs/agent-integration.md:145-146, Dispatch.kt:1487-1491,1552-1556).
+    // (Dispatch.kt:1487-1491,1552-1556).
     applyPaint(ctx, { stream, prepared: initialPaint });
   }
   releaseHeld(ctx, stream);
   watchSilenceAsked(ctx, stream, outcome);
-  if (!(ctx.isEnded || ctx.hasReleased) && ctx.streams.length === 0 && ctx.state.kind === "streaming") {
-    ctx.steer.feed({ kind: "lastObserverGone" });
-  }
 }

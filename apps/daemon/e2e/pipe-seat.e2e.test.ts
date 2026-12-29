@@ -1,18 +1,17 @@
 import { afterEach, expect, test } from "@seatd/host/_seated-tests";
 import type { SeatRow } from "@seatd/protocol/verb-results-roster";
-import { realPathOf } from "#adapters/host-files/_real-path.ts";
-import { awaitDelivery, awaitValue } from "./_awaits.ts";
-import { bootWithWorkDir, childEnvironment, LONG_TEST_TIMEOUT_MS } from "./_cli.ts";
+import { realPathOf } from "#adapters/host-files/root-folder.adapter.ts";
+import { awaitDelivery, awaitPipeRow, awaitValue } from "./_awaits.ts";
+import { bootWithWorkDir, childEnvironment, LONG_TEST_TIMEOUT_MS, PIPE_ENTRY } from "./_cli.ts";
 import { createFleetWorld, type FleetDaemon } from "./_fleet.ts";
 import { scriptOf, unwrap } from "./_harness.ts";
 
 /*
- * `seatd-pipe` against a booted daemon (32-pipe-seats.md): the launcher Claude Desktop names, run as its own
- * process with its standard streams on pipes, as Desktop runs it. Its program reads and writes those pipes itself,
- * with nothing between, while seatd lists it as a pipe seat and keeps the exit it reports.
+ * `seatd-pipe` against a booted daemon: the launcher Claude Desktop names, run as its own process with its
+ * standard streams on pipes, as Desktop runs it. Its program reads and writes those pipes itself, with nothing
+ * between, while seatd lists it as a pipe seat and keeps the exit it reports.
  */
 
-const PIPE_ENTRY = Bun.fileURLToPath(new URL("../../pipe/src/main.ts", import.meta.url));
 const PROGRAM_EXIT = 7;
 const PROGRAM = ["/bin/sh", "-c", `read line; echo "got $line"; exit ${PROGRAM_EXIT}`];
 const world = createFleetWorld();
@@ -41,16 +40,7 @@ test(
   async () => {
     const { daemon, workDir } = await bootWithWorkDir(world, { scriptFor: scriptOf([]) });
     const child = launch(daemon, { workDir, args: ["--name", "desk", "--", ...PROGRAM] });
-    const running = await awaitValue(
-      daemon,
-      async () => {
-        const row = await rowOf(daemon, "desk");
-        if (row?.pid !== undefined && row.pid > 0) {
-          return row;
-        }
-      },
-      { what: "the pipe seat running" },
-    );
+    const running = await awaitPipeRow(daemon, "desk");
     // seatd-pipe reports the folder its program runs in as the system names it, every link followed.
     expect(running).toMatchObject({
       seat: "desk",
@@ -77,16 +67,9 @@ test(
     ]);
     expect({ code, stdout, stderr }).toEqual({ code: PROGRAM_EXIT, stdout: "got hello\n", stderr: "" });
     // Its caller holds its exit and nothing may start it again, so it leaves the list rather than stand there dead.
-    const gone = await awaitValue(
-      daemon,
-      async () => {
-        if ((await rowOf(daemon, "desk")) === undefined) {
-          return true;
-        }
-      },
-      { what: "the pipe seat leaving the list" },
-    );
-    expect(gone).toBe(true);
+    await awaitValue(daemon, async () => (await rowOf(daemon, "desk")) === undefined || undefined, {
+      what: "the pipe seat leaving the list",
+    });
   },
   LONG_TEST_TIMEOUT_MS,
 );
@@ -97,28 +80,14 @@ test(
     const { daemon, workDir } = await bootWithWorkDir(world, { scriptFor: scriptOf([]) });
     // The program waits on its input, which ends with the launcher that holds it.
     const child = launch(daemon, { workDir, args: ["--name", "desk", "--", "/bin/sh", "-c", "read line"] });
-    await awaitValue(
-      daemon,
-      async () => {
-        const row = await rowOf(daemon, "desk");
-        if (row?.pid !== undefined && row.pid > 0) {
-          return row;
-        }
-      },
-      { what: "the pipe seat running" },
-    );
+    await awaitPipeRow(daemon, "desk");
     child.kill("SIGKILL");
     await child.exited;
-    const gone = await awaitValue(
-      daemon,
-      async () => {
-        if ((await rowOf(daemon, "desk")) === undefined) {
-          return true;
-        }
-      },
-      { what: "the pipe seat leaving the list with no exit reported" },
-    );
-    expect(gone).toBe(true);
+    expect(
+      await awaitValue(daemon, async () => (await rowOf(daemon, "desk")) === undefined || undefined, {
+        what: "the pipe seat leaving the list with no exit reported",
+      }),
+    ).toBe(true);
   },
   LONG_TEST_TIMEOUT_MS,
 );

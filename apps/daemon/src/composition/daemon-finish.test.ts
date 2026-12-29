@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { createManualClock, type ManualClock } from "#kernel/manual-clock.memory.ts";
+import { createManualClock, type ManualClock } from "@seatd/host/manual-clock.memory";
 import { type EndingRoot, finishDaemon } from "./daemon-finish.ts";
 import { deferStep, unfinishedSteps } from "./disposal-steps.ts";
 

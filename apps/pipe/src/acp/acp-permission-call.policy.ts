@@ -3,7 +3,7 @@ import { arrayField, isJsonRecord, recordField, stringField } from "./acp-json.p
 import { DIRECT_MCP_PREFIX } from "./acp-mcp-cards.policy.ts";
 import { agyCatalogNameOf } from "./acp-mcp-status.policy.ts";
 import { isTaskToolName } from "./acp-task-cards.policy.ts";
-import { kindCardOf, namedToolCardOf } from "./acp-tool-cards.policy.ts";
+import { COMMAND_KEYS, kindCardOf, namedToolCardOf, URL_KEYS } from "./acp-tool-cards.policy.ts";
 
 /*
  * What Desktop's permission rules read of a call `agy` asks leave for (#135, `acp-permission-rules.policy.ts`): the
@@ -28,8 +28,6 @@ interface CallFacts {
   readonly url: string | undefined;
 }
 
-const COMMAND_KEYS = ["command", "cmd", "CommandLine"] as const;
-const URL_KEYS = ["url", "Url"] as const;
 /** Argument names that name a place on disk; any argument so named is a path the call must be allowed for. */
 const PATH_KEY = /path|file|dir|folder|cwd|location|target|uri/iu;
 const WHITESPACE = /\s/u;

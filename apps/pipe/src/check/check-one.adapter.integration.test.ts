@@ -3,12 +3,11 @@ import { isMirroredWorkspace } from "../acp/agy-mirror-workspace.adapter.ts";
 import {
   folderNamesSync,
   makeFolderSync,
-  makePrivateFolderSync,
   readTextSync,
-  removeFolderSync,
   writeExecutableSync,
 } from "../adapters/host-files/check-files.adapter.ts";
 import { realFolderOf } from "../adapters/host-files/real-place.adapter.ts";
+import { inFolder } from "./_check-run-scene.adapter.ts";
 
 /*
  * A kept check run, started from source as a person starts it with a relative `--keep`, against a scripted
@@ -25,19 +24,6 @@ const TEST_MS = 90_000;
 const SHORT_TIMES = { times: { startMs: 3000, scenarioMs: 3000, quietMs: 100, stopMs: 3000 } };
 /** A value no kept file may hold, built so no source file holds one. */
 const CREDENTIAL = ["kept", "run", "credential", "c41d"].join("-");
-
-/**
- * Runs `body` in a private folder of its own, removed when it ends. Each test removes only its own: integration tests
- * run concurrently, so a shared list emptied after each test would remove a folder another test is still using.
- */
-async function inFolder(prefix: string, body: (folder: string) => Promise<void>): Promise<void> {
-  const folder = makePrivateFolderSync(Bun.env.TMPDIR ?? "/tmp", prefix);
-  try {
-    await body(folder);
-  } finally {
-    removeFolderSync(folder);
-  }
-}
 
 function serversLine(): string {
   return JSON.stringify({

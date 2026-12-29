@@ -1,8 +1,8 @@
 import type { ContainmentMembership, Membership } from "@seatd/host/containment-membership.port";
 import type { ProcessFacts } from "@seatd/host/process-facts.port";
 import type { ProcessStart } from "@seatd/host/process-start";
-import type { ProcessObserver, ProcessOwner } from "#adapters/transcripts/process-observation.types.ts";
-import { startedAtMsOf, wallClockMsOf } from "#adapters/transcripts/process-reads.policy.ts";
+import type { ProcessOwner } from "#adapters/transcripts/process-observation.types.ts";
+import { wallClockMsOf } from "#adapters/transcripts/process-reads.policy.ts";
 import type { SeatProcess } from "#adapters/transcripts/transcript-locator.adapter.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 
@@ -70,21 +70,6 @@ function leaderStartOfHost(host: {
   };
 }
 
-/** The leader dated through an observer: a test's scripted one, which answers for processes in this process. */
-function leaderStartOfObserver(observer: Pick<ProcessObserver, "observe" | "startAs">): LeaderStart {
-  return (leader: SeatLeader): number | undefined => {
-    const observation = observer.observe(leader, { isFresh: false });
-    if (observation.kind !== "known") {
-      return undefined;
-    }
-    const seen = observation.processes.find((member) => member.pid === leader.pid);
-    if (seen === undefined) {
-      return undefined;
-    }
-    return startedAtMsOf(seen.identity, (identity, form) => observer.startAs(identity, form));
-  };
-}
-
 /**
  * Dates each seat's process by the earlier of its episode's start and the kernel's, the kernel's kept once read for
  * each episode and pid. Without a way to date it, or while the host cannot, its start is its episode's.
@@ -110,4 +95,4 @@ function createProcessStartDating(
 }
 
 export type { LeaderStart };
-export { createProcessStartDating, leaderStartOfHost, leaderStartOfObserver };
+export { createProcessStartDating, leaderStartOfHost };

@@ -1,3 +1,4 @@
+import { messageOf } from "@seatd/protocol/thrown-error";
 import type { JsonRecord, JsonValue, SdkBridgeHandle, SdkBridgeOptions } from "./acp.types.ts";
 import {
   prepareDesktopToolCall,
@@ -5,7 +6,6 @@ import {
   withArguments,
   withDesktopToolReply,
 } from "./acp-desktop-tools.policy.ts";
-import { describeError } from "./acp-error.policy.ts";
 import { createExternalMcpProxy } from "./acp-external-mcp.adapter.ts";
 import { isJsonRecord, stringField } from "./acp-json.policy.ts";
 import {
@@ -42,6 +42,7 @@ interface BridgeState {
   readonly bridge: SdkBridgeOptions;
   readonly external: ReturnType<typeof createExternalMcpProxy>;
   readonly expectedAuthBytes: Uint8Array;
+  log(line: string): void;
 }
 
 function jsonResponse(body: JsonRecord, headers: Record<string, string> = JSON_HEADERS): Response {
@@ -61,25 +62,17 @@ function refusedResponse(id: JsonValue | undefined, text: string): Response {
   });
 }
 
-function logBridge(bridge: SdkBridgeOptions, line: string): void {
-  if (bridge.log === undefined) {
-    process.stderr.write(`${line}\n`);
-  } else {
-    bridge.log(line);
-  }
-}
-
 /** One forward, or the failure detail; the reply is also `undefined` when Desktop said nothing. */
 async function forwardOnce(
-  bridge: SdkBridgeOptions,
+  state: BridgeState,
   serverName: string,
   call: { readonly message: JsonRecord; readonly caller: SdkCaller },
 ): Promise<JsonRecord | undefined | string> {
   try {
-    return await bridge.forward(serverName, call.message, call.caller);
+    return await state.bridge.forward(serverName, call.message, call.caller);
   } catch (error: unknown) {
-    const detail = describeError(error);
-    logBridge(bridge, `seatd-pipe: MCP forward to ${serverName} failed: ${detail}`);
+    const detail = messageOf(error);
+    state.log(`seatd-pipe: MCP forward to ${serverName} failed: ${detail}`);
     return `MCP forward to ${serverName} failed: ${detail}`;
   }
 }
@@ -99,17 +92,14 @@ function callerOf(request: Request): SdkCaller {
 async function readPostJson(
   request: Request,
   serverName: string,
-  bridge: SdkBridgeOptions,
+  state: BridgeState,
 ): Promise<JsonRecord | Response> {
   let parsed: unknown;
   try {
     parsed = await request.json();
   } catch (error: unknown) {
     if (!(error instanceof SyntaxError)) {
-      logBridge(
-        bridge,
-        `seatd-pipe: MCP bridge could not read request body for ${serverName}: ${describeError(error)}`,
-      );
+      state.log(`seatd-pipe: MCP bridge could not read request body for ${serverName}: ${messageOf(error)}`);
     }
     return new Response("invalid json", { status: HTTP_BAD_REQUEST });
   }
@@ -151,7 +141,7 @@ async function forwardPost(
   if (prepared.kind === "refused") {
     return jsonResponse(prepared.reply);
   }
-  const reply = await forwardOnce(state.bridge, serverName, {
+  const reply = await forwardOnce(state, serverName, {
     message: withApprovedToolUseId(prepared.message, toolUseId),
     caller,
   });
@@ -159,7 +149,7 @@ async function forwardPost(
     return internalErrorResponse(parsed.id, reply);
   }
   if (reply === undefined) {
-    logBridge(state.bridge, `seatd-pipe: MCP forward to ${serverName} returned no response`);
+    state.log(`seatd-pipe: MCP forward to ${serverName} returned no response`);
     return internalErrorResponse(parsed.id, `MCP call to ${serverName} returned no response`);
   }
   const body = servedReplyOf(state.bridge, {
@@ -174,7 +164,7 @@ async function forwardPost(
 }
 
 async function handlePost(request: Request, state: BridgeState, serverName: string): Promise<Response> {
-  const parsed = await readPostJson(request, serverName, state.bridge);
+  const parsed = await readPostJson(request, serverName, state);
   if (parsed instanceof Response) {
     return parsed;
   }
@@ -192,10 +182,7 @@ async function handlePost(request: Request, state: BridgeState, serverName: stri
   }
   if (parsed.id === undefined) {
     void state.bridge.forward(serverName, parsed, callerOf(request)).catch((error: unknown) => {
-      logBridge(
-        state.bridge,
-        `seatd-pipe: MCP notification forward to ${serverName} failed: ${describeError(error)}`,
-      );
+      state.log(`seatd-pipe: MCP notification forward to ${serverName} failed: ${messageOf(error)}`);
     });
     return new Response(null, { status: HTTP_ACCEPTED });
   }
@@ -206,8 +193,8 @@ async function safeHandlePost(request: Request, state: BridgeState, serverName: 
   try {
     return await handlePost(request, state, serverName);
   } catch (error: unknown) {
-    const detail = describeError(error);
-    logBridge(state.bridge, `seatd-pipe: MCP bridge POST handler failed for ${serverName}: ${detail}`);
+    const detail = messageOf(error);
+    state.log(`seatd-pipe: MCP bridge POST handler failed for ${serverName}: ${detail}`);
     return internalErrorResponse(null, `MCP bridge error: ${detail}`);
   }
 }
@@ -256,6 +243,7 @@ function startSdkMcpBridge(bridge: SdkBridgeOptions): Promise<SdkBridgeHandle> {
     });
   const state: BridgeState = {
     bridge,
+    log,
     expectedAuthBytes: encoder.encode(`Bearer ${token}`),
     external: createExternalMcpProxy(log, bridge.observeAppCall),
   };
@@ -276,7 +264,6 @@ function startSdkMcpBridge(bridge: SdkBridgeOptions): Promise<SdkBridgeHandle> {
     readExternalResource: state.external.readResource,
     externalDescriptionOf: state.external.descriptionOf,
     listedExternalToolsOf: state.external.listedToolsOf,
-    initializedExternalOf: state.external.initializedOf,
     close: (): void => {
       state.external.clear();
       // What was refused as the session closed is still told to its caller: only new calls are turned away.

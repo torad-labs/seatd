@@ -1,12 +1,12 @@
 import type { JsonObject, JsonValue } from "@seatd/protocol/json-value.types";
 import { PIPE_CONTROL_CAPABILITY } from "@seatd/protocol/verb-pipe-control";
 import { runSeatd } from "../cli/seatd-run.service.ts";
+import { TOKEN } from "./_attach-run-fixtures.ts";
 import { startDaemon } from "./_inspect-daemon.ts";
+import { sink } from "./_messaging-run-fixtures.ts";
 
-/* The CLI run against a stand-in daemon, for the `set-model`, `answer` and `withdraw-message` handler tests. */
+/* The CLI run whole against a stand-in daemon that answers one verb, for the handler tests. */
 
-const TOKEN_LENGTH = 64;
-const TOKEN = "a".repeat(TOKEN_LENGTH);
 const EXIT = { ok: 0, unknown: 3, refused: 4 } as const;
 
 interface Ran {
@@ -49,8 +49,7 @@ async function runCli(
       capabilities: daemon.capabilities ?? [PIPE_CONTROL_CAPABILITY],
     },
   );
-  const out: string[] = [];
-  const err: string[] = [];
+  const { out, err, output } = sink();
   try {
     const code = await runSeatd({
       argv: [...words, "--root", root],
@@ -58,10 +57,7 @@ async function runCli(
         env: Object.fromEntries([["SEATD_SEAT_TOKEN", TOKEN]]),
         cwd: root,
         isStdinTty: false,
-        output: {
-          out: (line: string): number => out.push(line),
-          err: (line: string): number => err.push(line),
-        },
+        output,
         readStdin: (): Promise<string> => Promise.resolve(""),
       },
     });
@@ -72,4 +68,4 @@ async function runCli(
   }
 }
 
-export { EXIT, runCli };
+export { EXIT, makeRoot, removeRoot, runCli };

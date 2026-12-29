@@ -8,7 +8,7 @@ import {
   type LineStream,
 } from "./_acp-fake.ts";
 import { createFakeAgy, type FakeAgy, questionOf, ROSTER_RESULT, updateOf } from "./_acp-fake-connection.ts";
-import { countOf, promptCalls } from "./_acp-steer-scene.ts";
+import { promptCalls } from "./_acp-steer-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { AgentAnswer, JsonRecord } from "./acp.types.ts";
 import { recordField, stringField, wireObject } from "./acp-json.policy.ts";
@@ -153,7 +153,7 @@ test("typing a chat reply while AskUserQuestion is open closes the question and 
     message: { role: "user", content: "Actually keep what we have on torad.ai" },
   });
   await waitUntil(() => promptCalls(agy).length === 2);
-  await waitUntil(() => countOf(emitted, (line) => line.type === "result") === 1);
+  await waitUntil(() => emitted.filter((line) => line.type === "result").length === 1);
   stdin.end();
   await running;
 
@@ -194,7 +194,7 @@ test("a priority: later message does not close an open AskUserQuestion card", as
   stdin.push(allowAskResponse(requestId));
   await waitUntil(() => agy.replies.length > 0, "agy's answer");
   turn.resolve(END);
-  await waitUntil(() => countOf(emitted, (line) => line.type === "result") === 2);
+  await waitUntil(() => emitted.filter((line) => line.type === "result").length === 2);
   stdin.end();
   await running;
   expect(agy.replies).toEqual([

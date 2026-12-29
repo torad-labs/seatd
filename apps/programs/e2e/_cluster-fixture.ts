@@ -1,4 +1,4 @@
-import { cap, type EndpointCapability, type ServiceCapability, scope } from "@seatd/program/capabilities";
+import { cap, type EndpointCapability, type ServiceCapability } from "@seatd/program/capabilities";
 import { cluster } from "@seatd/program/cluster";
 import { on, program, reduce } from "@seatd/program/program";
 import type { CheckObjective, ClusterSpec, Source } from "@seatd/program/reactions";
@@ -15,8 +15,6 @@ interface Gate1Fixture {
   readonly composedSpec: ClusterSpec;
   readonly stepSource: Source;
   readonly stepObjective: CheckObjective;
-  readonly keyedSource: Source;
-  readonly keyedObjective: CheckObjective;
 }
 
 function buildBuildsService(cwd: string, buildsLedger: string): ServiceCapability {
@@ -45,7 +43,7 @@ function buildCapabilities(
   cwd: string,
   checkerLedger: string,
   agentLedger: string,
-  buildsLedger = `${cwd}/builds.jsonl`,
+  buildsLedger: string,
 ): {
   readonly terminal: EndpointCapability;
   readonly agent: EndpointCapability;
@@ -112,10 +110,6 @@ const STEP_EFFECTS = {
   "builds.compile": { input: {}, outcomes: { "build.compiled": {} } },
 };
 
-const KEYED_EFFECTS = {
-  "server.readScreen": { input: {}, outcomes: { "terminal.ok": {} } },
-};
-
 function buildStepProgram(
   caps: NonNullable<CheckObjective["caps"]>,
   spec: ClusterSpec,
@@ -155,46 +149,11 @@ function buildStepProgram(
   return { source, objective };
 }
 
-function buildKeyedProgram(
-  caps: NonNullable<CheckObjective["caps"]>,
-  spec: ClusterSpec,
-): { readonly source: Source; readonly objective: CheckObjective } {
-  const scopes = [scope.keyed("rev", { keyField: "rev", policy: "replace-by-key", events: ["rev.changed"] })];
-  const objective: CheckObjective = {
-    action: "server.readScreen",
-    timeoutMs: CLUSTER_LIMIT_MS,
-    caps,
-    clusters: [spec],
-    scopes,
-    contract: {
-      scope: "gate1",
-      proof: "terminal.ok",
-      limit: STEP_LIMIT,
-      effects: KEYED_EFFECTS,
-      emits: { "rev.changed": { rev: "string" } },
-    },
-  };
-  const source = program({
-    name: "gate1-keyed",
-    caps,
-    clusters: [spec],
-    scopes,
-    initial: { rev: "rev-1" },
-    reducers: [reduce({ id: "onRev", when: "rev.changed" }, { rev: "rev" })],
-    rules: [
-      on({ id: "start", when: "program.started" }, ({ request }) => request("server.readScreen", {})),
-      on({ id: "onRevChanged", when: "rev.changed" }, ({ request }) => request("server.readScreen", {})),
-      on({ id: "done", when: "terminal.ok" }, ({ stop }) => stop("success")),
-    ],
-  });
-  return { source, objective };
-}
-
 function buildGate1Fixture(
   cwd: string,
   checkerLedger: string,
   agentLedger: string,
-  buildsLedger?: string,
+  buildsLedger: string,
 ): Gate1Fixture {
   const { terminal, agent, checker, builds } = buildCapabilities(
     cwd,
@@ -207,15 +166,12 @@ function buildGate1Fixture(
     budget: { maxActions: CLUSTER_BUDGET_ACTIONS, timeoutMs: CLUSTER_LIMIT_MS },
   });
   const step = buildStepProgram(composed.caps, composed.spec);
-  const keyed = buildKeyedProgram(composed.caps, composed.spec);
   return {
     terminal,
     builds,
     composedSpec: composed.spec,
     stepSource: step.source,
     stepObjective: step.objective,
-    keyedSource: keyed.source,
-    keyedObjective: keyed.objective,
   };
 }
 

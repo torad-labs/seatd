@@ -1,6 +1,7 @@
 import { type Capability, type EndpointCapability, SUBPROGRAM_ADAPTER } from "@seatd/program/capabilities";
 import { ensureDirectory } from "../adapters/host-files/confined-path.adapter.ts";
 import {
+  capBinding,
   capLaunchKey,
   deterministicUuidV4,
   isolateLiveOf,
@@ -44,10 +45,8 @@ async function openEndpointCap(
   if (workspace.isIsolated) {
     ensureDirectory(workspace.workspacePath);
   }
-  let acquiredLock = false;
   if (cap.mode === "exclusive") {
     ctx.rows.acquireWorkspaceLock(workspace.environmentId, workspace.workspacePath, row.run, cap.id);
-    acquiredLock = true;
   }
   try {
     if (cap.mode === "exclusive") {
@@ -83,7 +82,7 @@ async function openEndpointCap(
       throw error;
     }
   } catch (error) {
-    if (acquiredLock) {
+    if (cap.mode === "exclusive") {
       const isCleanRollback = !(error instanceof AggregateError);
       ctx.rows.releaseWorkspaceLock(workspace.environmentId, row.run, isCleanRollback);
     }
@@ -102,15 +101,13 @@ async function openOneCapability(
   }
   if (cap.kind === "daemon-stream") {
     const saved = ctx.rows.readStreamCursor(row.run, cap.id);
-    const realm = { run: row.run, id: cap.id, revision: 1 };
-    const binding = { launch: capLaunchKey(row.key, cap.id), realm, child: cap.id, generation: 1 };
     return {
       live: {
         kind: "daemon-stream",
         source: cap.source,
         cursor: saved?.cursor ?? 0,
         ...(saved?.watch !== undefined && { watch: saved.watch }),
-        binding,
+        binding: capBinding(row.run, cap.id, capLaunchKey(row.key, cap.id)),
       },
     };
   }

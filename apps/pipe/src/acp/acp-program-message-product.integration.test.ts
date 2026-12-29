@@ -1,6 +1,6 @@
 import { afterAll, expect, test } from "bun:test";
 import { endSuite } from "./_acp-job-probe.adapter.ts";
-import { answer, closeSession, held, inSession, type Session } from "./_acp-stop-scene.ts";
+import { answer, held, inSession, type Session } from "./_acp-stop-scene.ts";
 import type { JsonRecord } from "./acp.types.ts";
 import { parseJsonRecordLine } from "./acp-json.policy.ts";
 
@@ -55,7 +55,7 @@ test("a program's notice is recorded as nobody's, and the person's own messages,
     });
     await held(session, SENT);
     await answer(session, "Seen");
-    expect(await closeSession(session)).toBe(0);
+    expect(await session.world.close()).toBe(0);
 
     const shown = session.world.frames.find((frame) => frame.type === "user" && frame.uuid === uuid);
     expect(shown).toMatchObject({ isSynthetic: true });

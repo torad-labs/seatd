@@ -37,7 +37,7 @@ export interface DeliveryState {
   readonly reason?: string;
 }
 
-/** Inputs the pure machine handles (docs/cli-reference.md §4.2 table). */
+/** Inputs the pure machine handles (docs/cli-reference.md). */
 export type DeliveryEvent =
   | { readonly kind: "actuationStarted" }
   | { readonly kind: "actuationOk" }
@@ -46,7 +46,7 @@ export type DeliveryEvent =
   | { readonly kind: "actuationDeferred" }
   | { readonly kind: "actuationRefused"; readonly reason: string }
   /**
-   * The message's body is too short to tell its turn from another's in a transcript (docs/cli-reference.md §4.4),
+   * The message's body is too short to tell its turn from another's in a transcript (docs/cli-reference.md),
    * so the closed loop's own answer decides: confirmed when it saw the text submitted, unverifiable when it did not.
    */
   | { readonly kind: "tooShort"; readonly isSubmitSeen: boolean }
@@ -57,18 +57,7 @@ export type DeliveryEvent =
   | { readonly kind: "confirmExpired" }
   | { readonly kind: "seatGone" };
 
-export interface DeliveryEffect {
-  readonly kind: "rejected";
-  readonly event: DeliveryEvent["kind"];
-  readonly state: DeliveryStateKind;
-}
-
-export interface DeliveryTransition {
-  readonly state: DeliveryState;
-  readonly effects: readonly DeliveryEffect[];
-}
-
-/** One row of message_outbox (docs/cli-reference.md §4.1). */
+/** One row of message_outbox (docs/cli-reference.md). */
 export interface StoredDelivery {
   readonly messageId: string;
   readonly sender: string;
@@ -85,7 +74,7 @@ export interface StoredDelivery {
    * when the recipient had none.
    */
   readonly recipientSession?: EpisodeId | undefined;
-  /** The stamped text `${sender}: ${collapsed}` (docs/cli-reference.md §4.3). */
+  /** The stamped text `${sender}: ${collapsed}` (docs/cli-reference.md). */
   readonly text: string;
   /** Terminal: normalized stamped text or hash. Native: daemon-generated frame id, matched against peer origin metadata. */
   readonly normalizedHash: string;
@@ -102,7 +91,7 @@ export interface StoredDelivery {
   readonly failureReason: string | undefined;
   readonly failureKind?: StoredFailureKind | undefined;
   /**
-   * The transcript's byte size when the baseline was taken (docs/cli-reference.md §4.4): at enqueue, or for a row
+   * The transcript's byte size when the baseline was taken (docs/cli-reference.md): at enqueue, or for a row
    * that had none then, just before its paste or at the first poll that finds the file. 0 when the seat's
    * transcript path was known and nothing was written to it yet. Undefined while no transcript could be attributed
    * to the seat at all, which is an unknown baseline, never an empty one.
@@ -115,7 +104,7 @@ export interface StoredDelivery {
   readonly screenHash: number | undefined;
   readonly actuatedAt: WallMs | undefined;
   /**
-   * Driver state: the first wall ms the actuation was held for a modal (docs/cli-reference.md §4.5). It is
+   * Driver state: the first wall ms the actuation was held for a modal (docs/cli-reference.md). It is
    * persisted, and is the proof that nothing was pasted: a
    * row turns `actuating` without it only in the intent write, the last write before the paste, inside the
    * seat's input turn. So an `actuating` row that still carries it was never submitted, and one that does not
@@ -125,20 +114,20 @@ export interface StoredDelivery {
   /** Driver state: what the hold waits for, persisted beside `heldAt`, so a restarted daemon still says it. */
   readonly holdReason?: HoldReason | undefined;
   /**
-   * Driver state: the transcript occurrence this row confirmed on (docs/cli-reference.md §4.4, one claim per
+   * Driver state: the transcript occurrence this row confirmed on (docs/cli-reference.md, one claim per
    * outbox row, ever). Persisted, so a restart cannot hand an occurrence a confirmed row already took to a
    * later message with the same text.
    */
   readonly claim?: DeliveryClaim | undefined;
   /**
-   * Why the last confirmation poll left this row `actuated` (docs/cli-reference.md §4.4). Written only when it
+   * Why the last confirmation poll left this row `actuated` (docs/cli-reference.md). Written only when it
    * changes, kept when the deadline settles the row `unverifiable`, and cleared when the row confirms.
    */
   readonly lastCheck?: DeliveryCheck | undefined;
 }
 
 /**
- * What one confirmation poll found when it could not confirm the row (docs/cli-reference.md §4.4):
+ * What one confirmation poll found when it could not confirm the row (docs/cli-reference.md):
  *
  * - `transcript-missing`: there is no transcript file to read yet: none is located for the seat, or the
  *   located file is not written.
@@ -156,7 +145,7 @@ export type DeliveryCheck =
   | "claims-unreadable";
 
 /**
- * Why a held row is held (docs/cli-reference.md §4.5): `modal-held` when the last probe saw a modal, and
+ * Why a held row is held (docs/cli-reference.md): `modal-held` when the last probe saw a modal, and
  * `modal-probe-failed` when it could not read the frame, which is not reported as a modal.
  */
 export type HoldReason = "modal-held" | "modal-probe-failed";
@@ -167,23 +156,23 @@ export interface DeliveryClaim {
   readonly ordinal: number;
 }
 
-/** Accepted receipt — never claims delivered (docs/cli-reference.md §3.2). */
+/** Accepted receipt — never claims delivered (docs/cli-reference.md). */
 export interface SendReceipt {
   readonly messageId: string;
   readonly state: DeliveryStateKind;
+}
+
+/** The work a send asks for (`seat-done`), which the root's Done gate binds to the run; the outbox ignores it. */
+export interface WorkBoundSend {
+  readonly workId?: string | undefined;
 }
 
 /**
  * Why `sendMessage` refused a message: a malformed one, or a send pinned to an episode whose key a row from before
  * schema 22 holds for a worker the store cannot place, which could be this send's own earlier attempt (`messageId`).
  * Refusing it keeps a retry from being delivered twice. A recipient the daemon does not know is refused by dispatch
- * before messaging is asked (docs/cli-reference.md §3.4), since only dispatch knows the live seats.
+ * before messaging is asked (docs/cli-reference.md), since only dispatch knows the live seats.
  */
-/** The work a send asks for (`seat-done`), which the root's Done gate binds to the run; the outbox ignores it. */
-export interface WorkBoundSend {
-  readonly workId?: string | undefined;
-}
-
 export type SendFailure =
   | { readonly kind: "malformed"; readonly reason: string }
   | { readonly kind: "keyUncertain"; readonly reason: string; readonly messageId: string }

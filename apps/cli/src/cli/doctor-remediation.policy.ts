@@ -4,8 +4,8 @@ import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
 import type { DoctorCheck } from "./doctor.policy.ts";
 
 /*
- * What a new user does about each doctor check that failed or warned, as the commands README.md's "Install and start"
- * gives them: systemd's user units on Linux, launchd's agents on a Mac, and the two programs by hand anywhere else.
+ * What a new user does about each doctor check that failed or warned, as the commands docs/getting-started.md gives
+ * them: systemd's user units on Linux, launchd's agents on a Mac, and the two programs by hand anywhere else.
  * The holder comes first, since the daemon waits only 10 s for its socket and then stops.
  */
 
@@ -118,10 +118,8 @@ function failRemediation(
       return "update the daemon: this CLI needs a newer one; install seatd-daemon from the same release and restart it";
     case "profiles":
       return `fix the JSON or field error in harness-profiles.json, then reload it: ${start.reload}`;
-    case "holder":
-      return `start the terminal holder before the daemon: ${start.holder}`;
     default:
-      return USER_BUS_REMEDIATION;
+      return `start the terminal holder before the daemon: ${start.holder}`;
   }
 }
 
@@ -132,7 +130,10 @@ const USER_BUS_REMEDIATION =
   "`loginctl enable-linger $USER` and set XDG_RUNTIME_DIR=/run/user/$(id -u), or run the daemon with " +
   `${SEATD_VARIABLE.allowUncapped.current}=1 for seats without caps`;
 
-/** What to do about a check that passed with a warning. Only the holder and systemd warn. */
+/**
+ * What to do about a check that passed with a warning. Only the holder's and systemd's warnings arrive here: the others
+ * carry a step of their own.
+ */
 function warnRemediation(check: DoctorCheck, start: StartCommands, missing: readonly string[]): string {
   if (check.name === "holder") {
     const unstarted = `without its holder the daemon stops within 10 s unless it runs with ${SEATD_VARIABLE.terminalHolder.current}=off; `;

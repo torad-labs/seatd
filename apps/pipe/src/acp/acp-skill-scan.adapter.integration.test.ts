@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { describe, expect, test } from "bun:test";
 import { realPathOf } from "../adapters/host-files/real-path.adapter.ts";
 import {
   byNameOf,
@@ -12,10 +12,9 @@ import {
 import { createSkillCatalog } from "./acp-skills.adapter.ts";
 
 /*
- * Integration tests for one skill file's bounded read on a real folder tree, from Splice's SkillCatalogTest: the
- * 1 MiB body bound cuts on a character boundary and says so, and a skill survives frontmatter that closes late or
- * never, since the one read always yields a document. Discovery across folders is in
- * `acp-skills.adapter.integration.test.ts`.
+ * Integration tests for one skill file's bounded read on a real folder tree: the 1 MiB body bound cuts on a character
+ * boundary and says so, and a skill survives frontmatter that closes late or never, since the one read always yields a
+ * document. Discovery across folders is in `acp-skills.adapter.integration.test.ts`.
  */
 
 test("a scan respects UTF-8 byte and frontmatter limits without losing wide or unclosed documents", async () => {
@@ -111,50 +110,32 @@ test("skills agy serves are charged to the body cap once, so a link to one of th
   });
 });
 
-test("transient manifest read error retries once instead of re-enabling disabled skills, and persistent error keeps prior disabled set", async () => {
-  await inTempRoot(async (root) => {
-    const work = await workIn(root);
-    const plugin = `${root}/plugin`;
-    await Promise.all([
-      writeSkill(`${plugin}/skills/hidden`, "# Hidden\n"),
-      writeSkill(`${plugin}/skills/shown`, "# Shown\n"),
-    ]);
-    const manifestBytes = new TextEncoder().encode(
-      JSON.stringify({ skills: [{ name: "hidden", enabled: false }] }),
-    );
-    await Bun.write(`${plugin}/manifest.json`, manifestBytes);
+describe.skipIf(process.getuid?.() === 0)("a manifest that cannot be read", () => {
+  test("keeps the skills it last turned off", async () => {
+    await inTempRoot(async (root) => {
+      const plugin = `${root}/plugin`;
+      const manifest = `${plugin}/manifest.json`;
+      await Promise.all([
+        writeSkill(`${plugin}/skills/hidden`, "# Hidden\n"),
+        writeSkill(`${plugin}/skills/shown`, "# Shown\n"),
+        Bun.write(manifest, JSON.stringify({ skills: [{ name: "hidden", enabled: false }] })),
+      ]);
+      const logs: string[] = [];
+      const catalog = catalogIn({
+        cwd: await workIn(root),
+        homeDir: `${root}/home`,
+        pluginDir: plugin,
+        logs,
+        // On macOS a path with no read permission does not resolve either, so the read would never be tried.
+        realPathOf: (path: string): Promise<string> => Promise.resolve(path),
+      });
+      expect((await catalog.load()).skillNames).toEqual(["shown"]);
+      expect(logs).toEqual([]);
 
-    let attempt = 0;
-    const logs: string[] = [];
-    const catalog = createSkillCatalog({
-      cwd: work,
-      configDir: undefined,
-      homeDir: `${root}/home`,
-      pluginDir: plugin,
-      log: (line: string): void => {
-        logs.push(line);
-      },
-      readManifestBytes: (): Promise<Uint8Array> => {
-        attempt += 1;
-        if (attempt === 1) {
-          const busy = Object.assign(new Error("resource busy"), { code: "EBUSY" });
-          return Promise.reject(busy);
-        }
-        if (attempt === 2) {
-          return Promise.resolve(manifestBytes);
-        }
-        const ioError = Object.assign(new Error("i/o error"), { code: "EIO" });
-        return Promise.reject(ioError);
-      },
+      await Bun.$`chmod 000 ${manifest}`.quiet();
+      expect((await catalog.load()).skillNames).toEqual(["shown"]);
+      expect(logs.some((line) => line.includes("could not read Desktop skills manifest"))).toBe(true);
+      expect(logs.some((line) => line.includes("malformed"))).toBe(false);
     });
-
-    const first = await catalog.load();
-    expect(first.skillNames).toEqual(["shown"]);
-    expect(logs).toEqual([]);
-
-    const afterIoFailure = await catalog.load();
-    expect(afterIoFailure.skillNames).toEqual(["shown"]);
-    expect(logs.some((line) => line.includes("could not read Desktop skills manifest"))).toBe(true);
-    expect(logs.some((line) => line.includes("malformed"))).toBe(false);
   });
 });

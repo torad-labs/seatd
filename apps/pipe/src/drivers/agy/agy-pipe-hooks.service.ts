@@ -24,7 +24,7 @@ interface AgyPipeHooksEdges {
 
 class AgyPipeHooks {
   readonly edges: AgyPipeHooksEdges;
-  /** The turn was stopped with work left in the background: `agy` is told to go no further until it would stop. */
+  /** The turn was stopped: `agy` is told to go no further until it would stop. */
   isStopping: boolean;
 
   constructor(edges: AgyPipeHooksEdges) {
@@ -43,10 +43,8 @@ class AgyPipeHooks {
       run.answer(stoppedAnswerOf(run.event));
     } else if (run.event === "PreToolUse") {
       await this.asked(run);
-    } else if (run.event === "PreInvocation") {
-      run.answer(intake.take());
     } else {
-      run.answer({});
+      run.answer(intake.take());
     }
   }
 

@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { queuedWorld } from "./_pipe-queue-world.ts";
 
 /*
- * A pipe seat's queue ending while a cancel or a Send now is still being judged (34-seat-inbox.md sections 4 and 14):
+ * A pipe seat's queue ending while a cancel or a Send now is still being judged:
  * the action is refused with the end's own reason before the end returns, so the socket that ends its connections
  * right after has written it, and the quick look the judgment had set is cleared.
  */

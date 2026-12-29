@@ -1,18 +1,10 @@
 import { expect, test } from "bun:test";
-import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
+import { seatNamed } from "#kernel/_seat-names.ts";
 import { enrichUnknownSeatFailure, targetInUnknownSeatReason } from "./unknown-seat-detail.policy.ts";
 
 const EXITED_AT_MS = 1_795_125_845_000;
 const ELAPSED_MS = 138_000;
 const NOW_MS: number = EXITED_AT_MS + ELAPSED_MS;
-
-function seatNamed(raw: string): SeatName {
-  const parsed = parseSeatName(raw);
-  if (!parsed.ok) {
-    throw new Error(`bad test seat name: ${raw}`);
-  }
-  return parsed.value;
-}
 
 test("reports exit timestamp and live campaign siblings sharing the prefix", () => {
   const enriched = enrichUnknownSeatFailure({

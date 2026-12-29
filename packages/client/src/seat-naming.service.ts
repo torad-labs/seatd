@@ -1,5 +1,4 @@
 import { GIT_FILES } from "./git-files.adapter.ts";
-import type { GitFilesPort } from "./git-files.port.ts";
 import { freeNameOf, seatNameFor } from "./seat-name.policy.ts";
 import { workingFoldersOf } from "./working-folder.service.ts";
 
@@ -14,11 +13,9 @@ export async function seatNameAt(input: {
   readonly cwd: string;
   readonly session: string;
   readonly taken?: ReadonlySet<string> | undefined;
-  /** Where the git files are read from; Bun's own file reads by default. */
-  readonly files?: GitFilesPort | undefined;
 }): Promise<string> {
   const { cwd, session } = input;
-  const places = await workingFoldersOf({ files: input.files ?? GIT_FILES, folders: [cwd] });
+  const places = await workingFoldersOf({ files: GIT_FILES, folders: [cwd] });
   const name = seatNameFor({ place: places.get(cwd) ?? { kind: "unknown" }, cwd, session });
   return freeNameOf(name, input.taken ?? new Set());
 }

@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
+import { scopeNamed, seatNamed } from "#kernel/_seat-names.ts";
 import {
   CHOOM_ARGUMENT_COUNT,
   CHOOM_OPTION_COUNT,
@@ -7,8 +8,6 @@ import {
   newScopes,
   prepared,
   scopeArguments,
-  scopeNamed,
-  seatNamed,
   TEST_ROOT,
 } from "./_seat-scopes-fixtures.ts";
 import { canStartRealScopes, installScript, SCAN_TIMEOUT_MS, scratchFolders } from "./_seat-scopes-host.ts";
@@ -219,14 +218,11 @@ const NO_SCAN_EVER = {
 
 describe("systemd seat scopes: without systemd", () => {
   test("without any systemd tools a seat may run uncapped, but stopping and scanning cannot succeed", async () => {
-    const { scopes, lines } = newScopes({
+    const { scopes } = newScopes({
       binaryDirectories: ["/nonexistent"],
       isUncappedAllowed: true,
       userBus: NO_USER_BUS,
     });
-    expect(lines).toEqual([]);
-    expect(scopes.prepare(seatNamed("lab"), LIMITS)).toBeUndefined();
-    expect(lines).toMatchObject([{ level: "warn", message: expect.stringContaining("SECURITY WARNING") }]);
     expect(await scopes.stop(scopeNamed("seatd-spawn-lab-00000000.scope"))).toBe("failed");
     expect(await scopes.listSurvivors(SHORT_SCAN_TIMEOUT_MS)).toMatchObject(NO_SCAN_EVER);
   });

@@ -8,17 +8,17 @@ import {
   TRANSLATOR_ARGS,
   wireHost,
 } from "./_pipe-switch-scene.ts";
+import { INITIALIZE, SESSION_ID } from "./_pipe-turn-scene.ts";
 import { runPipe } from "./pipe-run.service.ts";
 import { PEER_SOCKET_ON } from "./pipe-translator-args.policy.ts";
 
 /*
- * A Desktop session that switches its model while it runs (32-pipe-seats.md section 2.1): Claude to Gemini and back,
- * a fresh session whose id comes from its live session record, a session that started already on Gemini, a return
- * left to the running program when plain Claude's session id exists nowhere, and a seat that started on Gemini and
- * has no session yet, which returns to a fresh plain Claude.
+ * A Desktop session that switches its model while it runs: Claude to Gemini and back, a fresh session whose id
+ * comes from its live session record, a session that started already on Gemini, a return left to the running
+ * program when plain Claude's session id exists nowhere, and a seat that started on Gemini and has no session yet,
+ * which returns to a fresh plain Claude.
  */
 
-const SESSION_ID = "cfb182dd-0000-4000-8000-000000000001";
 const PLAIN_ARGS = [
   "--input-format",
   "stream-json",
@@ -30,7 +30,6 @@ const FRESH_ARGS = ["--input-format", "stream-json", "--model=claude-dseek--flas
 const TRANSLATOR_MODEL = "claude-antigravity--gem-4-neon";
 const OTHER_TRANSLATOR_MODEL = "claude-antigravity--gem-4-argon";
 const PLAIN_MODEL = "claude-sonnet-4-6";
-const INITIALIZE = '{"type":"control_request","request_id":"init","request":{"subtype":"initialize"}}';
 const SET_TRANSLATOR = `{"type":"control_request","request_id":"r1","request":{"subtype":"set_model","model":"${TRANSLATOR_MODEL}"}}`;
 const SET_OTHER_TRANSLATOR = `{"type":"control_request","request_id":"r3","request":{"subtype":"set_model","model":"${OTHER_TRANSLATOR_MODEL}"}}`;
 const SET_PLAIN = `{"type":"control_request","request_id":"r2","request":{"subtype":"set_model","model":"${PLAIN_MODEL}"}}`;

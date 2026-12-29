@@ -5,11 +5,11 @@ import type {
   TranslatorOutput,
   TranslatorStreamEvent,
 } from "@seatd/protocol/pipe-translators.types";
+import { messageOf } from "@seatd/protocol/thrown-error";
 import { Lines, textReader } from "../drivers/pipe-lines.policy.ts";
 import { UnreadLines } from "../drivers/unread-lines.service.ts";
 import { writeStdoutWithBackpressure } from "../pipe/pipe-output-writer.adapter.ts";
-import { describeError } from "../pipe/pipe-relay-framing.policy.ts";
-import { readStreamWithDrain, runUntilDone } from "../pipe/pipe-stream-drain.service.ts";
+import { eachRow, readStreamWithDrain, runUntilDone } from "../pipe/pipe-stream-drain.service.ts";
 import type { ClientRefusal, TranslatorSession } from "../translators/pipe-translator.port.ts";
 import { eventOf } from "./pipe-frame-event.policy.ts";
 import { FrameRange } from "./pipe-frame-range.service.ts";
@@ -74,14 +74,7 @@ class Translation {
     }
   }
   async send(output: TranslatorOutput): Promise<void> {
-    await runUntilDone(0, async (index) => {
-      const action = output.actions[index];
-      if (action === undefined) {
-        return { kind: "done" };
-      }
-      await this.submit(action);
-      return { kind: "continue", next: index + 1 };
-    });
+    await eachRow(output.actions, (action) => this.submit(action));
     if ((output.rawInput?.length ?? 0) > 0) {
       await this.refuse({ reason: "only native passthrough owns raw input" });
     }
@@ -111,7 +104,7 @@ class Translation {
       if (this.session.hasEnded) {
         throw error;
       }
-      this.unread.note(describeError(error));
+      this.unread.note(messageOf(error));
       const unread = this.unread.say();
       if (unread !== undefined) {
         this.options.err(`seatd-pipe: ${unread}`);
@@ -179,15 +172,12 @@ class Translation {
   }
   start(catalog: AdapterCatalog, initial: TranslatorOutput): void {
     this.enqueue(() => this.send(initial));
-    this.stream.journal.subscribe(
-      { kind: "after", cursorSeq: 0 },
-      {
-        onFrame: (frame: PipeStreamV2Frame): boolean => {
-          this.observe(frame, catalog);
-          return true;
-        },
+    this.stream.journal.subscribe(0, {
+      onFrame: (frame: PipeStreamV2Frame): boolean => {
+        this.observe(frame, catalog);
+        return true;
       },
-    );
+    });
   }
   /** One message that cannot be read costs that message, unless the translator itself is gone. */
   async receive(line: string): Promise<void> {
@@ -198,7 +188,7 @@ class Translation {
       if (this.session.hasEnded) {
         throw error;
       }
-      await this.refuse({ reason: describeError(error) });
+      await this.refuse({ reason: messageOf(error) });
       return;
     }
     await this.send(output);
@@ -208,16 +198,7 @@ class Translation {
     const lines = new Lines();
     const push = (text: string, isFinal: boolean): Promise<void> => {
       const batch = lines.push(text, isFinal);
-      this.enqueue(() =>
-        runUntilDone(0, async (index) => {
-          const line = batch[index];
-          if (line === undefined) {
-            return { kind: "done" };
-          }
-          await this.receive(`${line}\n`);
-          return { kind: "continue", next: index + 1 };
-        }),
-      );
+      this.enqueue(() => eachRow(batch, (line) => this.receive(`${line}\n`)));
       return this.tail;
     };
     await readStreamWithDrain(caller, {
@@ -232,7 +213,7 @@ class Translation {
       await writeOutput(await this.session.close());
     } catch (error: unknown) {
       this.hasFailed = true;
-      this.options.err(`seatd-pipe: ${describeError(error)}`);
+      this.options.err(`seatd-pipe: ${messageOf(error)}`);
     }
   }
 }

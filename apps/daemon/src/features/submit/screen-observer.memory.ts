@@ -1,7 +1,7 @@
 import { err, ok, type Result } from "#kernel/result.ts";
-import type { SeatName } from "#kernel/seat-name.ts";
+import type { SeatGone, SeatName } from "#kernel/seat-name.ts";
 import type { ScreenObserver, WaitFailure, WaitOptions } from "./screen-observer.port.ts";
-import type { InputLine, ScreenHash, SeatGone } from "./submit.types.ts";
+import type { InputLine, ScreenHash } from "./submit.types.ts";
 
 interface SeatScreen {
   inputLine: InputLine;

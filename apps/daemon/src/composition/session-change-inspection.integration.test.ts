@@ -3,20 +3,19 @@ import { SCOPE_VARIABLE } from "@seatd/host/scope-variables";
 import { createSessionMembership } from "@seatd/host/session-membership";
 import type { SessionInspection } from "@seatd/protocol/verb-session-identity";
 import { alterableFacts } from "#adapters/transcripts/_process-scope-fixtures.ts";
-import { seatNamed, withAsyncHome } from "#adapters/transcripts/_transcript-locator-fixtures.ts";
+import { withAsyncHome } from "#adapters/transcripts/_transcript-locator-fixtures.ts";
 import { codexRoot, holdRollouts, writeRollout } from "#adapters/transcripts/_transcript-rollouts.ts";
 import { createProcessObserver } from "#adapters/transcripts/process-observation.adapter.ts";
 import { createTranscriptAdapter } from "#adapters/transcripts/transcript.adapter.ts";
 import { createSessionBindingRepositoryMemory } from "#features/sessions/session-binding.repository.memory.ts";
 import type { SessionIdentity } from "#features/sessions/session-identity.port.ts";
+import { seatNamed } from "#kernel/_seat-names.ts";
 import { takingAnHourEach } from "./_slow-host-reads.ts";
 
 /*
- * The inspection a person is shown right after the daemon's own change (26-session-identity.md): Use selected session
- * and Clear saved selection each answer with a new reading of the seat, and that reading is the real one however long
- * the host took to answer. A reading once stopped at a 50 ms deadline, so on a busy host the page showed "unknown"
- * after a change that had been made, and a browser journey waited for the real state until it timed out. Here every
- * read of the host takes an hour on the test's clock, with the processes standing still.
+ * The inspection a person is shown right after the daemon's own change: Use selected session and Clear saved selection
+ * each answer with a new reading of the seat, and that reading is the real one however long the host took to answer.
+ * Here every read of the host takes an hour on the test's clock, with the processes standing still.
  */
 
 const SEAT = "writer";

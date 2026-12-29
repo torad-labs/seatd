@@ -1,8 +1,7 @@
 import { isObject } from "@seatd/protocol/pipe-interfaces-catalog";
 import { isName } from "@seatd/protocol/pipe-interfaces-core";
 import type { JsonRecord } from "../../acp/acp.types.ts";
-import { contextSizeOf } from "../../acp/acp-context-usage.policy.ts";
-import { toolResultTextOf, usageOfSessionUpdate } from "../../acp/acp-control.policy.ts";
+import { contextSizeOf, toolResultTextOf, usageOfSessionUpdate } from "../../acp/acp-control.policy.ts";
 import { recordField, stringField } from "../../acp/acp-json.policy.ts";
 import { sessionFieldsOf } from "../../acp/acp-notifications.policy.ts";
 import { ClaudeSessionFacts } from "../claude-session-facts.service.ts";

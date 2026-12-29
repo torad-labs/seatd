@@ -28,4 +28,14 @@ function removeOwnDatabase(path: string): void {
   Bun.spawnSync(["rm", "-rf", "--", folder]);
 }
 
-export { ownDatabasePath, removeOwnDatabase };
+/** Runs `run` on the path of a database file not made yet, and removes what it left there. */
+function withOwnDatabase(label: string, run: (path: string) => void): void {
+  const path = ownDatabasePath(label);
+  try {
+    run(path);
+  } finally {
+    removeOwnDatabase(path);
+  }
+}
+
+export { ownDatabasePath, removeOwnDatabase, withOwnDatabase };

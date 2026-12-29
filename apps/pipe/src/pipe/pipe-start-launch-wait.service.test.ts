@@ -17,11 +17,11 @@ import { createMemoryStartRecords } from "./pipe-start-records.memory.ts";
 import type { StartRecordStore } from "./pipe-start-records.port.ts";
 
 /*
- * How long a new session's launcher waits for the call that may have started it (32-pipe-seats.md section 2.1).
- * Claude Desktop launches a session and then answers the call that asked for it. For a session it gives a worktree
- * it first counts the commits the worktree lacks, and gives that count six seconds (`G1` beside `q1` in its
- * bundle), so its answer can follow the launch by that long. The launcher waits past that, so an answer Desktop is
- * still to give is never taken for none.
+ * How long a new session's launcher waits for the call that may have started it. Claude Desktop launches a session
+ * and then answers the call that asked for it. For a session it gives a worktree it first counts the commits the
+ * worktree lacks, and gives that count six seconds (`G1` beside `q1` in its bundle), so its answer can follow the
+ * launch by that long. The launcher waits past that, so an answer Desktop is still to give is never taken for
+ * none.
  */
 
 /** The longest Desktop itself holds a start's answer after it launched the session. */

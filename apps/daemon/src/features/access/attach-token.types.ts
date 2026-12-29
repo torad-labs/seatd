@@ -74,12 +74,7 @@ export type AttachTokenInput =
   | { readonly kind: "connectionClosed" };
 
 export type AttachTokenEffect =
-  | {
-      readonly kind: "issueToken";
-      readonly token: string;
-      readonly principal: Principal;
-      readonly expiresAt: number;
-    }
+  | { readonly kind: "issueToken"; readonly token: string; readonly principal: Principal }
   /**
    * Append `attach_token_minted` to the journal, after the caps passed (`server/Dispatch.kt:1338-1345`).
    * It comes before `issueToken`, so a journal write that fails leaves no grant behind.
@@ -93,8 +88,6 @@ export type AttachTokenEffect =
   /** Reply `PRINCIPAL_DENIED`, as for any token that does not resolve. */
   | { readonly kind: "refuseConnection" }
   | { readonly kind: "closeConnection"; readonly principal: Principal }
-  /** Forget the consumed token's revocation binding (`server/SocketServer.kt:1026`). */
-  | { readonly kind: "releaseSession"; readonly principal: Principal }
   | {
       readonly kind: "rejected";
       readonly event: AttachTokenInput["kind"];

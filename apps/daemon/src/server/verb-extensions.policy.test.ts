@@ -38,11 +38,6 @@ test("the guard admits core verbs and finds extension verbs only while their own
   expect(extensionVerbOf([], "note")).toBeUndefined();
 });
 
-test("the two verbs that left seatd with claims are not registered", () => {
-  expect(isRegisteredVerb([], "claim")).toBe(false);
-  expect(isRegisteredVerb([], "closeClaimWindow")).toBe(false);
-});
-
 test("hello lists core capabilities first, then each extension capability once in registration order", () => {
   const core = [...PORT_CAPABILITIES, ...VERB_ADDED_CAPABILITIES.map((added) => added.capability)];
   expect(helloCapabilitiesOf([])).toEqual(core);

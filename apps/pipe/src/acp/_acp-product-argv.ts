@@ -70,4 +70,4 @@ async function launchOf(pipe: string, root: string, options: LaunchOptions): Pro
 }
 
 export type { LaunchOptions };
-export { launchOf };
+export { GEMINI_MODEL, HARNESS_MAP, launchOf };

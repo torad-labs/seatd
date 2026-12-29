@@ -7,26 +7,28 @@ import { DEADLINE_MS, running, waitingWorld } from "./_waits-world.ts";
 
 /**
  * What ends a compiled-in extension verb's wait other than its condition: its deadline, its connection
- * dropping, the quiesce, and a throw (09-wire-protocol.md, Waiting verbs).
+ * dropping, the quiesce, and a throw.
  */
 
 /** A deadline in range that is not a whole number of milliseconds. */
 const FRACTIONAL_MS = 2.5;
 
 describe("a waiting verb's deadline", () => {
-  test("a screen deadline leaves the independent default wait parked until its own maximum", async () => {
+  test("a short deadline leaves the independent default wait parked until its own maximum", async () => {
     const { world } = waitingWorld();
     await world.features.spawnSeat("builder-a");
-    const short = running(
-      world.run("probeWaitScreen", { seat: "builder-a", text: "ready>", timeoutMs: DEADLINE_MS }),
-    );
+    const short = running(world.run("waitExit", { seat: "builder-a", timeoutMs: DEADLINE_MS }));
     const call = running(world.run("waitExit", { seat: "missing" }));
     world.features.clock.advance(DEADLINE_MS - 1);
     await settle();
     expect(short.isAnswered()).toBe(false);
     world.features.clock.advance(1);
     await settle();
-    expect(replyOf(await short.answer)).toEqual({ met: false, ending: "deadline" });
+    expect(replyOf(await short.answer)).toEqual({
+      met: false,
+      ending: "deadline",
+      state: "running",
+    });
     expect(call.isAnswered()).toBe(false);
     world.features.clock.advance(MAX_WAIT_MS - DEADLINE_MS - 1);
     await settle();
@@ -37,7 +39,6 @@ describe("a waiting verb's deadline", () => {
       met: false,
       ending: "deadline",
       state: "absent",
-      exitCode: null,
     });
   });
 
@@ -67,9 +68,9 @@ describe("a waiting verb's deadline argument", () => {
     };
     for (const timeoutMs of [-1, MAX_WAIT_MS + 1, FRACTIONAL_MS, "5000"]) {
       const args = { seat: "builder-a", timeoutMs };
-      expect(refusalOf(await world.run("probeWaitScreen", args))).toEqual(malformed);
+      expect(refusalOf(await world.run("waitExit", args))).toEqual(malformed);
       expect(
-        precheckVerb({ features: world.features.ports, principal: host, verb: "probeWaitScreen", args }),
+        precheckVerb({ features: world.features.ports, principal: host, verb: "waitExit", args }),
       ).toEqual(malformed);
     }
     await world.dispatcher.inFlightSettled();
@@ -84,8 +85,8 @@ describe("a dropped connection", () => {
     const call = running(
       world.dispatcher.execute({
         principal: host,
-        verb: "probeWaitScreen",
-        args: { seat: "builder-a", text: "ready>", timeoutMs: DEADLINE_MS },
+        verb: "waitExit",
+        args: { seat: "builder-a", timeoutMs: DEADLINE_MS },
         connectionLost: connection.signal,
       }),
     );
@@ -95,7 +96,7 @@ describe("a dropped connection", () => {
     connection.abort();
     expect(refusalOf(await call.answer)).toEqual({
       code: "BACKEND_DENIED",
-      reason: "probeWaitScreen stopped waiting: its connection dropped",
+      reason: "waitExit stopped waiting: its connection dropped",
     });
     await world.dispatcher.inFlightSettled();
 
@@ -118,19 +119,17 @@ describe("the quiesce and a throw", () => {
   test("the quiesce ends every wait with its refusal, so the drain does not wait out a deadline", async () => {
     const { world } = waitingWorld();
     await world.features.spawnSeat("builder-a");
-    const onScreen = running(
-      world.run("probeWaitScreen", { seat: "builder-a", text: "ready>", timeoutMs: DEADLINE_MS }),
-    );
-    const onSeat = running(world.run("waitExit", { seat: "builder-a", timeoutMs: DEADLINE_MS }));
+    const onStart = running(world.run("waitRunning", { seat: "missing", timeoutMs: DEADLINE_MS }));
+    const onExit = running(world.run("waitExit", { seat: "builder-a", timeoutMs: DEADLINE_MS }));
     await settle();
 
     world.dispatcher.refuseVerbs();
     await world.dispatcher.inFlightSettled();
-    expect(refusalOf(await onScreen.answer)).toEqual({
+    expect(refusalOf(await onStart.answer)).toEqual({
       code: "BACKEND_DENIED",
-      reason: "server is quiescing — probeWaitScreen stopped waiting",
+      reason: "server is quiescing — waitRunning stopped waiting",
     });
-    expect(refusalOf(await onSeat.answer).reason).toBe("server is quiescing — waitExit stopped waiting");
+    expect(refusalOf(await onExit.answer).reason).toBe("server is quiescing — waitExit stopped waiting");
     expect(refusalOf(await world.run("waitExit", { seat: "builder-a" }))).toEqual({
       code: "BACKEND_DENIED",
       reason: "server is quiesced — not accepting new frames",

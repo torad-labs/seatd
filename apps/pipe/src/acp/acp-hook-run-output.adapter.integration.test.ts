@@ -14,7 +14,7 @@ const MAX_BYTES = 1_048_576;
 test("drains hook output past 1 MiB without stack overflow", async () => {
   const parentEnv: Record<string, string> = {};
   parentEnv.PATH = Bun.env.PATH ?? "/usr/bin:/bin";
-  const runner = createHookRunner({ cwd: "/tmp", parentEnv, tempDir: "/tmp" });
+  const runner = createHookRunner({ cwd: "/tmp", parentEnv, tempDirs: ["/tmp"] });
   const noisy = await runner.run({
     // Offset the output so the cap falls inside one of the later writes.
     command: "printf x; perl -e 'print \"a\" x 4096 for 1..400'",

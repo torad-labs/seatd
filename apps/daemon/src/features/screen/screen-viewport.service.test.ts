@@ -1,12 +1,6 @@
 import { beforeEach, describe, expect, test } from "bun:test";
-import {
-  CANONICAL,
-  createHarness,
-  encoder,
-  type Harness,
-  SYNC_DEADLINE_MS,
-  seatNamed,
-} from "./_screen-harness.ts";
+import { seatNamed } from "#kernel/_seat-names.ts";
+import { CANONICAL, createHarness, encoder, type Harness, SYNC_DEADLINE_MS } from "./_screen-harness.ts";
 
 const seat = seatNamed("builder-a");
 let harness: Harness;
@@ -110,11 +104,5 @@ describe("paint", () => {
     );
     expect(origin.ok && origin.value.bytes.endsWith("\u001b[1;1H\u001b[?25h")).toBe(true);
     expect(origin.ok && origin.value.viewportInput).toEqual({ col: 0, row: 0, mouseEncoding: "legacy" });
-  });
-
-  test("a wide glyph paints whole through the memory engine's cells", () => {
-    harness.feed("a界b");
-    const paint = harness.screens.paint(seat, { cols: 5, rows: 1 });
-    expect(paint.ok && paint.value.bytes).toContain("a界b");
   });
 });

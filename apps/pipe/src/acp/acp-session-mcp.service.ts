@@ -1,3 +1,4 @@
+import { messageOf } from "@seatd/protocol/thrown-error";
 import type {
   AcpMcpServer,
   AcpSessionDeps,
@@ -16,7 +17,6 @@ import type { AcpContextState } from "./acp-context.types.ts";
 import { controlError } from "./acp-control-frames.policy.ts";
 import type { DesktopGrants } from "./acp-desktop-grants.service.ts";
 import type { DesktopHook } from "./acp-desktop-hooks.policy.ts";
-import { describeError } from "./acp-error.policy.ts";
 import type { HookSessionState } from "./acp-hooks.types.ts";
 import { controlKeyOf } from "./acp-input-admission.service.ts";
 import type { InteractionTrace } from "./acp-interaction.service.ts";
@@ -282,7 +282,7 @@ function trackImmediate(
     (error: unknown): void => {
       state.pendingImmediate.delete(work);
       served();
-      const message = describeError(error);
+      const message = messageOf(error);
       state.deps.log(`seatd-pipe: immediate control failed: ${message}`);
       if (options?.requestId !== undefined && !state.isClosed) {
         state.deps.writeLine(controlError(options.requestId, message));

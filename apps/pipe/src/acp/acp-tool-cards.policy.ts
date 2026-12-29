@@ -289,7 +289,7 @@ function toolCardOf(call: JsonRecord, mcpServerNames: readonly string[] = [], so
   const special =
     directMcpCardOf(call, raw, mcpServerNames) ??
     unmatchedMcpCardOf(call, raw, title) ??
-    mcpToolCardOf(call, raw, title) ??
+    mcpToolCardOf(raw, title) ??
     delegationCardOf(call, raw, title);
   if (
     source === "driver" &&
@@ -305,4 +305,4 @@ function toolCardOf(call: JsonRecord, mcpServerNames: readonly string[] = [], so
   return namedToolCardOf(call, raw, title) ?? kindCardOf(call, raw, title) ?? genericCardOf(call, raw, title);
 }
 
-export { kindCardOf, namedToolCardOf, toolCardOf };
+export { COMMAND_KEYS, kindCardOf, namedToolCardOf, toolCardOf, URL_KEYS };

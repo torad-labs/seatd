@@ -1,14 +1,13 @@
+import type { SelfCommand } from "@seatd/pipe-plan/local-plan";
 import {
   busSocketPathsOf,
   ESCAPE_MARKER,
   escapeArgvOf,
   hasNoNewPrivs,
   hasUnverifiableBusAddress,
-  type SelfCommand,
   unitNameOf,
 } from "./pipe-escape.policy.ts";
 import {
-  type HandoffRead,
   handoffDirPrefixOf,
   handoffFileOf,
   handoffTextOf,
@@ -18,10 +17,10 @@ import {
 import { type EscapeLaunch, type EscapeWatchDeps, runEscaped } from "./pipe-escape-watch.service.ts";
 
 /*
- * The escape itself (CONTRIBUTING.md section 6.2), run first, before the daemon is contacted. On
- * Linux, with the no-new-privileges bit set, the marker unset, `systemd-run` on PATH and a user bus that is
- * either seen or of a form there is nothing to see, the launcher writes its forwarded environment into a fresh
- * hand-off folder and runs itself again as a transient user service whose processes do not carry the bit.
+ * The escape itself, run first, before the daemon is contacted. On Linux, with the no-new-privileges bit set, the
+ * marker unset, `systemd-run` on PATH and a user bus that is either seen or of a form there is nothing to see, the
+ * launcher writes its forwarded environment into a fresh hand-off folder and runs itself again as a transient user
+ * service whose processes do not carry the bit.
  *
  * Which of the two runs launches is settled by one atomic unlink of the environment file, never by anybody's
  * exit: the manager can accept the unit after `systemd-run` has died, so that process ending says nothing about
@@ -67,8 +66,11 @@ interface PipeEscapeDeps extends EscapeWatchDeps {
   createHandoffDir(prefix: string): string | undefined;
   /** Creates the hand-off file owner-only and exclusively, answering whether it stands written. */
   writeHandoff(path: string, contents: string): boolean;
-  /** Reads the hand-off file under its checks, claiming nothing; the unlink after it is the claim. */
-  readHandoff(path: string): HandoffRead;
+  /**
+   * The hand-off file's text, read under its checks and claiming nothing: the unlink after it is the claim. Nothing
+   * when the file is not one this launch wrote, or when none is there and the launch is the outer launcher's.
+   */
+  readHandoff(path: string): string | undefined;
   /**
    * Publishes the ready file with `pid`, the run inside's own, answering whether it stands published, and the start of
    * its life beside it first where that can be read (`readyRunOf`).
@@ -97,12 +99,8 @@ async function busAllowsEscape(deps: PipeEscapeDeps): Promise<boolean> {
   if (hasUnverifiableBusAddress(deps.env)) {
     return true;
   }
-  const paths = busSocketPathsOf(deps.env);
-  if (paths.length === 0) {
-    return false;
-  }
   const looked = await Promise.all(
-    paths.map(async (path: string): Promise<boolean> => await deps.isSocket(path)),
+    busSocketPathsOf(deps.env).map(async (path: string): Promise<boolean> => await deps.isSocket(path)),
   );
   return looked.includes(true);
 }
@@ -141,8 +139,8 @@ function prepareEscape(
  */
 function runInside(deps: PipeEscapeDeps, handoffDir: string): typeof UNCLAIMED_EXIT | undefined {
   deps.guardStops();
-  const read = deps.readHandoff(handoffFileOf(handoffDir));
-  if (read.kind !== "read") {
+  const handoff = deps.readHandoff(handoffFileOf(handoffDir));
+  if (handoff === undefined) {
     return UNCLAIMED_EXIT;
   }
   if (!deps.writeReady(readyFileOf(handoffDir), deps.pid)) {
@@ -151,7 +149,7 @@ function runInside(deps: PipeEscapeDeps, handoffDir: string): typeof UNCLAIMED_E
   if (deps.claimHandoff(handoffFileOf(handoffDir)) !== "claimed") {
     return UNCLAIMED_EXIT;
   }
-  deps.restoreEnv(restoredEnvOf(read.text));
+  deps.restoreEnv(restoredEnvOf(handoff));
   deps.clearEscapeMarker();
   return undefined;
 }

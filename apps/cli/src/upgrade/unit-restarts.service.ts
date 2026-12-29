@@ -12,6 +12,7 @@ import {
   unitProgram,
   unitState,
 } from "../adapters/systemd/user-units.adapter.ts";
+import type { Environment } from "../cli/cli-environment.types.ts";
 
 /*
  * After a build is replaced, the daemon's units that run it are restarted so they run the new one, the daemon first,
@@ -34,8 +35,6 @@ type UnitResult =
   | { readonly unit: string; readonly outcome: "elsewhere"; readonly program: string }
   | { readonly unit: string; readonly outcome: "notAsked"; readonly reason: string };
 
-type Env = Readonly<Record<string, string | undefined>>;
-
 /** Whether the units after this one are still asked: not after a failed restart or a manager that did not answer. */
 function stopsTheRest(result: UnitResult): boolean {
   return result.outcome === "failed" || result.outcome === "unreachable";
@@ -43,7 +42,7 @@ function stopsTheRest(result: UnitResult): boolean {
 
 async function settleUnit(
   unit: string,
-  input: { readonly program: string; readonly folder: string; readonly env: Env },
+  input: { readonly program: string; readonly folder: string; readonly env: Environment },
 ): Promise<UnitResult> {
   const { program, env } = input;
   const state = await unitState(program, { unit, env });
@@ -68,7 +67,7 @@ async function settleUnit(
 /** Each daemon unit's outcome, in order; or undefined where there is no systemd, as on macOS. */
 async function restartDaemonUnits(input: {
   readonly folder: string;
-  readonly env: Env;
+  readonly env: Environment;
   readonly systemctlFolders?: readonly string[] | undefined;
   /** What exists only where systemd booted; a test names one of its own. */
   readonly systemdBooted?: string | undefined;
@@ -101,7 +100,7 @@ async function restartDaemonUnits(input: {
 
 /** All the daemon roots named by the user manager, the service and its environment files. */
 async function environmentRoots(
-  sources: readonly Result<Env, string>[],
+  sources: readonly Result<Environment, string>[],
   home: string | undefined,
 ): Promise<Result<string, string>[]> {
   const roots: Result<string, string>[] = [];
@@ -133,7 +132,7 @@ async function environmentRoots(
 /** The notify service can have loaded the outgoing build without having opened SQLite yet. */
 async function daemonUnitRoots(input: {
   readonly systemdBooted?: string | undefined;
-  readonly env: Env;
+  readonly env: Environment;
   readonly systemctlFolders?: readonly string[] | undefined;
   readonly isFinal: boolean;
 }): Promise<readonly Result<string, string>[]> {

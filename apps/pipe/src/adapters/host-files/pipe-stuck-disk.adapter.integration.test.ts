@@ -1,8 +1,7 @@
 import { expect, setDefaultTimeout, test } from "bun:test";
 import { existsSync, readdirSync, type Stats, statSync } from "node:fs";
-import type { Fields } from "@seatd/protocol/pipe-interfaces.types";
 import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
-import { CATALOG, inFolder, RUNNER } from "./_driven-scene.ts";
+import { CATALOG, inFolder, RUNNER, timing } from "./_driven-scene.ts";
 import { ENTRY, env, framesOf } from "./_managed-launch.ts";
 
 /* What a program waits for the disk to have, which other programs can keep busy for seconds on end. */
@@ -26,25 +25,7 @@ fs.fsyncSync = (fd) => {
 `;
 }
 /** Given what to say, it tells how long that took, which is counted. */
-const TIMED: Fields = {
-  ...RUNNER,
-  catalog: { ...CATALOG, interfaces: ["usage@1"], facts: { usage: { type: "object" } } },
-  rules: [
-    {
-      name: "usage",
-      regex: /^took (?<quantity>\d+) ms/u.source,
-      payload: {
-        quantity: "{number:quantity}",
-        unit: "ms",
-        scope: "run",
-        measurement: "time",
-        mode: "incremental",
-        provenance: "tests",
-      },
-      evidence: "process",
-    },
-  ],
-};
+const TIMED = timing(RUNNER, CATALOG);
 
 interface Ran {
   readonly code: number | null;

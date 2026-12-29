@@ -3,8 +3,12 @@ import { endOwned } from "./_acp-owned-processes.ts";
 import {
   answerCall,
   beginCommand,
+  begun,
+  conflictsOf,
   leftRunningText,
+  REUSED,
   resultsOf,
+  rowOf,
   rowsOf,
   type Scene,
   SLEEP,
@@ -28,29 +32,12 @@ import { announce, launchToken } from "./_acp-task-lifecycle-witness.ts";
 
 afterAll(endOwned);
 
-const REUSED = "call-x";
 /** The face the second use of the id is shown under. */
 const SECOND_USE = `${REUSED}_r2`;
-
-/** The one row Desktop was shown for a tool use. */
-function rowOf(scene: Scene, toolUseId: string): string {
-  return rowsOf(scene, toolUseId)[0] ?? "";
-}
 
 /** The hook records the launch of the call made at `step`, under the id and under the task of that step. */
 function witnessed(scene: Scene, step: number): void {
   announce(scene, { names: [REUSED, taskName(step)], step });
-}
-
-/** `agy` begins a use of the id whose hook has recorded nothing yet. */
-function begun(scene: Scene, step: number): void {
-  beginCommand(scene, { id: REUSED, step, command: SLEEP, isAnnounced: false });
-}
-
-function conflictsOf(scene: Scene, use: number): number {
-  return scene.logs.filter(
-    (line) => line.includes(`task=${REUSED}#${use} `) && line.includes("outcome=launch_binding_conflict"),
-  ).length;
 }
 
 /** When the first use's launch was witnessed, among what `agy` said of the first use. */

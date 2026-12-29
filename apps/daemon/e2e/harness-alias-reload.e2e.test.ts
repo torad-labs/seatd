@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from "@seatd/host/_seated-tests";
 import { createCleanups } from "./_cleanups.ts";
-import { bootDaemon, drive, makeHome, scriptOf, unwrap } from "./_harness.ts";
+import { bootDaemon, drive, makeHome, putExecutable, scriptOf, unwrap } from "./_harness.ts";
 import { CLEAR_SCREEN } from "./_terminal-codes.ts";
 
 const cleanups = createCleanups();
@@ -14,8 +14,7 @@ test("SIGHUP adds and removes a wrapper's input-region profile on its already-ru
   const home = await makeHome();
   cleanups.add(home.remove);
   const executable = `${home.providerBinDir}/new-head`;
-  await Bun.write(executable, "");
-  expect(await Bun.spawn(["chmod", "755", executable]).exited).toBe(0);
+  await putExecutable(executable);
   const typed = "Benign synthetic transport check";
   const daemon = await bootDaemon(home, {
     scriptFor: scriptOf([composer(typed), composer()], composer()),

@@ -153,7 +153,7 @@ test("only an unexpected interruption loses the owner", async () => {
   await agy.pipe.open(undefined);
   agy.give("start");
   await settled();
-  await agy.pipe.stop();
+  agy.pipe.stop();
   await agy.hook("Stop", { isIdle: true });
   agy.give("instead");
   await agy.say(failure("interrupted", "interrupted"));
@@ -166,7 +166,7 @@ test("only an unexpected interruption loses the owner", async () => {
   await stoppedOpen.pipe.open(undefined);
   const first = stoppedOpen.pipe.send({ text: "first" });
   await stoppedOpen.say(over(TOOL_STEP));
-  await stoppedOpen.pipe.stop();
+  stoppedOpen.pipe.stop();
   expect((await first).kind).toBe("stopped");
   const second = stoppedOpen.pipe.send({ text: "instead" });
   await giveUpOpen(stoppedOpen, { message: QUOTA, canRetry: false });
@@ -180,7 +180,7 @@ test("only an unexpected interruption loses the owner", async () => {
   await closedIdle.say(over(TOOL_STEP));
   await giveUpOpen(closedIdle, { message: QUOTA, canRetry: true });
   expect(await quotaTurn).toEqual({ kind: "failed", message: QUOTA, canRetry: true });
-  await closedIdle.pipe.stop();
+  closedIdle.pipe.stop();
   closedIdle.programs[0]?.close();
   await settled();
   expect(closedIdle.said()).toBe("");

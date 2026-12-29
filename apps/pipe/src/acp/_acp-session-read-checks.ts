@@ -52,7 +52,7 @@ interface ReadWalk {
   /**
    * The `agy`s whose transcript has shown a read, and the messages given to one once it had: only those can be shown
    * at their read. With no read of that `agy`'s seen, the translator shows a message as it is given
-   * (`isReadWatched`, `isAgyWatched`).
+   * (`isAgyWatched`).
    */
   readonly watched: Set<number>;
   readonly heldForRead: Set<string>;

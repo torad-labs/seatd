@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { seatNamed } from "#kernel/_seat-names.ts";
 import {
   LEFT_BEHIND,
   MANY_LOOKS,
@@ -7,7 +8,7 @@ import {
   registeredWithNext,
 } from "./_changed-scope-world.ts";
 import { CALLER_PID, lookOnce, looks, registeredWith, SEAT } from "./_pipe-seat-world.ts";
-import { seatNamed, spawnRequest, until } from "./_seat-world.ts";
+import { spawnRequest, until } from "./_seat-world.ts";
 import { NATURAL_EXIT } from "./_seats-fixtures.ts";
 
 /*

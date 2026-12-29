@@ -240,8 +240,8 @@ generation, declared payload and native target. For Claude, pass the controlling
 Send each ordered string in a driver result's `input` to the indicated generation, with its newline.
 Dispatch means handoff to this writer. It does not establish a successful write or entry. On failure
 retain the uncertainty and retire the generation. A successful interrupt response still needs evidence
-of a stopped turn. Send decoded program text chunks to `driver.receive` for a driving connection or to
-`observer.observe` for read-only collection. They share a parser, so give a chunk to only one of them.
+of a stopped turn. Send decoded program text chunks to `driver.receive`. An adapter without actions only
+reads its program: open each program through its `reader` instead, and give the chunks to `receiveNow`.
 Mark a last unterminated line with `isFinal`. Keep the retirement facts returned by `replace` before
 recording facts from the new generation. Close the driver on every exit, including errors.
 If a line handler throws, that line is passed over, the facts made from it by then stand, and the

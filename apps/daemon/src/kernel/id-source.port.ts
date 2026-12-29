@@ -1,7 +1,6 @@
 /**
  * Random byte counts the daemon asks for: 4 for a scope suffix, 8 for an attach mint id, 16 for a
- * client token file's temporary name, 32 for a seat or host token (05-ports.md,
- * `pty/Lifecycle.kt:133-141`).
+ * client token file's temporary name, 32 for a seat or host token (`pty/Lifecycle.kt:133-141`).
  */
 export type TokenBytes = 4 | 8 | 16 | 32;
 

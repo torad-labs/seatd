@@ -8,52 +8,25 @@ import {
   lookOnce,
   RESTART,
   registerAgain,
+  reportReplacing,
   SEAT,
   settle,
   started,
+  takeInput,
 } from "./_pipe-seat-world.ts";
 import { createSeatWorld } from "./_seat-world.ts";
 import { createSeatProcessReader } from "./fleet-bridges.ts";
 import { sessionResolveSeatsOf } from "./session-resolve-bridge.ts";
 
 /*
- * A pipe seat's program replaced under the seat (32-pipe-seats.md section 2.1): the launcher says `replacing` before it
- * ends the old program, so the seat's liveness look does not take the gap for its exit, then `replaced` with the new
- * pid. The seat, its episode and its name stay; the pid the transcript lookup and signals use moves to the new
- * program. The seat service, its episodes and the host's process table are the daemon's own; the clock is the world's.
+ * A pipe seat's program replaced under the seat: the launcher says `replacing` before it ends the old program, so the
+ * seat's liveness look does not take the gap for its exit, then `replaced` with the new pid. The seat, its episode and
+ * its name stay; the pid the transcript lookup and signals use moves to the new program. The seat service, its
+ * episodes and the host's process table are the daemon's own; the clock is the world's.
  */
 
 const REPLACED_PID = 7200;
 const TOKEN_HEX_LENGTH = 64;
-
-function reportReplacing(
-  world: ReturnType<typeof createSeatWorld>,
-  token: string,
-  replacement?: number,
-): void {
-  const reported = world.seats.pipes.report(SEAT, {
-    token,
-    event: { kind: "replacing" },
-    replacement,
-  });
-  if (!reported.ok) {
-    throw new Error(reported.error);
-  }
-}
-
-function takeInput(
-  world: ReturnType<typeof createSeatWorld>,
-  token: string,
-  target: { readonly childId: string; readonly cancelScope: string },
-  extra: { readonly written?: string; readonly replacement?: number } = {},
-): ReturnType<ReturnType<typeof createSeatWorld>["seats"]["pipes"]["inputs"]["takeInput"]> {
-  return world.seats.pipes.inputs.takeInput(SEAT, {
-    token,
-    written: extra.written,
-    ...target,
-    replacement: extra.replacement,
-  });
-}
 
 test("a replacement pauses the liveness look, then moves the seat's pid and episode pid to the new program", async () => {
   const world = createSeatWorld({ isCapping: true });

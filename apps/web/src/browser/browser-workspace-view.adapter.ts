@@ -1,6 +1,6 @@
+import { messageOf } from "@seatd/protocol/thrown-error";
 import type { Workspace, WorkspaceNode, WorkspacePane } from "@seatd/protocol/workspace.types";
 import type { WebSession } from "../control/web-access.types.ts";
-import { failureText } from "./browser-labels.policy.ts";
 import { BrowserPane } from "./browser-pane.service.ts";
 import { requiredElement } from "./browser-view.adapter.ts";
 import {
@@ -27,7 +27,6 @@ function createWorkspacePane(
 ): WorkspacePaneView {
   const element = document.createElement("section");
   element.dataset.pane = meta.id;
-  element.dataset.seat = meta.seat;
   element.setAttribute("aria-label", `Pane ${meta.seat}`);
   const heading = document.createElement("div");
   heading.dataset.paneHeading = "";
@@ -63,7 +62,7 @@ function createWorkspacePane(
   reconnect.setAttribute("aria-label", `Reconnect pane ${meta.seat}`);
   reconnect.addEventListener("click", () => {
     void pane.connect().catch((error: unknown): void => {
-      options.onNotice(`${meta.seat}: ${failureText(error)}`);
+      options.onNotice(`${meta.seat}: ${messageOf(error)}`);
     });
   });
   heading.append(reconnect);

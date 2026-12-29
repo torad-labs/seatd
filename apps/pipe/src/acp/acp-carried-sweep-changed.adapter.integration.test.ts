@@ -1,10 +1,8 @@
 import { afterAll, expect, test } from "bun:test";
-import { LAUNCHER, NO_ONE, OTHER_LAUNCHER } from "./_acp-carried-fixtures.ts";
-import { atNextTurn, putRow, tellingLease } from "./_acp-carried-gate.ts";
+import { OTHER_ROW, ROW, SESSION, SWEEPS, UNRELATED } from "./_acp-carried-fixtures.ts";
+import { putRow, tellingLease } from "./_acp-carried-gate.ts";
 import { type CarriedWorld, inCarriedWorld, namesUnder, run, type Translator } from "./_acp-carried-scene.ts";
 import { endOwned, waitFor } from "./_acp-owned-processes.ts";
-import type { AskedSession } from "./acp-carried-launches.policy.ts";
-import type { FolderSession } from "./acp-carried-records.policy.ts";
 
 /*
  * What a sweep does with a folder that changes after the sweep read it and before it removes it, with the real
@@ -15,11 +13,6 @@ import type { FolderSession } from "./acp-carried-records.policy.ts";
 
 afterAll(endOwned);
 
-const ROW = "acp-task-00000000-0000-4000-8000-000000000001";
-const OTHER_ROW = "acp-task-00000000-0000-4000-8000-000000000002";
-const SESSION: FolderSession = { id: "session-a", launcher: LAUNCHER };
-const UNRELATED: FolderSession = { id: "session-z", launcher: OTHER_LAUNCHER };
-const SWEEPS: AskedSession = { ...NO_ONE, resumeId: UNRELATED.id, launcher: OTHER_LAUNCHER };
 const CHANGED = "changed while it was being swept";
 /** Within one start a folder's lease is given to the take-over, which leaves the folder, and then to the sweep. */
 const GIVEN_TO_SWEEP = 2;
@@ -54,7 +47,7 @@ async function sweptPast(world: CarriedWorld, change: (dir: string) => void): Pr
     given += 1;
     if (given === GIVEN_TO_SWEEP && !isSwept) {
       isSwept = true;
-      atNextTurn((): void => {
+      setImmediate((): void => {
         change(dir);
         changing = namesUnder(dir);
       });

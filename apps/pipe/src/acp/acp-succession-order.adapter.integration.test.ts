@@ -1,4 +1,5 @@
 import { afterAll, expect, test } from "bun:test";
+import { OTHER_ROW, ROW } from "./_acp-carried-fixtures.ts";
 import { type CarriedWorld, inCarriedWorld, rowsOf, servingIn, taken } from "./_acp-carried-scene.ts";
 import { isProcessRunning } from "./_acp-launch-witness-scene.ts";
 import { endOwned, ownChild } from "./_acp-owned-processes.ts";
@@ -23,8 +24,6 @@ import { readLauncherIdentity } from "./acp-process-witnesses.adapter.ts";
 
 afterAll(endOwned);
 
-const ROW = "acp-task-00000000-0000-4000-8000-000000000001";
-const OTHER_ROW = "acp-task-00000000-0000-4000-8000-000000000002";
 const SESSION = "session-a";
 
 type Started = Parameters<typeof provenanceOf>[0];

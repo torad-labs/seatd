@@ -41,7 +41,7 @@ import type { SeatdConnection } from "./seatd-connection.service.ts";
 import type { SessionIdentityClientVerbs } from "./session-identity.types.ts";
 import { sessionIdentityVerbsOf } from "./session-identity-verbs.service.ts";
 import { subscribeOn } from "./subscribe-verb.service.ts";
-import { argsOf, launchFieldsOf, placementOf } from "./verb-arguments.policy.ts";
+import { argsOf, launchFieldsOf } from "./verb-arguments.policy.ts";
 import { type WorkspaceClientVerbs, workspaceVerbsOf } from "./workspace-verbs.service.ts";
 
 /** What a call answers with: the verb's result, or why the call failed. */
@@ -62,8 +62,6 @@ type DeclarationVerbs = Pick<
   "declare" | "undeclare" | "start" | "stop" | "resume" | "restart" | "recover" | "bypassOnFirstLaunch"
 >;
 
-/** The fleet verbs for messages and a seat's status, and the one that names a token's seat. */
-
 /** Every verb the client sends. */
 type ClientVerbs = InputVerbs &
   SessionIdentityClientVerbs &
@@ -74,14 +72,6 @@ type ClientVerbs = InputVerbs &
   WorkspaceClientVerbs &
   GroupClientVerbs &
   ObservationClientVerbs;
-
-/** What a crop of a seat's screen is asked for with, or nothing when the whole stream is. */
-function viewportArgsOf(viewport: AttachRequest["viewport"]): { cols: number; rows: number } | undefined {
-  if (viewport === undefined) {
-    return undefined;
-  }
-  return { cols: viewport.cols, rows: viewport.rows };
-}
 
 /**
  * Kills the seat. A daemon that does not list `kill-episode-label` reads `kill` with the seat alone, so
@@ -187,7 +177,7 @@ function sessionVerbsOf(connection: SeatdConnection): SessionVerbs {
         "attach",
         argsOf({
           seat: request.seat,
-          viewport: viewportArgsOf(viewport),
+          viewport: viewport && { cols: viewport.cols, rows: viewport.rows },
           inputModes: request.shouldRestoreInputModes,
           terminalReplies: request.shouldAnswerTerminalQueries,
         }),
@@ -238,7 +228,7 @@ function declarationVerbsOf(connection: SeatdConnection): DeclarationVerbs {
           ),
         );
       }
-      return whenLaunchRead({ connection, ...placementOf(request) }, () =>
+      return whenLaunchRead({ connection, ...request }, () =>
         connection.sendVerb(
           "declare",
           argsOf({
@@ -254,7 +244,7 @@ function declarationVerbsOf(connection: SeatdConnection): DeclarationVerbs {
       return connection.sendVerb("undeclare", argsOf({ seat }));
     },
     start(request: StartRequest): Reply<StartResult> {
-      return whenLaunchRead({ connection, ...placementOf(request) }, () =>
+      return whenLaunchRead({ connection, ...request }, () =>
         connection.sendVerb(
           "start",
           argsOf({ ...launchFieldsOf(request), resumeSessionId: request.resumeSessionId }),

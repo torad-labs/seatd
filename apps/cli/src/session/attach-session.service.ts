@@ -1,11 +1,11 @@
-import type { ClientFailure } from "@seatd/client/client-failure";
 import type { LocalViewport, SeatdClient } from "@seatd/client/seatd-client";
 import type { WriteEncoding } from "@seatd/protocol/capabilities";
 import type { SeatLaunchSection } from "@seatd/protocol/seat-launch";
+import { messageOf } from "@seatd/protocol/thrown-error";
 import type { ViewportInput } from "@seatd/protocol/viewport-input";
 import type { TerminalDimensions, TtyPort } from "../adapters/tty/tty.adapter.ts";
 import { isClosedIoError } from "../cli/closed-io.policy.ts";
-import { type AttachEnd, attachLost, DETACHED, detailOf } from "./attach-end.policy.ts";
+import { type AttachEnd, attachLost, DETACHED } from "./attach-end.policy.ts";
 import { KeyForwarder } from "./attach-keys.service.ts";
 import { OutputPump } from "./attach-output.service.ts";
 import { WindowSizer } from "./attach-window.service.ts";
@@ -102,13 +102,7 @@ class AttachRun {
   async run(): Promise<AttachEnd> {
     this.start();
     const reason = await this.ended;
-    try {
-      this.options.client.close();
-    } catch (error: unknown) {
-      if (!isClosedIoError(error)) {
-        this.options.tty.writeNotice(`attach: failed to close daemon connection: ${detailOf(error)}`);
-      }
-    }
+    this.options.client.close();
     await this.pump;
     await this.restored;
     return reason;
@@ -138,13 +132,13 @@ class AttachRun {
       // stopped reading, and the session must still reach its ending, where closing the client answers it.
       void this.window.followWindow().catch(onResizeError);
     } catch (error) {
-      this.finish(attachLost(detailOf(error)));
+      this.finish(attachLost(messageOf(error)));
     }
   }
 
   private reportResizeError(error: unknown): void {
     if (this.end === undefined) {
-      this.options.tty.writeNotice(`attach: window resize failed: ${detailOf(error)}`);
+      this.options.tty.writeNotice(`attach: window resize failed: ${messageOf(error)}`);
     }
   }
 
@@ -168,7 +162,7 @@ class AttachRun {
     if (isActive) {
       void this.beginCopy({ generation: this.copyGeneration, resized: this.window.pauseForCopy() }).catch(
         (error: unknown): void => {
-          this.finish(attachLost(`copy mode failed: ${detailOf(error)}`));
+          this.finish(attachLost(`terminal write failed: ${messageOf(error)}`));
         },
       );
     } else {
@@ -176,7 +170,7 @@ class AttachRun {
         this.output.setPaused(false);
         this.window.resumeAfterCopy();
       } catch (error) {
-        this.finish(attachLost(`terminal write failed: ${detailOf(error)}`));
+        this.finish(attachLost(`terminal write failed: ${messageOf(error)}`));
       }
     }
   }
@@ -185,15 +179,11 @@ class AttachRun {
     readonly generation: number;
     readonly resized: Promise<void>;
   }): Promise<void> {
-    try {
-      // The keys before the chord in this very read are forwarded after the gate returns.
-      await Promise.resolve();
-      await Promise.all([this.keys.whenWritesAnswer(), input.resized]);
-      if (input.generation === this.copyGeneration && this.end === undefined) {
-        this.output.setPaused(true);
-      }
-    } catch (error) {
-      this.finish(attachLost(`terminal write failed: ${detailOf(error)}`));
+    // The keys before the chord in this very read are forwarded after the gate returns.
+    await Promise.resolve();
+    await Promise.all([this.keys.whenWritesAnswer(), input.resized]);
+    if (input.generation === this.copyGeneration && this.end === undefined) {
+      this.output.setPaused(true);
     }
   }
 
@@ -210,13 +200,7 @@ class AttachRun {
     this.note?.drop();
     this.keys.release();
     for (const dispose of this.disposers.splice(0)) {
-      try {
-        dispose();
-      } catch (error: unknown) {
-        if (!isClosedIoError(error)) {
-          this.options.tty.writeNotice(`attach: listener cleanup failed: ${detailOf(error)}`);
-        }
-      }
+      dispose();
     }
     // A daemon that went away leaves the attach going on: it reconnects, and raw mode stays on so the keys
     // typed meanwhile are read and dropped rather than echoed, and the detach chord still reads as one.
@@ -226,7 +210,7 @@ class AttachRun {
         this.options.tty.exitRawMode();
       } catch (error: unknown) {
         if (!isClosedIoError(error)) {
-          this.options.tty.writeNotice(`attach: failed to exit raw mode: ${detailOf(error)}`);
+          this.options.tty.writeNotice(`attach: failed to exit raw mode: ${messageOf(error)}`);
         }
       }
     }
@@ -246,12 +230,10 @@ export type StartTimer = (milliseconds: number, run: () => void) => () => void;
  * daemon, where its limits apply, and not in this process (`attach/Cli.kt:641-643`). `failure` names why
  * the connection ended, for the lost line.
  */
-export type AttachConnection = Pick<SeatdClient, "write" | "resize" | "call" | "events" | "close"> & {
-  /** Why the connection ended, once it has. */
-  readonly failure: ClientFailure | undefined;
-  pauseReads(): void;
-  resumeReads(): void;
-};
+export type AttachConnection = Pick<
+  SeatdClient,
+  "write" | "resize" | "call" | "events" | "close" | "failure" | "pauseReads" | "resumeReads"
+>;
 
 export interface AttachSessionOptions {
   readonly isReadOnly?: boolean;
@@ -288,14 +270,8 @@ export const DETACH_WRITE_WAIT_MS = 1000;
  * teardown line printed next lands on a terminal that is already back. Written by the client itself, so
  * `--safe` never sees it (`terminal-restore.policy.ts`).
  */
-export async function restoreTerminal(tty: TtyPort): Promise<void> {
-  try {
-    await tty.writeLast(TERMINAL_RESTORE);
-  } catch (error: unknown) {
-    if (!isClosedIoError(error)) {
-      throw error;
-    }
-  }
+export function restoreTerminal(tty: TtyPort): Promise<void> {
+  return tty.writeLast(TERMINAL_RESTORE);
 }
 
 /**

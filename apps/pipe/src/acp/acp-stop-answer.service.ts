@@ -83,5 +83,5 @@ async function madeInTime<Made>(
   }
 }
 
-export type { RowStop, StopAsk };
+export type { RowStop };
 export { ANSWER_WITHIN_MS, answerStop, madeInTime, noteStop };

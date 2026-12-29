@@ -5,7 +5,6 @@ import {
   applyWorkspaceAction,
   enterProgram,
   focusWorkspacePane,
-  screenshotWorkspace,
   waitForPane,
   workspaceAction,
   workspacePane,
@@ -50,7 +49,6 @@ async function launchWorkspaceProbe(page: Page, seat: string): Promise<void> {
     argv: ["/bin/bash", "--noprofile", "--norc", "-c", MODE_PROGRAM],
     workDir: "/tmp",
   });
-  await screenshotWorkspace(page, "launch-form");
   await applyWorkspaceAction(page);
   await waitForPane(page, seat, { marker: "SPLIT_MODES_READY" });
 }

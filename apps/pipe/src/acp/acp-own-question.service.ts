@@ -2,7 +2,7 @@ import { openCard } from "./acp-card-close.service.ts";
 import { withdrawCard } from "./acp-card-settle.service.ts";
 import { canUseToolRequest } from "./acp-control-frames.policy.ts";
 import { tellSessionState } from "./acp-desktop-state.service.ts";
-import { questionBatchesOf } from "./acp-elicitation.policy.ts";
+import { questionBatchesOf, questionCardOf } from "./acp-elicitation.policy.ts";
 import { observeOwnCard } from "./acp-hook-tools.service.ts";
 import { promptAskedOf } from "./acp-prompt-asked.policy.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
@@ -14,8 +14,6 @@ import type { AcpSessionState } from "./acp-session-mcp.service.ts";
  * (`observeOwnCard`), so it is asked wherever the person's questions are, and closes there when it closes here. It closes as every card does (`acp-card-settle.service.ts`): answered, typed
  * over, or withdrawn once what it asks about has settled itself (`signal`).
  */
-
-const TOOL = "AskUserQuestion";
 
 interface OwnQuestion {
   readonly isPersistent?: boolean;
@@ -45,7 +43,7 @@ async function askOwnQuestion(state: AcpSessionState, asked: OwnQuestion): Promi
   };
   const session = (): { readonly sessionId: string } =>
     state.live ?? { sessionId: state.resumeSessionId ?? state.earlySessionId };
-  const card = { name: TOOL, input: batch.cardInput, title: TOOL, trackedTask: undefined };
+  const card = questionCardOf(batch);
   openCard(state, questionId, {
     kind: "own_question",
     isPersistent: asked.isPersistent,

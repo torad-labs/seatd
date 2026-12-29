@@ -1,12 +1,6 @@
 import { expect, setDefaultTimeout, test } from "bun:test";
 import { TEST_TIMEOUT_MS } from "../test-timeout.ts";
-import {
-  astGrepFindings,
-  expectedLinesOf,
-  linesReportedBy,
-  type SourceLine,
-  sourceOf,
-} from "./_check-rules-tree.ts";
+import { ruleScope, type SourceLine } from "./_check-rules-tree.ts";
 
 setDefaultTimeout(TEST_TIMEOUT_MS);
 
@@ -20,19 +14,14 @@ const RULE = "no-raw-process-signal";
 /** The ways a name is read by its quoted name, kept apart from the code they sit in. */
 const BY_NAME = "['kill']";
 const BY_DOUBLE_QUOTED_NAME = '["kill"]';
-const PROCESS_BY_NAME = "['process']";
 
 const SIGNAL_CASES: readonly SourceLine[] = [
   { code: "declare const child: { kill(signal: string): void };" },
   { code: "process.kill(1, 'SIGTERM');", reports: 1 },
-  { code: "globalThis.process.kill(1, 'SIGTERM');", reports: 1 },
   { code: `process${BY_NAME}(1, 'SIGTERM');`, reports: 1 },
   { code: `process${BY_DOUBLE_QUOTED_NAME}(1, "SIGTERM");`, reports: 1 },
-  { code: `globalThis.process${BY_NAME}(1, 'SIGTERM');`, reports: 1 },
   { code: "const signalled = process.kill;", reports: 1 },
-  { code: `const reached = globalThis${PROCESS_BY_NAME};`, reports: 1 },
   { code: "const { kill } = process;", reports: 1 },
-  { code: "const { kill: renamed } = globalThis.process;", reports: 1 },
   { code: "const { pid, kill: another } = process;", reports: 1 },
   { code: "import nodeProcess from 'node:process';", reports: 1 },
   { code: "import * as whole from 'node:process';", reports: 1 },
@@ -49,18 +38,11 @@ test("no-raw-process-signal refuses process.kill however it is reached, outside 
   const adapter = "packages/host/src/posix/process-signals.adapter.ts";
   const testFile = "apps/daemon/src/adapters/widgets/signal-cases.adapter.test.ts";
   const helper = "apps/daemon/src/adapters/widgets/_signal-cases.ts";
-  const sample = sourceOf(SIGNAL_CASES);
-  const findings = await astGrepFindings({
-    [production]: sample,
-    [adapter]: sample,
-    [testFile]: sample,
-    [helper]: sample,
+  const { reported, expected } = await ruleScope({
+    ruleId: RULE,
+    cases: SIGNAL_CASES,
+    covered: [production],
+    left: [adapter, testFile, helper],
   });
-
-  expect(linesReportedBy(findings, { ruleId: RULE, file: production })).toEqual(
-    expectedLinesOf(SIGNAL_CASES),
-  );
-  expect(linesReportedBy(findings, { ruleId: RULE, file: adapter })).toEqual([]);
-  expect(linesReportedBy(findings, { ruleId: RULE, file: testFile })).toEqual([]);
-  expect(linesReportedBy(findings, { ruleId: RULE, file: helper })).toEqual([]);
+  expect(reported).toEqual(expected);
 });

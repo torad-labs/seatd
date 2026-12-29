@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import type { Read } from "./process-facts.port.ts";
+import { inWorld } from "./_in-world.ts";
+import { known } from "./_process-facts-run.ts";
 import type { ExactProcess, GroupLeader, ProcessSignals } from "./process-signals.port.ts";
 import { parseProcessStart } from "./process-start.ts";
 
@@ -54,13 +55,6 @@ interface SignalWorld {
   end(): Promise<void>;
 }
 
-function known<Value>(read: Read<Value>): Value {
-  if (read.kind !== "known") {
-    throw new Error(`expected a known read, read ${JSON.stringify(read)}`);
-  }
-  return read.value;
-}
-
 /** The same pid, named by a start no life of it has had: what a record of an earlier life of the number holds. */
 function earlierLifeOf(life: ExactProcess): ExactProcess {
   const start = parseProcessStart(`1${life.start}`);
@@ -68,19 +62,6 @@ function earlierLifeOf(life: ExactProcess): ExactProcess {
     throw new Error("no earlier start");
   }
   return { pid: life.pid, start };
-}
-
-/** Runs one test in a world of its own, ended however the test ends: integration tests run concurrently. */
-async function inWorld(
-  makeWorld: () => SignalWorld,
-  body: (world: SignalWorld) => Promise<void>,
-): Promise<void> {
-  const world = makeWorld();
-  try {
-    await body(world);
-  } finally {
-    await world.end();
-  }
 }
 
 function lifeTests(makeWorld: () => SignalWorld): void {
@@ -125,9 +106,8 @@ function lifeTests(makeWorld: () => SignalWorld): void {
         expect(world.signals.lifeOf(pid).kind).toBe("unreadable");
         expect(world.signals.presenceOf({ pid })).toBe("unknown");
         expect(world.signals.groupPresenceOf(pid)).toBe("unknown");
-        expect(world.signals.signalGroup({ pgid: pid, leader: { kind: "unread" } }, "SIGTERM")).toBe(
-          "unknown",
-        );
+        const group = { pgid: pid, leader: { kind: "child", isReaped: true } } as const;
+        expect(world.signals.signalGroup(group, "SIGTERM")).toBe("unknown");
       }
       return Promise.resolve();
     }));
@@ -166,7 +146,7 @@ async function groupWithoutLeader(
   lost: "zombie" | "reaped",
 ): Promise<LeftGroup & { readonly leader: GroupLeader }> {
   if (lost === "zombie") {
-    return { ...(await world.zombieLed()), leader: { kind: "unread" } };
+    return { ...(await world.zombieLed()), leader: { kind: "child", isReaped: false } };
   }
   return { ...(await world.reapedLed()), leader: { kind: "child", isReaped: true } };
 }

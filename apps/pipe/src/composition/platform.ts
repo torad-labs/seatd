@@ -3,6 +3,7 @@ import { createFlockPathLease } from "@seatd/host/darwin/flock-path-lease.adapte
 import { createDarwinHostFacts } from "@seatd/host/darwin/host-facts.adapter";
 import { openDarwinProcessEvents } from "@seatd/host/darwin/process-events.adapter";
 import { createDarwinProcessFacts } from "@seatd/host/darwin/process-facts.adapter";
+import type { HostFacts } from "@seatd/host/host-facts.port";
 import { type HostPlatform, hostPlatformOf } from "@seatd/host/host-platform";
 import { createAbstractPathLease } from "@seatd/host/linux/abstract-path-lease.adapter";
 import { createCgroupMembership } from "@seatd/host/linux/cgroup-membership.adapter";
@@ -23,8 +24,6 @@ import { createPipeEscape, type PipeEscape } from "../pipe/pipe-escape.service.t
 import type { PipeHost } from "../pipe/pipe-run.types.ts";
 import { signalExitOf } from "../pipe/pipe-signals.policy.ts";
 
-const NOT_SAID: Membership = "unknown";
-
 /** Who is in a containment on `platform`: the cgroup on Linux, the placement variable and its evidence on macOS. */
 function membershipOn(platform: HostPlatform): ContainmentMembership {
   if (platform === "linux") {
@@ -34,9 +33,9 @@ function membershipOn(platform: HostPlatform): ContainmentMembership {
 }
 
 /**
- * The Linux no-new-privileges escape for this launch (CONTRIBUTING.md section 6.2): the platform is
- * read here, once, and handed on as a fact with the host's signal exits, so the escape exists on Linux alone and
- * the darwin path never reads `/proc` or looks for a user bus. Where the platform is neither seatd runs on,
+ * The Linux no-new-privileges escape for this launch: the platform is read here, once, and handed on as a fact with
+ * the host's signal exits, so the escape exists on Linux alone and the darwin path never reads `/proc` or looks for a
+ * user bus. Where the platform is neither seatd runs on,
  * Linux's numbers stand in, as in `pipeHost`, and the escape never uses them.
  */
 function pipeEscape(): PipeEscape {
@@ -70,7 +69,7 @@ function hostLinuxPid(): number | undefined {
 function pipeHost(): PipeHost {
   const platform = hostPlatformOf(process.platform);
   if (platform === undefined) {
-    return { membershipOf: (): Membership => NOT_SAID, signals: signalNumbersOf("linux") };
+    return { membershipOf: () => "unknown", signals: signalNumbersOf("linux") };
   }
   const membership = membershipOn(platform);
   const linuxLauncherPid = hostLinuxPid();
@@ -87,22 +86,20 @@ function pipeHost(): PipeHost {
   };
 }
 
-let cachedProcessFacts: { readonly platform: HostPlatform; readonly facts: ProcessFacts } | null | undefined;
-let cachedPidDomain: string | null | undefined;
+let cachedProcessFacts: { readonly platform: HostPlatform; readonly facts: ProcessFacts } | undefined;
+let cachedPidDomain: string | undefined;
 
 function hostProcessFacts(): { readonly platform: HostPlatform; readonly facts: ProcessFacts } | undefined {
   if (cachedProcessFacts !== undefined) {
-    return cachedProcessFacts ?? undefined;
+    return cachedProcessFacts;
   }
   const platform = hostPlatformOf(process.platform);
   if (platform === "linux") {
     cachedProcessFacts = { platform, facts: createLinuxProcessFacts() };
   } else if (platform === "darwin") {
     cachedProcessFacts = { platform, facts: createDarwinProcessFacts() };
-  } else {
-    cachedProcessFacts = null;
   }
-  return cachedProcessFacts ?? undefined;
+  return cachedProcessFacts;
 }
 
 /**
@@ -169,20 +166,22 @@ function signalsOver(facts: Pick<ProcessFacts, "fact" | "identity" | "inGroup">)
   return createProcessSignals({ facts });
 }
 
-/** Returns the host's PID namespace domain (`HostFacts.pidDomain`) for Claude session records. */
-function hostPidDomain(): string | undefined {
-  if (cachedPidDomain !== undefined) {
-    return cachedPidDomain ?? undefined;
-  }
+/** What this host says of itself; none on a platform seatd does not run on. */
+function hostFacts(): HostFacts | undefined {
   const platform = hostPlatformOf(process.platform);
   if (platform === "linux") {
-    cachedPidDomain = createLinuxHostFacts().pidDomain() ?? null;
-  } else if (platform === "darwin") {
-    cachedPidDomain = createDarwinHostFacts().pidDomain() ?? null;
-  } else {
-    cachedPidDomain = null;
+    return createLinuxHostFacts();
   }
-  return cachedPidDomain ?? undefined;
+  if (platform === "darwin") {
+    return createDarwinHostFacts();
+  }
+  return undefined;
+}
+
+/** Returns the host's PID namespace domain (`HostFacts.pidDomain`) for Claude session records. */
+function hostPidDomain(): string | undefined {
+  cachedPidDomain ??= hostFacts()?.pidDomain();
+  return cachedPidDomain;
 }
 
 /**
@@ -190,14 +189,7 @@ function hostPidDomain(): string | undefined {
  * from the same count after another; none where the host does not say.
  */
 function hostBootId(): string | undefined {
-  const platform = hostPlatformOf(process.platform);
-  if (platform === "linux") {
-    return createLinuxHostFacts().bootId();
-  }
-  if (platform === "darwin") {
-    return createDarwinHostFacts().bootId();
-  }
-  return undefined;
+  return hostFacts()?.bootId();
 }
 
 /** The abstract name a launch witness folder's lease is held under on Linux, before the digest of its path. */

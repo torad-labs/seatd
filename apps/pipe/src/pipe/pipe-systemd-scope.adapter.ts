@@ -1,4 +1,5 @@
-import { describeError } from "./pipe-relay-framing.policy.ts";
+import { messageOf } from "@seatd/protocol/thrown-error";
+import { SYSTEM_TIMER, within } from "./pipe-timer.service.ts";
 
 /*
  * Releases transient Linux systemd scopes between model-switch child restarts so a replacement
@@ -7,8 +8,6 @@ import { describeError } from "./pipe-relay-framing.policy.ts";
 
 const SYSTEMCTL_PATHS = ["/usr/bin/systemctl", "/bin/systemctl"] as const;
 const SCOPE_RELEASE_TIMEOUT_MS = 10_000;
-
-type SystemctlOutcome = { readonly kind: "exited"; readonly code: number } | { readonly kind: "timedOut" };
 
 async function resolveSystemctlPath(): Promise<string | undefined> {
   const checks = await Promise.all(
@@ -24,7 +23,7 @@ async function readStderrText(stream: ReadableStream<Uint8Array>): Promise<strin
   try {
     return (await new Response(stream).text()).trim();
   } catch (error: unknown) {
-    return describeError(error);
+    return messageOf(error);
   }
 }
 
@@ -52,7 +51,6 @@ async function runSystemctlVerb(
   },
 ): Promise<boolean> {
   const timeoutMs = options.timeoutMs ?? SCOPE_RELEASE_TIMEOUT_MS;
-  let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     const child = Bun.spawn({
       cmd: [systemctl, "--user", verb, options.scope],
@@ -62,33 +60,21 @@ async function runSystemctlVerb(
       stderr: "pipe",
     });
     const stderrReading = readStderrText(child.stderr);
-    const timeout = new Promise<SystemctlOutcome>((resolve) => {
-      timer = setTimeout(() => {
-        child.kill();
-        resolve({ kind: "timedOut" });
-      }, timeoutMs);
-    });
-    const outcome = await Promise.race([
-      child.exited.then((code): SystemctlOutcome => ({ kind: "exited", code })),
-      timeout,
-    ]);
-    if (outcome.kind === "timedOut") {
+    const outcome = await within(SYSTEM_TIMER, child.exited, { milliseconds: timeoutMs });
+    if (outcome.kind === "timeout") {
+      child.kill();
       options.onError(`seatd-pipe: systemctl --user ${verb} ${options.scope} timed out after ${timeoutMs}ms`);
       return false;
     }
     const stderrText = await stderrReading;
-    if (outcome.code !== 0 && !stderrText.includes("not loaded")) {
-      reportSystemctlFailure(verb, options, outcome.code, stderrText);
+    if (outcome.value !== 0 && !stderrText.includes("not loaded")) {
+      reportSystemctlFailure(verb, options, outcome.value, stderrText);
       return false;
     }
     return true;
   } catch (error: unknown) {
-    options.onError(`seatd-pipe: systemctl --user ${verb} ${options.scope} failed: ${describeError(error)}`);
+    options.onError(`seatd-pipe: systemctl --user ${verb} ${options.scope} failed: ${messageOf(error)}`);
     return false;
-  } finally {
-    if (timer !== undefined) {
-      clearTimeout(timer);
-    }
   }
 }
 

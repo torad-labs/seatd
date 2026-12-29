@@ -1,3 +1,4 @@
+import type { ParseResult } from "@seatd/protocol/protocol-result";
 import type { VerbReply } from "@seatd/protocol/verb-reply.types";
 import type {
   WorkspaceCreateArguments,
@@ -6,6 +7,7 @@ import type {
   WorkspaceGetArguments,
 } from "@seatd/protocol/verb-workspace";
 import type { NoArguments } from "@seatd/protocol/verbs-seat-or-nothing";
+import type { Workspace } from "@seatd/protocol/workspace.types";
 import { handlerOf, type VerbContext, type VerbHandler } from "#kernel/verb-handler.ts";
 import type { WorkspacesService } from "./workspaces.service.ts";
 
@@ -16,26 +18,20 @@ type Context = VerbContext<WorkspacesVerbPorts>;
 function runList(context: Context): Promise<VerbReply> {
   return Promise.resolve({ kind: "reply", result: { workspaces: context.features.workspaces.list() } });
 }
-function runGet(context: Context, args: WorkspaceGetArguments): Promise<VerbReply> {
-  const result = context.features.workspaces.get(args.workspaceId);
+function workspaceReply(result: ParseResult<Workspace>): Promise<VerbReply> {
   if (result.ok) {
     return Promise.resolve({ kind: "reply", result: { workspace: result.value } });
   }
   return Promise.resolve({ kind: "refused", failure: result.error });
+}
+function runGet(context: Context, args: WorkspaceGetArguments): Promise<VerbReply> {
+  return workspaceReply(context.features.workspaces.get(args.workspaceId));
 }
 function runCreate(context: Context, args: WorkspaceCreateArguments): Promise<VerbReply> {
-  const result = context.features.workspaces.create(args);
-  if (result.ok) {
-    return Promise.resolve({ kind: "reply", result: { workspace: result.value } });
-  }
-  return Promise.resolve({ kind: "refused", failure: result.error });
+  return workspaceReply(context.features.workspaces.create(args));
 }
 function runEdit(context: Context, args: WorkspaceEditArguments): Promise<VerbReply> {
-  const result = context.features.workspaces.edit(args);
-  if (result.ok) {
-    return Promise.resolve({ kind: "reply", result: { workspace: result.value } });
-  }
-  return Promise.resolve({ kind: "refused", failure: result.error });
+  return workspaceReply(context.features.workspaces.edit(args));
 }
 function runDelete(context: Context, args: WorkspaceDeleteArguments): Promise<VerbReply> {
   const result = context.features.workspaces.remove(args);

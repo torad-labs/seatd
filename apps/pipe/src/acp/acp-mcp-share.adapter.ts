@@ -1,4 +1,4 @@
-import { describeError } from "./acp-error.policy.ts";
+import { messageOf } from "@seatd/protocol/thrown-error";
 import { EMPTY_SHARE, parseMcpShare } from "./acp-mcp-share.policy.ts";
 import type { McpShare } from "./acp-mcp-share.types.ts";
 
@@ -20,7 +20,7 @@ async function textOf(path: string | undefined): Promise<ShareRead> {
   try {
     return { ok: true, text: await Bun.file(path).text() };
   } catch (error: unknown) {
-    return { ok: false, reason: describeError(error) };
+    return { ok: false, reason: messageOf(error) };
   }
 }
 

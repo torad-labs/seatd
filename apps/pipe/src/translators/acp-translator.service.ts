@@ -1,8 +1,7 @@
-import type { ActionReceipt, TargetEntity } from "@seatd/protocol/pipe-actions.types";
-import type { CoreFact, Fields } from "@seatd/protocol/pipe-interfaces.types";
+import type { ActionReceipt } from "@seatd/protocol/pipe-actions.types";
+import type { CoreFact } from "@seatd/protocol/pipe-interfaces.types";
 import { isCoreFact } from "@seatd/protocol/pipe-interfaces-core";
 import type {
-  TranslatorAction,
   TranslatorOutput,
   TranslatorRequirements,
   TranslatorStreamEvent,
@@ -33,12 +32,8 @@ import {
 } from "./acp-translator-client.service.ts";
 import { AcpModes } from "./acp-translator-modes.service.ts";
 import type { PipeTranslator, ReplacementNotice, TranslatorSessionContext } from "./pipe-translator.port.ts";
-import {
-  buildTranslatorAction,
-  emptyTranslatorOutput,
-  parseWireLine,
-  refusalOf,
-} from "./translator-wire.policy.ts";
+import { TranslatorState } from "./translator-state.service.ts";
+import { emptyTranslatorOutput, parseWireLine, refusalOf } from "./translator-wire.policy.ts";
 
 const ACP_REQUIREMENTS: TranslatorRequirements = {
   translator: "acp",
@@ -48,20 +43,12 @@ const ACP_REQUIREMENTS: TranslatorRequirements = {
   optionalActions: ["interrupt", "permission", "question", "set_model", "set_effort", "set_mode"],
 };
 
-interface AcpTranslatorOptions {
-  readonly model?: string;
-  readonly effort?: string;
-}
-
-class AcpTranslatorState implements PipeTranslator, AcpClientHost {
+class AcpTranslatorState extends TranslatorState implements PipeTranslator, AcpClientHost {
   readonly name = "acp";
   readonly requirements = ACP_REQUIREMENTS;
-  context: TranslatorSessionContext | undefined;
   sessionId = "";
-  generation = 0;
-  model: string;
-  effort: string;
-  actionSeq = 0;
+  model = "default";
+  effort = "medium";
   rpcSeq = 0;
   activeTurn: OpenTurn | undefined;
   readonly pendingPrompts = new Map<string, PendingPrompt>();
@@ -69,39 +56,6 @@ class AcpTranslatorState implements PipeTranslator, AcpClientHost {
   readonly openRequestsByNative = new Map<string, string>();
   readonly pendingConfigs = new Map<string, PendingAcpConfig>();
   readonly modes = new AcpModes();
-
-  constructor(options: AcpTranslatorOptions = {}) {
-    this.model = options.model ?? "default";
-    this.effort = options.effort ?? "medium";
-  }
-
-  hasAction(actionName: string): boolean {
-    return this.context?.negotiation.available.actions.includes(actionName) ?? false;
-  }
-
-  nextActionId(prefix: string): string {
-    this.actionSeq += 1;
-    return `${prefix}:${this.generation}:${this.actionSeq}`;
-  }
-
-  makeAction(
-    id: string,
-    name: string,
-    options: { readonly payload: Fields; readonly target?: TargetEntity },
-  ): TranslatorAction {
-    if (this.context === undefined) {
-      throw new Error("acp translator not opened");
-    }
-    return buildTranslatorAction({
-      id,
-      source: this.context.source,
-      actor: this.context.actor,
-      generation: this.generation,
-      name,
-      payload: options.payload,
-      targetEntity: options.target,
-    });
-  }
 
   open(context: TranslatorSessionContext): TranslatorOutput {
     this.context = context;
@@ -124,14 +78,10 @@ class AcpTranslatorState implements PipeTranslator, AcpClientHost {
     const rpcId = `seatd-acp-${this.generation}-${this.rpcSeq}`;
     const { prompt, native, call, kind, tool, title, input, callFingerprint } = fact.payload;
     this.openRequests.set(rpcId, {
-      rpcId,
       prompt,
       native,
       call,
       kind,
-      ...(tool !== undefined && { tool }),
-      ...(title !== undefined && { title }),
-      ...(input !== undefined && { input }),
       ...(callFingerprint !== undefined && { callFingerprint }),
     });
     this.openRequestsByNative.set(native, rpcId);
@@ -274,12 +224,7 @@ class AcpTranslatorState implements PipeTranslator, AcpClientHost {
   onReplacement(notice: ReplacementNotice): TranslatorOutput {
     this.generation = notice.generation;
     if (this.context !== undefined) {
-      this.context = {
-        ...this.context,
-        generation: notice.generation,
-        catalog: notice.catalog,
-        negotiation: notice.negotiation,
-      };
+      this.context = { ...this.context, ...notice };
     }
     return { frames: this.failPending("generation replaced"), actions: [] };
   }
@@ -291,9 +236,8 @@ class AcpTranslatorState implements PipeTranslator, AcpClientHost {
   }
 }
 
-function acpTranslator(options?: AcpTranslatorOptions): PipeTranslator {
-  return new AcpTranslatorState(options);
+function acpTranslator(): PipeTranslator {
+  return new AcpTranslatorState();
 }
 
-export type { AcpTranslatorOptions };
-export { ACP_REQUIREMENTS, acpTranslator };
+export { acpTranslator };

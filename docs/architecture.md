@@ -263,9 +263,9 @@ which production code must not import. The names `index`, `utils`, `helpers`, `c
 
 ## State machines
 
-In the daemon, machines take a state and an event and return the next state plus explicit effects. They
-do not read the clock, open files or signal processes; services execute effects through
-ports and turn their results into events. Transition tables make the ordinary and failure
+In the daemon, machines take a state and an event and return the next state plus explicit effects; message
+delivery has none and returns the state alone. They do not read the clock, open files or signal processes;
+services execute effects through ports and turn their results into events. Transition tables make the ordinary and failure
 paths testable without spinning up an operating system service.
 
 | Machine | What it decides |
@@ -296,8 +296,8 @@ transition whose effect throws publishes the record its earlier effects left in 
 registry holds it. A launch's success path runs tentatively: its facts are numbered only if the launch
 answers success, so a spawn whose bookkeeping fails, or that was cancelled, is never heard to go live or open
 a screen, and its screen is closed unheard before its cleanup's facts (`killing`, `removed`) are published.
-Only the launching seat's facts are tentative: another seat the operation changes (an extension that stops
-one, say) is heard whether the launch succeeds or not.
+Only the launching seat's facts are tentative: another seat that changes meanwhile is heard whether the
+launch succeeds or not.
 Each fact carries a `revision` that orders the facts of one daemon process without gaps; key reads by
 `seat` and `episode`, never by `revision` across a restart. `episode` is undefined only before a seat's
 first episode opens. A record change that names none of these (a stop retried, a stamp noted) is

@@ -9,25 +9,18 @@ import {
   waitQuiet,
 } from "./_acp-end-turn-helpers.ts";
 import { endTurnFrameViolations } from "./_acp-session-end-turn-checks.ts";
-import { createSteerableAgy, startTurn } from "./_acp-steer-scene.ts";
+import { END_TURN } from "./_acp-steer-read-scene.ts";
+import { createSteerableAgy, sessionStates, startTurn } from "./_acp-steer-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
-import type { AgentAnswer, JsonRecord } from "./acp.types.ts";
-import { stringField } from "./acp-json.policy.ts";
+import type { AgentAnswer } from "./acp.types.ts";
 
 /*
  * Regression tests for post-turn event ordering during async finalization (held prompt answer, agent exit,
  * owed reply tail) and clipped or whitespace-differing late chunks.
  */
 
-const END_TURN: AgentAnswer = { kind: "result", result: { stopReason: "end_turn" } };
 const SETTLE_WAIT_MS = 50;
 const POST_TURN_IDLE_MS = 15;
-
-function statesOf(frames: readonly JsonRecord[]): readonly (string | undefined)[] {
-  return frames
-    .filter((line) => line.type === "system" && line.subtype === "session_state_changed")
-    .map((line) => stringField(line, "state"));
-}
 
 test("a held final poll suppresses an owed tail but delivers new words before detaching a lost agent", async () => {
   const rows = [
@@ -63,7 +56,7 @@ test("a held final poll suppresses an owed tail but delivers new words before de
     world.stdin.end();
     await world.running;
     expect(assistantTexts(world.harness.emitted), label).toEqual(texts);
-    expect(statesOf(world.harness.emitted), label).toEqual(states);
+    expect(sessionStates(world), label).toEqual(states);
     expect(endTurnFrameViolations(world.harness.emitted), label).toEqual([]);
   }
 });

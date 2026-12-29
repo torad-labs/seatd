@@ -1,3 +1,4 @@
+import { createManualClock, type ManualClock } from "@seatd/host/manual-clock.memory";
 import { createDaemonServerMemory } from "#features/daemon/daemon-server.memory.ts";
 import { createDeliveryRepositoryMemory } from "#features/messaging/delivery.repository.memory.ts";
 import type { DeliveryRepository } from "#features/messaging/delivery.repository.ts";
@@ -7,12 +8,14 @@ import {
   createTranscriptEdgeMemory,
   type TranscriptEdgeMemory,
 } from "#features/messaging/messaging-edges.memory.ts";
+import type { MemoryProcess } from "#features/seats/seat-launcher.memory.ts";
+import { seatNamed } from "#kernel/_seat-names.ts";
+import { settle as settleTurns } from "#kernel/_settle.ts";
 import type { IdSource } from "#kernel/id-source.port.ts";
-import { createManualClock, type ManualClock } from "#kernel/manual-clock.memory.ts";
-import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
+import type { SeatName } from "#kernel/seat-name.ts";
 import { type AgentControls, runAgentProgram } from "./_messaging-agent.ts";
-import { createCountingIds } from "./_messaging-ids.ts";
 import { createMemoryFeatures, type MemoryFeatures } from "./feature-ports.memory.ts";
+import { createCountingIdSource } from "./memory-doubles.memory.ts";
 
 /*
  * The messaging service as the daemon runs it: the memory world's real seat, screen and submit
@@ -24,17 +27,20 @@ import { createMemoryFeatures, type MemoryFeatures } from "./feature-ports.memor
 
 /** More seats than any messaging test spawns. */
 const MAX_SEATS = 64;
-/** When the first daemon starts, on the wall clock, unless a test says otherwise. */
-const DEFAULT_START_MS = 1000;
+/** When the first daemon starts, on the wall clock. */
+const START_MS = 1000;
 /** How many turns `settle` lets the promises able to run take. */
 const SETTLE_TURNS = 200;
 
-const decoder = new TextDecoder();
+/** What a test may say about the seat it spawns. */
+interface SeatOptions {
+  readonly provider?: string;
+}
 
 /** A seat the daemon spawned, as it was asked for, so a restarted daemon spawns it again. */
 interface SpawnedSeat {
   readonly raw: string;
-  readonly provider: string | undefined;
+  readonly options: SeatOptions | undefined;
 }
 
 /** What a restarted daemon keeps from the one before it: the machine and its disk. */
@@ -54,13 +60,6 @@ interface DaemonRun {
   readonly spawned: SpawnedSeat[];
 }
 
-function messageOf(error: unknown): string {
-  if (error instanceof Error) {
-    return error.message;
-  }
-  return String(error);
-}
-
 function claimKeyBound(maxClaimKeys: number | undefined): { readonly maxClaimKeys?: number } {
   if (maxClaimKeys === undefined) {
     return {};
@@ -68,24 +67,13 @@ function claimKeyBound(maxClaimKeys: number | undefined): { readonly maxClaimKey
   return { maxClaimKeys };
 }
 
-function providerOption(provider: string | undefined): { readonly provider?: string } {
-  if (provider === undefined) {
-    return {};
-  }
-  return { provider };
-}
-
 /** The program in the seat's terminal, which draws into the seat's process and reads what is written to it. */
 function runAgentTerminal(
   features: MemoryFeatures,
-  seat: SeatName,
-  pid: number,
+  { seat, process }: { readonly seat: SeatName; readonly process: MemoryProcess },
   pasted: PastedText[],
 ): AgentTerminal {
-  const process = features.launcher.processes.find((started) => started.pid === pid);
-  if (process === undefined) {
-    throw new Error(`messaging world: no process ${pid} for ${seat}`);
-  }
+  const { pid } = process;
   const controls = runAgentProgram({
     host: {
       emit: (chunk: Uint8Array): void => {
@@ -102,24 +90,18 @@ function runAgentTerminal(
   return { seat, pid, ...controls };
 }
 
-function concatenated(chunks: readonly Uint8Array[]): Uint8Array {
-  const stream = new Uint8Array(chunks.reduce((length, chunk) => length + chunk.length, 0));
-  let at = 0;
-  for (const chunk of chunks) {
-    stream.set(chunk, at);
-    at += chunk.length;
-  }
-  return stream;
-}
-
 function typedKeys(features: MemoryFeatures, raw: string): string {
-  const process = features.processOf(seatName(raw));
+  const process = features.processOf(seatNamed(raw));
   const replies = new Set(process.replies);
-  return decoder.decode(concatenated(process.written.filter((chunk) => !replies.has(chunk))));
+  const decoder = new TextDecoder();
+  return process.written
+    .filter((chunk) => !replies.has(chunk))
+    .map((chunk) => decoder.decode(chunk, { stream: true }))
+    .join("");
 }
 
 function terminalOf(terminals: ReadonlyMap<SeatName, AgentTerminal>, raw: string): AgentTerminal {
-  const terminal = terminals.get(seatName(raw));
+  const terminal = terminals.get(seatNamed(raw));
   if (terminal === undefined) {
     throw new Error(`messaging world: ${raw} was never spawned`);
   }
@@ -142,25 +124,25 @@ async function bootFeatures(machine: Machine, clock: ManualClock): Promise<Memor
 async function spawnWithProgram(
   run: DaemonRun,
   raw: string,
-  provider: string | undefined,
+  options: SeatOptions | undefined,
 ): Promise<AgentTerminal> {
   const { features, pasted, terminals, spawned } = run;
-  const { spawned: launched } = await features.spawnSeat(raw, providerOption(provider));
-  spawned.push({ raw, provider });
-  const terminal = runAgentTerminal(features, launched.seat, launched.pid, pasted);
+  const { spawned: launched, process } = await features.spawnSeat(raw, options);
+  spawned.push({ raw, options });
+  const terminal = runAgentTerminal(features, { seat: launched.seat, process }, pasted);
   terminals.set(launched.seat, terminal);
   return terminal;
 }
 
 /** Spawns again, one after another as they were first spawned, every seat an earlier daemon spawned. */
 async function respawnSeats(spawned: readonly SpawnedSeat[], next: MessagingWorld): Promise<void> {
-  for (const { raw, provider } of spawned) {
-    await next.seat(raw, providerOption(provider));
+  for (const { raw, options } of spawned) {
+    await next.seat(raw, options);
   }
 }
 
 async function startDaemon(machine: Machine, startMs: number): Promise<MessagingWorld> {
-  const clock = createManualClock({ startMs });
+  const clock = createManualClock(startMs);
   const features = await bootFeatures(machine, clock);
   const run: DaemonRun = { features, pasted: [], terminals: new Map<SeatName, AgentTerminal>(), spawned: [] };
   return {
@@ -170,8 +152,7 @@ async function startDaemon(machine: Machine, startMs: number): Promise<Messaging
     outbox: features.deliveries,
     transcripts: machine.transcripts,
     pasted: run.pasted,
-    seat: (raw: string, options?: { readonly provider?: string }): Promise<AgentTerminal> =>
-      spawnWithProgram(run, raw, options?.provider),
+    seat: (raw: string, options?: SeatOptions): Promise<AgentTerminal> => spawnWithProgram(run, raw, options),
     terminal: (raw: string): AgentTerminal => terminalOf(run.terminals, raw),
     typed: (raw: string): string => typedKeys(features, raw),
     pump: (): Promise<void> => features.messaging.pump(),
@@ -184,14 +165,14 @@ async function startDaemon(machine: Machine, startMs: number): Promise<Messaging
   };
 }
 
-export function seatName(raw: string): SeatName {
-  const parsed = parseSeatName(raw);
-  if (!parsed.ok) {
-    throw new Error(`messaging world: ${raw} is not a canonical seat name`);
-  }
-  return parsed.value;
-}
+/** A send as a test writes it: the recipient by its raw name, and the host's unless it names a sender. */
+type RawSend = Omit<SendMessageRequest, "recipient" | "sender"> & {
+  readonly recipient: string;
+  readonly sender?: string;
+};
 
+/** Longer than any wait of the daemon's own. */
+export const AN_HOUR_MS = 3_600_000;
 /** A text the closed loop pasted into a seat's terminal, recorded as the bytes landed. */
 export interface PastedText {
   readonly seat: SeatName;
@@ -210,8 +191,6 @@ export interface MessagingWorldOptions {
    * handle on the same database, which is what a restarted daemon gets. By default a memory outbox.
    */
   openOutbox?(): DeliveryRepository;
-  /** When the daemon starts, on the wall clock. */
-  readonly startMs?: number;
   /** How many transcript claim keys each daemon's messaging service caches. By default the root's bound. */
   readonly maxClaimKeys?: number;
 }
@@ -227,7 +206,7 @@ export interface MessagingWorld {
   /** Every text pasted into any seat's terminal under this daemon, in the order the bytes landed. */
   readonly pasted: readonly PastedText[];
   /** Spawns the seat through the real seat service, with an agent program in its terminal. */
-  seat(raw: string, options?: { readonly provider?: string }): Promise<AgentTerminal>;
+  seat(raw: string, options?: SeatOptions): Promise<AgentTerminal>;
   /** The agent program in the seat's terminal. */
   terminal(raw: string): AgentTerminal;
   /**
@@ -256,19 +235,19 @@ export async function createMessagingWorld(
   const machine: Machine = {
     openOutbox: options?.openOutbox ?? ((): DeliveryRepository => outbox),
     transcripts: createTranscriptEdgeMemory(),
-    ids: createCountingIds(),
+    ids: createCountingIdSource(),
     maxClaimKeys: options?.maxClaimKeys,
   };
-  const world = await startDaemon(machine, options?.startMs ?? DEFAULT_START_MS);
+  const world = await startDaemon(machine, START_MS);
   for (const raw of seats) {
     await world.seat(raw);
   }
   return world;
 }
 
-/** The message id of a send the service accepted. */
-export function accepted(service: MessagingService, request: SendMessageRequest): SendReceipt {
-  const sent = service.sendMessage(request);
+/** The receipt of a send the service accepted. */
+export function accepted(service: MessagingService, request: RawSend): SendReceipt {
+  const sent = service.sendMessage({ sender: "host", ...request, recipient: seatNamed(request.recipient) });
   if (!sent.ok) {
     throw new Error(`send refused: ${sent.error.kind}`);
   }
@@ -287,12 +266,10 @@ export async function cycleFailures(cycle: Promise<void>): Promise<string[]> {
   if (!(outcome instanceof AggregateError)) {
     throw outcome;
   }
-  return outcome.errors.map(messageOf);
+  return outcome.errors.map((error: Error) => error.message);
 }
 
 /** Lets every promise already able to run do so, the clock standing still. */
-export async function settle(): Promise<void> {
-  for (let turn = 0; turn < SETTLE_TURNS; turn += 1) {
-    await Promise.resolve();
-  }
+export function settle(): Promise<void> {
+  return settleTurns(SETTLE_TURNS);
 }

@@ -19,14 +19,11 @@ export function createCleanups(): Cleanups {
     add,
     runAll: async (): Promise<void> => {
       const errors: unknown[] = [];
-      while (pending.length > 0) {
-        const cleanup = pending.pop();
-        if (cleanup !== undefined) {
-          try {
-            await cleanup();
-          } catch (error: unknown) {
-            errors.push(error);
-          }
+      for (let cleanup = pending.pop(); cleanup !== undefined; cleanup = pending.pop()) {
+        try {
+          await cleanup();
+        } catch (error: unknown) {
+          errors.push(error);
         }
       }
       if (errors.length === 1) {

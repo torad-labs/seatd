@@ -25,4 +25,4 @@ function watchWriteLock(path: string): WriteLock {
   };
 }
 
-export { type WriteLock, watchWriteLock };
+export { watchWriteLock };

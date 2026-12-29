@@ -11,7 +11,8 @@ import {
   statSync,
 } from "node:fs";
 import { err, ok, type Result } from "@seatd/protocol/protocol-result";
-import { causeOf, codeOf, entryAt } from "./folder-entry.adapter.ts";
+import { codeOf, messageOf } from "@seatd/protocol/thrown-error";
+import { entryAt } from "./folder-entry.adapter.ts";
 
 /*
  * The folder an installed seatd runs from, as `seatd upgrade` finds and judges it: whether it is an install at all (the
@@ -104,7 +105,7 @@ function managedMarker(folder: string): ManagedMarker | undefined {
       closeSync(descriptor);
     }
   } catch (error: unknown) {
-    return { kind: "unreadable", reason: codeOf(error) ?? causeOf(error) };
+    return { kind: "unreadable", reason: codeOf(error) ?? messageOf(error) };
   }
 }
 
@@ -120,7 +121,7 @@ function notWritable(folder: string): InstallRefusal | undefined {
     }
     return {
       code: "INSTALL_FAILED",
-      reason: `${folder} cannot be used: ${causeOf(error)}; nothing was replaced`,
+      reason: `${folder} cannot be used: ${messageOf(error)}; nothing was replaced`,
     };
   }
 }
@@ -132,7 +133,7 @@ function openStaging(folder: string): Result<string, InstallRefusal> {
   } catch (error: unknown) {
     return err({
       code: "INSTALL_FAILED",
-      reason: `${folder} cannot hold a new build: ${causeOf(error)}; nothing was replaced`,
+      reason: `${folder} cannot hold a new build: ${messageOf(error)}; nothing was replaced`,
     });
   }
 }
@@ -146,12 +147,10 @@ function closeStaging(staging: string): void {
  * Removes every private folder an earlier change left, as one that was killed leaves its download. Called under the
  * folder's upgrade lock once any journal is settled, so none of them belongs to a running change.
  */
-function sweepStaging(folder: string): readonly string[] {
-  const left = readdirSync(folder).filter((name) => name.startsWith(STAGING_PREFIX));
-  for (const name of left) {
+function sweepStaging(folder: string): void {
+  for (const name of readdirSync(folder).filter((entry) => entry.startsWith(STAGING_PREFIX))) {
     closeStaging(`${folder}/${name}`);
   }
-  return left;
 }
 
 /** The kept build `--rollback` would restore, when the folder has one with an executable in it. */

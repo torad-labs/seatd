@@ -1,16 +1,16 @@
 import { afterEach, expect, test } from "@seatd/host/_seated-tests";
-import { awaitAlive, awaitDelivery, awaitSeatGone } from "./_awaits.ts";
-import {
-  ACTUATED_OR_TERMINAL,
-  appendTo,
-  createFleetWorld,
-  type FleetDaemon,
-  SLOW_TEST_TIMEOUT_MS,
-  TERMINAL_STATES,
-  userTurn,
-} from "./_fleet.ts";
+import { awaitAlive } from "./_awaits.ts";
+import { createFleetWorld, SLOW_TEST_TIMEOUT_MS } from "./_fleet.ts";
 import { unwrap } from "./_harness.ts";
-import { deliverWork, resultOf, SEAT, seatClientOf, startConfirmingSeat, stopSeat } from "./_seat-done.ts";
+import {
+  deliverWork,
+  resultOf,
+  SEAT,
+  seatClientOf,
+  sendAndConfirm,
+  startConfirmingSeat,
+  stopSeat,
+} from "./_seat-done.ts";
 
 /**
  * Idempotency key namespaces and rename retries around seat-done: explicit `seat_<episode>` keys stay apart from
@@ -20,30 +20,6 @@ import { deliverWork, resultOf, SEAT, seatClientOf, startConfirmingSeat, stopSea
 
 const world = createFleetWorld();
 afterEach(world.runAll);
-
-async function sendAndConfirm(
-  daemon: FleetDaemon,
-  input: {
-    readonly seat: string;
-    readonly text: string;
-    readonly idempotencyKey: string;
-    readonly workId?: string | undefined;
-    readonly transcript: string;
-  },
-): Promise<string> {
-  const sent = unwrap(
-    await daemon.host.sendMessage({
-      seat: input.seat,
-      text: input.text,
-      idempotencyKey: input.idempotencyKey,
-      ...(input.workId !== undefined && { workId: input.workId }),
-    }),
-  );
-  await awaitDelivery(daemon, sent.messageId, { states: ACTUATED_OR_TERMINAL });
-  await appendTo(input.transcript, userTurn(`host: ${input.text}`));
-  expect((await awaitDelivery(daemon, sent.messageId, { states: TERMINAL_STATES })).state).toBe("confirmed");
-  return sent.messageId;
-}
 
 test(
   "an explicit seat_<episode> untagged key and a named workId send with the same key stay in separate namespaces",
@@ -185,7 +161,7 @@ test(
     const asSeat = await seatClientOf(world, { daemon, token });
     unwrap(await asSeat.done({ result: "finished after rename", workId: "task-1" }));
     asSeat.close();
-    await awaitSeatGone(daemon, renamed, { what: "the renamed seat ended by its own Done" });
+    await awaitAlive(daemon, renamed, { isAlive: false });
 
     const scene = await world.newScene();
     unwrap(await daemon.host.declare({ seat: SEAT, provider: "claude", workDir: scene.workDir }));

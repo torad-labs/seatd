@@ -1,24 +1,16 @@
 import { expect, test } from "bun:test";
 import { described, openedOver, outsideMenu, realOf } from "./_acp-skill-index-scene.ts";
-import {
-  catalogIn,
-  INDEX_HEADER,
-  inTempRoot,
-  link,
-  makeDirs,
-  workIn,
-  writeSkill,
-} from "./_acp-skills-fixture.ts";
+import { catalogIn, inTempRoot, link, makeDirs, workIn, writeSkill } from "./_acp-skills-fixture.ts";
+import { INDEX_HEADER } from "./_acp-skills-scene.ts";
 
 /*
- * The boundary a project's `.claude/skills` keeps, from Splice's DesktopSkillIndexTest: a skill there is named to
- * `agy` only when its real folder and its real `SKILL.md` lie inside the project, so a link the project wrote can
- * point neither the index nor a later read the model starts at a file outside it. These tests pin the escape
- * itself on real folders and real links — a chain of links, a relative target that climbs out, a repository inside
- * another, a session folder named through a link — because the rule lives in one place (`skillTrustOf`) and a
- * refactor that loses it would still pass tests that only describe it. What the index refuses stays in Desktop's
- * menu, where only the person starts it. The person's own folders are in
- * `acp-session-skills.service.integration.test.ts`.
+ * The boundary a project's `.claude/skills` keeps: a skill there is named to `agy` only when its real folder and its
+ * real `SKILL.md` lie inside the project, so a link the project wrote can point neither the index nor a later read
+ * the model starts at a file outside it. These tests pin the escape itself on real folders and real links — a chain of
+ * links, a relative target that climbs out, a repository inside another, a session folder named through a link —
+ * because the rule lives in one place (`skillTrustOf`) and a refactor that loses it would still pass tests that only
+ * describe it. What the index refuses stays in Desktop's menu, where only the person starts it. The person's own
+ * folders are in `acp-session-skills.service.integration.test.ts`.
  */
 
 test("a linked cwd trusts only final targets inside the nearest repo, never the enclosing checkout", async () => {

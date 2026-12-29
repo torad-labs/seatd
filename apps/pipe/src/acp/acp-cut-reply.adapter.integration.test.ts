@@ -57,15 +57,18 @@ async function readPreview(
   let pending = hasFull;
   const lagging = {
     ...agy,
-    readFullTranscriptTail: async (
-      ...args: Parameters<typeof agy.readFullTranscriptTail>
-    ): ReturnType<typeof agy.readFullTranscriptTail> => {
-      const slice = await agy.readFullTranscriptTail(...args);
-      if (pending) {
-        pending = false;
-        await appendTo(full, lineOf(STEP, WHOLE));
-      }
-      return slice;
+    whole: {
+      ...agy.whole,
+      readTranscript: async (
+        ...args: Parameters<typeof agy.whole.readTranscript>
+      ): ReturnType<typeof agy.whole.readTranscript> => {
+        const slice = await agy.whole.readTranscript(...args);
+        if (pending) {
+          pending = false;
+          await appendTo(full, lineOf(STEP, WHOLE));
+        }
+        return slice;
+      },
     },
   };
   let fullWaitMs = 0;

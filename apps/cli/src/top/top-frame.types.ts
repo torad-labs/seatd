@@ -2,7 +2,7 @@ import type { ClientFailure } from "@seatd/client/client-failure";
 import type { Result } from "@seatd/protocol/protocol-result";
 import type { GroupStatusResult } from "@seatd/protocol/verb-group";
 import type { StatusResult } from "@seatd/protocol/verb-results-status";
-import type { SeatScopeUsage, SeatUsageResult } from "@seatd/protocol/verb-seat-usage";
+import type { SeatScopeUsage } from "@seatd/protocol/verb-seat-usage";
 import type { PlacedSeat } from "../roster/roster-groups.policy.ts";
 import type { Look } from "../style/look.policy.ts";
 import type { Line } from "../style/rich-line.types.ts";
@@ -18,8 +18,6 @@ import type { TopState } from "./top-state.policy.ts";
 export interface TopFrame {
   readonly at: number;
   readonly seats: readonly PlacedSeat[];
-  /** The usage reply as it came, which the samples are taken from. */
-  readonly usageReply: SeatUsageResult | undefined;
   readonly usage: ReadonlyMap<string, SeatScopeUsage> | undefined;
   readonly records: ReadonlyMap<string, StripRecord> | undefined;
   readonly groups: ReadonlyMap<string, GroupStatusResult>;

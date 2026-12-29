@@ -2,16 +2,16 @@ import type { EpisodeId } from "#kernel/episode-id.ts";
 import type { SeatInputRefused } from "#kernel/input-refusal.ts";
 import type { Result } from "#kernel/result.ts";
 import type { SeatGroup } from "#kernel/seat-group.ts";
-import type { NewSeatNameRefusal, SeatName } from "#kernel/seat-name.ts";
+import type { NewSeatNameRefusal, SeatGone, SeatName } from "#kernel/seat-name.ts";
 import type { WorkLabel } from "#kernel/work-label.ts";
 
 /**
- * The `SeatControl` port the declarations feature uses to talk to seats (§8), plus the one write
- * the wake turn needs (§3.3). No other seat capability is reachable from this feature.
+ * The `SeatControl` port the declarations feature uses to talk to seats, plus the one write
+ * the wake turn needs. No other seat capability is reachable from this feature.
  */
 export interface SeatStartRequest {
   readonly seat: SeatName;
-  readonly provider: string | undefined;
+  readonly provider: string;
   readonly workDir: string | undefined;
   readonly model: string | undefined;
   readonly effort: string | undefined;
@@ -22,33 +22,27 @@ export interface SeatStartRequest {
   readonly resumeSessionId: string | undefined;
   /**
    * The new session a fresh start pins its harness to, or the one its declared args name, which no verb answers
-   * either (docs/agent-integration.md section 3.1): the argv `seatInfo` and `status` show has it as `{session}`.
+   * either (docs/agent-integration.md): the argv `seatInfo` and `status` show has it as `{session}`.
    */
   readonly pinnedSessionId?: string | undefined;
   /** Only for a provider whose harness takes one: the declared model endpoint, passed in the profile's variable. */
   readonly endpoint: string | undefined;
-  /** The group the seat runs in (28-seat-groups.md); undefined runs it where a seat with no group runs. */
+  /** The group the seat runs in; undefined runs it where a seat with no group runs. */
   readonly group?: SeatGroup | undefined;
   /** The declaration's work label, which the seat's list row and status show. */
   readonly work?: WorkLabel | undefined;
-  readonly mode: "fresh" | "resume" | "restart";
 }
 
 export interface SeatStartOutcome {
   readonly seat: SeatName;
   readonly pid: number;
   readonly token: string;
-  /**
-   * The fields the running extensions answered for the episode, appended to the reply after the
-   * core's keys, in order. A declared seat carries no episode label, so today it is always none.
-   */
-  readonly extensionFields: readonly (readonly [key: string, value: string])[];
   readonly episode: EpisodeId | undefined;
-  /**
-   * Whether the wake turn reached the seat. The seats side reports false: the declarations service
-   * owns the wake, writes it through `SeatControl.write` after the spawn, and sets the value the
-   * caller sees. A value set here is never passed on.
-   */
+}
+
+/** What `start`, `resume` and `restart` answer: the seat the seats side started, and what became of its wake. */
+export interface StartedSeat extends SeatStartOutcome {
+  /** Whether the wake turn reached the seat. */
   readonly isWakeSent: boolean;
   readonly warnings: readonly string[];
 }
@@ -56,23 +50,17 @@ export interface SeatStartOutcome {
 export type SeatStartFailure =
   | { readonly kind: "shuttingDown" }
   | { readonly kind: "alreadyLive"; readonly seat: SeatName }
-  | { readonly kind: "notDeclared" }
   | { readonly kind: "labelTaken"; readonly label: string }
   | { readonly kind: "capacityExhausted"; readonly detail: string }
   | { readonly kind: "providerUntrusted"; readonly detail: string }
   | { readonly kind: "resumeRefused"; readonly reason: string }
   | { readonly kind: "launchFailed"; readonly reason: string }
-  /** A name a new seat may not have, refused before anything is stored or launched (docs/agent-integration.md section 5). */
+  /** A name a new seat may not have, refused before anything is stored or launched (docs/agent-integration.md). */
   | { readonly kind: "nameRefused"; readonly refusal: NewSeatNameRefusal }
-  /** A cap above the daemon's ceiling for a seat (28-seat-groups.md); a declared start asks none today. */
+  /** A cap above the daemon's ceiling for a seat; a declared start asks none today. */
   | { readonly kind: "capAboveCeiling"; readonly reason: string }
   /** A cap this host's containment cannot hold; a declared start asks none today. */
   | { readonly kind: "capNotHeld"; readonly reason: string };
-
-export interface SeatGone {
-  readonly kind: "seatGone";
-  readonly seat: SeatName;
-}
 
 /** A stop the seat's daemon will not make, and why: the seat runs on. */
 export interface SeatStopRefused {

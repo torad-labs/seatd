@@ -2,10 +2,12 @@ import { expect, test } from "bun:test";
 import type { InboxMessageAnswer } from "@seatd/protocol/inbox";
 import type { TranscriptAsk, TranscriptEvidence } from "#adapters/transcripts/seat-reader.types.ts";
 import { listenerOf, message } from "#features/messaging/_turn-queue-world.ts";
+import { takeLine } from "#features/seats/_pipe-take.ts";
 import { activityOf } from "#features/status/status-activity.policy.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import {
   CLAUDE,
+  lineIn,
   MESSAGE_UUID,
   pipeInboxOf,
   sessionWrites,
@@ -18,12 +20,11 @@ import { createSeatProcessReader, createStatusActivityBridge } from "./fleet-bri
 import { sessionResolveSeatsOf } from "./session-resolve-bridge.ts";
 
 /*
- * A Claude Desktop session that was busy when the daemon restarted (32-pipe-seats.md section 4, 34-seat-inbox.md
- * section 14), read as the daemon reads it once the session's launcher has registered it again: the record Claude Code
- * keeps of its process and the session's transcript were written before the restart, as they were for
- * assistant-dev-claude-pipe on November 21, 2026, whose launch resumed a session Claude Code then left for a new one.
- * The seat service, its episodes, the seat process the lookups date their evidence by, the transcript lookup, status's
- * read and the pipe inbox are the daemon's own; the files are on disk, and the clock is the world's.
+ * A Claude Desktop session that was busy when the daemon restarted, read as the daemon reads it once the session's
+ * launcher has registered it again: the record Claude Code keeps of its process and the session's transcript were
+ * written before the restart. The seat service, its episodes, the seat process the lookups date their evidence by, the
+ * transcript lookup, status's read and the pipe inbox are the daemon's own; the files are on disk, and the clock is the
+ * world's.
  */
 
 test("the pre-restart transcript still marks the seat working and the inbox holds a new message until its turn", async () => {
@@ -51,15 +52,10 @@ test("the pre-restart transcript still marks the seat working and the inbox hold
     const caller = listenerOf();
     rig.again.next.clock.advance(TICK_MS);
     // The launcher is asking, as one that carries input always is.
-    const asking = inputs.take(SEAT, { token: rig.token, written: undefined });
+    const asking = takeLine(inputs, { seat: SEAT, token: rig.token, written: undefined });
     inbox.queue.receive(message("m1", WORDS, "app"), caller);
-    const taken = await asking;
-    if (!taken.ok || taken.value === undefined) {
-      throw new Error("the launcher was handed no line");
-    }
-    void inputs.take(SEAT, { token: rig.token, written: taken.value.id }).catch((error: unknown) => {
-      reportError(error);
-    });
+    const { id } = lineIn(await asking);
+    void takeLine(inputs, { seat: SEAT, token: rig.token, written: id }).catch(reportError);
     await inbox.settle();
     // Claude Code queues it while the turn runs, writing an enqueue that names no message, and its own turn begins
     // on it when that turn ends.

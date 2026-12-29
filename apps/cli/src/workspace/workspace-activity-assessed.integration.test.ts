@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { until } from "../session/_fake-terminal.ts";
-import { startWorkspaceDaemon } from "./_workspace-daemon.ts";
+import { WorkspaceDaemon } from "./_workspace-daemon.ts";
 import { assessingDaemon, closeViewer, openViewer, requestsOf, shows } from "./_workspace-viewer.ts";
 
 /*
@@ -16,7 +16,7 @@ const TIMEOUT_MS = 30_000;
 test(
   "a busy pane's status is not read again on the clock that reads the layout",
   async () => {
-    using daemon = assessingDaemon(startWorkspaceDaemon(), "working");
+    using daemon = assessingDaemon(new WorkspaceDaemon(), "working");
     const viewer = await openViewer(daemon);
     try {
       await until(() => shows(viewer, "left | working") && shows(viewer, "right | working"), "first reads");
@@ -37,7 +37,7 @@ test(
 test(
   "a pane follows the assessed state while the protocol 1 word stays working",
   async () => {
-    using daemon = assessingDaemon(startWorkspaceDaemon());
+    using daemon = assessingDaemon(new WorkspaceDaemon());
     const viewer = await openViewer(daemon);
     try {
       await until(() => shows(viewer, "left | idle") && daemon.scopedStreams === 1, "first reads");
@@ -58,7 +58,7 @@ test(
 test(
   "a program started again in a pane's seat is read, since its start says nothing of what it does",
   async () => {
-    using daemon = assessingDaemon(startWorkspaceDaemon());
+    using daemon = assessingDaemon(new WorkspaceDaemon());
     const viewer = await openViewer(daemon);
     try {
       await until(() => shows(viewer, "left | idle") && daemon.scopedStreams === 1, "first reads");
@@ -79,7 +79,7 @@ test(
 test(
   "a pane whose status came without activity is read again, though the stream has nothing new to say",
   async () => {
-    using daemon = assessingDaemon(startWorkspaceDaemon());
+    using daemon = assessingDaemon(new WorkspaceDaemon());
     daemon.activities.delete("left");
     const viewer = await openViewer(daemon);
     try {

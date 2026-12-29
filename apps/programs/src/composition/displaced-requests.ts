@@ -1,6 +1,6 @@
 import type { Capability } from "@seatd/program/capabilities";
 import type { Lifetime } from "../adapters/sqlite/endpoints.sqlite.ts";
-import type { reactions } from "../adapters/sqlite/reactions.sqlite.ts";
+import type { ReactionStore } from "../adapters/sqlite/reactions.sqlite.ts";
 import { interruptInvocation } from "../run/cluster-interrupt.service.ts";
 import { cleanupBudgetFor } from "../run/cluster-lifecycle.service.ts";
 import { resolveCapabilityAction } from "../run/cluster-order.policy.ts";
@@ -14,8 +14,19 @@ import { checkerForSingle } from "./run-single.ts";
 
 interface SettlementContext
   extends Pick<ClusterRuntimeContext, "root" | "rows" | "servicePool" | "subprograms"> {
-  readonly journal: ReturnType<typeof reactions>;
+  readonly journal: ReactionStore;
   readonly host: { readonly signal: AbortSignal; changed(run: string): void };
+}
+
+function clusterContext(ctx: SettlementContext, signal: AbortSignal): ClusterRuntimeContext {
+  return {
+    root: ctx.root,
+    rows: ctx.rows,
+    broker: ctx.rows.broker,
+    servicePool: ctx.servicePool,
+    signal,
+    ...(ctx.subprograms !== undefined && { subprograms: ctx.subprograms }),
+  };
 }
 
 // The new epoch owns control, but an earlier sent request still owns its receipt.
@@ -30,7 +41,12 @@ async function reconcileDisplaced(
     return;
   }
   const { cut } = ctx.journal.read(run);
-  if (!((cut.invalidated || cut.keyedScopes) && ctx.journal.queries.hasUnsettledDispatch(run))) {
+  if (
+    !(
+      (cut.invalidated !== undefined || cut.keyedScopes !== undefined) &&
+      ctx.journal.queries.hasUnsettledDispatch(run)
+    )
+  ) {
     return;
   }
   const { entries } = ctx.journal.history(run);
@@ -121,25 +137,10 @@ async function displacedChecker(
   { deadline, signal }: { deadline: number; signal: AbortSignal },
 ): Promise<Checker> {
   const { run, plan, key } = row;
-  let checker: Checker;
   if (plan.endpoint) {
-    checker = await checkerForSingle(ctx, { run, key, endpoint: plan.endpoint, deadline }, live, signal);
-  } else {
-    checker = clusterChecker(
-      {
-        root: ctx.root,
-        rows: ctx.rows,
-        broker: ctx.rows.broker,
-        servicePool: ctx.servicePool,
-        signal,
-        ...(ctx.subprograms !== undefined && { subprograms: ctx.subprograms }),
-      },
-      row,
-      live,
-      { deadlineOverride: deadline },
-    );
+    return await checkerForSingle(ctx, { run, key, endpoint: plan.endpoint, deadline }, live, signal);
   }
-  return checker;
+  return clusterChecker(clusterContext(ctx, signal), row, live, { deadlineOverride: deadline });
 }
 
 function isIsolated(row: Lifetime, owner: Capability | undefined): boolean {
@@ -283,4 +284,4 @@ function recordDisplaced(
   }
 }
 
-export { pendingDispatches, reconcileDisplaced };
+export { clusterContext, pendingDispatches, reconcileDisplaced };

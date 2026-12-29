@@ -53,7 +53,6 @@ type FakeAgyCue =
       readonly cue: "launch";
       readonly callId: string;
       readonly isUnmarked?: boolean;
-      readonly shell?: string;
     }
   /**
    * What the call at `step` came to. `RUNNING` leaves it in the background. A command that ended is `DONE` with its
@@ -253,15 +252,5 @@ function giveUp(
   }
 }
 
-export type {
-  AnnouncedCall,
-  FakeAgyCue,
-  FakeAgyPlan,
-  HeardMessage,
-  McpServer,
-  StartedJob,
-  StepLine,
-  Subagent,
-  World,
-};
+export type { FakeAgyCue, FakeAgyPlan, McpServer, StartedJob, Subagent, World };
 export { appendLine, complain, exitSoon, giveUp, isGroupThere, killGroup, note, print, shell };

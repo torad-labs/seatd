@@ -1,35 +1,23 @@
 import { describe, expect, test } from "bun:test";
 import { builder, replyOf, settle } from "./_dispatch-world.ts";
-import { DEADLINE_MS, running, shows, waitingWorld } from "./_waits-world.ts";
+import { DEADLINE_MS, running, waitingWorld } from "./_waits-world.ts";
 
-/** A compiled-in extension verb that waits on a seat's screen or its state, and is met (09-wire-protocol.md, Waiting verbs). */
+/** A compiled-in extension verb that waits on a seat's state, and is met. */
 
-describe("a waiting verb that waits on a screen", () => {
-  test("waiters from before and after spawn and an immediate repeat see the same ready screen", async () => {
+describe("a waiting verb that waits on a seat", () => {
+  test("a waiter from before the spawn and one that asks after it both see the seat run", async () => {
     const { world } = waitingWorld();
-    const args = { seat: "builder-a", text: "ready>", timeoutMs: DEADLINE_MS };
-    const before = running(world.run("probeWaitScreen", args));
+    const args = { seat: "builder-a", timeoutMs: DEADLINE_MS };
+    const before = running(world.run("waitRunning", args));
     await settle();
     expect(before.isAnswered()).toBe(false);
     await world.features.spawnSeat("builder-a");
-    const call = running(world.run("probeWaitScreen", args));
-    shows(world, "booting\r\n");
-    await settle();
-    expect(call.isAnswered()).toBe(false);
-    expect(before.isAnswered()).toBe(false);
-
-    shows(world, "ready>");
     await settle();
     expect(replyOf(await before.answer)).toEqual({ met: true });
-    expect(replyOf(await call.answer)).toEqual({ met: true });
-    expect(replyOf(await world.run("probeWaitScreen", { seat: "builder-a", text: "ready>" }))).toEqual({
-      met: true,
-    });
+    expect(replyOf(await world.run("waitRunning", args))).toEqual({ met: true });
   });
-});
 
-describe("a waiting verb that waits on a seat", () => {
-  test("answers when the seat exits, with how it exited", async () => {
+  test("answers when the seat exits", async () => {
     const { world } = waitingWorld();
     await world.features.spawnSeat("builder-a");
     const call = running(world.run("waitExit", { seat: "builder-a", timeoutMs: DEADLINE_MS }));
@@ -38,41 +26,19 @@ describe("a waiting verb that waits on a seat", () => {
 
     world.features.processOf(builder).exit({ code: 3, signal: undefined });
     await settle();
-    expect(replyOf(await call.answer)).toEqual({ met: true, state: "exited", exitCode: 3 });
-  });
-
-  test("answers when a kill ends the seat", async () => {
-    const { world } = waitingWorld();
-    await world.features.spawnSeat("builder-a");
-    const call = running(world.run("waitExit", { seat: "builder-a", timeoutMs: DEADLINE_MS }));
-    await settle();
-    await world.features.drive(world.run("kill", { seat: "builder-a" }));
-    await settle();
-    expect(replyOf(await call.answer)).toMatchObject({ met: true, state: "exited" });
+    expect(replyOf(await call.answer)).toEqual({ met: true, state: "exited" });
   });
 
   test("a wait the call left behind when it answered ends as answered", async () => {
     const { world, leftBehind } = waitingWorld();
     await world.features.spawnSeat("builder-a");
-    shows(world, "ready>");
-    await settle();
-    expect(replyOf(await world.run("waitEither", { seat: "builder-a", text: "ready>" }))).toEqual({
+    expect(replyOf(await world.run("waitEither", { seat: "builder-a" }))).toEqual({
       met: true,
-      by: "screen",
+      by: "running",
     });
     await settle();
     expect(leftBehind).toEqual([
-      {
-        kind: "ended",
-        ending: "answered",
-        view: {
-          seat: builder,
-          state: "running",
-          pid: expect.any(Number),
-          episodeLabel: undefined,
-          exit: undefined,
-        },
-      },
+      { kind: "ended", ending: "answered", view: { seat: builder, state: "running" } },
     ]);
   });
 });

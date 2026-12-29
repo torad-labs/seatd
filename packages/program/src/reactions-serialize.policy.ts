@@ -65,14 +65,14 @@ function buildPlanExtras(
 
 /** Single unified ProgramPlan (version: 2) where every feature composes orthogonally. */
 function serialize(details: ProgramData, extras: PlanExtras, original: CheckObjective): ProgramPlan {
-  let objective: CheckObjective = {
-    ...details.objective,
+  const declared: Omit<PlanExtras, "schemas"> = {
     ...(extras.endpoint !== undefined && { endpoint: extras.endpoint }),
     ...(extras.caps !== undefined && extras.caps.length > 0 && { caps: extras.caps }),
     ...(extras.clusters !== undefined && extras.clusters.length > 0 && { clusters: extras.clusters }),
     ...(extras.specs !== undefined && extras.specs.length > 0 && { specs: extras.specs }),
     ...(extras.scopes !== undefined && extras.scopes.length > 0 && { scopes: extras.scopes }),
   };
+  let objective: CheckObjective = { ...details.objective, ...declared };
   checkDelegation(objective);
   if (original.extension !== undefined) {
     if (!(extras.endpoint || extras.caps?.length)) {
@@ -85,11 +85,7 @@ function serialize(details: ProgramData, extras: PlanExtras, original: CheckObje
     version: PROGRAM_VERSION,
     ...details,
     objective,
-    ...(extras.endpoint !== undefined && { endpoint: extras.endpoint }),
-    ...(extras.caps !== undefined && extras.caps.length > 0 && { caps: extras.caps }),
-    ...(extras.clusters !== undefined && extras.clusters.length > 0 && { clusters: extras.clusters }),
-    ...(extras.specs !== undefined && extras.specs.length > 0 && { specs: extras.specs }),
-    ...(extras.scopes !== undefined && extras.scopes.length > 0 && { scopes: extras.scopes }),
+    ...declared,
     ...(extras.schemas !== undefined &&
       Object.keys(extras.schemas).length > 0 && { schemas: extras.schemas }),
   };

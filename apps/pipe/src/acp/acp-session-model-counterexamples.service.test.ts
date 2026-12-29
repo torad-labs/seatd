@@ -3,7 +3,7 @@ import { DEFAULT_FLAGS, MODEL_WAIT_MS, UNOFFERED_MODEL } from "./_acp-model-conf
 import { answeredIdOf, resultOf, type Trace, type TraceEvent } from "./_acp-model-trace.ts";
 import { frame, refusal, result } from "./_acp-model-trace-lines.ts";
 import { pickerRepliesOf } from "./_acp-session-config-ledger.ts";
-import { violationsOf } from "./_acp-session-model-checks.ts";
+import { brokenBy, violationsOf } from "./_acp-session-model-checks.ts";
 import { runModel, unexcused } from "./_acp-session-model-exceptions.ts";
 import type { ModelOp } from "./_acp-session-model-ops.ts";
 import { CLOSED_BEFORE_ANSWER } from "./acp-control.policy.ts";
@@ -13,11 +13,6 @@ const USER_2: TraceEvent = { kind: "user", uuid: "user-2" };
 const PROMPT_1: TraceEvent = { kind: "prompt", launch: 0, prompt: 1, message: "user-1" };
 const STEERED: TraceEvent = { kind: "prompt", launch: 0, prompt: 2, message: "user-2" };
 const SETTLED: TraceEvent = { kind: "settled", failure: undefined };
-
-/** The invariants a hand-built trace breaks, for the session model's checker counterexamples. */
-function brokenBy(trace: Trace): readonly string[] {
-  return [...new Set(violationsOf(trace, { isEnd: true }).map((violation) => violation.invariant))];
-}
 
 test("a refused opener whose agy exited with no later steer lost stays open for its error result", () => {
   const refusedAtExit: Trace = [
@@ -76,10 +71,7 @@ const LOST_THEN_FAILED: readonly ModelOp[] = [
 ];
 
 test("a turn's result told twice is not excused", async () => {
-  const run = await runModel(LOST_THEN_FAILED, {
-    ...DEFAULT_FLAGS,
-    effort: undefined,
-  });
+  const run = await runModel(LOST_THEN_FAILED);
   expect(unexcused(run)).toEqual([]);
   const lastResult: TraceEvent | undefined = run.trace.findLast(
     (event) => event.kind === "frame" && resultOf(event.line) !== undefined,

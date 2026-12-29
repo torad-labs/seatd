@@ -46,7 +46,6 @@ function textCells(text: string, cols: number): SnapshotRow {
 function screenOf(rows: readonly string[], cursor: { col: number; row: number }): CanonicalScreen {
   const cols = 10;
   return {
-    frame: `${rows.join("\n")}\n`,
     cells: rows.map((row) => textCells(row, cols)),
     grid: { cols, rows: rows.length },
     cursor,
@@ -60,7 +59,6 @@ function cellScreen(
   grid: { cols: number; rows: number },
 ): CanonicalScreen {
   return {
-    frame: "\n",
     cells,
     grid,
     cursor,

@@ -3,7 +3,7 @@ import type { JsonObject, JsonValue } from "./json-value.types.ts";
 import { malformed, ok, type ParseResult } from "./protocol-result.ts";
 import { objectOf } from "./result-field-readers.ts";
 import type { VerbShape as ProtocolVerbShape } from "./verb-set.types.ts";
-import type { VerbSpec } from "./verb-spec.ts";
+import { CORE_VERB_ACCESS, type VerbSpec } from "./verb-spec.ts";
 import { parseSeatOnly, type SeatArguments } from "./verbs-seat-or-nothing.ts";
 
 declare module "./verb-set.types.ts" {
@@ -17,7 +17,7 @@ declare module "./verb-set.types.ts" {
 const SESSION_IDENTITY_CAPABILITY = "session-identity";
 const CAPABILITY_PLACE = 18;
 const SELECTION = /^[a-f0-9]{64}$/u;
-const SESSION_ID = /^[A-Za-z0-9][A-Za-z0-9._-]*$/u;
+const SESSION_ID: RegExp = /^[A-Za-z0-9][A-Za-z0-9._-]*$/u;
 
 interface SessionCandidate {
   readonly sessionId: string;
@@ -117,28 +117,16 @@ function coverageOf(coverage: string): SessionInspection["coverage"] {
 }
 
 const SESSION_INSPECT_VERB: VerbSpec<SeatArguments, SessionInspection> = {
-  access: {
-    callers: "everyone",
-    attach: "never",
-    web: "watch",
-    mode: "observe",
-    targetRelations: ["self", "owned-child", "granted"],
-  },
+  access: CORE_VERB_ACCESS.observeWatch,
   waits: false,
   targetArgument: "seat",
   capability: SESSION_IDENTITY_CAPABILITY,
-  addedCapabilities: [{ capability: SESSION_IDENTITY_CAPABILITY, place: CAPABILITY_PLACE, optIn: undefined }],
+  addedCapabilities: [{ capability: SESSION_IDENTITY_CAPABILITY, place: CAPABILITY_PLACE }],
   parseArguments: parseSeatOnly,
   readResult: readSessionInspection,
 };
 const SESSION_BIND_VERB: VerbSpec<SessionBindArguments, SessionInspection> = {
-  access: {
-    callers: "everyone",
-    attach: "never",
-    web: "control",
-    mode: "exclusive",
-    targetRelations: ["self", "owned-child", "granted"],
-  },
+  access: CORE_VERB_ACCESS.exclusiveSelf,
   waits: false,
   targetArgument: "seat",
   capability: SESSION_IDENTITY_CAPABILITY,
@@ -146,13 +134,7 @@ const SESSION_BIND_VERB: VerbSpec<SessionBindArguments, SessionInspection> = {
   readResult: readSessionInspection,
 };
 const SESSION_CLEAR_VERB: VerbSpec<SessionClearArguments, SessionInspection> = {
-  access: {
-    callers: "everyone",
-    attach: "never",
-    web: "control",
-    mode: "exclusive",
-    targetRelations: ["self", "owned-child", "granted"],
-  },
+  access: CORE_VERB_ACCESS.exclusiveSelf,
   waits: false,
   targetArgument: "seat",
   capability: SESSION_IDENTITY_CAPABILITY,
@@ -161,4 +143,10 @@ const SESSION_CLEAR_VERB: VerbSpec<SessionClearArguments, SessionInspection> = {
 };
 
 export type { SessionBindArguments, SessionCandidate, SessionClearArguments, SessionInspection };
-export { SESSION_BIND_VERB, SESSION_CLEAR_VERB, SESSION_IDENTITY_CAPABILITY, SESSION_INSPECT_VERB };
+export {
+  SESSION_BIND_VERB,
+  SESSION_CLEAR_VERB,
+  SESSION_ID,
+  SESSION_IDENTITY_CAPABILITY,
+  SESSION_INSPECT_VERB,
+};

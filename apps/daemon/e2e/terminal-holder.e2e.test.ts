@@ -1,23 +1,24 @@
 import { afterEach, describe, expect, setDefaultTimeout, test } from "@seatd/host/_seated-tests";
-import { createSystemClock } from "#adapters/system-clock/system-clock.adapter.ts";
-import { createTerminalHolderAdapter } from "#adapters/terminal-holder/terminal-holder.adapter.ts";
-import { holderLaunch } from "#composition/own-build.ts";
-import type { TerminalHolder } from "#features/seats/terminal-holder.port.ts";
-import { createMemoryLogger } from "#kernel/logger.memory.ts";
-import type { LogFields } from "#kernel/logger.port.ts";
-import { awaitValue } from "./_awaits.ts";
+import { createMemoryLogger } from "@seatd/host/logger.memory";
+import type { LogFields, Logger } from "#kernel/logger.port.ts";
 import { createCleanups } from "./_cleanups.ts";
-import { type BootedDaemon, bootDaemon, makeRealHome, type RealDaemonHome, unwrap } from "./_harness.ts";
-import { isRunning, lineageOf, startRealHolder, stopHolderProcess, waitUntil } from "./_real-holder.ts";
+import { type BootedDaemon, makeRealHome, type RealDaemonHome, unwrap } from "./_harness.ts";
+import { hashShowing, SEAT } from "./_memory-holder-rig.ts";
+import {
+  bootOverRealHolder,
+  isRunning,
+  lineageOf,
+  startRealHolder,
+  stopHolderProcess,
+  waitUntil,
+} from "./_real-holder.ts";
 
 /*
- * The feature daemon over the real terminal holder (20-terminal-holder.md section 8): a seat starts on a
- * terminal the holder keeps, the daemon restarts, and the next one finds the same process, the same screen,
- * and the seat's token still accepted. The seat is a real shell script that answers each line it reads with
- * the next of three chunks, so the second answer shows the process kept its place across the restart.
+ * The feature daemon over the real terminal holder: a seat starts on a terminal the holder keeps, the
+ * daemon restarts, and the next one finds the same process, the same screen, and the seat's token still
+ * accepted. The seat is a real shell script that answers each line it reads with the next of three chunks,
+ * so the second answer shows the process kept its place across the restart.
  */
-
-const SEAT = "lab-1";
 
 // Each test starts a real holder and boots two daemons over it, which took over Bun's default 5 s at a load near 170.
 const TEST_TIMEOUT_MS = 30_000;
@@ -28,52 +29,26 @@ const cleanups = createCleanups();
 
 afterEach(cleanups.runAll);
 
-/** The holder beside the home's root, reached as a daemon outside systemd reaches it. */
-function holderOf(home: RealDaemonHome): () => TerminalHolder {
+/** A log in memory. A holder the daemon says it started itself ends after the test. */
+function loggerEndingStartedHolder(): Logger {
   const logger = createMemoryLogger();
-  return () =>
-    createTerminalHolderAdapter({
-      rootDir: home.rootDir,
-      isManaged: false,
-      holderMissing: "seatd-holder.service is not running",
-      launch: holderLaunch(home.rootDir, []),
-      clock: createSystemClock(),
-      logger: {
-        ...logger,
-        info: (message: string, fields?: LogFields): void => {
-          logger.info(message, fields);
-          if (
-            message === "no terminal holder answered, so this daemon started one" &&
-            typeof fields?.pid === "number"
-          ) {
-            const { pid } = fields;
-            cleanups.add(() => stopHolderProcess(pid));
-          }
-        },
-      },
-    });
-}
-
-async function bootOver(home: RealDaemonHome): Promise<BootedDaemon> {
-  const daemon = await bootDaemon(home, { storage: "sqlite-file", holder: holderOf(home) });
-  cleanups.add(async () => {
-    await daemon.stop();
-  });
-  return daemon;
-}
-
-/** The screen's hash once its text shows `text`. */
-function hashShowing(daemon: BootedDaemon, text: string): Promise<string> {
-  return awaitValue(
-    daemon,
-    async () => {
-      const screen = unwrap(await daemon.host.readScreen(SEAT));
-      if ("frame" in screen && screen.frame.includes(text)) {
-        return screen.hash;
+  return {
+    ...logger,
+    info: (message: string, fields?: LogFields): void => {
+      logger.info(message, fields);
+      if (
+        message === "no terminal holder answered, so this daemon started one" &&
+        typeof fields?.pid === "number"
+      ) {
+        const { pid } = fields;
+        cleanups.add(() => stopHolderProcess(pid));
       }
     },
-    { what: `${text} on the seat's screen` },
-  );
+  };
+}
+
+function bootOver(home: RealDaemonHome): Promise<BootedDaemon> {
+  return bootOverRealHolder(cleanups, home, { logger: loggerEndingStartedHolder() });
 }
 
 /** Settles once the seat's script has turned echo off, so a line written to it is not echoed. */

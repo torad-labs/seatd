@@ -91,12 +91,9 @@ function endCall(
 }
 
 /** Starts the command of a call it was let make, or the line as it was before the hooks, and reaps it. */
-function startJob(
-  world: World,
-  cue: { readonly callId: string; readonly isUnmarked: boolean; readonly shell: string | undefined },
-): JsonObject {
+function startJob(world: World, cue: { readonly callId: string; readonly isUnmarked: boolean }): JsonObject {
   const call = world.announced.get(cue.callId);
-  const shellPath = Bun.which(cue.shell ?? "bash");
+  const shellPath = Bun.which("bash");
   if (call === undefined || shellPath === null) {
     return { error: `nothing to launch for ${cue.callId}` };
   }

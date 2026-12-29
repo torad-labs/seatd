@@ -144,7 +144,6 @@ export function sortedSeats(seats: readonly PlacedSeat[]): readonly PlacedSeat[]
   return seats.toSorted(bySeat);
 }
 
-/** How many of the seats there are, how many are working, idle and waiting, and how many have exited. */
 export function countsOf(seats: readonly PlacedSeat[]): RosterCounts {
   const counted = (activity: SeatRow["activity"]): number =>
     seats.filter((seat) => activityOfRow(seat.row) === activity).length;

@@ -3,13 +3,13 @@
   "private": true,
   "type": "module",
   "dependencies": {
+    "@seatd/host": "workspace:*",
     "@seatd/signals": "workspace:*",
     "@seatd/program": "workspace:*"
   },
   "exports": {
     ".": "./src/gym.ts",
     "./views": "./src/views.ts",
-    "./review": "./src/review.ts",
     "./review-worker": "./src/review-worker.adapter.ts"
   }
 }

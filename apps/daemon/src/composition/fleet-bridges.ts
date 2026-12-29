@@ -26,15 +26,6 @@ import { err, ok } from "#kernel/result.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import { createProcessStartDating, type LeaderStart } from "./seat-process-start.ts";
 
-/** The frame's rows without the empty ones a tall grid leaves under its content. */
-function contentRows(frame: string): string[] {
-  const rows = frame.split("\n");
-  while (rows.length > 0 && rows.at(-1)?.trim() === "") {
-    rows.pop();
-  }
-  return rows;
-}
-
 /** The transcript lookup the root builds once, for messaging to confirm against and status to read. */
 export type TranscriptLookup = ReturnType<typeof createTranscriptAdapter>;
 
@@ -146,7 +137,10 @@ export function createStatusScreenBridge(screens: ScreenService): StatusScreenPo
       if (!frame.ok) {
         return undefined;
       }
-      return contentRows(frame.value.frame).at(-1)?.trim();
+      return frame.value.frame
+        .split("\n")
+        .findLast((row) => row.trim() !== "")
+        ?.trim();
     },
     isIncomplete: (seat: SeatName): boolean => screens.isIncomplete(seat),
   };
@@ -204,7 +198,7 @@ export function createStatusActivityBridge(deps: {
 
 /**
  * Status's episode section: the seat's live labeled episode. An operational seat's episode has no
- * label and reads as absent, as docs/cli-reference.md section 5 says.
+ * label and reads as absent.
  */
 export function createStatusEpisodesBridge(episodes: EpisodeRepository): StatusEpisodesPort {
   return {
@@ -223,7 +217,7 @@ export function createStatusEpisodesBridge(episodes: EpisodeRepository): StatusE
 
 /**
  * Status's declaration section: the stored row without its timestamps or endpoint, or that the seat's
- * row is damaged, which docs/cli-reference.md section 5 keeps apart from a seat that never had one.
+ * row is damaged, which status keeps apart from a seat that never had one.
  */
 export function createStatusDeclarationsBridge(
   readDeclaration: (seat: SeatName) => DeclarationRead | undefined,
@@ -264,7 +258,7 @@ export function createStatusTranscriptBridge(transcripts: TranscriptReads): Stat
 
 /**
  * The transcript lookup's view of a seat's process: the live leader's pid and its start (seat-process-start.ts). An
- * exited seat has none, so no transcript is ever found from a process that is gone (docs/cli-reference.md §8).
+ * exited seat has none, so no transcript is ever found from a process that is gone.
  */
 export function createSeatProcessReader(deps: {
   readonly seats: Pick<SeatService, "summary" | "programScopeOf">;

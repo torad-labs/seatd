@@ -8,12 +8,13 @@ import {
 import { verifiedPlan } from "../adapters/sqlite/_verified-plan.ts";
 import { Endpoints } from "../adapters/sqlite/endpoints.sqlite.ts";
 import { type Link, Links } from "../adapters/sqlite/links.sqlite.ts";
-import { reactions } from "../adapters/sqlite/reactions.sqlite.ts";
+import { ReactionStore } from "../adapters/sqlite/reactions.sqlite.ts";
 import { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
 import type { ChildResult } from "../run/child-result.types.ts";
 import { launch } from "../run/program.service.ts";
 import { type Request, replay } from "../run/reactions.policy.ts";
 import { digest } from "../run/values.policy.ts";
+import { rules } from "./_inspection.ts";
 import { claimChild, returnChild } from "./attachment-continuation.ts";
 
 const ROOT_MS = 60_000;
@@ -90,7 +91,7 @@ function parent(): ProgramPlan {
 test("an unbound broker reference is refused on the parent journal, not forwarded or retriggered", () => {
   using store = new WorkflowStore(":memory:");
   const rows = new Endpoints(store);
-  const journal = reactions(store);
+  const journal = new ReactionStore(store);
   const links = new Links(store);
   const ctx = { store, rows, journal, links };
   const plan = verifiedPlan(parent());
@@ -138,20 +139,6 @@ test("an unbound broker reference is refused on the parent journal, not forwarde
   expect(links.list(run)).toEqual([]);
 });
 
-function childPlan(objective: CheckObjective): ProgramPlan {
-  return compileReactions(
-    "unit",
-    [
-      { id: "open", when: "program.started", intent: "inspect" },
-      { id: "accept", when: "check.passed", intent: "success" },
-      { id: "deny", when: "check.failed", intent: "failure" },
-      { id: "lost", when: "check.unknown", intent: "uncertain" },
-      { id: "late", when: "check.expired", intent: "expired" },
-    ],
-    { objective },
-  );
-}
-
 function registerProposal(rows: Endpoints, first: Request, proposal: ProgramPlan, at: number): string {
   const { run } = first;
   const operation = digest([run, first.operation]);
@@ -164,13 +151,13 @@ function registerProposal(rows: Endpoints, first: Request, proposal: ProgramPlan
     realm: "author",
     deadlineMs: at + CHILD_MS,
   };
-  rows.broker.registerGrant(binding);
-  rows.broker.claimBound(binding);
-  const artifact = rows.broker.completeBound(binding, {
+  rows.broker.grants.registerGrant(binding);
+  rows.broker.grants.claimBound(binding);
+  const artifact = rows.broker.grants.completeBound(binding, {
     kind: "json",
     content: JSON.stringify({ operation, proposal }),
   });
-  rows.broker.revokeGrant(binding.launchKey);
+  rows.broker.revoke(binding.launchKey);
   return artifact.id;
 }
 
@@ -181,7 +168,7 @@ function issue(store: WorkflowStore): {
   repeated: Link | undefined;
 } {
   const rows = new Endpoints(store);
-  const journal = reactions(store);
+  const journal = new ReactionStore(store);
   const links = new Links(store);
   const ctx = { store, rows, journal, links };
   const plan = verifiedPlan(parent());
@@ -197,7 +184,7 @@ function issue(store: WorkflowStore): {
   if (!(first && objective)) {
     throw new Error("Missing source grant");
   }
-  const proposal = childPlan(objective);
+  const proposal = compileReactions("unit", rules, { objective });
   const artifactId = registerProposal(rows, first, proposal, at);
   journal.commit(run, 2, {
     at,

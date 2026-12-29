@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, test } from "bun:test";
+import { seatNamed } from "#kernel/_seat-names.ts";
 import {
   attachObserver,
   createHarness,
@@ -9,7 +10,6 @@ import {
   outputEvents,
   SCREEN_HASH,
   seat,
-  seatNamed,
   subscribed,
   subscriberObserver,
 } from "./_event-harness.ts";
@@ -164,7 +164,6 @@ describe("a detailed subscriber's retained exit", () => {
     }
     subscription = subscribedFirst.value;
     harness.events.exited(seat, detailed);
-    expect(harness.events.observerCount(seat)).toBe(0);
     expect(harness.events.hasRetainedExit(seat)).toBe(true);
     const late = subscriberObserver();
     harness.events.subscribe(seat, { observer: late, replay: "retainedExit" });

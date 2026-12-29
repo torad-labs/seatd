@@ -1,7 +1,6 @@
+import { DELIVERY_CHECKS, DELIVERY_STATES } from "@seatd/protocol/verb-results-messaging";
 import type {
-  DeliveryCheck,
   DeliveryClaim,
-  DeliveryStateKind,
   HoldReason,
   StoredDelivery,
   StoredFailureKind,
@@ -39,21 +38,8 @@ interface DeliveryRow {
   readonly lastCheck: string | null;
 }
 
-const DELIVERY_STATES: readonly DeliveryStateKind[] = [
-  "queued",
-  "actuating",
-  "actuated",
-  "confirmed",
-  "unverifiable",
-  "failed",
-];
 const HOLD_REASONS: readonly HoldReason[] = ["modal-held", "modal-probe-failed"];
-const DELIVERY_CHECKS: readonly DeliveryCheck[] = [
-  "transcript-missing",
-  "transcript-unreadable",
-  "no-new-match",
-  "claims-unreadable",
-];
+const DELIVERY_CHOICES = ["terminal", "channel"] as const;
 const FAILURE_KINDS: readonly StoredFailureKind[] = [
   "draft-in-input",
   "draft-in-composer",
@@ -63,62 +49,31 @@ const FAILURE_KINDS: readonly StoredFailureKind[] = [
   "launcher-not-asking",
 ];
 
-function isDeliveryState(value: string): value is DeliveryStateKind {
-  return DELIVERY_STATES.some((state) => state === value);
+/** A row's cell that holds one of the words this build knows, named as an error calls it. */
+interface MemberCell<Value extends string | null, Member extends string> {
+  readonly name: string;
+  readonly value: Value;
+  readonly members: readonly Member[];
 }
 
-function isHoldReason(value: string): value is HoldReason {
-  return HOLD_REASONS.some((reason) => reason === value);
-}
-
-function isDeliveryCheck(value: string): value is DeliveryCheck {
-  return DELIVERY_CHECKS.some((check) => check === value);
-}
-
-// Stored values outside the migration's state set fail loudly.
-function readState(row: DeliveryRow): DeliveryStateKind {
-  if (!isDeliveryState(row.state)) {
-    throw new Error(`delivery ${row.messageId} has an unknown state: ${row.state}`);
-  }
-  return row.state;
-}
-
-function readHoldReason(row: DeliveryRow): HoldReason | undefined {
-  if (row.holdReason === null) {
-    return undefined;
-  }
-  if (!isHoldReason(row.holdReason)) {
-    throw new Error(`delivery ${row.messageId} has an unknown hold_reason: ${row.holdReason}`);
-  }
-  return row.holdReason;
-}
-
-function readLastCheck(row: DeliveryRow): DeliveryCheck | undefined {
-  if (row.lastCheck === null) {
-    return undefined;
-  }
-  if (!isDeliveryCheck(row.lastCheck)) {
-    throw new Error(`delivery ${row.messageId} has an unknown last_check: ${row.lastCheck}`);
-  }
-  return row.lastCheck;
-}
-
-function readDeliveryChoice(row: DeliveryRow): "terminal" | "channel" | undefined {
-  if (row.delivery === null) {
-    return undefined;
-  }
-  if (row.delivery !== "terminal" && row.delivery !== "channel") {
-    throw new Error(`delivery ${row.messageId} has an unknown delivery choice: ${row.delivery}`);
-  }
-  return row.delivery;
-}
-
-function readFailureKind(messageId: string, value: string): StoredFailureKind {
-  const found = FAILURE_KINDS.find((kind) => kind === value);
+/** The word in the cell. One outside the migration's set fails loudly. */
+function readMember<Member extends string>(row: DeliveryRow, cell: MemberCell<string, Member>): Member {
+  const found = cell.members.find((member) => member === cell.value);
   if (found === undefined) {
-    throw new Error(`delivery ${messageId} has an unknown failure_kind: ${value}`);
+    throw new Error(`delivery ${row.messageId} has an unknown ${cell.name}: ${cell.value}`);
   }
   return found;
+}
+
+function readOptionalMember<Member extends string>(
+  row: DeliveryRow,
+  cell: MemberCell<string | null, Member>,
+): Member | undefined {
+  const { value } = cell;
+  if (value === null) {
+    return undefined;
+  }
+  return readMember(row, { ...cell, value });
 }
 
 function readClaim(row: DeliveryRow): DeliveryClaim | undefined {
@@ -140,12 +95,22 @@ export function toDelivery(row: DeliveryRow): StoredDelivery {
     text: row.text,
     normalizedHash: row.normalizedHash,
     idempotencyKey: row.episodeKey ?? row.namedKey ?? row.idempotencyKey ?? undefined,
-    delivery: readDeliveryChoice(row),
+    delivery: readOptionalMember(row, {
+      name: "delivery choice",
+      value: row.delivery,
+      members: DELIVERY_CHOICES,
+    }),
     nativeSessionId: row.nativeSessionId ?? undefined,
-    state: readState(row),
+    state: readMember(row, { name: "state", value: row.state, members: DELIVERY_STATES }),
     attempts: row.attempts,
     failureReason: row.failureReason ?? undefined,
-    ...(row.failureKind !== null && { failureKind: readFailureKind(row.messageId, row.failureKind) }),
+    ...(row.failureKind !== null && {
+      failureKind: readMember(row, {
+        name: "failure_kind",
+        value: row.failureKind,
+        members: FAILURE_KINDS,
+      }),
+    }),
     baselineBytes: row.baselineBytes ?? undefined,
     priorMatches: row.priorMatches,
     enqueuedAt: row.enqueuedAt,
@@ -153,9 +118,17 @@ export function toDelivery(row: DeliveryRow): StoredDelivery {
     screenHash: row.screenHash ?? undefined,
     actuatedAt: row.actuatedAt ?? undefined,
     heldAt: row.heldAt ?? undefined,
-    holdReason: readHoldReason(row),
+    holdReason: readOptionalMember(row, {
+      name: "hold_reason",
+      value: row.holdReason,
+      members: HOLD_REASONS,
+    }),
     claim: readClaim(row),
-    lastCheck: readLastCheck(row),
+    lastCheck: readOptionalMember(row, {
+      name: "last_check",
+      value: row.lastCheck,
+      members: DELIVERY_CHECKS,
+    }),
   };
 }
 

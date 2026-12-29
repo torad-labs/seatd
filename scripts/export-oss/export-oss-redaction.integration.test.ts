@@ -3,7 +3,6 @@ import { runToEnd, setUp } from "../_temp-tree.ts";
 import { TEST_TIMEOUT_MS } from "../test-timeout.ts";
 import {
   CLEAN,
-  committedFile,
   EXPORT,
   environmentIn,
   exists,
@@ -21,14 +20,14 @@ import { markerHits } from "./export-findings.ts";
 import { rulesOf } from "./export-rules.ts";
 
 /**
- * What a second adversarial reading found the export's report and errors still said, or its sweep still missed:
- * a plain marker a decoded view stood in for, a path printed in part, a tool's own words, and an allowlist slow
- * enough to stall. Each runs the real export over a small git tree (_export-oss-rig.ts); PERSON is the marker.
+ * That the sweep finds a plain marker whose text also decodes as base64, that the report and errors never print a path
+ * in part or a tool's own words, and that no allowlist is slow enough to stall it. Each runs the real export over a
+ * small git tree (_export-oss-rig.ts); PERSON is the marker.
  */
 
 setDefaultTimeout(TEST_TIMEOUT_MS);
 
-/** Where a planted name is cut across two names of a path, so neither holds it whole. */
+/** Where the marker is cut in two, to look for either part of it in what is printed. */
 const NAME_CUT = 4;
 /** Enough allowed home paths to make a quadratic span check take seconds, and a linear one a fraction of one. */
 const ALLOWED_REPEATS = 90_000;
@@ -54,15 +53,7 @@ test("finds a plain marker in a JSON array of strings the base64 alphabet spells
 });
 
 test("prints a path holding a marker anywhere in it as its class and a hash, never a part of it", async () => {
-  const result: Outcome = await exportOf(new Map(), {
-    async prepare(tree: string): Promise<void> {
-      await committedFile(tree, {
-        path: `box/${PERSON.slice(0, NAME_CUT)}\n${PERSON.slice(NAME_CUT)}.txt`,
-        bytes: "plain\n",
-      });
-      await committedFile(tree, { path: `a/${PERSON}/b.txt`, bytes: `/home/${PERSON}\n` });
-    },
-  });
+  const result: Outcome = await exportOf(new Map([[`a/${PERSON}/b.txt`, `/home/${PERSON}\n`]]));
   expect(result.exit).toBe(FOUND);
   const paths = result.hits.map((hit) => hit.split("\t")[1] ?? "");
   expect(

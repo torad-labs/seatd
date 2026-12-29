@@ -3,7 +3,7 @@ import { uncertifiedMonitors } from "@seatd/program/monitor";
 import type { Duty, Fields } from "@seatd/program/reactions";
 import { choose } from "@seatd/program/requirements";
 import { validOutput } from "@seatd/program/schema";
-import { cancelAllAwakeables, drainFinalizers } from "./finalizer.policy.ts";
+import { released } from "./finalizer.policy.ts";
 import { hasAwakeableProof } from "./microstep.policy.ts";
 import type { Admission, Cut, Request } from "./reactions.types.ts";
 import { ticketFor } from "./service-ticket.policy.ts";
@@ -89,12 +89,9 @@ function forbiddenRequest(admission: Admission, before: RequestCut, options: Iss
       forbidden: proposed,
     };
   }
-  const finalizers = drainFinalizers(base.finalizers);
-  const awakeables = cancelAllAwakeables(base.awakeables);
   return {
     ...base,
-    ...(finalizers !== undefined && { finalizers }),
-    ...(awakeables !== undefined && { awakeables }),
+    ...released(base),
     phase: "closed",
     disposition: "failure",
     owner: admission.principal,
@@ -159,12 +156,9 @@ function issue(admission: Admission, before: RequestCut, options: IssueOptions):
 }
 
 function closeSuccess(cut: Cut, rule: string): Cut {
-  const finalizers = drainFinalizers(cut.finalizers);
-  const awakeables = cancelAllAwakeables(cut.awakeables);
   return {
     ...cut,
-    ...(finalizers !== undefined && { finalizers }),
-    ...(awakeables !== undefined && { awakeables }),
+    ...released(cut),
     phase: "closed",
     rule,
     disposition: cut.requestedDisposition ?? "success",
@@ -220,12 +214,9 @@ function checkCriterion(
   const { findings } = before.receipt;
   if (!(findings && criterion.fields.every((key) => findings[key] === true))) {
     if (assessments.length === criterion.limit) {
-      const finalizers = drainFinalizers(before.finalizers);
-      const awakeables = cancelAllAwakeables(before.awakeables);
       return {
         ...before,
-        ...(finalizers !== undefined && { finalizers }),
-        ...(awakeables !== undefined && { awakeables }),
+        ...released(before),
         assessments,
         phase: "closed",
         disposition: "exhausted",

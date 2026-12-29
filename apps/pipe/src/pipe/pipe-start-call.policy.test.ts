@@ -1,15 +1,14 @@
 import { expect, test } from "bun:test";
 import { callLine, callOf, SERVER } from "./_pipe-start-lines.ts";
 import { NEON, OPUS, TITLE } from "./_pipe-start-scene.ts";
-import { wireOf } from "./_pipe-start-wire.ts";
 import { effortOfControlLine, isOfferTaken, startAskOf, toolCallOf } from "./pipe-start-call.policy.ts";
 
 /*
- * Reading a program's `ccd_session` calls off the program's channel (32-pipe-seats.md section 2.1): which line is a
- * `start_session` call, and what it asks for.
+ * Reading a program's `ccd_session` calls off the program's channel: which line is a `start_session` call, and what
+ * it asks for.
  */
 test("the start envelope carries the same addressing for direct, proposed and offered starts", () => {
-  const byId = wireOf([
+  const byId = Object.fromEntries([
     ["proposal_id", "task_abc-1"],
     ["initiation", "user_asked"],
   ]);
@@ -44,10 +43,10 @@ test("the start envelope carries the same addressing for direct, proposed and of
 test("a call that names no arguments has none", () => {
   const line = JSON.stringify({
     type: "control_request",
-    ...wireOf([["request_id", "req-2"]]),
+    ...Object.fromEntries([["request_id", "req-2"]]),
     request: {
       subtype: "mcp_message",
-      ...wireOf([["server_name", SERVER]]),
+      ...Object.fromEntries([["server_name", SERVER]]),
       message: { method: "tools/call", params: { name: "list_sessions" } },
     },
   });
@@ -58,7 +57,7 @@ test("a call that names no arguments has none", () => {
 test("a line that is not a tools/call control_request carries no call", () => {
   const request = {
     subtype: "mcp_message",
-    ...wireOf([["server_name", SERVER]]),
+    ...Object.fromEntries([["server_name", SERVER]]),
     message: { method: "tools/call" },
   };
 
@@ -67,10 +66,12 @@ test("a line that is not a tools/call control_request carries no call", () => {
   expect(toolCallOf(callLine({}, { type: "control_response" }))).toBeUndefined();
   expect(toolCallOf(callLine({}).replace('"mcp_message"', '"can_use_tool"'))).toBeUndefined();
   expect(toolCallOf(callLine({}).replace('"tools/call"', '"tools/list"'))).toBeUndefined();
-  expect(toolCallOf(callLine({}, wireOf([["request_id", ""]])))).toBeUndefined();
+  expect(toolCallOf(callLine({}, Object.fromEntries([["request_id", ""]])))).toBeUndefined();
   expect(toolCallOf(callLine({}).replace('"server_name":"ccd_session",', ""))).toBeUndefined();
   expect(
-    toolCallOf(JSON.stringify({ type: "control_request", ...wireOf([["request_id", "r"]]), request })),
+    toolCallOf(
+      JSON.stringify({ type: "control_request", ...Object.fromEntries([["request_id", "r"]]), request }),
+    ),
   ).toBeUndefined();
   expect(toolCallOf('{"type":"assistant","message":{"content":[]}}')).toBeUndefined();
 });
@@ -85,17 +86,24 @@ test("only a fresh local call targets a new launcher here", () => {
 });
 
 function controlLineOf(request: Record<string, unknown>): string {
-  return JSON.stringify({ type: "control_request", ...wireOf([["request_id", "ctl-1"]]), request });
+  return JSON.stringify({
+    type: "control_request",
+    ...Object.fromEntries([["request_id", "ctl-1"]]),
+    request,
+  });
 }
 test("only an apply_flag_settings control with an effort changes the level", () => {
   const line = controlLineOf({
     subtype: "apply_flag_settings",
-    settings: wireOf([["effortLevel", " xhigh "]]),
+    settings: Object.fromEntries([["effortLevel", " xhigh "]]),
   });
 
   expect(effortOfControlLine(line)).toBe("xhigh");
   const settingsOnly = controlLineOf({ subtype: "apply_flag_settings", settings: { model: OPUS } });
-  const other = controlLineOf({ subtype: "interrupt", settings: wireOf([["effortLevel", "low"]]) });
+  const other = controlLineOf({
+    subtype: "interrupt",
+    settings: Object.fromEntries([["effortLevel", "low"]]),
+  });
   const mention = JSON.stringify({ type: "user", text: "apply_flag_settings effortLevel low" });
 
   expect(effortOfControlLine(settingsOnly)).toBeUndefined();

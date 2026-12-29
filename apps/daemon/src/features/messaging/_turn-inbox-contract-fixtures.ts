@@ -1,16 +1,9 @@
 import type { InboxMessageAnswer } from "@seatd/protocol/inbox";
-import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
+import { seatNamed } from "#kernel/_seat-names.ts";
+import type { SeatName } from "#kernel/seat-name.ts";
 import type { TurnInboxRepository } from "./turn-inbox.repository.ts";
 import type { PipeFacts, StoredTurnMessage, TerminalFacts } from "./turn-inbox.types.ts";
 import { storedAnswerOf } from "./turn-inbox-answers.service.ts";
-
-function seatName(raw: string): SeatName {
-  const parsed = parseSeatName(raw);
-  if (!parsed.ok) {
-    throw new Error(`contract seat name ${raw} is not canonical`);
-  }
-  return parsed.value;
-}
 
 /** When the contract's messages are admitted, and the start of the seat's run they were sent to. */
 const ADMITTED_AT = 1000;
@@ -26,8 +19,8 @@ export type CreateTurnInboxRepository = () => TurnInboxRepository;
 export const RUN = 900;
 export const LATER = 2000;
 export const FINAL_AT = 5000;
-export const SEAT = seatName("builder-a");
-export const OTHER_SEAT = seatName("builder-b");
+export const SEAT = seatNamed("builder-a");
+export const OTHER_SEAT = seatNamed("builder-b");
 
 export const TERMINAL_WAITING: TerminalFacts = {
   kind: "terminal",
@@ -52,7 +45,6 @@ export function messageFor(messageId: string, options: MessageOptions = {}): Sto
     messageId,
     seat,
     id,
-    origin: "socket",
     sender: "chat-app",
     text: "Ship it.\nAttachment saved at /tmp/photo.png — open it with the Read tool.",
     sent: { text: "Ship it.", attachments: [{ path: "/tmp/photo.png", name: "photo.png" }] },

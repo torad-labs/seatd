@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { commandOf, parse, reasonOf, reasonText } from "./_command-line-fixtures.ts";
+import { commandOf, parse, reasonOf } from "./_command-line-fixtures.ts";
 
 describe("sendMessage text and its options", () => {
   test("only no words or a lone dash select stdin; words imply neither a wait nor a delivery choice", () => {
@@ -53,13 +53,12 @@ describe("sendMessage text that looks like an option", () => {
       ["sendMessage", "builder-a", "use", "--root=dir"],
       ["sendMessage", "builder-a", "run", "it", "with", "--help", "please"],
     ]) {
-      const line = parse(...argv);
-      expect(line, argv.join(" ")).toMatchObject({
+      expect(parse(...argv), argv.join(" ")).toMatchObject({
         kind: "usage",
         command: "sendMessage",
         options: { isJson: false, root: undefined, color: "auto" },
+        reason: expect.stringContaining("goes after --"),
       });
-      expect(reasonText(line)).toContain("goes after --");
     }
   });
 

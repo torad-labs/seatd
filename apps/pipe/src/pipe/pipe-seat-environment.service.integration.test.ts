@@ -1,19 +1,17 @@
 import { expect, test } from "bun:test";
 import { inScene, PROGRAM, SEAT, SEAT_TOKEN, until } from "./_pipe-scene.ts";
 import { cliArgv, switchPlan, wireHost } from "./_pipe-switch-scene.ts";
+import { INITIALIZE, SET_TRANSLATOR } from "./_pipe-turn-scene.ts";
 import { runPipe } from "./pipe-run.service.ts";
 
 /*
- * The environment a pipe seat's program starts with, and the one a program swapped in on a model change starts with
- * (32-pipe-seats.md section 2): the launcher's own, as its caller gave it, less seatd's variables, plus the seat's
- * identity from the plan. Each key's fate is written out here as the launcher has given it, so a change to the
- * environment contract that changes what a pipe seat's program receives fails here.
+ * The environment a pipe seat's program starts with, and the one a program swapped in on a model change starts with:
+ * the launcher's own, as its caller gave it, less seatd's variables, plus the seat's identity from the plan. Each
+ * key's fate is written out here as the launcher has given it, so a change to the environment contract that changes
+ * what a pipe seat's program receives fails here.
  */
 
 const CALLER = "the caller's";
-const INITIALIZE = '{"type":"control_request","request_id":"init","request":{"subtype":"initialize"}}';
-const SET_TRANSLATOR =
-  '{"type":"control_request","request_id":"r1","request":{"subtype":"set_model","model":"claude-antigravity--gem-4-neon"}}';
 const ARGS = ["--input-format", "stream-json", "--model", "claude-sonnet-4-6"];
 const SWAPPED = 2;
 
@@ -46,18 +44,11 @@ const FATES: ReadonlyArray<readonly [key: string, isKept: boolean]> = [
   ["TORAD_RUN", true],
 ];
 
-function valueKept(isKept: boolean): typeof CALLER | undefined {
-  if (isKept) {
-    return CALLER;
-  }
-  return undefined;
-}
-
 function fatesOf(env: Readonly<Record<string, string>> | undefined): Record<string, string | undefined> {
   return Object.fromEntries(FATES.map(([key]) => [key, env?.[key]]));
 }
 
-const EXPECTED = Object.fromEntries(FATES.map(([key, isKept]) => [key, valueKept(isKept)]));
+const EXPECTED = Object.fromEntries(FATES.filter(([, isKept]) => isKept).map(([key]) => [key, CALLER]));
 const CALLER_ENV = Object.fromEntries([
   ["PATH", "/usr/bin"],
   ["SEATD_SEAT", "an outer seat"],

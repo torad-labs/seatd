@@ -42,7 +42,7 @@ const KEYS: readonly (readonly [string, string])[] = [
   ["q", "quit"],
 ];
 
-/** The groups' seats in the order the tree draws them, and each line of the tree in that order. */
+/** The groups' seats in the order the tree draws them. */
 function seatsInOrder(groups: readonly SeatGroup[]): readonly PlacedSeat[] {
   return groups.flatMap((group) => {
     if (group.groups.length === 0) {

@@ -9,73 +9,34 @@ import { readSeatInfoResult } from "@seatd/protocol/verb-seat-info";
 import type { TerminalDimensions, TtyPort } from "../adapters/tty/tty.adapter.ts";
 import { CANONICAL_TIER, fitToTier, VIEWPORT_TIER } from "./seat-size.policy.ts";
 
-interface InitialWindow {
-  readonly seat: string;
-  readonly isRawTransport: boolean;
-  readonly isReadOnly?: boolean;
-  readonly dimensions: TerminalDimensions | undefined;
-}
-
-const EXPECTED_SIZE_CODES: ReadonlySet<string> = new Set([
-  "ENOENT",
-  "ENOTDIR",
-  "EACCES",
-  "EPERM",
-  "EBADF",
-  "ENOTTY",
-  "EIO",
-  "ENXIO",
-  "ENODEV",
-]);
-
-function isExpectedSizeError(error: unknown): boolean {
-  if (typeof error === "object" && error !== null && "code" in error && typeof error.code === "string") {
-    return EXPECTED_SIZE_CODES.has(error.code);
-  }
-  return false;
-}
-
-/** The terminal's size, or nothing when the terminal cannot say. */
-async function readDimensions(tty: Pick<TtyPort, "getDimensions">): Promise<TerminalDimensions | undefined> {
-  try {
-    return await tty.getDimensions();
-  } catch (error: unknown) {
-    if (isExpectedSizeError(error)) {
-      return undefined;
-    }
-    throw error;
-  }
-}
-
 /**
  * Interactive attach uses the native stream by default. A read-only viewer uses a bounded crop;
- * its watch and watchResize verbs never participate in the program's terminal sizing. A read-only viewer is opened
- * as a watch, which `openAttach` builds from the seat, the viewport and the mode checkpoint alone, so it never
- * carries the request to answer the program's terminal queries, whatever this says.
+ * its watch and watchResize verbs never participate in the program's terminal sizing, and it never asks to answer
+ * the program's terminal queries.
  */
 function attachRequestOf(choice: StreamChoice, dimensions: TerminalDimensions | undefined): AttachRequest {
-  if (choice.isRawTransport) {
-    // The daemon's mode checkpoint reaches --safe too, whose allowlist passes the seat's mouse modes in it,
-    // so modes the seat set before its replayed history still decide what the mouse does.
+  if (choice.isReadOnly === true) {
     return {
       seat: choice.seat,
       shouldRestoreInputModes: true,
-      ...(!choice.isSafeRender && { shouldAnswerTerminalQueries: true }),
+      viewport: fitToTier(dimensions ?? { cols: 80, rows: 24 }, VIEWPORT_TIER),
     };
   }
+  // The daemon's mode checkpoint reaches --safe too, whose allowlist passes the seat's mouse modes in it,
+  // so modes the seat set before its replayed history still decide what the mouse does.
   return {
     seat: choice.seat,
     shouldRestoreInputModes: true,
-    viewport: fitToTier(dimensions ?? { cols: 80, rows: 24 }, VIEWPORT_TIER),
+    ...(!choice.isSafeRender && { shouldAnswerTerminalQueries: true }),
   };
 }
 
 /** Fit before the raw snapshot is computed, not after it has overflowed a smaller terminal. */
 async function sizeBeforeAttach(
   client: SeatdClient,
-  window: InitialWindow,
+  window: StreamChoice & { readonly dimensions: TerminalDimensions | undefined },
 ): Promise<Result<TerminalDimensions | undefined, ClientFailure>> {
-  if (!window.isRawTransport || window.isReadOnly === true || window.dimensions === undefined) {
+  if (window.isReadOnly === true || window.dimensions === undefined) {
     return ok(undefined);
   }
   const fitted = fitToTier(window.dimensions, CANONICAL_TIER);
@@ -100,12 +61,9 @@ function openAttach(
   if (!selection.isReadOnly) {
     return client.attach(request);
   }
-  let args: JsonObject = { seat: request.seat };
+  let args: JsonObject = { seat: request.seat, inputModes: true };
   if (request.viewport !== undefined) {
     args = { ...args, viewport: { cols: request.viewport.cols, rows: request.viewport.rows } };
-  }
-  if (request.shouldRestoreInputModes !== undefined) {
-    args = { ...args, inputModes: request.shouldRestoreInputModes };
   }
   return client.call("watch", { args, read: readAttachAck });
 }
@@ -126,7 +84,6 @@ async function readLaunch(client: SeatdClient, seat: string): Promise<SeatLaunch
 /** The seat and how it is attached: the same on every connection one attach makes. */
 export interface StreamChoice {
   readonly seat: string;
-  readonly isRawTransport: boolean;
   readonly isSafeRender: boolean;
   readonly isReadOnly?: boolean;
 }
@@ -171,7 +128,7 @@ export async function openStream(input: {
   if (input.shouldReadLaunch === true) {
     launch = await readLaunch(client, choice.seat);
   }
-  const dimensions = await readDimensions(input.tty);
+  const dimensions = await input.tty.getDimensions();
   const sized = await sizeBeforeAttach(client, { ...choice, dimensions });
   if (!sized.ok) {
     client.close();

@@ -1,14 +1,14 @@
 import type { ProcessFact, ProcessUse, Read, RunState } from "../process-facts.port.ts";
 import type { ProcessStart } from "../process-start.ts";
 import type { Timebase } from "./libsystem.ts";
-import { isEnded, startFrom, terminalDeviceOf } from "./proc-values.ts";
+import { hasFlag, isEnded, startFrom, terminalDeviceOf } from "./proc-values.ts";
 
 /*
- * The layout of libproc's structures on macOS, in one file (.dev/plans/macos-support, milestone 09): the flavors seatd
- * asks for, each offset seatd reads, and how a structure's bytes become a ProcessFact. Apple's sys/proc_info.h calls
- * these interfaces subject to change, so every offset here was read from the SDK's header with offsetof on an
- * Apple Silicon Mac (macOS 15.6, arm64, Xcode 26.4.1's SDK), and `layoutRefusal` checks them against the reading process's
- * own facts before an adapter answers anything. Nothing here does I/O.
+ * The layout of libproc's structures on macOS, in one file: the flavors seatd asks for, each offset seatd reads, and
+ * how a structure's bytes become a ProcessFact. Apple's sys/proc_info.h calls these interfaces subject to change, so
+ * every offset here was read from the SDK's header with offsetof on an Apple Silicon Mac (macOS 15.6, arm64, Xcode
+ * 26.4.1's SDK), and `layoutRefusal` checks them against the reading process's own facts before an adapter answers
+ * anything. Nothing here does I/O.
  */
 
 /** `proc_pidinfo` flavors and `proc_listpids` types (sys/proc_info.h). */
@@ -79,7 +79,6 @@ const PROC_FLAG_SLEADER = 0x20;
  * holds, read as the mode's quotient by 0o10000, which is 0o10 for S_IFREG.
  */
 const OPEN_FOR_WRITING = 2;
-const BIT_VALUES = 2;
 const FILE_TYPE_UNIT = 0o1_0000;
 const FILE_TYPES = 0o20;
 const REGULAR_FILE = 0o10;
@@ -205,8 +204,8 @@ function factOf(task: TaskAllInfo, timebase: Timebase): Read<ProcessFact> {
     return { kind: "absent" };
   }
   const start = startOf(task);
-  if (start === undefined || timebase.denom === 0) {
-    return { kind: "unreadable", reason: "its start or the Mach clock's ratio is zero" };
+  if (start === undefined) {
+    return { kind: "unreadable", reason: "its start is zero, or its microseconds are past one second" };
   }
   const nanos: bigint = (task.cpuTime * BigInt(timebase.numer)) / BigInt(timebase.denom);
   const ticks: bigint = nanos / NANOS_PER_TICK;
@@ -219,7 +218,7 @@ function factOf(task: TaskAllInfo, timebase: Timebase): Read<ProcessFact> {
       parent: task.parent,
       group: task.group,
       ...terminal,
-      isSessionLeader: Math.floor(task.flags / PROC_FLAG_SLEADER) % BIT_VALUES === 1,
+      isSessionLeader: hasFlag(task.flags, PROC_FLAG_SLEADER),
       run: runOf(task),
       cpuTicks: Number(ticks),
       command: task.command,
@@ -276,7 +275,7 @@ function vnodeFileOf(bytes: Uint8Array): VnodeFile {
   const view = viewOf(bytes);
   return {
     isRegular: Math.floor(view.getUint16(VNODE_MODE, true) / FILE_TYPE_UNIT) % FILE_TYPES === REGULAR_FILE,
-    isWritable: Math.floor(view.getUint32(VNODE_OPEN_FLAGS, true) / OPEN_FOR_WRITING) % BIT_VALUES === 1,
+    isWritable: hasFlag(view.getUint32(VNODE_OPEN_FLAGS, true), OPEN_FOR_WRITING),
     // dev_t is a signed 32-bit int, as stat(2) gives it.
     device: BigInt(view.getInt32(VNODE_DEVICE, true)),
     inode: view.getBigUint64(VNODE_INODE, true),
@@ -295,7 +294,7 @@ function descriptorAt(
   };
 }
 
-export type { OwnProcess, TaskAllInfo, VnodeFile };
+export type { OwnProcess, TaskAllInfo };
 export {
   descriptorAt,
   FDINFO_BYTES,

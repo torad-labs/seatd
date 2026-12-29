@@ -1,11 +1,6 @@
-import {
-  peerOwnerUid,
-  preparePeerFolder,
-  sealPeerSocket,
-  unlinkPeerFile,
-  writePeerKey,
-} from "../adapters/host-files/peer-files.adapter.ts";
-import { describeError, errorCode } from "./acp-error.policy.ts";
+import { codeOf, messageOf } from "@seatd/protocol/thrown-error";
+import { preparePeerFolder, sealPeerSocket } from "../adapters/host-files/peer-files.adapter.ts";
+import { peerOwnerUid, unlinkPeerFile, writePeerKey } from "../adapters/host-files/peer-key-files.adapter.ts";
 import type { PeerInbox, PeerOutcome, PeerWireMessage } from "./acp-peer.types.ts";
 import { isReceiptQueueFull, peerSocketHash, sendBoundedPeerReceipt } from "./acp-peer-return.adapter.ts";
 import { reapExistingPeerSocket } from "./acp-peer-stale.adapter.ts";
@@ -20,7 +15,6 @@ const SOCKET_PATH_BYTES = 103;
 const IDLE_MS = 10_000;
 const INITIAL_LINE_BYTES = 256;
 const TOKEN_BYTES = 16;
-const HEX_RADIX = 16;
 const NEWLINE = 0x0a;
 const TRAILING_SLASHES = /\/+$/u;
 const encoder = new TextEncoder();
@@ -44,8 +38,7 @@ interface PeerConnection {
 }
 
 function randomPeerToken(): string {
-  const bytes = crypto.getRandomValues(new Uint8Array(TOKEN_BYTES));
-  return Array.from(bytes, (byte) => byte.toString(HEX_RADIX).padStart(2, "0")).join("");
+  return crypto.getRandomValues(new Uint8Array(TOKEN_BYTES)).toHex();
 }
 
 function socketFolder(runtimeDir: string | undefined, name: string): string {
@@ -89,7 +82,7 @@ function consumeLine(
   }
   // A rejected message can name its receipt destination, but it never reaches the session queue.
   const frame = decodePeerFrame(line);
-  if (frame?.kind === "message") {
+  if (frame !== undefined) {
     options.onMessage(frame, state.auth === "verified");
   }
   return state.auth === "verified";
@@ -177,7 +170,6 @@ async function peerOutcome(
     readonly isVerified: boolean;
     readonly isClosing: boolean;
     readonly onMessage: PeerSocketOptions["onMessage"];
-    readonly log: PeerSocketOptions["log"];
   },
 ): Promise<PeerOutcome> {
   if (!options.isVerified) {
@@ -189,19 +181,14 @@ async function peerOutcome(
   if (options.isClosing) {
     return { status: "dropped", detail: "session closed" };
   }
-  try {
-    return await options.onMessage(message);
-  } catch (error: unknown) {
-    options.log(`seatd-pipe: peer message delivery failed: ${describeError(error)}`);
-    return { status: "dropped", detail: "delivery failed" };
-  }
+  return await options.onMessage(message);
 }
 
 function removePeerFile(path: string, log: PeerSocketOptions["log"]): void {
   try {
     unlinkPeerFile(path);
   } catch (error: unknown) {
-    log(`seatd-pipe: could not remove peer inbox file: ${describeError(error)}`);
+    log(`seatd-pipe: could not remove peer inbox file: ${messageOf(error)}`);
   }
 }
 
@@ -214,7 +201,6 @@ function servePeerSocket(
   const sessionsDirs = [...new Set([options.sessionsDir, options.defaultSessionsDir ?? options.sessionsDir])];
   let isClosing = false;
   let isWithdrawn = false;
-  let cleanup: Promise<void> | undefined;
   const listener = bindPeerSocket(socketPath, {
     expected: encoder.encode(options.token),
     onMessage: (message: PeerWireMessage, isVerified: boolean): void => {
@@ -223,12 +209,12 @@ function servePeerSocket(
         return;
       }
       const { parent, log } = options;
-      const task = peerOutcome(message, { isVerified, isClosing, onMessage: options.onMessage, log })
+      const task = peerOutcome(message, { isVerified, isClosing, onMessage: options.onMessage })
         .then((outcome) =>
           sendBoundedPeerReceipt({ message, outcome, socketPath, parent, sessionsDirs, log }),
         )
         .catch((error: unknown) => {
-          log(`seatd-pipe: peer receipt failed: ${describeError(error)}`);
+          log(`seatd-pipe: peer receipt failed: ${messageOf(error)}`);
         })
         .finally((): boolean => receipts.delete(task));
       receipts.add(task);
@@ -257,13 +243,10 @@ function servePeerSocket(
     beginShutdown: (): void => {
       isClosing = true;
     },
-    close: (): Promise<void> => {
+    close: async (): Promise<void> => {
       isClosing = true;
-      cleanup ??= Promise.resolve().then(async () => {
-        withdraw();
-        await Promise.allSettled(receipts);
-      });
-      return cleanup;
+      withdraw();
+      await Promise.allSettled(receipts);
     },
     closeSync: (): void => {
       isClosing = true;
@@ -285,14 +268,14 @@ async function openAcpPeerSocket(options: PeerSocketOptions): Promise<PeerInbox 
     try {
       return servePeerSocket(socketPath, keyPath, serveOptions);
     } catch (error: unknown) {
-      if (errorCode(error) !== "EADDRINUSE") {
+      if (codeOf(error) !== "EADDRINUSE") {
         throw error;
       }
       await reapExistingPeerSocket(socketPath, keyPath);
       return servePeerSocket(socketPath, keyPath, serveOptions);
     }
   } catch (error: unknown) {
-    options.log(`seatd-pipe: peer inbox could not be opened: ${describeError(error)}`);
+    options.log(`seatd-pipe: peer inbox could not be opened: ${messageOf(error)}`);
     return undefined;
   }
 }

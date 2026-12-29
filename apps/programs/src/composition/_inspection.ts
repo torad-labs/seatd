@@ -1,4 +1,9 @@
-import { compileReactions, type Subscription } from "@seatd/program/reactions";
+import {
+  compileReactions,
+  type EndpointTemplate,
+  type ProgramPlan,
+  type Subscription,
+} from "@seatd/program/reactions";
 import type { Admission } from "../run/reactions.policy.ts";
 
 const rules: Subscription[] = [
@@ -10,6 +15,21 @@ const rules: Subscription[] = [
 ];
 const objective = { action: "inspect", timeoutMs: 100 };
 const plan = compileReactions("inspection", rules, { objective });
+
+function workerPlan(workspace: EndpointTemplate["workspace"]): ProgramPlan {
+  return compileReactions("inspection", rules, {
+    objective: {
+      ...objective,
+      endpoint: {
+        template: { id: "worker", adapter: "test", argv: ["worker"], cwd: "/tmp", workspace },
+        catalog: { adapter: "test", revision: "v1" },
+        actions: ["inspect"],
+        cleanupMs: 5000,
+      },
+    },
+  });
+}
+
 const run = "batch";
 const binding: Admission["binding"] = {
   launch: "worker",
@@ -27,4 +47,4 @@ const admission: Admission = {
   objective,
 };
 
-export { admission, binding, objective, plan, rules, run };
+export { admission, binding, objective, plan, rules, run, workerPlan };

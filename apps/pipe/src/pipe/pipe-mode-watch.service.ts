@@ -10,7 +10,6 @@ import {
 } from "./pipe-mode-record.policy.ts";
 import { permissionModeOfControlLine } from "./pipe-model-switch.policy.ts";
 import { seatLineOf } from "./pipe-open-turn.policy.ts";
-import type { SwitchStdoutRelay } from "./pipe-relay.types.ts";
 import { BYPASS_MODE, permissionModeOfArgs } from "./pipe-start-model.policy.ts";
 
 /*
@@ -49,7 +48,7 @@ interface ModeWatch {
    * Desktop's control `line` is on its way to the running program. A `set_permission_mode` is recorded as asked and
    * settled by what the program answers. One no answer can be matched to counts as refused: it has no id, or
    * `isAskedAgain`, the program still owed an answer under its id when it came. Where nobody reads the program's
-   * answers the mode counts by its asking, as it did before outcomes were read.
+   * answers the mode counts by its asking.
    */
   noteAsked(line: string, isAskedAgain: boolean): void;
   /** Moves the record on to a replacement program, settling what the program before it left unanswered. */
@@ -60,15 +59,7 @@ interface ModeWatch {
   isBypassSettled(): boolean;
 }
 
-/** What a launcher has of the seat's permission mode: its one watch, or whatever it reads the program's words from. */
-interface ModeWatchReads {
-  /** The seat's one watch, where the launcher keeps one; everything else here is read only without it. */
-  readonly modes?: ModeWatch | undefined;
-  readonly stdoutRelay?: Pick<SwitchStdoutRelay, "takeModeSaid" | "endProgramSaid"> | undefined;
-  readonly openTurn?: { onAccepted(line: string, answer: ModeAnswer): void } | undefined;
-}
-
-/** The record of a first launch: its one-time bypass arguments (docs/architecture.md section 3) are a bypass. */
+/** The record of a first launch: its one-time bypass arguments are a bypass. */
 function launchModes(plainArgs: readonly string[], firstLaunchSuffix: readonly string[]): ModeRecord {
   if (firstLaunchSuffix.length > 0) {
     return newModeRecord(BYPASS_MODE);
@@ -135,24 +126,5 @@ function createModeWatch(launched: ModeRecord, edges: ModeWatchEdges = {}): Mode
   };
 }
 
-/**
- * The seat's one watch where the launcher keeps one, and otherwise the watch this launcher builds for itself,
- * reading whichever of the program's words it is given. Reading none of them, the mode counts by its asking, as it
- * did before outcomes were read.
- */
-function modeWatchOf(launched: ModeRecord, reads: ModeWatchReads): ModeWatch {
-  const { modes, stdoutRelay, openTurn } = reads;
-  if (modes !== undefined) {
-    return modes;
-  }
-  return createModeWatch(launched, {
-    takeSaid: (): string | undefined => stdoutRelay?.takeModeSaid(),
-    endSaid: (): void => stdoutRelay?.endProgramSaid(),
-    ...(openTurn !== undefined && {
-      onAccepted: (line: string, answer: ModeAnswer): void => openTurn.onAccepted(line, answer),
-    }),
-  });
-}
-
 export type { ModeWatch };
-export { createModeWatch, launchModes, modeWatchOf };
+export { createModeWatch, launchModes };

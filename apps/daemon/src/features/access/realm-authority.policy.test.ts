@@ -1,9 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import { CORE_VERB_ACCESS } from "@seatd/protocol/verb-spec";
 import { verbSpecOf } from "@seatd/protocol/verbs";
+import { seatNamed } from "#kernel/_seat-names.ts";
 import { intersectRealms } from "#kernel/realm.policy.ts";
 import type { ScopedRealm } from "#kernel/realm.types.ts";
-import { createFixture, expectOk, seatName as seat } from "./_access-world.ts";
+import { createFixture, expectOk } from "./_access-world.ts";
 import { authorize } from "./authorization.policy.ts";
 import type { AuthorizationDecision, AuthorizationRequest, CallAccess } from "./authorization.types.ts";
 import { authorizeScopedRealm } from "./realm-authority.policy.ts";
@@ -12,7 +13,7 @@ function connect(
   realm: ScopedRealm,
 ): (request: Omit<AuthorizationRequest, "principal" | "realm">) => AuthorizationDecision {
   const { access } = createFixture();
-  const token = access.mintSeatToken(seat(realm.seat));
+  const token = access.mintSeatToken(seatNamed(realm.seat));
   const principal = expectOk(access.authenticate(token));
   return (request: Omit<AuthorizationRequest, "principal" | "realm">): AuthorizationDecision =>
     access.authorize({ ...request, realm, principal });
@@ -94,16 +95,16 @@ test("a managed identity carries no implicit self control or host authority", ()
   const request = connect(realm);
   const read = verbSpecOf("readScreen");
   const observer = expectOk(read.parseArguments({ seat: "observer-seat" }));
-  expect(request({ verb: "readScreen", access: read.access, target: seat(observer.seat) }).kind).toBe(
+  expect(request({ verb: "readScreen", access: read.access, target: seatNamed(observer.seat) }).kind).toBe(
     "allowed",
   );
   const write = verbSpecOf("write");
   const input = expectOk(write.parseArguments({ seat: realm.seat, bytes: "hello" }));
-  expect(request({ verb: "write", access: write.access, target: seat(input.seat) })).toMatchObject({
+  expect(request({ verb: "write", access: write.access, target: seatNamed(input.seat) })).toMatchObject({
     kind: "denied",
     realmRefusal: { requiredMode: "exclusive" },
   });
-  expect(request({ verb: "kill", access: EXCLUSIVE_SELF, target: seat(realm.seat) })).toMatchObject({
+  expect(request({ verb: "kill", access: EXCLUSIVE_SELF, target: seatNamed(realm.seat) })).toMatchObject({
     kind: "denied",
     realmRefusal: { requiredMode: "exclusive" },
   });
@@ -148,9 +149,9 @@ test("a delegated peer retains only partitions common to both credentials, regar
     kind: "denied",
     realmRefusal: { target: "spawn", howToGrant: expect.stringContaining("parent port") },
   });
-  expect(request({ verb: "kill", access: EXCLUSIVE, target: seat("index"), partition: "two" }).kind).toBe(
-    "denied",
-  );
+  expect(
+    request({ verb: "kill", access: EXCLUSIVE, target: seatNamed("index"), partition: "two" }).kind,
+  ).toBe("denied");
 });
 
 describe("K2 partitioned, exclusive, and admin modes", () => {
@@ -232,7 +233,7 @@ describe("K2 sibling, output destination, untargeted observe, and partition guar
         realm: BASE_REALM,
         verb: "readScreen",
         access: OBSERVE,
-        target: seat("sibling-secret"),
+        target: seatNamed("sibling-secret"),
       }),
     ).toMatchObject({
       kind: "denied",

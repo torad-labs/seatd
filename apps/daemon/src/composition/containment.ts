@@ -33,9 +33,8 @@ import { stopPartsOf, stopTimeoutMsOf } from "./containment-stops.ts";
 import type { DaemonConfig } from "./daemon-config.ts";
 
 /*
- * The containment a daemon's seats run in (.dev/plans/macos-support, milestone 04): the one place that chooses it for
- * the host's platform, and takes in its stead each part a caller hands in. Every containment this build holds
- * compiles into it, whichever one a host runs.
+ * The containment a daemon's seats run in: the one place that chooses it for the host's platform, and takes in its
+ * stead each part a caller hands in. Every containment this build holds compiles into it, whichever one a host runs.
  */
 
 /** How much longer than a scope's own stop timeout its stop command may run, so the host's fallback lands first. */
@@ -78,9 +77,9 @@ interface ContainmentPlan {
   readonly fallbackReason?: string | undefined;
 }
 
-/** What the platform's containment is built from beside the config. */
+/** What the containment is built from beside the config. */
 interface ContainmentDeps {
-  /** The platform, its process facts, and the host's own membership, which the daemon's process reads use too. */
+  /** The host as `resolveContainmentHost` answers it for the plan. */
   readonly host: {
     readonly platform: HostPlatform;
     readonly facts: ProcessFacts;
@@ -91,8 +90,8 @@ interface ContainmentDeps {
   /** The terminal holder's side of the launcher, which knows the holder's process; none when the daemon has no holder. */
   readonly holding: Pick<HeldTerminals, "holderProcess"> | undefined;
   readonly parts: ContainmentParts;
-  /** The containment mode resolved at startup; absent, platform default (session on macOS, systemd on Linux). */
-  readonly plan?: ContainmentPlan | undefined;
+  /** The containment decided at startup. */
+  readonly plan: ContainmentPlan;
 }
 
 const UNKNOWN: Membership = "unknown";
@@ -171,25 +170,15 @@ function sessionUserManagerOf(config: DaemonConfig, deps: ContainmentDeps): User
   return createUserManagerLaunchd();
 }
 
-function sessionMembershipOf(deps: ContainmentDeps): ContainmentMembership {
-  if (deps.parts.scopes !== undefined) {
-    return membershipOf(deps);
-  }
-  if (deps.host.platform === "linux" && !deps.host.membership.canLeave) {
-    return createSessionMembership({ facts: deps.host.facts });
-  }
-  return deps.host.membership;
-}
-
 /**
  * Session containment: places a seat's processes by a variable only the daemon sets and finds them by it, by the
- * seat's terminal and by descent (milestone 10). Used on macOS, and on Linux when `SEATD_ALLOW_UNCAPPED=1` is set on
+ * seat's terminal and by descent. Used on macOS, and on Linux when `SEATD_ALLOW_UNCAPPED=1` is set on
  * a host without a working systemd user manager (containers, WSL). It holds no cap, which the seat service says once
  * at start.
  */
 function sessionContainment(config: DaemonConfig, deps: ContainmentDeps): Containment {
   const { parts, host } = deps;
-  const membership = sessionMembershipOf(deps);
+  const membership = membershipOf(deps);
   const stops = stopPartsOf(config, deps);
   return {
     scopes: parts.scopes ?? createSessionScopes({ ...stops, ids: deps.ids, root: scopeRootOf(config) }),
@@ -199,23 +188,6 @@ function sessionContainment(config: DaemonConfig, deps: ContainmentDeps): Contai
     groups: parts.groupContainment ?? createSessionGroups(stops),
     userManager: sessionUserManagerOf(config, deps),
   };
-}
-
-/**
- * Adjusts the host's membership when Linux falls back to session containment, so `buildBase` (processObserver,
- * leaderStart, inbox) and `containmentOf` read the same `SEATD_SCOPE` placement variables.
- */
-function hostForContainment<
-  Host extends {
-    readonly platform: HostPlatform;
-    readonly facts: ProcessFacts;
-    readonly membership: ContainmentMembership;
-  },
->(host: Host, plan: ContainmentPlan, hasGivenScopes: boolean): Host {
-  if (plan.kind === "session" && host.platform === "linux" && !hasGivenScopes) {
-    return { ...host, membership: createSessionMembership({ facts: host.facts }) };
-  }
-  return host;
 }
 
 /**
@@ -247,16 +219,9 @@ async function planContainment(
   return { kind: "session", fallbackReason: probe.reason };
 }
 
-function defaultPlanOf(platform: HostPlatform): ContainmentPlan {
-  if (platform === "darwin") {
-    return { kind: "session" };
-  }
-  return { kind: "systemd" };
-}
-
-/** The containment for the platform and resolved startup plan. */
+/** The containment the startup plan names. */
 function containmentOf(config: DaemonConfig, deps: ContainmentDeps): Containment {
-  const plan = deps.plan ?? defaultPlanOf(deps.host.platform);
+  const { plan } = deps;
   if (plan.kind === "session") {
     if (plan.fallbackReason !== undefined) {
       deps.logger.warn(
@@ -270,7 +235,11 @@ function containmentOf(config: DaemonConfig, deps: ContainmentDeps): Containment
   return systemdContainment(config, deps);
 }
 
-/** Resolves the startup containment plan and adjusts Linux host membership when falling back to session containment. */
+/**
+ * Resolves the startup containment plan, and the host's membership when Linux falls back to session containment, so
+ * `buildBase` (processObserver, leaderStart, inbox) and `containmentOf` read the same `SEATD_SCOPE` placement
+ * variables.
+ */
 async function resolveContainmentHost<
   Host extends {
     readonly platform: HostPlatform;
@@ -287,8 +256,14 @@ async function resolveContainmentHost<
     hasGivenScopes,
     systemdBinaryDirectories: parts.systemdBinaryDirectories,
   });
-  return { host: hostForContainment(parts.host, plan, hasGivenScopes), plan };
+  if (plan.kind === "session" && parts.host.platform === "linux" && !hasGivenScopes) {
+    return {
+      host: { ...parts.host, membership: createSessionMembership({ facts: parts.host.facts }) },
+      plan,
+    };
+  }
+  return { host: parts.host, plan };
 }
 
 export type { Containment, ContainmentKind, ContainmentParts, ContainmentPlan };
-export { containmentOf, hostForContainment, planContainment, resolveContainmentHost, scopeRootOf };
+export { containmentOf, planContainment, resolveContainmentHost, scopeRootOf };

@@ -13,11 +13,10 @@ import { recordableSessionId, validateSessionId } from "./declarations-validatio
 import type { DeclaredHarness } from "./harness-rules.port.ts";
 import { isGivenSessionId } from "./session-id.policy.ts";
 
-/** What a resume or restart spawns with: the session it resumes, the argv, and the warnings to surface. */
+/** What a resume or restart spawns with: the session it resumes and the argv. */
 interface ResumePlan {
   readonly sessionId: string | undefined;
   readonly extraArgs: readonly string[];
-  readonly warnings: readonly string[];
 }
 
 /** What a resume or restart is planned against: the session the call named, and the declared harness. */
@@ -37,16 +36,8 @@ function chosenSession(
   return storedOrDeclaredSession(declaration, options.harness);
 }
 
-/** The session id as a plan carries it: a given one, or none. */
-function givenSession(sessionId: string | undefined): string | undefined {
-  if (isGivenSessionId(sessionId)) {
-    return sessionId;
-  }
-  return undefined;
-}
-
 /**
- * The resume argv for a declared seat (§3.3), worked out before anything is killed or started so a
+ * The resume argv for a declared seat, worked out before anything is killed or started so a
  * refusal leaves the seat as it was. The declared extra args stay, with the resume argv after their
  * options and before a `--`, but for the ones that choose a session: a harness that takes one session
  * choice refuses two, so its profile leaves them out and the resume argv names the only one. The stored
@@ -77,16 +68,15 @@ function planResume(
     if (sessionId !== undefined) {
       return err({ kind: "resumeRefused", reason: "this program has no session resume configuration" });
     }
-    return ok({ sessionId: undefined, extraArgs: declaration.extraArgs, warnings: [] });
+    return ok({ sessionId: undefined, extraArgs: declaration.extraArgs });
   }
   const built = resume(sessionId);
   if (!built.ok) {
     return err({ kind: "resumeRefused", reason: built.error });
   }
   return ok({
-    sessionId: givenSession(sessionId),
+    sessionId,
     extraArgs: withOptions(harness.sessions.argsKeptOnResume(declaration.extraArgs), built.value),
-    warnings: [],
   });
 }
 
@@ -94,7 +84,7 @@ function planResume(
  * A fresh spawn of a stored declaration, as start and recover make it: never a resume, with the seat
  * pinned to a new session when its harness pins one. Once the spawn succeeds the seat runs a new
  * conversation, so the stored session is replaced by the one it runs: the pin, the id its declared
- * args name, or none, as for a harness whose session is found on disk later (§3.3). A row whose
+ * args name, or none, as for a harness whose session is found on disk later. A row whose
  * harness takes an endpoint but declares a non-loopback one, which only a hand edit can leave, is refused,
  * so a damaged cell never reaches the harness. A provider with no profile starts a plain terminal.
  */
@@ -126,10 +116,8 @@ function freshLaunch(
       resumeSessionId: undefined,
       pinnedSessionId: fresh.runningSessionId,
       endpoint: endpointToSpawn(declaration, harness),
-      mode: "fresh",
     },
     sessionId: recordableSessionId(fresh.runningSessionId),
-    warnings: [],
   });
 }
 
@@ -155,7 +143,7 @@ export function storedOrDeclaredSession(
 }
 
 /**
- * The resume or restart of a declaration, planned before anything is killed or started (§3.3). A
+ * The resume or restart of a declaration, planned before anything is killed or started. A
  * harness that takes an endpoint resumes only from a row with its loopback one, as a fresh start
  * does, so a restart refuses such a row with the seat still running.
  */
@@ -193,10 +181,8 @@ export function resumeLaunch(
       work: declaration.work,
       resumeSessionId: plan.value.sessionId,
       endpoint: endpointToSpawn(declaration, harness),
-      mode: options.mode,
     },
     sessionId: plan.value.sessionId,
-    warnings: plan.value.warnings,
   });
 }
 

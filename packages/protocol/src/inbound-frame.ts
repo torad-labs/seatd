@@ -5,8 +5,8 @@
  */
 import { type ErrorCode, isErrorCode } from "./error-codes.ts";
 import { EVENT_FRAME_TYPE } from "./event-kinds.ts";
-import { isJsonObjectValue } from "./field-readers.ts";
-import { readEventFrame, stringOf } from "./inbound-event-frame.ts";
+import { isJsonObjectValue, optionalStringField } from "./field-readers.ts";
+import { readEventFrame } from "./inbound-event-frame.ts";
 import type { JsonObject, JsonValue } from "./json-value.types.ts";
 import type { InboundMessage, ResponseFrame } from "./messages.types.ts";
 import { malformed, ok, type ParseResult } from "./protocol-result.ts";
@@ -15,9 +15,9 @@ import { readSeatEnd } from "./seat-end.ts";
 import { readRealmRefusal } from "./verb-spec.ts";
 
 /**
- * Reads one reply. `result` may be any JSON value, and is left unchecked here. A refusal's code that is not
- * one of the five reads as `"unknown"` with its reason untouched, since a newer daemon may add one; a refusal
- * with no code, or one that is not a string, is a frame this build cannot read.
+ * Reads one reply. `result` may be any JSON value, and is left unchecked here. A refusal's code that this build
+ * does not know reads as `"unknown"` with its reason untouched, since a newer daemon may add one; a refusal with
+ * no code, or one that is not a string, is a frame this build cannot read.
  */
 export function readResponseFrame(frame: JsonObject): ParseResult<ResponseFrame> {
   const isOk = frame.ok;
@@ -30,7 +30,7 @@ export function readResponseFrame(frame: JsonObject): ParseResult<ResponseFrame>
     if (typeof wireError !== "string") {
       return malformed("error frame carries no error code");
     }
-    const reason = stringOf(frame, "reason") ?? "";
+    const reason = optionalStringField(frame, "reason") ?? "";
     const ended = readSeatEnd(frame);
     const realmRefusal = readRealmRefusal(frame);
     let code: OrUnknown<ErrorCode> = UNKNOWN_MEMBER;

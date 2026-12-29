@@ -1,11 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import type { ProcessSpawnFailure, ProcessSpec } from "#features/seats/seat-launcher.port.ts";
+import { scopeNamed, seatNamed } from "#kernel/_seat-names.ts";
+import { episodeIdOf } from "#kernel/episode-id.ts";
 import { err, type Result } from "#kernel/result.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
-import { scopeNamed } from "./_pipe-seat-world.ts";
-import { createSeatWorld, exitsHeard, seatNamed, spawnRequest, until } from "./_seat-world.ts";
+import { createSeatWorld, exitsHeard, spawnRequest, until } from "./_seat-world.ts";
 import {
-  episodeId,
   KILL_EXIT,
   LONG_AFTER_RETRIES_MS,
   runStopRetries,
@@ -39,7 +39,7 @@ describe("a bookkeeping failure after launch", () => {
     // (`server/Dispatch.kt:781-805`).
     await until(() => attempt.hasExited);
     expect(attempt.signals).toEqual(["SIGKILL"]);
-    expect(world.stampOf(episodeId(1))).toMatchObject({ reason: "spawnFailed", cause: "no screen" });
+    expect(world.stampOf(episodeIdOf(1))).toMatchObject({ reason: "spawnFailed", cause: "no screen" });
     // The first stop failed, so the name stays occupied and a respawn waits while the retry
     // waits on the clock. The token is already revoked: the hold is the registry record.
     expect(world.isTokenLive(attempt.spec.env.TORAD_SEAT_TOKEN ?? "")).toBe(false);
@@ -72,7 +72,7 @@ describe("a bookkeeping failure whose scope never stops", () => {
     await until(() => exitsHeard(watched).length === 1);
     world.clock.advance(LONG_AFTER_RETRIES_MS);
     expect(world.scopes.stops).toHaveLength(STOP_ATTEMPT_LIMIT);
-    expect(world.stampOf(episodeId(1))).toMatchObject({ reason: "spawnFailed", cause: "no screen" });
+    expect(world.stampOf(episodeIdOf(1))).toMatchObject({ reason: "spawnFailed", cause: "no screen" });
     expect(await world.seats.spawn(spawnRequest("lab-1"))).toEqual({
       ok: false,
       error: { kind: "alreadyLive", seat: seatNamed("lab-1") },

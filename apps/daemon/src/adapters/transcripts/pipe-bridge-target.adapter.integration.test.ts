@@ -22,11 +22,9 @@ interface Held extends AsyncDisposable {
 type Peer = ReturnType<typeof findPipeBridgePeer>;
 
 /**
- * The process the records name: cat waiting on its input, which starts no thread and no child while it lives, so every
- * scan reads it whole. A scan reads a process's threads twice and is unknown if they moved (process-observation's
- * validate), and a Bun process goes on starting threads after it is ready and after a scan has read it still, so a
- * thread begun between the two reads left the lookup with no scan and the record joining nothing. The echoed line
- * shows cat runs. It ends when its input closes, so it ends with the test even when the test never disposes it.
+ * The process the records name: cat waiting on its input, which starts no child while it lives, so no scan finds its
+ * children changed. The echoed line shows cat runs. It ends when its input closes, so it ends with the test even when
+ * the test never disposes it.
  */
 async function holdStill(): Promise<Held> {
   const startedAtMs = Date.now();

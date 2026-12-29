@@ -5,20 +5,12 @@ import type { AcpSessionMapping, JsonRecord } from "../acp/acp.types.ts";
 import type { PeerEnv, PeerInboxOptions, PeerOutcome } from "../acp/acp-peer.types.ts";
 import { createPeerDeliveries } from "../acp/acp-peer-inbox.service.ts";
 import { runAcpSession } from "../acp/acp-session.service.ts";
-import {
-  GEMINI,
-  INITIALIZE,
-  inputOf,
-  launchArgsOn,
-  OLD_ID,
-  onSession,
-  SET_FABLE,
-  typed,
-} from "./_pipe-clear-scene.ts";
+import { GEMINI, inputOf, launchArgsOn, OLD_ID, onSession, SET_FABLE, typed } from "./_pipe-clear-scene.ts";
 import { beforeReset, control, feedThrough, type Scene } from "./_pipe-drain-scene.ts";
 import { childInput } from "./_pipe-live-codex.ts";
 import { until } from "./_pipe-scene.ts";
 import { acceptSwitch } from "./_pipe-switch-scene.ts";
+import { INITIALIZE } from "./_pipe-turn-scene.ts";
 
 function backend(
   opening: PromiseWithResolvers<void>,
@@ -91,6 +83,7 @@ function geminiOn(scene: Scene): Gemini {
           socketPath: "/fixture",
           beginShutdown: () => undefined,
           close: () => Promise.resolve(),
+          closeSync: () => undefined,
         });
       },
       writeLine: (frame: JsonRecord): void => {
@@ -122,7 +115,7 @@ function geminiOn(scene: Scene): Gemini {
     savedA,
     inbox,
     calls,
-    ...childInput(scene, stdin),
+    ...childInput(scene.first, stdin),
     stop: async (): Promise<void> => {
       end();
       saved.resolve();
@@ -144,7 +137,7 @@ async function peerAheadOfBoth(
   await feedThrough(scene, gemini, INITIALIZE);
   await gemini.opening.promise;
   const peer = { kind: "message", id: "peer-id", text: "native task", name: "peer" } as const;
-  const receipt = createPeerDeliveries().accept(peer, (delivery) => inbox.enqueue(peer, delivery));
+  const receipt = createPeerDeliveries().accept((delivery) => inbox.enqueue(peer, delivery));
   const mark = control("both-admitted", "get_binary_version");
   const users = ["A", "M"].map((uuid) => typed(uuid, '"priority":"later",', uuid));
   scene.host.send([...users, replacement, mark, ""].join("\n"));
@@ -229,7 +222,7 @@ test("a native Gemini peer finishes during open; its receipt, replay and result 
         text: "native inbox task",
         name: "fixture peer",
       } as const;
-      const receipt = createPeerDeliveries().accept(peer, (delivery) => inbox.enqueue(peer, delivery));
+      const receipt = createPeerDeliveries().accept((delivery) => inbox.enqueue(peer, delivery));
       const mark = control("after-clear", "get_context_usage");
       scene.host.send(
         [typed("personal task", '"priority":"later",', "person"), typed("/clear"), mark, ""].join("\n"),

@@ -10,7 +10,6 @@ import json
 import os
 import pathlib
 import signal
-import sys
 import time
 
 
@@ -72,7 +71,6 @@ def main():
             writer(paths)
         os._exit(0)
     os.waitpid(intermediary, 0)
-    write_json(ROOT / "leader.json", {"pid": os.getpid(), "intermediary": intermediary, "argv": sys.argv[1:]})
     signal.alarm(90)
     print("scope-proof-ready", flush=True)
     while time.monotonic() < DEADLINE:

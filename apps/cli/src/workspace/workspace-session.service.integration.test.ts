@@ -3,12 +3,13 @@ import { createSeatdClient } from "@seatd/client/seatd-client";
 import { MAX_FRAME_BYTES } from "@seatd/protocol/limits";
 import type { Workspace, WorkspaceSplit } from "@seatd/protocol/workspace.types";
 import { RioScreen } from "@seatd/screen-engine";
-import type { CliEnvironment } from "../cli/cli-environment.types.ts";
 import { createFakeTerminal, until } from "../session/_fake-terminal.ts";
 import { startStandInDaemon } from "../session/_stand-in-daemon.ts";
 import { standInSocketPath } from "../session/_stand-in-wire.ts";
-import { startWorkspaceDaemon } from "./_workspace-daemon.ts";
-import { WorkspaceInput, type WorkspaceInputTarget } from "./workspace-input.policy.ts";
+import { WorkspaceDaemon } from "./_workspace-daemon.ts";
+import { closeViewer, ENVIRONMENT, openViewer } from "./_workspace-viewer.ts";
+import { WorkspaceInput } from "./workspace-input.policy.ts";
+import type { WorkspaceInputTarget } from "./workspace-input.types.ts";
 import { WorkspacePaneView } from "./workspace-pane.service.ts";
 import { runWorkspaceSession } from "./workspace-session.service.ts";
 
@@ -25,13 +26,6 @@ interface ChordState {
   shouldComplete: boolean;
   hasCompleted: boolean;
 }
-const ENVIRONMENT: CliEnvironment = {
-  cwd: "/tmp",
-  env: {},
-  isStdinTty: true,
-  readStdin: async () => "",
-  output: { out: () => undefined, err: () => undefined },
-};
 const SURVIVING: WorkspaceSplit = {
   kind: "split",
   id: "surviving-split",
@@ -62,21 +56,10 @@ function nestedWorkspace(workspace: Workspace): Workspace {
 }
 
 test("a local pane removal remains adopted when an older refresh resumes after status replies", async () => {
-  using daemon = startWorkspaceDaemon();
-  using screen = new RioScreen({ cols: 80, rows: 24 });
-  const tty = createFakeTerminal({
-    onOutput: (bytes: string) => screen.feed(new TextEncoder().encode(bytes)),
-  });
+  using daemon = new WorkspaceDaemon();
   daemon.state.shouldHoldStatuses = true;
-  const ended = runWorkspaceSession({
-    workspace: daemon.workspace,
-    client: await daemon.open(),
-    tty,
-    prefix: PREFIX,
-    isReadOnly: false,
-    environment: ENVIRONMENT,
-    open: () => daemon.open(),
-  });
+  const viewer = await openViewer(daemon);
+  const { screen, tty } = viewer;
   try {
     await until(
       () => screen.frame().includes("left ready") && screen.frame().includes("right ready"),
@@ -100,8 +83,7 @@ test("a local pane removal remains adopted when an older refresh resumes after s
     expect(daemon.writes.at(-1)).toEqual({ seat: "right", text: "after-removal" });
     expect(screen.frame()).not.toContain("left ready");
   } finally {
-    tty.signal();
-    await ended;
+    await closeViewer(viewer);
   }
 });
 
@@ -131,7 +113,7 @@ test("a refused viewport size is visible and cannot acknowledge the pane as inpu
 });
 
 test("a refused pane write displays the error and blocks subsequent input", async () => {
-  using daemon = startWorkspaceDaemon();
+  using daemon = new WorkspaceDaemon();
   const rendered: Array<string | undefined> = [];
   const changed = (): Promise<void> => {
     rendered.push(pane.error);
@@ -149,7 +131,7 @@ test("a refused pane write displays the error and blocks subsequent input", asyn
 });
 
 test("captured paste and queued keys expire on reconnect and on replacement with equal pane and epoch", async () => {
-  using daemon = startWorkspaceDaemon();
+  using daemon = new WorkspaceDaemon();
   let paints = 0;
   const changed = (): Promise<void> => {
     paints += 1;
@@ -203,7 +185,7 @@ test("captured paste and queued keys expire on reconnect and on replacement with
 });
 
 test("ending a viewer while status is pending prevents a newer snapshot from reopening observers", async () => {
-  using daemon = startWorkspaceDaemon();
+  using daemon = new WorkspaceDaemon();
   const { workspace } = daemon;
   const tty = createFakeTerminal();
   daemon.workspace = { ...workspace, revision: workspace.revision + 1, name: "newer" };
@@ -237,7 +219,7 @@ test("ending a viewer while status is pending prevents a newer snapshot from reo
 });
 
 test("a pane-relative chord begun before metadata removal cannot resize its replacement with a fresh revision", async () => {
-  using daemon = startWorkspaceDaemon();
+  using daemon = new WorkspaceDaemon();
   const workspace = nestedWorkspace(daemon.workspace);
   daemon.workspace = {
     ...workspace,

@@ -3,8 +3,8 @@ import { controlLine, findControlReply } from "../acp/_acp-fake.ts";
 import { waitUntil } from "../acp/_acp-wait.ts";
 import type { JsonRecord } from "../acp/acp.types.ts";
 import { parseJsonRecordLine } from "../acp/acp-json.policy.ts";
+import { EARLIER_CONVERSATION } from "./_codex-send-now-world.ts";
 import {
-  EARLIER_CONVERSATION,
   hasRecordedStop,
   openSession,
   resultsOf,

@@ -16,20 +16,21 @@ import {
   requireDrained,
 } from "../adapters/sqlite/drain.sqlite.ts";
 import { Endpoints } from "../adapters/sqlite/endpoints.sqlite.ts";
-import { reactions } from "../adapters/sqlite/reactions.sqlite.ts";
+import { ReactionStore } from "../adapters/sqlite/reactions.sqlite.ts";
 import { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
 import type { Observation } from "../run/evidence.policy.ts";
 import type { ServiceLive } from "../run/lifetime.types.ts";
 import { drive, launch } from "../run/program.service.ts";
 import { programStatus } from "../run/program-status.policy.ts";
 import { type History, type Receipt, replay } from "../run/reactions.policy.ts";
+import type { Input } from "../run/reactions.types.ts";
 import { admittedServices } from "../run/service-ticket.policy.ts";
 import { copyForDrain } from "./drain.ts";
 import { acquire } from "./platform.ts";
 
 const IDENTIFIER = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,100}$/u;
 
-type Journal = ReturnType<typeof reactions>;
+type Journal = ReactionStore;
 interface Command {
   terminalSeat?: string;
   batch?: Batch;
@@ -90,6 +91,18 @@ function begin(store: WorkflowStore, journal: Journal, command: Command): void {
   journal.admit(launch({ plan, input: subject, run: id }, launchId), Date.now());
 }
 
+/** The journal input for the callback or keyed event a command carries. */
+function inputOf({ action, awakeable, keyed }: Command): Input | undefined {
+  if (action === "awakeable" && awakeable !== undefined) {
+    const { callbackToken, awakeableId, payload } = awakeable;
+    return { kind: "awake", token: callbackToken ?? awakeableId, payload };
+  }
+  if (action === "keyed" && keyed !== undefined) {
+    const { scope, key, event, eventId, payload } = keyed;
+    return { kind: "keyed", scope, key, event, ...(eventId !== undefined && { eventId }), payload };
+  }
+}
+
 function applyDirectInput(journal: Journal, command: Command, version: number): void {
   const { id, action, observation } = command;
   if (action === "cancel") {
@@ -98,27 +111,9 @@ function applyDirectInput(journal: Journal, command: Command, version: number): 
   if (observation) {
     journal.capture(id, { input: { kind: "observe", fact: observation }, at: Date.now() });
   }
-  if (action === "awakeable" && command.awakeable !== undefined) {
-    const token = command.awakeable.callbackToken ?? command.awakeable.awakeableId;
-    const { revision } = journal.read(id);
-    journal.commit(id, revision, {
-      input: { kind: "awake", token, payload: command.awakeable.payload },
-      at: Date.now(),
-    });
-  }
-  if (action === "keyed" && command.keyed !== undefined) {
-    const { revision } = journal.read(id);
-    journal.commit(id, revision, {
-      input: {
-        kind: "keyed",
-        scope: command.keyed.scope,
-        key: command.keyed.key,
-        event: command.keyed.event,
-        ...(command.keyed.eventId !== undefined && { eventId: command.keyed.eventId }),
-        payload: command.keyed.payload,
-      },
-      at: Date.now(),
-    });
+  const input = inputOf(command);
+  if (input !== undefined) {
+    journal.commit(id, journal.read(id).revision, { input, at: Date.now() });
   }
 }
 
@@ -137,7 +132,7 @@ async function execute(store: WorkflowStore, command: Command): Promise<unknown>
   if (audit.blockers.length > 0) {
     throw new Error("Drain the original workflows and make a new copy");
   }
-  const journal = reactions(store);
+  const journal = new ReactionStore(store);
   if (action === "list") {
     return journal.list();
   }
@@ -226,7 +221,7 @@ interface Fixture {
 
 async function simulateProgram(plan: ProgramPlan, fixture: Fixture): Promise<History> {
   using store = new WorkflowStore(":memory:");
-  const journal = reactions(store);
+  const journal = new ReactionStore(store);
   const run = "simulation";
   const draft = launch({ plan, input: fixture.subject, run }, "simulation");
   const providers: Record<string, ServiceLive> = {};
@@ -281,11 +276,8 @@ async function runOrdinary(
   changed: (run: string) => void,
   command: Command,
 ): Promise<unknown> {
-  if (command.action === "show" || command.action === "replay") {
-    return await execute(store, command);
-  }
   const result = await execute(store, command);
-  if (command.id && command.action !== "archive") {
+  if (command.id && !["show", "replay", "archive"].includes(command.action)) {
     changed(command.id);
     const { cut } = journal.read(command.id);
     if (cut.phase === "closed") {
@@ -296,4 +288,4 @@ async function runOrdinary(
 }
 
 export type { Command };
-export { execute, IDENTIFIER, preparePrograms, programs, runOrdinary, simulateProgram };
+export { IDENTIFIER, inputOf, preparePrograms, programs, runOrdinary, simulateProgram };

@@ -1,9 +1,6 @@
 import { expect, test } from "bun:test";
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { ofThisPlatform } from "@seatd/host/_platform-tests";
-import { createFlockPathLease } from "@seatd/host/darwin/flock-path-lease.adapter";
-import { createAbstractPathLease } from "@seatd/host/linux/abstract-path-lease.adapter";
-import type { PathLease } from "@seatd/host/path-lease.port";
 import { signalNumbersOf } from "@seatd/host/signal-numbers";
 import type { JsonObject } from "@seatd/protocol/json-value.types";
 import { CATALOG } from "../../drivers/claude-catalog.policy.ts";
@@ -14,14 +11,11 @@ import { submitSocketAction } from "../../stream/_stream-input.ts";
 import { catalogBody } from "../../stream/pipe-launch-profile.adapter.ts";
 import { nativeSession } from "../../stream/pipe-native-session.service.ts";
 import { openPipeStreamV2 } from "../../stream/pipe-stream.service.ts";
+import { platformLease } from "./_platform-lease.ts";
 import { launchJournal } from "./pipe-action-ledger.adapter.ts";
 import { boundIdentity } from "./pipe-sources.adapter.ts";
 
 function openStream(directory: string): ReturnType<typeof openPipeStreamV2> {
-  const pathLease = ofThisPlatform({
-    darwin: createFlockPathLease,
-    linux: (): PathLease => createAbstractPathLease({ prefix: "cutover-test-" }),
-  })();
   const signals = ofThisPlatform({ darwin: signalNumbersOf("darwin"), linux: signalNumbersOf("linux") });
   return openPipeStreamV2({
     directory,
@@ -33,7 +27,7 @@ function openStream(directory: string): ReturnType<typeof openPipeStreamV2> {
     cwd: "/",
     argv: ["/bin/cat"],
     signals,
-    pathLease,
+    pathLease: platformLease(),
     timer: SYSTEM_TIMER,
   });
 }

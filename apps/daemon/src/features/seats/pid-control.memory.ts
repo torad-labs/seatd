@@ -1,8 +1,8 @@
 import { createProcessSignalsMemory, type ProcessSignalsMemory } from "@seatd/host/process-signals.memory";
-import type { Delivery } from "@seatd/host/process-signals.port";
+import type { Delivery, PidOnly, Presence } from "@seatd/host/process-signals.port";
 import { parseProcessStart } from "@seatd/host/process-start";
 import type { SeatSignal } from "./seat.types.ts";
-import type { PidControl, PidIdentity, PidOnly, PidPresence, TreeStop } from "./seat-pipe.port.ts";
+import type { PidControl, PidIdentity, TreeStop } from "./seat-pipe.port.ts";
 import type { ScopeStopOutcome, SparedProcesses } from "./seat-scopes.port.ts";
 
 /** The start a process is named by, which this table always gave. */
@@ -74,7 +74,7 @@ export function createPidControlMemory(
     end: (pid: number): void => lives.end(pid),
     obscure: (pid: number): void => lives.obscure(pid),
     startOf: (pid: number): Promise<string | undefined> => Promise.resolve(lifeOf(pid)),
-    presenceOf: (target: PidIdentity | PidOnly): Promise<PidPresence> => {
+    presenceOf: (target: PidIdentity | PidOnly): Promise<Presence> => {
       if (target.start === undefined) {
         return Promise.resolve(lives.presenceOf({ pid: target.pid }));
       }

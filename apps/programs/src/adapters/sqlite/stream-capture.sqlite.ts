@@ -7,7 +7,7 @@ import type {
   StreamObservation,
 } from "../../run/stream-observer.adapter.ts";
 import { affectedByGap, routeStream } from "../../run/stream-routing.policy.ts";
-import type { reactions } from "./reactions.sqlite.ts";
+import type { ReactionStore } from "./reactions.sqlite.ts";
 import { writeCursor } from "./stream-cursor.sqlite.ts";
 import type { WorkflowStore } from "./workflows.sqlite.ts";
 
@@ -28,7 +28,7 @@ function cursorOf(obs: StreamObservation): number {
   return obs.cursor;
 }
 
-function append(journal: ReturnType<typeof reactions>, run: string, fact: Observation, at: number): boolean {
+function append(journal: ReactionStore, run: string, fact: Observation, at: number): boolean {
   try {
     journal.capture(run, { input: { kind: "observe", fact }, at });
     return true;
@@ -99,7 +99,7 @@ function captureStreamObservations(
   run: string,
   options: {
     readonly observations: readonly StreamObservation[];
-    readonly journal: ReturnType<typeof reactions>;
+    readonly journal: ReactionStore;
     readonly subject: string;
     readonly at: number;
   },
@@ -165,7 +165,7 @@ function captureStreamObservations(
 interface StreamBatch {
   readonly observations: readonly StreamObservation[];
   readonly cursorUpdate?: StreamCursorRecord;
-  readonly journal: ReturnType<typeof reactions>;
+  readonly journal: ReactionStore;
   readonly subject: string;
   readonly at: number;
 }

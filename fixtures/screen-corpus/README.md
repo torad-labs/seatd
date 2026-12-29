@@ -1,7 +1,7 @@
 # Screen corpus
 
 Six recorded PTY sessions at 80 by 24, and the screens @xterm/headless showed while they played. The screen engine's
-integration test (`packages/screen-engine/src/rio-screen.integration.test.ts`) feeds each recording through the real
+integration test (`packages/screen-engine/src/rio-screen-corpus.integration.test.ts`) feeds each recording through the real
 engine and compares its screen after every chunk with the frozen one.
 
 | Recording | Chunks | What it is |

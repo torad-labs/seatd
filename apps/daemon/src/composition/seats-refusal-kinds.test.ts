@@ -1,12 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import { SESSION_CAPABILITIES } from "#adapters/session-containment/seat-scopes.adapter.ts";
-import { launchOf } from "#features/seats/seat-pipe-launch.handler.ts";
+import { scopeNamed } from "#kernel/_seat-names.ts";
 import { parseAbsolutePath } from "#kernel/absolute-path.ts";
-import { CALLER_PID, SEAT, scopeNamed, started } from "./_pipe-seat-world.ts";
+import { CALLER_PID, SEAT } from "./_pipe-seat-world.ts";
+import { fieldsOf } from "./_refusal-lines.ts";
 import { createSeatWorld, type SeatWorld, spawnRequest, until } from "./_seat-world.ts";
-import { PROVIDER_TRUST } from "./_seat-world-parts.ts";
+import { builtInHarnesses, PROVIDER_TRUST } from "./_seat-world-parts.ts";
 import { DRAIN_DEADLINE_MS, NATURAL_EXIT, OLD_SCOPE } from "./_seats-fixtures.ts";
-import { harnessCatalogFrom } from "./harness-profile-config.ts";
 import { createSeatControlBridge } from "./seat-control-bridge.ts";
 
 /*
@@ -16,29 +16,16 @@ import { createSeatControlBridge } from "./seat-control-bridge.ts";
  * spawn asked to run is ever in a line.
  */
 
-const REFUSED = "a spawn was refused";
 const PIPE_SCOPE = scopeNamed("seatd-spawn-desk-1-0abc.scope");
 const OTHER_SCOPE = scopeNamed("seatd-spawn-desk-2-0def.scope");
 const ABOVE_EVERY_CEILING = 1_125_899_906_842_624;
 const LONG_NAME_BYTES = 4;
 const TOKEN = "carried-token";
 
-function fieldsOf(world: SeatWorld): readonly unknown[] {
-  return world.logger
-    .lines()
-    .filter((line) => line.message === REFUSED)
-    .map((line) => line.fields);
-}
-
 function bridgeOf(world: SeatWorld): ReturnType<typeof createSeatControlBridge> {
-  const catalog = harnessCatalogFrom(undefined);
-  if (!catalog.ok) {
-    throw new Error(catalog.error);
-  }
   return createSeatControlBridge({
     seats: world.seats,
-    config: { harnesses: catalog.value, trustSettings: PROVIDER_TRUST.settings, seatEnv: {} },
-    files: PROVIDER_TRUST.files,
+    config: { harnesses: builtInHarnesses(), trustSettings: PROVIDER_TRUST.settings, seatEnv: {} },
   });
 }
 
@@ -52,7 +39,6 @@ function startOf(seat: typeof SEAT, provider: string): Parameters<ReturnType<typ
     extraArgs: undefined,
     resumeSessionId: undefined,
     endpoint: undefined,
-    mode: "restart",
   };
 }
 
@@ -143,23 +129,6 @@ describe("the conflicts the log does not tell", () => {
     const restarted = await bridge.start(startOf(SEAT, "claude"));
     expect(held).toMatchObject({ ok: false, error: { kind: "alreadyLive" } });
     expect(restarted.ok).toBe(true);
-    expect(fieldsOf(world)).toEqual([]);
-  });
-
-  test("a registration again of the process still run as the seat, under its token and in its scope", async () => {
-    const world = createSeatWorld({ isCapping: true });
-    const seat = await started(world);
-    const adopt = { pid: CALLER_PID, scope: seat.scope, token: seat.plan.token };
-    const args = {
-      seat: SEAT,
-      provider: "/usr/bin/claude",
-      workDir: "/srv/seatd",
-      extraArgs: [],
-      adopt,
-      hostSession: undefined,
-    };
-    const answered = await launchOf(world.seats.pipes, args, { seat: SEAT, requester: { kind: "host" } });
-    expect(answered.ok).toBe(true);
     expect(fieldsOf(world)).toEqual([]);
   });
 });

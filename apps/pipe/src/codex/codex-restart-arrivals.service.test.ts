@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { controlLine, findControlReply } from "../acp/_acp-fake.ts";
+import { controlLine } from "../acp/_acp-fake.ts";
 import { waitUntil } from "../acp/_acp-wait.ts";
 import type { JsonRecord } from "../acp/acp.types.ts";
 import {
@@ -21,6 +21,7 @@ import {
   lastCodex,
   openRestartWorld,
   type RestartWorld,
+  repliesTo,
 } from "./_codex-restart-world.ts";
 import { gate } from "./_codex-send-now-world.ts";
 
@@ -33,10 +34,6 @@ const A_WHILE_MS = 5;
 
 function message(text: string): JsonRecord {
   return { type: "user", uuid: `u-${text}`, message: { role: "user", content: text } };
-}
-
-function repliesTo(world: RestartWorld, id: string): readonly JsonRecord[] {
-  return world.emitted.filter((line) => findControlReply([line], id) !== undefined);
 }
 
 function resultsOf(world: RestartWorld): readonly (readonly unknown[])[] {

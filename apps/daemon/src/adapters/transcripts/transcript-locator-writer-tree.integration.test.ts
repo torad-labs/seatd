@@ -1,12 +1,8 @@
 import { expect, test } from "bun:test";
 import { linkSync, mkdirSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { seatNamed } from "#kernel/_seat-names.ts";
 import { hostFacts, processScopeFixture } from "./_process-scope-fixtures.ts";
-import {
-  adapterFor,
-  ROLLOUTS_BESIDE_CODEX,
-  seatNamed,
-  withAsyncHome,
-} from "./_transcript-locator-fixtures.ts";
+import { adapterFor, ROLLOUTS_BESIDE_CODEX, withAsyncHome } from "./_transcript-locator-fixtures.ts";
 import { PROCESS_START_MS } from "./_transcript-moments.ts";
 import { codexRoot, holdRollouts, writeRollout } from "./_transcript-rollouts.ts";
 

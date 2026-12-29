@@ -5,7 +5,6 @@ import { key, label, only, seatReference } from "./fleet-fields.ts";
 import type { JsonObject, JsonValue } from "./json-value.types.ts";
 import {
   attempt,
-  episode,
   type LaunchStatus,
   launchFields,
   launchPlaced,
@@ -16,6 +15,7 @@ import type { ManagedRestore } from "./managed-restore.types.ts";
 import { readPipeAction } from "./pipe-actions.ts";
 import type { ActionReceipt, PipeAction } from "./pipe-actions.types.ts";
 import { malformed, ok, type ParseResult } from "./protocol-result.ts";
+import { isSeatEpisodeId } from "./seat-episode-id.ts";
 import { isTerminalTurn, type TerminalTurnReading } from "./terminal-turn.ts";
 import { isPositiveSafePid, isProcStart } from "./verb-seat-process-check.ts";
 import { type BindingMode, type RealmRefusal, readRealmRefusal } from "./verb-spec.ts";
@@ -189,7 +189,7 @@ function peerAuthority(row: JsonObject): boolean {
 }
 function isRequest(row: JsonObject): row is JsonObject & ManagedRequest {
   const named = word(row.launchKey);
-  const fenced = named && episode(row.episode);
+  const fenced = named && isSeatEpisodeId(row.episode);
   const base = ["op", "launchKey", "episode"];
   const work = ["op", "id", "attempt", "episode"];
   switch (row.op) {
@@ -200,7 +200,7 @@ function isRequest(row: JsonObject): row is JsonObject & ManagedRequest {
     case "inspect":
       return only(row, ["op", "launchKey"]) && named;
     case "lineage":
-      return only(row, ["op", "episode"]) && episode(row.episode);
+      return only(row, ["op", "episode"]) && isSeatEpisodeId(row.episode);
     case "identifyEpisode":
       return only(row, ["op", "token"]) && word(row.token);
     case "terminalTurn":
@@ -226,10 +226,15 @@ function isRequest(row: JsonObject): row is JsonObject & ManagedRequest {
         label(row.criteria)
       );
     case "report":
-      return only(row, [...work, "artifact"]) && attempt(row) && episode(row.episode) && label(row.artifact);
+      return (
+        only(row, [...work, "artifact"]) &&
+        attempt(row) &&
+        isSeatEpisodeId(row.episode) &&
+        label(row.artifact)
+      );
     case "cancel":
     case "archive":
-      return only(row, work) && attempt(row) && episode(row.episode);
+      return only(row, work) && attempt(row) && isSeatEpisodeId(row.episode);
     default:
       return false;
   }
@@ -262,9 +267,9 @@ function isReply<K extends Op>(op: K, row: JsonObject): row is JsonObject & Mana
     case "progress":
       return launchReply(row);
     case "identifyEpisode":
-      return seatReference(row.seat) && episode(row.episode);
+      return seatReference(row.seat) && isSeatEpisodeId(row.episode);
     case "lineage":
-      return seatReference(row.seat) && episode(row.episode) && episode(row.origin);
+      return seatReference(row.seat) && isSeatEpisodeId(row.episode) && isSeatEpisodeId(row.origin);
     case "action":
     case "lookup":
       return (op === "lookup" && row.receipt === null) || isActionReceipt(row.receipt);

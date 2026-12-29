@@ -8,7 +8,7 @@ import { type Ending, type Shape, sceneThat } from "./_acp-scene-leftovers-fixtu
  * What a scene's command leaves running when the scene fails, or its test outlasts its timeout (Bun then moves on and
  * never runs the test's `finally`). A scene ends what it started: the shell, and the group the shell leads, whatever
  * of it still runs, whether the shell waits for the job it started, ended and left it, or is held unreaped by a
- * parent that never looks (`_acp-launch-witness-scene.ts`, `_acp-earlier-arrival-scene.ts`).
+ * parent that never looks (`_acp-launch-witness-scene.ts`, `_acp-never-reaping-shell.ts`).
  *
  * Each case runs a `bun test` of its own over a file written into a folder of its own, as the check runs the suite,
  * whose one scene leaves a loop that ignores TERM running. The loop says its pid. Once the run is over the case

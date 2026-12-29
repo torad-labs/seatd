@@ -4,7 +4,7 @@ import { ok, type ParseResult } from "./protocol-result.ts";
 import type { ResizeResult } from "./verb-results-seat-input.ts";
 import { readResizeResult } from "./verb-results-seat-input.ts";
 import { readAttachAck } from "./verb-results-streams.ts";
-import type { VerbSpec } from "./verb-spec.ts";
+import { CORE_VERB_ACCESS, type VerbSpec } from "./verb-spec.ts";
 import { parseResize, type RawGridArguments } from "./verbs-seat-input.ts";
 import { type AttachArguments, parseViewportStream } from "./verbs-streams.ts";
 
@@ -37,29 +37,17 @@ function parseWatchResize(args: JsonObject | undefined): ParseResult<WatchResize
 }
 
 const WATCH_VERB: VerbSpec<AttachArguments, AttachAck> = {
-  access: {
-    callers: "everyone",
-    attach: "ownSeat",
-    web: "watch",
-    mode: "observe",
-    targetRelations: ["self", "owned-child", "granted"],
-  },
+  access: CORE_VERB_ACCESS.observeOwn,
   waits: false,
   targetArgument: "seat",
   capability: WATCH_CAPABILITY,
-  addedCapabilities: [{ capability: WATCH_CAPABILITY, place: CAPABILITY_PLACE, optIn: undefined }],
+  addedCapabilities: [{ capability: WATCH_CAPABILITY, place: CAPABILITY_PLACE }],
   parseArguments: parseWatch,
   readResult: readAttachAck,
 };
 
 const WATCH_RESIZE_VERB: VerbSpec<WatchResizeArguments, ResizeResult> = {
-  access: {
-    callers: "everyone",
-    attach: "ownSeat",
-    web: "watch",
-    mode: "observe",
-    targetRelations: ["self", "owned-child", "granted"],
-  },
+  access: CORE_VERB_ACCESS.observeOwn,
   waits: false,
   targetArgument: "seat",
   capability: WATCH_CAPABILITY,

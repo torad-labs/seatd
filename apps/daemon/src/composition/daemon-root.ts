@@ -1,25 +1,20 @@
 import { createHarnessProfilesFile } from "#adapters/host-files/harness-profiles-file.adapter.ts";
-import type { ProcessObserver } from "#adapters/transcripts/process-observation.adapter.ts";
 import type { DaemonService } from "#features/daemon/daemon.service.ts";
 import type { ShutdownSignals } from "#features/daemon/shutdown-signals.port.ts";
 import type { InboxFolder } from "#features/messaging/inbox-folder.port.ts";
 import type { InboxListener } from "#features/messaging/inbox-listener.port.ts";
 import type { InboxRuntime } from "#features/messaging/inbox-runtime.service.ts";
-import type { ScreenEngineFactory } from "#features/screen/screen-engine-factory.port.ts";
-import type { SeatLauncher } from "#features/seats/seat-launcher.port.ts";
-import type { TerminalHolder } from "#features/seats/terminal-holder.port.ts";
-import type { Clock } from "#kernel/clock.port.ts";
-import type { Logger } from "#kernel/logger.port.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import type { AttemptLimits, DaemonExtensions } from "./compiled-extensions.ts";
-import {
-  type Containment,
-  type ContainmentParts,
-  containmentOf,
-  resolveContainmentHost,
-} from "./containment.ts";
+import { type ContainmentParts, containmentOf, resolveContainmentHost } from "./containment.ts";
 import { daemonLifecycleOf } from "./daemon-background.ts";
-import { buildBase, createDaemonSlot, type DaemonSlot, type RootBase, type RootHost } from "./daemon-base.ts";
+import {
+  type BaseEdges,
+  buildBase,
+  createDaemonSlot,
+  type DaemonSlot,
+  type RootBase,
+} from "./daemon-base.ts";
 import type { DaemonConfig } from "./daemon-config.ts";
 import { buildFleet, type FleetGraph } from "./daemon-fleet.ts";
 import { buildGroups } from "./daemon-groups.ts";
@@ -40,9 +35,6 @@ import { profilesCheckWithSwitches, reloadWithMaps, switchSourceFor } from "./mo
 import { buildRecovery } from "./recovery-wiring.ts";
 import { type RootExitCode, refusedExitOf } from "./root-lease.ts";
 
-type LauncherFactory = () => SeatLauncher;
-type HolderFactory = () => TerminalHolder;
-
 function withLiveHarnesses(config: DaemonConfig, harnesses: LiveHarnesses): DaemonConfig {
   return { ...config, harnesses: harnesses.catalog, trustSettings: harnesses.trustSettings };
 }
@@ -61,9 +53,7 @@ function signalsWithReload(options: {
   const signals = signalsOf(parts.signals, stack);
   signals.onReload((): Promise<void> => {
     options.seatsGraph.seats.isolation?.reload();
-    return reloadWithMaps(() => reloadHarnessProfiles(harnesses, base.logger), switches, {
-      logger: base.logger,
-    });
+    return reloadWithMaps(() => reloadHarnessProfiles(harnesses, base.logger), switches, base.logger);
   });
   return signals;
 }
@@ -86,26 +76,6 @@ function inboxForRoot(options: {
     bootId: parts.bootId,
     inboxListener: parts.inboxListener,
     inboxFolder: parts.inboxFolder,
-  });
-}
-
-/** The seats graph, its pipe seats' model switches the source's. */
-function seatsForRoot(options: {
-  readonly config: DaemonConfig;
-  readonly base: RootBase;
-  readonly containment: Containment;
-  readonly parts: DaemonRootParts;
-  readonly extensions: DaemonExtensions;
-  readonly switches: ModelSwitchSource;
-}): SeatsGraph {
-  const { config, base, containment, parts, extensions, switches } = options;
-  return buildSeats({
-    config,
-    base,
-    containment,
-    edges: parts,
-    episodes: extensions.episodes,
-    modelSwitches: switches,
   });
 }
 
@@ -136,7 +106,7 @@ async function buildRoot(
   const containment = containmentOf(config, { ...base, parts, plan });
   const daemon: DaemonSlot = createDaemonSlot();
   const { extensions, ...supervision } = supervisionOf(base, { config, parts, stack, containment, daemon });
-  const seatsGraph = seatsForRoot({ config, base, containment, parts, extensions, switches });
+  const seatsGraph = buildSeats({ config, base, containment, edges: parts, modelSwitches: switches });
   const signals = signalsWithReload({ config, harnesses, switches, base, parts, stack, seatsGraph });
   const { transcriptHomeDir } = parts;
   const fleet = buildFleet({ ...supervision, config, base, seatsGraph, daemon, transcriptHomeDir, stack });
@@ -159,7 +129,7 @@ async function buildRoot(
   );
   const resumeDrained = buildRecovery({ base, config, daemon, fleet, seatsGraph, signals }, stack);
   const { pending } = resumeDrained;
-  resumeDrained.pending = (): Promise<void> => supervision.recoverManaged().then(() => pending?.());
+  resumeDrained.pending = (): Promise<void> => supervision.recoverManaged().then(() => pending());
   const lifecycle = daemonLifecycleOf({ base, fleet, daemon, inbox, resumeDrained, stack });
   const service = buildDaemon({
     config,
@@ -199,21 +169,13 @@ interface DaemonRoot extends AsyncDisposable {
   unfinished(): UnfinishedSteps;
 }
 
-interface DaemonRootParts extends ContainmentParts {
+interface DaemonRootParts extends ContainmentParts, BaseEdges {
   programs?(root: string): {
     wrap(wire: Bun.SocketHandler<undefined>): Bun.SocketHandler<undefined>;
     prepare(socketPath: string): Promise<Disposable & { start(): Disposable }>;
   };
-  readonly host: RootHost;
-  readonly processObserver?: ProcessObserver | undefined;
   readonly bootId?: string;
-  readonly clock?: Clock;
-  readonly launcher?: LauncherFactory;
-  readonly holder?: HolderFactory;
-  readonly screenEngines?: ScreenEngineFactory;
-  readonly storage?: "sqlite" | "memory";
   readonly signals?: ShutdownSignals;
-  readonly logger?: Logger;
   readonly transcriptHomeDir?: string;
   readonly extensions?: DaemonExtensions;
   readonly taskSignalStallMs?: number;

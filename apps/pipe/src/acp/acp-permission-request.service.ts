@@ -1,13 +1,12 @@
+import { messageOf } from "@seatd/protocol/thrown-error";
 import { openCard } from "./acp-card-close.service.ts";
-import { permissionInputKey } from "./acp-card-decision.policy.ts";
 import { canUseToolRequest } from "./acp-control-frames.policy.ts";
 import { DESKTOP_REFUSED } from "./acp-desktop-approval.service.ts";
 import { checkWithDesktop, desktopServerOf, endHookCalls } from "./acp-desktop-check.service.ts";
 import { desktopCallKey } from "./acp-desktop-grants.service.ts";
 import { type HookVerdict, NO_VERDICT } from "./acp-desktop-hooks.policy.ts";
 import { tellSessionState } from "./acp-desktop-state.service.ts";
-import { describeError } from "./acp-error.policy.ts";
-import { recordField, stringField } from "./acp-json.policy.ts";
+import { canonicalJsonOf, recordField, stringField } from "./acp-json.policy.ts";
 import { START_SESSION } from "./acp-launch-rules.policy.ts";
 import { canUseToolMcpMetadataOf } from "./acp-mcp-cards.policy.ts";
 import type { LiveSession } from "./acp-open.service.ts";
@@ -149,9 +148,9 @@ function checkThenDecide(
       }
     },
     (error: unknown) => {
-      state.deps.log(`seatd-pipe: Desktop could not be asked about ${name}: ${describeError(error)}`);
+      state.deps.log(`seatd-pipe: Desktop could not be asked about ${name}: ${messageOf(error)}`);
       if (state.waitingAsks.delete(waiting)) {
-        live.connection.refuse(ask.id, describeError(error));
+        live.connection.refuse(ask.id, messageOf(error));
       }
     },
   );
@@ -218,7 +217,7 @@ function askDesktop(
     kind: "permission",
     callId: ask.id,
     subagent: ask.subagent,
-    inputKey: permissionInputKey(card.input),
+    inputKey: canonicalJsonOf(card.input),
     toolUseId,
     desktopCallKey: callKey,
     desktopInput: checked?.input,

@@ -1,4 +1,4 @@
-import { describeError } from "../acp/acp-error.policy.ts";
+import { messageOf } from "@seatd/protocol/thrown-error";
 import type { CodexLineState, CodexState, LiveCodex } from "./codex.types.ts";
 import { withdrawTurnAsks } from "./codex-asks.service.ts";
 import type { StartedTurn } from "./codex-running-turn.policy.ts";
@@ -23,8 +23,7 @@ import { noteStopRefused } from "./codex-turn-completion.service.ts";
  *   ends with the turn (`endActiveTurn`). Desktop is told the turn's end as Codex gave it, its error included.
  * - Codex dies first: the turn ends failed with Codex's exit as its reason (`endTurnAsLost`), and the owed stop with it.
  * - A Send now's stop is withdrawn with its message (`codex-stop.service.ts`); a Stop is not withdrawn.
- * - Codex stays alive and never says `turn/started`: the stop stays owed and the turn runs on, as before this rule,
- *   when the one stop sent early was refused and changed nothing.
+ * - Codex stays alive and never says `turn/started`: the stop stays owed and the turn runs on.
  *
  * Once sent, Codex refuses a stop only for a turn it is no longer running (codex-cli 0.170.0 refuses one for a turn
  * already ended): the turn ended between `turn/started` and the stop, whichever of the refusal and Codex's
@@ -98,7 +97,7 @@ function sendOwedStop(state: CodexLineState, live: LiveCodex): void {
     inFlight?.sentNowAhead.clear();
   }
   interruptStartedTurn(state, live, { threadId: live.threadId, turn }).catch((error: unknown) => {
-    state.deps.log(`seatd-pipe --codex: turn/interrupt request failed: ${describeError(error)}`);
+    state.deps.log(`seatd-pipe --codex: turn/interrupt request failed: ${messageOf(error)}`);
   });
 }
 

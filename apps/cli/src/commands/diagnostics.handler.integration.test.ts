@@ -1,6 +1,7 @@
-import { afterAll, expect, test } from "bun:test";
-import type { Output } from "../cli/cli-environment.types.ts";
+import { expect, test } from "bun:test";
 import { runSeatd } from "../cli/seatd-run.service.ts";
+import { rootMaker } from "./_diagnostics-fixtures.ts";
+import { sink } from "./_messaging-run-fixtures.ts";
 
 /**
  * `doctor` against real files in a root folder this test makes, with no daemon listening. What it reports
@@ -10,19 +11,7 @@ import { runSeatd } from "../cli/seatd-run.service.ts";
 /** Both a failed diagnostic and a refused command exit 4. */
 const REFUSED_EXIT = 4;
 
-// Integration tests run side by side, so a root folder is removed once every test is done with its own.
-const roots: string[] = [];
-
-afterAll(async () => {
-  await Promise.all(roots.splice(0).map((root) => Bun.spawn(["rm", "-rf", root]).exited));
-});
-
-async function newRoot(): Promise<string> {
-  const root = `${Bun.env.TMPDIR ?? "/tmp"}/seatd-doctor-${crypto.randomUUID()}`;
-  await Bun.spawn(["mkdir", "-p", root]).exited;
-  roots.push(root);
-  return root;
-}
+const newRoot = rootMaker("sd-doctor");
 
 interface Run {
   readonly exitCode: number;
@@ -36,16 +25,7 @@ async function runCommand(input: {
   readonly isJson: boolean;
   readonly env?: Readonly<Record<string, string>>;
 }): Promise<Run> {
-  const out: string[] = [];
-  const err: string[] = [];
-  const output: Output = {
-    out: (line: string): void => {
-      out.push(line);
-    },
-    err: (line: string): void => {
-      err.push(line);
-    },
-  };
+  const { out, err, output } = sink();
   const argv = [input.command, "--root", input.root];
   if (input.isJson) {
     argv.push("--json");

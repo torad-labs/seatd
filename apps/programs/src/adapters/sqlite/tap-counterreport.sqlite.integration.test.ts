@@ -7,7 +7,7 @@ import { SqliteSignalStore } from "@seatd/signals/sqlite";
 import type { TapDeltaPage } from "@seatd/signals/types";
 import type { Binding, Cut, Input } from "../../run/reactions.types.ts";
 import { storeDirectory } from "./_tap.ts";
-import { reactions } from "./reactions.sqlite.ts";
+import { ReactionStore } from "./reactions.sqlite.ts";
 import { Taps } from "./taps.sqlite.ts";
 import { WorkflowStore } from "./workflows.sqlite.ts";
 
@@ -97,7 +97,7 @@ function begin(store: WorkflowStore): (input: Input) => Cut {
       overrides: [{ fromChoice: 2, mode: "model", checkpoint: "withheld", learning: false }],
     },
   });
-  const journal = reactions(store);
+  const journal = new ReactionStore(store);
   journal.admit(
     {
       principal: "host",

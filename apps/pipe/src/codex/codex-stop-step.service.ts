@@ -1,5 +1,5 @@
+import { messageOf } from "@seatd/protocol/thrown-error";
 import type { JsonRecord } from "../acp/acp.types.ts";
-import { describeError } from "../acp/acp-error.policy.ts";
 import type { CodexLineState, CodexState, LiveCodex } from "./codex.types.ts";
 import { putToPerson, withdrawQuestion } from "./codex-asks.service.ts";
 import { stopAgentTurn, stopRunningTurn } from "./codex-interrupt.service.ts";
@@ -127,7 +127,7 @@ function stopStep(
           state.deps.log(`seatd-pipe: stop_task: ${why}`);
         }
       },
-      (error: unknown) => state.deps.log(`seatd-pipe: stop_task: ${describeError(error)}`),
+      (error: unknown) => state.deps.log(`seatd-pipe: stop_task: ${messageOf(error)}`),
     );
   }
   answerCodexStop(state, live, { requestId, why: ASKING });

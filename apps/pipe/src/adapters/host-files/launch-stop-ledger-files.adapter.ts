@@ -91,5 +91,4 @@ function forgetLaunchesSync(dir: string, tokens: readonly string[]): void {
   }
 }
 
-export type { LedgerEntry };
 export { forgetLaunchesSync, isInLedgerSync, listLedgerDisputesSync, removeFromLedgerSync, writeLedgerSync };

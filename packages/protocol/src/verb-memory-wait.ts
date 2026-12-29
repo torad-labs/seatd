@@ -1,4 +1,4 @@
-import { argumentsOf, rawField } from "./field-readers.ts";
+import { argumentsOf } from "./field-readers.ts";
 import type { JsonObject, JsonValue } from "./json-value.types.ts";
 import { malformed, ok, type ParseResult } from "./protocol-result.ts";
 import {
@@ -40,8 +40,8 @@ function levelBytes(value: JsonValue, key: string): ParseResult<number> {
 }
 
 function parseLevel(fields: JsonObject): ParseResult<MemoryLevel> {
-  const below = rawField(fields, BELOW);
-  const atLeast = rawField(fields, AT_LEAST);
+  const below = fields[BELOW];
+  const atLeast = fields[AT_LEAST];
   if (below !== undefined && atLeast === undefined) {
     const bytes = levelBytes(below, BELOW);
     if (!bytes.ok) {
@@ -146,7 +146,7 @@ export const MEMORY_WAIT_VERB: VerbSpec<MemoryWaitArguments, MemoryWaitResult, t
   waits: true,
   targetArgument: undefined,
   capability: MEMORY_WAIT_CAPABILITY,
-  addedCapabilities: [{ capability: MEMORY_WAIT_CAPABILITY, place: MEMORY_WAIT_PLACE, optIn: undefined }],
+  addedCapabilities: [{ capability: MEMORY_WAIT_CAPABILITY, place: MEMORY_WAIT_PLACE }],
   parseArguments: parseMemoryWait,
   readResult: readMemoryWaitResult,
 };

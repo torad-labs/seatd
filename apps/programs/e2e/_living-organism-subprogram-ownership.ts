@@ -1,4 +1,4 @@
-import { type Controller, cap, type Handles, on, program, reduce, scope, spec } from "@seatd/program";
+import { type Controller, type cap, type Handles, on, program, reduce, type scope } from "@seatd/program";
 import { SUBPROGRAM_OPERATIONS } from "@seatd/program/capabilities";
 import { expr } from "@seatd/program/expr";
 import { compileProgram, type ProgramPlan, type Source } from "@seatd/program/reactions";
@@ -33,27 +33,21 @@ function fullSubEffectsOf(capId: string): NonNullable<Source["effects"]> {
   };
 }
 
-function buildParkedTargetPlan(
-  home: string,
-  options: { readonly peerScript: string; readonly name: string; readonly timeoutMs?: number },
-): ProgramPlan {
-  const { name, peerScript } = options;
-  const worker = cap.program("worker", {
-    cmd: [process.execPath, peerScript, "shared-worker"],
-    cwd: home,
-    io: "jsonl",
-    actions: { step: { input: {}, outcomes: { stepDone: { worker: "string" } } } },
-  });
-  const control = scope.keyed("targetControl", {
-    keyField: "cmd",
-    policy: "replace-by-key",
-    events: ["releaseTarget"],
-  });
+function buildParkedTargetPlan(options: {
+  readonly name: string;
+  readonly worker: ReturnType<typeof cap.program>;
+  readonly control: ReturnType<typeof scope.keyed>;
+  readonly timeoutMs: number;
+}): ProgramPlan {
+  const { control, name, timeoutMs, worker } = options;
   return compileProgram(
     program({
       name,
+      limit: 4,
+      timeoutMs,
       caps: [worker],
       scopes: [control],
+      awakeables: { releaseTarget: { cmd: "string" } },
       initial: { isReleased: false },
       reducers: [
         reduce(
@@ -78,21 +72,6 @@ function buildParkedTargetPlan(
         on({ id: "finish", when: "releaseTarget" }, ({ request }) => request("worker.step", {})),
       ],
     }),
-    {
-      action: "worker.step",
-      timeoutMs: options.timeoutMs ?? OWNER_LEAF_TIMEOUT_MS,
-      caps: [worker.declaration],
-      scopes: [control],
-      contract: spec({
-        scope: name,
-        limit: 4,
-        proof: "stepDone",
-        awakeables: { releaseTarget: { cmd: "string" } },
-        effects: {
-          "worker.step": { cap: "worker", input: {}, outcomes: { stepDone: { worker: "string" } } },
-        },
-      }),
-    },
   );
 }
 
@@ -165,38 +144,15 @@ function buildHijackStepMatch(
   return match(branches);
 }
 
+function nextStepOn(id: string, when: string): ReturnType<typeof reduce> {
+  return reduce({ id, when }, {}, { compute: { idx: expr.add(expr.state("idx"), expr.lit(1)) } });
+}
+
 function buildAttackerReducers(hasGrandchild: boolean): ReturnType<typeof reduce>[] {
   const reducers = [
-    reduce(
-      { id: "r-spawn-fail", when: "loopSpawnFailed" },
-      {},
-      {
-        compute: {
-          idx: expr.add(expr.state("idx"), expr.lit(1)),
-          spawnFails: expr.add(expr.state("spawnFails"), expr.lit(1)),
-        },
-      },
-    ),
-    reduce(
-      { id: "r-cancel-fail", when: "loopCancelFailed" },
-      {},
-      {
-        compute: {
-          idx: expr.add(expr.state("idx"), expr.lit(1)),
-          cancelFails: expr.add(expr.state("cancelFails"), expr.lit(1)),
-        },
-      },
-    ),
-    reduce(
-      { id: "r-run-fail", when: "subprogramFailed" },
-      {},
-      {
-        compute: {
-          idx: expr.add(expr.state("idx"), expr.lit(1)),
-          runFails: expr.add(expr.state("runFails"), expr.lit(1)),
-        },
-      },
-    ),
+    nextStepOn("r-spawn-fail", "loopSpawnFailed"),
+    nextStepOn("r-cancel-fail", "loopCancelFailed"),
+    nextStepOn("r-run-fail", "subprogramFailed"),
   ];
   if (hasGrandchild) {
     reducers.push(reduce({ id: "r-grand", when: "grandDone" }, { grandId: "child" }));
@@ -259,7 +215,7 @@ function buildAttackerSource(options: {
     name,
     limit: 16,
     timeoutMs,
-    initial: { idx: 0, spawnFails: 0, cancelFails: 0, runFails: 0, grandId: "" },
+    initial: { idx: 0, grandId: "" },
     ...(grandSource !== undefined && {
       effects: {
         grandHijack: {

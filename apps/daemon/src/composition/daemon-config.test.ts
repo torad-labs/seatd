@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
+import { absolute } from "#kernel/_seat-names.ts";
 import {
-  absolute,
   DAEMON_PID,
   DEFAULT_SEATS,
   type EnvEntry,
@@ -173,15 +173,6 @@ test("provider trust paths must be canonical, with openclaw required for the loc
   }
 });
 
-const CUSTOM_TIMINGS = {
-  notificationTimeoutMs: 30_000,
-  waitMs: 10_000,
-  pasteConfirmWindowMs: 240_000,
-  modalHoldWindowMs: 60_000,
-  inputWaitWindowMs: 120_000,
-  draftWaitWindowMs: 5000,
-};
-
 test("execution policy sets the default denylist, not the caller's tooling paths; explicit overrides win", () => {
   const path = "/home/tester/.local/bin:/usr/bin";
   const base = ["LD_*", "DYLD_*", "BASH_FUNC_*"];
@@ -208,6 +199,7 @@ test("execution policy sets the default denylist, not the caller's tooling paths
     expect(droppedEnvironmentDenylistDefaultsOf(config.seatLimits.envDenylist), label).toEqual(dropped);
   }
 });
+
 test("watchdog, submit and delivery windows are settings with a 15 second watchdog minimum", () => {
   const config = load(
     ["HOME", "/home/tester"],
@@ -218,12 +210,14 @@ test("watchdog, submit and delivery windows are settings with a 15 second watchd
     ["SEATD_INPUT_WAIT_WINDOW_MS", "120000"],
     ["SEATD_DRAFT_WAIT_WINDOW_MS", "5000"],
   );
-  expect(config.notificationTimeoutMs).toBe(CUSTOM_TIMINGS.notificationTimeoutMs);
-  expect(config.submitLimits.waitMs).toBe(CUSTOM_TIMINGS.waitMs);
-  expect(config.pasteConfirmWindowMs).toBe(CUSTOM_TIMINGS.pasteConfirmWindowMs);
-  expect(config.modalHoldWindowMs).toBe(CUSTOM_TIMINGS.modalHoldWindowMs);
-  expect(config.inputWaitWindowMs).toBe(CUSTOM_TIMINGS.inputWaitWindowMs);
-  expect(config.draftWaitWindowMs).toBe(CUSTOM_TIMINGS.draftWaitWindowMs);
+  expect(config).toMatchObject({
+    notificationTimeoutMs: 30_000,
+    submitLimits: { waitMs: 10_000 },
+    pasteConfirmWindowMs: 240_000,
+    modalHoldWindowMs: 60_000,
+    inputWaitWindowMs: 120_000,
+    draftWaitWindowMs: 5000,
+  });
   expect(() => load(["HOME", "/h"], ["SEATD_WATCHDOG_TIMEOUT_MS", "4000"])).toThrow(
     "SEATD_WATCHDOG_TIMEOUT_MS",
   );

@@ -2,7 +2,7 @@ import type { DeliveryOutcome, ScopedSeatEvent, ScopedWantedKind, SeatEvent } fr
 
 /**
  * One consumer of a seat's events. A connection in `server/` implements it, and owns the queue and
- * the socket behind it (05-ports.md, Events).
+ * the socket behind it.
  *
  * `shouldReceiveOutput` separates the two kinds of consumer the legacy has: an attach observer
  * receives the output bytes, a subscriber receives only the event kinds

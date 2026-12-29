@@ -1,4 +1,5 @@
 import { fstatSync } from "node:fs";
+import { parseObject } from "./transcript.policy.ts";
 import { NEWLINE_BYTE, readRange, withDescriptor } from "./transcript-bytes.adapter.ts";
 import { extractAssistantText } from "./turn-extraction.policy.ts";
 
@@ -20,24 +21,11 @@ const utf8 = new TextDecoder();
 
 /** The assistant's text on one line of a transcript; undefined for a blank line, one that is not JSON, or no assistant text. */
 function assistantTextOfLine(line: string): string | undefined {
-  const raw = line.trim();
-  if (raw.length === 0) {
+  const record = parseObject(line.trim());
+  if (record === undefined) {
     return undefined;
   }
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(raw);
-  } catch (error) {
-    if (error instanceof SyntaxError) {
-      return undefined;
-    }
-    throw error;
-  }
-  const assistantText = extractAssistantText(parsed);
-  if (assistantText !== undefined && assistantText.trim().length > 0) {
-    return assistantText;
-  }
-  return undefined;
+  return extractAssistantText(record);
 }
 
 /** The newest assistant text among the lines of the file's last `window` bytes. */

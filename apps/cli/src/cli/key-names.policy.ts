@@ -1,7 +1,6 @@
 /**
- * Key names for `sendKey`, in the tmux spelling the fleet's `key` verb took, and the bytes a keyboard
- * would send for each. A seat's terminal is a PTY, so a key is the bytes a keyboard sends and nothing
- * else.
+ * Key names for `sendKey`, in tmux's spelling, and the bytes a keyboard would send for each. A seat's
+ * terminal is a PTY, so a key is the bytes a keyboard sends and nothing else.
  */
 
 const ESCAPE = "\u001b";
@@ -97,8 +96,8 @@ export function keyBytes(name: string): string | undefined {
 }
 
 /**
- * What `sendKey` writes: the key, then Enter, because the key answers a prompt. The fleet's `key` verb
- * did the same, and a key that is itself Enter is not followed by a second one.
+ * What `sendKey` writes: the key, then Enter, because the key answers a prompt. A key that is itself
+ * Enter is not followed by a second one.
  */
 export function keystrokesFor(name: string): string | undefined {
   const bytes = keyBytes(name);

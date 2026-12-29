@@ -1,13 +1,4 @@
-import {
-  chmodSync,
-  lstatSync,
-  mkdirSync,
-  mkdtempSync,
-  readdirSync,
-  realpathSync,
-  rmSync,
-  unlinkSync,
-} from "node:fs";
+import { lstatSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync } from "node:fs";
 import { replacePrivateFile } from "@seatd/host/files/private-file";
 import { journalSegmentsOf, segmentAt } from "@seatd/protocol/pipe-journal-segments";
 import { MAX_PIPE_V2_LINE_BYTES, parsePipeStreamV2Line } from "@seatd/protocol/pipe-stream";
@@ -37,21 +28,6 @@ function verifyRoot(root: string): string {
     }
   }
   return path;
-}
-
-function removeSocket(path: string): void {
-  const stat = lstatSync(path, { throwIfNoEntry: false });
-  if (stat === undefined) {
-    return;
-  }
-  if (!stat.isSocket() || stat.uid !== process.getuid?.()) {
-    throw new Error("not our workflow socket");
-  }
-  unlinkSync(path);
-}
-
-function sealSocket(path: string): void {
-  chmodSync(path, PRIVATE_FILE);
 }
 
 function publish(path: string, text: string): void {
@@ -125,13 +101,4 @@ function replayDirectory(): Disposable & { path: string } {
 }
 
 export type { Captured };
-export {
-  privateProgramRoot,
-  publish,
-  readFrames,
-  removeSocket,
-  replayDirectory,
-  sealSocket,
-  verifyRoot,
-  WINDOW,
-};
+export { privateProgramRoot, publish, readFrames, replayDirectory, verifyRoot, WINDOW };

@@ -4,8 +4,8 @@ import type { JsonObject } from "./json-value.types.ts";
 import { INBOX_STATUS_VERB, type InboxStatusResult, inboxStatusJson } from "./verb-inbox-status.ts";
 
 /*
- * `inboxStatus` on the wire (35-durable-turn-inbox.md section 6.4): a seat and an id, and the item's stored answers
- * with its words while it is not over, or `unknown-id` with `durable: true`.
+ * `inboxStatus` on the wire: a seat and an id, and the item's stored answers with its words while it is not over, or
+ * `unknown-id` with `durable: true`.
  */
 
 const ACCEPTED: JsonObject = { id: "m1", receipt: "accepted", ahead: 0, from: "chat-app", durable: true };

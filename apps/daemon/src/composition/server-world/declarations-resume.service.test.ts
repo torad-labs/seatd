@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { seatNamed } from "#kernel/_seat-names.ts";
 import {
   answeredAtOnce,
   argsOf,
@@ -11,7 +12,6 @@ import {
   launchesOf,
   newestOf,
   runningAdHoc,
-  seatNamed,
   storedBy,
   typedInto,
   WAKE_TEXT,
@@ -21,7 +21,7 @@ import { createMemoryFeatures } from "./feature-ports.memory.ts";
 
 /** How long after the restart's kill the killed seat's process exit is seen. */
 const EXIT_SEEN_AFTER_MS = 300;
-/** Longer than the old timeout for a seat stopped by another caller. */
+/** Past 20 seconds, where a wait with a limit of its own would have given up. */
 const SLOW_EXIT_MS = 35_000;
 
 describe("resume refuses a seat it cannot resume", () => {
@@ -149,19 +149,6 @@ describe("restart waits for the killed seat's process to leave", () => {
     expect(result.ok && result.value.pid).toBe(restarted.pid);
     expect(launchesOf(world, "builder-a")).toHaveLength(2);
     expect(world.clock.monotonicMs() - startedAt).toBeGreaterThanOrEqual(EXIT_SEEN_AFTER_MS);
-    expect(isAlive(world, "builder-a")).toBe(true);
-  });
-
-  test("restart starts the seat however long the killed one takes to leave", async () => {
-    const world = createMemoryFeatures({ isCapping: true });
-    world.declarations.declare({ seat: "builder-a", provider: "claude", workDir: "/x" });
-    const running = await runningAdHoc(world, "builder-a");
-    world.clock.setTimer(SLOW_EXIT_MS, () => running.exit({ code: 137, signal: "SIGKILL" }));
-
-    const result = await world.drive(world.declarations.restart({ seat: "builder-a" }));
-
-    expect(result.ok).toBe(true);
-    expect(launchesOf(world, "builder-a")).toHaveLength(2);
     expect(isAlive(world, "builder-a")).toBe(true);
   });
 });

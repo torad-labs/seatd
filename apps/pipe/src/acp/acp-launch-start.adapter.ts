@@ -1,8 +1,8 @@
 import type { ProcessFacts } from "@seatd/host/process-facts.port";
+import { messageOf } from "@seatd/protocol/thrown-error";
 import { recordLaunchArrivalSync } from "../adapters/host-files/launch-witness-files.adapter.ts";
 import { hostProcesses, hostStartForm } from "../composition/platform.ts";
-import { describeError } from "./acp-error.policy.ts";
-import { ARRIVAL_ANSWERS, type ArrivalForm, arrivalLineOf } from "./acp-launch-identity.policy.ts";
+import { type ArrivalForm, arrivalLineOf } from "./acp-launch-identity.policy.ts";
 
 /*
  * What a launch shim asks of this program before it becomes the command's shell (`launchShimOf`,
@@ -15,14 +15,10 @@ import { ARRIVAL_ANSWERS, type ArrivalForm, arrivalLineOf } from "./acp-launch-i
  *
  * The arrival is written here and not by the shim, because a shell cannot look at what it has opened: it is appended
  * as a private record is (`private-record.adapter.ts`), to the record the hook made for that invocation and to
- * nothing else. Refused, nothing is recorded, and the command runs all the same. Either way it says which, in one
- * word: a shim that hears neither word was not answered by this program (`launchShimOf`).
- *
- * Asked with a pid alone, by the shim of a witness an earlier build made, it prints `<form> <start>` for that shim to
- * write, as before.
+ * nothing else. Refused, nothing is recorded, and the command runs all the same.
  */
 
-/** How far up its parents the helper looks for the shim: a subshell or two stand between them. */
+/** How far up its parents the helper looks for the shim: a shell may put a subshell or two between them. */
 const ANCESTORS_READ = 6;
 
 /** Whether `pid` is this process's parent, or a parent of its parents, as far as is looked. */
@@ -52,15 +48,13 @@ interface AskingShim {
 }
 
 /**
- * The start of the shim `pid` in the host's own form; nothing when the host has no own form, the pid is not one of
- * this process's ancestors, or its start moved between two reads around that check.
+ * The arrival of the shim `pid`, as one line of its launch's record: its pid and the start of that pid's life in the
+ * host's own form. Nothing when the host has no own form, the pid is not one of this process's ancestors, or its start
+ * moved between two reads around that check.
  */
-function ownStartOf(
-  facts: ProcessFacts,
-  asked: AskingShim,
-): { readonly form: "ticks" | "micros"; readonly start: string } | undefined {
+function launchArrivalOf(facts: ProcessFacts, asked: AskingShim): string | undefined {
   const { pid, form } = asked;
-  if (form === undefined || form === "ctime" || !Number.isSafeInteger(pid) || pid <= 1) {
+  if (form === undefined || !Number.isSafeInteger(pid) || pid <= 1) {
     return undefined;
   }
   const before = facts.identity(pid);
@@ -71,39 +65,20 @@ function ownStartOf(
   if (after.kind !== "known" || after.value.start !== before.value.start) {
     return undefined;
   }
-  return { form, start: before.value.start };
-}
-
-/** `<form> <start>` for the shim `pid`, as the shim of an earlier build writes it into its arrival. */
-function launchStartOf(facts: ProcessFacts, asked: AskingShim): string | undefined {
-  const own = ownStartOf(facts, asked);
-  if (own === undefined) {
-    return undefined;
-  }
-  return `${own.form} ${own.start}`;
-}
-
-/** The arrival of the shim `pid`: its pid and the start of that pid's life, as one line of its launch's record. */
-function launchArrivalOf(facts: ProcessFacts, asked: AskingShim): string | undefined {
-  const own = ownStartOf(facts, asked);
-  if (own === undefined) {
-    return undefined;
-  }
-  return arrivalLineOf({ pid: asked.pid, form: own.form, start: own.start });
+  return arrivalLineOf({ pid, form, start: before.value.start });
 }
 
 /**
  * Whether the arrival of the shim that asks was recorded for `token` in the witness folder `dir`. Whatever went
- * wrong, this program was the one asked and recorded nothing: it must say so, or the shim would write a record this
- * program refused to.
+ * wrong, nothing was recorded, and the program must live to say so (`runAcpLaunchStart`).
  */
 function isArrivalRecorded(
   asked: AskingShim,
-  record: { readonly dir: string; readonly token: string | undefined },
+  record: { readonly dir: string | undefined; readonly token: string | undefined },
 ): boolean {
   try {
     const facts = hostProcesses();
-    if (facts === undefined || record.token === undefined) {
+    if (facts === undefined || record.dir === undefined || record.token === undefined) {
       return false;
     }
     const arrival = launchArrivalOf(facts, asked);
@@ -111,37 +86,26 @@ function isArrivalRecorded(
       arrival !== undefined && recordLaunchArrivalSync(record.dir, record.token, arrival).kind === "written"
     );
   } catch (error: unknown) {
-    process.stderr.write(`seatd-pipe: the arrival was not recorded (${describeError(error)})\n`);
+    process.stderr.write(`seatd-pipe: the arrival was not recorded (${messageOf(error)})\n`);
     return false;
   }
 }
 
 /**
  * `seatd-pipe --acp-launch-start <pid> <folder> <token>`: records the arrival, says `recorded` and exits 0, or
- * records nothing, says `refused` and exits 1. With `<pid>` alone: prints the start and exits 0, or prints nothing
- * and exits 1.
+ * records nothing, says `refused` and exits 1. The words are for the shims of builds 0.3.0 to 0.5.1, which run this
+ * program when it replaces theirs: one that hears neither word writes a line of its own to the record, beside this
+ * program's or where it refused to write one.
  */
 function runAcpLaunchStart(argv: readonly string[]): 0 | 1 {
   const [pid, dir, token] = argv;
   const asked: AskingShim = { pid: Number(pid), parent: process.ppid, form: hostStartForm() };
-  if (dir !== undefined) {
-    if (isArrivalRecorded(asked, { dir, token })) {
-      process.stdout.write(`${ARRIVAL_ANSWERS.recorded}\n`);
-      return 0;
-    }
-    process.stdout.write(`${ARRIVAL_ANSWERS.refused}\n`);
-    return 1;
+  if (isArrivalRecorded(asked, { dir, token })) {
+    process.stdout.write("recorded\n");
+    return 0;
   }
-  const facts = hostProcesses();
-  if (facts === undefined) {
-    return 1;
-  }
-  const answer = launchStartOf(facts, asked);
-  if (answer === undefined) {
-    return 1;
-  }
-  process.stdout.write(`${answer}\n`);
-  return 0;
+  process.stdout.write("refused\n");
+  return 1;
 }
 
-export { launchArrivalOf, launchStartOf, runAcpLaunchStart };
+export { launchArrivalOf, runAcpLaunchStart };

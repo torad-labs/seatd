@@ -5,7 +5,7 @@ import { toned } from "../style/paint.policy.ts";
 import type { Block, Line } from "../style/rich-line.types.ts";
 import { EXIT_CODE_MEANINGS } from "./exit-code-meanings.policy.ts";
 import { examplesOf } from "./help-examples.policy.ts";
-import { type HelpFamilyName, helpFamilyOf } from "./help-family.policy.ts";
+import { HELP_FAMILIES, type HelpFamilyName } from "./help-family.policy.ts";
 import { GENERAL_OPTIONS, HELP_NOTES } from "./usage.policy.ts";
 
 /*
@@ -159,7 +159,7 @@ function usageLines(input: { readonly name: string; readonly args: string; reado
  * examples, then the common options and exit codes where those apply.
  */
 function familyHelpBlock(family: HelpFamilyName, look: Look): Block {
-  const { usage, actions, notes } = helpFamilyOf(family);
+  const { usage, actions, notes } = HELP_FAMILIES[family];
   const { name, args } = splitSynopsis(usage[0]);
   const nameCells = nameCellsOf(actions.map(([synopsis]) => synopsis));
   const page: Block = [
@@ -182,7 +182,6 @@ function familyHelpBlock(family: HelpFamilyName, look: Look): Block {
   return [...page, [""], ...optionsPanel(look), ...closingLines(look)];
 }
 
-export type { DescribedRow };
 export {
   closingLines,
   describedLines,

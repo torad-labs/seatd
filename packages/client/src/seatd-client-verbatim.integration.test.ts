@@ -1,17 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import { connectTo, startFleetDaemon, startRecordingDaemon } from "./_fake-daemon.ts";
+import { connectTo, helloWith, startFleetDaemon, startRecordingDaemon } from "./_fake-daemon.ts";
 
-/** `sendMessage` with `verbatim`: a person's own turn, sent only to a daemon that reads it (15-fleet-commands.md section 4.3). */
+/** `sendMessage` with `verbatim`: a person's own turn, sent only to a daemon that reads it. */
 describe("a verbatim turn", () => {
-  const VerbatimHello = {
-    ok: true,
-    result: {
-      authenticated: true,
-      protocolVersion: 1,
-      capabilities: ["attach-stream", "write-enc", "seat-messaging", "verbatim-turn"],
-      writeEnc: ["latin1", "base64"],
-    },
-  };
+  const VerbatimHello = helloWith("attach-stream", "write-enc", "seat-messaging", "verbatim-turn");
 
   test("goes to a daemon that lists verbatim-turn with its text as given", async () => {
     const { daemon, seen } = startRecordingDaemon(

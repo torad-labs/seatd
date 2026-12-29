@@ -1,8 +1,10 @@
 import { afterAll, expect, test } from "bun:test";
 import { isJsonObjectValue } from "@seatd/protocol/field-readers";
-import { encodeFrame, FrameDecoder } from "@seatd/protocol/frame-codec";
-import type { JsonObject, JsonValue } from "@seatd/protocol/json-value.types";
+import { FrameDecoder } from "@seatd/protocol/frame-codec";
+import type { JsonObject } from "@seatd/protocol/json-value.types";
 import type { CliEnvironment } from "../cli/cli-environment.types.ts";
+import { hello } from "../commands/_inspect-daemon.ts";
+import { sendFrame } from "../commands/_wait-wire.ts";
 import { runSeat } from "./seat-run.service.ts";
 
 const TOKEN_LEN = 64;
@@ -14,28 +16,13 @@ afterAll(async () => {
   await Promise.all(roots.splice(0).map((root) => Bun.spawn(["rm", "-rf", root]).exited));
 });
 
-function sendFrame(socket: Bun.Socket<undefined>, payload: JsonValue): void {
-  const encoded = encodeFrame(payload);
-  if (encoded.ok) {
-    socket.write(encoded.value);
-  }
-}
-
 function replyToDaemonFrame(
   socket: Bun.Socket<undefined>,
   request: JsonObject,
   received: JsonObject[],
 ): void {
   if (typeof request.token === "string") {
-    sendFrame(socket, {
-      ok: true,
-      result: {
-        authenticated: true,
-        protocolVersion: 1,
-        capabilities: ["seat-lifecycle", "seat-groups", "work-label"],
-        writeEnc: ["latin1", "base64"],
-      },
-    });
+    sendFrame(socket, hello(["seat-lifecycle", "seat-groups", "work-label"]));
   } else if (request.verb === "start") {
     received.push(request);
     sendFrame(socket, {

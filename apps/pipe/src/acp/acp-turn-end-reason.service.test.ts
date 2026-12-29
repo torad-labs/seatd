@@ -33,7 +33,8 @@ import {
   waitQuiet,
 } from "./_acp-end-turn-helpers.ts";
 import { endTurnFrameViolations } from "./_acp-session-end-turn-checks.ts";
-import { promptsOf, type ReadScene, type SeenAgy, startReadScene } from "./_acp-steer-read-scene.ts";
+import { type ReadScene, type SeenAgy, startReadScene } from "./_acp-steer-read-scene.ts";
+import { promptCalls } from "./_acp-steer-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { JsonRecord, WakeupTranscriptStep } from "./acp.types.ts";
 import { wireObject } from "./acp-json.policy.ts";
@@ -77,12 +78,12 @@ function emitPlanCheckpoint(wakeup: { emit(step: WakeupTranscriptStep): void }):
 test("plan-mode /plan reads activate watching from scratch, gate steers, and never emit mid-turn end_turn", async () => {
   const { agy, answers, wakeup, harness, stdin, running } = await startPlanModeSession();
   stdin.push({ type: "user", uuid: "u-1", message: { role: "user", content: "Why need a merge?" } });
-  await waitUntil(() => promptsOf(agy).length === 1, "first prompt");
+  await waitUntil(() => promptCalls(agy).length === 1, "first prompt");
   emitPlanRead(wakeup, agy, 1);
   await waitQuiet(harness, agy);
 
   stdin.push({ type: "user", uuid: "u-2", message: { role: "user", content: "That is wrong" } });
-  await waitUntil(() => promptsOf(agy).length === 2, "steer sent to agy");
+  await waitUntil(() => promptCalls(agy).length === 2, "steer sent to agy");
   emitText(agy, "We are not adding a connector.");
   await waitUntil(() => hasEmittedText(harness.emitted, "We are not adding a connector."), "reply drawn");
   const echoesBeforeRead = replayUuids(harness.emitted);
@@ -190,7 +191,7 @@ test("a mid-turn steer read while agy streams thinking/text commits the open blo
   const scene = await startReadScene(1, { uuid: "u-1", text: "Check the logs" });
   const seen = firstAgy(scene);
   scene.send("u-2", "Focus on auth");
-  await waitUntil(() => promptsOf(seen.agy).length === 2, "steer given");
+  await waitUntil(() => promptCalls(seen.agy).length === 2, "steer given");
   emitText(seen.agy, "Inspecting daemon logs.");
   await waitUntil(() => hasEmittedText(scene.harness.emitted, "Inspecting daemon logs."), "text drawn");
   scene.read(0, 2);

@@ -3,14 +3,9 @@ import { waitUntil } from "../acp/_acp-wait.ts";
 import type { JsonRecord, JsonValue } from "../acp/acp.types.ts";
 import { recordField, wireObject } from "../acp/acp-json.policy.ts";
 import type { SdkCaller } from "../acp/acp-sdk-bridge.types.ts";
-import {
-  type CodexEventsWorld,
-  notifyFrom,
-  openCodexWorld,
-  resultsOf,
-  userLine,
-} from "./_codex-events-world.ts";
-import { createFakeCodex, type FakeCodex } from "./_codex-fake-server.ts";
+import { close, type Scene, withdrawnIn } from "./_codex-asks-world.ts";
+import { notifyFrom, openCodexWorld, resultsOf, userLine } from "./_codex-events-world.ts";
+import { oneTurnCodex } from "./_codex-fake-server.ts";
 
 /*
  * Codex's calls on Desktop's own servers. Desktop may be asking the person, so a call waits as long as Codex does;
@@ -18,7 +13,6 @@ import { createFakeCodex, type FakeCodex } from "./_codex-fake-server.ts";
  */
 
 const CALL_ID = 7;
-/** Longer than any limit the session once had for a call on Desktop. */
 const AN_HOUR_MS = 3_600_000;
 const CALL: JsonRecord = {
   jsonrpc: "2.0",
@@ -27,19 +21,9 @@ const CALL: JsonRecord = {
   params: { name: "ask_person", arguments: {} },
 };
 
-interface Scene {
-  readonly server: FakeCodex;
-  readonly world: CodexEventsWorld;
-}
-
 /** A session with one of Desktop's own servers, in a turn. */
 async function calling(): Promise<Scene> {
-  const server = createFakeCodex((method) => {
-    if (method === "thread/start") {
-      return { kind: "result", result: { thread: { id: "thread-1" } } };
-    }
-    return { kind: "result", result: { turn: { id: "turn-1" } } };
-  });
+  const server = oneTurnCodex();
   const world = await openCodexWorld([server], ["ccd_session"]);
   world.stdin.push(userLine("u-1", "Ask me"));
   await waitUntil(() => server.hasStarted("turn-1"), "turn started");
@@ -77,19 +61,6 @@ function desktopReplies({ world }: Scene, call: Handed | undefined, text: string
   world.stdin.push({ type: "control_response", response });
 }
 
-function cancelledIn({ world }: Scene): readonly unknown[] {
-  return world.emitted
-    .filter((line) => line.type === "control_cancel_request")
-    .map((line) => line.request_id);
-}
-
-async function close({ server, world }: Scene): Promise<void> {
-  notifyFrom(server, "turn/completed", { turn: { id: "turn-1", status: "completed" } });
-  await waitUntil(() => resultsOf(world).length === 1, "turn over");
-  world.stdin.end();
-  await world.running;
-}
-
 test("a call waits for Desktop as long as it takes, and two calls numbered alike each get their own reply", async () => {
   const scene = await calling();
   let first: Promise<JsonRecord | undefined>;
@@ -113,7 +84,7 @@ test("a call waits for Desktop as long as it takes, and two calls numbered alike
   expect(await first).toMatchObject({ id: CALL_ID, result: { content: [{ text: "first" }] } });
   expect(await second).toMatchObject({ id: CALL_ID, result: { content: [{ text: "second" }] } });
   await close(scene);
-  expect(cancelledIn(scene)).toEqual([]);
+  expect(withdrawnIn(scene)).toEqual([]);
 });
 
 const TOLD: JsonRecord = {
@@ -158,7 +129,7 @@ test("a call Codex gives up on is cancelled at Desktop once, and Desktop's late 
         params: { requestId: call?.message.id, reason: expect.any(String) },
       },
     ]);
-    expect(cancelledIn(scene), how).toEqual([call?.requestId]);
+    expect(withdrawnIn(scene), how).toEqual([call?.requestId]);
   }
 });
 
@@ -170,12 +141,12 @@ test("stopping the turn cancels the calls Codex drops and no other: a subagent's
   const [first, second] = handedOf(scene);
   notifyFrom(scene.server, "turn/completed", { turn: { id: "turn-1", status: "interrupted" } });
   await waitUntil(() => resultsOf(scene.world).length === 1, "turn stopped");
-  expect(cancelledIn(scene)).toEqual([]);
+  expect(withdrawnIn(scene)).toEqual([]);
   await scene.world.forward("ccd_session", TOLD, callerIn("own"));
   expect(await own).toBeUndefined();
-  expect(cancelledIn(scene)).toEqual([second?.requestId]);
+  expect(withdrawnIn(scene)).toEqual([second?.requestId]);
   desktopReplies(scene, first, "yes");
   expect(await subagents).toMatchObject({ id: CALL_ID, result: { content: [{ text: "yes" }] } });
   await close(scene);
-  expect(cancelledIn(scene)).toEqual([second?.requestId]);
+  expect(withdrawnIn(scene)).toEqual([second?.requestId]);
 });

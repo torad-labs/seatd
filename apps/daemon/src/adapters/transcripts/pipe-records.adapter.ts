@@ -47,18 +47,16 @@ function appendMatchingLines(lines: readonly string[], needles: readonly string[
 }
 
 function consumeDecodedChunk(state: ChunkLineState, chunkText: string, needles: readonly string[]): void {
+  let text = chunkText;
   if (state.isDroppingOverlong) {
-    const recoveryNewline = chunkText.indexOf("\n");
+    const recoveryNewline = text.indexOf("\n");
     if (recoveryNewline === -1) {
       return;
     }
     state.isDroppingOverlong = false;
-    const lines = chunkText.slice(recoveryNewline + 1).split("\n");
-    state.carried = lines.pop() ?? "";
-    appendMatchingLines(lines, needles, state.kept);
-    return;
+    text = text.slice(recoveryNewline + 1);
   }
-  const lines = (state.carried + chunkText).split("\n");
+  const lines = (state.carried + text).split("\n");
   state.carried = lines.pop() ?? "";
   if (state.carried.length > MAX_LINE_CHARS) {
     state.carried = "";
@@ -115,5 +113,4 @@ function readRecordLines(
   });
 }
 
-export type { RecordLines };
 export { readRecordLines, transcriptEnd };

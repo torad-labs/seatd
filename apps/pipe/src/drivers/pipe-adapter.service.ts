@@ -1,10 +1,10 @@
 import type { AdapterCatalog, AdapterFact } from "@seatd/protocol/pipe-interfaces.types";
-import { acceptsPayload, isAdapterCatalog } from "@seatd/protocol/pipe-interfaces-catalog";
+import { acceptsPayload } from "@seatd/protocol/pipe-interfaces-catalog";
 import { isName } from "@seatd/protocol/pipe-interfaces-core";
-import { describeError } from "../pipe/pipe-relay-framing.policy.ts";
+import { messageOf } from "@seatd/protocol/thrown-error";
 import { DrawnLines } from "./drawn-lines.policy.ts";
 import { type AtEnd, type Ending, LaunchedProgram, type ProgramEnd } from "./launched-program.service.ts";
-import type { PipeAdapter, PipeDriver, PipeObserver, ReadProgram } from "./pipe-adapter.port.ts";
+import type { PipeAdapter, PipeDriver, ReadProgram } from "./pipe-adapter.port.ts";
 import type { DriverAction, DriverResult, ProgramOutput } from "./pipe-adapter.types.ts";
 import { Evidence } from "./pipe-evidence.service.ts";
 import { Lines } from "./pipe-lines.policy.ts";
@@ -32,7 +32,7 @@ function framers(catalog: AdapterCatalog): { readonly stdout: Lines; readonly st
   }
   return { stdout: new Lines(), stderr: new Lines() };
 }
-class LineDriver implements PipeDriver, PipeObserver {
+class LineDriver implements PipeDriver {
   readonly catalog: AdapterCatalog;
   readonly factory: (source: Evidence) => Protocol;
   generation = 0;
@@ -42,9 +42,6 @@ class LineDriver implements PipeDriver, PipeObserver {
   readonly unread = new UnreadLines();
   readonly lifetime = new AbortController();
   constructor(catalog: AdapterCatalog, factory: (source: Evidence) => Protocol) {
-    if (!isAdapterCatalog(catalog)) {
-      throw new Error("invalid adapter catalog");
-    }
     this.catalog = catalog;
     this.factory = factory;
     this.lines = framers(catalog);
@@ -111,9 +108,6 @@ class LineDriver implements PipeDriver, PipeObserver {
     this.lines = framers(this.catalog);
     return protocol?.retire?.() ?? [];
   }
-  observe(output: ProgramOutput): Promise<readonly AdapterFact[]> {
-    return Promise.resolve(this.decode(output));
-  }
   private decode(output: ProgramOutput): readonly AdapterFact[] {
     const { protocol } = this;
     const lines = this.lines[output.stream ?? "stdout"];
@@ -140,7 +134,7 @@ class LineDriver implements PipeDriver, PipeObserver {
     try {
       return protocol.line(line, stream);
     } catch (error) {
-      this.unread.note(describeError(error));
+      this.unread.note(messageOf(error));
       // What it had established by then stands, and later facts may cite it.
       return made;
     } finally {
@@ -166,13 +160,7 @@ function lineAdapter(
   }: { readonly shouldReadStderr?: boolean; readonly atEnd?: AtEnd } = {},
 ): LineAdapter {
   const driver = new LineDriver(catalog, factory);
-  const adapter = {
-    catalog,
-    driver,
-    observers: [
-      { observe: (output: ProgramOutput): Promise<readonly AdapterFact[]> => driver.observe(output) },
-    ],
-  };
+  const adapter = { catalog, driver };
   if (!isReading(catalog)) {
     return adapter;
   }

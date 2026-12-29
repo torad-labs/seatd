@@ -1,6 +1,8 @@
 import { expect, test } from "bun:test";
-import { pipeBindings } from "../composition/pipe-bindings.ts";
+import { isJsonRecord, stringField } from "../acp/acp-json.policy.ts";
+import type { JsonRecord } from "../acp/acp-json.types.ts";
 import { asDesktop } from "./_pipe-desktop.ts";
+import { answerLine } from "./_pipe-mode-scene.ts";
 import { inScene, PROGRAM, SCOPE, until } from "./_pipe-scene.ts";
 import { cliArgv, REPLAY_ID_PREFIX, switchPlan, TRANSLATOR, wireHost } from "./_pipe-switch-scene.ts";
 import {
@@ -15,7 +17,6 @@ import {
   summaryOf,
   TRANSLATOR_MODEL,
 } from "./_pipe-turn-scene.ts";
-import { isPlainRecord, stringProperty } from "./pipe-child-seats.policy.ts";
 import { runPipe } from "./pipe-run.service.ts";
 
 const SIGTERM_EXIT = 143;
@@ -33,23 +34,12 @@ const POST_INIT_CONTROLS = [
   '{"type":"control_request","request_id":"off-1","request":{"subtype":"mcp_toggle","serverName":"docs","enabled":false}}',
 ] as const;
 
-function parseSentFrames(raw: string): Record<string, unknown>[] {
+function parseSentFrames(raw: string): JsonRecord[] {
   return raw
     .split("\n")
     .filter((line) => line.length > 0)
     .map((line): unknown => JSON.parse(line))
-    .filter(isPlainRecord);
-}
-
-function controlResponse(requestId: string): string {
-  return JSON.stringify({
-    type: "control_response",
-    response: Object.fromEntries([
-      ["subtype", "success"],
-      ["request_id", requestId],
-      ["response", {}],
-    ]),
-  });
+    .filter(isJsonRecord);
 }
 
 test("a stop signal arriving mid-switch aborts replacement launch and ends cleanly with the signal exit", async () => {
@@ -95,7 +85,7 @@ test("rolls back to the previous program when starting the replacement fails, ke
       }
       proc.moveTo(SCOPE);
     });
-    const desktop = asDesktop(deps, { session: DESKTOP_SESSION, bridge: pipeBindings.process.desktop });
+    const desktop = asDesktop(deps, { session: DESKTOP_SESSION });
     host.send(`${INITIALIZE}\n`);
     const running = runPipe(cliArgv(daemon.root, PROGRAM, PLAIN_ARGS), desktop.deps);
     await until(() => host.started.length === 1 && daemon.reports().length === 1, "started");
@@ -140,10 +130,7 @@ test("settles cleanly without deadlock when both replacement and rollback fail t
         return deps.start(argv, options);
       },
     };
-    const desktop = asDesktop(failingDeps, {
-      session: DESKTOP_SESSION,
-      bridge: pipeBindings.process.desktop,
-    });
+    const desktop = asDesktop(failingDeps, { session: DESKTOP_SESSION });
     host.send(`${INITIALIZE}\n`);
     const running = runPipe(cliArgv(daemon.root, PROGRAM, PLAIN_ARGS), desktop.deps);
     await until(() => host.started.length === 1 && daemon.reports().length === 1, "started");
@@ -192,7 +179,7 @@ test("settles cleanly without deadlock when writing replayed init to replacement
 test("replays initialize and post-init control state with synthetic request_ids and absorbs their responses", async () => {
   await inScene({ pipeSpawn: switchPlan(PROGRAM, PLAIN_ARGS) }, async ({ daemon, host, deps }) => {
     wireHost(host);
-    const desktop = asDesktop(deps, { session: DESKTOP_SESSION, bridge: pipeBindings.process.desktop });
+    const desktop = asDesktop(deps, { session: DESKTOP_SESSION });
     host.send(`${INITIALIZE}\n`);
     const running = runPipe(cliArgv(daemon.root, PROGRAM, PLAIN_ARGS), desktop.deps);
     await until(() => host.started.length === 1 && daemon.reports().length === 1, "started");
@@ -201,7 +188,7 @@ test("replays initialize and post-init control state with synthetic request_ids 
     host.send(`${POST_INIT_CONTROLS.join("\n")}\n`);
     await until(() => first?.read?.join("").includes('"off-1"') === true, "post-init controls sent to first");
     for (const id of ["rules", "flag-1", "mcp-1", "think-1", "off-1"]) {
-      first?.say(controlResponse(id));
+      first?.say(answerLine(id, "success"));
     }
     await until(() => desktop.seen().some((line) => line.includes("off-1")), "settings accepted");
     host.send(`${SET_TRANSLATOR}\n`);
@@ -219,18 +206,18 @@ test("replays initialize and post-init control state with synthetic request_ids 
     );
     const replayedIds = sentLines
       .slice(0, REPLAYED_CONTROL_COUNT)
-      .map((frame) => stringProperty(frame, REQUEST_ID_KEY) ?? "");
+      .map((frame) => stringField(frame, REQUEST_ID_KEY) ?? "");
     expect(replayedIds).toHaveLength(REPLAYED_CONTROL_COUNT);
     for (const syntheticId of replayedIds) {
       expect(syntheticId.startsWith(REPLAY_ID_PREFIX)).toBe(true);
     }
     expect(new Set(replayedIds).size).toBe(REPLAYED_CONTROL_COUNT);
-    expect(stringProperty(sentLines[REPLAYED_CONTROL_COUNT], REQUEST_ID_KEY)).toBe("r1");
+    expect(stringField(sentLines[REPLAYED_CONTROL_COUNT], REQUEST_ID_KEY)).toBe("r1");
 
     for (const syntheticId of replayedIds) {
-      translator?.say(controlResponse(syntheticId));
+      translator?.say(answerLine(syntheticId, "success"));
     }
-    translator?.say(controlResponse("r1"));
+    translator?.say(answerLine("r1", "success"));
     translator?.say(NEW_INIT);
     await until(() => desktop.seen().includes(NEW_INIT), "translator output reached Desktop");
 

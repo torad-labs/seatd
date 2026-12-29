@@ -1,22 +1,12 @@
 import { describe, expect, test } from "bun:test";
+import { createMemoryLogger } from "@seatd/host/logger.memory";
+import { createManualClock } from "@seatd/host/manual-clock.memory";
 import { AUTH_DEADLINE_MS } from "@seatd/protocol/limits";
-import { createMemoryLogger } from "#kernel/logger.memory.ts";
-import { createManualClock } from "#kernel/manual-clock.memory.ts";
-import { createServer, parseSocketPath } from "#server/daemon-server.service.ts";
+import { absolute } from "#kernel/_seat-names.ts";
+import { createServer } from "#server/daemon-server.service.ts";
 import { createMemoryListener } from "#server/socket-listener.memory.ts";
-import {
-  arrayOf,
-  connected,
-  errorOf,
-  hostPeer,
-  okResult,
-  onlyResponse,
-  Peer,
-  SOCKET_PATH,
-  settled,
-  startedWorld,
-  untilUnread,
-} from "./_daemon-server-world.ts";
+import { errorOf, okResult, onlyResponse, Peer, settled, untilUnread } from "./_connection-peer.ts";
+import { arrayOf, connected, hostPeer, SOCKET_PATH, startedWorld } from "./_daemon-server-world.ts";
 import { createMemoryFeatures } from "./feature-ports.memory.ts";
 
 describe("binding the socket", () => {
@@ -26,12 +16,8 @@ describe("binding the socket", () => {
     const listener = createMemoryListener();
     listener.refuseNextListen("lease held");
     const server = createServer({ listener, features: features.ports, clock, logger: createMemoryLogger() });
-    expect(parseSocketPath("relative.sock").ok).toBe(false);
-    const socketPath = parseSocketPath(SOCKET_PATH);
-    if (!socketPath.ok) {
-      throw new Error("bad socket path in test");
-    }
-    const bound = await server.listen(socketPath.value);
+    const socketPath = absolute(SOCKET_PATH);
+    const bound = await server.listen(socketPath);
     expect(bound.ok).toBe(false);
     if (bound.ok) {
       throw new Error("expected the refused listen to fail");
@@ -39,8 +25,8 @@ describe("binding the socket", () => {
     expect(bound.error.reason).toBe("lease held");
 
     // Refusal leaves the server unbound; only a successful listen holds the path.
-    expect((await server.listen(socketPath.value)).ok).toBe(true);
-    expect(await server.listen(socketPath.value)).toEqual({
+    expect((await server.listen(socketPath)).ok).toBe(true);
+    expect(await server.listen(socketPath)).toEqual({
       ok: false,
       error: { reason: "already listening" },
     });

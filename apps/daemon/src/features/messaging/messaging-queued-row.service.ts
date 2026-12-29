@@ -4,7 +4,7 @@ import type { DeliveryTargetOptions } from "./delivery.repository.ts";
 import type { StoredDelivery } from "./delivery.types.ts";
 import type { Baseline } from "./messaging-transcript.service.ts";
 
-/** A message as the outbox takes it (docs/cli-reference.md §4.1): who sends it, to whom, and how it travels. */
+/** A message as the outbox takes it (docs/cli-reference.md): who sends it, to whom, and how it travels. */
 interface EnqueueInput extends DeliveryTargetOptions {
   readonly recipient: SeatName;
   readonly sender: string;

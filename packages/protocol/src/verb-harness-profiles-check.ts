@@ -7,13 +7,13 @@ import {
   requireStringArray,
   stringOrUndefined,
 } from "./result-field-readers.ts";
-import type { VerbSpec } from "./verb-spec.ts";
+import { CORE_VERB_ACCESS, type VerbSpec } from "./verb-spec.ts";
 import { type NoArguments, parseNothing } from "./verbs-seat-or-nothing.ts";
 
 /**
- * `harnessProfilesCheck` (docs/harness-profiles.md section 3): the running daemon reads its profiles file again,
- * exactly as a reload would, with its own environment and environment denylist, and says whether a reload would take
- * it, without taking it. `seatd doctor` asks it, so what the doctor says of the profiles is what the daemon would do.
+ * `harnessProfilesCheck`: the running daemon reads its profiles file again, exactly as a reload would, with its own
+ * environment and environment denylist, and says whether a reload would take it, without taking it. `seatd doctor`
+ * asks it, so what the doctor says of the profiles is what the daemon would do.
  */
 
 declare module "./verb-set.types.ts" {
@@ -22,9 +22,9 @@ declare module "./verb-set.types.ts" {
   }
 }
 
-/** Offered behind this capability: the verb. */
-const HARNESS_PROFILES_CHECK_CAPABILITY = "harness-profiles-check";
 const CAPABILITY_PLACE = 40;
+/** Offered behind this capability: the verb. */
+export const HARNESS_PROFILES_CHECK_CAPABILITY = "harness-profiles-check";
 
 export interface HarnessProfilesCheckResult {
   /** The profiles file the daemon reads. */
@@ -85,19 +85,11 @@ export function readHarnessProfilesCheckResult(result: JsonValue): ParseResult<H
 
 /** The host, a role or a seat may ask; it names no seat. */
 export const HARNESS_PROFILES_CHECK_VERB: VerbSpec<NoArguments, HarnessProfilesCheckResult> = {
-  access: {
-    callers: "everyone",
-    attach: "never",
-    web: "control",
-    mode: "observe",
-    targetRelations: ["granted", "host"],
-  },
+  access: CORE_VERB_ACCESS.observeGranted,
   waits: false,
   targetArgument: undefined,
   capability: HARNESS_PROFILES_CHECK_CAPABILITY,
-  addedCapabilities: [
-    { capability: HARNESS_PROFILES_CHECK_CAPABILITY, place: CAPABILITY_PLACE, optIn: undefined },
-  ],
+  addedCapabilities: [{ capability: HARNESS_PROFILES_CHECK_CAPABILITY, place: CAPABILITY_PLACE }],
   parseArguments: parseNothing,
   readResult: readHarnessProfilesCheckResult,
 };
