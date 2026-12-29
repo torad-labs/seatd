@@ -125,7 +125,10 @@ The CLI finds the root folder in this order; the first rule that applies wins:
 5. `$XDG_STATE_HOME/seatd` when `XDG_STATE_HOME` is absolute, else `$HOME/.local/state/seatd`.
 
 The socket is `<root>/seatd.sock`. A command authenticates with `SEATD_SEAT_TOKEN` (legacy alias `TORAD_SEAT_TOKEN`)
-when set — it is set inside every seat — otherwise with `<root>/host.token`. Attach tries `SEATD_ATTACH_TOKEN`
+when set — it is set inside every seat — otherwise with `<root>/host.token`. A seat's token belongs to its own
+daemon: when `--root` names another root, whose daemon does not know it, a live seat's command connects with that
+root's `host.token` instead.
+Attach tries `SEATD_ATTACH_TOKEN`
 (legacy alias `TORAD_ATTACH_TOKEN`) first. Conflicting values in a consulted pair are refused. Run `seatd doctor` to
 see which socket was chosen.
 
@@ -2427,7 +2430,7 @@ Live checks use real agent turns. Both automatic triggers are off by default. A 
 
 `run` submits one verified program to the daemon. Use `--command` or `--` for literal argv, `--program` for a declaration or plan. An executable path wins over a document-like suffix unless explicitly selected as a program. A command returns after durable terminal binding, not after exit. `check` reports whether the objective was independent, derived from source or embedded in a plan.
 
-`ps` and `stop` use the caller’s credentials. Unscoped roles and live seats have lifecycle access, not host history or administrative authority. An attach token remains scoped to its own seat. Use `cancel ID` to target a program explicitly. Use `show ID` for the full journal, `inspect ID` for outstanding work and `reconcile ID` for interrupted work.
+`ps` and `stop` use the caller’s credentials. A live seat drives a program root as the host does, and `inspect` names the seats that started or changed a run. A seat a program itself started drives the runs it starts and has lifecycle access to the rest, as a role's token sent without `--role` has: no host history or administrative authority. An attach token remains scoped to its own seat. Use `cancel ID` to target a program explicitly. Use `show ID` for the full journal, `inspect ID` for outstanding work and `reconcile ID` for interrupted work.
 
 - `batch PLAN WORK --id ID [--objective FILE]` admits a checked worklist (`--objective` is optional when embedded in `PLAN`); `withdraw ID SLOT` cancels one item and `abandon ID SLOT ORIGINAL-RUN` frees a retired disputed slot.
 - `link attach ID PORT TRIGGER REVISION PLAN` registers a child (programs can also dynamically `attach` runtime-authored `Source`/`ProgramPlan`s and multi-slot `Batch`es directly from rules). Use `link links ID`, then `link trigger ID PORT TRIGGER EPOCH` or the handover commands. `link cancel ID PORT TRIGGER EPOCH` targets just one child.

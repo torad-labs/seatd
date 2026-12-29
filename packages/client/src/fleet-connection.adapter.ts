@@ -1,6 +1,9 @@
+import { ERROR_CODE, REFUSAL_REASON } from "@seatd/protocol/error-codes";
 import { err, ok, type Result } from "@seatd/protocol/protocol-result";
 import { pathInRoot, ROOT_FILE } from "@seatd/protocol/root-folder";
+import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
 import type { Environment } from "@seatd/protocol/variable-names";
+import type { ClientFailure } from "./client-failure.ts";
 import type { ConnectionFailure, TokenUnreadable } from "./connection-failure.policy.ts";
 import { type AddressFiles, resolveDaemonSocket, socketPathIn } from "./daemon-address.adapter.ts";
 import { chooseTokenSource, type TokenSource } from "./fleet-root.policy.ts";
@@ -40,9 +43,61 @@ async function readToken(source: TokenSource): Promise<Result<string | undefined
   return ok(token);
 }
 
+/** The names a seat's own token has in its environment. */
+const SEAT_TOKEN_NAMES: ReadonlySet<string> = new Set([
+  SEATD_VARIABLE.seatToken.current,
+  ...SEATD_VARIABLE.seatToken.former,
+]);
+
+/** Whether the token is a seat's own, from the variable every seat has, and not an attach grant or a file's. */
+function isSeatsOwnToken(source: TokenSource): source is TokenSource & { readonly kind: "env" } {
+  return source.kind === "env" && SEAT_TOKEN_NAMES.has(source.variable);
+}
+
+/** Whether a daemon refused a token as one it does not know, as another root's daemon answers a seat's token. */
+function isUnknownToken(failure: ClientFailure): boolean {
+  return (
+    failure.kind === "refused" &&
+    failure.error === ERROR_CODE.principalDenied &&
+    failure.reason === REFUSAL_REASON.invalidToken
+  );
+}
+
+/**
+ * The host token of `root` for a seat of another daemon. A seat's token is minted by its own daemon, so a command the
+ * seat sends to another root (`--root`) carries a token that root's daemon does not know. That root's own
+ * credential is the host token beside its socket, which whoever may read it may use. It is given only to a caller
+ * that is what it says: the token is the seat's own variable, the environment by itself points at another root than
+ * `root`, and that root's daemon takes the token. A token no daemon knows is given nothing, on any root.
+ */
+async function rootsOwnToken(
+  root: string,
+  source: TokenSource,
+  env: Environment,
+): Promise<string | undefined> {
+  if (!isSeatsOwnToken(source)) {
+    return undefined;
+  }
+  const own = await resolveRuntimeRoot({ rootFlag: undefined, env });
+  if (!own.ok || own.value === root) {
+    return undefined;
+  }
+  const seat = await createSeatdClient({ socketPath: socketPathIn(own.value), token: source.token });
+  if (!seat.ok) {
+    return undefined;
+  }
+  seat.value.close();
+  const host = await readToken({ kind: "hostFile", path: pathInRoot(root, ROOT_FILE.hostToken) });
+  if (!host.ok) {
+    return undefined;
+  }
+  return host.value;
+}
+
 /**
  * Finds the daemon the way the daemon finds its own root and connects as the token says: the root, the
- * socket in it, and the seat's token or the host token beside the socket. `seatd` and `seatd-pipe` both connect
+ * socket in it, and the seat's token or the host token beside the socket; a seat reaching another root than its
+ * own connects with that root's host token (`rootsOwnToken`). `seatd` and `seatd-pipe` both connect
  * through it, from `HOME` alone (docs/agent-integration.md 2.1). A failure here says which of those was missing, which two
  * names disagree, or why the token could not be read, and never what the token was.
  */
@@ -90,16 +145,22 @@ async function connectToDaemon(input: {
     const remaining = Math.ceil(input.deadlineMs - performance.now());
     handshakeTimeoutMs = Math.min(handshakeTimeoutMs, Math.max(1, remaining));
   }
-  const connected = await createSeatdClient({
-    socketPath,
-    token,
-    handshakeTimeoutMs,
-    launcherKey: input.launcherKey,
-  });
+  const options = { socketPath, handshakeTimeoutMs, launcherKey: input.launcherKey };
+  const connected = await createSeatdClient({ ...options, token });
   if (connected.ok) {
     return ok(connected.value);
+  }
+  let own: string | undefined;
+  if (isUnknownToken(connected.error)) {
+    own = await rootsOwnToken(root, source, input.env);
+  }
+  if (own !== undefined) {
+    const asHost = await createSeatdClient({ ...options, token: own });
+    if (asHost.ok) {
+      return ok(asHost.value);
+    }
   }
   return err({ kind: "client", failure: connected.error });
 }
 
-export { connectToDaemon, readToken };
+export { connectToDaemon, readToken, rootsOwnToken };

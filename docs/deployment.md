@@ -1178,6 +1178,24 @@ seconds, and at most 32 connections may be unauthenticated at once. An unknown t
 | seat | `SEATD_SEAT_TOKEN` in the seat's environment, minted at spawn and revoked at exit | Everything the host may, **on any seat**. Like tmux, one seat can drive the others. |
 | attach | single-use, minted on request | Only `attach`, `readScreen`, `write`, `resize`, `watch`, `watchResize` and `activityHistory`, and only on **its own seat**. |
 
+A seat's token is minted by its own daemon. A command a seat sends to another root (`--root`) reaches a daemon that
+does not know that token, so the command connects with that root's own `host.token` instead. That happens only for a
+live seat: the root the command finds without `--root` is another one, and its daemon takes the seat's token. A
+token no daemon knows is refused on every root.
+
+The same holds for the programs under a root (`seatd run`, `inspect`, `choose`, `reconcile` and the rest): the host
+and a seat may drive every run. `seatd inspect` names the seat and episode that started a run (`startedBy`) and
+each seat that stopped, answered or changed it (`seatActions`: the request, the seat and episode, how often, and
+when first and last). It is a record only. What the host or a role did is not in it. A role's token sent without `--role` lists runs, stops them and starts a plain command, and nothing
+else.
+
+A seat a program itself started (a terminal a run opened, the plain command of `seatd run -- argv` included) drives
+the runs it starts itself. On every other run, the one that started it too, it lists, stops and starts a plain
+command as before, and is told whose run it is when it asks for more. So an agent a run seated does not answer that
+run's own decisions or supply its receipts by asking. This is a convention between a program and its seats, not
+confinement: such a seat runs as the daemon's user. Only a child a program confined or managed is refused at the
+socket whatever credential it presents.
+
 An attach token must be presented within 60 seconds and works once. At most 2 may be outstanding per seat, 64 in
 all, and minting is rate-limited.
 
