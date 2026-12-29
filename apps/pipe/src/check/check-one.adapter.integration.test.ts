@@ -8,6 +8,7 @@ import {
   removeFolderSync,
   writeExecutableSync,
 } from "../adapters/host-files/check-files.adapter.ts";
+import { realFolderOf } from "../adapters/host-files/real-place.adapter.ts";
 
 /*
  * A kept check run, started from source as a person starts it with a relative `--keep`, against a scripted
@@ -113,7 +114,8 @@ test(
       const files = filesUnder(kept);
 
       expect({ code, errors }).toMatchObject({ code: NOT_RUN_EXIT });
-      expect(output).toContain(kept);
+      // The folder a relative path is taken from is said by its real place, where macOS's /var is a link.
+      expect(output).toContain(`run kept in ${realFolderOf(kept)}`);
       expect(files.map((file) => file.path)).toEqual(
         expect.arrayContaining(["wire.jsonl", "timeline.jsonl", "runs.json"]),
       );
