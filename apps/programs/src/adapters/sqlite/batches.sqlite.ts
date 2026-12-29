@@ -176,6 +176,12 @@ class Batches {
       .immediate();
   }
 
+  /** The batch `run` is a slot of. */
+  clientOf(run: string): string | undefined {
+    return this.db.query<{ client: string }, [string]>("SELECT client FROM batch_items WHERE run=?").get(run)
+      ?.client;
+  }
+
   /** The occupied places that count against batch `id`: slots at work, quarantined ones and `held` runs. */
   places(id: string, held: readonly string[]): Place[] {
     return this.db.query<Place, [string, string]>(places).all(JSON.stringify(held), id);

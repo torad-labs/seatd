@@ -19,7 +19,7 @@ function parse(payload: JsonObject): Command {
   const command = selected(payload, id);
   const { onHeld } = payload;
   if (onHeld === undefined) {
-    return command;
+    return { onHeld: "ask", ...command };
   }
   if (onHeld !== "take" && onHeld !== "wait") {
     throw new Error('Expected onHeld to be "take" or "wait"');

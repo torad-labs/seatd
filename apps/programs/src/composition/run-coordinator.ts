@@ -172,7 +172,7 @@ function wake(ctx: Context, id: string): void {
   const row = ctx.rows.read(id);
   if (row && !row.settled) {
     const begin = (from: Lifetime): Promise<unknown> => resume(ctx, from, true);
-    void ctx.holds.start(row, { choice: "wait", begin }).catch((error: unknown) => {
+    void ctx.holds.start(row, { choice: "wait", isUnattended: true, begin }).catch((error: unknown) => {
       if (!ctx.host.signal.aborted) {
         const latest = ctx.rows.read(id);
         if (latest !== undefined && !latest.settled) {
@@ -236,7 +236,7 @@ function submit(ctx: Context, command: Command): Promise<unknown> | undefined {
     resumeInput(ctx, from, command, (updated) => resume(ctx, updated)).then((result) =>
       offerCaller(ctx, from, result),
     );
-  return ctx.holds.start(row, { choice: heldChoice(command), begin });
+  return ctx.holds.start(row, { ...heldChoice(command), begin });
 }
 
 function runCoordinator(store: WorkflowStore, root: string, host: Host): Controller {
@@ -291,6 +291,7 @@ function runCoordinator(store: WorkflowStore, root: string, host: Host): Control
       restoring.get(command.id)?.then(() => submit(ctx, command)) ?? submit(ctx, command),
     wake: (id: string) => wake(ctx, id),
     recoverHeld: ctx.holds.recover,
+    standsBehind: ctx.holds.behind,
   };
 }
 

@@ -9,6 +9,7 @@ import { requireExecutables } from "../control/native-preflight.adapter.ts";
 import { decideBatchSlotFinish } from "./batch-grade.ts";
 import { BatchHolds } from "./batch-held.ts";
 import { inspectBatch } from "./batch-inspect.ts";
+import { parentLookup } from "./held-below.ts";
 import type { Command } from "./program-router.ts";
 import type { Controller } from "./run-host.types.ts";
 
@@ -45,17 +46,16 @@ class BatchRunner {
     this.journal = new ReactionStore(store);
     this.controller = controller;
     this.signal = signal;
-    const { queue, leases, links } = this;
-    const pump = (): void => this.pump();
-    const failed = (id: string, error: unknown): void => this.waiters.get(id)?.reject(error);
+    const { queue, leases } = this;
     this.holds = new BatchHolds({
       queue,
       leases,
-      links,
       signal,
       recover: controller.recoverHeld,
-      pump,
-      failed,
+      parentOf: parentLookup(store),
+      standsBehind: controller.standsBehind,
+      pump: (): void => this.pump(),
+      failed: (id: string, error: unknown): void => this.fail(id, error),
     });
     signal.addEventListener("abort", () => {
       for (const wake of this.parked.values()) {
@@ -91,22 +91,28 @@ class BatchRunner {
     }
     for (const [id, waiter] of this.waiters) {
       const group = this.queue.read(id);
-      if (group && !group.slots.some(running)) {
+      if (group) {
         this.settle(group, waiter);
       }
     }
   }
 
-  /** Answers a batch with no slot at work, unless it only queues or its caller waits for held places. */
+  /** A waiting caller gets the error once; the next command on the batch starts afresh. */
+  private fail(id: string, error: unknown): void {
+    const waiter = this.waiters.get(id);
+    this.waiters.delete(id);
+    waiter?.reject(error);
+  }
+
+  /** Answers a batch that is finished, or that cannot go on by itself and whose next move is the caller's. */
   private settle(group: BatchRecord, waiter: PromiseWithResolvers<unknown>): void {
-    if (group.slots.some((s) => s.state === "queued")) {
-      if (this.holds.heldPlaces(group.id).length === 0) {
+    if (group.slots.some((s) => s.state === "queued" || running(s))) {
+      const blocked = this.holds.blocked(group.id);
+      if (blocked.length === 0 || this.holds.onBlocked(group.id, blocked) === "wait") {
         return;
       }
-      if (this.holds.isPatient(group.id)) {
-        this.holds.watch(group.id);
-        return;
-      }
+    } else {
+      this.holds.forget(group.id);
     }
     this.holds.done(group.id);
     this.waiters.delete(group.id);
@@ -134,8 +140,7 @@ class BatchRunner {
       (error: unknown) => {
         if (!this.signal.aborted) {
           this.busy.delete(run);
-          this.waiters.get(group.id)?.reject(error);
-          this.waiters.delete(group.id);
+          this.fail(group.id, error);
         }
       },
     );
@@ -277,15 +282,13 @@ class BatchRunner {
     return this.answer(id, command.onHeld);
   }
 
-  /** The batch's answer once it has no slot at work, after doing what the caller chose about held places. */
+  /** The batch's answer. A `take` frees held places now, also while slots work, and stays for later ones. */
   private answer(id: string, onHeld: Command["onHeld"]): Promise<unknown> {
     const waiter = this.waiters.get(id) ?? Promise.withResolvers<unknown>();
     this.waiters.set(id, waiter);
-    if (onHeld === "wait") {
-      this.holds.expect(id);
-    }
+    this.holds.choose(id, onHeld);
     if (onHeld === "take") {
-      this.holds.recover(id, true).catch((error: unknown) => waiter.reject(error));
+      this.holds.recover(id, true).catch((error: unknown) => this.fail(id, error));
     } else {
       this.pump();
     }

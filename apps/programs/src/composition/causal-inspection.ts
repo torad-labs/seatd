@@ -5,6 +5,7 @@ import { missingPorts } from "../run/keyed-coverage.policy.ts";
 import { programStatus } from "../run/program-status.policy.ts";
 import type { Cut, Entry } from "../run/reactions.types.ts";
 import { pendingDispatches } from "./displaced-requests.ts";
+import { heldBelow } from "./held-below.ts";
 import { prebindInspection } from "./prebind-inspection.ts";
 import type { SettlementContext } from "./run-settlement.ts";
 
@@ -182,10 +183,12 @@ function causalInspection(store: WorkflowStore, id: string): unknown {
 function outcome(ctx: SettlementContext, row: Lifetime): unknown {
   if (row.live) {
     const { cut } = ctx.journal.read(row.run);
+    const below = heldBelow(ctx, row.run);
     return {
       cut,
       ...(row.cleanupFault && { cleanupFault: row.cleanupFault }),
       ...(row.exitFault && { exitFault: row.exitFault }),
+      ...(below.length > 0 && { heldBelow: below }),
       ...(cut.mode && programStatus(cut)),
     };
   }

@@ -1,47 +1,46 @@
 import type { Place } from "../adapters/sqlite/batch-summary.sqlite.ts";
-import type { Batches, BatchRecord } from "../adapters/sqlite/batches.sqlite.ts";
-import type { Endpoints } from "../adapters/sqlite/endpoints.sqlite.ts";
-import type { Links } from "../adapters/sqlite/links.sqlite.ts";
-import type { HeldTool } from "../run/lifetime.types.ts";
-import type { HeldRecovery } from "./held-recovery.types.ts";
+import type { BatchRecord } from "../adapters/sqlite/batches.sqlite.ts";
+import type { BatchHoldsContext, Chosen, HeldPlace } from "./batch-held.types.ts";
+import type { ParentOf } from "./held-below.ts";
+import type { StillHeld } from "./held-recovery.types.ts";
 
 const HELD_POLL_MS = 1000;
 
-/** A place a failed cleanup occupies: the slot, why its cleanup failed and the tools that may still run. */
-interface HeldPlace {
-  readonly batch: string;
-  readonly slot: string;
-  readonly run: string;
-  readonly reason: string;
-  readonly tools: readonly HeldTool[];
-}
-
-interface BatchHoldsContext {
-  readonly queue: Batches;
-  readonly leases: Endpoints;
-  readonly links: Links;
-  readonly signal: AbortSignal;
-  readonly recover: HeldRecovery["recover"];
-  pump(): void;
-  /** A look at the held places of batch `id` failed. */
-  failed(id: string, error: unknown): void;
-}
-
 /** The slot run each held run stands under: itself, or the slot its parents lead up to. */
-function slotOf(links: Links, run: string): string | undefined {
+function slotOf(parentOf: ParentOf, run: string): string | undefined {
+  const seen = new Set<string>();
   let current: string | undefined = run;
-  while (current !== undefined) {
+  while (current !== undefined && !seen.has(current)) {
     if (current.startsWith("batch:")) {
       return current;
     }
-    current = links.parent(current)?.id;
+    seen.add(current);
+    current = parentOf(current);
   }
+}
+
+function isAtWork(place: Pick<Place, "state">): boolean {
+  return place.state === "active" || place.state === "withdrawing";
+}
+
+function keyOf(blocked: readonly HeldPlace[]): string {
+  return blocked
+    .map((place) => `${place.slot}:${place.run}`)
+    .sort()
+    .join(" ");
 }
 
 /** Failed cleanups keep their places: which slots hold them, and what a batch that cannot go on does. */
 class BatchHolds {
   private readonly ctx: BatchHoldsContext;
   private readonly patient = new Set<string>();
+  /** Batches whose caller chose `take`: it is applied whenever the batch cannot go on. */
+  private readonly taking = new Set<string>();
+  private readonly takingNow = new Set<string>();
+  /** What stood in a batch's way when a `take` last ended, so the same is not tried twice. */
+  private readonly tried = new Map<string, string>();
+  /** Why the last `take` could not stop a run's tools. */
+  private readonly refused = new Map<string, StillHeld>();
   private readonly polls = new Map<string, ReturnType<typeof setTimeout>>();
 
   constructor(ctx: BatchHoldsContext) {
@@ -57,7 +56,7 @@ class BatchHolds {
   private holders(): Map<string, string[]> {
     const bySlot = new Map<string, string[]>();
     for (const row of this.ctx.leases.held()) {
-      const slot = slotOf(this.ctx.links, row.run);
+      const slot = slotOf(this.ctx.parentOf, row.run);
       if (slot !== undefined) {
         bySlot.set(slot, [...(bySlot.get(slot) ?? []), row.run]);
       }
@@ -70,54 +69,120 @@ class BatchHolds {
     return [...this.holders().keys()];
   }
 
-  private describe(place: Place, holders: readonly string[]): HeldPlace {
-    const rows = [...new Set([place.run, ...holders])].map((run) => this.ctx.leases.read(run));
+  /** A place a finished slot occupies. `under` are the runs under it whose tools were not stopped. */
+  private describe(place: Place, under: readonly string[]): HeldPlace {
+    const runs = [...new Set([place.run, ...under])];
+    const rows = runs.map((run) => this.ctx.leases.read(run));
+    const refusal = runs.flatMap((run) => this.refused.get(run) ?? []).at(0);
     const faulted = rows.find((row) => row?.cleanupFault !== undefined || row?.fault !== undefined);
-    return {
-      batch: place.batch,
-      slot: place.slot,
-      run: place.run,
-      reason: faulted?.cleanupFault?.reason ?? faulted?.fault ?? "its cleanup did not finish",
-      tools: rows.flatMap((row) => row?.cleanupFault?.held ?? []),
-    };
+    const recorded = refusal?.reason ?? faulted?.cleanupFault?.reason ?? faulted?.fault;
+    const base = { batch: place.batch, slot: place.slot, run: place.run };
+    const tools = refusal?.tools ?? rows.flatMap((row) => row?.cleanupFault?.held ?? []);
+    if (under.length === 0) {
+      // Every tool under it is stopped. The slot stays because nobody can say what its work did.
+      return { ...base, reason: recorded ?? "its result is uncertain", tools, isAnswerNeeded: true };
+    }
+    return { ...base, reason: recorded ?? "its cleanup did not finish", tools };
+  }
+
+  /** A slot at work whose run has not started: the earlier runs whose failed cleanups hold its workspace. */
+  private standing(place: Place): HeldPlace[] {
+    if (place.state !== "active") {
+      return [];
+    }
+    return this.ctx.standsBehind(place.run).map(
+      ({ run, workspace, reason, isAnswerNeeded }): HeldPlace => ({
+        batch: place.batch,
+        slot: place.slot,
+        run,
+        reason,
+        tools: [],
+        workspace,
+        ...(isAnswerNeeded && { isAnswerNeeded }),
+      }),
+    );
   }
 
   /**
-   * The places failed cleanups hold against batch `id`. Empty while a slot is at work on one of
-   * them, because that one comes free by itself.
+   * What keeps batch `id` from going on by itself. Empty while a slot is really at work on one of
+   * its places, because that one comes free by itself.
    */
-  heldPlaces(id: string): HeldPlace[] {
+  blocked(id: string): HeldPlace[] {
     const holders = this.holders();
-    const places = this.ctx.queue.places(id, [...holders.keys()]);
-    if (places.some((place) => place.state === "active" || place.state === "withdrawing")) {
-      return [];
+    const found: HeldPlace[] = [];
+    for (const place of this.ctx.queue.places(id, [...holders.keys()])) {
+      if (isAtWork(place)) {
+        const behind = this.standing(place);
+        if (behind.length === 0) {
+          return [];
+        }
+        found.push(...behind);
+      } else {
+        found.push(this.describe(place, holders.get(place.run) ?? []));
+      }
     }
-    return places.map((place) => this.describe(place, holders.get(place.run) ?? []));
+    return found;
   }
 
-  /** What the batch's view says of failed cleanups: each slot that holds a place, and what the batch waits on. */
+  /** What the batch's view says: each slot of it whose failed cleanup holds a place, and what the batch waits on. */
   view(group: BatchRecord): { held?: readonly HeldPlace[]; waitingOn?: readonly HeldPlace[] } {
     const holders = this.holders();
-    const own = group.slots.filter((slot) => holders.has(slot.run));
-    const held = own.map((slot) =>
-      this.describe(
-        { batch: group.id, slot: slot.id, run: slot.run, state: slot.state },
-        holders.get(slot.run) ?? [],
-      ),
-    );
-    const isStuck =
-      group.slots.some((slot) => slot.state === "queued") &&
-      !group.slots.some((slot) => slot.state === "active" || slot.state === "withdrawing");
+    const held = group.slots.flatMap((slot): HeldPlace[] => {
+      const under = holders.get(slot.run);
+      if (under === undefined) {
+        return [];
+      }
+      return [this.describe({ batch: group.id, slot: slot.id, run: slot.run, state: slot.state }, under)];
+    });
     let waitingOn: HeldPlace[] = [];
-    if (isStuck) {
-      waitingOn = this.heldPlaces(group.id);
+    if (group.slots.some((slot) => slot.state === "queued" || isAtWork(slot))) {
+      waitingOn = this.blocked(group.id);
     }
     return { ...(held.length > 0 && { held }), ...(waitingOn.length > 0 && { waitingOn }) };
   }
 
-  /** Whether a caller chose to wait for the places, so the batch does not answer while it stands. */
-  isPatient(id: string): boolean {
-    return this.patient.has(id);
+  /** Takes a caller's choice for batch `id`. A request from inside names none and waits. */
+  choose(id: string, chosen: Chosen): void {
+    if (chosen === "take") {
+      this.taking.add(id);
+      this.tried.delete(id);
+    } else if (chosen !== "ask") {
+      this.patient.add(id);
+    }
+  }
+
+  /**
+   * What a batch does that cannot go on because of `blocked`: `wait` while a caller's choice is
+   * carried out, `answer` when the next move is the caller's.
+   */
+  onBlocked(id: string, blocked: readonly HeldPlace[]): "wait" | "answer" {
+    if (this.takingNow.has(id)) {
+      return "wait";
+    }
+    if (this.taking.has(id)) {
+      if (this.tried.get(id) === keyOf(blocked)) {
+        return "answer";
+      }
+      this.recover(id, true).catch((error: unknown) => this.ctx.failed(id, error));
+      return "wait";
+    }
+    if (this.patient.has(id) && blocked.some((place) => place.isAnswerNeeded !== true)) {
+      this.watch(id);
+      return "wait";
+    }
+    return "answer";
+  }
+
+  /** The runs whose cleanup stands between batch `id` and its next slot, whether or not a slot is at work. */
+  private inTheWay(id: string): { readonly finished: readonly Place[]; readonly runs: readonly string[] } {
+    const holders = this.holders();
+    const places = this.ctx.queue.places(id, [...holders.keys()]);
+    const finished = places.filter((place) => !isAtWork(place));
+    const runs = new Set(finished.flatMap((place) => [place.run, ...(holders.get(place.run) ?? [])]));
+    for (const behind of places.flatMap((place) => this.standing(place))) {
+      runs.add(behind.run);
+    }
+    return { finished, runs: [...runs] };
   }
 
   /**
@@ -126,18 +191,42 @@ class BatchHolds {
    * daemon proves gone are cleaned up.
    */
   async recover(id: string, isStopAllowed: boolean): Promise<void> {
-    const holders = this.holders();
-    const places = this.heldPlaces(id);
-    const runs = places.flatMap((place) => [place.run, ...(holders.get(place.run) ?? [])]);
-    await Promise.all([...new Set(runs)].map(async (run) => await this.ctx.recover(run, { isStopAllowed })));
     if (isStopAllowed) {
-      for (const place of places) {
-        if (place.batch === id && this.ctx.leases.read(place.run)?.isRetired === true) {
-          this.ctx.queue.finish(place.run, { disposition: "uncertain", isQuarantined: false });
-        }
+      this.takingNow.add(id);
+    }
+    try {
+      const { finished, runs } = this.inTheWay(id);
+      const answers = await Promise.all(
+        runs.map(async (run) => ({ run, still: await this.ctx.recover(run, { isStopAllowed }) })),
+      );
+      if (isStopAllowed) {
+        this.close(id, finished, answers);
       }
+    } finally {
+      this.takingNow.delete(id);
     }
     this.ctx.pump();
+  }
+
+  /** After a `take`: keeps why a run could not be stopped, and closes the slots whose runs are retired. */
+  private close(
+    id: string,
+    finished: readonly Place[],
+    answers: readonly { readonly run: string; readonly still: StillHeld | undefined }[],
+  ): void {
+    for (const { run, still } of answers) {
+      if (still === undefined) {
+        this.refused.delete(run);
+      } else {
+        this.refused.set(run, still);
+      }
+    }
+    for (const place of finished) {
+      if (place.batch === id && this.ctx.leases.read(place.run)?.isRetired === true) {
+        this.ctx.queue.finish(place.run, { disposition: "uncertain", isQuarantined: false });
+      }
+    }
+    this.tried.set(id, keyOf(this.blocked(id)));
   }
 
   /** Closes a quarantined slot as uncertain, once the original run that held it is verified retired. */
@@ -153,13 +242,8 @@ class BatchHolds {
     this.ctx.queue.finish(slot.run, { disposition: "uncertain", isQuarantined: false });
   }
 
-  /** A caller chose to wait for the places. */
-  expect(id: string): void {
-    this.patient.add(id);
-  }
-
   /** Looks again shortly, so a waiting batch goes on as soon as a held tool is proven gone. */
-  watch(id: string): void {
+  private watch(id: string): void {
     if (this.polls.has(id) || this.ctx.signal.aborted) {
       return;
     }
@@ -178,7 +262,13 @@ class BatchHolds {
     clearTimeout(this.polls.get(id));
     this.polls.delete(id);
   }
+
+  /** The batch has no slot left to start or finish: a `take` chosen for it has nothing more to apply to. */
+  forget(id: string): void {
+    this.taking.delete(id);
+    this.tried.delete(id);
+    this.done(id);
+  }
 }
 
-export type { HeldPlace };
 export { BatchHolds };
