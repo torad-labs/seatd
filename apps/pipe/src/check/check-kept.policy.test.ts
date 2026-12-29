@@ -39,6 +39,12 @@ const RUNS: readonly ScenarioRun[] = [
     endAt: 17_000,
     trouble: { verdict: "failed", note: "no rest" },
   },
+  {
+    ...NOTHING_SENT,
+    name: "changeEndlessWait",
+    stopTask: { label: "the task's stop", requestId: "r-5" },
+    endAt: 18_000,
+  },
 ];
 
 test("kept runs round-trip recognized scenarios, ignoring obsolete names and rejecting a missing harness", () => {

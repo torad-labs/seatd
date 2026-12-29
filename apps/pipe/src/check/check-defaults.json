@@ -30,13 +30,15 @@
     "outOfQuota": "quota reached",
     "backgroundCommand": "sleep 45",
     "backgroundMs": 45000,
+    "endlessCommand": "sleep 86400",
     "times": {
       "startMs": 90000,
       "scenarioMs": 300000,
       "quietMs": 5000,
       "stopMs": 60000,
       "forgetMs": 60000,
-      "sameMomentMs": 1000
+      "sameMomentMs": 1000,
+      "heldMs": 60000
     },
     "bounds": {
       "turnEndMs": 10000,
@@ -92,7 +94,7 @@
         "delayMs": 4000
       },
       "sendNow": {
-        "prompt": "Seatd check {marker}. Using your run_command tool: first start the shell command `{background}` as a BACKGROUND command (do not wait for it). Then run `sleep 6` in the foreground five times, one after another (five separate tool calls, each waiting for completion). Then reply with exactly the word DONE.",
+        "prompt": "Seatd check {marker}. Using your run_command tool: first start the shell command `{background}` as a BACKGROUND command (do not wait for it). Then run `sleep 6` in the foreground six times, one after another (six separate tool calls, each waiting for completion). Then reply with exactly the word DONE.",
         "reply": "DONE",
         "anchor": "background",
         "delayMs": 3000,
@@ -128,6 +130,18 @@
       },
       "changeStopTask": {
         "prompt": "Seatd check {marker}. Using your run_command tool, start the shell command `{background}` as a BACKGROUND command (do not wait for it and do not check on it). Right after starting it, reply with exactly the word DONE.",
+        "reply": "DONE"
+      },
+      "changeEndlessNow": {
+        "prompt": "Seatd check {marker}. Using your run_command tool, start the shell command `{endless}` as a BACKGROUND command (do not wait for it and do not check on it). Right after starting it, reply with exactly the word DONE.",
+        "reply": "DONE"
+      },
+      "changeEndlessKeep": {
+        "prompt": "Seatd check {marker}. Using your run_command tool, start the shell command `{endless}` as a BACKGROUND command (do not wait for it and do not check on it). Right after starting it, reply with exactly the word DONE.",
+        "reply": "DONE"
+      },
+      "changeEndlessWait": {
+        "prompt": "Seatd check {marker}. Using your run_command tool, start the shell command `{endless}` as a BACKGROUND command (do not wait for it and do not check on it). Right after starting it, reply with exactly the word DONE.",
         "reply": "DONE"
       },
       "startsSession": {

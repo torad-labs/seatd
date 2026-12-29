@@ -1,6 +1,6 @@
 import { arrayField, isJsonRecord, numberField, recordField, stringField } from "../acp/acp-json.policy.ts";
 import type { JsonRecord, JsonValue } from "../acp/acp-json.types.ts";
-import { QUESTIONS } from "./check-questions.policy.ts";
+import { ALL_QUESTION_IDS } from "./check-questions.policy.ts";
 import type {
   AgentMark,
   BuildMark,
@@ -20,7 +20,6 @@ import type { QuestionId, Verdict } from "./check-result.types.ts";
 const OUTCOMES: readonly CheckOutcome[] = ["passed", "failed", "unanswered", "notRun"];
 const TRIGGERS: readonly CheckTrigger[] = ["command", "install", "agentChange"];
 const VERDICTS: readonly Verdict[] = ["passed", "failed", "unanswered", "notApplicable"];
-const QUESTION_IDS: readonly QuestionId[] = Object.values(QUESTIONS).map((question) => question.id);
 
 function fileJson(file: FileMark | undefined): JsonValue {
   if (file === undefined) {
@@ -53,6 +52,24 @@ function conversationOf(raw: JsonRecord | undefined): ConversationMark | undefin
   return { id, isRemoved, reason: stringField(raw, "reason") };
 }
 
+function onlyJson(only: readonly QuestionId[] | undefined): JsonValue {
+  if (only === undefined) {
+    return null;
+  }
+  return [...only];
+}
+
+/**
+ * The questions a run was asked for by name: a list, whatever it holds, marks the run partial, so a name this build
+ * no longer knows is left out and the run stays partial.
+ */
+function onlyOf(raw: JsonRecord): readonly QuestionId[] | undefined {
+  if (!Array.isArray(raw.only)) {
+    return undefined;
+  }
+  return ALL_QUESTION_IDS.filter((id) => arrayField(raw, "only").includes(id));
+}
+
 function recordLineOf(record: CheckRecord): string {
   const line: JsonRecord = {
     harness: record.harness,
@@ -71,6 +88,7 @@ function recordLineOf(record: CheckRecord): string {
     outcome: record.outcome,
     reason: record.reason ?? null,
     questions: record.questions.map((question) => ({ id: question.id, verdict: question.verdict })),
+    only: onlyJson(record.only),
     conversation: conversationJson(record.conversation),
   };
   return `${JSON.stringify(line)}\n`;
@@ -95,7 +113,7 @@ function oneOf<T extends string>(raw: string | undefined, allowed: readonly T[])
 function questionsOf(raw: JsonRecord): CheckRecord["questions"] {
   const questions: { id: QuestionId; verdict: Verdict }[] = [];
   for (const entry of arrayField(raw, "questions").filter(isJsonRecord)) {
-    const id = oneOf(stringField(entry, "id"), QUESTION_IDS);
+    const id = oneOf(stringField(entry, "id"), ALL_QUESTION_IDS);
     const verdict = oneOf(stringField(entry, "verdict"), VERDICTS);
     if (id !== undefined && verdict !== undefined) {
       questions.push({ id, verdict });
@@ -144,8 +162,14 @@ function readRecordLine(raw: JsonRecord): CheckRecord | undefined {
     outcome,
     reason,
     questions: questionsOf(raw),
+    only: onlyOf(raw),
     conversation: conversationOf(recordField(raw, "conversation")),
   };
+}
+
+/** Whether the record is of a run of every question: only such a run is a check of the build. */
+function isFullCheck(record: CheckRecord): boolean {
+  return record.only === undefined;
 }
 
 function isSameFile(one: FileMark | undefined, other: FileMark | undefined): boolean {
@@ -168,6 +192,7 @@ function isSameBuild(one: BuildMark, other: BuildMark): boolean {
 export {
   fileJson as fileMarkJson,
   fileOf as fileMarkOf,
+  isFullCheck,
   isSameBuild,
   isSameFile,
   readRecordLine,

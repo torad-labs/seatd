@@ -70,7 +70,11 @@ async function playMidTurn(driving: Driving, name: ScenarioName): Promise<Scenar
   return runOf(driving, { name, first, later, anchorAt });
 }
 
-/** A message steered in, Send now on it, then a later message: the order the person's incident took. */
+/**
+ * A message steered in, Send now on it once the agent was given it, then a later message: the order the person's
+ * incident took. Send now pressed before the hand-over would stop the turn for the message, as it should, and leave
+ * no turn for the later one to arrive in.
+ */
 async function playSendNow(driving: Driving): Promise<ScenarioRun> {
   const name: ScenarioName = "sendNow";
   const { session, check } = driving;
@@ -87,6 +91,7 @@ async function playSendNow(driving: Driving): Promise<ScenarioRun> {
     words: check.steer,
     priority: "next",
   });
+  await waitFor(session, { ms: check.bounds.givenMs, find: () => givenAt(timeline, steered) });
   const sendNow = sendRequest(driving, {
     label: "Send now",
     request: wireObject([

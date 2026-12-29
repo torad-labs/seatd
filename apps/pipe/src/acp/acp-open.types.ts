@@ -34,6 +34,8 @@ interface LiveSession {
   folderReady?: Promise<void> | undefined;
   /** Withdraw changes tied to this owner if it is lost. */
   cancelChanges?(): void;
+  /** Ask the person again about changes that wait for this owner's work, as a message joins the wait. */
+  remindOfChanges?(): void;
   /** Chosen for the next process while the current one finishes its work. */
   pendingModel?: string | undefined;
   /** Base for later relative requests until the selected folder becomes the live one. */

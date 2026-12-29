@@ -1,4 +1,5 @@
 import type { JsonRecord } from "../acp/acp-json.types.ts";
+import type { CardChoice } from "./check-card.policy.ts";
 import type { Observation } from "./check-timeline.types.ts";
 
 /*
@@ -24,6 +25,11 @@ interface CheckSession {
   endAgent(): string;
   /** Counts the run's processes whose command line holds `command`, and puts the count on the timeline. */
   look(command: string): Promise<void>;
+  /**
+   * Says what the person does, from now on, with the card written for a message held behind a change of model
+   * (`check-card.policy.ts`); with none, they wait.
+   */
+  decide(choice: CardChoice | undefined): void;
 }
 
 export type { CheckSession };

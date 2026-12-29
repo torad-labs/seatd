@@ -292,6 +292,8 @@ function enqueueUserLine(state: AcpSessionState, parsed: JsonRecord, peerDeliver
   observeQueuedPeerDrop(state, { entry, live: queuedLive });
   steerQueuedUser(state);
   state.kickActions();
+  // It may wait behind a change agy takes once its work ends: the person is shown that wait, and the ways past it.
+  state.live?.remindOfChanges?.();
 }
 
 export { enqueueUserLine, runUserTurn };

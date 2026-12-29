@@ -82,6 +82,19 @@ function settingsInForce(timeline: readonly Observation[], check: AgentCheck): S
   return settings;
 }
 
+/** The model in force as `before` was seen, at its effort: what a change dropped there leaves the session on. */
+function pickInForce(
+  timeline: readonly Observation[],
+  input: { readonly check: AgentCheck; readonly before: Observation },
+): Pick | undefined {
+  const upTo = timeline.slice(0, timeline.indexOf(input.before));
+  const { model, effort } = settingsInForce(upTo, input.check);
+  if (model === undefined) {
+    return undefined;
+  }
+  return { model, effort };
+}
+
 /** The change to ask for: another model than the one in force, that takes an effort, and with `isEffortToo` another of its efforts. */
 function nextPick(
   timeline: readonly Observation[],
@@ -123,4 +136,4 @@ function isRunBy(
 }
 
 export type { Pick };
-export { hasNoOther, isRunBy, nextPick, offeredModels };
+export { hasNoOther, isRunBy, nextPick, offeredModels, pickInForce };

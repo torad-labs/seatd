@@ -96,6 +96,7 @@ async function askedOf(
     now: (): number => 1,
     endAgent: (): "sent" => "sent",
     look: (): Promise<void> => Promise.resolve(),
+    decide: (): void => undefined,
     conversation: (): string => "c-1",
   };
   const { questions } = await runScenarios(session, {

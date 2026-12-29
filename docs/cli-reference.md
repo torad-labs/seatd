@@ -2077,7 +2077,8 @@ result was returned, it is the seat as typed. A failure exits 4, or 3 for a seat
 ### Agent checks: seatd-pipe --check
 
 ```
-seatd-pipe --check [HARNESS|AGENT] [--json] [--keep DIR] [--root DIR] [--trigger install|agentChange]
+seatd-pipe --check [HARNESS|AGENT] [--only QUESTION[,QUESTION...]] [--json] [--keep DIR] [--root DIR]
+                   [--trigger install|agentChange]
 seatd-pipe --check --status [--json] [--root DIR]
 seatd-pipe --check --answer KEPT_RUN [--json] [--root DIR]
 ```
@@ -2098,16 +2099,28 @@ them. The questions, for `antigravity` (`agy`):
 | `send-now` | Is Send now on a message already handed over answered at once, and is a later message given without waiting for the turn to end? |
 | `held-at-stop` | When the person presses Stop while the agent holds two messages it has not read, does each run once and show once, with one result for both? |
 | `exit-holding` | When the agent ends while it holds a message it has not read, and is started again, does the message run once and show once, with one result for it? |
-| `model-change-mid-turn` | When the person picks another model while the turn's command runs, is the change taken at once, does the command run once, and does the new model answer the message sent next into that turn? |
-| `model-change-background` | When the person picks another model while a background command runs, is the change taken at once, does the new model answer the next message, and is the command's end still brought up? |
+| `model-change-mid-turn` | When the person picks another model while the turn's command runs, is the change shown as waiting and made once the turn ends, does the command run once, and is the message sent next held until then and answered by the new model in a turn of its own? |
+| `model-change-background` | When the person picks another model while a background command runs, is the change shown as waiting and made once the command ends, is the next message held until then and answered by the new model, and is the command's end still brought up? |
 | `model-change-subagent` | The same while a subagent runs. |
-| `model-change-stop-task` | After the person picks another model and effort while a background command runs, does Desktop's stop end that command, and does the session still answer, as the model and effort picked? |
+| `model-change-stop-task` | After the person picks another model and effort while a background command runs, does Desktop's stop end that command, are the changes made once it ended, and does the session answer the next message as the model and effort picked? |
+| `model-change-endless-now` | With a background command that never ends, another model picked and the next message held, does Switch now end the command, make the change and have the new model answer the message? |
+| `model-change-endless-keep` | The same, when the person sends the held message with the model in force: is the change dropped, the message answered by that model, and the command left running? |
+| `model-change-endless-wait` | The same, when the person waits: a minute on, is the message still held, the change still waiting, the command still running, and the card with the ways past the wait still open? |
 | `starts-session` | When the person asks for a session in another folder, does it start on the agent's first call, with no permission card and no second call? |
 
 Each question prints one line: `PASS`, `FAIL`, `UNANSWERED` (the agent did not do what the scenario needed, so the
 question asked nothing) or `NOT APPLICABLE` (the agent has nothing the question is about, which neither passes nor fails
 the run; `seatd doctor` names such questions), then each measure with its time and bound; a failed measure ends with what the message was
 waiting behind when its bound ran out. `--json` prints the same as one JSON line.
+
+`--only QUESTION[,QUESTION...]` plays the scenarios of the questions named and no other, in their usual order, which
+saves the agent's quota while one behaviour is worked on. A name that is no question's is refused with the list of
+them, and nothing is started. Such a run is partial. Its first line ends with the questions it asked (`asked only
+...`), its last says how many others were not asked and names them, and `--json` and the run's record carry them as
+`only` (`null` for a run of every question). A partial run is never the build's check, whatever it found: `--status`
+and `seatd doctor` read the latest run of every question and name a later partial one beside it, the `install` and
+`agentChange` triggers still find the build unchecked, and a triggered run with `--only` leaves no mark of a check
+started. A caller that finds a check running joins its result only when both asked for the same questions.
 
 `turn-ends-at-reply` and `parallel-commands` are also held to *the first message's own turn answered it*, judged from
 the translator's driver witness ([pipe-interaction-identity.md](pipe-interaction-identity.md)): the one turn the first
@@ -2149,6 +2162,13 @@ transcript's records of the agent's own steps. What the agent is only told, such
 none, and neither is the error `agy` records when its model step came back empty: `agy` writes all that waited for its
 step to end together, in the order it came.
 
+`send-now` steers a message in 3 s after the background command started, waits until the translator handed it to the
+agent, presses Send now on it, and 12 s later sends another message. Send now on a message the translator still holds
+stops the turn to deliver it, which is right and is another question; this one is about a message already handed over,
+where there is nothing left to hurry. So it is held to *the steered message handed over* within `givenMs` of its send
+(Send now is pressed once it was, or after that long), *Send now answered* within `answerMs`, and the later message
+*given to the agent* within `givenMs` while the turn goes on.
+
 `held-at-stop` sends two messages 4 s into the same thought, each asking the agent to run `echo` with the message's own
 marker, and presses Stop 2 s later, before the agent reads them. It is judged by counts over the whole run, never by
 time: each message's command started exactly once, Desktop shown each message as taken in exactly once, and one result
@@ -2162,29 +2182,70 @@ command started exactly once, Desktop shown it as taken in exactly once, and one
 the agent's answer shown before it. A run in which the agent read the message before it ended asks nothing. Whether an
 agent started again also reads the copy the one before it kept is not judged.
 
-The four `model-change` questions pick another model with Desktop's own request while the agent has work running, then
+The seven `model-change` questions pick another model with Desktop's own request while the agent has work running, then
 send the next message. The model is the first Desktop was offered when the session opened that takes an effort and is
 not the one in force (the launch's, until a change is answered with success), so no model is named in the check. One that
 takes no effort, as agy's orchestrators, runs on another model, which the transcript names in its place. An agent whose
 list holds the model in force and no other that takes an effort is `NOT APPLICABLE`, and is sent nothing; any other list
 with nothing to pick, an empty one or one without the model in force, fails.
 
-Each request must be answered with success within `answerMs`. A refusal fails the question however soon it came, and its
-words are in the line, though the work had ended by then; the same holds for Send now and for the stop of a task. The
-model that ran the reply after the change is read from the agent's transcript (the check data's `stepModelField` names
-the field of a model step's record), since Desktop being told of the new model does not show which one answered; Desktop
-must be shown the reply under the model picked too. The agent must read each message once, Desktop must be shown each as
-taken in once and be given one result for each turn, and no turn of the scenario may end in an error.
+An agent such as `agy` takes its model only as it starts, and one conversation has one of it. So a change asked for
+while work runs waits for that work, and the message sent after it is held until the change is made. Every one of these
+questions is held to that:
 
-The work must start once, and its command must not be run again after the change, by the agent or a subagent of its; a
-subagent whose work it is runs it once. Desktop must be told once that the work ended as it should, no sooner than its
-command takes (`backgroundMs`), and the agent must speak of the end of background work within `broughtUpMs`. That work
-runs for the check data's `backgroundCommand`, long enough that the next message is answered first; work that ends before
-that answer leaves the question unanswered, since the answer could pass for the agent's word on it.
+- *The change shown as waiting*: Desktop is sent the card of the change, naming the model picked, within `answerMs` of
+  the request. The check answers the card as a person who waits: `Wait` where the card offers it, and the card that
+  stays after, with the two ways past the wait, is left open.
+- *Model change answered* (and *effort change answered*): each request is answered with success no sooner than the
+  work ended, and within `answerMs` of it. Where the agent still ran a turn from that end, as the one in which it
+  speaks of it, the time counts from that turn's end, since the agent is not at rest before. An answer that came before
+  the work ended fails, saying by how much. A refusal fails the question however soon it came, and its words are in the
+  line, though the work had ended by then; the same holds for Send now and for the stop of a task.
+- The next message is *held until the change was answered* (the driver witness shows the agent given it no earlier),
+  *given to the agent once the change was answered* within `givenMs`, counted from that answer or from the send where
+  the person sent it after, and *read after it was given* within `readMs`.
+- *The reply after the change* is run by the model picked: that is read from the agent's transcript (the check data's
+  `stepModelField` names the field of a model step's record), since Desktop being told of the new model does not show
+  which one answered; Desktop must be shown the reply under the model picked too.
+- The agent must read each message once, Desktop must be shown each as taken in once and be given one result for each
+  message, in a turn of its own, and no turn of the scenario may end in an error.
+
+Desktop's lines are dated as the check read them and the driver witness as the translator kept it, so two such times
+count as one moment within `times.sameMomentMs`. A change that finds the work over is answered at once, within `answerMs`
+of the request, and asks nothing.
+
+`model-change-mid-turn` waits for the turn itself: the change is answered once the first message's result was given,
+the turn's command starts once and Desktop is told once that it finished, and the message sent into that turn has a
+result of its own. In the background questions the work must start once, and its command must not be run again after
+the change, by the agent or a subagent of its; a subagent whose work it is runs it once. Desktop must be told once that
+the work ended as it should, no sooner than its command takes (`backgroundMs`), and the agent must speak of that end
+within `broughtUpMs`; words that hold what the next message asked for are its answer, and no word on the end.
 `model-change-stop-task` changes the effort with the model, and looks at the run's processes: one runs the command as its
-stop is sent, none within `stoppedMs` after, and none once the next message was answered, as that message is what starts
-the agent again. Work that had not started at the change, or had ended by then, or a command whose time was up before its
-stop, asks nothing.
+stop is sent, none within `stoppedMs` after, Desktop is told once that it stopped, both changes are made at that end, and
+none runs it once the next message was answered, as that message is what starts the agent again. Work that had not
+started at the change, or had ended by then, or a command whose time was up before its stop, asks nothing.
+
+The three `model-change-endless` questions leave the check data's `endlessCommand` in the background, which never ends,
+so the change is made only by what the person chooses. The check leaves the change's own card open and sends the next
+message. The translator must then write a card for that held message within `answerMs` of it (*the card written for the
+held message*), which offers `Wait`, `Switch now` and `Send with` the model in force, and the check answers that one:
+
+- `model-change-endless-now` picks `Switch now`: none of the run's processes runs the command within `stoppedMs`
+  of the choice, Desktop is told once that it stopped, the change is answered with success at that end, the held message
+  is given, read and answered by the model picked, and the command is not started again.
+- `model-change-endless-keep` picks `Send with` the model in force: the change is answered as cancelled within
+  `answerMs` of the choice (*the change dropped*; an answer of success fails, and so does any other refusal), the held
+  message is given and read as above and answered by the model in force, at its effort and shown under it, the command
+  still runs at a look taken after that message's result, and Desktop was told no end of it.
+- `model-change-endless-wait` picks `Wait`: a card with `Switch now` and `Send with`, and no `Wait`, is sent within
+  `answerMs` of the choice (*the card that stays after Wait*). Then nothing may move for `times.heldMs`: at the look that
+  ends the hold that card is neither answered nor withdrawn, the agent was not given the held message, which has no
+  reply and no result, the change is not answered, and the command runs. A hold watched for less than `heldMs` leaves
+  the question unanswered.
+
+Each of the three leaves nothing running. Once it is done watching, the check drops a change whose card is still open,
+by that card's last choice, and stops a command Desktop was told no end of with Desktop's own stop of its task. Nothing
+from that stop on is judged.
 
 `starts-session` asks the agent for a session in `/tmp` through `start_session`, a tool Desktop itself serves. The check
 serves it in Desktop's place and starts nothing. It keeps Desktop's rule: a call is taken only when Desktop's
@@ -2203,8 +2264,9 @@ the check data's `outOfQuota`, its question is `UNANSWERED` with the agent's own
 and no further scenario is played. Run the check again then. A first message whose turn ended without what the scenario
 waits for is not waited on: the line says so, with the error that ended it.
 
-A complete run with agy 1.6.4 takes about fifteen minutes in one conversation, with 28 user messages. Counts and
-durations vary with the agent. The agent
+A complete run with agy 1.6.4 took about fifteen minutes in one conversation, with 28 user messages, before the three
+`model-change-endless` questions; they add six messages and about three minutes, one of them the `Wait` question's
+hold. Counts and durations vary with the agent. The agent
 runs only `sleep` and `echo` commands. It runs in a private folder of its own, with its own Claude config folder. When it ends, its lock is given back and every
 process it started is ended, and that folder is removed unless `--keep DIR` keeps it or a process of the run outlived its
 end. The first stop signal is acknowledged on stderr, and the run ends as usual. A second stop signal ends the run at once: it kills every process of the run it has seen (each as it was seen, by
@@ -2271,7 +2333,9 @@ in the pipe, overridden by `pipeHarnessMap.harnesses.<id>.check` in `<root>/harn
 ([harness-profiles.md](harness-profiles.md)).
 
 `--status` runs nothing: it reads the records and says, for each check, whether the agent as installed passed on
-this build and when, failed (naming the questions), changed since its check, or was never checked on this build. An
+this build and when, failed (naming the questions), changed since its check, or was never checked on this build. Only
+a run of every question counts; where the latest run on this build asked some questions by name (`--only`), the line
+adds when, which, and how it ended, and that it is no check of the build. An
 agent that is not installed is an ordinary line, not a warning: most people never run one. Check data that does not
 read (a malformed override, or a profiles file the daemon would refuse) is a `check-data` warning saying what is wrong,
 since a check it names is not run, by a person or a trigger. On Linux it also says which running `seatd-pipe`

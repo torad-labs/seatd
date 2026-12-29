@@ -15,7 +15,8 @@ import type { Observation, ObservationSource, SentMessage, SentRequest } from ".
  * A question is answered from what a run saw, and from nothing else. This protects the person's reading of the
  * report: a pass only when every measure came in within its bound; a failure that says what the message was
  * waiting behind when its bound ran out; and "unanswered", never a pass, when the agent did not do what the
- * scenario needed or the check stopped watching before the bound.
+ * scenario needed or the check stopped watching before the bound. And that Send now is judged on a message the agent
+ * was handed: one it was never handed fails that first.
  */
 
 const CHECK: AgentCheck = readCheck(readAgentChecks({ builtIn, profiles: undefined }).checks.antigravity);
@@ -131,18 +132,21 @@ test("parallel commands need a reply to be judged and a turn end to pass", () =>
   ]);
 });
 
+/** When each thing of the Send now run was seen. */
+const SEND_NOW_AT = {
+  given: 4,
+  background: 2000,
+  steered: 5000,
+  steeredGiven: 5004,
+  sendNow: 5100,
+  laterSent: 17_500,
+  answered: 92_000,
+  laterGiven: 95_000,
+  end: 100_000,
+} as const;
+
 test("Send now answered only after the turn fails, behind the unanswered request and the messages not read", () => {
-  const at = {
-    given: 4,
-    background: 2000,
-    steered: 5000,
-    steeredGiven: 5004,
-    sendNow: 5100,
-    laterSent: 17_500,
-    answered: 92_000,
-    laterGiven: 95_000,
-    end: 100_000,
-  };
+  const at = SEND_NOW_AT;
   const timeline = [
     sent(0, FIRST),
     ...given(at.given, FIRST),
@@ -170,13 +174,20 @@ test("Send now answered only after the turn fails, behind the unanswered request
 
   expect(answer.verdict).toBe("failed");
   expect(answer.measures.map((measure) => [measure.name, measure.verdict, measure.ms])).toEqual([
+    ["the steered message handed over", "passed", at.steeredGiven - at.steered],
     ["Send now answered", "failed", at.answered - at.sendNow],
     ["given to the agent", "failed", at.laterGiven - at.laterSent],
   ]);
-  expect(answer.measures[0]?.waitingBehind.slice(0, 2)).toEqual([
+  expect(answer.measures[1]?.waitingBehind.slice(0, 2)).toEqual([
     "Desktop's control request, unanswered for 3.0 s",
     "the first message, given to the agent 8.1 s before and not read",
   ]);
+  const notHanded = timeline.filter(
+    ({ source, record }) => source !== "driver" || record.input !== STEERED.uuid,
+  );
+  const [handed] = answerQuestion(notHanded, { check: CHECK, run }).measures;
+
+  expect(handed).toMatchObject({ name: "the steered message handed over", verdict: "failed" });
 });
 
 test("a mid-turn message sent after the turn already ended asks nothing and is unanswered", () => {

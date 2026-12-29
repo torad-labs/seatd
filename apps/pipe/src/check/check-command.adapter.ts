@@ -36,7 +36,8 @@ import { dueAt } from "./check-trigger.policy.ts";
  * `seatd-pipe --check`: plays the person's questions against the real agent from this build and reports each
  * (`check-one.adapter.ts`), or, with `--status`, says what the records show for this build without running anything
  * (what `seatd doctor` prints). The checks are the built-in data laid under the root's `harness-profiles.json`.
- * One writer per harness. Concurrent equivalent callers share the completed report, including failures.
+ * One writer per harness. Concurrent equivalent callers share the completed report, including failures; a run asked
+ * for some questions by name (`--only`) is equivalent only to one asked for the same questions.
  */
 
 const USAGE_EXIT = 2;
@@ -132,6 +133,20 @@ async function runCheck(
   }
 }
 
+/**
+ * Notes that a check a trigger asked for was started for the agent's file as it is now. A run of some questions only
+ * is no check of that agent, so it leaves no such mark.
+ */
+function noteAttempt(
+  root: string,
+  input: { readonly args: CheckArgs; readonly harness: string; readonly agentFile: FileMark },
+): void {
+  const { args } = input;
+  if (args.trigger !== "command" && args.only === undefined) {
+    writeAttempt(root, { harness: input.harness, agentFile: input.agentFile });
+  }
+}
+
 /** Takes the check's lock, runs it and reports, and gives the lock back however the run ends. */
 async function runLocked(
   root: string,
@@ -150,6 +165,7 @@ async function runLocked(
     agentFile: input.agentFile,
     build: thisBuild(),
     trigger: args.trigger,
+    only: args.only,
   });
   const observed = new Set<string>();
   const claim = { harness: check.harness, me, observed };
@@ -171,11 +187,9 @@ async function runLocked(
         return joined.exit;
       }
     }
-    if (args.trigger !== "command") {
-      writeAttempt(root, { harness: check.harness, agentFile: input.agentFile });
-    }
+    noteAttempt(root, { args, harness: check.harness, agentFile: input.agentFile });
     const facts = await runOne(
-      { check, root, env: checkEnvOf(Bun.env), keep: args.keep, trigger: args.trigger },
+      { check, root, env: checkEnvOf(Bun.env), keep: args.keep, trigger: args.trigger, only: args.only },
       { realAgent: input.realAgent, signals: input.signals },
     );
     if (args.keep === undefined && !facts.isInterrupted) {

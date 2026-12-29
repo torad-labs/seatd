@@ -80,6 +80,7 @@ async function playedOver(input: Agent): Promise<Played> {
     now: (): number => NOW,
     endAgent: (): "sent" => "sent",
     look: (): Promise<void> => Promise.resolve(),
+    decide: (): void => undefined,
     conversation: (): string => "c-1",
   };
   let ids = 0;

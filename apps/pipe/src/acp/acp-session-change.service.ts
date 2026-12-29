@@ -86,7 +86,8 @@ async function askEffort(state: AcpSessionState, live: LiveSession, effort: stri
 /**
  * Makes `change` of the running `agy`, which answers it itself. A change sent while `agy` opens waits for that open
  * and is made of the `agy` it opened: joining the open would leave it to an `agy` asked for what the session held
- * before. With no `agy` connected it is kept and `agy` started with it (`applyWithoutAgent`).
+ * before. With no `agy` connected it is kept and `agy` started with it (`applyWithoutAgent`). An `agy` with work
+ * running is given it once that work ends, and the messages sent after it wait until then (`atChangeBoundary`).
  */
 async function makeChange(state: AcpSessionState, reply: ChangeAnswer, change: Change): Promise<void> {
   await untilNoOpen(state);
@@ -108,6 +109,7 @@ async function makeChange(state: AcpSessionState, reply: ChangeAnswer, change: C
   if (answer.kind === "result") {
     atChangeBoundary(state, live, {
       label: change.label,
+      requestId: reply.requestId,
       apply: (): void => {
         change.take(live);
         tellSettings(state);
@@ -115,7 +117,6 @@ async function makeChange(state: AcpSessionState, reply: ChangeAnswer, change: C
       },
       cancel: (): void => reply.refused("The pending setting was cancelled. The current setting was kept."),
     });
-    releaseServedChange(state, reply.requestId);
     return;
   }
   releaseServedChange(state, reply.requestId);

@@ -161,9 +161,20 @@ for steering even when the task list is empty or late. Stopping a turn cancels i
 Send Now and withdrawal follow the message UUID through the adapter until the hook or pipe takes it.
 A failed attachment produces a Desktop warning and leaves the rest of the message intact.
 
-Settings that need a new process take effect when agy reports idle. While work runs, Desktop and script
-clients receive the same AskUserQuestion control. Wait keeps steering available, Switch now interrupts
-the work shown, and Cancel changes drops the pending batch. An unanswered question preserves work.
+Settings that need a new process take effect when agy reports idle; with nothing running they are made at
+once and no card is shown. While work runs, Desktop and script clients receive the same AskUserQuestion
+control (`acp-change-card.policy.ts`), with three choices named by what they do:
+- `Wait` applies the change once the work named has ended. The card then stays open with the other two
+  choices, so neither needs a message sent again or a turn stopped.
+- `Switch now` ends the work the card names (the running turn, and each command or subagent by its
+  description) and keeps the conversation. With other work running by then, the card is written for that work.
+- `Keep current settings` drops the pending batch. Once a message is held it reads `Send with <model>`, by
+  the name the picker shows for the model still running, and sends what is held to that model at once.
+An unanswered card preserves work. Until the change is made or dropped it keeps its place in the queue, so a
+message sent after it is held and is answered under the setting the person picked, never by the agy that
+still runs the old one. A message sent before the change, and a permission mode change, are not held. The
+card is written anew when a message joins the wait, and says how many are held. A Stop while no turn runs
+reaches a held message as it reaches any message agy was not given: it is answered as stopped and never sent.
 The get_settings response lists pending changes separately from the effective model and effort.
 Native connector reconnects reopen the conversation at this same boundary. The shared catalog
 provides tool descriptions. A direct server stays unverified until a call in this chat succeeds
@@ -302,13 +313,10 @@ credential takes effect on relaunch.
 waits for its preceding change. `agy` is told nothing of a mode: seatd decides each call by the mode
 it is asked in, except that a plan-mode message says so.
 `agy` reads its model, its effort, the folder it works in and its other folders only as it starts, and
-keeps an MCP server it connected until it ends (`AgySettings`). So a change of any is taken at once and
-the next message starts a new `agy` on the same conversation. A message sent into a turn ends that turn's
-`agy` at its next model call, and the new one answers it. An `agy` with work running in the background
-is kept beside the new one until that work ends. What ends there leaves its message in the
-conversation's folder, and the new `agy` is woken once it lies there (`agy-hand-over.service.ts`). As the
-new `agy` starts it is told what still runs. A task whose message already lies there is over, whatever the
-`agy` that ran it has said so far.
+keeps an MCP server it connected until it ends (`AgySettings`). So a change of any made while `agy` is idle
+is taken at once and the next message starts a new `agy` on the same conversation. One conversation has one
+`agy` process, so a change made while that `agy` has a turn, a command or a subagent running is made once
+that work ends (`acp-change-boundary.service.ts`), and the messages sent after it wait until then.
 Approval replies and interrupts are still read while a change is pending.
 
 Stop (Desktop's `interrupt`) during a turn stops that turn, and the messages waiting behind it run
@@ -346,8 +354,8 @@ as one `agy` does not offer, `agy` is asked again what it serves (`acp-session-c
 `errors` when the last one could not be started.
 
 The person can give a running session one more folder (`add_directory`) or move it to another
-(`set_cwd`, `acp-session-folders.service.ts`). Both requests let messages through once validated. The folder,
-permissions and transcript change together when the owner reaches idle. An effort picked while a
+(`set_cwd`, `acp-session-folders.service.ts`). Both are validated at once. The folder, permissions and
+transcript change together when the owner reaches idle, and a message sent after the request waits for that. An effort picked while a
 model change is pending uses the incoming model's roster. Before the next queued message starts
 another process, the session publishes its settings and drops the outgoing model's grants.
 A move is answered as Claude

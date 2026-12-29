@@ -15,7 +15,8 @@ import {
  * never checked, says so; that a person without the agent is told so plainly, with no warning; and that running pipe
  * sessions on the installed file as it was before it was replaced are named by pid, while a process whose file
  * cannot be read, or that runs another install, is said as such and never called replaced. And that errors a check a
- * session started wrote, unseen, are named where the person looks, until a later run of that check.
+ * session started wrote, unseen, are named where the person looks, until a later run of that check; and that a run
+ * asked for some questions only is named beside the line and never counted as the build's check.
  */
 
 const PIPE: FileMark = { path: "/opt/seatd/seatd-pipe", size: 100, mtimeMs: 1000, inode: 7, device: 1 };
@@ -35,6 +36,7 @@ function record(overrides: Partial<CheckRecord>): CheckRecord {
     outcome: "passed",
     reason: undefined,
     questions: [],
+    only: undefined,
     conversation: undefined,
     ...overrides,
   };
@@ -54,7 +56,7 @@ function lineFor(
   });
 }
 
-test("doctor reports the most recent check on the installed agent and build, naming only failed questions", () => {
+test("doctor reports the latest whole check on the installed agent and build, naming only failed questions", () => {
   const failed = record({
     outcome: "failed",
     questions: [
@@ -71,6 +73,21 @@ test("doctor reports the most recent check on the installed agent and build, nam
   const passed = record({ checkedAt: "2026-12-18T09:00:00.000Z" });
 
   expect(lineFor([failed, passed]).detail).toBe("agy 1.5.32 passed on this build on 2026-12-18");
+  const partial = record({
+    checkedAt: "2026-12-19T09:00:00.000Z",
+    questions: [{ id: "send-now", verdict: "passed" }],
+    only: ["send-now"],
+  });
+  const named = "; a run on 2026-12-19 asked only send-now (passed), which is no check of the build";
+
+  expect(lineFor([failed, partial])).toMatchObject({
+    status: "warn",
+    detail: `agy 1.5.32 failed send-now, parallel-commands on this build on 2026-12-17${named}`,
+  });
+  expect(lineFor([partial])).toMatchObject({
+    status: "warn",
+    detail: `agy has never been checked on this build, seatd-pipe 0.1.1 (abc1234)${named}`,
+  });
 });
 
 test("doctor names the questions that did not apply, so a pass is not taken for theirs", () => {

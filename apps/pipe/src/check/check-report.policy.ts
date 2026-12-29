@@ -1,12 +1,14 @@
 import { shortCommit } from "@seatd/protocol/build-identity";
-import type { JsonRecord } from "../acp/acp-json.types.ts";
+import type { JsonRecord, JsonValue } from "../acp/acp-json.types.ts";
+import { ALL_QUESTION_IDS } from "./check-questions.policy.ts";
 import type { CheckRecord } from "./check-record.types.ts";
 import type { Measure, QuestionResult } from "./check-result.types.ts";
 
 /*
  * The check's report: one line for the run, one line per question (passed or failed, each measured time against its
  * bound, and for a failed measure what the message was waiting behind), and a closing line; or the same as one JSON
- * line. It says what was measured and nothing it did not see.
+ * line. It says what was measured and nothing it did not see: a run asked for some questions by name says which, and
+ * that the others were not asked, so it is not read as the build's check.
  */
 
 const MS_PER_SECOND = 1000;
@@ -78,7 +80,20 @@ function headLine(facts: ReportFacts): string {
     built = `seatd-pipe ${build.version} from source`;
   }
   const version = agent.version ?? "version not reported";
-  return `check ${facts.record.harness}: ${agent.name} ${version} on ${built}, ${facts.record.trigger}, ${facts.record.checkedAt}`;
+  let asked = "";
+  if (facts.record.only !== undefined) {
+    asked = `, asked only ${facts.record.only.join(", ")}`;
+  }
+  return `check ${facts.record.harness}: ${agent.name} ${version} on ${built}, ${facts.record.trigger}, ${facts.record.checkedAt}${asked}`;
+}
+
+/** What a run asked for some questions by name leaves unsaid of the build. */
+function partialClause({ only }: CheckRecord): string {
+  if (only === undefined) {
+    return "";
+  }
+  const others = ALL_QUESTION_IDS.filter((id) => !only.includes(id));
+  return `; partial run: ${others.length} other questions were not asked (${others.join(", ")}), so this is not the build's check and \`--status\` does not count it`;
 }
 
 /** What became of the conversation the run created in the agent's own history. */
@@ -116,6 +131,7 @@ function closingLine(facts: ReportFacts): string {
   if (facts.left.length > 0) {
     said += `; still running after the check ended them: ${facts.left.map((entry) => entry.pid).join(", ")}`;
   }
+  said += partialClause(facts.record);
   said += conversationClause(facts.record);
   if (facts.recordFile !== undefined) {
     said += `; recorded in ${facts.recordFile}`;
@@ -167,6 +183,14 @@ function answeredAgainLines(input: {
   ];
 }
 
+/** The questions a partial run was asked for, or null for a run of every question. */
+function onlyJson(record: CheckRecord): JsonValue {
+  if (record.only === undefined) {
+    return null;
+  }
+  return [...record.only];
+}
+
 function reportJson(facts: ReportFacts): string {
   const { record } = facts;
   const report: JsonRecord = {
@@ -181,6 +205,7 @@ function reportJson(facts: ReportFacts): string {
     trigger: record.trigger,
     outcome: record.outcome,
     reason: record.reason ?? null,
+    only: onlyJson(record),
     conversation: facts.conversation ?? null,
     conversationRemoved: record.conversation?.isRemoved ?? null,
     questions: facts.questions.map(questionJson),

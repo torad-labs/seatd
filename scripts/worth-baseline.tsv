@@ -864,7 +864,7 @@ no-entrance	apps/pipe/src/adapters/host-files/replace-file.adapter.integration.t
 no-entrance	apps/pipe/src/adapters/host-files/session-files-move.adapter.integration.test.ts	2
 no-entrance	apps/pipe/src/check/check-args.policy.test.ts	3
 no-entrance	apps/pipe/src/check/check-change-counts.policy.test.ts	9
-no-entrance	apps/pipe/src/check/check-change.policy.test.ts	17
+no-entrance	apps/pipe/src/check/check-change.policy.test.ts	15
 no-entrance	apps/pipe/src/check/check-conversation.policy.test.ts	2
 no-entrance	apps/pipe/src/check/check-data.policy.test.ts	5
 no-entrance	apps/pipe/src/check/check-desktop-tools.policy.test.ts	3

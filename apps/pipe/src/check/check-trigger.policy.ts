@@ -1,5 +1,5 @@
 import type { AgentCheck } from "./check-data.types.ts";
-import { isSameBuild, isSameFile } from "./check-record.policy.ts";
+import { isFullCheck, isSameBuild, isSameFile } from "./check-record.policy.ts";
 import type { BuildMark, CheckRecord, CheckTrigger, FileMark } from "./check-record.types.ts";
 
 /*
@@ -11,6 +11,9 @@ import type { BuildMark, CheckRecord, CheckTrigger, FileMark } from "./check-rec
  * - Agent change (a translator starting for a session): only when the agent was checked before and its file has
  *   changed since the latest record, and no run was already started for the file it is now. A root with no record
  *   is left to the install trigger and to the person, so a session never starts a first check of its own.
+ *
+ * Only a run of every question counts as a check here: one asked for some questions by name (`--only`) leaves the
+ * build as unchecked as it was.
  */
 
 /** Whether a check is due at a trigger, and if not, why not, in words the person reads; `why` is empty when due. */
@@ -78,11 +81,12 @@ function dueAt(
     readonly agentFile: FileMark;
   },
 ): Due {
+  const checked = { ...input, records: input.records.filter(isFullCheck) };
   switch (trigger) {
     case "install":
-      return dueAtInstall(input.check, input);
+      return dueAtInstall(input.check, checked);
     case "agentChange":
-      return dueAtAgentChange(input.check, input);
+      return dueAtAgentChange(input.check, checked);
     default:
       return dueUnless(undefined);
   }

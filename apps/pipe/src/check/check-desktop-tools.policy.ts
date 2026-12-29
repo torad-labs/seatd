@@ -1,5 +1,6 @@
 import { recordField, stringField, wireObject } from "../acp/acp-json.policy.ts";
 import type { JsonRecord } from "../acp/acp-json.types.ts";
+import { answerTo, type CardChoice, changeCardOf, pickOn } from "./check-card.policy.ts";
 import type { Observation } from "./check-timeline.types.ts";
 
 /*
@@ -8,6 +9,8 @@ import type { Observation } from "./check-timeline.types.ts";
  * ahead. Its server then takes only a call that carries an id so noted, once, and refuses any other in the words here.
  * In bypass mode, which the check runs in, the hook answers nothing more and is the only place that note is made: a
  * permission request is answered with a bare allow, which notes nothing. No session is started: the answer says one was.
+ * The card of a change that waits for the agent's work is the person's to answer, and is answered as the scenario's
+ * person does, or left open (`check-card.policy.ts`).
  */
 
 const SERVER = "ccd_session";
@@ -112,13 +115,28 @@ function serverResultOf(seen: readonly Observation[], method: string | undefined
   return {};
 }
 
+/** A request the translator makes of Desktop, and what the person does with the card of a change that waits. */
+interface Asked {
+  readonly record: JsonRecord;
+  /** Their choice on the card written for a message held behind the change; with none, they wait. */
+  readonly choice: CardChoice | undefined;
+}
+
 /**
- * Desktop's answer to a request the translator makes of it, as Desktop gives it in bypass mode. `seen` is the timeline
- * up to that request, the request included.
+ * Desktop's answer to a request the translator makes of it, as Desktop gives it in bypass mode; nothing for a card the
+ * person leaves open. `seen` is the timeline up to that request, the request included.
  */
-function desktopAnswerOf(seen: readonly Observation[], record: JsonRecord): JsonRecord {
+function desktopAnswerOf(seen: readonly Observation[], { record, choice }: Asked): JsonRecord | undefined {
   const request = recordField(record, "request");
   const subtype = stringField(request, "subtype");
+  const card = changeCardOf(record);
+  if (card !== undefined) {
+    const label = pickOn(card, choice);
+    if (label === undefined) {
+      return undefined;
+    }
+    return answerTo(record, label);
+  }
   let response: JsonRecord = {};
   if (subtype === "can_use_tool") {
     response = { behavior: "allow", updatedInput: recordField(request, "input") ?? {} };

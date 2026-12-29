@@ -9,16 +9,9 @@ import {
   replyMeasure,
   takenOnce,
 } from "./check-change.policy.ts";
+import { changeMade, changeRefusals, heldMessage, shownWaiting } from "./check-change-held.policy.ts";
 import { messageSent, requestSent, seenAfter } from "./check-events.policy.ts";
-import { laterMessage } from "./check-later.policy.ts";
-import {
-  answerMeasure,
-  counted,
-  type Judging,
-  measured,
-  onceMeasure,
-  unanswered,
-} from "./check-measure.policy.ts";
+import { answerMeasure, counted, type Judging, measured, onceMeasure } from "./check-measure.policy.ts";
 import { oneResult } from "./check-one-result.policy.ts";
 import type { Measure } from "./check-result.types.ts";
 import {
@@ -35,10 +28,12 @@ import type { Observation } from "./check-timeline.types.ts";
 import { seconds } from "./check-waiting.policy.ts";
 
 /*
- * The change of model once the turn ended with a command or a subagent left in the background (`check-change.policy.ts`
- * says what every change is held to). The work starts once, and its command is not run again, in the background or in a
- * turn. Desktop is told once that it ended as it should, and the agent speaks of that end; or, where Desktop stops the
- * command, its processes end and none runs it again once the next message started the agent on the new model.
+ * The change of model once the turn ended with a command or a subagent left in the background
+ * (`check-change.policy.ts` and `check-change-held.policy.ts` say what every change is held to). The change waits for
+ * that work, so it is answered at the work's end and the next message is answered only then. The work starts once, and
+ * its command is not run again, in the background or in a turn. Desktop is told once that it ended as it should, and
+ * the agent speaks of that end; or, where Desktop stops the command, its processes end, the change is made then, and
+ * none runs the command again once the next message started the agent on the new model.
  */
 
 const STARTED = "the background work started, as Desktop is shown";
@@ -49,11 +44,14 @@ const RERUN = "its command run again after the change";
 const DELEGATED = "the subagent's command run, as Desktop is shown";
 const STILL_GONE = "the stopped command after the next message";
 
+/** The work a scenario left in the background: every task Desktop was shown, and the first of them. */
+interface Work {
+  readonly tasks: readonly BackgroundTask[];
+  readonly task: BackgroundTask;
+}
+
 /** The work a scenario left in the background; why there is none to ask about, when it is so. */
-function workOf(
-  { timeline, run }: Judging,
-  { firstSentAt, changedAt }: Changed,
-): { readonly tasks: readonly BackgroundTask[]; readonly task: BackgroundTask } | string {
+function workOf({ timeline, run }: Judging, { firstSentAt, changedAt }: Changed): Work | string {
   const tasks = backgroundTasks(timeline, { after: firstSentAt, until: run.endAt });
   const [task] = tasks;
   if (task === undefined) {
@@ -95,14 +93,13 @@ function endTold(judging: Judging, input: { readonly task: BackgroundTask; reado
   return onceMeasure(ENDED, statuses.length);
 }
 
-/** The end of the work, and the agent's words on it, which only a turn after the next message's shows for certain. */
+/** The end of the work, as Desktop is told it once it ran its whole time, and the agent's words on that end. */
 function endBroughtUp(
   judging: Judging,
   input: { readonly task: BackgroundTask; readonly changed: Changed },
 ): readonly Measure[] {
   const { timeline, check, run } = judging;
   const { first, later, firstSentAt } = input.changed;
-  const { broughtUpMs: boundMs } = check.bounds;
   const told = endTold(judging, { task: input.task, as: "completed" });
   const end = workEnd(timeline, { task: input.task, later, until: run.endAt });
   if (end === undefined || told.verdict === "failed") {
@@ -113,10 +110,7 @@ function endBroughtUp(
     const note = `completed after ${seconds(end.at - start)}, where its command takes ${seconds(check.backgroundMs)}`;
     return [counted(ENDED, { verdict: "failed", note })];
   }
-  if (end.isEarly) {
-    const note = "the work ended before the next message was answered";
-    return [told, unanswered(BROUGHT_UP, { boundMs, note })];
-  }
+  const { broughtUpMs: boundMs } = check.bounds;
   return [told, measured(judging, { name: BROUGHT_UP, start: end.at, end: end.spokenAt, boundMs })];
 }
 
@@ -155,13 +149,16 @@ function neverAgain(count: number): Measure {
   return counted(RERUN, { verdict: "passed", note: "never" });
 }
 
-/** The message sent after the change is given, and read, by the model picked; each message has one turn and one result. */
-function nextAnswered(judging: Judging, changed: Changed): readonly Measure[] {
-  const { first, later } = changed;
+/** The message sent after the change: held until it is answered, then answered itself, as `reply` says, in its turn. */
+function nextAnswered(
+  judging: Judging,
+  { changed, reply }: { readonly changed: Changed; readonly reply: Measure },
+): readonly Measure[] {
+  const { first, later, change } = changed;
   return [
-    ...laterMessage(judging, later),
+    ...heldMessage(judging, { later, change }),
     ...takenOnce(judging, [first, later]),
-    replyMeasure(judging, changed),
+    reply,
     oneResult(judging, { name: "one result for the first message", noun: "message", messages: [first] }),
     oneResult(judging, { name: "one result for the next message", noun: "message", messages: [later] }),
     noErrors(judging, changed),
@@ -174,13 +171,16 @@ function backgroundChange(judging: Judging): readonly Measure[] {
   if (changed === undefined) {
     return neverChanged(judging);
   }
+  const { change } = changed;
   const work = workOf(judging, changed);
   if (typeof work === "string") {
-    return asksNothing(judging, { change: changed.change, note: work });
+    return asksNothing({ answered: changeAnswered(judging, change), note: work });
   }
+  const [ended] = endsOf(judging.timeline, work.task);
   return [
-    ...changeAnswered(judging, changed.change),
-    ...nextAnswered(judging, changed),
+    shownWaiting(judging, change),
+    ...changeMade(judging, { change, endedAt: ended?.at }),
+    ...nextAnswered(judging, { changed, reply: replyMeasure(judging, changed) }),
     ...startedOnce(judging, { changed, tasks: work.tasks, command: changed.first.marker }),
     ...endBroughtUp(judging, { task: work.task, changed }),
   ];
@@ -202,6 +202,28 @@ function stillGone({ timeline }: Judging, { later }: Changed): Measure {
   return counted(STILL_GONE, { verdict: "passed", note: "none runs it" });
 }
 
+/** The stop of the command: answered, its processes gone within their bound, and Desktop told once that it stopped. */
+function taskStopped(
+  judging: Judging,
+  input: { readonly stop: Observation; readonly task: BackgroundTask },
+): readonly Measure[] {
+  const { timeline, run, check } = judging;
+  return [
+    answerMeasure(judging, {
+      name: "the task's stop answered",
+      request: run.stopTask,
+      unsent: "the stop was never sent",
+    }),
+    measured(judging, {
+      name: STOPPED_COMMAND,
+      start: input.stop.at,
+      end: goneAt(seenAfter(timeline, input.stop)),
+      boundMs: check.bounds.stoppedMs,
+    }),
+    endTold(judging, { task: input.task, as: "stopped" }),
+  ];
+}
+
 /** Desktop's stop of the command left in the background, after the change, and the message sent next. */
 function stopTaskChange(judging: Judging): readonly Measure[] {
   const { timeline, run, check } = judging;
@@ -210,46 +232,31 @@ function stopTaskChange(judging: Judging): readonly Measure[] {
   if (changed === undefined || stop === undefined) {
     return neverChanged(judging);
   }
+  const { change, firstSentAt } = changed;
   const work = workOf(judging, changed);
   if (typeof work === "string") {
-    return asksNothing(judging, { change: changed.change, note: work });
+    return asksNothing({ answered: changeAnswered(judging, change), note: work });
   }
-  const start = workStartedAt(timeline, {
-    task: work.task,
-    firstSentAt: changed.firstSentAt,
-    command: check.backgroundCommand,
-  });
+  const { task, tasks } = work;
+  const start = workStartedAt(timeline, { task, firstSentAt, command: check.backgroundCommand });
+  const refused = changeRefusals(judging, change);
   if (hasRunOut(judging, { start, at: stop.at })) {
-    const note = "the command had run its whole time before its stop";
-    return asksNothing(judging, { change: changed.change, note });
+    return asksNothing({ answered: refused, note: "the command had run its whole time before its stop" });
   }
   if ((lastRunning(timeline.slice(0, timeline.indexOf(stop))) ?? 0) === 0) {
-    return [
-      ...changeAnswered(judging, changed.change),
-      counted(STOPPED_COMMAND, {
-        verdict: "failed",
-        note: "none ran the command any more as its stop was sent, though its time was not up",
-      }),
-    ];
+    const note = "none ran the command any more as its stop was sent, though its time was not up";
+    return [...refused, counted(STOPPED_COMMAND, { verdict: "failed", note })];
   }
+  const [ended] = endsOf(timeline, task);
   return [
-    ...changeAnswered(judging, changed.change),
-    answerMeasure(judging, {
-      name: "the task's stop answered",
-      request: run.stopTask,
-      unsent: "the stop was never sent",
-    }),
-    measured(judging, {
-      name: STOPPED_COMMAND,
-      start: stop.at,
-      end: goneAt(seenAfter(timeline, stop)),
-      boundMs: check.bounds.stoppedMs,
-    }),
-    endTold(judging, { task: work.task, as: "stopped" }),
-    ...nextAnswered(judging, changed),
-    ...startedOnce(judging, { changed, tasks: work.tasks, command: check.backgroundCommand }),
+    shownWaiting(judging, change),
+    ...taskStopped(judging, { stop, task }),
+    ...changeMade(judging, { change, endedAt: ended?.at }),
+    ...nextAnswered(judging, { changed, reply: replyMeasure(judging, changed) }),
+    ...startedOnce(judging, { changed, tasks, command: check.backgroundCommand }),
     stillGone(judging, changed),
   ];
 }
 
-export { backgroundChange, stopTaskChange };
+export type { Work };
+export { backgroundChange, endTold, nextAnswered, startedOnce, stopTaskChange, workOf };

@@ -34,7 +34,10 @@ interface Driving {
 }
 
 function wordsOf(driving: Driving, text: string, marker: string): string {
-  return text.replaceAll("{marker}", marker).replaceAll("{background}", driving.check.backgroundCommand);
+  return text
+    .replaceAll("{marker}", marker)
+    .replaceAll("{background}", driving.check.backgroundCommand)
+    .replaceAll("{endless}", driving.check.endlessCommand);
 }
 
 /** Sends a user message as Desktop does, with its priority when it has one. */

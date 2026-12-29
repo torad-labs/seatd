@@ -182,6 +182,8 @@ function interruptNow(state: AcpSessionState, requestId: string): void {
   stopUnsentMessages(state);
   interruptAgyTurn(state);
   state.deps.writeLine(controlOk(requestId));
+  // One held behind a change `agy` has yet to take waits for nothing now: the runner answers it as stopped.
+  state.kickActions();
 }
 
 function answerMessageWaiting(state: AcpSessionState, requestId: string, request: JsonRecord): void {

@@ -24,7 +24,10 @@ interface ScenarioRun {
   readonly sendNow: SentRequest | undefined;
   /** The model picked while the agent had work running, and the requests that asked for it. */
   readonly change: SentChange | undefined;
-  /** Desktop's stop of the command in the background. */
+  /**
+   * Desktop's stop of the command in the background: the person's, where the scenario is about it; where the command
+   * never ends, the check's own, sent once it was done watching, and nothing from there on is the scenario's.
+   */
   readonly stopTask: SentRequest | undefined;
   /** When the agent did what the later message waits for (its first command, or the background one). */
   readonly anchorAt: number | undefined;
@@ -80,6 +83,9 @@ type QuestionId =
   | "model-change-background"
   | "model-change-subagent"
   | "model-change-stop-task"
+  | "model-change-endless-now"
+  | "model-change-endless-keep"
+  | "model-change-endless-wait"
   | "starts-session";
 
 interface QuestionResult {

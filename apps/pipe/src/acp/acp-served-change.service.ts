@@ -1,5 +1,5 @@
 import { isSettingsChange } from "./acp-request-decisions.policy.ts";
-import { reorderQueue, takeFromQueue } from "./acp-scheduler.service.ts";
+import { holdInPlace, isHeldInPlace, reorderQueue, takeFromQueue } from "./acp-scheduler.service.ts";
 import type { AcpSessionState, QueuedAction, QueuedControlAction } from "./acp-session-mcp.service.ts";
 import { steerQueuedUser } from "./acp-turn-steer.service.ts";
 
@@ -8,6 +8,10 @@ import { steerQueuedUser } from "./acp-turn-steer.service.ts";
  * `agy` was sent it or it was answered another way, so that place holds the messages sent after it: a change waits
  * behind the one before it (`configureSession`), and taking it out of the queue as it is served would let a message
  * sent after it reach `agy` first. Sending it and freeing the messages behind it are one step.
+ *
+ * `agy` takes its model, effort and folders only as it starts, so one that still has work running is given such a
+ * change once that work ends (`atChangeBoundary`). Until then the change stays in its place (`holdUntilMade`): a
+ * message sent after it waits and is answered under what the person picked, never by the `agy` that runs the old.
  */
 
 /** What the log says when a change starts being served from its place in the queue, followed by its request id. */
@@ -35,30 +39,53 @@ function serveQueuedControl(
   action.serving = Promise.withResolvers<void>();
   state.deps.log(`${SERVED_LOG}${action.requestId}`);
   return serve().finally((): void => {
-    release(state, action);
+    if (!isHeldInPlace(action)) {
+      release(state, action, "turn");
+    }
   });
 }
 
-function release(state: AcpSessionState, action: QueuedAction | undefined): void {
+/** Where the messages a change held go as it leaves the queue: the running turn when it takes them, or the next. */
+type Onward = "turn" | "next-turn";
+
+function release(state: AcpSessionState, action: QueuedAction | undefined, onward: Onward): void {
   if (action === undefined || !takeFromQueue(state, action)) {
     return;
   }
   if (action.kind === "control") {
     action.serving?.resolve();
   }
-  steerQueuedUser(state);
+  if (onward === "turn") {
+    steerQueuedUser(state);
+  }
   state.kickActions();
+}
+
+function servedUnder(state: AcpSessionState, requestId: string): QueuedControlAction | undefined {
+  const served = state.queuedActions.find(
+    (action) => action.kind === "control" && action.serving !== undefined && action.requestId === requestId,
+  );
+  if (served?.kind === "control") {
+    return served;
+  }
+  return undefined;
 }
 
 /**
  * Takes the change under `requestId` that is being served out of the queue, once `agy` was sent it or it was answered
- * another way, and lets the messages it held go: into the running turn, or to the action runner.
+ * another way, and lets the messages it held go: into the running turn, or to the action runner. A change made as
+ * `agy`'s work ended sends them to the `next-turn`: the turn ending there takes no more messages.
  */
-function releaseServedChange(state: AcpSessionState, requestId: string): void {
-  const served = state.queuedActions.find(
-    (action) => action.kind === "control" && action.serving !== undefined && action.requestId === requestId,
-  );
-  release(state, served);
+function releaseServedChange(state: AcpSessionState, requestId: string, onward: Onward = "turn"): void {
+  release(state, servedUnder(state, requestId), onward);
+}
+
+/** Keeps the change under `requestId` in its place past the end of its serving, until `releaseServedChange`. */
+function holdUntilMade(state: AcpSessionState, requestId: string): void {
+  const served = servedUnder(state, requestId);
+  if (served !== undefined) {
+    holdInPlace(served);
+  }
 }
 
 /**
@@ -94,6 +121,7 @@ function carryServedChanges(state: AcpSessionState, at: number, sentAt: number):
 
 export {
   carryServedChanges,
+  holdUntilMade,
   isHeldWhileServed,
   releaseServedChange,
   SERVED_LOG,

@@ -11,6 +11,7 @@ import {
   writeOwnTextSync,
 } from "../adapters/host-files/check-files.adapter.ts";
 import { hostSignals } from "../composition/platform.ts";
+import type { CardChoice } from "./check-card.policy.ts";
 import type { AgentCheck } from "./check-data.types.ts";
 import { desktopAnswerOf } from "./check-desktop-tools.policy.ts";
 import { type CheckEnv, variableOf } from "./check-env.policy.ts";
@@ -38,7 +39,8 @@ import { CHECK_WORKSPACE_MARK, CHECK_WORKSPACE_MARK_TEXT } from "./check-workspa
  * is read from the translator's stdout; the agent's side from the recorder's wire record; what the agent read, from
  * its transcript once the conversation's id is known. Every line goes on one timeline, which is also appended to
  * the run's `timeline.jsonl`. Requests the translator makes of Desktop (its hook, a tool permission, an MCP message)
- * are answered as Desktop answers them in bypass mode (`check-desktop-tools.policy.ts`). Closing ends the translator,
+ * are answered as Desktop answers them in bypass mode, and the card of a change that waits as the scenario's person
+ * answers it or leaves it (`check-desktop-tools.policy.ts`). Closing ends the translator,
  * then everything seen under it. The agent can be ended as a person's kill ends it, through the recorder that started
  * it: the life the recorder's pid named when the agent opened its pipe, and no other process, so never a short command
  * such as `agy models`.
@@ -71,7 +73,8 @@ interface RunningSession extends CheckSession {
 
 interface Timeline {
   readonly seen: Observation[];
-  readonly listeners: Set<() => void>;
+  /** Calls `listener` at each observation, until the returned function is called. */
+  watch(listener: () => void): () => void;
   observe(observation: Observation): void;
   conversation(): string | undefined;
 }
@@ -87,7 +90,12 @@ function timelineIn(file: string): Timeline {
   let conversation: string | undefined;
   return {
     seen,
-    listeners,
+    watch: (listener: () => void): (() => void) => {
+      listeners.add(listener);
+      return (): void => {
+        listeners.delete(listener);
+      };
+    },
     observe: (observed: Observation): void => {
       const observation: Observation = { ...observed, record: scrubbedRecord(observed.record) };
       const { record } = observation;
@@ -223,6 +231,25 @@ function report(error: unknown): void {
   process.stderr.write(`seatd-pipe --check: ${String(error)}\n`);
 }
 
+/** Reads Desktop's side from the translator's output, and answers each request of its as the stand-in Desktop does. */
+function readDesktopSide(
+  stream: ReadableStream<Uint8Array>,
+  input: { readonly timeline: Timeline; write(record: JsonRecord): void; choice(): CardChoice | undefined },
+): Promise<void> {
+  return eachLine(stream, (line) => {
+    const record = parseJsonRecordLine(line);
+    if (record !== undefined) {
+      input.timeline.observe({ source: "desktopOut", record, at: Date.now() });
+    }
+    if (record?.type === "control_request") {
+      const answer = desktopAnswerOf(input.timeline.seen, { record, choice: input.choice() });
+      if (answer !== undefined) {
+        input.write(answer);
+      }
+    }
+  });
+}
+
 function startSession(start: SessionStart): RunningSession {
   const folders = prepareFolders(start);
   const timeline = timelineIn(`${start.folder}/${KEPT_TIMELINE_FILE}`);
@@ -236,15 +263,8 @@ function startSession(start: SessionStart): RunningSession {
     child.stdin.write(`${JSON.stringify(record)}\n`);
     child.stdin.flush();
   };
-  const reading = eachLine(child.stdout, (line) => {
-    const record = parseJsonRecordLine(line);
-    if (record !== undefined) {
-      timeline.observe({ source: "desktopOut", record, at: Date.now() });
-    }
-    if (record?.type === "control_request") {
-      write(desktopAnswerOf(timeline.seen, record));
-    }
-  });
+  let choice: CardChoice | undefined;
+  const reading = readDesktopSide(child.stdout, { timeline, write, choice: () => choice });
   const recorder = recorderOf();
   const agent = followAgent(start, { folders, timeline, onRecorder: recorder.note });
   const timer = setInterval(() => {
@@ -267,18 +287,16 @@ function startSession(start: SessionStart): RunningSession {
     exited: child.exited,
     timeline: () => timeline.seen,
     write,
-    watch: (listener: () => void): (() => void) => {
-      timeline.listeners.add(listener);
-      return (): void => {
-        timeline.listeners.delete(listener);
-      };
-    },
+    watch: timeline.watch,
     now: () => Date.now(),
     endAgent: recorder.endAgent,
     look: async (command: string): Promise<void> => {
       const rows = await processes.running();
       const running = rows.filter((row) => row.args.includes(command)).length;
       timeline.observe({ source: "processes", record: { command, running }, at: Date.now() });
+    },
+    decide: (picked: CardChoice | undefined): void => {
+      choice = picked;
     },
     conversation: timeline.conversation,
     close,

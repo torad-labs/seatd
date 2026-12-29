@@ -22,6 +22,7 @@ function sameCheckKey(input: {
   agentFile: FileMark;
   build: BuildMark;
   trigger: CheckTrigger;
+  only: readonly string[] | undefined;
 }): string {
   return new Bun.CryptoHasher("sha256").update(JSON.stringify(input)).digest("hex");
 }

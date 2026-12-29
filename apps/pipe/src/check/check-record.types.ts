@@ -2,9 +2,10 @@ import type { QuestionId, Verdict } from "./check-result.types.ts";
 
 /*
  * What is kept of each check run under the seatd root, one JSON line per run in `agent-checks/<harness>.jsonl`:
- * which agent and which seatd build were checked, when, what started the run, and how each question went. A build
- * and an agent install are told apart by their files as well as their versions, since a version can name more than
- * one build from source, and an agent replaces itself on disk when it updates.
+ * which agent and which seatd build were checked, when, what started the run, which questions it was asked for when
+ * not every one, and how each question went. A build and an agent install are told apart by their files as well as
+ * their versions, since a version can name more than one build from source, and an agent replaces itself on disk when
+ * it updates.
  */
 
 /** A file as it was when the check looked: the same install keeps all of it, a replaced one changes some. */
@@ -60,6 +61,11 @@ interface CheckRecord {
   /** Why the agent could not be run, for a run that never asked. */
   readonly reason: string | undefined;
   readonly questions: readonly { readonly id: QuestionId; readonly verdict: Verdict }[];
+  /**
+   * The questions the run was asked for by name (`--only`), and no other; undefined for a run of every question. A
+   * run of only some is partial: whatever its outcome, it is never the build's check.
+   */
+  readonly only: readonly QuestionId[] | undefined;
   /** The conversation the run created in the agent's history; undefined when it opened none. */
   readonly conversation: ConversationMark | undefined;
 }
