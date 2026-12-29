@@ -2096,10 +2096,10 @@ them. The questions, for `antigravity` (`agy`):
 | `mid-turn-background` | The same while a background command runs. |
 | `mid-turn-waiting` | The same while the agent waits on its background command. |
 | `mid-turn-thinking` | Is a message sent while the agent thinks given to it at once, read at its next step, and shown to Desktop only when the agent reads it? |
-| `send-now` | Is Send now on a message already handed over answered at once, and is a later message given without waiting for the turn to end? |
+| `send-now` | Is Send now on a message already handed over answered at once, and is a message sent after it given to the agent in the turn then running, without waiting for that turn to end? |
 | `held-at-stop` | When the person presses Stop while the agent holds two messages it has not read, does each run once and show once, with one result for both? |
 | `exit-holding` | When the agent ends while it holds a message it has not read, and is started again, does the message run once and show once, with one result for it? |
-| `model-change-mid-turn` | When the person picks another model while the turn's command runs, is the change shown as waiting and made once the turn ends, does the command run once, and is the message sent next held until then and answered by the new model in a turn of its own? |
+| `model-change-mid-turn` | When the person picks another model while the turn's command runs, is the change shown as waiting and made once that command ended, does the command run once, and is the message sent next held until then and answered by the new model? |
 | `model-change-background` | When the person picks another model while a background command runs, is the change shown as waiting and made once the command ends, is the next message held until then and answered by the new model, and is the command's end still brought up? |
 | `model-change-subagent` | The same while a subagent runs. |
 | `model-change-stop-task` | After the person picks another model and effort while a background command runs, does Desktop's stop end that command, are the changes made once it ended, and does the session answer the next message as the model and effort picked? |
@@ -2163,11 +2163,13 @@ none, and neither is the error `agy` records when its model step came back empty
 step to end together, in the order it came.
 
 `send-now` steers a message in 3 s after the background command started, waits until the translator handed it to the
-agent, presses Send now on it, and 12 s later sends another message. Send now on a message the translator still holds
-stops the turn to deliver it, which is right and is another question; this one is about a message already handed over,
-where there is nothing left to hurry. So it is held to *the steered message handed over* within `givenMs` of its send
-(Send now is pressed once it was, or after that long), *Send now answered* within `answerMs`, and the later message
-*given to the agent* within `givenMs` while the turn goes on.
+agent, presses Send now on it, and 12 s later sends another message. Send now on a message the agent was given and has
+not read takes it back and stops the turn, and the message opens the next turn, so the later message is sent while that
+turn runs, not the first message's. It is held to *the steered message handed over* within `givenMs` of its send (Send
+now is pressed once it was, or after that long), *Send now answered* within `answerMs`, and the later message *given to
+the agent* within `givenMs`. Whether a turn was open as the later message was sent is read from the driver witness: its
+last turn record by then says `opened`. Where it says `ended`, or there is none, the run asks nothing of the later
+message and is unanswered.
 
 `held-at-stop` sends two messages 4 s into the same thought, each asking the agent to run `echo` with the message's own
 marker, and presses Stop 2 s later, before the agent reads them. It is judged by counts over the whole run, never by
@@ -2208,15 +2210,21 @@ questions is held to that:
   `stepModelField` names the field of a model step's record), since Desktop being told of the new model does not show
   which one answered; Desktop must be shown the reply under the model picked too.
 - The agent must read each message once, Desktop must be shown each as taken in once and be given one result for each
-  message, in a turn of its own, and no turn of the scenario may end in an error.
+  message, in a turn of its own (`model-change-mid-turn` allows one more shape, below), and no turn of the scenario may
+  end in an error.
 
 Desktop's lines are dated as the check read them and the driver witness as the translator kept it, so two such times
 count as one moment within `times.sameMomentMs`. A change that finds the work over is answered at once, within `answerMs`
 of the request, and asks nothing.
 
-`model-change-mid-turn` waits for the turn itself: the change is answered once the first message's result was given,
-the turn's command starts once and Desktop is told once that it finished, and the message sent into that turn has a
-result of its own. In the background questions the work must start once, and its command must not be run again after
+In `model-change-mid-turn` the work is the turn's own command, which ends as the transcript's record of it ends, or at
+the first message's result where the transcript shows no end. An answer before that end fails. The agent then still
+writes its reply to the first message and is at rest once Desktop was shown it, so the answer must come within
+`answerMs` of the later of the two; one that came before the reply was shown counts as 0 ms. The turn's command starts
+once and Desktop is told once that it finished. The message sent into that turn either has a result of its own, one for
+each message, or joined the first message's turn: no result names it and its reply was shown before the result that
+names the first, which is then the *one result for the turn*. A later message with neither fails. In the background
+questions the work must start once, and its command must not be run again after
 the change, by the agent or a subagent of its; a subagent whose work it is runs it once. Desktop must be told once that
 the work ended as it should, no sooner than its command takes (`backgroundMs`), and the agent must speak of that end
 within `broughtUpMs`; words that hold what the next message asked for are its answer, and no word on the end.

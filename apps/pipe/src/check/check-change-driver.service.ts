@@ -1,7 +1,7 @@
 import { sendChange, sendStop, waitForResult } from "./check-change-send.service.ts";
 import type { ScenarioName } from "./check-data.types.ts";
 import { isEndlessScenario, playEndless } from "./check-endless-driver.service.ts";
-import { errorResults, sentAt } from "./check-events.policy.ts";
+import { echoesOf, errorResults, resultsNaming, seenAfter, sentAt } from "./check-events.policy.ts";
 import { hasNoOther, nextPick, offeredModels, type Pick } from "./check-model.policy.ts";
 import type { ScenarioRun } from "./check-result.types.ts";
 import { type BackgroundTask, backgroundTasks, workEnd } from "./check-rows.policy.ts";
@@ -46,7 +46,33 @@ function isChangeScenario(name: ScenarioName): name is ChangeScenario {
   return CHANGE_SCENARIOS.includes(name);
 }
 
-/** The change while the turn's own command runs, and a message sent into that turn, answered in one of its own. */
+/**
+ * Waits for the turn that answers `later` to end: a result that names it, or, where it joined the first message's
+ * turn, the first result naming `first` after Desktop was shown `later` as taken in.
+ */
+async function waitForTurn(
+  driving: Driving,
+  input: { readonly first: SentMessage; readonly later: SentMessage },
+): Promise<void> {
+  const { session, check } = driving;
+  const timeline = session.timeline();
+  await waitFor(session, {
+    ms: check.times.scenarioMs,
+    find: () => {
+      const [own] = resultsNaming(timeline, [input.later]);
+      const [echo] = echoesOf(timeline, input.later);
+      if (own !== undefined || echo === undefined) {
+        return own;
+      }
+      return resultsNaming(seenAfter(timeline, echo), [input.first])[0];
+    },
+  });
+}
+
+/**
+ * The change while the turn's own command runs, and a message sent into that turn, answered in a turn of its own or in
+ * the first message's.
+ */
 async function playMidTurnChange(driving: Driving, pick: Pick): Promise<ScenarioRun> {
   const name: ScenarioName = "changeMidTurn";
   const { session, check } = driving;
@@ -59,7 +85,7 @@ async function playMidTurnChange(driving: Driving, pick: Pick): Promise<Scenario
   await pause(anchorAt + check.scenarios[name].delayMs - session.now());
   const change = await sendChange(driving, pick);
   const later = await sendMidTurn(driving, check.next);
-  await waitForResult(driving, [later]);
+  await waitForTurn(driving, { first, later });
   return runOf(driving, { name, first, later, change, anchorAt });
 }
 

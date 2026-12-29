@@ -20,7 +20,7 @@ import {
   taskFrame,
   taskStarted,
 } from "./_check-change-frames.ts";
-import { answerOf, MADE } from "./_check-change-scene.ts";
+import { answerOf, MADE, OWN_TURNS } from "./_check-change-scene.ts";
 import {
   AT,
   COMMAND,
@@ -41,9 +41,11 @@ import { answeredAgainLines } from "./check-report.policy.ts";
  * its words then in the report; made before the work ended, or long after; the held message given to the agent before
  * the change was answered; that message answered by the model before, while Desktop is told of the new one, or by the
  * model picked after the person kept the one in force; the work run a second time; the next message's result lost,
- * doubled or an error; or the work, its end or the agent's word on it lost. And that work which had not started at the
- * change, or had ended by then, asks nothing, so it passes nothing. What the person's choice on a held message's card
- * is held to beside that is in `check-change-counts.policy.test.ts`.
+ * doubled or an error; or the work, its end or the agent's word on it lost. A message sent into the turn of the change
+ * may have a turn of its own or be answered in the first message's, and one with neither fails; that change may be
+ * answered before the reply to the first message is shown, never before the turn's command ended. And that work which
+ * had not started at the change, or had ended by then, asks nothing, so it passes nothing. What the person's choice on
+ * a held message's card is held to beside that is in `check-change-counts.policy.test.ts`.
  */
 
 const REFUSAL = "Stop that work or let it finish first.";
@@ -57,6 +59,7 @@ test("a change that waits for the work, is made at its end, and whose held messa
     expect(failuresOf(answer), name).toEqual([]);
     expect(answer.verdict, name).toBe("passed");
   }
+  expect(answerOf("changeMidTurn", OWN_TURNS).verdict).toBe("passed");
 });
 
 test("a refused change fails however soon it came, and the report's line holds the refusal's words", () => {
@@ -102,15 +105,20 @@ test("a turn's command that the change ran again, or ended before it finished, f
   expect(failuresOf(cut)).toEqual([["the turn's command finished, as Desktop is told", "never"]]);
 });
 
-test("a message sent into the turn that the change left with no result, or gave two, fails", () => {
-  const named = "one result for the later message";
+test("a turn the change left with no result, or gave two, or a message sent into it never answered, fails", () => {
+  const unnamed = "no result named a message";
+  const later = "one result for the later message";
   const none = answerOf("changeMidTurn", { result: [] });
-  expect(failuresOf(none)).toEqual([[named, "no result named a message"]]);
+  expect(failuresOf(none)).toEqual([
+    ["one result for the first message", unnamed],
+    [later, unnamed],
+  ]);
 
-  const two = answerOf("changeMidTurn", {
-    second: [desktopResult(AT.ended, { uuid: LATER.uuid })],
-  });
-  expect(failuresOf(two)).toEqual([[named, "2 results named the messages"]]);
+  const silent = answerOf("changeMidTurn", { reply: [] });
+  expect(failuresOf(silent)).toEqual([[later, unnamed]]);
+
+  const two = answerOf("changeMidTurn", { second: [desktopResult(AT.ended, { uuid: FIRST.uuid })] });
+  expect(failuresOf(two)).toEqual([["one result for the turn", "2 results named the messages"]]);
 });
 
 test("background work that the change ended, started again, or whose end is never told or spoken of, fails", () => {
@@ -216,6 +224,13 @@ test("a held message given before the change is answered fails, and so does a ch
   }
   const midTurn = answerOf("changeMidTurn", { given: given(AT.heldCard, LATER) });
   expect(namesOf(midTurn)).toContain("held until the change was answered");
+
+  const running = answerOf("changeMidTurn", { made: [answered(AT.gone, MODEL)] });
+  expect(failuresOf(running)).toContainEqual([
+    made,
+    "answered 2.1 s before the work it waits behind had ended",
+  ]);
+  expect(namesOf(answerOf("changeMidTurn", { made: [answered(AT.cut, MODEL)] }))).toContain(made);
 });
 
 test("a command that runs again after the change fails, in the background or in a turn", () => {
@@ -273,6 +288,7 @@ test("work that had not started at the change, or had ended by then, or a hold c
 
   const early = answerOf("changeMidTurn", {
     command: [stepStarted(AT.started, COMMAND), stepEnded(AT.replied, COMMAND)],
+    made: [answered(AT.change, MODEL)],
   });
   expect(early.verdict).toBe("unanswered");
   expect(notesOf(early)).toContain("the agent's command had ended before the change");

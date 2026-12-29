@@ -1,6 +1,6 @@
-import { midTurnChange } from "./check-change.policy.ts";
 import { backgroundChange, stopTaskChange } from "./check-change-background.policy.ts";
 import { sentWithModelInForce, switchedNow } from "./check-change-endless.policy.ts";
+import { midTurnChange } from "./check-change-mid-turn.policy.ts";
 import { waited } from "./check-change-wait.policy.ts";
 import { SCENARIO_NAMES } from "./check-data.policy.ts";
 import type { AgentCheck, ScenarioName } from "./check-data.types.ts";
@@ -57,7 +57,7 @@ const QUESTIONS: Readonly<Record<ScenarioName, { readonly id: QuestionId; readon
   },
   sendNow: {
     id: "send-now",
-    asks: "Is Send now on a message already handed over answered at once, and is a later message given to the agent without waiting for the turn to end?",
+    asks: "Is Send now on a message already handed over answered at once, and is a message sent after it given to the agent in the turn then running, without waiting for that turn to end?",
   },
   heldAtStop: {
     id: "held-at-stop",
@@ -69,7 +69,7 @@ const QUESTIONS: Readonly<Record<ScenarioName, { readonly id: QuestionId; readon
   },
   changeMidTurn: {
     id: "model-change-mid-turn",
-    asks: "When the person picks another model while the turn's command runs, is the change shown as waiting and made once the turn ends, does the command run once, and is the message sent next held until then and answered by the new model in a turn of its own?",
+    asks: "When the person picks another model while the turn's command runs, is the change shown as waiting and made once that command ended, does the command run once, and is the message sent next held until then and answered by the new model?",
   },
   changeBackground: {
     id: "model-change-background",
@@ -173,11 +173,28 @@ function handedOver(judging: Judging, steered: SentMessage | undefined): Measure
   return measured(judging, { name, start: sent, end: givenAt(judging.timeline, steered), boundMs });
 }
 
+/**
+ * Whether the driver witness shows no turn open as `later` was sent: its last word on a turn by then is not that one
+ * opened. Send now may stop the first message's turn and run the steered message in one of its own, so which turn the
+ * later message met is the witness's to say, not the first message's result.
+ */
+function isNoTurnOpen({ timeline }: Judging, later: SentMessage | undefined): boolean {
+  const sent = sentOf(timeline, later);
+  if (sent === undefined) {
+    return false;
+  }
+  const last = timeline.findLast(
+    ({ at, source, record }) => source === "driver" && record.kind === "turn" && at <= sent,
+  );
+  return last?.record.status !== "opened";
+}
+
 function sendNowMeasures(judging: Judging): readonly Measure[] {
   const { run } = judging;
   const handed = handedOver(judging, run.steered);
-  if (isTurnOverFirst(judging)) {
-    return [handed, ...midTurnMeasures(judging)];
+  if (isNoTurnOpen(judging, run.later)) {
+    const note = "no turn was open when the later message was sent";
+    return [handed, unanswered("given to the agent", { boundMs: judging.check.bounds.givenMs, note })];
   }
   return [
     handed,

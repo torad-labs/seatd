@@ -88,6 +88,11 @@ function taken(name: ChangeName): Parts {
   };
 }
 
+/**
+ * The change is answered once the turn's command ended, the agent started on the model picked goes on in the first
+ * message's turn, and the message sent into it is answered there: the reply to the first is shown after the answer,
+ * and the one result names the first.
+ */
 const MID_TURN: Parts = {
   ...taken("changeMidTurn"),
   command: [stepStarted(AT.started, COMMAND), stepEnded(AT.commandEnded, COMMAND)],
@@ -97,8 +102,14 @@ const MID_TURN: Parts = {
       summary: `Command output:\n${FIRST.marker}`,
     }),
   ],
+  firstReply: [shown(timesOf("changeMidTurn").read, FIRST.reply)],
+  result: [desktopResult(timesOf("changeMidTurn").pong, { uuid: FIRST.uuid })],
+};
+/** The same where the first message's turn ends before the change is answered, and the later message has its own. */
+const OWN_TURNS: Parts = {
   firstReply: [shown(AT.firstDone, FIRST.reply, BEFORE)],
   firstResult: [desktopResult(AT.turnEnded, { uuid: FIRST.uuid })],
+  result: [desktopResult(timesOf("changeMidTurn").pong, { uuid: LATER.uuid })],
 };
 
 /** The first turn ends with work left in the background; its result comes before everything of the change. */
@@ -240,4 +251,4 @@ function answerOf(name: ChangeName, broken: Parts = {}): QuestionResult {
   return answerQuestion(timeline, { check: CHECK, run });
 }
 
-export { answerOf, MADE };
+export { answerOf, MADE, OWN_TURNS };

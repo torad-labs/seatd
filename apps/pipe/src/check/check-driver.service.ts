@@ -72,8 +72,9 @@ async function playMidTurn(driving: Driving, name: ScenarioName): Promise<Scenar
 
 /**
  * A message steered in, Send now on it once the agent was given it, then a later message: the order the person's
- * incident took. Send now pressed before the hand-over would stop the turn for the message, as it should, and leave
- * no turn for the later one to arrive in.
+ * incident took. Send now on a message the agent was given and has not read takes it back and stops the turn, and
+ * the message opens the next one, so the later message is sent while that turn runs. Which turn it met, if any, is
+ * the driver witness's to say (`check-questions.policy.ts`).
  */
 async function playSendNow(driving: Driving): Promise<ScenarioRun> {
   const name: ScenarioName = "sendNow";

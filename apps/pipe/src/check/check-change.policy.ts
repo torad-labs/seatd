@@ -1,12 +1,6 @@
 import { numberField, recordField, stringField } from "../acp/acp-json.policy.ts";
 import type { JsonRecord } from "../acp/acp-json.types.ts";
-import {
-  changeMade,
-  changeRefusals,
-  heldMessage,
-  requestsOf,
-  shownWaiting,
-} from "./check-change-held.policy.ts";
+import { requestsOf } from "./check-change-held.policy.ts";
 import {
   echoesOf,
   errorResults,
@@ -14,7 +8,6 @@ import {
   isRuleRecord,
   readSeen,
   requestSent,
-  resultsNaming,
   resultWords,
 } from "./check-events.policy.ts";
 import {
@@ -26,10 +19,8 @@ import {
   unanswered,
 } from "./check-measure.policy.ts";
 import { isRunBy, type Pick } from "./check-model.policy.ts";
-import { oneResult } from "./check-one-result.policy.ts";
 import type { Measure, SentChange } from "./check-result.types.ts";
-import { backgroundTasks, isSystem, shownText } from "./check-rows.policy.ts";
-import { stepsOf } from "./check-steps.policy.ts";
+import { shownText } from "./check-rows.policy.ts";
 import type { Observation, SentMessage } from "./check-timeline.types.ts";
 
 /*
@@ -39,11 +30,11 @@ import type { Observation, SentMessage } from "./check-timeline.types.ts";
  * judged beside it is what Desktop is told and what the agent and its processes did:
  * - the reply to the message sent next is run by the model picked, by the agent's own transcript, and shown to Desktop
  *   under that model: Desktop being told of the new model proves nothing of which one ran;
- * - each message is read once and shown as taken in once, the work is neither run again nor lost, and each message has
- *   a turn and one result of its own, none of them an error.
+ * - each message is read once and shown as taken in once, the work is neither run again nor lost, and each turn has
+ *   one result, none of them an error.
  * A change that finds the work over is made at once, and asks nothing of it. The command in the middle of a turn is
- * judged here, the work left in the background in `check-change-background.policy.ts`, and a command that never ends
- * in `check-change-endless.policy.ts`.
+ * judged in `check-change-mid-turn.policy.ts`, the work left in the background in `check-change-background.policy.ts`,
+ * and a command that never ends in `check-change-endless.policy.ts`.
  */
 
 const REPLY = "the reply after the change";
@@ -86,21 +77,6 @@ function changeAnswered(judging: Judging, change: SentChange): readonly Measure[
   return requestsOf(change).map(({ name, request }) =>
     answerMeasure(judging, { name, request, unsent: "the change was never sent" }),
   );
-}
-
-/**
- * The answers to a change sent while a turn ran that ended at `endedAt`: once it ended, or at once where it was over
- * by then.
- */
-function changeTaken(
-  judging: Judging,
-  input: { readonly changed: Changed; readonly endedAt: number | undefined },
-): readonly Measure[] {
-  const { change, changedAt } = input.changed;
-  if (input.endedAt !== undefined && input.endedAt < changedAt) {
-    return changeAnswered(judging, change);
-  }
-  return changeMade(judging, { change, endedAt: input.endedAt });
 }
 
 /** The change did not meet the work the question is about, and why: its answer is still judged, as `answered`. */
@@ -199,58 +175,5 @@ function replyMeasure(judging: Judging, { later, change }: Changed): Measure {
   return replyBy(judging, { later, by: change, chose: "picked" });
 }
 
-/** The change while the turn's own command runs, and the message sent into that turn. */
-function midTurnChange(judging: Judging): readonly Measure[] {
-  const { timeline, run } = judging;
-  const changed = changedOf(judging);
-  if (changed === undefined) {
-    return neverChanged(judging);
-  }
-  const { first, later, change, firstSentAt, changedAt } = changed;
-  const commands = stepsOf(timeline).filter((step) => step.title.includes(first.marker));
-  const [command] = commands;
-  const endedAt = resultsNaming(timeline, [first])[0]?.at;
-  const answered = changeTaken(judging, { changed, endedAt });
-  if (command !== undefined && command.startAt > changedAt) {
-    return asksNothing({ answered, note: "the agent's command had not started before the change" });
-  }
-  if (command?.endAt !== undefined && command.endAt < changedAt) {
-    return asksNothing({ answered, note: "the agent's command had ended before the change" });
-  }
-  if (backgroundTasks(timeline, { after: firstSentAt, until: run.endAt }).length > 0) {
-    const refused = changeRefusals(judging, change);
-    return asksNothing({ answered: refused, note: "the agent ran its command in the background" });
-  }
-  const finished = timeline.filter(
-    ({ source, record }) =>
-      source === "desktopOut" &&
-      isSystem(record, "task_notification") &&
-      record.status === "completed" &&
-      stringField(record, "summary")?.includes(first.marker) === true,
-  );
-  return [
-    shownWaiting(judging, change),
-    ...answered,
-    onceMeasure("the turn's command started", commands.length),
-    onceMeasure("the turn's command finished, as Desktop is told", finished.length),
-    ...heldMessage(judging, { later, change }),
-    ...takenOnce(judging, [first, later]),
-    replyMeasure(judging, changed),
-    oneResult(judging, { name: "one result for the first message", noun: "message", messages: [first] }),
-    oneResult(judging, { name: "one result for the later message", noun: "message", messages: [later] }),
-    noErrors(judging, changed),
-  ];
-}
-
 export type { Changed };
-export {
-  asksNothing,
-  changeAnswered,
-  changedOf,
-  midTurnChange,
-  neverChanged,
-  noErrors,
-  replyBy,
-  replyMeasure,
-  takenOnce,
-};
+export { asksNothing, changeAnswered, changedOf, neverChanged, noErrors, replyBy, replyMeasure, takenOnce };

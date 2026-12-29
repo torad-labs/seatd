@@ -12,8 +12,8 @@ import { seconds } from "./check-waiting.policy.ts";
  * - Desktop is sent the card of the change (`check-card.policy.ts`), naming the model picked, within the person's
  *   "promptly" of the request, so the wait is never silent;
  * - each request is answered with success no sooner than the work ended, and promptly after it: after the turn the
- *   agent still ran then, where the timeline shows one, since the agent is not at rest until that ends. A refusal
- *   fails, with its words;
+ *   agent still ran then, where the timeline shows one, since the agent is not at rest until that ends, or after the
+ *   moment the question itself names as the agent's rest. A refusal fails, with its words;
  * - the message sent after the change is held: the agent is not given it before the change is answered, is given it
  *   promptly after, and reads it within its bound of being given.
  * Desktop's lines are dated as the check read them and the driver witness as the translator kept it, so two of them
@@ -91,10 +91,16 @@ function restAt(
   return Math.max(span.endedAt, ...ends);
 }
 
+/** When the work a change waited behind ended, and when the agent was at rest after it, where the question says. */
+interface WorkOver {
+  readonly endedAt: number | undefined;
+  readonly restedAt?: number | undefined;
+}
+
 /** One request of a change that waited: answered with success, no sooner than the work ended, and promptly after. */
 function madeMeasure(
   judging: Judging,
-  input: { readonly name: string; readonly request: SentRequest; readonly endedAt: number | undefined },
+  input: WorkOver & { readonly name: string; readonly request: SentRequest },
 ): Measure {
   const { timeline, check, run } = judging;
   const { name, request, endedAt } = input;
@@ -118,7 +124,8 @@ function madeMeasure(
     const note = `answered ${seconds(endedAt - answered)} before the work it waits behind had ended`;
     return counted(name, { verdict: "failed", note });
   }
-  const rested = restAt(timeline, { endedAt, until: (answered ?? run.endAt) + sameMomentMs });
+  const until = (answered ?? run.endAt) + sameMomentMs;
+  const rested = input.restedAt ?? restAt(timeline, { endedAt, until });
   let end: number | undefined;
   if (answered !== undefined) {
     end = Math.max(answered, rested);
@@ -127,11 +134,9 @@ function madeMeasure(
 }
 
 /** The answers to a change that waited for work which ended at `endedAt`, as Desktop was told. */
-function changeMade(
-  judging: Judging,
-  input: { readonly change: SentChange; readonly endedAt: number | undefined },
-): readonly Measure[] {
-  return requestsOf(input.change).map((asked) => madeMeasure(judging, { ...asked, endedAt: input.endedAt }));
+function changeMade(judging: Judging, input: WorkOver & { readonly change: SentChange }): readonly Measure[] {
+  const { endedAt, restedAt } = input;
+  return requestsOf(input.change).map((asked) => madeMeasure(judging, { ...asked, endedAt, restedAt }));
 }
 
 /** When the change was answered: the last of its requests' answers; undefined while one of them has none. */
