@@ -118,7 +118,7 @@ export interface DaemonServiceConfig {
 }
 
 export interface DaemonServiceDeps {
-  onReady?(): void;
+  onReady(): void;
   readonly lease: SocketLease;
   readonly server: DaemonServer;
   readonly runs: DaemonRunRepository;

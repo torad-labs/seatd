@@ -29,7 +29,8 @@ interface PassingState extends AnsweringState {
 interface QueuePass<State> {
   readonly failure: string;
   run(state: State): Promise<void>;
-  nextDelay(state: State): number | undefined;
+  /** How long until the messages need another look; infinite when only an event can change them. */
+  nextDelay(state: State): number;
 }
 
 /**
@@ -41,7 +42,7 @@ async function runUntilQuiet<State extends PassingState>(
   pass: QueuePass<State>,
 ): Promise<void> {
   state.isDirty = false;
-  let delay: number | undefined;
+  let delay: number;
   try {
     await pass.run(state);
     delay = pass.nextDelay(state);
@@ -53,7 +54,7 @@ async function runUntilQuiet<State extends PassingState>(
     await runUntilQuiet(state, pass);
   } else {
     state.busy = undefined;
-    if (!state.isEnded && state.isReady() && delay !== undefined) {
+    if (!state.isEnded && state.isReady() && Number.isFinite(delay)) {
       state.deadline = state.clock.setTimer(delay, (): void => {
         state.deadline = undefined;
         if (!state.isEnded && state.isReady()) {

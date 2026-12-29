@@ -81,7 +81,7 @@ function evidenceDelay(message: PipeMessage, now: number): number {
 
 /** Only an outstanding transcript, not a registered pipe, needs sampling. File appenders
  * have no event on this port. Never step over an earlier receipt or cancellation deadline. */
-function nextPipeLook(state: PipeState): number | undefined {
+function nextPipeLook(state: PipeState): number {
   const now = state.clock.now();
   let delay = Number.POSITIVE_INFINITY;
   for (const message of state.messages) {
@@ -97,10 +97,7 @@ function nextPipeLook(state: PipeState): number | undefined {
       delay = Math.min(delay, evidenceDelay(message, now));
     }
   }
-  if (Number.isFinite(delay)) {
-    return delay;
-  }
-  return undefined;
+  return delay;
 }
 
 const PASS: QueuePass<PipeState> = {

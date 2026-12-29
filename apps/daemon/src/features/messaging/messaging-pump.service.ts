@@ -132,16 +132,18 @@ function wake(deps: MessagingPumpDeps, state: PumpState, seat: SeatName): void {
   scheduleDispatch(deps, state);
 }
 
+/** Whether the whole store could not be read and waits to be read again. */
+function isStoreFailing(state: PumpState): boolean {
+  return state.retries.has(undefined) && (state.failures.get(undefined) ?? 0) > 0;
+}
+
 function scheduleDispatch(deps: MessagingPumpDeps, state: PumpState): void {
-  if (
-    state.dispatch !== undefined ||
-    (state.retries.has(undefined) && (state.failures.get(undefined) ?? 0) > 0)
-  ) {
+  if (state.dispatch !== undefined || isStoreFailing(state)) {
     return;
   }
   state.dispatch = deps.clock.setTimer(0, (): void => {
     state.dispatch = undefined;
-    if (state.retries.has(undefined) && (state.failures.get(undefined) ?? 0) > 0) {
+    if (isStoreFailing(state)) {
       return;
     }
     const batch = [...state.pending];

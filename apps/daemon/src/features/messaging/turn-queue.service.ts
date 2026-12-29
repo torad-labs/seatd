@@ -29,7 +29,7 @@ import { isWatching, watchBox, watchDelay } from "./turn-queue-watch.service.ts"
 
 /** A held screen changes by frame event. A quiet screen needs one independent look after Enter
  * and the final evidence deadline. A failed write or unreachable holder needs a retry. */
-function nextTerminalLook(state: QueueState): number | undefined {
+function nextTerminalLook(state: QueueState): number {
   const now = state.clock.now();
   let delay = Number.POSITIVE_INFINITY;
   if (state.hasWatchFailure) {
@@ -50,10 +50,7 @@ function nextTerminalLook(state: QueueState): number | undefined {
       delay = Math.min(delay, watchDelay(now - message.watchFrom));
     }
   }
-  if (Number.isFinite(delay)) {
-    return delay;
-  }
-  return undefined;
+  return delay;
 }
 
 /** One pass over the queue and one look at the box. */

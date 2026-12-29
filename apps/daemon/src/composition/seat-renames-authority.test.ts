@@ -37,6 +37,7 @@ describe("renaming a declared seat whose row an earlier daemon stored with its c
     const declarations = createDeclarationRepositoryMemory();
     declarations.putAsWritten(EARLIER_ROW);
     const renames = createSeatRenames({
+      renamed: (): void => undefined,
       seats: world.seats,
       declarations,
       workspaces: createWorkspaceRepositoryMemory(),

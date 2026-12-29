@@ -94,7 +94,7 @@ async function factsUntil(row: Pick<Ready, "directory">, fact: string, count: nu
     }
     await Bun.sleep(STEP);
   } while (Date.now() < until);
-  throw new Error(`fewer than ${count} ${fact}: ${JSON.stringify(await factsNamed(row, "turnOpened"))}`);
+  throw new Error(`fewer than ${count} ${fact}: ${JSON.stringify(await factsNamed(row, fact))}`);
 }
 /** How a turn opened by `opener` shows that it ended with `reply`. */
 function ended(opener: string | null, reply: string | null, status = "succeeded"): unknown {
