@@ -952,7 +952,9 @@ On Linux, the daemon, holder and program writer locks are abstract Unix sockets 
 Unix socket paths are limited to 107 bytes on Linux and 103 on macOS, and the limit applies to each full socket
 path. Leave room for `/holder.sock`, and each seat's `/inbox/<name>.sock`:
 the root's bytes, plus 12, plus the seat name's UTF-8 bytes must fit. A daemon whose own sockets don't fit refuses to start, and a seat name whose inbox
-socket wouldn't fit is refused.
+socket wouldn't fit is refused. A daemon on a root that leaves a name less than 64 bytes says so in its log at start:
+how long the root is, what it leaves a name, and how much shorter a root takes any name. A root of 95 bytes on Linux
+starts and leaves no name a byte, so every spawn under it is refused with that reason.
 
 ### Moving off the legacy root
 

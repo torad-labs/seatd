@@ -5,6 +5,7 @@ import {
   newSeatNameRefusalReason,
   parseSeatName,
   seatNameByteLength,
+  seatNameRoomNotice,
 } from "./seat-name.ts";
 
 // The canonical label rules, from legacy server/auth/Auth.kt:61-76 (SeatLabelContract).
@@ -34,6 +35,12 @@ describe("seat name", () => {
 
 const MAX_BYTES = 64;
 const ROOT_LONGEST_NAME_BYTES = 59;
+/** Roots by their length in bytes: one that leaves no name a byte on Linux, one that leaves 59, and the standard one. */
+const LONG_ROOT_BYTES = 95;
+const SHORTER_ROOT_BYTES = 36;
+const STANDARD_ROOT_BYTES = 31;
+/** What a root four bytes longer than the first leaves a name. */
+const NO_ROOM_BY_FOUR = -4;
 
 describe("a new seat's name", () => {
   test("the same UTF-8 limit applies from ASCII through astral characters, even under a roomy root", () => {
@@ -84,5 +91,30 @@ describe("a new seat's name", () => {
 
   test("an episode id may address a seat but not name it", () => {
     expect(newSeatNameRefusal(seatNamed("seat_42"))).toEqual({ kind: "reservedSeatId" });
+  });
+});
+
+describe("a root too long for seat names", () => {
+  test("a root that leaves no name any room refuses every name with how far past the limit it is", () => {
+    const refusal = newSeatNameRefusal(seatNamed("a"), 0);
+    expect(refusal).toEqual({ kind: "pastInboxSocket", bytes: 1, longest: 0 });
+    expect(refusal && newSeatNameRefusalReason(refusal)).toBe(
+      "the daemon's root is too long for any seat name: the inbox socket of a one-byte name would pass this host's socket path limit by 1 byte. A root 1 byte shorter takes a one-byte name, and one 64 bytes shorter takes any",
+    );
+    const further = newSeatNameRefusal(seatNamed("a"), NO_ROOM_BY_FOUR);
+    expect(further && newSeatNameRefusalReason(further)).toContain(
+      "limit by 5 bytes. A root 5 bytes shorter",
+    );
+  });
+
+  test("the daemon's start says how long the root is and what it leaves a name, and nothing when a name has its whole length", () => {
+    expect(seatNameRoomNotice(LONG_ROOT_BYTES, 0)).toBe(
+      "the daemon root is 95 bytes long, 1 byte too long for any seat: a seat's inbox socket is <root>/inbox/<name>.sock, and under this root no name fits this host's socket path limit, so every new seat is refused; a root 64 bytes shorter, of 31 bytes or less, takes any name",
+    );
+    expect(seatNameRoomNotice(SHORTER_ROOT_BYTES, ROOT_LONGEST_NAME_BYTES)).toBe(
+      "the daemon root is 36 bytes long, so a new seat's name may be 59 bytes at most, not 64: a seat's inbox socket is <root>/inbox/<name>.sock and must fit this host's socket path limit; a root 5 bytes shorter, of 31 bytes or less, takes any name",
+    );
+    expect(seatNameRoomNotice(STANDARD_ROOT_BYTES, MAX_BYTES)).toBeUndefined();
+    expect(seatNameRoomNotice(LONG_ROOT_BYTES, undefined)).toBeUndefined();
   });
 });

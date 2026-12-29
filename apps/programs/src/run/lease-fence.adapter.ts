@@ -113,7 +113,7 @@ async function acquireExclusiveLease(root: string, options: AcquireLeaseOptions)
           return recovered;
         }
       }
-      throw new Error(`Exclusive attempt lease refused for ${options.environmentId}: ${reply.error.kind}`);
+      throw new Error(`Exclusive attempt lease refused for ${options.environmentId}: ${reply.error.reason}`);
     },
     options.limit,
   );
@@ -227,7 +227,7 @@ async function verifyAndRenewLease(
         });
         if (!renewReply.ok) {
           throw new Error(
-            `Exclusive lease renewal refused for ${lease.environmentId}: ${renewReply.error.kind}`,
+            `Exclusive lease renewal refused for ${lease.environmentId}: ${renewReply.error.reason}`,
           );
         }
       }

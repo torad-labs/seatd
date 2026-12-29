@@ -14,7 +14,13 @@ import type { SeatService, SeatSummary } from "#features/seats/seat.service.ts";
 import { isLeaderThere } from "#features/seats/seat-pipe-leader.service.ts";
 import { parseAbsolutePath } from "#kernel/absolute-path.ts";
 import { err, ok } from "#kernel/result.ts";
-import { parseSeatName, SEAT_NAME_MAX_BYTES, type SeatName, seatNameByteLength } from "#kernel/seat-name.ts";
+import {
+  parseSeatName,
+  SEAT_NAME_MAX_BYTES,
+  type SeatName,
+  seatNameByteLength,
+  seatNameRoomNotice,
+} from "#kernel/seat-name.ts";
 import { isScopedPeer, senderPeer } from "#server/launch-lineage.service.ts";
 import type { Transport } from "#server/socket-listener.port.ts";
 import { type DaemonSlot, isDaemonReady, type RootBase } from "./daemon-base.ts";
@@ -159,6 +165,14 @@ function defaultInboxListener(base: RootBase): InboxListener {
 
 function buildInbox(deps: InboxWiringDeps): InboxRuntime {
   const { config, base, seatsGraph, daemon, transcripts } = deps;
+  // Said once, where the daemon starts: a root that long shows otherwise only as a refused spawn.
+  const room = seatNameRoomNotice(
+    new TextEncoder().encode(config.rootDir).byteLength,
+    config.seatLimits.nameMaxBytes,
+  );
+  if (room !== undefined) {
+    base.logger.warn(room);
+  }
   return createInboxRuntime({
     seats: inboxSeatsOf(deps),
     watchInput: inputWatcher(seatsGraph),
