@@ -1,5 +1,6 @@
 import { DONE_EXAMPLES } from "./done-help.policy.ts";
 import { EXAMPLE_TEXT } from "./help-example-text.policy.ts";
+import { MANAGED_EXAMPLES } from "./managed-help.policy.ts";
 import { SIGNAL_EXAMPLES } from "./signal-help.policy.ts";
 import { SUBSCRIBE_EXAMPLES } from "./subscribe-help.policy.ts";
 import type { HelpTopic } from "./usage.policy.ts";
@@ -105,6 +106,7 @@ const EXAMPLES: Readonly<Record<HelpTopic, readonly (readonly string[])[]>> = {
     ["bypass-on-first-launch", "abc123", "--json"],
   ],
   recover: [["recover"], ["recover", "--root", "/tmp/seatd-root"], ["recover", "--json"]],
+  managed: MANAGED_EXAMPLES,
   spawn: [["spawn"], ["spawn", "--root", "/tmp/seatd-root"], ["spawn", "--json"]],
   respawn: [["respawn"], ["respawn", "--root", "/tmp/seatd-root"], ["respawn", "--json"]],
   logOutput: [

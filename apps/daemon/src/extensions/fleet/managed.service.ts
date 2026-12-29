@@ -21,7 +21,7 @@ import { isRunning } from "./managed-loss.service.ts";
 import { observe } from "./managed-observation.service.ts";
 import { type Ensure, openings } from "./managed-openings.service.ts";
 import { identify, lineage, lookup, peerAuthority } from "./managed-queries.service.ts";
-import { managedRecord, reserveLaunch, sameLaunch } from "./managed-reservation.service.ts";
+import { managedRecord, reserveLaunch, sameLaunch, whyTaken } from "./managed-reservation.service.ts";
 import { progressed } from "./managed-restore.policy.ts";
 import { endRestoring, withRestore } from "./managed-restore.service.ts";
 import { endStopped, type SeatStop } from "./managed-stops.service.ts";
@@ -110,7 +110,7 @@ function reserve(ctx: Context, request: Target): Registration | Reply {
   }
   const record = reserveLaunch(store, request, { owner: caller, deps });
   if (record === undefined) {
-    return refuse("managed seat or session unavailable");
+    return refuse(whyTaken(store.openLaunches(), request, caller));
   }
   return record;
 }

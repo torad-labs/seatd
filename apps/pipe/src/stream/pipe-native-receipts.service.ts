@@ -7,7 +7,7 @@ import type { StreamV2ManagedActions } from "./pipe-stream-actions.service.ts";
 /** The relay orders native bytes. The same ledger and write/echo barrier as a driven program prove entry. */
 class NativeReceipts extends DriverState {
   constructor(actions: StreamV2ManagedActions, generation: number) {
-    super(actions, { hasConversation: true, hasSession: true }, generation);
+    super(actions, { hasConversation: true, hasSession: true, hasSetup: false }, generation);
     this.isReady = true;
   }
 

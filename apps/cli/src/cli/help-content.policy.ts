@@ -1,6 +1,7 @@
 import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
 import type { CommandName } from "./command-spec.policy.ts";
 import { DONE_SUMMARIES } from "./done-help.policy.ts";
+import { MANAGED_NOTE, MANAGED_SUMMARY } from "./managed-help.policy.ts";
 import { SIGNAL_NOTE, SIGNAL_SUMMARY } from "./signal-help.policy.ts";
 import { SUBSCRIBE_NOTE } from "./subscribe-help.policy.ts";
 import { HELP_GROUPS, type HelpTopic } from "./usage.policy.ts";
@@ -39,6 +40,7 @@ const SHORT_SUMMARIES: Readonly<Record<HelpTopic, string>> = {
   stop: "kill a seat",
   rename: "rename a seat",
   fleet: "track local work and decisions",
+  managed: MANAGED_SUMMARY,
   isolate: "disposable seats (host only)",
   attemptLeases: "lease environments (host only)",
   taskSignals: "opt in to local task events",
@@ -177,6 +179,7 @@ const COMMAND_NOTES: Partial<Record<CommandName, string>> = {
   spawn:
     "spawn takes a literal JSON request on stdin. For a named seat, declare then start is the simpler path.",
   screenState: "screen-state judges a frame conservatively and grants no input authority.",
+  managed: MANAGED_NOTE,
   legacy: "legacy is the explicit tmux path for seats tmux still runs. New seats use declare and start.",
   top: "top draws on a terminal and prints no JSON. For scripts, list --json prints the seats.",
 };

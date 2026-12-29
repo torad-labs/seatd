@@ -2,6 +2,7 @@ import { ATTEMPT_FLAGS, ATTEMPT_VALUES } from "./attempt-leases-help.policy.ts";
 import { COMMAND_SPECS, type CommandName } from "./command-spec.policy.ts";
 import { DONE_FLAG_WORDS } from "./done-help.policy.ts";
 import { FLAG_VALUE_NAMES } from "./help-flag-values.policy.ts";
+import { MANAGED_FLAG_WORDS, MANAGED_OPERAND } from "./managed-help.policy.ts";
 import { MEMORY_WATCH_FLAG_WORDS } from "./subscribe-help.policy.ts";
 import { CAPACITY_FLAG_WORDS, WAIT_OPERAND } from "./wait-help.policy.ts";
 
@@ -100,6 +101,7 @@ const FLAG_DESCRIPTIONS: Readonly<Record<string, string>> = {
   "--abandon-legacy-workflows":
     "upgrade anyway when legacy v1 workflows are active or workflows.sqlite is unreadable",
   ...DONE_FLAG_WORDS,
+  ...MANAGED_FLAG_WORDS,
   ...CAPACITY_FLAG_WORDS,
   ...MEMORY_WATCH_FLAG_WORDS,
 };
@@ -200,6 +202,7 @@ const EXTRA_OPERANDS: Partial<Record<CommandName, readonly HelpOperand[]>> = {
   spawn: [{ label: "(stdin)", description: "a JSON spawn request read from standard input" }],
   respawn: [{ label: "(stdin)", description: "a JSON respawn request read from standard input" }],
   legacy: [{ label: "(stdin)", description: "a JSON tmux request read from standard input" }],
+  managed: [MANAGED_OPERAND],
   logOutput: [
     { label: "[<seat>]", description: "the seat to log; omit every operand for a JSON request on stdin" },
     { label: "[<path>]", description: "append output to this file; no path stops the logging" },

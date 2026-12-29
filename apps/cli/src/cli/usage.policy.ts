@@ -4,6 +4,7 @@ import { canonicalNameOf } from "./command-alias.policy.ts";
 import type { CommandName } from "./command-spec.policy.ts";
 import { DONE_USAGE } from "./done-help.policy.ts";
 import { HELP_FAMILIES, type HelpFamilyName } from "./help-family.policy.ts";
+import { MANAGED_USAGE } from "./managed-help.policy.ts";
 import { SIGNAL_USAGE } from "./signal-help.policy.ts";
 import { SUBSCRIBE_USAGE } from "./subscribe-help.policy.ts";
 import { WAIT_USAGE } from "./wait-help.policy.ts";
@@ -158,6 +159,7 @@ const COMMAND_USAGE: Readonly<Record<CommandName, readonly [synopsis: string, su
     "the group's memory, CPU time, tasks and caps, and the seats in it and in the groups inside it",
   ],
   fleet: ["fleet [<action> [arguments...]]", "inspect local seats, assign tasks and review results"],
+  managed: MANAGED_USAGE,
   isolate: [
     "isolate <subcommand> [name] [flags] [-- program args...]",
     "launch NAME --mode ephemeral|openshell [--profile NAME] -- PROGRAM [args...]; status [NAME | --resource ID]; reconcile [--resource ID]. Local host only. Ephemeral is for trusted commands, not a sandbox: same-UID files and network remain accessible. OpenShell requires an operator profile. Launch once per episode; no respawn. Stop a retained screen to release the name. Exit does not prove cleanup.",
@@ -205,6 +207,7 @@ export const HELP_GROUPS: readonly (readonly [heading: string, commands: readonl
       "bypassOnFirstLaunch",
       "rename",
       "fleet",
+      "managed",
       "workflow",
       "isolate",
       "attemptLeases",

@@ -167,6 +167,8 @@ const SPEC_TABLE = {
   activityHistory: spec({ isOperandList: true, valueFlags: ["--since"] }),
   done: spec({ isVariadic: true, valueFlags: ["--result-file", "--work-id"], tail: "words" }),
   result: spec({ operands: ["seat"], valueFlags: ["--episode"] }),
+  // One managed-session request, a JSON object on stdin.
+  managed: spec({ switchFlags: ["--wait-ready", "--wait-settled"] }),
   whoami: spec({}),
   doctor: spec({}),
   version: spec({}),

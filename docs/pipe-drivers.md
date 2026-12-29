@@ -149,7 +149,11 @@ as its live target, and is refused once that turn is over; an adapter takes it i
 property, as `claude-stream` does. `agy`, `codex`, `acp` and `terminal` cannot promise that a running turn takes it, so
 they refuse it. An input's action ID identifies it; the
 turn's opener, contributors and unconfirmed inputs distinguish entry from dispatch,
-a steer from a new turn, and a self-started turn from a reply. Only adapter evidence
+a steer from a new turn, and a self-started turn from a reply. A turn the program starts with a message of its own, as
+Claude Code does when a plugin submits a prompt, has opener `null`, and ends at the result that names the message. `claude-stream` opens a turn at the first line that
+names its message: the `init` line Claude Code writes as the turn begins, before the model has said a word, so a turn can
+be interrupted while the model is still silent. A turn of the program's own runs and can be interrupted like any other,
+also while an input waits for the turn after it. Only adapter evidence
 refines an uncertain write to `entered`. A matched terminal fact carries the reply
 assembled from protocol output. A successful signal or interrupt acknowledgement
 does not by itself prove a turn stopped.
@@ -177,6 +181,13 @@ An editor is told the modes it may set in the answer to `session/new`, and sets 
 modes of an ACP agent are its own, so `session/new` is answered once that agent has opened its session.
 `set_model`, `set_effort` and `set_mode` reach every program of `claude-stream`, `codex`, `agy` and `acp`, and a
 refusal carries the program's own words.
+`initialize` sends a program of `claude-stream` or `codex` its own setup request, for a caller that has no front
+which sends it. The program is asked once: whoever asks while it has not answered is given that answer, and whoever
+asks after its yes is told so at once. It is settled as a `setup` fact, `ready` or `failed` with the program's own
+words, and its receipt as `applied` or `refused`. What the program answered with is not copied into the fact: it is in
+the journal as the line the program wrote, like all its output. A receipt waits for that answer only under an adapter
+whose catalog has the `setup` fact. `agy` has none: its session answers `initialize` as it answers every request of a
+front, with a `sessionReply`, and the receipt is settled when the request is written.
 `desktop` lets a call run only when Desktop approved exactly the call its card showed: an edited argument, another
 call's id or an error refuses it. A refusal preserves the distinction between the person's decision, an unavailable
 card and a different call or input. None grants permission. A call whose `input` is missing or clipped is refused

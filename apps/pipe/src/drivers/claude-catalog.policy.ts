@@ -17,6 +17,9 @@ const TEXT = { text: { type: "string" } } as const;
 /** An input for no turn in particular. */
 const INPUT = { type: "object", required: ["text"], properties: TEXT } as const;
 const STOP_TASK = "stop_task";
+/** The program's own setup request, as an action, and the fact that says what the program answered. */
+const SETUP_ACTION = "initialize";
+const SETUP_ACTION_FACT = "setup";
 /** Settings the program takes on its input, each as `value` or under its own name. */
 const SETTINGS: Readonly<Record<string, PayloadSchema>> = Object.fromEntries(
   ["model", "effort", "mode"].map((key) => [
@@ -48,6 +51,12 @@ const CATALOG: AdapterCatalog = {
       required: ["status", "action"],
       properties: { status: { type: "string" }, action: { type: "string" }, detail: { type: "string" } },
     },
+    /** What the program answered to its setup request: `ready`, or `failed` with its own words. */
+    [SETUP_ACTION_FACT]: {
+      type: "object",
+      required: ["status", "action"],
+      properties: { status: { type: "string" }, action: { type: "string" }, detail: { type: "string" } },
+    },
     compaction: objectWith("status", "turn"),
     taskStopRefused: objectWith("task", "action", "detail"),
     usage: objectWith("quantity", "unit", "scope", "measurement", "mode", "provenance"),
@@ -65,6 +74,8 @@ const CATALOG: AdapterCatalog = {
       properties: { ...ANSWER.properties, decision: { type: "string" } },
     },
     interrupt: { type: "object", required: ["turn"] },
+    // The program's own setup request, for a caller with no front that sends it. It is sent to the program once.
+    [SETUP_ACTION]: { type: "object" },
     ...SETTINGS,
     [STOP_TASK]: { type: "object", required: ["task"], properties: { task: { type: "string" } } },
   },
@@ -80,4 +91,4 @@ function catalogOf(adapter: string): AdapterCatalog {
   return { ...CATALOG, adapter, actions: { ...CATALOG.actions, input: INPUT } };
 }
 
-export { CATALOG, catalogOf, INPUT };
+export { CATALOG, catalogOf, INPUT, SETUP_ACTION, SETUP_ACTION_FACT };

@@ -17,7 +17,7 @@ function controls(): { readonly settled: unknown[]; readonly waiting: DriverCont
   const settled: unknown[] = [];
   const waiting = new DriverControls(({ id }, { outcome, detail }) => {
     settled.push([id, outcome, detail]);
-  });
+  }, false);
   return { settled, waiting };
 }
 

@@ -3,12 +3,13 @@ import { isName } from "@seatd/protocol/pipe-interfaces-core";
 import { isOwnFrame, resultOwnerOfFrame } from "../pipe/pipe-open-turn.policy.ts";
 import { endsTurn, readResultFrame } from "../pipe/pipe-result.policy.ts";
 import { ClaudeCaller } from "./claude-caller.service.ts";
-import { CATALOG, catalogOf } from "./claude-catalog.policy.ts";
+import { CATALOG, catalogOf, SETUP_ACTION } from "./claude-catalog.policy.ts";
 import { ClaudeInterrupts } from "./claude-interrupts.service.ts";
-import { answeredBy, assistantText, isAnothersResult, streamText } from "./claude-observations.policy.ts";
+import { assistantText, isAnothersResult, streamText, takenBy } from "./claude-observations.policy.ts";
 import { ClaudeRequests, messageLine } from "./claude-requests.service.ts";
 import { ClaudeSessionFacts } from "./claude-session-facts.service.ts";
 import { ClaudeSettings, SETTING_OF } from "./claude-settings.service.ts";
+import { ClaudeSetup } from "./claude-setup.service.ts";
 import { ClaudeTasks } from "./claude-tasks.service.ts";
 import { ClaudeTools } from "./claude-tools.service.ts";
 import type { ActiveTurn, Unbound } from "./claude-turn.types.ts";
@@ -28,6 +29,7 @@ class ClaudeStream implements Protocol {
   readonly tasks: ClaudeTasks;
   readonly session: ClaudeSessionFacts;
   readonly settings: ClaudeSettings;
+  readonly setup: ClaudeSetup;
   readonly usage: ClaudeUsage;
   readonly caller: ClaudeCaller;
   readonly pending = new Map<string, string>();
@@ -46,6 +48,7 @@ class ClaudeStream implements Protocol {
     this.tasks = new ClaudeTasks(source, owner);
     this.session = new ClaudeSessionFacts(source);
     this.settings = new ClaudeSettings(source, this.session);
+    this.setup = new ClaudeSetup(source);
     this.results = results;
     this.usage = new ClaudeUsage(source);
     this.interrupts = new ClaudeInterrupts(source);
@@ -78,13 +81,17 @@ class ClaudeStream implements Protocol {
     if (name === "stop_task") {
       return this.tasks.stop(action);
     }
+    if (name === SETUP_ACTION) {
+      return this.setup.open(action);
+    }
     const setting = SETTING_OF.get(name);
     if (setting !== undefined) {
       return this.settings.change(setting, action);
     }
     return this.requests.answer(action);
   }
-  begin(opener: string | null, parents: string[], isAmbiguous = false): AdapterFact {
+  /** `own` are the program's own messages a turn that no input opened answers. */
+  begin(opener: string | null, parents: string[], isAmbiguous = false, own: string[] = []): AdapterFact {
     this.sequence += 1;
     const turn = `${this.source.generation}:turn:${this.sequence}`;
     const fact = this.source.fact("turnOpened", { turn, opener }, { parents });
@@ -94,7 +101,7 @@ class ClaudeStream implements Protocol {
       this.robbed = new Set([...this.robbed, ...reply.candidates]);
     }
     const isRobbed = opener !== null && this.robbed.delete(opener);
-    this.active = openedTurn({ turn, opener, id: fact.id }, { reply, isAmbiguous, isRobbed });
+    this.active = openedTurn({ turn, opener, id: fact.id, own }, { reply, isAmbiguous, isRobbed });
     return fact;
   }
   echo(input: unknown): AdapterFact[] {
@@ -133,13 +140,13 @@ class ClaudeStream implements Protocol {
       { parents: [id, ...stops] },
     );
   }
-  /** A result with no turn open is one of its own, unless it is another message's and some still wait for theirs. */
+  /** A result with no turn open is its waiting input's, or one of the program's own: nobody's, if it names none. */
   bindResult(owner: string | null | undefined): AdapterFact[] {
-    const isWaited = this.unbound !== undefined || this.pending.size > 0;
-    if (typeof owner === "string" && isWaited) {
+    if (typeof owner === "string" && this.pending.has(owner)) {
       return this.echo(owner);
     }
-    return [this.begin(null, [], owner !== null && isWaited)];
+    const isWaited = this.unbound !== undefined || this.pending.size > 0;
+    return [this.begin(null, [], owner === undefined && isWaited, [owner].filter(isName))];
   }
   result(frame: Fields): AdapterFact[] {
     const read = readResultFrame(this.results, frame);
@@ -154,7 +161,7 @@ class ClaudeStream implements Protocol {
     }
     const owner = resultOwnerOfFrame(frame);
     const facts: AdapterFact[] = [];
-    const isOthers = this.active !== undefined && isAnothersResult(frame, this.active.opener);
+    const isOthers = this.active !== undefined && isAnothersResult(frame, this.active);
     if (this.active === undefined) {
       facts.push(...this.bindResult(owner));
     }
@@ -173,12 +180,20 @@ class ClaudeStream implements Protocol {
     const end = this.finish(active, endingOf(frame, active));
     return [...facts, end, ...this.usage.of(read, { turn: active.turn, id: end.id })];
   }
-  output(frame: Fields): AdapterFact[] {
-    // A program's message that starts a turn is not echoed: the lines that answer it are what names it.
-    const facts = answeredBy(frame).flatMap((input) => this.echo(input));
-    if (this.active === undefined && this.pending.size === 0) {
-      facts.push(this.begin(null, []));
+  /**
+   * The turn that the messages a line names open: their input's, or one of the program's own, whatever else waits, when
+   * nobody here sent them. Words that name none open one only when nothing waits (`isIdle`).
+   */
+  taken(frame: Fields, isIdle = false): AdapterFact[] {
+    const named = takenBy(frame);
+    const facts = named.flatMap((input) => this.echo(input));
+    if (this.active === undefined && (isIdle || named.length > 0)) {
+      facts.push(this.begin(null, [], false, named));
     }
+    return facts;
+  }
+  output(frame: Fields): AdapterFact[] {
+    const facts = this.taken(frame, this.pending.size === 0);
     let reply = this.active ?? this.unbound;
     if (reply === undefined) {
       this.unbound = { text: "", partial: "", candidates: new Set(this.pending.keys()) };
@@ -202,7 +217,7 @@ class ClaudeStream implements Protocol {
       return [];
     }
     if (frame.type === "user") {
-      return [...this.tools.ended(frame.message), ...this.echo(frame.uuid)];
+      return [...this.tools.ended(frame.message), ...this.echo(frame.uuid), ...this.taken(frame)];
     }
     if (frame.isReplay === true) {
       return [];
@@ -222,13 +237,17 @@ class ClaudeStream implements Protocol {
         return [
           ...this.tasks.answered(frame.response),
           ...this.settings.answered(frame.response),
+          ...this.setup.answered(frame.response),
           ...this.interrupts.answered(frame.response, active),
           ...this.caller.replied(frame.response, active),
         ];
       case "result":
         return this.result(frame);
-      case "system":
-        return [...this.tasks.observe(frame, active?.turn), ...this.session.system(frame, active?.turn)];
+      case "system": {
+        const begun = this.taken(frame);
+        const turn = this.active?.turn;
+        return [...begun, ...this.tasks.observe(frame, turn), ...this.session.system(frame, turn)];
+      }
       case "stream_event":
       case "assistant":
         return this.output(frame);
@@ -244,7 +263,7 @@ class ClaudeStream implements Protocol {
     if (this.active !== undefined) {
       facts.push(this.finish(this.active, { status: "replaced", reply: null }));
     }
-    facts.push(...this.tasks.lost(), ...this.settings.lost());
+    facts.push(...this.tasks.lost(), ...this.settings.lost(), ...this.setup.lost());
     return facts;
   }
 }

@@ -131,6 +131,34 @@ back. A launch that was lost before its receipt ever had an `episode` is ended w
 A launch that comes back takes no `assign`: a claim belongs to one episode. It needs a `seatd-pipe` from the same
 release, which records in the session's `program.json` which process the program is and how it ended.
 
+## One owner for a program's own session
+
+A program that keeps a conversation under an id of its own, such as Claude Code's `--resume ID`, must never run twice
+on that id: the second one loads the history before the first has written its turn, and the conversation forks. Name
+the launch and its session after that id, and launch before anything resumes it:
+
+```ts
+const name = `claude:${id}`;
+const template = { id: "claude", cwd, workspace: "shared", argv: [claude, ...STREAM, "--resume", id], adapter: "claude-stream" };
+const receipt = await managed(client, { op: "launch", launchKey: name, session: name, seat, template });
+```
+
+* The daemon reserves the session before it starts anything, and one open launch holds a session name. A launch
+  under another key that names the same session starts nothing, and its refusal says who has it: `session
+  claude:ID is held by launch KEY: inspect that launch, send to it, or retire it first`. Another owner's launch is
+  named as that, without its key.
+* Whoever finds the session held sends to its launch instead: an `input` action joins the turn that runs or opens the
+  next one, and an `interrupt` stops the turn. The same key with the same request is a read, so a client that
+  comes back asks again and gets the receipt.
+* A client holds nothing. It is a connection to the daemon, and the program runs in a scope of the daemon's, so a
+  client that is killed in the middle of a turn takes nothing with it: the turn ends in the journal, `lookup` says
+  what became of its input, and the next client goes on from there.
+* `retire` frees the name, and a new launch may then resume the id under another key.
+* The hold is among the managed launches of one daemon. A program started any other way on the same id is not seen.
+* A caller that has no front of its own sends the program's setup request with the action `initialize`, which
+  `claude-stream` and `codex` take (see [pipe drivers](pipe-drivers.md)). Claude Code loads the plugins it was
+  started with on it.
+
 ## Launches, work and delivery
 
 * Retry **the same request** or send `{op:"inspect", launchKey}`. Keys cannot

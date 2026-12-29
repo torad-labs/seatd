@@ -4,7 +4,7 @@ import { isCoreFact, isName } from "@seatd/protocol/pipe-interfaces-core";
 import { configKey } from "../actions/config-tickets.machine.ts";
 import type { DrainState } from "../actions/drain-barriers.machine.ts";
 import type { CurrentEntity } from "../actions/pipe-capability.policy.ts";
-import { DriverControls } from "./pipe-driver-controls.service.ts";
+import { DriverControls, SETUP_FACT } from "./pipe-driver-controls.service.ts";
 import type { StreamV2ManagedActions } from "./pipe-stream-actions.service.ts";
 
 /** What the program said of an input, and why when it gave a reason. */
@@ -37,14 +37,18 @@ class DriverState {
 
   constructor(
     actions: StreamV2ManagedActions,
-    { hasConversation, hasSession }: { readonly hasConversation: boolean; readonly hasSession: boolean },
+    {
+      hasConversation,
+      hasSession,
+      hasSetup,
+    }: Readonly<Record<"hasConversation" | "hasSession" | "hasSetup", boolean>>,
     generation = actions.driver.generation,
   ) {
     this.actions = actions;
     this.generation = generation;
     this.controls = new DriverControls(({ sender, id }, settled) => {
       actions.receiver?.server.evidence({ sender, id, generation: this.generation, ...settled });
-    });
+    }, hasSetup);
     this.hasConversation = hasConversation;
     this.hasSession = hasSession;
     this.isReady = false;
@@ -77,7 +81,8 @@ class DriverState {
     if (
       !(this.isReady && this.hasConversation) ||
       this.dispatched.size > 0 ||
-      this.configuration !== undefined
+      this.configuration !== undefined ||
+      this.controls.awaitsSetup
     ) {
       active.push({ generation, kind: "deferred", id: "pending", phase: "open" });
     }
@@ -184,6 +189,9 @@ class DriverState {
     }
     if (fact.name === "taskStopRefused") {
       this.controls.stopRefused(fact);
+    }
+    if (fact.name === SETUP_FACT) {
+      this.controls.setupAnswered(fact);
     }
     if (!isCoreFact(fact)) {
       return;
