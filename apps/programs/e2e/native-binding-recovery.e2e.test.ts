@@ -110,7 +110,8 @@ test(
         process.kill(daemon.pid, "SIGKILL");
         await daemon.kill();
       }
-      await expect(pending).rejects.toThrow(DISCONNECTED);
+      // Not `expect().rejects`: it blocks the test on an event loop of its own, which can miss the CLI's exit for good.
+      expect(await pending.catch(String)).toMatch(DISCONNECTED);
       daemon = await bootPlainDaemon(place, ENV);
       await submit();
       const recovered = await snapshot(daemon, id);
