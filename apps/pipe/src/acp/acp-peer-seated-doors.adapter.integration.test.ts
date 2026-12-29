@@ -1,5 +1,5 @@
 import { afterAll, expect, test } from "bun:test";
-import { agysIn, type FakeAgy } from "./_acp-fake-agy-control.adapter.ts";
+import { agysIn, type FakeAgy, messagesGivenIn } from "./_acp-fake-agy-control.adapter.ts";
 import { ended } from "./_acp-peer-crash-bridge.ts";
 import { occurrences } from "./_acp-peer-crash-scene.ts";
 import { peerMessage, receivePeerReceipt, sendPeerLines } from "./_acp-peer-scene.ts";
@@ -166,6 +166,38 @@ test(
         undefined,
         undefined,
       ]);
+    } finally {
+      await ended(bridge.child);
+    }
+  },
+  SEATED_TEST_MS,
+);
+
+test(
+  "Send now reaches the same conversation without waiting for another hook from a stopped turn",
+  async () => {
+    const bridge = await startBridge({ identity: SEAT_IDENTITY, plan: {} });
+    try {
+      await turnOnTool(bridge);
+      const prompt = {
+        type: "user",
+        message: { role: "user", content: "new direction" },
+        uuid: "priority-one",
+        seatdInbox: true,
+        priority: "now",
+      };
+      bridge.child.stdin.write(`${JSON.stringify(prompt)}\n`);
+      await waitUntil(
+        async () => (await bridge.prompts()).includes("new direction"),
+        "a priority prompt during a blocked tool",
+        { ending: bridge.ending },
+      );
+      expect(occurrences(await bridge.prompts(), "new direction")).toBe(1);
+      const given = await messagesGivenIn(bridge.root);
+      expect(given.map((entry) => entry.text)).toEqual(["run the build", "new direction"]);
+      expect(given[1]?.conversation).toBe(given[0]?.conversation);
+      const [owner] = await agysIn(bridge.root);
+      await owner?.cue({ cue: "endTurn" });
     } finally {
       await ended(bridge.child);
     }

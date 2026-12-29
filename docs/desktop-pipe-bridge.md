@@ -757,3 +757,9 @@ If intake still hasn't been observed after five seconds the reply is
 the terminal. A native program that queues the priority line gets an interrupt
 after the daemon rechecks the original target and transcript. A scoped bridge
 decides its own turn boundary; late withdrawal or intake still counts.
+
+An admitted priority prompt need not wait for another hook from a stopped
+agent. With no background command or subagent to preserve, the pipe releases
+the stopped process and opens the same conversation for the new turn.
+Otherwise the existing owner keeps its work and takes the prompt at the next
+available hook. Stop alone does not force a process change.
