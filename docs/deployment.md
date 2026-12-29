@@ -1180,8 +1180,9 @@ live seat: the root the command finds without `--root` is another one, and its d
 token no daemon knows is refused on every root.
 
 The same holds for the programs under a root (`seatd run`, `inspect`, `choose`, `reconcile` and the rest): the host
-and a seat may drive every run, and a run a seat started names that seat and its episode as `startedBy` in
-`seatd inspect`. A role's token sent without `--role` lists runs, stops them and starts a plain command, and nothing
+and a seat may drive every run. `seatd inspect` names the seat and episode that started a run (`startedBy`) and
+each seat that stopped, answered or changed it (`seatActions`: the request, the seat and episode, how often, and
+when first and last). It is a record only. What the host or a role did is not in it. A role's token sent without `--role` lists runs, stops them and starts a plain command, and nothing
 else. A child a program confined is refused at the socket whatever credential it presents.
 
 An attach token must be presented within 60 seconds and works once. At most 2 may be outstanding per seat, 64 in

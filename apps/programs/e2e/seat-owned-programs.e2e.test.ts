@@ -5,7 +5,7 @@ import { cli, invoke, isolated, LIMIT_MS, snapshot } from "./_program-session.ts
 
 /**
  * A seat drives a program root as the host does, with its own token: it starts a program, inspects it, answers its
- * menu and stops it, and a run it starts names the seat as its starter. Each command is the real `seatd`, with the
+ * menu and stops it. A run names the seat that started it and every seat that changed it. Each command is the real `seatd`, with the
  * seat's token in its environment as every seat has it.
  */
 
@@ -63,7 +63,17 @@ test(
       phase: "closed",
       disposition: "invalidated",
     });
-    expect(await invoke(place, worker.env, ["inspect", "mine"])).toMatchObject({ startedBy });
+    // The run says who started it and who stopped it. Reading it and its menu left no record; the repeated start
+    // is one entry, counted twice.
+    const inspected = await invoke(place, worker.env, ["inspect", "mine"]);
+    expect(inspected).toMatchObject({
+      startedBy,
+      seatActions: [
+        { action: "run", ...startedBy, times: 2 },
+        { action: "cancel", ...startedBy, times: 1 },
+      ],
+    });
+    expect(inspected).toHaveProperty("seatActions.length", 2);
   },
   LIMIT_MS,
 );
@@ -85,9 +95,22 @@ test(
     // A start on a run that is there is that run again: it names no new starter.
     expect(await invoke(place, worker.env, [...START, "hosts"])).toMatchObject({ status: "parked" });
     expect(await invoke(place, peer.env, [...START, "mine"])).toMatchObject({ status: "parked" });
-    expect(await invoke(place, worker.env, ["inspect", "hosts"])).not.toHaveProperty("startedBy");
+    // The host's run has no starter, and names the seat that sent it a start. What the host did is not recorded.
+    const hosts = await invoke(place, worker.env, ["inspect", "hosts"]);
+    expect(hosts).not.toHaveProperty("startedBy");
+    expect(hosts).toMatchObject({
+      seatActions: [{ action: "run", seat: "worker", episode: worker.episode, times: 1 }],
+    });
+    expect(hosts).toHaveProperty("seatActions.length", 1);
+    // A run one seat started and another stopped names both.
+    await invoke(place, peer.env, ["stop", "mine"]);
     expect(await invoke(place, peer.env, ["inspect", "mine"])).toMatchObject({
       startedBy: { seat: "worker", episode: worker.episode },
+      seatActions: [
+        { action: "run", seat: "worker", episode: worker.episode },
+        { action: "run", seat: "peer", episode: peer.episode },
+        { action: "cancel", seat: "peer", episode: peer.episode, times: 1 },
+      ],
     });
     expect(await invoke(place, peer.env, ["ps"])).toMatchObject({
       result: { programs: ["hosts", "mine"] },
@@ -129,7 +152,9 @@ test(
 
     expect(await invoke(place, seat, ["whoami"])).toMatchObject({ result: { seat: "host" } });
     expect(await invoke(place, seat, [...START, "there"])).toMatchObject({ status: "parked" });
-    expect(await invoke(place, seat, ["inspect", "there"])).not.toHaveProperty("startedBy");
+    const there = await invoke(place, seat, ["inspect", "there"]);
+    expect(there).not.toHaveProperty("startedBy");
+    expect(there).not.toHaveProperty("seatActions");
     // On its own root the same token is still the seat.
     expect(await invoke(own.daemon.place, seat, ["whoami"])).toMatchObject({
       result: { seat: "worker" },

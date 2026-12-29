@@ -44,10 +44,11 @@ function expand(journal: Journal, payload: JsonObject): JsonObject {
 }
 
 const sides = new Set(["subscribe", "annotate", "deltas", "ack", "revoke", "menu", "select", "decisions"]);
-type Authorized =
+type Authorized = (
   | { side: JsonObject; actor: string }
-  | { command: Command; lifecycleOnly?: true; starter?: Starter }
-  | { link: LinkCommand; actor: string };
+  | { command: Command; lifecycleOnly?: true }
+  | { link: LinkCommand; actor: string }
+) & { seat?: Starter };
 
 function principal(
   root: string,
@@ -116,35 +117,44 @@ async function authorized(
   if (caller.kind === "role") {
     actor = caller.role;
   }
+  let seat: { seat?: Starter } = {};
+  if (caller.kind === "seat") {
+    seat = { seat: { seat: caller.seat, episode: caller.episode } };
+  }
   if (typeof side.action === "string" && sides.has(side.action)) {
-    return { side, actor };
+    return { side, actor, ...seat };
   }
   if (link && (actor === "host" || ["ready", "activate", "trigger", "cancel"].includes(link.action))) {
-    return { link, actor };
+    return { link, actor, ...seat };
   }
   if (actor !== "host") {
     throw new Error("Program command requires host credentials");
   }
-  const command = parse(expand(journal, payload));
-  if (caller.kind === "seat") {
-    return { command, starter: { seat: caller.seat, episode: caller.episode } };
-  }
-  return { command };
+  return { command: parse(expand(journal, payload)), ...seat };
 }
 
-/** What `inspect` says of a run a seat started: the same, and the seat that started it. */
-function withStarter(starters: RunStarters, command: Command, result: unknown): unknown {
-  const starter = starters.of(command.id);
+/** What `inspect` says of a run seats started or changed: the same, with who started it and what they did. */
+function withSeats(starters: RunStarters, command: Command, result: unknown): unknown {
   if (
     command.action !== "inspect" ||
-    starter === undefined ||
     typeof result !== "object" ||
     result === null ||
     Array.isArray(result)
   ) {
     return result;
   }
-  return { ...result, startedBy: { seat: starter.seat, episode: starter.episode } };
+  return { ...result, ...starters.of(command.id) };
+}
+
+/** What a request acts on: the run it names and the action it asks for. */
+function targetOf(request: Authorized): { readonly id?: unknown; readonly action?: unknown } {
+  if ("side" in request) {
+    return request.side;
+  }
+  if ("link" in request) {
+    return request.link;
+  }
+  return request.command;
 }
 
 function ensureFencedHost(store: WorkflowStore): void {
@@ -171,28 +181,33 @@ function programHost(
     resources,
     failed: options.failed,
   });
+  const serve = async (request: Authorized): Promise<unknown> => {
+    if ("side" in request) {
+      return sideCommand(request.side, request.actor);
+    }
+    if ("link" in request) {
+      return children.submit(request.link, request.actor);
+    }
+    if (request.command.action === "list") {
+      return programRoster(store, Boolean(request.lifecycleOnly));
+    }
+    const result = await starters.run(request, () => dispatch(request.command));
+    if (request.lifecycleOnly) {
+      return { id: request.command.id, action: request.command.action };
+    }
+    if (request.command.action === "run") {
+      taps.activate(request.command.id);
+    }
+    return withSeats(starters, request.command, result);
+  };
   resources.use(
     options.bind(async (payload, authenticated, matches) => {
       const request = await authorized(root, payload, { journal, matches });
       lifetimeSignal.throwIfAborted();
       authenticated().throwIfAborted();
-      if ("side" in request) {
-        return sideCommand(request.side, request.actor);
-      }
-      if ("link" in request) {
-        return children.submit(request.link, request.actor);
-      }
-      if (request.command.action === "list") {
-        return programRoster(store, Boolean(request.lifecycleOnly));
-      }
-      const result = await starters.run(request, () => dispatch(request.command));
-      if (request.lifecycleOnly) {
-        return { id: request.command.id, action: request.command.action };
-      }
-      if (request.command.action === "run") {
-        taps.activate(request.command.id);
-      }
-      return withStarter(starters, request.command, result);
+      const reply = await serve(request);
+      starters.acted(request.seat, targetOf(request));
+      return reply;
     }),
   );
   return resources.move();
