@@ -135,7 +135,7 @@ test("attempt, episode, action, send and bundle guards reject malformed fences",
   ).toBe(false);
   expect(readManagedReply("action", { receipt: null }).ok).toBe(false);
   expect(readManagedReply("lookup", { receipt: null }).ok).toBe(true);
-  const words = { op: "send", session: "run", id: "one", text: "hello  there\n" };
+  const words = { op: "send", session: "run", id: "one", text: "hello  there\n" } as const;
   expect(parseManagedRequest(words)).toEqual({ ok: true, value: words });
   for (const patch of [{ launchKey: "key" }, { episode: "seat_1" }, { id: "" }, { text: 1 }]) {
     expect(parseManagedRequest({ ...words, ...patch }).ok).toBe(false);

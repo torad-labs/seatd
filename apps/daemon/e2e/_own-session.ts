@@ -89,7 +89,11 @@ async function factsUntil(row: Pick<Ready, "directory">, fact: string, count: nu
   throw new Error(`fewer than ${count} ${fact}: ${JSON.stringify(await factsNamed(row, fact))}`);
 }
 /** How a turn opened by `opener` shows that it ended with `reply`. */
-function ended(opener: string | null, reply: string | null, status = "succeeded"): unknown {
+function ended(
+  opener: string | null,
+  reply: string | null,
+  status = "succeeded",
+): ReturnType<typeof expect.objectContaining> {
   return expect.objectContaining({ opener, status, reply });
 }
 

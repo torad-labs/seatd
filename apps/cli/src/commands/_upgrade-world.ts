@@ -276,6 +276,7 @@ export {
   newHome,
   OLD_BUILD,
   PLATFORM,
+  RELEASE_SAYS,
   releaseServer,
   run,
   upgrade,
