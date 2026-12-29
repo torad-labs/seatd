@@ -139,7 +139,7 @@ test(
               pid: before.pid,
               exited: false,
               io: "pipe",
-              workDir: place.home,
+              workDir: before.workDir,
               hostSession: HOST_SESSION_ID,
             },
           ],
