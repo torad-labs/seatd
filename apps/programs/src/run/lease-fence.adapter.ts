@@ -12,7 +12,8 @@ import type { JsonObject } from "@seatd/protocol/json-value.types";
 import type { Result } from "@seatd/protocol/protocol-result";
 import { withDaemon } from "./daemon-connection.adapter.ts";
 import type { Limit } from "./endpoint-wait.adapter.ts";
-import type { LeaseFenceRecord } from "./lifetime.types.ts";
+import { heldToolState } from "./held-tool-state.adapter.ts";
+import type { HeldTool, LeaseFenceRecord } from "./lifetime.types.ts";
 
 const RENEW_WINDOW_MS = Math.floor(ATTEMPT_LEASE_MAX_TTL_MS / 2);
 const LEASE_RENEW_DIVISOR = 3;
@@ -29,7 +30,10 @@ interface AcquireLeaseOptions {
 
 interface ReleaseLeaseOptions {
   readonly shouldReset: boolean;
+  /** The run recorded that the lease's owner exited. */
   readonly hasExitProof?: boolean;
+  /** The one run of the seat that owned the lease. The daemon is asked whether it saw that run end. */
+  readonly owner?: HeldTool;
   readonly isClean: boolean;
   readonly limit?: Limit;
 }
@@ -153,17 +157,34 @@ function resetBefore({ environments }: JsonObject, lease: LeaseFenceRecord): boo
   );
 }
 
+/**
+ * Whether the owner of an interrupted lease is proven gone: the run recorded its exit, or the daemon
+ * saw the one run of its seat end. A tool that ends by itself before its release arrives is such an owner.
+ */
+async function isOwnerGone(
+  client: SeatdClient,
+  { hasExitProof, owner }: Pick<ReleaseLeaseOptions, "hasExitProof" | "owner">,
+): Promise<boolean> {
+  if (hasExitProof === true) {
+    return true;
+  }
+  if (owner?.seat === undefined || owner.episode === undefined) {
+    return false;
+  }
+  return (await heldToolState(client, owner)).state === "gone";
+}
+
 /** What a refused release means: the lease was reset before, its owner is proven gone, or it is still held. */
 async function refusedRelease(
   client: SeatdClient,
   lease: LeaseFenceRecord,
-  hasExitProof: boolean,
+  proof: Pick<ReleaseLeaseOptions, "hasExitProof" | "owner">,
 ): Promise<"reset" | "exited" | "quarantined"> {
   const inventory = await inspectEnvironment(client, lease.environmentId);
   if (inventory.ok && resetBefore(inventory.value, lease)) {
     return "reset";
   }
-  if (hasExitProof && inventory.ok && interruptedOwner(inventory.value, lease)) {
+  if (inventory.ok && interruptedOwner(inventory.value, lease) && (await isOwnerGone(client, proof))) {
     return "exited";
   }
   await client.call(ATTEMPT_LEASES_VERB, {
@@ -197,7 +218,7 @@ async function releaseExclusiveLease(
         read: readAttemptLeaseReply,
       });
       if (!releaseReply.ok) {
-        const refused = await refusedRelease(client, lease, options.hasExitProof === true);
+        const refused = await refusedRelease(client, lease, options);
         if (refused !== "exited") {
           return refused;
         }

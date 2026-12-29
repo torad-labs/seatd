@@ -11,7 +11,7 @@ import { terminatingChecker } from "./finalizer-terminal.service.ts";
 import { revokeIsolateScope } from "./isolate-endpoint.adapter.ts";
 import { isRetryableRetirementError } from "./late-cleanup.policy.ts";
 import { releaseExclusiveLease } from "./lease-fence.adapter.ts";
-import type { CapabilityLive, Lifetime, Live } from "./lifetime.types.ts";
+import type { CapabilityLive, HeldTool, Lifetime, Live } from "./lifetime.types.ts";
 import type { Binding, Cut, Journal } from "./reactions.policy.ts";
 import type { FinalizerRecord } from "./reactions.types.ts";
 import { retireTerminalEndpoint } from "./terminal-endpoint.adapter.ts";
@@ -89,6 +89,13 @@ async function retireManagedEndpoint(
 
 type RetirementContext = ClusterRuntimeContext & { exited: ReadonlySet<string> };
 
+/** The one run of the seat that was this tool, when it got one: the owner of its lease. */
+function leaseOwner(cap: EndpointCapability, live: CapabilityLive | undefined): HeldTool | undefined {
+  if (live !== undefined && "seat" in live) {
+    return { tool: cap.id, seat: live.seat, episode: live.episode };
+  }
+}
+
 function requireCleanRelease(id: string, status: string, isClean: boolean): void {
   if (isClean && status === "quarantined") {
     throw new Error(`Lease for ${id} remains quarantined`);
@@ -103,7 +110,8 @@ async function retireLeasedEndpoint(
   const { cap, isClean } = options;
   const cleanupMs = Math.max(cap.endpoint.cleanupMs, options.minCleanupMs ?? 0);
   const lease = row.leaseBindings?.[cap.id];
-  const hasExitProof = cap.kind === "terminal" && ctx.exited.has(cap.id);
+  const owner = leaseOwner(cap, row.capLives?.[cap.id]);
+  const proof = { hasExitProof: cap.kind === "terminal" && ctx.exited.has(cap.id), ...(owner && { owner }) };
   const leaseLimit = { deadline: Date.now() + cleanupMs, signal: ctx.signal };
   let retireFailure: unknown;
   if (lease !== undefined) {
@@ -111,7 +119,7 @@ async function retireLeasedEndpoint(
       const status = await releaseExclusiveLease(ctx.root, lease, {
         shouldReset: false,
         isClean,
-        hasExitProof,
+        ...proof,
         limit: leaseLimit,
       });
       requireCleanRelease(cap.id, status, isClean);
@@ -129,7 +137,7 @@ async function retireLeasedEndpoint(
       const status = await releaseExclusiveLease(ctx.root, lease, {
         shouldReset: true,
         isClean: true,
-        hasExitProof,
+        ...proof,
         limit: leaseLimit,
       });
       requireCleanRelease(cap.id, status, isClean);

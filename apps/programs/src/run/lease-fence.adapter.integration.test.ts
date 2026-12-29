@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { ATTEMPT_LEASES_CAPABILITY } from "@seatd/protocol/attempt-leases";
 import type { JsonObject } from "@seatd/protocol/json-value.types";
+import { SEAT_DONE_CAPABILITY } from "@seatd/protocol/verb-done";
 import { replayDirectory } from "../adapters/host-files/program-files.adapter.ts";
 import { standIn } from "./_daemon-stand-in.ts";
 import { acquireExclusiveLease, releaseExclusiveLease } from "./lease-fence.adapter.ts";
@@ -104,10 +105,19 @@ test("exclusive attempt-leases reserve, reset on clean release, and quarantine o
   expect(actionsSeen).toContain("revoke");
 });
 
-/** A daemon that refuses every release, as it does for a lease that is no longer held, and shows `row`. */
-function refusingRelease(row: JsonObject, actionsSeen: string[]): (args: JsonObject) => JsonObject {
+/**
+ * A daemon that refuses every release, as it does for a lease that is no longer held, and shows `row`.
+ * Asked about a seat's run, it answers `seat`.
+ */
+function refusingRelease(
+  row: JsonObject,
+  { actionsSeen, seat }: { readonly actionsSeen: string[]; readonly seat?: JsonObject },
+): (args: JsonObject) => JsonObject {
   return (args: JsonObject): JsonObject => {
     const action = textField(args.action);
+    if (action === "" && typeof args.seat === "string") {
+      return { ok: true, result: { seat: args.seat, ...seat } };
+    }
     actionsSeen.push(action);
     if (action === "inspect") {
       return {
@@ -141,9 +151,54 @@ test("a refused release counts as reset only when the daemon shows this lease wa
       using dir = replayDirectory();
       const actionsSeen: string[] = [];
       using _daemon = standIn(dir.path, [ATTEMPT_LEASES_CAPABILITY], {
-        undefined: refusingRelease(row, actionsSeen),
+        undefined: refusingRelease(row, { actionsSeen }),
       });
       const status = await releaseExclusiveLease(dir.path, lease, { shouldReset: false, isClean: true });
+      return { status, isRevoked: actionsSeen.includes("revoke") };
+    }),
+  );
+  expect(answers).toEqual(cases.map(({ status }) => ({ status, isRevoked: status === "quarantined" })));
+});
+
+test("an interrupted lease is given back without its release only when the daemon saw its owner's run end", async () => {
+  const environmentId = crypto.randomUUID();
+  const lease = { environmentId, leaseId: crypto.randomUUID(), generation: "seat_1", fence: 2 } as const;
+  const row = {
+    ...lease,
+    state: "quarantined",
+    endReason: "interrupted",
+    episodeId: crypto.randomUUID(),
+    runId: crypto.randomUUID(),
+    expiresAtMs: 1,
+  };
+  const owner = { tool: "tool", seat: "worker", episode: "seat_1" };
+  const ended = (reason: string, episode = "seat_1"): JsonObject => ({
+    state: "exited",
+    episode,
+    end: { reason, at: 1, exitCode: 0, signal: null },
+  });
+  const cases = [
+    { seat: ended("natural"), owner, status: "released" },
+    { seat: ended("killed"), owner, status: "released" },
+    // The daemon lost sight of the run in a crash: its processes may have outlived it.
+    { seat: ended("faultTruncated"), owner, status: "quarantined" },
+    { seat: { state: "running", episode: "seat_1" }, owner, status: "quarantined" },
+    // A later run of the same seat says nothing of the one that owned the lease.
+    { seat: ended("natural", "seat_2"), owner, status: "quarantined" },
+    { seat: ended("natural"), owner: undefined, status: "quarantined" },
+  ] as const;
+  const answers = await Promise.all(
+    cases.map(async ({ seat, owner: asked }) => {
+      using dir = replayDirectory();
+      const actionsSeen: string[] = [];
+      using _daemon = standIn(dir.path, [ATTEMPT_LEASES_CAPABILITY, SEAT_DONE_CAPABILITY], {
+        undefined: refusingRelease(row, { actionsSeen, seat }),
+      });
+      const status = await releaseExclusiveLease(dir.path, lease, {
+        shouldReset: false,
+        isClean: true,
+        ...(asked && { owner: asked }),
+      });
       return { status, isRevoked: actionsSeen.includes("revoke") };
     }),
   );

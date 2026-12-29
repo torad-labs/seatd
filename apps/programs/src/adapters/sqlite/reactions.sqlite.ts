@@ -58,7 +58,9 @@ class ReactionStore {
   private current(run: string): Row {
     const row = this.db.query<Row, [string]>("SELECT * FROM reaction_runs WHERE run=?").get(run);
     if (!row) {
-      throw new Error(`Unknown subscription run: ${run}`);
+      throw new Error(
+        `No run ${run} in this store: it was never admitted here, or it was archived, so there is nothing of it to read or recover. seatd list shows the runs this store has; seatd run with --id ${run} starts it`,
+      );
     }
     return row;
   }
