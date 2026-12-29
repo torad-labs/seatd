@@ -246,6 +246,24 @@ const GIVE_BACK_REGRESSIONS: readonly Regression[] = [
       { kind: "exit" },
     ],
   },
+  {
+    // The checker took the message for one shown as it was given, as no agy it was given to had shown a read.
+    name:
+      "a message first given to an agy that exited without taking it, then let go of unread twice by the next, is " +
+      "shown with the line saying agy showed no read of it (seed 809582427, from the sweep before 0.5.1, shrunk)",
+    ops: [
+      { kind: "user", priority: "later" },
+      { kind: "read", isCut: false },
+      { kind: "user" },
+      { kind: "interrupt" },
+      { kind: "user" },
+      { kind: "exit" },
+      { kind: "exit" },
+      { kind: "finish", end: "cancelled" },
+      { kind: "finish", end: "failed" },
+    ],
+    flags: { ...DEFAULT_FLAGS, effort: "low" },
+  },
 ];
 
 export { GIVE_BACK_REGRESSIONS };

@@ -1,4 +1,4 @@
-import { DEFAULT_FLAGS, UNOFFERED_MODEL } from "./_acp-model-config.ts";
+import { DEFAULT_FLAGS, OFFERED_MODELS, UNOFFERED_MODEL } from "./_acp-model-config.ts";
 import { SLOW_OPEN, TO_UNOFFERED } from "./_acp-session-model-ops.ts";
 import type { Regression } from "./_acp-session-model-regressions.ts";
 
@@ -6,6 +6,8 @@ import type { Regression } from "./_acp-session-model-regressions.ts";
  * Sequences in which Desktop sent a change again under an id it already used, which showed a message held behind the
  * change's second copy. Each is run on every check and holds every invariant, as `REGRESSIONS` do.
  */
+
+const ARGON: string = OFFERED_MODELS[1].desktop;
 
 const RESENT_REGRESSIONS: readonly Regression[] = [
   {
@@ -156,6 +158,83 @@ const RESENT_REGRESSIONS: readonly Regression[] = [
       { kind: "user" },
     ],
     flags: { model: UNOFFERED_MODEL, effort: "low" },
+  },
+  {
+    name: "an effort sent again after a model without it was picked is refused, and its first copy still taken, as agy exits",
+    // Seed 997048625, from the sweep before 0.5.1: the checker took the first copy's answer for the refused one's.
+    ops: [
+      { kind: "user", priority: "later" },
+      { kind: "effort", level: "max" },
+      { kind: "set_model", isOffered: true, pick: 1 },
+      // The effort change again, under its own id (the first request Desktop sent).
+      { kind: "control_again", pick: 0 },
+      { kind: "exit" },
+    ],
+  },
+  {
+    name: "an effort sent again after a model without it and an effort it has were picked is refused, its first copy replaced",
+    // Seed -348160576, from the same sweep.
+    ops: [
+      { kind: "user", priority: "later" },
+      { kind: "initialize" },
+      { kind: "effort", level: "max" },
+      { kind: "set_model", isOffered: true, pick: 1 },
+      { kind: "effort", level: "low" },
+      // The first effort change again, under its own id (the second request Desktop sent).
+      { kind: "control_again", pick: 1 },
+    ],
+  },
+  {
+    name: "an effort sent again while agy opens is made with its first copy, before the effort picked after that one",
+    // Seed 1219493295, from CI: the checker took the second copy for a choice made after every other.
+    ops: [
+      { kind: "control", subtype: "add_directory" },
+      SLOW_OPEN,
+      { kind: "send_now", pick: 0 },
+      { kind: "user" },
+      { kind: "effort", level: "low" },
+      { kind: "effort", level: "high" },
+      { kind: "effort", level: "medium" },
+      { kind: "effort", level: "low" },
+      // The second effort change again, under its own id (the fourth request Desktop sent).
+      { kind: "control_again", pick: 21 },
+    ],
+  },
+  {
+    name: "an effort sent again twice after a model without it was picked is refused twice, its first copy still taken",
+    // Found by drawing mostly changes and repeats of them: the checker looked back past one refused copy only.
+    ops: [
+      { kind: "user" },
+      { kind: "effort", level: "low" },
+      { kind: "set_model", isOffered: true, pick: 0 },
+      { kind: "effort", level: "medium" },
+      // The first effort change again, under its own id (the first request Desktop sent), twice.
+      { kind: "control_again", pick: 0 },
+      { kind: "control_again", pick: 0 },
+    ],
+    flags: { ...DEFAULT_FLAGS, model: ARGON },
+  },
+  {
+    name: "a change replaced by one sent again claims nothing, though that one's own answer is still to come",
+    // Found the same way: the checker counted a later change only once it was answered.
+    ops: [
+      { kind: "effort", level: "medium" },
+      { kind: "effort", level: "medium" },
+      { kind: "user" },
+      SLOW_OPEN,
+      { kind: "effort", level: "max" },
+      { kind: "control_again", pick: 1_280_290_915 },
+      { kind: "exit" },
+      { kind: "initialize" },
+      // The first effort change again, under its own id (the first request Desktop sent), here and below.
+      { kind: "control_again", pick: 1_001_415_400 },
+      { kind: "user" },
+      TO_UNOFFERED,
+      { kind: "finish", end: "failed" },
+      { kind: "effort", level: "high" },
+      { kind: "effort", level: "max" },
+      { kind: "control_again", pick: 1_239_885_590 },
+    ],
   },
 ];
 

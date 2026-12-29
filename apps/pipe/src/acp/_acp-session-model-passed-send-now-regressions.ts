@@ -76,6 +76,21 @@ const PASSED_SEND_NOW_REGRESSIONS: readonly Regression[] = [
       SEND_NOW,
     ],
   },
+  {
+    // The message taken gave way to the first one sent now, and the stop it owed the second was lost as that turn began.
+    name: "a second Send now stops the message taken before it, though that message gave way to the first and waited again",
+    // Seed 1274849984, from the sweep before 0.5.1.
+    ops: [
+      SLOW_OPEN,
+      LATER,
+      USER,
+      { kind: "control", subtype: "set_permission_mode" },
+      SEND_NOW,
+      USER,
+      SEND_NOW,
+    ],
+    flags: { ...DEFAULT_FLAGS, effort: "low" },
+  },
 ];
 
 export { PASSED_SEND_NOW_REGRESSIONS };
