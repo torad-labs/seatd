@@ -10,13 +10,19 @@ import type { ManagedMessage } from "#features/messaging/messaging-verbs.handler
 import type { ClientPrincipal, Principal } from "#kernel/principal.ts";
 import { err, ok, type Result } from "#kernel/result.ts";
 import { parseSeatGroup } from "#kernel/seat-group.ts";
-import type { ExtensionCall, ExtensionVerb, VerbExtension } from "#server/verb-extension.port.ts";
+import type {
+  ExtensionCall,
+  ExtensionVerb,
+  ExtensionWaits,
+  VerbExtension,
+} from "#server/verb-extension.port.ts";
 import { isManager, MANAGED_VERB_ACCESS } from "./fleet-access.policy.ts";
 import type { Registration } from "./managed.port.ts";
 import { assign, bundle } from "./managed-bundle.service.ts";
 import { fleetReceipt } from "./managed-delivery.service.ts";
 import { busy, intercept, message } from "./managed-dispatch.service.ts";
-import { sendToHolder, takingOver, whyTaken } from "./managed-holder.service.ts";
+import { type Tools, takingOver, whyTaken } from "./managed-holder.service.ts";
+import { sendToHolder } from "./managed-holder-send.service.ts";
 import { retire } from "./managed-launch.service.ts";
 import { isRunning } from "./managed-loss.service.ts";
 import { observe } from "./managed-observation.service.ts";
@@ -173,11 +179,7 @@ async function recover(deps: ManagedDeps, ensure: Ensure, usage: ManagedUsage): 
     }),
   );
 }
-async function metered(
-  ctx: Context,
-  request: Target,
-  tools: { ensure: Ensure; usage: ManagedUsage },
-): Promise<Reply> {
+async function metered(ctx: Context, request: Target, tools: Tools): Promise<Reply> {
   const { usage, ensure } = tools;
   const previous = managedRecord(ctx.store, request.launchKey, ctx.caller);
   if (previous !== undefined && request.op !== "inspect") {
@@ -200,7 +202,9 @@ function groupProblem(request: ManagedRequest): string | undefined {
     return group.error;
   }
 }
-function managedVerb(run: (caller: Principal, request: ManagedRequest) => Promise<Reply>): ExtensionVerb {
+/** One managed operation, with what its call may wait on. */
+type Run = (caller: Principal, request: ManagedRequest, waits: ExtensionWaits) => Promise<Reply>;
+function managedVerb(run: Run): ExtensionVerb {
   return {
     access: MANAGED_VERB_ACCESS,
     requiresOwner: (args: JsonObject | undefined): boolean =>
@@ -215,7 +219,7 @@ function managedVerb(run: (caller: Principal, request: ManagedRequest) => Promis
       if (problem !== undefined) {
         return err(problem);
       }
-      return ok({ wait: (caller: Principal) => run(caller, parsed.value) });
+      return ok({ wait: (caller: Principal, waits: ExtensionWaits) => run(caller, parsed.value, waits) });
     },
   };
 }
@@ -223,7 +227,7 @@ function managedVerb(run: (caller: Principal, request: ManagedRequest) => Promis
 function createManaged(deps: ManagedDeps): ManagedService {
   const { ensure, restore, close } = openings(deps);
   const usage = createManagedUsage(deps);
-  async function run(caller: Principal, request: ManagedRequest): Promise<Reply> {
+  async function run(caller: Principal, request: ManagedRequest, waits: ExtensionWaits): Promise<Reply> {
     try {
       if (request.op === "peerAuthority") {
         return peerAuthority(deps, caller, request);
@@ -250,9 +254,9 @@ function createManaged(deps: ManagedDeps): ManagedService {
           usage.read(request);
           return await finish(ctx, request);
         case "send":
-          return await sendToHolder(ctx, request, { ensure, usage });
+          return await sendToHolder(ctx, request, { ensure, usage, waits });
         default:
-          return await metered(ctx, request, { ensure, usage });
+          return await metered(ctx, request, { ensure, usage, waits });
       }
     } catch (error) {
       return busy(deps, error);

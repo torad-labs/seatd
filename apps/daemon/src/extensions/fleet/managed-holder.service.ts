@@ -2,28 +2,31 @@ import type { ManagedTakeover } from "@seatd/protocol/managed-launch-fields";
 import type { ManagedLaunch, ManagedRequest } from "@seatd/protocol/managed-pipes";
 import type { PipeAction } from "@seatd/protocol/pipe-actions.types";
 import { type ClientPrincipal, formatPrincipal } from "#kernel/principal.ts";
-import { ok } from "#kernel/result.ts";
+import { err, ok } from "#kernel/result.ts";
+import type { ExtensionWaits } from "#server/verb-extension.port.ts";
 import type { Launch, Registration } from "./managed.port.ts";
-import { RUNNING, retire } from "./managed-launch.service.ts";
+import { busy } from "./managed-dispatch.service.ts";
+import { released } from "./managed-holder-end.service.ts";
+import { RUNNING } from "./managed-launch.service.ts";
 import { liveEpisode, observe } from "./managed-observation.service.ts";
 import type { Ensure } from "./managed-openings.service.ts";
 import { freeSeat, scopeProblem } from "./managed-reservation.service.ts";
 import { endRestoring } from "./managed-restore.service.ts";
 import type { ManagedUsage } from "./managed-usage.service.ts";
-import { type Context, isReady, type Reply, refuse, send } from "./managed-work.service.ts";
+import { type Context, type Reply, refuse } from "./managed-work.service.ts";
 import type { ManagedDeps, TaskStore } from "./task-store.port.ts";
 
 /*
- * A session that a launch holds, for a caller that has neither the holder's key nor its episode in hand
- * (docs/managed-pipes.md, "One owner for a program's own session"). Words for the session go to its holder. A launch
- * that finds it held is told who holds it and both ways through, and may name the holder to end it and take over.
+ * A session that a launch holds, for a launch that finds it held (docs/managed-pipes.md, "One owner for a program's own
+ * session"): it is told who holds it and the ways through, and may name the holder to end it and take over. Words for
+ * the session go to its holder (`managed-holder-send.service.ts`).
  */
 
-type Send = Extract<ManagedRequest, { op: "send" }>;
-/** What opens a launch and follows what it uses, as every managed operation on a launch does. */
+/** What opens a launch and follows what it uses, as every managed operation does, and what its call may wait on. */
 interface Tools {
   readonly ensure: Ensure;
   readonly usage: ManagedUsage;
+  readonly waits: ExtensionWaits;
 }
 
 function isOwn(record: Registration, caller: ClientPrincipal): boolean {
@@ -42,20 +45,29 @@ function named(holder: Registration): string {
 function takeOverWords(launchKey: string): string {
   return `launch with "takeOver": ${JSON.stringify(launchKey)} to end it and start this one`;
 }
-/** What a launch on a session one of its caller's launches holds is told: the holder, and both ways through. */
+/** Whether `send` reaches a holder, now or once it is ready: its program is starting or runs, or it comes back. */
+function canSend(holder: Registration): boolean {
+  const { status, restore } = holder.receipt;
+  const isBack = restore !== undefined && restore.state !== "ended" && status !== "retiring";
+  return RUNNING.has(status) || isBack;
+}
+/**
+ * What a launch on a session one of its caller's launches holds is told: the holder, and the ways through that work
+ * for it. A holder that takes no message any more is only to be ended. One that is over, and held only by a cancel of
+ * its work that has not finished, is let go by that cancel.
+ */
 function heldWords(holder: Registration): string {
   const { session, launchKey } = holder.request;
-  const message = JSON.stringify({ op: "send", session });
-  return `${named(holder)}: send it a message with ${message}, or ${takeOverWords(launchKey)}`;
-}
-/** What `send` is told of a holder that takes no message: its program is over, or it is not ready for one yet. */
-function unreadyWords(holder: Registration): string {
-  const { launchKey, status } = holder.receipt;
-  if (!RUNNING.has(status)) {
-    return `${named(holder)}, which takes no message any more: ${takeOverWords(launchKey)}`;
+  const { status } = holder.receipt;
+  const { cancelling } = holder;
+  if (cancelling !== undefined && (status === "settled" || status === "failed")) {
+    return `${named(holder)} until the cancel of its work ${cancelling} is done: cancel that work again, then launch`;
   }
-  const inspect = JSON.stringify({ op: "inspect", launchKey });
-  return `${named(holder)}, which takes no message yet: ${inspect} says when it is ready, or ${takeOverWords(launchKey)}`;
+  if (!canSend(holder)) {
+    return `${named(holder)}: ${takeOverWords(launchKey)}`;
+  }
+  const message = `{"op":"send","session":${JSON.stringify(session)},"id":ID,"text":TEXT}`;
+  return `${named(holder)}: send it a message with ${message}, or ${takeOverWords(launchKey)}`;
 }
 /** Who has the seat a launch names, for a launch that its session does not hold up. */
 function seatWords(open: readonly Registration[], seat: string, caller: ClientPrincipal): string {
@@ -156,62 +168,80 @@ async function turnOf(deps: ManagedDeps, record: Registration): Promise<ManagedT
   }
 }
 
-/**
- * Ends a launch, and resolves once it is released: `retire` is asked again, after growing waits, for as long as it
- * answers that the launch is still retiring.
- */
-function released(deps: ManagedDeps, store: TaskStore, holder: Registration): Promise<void> {
-  const { promise, resolve, reject } = Promise.withResolvers<void>();
-  const { launchKey } = holder.request;
-  const retry = deps.io.retrying(async (): Promise<boolean> => {
-    try {
-      const ended = await retire(deps, store, store.launch(launchKey) ?? holder);
-      if (ended.receipt.status === "retiring") {
-        return true;
-      }
-      resolve();
-    } catch (error) {
-      reject(error);
-    }
-    return false;
-  });
-  void retry.run().catch(reject);
-  return promise;
+/** Whether a launch may end `holder` for its session: it names it, its own key is new, and its seat is to be had. */
+function mayTake(ctx: Context, request: Launch, holder: Registration | undefined): holder is Registration {
+  return (
+    holder !== undefined &&
+    ctx.store.launch(request.launchKey) === undefined &&
+    scopeProblem(ctx.deps, request) === undefined &&
+    names(request, holder, ctx.caller) &&
+    canSeat(ctx, request, holder)
+  );
 }
-
+/** What a takeover came to: what it ended, and whether that launch is gone, so that the new one may start. */
+interface Taken {
+  readonly ended: ManagedTakeover;
+  readonly isGone: boolean;
+}
 /**
  * Ends the holder that a new launch names and waits until it is released, so that the launch is reserved and started in
- * the same call. Answers what it ended. Nothing is ended, and nothing answered, for a launch whose key has a record
- * already, that is refused whoever holds its session, or whose session is by now held by another launch or by nobody.
+ * the same call. Nothing is ended, and nothing answered, for a launch whose key has a record already, that is refused
+ * whoever holds its session, or whose session is by now held by another launch or by nobody.
  */
-async function takeOver(ctx: Context, request: Launch, tools: Tools): Promise<ManagedTakeover | undefined> {
-  const { deps, store, caller } = ctx;
-  const holder = holderOf(store, request.session);
-  if (
-    holder === undefined ||
-    store.launch(request.launchKey) !== undefined ||
-    scopeProblem(deps, request) !== undefined ||
-    !(names(request, holder, caller) && canSeat(ctx, request, holder))
-  ) {
+async function takeOver(ctx: Context, request: Launch, tools: Tools): Promise<Taken | undefined> {
+  const { deps, store } = ctx;
+  const first = holderOf(store, request.session);
+  if (!mayTake(ctx, request, first)) {
     return;
   }
-  const { launchKey } = holder.request;
-  // Before anything is awaited, so that a holder that comes back is not started again meanwhile.
+  const { launchKey } = first.request;
+  tools.usage.follow(first);
+  await tools.ensure(store, first, false);
+  const asked = observe(deps, store, store.launch(launchKey) ?? first);
+  let turn = await turnOf(deps, asked);
+  // Looked at again after the waits: by now another launch may hold the session, or have the seat.
+  const holder = holderOf(store, request.session);
+  if (!mayTake(ctx, request, holder)) {
+    return;
+  }
+  const { episode } = holder.receipt;
+  if (episode !== asked.receipt.episode) {
+    // It came back meanwhile. Nothing was asked of the episode that is ended.
+    turn = "unknown";
+  }
+  // Only now, with nothing awaited before the end: a holder that comes back keeps that until it is ended.
   endRestoring(store, launchKey, "its session was taken over");
-  tools.usage.follow(holder);
-  await tools.ensure(store, holder, false);
-  const bound = observe(deps, store, store.launch(launchKey) ?? holder);
-  const turn = await turnOf(deps, bound);
-  await released(deps, store, bound);
-  tools.usage.follow(store.launch(launchKey) ?? bound);
-  const { episode } = bound.receipt;
-  return { launchKey, ...(episode !== undefined && { episode }), turn };
+  const ending = { deps, store, waits: tools.waits };
+  let isGone = false;
+  try {
+    const last = await released(ending, store.launch(launchKey) ?? holder, false);
+    isGone = last.receipt.status !== "retiring";
+  } catch (error) {
+    deps.io.logger.warn("a session's holder was not ended in full", { seat: holder.seat, error });
+  }
+  tools.usage.follow(store.launch(launchKey) ?? holder);
+  return { ended: { launchKey, ...(episode !== undefined && { episode }), turn }, isGone };
 }
 
+/** The episode a launch ended and whether a reply ran in it, as a refusal says them. */
+function about({ episode, turn }: ManagedTakeover): string {
+  if (episode === undefined) {
+    return `(reply ${turn})`;
+  }
+  return `(episode ${episode}, reply ${turn})`;
+}
+/** The answer to a launch that ended a holder, which says so: in `tookOver`, or at the end of a refusal's reason. */
+function withEnded(answer: Reply, ended: ManagedTakeover): Reply {
+  if (answer.ok) {
+    return ok({ ...answer.value, tookOver: ended });
+  }
+  const reason = `${answer.error.reason}; launch ${ended.launchKey} was ended first ${about(ended)}`;
+  return err({ ...answer.error, reason });
+}
 /**
- * Runs a managed operation. A launch that names the holder of its session is run once that holder is ended, and its
+ * Runs a managed operation. A launch that names the holder of its session is run once that holder is gone, and its
  * answer alone says what it ended: no receipt keeps that, so neither a later inspect nor the same launch sent again
- * carries it.
+ * carries it. A holder that is not gone when the call ends is left to end, and the same launch finishes it.
  */
 async function takingOver(
   ctx: Context,
@@ -221,52 +251,20 @@ async function takingOver(
   if (request.op !== "launch" || request.takeOver === undefined) {
     return await options.run();
   }
-  const tookOver = await takeOver(ctx, request, options.tools);
-  const answer = await options.run();
-  if (tookOver === undefined || !answer.ok) {
-    return answer;
+  const taken = await takeOver(ctx, request, options.tools);
+  if (taken === undefined) {
+    return await options.run();
   }
-  return ok({ ...answer.value, tookOver });
+  const { ended, isGone } = taken;
+  if (!isGone) {
+    const state = `launch ${ended.launchKey} is being ended and is not gone yet ${about(ended)}`;
+    return refuse(`${state}: the same launch again finishes it and starts in its place`);
+  }
+  try {
+    return withEnded(await options.run(), ended);
+  } catch (error) {
+    return withEnded(busy(ctx.deps, error), ended);
+  }
 }
 
-/**
- * Hands a person's words to the launch that holds a session, as one ordinary input under the caller's id. The caller
- * names neither the holder's key nor its episode: what an action is fenced by is read from the holder as it is now. The
- * answer names the holder, so that its caller can look the input up and inspect the launch.
- */
-async function sendToHolder(ctx: Context, request: Send, tools: Tools): Promise<Reply> {
-  const { deps, store, caller } = ctx;
-  const { session, id, text } = request;
-  const holder = holderOf(store, session);
-  if (holder === undefined) {
-    return refuse(`no launch holds session ${session}: launch it first`);
-  }
-  if (!isOwn(holder, caller)) {
-    return refuse(`session ${session} is held by another owner's launch`);
-  }
-  const { launchKey } = holder.request;
-  tools.usage.follow(holder);
-  await tools.ensure(store, holder, false);
-  const bound = observe(deps, store, store.launch(launchKey) ?? holder);
-  tools.usage.follow(bound);
-  const { episode } = bound.receipt;
-  if (episode === undefined || !isReady(ctx, bound, episode)) {
-    return refuse(unreadyWords(bound));
-  }
-  const action: PipeAction = {
-    id,
-    sender: bound.seat,
-    source: bound.source,
-    ...fenceOf(bound.receipt),
-    class: "ordinary",
-    kind: "input",
-    payload: { text },
-  };
-  const sent = await send(ctx, bound, { op: "action", launchKey, episode, action });
-  if (!sent.ok) {
-    return sent;
-  }
-  return ok({ ...sent.value, launchKey, episode });
-}
-
-export { sendToHolder, takingOver, whyTaken };
+export { canSend, fenceOf, holderOf, isOwn, named, type Tools, takeOverWords, takingOver, whyTaken };

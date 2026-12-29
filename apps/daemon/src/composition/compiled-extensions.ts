@@ -33,7 +33,8 @@ type OwnExtensions = Record<"signals" | "management" | "managed" | "current", Ve
   readonly canScope: boolean;
 };
 
-// `managed` answers `send` and reads `takeOver`. Both came after every capability above, so the hello lists them last.
+// `managed` answers `send` and reads `takeOver`. Both came after every capability above, so they are the last that the
+// compiled extensions add to the hello. A daemon that hosts programs lists `program-control-v1` after them.
 const heldSessions = (): VerbExtension => ({ capabilities: MANAGED_HELD_CAPABILITIES, verbs: new Map() });
 
 function compiledExtensions(

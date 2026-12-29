@@ -2100,13 +2100,15 @@ echo '{"op":"send","session":"claude:ID","id":"m1","text":"hello"}' | seatd mana
 
 A message for a session goes to whichever launch [holds it](managed-pipes.md#one-owner-for-a-programs-own-session)
 with `send`, which needs neither the holder's key nor its episode. The reply is `{receipt, launchKey, episode}`: the
-input's receipt and the launch it went to. A `launch` on a held session is refused with the holder's key and status.
-The same `launch` with `"takeOver": "KEY"` ends that holder and starts in its place, and its reply says what it ended
-in `tookOver`.
+input's receipt and the launch it went to. A holder that is still starting is waited for inside the call, so `send`
+straight after `launch` goes through. An input the holder's launcher refused is a refusal (exit 4) in the launcher's
+words. A `launch` on a held session is refused with the holder's key and status. The same `launch` with
+`"takeOver": "KEY"` ends that holder and starts in its place, and its reply says what it ended in `tookOver`. If it
+ended the holder and is refused all the same, the refusal's reason ends with what it ended.
 
 | Option | Goes with | Meaning |
 |---|---|---|
-| `--wait-ready` | `launch`, `inspect` | After the first answer, ask `inspect` for that launch key again, ten times a second, until the receipt is `ready` with its `episode`, `child` and `generation`, or the launch is `failed`, `exited` or `settled`. Only the last receipt is printed. After a `launch` with `takeOver` it keeps the `tookOver` of the first answer. |
+| `--wait-ready` | `launch`, `inspect` | After the first answer, ask `inspect` for that launch key again, ten times a second, until the receipt is `ready` with its `episode`, `child` and `generation`, or the launch is `failed`, `exited` or `settled`. Only the last receipt is printed. After a `launch` with `takeOver` it keeps the `tookOver` of the first answer. If a later asking fails, that first answer is still printed on standard output (as `result` under `--json`) beside the failure. |
 | `--wait-settled` | `retire` | Repeat the same `retire`, ten times a second, until its receipt is `settled`. Only that receipt is printed. |
 
 Neither wait goes with `send`: its reply is the input's receipt, and `lookup` with the `launchKey` it names says what

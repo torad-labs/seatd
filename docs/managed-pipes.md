@@ -145,9 +145,12 @@ const receipt = await managed(client, { op: "launch", launchKey: name, session: 
 
 * The daemon reserves the session before it starts anything, and one open launch holds a session name. A launch
   under another key that names the same session starts nothing and ends nothing. Its refusal names the holder, the
-  holder's status and both ways through: `session claude:ID is held by launch KEY (ready): send it a message with
-  {"op":"send","session":"claude:ID"}, or launch with "takeOver": "KEY" to end it and start this one`. Another
-  owner's launch is named as that, without its key: `session claude:ID is held by another owner's launch`.
+  holder's status and the ways through: `session claude:ID is held by launch KEY (ready): send it a message with
+  {"op":"send","session":"claude:ID","id":ID,"text":TEXT}, or launch with "takeOver": "KEY" to end it and start this
+  one`. A holder that takes no message any more, as one that is `retiring` or has `exited` and does not come back,
+  is named with `takeOver` alone: `session claude:ID is held by launch KEY (exited): launch with "takeOver": "KEY"
+  to end it and start this one`. Another owner's launch is named as that, without its key: `session claude:ID is
+  held by another owner's launch`.
 * **`send`** passes a person's words to the holder. It loses nothing, and it is the way to take first:
 
   ```ts
@@ -157,15 +160,28 @@ const receipt = await managed(client, { op: "launch", launchKey: name, session: 
   The caller needs neither the holder's key nor its episode. The daemon hands `text` to the holder as one ordinary
   `input` action under `id`, fenced by the holder's receipt as it is now. The reply is the action's receipt and the
   launch and episode it went to, so `lookup` and `inspect` work from there. The input joins the turn that runs or
-  opens the next one. The same `id` sent again answers the first one's receipt and reaches the program once.
-  `managed-send-v1` in the hello says that the daemon answers `send`. It refuses in words that say what works:
+  opens the next one. `managed-send-v1` in the hello says that the daemon answers `send`.
+  * **A holder that is not ready yet is waited for inside the call**: one that is starting, one that comes back
+    (`restore`), and one whose work is being cancelled. The daemon looks at it again after one second, then after
+    growing waits, until it takes the message, has ended, or the call's own time is over. `send` straight after
+    `launch` therefore goes through.
+  * **The same `id` sent again answers the first one's receipt** and reaches the program once. The daemon asks the
+    holder's launcher for the id before it sends anything, so this holds after the launcher replaced its program
+    too.
+  * **An input the launcher refused is a refusal**, also when the id is asked again: `launch KEY refused message
+    ID: driver_refused: WORDS`, with the launcher's reason and its detail.
+
+  It refuses in words that say what works:
 
   | When | Refusal |
   |---|---|
   | Nobody holds the session | `no launch holds session claude:ID: launch it first` |
   | Another owner's launch holds it | `session claude:ID is held by another owner's launch` |
-  | The holder is `exited` or `retiring` | `session claude:ID is held by launch KEY (exited), which takes no message any more: launch with "takeOver": "KEY" to end it and start this one` |
-  | The holder is not ready yet | `session claude:ID is held by launch KEY (registered), which takes no message yet: {"op":"inspect","launchKey":"KEY"} says when it is ready, or launch with "takeOver": "KEY" to end it and start this one` |
+  | The holder has ended and does not come back | `session claude:ID is held by launch KEY (exited), which takes no message any more: launch with "takeOver": "KEY" to end it and start this one` |
+  | The holder was not ready when the call's time was over | `session claude:ID is held by launch KEY (registered), which is not ready for a message yet: {"op":"inspect","launchKey":"KEY"} says when it is, and send works then, or launch with "takeOver": "KEY" to end it and start this one` |
+  | The holder was still cancelling its work then | `session claude:ID is held by launch KEY (ready), which is cancelling its work WORK: send works once that is done, or launch with "takeOver": "KEY" to end it and start this one` |
+  | The holder is doing assigned work | `session claude:ID is held by launch KEY (ready), which is doing work WORK: its input goes with that work, as {"op":"action"} with the work's task and workId; send works once the work is over` |
+  | The id begins `daemon:` | `an id that begins "daemon:" is one of seatd's own: send the message under another id` |
 
 * **`takeOver`** ends the holder and starts the new launch in the same call. It names the launch it ends, by the key
   the refusal gave:
@@ -174,13 +190,16 @@ const receipt = await managed(client, { op: "launch", launchKey: name, session: 
   const started = await managed(client, { op: "launch", launchKey, session: name, seat, takeOver: "KEY", template });
   ```
 
-  The daemon ends only the launch that `takeOver` names, waits until it is released, and then reserves and starts
-  the new one. What ran in the ended launch is cut off, so `send` comes first where it does. `takeOver` belongs to
+  The daemon ends only the launch that `takeOver` names, waits inside the call until it is released, and then
+  reserves and starts the new one. The wait is on the seats of the launch that is ended and ends with the call:
+  nothing goes on after a call that was cut short. What ran in the ended launch is cut off, so `send` comes first
+  where it does. A holder that comes back (`restore`) keeps that until the moment it is ended. `takeOver` belongs to
   the call, not to the frozen request: the same key sent again, with it or without, is a read and ends nothing.
   `managed-launch-takeover-v1` in the hello says that the daemon reads the field
   (`MANAGED_LAUNCH_TAKEOVER_CAPABILITY`), and the client sends no launch with it to a daemon that does not.
   * If another launch holds the session by now, nothing is ended. The launch is refused with the sentence above,
-    naming the holder as it is now, and its caller decides again.
+    naming the holder as it is now, and its caller decides again. Of two launches that name the same holder at
+    once, one starts and the other is told of it.
   * If nobody holds the session any more, the launch goes ahead.
   * Another owner's launch is never ended: the refusal is the same with `takeOver` and without.
   * A seat name that something else has is refused before anything is ended. The new launch may take the holder's
@@ -192,6 +211,13 @@ const receipt = await managed(client, { op: "launch", launchKey: name, session: 
     `unknown` whenever the launcher could not tell, and never a guess: a session whose adapter follows no turns, as
     `raw` does; one that had been given something that had not settled, so a turn may have been about to open; a
     launcher from before it reported this; and a holder that is not `ready` or does not answer, which is not asked.
+  * A launch that ended the holder and is then refused all the same says so at the end of its refusal: `REASON;
+    launch KEY was ended first (episode EPISODE, reply TURN)`, without the episode when the ended launch had none.
+    That is so when something else took the session or the seat during the wait, and when the ended launch is still
+    held by a cancel of its work: `session claude:ID is held by launch KEY (settled) until the cancel of its work
+    WORK is done: cancel that work again, then launch`.
+  * A holder that is not gone when the call's time is over is left to end: `launch KEY is being ended and is not
+    gone yet (episode EPISODE, reply TURN): the same launch again finishes it and starts in its place`.
 * An `interrupt` action to the holder stops its turn. The same key with the same request is a read, so a client that
   comes back asks again and gets the receipt.
 * A client holds nothing. It is a connection to the daemon, and the program runs in a scope of the daemon's, so a

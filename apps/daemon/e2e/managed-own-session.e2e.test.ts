@@ -27,6 +27,8 @@ import { PROGRAM } from "./_setup-program.ts";
 const cleanups: Cleanups = createCleanups();
 afterEach(cleanups.runAll);
 const SESSION = "claude:one";
+/** How the refusal of the message `one` begins, before the launcher's reason and the program's words. */
+const REFUSED_ONE: RegExp = /^launch claude:one refused message one: .*already initialized$/u;
 
 /** A stand-in program behind the `claude-stream` driver, which answers its setup once `go` exists. */
 async function setupSession(
@@ -83,7 +85,7 @@ test(
     unwrap(await managed(host, held));
     const row = await ready(host, "first");
     const again = catLaunch(daemon, { launchKey: "second", session: SESSION, seat: "cli-b" });
-    const send = `send it a message with {"op":"send","session":"${SESSION}"}`;
+    const send = `send it a message with {"op":"send","session":"${SESSION}","id":ID,"text":TEXT}`;
     const takeOver = 'launch with "takeOver": "first" to end it and start this one';
     expect(refusalOf(await managed(host, again))).toEqual({
       error: "BACKEND_DENIED",
@@ -164,6 +166,14 @@ test(
       { status: "failed", action: "one", detail: words },
       { status: "failed", action: "two", detail: words },
     ]);
+    // An id whose receipt says refused is a refusal to whoever sends words under it, in the program's own words, and
+    // nothing more reaches the program for it.
+    const again = { op: "send", session: SESSION, id: "one", text: "hello" } as const;
+    expect(refusalOf(await managed(host, again))).toEqual({
+      error: "BACKEND_DENIED",
+      reason: expect.stringMatching(REFUSED_ONE),
+    });
+    expect(await Bun.file(notes).text()).toBe("one\ntwo\n");
     await settle(host, row.episode, SESSION);
   },
   DEADLINE,

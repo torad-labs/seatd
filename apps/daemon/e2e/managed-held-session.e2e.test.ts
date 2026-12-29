@@ -1,4 +1,4 @@
-import { managed, type SeatdClient } from "@seatd/client/seatd-client";
+import { createSeatdClient, managed, type SeatdClient } from "@seatd/client/seatd-client";
 import { afterEach, expect, test } from "@seatd/host/_seated-tests";
 import type { ManagedLaunch } from "@seatd/protocol/managed-pipes";
 import { type Cleanups, createCleanups } from "./_cleanups.ts";
@@ -20,10 +20,12 @@ const SESSION = "claude:one";
 const FIRST = { launchKey: "first", session: SESSION, seat: "cli-a" } as const;
 const SECOND = { launchKey: "second", session: SESSION, seat: "cli-b" } as const;
 const DENIED = "BACKEND_DENIED";
+/** The characters a pattern reads as more than themselves. */
+const SPECIAL: RegExp = /[.*+?^${}()|[\]\\]/gu;
 
 /** What a launch on the session is told while the launch `launchKey` holds it and its receipt says `status`. */
 function heldBy(launchKey: string, status: string): string {
-  const send = `send it a message with {"op":"send","session":"${SESSION}"}`;
+  const send = `send it a message with {"op":"send","session":"${SESSION}","id":ID,"text":TEXT}`;
   const takeOver = `launch with "takeOver": "${launchKey}" to end it and start this one`;
   return `session ${SESSION} is held by launch ${launchKey} (${status}): ${send}, or ${takeOver}`;
 }
@@ -39,6 +41,10 @@ async function quiet(daemon: PlainDaemon, names: Parameters<typeof ownTurnsLaunc
 /** A launch's receipt as it is now, asked once. */
 async function inspected(host: SeatdClient, launchKey: string): Promise<ManagedLaunch> {
   return unwrap(await managed(host, { op: "inspect", launchKey }));
+}
+/** `text` as a pattern that matches it alone. */
+function literally(text: string): string {
+  return text.replace(SPECIAL, "\\$&");
 }
 
 test(
@@ -169,6 +175,98 @@ test(
     expect(free).not.toHaveProperty("tookOver");
     const last = await ready(host, "fourth");
     await settle(host, last.episode, "fourth");
+  },
+  DEADLINE,
+);
+
+test(
+  "a launch that names the holder and a seat another launch has is refused for the seat, and ends nothing",
+  async () => {
+    const daemon = await ownSessionDaemon(cleanups);
+    const { host } = daemon;
+    unwrap(await managed(host, catLaunch(daemon, FIRST)));
+    const first = await ready(host, "first");
+    const elsewhere = { launchKey: "other", session: "claude:two", seat: "cli-c" } as const;
+    unwrap(await managed(host, catLaunch(daemon, elsewhere)));
+    const other = await ready(host, "other");
+    // The seat is looked at before anything is ended: the holder that was named runs on, and so does the seat's own.
+    const second = catLaunch(daemon, { ...SECOND, seat: "cli-c" });
+    expect(refusalOf(await managed(host, { ...second, takeOver: "first" }))).toEqual({
+      error: DENIED,
+      reason: "seat cli-c is held by launch other: inspect that launch, send to it, or retire it first",
+    });
+    expect(await inspected(host, "first")).toMatchObject({ status: "ready", episode: first.episode });
+    expect(await inspected(host, "other")).toMatchObject({ status: "ready", episode: other.episode });
+    expect(refusalOf(await managed(host, { op: "inspect", launchKey: "second" })).error).toBe(DENIED);
+    await settle(host, first.episode, "first");
+    await settle(host, other.episode, "other");
+  },
+  DEADLINE,
+);
+
+test(
+  "of two launches that name the same holder at once, one starts in its place and the other is told of that one",
+  async () => {
+    const daemon = await ownSessionDaemon(cleanups);
+    const { host } = daemon;
+    // Each asks on a connection of its own, so neither waits for the other's answer.
+    const beside = unwrap(await createSeatdClient({ socketPath: daemon.socketPath, token: daemon.token }));
+    cleanups.add(() => beside.close());
+    unwrap(await managed(host, catLaunch(daemon, FIRST)));
+    const first = await ready(host, "first");
+    const second = { ...catLaunch(daemon, SECOND), takeOver: "first" } as const;
+    const third = { ...second, launchKey: "third", seat: "cli-c" } as const;
+    const answers = await Promise.all([managed(host, second), managed(beside, third)]);
+    const started = answers.flatMap((answer) => {
+      if (answer.ok) {
+        return [answer.value];
+      }
+      return [];
+    });
+    const refused = answers.flatMap((answer) => {
+      if (answer.ok) {
+        return [];
+      }
+      return [refusalOf(answer)];
+    });
+    expect(started.map((receipt) => receipt.session)).toEqual([SESSION]);
+    expect(refused.map((refusal) => refusal.error)).toEqual([DENIED]);
+    const winner = started.map((receipt) => receipt.launchKey).join();
+    const loser = ["second", "third"].filter((key) => key !== winner).join();
+    // The one that was refused is named the launch that holds the session now. If it had ended the holder too by
+    // then, its refusal says so after that.
+    const held = literally(heldBy(winner, "STATUS")).replace("STATUS", "\\w+");
+    const after = literally(`; launch first was ended first (episode ${first.episode}, reply `);
+    const told = new RegExp(`^${held}(${after}\\w+\\))?$`, "u");
+    expect(refused.map((refusal) => refusal.reason)).toEqual([expect.stringMatching(told)]);
+    // The holder was ended once, for the launch that started. That one runs on, and the other has no record.
+    expect((await inspected(host, "first")).status).toBe("settled");
+    const next = await ready(host, winner);
+    expect(refusalOf(await managed(host, { op: "inspect", launchKey: loser })).error).toBe(DENIED);
+    const words = { op: "send", session: SESSION, id: crypto.randomUUID(), text: "hello" } as const;
+    expect(unwrap(await managed(host, words))).toMatchObject({ launchKey: winner, episode: next.episode });
+    await settle(host, next.episode, winner);
+  },
+  DEADLINE,
+);
+
+test(
+  "words sent straight after a launch wait inside the call until the holder is ready, and reach it",
+  async () => {
+    const daemon = await ownSessionDaemon(cleanups);
+    const { host } = daemon;
+    unwrap(await managed(host, catLaunch(daemon, FIRST)));
+    // Nothing is asked in between: the holder is still starting, and the words are not refused for that.
+    const id = crypto.randomUUID();
+    const sent = unwrap(await managed(host, { op: "send", session: SESSION, id, text: "hello" }));
+    expect(sent).toMatchObject({ launchKey: "first", receipt: { id } });
+    const row = await ready(host, "first");
+    expect(sent.episode).toBe(row.episode);
+    // The same words again are the same input: its receipt is the one on record, under the same id.
+    const again = unwrap(await managed(host, { op: "send", session: SESSION, id, text: "hello" }));
+    const same = { launchKey: "first", episode: row.episode, receipt: { id, sender: row.seat } };
+    expect(again).toMatchObject(same);
+    await settle(host, row.episode, "first");
   },
   DEADLINE,
 );
