@@ -71,7 +71,7 @@ class BatchHolds {
   }
 
   private describe(place: Place, holders: readonly string[]): HeldPlace {
-    const rows = [place.run, ...holders].map((run) => this.ctx.leases.read(run));
+    const rows = [...new Set([place.run, ...holders])].map((run) => this.ctx.leases.read(run));
     const faulted = rows.find((row) => row?.cleanupFault !== undefined || row?.fault !== undefined);
     return {
       batch: place.batch,

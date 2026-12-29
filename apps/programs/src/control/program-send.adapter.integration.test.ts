@@ -56,7 +56,7 @@ test("a run that stands behind a failed cleanup is told what holds it and what c
     }
     return { id: "second", waitingOn: [holder] };
   });
-  const root = ` --root ${dir.path}`;
+  const root = ` --root ${Bun.$.escape(dir.path)}`;
   const said = await seatd(dir.path, ["reconcile", "second"]);
   expect(said.stderr).toBe(
     "second cannot go on yet. Failed cleanups still hold what it needs:\n" +
@@ -119,6 +119,6 @@ test("a finished answer says what its cleanup left, and a batch which places sta
     stderr:
       "Batch pages: failed cleanups keep these places charged:\n" +
       "  slot 0 of batch pages (run batch:1): release refused\n" +
-      `To stop their tools and free the places: seatd take pages --root ${dir.path}\n`,
+      `To stop their tools and free the places: seatd take pages --root ${Bun.$.escape(dir.path)}\n`,
   });
 });

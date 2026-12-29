@@ -1,3 +1,4 @@
+import { describeFailure } from "@seatd/client/client-failure";
 import type { SeatdClient } from "@seatd/client/seatd-client";
 import { withDaemon } from "./daemon-connection.adapter.ts";
 import type { Limit } from "./endpoint-wait.adapter.ts";
@@ -12,23 +13,23 @@ interface HeldToolState extends HeldTool {
   readonly detail?: string;
 }
 
-async function stateOf(client: SeatdClient, tool: HeldTool): Promise<HeldState> {
+async function stateOf(client: SeatdClient, tool: HeldTool): Promise<HeldToolState> {
   const { seat, episode } = tool;
   if (seat === undefined) {
-    return "gone";
+    return { ...tool, state: "gone" };
   }
   const result = await client.result({ seat, episode });
   if (!result.ok) {
-    return "unknown";
+    return { ...tool, state: "unknown", detail: describeFailure(result.error) };
   }
   if (result.value.state === "running") {
-    return "alive";
+    return { ...tool, state: "alive" };
   }
   // Only the exact run of the seat proves an end: an absent seat or a later occupant of the name does not.
   if (result.value.state === "exited" && episode !== undefined && result.value.episode === episode) {
-    return "gone";
+    return { ...tool, state: "gone" };
   }
-  return "unknown";
+  return { ...tool, state: "unknown" };
 }
 
 /**
@@ -46,12 +47,7 @@ async function heldToolStates(
   try {
     return await withDaemon(
       root,
-      async (client) =>
-        await Promise.all(
-          tools.map(
-            async (tool): Promise<HeldToolState> => ({ ...tool, state: await stateOf(client, tool) }),
-          ),
-        ),
+      async (client) => await Promise.all(tools.map(async (tool) => await stateOf(client, tool))),
       limit,
     );
   } catch (error) {

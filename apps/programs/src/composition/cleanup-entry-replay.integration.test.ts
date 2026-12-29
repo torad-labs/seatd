@@ -1,7 +1,6 @@
 import { expect, test } from "bun:test";
 import { replayDirectory } from "../adapters/host-files/program-files.adapter.ts";
 import { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
-import { client } from "../control/client.adapter.ts";
 import { run } from "./_inspection.ts";
 import { closedWorker, settlementContext } from "./_settled-worker.ts";
 
@@ -22,7 +21,12 @@ async function replayed(input: CleanupEnd): Promise<unknown> {
   const [plan, trace] = [`${dir.path}/plan.json`, `${dir.path}/trace.json`];
   await Bun.write(plan, JSON.stringify(history.admission.plan));
   await Bun.write(trace, JSON.stringify(history));
-  return await client(["replay", plan, trace]);
+  const entry = `${import.meta.dir}/../main.ts`;
+  const said = Bun.spawnSync([process.execPath, "--no-install", entry, "client", "replay", plan, trace]);
+  if (!said.success) {
+    throw new Error(said.stderr.toString());
+  }
+  return JSON.parse(said.stdout.toString());
 }
 
 test("the replay command reads a failed cleanup written before results were kept as the failure it was", async () => {

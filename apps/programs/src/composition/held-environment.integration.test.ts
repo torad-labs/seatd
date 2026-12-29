@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import type { JsonObject } from "@seatd/protocol/json-value.types";
 import { MANAGED_CAPABILITY } from "@seatd/protocol/managed-pipes";
+import { SEAT_DONE_CAPABILITY } from "@seatd/protocol/verb-done";
 import { replayDirectory } from "../adapters/host-files/program-files.adapter.ts";
 import type { Lifetime } from "../adapters/sqlite/endpoints.sqlite.ts";
 import { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
@@ -30,7 +31,7 @@ interface World {
 function daemon(root: string, seat: () => Seat): Disposable & { free(): void } {
   let isFree = false;
   return Object.assign(
-    standIn(root, Object.values(MANAGED_CAPABILITY), {
+    standIn(root, [...Object.values(MANAGED_CAPABILITY), SEAT_DONE_CAPABILITY], {
       release: ({ bundle = "" }: JsonObject) => {
         if (!isFree) {
           return { ok: false, error: "BACKEND_DENIED", reason: "release refused" };
