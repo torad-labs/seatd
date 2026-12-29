@@ -1,11 +1,6 @@
 import { test as bunTest, expect, jest } from "bun:test";
 import { runSystemctlVerb } from "./pipe-systemd-scope.adapter.ts";
 
-/*
- * Integration tests for `runSystemctlVerb`: verifies that non-zero exit statuses and timeouts are checked
- * and reported rather than discarded, while benign "not loaded" exits for already-unloaded scopes stay quiet.
- */
-
 // The fake clock is process-wide: no other stop may have a live timeout while it is installed.
 const test: typeof bunTest = bunTest.serial;
 const SHORT_TIMEOUT_MS = 50;

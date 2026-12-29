@@ -1,24 +1,14 @@
 import { expect, test } from "bun:test";
+import { withTree } from "./_compiler-tree.ts";
 import { evalExpr } from "./expr-eval.policy.ts";
 import type { CheckObjective, ProgramPlan } from "./program-data.types.ts";
 import { verifyReactions } from "./reactions.policy.ts";
 
 const cli = Bun.fileURLToPath(new URL("../../../apps/cli/src/cli/seatd-entry.ts", import.meta.url));
 const timeout = 30_000;
-function removeDirectory(dir: string): void {
-  const removed = Bun.spawnSync(["rm", "-rf", "--", dir]);
-  if (!removed.success) {
-    throw new Error(removed.stderr.toString());
-  }
-}
 
 async function build(source: string, objective?: CheckObjective): Promise<ProgramPlan> {
-  const made = Bun.spawnSync(["mktemp", "-d", "/tmp/composed-compiler.XXXXXXXX"]);
-  if (!made.success) {
-    throw new Error(made.stderr.toString());
-  }
-  const dir = made.stdout.toString().trim();
-  try {
+  return await withTree({ "entry.ts": source }, async (dir) => {
     const entry = `${dir}/entry.ts`;
     const output = `${dir}/program.json`;
     const args = [process.execPath, cli, "build", entry, "-o", output, "--root", `${dir}/private`];
@@ -27,7 +17,6 @@ async function build(source: string, objective?: CheckObjective): Promise<Progra
       await Bun.write(spec, JSON.stringify(objective));
       args.push("--objective", spec);
     }
-    await Bun.write(entry, source);
     const child = Bun.spawn(args, {
       env: Object.fromEntries([
         ["HOME", dir],
@@ -47,9 +36,7 @@ async function build(source: string, objective?: CheckObjective): Promise<Progra
       throw new Error(err + out);
     }
     return await Bun.file(output).json();
-  } finally {
-    removeDirectory(dir);
-  }
+  });
 }
 
 const published = "published";
@@ -179,31 +166,6 @@ test(
         Boolean(selected),
       );
     }
-  },
-  timeout,
-);
-
-test(
-  "CLI builds keep captured SDK handles separate from a submitting caller's action",
-  async () => {
-    const source = `import {cap,port,callerAction,on,program,stop} from "@seatd/program";
-const Tool=cap.program("tool",{cmd:["inspect"],io:"jsonl",actions:{read:{input:{},outcomes:{Read:{}}}}});
-const Ready=port("Ready",{});
-const review=callerAction("review",{});
-export default program({name:"review",caps:[Tool],emits:{Ready:{}},
- effects:{review:{input:{},outcomes:{Approved:{}}}},rules:[
- on({id:"start",when:"program.started"},({request})=>request(Tool.actions.read.key,{})),
- on({id:"send",when:"Read"},({emit})=>emit(Ready.name)),
- on({when:Ready,requests:[review]},()=>review({})),
- on({when:"Approved",stops:["success"]},()=>stop("success")),
-]});`;
-    const plan = await build(source);
-    expect(plan.objective.contract?.effects.review).toMatchObject({ caller: true });
-    expect(plan.bank.Ready?.intent).toMatchObject({ action: "review", caller: true });
-    expect(plan.bank["program.started"]?.intent).toMatchObject({ action: "tool.read" });
-    expect(verifyReactions(plan, plan.objective)).toEqual(plan);
-    const collision = source.replace('("review",', '("read",').replace("effects:{review:", "effects:{read:");
-    await expect(build(collision)).rejects.toThrow("conflicts with a capability");
   },
   timeout,
 );

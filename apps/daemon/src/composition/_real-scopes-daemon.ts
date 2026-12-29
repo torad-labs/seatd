@@ -1,5 +1,6 @@
 import { createSeatdClient, type SeatdClient } from "@seatd/client/seatd-client";
 import { createHostServiceMemory } from "@seatd/host/host-service.memory";
+import { createMemoryLogger, type MemoryLogger } from "@seatd/host/logger.memory";
 import { createProcessSignals } from "@seatd/host/posix/process-signals.adapter";
 import { createSocketLeaseMemory } from "@seatd/host/socket-lease.memory";
 import { installScript, realProgram } from "#adapters/systemd/_seat-scopes-host.ts";
@@ -7,7 +8,6 @@ import { hostFacts } from "#adapters/transcripts/_process-scope-fixtures.ts";
 import { createShutdownSignalsMemory } from "#features/daemon/shutdown-signals.memory.ts";
 import { createMemoryScreenEngineFactory } from "#features/screen/screen-engine-factory.memory.ts";
 import { parseAbsolutePath } from "#kernel/absolute-path.ts";
-import { createMemoryLogger, type MemoryLogger } from "#kernel/logger.memory.ts";
 import { type DaemonConfig, loadDaemonConfig } from "./daemon-config.ts";
 import { createDaemonRoot } from "./daemon-root.ts";
 import { platformHost } from "./platform.ts";
@@ -258,11 +258,5 @@ async function endHeard(watcher: SeatdClient, seat: string): Promise<{ readonly 
   return { ended: Promise.race([heard, overdue]).finally(() => clearTimeout(timer)) };
 }
 
-/** The seat's exit as its subscriber hears it, or a failure naming a seat still stopping once `END_WAIT_MS` passed. */
-async function endOf(watcher: SeatdClient, seat: string): Promise<unknown> {
-  const { ended } = await endHeard(watcher, seat);
-  return await ended;
-}
-
 export type { GatedSystemd, HolderSeen };
-export { END_WAIT_MS, endHeard, endOf, gatedSystemd, POLL_MS, withDaemon };
+export { END_WAIT_MS, endHeard, gatedSystemd, POLL_MS, withDaemon };

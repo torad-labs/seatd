@@ -1,18 +1,18 @@
 import { describe, expect, test } from "bun:test";
 import type { MemoryObserver } from "#features/events/seat-observer.memory.ts";
 import type { SpawnedSeat } from "#features/seats/seat.service.ts";
+import { seatNamed } from "#kernel/_seat-names.ts";
+import { episodeIdOf } from "#kernel/episode-id.ts";
 import {
   createSeatWorld,
   exitReportsHeard,
   exitsHeard,
   type SeatWorld,
-  seatNamed,
   spawnRequest,
   until,
 } from "./_seat-world.ts";
 import {
   DRAIN_DEADLINE_MS,
-  episodeId,
   KILL_EXIT,
   STAMP_RETRY_DELAY_MS,
   STOP_RETRY_DELAY_MS,
@@ -163,10 +163,10 @@ describe("a terminal stamp whose write failed, for a spawn", () => {
     attempt?.exit({ code: undefined, signal: "SIGKILL" });
     await until(() => world.seats.list().length === 0);
     expect(exitsHeard(watched)).toEqual([KILL_EXIT]);
-    expect(world.stampOf(episodeId(1))).toBeUndefined();
+    expect(world.stampOf(episodeIdOf(1))).toBeUndefined();
     world.journal.isRefusingAppends = false;
     expect(await world.seats.drain({ deadlineMs: DRAIN_DEADLINE_MS })).toEqual({ unsettled: 0 });
-    expect(world.stampOf(episodeId(1))).toMatchObject({ reason: "spawnFailed", cause: "no screen" });
+    expect(world.stampOf(episodeIdOf(1))).toMatchObject({ reason: "spawnFailed", cause: "no screen" });
     expect(world.journalKinds()).toEqual(["episode_terminated", "episode_truncation_cause"]);
   });
 });

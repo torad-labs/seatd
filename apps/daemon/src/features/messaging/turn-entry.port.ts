@@ -7,9 +7,8 @@ import type { SeatName } from "#kernel/seat-name.ts";
  *
  * A native adapter would implement the same four calls with its own hold reasons, and nothing else changes: a
  * Claude Code mod calling `prompt.submit` (reason `stopped-at-desk` once it refuses submits after an Escape at the
- * desk), or one stream-json `{"type":"user",...}` line on a pipe seat's stdin, as Claude Desktop runs Claude Code.
- * Neither is built. Hold and refusal reasons are open strings: the queue passes an adapter's reasons through by
- * name, and a client shows them by name.
+ * desk). Hold and refusal reasons are open strings: the queue passes an adapter's reasons through by name, and a
+ * client shows them by name.
  */
 export interface TurnEntry {
   /** Enters one whole message as the owner's own turn, all or nothing. It takes the seat's input gate itself. */
@@ -32,7 +31,7 @@ export interface TurnEraseOptions {
 
 /**
  * One message to enter, and the two hooks the adapter runs just before something reaches the seat for it, so the
- * caller can store a mark first (35-durable-turn-inbox.md section 4).
+ * caller can store a mark first.
  */
 export interface TurnEntryRequest {
   readonly text: string;

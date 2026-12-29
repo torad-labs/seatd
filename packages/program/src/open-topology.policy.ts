@@ -12,17 +12,13 @@ import type {
   SpecMonitor,
 } from "./program.types.ts";
 import { isRecord, json } from "./schema.policy.ts";
-import { SUBPROGRAM_ADAPTER } from "./subprogram-binding.policy.ts";
+import { isSubprogramCapability } from "./subprogram-binding.policy.ts";
 
 function isActionPermitted(actions: readonly string[], capId: string | undefined, bare: string): boolean {
   return actions.includes(bare) || (capId !== undefined && actions.includes(`${capId}.${bare}`));
 }
 
-function assertSameEndpointShape(
-  actual: Endpoint,
-  expected: Endpoint,
-  options: { readonly allowedActions: readonly string[]; readonly capId?: string },
-): void {
+function assertSameEnvelope(actual: Endpoint, expected: Endpoint): void {
   const isIdenticalEnvelope =
     JSON.stringify(actual.template) === JSON.stringify(expected.template) &&
     JSON.stringify(actual.catalog) === JSON.stringify(expected.catalog) &&
@@ -31,13 +27,17 @@ function assertSameEndpointShape(
   if (!isIdenticalEnvelope) {
     throw new Error(`Endpoint ${actual.template.id} differs from port confinement or launch envelope`);
   }
-  const hasWidenedAction = actual.actions.some(
-    (action) =>
-      !(
-        expected.actions.includes(action) && isActionPermitted(options.allowedActions, options.capId, action)
-      ),
-  );
-  if (hasWidenedAction) {
+}
+
+function assertEndpointWithinGrant(actual: Endpoint, grant: ExtensionPort): void {
+  const expected = grant.child.endpoint;
+  if (!expected) {
+    throw new Error("Open child declares ungranted primary endpoint");
+  }
+  assertSameEnvelope(actual, expected);
+  if (
+    actual.actions.some((action) => !(expected.actions.includes(action) && grant.actions.includes(action)))
+  ) {
     throw new Error(`Endpoint ${actual.template.id} widens granted actions`);
   }
 }
@@ -45,7 +45,6 @@ function assertSameEndpointShape(
 function assertServiceWithinEnvelope(
   actual: Extract<Capability, { kind: "service" }>,
   expected: Extract<Capability, { kind: "service" }>,
-  allowedActions: readonly string[],
 ): void {
   const isSameService =
     actual.serviceId === expected.serviceId &&
@@ -62,19 +61,11 @@ function assertServiceWithinEnvelope(
     if (!(actual.endpoint && expected.endpoint)) {
       throw new Error(`Service capability ${actual.id} alters provider endpoint presence`);
     }
-    assertSameEndpointShape(
-      { ...actual.endpoint, actions: [] },
-      { ...expected.endpoint, actions: [] },
-      { allowedActions, capId: actual.id },
-    );
+    assertSameEnvelope(actual.endpoint, expected.endpoint);
   }
 }
 
-function assertCapabilityWithinEnvelope(
-  actual: Capability,
-  envelopeCaps: readonly Capability[],
-  allowedActions: readonly string[],
-): void {
+function assertCapabilityWithinEnvelope(actual: Capability, envelopeCaps: readonly Capability[]): void {
   const expected = envelopeCaps.find((candidate) => candidate.id === actual.id);
   if (!expected || expected.kind !== actual.kind || expected.mode !== actual.mode) {
     throw new Error(`Capability ${actual.id} is outside the port envelope`);
@@ -86,7 +77,7 @@ function assertCapabilityWithinEnvelope(
     return;
   }
   if (actual.kind === "service" && expected.kind === "service") {
-    assertServiceWithinEnvelope(actual, expected, allowedActions);
+    assertServiceWithinEnvelope(actual, expected);
     return;
   }
   if (
@@ -98,11 +89,7 @@ function assertCapabilityWithinEnvelope(
     if (actual.endpoint.actions.some((bare) => !expected.endpoint.actions.includes(bare))) {
       throw new Error(`Capability ${actual.id} widens granted actions`);
     }
-    assertSameEndpointShape(
-      { ...actual.endpoint, actions: [] },
-      { ...expected.endpoint, actions: [] },
-      { allowedActions, capId: actual.id },
-    );
+    assertSameEnvelope(actual.endpoint, expected.endpoint);
   }
 }
 
@@ -123,11 +110,7 @@ function assertSealedMonitorsIntact(
 
 function referencedObjectiveActions(goal: CheckObjective): string[] {
   const waits = goal.requires ?? [];
-  const subprogramIds = new Set(
-    (goal.caps ?? [])
-      .filter((cap) => cap.kind === "pipe-tool" && cap.endpoint.catalog.adapter === SUBPROGRAM_ADAPTER)
-      .map((cap) => cap.id),
-  );
+  const subprogramIds = new Set((goal.caps ?? []).filter(isSubprogramCapability).map((cap) => cap.id));
   const nestedPorts = new Set(
     (goal.extension?.ports ?? [])
       .filter((nested) => !(waits.some((wait) => wait.id === nested.id) || subprogramIds.has(nested.id)))
@@ -206,13 +189,10 @@ function assertObjectiveWithinEnvelope(
   assertSealedMonitorsIntact(goal.specs, grant.child.specs);
   assertActionsPermitted(goal, grant.actions);
   if (goal.endpoint !== undefined) {
-    if (!grant.child.endpoint) {
-      throw new Error("Open child declares ungranted primary endpoint");
-    }
-    assertSameEndpointShape(goal.endpoint, grant.child.endpoint, { allowedActions: grant.actions });
+    assertEndpointWithinGrant(goal.endpoint, grant);
   }
   for (const cap of goal.caps ?? []) {
-    assertCapabilityWithinEnvelope(cap, grant.child.caps ?? [], grant.actions);
+    assertCapabilityWithinEnvelope(cap, grant.child.caps ?? []);
   }
   assertNestedPortsWithinEnvelope(goal, grant, parentMode);
 }

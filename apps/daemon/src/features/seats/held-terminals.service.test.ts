@@ -13,7 +13,7 @@ import {
 import { readSeatTag } from "./seat-tag.policy.ts";
 
 /*
- * The seat processes the terminal holder keeps, over the memory holder (20-terminal-holder.md section 6):
+ * The seat processes the terminal holder keeps, over the memory holder:
  * a spawn waits for the holder's answer, bytes pass both ways, and the holder's own stop, a second
  * controller and a detach each leave this daemon's seats as the design says.
  */

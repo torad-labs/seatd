@@ -1,5 +1,3 @@
-import { isJsonObjectValue } from "@seatd/protocol/field-readers";
-import type { JsonValue } from "@seatd/protocol/json-value.types";
 import type { SeatRow } from "@seatd/protocol/verb-results-roster";
 import { readWorkspaceListResult, readWorkspaceResult } from "@seatd/protocol/verb-workspace";
 import type { WorkspaceSummary } from "@seatd/protocol/workspace.types";
@@ -12,11 +10,6 @@ import { BrowserWorkspaceCanvas } from "./browser-workspace-canvas.service.ts";
 import { BrowserWorkspaceEditor } from "./browser-workspace-editor.adapter.ts";
 
 const PREFERENCE_KEY = "seatd-workspace";
-function hasWorkspaceSupport(hello: JsonValue): boolean {
-  return (
-    isJsonObjectValue(hello) && Array.isArray(hello.capabilities) && hello.capabilities.includes("workspaces")
-  );
-}
 interface WorkspaceOptions {
   readonly lifecycle: BrowserSessionLifecycle;
   readonly initialTarget: BrowserNavigation;
@@ -124,17 +117,7 @@ export class BrowserWorkspaces {
     if (catalog === undefined) {
       return;
     }
-    const hello = await catalog.ready;
-    if (!hasWorkspaceSupport(hello)) {
-      this.#select.disabled = true;
-      requiredElement("workspace-menu").hidden = true;
-      if (this.isSelected) {
-        this.#unavailable(
-          "This server cannot open the requested workspace. Choose a seat or change the URL.",
-        );
-      }
-      return;
-    }
+    await catalog.ready;
     this.#select.disabled = false;
     requiredElement("workspace-menu").hidden = false;
     const list = readWorkspaceListResult(await catalog.call("workspaceList"));

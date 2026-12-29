@@ -10,6 +10,7 @@ import {
   unlinkSync,
   watch,
 } from "node:fs";
+import { codeOf } from "@seatd/protocol/thrown-error";
 import type { StartRecordStore } from "../../pipe/pipe-start-records.port.ts";
 import { replacePrivateFileSync } from "./replace-file.adapter.ts";
 
@@ -44,13 +45,6 @@ const decoder = new TextDecoder();
 
 type Report = (line: string) => void;
 
-function codeOf(error: unknown): string {
-  if (error instanceof Error && "code" in error && typeof error.code === "string") {
-    return error.code;
-  }
-  return String(error);
-}
-
 /**
  * Runs `step`, answering `otherwise` whenever it fails: a record store that cannot be used keeps nothing, and
  * never stops the launcher that asked. A failure that is more than a record not being there is said.
@@ -59,7 +53,7 @@ function orElse<Answer>(report: Report, otherwise: Answer, step: () => Answer): 
   try {
     return step();
   } catch (error: unknown) {
-    const code = codeOf(error);
+    const code = codeOf(error) ?? String(error);
     if (!QUIET_CODES.has(code)) {
       report(`seatd-pipe: the start records could not be used (${code})`);
     }

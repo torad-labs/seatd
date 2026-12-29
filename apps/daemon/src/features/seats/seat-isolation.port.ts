@@ -1,10 +1,6 @@
-import type {
-  IsolatedLaunch,
-  IsolationQuery,
-  IsolationStatus,
-  IsolationSummary,
-} from "@seatd/protocol/isolation.types";
+import type { IsolatedLaunch, IsolationQuery, IsolationSummary } from "@seatd/protocol/isolation.types";
 import type { AbsolutePath } from "#kernel/absolute-path.ts";
+import type { IsolationStatus } from "#kernel/isolation.ts";
 import type { ScopeName } from "#kernel/scope-name.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import type {

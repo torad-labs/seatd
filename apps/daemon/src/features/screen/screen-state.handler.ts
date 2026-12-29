@@ -2,11 +2,11 @@ import type { VerbReply } from "@seatd/protocol/verb-reply.types";
 import type { ScreenStateArguments, ScreenStateResult } from "@seatd/protocol/verb-screen-state";
 import { invalidSeatNameFailure, screenGoneFailure } from "@seatd/protocol/wire-refusals";
 import type { Result } from "#kernel/result.ts";
+import type { ScreenVerdict } from "#kernel/screen-verdict.ts";
 import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
 import { handlerOf, type VerbContext, type VerbHandler } from "#kernel/verb-handler.ts";
 import type { NoScreen, SnapshotRow } from "./screen.types.ts";
 import type { ScreenStateClassifier } from "./screen-state.port.ts";
-import type { ScreenStateReading } from "./screen-state.types.ts";
 import { styledScreenText } from "./styled-screen.policy.ts";
 
 interface ScreenStatePorts {
@@ -16,8 +16,8 @@ interface ScreenStatePorts {
   };
 }
 
-function stateReply(reading: ScreenStateReading): Promise<VerbReply> {
-  const result: ScreenStateResult = { state: reading.state };
+function stateReply(state: ScreenVerdict): Promise<VerbReply> {
+  const result: ScreenStateResult = { state };
   return Promise.resolve({ kind: "reply", result: { ...result } });
 }
 

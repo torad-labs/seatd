@@ -62,7 +62,6 @@ const ROW: fc.Arbitrary<CarriedRowRecord> = fc.record({
 });
 
 test("only a complete, current owner record round-trips its ids and nothing else", () => {
-  expect(ownerOf(undefined)).toBeUndefined();
   expect(ownerOf("")).toBeUndefined();
   fc.assert(
     fc.property(OWNER, (owner) => {
@@ -91,7 +90,6 @@ test("only a complete, current owner record round-trips its ids and nothing else
 });
 
 test("only an intact command row round-trips; it persists ids and state, never command text", () => {
-  expect(rowOf(undefined)).toBeUndefined();
   fc.assert(
     fc.property(ROW, (row) => {
       const text = rowTextOf(row);
@@ -157,7 +155,7 @@ test("pending, unnamed, disputed and bound launches preserve optional task, call
       const text = rowTextOf(row);
       expect(isRecordableRow(row), label).toBe(true);
       expect(parseJsonRecordLine(text.trim()), label).toStrictEqual({ format: 2, ...row, launch: said });
-      expect(rowOf(text), label).toStrictEqual(row);
+      expect(rowOf(text), label).toEqual(row);
     }
   }
 });

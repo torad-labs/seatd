@@ -18,8 +18,8 @@ import { visibleBoxRows } from "#kernel/visible-box-rows.ts";
 
 /*
  * What the turn entry reads from a seat's screen, in one place: the frame around the box (a dialog, no box, or the
- * box), the box's text, whether the program is working, and the rule a message is cut by on this screen. Everything
- * is judged on the frame, never on session files, which lag (amendments of November 21).
+ * box), the box's text, whether the program is working, and the rule a message is cut by on this screen. Everything is
+ * judged on the frame, never on session files, which lag.
  */
 
 /** One seat's frame, its profile and its grid, read together. */

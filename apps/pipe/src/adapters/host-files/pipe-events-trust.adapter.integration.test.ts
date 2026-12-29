@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test";
 import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs";
 import { encodePipeEvent, type PipeEvent } from "@seatd/protocol/pipe-events";
+import { ENTRY } from "./_managed-launch.ts";
 
-const ENTRY = Bun.fileURLToPath(new URL("../../main.ts", import.meta.url));
 const PRIVATE_DIR = 0o700;
 const SHARED_DIR = 0o755;
 const LATE_SEQ = 5;

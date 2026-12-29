@@ -26,9 +26,6 @@ function roster(
 ): Snapshot {
   const repeats = options.repeats ?? 1;
   const physical = ids.length * repeats;
-  if (!Number.isSafeInteger(options.minimum) || options.minimum < 0 || options.minimum > physical) {
-    throw new Error("Invalid minimum for the declared roster");
-  }
   if (physical === 0) {
     // An empty selection is a diagnostic result only. It is never submitted as a batch.
     return {

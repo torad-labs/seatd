@@ -57,9 +57,6 @@ function parseUntilStates(raw: string | undefined): Result<readonly WaitTargetSt
       chosen.push(normalized);
     }
   }
-  if (chosen.length === 0) {
-    return err("--until must name at least one state");
-  }
   return ok(chosen);
 }
 

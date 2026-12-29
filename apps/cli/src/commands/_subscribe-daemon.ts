@@ -1,24 +1,14 @@
 import { isJsonObjectValue } from "@seatd/protocol/field-readers";
-import { encodeFrame, FrameDecoder } from "@seatd/protocol/frame-codec";
+import { FrameDecoder } from "@seatd/protocol/frame-codec";
 import type { JsonObject, JsonValue } from "@seatd/protocol/json-value.types";
+import { hello } from "./_inspect-daemon.ts";
+import { sendFrame } from "./_wait-wire.ts";
 
 /**
  * The stand-in daemon `subscribe` is run against: it answers the handshake and the subscribe, then sends
  * the subscriber the events the scenario names, over a real unix socket, so the stream that ends is a
  * stream the client actually held.
  */
-
-const HELLO: JsonValue = {
-  ok: true,
-  result: { authenticated: true, protocolVersion: 1, capabilities: [], writeEnc: ["latin1", "base64"] },
-};
-
-function sendFrame(socket: Bun.Socket<undefined>, payload: JsonValue): void {
-  const encoded = encodeFrame(payload);
-  if (encoded.ok) {
-    socket.write(encoded.value);
-  }
-}
 
 /** The seat a subscribe names, or nothing when the request is no subscribe this daemon can answer. */
 function subscribedSeatOf(request: JsonObject): string | undefined {
@@ -44,9 +34,7 @@ export interface SubscribeScenario {
 }
 
 export interface SubscribeDaemon {
-  /** Sends the subscriber one more event. */
   sendEvent(name: string): void;
-  /** Ends the subscriber's connection. */
   hangUp(): void;
   stop(): void;
 }
@@ -62,7 +50,7 @@ export function startSubscribeDaemon(scenario: SubscribeScenario): SubscribeDaem
   };
   const answer = (socket: Bun.Socket<undefined>, request: JsonObject): void => {
     if (typeof request.token === "string") {
-      sendFrame(socket, HELLO);
+      sendFrame(socket, hello([]));
       return;
     }
     const seat = subscribedSeatOf(request);

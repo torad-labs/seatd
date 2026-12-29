@@ -1,11 +1,5 @@
 import { isWriteEncoding, type WriteEncoding } from "./capabilities.ts";
-import {
-  argumentsOf,
-  isTrueField,
-  optionalStringField,
-  rawField,
-  requireStringField,
-} from "./field-readers.ts";
+import { argumentsOf, optionalStringField, requireStringField } from "./field-readers.ts";
 import type { JsonObject, JsonValue } from "./json-value.types.ts";
 import { malformed, ok, type ParseResult } from "./protocol-result.ts";
 import type { SeatArguments } from "./verbs-seat-or-nothing.ts";
@@ -50,7 +44,7 @@ export interface SignalArguments {
 export interface KillArguments extends SeatArguments {
   /**
    * When sent, the kill stops the seat only if its current generation was spawned under exactly this
-   * label, and otherwise answers as a seat gone (docs/agent-integration.md section 3.2). Absent is the plain kill.
+   * label, and otherwise answers as a seat gone. Absent is the plain kill.
    */
   readonly episodeLabel: string | undefined;
 }
@@ -102,8 +96,8 @@ export function parseResize(args: JsonObject | undefined): ParseResult<ResizeArg
   }
   return ok({
     seat: seat.value,
-    isViewportResize: isTrueField(present, "viewport"),
-    grid: { cols: rawField(present, "cols"), rows: rawField(present, "rows") },
+    isViewportResize: present.viewport === true,
+    grid: { cols: present.cols, rows: present.rows },
   });
 }
 
@@ -132,7 +126,7 @@ export function parseKill(args: JsonObject | undefined): ParseResult<KillArgumen
   if (!seat.ok) {
     return seat;
   }
-  const sent = rawField(present, EPISODE_LABEL_KEY);
+  const sent = present[EPISODE_LABEL_KEY];
   if (sent === undefined) {
     return ok({ seat: seat.value, episodeLabel: undefined });
   }

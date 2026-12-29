@@ -148,18 +148,6 @@ interface Measurement<Report> {
   measure(instance: PrivateDaemon): Promise<Report>;
 }
 
-type Settled<Value> =
-  | { readonly isOk: true; readonly value: Value }
-  | { readonly isOk: false; readonly error: unknown };
-
-async function settled<Value>(work: Promise<Value>): Promise<Settled<Value>> {
-  try {
-    return { isOk: true, value: await work };
-  } catch (error) {
-    return { isOk: false, error };
-  }
-}
-
 async function startAndMeasure<Report>(
   daemon: Bun.Subprocess,
   session: { readonly home: string; readonly signal: AbortSignal; readonly clients: SeatdClient[] },
@@ -183,21 +171,23 @@ async function serve<Report>(
   const daemon = startDaemon(program, { home, root: `${home}/state`, settings: options.settings ?? {} });
   const unwatch = watchDaemon(daemon, signal);
   const limitMs = options.startupMs ?? STARTUP_MS;
-  const outcome = await settled(startAndMeasure(daemon, { home, signal, clients }, { limitMs, measure }));
+  const [outcome] = await Promise.allSettled([
+    startAndMeasure(daemon, { home, signal, clients }, { limitMs, measure }),
+  ]);
   for (const client of clients) {
     client.close();
   }
   const stuck = await endDaemon(daemon, options.exitGraceMs ?? EXIT_GRACE_MS);
   unwatch();
   let cause: unknown;
-  if (!outcome.isOk) {
-    cause = outcome.error;
+  if (outcome.status === "rejected") {
+    cause = outcome.reason;
   }
   if (stuck !== undefined) {
     throw new Error(stuck.message, { cause });
   }
-  if (!outcome.isOk) {
-    throw outcome.error;
+  if (outcome.status === "rejected") {
+    throw outcome.reason;
   }
   return { report: outcome.value, daemon };
 }

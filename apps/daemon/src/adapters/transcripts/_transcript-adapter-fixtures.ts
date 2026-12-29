@@ -1,18 +1,10 @@
-import {
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  realpathSync,
-  rmSync,
-  utimesSync,
-  writeFileSync,
-} from "node:fs";
-import { join } from "node:path";
-import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
+import { mkdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
+import { dirname } from "node:path";
+import { seatNamed } from "#kernel/_seat-names.ts";
+import type { SeatName } from "#kernel/seat-name.ts";
 import { hostObserver } from "./_process-scope-fixtures.ts";
 import { harnessLayoutOf } from "./_transcript-layouts.ts";
 import { createTranscriptAdapter, type TranscriptAdapterDeps } from "./transcript.adapter.ts";
-import { slugifyWorkDir } from "./transcript.policy.ts";
 
 /** What the tests write a transcript from: a record as the harness writes it, or a line as it is. */
 type TranscriptLine = Record<string, unknown> | string;
@@ -34,25 +26,6 @@ export const WRITTEN_FIRST_S = 1000;
 export const WRITTEN_SECOND_S = 2000;
 export const WRITTEN_THIRD_S = 5000;
 export const WRITTEN_LAST_S = 9000;
-
-export function seatNamed(raw: string): SeatName {
-  const parsed = parseSeatName(raw);
-  if (!parsed.ok) {
-    throw new Error(`bad seat name: ${raw}`);
-  }
-  return parsed.value;
-}
-
-export function withHome(run: (homeDir: string) => void): void {
-  // The kernel names a file by its real path, so a home under an aliased TMPDIR (macOS's /var is /private/var)
-  // would never match the path a test builds from it.
-  const homeDir = mkdtempSync(join(realpathSync(Bun.env.TMPDIR ?? "/tmp"), "seatd-transcript-"));
-  try {
-    run(homeDir);
-  } finally {
-    rmSync(homeDir, { recursive: true, force: true });
-  }
-}
 
 /** The adapter over a home whose seats the harness profiles read, with the declarations the test gives. */
 export function adapterFor(
@@ -96,14 +69,6 @@ export function pinnedIdOf(
   return pins.otherId;
 }
 
-export function claudePathFor(
-  homeDir: string,
-  options: { readonly workDir: string; readonly sessionId: string },
-): string {
-  const slug = slugifyWorkDir(options.workDir);
-  return `${homeDir}/.claude/projects/${slug}/${options.sessionId}.jsonl`;
-}
-
 /** The real Codex layout: day-partitioned `rollout-<timestamp>-<uuid>.jsonl` (YYYY/MM/DD). */
 export function codexRolloutPath(
   homeDir: string,
@@ -134,13 +99,8 @@ export function setModifiedAt(path: string, epochSeconds: number): void {
   utimesSync(path, epochSeconds, epochSeconds);
 }
 
-export function ensureDir(path: string): void {
-  const dir = path.slice(0, path.lastIndexOf("/"));
-  mkdirSync(dir, { recursive: true });
-}
-
 export function writeTranscript(path: string, lines: TranscriptLine[]): void {
-  ensureDir(path);
+  mkdirSync(dirname(path), { recursive: true });
   const body = lines.map(lineText).join("\n");
   if (body.length === 0) {
     writeFileSync(path, "", "utf8");

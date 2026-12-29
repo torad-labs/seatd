@@ -10,11 +10,11 @@ import { connectInbox, untilReceipt } from "./_inbox-socket.ts";
 import { desktopSession } from "./_pipe-desktop.ts";
 
 /*
- * `resolveSession` and `inboxStatus` through a real daemon (35-durable-turn-inbox.md section 10, step J): a seat
- * resolves by its name to the socket `list` shows, a session seatd does not run is refused `session-not-held` with
- * nothing typed anywhere, and an item's answers are read from the store after its seat ended. Only the PTY is a fake:
- * a Claude-like prompt box (_claude-box-program.ts) draws in the seat's terminal. A pipe seat Claude Desktop started
- * resolves by its Desktop `local_…` id: the real `seatd-pipe` runs the Claude Code stand-in (_pipe-desktop.ts).
+ * `resolveSession` and `inboxStatus` through a real daemon: a seat resolves by its name to the socket `list` shows, a
+ * session seatd does not run is refused `session-not-held` with nothing typed anywhere, and an item's answers are
+ * read from the store after its seat ended. Only the PTY is a fake: a Claude-like prompt box (_claude-box-program.ts)
+ * draws in the seat's terminal. A pipe seat Claude Desktop started resolves by its Desktop `local_…` id: the real
+ * `seatd-pipe` runs the Claude Code stand-in (_pipe-desktop.ts).
  */
 
 const SEAT = "builder-a";

@@ -27,8 +27,8 @@ import { type AcpSessionState, storeManifests } from "./acp-session-mcp.service.
 
 /*
  * Loopback SDK MCP bridge lifecycle and request forwarding for `seatd-pipe --agy`: starts the single-flight
- * loopback HTTP server, fetches gateway model IDs with retry on transient misses, and hands each call `agy` makes to
- * Desktop (`acp-mcp-forward.service.ts`) or to the session's own schedules.
+ * loopback HTTP server, and hands each call `agy` makes to Desktop (`acp-mcp-forward.service.ts`) or to the session's
+ * own schedules.
  */
 
 /** Closes and clears the session's loopback SDK MCP bridge if one is open. */

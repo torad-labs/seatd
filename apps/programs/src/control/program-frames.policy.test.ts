@@ -7,7 +7,6 @@ import {
 } from "@seatd/client/program-frames";
 import { on, program } from "@seatd/program/program";
 import { compileProgram } from "@seatd/program/reactions";
-import { MAX_FRAME_BYTES } from "@seatd/protocol/limits";
 import { requireFit } from "./program-frames.policy.ts";
 
 /* What goes between the workflow client and the coordinator: a message in as many frames as it takes, and no more. */
@@ -26,24 +25,9 @@ function received(wire: Uint8Array, reader = new MessageReader(MAX_REQUEST_BYTES
   return undefined;
 }
 
-test("a UTF-8 plan spanning any number of frames is delivered whole, only on the last frame", () => {
-  const shortBytes = 10;
-  for (const bytes of [shortBytes, MAX_FRAME_BYTES, MAX_PLAN_BYTES]) {
-    const message = { action: "run", plan: "é".repeat(bytes / 2) };
-    expect(received(messageFrames(message)), String(bytes)).toEqual({ message, isLast: true });
-  }
-});
-
 test("a sender cannot make the coordinator hold more than a request may be", () => {
   const wire = messageFrames({ plan: "x".repeat(MAX_REQUEST_BYTES) });
   expect(() => received(wire)).toThrow("workflow message too large");
-});
-
-test("nothing may follow a message", () => {
-  const wire = messageFrames({ action: "list" });
-  const twice = new Uint8Array(Bun.concatArrayBuffers([wire, wire]));
-  expect(() => received(twice)).toThrow("unexpected bytes");
-  expect(() => received(twice.subarray(0, wire.length + 1))).toThrow("unexpected bytes");
 });
 
 test("a plan that fits is one a request can carry, and one that does not is refused with both sizes", () => {

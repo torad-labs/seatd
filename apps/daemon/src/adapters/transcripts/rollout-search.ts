@@ -23,15 +23,12 @@ import {
   resolveFolder,
 } from "./transcript-files.ts";
 
-/** Fleet looked at no more than the 400 newest rollouts for a seat's session. */
+/** The most first lines one look for a seat's session reads: those of the newest rollouts in its days. */
 const MAX_ROLLOUT_CANDIDATES = 400;
 /** A rollout's first line is its `session_meta`, about 23 KB of it the base instructions. */
 const SESSION_META_MAX_BYTES = 131_072;
 /** A rollout's `session_meta` never changes once written, so it is read once; this bounds the memory. */
 const SESSION_META_CAP = 4096;
-/** A day string no real day sorts after, and one none sorts before, to start a least and a most from. */
-const AFTER_EVERY_DAY = "9999";
-const BEFORE_EVERY_DAY = "0000";
 
 /** The `session_meta` a rollout opens with, or undefined for one that is not readable yet or names none. */
 type SessionMetaReader = (path: string) => SessionMeta | undefined;
@@ -42,8 +39,12 @@ interface SeatWork {
   readonly process: { readonly startedAtMs: number };
 }
 
-/** A process start a rollout may have been begun from. */
-interface ProcessStart {
+/**
+ * A process start a rollout may have been begun from: the folders the process's harness files rollouts
+ * in, the directory it works in, absent when it may work in any, and when its exit was seen, absent
+ * while it runs or when its exit was never seen.
+ */
+interface StartOfProcess {
   readonly homeDir: string;
   readonly layout: SessionRoots;
   readonly process: { readonly startedAtMs: number };
@@ -130,20 +131,6 @@ function earliestRolloutOf(options: {
   return earliest?.path;
 }
 
-function earlierDay(least: string, day: string): string {
-  if (day < least) {
-    return day;
-  }
-  return least;
-}
-
-function laterDay(most: string, day: string): string {
-  if (day > most) {
-    return day;
-  }
-  return most;
-}
-
 /** Newest first by name: a rollout's name starts `rollout-<local timestamp>`, so it orders by creation. */
 function byNameNewestFirst(left: RolloutFile, right: RolloutFile): 1 | -1 {
   if (left.name < right.name) {
@@ -154,11 +141,10 @@ function byNameNewestFirst(left: RolloutFile, right: RolloutFile): 1 | -1 {
 
 /** The day folders that hold a rollout any of the seats' sessions may have begun. */
 function daysOfSeats(seats: readonly SeatWork[]): DayRange {
-  const windows = seats.map((seat) => sessionWindowOf(seat.process));
-  return {
-    fromDay: windows.reduce((least, window) => earlierDay(least, window.fromDay), AFTER_EVERY_DAY),
-    toDay: windows.reduce((most, window) => laterDay(most, window.toDay), BEFORE_EVERY_DAY),
-  };
+  const starts = seats.map((seat) => seat.process.startedAtMs);
+  const { fromDay } = sessionWindowOf({ startedAtMs: Math.min(...starts) });
+  const { toDay } = sessionWindowOf({ startedAtMs: Math.max(...starts) });
+  return { fromDay, toDay };
 }
 
 /**
@@ -192,15 +178,17 @@ function findRolloutsOfProcesses(
  * the process works in, when it works in one. A rollout whose first line cannot be read is taken as one
  * the process could have begun.
  */
-function couldHaveBegun(sessionMetaOf: SessionMetaReader, rolloutPath: string, start: ProcessStart): boolean {
+function couldHaveBegun(
+  sessionMetaOf: SessionMetaReader,
+  rolloutPath: string,
+  start: StartOfProcess,
+): boolean {
   const meta = sessionMetaOf(rolloutPath);
   if (meta === undefined) {
     return true;
   }
-  const window = sessionWindowOf(start.process);
   const isBegunInWindow =
-    meta.startedAtMs >= window.fromMs &&
-    meta.startedAtMs <= window.toMs &&
+    !isStartedOutside(meta, sessionWindowOf(start.process)) &&
     (start.exitedAtMs === undefined || meta.startedAtMs <= start.exitedAtMs);
   if (!isBegunInWindow) {
     return false;
@@ -215,5 +203,5 @@ function couldHaveBegun(sessionMetaOf: SessionMetaReader, rolloutPath: string, s
   return sessionRootsOf(start.homeDir, start.layout).some((folder) => resolveFolder(folder) === root);
 }
 
-export type { SessionMetaReader };
+export type { SessionMetaReader, StartOfProcess };
 export { couldHaveBegun, createSessionMetaReader, findRolloutsOfProcesses };

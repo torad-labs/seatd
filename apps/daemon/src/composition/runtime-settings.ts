@@ -1,17 +1,18 @@
 import { envDenylistOf, execPolicyOf, isDenylistPatternCovered } from "@seatd/protocol/seatd-environment";
 import { DEFAULT_ENV_DENYLIST, SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
+import {
+  DRAFT_WAIT_WINDOW_MS,
+  INPUT_WAIT_WINDOW_MS,
+  MODAL_HOLD_WINDOW_MS,
+  PASTE_CONFIRM_WINDOW_MS,
+} from "#features/messaging/delivery.policy.ts";
 import type { SubmitLimits } from "#features/submit/submit.types.ts";
 import { type Env, envValue } from "./daemon-environment.ts";
 import { numberSettingOf } from "./setting-values.ts";
 
 const DEFAULTS = {
-  maxAttempts: 3,
   waitMs: 2000,
   pollMs: 5,
-  pasteConfirmWindowMs: 180_000,
-  modalHoldWindowMs: 20_000,
-  inputWaitWindowMs: 60_000,
-  draftWaitWindowMs: 20_000,
   scrollbackLines: 10_000,
 };
 
@@ -88,10 +89,6 @@ export function deliverySettingsOf(env: Env): {
       minimum: 0,
     }),
     submitLimits: {
-      maxAttempts: numberSettingOf(env, {
-        name: SEATD_VARIABLE.submitMaxAttempts.current,
-        fallback: DEFAULTS.maxAttempts,
-      }),
       waitMs: numberSettingOf(env, { name: SEATD_VARIABLE.submitWaitMs.current, fallback: DEFAULTS.waitMs }),
       pollMs: numberSettingOf(env, { name: SEATD_VARIABLE.submitPollMs.current, fallback: DEFAULTS.pollMs }),
     },
@@ -102,19 +99,19 @@ export function deliverySettingsOf(env: Env): {
     }),
     pasteConfirmWindowMs: numberSettingOf(env, {
       name: SEATD_VARIABLE.pasteConfirmWindowMs.current,
-      fallback: DEFAULTS.pasteConfirmWindowMs,
+      fallback: PASTE_CONFIRM_WINDOW_MS,
     }),
     modalHoldWindowMs: numberSettingOf(env, {
       name: SEATD_VARIABLE.dialogHoldWindowMs.current,
-      fallback: DEFAULTS.modalHoldWindowMs,
+      fallback: MODAL_HOLD_WINDOW_MS,
     }),
     inputWaitWindowMs: numberSettingOf(env, {
       name: SEATD_VARIABLE.inputWaitWindowMs.current,
-      fallback: DEFAULTS.inputWaitWindowMs,
+      fallback: INPUT_WAIT_WINDOW_MS,
     }),
     draftWaitWindowMs: numberSettingOf(env, {
       name: SEATD_VARIABLE.draftWaitWindowMs.current,
-      fallback: DEFAULTS.draftWaitWindowMs,
+      fallback: DRAFT_WAIT_WINDOW_MS,
     }),
   };
 }

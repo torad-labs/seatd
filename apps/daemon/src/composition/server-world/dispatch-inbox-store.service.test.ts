@@ -5,6 +5,7 @@ import type { StoredTurnMessage } from "#features/messaging/turn-inbox.types.ts"
 import { storedAnswerOf } from "#features/messaging/turn-inbox-answers.service.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import {
+  BUILDER_SOCKET,
   builder,
   type Harness,
   harness,
@@ -12,13 +13,14 @@ import {
   replyOf,
   reviewer,
   settle,
+  socketOf,
   typedInto,
 } from "./_dispatch-world.ts";
 
 /*
  * `resolveSession` and `inboxStatus` through the dispatcher over the server's test world, which builds them as the
- * daemon's root does (35-durable-turn-inbox.md sections 6.4 and 8): a reference resolved from the seat table and the
- * socket paths, never from anything outside seatd, and an item's answers read from the store after its seat ended.
+ * daemon's root does: a reference resolved from the seat table and the socket paths, never from anything outside
+ * seatd, and an item's answers read from the store after its seat ended.
  * The resolver's every row is in `session-resolve.service.test.ts`; this holds the wiring.
  */
 
@@ -27,15 +29,6 @@ const ADMITTED_AT = Date.parse("2026-11-24T18:02:11.412Z");
 /** How long after it was stored the item ended `seat-gone`. */
 const ENDED_AFTER_MS = 5000;
 const ENDED_AT: number = ADMITTED_AT + ENDED_AFTER_MS;
-const BUILDER_SOCKET = "/root/inbox/builder-a.sock";
-
-/** Only builder-a has a socket, as a seat whose profile names no input box has none. */
-function socketOf(name: SeatName): typeof BUILDER_SOCKET | undefined {
-  if (name === builder) {
-    return BUILDER_SOCKET;
-  }
-  return undefined;
-}
 
 function storedFor(seat: SeatName, finalAt: number | undefined): StoredTurnMessage {
   const answers = [storedAnswerOf({ id: "m1", receipt: "accepted", ahead: 0, from: "chat-app" })];
@@ -46,7 +39,6 @@ function storedFor(seat: SeatName, finalAt: number | undefined): StoredTurnMessa
     messageId: "7f1c8a52-1f0e-4c7e-9a43-0d2f4b6e8c11",
     seat,
     id: "m1",
-    origin: "socket",
     sender: "chat-app",
     text: "Ship it.",
     sent: { text: "Ship it.", attachments: [{ path: "/tmp/photo.png", name: "photo.png" }] },

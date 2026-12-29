@@ -5,7 +5,7 @@ import type { ClaudeSessionFacts } from "./claude-session-facts.service.ts";
 import { accepted, refused } from "./pipe-adapter.service.ts";
 import type { DriverAction, DriverResult } from "./pipe-adapter.types.ts";
 import type { Evidence } from "./pipe-evidence.service.ts";
-import { framed } from "./pipe-lines.policy.ts";
+import { controlRequest } from "./pipe-lines.policy.ts";
 
 type Setting = "model" | "effort" | "mode";
 
@@ -43,13 +43,7 @@ class ClaudeSettings {
       return refused(`no ${setting} was named`);
     }
     this.asked.set(id, { setting, value });
-    return accepted([
-      framed({
-        type: "control_request",
-        ...Object.fromEntries([["request_id", id]]),
-        request: requestFor(setting, value),
-      }),
-    ]);
+    return accepted([controlRequest(id, requestFor(setting, value))]);
   }
   answered(response: unknown): AdapterFact[] {
     if (!(isObject(response) && isName(response.request_id))) {

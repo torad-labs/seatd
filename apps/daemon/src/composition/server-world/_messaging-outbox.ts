@@ -1,14 +1,15 @@
 import { createDeliveryRepositoryMemory } from "#features/messaging/delivery.repository.memory.ts";
 import type { DeliveryRepository } from "#features/messaging/delivery.repository.ts";
 import type { StoredDelivery } from "#features/messaging/delivery.types.ts";
+import { seatNamed } from "#kernel/_seat-names.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
-import { type MessagingWorld, seatName } from "./_messaging-world.ts";
+import type { MessagingWorld } from "./_messaging-world.ts";
 
 // What the messaging service tests share beside the world: two seats, what the closed loop pasted, a
 // seat's frame hash, and an outbox on a disk that can fail.
 
-export const builderA = seatName("builder-a");
-export const builderB = seatName("builder-b");
+export const builderA = seatNamed("builder-a");
+export const builderB = seatNamed("builder-b");
 
 /** The texts the closed loop pasted, in the order they landed, each with its seat. */
 export function pastes(world: MessagingWorld): string[] {

@@ -17,7 +17,7 @@ import type { ReplayEntry, TerminalSnapshot } from "#features/terminals/terminal
 import type { JsonValue } from "#kernel/json-value.ts";
 
 /*
- * The frames a controller is handed when it takes the terminals over (doc 20 section 4): each held terminal, its
+ * The frames a controller is handed when it takes the terminals over: each held terminal, its
  * replay in order, and `heldEnd`. They are made one at a time, as the connection is ready for each, so a hand-over
  * never holds every replay encoded at once. Bytes longer than one frame carries go in as many frames as they need.
  */

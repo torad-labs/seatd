@@ -13,6 +13,7 @@ import { type Launched, startedUnder } from "./_acp-reconnect-shells.ts";
 import { rowsShownOf } from "./_acp-task-rows.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { AgyNews, JsonRecord } from "./acp.types.ts";
+import { recordField, wireObject } from "./acp-json.policy.ts";
 import type { LaunchWitness } from "./acp-launch-witness.adapter.ts";
 
 /*
@@ -24,6 +25,9 @@ import type { LaunchWitness } from "./acp-launch-witness.adapter.ts";
 /** The task `agy` makes of the call, which the hook announces at `STEP`: the same name on either connection. */
 const TASK = `${CONVERSATION}/task-${STEP}`;
 const CARRIED_TEST_MS = 30_000;
+
+/** Long enough for a signal that was sent to have ended the shell. */
+const SETTLE_MS = 300;
 
 /** The call's result once `agy` has left the command running as the task it names. */
 const LEFT_RUNNING = `Tool is running as a background task with task id: ${TASK}\nTask Description: ${COMMAND}`;
@@ -42,7 +46,7 @@ function endsOf(scene: ReconnectScene, row: string): readonly JsonRecord[] {
 }
 
 /** What a row said of itself while it was shown: each summary Desktop was given for it, in order. */
-function saidOf(scene: ReconnectScene, row: string): readonly unknown[] {
+function saidOf(scene: Pick<ReconnectScene, "emitted">, row: string): readonly unknown[] {
   return scene.emitted
     .filter((line) => line.subtype === "task_progress" && line.task_id === row)
     .map((line) => line.summary);
@@ -125,6 +129,19 @@ function callsLeftOf(scene: ReconnectScene, row: string): readonly unknown[] {
     .map((line) => line.tool_use_id);
 }
 
+/** What Desktop is answered when it asks whether the row of `toolUseId` is in the background. */
+async function backgroundingOf(
+  scene: ReconnectScene,
+  requestId: string,
+  toolUseId: string,
+): Promise<unknown> {
+  const request = wireObject([
+    ["subtype", "background_tasks"],
+    ["tool_use_id", toolUseId],
+  ]);
+  return recordField(recordField(await scene.control(requestId, request), "response"), "response");
+}
+
 /**
  * The conversation goes on in a second `agy`, whose turn is open on a call of the same id. Desktop is shown that call
  * under the id itself, or under one of its own where it still holds a carried row under the id (`openCall`).
@@ -144,6 +161,7 @@ async function reopened(scene: ReconnectScene): Promise<LaunchWitness> {
 
 export {
   backgroundedCall,
+  backgroundingOf,
   CARRIED_TEST_MS,
   callsLeftOf,
   endsOf,
@@ -154,6 +172,7 @@ export {
   recordedRows,
   reopened,
   rowsShownFor,
+  SETTLE_MS,
   saidOf,
   shownTimes,
   TASK,

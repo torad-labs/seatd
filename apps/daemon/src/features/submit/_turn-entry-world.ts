@@ -1,12 +1,13 @@
+import { createManualClock, type ManualClock } from "@seatd/host/manual-clock.memory";
 import type { InputBox } from "#kernel/input-box.ts";
-import { createManualClock, type ManualClock } from "#kernel/manual-clock.memory.ts";
 import { err, ok, type Result } from "#kernel/result.ts";
-import type { SeatName } from "#kernel/seat-name.ts";
-import { limits, PASTE_END, PASTE_START, START_MS, seat } from "./_submit-world.ts";
+import type { SeatGone, SeatName } from "#kernel/seat-name.ts";
+import { ENTER, limits, PASTE_END, PASTE_START, START_MS, seat } from "./_submit-world.ts";
+import { DEL } from "./_turn-entry-fixtures.ts";
 import { readInputLine } from "./input-line.policy.ts";
 import { createScreenObserverMemory, type ScreenObserverMemory } from "./screen-observer.memory.ts";
 import { createSeatKeyboardMemory, type SeatKeyboardMemory } from "./seat-keyboard.memory.ts";
-import type { InputCells, SeatGone } from "./submit.types.ts";
+import type { InputCells } from "./submit.types.ts";
 import { createTurnEntryService, type TurnEntryService } from "./turn-entry.service.ts";
 import type { EntryView } from "./turn-entry.types.ts";
 import type { TurnScreen } from "./turn-screen.port.ts";
@@ -17,8 +18,6 @@ const BOX_ROWS = 7;
 const RULE = "─".repeat(BOX_WIDTH);
 const PLACEHOLDER_ROW = '❯ Try "edit <filepath> to..."';
 const PROMPT_WIDTH = 2;
-const DEL = "\u007f";
-const ENTER = "\r";
 /** Claude Code's fold rule (PromptInput.tsx): more than 800 code units, or more than 2 newlines. */
 const FOLD_CHARS = 800;
 const FOLD_NEWLINES = 2;
@@ -74,10 +73,6 @@ function cellsOf(rows: readonly string[]): InputCells {
   );
 }
 
-function newlinesIn(text: string): number {
-  return text.split("\n").length - 1;
-}
-
 /** What a paste puts in the box: the text, or Claude Code's marker for a paste past its fold rule. */
 function pastedAs(
   text: string,
@@ -109,7 +104,6 @@ function erased(buffer: string, presses: number): string {
 function turnScreenOf(screen: ScreenObserverMemory, view: () => EntryView): TurnScreen {
   return {
     ...screen,
-    readInputLine: (target: SeatName) => screen.readInputLine(target),
     readEntryView: (target: SeatName): Result<EntryView, SeatGone> => {
       if (!screen.readHash(target).ok) {
         return err({ kind: "seatGone", seat: target });
@@ -117,6 +111,10 @@ function turnScreenOf(screen: ScreenObserverMemory, view: () => EntryView): Turn
       return ok(view());
     },
   };
+}
+
+export function newlinesIn(text: string): number {
+  return text.split("\n").length - 1;
 }
 
 export interface ClaudeWorld {
@@ -151,7 +149,7 @@ export function claudeWorld(
     afterKeys?(keys: string): void;
   } = {},
 ): ClaudeWorld {
-  const clock = createManualClock({ startMs: START_MS });
+  const clock = createManualClock(START_MS);
   const keyboard = createSeatKeyboardMemory();
   const screen = createScreenObserverMemory();
   const turns: string[] = [];

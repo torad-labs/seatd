@@ -1,7 +1,14 @@
 import { expect, setDefaultTimeout, test } from "bun:test";
 import type { ProcessFacts, Read } from "@seatd/host/process-facts.port";
-import { parseSeatName } from "#kernel/seat-name.ts";
-import { endAll, hostFacts, programArgv, type Started, sessionScopesOf, startIn } from "./_session-worlds.ts";
+import {
+  endAll,
+  hostFacts,
+  launchOf,
+  programArgv,
+  type Started,
+  sessionScopesOf,
+  startIn,
+} from "./_session-worlds.ts";
 
 /*
  * A stop holds the daemon for one look at a time: between every two readings of the user's processes, one per look,
@@ -51,14 +58,7 @@ test("a stop of a scope whose processes ignore its hangup lets the loop turn bet
   const seen = { turns, atLooks };
   try {
     const scopes = sessionScopesOf(`/tmp/seatd-stop-turns-${crypto.randomUUID()}`, watched(hostFacts, seen));
-    const seat = parseSeatName("stop-turns");
-    if (!seat.ok) {
-      throw new Error("bad seat name stop-turns");
-    }
-    const launch = scopes.prepare(seat.value, {});
-    if (launch === undefined) {
-      throw new Error("no launch for stop-turns");
-    }
+    const launch = launchOf(scopes, "stop-turns");
     await startIn(started, { launch, argv: programArgv({ kind: "ignoresStop" }) });
     countTurns(turns);
     expect(await scopes.stop(launch.scope)).toBe("stopped");

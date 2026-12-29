@@ -19,7 +19,7 @@ import { acceptSwitch } from "./_pipe-switch-scene.ts";
 
 /*
  * A model switch to another program while the running one has background commands or subagents, which would end with
- * it (32-pipe-seats.md section 2.1): the person is asked, on every route, and nothing ends unless they say so.
+ * it: the person is asked, on every route, and nothing ends unless they say so.
  */
 
 const SERVER = { id: "bg-1", words: "bun run dev" };

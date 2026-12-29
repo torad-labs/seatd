@@ -1,14 +1,10 @@
+import { messageOf } from "@seatd/protocol/thrown-error";
 import type { JsonRecord, TurnUsage } from "./acp.types.ts";
 import { DEFAULT_CONTEXT_WINDOW } from "./acp-args.policy.ts";
 import type { ContextMcpTool, MemoryFileText } from "./acp-context.types.ts";
-import {
-  briefedToolsOf,
-  contextBaselineOf,
-  contextSizeOf,
-  contextUsageResponse,
-} from "./acp-context-usage.policy.ts";
+import { briefedToolsOf, contextBaselineOf, contextUsageResponse } from "./acp-context-usage.policy.ts";
+import { contextSizeOf } from "./acp-control.policy.ts";
 import { controlError } from "./acp-control-frames.policy.ts";
-import { describeError } from "./acp-error.policy.ts";
 import { stringField } from "./acp-json.policy.ts";
 import { readSessionMcpStatus } from "./acp-mcp-status.service.ts";
 import type { LiveSession } from "./acp-open.service.ts";
@@ -107,7 +103,7 @@ async function ensureBaseline(state: AcpSessionState, live: LiveSession): Promis
  * alone, and `agy`'s own servers stay inside the first row.
  */
 async function contextMcpToolsOf(state: AcpSessionState): Promise<readonly ContextMcpTool[]> {
-  const { rows } = await readSessionMcpStatus(state);
+  const rows = await readSessionMcpStatus(state);
   const handed = rows.filter(
     (row) => row.scope !== "user" && row.status === "connected" && row.transport === "sdk",
   );
@@ -124,7 +120,7 @@ async function ruleFilesOf(state: AcpSessionState): Promise<readonly MemoryFileT
     return [];
   }
   return await state.deps.readAgyRuleFiles().catch((error: unknown) => {
-    state.deps.log(`seatd-pipe: could not read agy rule files: ${describeError(error)}`);
+    state.deps.log(`seatd-pipe: could not read agy rule files: ${messageOf(error)}`);
     return [];
   });
 }
@@ -138,7 +134,7 @@ async function keepFirstTurnBaseline(state: AcpSessionState, live: LiveSession):
     return;
   }
   await ensureBaseline(state, live).catch((error: unknown): void => {
-    state.deps.log(`seatd-pipe: could not measure first-turn context baseline: ${describeError(error)}`);
+    state.deps.log(`seatd-pipe: could not measure first-turn context baseline: ${messageOf(error)}`);
   });
 }
 
@@ -150,18 +146,18 @@ async function loadClaudeMemory(state: AcpSessionState): Promise<void> {
   try {
     state.context.claudeMemory = await state.deps.readClaudeMemory();
   } catch (error: unknown) {
-    state.deps.log(`seatd-pipe: could not read Claude memory files: ${describeError(error)}`);
+    state.deps.log(`seatd-pipe: could not read Claude memory files: ${messageOf(error)}`);
   }
 }
 
-/** Reads what the answer needs: the baseline, the size when no update gave it yet, the catalog and rule files. */
+/** Reads what the answer needs: the baseline, and the size when no update gave it yet. */
 async function refreshContext(state: AcpSessionState, live: LiveSession): Promise<void> {
   await ensureBaseline(state, live).catch((error: unknown): void => {
-    state.deps.log(`seatd-pipe: could not measure context baseline: ${describeError(error)}`);
+    state.deps.log(`seatd-pipe: could not measure context baseline: ${messageOf(error)}`);
   });
   if (contextUsedOf(state) === undefined) {
     const usage = await state.deps.readAgyUsage?.(live.agySessionId).catch((error: unknown) => {
-      state.deps.log(`seatd-pipe: could not read agy context usage: ${describeError(error)}`);
+      state.deps.log(`seatd-pipe: could not read agy context usage: ${messageOf(error)}`);
     });
     if (usage !== undefined) {
       noteContextSize(state, usage);
@@ -182,7 +178,7 @@ async function writeContextUsage(
   }
   // What agy has written of the transcript is read first, so the size answered is its latest.
   await state.wakeup?.reconcileNow().catch((error: unknown): void => {
-    state.deps.log(`seatd-pipe: could not reconcile before get_context_usage: ${describeError(error)}`);
+    state.deps.log(`seatd-pipe: could not reconcile before get_context_usage: ${messageOf(error)}`);
   });
   if (state.isClosed) {
     return;

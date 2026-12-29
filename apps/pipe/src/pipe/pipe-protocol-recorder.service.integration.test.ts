@@ -1,6 +1,5 @@
 import { describe, expect, test } from "bun:test";
 import type { RecordedProtocolLine } from "@seatd/protocol/pipe-recording";
-import { pipeBindings } from "../composition/pipe-bindings.ts";
 import { asDesktop } from "./_pipe-desktop.ts";
 import { hostDeps } from "./_pipe-host.ts";
 import { CALLER_ENV, inScene, PROGRAM, PROGRAM_ARGS, SCOPE, SEAT, until } from "./_pipe-scene.ts";
@@ -85,7 +84,7 @@ async function runDesktopTeeCapture(collector: ReturnType<typeof recordCollector
   let exitCode = -1;
 
   await inScene({}, async ({ daemon, host, deps }) => {
-    const desktop = asDesktop(deps, { session: DESKTOP_SESSION, bridge: pipeBindings.process.desktop });
+    const desktop = asDesktop(deps, { session: DESKTOP_SESSION });
     const runDeps = { ...desktop.deps, appendRecordLine: collector.appendRecordLine, now: collector.now };
     host.onStart((proc) => proc.moveTo(SCOPE));
     const running = runPipe(

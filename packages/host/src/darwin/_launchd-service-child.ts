@@ -1,4 +1,5 @@
 import type { ManagerMessage } from "../host-service.memory.ts";
+import { messageOf } from "../thrown-error.ts";
 import { createLaunchdService } from "./launchd-service.adapter.ts";
 import { alarm } from "./libsystem.ts";
 
@@ -44,17 +45,10 @@ async function answer(asked: Asked): Promise<void> {
   process.send?.({ call, isOk: result.ok, told: context.told });
 }
 
-function errorDetailOf(error: unknown): string {
-  if (error instanceof Error) {
-    return error.message;
-  }
-  return String(error);
-}
-
 process.on("message", (asked: Asked) => {
   void answer(asked).catch((error: unknown): void => {
     context.current = undefined;
-    process.stderr.write(`launchd-service-child failed: ${errorDetailOf(error)}\n`);
+    process.stderr.write(`launchd-service-child failed: ${messageOf(error)}\n`);
     if (asked.holdMs === undefined) {
       process.send?.({ call: asked.call ?? "ready", isOk: false, told: context.told });
     }

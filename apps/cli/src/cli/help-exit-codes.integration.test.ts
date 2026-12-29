@@ -44,5 +44,6 @@ describe("a page's exit codes are the ones its handler ends with", () => {
       const isThree = codesOnPage(command).includes(EXIT_CODE.unknown);
       expect({ command, isThree }).toEqual({ command, isThree: false });
     }
+    expect(codesOnPage("submitDraft")).toContain(EXIT_CODE.unknown);
   });
 });

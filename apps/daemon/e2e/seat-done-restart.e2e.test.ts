@@ -1,6 +1,6 @@
 import { createSeatdClient } from "@seatd/client/seatd-client";
 import { afterEach, expect, setDefaultTimeout, test } from "@seatd/host/_seated-tests";
-import { awaitSeatGone, awaitValue } from "./_awaits.ts";
+import { awaitAlive, awaitValue } from "./_awaits.ts";
 import { createCleanups } from "./_cleanups.ts";
 import { drive, unwrap } from "./_harness.ts";
 import { memoryHolder, memoryHolderRig, SEAT, terminalOf } from "./_memory-holder-rig.ts";
@@ -51,7 +51,7 @@ test("after a crash between Done and stop, takeover stops only the completed run
   const second = await bootOver(home, holder);
   await awaitValue(second, () => terminal.signals.at(0), { what: "the taken-over run's stop" });
   terminal.end({ code: undefined, signal: "SIGTERM" });
-  await awaitSeatGone(second, SEAT, { what: `${SEAT} stopped after its recorded Done` });
+  await awaitAlive(second, SEAT, { isAlive: false });
   expect(unwrap(await second.host.result({ seat: SEAT, episode: spawned.episode }))).toMatchObject({
     state: "done",
     result: RESULT,

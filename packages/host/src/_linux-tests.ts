@@ -2,10 +2,9 @@ import { expect as bunExpect, setDefaultTimeout as bunSetDefaultTimeout } from "
 import { type Registrars, testsFor } from "./_platform-tests.ts";
 
 /*
- * bun:test's `describe`, `test` and hooks for a test of a Linux fact or adapter (systemd scopes and caps, cgroup files,
- * /proc, sd_notify, the abstract-name lease, the syscall proof): as bun:test's own on Linux, and registering nothing
- * on any other platform, never a skip. A file takes them from here in place of bun:test's
- * (.dev/plans/macos-support, milestone 08, class B).
+ * bun:test's `describe`, `test` and hooks for a test of a Linux fact or adapter (systemd scopes and caps, cgroup
+ * files, /proc, sd_notify, the abstract-name lease, the syscall proof): as bun:test's own on Linux, and registering
+ * nothing on any other platform, never a skip. A file takes them from here in place of bun:test's.
  */
 
 const onLinux = testsFor("linux");

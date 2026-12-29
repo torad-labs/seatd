@@ -1,13 +1,11 @@
 import { expect, test } from "bun:test";
-import { CLI_VARIABLE } from "@seatd/client/fleet-root";
 import { createSeatdClient } from "@seatd/client/seatd-client";
-import { isJsonObjectValue } from "@seatd/protocol/field-readers";
 import { FLEET_CAPABILITY } from "@seatd/protocol/fleet";
-import { encodeFrame, FrameDecoder } from "@seatd/protocol/frame-codec";
-import type { JsonObject } from "@seatd/protocol/json-value.types";
+import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
 import { EXIT_CODE } from "../cli/exit-codes.policy.ts";
-import { PLAIN_LOOKS } from "../style/look.policy.ts";
+import { PLAIN_LOOKS } from "../style/_plain-look.ts";
 import { isolated, newRoot, TOKEN } from "./_attach-run-fixtures.ts";
+import { startDaemon } from "./_inspect-daemon.ts";
 import { followFleet } from "./fleet-watch.service.ts";
 import type { WaitClock } from "./wait-wake.service.ts";
 
@@ -17,10 +15,6 @@ import type { WaitClock } from "./wait-wake.service.ts";
  * it when it chooses, so the test reads the waits themselves and nothing here depends on how long anything took.
  */
 
-const HELLO: JsonObject = {
-  ok: true,
-  result: { authenticated: true, protocolVersion: 1, capabilities: [FLEET_CAPABILITY], writeEnc: ["latin1"] },
-};
 const REFRESH_MS = 250;
 const SECOND_TRY_MS = 500;
 const THIRD_TRY_MS = 1000;
@@ -47,38 +41,13 @@ function handedClock(): { readonly clock: WaitClock; asked(): Promise<number>; e
   };
 }
 
-/** The handshake's answer to a token, and to anything else a snapshot of a cursor the number of reads gives. */
-function answerTo(request: JsonObject, reads: number): JsonObject {
-  if (typeof request.token === "string") {
-    return HELLO;
-  }
-  return { ok: true, result: { cursor: `boot:${reads}`, isReset: false, seats: [], tasks: [], events: [] } };
-}
-
-/** A daemon on the root's socket that answers every read of the fleet with a snapshot of a new cursor. */
+/** A daemon on the root's socket that answers every read of the fleet with an empty snapshot. */
 function daemonAt(root: string): () => void {
-  let reads = 0;
-  const server = Bun.listen<FrameDecoder>({
-    unix: `${root}/seatd.sock`,
-    socket: {
-      binaryType: "uint8array",
-      open(socket: Bun.Socket<FrameDecoder>): void {
-        socket.data = new FrameDecoder();
-      },
-      data(socket: Bun.Socket<FrameDecoder>, chunk: Uint8Array): void {
-        for (const frame of socket.data.push(chunk).frames) {
-          if (frame.kind === "payload" && isJsonObjectValue(frame.payload)) {
-            reads += 1;
-            const encoded = encodeFrame(answerTo(frame.payload, reads));
-            if (encoded.ok) {
-              socket.write(encoded.value);
-            }
-          }
-        }
-      },
-    },
-  });
-  return (): void => server.stop(true);
+  const snapshot = { cursor: "boot:1", isReset: false, seats: [], tasks: [], events: [] };
+  return startDaemon(
+    { ok: true, result: snapshot },
+    { root, verb: "fleet", capabilities: [FLEET_CAPABILITY] },
+  ).stop;
 }
 
 test(
@@ -126,7 +95,7 @@ test(
     await next(goAway);
     // Past its last wait the watch cannot reach a daemon, and a credential of another kind is what ends it then.
     waits.push(await asked());
-    env[CLI_VARIABLE.attachToken.current] = TOKEN;
+    env[SEATD_VARIABLE.attachToken.current] = TOKEN;
     end();
 
     const live = [REFRESH_MS, REFRESH_MS, REFRESH_MS];

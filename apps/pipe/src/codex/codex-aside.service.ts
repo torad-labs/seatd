@@ -1,12 +1,13 @@
-import type { JsonRecord, TranscriptStore } from "../acp/acp.types.ts";
+import { messageOf } from "@seatd/protocol/thrown-error";
+import type { JsonRecord } from "../acp/acp.types.ts";
 import {
   type AsideSession,
   answerAsideQuestion,
   answerAsideTitle,
 } from "../acp/acp-aside-answers.service.ts";
 import { controlError } from "../acp/acp-control-frames.policy.ts";
-import { describeError } from "../acp/acp-error.policy.ts";
 import { recordField, stringField } from "../acp/acp-json.policy.ts";
+import { sessionTranscriptOf } from "../acp/acp-session-commands.service.ts";
 import type { CodexAsked, CodexConnection, CodexState } from "./codex.types.ts";
 import { codexRosterFrom, greetCodex } from "./codex-greeting.service.ts";
 import { noticeDecisionOf } from "./codex-notifications.policy.ts";
@@ -22,16 +23,6 @@ import { turnEndOf, turnOutcomeOf } from "./codex-turn-outcomes.policy.ts";
  */
 
 const NO_TOOLS = "Answer from what you were told: nobody can be asked here.";
-
-/** The session's transcript, with a Codex open or none. */
-function codexTranscriptOf(state: CodexState): {
-  readonly sessionId: string;
-  readonly transcript: TranscriptStore;
-} {
-  const { live } = state;
-  const sessionId = live?.sessionId ?? state.resumeSessionId ?? state.earlySessionId;
-  return { sessionId, transcript: live?.transcript ?? state.deps.openTranscript(sessionId) };
-}
 
 /** Throws with why the turn Codex says is over, in `told`, ended without an answer. */
 function failUnlessDone(told: JsonRecord): void {
@@ -124,7 +115,7 @@ function asideOf(state: CodexState): AsideSession {
   return {
     agent: "codex",
     answer: (words: string): Promise<string> => answerAside(state, words),
-    transcript: () => codexTranscriptOf(state),
+    transcript: () => sessionTranscriptOf(state),
     reply: (line: JsonRecord): void => {
       if (!state.isDesktopInputClosed) {
         state.deps.writeLine(line);
@@ -136,7 +127,7 @@ function asideOf(state: CodexState): AsideSession {
 /** Answers `requestId` when `answered` fails, as it does when Codex could not be started or gave no answer. */
 function answerWhenDone(state: CodexState, requestId: string, answered: Promise<void>): void {
   void answered.catch((error: unknown): void => {
-    asideOf(state).reply(controlError(requestId, describeError(error)));
+    asideOf(state).reply(controlError(requestId, messageOf(error)));
   });
 }
 
@@ -155,4 +146,4 @@ function closeAsides(state: CodexState): void {
   }
 }
 
-export { answerCodexSideQuestion, closeAsides, codexTranscriptOf, writeCodexGeneratedTitle };
+export { answerCodexSideQuestion, closeAsides, writeCodexGeneratedTitle };

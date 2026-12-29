@@ -1,14 +1,14 @@
-import { carriedLabelOf, GONE_SUMMARY } from "./acp-carried-launches.policy.ts";
+import { messageOf } from "@seatd/protocol/thrown-error";
+import { carriedLabelOf, GONE_SUMMARY, unresolvedWordsOf } from "./acp-carried-launches.policy.ts";
 import {
   backgroundTasksChangedFrame,
   taskNotificationFrame,
   taskProgressFrame,
   taskStartedFrame,
 } from "./acp-control-frames.policy.ts";
-import { describeError } from "./acp-error.policy.ts";
 import type { FrameContext } from "./acp-frames.policy.ts";
 import type { TaskEnding } from "./acp-interaction-work.types.ts";
-import type { CarriedFound, CarriedLaunches, CarriedRow } from "./acp-session-deps.types.ts";
+import type { CarriedLaunches, CarriedRow, CarriedState } from "./acp-session-deps.types.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
 import type { ActiveTaskSummary } from "./acp-task.types.ts";
 
@@ -96,7 +96,7 @@ function relist(state: AcpSessionState): void {
   const schedules: ActiveTaskSummary[] = (state.ownedSchedules?.active() ?? []).map((task) => ({
     taskId: task.id,
     taskType: "local_bash",
-    description: task.description ?? "Scheduled wakeup",
+    description: task.description,
   }));
   const carried = state.deps.carriedLaunches?.listed() ?? [];
   state.deps.writeLine(backgroundTasksChangedFrame(contextOf(state), [...schedules, ...carried]));
@@ -180,11 +180,6 @@ function endRow(state: AcpSessionState, port: CarriedLaunches, row: CarriedRow):
   return true;
 }
 
-/** Whether a row not ended just now is still one Desktop is shown: the session is open, and nothing ended the row. */
-function isShownStill(state: AcpSessionState, view: CarriedView): boolean {
-  return !(view.isEnded || state.isClosed);
-}
-
 /**
  * Watches the row's command, signalling nothing, and ends the row when the command is seen gone. The watch is begun
  * by `begin`: on the reading that found the command running. A row whose record does not let it be ended then
@@ -213,12 +208,12 @@ function watchRow(
         // A Stop being made watches the same command, or one made has seen it gone and answered: what it answers
         // decides the words of the row's end, and the watch adds none.
         view.isSeenGone = true;
-      } else if (isGone && !endRow(state, port, row) && isShownStill(state, view)) {
-        sayUnresolved(state, row, UNENDED_WORDS);
+      } else if (isGone && !endRow(state, port, row) && !(view.isEnded || state.isClosed)) {
+        sayUnresolved(state, row, unresolvedWordsOf("unverified"));
       }
     })
     .catch((error: unknown): void => {
-      state.deps.log(`seatd-pipe: a carried command's end could not be watched (${describeError(error)})`);
+      state.deps.log(`seatd-pipe: a carried command's end could not be watched (${messageOf(error)})`);
     });
 }
 
@@ -235,20 +230,17 @@ function sayUnresolved(state: AcpSessionState, row: CarriedRow, words: string): 
   );
 }
 
-/** What is said of a command found gone whose row's record does not let the row be ended. */
-const UNENDED_WORDS = "State unknown: it could not be verified whether this command still runs.";
-
 /** Shows the row under the id it had, a task's row as the row of the call it was left of, as what was found. */
 function draw(
   state: AcpSessionState,
   port: CarriedLaunches,
-  shown: { readonly row: CarriedRow; readonly found: CarriedFound },
+  shown: {
+    readonly row: CarriedRow;
+    readonly found: CarriedState;
+    begin(): Promise<boolean> | undefined;
+  },
 ): void {
-  const { row } = shown;
-  const found = shown.found.state;
-  if (found === undefined) {
-    return;
-  }
+  const { row, found } = shown;
   const view = viewOf(state, row.rowId);
   view.isShown = true;
   // A task's row names the call it was left of again: a translator started since holds no memory of the row.
@@ -273,11 +265,11 @@ function draw(
   }
   port.list({ taskId: row.rowId, taskType: row.taskType, description: descriptionOf(row) });
   if (found.kind === "gone") {
-    sayUnresolved(state, row, UNENDED_WORDS);
+    sayUnresolved(state, row, unresolvedWordsOf("unverified"));
   } else if (found.kind === "unresolved") {
     sayUnresolved(state, row, found.words);
   } else {
-    watchRow(state, port, { row, begin: () => shown.found.watch() });
+    watchRow(state, port, shown);
   }
 }
 
@@ -321,7 +313,7 @@ async function showCarriedRows(state: AcpSessionState): Promise<void> {
       const row = held.get(found.rowId);
       if (row !== undefined && found.state !== undefined && isDueOn(state, row.rowId, generation)) {
         viewOf(state, row.rowId).shownOn = generation;
-        draw(state, port, { row, found });
+        draw(state, port, { row, found: found.state, begin: () => found.watch() });
         hasShown = true;
       }
     }

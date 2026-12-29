@@ -2,14 +2,12 @@ import { afterEach, describe, expect, test } from "@seatd/host/_seated-tests";
 import { CAPACITY_WAIT_VERB } from "@seatd/protocol/verb-capacity-wait";
 import {
   bootWithWorkDir,
-  type CliRun,
-  childEnvironment,
   EXIT_FAILED,
   EXIT_NOT_CONFIRMED,
-  SEATD_ENTRY,
   seatd,
   seatdAt,
   seatdDriven,
+  startSeatd,
 } from "./_cli.ts";
 import { createFleetWorld, type FleetDaemon, SLOW_TEST_TIMEOUT_MS } from "./_fleet.ts";
 import { drive, scriptOf, unwrap } from "./_harness.ts";
@@ -44,28 +42,6 @@ const QUIESCED_LINE =
 /** The line a caller released at a ceiling of one prints once the one seat ended. */
 const RELEASED_LINE =
   '{"ok":true,"command":"wait","result":{"capacity":{"state":"available","occupied":0,"survivors":0,"maxSeats":1,"waited":true}}}';
-
-/** A `seatd` run under way: what it prints when it ends, and a way to kill it first. */
-interface RunningCli {
-  kill(): void;
-  readonly run: Promise<CliRun>;
-}
-
-/** A `seatd` run as its own process that the test can kill, as a program that waits and is killed would be. */
-function startCli(daemon: FleetDaemon, args: readonly string[]): RunningCli {
-  const child = Bun.spawn([process.execPath, SEATD_ENTRY, ...args], {
-    env: childEnvironment({ env: Object.entries(daemon.root.config.seatEnv) }, daemon.home.rootDir),
-    stdin: "ignore",
-    stdout: "pipe",
-    stderr: "pipe",
-  });
-  const run = Promise.all([
-    child.exited,
-    new Response(child.stdout).text(),
-    new Response(child.stderr).text(),
-  ]).then(([exitCode, stdout, stderr]) => ({ exitCode, stdout, stderr }));
-  return { kill: (): void => child.kill("SIGKILL"), run };
-}
 
 /** How many callers the daemon holds for a slot now, by a look that holds no one. */
 async function heldNow(daemon: FleetDaemon): Promise<number> {
@@ -113,9 +89,9 @@ describe("a caller at the ceiling", () => {
       // Two processes, so the second's arrival and the seat's end interleave as they happen to: this proves both
       // callers are answered, not which turn the end fell in. That a seat ending in any turn of an arrival is never
       // missed is proven turn by turn in `seats-capacity-wait.test.ts`, "a seat that ends while a caller arrives".
-      const first = startCli(daemon, WAIT_CAPACITY);
+      const first = startSeatd(daemon, WAIT_CAPACITY);
       await untilHeld(daemon, 1);
-      const second = startCli(daemon, WAIT_CAPACITY);
+      const second = startSeatd(daemon, WAIT_CAPACITY);
       await stopSeat(daemon, SEAT);
       const [firstRun, secondRun] = await Promise.all([first.run, second.run]);
       expect({ code: firstRun.exitCode, out: firstRun.stdout.trim() }).toEqual({
@@ -141,7 +117,7 @@ describe("a caller at the ceiling that does not get a slot", () => {
     "whose program is killed is let go: the daemon holds nothing for it, and the seat's end answers no one",
     async () => {
       const { daemon } = await fullDaemon();
-      const waiting = startCli(daemon, WAIT_CAPACITY);
+      const waiting = startSeatd(daemon, WAIT_CAPACITY);
       await untilHeld(daemon, 1);
       waiting.kill();
       expect((await waiting.run).stdout).toBe("");
@@ -201,7 +177,7 @@ describe("a daemon that cannot answer", () => {
     "that goes away while a caller waits is DAEMON_LOST, and so is one that is gone when a caller starts",
     async () => {
       const { daemon } = await fullDaemon();
-      const waiting = startCli(daemon, WAIT_CAPACITY);
+      const waiting = startSeatd(daemon, WAIT_CAPACITY);
       await untilHeld(daemon, 1);
       await daemon.stop();
       const lost = await waiting.run;
@@ -220,7 +196,7 @@ describe("a caller at the ceiling when the daemon quiesces", () => {
     "is answered QUIESCED at once, does not hold the quiesce, and a caller after it is answered QUIESCED too",
     async () => {
       const { daemon } = await fullDaemon();
-      const waiting = startCli(daemon, WAIT_CAPACITY);
+      const waiting = startSeatd(daemon, WAIT_CAPACITY);
       await untilHeld(daemon, 1);
       const startedAt = daemon.root.clock.now();
       const quiet = unwrap(await drive(daemon.root, daemon.host.quiesce()));

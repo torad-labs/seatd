@@ -1,7 +1,7 @@
+import { messageOf } from "@seatd/protocol/thrown-error";
 import type { Output } from "../cli/cli-environment.types.ts";
 import { isClosedIoError } from "../cli/closed-io.policy.ts";
 import { runAttach } from "../commands/attach.handler.ts";
-import { detailOf } from "../session/attach-end.policy.ts";
 import { toned } from "../style/paint.policy.ts";
 import type { Line } from "../style/rich-line.types.ts";
 import type { TopView } from "./top-frame.types.ts";
@@ -19,7 +19,7 @@ import { shownSeats, topBlock } from "./top-view.policy.ts";
  * writes to a seat: the only verbs it sends read.
  */
 
-const READ_ONLY = { isRawTransport: false, isSafeRender: false, isReadOnly: true } as const;
+const READ_ONLY = { isSafeRender: false, isReadOnly: true } as const;
 /** The view's exit when its terminal refuses a drawing: what an attach whose terminal went away exits with. */
 const EXIT_SCREEN_FAILED = 1;
 
@@ -56,7 +56,7 @@ function failView(run: TopRun, live: Live, error: unknown): void {
     live.end(EXIT_SCREEN_FAILED);
     return;
   }
-  live.lost = `view update failed: ${detailOf(error)}`;
+  live.lost = `view update failed: ${messageOf(error)}`;
   try {
     draw(run, live);
   } catch (drawError: unknown) {

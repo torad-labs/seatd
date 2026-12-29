@@ -1,6 +1,9 @@
+import { isJsonObjectValue } from "@seatd/protocol/field-readers";
+import type { JsonValue } from "@seatd/protocol/json-value.types";
 import type { AbsolutePath } from "#kernel/absolute-path.ts";
 import type { FleetBootOptions, FleetDaemon, FleetWorld } from "./_fleet.ts";
 import { type DaemonHome, drive, unwrap } from "./_harness.ts";
+import { objectOf, textFieldOf } from "./_json-reading.ts";
 
 /**
  * `seatd <command>` as a subprocess over a booted daemon. The CLI runs the way the fleet runs it: its own
@@ -14,6 +17,7 @@ import { type DaemonHome, drive, unwrap } from "./_harness.ts";
  */
 
 const SEATD_ENTRY = Bun.fileURLToPath(new URL("../../cli/src/cli/seatd-entry.ts", import.meta.url));
+const PIPE_ENTRY = Bun.fileURLToPath(new URL("../../pipe/src/main.ts", import.meta.url));
 const ATTACH_ENTRY = Bun.fileURLToPath(new URL("../../cli/src/main.ts", import.meta.url));
 
 /** Variables that would make the CLI act as some other principal than the test intends. */
@@ -40,6 +44,12 @@ interface CliRun {
   readonly exitCode: number;
   readonly stdout: string;
   readonly stderr: string;
+}
+
+/** A subprocess under way: what it will have printed when it ends, and a way to kill it first. */
+interface RunningCli {
+  kill(): void;
+  readonly run: Promise<CliRun>;
 }
 
 interface CliOptions {
@@ -76,29 +86,29 @@ function stdinOf(text: string | undefined): "ignore" | Blob {
   return new Blob([text]);
 }
 
-/** Starts a subprocess and returns what it will have printed when it exits. */
-async function spawnCli(input: {
+/** Starts a subprocess. */
+function spawnCli(input: {
   readonly entry: string;
   readonly args: readonly string[];
   readonly rootDir: string;
   readonly options: CliOptions;
-}): Promise<CliRun> {
+}): RunningCli {
   const child = Bun.spawn([process.execPath, input.entry, ...input.args], {
     env: childEnvironment(input.options, input.rootDir),
     stdin: stdinOf(input.options.stdin),
     stdout: "pipe",
     stderr: "pipe",
   });
-  const [exitCode, stdout, stderr] = await Promise.all([
+  const run = Promise.all([
     child.exited,
     new Response(child.stdout).text(),
     new Response(child.stderr).text(),
-  ]);
-  return { exitCode, stdout, stderr };
+  ]).then(([exitCode, stdout, stderr]) => ({ exitCode, stdout, stderr }));
+  return { kill: (): void => child.kill("SIGKILL"), run };
 }
 
-/** One `seatd` run against the daemon. Use for commands that do not wait on the daemon's clock. */
-function seatd(daemon: FleetDaemon, args: readonly string[], options: CliOptions = {}): Promise<CliRun> {
+/** A `seatd` run against the daemon that the test can kill, as a program that waits and is killed would be. */
+function startSeatd(daemon: FleetDaemon, args: readonly string[], options: CliOptions = {}): RunningCli {
   return spawnCli({
     entry: SEATD_ENTRY,
     args,
@@ -108,6 +118,11 @@ function seatd(daemon: FleetDaemon, args: readonly string[], options: CliOptions
       env: [...Object.entries(daemon.root.config.seatEnv), ...(options.env ?? [])],
     },
   });
+}
+
+/** One `seatd` run against the daemon. Use for commands that do not wait on the daemon's clock. */
+function seatd(daemon: FleetDaemon, args: readonly string[], options: CliOptions = {}): Promise<CliRun> {
+  return startSeatd(daemon, args, options).run;
 }
 
 /** One `seatd` run with the daemon's manual clock driven until the command ends. */
@@ -121,12 +136,12 @@ function seatdDriven(
 
 /** One `seatd` run with no daemon at all: the root is wherever the test says. */
 function seatdAt(rootDir: string, args: readonly string[], options: CliOptions = {}): Promise<CliRun> {
-  return spawnCli({ entry: SEATD_ENTRY, args, rootDir, options });
+  return spawnCli({ entry: SEATD_ENTRY, args, rootDir, options }).run;
 }
 
 /** One `seatd-attach` run with no daemon at all. */
 function seatdAttachAt(rootDir: string, args: readonly string[]): Promise<CliRun> {
-  return spawnCli({ entry: ATTACH_ENTRY, args, rootDir, options: {} });
+  return spawnCli({ entry: ATTACH_ENTRY, args, rootDir, options: {} }).run;
 }
 
 /** What `--json` printed, as parsed and not yet checked: each test says what it expects of it. */
@@ -138,29 +153,11 @@ interface JsonReply {
   readonly reason?: string | undefined;
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function recordOrUndefined(value: unknown): Record<string, unknown> | undefined {
-  if (isRecord(value)) {
+function recordOrUndefined(value: JsonValue | undefined): Record<string, unknown> | undefined {
+  if (isJsonObjectValue(value)) {
     return value;
   }
   return undefined;
-}
-
-function stringOrUndefined(value: unknown): string | undefined {
-  if (typeof value === "string") {
-    return value;
-  }
-  return undefined;
-}
-
-function commandOf(value: unknown): string | null {
-  if (typeof value === "string") {
-    return value;
-  }
-  return null;
 }
 
 /** The one JSON line a `--json` run printed. */
@@ -169,16 +166,13 @@ function jsonOf(run: CliRun): JsonReply {
   if (lines.length !== 1) {
     throw new Error(`expected one JSON line on stdout, got ${lines.length}: ${JSON.stringify(run.stdout)}`);
   }
-  const parsed: unknown = JSON.parse(lines[0] ?? "");
-  if (!isRecord(parsed)) {
-    throw new Error(`the JSON line is not an object: ${lines[0]}`);
-  }
+  const parsed = objectOf(lines[0] ?? "");
   return {
     ok: parsed.ok,
-    command: commandOf(parsed.command),
+    command: textFieldOf(parsed, "command") ?? null,
     result: recordOrUndefined(parsed.result),
-    error: stringOrUndefined(parsed.error),
-    reason: stringOrUndefined(parsed.reason),
+    error: textFieldOf(parsed, "error"),
+    reason: textFieldOf(parsed, "reason"),
   };
 }
 
@@ -258,13 +252,16 @@ export {
   jsonOf,
   LONG_TEST_TIMEOUT_MS,
   NO_DAEMON_ROOT,
+  PIPE_ENTRY,
   providerFlags,
   SEATD_ENTRY,
   seatd,
   seatdAt,
   seatdAttachAt,
   seatdDriven,
+  spawnCli,
   startSeat,
+  startSeatd,
   TOKEN_HEX_LENGTH,
   TOKEN_SHAPE,
 };

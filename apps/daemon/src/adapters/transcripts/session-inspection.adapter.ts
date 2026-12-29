@@ -1,4 +1,3 @@
-import { statSync } from "node:fs";
 import type { SessionInspection } from "@seatd/protocol/verb-session-identity";
 import type { SessionTarget } from "#features/sessions/session-identity.port.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
@@ -14,8 +13,13 @@ import {
   ownerOf,
   type SessionQuery,
 } from "./session-candidates.adapter.ts";
-import { isExpectedFsError } from "./transcript-files.ts";
-import type { ProcessRecordsLayout, SeatProcess, TranscriptLookup } from "./transcript-locator.adapter.ts";
+import { modifiedAtMs } from "./transcript-files.ts";
+import {
+  findTranscriptOfProcess,
+  type ProcessRecordsLayout,
+  type SeatProcess,
+  type TranscriptLookup,
+} from "./transcript-locator.adapter.ts";
 import type { RolloutState } from "./transcript-seats.types.ts";
 
 /** What the process's own record says of the session it runs now, for a layout that keeps a record under each pid. */
@@ -23,17 +27,6 @@ type RecordEvidence =
   | { readonly kind: "named"; readonly sessionId: string }
   | { readonly kind: "no-record"; readonly pid: number }
   | { readonly kind: "no-transcript"; readonly pid: number };
-
-function transcriptExists(path: string): boolean {
-  try {
-    return statSync(path).isFile();
-  } catch (error) {
-    if (isExpectedFsError(error)) {
-      return false;
-    }
-    throw error;
-  }
-}
 
 /**
  * The session the seat's own process records now, and its transcript. The record is read from the process itself,
@@ -50,7 +43,7 @@ function recordEvidenceOf(
 ): RecordEvidence {
   const { layout, lookup, process } = options;
   const harness = harnessProcessOf(state, { layout, lookup, process });
-  const found = state.locator.findTranscriptOfProcess(layout, {
+  const found = findTranscriptOfProcess(layout, {
     homeDir: lookup.homeDir,
     workDir: lookup.workDir,
     process: harness,
@@ -58,7 +51,7 @@ function recordEvidenceOf(
   if (found === undefined) {
     return { kind: "no-record", pid: harness.pid };
   }
-  if (!transcriptExists(found.path)) {
+  if (modifiedAtMs(found.path) === undefined) {
     return { kind: "no-transcript", pid: harness.pid };
   }
   return { kind: "named", sessionId: found.sessionId };

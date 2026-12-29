@@ -11,6 +11,7 @@ import {
   span,
   subscription,
 } from "./_signal-export.ts";
+import { withLedger } from "./_signal-ledger-file.ts";
 import type { ExportGrant } from "./signal-export.policy.ts";
 import { type SampleDelivery, type ScheduledUse, SqliteSignalStore } from "./signal-store.sqlite.ts";
 import { SignalSubscriber } from "./signal-subscriber.service.ts";
@@ -63,15 +64,10 @@ async function exportBoth(path: string, source: TapDeltaSource): Promise<SharedE
   return { grant, committed, pending, after: page.through };
 }
 
-test("a dispute withdraws pending and committed exports across views and reopen", async () => {
-  const directory = Bun.spawnSync(["mktemp", "-d", "/tmp/seatd-export.XXXXXX"]).stdout.toString().trim();
-  if (!directory) {
-    throw new Error("Missing temporary directory");
-  }
-  const path = `${directory}/shared.sqlite`;
-  const reports = [evidence(1, "first", "valid")];
-  const source = feed(reports);
-  try {
+test("a dispute withdraws pending and committed exports across views and reopen", () =>
+  withLedger(async (path) => {
+    const reports = [evidence(1, "first", "valid")];
+    const source = feed(reports);
     const { grant, committed, pending, after } = await exportBoth(path, source);
     reports.push({ ...evidence(2, "first", "error"), causality: [] });
     {
@@ -105,18 +101,10 @@ test("a dispute withdraws pending and committed exports across views and reopen"
     await subscriber.catchUp(delayed);
     expect(subscriber.allocations({ ...query, after: through }).changes).toEqual([]);
     expect(outbox.withdrawals(consumer)).toEqual([{ delivery: committed, allocation }]);
-  } finally {
-    Bun.spawnSync(["rm", "-rf", "--", directory]);
-  }
-});
+  }));
 
-test("restart recovers the original delivery; offline relabeling cannot publish or claim a new use", () => {
-  const directory = Bun.spawnSync(["mktemp", "-d", "/tmp/seatd-export.XXXXXX"]).stdout.toString().trim();
-  if (!directory) {
-    throw new Error("Missing temporary directory");
-  }
-  const path = `${directory}/consumer.sqlite`;
-  try {
+test("restart recovers the original delivery; offline relabeling cannot publish or claim a new use", () =>
+  withLedger((path) => {
     let delivery: string;
     let grant: ExportGrant;
     {
@@ -167,10 +155,7 @@ test("restart recovers the original delivery; offline relabeling cannot publish 
     expect(() => outbox.offline(grant.consumer, delivery, "new", { pass: 1 })).toThrow();
     outbox.acknowledgeWithdrawal(grant.consumer, delivery, "removed");
     expect(outbox.withdrawals(grant.consumer)).toEqual([]);
-  } finally {
-    Bun.spawnSync(["rm", "-rf", "--", directory]);
-  }
-});
+  }));
 
 const experience = {
   producer: "native-reader",

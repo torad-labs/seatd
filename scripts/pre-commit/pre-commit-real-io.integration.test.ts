@@ -25,7 +25,7 @@ describe("the pre-commit hook, with the real tools", () => {
     const files = {
       ...OTHER_FILES,
       "biome.jsonc": await Bun.file(`${REPO}biome.jsonc`).text(),
-      "sgconfig.yml": `ruleDirs: [${REPO}ast-grep/rules]\n`,
+      "sgconfig.yml": `ruleDirs: [${REPO}ast-grep/rules]\nutilDirs: [${REPO}ast-grep/utils]\n`,
     };
     const hook = await runHook(files, {
       stagedBesideApps: [SEAT_SOURCE, "scripts/tool.sh"],

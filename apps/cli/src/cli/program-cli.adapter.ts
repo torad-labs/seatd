@@ -1,5 +1,7 @@
 import { runReviewWorkerCli } from "@seatd/gym/review-worker";
+import { COMPILED_MODULE_ROOT, isMulticallBinary } from "@seatd/protocol/compiled-program";
 import { ownInstall } from "../adapters/host-files/install-folder.adapter.ts";
+import { exitPassingSignals } from "./child-signals.adapter.ts";
 import type { CliEnvironment } from "./cli-environment.types.ts";
 import { type GlobalTake, takeGlobalOptions } from "./global-options.policy.ts";
 import { printFamilyHelp } from "./help-run.service.ts";
@@ -57,15 +59,13 @@ function executableAt(cwd: string): (name: string) => boolean {
   return (name: string): boolean => Bun.which(name, { cwd }) !== null;
 }
 
-declare const SEATD_MULTICALL: boolean | undefined;
-
 /** Source and release both use the coordinator from this tree, never a different install on PATH. */
 function workflowsProgram(): readonly string[] {
-  if (!import.meta.dir.startsWith("/$bunfs/")) {
+  if (!import.meta.dir.startsWith(COMPILED_MODULE_ROOT)) {
     const main = Bun.fileURLToPath(new URL("../../../programs/src/main.ts", import.meta.url));
     return [process.execPath, main];
   }
-  if (typeof SEATD_MULTICALL === "boolean" && SEATD_MULTICALL === true) {
+  if (isMulticallBinary()) {
     return [process.execPath, "workflows"];
   }
   const install = ownInstall();
@@ -238,19 +238,7 @@ async function runProgramCli(
     return await child.exited;
   }
   // Terminating the CLI must also revoke the URL, even without a foreground terminal group.
-  const stop = (): void => {
-    child.kill("SIGTERM");
-  };
-  process.on("SIGINT", stop);
-  process.on("SIGTERM", stop);
-  process.on("SIGHUP", stop);
-  try {
-    return await child.exited;
-  } finally {
-    process.off("SIGINT", stop);
-    process.off("SIGTERM", stop);
-    process.off("SIGHUP", stop);
-  }
+  return await exitPassingSignals(child, "SIGTERM");
 }
 
 export { executableAt, runProgramCli };

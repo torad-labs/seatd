@@ -1,24 +1,20 @@
-import { describeError } from "./pipe-relay-framing.policy.ts";
+import { messageOf } from "@seatd/protocol/thrown-error";
+import { parseJsonRecordLine } from "../acp/acp-json.policy.ts";
+import type { JsonRecord } from "../acp/acp-json.types.ts";
 import { answerOfReply } from "./pipe-start-call.policy.ts";
 import { claimOf, isRecordOf, recordNameOf, type StartClaim } from "./pipe-start-intent.policy.ts";
-import {
-  isSameModel,
-  type JsonObject,
-  parsedObject,
-  pickerFormOf,
-  trimmed,
-} from "./pipe-start-model.policy.ts";
+import { isSameModel, pickerFormOf, trimmed } from "./pipe-start-model.policy.ts";
 import type { Asked } from "./pipe-start-note.policy.ts";
 import type { StartRecordStore } from "./pipe-start-records.port.ts";
 
 /*
  * What the launcher of a session that started another does once that session's launcher says what it started on
- * (docs/architecture.md section 2.1, `pipe-start-intent.policy.ts`): it has Claude Desktop record the model and effort,
- * since Desktop still holds the ones it chose and would start the session on them again after a restart. The
- * session's program is on that model already, so Desktop's `set_model` to it changes no program and stops no turn.
- * The claim is removed once Desktop has answered: until then the session's own launcher keeps it on the model it
- * started on. A session that starts later, from a proposal card or after Desktop held its start, leaves its claim
- * when no call waits for it: the claims are watched for as long as this launcher runs.
+ * (`pipe-start-intent.policy.ts`): it has Claude Desktop record the model and effort, since Desktop still holds
+ * the ones it chose and would start the session on them again after a restart. The session's program is on that
+ * model already, so Desktop's `set_model` to it changes no program and stops no turn. The claim is removed once
+ * Desktop has answered: until then the session's own launcher keeps it on the model it started on. A session that
+ * starts later, from a proposal card or after Desktop held its start, leaves its claim when no call waits for it:
+ * the claims are watched for as long as this launcher runs.
  */
 
 const MANAGEMENT_SERVER = "ccd_session_mgmt";
@@ -48,7 +44,7 @@ interface StartFollow {
   stop(): void;
 }
 
-type DesktopForward = (serverName: string, message: JsonObject) => Promise<JsonObject | undefined>;
+type DesktopForward = (serverName: string, message: JsonRecord) => Promise<JsonRecord | undefined>;
 
 interface StartFollowOptions {
   /** The Desktop session this launcher runs. */
@@ -56,9 +52,8 @@ interface StartFollowOptions {
   readonly store: StartRecordStore | undefined;
   /** Calls one of Desktop's own tools for the launcher itself. */
   readonly forward: DesktopForward;
-  onError?(line: string): void;
-  sleep?(milliseconds: number): Promise<void>;
-  readonly claimWaitMs?: number;
+  onError(line: string): void;
+  sleep(milliseconds: number): Promise<void>;
 }
 
 interface FollowState {
@@ -68,24 +63,6 @@ interface FollowState {
   changed: PromiseWithResolvers<void>;
   unwatch: (() => void) | undefined;
   isStopped: boolean;
-}
-
-/** Runs `step` on the records, answering `otherwise` and saying so when they cannot be used. */
-function onStore<Answer>(
-  state: FollowState,
-  otherwise: Answer,
-  step: (store: StartRecordStore) => Answer,
-): Answer {
-  const { store } = state.options;
-  if (store === undefined) {
-    return otherwise;
-  }
-  try {
-    return step(store);
-  } catch (error: unknown) {
-    state.options.onError?.(`seatd-pipe: the start records could not be used: ${describeError(error)}`);
-    return otherwise;
-  }
 }
 
 /** Has Desktop set `child`'s model or effort, answering why it did not when it did not. */
@@ -146,25 +123,23 @@ async function settle(
   try {
     outcome = await recordOnDesktop(state, claim);
   } catch (error: unknown) {
-    state.options.onError?.(
-      `seatd-pipe: session ${claim.child}'s model was not recorded: ${describeError(error)}`,
-    );
-    outcome = { claim, unrecorded: describeError(error) };
+    state.options.onError(`seatd-pipe: session ${claim.child}'s model was not recorded: ${messageOf(error)}`);
+    outcome = { claim, unrecorded: messageOf(error) };
   }
   if (name !== undefined) {
-    onStore<boolean>(state, false, (store) => store.remove(name));
+    state.options.store?.remove(name);
   }
   return outcome;
 }
 
 /** Reads every claim left for this session, each once, and starts recording it with Desktop. */
 function readClaims(state: FollowState): void {
-  const { hostSession } = state.options;
-  const names = onStore<readonly string[]>(state, [], (store) =>
-    store.names().filter((name) => isRecordOf(name, "claim", hostSession)),
-  );
-  for (const name of names) {
-    const claim = claimOf(onStore<string | undefined>(state, undefined, (store) => store.read(name)) ?? "");
+  const { hostSession, store } = state.options;
+  if (store === undefined) {
+    return;
+  }
+  for (const name of store.names().filter((each) => isRecordOf(each, "claim", hostSession))) {
+    const claim = claimOf(store.read(name) ?? "");
     if (claim !== undefined && claim.asker === hostSession && !state.settled.has(claim.child)) {
       state.settled.set(claim.child, settle(state, name, claim));
     }
@@ -172,27 +147,19 @@ function readClaims(state: FollowState): void {
 }
 
 function watchRecords(state: FollowState): void {
-  state.unwatch ??= onStore<(() => void) | undefined>(state, undefined, (store) =>
-    store.watch((): void => {
-      const { changed } = state;
-      state.changed = Promise.withResolvers<void>();
-      changed.resolve();
-      if (!state.isStopped) {
-        readClaims(state);
-      }
-    }),
-  );
+  state.unwatch ??= state.options.store?.watch((): void => {
+    const { changed } = state;
+    state.changed = Promise.withResolvers<void>();
+    changed.resolve();
+    if (!state.isStopped) {
+      readClaims(state);
+    }
+  });
 }
 
 /** The mark `child`'s launcher leaves after its claim, when its first launch is over. */
 function markOf(state: FollowState, child: string): string | undefined {
-  const mark = recordNameOf("started", child, "first");
-  return onStore<string | undefined>(state, undefined, (store) => store.read(mark));
-}
-
-/** Whether `child`'s first launch is over, by the mark its launcher leaves after its claim. */
-function hasStarted(state: FollowState, child: string): boolean {
-  return markOf(state, child) !== undefined;
+  return state.options.store?.read(recordNameOf("started", child, "first"));
 }
 
 /**
@@ -222,8 +189,7 @@ async function outcomeBy(
     return await settled;
   }
   const pause = Math.min(leftMs, CLAIM_LOOK_MS);
-  const sleep = state.options.sleep ?? ((milliseconds: number): Promise<void> => Bun.sleep(milliseconds));
-  await Promise.race([state.changed.promise, sleep(pause)]);
+  await Promise.race([state.changed.promise, state.options.sleep(pause)]);
   return await outcomeBy(state, child, leftMs - pause);
 }
 
@@ -241,11 +207,11 @@ function createStartFollow(options: StartFollowOptions): StartFollow {
         return undefined;
       }
       watchRecords(state);
-      return await outcomeBy(state, child, options.claimWaitMs ?? CLAIM_WAIT_MS);
+      return await outcomeBy(state, child, CLAIM_WAIT_MS);
     },
-    hasStarted: (child: string): boolean => hasStarted(state, child),
+    hasStarted: (child: string): boolean => markOf(state, child) !== undefined,
     ranOn: (child: string): Asked => {
-      const mark = parsedObject(markOf(state, child) ?? "");
+      const mark = parseJsonRecordLine(markOf(state, child) ?? "");
       return { model: trimmed(mark, "runsOn"), effort: trimmed(mark, "runsAt") };
     },
     watchLater: (): void => {
@@ -261,5 +227,5 @@ function createStartFollow(options: StartFollowOptions): StartFollow {
   };
 }
 
-export type { DesktopForward, StartFollow, StartOutcome };
-export { CLAIM_LOOK_MS, createStartFollow, setOnDesktop };
+export type { DesktopForward, StartFollow };
+export { createStartFollow, setOnDesktop };

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { desktopViewOf } from "./_acp-session-quiet-checks.ts";
+import { viewAtOpsEnd } from "./_acp-session-quiet-checks.ts";
 import { runQuietModel } from "./_acp-session-quiet-model.ts";
 import {
   A_REPLY_AFTER_A_QUEUED_TURN,
@@ -28,9 +28,8 @@ test("an own reply after the steer's read closes the open call even when its wor
     { kind: "reply" },
     { kind: "quiet" },
   ]);
-  const at = found.trace.findIndex((event) => event.kind === "ops_end");
   expect(found.broken).toEqual([]);
-  expect(desktopViewOf(found.trace.slice(0, at)).told).toBe("idle");
+  expect(viewAtOpsEnd(found.trace).told).toBe("idle");
 });
 
 test("agy sends no late copy of a reply its transcript wrote after agy answered the prompt (seed -1526934263, shrunk)", async () => {
@@ -59,9 +58,8 @@ test("a record of the ended turn's words cannot end agy's next turn", async () =
   ] as const;
   for (const [name, ops] of repeats) {
     const open = await runQuietModel(ops);
-    const opsEnd = open.trace.findIndex((event) => event.kind === "ops_end");
     expect(open.broken, name).toEqual([]);
-    expect(desktopViewOf(open.trace.slice(0, opsEnd)).told, name).toBe("running");
+    expect(viewAtOpsEnd(open.trace).told, name).toBe("running");
     const ended = await runQuietModel([...ops, { kind: "user" }]);
     expect(ended.broken, name).toEqual([]);
   }
@@ -77,9 +75,8 @@ test("a fresh reply ends the self-turn once quiet, including after an earlier re
   ] as const;
   for (const [name, ops] of fresh) {
     const found = await runQuietModel(ops);
-    const opsEnd = found.trace.findIndex((event) => event.kind === "ops_end");
     expect(found.broken, name).toEqual([]);
     expect(found.checked, name).toBeGreaterThan(0);
-    expect(desktopViewOf(found.trace.slice(0, opsEnd)).told, name).toBe("idle");
+    expect(viewAtOpsEnd(found.trace).told, name).toBe("idle");
   }
 });

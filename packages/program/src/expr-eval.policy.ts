@@ -1,9 +1,6 @@
 import { evalBinaryMath, evalNumericCmp, scalarOperation } from "./binary-operations.policy.ts";
-import type { EvalScope, Expr, StateValue } from "./expr.policy.ts";
+import { type EvalScope, type Expr, MAX_ARRAY, MAX_EXPR_DEPTH, type StateValue } from "./expr.policy.ts";
 import { isRecord } from "./schema.policy.ts";
-
-const MAX_ARRAY = 256;
-const MAX_EXPR_DEPTH = 32;
 
 function isStateRecord(value: unknown): value is { readonly [key: string]: StateValue } {
   return isRecord(value);

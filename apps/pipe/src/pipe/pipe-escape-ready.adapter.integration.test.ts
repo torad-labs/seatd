@@ -3,7 +3,6 @@ import { writeReadySync } from "../adapters/host-files/pipe-escape-handoff.adapt
 import { hostSignals } from "../composition/platform.ts";
 import { createPipeEscapeDeps } from "./pipe-escape.adapter.ts";
 import type { PipeEscapeDeps } from "./pipe-escape.service.ts";
-import { readyPidOf } from "./pipe-escape-handoff.policy.ts";
 
 /*
  * Two builds of the launcher read each other's ready files: an install replaces the build under a running launcher,
@@ -48,11 +47,7 @@ test("the ready file this build writes is the pid and a newline, which an earlie
   await inFolder(async (ready: string) => {
     const deps = escapeDeps();
     expect(deps.writeReady(ready, process.pid)).toBe(true);
-    const text = await Bun.file(ready).text();
-    expect(text).toBe(`${process.pid}\n`);
-    // An earlier build's launcher reads the file with Number(), as readyPidOf still does.
-    expect(Number(text.trim())).toBe(process.pid);
-    expect(readyPidOf(text)).toBe(process.pid);
+    expect(await Bun.file(ready).text()).toBe(`${process.pid}\n`);
     expect(await namesBeside(ready)).toEqual(["ready", `ready.${process.pid}.start`]);
     const run = defined(deps.readyRun(ready));
     expect(run.start).toBeDefined();

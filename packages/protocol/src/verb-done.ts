@@ -8,7 +8,7 @@ import {
   requireString,
   stringOrUndefined,
 } from "./result-field-readers.ts";
-import type { VerbSpec } from "./verb-spec.ts";
+import { CORE_VERB_ACCESS, type VerbSpec } from "./verb-spec.ts";
 
 /**
  * `done`: a seat ends its own run with a final result. It names no seat: the caller's own seat token is the
@@ -150,27 +150,13 @@ export interface DoneResult {
 
 /** A seat's own Done. Any principal but an attach one reaches the verb; the daemon refuses any but a seat. */
 export const DONE_VERB: VerbSpec<DoneArguments, DoneResult> = {
-  access: {
-    callers: "everyone",
-    attach: "never",
-    web: "control",
-    mode: "shared-service",
-    targetRelations: ["self", "owned-child", "granted"],
-  },
+  access: CORE_VERB_ACCESS.sharedSelf,
   waits: false,
   targetArgument: undefined,
   capability: SEAT_DONE_CAPABILITY,
-  addedCapabilities: [{ capability: SEAT_DONE_CAPABILITY, place: SEAT_DONE_PLACE, optIn: undefined }],
+  addedCapabilities: [{ capability: SEAT_DONE_CAPABILITY, place: SEAT_DONE_PLACE }],
   parseArguments: parseDone,
   readResult: readDoneResult,
 };
 
-export {
-  DONE_RESULT_MAX_BYTES,
-  jsonTextBytes,
-  parseWorkId,
-  resultRefusal,
-  SEAT_DONE_CAPABILITY,
-  WORK_ID_MAX_BYTES,
-  workIdRefusal,
-};
+export { DONE_RESULT_MAX_BYTES, parseWorkId, resultRefusal, SEAT_DONE_CAPABILITY, WORK_ID_MAX_BYTES };

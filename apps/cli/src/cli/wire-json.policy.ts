@@ -1,7 +1,7 @@
 import { changedScopeFields } from "@seatd/protocol/changed-scope";
 import { isolationFields } from "@seatd/protocol/isolation-summary";
 import type { JsonObject, JsonValue } from "@seatd/protocol/json-value.types";
-import { classificationWireOf } from "@seatd/protocol/seat-classification";
+import { presentClassificationFields } from "@seatd/protocol/seat-classification";
 import type { SeatLaunchSection } from "@seatd/protocol/seat-launch";
 import { statusPressureFields } from "@seatd/protocol/status-pressure";
 import type {
@@ -13,16 +13,16 @@ import type {
 import type { DeliveryStatusResult, SendMessageResult } from "@seatd/protocol/verb-results-messaging";
 import type { KillResult, ReadScreenResult } from "@seatd/protocol/verb-results-seat-input";
 import type {
+  StatusActivity,
   StatusDeclaration,
   StatusEpisode,
   StatusResult,
   StatusScreen,
 } from "@seatd/protocol/verb-results-status";
 import type { WhoamiResult } from "@seatd/protocol/verb-whoami";
-import { statusActivityWire } from "./status-activity.policy.ts";
 
 /**
- * What `--json` prints as `result`: the shape the daemon put on the wire (docs/cli-reference.md §3.2, §5),
+ * What `--json` prints as `result`: the shape the daemon put on the wire (docs/cli-reference.md),
  * not the typed names the client reads it into. A script that reads these keys keeps working if the
  * client library is renamed. A field the daemon left unset is `null`, as it is on the wire.
  */
@@ -79,6 +79,27 @@ function warningsField(warnings: readonly string[] | undefined): JsonObject {
   return { warnings: [...warnings] };
 }
 
+/** The activity section: what the seat is doing, and what that was judged from. */
+function statusActivityWire(activity: StatusActivity): JsonObject {
+  const wire: JsonObject = {
+    state: activity.state,
+    source: activity.source,
+    observedAt: activity.observedAt,
+    lastOutputAt: activity.lastOutputAt ?? null,
+  };
+  if (activity.evidence === undefined) {
+    return wire;
+  }
+  return {
+    ...wire,
+    evidence: {
+      ...activity.evidence,
+      cpuDeltaTicks: activity.evidence.cpuDeltaTicks ?? null,
+      uncertainties: [...activity.evidence.uncertainties],
+    },
+  };
+}
+
 export function declareWire(result: DeclareResult): JsonObject {
   return { seat: result.seat, updated: result.isUpdated };
 }
@@ -87,11 +108,6 @@ export function undeclareWire(result: UndeclareResult): JsonObject {
   return { seat: result.seat, removed: result.isRemoved };
 }
 
-/**
- * `start`, `resume` and `restart`. The spawn token is the seat's own credential and is left out: the
- * caller drove the lifecycle with its own token, and has no use for the seat's. A running extension's
- * fields follow under their own keys, as the daemon sent them.
- */
 /** The run a launch started, as `seat_<episode>`, under its wire key; nothing from a daemon that names none. */
 export function launchedEpisodeWire(result: { readonly episode?: string | undefined }): JsonObject {
   if (result.episode === undefined) {
@@ -100,6 +116,11 @@ export function launchedEpisodeWire(result: { readonly episode?: string | undefi
   return { episode: result.episode };
 }
 
+/**
+ * `start`, `resume` and `restart`. The spawn token is the seat's own credential and is left out: the
+ * caller drove the lifecycle with its own token, and has no use for the seat's. A running extension's
+ * fields follow under their own keys, as the daemon sent them.
+ */
 export function startedWire(result: StartResult): JsonObject {
   return {
     seat: result.seat,
@@ -128,7 +149,7 @@ export function recoverWire(result: RecoverResult): JsonObject {
   };
 }
 
-/** The caller's kind follows its seat field when the daemon sent one, behind `whoami-kind` (docs/agent-integration.md section 4.1). */
+/** The caller's kind follows its seat field when the daemon sent one, behind `whoami-kind`. */
 export function whoamiWire(result: WhoamiResult): JsonObject {
   if (result.kind === undefined) {
     return { seat: result.seat };
@@ -147,7 +168,7 @@ export function sendMessageWire(result: SendMessageResult): JsonObject {
   return { messageId: result.messageId, state: result.state };
 }
 
-/** The outbox row (§4.1) in camelCase, with `null` for the columns that are unset. */
+/** The outbox row in camelCase, with `null` for the columns that are unset. */
 export function deliveryRowWire(row: DeliveryStatusResult): JsonObject {
   return {
     messageId: row.messageId,
@@ -171,7 +192,7 @@ export function deliveryRowWire(row: DeliveryStatusResult): JsonObject {
 }
 
 /**
- * §5's object: every section names its source, and a section the daemon had nothing for is `null`. A stored
+ * The `status` object: every section names its source, and a section the daemon had nothing for is `null`. A stored
  * declaration the daemon cannot read is a null section with the source `damaged`.
  */
 export function statusWire(result: StatusResult): JsonObject {
@@ -198,7 +219,7 @@ export function statusWire(result: StatusResult): JsonObject {
   const tail: JsonObject = {
     work: orNull(result.work),
     launch: launchWire(result.launch),
-    ...classificationWireOf(result),
+    ...presentClassificationFields(result),
     ...statusPressureFields(result.pressure),
     ...changedScopeFields(result),
   };

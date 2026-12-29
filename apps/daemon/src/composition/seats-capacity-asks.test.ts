@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { ContainmentMembership } from "@seatd/host/containment-membership.port";
+import { settle } from "./_pipe-seat-world.ts";
 import { createSeatWorld, type SeatWorld, spawnRequest, until } from "./_seat-world.ts";
 import {
   CAPACITY_RECHECK_MS,
@@ -24,9 +25,8 @@ import { NATURAL_EXIT, OLD_SCOPE } from "./_seats-fixtures.ts";
 const ARRIVALS = 200;
 const ARRIVAL_GAP_MS = 20;
 
-/** How many reads of who is in a scope the guard lets through before it refuses, and how many promise turns a test waits. */
+/** How many reads of who is in a scope the guard lets through before it refuses. */
 const MEMBERSHIP_READ_LIMIT = 20;
-const SETTLE_TURNS = 50;
 
 /**
  * Counts the host's reads of who is in a scope, one for each live seat a question to the host reconciles, and refuses
@@ -48,29 +48,9 @@ function countMembershipReads(world: SeatWorld): { reads: number } {
   return counted;
 }
 
-/** Lets the promise queue run for a fixed number of turns, whatever else is queued. */
-async function settle(turnsLeft = SETTLE_TURNS): Promise<void> {
-  if (turnsLeft === 0) {
-    return;
-  }
-  await Promise.resolve();
-  await settle(turnsLeft - 1);
-}
-
 /** Whether a held caller has been answered, after the promise turns its answer takes. */
 async function answered(held: HeldWait): Promise<void> {
   await until(() => held.answer() !== undefined);
-}
-
-/** Starts `left` callers one after another, `ARRIVAL_GAP_MS` apart, each held before the next arrives. */
-async function arriveEach(world: SeatWorld, left: number): Promise<void> {
-  if (left === 0) {
-    return;
-  }
-  startWait(world);
-  await untilHeld(world, ARRIVALS - left + 1);
-  world.clock.advance(ARRIVAL_GAP_MS);
-  await arriveEach(world, left - 1);
 }
 
 describe("the quiesce", () => {
@@ -134,7 +114,11 @@ describe("a question to the host", () => {
     world.scopes.seedSurvivor(OLD_SCOPE);
     await world.spawned(spawnRequest("lab-1"));
     const before = { ...world.scopes.asked };
-    await arriveEach(world, ARRIVALS);
+    for (let arrival = 1; arrival <= ARRIVALS; arrival += 1) {
+      startWait(world);
+      await untilHeld(world, arrival);
+      world.clock.advance(ARRIVAL_GAP_MS);
+    }
     expect({
       scans: world.scopes.asked.scans - before.scans,
       memberships: world.scopes.asked.memberships - before.memberships,

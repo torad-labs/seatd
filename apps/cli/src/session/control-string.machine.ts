@@ -1,4 +1,4 @@
-import { BEL, C1_ST, ESC, isCancel, isPlainOscTitle } from "./terminal-units.policy.ts";
+import { BEL, C1_ST, ESC, isCancel, isPlainOscTitle, MAX_CONTROL_LENGTH } from "./terminal-units.policy.ts";
 
 const READING: ControlStep = { kind: "reading" };
 
@@ -22,18 +22,13 @@ export type ControlStep =
  * title can pass whole.
  */
 export class ControlStringReader {
-  private readonly maxLength: number;
-  private family: string;
-  private length: number;
+  private family = "";
+  private length = 0;
   private hasEscape: boolean;
-  private buffer: string;
+  private buffer = "";
 
-  constructor(maxLength: number) {
-    this.maxLength = maxLength;
-    this.family = "";
-    this.length = 0;
+  constructor() {
     this.hasEscape = false;
-    this.buffer = "";
   }
 
   /** Starts reading a string of `family`, opened by `introducer`. */
@@ -42,14 +37,6 @@ export class ControlStringReader {
     this.length = opening.introducer.length;
     this.hasEscape = false;
     this.buffer = opening.introducer;
-  }
-
-  /** Forgets the string being read. */
-  clear(): void {
-    this.family = "";
-    this.length = 0;
-    this.hasEscape = false;
-    this.buffer = "";
   }
 
   read(unit: string): ControlStep {
@@ -65,7 +52,7 @@ export class ControlStringReader {
       }
       return this.blocked("reset");
     }
-    if (this.length > this.maxLength) {
+    if (this.length > MAX_CONTROL_LENGTH) {
       // Too long to keep. The rest is dropped up to the terminator, so a clipboard payload past the cap
       // is not printed as text, and the buffer stops growing.
       const step = this.blocked("discard");

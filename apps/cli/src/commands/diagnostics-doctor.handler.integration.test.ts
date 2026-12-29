@@ -1,8 +1,9 @@
-import { afterAll, describe, expect, test } from "bun:test";
+import { describe, expect, test } from "bun:test";
 import { testsOn } from "@seatd/host/_platform-tests";
-import type { Output } from "../cli/cli-environment.types.ts";
-import { PLAIN_LOOKS } from "../style/look.policy.ts";
+import { PLAIN_LOOKS } from "../style/_plain-look.ts";
+import { rootMaker, type WireCheck } from "./_diagnostics-fixtures.ts";
 import { startDaemon } from "./_inspect-daemon.ts";
+import { sink } from "./_messaging-run-fixtures.ts";
 import { doctorCommand } from "./diagnostics.handler.ts";
 
 /*
@@ -24,7 +25,6 @@ const CAPABILITIES = [
 /** A token of the length the daemon writes: 32 bytes as hex. */
 const TOKEN_LENGTH = 64;
 const TOKEN = "t".repeat(TOKEN_LENGTH);
-const ROOT_TAG_LENGTH = 8;
 /** How long doctor may take when the user manager never answers: its own limit, well short of upgrade's two minutes. */
 const LOOKUP_BOUND_MS = 10_000;
 const HANGING_TEST_MS = 30_000;
@@ -35,37 +35,13 @@ const LAUNCH_AGENTS = ["ai.torad.seatd-holder.plist", "ai.torad.seatd.plist"];
 /** A program that listens on the path it is given and says so, until it is killed. */
 const LISTENER = `Bun.listen({ unix: process.argv[1], socket: { data() {} } }); console.log("listening");`;
 
-const roots: string[] = [];
-
-afterAll(async () => {
-  await Promise.all(roots.splice(0).map((root) => Bun.spawn(["rm", "-rf", root]).exited));
-});
-
-async function newRoot(): Promise<string> {
-  const root = `/tmp/sd-doc-${crypto.randomUUID().slice(0, ROOT_TAG_LENGTH)}`;
-  await Bun.spawn(["mkdir", "-p", root]).exited;
-  roots.push(root);
-  return root;
-}
-
-interface WireCheck {
-  readonly name: string;
-  readonly status: string;
-  readonly detail: string;
-  readonly remediation: string | null;
-}
+const newRoot = rootMaker("sd-doc");
 
 async function doctorJson(
   root: string,
   env: Readonly<Record<string, string>>,
 ): Promise<{ readonly exitCode: number; readonly checks: readonly WireCheck[] }> {
-  const out: string[] = [];
-  const output: Output = {
-    out: (line: string): void => {
-      out.push(line);
-    },
-    err: (): void => undefined,
-  };
+  const { out, output } = sink();
   const exitCode = await doctorCommand({
     env,
     rootFlag: root,

@@ -2,16 +2,7 @@ import { afterAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { endSuite } from "./_acp-job-probe.adapter.ts";
 import { isRunning, startJob } from "./_acp-stop-commands.ts";
 import { plainCommand } from "./_acp-stop-jobs.ts";
-import {
-  agyState,
-  answer,
-  closeSession,
-  held,
-  inSession,
-  type Session,
-  say,
-  userLine,
-} from "./_acp-stop-scene.ts";
+import { agyState, answer, held, inSession, type Session, say, userLine } from "./_acp-stop-scene.ts";
 import { recordField, stringField } from "./acp-json.policy.ts";
 
 /*
@@ -71,7 +62,7 @@ for (const route of [{ isTranslated: false }, { isTranslated: true }]) {
         expect(shownRange(session, { from: turnOneFrom, to: turnTwoFrom })).toBe("It is running.");
         expect(shownRange(session, { from: turnTwoFrom })).toBe("It is running. All good.");
         expect(isRunning(job)).toBe(true);
-        expect(await closeSession(session)).toBe(0);
+        expect(await session.world.close()).toBe(0);
       }, route);
     });
 
@@ -93,7 +84,7 @@ for (const route of [{ isTranslated: false }, { isTranslated: true }]) {
         expect(shownRange(session, { from: turnOneFrom, to: turnTwoFrom })).toBe("It is running.");
         expect(shownRange(session, { from: turnTwoFrom })).toBe("It is");
         expect(isRunning(job)).toBe(true);
-        expect(await closeSession(session)).toBe(0);
+        expect(await session.world.close()).toBe(0);
         expect(shownRange(session, { from: turnTwoFrom })).toBe("It is");
       }, route);
     });

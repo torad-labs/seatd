@@ -1,9 +1,9 @@
-import type { JsonObject, JsonValue } from "@seatd/protocol/json-value.types";
 import { readCaptureResult } from "@seatd/protocol/verb-capture";
 import { readStatusResult } from "@seatd/protocol/verb-results-status";
 import { readWorkspaceListResult, readWorkspaceResult } from "@seatd/protocol/verb-workspace";
 import type { Workspace } from "@seatd/protocol/workspace.types";
 import type { Page } from "playwright";
+import type { GatewayCall } from "./_inspector-world.adapter.ts";
 import { typeMarker, visibleText } from "./_terminal-journey.adapter.ts";
 import {
   applyWorkspaceAction,
@@ -19,8 +19,7 @@ import { exerciseWatch } from "./_workspace-watch.adapter.ts";
 
 const ENDED = /ended|dead/u;
 
-type Gateway = (verb: string, args: JsonObject) => Promise<JsonValue>;
-async function workspaceOf(request: Gateway, name: string): Promise<Workspace> {
+async function workspaceOf(request: GatewayCall, name: string): Promise<Workspace> {
   const list = readWorkspaceListResult(await request("workspaceList", {}));
   if (!list.ok) {
     throw new Error("Malformed public workspace list.");
@@ -36,7 +35,7 @@ async function workspaceOf(request: Gateway, name: string): Promise<Workspace> {
   return result.value.workspace;
 }
 
-async function pidOf(request: Gateway, seat: string): Promise<number | undefined> {
+async function pidOf(request: GatewayCall, seat: string): Promise<number | undefined> {
   const result = readStatusResult(await request("status", { seat }));
   if (!result.ok) {
     throw new Error("Malformed public seat status.");
@@ -44,7 +43,7 @@ async function pidOf(request: Gateway, seat: string): Promise<number | undefined
   return result.value.process.pid;
 }
 
-async function programHistory(request: Gateway, seat: string): Promise<string> {
+async function programHistory(request: GatewayCall, seat: string): Promise<string> {
   let text = "";
   await waitUntil(async () => {
     const capture = readCaptureResult(await request("capture", { seat, lines: 100 }));
@@ -128,7 +127,7 @@ async function exerciseControlLayout(
 
 async function exerciseLiteralConflict(
   page: Page,
-  options: { readonly request: Gateway; readonly seat: string },
+  options: { readonly request: GatewayCall; readonly seat: string },
 ): Promise<readonly string[]> {
   const observed = new WorkspaceEvidence();
   await workspaceAction(page, "New workspace");
@@ -187,7 +186,7 @@ async function exerciseLiteralConflict(
 async function exerciseRestoreAndWatch(options: {
   readonly control: Page;
   readonly phone: Page;
-  readonly request: Gateway;
+  readonly request: GatewayCall;
   readonly origin: string;
   invitation(): Promise<string>;
   readonly shell: string;
@@ -227,7 +226,7 @@ async function exerciseRestoreAndWatch(options: {
 
 async function exerciseStop(options: {
   readonly control: Page;
-  readonly request: Gateway;
+  readonly request: GatewayCall;
   readonly shell: string;
   readonly catSeat: string;
   readonly originalPid: number | undefined;

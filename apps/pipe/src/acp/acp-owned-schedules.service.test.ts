@@ -41,8 +41,18 @@ test("stopping one owned timer prevents its wakeup and leaves the other timer ar
     },
     onExpire: (): void => undefined,
   });
-  schedules.arm({ id: "alpha", prompt: "A", timing: { kind: "timer", delayMs: FIRST_DELAY_MS } });
-  schedules.arm({ id: "beta", prompt: "B", timing: { kind: "timer", delayMs: SECOND_DELAY_MS } });
+  schedules.arm({
+    id: "alpha",
+    prompt: "A",
+    description: "alpha",
+    timing: { kind: "timer", delayMs: FIRST_DELAY_MS },
+  });
+  schedules.arm({
+    id: "beta",
+    prompt: "B",
+    description: "beta",
+    timing: { kind: "timer", delayMs: SECOND_DELAY_MS },
+  });
   expect(schedules.stop("alpha")).toBe(true);
   expect(schedules.stop("alpha")).toBe(false);
   expect(schedules.active().map((task) => task.id)).toEqual(["beta"]);
@@ -69,7 +79,12 @@ test("a finite recurring job fires on its own clock, then ends once", () => {
   if (cron === undefined) {
     throw new Error("valid cron was rejected");
   }
-  schedules.arm({ id: "cron", prompt: "Report", timing: { kind: "cron", cron, maxIterations: TWO_RUNS } });
+  schedules.arm({
+    id: "cron",
+    prompt: "Report",
+    description: "cron",
+    timing: { kind: "cron", cron, maxIterations: TWO_RUNS },
+  });
   clock.advanceTo(START + ONE_MINUTE_MS);
   expect(schedules.active().map((task) => task.id)).toEqual(["cron"]);
   clock.advanceTo(START + TWO_RUNS * ONE_MINUTE_MS);
@@ -87,7 +102,12 @@ test("closing the owner cancels all outstanding wakes", () => {
     },
     onExpire: (): void => undefined,
   });
-  schedules.arm({ id: "alpha", prompt: "A", timing: { kind: "timer", delayMs: FIRST_DELAY_MS } });
+  schedules.arm({
+    id: "alpha",
+    prompt: "A",
+    description: "alpha",
+    timing: { kind: "timer", delayMs: FIRST_DELAY_MS },
+  });
   schedules.close();
   clock.advanceTo(START + SECOND_DELAY_MS);
   expect(fired).toEqual([]);

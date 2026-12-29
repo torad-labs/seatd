@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
-import { type CreateRepository, declarationFor, seatNamed } from "./_declaration-contract-fixtures.ts";
+import { seatNamed } from "#kernel/_seat-names.ts";
+import { type CreateRepository, declarationFor } from "./_declaration-contract-fixtures.ts";
 
 function defineMarkTests(create: CreateRepository): void {
   test("marks tell each row's folder and last change, as puts, moves and removals leave them", () => {

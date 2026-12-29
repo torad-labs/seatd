@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { bytes, field, varint } from "./_agy-pinned-store-scene.ts";
 import { unpinnedBridgeServersOf } from "./agy-pinned-servers.policy.ts";
 
 /*
@@ -9,8 +10,6 @@ import { unpinnedBridgeServersOf } from "./agy-pinned-servers.policy.ts";
  * shape the policy does not recognise is refused untouched.
  */
 
-const encoder = new TextEncoder();
-const SEVEN_BITS = 0x80;
 const TAG_SHIFT = 8;
 const LENGTH_DELIMITED = 2;
 /** `McpServerSpec`'s fields, as agy 1.5.23 declares them. */
@@ -37,89 +36,54 @@ const PORT = 46_861;
 /** Each pinned server stands in both of the places `agy` keeps them. */
 const PLACES = 2;
 
-function varint(value: number): number[] {
-  const out: number[] = [];
-  let rest = value;
-  while (rest >= SEVEN_BITS) {
-    out.push((rest % SEVEN_BITS) + SEVEN_BITS);
-    rest = Math.floor(rest / SEVEN_BITS);
-  }
-  out.push(rest);
-  return out;
-}
-
-function bytesField(field: number, value: Uint8Array | string): number[] {
-  let bytes = value;
-  if (typeof bytes === "string") {
-    bytes = encoder.encode(bytes);
-  }
-  return [...varint(field * TAG_SHIFT + LENGTH_DELIMITED), ...varint(bytes.length), ...bytes];
-}
-
-function varintField(field: number, value: number): number[] {
-  return [...varint(field * TAG_SHIFT), ...varint(value)];
-}
-
-function message(...fields: number[][]): Uint8Array {
-  return Uint8Array.from(fields.flat());
+function varintField(number: number, value: number): number[] {
+  return [...varint(number * TAG_SHIFT), ...varint(value)];
 }
 
 /** An `McpServerSpec` as `agy` stores a server handed over ACP: name, URL, bearer header, eager, no SSE. */
 function bridgeSpec(name: string, port: number, path = encodeURIComponent(name)): Uint8Array {
-  return message(
-    bytesField(SPEC.name, name),
-    bytesField(SPEC.url, `http://127.0.0.1:${port}/mcp/${path}`),
-    bytesField(
-      SPEC.headers,
-      message(bytesField(HEADER.key, "Authorization"), bytesField(HEADER.value, "Bearer pinned")),
-    ),
+  return bytes(
+    field(SPEC.name, name),
+    field(SPEC.url, `http://127.0.0.1:${port}/mcp/${path}`),
+    field(SPEC.headers, bytes(field(HEADER.key, "Authorization"), field(HEADER.value, "Bearer pinned"))),
     varintField(SPEC.forceAllToolsEager, ON),
     varintField(SPEC.noStandaloneSse, ON),
   );
 }
 
 function stdioSpec(name: string): Uint8Array {
-  return message(
-    bytesField(SPEC.name, name),
-    bytesField(SPEC.command, "bun"),
-    bytesField(SPEC.args, "server.ts"),
+  return bytes(
+    field(SPEC.name, name),
+    field(SPEC.command, "bun"),
+    field(SPEC.args, "server.ts"),
     varintField(SPEC.forceAllToolsEager, ON),
   );
 }
 
 function remoteSpec(name: string, url: string): Uint8Array {
-  return message(
-    bytesField(SPEC.name, name),
-    bytesField(SPEC.url, url),
-    varintField(SPEC.forceAllToolsEager, ON),
-  );
+  return bytes(field(SPEC.name, name), field(SPEC.url, url), varintField(SPEC.forceAllToolsEager, ON));
 }
 
 /** The servers block (`…1.57`) holding a list (`3`) of specs, beside a sibling field `agy` also keeps there. */
 function serversBlock(specs: readonly Uint8Array[]): Uint8Array {
-  const list = message(...specs.map((spec) => bytesField(LIST_SPEC, spec)));
-  return message(bytesField(1, "kept"), bytesField(BLOCK_LIST, list));
+  const list = bytes(...specs.map((spec) => field(LIST_SPEC, spec)));
+  return bytes(field(1, "kept"), field(BLOCK_LIST, list));
 }
 
 /** The run configuration `agy` keeps servers in: the servers block, with a sibling field beside it. */
 function configWith(specs: readonly Uint8Array[]): Uint8Array {
-  return message(bytesField(1, message(bytesField(SERVERS_BLOCK, serversBlock(specs)), varintField(2, ON))));
+  return bytes(field(1, bytes(field(SERVERS_BLOCK, serversBlock(specs)), varintField(2, ON))));
 }
 
 /** A conversation's `trajectory_metadata_blob` with the servers at both places `agy` keeps them (`4.7.11`, `10.11`). */
 function trajectoryMetadata(specs: readonly Uint8Array[]): Uint8Array {
   const config = configWith(specs);
-  const atCreation = message(
-    bytesField(TRAJECTORY.creationRun, message(bytesField(TRAJECTORY.config, config))),
-  );
-  const current = message(
-    bytesField(TRAJECTORY.config, config),
-    bytesField(TRAJECTORY.workspace, "file:///workspace"),
-  );
-  return message(
-    bytesField(TRAJECTORY.id, "trajectory-id"),
-    bytesField(TRAJECTORY.creation, atCreation),
-    bytesField(TRAJECTORY.current, current),
+  const atCreation = bytes(field(TRAJECTORY.creationRun, bytes(field(TRAJECTORY.config, config))));
+  const current = bytes(field(TRAJECTORY.config, config), field(TRAJECTORY.workspace, "file:///workspace"));
+  return bytes(
+    field(TRAJECTORY.id, "trajectory-id"),
+    field(TRAJECTORY.creation, atCreation),
+    field(TRAJECTORY.current, current),
   );
 }
 
@@ -143,15 +107,15 @@ test("only a matching bridge is removed; local, remote and stdio servers stay in
 });
 
 test("a server whose name or URL is written twice is judged by the last, the one agy reads", () => {
-  const ownLast = message(
-    bytesField(SPEC.name, "local"),
-    bytesField(SPEC.url, `http://127.0.0.1:${PORT}/mcp/local`),
-    bytesField(SPEC.url, "https://mcp.example.test/local"),
+  const ownLast = bytes(
+    field(SPEC.name, "local"),
+    field(SPEC.url, `http://127.0.0.1:${PORT}/mcp/local`),
+    field(SPEC.url, "https://mcp.example.test/local"),
   );
-  const bridgeLast = message(
-    bytesField(SPEC.name, "other"),
-    bytesField(SPEC.url, `http://127.0.0.1:${PORT}/mcp/ccd_turn`),
-    bytesField(SPEC.name, "ccd_turn"),
+  const bridgeLast = bytes(
+    field(SPEC.name, "other"),
+    field(SPEC.url, `http://127.0.0.1:${PORT}/mcp/ccd_turn`),
+    field(SPEC.name, "ccd_turn"),
   );
   expect(unpinnedBridgeServersOf(trajectoryMetadata([ownLast, bridgeLast]))).toEqual({
     kind: "unpinned",
@@ -161,12 +125,12 @@ test("a server whose name or URL is written twice is judged by the last, the one
 });
 
 test("unrecognized metadata and misplaced bridge addresses are refused rather than guessed at", () => {
-  expect(
-    unpinnedBridgeServersOf(Uint8Array.from(bytesField(1, "x").slice(0, LENGTH_DELIMITED))),
-  ).toMatchObject({ kind: "refused" });
-  const stray = message(
-    bytesField(TRAJECTORY.id, "trajectory-id"),
-    bytesField(ELSEWHERE, message(bytesField(2, bridgeSpec("ccd_turn", PORT)))),
+  expect(unpinnedBridgeServersOf(Uint8Array.from(field(1, "x").slice(0, LENGTH_DELIMITED)))).toMatchObject({
+    kind: "refused",
+  });
+  const stray = bytes(
+    field(TRAJECTORY.id, "trajectory-id"),
+    field(ELSEWHERE, bytes(field(2, bridgeSpec("ccd_turn", PORT)))),
   );
   expect(unpinnedBridgeServersOf(stray)).toMatchObject({ kind: "refused" });
 });

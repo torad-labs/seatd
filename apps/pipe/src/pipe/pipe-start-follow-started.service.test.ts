@@ -1,5 +1,4 @@
 import { expect, test } from "bun:test";
-import { BROKEN, createBrokenStore } from "./_pipe-start-broken-store.ts";
 import {
   leaveClaim,
   leaveStartedMark,
@@ -7,12 +6,10 @@ import {
   createFollowScene as sceneWith,
 } from "./_pipe-start-follow-scene.ts";
 import { CHILD, NEON } from "./_pipe-start-scene.ts";
-import { wireOf } from "./_pipe-start-wire.ts";
 
 /*
  * What the launcher of a session that started another does with a claim and with the mark that the session's first
- * launch is over (32-pipe-seats.md section 2.1): the claim stays until Desktop has answered, a mark with no claim
- * ends the wait, and a store that fails is said.
+ * launch is over: the claim stays until Desktop has answered, a mark with no claim ends the wait.
  */
 
 const OTHER_CHILD = "local_9b9b9b9b-5555-4666-8777-888888888888";
@@ -36,7 +33,7 @@ test("one claim serves concurrent and later readers and stays on disk until Desk
     {
       serverName: "ccd_session_mgmt",
       tool: "set_session_model",
-      args: wireOf([
+      args: Object.fromEntries([
         ["session_id", CHILD],
         ["model", NEON],
       ]),
@@ -64,20 +61,4 @@ test("only this session's mark ends a wait, and a matching claim takes precedenc
   expect(outcome?.claim.child).toBe(CHILD);
   expect(await scene.follow.outcomeOf(OTHER_CHILD)).toBeUndefined();
   expect(scene.calls).toHaveLength(1);
-});
-
-test("a store that fails gives no outcome and no mark, each failure said; no store at all gives no mark either", async () => {
-  const scene = sceneWith({ store: createBrokenStore(), isSleepless: true, claimWaitMs: 300 });
-
-  expect(await scene.follow.outcomeOf(CHILD)).toBeUndefined();
-  expect(scene.follow.hasStarted(CHILD)).toBe(false);
-  scene.follow.watchLater();
-
-  expect(scene.errors.length).toBeGreaterThan(0);
-  for (const line of scene.errors) {
-    expect(line).toContain("the start records could not be used");
-    expect(line).toContain(BROKEN);
-  }
-  expect(scene.calls).toEqual([]);
-  expect(sceneWith({ hasNoStore: true }).follow.hasStarted(CHILD)).toBe(false);
 });

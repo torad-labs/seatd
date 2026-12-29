@@ -1,24 +1,10 @@
-import { isFields, readFields, readText } from "@seatd/pipe-plan/profile-fields";
+import { isFields, readFields, readText, readTextList } from "@seatd/pipe-plan/profile-fields";
 import { err, ok, type Result } from "#kernel/result.ts";
 import type { OptionGrammar } from "./codex-grammar.policy.ts";
 import type { CommandGrammar } from "./codex-session.policy.ts";
 import type { WorkingDirectoryRules } from "./command-directory.policy.ts";
 import { readFlagList } from "./configured-profile-fields.policy.ts";
 import { DIRECTORY_KEYS, GRAMMAR_KEYS, OPTION_KEYS, SIMPLE_DIRECTORY_KEYS } from "./profile-keys.policy.ts";
-
-function readImageCount(raw: unknown): "one" | "every" {
-  if (raw === "every") {
-    return "every";
-  }
-  return "one";
-}
-
-function readStringList(raw: unknown, at: string): Result<readonly string[], string> {
-  if (!Array.isArray(raw) || raw.some((entry) => typeof entry !== "string")) {
-    return err(`${at} must be a list of strings`);
-  }
-  return ok(raw);
-}
 
 function readOptions(raw: unknown): Result<OptionGrammar, string> {
   const fields = readFields(raw, { at: "option grammar", keys: OPTION_KEYS });
@@ -50,7 +36,7 @@ function readOptions(raw: unknown): Result<OptionGrammar, string> {
     switches: switches.value,
     exits: exits.value,
     imageFlags: imageFlags.value,
-    images: readImageCount(options.images),
+    images: options.images ?? "one",
   });
 }
 
@@ -89,7 +75,7 @@ function readCommandGrammar(raw: unknown): Result<CommandGrammar, string> {
   }
   const lists: Record<string, readonly string[]> = {};
   for (const key of ["execSubcommands", "sessionSubcommands", "otherRoot", "otherExec", "lastFlags"]) {
-    const list = readStringList(grammar[key] ?? [], `sessions.grammar.${key}`);
+    const list = readTextList(grammar[key] ?? [], `sessions.grammar.${key}`);
     if (!list.ok) {
       return list;
     }
@@ -150,11 +136,11 @@ function readWorkingDirectory(raw: unknown): Result<WorkingDirectoryRules, strin
   if (!worktreeFlag.ok) {
     return worktreeFlag;
   }
-  const execSubcommands = readStringList(rules.execSubcommands, "workingDirectory.execSubcommands");
+  const execSubcommands = readTextList(rules.execSubcommands, "workingDirectory.execSubcommands");
   if (!execSubcommands.ok) {
     return execSubcommands;
   }
-  const sessionSubcommands = readStringList(rules.sessionSubcommands, "workingDirectory.sessionSubcommands");
+  const sessionSubcommands = readTextList(rules.sessionSubcommands, "workingDirectory.sessionSubcommands");
   if (!sessionSubcommands.ok) {
     return sessionSubcommands;
   }

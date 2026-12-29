@@ -51,11 +51,11 @@ async function handleBrokerLine(line: string, context: BrokerContext): Promise<b
     const request = parseRequest(line);
     const { op } = request;
     if (op === "complete") {
-      const artifact = broker.completeBound(binding, request);
+      const artifact = broker.grants.completeBound(binding, request);
       onArtifact(artifact);
       await channel.write(`${JSON.stringify({ ok: true, op, artifact })}\n`);
     } else {
-      const prior = broker.claimBound(binding);
+      const prior = broker.grants.claimBound(binding);
       if (prior === undefined) {
         const { run, realm, epoch, action, operationId } = binding;
         const claim = { run, realm, epoch, action, operationId };
@@ -134,7 +134,7 @@ function processArtifact(
     outcome,
     limit: binding.maxArtifactBytes ?? DEFAULT_MAX_ARTIFACT_BYTES,
   });
-  return broker.completeBound(binding, { kind: "json", content });
+  return broker.grants.completeBound(binding, { kind: "json", content });
 }
 
 interface FinishOptions {
@@ -199,8 +199,8 @@ function attachSession(
     throw new Error(`Confinement backend did not attach ${BROKER_FD_VARIABLE}`);
   }
   const stop = new AbortController();
-  const revoke = (): void => broker.revokeGrant(launchKey);
-  const detach = broker.onRevoke(launchKey, () => {
+  const revoke = (): void => broker.revoke(launchKey);
+  const detach = broker.grants.onRevoke(launchKey, () => {
     if (isPlain) {
       stop.abort();
       proc.kill();
@@ -265,17 +265,17 @@ async function startConfinedOs(broker: Broker, spec: ConfinedOsRunSpec): Promise
   if (remainingMs <= 0) {
     throw new Error("Expired confined grant");
   }
-  broker.registerGrant(spec.binding);
+  broker.grants.registerGrant(spec.binding);
   const timeoutMs = Math.min(spec.launch.timeoutMs ?? remainingMs, remainingMs);
   const isPlain = spec.launch.stdin !== undefined;
   try {
-    if (isPlain && broker.claimBound(spec.binding) !== undefined) {
+    if (isPlain && broker.grants.claimBound(spec.binding) !== undefined) {
       throw new Error("Operation already completed; recover its bound artifact");
     }
     const proc = await backend.spawn({ ...spec.launch, timeoutMs, shouldAttachBroker: !isPlain });
     return attachSession(proc, broker, { binding: spec.binding, timeoutMs, isPlain });
   } catch (error) {
-    broker.revokeGrant(spec.binding.launchKey);
+    broker.revoke(spec.binding.launchKey);
     throw error;
   }
 }

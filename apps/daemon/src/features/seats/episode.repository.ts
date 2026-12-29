@@ -21,7 +21,7 @@ export interface NewEpisode {
   readonly scope: ScopeName | undefined;
   /** Wall time in ms. */
   readonly startedAt: number;
-  /** The opaque labels the spawn stamped it with, `{}` when it gave none (docs/architecture.md section 1.4). */
+  /** The opaque labels the spawn stamped it with, `{}` when it gave none. */
   readonly labels: LabelMap;
   /** Optional classification (`"interactive"` default or `"worker"`). */
   readonly kind?: SeatKind | undefined;
@@ -42,13 +42,6 @@ export interface TerminalStamp {
   readonly cause: string | undefined;
 }
 
-export interface OpenEpisode {
-  readonly id: EpisodeId;
-  readonly seat: SeatName;
-  readonly label: string | undefined;
-  readonly startedAt: number;
-}
-
 export interface StoredEpisode extends NewEpisode {
   readonly id: EpisodeId;
   /** The winning stamp, or undefined while the episode is open. */
@@ -61,7 +54,6 @@ export interface EpisodeRepository {
   open(episode: NewEpisode): EpisodeId;
   /** First stamp wins. Returns false when the episode was already terminal. */
   stampTerminal(id: EpisodeId, stamp: TerminalStamp): boolean;
-  listOpen(): readonly OpenEpisode[];
   /** Every seat's open episodes in full, oldest first: what a read of every seat needs, in one read of the store. */
   listOpenEpisodes(): readonly StoredEpisode[];
   /** The seat's open episodes, oldest first: what one seat's reads need, without reading every seat's. */
@@ -75,12 +67,10 @@ export interface EpisodeRepository {
   latestAdoptionOf(origin: EpisodeId): StoredEpisode | undefined;
   /** The last episode opened under this label, whatever its seat has been called since. */
   latestLabeled(label: string): StoredEpisode | undefined;
-  /** The newest generation's end, or undefined when it is open or no generation exists. */
-  latestEndOf(seat: SeatName): EpisodeEnd | undefined;
   /**
    * When the seat's process of this pid and scope began, as the store dates it: the earliest start of the seat's
    * episodes since it last ran another process, all of them this one's, its launch's first and then each a restart of
-   * the daemon opened when the process's caller registered it again (docs/architecture.md section 4). Undefined when the
+   * the daemon opened when the process's caller registered it again. Undefined when the
    * seat's newest episode is another process's, or the seat has none.
    */
   processStartOf(
@@ -89,14 +79,13 @@ export interface EpisodeRepository {
   ): number | undefined;
   /**
    * The seats whose newest episode was stamped `daemonShutdown` at or after `at`, each once, in the order
-   * their episodes opened: the seats a graceful drain since then stopped, and nothing has started since
-   * (docs/cli-reference.md section 2.5).
+   * their episodes opened: the seats a graceful drain since then stopped, and nothing has started since.
    */
   listShutDownSince(at: number): readonly SeatName[];
   /**
    * The seats whose newest episode ended at or after `at` by anything but a kill or a failed spawn, each once,
    * in the order their episodes opened: the seats a stop of the user manager's, begun at `at`, ended, whatever
-   * ended them first (docs/cli-reference.md section 2.5).
+   * ended them first.
    */
   listEndedSince(at: number): readonly SeatName[];
   /**
@@ -106,13 +95,12 @@ export interface EpisodeRepository {
   listRebootableSince(at: number): readonly SeatName[];
   /**
    * The seat the episode is recorded under becomes `seat`: a seat renamed while its process ran ends under the name
-   * it is called by, so its next start, a resume after a drain or a reboot among them, finds it there
-   * (docs/architecture.md section 5).
+   * it is called by, so its next start, a resume after a drain or a reboot among them, finds it there.
    */
   renameSeat(id: EpisodeId, seat: SeatName): void;
   /**
    * The process the episode is recorded under becomes the program now running under its seat: the caller of a pipe seat
-   * replaced it (docs/architecture.md section 2.1). When the episode started stays, so the session it dates does not move.
+   * replaced it. When the episode started stays, so the session it dates does not move.
    */
   replaceProcess(id: EpisodeId, process: Pick<NewEpisode, "pid" | "leaderStart">): void;
 }

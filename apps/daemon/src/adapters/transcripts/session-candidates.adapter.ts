@@ -1,18 +1,20 @@
-import { statSync } from "node:fs";
 import type { SessionInspection } from "@seatd/protocol/verb-session-identity";
 import type { TranscriptLayout } from "#features/harnesses/harness.types.ts";
 import type { SessionBinding } from "#features/sessions/session-binding.repository.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import type { NamedFile, WritableFile } from "./process-observation.types.ts";
 import { namedFiles } from "./process-reads.policy.ts";
-import { runtimeSharingOf } from "./process-rollout.adapter.ts";
-import { sessionRootsOf, sessionsRootOf } from "./rollout-days.ts";
-import { isExpectedFsError, resolveFolder } from "./transcript-files.ts";
-import type { SeatProcess, TranscriptLookup } from "./transcript-locator.adapter.ts";
+import { identityOf, isSameFile, runtimeSharingOf } from "./process-rollout.adapter.ts";
+import { isRolloutOf } from "./rollout-days.ts";
+import { sessionIdOfSessionFile } from "./session-files-layout.adapter.ts";
+import { resolveFolder } from "./transcript-files.ts";
+import {
+  findPinnedTranscript,
+  type SeatProcess,
+  type TranscriptLookup,
+} from "./transcript-locator.adapter.ts";
 import type { RolloutState } from "./transcript-seats.types.ts";
 
-const DAY_ROLLOUT = /\/\d{4}\/\d{2}\/\d{2}\/rollout-[^/]+\.jsonl$/u;
-const SESSION_ID = /^[A-Za-z0-9][A-Za-z0-9._-]*$/u;
 const MAX_CANDIDATES = 64;
 
 interface SessionQuery {
@@ -35,28 +37,20 @@ function digest(value: unknown): string {
 }
 
 function fileStillMatches(file: NamedFile): boolean {
-  try {
-    const current = statSync(file.path, { bigint: true });
-    return current.isFile() && current.dev === file.device && current.ino === file.inode;
-  } catch (error) {
-    if (isExpectedFsError(error)) {
-      return false;
-    }
-    throw error;
-  }
+  const current = identityOf(file.path);
+  return current !== undefined && isSameFile(current, file);
 }
 
 function candidateOf(state: RolloutState, file: NamedFile, query: SessionQuery): CandidateFile | undefined {
   const { layout, lookup } = query;
   let sessionId: string | undefined;
   if (layout.format === "dayFolders") {
-    const roots = sessionRootsOf(lookup.homeDir, layout).map(resolveFolder);
-    if (!(DAY_ROLLOUT.test(file.path) && roots.includes(resolveFolder(sessionsRootOf(file.path))))) {
+    if (!isRolloutOf(layout, lookup.homeDir, file.path)) {
       return undefined;
     }
     sessionId = state.locator.rolloutSessionIdOf(file.path);
   } else if (layout.format === "sessionFiles") {
-    sessionId = state.locator.sessionIdOfSessionFile(layout, {
+    sessionId = sessionIdOfSessionFile(layout, {
       homeDir: lookup.homeDir,
       workDir: lookup.workDir,
       filePath: file.path,
@@ -67,12 +61,12 @@ function candidateOf(state: RolloutState, file: NamedFile, query: SessionQuery):
       return undefined;
     }
     sessionId = name.slice(0, -".jsonl".length);
-    const pinned = state.locator.findPinnedTranscript(layout, { ...lookup, sessionId });
+    const pinned = findPinnedTranscript(layout, { ...lookup, sessionId });
     if (pinned === undefined || resolveFolder(pinned) !== resolveFolder(file.path)) {
       return undefined;
     }
   }
-  if (sessionId === undefined || !SESSION_ID.test(sessionId) || !fileStillMatches(file)) {
+  if (sessionId === undefined || !fileStillMatches(file)) {
     return undefined;
   }
   return { ...file, sessionId };

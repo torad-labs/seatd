@@ -1,7 +1,7 @@
 import { MAX_INBOUND_BUFFER_BYTES, RESERVED_INBOUND_BUFFER_BYTES } from "@seatd/protocol/limits";
 import type { VerbsInFlight } from "#features/daemon/daemon.types.ts";
 import type { DaemonServer, ListenFailure } from "#features/daemon/daemon-server.port.ts";
-import { type AbsolutePath, parseAbsolutePath } from "#kernel/absolute-path.ts";
+import type { AbsolutePath } from "#kernel/absolute-path.ts";
 import type { Clock } from "#kernel/clock.port.ts";
 import type { Logger } from "#kernel/logger.port.ts";
 import type { Principal } from "#kernel/principal.ts";
@@ -172,8 +172,7 @@ async function listen(
   }
   const bound = await listener.listen({ socketPath, handler });
   if (!bound.ok) {
-    const failure: ListenFailure = { reason: bound.error.reason };
-    return err(failure);
+    return bound;
   }
   state.running = bound.value;
   return ok(undefined);
@@ -206,11 +205,11 @@ export interface DaemonServerDeps {
 }
 
 /**
- * The `DaemonServer` the daemon feature holds, over the socket-listener port and the verb
- * dispatch (05-ports.md, DaemonServer). `listen` binds the socket path and starts answering
- * connections; `refuseVerbs`, `inFlightSettled` and `closeAdmission` are the dispatch's own
- * controls; `close` stops accepting and destroys every open connection, so it resolves even
- * when a client holds its socket open (`server/SocketServer.kt:1842-1887`).
+ * The `DaemonServer` the daemon feature holds, over the socket-listener port and the verb dispatch.
+ * `listen` binds the socket path and starts answering connections; `refuseVerbs`, `inFlightSettled`
+ * and `closeAdmission` are the dispatch's own controls; `close` stops accepting and destroys every
+ * open connection, so it resolves even when a client holds its socket open
+ * (`server/SocketServer.kt:1842-1887`).
  *
  * It is also every connection's `ConnectionHost`: the unauthenticated slots, the live
  * token-to-connection bindings, and the one inbound budget shared across connections, whose
@@ -250,13 +249,4 @@ export function createServer(deps: DaemonServerDeps): DaemonServer {
     },
     close: (): Promise<void> => close(state, unwatchRevoked),
   };
-}
-
-/** Parses the socket path the server binds, so tests and composition share one spelling. */
-export function parseSocketPath(raw: string): Result<AbsolutePath, { readonly reason: string }> {
-  const parsed = parseAbsolutePath(raw);
-  if (!parsed.ok) {
-    return err({ reason: "socket path must be absolute" });
-  }
-  return ok(parsed.value);
 }

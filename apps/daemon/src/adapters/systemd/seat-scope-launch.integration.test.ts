@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { newScopes, prepared, scopeNamed, seatNamed } from "./_seat-scopes-fixtures.ts";
+import { scopeNamed, seatNamed } from "#kernel/_seat-names.ts";
+import { newScopes, prepared } from "./_seat-scopes-fixtures.ts";
 import { scratchFolders } from "./_seat-scopes-host.ts";
 
 /*
@@ -38,7 +39,7 @@ describe("systemd seat scopes: what a launch sets", () => {
     }
   });
 
-  test("holds every cap, caps groups, keeps every process in its scope and accounts its use", () => {
+  test("holds every cap and keeps every process in its scope", () => {
     const { scopes } = newScopes({ binaryDirectories: [toolsFolder] });
     expect(scopes.capabilities).toEqual({
       enforcedCaps: [
@@ -50,9 +51,7 @@ describe("systemd seat scopes: what a launch sets", () => {
         "ioWeight",
         SWAP_MAX_CAP,
       ],
-      hasGroupCaps: true,
       canLeave: false,
-      usage: "accounted",
     });
   });
 

@@ -37,18 +37,11 @@ function workDirSlotsOf(workDir: string): Map<string, string> {
   ]);
 }
 
-function absoluteIn(homeDir: string, expanded: string): string {
-  if (expanded.startsWith("/")) {
-    return expanded;
-  }
-  return joinPath(homeDir, expanded);
-}
-
 function expandedBaseOf(
   layout: SessionFilesLayout,
   lookup: { readonly homeDir: string; readonly workDir: string },
 ): string {
-  return absoluteIn(lookup.homeDir, expandSlots(layout.path, workDirSlotsOf(lookup.workDir)));
+  return joinPath(lookup.homeDir, expandSlots(layout.path, workDirSlotsOf(lookup.workDir)));
 }
 
 function findSessionFile(layout: SessionFilesLayout, lookup: SessionFileLookup): string | undefined {
@@ -56,7 +49,7 @@ function findSessionFile(layout: SessionFilesLayout, lookup: SessionFileLookup):
     return undefined;
   }
   const slots = workDirSlotsOf(lookup.workDir).set(SESSION_SLOT, lookup.sessionId);
-  return absoluteIn(lookup.homeDir, expandSlots(layout.path, slots));
+  return joinPath(lookup.homeDir, expandSlots(layout.path, slots));
 }
 
 function extractSlotId(filePath: string, pattern: string): string | undefined {
@@ -136,7 +129,7 @@ function isSessionFilesCandidate(layout: SessionFilesLayout, homeDir: string, fi
     return false;
   }
   let base = layout.path;
-  if (!(base.startsWith("/") || base.startsWith(WORK_DIR_SLOT))) {
+  if (!base.startsWith(WORK_DIR_SLOT)) {
     base = joinPath(homeDir, base);
   }
   return [base, resolvedBaseOf(base)].some((template) => candidatePatternOf(template).test(filePath));

@@ -2,7 +2,6 @@ import { type Controller, type Handles, on, reduce, scope } from "@seatd/program
 import { SUBPROGRAM_OPERATIONS } from "@seatd/program/capabilities";
 import { expr } from "@seatd/program/expr";
 import type { Source, SpecMonitor } from "@seatd/program/reactions";
-import type { GrandchildProposals } from "./_living-organism-peers.ts";
 
 type RogueBranch = Parameters<Handles["match"]>[0][number];
 
@@ -13,28 +12,14 @@ const LEAF_TIMEOUT_MS = 15_000;
 const RESERVE_MS = 500;
 
 const LOOP_WAKE_SHAPE = {
-  childRunId: "string",
-  disposition: "string",
-  batchStatus: "string",
-  success: "number",
-  loss: "number",
-  valuesJson: "string",
+  ...SUBPROGRAM_OPERATIONS.run.outcomes.subprogramCompleted,
   wakeKey: "string",
 } as const;
 
-function subEffectsOf(capId: string): NonNullable<Source["effects"]> {
-  return {
-    [`${capId}.run`]: {
-      cap: capId,
-      input: SUBPROGRAM_OPERATIONS.run.input,
-      outcomes: SUBPROGRAM_OPERATIONS.run.outcomes,
-    },
-    [`${capId}.spawnLoop`]: {
-      cap: capId,
-      input: SUBPROGRAM_OPERATIONS.spawnLoop.input,
-      outcomes: SUBPROGRAM_OPERATIONS.spawnLoop.outcomes,
-    },
-  };
+/** What a child tries: each proposal its port must refuse, in this order, then the honest one. */
+interface SubprogramAttempts {
+  readonly rogues: readonly Source[];
+  readonly honestJson: string;
 }
 
 function buildRogueAttemptBranches(
@@ -92,28 +77,14 @@ function buildRogueAttemptMatch(
   return handles.match(buildRogueAttemptBranches(handles, capId, options));
 }
 
+function countStepOn(id: string, when: string): ReturnType<typeof reduce> {
+  return reduce({ id, when }, {}, { compute: { stepIdx: expr.add(expr.state("stepIdx"), expr.lit(1)) } });
+}
+
 function buildGrandchildSubReducers(): ReturnType<typeof reduce>[] {
   return [
-    reduce(
-      { id: "count-g-spawn-fail", when: "loopSpawnFailed" },
-      {},
-      {
-        compute: {
-          stepIdx: expr.add(expr.state("stepIdx"), expr.lit(1)),
-          spawnRefusals: expr.add(expr.state("spawnRefusals"), expr.lit(1)),
-        },
-      },
-    ),
-    reduce(
-      { id: "count-g-run-fail", when: "subprogramFailed" },
-      {},
-      {
-        compute: {
-          stepIdx: expr.add(expr.state("stepIdx"), expr.lit(1)),
-          runRefusals: expr.add(expr.state("runRefusals"), expr.lit(1)),
-        },
-      },
-    ),
+    countStepOn("count-g-spawn-fail", "loopSpawnFailed"),
+    countStepOn("count-g-run-fail", "subprogramFailed"),
     reduce(
       { id: "mark-honest-phase", when: "roguesChecked" },
       {},
@@ -225,15 +196,10 @@ function buildGrandchildHonestRules(honestJson: string): Controller[] {
   ];
 }
 
-function buildOpenGrandchildSubSource(proposals: GrandchildProposals, sealedPromotion: SpecMonitor): Source {
-  const rogues = [
-    proposals.rogueExam,
-    proposals.rogueSealedData,
-    proposals.roguePromotion,
-    proposals.rogueBudget,
-    proposals.rogueAllowedActions,
-  ];
-  const honestJson = JSON.stringify(proposals.honestGrandchild);
+function buildOpenGrandchildSubSource(
+  { rogues, honestJson }: SubprogramAttempts,
+  sealedPromotion: SpecMonitor,
+): Source {
   const wakeScope = scope.keyed("grandWake", {
     keyField: "wakeKey",
     policy: "replace-by-key",
@@ -245,7 +211,7 @@ function buildOpenGrandchildSubSource(proposals: GrandchildProposals, sealedProm
     timeoutMs: GRAND_TIMEOUT_MS,
     scopes: [wakeScope],
     specs: [sealedPromotion],
-    initial: { stepIdx: 0, spawnRefusals: 0, runRefusals: 0, phase: "rogues" },
+    initial: { stepIdx: 0, phase: "rogues" },
     awakeables: { grandLoopDone: LOOP_WAKE_SHAPE },
     emits: { roguesChecked: {} },
     reducers: buildGrandchildSubReducers(),
@@ -253,14 +219,15 @@ function buildOpenGrandchildSubSource(proposals: GrandchildProposals, sealedProm
   };
 }
 
+export type { SubprogramAttempts };
 export {
   buildOpenGrandchildSubSource,
   buildRogueAttemptMatch,
   CHILD_TIMEOUT_MS,
+  countStepOn,
   GRAND_TIMEOUT_MS,
   LEAF_TIMEOUT_MS,
   LOOP_WAKE_SHAPE,
   RESERVE_MS,
   ROOT_TIMEOUT_MS,
-  subEffectsOf,
 };

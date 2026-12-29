@@ -1,12 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import {
-  createSeatWorld,
-  exitsHeard,
-  type SeatWorld,
-  seatNamed,
-  spawnRequest,
-  until,
-} from "./_seat-world.ts";
+import { seatNamed } from "#kernel/_seat-names.ts";
+import { createSeatWorld, exitsHeard, type SeatWorld, spawnRequest, until } from "./_seat-world.ts";
 import { CAPACITY_RECHECK_MS, holdOne } from "./_seats-capacity.ts";
 import { KILL_EXIT, scopeOf } from "./_seats-fixtures.ts";
 

@@ -8,9 +8,9 @@ import { createSeatWorld } from "./_seat-world.ts";
 import { createPipeSessionBridge } from "./pipe-session-bridge.ts";
 
 /*
- * What a pipe seat's launcher says beside its asks for lines, as the seat's inbox hears it (34-seat-inbox.md section
- * 14): the program's answer to a stop of one task, and which of seatd's messages it began. The seat service and its
- * launcher lane are the daemon's own; the launcher's asks are the test's.
+ * What a pipe seat's launcher says beside its asks for lines, as the seat's inbox hears it: the program's answer to a
+ * stop of one task, and which of seatd's messages it began. The seat service and its launcher lane are the daemon's
+ * own; the launcher's asks are the test's.
  */
 
 const TASK = "b1d5ag194";

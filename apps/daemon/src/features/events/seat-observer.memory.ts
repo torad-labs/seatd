@@ -16,7 +16,7 @@ function sizeOf(event: SeatEvent, shouldReceiveOutput: boolean): number {
 }
 
 /**
- * A real observer with a real queue, the shape a connection in `server/` will have: it accepts
+ * A real observer with a real queue, the shape a connection's stream in `server/` has: it accepts
  * events until its byte or frame budget is passed, and at that point drops everything it had queued
  * and reports `overflow` (`server/SocketServer.kt:1263-1302`). The legacy caps are 512 KiB and 256
  * frames per attach observer (docs/agent-integration.md, limits).

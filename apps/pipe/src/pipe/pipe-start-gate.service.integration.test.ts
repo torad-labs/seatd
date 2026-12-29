@@ -1,9 +1,8 @@
 import { expect, test } from "bun:test";
-import { mcpReplyLine } from "./_pipe-launch-conformance-helpers.ts";
+import { controlRequestLine, mcpReplyLine } from "./_pipe-launch-conformance-helpers.ts";
 import { answerLine, toldOf, untilRead } from "./_pipe-mode-scene.ts";
 import { until } from "./_pipe-scene.ts";
 import {
-  desktopControl,
   errorAnswer,
   inAskerScene,
   launchChild,
@@ -28,10 +27,10 @@ import { answersRead, callsOn } from "./_pipe-start-seen.ts";
 import { acceptSwitch } from "./_pipe-switch-scene.ts";
 
 /*
- * What a session's launcher does with its program's `start_session` call before Claude Desktop reads it
- * (32-pipe-seats.md section 2.1), whatever program runs under it: a model the picker does not list is answered
- * here with the list, a listed one reaches Desktop exactly as the program wrote it, or as the listed id when only its
- * letter case differs, and a notice is left for the new session's launcher before Desktop can start it.
+ * What a session's launcher does with its program's `start_session` call before Claude Desktop reads it, whatever
+ * program runs under it: a model the picker does not list is answered here with the list, a listed one reaches
+ * Desktop exactly as the program wrote it, or as the listed id when only its letter case differs, and a notice is
+ * left for the new session's launcher before Desktop can start it.
  */
 
 /**
@@ -102,7 +101,7 @@ test("an oversized unlisted start is refused locally and leaves nothing to withd
     expect(answersRead(program, "ask-1")[0]?.text).toBe(`Unknown model "${INVENTED}". Available: ${LISTED}.`);
     expect(callsOn(seen(), SESSION_SERVER)).toEqual([]);
 
-    host.send(`${desktopControl("switch-1", { subtype: "set_model", model: NEON })}\n`);
+    host.send(`${controlRequestLine("switch-1", { subtype: "set_model", model: NEON })}\n`);
     await until(() => host.started.length > 1, "the translator started");
     host.started[1]?.say('{"type":"system","subtype":"init"}');
     await until(() => seen().some((line) => line.includes('"subtype":"init"')), "the translator's output");
@@ -134,8 +133,8 @@ test("the notice says the model and effort the program last accepted, not those 
   await inAskerScene({ model: FABLE_LAUNCH }, async ({ program, host, store, seen }) => {
     const change = async (id: string, model: string, effort: string): Promise<void> => {
       const flags = { subtype: "apply_flag_settings", settings: { effortLevel: effort } };
-      host.send(`${desktopControl(`model-${id}`, { subtype: "set_model", model })}\n`);
-      host.send(`${desktopControl(`effort-${id}`, flags)}\n`);
+      host.send(`${controlRequestLine(`model-${id}`, { subtype: "set_model", model })}\n`);
+      host.send(`${controlRequestLine(`effort-${id}`, flags)}\n`);
       await untilRead(program, `effort-${id}`);
     };
     const answer = async (id: string, said: "success" | "error"): Promise<void> => {

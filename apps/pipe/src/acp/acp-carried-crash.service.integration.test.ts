@@ -2,7 +2,7 @@ import { afterAll, expect, test } from "bun:test";
 import { translatorProcessIn } from "./_acp-carried-process-scene.ts";
 import { CARRIED_TEST_MS, endsOf, listedNow, saidOf } from "./_acp-carried-rows-scene.ts";
 import { SERVE, serve } from "./_acp-carried-scene.ts";
-import { heard, isProcessRunning, ownGroup } from "./_acp-launch-witness-scene.ts";
+import { COUNTING, heard, isProcessRunning, ownGroup } from "./_acp-launch-witness-scene.ts";
 import { type End, endEach, endOwned } from "./_acp-owned-processes.ts";
 import { SCENE_SESSION } from "./_acp-reconnect-connections.ts";
 import { inReconnectScene } from "./_acp-reconnect-scene.ts";
@@ -22,8 +22,6 @@ import { waitUntil } from "./_acp-wait.ts";
 afterAll(endOwned);
 
 const ROW = "acp-task-00000000-0000-4000-8000-000000000001";
-/** Says each stop signal it is sent, and goes on. */
-const COUNTING = "trap 'echo term' TERM; echo ready; while :; do sleep 0.05; done";
 /** Long enough for a signal that was sent to have been heard. */
 const SETTLE_MS = 300;
 const TERM_HEARD = /term/gu;

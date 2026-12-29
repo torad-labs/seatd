@@ -1,5 +1,6 @@
 import { err, ok, type Result } from "./protocol-result.ts";
 import { SEATD_VARIABLE } from "./seatd-variables.ts";
+import { codeOf, messageOf } from "./thrown-error.ts";
 import {
   describeVariableConflict,
   type Environment,
@@ -8,7 +9,7 @@ import {
   type VariableNames,
 } from "./variable-names.ts";
 
-/** The folder under the home that daemons used before 10e, kept wherever one has run. */
+/** The folder under the home that older daemons used, kept wherever one has run. */
 const LEGACY_ROOT_NAME = ".torad";
 /** The root's folder inside the state home. */
 const STATE_ROOT_NAME = "seatd";
@@ -22,16 +23,21 @@ function withoutTrailingSlashes(path: string): string {
   return path.replace(TRAILING_SLASHES, "");
 }
 
-/** The variable that names the root, under its seatd name and its old one (docs/cli-reference.md section 3). */
+/** The variable that names the root, under its seatd name and its old one. */
 const ROOT_VARIABLE: VariableNames = SEATD_VARIABLE.root;
 
 /** The files a daemon keeps in its root, by the names every reader uses. */
-const ROOT_FILE: Readonly<{ socket: "seatd.sock"; database: "seatd.db"; hostToken: "host.token" }> =
-  Object.freeze({
-    socket: "seatd.sock",
-    database: "seatd.db",
-    hostToken: "host.token",
-  });
+const ROOT_FILE: Readonly<{
+  socket: "seatd.sock";
+  database: "seatd.db";
+  hostToken: "host.token";
+  harnessProfiles: "harness-profiles.json";
+}> = Object.freeze({
+  socket: "seatd.sock",
+  database: "seatd.db",
+  hostToken: "host.token",
+  harnessProfiles: "harness-profiles.json",
+});
 
 /** A file in a root folder, the root of the filesystem included. */
 function pathInRoot(root: string, name: string): string {
@@ -58,8 +64,8 @@ interface DefaultRoots {
 }
 
 /**
- * What a reader found at `legacyProof` (docs/cli-reference.md section 3.2): a regular file, through a link if
- * it is one; nothing a root is proved by; or a path it could not look at, with the system's reason.
+ * What a reader found at `legacyProof`: a regular file, through a link if it is one; nothing a root is proved by; or
+ * a path it could not look at, with the system's reason.
  */
 type ProofFinding =
   | { readonly kind: "file" }
@@ -117,7 +123,7 @@ function chooseDefaultRoots(env: Environment): Result<DefaultRoots, RootRefusal>
 
 /**
  * The root rule for the daemon: an explicit environment root, else the legacy root if it has a host token,
- * else the standard state root (docs/cli-reference.md section 3).
+ * else the standard state root.
  */
 function chooseRoot(env: Environment): Result<RootChoice, RootRefusal> {
   const named = chooseNamedRoot(env);
@@ -135,11 +141,12 @@ function chooseRoot(env: Environment): Result<RootChoice, RootRefusal> {
  * through something that is not a folder, is no proof. Anything else, such as a folder that cannot
  * be searched, leaves the question open.
  */
-function findingOfLookFailure(code: string | undefined, reason: string): ProofFinding {
+function findingOfLookFailure(lookError: unknown): Exclude<ProofFinding, { readonly kind: "file" }> {
+  const code = codeOf(lookError);
   if (code === "ENOENT" || code === "ENOTDIR") {
     return { kind: "none" };
   }
-  return { kind: "unreadable", reason };
+  return { kind: "unreadable", reason: messageOf(lookError) };
 }
 
 /** The default root, once the proof has been looked at; an open question is refused, never guessed. */

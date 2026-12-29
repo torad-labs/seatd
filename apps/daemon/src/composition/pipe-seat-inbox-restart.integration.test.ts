@@ -2,10 +2,11 @@ import { expect, test } from "bun:test";
 import type { InboxAnswer } from "@seatd/protocol/inbox";
 import { messageFor } from "#features/messaging/_turn-inbox-contract-fixtures.ts";
 import { listenerOf, message } from "#features/messaging/_turn-queue-world.ts";
-import type { PipeMark, PipeRead } from "#features/messaging/pipe-session.port.ts";
+import type { PipeRead } from "#features/messaging/pipe-session.port.ts";
 import { createTurnInboxRepositoryMemory } from "#features/messaging/turn-inbox.repository.memory.ts";
-import type { StoredTurnMessage } from "#features/messaging/turn-inbox.types.ts";
+import type { StoredTurnMessage, TranscriptMark } from "#features/messaging/turn-inbox.types.ts";
 import { answerOf, storedAnswerOf } from "#features/messaging/turn-inbox-answers.service.ts";
+import { takeLine } from "#features/seats/_pipe-take.ts";
 import type { PipeTarget } from "#kernel/pipe-target.ts";
 import {
   CLAUDE,
@@ -51,9 +52,8 @@ interface Restored {
   original(): PipeRead;
 }
 
-/** The row of a line the last daemon wrote to the launcher's first child, with the transcript's end as its mark. */
 /** A row the last daemon wrote to the launcher's first child, its mark at `mark`. */
-function handedRow(messageId: string, uuid: string, mark: PipeMark): StoredTurnMessage {
+function handedRow(messageId: string, uuid: string, mark: TranscriptMark): StoredTurnMessage {
   const row = messageFor(messageId, { seat: SEAT });
   return {
     ...row,
@@ -153,7 +153,7 @@ test("a line whose launcher never asks again after replacing its program is answ
       expect(pipes.report(SEAT, { ...replacing, event: { kind: "replaced", pid: REPLACEMENT_PID } }).ok).toBe(
         true,
       );
-      const poll = pipes.inputs.take(SEAT, { ...replacing, written: undefined, ...FIRST_CHILD });
+      const poll = takeLine(pipes.inputs, { seat: SEAT, ...replacing, written: undefined, ...FIRST_CHILD });
       world.clock.advance(POLL_HOLD_MS);
       await poll;
     },

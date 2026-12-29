@@ -21,6 +21,14 @@ const TRAILING_SLASHES = /\/+$/u;
 /** What follows a path when its last name goes on, so the text names a sibling: `test-dev` beside `test`. */
 const NAME_CONTINUES = /^[-.]*[\p{L}\p{N}_]/u;
 
+const FINDING_FIELDS = [
+  "evidence",
+  "cause",
+  "strongestOtherCause",
+  "proposedChange",
+  "predictedResult",
+] as const;
+
 const BASE_FINDING_PROPERTIES: Readonly<Record<string, unknown>> = {
   evidence: {
     type: "string",
@@ -49,19 +57,18 @@ const BASE_FINDING_PROPERTIES: Readonly<Record<string, unknown>> = {
 };
 
 function buildReviewFindingJsonSchema(verdictOptions?: readonly string[]): Readonly<Record<string, unknown>> {
-  const baseRequired = ["evidence", "cause", "strongestOtherCause", "proposedChange", "predictedResult"];
   if (verdictOptions === undefined || verdictOptions.length === 0) {
     return {
       type: "object",
       additionalProperties: false,
-      required: baseRequired,
+      required: FINDING_FIELDS,
       properties: BASE_FINDING_PROPERTIES,
     };
   }
   return {
     type: "object",
     additionalProperties: false,
-    required: [...baseRequired, "verdict"],
+    required: [...FINDING_FIELDS, "verdict"],
     properties: {
       ...BASE_FINDING_PROPERTIES,
       verdict: {
@@ -72,8 +79,6 @@ function buildReviewFindingJsonSchema(verdictOptions?: readonly string[]): Reado
     },
   };
 }
-
-const REVIEW_FINDING_JSON_SCHEMA: Readonly<Record<string, unknown>> = buildReviewFindingJsonSchema();
 
 function normalizeChangeToken(text: string): string {
   return text.trim().toLowerCase().replace(TRAILING_PUNCTUATION, "").replace(WHITESPACE_RUN, " ");
@@ -86,7 +91,6 @@ function isNoChangeProposal(proposedChange: string): boolean {
 function readCheckedField(
   record: Record<string, unknown>,
   fieldName: string,
-  options: { readonly shouldAllowNoChange: boolean },
 ): { readonly isValid: true; readonly text: string } | { readonly isValid: false; readonly detail: string } {
   const rawField = record[fieldName];
   if (typeof rawField !== "string") {
@@ -97,17 +101,13 @@ function readCheckedField(
     return { isValid: false, detail: `invalid or out-of-bounds field '${fieldName}'` };
   }
   const normalized = normalizeChangeToken(trimmed);
-  const isPlaceholder = normalized.length === 0 || PLACEHOLDERS.has(normalized);
-  if (isPlaceholder && !(options.shouldAllowNoChange && isNoChangeProposal(trimmed))) {
+  if (normalized.length === 0 || PLACEHOLDERS.has(normalized)) {
     return { isValid: false, detail: `field '${fieldName}' contains placeholder '${trimmed}'` };
   }
   return { isValid: true, text: trimmed };
 }
 
 function hasMultipleProposedChanges(proposedChange: string): boolean {
-  if (isNoChangeProposal(proposedChange)) {
-    return false;
-  }
   if (MULTI_PROPOSAL_LIST.test(proposedChange) && SECOND_NUMBERED_ITEM.test(proposedChange)) {
     return true;
   }
@@ -139,44 +139,28 @@ function containsSealedReference(
   return undefined;
 }
 
-function extractCoreFields(record: Record<string, unknown>):
-  | {
-      readonly isOk: true;
-      readonly evidence: string;
-      readonly cause: string;
-      readonly strongestOtherCause: string;
-      readonly proposedChange: string;
-      readonly predictedResult: string;
-    }
+type CoreFields = Record<(typeof FINDING_FIELDS)[number], string>;
+
+function extractCoreFields(
+  record: Record<string, unknown>,
+):
+  | { readonly isOk: true; readonly fields: Readonly<CoreFields> }
   | { readonly isOk: false; readonly detail: string } {
-  const evidence = readCheckedField(record, "evidence", { shouldAllowNoChange: false });
-  if (!evidence.isValid) {
-    return { isOk: false, detail: evidence.detail };
-  }
-  const cause = readCheckedField(record, "cause", { shouldAllowNoChange: false });
-  if (!cause.isValid) {
-    return { isOk: false, detail: cause.detail };
-  }
-  const other = readCheckedField(record, "strongestOtherCause", { shouldAllowNoChange: false });
-  if (!other.isValid) {
-    return { isOk: false, detail: other.detail };
-  }
-  const change = readCheckedField(record, "proposedChange", { shouldAllowNoChange: true });
-  if (!change.isValid) {
-    return { isOk: false, detail: change.detail };
-  }
-  const prediction = readCheckedField(record, "predictedResult", { shouldAllowNoChange: false });
-  if (!prediction.isValid) {
-    return { isOk: false, detail: prediction.detail };
-  }
-  return {
-    isOk: true,
-    evidence: evidence.text,
-    cause: cause.text,
-    strongestOtherCause: other.text,
-    proposedChange: change.text,
-    predictedResult: prediction.text,
+  const fields: CoreFields = {
+    evidence: "",
+    cause: "",
+    strongestOtherCause: "",
+    proposedChange: "",
+    predictedResult: "",
   };
+  for (const fieldName of FINDING_FIELDS) {
+    const checked = readCheckedField(record, fieldName);
+    if (!checked.isValid) {
+      return { isOk: false, detail: checked.detail };
+    }
+    fields[fieldName] = checked.text;
+  }
+  return { isOk: true, fields };
 }
 
 function extractVerdict(
@@ -201,9 +185,6 @@ type PreconditionResult =
   | Exclude<ReviewFindingValidation, { readonly isOk: true }>;
 
 function checkPreconditions(raw: unknown): PreconditionResult {
-  if (raw === undefined || raw === null || (typeof raw === "string" && raw.trim().length === 0)) {
-    return { isOk: false, reason: "empty-output", detail: "reviewer produced empty output" };
-  }
   const unwrapped = unwrapEnvelope(raw);
   if (unwrapped === undefined) {
     return { isOk: false, reason: "empty-output", detail: "reviewer produced empty output" };
@@ -240,10 +221,11 @@ function validateReviewFinding(
   if (!checked.isOk) {
     return checked;
   }
-  const fields = extractCoreFields(checked.record);
-  if (!fields.isOk) {
-    return { isOk: false, reason: "invalid-finding", detail: fields.detail };
+  const core = extractCoreFields(checked.record);
+  if (!core.isOk) {
+    return { isOk: false, reason: "invalid-finding", detail: core.detail };
   }
+  const { fields } = core;
   const verdictCheck = extractVerdict(checked.record, options?.verdictOptions);
   if (!verdictCheck.isOk) {
     return { isOk: false, reason: "invalid-finding", detail: verdictCheck.detail };
@@ -256,14 +238,7 @@ function validateReviewFinding(
     };
   }
   const leakedPath = containsSealedReference(
-    [
-      fields.evidence,
-      fields.cause,
-      fields.strongestOtherCause,
-      fields.proposedChange,
-      fields.predictedResult,
-      verdictCheck.verdict,
-    ],
+    [...Object.values(fields), verdictCheck.verdict],
     options?.sealedPaths ?? [],
   );
   if (leakedPath !== undefined) {
@@ -276,15 +251,11 @@ function validateReviewFinding(
   return {
     isOk: true,
     finding: {
-      evidence: fields.evidence,
-      cause: fields.cause,
-      strongestOtherCause: fields.strongestOtherCause,
-      proposedChange: fields.proposedChange,
-      predictedResult: fields.predictedResult,
+      ...fields,
       verdict: verdictCheck.verdict,
       isNoChange: isNoChangeProposal(fields.proposedChange),
     },
   };
 }
 
-export { buildReviewFindingJsonSchema, REVIEW_FINDING_JSON_SCHEMA, validateReviewFinding };
+export { buildReviewFindingJsonSchema, validateReviewFinding };

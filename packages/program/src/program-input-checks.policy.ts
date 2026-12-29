@@ -1,6 +1,6 @@
 import { isToken, validateExpr } from "./expr.policy.ts";
 import type { CleanupIntent, Contract, Exit, Fields, Shape } from "./program.types.ts";
-import { isProofEvent } from "./proof-events.policy.ts";
+import { isProofEvent, isSuccessfulStop } from "./proof-events.policy.ts";
 import { isRecord } from "./schema.policy.ts";
 import { matchesFieldSchema } from "./schema-match.policy.ts";
 
@@ -169,7 +169,7 @@ function checkStopReads(
   if (exit.evidence !== undefined) {
     validateExpr(exit.evidence);
   }
-  const isSuccess = exit.disposition === "success" || exit.disposition === "graduated";
+  const isSuccess = isSuccessfulStop(exit);
   const isFailure = exit.disposition === "failure" || exit.disposition === "exhausted";
   if (!(isFailure || (isSuccess && isProofEvent(options.spec, options.when)))) {
     throw new Error(`${options.when}: missing independent proof`);

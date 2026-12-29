@@ -1,10 +1,9 @@
 import { expect, test } from "bun:test";
 import type { FleetRequest } from "@seatd/protocol/fleet";
+import type { Open, WithFile } from "./fleet-current.contract.ts";
 import { createTaskManager } from "./task.service.ts";
 import type { TaskStore } from "./task-store.port.ts";
 
-type Open = () => TaskStore & Disposable;
-type WithFile = (run: (open: Open) => void) => Promise<void>;
 const worker = { seatId: "owner", now: 1 };
 const review = { seatId: undefined, now: 2 };
 const later = 3;

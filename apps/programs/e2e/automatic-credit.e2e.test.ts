@@ -12,17 +12,11 @@ import {
 } from "../../daemon/e2e/_plain-daemon.ts";
 import type { History } from "../src/run/reactions.policy.ts";
 import { repair } from "./_automatic-credit-program.ts";
-import {
-  address,
-  chooseAsEditor,
-  decisions,
-  project,
-  reproduce,
-  stripped,
-} from "./_automatic-credit-projection.ts";
+import { address, chooseAsEditor, decisions, project, reproduce } from "./_automatic-credit-projection.ts";
+import { ENV } from "./_native-binding-cli.ts";
 import { layer2SchemaMatches } from "./_signals.ts";
+import { stripped } from "./_stripped-replay.ts";
 
-const PIPE = Bun.fileURLToPath(new URL("../../pipe/src/main.ts", import.meta.url));
 const TIMEOUT = 240_000;
 
 async function runRepair(
@@ -242,8 +236,7 @@ test(
     const place = await plainPlace("private");
     resources.defer(() => removePlace(place));
     const daemon = await bootPlainDaemon(place, {
-      [SEATD_VARIABLE.managedLauncher.current]: PIPE,
-      [SEATD_VARIABLE.allowUncapped.current]: "1",
+      ...ENV,
       [SEATD_VARIABLE.roles.current]: "editor",
     });
     resources.defer(() => daemon.close());
@@ -256,7 +249,7 @@ test(
     await expect(deltas(host, "revoked")).rejects.toThrow();
     const history = await launchRepair(daemon, id, "active");
     expect(control(history)).toEqual(control(baseline));
-    await stripped(place.home, history);
+    await stripped(place.home, [history]);
     const bytes = JSON.stringify(history.entries);
     using store = new SqliteSignalStore(`${place.home}/consumer.sqlite`);
     const { page, repeated, reader, subscription } = await project(host, store);

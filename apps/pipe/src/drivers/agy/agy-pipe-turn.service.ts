@@ -1,4 +1,4 @@
-import { describeError } from "../../acp/acp-error.policy.ts";
+import { messageOf } from "@seatd/protocol/thrown-error";
 import type { AgyAnswer, AgyMessage, AgyMessageAnswer, AgyPipeDeps, AgyProgram } from "./agy-pipe.types.ts";
 import type { AgyIntake } from "./agy-pipe-intake.service.ts";
 import { isUnknownConversation, messageLineOf } from "./agy-pipe-lines.policy.ts";
@@ -20,12 +20,12 @@ class AgyTurn {
   readonly runner: AgyRunner;
   readonly edges: AgyTurnEdges;
   current: PromiseWithResolvers<AgyAnswer> | undefined;
+  private saying: AgyMessage | undefined;
+  readonly waiting = new Set<() => void>();
   /**
    * `idle` while `agy` waits for a message on its pipe, with nothing under way; `saying` while a message is on its way
    * there, which may wait for a process to end and another to start; `busy` from then on.
    */
-  private saying: AgyMessage | undefined;
-  readonly waiting = new Set<() => void>();
   #phase: "idle" | "saying" | "busy" = "idle";
 
   get phase(): "idle" | "saying" | "busy" {
@@ -83,7 +83,7 @@ class AgyTurn {
 
   /** Not waited for: a process that has to start first says that it is ready through the driver's own chain. */
   follow(saying: Promise<void>): void {
-    saying.catch((error: unknown): void => this.runner.deps.log(describeError(error)));
+    saying.catch((error: unknown): void => this.runner.deps.log(messageOf(error)));
   }
 
   async say(message: AgyMessage): Promise<void> {
@@ -103,7 +103,7 @@ class AgyTurn {
         return;
       }
       this.phase = "idle";
-      const reason = describeError(error);
+      const reason = messageOf(error);
       if (isUnknownConversation(reason)) {
         this.finish({ kind: "lost" });
         this.edges.lost();

@@ -6,7 +6,7 @@ import { type HolderActivityRig, holderActivityRig, until, unwrap } from "./_hol
  * separate process, so each seat's program lives on and keeps every line it read, in its own file: that file, not
  * anything the daemon says, is what the test checks. A write the daemon answered `ok` was handed to the holder and
  * must be in the file exactly once; a write cut off by the kill may be there or not, never twice; nothing else may
- * be. Each restart must find every seat with the process it had. Set SEATD_EVIDENCE_FILE to keep the run's numbers.
+ * be. Each restart must find every seat with the process it had.
  */
 
 const SEATS = 16;
@@ -21,8 +21,6 @@ const TEST_MS = 120_000;
 const NEWLINE = "\n";
 
 interface Ledger {
-  /** Why each write that threw did, once per reason: a kill cuts writes off, and the run names what it saw. */
-  readonly thrown: Set<string>;
   /** Lines the daemon answered `ok` for, by seat. */
   readonly acknowledged: Map<string, Set<string>>;
   /** Lines whose write failed or was cut off by a kill, by seat: they may or may not have reached the program. */
@@ -87,20 +85,15 @@ async function writeUntil(rig: HolderActivityRig, ledger: Ledger, load: Load): P
     const line = `line-${ledger.sent}`;
     const { window } = load;
     ledger.sent += 1;
-    try {
-      const written = await rig.host.write({ seat, bytes: `${line}${NEWLINE}` });
-      let kept = ledger.uncertain;
-      if (written.ok) {
-        kept = ledger.acknowledged;
-      }
-      note(kept, seat, line);
-      // Counted only when the window it began in is still the one under way: no kill cut across it.
-      if (written.ok && window !== undefined && window === load.window) {
-        note(ledger.windows, window, seat);
-      }
-    } catch (error) {
-      ledger.thrown.add(String(error));
-      note(ledger.uncertain, seat, line);
+    const written = await rig.host.write({ seat, bytes: `${line}${NEWLINE}` });
+    let kept = ledger.uncertain;
+    if (written.ok) {
+      kept = ledger.acknowledged;
+    }
+    note(kept, seat, line);
+    // Counted only when the window it began in is still the one under way: no kill cut across it.
+    if (written.ok && window !== undefined && window === load.window) {
+      note(ledger.windows, window, seat);
     }
     await Bun.sleep(WRITE_GAP_MS);
   }
@@ -170,7 +163,6 @@ interface Verdict {
   readonly lost: string[];
   readonly duplicated: string[];
   readonly unknown: string[];
-  uncertainArrived: number;
 }
 
 function countsOf(lines: readonly string[]): Map<string, number> {
@@ -191,9 +183,7 @@ function judgeSeat(verdict: Verdict, ledger: Ledger, seen: { seat: string; lines
     if (count > 1) {
       verdict.duplicated.push(`${seat}:${line}`);
     }
-    if (uncertain.has(line)) {
-      verdict.uncertainArrived += 1;
-    } else if (!acknowledged.has(line)) {
+    if (!(uncertain.has(line) || acknowledged.has(line))) {
       verdict.unknown.push(`${seat}:${line}`);
     }
   }
@@ -203,18 +193,11 @@ function judgeSeat(verdict: Verdict, ledger: Ledger, seen: { seat: string; lines
 }
 
 function verdictOf(ledger: Ledger, all: ReadonlyMap<string, readonly string[]>): Verdict {
-  const verdict: Verdict = { lost: [], duplicated: [], unknown: [], uncertainArrived: 0 };
+  const verdict: Verdict = { lost: [], duplicated: [], unknown: [] };
   for (const [seat, lines] of all) {
     judgeSeat(verdict, ledger, { seat, lines });
   }
   return verdict;
-}
-
-async function keepEvidence(evidence: object): Promise<void> {
-  const path = Bun.env.SEATD_EVIDENCE_FILE;
-  if (path !== undefined && path.length > 0) {
-    await Bun.write(path, `${JSON.stringify(evidence)}${NEWLINE}`);
-  }
 }
 
 test(
@@ -225,7 +208,6 @@ test(
     try {
       const pids = await launch(rig);
       const ledger: Ledger = {
-        thrown: new Set(),
         acknowledged: new Map(),
         uncertain: new Map(),
         windows: new Map(),
@@ -247,25 +229,10 @@ test(
         { length: KILLS + 1 },
         (_, window) => ledger.windows.get(window)?.size ?? 0,
       );
-      const acknowledged = [...ledger.acknowledged.values()].reduce((sum, lines) => sum + lines.size, 0);
-      await keepEvidence({
-        seats: SEATS,
-        kills: KILLS,
-        sent: ledger.sent,
-        acknowledged,
-        uncertain: ledger.sent - acknowledged,
-        uncertainArrived: verdict.uncertainArrived,
-        lost: verdict.lost.length,
-        duplicated: verdict.duplicated.length,
-        unknown: verdict.unknown.length,
-        seatsWrittenPerWindow: seatsWritten,
-        recoveryMs: recoveries.map(Math.round),
-        thrown: [...ledger.thrown],
-      });
       // Every seat took writes in every window, the one after the last restart among them: a daemon that came back
       // refusing them would leave every later line uncertain, and pass the line checks with nothing to check.
       expect(seatsWritten).toEqual(Array.from({ length: KILLS + 1 }, () => SEATS));
-      expect(verdict).toMatchObject({ lost: [], duplicated: [], unknown: [] });
+      expect(verdict).toEqual({ lost: [], duplicated: [], unknown: [] });
       for (const recovery of recoveries) {
         expect(recovery).toBeLessThan(RECOVERY_LIMIT_MS);
       }

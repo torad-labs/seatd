@@ -7,9 +7,9 @@ import { agyCatalogNameOf } from "./acp-mcp-status.policy.ts";
  * Desktop MCP call refinements for the loopback bridge (`acp-mcp-bridge.adapter.ts`); what a server says of its
  * tools is never touched here.
  * 1. Strips `scope` from a `ccd_turn.update_plan` call that only advances steps, where Desktop expects it omitted.
- * 2. Explains that Claude Desktop session ids look like `local_<uuid>` whenever a bare conversation UUID, `seat_<n>`
- *    seat id, or other non-`local_` id is passed to Desktop session tools (`ccd_session_mgmt`, `ccd_sidebar`,
- *    `ccd_window`).
+ * 2. Explains that Claude Desktop session ids look like `local_<uuid>` to a caller of Desktop's session tools
+ *    (`SESSION_SERVERS`): a bare conversation UUID or a `seat_<n>` seat id is refused before the call, and any other
+ *    non-`local_` id is explained in Desktop's own reply that it found no such session.
  * 3. Resolves `session_id: "self"` on `ccd_session_mgmt.list_events` to this Desktop session.
  */
 
@@ -23,7 +23,7 @@ const SESSION_ARRAY_KEYS: readonly string[] = ["session_ids", "sessionIds"];
 const BARE_UUID_PATTERN =
   /^(?:conversation:\/\/)?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
 const SEAT_ID_PATTERN = /^seat_[1-9]\d*$/u;
-const SESSION_NOT_FOUND_PATTERN = /\bSession (?<id>[^\s"'.]+(?:\.[^\s"'.]+)*) not found\b/u;
+const SESSION_NOT_FOUND_PATTERN = /\bSession [^\s"'.]+(?:\.[^\s"'.]+)* not found\b/u;
 const LOCAL_ID_HINT =
   'Desktop session ids look like "local_<uuid>" (call ccd_session_mgmt list_sessions to find them).';
 
@@ -173,11 +173,7 @@ function enrichContentBlock(block: JsonValue): JsonValue {
     return block;
   }
   const text = stringField(block, "text") ?? "";
-  if (text.includes("local_")) {
-    return block;
-  }
-  const missingId = SESSION_NOT_FOUND_PATTERN.exec(text)?.groups?.id;
-  if (missingId === undefined || missingId.startsWith("local_")) {
+  if (text.includes("local_") || !SESSION_NOT_FOUND_PATTERN.test(text)) {
     return block;
   }
   return { ...block, text: `${text} ${LOCAL_ID_HINT}` };

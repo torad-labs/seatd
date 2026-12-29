@@ -1,12 +1,11 @@
 import { afterAll, expect, test } from "bun:test";
-import { agysIn, type FakeAgy, removeAgyFolder } from "./_acp-fake-agy-control.adapter.ts";
-import type { FakeAgyPlan } from "./_acp-fake-agy-wire.adapter.ts";
-import { endOwned } from "./_acp-owned-processes.ts";
+import { agysIn, type FakeAgy } from "./_acp-fake-agy-control.adapter.ts";
+import { ended } from "./_acp-peer-crash-bridge.ts";
+import { occurrences } from "./_acp-peer-crash-scene.ts";
 import { peerMessage, receivePeerReceipt, sendPeerLines } from "./_acp-peer-scene.ts";
 import {
   type Bridge,
-  ended,
-  occurrences,
+  endBridges,
   peerViewOf,
   recordOf,
   SEAT_IDENTITY,
@@ -23,7 +22,7 @@ import { recordField, stringField, wireObject } from "./acp-json.policy.ts";
  * fills with a line of its own carrying the identity it verified, and the peer socket, which every other program
  * reaches by the session record. Each message arrives once, through its own door, and only the daemon's door can say
  * who sent it. A daemon from before `pipe-peer-socket` is told nothing by the launcher, so its bridge names no socket
- * and that daemon keeps the one door it has always had (37-splice-bundled-seatd.md section 8).
+ * and that daemon keeps the one door it has always had.
  */
 
 const PEER_TEXT = "the cache is stale";
@@ -34,24 +33,7 @@ const VERIFIED_START = "32713329";
 /** Each case runs a real bridge and its `agy` to the end, which the default per-test deadline does not cover. */
 const SEATED_TEST_MS = 30_000;
 
-const roots: string[] = [];
-afterAll(async () => {
-  endOwned();
-  await Promise.all(roots.map(removeAgyFolder));
-});
-
-function start(options: {
-  readonly identity: readonly (readonly [string, string])[];
-  readonly plan?: FakeAgyPlan;
-  readonly peerSocket?: "on" | "off" | undefined;
-}): Promise<Bridge> {
-  return startBridge({
-    ...options,
-    trackRoot: (root: string): void => {
-      roots.push(root);
-    },
-  });
-}
+afterAll(endBridges);
 
 /**
  * The line seatd's daemon puts into a pipe seat's input for a message of its own: the Claude profile's `pipeTurn`
@@ -105,7 +87,7 @@ async function turnOnTool(bridge: Bridge): Promise<{ readonly agy: FakeAgy; read
 test(
   "a seated session whose launcher says nothing names no socket in its record, and the daemon's own line still reaches agy",
   async () => {
-    const bridge = await start({ identity: SEAT_IDENTITY });
+    const bridge = await startBridge({ identity: SEAT_IDENTITY });
     try {
       const record = await recordOf(bridge);
       expect(record).toMatchObject({ pid: bridge.child.pid, bridge: "seatd-pipe", sessionId: SESSION });
@@ -121,7 +103,7 @@ test(
       );
       expect(occurrences(await bridge.prompts(), DAEMON_TEXT)).toBe(1);
     } finally {
-      await ended(bridge);
+      await ended(bridge.child);
     }
   },
   SEATED_TEST_MS,
@@ -130,7 +112,7 @@ test(
 test(
   "a seated session takes both doors in one agy turn: the daemon's line through its input and a peer's through the socket, each once",
   async () => {
-    const bridge = await start({ identity: SEAT_IDENTITY, plan: {}, peerSocket: "on" });
+    const bridge = await startBridge({ identity: SEAT_IDENTITY, plan: {}, peerSocket: "on" });
     try {
       const peer = await peerViewOf(bridge);
       const sender = await receivePeerReceipt(bridge.root, { ending: bridge.ending });
@@ -185,7 +167,7 @@ test(
         undefined,
       ]);
     } finally {
-      await ended(bridge);
+      await ended(bridge.child);
     }
   },
   SEATED_TEST_MS,

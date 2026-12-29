@@ -1,5 +1,6 @@
 import { isJsonObjectValue } from "./field-readers.ts";
 import type { JsonObject, JsonValue } from "./json-value.types.ts";
+import { isWhole } from "./pipe-stream-fields.ts";
 import { malformed, ok, type ParseResult } from "./protocol-result.ts";
 
 /*
@@ -27,10 +28,6 @@ interface StatusPressure {
   readonly outputGaps?: number;
 }
 
-function isCount(value: JsonValue): value is number {
-  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
-}
-
 function readInputBlocked(section: JsonObject): ParseResult<string | undefined> {
   const value = section.inputBlocked;
   if (value === undefined || value === null) {
@@ -52,7 +49,7 @@ function readInputRefused(section: JsonObject): ParseResult<readonly StatusRefus
   }
   const refused: StatusRefusedInput[] = [];
   for (const [reason, count] of Object.entries(value)) {
-    if (!isCount(count)) {
+    if (!isWhole(count)) {
       return malformed(`pressure.inputRefused.${reason} must be a count`);
     }
     if (count > 0) {
@@ -67,7 +64,7 @@ function readOutputGaps(section: JsonObject): ParseResult<number> {
   if (value === undefined || value === null) {
     return ok(0);
   }
-  if (!isCount(value)) {
+  if (!isWhole(value)) {
     return malformed("pressure.outputGaps must be a count");
   }
   return ok(value);
@@ -79,11 +76,7 @@ function pressureOf(parts: {
   readonly inputRefused: readonly StatusRefusedInput[];
   readonly outputGaps: number;
 }): { readonly pressure?: StatusPressure } {
-  const pressure: {
-    inputBlocked?: string;
-    inputRefused?: readonly StatusRefusedInput[];
-    outputGaps?: number;
-  } = {};
+  const pressure: { -readonly [Field in keyof StatusPressure]: StatusPressure[Field] } = {};
   if (parts.inputBlocked !== undefined) {
     pressure.inputBlocked = parts.inputBlocked;
   }

@@ -8,7 +8,7 @@ function joinWorkDir(input: { readonly path: string; readonly cwd: string }): st
 
 /**
  * An absolute, normalized folder for a `--work-dir`: a relative one is taken from the caller's cwd, and
- * `.` and `..` are resolved, because the daemon refuses anything that is not absolute (§2.2).
+ * `.` and `..` are resolved, because the daemon refuses anything that is not absolute.
  */
 export function resolveWorkDir(input: { readonly path: string; readonly cwd: string }): string {
   const joined = joinWorkDir(input);

@@ -1,5 +1,6 @@
 import { linkSync, rmSync } from "node:fs";
 import { swapPrivateFile } from "@seatd/host/files/private-file";
+import { codeOf } from "@seatd/protocol/thrown-error";
 import { OWNER_TAKEN, RECORD_BYTES } from "./launch-carry-files.adapter.ts";
 import { readPrivateRecordSync } from "./private-record.adapter.ts";
 import { noteWritten } from "./replace-file.adapter.ts";
@@ -16,13 +17,6 @@ import { noteWritten } from "./replace-file.adapter.ts";
 
 const OWNER_FILE_MODE = 0o600;
 const encoder = new TextEncoder();
-
-function codeOf(error: unknown): string | undefined {
-  if (error instanceof Error && "code" in error && typeof error.code === "string") {
-    return error.code;
-  }
-  return undefined;
-}
 
 /**
  * Settles an owner record a replace left aside when its translator died part-way, for a holder of the folder's lease

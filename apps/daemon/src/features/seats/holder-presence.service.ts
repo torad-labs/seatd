@@ -3,7 +3,7 @@ import type { Holding } from "./held-terminal-entries.service.ts";
 import type { HolderProcess, HolderReading } from "./holder-process.types.ts";
 
 /*
- * The holder's process (docs/architecture.md section 6.4). This daemon reads the life of the pid the holder's welcome
+ * The holder's process. This daemon reads the life of the pid the holder's welcome
  * gives, through the host, when the holder answers; the holder itself never says its start, so a holder of any build
  * is named the same way. The life is kept in this daemon's memory alone, never stored or sent, so it is read again,
  * by the same read, after every restart or upgrade of the daemon, and compared only within the run that read it.
@@ -35,8 +35,8 @@ function pidOf(named: HolderProcess): number {
 /** The holder's process as this daemon names it when the holder answers with `pid` in its welcome. */
 export function holderProcessOf(holding: Holding, pid: number): HolderProcess {
   // A decision about a broken welcome, not a presence answer: a pid that cannot name a process (0, negative, not a
-  // whole number, or past what pid_t holds) is a malformed line from the holder. It keeps the answer it had before
-  // presence had three values: past the window it reads as gone, so a dead holder's seats are still cleaned up.
+  // whole number, or past what pid_t holds) is a malformed line from the holder. Past the window it reads as gone, so
+  // a dead holder's seats are still cleaned up.
   if (!isProcessNumber(pid)) {
     return { kind: "brokenWelcome", pid };
   }

@@ -1,7 +1,7 @@
 import { afterAll, expect, test } from "bun:test";
 import { run } from "./_acp-carried-scene.ts";
 import { signalsHeard } from "./_acp-counting-job.ts";
-import { stopNamed } from "./_acp-launch-stops-scene.ts";
+import { stopNamed, watchOf } from "./_acp-launch-stops-scene.ts";
 import { inScene, isProcessRunning, ownGroup } from "./_acp-launch-witness-scene.ts";
 import { endOwned } from "./_acp-owned-processes.ts";
 import { counting, type Stopping } from "./_acp-stopping-job.ts";
@@ -107,12 +107,9 @@ test("what the person chose is sent to a command that may have been signalled be
     // pressing again. The final count still has to be exactly two on this group and zero on its neighbor.
     await stopping.said.until("term");
     const second = await stops.stopCommand({ ...target, again: "SIGTERM" });
-    if (second.outcome !== "pending") {
-      throw new Error(`the second stop was ${second.outcome}, not pending`);
-    }
     expect(await signalsOf(stopping)).toBe(2);
     // The whole group, since what the shell started may outlive it for a moment.
-    expect(await second.ended).toBe(true);
+    expect(await watchOf(second)).toBe(true);
     // A choice that lands late, on a command that has ended by then, reaches nothing.
     expect(await stops.stopCommand({ ...target, again: "SIGKILL" })).toEqual({ outcome: "none" });
     expect(isProcessRunning(beside.child.pid)).toBe(true);
@@ -247,19 +244,16 @@ const UNRECORDED = [
   {
     folder: "has no place for such a record, as one an earlier translator made has none",
     isPlaceThere: false,
-    replays: ["pending"],
   },
   {
     folder: "has the place for one, in which a hook older than the record made none",
     isPlaceThere: true,
-    replays: ["pending"],
   },
-  { folder: "has no unsignalled directory and hands off immediately", isPlaceThere: false, replays: [] },
 ] as const;
 
 test.each(UNRECORDED)(
   "a legacy launch in a folder that $folder is signalled once, even on replay and a new connection",
-  async ({ isPlaceThere, replays }) => {
+  async ({ isPlaceThere }) => {
     await inScene(PLAIN, async (scene) => {
       const place = `${scene.witness.dir}/unsignalled`;
       await Bun.$`rmdir ${place}`.quiet();
@@ -271,9 +265,7 @@ test.each(UNRECORDED)(
       expect((await stopNamed(stops, "call-unrecorded-ever")).outcome).toBe("pending");
       expect(await Bun.file(`${scene.witness.dir}/signalled/${stopping.token}`).text()).toBe("sent\n");
       // Replay on this connection and then across handoff.
-      for (const expected of replays) {
-        expect((await stopNamed(stops, "call-unrecorded-ever")).outcome).toBe(expected);
-      }
+      expect((await stopNamed(stops, "call-unrecorded-ever")).outcome).toBe("pending");
       stops.close();
       expect(await Bun.file(`${scene.witness.dir}/signalled/${stopping.token}`).text()).toBe("sent\n");
       expect(await Bun.file(`${place}/${stopping.token}`).exists()).toBe(false);

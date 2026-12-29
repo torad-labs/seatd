@@ -202,10 +202,6 @@
     display: grid;
     gap: 12px;
   }
-  #workspace-fields legend {
-    padding: 0;
-    margin-block-end: 12px;
-  }
   [data-argument-row],
   [data-environment-row] {
     display: flex;
@@ -266,16 +262,10 @@
     #pane-canvas {
       padding: 3px;
     }
-    [data-pane-scroll] {
-      padding: 8px;
-    }
     .context-menu summary {
       font-size: 0.8rem;
       padding: 8px 5px;
     }
-  }
-
-  @media (max-width: 700px) {
     [data-argument-row],
     [data-environment-row] {
       flex-direction: column;

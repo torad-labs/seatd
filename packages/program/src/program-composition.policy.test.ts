@@ -2,7 +2,6 @@ import { expect, test } from "bun:test";
 import { buildUnifiedFixture } from "./_program-composition.ts";
 import { cap } from "./capabilities.types.ts";
 import { cluster, computeDrainOrder } from "./cluster.ts";
-import { fragment } from "./fragments.ts";
 import { type Capability, type CheckObjective, on, program, spec } from "./program.types.ts";
 import { compileProgram, verifyBatch, verifyReactions } from "./reactions.policy.ts";
 import { matchesShape } from "./schema-match.policy.ts";
@@ -153,7 +152,7 @@ test("reject UNSEALED_CUT when stop(success) is reachable while a monitor can re
   );
 });
 
-test("cluster rejects cyclic capability dependencies and fragment multi-cap composition preserves both", () => {
+test("cluster rejects cyclic capability dependencies and drains a dependent before its dependency", () => {
   const cyclicA: Capability = cap.service("a", {
     mode: "shared-service",
     revision: "1",
@@ -185,15 +184,6 @@ test("cluster rejects cyclic capability dependencies and fragment multi-cap comp
       }),
     ],
     budget: { maxActions: 4, timeoutMs: 1000 },
-    fragments: [
-      fragment("f1", {
-        name: "f1",
-        initial: { x: 0 },
-        reducers: [],
-        rules: [on({ id: "r1", when: "program.started" }, ({ request }) => request("query", {}))],
-      }),
-    ],
   });
   expect(built.spec.drainOrder).toEqual(["api", "db"]);
-  expect(built.source?.caps?.map((entry) => entry.id)).toEqual(["api", "db"]);
 });

@@ -1,13 +1,9 @@
 import type { SeatName } from "#kernel/seat-name.ts";
+import { normalizeText } from "./delivery.policy.ts";
 import type { TranscriptPort, TranscriptSource } from "./transcript.port.ts";
 
 /** The range of a transcript's bytes `countMatches` searches, and the text it counts in it. */
-interface MatchRange {
-  readonly fromByte: number;
-  readonly toByte: number;
-  readonly normalized: string;
-  readonly nativeMessageId?: string | undefined;
-}
+type MatchRange = Parameters<TranscriptPort["countMatches"]>[1];
 
 interface EdgeState {
   /** Each transcript file's text, by path. */
@@ -35,8 +31,6 @@ function guardRead(state: EdgeState): void {
   }
 }
 
-const WHITESPACE_RUN = /\s+/gu;
-
 /** How many times `needle`, which is not empty, occurs in `text`, not counting overlaps. */
 function occurrencesOf(text: string, needle: string): number {
   return text.split(needle).length - 1;
@@ -49,8 +43,7 @@ function locateIn(state: EdgeState, seat: SeatName): TranscriptSource | undefine
   if (state.withoutTranscript.has(seat) || state.unwritten.has(seat) || state.hidden.has(seat)) {
     return undefined;
   }
-  const source: TranscriptSource = { path: pathOf(state, seat) };
-  return source;
+  return { path: pathOf(state, seat) };
 }
 
 // As the real adapter: a file that is not there cannot be read, which is not the same as no matches.
@@ -72,10 +65,7 @@ function countMatchesIn(state: EdgeState, path: string, range: MatchRange): numb
   }
   // As the real adapter, which compares each user turn's text normalized: a turn written over several lines matches
   // the message it was, since the needle is normalized too.
-  return occurrencesOf(
-    content.slice(range.fromByte, range.toByte).replaceAll(WHITESPACE_RUN, " "),
-    range.normalized,
-  );
+  return occurrencesOf(normalizeText(content.slice(range.fromByte, range.toByte)), range.normalized);
 }
 
 function recordReceipt(state: EdgeState, seat: SeatName, messageId: string): void {
@@ -103,16 +93,11 @@ function transcriptPort(state: EdgeState): TranscriptPort {
       return state.files.get(path)?.length;
     },
     countMatches: (path: string, range: MatchRange): number => countMatchesIn(state, path, range),
-    normalize: (text: string): string => text.replaceAll(WHITESPACE_RUN, " ").trim(),
+    normalize: normalizeText,
   };
 }
 
-/**
- * The transcript files a seat's agent writes, in memory: the disk edge the messaging service confirms a
- * paste against. A messaging test over the real submit service lives where the root's wiring is in reach,
- * in `server/`, and uses this as its disk.
- */
-
+/** The transcript files a seat's agent writes, in memory: the disk edge messaging confirms a paste against. */
 export interface TranscriptEdgeMemory extends TranscriptPort {
   /** The agent writes this text into the seat's transcript, creating the file on the first write. */
   append(seat: SeatName, text: string): void;

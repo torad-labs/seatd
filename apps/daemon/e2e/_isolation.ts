@@ -1,6 +1,6 @@
 import { expect } from "@seatd/host/_seated-tests";
-import type { IsolationStatus } from "@seatd/protocol/isolation.types";
 import { ISOLATION_STATUS } from "@seatd/protocol/verb-spawn-isolated";
+import type { IsolationStatus } from "#kernel/isolation.ts";
 import { seatdAt } from "./_cli.ts";
 import { unwrap } from "./_harness.ts";
 import {
@@ -22,13 +22,11 @@ network_policies: {}
 `;
 const limits = { provisionTimeoutSeconds: 15, teardownTimeoutSeconds: 10 };
 function settings(): Record<string, string> {
-  const env = new Map([
+  return Object.fromEntries([
     ["SEATD_ALLOW_UNCAPPED", "1"],
     ["SSH_AUTH_SOCK", "test-only-agent"],
     ["AWS_ACCESS_KEY_ID", "test-only-key"],
   ]);
-
-  return Object.fromEntries(env);
 }
 async function configure(
   place: PlainPlace,

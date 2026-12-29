@@ -289,5 +289,4 @@ function quickStartExamples(): readonly HelpExample[] {
   return QUICK_START.map((argv): HelpExample => ({ argv, text: exampleTextOf(argv) }));
 }
 
-export type { HelpExample };
 export { displayArgument, examplesOf, quickStartExamples };

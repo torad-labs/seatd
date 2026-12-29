@@ -1,7 +1,8 @@
 import { expect, test } from "bun:test";
 import type { VerbReply } from "@seatd/protocol/verb-reply.types";
 import { readListResult, type SeatRow } from "@seatd/protocol/verb-results-roster";
-import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
+import { seatNamed } from "#kernel/_seat-names.ts";
+import type { SeatName } from "#kernel/seat-name.ts";
 import { runList, type SeatListPorts } from "./seat-list.handler.ts";
 import type { SeatSummary } from "./seat-service-deps.port.ts";
 
@@ -11,14 +12,6 @@ import type { SeatSummary } from "./seat-service-deps.port.ts";
 /** Seats enough, each with a label long enough, that their rows fit one frame only without their default fields. */
 const LONG_ROSTER = 256;
 const LONG_LABEL_LENGTH = 900;
-
-function seatNamed(raw: string): SeatName {
-  const parsed = parseSeatName(raw);
-  if (!parsed.ok) {
-    throw new Error(`test seat name ${raw} is not canonical`);
-  }
-  return parsed.value;
-}
 
 function summaryOf(
   raw: string,
@@ -42,7 +35,11 @@ function summaryOf(
 }
 
 async function rowsOf(features: SeatListPorts): Promise<readonly SeatRow[]> {
-  const reply: VerbReply = await runList({ features, principal: { kind: "host" } });
+  const reply: VerbReply = await runList({
+    features,
+    principal: { kind: "host" },
+    connectionLost: new AbortController().signal,
+  });
   if (reply.kind !== "reply") {
     throw new Error("list did not reply");
   }

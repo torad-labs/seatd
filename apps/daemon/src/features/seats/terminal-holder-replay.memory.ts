@@ -2,7 +2,7 @@ import type { GridSize } from "#kernel/grid-size.ts";
 import type { ReplayStep, TerminalReplay } from "./terminal-holder.port.ts";
 
 /*
- * The replay the memory holder keeps for each terminal (docs/architecture.md section 5): the bytes the
+ * The replay the memory holder keeps for each terminal: the bytes the
  * terminal read since its last checkpoint, and the resizes between them, capped from the front.
  */
 

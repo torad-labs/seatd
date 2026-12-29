@@ -13,29 +13,30 @@ import { malformed, ok, type ParseResult } from "./protocol-result.ts";
  * that changes even while `activity` keeps its word. A subscriber that does not ask is sent nothing more.
  */
 
-const FILTER_KINDS = ["spawned", "activity", "exit", "output"] as const;
+/** The kinds a subscriber may ask for. A kind added here reaches no older daemon, which lists no capability for it. */
+const SCOPED_FILTER_KINDS = ["spawned", "activity", "exit", "output"] as const;
 
-type FilterKind = (typeof FILTER_KINDS)[number];
+type ScopedFilterKind = (typeof SCOPED_FILTER_KINDS)[number];
 
-const KIND_SET: ReadonlySet<JsonValue> = new Set<JsonValue>(FILTER_KINDS);
+const KIND_SET: ReadonlySet<JsonValue> = new Set<JsonValue>(SCOPED_FILTER_KINDS);
 
-const KIND_LIST = FILTER_KINDS.join(", ");
+const KIND_LIST = SCOPED_FILTER_KINDS.join(", ");
 
-function isFilterKind(value: JsonValue): value is FilterKind {
+function isFilterKind(value: JsonValue): value is ScopedFilterKind {
   return KIND_SET.has(value);
 }
 
 function parseKinds(
   value: JsonValue | undefined,
   what: string,
-): ParseResult<readonly FilterKind[] | undefined> {
+): ParseResult<readonly ScopedFilterKind[] | undefined> {
   if (value === undefined) {
     return ok(undefined);
   }
   if (!Array.isArray(value) || value.length === 0) {
     return malformed(`${what} kinds must be a non-empty list of ${KIND_LIST}`);
   }
-  const kinds: FilterKind[] = [];
+  const kinds: ScopedFilterKind[] = [];
   for (const kind of value) {
     if (!isFilterKind(kind)) {
       return malformed(`${what} kinds names ${JSON.stringify(kind)}, not one of ${KIND_LIST}`);
@@ -76,10 +77,8 @@ export const SUBSCRIBE_EVENTS_ASSESSED_PLACE = 58;
 export const SUBSCRIBE_EVENTS_FILTER_CAPABILITY = "subscribe-events-filter";
 export const SUBSCRIBE_EVENTS_FILTER_PLACE = 57;
 
-/** The kinds a subscriber may ask for. A kind added here reaches no older daemon, which lists no capability for it. */
-export const SCOPED_FILTER_KINDS: readonly ScopedFilterKind[] = FILTER_KINDS;
-
-export type ScopedFilterKind = FilterKind;
+export type { ScopedFilterKind };
+export { SCOPED_FILTER_KINDS };
 
 /** What a subscriber narrows its stream to. Each part is absent when it narrows nothing. */
 export interface SubscribeEventsFilter {

@@ -1,5 +1,4 @@
 import { expect, test } from "bun:test";
-import { pipeBindings } from "../composition/pipe-bindings.ts";
 import { answerDrain } from "./_pipe-clear-scene.ts";
 import { asDesktop } from "./_pipe-desktop.ts";
 import { inScene, PROGRAM, SCOPE, until } from "./_pipe-scene.ts";
@@ -8,8 +7,8 @@ import { DESKTOP_SESSION, INITIALIZE, PLAIN_ARGS, SESSION_ID, SET_TRANSLATOR } f
 import { runPipe } from "./pipe-run.service.ts";
 
 /*
- * A model switch continues the conversation the session is on when it switches, not the one it was launched on
- * (32-pipe-seats.md section 2.1). After a `/clear` the program moves to a new conversation and says so in its session
+ * A model switch continues the conversation the session is on when it switches, not the one it was
+ * launched on. After a `/clear` the program moves to a new conversation and says so in its session
  * record; the program swapped in resumes that one, as does a rollback and every later swap.
  */
 
@@ -82,7 +81,7 @@ test("a clear wins whether the new init or the updated session record arrives fi
     const label = `${args.join(" ")}, init first: ${isInitFirst}`;
     await inScene({ pipeSpawn: switchPlan(PROGRAM, args) }, async ({ daemon, host, deps }) => {
       wireHost(host);
-      const desktop = asDesktop(deps, { session: DESKTOP_SESSION, bridge: pipeBindings.process.desktop });
+      const desktop = asDesktop(deps, { session: DESKTOP_SESSION });
       host.send(`${INITIALIZE}\n`);
       const running = runPipe(cliArgv(daemon.root, PROGRAM, args), desktop.deps);
       await until(() => host.started.length === 1 && daemon.reports().length === 1, "started");
@@ -117,7 +116,7 @@ test("a clear wins whether the new init or the updated session record arrives fi
 test("multiple clears across model swaps always resume the newest conversation", async () => {
   await inScene({ pipeSpawn: switchPlan(PROGRAM, PLAIN_ARGS) }, async ({ daemon, host, deps }) => {
     wireHost(host);
-    const desktop = asDesktop(deps, { session: DESKTOP_SESSION, bridge: pipeBindings.process.desktop });
+    const desktop = asDesktop(deps, { session: DESKTOP_SESSION });
     host.send(`${INITIALIZE}\n`);
     const running = runPipe(cliArgv(daemon.root, PROGRAM, PLAIN_ARGS), desktop.deps);
     await until(() => host.started.length === 1 && daemon.reports().length === 1, "started");

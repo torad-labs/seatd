@@ -1,12 +1,7 @@
 import { runAgyDesktop } from "../stream/pipe-agy-desktop.service.ts";
+import { askSession } from "./_acp-desktop-side.ts";
 import { type Endpoint, endpointOf } from "./_acp-external-mcp-route.ts";
-import {
-  controlLine,
-  createLineStream,
-  createSessionHarness,
-  findControlReply,
-  parsedRecord,
-} from "./_acp-fake.ts";
+import { createLineStream, createSessionHarness, parsedRecord } from "./_acp-fake.ts";
 import { createFakeAgy, ROSTER_RESULT, updateOf } from "./_acp-fake-connection.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { JsonRecord } from "./acp.types.ts";
@@ -185,11 +180,8 @@ async function openDesktop(
     },
     stdin.iterable,
   );
-  async function ask(id: string, request: JsonRecord): Promise<JsonRecord | undefined> {
-    stdin.push(controlLine(id, request));
-    await waitUntil(() => findControlReply(emitted, id) !== undefined);
-    return recordField(findControlReply(emitted, id), "response");
-  }
+  const ask = (id: string, request: JsonRecord): Promise<JsonRecord | undefined> =>
+    askSession({ stdin, emitted }, id, request);
   await ask("init", {
     subtype: "initialize",
     sdkMcpServers: ["editor"],

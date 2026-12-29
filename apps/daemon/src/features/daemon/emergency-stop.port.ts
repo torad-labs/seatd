@@ -3,8 +3,8 @@
  * exits right after them (`Main.kt:48-80,1236-1248`).
  */
 export interface EmergencyStop {
-  /** Stamps every live seat's episode. A seat already stamped keeps its first stamp. */
-  stampLiveSeats(reason: "faultTruncated"): void;
+  /** Stamps every live seat's episode `faultTruncated`. A seat already stamped keeps its first stamp. */
+  stampLiveSeats(): void;
   /** Stops every scope not yet confirmed stopped, live or exited. */
   killAllSeats(): void;
 }

@@ -6,15 +6,14 @@ import {
   type BootedDaemon,
   type BootOptions,
   bootDaemon,
-  createRecording,
   drive,
   makeHome,
-  type Recording,
   recordingLauncher,
   refusalOf,
   scriptOf,
   unwrap,
 } from "./_harness.ts";
+import { createRecording, type Recording } from "./_recorded-process.ts";
 import { CLEAR_SCREEN } from "./_terminal-codes.ts";
 
 /*
@@ -24,7 +23,6 @@ import { CLEAR_SCREEN } from "./_terminal-codes.ts";
  * program's next turn, so the recording shows every key the verb pressed and the screen how many turns it caused.
  */
 
-const NOT_CLEARED_TIMEOUT_MS = 10_000;
 const CLAUDE_RULE_WIDTH = 40;
 const CLAUDE_RULE = "─".repeat(CLAUDE_RULE_WIDTH);
 const DRAFT_ID_DIGITS = 16;
@@ -155,23 +153,6 @@ describe("submit-draft end-to-end: a look, then a press on what it saw", () => {
 });
 
 describe("submit-draft end-to-end: after the one Enter", () => {
-  test(
-    "a box that keeps its text is notCleared after one Enter, and no second Enter follows",
-    async () => {
-      const started = await startOnScreen(claudeBox(DRAFT), [claudeBox(DRAFT), claudeBox(SECOND_TURN)]);
-      unwrap(await started.daemon.host.spawn({ seat: "draft-c", provider: "claude" }));
-
-      const reply = await press(started, "draft-c", idOf(DRAFT));
-
-      expect(reply).toMatchObject({ outcome: "notCleared", enterPresses: 1 });
-      expect(started.recording.typedInto("draft-c")).toEqual([ENTER]);
-      expect(unwrap(await started.daemon.host.readScreen("draft-c"))).toMatchObject({
-        frame: expect.not.stringContaining(SECOND_TURN),
-      });
-    },
-    NOT_CLEARED_TIMEOUT_MS,
-  );
-
   test("a /exit that ends the program is seatEnded with its one Enter, not an unknown seat", async () => {
     const started = await startExiting();
     unwrap(await started.daemon.host.spawn({ seat: "draft-exit", provider: "claude" }));

@@ -1,8 +1,6 @@
 import { expect, test } from "bun:test";
 import type { ProgramPlan } from "@seatd/program/reactions";
 import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
-import { MemorySignalStore } from "@seatd/signals/memory";
-import { observeProgram } from "@seatd/signals/subscriber";
 import type { SignalChange } from "@seatd/signals/types";
 import {
   bootPlainDaemon,
@@ -12,13 +10,19 @@ import {
 } from "../../daemon/e2e/_plain-daemon.ts";
 import type { Menu } from "../src/run/reactions.types.ts";
 import { chooseAsEditor } from "./_automatic-credit-projection.ts";
+import { ENV } from "./_native-binding-cli.ts";
 import { reviewPrograms } from "./_review-campaign.ts";
 import { editorCheckpoint } from "./_review-policy.ts";
-import { missingTool, restoredReview, type Submission, submit } from "./_review-portability.ts";
+import {
+  missingTool,
+  observeReview,
+  restoredReview,
+  type Submission,
+  submit,
+} from "./_review-portability.ts";
 import { TARGET } from "./_review-promotion.ts";
 import { git } from "./_review-repository.ts";
 
-const PIPE = Bun.fileURLToPath(new URL("../../pipe/src/main.ts", import.meta.url));
 const LIMIT_MS = 180_000;
 
 async function hostOverride(daemon: PlainDaemon, plan: ProgramPlan): Promise<readonly SignalChange[]> {
@@ -29,15 +33,7 @@ async function hostOverride(daemon: PlainDaemon, plan: ProgramPlan): Promise<rea
   const { run, decision, checkpoint, revision } = menu;
   await host.programs.select({ id, selection: { run, decision, checkpoint, revision, option: "migrate" } });
   await host.programs.recover({ id }, { timeoutMs: plan.objective.timeoutMs });
-  const observed = await observeProgram(host.programs, id, new MemorySignalStore());
-  const { reader } = observed;
-  const subscription = observed.subscriptions.find(
-    (grant) => grant.subscriber === "binding-ci" || grant.subscriber === "binding-fixture",
-  );
-  if (!subscription) {
-    throw new Error("Missing observation grant");
-  }
-  return reader.allocations({ ...subscription, after: 0, limit: 32 }).changes;
+  return (await observeReview(daemon, id)).page.changes;
 }
 
 const scenarios = [
@@ -99,58 +95,30 @@ function expectedCredit(sample: Scenario, run: Submission): object[] {
 async function parentReview(daemon: PlainDaemon, parent: ProgramPlan): Promise<void> {
   const { home } = daemon.place;
   const loss = await submit(daemon, parent, "parent-incorrect", "redirect");
-  if (!Bun.deepMatch({ disposition: "success", event: "Queued" }, loss.cut)) {
-    throw new Error("Unexpected parent review disposition");
-  }
-  if ((await Bun.file(`${home}/parent-incorrect/.git/repair`).text()) !== loss.subject) {
-    throw new Error("Unexpected review target");
-  }
-  if (
-    git(`${home}/parent-incorrect`, "rev-parse", TARGET) !==
-    git(`${home}/parent-incorrect`, "rev-parse", "HEAD^")
-  ) {
-    throw new Error("Unexpected review target");
-  }
+  const queued = `${home}/parent-incorrect`;
+  matchReview(loss.cut, { disposition: "success", event: "Queued" });
+  sameReview(await Bun.file(`${queued}/.git/repair`).text(), loss.subject);
+  sameReview(git(queued, "rev-parse", TARGET), git(queued, "rev-parse", "HEAD^"));
   const release = await submit(daemon, parent, "parent-correct", "migrate");
-  if (!Bun.deepMatch({ disposition: "success", event: "Released" }, release.cut)) {
-    throw new Error("Unexpected parent review disposition");
-  }
-  const repo = `${home}/parent-correct`;
-  if (git(repo, "rev-parse", TARGET) !== git(repo, "rev-parse", "HEAD")) {
-    throw new Error("Unexpected review target");
-  }
+  const released = `${home}/parent-correct`;
+  matchReview(release.cut, { disposition: "success", event: "Released" });
+  sameReview(git(released, "rev-parse", TARGET), git(released, "rev-parse", "HEAD"));
   const raced = await submit(daemon, parent, "parent-race", "migrate");
   const concurrent = `${home}/parent-race`;
   const current = git(concurrent, "rev-parse", TARGET);
-  if (
-    !Bun.deepMatch(
-      {
-        disposition: "failure",
-        event: "Superseded",
-        eventPayload: { subject: raced.subject, current },
-      },
-      raced.cut,
-    )
-  ) {
-    throw new Error("Unexpected parent review disposition");
-  }
-  if (current === git(concurrent, "rev-parse", "HEAD")) {
+  matchReview(raced.cut, {
+    disposition: "failure",
+    event: "Superseded",
+    eventPayload: { subject: raced.subject, current },
+  });
+  if (["HEAD", "HEAD^"].some((revision) => git(concurrent, "rev-parse", revision) === current)) {
     throw new Error("Racing revision was not distinct");
   }
-  if (current === git(concurrent, "rev-parse", "HEAD^")) {
-    throw new Error("Racing revision was not distinct");
-  }
-  if (
-    !Bun.deepEquals(
-      raced.receipts.map((row) => row.request.action),
-      ["writer.prepare", "writer.update", "ci.inspect", "publisher.promote"],
-    )
-  ) {
-    throw new Error("Parent review diverged");
-  }
-  if (!Bun.deepEquals(raced.replay, raced.cut)) {
-    throw new Error("Parent review diverged");
-  }
+  sameReview(
+    raced.receipts.map((row) => row.request.action),
+    ["writer.prepare", "writer.update", "ci.inspect", "publisher.promote"],
+  );
+  sameReview(raced.replay, raced.cut);
 }
 
 const ABSENT = /absent-verifier/u;
@@ -223,8 +191,7 @@ test(
     const { home } = place;
     const { production, wrapped, parent } = await reviewPrograms(home);
     const settings = {
-      [SEATD_VARIABLE.managedLauncher.current]: PIPE,
-      [SEATD_VARIABLE.allowUncapped.current]: "1",
+      ...ENV,
       [SEATD_VARIABLE.roles.current]: "editor",
     };
     const daemon = await bootPlainDaemon(place, settings);
@@ -265,7 +232,6 @@ test(
       }),
     ).rejects.toThrow();
     const absent = missingTool(current, wrapped);
-    expect(absent.pinned).toContain(absent.missing);
     await expect(absent.run()).rejects.toThrow(ABSENT);
     expect(await absent.head.exists()).toBe(false);
   },

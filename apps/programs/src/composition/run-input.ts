@@ -2,7 +2,7 @@ import type { Lifetime } from "../adapters/sqlite/endpoints.sqlite.ts";
 import { fenceSupersededEpoch } from "../run/cluster-lifecycle.service.ts";
 import type { Observation } from "../run/evidence.policy.ts";
 import type { Request } from "../run/reactions.policy.ts";
-import type { Command } from "./program-router.ts";
+import { type Command, inputOf } from "./program-router.ts";
 import type { CancelDisplacedAttachment } from "./run-host.types.ts";
 import { currentRow, type SettlementContext } from "./run-settlement.ts";
 
@@ -56,48 +56,29 @@ function applyRunInput(
   row: Lifetime,
   command: Command,
 ): { readonly updated: Lifetime; readonly displacedAttachment?: Request } {
-  const { id, action } = command;
-  if (action === "awakeable" && command.awakeable !== undefined) {
-    const token = command.awakeable.callbackToken ?? command.awakeable.awakeableId;
-    const { revision } = ctx.journal.read(id);
-    ctx.journal.commit(id, revision, {
-      input: { kind: "awake", token, payload: command.awakeable.payload },
-      at: Date.now(),
-    });
+  const { id } = command;
+  const input = inputOf(command);
+  if (input === undefined) {
+    return { updated: row };
+  }
+  const before = ctx.journal.read(id);
+  ctx.journal.commit(id, before.revision, { input, at: Date.now() });
+  if (input.kind !== "keyed") {
     ctx.host.changed(id);
     return { updated: row };
   }
-  if (action === "keyed" && command.keyed !== undefined) {
-    const { scope, key, event, eventId, payload } = command.keyed;
-    const input = {
-      kind: "keyed" as const,
-      scope,
-      key,
-      event,
-      ...(eventId !== undefined && { eventId }),
-      payload,
-    };
-    const before = ctx.journal.read(id);
-    ctx.journal.commit(id, before.revision, { input, at: Date.now() });
-    const after = ctx.journal.read(id).cut;
-    const fenced = fenceSupersededEpoch(ctx.rows.broker, row, after);
-    let updated = row;
-    if (fenced.epoch !== (row.activeEpoch ?? 1)) {
-      updated = { ...row, activeEpoch: fenced.epoch, ...(fenced.capLives && { capLives: fenced.capLives }) };
-      ctx.rows.save(updated);
-    }
-    let displacedAttachment: Request | undefined;
-    if (
-      before.cut.phase === "sent" &&
-      before.cut.request?.attachment !== undefined &&
-      (after.phase !== "sent" || after.request?.operation !== before.cut.request.operation)
-    ) {
-      displacedAttachment = before.cut.request;
-    }
-    ctx.host.changed(id);
-    return { updated, ...(displacedAttachment !== undefined && { displacedAttachment }) };
+  const after = ctx.journal.read(id).cut;
+  const updated = fenceSupersededEpoch(ctx.rows, row, after);
+  let displacedAttachment: Request | undefined;
+  if (
+    before.cut.phase === "sent" &&
+    before.cut.request?.attachment !== undefined &&
+    (after.phase !== "sent" || after.request?.operation !== before.cut.request.operation)
+  ) {
+    displacedAttachment = before.cut.request;
   }
-  return { updated: row };
+  ctx.host.changed(id);
+  return { updated, ...(displacedAttachment !== undefined && { displacedAttachment }) };
 }
 
 function resumeInput(

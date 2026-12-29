@@ -6,14 +6,11 @@ import {
   type ExtensionPort,
   type ProgramPlan,
 } from "@seatd/program/reactions";
-import type { PlainDaemon } from "../../daemon/e2e/_plain-daemon.ts";
-import { snapshot } from "./_program-session.ts";
+import { waitUntil } from "./_program-session.ts";
 
 const CHILD_TIMEOUT_MS = 20_000;
 const PARENT_MARGIN_MS = 20_000;
 const RESERVE_MS = 500;
-const POLL_MS = 25;
-const WAIT_TIMEOUT_MS = 45_000;
 const INITIAL_ANSWER = 0;
 
 const WORK_EFFECT = {
@@ -89,7 +86,6 @@ function buildPeerScriptSource(
   return [
     ...buildPeerSignalLines(home, options),
     "for await (const line of console) {",
-    "  if (!line.trim()) continue;",
     "  const msg = JSON.parse(line);",
     "  const kind = msg.name ?? msg.kind ?? msg.action ?? 'work';",
     "  if (kind === 'work') {",
@@ -252,39 +248,12 @@ async function readPeerEvents(home: string): Promise<readonly PeerEventRecord[]>
 }
 
 async function waitForPeerEvent(home: string, ev: string, options: { readonly name: string }): Promise<void> {
-  const deadline = Date.now() + WAIT_TIMEOUT_MS;
-  async function poll(): Promise<void> {
+  await waitUntil(`peer event ${ev}:${options.name}`, async () => {
     const events = await readPeerEvents(home);
     if (events.some((entry) => entry.ev === ev && entry.name === options.name)) {
-      return;
+      return true;
     }
-    if (Date.now() >= deadline) {
-      throw new Error(`Timed out waiting for peer event ${ev}:${options.name}`);
-    }
-    await Bun.sleep(POLL_MS);
-    return await poll();
-  }
-  await poll();
+  });
 }
 
-async function waitForSettledRun(
-  daemon: PlainDaemon,
-  id: string,
-): Promise<Awaited<ReturnType<typeof snapshot>>> {
-  const deadline = Date.now() + WAIT_TIMEOUT_MS;
-  async function poll(): Promise<Awaited<ReturnType<typeof snapshot>>> {
-    const snap = await snapshot(daemon, id);
-    if (snap.endpoint.settled === true && snap.endpoint.isRetiring !== true) {
-      return snap;
-    }
-    if (Date.now() >= deadline) {
-      throw new Error(`Timed out waiting for ${id} to settle`);
-    }
-    await Bun.sleep(POLL_MS);
-    return await poll();
-  }
-  return await poll();
-}
-
-export type { PeerEventRecord };
-export { buildLateCleanupParentPlan, readPeerEvents, waitForPeerEvent, waitForSettledRun };
+export { buildLateCleanupParentPlan, readPeerEvents, waitForPeerEvent };

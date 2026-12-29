@@ -63,7 +63,7 @@ function transcriptAt(root: string, id: string): TranscriptStore {
     roots: {
       agyState: {
         readTranscript: () => Promise.resolve(undefined),
-        readFullTranscriptTail: () => Promise.resolve(undefined),
+        whole: { readTranscript: () => Promise.resolve(undefined) },
       },
       backupRoot: undefined,
     },

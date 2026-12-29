@@ -1,15 +1,18 @@
 import { expect, test } from "bun:test";
 import { manualPipeTimer } from "../pipe/_manual-pipe-timer.ts";
 import { settled } from "./_acp-background-turn-world.ts";
-import { assistantStopReasons, assistantTexts, READ_NOTE } from "./_acp-end-turn-helpers.ts";
+import { assistantStopReasons, assistantTexts } from "./_acp-end-turn-helpers.ts";
 import { parsedRecord } from "./_acp-fake.ts";
 import { END_TURN } from "./_acp-model-answers.ts";
 import { endTurnFrameViolations } from "./_acp-session-end-turn-checks.ts";
-import { promptsOf, promptTextOf, startReadScene } from "./_acp-steer-read-scene.ts";
+import { CANCELLED, startReadScene } from "./_acp-steer-read-scene.ts";
 import {
   BACKGROUND_TASK,
   createSteerableAgy,
   emitReply,
+  promptCalls,
+  promptTextOf,
+  READ_NOTE,
   sessionStates,
   startTurn,
 } from "./_acp-steer-scene.ts";
@@ -22,7 +25,6 @@ import { stringField } from "./acp-json.policy.ts";
  * and default-mode lost-copy protection against false plan-prefix receipts.
  */
 
-const CANCELLED: AgentAnswer = { kind: "result", result: { stopReason: "cancelled" } };
 const SETTLE_WAIT_MS = 50;
 const THREE_RESULTS = 3;
 
@@ -81,7 +83,7 @@ test("a default-mode lost /plan inbox prompt never falsely confirms a replacemen
     seatdInbox: true,
     message: { role: "user", content: "/plan backup" },
   });
-  await waitUntil(() => promptsOf(first.agy).length === 2, "old inbox prompt given");
+  await waitUntil(() => promptCalls(first.agy).length === 2, "old inbox prompt given");
   first.exit();
   await waitUntil(
     () => scene.harness.emitted.filter((line) => line.type === "result").length === 2,
@@ -93,7 +95,7 @@ test("a default-mode lost /plan inbox prompt never falsely confirms a replacemen
     seatdInbox: true,
     message: { role: "user", content: "backup" },
   });
-  await waitUntil(() => promptsOf(second.agy).length === 1, "replacement prompt given");
+  await waitUntil(() => promptCalls(second.agy).length === 1, "replacement prompt given");
   scene.step({
     kind: "user_input",
     content: `<USER_REQUEST>\n${promptTextOf(first.agy, 2)}\n</USER_REQUEST>\n${READ_NOTE}`,

@@ -1,13 +1,13 @@
 import { describe, expect, test } from "bun:test";
-import { CODEX_PROFILE } from "./codex.policy.ts";
+import { builtInProfileOf } from "./configured-profile.policy.ts";
 
 const SESSION = "019a2b3c-0000-7000-8000-00000000000a";
 
-const sessions: typeof CODEX_PROFILE.sessions = CODEX_PROFILE.sessions;
+const { sessions } = builtInProfileOf("codex");
 
 /**
  * Each way a codex launch can choose its session, read as codex-cli 0.159.1 reads its command line on
- * this machine, and the session the process runs, which binds it (16-provider-profiles.md section 4.1).
+ * this machine, and the session the process runs, which binds it.
  */
 interface SessionRow {
   readonly args: readonly string[];

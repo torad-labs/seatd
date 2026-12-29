@@ -1,5 +1,3 @@
-import type { AdapterCatalog, AdapterFact } from "@seatd/protocol/pipe-interfaces.types";
-
 interface SeatOwnerBinding {
   readonly attemptId: string;
   readonly owner: string;
@@ -27,26 +25,17 @@ interface MeterRejection {
   readonly reason: string;
 }
 
-interface AttemptMeterTotals {
-  readonly attemptId: string;
-  readonly owner: string;
-  readonly workId?: string;
-  readonly turnsOpened: number;
+interface SeatMeterTotals {
   readonly turnsEnded: number;
   readonly tokens: number;
   readonly spendUsd: number;
-  readonly timeMs: number;
   readonly contextTokens: number | undefined;
   readonly openQuestions: number;
   readonly openApprovals: number;
   readonly humanWaitMs: number;
-  readonly provenances: readonly string[];
 }
 
 interface MeterSnapshot {
-  readonly activeOwner: SeatOwnerBinding | undefined;
-  readonly generation: number;
-  readonly attempts: Readonly<Record<string, AttemptMeterTotals | undefined>>;
   readonly records: readonly MeterUsageRecord[];
   readonly rejections: readonly MeterRejection[];
 }
@@ -59,28 +48,11 @@ interface BaselineKey {
   readonly provenance: string;
 }
 
-interface FleetMeterOptions {
-  readonly catalog: AdapterCatalog;
-  readonly initialOwner?: SeatOwnerBinding;
-  readonly baselineMode?: "observe-first" | "zero";
-}
-
-interface FleetMeterConsumer {
-  setActiveOwner(binding: SeatOwnerBinding | undefined): void;
-  updateCatalog(catalog: AdapterCatalog): void;
-  seedBaseline(key: BaselineKey, value: number): void;
-  recordTurnEntry(fact: AdapterFact): SeatOwnerBinding | undefined;
-  consumeFact(fact: AdapterFact, at: number): boolean;
-  snapshot(at?: number): MeterSnapshot;
-}
-
 export type {
-  AttemptMeterTotals,
   BaselineKey,
-  FleetMeterConsumer,
-  FleetMeterOptions,
   MeterRejection,
   MeterSnapshot,
   MeterUsageRecord,
+  SeatMeterTotals,
   SeatOwnerBinding,
 };

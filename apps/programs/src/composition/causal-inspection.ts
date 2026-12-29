@@ -1,5 +1,5 @@
 import type { Lifetime } from "../adapters/sqlite/endpoints.sqlite.ts";
-import { reactions } from "../adapters/sqlite/reactions.sqlite.ts";
+import { ReactionStore } from "../adapters/sqlite/reactions.sqlite.ts";
 import type { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
 import { missingPorts } from "../run/keyed-coverage.policy.ts";
 import { programStatus } from "../run/program-status.policy.ts";
@@ -120,7 +120,7 @@ function causalInspection(store: WorkflowStore, id: string): unknown {
     if (!store.db.query("SELECT 1 FROM reaction_runs WHERE run=?").get(id)) {
       return prebindInspection(store, id);
     }
-    const journal = reactions(store);
+    const journal = new ReactionStore(store);
     const { cut, revision } = journal.read(id);
     const admission = journal.admission(id);
     const first = Math.max(1, revision - inspectionWindow + 1);
@@ -175,7 +175,7 @@ function showEndpoint(ctx: SettlementContext, row: Lifetime): unknown {
     return { endpoint: row };
   }
   const artifacts = ctx.rows.broker.artifacts(id);
-  const artifact = artifacts.at(-1) ?? ctx.rows.broker.boundArtifact(id);
+  const artifact = artifacts.at(-1) ?? ctx.rows.broker.grants.boundArtifact(id);
   const snapshot = ctx.journal.read(id);
   const history = ctx.journal.history(id);
   const unresolvedDispatches = [...pendingDispatches(history.entries)];

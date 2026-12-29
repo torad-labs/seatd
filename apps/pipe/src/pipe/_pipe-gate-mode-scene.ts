@@ -1,11 +1,11 @@
 import type { JsonObject } from "@seatd/protocol/json-value.types";
-import { pipeBindings } from "../composition/pipe-bindings.ts";
 import { answerDrain } from "./_pipe-clear-scene.ts";
 import { asDesktop } from "./_pipe-desktop.ts";
 import type { FakeProcess, Host } from "./_pipe-host.ts";
+import { controlRequestLine } from "./_pipe-launch-conformance-helpers.ts";
 import { answerLine, askLine, modesOn, saidLine, toldOf, untilRead } from "./_pipe-mode-scene.ts";
 import { inScene, PROGRAM, until } from "./_pipe-scene.ts";
-import { desktopControl, SESSION_SERVER, startCall } from "./_pipe-start-gate-scene.ts";
+import { SESSION_SERVER, startCall } from "./_pipe-start-gate-scene.ts";
 import { ASKER, desktopArgs, kept, NOW_MS, OPUS, SWITCHES } from "./_pipe-start-scene.ts";
 import { callsOn } from "./_pipe-start-seen.ts";
 import { acceptSwitch, cliArgv, switchPlan, wireHost } from "./_pipe-switch-scene.ts";
@@ -115,7 +115,7 @@ function heldAtStall(deps: PipeRunDeps): HeldDesktop {
     await desktop.write(bytes);
   };
   return {
-    deps: { ...deps, desktop: { ...desktop, write } },
+    deps: { ...deps, desktop: { write } },
     lineFor: (nth: number): string => {
       stallAt(nth);
       return stallLine(nth);
@@ -184,12 +184,12 @@ function seatOf(input: {
 }): GateModeSeat {
   const { host, seen, stalled, store } = input;
   const newest = (): FakeProcess | undefined => host.started.at(-1);
-  /** Desktop sets `model`; gives the program started in the running one's place once it has read the request. */
   const started = async (id: string, model: string): Promise<void> => {
     const before = host.started.length;
-    host.send(`${desktopControl(id, { subtype: "set_model", model })}\n`);
+    host.send(`${controlRequestLine(id, { subtype: "set_model", model })}\n`);
     await until(() => host.started.length > before, "the replacement started");
   };
+  /** Desktop sets `model`; gives the program started in the running one's place once it has read the request. */
   const replaced = async (id: string, model: string): Promise<FakeProcess | undefined> => {
     await started(id, model);
     await untilRead(newest(), `"${id}"`);
@@ -207,7 +207,8 @@ function seatOf(input: {
     seen,
     program: newest,
     ask: (id: string, mode: string): Promise<void> => sent(askLine(id, mode), `"${mode}"`),
-    other: (id: string, request: JsonObject): Promise<void> => sent(desktopControl(id, request), `"${id}"`),
+    other: (id: string, request: JsonObject): Promise<void> =>
+      sent(controlRequestLine(id, request), `"${id}"`),
     answer: async (id: string, answer: "success" | "error"): Promise<void> => {
       const answers = toldOf(seen(), id).length;
       newest()?.say(answerLine(id, answer));
@@ -268,7 +269,7 @@ async function inGateModeSeat(
   const plan = switchPlan(PROGRAM, args, { modelSwitches: switchesOf(launch) }, profileOf(launch));
   await inScene({ pipeSpawn: plan }, async ({ daemon, host, deps }) => {
     wireHost(host);
-    const desktop = asDesktop(deps, { session: ASKER, bridge: pipeBindings.process.desktop });
+    const desktop = asDesktop(deps, { session: ASKER });
     const stalled = heldAtStall({ ...desktop.deps, startRecords: store, now: (): number => NOW_MS });
     host.send(`${INITIALIZE}\n`);
     const running = runPipe(cliArgv(daemon.root, PROGRAM, args), stalled.deps);

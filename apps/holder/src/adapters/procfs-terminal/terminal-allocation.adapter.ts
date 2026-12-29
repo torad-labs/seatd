@@ -1,3 +1,4 @@
+import { hasErrorCode } from "@seatd/protocol/thrown-error";
 import { samePeer, type TerminalPeer, terminalPeer } from "./terminal-peer.adapter.ts";
 
 const MAX_FDS = 4096;
@@ -16,23 +17,6 @@ const EXPECTED_PROCFS_CODES: ReadonlySet<string> = new Set([
   "ESRCH",
 ]);
 
-function describeError(error: unknown): string {
-  if (error instanceof Error) {
-    if ("code" in error && typeof error.code === "string") {
-      return `${error.code}: ${error.message}`;
-    }
-    return error.message;
-  }
-  return String(error);
-}
-
-function isExpectedProcfsError(error: unknown): boolean {
-  if (typeof error === "object" && error !== null && "code" in error && typeof error.code === "string") {
-    return EXPECTED_PROCFS_CODES.has(error.code);
-  }
-  return false;
-}
-
 async function fdInfo(name: string): Promise<string> {
   try {
     return await Bun.file(`/proc/self/fdinfo/${name}`).slice(0, MAX_FD_INFO).text();
@@ -47,6 +31,17 @@ async function fdInfo(name: string): Promise<string> {
 interface Master {
   readonly fd: number;
   readonly key: string;
+}
+
+/** What a thrown value says for itself, with the system's code in front when it gave one. */
+export function describeError(error: unknown): string {
+  if (error instanceof Error) {
+    if ("code" in error && typeof error.code === "string") {
+      return `${error.code}: ${error.message}`;
+    }
+    return error.message;
+  }
+  return String(error);
 }
 
 export interface TerminalAllocation {
@@ -95,7 +90,7 @@ export async function terminalMasters(): Promise<readonly Master[] | undefined> 
     }
     return masters;
   } catch (error: unknown) {
-    if (isExpectedProcfsError(error)) {
+    if (hasErrorCode(error, EXPECTED_PROCFS_CODES)) {
       return undefined;
     }
     throw error;

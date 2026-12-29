@@ -1,7 +1,6 @@
 import { expect, setDefaultTimeout, test } from "bun:test";
-import { setUp, setUpGit, withTree } from "./_temp-tree.ts";
+import { commitOnMain, setUp, setUpGit, withTree } from "./_temp-tree.ts";
 import { evaluatePullRequestScope } from "./ci-workflow-scope.ts";
-import { commitOnMain } from "./lint-scope/_lint-scope-tree.ts";
 import { TEST_TIMEOUT_MS } from "./test-timeout.ts";
 
 setDefaultTimeout(TEST_TIMEOUT_MS);
@@ -27,7 +26,7 @@ test("a prose-only pull request passes whitespace checks and skips matrix and ma
     await setUpGit(root, "commit", "-qm", "docs: design");
     const headSha = await revParse(root, "HEAD");
 
-    const result = await evaluatePullRequestScope({ cwd: root, baseSha, headSha });
+    const result = evaluatePullRequestScope({ cwd: root, baseSha, headSha });
     expect(result).toEqual({
       ci: "prose",
       packaged: "skip",
@@ -46,7 +45,7 @@ test("a prose-only pull request with trailing whitespace is refused instead of s
     await setUpGit(root, "commit", "-qm", "docs: trailing spaces");
     const headSha = await revParse(root, "HEAD");
 
-    const result = await evaluatePullRequestScope({ cwd: root, baseSha, headSha });
+    const result = evaluatePullRequestScope({ cwd: root, baseSha, headSha });
     expect("fault" in result).toBe(true);
   });
 });
@@ -73,7 +72,7 @@ test("a mixed PR whose tip commit is Markdown still runs full CI and packaged ch
     const movedBaseSha = await revParse(root, "main");
     expect(movedBaseSha).not.toBe(baseSha);
 
-    const result = await evaluatePullRequestScope({ cwd: root, baseSha: movedBaseSha, headSha });
+    const result = evaluatePullRequestScope({ cwd: root, baseSha: movedBaseSha, headSha });
     expect(result).toMatchObject({ ci: "full", packaged: "run" });
   });
 });
@@ -90,7 +89,7 @@ test("deleting a test, renaming code to prose, or replacing prose with a symlink
     await setUpGit(root, "commit", "-qm", "test: deleted");
     const deletedHead = await revParse(root, "HEAD");
     // Deleting a non-product test skips macOS archive build but MUST run full CI test shards.
-    expect(await evaluatePullRequestScope({ cwd: root, baseSha, headSha: deletedHead })).toMatchObject({
+    expect(evaluatePullRequestScope({ cwd: root, baseSha, headSha: deletedHead })).toMatchObject({
       ci: "full",
       packaged: "skip",
     });
@@ -99,7 +98,7 @@ test("deleting a test, renaming code to prose, or replacing prose with a symlink
     await setUpGit(root, "mv", "apps/cli/src/main.ts", "docs/was-code.md");
     await setUpGit(root, "commit", "-qm", "chore: move");
     const renamedHead = await revParse(root, "HEAD");
-    expect(await evaluatePullRequestScope({ cwd: root, baseSha, headSha: renamedHead })).toMatchObject({
+    expect(evaluatePullRequestScope({ cwd: root, baseSha, headSha: renamedHead })).toMatchObject({
       ci: "full",
       packaged: "run",
     });
@@ -109,7 +108,7 @@ test("deleting a test, renaming code to prose, or replacing prose with a symlink
     await setUpGit(root, "add", "-A");
     await setUpGit(root, "commit", "-qm", "docs: link");
     const linkedHead = await revParse(root, "HEAD");
-    expect(await evaluatePullRequestScope({ cwd: root, baseSha, headSha: linkedHead })).toMatchObject({
+    expect(evaluatePullRequestScope({ cwd: root, baseSha, headSha: linkedHead })).toMatchObject({
       ci: "full",
       packaged: "run",
     });
@@ -152,7 +151,7 @@ test("a criss-cross merge history with multiple merge bases falls back conservat
     const bases = (await setUpGit(root, "merge-base", "--all", baseSha, headSha)).trim().split("\n");
     expect(bases.length).toBe(2);
 
-    expect(await evaluatePullRequestScope({ cwd: root, baseSha, headSha })).toMatchObject({
+    expect(evaluatePullRequestScope({ cwd: root, baseSha, headSha })).toMatchObject({
       ci: "full",
       packaged: "run",
     });
@@ -163,12 +162,12 @@ test("missing or unreachable base SHAs fall back conservatively to full checks",
   await withTree(BASE_TREE, async (root) => {
     await commitOnMain(root);
     const headSha = await revParse(root, "HEAD");
-    expect(await evaluatePullRequestScope({ cwd: root, baseSha: "", headSha })).toMatchObject({
+    expect(evaluatePullRequestScope({ cwd: root, baseSha: "", headSha })).toMatchObject({
       ci: "full",
       packaged: "run",
     });
     expect(
-      await evaluatePullRequestScope({
+      evaluatePullRequestScope({
         cwd: root,
         baseSha: "ffffffffffffffffffffffffffffffffffffffff",
         headSha,

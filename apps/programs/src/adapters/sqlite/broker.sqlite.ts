@@ -12,13 +12,7 @@ import {
 import type { Lifetime } from "../../run/lifetime.types.ts";
 import type { Cut, Receipt, Request } from "../../run/reactions.policy.ts";
 import { digest } from "../../run/values.policy.ts";
-import {
-  type BrokerArtifact,
-  type BrokerArtifactProposal,
-  type BrokerBinding,
-  type BrokerGrantStatus,
-  BrokerGrants,
-} from "./broker-grants.sqlite.ts";
+import { BrokerGrants } from "./broker-grants.sqlite.ts";
 import type { WorkflowStore } from "./workflows.sqlite.ts";
 
 type Confinement = NonNullable<Endpoint["confinement"]>;
@@ -74,9 +68,9 @@ function bounded(value: string): void {
 
 /** A single-use grant broker for pure wasm-v1 transforms and K3 OS-confined SEATD_BROKER_FD workloads. */
 class Broker {
+  readonly grants: BrokerGrants;
   private readonly db: WorkflowStore["db"];
   private readonly issuer = crypto.randomUUID();
-  private readonly grants: BrokerGrants;
 
   constructor(db: WorkflowStore["db"]) {
     this.db = db;
@@ -237,34 +231,6 @@ class Broker {
     this.grants.fireRevokeHooks(key);
   }
 
-  onRevoke(launchKey: string, hook: () => void): () => void {
-    return this.grants.onRevoke(launchKey, hook);
-  }
-
-  registerGrant(binding: BrokerBinding): void {
-    this.grants.registerGrant(binding);
-  }
-
-  claimBound(binding: BrokerBinding): BrokerArtifact | undefined {
-    return this.grants.claimBound(binding);
-  }
-
-  completeBound(binding: BrokerBinding, proposal: BrokerArtifactProposal): BrokerArtifact {
-    return this.grants.completeBound(binding, proposal);
-  }
-
-  revokeGrant(launchKey: string): void {
-    this.revoke(launchKey);
-  }
-
-  boundArtifact(run: string, operationId?: string): BrokerArtifact | undefined {
-    return this.grants.boundArtifact(run, operationId);
-  }
-
-  boundStatus(launchKey: string): BrokerGrantStatus | undefined {
-    return this.grants.boundStatus(launchKey);
-  }
-
   /** One for each confined capability that has finished, in the order they were claimed. */
   artifacts(run: string): Artifact[] {
     return this.db
@@ -277,21 +243,6 @@ class Broker {
 
   artifact(run: string): Artifact | undefined {
     return this.artifacts(run).at(-1);
-  }
-
-  status(run: string): unknown {
-    return this.db
-      .query<{ state: string; revoked: number }, [string]>(
-        `SELECT CASE WHEN o.receipt IS NOT NULL THEN 'committed'
-                     WHEN o.id IS NOT NULL AND r.launch_key IS NOT NULL THEN 'quarantined'
-                     WHEN o.id IS NOT NULL THEN 'claimed'
-                     WHEN r.launch_key IS NOT NULL THEN 'revoked'
-                     ELSE 'pending' END AS state, r.launch_key IS NOT NULL AS revoked
-         FROM endpoints e LEFT JOIN broker_operations o ON o.run=e.run
-         LEFT JOIN broker_revocations r ON r.launch_key=json_extract(e.record,'$.key')
-         WHERE e.run=? AND json_extract(e.record,'$.plan.endpoint.confinement') IS NOT NULL`,
-      )
-      .get(run);
   }
 }
 

@@ -1,5 +1,5 @@
 import { PIPE_HARNESS_KEYS, PIPE_HARNESS_MAP_KEYS, PIPE_MODEL_SWITCH_KEYS } from "@seatd/pipe-plan/profile";
-import { isFields } from "@seatd/pipe-plan/profile-fields";
+import { type Fields, isFields } from "@seatd/pipe-plan/profile-fields";
 import {
   ACTIVITY_RECORD_KEYS,
   ACTIVITY_RULE_KEYS,
@@ -243,15 +243,10 @@ function visitStatus(raw: unknown, warnings: string[]): void {
 }
 
 /** Unknown data is diagnosed while known malformed values are left to the validators. */
-export function profileWarnings(raw: unknown): readonly string[] {
+export function profileWarnings(raw: Fields): readonly string[] {
   const warnings: string[] = [];
-  if (!isFields(raw)) {
-    return warnings;
-  }
   visit(raw, warnings, { at: "the profile", keys: PROFILE_KEYS });
-  if (isFields(raw.executable)) {
-    visit(raw.executable, warnings, { at: "executable", keys: EXECUTABLE_KEYS });
-  }
+  visit(raw.executable, warnings, { at: "executable", keys: EXECUTABLE_KEYS });
   visitSections(raw, warnings);
   if (Array.isArray(raw.dialogs)) {
     for (const [index, dialog] of raw.dialogs.entries()) {

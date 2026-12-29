@@ -1,3 +1,4 @@
+import { parseAbsolutePath } from "#kernel/absolute-path.ts";
 import { err, ok, type Result } from "#kernel/result.ts";
 import { newSeatNameRefusal, parseSeatName, type SeatName } from "#kernel/seat-name.ts";
 import type { DeclarationRepository } from "./declaration.repository.ts";
@@ -5,7 +6,13 @@ import type { StoredDeclaration } from "./declaration.types.ts";
 import { corruptFailure, type DeclarationsFailure } from "./declarations-failure.service.ts";
 import { isGivenSessionId, sessionIdRefusal } from "./session-id.policy.ts";
 
-const EXTRA_ARGS_REFUSAL = "extraArgs must be an array of strings";
+/** What a declare or a start names, as its call sent it; `sessionId` is the one session id the call may give. */
+interface NamedLaunch {
+  readonly seat: string;
+  readonly provider?: string | undefined;
+  readonly workDir?: string | undefined;
+  readonly sessionId: string | undefined;
+}
 
 export function parseSeat(raw: string): Result<SeatName, DeclarationsFailure> {
   const parsed = parseSeatName(raw);
@@ -35,39 +42,27 @@ export function parseNewSeat(
   return parsed;
 }
 
-export function validateExtraArgs(
-  extraArgs: readonly string[] | undefined,
-): Result<void, DeclarationsFailure> {
-  if (extraArgs === undefined) {
-    return ok(undefined);
+/** The seat a declare or a start names, once every field it supplies is checked: before any state is read or changed. */
+export function checkNamedLaunch(
+  named: NamedLaunch,
+  nameMaxBytes: number | undefined,
+): Result<SeatName, DeclarationsFailure> {
+  const seat = parseNewSeat(named.seat, nameMaxBytes);
+  if (!seat.ok) {
+    return seat;
   }
-  if (!Array.isArray(extraArgs)) {
-    return err({ kind: "malformed", reason: EXTRA_ARGS_REFUSAL });
+  const { provider, workDir } = named;
+  if (provider !== undefined && (provider.length === 0 || provider.includes("\u0000"))) {
+    return err({ kind: "malformed", reason: "provider must name a program" });
   }
-  for (const arg of extraArgs) {
-    if (typeof arg !== "string") {
-      return err({ kind: "malformed", reason: EXTRA_ARGS_REFUSAL });
-    }
+  if (workDir !== undefined && !parseAbsolutePath(workDir).ok) {
+    return err({ kind: "malformed", reason: "workDir must be an absolute path" });
   }
-  return ok(undefined);
-}
-
-/** Environment values are data, validated before storing a launch for later recovery. */
-export function validateLaunchEnv(
-  env: Readonly<Record<string, string>> | undefined,
-): Result<void, DeclarationsFailure> {
-  if (env === undefined) {
-    return ok(undefined);
+  const sessionCheck = validateSessionId(named.sessionId);
+  if (!sessionCheck.ok) {
+    return sessionCheck;
   }
-  if (
-    typeof env !== "object" ||
-    env === null ||
-    Array.isArray(env) ||
-    Object.values(env).some((value) => typeof value !== "string")
-  ) {
-    return err({ kind: "malformed", reason: "env must be an object of strings" });
-  }
-  return ok(undefined);
+  return seat;
 }
 
 /** A session id names a file, so anything but a plain file name is refused before it is stored or spawned. */

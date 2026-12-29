@@ -1,5 +1,4 @@
-import { OFFERED_MODELS, UNOFFERED_MODEL } from "./_acp-model-config.ts";
-import type { ModelOp } from "./_acp-session-model-ops.ts";
+import { END_TURN, type ModelOp, SEND_NOW, SLOW_OPEN, USER } from "./_acp-session-model-ops.ts";
 import type { Regression } from "./_acp-session-model-regressions.ts";
 
 /*
@@ -12,21 +11,13 @@ import type { Regression } from "./_acp-session-model-regressions.ts";
  * nothing else may break an invariant. Run on every check.
  */
 
-const NEON_NAME: string = OFFERED_MODELS[0]?.desktop ?? UNOFFERED_MODEL;
-const USER: ModelOp = { kind: "user" };
-/** `agy` holds its opens and changes of settings until delivered. */
-const SLOW_OPEN: ModelOp = { kind: "slow_open", isSlow: true };
-const END_TURN: ModelOp = { kind: "finish", end: "end_turn" };
 const MODE: ModelOp = { kind: "mode", mode: "default" };
-/** Send now on the latest message, then on the one before it: the message the runner took for `agy`. */
-const LATEST_NOW: ModelOp = { kind: "send_now", pick: 0 };
 
 const TWICE_REGRESSIONS: readonly Regression[] = [
   {
     name: "Send now twice in one turn, the second on the message on its way to agy: the second is too late, the first goes first",
     // Seed 1643372849.
-    ops: [USER, SLOW_OPEN, END_TURN, MODE, USER, USER, LATEST_NOW, { kind: "send_now", pick: 603_322_957 }],
-    flags: { model: NEON_NAME, effort: undefined },
+    ops: [USER, SLOW_OPEN, END_TURN, MODE, USER, USER, SEND_NOW, { kind: "send_now", pick: 603_322_957 }],
   },
   {
     name: "Send now twice in one turn after agy opened slowly: each answer says what happened in that turn",
@@ -39,10 +30,9 @@ const TWICE_REGRESSIONS: readonly Regression[] = [
       MODE,
       USER,
       USER,
-      LATEST_NOW,
+      SEND_NOW,
       { kind: "send_now", pick: 237_157_150 },
     ],
-    flags: { model: NEON_NAME, effort: undefined },
   },
 ];
 

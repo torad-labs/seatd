@@ -1,63 +1,44 @@
 import type { Read } from "@seatd/host/process-facts.port";
 import type { ExactProcess, PidOnly, Presence, ProcessSignals } from "@seatd/host/process-signals.port";
+import type { SelfCommand } from "@seatd/pipe-plan/local-plan";
+import { hasErrorCode } from "@seatd/protocol/thrown-error";
 import {
   claimHandoffSync,
   createHandoffDirSync,
   readHandoffSync,
-  readReadySync,
   removeHandoffDirSync,
   writeHandoffSync,
   writeReadyStartSync,
   writeReadySync,
 } from "../adapters/host-files/pipe-escape-handoff.adapter.ts";
 import { ownSelfCommand } from "../adapters/host-files/pipe-self.adapter.ts";
-import { ESCAPE_MARKER, type SelfCommand } from "./pipe-escape.policy.ts";
+import { ESCAPE_MARKER } from "./pipe-escape.policy.ts";
 import type { PipeEscapeDeps } from "./pipe-escape.service.ts";
-import {
-  droppedEnvNamesOf,
-  type HandoffRead,
-  readyRunOf,
-  readyStartFileOf,
-} from "./pipe-escape-handoff.policy.ts";
+import { droppedEnvNamesOf, readyRunOf, readyStartFileOf } from "./pipe-escape-handoff.policy.ts";
 import type { EscapedRun, EscapeSpawnEnd } from "./pipe-escape-watch.service.ts";
 import { forwardSignals, guardStops } from "./pipe-signals.adapter.ts";
 
 /*
- * The escape's confined Linux I/O (CONTRIBUTING.md, the `systemd-run` row): this process's own status,
- * the PATH look, the bus sockets and the spawn, with the hand-off folder's files in their own host-files
- * adapter. Nothing here runs off Linux: composition hands it the platform, and the service asks for none of it
- * elsewhere, so the darwin path never reads `/proc`. The launcher names itself only through `self`, which the
- * service calls once the escape is going ahead, so a launch that stays in place never resolves it. Stops go
- * straight to the escaped run's process — same user, same pid namespace — by its pid and the start of its life, so
- * no second route to the manager is needed, none can disagree with the one `systemd-run` took, and a process given
- * the pid after the run ended is never reached.
+ * The escape's confined Linux I/O: this process's own status, the PATH look, the bus sockets and the spawn, with the
+ * hand-off folder's files in their own host-files adapter. Nothing here runs off Linux: composition hands it the
+ * platform, and the service asks for none of it elsewhere, so the darwin path never reads `/proc`. The launcher names
+ * itself only through `self`, which the service calls once the escape is going ahead, so a launch that stays in place
+ * never resolves it. Stops go straight to the escaped run's process — same user, same pid namespace — by its pid and
+ * the start of its life, so no second route to the manager is needed, none can disagree with the one `systemd-run`
+ * took, and a process given the pid after the run ended is never reached.
  */
 
 /** One step of a watch: short, because it ends the moment the ready file stands, the run ends, or a pid goes. */
 const WATCH_POLL_MS = 25;
 
-/**
- * This launcher as a command, for `systemd-run` to run again. It is named by this process's own
- * `/proc/<pid>/exe`, never the literal `/proc/self/exe`: a unit's process is forked by the manager, and a
- * seat's scope wrapper is `systemd-run` itself, so `self` there would name one of them. That holds from source
- * too, where the entry script follows as a word.
- */
-function escapeSelfOf(): SelfCommand {
-  return ownSelfCommand(process.pid);
-}
-
 const STATUS_UNAVAILABLE_CODES: ReadonlySet<string> = new Set(["ENOENT", "ENOTDIR", "EACCES", "EPERM"]);
 const SOCKET_ABSENT_CODES: ReadonlySet<string> = new Set(["ENOENT", "ENOTDIR", "EACCES", "EPERM", "ELOOP"]);
-
-function hasErrnoCode(error: unknown, codes: ReadonlySet<string>): boolean {
-  return error instanceof Error && "code" in error && typeof error.code === "string" && codes.has(error.code);
-}
 
 async function readOwnStatus(): Promise<string | undefined> {
   try {
     return await Bun.file("/proc/self/status").text();
   } catch (error: unknown) {
-    if (hasErrnoCode(error, STATUS_UNAVAILABLE_CODES)) {
+    if (hasErrorCode(error, STATUS_UNAVAILABLE_CODES)) {
       return undefined;
     }
     throw error;
@@ -72,7 +53,7 @@ async function isSocketFile(path: string): Promise<boolean> {
   try {
     return (await Bun.file(path).stat()).isSocket();
   } catch (error: unknown) {
-    if (hasErrnoCode(error, SOCKET_ABSENT_CODES)) {
+    if (hasErrorCode(error, SOCKET_ABSENT_CODES)) {
       return false;
     }
     throw error;
@@ -83,7 +64,7 @@ async function isSocketFile(path: string): Promise<boolean> {
  * Starts the escape on the launcher's own three streams and answers with how `systemd-run --wait` itself ended:
  * its exit, which for a waited-for unit is the unit's, and the signal that ended the runner when one did, which
  * no exit number alone can tell from a unit that chose it. `detached` puts `systemd-run` in a session of its own
- * (`setsid`), as the shell launcher did, so a Stop sent to the launcher's process group cannot end it before the
+ * (`setsid`), so a Stop sent to the launcher's process group cannot end it before the
  * session it waits for. Standard error is inherited with the unit's, so a `systemd-run` that cannot reach the
  * bus says so in its own words, above the launcher's one line.
  */
@@ -170,7 +151,10 @@ function createPipeEscapeDeps(options: {
     err: (line: string): void => {
       process.stderr.write(`${line}\n`);
     },
-    self: escapeSelfOf,
+    // Named by this process's own `/proc/<pid>/exe`, never the literal `/proc/self/exe`: a unit's process is forked by
+    // the manager, and a seat's scope wrapper is `systemd-run` itself, so `self` there would name one of them. That
+    // holds from source too, where the entry script follows as a word.
+    self: (): SelfCommand => ownSelfCommand(process.pid),
     readStatus: readOwnStatus,
     systemdRunPath: (): string | undefined => Bun.which("systemd-run") ?? undefined,
     isSocket: isSocketFile,
@@ -183,7 +167,7 @@ function createPipeEscapeDeps(options: {
     claimHandoff: claimHandoffSync,
     createHandoffDir: createHandoffDirSync,
     writeHandoff: writeHandoffSync,
-    readHandoff: (path: string): HandoffRead => readHandoffSync(path, ownUid()),
+    readHandoff: (path: string): string | undefined => readHandoffSync(path, ownUid()),
     writeReady: (path: string, pid: number): boolean => {
       // The start first, best effort: a ready file without one is read as an earlier build's, by the pid's life then.
       const life = signals.lifeOf(pid);
@@ -194,9 +178,9 @@ function createPipeEscapeDeps(options: {
     },
     readyRun: (path: string): EscapedRun | undefined =>
       readyRunOf({
-        readyText: readReadySync(path, ownUid()),
+        readyText: readHandoffSync(path, ownUid()),
         startTextOf: (pid: number): string | undefined =>
-          readReadySync(readyStartFileOf(path, pid), ownUid()),
+          readHandoffSync(readyStartFileOf(path, pid), ownUid()),
         lifeOf: (pid: number): Read<ExactProcess> => signals.lifeOf(pid),
       }),
     removeHandoffDir: removeHandoffDirSync,

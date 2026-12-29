@@ -1,7 +1,9 @@
 import { afterAll, expect, test } from "bun:test";
 import { agyFixturePathOf } from "../adapters/agy-state/_agy-state-fixture.ts";
+import { realPathOf } from "../adapters/host-files/real-path.adapter.ts";
 import { controlLine } from "./_acp-fake.ts";
 import { agyLogIn, layFakeAgy } from "./_acp-fake-agy-control.adapter.ts";
+import { sessionStart, trustProject } from "./_acp-hook-settings-scene.ts";
 import { endOwned, ownChild } from "./_acp-owned-processes.ts";
 import { readHookSettings } from "./acp-hook-settings.adapter.ts";
 import { commandsFor } from "./acp-hook-settings.policy.ts";
@@ -22,23 +24,11 @@ afterAll(async () => {
   await Bun.$`rm -rf ${ROOT}`.quiet();
 });
 
-/** A settings file whose SessionStart runs `command`, as the JSON text it is on disk. */
-function sessionStart(command: string): string {
-  return `{"hooks": {"SessionStart": [{"hooks": [{"type": "command", "command": ${JSON.stringify(command)}}]}]}}`;
-}
-
-async function trustProject(home: string, project: string, trusted = true): Promise<void> {
-  await Bun.write(
-    `${home}/.claude.json`,
-    JSON.stringify({ projects: { [project]: { hasTrustDialogAccepted: trusted } } }),
-  );
-}
-
 test("hooks come from managed, user, project, local, --settings and every --extra-settings file in a trusted workspace", async () => {
   const home = `${ROOT}/order`;
   const project = `${home}/project`;
   const managed = `${home}/managed`;
-  await trustProject(home, project, true);
+  await trustProject(home, project);
   await writeHookSources(home, project);
   const logged: string[] = [];
   const { table } = await readHookSettings({
@@ -46,6 +36,7 @@ test("hooks come from managed, user, project, local, --settings and every --extr
     managedFolders: [managed, `${home}/no-such-managed`],
     configDir: `${home}/.claude`,
     homeDir: home,
+    resolve: realPathOf,
     claudeArgs: ["--settings", `${home}/desktop.json`, `--settings=${sessionStart("desktop-inline")}`],
     extraSettingsPaths: [
       "relative-hooks.json",
@@ -82,13 +73,14 @@ test("hooks come from managed, user, project, local, --settings and every --extr
 test("Desktop is told which settings each hook comes from", async () => {
   const home = `${ROOT}/listed`;
   const project = `${home}/project`;
-  await trustProject(home, project, true);
+  await trustProject(home, project);
   await writeHookSources(home, project);
   const { listing } = await readHookSettings({
     cwd: project,
     managedFolders: [`${home}/managed`],
     configDir: `${home}/.claude`,
     homeDir: home,
+    resolve: realPathOf,
     claudeArgs: [`--settings=${sessionStart("desktop-inline")}`],
     extraSettingsPaths: [],
     log: (): void => undefined,
@@ -127,6 +119,7 @@ test("untrusted workspace never loads project or local hooks, even when HOME is 
     managedFolders: [managed],
     configDir: `${home}/.claude`,
     homeDir: home,
+    resolve: realPathOf,
     claudeArgs: [],
     extraSettingsPaths: [`${home}/extra.json`],
     log: (line: string): void => {
@@ -265,7 +258,7 @@ test.each([
   if (kind === "named") {
     allowed = `${home}/settings.json`;
   }
-  await trustProject(home, project, true);
+  await trustProject(home, project);
   await Bun.write(inside, sessionStart(`touch '${marker}'`));
   await Bun.write(allowed, sessionStart(`touch '${marker}'`));
   const agy = await layFakeAgy(home, {});

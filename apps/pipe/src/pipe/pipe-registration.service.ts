@@ -1,14 +1,14 @@
 import { type ClientFailure, describeFailure } from "@seatd/client/client-failure";
 import type { SeatdClient } from "@seatd/client/seatd-client";
 import { ERROR_CODE, REFUSAL_REASON } from "@seatd/protocol/error-codes";
-import { SEAT_CLASSIFICATION_CAPABILITY } from "@seatd/protocol/seat-classification";
-import { PIPE_SWAP_REPORTS_CAPABILITY, pipeSpawnArgumentsOf } from "@seatd/protocol/verb-pipe-seat";
+import { pipeSpawnArgumentsOf } from "@seatd/protocol/verb-pipe-seat";
 import {
   type PipeSpawnResult,
   readPipeReportResult,
   readPipeSpawnResult,
 } from "@seatd/protocol/verb-pipe-seat-results";
 import { PIPE_SEAT_RENAME_CAPABILITY } from "@seatd/protocol/verb-seat-rename";
+import { placementOf } from "./pipe-admit.service.ts";
 import { isTransientDisconnect, reportFailure } from "./pipe-exit-report.service.ts";
 import type { PipeRunDeps, Registration } from "./pipe-run.types.ts";
 import { type LoopStep, runUntilDone } from "./pipe-stream-drain.service.ts";
@@ -90,32 +90,6 @@ function isTransientAdoptFailure(failure: ClientFailure): boolean {
   );
 }
 
-interface AdoptPlacement {
-  group?: string;
-  kind?: Registration["kind"];
-  isEphemeral?: boolean;
-  tags?: Registration["tags"];
-}
-
-function adoptPlacementOf(registration: Registration, client: SeatdClient): AdoptPlacement {
-  const base: AdoptPlacement = {};
-  if (registration.group !== undefined) {
-    base.group = registration.group;
-  }
-  if (client.hasCapability(SEAT_CLASSIFICATION_CAPABILITY)) {
-    if (registration.kind !== undefined) {
-      base.kind = registration.kind;
-    }
-    if (registration.isEphemeral === true) {
-      base.isEphemeral = true;
-    }
-    if (registration.tags !== undefined) {
-      base.tags = registration.tags;
-    }
-  }
-  return base;
-}
-
 async function sendAdopt(
   deps: PipeRunDeps,
   registration: Registration,
@@ -125,7 +99,7 @@ async function sendAdopt(
   const { plan } = registration;
   const adopted = await client.call("pipeSpawn", {
     args: pipeSpawnArgumentsOf({
-      ...adoptPlacementOf(registration, client),
+      ...placementOf(registration, client),
       seat: plan.seat,
       provider: registration.executable,
       workDir: deps.cwd,
@@ -254,10 +228,6 @@ async function reconnect(deps: PipeRunDeps, registration: Registration): Promise
     return { kind: "retry" };
   }
   const client = connected.value;
-  if (!client.hasCapability(PIPE_SWAP_REPORTS_CAPABILITY)) {
-    client.close();
-    return { kind: "refused" };
-  }
   const outcome = await adoptAgain(deps, registration, client);
   if (outcome !== "adopted") {
     client.close();

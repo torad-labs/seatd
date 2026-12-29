@@ -4,9 +4,6 @@ import type { SeatdClient } from "@seatd/client/seatd-client";
 import { privateKeyText } from "@seatd/host/private-channel";
 import { err, type Result } from "@seatd/protocol/protocol-result";
 import type { Environment } from "@seatd/protocol/variable-names";
-import { controlCancelRequest, controlError, controlOk } from "../acp/acp-control-frames.policy.ts";
-import { errorResultFrame, sessionStateChangedFrame } from "../acp/acp-frames.policy.ts";
-import { isJsonRecord, recordField, stringField, wireObject } from "../acp/acp-json.policy.ts";
 import { runAcpLaunchStart } from "../acp/acp-launch-start.adapter.ts";
 import { runAcpLaunchHook } from "../acp/acp-launch-witness.adapter.ts";
 import { runAcp } from "../acp/acp-process.adapter.ts";
@@ -34,10 +31,9 @@ async function connectForPipe(input: {
 }
 
 /**
- * What `seatd-pipe` runs with: the launcher's ports (`pipe-launch.port.ts`, `pipe-desktop.port.ts`) filled with this
- * app's own translators, its Desktop frame encoders and the shared daemon connection. The one program holds the
- * launcher, the `agy` translator and the Codex translator, and nothing of another app (CONTRIBUTING.md
- * 4.1).
+ * What `seatd-pipe` runs with: the launcher's port (`pipe-launch.port.ts`) filled with this app's own translators and
+ * the shared daemon connection. The one program holds the launcher, the `agy` translator and the Codex translator, and
+ * nothing of another app.
  */
 const pipeBindings: PipeCommandBindings = {
   runAcp: (argv: readonly string[]): Promise<number> =>
@@ -52,10 +48,6 @@ const pipeBindings: PipeCommandBindings = {
     connectToDaemon: connectForPipe,
     hasTranscript,
     sessionIdOfPid,
-    desktop: {
-      frames: { controlCancelRequest, controlError, controlOk, errorResultFrame, sessionStateChangedFrame },
-      startSession: { isJsonRecord, recordField, stringField, wireObject },
-    },
   },
 };
 

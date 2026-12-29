@@ -15,7 +15,7 @@ const HELLO: JsonValue = {
   result: {
     authenticated: true,
     protocolVersion: 1,
-    capabilities: ["fleet-lifecycle"],
+    capabilities: ["seat-lifecycle"],
     writeEnc: ["latin1"],
   },
 };
@@ -156,5 +156,5 @@ async function sceneOf(input: { readonly hasToken: boolean; readonly answers?: A
   };
 }
 
-export type { Answers, Scene };
+export type { Scene };
 export { CLOSE_CONNECTION, HOLD, KILLED, QUIESCED, SEAT, STALE_TOKEN, sceneOf, UNKNOWN };

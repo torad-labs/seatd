@@ -1,17 +1,12 @@
 import { expect, test } from "bun:test";
 import type { AdapterCatalog, AdapterFact } from "@seatd/protocol/pipe-interfaces.types";
-import { createFleetMeterConsumer } from "./fleet-meter.service.ts";
+import { FleetMeter } from "./fleet-meter.service.ts";
+import type { SeatOwnerBinding } from "./fleet-meter.types.ts";
 
 const TOKENS_BURNED = 2500;
 const CONTEXT_TOKENS = 48_000;
 const BOGUS_TOKENS = 1200;
 const FLOAT_PRECISION = 6;
-const STEP_TEN = 10;
-const STEP_FIFTY = 50;
-const TIME_HUNDRED = 100;
-const TIME_ONE_TEN = 110;
-const TIME_ONE_TWENTY = 120;
-const TIME_ONE_THIRTY = 130;
 const COST_BASE_A = 1.5;
 const COST_NEXT_A = 2.25;
 const COST_BASE_B = 0.4;
@@ -35,6 +30,13 @@ const METER_CATALOG: AdapterCatalog = {
   actions: { input: { type: "object", required: ["text"] } },
   evidenceKinds: ["protocol"],
 };
+
+/** A meter with a seat's owner already set. */
+function meterOf(owner: SeatOwnerBinding): FleetMeter {
+  const meter = new FleetMeter(METER_CATALOG);
+  meter.setActiveOwner(owner);
+  return meter;
+}
 
 function makeFact(
   id: string,
@@ -75,10 +77,7 @@ function spendFact(
 }
 
 test("fleet meter binds turn ownership synchronously at turn entry across seat handover", () => {
-  const meter = createFleetMeterConsumer({
-    catalog: METER_CATALOG,
-    initialOwner: { attemptId: "att-1", owner: "worker-a", workId: "work-1" },
-  });
+  const meter = meterOf({ attemptId: "att-1", owner: "worker-a", workId: "work-1" });
   const inputEntered = makeFact("f1", "input", {
     payload: { input: "in-1", status: "entered", turn: "1:turn:1" },
   });
@@ -116,31 +115,25 @@ test("fleet meter binds turn ownership synchronously at turn entry across seat h
   });
   meter.setActiveOwner({ attemptId: "att-2", owner: "worker-b", workId: "work-2" });
 
-  expect(meter.consumeFact(inputEntered, TIME_HUNDRED)).toBe(true);
-  expect(meter.consumeFact(turnOpened, TIME_ONE_TEN)).toBe(true);
-  expect(meter.consumeFact(turnEnded, TIME_ONE_TWENTY)).toBe(true);
-  expect(meter.consumeFact(delayedUsage, TIME_ONE_THIRTY)).toBe(true);
+  expect(meter.consumeFact(inputEntered)).toBe(true);
+  expect(meter.consumeFact(turnOpened)).toBe(true);
+  expect(meter.consumeFact(turnEnded)).toBe(true);
+  expect(meter.consumeFact(delayedUsage)).toBe(true);
 
-  const snap = meter.snapshot(TIME_ONE_THIRTY);
-  expect(snap.attempts["att-1"]).toMatchObject({
-    attemptId: "att-1",
-    owner: "worker-a",
-    workId: "work-1",
-    turnsOpened: 1,
-    turnsEnded: 1,
-    tokens: TOKENS_BURNED,
-    spendUsd: 0,
-    provenances: ["result.usage"],
-  });
-  expect(snap.attempts["att-2"]).toBeUndefined();
+  expect(meter.snapshot().records).toMatchObject([
+    {
+      attemptId: "att-1",
+      owner: "worker-a",
+      workId: "work-1",
+      measurement: "tokens",
+      delta: TOKENS_BURNED,
+      provenance: "result.usage",
+    },
+  ]);
 });
 
 test("fleet meter deduplicates measurements and resets cumulative baselines per scope and generation", () => {
-  const meter = createFleetMeterConsumer({
-    catalog: METER_CATALOG,
-    initialOwner: { attemptId: "att-1", owner: "worker-a" },
-    baselineMode: "observe-first",
-  });
+  const meter = meterOf({ attemptId: "att-1", owner: "worker-a" });
   const duplicate = spendFact("u2", 1, { scope: "sess-a", quantity: COST_NEXT_A });
   const readings = [
     spendFact("u1", 1, { scope: "sess-a", quantity: COST_BASE_A }),
@@ -151,21 +144,18 @@ test("fleet meter deduplicates measurements and resets cumulative baselines per 
     spendFact("u6", 2, { scope: "sess-a", quantity: COST_GEN2_NEXT }),
   ];
 
-  let clock = STEP_TEN;
   for (const reading of readings) {
-    expect(meter.consumeFact(reading, clock)).toBe(true);
-    clock += STEP_TEN;
+    expect(meter.consumeFact(reading)).toBe(true);
   }
-  expect(meter.consumeFact(duplicate, clock)).toBe(false);
-  const attempt = meter.snapshot(clock).attempts["att-1"];
-  expect(attempt?.spendUsd).toBeCloseTo(EXPECTED_CUMULATIVE_USD, FLOAT_PRECISION);
+  expect(meter.consumeFact(duplicate)).toBe(false);
+  const { records } = meter.snapshot();
+  expect(records.map((record) => record.measurementId)).toEqual(readings.map((reading) => reading.id));
+  const spent = records.reduce((total, record) => total + record.delta, 0);
+  expect(spent).toBeCloseTo(EXPECTED_CUMULATIVE_USD, FLOAT_PRECISION);
 });
 
 test("fleet meter never bills context snapshots as spend or token burn", () => {
-  const meter = createFleetMeterConsumer({
-    catalog: METER_CATALOG,
-    initialOwner: { attemptId: "att-1", owner: "worker-a" },
-  });
+  const meter = meterOf({ attemptId: "att-1", owner: "worker-a" });
   const contextSnap = makeFact("c1", "usage", {
     payload: {
       quantity: CONTEXT_TOKENS,
@@ -176,7 +166,7 @@ test("fleet meter never bills context snapshots as spend or token burn", () => {
       provenance: "seatd_context_tokens",
     },
   });
-  expect(meter.consumeFact(contextSnap, STEP_TEN)).toBe(true);
+  expect(meter.consumeFact(contextSnap)).toBe(true);
   const invalid = [
     { id: "c2", quantity: CONTEXT_TOKENS, unit: "USD", provenance: "seatd_context_tokens" },
     { id: "c3", quantity: BOGUS_TOKENS, unit: "tokens", provenance: "bad-adapter" },
@@ -186,32 +176,35 @@ test("fleet meter never bills context snapshots as spend or token burn", () => {
     const fact = makeFact(id, "usage", {
       payload: { ...amount, scope: "1:turn:1", mode: "incremental", measurement: "spend" },
     });
-    expect(meter.consumeFact(fact, STEP_FIFTY), id).toBe(false);
+    expect(meter.consumeFact(fact), id).toBe(false);
   }
-  const snap = meter.snapshot(STEP_FIFTY);
-  expect(snap.attempts["att-1"]).toMatchObject({ tokens: 0, spendUsd: 0, contextTokens: CONTEXT_TOKENS });
+  const snap = meter.snapshot();
+  expect(snap.records).toMatchObject([{ measurement: "context", quantity: CONTEXT_TOKENS, delta: 0 }]);
   expect(snap.rejections.map((entry) => entry.factId)).toEqual(["c2", "c3", "c4"]);
 });
 
-test("self-started turns bind at observation and count only once at consumption", () => {
+test("self-started turns bind at observation, whoever holds the seat when they are consumed", () => {
   const owner = { attemptId: "first", owner: "a" };
-  const meter = createFleetMeterConsumer({
-    catalog: METER_CATALOG,
-    initialOwner: owner,
-    baselineMode: "zero",
-  });
+  const meter = meterOf(owner);
   const opening = makeFact("self", "turnOpened", { payload: { turn: "t", opener: null } });
   expect(meter.recordTurnEntry(opening)).toEqual(owner);
   meter.setActiveOwner({ attemptId: "next", owner: "b" });
   expect(meter.recordTurnEntry(opening)).toEqual(owner);
-  expect(meter.consumeFact(opening, TIME_HUNDRED)).toBe(true);
-  expect(meter.consumeFact(spendFact("cost", 1, { scope: "t", quantity: 1 }), TIME_ONE_TEN)).toBe(true);
-  expect(meter.snapshot().attempts.first).toMatchObject({ turnsOpened: 1, spendUsd: 1 });
-  expect(meter.snapshot().attempts.next).toBeUndefined();
+  expect(meter.consumeFact(opening)).toBe(true);
+  for (const [id, quantity] of [
+    ["before", 1],
+    ["cost", 2],
+  ] as const) {
+    expect(meter.consumeFact(spendFact(id, 1, { scope: "t", quantity }))).toBe(true);
+  }
+  expect(meter.snapshot().records).toMatchObject([
+    { attemptId: "first", delta: 0 },
+    { attemptId: "first", delta: 1 },
+  ]);
 });
 
 test("a reused input id binds to the new generation, including late replays", () => {
-  const meter = createFleetMeterConsumer({ catalog: METER_CATALOG, baselineMode: "zero" });
+  const meter = new FleetMeter(METER_CATALOG);
   for (const generation of [1, 2]) {
     const owner = { attemptId: `a${generation}`, owner: `worker${generation}` };
     const turn = `turn${generation}`;
@@ -221,13 +214,10 @@ test("a reused input id binds to the new generation, including late replays", ()
       payload: { input: "same", status: "entered" },
     });
     expect(meter.recordTurnEntry(input)).toEqual(owner);
-    expect(meter.consumeFact(input, TIME_HUNDRED)).toBe(true);
+    expect(meter.consumeFact(input)).toBe(true);
     const opening = makeFact(turn, "turnOpened", { generation, payload: { turn, opener: "same" } });
-    meter.consumeFact(opening, TIME_ONE_TEN);
-    meter.consumeFact(
-      spendFact(`cost${generation}`, generation, { scope: turn, quantity: 1 }),
-      TIME_ONE_TWENTY,
-    );
+    meter.consumeFact(opening);
+    meter.consumeFact(spendFact(`cost${generation}`, generation, { scope: turn, quantity: 1 }));
   }
   const late = makeFact("late", "input", { payload: { input: "same", status: "entered" } });
   expect(meter.recordTurnEntry(late)?.attemptId).toBe("a1");
@@ -235,12 +225,9 @@ test("a reused input id binds to the new generation, including late replays", ()
 });
 
 test("a dispatched turn belongs to the owner at confirmed entry", () => {
-  const meter = createFleetMeterConsumer({
-    catalog: METER_CATALOG,
-    initialOwner: { attemptId: "early", owner: "worker-a", workId: "work-1" },
-  });
+  const meter = meterOf({ attemptId: "early", owner: "worker-a", workId: "work-1" });
   const opening = makeFact("opened", "turnOpened", { payload: { turn: "turn", opener: "in" } });
-  expect(meter.consumeFact(opening, TIME_HUNDRED)).toBe(true);
+  expect(meter.consumeFact(opening)).toBe(true);
   const usage = makeFact("pre-entry", "usage", {
     parents: ["opened"],
     payload: {
@@ -262,8 +249,8 @@ test("a dispatched turn belongs to the owner at confirmed entry", () => {
       provenance: "usage_update",
     },
   });
-  expect(meter.consumeFact(usage, TIME_HUNDRED)).toBe(true);
-  expect(meter.consumeFact(context, TIME_HUNDRED)).toBe(true);
+  expect(meter.consumeFact(usage)).toBe(true);
+  expect(meter.consumeFact(context)).toBe(true);
   expect(meter.snapshot().records).toEqual([]);
   const owner = { attemptId: "current", owner: "worker-b", workId: "work-2" };
   meter.setActiveOwner(owner);
@@ -272,14 +259,10 @@ test("a dispatched turn belongs to the owner at confirmed entry", () => {
     payload: { input: "in", turn: "turn", status: "entered" },
   });
   expect(meter.recordTurnEntry(entry)).toEqual(owner);
-  expect(meter.consumeFact(entry, TIME_ONE_TEN)).toBe(true);
-  const { attempts } = meter.snapshot(TIME_ONE_TWENTY);
-  expect(attempts.current).toMatchObject({
-    turnsOpened: 1,
-    tokens: TOKENS_BURNED,
-    contextTokens: CONTEXT_TOKENS,
-  });
-  expect(meter.consumeFact(usage, TIME_ONE_THIRTY)).toBe(false);
-  expect(meter.snapshot().records.map((record) => record.owner)).toEqual(["worker-b", "worker-b"]);
-  expect(attempts.early).toBeUndefined();
+  expect(meter.consumeFact(entry)).toBe(true);
+  expect(meter.consumeFact(usage)).toBe(false);
+  expect(meter.snapshot().records).toMatchObject([
+    { ...owner, measurement: "tokens", delta: TOKENS_BURNED },
+    { ...owner, measurement: "context", quantity: CONTEXT_TOKENS, delta: 0 },
+  ]);
 });

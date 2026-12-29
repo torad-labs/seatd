@@ -1,3 +1,4 @@
+import { scopeText } from "@seatd/protocol/changed-scope";
 import type { SeatClassificationResult } from "@seatd/protocol/seat-classification";
 import type { SeatInfoResult } from "@seatd/protocol/verb-seat-info";
 import type { SeatProcessCheckResult } from "@seatd/protocol/verb-seat-process-check";
@@ -9,7 +10,6 @@ import { toned } from "../style/paint.policy.ts";
 import type { Block, Line, Piece } from "../style/rich-line.types.ts";
 import { stateWord } from "../style/state-tone.policy.ts";
 import { launchFields } from "./launch-view.policy.ts";
-import { scopeText } from "./scope-text.policy.ts";
 
 /** How far a seat's rows sit in under its name. */
 const ROW_INDENT = "  ";
@@ -22,7 +22,7 @@ function orNone(value: number | string | undefined): string {
   return String(value);
 }
 
-/** Whether a check is proven, as a person reads it: yes, no, or unknown where it is not. */
+/** What a check proved: true, false, or unknown where it proved neither. */
 function provenText(value: boolean | undefined): string {
   if (value === undefined) {
     return "unknown";
@@ -55,7 +55,8 @@ function seatHead(seat: string): Line {
   return [toned("name", seat)];
 }
 
-function classificationFields(result: SeatClassificationResult): Field[] {
+/** What the seat was started as: its kind where it is not interactive, whether it is ephemeral, and its tags. */
+export function classificationFields(result: SeatClassificationResult): Field[] {
   const fields: Field[] = [];
   if (result.kind !== undefined && result.kind !== "interactive") {
     fields.push({ label: "kind", value: [result.kind] });

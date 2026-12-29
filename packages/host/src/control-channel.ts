@@ -23,12 +23,7 @@ function sequence(token: string, { challenge, pid }: { challenge: Uint8Array; pi
       if (proof.length !== CONTROL_TAG_BYTES) {
         return false;
       }
-      const expected = tag(bytes);
-      let differences = 0;
-      for (const [offset, byte] of expected.entries()) {
-        differences += Number(proof[offset] !== byte);
-      }
-      return differences === 0;
+      return crypto.timingSafeEqual(tag(bytes), proof);
     },
   };
 }

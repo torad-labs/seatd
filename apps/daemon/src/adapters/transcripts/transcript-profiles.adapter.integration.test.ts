@@ -4,20 +4,19 @@ import { createContainmentMembershipMemory } from "@seatd/host/containment-membe
 import { createProcessFactsMemory } from "@seatd/host/process-facts.memory";
 import { parseProcessStart } from "@seatd/host/process-start";
 import type { TranscriptLayout } from "#features/harnesses/harness.types.ts";
+import { seatNamed } from "#kernel/_seat-names.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import { hostObserver } from "./_process-scope-fixtures.ts";
 import {
   assistantLine,
-  claudePathFor,
   codexRolloutPath,
   codexSessionMeta,
   codexUserLine,
   pinnedIdOf,
-  seatNamed,
   userLine,
-  withHome,
   writeTranscript,
 } from "./_transcript-adapter-fixtures.ts";
+import { claudeTranscriptPath, withHome } from "./_transcript-locator-fixtures.ts";
 import { createProcessObserver, type ProcessObserver } from "./process-observation.adapter.ts";
 import { createTranscriptAdapter, type TranscriptAdapterDeps } from "./transcript.adapter.ts";
 import { slugifyWorkDir } from "./transcript.policy.ts";
@@ -81,9 +80,7 @@ describe("a configured harness's pinned session", () => {
     withHome((homeDir) => {
       const pinned = join(homeDir, ".quill", "state", "projects", slugifyWorkDir(workDir), "pinned.jsonl");
       writeTranscript(pinned, [userLine("[from lead] task"), assistantLine("on it")]);
-      writeTranscript(claudePathFor(homeDir, { workDir, sessionId: "pinned" }), [
-        userLine("a claude seat's turn"),
-      ]);
+      writeTranscript(claudeTranscriptPath(homeDir, workDir, "pinned"), [userLine("a claude seat's turn")]);
       const startedAtMs = Date.now() - QUILL_PROCESS_AGE_MS;
       const quillProcess = { pid: QUILL_PID, startedAtMs };
       const record = join(homeDir, ".quill", "sessions", `${QUILL_PID}.json`);

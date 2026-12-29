@@ -1,5 +1,5 @@
 import { nextEvidence } from "./evidence.policy.ts";
-import { cancelAllAwakeables, drainFinalizers } from "./finalizer.policy.ts";
+import { released } from "./finalizer.policy.ts";
 import type { Admission, Cut, Entry } from "./reactions.types.ts";
 
 /** A deterministic rule failure belongs to this run, including when replayed on boot.
@@ -32,12 +32,9 @@ export function localStep(
     if (!(error instanceof Error)) {
       throw error;
     }
-    const finalizers = drainFinalizers(before.finalizers);
-    const awakeables = cancelAllAwakeables(before.awakeables);
     return {
       ...before,
-      ...(finalizers && { finalizers }),
-      ...(awakeables && { awakeables }),
+      ...released(before),
       phase: "closed",
       disposition: "failure",
       ruleFailure: { event: before.event, message: error.message },

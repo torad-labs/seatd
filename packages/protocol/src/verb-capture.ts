@@ -3,7 +3,7 @@ import type { JsonObject, JsonValue } from "./json-value.types.ts";
 import { malformed, ok, type ParseResult } from "./protocol-result.ts";
 import { objectOf, requireString } from "./result-field-readers.ts";
 import type { VerbShape as CaptureVerbShape } from "./verb-set.types.ts";
-import type { VerbSpec } from "./verb-spec.ts";
+import { CORE_VERB_ACCESS, type VerbSpec } from "./verb-spec.ts";
 
 declare module "./verb-set.types.ts" {
   interface VerbShapes {
@@ -57,17 +57,11 @@ export function readCaptureResult(result: JsonValue): ParseResult<CaptureResult>
 }
 
 export const CAPTURE_VERB: VerbSpec<CaptureArguments, CaptureResult> = {
-  access: {
-    callers: "everyone",
-    attach: "never",
-    web: "watch",
-    mode: "observe",
-    targetRelations: ["self", "owned-child", "granted"],
-  },
+  access: CORE_VERB_ACCESS.observeWatch,
   waits: false,
   targetArgument: "seat",
   capability: CAPTURE_CAPABILITY,
-  addedCapabilities: [{ capability: CAPTURE_CAPABILITY, place: CAPABILITY_PLACE, optIn: undefined }],
+  addedCapabilities: [{ capability: CAPTURE_CAPABILITY, place: CAPABILITY_PLACE }],
   parseArguments: parseCapture,
   readResult: readCaptureResult,
 };

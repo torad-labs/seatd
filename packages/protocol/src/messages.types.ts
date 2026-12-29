@@ -1,30 +1,17 @@
 import type { WriteEncoding } from "./capabilities.ts";
 import type { ErrorCode } from "./error-codes.ts";
 import type { ScopedAssessedActivity, ScopedEventActivity, ScopedEventIo } from "./event-kinds.ts";
-import type { JsonObject, JsonValue } from "./json-value.types.ts";
+import type { JsonValue } from "./json-value.types.ts";
 import type { ProtocolVersion } from "./protocol-version.ts";
 import type { OrUnknown } from "./result-field-readers.ts";
 import type { SeatEnd } from "./seat-end.ts";
 import type { RealmRefusal } from "./verb-spec.ts";
 import type { ViewportInput, ViewportPaintPhase } from "./viewport-input.ts";
 
-/* ── what a client sends ─────────────────────────────────────────────────────────────────────── */
-
-/** The first frame on every connection. There is no hello verb (`server/SocketServer.kt:1607`). */
-export interface TokenFrame {
-  readonly token: string;
-}
-
-/** Every later frame. Requests carry no id; replies come back in request order. */
-export interface VerbFrame {
-  readonly verb: string;
-  readonly args?: JsonObject;
-}
-
 /* ── what the daemon sends back ──────────────────────────────────────────────────────────────── */
 
 /** A success. `result` is the verb's own shape, or the hello's (`server/SocketServer.kt:460`). */
-export interface OkResponseFrame {
+interface OkResponseFrame {
   readonly ok: true;
   readonly result: JsonValue;
 }
@@ -34,7 +21,7 @@ export interface OkResponseFrame {
  * not know as `"unknown"`, with the reason untouched, so a newer daemon may add a code (docs/agent-integration.md section 3.3).
  * A refusal of a seat that has ended may carry, beside its reason, optional fields that say how (`SeatEnd`).
  */
-export interface ErrorResponseFrame {
+interface ErrorResponseFrame {
   readonly ok: false;
   readonly error: OrUnknown<ErrorCode>;
   readonly reason: string;
@@ -48,20 +35,6 @@ export type ResponseFrame = OkResponseFrame | ErrorResponseFrame;
 
 /* ── events ──────────────────────────────────────────────────────────────────────────────────── */
 
-/**
- * An event off the wire. The wire carries `{"type":"event","event":<kind>,"seat":<seat>}` plus, on
- * the attach lane only, a payload.
- *
- * The two lanes differ and the difference is the protocol:
- *   - **subscribe** sends notifications with no payload, whatever the kind
- *     (`server/SocketServer.kt:472-475`, called at `:1243`).
- *   - **attach** sends `output` and `exit` with payload, and forwards nothing else
- *     (`server/SocketServer.kt:480-497`), plus `diverged` when an observer's queue overflows. One
- *     exception: a viewport stream the daemon cannot paint ends with a payload-free `exit`, which
- *     says the stream ended while the seat runs on.
- *
- * `chunk` carries the wire key `data`. The kinds keep their wire spelling.
- */
 /** Optional metadata carried on group-scoped and daemon-wide push events (`subscribe-events`). */
 export interface ScopedEventFields {
   readonly group?: string | null;
@@ -89,6 +62,13 @@ export interface SeatSilenceMessage {
   readonly cpuDeltaTicks?: number | null;
 }
 
+/**
+ * An event off the wire: `{"type":"event","event":<kind>,"seat":<seat>}`, then what its kind carries. `chunk` is the
+ * wire key `data`.
+ *
+ * An attach stream carries only `output`, `exit` and, when an observer's queue overflows, `diverged`. A viewport
+ * stream the daemon cannot paint ends with an `exit` that has no code: the stream ended while the seat runs on.
+ */
 export type SeatEventMessage =
   | ({
       readonly kind: "output";
@@ -138,8 +118,8 @@ export type InboundMessage =
 
 /**
  * The reply to the token frame, as a client reads it. `capabilities` is a list of plain strings,
- * not the closed union `HelloResult` advertises: a newer daemon may name one this build has never
- * heard of, and dropping it would hide from the caller what the daemon just offered.
+ * not a closed union: a newer daemon may name one this build has never heard of, and dropping it
+ * would hide from the caller what the daemon just offered.
  */
 export interface HelloMessage {
   readonly launcherChallenge?: string;

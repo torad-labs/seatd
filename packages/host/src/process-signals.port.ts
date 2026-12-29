@@ -38,13 +38,12 @@ export type GroupPresence = "known" | "gone" | "unknown";
 
 /**
  * What the caller knows of the process whose pid is a group's number, which led the group when it began: `life`, that
- * life by its start; `child`, the caller's own child, whose number no other process can have until it is reaped and
- * any process may have after; `unread`, nothing.
+ * life by its start; or `child`, the caller's own child, whose number no other process can have until it is reaped and
+ * any process may have after.
  */
 export type GroupLeader =
   | { readonly kind: "life"; readonly start: ProcessStart }
-  | { readonly kind: "child"; readonly isReaped: boolean }
-  | { readonly kind: "unread" };
+  | { readonly kind: "child"; readonly isReaped: boolean };
 
 /** A process group: its number, and what is known of the process that led it. */
 export interface ProcessGroup {

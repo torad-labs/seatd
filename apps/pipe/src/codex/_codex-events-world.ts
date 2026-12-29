@@ -1,11 +1,17 @@
 import { controlLine, createLineStream, type LineStream } from "../acp/_acp-fake.ts";
 import { waitUntil } from "../acp/_acp-wait.ts";
-import type { AcpSessionMapping, ClaudeLaunchArgs, JsonRecord, SdkBridgeOptions } from "../acp/acp.types.ts";
+import type {
+  AcpSessionMapping,
+  ClaudeLaunchArgs,
+  JsonRecord,
+  SdkBridgeOptions,
+  TranscriptStore,
+} from "../acp/acp.types.ts";
 import { parseClaudeArgs } from "../acp/acp-args.policy.ts";
 import { currentTranscriptOf } from "../acp/acp-transcript-rewind.policy.ts";
 import type { FakeRpc } from "./_codex-fake-rpc.ts";
+import { BRIDGE, codexDeps, sessionMapIn } from "./_codex-session-deps.ts";
 import type { CodexSessionDeps } from "./codex.types.ts";
-import { CODEX_MODEL_PREFIX } from "./codex-protocol.policy.ts";
 import { runCodexSession } from "./codex-session.service.ts";
 
 /*
@@ -33,78 +39,35 @@ const OWN_ARGS = ["--model=claude-oai--6.2-sol", "--session-id=desktop-codex-eve
 interface KeptByWorld {
   /** The lines of its transcript, read and added to. */
   readonly transcript?: string[];
+  /** Called with each line the session adds to that transcript. */
+  onRecord?(line: string): void;
   /** Which thread of Codex's each session is, by the session's id. */
   readonly mappings?: Map<string, AcpSessionMapping>;
   readonly launch?: ClaudeLaunchArgs;
 }
 
-function codexDeps(
-  emitted: JsonRecord[],
-  options: {
-    readonly servers: readonly FakeRpc[];
-    readonly started: FakeRpc[];
-    readonly rollout: Promise<string>;
-    readonly logs: string[];
-    readonly kept: KeptByWorld;
-    onBridge(bridge: SdkBridgeOptions): void;
-  },
-): CodexSessionDeps {
-  let seq = 0;
-  const { mappings } = options.kept;
+/** Starts each of `servers` in turn, noting in `started` those it has. */
+function startingInTurn(
+  servers: readonly FakeRpc[],
+  started: FakeRpc[],
+): () => ReturnType<CodexSessionDeps["startCodex"]> {
+  return () => {
+    const next = servers[started.length];
+    if (next !== undefined) {
+      started.push(next);
+    }
+    return Promise.resolve({ connection: next?.connection, reason: "no more Codex servers in this test" });
+  };
+}
+
+function transcriptIn(lines: string[], onRecord: KeptByWorld["onRecord"]): TranscriptStore {
   return {
-    cwd: "/workspace/project",
-    prefix: CODEX_MODEL_PREFIX,
-    realFolderOf: (path: string): string => path,
-    saveAttached: (): string => "/attached/file",
-    moveSession: (): void => undefined,
-    launch: options.kept.launch ?? parseClaudeArgs(OWN_ARGS),
-    ...(mappings !== undefined && {
-      sessionMap: {
-        read: (sessionId: string) => Promise.resolve(mappings.get(sessionId)),
-        write: (sessionId: string, mapping: AcpSessionMapping): Promise<void> => {
-          mappings.set(sessionId, mapping);
-          return Promise.resolve();
-        },
-      },
-    }),
-    now: () => Date.now(),
-    uuid: (): string => {
-      seq += 1;
-      return `c-${seq}`;
+    readExisting: () => Promise.resolve(currentTranscriptOf(lines.join("\n"))),
+    appendLine: (line: string): Promise<void> => {
+      lines.push(line);
+      onRecord?.(line);
+      return Promise.resolve();
     },
-    writeLine: (line: JsonRecord): void => {
-      emitted.push(line);
-    },
-    log: (line: string): void => {
-      options.logs.push(line);
-    },
-    startCodex: (): ReturnType<CodexSessionDeps["startCodex"]> => {
-      const next = options.servers[options.started.length];
-      if (next !== undefined) {
-        options.started.push(next);
-      }
-      return Promise.resolve({ connection: next?.connection, reason: "no more Codex servers in this test" });
-    },
-    startSdkBridge: (bridge: SdkBridgeOptions): ReturnType<CodexSessionDeps["startSdkBridge"]> => {
-      options.onBridge(bridge);
-      return Promise.resolve({
-        urlPrefix: "http://127.0.0.1:1/mcp",
-        token: "t",
-        close: (): void => undefined,
-      });
-    },
-    openTranscript: () => ({
-      readExisting: (): Promise<string | undefined> => {
-        const { transcript } = options.kept;
-        return Promise.resolve(transcript && currentTranscriptOf(transcript.join("\n")));
-      },
-      appendLine: (line: string): Promise<void> => {
-        options.kept.transcript?.push(line);
-        return Promise.resolve();
-      },
-    }),
-    openSessionRecord: () => ({ write: () => Promise.resolve(), remove: () => Promise.resolve() }),
-    readRolloutTail: () => options.rollout,
   };
 }
 
@@ -120,17 +83,22 @@ function launchCodexWorld(
   const bridged = Promise.withResolvers<SdkBridgeOptions>();
   const rollout = Promise.withResolvers<string>();
   const stdin = createLineStream();
-  const running = runCodexSession(
-    codexDeps(emitted, {
-      servers,
-      started,
-      rollout: rollout.promise,
-      logs,
-      kept,
-      onBridge: bridged.resolve,
-    }),
-    stdin.iterable,
-  );
+  const { transcript, mappings } = kept;
+  const deps = codexDeps(emitted, {
+    launch: kept.launch ?? parseClaudeArgs(OWN_ARGS),
+    log: (line: string): void => {
+      logs.push(line);
+    },
+    startCodex: startingInTurn(servers, started),
+    startSdkBridge: (bridge: SdkBridgeOptions) => {
+      bridged.resolve(bridge);
+      return Promise.resolve(BRIDGE);
+    },
+    readRolloutTail: () => rollout.promise,
+    ...(transcript !== undefined && { openTranscript: () => transcriptIn(transcript, kept.onRecord) }),
+    ...(mappings !== undefined && { sessionMap: sessionMapIn(mappings) }),
+  });
+  const running = runCodexSession(deps, stdin.iterable);
   stdin.push(controlLine("init-1", { subtype: "initialize", sdkMcpServers: desktopServers }));
   return {
     emitted,
@@ -169,5 +137,10 @@ function notifyFrom(server: FakeRpc, method: string, params: JsonRecord): void {
   server.emit({ jsonrpc: "2.0", method, params });
 }
 
+/** Codex says where `step` of its one turn stands (`oneTurnCodex`). */
+function notifyStep(server: FakeRpc, method: "item/started" | "item/completed", step: JsonRecord): void {
+  notifyFrom(server, method, { threadId: "thread-1", turnId: "turn-1", item: step });
+}
+
 export type { CodexEventsWorld };
-export { launchCodexWorld, notifyFrom, openCodexWorld, resultsOf, userLine };
+export { launchCodexWorld, notifyFrom, notifyStep, openCodexWorld, resultsOf, userLine };

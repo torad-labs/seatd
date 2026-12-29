@@ -30,9 +30,9 @@ import type { CoreVerbHandlers, FeatureServices } from "#server/feature-ports.po
 import { serverVerbs } from "#server/server-verbs.service.ts";
 
 /*
- * Declarative registry of core verb blocks (04-dependency-injection.md, Blocks): each feature folder exposes
- * one `VerbBlock` factory, registered by a single entry in `CORE_VERB_BLOCKS`. Assembly builds each block once,
- * refuses a verb two blocks claim, and refuses a protocol verb no block serves.
+ * Declarative registry of core verb blocks: each feature folder exposes one `VerbBlock` factory, registered by a
+ * single entry in `CORE_VERB_BLOCKS`. Assembly builds each block once, refuses a verb two blocks claim, and refuses
+ * a protocol verb no block serves.
  */
 
 type VerbBlock = (services: FeatureServices) => Partial<CoreVerbHandlers>;

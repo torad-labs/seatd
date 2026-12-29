@@ -1,5 +1,6 @@
 import { chmodSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { err, ok, type Result } from "@seatd/protocol/protocol-result";
+import { messageOf } from "@seatd/protocol/thrown-error";
 import {
   type DatabaseNow,
   type DatabaseRefusal,
@@ -15,7 +16,7 @@ import {
   type SwapName,
 } from "../../upgrade/swap-journal.policy.ts";
 import { type DiskFlush, flushFolder, flushPath } from "./durable-files.adapter.ts";
-import { causeOf, entryAt } from "./folder-entry.adapter.ts";
+import { entryAt } from "./folder-entry.adapter.ts";
 import { type InstallRefusal, SCHEMA_RECORD } from "./install-folder.adapter.ts";
 import type { ReadyBuild } from "./release-unpack.adapter.ts";
 import {
@@ -69,14 +70,14 @@ function namesNow(folder: string, ready: ReadyBuild): Result<readonly SwapName[]
 }
 
 /** Keeps the build in place, writes both journals, and flushes all of it, the ready build too, to the disk. */
-function keepAndFlush(swap: Swap, input: { readonly ready: ReadyBuild; readonly keptOpens: number }): void {
+function keepAndFlush(swap: Swap, input: { readonly ready: ReadyBuild; readonly fromOpens: number }): void {
   const staging = stagingOf(swap);
   const kept = `${staging}/kept`;
   mkdirSync(kept);
   for (const name of swap.journal.names.filter((entry) => entry.was !== "absent")) {
     duplicateEntry(`${swap.folder}/${name.name}`, `${kept}/${name.name}`);
   }
-  writeFileSync(`${kept}/${SCHEMA_RECORD}`, `${input.keptOpens}\n`);
+  writeFileSync(`${kept}/${SCHEMA_RECORD}`, `${input.fromOpens}\n`);
   chmodSync(`${kept}/${SCHEMA_RECORD}`, RECORD_MODE);
   for (const phase of ["placing", "keeping"] as const) {
     writeFileSync(draftOf(swap, phase), journalText({ ...swap.journal, phase }), { mode: JOURNAL_MODE });
@@ -89,7 +90,7 @@ function keepAndFlush(swap: Swap, input: { readonly ready: ReadyBuild; readonly 
 
 /**
  * Keeps the build in place and returns the swap that would put `ready` there, or why it cannot: a name the build needs
- * holds a folder or something else that is neither a file nor a link, or the disk took none of it. `keptOpens` is the
+ * holds a folder or something else that is neither a file nor a link, or the disk took none of it. `fromOpens` is the
  * database schema the kept build is known to open, written beside it for a later `--rollback`.
  */
 function prepareSwap(input: {
@@ -99,9 +100,8 @@ function prepareSwap(input: {
   readonly action: SwapJournal["action"];
   readonly from: string;
   readonly to: string;
-  readonly fromOpens: number | undefined;
+  readonly fromOpens: number;
   readonly toOpens: number | undefined;
-  readonly keptOpens: number;
   readonly disk?: DiskFlush | undefined;
 }): Result<Swap, InstallRefusal> {
   const names = namesNow(input.folder, input.ready);
@@ -126,11 +126,11 @@ function prepareSwap(input: {
     disk: input.disk,
   };
   try {
-    keepAndFlush(swap, { ready: input.ready, keptOpens: input.keptOpens });
+    keepAndFlush(swap, { ready: input.ready, fromOpens: input.fromOpens });
   } catch (error: unknown) {
     return err({
       code: "INSTALL_FAILED",
-      reason: `the build in place cannot be kept: ${causeOf(error)}; nothing was replaced`,
+      reason: `the build in place cannot be kept: ${messageOf(error)}; nothing was replaced`,
     });
   }
   return ok(swap);
@@ -180,7 +180,7 @@ async function putBack(
   } catch (undoError: unknown) {
     return {
       code: "INSTALL_INTERRUPTED",
-      reason: `replacing the build failed (${input.cause}), and so did putting the old one back (${causeOf(undoError)}); the old build is kept whole in ${stagingOf(swap)}/kept, and ${nextRunText(swap.journal)}`,
+      reason: `replacing the build failed (${input.cause}), and so did putting the old one back (${messageOf(undoError)}); the old build is kept whole in ${stagingOf(swap)}/kept, and ${nextRunText(swap.journal)}`,
     };
   }
   return {
@@ -198,7 +198,7 @@ function restoreAfterRefusal(swap: Swap, refused: DatabaseRefusal): InstallRefus
   } catch (error: unknown) {
     return {
       code: "INSTALL_INTERRUPTED",
-      reason: `${refused.reason}; restoring the original build failed (${causeOf(error)}); ${nextRunText(swap.journal)}`,
+      reason: `${refused.reason}; restoring the original build failed (${messageOf(error)}); ${nextRunText(swap.journal)}`,
     };
   }
 }
@@ -217,12 +217,12 @@ async function completeSwap(
     rmSync(`${swap.folder}/${JOURNAL_FILE}`, { force: true });
     return err({
       code: "INSTALL_FAILED",
-      reason: `the swap's journal cannot be put in place: ${causeOf(error)}; nothing was replaced`,
+      reason: `the swap's journal cannot be put in place: ${messageOf(error)}; nothing was replaced`,
     });
   }
   try {
     for (const entry of swap.journal.names) {
-      placeName(swap, entry.name);
+      placeName(swap, entry);
     }
     flushPath(swap.folder, swap.disk);
     const { fromOpens, toOpens, to } = swap.journal;
@@ -243,7 +243,7 @@ async function completeSwap(
     // The rename alone: once it is done the journal says "keeping", and nothing after it may put the old build back.
     renameSync(draftOf(swap, "keeping"), `${swap.folder}/${JOURNAL_FILE}`);
   } catch (error: unknown) {
-    return err(await putBack(swap, { cause: causeOf(error), database }));
+    return err(await putBack(swap, { cause: messageOf(error), database }));
   }
   try {
     flushPath(swap.folder, swap.disk);
@@ -252,7 +252,7 @@ async function completeSwap(
   } catch (error: unknown) {
     return err({
       code: "INSTALL_INTERRUPTED",
-      reason: `the new build is in place, but keeping the old one stopped (${causeOf(error)}); the next seatd upgrade finishes it`,
+      reason: `the new build is in place, but keeping the old one stopped (${messageOf(error)}); the next seatd upgrade finishes it`,
     });
   }
   return ok(swap.journal.names);

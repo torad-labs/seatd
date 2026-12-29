@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { inWorld } from "@seatd/host/_in-world";
 import type { Result } from "#kernel/result.ts";
 import type { ScopeLeader, ScopeUsage, ScopeUse } from "./scope-usage.port.ts";
 
@@ -23,18 +24,6 @@ interface UsageWorld {
   /** Lets a moment pass, in which a busy program uses CPU. */
   pass(): Promise<void>;
   end(): Promise<void>;
-}
-
-async function inWorld(
-  makeWorld: () => UsageWorld,
-  body: (world: UsageWorld) => Promise<void>,
-): Promise<void> {
-  const world = makeWorld();
-  try {
-    await body(world);
-  } finally {
-    await world.end();
-  }
 }
 
 function used(read: Result<ScopeUse, string>): ScopeUse {
@@ -66,8 +55,6 @@ function scopeUsageContract(name: string, makeWorld: () => UsageWorld): void {
           ({ tasks } = used(await world.usage.read(family)));
           after = used(await world.usage.read(busy));
         } while (tasks < 2 || after.cpuUsec <= before.cpuUsec);
-        expect(tasks).toBeGreaterThanOrEqual(2);
-        expect(after.cpuUsec).toBeGreaterThan(before.cpuUsec);
         expect(after.cpuUserUsec + after.cpuSystemUsec).toBeLessThanOrEqual(after.cpuUsec + 1);
         expect(used(await world.usage.read(holder)).memoryBytes).toBeGreaterThanOrEqual(HELD_BYTES);
       }));

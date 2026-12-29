@@ -4,6 +4,7 @@ import { killRows } from "#features/seats/_seat-lifecycle-kill-rows.ts";
 import { tableRows } from "#features/seats/_seat-lifecycle-table-rows.ts";
 import { occupiesCapacity } from "#features/seats/seat-capacity.policy.ts";
 import type { CapacityWaitOutcome } from "#features/seats/seat-capacity-wait.types.ts";
+import { settle } from "#kernel/_settle.ts";
 import { createSeatWorld, type SeatWorld, spawnRequest, until } from "./_seat-world.ts";
 import { type HeldWait, look, released, startWait, untilHeld, WAIT_MS } from "./_seats-capacity.ts";
 import { NATURAL_EXIT, OLD_SCOPE } from "./_seats-fixtures.ts";
@@ -26,7 +27,8 @@ const ARRIVAL_TURNS = 40;
 
 /**
  * The lifecycle machine's transitions that free a slot, by the states they leave and enter. Each is proven to release
- * a held caller in `seats-capacity-release.test.ts`, under the test named after it.
+ * a held caller in `seats-capacity-release.test.ts`, under the test named after it, but for `live to settled`, which
+ * "releases every held caller" below proves.
  */
 const OPENING_TRANSITIONS: readonly string[] = [
   "exitedAwaitingScope to settled",
@@ -130,39 +132,25 @@ describe("a caller whose host is slow to answer", () => {
   });
 });
 
-/** Lets `turns` promise turns pass, without the clock. */
-async function passTurns(turns: number): Promise<void> {
-  if (turns === 0) {
-    return;
-  }
-  await Promise.resolve();
-  await passTurns(turns - 1);
-}
-
 /** A caller arrives at the ceiling, and the one seat ends `turns` promise turns into its arrival: what it is told. */
 async function endingDuringArrival(turns: number): Promise<CapacityWaitOutcome["kind"]> {
   const world = createSeatWorld({ maxSeats: 1 });
   const seat = await world.spawned(spawnRequest("lab-1"));
   const held = startWait(world);
-  await passTurns(turns);
+  await settle(turns);
   world.processOf(seat).exit(NATURAL_EXIT);
-  await passTurns(ARRIVAL_TURNS);
+  await settle(ARRIVAL_TURNS);
   world.clock.advance(WAIT_MS);
   return (await held.done).kind;
 }
 
-/** Each arrival from `turns` on, one after another, then the ones before it. */
-async function arrivalsFrom(turns: number): Promise<readonly CapacityWaitOutcome["kind"][]> {
-  if (turns === ARRIVAL_TURNS) {
-    return [];
-  }
-  const kind = await endingDuringArrival(turns);
-  return [kind, ...(await arrivalsFrom(turns + 1))];
-}
-
 describe("a seat that ends while a caller arrives", () => {
   test("is never missed: the caller is told a slot is open, whichever turn of its arrival the seat ended in", async () => {
-    expect(await arrivalsFrom(0)).toEqual(Array.from({ length: ARRIVAL_TURNS }, () => "available"));
+    const told: CapacityWaitOutcome["kind"][] = [];
+    for (let turns = 0; turns < ARRIVAL_TURNS; turns += 1) {
+      told.push(await endingDuringArrival(turns));
+    }
+    expect(told).toEqual(Array.from({ length: ARRIVAL_TURNS }, () => "available"));
   });
 });
 

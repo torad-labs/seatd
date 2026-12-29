@@ -1,7 +1,10 @@
 import { afterEach, expect, test } from "@seatd/host/_seated-tests";
+import { isJsonObjectValue } from "@seatd/protocol/field-readers";
+import type { JsonObject, JsonValue } from "@seatd/protocol/json-value.types";
 import { createBunTerminalAdapter } from "#adapters/bun-terminal/seat-launcher.adapter.ts";
-import { runSeatd } from "../../cli/src/cli/seatd-run.service.ts";
 import { createCleanups } from "./_cleanups.ts";
+import { EXIT_BAD_INVOCATION } from "./_cli.ts";
+import { type CliRun, startCli } from "./_cli-in-process.ts";
 import { type BootedDaemon, drive, unwrap } from "./_harness.ts";
 
 /*
@@ -15,8 +18,6 @@ import { type BootedDaemon, drive, unwrap } from "./_harness.ts";
 const POLL_MS = 50;
 /** `--silent-for 1s`, in milliseconds. */
 const SILENT_FOR_MS = 1000;
-/** `seatd`'s exit status for a command line it refuses. */
-const USAGE_EXIT = 2;
 /** A real daemon starts, a seat goes quiet for a second, and the CLI reads its evidence: well inside this. */
 const TEST_MS = 30_000;
 
@@ -48,60 +49,17 @@ async function hungSeat(daemon: BootedDaemon, seat: string): Promise<void> {
   }
 }
 
-interface CliRun {
-  readonly lines: string[];
-  /** What the command wrote to standard error, such as a usage refusal. */
-  readonly errors: string[];
-  readonly code: Promise<number>;
-  /** Ends the command's standard input, which `--until-stdin-closes` ends it on. */
-  closeStdin(): void;
-}
-
-function seatdJson(daemon: BootedDaemon, command: readonly string[]): CliRun {
-  const lines: string[] = [];
-  const errors: string[] = [];
-  let closeStdin = (): void => undefined;
-  const stdinClosed = new Promise<string>((resolve) => {
-    closeStdin = (): void => resolve("");
-  });
-  const code = runSeatd({
-    argv: ["--json", ...command],
-    environment: {
-      env: Object.fromEntries([
-        ["SEATD_ROOT", daemon.home.rootDir],
-        ["HOME", daemon.home.rootDir],
-      ]),
-      cwd: daemon.home.rootDir,
-      isStdinTty: false,
-      output: {
-        out: (line: string): void => {
-          lines.push(...line.split("\n").filter((part) => part.length > 0));
-        },
-        err: (line: string): void => {
-          errors.push(line);
-        },
-      },
-      readStdin: (): Promise<string> => stdinClosed,
-    },
-  });
-  return { lines, errors, code, closeStdin };
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-async function lineWith(run: CliRun, event: string): Promise<Record<string, unknown>> {
+async function lineWith(run: CliRun, event: string): Promise<JsonObject> {
   for (;;) {
     if (run.errors.length > 0) {
       throw new Error(`seatd wrote to standard error: ${run.errors.join("\n")}`);
     }
     for (const line of run.lines) {
-      const parsed: unknown = JSON.parse(line);
-      if (isRecord(parsed) && parsed.event === event) {
+      const parsed: JsonValue = JSON.parse(line);
+      if (isJsonObjectValue(parsed) && parsed.event === event) {
         return parsed;
       }
-      if (isRecord(parsed) && parsed.ok === false) {
+      if (isJsonObjectValue(parsed) && parsed.ok === false) {
         throw new Error(`seatd refused: ${line}`);
       }
     }
@@ -113,12 +71,13 @@ test(
   "wait --until silent requires a duration and matches a live seat only after that much silence",
   async () => {
     const daemon = await cleanups.startDaemon({ launcher: createBunTerminalAdapter });
-    const missing = seatdJson(daemon, ["wait", "anything", "--until", "silent"]);
-    expect(await missing.code).toBe(USAGE_EXIT);
+    const missing = startCli(daemon, ["--json", "wait", "anything", "--until", "silent"]);
+    expect(await missing.code).toBe(EXIT_BAD_INVOCATION);
     expect(missing.errors.join("\n")).toContain("--until silent needs --silent-for <duration>");
 
     await hungSeat(daemon, "hung");
-    const run = seatdJson(daemon, [
+    const run = startCli(daemon, [
+      "--json",
       "wait",
       "hung",
       "--until",
@@ -153,7 +112,14 @@ test(
   async () => {
     const daemon = await cleanups.startDaemon({ launcher: createBunTerminalAdapter });
     await hungSeat(daemon, "quiet");
-    const run = seatdJson(daemon, ["subscribe", "quiet", "--silent-for", "1s", "--until-stdin-closes"]);
+    const run = startCli(daemon, [
+      "--json",
+      "subscribe",
+      "quiet",
+      "--silent-for",
+      "1s",
+      "--until-stdin-closes",
+    ]);
     const silent = await drive(daemon.root, lineWith(run, "silent"));
     expect(silent).toMatchObject({ event: "silent", seat: "quiet", lastOutputAt: expect.any(Number) });
     expect(silent.silentForMs).toBeGreaterThanOrEqual(SILENT_FOR_MS);

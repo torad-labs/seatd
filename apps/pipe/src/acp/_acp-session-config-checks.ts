@@ -2,8 +2,7 @@ import { START_FAILURE } from "./_acp-model-answers.ts";
 import { desktopOf, effortsOf, isOfferedDesktopModel } from "./_acp-model-config.ts";
 import type { Trace } from "./_acp-model-trace.ts";
 import { type PickerReply, pickerRepliesOf, type Refusal } from "./_acp-session-config-ledger.ts";
-import { isRefusedWhenAsked } from "./_acp-session-config-refused.ts";
-import { heldShownViolations, takenShownViolations } from "./_acp-session-config-shown.ts";
+import { heldShownViolations, isReplaced, takenShownViolations } from "./_acp-session-config-shown.ts";
 import type { Violation } from "./_acp-session-invariants.ts";
 import { CLOSED_BEFORE_ANSWER, CLOSED_UNANSWERED } from "./acp-control.policy.ts";
 import { recordField, stringField } from "./acp-json.policy.ts";
@@ -18,7 +17,8 @@ import { recordField, stringField } from "./acp-json.policy.ts";
  * - what Desktop is shown names the model: the one the running `agy` holds, and once Desktop's choice is taken, that
  *   one until Desktop asks for another (`_acp-session-config-shown.ts`);
  * - no answer claims what `agy` refused or does not hold: a `set_model` or effort change answered success is what
- *   the running `agy` holds when the reply is written, and `get_settings` names the model and effort it holds, and
+ *   the running `agy` holds when the reply is written, or what a later change asked for before that reply replaced
+ *   (changes made as a turn ends are all told after it), and `get_settings` names the model and effort it holds, and
  *   Ultracode off and unavailable, since `agy` has none; with no `agy` running, what the next one starts with. A
  *   change answered while no `agy` holds settings (before `initialize`, when it is a launch flag, or while an open is
  *   in flight) is judged by `agy`'s answer the next time it is asked for that value: refused, the success claimed
@@ -72,6 +72,22 @@ type UnheldClaim =
   | "a change answered before initialize, which agy then refused"
   | "a change answered while no agy held settings, which agy then refused";
 
+/** `agy` refused the value a change asked for the next time it was asked for it, from the request on. */
+function isRefusedWhenAsked(trace: Trace, reply: PickerReply): boolean {
+  let option = "effort";
+  if (reply.subtype === "set_model") {
+    option = "model";
+  }
+  const asked = trace.find(
+    (event, at) =>
+      at > reply.sentAt &&
+      event.kind === "config" &&
+      event.option === option &&
+      (reply.value === event.value || reply.value === desktopOf(event.value)),
+  );
+  return asked?.kind === "config" && asked.refusal !== undefined;
+}
+
 /** A change answered success with no `agy` holding settings: judged by what `agy` does when next asked. */
 function unheldClaimOf(trace: Trace, reply: PickerReply): UnheldClaim | undefined {
   // A read names what the session starts agy with, held to the change taken last by `takenShownViolations`.
@@ -110,7 +126,7 @@ function claimOf(trace: Trace, reply: PickerReply): string | undefined {
 
 function claimViolations(trace: Trace, replies: readonly PickerReply[]): readonly Violation[] {
   return replies
-    .filter((reply) => reply.isSuccess)
+    .filter((reply) => reply.isSuccess && !isReplaced(replies, reply))
     .flatMap((reply) => {
       const subject = claimOf(trace, reply);
       if (subject === undefined) {

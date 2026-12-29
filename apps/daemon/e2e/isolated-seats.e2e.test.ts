@@ -1,5 +1,5 @@
 import { expect, setDefaultTimeout, test } from "@seatd/host/_seated-tests";
-import { realPathOf } from "#adapters/host-files/_real-path.ts";
+import { realPathOf } from "#adapters/host-files/root-folder.adapter.ts";
 import { EXIT_FAILED, LONG_TEST_TIMEOUT_MS, seatdAt } from "./_cli.ts";
 import { refusalOf, unwrap } from "./_harness.ts";
 import { acceptedGuest, cleaned, cli, dispose, fixture, resource } from "./_isolation.ts";

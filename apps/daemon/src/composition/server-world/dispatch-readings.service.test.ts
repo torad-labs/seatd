@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
+import { isJsonObjectValue } from "@seatd/protocol/field-readers";
 import type { JsonObject } from "@seatd/protocol/json-value.types";
-import { arrayAt, type Harness, harness, isJsonObject, refusalOf, replyOf } from "./_dispatch-world.ts";
+import { arrayAt, type Harness, harness, refusalOf, replyOf } from "./_dispatch-world.ts";
 
 /*
  * The reading verbs, `seatUsage` and `activityHistory`, through the dispatcher over the server's test world, which
@@ -21,7 +22,7 @@ async function twoSeats(): Promise<Harness> {
 /** The seats a reading verb's reply answers for, in its order. */
 async function seatsAnswered(world: Harness, call: { verb: string; args: JsonObject }): Promise<unknown[]> {
   const seats = arrayAt(replyOf(await world.run(call.verb, call.args)), "seats");
-  return seats.map((row) => isJsonObject(row) && row.seat);
+  return seats.map((row) => isJsonObjectValue(row) && row.seat);
 }
 
 test("usage and history see the same ordered seats and reject a partial selection as a whole", async () => {

@@ -32,10 +32,10 @@ change=$(mktemp)
 trap 'rm -f -- "$change"' EXIT
 bun "$here/../source-patch.ts" "$here/bindings.edits" "$target" "$mode" > "$change"
 for file in \
-  .seatd/workflows/{README.md,observe.ts,research.ts,research-checks.ts,research-policy.ts} \
+  .seatd/workflows/{README.md,observe.ts,research.ts,research-policy.ts} \
   .splice/mods/research/tools/{loop,loop_workflow}.{json,md} \
   scripts/{research_workflow,research_workflow_facts,research_workflow_observation}.py \
-  tests/{observe_legacy.py,research_workflow.test.ts,research_workflow_cutover.ts,test_research_workflow.py,workflow_peer.py}
+  tests/{observe_legacy.py,research_workflow.test.ts,research_workflow_cutover.ts,test_research_workflow.py}
 do
   [[ -f "$here/project/$file" && ! -L "$here/project/$file" ]] || {
     echo "Missing or invalid integration payload: $file" >&2

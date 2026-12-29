@@ -17,12 +17,10 @@ function isJournalHealthKind(value: string): value is PipeJournalHealthKind {
   );
 }
 
-/** Builds the initial durable identity mapping for a pipe source. */
 function createIdentityMapping(input: {
   readonly source: string;
   readonly seat?: string;
   readonly episode?: string;
-  readonly catalogRev?: number;
   readonly at: number;
 }): PipeIdentityMapping {
   return {
@@ -32,7 +30,7 @@ function createIdentityMapping(input: {
     driverGeneration: 0,
     seat: input.seat,
     episode: input.episode,
-    catalogRev: input.catalogRev ?? 1,
+    catalogRev: 1,
     health: "active",
     isSealed: false,
     lastSeq: 0,

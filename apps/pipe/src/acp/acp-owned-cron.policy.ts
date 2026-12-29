@@ -49,8 +49,7 @@ const HOURS: FieldRange = { min: 0, max: 23 };
 const DAYS_OF_MONTH: FieldRange = { min: 1, max: 31 };
 const MONTHS: FieldRange = { min: 1, max: 12 };
 const DAYS_OF_WEEK: FieldRange = { min: 0, max: 7 };
-const SUNDAY_ALIAS = 7;
-const SUNDAY = 0;
+const DAYS_PER_WEEK = 7;
 const LEAP_PROBE_YEAR = 2000;
 /** Feb 29 falls on all seven weekdays within 24 years, so 40 years proves a never-firing expression never fires. */
 const PROBE_YEARS = 40;
@@ -246,20 +245,14 @@ export function parseOwnedCron(expression: string): OwnedCron | undefined {
   ) {
     return undefined;
   }
-  const folded = new Set<number>();
-  for (const day of rawDaysOfWeek) {
-    if (day === SUNDAY_ALIAS) {
-      folded.add(SUNDAY);
-    } else {
-      folded.add(day);
-    }
-  }
   const cron: OwnedCron = {
     minutes,
     hours,
     daysOfMonth,
     months,
-    daysOfWeek: [...folded].sort((left, right) => left - right),
+    daysOfWeek: [...new Set(rawDaysOfWeek.map((day) => day % DAYS_PER_WEEK))].sort(
+      (left, right) => left - right,
+    ),
     isDayOfMonthWild: dayOfMonthField.startsWith("*"),
     isDayOfWeekWild: dayOfWeekField.startsWith("*"),
   };

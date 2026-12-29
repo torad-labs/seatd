@@ -1,8 +1,10 @@
 import { Database } from "bun:sqlite";
-import { afterAll, describe, expect, test } from "bun:test";
+import { describe, expect, test } from "bun:test";
 import { runDeliveryRepositoryContract } from "#features/messaging/delivery.repository.contract.ts";
 import type { StoredDelivery } from "#features/messaging/delivery.types.ts";
-import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
+import { seatNamed } from "#kernel/_seat-names.ts";
+import { memoryDatabases } from "./_memory-database.ts";
+import { migrate } from "./_older-schema.ts";
 import { ownDatabasePath, removeOwnDatabase } from "./_own-database-file.ts";
 import { createDeliveryRepositorySqlite } from "./delivery.sqlite.ts";
 import { DELIVERY_CHOICE_MIGRATION_SQL } from "./delivery-schema.sqlite.ts";
@@ -11,29 +13,13 @@ import { openSeatdDatabase } from "./seatd-database.ts";
 
 const HELD_AT = 1500;
 const LEGACY_ROW_AT = 1000;
+const CHECK_FAILED = /CHECK constraint failed/u;
 
-// The contract opens a database for each of its tests, and they all stay open until the file's tests are done.
-const openDatabases = new DisposableStack();
-
-afterAll(() => {
-  openDatabases.dispose();
-});
-
-function openMemoryDatabase(): Database {
-  return openDatabases.use(openSeatdDatabase({ path: ":memory:" })).database;
-}
+const memoryDatabase = memoryDatabases();
 
 runDeliveryRepositoryContract("the SQLite delivery repository", () =>
-  createDeliveryRepositorySqlite({ database: openMemoryDatabase() }),
+  createDeliveryRepositorySqlite({ database: memoryDatabase() }),
 );
-
-function seatName(raw: string): SeatName {
-  const parsed = parseSeatName(raw);
-  if (!parsed.ok) {
-    throw new Error(`${raw} is not a canonical seat name`);
-  }
-  return parsed.value;
-}
 
 function deliveryWith(
   messageId: string,
@@ -43,7 +29,7 @@ function deliveryWith(
   const row: StoredDelivery = {
     messageId,
     sender: "host",
-    recipient: seatName("builder-a"),
+    recipient: seatNamed("builder-a"),
     text: "host: hello",
     normalizedHash: "host: hello",
     idempotencyKey,
@@ -83,8 +69,10 @@ describe("the SQLite delivery repository's transactions", () => {
     expect(seatd.database.inTransaction).toBe(false);
     expect(repository.get("msg-2")?.messageId).toBe("msg-2");
   });
+});
 
-  test("a held delivery keeps its timestamp and both constrained reasons intact after invalid writes", () => {
+describe("the SQLite delivery repository's constrained reasons", () => {
+  test("a held or failed delivery keeps its timestamp and its constrained reasons intact after invalid writes", () => {
     using seatd = openSeatdDatabase({ path: ":memory:" });
     const repository = createDeliveryRepositorySqlite({ database: seatd.database });
     const queued = deliveryWith("msg-1", "key-1");
@@ -109,21 +97,26 @@ describe("the SQLite delivery repository's transactions", () => {
         )
         .get(),
     ).toEqual({ heldAt: HELD_AT, holdReason: "modal-probe-failed", lastCheck: "transcript-missing" });
+
+    expect(repository.get("msg-1")?.failureKind).toBeUndefined();
+    const failed = {
+      state: "failed",
+      failureReason: "pipe seat: the seat's launcher has never asked for input, so it carries none",
+      failureKind: "launcher-not-asking",
+    } as const;
+    repository.insert({ ...deliveryWith("msg-2", "key-2"), ...failed });
+    expect(repository.get("msg-2")?.failureKind).toBe("launcher-not-asking");
+    repository.update({ ...held, ...failed });
+    expect(repository.get("msg-1")?.failureKind).toBe("launcher-not-asking");
+    expect(() => seatd.database.run("UPDATE message_outbox SET failure_kind = 'not-a-kind'")).toThrow(
+      CHECK_FAILED,
+    );
   });
 });
 
-/** Two connections need a file. Each test owns its file, as in seatd-database.integration.test.ts. */
-function freshOutboxPath(): string {
-  return ownDatabasePath("sqlite-outbox");
-}
-
-function removeOutbox(path: string): void {
-  removeOwnDatabase(path);
-}
-
 describe("the SQLite outbox between two connections", () => {
   test("a second connection cannot enqueue between the first one's dedup lookup and its insert", () => {
-    const path = freshOutboxPath();
+    const path = ownDatabasePath("sqlite-outbox");
     try {
       using first = openSeatdDatabase({ path });
       using second = openSeatdDatabase({ path });
@@ -132,24 +125,24 @@ describe("the SQLite outbox between two connections", () => {
       const rival = createDeliveryRepositorySqlite({ database: second.database });
 
       enqueuer.transaction(() => {
-        expect(enqueuer.findByIdempotency(seatName("builder-a"), "same-key")).toBeUndefined();
+        expect(enqueuer.findByIdempotency(seatNamed("builder-a"), "same-key")).toBeUndefined();
         expect(() => rival.transaction(() => rival.insert(deliveryWith("rival", "same-key")))).toThrow(
           "database is locked",
         );
         enqueuer.insert(deliveryWith("first", "same-key"));
       });
 
-      expect(rival.findByIdempotency(seatName("builder-a"), "same-key")?.messageId).toBe("first");
+      expect(rival.findByIdempotency(seatNamed("builder-a"), "same-key")?.messageId).toBe("first");
       expect(rival.get("rival")).toBeUndefined();
     } finally {
-      removeOutbox(path);
+      removeOwnDatabase(path);
     }
   });
 });
 
 describe("the SQLite outbox across a restart", () => {
   test("routes and confirmation evidence survive reopen and agree across both lookup keys", () => {
-    const path = freshOutboxPath();
+    const path = ownDatabasePath("sqlite-outbox");
     try {
       {
         using before = openSeatdDatabase({ path });
@@ -176,7 +169,7 @@ describe("the SQLite outbox across a restart", () => {
         claim: { path: "/t/a.jsonl", ordinal: 2 },
         lastCheck: "no-new-match",
       });
-      expect(reopened.findByIdempotency(seatName("builder-a"), "key-1")).toEqual(stored);
+      expect(reopened.findByIdempotency(seatNamed("builder-a"), "key-1")).toEqual(stored);
       expect(reopened.claimedOrdinals("/t/a.jsonl", "host: hello")).toEqual([2]);
       expect(
         after.database
@@ -186,16 +179,16 @@ describe("the SQLite outbox across a restart", () => {
           .get(),
       ).toEqual({ path: "/t/a.jsonl", ordinal: 2 });
       expect(reopened.get("msg-channel")?.delivery).toBe("channel");
-      expect(reopened.findByIdempotency(seatName("builder-a"), "channel-key")?.delivery).toBe("channel");
+      expect(reopened.findByIdempotency(seatNamed("builder-a"), "channel-key")?.delivery).toBe("channel");
     } finally {
-      removeOutbox(path);
+      removeOwnDatabase(path);
     }
   });
 });
 
 describe("the SQLite outbox's previous schema", () => {
   test("the appended migration leaves old rows on the existing default", () => {
-    const path = freshOutboxPath();
+    const path = ownDatabasePath("sqlite-outbox");
     try {
       const previous = new Database(path, { create: true });
       previous.run("PRAGMA journal_mode = WAL");
@@ -203,10 +196,7 @@ describe("the SQLite outbox's previous schema", () => {
       previous.run("PRAGMA foreign_keys = ON");
       previous.transaction(() => {
         const before = SEATD_MIGRATIONS.indexOf(DELIVERY_CHOICE_MIGRATION_SQL);
-        for (const migration of SEATD_MIGRATIONS.slice(0, before)) {
-          previous.run(migration);
-        }
-        previous.run(`PRAGMA user_version = ${before}`);
+        migrate(previous, { to: before });
         previous.run(
           "INSERT INTO message_outbox (message_id, sender, recipient, text, normalized_hash, idempotency_key, state, enqueued_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
           [
@@ -226,14 +216,14 @@ describe("the SQLite outbox's previous schema", () => {
 
       using migrated = openSeatdDatabase({ path });
       const repository = createDeliveryRepositorySqlite({ database: migrated.database });
-      expect(repository.findByIdempotency(seatName("builder-a"), "legacy-key")?.delivery).toBe("terminal");
+      expect(repository.findByIdempotency(seatNamed("builder-a"), "legacy-key")?.delivery).toBe("terminal");
       expect(
         migrated.database
           .query<{ version: number }, []>("SELECT user_version AS version FROM pragma_user_version")
           .get()?.version,
       ).toBe(SEATD_MIGRATIONS.length);
     } finally {
-      removeOutbox(path);
+      removeOwnDatabase(path);
     }
   });
 });

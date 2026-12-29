@@ -23,7 +23,7 @@ function appendSplits(lines: string[], node: Workspace["windows"][number]["root"
   appendSplits(lines, node.second);
 }
 
-function describeWorkspace(workspace: Workspace): string {
+function describeWorkspace(workspace: Workspace): readonly string[] {
   const lines = [`${workspace.name} (${workspace.id}) revision ${workspace.revision}`];
   for (const window of workspace.windows) {
     lines.push(`  window ${window.name} (${window.id})`);
@@ -33,12 +33,8 @@ function describeWorkspace(workspace: Workspace): string {
     appendSplits(lines, window.root);
   }
   const layoutNames = workspace.layouts.map((layout) => layout.name).join(", ");
-  let layoutsLabel = "none";
-  if (layoutNames.length > 0) {
-    layoutsLabel = layoutNames;
-  }
-  lines.push(`  layouts: ${layoutsLabel}`);
-  return lines.join("\n");
+  lines.push(`  layouts: ${layoutNames || "none"}`);
+  return lines;
 }
 
 /** The workspace's name, emphasized, then its id and revision, dimmed. */
@@ -125,9 +121,7 @@ export function workspaceShowBlock(input: {
     headingLine(`window ${window.name}`),
     ...windowDiagram({ window, activities, width, look }),
   ]);
-  const ids = describeWorkspace(workspace)
-    .split("\n")
-    .map((line): Line => [line]);
+  const ids = describeWorkspace(workspace).map((line): Line => [line]);
   const head: Line = [
     named(workspace.name),
     toned("dim", ` ${glyphsOf(look).dot} revision ${workspace.revision}`),

@@ -123,10 +123,7 @@ function scanTermFraction(raw: string, cursor: number): TermFraction | undefined
 /** The first suffix at or after `suffixStart` that the value spells at `end`, or past the last one. */
 function suffixIndexAt(raw: string, end: number, suffixStart: number): number {
   let suffix = suffixStart;
-  while (suffix < MEMORY_SUFFIX_CHARS.length) {
-    if (raw[end] === MEMORY_SUFFIX_CHARS[suffix]) {
-      break;
-    }
+  while (suffix < MEMORY_SUFFIX_CHARS.length && raw[end] !== MEMORY_SUFFIX_CHARS[suffix]) {
     suffix += 1;
   }
   return suffix;

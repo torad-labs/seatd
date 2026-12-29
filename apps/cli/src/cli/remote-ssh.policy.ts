@@ -1,7 +1,5 @@
-import { withoutSeatdOwn } from "@seatd/protocol/seatd-environment";
 import { SEAT_SWITCH_OPTIONS, SEAT_VALUE_OPTIONS } from "../launch/launch-options.policy.ts";
 import { parseWorkspaceCommand, WORKSPACE_VALUE_OPTIONS } from "../workspace/workspace-command.policy.ts";
-import type { Environment } from "./cli-environment.types.ts";
 import { resolveCommandName } from "./command-alias.policy.ts";
 import { parseCommandLine } from "./command-line.policy.ts";
 import { COMMAND_SPECS, type CommandSpec, isCommandName, isFlagToken } from "./command-spec.policy.ts";
@@ -274,13 +272,5 @@ function sshCommandOf(invocation: RemoteInvocation): readonly string[] {
   return ["ssh", tty, "--", invocation.destination, `exec ${words.join(" ")}`];
 }
 
-/**
- * Keep seatd credentials and settings out of SSH's SendEnv and every pane a tmux server creates: seatd's own variables
- * under every name, as the environment contract names them for any program a client starts (`isSeatdOwnKey`).
- */
-function withoutSeatdAuthority(environment: Environment): Environment {
-  return withoutSeatdOwn(environment);
-}
-
 export type { RemoteInvocation, RemoteProgram };
-export { remoteInvocationOf, sshCommandOf, withoutSeatdAuthority };
+export { remoteInvocationOf, sshCommandOf };

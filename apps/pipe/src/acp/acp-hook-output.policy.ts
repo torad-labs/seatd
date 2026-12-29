@@ -1,7 +1,6 @@
 import type { JsonRecord } from "./acp.types.ts";
 import type { HookRunOutcome } from "./acp-hook-edge.types.ts";
-import { jsonObjectOf } from "./acp-hook-settings.policy.ts";
-import { recordField, stringField } from "./acp-json.policy.ts";
+import { parseJsonRecordLine, recordField, stringField } from "./acp-json.policy.ts";
 
 /*
  * What a Claude Code command hook's ending says, read as Claude Code reads it. Exit 0 with a JSON object on stdout is a
@@ -51,7 +50,7 @@ function hookDecisionOf(outcome: HookRunOutcome, isContextEvent: boolean): HookD
   if (outcome.exitCode !== 0) {
     return PASSED_OVER;
   }
-  const output = jsonObjectOf(outcome.stdout.trim());
+  const output = parseJsonRecordLine(outcome.stdout);
   if (output !== undefined) {
     return decisionOfJson(output);
   }
@@ -76,4 +75,4 @@ function joinedContextOf(decisions: readonly HookDecision[]): string | undefined
 }
 
 export type { HookDecision };
-export { hookContextOf, hookDecisionOf, joinedContextOf, UNSAID_BLOCK };
+export { hookContextOf, hookDecisionOf, joinedContextOf, PASSED_OVER, UNSAID_BLOCK };

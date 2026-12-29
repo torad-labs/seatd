@@ -1,27 +1,28 @@
 import { expect, test } from "bun:test";
 import type { JsonObject } from "@seatd/protocol/json-value.types";
-import { pipeBindings } from "../composition/pipe-bindings.ts";
 import { asDesktop } from "./_pipe-desktop.ts";
 import { hostDeps } from "./_pipe-host.ts";
 import { CALLER_ENV, inScene, PROGRAM, PROGRAM_ARGS, SCOPE, until, WRAPPER } from "./_pipe-scene.ts";
-import { acceptSwitch, cliArgv, switchPlan, TRANSLATOR, wireHost } from "./_pipe-switch-scene.ts";
-import { DESKTOP_SESSION, PLAIN_ARGS, SET_TRANSLATOR } from "./_pipe-turn-scene.ts";
-import { EXIT_REPORT_MS } from "./pipe-exit-report.service.ts";
+import {
+  acceptSwitch,
+  briskDeps,
+  briskTimer,
+  cliArgv,
+  switchPlan,
+  TRANSLATOR,
+  wireHost,
+} from "./_pipe-switch-scene.ts";
+import { DESKTOP_SESSION, INITIALIZE, PLAIN_ARGS, SESSION_ID, SET_TRANSLATOR } from "./_pipe-turn-scene.ts";
 import { CONTROL_PREFIXES } from "./pipe-model-switch.policy.ts";
 import { type ControlDecision, createRelay } from "./pipe-relay.service.ts";
 import { runPipe } from "./pipe-run.service.ts";
-import { ROUTE_WAIT_MS } from "./pipe-switch-routes.service.ts";
-import { type PipeTimer, SYSTEM_TIMER } from "./pipe-timer.service.ts";
 import { PEER_SOCKET_ON } from "./pipe-translator-args.policy.ts";
 
-const SESSION_ID = "cfb182dd-0000-4000-8000-000000000001";
 const TRANSLATOR_MODEL = "claude-antigravity--gem-4-neon";
-const INITIALIZE = '{"type":"control_request","request_id":"init","request":{"subtype":"initialize"}}';
 const AFTER = '{"type":"user","message":{"role":"user","content":"still here"}}';
 const THIRD_LAUNCH = 3;
 const REQUEST_ID = "request_id";
 const SECOND_LAUNCH = 2;
-const BRISK_WAIT_MS = 50;
 
 test("an open AGY seat follows a changed GPT route and can opt back in without a relaunch", async () => {
   const args = [...PROGRAM_ARGS, "--model", TRANSLATOR_MODEL, `--resume=${SESSION_ID}`];
@@ -96,17 +97,6 @@ test("a standalone pipe with no routes at launch reads a newly enabled translato
   }
 });
 
-/** The host's clock, on which waiting for seatd's routes takes a moment. */
-const BRISK_TIMER: PipeTimer = {
-  ...SYSTEM_TIMER,
-  after: (milliseconds: number, fire: () => void): (() => void) => {
-    if (milliseconds === ROUTE_WAIT_MS) {
-      return SYSTEM_TIMER.after(BRISK_WAIT_MS, fire);
-    }
-    return SYSTEM_TIMER.after(milliseconds, fire);
-  },
-};
-
 test("a model is changed on the last plan when seatd is gone, silent or unreadable", async () => {
   const pipeSpawn = switchPlan(PROGRAM, PLAIN_ARGS);
   for (const [seatd, current] of [
@@ -120,17 +110,10 @@ test("a model is changed on the last plan when seatd is gone, silent or unreadab
     }
     await inScene({ pipeSpawn, routes }, async ({ daemon, host, deps, lines }) => {
       wireHost(host);
-      const desktop = asDesktop(deps, { session: DESKTOP_SESSION, bridge: pipeBindings.process.desktop });
+      const desktop = asDesktop(deps, { session: DESKTOP_SESSION });
       const running = runPipe(cliArgv(daemon.root, PROGRAM, PLAIN_ARGS), {
-        ...desktop.deps,
-        timer: BRISK_TIMER,
-        // The exit of a seat whose seatd is gone is reported for as long as this lasts.
-        sleep: (milliseconds: number): Promise<void> => {
-          if (milliseconds === EXIT_REPORT_MS) {
-            return Bun.sleep(BRISK_WAIT_MS);
-          }
-          return desktop.deps.sleep(milliseconds);
-        },
+        ...briskDeps(desktop.deps),
+        timer: briskTimer(),
       });
       await until(() => daemon.reports().length === 1, `started on Claude, seatd ${seatd}`);
       if (seatd === "gone") {

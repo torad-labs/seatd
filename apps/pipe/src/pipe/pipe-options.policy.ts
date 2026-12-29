@@ -1,11 +1,4 @@
-import {
-  MAX_SEAT_TAGS,
-  MAX_SEAT_TAGS_BYTES,
-  parseSeatKind,
-  parseSeatTagEntry,
-  type SeatKind,
-  seatTagsByteLength,
-} from "@seatd/protocol/seat-classification";
+import { parseSeatKind, parseSeatTagEntries, type SeatKind } from "@seatd/protocol/seat-classification";
 
 /**
  * The launcher's options end at the command or `--`; the command's arguments pass through verbatim.
@@ -33,7 +26,8 @@ interface LauncherOptions {
   extraSettings: string[];
   kind?: SeatKind;
   isEphemeral?: boolean;
-  tags?: Map<string, string>;
+  /** Each `--tag` as it was written. */
+  readonly tags: string[];
 }
 
 interface PipeOptions extends Omit<Readonly<LauncherOptions>, "extraSettings" | "tags"> {
@@ -91,23 +85,6 @@ const TERMINAL_OPTIONS = new Map<string, "help" | "version">([
 
 const OPTION_AND_VALUE = 2;
 
-function takeTagOption(taken: LauncherOptions, value: string | undefined): "usage" | typeof OPTION_AND_VALUE {
-  if (value === undefined || value.length === 0) {
-    return "usage";
-  }
-  const entry = parseSeatTagEntry(value);
-  if (!entry.ok) {
-    return "usage";
-  }
-  const tags = taken.tags ?? new Map<string, string>();
-  tags.set(entry.value[0], entry.value[1]);
-  if (tags.size > MAX_SEAT_TAGS) {
-    return "usage";
-  }
-  taken.tags = tags;
-  return OPTION_AND_VALUE;
-}
-
 function takeClassificationOption(
   taken: LauncherOptions,
   { word, value }: { readonly word: string; readonly value: string | undefined },
@@ -133,28 +110,16 @@ function takeClassificationOption(
     return OPTION_AND_VALUE;
   }
   if (word === "--tag") {
-    return takeTagOption(taken, value);
+    if (value === undefined) {
+      return "usage";
+    }
+    taken.tags.push(value);
+    return OPTION_AND_VALUE;
   }
   return undefined;
 }
 
-function isDuplicateSingleton(
-  key:
-    | "name"
-    | "program"
-    | "group"
-    | "root"
-    | "record"
-    | "events"
-    | "streamV2"
-    | "managedV2"
-    | "adapter"
-    | "translator"
-    | "pipeProfile"
-    | "harnessMap"
-    | undefined,
-  taken: LauncherOptions,
-): boolean {
+function isDuplicateSingleton(key: string | undefined, taken: LauncherOptions): boolean {
   if (key === "events" || key === "streamV2" || key === "managedV2") {
     return taken.events !== undefined || taken.streamV2 !== undefined || taken.managedV2 !== undefined;
   }
@@ -184,19 +149,6 @@ function takeOption(
   return OPTION_AND_VALUE;
 }
 
-function finalTagsOf(
-  tags: Map<string, string> | undefined,
-): { readonly ok: true; readonly tags?: Readonly<Record<string, string>> } | { readonly ok: false } {
-  if (tags === undefined) {
-    return { ok: true };
-  }
-  const normalized = Object.fromEntries(tags);
-  if (seatTagsByteLength(normalized) > MAX_SEAT_TAGS_BYTES) {
-    return { ok: false };
-  }
-  return { ok: true, tags: normalized };
-}
-
 function validCombination(taken: LauncherOptions, first: string | undefined): boolean {
   const hasDriver =
     taken.adapter !== undefined || taken.pipeProfile !== undefined || taken.translator !== undefined;
@@ -212,7 +164,7 @@ function validCombination(taken: LauncherOptions, first: string | undefined): bo
 }
 
 function pipeOptionsOf(argv: readonly string[]): PipeOptions | "help" | "usage" | "version" {
-  const taken: LauncherOptions = { ...DEFAULT_OPTIONS, extraSettings: [] };
+  const taken: LauncherOptions = { ...DEFAULT_OPTIONS, extraSettings: [], tags: [] };
   let index = 0;
   while (index < argv.length) {
     const word = argv[index] ?? "";
@@ -240,14 +192,14 @@ function pipeOptionsOf(argv: readonly string[]): PipeOptions | "help" | "usage" 
   if (!validCombination(taken, argv[0])) {
     return "usage";
   }
-  const { tags, ...rest } = taken;
-  const finalTags = finalTagsOf(tags);
-  if (!finalTags.ok) {
+  const { tags: entries, ...rest } = taken;
+  const tags = parseSeatTagEntries(entries);
+  if (!tags.ok) {
     return "usage";
   }
   return {
     ...rest,
-    ...(finalTags.tags !== undefined && { tags: finalTags.tags }),
+    ...(entries.length > 0 && { tags: tags.value }),
     command,
     args: argv.slice(index + 1),
   };

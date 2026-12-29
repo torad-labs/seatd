@@ -4,7 +4,6 @@ import type {
   PipeControlCommand,
   PipeControlOutcome,
 } from "@seatd/protocol/pipe-control-wire";
-import { PIPE_CONTROL_CAPABILITY } from "@seatd/protocol/verb-pipe-control";
 import {
   CHILD_SEATS_CHANGED_CAPABILITY,
   type PipeInputArguments,
@@ -15,7 +14,7 @@ import type { PipeControlRunner } from "./pipe-control.service.ts";
 import type { ModelSwitchController, PipeRunDeps, Registration } from "./pipe-run.types.ts";
 
 /*
- * The control commands a seatd hands over on a pipe seat's asks for lines (`pipe-turns.service.ts`). Each runs on its
+ * The control commands seatd hands over on a pipe seat's asks for lines (`pipe-turns.service.ts`). Each runs on its
  * own, so a long switch never holds up the lines or an answer to a question. Its outcome goes to seatd at once on the
  * registration connection, which no ask holds; when that cannot take it, the next ask carries it.
  */
@@ -35,8 +34,7 @@ async function tellSeatd(
 ): Promise<boolean> {
   const { registration, program } = asking;
   const { client, plan } = registration;
-  // Only a daemon that sends control commands reads a report: one without would hold the call as a poll.
-  if (client !== undefined && client.failure === undefined && client.hasCapability(PIPE_CONTROL_CAPABILITY)) {
+  if (client !== undefined && client.failure === undefined) {
     const sent = await client.call("pipeInput", {
       args: pipeInputArgumentsOf({
         seat: plan.seat,
@@ -44,7 +42,7 @@ async function tellSeatd(
         written: undefined,
         childId: program.childId(),
         cancelScope: program.cancelScope(),
-        ...(program.replacement !== undefined && { replacement: program.replacement() }),
+        replacement: program.replacement?.(),
         ...said,
         isControlReport: true,
       }),
@@ -93,8 +91,8 @@ function launchControlCommand(
 }
 
 /**
- * What a poll tells seatd of control: nothing to one that sends no control commands, which would not read it. The ask
- * asks for news of the program's seats when something shows them and the daemon says it tells of them.
+ * What a poll tells seatd of control. The ask asks for news of the program's seats when something shows them and the
+ * daemon says it tells of them.
  */
 function controlFieldsFor(
   client: SeatdClient,
@@ -104,9 +102,6 @@ function controlFieldsFor(
   readonly capabilities?: readonly PipeControlCapability[];
   readonly controlResult?: PipeControlOutcome;
 } {
-  if (!client.hasCapability(PIPE_CONTROL_CAPABILITY)) {
-    return {};
-  }
   const capabilities = [...(asking.pipeControl?.capabilities() ?? [])];
   if (asking.isShowingChildSeats && client.hasCapability(CHILD_SEATS_CHANGED_CAPABILITY)) {
     capabilities.push("child-seats-changed");

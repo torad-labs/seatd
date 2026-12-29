@@ -2,7 +2,7 @@ import type { Clock } from "#kernel/clock.port.ts";
 import type { Logger } from "#kernel/logger.port.ts";
 
 /*
- * The one-shot bypass a session's first launch runs with (docs/architecture.md section 3): a fact set through
+ * The one-shot bypass a session's first launch runs with: a fact set through
  * `bypassOnFirstLaunch`, held in memory against the session's id, handed once to the `pipeSpawn` whose
  * launch matches it, and forgotten there. Desktop's own import demotes a persisted bypass to acceptEdits,
  * which is why the flag goes on the program's argv at the first launch only: a fact the daemon holds for
@@ -62,9 +62,10 @@ export const PENDING_BYPASS_TTL_MS = 600_000;
 export interface FirstLaunchBypass {
   /** Records, or records again, that the session's first matching launch runs in bypass. */
   record(session: string): void;
-  /** Consumes the fact of the session this launch matches, if one is still held, and says so. */
-  takeFor(launch: BypassedLaunch): boolean;
-  /** Consumes the fact and returns any profile-configured `bypassArgs` for the matched launch. */
+  /**
+   * Consumes the fact of the session this launch matches, if one is still held, and says so, with any
+   * profile-configured `bypassArgs`.
+   */
   takePlanFor(launch: BypassedLaunch): TakenBypass;
 }
 
@@ -120,7 +121,6 @@ export function createFirstLaunchBypass(deps: {
       facts.set(session, { recordedAt: clock.now() });
       logger.info("a session's first matching launch is to run in bypass", { session });
     },
-    takeFor: (launch: BypassedLaunch): boolean => takePlanFor(launch).isBypassed,
     takePlanFor,
   };
 }

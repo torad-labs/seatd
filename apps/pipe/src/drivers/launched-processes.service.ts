@@ -5,7 +5,7 @@ import type { Evidence } from "./pipe-evidence.service.ts";
 // Only the launcher supplies these observations. EOF and a JSON-RPC shutdown
 // are neither an exit code nor proof that every descriptor was captured.
 type ProcessEvent =
-  | { kind: "start"; process: string; parent: string | null }
+  | { kind: "start"; process: string }
   | { kind: "exit"; process: string; code: number }
   | { kind: "output"; process: string; isComplete: boolean }
   | { kind: "close" };
@@ -20,20 +20,11 @@ class Processes {
   get hasLive(): boolean {
     return Array.from(this.children.values()).some((c) => !c.hasExited || c.isComplete === undefined);
   }
-  start(source: Evidence, event: Extract<ProcessEvent, { kind: "start" }>): AdapterFact[] {
-    const { parent, process } = event;
-    const parents: string[] = [];
+  start(source: Evidence, process: string): AdapterFact[] {
     if (this.children.has(process)) {
       return [];
     }
-    if (parent !== null) {
-      const root = this.children.get(parent);
-      if (root === undefined || root.hasExited) {
-        return [];
-      }
-      parents.push(root.id);
-    }
-    const start = source.fact("processStarted", { process, parent }, { parents, evidence: "process" });
+    const start = source.fact("processStarted", { process, parent: null }, { evidence: "process" });
     this.children.set(process, { id: start.id, hasExited: false });
     return [start];
   }
@@ -55,7 +46,7 @@ class Processes {
     }
     const child = this.children.get(process);
     if (event.kind === "start") {
-      return this.start(source, event);
+      return this.start(source, process);
     }
     if (child === undefined) {
       return [];

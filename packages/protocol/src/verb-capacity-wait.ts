@@ -8,7 +8,7 @@ import {
   requireNumber,
 } from "./result-field-readers.ts";
 import type { VerbShape as CapacityVerbShape } from "./verb-set.types.ts";
-import type { VerbSpec } from "./verb-spec.ts";
+import { CORE_VERB_ACCESS, type VerbSpec } from "./verb-spec.ts";
 import { parseWaitTimeout } from "./waits.ts";
 
 /**
@@ -128,17 +128,11 @@ export interface CapacityWaitResult {
 
 /** Whoever may spawn may wait for a slot: any principal but an attach one. It names no seat. */
 export const CAPACITY_WAIT_VERB: VerbSpec<CapacityWaitArguments, CapacityWaitResult, true> = {
-  access: {
-    callers: "everyone",
-    attach: "never",
-    web: "control",
-    mode: "observe",
-    targetRelations: ["granted", "host"],
-  },
+  access: CORE_VERB_ACCESS.observeGranted,
   waits: true,
   targetArgument: undefined,
   capability: CAPACITY_WAIT_CAPABILITY,
-  addedCapabilities: [{ capability: CAPACITY_WAIT_CAPABILITY, place: CAPACITY_WAIT_PLACE, optIn: undefined }],
+  addedCapabilities: [{ capability: CAPACITY_WAIT_CAPABILITY, place: CAPACITY_WAIT_PLACE }],
   parseArguments: parseCapacityWait,
   readResult: readCapacityWaitResult,
 };

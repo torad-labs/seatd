@@ -3,15 +3,13 @@ import {
   chmodSync,
   lstatSync,
   mkdirSync,
-  mkdtempSync,
   readdirSync,
   readFileSync,
-  realpathSync,
   renameSync,
-  rmSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
+import { fixture, type Observer, observe, STARTED } from "./_pipe-events-scene.ts";
 import { openPipeEventServer } from "./pipe-events.adapter.ts";
 
 const MODE_RANGE = 0o1000;
@@ -20,7 +18,6 @@ const PRIVATE_SOCKET = 0o600;
 const PUBLIC_DIR = 0o777;
 const LONG_NAME_LENGTH = 50;
 const LONG_NAME = "é".repeat(LONG_NAME_LENGTH);
-const STARTED = '{"kind":"started","child":1,"pid":42}\n';
 const CLOSED = '{"kind":"closed","code":0}\n';
 const FULL_CHUNK_LENGTH = 16_384;
 const FULL_CHUNK = "A".repeat(FULL_CHUNK_LENGTH);
@@ -30,91 +27,6 @@ const OBSERVER_LIMIT = 16;
 
 function eventLine(seq: number, base64: string): string {
   return `${JSON.stringify({ kind: "data", child: 1, stream: "stdout", base64, seq })}\n`;
-}
-
-interface Fixture extends Disposable {
-  readonly root: string;
-  readonly directory: string;
-  readonly path: string;
-  readonly server: ReturnType<typeof openPipeEventServer>;
-}
-
-function fixture(): Fixture {
-  const root = realpathSync(mkdtempSync("/tmp/pipe-events-"));
-  const directory = `${root}/run`;
-  const server = openPipeEventServer(directory);
-  return {
-    root,
-    directory,
-    path: `${directory}/events.sock`,
-    server,
-    [Symbol.dispose](): void {
-      server.close();
-      rmSync(root, { recursive: true, force: true });
-    },
-  };
-}
-
-interface Observer extends Disposable {
-  readonly socket: Bun.Socket;
-  readonly hasEof: boolean;
-  read(length: number): Promise<string>;
-  rest(): Promise<string>;
-}
-
-/** Wait for actual bytes or EOF; connect alone does not establish that the listener accepted us. */
-async function observe(path: string): Promise<Observer> {
-  const decoder = new TextDecoder();
-  const closed = Promise.withResolvers<void>();
-  let changed = Promise.withResolvers<void>();
-  let received = "";
-  let isClosed = false;
-  let hasEof = false;
-  const socket = await Bun.connect({
-    unix: path,
-    socket: {
-      data(_socket: Bun.Socket, chunk: Uint8Array): void {
-        received += decoder.decode(chunk, { stream: true });
-        changed.resolve();
-        changed = Promise.withResolvers<void>();
-      },
-      end(peer: Bun.Socket): void {
-        hasEof = true;
-        peer.end();
-      },
-      close(): void {
-        received += decoder.decode();
-        isClosed = true;
-        changed.resolve();
-        closed.resolve();
-      },
-      error(peer: Bun.Socket): void {
-        peer.terminate();
-      },
-    },
-  });
-  const canRead = (length: number): boolean => isClosed || received.length >= length;
-  return {
-    socket,
-    get hasEof(): boolean {
-      return hasEof;
-    },
-    async read(length: number): Promise<string> {
-      while (!canRead(length)) {
-        await changed.promise;
-      }
-      const prefix = received.slice(0, length);
-      received = received.slice(length);
-      return prefix;
-    },
-    async rest(): Promise<string> {
-      await closed.promise;
-      return received;
-    },
-    [Symbol.dispose](): void {
-      socket.terminate();
-    },
-  };
 }
 
 test("private observers receive replay and live lines exactly once through final EOF", async () => {

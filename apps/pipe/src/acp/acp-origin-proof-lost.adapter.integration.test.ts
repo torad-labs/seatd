@@ -1,4 +1,5 @@
 import { afterAll, expect, test } from "bun:test";
+import { ASKED, ROW, SESSION } from "./_acp-carried-fixtures.ts";
 import { inCarriedWorld, namesUnder, rowsOf, taken } from "./_acp-carried-scene.ts";
 import { isProcessRunning } from "./_acp-launch-witness-scene.ts";
 import {
@@ -6,10 +7,7 @@ import {
   leftRunning,
   REBOOTED,
   RECORDED,
-  RESUMES,
-  ROW,
   runningBeside,
-  SESSION,
   sweptOn,
 } from "./_acp-origin-proof-scene.ts";
 import { endOwned } from "./_acp-owned-processes.ts";
@@ -77,8 +75,8 @@ test("a missing record at recovery forbids both sweeping and stopping on either 
         expect(await sweptOn(world, HERE, left.witness.dir), label).toEqual(kept);
         const next = world.translator({ session: SESSION, host: HERE });
         // A lease just given back may be refused once.
-        await next.witnesses.takeOver(RESUMES).swept;
-        await next.witnesses.takeOver(RESUMES).swept;
+        await next.witnesses.takeOver(ASKED).swept;
+        await next.witnesses.takeOver(ASKED).swept;
         const { carried } = next.witnesses;
         expect(rowsOf(next), label).toEqual(rows);
         expect(await carried.stateOf(ROW), label).toEqual(state);
@@ -94,7 +92,7 @@ test("a record lost after restoration invalidates the live proof and is still mi
     await inCarriedWorld(async (world) => {
       const left = await leftRunning(world, { killer: process, origin: HERE });
       const holder = world.translator({ session: SESSION, host: HERE });
-      await taken(holder, RESUMES, ROW);
+      await taken(holder, ASKED, ROW);
       const { carried } = holder.witnesses;
       expect(await carried.stateOf(ROW), record).toEqual({ kind: "restored" });
       await lose(left);
@@ -109,8 +107,8 @@ test("a record lost after restoration invalidates the live proof and is still mi
       expect(kept, record).toContain(`rows/${ROW}.json`);
       expect(await sweptOn(world, HERE, left.witness.dir), record).toEqual(kept);
       const later = world.translator({ session: SESSION, host: HERE });
-      await later.witnesses.takeOver(RESUMES).swept;
-      await later.witnesses.takeOver(RESUMES).swept;
+      await later.witnesses.takeOver(ASKED).swept;
+      await later.witnesses.takeOver(ASKED).swept;
       expect(rowsOf(later), record).toEqual(rows);
       expect(await later.witnesses.carried.stateOf(ROW), record).toEqual(state);
       expect(await later.witnesses.carried.stop(ROW), record).toEqual(stop);
@@ -124,7 +122,7 @@ test("a command whose records are whole is taken over by the translator that res
     const left = await leftRunning(world, { killer: process, origin: HERE, isStoppable: true });
     const beside = await runningBeside(world, { killer: process, origin: HERE });
     const next = world.translator({ session: SESSION, host: HERE });
-    await taken(next, RESUMES, ROW);
+    await taken(next, ASKED, ROW);
     const { carried } = next.witnesses;
     expect(rowsOf(next)).toEqual([ROW]);
     expect(await carried.stateOf(ROW)).toEqual({ kind: "restored" });

@@ -33,7 +33,7 @@ export interface GroupReading {
 }
 
 /**
- * Where a group's seats run together (28-seat-groups.md). Each call answers why the host could not do what it asked,
+ * Where a group's seats run together. Each call answers why the host could not do what it asked,
  * as a reason a caller can read. Every adapter passes group-containment.contract.ts.
  */
 export interface GroupContainment {
@@ -41,7 +41,7 @@ export interface GroupContainment {
   nameOf(group: SeatGroup): string;
   /**
    * Sets the caps asked on the group and leaves the rest as they are. `none` removes a cap. Refuses with a reason
-   * where the host's containment cannot cap a group (`ContainmentCapabilities.hasGroupCaps`).
+   * where the host's containment cannot cap a group.
    */
   setCaps(group: SeatGroup, caps: SeatCaps): Promise<Result<void, string>>;
   read(group: SeatGroup): Promise<Result<GroupReading, string>>;

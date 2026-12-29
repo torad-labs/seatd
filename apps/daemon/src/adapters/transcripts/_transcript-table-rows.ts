@@ -72,7 +72,6 @@ type TableAnswer = "rollout R" | "its pinned rollout" | "none";
 
 export type { TableAnswer, TablePin, TableRoots, TableRow };
 export {
-  TABLE_ALIAS,
   TABLE_LAUNCH,
   TABLE_LAYOUTS,
   TABLE_NEIGHBOUR_ROOTS,

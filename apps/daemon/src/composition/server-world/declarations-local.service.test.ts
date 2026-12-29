@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { seatNamed } from "#kernel/_seat-names.ts";
 import {
   answeredAtOnce,
   CLAUDE,
@@ -6,29 +7,13 @@ import {
   launchedAs,
   newestOf,
   reasonOf,
-  seatNamed,
   storedBy,
+  storeRow,
 } from "./_declarations-world.ts";
-import { createMemoryFeatures, type MemoryFeatures } from "./feature-ports.memory.ts";
+import { createMemoryFeatures } from "./feature-ports.memory.ts";
 
 const LOCAL_HARNESS = "/usr/bin/openclaw";
 const REMOTE_ENDPOINT = ["http://127.0.0.1:8080", "evil.example/v1"].join("@");
-
-/** A local row as only a hand edit of the store could leave it, which declare would refuse. */
-function storedLocal(world: MemoryFeatures, seatRaw: string, endpoint: string | undefined): void {
-  world.declarationRows.put({
-    seat: seatNamed(seatRaw),
-    provider: "local",
-    workDir: "/x",
-    model: undefined,
-    effort: "high",
-    extraArgs: [],
-    harnessSessionId: undefined,
-    endpoint,
-    declaredAt: 0,
-    updatedAt: 0,
-  });
-}
 
 describe("start of a local seat", () => {
   test("uses the same local harness with or without an endpoint, applying it only where declared", async () => {
@@ -127,8 +112,8 @@ describe("a local seat's endpoint is kept by a re-declare and dropped by a chang
 describe("optional endpoint support at start and recovery", () => {
   test("a stored row without an endpoint starts; a supplied remote endpoint is refused", async () => {
     const world = createMemoryFeatures({ hasLocalHarness: true });
-    storedLocal(world, "bare", undefined);
-    storedLocal(world, "remote", "http://10.0.0.5:8080");
+    storeRow(world, { seat: "bare", provider: "local" });
+    storeRow(world, { seat: "remote", provider: "local", endpoint: "http://10.0.0.5:8080" });
 
     const bare = await world.drive(world.declarations.start({ seat: "bare" }));
     const remote = await answeredAtOnce(world.declarations.start({ seat: "remote" }));
@@ -149,7 +134,7 @@ describe("optional endpoint support at start and recovery", () => {
       workDir: "/x",
       endpoint: LOOPBACK_ENDPOINT,
     });
-    storedLocal(world, "bare", undefined);
+    storeRow(world, { seat: "bare", provider: "local" });
 
     const result = await world.drive(world.declarations.recover());
 

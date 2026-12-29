@@ -26,5 +26,13 @@ function readChangedScope(shape: JsonObject): ScopedSeat {
   return { hasChangedScope: booleanOrUndefined(shape, "changedScope") };
 }
 
+/** What follows a running seat's state: that its program moved out of the seat's scope into another, or nothing. */
+function scopeText(seat: ScopedSeat): ", changed scope" | "" {
+  if (seat.hasChangedScope === true) {
+    return ", changed scope";
+  }
+  return "";
+}
+
 export type { ScopedSeat };
-export { changedScopeFields, readChangedScope };
+export { changedScopeFields, readChangedScope, scopeText };

@@ -1,7 +1,12 @@
 import type { InboxAnswer, InboxMessageAnswer } from "@seatd/protocol/inbox";
 import { isoTimeOf } from "#kernel/iso-time.ts";
 import { endedRunAnswer } from "./turn-inbox-endings.service.ts";
-import type { AnsweredMessage, AnsweringState, InboxFollower } from "./turn-queue-state.service.ts";
+import type {
+  AnsweredMessage,
+  AnsweringState,
+  InboxFollower,
+  MessageStatus,
+} from "./turn-queue-state.service.ts";
 import { isSettled, keep } from "./turn-queue-store.service.ts";
 
 /** Writes to a connection without letting its failure reach the queue: a dead connection loses nothing here. */
@@ -30,7 +35,7 @@ function tell(state: AnsweringState, message: AnsweredMessage, answer: InboxMess
 /**
  * Keeps the answer for `status`, a hold replacing the one before it, stores the message's row with it, and only then
  * tells everyone listening. Throws when the store does, with the answer neither kept nor told: a caller that read an
- * answer reads it again from the store after any restart (35-durable-turn-inbox.md section 2).
+ * answer reads it again from the store after any restart.
  */
 function emitStored(state: AnsweringState, message: AnsweredMessage, answer: InboxMessageAnswer): void {
   const before = message.answers;
@@ -62,6 +67,26 @@ function emit(state: AnsweringState, message: AnsweredMessage, answer: InboxMess
     });
     return false;
   }
+}
+
+/**
+ * As `emit`, with the answer's own status and the message's watch over. A store that refuses the answer leaves both as
+ * they were, so what the queue holds never runs ahead of its row.
+ */
+function emitAs(
+  state: AnsweringState,
+  message: AnsweredMessage,
+  status: MessageStatus,
+  answer: InboxMessageAnswer,
+): boolean {
+  const before = { status: message.status, isWatched: message.isWatched };
+  message.status = status;
+  message.isWatched = false;
+  const isStored = emit(state, message, answer);
+  if (!isStored) {
+    Object.assign(message, before);
+  }
+  return isStored;
 }
 
 /** Replays what a message has been answered so far to one connection, then follows it on while it can still change. */
@@ -111,21 +136,8 @@ function refuse(
   message: AnsweredMessage,
   why: { readonly reason: string; readonly detail?: string | undefined },
 ): boolean {
-  const previousStatus = message.status;
-  const previousWatched = message.isWatched;
-  message.status = "final";
-  message.isWatched = false;
-  const isStored = emit(state, message, {
-    id: message.id,
-    receipt: "refused",
-    reason: why.reason,
-    detail: why.detail,
-  });
-  if (!isStored) {
-    message.status = previousStatus;
-    message.isWatched = previousWatched;
-  }
-  return isStored;
+  const { reason, detail } = why;
+  return emitAs(state, message, "final", { id: message.id, receipt: "refused", reason, detail });
 }
 
 /** Ends a live item with the same receipt as recovery of its row; rolls back in-memory status if persistence throws. */
@@ -134,16 +146,7 @@ function endOpenMessage(state: AnsweringState, message: AnsweredMessage, reason:
     return true;
   }
   const answer = endedRunAnswer({ id: message.id, stage: message.status, seam: message.seam() }, reason);
-  const previousStatus = message.status;
-  const previousWatched = message.isWatched;
-  message.status = "final";
-  message.isWatched = false;
-  const isStored = emit(state, message, answer);
-  if (!isStored) {
-    message.status = previousStatus;
-    message.isWatched = previousWatched;
-  }
-  return isStored;
+  return emitAs(state, message, "final", answer);
 }
 
-export { deliver, emit, emitStored, endOpenMessage, hold, refuse, replay, tell };
+export { deliver, emit, emitAs, emitStored, endOpenMessage, hold, refuse, replay, tell };

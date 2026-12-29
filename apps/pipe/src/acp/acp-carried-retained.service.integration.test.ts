@@ -1,5 +1,6 @@
 import { afterAll, expect, test } from "bun:test";
 import {
+  backgroundingOf,
   CARRIED_TEST_MS,
   endsOf,
   leftRunning,
@@ -15,7 +16,6 @@ import { type End, endEach, endOwned } from "./_acp-owned-processes.ts";
 import { inReconnectScene } from "./_acp-reconnect-scene.ts";
 import { cameTo } from "./_acp-stop-outcome.ts";
 import { waitUntil } from "./_acp-wait.ts";
-import { recordField, wireObject } from "./acp-json.policy.ts";
 
 /*
  * What Desktop is told of a row whose record could not be read when its connection was lost. The row was shown, so
@@ -49,14 +49,7 @@ test(
         const refused = await scene.stop(row, "stop-unread");
         expect(refused).toMatchObject(cameTo("unverified"));
         expect(listedNow(scene)).toContain(row);
-        const asked = await scene.control(
-          "background-1",
-          wireObject([
-            ["subtype", "background_tasks"],
-            ["tool_use_id", TASK],
-          ]),
-        );
-        expect(recordField(recordField(asked, "response"), "response")).toEqual({ backgrounded: true });
+        expect(await backgroundingOf(scene, "background-1", TASK)).toEqual({ backgrounded: true });
 
         await Bun.$`chmod ${OWNER_ONLY} ${record}`.quiet();
         const again = await scene.stop(row, "stop-read");

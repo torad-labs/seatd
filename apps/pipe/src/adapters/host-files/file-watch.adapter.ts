@@ -1,4 +1,5 @@
 import { statSync, watch } from "node:fs";
+import { hasErrorCode } from "@seatd/protocol/thrown-error";
 
 /*
  * Confined `node:fs` directory-watcher and file-identity adapter for `seatd-pipe` (`CONTRIBUTING.md`):
@@ -35,34 +36,20 @@ const WATCH_UNAVAILABLE_CODES: ReadonlySet<string> = new Set([
   "EPERM",
 ]);
 const WATCH_CLOSE_IGNORED_CODES: ReadonlySet<string> = new Set(["EBADF", "ENOENT", "EINVAL"]);
-const decoder = new TextDecoder();
-
-function hasErrnoCode(error: unknown, codes: ReadonlySet<string>): boolean {
-  return error instanceof Error && "code" in error && typeof error.code === "string" && codes.has(error.code);
-}
 
 /**
  * Decides whether a directory `fs.watch` event should notify a watcher of `fileName`.
  * Missing/empty filenames (`null`, `undefined`, `""`, `"."`) can arrive on macOS FSEvents and Linux inotify
  * when the OS does not supply a child name, so they are treated as matching rather than dropped.
  */
-function matchesWatchedFile(changed: string | Uint8Array | null | undefined, fileName: string): boolean {
-  if (changed === null || changed === undefined) {
+function matchesWatchedFile(changed: string | null | undefined, fileName: string): boolean {
+  if (changed === null || changed === undefined || changed.length === 0 || changed === ".") {
     return true;
   }
-  let name: string;
-  if (typeof changed === "string") {
-    name = changed;
-  } else {
-    name = decoder.decode(changed);
+  if (changed.startsWith("./")) {
+    return changed.slice("./".length) === fileName;
   }
-  if (name.length === 0 || name === ".") {
-    return true;
-  }
-  if (name.startsWith("./")) {
-    name = name.slice("./".length);
-  }
-  return name === fileName;
+  return changed === fileName;
 }
 
 /** Reads `(size, ino, dev)` for `path`, or `undefined` when the file does not exist or cannot be stated. */
@@ -75,7 +62,7 @@ function readFileIdentity(path: string): FileIdentity | undefined {
     }
     return undefined;
   } catch (error: unknown) {
-    if (hasErrnoCode(error, STAT_ABSENT_CODES)) {
+    if (hasErrorCode(error, STAT_ABSENT_CODES)) {
       return undefined;
     }
     throw error;
@@ -99,7 +86,7 @@ function watchDirectoryFile(options: WatchDirectoryFileOptions): FileWatchHandle
       try {
         watcher.close();
       } catch (error: unknown) {
-        if (!hasErrnoCode(error, WATCH_CLOSE_IGNORED_CODES)) {
+        if (!hasErrorCode(error, WATCH_CLOSE_IGNORED_CODES)) {
           throw error;
         }
       }
@@ -110,12 +97,12 @@ function watchDirectoryFile(options: WatchDirectoryFileOptions): FileWatchHandle
     });
     return { close };
   } catch (error: unknown) {
-    if (hasErrnoCode(error, WATCH_UNAVAILABLE_CODES)) {
+    if (hasErrorCode(error, WATCH_UNAVAILABLE_CODES)) {
       return undefined;
     }
     throw error;
   }
 }
 
-export type { FileIdentity, FileWatchHandle, WatchDirectoryFileOptions };
+export type { FileIdentity, FileWatchHandle };
 export { matchesWatchedFile, readFileIdentity, watchDirectoryFile };

@@ -1,14 +1,10 @@
 import { lstatSync, readdirSync } from "node:fs";
-import {
-  isRecordedStart,
-  type ProcessStart,
-  parseProcessStart,
-  type StartForm,
-} from "@seatd/host/process-start";
+import { isRecordedStart, type StartForm } from "@seatd/host/process-start";
 import { readBoundedJsonRecord } from "#adapters/host-files/bounded-record.ts";
+import type { SeatObservedProcess } from "#features/seats/seat-process-inspection.port.ts";
 import { isJsonRecord } from "#kernel/json-shape.ts";
 import { peerRouteOf } from "./peer-route.policy.ts";
-import type { ObservedProcess, ProcessObserver, ProcessOwner } from "./process-observation.types.ts";
+import type { ProcessObserver, ProcessOwner } from "./process-observation.types.ts";
 import { isExpectedFsError } from "./transcript-files.ts";
 
 const MAX_RECORD_BYTES = 32_768;
@@ -103,37 +99,22 @@ function tokenOf(lookup: PeerLookup, record: PeerRecord): string | undefined {
   }
 }
 
-function sameRecord(left: PeerRecord, right: PeerRecord | undefined): boolean {
-  return (
-    right !== undefined &&
-    left.pid === right.pid &&
-    left.sessionId === right.sessionId &&
-    left.procStart === right.procStart &&
-    left.messagingSocketPath === right.messagingSocketPath &&
-    left.peerProtocol === right.peerProtocol &&
-    left.version === right.version
-  );
-}
-
 /** Whether a registration names this observed process: its pid, and its start in a form Claude Code writes it in. */
 function isRecordOf(
   record: Pick<PeerRecord, "pid" | "procStart">,
   seen: {
-    readonly process: ObservedProcess;
+    readonly process: SeatObservedProcess;
     readonly lookup: PeerLookup;
     readonly observer: ProcessObserver;
   },
 ): boolean {
   const { process, lookup, observer } = seen;
-  const start = parseProcessStart(process.identity);
   return (
     process.pid === record.pid &&
-    start !== undefined &&
     isRecordedStart(record.procStart, {
-      start,
+      start: process.identity,
       forms: lookup.procStartForms,
-      startAs: (written: ProcessStart, form: StartForm): string | undefined =>
-        observer.startAs(written, form),
+      startAs: observer.startAs,
     })
   );
 }
@@ -164,9 +145,6 @@ function findClaudePeer(lookup: PeerLookup, observer: ProcessObserver): PeerTarg
     if (matches.length !== 1 || match === undefined || row === undefined || row.version.trim().length === 0) {
       return undefined;
     }
-    if (!observation.processes.some((process) => isRecordOf(row, { process, lookup, observer }))) {
-      return undefined;
-    }
     if (
       records.some(
         (entry) => entry.path !== match.path && entry.row?.messagingSocketPath === row.messagingSocketPath,
@@ -181,7 +159,7 @@ function findClaudePeer(lookup: PeerLookup, observer: ProcessObserver): PeerTarg
       isCurrent: (): boolean => {
         // Thread membership may change while the same process keeps this registration.
         // Re-join a fresh authoritative scope/tree below instead of freezing its old task list.
-        if (!sameRecord(row, recordOf(match.path, lookup.pidDomain))) {
+        if (!Bun.deepEquals(row, recordOf(match.path, lookup.pidDomain))) {
           return false;
         }
         const current = findClaudePeer(lookup, observer);
@@ -197,4 +175,4 @@ function findClaudePeer(lookup: PeerLookup, observer: ProcessObserver): PeerTarg
 }
 
 export type { PeerLookup, PeerTarget };
-export { findClaudePeer };
+export { findClaudePeer, isRecordOf, MAX_RECORD_BYTES, RECORD_NAME };

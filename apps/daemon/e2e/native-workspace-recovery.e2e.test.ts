@@ -1,10 +1,11 @@
 import { afterEach, expect, test } from "@seatd/host/_seated-tests";
+import { CSI } from "@seatd/screen-engine/terminal-style";
 import { until } from "../../cli/src/session/_fake-terminal.ts";
 import { HELD_INPUT_WAIT_MS } from "../../cli/src/workspace/workspace-held-input.policy.ts";
 import { createCleanups } from "./_cleanups.ts";
 import { drive, unwrap } from "./_harness.ts";
 import { until as untilPublic } from "./_holder-activity-rig.ts";
-import { CSI, canonicalGrid, PREFIX, recordedPair, viewer, workspaceFor } from "./_native-workspace.ts";
+import { canonicalGrid, PREFIX, recordedPair, viewer, workspaceFor } from "./_native-workspace.ts";
 import { canonicalPtyGrid, nativePtyPair, nativeReceipt, resizeAndRestore } from "./_native-workspace-pty.ts";
 
 const cleanups = createCleanups();
@@ -77,7 +78,7 @@ test(
     const { workspace } = unwrap(
       await daemon.host.workspaceCreate({ name: "current-rectangle", seat: "left", windowName: "main" }),
     );
-    const { tty, screen, ended } = await viewer({
+    const { tty, screen, ended } = viewer({
       daemon,
       workspace,
       cleanups,
@@ -132,7 +133,7 @@ test(
   async () => {
     const { daemon, recording } = await recordedPair(cleanups, false);
     const workspace = await workspaceFor(daemon);
-    const { tty, screen, ended } = await viewer({ daemon, workspace, cleanups, shouldUseCli: true });
+    const { tty, screen, ended } = viewer({ daemon, workspace, cleanups, shouldUseCli: true });
     await until(() => screen.frame().includes("ready"), "Control receipt");
     const left = recording.typedInto("left").join("");
     tty.type("\u001b");
@@ -187,7 +188,7 @@ test(
       if (root?.kind !== "split") {
         throw new Error("missing split");
       }
-      const { tty, screen, ended } = await viewer({ daemon, workspace, cleanups, shouldUseCli: true });
+      const { tty, screen, ended } = viewer({ daemon, workspace, cleanups, shouldUseCli: true });
       await until(() => screen.frame().includes("ready"), "Control receipt");
       tty.type(`${PREFIX}%`);
       await until(() => screen.frame().includes("Existing seat"), "split prompt");

@@ -1,5 +1,6 @@
+import { findSessionFile } from "#adapters/transcripts/session-files-layout.adapter.ts";
 import { resolveTranscriptLayout } from "#adapters/transcripts/transcript-layout.adapter.ts";
-import type { TranscriptLocator } from "#adapters/transcripts/transcript-locator.adapter.ts";
+import { findPinnedTranscript } from "#adapters/transcripts/transcript-locator.adapter.ts";
 import type { HarnessProfile, SessionNaming } from "#features/harnesses/harness.types.ts";
 import { launchNamingOf, namedLaunchArgs } from "#features/harnesses/session-naming.policy.ts";
 import { namedEntriesIn, personNameOf } from "#features/harnesses/session-person-name.policy.ts";
@@ -7,11 +8,10 @@ import type { SessionNameLines } from "#features/names/session-name-lines.port.t
 import type { SeatServiceDeps } from "#features/seats/seat-service-deps.port.ts";
 
 /*
- * The arguments a seat's process starts with (docs/architecture.md section 3): a harness that names its sessions by an
- * argument gains the seat's name, `--name <seat>` for Claude Code. A launch into a session that already has a name a
- * person gave it keeps theirs (section 4): the session's names are read from its transcript, every line that names
- * it, before the process starts, and the seat's name is passed only when the session has none or its newest is one of
- * the seat's own.
+ * The arguments a seat's process starts with: a harness that names its sessions by an argument gains the seat's
+ * name, `--name <seat>` for Claude Code. A launch into a session that already has a name a person gave it keeps
+ * theirs: the session's names are read from its transcript, every line that names it, before the process starts, and
+ * the seat's name is passed only when the session has none or its newest is one of the seat's own.
  */
 
 type LaunchNamingInput = Parameters<NonNullable<SeatServiceDeps["launchArguments"]>>[0];
@@ -21,7 +21,6 @@ interface LaunchNamingParts {
   profileOfLaunch(launch: LaunchNamingInput): HarnessProfile | undefined;
   readonly homeDir: string;
   readonly lines: Pick<SessionNameLines, "linesHolding">;
-  readonly locator: Pick<TranscriptLocator, "findPinnedTranscript" | "findSessionFile">;
 }
 
 function transcriptPathOf(
@@ -30,10 +29,10 @@ function transcriptPathOf(
   lookup: { readonly workDir: string; readonly sessionId: string },
 ): string | undefined {
   if (layout?.format === "processRecords") {
-    return parts.locator.findPinnedTranscript(layout, { homeDir: parts.homeDir, ...lookup });
+    return findPinnedTranscript(layout, { homeDir: parts.homeDir, ...lookup });
   }
   if (layout?.format === "sessionFiles") {
-    return parts.locator.findSessionFile(layout, { homeDir: parts.homeDir, ...lookup });
+    return findSessionFile(layout, { homeDir: parts.homeDir, ...lookup });
   }
   return undefined;
 }

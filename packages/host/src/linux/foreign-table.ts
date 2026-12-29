@@ -1,5 +1,5 @@
-import type { ProcessFacts, Read } from "../process-facts.port.ts";
-import { isOwnTable, unreadable } from "./proc-root.ts";
+import { type ProcessFacts, type Read, unreadable } from "../process-facts.port.ts";
+import { isOwnTable } from "./proc-root.ts";
 import { linuxStartsAs } from "./start-forms.ts";
 
 /*

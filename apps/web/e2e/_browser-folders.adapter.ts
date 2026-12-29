@@ -1,4 +1,3 @@
-import { signalOwnGroup } from "@seatd/host/_own-group";
 import { ofThisPlatform } from "@seatd/host/_platform-tests";
 import { createDarwinProcessFacts } from "@seatd/host/darwin/process-facts.adapter";
 import { createLinuxProcessFacts } from "@seatd/host/linux/process-facts.adapter";
@@ -22,16 +21,6 @@ const TAIL_LENGTH = 8;
  * 5 s), so the removal's own failure is the one reported.
  */
 const REMOVE_TIMEOUT_MS = 20_000;
-
-/** A service a world started, leading a process group of its own. */
-interface Service {
-  readonly pid: number;
-  readonly exitCode: number | null;
-}
-
-/** The folders this test process made and has not removed, with the services their worlds started. */
-const unremoved = new Map<string, () => readonly Service[]>();
-const exitHook: { isSet: boolean } = { isSet: false };
 
 /** When the process started, as the host reads it, or undefined when no such process runs. */
 function startOf(pid: number): string | undefined {
@@ -59,7 +48,10 @@ async function removeFolder(folder: string): Promise<void> {
   }
 }
 
-/** Removes the folders of browser worlds and their programs whose owning test process has ended. */
+/**
+ * Removes the folders of browser worlds and their programs whose owning test process has ended. The services of a
+ * world that was never stopped, each leading a process group of its own, are left running.
+ */
 async function removeAbandonedFolders(): Promise<void> {
   for await (const name of new Bun.Glob(`${FOLDER_PREFIX}*`).scan({ cwd: "/tmp", onlyFiles: false })) {
     const owner = OWNED_FOLDER.exec(name)?.groups;
@@ -69,38 +61,10 @@ async function removeAbandonedFolders(): Promise<void> {
   }
 }
 
-/**
- * Meant to end the services of worlds the test process never stopped, and remove their folders, when it exits. It
- * never runs: Bun runs no `exit` handler in a test process, a `--parallel` worker's or a serial run's, whether the
- * process ends on its own or is killed. What cleans up after such a world is the next world's sweep, which removes
- * the folders of ended owners (removeAbandonedFolders); the world's services, each leading a process group of its own,
- * are left running.
- */
-function removeAtExit(): void {
-  for (const [folder, services] of unremoved) {
-    // Only services still running: a stopped one's PID may since lead another process's group.
-    for (const service of services()) {
-      if (service.exitCode === null) {
-        signalOwnGroup(process, service.pid, "SIGKILL");
-      }
-    }
-    Bun.spawnSync(["/bin/rm", "-rf", "--", folder]);
-  }
-}
-
-/**
- * A new folder for a world this test process owns, named once the folders of ended owners are gone.
- * `services` names the world's services, for removeAtExit, which Bun never runs.
- */
-async function ownedBrowserFolder(services: () => readonly Service[]): Promise<string> {
+/** A new folder for a world this test process owns, named once the folders of ended owners are gone. */
+async function ownedBrowserFolder(): Promise<string> {
   await removeAbandonedFolders();
-  const folder = `/tmp/${FOLDER_PREFIX}${process.pid}.${startOf(process.pid)}-${crypto.randomUUID().slice(0, TAIL_LENGTH)}`;
-  if (!exitHook.isSet) {
-    exitHook.isSet = true;
-    process.once("exit", removeAtExit);
-  }
-  unremoved.set(folder, services);
-  return folder;
+  return `/tmp/${FOLDER_PREFIX}${process.pid}.${startOf(process.pid)}-${crypto.randomUUID().slice(0, TAIL_LENGTH)}`;
 }
 
 /** Makes `folder`, private to its user; false when it could not, as when it is already there. */
@@ -129,9 +93,4 @@ async function ownedProgramsFolder(): Promise<{ readonly folder: string; readonl
   return { folder, isNew: false };
 }
 
-/** The world in `folder` was stopped and its folder removed. */
-function forgetBrowserFolder(folder: string): void {
-  unremoved.delete(folder);
-}
-
-export { forgetBrowserFolder, ownedBrowserFolder, ownedProgramsFolder };
+export { ownedBrowserFolder, ownedProgramsFolder };

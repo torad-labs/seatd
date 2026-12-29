@@ -9,7 +9,6 @@ setDefaultTimeout(BUILD_TIMEOUT_MS);
 const BUILD = Bun.fileURLToPath(new URL("build.ts", import.meta.url));
 const CLI = Bun.fileURLToPath(new URL("../apps/cli/src/cli/seatd-entry.ts", import.meta.url));
 const CONSOLE_ERROR = /Usage: seatd console|expected one value/u;
-const CONSOLE_ENTRY = Bun.fileURLToPath(new URL("../apps/programs/src/console.ts", import.meta.url));
 const SOURCE = `
 import { on, program } from "@seatd/program";
 export default program({
@@ -146,13 +145,6 @@ test("the source console honors an explicit root and role outside the checkout",
   });
 });
 
-test("the direct source console requires an absolute root before connecting", async () => {
-  const result = await runToEnd([process.execPath, CONSOLE_ENTRY, "."], { cwd: import.meta.dir, env: {} });
-  expect(result.exit).toBe(1);
-  expect(result.stdout).toBe("");
-  expect(result.stderr).toContain("Usage: bun run apps/programs/src/console.ts /absolute/ROOT [ROLE]");
-});
-
 test("console help and invalid options do not require a daemon", async () => {
   const cli = [process.execPath, CLI];
   const options = { cwd: import.meta.dir, env: {} };
@@ -174,7 +166,7 @@ test("console help and invalid options do not require a daemon", async () => {
 });
 
 test("console startup explains the separate program host boundary without launching another runtime", async () => {
-  const result = await runToEnd([process.execPath, CONSOLE_ENTRY, import.meta.dir], {
+  const result = await runToEnd([process.execPath, CLI, "console", "--root", import.meta.dir], {
     cwd: import.meta.dir,
     env: {},
   });

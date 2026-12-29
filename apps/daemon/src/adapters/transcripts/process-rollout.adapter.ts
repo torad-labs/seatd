@@ -2,12 +2,10 @@ import { statSync } from "node:fs";
 import type { SeatName } from "#kernel/seat-name.ts";
 import type { FileIdentity, NamedFile } from "./process-observation.types.ts";
 import { namedFiles } from "./process-reads.policy.ts";
-import { sessionRootsOf, sessionsRootOf } from "./rollout-days.ts";
-import { isExpectedFsError, resolveFolder } from "./transcript-files.ts";
+import { isRolloutOf } from "./rollout-days.ts";
+import { isExpectedFsError } from "./transcript-files.ts";
 import type { DayFoldersLayout, SeatProcess } from "./transcript-locator.adapter.ts";
 import type { RolloutState, TranscriptAdapterDeps } from "./transcript-seats.types.ts";
-
-const DAY_ROLLOUT = /\/\d{4}\/\d{2}\/\d{2}\/rollout-[^/]+\.jsonl$/u;
 
 type RuntimeRollout =
   | { readonly kind: "none" }
@@ -45,9 +43,8 @@ function runtimeRolloutOf(
   if (scan.kind === "unknown") {
     return { kind: "unknown" };
   }
-  const roots = new Set(sessionRootsOf(query.homeDir, query.layout).map(resolveFolder));
-  const candidates = namedFiles(scan.files).filter(
-    (opened) => DAY_ROLLOUT.test(opened.path) && roots.has(resolveFolder(sessionsRootOf(opened.path))),
+  const candidates = namedFiles(scan.files).filter((opened) =>
+    isRolloutOf(query.layout, query.homeDir, opened.path),
   );
   if (candidates.length === 0) {
     return { kind: "none" };
@@ -117,7 +114,7 @@ function sharingOfStrays(
 /**
  * Only complete competing descriptor scans exclude competing writers, and path spelling never excludes one. A scan is
  * complete over a unique scope the host keeps, or, where a process can leave its seat, over the seat's tree together
- * with every process the seat's placement names outside it (26-session-identity.md).
+ * with every process the seat's placement names outside it.
  */
 function runtimeSharingOf(
   deps: TranscriptAdapterDeps,
@@ -157,4 +154,4 @@ function runtimeSharingOf(
   }
 }
 
-export { runtimeRolloutOf, runtimeSharingOf };
+export { identityOf, isSameFile, runtimeRolloutOf, runtimeSharingOf };

@@ -1,11 +1,11 @@
 import { strictOptionalStringArrayField, strictOptionalStringField } from "@seatd/protocol/field-readers";
 import type { JsonObject } from "@seatd/protocol/json-value.types";
 import { err, ok, type Result } from "@seatd/protocol/protocol-result";
+import { withoutSeatdOwn } from "@seatd/protocol/seatd-environment";
 import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
 import type { CliEnvironment } from "./cli-environment.types.ts";
 import { commandInput } from "./command-input.policy.ts";
 import { EXIT_CODE, usageFailure } from "./exit-codes.policy.ts";
-import { withoutSeatdAuthority } from "./remote-ssh.policy.ts";
 import { type ReportContext, reportFailure, reportSuccess, viewOf } from "./report.service.ts";
 
 interface LegacyRequest {
@@ -51,7 +51,7 @@ async function invokeLegacy(request: LegacyRequest, environment: CliEnvironment)
   const child = Bun.spawn(argv, {
     cwd: environment.cwd,
     // tmux needs none of seatd's own variables, and a server it starts copies these into every pane it runs.
-    env: withoutSeatdAuthority(environment.env),
+    env: withoutSeatdOwn(environment.env),
     stdin,
     stdout: "pipe",
     stderr: "pipe",

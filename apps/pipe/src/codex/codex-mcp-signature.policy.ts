@@ -5,8 +5,8 @@ import { arrayField, isJsonRecord, recordField, stringField } from "../acp/acp-j
  * A tool's arguments as one line, the shape a type would give them:
  * `{recap: string; ask?: string; actions?: {action?: 'commit'|'merge'; label?: string}[]}`.
  * It says what a JSON Schema says of names, nesting, optional fields and allowed values in about half the bytes, so
- * a tool whose schema does not fit `agy`'s tool budget still tells the agent what to send. Past `depth` levels a
- * nested object is named only as `object`.
+ * a tool whose schema does not fit the bytes a tool is given (`codex-mcp-compact.policy.ts`) still tells Codex what
+ * to send. Past `depth` levels a nested object is named only as `object`.
  */
 
 const SCALAR_KINDS: ReadonlyMap<string, string> = new Map([

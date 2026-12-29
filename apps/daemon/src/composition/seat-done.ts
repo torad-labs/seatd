@@ -15,7 +15,7 @@ import type { JournalRepository } from "#kernel/journal.repository.ts";
 import type { Logger } from "#kernel/logger.port.ts";
 import { err, type Result } from "#kernel/result.ts";
 import { formatSeatId } from "#kernel/seat-id.ts";
-import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
+import type { SeatName } from "#kernel/seat-name.ts";
 import type { ServerMessaging, ServerSeats } from "#server/feature-ports.port.ts";
 
 /*
@@ -204,12 +204,8 @@ function gatedSend(
   if (refusal !== undefined) {
     return err({ kind: "refused", reason: refusal });
   }
-  let prior: ReturnType<SeatDoneParts["deliveries"]["findByIdempotency"]>;
-  if (addressed.idempotencyKey !== undefined) {
-    prior = gate.parts.deliveries.findByIdempotency(seat, addressed.idempotencyKey, addressed);
-  }
   const sent = gate.inner.sendMessage(addressed);
-  if (sent.ok && prior === undefined) {
+  if (sent.ok) {
     const { messageId } = sent.value;
     const { recipientEpisode } = addressed;
     let idempotencyKey: string | undefined;
@@ -231,13 +227,8 @@ function gatedMessaging(gate: MessageGate): ServerMessaging {
     withdraw: inner.withdraw,
     deliveryStatus: (messageId: string): ReturnType<ServerMessaging["deliveryStatus"]> =>
       inner.deliveryStatus(messageId),
-    sendMessage: (request: SendMessageRequest & WorkBoundSend): Result<SendReceipt, SendFailure> => {
-      const seat = parseSeatName(request.recipient);
-      if (!seat.ok) {
-        return inner.sendMessage(request);
-      }
-      return gate.parts.deliveries.transaction(() => gatedSend(gate, seat.value, request));
-    },
+    sendMessage: (request: SendMessageRequest & WorkBoundSend): Result<SendReceipt, SendFailure> =>
+      gate.parts.deliveries.transaction(() => gatedSend(gate, request.recipient, request)),
   };
 }
 
@@ -294,17 +285,11 @@ export function hasRecordedDone(
   return newest !== undefined && stores.results.get(newest.id) !== undefined;
 }
 
-/**
- * The Done service and the messaging the server takes, gated by it. Without parts the daemon records no Done, and
- * its messaging is the outbox's own.
- */
+/** The Done service and the messaging the server takes, gated by it. */
 export function seatDoneOf(
-  parts: SeatDoneParts | undefined,
+  parts: SeatDoneParts,
   over: { readonly seats: ServerSeats; readonly messaging: ServerMessaging; readonly clock: Clock },
-): { readonly messaging: ServerMessaging; readonly done?: DoneService } {
-  if (parts === undefined) {
-    return { messaging: over.messaging };
-  }
+): { readonly messaging: ServerMessaging; readonly done: DoneService } {
   const done = createDoneService({
     results: parts.results,
     runs: doneRunsOf(parts, over.seats),

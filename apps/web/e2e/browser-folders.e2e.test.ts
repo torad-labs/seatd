@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "@seatd/host/_linux-tests";
-import { forgetBrowserFolder, ownedBrowserFolder, ownedProgramsFolder } from "./_browser-folders.adapter.ts";
+import { ownedBrowserFolder, ownedProgramsFolder } from "./_browser-folders.adapter.ts";
 
 /** The field of /proc/<pid>/stat, counted after the command's closing parenthesis, that holds its start. */
 const START_FIELD = 19;
@@ -8,7 +8,6 @@ const made: string[] = [];
 afterEach(async () => {
   for (const folder of made.splice(0)) {
     await Bun.spawn(["/bin/rm", "-rf", "--", folder]).exited;
-    forgetBrowserFolder(folder);
   }
 });
 
@@ -40,7 +39,7 @@ test("a new browser world removes only folders whose identified owner has ended"
   // A PID now taken by another process is not the run that made the folder.
   const reused = await folderOf(`${process.pid}.1`);
 
-  const folder = await ownedBrowserFolder(() => []);
+  const folder = await ownedBrowserFolder();
   made.push(folder);
 
   expect(await Bun.file(`${abandoned}/out/build-output`).exists()).toBe(false);

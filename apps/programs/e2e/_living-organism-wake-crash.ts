@@ -7,17 +7,17 @@ import {
   type ExtensionPort,
   type ProgramPlan,
 } from "@seatd/program/reactions";
-import { reactions } from "../src/adapters/sqlite/reactions.sqlite.ts";
+import { ReactionStore } from "../src/adapters/sqlite/reactions.sqlite.ts";
 import { SpawnedLoopStore } from "../src/adapters/sqlite/spawned-loops.sqlite.ts";
 import { WorkflowStore } from "../src/adapters/sqlite/workflows.sqlite.ts";
 import { LOOP_WAKE_SHAPE } from "./_living-organism-subprogram-grant.ts";
+import { waitUntil } from "./_program-session.ts";
 
 const WAKE_ROOT_TIMEOUT_MS = 60_000;
 const WAKE_LOOP_TIMEOUT_MS = 25_000;
 const WAKE_CLEANUP_MS = 5000;
 const RESERVE_MS = 500;
 const POLL_MS = 10;
-const POLL_DEADLINE_MS = 20_000;
 
 async function writeSlowDrainPeerScript(home: string): Promise<string> {
   const script = `${home}/slow-drain-peer.js`;
@@ -31,7 +31,6 @@ async function writeSlowDrainPeerScript(home: string): Promise<string> {
       "  process.on('SIGHUP', hold);",
       "}",
       "for await (const line of console) {",
-      "  if (!line.trim()) continue;",
       "  const msg = JSON.parse(line);",
       "  const reply = role === 'slow-service'",
       "    ? { id: msg.id, served: 'v1', outcome: 'svcOk', fields: { ok: true } }",
@@ -59,6 +58,8 @@ function buildWakeCrashLoopPlan(home: string, peerScript: string): ProgramPlan {
   return compileProgram(
     program({
       name: "wake-crash-loop",
+      limit: 2,
+      timeoutMs: WAKE_LOOP_TIMEOUT_MS,
       caps: [svcClient],
       initial: {},
       reducers: [],
@@ -67,17 +68,6 @@ function buildWakeCrashLoopPlan(home: string, peerScript: string): ProgramPlan {
         on({ id: "done", when: "svcOk" }, ({ stop }) => stop("success")),
       ],
     }),
-    {
-      action: "loopSvc.ping",
-      timeoutMs: WAKE_LOOP_TIMEOUT_MS,
-      caps: [svcClient.declaration],
-      contract: spec({
-        scope: "wake-crash-loop",
-        limit: 2,
-        proof: "svcOk",
-        effects: { "loopSvc.ping": { cap: "loopSvc", input: {}, outcomes: { svcOk: { ok: "boolean" } } } },
-      }),
-    },
   );
 }
 
@@ -173,23 +163,18 @@ async function waitForSettledBeforeWake(
   root: string,
   options: { readonly loopId: string; readonly parentId: string },
 ): Promise<boolean> {
-  const deadline = Date.now() + POLL_DEADLINE_MS;
-
-  async function poll(): Promise<boolean> {
-    using store = new WorkflowStore(`${root}/workflows.sqlite`);
-    const record = new SpawnedLoopStore(store).read(options.loopId);
-    if (record?.state === "settled" && record.isWakePending) {
-      const parentCut = reactions(store).read(options.parentId).cut;
-      return parentCut.phase === "waiting";
-    }
-    if (Date.now() >= deadline) {
-      throw new Error(`Timed out waiting for ${options.loopId} settled-before-wake window`);
-    }
-    await Bun.sleep(POLL_MS);
-    return await poll();
-  }
-
-  return await poll();
+  return await waitUntil(
+    `${options.loopId} settled-before-wake window`,
+    () => {
+      using store = new WorkflowStore(`${root}/workflows.sqlite`);
+      const record = new SpawnedLoopStore(store).read(options.loopId);
+      if (record?.state !== "settled" || !record.isWakePending) {
+        return Promise.resolve(undefined);
+      }
+      return Promise.resolve(new ReactionStore(store).read(options.parentId).cut.phase === "waiting");
+    },
+    POLL_MS,
+  );
 }
 
 export { buildWakeCrashOrganism, waitForSettledBeforeWake };

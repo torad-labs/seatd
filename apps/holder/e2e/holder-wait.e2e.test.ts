@@ -1,10 +1,5 @@
 import { expect, test } from "bun:test";
-import {
-  encodeHello,
-  encodeObserveWait,
-  encodeRelease,
-  encodeSpawn,
-} from "@seatd/holder-protocol/holder-encoders";
+import { encodeObserveWait, encodeRelease, encodeSpawn } from "@seatd/holder-protocol/holder-encoders";
 import type {
   HolderMessage,
   ObserveWaitFields,
@@ -14,7 +9,8 @@ import type {
 import { HOLDER_CAPABILITIES } from "@seatd/holder-protocol/holder-protocol";
 import { testsOn } from "@seatd/host/_platform-tests";
 import { createLinuxProcessFacts } from "@seatd/host/linux/process-facts.adapter";
-import { connect, freshHome, startHolder, type TestController } from "./_holder-controller.ts";
+import { controllerOffering, type TestController } from "./_holder-controller.ts";
+import { freshHome, startHolder } from "./_running-holder.ts";
 
 /* The real holder's input-wait proof, which only Linux's terminal evidence gives (milestone 06), so Linux's alone. */
 
@@ -70,15 +66,8 @@ testsOn("linux", () => {
     async () => {
       const home = freshHome();
       const holder = await startHolder(home.root);
-      const controller = await connect(holder.socketPath);
       try {
-        controller.send(
-          encodeHello({ protocol: 1, token: await holder.token(), capabilities: HOLDER_CAPABILITIES }),
-        );
-        const welcome = await controller.waitFor((message: HolderMessage) => message.kind === "welcome");
-        if (welcome.kind !== "welcome") {
-          throw new Error("No welcome identity");
-        }
+        const { controller, welcome } = await controllerOffering(holder, HOLDER_CAPABILITIES);
         const spawned = await spawnOrdinary(controller);
         const startIdentity = startOf(spawned.pid);
         let request = 2;
@@ -114,7 +103,6 @@ testsOn("linux", () => {
           hasTerminalInputWait: false,
         });
       } finally {
-        controller.close();
         holder.signal("SIGTERM");
         await holder.exited;
         await home.remove();

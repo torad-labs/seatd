@@ -1,12 +1,12 @@
 import { expect, test } from "bun:test";
 import { createSeatdClient } from "@seatd/client/seatd-client";
-import { buildHelloResult } from "@seatd/protocol/capabilities";
 import { FLEET_CAPABILITY } from "@seatd/protocol/fleet";
+import { buildHelloFrame } from "@seatd/protocol/frame-builders";
 import { FrameDecoder } from "@seatd/protocol/frame-codec";
 import type { JsonObject, JsonValue } from "@seatd/protocol/json-value.types";
 import { EXIT_CODE } from "../cli/exit-codes.policy.ts";
 import { createOutbound, fieldsOf, standInSocketPath } from "../session/_stand-in-wire.ts";
-import { PLAIN_LOOKS } from "../style/look.policy.ts";
+import { PLAIN_LOOKS } from "../style/_plain-look.ts";
 import { TOKEN } from "./_attach-run-fixtures.ts";
 import { dispatchFleet } from "./fleet-dispatch.service.ts";
 
@@ -33,7 +33,7 @@ interface World {
 
 function answer(server: World, request: JsonObject): JsonValue | undefined {
   if (typeof request.token === "string") {
-    return { ok: true, result: { ...buildHelloResult([FLEET_CAPABILITY]) } };
+    return buildHelloFrame([FLEET_CAPABILITY]);
   }
   if (server.isLost === true) {
     return undefined;

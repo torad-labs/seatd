@@ -1,7 +1,13 @@
 import { expect, test } from "bun:test";
 import { testsOn } from "@seatd/host/_platform-tests";
 import type { AgyState } from "../adapters/agy-state/agy-state.adapter.ts";
-import { REVIEW_PROMPT, subagentFixture, writeReview } from "./_acp-subagent-watch-scene.ts";
+import {
+  drawnWithin,
+  holdsWithin,
+  REVIEW_PROMPT,
+  subagentFixture,
+  writeReview,
+} from "./_acp-subagent-watch-scene.ts";
 import type { SubagentStepEvent } from "./acp.types.ts";
 import { createTranslatorAgyState } from "./acp-agy-state.adapter.ts";
 import { createSubagentWatchPort } from "./acp-subagent-watch.adapter.ts";
@@ -11,29 +17,11 @@ import { createSubagentWatchPort } from "./acp-subagent-watch.adapter.ts";
  * backstop behind it, and on the old clock wherever a watch cannot be made or has been let go.
  */
 
-const DRAWN_WITHIN_MS = 1000;
-const LOOK_MS = 10;
 const NEVER_MS = 60_000;
 const SHORT_MS = 20;
 /** Long enough that the search the rebind starts at once has not yet timed out. */
 const DISCOVERY_MS = 300;
 const CONVERSATION = "watched-reviewer";
-
-/** Whether `predicate` comes to hold within the bound. */
-async function holdsWithin(predicate: () => boolean): Promise<boolean> {
-  const started = performance.now();
-  while (performance.now() - started < DRAWN_WITHIN_MS) {
-    if (predicate()) {
-      return true;
-    }
-    await Bun.sleep(LOOK_MS);
-  }
-  return false;
-}
-
-function drawnWithin(steps: readonly SubagentStepEvent[], count: number): Promise<boolean> {
-  return holdsWithin((): boolean => steps.length >= count);
-}
 
 /** `agy` whose transcript watch is made as `watchOf` says, every other read its own. */
 function withWatch(agy: AgyState, watchOf: AgyState["watchTranscript"]): AgyState {

@@ -1,4 +1,10 @@
-import { linesUntilReady, STRAY_ARGUMENTS, STRAY_PROGRAM } from "./_stray-world.ts";
+import {
+  environmentWith,
+  killQuietly,
+  linesUntilReady,
+  STRAY_ARGUMENTS,
+  STRAY_PROGRAM,
+} from "./_stray-world.ts";
 import type {
   ContainmentWorld,
   NestedContainments,
@@ -8,13 +14,13 @@ import type {
   WorldLaunch,
 } from "./containment-membership.contract.ts";
 import type { ProcessFacts } from "./process-facts.port.ts";
-import { launchVariablesOf, SCOPE_VARIABLES } from "./scope-variables.ts";
+import { launchVariablesOf } from "./scope-variables.ts";
 import { createSessionMembership } from "./session-membership.ts";
 
 /*
- * The real world session containment's membership passes its suite in (.dev/plans/macos-support, milestone 10): Bun
- * processes started with a launch's variables, read through the platform's ProcessFacts, with or without a terminal
- * of their own. It holds nothing platform-bound, so it runs on Linux and on a Mac alike.
+ * The real world session containment's membership passes its suite in: Bun processes started with a launch's
+ * variables, read through the platform's ProcessFacts, with or without a terminal of their own. It holds nothing
+ * platform-bound, so it runs on Linux and on a Mac alike.
  */
 
 /** Above Linux's largest pid (2^22) and macOS's (99,999), so no process has it. */
@@ -23,15 +29,6 @@ const COLUMNS = 80;
 const ROWS = 24;
 const ID_LENGTH = 8;
 const LINE_BREAK = /\r?\n/u;
-
-/** The world's environment for a process: the runner's, less any placement it carries, with `variables` laid over. */
-function environmentWith(variables: Readonly<Record<string, string>>): Record<string, string | undefined> {
-  const base: Record<string, string | undefined> = { ...Bun.env };
-  for (const name of SCOPE_VARIABLES) {
-    delete base[name];
-  }
-  return { ...base, ...variables };
-}
 
 /** A fresh scope id for one of this world's containments. */
 function scopeNamed(role: string): string {
@@ -99,29 +96,6 @@ async function startProgram(started: Started, start: ProgramStart): Promise<Prog
   const pids = await linesUntilReady(subprocess);
   started.pids.push(...pids);
   return { leader: subprocess.pid, pids, exited: subprocess.exited };
-}
-
-function errorCodeOf(error: unknown): string | undefined {
-  if (typeof error === "object" && error !== null && "code" in error && typeof error.code === "string") {
-    return error.code;
-  }
-  return undefined;
-}
-
-/** Kills `pid`, which may be gone already. */
-function killQuietly(pid: number): void {
-  // A program that wrote no pid wrote 0, and a signal to 0 or below reaches a whole group of this runner's.
-  if (pid <= 1) {
-    return;
-  }
-  try {
-    process.kill(pid, "SIGKILL");
-  } catch (error) {
-    if (errorCodeOf(error) === "ESRCH") {
-      return;
-    }
-    throw error;
-  }
 }
 
 /** Ends every process the world started, its programs' own included, and waits for the ones it can. */

@@ -1,7 +1,7 @@
 id: scene-file-ends-what-it-owns
 language: TypeScript
 severity: error
-message: A test file that registers what it starts with an owner (own, ownChild, ownFolder, startShell, openOwnedConnection, inScene, ranOver) ends it with the file's scope, by afterAll(endOwned).
+message: A test file that registers what it starts with an owner (own, ownChild, ownFolder, startShell, inScene, ranOver) ends it with the file's scope, by afterAll(endOwned).
 note: >-
   Bun runs no test's finally once the test outlasts its timeout. What a test registers with the owner registry
   (_acp-owned-processes.ts) is ended by the runner's scope for the file, afterAll(endOwned), after every test of the
@@ -19,7 +19,7 @@ rule:
     kind: import_specifier
     has:
       field: name
-      regex: ^(own|ownChild|ownFolder|ownGroup|startShell|openOwnedConnection|inScene|ranOver|neverReapingShell)$
+      regex: ^(own|ownChild|ownFolder|ownGroup|startShell|inScene|ranOver|neverReapingShell)$
   not:
     has:
       stopBy: end

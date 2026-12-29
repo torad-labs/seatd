@@ -5,6 +5,7 @@ import {
   replacePrivateFile,
   writePrivateFile,
 } from "@seatd/host/files/private-file";
+import { messageOf } from "@seatd/protocol/thrown-error";
 
 /*
  * Owner-only whole-file writes for `seatd-pipe --agy` and `--codex`, as their records have always been written:
@@ -24,12 +25,8 @@ interface ReplaceFileIdentity {
   readonly mtimeMs: number;
 }
 
-function parentDirOf(filePath: string): string {
-  return filePath.slice(0, Math.max(0, filePath.lastIndexOf("/")));
-}
-
 function makeParentOf(filePath: string): void {
-  const parent = parentDirOf(filePath);
+  const parent = filePath.slice(0, Math.max(0, filePath.lastIndexOf("/")));
   if (parent.length > 0) {
     mkdirSync(parent, { recursive: true, mode: OWNER_DIR });
   }
@@ -49,13 +46,6 @@ function matchesFileIdentity(actual: ReplaceFileIdentity, expected: ReplaceFileI
   );
 }
 
-function describeCause(cause: unknown): string {
-  if (cause instanceof Error) {
-    return cause.message;
-  }
-  return String(cause);
-}
-
 /**
  * Says, once for the write, that `filePath` is in place but its folder could not be synced, so a power cut could
  * still lose the new name, and names a second name of the new file that could not be removed. The file is written;
@@ -64,7 +54,7 @@ function describeCause(cause: unknown): string {
 function noteWritten(filePath: string, written: PrivateFileWritten): void {
   if (written.folderSync === "unconfirmed") {
     process.stderr.write(
-      `seatd-pipe: ${filePath} is written, but its folder could not be synced: ${describeCause(written.cause)}\n`,
+      `seatd-pipe: ${filePath} is written, but its folder could not be synced: ${messageOf(written.cause)}\n`,
     );
   }
   if (written.leftover !== undefined) {

@@ -1,6 +1,6 @@
 import { afterAll, expect, test } from "bun:test";
 import { readRowSync } from "../adapters/host-files/launch-carry-files.adapter.ts";
-import { LAUNCHER, NO_ONE, OTHER_LAUNCHER } from "./_acp-carried-fixtures.ts";
+import { LAUNCHER, NO_ONE, OTHER_LAUNCHER, ROW, SESSION } from "./_acp-carried-fixtures.ts";
 import { putRow, rowAs } from "./_acp-carried-gate.ts";
 import {
   type CarriedWorld,
@@ -28,10 +28,8 @@ import type { LaunchWitness } from "./acp-launch-witness.adapter.ts";
 
 afterAll(endOwned);
 
-const ROW = "acp-task-00000000-0000-4000-8000-000000000001";
 /** A row of a connection opened after a take-over. */
 const OWN_ROW = "acp-task-00000000-0000-4000-8000-000000000002";
-const SESSION: FolderSession = { id: "session-a", launcher: LAUNCHER };
 const LEFT = "is left as it is";
 
 /** An open connection with one command running and its row recorded, and the row as its record then said. */

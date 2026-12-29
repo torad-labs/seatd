@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { CompilerError, compile } from "./_compiler.ts";
 import { cap } from "./bindings.ts";
-import type { StdioMapping } from "./stdio.policy.ts";
+import type { StdioMapping } from "./capability-data.types.ts";
 
 const deadline = 5000;
 const mapping: StdioMapping = {

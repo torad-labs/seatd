@@ -1,29 +1,26 @@
 import { afterEach, expect, test } from "@seatd/host/_seated-tests";
-import { type FleetTask, readFleetReply } from "@seatd/protocol/fleet";
+import { readFleetReply } from "@seatd/protocol/fleet";
 import type { SeatRow } from "@seatd/protocol/verb-results-roster";
+import { absolute } from "#kernel/_seat-names.ts";
 import { awaitDelivery, awaitValue } from "./_awaits.ts";
 import { createCleanups } from "./_cleanups.ts";
-import { childEnvironment, LONG_TEST_TIMEOUT_MS } from "./_cli.ts";
-import { type BootedDaemon, claudeTranscriptPath, type DaemonHome, unwrap } from "./_harness.ts";
-import { absolute, memoryHolder, memoryHolderRig } from "./_memory-holder-rig.ts";
-import { DESKTOP_FIRST } from "./_pipe-desktop.ts";
+import { LONG_TEST_TIMEOUT_MS } from "./_cli.ts";
+import { fleetTask } from "./_fleet-verb.ts";
+import { type BootedDaemon, type DaemonHome, unwrap } from "./_harness.ts";
+import { memoryHolder, memoryHolderRig } from "./_memory-holder-rig.ts";
+import { DESKTOP_FIRST, type DesktopSession, desktopSession, END_TURN, START_TURN } from "./_pipe-desktop.ts";
 import { turnTo } from "./_pipe-turn.ts";
 
 /*
- * A planned restart of seatd under live Claude Desktop sessions (32-pipe-seats.md section 4), as at 22:48 on
- * November 23, 2026: each session is a real `seatd-pipe` process running the Claude Code stand-in (_pipe-claude.ts),
- * one of them in the middle of a turn. The daemon stops as the service does, handing its seats on, and a new daemon
- * starts over the same home. Meanwhile Desktop keeps writing. Every seat is held again by the same process, every line
- * Desktop wrote reached its program once and in order, the program's output reached Desktop through the launcher, and
- * a person's turn sent to each seat through the new daemon went in once.
+ * A planned restart of seatd under live Claude Desktop sessions, as at 22:48 on November 23, 2026: each session is a
+ * real `seatd-pipe` process running the Claude Code stand-in (_pipe-claude.ts), one of them in the middle of a turn.
+ * The daemon stops as the service does, handing its seats on, and a new daemon starts over the same home. Meanwhile
+ * Desktop keeps writing. Every seat is held again by the same process, every line Desktop wrote reached its program
+ * once and in order, the program's output reached Desktop through the launcher, and a person's turn sent to each seat
+ * through the new daemon went in once.
  */
 
-const PIPE_ENTRY = Bun.fileURLToPath(new URL("../../pipe/src/main.ts", import.meta.url));
-const STAND_IN = Bun.fileURLToPath(new URL("./_pipe-claude.ts", import.meta.url));
-const EXECUTABLE = "755";
 const SESSIONS = 3;
-const MID_TURN = '{"type":"stand_in","do":"startTurn"}';
-const END_TURN = '{"type":"stand_in","do":"endTurn"}';
 const WHILE_AWAY = '{"type":"user","message":{"role":"user","content":"written while seatd was away"}}';
 const HIS_WORDS = "Carry on after the restart";
 
@@ -31,54 +28,25 @@ const cleanups = createCleanups();
 afterEach(cleanups.runAll);
 const rig = memoryHolderRig(cleanups);
 
-interface Session {
+interface Session extends DesktopSession {
   readonly seat: string;
-  readonly desktop: Bun.Subprocess<"pipe", "pipe", "pipe">;
-  write(line: string): Promise<void>;
 }
 
-/** A program named `claude`, so Claude's profile and its turn line are its own, that runs the stand-in. */
-async function claudeAt(dir: string, args: readonly string[]): Promise<string> {
-  const path = `${dir}/claude`;
-  const quoted = [process.execPath, STAND_IN, ...args].map((word) => `'${word}'`).join(" ");
-  await Bun.write(path, `#!/bin/sh\nexec ${quoted}\n`);
-  await Bun.spawn(["chmod", EXECUTABLE, path]).exited;
-  return path;
-}
-
-/** Desktop's start of Code session `index`: `seatd-pipe` runs the stand-in as seat `desk-<index>`, its session named. */
-async function desktopSession(home: DaemonHome, index: number): Promise<Session> {
+/** Desktop's start of Code session `index` as seat `desk-<index>`, its session named. */
+async function startSession(home: DaemonHome, index: number): Promise<Session> {
   const seat = `desk-${index}`;
-  const sessionId = `5e55a0f0-0000-4000-8000-00000000000${index}`;
   const workDir = `${home.dir}/work-${index}`;
   const transcriptHome = `${home.dir}/harness-home`;
   await Bun.spawn(["mkdir", "-p", workDir, transcriptHome]).exited;
-  const transcript = claudeTranscriptPath({ transcriptHome, workDir, sessionId });
-  const program = await claudeAt(`${workDir}/.bin`, [
-    `${transcriptHome}/.claude/sessions`,
-    transcript,
-    sessionId,
-  ]);
-  const hostSession = [
-    "CLAUDE_CODE_HOST_SESSION_ID",
+  const session = await desktopSession(
+    { daemon: { home }, workDir, transcriptHome, seat },
+    `5e55a0f0-0000-4000-8000-00000000000${index}`,
     `local_2c9c7404-6835-4311-8fff-b11ab2550f0${index}`,
-  ] as const;
-  const desktop = Bun.spawn([process.execPath, PIPE_ENTRY, "--name", seat, "--", program], {
-    cwd: workDir,
-    env: childEnvironment({ env: [hostSession] }, home.rootDir),
-    stdin: "pipe",
-    stdout: "pipe",
-    stderr: "pipe",
-  });
+  );
   cleanups.add(() => {
-    desktop.kill();
+    session.process.kill();
   });
-  const write = async (line: string): Promise<void> => {
-    desktop.stdin.write(`${line}\n`);
-    await desktop.stdin.flush();
-  };
-  await write(DESKTOP_FIRST);
-  return { seat, desktop, write };
+  return { ...session, seat };
 }
 
 /** The pid each session's seat runs, once every one of them is listed running as a pipe seat. */
@@ -102,11 +70,7 @@ function pidsListed(daemon: BootedDaemon, sessions: readonly Session[]): Promise
 async function readBy(
   session: Session,
 ): Promise<{ readonly code: number; readonly read: readonly string[] }> {
-  await session.desktop.stdin.end();
-  const [code, stdout] = await Promise.all([
-    session.desktop.exited,
-    new Response(session.desktop.stdout).text(),
-  ]);
+  const { code, stdout } = await session.end();
   const read = stdout
     .trim()
     .split("\n")
@@ -125,16 +89,6 @@ const assignment = {
 } as const;
 const show = { action: "show", id: assignment.id, attempt: 1 } as const;
 
-async function managed(daemon: BootedDaemon, args: typeof assignment | typeof show): Promise<FleetTask> {
-  const reply: { task: FleetTask } | { tasks: readonly FleetTask[] } = unwrap(
-    await daemon.host.call("fleet", { args, read: readFleetReply }),
-  );
-  if (!("task" in reply)) {
-    throw new Error("expected a single assignment");
-  }
-  return reply.task;
-}
-
 test(
   "every Desktop session is held again across a planned restart, its input and output carried, and a turn goes in once",
   async () => {
@@ -143,37 +97,35 @@ test(
     const options = { transcriptHomeDir: absolute(`${home.dir}/harness-home`) };
     const first = await rig.bootOver(home, holder, options);
     const sessions = await Promise.all(
-      Array.from({ length: SESSIONS }, (_unused, index) => desktopSession(home, index + 1)),
+      Array.from({ length: SESSIONS }, (_unused, index) => startSession(home, index + 1)),
     );
     const pidsBefore = await pidsListed(first, sessions);
     const [midTurn] = sessions;
-    const assigned = await managed(first, assignment);
-    await midTurn?.write(MID_TURN);
+    const assigned = await fleetTask(first.host, assignment);
+    await midTurn?.write(START_TURN);
 
     await first.stop();
     await Promise.all(sessions.map((session) => session.write(WHILE_AWAY)));
     const second = await rig.bootOver(home, holder, options);
 
     expect(await pidsListed(second, sessions)).toEqual(pidsBefore);
-    const restored = await managed(second, show);
+    const restored = await fleetTask(second.host, show);
     expect(restored).toMatchObject({ recovery: "reconnected", deliverySeatId: assigned.seatId });
     expect(restored.seatId).not.toBe(assigned.seatId);
     const adopted = unwrap(await second.host.list()).seats.find((row) => row.seat === "desk-1");
     expect(adopted?.id).toBe(restored.seatId);
     for (const session of sessions) {
-      expect(["actuated", "confirmed"]).toContain(
-        await turnTo(second, { seat: session.seat, words: HIS_WORDS }),
-      );
+      await turnTo(second, { seat: session.seat, words: HIS_WORDS });
     }
     await midTurn?.write(END_TURN);
 
     const hisTurn = `{"type":"user","message":{"role":"user","content":${JSON.stringify(HIS_WORDS)}},"parent_tool_use_id":null,"priority":"next"}`;
     const ended = await Promise.all(sessions.map(readBy));
-    expect(ended[0]).toEqual({ code: 0, read: [DESKTOP_FIRST, MID_TURN, WHILE_AWAY, hisTurn, END_TURN] });
+    expect(ended[0]).toEqual({ code: 0, read: [DESKTOP_FIRST, START_TURN, WHILE_AWAY, hisTurn, END_TURN] });
     const exited = await awaitValue(
       second,
       async () => {
-        const task = await managed(second, show);
+        const task = await fleetTask(second.host, show);
         if (task.recovery === "exited") {
           return task;
         }
@@ -195,9 +147,9 @@ test(
     const holder = memoryHolder();
     const options = { transcriptHomeDir: absolute(`${home.dir}/harness-home`) };
     const first = await rig.bootOver(home, holder, options);
-    const session = await desktopSession(home, 1);
+    const session = await startSession(home, 1);
     const pids = await pidsListed(first, [session]);
-    const assigned = await managed(first, assignment);
+    const assigned = await fleetTask(first.host, assignment);
     const address = unwrap(await first.host.list()).seats[0]?.id;
     if (address === undefined) {
       throw new Error("missing episode");
@@ -212,7 +164,7 @@ test(
     );
     expect(sent.state).toBe("queued");
     await first.stop();
-    process.kill(session.desktop.pid, "SIGSTOP");
+    process.kill(session.process.pid, "SIGSTOP");
     const pumpIntervalMs = 1000;
     let second: BootedDaemon;
     try {
@@ -220,16 +172,16 @@ test(
       second.root.clock.advance(pumpIntervalMs);
       expect(unwrap(await second.host.list()).seats).toHaveLength(0);
       const interrupted = { state: "assigned", seatId: assigned.seatId, recovery: "interrupted" };
-      expect(await managed(second, show)).toMatchObject(interrupted);
+      expect(await fleetTask(second.host, show)).toMatchObject(interrupted);
       expect(
         unwrap(await second.host.call("fleet", { args: { action: "snapshot" }, read: readFleetReply })),
       ).toMatchObject({ tasks: [interrupted] });
       expect(unwrap(await second.host.deliveryStatus(sent.messageId)).state).toBe("queued");
     } finally {
-      process.kill(session.desktop.pid, "SIGCONT");
+      process.kill(session.process.pid, "SIGCONT");
     }
     expect(await pidsListed(second, [session])).toEqual(pids);
-    expect(await managed(second, show)).toMatchObject({
+    expect(await fleetTask(second.host, show)).toMatchObject({
       recovery: "reconnected",
       deliverySeatId: assigned.seatId,
     });

@@ -1,8 +1,8 @@
-import type { Clock, TimerId } from "#kernel/clock.port.ts";
+import type { Clock, TimerId } from "@seatd/host/clock.port";
 import type { TerminalExit } from "./terminal.types.ts";
 
 /*
- * When one terminal's exit is reported (doc 20 section 2): once its process has ended and its pseudo-terminal has
+ * When one terminal's exit is reported: once its process has ended and its pseudo-terminal has
  * given its last output, so a chunk the process wrote just before it ended always comes before its exit. A
  * descendant that keeps the terminal open past the process holds the exit back no longer than the grace below.
  */
@@ -67,9 +67,6 @@ export function createExitGate(options: ExitGateOptions): ExitGate {
   };
   return {
     processEnded: (exit: TerminalExit): void => {
-      if (state.processExit !== undefined) {
-        return;
-      }
       state.processExit = exit;
       if (state.isOutputDone) {
         _report(state);

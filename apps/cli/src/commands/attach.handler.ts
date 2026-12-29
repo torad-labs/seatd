@@ -1,9 +1,10 @@
+import { messageOf } from "@seatd/protocol/thrown-error";
 import { createProcessEndAdapter, type ProcessEndPort } from "../adapters/process-end/process-end.adapter.ts";
 import { createTtyAdapter, type TtyPort } from "../adapters/tty/tty.adapter.ts";
 import type { Output } from "../cli/cli-environment.types.ts";
 import { isClosedIoError } from "../cli/closed-io.policy.ts";
 import { terminalSafeOutput } from "../cli/terminal-safe.policy.ts";
-import { type AttachEnd, attachLost, detailOf, teardownLine } from "../session/attach-end.policy.ts";
+import { type AttachEnd, attachLost, teardownLine } from "../session/attach-end.policy.ts";
 import { reconnectToSeat } from "../session/attach-reconnect.service.ts";
 import { restoreTerminal, runAttachSession } from "../session/attach-session.service.ts";
 import type { OpenedStream } from "../session/attach-stream.service.ts";
@@ -58,13 +59,13 @@ async function runOneSession(attach: GuardedAttach, opened: OpenedStream): Promi
   } catch (error) {
     // The session puts the terminal back at each of its own endings. One it threw past never got there.
     await restoreTerminal(tty);
-    return attachLost(detailOf(error));
+    return attachLost(messageOf(error));
   } finally {
     try {
       client.close();
     } catch (error: unknown) {
       if (!isClosedIoError(error)) {
-        attach.output.err(`attach: failed to close daemon connection: ${detailOf(error)}`);
+        attach.output.err(`attach: failed to close daemon connection: ${messageOf(error)}`);
       }
     }
   }
@@ -116,7 +117,7 @@ async function runGuardedAttach(attach: GuardedAttach, first: OpenedStream): Pro
       tty.exitRawMode();
     } catch (error: unknown) {
       if (!isClosedIoError(error)) {
-        attach.output.err(`attach: failed to exit raw mode: ${detailOf(error)}`);
+        attach.output.err(`attach: failed to exit raw mode: ${messageOf(error)}`);
       }
     }
     removeGuard();
@@ -159,20 +160,20 @@ export function installTerminalGuard(guarded: {
       guarded.tty.exitRawMode();
     } catch (error: unknown) {
       if (!isClosedIoError(error)) {
-        guarded.output.err(`attach: failed to exit raw mode: ${detailOf(error)}`);
+        guarded.output.err(`attach: failed to exit raw mode: ${messageOf(error)}`);
       }
     }
     try {
       guarded.tty.writeBeforeExit(TERMINAL_RESTORE);
     } catch (error: unknown) {
       if (!isClosedIoError(error)) {
-        guarded.output.err(`attach: failed to restore terminal: ${detailOf(error)}`);
+        guarded.output.err(`attach: failed to restore terminal: ${messageOf(error)}`);
       }
     }
   };
   const onFatal = (error: unknown): void => {
     restore();
-    guarded.output.err(teardownLine(guarded.seat, attachLost(detailOf(error))));
+    guarded.output.err(teardownLine(guarded.seat, attachLost(messageOf(error))));
     guarded.processEnd.exit(ATTACH_EXIT_LOST);
   };
   return guarded.processEnd.onEnd({ onExit: restore, onFatal });
@@ -184,9 +185,9 @@ export function installTerminalGuard(guarded: {
  */
 export async function runAttach(run: AttachRun): Promise<AttachExitCode> {
   // Every line has its control characters escaped, as every line `seatd` prints does, so the
-  // `seatd-attach` bin holds it too: a seat name, a root path and a loss's detail can each hold one
-  // (docs/agent-integration.md section 9). The seat's screen goes to the terminal, never through these lines. A
-  // second escape, under `seatd attach`, changes nothing, since an escaped line holds no control.
+  // `seatd-attach` bin holds it too: a seat name, a root path and a loss's detail can each hold one. The
+  // seat's screen goes to the terminal, never through these lines. A second escape, under `seatd attach`,
+  // changes nothing, since an escaped line holds no control.
   const output = terminalSafeOutput(run.environment.output);
   const setup = await settleSetup(run);
   if (!setup.ok) {

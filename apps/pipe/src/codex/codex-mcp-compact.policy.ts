@@ -3,11 +3,10 @@ import { isJsonRecord, recordField, stringField, wireObject } from "../acp/acp-j
 import { argumentSignatureOf, groupedArgumentsOf } from "./codex-mcp-signature.policy.ts";
 
 /*
- * Compacts Claude Desktop SDK MCP `tools/list` schemas for the Codex translator, which still serves each tool within
- * `DEFAULT_TOOL_BYTES` as it did while this sat on the bridge it shares with `seatd-pipe --agy`. A tool keeps as
- * much of what its arguments are as fits: one sent with a bare `{ type: "object" }` was called with wrong shapes
- * (`wrap_up`'s `actions` as strings), since nothing the model is shown says what to send. `seatd-pipe --agy` no
- * longer shortens anything (`acp/acp-agy-registration.policy.ts`); whether Codex needs this was not measured.
+ * Compacts Claude Desktop SDK MCP `tools/list` schemas for the Codex translator, each tool within
+ * `DEFAULT_TOOL_BYTES`. A tool keeps as much of what its arguments are as fits: one sent with a bare
+ * `{ type: "object" }` was called with wrong shapes (`wrap_up`'s `actions` as strings), since nothing the model is
+ * shown says what to send. Whether Codex needs its tools this short was not measured.
  */
 
 const MAX_TOOL_DESC_CHARS = 80;
@@ -93,18 +92,13 @@ function compactSchemaValue(value: JsonValue | undefined): JsonValue | undefined
 }
 
 function fallbackCompactTool(tool: JsonRecord): JsonRecord {
-  const name = stringField(tool, "name") ?? "";
   const rawDesc = stringField(tool, "description") ?? "";
   const shortDesc = clipProse(rawDesc, MAX_FALLBACK_DESC_CHARS);
   let description = "See server instructions for full parameters.";
   if (shortDesc.length > 0) {
     description = `${shortDesc} See server instructions for full parameters.`;
   }
-  return wireObject([
-    ["name", name],
-    ["description", description],
-    ["inputSchema", { type: "object" }],
-  ]);
+  return signedToolWith(tool, description);
 }
 
 const DROPPED_TOOL_KEYS = new Set(["outputSchema", "$schema", "annotations", "title"]);

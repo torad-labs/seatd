@@ -65,7 +65,6 @@ function resolveGroupLeader(signals: ProcessSignals, rootPid: number): GroupLead
 
 interface DarwinProcessTracker {
   killAll(): void;
-  stop(): void;
 }
 
 /**
@@ -101,18 +100,12 @@ function trackDarwinProcessTree(
   const timer = setInterval(sample, TRACK_INTERVAL_MS);
   timer.unref();
 
-  const stop = (): void => {
-    if (!isStopped) {
-      isStopped = true;
-      clearInterval(timer);
-    }
-  };
-
   const killAll = (): void => {
     if (isStopped && observed.size === 0) {
       return;
     }
-    stop();
+    isStopped = true;
+    clearInterval(timer);
     if (options?.hasOwnProcessGroup === true) {
       signals.signalGroup({ pgid: rootPid, leader: groupLeader }, "SIGKILL");
     }
@@ -124,19 +117,7 @@ function trackDarwinProcessTree(
     }
   };
 
-  return { killAll, stop };
+  return { killAll };
 }
 
-/** Terminate every descendant process of `pid` bottom-up via `SIGKILL`. */
-function killDarwinDescendants(pid: number): void {
-  const { facts, signals } = runtime();
-  for (const targetPid of collectDescendants(facts, pid).toReversed()) {
-    const life = signals.lifeOf(targetPid);
-    if (life.kind === "known") {
-      signals.signal(life.value, "SIGKILL");
-    }
-  }
-}
-
-export type { DarwinProcessTracker };
-export { killDarwinDescendants, trackDarwinProcessTree };
+export { trackDarwinProcessTree };

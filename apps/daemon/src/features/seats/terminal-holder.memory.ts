@@ -32,7 +32,7 @@ import {
 
 /* One controller per holder life at a time. The test supplies terminal output, eviction and exit. */
 
-/** How long a stopping holder gives its processes before SIGKILL, as the real one does (section 3). */
+/** How long a stopping holder gives its processes before SIGKILL, as the real one does. */
 const STOP_DEADLINE_MS = 10_000;
 
 /** The calls of one connection. Each does nothing once the connection is closed. */

@@ -1,12 +1,6 @@
 import { expect, setDefaultTimeout, test } from "bun:test";
 import { TEST_TIMEOUT_MS } from "../test-timeout.ts";
-import {
-  astGrepFindings,
-  expectedLinesOf,
-  linesReportedBy,
-  type SourceLine,
-  sourceOf,
-} from "./_check-rules-tree.ts";
+import { ruleScope, type SourceLine } from "./_check-rules-tree.ts";
 
 setDefaultTimeout(TEST_TIMEOUT_MS);
 
@@ -60,15 +54,11 @@ const LEFT = [
 ];
 
 test("a write to the turn's phase anywhere but its owner is reported, only where the rule looks", async () => {
-  const sample = sourceOf(CASES);
-  const files = [...COVERED, ...LEFT];
-  const findings = await astGrepFindings(Object.fromEntries(files.map((file) => [file, sample])));
-  const reported = Object.fromEntries(
-    files.map((file) => [file, linesReportedBy(findings, { ruleId: RULE, file })]),
-  );
-  const expected = Object.fromEntries([
-    ...COVERED.map((file) => [file, expectedLinesOf(CASES)]),
-    ...LEFT.map((file) => [file, []]),
-  ]);
+  const { reported, expected } = await ruleScope({
+    ruleId: RULE,
+    cases: CASES,
+    covered: COVERED,
+    left: LEFT,
+  });
   expect(reported).toEqual(expected);
 });

@@ -4,7 +4,7 @@ import type { DeliveryOutcome } from "#features/events/event.types.ts";
 import type { GridSize } from "#kernel/grid-size.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import type { ConnectionContext, SeatStream } from "./connection-context.types.ts";
-import { enqueueStreamFrames, enqueueUncounted, flush } from "./outbound-queue.service.ts";
+import { enqueueStreamFrames, enqueueUncounted, flush, totalBytes } from "./outbound-queue.service.ts";
 import { encodeOutputFrames } from "./output-frames.policy.ts";
 import { teardownStream } from "./stream-registry.service.ts";
 
@@ -26,14 +26,6 @@ function projectFocus(
   return withoutFocus + FOCUS_OFF;
 }
 
-function totalBytes(frames: readonly Uint8Array[]): number {
-  let total = 0;
-  for (const frame of frames) {
-    total += frame.byteLength;
-  }
-  return total;
-}
-
 /** Logs why, sends the payload-free stream-end frame, and ends the viewport stream. */
 function endViewportStream(
   ctx: ConnectionContext,
@@ -49,8 +41,7 @@ function endViewportStream(
  * A viewport paint computed but not yet queued. Computing is the fallible half (the screen
  * feature may throw); applying only moves the memo and queues bytes. Stream setup and a
  * viewport resize compute every paint before their acknowledgement, so a paint failure answers
- * that request itself instead of landing after its reply (docs/agent-integration.md:175-178: one
- * request, one reply, in order).
+ * that request itself instead of landing after its reply (one request, one reply, in order).
  */
 export type PreparedPaint =
   | {
@@ -184,10 +175,9 @@ export function applyPaint(ctx: ConnectionContext, painting: Painting): Delivery
  * where a second reply would corrupt the request order.
  *
  * The client is told its stream ended, so it ends instead of freezing over a screen that no
- * longer moves while its keys still reach the seat. The legacy has no such end: it logged a
- * failed paint and kept the listener (`events/SeatAttach.kt:902-911`). The end is the stream-end
- * frame protocol 1 already has, the payload-free `exit` a subscriber gets: it names no exit code
- * or signal, because the seat did not exit.
+ * longer moves while its keys still reach the seat. The end is the stream-end frame protocol 1
+ * already has, the payload-free `exit` a subscriber gets: it names no exit code or signal, because
+ * the seat did not exit.
  */
 export function paintViewport(ctx: ConnectionContext, request: RepaintRequest): DeliveryOutcome {
   const { stream, seat, isForced } = request;

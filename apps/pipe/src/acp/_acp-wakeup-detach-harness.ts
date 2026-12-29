@@ -3,20 +3,20 @@ import { createFakeAgy, ROSTER_RESULT } from "./_acp-fake-connection.ts";
 import type { AcpSessionDeps, WakeupWatcher, WakeupWatchPort } from "./acp.types.ts";
 import { EMPTY_USAGE } from "./acp-control.policy.ts";
 import { createHookSessionState } from "./acp-hook-runs.service.ts";
-import { sessionInteractionTrace } from "./acp-interaction.service.ts";
+import { createInteractionTrace } from "./acp-interaction.service.ts";
 import { EMPTY_SHARE } from "./acp-mcp-share.policy.ts";
 import { openLiveAcpSession } from "./acp-open.service.ts";
 import { createQueue } from "./acp-scheduler.service.ts";
 import { createSessionCollections } from "./acp-session-collections.service.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
+import { withPendingControls } from "./acp-session-pending-controls.service.ts";
 import { sessionRecordLifetime } from "./acp-session-record-lifetime.service.ts";
 import { createTurnSteerState } from "./acp-turn-steer.service.ts";
 import { createWakeupCoordinator } from "./acp-wakeup.service.ts";
 
 /*
- * In-memory harness for the wakeup-detach tests: a minimal session state, wakeup watch ports that count or throw
- * on `stop`, a log-collecting deps bag, and a helper that opens a session seeded with an unsolicited self-turn.
- * Shared by `acp-wakeup-detach.service.test.ts` and `acp-wakeup-detach-throw.service.test.ts`.
+ * In-memory harness for the wakeup-detach tests: a minimal session state, a wakeup watch port that counts its stops
+ * and can throw on one, and a helper that opens a session seeded with an unsolicited self-turn.
  */
 
 const LONG_IDLE_MS = 60_000;
@@ -55,7 +55,7 @@ function minimalSessionState(deps: AcpSessionDeps): AcpSessionState {
     sessionRecord: sessionRecordLifetime(deps.openSessionRecord(earlySessionId), earlySessionId),
     earlySessionId,
     steer: createTurnSteerState(),
-    interaction: sessionInteractionTrace(deps, earlySessionId),
+    interaction: createInteractionTrace({ source: earlySessionId, observe: deps.observeInteraction }),
     openingConnections: new Set(),
     appliedMcp: [],
     ownMcpServers: [],
@@ -78,7 +78,8 @@ function minimalSessionState(deps: AcpSessionDeps): AcpSessionState {
   };
 }
 
-function countingWakeupPort(): { readonly port: WakeupWatchPort; readonly stops: number[] } {
+/** A watch port counting its stops, each of which throws `failure` when it is given. */
+function countingWakeupPort(failure?: Error): { readonly port: WakeupWatchPort; readonly stops: number[] } {
   const stops: number[] = [];
   return {
     stops,
@@ -88,46 +89,39 @@ function countingWakeupPort(): { readonly port: WakeupWatchPort; readonly stops:
         pollNow: (): Promise<void> => Promise.resolve(),
         stop: (): void => {
           stops.push(1);
+          if (failure !== undefined) {
+            throw failure;
+          }
         },
       }),
     },
   };
 }
 
-function throwingWakeupPort(failure: Error): {
-  readonly port: WakeupWatchPort;
-  readonly stops: number[];
-} {
-  const stops: number[] = [];
-  return {
-    stops,
-    port: {
-      watch: (): WakeupWatcher => ({
-        resumeFromEnd: (): Promise<void> => Promise.resolve(),
-        pollNow: (): Promise<void> => Promise.resolve(),
-        stop: (): void => {
-          stops.push(1);
-          throw failure;
-        },
-      }),
-    },
-  };
-}
+type OpenOptions = Parameters<typeof openLiveAcpSession>[1];
 
-/** A deps bag collecting log lines, for a test that asserts a detach-step failure is logged. */
-function collectLogs(harness: ReturnType<typeof createSessionHarness>): {
-  readonly deps: typeof harness.deps;
-  readonly lines: string[];
-} {
-  const lines: string[] = [];
+/** What a session over `state` opens `agy` with: `state`'s own settings, and no server, hook, brief or command. */
+function openOptionsOf(
+  state: AcpSessionState,
+  own: { readonly resumeSessionId?: string; readonly onConnection?: OpenOptions["onConnection"] } = {},
+): OpenOptions {
   return {
-    deps: {
-      ...harness.deps,
-      log: (line: string): void => {
-        lines.push(line);
-      },
-    },
-    lines,
+    sessionId: state.earlySessionId,
+    hookEnv: {},
+    mcpFolderServers: [],
+    serverNames: [],
+    startSettings: () => ({}),
+    cwd: () => "/workspace/project",
+    brief: () => undefined,
+    toGive: (): ReadonlySet<string> => new Set(),
+    mcp: { applied: [], toolsListedAt: () => undefined },
+    currentModel: state.currentModel,
+    currentEffort: state.currentEffort,
+    permissionMode: state.permissionMode,
+    sessionRecord: state.sessionRecord,
+    commands: () => [],
+    onConnection: (): void => undefined,
+    ...own,
   };
 }
 
@@ -142,7 +136,6 @@ async function openDetachHarness(options: {
   readonly unsolicitedIdleMs?: number;
 }): Promise<{
   readonly harness: ReturnType<typeof createSessionHarness>;
-  readonly logs: { readonly deps: AcpSessionDeps; readonly lines: string[] };
   readonly state: AcpSessionState;
   readonly wakeup: ReturnType<typeof createWakeupCoordinator>;
   readonly live: NonNullable<AcpSessionState["live"]>;
@@ -168,32 +161,14 @@ async function openDetachHarness(options: {
     unsolicitedIdleMs: options.unsolicitedIdleMs ?? LONG_IDLE_MS,
     ...transcriptFields,
   });
-  const logs = collectLogs(harness);
-  const state = minimalSessionState(logs.deps);
+  const state = minimalSessionState(withPendingControls(harness.deps));
   const wakeup = createWakeupCoordinator(state);
   state.wakeup = wakeup;
   const resumeFields: { resumeSessionId?: string } = {};
   if (options.resume !== undefined) {
     resumeFields.resumeSessionId = options.resume;
   }
-  const opened = await openLiveAcpSession(logs.deps, {
-    sessionId: state.earlySessionId,
-    ...resumeFields,
-    hookEnv: {},
-    mcpFolderServers: [],
-    serverNames: [],
-    startSettings: () => ({}),
-    cwd: () => "/workspace/project",
-    brief: () => undefined,
-    toGive: (): ReadonlySet<string> => new Set(),
-    mcp: { applied: [], toolsListedAt: () => undefined },
-    currentModel: state.currentModel,
-    currentEffort: state.currentEffort,
-    permissionMode: state.permissionMode,
-    sessionRecord: state.sessionRecord,
-    commands: () => [],
-    onConnection: (): void => undefined,
-  });
+  const opened = await openLiveAcpSession(state.deps, openOptionsOf(state, resumeFields));
   if (opened.live === undefined) {
     throw new Error("expected the session to open");
   }
@@ -203,14 +178,7 @@ async function openDetachHarness(options: {
     sessionUpdate: "agent_message_chunk",
     content: { type: "text", text: "Unsolicited step from a dying agy." },
   });
-  return { harness, logs, state, wakeup, live: opened.live };
+  return { harness, state, wakeup, live: opened.live };
 }
 
-export {
-  collectLogs,
-  countingWakeupPort,
-  LONG_IDLE_MS,
-  minimalSessionState,
-  openDetachHarness,
-  throwingWakeupPort,
-};
+export { countingWakeupPort, minimalSessionState, openDetachHarness, openOptionsOf };

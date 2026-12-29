@@ -11,10 +11,10 @@ import {
 } from "./own-build.ts";
 
 /*
- * The daemon's own programs, the holder, the seat reader and a checkpoint, start with its environment less the manager's
- * variables (.dev/plans/macos-support, milestone 05): they speak for the daemon alone, and a holder that inherited
- * them would tell the manager it is ready in the daemon's name. Nor does the holder get the placement of a
- * seat of the daemon's own root the daemon was started in, by which a stop of that seat would end it.
+ * The daemon's own programs, the holder, the seat reader and a checkpoint, start with its environment less the
+ * manager's variables: they speak for the daemon alone, and a holder that inherited them would tell the manager it is
+ * ready in the daemon's name. Nor does the holder get the placement of a seat of the daemon's own root the daemon was
+ * started in, by which a stop of that seat would end it.
  */
 
 /** A manager's variables, named for this test alone so no other test's environment meets them. */

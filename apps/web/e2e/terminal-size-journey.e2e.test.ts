@@ -1,18 +1,13 @@
-import { beforeAll, expect, test } from "@seatd/host/_seated-tests";
+import { expect, test } from "@seatd/host/_seated-tests";
 import { isJsonObjectValue } from "@seatd/protocol/field-readers";
 import type { Page } from "playwright";
 import { chromium } from "playwright";
-import { journeyContexts } from "./_browser-lifetime.adapter.ts";
-import { startBrowserWorld } from "./_browser-world.adapter.ts";
+import { browserJourney } from "./_browser-lifetime.adapter.ts";
+import { pairWithoutTerminal } from "./_browser-navigation.adapter.ts";
+import { callGateway } from "./_inspector-world.adapter.ts";
 import { typeMarker, waitForTerminal } from "./_terminal-journey.adapter.ts";
-import {
-  observeTerminalSizes,
-  readRenderedGrid,
-  setCanonicalGrid,
-  waitForViewportSize,
-} from "./_terminal-size.adapter.ts";
+import { observeTerminalSizes, readRenderedGrid, waitForViewportSize } from "./_terminal-size.adapter.ts";
 
-const FIXTURE_TIMEOUT_MS = 300_000;
 const JOURNEY_TIMEOUT_MS = 90_000;
 const HTTP_OK = 200;
 const CANONICAL_COLUMNS = 800;
@@ -21,25 +16,7 @@ const MAX_ROWS = 200;
 const OVERSIZED_WINDOW = { width: 5000, height: 4000 };
 const DIMENSIONS = /^(?<cols>\d+) × (?<rows>\d+)$/u;
 const MAXIMUM_WIDTH = /^500 × /u;
-let world: Awaited<ReturnType<typeof startBrowserWorld>> | undefined;
-
-beforeAll(async () => {
-  world = await startBrowserWorld();
-}, FIXTURE_TIMEOUT_MS);
-const newBrowserContext = journeyContexts(
-  chromium,
-  async () => {
-    await world?.stop();
-  },
-  JOURNEY_TIMEOUT_MS,
-);
-
-function fixture(): NonNullable<typeof world> & { controlInvitation(): Promise<string> } {
-  if (world?.controlInvitation === undefined) {
-    throw new Error("Terminal sizing acceptance requires its isolated compiled fixture.");
-  }
-  return { ...world, controlInvitation: world.controlInvitation };
-}
+const { startedWorld, newBrowserContext } = browserJourney(chromium, JOURNEY_TIMEOUT_MS);
 
 async function openViewer(page: Page, invitation: string): Promise<number> {
   const response = await page.goto(invitation);
@@ -58,13 +35,12 @@ async function displayedGrid(page: Page): Promise<{ cols: number; rows: number }
 test(
   "a phone Watch fits a legal 800-column seat without invalid crops or changing its canonical grid",
   async () => {
-    const current = fixture();
-    await setCanonicalGrid({
+    const current = startedWorld();
+    await callGateway({
       origin: current.origin,
-      invitation: await current.controlInvitation(),
-      seat: current.invitations.seat,
-      cols: CANONICAL_COLUMNS,
-      rows: 24,
+      credential: await pairWithoutTerminal(await current.controlInvitation()),
+      verb: "resize",
+      args: { seat: current.invitations.seat, cols: CANONICAL_COLUMNS, rows: 24 },
     });
     const context = await newBrowserContext({ viewport: { width: 390, height: 844 } });
     try {
@@ -120,7 +96,7 @@ test(
 test(
   "a viewer's first resize on attach is the grid it draws",
   async () => {
-    const current = fixture();
+    const current = startedWorld();
     const context = await newBrowserContext({ viewport: { width: 1600, height: 1000 } });
     try {
       const page = await context.newPage();
@@ -159,7 +135,7 @@ test(
 test(
   "an oversized Control attaches at 500 by 200, types live, and resizes within the viewport tier",
   async () => {
-    const current = fixture();
+    const current = startedWorld();
     const invitation = await current.controlInvitation();
     const context = await newBrowserContext({ viewport: OVERSIZED_WINDOW });
     try {

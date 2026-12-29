@@ -1,9 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import type { JsonObject } from "@seatd/protocol/json-value.types";
 import type { VerbReply } from "@seatd/protocol/verb-reply.types";
+import { groupNamed, seatNamed } from "#kernel/_seat-names.ts";
 import type { CapCeiling, CapCeilings, CapName } from "#kernel/seat-caps.ts";
-import { parseSeatGroup, SEAT_GROUP_MAX_LENGTH, type SeatGroup } from "#kernel/seat-group.ts";
-import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
+import { SEAT_GROUP_MAX_LENGTH } from "#kernel/seat-group.ts";
+import type { SeatName } from "#kernel/seat-name.ts";
 import { createGroupContainmentMemory, type GroupContainmentMemory } from "./group-containment.memory.ts";
 import { createGroupsService } from "./groups.service.ts";
 import { groupsVerbs } from "./groups-verbs.handler.ts";
@@ -12,7 +13,7 @@ import { groupsVerbs } from "./groups-verbs.handler.ts";
 const KEPT_CONNECTION: AbortSignal = new AbortController().signal;
 
 /*
- * `groupSet` and `groupStatus` as a caller sees them (28-seat-groups.md): a group's caps set on its containment and
+ * `groupSet` and `groupStatus` as a caller sees them: a group's caps set on its containment and
  * read back, each in its own unit and null where the group holds none; its use and its seats, each named by the seat this
  * daemon runs in the scope; and every refusal with the code and reason the caller is answered.
  */
@@ -46,22 +47,6 @@ function unbounded(): CapCeilings {
     cpuWeight: none("cpuWeight"),
     ioWeight: none("ioWeight"),
   };
-}
-
-function groupNamed(raw: string): SeatGroup {
-  const group = parseSeatGroup(raw);
-  if (!group.ok) {
-    throw new Error(`test group ${raw} is refused`);
-  }
-  return group.value;
-}
-
-function seatNamed(raw: string): SeatName {
-  const seat = parseSeatName(raw);
-  if (!seat.ok) {
-    throw new Error(`test seat ${raw} is refused`);
-  }
-  return seat.value;
 }
 
 interface World {

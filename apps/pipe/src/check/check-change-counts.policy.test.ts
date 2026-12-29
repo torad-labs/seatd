@@ -1,15 +1,14 @@
 import { expect, test } from "bun:test";
-import { given, readStep } from "./_check-agy-records.ts";
+import { FIRST, given, LATER, readStep } from "./_check-agy-records.ts";
 import {
   answered,
   asked,
   delegated,
   echoed,
-  FIRST,
   failuresOf,
-  LATER,
   looked,
   notesOf,
+  REFUSAL,
   readAndAnswered,
   STEP,
   shown,
@@ -30,7 +29,6 @@ import { desktopResult } from "./_check-interaction-witness.ts";
  * once they chose to wait.
  */
 
-const REFUSAL = "Stop that work or let it finish first.";
 const QUOTA = "agy refused: Individual quota reached. Resets in 30m16s.";
 const IN_BACKGROUND = ["changeBackground", "changeSubagent"] as const;
 const WAIT = "changeEndlessWait";

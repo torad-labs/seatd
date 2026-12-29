@@ -21,12 +21,12 @@ interface PipeLeader {
 
 interface LeaderObservationDeps {
   readonly logger: Logger;
-  readonly pids: (PidControl & TreeStop) | undefined;
+  readonly pids: PidControl & TreeStop;
 }
 
 interface LeaderWatch {
   readonly leader: PipeLeader;
-  readonly identity: Promise<PidIdentity | undefined> | undefined;
+  readonly identity: Promise<PidIdentity | undefined>;
   /** Whether a look found the leader running, as the process it was. */
   isFound: boolean;
   /** Whether this watch has logged that the host could not say whether the leader still runs. */
@@ -53,13 +53,7 @@ const NAMES_LEADER: Readonly<Record<Membership, boolean | "byStart">> = {
   outside: "byStart",
 };
 
-function identityOf(
-  pids: PidControl | undefined,
-  { pid, leaderStart }: PipeLeader,
-): Promise<PidIdentity | undefined> | undefined {
-  if (pids === undefined) {
-    return undefined;
-  }
+function identityOf(pids: PidControl, { pid, leaderStart }: PipeLeader): Promise<PidIdentity | undefined> {
   return pids.startOf(pid).then((start = leaderStart) => {
     if (start === undefined) {
       return;
@@ -75,12 +69,8 @@ function identityOf(
  * `systemd-run --user --scope` moves the program it becomes.
  */
 async function isStillRunning(deps: LeaderObservationDeps, watch: LeaderWatch): Promise<boolean> {
-  const { pids } = deps;
-  if (pids === undefined || watch.identity === undefined) {
-    return true;
-  }
   const known = await watch.identity;
-  const presence = await pids.presenceOf(known ?? { pid: watch.leader.pid });
+  const presence = await deps.pids.presenceOf(known ?? { pid: watch.leader.pid });
   if (presence !== "unknown") {
     return presence === "alive";
   }
@@ -96,16 +86,16 @@ async function isStillRunning(deps: LeaderObservationDeps, watch: LeaderWatch): 
 
 /** Whether the process named runs as the seat's: in the scope it was started in, or moved out of it since. */
 async function isLeaderThere(
-  deps: { readonly membership: ContainmentMembership; readonly pids: PidControl | undefined },
+  deps: { readonly membership: ContainmentMembership; readonly pids: PidControl },
   named: NamedLeader,
 ): Promise<boolean> {
   const { pid, scope, leaderStart: start } = named;
   if (scope === undefined) {
-    return deps.pids === undefined || (await deps.pids.startOf(pid)) !== undefined;
+    return (await deps.pids.startOf(pid)) !== undefined;
   }
   const answer = NAMES_LEADER[deps.membership.membership({ id: scope, leader: pid }, pid)];
   if (answer === "byStart") {
-    return start !== undefined && (await deps.pids?.presenceOf({ pid, start })) === "alive";
+    return start !== undefined && (await deps.pids.presenceOf({ pid, start })) === "alive";
   }
   return answer;
 }
@@ -118,9 +108,6 @@ async function isLeaderRunning(deps: LeaderObservationDeps, watch: LeaderWatch):
 
 function signalLeader(deps: LeaderObservationDeps, watch: LeaderWatch, signal: SeatSignal): void {
   const { pids, logger } = deps;
-  if (pids === undefined || watch.identity === undefined) {
-    return;
-  }
   void watch.identity
     .then((identity) => {
       if (identity !== undefined) {
@@ -148,9 +135,6 @@ async function stopLeader(
   spared: SparedProcesses,
 ): Promise<ScopeStopOutcome> {
   const { pids } = deps;
-  if (pids === undefined) {
-    return "failed";
-  }
   const identity = await watch.identity;
   let outcome: ScopeStopOutcome = "gone";
   if (identity !== undefined) {

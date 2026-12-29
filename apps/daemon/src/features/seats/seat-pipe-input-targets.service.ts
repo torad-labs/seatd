@@ -25,13 +25,14 @@ function createInputTargets(
   goneAfterMs: number,
 ): InputTargets {
   return {
-    target: (seat: SeatName): PipeTarget | undefined => waiters.targetOf(seat, runningOf(seat)?.token),
-    targetSnapshot: (seat: SeatName) => waiters.snapshot(seat, runningOf(seat)?.token),
+    target: (seat: SeatName): PipeTarget | undefined =>
+      waiters.targets.targetOf(seat, runningOf(seat)?.token),
+    targetSnapshot: (seat: SeatName) => waiters.targets.snapshot(seat, runningOf(seat)?.token),
     targetForGeneration: (seat: SeatName, generation: number) =>
-      waiters.lookup(seat, runningOf(seat)?.token, { generation }),
+      waiters.targets.lookup(seat, runningOf(seat)?.token, { generation }),
     isTargetPending: (seat: SeatName): boolean => {
       const running = runningOf(seat);
-      return running !== undefined && waiters.isTargetPending(seat, running.token);
+      return running !== undefined && waiters.targets.isPending(seat, running.token);
     },
     launcherRefusal: (
       seat: SeatName,
@@ -40,7 +41,7 @@ function createInputTargets(
       if (running === undefined) {
         return undefined;
       }
-      const pendingSince = waiters.pendingSince(seat, running.token);
+      const pendingSince = waiters.targets.pendingSince(seat, running.token);
       if (pendingSince !== undefined) {
         if (now() - pendingSince < PIPE_FIRST_TARGET_WAIT_MS) {
           return undefined;
@@ -58,9 +59,8 @@ function createInputTargets(
       waiters.beganReplacing(seat, token, options),
     endedReplacing: (seat: SeatName, token: string, options: EndedOptions): void =>
       waiters.endedReplacing(seat, token, options),
-    clearedReplacing: (seat: SeatName, token: string): void => waiters.clearedReplacing(seat, token),
+    clearedReplacing: (seat: SeatName, token: string): void => waiters.targets.clearedReplace(seat, token),
   };
 }
 
-export type { InputTargets };
 export { createInputTargets, PIPE_FIRST_TARGET_WAIT_MS };

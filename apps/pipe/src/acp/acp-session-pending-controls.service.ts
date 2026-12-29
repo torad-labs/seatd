@@ -65,12 +65,18 @@ function withPendingControls(deps: AcpSessionDeps): AcpSessionDeps {
   return wrapped;
 }
 
-/** Notes one Desktop control request line sent under `requestId`, which is owed an answer. */
-function noteControlRequest(state: AcpSessionState, requestId: string): void {
+/** The controls `state`'s deps were wrapped with, as every session's are. */
+function controlsOf(state: AcpSessionState): PendingControls {
   const controls = pendingByDeps.get(state.deps);
   if (controls === undefined) {
-    return;
+    throw new Error("the session's deps were not wrapped by withPendingControls");
   }
+  return controls;
+}
+
+/** Notes one Desktop control request line sent under `requestId`, which is owed an answer. */
+function noteControlRequest(state: AcpSessionState, requestId: string): void {
+  const controls = controlsOf(state);
   controls.closed.delete(requestId);
   controls.pending.set(requestId, (controls.pending.get(requestId) ?? 0) + 1);
 }
@@ -84,10 +90,7 @@ function noteCloseAnswer(
   requestId: string,
   answer: () => string | undefined,
 ): () => void {
-  const controls = pendingByDeps.get(state.deps);
-  if (controls === undefined) {
-    return (): void => undefined;
-  }
+  const controls = controlsOf(state);
   const answers = controls.closeAnswers.get(requestId) ?? [];
   answers.push(answer);
   controls.closeAnswers.set(requestId, answers);
@@ -105,10 +108,7 @@ function noteCloseAnswer(
 
 /** Answers each Desktop control request whose handler could not reply before the session closed, once. */
 function answerPendingControls(state: AcpSessionState): void {
-  const controls = pendingByDeps.get(state.deps);
-  if (controls === undefined) {
-    return;
-  }
+  const controls = controlsOf(state);
   for (const [requestId, count] of [...controls.pending]) {
     const answers = controls.closeAnswers.get(requestId) ?? [];
     for (let owed = 0; owed < count; owed += 1) {

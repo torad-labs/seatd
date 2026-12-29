@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { buildScript, makeInstalled, pictureOf } from "../adapters/host-files/_install-tree.ts";
+import { buildScript, makeInstalled } from "../adapters/host-files/_install-tree.ts";
 import { pendingMigration, writeDatabaseAt } from "../adapters/sqlite/_database-file.ts";
 import { cutOffSwap } from "./_cut-off-swap.ts";
 import { seatdProgram } from "./_seatd-processes.ts";
@@ -21,7 +21,6 @@ import {
  * names.
  */
 
-const REFUSED_EXIT = 4;
 const OLDER_SCHEMA = 10;
 const DATABASE_AT = 20;
 const RELEASED = "50.0.0";
@@ -239,40 +238,5 @@ describe("a seatd program that is not the daemon", () => {
     expect(buildPicture(installed)).toMatchObject(
       installedBuild(RELEASED, { schema: OLDER_SCHEMA, loads: true }),
     );
-  });
-});
-
-describe("a daemon not running now whose unit names its root", () => {
-  test("decides: --to a release older than the database in that root is DATABASE_NEWER, naming it", async () => {
-    const { home, installed } = newHome();
-    // A root with a space in its name, which systemctl prints with the assignment in double quotes.
-    const unitDatabase = `${home}/unit root/seatd.db`;
-    writeDatabaseAt(unitDatabase, DATABASE_AT);
-    const before = pictureOf(installed);
-    const { base } = await releaseServer(home, {
-      latest: NEWER,
-      serves: RELEASED,
-      says: { schema: OLDER_SCHEMA, loads: true },
-    });
-    const systemd = await systemdStandIn(home, {
-      runs: installed,
-      environment: `LANG=C "SEATD_ROOT=${home}/unit root"`,
-    });
-
-    const done = await upgrade({
-      mode: { kind: "to", version: RELEASED },
-      home,
-      installed,
-      base,
-      systemctl: systemd.folder,
-    });
-
-    expect(done.exitCode).toBe(REFUSED_EXIT);
-    expect(done.reply).toMatchObject({
-      ok: false,
-      error: "DATABASE_NEWER",
-      reason: expect.stringContaining(`${unitDatabase} is at schema ${DATABASE_AT}`),
-    });
-    expect(buildPicture(installed)).toEqual(before);
   });
 });

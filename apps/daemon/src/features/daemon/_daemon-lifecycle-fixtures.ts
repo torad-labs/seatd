@@ -17,13 +17,12 @@ export const ready: DaemonState = { kind: "ready" };
 export const quiesced: DaemonState = { kind: "quiesced" };
 export const draining: DaemonState = { kind: "draining" };
 export const finalizing: DaemonState = { kind: "finalizing" };
-export const stoppedClean: DaemonState = { kind: "stopped", exitCode: 0 };
-export const stoppedFailed: DaemonState = { kind: "stopped", exitCode: 1 };
+export const stopped: DaemonState = { kind: "stopped" };
 export const crashed: DaemonState = { kind: "crashed" };
 
 export const SIGTERM: DaemonLifecycleEvent = { kind: "shutdownSignal", signal: "SIGTERM" };
 export const SIGINT: DaemonLifecycleEvent = { kind: "shutdownSignal", signal: "SIGINT" };
-export const ERROR: DaemonLifecycleEvent = { kind: "uncaughtError", message: "boom" };
+export const ERROR: DaemonLifecycleEvent = { kind: "uncaughtError" };
 
 export const DRAIN_EFFECTS: readonly DaemonEffect[] = [
   { kind: "stopHeartbeat" },
@@ -35,7 +34,7 @@ export const DRAIN_EFFECTS: readonly DaemonEffect[] = [
 
 export const CRASH_EFFECTS: readonly DaemonEffect[] = [
   { kind: "stopHeartbeat" },
-  { kind: "stampLiveSeats", reason: "faultTruncated" },
+  { kind: "stampLiveSeats" },
   { kind: "killAllSeats" },
   { kind: "exit", code: 1 },
 ];

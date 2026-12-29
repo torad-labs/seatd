@@ -77,5 +77,4 @@ function scanDesktopBundles(main: string, others: readonly string[]): DesktopBun
   };
 }
 
-export type { DesktopBundleScan };
-export { NOT_REQUESTS, scanDesktopBundles };
+export { scanDesktopBundles };

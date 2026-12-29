@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import type { IsolationState } from "@seatd/protocol/isolation.types";
+import type { IsolationState } from "#kernel/isolation.ts";
 import { killing, liveScoped, SCOPE, STOPPED } from "./_seat-lifecycle-states.ts";
 import { HOLDER_ENDED_CAUSE, type SeatLifecycleEvent } from "./seat.types.ts";
 import { transitionResource } from "./seat-isolation.machine.ts";

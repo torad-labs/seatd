@@ -1,8 +1,7 @@
 import { afterAll, expect, test } from "bun:test";
-import { LAUNCHER } from "./_acp-carried-fixtures.ts";
+import { ROW, SESSION } from "./_acp-carried-fixtures.ts";
 import { inCarriedWorld } from "./_acp-carried-scene.ts";
 import { endOwned } from "./_acp-owned-processes.ts";
-import type { FolderSession } from "./acp-carried-records.policy.ts";
 
 /*
  * A row recorded before its invocation was bound to any launch is stopped through the launch recorded under its
@@ -12,8 +11,6 @@ import type { FolderSession } from "./acp-carried-records.policy.ts";
 
 afterAll(endOwned);
 
-const ROW = "acp-task-00000000-0000-4000-8000-000000000001";
-const SESSION: FolderSession = { id: "session-a", launcher: LAUNCHER };
 const CALL = "call-a";
 
 test("a row bound to no launch is stopped through the launch recorded under its call's id", async () => {

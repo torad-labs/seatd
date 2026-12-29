@@ -2,7 +2,7 @@
  * A harness session id names a file: a harness keeps a session in `<sessionId>.jsonl`, or ends a
  * session file's name with it. So an id is a plain file-name token, with no separator and no leading dot or
  * dash: the path joined from it never leaves the harness's folder, and the harness never reads it as a
- * flag (docs/cli-reference.md §3.3). This is the rule the transcript lookup holds at the join.
+ * flag (docs/cli-reference.md). This is the rule the transcript lookup holds at the join.
  */
 const SESSION_FILE_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/u;
 /** The last C0 control character, and DEL: the codes a session id must not carry. */
@@ -11,7 +11,12 @@ const DEL_CODE = 0x7f;
 const CONTROL_CHARACTER_REFUSAL = "session id contains control characters";
 const LEADING_DASH_REFUSAL = "session id must not start with -";
 
-function hasControlCharacter(value: string): boolean {
+type SessionIdRefusal =
+  | typeof SESSION_ID_RULE
+  | typeof CONTROL_CHARACTER_REFUSAL
+  | typeof LEADING_DASH_REFUSAL;
+
+export function hasControlCharacter(value: string): boolean {
   for (let index = 0; index < value.length; index += 1) {
     const code = value.charCodeAt(index);
     if (code <= LAST_C0_CONTROL_CODE || code === DEL_CODE) {
@@ -20,11 +25,6 @@ function hasControlCharacter(value: string): boolean {
   }
   return false;
 }
-
-type SessionIdRefusal =
-  | typeof SESSION_ID_RULE
-  | typeof CONTROL_CHARACTER_REFUSAL
-  | typeof LEADING_DASH_REFUSAL;
 
 /** Whether a session id says something: present and not only whitespace. A blank one counts as none given. */
 export function isGivenSessionId(sessionId: string | undefined): sessionId is string {

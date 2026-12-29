@@ -1,10 +1,10 @@
 import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
+import { messageOf } from "@seatd/protocol/thrown-error";
 import { sourceRoot } from "../adapters/host-files/pipe-sources.adapter.ts";
 import { CATALOG } from "../drivers/claude-catalog.policy.ts";
 import { hostSessionOf } from "../pipe/pipe-host-session.policy.ts";
 import { openPipeObservation, type PipeObservation } from "../pipe/pipe-observation.adapter.ts";
 import type { PipeOptions } from "../pipe/pipe-options.policy.ts";
-import { describeError } from "../pipe/pipe-relay-framing.policy.ts";
 import type { PipeLaunchDeps, PipeRunDeps } from "../pipe/pipe-run.types.ts";
 import { releaseEvents } from "../processes/observe-processes.service.ts";
 import { type Unopened, withProfile } from "./pipe-driven-launch.service.ts";
@@ -13,9 +13,9 @@ import { catalogBody } from "./pipe-launch-profile.adapter.ts";
 import { nativeSession } from "./pipe-native-session.service.ts";
 import {
   openPipeStreamV2,
-  openUnrecordedStream,
   type PipeStreamV2Options,
   type PipeStreamV2Session,
+  streamChildren,
 } from "./pipe-stream.service.ts";
 import { withManagedActions } from "./pipe-stream-actions.service.ts";
 
@@ -38,7 +38,7 @@ async function relay(request: Request, stream?: PipeStreamV2Session): Promise<nu
   }
   let children: Pick<PipeStreamV2Session, "start" | "drain"> | undefined = stream;
   if (children === undefined && (events !== undefined || deps.start === undefined)) {
-    children = openUnrecordedStream({
+    children = streamChildren({
       events,
       timer: deps.timer,
       signals: deps.signals,
@@ -68,7 +68,7 @@ async function relay(request: Request, stream?: PipeStreamV2Session): Promise<nu
       try {
         await stream.close(code);
       } catch (error) {
-        deps.err(`seatd-pipe: the journal did not close: ${describeError(error)}`);
+        deps.err(`seatd-pipe: the journal did not close: ${messageOf(error)}`);
       }
     }
   }
@@ -137,7 +137,7 @@ function open(
     events,
     ...(profile !== undefined && { episode: profile.episode, seat: profile.owner }),
     ...(parentSource !== undefined && { parentSource }),
-    ...((profile !== undefined || isDesktop) && { catalog: catalogBody(catalog) }),
+    catalog: catalogBody(catalog),
     cwd: deps.cwd,
     argv: profile?.argv ?? [asked.command, ...asked.args],
     pathLease: deps.pathLease,
@@ -178,7 +178,7 @@ async function run(request: Request, requested: string, profile?: Unopened): Pro
       if (directory === requested) {
         throw error;
       }
-      deps.err(`seatd-pipe: the journal goes to ${directory}: ${describeError(error)}`);
+      deps.err(`seatd-pipe: the journal goes to ${directory}: ${messageOf(error)}`);
       stream = open(request, directory, profile, opening);
     }
     await processEvents;
@@ -192,10 +192,10 @@ async function run(request: Request, requested: string, profile?: Unopened): Pro
       throw error;
     }
     if (asked.streamV2 !== undefined) {
-      deps.err(`seatd-pipe: --stream-v2 needs a new private absolute directory: ${describeError(error)}`);
+      deps.err(`seatd-pipe: --stream-v2 needs a new private absolute directory: ${messageOf(error)}`);
       return USAGE_EXIT;
     }
-    deps.err(`seatd-pipe: ${asked.command} runs without a journal: ${describeError(error)}`);
+    deps.err(`seatd-pipe: ${asked.command} runs without a journal: ${messageOf(error)}`);
     return await relay(request);
   }
   if (profile === undefined || isAlone) {
@@ -217,7 +217,7 @@ function directoryOf(request: Request, isRequired: boolean): string | undefined 
   try {
     return `${sourceRoot(deps.env)}/${source}`;
   } catch (error) {
-    deps.err(`seatd-pipe: no folder for a journal: ${describeError(error)}`);
+    deps.err(`seatd-pipe: no folder for a journal: ${messageOf(error)}`);
     if (isRequired) {
       return `${sourceRoot({})}/${source}`;
     }
@@ -231,7 +231,7 @@ async function launchRecorded(asked: PipeOptions, deps: PipeLaunchDeps, launch?:
     try {
       events = openPipeObservation(asked.events, deps.timer);
     } catch (error) {
-      deps.err(`seatd-pipe: --events needs a new private absolute directory: ${describeError(error)}`);
+      deps.err(`seatd-pipe: --events needs a new private absolute directory: ${messageOf(error)}`);
       return USAGE_EXIT;
     }
   }
@@ -269,7 +269,7 @@ async function launchRecorded(asked: PipeOptions, deps: PipeLaunchDeps, launch?:
     if (!profiled) {
       throw error;
     }
-    deps.err(`seatd-pipe: driven launch failed: ${describeError(error)}`);
+    deps.err(`seatd-pipe: driven launch failed: ${messageOf(error)}`);
     return 1;
   } finally {
     await events?.close(code);

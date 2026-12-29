@@ -3,23 +3,17 @@ import { readListResult, type SeatRow } from "@seatd/protocol/verb-results-roste
 import { UNOBSERVED_EXIT } from "#features/seats/seat.types.ts";
 import { runList } from "#features/seats/seat-list.handler.ts";
 import { NO_CAP_HELD } from "#features/seats/seat-scopes.memory.ts";
+import { seatNamed } from "#kernel/_seat-names.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import { SEAT, started } from "./_pipe-seat-world.ts";
-import {
-  createSeatWorld,
-  exitsHeard,
-  type SeatWorld,
-  seatNamed,
-  spawnRequest,
-  until,
-} from "./_seat-world.ts";
-import { runStopRetries, STOP_ATTEMPT_LIMIT, STOP_RETRY_DELAY_MS } from "./_seats-fixtures.ts";
+import { createSeatWorld, exitsHeard, type SeatWorld, spawnRequest, until } from "./_seat-world.ts";
+import { episodeOf, runStopRetries, STOP_ATTEMPT_LIMIT, STOP_RETRY_DELAY_MS } from "./_seats-fixtures.ts";
 
 /*
- * What a kill of a scoped pipe seat may send and say (32-pipe-seats.md). The seat's process is known only by a pid, so
- * its stop and the retries of it belong to its scope: no signal goes to the pid. And a roster says only what a
- * process reported: a scope that never stopped is no exit, so the row shows none. The host is in memory, its scope
- * stops made to fail; nothing is signalled.
+ * What a kill of a scoped pipe seat may send and say. The seat's process is known only by a pid, so its stop and the
+ * retries of it belong to its scope: no signal goes to the pid. And a roster says only what a process reported: a
+ * scope that never stopped is no exit, so the row shows none. The host is in memory, its scope stops made to fail;
+ * nothing is signalled.
  *
  * A Stop by episode is exact only where the containment keeps the grouping. Where a process can leave its scope, as on
  * a host that groups by placement variable, a stopped scope proves nothing of what left it, so the Stop is refused
@@ -39,6 +33,7 @@ async function publicRowOf(world: SeatWorld): Promise<SeatRow | undefined> {
       },
     },
     principal: { kind: "host" },
+    connectionLost: new AbortController().signal,
   });
   if (reply.kind !== "reply") {
     throw new Error("list did not reply");
@@ -84,10 +79,7 @@ test("a Stop by episode on a containment whose processes can leave is refused be
   const world = createSeatWorld({ isCapping: true, capabilities: NO_CAP_HELD });
   const child = seatNamed("child");
   const spawned = await world.spawned(spawnRequest("child", { episodeLabel: "ep-1" }));
-  const { episode } = spawned;
-  if (episode === undefined) {
-    throw new Error("the spawned child has no episode");
-  }
+  const episode = episodeOf(spawned);
 
   expect((await world.seats.killEpisode(episode)).isStopped).toBe(false);
 

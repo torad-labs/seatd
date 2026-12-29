@@ -119,26 +119,6 @@ utils:
         has:
           stopBy: { not: { kind: parenthesized_expression } }
           matches: ignored-rejection-fn
-  catch-callee:
-    any:
-      - kind: member_expression
-        has: { field: property, kind: property_identifier, regex: "^catch$" }
-      - kind: subscript_expression
-        has:
-          field: index
-          any:
-            - { kind: string, regex: "^[\"']catch[\"']$" }
-            - { kind: template_string, regex: "^`catch`$" }
-  then-callee:
-    any:
-      - kind: member_expression
-        has: { field: property, kind: property_identifier, regex: "^then$" }
-      - kind: subscript_expression
-        has:
-          field: index
-          any:
-            - { kind: string, regex: "^[\"']then[\"']$" }
-            - { kind: template_string, regex: "^`then`$" }
 rule:
   any:
     # A catch clause must bind the error (no bare `catch {}`, `catch (_e)`, or ignored destructuring),

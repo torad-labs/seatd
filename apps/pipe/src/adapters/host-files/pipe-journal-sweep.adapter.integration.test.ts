@@ -1,12 +1,12 @@
 import { expect, test } from "bun:test";
 import { existsSync, mkdirSync, readdirSync, statSync } from "node:fs";
-import { ofThisPlatform } from "@seatd/host/_platform-tests";
-import { createFlockPathLease } from "@seatd/host/darwin/flock-path-lease.adapter";
-import { createAbstractPathLease } from "@seatd/host/linux/abstract-path-lease.adapter";
 import type { PathLease } from "@seatd/host/path-lease.port";
 import { type PipeTimer, SYSTEM_TIMER } from "../../pipe/pipe-timer.service.ts";
+import { RAW } from "../../stream/pipe-driven-session.service.ts";
+import { catalogBody } from "../../stream/pipe-launch-profile.adapter.ts";
 import { openPipeStreamV2 } from "../../stream/pipe-stream.service.ts";
 import { inFolder, TEXT } from "./_journal-scene.ts";
+import { platformLease } from "./_platform-lease.ts";
 import { JournalRetention } from "./pipe-journal-retention.adapter.ts";
 import { openPipeJournalFiles } from "./pipe-journal-store.adapter.ts";
 
@@ -17,12 +17,6 @@ const EXIT = 3;
 const PRIVATE = 0o700;
 const TIMEOUT_MS = 60_000;
 const PROGRAM = `echo ready; read x; echo relayed; exit ${EXIT}`;
-
-/** The leases of the host this runs on, held as a launcher holds them. */
-const hostLease = ofThisPlatform({
-  darwin: createFlockPathLease,
-  linux: (): PathLease => createAbstractPathLease({ prefix: "sweep-test-" }),
-});
 
 /** Ended journals of other sources, oldest first, each as its launcher left it: leased once, and let go. */
 function endedJournals(root: string, pathLease: PathLease): string[] {
@@ -46,7 +40,7 @@ test(
   "a program's output and exit are relayed while old journals are being removed",
   async () => {
     await inFolder(async (root) => {
-      const pathLease = hostLease();
+      const pathLease = platformLease();
       const old = endedJournals(root, pathLease);
       const newest = old.at(-1) ?? "";
       const sweeps: (() => void)[] = [];
@@ -66,6 +60,7 @@ test(
         directory: `${root}/${source}`,
         folder: "sources",
         source,
+        catalog: catalogBody(RAW),
         cwd: root,
         argv: ["/bin/sh"],
         pathLease,
@@ -138,7 +133,10 @@ test(
       const [alone, together] = [`${root}/alone`, `${root}/together`];
       mkdirSync(alone, { mode: PRIVATE });
       mkdirSync(together, { mode: PRIVATE });
-      const [first, second] = [endedJournals(alone, hostLease()), endedJournals(together, hostLease())];
+      const [first, second] = [
+        endedJournals(alone, platformLease()),
+        endedJournals(together, platformLease()),
+      ];
       const budget = halfOf(first);
       const one = await sweptBy(1, first, budget);
       expect(one.left).toBeLessThan(JOURNALS);
@@ -168,7 +166,7 @@ test(
   "what one launcher found answers for the others, until it is old",
   async () => {
     await inFolder(async (root) => {
-      const pathLease = hostLease();
+      const pathLease = platformLease();
       const journals = endedJournals(root, pathLease);
       const own = journals.at(-1) ?? "";
       const budget = halfOf(journals);
@@ -193,12 +191,12 @@ test(
   "a journal that can take no more has old ones removed, however lately the folder was looked through",
   async () => {
     await inFolder(async (root) => {
-      const pathLease = hostLease();
+      const pathLease = platformLease();
       const source = crypto.randomUUID();
       const directory = `${root}/${source}`;
       const budget = halfOf(endedJournals(root, pathLease));
       const retention = retentionOf(directory, pathLease, budget);
-      let full: { readonly reason: string; readonly isPersistent: boolean } | undefined;
+      let full: string | undefined;
       const opened = openPipeJournalFiles({
         directory,
         source,
@@ -208,7 +206,7 @@ test(
       });
       await retentionOf(directory, pathLease, budget).sweep();
       const added = endedJournals(root, pathLease);
-      full = { reason: "ENOSPC", isPersistent: true };
+      full = "ENOSPC";
       opened.journal.append({ kind: "output", descriptor: "stdout", text: TEXT }, { child: 1 });
       // As a launcher asks when it closes: the look the failed write started is over once it has its answer.
       await retention.sweep();
@@ -221,7 +219,7 @@ test(
 
 test("while another launcher looks through the folder, this one gives up nothing it cannot judge", async () => {
   await inFolder(async (root) => {
-    const pathLease = hostLease();
+    const pathLease = platformLease();
     const journals = endedJournals(root, pathLease);
     const own = journals.at(-1) ?? "";
     const other = pathLease.begin(`${root}/sweep`);

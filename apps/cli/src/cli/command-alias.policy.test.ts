@@ -1,20 +1,19 @@
 import { expect, test } from "bun:test";
 import { parse } from "./_command-line-fixtures.ts";
-import { aliasesOf, allCommandNames, canonicalNameOf, resolveCommandName } from "./command-alias.policy.ts";
+import { ALL_COMMAND_NAMES, aliasesOf, canonicalNameOf, resolveCommandName } from "./command-alias.policy.ts";
 import { COMMAND_SPECS } from "./command-spec.policy.ts";
 
 const CAMEL_CASE = /[A-Z]/u;
 const LOWER_KEBAB = /^[a-z]+(?:-[a-z]+)+$/u;
 
 test("each canonical spelling resolves to the same command with the declared operand limits", () => {
-  const accepted = allCommandNames();
   const legacyNames = Object.keys(COMMAND_SPECS);
   for (const [legacy, spec] of Object.entries(COMMAND_SPECS)) {
     const canonical = canonicalNameOf(legacy);
     expect(resolveCommandName(legacy)).toBe(legacy);
     expect(resolveCommandName(canonical)).toBe(legacy);
-    expect(accepted).toContain(legacy);
-    expect(accepted).toContain(canonical);
+    expect(ALL_COMMAND_NAMES).toContain(legacy);
+    expect(ALL_COMMAND_NAMES).toContain(canonical);
     const operands: string[] = [];
     for (const name of spec.operands) {
       expect(parse(canonical, ...operands), canonical).toMatchObject({

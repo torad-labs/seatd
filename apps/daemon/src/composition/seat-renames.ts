@@ -19,11 +19,11 @@ import { err, ok, type Result } from "#kernel/result.ts";
 import { newSeatNameRefusal, newSeatNameRefusalReason, type SeatName } from "#kernel/seat-name.ts";
 
 /*
- * A seat's rename and everything that follows its name (docs/architecture.md sections 3 to 5): the seat service
- * calls a running seat by its new name, the workspace panes that show it are rewritten, a caller's rename names the
- * seat's harness session too, and once a renamed seat's process ends its declaration moves to the new name, so its
- * next episode runs under it. A declared seat that is not running is renamed in its declaration, one whose process has
- * exited and whose row `list` still shows included. A seat that is still starting is renamed once it has started.
+ * A seat's rename and everything that follows its name (docs/architecture.md): the seat service calls a running seat
+ * by its new name, the workspace panes that show it are rewritten, a caller's rename names the seat's harness session
+ * too, and once a renamed seat's process ends its declaration moves to the new name, so its next episode runs under
+ * it. A declared seat that is not running is renamed in its declaration, one whose process has exited and whose row
+ * `list` still shows included. A seat that is still starting is renamed once it has started.
  */
 
 interface SeatRenamesParts {
@@ -187,7 +187,7 @@ function renameRunning(
   }
   afterRename(parts, { what: "observers", rename: { from, to }, run: () => parts.renamed?.(seat) });
   renamePanes(parts, { seat, from, to });
-  // A rename the session asked for keeps the person's own wording in the session (section 4).
+  // A rename the session asked for keeps the person's own wording in the session.
   let isSessionNamed = false;
   if (cause === "caller" && !isPipe) {
     isSessionNamed =

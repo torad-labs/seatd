@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { choiceQuestion } from "./_acp-agent-surface-rows.ts";
 import { type AgentReply, updateOf } from "./_acp-fake-connection.ts";
 import {
+  answerQuestion,
   askPermission,
   closeScene,
   END_TURN,
@@ -10,13 +11,14 @@ import {
   frames,
   type InteractionScene,
   interactionScene,
+  questionIds,
   results,
   send,
 } from "./_acp-interaction-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { JsonRecord, JsonValue } from "./acp.types.ts";
 import type { PromptOpenedFact } from "./acp-interaction.types.ts";
-import { recordField, stringField } from "./acp-json.policy.ts";
+import { recordField } from "./acp-json.policy.ts";
 
 /*
  * A permission `agy` asks, as the trace tells it through the real session: opened before Desktop is asked, in the turn
@@ -30,24 +32,6 @@ const ASK = "call-1";
 /** Which ask of its test comes after the turn ended. */
 const AFTER_THE_TURN = 3;
 const ANSWERS: JsonRecord = Object.fromEntries([["Which way?", "Left"]]);
-
-/** The ids Desktop was asked permissions by, in order. */
-function questionIds(scene: InteractionScene): readonly string[] {
-  return frames(scene)
-    .filter((line) => recordField(line, "request")?.subtype === "can_use_tool")
-    .map((line) => stringField(line, "request_id") ?? "");
-}
-
-function answer(scene: InteractionScene, requestId: string, response: JsonRecord): void {
-  scene.stdin.push({
-    type: "control_response",
-    response: Object.fromEntries([
-      ["subtype", "success"],
-      ["request_id", requestId],
-      ["response", response],
-    ]),
-  });
-}
 
 /** Desktop's allow for the call its card is about. */
 function allowed(call: JsonValue): JsonRecord {
@@ -85,10 +69,10 @@ test("a permission is opened before Desktop is asked, in its turn, and Desktop's
     await waitUntil(() => scene.prompts.length === 1, "A given to agy");
     askPermission(agy, ASK);
     const question = await asked(scene, 1);
-    answer(scene, question, { behavior: "allow" });
+    answerQuestion(scene, question, { behavior: "allow" });
     await waitUntil(() => agy?.replies.some((reply) => reply.id === ASK) === true, "agy answered");
-    answer(scene, question, { behavior: "deny", message: "too late" });
-    answer(scene, "no-such-question", { behavior: "allow" });
+    answerQuestion(scene, question, { behavior: "deny", message: "too late" });
+    answerQuestion(scene, "no-such-question", { behavior: "allow" });
     scene.prompts[0]?.resolve(END_TURN);
     await waitUntil(() => results(scene).length === 1, "A's result");
   } finally {
@@ -132,7 +116,7 @@ test("a denial, a withdrawal by agy, its id used again and an ask between turns,
     send(scene, A);
     await waitUntil(() => scene.prompts.length === 1, "A given to agy");
     askPermission(agy, ASK);
-    answer(scene, await asked(scene, 1), { behavior: "deny", message: "no" });
+    answerQuestion(scene, await asked(scene, 1), { behavior: "deny", message: "no" });
     await waitUntil(() => agy?.replies.some((reply) => reply.id === ASK) === true, "agy answered");
     askPermission(agy, ASK);
     await asked(scene, 2);
@@ -141,7 +125,7 @@ test("a denial, a withdrawal by agy, its id used again and an ask between turns,
     scene.prompts[0]?.resolve(END_TURN);
     await waitUntil(() => results(scene).length === 1, "A's result");
     askPermission(agy, ASK);
-    answer(scene, await asked(scene, AFTER_THE_TURN), { behavior: "allow" });
+    answerQuestion(scene, await asked(scene, AFTER_THE_TURN), { behavior: "allow" });
     await waitUntil(() => agy?.replies.some((reply) => reply.decision === "allow") === true, "agy answered");
   } finally {
     await closeScene(scene);
@@ -174,7 +158,7 @@ test("a permission open when its connection is lost closes with its turn, and an
     send(scene, B);
     await waitUntil(() => scene.prompts.length === 2, "B given to a new agy");
     askPermission(second, ASK);
-    answer(scene, await asked(scene, 2), allowed("call-1"));
+    answerQuestion(scene, await asked(scene, 2), allowed("call-1"));
     await waitUntil(() => second?.replies.some((reply) => reply.id === ASK) === true, "the new agy answered");
     scene.prompts[1]?.resolve(END_TURN);
     await waitUntil(() => results(scene).length === 2, "B's result");
@@ -209,7 +193,7 @@ test("a question about a call id agy uses again is asked, and answered, about th
       "request",
     );
     const updatedInput = { ...recordField(card, "input"), answers: ANSWERS };
-    answer(scene, request, { ...allowed(card?.tool_use_id ?? ""), updatedInput });
+    answerQuestion(scene, request, { ...allowed(card?.tool_use_id ?? ""), updatedInput });
     await waitUntil(() => agy?.replies.length === nth, "agy answered");
     agy?.emit(updateOf({ sessionUpdate: "tool_call_update", toolCallId: ASK, status: "completed" }));
   };

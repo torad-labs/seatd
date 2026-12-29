@@ -62,7 +62,7 @@ async function finish({ arrivals, completed, active }: Renders, served: string):
 }
 
 // Only the owner, via stdin, can unblock a render. Clients have separate live connections.
-async function provide(unix: string, served: string, owner: string): Promise<void> {
+async function provide(unix: string, served: string): Promise<void> {
   const arrivals: Job[] = [];
   const withdrawn: string[] = [];
   const completed: string[] = [];
@@ -73,9 +73,6 @@ async function provide(unix: string, served: string, owner: string): Promise<voi
     async fetch(message: Request, server: Bun.Server<undefined>): Promise<Response> {
       server.timeout(message, 0);
       if (message.method === "GET") {
-        if (message.headers.get("authorization") !== owner) {
-          return new Response("Private ledger", { status: 403 });
-        }
         const subject = new URL(message.url).searchParams.get("subject");
         if (subject !== null) {
           return Response.json(await arrival(events, subject).promise);
@@ -116,15 +113,11 @@ interface Provider extends AsyncDisposable {
 
 async function provider(home: string, revision: string): Promise<Provider> {
   const unix = `${home}/${revision}.sock`;
-  const authorization = crypto.randomUUID();
-  const env: Record<string, string> = {};
-  env.HOME = home;
-  env.PREVIEW_OWNER = authorization;
   const child = Bun.spawn([process.execPath, ENTRY, unix, revision], {
     stdin: "pipe",
     stdout: "pipe",
     stderr: "inherit",
-    env,
+    env: Object.fromEntries([["HOME", home]]),
   });
   const reader = child.stdout.getReader();
   const ready = await reader.read();
@@ -138,11 +131,11 @@ async function provider(home: string, revision: string): Promise<Provider> {
     async arrival(subject: string): Promise<Job> {
       const url = new URL(URL_BASE);
       url.searchParams.set("subject", subject);
-      const response = await fetch(url, { unix, headers: { authorization } });
+      const response = await fetch(url, { unix });
       return JSON.parse(await response.text());
     },
     async ledger(): Promise<Ledger> {
-      const response = await fetch(URL_BASE, { unix, headers: { authorization } });
+      const response = await fetch(URL_BASE, { unix });
       return JSON.parse(await response.text());
     },
     async finish(subject: string): Promise<void> {
@@ -167,11 +160,7 @@ if (Bun.main === ENTRY) {
   if (revision === undefined) {
     await preview(unix);
   } else {
-    const owner = process.env.PREVIEW_OWNER;
-    if (!owner) {
-      throw new Error("Missing ledger owner");
-    }
-    await provide(unix, revision, owner);
+    await provide(unix, revision);
   }
 }
 

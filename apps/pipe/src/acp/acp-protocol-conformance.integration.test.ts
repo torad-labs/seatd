@@ -34,7 +34,7 @@ import { waitUntil } from "./_acp-wait.ts";
 import type { AgentAnswer, JsonRecord, SdkMessageForwarder } from "./acp.types.ts";
 import { DESKTOP_REQUEST_NAMES } from "./acp-desktop-request-names.policy.ts";
 import { isJsonRecord, recordField, stringField, wireObject } from "./acp-json.policy.ts";
-import { DECLARED_FEATURE_NAMES, decisionOf, NOTHING_TO_DO } from "./acp-request-decisions.policy.ts";
+import { DECLARED_FEATURE_NAMES, decisionOf } from "./acp-request-decisions.policy.ts";
 
 /*
  * Desktop <-> CLI protocol conformance suite for `seatd-pipe --agy`:
@@ -69,7 +69,7 @@ const ACP_TIERS: RunnerTierSets = {
   supported: new Set(
     DESKTOP_REQUEST_NAMES.filter((name) => name !== "rewind_files" && decisionOf(name).kind === "served"),
   ),
-  noop: NOTHING_TO_DO,
+  noop: new Set(DESKTOP_REQUEST_NAMES.filter((name) => decisionOf(name).kind === "nothing-to-do")),
   known: new Set(DESKTOP_REQUEST_NAMES),
 };
 

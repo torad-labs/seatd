@@ -1,9 +1,7 @@
 import { expect, test } from "bun:test";
 import { waitUntil } from "../acp/_acp-wait.ts";
-import type { JsonRecord } from "../acp/acp.types.ts";
-import { notifyFrom, openCodexWorld, resultsOf, userLine } from "./_codex-events-world.ts";
-import type { FakeRpc } from "./_codex-fake-rpc.ts";
-import { createFakeCodex } from "./_codex-fake-server.ts";
+import { notifyFrom, notifyStep, openCodexWorld, resultsOf, userLine } from "./_codex-events-world.ts";
+import { oneTurnCodex } from "./_codex-fake-server.ts";
 
 /*
  * An image Codex generates is shown by the file Codex saved it to. The step carries the image itself inline, about a
@@ -12,31 +10,13 @@ import { createFakeCodex } from "./_codex-fake-server.ts";
  * `ImageGenerationItem`.
  */
 
-const THREAD = "thread-1";
-const TURN = "turn-1";
 const SAVED_PATH = "/workspace/project/.codex/images/lighthouse.png";
 const MEGABYTE = 1_048_576;
 /** The generated image as Codex carries it inline: a megabyte of base64. */
 const INLINE_IMAGE = "iVBORw0KGgo".padEnd(MEGABYTE, "A");
 
-function fakeCodex(): FakeRpc {
-  return createFakeCodex((method) => {
-    if (method === "thread/start") {
-      return { kind: "result", result: { thread: { id: THREAD } } };
-    }
-    if (method === "turn/start") {
-      return { kind: "result", result: { turn: { id: TURN, status: "inProgress" } } };
-    }
-    return { kind: "result", result: {} };
-  });
-}
-
-function step(server: FakeRpc, method: "item/started" | "item/completed", entry: JsonRecord): void {
-  notifyFrom(server, method, { threadId: THREAD, turnId: TURN, item: entry });
-}
-
 test("a generated image is shown by the path Codex saved it to, and none of its inline bytes reach Desktop", async () => {
-  const server = fakeCodex();
+  const server = oneTurnCodex();
   const world = await openCodexWorld([server]);
   world.stdin.push(userLine("u-1", "Draw a lighthouse"));
   await waitUntil(() => server.calls.some((call) => call.method === "turn/start"), "the turn started");
@@ -48,14 +28,14 @@ test("a generated image is shown by the path Codex saved it to, and none of its 
     failure: null,
     generationId: null,
   };
-  step(server, "item/started", { ...image, status: "inProgress", result: "" });
-  step(server, "item/completed", {
+  notifyStep(server, "item/started", { ...image, status: "inProgress", result: "" });
+  notifyStep(server, "item/completed", {
     ...image,
     status: "completed",
     savedPath: SAVED_PATH,
     result: INLINE_IMAGE,
   });
-  notifyFrom(server, "turn/completed", { threadId: THREAD, turn: { id: TURN, status: "completed" } });
+  notifyFrom(server, "turn/completed", { threadId: "thread-1", turn: { id: "turn-1", status: "completed" } });
   await waitUntil(() => resultsOf(world).length === 1, "the turn's result");
   world.stdin.end();
   await world.running;

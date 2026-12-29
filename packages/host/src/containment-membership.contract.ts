@@ -1,11 +1,12 @@
 import { describe, expect, test } from "bun:test";
-import type { ContainmentMembership, Members, Membership } from "./containment-membership.port.ts";
-import type { Read } from "./process-facts.port.ts";
+import { inWorld } from "./_in-world.ts";
+import { known } from "./_process-facts-run.ts";
+import type { ContainmentMembership, Membership } from "./containment-membership.port.ts";
 
 /*
- * What every ContainmentMembership promises (.dev/plans/macos-support, milestone 03), stated once and run against each
- * implementation: the memory one everywhere, Linux's over cgroups on Linux. A world puts processes in a containment
- * and hands back its id and processes, without the suite knowing how it made them.
+ * What every ContainmentMembership promises, stated once and run against each implementation: Linux's over cgroups on
+ * Linux, and session containment's on Linux and macOS alike. A world puts processes in a containment and hands back
+ * its id and processes, without the suite knowing how it made them.
  */
 
 /** A budget no containment of the suite's reaches. */
@@ -18,27 +19,6 @@ const LOOK_MS = 10;
 const LAUNCH_TEST_MS = 30_000;
 
 const roomy = (): { readonly processes: number } => ({ processes: ROOMY });
-
-/** The members a read knew, failing the test when it knew none. */
-function known(read: Read<Members>): Members {
-  if (read.kind !== "known") {
-    throw new Error(`expected known members, read ${JSON.stringify(read)}`);
-  }
-  return read.value;
-}
-
-/** Runs one test in a world of its own and ends what it made, however the test ends. */
-async function inWorld(
-  makeWorld: () => ContainmentWorld,
-  body: (world: ContainmentWorld) => Promise<void>,
-): Promise<void> {
-  const world = makeWorld();
-  try {
-    await body(world);
-  } finally {
-    await world.end();
-  }
-}
 
 /**
  * What a process proven to be no member may be answered: outside where the host keeps the grouping, and unknown too

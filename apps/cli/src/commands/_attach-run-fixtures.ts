@@ -50,7 +50,7 @@ export const TOKEN_LENGTH = 64;
 export const TOKEN = "a".repeat(TOKEN_LENGTH);
 export const SEAT = "agent-1";
 export const ESC = "\u001b";
-export const VIEWPORT: AttachChoice = { isRawTransport: false, isSafeRender: false };
+export const INTERACTIVE: AttachChoice = { isSafeRender: false };
 
 export function isolated(body: (cleanups: Cleanups) => Promise<void>): () => Promise<void> {
   return async () => {

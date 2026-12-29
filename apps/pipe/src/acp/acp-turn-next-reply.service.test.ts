@@ -2,13 +2,12 @@ import { expect, test } from "bun:test";
 import { manualPipeTimer } from "../pipe/_manual-pipe-timer.ts";
 import { announced, replied, transcriptLines, written } from "./_acp-background-turn-scene.ts";
 import { quiet, settled } from "./_acp-background-turn-world.ts";
-import { updateOf } from "./_acp-fake-connection.ts";
+import { said, thought } from "./_acp-fake-connection.ts";
 import { END_TURN } from "./_acp-model-answers.ts";
 import { drawnTextOf } from "./_acp-model-trace.ts";
 import { agyReads, createSteerableAgy, promptCalls, type SteerWorld, startTurn } from "./_acp-steer-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { AgentAnswer, JsonRecord } from "./acp.types.ts";
-import type { AgyNews } from "./agy-connection.types.ts";
 
 /*
  * What `agy` says after a turn ended at its reply while its background work runs, when what it says next begins as that
@@ -23,24 +22,14 @@ const SETTLE_MS = 2000;
 
 interface Scene {
   readonly world: SteerWorld;
-  readonly secondPrompt: PromiseWithResolvers<AgentAnswer>;
   /** The id of the background task `agy` started in the first turn. */
   readonly task: string;
-}
-
-function thought(text: string): AgyNews {
-  return updateOf({ sessionUpdate: "agent_thought_chunk", content: { type: "text", text } });
-}
-
-function said(text: string): AgyNews {
-  return updateOf({ sessionUpdate: "agent_message_chunk", content: { type: "text", text } });
 }
 
 /** A person's turn in which `agy` sends a command to the background and replies; the turn ends at the reply. */
 async function endFirstTurnAtTheReply(): Promise<Scene> {
   const firstPrompt = Promise.withResolvers<AgentAnswer>();
-  const secondPrompt = Promise.withResolvers<AgentAnswer>();
-  const agy = createSteerableAgy(firstPrompt, () => secondPrompt.promise);
+  const agy = createSteerableAgy(firstPrompt, () => END_TURN);
   const turnTimer = manualPipeTimer();
   const world = await startTurn(agy, {
     firstPrompt,
@@ -58,7 +47,7 @@ async function endFirstTurnAtTheReply(): Promise<Scene> {
     () => world.harness.emitted.some((line) => line.type === "result"),
     "the turn's end at the reply",
   );
-  return { world, secondPrompt, task };
+  return { world, task };
 }
 
 /** The texts Desktop was shown after its first frame that `isFrom` names, in order. */
@@ -71,7 +60,6 @@ function drawnFrom(world: SteerWorld, isFrom: (line: JsonRecord) => boolean): re
 }
 
 async function close(scene: Scene): Promise<void> {
-  scene.secondPrompt.resolve(END_TURN);
   scene.world.firstPrompt.resolve(END_TURN);
   await settled(scene.world);
   scene.world.stdin.end();

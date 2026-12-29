@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test";
 import { parseClaudeArgs } from "../acp/acp-args.policy.ts";
-import { bytesOfReadable, linesOfBytes } from "../acp/acp-files.adapter.ts";
+import { linesOfBytes } from "../acp/acp-files.adapter.ts";
 import { startCodexProcess } from "./codex-process.adapter.ts";
-import { type CodexProcess, closeCodexProcess } from "./codex-process-io.adapter.ts";
+import type { CodexProcess } from "./codex-process-io.adapter.ts";
 
 /*
  * Integration tests for `codex-process.adapter.ts`: SIGTERM-to-SIGKILL escalation when closing a wedged
@@ -62,7 +62,6 @@ test("closing a wedged codex subprocess escalates from SIGTERM to SIGKILL", asyn
     const ready = await incoming?.next();
     expect(ready?.done).toBe(false);
     started.connection?.close();
-    closeCodexProcess(child, { killGraceMs: FAST_KILL_GRACE_MS });
     await started.connection?.exited;
     expect(child.signalCode).toBe("SIGKILL");
   } finally {
@@ -99,7 +98,7 @@ test("logs session-map write errors to stderr instead of dropping them silently"
   );
   try {
     const stderrPromise = new Response(bridge.stderr).text();
-    const stdoutLines = linesOfBytes(bytesOfReadable(bridge.stdout));
+    const stdoutLines = linesOfBytes(bridge.stdout);
     bridge.stdin.write(`${JSON.stringify({ type: "user", message: { role: "user", content: "hi" } })}\n`);
     await bridge.stdin.flush();
     await bridge.stdin.end();

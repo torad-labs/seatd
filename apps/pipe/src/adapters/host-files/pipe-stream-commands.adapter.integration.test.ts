@@ -1,27 +1,20 @@
 import { expect, test } from "bun:test";
-import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { PEER_PATH } from "../../drivers/_stdio-peer.adapter.ts";
 import { validTurns } from "../../stream/pipe-live-check.service.ts";
 import { TRANSLATOR_PEER_PATH } from "../../translators/_stdio-translator-peer.adapter.ts";
+import { inFolder } from "./_driven-scene.ts";
+import { ENTRY, env, PEER } from "./_managed-launch.ts";
 import { openPipeJournalReader } from "./pipe-journal-reader.adapter.ts";
 
-const ENTRY = Bun.fileURLToPath(new URL("../../main.ts", import.meta.url));
-const PEER = Bun.fileURLToPath(new URL("../../stream/_managed-peer.adapter.ts", import.meta.url));
 interface Result {
   code: number;
   stdout: string;
   stderr: string;
 }
-function folder(): string {
-  return mkdtempSync(`${realpathSync("/tmp")}/pvc-`);
-}
 
 async function run(root: string, args: readonly string[], input = ""): Promise<Result> {
-  const env: Record<string, string> = {};
-  env.PATH = "/usr/bin:/bin";
-  env.HOME = root;
   const proc = Bun.spawn([process.execPath, ENTRY, ...args], {
-    env,
+    env: { ...env, ...Object.fromEntries([["HOME", root]]) },
     stdin: "pipe",
     stdout: "pipe",
     stderr: "pipe",
@@ -37,8 +30,7 @@ async function run(root: string, args: readonly string[], input = ""): Promise<R
 }
 
 test("normal launches can be found by source after exit, with per-descriptor semantics and verified binding", async () => {
-  const root = folder();
-  try {
+  await inFolder(async (root) => {
     const result = await run(
       root,
       [
@@ -65,14 +57,11 @@ test("normal launches can be found by source after exit, with per-descriptor sem
     const path = `${directory}/identity.json`;
     await Bun.write(path, JSON.stringify({ ...(await Bun.file(path).json()), episode: "other" }));
     expect((await run(root, ["--read-v2", "--source", source])).code).not.toBe(0);
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
+  });
 });
 
 test("native JSON with CRLF is echoed exactly in either native mode", async () => {
-  const root = folder();
-  try {
+  await inFolder(async (root) => {
     const wire = ' { "uuid":"message", "type":"user", "message":{"content":"hi"} }\r\n';
     for (const name of ["desktop", "passthrough"]) {
       const echoed = await run(
@@ -82,14 +71,11 @@ test("native JSON with CRLF is echoed exactly in either native mode", async () =
       );
       expect(echoed, name).toEqual({ code: 0, stdout: wire, stderr: "" });
     }
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
+  });
 });
 
 test("passthrough preserves binary stdout without an adapter", async () => {
-  const root = folder();
-  try {
+  await inFolder(async (root) => {
     const raw = await run(root, [
       "--translator",
       "passthrough",
@@ -100,9 +86,7 @@ test("passthrough preserves binary stdout without an adapter", async () => {
     ]);
     expect(raw.stdout).toBe("\ufffd\u0000x");
     expect(raw.code).toBe(0);
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
+  });
 });
 
 const progress = {
@@ -114,8 +98,7 @@ const progress = {
   actions: {},
 };
 test("declarative profiles journal unchanged output, filter facts, replay and reject missing evidence", async () => {
-  const root = folder();
-  try {
+  await inFolder(async (root) => {
     const profile = `${root}/profile.json`;
     const dir = `${root}/r`;
     const file = `${dir}/journal.ndjson`;
@@ -158,14 +141,11 @@ test("declarative profiles journal unchanged output, filter facts, replay and re
     const replay = await run(root, ["translator", "test", profile, journal]);
     expect(replay.stdout).toBe(captured.stdout);
     expect((await run(root, ["adapter", "test", profile, file])).code).toBe(1);
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
+  });
 });
 
 test("out-of-process adapter and stacked executable translator go through real launcher", async () => {
-  const root = folder();
-  try {
+  await inFolder(async (root) => {
     const path = `${root}/profile.json`;
     await Bun.write(
       path,
@@ -195,14 +175,11 @@ test("out-of-process adapter and stacked executable translator go through real l
     expect(checked.stdout).toContain('"name":"turnEnded"');
     const facts = openPipeJournalReader(`${root}/typed`).reader.after(0);
     expect(facts.filter((frame) => frame.kind === "action")).toHaveLength(1);
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
+  });
 });
 
 test("ACP editor input queued before RPC readiness survives EOF and replay", async () => {
-  const root = folder();
-  try {
+  await inFolder(async (root) => {
     const dir = `${root}/a`;
     const rpc = `${JSON.stringify({
       jsonrpc: "2.0",
@@ -244,14 +221,11 @@ test("ACP editor input queued before RPC readiness survives EOF and replay", asy
     expect(validTurns(live.filter((f) => f.kind !== "fact" || f.fact !== "turnOpened"))).toBe(false);
     const silent = await run(root, ["--check", "--v2", `${root}/b`, "--adapter", "acp", "--", "/bin/true"]);
     expect(silent.code).not.toBe(0);
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
+  });
 });
 
 test("JSONL with a selected field feeds a negotiated declarative translator", async () => {
-  const root = folder();
-  try {
+  await inFolder(async (root) => {
     const path = `${root}/jsonl.json`;
     const catalog = { ...progress, evidenceKinds: ["protocol"] };
     const pipeAdapter = { kind: "jsonl", field: "signal", catalog };
@@ -283,7 +257,5 @@ test("JSONL with a selected field feeds a negotiated declarative translator", as
     ]);
     expect(refused.code).toBe(1);
     expect(refused.stderr).toContain("conversation@1");
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
+  });
 });

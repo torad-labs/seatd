@@ -1,19 +1,20 @@
 import { expect, test } from "bun:test";
-import { controlLine, findControlReply } from "../acp/_acp-fake.ts";
+import { findControlReply } from "../acp/_acp-fake.ts";
 import { waitUntil } from "../acp/_acp-wait.ts";
 import type { JsonRecord } from "../acp/acp.types.ts";
-import { recordField, stringField, wireObject } from "../acp/acp-json.policy.ts";
+import { recordField, stringField } from "../acp/acp-json.policy.ts";
+import { resultsOf } from "./_codex-events-world.ts";
 import { NO_ACTIVE_TURN } from "./_codex-fake-server.ts";
+import { sendNowLine, userLine } from "./_codex-send-now-world.ts";
 import {
   callsOf,
   closeWorld,
+  codexStarts,
   completion,
   firstTurnGiven,
   openStartWorld,
   pressStop,
-  resultsOf,
   type StartWorld,
-  userLine,
 } from "./_codex-turn-start-world.ts";
 
 /*
@@ -22,12 +23,6 @@ import {
  * `turn/started`; the world's Codex refuses it before then, as codex-cli 0.170.0 does. Each row says what the person
  * sees: the result Desktop is given for `u-1`, and whether the stop reached Codex.
  */
-
-/** Codex says `turn/started` for `turnId`, and the session has taken it (its lines are handled in one pass). */
-async function codexStarts(world: StartWorld, turnId: string): Promise<void> {
-  world.codex.startTurn(turnId);
-  await Bun.sleep(0);
-}
 
 /** Codex's `error` notice for `turnId`, after which it does not retry. */
 function errorNotice(turnId: string, message: string): JsonRecord {
@@ -157,17 +152,6 @@ test("a refused Stop cannot override the turn's own completion, failure or error
     ).toEqual([["end_turn", error !== undefined, error ?? ""]]);
   }
 });
-
-function sendNowLine(requestId: string, uuid: string): JsonRecord {
-  return controlLine(
-    requestId,
-    wireObject([
-      ["subtype", "update_queued_message"],
-      ["message_uuid", uuid],
-      ["priority", "now"],
-    ]),
-  );
-}
 
 test("Send now while the running turn is named but not started stops it on turn/started, then runs the message", async () => {
   const world = openStartWorld({ isAnswerHeld: false, onInterrupt: "stops" });

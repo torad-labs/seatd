@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { on, program, reduce } from "@seatd/program/program";
 import { type CheckObjective, compileProgram } from "@seatd/program/reactions";
 import { bootPlainDaemon, plainPlace, removePlace } from "../../daemon/e2e/_plain-daemon.ts";
-import { reactions } from "../src/adapters/sqlite/reactions.sqlite.ts";
+import { ReactionStore } from "../src/adapters/sqlite/reactions.sqlite.ts";
 import { WorkflowStore } from "../src/adapters/sqlite/workflows.sqlite.ts";
 import { admission } from "../src/composition/_inspection.ts";
 import { programHost } from "../src/composition/_interruptible-host.ts";
@@ -10,6 +10,7 @@ import { exchange } from "../src/control/_socket.ts";
 import { client } from "../src/control/client.adapter.ts";
 import { launch } from "../src/run/program.service.ts";
 import type { Request } from "../src/run/reactions.policy.ts";
+import { failed } from "./_batch.ts";
 
 const LIMIT_MS = 30_000;
 const objective: CheckObjective = {
@@ -38,10 +39,6 @@ const plan = compileProgram(
   objective,
 );
 
-function failed(error: unknown): never {
-  throw error;
-}
-
 async function invoke(root: string, ...args: string[]): Promise<unknown> {
   const entry = Bun.fileURLToPath(new URL("../src/main.ts", import.meta.url));
   const result = Bun.spawn([process.execPath, entry, "client", ...args], {
@@ -62,7 +59,7 @@ async function invoke(root: string, ...args: string[]): Promise<unknown> {
 }
 
 test(
-  "the authenticated program host recovers across restart without a second dispatch",
+  "the authenticated program host recovers across restart without a second dispatch and never promotes a nested caller",
   async () => {
     const place = await plainPlace("private");
     let daemon = await bootPlainDaemon(place);
@@ -74,26 +71,25 @@ test(
       await Bun.write(file, JSON.stringify(plan));
       await Bun.write(spec, JSON.stringify(objective));
       const start = ["run", file, "P42", "--spec", spec, "--id", "parcel"];
-      let request: Request;
-      {
-        expect(await exchange(socket, { action: "list", token: daemon.token, role: "guest" })).toMatchObject({
-          ok: false,
-        });
-        expect(
-          await exchange(socket, {
-            action: "run",
-            id: "mismatch",
-            plan,
-            objective: { ...objective, timeoutMs: 1 },
-            token: daemon.token,
-            subject: "P42",
-          }),
-        ).toMatchObject({ ok: false });
-        expect(await invoke(root, "list")).toEqual([]);
-        const reply: { dispatch: Request } = JSON.parse(JSON.stringify(await invoke(root, ...start)));
-        request = reply.dispatch;
-        expect(request.action).toBe("weigh");
-      }
+      expect(await exchange(socket, { action: "list", token: daemon.token, role: "guest" })).toMatchObject({
+        ok: false,
+      });
+      expect(
+        await exchange(socket, {
+          action: "run",
+          id: "mismatch",
+          plan,
+          objective: { ...objective, timeoutMs: 1 },
+          token: daemon.token,
+          subject: "P42",
+        }),
+      ).toMatchObject({ ok: false });
+      expect(await invoke(root, "list")).toEqual([]);
+      const { dispatch: request }: { dispatch: Request } = JSON.parse(
+        JSON.stringify(await invoke(root, ...start)),
+      );
+      expect(request.action).toBe("weigh");
+      await nestedCaller(root, daemon.token);
       await daemon.kill();
       daemon = await bootPlainDaemon(place);
       expect(await invoke(root, ...start)).not.toHaveProperty("dispatch");
@@ -121,7 +117,7 @@ test("a restarted host expires a stranded claim without waiting for another clie
   try {
     await client(["init", "--program-root", root]);
     using store = new WorkflowStore(`${root}/workflows.sqlite`);
-    const journal = reactions(store);
+    const journal = new ReactionStore(store);
     const { binding } = admission;
     const { run } = binding.realm;
     journal.admit(admission, 0);
@@ -158,32 +154,6 @@ async function nestedCaller(root: string, token: string): Promise<void> {
     }
   }
 }
-
-test(
-  "a fresh program service discovers the daemon, keeps its history and never promotes a nested caller",
-  async () => {
-    const place = await plainPlace("private");
-    let daemon = await bootPlainDaemon(place);
-    const { root } = place;
-    try {
-      const file = `${root}/plan.json`;
-      const spec = `${root}/objective.json`;
-      await Bun.write(file, JSON.stringify(plan));
-      await Bun.write(spec, JSON.stringify(objective));
-      const args = ["run", file, "P42", "--spec", spec, "--id", "parcel"];
-      expect(await invoke(root, ...args)).toHaveProperty("dispatch");
-      await nestedCaller(root, daemon.token);
-      await daemon.close();
-      daemon = await bootPlainDaemon(place);
-      expect(await daemon.host.listPrograms()).toEqual(["parcel"]);
-      expect(await invoke(root, ...args)).not.toHaveProperty("dispatch");
-    } finally {
-      await daemon.close();
-      await removePlace(place);
-    }
-  },
-  LIMIT_MS,
-);
 
 async function largeReceipt(root: string, token: string): Promise<void> {
   const path = `${root}/seatd.sock`;
@@ -252,7 +222,7 @@ test(
       );
       {
         using store = new WorkflowStore(`${root}/workflows.sqlite`);
-        const journal = reactions(store);
+        const journal = new ReactionStore(store);
         const launchId = crypto.randomUUID();
         journal.admit(launch({ run: "broken", plan: broken, input: "not a number" }, launchId), Date.now());
         journal.admit(launch({ run: "next", plan, input: "next parcel" }, crypto.randomUUID()), Date.now());

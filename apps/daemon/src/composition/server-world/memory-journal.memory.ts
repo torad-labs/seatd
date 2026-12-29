@@ -1,3 +1,4 @@
+import type { ManualClock } from "@seatd/host/manual-clock.memory";
 import type { MemoryCheckpoints } from "#features/seats/seat-storage.memory.ts";
 import { createJournalRepositoryMemory } from "#kernel/journal.repository.memory.ts";
 import type {
@@ -6,7 +7,6 @@ import type {
   JournalSeq,
   StoredJournalEntry,
 } from "#kernel/journal.repository.ts";
-import type { ManualClock } from "#kernel/manual-clock.memory.ts";
 
 /** The journal on disk, with a switch that refuses appends like storage that went away. */
 export interface MemoryJournal extends JournalRepository, MemoryCheckpoints {
@@ -18,16 +18,13 @@ export interface MemoryJournal extends JournalRepository, MemoryCheckpoints {
 export function createMemoryJournal(clock: ManualClock): MemoryJournal {
   const inner = createJournalRepositoryMemory({ now: () => clock.now() });
   const journal: MemoryJournal = {
+    ...inner,
     append(entry: JournalEntry): JournalSeq {
       if (journal.isRefusingAppends) {
         throw new Error("memory: the journal refuses appends");
       }
       return inner.append(entry);
     },
-    since: (seq: JournalSeq, limit: number) => inner.since(seq, limit),
-    prune: inner.prune,
-    all: () => inner.all(),
-    checkpoint: () => inner.checkpoint(),
     isRefusingAppends: false,
   };
   return journal;

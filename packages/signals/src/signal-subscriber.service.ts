@@ -1,3 +1,4 @@
+import { isObject } from "@seatd/protocol/pipe-interfaces-catalog";
 import { type BoundPlan, subscriptionsFor } from "./signal-bindings.policy.ts";
 import { readIntegerIn } from "./signal-rules.policy.ts";
 import type {
@@ -108,15 +109,11 @@ interface ProgramReader {
   call(action: string, fields: Record<string, string | number>): Promise<unknown>;
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
 function isEndpoint(value: unknown): boolean {
   return (
     value === undefined ||
-    (isRecord(value) &&
-      isRecord(value.template) &&
+    (isObject(value) &&
+      isObject(value.template) &&
       typeof value.template.id === "string" &&
       (value.signals === undefined || Array.isArray(value.signals)))
   );
@@ -125,12 +122,12 @@ function isEndpoint(value: unknown): boolean {
 // The binding parser validates the signal declarations when the reader follows the plan.
 function isPlan(value: unknown): value is BoundPlan {
   return (
-    isRecord(value) &&
+    isObject(value) &&
     isEndpoint(value.endpoint) &&
     (value.caps === undefined ||
       (Array.isArray(value.caps) &&
         value.caps.every(
-          (cap: unknown) => isRecord(cap) && typeof cap.id === "string" && isEndpoint(cap.endpoint),
+          (cap: unknown) => isObject(cap) && typeof cap.id === "string" && isEndpoint(cap.endpoint),
         )))
   );
 }
@@ -138,9 +135,9 @@ function isPlan(value: unknown): value is BoundPlan {
 function admittedPlan(snapshot: unknown): BoundPlan {
   if (
     !(
-      isRecord(snapshot) &&
-      isRecord(snapshot.history) &&
-      isRecord(snapshot.history.admission) &&
+      isObject(snapshot) &&
+      isObject(snapshot.history) &&
+      isObject(snapshot.history.admission) &&
       isPlan(snapshot.history.admission.plan)
     )
   ) {
@@ -151,13 +148,13 @@ function admittedPlan(snapshot: unknown): BoundPlan {
 
 function isDeltaPage(value: unknown): value is TapDeltaPage {
   return (
-    isRecord(value) &&
+    isObject(value) &&
     typeof value.acknowledged === "number" &&
     typeof value.head === "number" &&
     typeof value.through === "number" &&
     Array.isArray(value.deltas) &&
     (value.gap === undefined ||
-      (isRecord(value.gap) && typeof value.gap.from === "number" && typeof value.gap.through === "number"))
+      (isObject(value.gap) && typeof value.gap.from === "number" && typeof value.gap.through === "number"))
   );
 }
 
@@ -184,7 +181,7 @@ async function observeProgram(
     },
     async ack({ run, subscriber, revision, through }: TapAckRequest): Promise<{ acknowledged: number }> {
       const reply = await programs.call("ack", { id: run, subscriber, revision, through });
-      if (!isRecord(reply) || typeof reply.acknowledged !== "number") {
+      if (!isObject(reply) || typeof reply.acknowledged !== "number") {
         throw new Error("Expected a program acknowledgement");
       }
       return { acknowledged: reply.acknowledged };

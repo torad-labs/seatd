@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { PASTE_CONFIRM_WINDOW_MS } from "#features/messaging/delivery.policy.ts";
-import { builderA, type DurabilityDaemons, ONE_SECOND_MS } from "./_durability-world.ts";
+import { type DurabilityDaemons, ONE_SECOND_MS } from "./_durability-world.ts";
+import { builderA } from "./_messaging-outbox.ts";
 import { accepted } from "./_messaging-world.ts";
 
 /** The "continue" messages confirmed in the first session's file before the one the tests look at. */

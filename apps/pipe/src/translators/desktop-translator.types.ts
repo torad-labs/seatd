@@ -5,7 +5,6 @@ import type { JsonRecord, TurnUsage } from "../acp/acp.types.ts";
 import type { CardOwner } from "../acp/acp-card-decision.policy.ts";
 import type { SessionRequest } from "../acp/acp-record-actions.policy.ts";
 import type { TaskRowCalls } from "./desktop-task-row-call.policy.ts";
-import type { DesktopClearRequest } from "./desktop-translator.policy.ts";
 import type { DesktopMessages } from "./desktop-translator-messages.service.ts";
 import type { DesktopTaskRecord } from "./desktop-translator-tasks.policy.ts";
 import type { TranslatorSessionContext } from "./pipe-translator.port.ts";
@@ -16,8 +15,6 @@ interface DesktopTranslatorOptions {
   readonly model?: string;
   readonly effort?: string;
   readonly permissionMode?: string;
-  readonly contextWindow?: number;
-  timestamp?(): string;
   uuid?(): string;
 }
 
@@ -84,7 +81,7 @@ type DesktopSetting = "set_model" | "set_effort" | "set_mode";
 
 interface PendingControl {
   readonly requestId: string;
-  readonly subtype: DesktopSetting | "clear" | "stop_task" | SessionRequest;
+  readonly subtype: DesktopSetting | "stop_task" | SessionRequest;
   readonly requestedValue?: string;
   readonly isUnsupported?: boolean;
 }
@@ -112,9 +109,6 @@ interface DesktopHost {
   /** For each open task row that was left of a drawn tool call, that call (`desktop-task-row-call.policy.ts`). */
   readonly taskCalls: TaskRowCalls;
   readonly pendingControls: Map<string, PendingControl>;
-  pendingClear: DesktopClearRequest | undefined;
-  /** Clears asked while that one is under way, which it answers too. */
-  readonly joinedClears: DesktopClearRequest[];
   activeTurn: OpenTurn | undefined;
   /** A hook's own answer, never a turn or delivery to the program. */
   hookReply?:

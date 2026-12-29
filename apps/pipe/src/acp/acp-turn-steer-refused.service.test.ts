@@ -3,18 +3,18 @@ import type { FakeAgy } from "./_acp-fake-connection.ts";
 import { startReadScene } from "./_acp-steer-read-scene.ts";
 import {
   agyReads,
-  countOf,
   createSteerableAgy,
   isReplayOf,
-  PEER_ORIGIN,
+  peerLine,
   promptCalls,
+  pushPeer,
   readStepOf,
   type SteerWorld,
   startTurn,
   UNSTEERED_WAIT_MS,
 } from "./_acp-steer-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
-import type { AgentAnswer, JsonRecord } from "./acp.types.ts";
+import type { AgentAnswer } from "./acp.types.ts";
 
 /*
  * A peer message steered into a running turn that then ends badly: `agy` fails it, is stopped, or is lost. Its sender
@@ -41,15 +41,7 @@ function givenInOrder(agy: FakeAgy): readonly string[] {
 }
 
 function failedTurns(world: SteerWorld): number {
-  return countOf(world.harness.emitted, (line) => line.type === "result" && line.is_error === true);
-}
-
-function peerLine(uuid: string, content: string): JsonRecord {
-  return { type: "user", uuid, origin: PEER_ORIGIN, message: { role: "user", content } };
-}
-
-function pushPeer(world: SteerWorld, uuid: string, content: string): void {
-  world.stdin.push(peerLine(uuid, content));
+  return world.harness.emitted.filter((line) => line.type === "result" && line.is_error === true).length;
 }
 
 /** A turn is running, and a peer message was given to `agy` in it. */
@@ -67,7 +59,7 @@ async function peerSteer(): Promise<{
 
 /** The turn has its result, and anything that went back to the queue has had the time to run. */
 async function closeAfterTheTurn(world: SteerWorld): Promise<void> {
-  await waitUntil(() => countOf(world.harness.emitted, (line) => line.type === "result") >= 1);
+  await waitUntil(() => world.harness.emitted.some((line) => line.type === "result"));
   await Bun.sleep(UNSTEERED_WAIT_MS);
   world.stdin.end();
   await world.running;
@@ -87,7 +79,7 @@ test("a peer message agy read, in a step the bridge had looked at or not, is giv
 
     expect(timesGiven(world.agy, "First peer"), label).toBe(1);
     expect(failedTurns(world), label).toBe(1);
-    expect(countOf(world.harness.emitted, isReplayOf("t-1")), label).toBe(1);
+    expect(world.harness.emitted.filter(isReplayOf("t-1")).length, label).toBe(1);
   }
 });
 
@@ -101,8 +93,8 @@ test("of two peer messages in a turn that fails, only the one agy had not read i
 
   expect(givenInOrder(world.agy)).toEqual(["First peer", "Second peer", "Second peer"]);
   expect(failedTurns(world)).toBe(1);
-  expect(countOf(world.harness.emitted, isReplayOf("t-1"))).toBe(1);
-  expect(countOf(world.harness.emitted, isReplayOf("t-2"))).toBe(1);
+  expect(world.harness.emitted.filter(isReplayOf("t-1")).length).toBe(1);
+  expect(world.harness.emitted.filter(isReplayOf("t-2")).length).toBe(1);
 });
 
 test("a peer message agy had not read when the person pressed Stop is given again", async () => {
@@ -146,7 +138,7 @@ test("a peer message a failed turn left unread is still run when Desktop closes 
   await world.running;
 
   expect(timesGiven(world.agy, "First peer")).toBe(SECOND);
-  expect(countOf(world.harness.emitted, (line) => line.type === "result")).toBe(SECOND);
+  expect(world.harness.emitted.filter((line) => line.type === "result").length).toBe(SECOND);
 });
 
 test("a peer message a failed turn left unread is given again ahead of one waiting for the turn to end, and shown only once", async () => {
@@ -160,5 +152,5 @@ test("a peer message a failed turn left unread is given again ahead of one waiti
 
   expect(givenInOrder(world.agy)).toEqual(["First peer", "First peer", "Second peer"]);
   expect(failedTurns(world)).toBe(1);
-  expect(countOf(world.harness.emitted, isReplayOf("t-1"))).toBe(1);
+  expect(world.harness.emitted.filter(isReplayOf("t-1")).length).toBe(1);
 });

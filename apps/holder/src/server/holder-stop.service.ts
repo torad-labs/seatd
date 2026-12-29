@@ -1,10 +1,10 @@
+import type { Clock } from "@seatd/host/clock.port";
+import type { Logger } from "@seatd/host/logger.port";
 import type { TerminalTable } from "#features/terminals/terminal-table.service.ts";
-import type { Clock } from "#kernel/clock.port.ts";
-import type { Logger } from "#kernel/logger.port.ts";
 import type { HolderServer } from "./holder-server.service.ts";
 
 /*
- * The holder's stop (doc 20 section 3): it tells its controller `stopping`, closes every terminal, which sends each
+ * The holder's stop: it tells its controller `stopping`, closes every terminal, which sends each
  * process SIGHUP as a real terminal's close does, reports each exit as it comes, and sends SIGKILL to what is left
  * after 10 s. The controller then gets what is still queued for it, for a bounded time, and every connection ends.
  */

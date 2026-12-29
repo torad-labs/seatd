@@ -1,6 +1,7 @@
 import { type Fields, optional, readFields, readText } from "@seatd/pipe-plan/profile-fields";
 import type { InputBox, PasteFold, VisibleRows } from "#kernel/input-box.ts";
 import { err, ok, type Result } from "#kernel/result.ts";
+import { readCount } from "./configured-profile-fields.policy.ts";
 import { readPattern } from "./configured-profile-sections.policy.ts";
 import { INPUT_BOX_KEYS, PASTE_FOLD_KEYS, VISIBLE_ROWS_KEYS } from "./profile-keys.policy.ts";
 
@@ -64,36 +65,28 @@ function readInputDecorations(
   });
 }
 
-function readCount(raw: unknown, at: string, least: number): Result<number, string> {
-  if (typeof raw !== "number" || !Number.isSafeInteger(raw) || raw < least) {
-    let kind = "a non-negative safe integer";
-    if (least > 0) {
-      kind = "a positive safe integer";
-    }
-    return err(`${at} must be ${kind}`);
-  }
-  return ok(raw);
-}
-
 /** All four numbers, or none: a half-given rule would cut by a number nobody chose. */
 function readPasteFold(raw: unknown): Result<PasteFold, string> {
   const fields = readFields(raw, { at: "inputBox.pasteFold", keys: PASTE_FOLD_KEYS });
   if (!fields.ok) {
     return fields;
   }
-  const maxChars = readCount(fields.value.maxChars, "inputBox.pasteFold.maxChars", 1);
+  const maxChars = readCount(fields.value.maxChars, { at: "inputBox.pasteFold.maxChars", least: 1 });
   if (!maxChars.ok) {
     return maxChars;
   }
-  const maxNewlines = readCount(fields.value.maxNewlines, "inputBox.pasteFold.maxNewlines", 0);
+  const maxNewlines = readCount(fields.value.maxNewlines, { at: "inputBox.pasteFold.maxNewlines", least: 0 });
   if (!maxNewlines.ok) {
     return maxNewlines;
   }
-  const reservedRows = readCount(fields.value.reservedRows, "inputBox.pasteFold.reservedRows", 0);
+  const reservedRows = readCount(fields.value.reservedRows, {
+    at: "inputBox.pasteFold.reservedRows",
+    least: 0,
+  });
   if (!reservedRows.ok) {
     return reservedRows;
   }
-  const settleMs = readCount(fields.value.settleMs, "inputBox.pasteFold.settleMs", 0);
+  const settleMs = readCount(fields.value.settleMs, { at: "inputBox.pasteFold.settleMs", least: 0 });
   if (!settleMs.ok) {
     return settleMs;
   }
@@ -111,15 +104,21 @@ function readVisibleRows(raw: unknown): Result<VisibleRows, string> {
   if (!fields.ok) {
     return fields;
   }
-  const minRows = readCount(fields.value.minRows, "inputBox.visibleRows.minRows", 1);
+  const minRows = readCount(fields.value.minRows, { at: "inputBox.visibleRows.minRows", least: 1 });
   if (!minRows.ok) {
     return minRows;
   }
-  const screenDivisor = readCount(fields.value.screenDivisor, "inputBox.visibleRows.screenDivisor", 1);
+  const screenDivisor = readCount(fields.value.screenDivisor, {
+    at: "inputBox.visibleRows.screenDivisor",
+    least: 1,
+  });
   if (!screenDivisor.ok) {
     return screenDivisor;
   }
-  const reservedRows = readCount(fields.value.reservedRows, "inputBox.visibleRows.reservedRows", 0);
+  const reservedRows = readCount(fields.value.reservedRows, {
+    at: "inputBox.visibleRows.reservedRows",
+    least: 0,
+  });
   if (!reservedRows.ok) {
     return reservedRows;
   }
@@ -204,9 +203,9 @@ export function readInputBox(raw: unknown): Result<InputBox, string> {
   if (prompt.value.trim() !== prompt.value) {
     return err("inputBox.prompt must not start or end with a space");
   }
-  const indent = box.indent ?? 0;
-  if (typeof indent !== "number" || !Number.isSafeInteger(indent) || indent < 0) {
-    return err("inputBox.indent must be a non-negative safe integer");
+  const indent = readCount(box.indent ?? 0, { at: "inputBox.indent", least: 0 });
+  if (!indent.ok) {
+    return indent;
   }
   const decorations = readInputDecorations(box);
   if (!decorations.ok) {
@@ -227,7 +226,7 @@ export function readInputBox(raw: unknown): Result<InputBox, string> {
   return ok({
     ruleGlyph: rule.value,
     prompt: prompt.value,
-    indent,
+    indent: indent.value,
     pasteFold: pasteFold.value,
     visibleRows: visibleRows.value,
     ...entry.value,

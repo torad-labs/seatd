@@ -1,4 +1,4 @@
-import { absolutePathOf } from "../acp/acp-skill-roots.policy.ts";
+import { logicalPathOf } from "../acp/acp-memory.policy.ts";
 import {
   makeFolderSync,
   makePrivateFolderSync,
@@ -19,7 +19,7 @@ import type { CheckOutcome, CheckRecord, CheckTrigger, ConversationMark } from "
 import type { ReportFacts } from "./check-report.policy.ts";
 import type { QuestionId, QuestionResult } from "./check-result.types.ts";
 import { type RunResult, runScenarios } from "./check-run.service.ts";
-import { type RunningSession, startSession } from "./check-session.adapter.ts";
+import { startSession } from "./check-session.adapter.ts";
 import { sweepGoneRuns } from "./check-sweep.adapter.ts";
 
 /*
@@ -60,8 +60,11 @@ async function folderFor(run: OneRun, runId: string): Promise<string> {
     return makePrivateFolderSync(parent, "seatd-check-");
   }
   // The run's processes start in another folder, where a relative one would name another place.
-  const kept = absolutePathOf(run.keep, process.cwd());
-  const folder = `${kept}/${run.check.harness}-${new Date().toISOString().replaceAll(":", "-")}-${runId}`;
+  let kept = run.keep;
+  if (!kept.startsWith("/")) {
+    kept = `${process.cwd()}/${kept}`;
+  }
+  const folder = `${logicalPathOf(kept)}/${run.check.harness}-${new Date().toISOString().replaceAll(":", "-")}-${runId}`;
   makeFolderSync(folder);
   return folder;
 }
@@ -96,20 +99,17 @@ function recordOf(
   };
 }
 
-const NOT_BEGUN: RunResult = { questions: [], notRun: "the run ended before it began", runs: [] };
-const INTERRUPTED: RunResult = { questions: [], notRun: "a stop signal ended the run", runs: [] };
+const NOTHING_ASKED: Pick<RunResult, "questions" | "runs"> = { questions: [], runs: [] };
+const INTERRUPTED: RunResult = { ...NOTHING_ASKED, notRun: "a stop signal ended the run" };
 
 /** What a run's record is written from, besides how it ended. */
 interface RecordInput {
   readonly folder: string;
-  readonly session: Pick<RunningSession, "conversation">;
   /** What the agent says its version is. */
   readonly version: string | undefined;
   readonly at: Date;
 }
 
-/** What a run that a stop signal ended before its session started knows of the agent: nothing. */
-const NO_SESSION: RecordInput["session"] = { conversation: () => undefined };
 const NOTHING_ENDED: Ended = { left: [], conversation: undefined };
 
 /** Writes the run's kept runs and its record, and answers what the report says. */
@@ -121,7 +121,7 @@ function recordRun(
     readonly isInterrupted: boolean;
   },
 ): ReportFacts {
-  const { result, ended, session } = input;
+  const { result, ended } = input;
   const record = recordOf(run, {
     result,
     version: input.version,
@@ -137,7 +137,6 @@ function recordRun(
   }
   return {
     record,
-    conversation: session.conversation(),
     questions: result.questions,
     left: ended.left,
     recordFile,
@@ -187,7 +186,6 @@ async function runOne(
     }
     return recordRun(run, {
       folder,
-      session: NO_SESSION,
       version,
       at,
       result: INTERRUPTED,
@@ -216,12 +214,13 @@ async function runOne(
       names: scenariosAsked(run.only),
       runId: `sc-${runId}`,
       newId: () => crypto.randomUUID(),
-    }).catch((error: unknown): RunResult => ({ ...NOT_BEGUN, notRun: `the run failed: ${String(error)}` })),
+    }).catch(
+      (error: unknown): RunResult => ({ ...NOTHING_ASKED, notRun: `the run failed: ${String(error)}` }),
+    ),
     signals.first.then((): RunResult => INTERRUPTED),
   ]);
   const ended = await Promise.race([ender.end(), signals.second.then((): Ended => ender.force())]);
-  return recordRun(run, { folder, session, version, at, result, ended, isInterrupted: signals.isStopped() });
+  return recordRun(run, { folder, version, at, result, ended, isInterrupted: signals.isStopped() });
 }
 
-export type { OneRun };
 export { runOne };

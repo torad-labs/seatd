@@ -19,11 +19,10 @@ import { fakeStartMark, MARK_ARGV } from "./_pipe-start-mark.ts";
 import { runPipe } from "./pipe-run.service.ts";
 
 /*
- * `seatd-pipe` and the seat's containment (32-pipe-seats.md section 2, .dev/plans/macos-support milestone 07): a
- * program started through a wrapper is given its caller's input only once the host's membership places it in its
- * containment, and a wrapper that failed is told from a program that ended; a program started with no wrapper is in
- * its containment from its first instruction, so nothing waits and its exit is its own; and a signal's exit is the
- * host's number for it.
+ * `seatd-pipe` and the seat's containment: a program started through a wrapper is given its caller's input only once
+ * the host's membership places it in its containment, and a wrapper that failed is told from a program that ended; a
+ * program started with no wrapper is in its containment from its first instruction, so nothing waits and its exit is
+ * its own; and a signal's exit is the host's number for it.
  */
 
 /** What a wrapper exits with when it could not make the containment, as `systemd-run` does. */
@@ -51,11 +50,7 @@ const UNWRAPPED_PLAN: JsonValue = {
   },
 };
 /** Exits a program may meet at once: success, the code a wrapper fails with, and the program's own. */
-const AT_ONCE_EXITS: readonly { readonly code: number }[] = [
-  { code: 0 },
-  { code: SCOPE_FAILED_EXIT },
-  { code: PROGRAM_EXIT },
-];
+const AT_ONCE_EXITS: readonly number[] = [0, SCOPE_FAILED_EXIT, PROGRAM_EXIT];
 
 // The host package verifies the full tables against the OS. Exercise the launcher's exit and report
 // with a differently numbered signal, a Linux alias and a macOS-only signal.
@@ -141,7 +136,7 @@ describe("a program started through a wrapper and never seen in its containment"
 
 test("an immediate exit is final for both a marked and an unwrapped program, but only the latter reports started", async () => {
   const plain = [PROGRAM, ...PROGRAM_ARGS];
-  for (const { code } of AT_ONCE_EXITS) {
+  for (const code of AT_ONCE_EXITS) {
     const label = `exit ${code}`;
     const mark = fakeStartMark("left");
     for (const [script, settings, argv] of [

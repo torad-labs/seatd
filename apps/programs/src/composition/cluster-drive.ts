@@ -1,13 +1,14 @@
 import type { Lifetime } from "../adapters/sqlite/endpoints.sqlite.ts";
 import { drainClusterFinalizers, fenceSupersededEpoch } from "../run/cluster-lifecycle.service.ts";
 import { clusterChecker, openClusterCapabilities } from "../run/cluster-runtime.service.ts";
-import type { Live } from "../run/endpoint.adapter.ts";
 import { nextEvidence } from "../run/evidence.policy.ts";
+import type { Live } from "../run/lifetime.types.ts";
 import type { Cut } from "../run/reactions.policy.ts";
 import { progress } from "../run/reactions.service.ts";
+import { clusterContext } from "./displaced-requests.ts";
 import { callerTurn } from "./managed-caller.ts";
 import type { ContinueRun } from "./run-host.types.ts";
-import { clusterContext, currentRow, type SettlementContext, waitClusterFrontier } from "./run-settlement.ts";
+import { currentRow, type SettlementContext, waitClusterFrontier } from "./run-settlement.ts";
 import { guardedJournal } from "./run-single.ts";
 
 interface Context extends SettlementContext {
@@ -63,12 +64,7 @@ async function drainEpoch(
   { cut, signal, primary }: { cut: Cut; signal: AbortSignal; primary: Live },
 ): Promise<Lifetime> {
   const clusterCtx = clusterContext(ctx, signal);
-  const fenced = fenceSupersededEpoch(ctx.rows.broker, row, cut);
-  let activeRow = row;
-  if (fenced.epoch !== (row.activeEpoch ?? 1)) {
-    activeRow = { ...row, activeEpoch: fenced.epoch, ...(fenced.capLives && { capLives: fenced.capLives }) };
-    ctx.rows.save(activeRow);
-  }
+  const activeRow = fenceSupersededEpoch(ctx.rows, row, cut);
   if (cut.phase !== "closed" && (cut.finalizers ?? []).some((entry) => entry.status === "draining")) {
     await drainClusterFinalizers(clusterCtx, activeRow, {
       journal: guardedJournal(ctx.journal, signal),

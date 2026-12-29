@@ -5,11 +5,12 @@ import type { StatusResult } from "@seatd/protocol/verb-results-status";
 import { SEAT_READER_FLAG } from "#adapters/transcripts/seat-reader-child.adapter.ts";
 import { type HolderActivityRig, holderActivityRig, until, unwrap } from "./_holder-activity-rig.ts";
 import { childrenWithArgument } from "./_process-reads.ts";
+import { signalIfThere } from "./_real-holder.ts";
 
 /*
- * Reading what the seats do never holds the daemon's main loop (10-hot-path-and-performance.md, Reading the seats). One
- * isolated daemon runs a dozen seats with a small tree of processes each, one that prints, and a shell at its prompt. It
- * reads every seat through its seat reader, a child process: holding that still stands for files that never answer.
+ * Reading what the seats do never holds the daemon's main loop. One isolated daemon runs a dozen seats with a small
+ * tree of processes each, one that prints, and a shell at its prompt. It reads every seat through its seat reader, a
+ * child process: holding that still stands for files that never answer.
  */
 
 const TREE_SEATS = 12;
@@ -116,20 +117,6 @@ function roundOfCalls(callers: Callers, round: number): Promise<(readonly [strin
     answerMs(() => callers.printer.status("printer")).then((ms) => ["status", ms] as const),
     answerMs(() => callers.tree.status(tree)).then((ms) => ["status", ms] as const),
   ]);
-}
-
-/** Lets a held reader go on, if the daemon has not ended it already. */
-function resume(pid: number | undefined): void {
-  if (pid === undefined) {
-    return;
-  }
-  try {
-    process.kill(pid, "SIGCONT");
-  } catch (error: unknown) {
-    if (!(error instanceof Error && "code" in error && error.code === "ESRCH")) {
-      throw error;
-    }
-  }
 }
 
 function stateOf(result: StatusResult): string | undefined {
@@ -263,9 +250,11 @@ test(
       tree: await anotherClient(),
     };
     const held = await seatReaderPid();
-    expect(held).toBeDefined();
+    if (held === undefined) {
+      throw new Error("the daemon runs no seat reader");
+    }
     const heldAt = Date.now();
-    process.kill(held ?? 0, "SIGSTOP");
+    process.kill(held, "SIGSTOP");
     const slowest: Record<string, number> = { whoami: 0, list: 0, status: 0 };
     try {
       for (let round = 0; Date.now() - heldAt < HELD_MS; round += 1) {
@@ -275,7 +264,8 @@ test(
         await Bun.sleep(MS_PER_S / HALF);
       }
     } finally {
-      resume(held);
+      // The daemon may have ended the held reader already.
+      signalIfThere(held, "SIGCONT");
       for (const caller of Object.values(callers)) {
         caller.close();
       }

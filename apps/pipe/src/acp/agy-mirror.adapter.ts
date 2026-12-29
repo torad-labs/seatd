@@ -3,17 +3,14 @@ import {
   agySummariesPath,
   type TranscriptWatch,
 } from "../adapters/agy-state/agy-state.adapter.ts";
-import {
-  readAgyConversationSummaries,
-  readAgyConversationSummariesOrThrow,
-} from "../adapters/agy-state/agy-summaries.sqlite.ts";
+import { readAgyConversationSummaries } from "../adapters/agy-state/agy-summaries.sqlite.ts";
 import { appendFileTextSync } from "../adapters/host-files/append-file.adapter.ts";
 import { type FileWatchHandle, watchDirectoryFile } from "../adapters/host-files/file-watch.adapter.ts";
 import { realPathOf } from "../adapters/host-files/real-path.adapter.ts";
 import { replacePrivateFileSync } from "../adapters/host-files/replace-file.adapter.ts";
 import type { AcpSessionMapping } from "./acp.types.ts";
 import { createTranslatorAgyState } from "./acp-agy-state.adapter.ts";
-import { claudeProjectFolderOf, DEFAULT_VERSION } from "./acp-args.policy.ts";
+import { claudeProjectFolderOf, DEFAULT_VERSION, safeIdOf } from "./acp-args.policy.ts";
 import {
   claudeConfigDirOf,
   claudeSessionsDirOf,
@@ -37,14 +34,9 @@ import { isMirroredWorkspace } from "./agy-mirror-workspace.adapter.ts";
  * O_APPEND into the shared `~/.claude/projects/<slug>/<id>.jsonl` + `acp-map-<id>.json` tree.
  */
 
-const SAFE_ID_PATTERN = /[^a-zA-Z0-9._-]/gu;
 const CURSOR_PREFIX = "agy-mirror-";
 const NEWLINE_BYTE = 0x0a;
 const decoder = new TextDecoder();
-
-function safeIdOf(id: string): string {
-  return id.replace(SAFE_ID_PATTERN, "_");
-}
 
 function logWarning(message: string): void {
   process.stderr.write(`[seatd-pipe --sync-agy] ${message}\n`);
@@ -226,7 +218,7 @@ async function watchSummariesOf(
 
 /**
  * `agy`'s summaries database and each conversation's transcript, watched where the host's watches tell of a write
- * inside a file (`canSeeWrites`, from `composition/platform.ts`); elsewhere the mirror keeps its old clock.
+ * inside a file (`canSeeWrites`, from `composition/platform.ts`); elsewhere the mirror looks every five seconds.
  */
 function mirrorWatchEdges(
   home: string | undefined,
@@ -256,14 +248,8 @@ async function runSyncAgy(argv: readonly string[], host: { readonly canSeeWrites
   }
   const agy = createTranslatorAgyState(Bun.env.HOME);
   const waker = createWaker();
-  // A failed read throws here, so the watch retries soon and prunes nothing, rather than taking it for no sessions.
-  const watchedDeps: AgyMirrorDeps = {
-    ...deps,
-    listConversations: async () =>
-      readAgyConversationSummariesOrThrow(await agySummariesPath(Bun.env.HOME, realPathOf)),
-  };
   const watch = createMirrorWatch(
-    watchedDeps,
+    deps,
     mirrorWatchEdges(Bun.env.HOME, { agy, canSeeWrites: host.canSeeWrites }),
     waker.wake,
   );

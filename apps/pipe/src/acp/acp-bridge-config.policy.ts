@@ -1,4 +1,6 @@
+import { expandHomePath } from "@seatd/pipe-plan/model-switch";
 import { MODEL_PREFIX } from "./acp-args.policy.ts";
+import { lastNonBlank, STAND_IN_FLAG } from "./acp-claude-flags.policy.ts";
 import { LAUNCHER_FLAGS, type LauncherSaid, launcherSaidOf } from "./acp-launcher-identity.policy.ts";
 import type { PeerSocketMode } from "./acp-peer-record.policy.ts";
 
@@ -11,9 +13,6 @@ import type { PeerSocketMode } from "./acp-peer-record.policy.ts";
 const DEFAULT_AGY_BINARY = "agy";
 const DEFAULT_CODEX_BINARY = "codex";
 const DEFAULT_CODEX_PREFIX = "claude-oai--";
-const HOME_PREFIX = "~/";
-const TRAILING_SLASHES = /\/+$/u;
-const STANDS_IN_FOR = "--stands-in-for";
 /**
  * Where agy compacts on its own: in 15 compactions across 8 real transcripts the last call before agy's `CHECKPOINT`
  * held 488,933 to 511,468 tokens, and agy 1.5.15's checkpointer defaults to `max_token_limit: "512000"`.
@@ -81,15 +80,16 @@ interface CodexBridgeConfig {
   readonly restArgv: readonly string[];
 }
 
-function expandHomePath(raw: string, homeDir: string | undefined): string {
-  if (!raw.startsWith(HOME_PREFIX) || homeDir === undefined || homeDir.length === 0) {
+/** With no home folder known, `raw` stays as written: `~/bin/agy` must not become `/bin/agy`, another program. */
+function pathUnderHome(raw: string, homeDir: string | undefined): string {
+  if (homeDir === undefined || homeDir.length === 0) {
     return raw;
   }
-  return `${homeDir.replace(TRAILING_SLASHES, "")}/${raw.slice(HOME_PREFIX.length)}`;
+  return expandHomePath(raw, homeDir);
 }
 
 function isStandInFlag(arg: string | undefined): boolean {
-  return arg === STANDS_IN_FOR || arg?.startsWith(`${STANDS_IN_FOR}=`) === true;
+  return arg === STAND_IN_FLAG || arg?.startsWith(`${STAND_IN_FLAG}=`) === true;
 }
 
 /** True for the argv token from which the original program's arguments begin and bridge flags stop. */
@@ -143,23 +143,16 @@ function extractBridgeFlags(
   return { values, restArgv, boundary: argv[index] };
 }
 
-function lastNonEmpty(list: readonly string[] | undefined): string | undefined {
-  const last = list?.at(-1);
-  if (last === undefined || last.trim().length === 0) {
-    return undefined;
-  }
-  return last;
-}
-
-function mcpSharePathOf(
+function pathGivenTo(
+  flag: string,
   values: ReadonlyMap<string, string[]>,
   homeDir: string | undefined,
 ): string | undefined {
-  const raw = lastNonEmpty(values.get("--agy-mcp-share"));
+  const raw = lastNonBlank(values.get(flag));
   if (raw === undefined) {
     return undefined;
   }
-  return expandHomePath(raw, homeDir);
+  return pathUnderHome(raw, homeDir);
 }
 
 function peerSocketModeOf(values: ReadonlyMap<string, string[]>): PeerSocketMode | undefined {
@@ -182,7 +175,7 @@ function isRecordedBy(values: ReadonlyMap<string, readonly string[]>): boolean {
 }
 
 function compactAtOf(values: ReadonlyMap<string, string[]>): number | undefined {
-  const raw = lastNonEmpty(values.get("--agy-compact-at"))?.trim();
+  const raw = lastNonBlank(values.get("--agy-compact-at"))?.trim();
   let tokens = DEFAULT_AGY_COMPACT_AT;
   if (raw !== undefined && WHOLE_TOKENS.test(raw)) {
     tokens = Number(raw);
@@ -198,28 +191,23 @@ function compactAtOf(values: ReadonlyMap<string, string[]>): number | undefined 
  * `--agy-schedule-owner=agy` leaves them to it.
  */
 function isScheduleOwnerBy(values: ReadonlyMap<string, readonly string[]>): boolean {
-  return lastNonEmpty(values.get("--agy-schedule-owner")) !== "agy";
+  return lastNonBlank(values.get("--agy-schedule-owner")) !== "agy";
 }
 
 function parseAcpBridgeConfig(argv: readonly string[], homeDir?: string | undefined): AcpBridgeConfig {
   const { values, restArgv, boundary } = extractBridgeFlags(argv, AGY_FLAGS);
-  const configPath = lastNonEmpty(values.get("--agy-own-mcp-config"));
-  let ownMcpConfigPath: string | undefined;
-  if (configPath !== undefined) {
-    ownMcpConfigPath = expandHomePath(configPath, homeDir);
-  }
   return {
-    prefix: lastNonEmpty(values.get("--agy-prefix")) ?? MODEL_PREFIX,
-    binary: expandHomePath(lastNonEmpty(values.get(AGY_BIN)) ?? DEFAULT_AGY_BINARY, homeDir),
+    prefix: lastNonBlank(values.get("--agy-prefix")) ?? MODEL_PREFIX,
+    binary: pathUnderHome(lastNonBlank(values.get(AGY_BIN)) ?? DEFAULT_AGY_BINARY, homeDir),
     ...(isScheduleOwnerBy(values) && { isScheduleOwner: true }),
-    mcpSharePath: mcpSharePathOf(values, homeDir),
+    mcpSharePath: pathGivenTo("--agy-mcp-share", values, homeDir),
     compactAt: compactAtOf(values),
-    ownMcpConfigPath,
+    ownMcpConfigPath: pathGivenTo("--agy-own-mcp-config", values, homeDir),
     peerSocket: peerSocketModeOf(values),
     ...(isRecordedBy(values) && { isRecorded: true }),
     extraSettingsPaths: (values.get(EXTRA_SETTINGS) ?? [])
       .filter((path) => path.trim().length > 0)
-      .map((path) => expandHomePath(path, homeDir)),
+      .map((path) => pathUnderHome(path, homeDir)),
     // Only the boundary the translator's own flags end at: past `--`, a `--stands-in-for` is an operand's text.
     isLaunched: isStandInFlag(boundary),
     ...launcherSaidOf(values),
@@ -229,10 +217,10 @@ function parseAcpBridgeConfig(argv: readonly string[], homeDir?: string | undefi
 
 function parseCodexBridgeConfig(argv: readonly string[], homeDir?: string | undefined): CodexBridgeConfig {
   const { values, restArgv } = extractBridgeFlags(argv, CODEX_FLAGS);
-  const rawBin = lastNonEmpty(values.get("--codex-bin")) ?? DEFAULT_CODEX_BINARY;
+  const rawBin = lastNonBlank(values.get("--codex-bin")) ?? DEFAULT_CODEX_BINARY;
   return {
-    prefix: lastNonEmpty(values.get("--codex-prefix")) ?? DEFAULT_CODEX_PREFIX,
-    binary: expandHomePath(rawBin, homeDir),
+    prefix: lastNonBlank(values.get("--codex-prefix")) ?? DEFAULT_CODEX_PREFIX,
+    binary: pathUnderHome(rawBin, homeDir),
     restArgv,
   };
 }

@@ -5,8 +5,7 @@ import { selfCommandOf } from "./pipe-self.adapter.ts";
 /*
  * Integration test for `pipe-self.adapter.ts`: the compiled launcher names itself by the file it is, its links
  * followed. A path that has gone, as a deleted binary's, must answer as it stands rather than fail here, where
- * the command is only being named. The facts under test are the compiled macOS shape: no Linux launcher pid and
- * no entry script, which is the one branch that resolves the path through the file system.
+ * the command is only being named.
  */
 
 const scratchDirs: string[] = [];

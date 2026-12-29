@@ -1,6 +1,5 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { readdirSync } from "node:fs";
-import { APPLETS, buildScript, pictureOf } from "./_install-tree.ts";
+import { APPLETS, buildScript, leftovers, pictureOf } from "./_install-tree.ts";
 import { A_OPENS, at, B_OPENS, cleanUpSwaps, cutOff, NAMES, type PreparedSwap } from "./_prepared-swap.ts";
 import { entryAt } from "./folder-entry.adapter.ts";
 import { recoverSwap } from "./swap-recovery.adapter.ts";
@@ -9,7 +8,7 @@ import { duplicateEntry, placeName, restoreName } from "./swap-steps.adapter.ts"
 /*
  * A recovery cut off part way, and the next one sent the other way because the database moved in between: whichever
  * way the last one goes, the folder holds that build whole and nothing of either is lost. Build A lacks a name B adds,
- * so a name that was not there before is undone too. The first recovery is played with the steps undoSwap and
+ * so a name that was not there before is undone too. The first recovery is played with the steps restoreBuild and
  * finishSwap take, stopped where a death would stop them.
  */
 
@@ -20,7 +19,7 @@ const HALF: number = Math.floor(ALL / 2);
 
 afterAll(cleanUpSwaps);
 
-/** A recovery going back, cut off once it put `restored` names back, last placed first, as undoSwap goes. */
+/** A recovery going back, cut off once it put `restored` names back, last placed first, as restoreBuild goes. */
 function undoCut({ swap }: PreparedSwap, restored: number): void {
   for (const entry of [...swap.journal.names].reverse().slice(0, restored)) {
     restoreName(swap, entry);
@@ -43,13 +42,8 @@ function finishCut({ swap, staging }: PreparedSwap, placed: number): void {
     (entry) => entryAt(`${staging}/next/${entry.name}`).kind !== "absent",
   );
   for (const entry of waiting.slice(0, placed)) {
-    placeName(swap, entry.name);
+    placeName(swap, entry);
   }
-}
-
-/** The swap's own files left in the folder, which a settled one leaves none of. */
-function leftovers(folder: string): readonly string[] {
-  return readdirSync(folder).filter((name) => name.startsWith(".seatd-upgrade"));
 }
 
 /** How a recovery settled a swap: its outcome, the folder after it, and the swap's files left in it. */

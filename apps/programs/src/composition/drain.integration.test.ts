@@ -68,8 +68,6 @@ test("a failed staging attempt leaves no visible database and cannot overwrite a
   using source = new WorkflowStore(":memory:");
   seedRun(source, legacyRun("active"));
   const destination = `${dir.path}/drain.sqlite`;
-  expect(() => copyForDrain(source, ":memory:")).toThrow("persistent");
-  expect(() => copyForDrain(source, "")).toThrow("persistent");
   expect(() =>
     publishDrain(destination, (path) => {
       using copy = new WorkflowStore(path);

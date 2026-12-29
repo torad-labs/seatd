@@ -1,3 +1,4 @@
+import { messageOf } from "@seatd/protocol/thrown-error";
 import { type Claims, claimsNow, launchTokenOf } from "./acp-carried-claims.adapter.ts";
 import { classUnder } from "./acp-carried-class.adapter.ts";
 import { type KeptFolder, type LostRow, markUnproven, type Runtime } from "./acp-carried-folders.adapter.ts";
@@ -6,7 +7,6 @@ import { DOUBT_WORDS, doubtOf, type RowRead, rowIn, rowOfRead } from "./acp-carr
 import { type CarriedRowRecord, isRowId } from "./acp-carried-records.policy.ts";
 import { discovered, isDoubted, rivalWhy } from "./acp-carried-rivals.adapter.ts";
 import { isHistoryLost } from "./acp-command-stop-markers.adapter.ts";
-import { describeError } from "./acp-error.policy.ts";
 import type { CarriedRow, CarriedState, CommandStopResult, StopSignal } from "./acp-session-deps.types.ts";
 
 /*
@@ -219,7 +219,7 @@ function tokenIn(runtime: Runtime, held: HeldRow, claims: Claims): string | "amb
   try {
     return launchTokenOf(held.kept, claims, held.row);
   } catch (error: unknown) {
-    runtime.options.log(`seatd-pipe: a carried launch could not be read (${describeError(error)})`);
+    runtime.options.log(`seatd-pipe: a carried launch could not be read (${messageOf(error)})`);
     return undefined;
   }
 }

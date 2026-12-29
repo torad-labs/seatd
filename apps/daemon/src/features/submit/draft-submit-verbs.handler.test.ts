@@ -1,21 +1,18 @@
 import { describe, expect, test } from "bun:test";
 import type { VerbReply } from "@seatd/protocol/verb-reply.types";
 import { renderScreenHash } from "@seatd/protocol/wire-refusals";
+import { seatNamed } from "#kernel/_seat-names.ts";
 import { parseSeatId } from "#kernel/seat-id.ts";
 import {
   type DraftWorld,
   type DraftWorldOptions,
   draftWorld,
-  ENTER,
   HOST,
   idOf,
   lookAt,
   pressOn,
-  seat,
-  seatNamed,
-  settle,
-  WAIT_MS,
 } from "./_draft-submit-world.ts";
+import { ENTER, hashOf, seat, settle, WAIT_MS } from "./_submit-world.ts";
 import { draftFailureOf } from "./draft-submit-verbs.handler.ts";
 
 const CLOSING_EPISODE = parseSeatId("seat_7");
@@ -35,14 +32,6 @@ const KEPT_CONNECTION: AbortSignal = new AbortController().signal;
 const DRAFT = "a draft someone left in the box";
 const SLOW_MS = 300;
 
-function hashNow(world: DraftWorld): string {
-  const hash = world.screen.readHash(seat);
-  if (!hash.ok) {
-    throw new Error("the seat has no screen");
-  }
-  return renderScreenHash(hash.value);
-}
-
 async function pressed(options: DraftWorldOptions): Promise<{ world: DraftWorld; reply: VerbReply }> {
   const world = draftWorld(options);
   const reply = await pressOn(world, idOf(DRAFT));
@@ -60,7 +49,7 @@ describe("a press on the draft the caller saw, in a drawn box with no dialog, is
       const { world, reply } = await pressed({ box: DRAFT, onEnter });
       expect(reply, label).toEqual({
         kind: "reply",
-        result: { outcome, enterPresses: 1, screenHash: hashNow(world) },
+        result: { outcome, enterPresses: 1, screenHash: renderScreenHash(hashOf(world.screen)) },
       });
       expect(world.received(), label).toEqual([ENTER]);
       expect(world.box(), label).toBe(box);
@@ -79,7 +68,7 @@ describe("a press on the draft the caller saw, in a drawn box with no dialog, is
 
   test("a program that ends on the Enter, as /exit ends it, is seatEnded with the Enter counted, not an unknown seat", async () => {
     const world = draftWorld({ box: "/exit", onEnter: { kind: "exits" } });
-    const before = hashNow(world);
+    const before = renderScreenHash(hashOf(world.screen));
     const reply = await pressOn(world, idOf("/exit"));
     expect(reply).toEqual({
       kind: "reply",

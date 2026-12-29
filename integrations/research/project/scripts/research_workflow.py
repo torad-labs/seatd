@@ -176,12 +176,11 @@ def reader_digest(root: Path) -> str:
     return digest_obj.hexdigest()
 
 
-def cli(root: Path, *args: str, protocol: str = ""):
+def cli(root: Path, *args: str):
     proc = subprocess.run(
         ["seatd", *([] if args[0] in {"build", "run", "test", "check", "replay"} else ["workflow"]), *args],
         cwd=root,
         capture_output=True,
-        env={**os.environ, "RESEARCH_PROTOCOL": protocol},
     )
     if proc.returncode:
         raise ValueError(
@@ -249,12 +248,12 @@ def check_reader(root: Path, expected_reader: str) -> None:
         raise ValueError("checkout reader differs from the pinned reader; restore it before changing this run's plan")
 
 
-def build(root: Path, folder: Path, protocol: str, run_cases: bool = False) -> tuple[Path, dict]:
+def build(root: Path, folder: Path, run_cases: bool = False) -> tuple[Path, dict]:
     with tempfile.TemporaryDirectory(dir=folder) as tmp:
         spec = Path(tmp) / "objective.json"
         spec.write_text(json.dumps(OBJECTIVE))
         path = Path(tmp) / "plan.json"
-        cli(root, "build", SOURCE, "--objective", str(spec), "-o", str(path), protocol=protocol)
+        cli(root, "build", SOURCE, "--objective", str(spec), "-o", str(path))
         report = verify(root, path, spec, run_cases=run_cases)
         objective = folder / f"{digest(path)}.objective.json"
         if not objective.exists():
@@ -370,38 +369,47 @@ def advance_host_steps(root: Path, folder: Path, run_id: str, shown: dict, meta:
             write_meta(folder, meta)
             shown = answer_request(root, folder, run_id, request, "confirm.done", {"valid": valid})
             continue
+        if action == "final-receipt":
+            # The last turn's supervisor, when it left one, must have succeeded under the framing the turn worked from.
+            final = snapshot(root, protocol, last_turn(shown, meta), meta.get("prior_confirm", {}))
+            if final.get("pending"):
+                return {**shown, "waiting_for": final["pending"]["path"]}
+            facts = final["facts"]
+            ok = (
+                all(receipt["ok"] for receipt in facts["receipts_since_wake"])
+                and not facts["experiment"]["human_decision_pending"]
+                and final["binding"] == meta["binding"]
+            )
+            shown = answer_request(root, folder, run_id, request, "final-receipt.done", {"ok": ok})
+            continue
         return shown
 
 
-def resolve(root: Path, run: dict, action: str, protocol: str, folder: Path | None = None, meta: dict | None = None) -> dict:
+def resolve(root: Path, run: dict, action: str, protocol: str, folder: Path, meta: dict) -> dict:
     cut = run.get("cut", {})
     request = cut.get("request")
     if cut.get("phase") != "sent" or not isinstance(request, dict):
         raise ValueError("expected one open program request")
     pending = request.get("action")
     if action == "resume":
-        if pending in ("snapshot", "confirm"):
+        if pending in ("snapshot", "confirm", "final-receipt"):
             return run
         if pending != "pause":
             raise ValueError(
-                f"only a paused research decision or a waiting snapshot can resume; this run waits for {pending}"
+                f"only a paused research decision, a waiting snapshot or a final receipt can resume; "
+                f"this run waits for {pending}"
             )
-        if folder is not None:
-            return answer_request(root, folder, run["id"], request, "pause.done", {"resume": True})
-        return cli(root, "answer", run["id"], json.dumps({"resume": True}))
+        return answer_request(root, folder, run["id"], request, "pause.done", {"resume": True})
     if pending != "framing":
         raise ValueError("no open framing approval")
     exp, binding, approval = framing(root, protocol, {})
-    expected_binding = (meta or {}).get("binding")
-    if expected_binding is not None and expected_binding != binding:
+    if meta["binding"] != binding:
         raise ValueError("framing changed since the gate opened")
     if not approval and exp["approval"] != "refused":
         raise ValueError("missing, uncommitted or stale framing approval")
-    if meta is not None and folder is not None:
-        meta["approval_sha256"] = approval
-        write_meta(folder, meta)
-        return answer_request(root, folder, run["id"], request, "framing.done", {"approved": bool(approval)})
-    return cli(root, "answer", run["id"], json.dumps({"approved": bool(approval), "approval_sha256": approval}))
+    meta["approval_sha256"] = approval
+    write_meta(folder, meta)
+    return answer_request(root, folder, run["id"], request, "framing.done", {"approved": bool(approval)})
 
 
 def make_room(root: Path, prefix: str, runs: list, replaces: str) -> None:
@@ -445,7 +453,7 @@ def client(root: Path, tool: str, args: dict) -> dict:
     owner = prefix + sha(session.encode())[:16] + "-"
     if action in ("check", "test"):
         with tempfile.TemporaryDirectory() as tmp:
-            plan, report = build(root, Path(tmp), protocol, run_cases=(action == "test"))
+            plan, report = build(root, Path(tmp), run_cases=(action == "test"))
             return dict(digest=digest(plan), **report)
     if action == "status" and not args.get("run_id"):
         return {"runs": [r for r in cli(root, "list") if isinstance(r, str) and r.startswith(owner)]}
@@ -467,7 +475,7 @@ def client(root: Path, tool: str, args: dict) -> dict:
                 make_room(root, prefix, runs, meta["replaces"] if meta else "")
             if not meta:
                 _, binding, _ = framing(root, protocol, {})
-                plan, _ = build(root, folder, protocol)
+                plan, _ = build(root, folder)
                 plan_digest = digest(plan)
                 meta = {
                     "run": owner + label,
@@ -525,7 +533,7 @@ def client(root: Path, tool: str, args: dict) -> dict:
             history = meta["history"][:-1]
             verify(root, pinned(folder, history[-1]), spec_file(folder, history[-1]))
         else:
-            candidate, _ = build(root, folder, protocol)
+            candidate, _ = build(root, folder)
             if digest(candidate) == meta["digest"]:
                 note = "The source builds the plan this run already has. Nothing changed."
                 return {**summary(run_id, shown, meta), "replaced": None, "note": note}
@@ -550,10 +558,7 @@ def main() -> int:
         root = rv.resolve_root(require_env=True)
         args = json.load(sys.stdin)
         tool = sys.argv[1]
-        if tool == "snapshot":
-            result = snapshot(root, **args)
-        else:
-            result = client(root, tool, args)
+        result = client(root, tool, args)
         print(json.dumps({"schema_version": 1, "ok": True, **result}, ensure_ascii=False))
         return 0
     except (ValueError, KeyError, TypeError, sqlite3.Error, OSError) as exc:

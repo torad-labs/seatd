@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { PIPE_LEFT_RUNNING_CAUSE } from "#features/seats/seat.types.ts";
+import { PIPE_LEFT_RUNNING_CAUSE, UNOBSERVED_EXIT } from "#features/seats/seat.types.ts";
+import { scopeNamed, seatNamed } from "#kernel/_seat-names.ts";
+import { MANY_LOOKS } from "./_changed-scope-world.ts";
 import {
   CALLER_PID,
   HANDOVER_DEADLINE_MS,
@@ -7,38 +9,23 @@ import {
   lookOnce,
   looks,
   SEAT,
-  scopeNamed,
   settle,
   started,
+  startedUncapped,
 } from "./_pipe-seat-world.ts";
-import {
-  createSeatWorld,
-  exitsHeard,
-  type SeatWorld,
-  seatNamed,
-  spawnRequest,
-  until,
-} from "./_seat-world.ts";
+import { createSeatWorld, exitsHeard, type SeatWorld, spawnRequest, until } from "./_seat-world.ts";
 
 /*
- * How the daemon follows a pipe seat's leader (32-pipe-seats.md section 3), over the real seat service
- * (`_seat-world.ts`) and the host's processes and scopes in memory: a leader is gone once its process is, and never
- * for where it runs. A pid is bound to the process that had it, so a later process given the same pid is never taken
- * for the seat's or signalled. Registration also refuses another principal's token, and a planned stop that hands the
- * seats on ends a pipe seat's episode with a cause of its own.
+ * How the daemon follows a pipe seat's leader, over the real seat service (`_seat-world.ts`) and the host's processes
+ * and scopes in memory: a leader is gone once its process is, and never for where it runs. A pid is bound to the
+ * process that had it, so a later process given the same pid is never taken for the seat's or signalled. Registration
+ * also refuses another principal's token, and a planned stop that hands the seats on ends a pipe seat's episode with a
+ * cause of its own.
  */
 
-/** Looks enough to have ended a leader never seen in its scope, were there a limit on how long it may take. */
-const MANY_LOOKS = 20;
-const UNREPORTED = { code: undefined, signal: undefined };
 const KEPT_TOKEN = "token-it-carries";
 
 type Watched = ReturnType<SeatWorld["watch"]>;
-
-/** Watches the pipe seat, which leaves the list as soon as it ends: its end is heard, never read from a row. */
-function watch(world: SeatWorld): Watched {
-  return world.watch(seatNamed(SEAT));
-}
 
 /** The one exit the watcher heard, once it heard it. */
 async function exitOf(watched: Watched): Promise<ReturnType<typeof exitsHeard>[number] | undefined> {
@@ -51,13 +38,13 @@ describe("a pipe seat's leader", () => {
     for (const looksBefore of [0, MANY_LOOKS]) {
       const world = createSeatWorld({ isCapping: true });
       const { scope } = await started(world);
-      const watched = watch(world);
+      const watched = world.watch(SEAT);
       world.scopes.holdLeaderEntering(scope);
       await looks(world, looksBefore);
       expect(world.seats.isAlive(SEAT), String(looksBefore)).toBe(true);
       world.pids.end(CALLER_PID);
       await lookOnce(world);
-      expect(await exitOf(watched), String(looksBefore)).toEqual(UNREPORTED);
+      expect(await exitOf(watched), String(looksBefore)).toEqual(UNOBSERVED_EXIT);
     }
   });
 
@@ -85,13 +72,8 @@ describe("an uncapped pipe seat", () => {
       token: KEPT_TOKEN,
     });
     expect(adopted.ok).toBe(false);
-    const launch = world.seats.pipes.launch();
-    const spawning = world.seats.spawn(spawnRequest(SEAT), { external: launch.external });
-    const { token } = await launch.planned;
-    world.pids.run(CALLER_PID);
-    world.seats.pipes.report(SEAT, { token, event: { kind: "started", pid: CALLER_PID } });
-    expect((await spawning).ok).toBe(true);
-    const watched = watch(world);
+    await startedUncapped(world);
+    const watched = world.watch(SEAT);
     await lookOnce(world);
     expect(world.seats.isAlive(SEAT)).toBe(true);
     world.pids.end(CALLER_PID);

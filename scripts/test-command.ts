@@ -70,17 +70,16 @@ export async function testReportVerdict(
   const failures = failedTests(text);
   const skipped = skippedTests(text);
   const cases = reportedTests(text);
-  const count = cases.length;
-  if (selected.length > 0) {
-    const files = new Set(cases.map((entry) => entry.file));
-    for (const path of selected) {
-      if (!files.has(path)) {
-        reasons.push(`bun test reported no cases for ${path}`);
-      }
+  const files = new Set(cases.map((entry) => entry.file));
+  for (const path of selected) {
+    if (!files.has(path)) {
+      reasons.push(`bun test reported no cases for ${path}`);
     }
   }
-  console.log(`tests reported: ${count}, skipped or todo: ${skipped.length}, failed: ${failures.length}`);
-  if (count === 0) {
+  console.log(
+    `tests reported: ${cases.length}, skipped or todo: ${skipped.length}, failed: ${failures.length}`,
+  );
+  if (cases.length === 0) {
     reasons.push("bun test reported no cases");
   }
   if (failures.length > 0) {

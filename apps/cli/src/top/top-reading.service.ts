@@ -13,8 +13,7 @@ import type { TopFrame } from "./top-frame.types.ts";
 /*
  * One reading of the daemon for `seatd top`: the list, and beside it in the same moment each seat's usage and its
  * last half hour of activity, then the status of each resource group a seat is in. Only the list must answer: the
- * rest, refused, by the client where the daemon does not advertise the verb or by the daemon, leaves its columns
- * empty. Each folder's place in git is read once, the first time a seat is seen working in it, as a seat's folder
+ * rest, when the daemon refuses it, leaves its columns empty. Each folder's place in git is read once, the first time a seat is seen working in it, as a seat's folder
  * does not move while it runs.
  */
 
@@ -84,7 +83,6 @@ async function readTop(
   return ok({
     at: input.now(),
     seats: placedSeatsOf({ rows, places, home: input.home }),
-    usageReply,
     usage: usageBySeat(usageReply),
     records,
     groups,

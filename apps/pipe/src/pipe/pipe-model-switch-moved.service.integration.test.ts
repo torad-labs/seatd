@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
-import { pipeBindings } from "../composition/pipe-bindings.ts";
 import { asDesktop } from "./_pipe-desktop.ts";
 import type { FakeProcess, Host } from "./_pipe-host.ts";
+import { controlRequestLine } from "./_pipe-launch-conformance-helpers.ts";
 import { inScene, PROGRAM, SCOPE, until } from "./_pipe-scene.ts";
 import { acceptSwitch, cliArgv, switchPlan, wireHost } from "./_pipe-switch-scene.ts";
 import { DESKTOP_SESSION, INITIALIZE, OLD_INIT, PLAIN_ARGS, SET_TRANSLATOR } from "./_pipe-turn-scene.ts";
@@ -35,16 +35,6 @@ interface Scene {
   switched(): Promise<FakeProcess>;
 }
 
-function requestLine(id: string, request: Record<string, unknown>): string {
-  return JSON.stringify(
-    Object.fromEntries([
-      ["type", "control_request"],
-      ["request_id", id],
-      ["request", request],
-    ]),
-  );
-}
-
 function answerLine(id: string, body: Record<string, unknown>): string {
   const response = Object.fromEntries([
     ["subtype", "success"],
@@ -55,7 +45,7 @@ function answerLine(id: string, body: Record<string, unknown>): string {
 }
 
 function moveAsked(id: string, path: string): string {
-  return requestLine(id, { subtype: "set_cwd", path });
+  return controlRequestLine(id, { subtype: "set_cwd", path });
 }
 
 async function askIn(host: Host, line: string): Promise<void> {
@@ -84,7 +74,7 @@ async function inSession(
     how.wire?.(host);
     const desktop = asDesktop(
       { ...deps, realPlaceOf: how.realPlaceOf ?? ((path: string): string => path) },
-      { session: DESKTOP_SESSION, bridge: pipeBindings.process.desktop },
+      { session: DESKTOP_SESSION },
     );
     host.send(`${INITIALIZE}\n`);
     const running = runPipe(cliArgv(daemon.root, PROGRAM, PLAIN_ARGS), desktop.deps);
@@ -94,7 +84,7 @@ async function inSession(
       host,
       desktop,
       asked: async (id: string, { request, answer = {} }: Exchange): Promise<void> => {
-        await askIn(host, requestLine(id, request));
+        await askIn(host, controlRequestLine(id, request));
         host.started.at(-1)?.say(answerLine(id, answer));
         await until(() => desktop.seen().includes(answerLine(id, answer)), `the answer to ${id}`);
       },

@@ -3,7 +3,7 @@ import { startJob } from "./_acp-stop-commands.ts";
 import { listsFrom } from "./_acp-stop-frames.ts";
 import { notingCommand } from "./_acp-stop-jobs.ts";
 import { agyState, type Session, type Started } from "./_acp-stop-scene.ts";
-import { cancelsOf, spawnSubagent, subagentSteps } from "./_acp-stop-session-scene.ts";
+import { cancelsOf, spawnSubagent } from "./_acp-stop-session-scene.ts";
 import { arrayField, isJsonRecord } from "./acp-json.policy.ts";
 
 /*
@@ -81,11 +81,6 @@ async function endsTold(session: Session, subagent: Subagent): Promise<number> {
   return Number(known?.timesEnded);
 }
 
-/** The subagent takes its next step: it ends there when it is to go no further, and tells its end again when it had. */
-async function takesStep(session: Session, subagent: Subagent): Promise<void> {
-  await subagentSteps(session, subagent.conversation);
-}
-
 /**
  * Names what the Stop did to the work it was not pressed on. The command was neither ended nor signalled, the other
  * subagent was not told to go no further, and neither row was told an end or left out of a list Desktop was sent.
@@ -112,5 +107,4 @@ async function bystanderFaults(session: Session, crew: Crew): Promise<readonly s
   return faults;
 }
 
-export type { Crew };
-export { bystanderFaults, endsTold, startCrew, takesStep };
+export { bystanderFaults, endsTold, startCrew };

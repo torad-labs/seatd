@@ -1,8 +1,8 @@
 import { type EncodedFrame, encodeExited } from "@seatd/holder-protocol/holder-encoders";
 import { createHolderFrameDecoder, type HolderFrameDecoder } from "@seatd/holder-protocol/holder-frames";
+import type { TimerId } from "@seatd/host/clock.port";
+import type { Logger } from "@seatd/host/logger.port";
 import type { TerminalExit, TerminalObserver } from "#features/terminals/terminal.types.ts";
-import type { TimerId } from "#kernel/clock.port.ts";
-import type { Logger } from "#kernel/logger.port.ts";
 import { dataFrames } from "./hand-over.policy.ts";
 import {
   createOutboundQueue,

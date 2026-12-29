@@ -3,7 +3,7 @@ import { isJsonObjectValue } from "@seatd/protocol/field-readers";
 import { FLEET_CAPABILITY, type FleetTask, parseFleetRequest } from "@seatd/protocol/fleet";
 import type { JsonObject, JsonValue } from "@seatd/protocol/json-value.types";
 import type { Output } from "../cli/cli-environment.types.ts";
-import { PLAIN_LOOKS } from "../style/look.policy.ts";
+import { PLAIN_LOOKS } from "../style/_plain-look.ts";
 import { TOKEN } from "./_attach-run-fixtures.ts";
 import { startDaemon } from "./_inspect-daemon.ts";
 import { reviewFleet } from "./fleet-review.service.ts";

@@ -1,4 +1,5 @@
 import type { ProcessFacts } from "@seatd/host/process-facts.port";
+import { hasErrorCode } from "@seatd/protocol/thrown-error";
 import { isUnitInstalled, systemctlFolders, systemctlIn } from "../adapters/systemd/user-units.adapter.ts";
 import type { Environment } from "../cli/cli-environment.types.ts";
 import { type InstalledServices, SERVICE_FILES } from "../cli/doctor-remediation.policy.ts";
@@ -34,61 +35,16 @@ const UNREACHABLE_SOCKET_CODES: ReadonlySet<string> = new Set([
 ]);
 const MISSING_GIT_OR_SOURCE_CODES: ReadonlySet<string> = new Set(["ENOENT", "ENOTDIR", "EACCES", "EPERM"]);
 
-function errorCodeOf(error: unknown): string | undefined {
-  if (typeof error === "object" && error !== null && "code" in error && typeof error.code === "string") {
-    return error.code;
-  }
-  return undefined;
-}
-
-function isUnreachableSocketError(error: unknown): boolean {
-  const code = errorCodeOf(error);
-  return code !== undefined && UNREACHABLE_SOCKET_CODES.has(code);
-}
-
 function isMissingGitOrSourceError(error: unknown): boolean {
   if (error instanceof TypeError) {
     return true;
   }
-  const code = errorCodeOf(error);
-  return code !== undefined && MISSING_GIT_OR_SOURCE_CODES.has(code);
-}
-
-/**
- * Whether something accepts a connection at the Unix socket `path` within a moment. A socket file nobody listens on
- * is refused, and a path with nothing at it is not found: both are not answering.
- */
-async function isAnsweringAt(path: string): Promise<boolean> {
-  const { promise, resolve } = Promise.withResolvers<boolean>();
-  const timer = setTimeout(() => resolve(false), CONNECT_TIMEOUT_MS);
-  try {
-    const socket = await Bun.connect({
-      unix: path,
-      socket: { data: (): void => undefined, error: (): void => resolve(false) },
-    });
-    socket.end();
-    resolve(true);
-  } catch (error: unknown) {
-    if (isUnreachableSocketError(error)) {
-      resolve(false);
-    } else {
-      clearTimeout(timer);
-      throw error;
-    }
-  }
-  const isAnswering = await promise;
-  clearTimeout(timer);
-  return isAnswering;
-}
-
-/** The socket path a session bus address names, or undefined for an address of another kind. */
-function busSocketOf(address: string): string | undefined {
-  return UNIX_PATH_ADDRESS.exec(address)?.groups?.path;
+  return hasErrorCode(error, MISSING_GIT_OR_SOURCE_CODES);
 }
 
 /** The session bus at `address`: answering when its socket accepts, or an address of a kind not probed here. */
 async function busAt(address: string): Promise<UserBus> {
-  const socket = busSocketOf(address);
+  const socket = UNIX_PATH_ADDRESS.exec(address)?.groups?.path;
   if (socket === undefined) {
     return { kind: "reachable", via: `DBUS_SESSION_BUS_ADDRESS (${address})` };
   }
@@ -130,6 +86,33 @@ type UserBus =
   | { readonly kind: "noSystemdRun" }
   | { readonly kind: "unreachable"; readonly reason: string }
   | { readonly kind: "reachable"; readonly via: string };
+
+/**
+ * Whether something accepts a connection at the Unix socket `path` within a moment. A socket file nobody listens on
+ * is refused, and a path with nothing at it is not found: both are not answering.
+ */
+export async function isAnsweringAt(path: string): Promise<boolean> {
+  const { promise, resolve } = Promise.withResolvers<boolean>();
+  const timer = setTimeout(() => resolve(false), CONNECT_TIMEOUT_MS);
+  try {
+    const socket = await Bun.connect({
+      unix: path,
+      socket: { data: (): void => undefined, error: (): void => resolve(false) },
+    });
+    socket.end();
+    resolve(true);
+  } catch (error: unknown) {
+    if (hasErrorCode(error, UNREACHABLE_SOCKET_CODES)) {
+      resolve(false);
+    } else {
+      clearTimeout(timer);
+      throw error;
+    }
+  }
+  const isAnswering = await promise;
+  clearTimeout(timer);
+  return isAnswering;
+}
 
 /** Whether both launch agents are in the home folder's LaunchAgents; undefined without an absolute HOME. */
 export async function launchAgentsIn(home: string | undefined): Promise<InstalledServices | undefined> {
@@ -211,13 +194,6 @@ export function installedServices(env: Environment): Promise<InstalledServices |
     return userUnitsOf(env);
   }
   return Promise.resolve(undefined);
-}
-
-/**
- * Whether a holder answers at `path`: something accepts a connection there. Its handshake is the daemon's to make.
- */
-export function holderAnswers(path: string): Promise<boolean> {
-  return isAnsweringAt(path);
 }
 
 /**

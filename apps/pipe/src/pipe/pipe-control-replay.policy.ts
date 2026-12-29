@@ -1,7 +1,9 @@
+import { isJsonRecord, parseJsonRecordLine, recordField, stringField } from "../acp/acp-json.policy.ts";
 import { permissionScopeOf } from "../acp/acp-permission-scope.policy.ts";
+import { nonEmptyString } from "../drivers/agent-turn.policy.ts";
 import { topLevelStringOf } from "./pipe-json-field.policy.ts";
 import type { KeptLines } from "./pipe-kept-lines.policy.ts";
-import { joined, lineTextOf } from "./pipe-relay-framing.policy.ts";
+import { lineTextOf } from "./pipe-relay-framing.policy.ts";
 
 /*
  * Pure control-frame replay and identification helpers for `seatd-pipe` model switches: identifies stateful
@@ -32,43 +34,24 @@ const FLAG_SETTINGS = "apply_flag_settings";
 const PERMISSIONS_KEY = `${FLAG_SETTINGS}.permissions`;
 
 interface ReplayStore {
-  readonly firstLine: Uint8Array[] | undefined;
   initLine: Uint8Array | undefined;
   readonly postInitLines: KeptLines;
 }
 
 interface ReplayHooks {
   isInitLine?(line: string): boolean;
+  /** The replay keys of a stateful post-init control request, replayed across swaps; none for any other line. */
   replayStateKeysOf?(line: string): readonly string[];
   afterAcceptance?(): ((line: string, answer: { accept(): void }) => void) | undefined;
+  /** Rewrites a replayed control line (e.g. with a synthetic request_id) for a replacement; none to leave it out. */
   prepareReplayLine?(line: string): string | undefined;
   /** A stateful control line was kept for replay under `stateKey`, once for each key it holds, as it was taken. */
   onRemembered?(stateKey: string, line: string): void;
 }
 
-function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function parseJsonRecord(line: string): Readonly<Record<string, unknown>> | undefined {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(line);
-  } catch (error: unknown) {
-    if (error instanceof SyntaxError) {
-      return undefined;
-    }
-    throw error;
-  }
-  if (!isRecord(parsed)) {
-    return undefined;
-  }
-  return parsed;
-}
-
 /** The replay key of each setting in a flag write: a write sets the settings it names and leaves the others. */
 function flagSettingKeysOf(settings: unknown): readonly string[] {
-  if (!isRecord(settings)) {
+  if (!isJsonRecord(settings)) {
     return [];
   }
   return Object.keys(settings).map((name) => `${FLAG_SETTINGS}.${name}`);
@@ -87,12 +70,12 @@ function replayedStateKeysOf(
   if (topLevelStringOf(line, "type") !== "control_request") {
     return [];
   }
-  const parsed = parseJsonRecord(line);
+  const parsed = parseJsonRecordLine(line);
   if (parsed === undefined || parsed.type !== "control_request") {
     return [];
   }
   const { request } = parsed;
-  if (!isRecord(request) || typeof request.subtype !== "string") {
+  if (!isJsonRecord(request) || typeof request.subtype !== "string") {
     return [];
   }
   if (request.subtype === FLAG_SETTINGS) {
@@ -108,11 +91,13 @@ function replayedStateKeysOf(
     }
     return keys;
   }
-  if (request.subtype === MCP_TOGGLE && typeof request.serverName === "string") {
-    return [`${MCP_TOGGLE}.${request.serverName}`];
+  const serverName = stringField(request, "serverName");
+  if (request.subtype === MCP_TOGGLE && serverName !== undefined) {
+    return [`${MCP_TOGGLE}.${serverName}`];
   }
-  if (addedFolderOf(request) !== undefined) {
-    return [`${ADD_DIRECTORY}.${addedFolderOf(request)}`];
+  const addedFolder = addedFolderOf(request);
+  if (addedFolder !== undefined) {
+    return [`${ADD_DIRECTORY}.${addedFolder}`];
   }
   if (REPLAYED_CONTROL_SUBTYPES.has(request.subtype)) {
     return [request.subtype];
@@ -131,8 +116,8 @@ function addedFolderOf(request: Readonly<Record<string, unknown>>): string | und
 
 /** The folder a control line adds to the session, when it names it whole. */
 function addedFolderOfLine(line: string): string | undefined {
-  const request = parseJsonRecord(line)?.request;
-  if (!isRecord(request)) {
+  const request = parseJsonRecordLine(line)?.request;
+  if (!isJsonRecord(request)) {
     return undefined;
   }
   return addedFolderOf(request);
@@ -140,9 +125,9 @@ function addedFolderOfLine(line: string): string | undefined {
 
 /** A flag write without the settings a later write took over; any other line as it is. */
 function withHeldSettings(line: string, keys: ReadonlySet<string>): string {
-  const parsed = parseJsonRecord(line);
+  const parsed = parseJsonRecordLine(line);
   const request = parsed?.request;
-  if (!isRecord(request) || request.subtype !== FLAG_SETTINGS || !isRecord(request.settings)) {
+  if (!isJsonRecord(request) || request.subtype !== FLAG_SETTINGS || !isJsonRecord(request.settings)) {
     return line;
   }
   const settings = Object.entries(request.settings);
@@ -155,7 +140,7 @@ function withHeldSettings(line: string, keys: ReadonlySet<string>): string {
 
 /** Rewrites a JSON control line's `request_id` to `syntheticId`; returns undefined if the line has no `request_id`. */
 function withSyntheticRequestId(line: string, syntheticId: string): string | undefined {
-  const parsed = parseJsonRecord(line);
+  const parsed = parseJsonRecordLine(line);
   if (parsed === undefined || typeof parsed[REQUEST_ID_KEY] !== "string") {
     return undefined;
   }
@@ -167,19 +152,11 @@ function controlResponseRequestIdOf(line: string): string | undefined {
   if (!line.includes('"control_response"')) {
     return undefined;
   }
-  const parsed = parseJsonRecord(line);
+  const parsed = parseJsonRecordLine(line);
   if (parsed === undefined || parsed.type !== "control_response") {
     return undefined;
   }
-  const { response } = parsed;
-  if (!isRecord(response)) {
-    return undefined;
-  }
-  const requestId = response[REQUEST_ID_KEY];
-  if (typeof requestId === "string" && requestId.length > 0) {
-    return requestId;
-  }
-  return undefined;
+  return nonEmptyString(recordField(parsed, "response")?.[REQUEST_ID_KEY]);
 }
 
 /** Whether `line` is a JSON `control_request`, `control_response`, or `control_cancel_request` in any key order. */
@@ -187,7 +164,7 @@ function isControlFrameLine(line: string): boolean {
   if (!(line.includes('"control_') && CONTROL_TYPES.has(topLevelStringOf(line, "type") ?? ""))) {
     return false;
   }
-  return parseJsonRecord(line) !== undefined;
+  return parseJsonRecordLine(line) !== undefined;
 }
 
 /** Whether `line` is a JSON `user` message frame in any key order, by its own `type`. */
@@ -241,13 +218,9 @@ function keptInOrder(store: ReplayStore): ReturnType<KeptLines["held"]> {
 /** Builds the ordered list of encoded control lines to replay into a newly swapped child. */
 function collectReplayLines(store: ReplayStore, hooks: ReplayHooks): Uint8Array[] {
   const replay: Uint8Array[] = [];
-  // Desktop identifies its own setup frames. Its first line can be a rejected control or a user prompt.
-  let init = store.initLine;
-  if (init === undefined && hooks.replayStateKeysOf === undefined) {
-    init = joined(store.firstLine ?? []);
-  }
-  if (init !== undefined && init.length > 0) {
-    replay.push(prepareReplayBytes(hooks, init) ?? init);
+  const { initLine } = store;
+  if (initLine !== undefined) {
+    replay.push(prepareReplayBytes(hooks, initLine) ?? initLine);
   }
   for (const { line, keys } of keptInOrder(store)) {
     const prepared = prepareReplayBytes(hooks, line);
@@ -258,19 +231,12 @@ function collectReplayLines(store: ReplayStore, hooks: ReplayHooks): Uint8Array[
   return replay;
 }
 
-function nonEmptyString(value: unknown): string | undefined {
-  if (typeof value === "string" && value.length > 0) {
-    return value;
-  }
-  return undefined;
-}
-
 /** Extracts a non-empty top-level `session_id` from a JSON line, if present. */
 function sessionIdFromJsonLine(rawLine: string): string | undefined {
   if (!rawLine.includes("session_id")) {
     return undefined;
   }
-  return nonEmptyString(parseJsonRecord(rawLine)?.session_id);
+  return nonEmptyString(parseJsonRecordLine(rawLine)?.session_id);
 }
 
 /**
@@ -285,7 +251,7 @@ function authoritativeSessionIdFromJsonLine(rawLine: string): string | undefined
   if (!hasCandidate) {
     return undefined;
   }
-  const parsed = parseJsonRecord(rawLine);
+  const parsed = parseJsonRecordLine(rawLine);
   if (
     parsed === undefined ||
     parsed.isSidechain === true ||

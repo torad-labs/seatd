@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { seatNamed } from "#kernel/_seat-names.ts";
 import {
   ANSWERS_AS_HOST,
   drainTransport,
@@ -16,7 +17,6 @@ import {
   liveSeat,
   NEARLY_IDLE_MS,
   printed,
-  seatNamed,
   startedWorld,
 } from "./_connection-world.ts";
 
@@ -47,12 +47,7 @@ describe("infrastructure failures", () => {
     world.features.engines.failCellReads({ count: 1, after: 0 });
     peer.verb("attach", { seat, viewport: { cols: 80, rows: 24 } });
     await untilUnread(peer, 1);
-    const failure = onlyResponse(peer.messages());
-    expect(errorOf(failure).error).toBe("SPAWN_FAILED");
-    if (failure.ok) {
-      throw new Error("expected a refusal");
-    }
-    expect(failure.reason).toBe("internal error");
+    expect(onlyResponse(peer.messages())).toMatchObject({ error: "SPAWN_FAILED", reason: "internal error" });
     // The paint was prepared before the ack, so no ack ever preceded this failure: one request,
     // one reply. Nothing else follows, and no stream survived the setup.
     await printed(process, "after the failed attach");

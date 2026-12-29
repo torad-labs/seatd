@@ -209,71 +209,43 @@ function sessionStateChangedFrame(
   ]);
 }
 
-/** Answers Claude Desktop's `get_binary_version` control request for launcher version verification. */
-function binaryVersionResponse(requestId: string, version: string): JsonRecord {
-  return {
-    type: "control_response",
-    response: wireObject([
-      ["subtype", "success"],
-      ["request_id", requestId],
-      ["response", { version }],
-    ]),
-  };
-}
-
-/** Answers Claude Desktop's `get_usage` control request with `session.model_usage` totals. */
-function sessionUsageResponse(
-  requestId: string,
-  options: { readonly usage: TurnUsage; readonly model: string; readonly contextWindow: number },
-): JsonRecord {
-  const hasUsage =
-    options.usage.inputTokens > 0 ||
-    options.usage.outputTokens > 0 ||
-    options.usage.cacheReadInputTokens > 0 ||
-    options.usage.cacheCreationInputTokens > 0;
+/** What answers Claude Desktop's `get_usage` control request: the session's `model_usage` totals. */
+function sessionUsageOf(options: {
+  readonly usage: TurnUsage;
+  readonly model: string;
+  readonly contextWindow: number;
+}): JsonRecord {
   let modelUsage: JsonRecord = {};
-  if (hasUsage && options.model.length > 0) {
+  if (hasNonZeroUsage(options.usage) && options.model.length > 0) {
     modelUsage = modelUsageOf(options.model, options.usage, options.contextWindow);
   }
-  return {
-    type: "control_response",
-    response: wireObject([
-      ["subtype", "success"],
-      ["request_id", requestId],
-      [
-        "response",
-        wireObject([
-          [
-            "session",
-            wireObject([
-              ["total_cost_usd", 0],
-              ["total_api_duration_ms", 0],
-              ["total_duration_ms", 0],
-              ["total_lines_added", 0],
-              ["total_lines_removed", 0],
-              ["model_usage", modelUsage],
-            ]),
-          ],
-          ["subscription_type", null],
-          ["rate_limits_available", false],
-          ["rate_limits", null],
-          ["behaviors", null],
-        ]),
-      ],
-    ]),
-  };
+  const session = wireObject([
+    ["total_cost_usd", 0],
+    ["total_api_duration_ms", 0],
+    ["total_duration_ms", 0],
+    ["total_lines_added", 0],
+    ["total_lines_removed", 0],
+    ["model_usage", modelUsage],
+  ]);
+  return wireObject([
+    ["session", session],
+    ["subscription_type", null],
+    ["rate_limits_available", false],
+    ["rate_limits", null],
+    ["behaviors", null],
+  ]);
 }
 
 export type { FrameContext };
 export {
   assistantFrame,
-  binaryVersionResponse,
   CLAUDE_TOOL_NAMES,
   errorResultFrame,
+  FAILED_TOOL_TEXT,
   finishedBlockFrames,
   resultFrame,
   sessionStateChangedFrame,
-  sessionUsageResponse,
+  sessionUsageOf,
   streamEventFrame,
   systemInitFrame,
   thinkingTokensFrame,

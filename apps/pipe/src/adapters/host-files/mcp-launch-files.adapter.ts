@@ -1,36 +1,8 @@
-import { closeSync, constants, fstatSync, openSync, readSync } from "node:fs";
+import { readPrivateRecordSync } from "./private-record.adapter.ts";
 
-const GROUP_AND_OTHER_BITS = 0o100;
 const MAX_MCP_CONFIG_BYTES = 262_144;
-
-function readPrivateMcpConfig(path: string): string {
-  const { O_RDONLY, O_NOFOLLOW, O_NONBLOCK } = constants;
-  const fd = openSync(path, O_RDONLY + O_NOFOLLOW + O_NONBLOCK);
-  try {
-    const stats = fstatSync(fd);
-    if (!stats.isFile() || stats.uid !== process.getuid?.() || stats.mode % GROUP_AND_OTHER_BITS !== 0) {
-      throw new Error("the MCP plan must be an owner-only regular file");
-    }
-    if (stats.size > MAX_MCP_CONFIG_BYTES) {
-      throw new Error("the MCP plan exceeds the launch-config size limit");
-    }
-    const bytes = new Uint8Array(stats.size + 1);
-    let length = 0;
-    while (length < bytes.length) {
-      const chunk = readSync(fd, bytes, length, bytes.length - length, length);
-      if (chunk === 0) {
-        break;
-      }
-      length += chunk;
-    }
-    if (length !== stats.size) {
-      throw new Error("the MCP plan changed while reading");
-    }
-    return new TextDecoder("utf-8", { fatal: true }).decode(bytes.subarray(0, length));
-  } finally {
-    closeSync(fd);
-  }
-}
+/** What decoding puts in the place of bytes that are no UTF-8. */
+const NOT_UTF8 = "\uFFFD";
 
 function isMcpPlan(text: string): boolean {
   const plan: unknown = JSON.parse(text);
@@ -44,26 +16,29 @@ function isMcpPlan(text: string): boolean {
   );
 }
 
-type McpPlanRead = { readonly text: string } | { readonly reason: string };
+function refusal(reason: string): Error {
+  return new Error(`seatd-pipe: MCP launch config: ${reason}`);
+}
 
-function readPlan(path: string): McpPlanRead {
-  const malformed = { reason: "expected a JSON mcpServers map" };
+function readPlan(path: string): string {
+  const read = readPrivateRecordSync(path, MAX_MCP_CONFIG_BYTES);
+  if (read.kind !== "record") {
+    throw refusal("not a readable owner-only regular file");
+  }
+  if (read.text.includes(NOT_UTF8)) {
+    throw refusal("not valid UTF-8");
+  }
   try {
-    const text = readPrivateMcpConfig(path);
-    if (isMcpPlan(text)) {
-      return { text };
+    if (isMcpPlan(read.text)) {
+      return read.text;
     }
-    return malformed;
   } catch (error: unknown) {
     // The parse error may quote credential-bearing file contents.
-    if (error instanceof SyntaxError) {
-      return malformed;
+    if (!(error instanceof SyntaxError)) {
+      throw error;
     }
-    if (error instanceof TypeError) {
-      return { reason: "not valid UTF-8" };
-    }
-    return { reason: "not a readable owner-only regular file" };
   }
+  throw refusal("expected a JSON mcpServers map");
 }
 
 /** Preserves inline JSON operands and reads absolute file operands once at launch. */
@@ -72,11 +47,7 @@ function resolveMcpLaunchInputs(operands: readonly string[]): readonly string[] 
     if (!operand.startsWith("/")) {
       return operand;
     }
-    const plan = readPlan(operand);
-    if ("reason" in plan) {
-      throw new Error(`seatd-pipe: MCP launch config: ${plan.reason}`);
-    }
-    return plan.text;
+    return readPlan(operand);
   });
 }
 

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, setDefaultTimeout, test } from "@seatd/host/_seated-tests";
 import { awaitValue } from "./_awaits.ts";
 import { createCleanups } from "./_cleanups.ts";
-import { childEnvironment } from "./_cli.ts";
+import { childEnvironment, PIPE_ENTRY } from "./_cli.ts";
 import { appendTo } from "./_fleet.ts";
 import { drive, unwrap } from "./_harness.ts";
 import {
@@ -21,12 +21,12 @@ import {
 } from "./_name-watch.ts";
 
 /*
- * What following each running seat's session name costs, and what it still sees (33-session-names.md section 4). An
- * idle seat's session is looked up again only when something about the seat has changed, which shows first in its
- * process, its screen, its binding, its declaration, its profile or its folder, and once a minute for what none of
- * those show, such as a lookup that could not tell. The process table is the edge every lookup reads,
- * so its reads are what is counted, against seats of a program that has no session name to follow. Only the PTY (sim
- * seats), the process table and the clock are fakes; the transcripts are files the test writes where Claude Code does.
+ * What following each running seat's session name costs, and what it still sees. An idle seat's session is looked up
+ * again only when something about the seat has changed, which shows first in its process, its screen, its binding, its
+ * declaration, its profile or its folder, and once a minute for what none of those show, such as a lookup that could
+ * not tell. The process table is the edge every lookup reads, so its reads are what is counted, against seats of a
+ * program that has no session name to follow. Only the PTY (sim seats), the process table and the clock are fakes; the
+ * transcripts are files the test writes where Claude Code does.
  */
 
 const TEST_TIMEOUT_MS = 60_000;
@@ -39,7 +39,6 @@ const OTHER_SESSION = "c1a2b3d4-0000-4000-8000-0000000000ff";
 /** Past the first minute after a seat last drew, and a minute and two reads: what anything unmarked is seen within. */
 const PAST_A_MINUTE_MS = 70_000;
 const WITHIN_A_MINUTE_MS = 64_000;
-const PIPE_ENTRY = Bun.fileURLToPath(new URL("../../pipe/src/main.ts", import.meta.url));
 /** Owner may read, write and run it; the rest may read and run it. */
 const EXECUTABLE = "755";
 

@@ -1,12 +1,10 @@
-import { INBOX_HOLD, type InboxActionAnswer } from "@seatd/protocol/inbox";
+import { INBOX_ACTION_REFUSAL, INBOX_HOLD, type InboxActionAnswer } from "@seatd/protocol/inbox";
 import type { PipeMessage, PipeState } from "./pipe-queue-state.service.ts";
 import type { PipeRead } from "./pipe-session.port.ts";
 import { emit, hold } from "./turn-queue-answers.service.ts";
 import { keepOrLog } from "./turn-queue-store.service.ts";
 
 const WRITE_UNCONFIRMED = "write-unconfirmed";
-const ALREADY_ENTERED = "already-entered";
-const ALREADY_FINAL = "already-final";
 const NEVER_SHOWN = "the launcher never said it wrote the line, and the transcript never showed it";
 const NEVER_SHOWN_ACROSS_RESTART =
   "seatd restarted, and the transcript never showed the line it had handed over";
@@ -36,7 +34,7 @@ function enter(state: PipeState, message: PipeMessage, isSeatIdle: boolean): voi
   const { cancel, nowAsker } = message;
   message.cancel = undefined;
   message.nowAsker = undefined;
-  cancel?.answer(refusal(message.cancelIntent, message.id, { reason: ALREADY_ENTERED }));
+  cancel?.answer(refusal(message.cancelIntent, message.id, { reason: INBOX_ACTION_REFUSAL.alreadyEntered }));
   nowAsker?.answer({ now: message.id, receipt: "done" });
 }
 
@@ -66,7 +64,7 @@ function dropped(state: PipeState, message: PipeMessage): void {
   if (message.cancelIntent === "cancel") {
     cancel?.answer({ cancel: message.id, receipt: "done" });
   } else {
-    cancel?.answer(refusal("now", message.id, { reason: ALREADY_FINAL }));
+    cancel?.answer(refusal("now", message.id, { reason: INBOX_ACTION_REFUSAL.alreadyFinal }));
   }
 }
 

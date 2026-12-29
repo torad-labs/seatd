@@ -14,7 +14,7 @@ import {
 } from "./_acp-fake-stores.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { AgentAnswer, JsonRecord } from "./acp.types.ts";
-import { arrayField, isJsonRecord, recordField, wireObject } from "./acp-json.policy.ts";
+import { recordField, wireObject } from "./acp-json.policy.ts";
 import type { AgyNews, SubagentPlace } from "./agy-connection.types.ts";
 
 /*
@@ -164,7 +164,7 @@ function seenOf(agy: FakeAgy, emitted: readonly JsonRecord[], row: string): Seen
 /** How a subagent goes on after its Stop, when a test is about that. */
 interface GoingOn {
   readonly place: SubagentPlace;
-  /** How long `agy`'s model has to end it. */
+  /** How long `agy`'s model has to end it; as long as the subagent has to end by itself when left out. */
   readonly subagentKillMs?: number;
 }
 
@@ -188,7 +188,12 @@ async function namedSubagent(stopConfirmMs: number, goingOn?: GoingOn): Promise<
     logs.push(line);
   };
   const stdin = createLineStream();
-  const deps = { ...harness.deps, stopConfirmMs, subagentKillMs: goingOn?.subagentKillMs, log };
+  const deps = {
+    ...harness.deps,
+    stopConfirmMs,
+    subagentKillMs: goingOn?.subagentKillMs ?? stopConfirmMs,
+    log,
+  };
   const running = runAgyDesktop(deps, stdin.iterable);
   stdin.push({ type: "user", uuid: "u-1", message: { role: "user", content: "Have it reviewed" } });
   const { emitted } = harness;
@@ -228,29 +233,6 @@ async function replyTo(scene: Scene, requestId: string): Promise<JsonRecord> {
   return recordField(findControlReply(scene.emitted, requestId), "response") ?? {};
 }
 
-/** The rows listed to Desktop in the frame written right after the reply to `requestId`; none when it is no list. */
-function listedAfter(scene: Scene, requestId: string): readonly unknown[] | undefined {
-  const reply = findControlReply(scene.emitted, requestId);
-  if (reply === undefined) {
-    return undefined;
-  }
-  const next = scene.emitted[scene.emitted.indexOf(reply) + 1];
-  if (next?.subtype !== "background_tasks_changed") {
-    return undefined;
-  }
-  return arrayField(next, "tasks")
-    .filter(isJsonRecord)
-    .map((task) => task.task_id);
-}
-
-/** The rows Desktop was last told are running. */
-function listedNow(scene: Scene): readonly unknown[] {
-  const last = scene.emitted.findLast((line) => line.subtype === "background_tasks_changed");
-  return arrayField(last, "tasks")
-    .filter(isJsonRecord)
-    .map((task) => task.task_id);
-}
-
 function stopLogs(scene: Scene): readonly string[] {
   return scene.logs.filter((line) => line.startsWith("seatd-pipe: stop_task "));
 }
@@ -259,8 +241,6 @@ export {
   CALL,
   CONVERSATION,
   GUIDANCE,
-  listedAfter,
-  listedNow,
   namedSubagent,
   PROMPT,
   replyTo,

@@ -72,7 +72,7 @@ export interface GroupsVerbs {
   readonly groupStatus: VerbHandler<GroupStatusArguments, VerbReply>;
 }
 
-/** `groupSet` and `groupStatus` (28-seat-groups.md). Neither names a seat, and neither starts one. */
+/** `groupSet` and `groupStatus`. Neither names a seat, and neither starts one. */
 export function groupsVerbs(features: GroupVerbPorts): GroupsVerbs {
   return {
     groupSet: handlerOf(features, { run: runGroupSet }),

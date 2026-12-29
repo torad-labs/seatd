@@ -31,10 +31,7 @@ function isMeterCoreFact(fact: CoreFact): fact is MeterCoreFact {
 }
 
 function validateUsageFact(fact: Extract<CoreFact, { readonly name: "usage" }>): MeterValidation {
-  const { measurement, mode, unit, provenance, quantity } = fact.payload;
-  if (!Number.isFinite(quantity) || quantity < 0) {
-    return { ok: false, reason: "usage quantity must be finite and non-negative" };
-  }
+  const { measurement, mode, unit, provenance } = fact.payload;
   if (measurement === "context") {
     if (mode !== "snapshot" || unit !== "tokens") {
       return { ok: false, reason: "context usage must be a token snapshot" };
@@ -88,18 +85,8 @@ interface CumulativeStep {
  * Computes the incremental delta from a cumulative measurement while guarding against pre-resume
  * over-billing and decreasing resets.
  */
-function computeCumulativeDelta(
-  previous: number | undefined,
-  current: number,
-  options: { readonly baselineMode: "observe-first" | "zero" },
-): CumulativeStep {
-  if (previous === undefined) {
-    if (options.baselineMode === "zero") {
-      return { delta: current, nextBaseline: current };
-    }
-    return { delta: 0, nextBaseline: current };
-  }
-  if (current < previous) {
+function computeCumulativeDelta(previous: number | undefined, current: number): CumulativeStep {
+  if (previous === undefined || current < previous) {
     return { delta: 0, nextBaseline: current };
   }
   return { delta: current - previous, nextBaseline: current };

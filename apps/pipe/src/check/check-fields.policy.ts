@@ -12,12 +12,8 @@ interface FieldReader {
   readonly problems: string[];
 }
 
-function fieldOf(reader: FieldReader, key: string): unknown {
-  return reader.record[key];
-}
-
 function textOf(reader: FieldReader, key: string): string {
-  const raw = fieldOf(reader, key);
+  const raw = reader.record[key];
   if (typeof raw === "string" && raw.trim().length > 0) {
     return raw;
   }
@@ -26,7 +22,7 @@ function textOf(reader: FieldReader, key: string): string {
 }
 
 function optionalTextOf(reader: FieldReader, key: string): string | undefined {
-  if (fieldOf(reader, key) === undefined) {
+  if (reader.record[key] === undefined) {
     return undefined;
   }
   return textOf(reader, key);
@@ -43,7 +39,7 @@ function textWithMarkerOf(reader: FieldReader, key: string): string {
 }
 
 function millisecondsOf(reader: FieldReader, key: string): number {
-  const raw = fieldOf(reader, key);
+  const raw = reader.record[key];
   if (typeof raw === "number" && Number.isSafeInteger(raw) && raw >= 0) {
     return raw;
   }
@@ -53,14 +49,14 @@ function millisecondsOf(reader: FieldReader, key: string): number {
 
 /** A duration a scenario may leave out, which is then none. */
 function optionalMillisecondsOf(reader: FieldReader, key: string): number {
-  if (fieldOf(reader, key) === undefined) {
+  if (reader.record[key] === undefined) {
     return 0;
   }
   return millisecondsOf(reader, key);
 }
 
 function switchOf(reader: FieldReader, key: string): boolean {
-  const raw = fieldOf(reader, key);
+  const raw = reader.record[key];
   if (raw === undefined) {
     // A live check consumes agent turns. A missing setting never opts a profile into those turns.
     return false;
@@ -73,7 +69,7 @@ function switchOf(reader: FieldReader, key: string): boolean {
 }
 
 function textListOf(reader: FieldReader, key: string): readonly string[] {
-  const raw = fieldOf(reader, key);
+  const raw = reader.record[key];
   if (Array.isArray(raw) && raw.every((word: unknown) => typeof word === "string")) {
     return raw.filter((word: unknown): word is string => typeof word === "string");
   }
@@ -83,7 +79,7 @@ function textListOf(reader: FieldReader, key: string): readonly string[] {
 
 /** The nested record at `key` as a reader of its own, or undefined with the problem said. */
 function nestedOf(reader: FieldReader, key: string): FieldReader | undefined {
-  const raw = fieldOf(reader, key);
+  const raw = reader.record[key];
   if (isJsonRecord(raw)) {
     return { at: `${reader.at}.${key}`, record: raw, problems: reader.problems };
   }
@@ -98,13 +94,11 @@ function stringMapOf(reader: FieldReader, key: string): Readonly<Record<string, 
     return {};
   }
   const entries = Object.entries(nested.record);
-  if (entries.length === 0 || entries.some(([, value]) => typeof value !== "string")) {
+  if (entries.length === 0 || !entries.every((one): one is [string, string] => typeof one[1] === "string")) {
     reader.problems.push(`${nested.at} must map at least one record path to the string it holds`);
     return {};
   }
-  return Object.fromEntries(
-    entries.filter((entry): entry is [string, string] => typeof entry[1] === "string"),
-  );
+  return Object.fromEntries(entries);
 }
 
 export type { FieldReader };

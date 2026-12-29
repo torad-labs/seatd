@@ -10,14 +10,13 @@ import type {
   SubmitState,
 } from "./submit.types.ts";
 
-const MAX_ATTEMPTS = 3;
 const PASTE_START = "\u001b[200~";
 const PASTE_END = "\u001b[201~";
 const PASTE_KEYS = `${PASTE_START}hello${PASTE_END}`;
 const COUNTED_PASTE = /^\[Pasted (?:(?<chars>\d+) chars|(?<lines>\d+) lines)\]$/u;
 const COLLAPSED_PASTE = /^paste receipt \d+$/u;
 
-const limits: SubmitLimits = { maxAttempts: MAX_ATTEMPTS, waitMs: 2000, pollMs: 5 };
+const limits: SubmitLimits = { waitMs: 2000, pollMs: 5 };
 const request: SubmitRequest = { text: "hello", limits };
 const markerRequest: SubmitRequest = { ...request, text: `a${PASTE_END}b` };
 
@@ -25,8 +24,8 @@ const idle: SubmitState = { kind: "idle" };
 const awaitingEmpty: SubmitState = { kind: "awaitingEmpty", request };
 const pasting: SubmitState = { kind: "pasting", request };
 const awaitingEcho: SubmitState = { kind: "awaitingEcho", request };
-const entering = (attempt: number): SubmitState => ({ kind: "entering", request, attempt });
-const awaitingCleared = (attempt: number): SubmitState => ({ kind: "awaitingCleared", request, attempt });
+const entering: SubmitState = { kind: "entering", request };
+const awaitingCleared: SubmitState = { kind: "awaitingCleared", request };
 const failed = (kind: Exclude<SubmitOutcome["kind"], "submitted">, attempts: number): SubmitState => ({
   kind: "failed",
   outcome: { kind, attempts },
@@ -78,8 +77,7 @@ function finishOf(state: SubmitState): SubmitEffect[] {
   }
   return [];
 }
-const awaitEmpty: SubmitEffect = { kind: "awaitInput", until: "empty", timeoutMs: 2000, pollMs: 5 };
-const awaitEcho: SubmitEffect = { kind: "awaitInput", until: "echo", timeoutMs: 2000, pollMs: 5 };
+const awaitReading: SubmitEffect = { kind: "awaitInput", timeoutMs: 2000, pollMs: 5 };
 const pressEnter: SubmitEffect = { kind: "sendKeys", keys: "\r" };
 
 interface Row {
@@ -96,7 +94,7 @@ const rows: readonly Row[] = [
     from: idle,
     event: { kind: "submitRequested", request },
     to: awaitingEmpty,
-    effects: [awaitEmpty],
+    effects: [awaitReading],
   },
   {
     name: "a request containing ESC[201~ fails with nothing written",
@@ -138,13 +136,13 @@ const rows: readonly Row[] = [
     from: pasting,
     event: bytesSent,
     to: awaitingEcho,
-    effects: [awaitEcho],
+    effects: [awaitReading],
   },
   {
     name: "the echoed text presses Enter, attempt 1",
     from: awaitingEcho,
     event: observed("> hello"),
-    to: entering(1),
+    to: entering,
     effects: [pressEnter],
   },
   {
@@ -165,40 +163,40 @@ const rows: readonly Row[] = [
     name: "a deadline whose last reading shows the echo presses Enter",
     from: awaitingEcho,
     event: deadline("> hello"),
-    to: entering(1),
+    to: entering,
     effects: [pressEnter],
   },
   {
     name: "once Enter is sent, it waits for the input line to clear",
-    from: entering(1),
+    from: entering,
     event: bytesSent,
-    to: awaitingCleared(1),
-    effects: [awaitEmpty],
+    to: awaitingCleared,
+    effects: [awaitReading],
   },
   {
     name: "a cleared input line after the first Enter is submitted, attempts 1",
-    from: awaitingCleared(1),
+    from: awaitingCleared,
     event: observed(""),
     to: submitted(1),
     effects: finishOf(submitted(1)),
   },
   {
     name: "text still on the input line keeps it waiting",
-    from: awaitingCleared(1),
+    from: awaitingCleared,
     event: observed("> hello"),
-    to: awaitingCleared(1),
+    to: awaitingCleared,
     effects: [],
   },
   {
     name: "a deadline after the single Enter fails inputNeverCleared, attempts 1, without pressing Enter again",
-    from: awaitingCleared(1),
+    from: awaitingCleared,
     event: deadline("> hello"),
     to: failed("inputNeverCleared", 1),
     effects: finishOf(failed("inputNeverCleared", 1)),
   },
   {
     name: "a deadline after the single Enter whose last reading is empty is submitted, attempts 1",
-    from: awaitingCleared(1),
+    from: awaitingCleared,
     event: deadline(""),
     to: submitted(1),
     effects: finishOf(submitted(1)),
@@ -219,7 +217,7 @@ const rows: readonly Row[] = [
   },
   {
     name: "an unavailable input region after Enter fails inputNeverCleared without pressing Enter again",
-    from: awaitingCleared(1),
+    from: awaitingCleared,
     event: deadline(INPUT_UNAVAILABLE),
     to: failed("inputNeverCleared", 1),
     effects: finishOf(failed("inputNeverCleared", 1)),
@@ -240,7 +238,7 @@ const rows: readonly Row[] = [
   },
   {
     name: "the seat going away while waiting to clear keeps attempt 1",
-    from: awaitingCleared(1),
+    from: awaitingCleared,
     event: seatGone,
     to: failed("seatGone", 1),
     effects: finishOf(failed("seatGone", 1)),
@@ -254,7 +252,7 @@ const rows: readonly Row[] = [
   },
   {
     name: "the seat going away while Enter is sent keeps the attempt count",
-    from: entering(1),
+    from: entering,
     event: seatGone,
     to: failed("seatGone", 1),
     effects: finishOf(failed("seatGone", 1)),
@@ -265,10 +263,10 @@ const rejections: readonly { readonly from: SubmitState; readonly event: SubmitI
   { from: idle, event: bytesSent },
   { from: idle, event: observed("") },
   { from: pasting, event: deadline("") },
-  { from: entering(1), event: observed("") },
+  { from: entering, event: observed("") },
   { from: awaitingEmpty, event: bytesSent },
   { from: awaitingEcho, event: { kind: "submitRequested", request } },
-  { from: awaitingCleared(1), event: bytesSent },
+  { from: awaitingCleared, event: bytesSent },
   { from: submitted(1), event: { kind: "submitRequested", request } },
   { from: submitted(1), event: seatGone },
   { from: failed("inputNotEmpty", 0), event: observed("") },

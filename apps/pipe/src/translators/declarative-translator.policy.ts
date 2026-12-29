@@ -4,7 +4,7 @@ import { isObject } from "@seatd/protocol/pipe-interfaces-catalog";
 import { isName } from "@seatd/protocol/pipe-interfaces-core";
 import { isTranslatorRequirements } from "@seatd/protocol/pipe-translators";
 import type { TranslatorRequirements } from "@seatd/protocol/pipe-translators.types";
-import { parseWireLine } from "./translator-wire.policy.ts";
+import { fieldOf } from "../drivers/declarative-adapter.policy.ts";
 
 const PLACEHOLDER = /^\{(?<numeric>number:)?(?<path>[\w.]+)\}$/u;
 
@@ -21,17 +21,6 @@ interface CompiledTranslatorSpec {
   readonly requirements: TranslatorRequirements;
   readonly factRules: readonly CompiledFactRule[];
   readonly clientRules: readonly CompiledClientRule[];
-}
-
-function fieldOf(fields: Fields, path: string): unknown {
-  let current: unknown = fields;
-  for (const segment of path.split(".")) {
-    if (!(isObject(current) && Object.hasOwn(current, segment))) {
-      return undefined;
-    }
-    current = current[segment];
-  }
-  return current;
 }
 
 function expandTemplate(template: unknown, fields: Fields, depth = 0): unknown {
@@ -136,9 +125,5 @@ function compileTranslatorSpec(spec: unknown): CompiledTranslatorSpec {
   };
 }
 
-function parseClientForDeclarative(line: string): Fields | undefined {
-  return parseWireLine(line);
-}
-
 export type { CompiledTranslatorSpec };
-export { compileTranslatorSpec, parseClientForDeclarative };
+export { compileTranslatorSpec };

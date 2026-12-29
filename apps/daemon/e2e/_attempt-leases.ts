@@ -2,7 +2,8 @@ import { ATTEMPT_LEASES_VERB, readAttemptLeaseReply } from "@seatd/protocol/atte
 import { isJsonObjectValue } from "@seatd/protocol/field-readers";
 import type { JsonObject } from "@seatd/protocol/json-value.types";
 import { createCleanups } from "./_cleanups.ts";
-import { type BootedDaemon, connectRaw, refusalOf, unwrap } from "./_harness.ts";
+import { type BootedDaemon, refusalOf, unwrap } from "./_harness.ts";
+import { verbWire } from "./_verb-wire.ts";
 
 interface Grant {
   readonly environmentId: string;
@@ -36,16 +37,11 @@ export async function refused(daemon: BootedDaemon, args: JsonObject): Promise<s
   return refusalOf(await daemon.host.call(ATTEMPT_LEASES_VERB, { args, read: readAttemptLeaseReply })).error;
 }
 
-export async function wire(
+export function wire(
   daemon: BootedDaemon,
   token = daemon.hostToken,
 ): Promise<(args: JsonObject) => Promise<JsonObject>> {
-  const raw = await connectRaw(daemon.root.config.socketPath, token);
-  cleanups.add(() => raw.close());
-  return (args: JsonObject) => {
-    raw.send({ verb: ATTEMPT_LEASES_VERB, args });
-    return raw.next();
-  };
+  return verbWire(cleanups, { daemon, token, verb: ATTEMPT_LEASES_VERB });
 }
 
 export function binding(reply: JsonObject): Grant {

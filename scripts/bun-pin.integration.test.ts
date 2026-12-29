@@ -5,9 +5,9 @@ import { TEST_TIMEOUT_MS } from "./test-timeout.ts";
 
 /*
  * The Bun pin is the bun line of the root .tool-versions, and every script that fetches or chooses a Bun reads it
- * through scripts/bun-pin.sh: the release build, the check machine and the real-Claude turn-inbox run. A tree whose
- * file names no bun is refused by each of them, never built or run under whatever bun is first on PATH, and the line
- * reads as asdf and mise read it. The build, which a Bun already runs, reads it through bun-pin.ts, held to the same
+ * through scripts/bun-pin.sh: the release build and the real-Claude turn-inbox run. A tree whose file names no bun is
+ * refused by each of them, never built or run under whatever bun is first on PATH, and the line reads as asdf and mise
+ * read it. The build, which a Bun already runs, reads it through bun-pin.ts, held to the same
  * table, and refuses to run on any Bun but the one it names, as `bun run check` does.
  */
 
@@ -50,16 +50,7 @@ describe("bun-pin.sh and bun-pin.ts read the bun line as asdf and mise do", () =
 
 describe("a tree with no bun pin is refused by every script that picks a Bun", () => {
   // Each runs from a tree holding the scripts it needs and a .tool-versions with no bun line, which it reads first.
-  const cases: ReadonlyArray<readonly [string, readonly string[], Readonly<Record<string, string>>]> = [
-    ["build-pinned.sh", ["scripts/build-pinned.sh"], {}],
-    [
-      "remote-check.sh",
-      ["scripts/remote-check.sh"],
-      { "scripts/check-machine/Dockerfile": "FROM scratch\n" },
-    ],
-    ["turn-inbox-real-claude.sh", ["scripts/turn-inbox-real-claude.sh"], {}],
-  ];
-  for (const [name, command, extra] of cases) {
+  for (const name of ["build-pinned.sh", "turn-inbox-real-claude.sh"]) {
     test(`${name} refuses, naming the missing pin`, async () => {
       const script = await Bun.file(`${SCRIPTS}${name}`).text();
       const reader = await Bun.file(READER).text();
@@ -67,10 +58,9 @@ describe("a tree with no bun pin is refused by every script that picks a Bun", (
         ".tool-versions": "node 22.1.0\n",
         [`scripts/${name}`]: script,
         "scripts/bun-pin.sh": reader,
-        ...extra,
       };
       await withTree(files, async (tree) => {
-        const run = await runToEnd(["bash", ...command], { cwd: tree });
+        const run = await runToEnd(["bash", `scripts/${name}`], { cwd: tree });
         expect(run.exit).toBe(REFUSED);
         expect(run.stderr).toContain(`no bun pin in ${tree}/.tool-versions`);
       });
@@ -84,7 +74,6 @@ const REPOSITORY = Bun.fileURLToPath(new URL("..", import.meta.url));
 /** What the build and the check load before they read the pin: their scripts and the files those import. */
 const SCRIPT_SOURCES = [
   "scripts/*.ts",
-  "scripts/lint-scope/*.ts",
   "apps/{cli,pipe,web,programs}/package.json",
   "packages/screen-engine/src/rio-screen*.ts",
   "packages/protocol/src/seatd-variables.ts",

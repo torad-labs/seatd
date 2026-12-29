@@ -10,18 +10,8 @@ export const ERROR_CODE = {
 
 export type ErrorCode = (typeof ERROR_CODE)[keyof typeof ERROR_CODE];
 
-/** The error codes as a frozen list: the legacy's order, then protocol-1 additions. */
-export const ERROR_CODES: readonly ErrorCode[] = Object.freeze([
-  ERROR_CODE.malformed,
-  ERROR_CODE.principalDenied,
-  ERROR_CODE.unknownSeat,
-  ERROR_CODE.spawnFailed,
-  ERROR_CODE.backendDenied,
-  ERROR_CODE.declarationExists,
-]);
-
 export function isErrorCode(value: unknown): value is ErrorCode {
-  return typeof value === "string" && ERROR_CODES.some((code) => code === value);
+  return typeof value === "string" && Object.values(ERROR_CODE).some((code) => code === value);
 }
 
 /**

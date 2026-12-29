@@ -1,27 +1,23 @@
 import { FLEET_CAPABILITY, type FleetRequest, type FleetTask, readFleetReply } from "@seatd/protocol/fleet";
 import { fleetCheckVerifier } from "@seatd/protocol/fleet-fields";
-import type { JsonObject } from "@seatd/protocol/json-value.types";
 import { err, ok, type Result } from "@seatd/protocol/protocol-result";
+import { messageOf } from "@seatd/protocol/thrown-error";
 import { worktreeRoot } from "../adapters/host-files/fleet-changes.adapter.ts";
 import type { CommandContext } from "../cli/command-context.types.ts";
 import { type CliFailure, EXIT_CODE, failureOf } from "../cli/exit-codes.policy.ts";
 import { connectToDaemon } from "../cli/fleet-connection.adapter.ts";
 import { printOut, type ReportContext, reportFailure, reportSuccess, viewOf } from "../cli/report.service.ts";
 import { cellSafe } from "../style/cells.policy.ts";
+import { isSnapshot } from "../views/fleet-view.policy.ts";
 import { inspectReport, prepareReviewCheck, reviewWorktree } from "./fleet-review.adapter.ts";
 
 type ReviewContext = CommandContext & { readonly root: string };
 type ReviewRequest = Extract<FleetRequest, { action: "show" | "verify" | "check-failed" }>;
-type Reply = Extract<ReturnType<typeof readFleetReply>, { ok: true }>["value"];
 type Inspection = Awaited<ReturnType<typeof inspectReport>> & {
   readonly repo: string;
   readonly task: FleetTask;
   readonly check?: { readonly program: string; readonly exitCode: number; readonly digest: string };
 };
-
-function isTaskReply(reply: Reply): reply is JsonObject & { readonly task: FleetTask } {
-  return typeof reply.cursor !== "string";
-}
 
 function refused(reason: string): CliFailure {
   return { exitCode: EXIT_CODE.refused, error: "REVIEW_FAILED", reason };
@@ -37,7 +33,7 @@ async function requestTask(
   if (!outcome.ok) {
     return err(failureOf(outcome.error));
   }
-  if (!isTaskReply(outcome.value)) {
+  if (isSnapshot(outcome.value)) {
     return err(refused("the daemon did not return a task"));
   }
   const { task } = outcome.value;
@@ -73,9 +69,6 @@ function linesOf(review: Inspection): string[] {
 
 function finish(report: ReportContext, review: Inspection, failure?: CliFailure): number {
   if (failure === undefined) {
-    if (report.isJson) {
-      return reportSuccess(report, viewOf({ wire: { ...review }, out: [] }));
-    }
     return reportSuccess(report, viewOf({ wire: { ...review }, out: linesOf(review) }));
   }
   if (!report.isJson) {
@@ -84,13 +77,6 @@ function finish(report: ReportContext, review: Inspection, failure?: CliFailure)
     }
   }
   return reportFailure(report, { failure, result: { ...review } });
-}
-
-function reasonOf(error: unknown): CliFailure {
-  if (error instanceof Error) {
-    return refused(error.message);
-  }
-  return refused(String(error));
 }
 
 // A local check can outlive the authenticated idle lease. Publish once on a
@@ -163,7 +149,7 @@ async function checked(review: Inspection, program: string, context: ReviewConte
       resolve: (path: string) => worktreeRoot(path, environment.cwd),
     });
   } catch (error) {
-    return finish(report, review, reasonOf(error));
+    return finish(report, review, refused(messageOf(error)));
   }
   if (task.check !== undefined) {
     if (task.check.program !== plan.identity) {
@@ -178,7 +164,7 @@ async function checked(review: Inspection, program: string, context: ReviewConte
     check = await plan.run();
     after = { ...review, check: { program, ...check }, ...(await reviewWorktree(repo)) };
   } catch (error) {
-    return reportFailure(report, { failure: reasonOf(error) });
+    return reportFailure(report, { failure: refused(messageOf(error)) });
   }
   const isUnchanged = after.isClean && after.head === commit;
   if (check.exitCode !== 0) {
@@ -194,7 +180,7 @@ async function checked(review: Inspection, program: string, context: ReviewConte
           digest: check.digest,
         },
         context,
-      ).catch((error: unknown) => err(reasonOf(error)));
+      );
     }
     return finish(report, after, refused(`the check exited ${check.exitCode}`));
   }
@@ -226,7 +212,7 @@ export async function reviewFleet(
     const repo = worktreeRoot(input.repo, environment.cwd);
     review = { task, repo, ...(await inspectReport(repo, task.artifact)) };
   } catch (error) {
-    return reportFailure(report, { failure: reasonOf(error) });
+    return reportFailure(report, { failure: refused(messageOf(error)) });
   }
   // An abbreviated report may resolve differently in another checkout.
   if (task.check !== undefined && task.check.commit.toLowerCase() !== review.commit) {

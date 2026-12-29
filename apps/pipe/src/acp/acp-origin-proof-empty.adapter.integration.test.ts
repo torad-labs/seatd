@@ -1,10 +1,9 @@
 import { afterAll, expect, test } from "bun:test";
-import { hostBootId, hostFolderLease, hostPidDomain } from "../composition/platform.ts";
-import { LAUNCHER, NO_ONE, OTHER_LAUNCHER } from "./_acp-carried-fixtures.ts";
-import { inCarriedWorld, namesUnder, type Translator } from "./_acp-carried-scene.ts";
-import { endOwned, waitFor } from "./_acp-owned-processes.ts";
-import type { AskedSession } from "./acp-carried-launches.policy.ts";
-import type { FolderSession } from "./acp-carried-records.policy.ts";
+import { hostBootId, hostPidDomain } from "../composition/platform.ts";
+import { SESSION } from "./_acp-carried-fixtures.ts";
+import { inCarriedWorld, namesUnder, unheld } from "./_acp-carried-scene.ts";
+import { sweptAway, sweptOn } from "./_acp-origin-proof-scene.ts";
+import { endOwned } from "./_acp-owned-processes.ts";
 
 /*
  * A folder that records nothing is still somebody's: a translator makes it when its connection opens, before any
@@ -15,30 +14,6 @@ import type { FolderSession } from "./acp-carried-records.policy.ts";
  */
 
 afterAll(endOwned);
-
-const SESSION: FolderSession = { id: "session-a", launcher: LAUNCHER };
-const UNRELATED: FolderSession = { id: "session-z", launcher: OTHER_LAUNCHER };
-const SWEEPS: AskedSession = { ...NO_ONE, resumeId: UNRELATED.id, launcher: OTHER_LAUNCHER };
-
-/** Waits until nobody holds the folder: a lease the host took back may be refused for a moment more. */
-async function unheld(dir: string): Promise<void> {
-  await waitFor(
-    (): boolean => {
-      const lease = hostFolderLease()?.take(dir);
-      if (lease?.ok === true) {
-        lease.value.release();
-      }
-      return lease?.ok === true;
-    },
-    "the folder's lease given back",
-    (): boolean => false,
-  );
-}
-
-async function sweepTwice(sweeper: Translator): Promise<void> {
-  await sweeper.witnesses.takeOver(SWEEPS).swept;
-  await sweeper.witnesses.takeOver(SWEEPS).swept;
-}
 
 test("an empty folder survives all unproven hosts until swept by its own machine", async () => {
   await inCarriedWorld(async (world) => {
@@ -61,22 +36,9 @@ test("an empty folder survives all unproven hosts until swept by its own machine
       { label: "a host whose boot nothing names", host: { pidDomain: hostPidDomain(), bootId: undefined } },
       { label: "a host whose pid space nothing names", host: { pidDomain: undefined, bootId: hostBootId() } },
     ]) {
-      const elsewhere = world.translator({ session: UNRELATED, host });
-      await sweepTwice(elsewhere);
-      elsewhere.witnesses.closeAll();
-      expect(await Bun.file(`${witness.dir}/owner.json`).exists(), label).toBe(true);
-      expect(await namesUnder(witness.dir), label).toEqual(before);
-      await unheld(witness.dir);
+      expect(await sweptOn(world, host, witness.dir), label).toEqual(before);
     }
     // Where it was recorded was all that kept it: a translator that says where it really runs removes it.
-    const here = world.translator({ session: UNRELATED });
-    await waitFor(
-      async (): Promise<boolean> => {
-        await here.witnesses.takeOver(SWEEPS).swept;
-        return !(await Bun.file(`${witness.dir}/owner.json`).exists());
-      },
-      "the folder swept",
-      (): boolean => false,
-    );
+    await sweptAway(world, { pidDomain: hostPidDomain(), bootId: hostBootId() }, witness.dir);
   });
 });

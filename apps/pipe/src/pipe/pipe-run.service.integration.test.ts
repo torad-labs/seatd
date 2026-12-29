@@ -16,20 +16,19 @@ import {
   until,
 } from "./_pipe-scene.ts";
 import { UNKNOWN_TOKEN } from "./_pipe-stand-in.ts";
+import { DESKTOP_SESSION } from "./_pipe-turn-scene.ts";
 import { runPipe } from "./pipe-run.service.ts";
 
 /*
- * `seatd-pipe` over a client's connection, on a real unix socket, from its start to its program's exit
- * (32-pipe-seats.md section 2). Two edges are stand-ins: the daemon (`_pipe-stand-in.ts`), which answers as each
- * scenario scripts it and can go away and come back as a new daemon; and the process table (`_pipe-host.ts`), where
- * the program, and the wrapper in front of it when the plan has one, start, reach the seat's containment, and end
- * when the test says. How the launcher meets the containment is in pipe-run-containment.service.integration.test.ts.
+ * `seatd-pipe` over a client's connection, on a real unix socket, from its start to its program's exit. Two edges are
+ * stand-ins: the daemon (`_pipe-stand-in.ts`), which answers as each scenario scripts it and can go away and come
+ * back as a new daemon; and the process table (`_pipe-host.ts`), where the program, and the wrapper in front of it
+ * when the plan has one, start, reach the seat's containment, and end when the test says. How the launcher meets the
+ * containment is in pipe-run-containment.service.integration.test.ts.
  */
 
 const SLOW_MOVES = 4;
 const SLOW_MOVE_MS = 10;
-/** Claude Desktop's id for the Code session it started the launcher for, which it sets in the launcher's environment. */
-const DESKTOP_SESSION = "local_2c9c7404-6835-4311-8fff-b11ab2550f7c";
 const HOST_SESSION_VARIABLE = "CLAUDE_CODE_HOST_SESSION_ID";
 const STILL_HELD: JsonValue = { ok: true, result: { seat: SEAT } };
 

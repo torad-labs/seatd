@@ -1,36 +1,24 @@
+import { isJsonObjectValue } from "@seatd/protocol/field-readers";
 import type { JsonObject, JsonValue } from "@seatd/protocol/json-value.types";
 import type { WireFailure } from "@seatd/protocol/protocol-result";
+import { DELIVERY_STATES } from "@seatd/protocol/verb-results-messaging";
 import type { VerbName } from "@seatd/protocol/verb-set.types";
 import type { StoredDeclaration } from "#features/declarations/declaration.types.ts";
-import type { DeliveryStateKind, StoredDelivery } from "#features/messaging/delivery.types.ts";
-import { type Principal, parseRoleName } from "#kernel/principal.ts";
-import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
+import type { StoredDelivery } from "#features/messaging/delivery.types.ts";
+import { roleNamed, seatNamed } from "#kernel/_seat-names.ts";
+import { settle as settleTurns } from "#kernel/_settle.ts";
+import type { Principal } from "#kernel/principal.ts";
+import type { SeatName } from "#kernel/seat-name.ts";
 import { createDispatcher, type Dispatcher, type DispatchOutcome } from "#server/dispatch.service.ts";
+import { typedInto as typedIntoProcess } from "./_connection-world.ts";
 import {
   createMemoryFeatures,
   type MemoryFeatures,
   type MemoryFeaturesOptions,
 } from "./feature-ports.memory.ts";
 
-const DELIVERY_STATES: readonly DeliveryStateKind[] = [
-  "queued",
-  "actuating",
-  "actuated",
-  "confirmed",
-  "unverifiable",
-  "failed",
-];
 const SETTLE_TURNS = 20;
 const QUEUED_AT_MS = 1000;
-
-/** A configured role's principal, by the name `SEATD_ROLES` would give it. */
-function roleOf(raw: string): Principal {
-  const parsed = parseRoleName(raw);
-  if (!parsed.ok) {
-    throw new Error(`test role name ${raw} is not valid`);
-  }
-  return { kind: "role", role: parsed.value };
-}
 
 /** An outcome as its caller reads it once its frame is written: a handed reply delivers its handover and is a reply. */
 async function writtenOutcome(outcome: Promise<DispatchOutcome>): Promise<DispatchOutcome> {
@@ -42,21 +30,23 @@ async function writtenOutcome(outcome: Promise<DispatchOutcome>): Promise<Dispat
   return { kind: "reply", result: answered.result };
 }
 
-export function seatNamed(raw: string): SeatName {
-  const parsed = parseSeatName(raw);
-  if (!parsed.ok) {
-    throw new Error(`test seat name ${raw} is not canonical`);
-  }
-  return parsed.value;
-}
-
 export const host: Principal = { kind: "host" };
-export const gym: Principal = roleOf("gym");
-export const orchestrator: Principal = roleOf("orchestrator");
+export const gym: Principal = { kind: "role", role: roleNamed("gym") };
+export const orchestrator: Principal = { kind: "role", role: roleNamed("orchestrator") };
 export const builder = seatNamed("builder-a");
 export const reviewer = seatNamed("reviewer-b");
 export const asBuilder: Principal = { kind: "seat", seat: builder };
 export const attached: Principal = { kind: "attach", seat: builder, mintId: "mint-under-test" };
+
+export const BUILDER_SOCKET = "/root/inbox/builder-a.sock";
+
+/** Only builder-a has a socket, as a seat whose profile names no input box has none. */
+export function socketOf(name: SeatName): typeof BUILDER_SOCKET | undefined {
+  if (name === builder) {
+    return BUILDER_SOCKET;
+  }
+  return undefined;
+}
 
 export const WAKE_TEXT = "seat lifecycle wake — reply ok\r";
 /** One principal's way of calling the dispatcher. */
@@ -100,24 +90,11 @@ export function outbox(world: Harness): readonly StoredDelivery[] {
 
 /** What the caller typed into the seat's terminal, the screen's own replies left out. */
 export function typedInto(world: Harness, seat: SeatName): string {
-  const process = world.features.processOf(seat);
-  const decoder = new TextDecoder();
-  const replies = new Set(process.replies);
-  return process.written
-    .filter((chunk) => !replies.has(chunk))
-    .map((chunk) => decoder.decode(chunk))
-    .join("");
+  return typedIntoProcess(world.features.processOf(seat));
 }
 
-export async function settle(): Promise<void> {
-  for (let turn = 0; turn < SETTLE_TURNS; turn += 1) {
-    await Promise.resolve();
-  }
-}
-
-/** Whether a JSON value is an object, which neither null nor an array is. */
-export function isJsonObject(value: JsonValue | undefined): value is JsonObject {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
+export function settle(): Promise<void> {
+  return settleTurns(SETTLE_TURNS);
 }
 
 export function replyOf(outcome: DispatchOutcome): JsonObject {
@@ -125,7 +102,7 @@ export function replyOf(outcome: DispatchOutcome): JsonObject {
     throw new Error(`expected a reply, got ${outcome.kind}: ${JSON.stringify(outcome)}`);
   }
   const { result } = outcome;
-  if (!isJsonObject(result)) {
+  if (!isJsonObjectValue(result)) {
     throw new Error("expected an object result");
   }
   return result;
@@ -148,7 +125,7 @@ export function arrayAt(object: JsonObject, key: string): readonly JsonValue[] {
 
 export function objectAt(object: JsonObject, key: string): JsonObject {
   const value = object[key];
-  if (!isJsonObject(value)) {
+  if (!isJsonObjectValue(value)) {
     throw new Error(`expected ${key} to be an object`);
   }
   return value;
@@ -172,7 +149,7 @@ export function declaredBuilder(world: Harness): StoredDeclaration {
 
 export const DECLARE_ARGS: JsonObject = { seat: "builder-a", provider: "claude", workDir: "/home/m/x" };
 
-/** Every new verb with arguments that parse, so a gate that refuses all of them can be checked. */
+/** Every fleet verb with arguments that parse, so a gate that refuses all of them can be checked. */
 export const FLEET_CALLS: readonly { readonly verb: string; readonly args: JsonObject | undefined }[] = [
   { verb: "declare", args: DECLARE_ARGS },
   { verb: "undeclare", args: { seat: "builder-a" } },
@@ -186,10 +163,8 @@ export const FLEET_CALLS: readonly { readonly verb: string; readonly args: JsonO
   { verb: "status", args: { seat: "builder-a" } },
 ];
 
-export type FleetVerb = VerbName;
-
 export interface FleetStep {
-  readonly verb: FleetVerb;
+  readonly verb: VerbName;
   readonly outcome: DispatchOutcome;
 }
 
@@ -201,7 +176,7 @@ export async function fleetTour(
   run: (verb: string, args: JsonObject | undefined) => Promise<DispatchOutcome>,
 ): Promise<readonly FleetStep[]> {
   const answered: FleetStep[] = [];
-  const step = async (verb: FleetVerb, args?: JsonObject): Promise<DispatchOutcome> => {
+  const step = async (verb: VerbName, args?: JsonObject): Promise<DispatchOutcome> => {
     const outcome = await run(verb, args);
     answered.push({ verb, outcome });
     return outcome;

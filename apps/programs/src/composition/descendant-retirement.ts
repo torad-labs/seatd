@@ -1,3 +1,4 @@
+import type { BatchRecord } from "../adapters/sqlite/batch-summary.sqlite.ts";
 import type { Batches } from "../adapters/sqlite/batches.sqlite.ts";
 import type { Endpoints, Lifetime } from "../adapters/sqlite/endpoints.sqlite.ts";
 import type { Links } from "../adapters/sqlite/links.sqlite.ts";
@@ -9,24 +10,27 @@ function isChildUnretired(childRow: Lifetime | undefined): boolean {
   return !childRow.settled || childRow.isRetiring === true;
 }
 
-function enqueueDeferredBatch(batches: Batches | undefined, id: string, queue: string[]): boolean {
-  const batch = batches?.read(id);
-  if (batch === undefined) {
-    return false;
-  }
-  if (batch.slots.some((slot) => slot.state === "active" || slot.state === "withdrawing")) {
-    return true;
-  }
-  for (const slot of batch.slots) {
-    queue.push(slot.run);
-  }
-  return false;
+type Slot = BatchRecord["slots"][number];
+
+/** Every child gets a fresh ID under an existing parent, so attachments and batch slots form a tree. */
+function someDescendant(
+  links: Links,
+  batches: Batches,
+  id: string,
+  is: { slot(slot: Slot): boolean; run(run: string): boolean },
+): boolean {
+  const slots = batches.read(id)?.slots ?? [];
+  const children = [...links.list(id).map((link) => link.child), ...slots.map((slot) => slot.run)];
+  return (
+    slots.some((slot) => is.slot(slot)) ||
+    children.some((child) => is.run(child) || someDescendant(links, batches, child, is))
+  );
 }
 
 function isDeferredSlotRetirement(
   links: Links,
   leases: Endpoints,
-  options: { readonly run: string; readonly lifetime: Lifetime | undefined; readonly batches?: Batches },
+  options: { readonly run: string; readonly lifetime: Lifetime | undefined; readonly batches: Batches },
 ): boolean {
   const { lifetime, run, batches } = options;
   if (!lifetime?.settled || lifetime.fault !== undefined) {
@@ -35,38 +39,10 @@ function isDeferredSlotRetirement(
   if (lifetime.isRetiring === true) {
     return true;
   }
-  const queue = links.list(run).map((link) => link.child);
-  if (enqueueDeferredBatch(batches, run, queue)) {
-    return true;
-  }
-  const visited = new Set<string>([run]);
-  while (queue.length > 0) {
-    const childId = queue.shift();
-    if (childId !== undefined && !visited.has(childId)) {
-      visited.add(childId);
-      if (isChildUnretired(leases.read(childId)) || enqueueDeferredBatch(batches, childId, queue)) {
-        return true;
-      }
-      for (const nested of links.list(childId)) {
-        queue.push(nested.child);
-      }
-    }
-  }
-  return false;
-}
-
-function enqueueFailedBatch(batches: Batches, id: string, queue: string[]): boolean {
-  const batch = batches.read(id);
-  if (batch === undefined) {
-    return false;
-  }
-  if (batch.slots.some((slot) => slot.state === "quarantined")) {
-    return true;
-  }
-  for (const slot of batch.slots) {
-    queue.push(slot.run);
-  }
-  return false;
+  return someDescendant(links, batches, run, {
+    slot: (slot: Slot) => slot.state === "active" || slot.state === "withdrawing",
+    run: (child: string) => isChildUnretired(leases.read(child)),
+  });
 }
 
 function isFailedRow(row: Lifetime | undefined): boolean {
@@ -84,24 +60,10 @@ function hasDescendantCleanupFailure(
   batches: Batches,
   rootId: string,
 ): boolean {
-  const queue = links.list(rootId).map((link) => link.child);
-  if (enqueueFailedBatch(batches, rootId, queue)) {
-    return true;
-  }
-  const visited = new Set<string>([rootId]);
-  while (queue.length > 0) {
-    const childId = queue.shift();
-    if (childId !== undefined && !visited.has(childId)) {
-      visited.add(childId);
-      if (isFailedRow(leases.read(childId)) || enqueueFailedBatch(batches, childId, queue)) {
-        return true;
-      }
-      for (const nested of links.list(childId)) {
-        queue.push(nested.child);
-      }
-    }
-  }
-  return false;
+  return someDescendant(links, batches, rootId, {
+    slot: (slot: Slot) => slot.state === "quarantined",
+    run: (child: string) => isFailedRow(leases.read(child)),
+  });
 }
 
 function assertDisplacedCleanup(links: Links, rows: Endpoints, batches: Batches, child: string): void {

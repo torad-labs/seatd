@@ -7,12 +7,12 @@ import type {
   WorldContainment,
   WorldLaunch,
 } from "../containment-membership.contract.ts";
+import { codeOf } from "../thrown-error.ts";
 import { createCgroupMembership } from "./cgroup-membership.adapter.ts";
-import { codeOf } from "./proc-root.ts";
 
 /*
- * The real world Linux's ContainmentMembership passes its suite in (.dev/plans/macos-support, milestones 03 and 10):
- * systemd user scopes started by `systemd-run --scope`, where a user manager can start them.
+ * The real world Linux's ContainmentMembership passes its suite in: systemd user scopes started by `systemd-run
+ * --scope`, where a user manager can start them.
  */
 
 /** Above Linux's largest pid (2^22), so no process has it. */
@@ -45,21 +45,6 @@ function hasUserManager(): boolean {
     }
     throw error;
   }
-}
-
-/** The first line a process writes, which the scope's shell writes once its child is started. */
-async function firstLine(subprocess: Bun.Subprocess<"ignore", "pipe", "ignore">): Promise<string> {
-  const reader = subprocess.stdout.getReader();
-  let text = "";
-  while (!text.includes("\n")) {
-    const chunk = await reader.read();
-    if (chunk.done) {
-      break;
-    }
-    text += new TextDecoder().decode(chunk.value);
-  }
-  reader.releaseLock();
-  return text.trim();
 }
 
 /**
@@ -161,11 +146,11 @@ function scopeWorld(): ContainmentWorld {
           `--unit=${unit}`,
           "sh",
           "-c",
-          "sleep 600 & echo $!; wait",
+          "sleep 600 & echo $!; echo ready; wait",
         ],
         { stdin: "ignore", stdout: "pipe", stderr: "ignore" },
       );
-      const child = Number(await firstLine(scope));
+      const [child = 0] = await linesUntilReady(scope);
       return {
         id: unit,
         leader: scope.pid,

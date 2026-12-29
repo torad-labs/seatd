@@ -4,8 +4,8 @@ import type { JsonObject } from "./json-value.types.ts";
 import { ACTIVITY_HISTORY_VERB } from "./verb-activity-history.ts";
 
 /*
- * `activityHistory` on the wire (09-wire-protocol.md): one seat, a list of them or every seat, over the last minutes
- * asked; and each seat's record, from when it began, with the change still in force when those minutes began.
+ * `activityHistory` on the wire: one seat, a list of them or every seat, over the last minutes asked; and each seat's
+ * record, from when it began, with the change still in force when those minutes began.
  */
 
 const WORKING: JsonObject = { state: "working", at: 1_800_000_060_000 };

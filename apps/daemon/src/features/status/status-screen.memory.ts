@@ -7,7 +7,6 @@ export interface StatusScreenMemory extends StatusScreenPort {
   setHash(seat: SeatName, hash: ScreenHash): void;
   setLastLine(seat: SeatName, line: string | undefined): void;
   setIncomplete(seat: SeatName, isIncomplete: boolean): void;
-  remove(seat: SeatName): void;
 }
 
 export function createStatusScreenMemory(): StatusScreenMemory {
@@ -40,11 +39,6 @@ export function createStatusScreenMemory(): StatusScreenMemory {
         return;
       }
       lines.set(seat, line);
-    },
-    remove: (seat: SeatName): void => {
-      hashes.delete(seat);
-      lines.delete(seat);
-      incomplete.delete(seat);
     },
   };
 }

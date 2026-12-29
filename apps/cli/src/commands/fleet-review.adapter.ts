@@ -1,6 +1,6 @@
+import { withoutSeatdOwn } from "@seatd/protocol/seatd-environment";
 import type { Environment } from "../cli/cli-environment.types.ts";
 import { isCommitArtifact } from "../cli/fleet-command.policy.ts";
-import { withoutSeatdAuthority } from "../cli/remote-ssh.policy.ts";
 
 const SYSTEM_PATH = "/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin";
 const OBJECT_ID = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/u;
@@ -164,7 +164,7 @@ async function prepareReviewCheck(input: {
 }): Promise<CheckPlan> {
   const { repo, program } = input;
   const env = Object.fromEntries(
-    Object.entries(withoutSeatdAuthority(input.env)).filter(([key]) => !key.startsWith("GIT_")),
+    Object.entries(withoutSeatdOwn(input.env)).filter(([key]) => !key.startsWith("GIT_")),
   );
   // A bare name selects the manager's tool, never an implicit lookup in the worker's cwd.
   const search = (env.PATH ?? SYSTEM_PATH)
@@ -218,4 +218,4 @@ async function runReviewCheck(input: {
   return { exitCode, digest };
 }
 
-export { inspectReport, prepareReviewCheck, reviewWorktree, startGit };
+export { inspectReport, OBJECT_ID, prepareReviewCheck, reviewWorktree, startGit };

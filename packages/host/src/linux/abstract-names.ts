@@ -1,5 +1,7 @@
 import { realpathSync } from "node:fs";
+import { parentFolderOf } from "../parent-folder.ts";
 import { err, ok, type Result } from "../result.ts";
+import { messageOf } from "../thrown-error.ts";
 
 /*
  * Linux's abstract unix socket names held as an election: what the socket lease
@@ -9,28 +11,9 @@ import { err, ok, type Result } from "../result.ts";
  * when its last descriptor closes, so a process's death releases it.
  */
 
-function readMessage(error: unknown): string {
-  if (error instanceof Error) {
-    return error.message;
-  }
-  return String(error);
-}
-
 /** An abstract name as `ss -xl` shows it, with `@` for the leading NUL. */
 function shownName(name: string): string {
   return `@${name.slice(1)}`;
-}
-
-/** The path's parent folder, POSIX-split so the result cannot drift with a runtime's path semantics. */
-function parentDirOf(path: string): string {
-  const separator = path.lastIndexOf("/");
-  if (separator < 0) {
-    return ".";
-  }
-  if (separator === 0) {
-    return "/";
-  }
-  return path.slice(0, separator);
 }
 
 /**
@@ -41,9 +24,9 @@ function parentDirOf(path: string): string {
 function canonicalPathOf(path: string): Result<string, string> {
   let canonicalParent: string;
   try {
-    canonicalParent = realpathSync(parentDirOf(path));
+    canonicalParent = realpathSync(parentFolderOf(path));
   } catch (error) {
-    return err(readMessage(error));
+    return err(messageOf(error));
   }
   const base = path.slice(path.lastIndexOf("/") + 1);
   if (canonicalParent === "/") {
@@ -83,7 +66,7 @@ function bindName(name: string): Result<BoundName, string> {
     bound.unref();
     return ok(bound);
   } catch (error) {
-    return err(readMessage(error));
+    return err(messageOf(error));
   }
 }
 

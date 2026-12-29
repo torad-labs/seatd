@@ -1,20 +1,18 @@
 import { expect, test } from "bun:test";
-import { createManualClock, type ManualClock } from "#kernel/manual-clock.memory.ts";
+import { createManualClock, type ManualClock } from "@seatd/host/manual-clock.memory";
+import { seatNamed } from "#kernel/_seat-names.ts";
+import { settle } from "#kernel/_settle.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
-import { LIVE_PROCESS, seatNamed } from "./_status-world.ts";
-import { createStatusService, type StatusService } from "./status.service.ts";
-import type { StatusActivityState } from "./status.types.ts";
+import { createHarness, LIVE_PROCESS } from "./_status-world.ts";
+import type { StatusService } from "./status.service.ts";
+import type { ListedActivity, StatusActivityState } from "./status.types.ts";
 import { createStatusActivityMemory, type StatusActivityMemory } from "./status-activity.memory.ts";
-import { createStatusDeclarationsMemory } from "./status-declarations.memory.ts";
-import { createStatusEpisodesMemory } from "./status-episodes.memory.ts";
-import { createStatusProcessMemory, type StatusProcessMemory } from "./status-process.memory.ts";
-import { createStatusScreenMemory } from "./status-screen.memory.ts";
-import { createStatusTranscriptMemory } from "./status-transcript.memory.ts";
+import type { StatusProcessMemory } from "./status-process.memory.ts";
 
 /*
- * What list shows beside a seat whose files turn slow to read, or stop answering (10-hot-path-and-performance.md,
- * Readings): a list never waits on a seat it has a reading of, so it never waits on one seat's reading for another
- * seat's row; each row carries its own seat's newest reading, and only the slow seat's row is held back or unknown.
+ * What list shows beside a seat whose files turn slow to read, or stop answering: a list never waits on a seat it has
+ * a reading of, so it never waits on one seat's reading for another seat's row; each row carries its own seat's
+ * newest reading, and only the slow seat's row is held back or unknown.
  * Nor does a list ask the host anything of a seat whose reading is fresh, however often it is asked.
  */
 
@@ -53,44 +51,27 @@ interface World {
 
 function world(): World {
   const clock = createManualClock();
-  const process = createStatusProcessMemory();
+  const activity = createStatusActivityMemory(clock);
+  const { service, processMemory: process } = createHarness({ activity, clock });
   process.set(printer, { ...LIVE_PROCESS, pid: 1 });
   process.set(slow, { ...LIVE_PROCESS, pid: 2 });
   process.set(stuck, { ...LIVE_PROCESS, pid: 3 });
-  const activity = createStatusActivityMemory(clock);
-  const service = createStatusService({
-    process,
-    screen: createStatusScreenMemory(),
-    episodes: createStatusEpisodesMemory(),
-    declarations: createStatusDeclarationsMemory(),
-    transcript: createStatusTranscriptMemory(),
-    activity,
-    clock,
-  });
   return { service, process, activity, clock };
 }
 
-async function settled(): Promise<void> {
-  for (let turn = 0; turn < SETTLE_TURNS; turn += 1) {
-    await Promise.resolve();
-  }
-}
-
-/** The list's rows if it answered without the clock moving on, or undefined while it still waits. */
-async function answeredAtOnce(
-  answer: Promise<StatusActivityState[]>,
-): Promise<StatusActivityState[] | undefined> {
+/** What each row reports if the list answered without the clock moving on, or undefined while it still waits. */
+async function answeredAtOnce(answer: Promise<ListedActivity[]>): Promise<StatusActivityState[] | undefined> {
   let states: StatusActivityState[] | undefined;
   let failure: unknown;
   void answer.then(
-    (value) => {
-      states = value;
+    (rows) => {
+      states = rows.map(({ reported }) => reported);
     },
     (error: unknown) => {
       failure = error;
     },
   );
-  await settled();
+  await settle(SETTLE_TURNS);
   if (failure !== undefined) {
     throw failure;
   }
@@ -100,7 +81,7 @@ async function answeredAtOnce(
 test("lists never block as a slow seat refreshes, a stalled seat expires and a third starts working", async () => {
   const { service, activity, clock } = world();
   const seats = [printer, slow, stuck];
-  expect(await answeredAtOnce(service.activityStatesOf(seats))).toEqual(["idle", "idle", "idle"]);
+  expect(await answeredAtOnce(service.listedActivitiesOf(seats))).toEqual(["idle", "idle", "idle"]);
   clock.advance(QUIET_MS);
   activity.readsTake(slow, READING_MS);
   activity.readsTake(stuck, NEVER_MS);
@@ -114,13 +95,13 @@ test("lists never block as a slow seat refreshes, a stalled seat expires and a t
     if (at === STARTS_AT_MS) {
       activity.set(printer, "working");
     }
-    const states = await answeredAtOnce(service.activityStatesOf(seats));
+    const states = await answeredAtOnce(service.listedActivitiesOf(seats));
     rows.push(states);
     if (at >= STARTS_AT_MS && states?.[0] === "working") {
       workingAfterMs = Math.min(workingAfterMs, at - STARTS_AT_MS);
     }
     clock.advance(LIST_EVERY_MS);
-    await settled();
+    await settle(SETTLE_TURNS);
   }
   // Drain the last status requests as well, so a late rejection cannot escape this test.
   clock.advance(NEVER_MS);
@@ -136,14 +117,14 @@ test("lists never block as a slow seat refreshes, a stalled seat expires and a t
 
 test("a list that waits for a seat's first reading answers every other seat's newest reading, taken meanwhile", async () => {
   const { service, activity, clock } = world();
-  expect(await answeredAtOnce(service.activityStatesOf([printer]))).toEqual(["idle"]);
+  expect(await answeredAtOnce(service.listedActivitiesOf([printer]))).toEqual(["idle"]);
   activity.readsTake(slow, READ_MS);
-  const listed = service.activityStatesOf([printer, slow]);
+  const listed = service.listedActivitiesOf([printer, slow]);
   clock.advance(MIDWAY_MS);
   activity.set(printer, "working");
   expect((await service.status(printer)).ok).toBe(true);
   clock.advance(READ_MS - MIDWAY_MS);
-  expect(await listed).toEqual(["working", "idle"]);
+  expect((await listed).map(({ reported }) => reported)).toEqual(["working", "idle"]);
 });
 
 test("a list row carries what the daemon assessed beside the word protocol 1 reports, from one reading", async () => {
@@ -156,7 +137,6 @@ test("a list row carries what the daemon assessed beside the word protocol 1 rep
     { reported: "unknown", assessed: undefined, hasChangedScope: false },
     { reported: "working", assessed: "unknown", hasChangedScope: false },
   ]);
-  expect(await service.activityStatesOf(seats)).toEqual(["working", "unknown", "working"]);
 });
 
 /** Whether each seat's program changed scope, as a list of `seats` says it now. */
@@ -177,7 +157,7 @@ test("a list says a program changed scope from the seat's reading, which it take
   clock.advance(STALE_MS);
   // The list that finds a reading not fresh answers it, and has a new one taken.
   await changedScopes(service, seats);
-  await settled();
+  await settle(SETTLE_TURNS);
   expect(await changedScopes(service, seats)).toEqual([true, false]);
 });
 

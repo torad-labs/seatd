@@ -142,6 +142,7 @@ class Runtime implements Disposable {
       this.#schedule(result.tx.rows);
       return result.answer();
     } catch (error) {
+      options.logger.warn("attempt lease store failed", { error });
       // Losing the backing file must never create a second fence lineage, even on a later call.
       this.#phase = "failed";
       this.#detach();
@@ -149,10 +150,7 @@ class Runtime implements Disposable {
       if (request?.action === "withdraw" && feed.hasAdmitted(request.episodeId)) {
         feed.withdraw(request.episodeId);
       }
-      if (error instanceof Error) {
-        return unavailable();
-      }
-      return denied();
+      return unavailable();
     }
   }
 

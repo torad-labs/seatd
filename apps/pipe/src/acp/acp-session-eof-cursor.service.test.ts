@@ -55,7 +55,7 @@ test("the cursor names a self-turn's own reply row, at its end and again when De
   expect(replyOfB).toEqual(expect.any(String));
   expect(cursor()).toBe(replyOfB);
   // The wakeup closed again ends no turn a second time: each turn's reply was the cursor once, B's last.
-  wakeup.close();
+  wakeup.detachLive();
   await live.drawer.flushTranscript();
   expect(harness.sessionMapWrites.map((write) => write.mapping.lastSyncedUuid)).toEqual([replyOfA, replyOfB]);
 });

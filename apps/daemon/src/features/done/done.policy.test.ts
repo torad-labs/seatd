@@ -1,34 +1,15 @@
 import { describe, expect, test } from "bun:test";
-import type { EpisodeId } from "#kernel/episode-id.ts";
-import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
+import { seatNamed } from "#kernel/_seat-names.ts";
+import { episodeIdOf } from "#kernel/episode-id.ts";
 import { type DoneFacts, decideDone, type RunFacts, readRun, refusalReason } from "./done.policy.ts";
 import type { DoneEpisode, DoneRecord } from "./done.types.ts";
-
-function seatNamed(raw: string): SeatName {
-  const parsed = parseSeatName(raw);
-  if (!parsed.ok) {
-    throw new Error(`bad seat name: ${raw}`);
-  }
-  return parsed.value;
-}
-
-function isEpisodeId(value: number): value is EpisodeId {
-  return Number.isInteger(value) && value > 0;
-}
-
-function episode(value: number): EpisodeId {
-  if (!isEpisodeId(value)) {
-    throw new Error(`not an episode id: ${value}`);
-  }
-  return value;
-}
 
 const SEAT = seatNamed("builder-a");
 const THE_RUN = 7;
 const DONE_AT = 5;
-const RUN: DoneEpisode = { seat: SEAT, episode: episode(THE_RUN), isPipe: false, isIsolated: false };
+const RUN: DoneEpisode = { seat: SEAT, episode: episodeIdOf(THE_RUN), isPipe: false, isIsolated: false };
 const RECORD: DoneRecord = {
-  episode: episode(THE_RUN),
+  episode: episodeIdOf(THE_RUN),
   seat: SEAT,
   result: "shipped",
   doneAt: DONE_AT,
@@ -94,11 +75,7 @@ describe("a seat's Done", () => {
   });
 
   test("work identity and undelivered input govern first acceptance, but never supersede a receipt", () => {
-    for (const [why, change, expected] of [
-      ...WORK_IDS,
-      ...PENDING,
-      ["another requested id", { askedWork: "other" }, "work-mismatch"] as const,
-    ]) {
+    for (const [why, change, expected] of [...WORK_IDS, ...PENDING]) {
       const facts = { ...BASE, ...change };
       expect(outcomeOf(facts), why).toBe(expected);
       expect(decideDone({ ...facts, recorded: RECORD }), why).toEqual({ kind: "repeat", record: RECORD });
@@ -117,7 +94,7 @@ const ENDED = { reason: "killed", at: 9, exitCode: undefined, signal: "SIGTERM" 
 
 const RUN_BASE: RunFacts = {
   seat: SEAT,
-  episode: episode(THE_RUN),
+  episode: episodeIdOf(THE_RUN),
   episodeSeat: SEAT,
   isLive: true,
   record: undefined,
@@ -128,7 +105,7 @@ const RUN_BASE: RunFacts = {
 
 describe("reading one run", () => {
   test("only the matching episode supplies a result, which outlives its exit", () => {
-    const current = { seat: SEAT, episode: episode(THE_RUN) };
+    const current = { seat: SEAT, episode: episodeIdOf(THE_RUN) };
     const ended = { isLive: false, end: ENDED };
     const done = { state: "done", seat: SEAT, record: RECORD } as const;
     for (const [why, change, expected] of [
@@ -159,7 +136,7 @@ describe("reading one run", () => {
         { isLive: false },
         { state: "unknown", ...current, reason: "run seat_7 is not live and has no recorded end yet" },
       ],
-      ["ended", ended, { state: "exited", seat: SEAT, episode: episode(THE_RUN), end: ENDED }],
+      ["ended", ended, { state: "exited", seat: SEAT, episode: episodeIdOf(THE_RUN), end: ENDED }],
     ] as const) {
       expect(readRun({ ...RUN_BASE, ...change }), why).toEqual(expected);
     }

@@ -4,7 +4,6 @@ import {
   type CheckObjective,
   compileReactions,
   type Subscription,
-  simulateBatch,
   verifyBatch,
 } from "./reactions.policy.ts";
 
@@ -87,28 +86,4 @@ test("only bounded service clients fit; no administrative grant or implicit queu
     expect(() => verifyBatch(plan, { ...batch, service: { ...service, ...patch } })).toThrow();
   }
   expect(() => verifyBatch(plan, { ...batch, capacity: 1, service })).toThrow("queue");
-});
-
-const demands = [
-  { id: "index", durationMs: 4, requests: 2 },
-  { id: "cover", durationMs: 8, requests: 2 },
-  { id: "page", durationMs: 3, requests: 3 },
-];
-
-test("unequal lifetimes free a provider slot in FIFO order; exhaustion is local", () => {
-  expect(simulateBatch(plan, { ...batch, service }, demands)).toEqual([
-    { id: "cover", start: 0, end: 8, disposition: "settled" },
-    { id: "page", start: 0, end: 3, disposition: "exhausted" },
-    { id: "index", start: 3, end: 7, disposition: "settled" },
-  ]);
-  expect(() => simulateBatch(plan, batch, [...demands, ...demands])).toThrow("one simulation demand");
-});
-
-test("a bounded evidence wait can expire; queued slots get a fresh deadline at admission", () => {
-  const delayed = demands.map((entry) => ({ ...entry, durationMs: 101 }));
-  expect(simulateBatch(plan, { ...batch, capacity: 1 }, delayed)).toEqual([
-    { id: "cover", start: 0, end: 100, disposition: "expired" },
-    { id: "page", start: 100, end: 200, disposition: "expired" },
-    { id: "index", start: 200, end: 300, disposition: "expired" },
-  ]);
 });

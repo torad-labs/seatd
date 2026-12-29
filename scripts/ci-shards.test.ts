@@ -162,7 +162,7 @@ test("a green shard requires an unconditional whole-suite run of its own matrix 
   expect(setByTheJob).not.toBe(valid);
   expect(ciShardFindings(setByTheJob)).toEqual([]);
   const invalid = [
-    [workflowWith(matrix, "1/4"), "outright"],
+    [workflowWith(matrix, "1/4"), "the leg's own"],
     [
       valid.replace(
         "      - name: Tests\n",

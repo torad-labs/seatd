@@ -15,7 +15,6 @@ import { isSuccess, resultsIn } from "./_acp-stop-frames.ts";
 import { notingCommand } from "./_acp-stop-jobs.ts";
 import {
   answer,
-  closeSession,
   controlReply,
   held,
   inSession,
@@ -66,7 +65,7 @@ test("a card's choice typed while a turn runs is shown as the person's message a
     // The turn ends and the change is made. Neither choice was a message for Gemini.
     await answer(session, "The work is done.");
     expect(isSuccess(await controlReply(session, request))).toBe(true);
-    expect(await closeSession(session)).toBe(0);
+    expect(await session.world.close()).toBe(0);
     const given = await givenTexts(session);
     expect(given.filter((text) => text.toLowerCase().includes("wait"))).toEqual([]);
 
@@ -97,7 +96,7 @@ test("Desktop closing while a model waits for a command with no end closes the s
     expect(await pendingOf(first)).toEqual([`model ${OTHER_SHOWN}`]);
 
     // Desktop closes its input. Nothing ends the command, so the change would wait for it without end.
-    expect(await closeSession(first)).toBe(0);
+    expect(await first.world.close()).toBe(0);
     expect(await unaskedFaults(first, left.job)).toEqual([]);
     expect(falseEnds(first)).toEqual([]);
     // No turn was started for the message: no agy was given it, and none was started on the model picked.
@@ -114,7 +113,7 @@ test("Desktop closing while a model waits for a command with no end closes the s
     await answer(second, "I am back.");
     expect((await givenTexts(second)).filter((text) => text.includes(QUESTION))).toEqual([]);
     expect(await unaskedFaults(second, left.job)).toEqual([]);
-    expect(await closeSession(second)).toBe(0);
+    expect(await second.world.close()).toBe(0);
     const reopened = await transcriptOf(second);
     expect(queueMarksOf(reopened, uuid)).toEqual(["enqueue"]);
     expect(timesSaid(reopened, QUESTION)).toBe(0);
@@ -146,7 +145,7 @@ test("a model that waits when its agy ends is made: the agy started next runs it
     expect(await pendingOf(session)).toBeUndefined();
     await answer(session, "Yes, it is.");
     expect(await unaskedFaults(session, left.job)).toEqual([]);
-    expect(await closeSession(session)).toBe(0);
+    expect(await session.world.close()).toBe(0);
     expect(falseEnds(session)).toEqual([]);
   });
 });

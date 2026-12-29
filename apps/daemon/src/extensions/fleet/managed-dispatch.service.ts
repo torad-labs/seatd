@@ -16,6 +16,7 @@ import {
   replay,
   replayEarlier,
 } from "./managed-delivery.service.ts";
+import { failureName } from "./managed-launcher.service.ts";
 import { observe } from "./managed-observation.service.ts";
 import {
   byEpisode,
@@ -29,15 +30,9 @@ import {
 } from "./managed-work.service.ts";
 import type { ManagedDeps, TaskStore } from "./task-store.port.ts";
 
-function errorKind(error: unknown): string {
-  if (error instanceof Error) {
-    return error.name;
-  }
-  return "unknown";
-}
 function busy(deps: ManagedDeps, error: unknown): Reply {
   deps.io.logger.warn("managed operation incomplete", {
-    kind: errorKind(error),
+    kind: failureName(error),
   });
   return refuse("managed operation incomplete; reconcile the keyed receipt");
 }

@@ -2,15 +2,15 @@ import type { HostFacts } from "../host-facts.port.ts";
 import { sysctlByName } from "./libsystem.ts";
 
 /*
- * macOS's facts about the machine (.dev/plans/macos-support, milestone 12), read through sysctl: the memory from
- * `hw.memsize`, an unsigned 64-bit count of bytes, and the boot's identity from `kern.bootsessionuuid`, a UUID the
- * kernel makes at each boot. Not `kern.boottime`, which moves when the clock is set: a boot identity that changed
- * inside one boot would make the next daemon restore seats that nothing ended. The pid space is "darwin", the constant
- * Claude Code writes as `pidDomain` in its session records on a Mac (read by milestone 09 from Claude Code 2.1.328's
- * darwin build; Linux's form is `linux:<machine-id>:<pid namespace>`): a Mac has one pid space. A sysctl that cannot
- * be read is a fact the host did not give. Nor is the memory still available: macOS reports page counts by queue
- * and how hard memory is pressed, not an estimate in bytes of what programs can still be given as Linux's
- * `MemAvailable` is, so a figure made of those counts would be this adapter's guess, not the host's.
+ * macOS's facts about the machine, read through sysctl: the memory from `hw.memsize`, an unsigned 64-bit count of
+ * bytes, and the boot's identity from `kern.bootsessionuuid`, a UUID the kernel makes at each boot. Not
+ * `kern.boottime`, which moves when the clock is set: a boot identity that changed inside one boot would make the
+ * next daemon restore seats that nothing ended. The pid space is "darwin", the constant Claude Code writes as
+ * `pidDomain` in its session records on a Mac (read from Claude Code 2.1.328's darwin build; Linux's form is
+ * `linux:<machine-id>:<pid namespace>`): a Mac has one pid space. A sysctl that cannot be read is a fact the host did
+ * not give. Nor is the memory still available: macOS reports page counts by queue and how hard memory is
+ * pressed, not an estimate in bytes of what programs can still be given as Linux's `MemAvailable` is, so a figure
+ * made of those counts would be this adapter's guess, not the host's.
  */
 
 const PID_DOMAIN = "darwin";

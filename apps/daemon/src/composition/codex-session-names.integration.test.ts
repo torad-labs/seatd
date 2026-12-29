@@ -2,13 +2,20 @@ import { describe, expect, test } from "@seatd/host/_seated-tests";
 import { awaitValue } from "../../e2e/_awaits.ts";
 import { drive, unwrap } from "../../e2e/_harness.ts";
 import { bootCodexDaemon, type CodexDaemon } from "./_codex-daemon.ts";
-import { latestReply, RUNNING_SESSION, SEAT, writeRollout } from "./_codex-probes.ts";
+import {
+  appendIndex,
+  indexPathOf,
+  latestReply,
+  RUNNING_SESSION,
+  SEAT,
+  writeRollout,
+} from "./_codex-probes.ts";
 
 /*
- * A Codex seat's name and its session's (33-session-names.md sections 2 to 4), as the daemon root wires them: Codex's
- * launch takes no name, so seatd names the session in Codex's session index once it has found the session, and a
- * person's later rename in that index renames the seat by the standard. Codex's own first title never counts. Only
- * the PTY, systemd and the clock are fakes; the rollout and the index are files the test writes where Codex does.
+ * A Codex seat's name and its session's, as the daemon root wires them: Codex's launch takes no name, so seatd names
+ * the session in Codex's session index once it has found the session, and a person's later rename in that index
+ * renames the seat by the standard. Codex's own first title never counts. Only the PTY, systemd and the clock are
+ * fakes; the rollout and the index are files the test writes where Codex does.
  */
 
 /** Other sessions' lines after the seat's, more than the 4 MiB a first read of the index takes. */
@@ -32,23 +39,12 @@ function indexLineOf(raw: string): IndexLine {
   return { id: String(parsed.id), name: String(parsed.thread_name) };
 }
 
-function indexPathOf(daemon: CodexDaemon): string {
-  return `${daemon.folders.harnessHome}/.codex/session_index.jsonl`;
-}
-
 async function indexLines(daemon: CodexDaemon): Promise<readonly IndexLine[]> {
   const text = await Bun.file(indexPathOf(daemon)).text();
   return text
     .split("\n")
     .filter((line) => line.length > 0)
     .map(indexLineOf);
-}
-
-async function appendIndex(daemon: CodexDaemon, line: IndexLine): Promise<void> {
-  const before = await Bun.file(indexPathOf(daemon)).text();
-  const at = new Date(daemon.root.clock.now()).toISOString();
-  const added = `{"id":"${line.id}","thread_name":"${line.name}","updated_at":"${at}"}`;
-  await Bun.write(indexPathOf(daemon), `${before}${added}\n`);
 }
 
 async function listedName(daemon: CodexDaemon): Promise<string | undefined> {

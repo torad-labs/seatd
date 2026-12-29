@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
+import { seatNamed } from "#kernel/_seat-names.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import {
   adapterFor,
@@ -11,15 +12,14 @@ import {
   codexUserMessageEvent,
   locatedPath,
   pinnedIdOf,
-  seatNamed,
   setModifiedAt,
   sizeOf,
   WRITTEN_FIRST_S,
   WRITTEN_LAST_S,
   WRITTEN_SECOND_S,
-  withHome,
   writeTranscript,
 } from "./_transcript-adapter-fixtures.ts";
+import { withHome } from "./_transcript-locator-fixtures.ts";
 import { normalizeTranscriptText } from "./transcript.policy.ts";
 import { newestFirst } from "./transcript-files.ts";
 

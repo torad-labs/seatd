@@ -19,7 +19,6 @@ interface QueueState {
   readonly control: ControlFrames;
   readonly liveQueues: LiveOutputQueues;
   inFlight: Uint8Array | undefined;
-  inFlightUnsentBytes: number;
   isBackpressured: boolean;
   isFinishing: boolean;
   isBroken: boolean;
@@ -61,7 +60,6 @@ function _settleIfEmpty(state: QueueState): void {
 
 function _setInFlightTail(state: QueueState, remaining: Uint8Array): void {
   state.inFlight = remaining;
-  state.inFlightUnsentBytes = remaining.byteLength;
   state.isBackpressured = true;
 }
 
@@ -75,7 +73,6 @@ function _writeInFlight(state: QueueState): boolean {
     return false;
   }
   state.inFlight = undefined;
-  state.inFlightUnsentBytes = 0;
   return true;
 }
 
@@ -111,7 +108,6 @@ function _pump(state: QueueState): void {
 
 function _dropAll(state: QueueState): void {
   state.inFlight = undefined;
-  state.inFlightUnsentBytes = 0;
   state.control.clear();
   state.liveQueues.clear();
   state.isBackpressured = false;
@@ -172,7 +168,6 @@ function _initialState(transport: Transport, options: OutboundQueueOptions): Que
       onTerminalFlood: options.onTerminalFlood,
     }),
     inFlight: undefined,
-    inFlightUnsentBytes: 0,
     isBackpressured: false,
     isFinishing: false,
     isBroken: false,
@@ -198,10 +193,7 @@ export interface OutboundQueue {
   /** True when the exit waits behind this terminal's live data instead of taking control priority. */
   appendExit(id: number, frame: Uint8Array): boolean;
   drained(): void;
-  unsentBytes(): number;
   controlUnsentBytes(): number;
-  terminalUnsentBytes(terminalId: number): number;
-  activeLiveTerminalCount(): number;
   clear(): void;
   closed(): void;
   finish(): void;
@@ -234,11 +226,7 @@ export function createOutboundQueue(transport: Transport, options: OutboundQueue
       state.isBackpressured = false;
       _pumpSafely(state);
     },
-    unsentBytes: (): number =>
-      state.inFlightUnsentBytes + state.control.unsentBytes() + state.liveQueues.unsentBytes(),
     controlUnsentBytes: (): number => state.control.unsentBytes(),
-    terminalUnsentBytes: (terminalId: number): number => state.liveQueues.terminalUnsentBytes(terminalId),
-    activeLiveTerminalCount: (): number => state.liveQueues.activeTerminalCount(),
     clear: (): void => _clear(state),
     closed: (): void => {
       state.isClosed = true;

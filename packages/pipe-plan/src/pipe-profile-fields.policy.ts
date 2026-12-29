@@ -49,6 +49,22 @@ function isFields(raw: unknown): raw is Fields {
   return typeof raw === "object" && raw !== null && !Array.isArray(raw);
 }
 
+/** `patch` laid over `base` as a profiles file overrides a profile: objects merge, anything else replaces. */
+function mergeFields<Merged extends Fields>(base: Merged, patch: Merged): Merged;
+function mergeFields(base: Fields, patch: Fields): Fields {
+  const merged: Record<string, unknown> = { ...base };
+  for (const [key, value] of Object.entries(patch)) {
+    if (key !== "__proto__" && key !== "constructor" && key !== "prototype") {
+      const before = merged[key];
+      merged[key] = value;
+      if (isFields(value) && isFields(before)) {
+        merged[key] = mergeFields(before, value);
+      }
+    }
+  }
+  return merged;
+}
+
 /** Known fields only; the profile reader reports unknown keys as warnings. */
 function readFields(
   raw: unknown,
@@ -107,4 +123,15 @@ function optional<T>(
 }
 
 export type { Fields, Result };
-export { err, isFields, ok, optional, readFields, readName, readNameList, readText, readTextList };
+export {
+  err,
+  isFields,
+  mergeFields,
+  ok,
+  optional,
+  readFields,
+  readName,
+  readNameList,
+  readText,
+  readTextList,
+};

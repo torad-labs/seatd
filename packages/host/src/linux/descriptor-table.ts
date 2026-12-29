@@ -1,6 +1,6 @@
 import { constants, readdirSync, readFileSync, readlinkSync, statSync } from "node:fs";
 import type { OpenFile } from "../process-facts.port.ts";
-import { codeOf } from "./proc-root.ts";
+import { codeOf, hasErrorCode } from "../thrown-error.ts";
 
 /*
  * One thread's descriptor table under /proc/<pid>/task/<tid> (proc(5)), read for open-files.ts: listed, each
@@ -15,18 +15,13 @@ const ACCESS_MODE_VARIANTS = 4;
 const FD_FLAGS = /^flags:\s*(?<flags>[0-7]+)$/mu;
 const REFUSING_CODES: ReadonlySet<string> = new Set(["ESRCH", "EACCES", "EPERM"]);
 /**
- * The states of a thread's stat line that has ended (proc(5)), read only when its table refuses its reader. This is a
- * guard for a case not seen: a first thread that exited while another runs stays listed as a zombie, and a review
- * held that its table refuses a reader that is not root, which would refuse the seat for as long as it runs. On
- * 7.2.12 (OrbStack, December 2026) such a thread's table was owned by its user, readable and empty, so the refusal
- * was not observed, and no other kernel was tested. The review's reading of mainline explains why: task_dump_owner()
- * in fs/proc/base.c decides who owns a task's /proc files by the process's dumpable state, no longer by whether the
- * thread still has its memory, so a zombie thread of a dumpable process stays its user's. An older kernel, or a
- * process not dumpable, may still refuse. The guard rests on a claim about the kernel that no test here proves: a
- * thread has released its descriptor table before its stat line shows `Z` or `X`. Believed because do_exit() in
- * kernel/exit.c calls exit_files() before exit_notify(), and exit_notify() is what sets exit_state to EXIT_ZOMBIE or
- * EXIT_DEAD, the field get_task_state() in fs/proc/array.c prints as `Z` or `X`; the review confirmed that order on
- * mainline. Check it before relying on it.
+ * The states of a thread's stat line that has ended (proc(5)). Read here only when a table refuses its reader, a guard
+ * for a case not seen on the kernel tested: a first thread that exited while another runs stays listed as a zombie,
+ * and a table that refused would refuse the seat for as long as it is. On 7.2.12 (OrbStack, December 2026) such a
+ * table was owned by its user, readable and empty, as task_dump_owner() in fs/proc/base.c goes by the process's
+ * dumpable state; an older kernel, or a process not dumpable, may still refuse. The guard rests on what no test here
+ * proves: a thread has released its table before its stat line shows `Z` or `X`, as do_exit() in kernel/exit.c calls
+ * exit_files() before exit_notify(), which sets the exit_state get_task_state() in fs/proc/array.c prints.
  */
 const ENDED_STATES: ReadonlySet<string> = new Set(["Z", "X", "x"]);
 
@@ -40,8 +35,7 @@ function isClosed(error: unknown): boolean {
 }
 
 function refusedBy(error: unknown): Refused | undefined {
-  const code = codeOf(error);
-  if (code === undefined || !REFUSING_CODES.has(code)) {
+  if (!hasErrorCode(error, REFUSING_CODES)) {
     return undefined;
   }
   return { refusal: error };
@@ -169,4 +163,4 @@ function filesOfTable(table: string, descriptors: readonly string[]): OpenFile[]
 }
 
 export type { Refused };
-export { filesOfTable, isClosed, listingOf };
+export { ENDED_STATES, filesOfTable, isClosed, listingOf };

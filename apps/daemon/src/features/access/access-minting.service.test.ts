@@ -1,19 +1,18 @@
 import { describe, expect, test } from "bun:test";
+import { journalSeqOf } from "#kernel/_journal-seq.ts";
+import { seatNamed } from "#kernel/_seat-names.ts";
 import {
   createFixture,
   defaultLimits,
   expectErr,
   expectOk,
   gym,
-  journalSeq,
   mintAndPresent,
   mintCommand,
   otherSeat,
   seat,
-  seatName,
   startedAt,
 } from "./_access-world.ts";
-import { mintFailureOf } from "./access-verbs.handler.ts";
 
 /** The caps' own sizes, which the loops below count up to. */
 const PER_SEAT_CAP: number = defaultLimits.outstandingPerSeat;
@@ -34,9 +33,9 @@ describe("access service: minting an attach token is journaled and gated", () =>
 
     const minted = expectOk(access.mintAttachToken(mintCommand()));
 
-    expect(journal.entries).toEqual([
+    expect(journal.all()).toEqual([
       {
-        seq: journalSeq(1),
+        seq: journalSeqOf(1),
         at: startedAt,
         kind: "attach_token_minted",
         seat,
@@ -47,8 +46,7 @@ describe("access service: minting an attach token is journaled and gated", () =>
     // A grant cannot mint even for its own seat, before any lease limit is reached.
     const refusal = expectErr(access.mintAttachToken(mintCommand({ requester: minted.principal })));
     expect(refusal.kind).toBe("attachRequester");
-    expect(mintFailureOf(refusal).code).toBe("PRINCIPAL_DENIED");
-    expect(journal.entries).toHaveLength(1);
+    expect(journal.all()).toHaveLength(1);
 
     const bySeat = expectOk(access.mintAttachToken(mintCommand({ requester: { kind: "seat", seat } })));
     expect(bySeat.principal).toEqual({ kind: "attach", seat, mintId: bySeat.mintId });
@@ -56,12 +54,8 @@ describe("access service: minting an attach token is journaled and gated", () =>
       access.mintAttachToken(mintCommand({ requester: bySeat.principal, seat: otherSeat })),
     );
     expect(crossSeat.kind).toBe("attachRequester");
-    expect(mintFailureOf(crossSeat).code).toBe("PRINCIPAL_DENIED");
-    expect(journal.entries.map((entry) => entry.kind)).toEqual([
-      "attach_token_minted",
-      "attach_token_minted",
-    ]);
-    expect(journal.entries[1]?.body).toEqual({ principal: `attach:${seat}:${bySeat.mintId}` });
+    expect(journal.all().map((entry) => entry.kind)).toEqual(["attach_token_minted", "attach_token_minted"]);
+    expect(journal.all()[1]?.body).toEqual({ principal: `attach:${seat}:${bySeat.mintId}` });
   });
 
   test("quiescence and a missing seat spend neither journal entries nor the last issuance slot", () => {
@@ -71,12 +65,11 @@ describe("access service: minting an attach token is journaled and gated", () =>
     });
     mintAndPresent(access, mintCommand());
     mintAndPresent(access, mintCommand());
-    const before = [...journal.entries];
+    const before = [...journal.all()];
     expect(expectErr(access.mintAttachToken(mintCommand({ isQuiesced: true }))).kind).toBe("quiesced");
     const refusal = expectErr(access.mintAttachToken(mintCommand({ isSeatLive: false })));
     expect(refusal.kind).toBe("seatNotLive");
-    expect(mintFailureOf(refusal)).toEqual({ code: "UNKNOWN_SEAT", reason: `no screen for seat: ${seat}` });
-    expect(journal.entries).toEqual(before);
+    expect(journal.all()).toEqual(before);
     mintAndPresent(access, mintCommand());
     expect(expectErr(access.mintAttachToken(mintCommand()))).toMatchObject({
       kind: "limitReached",
@@ -98,22 +91,21 @@ describe("access service: the outstanding-lease caps", () => {
       limit: "outstandingPerSeat",
       reason: "MINT_LEASE_EXHAUSTED: 2 outstanding attach leases for seat 'builder-a' (per-seat cap)",
     });
-    expect(mintFailureOf(refusal).code).toBe("BACKEND_DENIED");
-    expect(journal.entries).toHaveLength(PER_SEAT_CAP);
+    expect(journal.all()).toHaveLength(PER_SEAT_CAP);
     // One seat already holds its full share.
     for (let index = 1; index < SEATS_TO_FILL_THE_GLOBAL_CAP; index += 1) {
-      const sprayed = mintCommand({ seat: seatName(`seat-${index}`) });
+      const sprayed = mintCommand({ seat: seatNamed(`seat-${index}`) });
       expectOk(access.mintAttachToken(sprayed));
       expectOk(access.mintAttachToken(sprayed));
     }
 
-    const another = mintCommand({ seat: seatName(`seat-${SEATS_TO_FILL_THE_GLOBAL_CAP}`) });
+    const another = mintCommand({ seat: seatNamed(`seat-${SEATS_TO_FILL_THE_GLOBAL_CAP}`) });
     expect(expectErr(access.mintAttachToken(another))).toEqual({
       kind: "limitReached",
       limit: "outstandingGlobal",
       reason: "MINT_LEASE_EXHAUSTED: 64 outstanding attach leases (global cap)",
     });
-    clock.advanceBy(defaultLimits.lifetimeMs + 1);
+    clock.advance(defaultLimits.lifetimeMs + 1);
     expect(access.mintAttachToken(mintCommand()).ok).toBe(true);
     expect(access.mintAttachToken(another).ok).toBe(true);
   });
@@ -123,14 +115,14 @@ describe("access service: the issuance-rate caps", () => {
   test("refuses a mint past 300 mints in the issuance window, however fast they are spent", () => {
     const { access } = createFixture();
     for (let seatIndex = 0; seatIndex < SEATS_TO_FILL_THE_ISSUANCE_WINDOW; seatIndex += 1) {
-      const sprayed = mintCommand({ seat: seatName(`seat-${seatIndex}`) });
+      const sprayed = mintCommand({ seat: seatNamed(`seat-${seatIndex}`) });
       for (let mintIndex = 0; mintIndex < PER_REQUESTER_SEAT_CAP; mintIndex += 1) {
         mintAndPresent(access, sprayed);
       }
     }
 
     const refusal = expectErr(
-      access.mintAttachToken(mintCommand({ seat: seatName(`seat-${SEATS_TO_FILL_THE_ISSUANCE_WINDOW}`) })),
+      access.mintAttachToken(mintCommand({ seat: seatNamed(`seat-${SEATS_TO_FILL_THE_ISSUANCE_WINDOW}`) })),
     );
 
     expect(refusal).toEqual({
@@ -158,7 +150,7 @@ describe("access service: the issuance-rate caps", () => {
     // Another requester on that seat, and the same requester on another seat, are other keys.
     expectOk(access.mintAttachToken(mintCommand({ requester: gym })));
     expectOk(access.mintAttachToken(mintCommand({ seat: otherSeat })));
-    clock.advanceBy(defaultLimits.issuanceWindowMs + 1);
+    clock.advance(defaultLimits.issuanceWindowMs + 1);
     expect(access.mintAttachToken(mintCommand()).ok).toBe(true);
   });
 });

@@ -3,7 +3,6 @@ import {
   answerDrain,
   BRIEF,
   GEMINI,
-  INITIALIZE,
   initOf,
   inputOf,
   launchArgsOn,
@@ -13,14 +12,16 @@ import {
   typed,
 } from "./_pipe-clear-scene.ts";
 import { until } from "./_pipe-scene.ts";
+import { echoOf } from "./_pipe-switch-queued-scene.ts";
 import { replayedLinesMatch } from "./_pipe-switch-scene.ts";
+import { INITIALIZE } from "./_pipe-turn-scene.ts";
 
 /*
- * Messages the person sends while a turn runs, before a clear (32-pipe-seats.md section 2.1). The program queues each
- * and runs it after the running turn, or takes it into that turn; it shows Desktop each one it takes by echoing it
- * under its uuid (`isReplay`), as Claude Code (`replayMerged`) and the translators (`presentUserEntry`) do. Claude
- * Code runs a clear typed after them once they have run, so the launcher's clear waits for every message the program
- * still holds, not only the running turn: one that ran at the clear would be lost with the program the clear stops.
+ * Messages the person sends while a turn runs, before a clear. The program queues each and runs it after the running
+ * turn, or takes it into that turn; it shows Desktop each one it takes by echoing it under its uuid (`isReplay`), as
+ * Claude Code (`replayMerged`) and the translators (`presentUserEntry`) do. Claude Code runs a clear typed after
+ * them once they have run, so the launcher's clear waits for every message the program still holds, not only the
+ * running turn: one that ran at the clear would be lost with the program the clear stops.
  */
 
 const SECOND = 2;
@@ -32,61 +33,31 @@ const AFTER_UUID = "0d1e2f30-0000-4000-8000-0000000000b3";
 const QUEUED = '"priority":"next",';
 const BRIEF_UUID = "brief-1";
 
-/** The program's echo of a message it took, as it shows Desktop one. */
-function echoOf(uuid: string): string {
-  return `{"type":"user","uuid":"${uuid}","session_id":"${OLD_ID}","isReplay":true,"message":{"role":"user","content":"queued"}}`;
-}
-
 /**
- * Desktop's messages go in while the brief's turn runs, then a clear is typed after them. The program starts the turn
- * with its echo of the brief, as Claude Code does, so the messages are told from the one that started it whichever the
+ * Desktop's message goes in while the brief's turn runs, then a clear is typed after it. The program starts the turn
+ * with its echo of the brief, as Claude Code does, so the message is told from the one that started it whichever the
  * launcher reads first.
  */
-async function queueThenClear(
-  scene: { readonly host: { send(text: string): void }; readonly first: Parameters<typeof inputOf>[0] },
-  uuids: readonly string[],
-): Promise<void> {
+async function queueThenClear(scene: {
+  readonly host: { send(text: string): void };
+  readonly first: Parameters<typeof inputOf>[0];
+}): Promise<void> {
   const { host, first } = scene;
   first?.say(initOf(OLD_ID, GEMINI));
   await until(() => inputOf(first).includes("Run the brief"), "the turn's message");
   first?.say(echoOf(BRIEF_UUID));
-  for (const uuid of uuids) {
-    host.send(`${typed("Look at the logs", QUEUED, uuid)}\n`);
-  }
-  await until(() => uuids.every((uuid) => inputOf(first).includes(uuid)), "the queued messages went in");
+  host.send(`${typed("Look at the logs", QUEUED, FIRST_UUID)}\n`);
+  await until(() => inputOf(first).includes(FIRST_UUID), "the queued message went in");
   host.send(`${typed("/clear", QUEUED)}\n`);
   await Bun.sleep(PAUSE_FOR_LINE_MS);
 }
-
-test("two messages queued behind the running turn both run before the /clear typed after them", async () => {
-  await onSession(
-    launchArgsOn(GEMINI),
-    async (scene) => {
-      const { host, running, first } = scene;
-      await queueThenClear(scene, [FIRST_UUID, SECOND_UUID]);
-      first?.say(resultOf(OLD_ID));
-      first?.say(echoOf(FIRST_UUID));
-      first?.say(resultOf(OLD_ID));
-      await Bun.sleep(PAUSE_FOR_LINE_MS);
-      expect(host.started.length).toBe(1);
-
-      first?.say(echoOf(SECOND_UUID));
-      first?.say(resultOf(OLD_ID));
-      await answerDrain(first);
-      await until(() => host.started.length === SECOND, "cleared once both had run");
-      host.started.at(-1)?.end({ code: 0, signal: undefined });
-      expect(await running).toBe(0);
-    },
-    { firstLines: [BRIEF] },
-  );
-});
 
 test("a message the program takes into the running turn keeps no turn open after that turn's result", async () => {
   await onSession(
     launchArgsOn(GEMINI),
     async (scene) => {
       const { host, running, first } = scene;
-      await queueThenClear(scene, [FIRST_UUID]);
+      await queueThenClear(scene);
       first?.say(echoOf(FIRST_UUID));
       first?.say(resultOf(OLD_ID));
       await answerDrain(first);
@@ -103,7 +74,7 @@ test("/clear waits for the queued turn and sends only the later message to the n
     launchArgsOn(GEMINI),
     async (scene) => {
       const { host, running, first } = scene;
-      await queueThenClear(scene, [FIRST_UUID]);
+      await queueThenClear(scene);
       const after = typed("And now the new task", "", AFTER_UUID);
       host.send(`${after}\n`);
       first?.say(resultOf(OLD_ID));

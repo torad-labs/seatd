@@ -11,8 +11,8 @@ function isProcessStart(text: string): text is ProcessStart {
 
 /**
  * One life of one pid on this host: an opaque positive decimal, compared for equality and never computed with. On
- * Linux it is the start time in clock ticks since boot, as `/proc/<pid>/stat` writes it; macOS gives its own
- * (.dev/plans/macos-support, milestone 09). It is the wire's `procStart`, unchanged.
+ * Linux it is the start time in clock ticks since boot, as `/proc/<pid>/stat` writes it; macOS gives its own. It is
+ * the wire's `procStart`, unchanged.
  */
 export type ProcessStart = string & { readonly [processStartBrand]: "ProcessStart" };
 
@@ -28,7 +28,7 @@ export function parseProcessStart(text: string): ProcessStart | undefined {
  * A form a program may write a process's start in, which seatd compares with its own (harness profile data's
  * `procStartForms`): `start` is the host's ProcessStart as it is, which on Linux is what /proc/<pid>/stat writes;
  * `utc-ctime-seconds` is the start's second as C's ctime writes it in UTC, "Sat Nov 21 16:22:33 2026", which is what
- * `LC_ALL=C TZ=UTC ps -o lstart= -p <pid>` prints on macOS (.dev/plans/macos-support, milestone 09).
+ * `LC_ALL=C TZ=UTC ps -o lstart= -p <pid>` prints on macOS.
  */
 export type StartForm = "start" | "utc-ctime-seconds";
 
@@ -50,7 +50,7 @@ export function isRecordedStart(
   );
 }
 
-/** A start written only as itself: a host whose starts no program records in another form, as Linux's. */
+/** A start written only as itself: a host whose starts no program records in another form. */
 export function startAsItself(start: ProcessStart, form: StartForm): string | undefined {
   if (form === "start") {
     return start;

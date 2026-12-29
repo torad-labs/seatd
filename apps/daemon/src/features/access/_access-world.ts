@@ -1,4 +1,7 @@
-import type { Clock, TimerId } from "#kernel/clock.port.ts";
+import { createMemoryLogger, type MemoryLogger } from "@seatd/host/logger.memory";
+import { createManualClock } from "@seatd/host/manual-clock.memory";
+import { roleNamed, seatNamed } from "#kernel/_seat-names.ts";
+import type { Clock } from "#kernel/clock.port.ts";
 import type { IdSource, TokenBytes } from "#kernel/id-source.port.ts";
 import { createJournalRepositoryMemory } from "#kernel/journal.repository.memory.ts";
 import type {
@@ -7,11 +10,8 @@ import type {
   JournalSeq,
   StoredJournalEntry,
 } from "#kernel/journal.repository.ts";
-import type { LogFields, Logger } from "#kernel/logger.port.ts";
-import { createManualClock } from "#kernel/manual-clock.memory.ts";
-import { type ClientPrincipal, parseRoleName, type RoleName } from "#kernel/principal.ts";
+import type { ClientPrincipal } from "#kernel/principal.ts";
 import type { Result } from "#kernel/result.ts";
-import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
 import {
   type AccessService,
   type AttachMintCommand,
@@ -33,20 +33,6 @@ const SEAT_TOKEN_BYTES = 32;
 const UUID_TAIL_WIDTH = 12;
 
 const HEX_CHARS_PER_BYTE = 2;
-
-/** A role's name, as `SEATD_ROLES` would give it. */
-function roleNamed(raw: string): RoleName {
-  const parsed = parseRoleName(raw);
-  if (!parsed.ok) {
-    throw new Error(`test role name ${raw} is not valid`);
-  }
-  return parsed.value;
-}
-
-/** A sequence is a whole number from 1, as the database's rowid is. */
-function isJournalSeq(value: number): value is JournalSeq {
-  return Number.isInteger(value) && value >= 1;
-}
 
 // ── the doubles the service's ports need ──────────────────────────────────────
 // Each is a real implementation with its technology replaced by a variable.
@@ -84,31 +70,11 @@ function createSteppableClock(startMs: number): SteppableClock {
     return manual.now() + wallOffsetMs;
   }
 
-  function monotonicMs(): number {
-    return manual.monotonicMs();
-  }
-
-  function setTimer(ms: number, run: () => void): TimerId {
-    return manual.setTimer(ms, run);
-  }
-
-  function clearTimer(id: TimerId): void {
-    manual.clearTimer(id);
-  }
-
-  function defer(run: () => void): void {
-    manual.defer(run);
-  }
-
-  function advanceBy(ms: number): void {
-    manual.advanceBy(ms);
-  }
-
   function stepWall(ms: number): void {
     wallOffsetMs += ms;
   }
 
-  return { now, monotonicMs, setTimer, clearTimer, defer, advanceBy, stepWall };
+  return { ...manual, now, stepWall };
 }
 
 function createFailingJournal(now: () => number): FailingJournal {
@@ -138,36 +104,10 @@ function createFailingJournal(now: () => number): FailingJournal {
     append,
     since,
     prune: real.prune,
-    get entries(): readonly StoredJournalEntry[] {
-      return real.entries;
-    },
+    all: real.all,
     failAppends,
     recover,
   };
-}
-
-function createLoggerMemory(): LoggerMemory {
-  const warned: string[] = [];
-  const failed: string[] = [];
-  const ignore = (_message: string, _fields?: LogFields): void => undefined;
-
-  function warn(message: string): void {
-    warned.push(message);
-  }
-
-  function error(message: string): void {
-    failed.push(message);
-  }
-
-  function warnings(): readonly string[] {
-    return warned;
-  }
-
-  function errors(): readonly string[] {
-    return failed;
-  }
-
-  return { info: ignore, warn, error, warnings, errors };
 }
 
 /** A token of 64 hex characters, as a 32-byte draw is. */
@@ -183,14 +123,6 @@ export const startedAt = 1_000_000;
 
 export const defaultLimits: AttachTokenLimits = DEFAULT_ATTACH_TOKEN_LIMITS;
 
-/** A journal sequence, which is a whole number from 1. */
-export function journalSeq(value: number): JournalSeq {
-  if (!isJournalSeq(value)) {
-    throw new Error(`${value} is not a journal sequence`);
-  }
-  return value;
-}
-
 export interface SeededIdSource extends IdSource {
   /** Every 32-byte token drawn so far, in order: the seat, host and attach tokens. */
   tokensDrawn(): readonly string[];
@@ -201,21 +133,16 @@ export interface SeededIdSource extends IdSource {
  * does. Monotonic time is the manual clock's, so it moves only when a test advances it.
  */
 export interface SteppableClock extends Clock {
-  advanceBy(ms: number): void;
+  advance(ms: number): void;
   /** Moves wall time alone, forward or back. */
   stepWall(ms: number): void;
 }
 
 /** The journal when its disk fails: every append throws until `recover`. Reads are the real journal's. */
 export interface FailingJournal extends JournalRepository {
-  readonly entries: readonly StoredJournalEntry[];
+  all(): readonly StoredJournalEntry[];
   failAppends(): void;
   recover(): void;
-}
-
-export interface LoggerMemory extends Logger {
-  warnings(): readonly string[];
-  errors(): readonly string[];
 }
 
 export interface Fixture {
@@ -224,24 +151,15 @@ export interface Fixture {
   readonly clientTokens: ClientTokenRepositoryMemory;
   readonly ids: SeededIdSource;
   readonly journal: FailingJournal;
-  readonly logger: LoggerMemory;
-}
-
-/** A configured role's principal. */
-export function seatName(raw: string): SeatName {
-  const parsed = parseSeatName(raw);
-  if (!parsed.ok) {
-    throw new Error(`test seat name ${raw} is not canonical`);
-  }
-  return parsed.value;
+  readonly logger: MemoryLogger;
 }
 
 export function roleOf(raw: string): ClientPrincipal {
   return { kind: "role", role: roleNamed(raw) };
 }
 
-export const seat = seatName("builder-a");
-export const otherSeat = seatName("builder-b");
+export const seat = seatNamed("builder-a");
+export const otherSeat = seatNamed("builder-b");
 export const host: ClientPrincipal = { kind: "host" };
 export const gym = roleOf("gym");
 
@@ -253,7 +171,7 @@ export function createFixture(
   const journal = createFailingJournal(() => clock.now());
   const clientTokens = createClientTokenRepositoryMemory();
   const ids = createSeededIdSource();
-  const logger = createLoggerMemory();
+  const logger = createMemoryLogger();
   const access = createAccessService({
     tokens: createTokenRepositoryMemory(),
     clientTokens,

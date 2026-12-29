@@ -79,6 +79,12 @@ test("a generic close hides precisely the delivered refusals left unaccounted fo
       "d-2",
       missing,
     ],
+    [
+      "sent again once the refusal was answered without its reason",
+      [REFUSAL, refusal("d-2", "generic error"), effortLow("d-2"), ...CLOSE],
+      "d-2",
+      missing,
+    ],
     ["replacement opening", closing, "d-2", []],
     ["replacement opening after refusal", [REFUSAL, ...closing], "d-2", missing],
   ];
@@ -173,7 +179,53 @@ function xenonEffortThenNeon(tail: readonly TraceEvent[]): Trace {
   ];
 }
 
-test("a later effort refusal on another model cannot excuse the earlier open, even on a reused id", () => {
+const REOPENED: Trace = [
+  { kind: "opened", launch: 1 },
+  { kind: "config", launch: 1, option: "model", value: NEON_ID, refusal: undefined },
+];
+const REOPENED_CLOSE: Trace = [
+  { kind: "input_closed" },
+  { kind: "closed", launch: 1 },
+  refusal("d-2", CLOSED_UNANSWERED),
+];
+const HIGH = effort("d-2", "high");
+const MODEL = setNeon("d-2");
+/** The `agy` a change starts refuses the effort it was started with, which the change did not ask for. */
+const INHERITED: Trace = [...REOPENED, { ...REFUSAL, launch: 1 }];
+const REUSED: readonly (readonly [string, Trace, ReturnType<typeof hiddenOf>])[] = [
+  ["model resend", [MODEL, ...INHERITED, { ...MODEL }, answer("d-2"), ...REOPENED_CLOSE], []],
+  [
+    "higher effort resend",
+    [
+      HIGH,
+      ...INHERITED,
+      { kind: "config", launch: 1, option: "effort", value: "high", refusal: undefined },
+      { ...HIGH },
+      answer("d-2"),
+      ...REOPENED_CLOSE,
+    ],
+    [],
+  ],
+  [
+    "read sharing an id",
+    [
+      getSettings("d-2"),
+      { kind: "start_failed" },
+      MODEL,
+      refusal("d-2", START_FAILURE),
+      ...REOPENED,
+      ...REOPENED_CLOSE,
+    ],
+    [],
+  ],
+  [
+    "higher effort refused using the inherited reason",
+    [HIGH, ...INHERITED, refusal("d-2", `agy refused: ${REFUSED}`)],
+    [["an error naming no reason of agy's", "d-2"]],
+  ],
+];
+
+test("another change's or launch's refusal neither excuses nor explains a change's error, even on a reused id", () => {
   for (const resends of [["d-4"], ["d-2"], ["d-2", "d-2"]]) {
     const trace = xenonEffortThenNeon([
       ...resends.flatMap(
@@ -184,6 +236,10 @@ test("a later effort refusal on another model cannot excuse the earlier open, ev
       refusal("d-2", CLOSED_UNANSWERED),
     ]);
     expect(hiddenOf(trace), resends.join(" then ")).toEqual([[HIDDEN, "d-2"]]);
+  }
+  for (const [label, events, expected] of REUSED) {
+    const trace = closedAfter([{ kind: "exited", launch: 0 }, ...events]);
+    expect(hiddenOf(trace), label).toEqual(expected);
   }
 });
 

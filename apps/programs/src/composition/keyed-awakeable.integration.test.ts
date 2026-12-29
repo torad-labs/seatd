@@ -1,18 +1,16 @@
 import { expect, test } from "bun:test";
-import { scope } from "@seatd/program/capabilities";
-import { type CheckObjective, on, type ProgramPlan, program, reduce, spec } from "@seatd/program/program";
+import { type CheckObjective, on, program, spec } from "@seatd/program/program";
 import { compileProgram } from "@seatd/program/reactions";
 import { storeDirectory } from "../adapters/sqlite/_tap.ts";
 import { consoleRead } from "../adapters/sqlite/console.sqlite.ts";
 import { Endpoints } from "../adapters/sqlite/endpoints.sqlite.ts";
-import { reactions } from "../adapters/sqlite/reactions.sqlite.ts";
+import { ReactionStore } from "../adapters/sqlite/reactions.sqlite.ts";
 import { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
 import { replay } from "../run/reactions.policy.ts";
-import type { Input } from "../run/reactions.types.ts";
+import type { Cut, Input } from "../run/reactions.types.ts";
+import { admitPreview, baseBinding } from "./_keyed-preview.ts";
 import { causalInspection } from "./causal-inspection.ts";
 
-const TIMEOUT_MS = 10_000;
-const AWAKE_DEADLINE_MS = 500;
 const WALL_CLOCK_START_MS = 1_700_000_000_000;
 const WALL_CLOCK_BEFORE_EXPIRE_MS = 1_700_000_000_050;
 const WALL_CLOCK_AFTER_EXPIRE_MS = 1_700_000_000_150;
@@ -20,81 +18,22 @@ const SHORT_DEADLINE_MS = 100;
 const REV_AFTER_STALE = 3;
 const REV_AFTER_FIRST_DRAIN = 4;
 
-const baseBinding = {
-  launch: "keyed-launch",
-  realm: { run: "keyed-1", id: "root", revision: 1 },
-  child: "keyed-worker",
-  generation: 1,
-} as const;
-
-function buildKeyedPreview(isService = false): {
-  readonly plan: ProgramPlan;
-  readonly objective: CheckObjective;
-} {
-  const source = program({
-    name: "preview-keyed",
-    scopes: [
-      scope.keyed("heads", {
-        keyField: "head",
-        policy: "replace-by-key",
-        events: ["head.changed", "build.ready"],
-      }),
-    ],
-    initial: { head: "" },
-    reducers: [reduce({ id: "set-head", when: "head.changed" }, { head: "head" })],
-    rules: [
-      on({ id: "start", when: "program.started" }, ({ request }) => request("watch", {})),
-      on({ id: "on-head", when: "head.changed" }, ({ awakeable, stop, onExit }) =>
-        awakeable("build.ready", {
-          deadlineMs: AWAKE_DEADLINE_MS,
-          onExpire: stop("failure"),
-          ...(!isService && {
-            onExit: [
-              onExit("release.lock", { reads: { head: "head" } }),
-              onExit("stop.server", { reads: { head: "head" } }),
-            ],
-          }),
-        }),
-      ),
-      on({ id: "on-ready", when: "build.ready" }, ({ stop }) => stop("success")),
-      on({ id: "on-watched", when: "watched" }, ({ stop }) => stop("failure")),
-    ],
-  });
-  const objective: CheckObjective = {
-    ...(isService && { mode: "service" as const }),
-    action: "watch",
-    timeoutMs: TIMEOUT_MS,
-    contract: spec({
-      scope: "preview",
-      limit: 4,
-      proof: "build.ready",
-      emits: { "head.changed": { head: "string" } },
-      awakeables: { "build.ready": { head: "string" } },
-      effects: { watch: { input: {}, outcomes: { watched: {} } } },
-    }),
-  };
-  return { plan: compileProgram(source, objective), objective };
-}
-
-function admitPreview(journal: ReturnType<typeof reactions>, run: string, isService: boolean): void {
-  const { plan, objective } = buildKeyedPreview(isService);
-  journal.admit(
-    {
-      run,
-      principal: "host",
-      launchKey: "keyed-launch",
-      binding: baseBinding,
-      input: "repo",
-      version: 1,
-      plan,
-      objective,
-    },
-    0,
+/** Answers a callback the way the host does: a repeat gets the settled cut, anything else is committed. */
+function answer(
+  journal: ReactionStore,
+  run: string,
+  token: string,
+  { head, at }: { head: string | number; at: number },
+): Cut | undefined {
+  const payload = { head };
+  return (
+    journal.priorWake(run, token, payload) ??
+    journal.commit(run, journal.read(run).revision, { input: { kind: "awake", token, payload }, at })
   );
 }
 
 function setupSupersededHead(
-  journal: ReturnType<typeof reactions>,
+  journal: ReactionStore,
   run: string,
 ): {
   readonly head13Token: string;
@@ -139,7 +78,7 @@ function setupSupersededHead(
 
 test("scope.keyed replace-by-key fences head 13, drains LIFO onExit finalizers, archives stale replies, and enforces single-use awakeables", () => {
   using store = new WorkflowStore(":memory:");
-  const journal = reactions(store);
+  const journal = new ReactionStore(store);
   const run = "keyed-1";
   const { head13Token, firstFinId, lastFinId } = setupSupersededHead(journal, run);
   const { cut } = journal.read(run);
@@ -147,7 +86,7 @@ test("scope.keyed replace-by-key fences head 13, drains LIFO onExit finalizers, 
   expect(cut.keyedScopes?.heads).toEqual({ activeKey: "head-14", epoch: 2, supersededKeys: ["head-13"] });
   expect(cut.awakeables?.[head13Token]?.status).toBe("cancelled");
   expect(cut.archivedReplies).toMatchObject([{ key: "head-13", event: "build.ready" }]);
-  expect(() => journal.resolveAwakeable(head13Token, { head: "head-13" }, { at: 25 })).toThrow();
+  expect(() => answer(journal, run, head13Token, { head: "head-13", at: 25 })).toThrow();
 
   expect(() =>
     journal.commit(run, REV_AFTER_STALE, { input: { kind: "drainFinalizer", id: firstFinId }, at: 35 }),
@@ -156,21 +95,21 @@ test("scope.keyed replace-by-key fences head 13, drains LIFO onExit finalizers, 
   journal.commit(run, REV_AFTER_FIRST_DRAIN, { input: { kind: "drainFinalizer", id: firstFinId }, at: 36 });
   expect(
     journal
-      .finalizers(run)
-      .filter((entry) => entry.scopeKey === "head-13")
+      .read(run)
+      .cut.finalizers?.filter((entry) => entry.scopeKey === "head-13")
       .every((e) => e.status === "drained"),
   ).toBe(true);
 
   const head14Token =
     Object.values(journal.read(run).cut.awakeables ?? {}).find((entry) => entry.status === "pending")
       ?.token ?? "";
-  expect(() => journal.resolveAwakeable(head14Token, { head: 123 }, { at: 39 })).toThrow();
-  const settled = journal.resolveAwakeable(head14Token, { head: "head-14" }, { at: 40 });
+  expect(() => answer(journal, run, head14Token, { head: 123, at: 39 })).toThrow();
+  const settled = answer(journal, run, head14Token, { head: "head-14", at: 40 });
   expect(settled?.phase).toBe("closed");
   expect(settled?.disposition).toBe("success");
   const previous = journal.read(run).revision;
-  expect(journal.resolveAwakeable(head14Token, { head: "head-14" }, { at: 41 })).toEqual(settled);
-  expect(() => journal.resolveAwakeable(head14Token, { head: "other" }, { at: 41 })).toThrow("Conflicting");
+  expect(answer(journal, run, head14Token, { head: "head-14", at: 41 })).toEqual(settled);
+  expect(() => answer(journal, run, head14Token, { head: "other", at: 41 })).toThrow("Conflicting");
   expect(journal.read(run).revision).toBe(previous);
   expect(() =>
     journal.commit(run, journal.read(run).revision, {
@@ -212,7 +151,7 @@ test("awakeable expiry past deadlineMs routes to onExpire", () => {
   };
   const plan = compileProgram(source, objective);
   using store = new WorkflowStore(":memory:");
-  const journal = reactions(store);
+  const journal = new ReactionStore(store);
   const run = "exp-1";
   journal.admit(
     {
@@ -236,7 +175,12 @@ test("awakeable expiry past deadlineMs routes to onExpire", () => {
   const expired = journal.commit(run, 1, { input: { kind: "expire" }, at: WALL_CLOCK_AFTER_EXPIRE_MS });
   expect(expired?.phase).toBe("closed");
   expect(expired?.disposition).toBe("failure");
-  expect(journal.awakeables(run)[0]?.status).toBe("expired");
+  // The console finds the runs that wait for an answer in this table.
+  expect(
+    store.db
+      .query<{ status: string }, [string]>("SELECT status FROM reaction_awakeables WHERE run=?")
+      .all(run),
+  ).toEqual([{ status: "expired" }]);
 });
 
 const turns = 256;
@@ -255,7 +199,7 @@ test("a long service keeps compact entries and fences old keys, stale duplicates
   let first = "";
   {
     using store = new WorkflowStore(path);
-    const journal = reactions(store);
+    const journal = new ReactionStore(store);
     admitPreview(journal, run, true);
     for (let i = 0; i < turns; i += 1) {
       const cut = journal.commit(run, i, { input: replacement(i), at: i + 1 });
@@ -275,7 +219,7 @@ test("a long service keeps compact entries and fences old keys, stale duplicates
   }
   using store = new WorkflowStore(path);
   expect(new Endpoints(store).read(run)).toBeUndefined();
-  const journal = reactions(store);
+  const journal = new ReactionStore(store);
   expect(causalInspection(store, run)).toMatchObject({
     revision: turns,
     edgesFromRevision: firstVisible,
@@ -284,8 +228,12 @@ test("a long service keeps compact entries and fences old keys, stale duplicates
   expect(consoleRead(store.db, new URLSearchParams({ id: run }))).toMatchObject({
     keyed: [{ epoch: turns, superseded: turns - 1 }],
   });
-  expect(journal.awakeables(run)).toHaveLength(turns);
-  expect(() => journal.resolveAwakeable(first, { head: "0" }, { at: turns })).toThrow("settled");
+  expect(
+    store.db
+      .query<{ total: number }, [string]>("SELECT count(*) AS total FROM reaction_awakeables WHERE run=?")
+      .get(run),
+  ).toEqual({ total: turns });
+  expect(() => answer(journal, run, first, { head: "0", at: turns })).toThrow("settled");
   for (const index of [0, 1, 0]) {
     journal.commit(run, journal.read(run).revision, { at: turns, input: replacement(index) });
   }
@@ -293,7 +241,7 @@ test("a long service keeps compact entries and fences old keys, stale duplicates
   expect(revision).toBe(turns + 2);
   expect(cut.keyedScopes?.heads?.activeKey).toBe(String(turns - 1));
   const token = Object.values(cut.awakeables ?? {}).find((wake) => wake.status === "pending")?.token ?? "";
-  const settled = journal.resolveAwakeable(token, { head: "ready" }, { at: turns + 1 });
+  const settled = answer(journal, run, token, { head: "ready", at: turns + 1 });
   expect(settled?.phase).toBe("closed");
   expect(settled).toEqual(replay(journal.history(run)));
 });

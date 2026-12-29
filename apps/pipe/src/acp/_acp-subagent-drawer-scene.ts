@@ -1,6 +1,6 @@
 import { createFakeSubagentWatch, type FakeSubagentControl } from "./_acp-fake-stores.ts";
 import type { JsonRecord } from "./acp.types.ts";
-import { arrayField, isJsonRecord, stringField, wireObject } from "./acp-json.policy.ts";
+import { stringField, wireObject } from "./acp-json.policy.ts";
 import { createTurnDrawer, type TurnDrawer } from "./acp-turn.service.ts";
 
 /*
@@ -111,13 +111,5 @@ function endsOf(scene: DrawerScene, callId: string): readonly unknown[] {
     .map((line) => line.status);
 }
 
-/** The rows Desktop was last told are running. */
-function listed(scene: DrawerScene): readonly unknown[] {
-  const last = scene.frames.findLast((line) => line.subtype === "background_tasks_changed");
-  return arrayField(last, "tasks")
-    .filter(isJsonRecord)
-    .map((task) => task.task_id);
-}
-
 export type { DrawerScene };
-export { drawerScene, endByDriver, endsOf, GENERATION, listed, nameByDriver, PARENT, spawn };
+export { drawerScene, endByDriver, endsOf, GENERATION, nameByDriver, PARENT, spawn };

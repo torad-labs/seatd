@@ -1,14 +1,15 @@
+import { createMemoryLogger } from "@seatd/host/logger.memory";
+import { createManualClock, type ManualClock } from "@seatd/host/manual-clock.memory";
+import { seatNamed } from "#kernel/_seat-names.ts";
 import type { Clock, TimerId } from "#kernel/clock.port.ts";
-import { createMemoryLogger, type MemoryLogger } from "#kernel/logger.memory.ts";
-import { createManualClock, type ManualClock } from "#kernel/manual-clock.memory.ts";
-import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
+import type { SeatName } from "#kernel/seat-name.ts";
 import {
   type ScriptedReader,
   type ScriptedSeatReaders,
   scriptedSeatReaders,
 } from "./_scripted-seat-readers.ts";
 import { createSeatReader } from "./seat-reader.adapter.ts";
-import type { SeatReader, SeatTable, TranscriptAsk } from "./seat-reader.types.ts";
+import type { SeatTable, TranscriptAsk } from "./seat-reader.types.ts";
 
 /*
  * The daemon's seat reader as its tests drive it (seat-reader.adapter.test.ts): the daemon's own code over a clock the
@@ -25,22 +26,12 @@ const WARNING_MESSAGE = "a seat's files did not answer the seat reader in time; 
 const START_FAILURE_MESSAGE = "a seat reader ended on its own; another takes its place";
 const SLOW_ASK: TranscriptAsk = { record: { timestamp: "at", rules: [] }, hasAssistant: false };
 
-function seatNamed(raw: string): SeatName {
-  const parsed = parseSeatName(raw);
-  if (!parsed.ok) {
-    throw new Error(`bad seat name in test: ${raw}`);
-  }
-  return parsed.value;
-}
-
 const FAST = seatNamed("fast");
 const SLOW = seatNamed("slow");
 
 interface Scene {
   readonly clock: ManualClock;
-  readonly logger: MemoryLogger;
   readonly readers: ScriptedSeatReaders;
-  readonly reader: SeatReader;
   /** Reads the fast seat's processes. */
   askFast(): Promise<unknown>;
   /** Reads the slow seat's transcript. */
@@ -141,9 +132,7 @@ function sceneOf(): Scene {
   };
   return {
     clock,
-    logger,
     readers,
-    reader,
     askFast: () => reader.processes(FAST, { owner: { pid: FAST_PID }, isFresh: false }),
     askSlow: () => reader.transcript(SLOW, SLOW_ASK),
     askFastTranscript: () => reader.transcript(FAST, { hasAssistant: false }),

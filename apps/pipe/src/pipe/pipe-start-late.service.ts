@@ -1,12 +1,12 @@
 import { switchForModel } from "@seatd/pipe-plan/model-switch";
+import { messageOf } from "@seatd/protocol/thrown-error";
 import { modelSwitchesOf } from "@seatd/protocol/verb-pipe-seat-results";
 import type { DesktopCalls } from "./pipe-desktop-calls.service.ts";
 import { modelOfArgs, modelOfControlLine } from "./pipe-model-switch.policy.ts";
-import { describeError } from "./pipe-relay-framing.policy.ts";
 import type { PipeRunDeps, Registration } from "./pipe-run.types.ts";
 import { effortOfControlLine } from "./pipe-start-call.policy.ts";
 import { type DesktopForward, setOnDesktop } from "./pipe-start-follow.service.ts";
-import { expiryOf, intentOf, isRecordFor, type StartIntent } from "./pipe-start-intent.policy.ts";
+import { expiryOf, intentOf, isAddressedTo, type StartIntent } from "./pipe-start-intent.policy.ts";
 import { isFirstLaunch, launchWith } from "./pipe-start-launch.policy.ts";
 import { effortOfArgs, isSameModel, pickerFormOf } from "./pipe-start-model.policy.ts";
 import type { StartRecordStore } from "./pipe-start-records.port.ts";
@@ -47,7 +47,7 @@ interface LateStartOptions {
 /** Takes what is addressed to this session and may be put in place without asking the user. */
 function takeAddressed(options: LateStartOptions): StartIntent | undefined {
   const { store, hostSession } = options;
-  for (const name of store.names().filter((each) => isRecordFor(each, "addressed", hostSession))) {
+  for (const name of store.names().filter((each) => isAddressedTo(each, hostSession))) {
     const text = store.read(name) ?? "";
     const intent = intentOf(text);
     if (intent?.canApply === true && (expiryOf(text) ?? 0) > options.now() && store.remove(name)) {
@@ -106,7 +106,7 @@ function putWhenIdle(state: LateState): void {
   }
   state.held = undefined;
   void putInPlace(state, held).catch((error: unknown) => {
-    options.onError(`seatd-pipe: what session ${held.asker} asked was not set: ${describeError(error)}`);
+    options.onError(`seatd-pipe: what session ${held.asker} asked was not set: ${messageOf(error)}`);
   });
 }
 
@@ -125,19 +125,13 @@ function noteControlLine({ options, picked, put }: LateState, line: string): voi
 }
 
 function createLateStart(options: LateStartOptions): LateStart {
-  const { store, onError } = options;
   const state: LateState = { options, picked: new Set(), put: {}, turn: "none yet", held: undefined };
   const look = (): void => {
     state.held = takeAddressed(options) ?? state.held;
     putWhenIdle(state);
   };
-  let unwatch: (() => void) | undefined;
-  try {
-    unwatch = store.watch(look);
-    look();
-  } catch (error: unknown) {
-    onError(`seatd-pipe: the start records could not be used: ${describeError(error)}`);
-  }
+  const unwatch = options.store.watch(look);
+  look();
   return {
     onControlLine: (line: string): void => noteControlLine(state, line),
     onTurn: (isOpen: boolean): void => {

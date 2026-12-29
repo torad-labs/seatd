@@ -147,13 +147,4 @@ interface AgentCheck {
   readonly scenarios: Readonly<Record<ScenarioName, ScenarioWords>>;
 }
 
-export type {
-  AgentCheck,
-  Anchor,
-  CheckBounds,
-  CheckMessage,
-  CheckTimes,
-  RecordRule,
-  ScenarioName,
-  ScenarioWords,
-};
+export type { AgentCheck, Anchor, CheckMessage, RecordRule, ScenarioName, ScenarioWords };

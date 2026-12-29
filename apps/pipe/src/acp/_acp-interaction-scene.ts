@@ -9,6 +9,7 @@ import {
 import { askOf, createFakeAgy, type FakeAgy, ROSTER_RESULT, updateOf } from "./_acp-fake-connection.ts";
 import type { createFakeWakeupWatch } from "./_acp-fake-stores.ts";
 import { countedWakeup, sceneWires } from "./_acp-interaction-edges.ts";
+import { readContentOf } from "./_acp-steer-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { AcpSessionDeps, AgentAnswer, JsonRecord, WakeupTranscriptStep } from "./acp.types.ts";
 import type { InteractionFact, TurnEndedFact } from "./acp-interaction.types.ts";
@@ -22,8 +23,6 @@ const MODEL = "--model=claude-antigravity--gem-4-neon";
 const END_TURN: AgentAnswer = { kind: "result", result: { stopReason: "end_turn" } };
 const CANCELLED: AgentAnswer = { kind: "result", result: { stopReason: "cancelled" } };
 const IDLE_MS = 5;
-const READ_NOTE =
-  "<ADDITIONAL_METADATA>\nThe current local time is: 2026-12-21T10:15:01-06:00.\n</ADDITIONAL_METADATA>";
 
 type Seen =
   | { readonly kind: "fact"; readonly fact: InteractionFact }
@@ -194,12 +193,7 @@ function askPermission(agy: FakeAgy | undefined, toolCallId: string): void {
 /** The step `agy` writes as it reads the `nth` prompt it was given, across every `agy`, in its real shape. */
 function readStep(scene: InteractionScene, nth: number): WakeupTranscriptStep {
   const calls = scene.agys.flatMap((agy) => agy.calls.filter((call) => call.method === "prompt"));
-  const body = arrayField(calls[nth - 1]?.params, "prompt")
-    .filter(isJsonRecord)
-    .filter((block) => block.type === "text")
-    .map((block) => stringField(block, "text") ?? "")
-    .join("");
-  return { kind: "user_input", content: `<USER_REQUEST>\n${body}\n</USER_REQUEST>\n${READ_NOTE}` };
+  return { kind: "user_input", content: readContentOf(calls[nth - 1]?.params) };
 }
 
 function facts(scene: InteractionScene): readonly InteractionFact[] {
@@ -208,6 +202,25 @@ function facts(scene: InteractionScene): readonly InteractionFact[] {
 
 function frames(scene: InteractionScene): readonly JsonRecord[] {
   return scene.seen.filter((seen) => seen.kind === "frame").map((seen) => seen.line);
+}
+
+/** The ids Desktop was asked permissions by, in order. */
+function questionIds(scene: InteractionScene): readonly string[] {
+  return frames(scene)
+    .filter((line) => recordField(line, "request")?.subtype === "can_use_tool")
+    .map((line) => stringField(line, "request_id") ?? "");
+}
+
+/** Desktop answers what it was asked by `requestId`. */
+function answerQuestion(scene: InteractionScene, requestId: string, response: JsonRecord): void {
+  scene.stdin.push({
+    type: "control_response",
+    response: Object.fromEntries([
+      ["subtype", "success"],
+      ["request_id", requestId],
+      ["response", response],
+    ]),
+  });
 }
 
 function endedTurns(scene: InteractionScene): readonly TurnEndedFact[] {
@@ -262,6 +275,7 @@ async function closeScene(scene: InteractionScene): Promise<void> {
 
 export type { InteractionScene };
 export {
+  answerQuestion,
   askPermission,
   assistantTexts,
   barrier,
@@ -275,6 +289,7 @@ export {
   facts,
   frames,
   interactionScene,
+  questionIds,
   readStep,
   results,
   say,

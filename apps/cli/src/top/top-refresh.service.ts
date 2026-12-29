@@ -11,8 +11,6 @@ import { sampled } from "./top-samples.policy.ts";
  * over one connection kept between readings and made again after it failed.
  */
 
-/** The most readings a sparkline keeps. */
-const MOST_SAMPLES = 200;
 const MS_PER_SECOND = 1000;
 
 function everyText(run: TopRun): string {
@@ -62,7 +60,7 @@ async function readStatus(live: Live, client: SeatdClient): Promise<void> {
 }
 
 function took(live: Live, frame: TopFrame): void {
-  const samples = sampled(live.view.samples, { at: frame.at, usage: frame.usageReply, most: MOST_SAMPLES });
+  const samples = sampled(live.view.samples, { at: frame.at, usage: frame.usage });
   live.view = { ...live.view, frame, samples };
   live.lost = undefined;
 }

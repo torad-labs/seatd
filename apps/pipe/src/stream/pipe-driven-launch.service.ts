@@ -10,9 +10,9 @@ import type { PipeLaunchDeps } from "../pipe/pipe-run.types.ts";
 import { bridgeFlagsOf } from "../pipe/pipe-translator-args.policy.ts";
 import { TERMINAL_ADAPTER } from "../terminal/terminal-adapter.service.ts";
 import { terminalCommand } from "../terminal/terminal-command.policy.ts";
-import { openTranslator } from "../translators/pipe-translator.service.ts";
+import { type OpenedTranslator, openTranslator } from "../translators/pipe-translator.service.ts";
 import { selectTranslator } from "../translators/pipe-translator-profile.adapter.ts";
-import { type Configured, type DrivenOptions, type Opened, RAW } from "./pipe-driven-session.service.ts";
+import { type Configured, type DrivenOptions, RAW } from "./pipe-driven-session.service.ts";
 import { launchProfileOf } from "./pipe-launch-profile.adapter.ts";
 
 /** Adapters that hold the program's own conversation, which no client's lines may come between. */
@@ -22,23 +22,19 @@ async function translationOf(
   spec: unknown,
   catalog: AdapterCatalog,
   { options, signal }: { readonly options: DrivenOptions; readonly signal: AbortSignal },
-): Promise<Opened | undefined> {
+): Promise<OpenedTranslator | undefined> {
   if (options.isManaged || spec === undefined) {
     return undefined;
   }
   const translator = await selectTranslator(spec, signal, catalog.adapter);
   try {
-    const result = await openTranslator(translator, {
+    return await openTranslator(translator, {
       source: options.source,
       actor: options.owner,
       generation: 1,
       sessionId: options.episode,
       catalog,
     });
-    if (!result.ok) {
-      throw new Error(result.negotiation.reason);
-    }
-    return result;
   } catch (error) {
     await translator.close();
     throw error;
@@ -136,7 +132,7 @@ async function withProfile(
   const lifetime = new AbortController();
   const { signal } = lifetime;
   let adapter: PipeAdapter | undefined;
-  let opened: Opened | undefined;
+  let opened: OpenedTranslator | undefined;
   try {
     const { asked, profile } = launchOf(given, deps);
     const options = drivenOptions(asked, deps, { directory, adapter: profile.adapter });

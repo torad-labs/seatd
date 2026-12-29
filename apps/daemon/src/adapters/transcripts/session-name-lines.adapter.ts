@@ -1,4 +1,5 @@
 import { closeSync, constants, fstatSync, openSync, writeSync } from "node:fs";
+import { codeOf } from "@seatd/protocol/thrown-error";
 import type { SessionNameLines } from "#features/names/session-name-lines.port.ts";
 import { NEWLINE_BYTE, NotRegularFileError, readRange, withDescriptor } from "./transcript-bytes.adapter.ts";
 import { isExpectedFsError } from "./transcript-files.ts";
@@ -14,14 +15,6 @@ const utf8 = new TextDecoder();
 
 /** Where each file was read to: the byte after the last whole line taken. */
 type Offsets = Map<string, number>;
-
-/** The `code` of a system error such as `ENOENT`, when it has one. */
-function codeOf(error: unknown): string | undefined {
-  if (typeof error === "object" && error !== null && "code" in error && typeof error.code === "string") {
-    return error.code;
-  }
-  return undefined;
-}
 
 function linesFrom(
   descriptor: number,
@@ -104,11 +97,7 @@ function readNewLines(
   const { offsets, cut } = state;
   try {
     return withDescriptor(path, (descriptor) => {
-      const stat = fstatSync(descriptor);
-      if (!stat.isFile()) {
-        return;
-      }
-      const { size } = stat;
+      const { size } = fstatSync(descriptor);
       let from = offsets.get(path);
       if (from === undefined || from > size) {
         from = firstStartOf(descriptor, { size, window: firstBytes });
@@ -150,15 +139,9 @@ function linesHoldingIn(
 
 function readLinesHolding(path: string, needle: string): readonly string[] | undefined {
   try {
-    return withDescriptor(path, (descriptor) => {
-      // Only a file holds names. A folder is no session's file: read by its size, which some filesystems give as 0,
-      // it would pass for one that names nothing.
-      const stat = fstatSync(descriptor);
-      if (!stat.isFile()) {
-        return;
-      }
-      return linesHoldingIn(descriptor, { size: stat.size, needle });
-    });
+    return withDescriptor(path, (descriptor) =>
+      linesHoldingIn(descriptor, { size: fstatSync(descriptor).size, needle }),
+    );
   } catch (error) {
     if (codeOf(error) === "ENOENT") {
       return [];

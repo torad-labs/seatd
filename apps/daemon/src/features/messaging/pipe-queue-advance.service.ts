@@ -1,25 +1,17 @@
 import { type PipeTarget, samePipeTarget } from "#kernel/pipe-target.ts";
 import type { PipeMessage, PipeState } from "./pipe-queue-state.service.ts";
 import type { PipeWrite } from "./pipe-session.port.ts";
+import { isQueueActive } from "./turn-queue-marks.service.ts";
 
 /** Runs one write after every write before it: the launcher takes one line of a seat at a time. */
 function serially<Answer>(state: PipeState, write: () => Promise<Answer>): Promise<Answer> {
-  const before = state.writing;
-  let release = (): void => undefined;
-  state.writing = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  return before.then(async () => {
-    try {
-      return await write();
-    } finally {
-      release();
-    }
-  });
+  const written = state.writing.then(write);
+  state.writing = Promise.allSettled([written]);
+  return written;
 }
 
 function writeWhileCurrent(state: PipeState, write: () => Promise<PipeWrite>): Promise<PipeWrite> {
-  if (state.isEnded || state.isCurrent?.() === false) {
+  if (!isQueueActive(state)) {
     return Promise.resolve({ kind: "notTaken", reason: "the queue no longer drives this seat" });
   }
   return write();
@@ -49,8 +41,7 @@ async function detachRunning(state: PipeState, target: PipeTarget | undefined): 
 async function advanceOneQueuedNow(state: PipeState, message: PipeMessage): Promise<void> {
   await detachRunning(state, message.target);
   if (
-    !state.isEnded &&
-    state.isCurrent?.() !== false &&
+    isQueueActive(state) &&
     message.phase === "inSession" &&
     samePipeTarget(state.session.target?.(state.seat), message.target)
   ) {
@@ -60,7 +51,7 @@ async function advanceOneQueuedNow(state: PipeState, message: PipeMessage): Prom
       },
     );
   }
-  if (!state.isEnded && state.isCurrent?.() !== false) {
+  if (isQueueActive(state)) {
     const asker = message.nowAsker;
     message.nowAsker = undefined;
     asker?.answer({ now: message.id, receipt: "done" });
@@ -69,7 +60,7 @@ async function advanceOneQueuedNow(state: PipeState, message: PipeMessage): Prom
 
 /** Interrupts the running turn and detaches open tools so an unwithdrawn queued Send now runs next. */
 async function advanceQueuedNow(state: PipeState): Promise<void> {
-  if (state.isEnded || state.isCurrent?.() === false) {
+  if (!isQueueActive(state)) {
     return;
   }
   const next = state.messages.find(

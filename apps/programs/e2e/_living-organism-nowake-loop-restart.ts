@@ -14,10 +14,9 @@ import { SpawnedLoopStore } from "../src/adapters/sqlite/spawned-loops.sqlite.ts
 import { WorkflowStore } from "../src/adapters/sqlite/workflows.sqlite.ts";
 import { buildBatchSummaryFields } from "../src/composition/spawned-loop-proposal.ts";
 import { replay } from "../src/run/reactions.policy.ts";
-import { waitSettledEndpoint } from "./_living-organism-driver.ts";
 import { waitForCondition } from "./_living-organism-sync-restart.ts";
 import { buildGatedChildPlan, writeGatedWorkerScript } from "./_living-organism-sync-restart-plans.ts";
-import { isolated } from "./_program-session.ts";
+import { isolated, waitSettledEndpoint } from "./_program-session.ts";
 
 const ROOT_TIMEOUT_MS = 60_000;
 const RESERVE_MS = 500;

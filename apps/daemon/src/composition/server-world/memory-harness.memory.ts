@@ -1,8 +1,7 @@
 import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
 import { harnessCatalogFrom } from "#composition/harness-profile-config.ts";
 import type { HarnessCatalog } from "#features/harnesses/harness-catalog.policy.ts";
-import type { ExecutableLookup } from "#features/seats/executable-lookup.port.ts";
-import type { ProviderTrustSettings } from "#features/seats/provider-trust.policy.ts";
+import type { ProviderFileFacts, ProviderTrustSettings } from "#features/seats/provider-trust.types.ts";
 import type { AbsolutePath } from "#kernel/absolute-path.ts";
 
 /** The executables the seat's trust looks for on this machine. */
@@ -62,9 +61,10 @@ export function machineFilesOf(harnesses: HarnessCatalog, hasLocalHarness: boole
 }
 
 /** The machine's files as trust and a declared start look them up: its executables are regular files, nothing is a directory. */
-export function machineLookupOf(machineFiles: ReadonlySet<string>): ExecutableLookup {
+export function machineLookupOf(machineFiles: ReadonlySet<string>): ProviderFileFacts {
   return {
     isRegularFile: (path: AbsolutePath): boolean => machineFiles.has(path),
+    isExecutableFile: (path: AbsolutePath): boolean => machineFiles.has(path),
     isDirectory: (): boolean => false,
     realPathOf: (path: AbsolutePath): AbsolutePath | undefined => {
       if (machineFiles.has(path)) {

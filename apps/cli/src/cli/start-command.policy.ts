@@ -20,7 +20,6 @@ function workDirOf(tokens: CommandTokens, cwd: string): string | undefined {
 
 /** How `attach` is to run. Interactive attach passes raw bytes; read-only watching is a cropped viewport. */
 export interface AttachChoice {
-  readonly isRawTransport: boolean;
   readonly isSafeRender: boolean;
   readonly isReadOnly?: boolean;
 }
@@ -32,13 +31,12 @@ export interface StartCommand {
   readonly attach: AttachChoice | undefined;
 }
 
-/** How `attach` is to run. Interactive attach passes raw bytes; read-only watching is a cropped viewport. */
 export function attachChoiceOf(tokens: CommandTokens): AttachChoice {
   const isSafeRender = tokens.switches.has("--safe");
   if (tokens.switches.has("--read-only")) {
-    return { isRawTransport: false, isSafeRender, isReadOnly: true };
+    return { isSafeRender, isReadOnly: true };
   }
-  return { isRawTransport: true, isSafeRender };
+  return { isSafeRender };
 }
 
 /** `start <seat> [options] [-- <extra args...>]`, with `--attach` carrying its own terminal choices. */

@@ -14,7 +14,7 @@ import { start } from "./declarations-start.service.ts";
 import { type DeclarationsState, recordRunningSession } from "./declarations-state.service.ts";
 import type {
   DeclareInput,
-  DrainResumeResult,
+  DrainedStep,
   RecoverResult,
   ResumeInput,
   StartInput,
@@ -22,16 +22,12 @@ import type {
 import type { HarnessRules } from "./harness-rules.port.ts";
 import type { LiveSessionRegistry } from "./live-session-registry.port.ts";
 import type { RunningSessionPort } from "./running-session.port.ts";
-import type { SeatControl, SeatStartOutcome } from "./seat-control.port.ts";
-
-const NO_LIVE_SESSION_REGISTRY: LiveSessionRegistry = {
-  holderOf: (): undefined => undefined,
-};
+import type { SeatControl, StartedSeat } from "./seat-control.port.ts";
 
 export type { DeclarationsFailure } from "./declarations-failure.service.ts";
 export type {
   DeclareInput,
-  DrainResumeResult,
+  DrainedStep,
   RecoverResult,
   ResumeInput,
   StartInput,
@@ -47,21 +43,20 @@ export interface DeclarationsService {
   /** Every stored row, a damaged one as a failed read so it is seen and never dropped. */
   listDeclarations(): readonly DeclarationRead[];
   get(seatRaw: string): Result<StoredDeclaration, DeclarationsFailure>;
-  start(input: StartInput): Promise<Result<SeatStartOutcome, DeclarationsFailure>>;
-  resume(input: ResumeInput): Promise<Result<SeatStartOutcome, DeclarationsFailure>>;
-  restart(input: ResumeInput): Promise<Result<SeatStartOutcome, DeclarationsFailure>>;
+  start(input: StartInput): Promise<Result<StartedSeat, DeclarationsFailure>>;
+  resume(input: ResumeInput): Promise<Result<StartedSeat, DeclarationsFailure>>;
+  restart(input: ResumeInput): Promise<Result<StartedSeat, DeclarationsFailure>>;
   recover(): Promise<RecoverResult>;
   /**
-   * Resumes in its own session each of `seats`, the seats a graceful drain stopped, one after another
-   * (docs/cli-reference.md section 2.5). A seat with no session of its own recorded, one running again, one
-   * undeclared since are left as they are, and one whose harness never resumes a session restarts from its
-   * declaration. With `canResumeConversations` false, every seat whose harness does resume one is left stopped
-   * (`SEATD_RESUME_AFTER_DRAIN` off). It never rejects.
+   * Resumes a seat a graceful drain stopped in its own session (docs/cli-reference.md). A seat with no
+   * session of its own recorded, one running again, one undeclared since are left as they are, and one whose harness
+   * never resumes a session restarts from its declaration. With `canResumeConversations` false, a seat whose harness
+   * does resume one is left stopped (`SEATD_RESUME_AFTER_DRAIN` off). It never rejects.
    */
-  resumeAfterDrain(seats: readonly SeatName[], options?: DrainResumeOptions): Promise<DrainResumeResult>;
+  resumeAfterDrain(seat: SeatName, options: DrainResumeOptions): Promise<DrainedStep>;
   /**
    * Records the session a live seat's process was found running on disk, so its declaration names the
-   * session it last ran and a resume continues it (§3.3). The daemon calls it when a seat's own session is found:
+   * session it last ran and a resume continues it. The daemon calls it when a seat's own session is found:
    * from its process start, for a harness whose start pins none, or from its process's own record. It is recorded
    * only for the seat's own process: the newest this service started for the seat, onto the row it was launched
    * from, as the spawn's own session is, or one the daemon took over after a restart, begun before this service,
@@ -81,14 +76,14 @@ export interface DeclarationsServiceDeps {
   readonly repository: DeclarationRepository;
   readonly seats: SeatControl;
   readonly clock: Clock;
-  /** Mints the session id a fresh start pins its seat to, for a harness that pins one (§3.3). */
+  /** Mints the session id a fresh start pins its seat to, for a harness that pins one. */
   readonly ids: IdSource;
-  /** The session a live seat runs now, which restart asks for before it stops a seat whose harness asks (§3.3). */
+  /** The session a live seat runs now, which restart asks for before it stops a seat whose harness asks. */
   readonly runningSessions: RunningSessionPort;
   /** What each provider's harness is: its sessions, wake text and endpoint (docs/harness-profiles.md). */
   readonly harnesses: HarnessRules;
-  /** The live external holders a resume must refuse. Absent only in focused feature tests. */
-  readonly sessionRegistry?: LiveSessionRegistry | undefined;
+  /** The live external holders a resume must refuse. */
+  readonly sessionRegistry: LiveSessionRegistry;
   /** Where a wake that could not be written is reported; the verb's answer only says it was not sent. */
   readonly logger: Logger;
   /** Removing a declaration also cancels any durable automatic restoration of it. */
@@ -100,7 +95,6 @@ export interface DeclarationsServiceDeps {
 export function createDeclarationsService(deps: DeclarationsServiceDeps): DeclarationsService {
   const state: DeclarationsState = {
     ...deps,
-    sessionRegistry: deps.sessionRegistry ?? NO_LIVE_SESSION_REGISTRY,
     launchedRows: new Map(),
     declaredAnew: new Set(),
     recordedSessions: new Set(),
@@ -122,10 +116,8 @@ export function createDeclarationsService(deps: DeclarationsServiceDeps): Declar
     resume: (input: ResumeInput) => resume(state, input),
     restart: (input: ResumeInput) => restart(state, input),
     recover: (): Promise<RecoverResult> => recover(state),
-    resumeAfterDrain: (
-      seats: readonly SeatName[],
-      options?: DrainResumeOptions,
-    ): Promise<DrainResumeResult> => resumeAfterDrain(state, seats, options),
+    resumeAfterDrain: (seat: SeatName, options: DrainResumeOptions): Promise<DrainedStep> =>
+      resumeAfterDrain(state, seat, options),
     recordRunningSession: (
       seat: SeatName,
       sessionId: string,

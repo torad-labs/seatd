@@ -60,9 +60,6 @@ function colorParameters(axis: {
       axis.value % RGB_CHANNEL_RANGE,
     ];
   }
-  if (axis.value < 0) {
-    return [axis.fallback];
-  }
   // `base != extended` keeps the underline-colour axis on the extended form: it calls here with
   // base 58, which has no short form, so palette indices 0..7 must not emit `base + value`
   // (`screen/Viewport.kt:338-352`).

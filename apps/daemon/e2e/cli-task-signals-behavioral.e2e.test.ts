@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "@seatd/host/_seated-tests";
 import { readFleetReply } from "@seatd/protocol/fleet";
 import { TASK_KEYS } from "@seatd/protocol/task-signals";
 import { createBunTerminalAdapter } from "#adapters/bun-terminal/seat-launcher.adapter.ts";
-import { realPathOf } from "#adapters/host-files/_real-path.ts";
+import { realPathOf } from "#adapters/host-files/root-folder.adapter.ts";
 import { awaitValue } from "./_awaits.ts";
 import { LONG_TEST_TIMEOUT_MS, seatdAt } from "./_cli.ts";
 import { claim, meterScene, seat } from "./_fleet-meter.ts";
@@ -59,15 +59,9 @@ for (const [command, status] of [
         "--timeout",
         "30s",
       ]);
-      await awaitValue(
-        daemon,
-        () => {
-          if (root.clock.pendingTimers > baseline) {
-            return true;
-          }
-        },
-        { what: "the reader connection" },
-      );
+      await awaitValue(daemon, () => root.clock.pendingTimers > baseline || undefined, {
+        what: "the reader connection",
+      });
       expect((await cli(daemon, SEAT, "events", id)).ok).toBe(true);
       unwrap(await host.write({ seat: SEAT, bytes: "private-input\n" }));
       const run = await drive(root, waiting);

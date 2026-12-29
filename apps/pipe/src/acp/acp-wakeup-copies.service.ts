@@ -1,4 +1,4 @@
-import type { JsonRecord, WakeupTranscriptStep } from "./acp.types.ts";
+import type { JsonRecord, PlannerStep } from "./acp.types.ts";
 import { recordField, stringField } from "./acp-json.policy.ts";
 import { noteStepUsage } from "./acp-session-context.service.ts";
 import { lateReplyOf } from "./acp-turn-reply.policy.ts";
@@ -35,17 +35,6 @@ function releaseLateReply(state: WakeupState): JsonRecord[] {
 }
 
 /**
- * `agy` answered the prompt it held, or the cancel a Stop sent it: the driver sends a prompt's lines before its
- * answer, so what was withheld as the start of the owed end belonged to the turn the transcript drew, and is
- * discarded with it.
- */
-function discardLateReply(state: WakeupState): void {
-  state.lateReplyTail = "";
-  state.hasReadLateReply = false;
-  state.lateReplyWithheld.length = 0;
-}
-
-/**
  * The driver lines to draw now, in order, for `update`, said while no turn is open: none while it may be the start of
  * the owed end, or when it completes that end; else what was withheld, then `update`.
  */
@@ -78,8 +67,6 @@ function passLateReply(state: WakeupState, update: JsonRecord): JsonRecord[] {
   return [];
 }
 
-type PlannerStep = Extract<WakeupTranscriptStep, { readonly kind: "planner" }>;
-
 /**
  * A planner step read after turns ended, past what they already drew: none when its text was drawn since the last
  * step recorded, late or again; its calls alone when it is a step of calls whose text was drawn; else the step. What
@@ -106,4 +93,4 @@ function pastRecentTurn(state: WakeupState, step: PlannerStep): PlannerStep | un
   return undefined;
 }
 
-export { discardLateReply, oweReplyTail, passLateReply, pastRecentTurn, releaseLateReply };
+export { oweReplyTail, passLateReply, pastRecentTurn, releaseLateReply };

@@ -1,4 +1,5 @@
 import { afterAll, expect, test } from "bun:test";
+import { messageOf } from "@seatd/protocol/thrown-error";
 import { layFakeAgy, signedOutIn, stallStore } from "../../acp/_acp-fake-agy-control.adapter.ts";
 import type { FakeAgyPlan } from "../../acp/_acp-fake-agy-wire.adapter.ts";
 import { endOwned, own, ownFolder } from "../../acp/_acp-owned-processes.ts";
@@ -6,7 +7,6 @@ import { runtimeEnvOf } from "../../acp/_acp-reconnect-scene.ts";
 import { createAgyChildren } from "../../acp/acp-agy-children.adapter.ts";
 import { createTranslatorAgyState } from "../../acp/acp-agy-state.adapter.ts";
 import { createConnectionWitnesses } from "../../acp/acp-connection-witnesses.adapter.ts";
-import { describeError } from "../../acp/acp-error.policy.ts";
 import { launchBindingsOf } from "../../acp/acp-launch-bindings.adapter.ts";
 import type { AgyConnection, AgyPrompt } from "../../acp/agy-connection.types.ts";
 import { fixtureStoreNoteOf } from "../../adapters/agy-state/_agy-state-fixture.ts";
@@ -61,7 +61,7 @@ async function machineOf(plan: FakeAgyPlan = {}): Promise<Machine> {
     models: () =>
       agyRosterReader({ ...agy, binary, env, children, log })().then(
         ({ models }) => models.length,
-        describeError,
+        messageOf,
       ),
     connect: (): AgyConnection => {
       const witnesses = createConnectionWitnesses({ env, isScheduleDenied: false, log });

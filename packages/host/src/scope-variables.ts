@@ -1,9 +1,9 @@
 import type { ProcessFacts, Read } from "./process-facts.port.ts";
 
 /*
- * The placement a session containment gives a seat's processes (.dev/plans/macos-support, milestone 10): two variables
- * only the daemon sets, which every descendant inherits on any terminal, in any session, whoever its parent now is.
- * A caller's `SEATD_` variables never reach a seat's launch (spawn-env.policy.ts). Nothing here holds a platform.
+ * The placement a session containment gives a seat's processes: two variables only the daemon sets, which every
+ * descendant inherits on any terminal, in any session, whoever its parent now is. A caller's `SEATD_` variables
+ * never reach a seat's launch (spawn-env.policy.ts). Nothing here holds a platform.
  */
 
 /** The id of the seat scope a process was placed in. */

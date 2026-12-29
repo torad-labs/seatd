@@ -4,8 +4,11 @@ import { err, ok, type Result } from "@seatd/protocol/protocol-result";
 import { GROUP_CAP_FLAGS } from "./command-spec.policy.ts";
 import { type CommandTokens, operandAt } from "./command-tokens.policy.ts";
 
-/** A request while it is being filled in: what the line gave is set, and what it left out stays absent. */
-type Writable<Shape> = { -readonly [Key in keyof Shape]: Shape[Key] };
+/** What the line gives alike for `declare` and for `start`; what it left out stays absent. */
+type SharedRequest = Pick<
+  StartRequest,
+  "env" | "work" | "shouldClearWork" | "seat" | "model" | "effort" | "group" | "extraArgs"
+>;
 
 const ENVIRONMENT_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/u;
 
@@ -50,6 +53,29 @@ function workLabelOf(
   return ok({});
 }
 
+function sharedRequestOf(tokens: CommandTokens): Result<SharedRequest, string> {
+  const environment = environmentOf(tokens);
+  if (!environment.ok) {
+    return environment;
+  }
+  const workLabel = workLabelOf(tokens);
+  if (!workLabel.ok) {
+    return workLabel;
+  }
+  const model = tokens.values.get("--model");
+  const effort = tokens.values.get("--effort");
+  const group = tokens.values.get("--group");
+  return ok({
+    ...environment.value,
+    ...workLabel.value,
+    seat: operandAt(tokens, 0),
+    ...(model !== undefined && { model }),
+    ...(effort !== undefined && { effort }),
+    ...(group !== undefined && { group }),
+    ...(tokens.tail !== undefined && { extraArgs: tokens.tail }),
+  });
+}
+
 /**
  * The request `seatd start` sends. `workDir` is the line's `--work-dir` already made absolute, absent when
  * the line gave none, and the daemon keeps the one the seat was declared with.
@@ -59,46 +85,18 @@ export function startRequestOf(input: {
   readonly workDir: string | undefined;
 }): Result<StartRequest, string> {
   const { tokens, workDir } = input;
-  const environment = environmentOf(tokens);
-  if (!environment.ok) {
-    return environment;
+  const shared = sharedRequestOf(tokens);
+  if (!shared.ok) {
+    return shared;
   }
-  const workLabel = workLabelOf(tokens);
-  if (!workLabel.ok) {
-    return workLabel;
-  }
-  const request: Writable<StartRequest> = {
-    ...environment.value,
-    ...workLabel.value,
-    seat: operandAt(tokens, 0),
-  };
   const provider = tokens.values.get("--provider");
-  if (provider !== undefined) {
-    request.provider = provider;
-  }
-  if (workDir !== undefined) {
-    request.workDir = workDir;
-  }
-  const model = tokens.values.get("--model");
-  if (model !== undefined) {
-    request.model = model;
-  }
-  const effort = tokens.values.get("--effort");
-  if (effort !== undefined) {
-    request.effort = effort;
-  }
-  if (tokens.tail !== undefined) {
-    request.extraArgs = tokens.tail;
-  }
   const sessionId = tokens.values.get("--session");
-  if (sessionId !== undefined) {
-    request.resumeSessionId = sessionId;
-  }
-  const group = tokens.values.get("--group");
-  if (group !== undefined) {
-    request.group = group;
-  }
-  return ok(request);
+  return ok({
+    ...shared.value,
+    ...(provider !== undefined && { provider }),
+    ...(workDir !== undefined && { workDir }),
+    ...(sessionId !== undefined && { resumeSessionId: sessionId }),
+  });
 }
 
 /** The request `seatd declare` sends. `workDir` is the line's `--work-dir`, or the caller's folder, made absolute. */
@@ -108,48 +106,20 @@ export function declareRequestOf(input: {
   readonly workDir: string;
 }): Result<DeclareRequest, string> {
   const { tokens, provider, workDir } = input;
-  const environment = environmentOf(tokens);
-  if (!environment.ok) {
-    return environment;
-  }
-  const workLabel = workLabelOf(tokens);
-  if (!workLabel.ok) {
-    return workLabel;
-  }
-  const request: Writable<DeclareRequest> = {
-    ...environment.value,
-    ...workLabel.value,
-    seat: operandAt(tokens, 0),
-    provider,
-    workDir,
-  };
-  const model = tokens.values.get("--model");
-  if (model !== undefined) {
-    request.model = model;
-  }
-  const effort = tokens.values.get("--effort");
-  if (effort !== undefined) {
-    request.effort = effort;
-  }
-  if (tokens.switches.has("--if-absent")) {
-    request.ifAbsent = true;
+  const shared = sharedRequestOf(tokens);
+  if (!shared.ok) {
+    return shared;
   }
   const harnessSessionId = tokens.values.get("--harness-session");
-  if (harnessSessionId !== undefined) {
-    request.harnessSessionId = harnessSessionId;
-  }
   const endpoint = tokens.values.get("--endpoint");
-  if (endpoint !== undefined) {
-    request.endpoint = endpoint;
-  }
-  const group = tokens.values.get("--group");
-  if (group !== undefined) {
-    request.group = group;
-  }
-  if (tokens.tail !== undefined) {
-    request.extraArgs = tokens.tail;
-  }
-  return ok(request);
+  return ok({
+    ...shared.value,
+    provider,
+    workDir,
+    ...(tokens.switches.has("--if-absent") && { ifAbsent: true }),
+    ...(harnessSessionId !== undefined && { harnessSessionId }),
+    ...(endpoint !== undefined && { endpoint }),
+  });
 }
 
 /** The caps `seatd groupSet` asks for: each flag given, as written, under its cap's name. The daemon judges each. */

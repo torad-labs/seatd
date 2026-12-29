@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { PASTE_END } from "./_submit-world.ts";
 import {
   afterNone,
   awaitBox,
@@ -17,7 +18,6 @@ import {
   idle,
   lookNow,
   observed,
-  PASTE_END,
   POLL_MS,
   pasting,
   pausedAt,
@@ -234,7 +234,7 @@ const pieceRows: readonly Row[] = [
   },
 ];
 
-describe("the turn-entry machine's table, start and pieces (06-state-machines.md section 3a)", () => {
+describe("the turn-entry machine's table, start and pieces", () => {
   for (const row of [...startRows, ...pieceRows]) {
     test(`${row.name}`, () => {
       const next = transitionTurnEntry(row.from, row.event);

@@ -4,7 +4,7 @@ import type { StoredAnswer } from "./turn-inbox.types.ts";
 
 // The turn inbox stores each answer as the JSON text it was written as (`StoredAnswer`), and the queues answer on the
 // wire in `InboxMessageAnswer`. This maps one to the other where the protocol may be imported, so the store's types
-// stay pure (35-durable-turn-inbox.md section 3.1: `answers` holds every answer so far, as it was written).
+// stay pure: `answers` holds every answer so far, as it was written.
 
 const ID: JsonShapeRule = { type: "string" };
 const REASON: JsonShapeRule = { type: "string" };
@@ -42,7 +42,7 @@ export function storedAnswerOf(answer: InboxMessageAnswer): StoredAnswer {
 }
 
 /**
- * A stored answer as the wire's answer again. A field a later revision added is kept (section 6.1). A text that is
+ * A stored answer as the wire's answer again. A field a later revision added is kept. A text that is
  * not a message answer is one this daemon never stored, and it throws rather than replay it.
  */
 export function answerOf(stored: StoredAnswer): InboxMessageAnswer {

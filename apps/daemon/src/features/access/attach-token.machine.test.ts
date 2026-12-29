@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { roleOf } from "./_access-world.ts";
 import {
   attachPrincipal,
   breach,
@@ -11,7 +12,6 @@ import {
   outstanding,
   presented,
   purge,
-  roleOf,
   seat,
 } from "./_attach-token-fixtures.ts";
 import { transitionAttachToken } from "./attach-token.machine.ts";
@@ -44,13 +44,6 @@ const rows: readonly Row[] = [
     name: "the gym mints the same way",
     from: none,
     event: mintBy({ requester: roleOf("gym") }),
-    to: outstanding,
-    effects: mintedEffects,
-  },
-  {
-    name: "the orchestrator mints the same way",
-    from: none,
-    event: mintBy({ requester: roleOf("orchestrator") }),
     to: outstanding,
     effects: mintedEffects,
   },
@@ -177,17 +170,14 @@ const rows: readonly Row[] = [
     from: presented,
     event: { kind: "seatExited" },
     to: expired,
-    effects: [
-      { kind: "closeConnection", principal: attachPrincipal },
-      { kind: "releaseSession", principal: attachPrincipal },
-    ],
+    effects: [{ kind: "closeConnection", principal: attachPrincipal }],
   },
   {
-    name: "the connection closing releases the consumed token's session",
+    name: "the connection closing ends the consumed token's session",
     from: presented,
     event: { kind: "connectionClosed" },
     to: expired,
-    effects: [{ kind: "releaseSession", principal: attachPrincipal }],
+    effects: [],
   },
   {
     name: "an expired token presented again is refused",

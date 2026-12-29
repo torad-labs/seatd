@@ -1,13 +1,13 @@
 import { expect, test } from "bun:test";
 import {
   ASKER,
+  askedIntent,
   CHILD,
   desktopArgs,
   FABLE,
   NEON,
   NOTES_ROOT,
   NOW_MS,
-  OPUS,
   TITLE,
 } from "./_pipe-start-scene.ts";
 import type { KeptIntent, StartIntent } from "./pipe-start-intent.policy.ts";
@@ -21,14 +21,13 @@ import {
 } from "./pipe-start-launch.policy.ts";
 
 /*
- * How the launcher of a session Desktop has just started tells which record is its own (32-pipe-seats.md section
- * 2.1): the name Desktop gives its process, the family its notes folder names, whether a call of the family is
+ * How the launcher of a session Desktop has just started tells which record is its own: the name
+ * Desktop gives its process, the family its notes folder names, whether a call of the family is
  * unanswered, and the one waiting card it can only be the session of.
  */
 
 const OTHER_SESSION = "local_0a0a0a0a-1111-4222-8333-444444444444";
 const THIRD_SESSION = "local_9b9b9b9b-5555-4666-8777-888888888888";
-const SOON_MS = 1000;
 const LATER_MS = 5000;
 const NAME_LENGTH = 64;
 const FAMILY_MEMBERS = 3;
@@ -36,25 +35,8 @@ const TWO_CARDS = 2;
 const FAMILY = "👨‍👩‍👧";
 const LAUNCH: Launch = { child: CHILD, title: TITLE, notes: [ASKER] };
 
-function intentWith(more: Partial<StartIntent> = {}): StartIntent {
-  return {
-    asker: ASKER,
-    family: [ASKER],
-    askerModel: FABLE,
-    askerEffort: "high",
-    canApply: true,
-    title: TITLE,
-    model: OPUS,
-    effort: undefined,
-    isFromCard: true,
-    madeAtMs: NOW_MS,
-    expiresAtMs: NOW_MS + SOON_MS,
-    ...more,
-  };
-}
-
 function keptWith(kind: KeptIntent["kind"], more: Partial<StartIntent> = {}): KeptIntent {
-  const intent = intentWith(more);
+  const intent = askedIntent({ isFromCard: true, ...more });
   return { name: `${kind}.${intent.model}.${intent.effort}.${intent.madeAtMs}`, kind, intent };
 }
 test("Desktop cleans punctuation, whitespace and invisible characters but preserves joiners in names", () => {

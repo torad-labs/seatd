@@ -1,10 +1,18 @@
 import { expect, test } from "bun:test";
 import { DEFAULT_FLAGS } from "./_acp-model-config.ts";
-import { resultOf, type TraceEvent } from "./_acp-model-trace.ts";
+import { resultOf, type Trace, type TraceEvent } from "./_acp-model-trace.ts";
 import { result as resultFrame } from "./_acp-model-trace-lines.ts";
 import { violationsOf } from "./_acp-session-model-checks.ts";
 import { runModel, unexcused } from "./_acp-session-model-exceptions.ts";
 import type { ModelOp } from "./_acp-session-model-ops.ts";
+
+/** The message each result of the trace names, in order; null for a result of `agy`'s own work. */
+function resultUuidsOf(trace: Trace): readonly (string | null)[] {
+  return trace
+    .filter((event) => event.kind === "frame")
+    .flatMap(({ line }) => resultOf(line) ?? [])
+    .map(({ uuid }) => uuid);
+}
 
 test("seed 1122714166: withdrawing a card lets a steer finish the re-given opener's turn", async () => {
   const run = await runModel(
@@ -21,17 +29,7 @@ test("seed 1122714166: withdrawing a card lets a steer finish the re-given opene
     ],
     { ...DEFAULT_FLAGS, effort: "low" },
   );
-  const results = run.trace.flatMap((event) => {
-    if (event.kind !== "frame") {
-      return [];
-    }
-    const result = resultOf(event.line);
-    if (result === undefined) {
-      return [];
-    }
-    return [result.uuid];
-  });
-  expect(results).toEqual(["user-1", "user-2"]);
+  expect(resultUuidsOf(run.trace)).toEqual(["user-1", "user-2"]);
   expect(unexcused(run)).toEqual([]);
 });
 
@@ -52,13 +50,7 @@ test("seed -21572919: a steer over an opener given back to the same agy opens th
     ...DEFAULT_FLAGS,
     effort: "low",
   });
-  const results = run.trace.flatMap((event) => {
-    if (event.kind !== "frame") {
-      return [];
-    }
-    return resultOf(event.line)?.uuid ?? [];
-  });
-  expect(results).toEqual(["user-1", "user-2", "user-3"]);
+  expect(resultUuidsOf(run.trace)).toEqual(["user-1", "user-2", "user-3"]);
   expect(unexcused(run)).toEqual([]);
   // The turn's only result is the one it is excused by: told twice, or not at all, it is a fault.
   const last = run.trace.findLastIndex(

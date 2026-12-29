@@ -137,7 +137,7 @@ function parseSingleAnswer(
 function collectArrayMultiAnswers(
   entries: readonly JsonValue[],
   choices: readonly NormalizedChoice[],
-): { readonly matched: NormalizedChoice[]; readonly others: string[] } {
+): ReturnType<typeof splitMultiSelectString> {
   const matched: NormalizedChoice[] = [];
   const others: string[] = [];
   for (const entry of entries) {
@@ -157,18 +157,13 @@ function parseMultiAnswer(
   question: NormalizedQuestion,
   { rawValue, note }: GivenAnswer,
 ): AnsweredQuestionSummary | undefined {
-  const matched: NormalizedChoice[] = [];
-  const others: string[] = [];
+  let given: ReturnType<typeof splitMultiSelectString> = { matched: [], others: [] };
   if (Array.isArray(rawValue)) {
-    const collected = collectArrayMultiAnswers(rawValue, question.allChoices);
-    matched.push(...collected.matched);
-    others.push(...collected.others);
+    given = collectArrayMultiAnswers(rawValue, question.allChoices);
   } else if (typeof rawValue === "string") {
-    const split = splitMultiSelectString(rawValue, question.allChoices);
-    matched.push(...split.matched);
-    others.push(...split.others);
+    given = splitMultiSelectString(rawValue, question.allChoices);
   }
-  const said = [...matched.map((choice) => choice.label), ...others];
+  const said = [...given.matched.map((choice) => choice.label), ...given.others];
   return summaryOf(question, { said, note, separator: SEPARATOR });
 }
 
@@ -220,9 +215,6 @@ function parseElicitationBatchAnswer(
 
 /** Formats the `AskUserQuestion` `tool_result` text written to Desktop and the Claude JSONL transcript. */
 function formatAskUserQuestionResult(summaries: readonly AnsweredQuestionSummary[]): string {
-  if (summaries.length === 0) {
-    return "The user skipped the questions.";
-  }
   const formatted = summaries.map((entry) => `"${entry.question}"="${entry.answer}"`).join(", ");
   return `Your questions have been answered: ${formatted}. You can now continue with these answers.`;
 }

@@ -11,7 +11,7 @@ export interface RunningSession {
 }
 
 /**
- * The harness session a live seat runs now, as the daemon finds it on disk (docs/cli-reference.md §3.3).
+ * The harness session a live seat runs now, as the daemon finds it on disk (docs/cli-reference.md).
  * For a seat whose harness pins no session it is the session its transcript is read from: the one its
  * declaration names when its file is on disk, otherwise the one its running process began. Restart
  * asks before it stops such a seat, so the resume continues the conversation the seat was in, and

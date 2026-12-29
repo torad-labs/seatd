@@ -1,23 +1,21 @@
-import { type LaunchFlags, OFFERED_MODELS, UNOFFERED_MODEL } from "./_acp-model-config.ts";
 import { answeredIdOf, resultOf, type Trace } from "./_acp-model-trace.ts";
-import type { ModelOp } from "./_acp-session-model-ops.ts";
+import {
+  DELIVER,
+  END_TURN,
+  LATER,
+  type ModelOp,
+  SEND_NOW,
+  SLOW_OPEN,
+  USER,
+} from "./_acp-session-model-ops.ts";
 import type { JsonRecord } from "./acp.types.ts";
 import { recordField, stringField } from "./acp-json.policy.ts";
 
 /*
  * Orderings where Send now's answer once disagreed with what it did, each with what the person must see: Send now's
  * answer, whether the turn it was pressed in ended stopped, and the order `agy` was given the messages in. Their test
- * (`acp-send-now-orderings.service.test.ts`) runs them as they are; the Send now table's test runs them against a
- * table with one row wrong.
+ * (`acp-send-now-orderings.service.test.ts`) runs them.
  */
-
-const FLAGS: LaunchFlags = { model: OFFERED_MODELS[0]?.desktop ?? UNOFFERED_MODEL, effort: undefined };
-const SLOW_OPEN: ModelOp = { kind: "slow_open", isSlow: true };
-const DELIVER: ModelOp = { kind: "deliver" };
-const END_TURN: ModelOp = { kind: "finish", end: "end_turn" };
-const USER: ModelOp = { kind: "user" };
-const SEND_NOW_LATEST: ModelOp = { kind: "send_now", pick: 0 };
-const LATER: ModelOp = { kind: "user", priority: "later" };
 
 interface Seen {
   /** The messages in the order Desktop sent them. */
@@ -105,7 +103,7 @@ function answersOrderAndEffort(trace: Trace): unknown {
 const SEND_NOW_ORDERINGS: readonly SendNowOrdering[] = [
   {
     name: "Send now while agy is opened again to be given a lost turn's prompt is applied and stops that turn",
-    ops: [USER, SLOW_OPEN, LATER, { kind: "exit" }, SEND_NOW_LATEST, DELIVER, DELIVER, END_TURN, END_TURN],
+    ops: [USER, SLOW_OPEN, LATER, { kind: "exit" }, SEND_NOW, DELIVER, DELIVER, END_TURN, END_TURN],
     seen: (trace: Trace): unknown => {
       const { sent, outcomes, stopped } = seenIn(trace);
       return { outcomes, isFirstStopped: stopped.has(sent[0] ?? "") };
@@ -121,7 +119,7 @@ const SEND_NOW_ORDERINGS: readonly SendNowOrdering[] = [
       USER,
       { kind: "mode", mode: "plan" },
       USER,
-      SEND_NOW_LATEST,
+      SEND_NOW,
       DELIVER,
       DELIVER,
       END_TURN,
@@ -139,7 +137,7 @@ const SEND_NOW_ORDERINGS: readonly SendNowOrdering[] = [
       USER,
       { kind: "mode", mode: "default" },
       USER,
-      SEND_NOW_LATEST,
+      SEND_NOW,
       DELIVER,
       DELIVER,
       END_TURN,
@@ -151,19 +149,19 @@ const SEND_NOW_ORDERINGS: readonly SendNowOrdering[] = [
   },
   {
     name: "Send now after a Stop while agy opens is applied: the message the Stop reached is ahead of nothing",
-    ops: [SLOW_OPEN, USER, USER, { kind: "interrupt" }, USER, SEND_NOW_LATEST, DELIVER, END_TURN],
+    ops: [SLOW_OPEN, USER, USER, { kind: "interrupt" }, USER, SEND_NOW, DELIVER, END_TURN],
     seen: answersAndOrder,
     expected: { outcomes: ["applied"], given: [2] },
   },
   {
     name: "Send now on the message on its way to an opening agy is applied: it is already next",
-    ops: [SLOW_OPEN, USER, SEND_NOW_LATEST, DELIVER, END_TURN],
+    ops: [SLOW_OPEN, USER, SEND_NOW, DELIVER, END_TURN],
     seen: answersAndOrder,
     expected: { outcomes: ["applied"], given: [0] },
   },
   {
     name: "Send now while the message before it is on its way to an opening agy is applied, and that one yields to it",
-    ops: [SLOW_OPEN, USER, LATER, SEND_NOW_LATEST, DELIVER, END_TURN, END_TURN],
+    ops: [SLOW_OPEN, USER, LATER, SEND_NOW, DELIVER, END_TURN, END_TURN],
     seen: answersAndOrder,
     expected: { outcomes: ["applied"], given: [1, 0] },
   },
@@ -176,7 +174,7 @@ const SEND_NOW_ORDERINGS: readonly SendNowOrdering[] = [
       { kind: "control", subtype: "mcp_set_servers" },
       USER,
       LATER,
-      SEND_NOW_LATEST,
+      SEND_NOW,
       DELIVER,
       DELIVER,
       END_TURN,
@@ -192,7 +190,7 @@ const SEND_NOW_ORDERINGS: readonly SendNowOrdering[] = [
       USER,
       { kind: "mode", mode: "default" },
       USER,
-      SEND_NOW_LATEST,
+      SEND_NOW,
       DELIVER,
       DELIVER,
       END_TURN,
@@ -210,7 +208,7 @@ const SEND_NOW_ORDERINGS: readonly SendNowOrdering[] = [
       { kind: "effort", level: "medium" },
       { kind: "effort", level: "high" },
       USER,
-      SEND_NOW_LATEST,
+      SEND_NOW,
       DELIVER,
       DELIVER,
       DELIVER,
@@ -224,4 +222,4 @@ const SEND_NOW_ORDERINGS: readonly SendNowOrdering[] = [
 ];
 
 export type { SendNowOrdering };
-export { FLAGS as SEND_NOW_ORDERING_FLAGS, SEND_NOW_ORDERINGS };
+export { SEND_NOW_ORDERINGS };

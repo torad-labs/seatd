@@ -1,9 +1,9 @@
+import { isJsonRecord } from "../acp/acp-json.policy.ts";
 import type { FakeProcess } from "./_pipe-host.ts";
-import { isPlainRecord } from "./pipe-child-seats.policy.ts";
 
 /*
- * Reading what passed between a session's program and Claude Desktop in the start scenes (docs/architecture.md section
- * 2.1, `_pipe-start-gate-scene.ts`): the calls Desktop read, and the answers the program read.
+ * Reading what passed between a session's program and Claude Desktop in the start scenes
+ * (`_pipe-start-gate-scene.ts`): the calls Desktop read, and the answers the program read.
  */
 
 /** One call Desktop read. */
@@ -21,7 +21,7 @@ interface ReadAnswer {
 }
 
 function objectOf(value: unknown): Readonly<Record<string, unknown>> {
-  if (isPlainRecord(value)) {
+  if (isJsonRecord(value)) {
     return value;
   }
   return {};

@@ -164,16 +164,16 @@ const HIS_WORDS = "Ship it tonight.\n\nThen:\n- merge the PR\n- tell me when it'
 const HIS_WORDS_STAMPED = "host: Ship it tonight. Then: - merge the PR - tell me when it's live";
 
 test("the route is fixed when a message is queued, and a person's own turn is typed exactly as written", async () => {
-  const options = { hasChannel: false };
+  const options = { isPipe: false };
   const rig = world(options);
   const user = rig.send("already queued user instructions");
-  options.hasChannel = true;
+  options.isPipe = true;
   await rig.messaging.pump();
   expect(rig.channelMessages).toEqual([]);
   expect(rig.terminal.turns).toEqual(["host: already queued user instructions"]);
   expect(rig.messaging.deliveryStatus(user)?.state).toBe("confirmed");
 
-  // A channel would make a person's own turn another session's message (15-fleet-commands.md section 4.3).
+  // A channel would make a person's own turn another session's message.
   const own = { recipient: rig.seat, text: HIS_WORDS, verbatim: true } as const;
   enqueue(rig.messaging, { recipient: rig.seat, text: "the user's own instructions", delivery: "terminal" });
   const verbatim = enqueue(rig.messaging, own);
@@ -189,7 +189,7 @@ test("the route is fixed when a message is queued, and a person's own turn is ty
   expect(rig.messaging.deliveryStatus(verbatim)?.state).toBe("confirmed");
 
   const peer = rig.send("already queued peer instructions");
-  options.hasChannel = false;
+  options.isPipe = false;
   await rig.messaging.pump();
   expect(rig.channelMessages).toEqual(["host: already queued peer instructions"]);
   expect(rig.messaging.deliveryStatus(peer)?.state).toBe("confirmed");

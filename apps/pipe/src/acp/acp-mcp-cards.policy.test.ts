@@ -5,7 +5,7 @@ import { toolCardOf } from "./acp-tool-cards.policy.ts";
 
 /*
  * `agy` calls a declared MCP tool directly as `mcp_<server>_<tool>`, most often a Desktop one; Desktop only knows it as
- * `mcp__<server>__<tool>`. Until the session's server names were used, such a call was drawn under `agy`'s own name.
+ * `mcp__<server>__<tool>`.
  */
 
 const SERVERS = ["ccd_session", "ccd_session_mgmt", "Claude Browser", "team-memory"];

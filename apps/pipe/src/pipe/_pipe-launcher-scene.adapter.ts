@@ -1,3 +1,4 @@
+import { isThere } from "../acp/_acp-fake-agy-control.adapter.ts";
 import { ownGroup } from "../acp/_acp-launch-witness-scene.ts";
 import { type End, endEach, ownFolder } from "../acp/_acp-owned-processes.ts";
 import { realPathOf } from "../adapters/host-files/real-path.adapter.ts";
@@ -48,24 +49,22 @@ async function launcherScene(name: string): Promise<LauncherScene> {
   };
 }
 
-/** Whether a process is there: a program the launcher started goes on being, until the launcher has seen it end. */
-function isThere(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    if (error instanceof Error && "code" in error && error.code === "ESRCH") {
-      return false;
-    }
-    throw error;
-  }
-}
-
 async function untilSeenToEnd(pid: number): Promise<void> {
   while (isThere(pid)) {
     await Bun.sleep(1);
   }
 }
 
+/** The next bytes a process writes on `stream`, which the caller goes on reading. */
+async function firstChunk(stream: ReadableStream<Uint8Array>): Promise<Uint8Array> {
+  const reader = stream.getReader();
+  const { done, value } = await reader.read();
+  reader.releaseLock();
+  if (done) {
+    throw new Error("the process wrote nothing more");
+  }
+  return value;
+}
+
 export type { LauncherScene };
-export { LAUNCHER_LIMIT_MS, launcherScene, untilSeenToEnd };
+export { firstChunk, LAUNCHER_LIMIT_MS, launcherScene, untilSeenToEnd };

@@ -8,7 +8,11 @@ import {
   taskRowId,
 } from "./_acp-fake.ts";
 import { createFakeAgy, type FakeAgy, ROSTER_RESULT, updateOf } from "./_acp-fake-connection.ts";
-import { createFakeSubagentWatch, type FakeSubagentControl } from "./_acp-fake-stores.ts";
+import {
+  createFakeSubagentWatch,
+  createFakeWakeupWatch,
+  type FakeSubagentControl,
+} from "./_acp-fake-stores.ts";
 import { UNCONFIRMED_AT_ONCE_MS } from "./_acp-stop-connection-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type {
@@ -70,35 +74,15 @@ function taskNotificationsFor(emitted: readonly JsonRecord[], taskId: string): r
   );
 }
 
-interface DrainableWakeup {
-  readonly port: WakeupWatchPort;
-  emitNow(step: WakeupTranscriptStep): void;
-  queueForResumeDrain(step: WakeupTranscriptStep): void;
-}
-
-function createDrainableWakeupPort(): DrainableWakeup {
-  let sink: ((step: WakeupTranscriptStep) => void) | undefined;
-  const queuedDrain: WakeupTranscriptStep[] = [];
+/**
+ * The transcript watch without its look at the end of a turn, so what `agy` wrote in the gap is read only by the drain
+ * after the turn.
+ */
+function drainedAfterTurnOnly(port: WakeupWatchPort): WakeupWatchPort {
   return {
-    emitNow: (step: WakeupTranscriptStep): void => sink?.(step),
-    queueForResumeDrain: (step: WakeupTranscriptStep): void => {
-      queuedDrain.push(step);
-    },
-    port: {
-      watch: (options: Parameters<WakeupWatchPort["watch"]>[0]): WakeupWatcher => {
-        sink = options.onStep;
-        return {
-          resumeFromEnd: (): Promise<void> => {
-            for (const step of queuedDrain.splice(0)) {
-              sink?.(step);
-            }
-            return Promise.resolve();
-          },
-          stop: (): void => {
-            sink = undefined;
-          },
-        };
-      },
+    watch: (options: Parameters<WakeupWatchPort["watch"]>[0]): WakeupWatcher => {
+      const { resumeFromEnd, stop } = port.watch(options);
+      return { resumeFromEnd, stop };
     },
   };
 }
@@ -149,12 +133,12 @@ async function runMidTurnScenario(): Promise<{
     promptCount = count;
   });
   const subWatch = createFakeSubagentWatch();
-  const wakeup = createDrainableWakeupPort();
+  const wakeup = createFakeWakeupWatch();
   const harness = createSessionHarness({
     argv: ["--model=claude-antigravity--gem-4-neon"],
     agy,
     subagentWatch: subWatch.port,
-    wakeupWatch: wakeup.port,
+    wakeupWatch: drainedAfterTurnOnly(wakeup.port),
   });
   const stdin = createLineStream();
   const running = runAcpSession(harness.deps, stdin.iterable);
@@ -163,12 +147,12 @@ async function runMidTurnScenario(): Promise<{
   await waitUntil(() => harness.emitted.some((line) => line.type === "result"));
   stdin.push({ type: "user", uuid: "u-2", message: { role: "user", content: "Keep working" } });
   await waitUntil(() => promptCount === 2);
-  wakeup.emitNow(wakeupMsg(SUB_CONV_A, "completed", "Audit A complete mid-turn"));
-  wakeup.queueForResumeDrain(wakeupMsg(SUB_CONV_B, "failed", "Subagent B failed in gap"));
+  wakeup.emit(wakeupMsg(SUB_CONV_A, "completed", "Audit A complete mid-turn"));
+  wakeup.write(wakeupMsg(SUB_CONV_B, "failed", "Subagent B failed in gap"));
   await waitUntil(() => harness.emitted.some((line) => JSON.stringify(line).includes("Turn two done.")));
   turnTwoGate.resolve({ kind: "result", result: { stopReason: "end_turn" } });
   await waitUntil(() => taskNotificationsFor(harness.emitted, "sub-gap").length === 1);
-  wakeup.emitNow({
+  wakeup.emit({
     kind: "planner",
     thinking: "",
     content: "Turn two done.",
@@ -180,7 +164,7 @@ async function runMidTurnScenario(): Promise<{
   return { harness, subWatch };
 }
 
-test("N1: closes subagent tasks completing mid-turn and during afterUserTurn drain without arming stray self-turns", async () => {
+test("closes subagent tasks completing mid-turn and during afterUserTurn drain without arming stray self-turns", async () => {
   const { harness, subWatch } = await runMidTurnScenario();
   expect(taskNotificationsFor(harness.emitted, "sub-mid")).toEqual([
     expect.objectContaining({ status: "completed", summary: "Audit A complete mid-turn" }),
@@ -225,7 +209,7 @@ async function runGuardScenario(): Promise<{
 }> {
   const agy = createGuardScenarioAgy();
   const subWatch = createFakeSubagentWatch();
-  const wakeup = createDrainableWakeupPort();
+  const wakeup = createFakeWakeupWatch();
   const harness = createSessionHarness({
     argv: ["--model=claude-antigravity--gem-4-neon"],
     agy,
@@ -233,7 +217,10 @@ async function runGuardScenario(): Promise<{
     wakeupWatch: wakeup.port,
   });
   const stdin = createLineStream();
-  const running = runAcpSession({ ...harness.deps, stopConfirmMs: UNCONFIRMED_AT_ONCE_MS }, stdin.iterable);
+  const running = runAcpSession(
+    { ...harness.deps, stopConfirmMs: UNCONFIRMED_AT_ONCE_MS, subagentKillMs: UNCONFIRMED_AT_ONCE_MS },
+    stdin.iterable,
+  );
   stdin.push(controlLine("init-1", { subtype: "initialize" }));
   stdin.push({ type: "user", uuid: "u-1", message: { role: "user", content: "Run checks" } });
   await waitUntil(() => harness.emitted.some((line) => line.type === "result"));
@@ -243,12 +230,12 @@ async function runGuardScenario(): Promise<{
   subWatch.discover("sub-2", SUB_CONV_B);
   agy.emit(subagentUpdate("sub-2", createdSubagent(SUB_CONV_C)));
   await waitUntil(() => subWatch.boundId("sub-2") === SUB_CONV_C);
-  wakeup.emitNow(wakeupMsg(SUB_CONV_B, "completed", "Stale B"));
+  wakeup.emit(wakeupMsg(SUB_CONV_B, "completed", "Stale B"));
   const staleSecondCount = taskNotificationsFor(harness.emitted, "sub-2").length;
-  wakeup.emitNow(wakeupMsg(SUB_CONV_C, "completed", "Real C"));
+  wakeup.emit(wakeupMsg(SUB_CONV_C, "completed", "Real C"));
   // C has already finished. Its transcript and a repeated completion belong to neither remaining row.
   subWatch.discover("sub-out", SUB_CONV_C);
-  wakeup.emitNow(wakeupMsg(SUB_CONV_C, "completed", "Already finished C"));
+  wakeup.emit(wakeupMsg(SUB_CONV_C, "completed", "Already finished C"));
   agy.emit(subagentUpdate("sub-out", createdSubagent(SUB_CONV_B)));
   await waitUntil(() => subWatch.boundId("sub-out") === SUB_CONV_B);
   stdin.push(
@@ -264,7 +251,7 @@ async function runGuardScenario(): Promise<{
   return { harness, subWatch, isFirstConvClaimed, staleSecondCount, isWatcherStoppedAfterRequest, agy };
 }
 
-test("N3/N4/N6/N7: requests cancellation only for the bound subagent, overrides discovery authoritatively, and closes unbound spawns", async () => {
+test("requests cancellation only for the bound subagent, overrides discovery authoritatively, and closes unbound spawns", async () => {
   const { harness, isFirstConvClaimed, staleSecondCount, isWatcherStoppedAfterRequest, agy } =
     await runGuardScenario();
   expect(taskNotificationsFor(harness.emitted, "sub-err")).toEqual([

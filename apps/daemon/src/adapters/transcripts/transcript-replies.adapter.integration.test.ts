@@ -8,9 +8,9 @@ import {
   codexUserLine,
   locatedPath,
   userLine,
-  withHome,
   writeTranscript,
 } from "./_transcript-adapter-fixtures.ts";
+import { withHome } from "./_transcript-locator-fixtures.ts";
 
 describe("transcript adapter reading the newest reply of a claude seat", () => {
   test("readLatestAssistantText skips assistant turns containing tool_use", () => {

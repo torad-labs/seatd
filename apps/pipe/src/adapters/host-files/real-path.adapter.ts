@@ -1,4 +1,5 @@
 import { promises } from "node:fs";
+import { hasErrorCode } from "@seatd/protocol/thrown-error";
 
 /*
  * The real path of a file, every symlink resolved. Bun has no `realpath` of its own (CONTRIBUTING.md); the
@@ -16,12 +17,7 @@ const UNRESOLVABLE_PATH_CODES: ReadonlySet<string> = new Set([
 ]);
 
 function isUnresolvablePathError(error: unknown): boolean {
-  return (
-    error instanceof Error &&
-    "code" in error &&
-    typeof error.code === "string" &&
-    UNRESOLVABLE_PATH_CODES.has(error.code)
-  );
+  return hasErrorCode(error, UNRESOLVABLE_PATH_CODES);
 }
 
 /** The path with every symlink resolved; `undefined` when it does not exist or cannot be resolved. */
@@ -36,4 +32,4 @@ async function realPathOf(path: string): Promise<string | undefined> {
   }
 }
 
-export { realPathOf };
+export { isUnresolvablePathError, realPathOf };

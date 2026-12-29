@@ -89,11 +89,7 @@ function read(state: State, request: TerminalWaitRequest): Promise<TerminalWaitO
   if (same !== undefined) {
     return same.promise;
   }
-  if (
-    state.pending.size >= MAX_PENDING ||
-    state.cache.size >= MAX_PENDING ||
-    state.nextRequest >= Number.MAX_SAFE_INTEGER
-  ) {
+  if (state.pending.size >= MAX_PENDING || state.cache.size >= MAX_PENDING) {
     return Promise.resolve(unknown(state, "The holder evidence request budget is exhausted."));
   }
   return begin(state, request, key);

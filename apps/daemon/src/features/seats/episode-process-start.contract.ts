@@ -1,13 +1,14 @@
 import { expect, test } from "bun:test";
 import { type ProcessStart, parseProcessStart } from "@seatd/host/process-start";
+import { scopeNamed, seatNamed } from "#kernel/_seat-names.ts";
 import type { EpisodeId } from "#kernel/episode-id.ts";
 import { NO_LABELS } from "#kernel/label-map.ts";
-import { parseScopeName, type ScopeName } from "#kernel/scope-name.ts";
-import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
+import type { ScopeName } from "#kernel/scope-name.ts";
+import type { SeatName } from "#kernel/seat-name.ts";
 import type { EpisodeRepository } from "./episode.repository.ts";
 
 /*
- * When a seat's process began, as every episode repository dates it (docs/architecture.md section 4): a pipe seat's
+ * When a seat's process began, as every episode repository dates it: a pipe seat's
  * process outlives each restart of the daemon, which opens an episode of it again when its caller registers it, so its
  * start is the earliest of the seat's episodes since the seat last ran another process.
  */
@@ -17,22 +18,6 @@ const OTHER_PID = 4343;
 const LAUNCHED_AT = 1000;
 const TAKEN_AGAIN_AT = 9000;
 const TAKEN_LATER_AT = 20_000;
-
-function seatNamed(raw: string): SeatName {
-  const parsed = parseSeatName(raw);
-  if (!parsed.ok) {
-    throw new Error(`bad seat name in contract: ${raw}`);
-  }
-  return parsed.value;
-}
-
-function scopeNamed(raw: string): ScopeName {
-  const parsed = parseScopeName(raw);
-  if (!parsed.ok) {
-    throw new Error(`bad scope name in contract: ${raw}`);
-  }
-  return parsed.value;
-}
 
 function startNamed(raw: string): ProcessStart {
   const parsed = parseProcessStart(raw);

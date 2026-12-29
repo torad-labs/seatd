@@ -1,5 +1,5 @@
 import type { RawFrame } from "@seatd/holder-protocol/holder-frames";
-import type { Result } from "#kernel/result.ts";
+import type { Result } from "@seatd/host/result";
 
 /** Why `listen` refused, as the listener adapter phrases it. */
 export interface ListenRefusal {
@@ -40,7 +40,7 @@ export interface RunningListener {
   stop(): Promise<void>;
 }
 
-/** The socket boundary, implemented once by the unix-socket adapter, the only file that calls `Bun.listen`. */
+/** The socket boundary, implemented once by the unix-socket adapter, over the listener in @seatd/host. */
 export interface SocketListener {
   listen(request: {
     readonly socketPath: string;

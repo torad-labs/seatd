@@ -9,7 +9,9 @@ import {
   unlinkSync,
   writeSync,
 } from "node:fs";
+import { parentFolderOf } from "../parent-folder.ts";
 import { err, ok, type Result } from "../result.ts";
+import { codeOf, messageOf } from "../thrown-error.ts";
 
 /*
  * The one way seatd writes a file whole, for every app's host-files adapters (a token, a peer key, a hand-off
@@ -88,31 +90,6 @@ interface PrivateReplace extends PrivateWrite {
   isUnchanged?(): boolean;
 }
 
-function codeOf(error: unknown): string | undefined {
-  if (error instanceof Error && "code" in error && typeof error.code === "string") {
-    return error.code;
-  }
-  return undefined;
-}
-
-function describeError(error: unknown): string {
-  if (error instanceof Error) {
-    return error.message;
-  }
-  return String(error);
-}
-
-function folderOf(path: string): string {
-  const slash = path.lastIndexOf("/");
-  if (slash < 0) {
-    return ".";
-  }
-  if (slash === 0) {
-    return "/";
-  }
-  return path.slice(0, slash);
-}
-
 function temporaryOf(path: string, write: PrivateWrite): string {
   if (write.isHidden !== true) {
     return `${path}.${write.unique}${TEMPORARY_SUFFIX}`;
@@ -130,7 +107,7 @@ function removeOwn(path: string): string | undefined {
     if (codeOf(error) === "ENOENT") {
       return undefined;
     }
-    return `${path}: ${describeError(error)}`;
+    return `${path}: ${messageOf(error)}`;
   }
 }
 
@@ -199,7 +176,7 @@ function syncFolder(path: string, { isSynced }: PrivateWrite): FolderSync {
     return { folderSync: "unasked" };
   }
   try {
-    const descriptor = openSync(folderOf(path), OPEN_FOLDER);
+    const descriptor = openSync(parentFolderOf(path), OPEN_FOLDER);
     try {
       fsyncSync(descriptor);
     } finally {

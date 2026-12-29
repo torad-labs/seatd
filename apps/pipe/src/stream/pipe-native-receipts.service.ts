@@ -8,7 +8,7 @@ import type { StreamV2ManagedActions } from "./pipe-stream-actions.service.ts";
 class NativeReceipts extends DriverState {
   constructor(actions: StreamV2ManagedActions, generation: number) {
     super(actions, { hasConversation: true, hasSession: true }, generation);
-    this.readiness.abort();
+    this.isReady = true;
   }
 
   bind(): void {

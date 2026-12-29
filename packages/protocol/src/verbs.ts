@@ -7,17 +7,20 @@ import { BYPASS_FIRST_LAUNCH_VERB } from "./verb-bypass-first-launch.ts";
 import { CAPACITY_WAIT_VERB } from "./verb-capacity-wait.ts";
 import { CAPTURE_VERB } from "./verb-capture.ts";
 import { SIGNAL_CHANNEL_VERB, WAIT_FOR_VERB } from "./verb-channels.ts";
+import { DONE_VERB } from "./verb-done.ts";
 import { FLEET_LIFECYCLE_VERBS } from "./verb-fleet-lifecycle.ts";
 import { GROUP_SET_VERB, GROUP_STATUS_VERB } from "./verb-group.ts";
 import { HARNESS_PROFILES_CHECK_VERB } from "./verb-harness-profiles-check.ts";
-import { INBOX_STORE_VERBS } from "./verb-inbox-status.ts";
+import { INBOX_STATUS_VERB } from "./verb-inbox-status.ts";
 import { KILL_EPISODE_VERB } from "./verb-kill-episode.ts";
 import { MEMORY_WAIT_VERB } from "./verb-memory-wait.ts";
 import { LOG_OUTPUT_VERB } from "./verb-output-log.ts";
-import { PIPE_RUNTIME_VERBS } from "./verb-pipe-control.ts";
+import { PIPE_CONTROL_VERB } from "./verb-pipe-control.ts";
+import { PIPE_INPUT_VERB } from "./verb-pipe-input.ts";
 import { PIPE_MODEL_SWITCHES_VERB } from "./verb-pipe-model-switches.ts";
 import { PIPE_REPORT_VERB, PIPE_SPAWN_VERB } from "./verb-pipe-seat.ts";
 import { QUIESCE_VERB } from "./verb-quiesce.ts";
+import { RESOLVE_SESSION_VERB } from "./verb-resolve-session.ts";
 import { RESPAWN_VERB } from "./verb-respawn.ts";
 import { readDeliveryStatusResult, readSendMessageResult } from "./verb-results-messaging.ts";
 import { readAliveResult, readListResult } from "./verb-results-roster.ts";
@@ -36,7 +39,7 @@ import { SCREEN_STATE_VERB } from "./verb-screen-state.ts";
 import { SEAT_INFO_VERB } from "./verb-seat-info.ts";
 import { SEAT_PROCESS_CHECK_VERB } from "./verb-seat-process-check.ts";
 import { SEAT_RENAME_VERB } from "./verb-seat-rename.ts";
-import { SEAT_DONE_VERBS } from "./verb-seat-result.ts";
+import { RESULT_VERB } from "./verb-seat-result.ts";
 import { SEAT_USAGE_VERB } from "./verb-seat-usage.ts";
 import { SESSION_BIND_VERB, SESSION_CLEAR_VERB, SESSION_INSPECT_VERB } from "./verb-session-identity.ts";
 import type { VerbArgumentMap, VerbName, VerbResultMap, VerbWaitsMap } from "./verb-set.types.ts";
@@ -90,12 +93,8 @@ export type VerbTable = {
  * them can drift from the others (`server/VerbRegistry.kt:44-81`). The daemon's authorization and the browser
  * gateway read each verb's access here, its dispatch reads here which seat a call addresses, its hello reads the
  * capabilities, and the client reads each reply through the verb's reader (docs/agent-integration.md, "Wire
- * protocol 1").
- * A verb whose own file holds its spec and its line in `VerbShapes`, as `verb-whoami.ts` holds `whoami`'s, is
- * one line here. Written in the legacy's order, with the port's own additions appended after it: the ten
- * fleet lifecycle and messaging verbs, then `identify`, then each later verb. Legacy verbs that never had a
- * handler (`snapshot`, `restore`, `reward-write`) or were retired (`claim`, `closeClaimWindow`) are omitted,
- * so a frame naming one is refused as an unknown verb.
+ * protocol 1"). A verb whose own file holds its spec and its line in `VerbShapes`, as `verb-whoami.ts` holds
+ * `whoami`'s, is one line here. Written in the legacy's order, with the port's own additions appended after it.
  */
 export const VERB_TABLE: VerbTable = {
   spawn: {
@@ -103,7 +102,7 @@ export const VERB_TABLE: VerbTable = {
     waits: false,
     targetArgument: undefined,
     capability: undefined,
-    addedCapabilities: [{ capability: SEAT_CLASSIFICATION_CAPABILITY, place: 53, optIn: undefined }],
+    addedCapabilities: [{ capability: SEAT_CLASSIFICATION_CAPABILITY, place: 53 }],
     parseArguments: parseSpawn,
     readResult: readSpawnResult,
   },
@@ -169,8 +168,8 @@ export const VERB_TABLE: VerbTable = {
     targetArgument: "seat",
     capability: undefined,
     addedCapabilities: [
-      { capability: ACTIVITY_WAIT_CAPABILITY, place: 61, optIn: undefined },
-      { capability: SILENT_FOR_CAPABILITY, place: SILENT_FOR_CAPABILITY_PLACE, optIn: undefined },
+      { capability: ACTIVITY_WAIT_CAPABILITY, place: 61 },
+      { capability: SILENT_FOR_CAPABILITY, place: SILENT_FOR_CAPABILITY_PLACE },
     ],
     parseArguments: parseSubscribe,
     readResult: readSubscribeAck,
@@ -209,7 +208,7 @@ export const VERB_TABLE: VerbTable = {
     waits: false,
     targetArgument: "seat",
     capability: CAPABILITY.seatMessaging,
-    addedCapabilities: [{ capability: VERBATIM_TURN_CAPABILITY, place: 37, optIn: undefined }],
+    addedCapabilities: [{ capability: VERBATIM_TURN_CAPABILITY, place: 37 }],
     parseArguments: parseSendMessage,
     readResult: readSendMessageResult,
   },
@@ -218,7 +217,7 @@ export const VERB_TABLE: VerbTable = {
     waits: true,
     targetArgument: undefined,
     capability: CAPABILITY.seatMessaging,
-    addedCapabilities: [{ capability: DELIVERY_WAIT_CAPABILITY, place: 62, optIn: undefined }],
+    addedCapabilities: [{ capability: DELIVERY_WAIT_CAPABILITY, place: 62 }],
     parseArguments: parseDeliveryStatus,
     readResult: readDeliveryStatusResult,
   },
@@ -228,7 +227,7 @@ export const VERB_TABLE: VerbTable = {
     waits: false,
     targetArgument: "seat",
     capability: CAPABILITY.seatStatus,
-    addedCapabilities: [{ capability: "activity-evidence", place: 17, optIn: undefined }],
+    addedCapabilities: [{ capability: "activity-evidence", place: 17 }],
     parseArguments: parseSeatOnly,
     readResult: readStatusResult,
   },
@@ -260,17 +259,20 @@ export const VERB_TABLE: VerbTable = {
   pipeSpawn: PIPE_SPAWN_VERB,
   pipeModelSwitches: PIPE_MODEL_SWITCHES_VERB,
   pipeReport: PIPE_REPORT_VERB,
-  ...PIPE_RUNTIME_VERBS,
+  pipeInput: PIPE_INPUT_VERB,
+  pipeControl: PIPE_CONTROL_VERB,
   seatRename: SEAT_RENAME_VERB,
   bypassOnFirstLaunch: BYPASS_FIRST_LAUNCH_VERB,
   harnessProfilesCheck: HARNESS_PROFILES_CHECK_VERB,
-  ...INBOX_STORE_VERBS,
+  resolveSession: RESOLVE_SESSION_VERB,
+  inboxStatus: INBOX_STATUS_VERB,
   killEpisode: KILL_EPISODE_VERB,
   submitDraft: SUBMIT_DRAFT_VERB,
   spawnIsolated: ISOLATED_SPAWN,
   isolationStatus: ISOLATION_STATUS,
   isolationReconcile: ISOLATION_RECONCILE,
-  ...SEAT_DONE_VERBS,
+  done: DONE_VERB,
+  result: RESULT_VERB,
   waitCapacity: CAPACITY_WAIT_VERB,
   builds: BUILDS_VERB,
   subscribeEvents: SUBSCRIBE_EVENTS_VERB,

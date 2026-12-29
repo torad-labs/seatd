@@ -1,9 +1,10 @@
 import type { CallApproval, ToolCard } from "./acp.types.ts";
 import { openCard } from "./acp-card-close.service.ts";
-import { type CardOutcome, permissionInputKey, refusalWordsOf } from "./acp-card-decision.policy.ts";
+import { type CardOutcome, refusalWordsOf } from "./acp-card-decision.policy.ts";
 import { withdrawCard } from "./acp-card-settle.service.ts";
 import { canUseToolRequest } from "./acp-control-frames.policy.ts";
 import { tellSessionState } from "./acp-desktop-state.service.ts";
+import { canonicalJsonOf } from "./acp-json.policy.ts";
 import { canUseToolMcpMetadataOf } from "./acp-mcp-cards.policy.ts";
 import { promptAskedOf } from "./acp-prompt-asked.policy.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
@@ -57,7 +58,7 @@ function askOwnCard(state: AcpSessionState, own: OwnCard): Promise<CallApproval>
     live.drawer.completeSyntheticToolUse(toolUseId, words, { isError: true });
     deferred.resolve(words);
   };
-  const inputKey = permissionInputKey(own.card.input);
+  const inputKey = canonicalJsonOf(own.card.input);
   openCard(state, requestId, { kind: "own", inputKey, toolUseId, resolve });
   const hangUp = (): void => {
     if (withdrawCard(state, requestId, "withdrawn") && !state.isClosed && state.live === live) {

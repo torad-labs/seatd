@@ -1,6 +1,6 @@
 import { describe, expect, test } from "@seatd/host/_seated-tests";
 import { EXACT_STOP_OBSERVE_MS } from "@seatd/host/exact-stop";
-import { createManualClock } from "#kernel/manual-clock.memory.ts";
+import { createManualClock } from "@seatd/host/manual-clock.memory";
 import { collect, LOOP_FOREVER, scriptSpec, start } from "./_seat-launcher-fixtures.ts";
 
 const KILLING = [

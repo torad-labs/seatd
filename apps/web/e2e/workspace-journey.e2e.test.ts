@@ -1,12 +1,9 @@
-import { beforeAll, expect, test } from "@seatd/host/_seated-tests";
-import type { JsonObject, JsonValue } from "@seatd/protocol/json-value.types";
+import { expect, test } from "@seatd/host/_seated-tests";
 import { readCaptureResult } from "@seatd/protocol/verb-capture";
-import { WORKSPACE_LIMITS } from "@seatd/protocol/workspace.types";
 import { chromium } from "playwright";
 import { terminalReceipts } from "./_browser-lifecycle.adapter.ts";
-import { journeyContexts } from "./_browser-lifetime.adapter.ts";
-import { startBrowserWorld } from "./_browser-world.adapter.ts";
-import { callGateway } from "./_inspector-world.adapter.ts";
+import { browserJourney } from "./_browser-lifetime.adapter.ts";
+import { gatewayFor } from "./_inspector-world.adapter.ts";
 import { visibleText } from "./_terminal-journey.adapter.ts";
 import {
   exerciseControlLayout,
@@ -27,7 +24,6 @@ import {
   focusWorkspacePane,
   inspectPhoneDialog,
   pairWorkspaceViewer,
-  screenshotWorkspace,
   waitUntil,
 } from "./_workspace-journey.adapter.ts";
 import {
@@ -36,7 +32,6 @@ import {
   launchWorkspaceProbe,
 } from "./_workspace-modes.adapter.ts";
 
-const FIXTURE_TIMEOUT_MS = 300_000;
 const JOURNEY_TIMEOUT_MS = 180_000;
 const DESKTOP = { width: 1440, height: 1000 };
 const PHONE = { width: 390, height: 844 };
@@ -45,42 +40,20 @@ const LAUNCH_FOLDER = new TextDecoder()
   .decode(Bun.spawnSync(["/bin/sh", "-c", "cd /tmp && pwd -P"]).stdout)
   .trim();
 
-let world: Awaited<ReturnType<typeof startBrowserWorld>> | undefined;
-type Gateway = (verb: string, args: JsonObject) => Promise<JsonValue>;
-
-beforeAll(async () => {
-  world = await startBrowserWorld();
-}, FIXTURE_TIMEOUT_MS);
-const newBrowserContext = journeyContexts(
-  chromium,
-  async () => {
-    await world?.stop();
-  },
-  JOURNEY_TIMEOUT_MS,
-);
+const { startedWorld, newBrowserContext } = browserJourney(chromium, JOURNEY_TIMEOUT_MS);
 
 test(
   "maximum pane layouts and all visited windows retain healthy public browser streams",
   async () => {
-    const fixture = world;
-    if (fixture?.controlInvitation === undefined) {
-      throw new Error("Capacity tests require the isolated public fixture.");
-    }
+    const fixture = startedWorld();
     const context = await newBrowserContext({ viewport: DESKTOP });
     try {
       const page = await context.newPage();
       const receipts = await terminalReceipts(page);
       const credential = await pairWorkspaceViewer(page, await fixture.controlInvitation());
-      const request: Gateway = (verb: string, args: JsonObject): Promise<JsonValue> =>
-        callGateway({ origin: fixture.origin, credential, verb, args });
+      const request = gatewayFor(fixture.origin, credential);
       const beforePid = await pidOf(request, fixture.invitations.seat);
-      expect(
-        await exerciseWorkspaceCapacity(page, { request, seat: fixture.invitations.seat, receipts }),
-      ).toEqual({
-        panes: WORKSPACE_LIMITS.panes,
-        windows: WORKSPACE_LIMITS.windows,
-        hasMarker: true,
-      });
+      await exerciseWorkspaceCapacity(page, { request, seat: fixture.invitations.seat, receipts });
       expect(await pidOf(request, fixture.invitations.seat)).toBe(beforePid);
     } finally {
       await context.close();
@@ -92,10 +65,7 @@ test(
 test(
   "split terminals retain independent input, local focus, layouts, phone Watch and reconnect",
   async () => {
-    const fixture = world;
-    if (!(fixture?.command && fixture.controlInvitation && fixture.watchInvitation)) {
-      throw new Error("Workspace tests require the isolated public fixture.");
-    }
+    const fixture = startedWorld();
     const catSeat = "workspace-cat";
     await fixture.command(["start", catSeat, "--provider", "/bin/cat", "--work-dir", "/tmp"]);
     const controlContext = await newBrowserContext({ viewport: DESKTOP });
@@ -111,8 +81,7 @@ test(
       control.on("pageerror", (error) => errors.push(error.message));
       phone.on("pageerror", (error) => errors.push(error.message));
       const controlCredential = await pairWorkspaceViewer(control, await fixture.controlInvitation());
-      const request: Gateway = (verb: string, args: JsonObject): Promise<JsonValue> =>
-        callGateway({ origin: fixture.origin, credential: controlCredential, verb, args });
+      const request = gatewayFor(fixture.origin, controlCredential);
       const originalPid = await pidOf(request, fixture.invitations.seat);
       const catPid = await pidOf(request, catSeat);
       expect(await exerciseControlLayout(control, { shell: fixture.invitations.seat, catSeat })).toEqual([]);
@@ -129,10 +98,6 @@ test(
           catPid,
         }),
       ).toEqual([]);
-      if (Bun.env.SEATD_WORKSPACE_SCREENSHOT_PREFIX !== undefined) {
-        await control.screenshot({ path: `${Bun.env.SEATD_WORKSPACE_SCREENSHOT_PREFIX}-desktop.png` });
-        await phone.screenshot({ path: `${Bun.env.SEATD_WORKSPACE_SCREENSHOT_PREFIX}-phone.png` });
-      }
       expect(
         await exerciseStop({ control, request, shell: fixture.invitations.seat, catSeat, originalPid }),
       ).toEqual([]);
@@ -149,18 +114,14 @@ test(
 test(
   "a stale layout refuses replay and keeps a literal argv launch reachable and persisted",
   async () => {
-    const fixture = world;
-    if (fixture?.controlInvitation === undefined || fixture.command === undefined) {
-      throw new Error("The isolated fixture is required.");
-    }
+    const fixture = startedWorld();
     const context = await newBrowserContext({ viewport: DESKTOP });
     const seat = "literal-workspace-program";
     let hasLaunch = false;
     try {
       const page = await context.newPage();
       const credential = await pairWorkspaceViewer(page, await fixture.controlInvitation());
-      const request: Gateway = (verb: string, args: JsonObject): Promise<JsonValue> =>
-        callGateway({ origin: fixture.origin, credential, verb, args });
+      const request = gatewayFor(fixture.origin, credential);
       const conflicts = await exerciseLiteralConflict(page, { request, seat });
       hasLaunch = true;
       expect(conflicts).toEqual([]);
@@ -174,9 +135,6 @@ test(
       const restarted = await programHistory(request, seat);
       expect(restarted).toContain("line two; $(printf unexpected) 'quoted'");
       expect(restarted).toContain("literal environment");
-      if (Bun.env.SEATD_WORKSPACE_SCREENSHOT_PREFIX !== undefined) {
-        await page.screenshot({ path: `${Bun.env.SEATD_WORKSPACE_SCREENSHOT_PREFIX}-conflict.png` });
-      }
       expect(await inspectPhoneDialog(page, { desktop: DESKTOP, phone: PHONE })).toBe(true);
       const after = await pidOf(request, seat);
       await page.getByRole("button", { name: "Check Seats", exact: true }).click();
@@ -198,10 +156,7 @@ test(
 test(
   "a new-program split retains application, paste and mouse modes independently of focus",
   async () => {
-    const fixture = world;
-    if (fixture?.controlInvitation === undefined || fixture.command === undefined) {
-      throw new Error("The isolated fixture is required.");
-    }
+    const fixture = startedWorld();
     const context = await newBrowserContext({
       viewport: DESKTOP,
       permissions: ["clipboard-read", "clipboard-write"],
@@ -220,7 +175,6 @@ test(
       );
       await focusWorkspacePane(page, fixture.invitations.seat);
       expect(await visibleText(page)).not.toContain("APP_PASTE=");
-      await screenshotWorkspace(page, "modes");
       expect(await exercisePaneOrder(page, { seat, shell: fixture.invitations.seat })).toEqual([1, 2, 0]);
     } finally {
       await context.close();
@@ -236,10 +190,7 @@ test(
 test(
   "queued paste retains its originating pane across focus changes and is canceled when that pane is removed",
   async () => {
-    const fixture = world;
-    if (fixture?.controlInvitation === undefined || fixture.command === undefined) {
-      throw new Error("The isolated fixture is required.");
-    }
+    const fixture = startedWorld();
     const seat = "workspace-raw-input";
     await fixture.command([
       "start",
@@ -262,8 +213,7 @@ test(
       const page = await context.newPage();
       const receipts = await terminalReceipts(page);
       const credential = await pairWorkspaceViewer(page, await fixture.controlInvitation());
-      const request: Gateway = (verb: string, args: JsonObject): Promise<JsonValue> =>
-        callGateway({ origin: fixture.origin, credential, verb, args });
+      const request = gatewayFor(fixture.origin, credential);
       await createInputWorkspace(page, { seat, shell: fixture.invitations.seat });
       const options = { seat, shell: fixture.invitations.seat, receipts };
       await focusDuringPaste(page, options);

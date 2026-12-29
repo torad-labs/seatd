@@ -1,13 +1,20 @@
 import { ownChild } from "./_acp-owned-processes.ts";
 import { type Ending, endingOf } from "./_acp-wait.ts";
 
-/* The bridges of the crash-and-reopen cases (`_acp-peer-crash-scene.ts`), and what each writes to Desktop. */
+/*
+ * The bridges of the crash-and-reopen cases (`_acp-peer-crash-scene.ts`) and of the seated ones
+ * (`_acp-peer-seated-scene.ts`), and what each writes to Desktop.
+ */
 
 const PIPE = Bun.fileURLToPath(new URL("../main.ts", import.meta.url));
 /** The runtime this scene spawns the bridge on, as `_remote-ssh-fixture.ts` reaches it. */
 const RUNTIME: string = Bun.argv[0] ?? "bun";
-/** The bridge on the `agy` its PATH finds first, the stand-in of the case. */
-function translator(root: string, args: readonly string[]): Bun.Subprocess<"pipe", "pipe", "pipe"> {
+/** The bridge on the `agy` its PATH finds first, the stand-in of the case. `env` is added to its environment. */
+function translator(
+  root: string,
+  args: readonly string[],
+  env: readonly (readonly [string, string])[] = [],
+): Bun.Subprocess<"pipe", "pipe", "pipe"> {
   const child = Bun.spawn({
     cmd: [RUNTIME, PIPE, "--agy", ...args],
     cwd: `${root}/project`,
@@ -15,6 +22,7 @@ function translator(root: string, args: readonly string[]): Bun.Subprocess<"pipe
       ["HOME", root],
       ["XDG_RUNTIME_DIR", root],
       ["PATH", `${root}/bin:${Bun.env.PATH ?? "/usr/bin:/bin"}`],
+      ...env,
     ]),
     stdin: "pipe",
     stdout: "pipe",

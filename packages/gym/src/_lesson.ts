@@ -41,13 +41,7 @@ function makeSealedMonitor(): SpecMonitor {
   });
 }
 
-function makeFourRoleEnvironment(options?: {
-  readonly shouldIncludeExamine?: boolean;
-}): EnvironmentDescriptor {
-  let serviceActions: readonly string[] = ["learn", "seed"];
-  if (options?.shouldIncludeExamine === true) {
-    serviceActions = ["learn", "seed", "examine"];
-  }
+function makeFourRoleEnvironment(): EnvironmentDescriptor {
   return environment("school-env", {
     participant: {
       id: "student",
@@ -67,7 +61,7 @@ function makeFourRoleEnvironment(options?: {
       resetAction: "reset",
       cleanupAction: "cleanup",
     },
-    services: [{ id: "trainer-svc", revision: "t1", capacity: 2, queue: 4, actions: serviceActions }],
+    services: [{ id: "trainer-svc", revision: "t1", capacity: 2, queue: 4, actions: ["learn", "seed"] }],
     examiner: {
       id: "examiner",
       sealedFields: ["heldOutRows", "examRubric"],

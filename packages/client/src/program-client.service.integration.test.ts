@@ -1,7 +1,6 @@
 import { expect, test } from "bun:test";
 import { startFakeWorkflowServer } from "./_fake-program-server.ts";
 import { connectPrograms } from "./program-client.service.ts";
-import type { ProgramJsonObject } from "./program-client.types.ts";
 import { ProgramClientError } from "./program-exchange.adapter.ts";
 import { MAX_PROGRAM_FRAME_BYTES } from "./program-frames.policy.ts";
 
@@ -10,9 +9,6 @@ const SHORT_TIMEOUT_MS = 40;
 const LONG_TIMEOUT_MS = 5000;
 const ABORT_DELAY_MS = 20;
 const EXPECTED_CALL_COUNT = 17;
-const EXPECTED_BATCH_CALLS = 16;
-const DELTA_PAGE_LIMIT = 2;
-const FINAL_DELTA_THROUGH = 3;
 
 test("frames, authenticates, covers all workflow operations, and handles large chunked plans", async () => {
   const server = startFakeWorkflowServer((request) => {
@@ -25,7 +21,7 @@ test("frames, authenticates, covers all workflow operations, and handles large c
     };
   });
   try {
-    const client = connectPrograms(server.socketPath, () => ({ token: "host-secret", role: "reviewer" }));
+    const client = connectPrograms(server.socketPath, { token: "host-secret", role: "reviewer" });
     const hugePlan = { version: 2, blob: "p".repeat(MAX_PROGRAM_FRAME_BYTES + EXTRA_PLAN_BYTES) };
     expect(
       await client.run({ id: "run-1", plan: hugePlan, objective: { name: "check" }, subject: "s1" }),
@@ -34,7 +30,7 @@ test("frames, authenticates, covers all workflow operations, and handles large c
       id: "run-1",
       role: "reviewer",
     });
-    const results = await Promise.all([
+    await Promise.all([
       client.batch({ id: "b-1", plan: { v: 2 }, objective: { o: 1 }, batch: { slots: [] } }),
       client.observe({ id: "run-1", observation: { fact: "ok" }, slotId: "s-1" }),
       client.answer({
@@ -68,52 +64,7 @@ test("frames, authenticates, covers all workflow operations, and handles large c
       id: null,
       role: null,
     });
-    expect(results.length).toBe(EXPECTED_BATCH_CALLS);
     expect(server.requests.length).toBe(EXPECTED_CALL_COUNT + 1);
-  } finally {
-    await server.stop();
-  }
-});
-
-test("streams cursor-paged deltas and acknowledges each page when shouldAck is enabled", async () => {
-  const pages: Record<number, { deltas: ProgramJsonObject[]; through: number; head: number }> = {
-    0: {
-      deltas: [
-        { seq: 1, sign: 1, key: "a" },
-        { seq: 2, sign: 1, key: "b" },
-      ],
-      through: 2,
-      head: FINAL_DELTA_THROUGH,
-    },
-    2: { deltas: [{ seq: 3, sign: -1, key: "a" }], through: 3, head: FINAL_DELTA_THROUGH },
-  };
-  const acked: number[] = [];
-  const server = startFakeWorkflowServer((request) => {
-    if (request.action === "deltas") {
-      const after = Number(request.after ?? 0);
-      return { ok: true, reply: pages[after] ?? { deltas: [], through: after, head: after } };
-    }
-    if (request.action === "ack") {
-      acked.push(Number(request.through));
-      return { ok: true, reply: { acknowledged: request.through } };
-    }
-    return { ok: false, message: "unexpected action" };
-  });
-  try {
-    const client = connectPrograms(server.socketPath, { token: "tok" });
-    const received: ProgramJsonObject[] = [];
-    for await (const page of client.streamDeltas(
-      { id: "run-2", subscriber: "signals", revision: 1 },
-      { limit: DELTA_PAGE_LIMIT, shouldAck: true },
-    )) {
-      received.push(...page.deltas);
-    }
-    expect(received).toEqual([
-      { seq: 1, sign: 1, key: "a" },
-      { seq: 2, sign: 1, key: "b" },
-      { seq: 3, sign: -1, key: "a" },
-    ]);
-    expect(acked).toEqual([DELTA_PAGE_LIMIT, FINAL_DELTA_THROUGH]);
   } finally {
     await server.stop();
   }
@@ -160,54 +111,15 @@ test("surfaces refusals, disconnects, timeouts, and AbortSignal cancellations cl
   }
 });
 
-test("a retention gap is visible and prevents automatic acknowledgment past missing evidence", async () => {
-  let acknowledged = 0;
-  const server = startFakeWorkflowServer((request) => {
-    if (request.action === "ack") {
-      acknowledged = Number(request.through);
-    }
-    return { ok: true, reply: { gap: { from: 1, through: 2 }, through: 3, head: 3, deltas: [{ seq: 3 }] } };
-  });
+test("a retention gap is visible in the page the client reads", async () => {
+  const server = startFakeWorkflowServer(() => ({
+    ok: true,
+    reply: { gap: { from: 1, through: 2 }, through: 3, head: 3, deltas: [{ seq: 3 }] },
+  }));
   try {
     const client = connectPrograms(server.socketPath, { token: "tok" });
-    const pages = await Array.fromAsync(
-      client.streamDeltas({ id: "scope", subscriber: "audit", revision: 1 }, { shouldAck: true }),
-    );
-    expect(pages).toMatchObject([{ gaps: [{ from: 1, through: 2 }], through: 3 }]);
-    expect(acknowledged).toBe(0);
-  } finally {
-    await server.stop();
-  }
-});
-
-test("a page whose changes the reader may not see is passed, and paging goes on to the head", async () => {
-  const visible = 2;
-  const head = 5;
-  const acked: number[] = [];
-  const server = startFakeWorkflowServer((request) => {
-    if (request.action === "ack") {
-      acked.push(Number(request.through));
-      return { ok: true, reply: { acknowledged: request.through } };
-    }
-    const after = Number(request.after);
-    const through = Math.min(head, after + Number(request.limit));
-    const deltas: ProgramJsonObject[] = [];
-    if (after < head && through === head) {
-      deltas.push({ seq: visible, sign: 1 });
-    }
-    return { ok: true, reply: { deltas, through, head } };
-  });
-  try {
-    const client = connectPrograms(server.socketPath, { token: "tok" });
-    const pages = await Array.fromAsync(
-      client.streamDeltas(
-        { id: "scope", subscriber: "audit", revision: 1 },
-        { limit: DELTA_PAGE_LIMIT, shouldAck: true },
-      ),
-    );
-    expect(pages.map((page) => page.deltas.length)).toEqual([0, 0, 1]);
-    expect(acked).toEqual(pages.map((page) => page.through));
-    expect(acked.at(-1)).toBe(head);
+    const page = await client.deltas({ id: "scope", subscriber: "audit", revision: 1, after: 0, limit: 2 });
+    expect(page).toMatchObject({ gaps: [{ from: 1, through: 2 }], through: 3 });
   } finally {
     await server.stop();
   }

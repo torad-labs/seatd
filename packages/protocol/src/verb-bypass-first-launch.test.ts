@@ -6,9 +6,8 @@ import {
 } from "./verb-bypass-first-launch.ts";
 
 /*
- * `bypassOnFirstLaunch` on the wire (32-pipe-seats.md section 3): the session id reads back as it was sent,
- * a fact of any shape a caller may name is refused before it is held, and the answer is the empty object
- * every caller reads.
+ * `bypassOnFirstLaunch` on the wire: the session id reads back as it was sent, a fact of any shape a caller may name
+ * is refused before it is held, and the answer is the empty object every caller reads.
  */
 
 const FACT: BypassFirstLaunchArguments = { session: "local_2c9c7404-6835-4311-8fff-b11ab2550f7c" };

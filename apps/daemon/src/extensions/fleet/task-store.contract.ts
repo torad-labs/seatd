@@ -1,12 +1,9 @@
 import { expect, test } from "bun:test";
-import { runCurrentContract } from "./fleet-current.contract.ts";
+import { type Open, runCurrentContract, type WithFile } from "./fleet-current.contract.ts";
 import { createTaskManager } from "./task.service.ts";
 import { runSchedulingContract } from "./task-scheduling.contract.ts";
-import type { TaskStore } from "./task-store.port.ts";
 import { runVerificationContract } from "./task-verification.contract.ts";
 
-type Open = () => TaskStore & Disposable;
-type WithFile = (run: (open: Open) => void) => Promise<void>;
 const seatId = "generation-a";
 const now = 100;
 const later = 110;

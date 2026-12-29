@@ -1,7 +1,9 @@
+import type { SeatProcessObservation } from "#features/seats/seat-process-inspection.port.ts";
 import type { StatusProcessActivityObservation } from "#features/status/status.types.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import { type HolderActivityDeps, holderActivity } from "./process-holder-activity.adapter.ts";
-import type { ProcessObservation, ProcessOwner } from "./process-observation.adapter.ts";
+import type { ProcessOwner } from "./process-observation.adapter.ts";
+import { ownerKeyOf } from "./process-reads.policy.ts";
 
 const MAX_HISTORY = 256;
 
@@ -13,11 +15,11 @@ interface ProcessReads {
   processes(
     seat: SeatName,
     request: { readonly owner: ProcessOwner; readonly isFresh: boolean },
-  ): Promise<ProcessObservation | undefined>;
+  ): Promise<SeatProcessObservation | undefined>;
 }
 
 interface ActivitySample {
-  readonly snapshot: ProcessObservation;
+  readonly snapshot: SeatProcessObservation;
   readonly activity: StatusProcessActivityObservation;
 }
 
@@ -40,7 +42,7 @@ function unknownAt(sampledAt: number, reason: string): StatusProcessActivityObse
  * Whether two answers are the one sample: the seat reader answers a copy of the sample its observer keeps for a
  * moment, so the same sample is one taken at the same time that reads the same, never a later one.
  */
-function isSameSample(before: ProcessObservation, after: ProcessObservation): boolean {
+function isSameSample(before: SeatProcessObservation, after: SeatProcessObservation): boolean {
   return before === after || (before.sampledAt === after.sampledAt && Bun.deepEquals(before, after));
 }
 
@@ -49,7 +51,10 @@ function unknownSample(reason: string): ActivitySample {
   return { activity, snapshot: { kind: "unknown", sampledAt: activity.sampledAt, reason } };
 }
 
-function cpuDelta(snapshot: ProcessObservation, before: ProcessObservation | undefined): number | undefined {
+function cpuDelta(
+  snapshot: SeatProcessObservation,
+  before: SeatProcessObservation | undefined,
+): number | undefined {
   if (snapshot.kind !== "known" || before?.kind !== "known") {
     return undefined;
   }
@@ -68,8 +73,8 @@ function cpuDelta(snapshot: ProcessObservation, before: ProcessObservation | und
 }
 
 function activityOfSnapshot(
-  snapshot: ProcessObservation,
-  before: ProcessObservation | undefined,
+  snapshot: SeatProcessObservation,
+  before: SeatProcessObservation | undefined,
 ): StatusProcessActivityObservation {
   if (snapshot.kind === "unknown") {
     return unknownAt(snapshot.sampledAt, snapshot.reason);
@@ -110,7 +115,7 @@ function createProcessActivityReader(
     if (owner === undefined) {
       return { owner, ...unknownSample("No live seat process identity is available.") };
     }
-    const key = `${seat}:${owner.pid}:${owner.startedAtMs ?? ""}:${owner.scope ?? ""}`;
+    const key = `${seat}:${ownerKeyOf(owner)}`;
     const snapshot = await deps.reads.processes(seat, { owner, isFresh: options.isFresh === true });
     if (snapshot === undefined) {
       return { owner, ...unknownSample("The seat's processes could not be read in time.") };

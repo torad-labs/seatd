@@ -1,25 +1,24 @@
-import { settleFailedSwap } from "./pipe-model-switch-span.service.ts";
+import { messageOf } from "@seatd/protocol/thrown-error";
+import { endFailedSwap } from "./pipe-model-switch-span.service.ts";
 import type { AnswerWait, SwitchState, UnansweredSwitch } from "./pipe-model-switch-swap.types.ts";
 import { finishSwapWait } from "./pipe-model-switch-wait.service.ts";
 import { seatLineOf } from "./pipe-open-turn.policy.ts";
 import { endedUnansweredWords } from "./pipe-open-turn-words.policy.ts";
 import type { ControlDecision, SwapResult } from "./pipe-relay.types.ts";
-import { describeError } from "./pipe-relay-framing.policy.ts";
 import { endConsent } from "./pipe-switch-consent.service.ts";
 
 /*
- * What a model switch's replacement makes of the line it was started for (docs/architecture.md section 2.1). The
- * replacement runs in the seat once it starts, but the switch stands only once it accepts the line. Until it answers,
- * the session's messages and other switches wait while Desktop's other requests and answers go on to it. A refusal,
- * the replacement ending before it answers, or a write to its input failing while it has not answered, takes the seat
- * back to the program the switch replaced, as a replacement that cannot start does, so Desktop, told once that the
- * switch failed, and the program that runs agree. A Stop while no turn runs answers the person's messages held
- * meanwhile as stopped, and they run nowhere (`pipe-model-switch-wait.service.ts`, #119).
+ * What a model switch's replacement makes of the line it was started for. The replacement runs in the seat once it
+ * starts, but the switch stands only once it accepts the line. Until it answers, the session's messages and other
+ * switches wait while Desktop's other requests and answers go on to it. A refusal, the replacement ending before it
+ * answers, or a write to its input failing while it has not answered, takes the seat back to the program the switch
+ * replaced, as a replacement that cannot start does, so Desktop, told once that the switch failed, and the program
+ * that runs agree. A Stop while no turn runs answers the person's messages held meanwhile as stopped, and they run
+ * nowhere (`pipe-model-switch-wait.service.ts`, #119).
  */
 
 const ANSWER_FIRST =
   "the session is switching models and its new program has not answered the switch yet; nothing of this line was written";
-const UNSETTLED_EXIT = { code: 1, signal: undefined } as const;
 
 /**
  * Has the seat wait for the replacement's answer to `line` when the program's answers are read and `line` asks for
@@ -52,7 +51,7 @@ function awaitAnswer(state: SwitchState, line: string, wait: AnswerWait): boolea
         // The program accepted the switch but its durable authority is
         // indeterminate. Neither releasing input nor replaying it is safe.
         unanswered.fate = "refused";
-        state.deps.err(`seatd-pipe: cannot commit replacement: ${describeError(error)}`);
+        state.deps.err(`seatd-pipe: cannot commit replacement: ${messageOf(error)}`);
         state.onTerminal?.();
         forgetAnswer(state, line);
         endWithNeither(state, line, wait.model);
@@ -101,14 +100,7 @@ function forgetAnswer(state: SwitchState, line: string): void {
 
 /** The program the seat went back to could not start: the session ends, and Desktop is told neither could go on. */
 function endWithNeither(state: SwitchState, line: string, model: string): void {
-  void settleFailedSwap(state, line, { model, by: "modelChange", hasNoWayBack: true }).catch(
-    (error: unknown) => {
-      state.deps.err(
-        `seatd-pipe: failed to end the session after the switch to ${model}: ${describeError(error)}`,
-      );
-      state.finished.resolve(state.failedExit ?? UNSETTLED_EXIT);
-    },
-  );
+  endFailedSwap(state, line, { model, by: "modelChange", hasNoWayBack: true });
 }
 
 /**
@@ -181,7 +173,7 @@ function goBackOnWriteFailure(state: SwitchState): boolean {
   if (unanswered.fate === "unanswered") {
     void settleWriteFailure(state, unanswered).catch((error: unknown) => {
       state.deps.err(
-        `seatd-pipe: failed to settle the switch to ${unanswered.model} after a failed write: ${describeError(error)}`,
+        `seatd-pipe: failed to settle the switch to ${unanswered.model} after a failed write: ${messageOf(error)}`,
       );
     });
   }
@@ -199,7 +191,7 @@ function goBackOnEnd(state: SwitchState, end: () => void): boolean {
     return false;
   }
   void settleOnEnd(state, unanswered, end).catch((error: unknown) => {
-    state.deps.err(`seatd-pipe: failed to settle the switch to ${unanswered.model}: ${describeError(error)}`);
+    state.deps.err(`seatd-pipe: failed to settle the switch to ${unanswered.model}: ${messageOf(error)}`);
     end();
   });
   return true;

@@ -1,4 +1,5 @@
 import type { ObservedExit } from "@seatd/protocol/verb-kill-episode";
+import type { FrameContext } from "../acp/acp-frames.policy.ts";
 import {
   childBackgroundTasksLine,
   childTaskNotificationLine,
@@ -16,26 +17,28 @@ import type { WatcherState } from "./pipe-child-seats.types.ts";
  * leaves no roster row to tell of its exit.
  */
 
+/** What each line to Desktop about the program's seats is under: its session, and an id of its own. */
+function frameContextOf(sessionId: string): FrameContext {
+  return { sessionId, uuid: (): string => crypto.randomUUID() };
+}
+
 /** Ends a task once: with the notice its exit allows, or a progress line saying how little is known. */
 function endTask(
   state: WatcherState,
   ending: {
-    readonly sessionId: string;
+    readonly context: FrameContext;
     readonly key: string;
     readonly tracked: TrackedChildSeat;
     readonly outcome: ExitOutcome | undefined;
   },
 ): void {
-  const { sessionId, key, tracked, outcome } = ending;
+  const { context, key, tracked, outcome } = ending;
   state.active.delete(key);
   if (outcome === undefined) {
-    const meta = { sessionId, uuid: state.uuid(), summary: UNREPORTED_END_SUMMARY };
-    state.stdout.insertLine(childTaskProgressLine(tracked, meta));
+    state.stdout.insertLine(childTaskProgressLine(context, tracked, UNREPORTED_END_SUMMARY));
     return;
   }
-  state.stdout.insertLine(
-    childTaskNotificationLine({ seat: key, ...outcome, sessionId, uuid: state.uuid() }),
-  );
+  state.stdout.insertLine(childTaskNotificationLine(context, key, outcome));
 }
 
 /**
@@ -54,11 +57,10 @@ function endTaskByAnswer(
   if (state.isStopped || outcome === undefined || sessionId === undefined || tracked === undefined) {
     return;
   }
-  endTask(state, { sessionId, key, tracked, outcome });
+  const context = frameContextOf(sessionId);
+  endTask(state, { context, key, tracked, outcome });
   state.endedByAnswer.add(key);
-  state.stdout.insertLine(
-    childBackgroundTasksLine([...state.active.values()], { sessionId, uuid: state.uuid() }),
-  );
+  state.stdout.insertLine(childBackgroundTasksLine(context, state.active.values()));
 }
 
-export { endTask, endTaskByAnswer };
+export { endTask, endTaskByAnswer, frameContextOf };

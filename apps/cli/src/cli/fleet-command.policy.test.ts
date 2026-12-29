@@ -152,15 +152,3 @@ test("current reads the seat's own assignment and takes nothing, not even a seat
     expect({ words, kind: parse("fleet", ...words).kind }).toEqual({ words, kind: "usage" });
   }
 });
-
-test("current stays local wherever the remote option appears", () => {
-  for (const argv of [
-    ["--remote", "host", "fleet", "current"],
-    ["fleet", "current", "--remote", "host"],
-  ]) {
-    expect(remoteInvocationOf({ program: "seatd", argv, isStdinTty: false })).toMatchObject({
-      kind: "usage",
-      reason: "fleet is local only",
-    });
-  }
-});

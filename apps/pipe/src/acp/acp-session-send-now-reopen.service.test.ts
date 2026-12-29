@@ -1,10 +1,9 @@
 import { expect, test } from "bun:test";
 import { DEFAULT_FLAGS } from "./_acp-model-config.ts";
 import type { Trace, TraceEvent } from "./_acp-model-trace.ts";
-import { answer, result } from "./_acp-model-trace-lines.ts";
+import { result, sendNow } from "./_acp-model-trace-lines.ts";
 import { runModel, unexcused } from "./_acp-session-model-exceptions.ts";
 import { sendNowViolations } from "./_acp-session-send-now-checks.ts";
-import { wireObject } from "./acp-json.policy.ts";
 
 /*
  * The Send now checker on a turn whose `agy` is lost as Send now is pressed, and is being opened again. A turn whose
@@ -75,16 +74,6 @@ test("a stop that leaves no sign is owed no more once a second Send now finds th
   expect(unexcused(run)).toEqual([]);
 });
 
-/** Send now on `uuid`, answered `applied`. */
-function sentNow(uuid: string): readonly TraceEvent[] {
-  const request = wireObject([
-    ["subtype", "update_queued_message"],
-    ["message_uuid", uuid],
-    ["priority", "now"],
-  ]);
-  return [{ kind: "control", id: "d-1", request }, answer("d-1", { outcome: "applied" })];
-}
-
 /** The `agy` running `user-2`'s turn exits. */
 const LOST: readonly TraceEvent[] = [
   { kind: "exited", launch: 0 },
@@ -114,7 +103,7 @@ function pressedInTurn(
     { kind: "prompt", launch: 0, prompt: 3, message: "user-2" },
     ...before,
     { kind: "user", uuid: "user-3" },
-    ...sentNow("user-3"),
+    ...sendNow("applied", "user-3"),
     ...after,
     { kind: "settled", failure: undefined },
   ];
@@ -180,7 +169,7 @@ test("a lost turn owes the stop though it goes no further, when its message was 
     { kind: "user", uuid: "user-2", priority: "later" },
     { kind: "exited", launch: 1 },
     { kind: "prompt_end", prompt: 2, ending: "ended" },
-    ...sentNow("user-2"),
+    ...sendNow("applied", "user-2"),
     { kind: "opened", launch: 2 },
     { kind: "prompt", launch: 2, prompt: 3, message: "user-2", joined: ["user-1"] },
     { kind: "prompt_end", prompt: 3, ending: "done" },

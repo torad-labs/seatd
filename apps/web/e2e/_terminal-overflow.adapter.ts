@@ -1,7 +1,7 @@
 import { TerminalView } from "../src/browser/terminal-view.adapter.ts";
 
 /*
- * The page side of terminal-view-overflow.e2e.test.ts: the real TerminalView over the real xterm, driven from the
+ * The page side of browser-reconnect-journey.e2e.test.ts: the real TerminalView over the real xterm, driven from the
  * browser's own task so that what xterm has parsed is exactly what the page has yielded for. The test bundles this
  * file and loads it in Chrome beside an element naming the scenario to run; the scenario's outcome is written to
  * the page as JSON for the test to read.

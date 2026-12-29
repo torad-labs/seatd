@@ -1,18 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import type { EpisodeExtensions, ReplyFields } from "#features/seats/episode-extensions.port.ts";
-import type { EpisodeId } from "#kernel/episode-id.ts";
+import { seatNamed } from "#kernel/_seat-names.ts";
+import { episodeIdOf } from "#kernel/episode-id.ts";
 import { settle } from "./_pipe-seat-world.ts";
+import { createSeatWorld, exitsHeard, type SeatWorld, spawnRequest, until } from "./_seat-world.ts";
 import {
-  createSeatWorld,
-  exitsHeard,
-  type SeatWorld,
-  seatNamed,
-  spawnRequest,
-  until,
-} from "./_seat-world.ts";
-import {
-  episodeId,
-  LABELS,
   NATURAL_EXIT,
   OLD_SCOPE,
   runStopRetries,
@@ -22,7 +13,7 @@ import {
 
 /*
  * What decides whether a spawn is let in, over the real seat service wired as the daemon root wires it
- * (`_seat-world.ts`): the running extensions' say over an episode, the seat ceiling and the survivors
+ * (`_seat-world.ts`): a screen that does not open, the seat ceiling and the survivors
  * of a previous run that count against it, and a kill that waits on a spawn still in flight.
  */
 
@@ -40,45 +31,14 @@ async function countingAgain<Answer>(world: SeatWorld, pending: Promise<Answer>)
   return await pending;
 }
 
-describe("the running extensions (17-evaluation-layer.md section 6.3)", () => {
-  test("the spawn reply carries the extension's fields for labeled and unlabeled episodes", async () => {
-    const probe: EpisodeExtensions = {
-      opened(episode: EpisodeId, { seat, labels }: Parameters<EpisodeExtensions["opened"]>[1]): ReplyFields {
-        return [
-          ["probeId", `p-${episode}`],
-          ["probeSeat", seat],
-          ["probeLabels", JSON.stringify(labels)],
-        ];
-      },
-    };
-    const world = createSeatWorld({ episodeExtensions: probe });
-    const plain = await world.spawned(spawnRequest("lab-1"));
-    const labeled = await world.spawned(spawnRequest("lab-2", { episodeLabel: "ep-1", labels: LABELS }));
-    expect(plain.extensionFields).toEqual([
-      ["probeId", `p-${plain.episode}`],
-      ["probeSeat", plain.seat],
-      ["probeLabels", "{}"],
-    ]);
-    expect(labeled.extensionFields).toEqual([
-      ["probeId", `p-${labeled.episode}`],
-      ["probeSeat", labeled.seat],
-      ["probeLabels", JSON.stringify(LABELS)],
-    ]);
-  });
-});
-
-describe("an episode a running extension refuses", () => {
+describe("an episode whose screen does not open", () => {
   test("is refused after launch, and the attempt is stopped", async () => {
-    const refusing: EpisodeExtensions = {
-      opened(): ReplyFields {
-        throw new Error("the probe refuses ep-1");
-      },
-    };
-    const world = createSeatWorld({ episodeExtensions: refusing });
+    const world = createSeatWorld();
+    world.engines.failNextCreate("no screen for ep-1");
     const watched = world.watch(seatNamed("lab-1"));
     expect(await world.seats.spawn(spawnRequest("lab-1", { episodeLabel: "ep-1" }))).toEqual({
       ok: false,
-      error: { kind: "launchFailed", reason: "the probe refuses ep-1" },
+      error: { kind: "launchFailed", reason: "no screen for ep-1" },
     });
     const [attempt] = world.launcher.processes;
     if (attempt === undefined) {
@@ -87,9 +47,9 @@ describe("an episode a running extension refuses", () => {
     await until(() => exitsHeard(watched).length === 1);
     expect(attempt.signals).toEqual(["SIGKILL"]);
     expect(world.isTokenLive(attempt.spec.env.TORAD_SEAT_TOKEN ?? "")).toBe(false);
-    expect(world.stampOf(episodeId(1))).toMatchObject({
+    expect(world.stampOf(episodeIdOf(1))).toMatchObject({
       reason: "spawnFailed",
-      cause: "the probe refuses ep-1",
+      cause: "no screen for ep-1",
     });
     expect(world.seats.list()).toEqual([]);
   });

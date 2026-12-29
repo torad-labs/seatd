@@ -28,7 +28,7 @@ async function takeLeaseAndListen(context: LeaseContext): Promise<void> {
       reason: acquired.error.reason,
       detail: acquired.error.detail,
     });
-    core.dispatch({ kind: "leaseRefused", reason: `${acquired.error.reason}: ${acquired.error.detail}` });
+    core.dispatch({ kind: "leaseRefused" });
     return;
   }
   if (core.state().kind !== "leased") {
@@ -39,7 +39,7 @@ async function takeLeaseAndListen(context: LeaseContext): Promise<void> {
   if (!listened.ok) {
     await acquired.value[Symbol.asyncDispose]();
     deps.logger.error("socket bind failed", { reason: listened.error.reason });
-    core.dispatch({ kind: "leaseRefused", reason: `bind failed: ${listened.error.reason}` });
+    core.dispatch({ kind: "leaseRefused" });
     return;
   }
   holding.lease = acquired.value;

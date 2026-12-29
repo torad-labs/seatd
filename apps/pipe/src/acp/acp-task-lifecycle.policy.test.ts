@@ -42,7 +42,6 @@ function invocation(over: Partial<TaskLifecycle> = {}): TaskLifecycle {
     hasCall: true,
     owner: "launch",
     phase: "foreground",
-    callRowId: undefined,
     taskRowId: undefined,
     alias: undefined,
     isTurnOver: false,

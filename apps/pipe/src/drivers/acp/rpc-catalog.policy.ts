@@ -38,7 +38,7 @@ const ACP_CATALOG: AdapterCatalog = {
     drain: schema("barrier"),
     open: {
       type: "object",
-      properties: { model: TEXT, mode: TEXT, effort: TEXT, resume: TEXT, setup: TEXT },
+      properties: { model: TEXT, mode: TEXT, effort: TEXT, resume: TEXT },
     },
   },
 };

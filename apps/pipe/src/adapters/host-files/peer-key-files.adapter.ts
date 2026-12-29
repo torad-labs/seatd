@@ -1,15 +1,8 @@
-import {
-  closeSync,
-  constants,
-  fstatSync,
-  lstatSync,
-  openSync,
-  readdirSync,
-  readSync,
-  unlinkSync,
-} from "node:fs";
+import { lstatSync, readdirSync, unlinkSync } from "node:fs";
 import { replacePrivateFile } from "@seatd/host/files/private-file";
 import type { ProcessSignals } from "@seatd/host/process-signals.port";
+import { hasErrorCode, messageOf } from "@seatd/protocol/thrown-error";
+import { readPrivateRecordSync } from "./private-record.adapter.ts";
 import { noteWritten } from "./replace-file.adapter.ts";
 
 const PRIVATE_FILE = 0o600;
@@ -22,15 +15,6 @@ const MAX_KEY_FILE_BYTES = 4096;
 const MAX_TOKEN_CHARS = 256;
 
 const UNLINK_ABSENT_CODES: ReadonlySet<string> = new Set(["ENOENT", "ENOTDIR"]);
-const KEY_READ_UNAVAILABLE_CODES: ReadonlySet<string> = new Set([
-  "ENOENT",
-  "ENOTDIR",
-  "ELOOP",
-  "EISDIR",
-  "EACCES",
-  "EPERM",
-  "ENXIO",
-]);
 const REGISTRY_READ_UNAVAILABLE_CODES: ReadonlySet<string> = new Set([
   "ENOENT",
   "ENOTDIR",
@@ -43,7 +27,7 @@ interface PeerKeyMatch {
   readonly token: string;
 }
 
-function readPeerOwnerUid(): number {
+function peerOwnerUid(): number {
   const uid = process.getuid?.();
   if (uid === undefined) {
     throw new Error("peer inbox requires a Unix uid");
@@ -59,18 +43,7 @@ function hasControlledMode(mode: number, isRegistry: boolean): boolean {
   return others === 0;
 }
 
-function hasErrnoCode(error: unknown, codes: ReadonlySet<string>): boolean {
-  return error instanceof Error && "code" in error && typeof error.code === "string" && codes.has(error.code);
-}
-
-function describeError(error: unknown): string {
-  if (error instanceof Error) {
-    return error.message;
-  }
-  return String(error);
-}
-
-function unlinkPeerPath(path: string): void {
+function unlinkPeerFile(path: string): void {
   try {
     unlinkSync(path);
   } catch (error) {
@@ -80,17 +53,18 @@ function unlinkPeerPath(path: string): void {
   }
 }
 
-function removePeerPathIfThere(path: string | undefined): void {
+/** Removes the file at `path` when there is one; one gone already, or that cannot be removed, is left as it is. */
+function removeFileIfThereSync(path: string | undefined): void {
   if (path === undefined) {
     return;
   }
   try {
-    unlinkPeerPath(path);
+    unlinkPeerFile(path);
   } catch (error: unknown) {
-    if (hasErrnoCode(error, UNLINK_ABSENT_CODES)) {
+    if (hasErrorCode(error, UNLINK_ABSENT_CODES)) {
       return;
     }
-    process.stderr.write(`seatd-pipe: failed to remove ${path}: ${describeError(error)}\n`);
+    process.stderr.write(`seatd-pipe: failed to remove ${path}: ${messageOf(error)}\n`);
   }
 }
 
@@ -99,7 +73,7 @@ function hasPrivateOwnedKey(path: string): boolean {
   if (key === undefined) {
     return false;
   }
-  if (!key.isFile() || key.uid !== readPeerOwnerUid() || !hasControlledMode(key.mode, false)) {
+  if (!key.isFile() || key.uid !== peerOwnerUid() || !hasControlledMode(key.mode, false)) {
     throw new Error("stale peer key path is not a private owned file");
   }
   return true;
@@ -107,11 +81,12 @@ function hasPrivateOwnedKey(path: string): boolean {
 
 function reapStalePeerKey(path: string): void {
   if (hasPrivateOwnedKey(path)) {
-    unlinkPeerPath(path);
+    unlinkPeerFile(path);
   }
 }
 
-function writeAtomicPeerKey(path: string, token: string): void {
+/** Atomically writes a private peer key beside `path` and renames it into place so readers never see a partial key. */
+function writePeerKey(path: string, token: string): void {
   hasPrivateOwnedKey(path);
   const bytes = new TextEncoder().encode(JSON.stringify({ peerToken: token }));
   const replaced = replacePrivateFile(path, bytes, { mode: PRIVATE_FILE, unique: crypto.randomUUID() });
@@ -124,42 +99,30 @@ function writeAtomicPeerKey(path: string, token: string): void {
   noteWritten(path, replaced.value);
 }
 
+/** The token in the key file at `path`, or undefined when there is none this user alone could have written. */
 function readPeerKey(path: string): string | undefined {
+  const read = readPrivateRecordSync(path, MAX_KEY_FILE_BYTES);
+  if (read.kind === "refused") {
+    process.stderr.write(`seatd-pipe: the peer key ${path} is not used: ${read.why}\n`);
+  }
+  if (read.kind !== "record") {
+    return undefined;
+  }
   try {
-    const { O_RDONLY, O_NOFOLLOW, O_NONBLOCK } = constants;
-    const fd = openSync(path, O_RDONLY + O_NOFOLLOW + O_NONBLOCK);
-    try {
-      const stat = fstatSync(fd);
-      const isValid =
-        stat.isFile() &&
-        stat.uid === readPeerOwnerUid() &&
-        hasControlledMode(stat.mode, false) &&
-        stat.size <= MAX_KEY_FILE_BYTES;
-      if (!isValid) {
-        return undefined;
-      }
-      const bytes = new Uint8Array(MAX_KEY_FILE_BYTES + 1);
-      const length = readSync(fd, bytes, 0, bytes.length, 0);
-      if (length > MAX_KEY_FILE_BYTES) {
-        return undefined;
-      }
-      const key: unknown = JSON.parse(new TextDecoder().decode(bytes.subarray(0, length)));
-      if (
-        typeof key === "object" &&
-        key !== null &&
-        "peerToken" in key &&
-        typeof key.peerToken === "string" &&
-        key.peerToken.trim().length > 0 &&
-        key.peerToken.length <= MAX_TOKEN_CHARS
-      ) {
-        return key.peerToken;
-      }
-      return undefined;
-    } finally {
-      closeSync(fd);
+    const key: unknown = JSON.parse(read.text);
+    if (
+      typeof key === "object" &&
+      key !== null &&
+      "peerToken" in key &&
+      typeof key.peerToken === "string" &&
+      key.peerToken.trim().length > 0 &&
+      key.peerToken.length <= MAX_TOKEN_CHARS
+    ) {
+      return key.peerToken;
     }
+    return undefined;
   } catch (error: unknown) {
-    if (error instanceof SyntaxError || hasErrnoCode(error, KEY_READ_UNAVAILABLE_CODES)) {
+    if (error instanceof SyntaxError) {
       return undefined;
     }
     throw error;
@@ -189,10 +152,10 @@ function tryReapDeadPeerKey(path: string): void {
   try {
     reapStalePeerKey(path);
   } catch (error: unknown) {
-    if (hasErrnoCode(error, UNLINK_ABSENT_CODES)) {
+    if (hasErrorCode(error, UNLINK_ABSENT_CODES)) {
       return;
     }
-    process.stderr.write(`seatd-pipe: failed to reap stale peer key ${path}: ${describeError(error)}\n`);
+    process.stderr.write(`seatd-pipe: failed to reap stale peer key ${path}: ${messageOf(error)}\n`);
   }
 }
 
@@ -219,14 +182,15 @@ function readSessionsEntries(sessionsDir: string): string[] | undefined {
   try {
     return readdirSync(sessionsDir);
   } catch (error: unknown) {
-    if (hasErrnoCode(error, REGISTRY_READ_UNAVAILABLE_CODES)) {
+    if (hasErrorCode(error, REGISTRY_READ_UNAVAILABLE_CODES)) {
       return undefined;
     }
     throw error;
   }
 }
 
-function lookupPeerKey(sessionsDir: string, suffix: string, host: PeerPresence): string | undefined {
+/** The token of a peer key for `suffix`, reaping only keys whose pid the host says no process has. */
+function findPeerKey(sessionsDir: string, suffix: string, host: PeerPresence): string | undefined {
   const entries = readSessionsEntries(sessionsDir);
   if (entries === undefined) {
     return undefined;
@@ -246,13 +210,12 @@ function lookupPeerKey(sessionsDir: string, suffix: string, host: PeerPresence):
 
 export type { PeerPresence };
 export {
+  findPeerKey,
   hasControlledMode,
-  hasErrnoCode,
-  lookupPeerKey,
   PRIVATE_FILE,
-  readPeerOwnerUid,
+  peerOwnerUid,
   reapStalePeerKey,
-  removePeerPathIfThere,
-  unlinkPeerPath,
-  writeAtomicPeerKey,
+  removeFileIfThereSync,
+  unlinkPeerFile,
+  writePeerKey,
 };

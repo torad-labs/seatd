@@ -5,68 +5,19 @@ import type {
   LiveSessionRegistry,
 } from "#features/declarations/live-session-registry.port.ts";
 import type { SessionRegistryLayout } from "#features/harnesses/harness.types.ts";
+import { pathUnderHome } from "#kernel/home-path.ts";
 import { readBoundedJsonRecord } from "./bounded-record.ts";
+import { isExpectedPathError } from "./path-errors.ts";
 
 const PID_RECORD = /^(?<pid>[1-9][0-9]*)\.json$/u;
 const MAX_RECORD_BYTES = 65_536;
-/** The errors a registry record's read takes as no record; the registry's own catch below takes the rest it expects. */
-const EXPECTED_RECORD_CODES: ReadonlySet<string> = new Set([
-  "ENOENT",
-  "ELOOP",
-  "ENOTDIR",
-  "EISDIR",
-  "EACCES",
-  "EPERM",
-  "ENXIO",
-  "ENAMETOOLONG",
-]);
-const EXPECTED_REGISTRY_CODES: ReadonlySet<string> = new Set([
-  "ENOENT",
-  "ENOTDIR",
-  "EACCES",
-  "EPERM",
-  "ELOOP",
-  "ESRCH",
-  "ENAMETOOLONG",
-]);
-
-function isExpectedRegistryError(error: unknown): boolean {
-  return (
-    error instanceof Error &&
-    "code" in error &&
-    typeof error.code === "string" &&
-    EXPECTED_REGISTRY_CODES.has(error.code)
-  );
-}
-
-function isExpectedRecordError(error: unknown): boolean {
-  return (
-    error instanceof Error &&
-    "code" in error &&
-    typeof error.code === "string" &&
-    EXPECTED_RECORD_CODES.has(error.code)
-  );
-}
-
-/** Resolves a profile root under the daemon's home. Environment templates are refused in profile parsing. */
-function rootPathOf(root: string, homeDir: string): string {
-  if (root === "~") {
-    return homeDir;
-  }
-  if (root.startsWith("~/")) {
-    return `${homeDir}/${root.slice(2)}`;
-  }
-  if (root.startsWith("/")) {
-    return root;
-  }
-  return `${homeDir}/${root}`;
-}
 
 /** All process-record files beneath every root a profile names, in a stable order. */
 function recordsUnder(layout: SessionRegistryLayout, homeDir: string): string[] {
   const records = new Set<string>();
   for (const root of layout.roots) {
-    const absolute = rootPathOf(root, homeDir);
+    // Environment templates are refused in profile parsing, so a root is only ever `~`, relative or absolute.
+    const absolute = pathUnderHome(root, homeDir);
     let relative = absolute;
     if (absolute.startsWith("/")) {
       relative = absolute.slice(1);
@@ -77,7 +28,7 @@ function recordsUnder(layout: SessionRegistryLayout, homeDir: string): string[] 
         records.add(`/${matched}`);
       }
     } catch (error) {
-      if (!isExpectedRegistryError(error)) {
+      if (!isExpectedPathError(error)) {
         throw error;
       }
       // A missing or unreadable registry root has no holder to report.
@@ -125,31 +76,22 @@ function matchingRecord(
   if (!Number.isSafeInteger(pid)) {
     return undefined;
   }
-  try {
-    const record = readBoundedJsonRecord(path, MAX_RECORD_BYTES, {
-      isExpectedFsError: isExpectedRecordError,
-    });
-    if (record === undefined || record[options.registry.sessionIdField] !== options.sessionId) {
-      return undefined;
-    }
-    const start = liveProcessStartOf(options.facts, pid);
-    if (start === undefined) {
-      return undefined;
-    }
-    const { pidField, procStartField } = options.registry;
-    if (pidField !== undefined && record[pidField] !== pid) {
-      return undefined;
-    }
-    if (procStartField !== undefined && !isThisLife(record[procStartField], { start, options })) {
-      return undefined;
-    }
-    return pid;
-  } catch (error) {
-    if (isExpectedRegistryError(error)) {
-      return undefined;
-    }
-    throw error;
+  const record = readBoundedJsonRecord(path, MAX_RECORD_BYTES, { isExpectedFsError: isExpectedPathError });
+  if (record === undefined || record[options.registry.sessionIdField] !== options.sessionId) {
+    return undefined;
   }
+  const start = liveProcessStartOf(options.facts, pid);
+  if (start === undefined) {
+    return undefined;
+  }
+  const { pidField, procStartField } = options.registry;
+  if (pidField !== undefined && record[pidField] !== pid) {
+    return undefined;
+  }
+  if (procStartField !== undefined && !isThisLife(record[procStartField], { start, options })) {
+    return undefined;
+  }
+  return pid;
 }
 
 /**

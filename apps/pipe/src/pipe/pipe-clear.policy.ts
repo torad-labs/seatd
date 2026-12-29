@@ -1,3 +1,5 @@
+import { isJsonRecord, parseJsonRecordLine } from "../acp/acp-json.policy.ts";
+
 /*
  * A typed clear on a session that runs on a translator (docs/architecture.md section 2.1). Claude Code takes `/clear`,
  * `/reset` and `/new` (words after the name or not) as a clear of the conversation; Desktop recognises the same three
@@ -20,25 +22,6 @@ interface TypedClear {
   readonly uuid: string;
 }
 
-function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function parsedRecord(line: string): Readonly<Record<string, unknown>> | undefined {
-  try {
-    const parsed: unknown = JSON.parse(line);
-    if (isRecord(parsed)) {
-      return parsed;
-    }
-  } catch (error: unknown) {
-    if (error instanceof SyntaxError) {
-      return undefined;
-    }
-    throw error;
-  }
-  return undefined;
-}
-
 /** The text a message's content holds: the string, or its one text block. */
 function textOf(content: unknown): string | undefined {
   if (typeof content === "string") {
@@ -48,7 +31,7 @@ function textOf(content: unknown): string | undefined {
     return undefined;
   }
   const [block] = content;
-  if (isRecord(block) && block.type === "text" && typeof block.text === "string") {
+  if (isJsonRecord(block) && block.type === "text" && typeof block.text === "string") {
     return block.text;
   }
   return undefined;
@@ -62,15 +45,15 @@ function typedClearOf(line: string): TypedClear | undefined {
   if (!(line.includes('"user"') && line.includes("/"))) {
     return undefined;
   }
-  const parsed = parsedRecord(line);
+  const parsed = parseJsonRecordLine(line);
   if (parsed?.type !== "user" || typeof parsed.uuid !== "string" || parsed.uuid.length === 0) {
     return undefined;
   }
   const { origin, message } = parsed;
-  if (isRecord(origin) && origin.kind !== "human") {
+  if (isJsonRecord(origin) && origin.kind !== "human") {
     return undefined;
   }
-  if (!isRecord(message)) {
+  if (!isJsonRecord(message)) {
     return undefined;
   }
   const name = COMMAND_NAME.exec(textOf(message.content)?.trim() ?? "")?.groups?.name;
@@ -100,7 +83,7 @@ function conversationResetFrame(
 
 /** The typed message echoed back under the new conversation, as Claude Code echoes a command it ran. */
 function clearEchoFrame(clear: TypedClear, newId: string): string {
-  const typed = parsedRecord(clear.line) ?? {};
+  const typed = parseJsonRecordLine(clear.line) ?? {};
   return JSON.stringify({
     ...typed,
     ...Object.fromEntries([

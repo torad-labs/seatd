@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { inSession } from "./_attach-fixture.ts";
 import { until } from "./_fake-terminal.ts";
-import { bytesOfWrite, type StandInDaemon } from "./_stand-in-daemon.ts";
+import { inputOf } from "./_stand-in-daemon.ts";
 import { MOUSE_MODES_OFF } from "./seat-mouse-modes.policy.ts";
 import { TERMINAL_RESTORE } from "./terminal-restore.policy.ts";
 
@@ -10,12 +10,6 @@ const PREFIX = "\u0001";
 const INPUT_WAIT_MS = 100;
 const OUTPUT_TURN_MS = 20;
 const COPY_RESIZE = { cols: 100, rows: 30 };
-
-function inputOf(daemon: StandInDaemon): string {
-  return new TextDecoder().decode(
-    Uint8Array.from(daemon.writes.flatMap((write) => Array.from(bytesOfWrite(write)))),
-  );
-}
 
 test(
   "copy selection waits for complete CSI, OSC or DCS but allows visible text after a cancelled string",

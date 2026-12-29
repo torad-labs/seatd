@@ -1,9 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import { createProcessSignalsMemory, type ProcessSignalsMemory } from "@seatd/host/process-signals.memory";
+import { createProcessSignalsMemory } from "@seatd/host/process-signals.memory";
 import { HOLDER_ENDED_CAUSE, UNOBSERVED_EXIT } from "#features/seats/seat.types.ts";
 import type { ScopeStopOutcome } from "#features/seats/seat-scopes.port.ts";
-import type { SpawnedSeat } from "#features/seats/seat-service-deps.port.ts";
-import { createSeatWorld, type SeatWorld, spawnRequest, until } from "./_seat-world.ts";
+import { settle } from "./_pipe-seat-world.ts";
+import { isListed, type SeatOnLives, seatOnLives } from "./_seat-on-lives.ts";
+import { createSeatWorld, spawnRequest, until } from "./_seat-world.ts";
 import { scopeOf } from "./_seats-fixtures.ts";
 
 /*
@@ -16,44 +17,15 @@ import { scopeOf } from "./_seats-fixtures.ts";
  * released, is the lifecycle table's (`_seat-lifecycle-kill-rows.ts`).
  */
 
-/** A seat started on a memory host, and that host. */
-interface Held {
-  readonly world: SeatWorld;
-  readonly lives: ProcessSignalsMemory;
-  readonly seat: SpawnedSeat;
-}
-
-async function heldSeat(): Promise<Held> {
-  const lives = createProcessSignalsMemory();
-  const world = createSeatWorld({ isCapping: true, lives });
-  const seat = await world.spawned(spawnRequest("lab-1"));
-  return { world, lives, seat };
-}
-
-/** Whether the seat is still listed. */
-function isListed(held: Held): boolean {
-  return held.world.seats.list().some((row) => row.seat === held.seat.seat);
-}
-
 /** Whether the seat is left to its exit: still listed, and no exit taken for it. */
-function isLeftToItsExit(held: Held): boolean {
+function isLeftToItsExit(held: SeatOnLives): boolean {
   return isListed(held) && held.world.seats.summary(held.seat.seat)?.exit === undefined;
-}
-
-/** How many promise turns pass before a test reads what did not happen: more than any answer here takes. */
-const SETTLING_TURNS = 100;
-
-/** Lets every promise callback that is going to run, run. */
-async function settled(): Promise<void> {
-  for (let turn = 0; turn < SETTLING_TURNS; turn += 1) {
-    await Promise.resolve();
-  }
 }
 
 describe("a kill of a seat whose holder stopped answering, settled on its leader's death", () => {
   test("a successful scope stop keeps waiting until both the process is gone and the holder cannot report", async () => {
     for (const order of ["kill first", "death first"]) {
-      const held = await heldSeat();
+      const held = await seatOnLives({ isCapping: true });
       const { world, lives, seat } = held;
       if (order === "death first") {
         lives.end(seat.pid);
@@ -72,7 +44,7 @@ describe("a kill of a seat whose holder stopped answering, settled on its leader
 
   test("a program that ended with its holder is left to its exit until a kill, which ends it at once with the holder's end as its cause", async () => {
     for (const order of ["holder first", "program first"]) {
-      const held = await heldSeat();
+      const held = await seatOnLives({ isCapping: true });
       const { world, lives, seat } = held;
       const ends = [(): void => world.processOf(seat).loseReports(), (): void => lives.end(seat.pid)];
       if (order === "program first") {
@@ -98,7 +70,7 @@ describe("a kill of a seat whose holder stopped answering, settled on its leader
 
 describe("a kill of a seat whose holder stopped answering, left to its exit while it may run", () => {
   test("whose scope's stop has not answered is left to its exit, though its leader's life has ended", async () => {
-    const held = await heldSeat();
+    const held = await seatOnLives({ isCapping: true });
     const { world, lives, seat } = held;
     // The holder is lost before the stop fails, so the kill sent beside its retry reaches nothing.
     world.processOf(seat).loseReports();
@@ -146,7 +118,7 @@ interface InFlight {
 }
 
 /** Kills the seat while its leader is still entering its scope, so the kill goes on to the stalled holder. */
-async function killThroughStalledHolder(held: Held): Promise<InFlight> {
+async function killThroughStalledHolder(held: SeatOnLives): Promise<InFlight> {
   const { world, seat } = held;
   world.scopes.holdLeaderEntering(scopeOf(world, seat));
   const stalled = Promise.withResolvers<boolean>();
@@ -161,7 +133,7 @@ async function killThroughStalledHolder(held: Held): Promise<InFlight> {
 
 describe("a kill in flight through the holder of its seat when that holder stops answering", () => {
   test("ends the leader's own life, which outlived the holder, and answers once it has ended, as killed", async () => {
-    const held = await heldSeat();
+    const held = await seatOnLives({ isCapping: true });
     const { world, lives, seat } = held;
     const kill = await killThroughStalledHolder(held);
 
@@ -177,27 +149,27 @@ describe("a kill in flight through the holder of its seat when that holder stops
   });
 
   test("waits while the host will not answer for its leader's life", async () => {
-    const held = await heldSeat();
+    const held = await seatOnLives({ isCapping: true });
     const { world, lives, seat } = held;
     const kill = await killThroughStalledHolder(held);
 
     lives.obscure(seat.pid);
     world.processOf(seat).loseReports();
     kill.stalled.resolve(false);
-    await settled();
+    await settle();
 
     expect(kill.isAnswered()).toBe(false);
     expect(isLeftToItsExit(held)).toBe(true);
   });
 
   test("waits for the exit while the holder still reports it, though its leader's life has ended", async () => {
-    const held = await heldSeat();
+    const held = await seatOnLives({ isCapping: true });
     const { world, lives, seat } = held;
     const kill = await killThroughStalledHolder(held);
 
     lives.end(seat.pid);
     kill.stalled.resolve(false);
-    await settled();
+    await settle();
     expect(kill.isAnswered()).toBe(false);
 
     world.processOf(seat).exit(UNOBSERVED_EXIT);
@@ -208,7 +180,7 @@ describe("a kill in flight through the holder of its seat when that holder stops
 
 describe("a kill in flight through the holder of its seat when that holder stops answering and the number moves on", () => {
   test("never signals the process its leader's number now belongs to, and counts nothing delivered", async () => {
-    const held = await heldSeat();
+    const held = await seatOnLives({ isCapping: true });
     const { world, lives, seat } = held;
     const kill = await killThroughStalledHolder(held);
 

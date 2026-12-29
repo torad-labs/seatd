@@ -1,14 +1,13 @@
 import { readdirSync, statSync } from "node:fs";
-import type { ProcessFact, Read } from "../process-facts.port.ts";
+import { type ProcessFact, type Read, unreadable } from "../process-facts.port.ts";
+import { codeOf } from "../thrown-error.ts";
 import {
   boundedRead,
-  codeOf,
   failedRead,
   identityOf,
   isIgnorableProcError,
   POSITIVE_ID,
   type ProcRoot,
-  unreadable,
 } from "./proc-root.ts";
 import { factOf } from "./stat-line.ts";
 

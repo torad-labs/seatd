@@ -1,4 +1,4 @@
-import { changed } from "../src/run/endpoint-wait.adapter.ts";
+import { waitForRelease } from "./_batch-peer.ts";
 
 const heldService: string = import.meta.path;
 const timeoutMs = 90_000;
@@ -10,15 +10,7 @@ if (Bun.main === heldService) {
   for await (const line of console) {
     const { id, client }: { id: string; client: { snapshot: string } } = JSON.parse(line);
     await Bun.write(`${home}/grade-${crypto.randomUUID()}.applied`, id);
-    await changed(
-      home,
-      { signal: new AbortController().signal, deadline: Date.now() + timeoutMs },
-      async () => {
-        if (await Bun.file(`${home}/resume`).exists()) {
-          return true;
-        }
-      },
-    );
+    await waitForRelease(home, "resume", timeoutMs);
     await Bun.stdout.write(
       `${JSON.stringify({ id, outcome: "Graded", fields: {}, served: client.snapshot })}\n`,
     );

@@ -1,5 +1,6 @@
+import { messageOf } from "@seatd/protocol/thrown-error";
 import type { Admitter, Insertion, RelayOptions, RelaySink } from "./pipe-relay.types.ts";
-import { describeError, joined, lineTextOf } from "./pipe-relay-framing.policy.ts";
+import { joined, lineTextOf } from "./pipe-relay-framing.policy.ts";
 
 /*
  * The lines `pipe-relay.service.ts` holds for the program apart from its caller's stream (docs/architecture.md): seatd's,
@@ -39,9 +40,6 @@ interface WaitingQueue {
 type SendOutcome = "written" | "failed";
 
 async function send(queue: WaitingQueue, bytes: Uint8Array): Promise<SendOutcome> {
-  if (bytes.length === 0) {
-    return "written";
-  }
   try {
     await queue.sink.write(bytes);
     return "written";
@@ -92,7 +90,7 @@ async function inTurn(queue: WaitingQueue, step: () => Promise<void>): Promise<v
 function enqueue(queue: WaitingQueue, next: Waiting, putWaiting: () => Promise<void>): void {
   queue.waiting.push(next);
   void inTurn(queue, putWaiting).catch((error: unknown) => {
-    queue.onError?.(`seatd-pipe: relay insert failed: ${describeError(error)}`);
+    queue.onError?.(`seatd-pipe: relay insert failed: ${messageOf(error)}`);
   });
 }
 
@@ -121,7 +119,7 @@ function deferUntil(
     }
   };
   wait.then(putBack, (error: unknown) => {
-    queue.onError?.(`seatd-pipe: a held line's wait failed, so it goes on now: ${describeError(error)}`);
+    queue.onError?.(`seatd-pipe: a held line's wait failed, so it goes on now: ${messageOf(error)}`);
     putBack();
   });
 }
@@ -174,9 +172,6 @@ function awaitFirstLine(
 
 /** Wakes waiters once the caller's first whole line has reached the program. */
 function noteFirstLine(queue: WaitingQueue): void {
-  if (queue.firstLineWaiters.size === 0) {
-    return;
-  }
   for (const resolve of [...queue.firstLineWaiters]) {
     resolve(true);
   }
@@ -227,7 +222,7 @@ function hasPendingInput(queue: WaitingQueue): boolean {
   );
 }
 
-export type { SendOutcome, Waiting, WaitingQueue };
+export type { Waiting, WaitingQueue };
 export {
   awaitFirstLine,
   close,

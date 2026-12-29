@@ -1,11 +1,12 @@
+import { isInsideFolder } from "./acp-memory.policy.ts";
 import type { SkillSource } from "./acp-skills.types.ts";
 
 /*
- * Where Claude skills and commands live, as path text alone, matching Splice's Kotlin `SkillRoots`: the person's
- * own folders, then the workspace walk from the session's folder up to the repository root (a `.git` folder or
- * file), never into the user's home, and each place's `.claude` and `.agents` folders; and, by whose folder a skill
- * was found in, the path the startup index may name it by. Nothing here touches the disk; the adapter says which
- * folders are repository roots and canonicalizes the paths the catalog starts from.
+ * Where Claude skills and commands live, as path text alone: the person's own folders, then the workspace walk from
+ * the session's folder up to the repository root (a `.git` folder or file), never into the user's home, and each
+ * place's `.claude` and `.agents` folders; and, by whose folder a skill was found in, the path the startup index may
+ * name it by. Nothing here touches the disk; the adapter says which folders are repository roots and canonicalizes the
+ * paths the catalog starts from.
  */
 
 const SKILL_FILE = "SKILL.md";
@@ -42,30 +43,13 @@ function ancestorDirsOf(dir: string): readonly string[] {
   return dirs;
 }
 
-/** A path made absolute against `baseDir` and free of `.` and `..`, as far as the text alone says. */
-function absolutePathOf(path: string, baseDir: string): string {
-  let joined = path;
-  if (!path.startsWith(PATH_SEAM)) {
-    joined = `${baseDir}${PATH_SEAM}${path}`;
-  }
-  const segments: string[] = [];
-  for (const segment of joined.split(PATH_SEAM)) {
-    if (segment === "..") {
-      segments.pop();
-    } else if (segment.length > 0 && segment !== ".") {
-      segments.push(segment);
-    }
-  }
-  return `${PATH_SEAM}${segments.join(PATH_SEAM)}`;
-}
-
 /**
  * A configured folder's value, kept as written; a blank one names nothing, and so does a relative one. The
  * person's folders are theirs because this is where they said their setup lives, and a relative value would be
  * read against the session's folder, so a project could hold the folder the index trusts as the person's.
  */
 function namedDirOf(value: string | undefined): string | undefined {
-  if (value === undefined || value.trim().length === 0 || !value.startsWith(PATH_SEAM)) {
+  if (value?.startsWith(PATH_SEAM) !== true) {
     return undefined;
   }
   return value;
@@ -150,14 +134,6 @@ function projectSkillDirsOf(options: {
   return dirs;
 }
 
-/** Whether a path is `dir` or lies below it, compared name by name. */
-function isWithin(path: string, dir: string): boolean {
-  if (dir === PATH_SEAM) {
-    return path.startsWith(PATH_SEAM);
-  }
-  return path === dir || path.startsWith(`${dir}${PATH_SEAM}`);
-}
-
 /** What is known about where a skill's real paths came from, which decides what may be said about it. */
 interface SkillTrust {
   readonly source: SkillSource;
@@ -200,10 +176,10 @@ function skillTrustOf(place: {
   if (project === undefined) {
     return { source: "user", indexPath: declared, unaccountedFile: undefined };
   }
-  if (!isWithin(place.file, project)) {
+  if (!isInsideFolder(place.file, project)) {
     return { source: "project", indexPath: undefined, unaccountedFile: place.file };
   }
-  if (!isWithin(place.folder, project)) {
+  if (!isInsideFolder(place.folder, project)) {
     return { source: "project", indexPath: undefined, unaccountedFile: place.folder };
   }
   return { source: "project", indexPath: declared, unaccountedFile: undefined };
@@ -218,7 +194,7 @@ function commandTrustOf(place: { readonly root: SkillDir; readonly file: string 
   if (project === undefined) {
     return { source: "user", indexPath: undefined, unaccountedFile: undefined };
   }
-  if (isWithin(place.file, project)) {
+  if (isInsideFolder(place.file, project)) {
     return { source: "project", indexPath: undefined, unaccountedFile: undefined };
   }
   return { source: "project", indexPath: undefined, unaccountedFile: place.file };
@@ -246,7 +222,6 @@ function commandDirsOf(options: {
 
 export type { SkillDir, SkillTrust };
 export {
-  absolutePathOf,
   ancestorDirsOf,
   commandDirsOf,
   commandTrustOf,

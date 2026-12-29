@@ -47,25 +47,12 @@ function waitForStill(state: IdleWatch): Promise<void> {
   });
 }
 
-function waitForIdle(state: IdleWatch, signal: AbortSignal | undefined): Promise<boolean> {
+function waitForIdle(state: IdleWatch): Promise<void> {
   if (!isWatchTurnOpen(state)) {
-    return Promise.resolve(true);
-  }
-  if (signal?.aborted === true) {
-    return Promise.resolve(false);
+    return Promise.resolve();
   }
   return new Promise((resolve) => {
-    const giveUp = (): void => {
-      if (state.waiters.idle.delete(wake)) {
-        resolve(false);
-      }
-    };
-    const wake = (): void => {
-      signal?.removeEventListener("abort", giveUp);
-      resolve(true);
-    };
-    state.waiters.idle.add(wake);
-    signal?.addEventListener("abort", giveUp, { once: true });
+    state.waiters.idle.add(resolve);
   });
 }
 

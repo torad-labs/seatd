@@ -120,9 +120,9 @@ const NOT_BYPASSED = { isBypassed: false } as const;
 
 /**
  * The plan as the reply, with a session's pending bypass spent on it when the launch matched one. The fact is
- * consumed where the plan goes out, so a spawn refused before any plan was answered leaves it held
- * (docs/architecture.md section 3). A registration again after a restart launches nothing: its program runs already, with
- * the argv it started with, so the fact stays held for the session's next launch.
+ * consumed where the plan goes out, so a spawn refused before any plan was answered leaves it held. A registration
+ * again after a restart launches nothing: its program runs already, with the argv it started with, so the fact stays
+ * held for the session's next launch.
  */
 async function plannedReply(
   context: PipeContext,

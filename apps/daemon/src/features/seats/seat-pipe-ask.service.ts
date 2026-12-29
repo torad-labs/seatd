@@ -1,16 +1,8 @@
 import type { Clock, TimerId } from "#kernel/clock.port.ts";
-import type { PipeTarget } from "#kernel/pipe-target.ts";
 import { ok, type Result } from "#kernel/result.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
-import type {
-  BeginningOptions,
-  EndedOptions,
-  PipeAsk,
-  PipeTakeResult,
-  PipeTargetLookup,
-  PipeTargetSnapshot,
-} from "./seat-pipe-input.types.ts";
-import { createTargetBook } from "./seat-pipe-targets.service.ts";
+import type { BeginningOptions, EndedOptions, PipeAsk, PipeTakeResult } from "./seat-pipe-input.types.ts";
+import { createTargetBook, type TargetBook } from "./seat-pipe-targets.service.ts";
 
 /*
  * Holds one waiting long-poll and the last-ask liveness record per pipe seat, and when each seat's last ask was
@@ -43,21 +35,15 @@ interface AskWaiters {
   isPresent(seat: SeatName, options: PresenceAsk): boolean;
   tokenOf(seat: SeatName): string | undefined;
   recordAsk(seat: SeatName, ask: PipeAsk): "fresh" | "stale";
-  targetOf(seat: SeatName, token: string | undefined): PipeTarget | undefined;
-  snapshot(seat: SeatName, token: string | undefined): PipeTargetSnapshot;
-  lookup(
-    seat: SeatName,
-    token: string | undefined,
-    options: { readonly generation: number },
-  ): PipeTargetLookup;
-  isTargetPending(seat: SeatName, token: string | undefined): boolean;
-  pendingSince(seat: SeatName, token: string | undefined): number | undefined;
+  /** What each seat's launcher targets, without the steps that must also answer or date an ask, which are here. */
+  readonly targets: Omit<
+    TargetBook,
+    "recordAsk" | "adoptedReplace" | "beganReplace" | "endedReplace" | "forget"
+  >;
   adoptedReplacing(seat: SeatName, token: string, options: EndedOptions): void;
   beganReplacing(seat: SeatName, token: string, options: BeginningOptions): void;
   endedReplacing(seat: SeatName, token: string, options: EndedOptions): void;
-  clearedReplacing(seat: SeatName, token: string): void;
   hasAsked(seat: SeatName, token: string): boolean;
-  isReady(seat: SeatName, options: { readonly token: string; readonly goneAfterMs: number }): boolean;
   livenessRefusal(
     seat: SeatName,
     options: { readonly token: string; readonly goneAfterMs: number },
@@ -156,7 +142,7 @@ function retireAskingIn(ctx: Pick<WaitContext, "asking" | "wake">, seat: SeatNam
 
 function endIn(
   ctx: WaitContext,
-  targets: ReturnType<typeof createTargetBook>,
+  targets: TargetBook,
   ended: { readonly seat: SeatName; readonly token: string },
 ): void {
   const { seat, token } = ended;
@@ -171,22 +157,10 @@ function endIn(
 
 function targetWaitersOf(
   ctx: Pick<WaitContext, "asking" | "wake">,
-  targets: ReturnType<typeof createTargetBook>,
+  targets: TargetBook,
   askedAt: Map<SeatName, Asked>,
   clock: Pick<Clock, "monotonicMs">,
-): Pick<
-  AskWaiters,
-  | "recordAsk"
-  | "targetOf"
-  | "snapshot"
-  | "lookup"
-  | "isTargetPending"
-  | "pendingSince"
-  | "adoptedReplacing"
-  | "beganReplacing"
-  | "endedReplacing"
-  | "clearedReplacing"
-> {
+): Pick<AskWaiters, "recordAsk" | "targets" | "adoptedReplacing" | "beganReplacing" | "endedReplacing"> {
   return {
     recordAsk: (seat: SeatName, ask: PipeAsk): "fresh" | "stale" => {
       const recorded = targets.recordAsk(seat, ask);
@@ -195,18 +169,7 @@ function targetWaitersOf(
       }
       return recorded;
     },
-    targetOf: (seat: SeatName, token: string | undefined): PipeTarget | undefined =>
-      targets.targetOf(seat, token),
-    snapshot: (seat: SeatName, token: string | undefined): PipeTargetSnapshot =>
-      targets.snapshot(seat, token),
-    lookup: (
-      seat: SeatName,
-      token: string | undefined,
-      options: { readonly generation: number },
-    ): PipeTargetLookup => targets.lookup(seat, token, options),
-    isTargetPending: (seat: SeatName, token: string | undefined): boolean => targets.isPending(seat, token),
-    pendingSince: (seat: SeatName, token: string | undefined): number | undefined =>
-      targets.pendingSince(seat, token),
+    targets,
     adoptedReplacing: (seat: SeatName, token: string, options: EndedOptions): void => {
       targets.adoptedReplace(seat, token, options);
       if (targets.isPending(seat, token)) {
@@ -223,7 +186,6 @@ function targetWaitersOf(
         retireAskingIn(ctx, seat, token);
       }
     },
-    clearedReplacing: (seat: SeatName, token: string): void => targets.clearedReplace(seat, token),
   };
 }
 
@@ -246,13 +208,6 @@ function createAskWaiters(clock: Pick<Clock, "monotonicMs" | "setTimer" | "clear
     tokenOf: (seat: SeatName): string | undefined => asking.get(seat)?.token,
     ...targetWaitersOf(ctx, targets, askedAt, clock),
     hasAsked: (seat: SeatName, token: string): boolean => askedAt.get(seat)?.token === token,
-    isReady: (seat: SeatName, options: { readonly token: string; readonly goneAfterMs: number }): boolean => {
-      const asked = askedAt.get(seat);
-      if (asked?.token !== options.token) {
-        return false;
-      }
-      return asking.has(seat) || clock.monotonicMs() - asked.at <= options.goneAfterMs;
-    },
     livenessRefusal: (
       seat: SeatName,
       options: { readonly token: string; readonly goneAfterMs: number },

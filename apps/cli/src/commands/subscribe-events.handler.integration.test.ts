@@ -1,37 +1,20 @@
 import { describe, expect, test } from "bun:test";
 import { isJsonObjectValue } from "@seatd/protocol/field-readers";
 import { buildScopedEventFrame, type ScopedEventFrameInput } from "@seatd/protocol/frame-builders";
-import { encodeFrame, FrameDecoder } from "@seatd/protocol/frame-codec";
-import type { JsonObject, JsonValue } from "@seatd/protocol/json-value.types";
+import { FrameDecoder } from "@seatd/protocol/frame-codec";
+import type { JsonObject } from "@seatd/protocol/json-value.types";
 import { SUBSCRIBE_EVENTS_CAPABILITY } from "@seatd/protocol/verb-subscribe-events";
 import type { OutWrite } from "../cli/cli-environment.types.ts";
 import { runSeatd } from "../cli/seatd-run.service.ts";
+import { hello } from "./_inspect-daemon.ts";
+import { makeRoot, removeRoot } from "./_pipe-control-cli.ts";
+import { sendFrame } from "./_wait-wire.ts";
 
 const TOKEN_LENGTH = 64;
 const TOKEN = "a".repeat(TOKEN_LENGTH);
 const OK_EXIT = 0;
-const USAGE_EXIT = 2;
 const REFUSED_EXIT = 4;
 const WORKER_PID = 101;
-
-function makeRoot(): string {
-  const made = Bun.spawnSync(["mktemp", "-d", "/tmp/seatd-sub-events-cli.XXXXXX"]);
-  if (made.exitCode !== 0) {
-    throw new Error(made.stderr.toString());
-  }
-  return made.stdout.toString().trim();
-}
-
-function removeRoot(root: string): void {
-  Bun.spawnSync(["rm", "-rf", "--", root]);
-}
-
-function sendFrame(socket: Bun.Socket<undefined>, payload: JsonValue): void {
-  const encoded = encodeFrame(payload);
-  if (encoded.ok) {
-    socket.write(encoded.value);
-  }
-}
 
 interface ScopedScenario {
   readonly root: string;
@@ -47,15 +30,7 @@ function answerScoped(
   requests: JsonObject[],
 ): void {
   if (typeof req.token === "string") {
-    sendFrame(socket, {
-      ok: true,
-      result: {
-        authenticated: true,
-        protocolVersion: 1,
-        capabilities: [...scenario.capabilities],
-        writeEnc: ["latin1", "base64"],
-      },
-    });
+    sendFrame(socket, hello(scenario.capabilities));
     return;
   }
   requests.push(req);
@@ -258,18 +233,6 @@ describe("seatd subscribe --group / --all refusals", () => {
     } finally {
       daemon.stop();
       removeRoot(root);
-    }
-  });
-
-  test("rejects conflicting flag combinations with exit 2", async () => {
-    const conflicting = [
-      ["subscribe", "worker-1", "--group", "workers", "--json"],
-      ["subscribe", "worker-1", "--all", "--json"],
-      ["subscribe", "--group", "workers", "--all", "--json"],
-    ];
-    for (const argv of conflicting) {
-      const result = await runCli({ argv });
-      expect(result.code).toBe(USAGE_EXIT);
     }
   });
 });

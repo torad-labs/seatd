@@ -3,6 +3,7 @@ import { expect, test } from "@seatd/host/_seated-tests";
 import { encodeFrame, FrameDecoder } from "@seatd/protocol/frame-codec";
 import type { JsonValue } from "@seatd/protocol/json-value.types";
 import { ROOT_REFUSED_EXIT } from "#features/daemon/daemon.types.ts";
+import { type PlainPlace, refusedStart } from "./_plain-daemon.ts";
 import { makeFolders, removeFolder } from "./_scratch-folder.ts";
 
 /*
@@ -12,10 +13,6 @@ import { makeFolders, removeFolder } from "./_scratch-folder.ts";
  * that program, its socket, the root's files and the root folder's mode alone.
  */
 
-const ROOT = Bun.fileURLToPath(new URL("../../..", import.meta.url)).replace(/\/$/u, "");
-/** What could point the daemon at another root, principal or service manager, left out of its environment. */
-const FOREIGN =
-  /^(?:SEATD_|TORAD_|NOTIFY_SOCKET$|WATCHDOG_|INVOCATION_ID$|XPC_SERVICE_NAME$|CODEX_HOME$|CLAUDE_CONFIG_DIR$)/u;
 const EXIT_WAIT_MS = 20_000;
 /** How many characters of a UUID tell two runs' folders apart, keeping the socket path short. */
 const UNIQUE_LENGTH = 8;
@@ -29,23 +26,17 @@ const DAEMON_JOB = "ai.torad.seatd";
 /** A start of the daemon: who starts it, the variables that say so, and the code it ends with. */
 interface Start {
   readonly as: string;
-  readonly managerVariables: readonly (readonly [string, string])[];
+  readonly managerVariables: Readonly<Record<string, string>>;
   readonly exit: number;
 }
 
 /** systemd's unit, or a start by hand, reads 73 and does not start it again; launchd's job reads 0 for the same. */
-const BY_HAND: Start = { as: "a daemon no launchd job runs", managerVariables: [], exit: ROOT_REFUSED_EXIT };
+const BY_HAND: Start = { as: "a daemon no launchd job runs", managerVariables: {}, exit: ROOT_REFUSED_EXIT };
 const BY_LAUNCHD: Start = {
   as: "the daemon launchd's job runs",
-  managerVariables: [["XPC_SERVICE_NAME", DAEMON_JOB]],
+  managerVariables: Object.fromEntries([["XPC_SERVICE_NAME", DAEMON_JOB]]),
   exit: 0,
 };
-
-interface LogLine {
-  readonly level?: string;
-  readonly reason?: string;
-  readonly detail?: string;
-}
 
 /** A hello as a daemon that is not seatd answers a token: authenticated, with no protocolVersion. */
 const OTHER_HELLO: JsonValue = { ok: true, result: { authenticated: true, capabilities: [] } };
@@ -96,15 +87,6 @@ async function namesIn(folder: string): Promise<string[]> {
   return listed.split("\n").filter((name) => name !== "");
 }
 
-/** The lines a daemon logged as errors. */
-function errorsIn(stderr: string): LogLine[] {
-  return stderr
-    .split("\n")
-    .filter((line) => line.startsWith("{"))
-    .map((line): LogLine => JSON.parse(line))
-    .filter((line) => line.level === "error");
-}
-
 /** The permission bits of the folder at `path`, in octal. */
 async function modeOf(path: string): Promise<string> {
   return ((await Bun.file(path).stat()).mode % (PERMISSION_BITS + 1)).toString(OCTAL);
@@ -117,32 +99,16 @@ function refusedStartTest(start: Start): void {
     async () => {
       const dir = `/tmp/sd-foreign-${crypto.randomUUID().slice(0, UNIQUE_LENGTH)}`;
       const root = `${dir}/root`;
+      const place: PlainPlace = { dir, home: `${dir}/home`, root, isRootNamed: true };
       const socketPath = `${root}/seatd.sock`;
-      await makeFolders([`${dir}/home`]);
+      await makeFolders([place.home]);
       await makeFolders([root], OTHER_ROOT_MODE);
       const other = startOtherDaemon(socketPath);
       const before = await namesIn(root);
       try {
-        const env = Object.fromEntries([
-          ...Object.entries(Bun.env).filter(
-            (entry): entry is [string, string] => entry[1] !== undefined && !FOREIGN.test(entry[0]),
-          ),
-          ["HOME", `${dir}/home`],
-          ["SEATD_ROOT", root],
-          ["SEATD_TERMINAL_HOLDER", "off"],
-          ...start.managerVariables,
-        ]);
-        const daemon = Bun.spawn([process.execPath, `${ROOT}/apps/daemon/src/main.ts`], {
-          cwd: ROOT,
-          env,
-          stdin: "ignore",
-          stdout: "ignore",
-          stderr: "pipe",
-        });
-        const [stderr, exit] = await Promise.all([new Response(daemon.stderr).text(), daemon.exited]);
+        const { exit, stderr, errors } = await refusedStart(place, start.managerVariables);
 
         expect(exit, stderr).toBe(start.exit);
-        const errors = errorsIn(stderr);
         expect(errors).toHaveLength(1);
         expect(errors[0]?.reason).toBe("livePeer");
         expect(errors[0]?.detail).toContain(socketPath);

@@ -16,7 +16,7 @@ import { WAIT_NOTE } from "./wait-help.policy.ts";
 /** What `seatd` does, alongside the top-level synopsis. */
 const PROGRAM_TAGLINE = "run and supervise programs";
 
-/** The sibling binaries and the holder then daemon start order, on one line of the top-level page. */
+/** The sibling binaries, on one line of the top-level page. */
 const SIBLINGS_LINE = "Binaries: seatd, seat, seatd-attach, seatd-send, seatd-pipe.";
 
 /** The last line of the top-level page. */
@@ -195,15 +195,9 @@ function stdoutKindOf(command: CommandName): StdoutKind {
 }
 
 function groupOf(topic: HelpTopic): string {
-  for (const [heading, topics] of HELP_GROUPS) {
-    if (topics.includes(topic)) {
-      return heading;
-    }
-  }
-  return "";
+  return HELP_GROUPS.find(([, topics]) => topics.includes(topic))?.[0] ?? "";
 }
 
-export type { StdoutKind };
 export {
   COMMAND_NOTES,
   groupOf,

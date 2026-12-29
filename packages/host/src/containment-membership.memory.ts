@@ -20,13 +20,11 @@ export interface ContainmentMembershipMemory extends ContainmentMembership {
   end(id: string): void;
 }
 
-export function createContainmentMembershipMemory(
-  options: { readonly canLeave?: boolean } = {},
-): ContainmentMembershipMemory {
+export function createContainmentMembershipMemory(): ContainmentMembershipMemory {
   const table = new Map<string, Held>();
   let made = 0;
   return {
-    canLeave: options.canLeave ?? false,
+    canLeave: false,
     members: ({ id, leader }: ContainmentKey, budget: MemberBudget): Read<Members> => {
       const containment = table.get(id);
       if (containment === undefined || !containment.pids.has(leader)) {

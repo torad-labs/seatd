@@ -1,27 +1,26 @@
-import {
-  argumentsOf,
-  isJsonObjectValue,
-  rawField,
-  requireStringField,
-  stringArrayField,
-} from "./field-readers.ts";
+import { argumentsOf, isJsonObjectValue, requireStringField, stringArrayField } from "./field-readers.ts";
 import { parseHostSession } from "./host-session.ts";
 import type { JsonObject } from "./json-value.types.ts";
 import { malformed, ok, type ParseResult } from "./protocol-result.ts";
 import {
   parseSeatClassification,
+  presentClassificationFields,
   type SeatClassificationInput,
-  seatClassificationArgumentsOf,
 } from "./seat-classification.ts";
 import { parseSeatPlacement, type SeatPlacement } from "./seat-placement.ts";
-import type { PipeReportArguments } from "./verb-pipe-report.ts";
-import { isPid, optionalGeneration, optionalString, parsePipeReportEvent } from "./verb-pipe-report.ts";
+import {
+  optionalGeneration,
+  optionalString,
+  type PipeReportArguments,
+  parsePipeReportEvent,
+} from "./verb-pipe-report.ts";
 import {
   type PipeReportResult,
   type PipeSpawnResult,
   readPipeReportResult,
   readPipeSpawnResult,
 } from "./verb-pipe-seat-results.ts";
+import { isPositiveSafePid } from "./verb-seat-process-check.ts";
 import type { VerbSpec } from "./verb-spec.ts";
 
 /**
@@ -44,7 +43,7 @@ const PIPE_SWAP_REPORTS_CAPABILITY = "pipe-swap-reports";
 /**
  * This daemon reaches a pipe seat's own bridge through the seat's pipe input, by the `bridge` mark in the session
  * record, whatever socket that record names. A launcher under such a daemon tells the bridge it may name the peer
- * socket it serves, so another program finds the session there (CONTRIBUTING.md section 8).
+ * socket it serves, so another program finds the session there.
  */
 const PIPE_PEER_SOCKET_CAPABILITY = "pipe-peer-socket";
 
@@ -76,14 +75,14 @@ interface PipeSpawnArguments extends SeatPlacement, SeatClassificationInput {
 const SEAT_TOKEN = /^[0-9a-f]{64}$/u;
 
 function parseAdoption(args: JsonObject): ParseResult<PipeAdoption | undefined> {
-  const raw = rawField(args, "adopt");
+  const raw = args.adopt;
   if (raw === undefined || raw === null) {
     return ok(undefined);
   }
   if (!isJsonObjectValue(raw)) {
     return malformed("adopt must be an object");
   }
-  if (!isPid(raw.pid)) {
+  if (!isPositiveSafePid(raw.pid)) {
     return malformed("adopt.pid must be a positive safe integer");
   }
   const token = requireStringField(raw, "token");
@@ -200,38 +199,29 @@ function parsePipeReport(args: JsonObject | undefined): ParseResult<PipeReportAr
 }
 
 function adoptionArgumentsOf(adopt: PipeAdoption): JsonObject {
-  let json: JsonObject = { pid: adopt.pid, token: adopt.token };
-  if (adopt.scope !== undefined) {
-    json = { ...json, scope: adopt.scope };
-  }
-  if (adopt.replacement !== undefined) {
-    json = { ...json, replacement: adopt.replacement };
-  }
-  if (adopt.conversationSince !== undefined) {
-    json = { ...json, conversationSince: adopt.conversationSince };
-  }
-  return json;
+  return {
+    pid: adopt.pid,
+    token: adopt.token,
+    ...(adopt.scope !== undefined && { scope: adopt.scope }),
+    ...(adopt.replacement !== undefined && { replacement: adopt.replacement }),
+    ...(adopt.conversationSince !== undefined && { conversationSince: adopt.conversationSince }),
+  };
 }
 
 /** The arguments `pipeSpawn` is sent with, as `parsePipeSpawn` reads them. */
 function pipeSpawnArgumentsOf(args: PipeSpawnArguments): JsonObject {
-  let json: JsonObject = {
+  return {
     seat: args.seat,
     provider: args.provider,
     workDir: args.workDir,
     extraArgs: [...args.extraArgs],
+    ...(args.group !== undefined && { group: args.group }),
+    ...(args.adopt !== undefined && { adopt: adoptionArgumentsOf(args.adopt) }),
+    // After the older fields, and only when there is one: a daemon built before it reads the rest as it did, and
+    // ignores it.
+    ...(args.hostSession !== undefined && { hostSession: args.hostSession }),
+    ...presentClassificationFields(args),
   };
-  if (args.group !== undefined) {
-    json = { ...json, group: args.group };
-  }
-  if (args.adopt !== undefined) {
-    json = { ...json, adopt: adoptionArgumentsOf(args.adopt) };
-  }
-  if (args.hostSession !== undefined) {
-    // Last, and only when there is one: a daemon built before it reads the rest as it did, and ignores it.
-    json = { ...json, hostSession: args.hostSession };
-  }
-  return { ...json, ...seatClassificationArgumentsOf(args) };
 }
 
 function pipeReportArgumentsOf(args: PipeReportArguments): JsonObject {
@@ -273,9 +263,9 @@ const PIPE_SPAWN_VERB: VerbSpec<PipeSpawnArguments, PipeSpawnResult> = {
   targetArgument: undefined,
   capability: PIPE_SEATS_CAPABILITY,
   addedCapabilities: [
-    { capability: PIPE_SEATS_CAPABILITY, place: CAPABILITY_PLACE, optIn: undefined },
-    { capability: PIPE_SWAP_REPORTS_CAPABILITY, place: SWAP_REPORTS_PLACE, optIn: undefined },
-    { capability: PIPE_PEER_SOCKET_CAPABILITY, place: PEER_SOCKET_PLACE, optIn: undefined },
+    { capability: PIPE_SEATS_CAPABILITY, place: CAPABILITY_PLACE },
+    { capability: PIPE_SWAP_REPORTS_CAPABILITY, place: SWAP_REPORTS_PLACE },
+    { capability: PIPE_PEER_SOCKET_CAPABILITY, place: PEER_SOCKET_PLACE },
   ],
   parseArguments: parsePipeSpawn,
   readResult: readPipeSpawnResult,
@@ -305,7 +295,6 @@ export {
   PIPE_REPORT_VERB,
   PIPE_SEATS_CAPABILITY,
   PIPE_SPAWN_VERB,
-  PIPE_SWAP_REPORTS_CAPABILITY,
   parsePipeReport,
   parsePipeSpawn,
   pipeReportArgumentsOf,

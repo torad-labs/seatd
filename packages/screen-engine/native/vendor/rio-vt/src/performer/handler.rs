@@ -1612,16 +1612,7 @@ impl<U: Handler> Perform for Performer<'_, U> {
         }
     }
 
-    // seatd patch: headless screen ignores APC graphics and glyph payloads; see PATCHES.md.
-    fn apc_start(&mut self) {
-        self.state.apc_state.buffer = Vec::new();
-    }
-
-    fn apc_put(&mut self, _byte: u8) {}
-
-    fn apc_put_slice(&mut self, _bytes: &[u8]) {}
-
-    fn apc_end(&mut self) {}
+    // seatd patch: no `apc_*` methods here, so the headless screen ignores APC graphics and glyph payloads; see PATCHES.md.
 }
 
 #[inline]

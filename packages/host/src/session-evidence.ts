@@ -3,11 +3,11 @@ import type { ProcessFact, ProcessFacts, ProcessIdentity } from "./process-facts
 import { placementOf } from "./scope-variables.ts";
 
 /*
- * The evidence session containment places one process by (.dev/plans/macos-support, milestone 10), for a host that
- * keeps no grouping of a seat's processes, in order: the placement variable, which only the daemon sets and every
- * descendant inherits; the seat's own terminal; descent from the seat's leader. The variable is the daemon's placement
- * and wins: a process carrying another scope's id is in that scope, whatever its terminal and its parents say. Reads
- * through ProcessFacts only, and does no I/O of its own.
+ * The evidence session containment places one process by, for a host that keeps no grouping of a seat's processes,
+ * in order: the placement variable, which only the daemon sets and every descendant inherits; the seat's own
+ * terminal; descent from the seat's leader. The variable is the daemon's placement and wins: a process carrying
+ * another scope's id is in that scope, whatever its terminal and its parents say. Reads through ProcessFacts only,
+ * and does no I/O of its own.
  */
 
 /** Parents a member may stand below its leader, as the lineage walk allows. */

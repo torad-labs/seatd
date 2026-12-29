@@ -9,7 +9,7 @@ import {
   saidOf,
   TASK,
 } from "./_acp-carried-rows-scene.ts";
-import { ownGroup } from "./_acp-launch-witness-scene.ts";
+import { COUNTING, ownGroup } from "./_acp-launch-witness-scene.ts";
 import { type End, endEach, endOwned, waitFor } from "./_acp-owned-processes.ts";
 import { inReconnectScene, type ReconnectScene } from "./_acp-reconnect-scene.ts";
 import { cameTo } from "./_acp-stop-outcome.ts";
@@ -27,8 +27,6 @@ import type { LaunchWitness } from "./acp-launch-witness.adapter.ts";
 
 afterAll(endOwned);
 
-/** Says each stop signal it is sent, and goes on: the Stop stays pending. */
-const OUTLIVES_STOP = "trap 'echo term' TERM; echo ready; while :; do sleep 0.05; done";
 const UNAVAILABLE =
   "No longer running; an earlier Stop signalled it, and its outcome is not available on this connection.";
 const FAILED_AFTER_STOP = "agy reported it failed after an earlier Stop signalled it.";
@@ -57,7 +55,7 @@ async function stoppedPending(
   kill(): Promise<void>;
   readonly reply: unknown;
 }> {
-  const { old, shell, row } = await lostWithCommand(scene, started, { commandIn: () => OUTLIVES_STOP });
+  const { old, shell, row } = await lostWithCommand(scene, started, { commandIn: () => COUNTING });
   const reply = await scene.stop(row, "stop-pending");
   const endGroup = ownGroup(process, shell);
   // The whole group, and not its leader alone, is gone before the next connection looks: a child of the job's loop

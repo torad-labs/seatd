@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { Trace, TraceEvent } from "./_acp-model-trace.ts";
-import { answer, endedWithNone, result, sendNow } from "./_acp-model-trace-lines.ts";
+import { answer, endedWithNone, result, sendNow, stop } from "./_acp-model-trace-lines.ts";
 import { sendNowViolations } from "./_acp-session-send-now-checks.ts";
 import type { PressQueue } from "./acp-send-now.types.ts";
 
@@ -25,11 +25,6 @@ function waiting(queue: readonly string[], taken?: string): { readonly atPress: 
 
 /** `agy` begins a turn of its own through the driver, with no Desktop turn open. */
 const OWN_TURN: TraceEvent = { kind: "update", launch: 0, update: "tool_call" };
-/** Desktop's Stop, and its answer. */
-const STOP: readonly TraceEvent[] = [
-  { kind: "control", id: "d-stop", request: { subtype: "interrupt" } },
-  answer("d-stop"),
-];
 
 function hooks(isDeciding: boolean): TraceEvent {
   return { kind: "hooks", uuid: "user-2", isDeciding };
@@ -142,7 +137,7 @@ test("a Stop during a turn agy began itself leaves the messages waiting to run, 
     OWN_TURN,
     USER_1,
     LATER_2,
-    ...STOP,
+    ...stop("d-stop"),
     { kind: "user", uuid: "user-3" },
     ...sendNow("too_late", "user-3"),
     SETTLED,
@@ -151,7 +146,7 @@ test("a Stop during a turn agy began itself leaves the messages waiting to run, 
     OPENED,
     USER_1,
     LATER_2,
-    ...STOP,
+    ...stop("d-stop"),
     { kind: "user", uuid: "user-3" },
     ...sendNow("too_late", "user-3"),
     SETTLED,

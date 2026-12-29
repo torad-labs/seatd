@@ -4,8 +4,8 @@ import { err, ok, type Result } from "#kernel/result.ts";
 import type { ScopeName } from "#kernel/scope-name.ts";
 import { classificationOf } from "#kernel/seat-classification.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
-import { NO_REPLY_FIELDS } from "./episode-extensions.port.ts";
-import { judgeProvider, type ProviderVerdict, refusalClassOf } from "./provider-trust.policy.ts";
+import { judgeProvider, refusalClassOf } from "./provider-trust.policy.ts";
+import type { ProviderVerdict } from "./provider-trust.types.ts";
 import type { SeatRecord, SeatTransition, SpawnRequest } from "./seat.types.ts";
 import { describeCapacityRefusal, isCapacityOpen } from "./seat-capacity.policy.ts";
 import { capacityCount } from "./seat-capacity.service.ts";
@@ -16,7 +16,7 @@ import {
   type SeatGeneration,
   type SeatRuntime,
 } from "./seat-core.service.ts";
-import { dispatch, runAdmissionEffects } from "./seat-dispatch.service.ts";
+import { dispatch, reapSettled, runAdmissionEffects } from "./seat-dispatch.service.ts";
 import { placeOfScopedLeader } from "./seat-leader-life.service.ts";
 import { transitionSeat } from "./seat-lifecycle.machine.ts";
 import { endedSeatCalled, isCalledByAnotherSeat } from "./seat-names.service.ts";
@@ -73,21 +73,13 @@ function journalRejection(
 
 /**
  * A settled seat of the same name is reaped, so a respawn takes its place, and so is a settled seat renamed to it,
- * so the new episode runs under the name the old one was called by (docs/architecture.md section 5).
+ * so the new episode runs under the name the old one was called by.
  */
 function reapSettledName(core: SeatCore, seat: SeatName): void {
   reapSettled(core, seat);
   const renamed = endedSeatCalled(core, seat);
   if (renamed !== undefined) {
     reapSettled(core, renamed);
-  }
-}
-
-function reapSettled(core: SeatCore, seat: SeatName): void {
-  const existing = core.deps.registry.get(seat);
-  const existingRuntime = core.runtimes.get(seat);
-  if (existing?.state.kind === "settled" && existingRuntime !== undefined) {
-    dispatch({ core, seat, runtime: existingRuntime }, { kind: "reaped" });
   }
 }
 
@@ -180,7 +172,6 @@ function registerAdmitted(
     launched: undefined,
     process: undefined,
     token: undefined,
-    extensionFields: NO_REPLY_FIELDS,
     isScreenOpen: false,
     isFeeding: false,
     stopTimer: undefined,

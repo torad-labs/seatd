@@ -6,19 +6,26 @@ import { isJsonRecord } from "#kernel/json-shape.ts";
  * the record's place would hold the open until some writer came; with it the open returns, and the stat refuses it.
  */
 const READ_ONLY_NO_FOLLOW_NO_WAIT: number = constants.O_RDONLY + constants.O_NOFOLLOW + constants.O_NONBLOCK;
-const DECODER: TextDecoder = new TextDecoder();
-/** UTF-8's byte-order mark, which the decoder drops and `readFileSync`'s text kept. */
-const BYTE_ORDER_MARK: Uint8Array = new TextEncoder().encode("\uFEFF");
+/** Keeps a leading byte-order mark in the text, so a marked record does not parse and is no record. */
+const DECODER: TextDecoder = new TextDecoder("utf-8", Object.fromEntries([["ignoreBOM", true]]));
 
 /** Which file-system errors a caller takes as no record; any other error is thrown to it. */
 interface BoundedRecordOptions {
   isExpectedFsError(error: unknown): boolean;
 }
 
-function opensWithByteOrderMark(bytes: Uint8Array): boolean {
-  return (
-    bytes.length >= BYTE_ORDER_MARK.length && BYTE_ORDER_MARK.every((byte, index) => bytes[index] === byte)
-  );
+/** The whole of an open file, or nothing when it is longer than `maxBytes`. */
+function readWithin(descriptor: number, maxBytes: number): Uint8Array | undefined {
+  const bytes = new Uint8Array(maxBytes + 1);
+  let length = 0;
+  while (length < bytes.length) {
+    const read = readSync(descriptor, bytes, length, bytes.length - length, length);
+    if (read === 0) {
+      return bytes.subarray(0, length);
+    }
+    length += read;
+  }
+  return undefined;
 }
 
 /**
@@ -40,18 +47,8 @@ function readBoundedJsonRecord(
     if (!stat.isFile() || stat.size > maxBytes || stat.uid !== process.getuid?.()) {
       return undefined;
     }
-    const bytes = new Uint8Array(maxBytes + 1);
-    let length = 0;
-    while (length < bytes.length) {
-      const read = readSync(descriptor, bytes, length, bytes.length - length, length);
-      if (read === 0) {
-        break;
-      }
-      length += read;
-    }
-    const content = bytes.subarray(0, length);
-    // A marked file's text never parsed when it was read whole, so a mark leaves it no record still.
-    if (length > maxBytes || opensWithByteOrderMark(content)) {
+    const content = readWithin(descriptor, maxBytes);
+    if (content === undefined) {
       return undefined;
     }
     const raw: unknown = JSON.parse(DECODER.decode(content));
@@ -110,4 +107,4 @@ function readPrivateTail(path: string, limit: number): string {
   });
 }
 
-export { readBoundedJsonRecord, readPrivateTail, readPrivateText };
+export { readBoundedJsonRecord, readPrivateTail, readPrivateText, readWithin };

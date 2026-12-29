@@ -15,9 +15,8 @@ import type { ActiveTaskSummary, TrackedTaskKind } from "./acp-task.types.ts";
 import type { RowStop } from "./acp-task-lifecycle.types.ts";
 
 /*
- * The edges of a `seatd-pipe --agy` session beyond `acp.types.ts`'s `AcpSessionDeps`, which extends this: what the
- * session holds `agy`'s tool budget to, the cancellation edge for a command `agy`
- * runs, and what `get_context_usage` reads of `agy`'s context.
+ * The edges of a `seatd-pipe --agy` session beyond `acp.types.ts`'s `AcpSessionDeps`, which extends this: the
+ * cancellation edge for a command `agy` runs, and what `get_context_usage` reads of `agy`'s context.
  */
 
 /**
@@ -127,11 +126,6 @@ type CarriedState =
   | { readonly kind: "unresolved"; readonly words: string };
 
 /**
- * The commands that outlived the connection they were started on, in the runtime folders this translator holds
- * (`acp-connection-witnesses.adapter.ts`): its own earlier connections', and those it took over from a translator of
- * the same session. Each is reached by its row alone, through the folder it was recorded in, and by no name.
- */
-/**
  * Where a row no folder of this translator's holds was found: `absent` when every place it could be recorded was
  * read and none records it; `elsewhere` when a folder another translator may hold records it, where nothing of it
  * can be verified; `unversioned` when a record under its id is no record of this build's; `unread` when a place it
@@ -148,6 +142,11 @@ interface CarriedFound {
   watch(): Promise<boolean> | undefined;
 }
 
+/**
+ * The commands that outlived the connection they were started on, in the runtime folders this translator holds
+ * (`acp-connection-witnesses.adapter.ts`): its own earlier connections', and those it took over from a translator of
+ * the same session. Each is reached by its row alone, through the folder it was recorded in, and by no name.
+ */
 interface CarriedLaunches {
   /**
    * Settles once the folders an earlier translator of the session left were all looked at, and the session's taken

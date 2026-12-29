@@ -4,9 +4,9 @@ import { runToEnd, withTree } from "./_temp-tree.ts";
 import { TEST_TIMEOUT_MS } from "./test-timeout.ts";
 
 /**
- * The launchd agents in packaging/launchd (.dev/plans/macos-support, milestone 15): what each key says, and each job's
- * one line of /bin/sh run for real against a stand-in program in a home folder under /tmp. They are data, so this runs
- * on every platform; on a Mac, plutil, Apple's own reader, reads each one too.
+ * The launchd agents in packaging/launchd: what each key says, and each job's one line of /bin/sh run for real against
+ * a stand-in program in a home folder under /tmp. They are data, so this runs on every platform; on a Mac, plutil,
+ * Apple's own reader, reads each one too.
  */
 
 setDefaultTimeout(TEST_TIMEOUT_MS);

@@ -12,11 +12,8 @@ describe("a queue that closed while its entry waited for the input gate", () => 
   test("types nothing once the gate frees: no piece and no Enter, and the entry answers seatGone", async () => {
     const world = await bridgeWorld();
     const queue = new AbortController();
-    let freeGate: () => void = () => undefined;
-    const gateHeld = new Promise<void>((resolve) => {
-      freeGate = resolve;
-    });
-    const holder = world.seatInput.exclusive(world.seat, () => gateHeld);
+    const gate = Promise.withResolvers<void>();
+    const holder = world.seatInput.exclusive(world.seat, () => gate.promise);
     const waiting = world.entry.enter(world.seat, {
       text: "hello",
       signal: queue.signal,
@@ -26,7 +23,7 @@ describe("a queue that closed while its entry waited for the input gate", () => 
     });
 
     queue.abort();
-    freeGate();
+    gate.resolve();
     await holder;
     const answer = await world.drive(waiting);
 

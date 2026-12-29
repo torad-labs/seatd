@@ -61,22 +61,14 @@ function daemonFinding(own: BuildIdentity, daemon: BuildIdentity | undefined, re
 }
 
 /**
- * The holder against the daemon, said and never warned of: a holder of another build is one an upgrade left running,
- * by design. Nothing where the daemon names no holder or the two are one build.
+ * The holder against the daemon, said after the daemon's part and never warned of: a holder of another build is one an
+ * upgrade left running, by design. Empty where the daemon names no holder or the two are one build.
  */
-function holderFinding(daemon: BuildIdentity, holder: BuildIdentity | null | undefined): Finding[] {
-  if (holder === undefined) {
-    return [];
+function holderDetail(daemon: BuildIdentity, holder: BuildIdentity | null | undefined): string {
+  if (holder === undefined || (holder !== null && compareBuilds(daemon, holder).kind !== "different")) {
+    return "";
   }
-  if (holder === null || compareBuilds(daemon, holder).kind === "different") {
-    return [
-      {
-        detail: `its holder is ${describePeerBuild(holder)}, kept across daemon upgrades by design, which is no fault`,
-        step: undefined,
-      },
-    ];
-  }
-  return [];
+  return `; its holder is ${describePeerBuild(holder)}, kept across daemon upgrades by design, which is no fault`;
 }
 
 /**
@@ -100,19 +92,18 @@ export function buildCheck(input: {
       detail: `could not ask the daemon its build: ${builds.reason}`,
     };
   }
-  let findings = [daemonFinding(input.own, undefined, input.restart)];
+  let daemon: BuildIdentity | undefined;
+  let holder = "";
   if (builds.kind === "named") {
-    findings = [
-      daemonFinding(input.own, builds.daemon, input.restart),
-      ...holderFinding(builds.daemon, builds.holder),
-    ];
+    ({ daemon } = builds);
+    holder = holderDetail(builds.daemon, builds.holder);
   }
-  const steps = findings.flatMap((finding) => finding.step ?? []);
-  const detail = findings.map((finding) => finding.detail).join("; ");
-  if (steps.length === 0) {
+  const { detail: found, step } = daemonFinding(input.own, daemon, input.restart);
+  const detail = `${found}${holder}`;
+  if (step === undefined) {
     return { name: "build", status: "ok", detail };
   }
-  return { name: "build", status: "warn", detail, remediation: steps.join("; ") };
+  return { name: "build", status: "warn", detail, remediation: step };
 }
 
 export type { HeardBuilds };

@@ -20,14 +20,15 @@ const MAX_ENTRIES = 32;
 const MAX_LENGTH = 256;
 const profileKeys = ["on", "issuer", "suite", "translate", "label", "values", "credit"];
 
-function name(input: unknown): string {
+/** A string that is not blank, at most 256 characters long and free of NUL. */
+function boundedText(input: unknown): string {
   if (
     typeof input !== "string" ||
     input.trim().length === 0 ||
     input.length > MAX_LENGTH ||
     input.includes("\0")
   ) {
-    throw new Error("Expected bounded profile identifier");
+    throw new Error("Expected bounded signal text");
   }
   return input;
 }
@@ -39,11 +40,11 @@ function dictionary<T extends string | number>(
   if (!isJsonObjectValue(input)) {
     throw new Error("Expected profile dictionary");
   }
-  const keys = Object.keys(input).toSorted((a, b) => Number(a > b) - Number(a < b));
+  const keys = Object.keys(input).toSorted((left, right) => Number(left > right) - Number(left < right));
   if (keys.length === 0 || keys.length > MAX_ENTRIES) {
     throw new Error("Expected bounded profile dictionary");
   }
-  return Object.fromEntries(keys.map((key) => [name(key), parse(input[key] ?? null)]));
+  return Object.fromEntries(keys.map((key) => [boundedText(key), parse(input[key] ?? null)]));
 }
 
 function score(input: JsonValue): number {
@@ -63,11 +64,11 @@ function parseCredit(input: JsonValue | undefined): Rule["credit"] {
   const { via, policy } = input;
   if (
     via !== "operation.decision" ||
-    !["isolated@1", "shared@1", "weighted@1", "transfer@1"].includes(name(policy))
+    !["isolated@1", "shared@1", "weighted@1", "transfer@1"].includes(boundedText(policy))
   ) {
     throw new Error("Unknown credit path or policy");
   }
-  const role = name(input.role);
+  const role = boundedText(input.role);
   if ((policy === "isolated@1" || policy === "transfer@1") && input.weights === undefined) {
     return { via, role, policy };
   }
@@ -91,11 +92,11 @@ function lowerProfile(input: JsonObject, fields: readonly string[]): SignalRule 
     throw new Error("Signal profile requires explicit evidence and lineage grants");
   }
   const profile: Rule = {
-    on: name(input.on),
-    issuer: name(input.issuer),
-    suite: name(input.suite),
-    translate: dictionary(input.translate, name),
-    label: name(input.label),
+    on: boundedText(input.on),
+    issuer: boundedText(input.issuer),
+    suite: boundedText(input.suite),
+    translate: dictionary(input.translate, boundedText),
+    label: boundedText(input.label),
     values: dictionary(input.values, score),
     credit: parseCredit(input.credit),
   };
@@ -117,4 +118,4 @@ function lowerProfile(input: JsonObject, fields: readonly string[]): SignalRule 
   };
 }
 
-export { lowerProfile, profileFields };
+export { boundedText, lowerProfile, profileFields };

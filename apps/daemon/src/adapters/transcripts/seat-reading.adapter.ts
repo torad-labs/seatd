@@ -1,8 +1,9 @@
 import { statSync } from "node:fs";
+import type { SeatProcessObservation } from "#features/seats/seat-process-inspection.port.ts";
 import type { SessionBindingRepository } from "#features/sessions/session-binding.repository.ts";
 import type { ActivityRecord } from "#kernel/activity-record.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
-import type { ProcessObservation, ProcessObserver, ProcessOwner } from "./process-observation.types.ts";
+import type { ProcessObserver, ProcessOwner } from "./process-observation.types.ts";
 import type { SeatTable, TranscriptAsk, TranscriptEvidence } from "./seat-reader.types.ts";
 import { createTranscriptAdapter } from "./transcript.adapter.ts";
 import { readTranscriptActivity } from "./transcript-activity.adapter.ts";
@@ -97,7 +98,7 @@ interface SeatReadingSettings {
 /** The reads one reader makes, over the latest seat table it was sent. */
 interface SeatReadingWork {
   takeTable(table: SeatTable): void;
-  processes(owner: ProcessOwner, isFresh: boolean): ProcessObservation;
+  processes(owner: ProcessOwner, isFresh: boolean): SeatProcessObservation;
   transcript(seat: SeatName, ask: TranscriptAsk): TranscriptEvidence;
 }
 
@@ -151,7 +152,7 @@ function createSeatReadingWork(settings: SeatReadingSettings): SeatReadingWork {
     takeTable: (next: SeatTable): void => {
       table = next;
     },
-    processes: (owner: ProcessOwner, isFresh: boolean): ProcessObservation =>
+    processes: (owner: ProcessOwner, isFresh: boolean): SeatProcessObservation =>
       observer.observe(owner, { isFresh }),
     transcript: (seat: SeatName, ask: TranscriptAsk): TranscriptEvidence => {
       const shouldLocate = ask.turn !== undefined || ask.hasAssistant;

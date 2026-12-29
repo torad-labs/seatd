@@ -1,15 +1,10 @@
 import { expect, test } from "bun:test";
 import { createDaemonServerMemory } from "#features/daemon/daemon-server.memory.ts";
+import { settle } from "#kernel/_settle.ts";
 import { serverAwaitingBlocks } from "./server-awaiting-blocks.ts";
 
 /** Microtask turns enough for a close that is not held to finish. */
 const SETTLE_TURNS = 20;
-
-async function settle(): Promise<void> {
-  for (let turn = 0; turn < SETTLE_TURNS; turn += 1) {
-    await Promise.resolve();
-  }
-}
 
 test("shutdown keeps the socket open and quiesce pending while blocks still have work after the last verb", async () => {
   const inner = createDaemonServerMemory();
@@ -23,7 +18,7 @@ test("shutdown keeps the socket open and quiesce pending while blocks still have
   });
   finishVerb();
   const closing = server.close();
-  await settle();
+  await settle(SETTLE_TURNS);
   expect(inner.isClosed()).toBe(false);
   expect(isSettled).toBe(false);
 

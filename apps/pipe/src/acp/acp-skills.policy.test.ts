@@ -4,9 +4,9 @@ import { commandOfLocalSkill, menuDescriptionOf, skillItemOf, winningSkillsOf } 
 import type { LocalSkillItem } from "./acp-skills.types.ts";
 
 /*
- * Behavior tests for reading what a skill or command file says about itself, ported from Splice's SkillParsingTest:
- * quoted scalars folded with their escapes, plain values ended by a YAML comment, a hash in a word kept, values that
- * begin below an empty key, block scalars, the body-derived fallback summary, and the 250-code-point cap.
+ * Behavior tests for reading what a skill or command file says about itself: quoted scalars folded with their escapes,
+ * plain values ended by a YAML comment, a hash in a word kept, values that begin below an empty key, block scalars,
+ * the body-derived fallback summary, and the 250-code-point cap.
  */
 
 const FILE = "/work/.claude/skills/from-folder/SKILL.md";

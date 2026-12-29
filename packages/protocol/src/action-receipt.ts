@@ -1,16 +1,11 @@
 import { isJsonObjectValue } from "./field-readers.ts";
 import { count } from "./fleet-fields.ts";
 import type { JsonObject, JsonValue } from "./json-value.types.ts";
+import { word } from "./managed-launch-fields.ts";
 import type { ActionReceipt } from "./pipe-actions.types.ts";
 
 /** Whether a value from the wire or a journal is the receipt of an action a pipe took. */
 
-const MAX_NAME = 512;
-function word(value: unknown): value is string {
-  return (
-    typeof value === "string" && value.length > 0 && value.length <= MAX_NAME && !value.includes("\u0000")
-  );
-}
 const OUTCOMES = ["accepted", "entered", "applied", "refused", "uncertain"];
 function barriers(value: JsonValue | undefined): boolean {
   return (

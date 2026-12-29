@@ -10,10 +10,10 @@ interface DrawerTurnMethods {
   /** The model of the turn drawn now, or of what is drawn next when none is. */
   turnModel(): string;
   /**
-   * The model a `set_model` switched to. One a running agent took names the rest of the turn too; one that is taken
-   * only as `agy` starts (`isFromNextTurn`) leaves the turn drawn now to the model that ran it.
+   * The model a `set_model` switched to. `agy` takes it only as it starts, so the turn drawn now keeps the name of the
+   * model that ran it.
    */
-  setModel(model: string, when: { readonly isFromNextTurn: boolean }): void;
+  setModel(model: string): void;
   /** Runs `run` once the turn drawn now was told its end, or another begins; at once when none is drawn. */
   afterTurn(run: () => void): void;
   /** Whether Desktop was told a call of this connection under `id`. */
@@ -38,16 +38,10 @@ function turnMethodsOf(state: DrawerState): DrawerTurnMethods {
   return {
     turnModel: (): string => state.currentModel,
     afterTurn,
-    setModel: (model: string, when: { readonly isFromNextTurn: boolean }): void => {
-      const set = (): void => {
+    setModel: (model: string): void =>
+      afterTurn((): void => {
         state.currentModel = model;
-      };
-      if (when.isFromNextTurn) {
-        afterTurn(set);
-      } else {
-        set();
-      }
-    },
+      }),
     hasCallUnder: (id: string): boolean => state.lifecycle.byFace.has(id),
   };
 }

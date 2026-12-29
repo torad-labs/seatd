@@ -1,7 +1,7 @@
 import type { Membership } from "@seatd/host/containment-membership.port";
 import type { ScopeName } from "#kernel/scope-name.ts";
 import type { SeatLifecycleEvent } from "./seat.types.ts";
-import { isCurrent, type SeatGeneration } from "./seat-core.service.ts";
+import { cancelStopTimer, isCurrent, type SeatGeneration } from "./seat-core.service.ts";
 import { endedByHandle, killStuckLeader, leaderLeftBy, leaderToStop } from "./seat-leader-stop.service.ts";
 import type { ScopeStopOutcome } from "./seat-scopes.port.ts";
 import { settleAnsweredKill } from "./seat-unreported-kill.service.ts";
@@ -145,12 +145,9 @@ export function scheduleScopeStop(
     onEvent(event: SeatLifecycleEvent): void;
   },
 ): void {
-  const { clock } = generation.core.deps;
-  const { runtime } = generation;
-  if (runtime.stopTimer !== undefined) {
-    clock.clearTimer(runtime.stopTimer);
-  }
-  runtime.stopTimer = clock.setTimer(options.delayMs, () => {
+  const { core, runtime } = generation;
+  cancelStopTimer(core, runtime);
+  runtime.stopTimer = core.deps.clock.setTimer(options.delayMs, () => {
     runtime.stopTimer = undefined;
     if (isCurrent(generation)) {
       runtime.pendingStop = runScopeStop(generation, {
@@ -174,9 +171,7 @@ export function scheduleStuckHeal(
   if (core.isDraining) {
     return;
   }
-  if (runtime.stopTimer !== undefined) {
-    core.deps.clock.clearTimer(runtime.stopTimer);
-  }
+  cancelStopTimer(core, runtime);
   const isStillStuck = (): boolean =>
     isCurrent(generation) && core.deps.registry.get(seat)?.state.kind === "stuck";
   const healAgain = (): void => {

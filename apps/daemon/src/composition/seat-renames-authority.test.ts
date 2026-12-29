@@ -2,7 +2,8 @@ import { describe, expect, test } from "bun:test";
 import { createDeclarationRepositoryMemory } from "#features/declarations/declaration.repository.memory.ts";
 import type { StoredDeclaration } from "#features/declarations/declaration.types.ts";
 import { createWorkspaceRepositoryMemory } from "#features/workspaces/workspace.repository.memory.ts";
-import { createSeatWorld, seatNamed } from "./_seat-world.ts";
+import { seatNamed } from "#kernel/_seat-names.ts";
+import { createSeatWorld } from "./_seat-world.ts";
 import { createSeatRenames } from "./seat-renames.ts";
 
 /** A token is 32 random bytes as hex. */

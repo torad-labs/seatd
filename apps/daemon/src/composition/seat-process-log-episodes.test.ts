@@ -37,7 +37,7 @@ describe("seat process log, the episodes the seat service writes through it", ()
     });
     expect(stored.get(id)?.pid).toBe(FIRST_PID);
     expect(log.episodes.hasLabel(EPISODE_LABEL)).toBe(true);
-    expect(log.episodes.listOpen()).toEqual([
+    expect(log.episodes.listOpenEpisodes()).toMatchObject([
       { id, seat: alpha, label: EPISODE_LABEL, startedAt: FIRST_START_MS },
     ]);
     expect(log.episodes.get(id)?.pid).toBe(FIRST_PID);
@@ -46,7 +46,7 @@ describe("seat process log, the episodes the seat service writes through it", ()
     expect(log.episodes.stampTerminal(id, ended(EPISODE_ENDED_AGAIN_MS))).toBe(false);
 
     expect(log.episodes.hasLabel(EPISODE_LABEL)).toBe(false);
-    expect(log.episodes.listOpen()).toEqual([]);
+    expect(log.episodes.listOpenEpisodes()).toEqual([]);
     expect(log.episodes.get(id)?.terminal?.at).toBe(EPISODE_ENDED_MS);
     expect(stored.get(id)?.terminal?.at).toBe(EPISODE_ENDED_MS);
   });

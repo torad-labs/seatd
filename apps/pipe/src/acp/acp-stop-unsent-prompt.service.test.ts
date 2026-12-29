@@ -1,17 +1,17 @@
 import { expect, test } from "bun:test";
 import { runAgyDesktop } from "../stream/pipe-agy-desktop.service.ts";
-import {
-  controlLine,
-  createLineStream,
-  createSessionHarness,
-  findControlReply,
-  type SessionHarness,
-} from "./_acp-fake.ts";
-import { createFakeAgy, type FakeAgy, ROSTER_RESULT } from "./_acp-fake-connection.ts";
+import { createLineStream, createSessionHarness, findControlReply } from "./_acp-fake.ts";
 import { commandHook, INITIALIZE, settingsOf, startHooksScene, userLine } from "./_acp-hooks-scene.ts";
+import {
+  MODEL_ARG,
+  pressStop,
+  promptsOf,
+  resultsOf,
+  scriptedAgy,
+  TURN_END,
+} from "./_acp-stop-reopen-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
-import type { AcpSessionDeps, AgentAnswer, JsonRecord, TranscriptStore } from "./acp.types.ts";
-import { stringField } from "./acp-json.policy.ts";
+import type { AcpSessionDeps, JsonRecord, TranscriptStore } from "./acp.types.ts";
 
 /*
  * Stop for a message `agy` has not been given (#119), on the real translator with only its edges faked, at the last
@@ -20,39 +20,7 @@ import { stringField } from "./acp-json.policy.ts";
  * never given it; one the hook's block answered keeps no mark of the Stop, so a message sent again under its uuid runs.
  */
 
-const MODEL_ARG = "--model=claude-antigravity--gem-4-neon";
-const STOP = controlLine("stop-1", { subtype: "interrupt" });
-const TURN_END: AgentAnswer = { kind: "result", result: { stopReason: "end_turn" } };
 const BLOCKED = "Not now.";
-
-interface Outcome {
-  readonly uuid: string | undefined;
-  readonly isError: unknown;
-  readonly stopReason: string | undefined;
-}
-
-function resultsOf(emitted: readonly JsonRecord[]): readonly Outcome[] {
-  return emitted
-    .filter((line) => line.type === "result")
-    .map((line) => ({
-      uuid: stringField(line, "user_message_uuid"),
-      isError: line.is_error,
-      stopReason: stringField(line, "stop_reason"),
-    }));
-}
-
-/** The words of each prompt `agy` was given. */
-function promptsOf(agy: FakeAgy): readonly string[] {
-  return agy.calls
-    .filter((call) => call.method === "prompt")
-    .map((call) => JSON.stringify(call.params.prompt));
-}
-
-/** Desktop's Stop, read and answered. */
-async function pressStop(stdin: { push(line: JsonRecord): void }, harness: SessionHarness): Promise<void> {
-  stdin.push(STOP);
-  await waitUntil(() => findControlReply(harness.emitted, "stop-1") !== undefined, "the Stop answered");
-}
 
 /** The transcript, whose write of the message `uuid`'s own line is held, the first time, until `release`. */
 interface HeldTranscript {
@@ -92,15 +60,7 @@ function heldTranscriptOf(uuid: string): HeldTranscript {
 }
 
 test("a Stop while the message's line is written just before its prompt stops it before agy has it", async () => {
-  const agy = createFakeAgy((method): AgentAnswer => {
-    if (method === "open") {
-      return { kind: "result", result: ROSTER_RESULT };
-    }
-    if (method === "prompt") {
-      return TURN_END;
-    }
-    return { kind: "result", result: {} };
-  });
+  const agy = scriptedAgy(() => TURN_END);
   const harness = createSessionHarness({ argv: [MODEL_ARG], agy });
   const transcript = heldTranscriptOf("u-1");
   const stdin = createLineStream();

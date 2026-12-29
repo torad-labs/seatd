@@ -32,11 +32,14 @@ const CLOCK_STEP_MS = 100;
 /** Long enough for a look at the fake transcript, and short enough that no test waits on it. */
 const FAKE_READ_SETTLE_MS = 5;
 
-/** Every path is a real folder the person trusts, unless a test says otherwise. */
-const EVERY_FOLDER: AcpSessionDeps["workFolders"] = {
-  find: (path: string) => Promise.resolve(path),
-  isTrusted: () => Promise.resolve(true),
-  moveSession: (): void => undefined,
+/** Every folder is one the person trusts, and no path's real form can be read, unless a test says otherwise. */
+const EVERY_FOLDER: Pick<AcpSessionDeps, "workFolders" | "realPlaceOf"> = {
+  workFolders: {
+    find: (path: string) => Promise.resolve(path),
+    isTrusted: () => Promise.resolve(true),
+    moveSession: (): void => undefined,
+  },
+  realPlaceOf: (): undefined => undefined,
 };
 
 interface LineStream {
@@ -153,7 +156,7 @@ function createSessionHarness(options: HarnessOptions): SessionHarness {
       listed: (serverName: string) => listedByAgy(bridged, serverName),
     }),
     hooksListing: hooksListingOf([]),
-    workFolders: EVERY_FOLDER,
+    ...EVERY_FOLDER,
     agyRegistration: {
       write: (servers: readonly AcpMcpServer[]): void => {
         registrations.push(servers);
@@ -231,6 +234,32 @@ function parsedRecord(raw: string | undefined): JsonRecord | undefined {
   return undefined;
 }
 
+/** Why the message `uuid` left the queue, each time a transcript's `lines` say it did. */
+function removalReasonsIn(lines: readonly string[], uuid: string): readonly (string | undefined)[] {
+  return lines
+    .map((line) => parsedRecord(line))
+    .filter(
+      (row) => row?.type === "queue-operation" && row.operation === "remove" && row.commandUuid === uuid,
+    )
+    .map((row) => stringField(row, "reason"));
+}
+
+/** The JSON record on `line`, or a failed test. */
+function recordOf(line: string): JsonRecord {
+  const record = parsedRecord(line);
+  if (record === undefined) {
+    throw new Error("the relay line is not a JSON record");
+  }
+  return record;
+}
+
+/** What Desktop is told of each message it sent, as `state:uuid`, in order. */
+function lifecycleOf(emitted: readonly JsonRecord[]): readonly string[] {
+  return emitted
+    .filter((frame) => stringField(frame, "type") === "command_lifecycle")
+    .map((frame) => `${stringField(frame, "state")}:${stringField(frame, "command_uuid")}`);
+}
+
 function controlLine(requestId: string, request: JsonRecord): JsonRecord {
   return wireObject([
     ["type", "control_request"],
@@ -246,6 +275,9 @@ export {
   createSessionHarness,
   findControlReply,
   findMcpRequestId,
+  lifecycleOf,
   parsedRecord,
+  recordOf,
+  removalReasonsIn,
   taskRowId,
 };

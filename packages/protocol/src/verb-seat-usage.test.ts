@@ -4,8 +4,8 @@ import type { JsonObject } from "./json-value.types.ts";
 import { SEAT_USAGE_VERB } from "./verb-seat-usage.ts";
 
 /*
- * `seatUsage` on the wire (28-seat-groups.md): the seats it is asked for, and each seat's figures read from its own
- * scope, or the reason in their place. Whether a name is a seat the daemon runs is the daemon's to judge.
+ * `seatUsage` on the wire: the seats it is asked for, and each seat's figures read from its own scope, or the reason
+ * in their place. Whether a name is a seat the daemon runs is the daemon's to judge.
  */
 
 const FIGURES: JsonObject = {

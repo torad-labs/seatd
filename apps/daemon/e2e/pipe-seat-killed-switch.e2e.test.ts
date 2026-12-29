@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from "@seatd/host/_linux-tests";
 import { createCleanups } from "./_cleanups.ts";
-import { childEnvironment, LONG_TEST_TIMEOUT_MS } from "./_cli.ts";
+import { childEnvironment, LONG_TEST_TIMEOUT_MS, PIPE_ENTRY } from "./_cli.ts";
 import { unwrap } from "./_harness.ts";
 import { DESKTOP_FIRST } from "./_pipe-desktop.ts";
 import { bootPlainDaemon, type PlainDaemon, plainPlace, removePlace } from "./_plain-daemon.ts";
@@ -12,7 +12,6 @@ import { becomes, isAlive } from "./_real-daemon.ts";
  * whatever the kill did. That program has to end, even once the seat's name is another seat's.
  */
 
-const PIPE_ENTRY = Bun.fileURLToPath(new URL("../../pipe/src/main.ts", import.meta.url));
 const SEAT = "desk";
 const EXECUTABLE = "755";
 /** The seat's program: notes its pid, and when it is told to end takes a moment to, so that a kill lands meanwhile. */

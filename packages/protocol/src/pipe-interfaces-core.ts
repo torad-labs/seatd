@@ -31,7 +31,8 @@ function one(value: unknown, ...choices: string[]): boolean {
 function optional(value: unknown): boolean {
   return value === undefined || isName(value);
 }
-function names(value: unknown): boolean {
+/** A list of names, none of them twice. */
+function isUniqueNames(value: unknown): value is string[] {
   return Array.isArray(value) && value.every(isName) && new Set(value).size === value.length;
 }
 function prompt(p: Fields): boolean {
@@ -90,8 +91,8 @@ const SHAPES: Readonly<Record<keyof CorePayloads, (p: Fields) => boolean>> = {
   turnEnded: (p: Fields): boolean =>
     isName(p.turn) &&
     (p.opener === null || isName(p.opener)) &&
-    names(p.contributors) &&
-    names(p.unconfirmed) &&
+    isUniqueNames(p.contributors) &&
+    isUniqueNames(p.unconfirmed) &&
     one(p.status, "succeeded", "failed", "interrupted", "incomplete", "requeued", "lost", "replaced") &&
     ((p.status === "succeeded" && typeof p.reply === "string") ||
       (p.status !== "succeeded" && p.reply === null && optional(p.detail))),
@@ -110,7 +111,7 @@ const SHAPES: Readonly<Record<keyof CorePayloads, (p: Fields) => boolean>> = {
     optional(p.tool) &&
     optional(p.title) &&
     optional(p.callFingerprint) &&
-    (p.secretAnswers === undefined || names(p.secretAnswers)) &&
+    (p.secretAnswers === undefined || isUniqueNames(p.secretAnswers)) &&
     (p.input === undefined || (typeof p.input === "object" && p.input !== null && !Array.isArray(p.input))) &&
     (p.delegate === undefined) === (p.capability === undefined),
   promptSettled: (p: Fields): boolean =>
@@ -150,4 +151,4 @@ function isCoreFact(fact: AdapterFact): fact is CoreFact {
   return isCoreName(fact.name) && SHAPES[fact.name](fact.payload);
 }
 
-export { CORE, isCoreFact, isCoreName, isName };
+export { CORE, isCoreFact, isCoreName, isName, isUniqueNames };

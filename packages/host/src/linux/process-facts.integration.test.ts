@@ -2,50 +2,14 @@ import { describe, expect, test } from "bun:test";
 import { symlinkSync } from "node:fs";
 import { testsOn } from "../_platform-tests.ts";
 import { createRealProcessWorld } from "../_process-world.ts";
+import { startOf } from "../_start-of.ts";
 import { processFactsContract } from "../process-facts.contract.ts";
-import { type ProcessStart, parseProcessStart } from "../process-start.ts";
-import { writeOwnSelf } from "./_own-proc.ts";
+import { withProc } from "./_own-proc.ts";
 import { createLinuxProcessFacts } from "./process-facts.adapter.ts";
 
 testsOn("linux", () => {
   processFactsContract("Linux, over /proc", () => createRealProcessWorld(createLinuxProcessFacts()));
 });
-
-/** The variables that make ps print in the C locale and in UTC. */
-const LOCALE = "LC_ALL";
-const ZONE = "TZ";
-
-/** What `LC_ALL=C TZ=UTC ps -o lstart= -p <pid>` prints for a process's start, trimmed. */
-async function psStartOf(pid: number): Promise<string> {
-  const ps = Bun.spawn(["ps", "-o", "lstart=", "-p", String(pid)], {
-    env: { ...Bun.env, [LOCALE]: "C", [ZONE]: "UTC" },
-    stdout: "pipe",
-    stderr: "ignore",
-  });
-  const printed = await new Response(ps.stdout).text();
-  await ps.exited;
-  return printed.trim();
-}
-
-testsOn("linux", () => {
-  test("a start's UTC ctime form is what ps prints for the process, and its start form is itself", async () => {
-    const facts = createLinuxProcessFacts();
-    const read = facts.fact(process.pid);
-    if (read.kind !== "known") {
-      throw new Error(`this test's own process reads ${read.kind}`);
-    }
-    expect(facts.startAs(read.value.start, "utc-ctime-seconds")).toBe(await psStartOf(process.pid));
-    expect(facts.startAs(read.value.start, "start")).toBe(read.value.start);
-  });
-});
-
-function startOf(text: string): ProcessStart {
-  const start = parseProcessStart(text);
-  if (start === undefined) {
-    throw new Error(`${text} is no start`);
-  }
-  return start;
-}
 
 /*
  * What only Linux's reader can get wrong, over a /proc of files this test writes: they hold no real process, so they
@@ -70,19 +34,6 @@ const WRITTEN_TICKS = 10;
 /** A boot at Saturday, November 21, 2026, 16:20:00 UTC, and a start 153.99 s after it, both as /proc writes them. */
 const WRITTEN_BOOT_SECOND = 1_795_278_000;
 const WRITTEN_START_TICKS = startOf("15399");
-
-/** Keep the same reader as records in one private process table change. */
-async function withProc(
-  body: (root: string, facts: ReturnType<typeof createLinuxProcessFacts>) => Promise<void>,
-): Promise<void> {
-  const root = `/tmp/seatd-proc-root-${crypto.randomUUID()}`;
-  try {
-    await writeOwnSelf(root, "1 (self) S 0 1 1 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 1 0\n");
-    await body(root, createLinuxProcessFacts({ procRoot: root }));
-  } finally {
-    await Bun.spawn(["rm", "-rf", root]).exited;
-  }
-}
 
 /** A stat line for a process whose command is `command`, in state `state`, on terminal `terminal` (0: none). */
 const statLine = (
@@ -155,32 +106,20 @@ describe("a /proc of another pid namespace", () => {
 });
 
 describe("a /proc that hides other users' processes", () => {
-  test("a table that lists no pid 1 cannot say who is in a group, and the same table listing it can", async () => {
+  test("a table that lists no pid 1 cannot say who is in a group, and the same table listing it can", () =>
     // What a /proc mounted hidepid=2 shows a user: its own processes only, so a group of root's alone would read empty.
-    const root = `/tmp/seatd-proc-root-${crypto.randomUUID()}`;
-    try {
-      await writeOwnSelf(root, statLine(process.pid, { command: "self", state: "S" }));
+    withProc(async (root, facts) => {
       await Bun.write(`${root}/${SLEEPER}/stat`, statLine(SLEEPER, { command: "sleep", state: "S" }));
-      const facts = createLinuxProcessFacts({ procRoot: root });
       expect(facts.inGroup(SLEEPER).kind).toBe("unreadable");
       await Bun.write(`${root}/1/stat`, statLine(1, { command: "init", state: "S" }));
       expect(facts.inGroup(SLEEPER)).toEqual({ kind: "known", value: [SLEEPER] });
-    } finally {
-      await Bun.spawn(["rm", "-rf", root]).exited;
-    }
-  });
+    }));
 });
 
-test("a start's second is the boot's plus its whole seconds of ticks, and no readable boot dates none", async () => {
-  const root = `/tmp/seatd-proc-root-${crypto.randomUUID()}`;
-  try {
+test("a start's second is the boot's plus its whole seconds of ticks, and no readable boot dates none", () =>
+  withProc(async (root, facts) => {
     await Bun.write(`${root}/stat`, `cpu  1 2 3 4\nbtime ${WRITTEN_BOOT_SECOND}\nprocesses 9\n`);
-    await writeOwnSelf(root, "");
-    const facts = createLinuxProcessFacts({ procRoot: root });
     expect(facts.startAs(WRITTEN_START_TICKS, "utc-ctime-seconds")).toBe("Sat Nov 21 16:22:33 2026");
     const bootless = createLinuxProcessFacts({ procRoot: `${root}/self` });
     expect(bootless.startAs(WRITTEN_START_TICKS, "utc-ctime-seconds")).toBeUndefined();
-  } finally {
-    await Bun.spawn(["rm", "-rf", root]).exited;
-  }
-});
+  }));

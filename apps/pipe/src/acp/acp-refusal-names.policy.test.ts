@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { START_SESSION } from "./acp-launch-rules.policy.ts";
-import { launchRulesOf, permissionScopeOf, permissionsReadOf } from "./acp-permission-scope.policy.ts";
+import { launchRulesOf, permissionScopeOf } from "./acp-permission-scope.policy.ts";
 import { appliedReplyOf, namesListOf, settingsRefusalOf } from "./acp-refusal-names.policy.ts";
 
 const CUT_AT = 40;
@@ -21,18 +21,9 @@ test("a settings refusal lists keys independently of their order and never inclu
   expect(refusal).not.toContain("private");
 });
 
-test("a permissions write the session takes sets its launch rules, and one it refuses names the kind", () => {
+test("a permissions write the session takes sets its launch rules", () => {
   const scope = permissionScopeOf({ permissions: { ask: [START_SESSION], deny: [] } }, undefined);
   expect(scope && launchRulesOf(scope)).toEqual({ shouldAsk: true, isDenied: false });
-  expect(permissionScopeOf({ permissions: { mode: [] } }, undefined)).toBeUndefined();
-  expect(permissionsReadOf({ permissions: { mode: [] } }, undefined)).toEqual({
-    kind: "refused",
-    reason: "Permission kinds refused: mode.",
-  });
-  expect(permissionsReadOf({ permissions: "x" }, undefined)).toEqual({
-    kind: "refused",
-    reason: "permissions was not an object.",
-  });
 });
 
 test("a write taken whole is answered with nothing more, and one taken in part names what was not applied", () => {

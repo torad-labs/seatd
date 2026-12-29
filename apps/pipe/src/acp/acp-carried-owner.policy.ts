@@ -22,4 +22,5 @@ function isOwnerAsWritten(read: OwnerRead, written: FolderOwner): boolean {
   return read.kind === "owner" && ownerTextOf(read.owner) === ownerTextOf(written);
 }
 
+export type { OwnerRead };
 export { isOwnerAsWritten };

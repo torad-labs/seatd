@@ -8,7 +8,12 @@ const PEER = Bun.fileURLToPath(new URL("./_review-campaign-peer.ts", import.meta
 async function gymModule(): Promise<AuthorModule> {
   const built = await Bun.build({
     entrypoints: [Bun.fileURLToPath(new URL("../../../packages/gym/src/gym.ts", import.meta.url))],
-    external: ["@seatd/program/program", "@seatd/program/fragments", "@seatd/program/expr"],
+    external: [
+      "@seatd/program/cluster",
+      "@seatd/program/program",
+      "@seatd/program/fragments",
+      "@seatd/program/expr",
+    ],
     minify: { identifiers: true },
     format: "esm",
     target: "browser",

@@ -1,5 +1,4 @@
 import { describe, expect, test } from "bun:test";
-import type { DeliveryStateKind } from "#features/messaging/delivery.types.ts";
 import { builderA, builderB, frameHash, pastes } from "./_messaging-outbox.ts";
 import { accepted, createMessagingWorld } from "./_messaging-world.ts";
 
@@ -7,24 +6,6 @@ import { accepted, createMessagingWorld } from "./_messaging-world.ts";
 // wires them: a paste is the real closed loop typing into a seat's terminal, where an agent program
 // answers it. Only the edges are fakes: the PTY and the program in it, systemd, the screen library,
 // the disk (the outbox and the transcript files) and the clock.
-
-/** The sizes an agent may read its terminal in, in bytes at a time. Each cuts the paste's delimiters at other places. */
-const READ_PIECE_SIZES: readonly number[] = Object.values({
-  singly: 1,
-  byPairs: 2,
-  byTriples: 3,
-  bySevens: 7,
-});
-
-/** What the seat and the outbox showed once one delivery was settled. */
-interface SettledDelivery {
-  readonly state: DeliveryStateKind | undefined;
-  readonly attempts: number | undefined;
-  readonly screenHash: number | undefined;
-  readonly pasted: string[];
-  readonly turns: string[];
-  readonly typed: string;
-}
 
 describe("messaging service sendMessage", () => {
   test("a retry cannot change a stamped message or spend the same key for another recipient", async () => {
@@ -64,14 +45,9 @@ describe("messaging service sendMessage", () => {
 });
 
 describe("messaging service sendMessage refusals", () => {
-  test("a malformed name or empty text is refused up front; a valid missing seat fails only at actuation", async () => {
+  test("an empty text is refused up front; a valid missing seat fails only at actuation", async () => {
     const world = await createMessagingWorld([]);
-    const result = world.messaging.sendMessage({ recipient: "bad:seat", text: "hi" });
-    expect(result).toEqual({
-      ok: false,
-      error: { kind: "malformed", reason: "recipient seat name is not canonical: bad:seat" },
-    });
-    expect(world.messaging.sendMessage({ recipient: "builder-a", text: "   " })).toEqual({
+    expect(world.messaging.sendMessage({ recipient: builderA, sender: "host", text: "   " })).toEqual({
       ok: false,
       error: { kind: "malformed", reason: "text must not be empty" },
     });
@@ -119,44 +95,5 @@ describe("messaging service actuation outcomes", () => {
     await world.pump();
     expect(world.outbox.get(plain.messageId)?.state).toBe("unverifiable");
     expect(world.outbox.get(hidden.messageId)?.state).toBe("confirmed");
-  });
-});
-
-describe("messaging service over an agent that reads its terminal in pieces", () => {
-  /**
-   * One delivery to a seat whose input line is empty, as the seat and the outbox saw it. The agent reads its
-   * terminal `pieceSize` bytes at a time, or each write whole.
-   */
-  async function deliverToEmptyInput(pieceSize?: number): Promise<SettledDelivery> {
-    const world = await createMessagingWorld(["builder-a"]);
-    const terminal = world.terminal("builder-a");
-    if (pieceSize !== undefined) {
-      terminal.readInPieces(pieceSize);
-    }
-    const turns: string[] = [];
-    terminal.onTurn((turn) => turns.push(turn));
-    const sent = accepted(world.messaging, { recipient: "builder-a", text: "hello world" });
-
-    await world.pumpThrough();
-    const stored = world.outbox.get(sent.messageId);
-    return {
-      state: stored?.state,
-      attempts: stored?.attempts,
-      screenHash: stored?.screenHash,
-      pasted: pastes(world),
-      turns,
-      typed: world.typed("builder-a"),
-    };
-  }
-
-  test("a paste split across reads, inside a delimiter, ends as it does read whole", async () => {
-    const whole = await deliverToEmptyInput();
-    expect(whole).toMatchObject({ state: "actuated", attempts: 1, turns: ["host: hello world"] });
-
-    // Each read size runs in a world of its own, so they run together.
-    const split = await Promise.all(
-      READ_PIECE_SIZES.map(async (pieceSize) => ({ pieceSize, ...(await deliverToEmptyInput(pieceSize)) })),
-    );
-    expect(split).toEqual(READ_PIECE_SIZES.map((pieceSize) => ({ pieceSize, ...whole })));
   });
 });

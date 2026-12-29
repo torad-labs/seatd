@@ -259,7 +259,6 @@ export type {
   ProgramMonitor,
   ProgramObjective,
   ProgramPlan,
-  ReactionPlan,
   ReactionRule,
   RealmPolicy,
   Reducer,

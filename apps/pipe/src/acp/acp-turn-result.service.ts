@@ -1,5 +1,5 @@
+import { messageOf } from "@seatd/protocol/thrown-error";
 import type { TurnEnd } from "./acp.types.ts";
-import { describeError } from "./acp-error.policy.ts";
 import { resultFrame } from "./acp-frames.policy.ts";
 import type { DrawerState } from "./acp-turn-drawer.types.ts";
 import { queueRawTranscriptLine } from "./acp-turn-transcript.service.ts";
@@ -38,7 +38,7 @@ function tellResult(state: DrawerState, end: TurnEnd): void {
       }),
       { isRequired: true },
     ).catch((cause: unknown): void => {
-      state.deps.log?.(`seatd-pipe: failed turn record could not be written: ${describeError(cause)}`);
+      state.deps.log?.(`seatd-pipe: failed turn record could not be written: ${messageOf(cause)}`);
     });
   }
   state.deps.writeLine(resultFrame(state.frameContext, end));

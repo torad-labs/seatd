@@ -6,12 +6,11 @@ import {
   createFollowScene as sceneWith,
 } from "./_pipe-start-follow-scene.ts";
 import { ASKER, CHILD, NEON, OPUS } from "./_pipe-start-scene.ts";
-import { wireOf } from "./_pipe-start-wire.ts";
 import { recordNameOf } from "./pipe-start-intent.policy.ts";
 
 /*
- * What the launcher of a session that started another does once that session's launcher says what it started on
- * (32-pipe-seats.md section 2.1): it reads the claim once and has Desktop record the model and effort, over a
+ * What the launcher of a session that started another does once that session's launcher says what
+ * it started on: it reads the claim once and has Desktop record the model and effort, over a
  * Desktop that is a fake at the edge here.
  */
 
@@ -32,7 +31,7 @@ test("another session's mark does not end the wait; an arriving claim records mo
     {
       serverName: "ccd_session_mgmt",
       tool: "set_session_model",
-      args: wireOf([
+      args: Object.fromEntries([
         ["session_id", CHILD],
         ["model", NEON],
       ]),
@@ -40,7 +39,7 @@ test("another session's mark does not end the wait; an arriving claim records mo
     {
       serverName: "ccd_session_mgmt",
       tool: "set_session_effort",
-      args: wireOf([
+      args: Object.fromEntries([
         ["session_id", CHILD],
         ["effort", "low"],
       ]),
@@ -111,7 +110,7 @@ test("the watch records existing and arriving claims once, leaving later claims 
     {
       serverName: "ccd_session_mgmt",
       tool: "set_session_model",
-      args: wireOf([
+      args: Object.fromEntries([
         ["session_id", OTHER_CHILD],
         ["model", NEON],
       ]),
@@ -119,7 +118,7 @@ test("the watch records existing and arriving claims once, leaving later claims 
     {
       serverName: "ccd_session_mgmt",
       tool: "set_session_model",
-      args: wireOf([
+      args: Object.fromEntries([
         ["session_id", CHILD],
         ["model", OPUS],
       ]),
@@ -137,7 +136,7 @@ test("the watch records existing and arriving claims once, leaving later claims 
 });
 
 test("a timed-out wait cannot consume another asker's claim or return a sibling's result", async () => {
-  const scene = sceneWith({ isSleepless: true, claimWaitMs: 600 });
+  const scene = sceneWith({ isSleepless: true });
   expect(await scene.follow.outcomeOf(CHILD)).toBeUndefined();
   expect(scene.calls).toEqual([]);
   const name = leaveClaim(scene.store, { asker: OTHER_ASKER, child: OTHER_CHILD });
@@ -155,7 +154,7 @@ test("a timed-out wait cannot consume another asker's claim or return a sibling'
 });
 
 test("a record that is no claim is left where it is and never recorded", async () => {
-  const scene = sceneWith({ isSleepless: true, claimWaitMs: 300 });
+  const scene = sceneWith({ isSleepless: true });
   const name = recordNameOf("claim", ASKER, CHILD);
   scene.store.write(name, "not json");
 

@@ -1,4 +1,4 @@
-import type { JsonObject, JsonValue } from "@seatd/protocol/json-value.types";
+import type { JsonValue } from "@seatd/protocol/json-value.types";
 import {
   type PipeControlQuestionAnnotation,
   parseAnnotations,
@@ -193,27 +193,11 @@ function pipeControlFailureStatus(isVerbAdvertised: boolean): "unsupported" | "r
 type PipeControlAnsweredStatus = "unsupported" | "not-pending" | "uncertain";
 
 /** The `error` a status the daemon answered with is printed as: a code, as every other `error` is. */
-function pipeControlErrorCode(
-  status: PipeControlAnsweredStatus,
-): "UNSUPPORTED" | "NOT_PENDING" | "UNCERTAIN" {
-  if (status === "not-pending") {
-    return "NOT_PENDING";
-  }
-  if (status === "uncertain") {
-    return "UNCERTAIN";
-  }
-  return "UNSUPPORTED";
-}
-
-function jsonOutputLine(payload: JsonObject): string {
-  return JSON.stringify(payload);
-}
-
-export type {
-  AnswerCommand,
-  PipeControlAnsweredStatus,
-  PipeControlCommand,
-  SetEffortCommand,
-  SetModelCommand,
+const PIPE_CONTROL_ERROR_CODES: Readonly<Record<PipeControlAnsweredStatus, string>> = {
+  unsupported: "UNSUPPORTED",
+  "not-pending": "NOT_PENDING",
+  uncertain: "UNCERTAIN",
 };
-export { buildPipeControlCommand, jsonOutputLine, pipeControlErrorCode, pipeControlFailureStatus };
+
+export type { PipeControlAnsweredStatus, PipeControlCommand };
+export { buildPipeControlCommand, PIPE_CONTROL_ERROR_CODES, pipeControlFailureStatus };

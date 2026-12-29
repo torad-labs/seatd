@@ -8,7 +8,7 @@ import {
 } from "@seatd/program/reactions";
 import type { PlainDaemon } from "../../daemon/e2e/_plain-daemon.ts";
 import { Batches } from "../src/adapters/sqlite/batches.sqlite.ts";
-import { reactions } from "../src/adapters/sqlite/reactions.sqlite.ts";
+import { ReactionStore } from "../src/adapters/sqlite/reactions.sqlite.ts";
 import { WorkflowStore } from "../src/adapters/sqlite/workflows.sqlite.ts";
 import { changed } from "../src/run/endpoint-wait.adapter.ts";
 import { snapshot } from "./_program-session.ts";
@@ -227,7 +227,7 @@ function matchingRun(store: WorkflowStore, id: string, target: string, isBatch: 
     }
     ({ run } = slot);
   }
-  const journal = reactions(store);
+  const journal = new ReactionStore(store);
   if (!journal.list().includes(run)) {
     return;
   }

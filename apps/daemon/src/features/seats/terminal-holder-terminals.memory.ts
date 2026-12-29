@@ -19,8 +19,8 @@ import {
 } from "./terminal-holder-replay.memory.ts";
 
 /*
- * The terminals the memory holder holds, and the one controller it answers (docs/architecture.md
- * section 4): each terminal's process, what it read, how it ends, and what the controller hears of it.
+ * The terminals the memory holder holds, and the one controller it answers: each terminal's process, what it read, how
+ * it ends, and what the controller hears of it.
  */
 
 /** The exit a process gets when its terminal closes under it, as a real terminal's hang-up gives. */

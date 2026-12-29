@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { formatPrincipal, hasHostRights, parsePrincipal, parseRoleName } from "./principal.ts";
 
 // The principal strings tokens map to, from legacy server/auth/PrincipalGuard.kt:63-93, with the
-// fixed gym and orchestrator kinds replaced by configured roles (17-evaluation-layer.md section 2).
+// fixed gym and orchestrator kinds replaced by configured roles.
 const rows: readonly { readonly name: string; readonly raw: string; readonly expected: unknown }[] = [
   { name: "host", raw: "host", expected: { ok: true, value: { kind: "host" } } },
   { name: "the gym role", raw: "gym", expected: { ok: true, value: { kind: "role", role: "gym" } } },

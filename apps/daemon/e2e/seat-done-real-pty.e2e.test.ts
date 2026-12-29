@@ -1,6 +1,10 @@
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "@seatd/host/_seated-tests";
-import { SEATD_ENTRY } from "./_cli.ts";
-import { envOf, type RichRun, type RichWorld, richWorld } from "./_rich-cli.ts";
+import { isJsonObjectValue } from "@seatd/protocol/field-readers";
+import type { JsonObject } from "@seatd/protocol/json-value.types";
+import { envOf } from "../../cli/src/style/_env-of.ts";
+import { EXIT_FAILED, SEATD_ENTRY } from "./_cli.ts";
+import { textFieldOf } from "./_json-reading.ts";
+import { type RichRun, type RichWorld, richWorld } from "./_rich-cli.ts";
 
 /*
  * The path a real agent takes: a private daemon run from this checkout as its own process, at a cap of one seat, whose
@@ -14,7 +18,6 @@ setDefaultTimeout(TEST_TIMEOUT_MS);
 const FIRST = "builder-a";
 const SECOND = "reviewer-b";
 const RESULT = "all checks passed: 42 files, 0 findings; report at out/report.md";
-const EXIT_REFUSED = 4;
 const POLL_MS = 100;
 /**
  * The longest a stopped seat may hold its slot: the Done's 2 s grace before its stop, the scope's 8 s stop timeout,
@@ -52,12 +55,8 @@ function finishingScript(go: string, out: string): string {
   ].join("\n");
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
 /** The parsed envelope of a `--json` run. */
-function envelopeOf(run: RichRun): Record<string, unknown> {
+function envelopeOf(run: RichRun): JsonObject {
   return JSON.parse(run.out.trim().split("\n").at(-1) ?? "null");
 }
 
@@ -68,7 +67,7 @@ function envelopeOf(run: RichRun): Record<string, unknown> {
 async function json(args: readonly string[]): Promise<Record<string, unknown>> {
   const run = await world.pipe(["--json", ...args]);
   const envelope = envelopeOf(run);
-  if (run.code !== 0 || envelope.ok !== true || !isRecord(envelope.result)) {
+  if (run.code !== 0 || envelope.ok !== true || !isJsonObjectValue(envelope.result)) {
     throw new Error(`seatd --json ${args.join(" ")} failed (${run.code}): ${run.out} ${run.err}`);
   }
   return envelope.result;
@@ -103,10 +102,13 @@ async function startWhenFree(seat: string): Promise<Record<string, unknown>> {
   for (;;) {
     const run = await world.pipe(["--json", "start", seat]);
     const envelope = envelopeOf(run);
-    if (run.code === 0 && envelope.ok === true && isRecord(envelope.result)) {
+    if (run.code === 0 && envelope.ok === true && isJsonObjectValue(envelope.result)) {
       return envelope.result;
     }
-    if (!String(envelope.reason).includes("SEAT_CAPACITY_EXHAUSTED") || Date.now() > deadline) {
+    if (
+      textFieldOf(envelope, "reason")?.includes("SEAT_CAPACITY_EXHAUSTED") !== true ||
+      Date.now() > deadline
+    ) {
       throw new Error(`start ${seat} failed (${run.code}): ${run.out} ${run.err}`);
     }
     await Bun.sleep(POLL_MS);
@@ -123,8 +125,8 @@ async function startFirstAtCapacity(): Promise<string> {
   const first = await json(["start", FIRST]);
   expect(first.episode).toMatch(SEAT_EPISODE);
   const refused = await world.pipe(["--json", "start", SECOND]);
-  expect(refused.code).toBe(EXIT_REFUSED);
-  expect(String(envelopeOf(refused).reason)).toContain("SEAT_CAPACITY_EXHAUSTED");
+  expect(refused.code).toBe(EXIT_FAILED);
+  expect(textFieldOf(envelopeOf(refused), "reason")).toContain("SEAT_CAPACITY_EXHAUSTED");
   expect(await json(["result", FIRST])).toMatchObject({ state: "running", episode: first.episode });
   return String(first.episode);
 }

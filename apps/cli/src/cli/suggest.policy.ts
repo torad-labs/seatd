@@ -1,4 +1,4 @@
-import { allCommandNames, canonicalNameOf, resolveCommandName } from "./command-alias.policy.ts";
+import { ALL_COMMAND_NAMES, canonicalNameOf, resolveCommandName } from "./command-alias.policy.ts";
 import { COMMAND_SPECS, type CommandName } from "./command-spec.policy.ts";
 import { HELP_FAMILY_NAMES } from "./help-family.policy.ts";
 import { GENERAL_OPTIONS } from "./usage.policy.ts";
@@ -6,7 +6,7 @@ import { GENERAL_OPTIONS } from "./usage.policy.ts";
 const MAX_EDIT_DISTANCE = 3;
 const CHARS_PER_EDIT = 3;
 
-const COMMAND_NAMES: readonly string[] = [...allCommandNames(), "help", ...HELP_FAMILY_NAMES];
+const COMMAND_NAMES: readonly string[] = [...ALL_COMMAND_NAMES, "help", ...HELP_FAMILY_NAMES];
 const GLOBAL_FLAGS: readonly string[] = GENERAL_OPTIONS.flatMap(([synopsis]) =>
   synopsis.split(", ").map((option) => option.split(" ", 1)[0] ?? option),
 );

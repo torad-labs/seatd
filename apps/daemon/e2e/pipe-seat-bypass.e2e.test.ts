@@ -1,25 +1,23 @@
 import { afterEach, expect, test } from "@seatd/host/_seated-tests";
-import { awaitValue } from "./_awaits.ts";
 import {
   bootWithWorkDir,
-  type CliRun,
   childEnvironment,
   jsonOf,
   LONG_TEST_TIMEOUT_MS,
+  PIPE_ENTRY,
   seatd,
 } from "./_cli.ts";
 import { createFleetWorld, type FleetDaemon } from "./_fleet.ts";
 import { scriptOf } from "./_harness.ts";
 
 /*
- * The one-shot bypass a session's first launch runs with (32-pipe-seats.md section 3): `seatd
- * bypassOnFirstLaunch` records the fact, and the launcher of the first `seatd-pipe` run that matches the
- * session appends `--permission-mode bypassPermissions` to the program's argv — exactly once, never to
- * another session's launch, and never again after it. The stand-in writes the argv it was started with,
- * so the test reads what the program itself received.
+ * The one-shot bypass a session's first launch runs with: `seatd bypassOnFirstLaunch` records the fact,
+ * and the launcher of the first `seatd-pipe` run that matches the session appends `--permission-mode
+ * bypassPermissions` to the program's argv — exactly once, never to another session's launch, and never
+ * again after it. The stand-in writes the argv it was started with, so the test reads what the program
+ * itself received.
  */
 
-const PIPE_ENTRY = Bun.fileURLToPath(new URL("../../pipe/src/main.ts", import.meta.url));
 const STAND_IN = Bun.fileURLToPath(new URL("./_pipe-argv.ts", import.meta.url));
 /** Claude Desktop's id for the Code session the test plays, and the id a `--resume` names. */
 const DESKTOP_SESSION = "local_2c9c7404-6835-4311-8fff-b11ab2550f7c";
@@ -59,32 +57,16 @@ async function launchedArgv(input: {
   );
   const [exitCode] = await Promise.all([launcher.exited, new Response(launcher.stderr).text()]);
   expect(exitCode).toBe(0);
-  const written = await awaitValue(
-    daemon,
-    async (): Promise<Started | undefined> => {
-      const file = Bun.file(out);
-      if (!(await file.exists())) {
-        return undefined;
-      }
-      const parsed: Started = JSON.parse(await file.text());
-      return parsed;
-    },
-    { what: `the argv ${seat}'s program was started with` },
-  );
-  return written;
-}
-
-/** Records the fact through the CLI, as seatd's own interface takes it, and says whether the daemon took it. */
-async function recorded(daemon: FleetDaemon, session: string): Promise<CliRun> {
-  return await seatd(daemon, ["--json", "bypassOnFirstLaunch", session]);
+  return JSON.parse(await Bun.file(out).text());
 }
 
 test(
   "Desktop and --resume consume only their own pending bypass once; an unrelated launch gets neither",
   async () => {
     const { daemon, workDir } = await bootWithWorkDir(world, { scriptFor: scriptOf([]), execPolicy: "any" });
-    expect(jsonOf(await recorded(daemon, DESKTOP_SESSION)).ok).toBe(true);
-    expect(jsonOf(await recorded(daemon, CODE_SESSION)).ok).toBe(true);
+    for (const session of [DESKTOP_SESSION, CODE_SESSION]) {
+      expect(jsonOf(await seatd(daemon, ["--json", "bypassOnFirstLaunch", session])).ok).toBe(true);
+    }
     const args = ["--output-format", "stream-json"];
     const other = await launchedArgv({
       daemon,

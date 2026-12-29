@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { compileReactions, type EvidencePort } from "@seatd/program/reactions";
+import { parseSignalSubscription } from "@seatd/signals";
 import { MemorySignalStore } from "@seatd/signals/memory";
-import { parseSignalSubscription } from "@seatd/signals/rules";
 import { SignalSubscriber } from "@seatd/signals/subscriber";
 import type {
   AllocationQuery,
@@ -13,7 +13,7 @@ import type {
 } from "@seatd/signals/types";
 import { replayDirectory } from "../adapters/host-files/program-files.adapter.ts";
 import { verifiedPlan } from "../adapters/sqlite/_verified-plan.ts";
-import { reactions } from "../adapters/sqlite/reactions.sqlite.ts";
+import { ReactionStore } from "../adapters/sqlite/reactions.sqlite.ts";
 import { Taps } from "../adapters/sqlite/taps.sqlite.ts";
 import { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
 import type { Observation } from "../run/evidence.policy.ts";
@@ -109,7 +109,7 @@ test("either arrival order survives restart after head 13 with one accepted suit
     const path = `${dir.path}/heads.sqlite`;
     {
       using db = new WorkflowStore(path);
-      const journal = reactions(db);
+      const journal = new ReactionStore(db);
       journal.admit({ ...program([currentHead, suite]), version }, 1);
       new Taps(db).submit({ action: "subscribe", id: run, profile }, "host");
       for (const entry of arrivals) {
@@ -123,7 +123,7 @@ test("either arrival order survives restart after head 13 with one accepted suit
       ]);
     }
     using db = new WorkflowStore(path);
-    const journal = reactions(db);
+    const journal = new ReactionStore(db);
     const reader = results(db);
     await reader.catchUp(address);
     expect(reader.allocations(query).changes).toHaveLength(0);
@@ -161,7 +161,7 @@ test("either arrival order survives restart after head 13 with one accepted suit
 
 test("a suite without head 13 expires at the evidence deadline and earns no label", async () => {
   using db = new WorkflowStore(":memory:");
-  const journal = reactions(db);
+  const journal = new ReactionStore(db);
   journal.admit({ ...program([currentHead, suite]), version }, 1);
   new Taps(db).submit({ action: "subscribe", id: run, profile }, "host");
   journal.capture(run, checked);
@@ -193,7 +193,7 @@ test("all source interleavings respect both causality and strict stream order", 
     [head, tail, unlock],
   ]) {
     using db = new WorkflowStore(":memory:");
-    const journal = reactions(db);
+    const journal = new ReactionStore(db);
     journal.admit(program([gate, first, second]), 1);
     for (const delivery of arrivals) {
       journal.capture(run, delivery);
@@ -215,7 +215,7 @@ test("blocked ingress and independent projection lag survive a lost acknowledgem
   const path = `${dir.path}/streams.sqlite`;
   {
     using db = new WorkflowStore(path);
-    const writer = reactions(db);
+    const writer = new ReactionStore(db);
     writer.admit(program([gate, first, second]), 1);
     writer.capture(run, head);
     writer.capture(run, tail);
@@ -225,8 +225,8 @@ test("blocked ingress and independent projection lag survive a lost acknowledgem
   }
   using db = new WorkflowStore(path);
   using peer = new WorkflowStore(path);
-  const journal = reactions(db);
-  const other = reactions(peer);
+  const journal = new ReactionStore(db);
+  const other = new ReactionStore(peer);
   other.capture(run, head);
   expect(journal.cursors(run).sources).toEqual([
     { producer: "sensor", generation: 1, received: 2, consumed: 0 },
@@ -251,7 +251,7 @@ test("blocked ingress and independent projection lag survive a lost acknowledgem
 
 test("gaps, reused positions and changed payloads never advance a source", () => {
   using db = new WorkflowStore(":memory:");
-  const journal = reactions(db);
+  const journal = new ReactionStore(db);
   journal.admit(program([gate, first, second]), 1);
   expect(() => journal.capture(run, tail)).toThrow("gap");
   journal.capture(run, head);
@@ -264,7 +264,7 @@ test("gaps, reused positions and changed payloads never advance a source", () =>
 
 test("a full blocked source leaves room for its predecessor and regains credit only on consumption", () => {
   using db = new WorkflowStore(":memory:");
-  const journal = reactions(db);
+  const journal = new ReactionStore(db);
   const rest = Array.from({ length: 7 }, (_, index) => ({ ...second, id: `slotId${index}` }));
   journal.admit(program([gate, first, ...rest, second]), 1);
   journal.capture(run, head);

@@ -1,17 +1,18 @@
 import { afterAll, expect, test } from "bun:test";
 import { replacePrivateFileSync } from "../adapters/host-files/replace-file.adapter.ts";
-import { LAUNCHER, NO_ONE, OTHER_LAUNCHER } from "./_acp-carried-fixtures.ts";
+import { ASKED, OTHER_ROW, ROW, SESSION, SWEEPS, UNRELATED } from "./_acp-carried-fixtures.ts";
 import {
   type CarriedWorld,
   inCarriedWorld,
+  nameOf,
   namesUnder,
+  rowsOf,
+  run,
   type Translator,
   taken,
 } from "./_acp-carried-scene.ts";
 import { isProcessRunning } from "./_acp-launch-witness-scene.ts";
 import { endOwned, waitFor } from "./_acp-owned-processes.ts";
-import type { AskedSession } from "./acp-carried-launches.policy.ts";
-import type { FolderSession } from "./acp-carried-records.policy.ts";
 import type { LaunchWitness } from "./acp-launch-witness.adapter.ts";
 
 /*
@@ -24,35 +25,12 @@ import type { LaunchWitness } from "./acp-launch-witness.adapter.ts";
 
 afterAll(endOwned);
 
-const ROW = "acp-task-00000000-0000-4000-8000-000000000001";
-const OTHER_ROW = "acp-task-00000000-0000-4000-8000-000000000002";
-const SESSION: FolderSession = { id: "session-a", launcher: LAUNCHER };
-const UNRELATED: FolderSession = { id: "session-z", launcher: OTHER_LAUNCHER };
-/** It resumes the session, started by a launcher the host answered for: a resume under none takes nothing. */
-const RESUMES: AskedSession = { ...NO_ONE, resumeId: SESSION.id, launcher: LAUNCHER };
-const SWEEPS: AskedSession = { ...NO_ONE, resumeId: UNRELATED.id, launcher: OTHER_LAUNCHER };
-/** More folders than one start sweeps (`FOLDERS_SWEPT`). */
+/** More folders than one start sweeps (`SWEEP.folders`). */
 const MANY = 70;
 /** How many digits end a row's id. */
 const ROW_DIGITS = 12;
 /** One byte more than a record of the folder can be. */
 const TOO_LARGE = 4097;
-
-function rowsOf(translator: Translator): readonly string[] {
-  return translator.witnesses.carried.rows().map((row) => row.rowId);
-}
-
-/** The name of a witness's folder under the world's root of folders. */
-function nameOf(world: CarriedWorld, witness: LaunchWitness): string {
-  return witness.dir.slice(world.folders.length + 1);
-}
-
-function run(argv: readonly string[]): void {
-  const made = Bun.spawnSync([...argv], { stdout: "ignore", stderr: "pipe" });
-  if (made.exitCode !== 0) {
-    throw new Error(`${argv.join(" ")}: ${made.stderr.toString().trim()}`);
-  }
-}
 
 /** Waits until a sweep of `sweeper`'s has removed the folder, starting one again until it has. */
 async function sweptAway(
@@ -88,7 +66,7 @@ test("a folder nobody holds is swept once every command it records is verified g
     expect(await Bun.file(`${live.dir}/rows/${OTHER_ROW}.json`).exists()).toBe(true);
     expect(isProcessRunning(shell.pid)).toBe(true);
     const resumed = world.translator({ session: SESSION });
-    await taken(resumed, RESUMES, OTHER_ROW);
+    await taken(resumed, ASKED, OTHER_ROW);
     expect(rowsOf(resumed)).toEqual([OTHER_ROW]);
   });
 });
@@ -134,18 +112,17 @@ interface Obstruction {
 const UNREADABLE: readonly Obstruction[] = [
   {
     label: "a row record that is a pipe nobody writes to",
-    spoil: (dir: string): void => run(["mkfifo", "-m", "600", `${dir}/rows/${OTHER_ROW}.json`]),
+    spoil: (dir: string): void => run("mkfifo", "-m", "600", `${dir}/rows/${OTHER_ROW}.json`),
     mend: `rows/${OTHER_ROW}.json`,
   },
   {
     label: "a row record that is a link to a record elsewhere",
-    spoil: (dir: string): void =>
-      run(["ln", "-s", `${dir}/rows/${ROW}.json`, `${dir}/rows/${OTHER_ROW}.json`]),
+    spoil: (dir: string): void => run("ln", "-s", `${dir}/rows/${ROW}.json`, `${dir}/rows/${OTHER_ROW}.json`),
     mend: `rows/${OTHER_ROW}.json`,
   },
   {
     label: "a row record others may read",
-    spoil: (dir: string): void => run(["chmod", "644", `${dir}/rows/${ROW}.json`]),
+    spoil: (dir: string): void => run("chmod", "644", `${dir}/rows/${ROW}.json`),
     mend: `rows/${ROW}.json`,
   },
   {
@@ -167,7 +144,7 @@ const UNREADABLE: readonly Obstruction[] = [
   {
     label: "a launch record that is a link",
     spoil: (dir: string): void =>
-      run(["ln", "-s", `${dir}/owner.json`, `${dir}/launches/00000000-0000-4000-8000-00000000000f`]),
+      run("ln", "-s", `${dir}/owner.json`, `${dir}/launches/00000000-0000-4000-8000-00000000000f`),
     mend: "launches/00000000-0000-4000-8000-00000000000f",
   },
   {
@@ -191,7 +168,7 @@ test("any unsafe or unreadable record preserves its folder intact until that rec
       expect(await Bun.file(`${witness.dir}/rows/${ROW}.json`).exists(), label).toBe(true);
       expect(await namesUnder(witness.dir), label).toEqual(before);
       // It was that record alone that kept the folder.
-      run(["rm", "-f", "--", `${witness.dir}/${mend}`]);
+      run("rm", "-f", "--", `${witness.dir}/${mend}`);
       await sweptAway(other, witness, `folder swept after removing ${label}`);
       expect(await Bun.file(`${witness.dir}/rows/${ROW}.json`).exists(), label).toBe(false);
     }
@@ -205,7 +182,7 @@ interface InvalidOwner {
 }
 
 const INVALID_OWNERS: readonly InvalidOwner[] = [
-  { label: "no record at all", spoil: (dir: string): void => run(["rm", "--", `${dir}/owner.json`]) },
+  { label: "no record at all", spoil: (dir: string): void => run("rm", "--", `${dir}/owner.json`) },
   {
     label: "a partial record",
     spoil: (dir: string, owner: string): void =>
@@ -219,20 +196,20 @@ const INVALID_OWNERS: readonly InvalidOwner[] = [
   {
     label: "a link to an owner record elsewhere",
     spoil: (dir: string): void => {
-      run(["mv", `${dir}/owner.json`, `${dir}/owner.real`]);
-      run(["ln", "-s", `${dir}/owner.real`, `${dir}/owner.json`]);
+      run("mv", `${dir}/owner.json`, `${dir}/owner.real`);
+      run("ln", "-s", `${dir}/owner.real`, `${dir}/owner.json`);
     },
   },
   {
     label: "a pipe nobody writes to",
     spoil: (dir: string): void => {
-      run(["rm", "-f", "--", `${dir}/owner.json`]);
-      run(["mkfifo", "-m", "600", `${dir}/owner.json`]);
+      run("rm", "-f", "--", `${dir}/owner.json`);
+      run("mkfifo", "-m", "600", `${dir}/owner.json`);
     },
   },
   {
     label: "a record others may write",
-    spoil: (dir: string): void => run(["chmod", "666", `${dir}/owner.json`]),
+    spoil: (dir: string): void => run("chmod", "666", `${dir}/owner.json`),
   },
 ];
 
@@ -246,13 +223,13 @@ test("a missing, partial, older or non-private owner record blocks both takeover
     for (const { label, spoil } of INVALID_OWNERS) {
       spoil(witness.dir, original);
       const before = await namesUnder(witness.dir);
-      await next.witnesses.takeOver(RESUMES).swept;
+      await next.witnesses.takeOver(ASKED).swept;
       await other.witnesses.takeOver(SWEEPS).swept;
       expect(rowsOf(next), label).toEqual([]);
       // Its row is recorded where nothing says whose the folder is: never "no such task", and never anybody's.
       expect(await next.witnesses.carried.whereIs(ROW), label).toBe("unversioned");
       expect(await namesUnder(witness.dir), label).toEqual(before);
-      run(["rm", "-f", "--", path, `${witness.dir}/owner.real`]);
+      run("rm", "-f", "--", path, `${witness.dir}/owner.real`);
       replacePrivateFileSync(path, original);
     }
     await sweptAway(other, witness);
@@ -278,7 +255,7 @@ test("more folders that cannot be swept than one start looks at, nobody's and un
     held.witnesses.closeAll();
     // As another build, or a translator that died while making them, left them: no owner record this build reads.
     for (let index = 0; index < MANY; index += 1) {
-      run(["mkdir", "-m", "700", `${world.folders}/seatd-pipe-launches-${crypto.randomUUID()}`]);
+      run("mkdir", "-m", "700", `${world.folders}/seatd-pipe-launches-${crypto.randomUUID()}`);
     }
     const witness = await sweepable(world);
     const other = world.translator({ session: UNRELATED });

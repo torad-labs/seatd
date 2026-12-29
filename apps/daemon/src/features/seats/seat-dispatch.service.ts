@@ -1,12 +1,17 @@
 import { CANONICAL_GRID_SIZE, replayEndSize } from "#kernel/grid-size.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import type { SeatEffect, SeatLifecycleEvent, SeatRecord, SeatState, SeatTransition } from "./seat.types.ts";
-import { isCurrent, isLedByDaemon, type SeatCore, type SeatGeneration } from "./seat-core.service.ts";
+import {
+  cancelStopTimer,
+  isCurrent,
+  isLedByDaemon,
+  type SeatCore,
+  type SeatGeneration,
+} from "./seat-core.service.ts";
 import {
   closeKeptScreen,
   closeOutputLog,
   closeScreen,
-  extendEpisode,
   killLeader,
   openEpisode,
   publishExit,
@@ -23,12 +28,6 @@ import { notifyStateWaiters } from "./seat-state-waiters.service.ts";
 
 /** The newest settled natural exits kept for `list` and `alive` (`pty/Lifecycle.kt:1073-1079`). */
 const MAX_EXITED_TOMBSTONES = 64;
-
-/** The two states a seat passes between when one event moves it. */
-interface StateChange {
-  readonly from: SeatState["kind"];
-  readonly to: SeatState["kind"];
-}
 
 /**
  * Opens the seat's screen: a new one at the grid its spawn asked for, or for an adopted seat the one rebuilt from the replay the terminal
@@ -111,9 +110,6 @@ function runRecordKeepingEffect(
     case "restoreScreen":
       openSeatScreen(generation);
       return;
-    case "extendEpisode":
-      extendEpisode(generation, record);
-      return;
     case "stopScope":
       runtime.pendingStop = runScopeStop(generation, { stop: effect, onEvent: dispatchToSeat(generation) });
       return;
@@ -159,23 +155,11 @@ function runEffect(generation: SeatGeneration, record: SeatRecord, effect: SeatE
  * still on the clock. A stuck seat keeps its name and slot, never its PTY.
  */
 function releaseProcess(generation: SeatGeneration): void {
-  const { runtime } = generation;
-  if (runtime.stopTimer !== undefined) {
-    generation.core.deps.clock.clearTimer(runtime.stopTimer);
-    runtime.stopTimer = undefined;
-  }
+  const { core, runtime } = generation;
+  cancelStopTimer(core, runtime);
   // The process wrote its last byte, so its log holds everything it will.
   closeOutputLog(generation);
   runtime.process?.[Symbol.dispose]();
-}
-
-/** Reaps a settled exit the bounded tombstones pushed out, if it is still settled. */
-function reapStaleTombstone(core: SeatCore, seat: SeatName): void {
-  const stale = core.deps.registry.get(seat);
-  const staleRuntime = core.runtimes.get(seat);
-  if (stale?.state.kind === "settled" && staleRuntime !== undefined) {
-    dispatch({ core, seat: stale.seat, runtime: staleRuntime }, { kind: "reaped" });
-  }
 }
 
 /** Reaps a settled seat when nothing more will be asked of it, or keeps it as a bounded tombstone. */
@@ -194,7 +178,7 @@ function afterSettled(generation: SeatGeneration, record: SeatRecord): void {
       return;
     }
     core.tombstones.delete(oldest);
-    reapStaleTombstone(core, oldest);
+    reapSettled(core, oldest);
   }
 }
 
@@ -220,9 +204,15 @@ function runTransitionEffects(
   return record;
 }
 
+/** A transition the registry now holds, and the phase it moved the seat from. */
+interface Committed {
+  readonly record: SeatRecord;
+  readonly from: SeatState["kind"];
+}
+
 /** What follows a state change: the process of a seat that ended is released, and waiters hear of it. */
-function afterStateChange(generation: SeatGeneration, record: SeatRecord, change: StateChange): void {
-  if (change.from === change.to) {
+function afterStateChange(generation: SeatGeneration, { record, from }: Committed): void {
+  if (record.state.kind === from) {
     return;
   }
   if (record.state.kind === "settled" || record.state.kind === "stuck") {
@@ -232,19 +222,13 @@ function afterStateChange(generation: SeatGeneration, record: SeatRecord, change
       generation.core.deps.isolation?.ended(identity.resourceId, retirementEvidence(record.state));
     }
   }
-  if (change.to === "stuck" && record.state.kind === "stuck") {
+  if (record.state.kind === "stuck") {
     scheduleStuckHeal(generation, { scope: record.state.scope, onEvent: dispatchToSeat(generation) });
   }
-  if (change.to === "settled") {
+  if (record.state.kind === "settled") {
     afterSettled(generation, record);
   }
   notifyStateWaiters(generation.core);
-}
-
-/** A transition the registry now holds, and the phases it moved the seat between. */
-interface Committed {
-  readonly record: SeatRecord;
-  readonly change: StateChange;
 }
 
 /**
@@ -271,10 +255,7 @@ function commitTransition(generation: SeatGeneration, event: SeatLifecycleEvent)
   }
   const record = runTransitionEffects(generation, { current, started }, transition);
   if (transition.state.kind === "removed") {
-    if (generation.runtime.stopTimer !== undefined) {
-      core.deps.clock.clearTimer(generation.runtime.stopTimer);
-      generation.runtime.stopTimer = undefined;
-    }
+    cancelStopTimer(core, generation.runtime);
     // A seat that remained on exit kept its screen until now; a spawn that failed may have opened a log.
     closeKeptScreen(generation);
     registry.remove(seat);
@@ -286,7 +267,7 @@ function commitTransition(generation: SeatGeneration, event: SeatLifecycleEvent)
     registry.put(record);
     core.facts.changed(current, record);
   }
-  return { record, change: { from: current.state.kind, to: transition.state.kind } };
+  return { record, from: current.state.kind };
 }
 
 /**
@@ -298,8 +279,18 @@ function commitTransition(generation: SeatGeneration, event: SeatLifecycleEvent)
 export function dispatch(generation: SeatGeneration, event: SeatLifecycleEvent): void {
   const committed = generation.core.facts.within(() => commitTransition(generation, event));
   if (committed !== undefined) {
-    afterStateChange(generation, committed.record, committed.change);
+    afterStateChange(generation, committed);
   }
+}
+
+/** Reaps the seat of this name if it has settled, and says whether it had. */
+export function reapSettled(core: SeatCore, seat: SeatName): boolean {
+  const runtime = core.runtimes.get(seat);
+  if (core.deps.registry.get(seat)?.state.kind !== "settled" || runtime === undefined) {
+    return false;
+  }
+  dispatch({ core, seat, runtime }, { kind: "reaped" });
+  return true;
 }
 
 /** Runs the effects of a spawn's admission in order, with no registry bookkeeping beyond the caller's. */

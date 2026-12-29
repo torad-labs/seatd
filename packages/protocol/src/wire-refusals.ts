@@ -19,7 +19,7 @@ export type LaunchRefusal =
   | { readonly kind: "capacityExhausted"; readonly detail: string }
   | { readonly kind: "providerUntrusted"; readonly detail: string }
   | { readonly kind: "launchFailed"; readonly reason: string }
-  /** A cap the launch asked of its seat above the most the daemon allows a seat (28-seat-groups.md). */
+  /** A cap the launch asked of its seat above the most the daemon allows a seat. */
   | { readonly kind: "capAboveCeiling"; readonly reason: string }
   /** A cap the launch asked of its seat that this host's containment cannot hold. */
   | { readonly kind: "capNotHeld"; readonly reason: string };
@@ -59,8 +59,8 @@ export function launchRefusalOf(failure: LaunchRefusal): WireFailure {
 
 /*
  * The refusals more than one block answers with, written once so their texts never drift apart. A block
- * maps its own feature's failures to the wire itself and takes these for the cases it shares with others
- * (docs/architecture.md, Errors). Reason texts the legacy owns are quoted beside its pointer.
+ * maps its own feature's failures to the wire itself and takes these for the cases it shares with others.
+ * Reason texts the legacy owns are quoted beside its pointer.
  */
 
 /** A screen read on a seat with no screen (`server/Dispatch.kt`, screen reads). */
@@ -86,9 +86,19 @@ export function invalidSeatNameFailure(raw: string): WireFailure {
   return { code: "UNKNOWN_SEAT", reason: `unknown seat: ${raw}` };
 }
 
-/** A u32 screen hash as the hex the wire carries (05-ports.md, Screen). */
+/** The refusal of a reading verb that named a seat, for a name that is none and for a seat the daemon does not list. */
+export function namedSeatsFailure(
+  failure:
+    | { readonly kind: "invalidName"; readonly name: string }
+    | { readonly kind: "unknownSeat"; readonly seat: string },
+): WireFailure {
+  if (failure.kind === "unknownSeat") {
+    return seatUnknownFailure(failure.seat);
+  }
+  return invalidSeatNameFailure(failure.name);
+}
+
+/** A u32 screen hash as the hex the wire carries. */
 export function renderScreenHash(hash: number): string {
-  // A one-element Uint32Array wraps the number to unsigned 32 bits the way the wire's hash needs.
-  const [unsigned] = Uint32Array.of(hash);
-  return (unsigned ?? 0).toString(HEX_RADIX);
+  return hash.toString(HEX_RADIX);
 }

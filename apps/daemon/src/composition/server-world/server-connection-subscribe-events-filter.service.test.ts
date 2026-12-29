@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { JsonObject } from "@seatd/protocol/json-value.types";
+import { groupNamed, seatNamed } from "#kernel/_seat-names.ts";
 import type { Principal } from "#kernel/principal.ts";
-import { parseSeatGroup } from "#kernel/seat-group.ts";
 import {
   errorOf,
   eventsRead,
@@ -16,8 +16,6 @@ import {
   hostPeer,
   liveSeat,
   printed,
-  type SeatProcess,
-  seatNamed,
   startedWorld,
   tokenPeer,
   type World,
@@ -30,37 +28,6 @@ import {
  */
 
 const LEAD: Principal = { kind: "seat", seat: seatNamed("lead") };
-const HOST: Principal = { kind: "host" };
-
-async function launched(
-  world: World,
-  seat: { readonly name: string; readonly group: string; readonly requester: Principal },
-): Promise<SeatProcess> {
-  const group = parseSeatGroup(seat.group);
-  if (!group.ok) {
-    throw new Error(`bad group ${seat.group}`);
-  }
-  const spawned = await world.features.ports.seats.spawn({
-    seat: seatNamed(seat.name),
-    provider: "claude",
-    workDir: undefined,
-    episodeLabel: undefined,
-    extraArgs: [],
-    env: {},
-    model: undefined,
-    requester: seat.requester,
-    labels: {},
-    group: group.value,
-  });
-  if (!spawned.ok) {
-    throw new Error(`spawn failed: ${spawned.error.kind}`);
-  }
-  const process = world.features.launcher.processes.at(-1);
-  if (process === undefined) {
-    throw new Error("no process spawned");
-  }
-  return process;
-}
 
 async function subscribed(world: World, args: JsonObject): Promise<{ peer: Peer; ack: unknown }> {
   const peer = await hostPeer(world);
@@ -83,7 +50,7 @@ describe("subscribeEvents kinds", () => {
     const every = await subscribed(world, { scope: "all", kinds: ["spawned", "activity", "exit", "output"] });
     expect(plain.ack).toEqual({ subscribed: true, scope: "all" });
 
-    const process = await launched(world, { name: "worker-1", group: "workers", requester: LEAD });
+    const { process } = await liveSeat(world, "worker-1", { group: groupNamed("workers"), requester: LEAD });
     await printed(process, "hello");
     process.exit({ code: 0, signal: undefined });
     await settled();
@@ -112,9 +79,15 @@ describe("subscribeEvents requester", () => {
       requester: "seat:lead",
     });
 
-    const fromLead = await launched(world, { name: "lead-worker", group: "workers", requester: LEAD });
-    const fromHost = await launched(world, { name: "host-worker", group: "workers", requester: HOST });
-    const leadElsewhere = await launched(world, { name: "lead-other", group: "other", requester: LEAD });
+    const { process: fromLead } = await liveSeat(world, "lead-worker", {
+      group: groupNamed("workers"),
+      requester: LEAD,
+    });
+    const { process: fromHost } = await liveSeat(world, "host-worker", { group: groupNamed("workers") });
+    const { process: leadElsewhere } = await liveSeat(world, "lead-other", {
+      group: groupNamed("other"),
+      requester: LEAD,
+    });
     for (const process of [fromLead, fromHost, leadElsewhere]) {
       process.exit({ code: 0, signal: undefined });
     }
@@ -156,7 +129,7 @@ test("subscribeEvents rejects malformed filters, but an attach grant never even 
       caller.verb("subscribeEvents", args);
       await untilUnread(caller, 1);
       expect(errorOf(onlyResponse(caller.messages())).error, JSON.stringify(args)).toBe(error);
-      expect(world.features.ports.events.scopedObserverCount()).toBe(0);
+      expect(world.features.events.scopedObserverCount()).toBe(0);
     }
   }
   await world.server.close();

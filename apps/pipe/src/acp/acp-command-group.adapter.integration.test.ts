@@ -10,12 +10,7 @@ import {
   pidSaidBy,
   stateOf,
 } from "./_acp-unreaped-processes.ts";
-import {
-  groupReadsOfOnePass,
-  groupStateFrom,
-  groupStateOf,
-  isMemberSeenRunning,
-} from "./acp-command-group.adapter.ts";
+import { groupStateOf, isMemberSeenRunning } from "./acp-command-group.adapter.ts";
 
 /*
  * What is said of a process group, asked of the system about real groups the test itself started. A group is called
@@ -42,17 +37,12 @@ test("a group with a process that runs is known, and gone once that process has 
   const ends: End[] = [];
   const child = startShell(ends, ["sleep", "600"], { env: Bun.env });
   try {
-    const pass = groupReadsOfOnePass();
     expect(await groupStateOf(child.pid)).toBe("known");
-    expect(await groupStateFrom(child.pid, pass)).toBe("known");
     expect(isMemberSeenRunning(hostReads(), child.pid)).toBe(true);
     child.kill("SIGKILL");
     await child.exited;
     expect(await groupStateOf(child.pid)).toBe("gone");
     expect(isMemberSeenRunning(hostReads(), child.pid)).toBe(false);
-    // The pass made while it ran is asked again, and answers for now: nothing it said before is kept.
-    expect(await groupStateFrom(child.pid, pass)).toBe("gone");
-    expect(await groupStateFrom(child.pid, groupReadsOfOnePass())).toBe("gone");
   } finally {
     endEach(ends);
   }
@@ -72,12 +62,10 @@ test("a group whose every process has exited and is not yet reaped is known howe
       "the child exited and unreaped",
       () => isOver(keeper),
     );
-    const pass = groupReadsOfOnePass();
     for (let asked = 0; asked < ASKED_AGAIN; asked += 1) {
       // No process of the group runs, and the same is seen each time: that is still not the group's end.
       expect(isExitedUnreaped(group)).toBe(true);
       expect(await groupStateOf(group)).toBe("known");
-      expect(await groupStateFrom(group, pass)).toBe("known");
       // None of it is seen running, which is true and is not what says a group is gone.
       expect(isMemberSeenRunning(hostReads(), group)).toBe(false);
     }
@@ -90,7 +78,6 @@ test("a group whose every process has exited and is not yet reaped is known howe
       () => false,
     );
     expect(stateOf(group)).toBe("");
-    expect(await groupStateFrom(group, pass)).toBe("gone");
   } finally {
     end();
   }

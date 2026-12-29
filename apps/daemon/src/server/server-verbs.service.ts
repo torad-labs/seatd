@@ -28,7 +28,7 @@ type ServerVerbs = Pick<
 
 /**
  * The server's own block. Its verbs answer with what only a connection can do: open a stream, resize a
- * viewport, quiesce the daemon (04-dependency-injection.md, Blocks).
+ * viewport, quiesce the daemon.
  */
 export function serverVerbs(services: FeatureServices): ServerVerbs {
   return {

@@ -1,23 +1,24 @@
 import { expect, test } from "bun:test";
 import { folderNamesSync, readTextSync } from "../adapters/host-files/check-files.adapter.ts";
-import type { DeleteWay } from "./_check-agy-scene.ts";
+import type { DeleteWay } from "./_check-agy-scene.adapter.ts";
 import {
   conversationOf,
   exitWithin,
   forgetScene,
   inFolder,
+  isRunning,
   linesOf,
   lockOf,
   promptedBy,
   startCheck,
   until,
-} from "./_check-run-scene.ts";
+} from "./_check-run-scene.adapter.ts";
 import { FIRST_STOP } from "./check-end.adapter.ts";
 import { readRecords } from "./check-host.adapter.ts";
 
 /*
  * How a check run that is not kept ends when something cuts it short, started from source against the scripted agy
- * (`_check-run-scene.ts`). This protects that a stop signal ends the run through its own path at every moment the
+ * (`_check-run-scene.adapter.ts`). This protects that a stop signal ends the run through its own path at every moment the
  * run holds its lock, the moment it takes it included: the run writes its record, gives its lock back, so the next run
  * starts as if none had run, and exits 130, and one that came while the scenarios ran asks the agent's delete once;
  * that a second stop signal ends every process of the run, the agent, its recorder and the translator, even an agent
@@ -29,6 +30,8 @@ import { readRecords } from "./check-host.adapter.ts";
 const TEST_MS = 90_000;
 const INTERRUPTED_EXIT = 130;
 const WAIT_MS = 60_000;
+/** How often the lock is looked for: the run is stopped the moment it takes it. */
+const LOCK_POLL_MS = 1;
 /** A bound of the run's own that the test never reaches: only the stop signal ends the run it is given to. */
 const UNBOUND_MS = 600_000;
 /** The run's start and scenario bounds, far past the test: only a stop signal, or what the test does, ends the run. */
@@ -52,27 +55,6 @@ const NEVER_ASKED = "a second stop signal ended the run";
 /** What the record says when it came while the delete ran. */
 const ASKED_RUNNING =
   "a second stop signal ended the run before the agent's delete finished, so whether it removed the conversation is not known";
-
-/** Waits until `isDone` holds, looking every millisecond, or `deadline` passes; answers whether it held. */
-async function whenSeen(isDone: () => boolean, deadline: number): Promise<boolean> {
-  if (isDone()) {
-    return true;
-  }
-  if (Date.now() > deadline) {
-    return false;
-  }
-  await Bun.sleep(1);
-  return whenSeen(isDone, deadline);
-}
-
-function isRunning(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error: unknown) {
-    return !(error instanceof Error && "code" in error && error.code === "ESRCH");
-  }
-}
 
 /** The run folders under `folder`, the check's TMPDIR. */
 function runFoldersIn(folder: string): readonly string[] {
@@ -136,9 +118,9 @@ test(
   "a stop signal the moment the run takes its lock gives the lock back, writes the record and exits 130",
   () =>
     inFolder("seatd-check-locked-test-", async (folder) => {
-      const scene = await forgetScene(folder, { way: QUICK, forgetMs: undefined, bun: process.execPath });
+      const scene = await forgetScene(folder, { way: QUICK, forgetMs: undefined });
       const check = startCheck(folder, scene);
-      const isLocked = await whenSeen(() => lockOf(scene) !== undefined, Date.now() + WAIT_MS);
+      const isLocked = await until(() => lockOf(scene) !== undefined, Date.now() + WAIT_MS, LOCK_POLL_MS);
       check.kill("SIGINT");
 
       expect({ isLocked, code: await exitWithin(check, WAIT_MS) }).toEqual({
@@ -158,7 +140,6 @@ test(
       const scene = await forgetScene(folder, {
         way: STUBBORN,
         forgetMs: HELD_FORGET_MS,
-        bun: process.execPath,
         bounds: UNBOUND,
       });
       const forced = startCheck(folder, scene);
@@ -219,7 +200,6 @@ test(
       const scene = await forgetScene(folder, {
         way: QUICK,
         forgetMs: undefined,
-        bun: process.execPath,
         bounds: UNBOUND,
       });
       const check = startCheck(folder, scene);
@@ -247,7 +227,6 @@ test(
       const scene = await forgetScene(folder, {
         way: QUICK,
         forgetMs: undefined,
-        bun: process.execPath,
         bounds: UNBOUND,
       });
       try {

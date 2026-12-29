@@ -1,19 +1,8 @@
 import { expect, test } from "bun:test";
-import { accepts, refusal } from "./_verb-argument-rows.ts";
+import { bareSpawn, spawn } from "./_verb-argument-rows.ts";
+import { accepts, refusal } from "./_verb-result-rows.ts";
 import { VERB_NAMES, VERB_TABLE } from "./verbs.ts";
 
-const bareSpawn = {
-  seat: "builder-a",
-  provider: "claude",
-  workDir: ".",
-  episodeLabel: undefined,
-  extraArgs: [],
-  env: {},
-  model: undefined,
-  labels: {},
-};
-
-const spawn: typeof VERB_TABLE.spawn.parseArguments = VERB_TABLE.spawn.parseArguments;
 const provider = { seat: "builder-a", provider: "claude" };
 const episode = { seat: "builder-a", provider: "claude", episodeLabel: "ep-1" };
 

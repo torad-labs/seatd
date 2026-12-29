@@ -7,7 +7,6 @@ import { claudeProjectFolderOf } from "./acp-args.policy.ts";
  */
 
 const PIPE = Bun.fileURLToPath(new URL("../main.ts", import.meta.url));
-/** The runtime this scene spawns the bridge on, as `_acp-peer-crash-scene.ts` reaches it. */
 const RUNTIME: string = Bun.argv[0] ?? "bun";
 
 /** A translator on an `agy` that never answers a message, so a turn stays open while its transcript is written. */

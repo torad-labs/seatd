@@ -1,9 +1,9 @@
 import { EXACT_STOP_OBSERVE_MS } from "@seatd/host/exact-stop";
 import type { ProcessFacts } from "@seatd/host/process-facts.port";
+import { messageOf } from "@seatd/protocol/thrown-error";
 import type { FolderOrigin } from "./acp-carried-records.policy.ts";
 import { type GroupState, groupStateOf, isMemberSeenRunning } from "./acp-command-group.adapter.ts";
 import type { RecordScope } from "./acp-command-stop.policy.ts";
-import { describeError } from "./acp-error.policy.ts";
 import type { ArrivalForm } from "./acp-launch-identity.policy.ts";
 import type { CommandStopResult, CommandStopTarget } from "./acp-session-deps.types.ts";
 
@@ -18,8 +18,8 @@ const FIRST_LOOK_MS = 5;
 const LONGEST_LOOK_MS = 2000;
 
 interface StopPlace {
-  /** The launch witness's folder; none when launches are not witnessed. */
-  readonly witnessDir: string | undefined;
+  /** The launch witness's folder. */
+  readonly witnessDir: string;
   /**
    * The host's process reads, asked for when a stop needs them; none on a platform seatd does not run on. Where they
    * are none, or cannot be made, no launch is verified and none is signalled.
@@ -32,8 +32,6 @@ interface StopPlace {
    */
   readonly origin: FolderOrigin;
   readonly host: FolderOrigin;
-  /** The form this host writes its own starts in; the platform's unless given. */
-  readonly ownForm?: ArrivalForm | undefined;
   /**
    * How long a stop waits to see its group end before it answers `pending`, or, having signalled nothing, before it
    * answers that nothing could be verified; the exact stop's wait unless given.
@@ -80,7 +78,7 @@ function processReadsOf(place: StopPlace, taskId: string): ProcessFacts | undefi
       return facts;
     }
   } catch (error: unknown) {
-    why = describeError(error);
+    why = messageOf(error);
   }
   place.log?.(
     `seatd-pipe: stop_task ${taskId}: nothing was signalled; its launch cannot be verified (${why})`,
@@ -123,7 +121,7 @@ function watch(stops: Stops, group: LaunchGroup): Watch {
   const ended = groupEnded(stops, group.pgid)
     .catch((error: unknown): boolean => {
       stops.place.log?.(
-        `seatd-pipe: stop_task ${group.taskId}: its end could not be watched (${describeError(error)})`,
+        `seatd-pipe: stop_task ${group.taskId}: its end could not be watched (${messageOf(error)})`,
       );
       return false;
     })
@@ -177,7 +175,7 @@ async function isSeenWithinWait(stops: Stops, group: GroupOf, ended: Promise<boo
   // A look that fails ends this wait unseen, as a watch that fails does, and says why.
   const looked = goneWithinWait(stops, group.pgid, answered.signal).catch((error: unknown): boolean => {
     stops.place.log?.(
-      `seatd-pipe: stop_task ${group.taskId}: its end could not be looked for (${describeError(error)})`,
+      `seatd-pipe: stop_task ${group.taskId}: its end could not be looked for (${messageOf(error)})`,
     );
     return false;
   });

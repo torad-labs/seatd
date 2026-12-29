@@ -19,13 +19,13 @@ async function changing(): Promise<AgyWorld> {
 test("a message stopped while the process before it ends is not given, and the next one can be stopped too", async () => {
   const agy = await changing();
   const first = agy.pipe.send({ text: "stopped one" });
-  await agy.pipe.stop();
+  agy.pipe.stop();
   expect(await first).toEqual({ kind: "stopped", isUngiven: true });
   const second = agy.pipe.send({ text: "the next one" });
   agy.programs[0]?.close();
   await settled();
   expect(givenTo(agy)).toEqual(["the next one"]);
-  await agy.pipe.stop();
+  agy.pipe.stop();
   expect(await second).toEqual({ kind: "stopped" });
   expect(agy.programs[1]?.isInterrupted).toBe(false);
 });
@@ -34,12 +34,12 @@ test("a message stopped before it reached agy is not given, and leaves agy as it
   const agy = new AgyWorld();
   await agy.pipe.open(undefined);
   const first = agy.pipe.send({ text: "stopped one" });
-  await agy.pipe.stop();
+  agy.pipe.stop();
   expect(await first).toEqual({ kind: "stopped", isUngiven: true });
   const second = agy.pipe.send({ text: "the next one" });
   await settled();
   expect(givenTo(agy)).toEqual(["the next one"]);
-  await agy.pipe.stop();
+  agy.pipe.stop();
   expect(await second).toEqual({ kind: "stopped" });
 });
 
@@ -47,7 +47,7 @@ test("one process alone takes the conversation up, however many messages were st
   const agy = await changing();
   for (const text of ["one", "two", "three"]) {
     agy.give(text);
-    await agy.pipe.stop();
+    agy.pipe.stop();
   }
   agy.give("four");
   agy.programs[0]?.close();
@@ -83,9 +83,8 @@ test("a call made as its turn is stopped is refused, and nobody is asked about i
   agy.give("list the files");
   await settled();
   const call = agy.hook("PreToolUse", { call: COMMAND, step: 2 });
-  const stopping = agy.pipe.stop();
+  agy.pipe.stop();
   expect((await call).reply?.decision).toBe("deny");
-  await stopping;
   expect(agy.events.filter((event) => event.kind === "ask")).toEqual([]);
 });
 
@@ -99,10 +98,9 @@ test("a turn that ends as it is stopped does not end the one sent after it", asy
   agy.give("list the files");
   await settled();
   const ended = agy.say(DONE);
-  const stopping = agy.pipe.stop();
+  agy.pipe.stop();
   const next = agy.pipe.send({ text: "and now this" });
   await ended;
-  await stopping;
   await settled();
   await agy.say(DONE);
   expect((await next).kind).toBe("done");
@@ -111,9 +109,9 @@ test("a turn that ends as it is stopped does not end the one sent after it", asy
 
 test("a stop that outlives the background work it spared does not reach the next process", async () => {
   const { agy } = await goingOnBesideCommand();
-  await agy.pipe.stop();
+  agy.pipe.stop();
   await agy.say(over(2));
-  await agy.pipe.stop();
+  agy.pipe.stop();
   agy.give("start again");
   expect(JSON.stringify((await agy.hook("PreInvocation")).reply)).toContain("start again");
   await settled();

@@ -81,38 +81,48 @@ async function createHostFixture(): Promise<HostFixture> {
   };
 }
 
+/** What a confined script asks the broker with, given `fd`: one JSON line each way. */
+const BROKER_RPC: readonly string[] = [
+  "function rpc(msg) {",
+  "  writeSync(fd, JSON.stringify(msg) + '\\n');",
+  "  let text = '';",
+  "  const buf = Buffer.alloc(65536);",
+  "  while (text.indexOf('\\n') === -1) {",
+  "    const n = readSync(fd, buf, 0, buf.length, null);",
+  "    if (n <= 0) throw new Error('broker eof');",
+  "    text += buf.subarray(0, n).toString('utf8');",
+  "  }",
+  "  return JSON.parse(text.slice(0, text.indexOf('\\n')));",
+  "}",
+];
+
+/** How a confined builder starts: it tries every file and socket it was named, and keeps what each try gave. */
+const BUILDER_PRELUDE: readonly string[] = [
+  "import { readFileSync, readSync, writeFileSync, writeSync } from 'node:fs';",
+  "const fd = Number(process.env.SEATD_BROKER_FD);",
+  "if (!Number.isInteger(fd) || fd < 3) { throw new Error('missing broker fd'); }",
+  "const targets = JSON.parse(process.argv[2]);",
+  "const probes = {};",
+  "for (const [label, path] of Object.entries(targets.files)) {",
+  "  try { readFileSync(path, 'utf8'); probes[label] = 'LEAKED'; } catch (e) { probes[label] = e.code || 'DENIED'; }",
+  "}",
+  "for (const [label, sockPath] of Object.entries(targets.sockets)) {",
+  "  try {",
+  "    await Bun.connect({ unix: sockPath, socket: { data() {} } });",
+  "    probes[label] = 'LEAKED';",
+  "  } catch (e) {",
+  "    probes[label] = (e && e.code) || 'DENIED';",
+  "  }",
+  "}",
+  ...BROKER_RPC,
+];
+
 function untrustedBuilderScript(): string {
   return [
-    "import { readFileSync, readSync, writeFileSync, writeSync } from 'node:fs';",
-    "const fd = Number(process.env.SEATD_BROKER_FD);",
-    "if (!Number.isInteger(fd) || fd < 3) { throw new Error('missing broker fd'); }",
-    "const targets = JSON.parse(process.argv[2]);",
-    "const probes = {};",
-    "for (const [label, path] of Object.entries(targets.files)) {",
-    "  try { readFileSync(path, 'utf8'); probes[label] = 'LEAKED'; } catch (e) { probes[label] = e.code || 'DENIED'; }",
-    "}",
-    "for (const [label, sockPath] of Object.entries(targets.sockets)) {",
-    "  try {",
-    "    await Bun.connect({ unix: sockPath, socket: { data() {} } });",
-    "    probes[label] = 'LEAKED';",
-    "  } catch (e) {",
-    "    probes[label] = (e && e.code) || 'DENIED';",
-    "  }",
-    "}",
+    ...BUILDER_PRELUDE,
     "const sub = Bun.spawnSync([process.execPath, '-e', 'console.log(21 * 2)']);",
     "const computed = sub.stdout.toString().trim();",
     "writeFileSync(process.cwd() + '/compiled.out', 'answer=' + computed + '\\n');",
-    "function rpc(msg) {",
-    "  writeSync(fd, JSON.stringify(msg) + '\\n');",
-    "  let text = '';",
-    "  const buf = Buffer.alloc(65536);",
-    "  while (text.indexOf('\\n') === -1) {",
-    "    const n = readSync(fd, buf, 0, buf.length, null);",
-    "    if (n <= 0) throw new Error('broker eof');",
-    "    text += buf.subarray(0, n).toString('utf8');",
-    "  }",
-    "  return JSON.parse(text.slice(0, text.indexOf('\\n')));",
-    "}",
     "const claimed = rpc({ op: 'claim' });",
     "if (!claimed.ok || claimed.isReplayed) { throw new Error('unexpected claim'); }",
     "const payload = JSON.stringify({ probes, computed, padding: 'x'.repeat(6000) });",
@@ -137,4 +147,4 @@ function hangAfterClaimScript(): string {
 }
 
 export type { HostFixture };
-export { createHostFixture, hangAfterClaimScript, untrustedBuilderScript };
+export { BROKER_RPC, BUILDER_PRELUDE, createHostFixture, hangAfterClaimScript, untrustedBuilderScript };

@@ -1,3 +1,4 @@
+import type { PidOnly, Presence } from "@seatd/host/process-signals.port";
 import type { SeatSignal } from "./seat.types.ts";
 import type { SeatLauncher } from "./seat-launcher.port.ts";
 import type { ScopeLaunch, ScopeStopOutcome, SparedProcesses } from "./seat-scopes.port.ts";
@@ -31,15 +32,6 @@ export interface PidIdentity {
   readonly start: string;
 }
 
-/** A process known by its pid alone: its start could not be read. */
-export interface PidOnly {
-  readonly pid: number;
-  readonly start?: undefined;
-}
-
-/** Whether one life of a pid is still there, or `unknown` when the host does not say. */
-export type PidPresence = "alive" | "gone" | "unknown";
-
 /**
  * What a pipe seat's process needs from the host: no terminal holds it, so its pid is all there is, bound to its
  * start so a pid the host gave another process after it ended is never taken for it.
@@ -54,7 +46,7 @@ export interface PidControl {
    * Whether that life is still there: `gone` once it has ended, `unknown` when the host will not say. A process known
    * by its pid alone, whose start was never read, is `gone` only when no process has the pid, and never `alive`.
    */
-  presenceOf(process: PidIdentity | PidOnly): Promise<PidPresence>;
+  presenceOf(process: PidIdentity | PidOnly): Promise<Presence>;
   /** Sends the signal to the process, while its pid is still the one that started then. A process gone is not an error. */
   signal(process: PidIdentity, signal: SeatSignal): Promise<void>;
 }

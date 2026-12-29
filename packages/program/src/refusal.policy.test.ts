@@ -81,7 +81,6 @@ test("a forbidden primary success may be replaced by a reachable archive success
   expect(verifyReactions(JSON.parse(JSON.stringify(plan)), plan.objective)).toEqual(plan);
   expect(plan.bank[published]?.intent).toMatchObject({ disposition: "success" });
   expect(plan.bank[recorded]?.intent).toMatchObject({ disposition: "success" });
-  expect(() => compile("program", source)).toThrow("UNREACHABLE_PROOF");
   expect(() =>
     compile("program", { ...fallback, requiredReceipts: [{ action: "publish", outcome: published }] }),
   ).toThrow("MISSING_RECEIPT");

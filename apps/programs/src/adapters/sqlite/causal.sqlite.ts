@@ -134,14 +134,19 @@ interface Applied extends Origin {
   assisted: number | null;
 }
 
-function reportCodes(db: Database, run: string, search: Search): string[] {
+function admissionFor(db: Database, run: string): Admission {
   const row = db
     .query<{ admission: string }, [string]>("SELECT admission FROM reaction_runs WHERE run=?")
     .get(run);
   if (!row) {
-    throw new Error("Missing report admission");
+    throw new Error("Missing admission");
   }
   const admission: Admission = JSON.parse(row.admission);
+  return admission;
+}
+
+function reportCodes(db: Database, run: string, search: Search): string[] {
+  const admission = admissionFor(db, run);
   const owner = issuer(admission, search.reportAction);
   if (owner === undefined) {
     return [];
@@ -301,4 +306,4 @@ function appliedPath(
   }
 }
 
-export { causalSchema, type Decision, issuer, recordOrigin, resolvePath, verdictOrigin };
+export { admissionFor, causalSchema, type Decision, issuer, recordOrigin, resolvePath, verdictOrigin };

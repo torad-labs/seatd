@@ -1,12 +1,6 @@
-import type { PipeTarget } from "#kernel/pipe-target.ts";
+import type { PipeTarget, PipeTargetLookup, PipeTargetSnapshot } from "#kernel/pipe-target.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
-import type {
-  BeginningOptions,
-  EndedOptions,
-  PipeTargetLookup,
-  PipeTargetSnapshot,
-  TargetLookupOptions,
-} from "./seat-pipe-input.types.ts";
+import type { BeginningOptions, EndedOptions, TargetLookupOptions } from "./seat-pipe-input.types.ts";
 import type { TargetAsk, TargetState } from "./seat-pipe-targets.policy.ts";
 import {
   adoptedReplaceIn,

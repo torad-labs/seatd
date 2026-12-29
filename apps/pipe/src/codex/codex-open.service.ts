@@ -1,5 +1,5 @@
+import { messageOf } from "@seatd/protocol/thrown-error";
 import type { JsonRecord, ParsedMcpServers, TranscriptStore } from "../acp/acp.types.ts";
-import { describeError } from "../acp/acp-error.policy.ts";
 import { systemInitFrame } from "../acp/acp-frames.policy.ts";
 import { gatewayModelsNoteForServer } from "../acp/acp-gateway-models.policy.ts";
 import { agyMcpServersOf } from "../acp/acp-mcp.policy.ts";
@@ -289,7 +289,7 @@ async function settleCodexRestart(state: CodexState): Promise<void> {
         await recordUnrecordedStops(state, live);
       }
     } catch (error: unknown) {
-      state.unusableReason = describeError(error);
+      state.unusableReason = messageOf(error);
       state.deps.log(`seatd-pipe --codex: restarting codex failed: ${state.unusableReason}`);
     }
     if (live === undefined) {

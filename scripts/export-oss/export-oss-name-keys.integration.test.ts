@@ -5,10 +5,9 @@ import { committedFile, committedLink, exportOf, type Outcome } from "./_export-
 import { keyOf, nameOf, textOf } from "./export-names.ts";
 
 /**
- * What a fourth adversarial reading found the export still got wrong: a name's key that did not give back its bytes,
- * so an excluded folder named in UTF-8 with a byte from 0x80 to 0x9F shipped, and a chain of links one longer than
- * the kernel follows taken as reaching the copy. Each runs the real export over a small git tree
- * (_export-oss-rig.ts).
+ * That a name's key gives back its bytes, so an excluded folder named in UTF-8 with a byte from 0x80 to 0x9F never
+ * ships, and that a chain of links one longer than the kernel follows does not count as reaching the copy. Each runs
+ * the real export over a small git tree (_export-oss-rig.ts).
  */
 
 const PROPERTY_TESTS = 4;

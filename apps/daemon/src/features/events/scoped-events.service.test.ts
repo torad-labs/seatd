@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
+import { seatNamed } from "#kernel/_seat-names.ts";
+import { collectingObserver } from "./_event-harness.ts";
 import { DEFAULT_EVENT_LIMITS, type DeliveryOutcome, type ScopedSeatEvent } from "./event.types.ts";
 import { createEventService } from "./events.service.ts";
-import type { ScopedSeatObserver } from "./seat-observer.port.ts";
 
 const FIRST_PID = 1001;
 const SECOND_PID = 2002;
@@ -13,24 +13,11 @@ const SEQ_FOUR = 4;
 const SEQ_FIVE = 5;
 const UTF8 = new TextEncoder();
 
-function seatNamed(raw: string): SeatName {
-  const parsed = parseSeatName(raw);
-  if (!parsed.ok) {
-    throw new Error(`bad test seat ${raw}`);
-  }
-  return parsed.value;
-}
-
 describe("scoped event delivery on EventService", () => {
   test("delivers spawned, activity, output, and exit with strictly increasing seq", () => {
     const events = createEventService({ limits: DEFAULT_EVENT_LIMITS });
-    const received: ScopedSeatEvent[] = [];
-    const sub = events.subscribeScoped({
-      deliver(event: ScopedSeatEvent): "queued" {
-        received.push(event);
-        return "queued";
-      },
-    });
+    const { received, observer } = collectingObserver();
+    const sub = events.subscribeScoped(observer);
     expect(sub.ok).toBe(true);
     expect(events.scopedObserverCount()).toBe(1);
 
@@ -123,14 +110,8 @@ describe("scoped subscribers that narrow their kinds", () => {
 describe("what a narrowed scoped subscriber hears", () => {
   test("an event no subscriber wants is never numbered, so a stream of exits counts from its first exit", () => {
     const events = createEventService({ limits: DEFAULT_EVENT_LIMITS });
-    const received: ScopedSeatEvent[] = [];
-    events.subscribeScoped({
-      kinds: new Set(["exit"] as const),
-      deliver(event: ScopedSeatEvent): "queued" {
-        received.push(event);
-        return "queued";
-      },
-    });
+    const { received, observer } = collectingObserver();
+    events.subscribeScoped({ ...observer, kinds: new Set(["exit"] as const) });
     const seat = seatNamed("worker-n");
     events.spawned(seat, { pid: FIRST_PID, group: undefined, isPipe: false, requester: "host" });
     events.output(seat, UTF8.encode("left-out"));
@@ -164,21 +145,6 @@ describe("what a narrowed scoped subscriber hears", () => {
     ]);
   });
 });
-function collectingObserver(): {
-  readonly observer: ScopedSeatObserver;
-  readonly received: ScopedSeatEvent[];
-} {
-  const received: ScopedSeatEvent[] = [];
-  return {
-    received,
-    observer: {
-      deliver(event: ScopedSeatEvent): "queued" {
-        received.push(event);
-        return "queued";
-      },
-    },
-  };
-}
 
 describe("scoped event generation metadata", () => {
   test("a same-name replacement never inherits the predecessor's metadata or activity", () => {

@@ -2,6 +2,7 @@ import { type Expr, type Fields, type Port, type Reducer, reduce } from "@seatd/
 import type { AuthoredController, ReviewAuditInput, TrainingReviewRulesOptions } from "./review.types.ts";
 import { REVIEW_SETTLED_SHAPE } from "./review-shapes.policy.ts";
 
+const SETTLED_EVENT = "ReviewSettled";
 const INPUT_KEYS: readonly (keyof ReviewAuditInput)[] = [
   "triggerEvent",
   "triesPath",
@@ -47,48 +48,36 @@ function buildAuditRequestArgs(options: TrainingReviewRulesOptions): {
 function buildReviewStateAndReducers(
   id: string,
   events: { readonly completedEvent: string; readonly skippedEvent: string },
-  prefix: string,
 ): { readonly initial: Fields; readonly reducers: readonly Reducer[] } {
-  const head = prefix[0]?.toUpperCase() ?? "R";
-  const statusKey = `${prefix}Status`;
-  const evidenceKey = `${prefix}Evidence`;
-  const causeKey = `${prefix}Cause`;
-  const otherCauseKey = `${prefix}StrongestOtherCause`;
-  const changeKey = `${prefix}ProposedChange`;
-  const predictionKey = `${prefix}PredictedResult`;
-  const verdictKey = `${prefix}Verdict`;
-  const isNoChangeKey = `is${head}${prefix.slice(1)}NoChange`;
-  const skipReasonKey = `${prefix}SkipReason`;
-  const skipDetailKey = `${prefix}SkipDetail`;
   const initial: Fields = {
-    [statusKey]: "idle",
-    [evidenceKey]: "",
-    [causeKey]: "",
-    [otherCauseKey]: "",
-    [changeKey]: "",
-    [predictionKey]: "",
-    [verdictKey]: "",
-    [isNoChangeKey]: true,
-    [skipReasonKey]: "",
-    [skipDetailKey]: "",
+    reviewStatus: "idle",
+    reviewEvidence: "",
+    reviewCause: "",
+    reviewStrongestOtherCause: "",
+    reviewProposedChange: "",
+    reviewPredictedResult: "",
+    reviewVerdict: "",
+    isReviewNoChange: true,
+    reviewSkipReason: "",
+    reviewSkipDetail: "",
   };
   const reducers: readonly Reducer[] = [
     reduce(
       { id: `${id}.recordCompleted`, when: events.completedEvent },
       {
-        [statusKey]: "status",
-        [evidenceKey]: "evidence",
-        [causeKey]: "cause",
-        [otherCauseKey]: "strongestOtherCause",
-        [changeKey]: "proposedChange",
-        [predictionKey]: "predictedResult",
-        [verdictKey]: "verdict",
-        [isNoChangeKey]: "isNoChange",
+        reviewStatus: "status",
+        reviewEvidence: "evidence",
+        reviewCause: "cause",
+        reviewStrongestOtherCause: "strongestOtherCause",
+        reviewProposedChange: "proposedChange",
+        reviewPredictedResult: "predictedResult",
+        reviewVerdict: "verdict",
+        isReviewNoChange: "isNoChange",
       },
     ),
     reduce(
       { id: `${id}.recordSkipped`, when: events.skippedEvent },
-      { [statusKey]: "status", [skipReasonKey]: "reason", [skipDetailKey]: "detail" },
+      { reviewStatus: "status", reviewSkipReason: "reason", reviewSkipDetail: "detail" },
     ),
   ];
   return { initial, reducers };
@@ -96,13 +85,13 @@ function buildReviewStateAndReducers(
 
 function buildReviewControllers(
   id: string,
-  events: { readonly completedEvent: string; readonly skippedEvent: string; readonly settledName: string },
+  events: { readonly completedEvent: string; readonly skippedEvent: string },
   options: TrainingReviewRulesOptions,
 ): readonly AuthoredController[] {
   const { reads, payload, stateKeys } = buildAuditRequestArgs(options);
   const whenName = triggerName(options.when);
   const actionKey = `${id}.audit`;
-  const ports = { [events.settledName]: REVIEW_SETTLED_SHAPE };
+  const ports = { [SETTLED_EVENT]: REVIEW_SETTLED_SHAPE };
   return [
     {
       id: `${id}.startAudit`,
@@ -119,11 +108,11 @@ function buildReviewControllers(
     {
       id: `${id}.onCompleted`,
       when: events.completedEvent,
-      emits: [events.settledName],
+      emits: [SETTLED_EVENT],
       ports,
       intent: {
         kind: "emit",
-        port: events.settledName,
+        port: SETTLED_EVENT,
         payload: {
           reviewStatus: { op: "lit", value: "completed" },
           proposedChange: { op: "event", path: ["proposedChange"] },
@@ -137,11 +126,11 @@ function buildReviewControllers(
     {
       id: `${id}.onSkipped`,
       when: events.skippedEvent,
-      emits: [events.settledName],
+      emits: [SETTLED_EVENT],
       ports,
       intent: {
         kind: "emit",
-        port: events.settledName,
+        port: SETTLED_EVENT,
         payload: {
           reviewStatus: { op: "lit", value: "skipped" },
           proposedChange: { op: "lit", value: "no_change" },
@@ -155,4 +144,4 @@ function buildReviewControllers(
   ];
 }
 
-export { buildReviewControllers, buildReviewStateAndReducers };
+export { buildReviewControllers, buildReviewStateAndReducers, SETTLED_EVENT };

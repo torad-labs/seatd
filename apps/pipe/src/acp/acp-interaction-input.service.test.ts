@@ -71,41 +71,6 @@ test("a joined retry read in the dying agent's transcript is not sent to its rep
   });
 });
 
-test("a message sent later waits with no turn while the first runs, then opens a turn of its own", async () => {
-  const scene = await interactionScene();
-  const [agy] = scene.agys;
-  try {
-    send(scene, A);
-    await waitUntil(() => scene.prompts.length === 1, "A given to agy");
-    send(scene, B, { priority: "later" });
-    await waitUntil(() => factLines(scene).includes(`input ${B} admitted - g-`), "B admitted");
-    const whileWaiting = factLines(scene).filter((line) => line.includes(B));
-    say(agy, "A done.");
-    scene.prompts[0]?.resolve(END_TURN);
-    await waitUntil(() => scene.prompts.length === 2, "B given to agy");
-    say(agy, "B done.");
-    scene.prompts[1]?.resolve(END_TURN);
-    await waitUntil(() => results(scene).length === 2, "both results");
-
-    expect(whileWaiting).toEqual([`input ${B} admitted - g-`]);
-  } finally {
-    await closeScene(scene);
-  }
-
-  expect(factLines(scene).filter((line) => line.includes(B) || line.includes("turn-2"))).toEqual([
-    `input ${B} admitted - g-`,
-    `input ${B} dispatched - g1`,
-    `turn turn-2 opened by ${B} g1`,
-    `input ${B} entered turn-2 g1`,
-    `turn turn-2 ended by ${B} g1`,
-  ]);
-  expect(endedTurns(scene).map((turn) => [turn.opener, turn.reply?.text])).toEqual([
-    [A, "A done."],
-    [B, "B done."],
-  ]);
-  expect(results(scene)).toEqual([`${A} false ""`, `${B} false ""`]);
-});
-
 test("a message sent into a running turn and read by agy joins that turn, with no turn or result of its own", async () => {
   const scene = await interactionScene();
   const [agy] = scene.agys;

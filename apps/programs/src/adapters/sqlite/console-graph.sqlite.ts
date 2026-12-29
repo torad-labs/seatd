@@ -112,7 +112,6 @@ export function graph(plan: ProgramPlan): JsonObject {
       mode,
       outcomes: byAction,
       actions: [...actions],
-      when: id,
       dependsOn: [...(dependsOn ?? [])],
       ...(kind === "service" && {
         capacity: cap.capacity,
@@ -125,7 +124,6 @@ export function graph(plan: ProgramPlan): JsonObject {
     result.push({
       id: cluster.name,
       kind: "cluster",
-      when: cluster.name,
       actions: [...cluster.caps],
       ruleIds: cluster.ruleIds ?? [],
       wires: cluster.wires.map(({ from, to, port }) => ({ from, to, port })),

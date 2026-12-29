@@ -43,7 +43,9 @@ async function tryWholeStepOnce(
   step: WakeupTranscriptStep,
 ): Promise<WakeupTranscriptStep> {
   try {
-    const slice = await reader.agy.readFullTranscriptTail(reader.sessionId, FULL_TRANSCRIPT_TAIL_BYTES);
+    const slice = await reader.agy.whole.readTranscript(reader.sessionId, {
+      tail: FULL_TRANSCRIPT_TAIL_BYTES,
+    });
     if (slice !== undefined) {
       return wholeStepFromTail(step, decoder.decode(slice.bytes));
     }

@@ -1,11 +1,7 @@
-import { claim, isAcceptedOutcome } from "./finalizer-claim.policy.ts";
+import { claim } from "./finalizer-claim.policy.ts";
 import type { Binding, Journal, Receipt } from "./reactions.policy.ts";
 import type { Checker } from "./reactions.service.ts";
 import type { FinalizerRecord } from "./reactions.types.ts";
-
-function isFinalizerSuccessOutcome(outcome: string, declaredSuccess?: string): boolean {
-  return isAcceptedOutcome(outcome, declaredSuccess);
-}
 
 interface DrainOptions {
   readonly run: string;
@@ -93,4 +89,4 @@ async function drainFinalizerStack(options: DrainOptions): Promise<void> {
   return await drainFinalizerStack(options);
 }
 
-export { drainFinalizerStack, isFinalizerSuccessOutcome };
+export { drainFinalizerStack };

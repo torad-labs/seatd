@@ -1,4 +1,5 @@
 import { type Controller, cap, on, program, reduce, scope, spec } from "@seatd/program";
+import { SUBPROGRAM_OPERATIONS } from "@seatd/program/capabilities";
 import { expr } from "@seatd/program/expr";
 import {
   type CheckObjective,
@@ -79,30 +80,8 @@ function buildLoopRootObjective(options: {
           input: {},
           outcomes: { stepDone: { worker: "string" } },
         },
-        "loops.spawnLoop": {
-          cap: "loops",
-          input: {
-            childRunId: "string",
-            subject: "string",
-            proposal: "string",
-            batch: "string",
-            wakeScope: "string",
-            wakeKey: "string",
-            wakeEvent: "string",
-          },
-          outcomes: {
-            loopSpawned: { childRunId: "string", wakeKey: "string" },
-            loopSpawnFailed: { childRunId: "string", reason: "string" },
-          },
-        },
-        "loops.cancelLoop": {
-          cap: "loops",
-          input: { childRunId: "string" },
-          outcomes: {
-            loopCancelled: { childRunId: "string" },
-            loopCancelFailed: { childRunId: "string", reason: "string" },
-          },
-        },
+        "loops.spawnLoop": { cap: "loops", ...SUBPROGRAM_OPERATIONS.spawnLoop },
+        "loops.cancelLoop": { cap: "loops", ...SUBPROGRAM_OPERATIONS.cancelLoop },
       },
     }),
   };

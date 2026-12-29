@@ -1,5 +1,5 @@
 import type { JsonRecord } from "./acp.types.ts";
-import { permissionInputKey } from "./acp-card-decision.policy.ts";
+import { canonicalJsonOf } from "./acp-json.policy.ts";
 
 /*
  * The leave `agy` was given for its calls of Desktop's own tools, each waiting for the MCP call it was given for. A
@@ -58,7 +58,7 @@ interface DesktopGrants {
 
 /** What ties an MCP call to the leave its caller was given: the tool as its card names it, and its arguments. */
 function desktopCallKey(tool: string, input: JsonRecord): string {
-  return `${tool} ${permissionInputKey(input)}`;
+  return `${tool} ${canonicalJsonOf(input)}`;
 }
 
 /** A session's grants, empty. */

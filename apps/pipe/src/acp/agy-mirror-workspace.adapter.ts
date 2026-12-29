@@ -1,6 +1,7 @@
+import { messageOf } from "@seatd/protocol/thrown-error";
 import { CHECK_WORKSPACE_MARK } from "../check/check-workspace.policy.ts";
 import { ASIDE_WORKSPACE_MARK } from "./acp-aside.policy.ts";
-import { describeError, errorCode } from "./acp-error.policy.ts";
+import { isExpectedFsError } from "./acp-error.policy.ts";
 
 /*
  * Which agy workspaces the `--sync-agy` mirror copies conversations from: a folder that still exists, and is not an
@@ -14,15 +15,12 @@ import { describeError, errorCode } from "./acp-error.policy.ts";
 /** The mark any program leaves in a folder of its own that it runs `agy` in: the mirror copies nothing from it. */
 const NO_MIRROR_MARK = ".seatd-no-mirror";
 
-const EXPECTED_STAT_CODES = new Set(["ENOENT", "ENOTDIR", "EACCES", "EPERM", "ELOOP"]);
-
 async function isExistingDirectory(cwd: string, warn: (message: string) => void): Promise<boolean> {
   try {
     return (await Bun.file(cwd).stat()).isDirectory();
   } catch (error: unknown) {
-    const code = errorCode(error);
-    if (code === undefined || !EXPECTED_STAT_CODES.has(code)) {
-      warn(`could not stat workspace ${cwd}: ${describeError(error)}`);
+    if (!isExpectedFsError(error)) {
+      warn(`could not stat workspace ${cwd}: ${messageOf(error)}`);
     }
     return false;
   }

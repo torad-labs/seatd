@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { ofThisPlatform } from "./_platform-tests.ts";
 import { createDarwinProcessFacts } from "./darwin/process-facts.adapter.ts";
 import { createLinuxProcessFacts } from "./linux/process-facts.adapter.ts";
-import type { ProcessFacts, Read } from "./process-facts.port.ts";
+import type { Read } from "./process-facts.port.ts";
 
 /*
  * A process read through this platform's ProcessFacts while it exits, as a command does in the moment a stop
@@ -27,11 +27,7 @@ import type { ProcessFacts, Read } from "./process-facts.port.ts";
  * and never fails the file by their sum.
  */
 
-const factsOfThisPlatform: () => ProcessFacts = ofThisPlatform<() => ProcessFacts>({
-  linux: createLinuxProcessFacts,
-  darwin: createDarwinProcessFacts,
-});
-const facts = factsOfThisPlatform();
+const facts = ofThisPlatform({ linux: createLinuxProcessFacts, darwin: createDarwinProcessFacts })();
 
 /**
  * Exits a batch reads, and the batches: together enough that a Mac's reads, before both said one thing, disagreed in

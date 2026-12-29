@@ -5,7 +5,7 @@ import type { JsonObject } from "@seatd/protocol/json-value.types";
 import { PROCESS_EVENTS_CAPABILITY } from "@seatd/protocol/process-events";
 import { replayDirectory } from "../adapters/host-files/program-files.adapter.ts";
 import { Endpoints } from "../adapters/sqlite/endpoints.sqlite.ts";
-import { reactions } from "../adapters/sqlite/reactions.sqlite.ts";
+import { ReactionStore } from "../adapters/sqlite/reactions.sqlite.ts";
 import { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
 import { admission, objective, rules, run } from "../composition/_inspection.ts";
 import { standIn } from "./_daemon-stand-in.ts";
@@ -48,7 +48,7 @@ test("filtered pages advance raw positions; a watch reset invalidates the remain
   using dir = replayDirectory();
   using db = new WorkflowStore(":memory:");
   const store = new Endpoints(db);
-  const journal = reactions(db);
+  const journal = new ReactionStore(db);
   const requires = ["first", "gap", "last"].map((id) => ({
     id,
     producer: capability.id,
@@ -64,7 +64,7 @@ test("filtered pages advance raw positions; a watch reset invalidates the remain
   const events = [started, exited];
   using _daemon = eventDaemon(dir.path, events, () => watch);
   const limit = { deadline: Date.now() + timeoutMs, signal: new AbortController().signal };
-  const options = { run, capability, store, limit, shouldAutoSaveCursor: false };
+  const options = { run, capability, store, limit };
   const skipped = await pollDaemonStreamBatch(dir.path, { ...options, maxEvents: 1 });
   expect(skipped.observations).toEqual([]);
   expect(store.readStreamCursor(run, capability.id)).toBeUndefined();
@@ -93,7 +93,7 @@ test("a daemon that hears no processes withdraws the evidence and leaves no posi
   using dir = replayDirectory();
   using db = new WorkflowStore(":memory:");
   const store = new Endpoints(db);
-  const journal = reactions(db);
+  const journal = new ReactionStore(db);
   const requires = [{ id: "ended", producer: capability.id, generation: 1, after: [] }];
   const goal = { ...objective, requires };
   journal.admit(
@@ -121,7 +121,7 @@ const ports: EvidencePort[] = Array.from({ length: burstSize }, (_, index) => ({
   after: [gate.id],
 }));
 
-function admitBurst(journal: ReturnType<typeof reactions>): StreamEvent[] {
+function admitBurst(journal: ReactionStore): StreamEvent[] {
   const goal = { ...objective, requires: [gate, ...ports] };
   journal.admit(
     { ...admission, objective: goal, plan: compileReactions("inspection", rules, { objective: goal }) },
@@ -131,7 +131,7 @@ function admitBurst(journal: ReturnType<typeof reactions>): StreamEvent[] {
 }
 
 function pendingInference(
-  journal: ReturnType<typeof reactions>,
+  journal: ReactionStore,
   pool: ServicePool,
 ): {
   resolve(value: string): void;
@@ -160,11 +160,11 @@ test("slow inference bounds queued work and a mandatory burst resumes at the unc
   using db = new WorkflowStore(":memory:");
   const store = new Endpoints(db);
   const pool = new ServicePool(store);
-  const journal = reactions(db);
+  const journal = new ReactionStore(db);
   const events = admitBurst(journal);
   using _daemon = eventDaemon(dir.path, events, () => "burst");
   const limit = { deadline: Date.now() + timeoutMs, signal: new AbortController().signal };
-  const options = { run, capability, store, limit, shouldAutoSaveCursor: false };
+  const options = { run, capability, store, limit };
   const capture = { journal, subject: admission.input, at: 2 };
   await pool.acquire(run, service, limit);
   const inference = pendingInference(journal, pool);

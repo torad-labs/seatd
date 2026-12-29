@@ -1,15 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import { createManualClock } from "#kernel/manual-clock.memory.ts";
+import { createManualClock } from "@seatd/host/manual-clock.memory";
+import { seatNamed } from "#kernel/_seat-names.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
-import { createHarness, LIVE_PROCESS, seatNamed, statusValue } from "./_status-world.ts";
-import { createStatusService } from "./status.service.ts";
+import { createHarness, LIVE_PROCESS, statusValue } from "./_status-world.ts";
 import { createStatusActivityMemory } from "./status-activity.memory.ts";
-import { createStatusDeclarationsMemory } from "./status-declarations.memory.ts";
-import { createStatusEpisodesMemory } from "./status-episodes.memory.ts";
-import { createStatusProcessMemory } from "./status-process.memory.ts";
 import type { StatusReading } from "./status-readings.port.ts";
-import { createStatusScreenMemory } from "./status-screen.memory.ts";
-import { createStatusTranscriptMemory } from "./status-transcript.memory.ts";
 
 /*
  * A status answers one execution of the seat: the process, episode and screen it shows are the seat as it stands
@@ -94,15 +89,9 @@ describe("status service: an execution that ends while read", () => {
 describe("status service: activity read across executions", () => {
   test("activity read while the process was replaced is unavailable for both, and is never recorded", async () => {
     const clock = createManualClock();
-    const process = createStatusProcessMemory();
     const activity = createStatusActivityMemory(clock);
     const noted: string[] = [];
-    const service = createStatusService({
-      process,
-      screen: createStatusScreenMemory(),
-      episodes: createStatusEpisodesMemory(),
-      declarations: createStatusDeclarationsMemory(),
-      transcript: createStatusTranscriptMemory(),
+    const { service, processMemory: process } = createHarness({
       activity,
       readings: {
         noted: (_seat: SeatName, reading: { readonly state: string }): void => {
@@ -127,17 +116,14 @@ describe("status service: activity read across executions", () => {
 test("readings keep the assessment and sample time, never a reused PID's stale evidence or transcript", async () => {
   const clock = createManualClock(FIRST_STARTED_AT);
   const activity = createStatusActivityMemory(clock);
-  const process = createStatusProcessMemory();
-  const transcript = createStatusTranscriptMemory();
   const readings: StatusReading[] = [];
-  const service = createStatusService({
-    process,
+  const {
+    service,
+    processMemory: process,
+    transcriptMemory: transcript,
+  } = createHarness({
     activity,
     clock,
-    screen: createStatusScreenMemory(),
-    episodes: createStatusEpisodesMemory(),
-    declarations: createStatusDeclarationsMemory(),
-    transcript,
     readings: {
       noted(_seat: SeatName, reading: StatusReading): void {
         readings.push(reading);
@@ -170,16 +156,7 @@ test("readings keep the assessment and sample time, never a reused PID's stale e
 test("a late roster must not substitute a successor's activity into the prior process row", async () => {
   const clock = createManualClock();
   const activity = createStatusActivityMemory(clock);
-  const process = createStatusProcessMemory();
-  const service = createStatusService({
-    process,
-    activity,
-    clock,
-    screen: createStatusScreenMemory(),
-    episodes: createStatusEpisodesMemory(),
-    declarations: createStatusDeclarationsMemory(),
-    transcript: createStatusTranscriptMemory(),
-  });
+  const { service, processMemory: process } = createHarness({ activity, clock });
   const slow = seatNamed("slow");
   process.set(slow, LIVE_PROCESS);
   activity.readsTake(slow, ACTIVITY_READ_MS);
@@ -192,7 +169,6 @@ test("a late roster must not substitute a successor's activity into the prior pr
   expect(await service.listedActivitiesOf([builder])).toEqual([
     { reported: "idle", assessed: "idle", hasChangedScope: false },
   ]);
-  expect(await service.activityStatesOf([builder])).toEqual(["idle"]);
   clock.advance(ACTIVITY_READ_MS);
   const [row] = await pending;
   expect(row).toEqual({ reported: "unknown", assessed: undefined, hasChangedScope: false });

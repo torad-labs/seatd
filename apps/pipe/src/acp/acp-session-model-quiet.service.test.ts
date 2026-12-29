@@ -10,6 +10,7 @@ import {
   A_REPLY_THAT_BEGINS_AS_THE_LAST_BEGAN,
   A_REPLY_THAT_REPEATS_UNRECORDED_WORDS,
   A_REPLY_THE_DRIVER_SENDS_AFTER_ITS_TURN,
+  A_SECOND_MESSAGE_BEFORE_THE_REPLY_IS_RECORDED,
   A_STOP_BEFORE_THE_RECORD_OF_OWN_TEXT,
   A_STOP_BETWEEN_WORDS_WHILE_A_COPY_IS_OWED,
   A_STOPPED_TURN_RECORDED_AFTER_A_LATE_READ,
@@ -22,12 +23,11 @@ import {
   MORE_TEXT_AFTER_A_RECORDED_REPLY,
   ONE_THOUGHT_AFTER_THE_REPLY,
   OWN_TEXT_OVER_TWO_TURNS,
-  THE_REVIEWERS_SEEDS,
   THE_SAME_REPLY_TWICE,
   THE_SAME_WORDS_PAST_A_RECORDED_REPLY,
   WORDS_WHILE_A_CALL_RUNS,
 } from "./_acp-session-quiet-cases.ts";
-import { desktopViewOf } from "./_acp-session-quiet-checks.ts";
+import { desktopViewOf, viewAtOpsEnd } from "./_acp-session-quiet-checks.ts";
 import { QUIET_EXCEPTIONS } from "./_acp-session-quiet-exceptions.ts";
 import { A_SECOND_REPLY_WHILE_THE_PROMPT_IS_HELD } from "./_acp-session-quiet-held-cases.ts";
 import { runQuietModel } from "./_acp-session-quiet-model.ts";
@@ -122,7 +122,7 @@ const LATE_STEPS: readonly [string, readonly QuietOp[], string, readonly string[
     ["a Stop", "texts said"],
   ],
   ["more text after a recorded reply", MORE_TEXT_AFTER_A_RECORDED_REPLY, "idle", ["a person's turn open"]],
-  ["seeds 1601757251 and -1598450967", THE_REVIEWERS_SEEDS, "idle", ["texts said"]],
+  ["seeds 1601757251 and -1598450967", A_SECOND_MESSAGE_BEFORE_THE_REPLY_IS_RECORDED, "idle", ["texts said"]],
   [
     "-1598450967: older answer while a copy is owed",
     AN_OLDER_ANSWER_WHILE_A_COPY_IS_OWED,
@@ -230,25 +230,22 @@ test("the record of agy's own words never draws a second copy across step and tu
 
 test("a thought of agy's own with no prompt held stays running until agy's next reply, which ends it", async () => {
   const open = await runQuietModel(A_THOUGHT_WITH_NO_PROMPT_HELD);
-  const opsEnd = open.trace.findIndex((event) => event.kind === "ops_end");
   expect(open.broken).toEqual([]);
-  expect(desktopViewOf(open.trace.slice(0, opsEnd)).told).toBe("running");
+  expect(viewAtOpsEnd(open.trace).told).toBe("running");
   const ended = await runQuietModel([
     ...A_THOUGHT_WITH_NO_PROMPT_HELD,
     { kind: "say", word: 0 },
     { kind: "reply" },
     { kind: "quiet" },
   ]);
-  const endedOpsEnd = ended.trace.findIndex((event) => event.kind === "ops_end");
   expect(ended.broken).toEqual([]);
-  expect(desktopViewOf(ended.trace.slice(0, endedOpsEnd)).told).toBe("idle");
+  expect(viewAtOpsEnd(ended.trace).told).toBe("idle");
 });
 
 test("agy's own reply that repeats an ended turn's unrecorded words, while its call runs, is read as their record: the turn stays running until a person's message", async () => {
   const open = await runQuietModel(A_REPLY_THAT_REPEATS_UNRECORDED_WORDS);
-  const opsEnd = open.trace.findIndex((event) => event.kind === "ops_end");
   expect(open.broken).toEqual([]);
-  expect(desktopViewOf(open.trace.slice(0, opsEnd)).told).toBe("running");
+  expect(viewAtOpsEnd(open.trace).told).toBe("running");
   const ended = await runQuietModel([...A_REPLY_THAT_REPEATS_UNRECORDED_WORDS, { kind: "user" }]);
   expect(ended.broken).toEqual([]);
 });

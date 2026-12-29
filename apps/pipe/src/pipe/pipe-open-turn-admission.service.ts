@@ -1,5 +1,5 @@
 import { admittedUuid, identificationRequest } from "../translator-admission.policy.ts";
-import { inputKeyOf, uuidOfUserLine } from "./pipe-open-turn.policy.ts";
+import { inputKeyOf } from "./pipe-open-turn.policy.ts";
 import { type Ledger, openTurn } from "./pipe-open-turn-inputs.service.ts";
 import type { StdoutRelay } from "./pipe-stdout-relay.service.ts";
 
@@ -8,21 +8,15 @@ import type { StdoutRelay } from "./pipe-stdout-relay.service.ts";
 function admitInput(
   ledger: Ledger,
   stdout: StdoutRelay,
-  text?: string,
+  text: string,
   isTranslated?: boolean,
 ): Uint8Array | undefined {
-  if (isTranslated !== true) {
-    openTurn(ledger, inputKeyOf(text));
-    return undefined;
-  }
-  const known = uuidOfUserLine(text);
-  if (known !== undefined) {
-    openTurn(ledger, known);
-    return undefined;
-  }
   // A program that never names it still echoes it: by its message then, as an input that was never to be named.
   const key = inputKeyOf(text);
   openTurn(ledger, key);
+  if (isTranslated !== true || typeof key === "string") {
+    return undefined;
+  }
   const id = crypto.randomUUID();
   const remove = stdout.absorbResponse(id, (line: string): void => {
     ledger.pendingReceipts.delete(remove);

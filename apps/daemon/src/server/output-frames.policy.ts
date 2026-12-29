@@ -15,7 +15,7 @@ const encoder = new TextEncoder();
  *
  * Joining the frames' `data` gives the text back. Output frames already cut the terminal stream at
  * arbitrary points, so a client renders the pieces as it renders any two chunks in a row, and the
- * frame shape stays protocol 1's. The legacy refused such a frame (`server/Framing.kt:61-63`).
+ * frame shape stays protocol 1's.
  */
 export function encodeOutputFrames(
   seat: string,
@@ -23,16 +23,16 @@ export function encodeOutputFrames(
   options?: { readonly viewportInput: ViewportInput | undefined },
 ): Result<readonly Uint8Array[], FrameTooLargeFailure> {
   const viewportInput = options?.viewportInput;
-  let complete: { readonly viewportPaint?: ViewportPaintPhase } = {};
+  let wholePaint: ViewportPaintPhase | undefined;
   if (viewportInput !== undefined) {
-    complete = { viewportPaint: "complete" };
+    wholePaint = "complete";
   }
-  const whole = encodeFrame(buildAttachOutputFrame(seat, text, { viewportInput, ...complete }));
+  const whole = encodeFrame(buildAttachOutputFrame(seat, text, { viewportInput, viewportPaint: wholePaint }));
   if (whole.ok) {
     return ok([whole.value]);
   }
   const envelopeBytes = encoder.encode(
-    JSON.stringify(buildAttachOutputFrame(seat, "", { viewportInput, ...complete })),
+    JSON.stringify(buildAttachOutputFrame(seat, "", { viewportInput, viewportPaint: wholePaint })),
   ).byteLength;
   const frames: Uint8Array[] = [];
   const pieces = [...splitByJsonBytes(text, MAX_FRAME_BYTES - envelopeBytes)];
@@ -48,11 +48,7 @@ export function encodeOutputFrames(
         viewportPaint = "end";
       }
     }
-    let phase: { readonly viewportPaint?: ViewportPaintPhase } = {};
-    if (viewportPaint !== undefined) {
-      phase = { viewportPaint };
-    }
-    const encoded = encodeFrame(buildAttachOutputFrame(seat, piece, { viewportInput: input, ...phase }));
+    const encoded = encodeFrame(buildAttachOutputFrame(seat, piece, { viewportInput: input, viewportPaint }));
     if (!encoded.ok) {
       return err(encoded.error);
     }

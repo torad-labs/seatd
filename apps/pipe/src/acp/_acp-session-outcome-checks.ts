@@ -11,8 +11,7 @@ import type { Violation } from "./_acp-session-invariants.ts";
  * - `cancelled`: `agy` stopped; when that is the turn's last prompt `agy` took, the turn was stopped. A message steered
  *   into the turn that `agy`'s transcript never showed it read was not taken: it is given again, or its turn's result
  *   is an error;
- * - `refused`: `agy` never took it, whichever refusal it was (`isPromptNotAdmitted` decides only whether the
- *   translator may retry, which the "given again" here covers);
+ * - `refused`: `agy` never took it, whichever refusal it was;
  * - `ended`: `agy` ended before answering, so whether it took the prompt is unknown, and the person must be told
  *   unless it is given again.
  * The translator was read only to learn which endings exist. Each turn is judged on the endings it had when its result

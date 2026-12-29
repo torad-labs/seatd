@@ -1,7 +1,7 @@
 import { RioScreen } from "@seatd/screen-engine";
 import type { CliEnvironment } from "../cli/cli-environment.types.ts";
 import { createFakeTerminal, type FakeTerminal } from "../session/_fake-terminal.ts";
-import type { startWorkspaceDaemon } from "./_workspace-daemon.ts";
+import type { WorkspaceDaemon } from "./_workspace-daemon.ts";
 import { runWorkspaceSession } from "./workspace-session.service.ts";
 
 /** What the daemon lists when it offers its scoped activity stream. */
@@ -18,7 +18,6 @@ const ENVIRONMENT: CliEnvironment = {
   readStdin: async () => "",
   output: { out: () => undefined, err: () => undefined },
 };
-type WorkspaceDaemon = ReturnType<typeof startWorkspaceDaemon>;
 /** One workspace viewer on a fake terminal, its frame kept by a real screen. */
 interface Viewer {
   readonly tty: FakeTerminal;
@@ -80,4 +79,14 @@ async function within(ms: number, isDone: () => boolean, label: string): Promise
   }
 }
 
-export { assessingDaemon, closeViewer, openViewer, requestsOf, shows, streamingDaemon, type Viewer, within };
+export {
+  assessingDaemon,
+  closeViewer,
+  ENVIRONMENT,
+  openViewer,
+  requestsOf,
+  shows,
+  streamingDaemon,
+  type Viewer,
+  within,
+};

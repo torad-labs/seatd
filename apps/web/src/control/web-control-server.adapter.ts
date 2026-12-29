@@ -3,6 +3,7 @@ import { isJsonObjectValue } from "@seatd/protocol/field-readers";
 import { encodeFrame, FrameDecoder } from "@seatd/protocol/frame-codec";
 import type { JsonObject, JsonValue } from "@seatd/protocol/json-value.types";
 import { pathInRoot } from "@seatd/protocol/root-folder";
+import { codeOf, hasErrorCode } from "@seatd/protocol/thrown-error";
 import { lstatControlPath, sealControlSocket } from "../adapters/host-files/control-path.adapter.ts";
 import { controlInspector } from "../composition/platform.ts";
 import { isWebRole } from "../web-options.policy.ts";
@@ -24,6 +25,7 @@ const CLOSED_SOCKET_CODES: ReadonlySet<string> = new Set([
   "ERR_SOCKET_CLOSED",
   "ERR_STREAM_DESTROYED",
 ]);
+const NO_LISTENER_CODES: ReadonlySet<string> = new Set(["ECONNREFUSED", "ENOENT"]);
 
 class WebAlreadyRunning extends Error {}
 type ManagementSocket = Bun.Socket<ManagementPeer>;
@@ -42,21 +44,11 @@ async function readRoleToken(rootDir: string, role: string): Promise<string> {
   }
   return token;
 }
-function readErrorCode(error: unknown): unknown {
-  if (typeof error === "object" && error !== null && "code" in error) {
-    return error.code;
-  }
-  return undefined;
-}
-function isClosedSocketError(error: unknown): boolean {
-  const code = readErrorCode(error);
-  return typeof code === "string" && CLOSED_SOCKET_CODES.has(code);
-}
 async function removeSocketFile(path: string): Promise<void> {
   try {
     await Bun.file(path).delete();
   } catch (error: unknown) {
-    if (readErrorCode(error) === "ENOENT") {
+    if (codeOf(error) === "ENOENT") {
       return;
     }
     throw error;
@@ -82,7 +74,7 @@ function hasLiveManagementSocket(path: string): Promise<boolean> {
       }
     };
     const settleConnectFailure = (error: unknown): void => {
-      if (["ECONNREFUSED", "ENOENT"].includes(String(readErrorCode(error)))) {
+      if (hasErrorCode(error, NO_LISTENER_CODES)) {
         settle({ ok: true, isLive: false });
       } else {
         settle({ ok: false });
@@ -197,7 +189,7 @@ function flushReply(peer: ManagementSocket): void {
   } catch (error: unknown) {
     peer.data.pendingReply = undefined;
     peer.terminate();
-    if (!isClosedSocketError(error)) {
+    if (!hasErrorCode(error, CLOSED_SOCKET_CODES)) {
       throw error;
     }
   }

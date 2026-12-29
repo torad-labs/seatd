@@ -1,8 +1,8 @@
-import type { JsonRecord, ToolCard } from "./acp.types.ts";
+import type { JsonRecord } from "./acp.types.ts";
 import { hasBlockingCard, openCard } from "./acp-card-close.service.ts";
 import { canUseToolRequest } from "./acp-control-frames.policy.ts";
 import { tellSessionState } from "./acp-desktop-state.service.ts";
-import { elicitationPlanOf } from "./acp-elicitation.policy.ts";
+import { elicitationPlanOf, questionCardOf } from "./acp-elicitation.policy.ts";
 import type {
   AnsweredQuestionSummary,
   ElicitationBatch,
@@ -17,7 +17,7 @@ import {
 import { recordField } from "./acp-json.policy.ts";
 import type { LiveSession } from "./acp-open.service.ts";
 import { promptAskedOf } from "./acp-prompt-asked.policy.ts";
-import { putBackInQueue } from "./acp-scheduler.service.ts";
+import { admitToQueue } from "./acp-scheduler.service.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
 import type { InboxPrompt, QueuedUserAction } from "./acp-turn-steer.types.ts";
 import { holdAsk, UNANSWERED } from "./acp-waiting-asks.service.ts";
@@ -42,43 +42,20 @@ function batchToolUseIdOf(plan: ElicitationPlan, batchIndex: number): string {
   return `${plan.toolCallId}-${batchIndex + 1}`;
 }
 
-function batchCardOf(plan: ElicitationPlan, batchIndex: number): ToolCard | undefined {
-  const batch = plan.batches[batchIndex];
-  if (batch === undefined) {
-    return undefined;
-  }
-  return {
-    name: "AskUserQuestion",
-    input: batch.cardInput,
-    title: "AskUserQuestion",
-    trackedTask: undefined,
-  };
-}
-
 function emitElicitationBatch(
   state: AcpSessionState,
   live: LiveSession,
-  next: {
-    readonly plan: ElicitationPlan;
-    readonly batchIndex: number;
-    readonly summaries: readonly AnsweredQuestionSummary[];
-  },
+  next: Pick<PendingElicitation, "plan" | "batch" | "batchIndex" | "summaries">,
 ): void {
-  const card = batchCardOf(next.plan, next.batchIndex);
-  if (card === undefined) {
-    live.connection.reply(next.plan.toolCallId, UNREADABLE);
-    return;
-  }
+  const card = questionCardOf(next.batch);
   const batchToolUseId = batchToolUseIdOf(next.plan, next.batchIndex);
   const toolUseId = live.drawer.presentToolCard(batchToolUseId, card);
   const questionId = state.deps.uuid();
   const pending: PendingElicitation = {
     kind: "elicitation",
-    plan: next.plan,
-    batchIndex: next.batchIndex,
+    ...next,
     batchToolUseId,
     toolUseId,
-    summaries: next.summaries,
   };
   openCard(state, questionId, pending);
   state.interaction.openPrompt(
@@ -109,7 +86,8 @@ function askQuestions(
     live.connection.reply(question.id, UNREADABLE);
     return;
   }
-  const ask = (): void => emitElicitationBatch(state, live, { plan, batchIndex: 0, summaries: [] });
+  const ask = (): void =>
+    emitElicitationBatch(state, live, { plan, batch: plan.batches[0], batchIndex: 0, summaries: [] });
   const refuse = (): void => live.connection.reply(question.id, UNANSWERED);
   if (!holdAsk(state, { callId: question.id, isSubagents: false, ask, refuse })) {
     ask();
@@ -165,12 +143,7 @@ function settleElicitationResponse(
   if (live === undefined) {
     return;
   }
-  const batch = pending.plan.batches[pending.batchIndex];
-  if (batch === undefined) {
-    live.connection.reply(pending.plan.toolCallId, UNREADABLE);
-    return;
-  }
-  const summaries = answersOf(response, { toolUseId: pending.toolUseId, batch });
+  const summaries = answersOf(response, pending);
   if (summaries === undefined) {
     state.interaction.settlePrompt(questionId, "denied");
     answerQuestions(live, pending, { text: DECLINED_TEXT });
@@ -181,10 +154,12 @@ function settleElicitationResponse(
   const mergedSummaries = [...pending.summaries, ...summaries];
   const batchResult = formatAskUserQuestionResult(summaries);
   const nextIndex = pending.batchIndex + 1;
-  if (nextIndex < pending.plan.batches.length) {
+  const nextBatch = pending.plan.batches[nextIndex];
+  if (nextBatch !== undefined) {
     settleElicitationCard(live, pending, batchResult);
     emitElicitationBatch(state, live, {
       plan: pending.plan,
+      batch: nextBatch,
       batchIndex: nextIndex,
       summaries: mergedSummaries,
     });
@@ -212,7 +187,7 @@ function waitsForCard(
   if (pending !== undefined) {
     state.steer.inboxPrompts.delete(entry.uuid);
   }
-  putBackInQueue(state, entry, { at: 0 });
+  admitToQueue(state, entry, { at: 0 });
   return true;
 }
 

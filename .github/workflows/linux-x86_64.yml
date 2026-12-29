@@ -1,8 +1,7 @@
-# Builds seatd's Linux x86_64 release archive on GitHub's runner. It runs the same build scripts/release.sh runs:
-# scripts/build-pinned.sh with its bun .tool-versions pin and Rust rust-toolchain.toml pin, packing through
-# scripts/pack-release.sh, and uploads the archive and its .sha256 as the run's artifacts. This is a check build, named
-# by the commit it was built from; a release's own archives are named by version and come from scripts/release.sh, which
-# does not use this workflow.
+# Builds seatd's Linux x86_64 release archive on GitHub's runner. It runs scripts/build-pinned.sh with its bun
+# .tool-versions pin and Rust rust-toolchain.toml pin, packing through scripts/pack-release.sh, and uploads the archive
+# and its .sha256 as the run's artifacts. This is a check build, named by the commit it was built from; a release's own
+# archives are named by version and come from release.yml.
 #
 #   gh workflow run linux-x86_64.yml --ref <branch>
 #

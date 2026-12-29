@@ -1,6 +1,6 @@
+import { messageOf } from "@seatd/protocol/thrown-error";
 import type { AcpSessionDeps, AgyRoster } from "../../acp/acp.types.ts";
 import type { AgyChildren } from "../../acp/acp-agy-children.adapter.ts";
-import { describeError } from "../../acp/acp-error.policy.ts";
 import type { AgyState } from "../../adapters/agy-state/agy-state.adapter.ts";
 import { stripChildCredentials } from "../../child-credentials.policy.ts";
 import { killedReasonOf } from "./agy-ended-early.policy.ts";
@@ -57,7 +57,7 @@ function agyRosterReader(options: RosterOptions): AcpSessionDeps["readAgyRoster"
     });
     return reading;
   };
-  read().catch((error: unknown): void => options.log(`seatd-pipe: ${describeError(error)}`));
+  read().catch((error: unknown): void => options.log(`seatd-pipe: ${messageOf(error)}`));
   return read;
 }
 

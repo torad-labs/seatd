@@ -3,7 +3,7 @@ import { type HostPlatform, socketPathBytesOf } from "../host-platform.ts";
 import { createAbstractSocketLease } from "../linux/abstract-socket-lease.adapter.ts";
 import type { LeaseHolder, LeaseWorld } from "../socket-lease.contract.ts";
 import type { SocketLease } from "../socket-lease.port.ts";
-import { hasFileAt, IDLE_SOCKET_HANDLER, leaveStaleSocket, testFolder } from "./_socket-files.ts";
+import { hasFileAt, IDLE_SOCKET_HANDLER, isAlive, leaveStaleSocket, testFolder } from "./_socket-files.ts";
 
 /*
  * The world for the lease's suite on Linux and macOS alike: a folder of the test's own, other processes that hold the
@@ -16,29 +16,6 @@ interface Said {
   readonly isHeld: boolean;
   readonly child?: number;
   readonly detail?: string;
-}
-
-function errorCodeOf(error: unknown): string | undefined {
-  if (typeof error === "object" && error !== null && "code" in error && typeof error.code === "string") {
-    return error.code;
-  }
-  return undefined;
-}
-
-function isAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    const code = errorCodeOf(error);
-    if (code === "ESRCH") {
-      return false;
-    }
-    if (code === "EPERM") {
-      return true;
-    }
-    throw error;
-  }
 }
 
 /** Starts another process holding the lease, and reads its one line once it holds it. */

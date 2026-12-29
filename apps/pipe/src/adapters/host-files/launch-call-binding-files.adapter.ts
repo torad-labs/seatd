@@ -1,6 +1,6 @@
 import { TOKEN } from "./launch-carry-files.adapter.ts";
-import { readLaunchBindingSync } from "./launch-witness-files.adapter.ts";
-import { listPrivateFolderSync, readPrivateRecordSync } from "./private-record.adapter.ts";
+import { readIfPresent, readLaunchBindingSync } from "./launch-witness-files.adapter.ts";
+import { listPrivateFolderSync } from "./private-record.adapter.ts";
 
 /*
  * What a call's own id held, read for a call whose id is used again (`readCallBindingSync`), with what is missing told
@@ -9,21 +9,6 @@ import { listPrivateFolderSync, readPrivateRecordSync } from "./private-record.a
  * launch whose arrival record is there while no binding anywhere names it, and a call a task's binding names while
  * nothing is recorded under the call's own id, are records that are not whole: what they held is lost, not empty.
  */
-
-/** The longest a binding record can be, as `launch-witness-files.adapter.ts` reads one. */
-const RECORD_BYTES = 65_536;
-
-/** A binding record's lines; none when it is not there. What cannot be read as a private record throws. */
-function linesOf(path: string): readonly string[] {
-  const read = readPrivateRecordSync(path, RECORD_BYTES);
-  if (read.kind === "refused") {
-    throw new Error(`a launch record could not be read: ${read.why}`);
-  }
-  if (read.kind === "absent") {
-    return [];
-  }
-  return read.text.split("\n");
-}
 
 /** The names a folder listing holds, none for a folder that is not there. */
 function namesIn(listed: ReturnType<typeof listPrivateFolderSync>): readonly string[] {
@@ -52,7 +37,7 @@ function isBindingLostSync(dir: string, callId: string): boolean | "unreadable" 
   }
   const bound = new Set<string>();
   for (const file of namesIn(names)) {
-    for (const line of linesOf(`${dir}/names/${file}`)) {
+    for (const line of (readIfPresent(`${dir}/names/${file}`) ?? "").split("\n")) {
       const [token, call] = line.split(" ");
       if (file.startsWith("task.") && call === callId) {
         return true;

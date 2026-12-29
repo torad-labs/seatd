@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { type Args, accepts, refusal } from "./_verb-argument-rows.ts";
+import { type Args, bareSpawn, spawn } from "./_verb-argument-rows.ts";
+import { accepts, refusal } from "./_verb-result-rows.ts";
 import { VERB_TABLE } from "./verbs.ts";
 
 /** The limits a spawn's `labels` are held to, written out so this test pins them. */
@@ -9,16 +10,6 @@ const ONE_LABEL_TOO_MANY = 33;
 const MAX_LABEL_KEY_LENGTH = 64;
 const MAX_LABEL_VALUE_LENGTH = 1024;
 
-const bareSpawn = {
-  seat: "builder-a",
-  provider: "claude",
-  workDir: ".",
-  episodeLabel: undefined,
-  extraArgs: [],
-  env: {},
-  model: undefined,
-  labels: {},
-};
 function spawnWith(fields: Readonly<Record<string, NonNullable<Args>[string]>>): Args {
   return { seat: "builder-a", provider: "claude", ...fields };
 }
@@ -32,7 +23,6 @@ function keyRefusal(key: string): unknown {
   );
 }
 
-const spawn: typeof VERB_TABLE.spawn.parseArguments = VERB_TABLE.spawn.parseArguments;
 const parse = (fields: NonNullable<Args>): unknown => spawn(spawnWith(fields));
 
 test("literal argv needs an executable and passes even multiline or shell-like arguments verbatim", () => {

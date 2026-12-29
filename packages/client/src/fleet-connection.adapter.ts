@@ -2,11 +2,7 @@ import { err, ok, type Result } from "@seatd/protocol/protocol-result";
 import { pathInRoot, ROOT_FILE } from "@seatd/protocol/root-folder";
 import type { Environment } from "@seatd/protocol/variable-names";
 import type { ConnectionFailure, TokenUnreadable } from "./connection-failure.policy.ts";
-import {
-  type AddressFiles,
-  socketPathIn as defaultSocket,
-  resolveDaemonSocket,
-} from "./daemon-address.adapter.ts";
+import { type AddressFiles, resolveDaemonSocket, socketPathIn } from "./daemon-address.adapter.ts";
 import { chooseTokenSource, type TokenSource } from "./fleet-root.policy.ts";
 import { fileErrorCause, isMissingFile, resolveRuntimeRoot } from "./root-finder.ts";
 import { createSeatdClient, HANDSHAKE_TIMEOUT_MS, type SeatdClient } from "./seatd-client.ts";
@@ -106,8 +102,4 @@ async function connectToDaemon(input: {
   return err({ kind: "client", failure: connected.error });
 }
 
-function socketPathIn(root: string): string {
-  return defaultSocket(root);
-}
-
-export { connectToDaemon, readToken, socketPathIn };
+export { connectToDaemon, readToken };

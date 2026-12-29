@@ -39,7 +39,8 @@ const MULTICALL_DEFINE: string = `${SEATD_BUILD_DEFINE.multicall}=true`;
 /**
  * The service files a host installs beside the programs, its own platform's: systemd's user units on Linux, launchd's
  * agents on a Mac. They go into the output folder with the programs, so a release's folder holds everything its
- * install lines copy and a host with no source tree installs from it alone (README.md, Install and start).
+ * install lines copy and a host with no source tree installs from it alone (docs/getting-started.md, Install
+ * the programs).
  */
 const serviceFilesOf = (platform: string): { readonly folder: string; readonly pattern: string } => {
   if (platform === "darwin") {

@@ -1,6 +1,6 @@
-import { describeError } from "./acp-error.policy.ts";
+import { messageOf } from "@seatd/protocol/thrown-error";
 import type { HookCommand, HookRunOutcome, SettingsHooks } from "./acp-hook-edge.types.ts";
-import { type HookDecision, hookDecisionOf } from "./acp-hook-output.policy.ts";
+import { type HookDecision, hookDecisionOf, PASSED_OVER } from "./acp-hook-output.policy.ts";
 import type { HookSessionState } from "./acp-hooks.types.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
 import { timerOf, waitOnTimer } from "./acp-timer.service.ts";
@@ -17,7 +17,6 @@ const BLOCKING_EXIT = 2;
 const SESSION_END_FLOOR_MS = 1500;
 const SESSION_END_CEILING_MS = 60_000;
 const SESSION_END_OVERRIDE_CEILING_MS = 3_600_000;
-const PASSED_OVER: HookDecision = { isBlocking: false, reason: undefined, context: undefined };
 
 function createHookSessionState(): HookSessionState {
   return {
@@ -92,14 +91,14 @@ function runInBackground(state: AcpSessionState, run: Parameters<typeof runOne>[
   const running = runOne(state, run).then(
     () => undefined,
     (error: unknown): void => {
-      state.deps.log(`seatd-pipe: background settings hook failed: ${describeError(error)}`);
+      state.deps.log(`seatd-pipe: background settings hook failed: ${messageOf(error)}`);
     },
   );
   backgroundRuns.add(running);
   void running
     .finally(() => backgroundRuns.delete(running))
     .catch((error: unknown): void => {
-      state.deps.log(`seatd-pipe: background settings hook cleanup failed: ${describeError(error)}`);
+      state.deps.log(`seatd-pipe: background settings hook cleanup failed: ${messageOf(error)}`);
     });
 }
 
@@ -161,7 +160,7 @@ async function settleWithinBudget(state: AcpSessionState, running: Promise<unkno
     running.then(
       () => undefined,
       (error: unknown): void => {
-        state.deps.log(`seatd-pipe: settings hook failed during shutdown: ${describeError(error)}`);
+        state.deps.log(`seatd-pipe: settings hook failed during shutdown: ${messageOf(error)}`);
       },
     ),
     budget.done,

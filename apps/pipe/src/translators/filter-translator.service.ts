@@ -22,7 +22,6 @@ import {
 } from "./translator-wire.policy.ts";
 
 interface FilterTranslatorOptions {
-  readonly name?: string;
   readonly interfaces?: readonly InterfaceName[];
   readonly facts?: readonly string[];
   readonly actions?: readonly string[];
@@ -40,7 +39,7 @@ function buildFilterRequirements(options: FilterTranslatorOptions): TranslatorRe
   const requiredActionSet = new Set<string>(requiredActions);
   const optionalActions = (options.actions ?? []).filter((entry) => !requiredActionSet.has(entry));
   return {
-    translator: options.name ?? "filter",
+    translator: "filter",
     requiredInterfaces,
     optionalInterfaces,
     requiredActions,
@@ -53,7 +52,7 @@ function refusedOutput(refusal: ClientRefusal): TranslatorOutput {
 }
 
 class FilterTranslatorState implements PipeTranslator {
-  readonly name: string;
+  readonly name = "filter";
   readonly requirements: TranslatorRequirements;
   readonly allowedInterfaces: ReadonlySet<InterfaceName> | undefined;
   readonly allowedFacts: ReadonlySet<string> | undefined;
@@ -65,7 +64,6 @@ class FilterTranslatorState implements PipeTranslator {
   sequence = 0;
 
   constructor(options: FilterTranslatorOptions) {
-    this.name = options.name ?? "filter";
     this.requirements = buildFilterRequirements(options);
     if (options.interfaces !== undefined) {
       this.allowedInterfaces = new Set(options.interfaces);
@@ -112,7 +110,7 @@ class FilterTranslatorState implements PipeTranslator {
       case "action":
         return this.shouldForwardOutcomes;
       default:
-        return event.kind === "gap" || event.kind === "closed" || event.kind === "catalog";
+        return true;
     }
   }
 
@@ -176,12 +174,7 @@ class FilterTranslatorState implements PipeTranslator {
   onReplacement(notice: ReplacementNotice): TranslatorOutput {
     this.generation = notice.generation;
     if (this.context !== undefined) {
-      this.context = {
-        ...this.context,
-        generation: notice.generation,
-        catalog: notice.catalog,
-        negotiation: notice.negotiation,
-      };
+      this.context = { ...this.context, ...notice };
     }
     return emptyTranslatorOutput();
   }
@@ -196,5 +189,4 @@ function filterTranslator(options: FilterTranslatorOptions = {}): PipeTranslator
   return new FilterTranslatorState(options);
 }
 
-export type { FilterTranslatorOptions };
 export { filterTranslator };

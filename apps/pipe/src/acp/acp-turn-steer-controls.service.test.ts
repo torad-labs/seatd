@@ -1,9 +1,9 @@
 import { expect, test } from "bun:test";
 import { controlLine, findControlReply } from "./_acp-fake.ts";
 import {
-  countOf,
   createSteerableAgy,
   promptCalls,
+  resultsOf,
   type SteerWorld,
   sendSuiteToBackground,
   startTurn,
@@ -17,8 +17,7 @@ import { recordField, stringField, wireObject } from "./acp-json.policy.ts";
  * Desktop's Send now on an `agy` session is answered at once. Desktop asks Send now for a message it already handed
  * over with `update_queued_message` (`message_uuid`, `priority: "now"`) and reads `response.outcome`: `applied` when
  * the message now goes to `agy` ahead of the running turn, `too_late` when there is nothing more to do because `agy`
- * already has it or it is not waiting here. The incident: a turn ran a background command, a message was steered in,
- * Send now was asked for it, and the next message was held until the turn ended, as was the Send now's answer.
+ * already has it or it is not waiting here.
  * A request agy does not serve, and a line naming no request Desktop sends, are refused at once and hold nothing.
  */
 
@@ -60,10 +59,6 @@ function changeOf(
 function outcomeOf(world: SteerWorld, requestId: string): string | undefined {
   const response = recordField(findControlReply(world.harness.emitted, requestId), "response");
   return stringField(recordField(response, "response"), "outcome") ?? stringField(response, "error");
-}
-
-function results(world: SteerWorld): number {
-  return countOf(world.harness.emitted, (line) => line.type === "result");
 }
 
 function cancels(world: SteerWorld): number {
@@ -116,7 +111,7 @@ async function controlThenMessage(subtype: string): Promise<Dealt> {
     () => promptCalls(agy).length === 2 && outcomeOf(world, "asked-1") !== undefined,
     "the request answered and the message given to agy while the turn runs",
   );
-  const resultsWhileRunning = results(world);
+  const resultsWhileRunning = resultsOf(world).length;
   const reply = recordField(findControlReply(world.harness.emitted, "asked-1"), "response");
   await finish(world, endAll);
   return { reply, resultsWhileRunning, prompt: JSON.stringify(promptCalls(agy)[1]?.prompt) };
@@ -155,7 +150,7 @@ test(
       "Send now answered while the turn runs",
     );
     const outcome = outcomeOf(world, "send-now-1");
-    const resultsAtAnswer = results(world);
+    const resultsAtAnswer = resultsOf(world).length;
     await waitUntil(() => cancels(world) === 1, "the running turn stopped for the message");
     firstPrompt.resolve({ kind: "result", result: { stopReason: "cancelled" } });
     await waitUntil(() => promptCalls(agy).length === 2, "the message given to agy once the turn stopped");
@@ -180,7 +175,7 @@ test(
       "Send now for an unknown message answered",
     );
     firstPrompt.resolve({ kind: "result", result: { stopReason: "end_turn" } });
-    await waitUntil(() => results(world) === 1, "the turn's result");
+    await waitUntil(() => resultsOf(world).length === 1, "the turn's result");
     sendNow(world, "idle-1", "u-1");
     world.stdin.push(controlLine("bad-1", { subtype: "update_queued_message", priority: "now" }));
     await waitUntil(
@@ -209,7 +204,7 @@ test(
     const givenWhileLater = promptCalls(agy).length;
     changeOf(world, "next-1", { uuid: "u-2", priority: "next" });
     await waitUntil(() => promptCalls(agy).length === 2, "the message given to agy in the running turn");
-    const resultsAtDelivery = results(world);
+    const resultsAtDelivery = resultsOf(world).length;
     changeOf(world, "next-2", { uuid: "u-2", priority: "next" });
     changeOf(world, "odd-1", { uuid: "u-2", priority: "soon" });
     await waitUntil(() => outcomeOf(world, "odd-1") !== undefined, "every change answered");

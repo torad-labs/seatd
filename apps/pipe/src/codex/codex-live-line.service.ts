@@ -1,5 +1,4 @@
 import type { JsonRecord, JsonValue } from "../acp/acp.types.ts";
-import { namingEvery, readerOf } from "../acp/acp-every-name.policy.ts";
 import { recordField, stringField } from "../acp/acp-json.policy.ts";
 import type { CodexConnection, CodexState, LiveCodex } from "./codex.types.ts";
 import { withDesktopServerNames } from "./codex-mcp-servers.policy.ts";
@@ -40,38 +39,11 @@ interface LiveLine extends RequestLine {
   isStillLive(): boolean;
 }
 
-/**
- * Why a line is not handled: it names no method (it is neither a request nor a notice), or the session has let that
- * Codex go (it died, or the session closed).
- */
-type NotLive = { readonly kind: "unnamed" } | { readonly kind: "let-go" };
-
-const UNNAMED: NotLive = { kind: "unnamed" };
-const LET_GO: NotLive = { kind: "let-go" };
-
-/** What a request on a line that is not handled is refused with, for why it is not. */
-const NOT_LIVE_REFUSALS = readerOf<NotLive["kind"], string>(
-  namingEvery<NotLive["kind"], string>()([
-    ["unnamed", "a line naming no method is neither a request nor a notice"],
-    ["let-go", "this Codex is no longer the session's"],
-  ]),
-);
-
 /** A notice from a Codex the session does not take lines from: logged as it would be, when it is one that is logged. */
 function logNotLiveNotice(state: CodexState, message: JsonRecord, method: string): void {
   const decision = noticeDecisionOf(method);
   if (message.id === undefined && decision.kind === "logged") {
     state.deps.log(loggedNoticeLineOf(method, decision.why, recordField(message, "params") ?? {}));
-  }
-}
-
-/** A line the session does not handle: a request on it is refused there, saying why, and nothing else happens. */
-function dropNotLiveLine(connection: CodexConnection, message: JsonRecord, notLive: NotLive): undefined {
-  if (message.id !== undefined && stringField(message, "method") !== undefined) {
-    connection.refuse(message.id, {
-      code: JSON_RPC_INTERNAL_ERROR,
-      message: NOT_LIVE_REFUSALS(notLive.kind),
-    });
   }
 }
 
@@ -92,7 +64,7 @@ function liveLineOf(state: CodexState, from: LineSource, message: JsonRecord): L
   const { live } = state;
   const method = stringField(message, "method");
   if (method === undefined) {
-    return dropNotLiveLine(from.connection, message, UNNAMED);
+    return undefined;
   }
   const params = withDesktopServerNames(state, recordField(message, "params") ?? {});
   if (live === undefined && !from.hasBeenLive) {
@@ -103,7 +75,13 @@ function liveLineOf(state: CodexState, from: LineSource, message: JsonRecord): L
   }
   if (live?.connection !== from.connection) {
     logNotLiveNotice(state, message, method);
-    return dropNotLiveLine(from.connection, message, LET_GO);
+    if (message.id !== undefined) {
+      from.connection.refuse(message.id, {
+        code: JSON_RPC_INTERNAL_ERROR,
+        message: "this Codex is no longer the session's",
+      });
+    }
+    return undefined;
   }
   let agent = stringField(params, "threadId");
   if (agent === live.threadId) {

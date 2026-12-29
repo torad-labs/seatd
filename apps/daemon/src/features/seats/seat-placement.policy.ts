@@ -12,7 +12,7 @@ interface SeatPlacement {
 
 /**
  * A spawn's group, its seat's own caps and its work label, each judged here so a name that is not a group's, a cap
- * that is not one or a label that is not one is refused before anything is minted (28-seat-groups.md). Whether a cap
+ * that is not one or a label that is not one is refused before anything is minted. Whether a cap
  * is within the daemon's ceiling is the seat service's to judge.
  */
 function parsePlacement(asked: {

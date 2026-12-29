@@ -3,9 +3,11 @@ import { readCaptureResult } from "@seatd/protocol/verb-capture";
 import { createBunTerminalAdapter } from "#adapters/bun-terminal/seat-launcher.adapter.ts";
 import type { SimScript } from "#adapters/sim-backend/sim-backend.adapter.ts";
 import type { ProcessSpec } from "#features/seats/seat-launcher.port.ts";
-import { runSeatd } from "../../cli/src/cli/seatd-run.service.ts";
 import { createCleanups } from "./_cleanups.ts";
-import { type BootedDaemon, createRecording, recordingLauncher, refusalOf, unwrap } from "./_harness.ts";
+import { seatdJson } from "./_cli-in-process.ts";
+import { exitOnWrite, startAndExit } from "./_exited-seats.ts";
+import { type BootedDaemon, recordingLauncher, refusalOf, unwrap } from "./_harness.ts";
+import { createRecording } from "./_recorded-process.ts";
 
 /*
  * What a caller that starts a program as a seat can read after the program has exited: a program that refuses at once
@@ -38,55 +40,9 @@ async function daemonRunning(scriptFor: (spec: ProcessSpec) => SimScript): Promi
   return await cleanups.startDaemon({ launcher: recordingLauncher(createRecording(), { scriptFor }) });
 }
 
-async function startAndExit(daemon: BootedDaemon, seat: string): Promise<void> {
-  unwrap(await daemon.host.start({ seat, provider: "claude", workDir: daemon.home.rootDir }));
-  await exitOnWrite(daemon, seat);
-}
-
-/** The next write ends the program. Wait for the daemon to report its exit. */
-async function exitOnWrite(daemon: BootedDaemon, seat: string): Promise<void> {
-  unwrap(await daemon.host.subscribe(seat));
-  unwrap(await daemon.host.write({ seat, bytes: "go\n" }));
-  for await (const event of daemon.host.events()) {
-    if (event.kind === "exit" && event.seat === seat) {
-      return;
-    }
-  }
-  throw new Error(`seat ${seat} never reported an exit`);
-}
-
 async function captured(daemon: BootedDaemon, seat: string): Promise<string> {
   const reply = unwrap(await daemon.host.call("capture", { args: { seat }, read: readCaptureResult }));
   return reply.text;
-}
-
-/** Runs `seatd --json <command>` against the daemon and returns its exit code and the one JSON line it printed. */
-async function seatdJson(
-  daemon: BootedDaemon,
-  command: readonly string[],
-): Promise<{ readonly code: number; readonly printed: unknown }> {
-  const out: string[] = [];
-  const code = await runSeatd({
-    argv: ["--json", ...command],
-    environment: {
-      env: Object.fromEntries([
-        ["SEATD_ROOT", daemon.home.rootDir],
-        ["HOME", daemon.home.rootDir],
-      ]),
-      cwd: daemon.home.rootDir,
-      isStdinTty: false,
-      output: {
-        out: (line: string): void => {
-          out.push(line);
-        },
-        err: (line: string): void => {
-          throw new Error(line);
-        },
-      },
-      readStdin: async () => "",
-    },
-  });
-  return { code, printed: JSON.parse(out.join("")) };
 }
 
 describe("what a seat's program printed, after it exits", () => {

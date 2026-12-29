@@ -1,15 +1,8 @@
 import type { KnownSeatProcess, ProcessPlace } from "#adapters/transcripts/transcript.adapter.ts";
 import type { LaunchedCommand } from "#features/harnesses/harness.types.ts";
 import type { HarnessCatalog } from "#features/harnesses/harness-catalog.policy.ts";
-import type {
-  EpisodeRepository,
-  NewEpisode,
-  OpenEpisode,
-  StoredEpisode,
-  TerminalStamp,
-} from "#features/seats/episode.repository.ts";
+import type { EpisodeRepository, NewEpisode } from "#features/seats/episode.repository.ts";
 import type { AdoptedSeat } from "#features/seats/seat.service.ts";
-import type { EpisodeEnd } from "#features/seats/seat.types.ts";
 import type {
   ProcessSpawnFailure,
   ProcessSpec,
@@ -56,11 +49,10 @@ interface LogTables {
 }
 
 /**
- * Where a launched process works, and the session it runs, read with the profile its executable belongs
- * to (docs/harness-profiles.md section 4): its provider, the directory the profile reads from the launch,
- * and the session its arguments run it in, which a resume names (section 4.1). A login shell keeps no
- * transcript, so it is read by its file name like any executable, which names no profile unless one is
- * named for it.
+ * Where a launched process works, and the session it runs, read with the profile its executable belongs to
+ * (docs/harness-profiles.md): its provider, the directory the profile reads from the launch, and the session its
+ * arguments run it in, which a resume names. A login shell keeps no transcript, so it is read by its file name like
+ * any executable, which names no profile unless one is named for it.
  */
 function readLaunch(
   launch: LaunchedCommand,
@@ -78,16 +70,13 @@ function readLaunch(
 
 function loadOpenEpisodes(stored: EpisodeRepository): Map<EpisodeId, LoggedProcess> {
   const logged = new Map<EpisodeId, LoggedProcess>();
-  for (const open of stored.listOpen()) {
-    const episode = stored.get(open.id);
-    if (episode !== undefined) {
-      logged.set(open.id, {
-        seat: open.seat,
-        pid: episode.pid,
-        startedAtMs: open.startedAt,
-        launched: undefined,
-      });
-    }
+  for (const episode of stored.listOpenEpisodes()) {
+    logged.set(episode.id, {
+      seat: episode.seat,
+      pid: episode.pid,
+      startedAtMs: episode.startedAt,
+      launched: undefined,
+    });
   }
   return logged;
 }
@@ -189,6 +178,7 @@ function createLoggingEpisodes(deps: {
 }): EpisodeRepository {
   const { stored, tables } = deps;
   return {
+    ...stored,
     open: (episode: NewEpisode): EpisodeId => {
       const id = stored.open(episode);
       deps.prune();
@@ -201,24 +191,6 @@ function createLoggingEpisodes(deps: {
         launched,
       });
       return id;
-    },
-    stampTerminal: (id: EpisodeId, stamp: TerminalStamp): boolean => stored.stampTerminal(id, stamp),
-    listOpen: (): readonly OpenEpisode[] => stored.listOpen(),
-    listOpenEpisodes: (): readonly StoredEpisode[] => stored.listOpenEpisodes(),
-    openOf: (seat: SeatName): readonly StoredEpisode[] => stored.openOf(seat),
-    hasLabel: (label: string): boolean => stored.hasLabel(label),
-    get: (id: EpisodeId): StoredEpisode | undefined => stored.get(id),
-    latestOf: (seat: SeatName): ReturnType<EpisodeRepository["latestOf"]> => stored.latestOf(seat),
-    latestAdoptionOf: (origin: EpisodeId): StoredEpisode | undefined => stored.latestAdoptionOf(origin),
-    latestLabeled: (label: string): StoredEpisode | undefined => stored.latestLabeled(label),
-    latestEndOf: (seat: SeatName): EpisodeEnd | undefined => stored.latestEndOf(seat),
-    processStartOf: (seat: SeatName, process: Pick<NewEpisode, "pid" | "scope">): number | undefined =>
-      stored.processStartOf(seat, process),
-    listShutDownSince: (at: number): readonly SeatName[] => stored.listShutDownSince(at),
-    listEndedSince: (at: number): readonly SeatName[] => stored.listEndedSince(at),
-    listRebootableSince: (at: number): readonly SeatName[] => stored.listRebootableSince(at),
-    renameSeat: (id: EpisodeId, seat: SeatName): void => {
-      stored.renameSeat(id, seat);
     },
     replaceProcess: (id: EpisodeId, process: Parameters<EpisodeRepository["replaceProcess"]>[1]): void => {
       stored.replaceProcess(id, process);
@@ -271,13 +243,12 @@ export interface SeatProcessLog {
 }
 
 /**
- * The seat processes a rollout found from a process start could belong to (docs/cli-reference.md §8).
- * The seat service launches every process through the log's launcher and opens its episode, with its
- * pid and start, right after, so the log learns from the launch where the process works, and from the
- * process's own exit when it stops running. An episode can end while its process runs on,
- * as when the connection that spawned it closes, so its stamp says nothing here. It begins with the
- * episodes the store still holds open from an earlier run: those processes are not this run's to watch,
- * so each is known only by its start, as exited, and as launched as nobody can say.
+ * The seat processes a rollout found from a process start could belong to (docs/cli-reference.md). The seat service
+ * launches every process through the log's launcher and opens its episode, with its pid and start, right after, so the
+ * log learns from the launch where the process works, and from the process's own exit when it stops running. An
+ * episode can end while its process runs on, as when the connection that spawned it closes, so its stamp says nothing
+ * here. It begins with the episodes the store still holds open from an earlier run: those processes are not this run's
+ * to watch, so each is known only by its start, as exited, and as launched as nobody can say.
  *
  * A rollout is found within reach of a process's start, so an exited process can contend only with one
  * started within reach of it. It is kept while a process could still start within reach, or while one

@@ -1,15 +1,11 @@
 import { expect, test } from "bun:test";
 import { wireObject } from "../acp/acp-json.policy.ts";
-import type { JsonRecord } from "../acp/acp-json.types.ts";
-import { given, stepStarted } from "./_check-agy-records.ts";
+import { CHECK, FIRST, given, LATER, read, replied, seen, sent, stepStarted } from "./_check-agy-records.ts";
 import { answeredTurn, desktopResult, witnessed } from "./_check-interaction-witness.ts";
-import { readAgentChecks } from "./check-data.policy.ts";
-import type { AgentCheck } from "./check-data.types.ts";
-import builtIn from "./check-defaults.json" with { type: "json" };
 import { answerQuestion } from "./check-questions.policy.ts";
 import type { ScenarioRun } from "./check-result.types.ts";
 import { NOTHING_SENT } from "./check-send.service.ts";
-import type { Observation, ObservationSource, SentMessage, SentRequest } from "./check-timeline.types.ts";
+import type { Observation, SentMessage, SentRequest } from "./check-timeline.types.ts";
 
 /*
  * A question is answered from what a run saw, and from nothing else. This protects the person's reading of the
@@ -21,9 +17,6 @@ import type { Observation, ObservationSource, SentMessage, SentRequest } from ".
  * asks nothing.
  */
 
-const CHECK: AgentCheck = readCheck(readAgentChecks({ builtIn, profiles: undefined }).checks.antigravity);
-const FIRST: SentMessage = { label: "the first message", uuid: "u-first", marker: "m-first", reply: "DONE" };
-const LATER: SentMessage = { label: "the later message", uuid: "u-later", marker: "m-later", reply: "PONG" };
 const STEERED: SentMessage = {
   label: "the steered message",
   uuid: "u-steer",
@@ -32,29 +25,6 @@ const STEERED: SentMessage = {
 };
 const SEND_NOW: SentRequest = { label: "Send now", requestId: "r-now" };
 const HANDED = "the steered message handed over";
-
-function readCheck(check: AgentCheck | undefined): AgentCheck {
-  if (check === undefined) {
-    throw new Error("the shipped check did not read");
-  }
-  return check;
-}
-
-function seen(at: number, source: ObservationSource, record: JsonRecord): Observation {
-  return { at, source, record };
-}
-
-function sent(at: number, message: SentMessage): Observation {
-  return seen(at, "desktopIn", { type: "user", uuid: message.uuid });
-}
-
-function read(at: number, message: SentMessage): Observation {
-  return seen(at, "transcript", { type: "USER_INPUT", content: `Seatd check ${message.marker}.` });
-}
-
-function replied(at: number, word: string): Observation {
-  return seen(at, "desktopOut", { type: "assistant", message: { content: [{ type: "text", text: word }] } });
-}
 
 /** A command sent to the background that has not given agy back its turn. */
 function background(at: number): Observation {

@@ -77,8 +77,6 @@ function startQuietRun(hasTranscript: boolean): QuietRun {
   const world = startModelSession(DEFAULT_FLAGS, {
     wakeupWatch: watchedTranscript(hasTranscript, transcript),
     turnTimer: clock,
-    // The session reads the time its waits run on: nothing it measures passes faster or slower than they do.
-    now: clock.now,
     replySettleMs: SETTLE_WAIT_MS,
     unsolicitedIdleMs: SETTLE_WAIT_MS,
     startSdkBridge: bridge.start,

@@ -1,7 +1,7 @@
 import { controlLine, createLineStream, createSessionHarness, taskRowId } from "./_acp-fake.ts";
 import { createFakeAgy, type FakeAgy, ROSTER_RESULT, updateOf } from "./_acp-fake-connection.ts";
 import { createFakeSubagentWatch, createFakeWakeupWatch } from "./_acp-fake-stores.ts";
-import { UNCONFIRMED_AT_ONCE_MS } from "./_acp-stop-connection-scene.ts";
+import { cancelsOf, stopLine, UNCONFIRMED_AT_ONCE_MS } from "./_acp-stop-connection-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { AgentAnswer, JsonRecord, WakeupTranscriptStep } from "./acp.types.ts";
 import { arrayField, isJsonRecord, wireObject } from "./acp-json.policy.ts";
@@ -156,8 +156,7 @@ function harnessOf(
 
 function queriesOf(agy: FakeAgy, emitted: readonly JsonRecord[]): SceneQueries {
   return {
-    cancels: (): readonly unknown[] =>
-      agy.calls.filter((call) => call.method === "stopSubagent").map((call) => call.params.sessionId),
+    cancels: (): readonly unknown[] => cancelsOf(agy),
     endsOf: (toolCallId: string): readonly JsonRecord[] =>
       emitted.filter((line) => line.subtype === "task_notification" && line.tool_use_id === toolCallId),
     isRunning: (toolCallId: string): boolean => {
@@ -183,7 +182,12 @@ async function openScene(options: SceneOptions): Promise<Scene> {
   const input = createLineStream();
   // A stop whose cancel was sent waits no time to speak of for an end `agy` is not going to tell here.
   const running = runAcpSession(
-    { ...harness.deps, stopConfirmMs: UNCONFIRMED_AT_ONCE_MS, log },
+    {
+      ...harness.deps,
+      stopConfirmMs: UNCONFIRMED_AT_ONCE_MS,
+      subagentKillMs: UNCONFIRMED_AT_ONCE_MS,
+      log,
+    },
     input.iterable,
   );
   const started = (): number => emitted.filter((line) => line.subtype === "task_started").length;
@@ -206,12 +210,7 @@ async function openScene(options: SceneOptions): Promise<Scene> {
       await waitUntil(() => started() === before + 1);
     },
     stop: (requestId: string, toolCallId: string): void =>
-      input.push(
-        controlLine(requestId, {
-          subtype: "stop_task",
-          ...wireObject([["task_id", taskRowId(emitted, toolCallId)]]),
-        }),
-      ),
+      input.push(stopLine(requestId, taskRowId(emitted, toolCallId))),
     end: async (): Promise<void> => {
       turnGate.resolve({ kind: "result", result: { stopReason: "end_turn" } });
       input.end();

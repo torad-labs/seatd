@@ -213,7 +213,6 @@ const GIVE_BACK_REGRESSIONS: readonly Regression[] = [
       { kind: "read", isCut: false },
       { kind: "exit" },
     ],
-    flags: { ...DEFAULT_FLAGS, effort: undefined },
   },
   {
     // The same with the ask read before agy cancels, so its whole card is drawn before the message is given again.
@@ -231,7 +230,6 @@ const GIVE_BACK_REGRESSIONS: readonly Regression[] = [
       { kind: "read", isCut: false },
       { kind: "exit" },
     ],
-    flags: { ...DEFAULT_FLAGS, effort: undefined },
   },
   {
     name:
@@ -247,7 +245,6 @@ const GIVE_BACK_REGRESSIONS: readonly Regression[] = [
       { kind: "read", isCut: false },
       { kind: "exit" },
     ],
-    flags: { ...DEFAULT_FLAGS, effort: undefined },
   },
 ];
 

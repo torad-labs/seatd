@@ -1,12 +1,19 @@
 import { afterAll, expect, test } from "bun:test";
 import { replacePrivateFileSync } from "../adapters/host-files/replace-file.adapter.ts";
-import { LAUNCHER, NO_ONE, OTHER_LAUNCHER } from "./_acp-carried-fixtures.ts";
-import { inCarriedWorld, launchFileOf, run, servingIn } from "./_acp-carried-scene.ts";
+import {
+  ASKED,
+  NOBODYS,
+  OTHER_LAUNCHER,
+  OTHER_ROW,
+  ownerWith,
+  ROW,
+  SESSION,
+  SWEEPS,
+  UNRELATED,
+} from "./_acp-carried-fixtures.ts";
+import { inCarriedWorld, launchFileOf, recordsIn, run, servingIn } from "./_acp-carried-scene.ts";
 import { isProcessRunning } from "./_acp-launch-witness-scene.ts";
 import { endOwned, waitFor } from "./_acp-owned-processes.ts";
-import type { AskedSession } from "./acp-carried-launches.policy.ts";
-import { type FolderOwner, type FolderSession, ownerOf, ownerTextOf } from "./acp-carried-records.policy.ts";
-import type { LaunchWitness } from "./acp-launch-witness.adapter.ts";
 
 /*
  * What a translator does on evidence it cannot read, with the real witnesses, hook, shims, leases, shells and the
@@ -19,29 +26,11 @@ import type { LaunchWitness } from "./acp-launch-witness.adapter.ts";
 
 afterAll(endOwned);
 
-const ROW = "acp-task-00000000-0000-4000-8000-000000000001";
-const OTHER_ROW = "acp-task-00000000-0000-4000-8000-000000000002";
-const SESSION: FolderSession = { id: "session-a", launcher: LAUNCHER };
-const UNRELATED: FolderSession = { id: "session-z", launcher: OTHER_LAUNCHER };
-const ASKED: AskedSession = { ...NO_ONE, resumeId: SESSION.id, launcher: LAUNCHER };
-const SWEEPS: AskedSession = { ...NO_ONE, resumeId: UNRELATED.id, launcher: OTHER_LAUNCHER };
 /** Long enough for a signal that was sent to have ended the shell. */
 const SETTLE_MS = 300;
 /** Readable beyond its owner: such a record is another's as far as anything shows, and is not read. */
 const OPEN_TO_OTHERS = "644";
 const OWNER_ONLY = "600";
-const NOBODYS = {
-  kind: "unresolved",
-  words: "State unknown: more than one launch claims it, so it could not be verified.",
-} as const;
-
-/** Everything a folder keeps as evidence, by its paths from the folder, sorted: its records, and any stop's mark. */
-async function recordsIn(witness: LaunchWitness): Promise<readonly string[]> {
-  const names = await Array.fromAsync(
-    new Bun.Glob("{rows,launches,names,signalled}/**").scan({ cwd: witness.dir }),
-  );
-  return names.toSorted();
-}
 
 test("a row id that two folders held record stays nobody's while one of the two records cannot be read, and after: nothing is signalled, watched or removed, and it is listed once", async () => {
   await inCarriedWorld(async (world) => {
@@ -145,15 +134,6 @@ test("a Stop dispatches nothing when, once the host has answered, another folder
     expect(await recordsIn(one)).toEqual(kept);
   });
 });
-
-/** The owner record `text`, with one thing in it changed and all else as it was written. */
-function ownerWith(text: string, change: (owner: FolderOwner) => FolderOwner): string {
-  const owner = ownerOf(text);
-  if (owner === undefined) {
-    throw new Error("the folder's owner record did not read as one");
-  }
-  return ownerTextOf(change(owner));
-}
 
 /** The boot field of an owner record, as it is written. */
 const BOOT_FIELD = /,"bootId":(?:"[^"]*"|null)/u;

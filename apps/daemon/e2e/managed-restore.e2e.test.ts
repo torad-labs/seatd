@@ -8,7 +8,6 @@ import {
   boot,
   home,
   inspect,
-  isThere,
   killed,
   LIMIT,
   launchOf,
@@ -18,6 +17,7 @@ import {
   SEAT,
   terminalPid,
 } from "./_managed-restore.ts";
+import { isRunning } from "./_real-holder.ts";
 
 /* What brings a managed session back (docs/managed-pipes.md), and that no episode of it starts beside another. */
 
@@ -60,7 +60,7 @@ test(
     const orphan = await pidIn(second, "program.json");
     process.kill(await pidIn(second, "launcher.pid"), "SIGKILL");
     const third = await after(host, second);
-    expect(isThere(orphan)).toBe(false);
+    expect(await isRunning(orphan)).toBe(false);
     expect(third.restore?.starts).toBe(1);
     await settle(host, third.episode);
     expect((await inspect(host)).restore?.state).toBe("ended");
@@ -127,7 +127,7 @@ test(
     process.kill(await pidIn(first, "launcher.pid"), "SIGKILL");
     const second = await after(host, first);
     await terminalPid(host, before);
-    expect(isThere(before)).toBe(false);
+    expect(await isRunning(before)).toBe(false);
     await settle(host, second.episode);
   },
   TEST_MS,

@@ -9,7 +9,9 @@ import {
   stringField,
   wireObject,
 } from "./acp-json.policy.ts";
+import { assistantMessageOf } from "./acp-message-events.policy.ts";
 import { toolCardOf } from "./acp-tool-cards.policy.ts";
+import { clipText } from "./acp-wakeup-message.policy.ts";
 
 /*
  * Pure parser for `agy` subagent transcripts
@@ -24,24 +26,9 @@ const TIMESTAMP_HEADER_PATTERN = /^(?:Created At:[^\r\n]*\r?\n\s*)?(?:Completed 
 const NUMERIC_PATTERN = /^-?\d+(?:\.\d+)?$/u;
 const SUMMARY_LIMIT = 120;
 
-function clipSummary(text: string): string {
-  const singleLine = text.replace(/\s+/gu, " ").trim();
-  if (singleLine.length <= SUMMARY_LIMIT) {
-    return singleLine;
-  }
-  return `${singleLine.slice(0, SUMMARY_LIMIT - 1)}…`;
-}
-
 /** Extracts a subagent UUID from tool result text such as `Created the following subagent: { "conversationId": "..." }`. */
 function subagentConversationIdFromText(text: string): string | undefined {
   const reply = text.trim().replace(TIMESTAMP_HEADER_PATTERN, "").trim();
-  const label = "Launched conversationId: ";
-  if (reply.startsWith(label)) {
-    const id = reply.slice(label.length);
-    if (UUID_PATTERN.test(id)) {
-      return id;
-    }
-  }
   const created = "Created the following subagent:";
   if (reply.startsWith(created)) {
     const trailer =
@@ -82,21 +69,6 @@ function conversationIdFromUpdate(update: JsonRecord): string | undefined {
   return undefined;
 }
 
-function isJsonValue(value: unknown): value is JsonValue {
-  if (
-    value === null ||
-    typeof value === "string" ||
-    typeof value === "number" ||
-    typeof value === "boolean"
-  ) {
-    return true;
-  }
-  if (Array.isArray(value)) {
-    return value.every(isJsonValue);
-  }
-  return isJsonRecord(value);
-}
-
 function decodeTranscriptArgValue(value: JsonValue | undefined): JsonValue | undefined {
   if (typeof value !== "string") {
     return value;
@@ -114,17 +86,13 @@ function decodeTranscriptArgValue(value: JsonValue | undefined): JsonValue | und
     return value;
   }
   try {
-    const parsed: unknown = JSON.parse(trimmed);
-    if (isJsonValue(parsed)) {
-      return parsed;
-    }
+    return JSON.parse(trimmed);
   } catch (error: unknown) {
     if (error instanceof SyntaxError) {
       return value;
     }
     throw error;
   }
-  return value;
 }
 
 /** Decodes JSON-encoded string values inside an `agy` `transcript.jsonl` `tool_calls[].args` object. */
@@ -139,37 +107,27 @@ function normalizeTranscriptArgs(args: JsonRecord): JsonRecord {
 function rawInputFromToolCall(toolCall: JsonRecord): JsonRecord {
   const args =
     recordField(toolCall, "arguments") ?? recordField(toolCall, "args") ?? recordField(toolCall, "input");
-  if (args !== undefined) {
-    return normalizeTranscriptArgs(args);
-  }
-  const argsJson = stringField(toolCall, "arguments_json") ?? stringField(toolCall, "arguments");
-  if (argsJson !== undefined) {
-    const parsed = parseJsonRecordLine(argsJson);
-    if (parsed !== undefined) {
-      return normalizeTranscriptArgs(parsed);
-    }
-  }
-  return {};
+  return normalizeTranscriptArgs(args ?? {});
 }
 
 function summaryForCard(card: ToolCard): string {
   const command = stringField(card.input, "command");
   if (card.name === "Bash" && command !== undefined) {
-    return clipSummary(`Running ${command}`);
+    return clipText(`Running ${command}`, SUMMARY_LIMIT);
   }
   const filePath = stringField(card.input, "file_path");
   if (filePath !== undefined && filePath.length > 0) {
     const base = filePath.split("/").findLast((part) => part.length > 0) ?? filePath;
-    return clipSummary(`${card.name} ${base}`);
+    return clipText(`${card.name} ${base}`, SUMMARY_LIMIT);
   }
   const pattern = stringField(card.input, "pattern") ?? stringField(card.input, "query");
   if (pattern !== undefined && pattern.length > 0) {
-    return clipSummary(`${card.name} ${pattern}`);
+    return clipText(`${card.name} ${pattern}`, SUMMARY_LIMIT);
   }
   if (card.title.length > 0) {
-    return clipSummary(card.title);
+    return clipText(card.title, SUMMARY_LIMIT);
   }
-  return clipSummary(card.name);
+  return clipText(card.name, SUMMARY_LIMIT);
 }
 
 function stepFromPlannerRecord(
@@ -188,12 +146,12 @@ function stepFromPlannerRecord(
     }
     if (toolCards.length > 0) {
       const summaries = toolCards.map((card) => summaryForCard(card));
-      return { summary: clipSummary(summaries.join(" · ")), toolCards };
+      return { summary: clipText(summaries.join(" · "), SUMMARY_LIMIT), toolCards };
     }
   }
   const thinking = stringField(record, "thinking")?.trim();
   if (thinking !== undefined && thinking.length > 0) {
-    return { summary: clipSummary(thinking), toolCards: [] };
+    return { summary: clipText(thinking, SUMMARY_LIMIT), toolCards: [] };
   }
   return undefined;
 }
@@ -218,11 +176,6 @@ function subagentStepsFromChunk(
   }
   return steps;
 }
-
-const ZERO_USAGE: JsonRecord = wireObject([
-  ["input_tokens", 0],
-  ["output_tokens", 0],
-]);
 
 /** Builds Desktop `task_progress` and `parent_tool_use_id`-scoped `assistant` tool frames for one subagent step. */
 function subagentStepFramesOf(
@@ -253,16 +206,12 @@ function subagentStepFramesOf(
       name: card.name,
       input: card.input,
     }));
-    const message = wireObject([
-      ["id", `msg_${context.uuid()}`],
-      ["type", "message"],
-      ["role", "assistant"],
-      ["model", options.model],
-      ["content", blocks],
-      ["stop_reason", "tool_use"],
-      ["stop_sequence", null],
-      ["usage", ZERO_USAGE],
-    ]);
+    const message = assistantMessageOf({
+      id: `msg_${context.uuid()}`,
+      model: options.model,
+      content: blocks,
+      stopReason: "tool_use",
+    });
     frames.push(
       assistantFrame(context.sessionId, message, {
         uuid: context.uuid(),
@@ -276,6 +225,7 @@ function subagentStepFramesOf(
 export {
   conversationIdFromUpdate,
   normalizeTranscriptArgs,
+  rawInputFromToolCall,
   subagentConversationIdFromText,
   subagentStepFramesOf,
   subagentStepsFromChunk,

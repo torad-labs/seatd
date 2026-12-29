@@ -34,5 +34,4 @@ export interface BrowserWorkspaceSubmission {
 export interface BrowserWorkspaceOutcome {
   readonly workspace?: Workspace;
   readonly isDeleted?: boolean;
-  readonly stoppedSeat?: string;
 }

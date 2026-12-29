@@ -1,5 +1,5 @@
-import { readWithTicks, type TimeoutOutcome } from "./pipe-stream-drain.service.ts";
-import type { PipeTimer } from "./pipe-timer.service.ts";
+import { readWithTicks } from "./pipe-stream-drain.service.ts";
+import type { PipeTimer, TimeoutOutcome } from "./pipe-timer.service.ts";
 
 /*
  * How long the launcher keeps following one output stream of a child that has exited. The stream is given up

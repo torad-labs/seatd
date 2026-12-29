@@ -1,16 +1,17 @@
 import type { DeclarationRepository } from "#features/declarations/declaration.repository.ts";
 import type { DeclarationMark } from "#features/declarations/declaration.types.ts";
 import type { HarnessProfile } from "#features/harnesses/harness.types.ts";
+import type { ScreenActivity } from "#features/screen/screen.types.ts";
 import type { SeatService, SeatSummary } from "#features/seats/seat.service.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import { isLookKept, type SeatMarks, type SeatMoment } from "./session-look.policy.ts";
 
 /*
  * The session each running seat's process runs, as the names that follow it read it every watch period
- * (docs/architecture.md section 4), looked up again only when something the daemon already holds about the seat says
- * the session may have changed, and at least once a minute (session-look.policy.ts). A full lookup reads the seat's
- * processes and resolves its transcript, and an idle fleet's sessions do not change, so reading them every period
- * cost the host thousands of process reads a second.
+ * (docs/architecture.md), looked up again only when something the daemon already holds about the seat says the session
+ * may have changed, and at least once a minute (session-look.policy.ts). A full lookup reads the seat's processes and
+ * resolves its transcript, and an idle fleet's sessions do not change, so reading them every period cost the host
+ * thousands of process reads a second.
  *
  * A seat's session changes through what the daemon sees first: a new process (a restart, a resume, a model switch), a
  * new screen, the program drawing (a person working in it, a program starting late, an in-program resume or clear),
@@ -50,9 +51,7 @@ interface SessionLookups<Found> {
 /** Where a seat's marks are read from: the seat service, its screen, its binding, its declaration and its profile. */
 interface MarkSources {
   readonly seats: Pick<SeatService, "summary">;
-  activityOf(
-    seat: SeatName,
-  ): { readonly openedAt: number; readonly lastOutputAt: number | undefined } | undefined;
+  activityOf(seat: SeatName): ScreenActivity | undefined;
   bindingOf(seat: SeatName): string | undefined;
   harnessOf(seat: SeatName): HarnessProfile | undefined;
   readonly declarations: Pick<DeclarationRepository, "get">;

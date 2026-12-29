@@ -1,12 +1,12 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { createCleanups } from "./_cleanups.ts";
+import { connectInbox } from "./_inbox-socket.ts";
 import {
   clearBox,
-  connect,
   type Rig,
   screenOf,
   startRig,
   startSeat,
-  stopRig,
   typeAtDesk,
   until,
   untilHeard,
@@ -61,7 +61,7 @@ function midTurn(): void {
     "mid-turn: a message sent while the session works is accepted, entered (taken into the running turn or run right after it)",
     async () => {
       const seat = await startSeat(current(), "midturn");
-      const socket = await connect(seat.inbox);
+      const socket = await connectInbox(seat.inbox);
       socket.send({ id: "first", text: LONG_TURN });
       await untilHeard(socket, { id: "first", receipt: "entered", seconds: SECONDS });
       await untilWorking(current(), seat.seat, { seconds: SECONDS });
@@ -82,7 +82,7 @@ function longMessageEntered(): void {
     "long and multi-line: a 3,000-character message of many lines reaches the session as typed words",
     async () => {
       const seat = await startSeat(current(), "long");
-      const socket = await connect(seat.inbox);
+      const socket = await connectInbox(seat.inbox);
       const text = longMessage();
 
       socket.send({ id: "long", text });
@@ -112,7 +112,7 @@ function draftHeld(): void {
       const seat = await startSeat(current(), "draft");
       const draft = "my own half-written thought";
       await typeAtDesk(current(), seat.seat, draft);
-      const socket = await connect(seat.inbox);
+      const socket = await connectInbox(seat.inbox);
 
       socket.send({ id: "held", text: "Reply with only the word DRAFTED." });
       const held = await untilHeard(socket, { id: "held", receipt: "held", seconds: SECONDS });
@@ -131,12 +131,12 @@ function droppedConnection(): void {
     "dropped connection: status on a new connection replays and follows to entered",
     async () => {
       const seat = await startSeat(current(), "dropped");
-      const first = await connect(seat.inbox);
+      const first = await connectInbox(seat.inbox);
       first.send({ id: "kept", text: "Reply with only the word KEPT." });
       await untilHeard(first, { id: "kept", receipt: "accepted", seconds: SECONDS });
       first.close();
 
-      const second = await connect(seat.inbox);
+      const second = await connectInbox(seat.inbox);
       second.send({ status: "kept" });
       await untilHeard(second, { id: "kept", receipt: "entered", seconds: SECONDS });
 
@@ -151,7 +151,7 @@ function returnedMessage(): void {
     "returned: Up while the turn runs brings a queued message back, which is answered returned and holds the next one; cancelling erases nothing",
     async () => {
       const seat = await startSeat(current(), "returned");
-      const socket = await connect(seat.inbox);
+      const socket = await connectInbox(seat.inbox);
       socket.send({ id: "busy", text: LONG_TURN });
       await untilHeard(socket, { id: "busy", receipt: "entered", seconds: SECONDS });
       socket.send({ id: "queued", text: "QUEUED-BEHIND-THE-LIST" });
@@ -178,7 +178,7 @@ function cancelStopNow(): void {
     "cancel, stop and now: a held message cancelled types nothing, stop ends the turn, now on a held one is refused",
     async () => {
       const seat = await startSeat(current(), "actions");
-      const socket = await connect(seat.inbox);
+      const socket = await connectInbox(seat.inbox);
       await typeAtDesk(current(), seat.seat, "x");
       socket.send({ id: "held", text: "Reply with only the word NEVER." });
       await untilHeard(socket, { id: "held", receipt: "held", seconds: SECONDS });
@@ -222,12 +222,11 @@ function cancelStopNow(): void {
 
 /** Registers the six scenarios and the rig around them. Only called when the wrapper opted in. */
 function registerLiveSuite(): void {
+  const cleanups = createCleanups();
   beforeAll(async () => {
-    rig = await startRig();
+    rig = await startRig(cleanups);
   });
-  afterAll(async () => {
-    await stopRig(rig);
-  });
+  afterAll(cleanups.runAll);
   describe("a real Claude Code through its inbox socket", () => {
     midTurn();
     longMessageEntered();

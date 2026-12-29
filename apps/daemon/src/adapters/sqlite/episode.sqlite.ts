@@ -3,7 +3,6 @@ import type { DaemonRunId } from "#features/daemon/daemon-run.repository.ts";
 import type {
   EpisodeRepository,
   NewEpisode,
-  OpenEpisode,
   StoredEpisode,
   TerminalStamp,
 } from "#features/seats/episode.repository.ts";
@@ -13,11 +12,9 @@ import { classificationOf } from "#kernel/seat-classification.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import { type RecoveryQueries, recoveryQueries } from "./episode-recovery.sqlite.ts";
 import {
-  END_REASON_ENDS,
   EPISODE_COLUMNS,
   type EpisodeRow,
   toLatestEpisode,
-  toOpenEpisode,
   toOptionalEpisode,
   toStoredEpisode,
 } from "./episode-row.sqlite.ts";
@@ -145,7 +142,6 @@ function createEpisodeRepositorySqlite(options: {
   return {
     open: (episode: NewEpisode): EpisodeId => openIn(sql, options.daemonRun(), episode),
     stampTerminal: (id: EpisodeId, stamp: TerminalStamp): boolean => stampIn(sql, id, stamp),
-    listOpen: (): readonly OpenEpisode[] => sql.selectOpen.all().map(toOpenEpisode),
     listOpenEpisodes: (): readonly StoredEpisode[] => sql.selectOpen.all().map(toStoredEpisode),
     openOf: (seat: SeatName): readonly StoredEpisode[] => sql.selectOpenOf.all(seat).map(toStoredEpisode),
     hasLabel: (label: string): boolean => sql.selectLabel.get(label) !== null,
@@ -156,8 +152,6 @@ function createEpisodeRepositorySqlite(options: {
       toOptionalEpisode(sql.selectAdoption.get(origin)),
     latestLabeled: (label: string): StoredEpisode | undefined =>
       toOptionalEpisode(sql.selectLabeled.get(label)),
-    latestEndOf: (seat: SeatName): EpisodeEnd | undefined =>
-      END_REASON_ENDS.get(sql.selectLatest.get(seat)?.endReason ?? ""),
     processStartOf: (seat: SeatName, process: Pick<NewEpisode, "pid" | "scope">): number | undefined =>
       sql.selectProcessStart.get(seat, process.pid, process.scope ?? null)?.startedAt ?? undefined,
     listShutDownSince: (at: number): readonly SeatName[] =>

@@ -40,7 +40,7 @@ test("writes the native frame and auth line without treating a full write as ack
   const receiver = receiveLines(path, 2);
   chmodSync(path, OWNER_ONLY_FILE);
   try {
-    const sender = createClaudePeerSender({ timeoutMs: 1000 });
+    const sender = createClaudePeerSender();
     const result = await sender.send({
       socketPath: path,
       messageId: "message-1",
@@ -177,7 +177,7 @@ test("a socket that fails to end once the terminal under stderr has closed leave
       });
     };
     process.on("SIGHUP", async () => {
-      const outcome = await createClaudePeerSender({ timeoutMs: 1000 }).send({
+      const outcome = await createClaudePeerSender().send({
         socketPath: ${JSON.stringify(path)},
         messageId: "message-1",
         sessionId: "session-1",

@@ -6,11 +6,20 @@ import {
   loseAgy,
   NEON,
   refusedWith,
+  resumedHarness,
   settingsSaying,
+  turnLine,
 } from "./_acp-adopt-helpers.ts";
-import { letSessionRun, scriptedAgy, startingInTurn, turnResults, userLine } from "./_acp-config-scene.ts";
+import {
+  askedOf,
+  letSessionRun,
+  scriptedAgy,
+  startingInTurn,
+  turnResults,
+  userLine,
+} from "./_acp-config-scene.ts";
 import { controlLine, createLineStream, createSessionHarness, findControlReply } from "./_acp-fake.ts";
-import { type FakeAgy, ROSTER_SESSION_ID } from "./_acp-fake-connection.ts";
+import type { FakeAgy } from "./_acp-fake-connection.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { AcpMcpServer, AcpSessionDeps } from "./acp.types.ts";
 import { recordField, stringField } from "./acp-json.policy.ts";
@@ -21,31 +30,10 @@ import { runAcpSession } from "./acp-session.service.ts";
  * - an undelivered resume handoff is preserved across retry, and turns that arrive while adoption fails ride the
  *   retry too, because the delivery cursor (`sessionMap.lastSyncedUuid`) advances only once adoption succeeds;
  * - an MCP registration write error during post-open resync does not poison `mcpRefreshChain` for later opens;
- * - a cleanup error (such as `connection.close()` throwing) does not abort state rollback or hide the original error;
+ * - the adopted `agy` is closed, and a cleanup error (such as `connection.close()` throwing) does not abort state
+ *   rollback or hide the original error;
  * - a configuration change arriving while adoption is still pending waits for adoption to settle.
  */
-
-function turnLine(uuid: string, content: string): string {
-  return JSON.stringify({ type: "user", uuid, message: { role: "user", content } });
-}
-
-/** A resumed session whose transcript holds a turn its `agy` conversation was never told of. */
-function resumedHarness(first: FakeAgy): {
-  readonly transcriptRef: { current: string };
-  readonly harness: ReturnType<typeof createSessionHarness>;
-} {
-  const transcriptRef = {
-    current: [turnLine("u-old", "Old turn"), turnLine("u-missed", "UNSENT_TURN_CONTEXT")].join("\n"),
-  };
-  const mapping = { agySessionId: ROSTER_SESSION_ID, lastSyncedUuid: "u-old", hasPinnedServers: false };
-  const harness = createSessionHarness({
-    argv: [`--model=${NEON}`, "--resume=desk-1"],
-    agy: first,
-    existingTranscriptRef: transcriptRef,
-    initialMappings: new Map([["desk-1", mapping]]),
-  });
-  return { transcriptRef, harness };
-}
 
 test("an undelivered resume handoff survives a failed adoption, and a turn appended meanwhile rides the retry: A and B reach agy exactly once, in order", async () => {
   const first = scriptedAgy();
@@ -141,6 +129,7 @@ test("an MCP resync failure during post-open adoption does not poison subsequent
 });
 
 test("a cleanup error during rollback still clears live state, restores the model, and preserves the original error", async () => {
+  let isClosed = false;
   const first = scriptedAgy();
   const raw = scriptedAgy();
   const second: FakeAgy = {
@@ -148,6 +137,7 @@ test("a cleanup error during rollback still clears live state, restores the mode
     connection: {
       ...raw.connection,
       close: (): void => {
+        isClosed = true;
         raw.connection.close();
         throw new Error("close exploded");
       },
@@ -164,6 +154,7 @@ test("a cleanup error during rollback still clears live state, restores the mode
   await loseAgy(harness, first);
   stdin.push(controlLine("model-1", { subtype: "set_model", model: ARGON }));
   await waitUntil(() => findControlReply(harness.emitted, "model-1") !== undefined);
+  const wasClosedAtFailure = isClosed;
   stdin.push(controlLine("settings-1", { subtype: "get_settings" }));
   await waitUntil(() => findControlReply(harness.emitted, "settings-1") !== undefined);
   stdin.push(userLine("u-1"));
@@ -172,7 +163,9 @@ test("a cleanup error during rollback still clears live state, restores the mode
   await running;
 
   expect(findControlReply(harness.emitted, "model-1")).toMatchObject(refusedWith(ADOPTION_BOOM));
+  expect(wasClosedAtFailure).toBe(true);
   expect(findControlReply(harness.emitted, "settings-1")).toMatchObject(settingsSaying(NEON, ADOPTION_BOOM));
+  expect(askedOf(second, "model")).toEqual(["gemini-4-argon"]);
   expect(third.calls.find((call) => call.method === "reopen")?.params.model).toBe("gemini-4-neon");
 });
 

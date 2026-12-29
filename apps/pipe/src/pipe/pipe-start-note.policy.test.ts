@@ -1,30 +1,12 @@
 import { expect, test } from "bun:test";
-import { ASKER, CHILD, FABLE, NEON, NOW_MS, OPUS } from "./_pipe-start-scene.ts";
-import { CLAIM_TTL_MS, type StartClaim } from "./pipe-start-intent.policy.ts";
+import { claimWith, FABLE, NEON, OPUS } from "./_pipe-start-scene.ts";
 import { cardNoteOf, startNoteOf } from "./pipe-start-note.policy.ts";
 
 /*
- * The notes the asking program is told with Desktop's answer to its `start_session` call (32-pipe-seats.md section
- * 2.1): what the new session started on, or plainly why it is not on what was asked, and what a proposal's card will
- * do with it.
+ * The notes the asking program is told with Desktop's answer to its `start_session` call: what the
+ * new session started on, or plainly why it is not on what was asked, and what a proposal's card
+ * will do with it.
  */
-
-function claimWith(more: Partial<StartClaim> = {}): StartClaim {
-  return {
-    asker: ASKER,
-    child: CHILD,
-    runsOn: OPUS,
-    runsAt: "high",
-    setModel: OPUS,
-    setEffort: undefined,
-    insteadOf: FABLE,
-    canApply: true,
-    askedModel: OPUS,
-    askedEffort: undefined,
-    expiresAtMs: NOW_MS + CLAIM_TTL_MS,
-    ...more,
-  };
-}
 
 test("a missing claim is pending until the first-launch mark, then reports Desktop's choice", () => {
   const asked = { model: OPUS, effort: "high" };

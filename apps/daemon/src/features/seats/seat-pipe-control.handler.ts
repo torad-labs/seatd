@@ -10,11 +10,12 @@ import { samePipeTarget } from "#kernel/pipe-target.ts";
 import { parseSeatName } from "#kernel/seat-name.ts";
 import { handlerOf, type VerbContext, type VerbHandler } from "#kernel/verb-handler.ts";
 import type { SeatService, SeatSummary } from "./seat.service.ts";
+import { controlSpecOf } from "./seat-pipe-control-spec.policy.ts";
+import type { PipeControlCommandDraft } from "./seat-pipe-input.types.ts";
 import {
-  effortSet,
   failedSwitch,
-  type SetEffortAttempt,
-  type SetModelAttempt,
+  type SwitchAction,
+  type SwitchAttempt,
   switched,
 } from "./seat-pipe-set-model-reply.service.ts";
 
@@ -30,92 +31,61 @@ interface PipeControlVerbs {
   readonly pipeControl: VerbHandler<PipeControlArguments, VerbReply>;
 }
 
-async function runSetModel(
-  context: PipeControlContext,
-  target: SeatSummary,
-  options: { readonly model: string; readonly shouldReportUncertain: true | undefined },
-): Promise<VerbReply> {
-  const { inputs } = context.features.seats.pipes;
-  const attempt: SetModelAttempt = { seat: target.seat, ...options };
-  if (context.connectionLost?.aborted === true) {
-    return failedSwitch(attempt, { reason: "the caller disconnected before the model was switched" });
+/** The two commands that can make a switch, Desktop's and the program's own, and what a launcher with neither lacks. */
+function commandsOf(action: SwitchAction): {
+  readonly desktop: PipeControlCommandDraft;
+  readonly pipe: PipeControlCommandDraft;
+  readonly ability: string;
+} {
+  if (action.kind === "setModel") {
+    const { model } = action;
+    return {
+      desktop: { kind: "desktopSetModel", hostSession: "self", model },
+      pipe: { kind: "pipeSetModel", model },
+      ability: "model switching",
+    };
   }
-  if (target.hostSession !== undefined && inputs.hasCapability(target.seat, "desktop-set-model")) {
-    const outcome = await inputs.offerControl(
-      target.seat,
-      {
-        kind: "desktopSetModel",
-        hostSession: "self",
-        model: options.model,
-      },
-      { connectionLost: context.connectionLost },
-    );
-    if (!outcome.ok) {
-      return failedSwitch(attempt, outcome);
-    }
-    return switched(attempt, { via: "desktop", note: outcome.note });
-  }
-  if (!inputs.hasCapability(target.seat, "pipe-set-model")) {
-    return failedSwitch(attempt, {
-      reason: `pipe seat ${target.seat} launcher does not advertise model switching`,
-      settled: "unsupported",
-    });
-  }
-  const outcome = await inputs.offerControl(
-    target.seat,
-    { kind: "pipeSetModel", model: options.model },
-    { connectionLost: context.connectionLost },
-  );
-  if (!outcome.ok) {
-    return failedSwitch(attempt, outcome);
-  }
-  return switched(attempt, { via: "pipe", note: outcome.note });
+  const { effort } = action;
+  return {
+    desktop: { kind: "desktopSetEffort", hostSession: "self", effort },
+    pipe: { kind: "pipeSetEffort", effort },
+    ability: "effort control",
+  };
 }
 
 /**
- * The effort goes to Desktop when the launcher offers Desktop's own session settings, so Desktop keeps it; otherwise
- * to the program alone, which takes effect now and is reverted by whatever Desktop next pushes.
+ * A model or an effort goes to Desktop when the launcher offers Desktop's own session settings, so Desktop keeps it;
+ * otherwise to the program alone, which takes effect now and is reverted by whatever Desktop next pushes.
  */
-async function runSetEffort(
+async function runSwitch(
   context: PipeControlContext,
   target: SeatSummary,
-  options: { readonly effort: string; readonly shouldReportUncertain: true | undefined },
+  options: { readonly action: SwitchAction; readonly shouldReportUncertain: true | undefined },
 ): Promise<VerbReply> {
   const { inputs } = context.features.seats.pipes;
-  const attempt: SetEffortAttempt = { seat: target.seat, ...options };
-  if (context.connectionLost?.aborted === true) {
-    return failedSwitch(attempt, { reason: "the caller disconnected before the effort was set" });
-  }
-  if (target.hostSession !== undefined && inputs.hasCapability(target.seat, "desktop-set-effort")) {
-    const outcome = await inputs.offerControl(
-      target.seat,
-      {
-        kind: "desktopSetEffort",
-        hostSession: "self",
-        effort: options.effort,
-      },
-      { connectionLost: context.connectionLost },
-    );
-    if (!outcome.ok) {
-      return failedSwitch(attempt, outcome);
-    }
-    return effortSet(attempt, { via: "desktop", note: outcome.note });
-  }
-  if (!inputs.hasCapability(target.seat, "pipe-set-effort")) {
+  const { seat } = target;
+  const attempt: SwitchAttempt = { seat, ...options };
+  const { desktop, pipe, ability } = commandsOf(options.action);
+  const canTake = (draft: PipeControlCommandDraft): boolean =>
+    inputs.hasCapability(seat, controlSpecOf(draft.kind).capability);
+  const isDesktops = target.hostSession !== undefined && canTake(desktop);
+  if (!(isDesktops || canTake(pipe))) {
     return failedSwitch(attempt, {
-      reason: `pipe seat ${target.seat} launcher does not advertise effort control`,
+      reason: `pipe seat ${seat} launcher does not advertise ${ability}`,
       settled: "unsupported",
     });
   }
-  const outcome = await inputs.offerControl(
-    target.seat,
-    { kind: "pipeSetEffort", effort: options.effort },
-    { connectionLost: context.connectionLost },
-  );
+  let command = pipe;
+  let via: "desktop" | "pipe" = "pipe";
+  if (isDesktops) {
+    command = desktop;
+    via = "desktop";
+  }
+  const outcome = await inputs.offerControl(seat, command, { connectionLost: context.connectionLost });
   if (!outcome.ok) {
     return failedSwitch(attempt, outcome);
   }
-  return effortSet(attempt, { via: "pipe", note: outcome.note });
+  return switched(attempt, { via, note: outcome.note });
 }
 
 async function runAnswerQuestion(
@@ -266,22 +236,11 @@ function serveControl(
   target: SeatSummary,
   args: PipeControlArguments,
 ): Promise<VerbReply> {
-  if (args.action.kind === "setModel") {
-    return runSetModel(context, target, {
-      model: args.action.model,
-      shouldReportUncertain: args.shouldReportUncertain,
-    });
+  const { action, shouldReportUncertain } = args;
+  if (action.kind === "answerQuestion") {
+    return runAnswerQuestion(context, target, { action, shouldReportUncertain });
   }
-  if (args.action.kind === "setEffort") {
-    return runSetEffort(context, target, {
-      effort: args.action.effort,
-      shouldReportUncertain: args.shouldReportUncertain,
-    });
-  }
-  return runAnswerQuestion(context, target, {
-    action: args.action,
-    shouldReportUncertain: args.shouldReportUncertain,
-  });
+  return runSwitch(context, target, { action, shouldReportUncertain });
 }
 
 function pipeControlVerbs(features: PipeControlVerbPorts): PipeControlVerbs {

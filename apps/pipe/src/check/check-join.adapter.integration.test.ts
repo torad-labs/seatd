@@ -5,7 +5,14 @@ import {
   writeExecutableSync,
 } from "../adapters/host-files/check-files.adapter.ts";
 import { replacePrivateFileSync } from "../adapters/host-files/replace-file.adapter.ts";
-import { type ForgetScene, forgetScene, inFolder, lockOf, startCheck, until } from "./_check-run-scene.ts";
+import {
+  type ForgetScene,
+  forgetScene,
+  inFolder,
+  lockOf,
+  startCheck,
+  until,
+} from "./_check-run-scene.adapter.ts";
 import { readRecords } from "./check-host.adapter.ts";
 
 const PIPE = Bun.fileURLToPath(new URL("../main.ts", import.meta.url));
@@ -35,7 +42,6 @@ test(
   () =>
     inFolder("seatd-check-join-", async (folder) => {
       const base = await forgetScene(folder, {
-        bun: process.execPath,
         way: { deleteMs: 100, isHanging: false },
         forgetMs: undefined,
         bounds: { startMs: WAIT_MS, scenarioMs: 300 },
@@ -99,7 +105,6 @@ test(
   () =>
     inFolder("seatd-check-reader-", async (folder) => {
       const scene = await forgetScene(folder, {
-        bun: process.execPath,
         way: { deleteMs: 100, isHanging: false },
         forgetMs: undefined,
       });
@@ -122,7 +127,7 @@ test(
   TIMEOUT_MS,
 );
 
-const NEW_CHECKS = 4;
+const NEW_CHECKS = 3;
 // Recreate a writer that exited after publishing but before releasing its lock.
 // The next command observes that owner and takes over without a timing race.
 async function consumeReport(
@@ -136,7 +141,7 @@ async function consumeReport(
     `${path}.shared.json`,
     JSON.stringify({ ...report, harness: HARNESS, json: "{}", text: "not run" }),
   );
-  const caller = Bun.spawn([scene.bun, PIPE, "--check", HARNESS, "--root", scene.root, ...flags], {
+  const caller = Bun.spawn([process.execPath, PIPE, "--check", HARNESS, "--root", scene.root, ...flags], {
     env: Object.fromEntries([
       ["PATH", `${scene.bin}:${Bun.env.PATH ?? ""}`],
       ["HOME", folder],
@@ -152,11 +157,10 @@ async function consumeReport(
 }
 
 test(
-  "an older writer's interrupted report is never joinable, including its JSON output",
+  "only the observed writer's report of this same check is joinable, as text and as JSON",
   () =>
     inFolder("seatd-check-result-", async (folder) => {
       const scene = await forgetScene(folder, {
-        bun: process.execPath,
         way: { deleteMs: 100, isHanging: false },
         forgetMs: undefined,
       });
@@ -169,22 +173,18 @@ test(
       );
 
       const previous = { scene, folder, pid: writer.pid, owner };
-      const interrupted = { owner, identity, exit: STOPPED };
       const finished = { owner, identity, exit: NOT_RUN };
       const before = readRecords(scene.root, HARNESS);
       expect(await consumeReport(previous, finished, "--json")).toEqual({ output: "{}\n", exit: NOT_RUN });
       expect(readRecords(scene.root, HARNESS)).toEqual(before);
 
-      for (const report of [
-        interrupted,
-        { ...finished, owner: "earlier" },
-        { ...finished, identity: "other-check" },
-      ]) {
+      const foreign = { ...finished, identity: "other-check" };
+      for (const report of [{ ...finished, owner: "earlier" }, foreign]) {
         const result = await consumeReport(previous, report, "--json");
         expect(result.exit).toBe(freshExit);
         expect(JSON.parse(result.output)).toMatchObject({ harness: HARNESS, trigger: "command" });
       }
-      const text = await consumeReport(previous, interrupted);
+      const text = await consumeReport(previous, foreign);
       expect(text.exit).toBe(freshExit);
       expect(text.output).toContain(HARNESS);
       expect(readRecords(scene.root, HARNESS)).toHaveLength(before.length + NEW_CHECKS);

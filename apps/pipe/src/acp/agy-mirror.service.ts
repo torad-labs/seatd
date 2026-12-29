@@ -1,4 +1,4 @@
-import { describeError } from "./acp-error.policy.ts";
+import { messageOf } from "@seatd/protocol/thrown-error";
 import { mirrorAgyChunkToClaudeLines } from "./agy-mirror.policy.ts";
 import type {
   AgyConversationSummary,
@@ -69,7 +69,7 @@ async function convertNewBytes(
     minStepTimestampMs: options.baseline.minStepTimestampMs,
     initialPendingToolIds: options.baseline.initialPendingToolIds,
     mcpServerNames: options.mcpServerNames,
-    now: deps.now,
+    now: () => deps.now(),
     uuid: () => deps.uuid(),
   });
   return { lines, lastUuid, pendingToolIds, nextByteOffset: read.nextByteOffset };
@@ -208,7 +208,7 @@ async function syncConversationSafely(
   try {
     return { ...(await syncOneConversation(deps, summary, target)), hasFailed: false };
   } catch (error: unknown) {
-    deps.warn?.(`failed to mirror conversation ${summary.conversationId}: ${describeError(error)}`);
+    deps.warn?.(`failed to mirror conversation ${summary.conversationId}: ${messageOf(error)}`);
     return { ...UNTOUCHED, hasFailed: true };
   }
 }
@@ -249,7 +249,7 @@ async function syncAgySessionsOnce(
   const [conversations, activeOwned, targetMap, mcpServerNames] = await Promise.all([
     scope.conversations ?? deps.listConversations(),
     scope.owned ?? deps.activeOwnedSessionIds(),
-    deps.targetSessionIds?.() ?? Promise.resolve(new Map<string, string>()),
+    deps.targetSessionIds(),
     deps.listMcpServerNames(),
   ]);
   const { only } = scope;

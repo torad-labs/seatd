@@ -4,7 +4,7 @@ import type { SeatName } from "#kernel/seat-name.ts";
 
 /**
  * Who may call a verb, as the verb's own row says: the protocol's verb table for a core verb, and the extension
- * that serves it for an extension's verb (docs/architecture.md section 6). The domain cannot import that table,
+ * that serves it for an extension's verb (docs/architecture.md). The domain cannot import that table,
  * so the server passes the row's access in, and the table's type must be assignable to this one. `authorize`
  * decides by a switch over each field that does not compile while a value goes unjudged.
  */
@@ -66,9 +66,9 @@ export type Denial =
   /** PRINCIPAL_DENIED: a scoped child realm exceeded its K2 binding mode, target relation, or workspace boundary. */
   | "realmDenied";
 
-/** The decision, with the legacy's reason text for the wire. */
+/** The decision, a refusal with the legacy's reason text for the wire. */
 export type AuthorizationDecision =
-  | { readonly kind: "allowed"; readonly reason: string }
+  | { readonly kind: "allowed" }
   | {
       readonly kind: "denied";
       readonly denial: Denial;

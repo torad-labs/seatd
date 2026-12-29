@@ -130,17 +130,14 @@ class TranslatedDesktop {
 async function translatedDesktop(): Promise<TranslatedDesktop> {
   const adapter = agyAdapter(OWNER);
   await adapter.driver.initialize(GENERATION);
-  const opened = await openTranslator(desktopTranslator(), {
+  const { session } = await openTranslator(desktopTranslator(), {
     source: "agy",
     sessionId: "desktop-session",
     actor: OWNER,
     generation: GENERATION,
     catalog: adapter.catalog,
   });
-  if (!opened.ok) {
-    throw new Error(opened.negotiation.reason);
-  }
-  return new TranslatedDesktop(adapter, opened.session);
+  return new TranslatedDesktop(adapter, session);
 }
 
 async function translatorRoute(options: RouteOptions = {}): Promise<DesktopRoute> {

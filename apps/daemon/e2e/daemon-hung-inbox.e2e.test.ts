@@ -4,11 +4,11 @@ import { makeHome } from "./_harness.ts";
 import { becomes, connectedTo, daemonOver, endAtTheEnd } from "./_real-daemon.ts";
 
 /*
- * The daemon's own entry, as a process, over a seat whose inbox socket never finishes closing: its stop cannot finish,
- * the force deadline passes, and the process exits at it instead of waiting on the socket for ever. The entry is
- * _hung-inbox-daemon.ts, which runs src/daemon-entry.ts with that socket and a clock whose timers are fifteen times
- * faster, so the deadline is a second. A daemon that waited on the socket (as it did before) never exits, which fails
- * this test by the runner's own limit and not by an assertion: nothing in a hung process says it is hung.
+ * The daemon's own entry, as a process, over a seat whose inbox socket never finishes closing: its stop cannot
+ * finish, the force deadline passes, and the process exits at it instead of waiting on the socket for ever. The entry
+ * is _hung-inbox-daemon.ts, which runs src/daemon-entry.ts with that socket and a clock whose timers are fifteen
+ * times faster, so the deadline is a second. A daemon that waited on the socket never exits, which fails this test by
+ * the runner's own limit and not by an assertion: nothing in a hung process says it is hung.
  */
 
 const ENTRY = Bun.fileURLToPath(new URL("./_hung-inbox-daemon.ts", import.meta.url));

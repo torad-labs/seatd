@@ -56,13 +56,6 @@ async function rootOf(path: string | undefined): Promise<string> {
   return root.value;
 }
 
-function need(word: string | undefined): string {
-  if (word === undefined) {
-    throw new Error(USAGE);
-  }
-  return word;
-}
-
 async function programsAt(path: string | undefined, role?: string): Promise<ProgramClient> {
   const root = await rootOf(path);
   return connectPrograms(programAddress(root), await credential(root, role), { timeoutMs: CLIENT_DEADLINE });
@@ -88,16 +81,7 @@ async function sendProgram(path: string | undefined, command: Command): Promise<
     const { request, ...result } = receipt;
     const requestDigest = Bun.CryptoHasher.hash("sha256", JSON.stringify(request), "hex");
     const answer = { id, receipt: fieldsOf(result), requestDigest, operation: request.operation };
-    if (action === "answer") {
-      return programs.answer(answer);
-    }
-    if (action === "recover") {
-      return programs.recover(answer);
-    }
-    if (action === "receipt") {
-      return programs.receipt(answer);
-    }
-    return programs.reconcile(answer);
+    return programs.call(action, answer);
   }
   if (action === "run") {
     await announceRun(id, path);
@@ -247,12 +231,13 @@ async function dispatchParsedClient(
     forbidExtraFlags(extras);
     return await sendCommand(words, command, route, build);
   }
-  if (words[0] === "build") {
+  const [action, file] = words;
+  if (action === "build") {
     forbidExtraFlags(extras);
-    if (route.role !== undefined || route.slotId !== undefined || words.length !== 2) {
+    if (route.role !== undefined || route.slotId !== undefined || file === undefined || words.length !== 2) {
       throw new Error(USAGE);
     }
-    return author(need(words[1]), { ...build, spec: route.spec, output: route.output });
+    return author(file, { ...build, spec: route.spec, output: route.output });
   }
   if (build.modules !== undefined || build.map !== undefined) {
     throw new Error("Authoring modules and maps are build-only");

@@ -49,7 +49,6 @@ const ENTRY_PATHS: Readonly<Record<RemoteProgram, URL>> = {
 
 interface SshFixture extends AsyncDisposable {
   readonly env: Environment;
-  readonly root: string;
   readonly remotePath: string;
 }
 
@@ -79,7 +78,6 @@ async function sshFixture(
     ["SSH_FIXTURE_EXIT", String(options.exitCode ?? 0)],
   ]);
   return {
-    root,
     env,
     remotePath,
     [Symbol.asyncDispose]: async (): Promise<void> => {

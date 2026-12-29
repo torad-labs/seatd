@@ -1,5 +1,6 @@
 import type { FleetSnapshot } from "@seatd/protocol/fleet";
 import type { JsonObject } from "@seatd/protocol/json-value.types";
+import { messageOf } from "@seatd/protocol/thrown-error";
 import { FleetObjects, worktreeRoot } from "../adapters/host-files/fleet-changes.adapter.ts";
 import type { CommandContext } from "../cli/command-context.types.ts";
 import { EXIT_CODE } from "../cli/exit-codes.policy.ts";
@@ -30,13 +31,6 @@ interface Options {
   readonly shouldDiff: boolean;
 }
 
-function reasonOf(error: unknown): string {
-  if (error instanceof Error) {
-    return error.message;
-  }
-  return String(error);
-}
-
 // Start the next Git reader only when the previous one has finished. A full worklist
 // shouldn't fan out into dozens of simultaneous diff processes.
 function* reads<T, U>(rows: Iterable<T>, read: (row: T) => Promise<U>): Generator<Promise<U>, void, void> {
@@ -62,7 +56,7 @@ async function collect(options: Options, cwd: string): Promise<Changes> {
       seen.add(repo);
       return { repo, ids: await reader.matches(repo, prefixes) };
     } catch (error) {
-      return { repo, reason: `cannot read Git root: ${reasonOf(error)}` };
+      return { repo, reason: `cannot read Git root: ${messageOf(error)}` };
     }
   });
   for await (const root of roots) {
@@ -84,7 +78,7 @@ async function collect(options: Options, cwd: string): Promise<Changes> {
       const inspected = await reader.inspect(group.commit, options.shouldDiff);
       return { group, inspected };
     } catch (error) {
-      return { group, reason: reasonOf(error) };
+      return { group, reason: messageOf(error) };
     }
   });
   for await (const result of results) {
@@ -167,11 +161,8 @@ export async function showChanges(options: Options, context: CommandContext): Pr
     wire = await collect(options, context.environment.cwd);
   } catch (error) {
     return reportFailure(report, {
-      failure: { error: "CHANGES_FAILED", exitCode: EXIT_CODE.refused, reason: reasonOf(error) },
+      failure: { error: "CHANGES_FAILED", exitCode: EXIT_CODE.refused, reason: messageOf(error) },
     });
-  }
-  if (report.isJson) {
-    return reportSuccess(report, viewOf({ wire, out: [] }));
   }
   return reportSuccess(report, viewOf({ wire, out: linesOf(wire) }));
 }

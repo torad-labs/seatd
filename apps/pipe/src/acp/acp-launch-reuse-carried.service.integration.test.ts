@@ -1,5 +1,6 @@
 import { afterAll, expect, test } from "bun:test";
 import {
+  backgroundingOf,
   CARRIED_TEST_MS,
   endsOf,
   lose,
@@ -7,9 +8,10 @@ import {
   saidOf,
   shownTimes,
 } from "./_acp-carried-rows-scene.ts";
-import { taskRowId } from "./_acp-fake.ts";
 import {
+  firstUseLaunched,
   laterUseLeftRunning,
+  openCallShown,
   recordedLaunchOf,
   reusedWithEarlierShellAlive,
   SECOND_USE,
@@ -18,25 +20,12 @@ import {
   witnessOf,
 } from "./_acp-launch-reuse-scene.ts";
 import { commandRun } from "./_acp-launch-session-scene.ts";
-import {
-  commandAllowedBySession,
-  commandCall,
-  isProcessRunning,
-  recorded,
-  waitReady,
-} from "./_acp-launch-witness-scene.ts";
+import { isProcessRunning } from "./_acp-launch-witness-scene.ts";
 import { type End, endEach, endOwned } from "./_acp-owned-processes.ts";
-import {
-  COMMAND,
-  CONVERSATION,
-  inReconnectScene,
-  OPEN_CALL,
-  type ReconnectScene,
-} from "./_acp-reconnect-scene.ts";
-import { startedUnder } from "./_acp-reconnect-shells.ts";
+import { COMMAND, inReconnectScene, OPEN_CALL } from "./_acp-reconnect-scene.ts";
 import { cameTo } from "./_acp-stop-outcome.ts";
 import { waitUntil } from "./_acp-wait.ts";
-import { recordField, wireObject } from "./acp-json.policy.ts";
+import { recordField } from "./acp-json.policy.ts";
 
 /*
  * A call id `agy` uses again names a new invocation, and the launch recorded under that id is the earlier one's. The
@@ -52,15 +41,6 @@ import { recordField, wireObject } from "./acp-json.policy.ts";
 afterAll(endOwned);
 
 const NOT_RECORDED = "State unknown: its launch was not recorded, so it could not be verified.";
-
-/** What Desktop is answered when it asks whether the second use's row is in the background. */
-async function backgroundingOf(scene: ReconnectScene, requestId: string): Promise<unknown> {
-  const request = wireObject([
-    ["subtype", "background_tasks"],
-    ["tool_use_id", SECOND_USE],
-  ]);
-  return recordField(recordField(await scene.control(requestId, request), "response"), "response");
-}
 
 const UNIDENTIFIED = cameTo("unidentified");
 
@@ -78,7 +58,9 @@ test(
         expect(await scene.stop(row, "detached")).toMatchObject(UNIDENTIFIED);
         expect(endsOf(scene, row)).toEqual([]);
         // The row is of a command no turn holds, whatever is known of its launch: Desktop is told so.
-        expect(await backgroundingOf(scene, "background-detached")).toEqual({ backgrounded: true });
+        expect(await backgroundingOf(scene, "background-detached", SECOND_USE)).toEqual({
+          backgrounded: true,
+        });
 
         // Another translator resumes the session and takes the folder over, with a session of its own. Desktop's
         // Stop of the row there is refused before that session has opened an `agy`, and after.
@@ -90,7 +72,9 @@ test(
         expect(shownTimes(resumed, row)).toBe(1);
         expect(await resumed.stop(row, "resumed-open")).toMatchObject(UNIDENTIFIED);
         expect(endsOf(resumed, row)).toEqual([]);
-        expect(await backgroundingOf(resumed, "background-resumed")).toEqual({ backgrounded: true });
+        expect(await backgroundingOf(resumed, "background-resumed", SECOND_USE)).toEqual({
+          backgrounded: true,
+        });
 
         await Bun.sleep(SETTLE_MS);
         expect(isProcessRunning(shell.pid)).toBe(true);
@@ -138,11 +122,8 @@ test(
     await inReconnectScene(async (scene) => {
       const started: End[] = [];
       try {
-        await scene.begin("first");
-        scene.agySays(commandRun(OPEN_CALL, COMMAND));
-        await waitUntil(() => rowsShownFor(scene, OPEN_CALL).length === 1, "the first use's row");
+        const earlier = await openCallShown(scene);
         const witness = witnessOf(scene);
-        const earlier = taskRowId(scene.emitted, OPEN_CALL);
         // No launch of the first use was witnessed yet: its row may still be told by its call's id, its alone.
         expect(await recordedLaunchOf(witness, earlier)).toBe("pending");
 
@@ -156,10 +137,7 @@ test(
         expect(await recordedLaunchOf(witness, earlier)).toBe("unnamed");
 
         // The one launch recorded under the id is now witnessed. It is the second use's, by a real shell.
-        const line = await commandAllowedBySession(witness, commandCall(OPEN_CALL, COMMAND, CONVERSATION));
-        const shell = startedUnder(witness, started, { command: line });
-        await waitReady(shell);
-        await recorded(witness, OPEN_CALL);
+        const shell = await firstUseLaunched(witness, started);
 
         expect(await scene.stop(earlier, "live")).toMatchObject(UNIDENTIFIED);
         await lose(scene, witness);

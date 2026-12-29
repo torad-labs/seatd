@@ -15,26 +15,16 @@ const PIPE_UNDER_TEST = "SEATD_PIPE_UNDER_TEST";
 
 let packaged: Promise<string> | undefined;
 
-async function buildPipe(): Promise<string> {
-  const given = Bun.env[PIPE_UNDER_TEST];
-  if (given !== undefined && given.length > 0) {
-    if (!(await Bun.file(given).exists())) {
-      throw new Error(`${PIPE_UNDER_TEST} names no file: ${given}`);
-    }
-    return given;
-  }
-  const root = await claimBuildFolder();
+/** Builds `program` into the folder `root` with the project's own build script, and answers where it is. */
+async function builtInto(
+  root: string,
+  program: "seatd" | "seatd-pipe",
+  env: Readonly<Record<string, string | undefined>>,
+): Promise<string> {
   const build = Bun.spawn({
-    cmd: [process.execPath, BUILD_SCRIPT, "--out", `${root}/out`, "seatd-pipe"],
+    cmd: [process.execPath, BUILD_SCRIPT, "--out", `${root}/out`, program],
     cwd: "/",
-    env: {
-      ...Bun.env,
-      ...Object.fromEntries([
-        ["HOME", root],
-        ["XDG_CACHE_HOME", `${root}/cache`],
-        ["XDG_CONFIG_HOME", `${root}/config`],
-      ]),
-    },
+    env,
     stdin: "ignore",
     stdout: "pipe",
     stderr: "pipe",
@@ -47,9 +37,28 @@ async function buildPipe(): Promise<string> {
   ]);
   endBuild();
   if (code !== 0) {
-    throw new Error(`building seatd-pipe failed (${code}):\n${out}\n${err}`);
+    throw new Error(`building ${program} failed (${code}):\n${out}\n${err}`);
   }
-  return `${root}/out/seatd-pipe`;
+  return `${root}/out/${program}`;
+}
+
+async function buildPipe(): Promise<string> {
+  const given = Bun.env[PIPE_UNDER_TEST];
+  if (given !== undefined && given.length > 0) {
+    if (!(await Bun.file(given).exists())) {
+      throw new Error(`${PIPE_UNDER_TEST} names no file: ${given}`);
+    }
+    return given;
+  }
+  const root = await claimBuildFolder();
+  return await builtInto(root, "seatd-pipe", {
+    ...Bun.env,
+    ...Object.fromEntries([
+      ["HOME", root],
+      ["XDG_CACHE_HOME", `${root}/cache`],
+      ["XDG_CONFIG_HOME", `${root}/config`],
+    ]),
+  });
 }
 
 /** Whether a build has failed in this process, and so has been said. */
@@ -80,4 +89,4 @@ async function packagedPipe(): Promise<string> {
   }
 }
 
-export { packagedPipe, REPOSITORY };
+export { builtInto, packagedPipe, REPOSITORY };

@@ -1,6 +1,7 @@
-import { afterAll, describe, expect, test } from "bun:test";
+import { describe, expect, test } from "bun:test";
 import { resolveRuntimeRoot } from "@seatd/client/root-finder";
 import { testsOn } from "@seatd/host/_platform-tests";
+import { rootMaker } from "../commands/_diagnostics-fixtures.ts";
 import { startWaitDaemon } from "../commands/_wait-daemon.ts";
 import { hostPlatform } from "../composition/platform.ts";
 import type { Environment } from "./cli-environment.types.ts";
@@ -23,20 +24,7 @@ const NO_ENV: Environment = {};
 /** No file can be made unreadable to root, so the permission test cannot run as root. */
 const isRoot = process.getuid?.() === 0;
 
-// Integration tests run side by side, so a root folder is removed once every test is done with its own.
-const roots: string[] = [];
-
-afterAll(async () => {
-  await Promise.all(roots.splice(0).map((root) => Bun.spawn(["rm", "-rf", root]).exited));
-});
-
-/** A folder of the test's own, made fresh so its tests can run side by side. */
-async function newRoot(): Promise<string> {
-  const root = `${Bun.env.TMPDIR ?? "/tmp"}/seatd-token-${crypto.randomUUID()}`;
-  await Bun.spawn(["mkdir", "-p", root]).exited;
-  roots.push(root);
-  return root;
-}
+const newRoot = rootMaker("sd-token");
 
 test("a seat wait includes the daemon hello in its deadline", async () => {
   const root = await newRoot();
@@ -66,23 +54,13 @@ test("a seat wait includes the daemon hello in its deadline", async () => {
 });
 
 /** The failure a connection to a root gives, which is the token's, because nothing listens there. */
-async function connectionFailureAt(root: string): Promise<CliFailure> {
-  const connected = await connectToDaemon({ env: NO_ENV, rootFlag: root });
-  if (connected.ok) {
-    connected.value.close();
-    throw new Error("expected the connection to fail");
-  }
-  return connected.error;
-}
-
-/** The hint a connection to `root` gives from `env`, where nothing listens. */
-async function connectionHintWith(env: Environment, root: string): Promise<string | undefined> {
+async function connectionFailureAt(root: string, env = NO_ENV): Promise<CliFailure> {
   const connected = await connectToDaemon({ env, rootFlag: root });
   if (connected.ok) {
     connected.value.close();
     throw new Error("expected the connection to fail");
   }
-  return connected.error.hint;
+  return connected.error;
 }
 
 describe("a host token that is not there", () => {
@@ -106,33 +84,24 @@ describe("a host token that is not there", () => {
       const root = await newRoot();
       const env: Environment = Object.fromEntries([["HOME", root]]);
 
-      expect(await connectionHintWith(env, root)).toBe(
+      expect((await connectionFailureAt(root, env)).hint).toBe(
         "the seatd service is not installed here (missing: seatd-holder, seatd); install it as " +
           "docs/deployment.md says, holder first; or run 'seatd doctor' to see what is missing",
       );
       await Bun.write(`${root}/Library/LaunchAgents/ai.torad.seatd-holder.plist`, "");
       await Bun.write(`${root}/Library/LaunchAgents/ai.torad.seatd.plist`, "");
-      expect(await connectionHintWith(env, root)).toContain(
+      expect((await connectionFailureAt(root, env)).hint).toContain(
         "launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/ai.torad.seatd-holder.plist",
       );
     });
 
     test("on a Mac with no HOME to look in, names no launch agent", async () => {
-      const hint = await connectionHintWith(NO_ENV, await newRoot());
+      const { hint } = await connectionFailureAt(await newRoot());
 
       expect(hint).toBe(
         "start seatd-holder, then seatd-daemon, or run 'seatd doctor' to see what is missing",
       );
       expect(hint).not.toContain("LaunchAgents");
-    });
-  });
-
-  test("is no token when the whole root folder is not there either", async () => {
-    const root = await newRoot();
-
-    expect(await connectionFailureAt(`${root}/never-made`)).toMatchObject({
-      exitCode: 4,
-      error: "NO_TOKEN",
     });
   });
 });

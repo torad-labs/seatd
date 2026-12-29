@@ -18,13 +18,7 @@ function coalesced(frames: readonly JsonValue[]): Uint8Array {
     }
     return result.value;
   });
-  const joined = new Uint8Array(encoded.reduce((size, frame) => size + frame.byteLength, 0));
-  let offset = 0;
-  for (const frame of encoded) {
-    joined.set(frame, offset);
-    offset += frame.byteLength;
-  }
-  return joined;
+  return new Uint8Array(Bun.concatArrayBuffers(encoded));
 }
 
 test("only accepted resizes advance the local viewport; refused and malformed replies preserve it", async () => {

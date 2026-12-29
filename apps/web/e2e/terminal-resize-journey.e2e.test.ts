@@ -1,44 +1,29 @@
-import { beforeAll, expect, test } from "@seatd/host/_seated-tests";
+import { expect, test } from "@seatd/host/_seated-tests";
 import { isJsonObjectValue } from "@seatd/protocol/field-readers";
 import { encodeFrame, FrameDecoder } from "@seatd/protocol/frame-codec";
 import type { JsonValue } from "@seatd/protocol/json-value.types";
 import { chromium } from "playwright";
-import { journeyContexts } from "./_browser-lifetime.adapter.ts";
-import { startBrowserWorld } from "./_browser-world.adapter.ts";
+import { browserJourney } from "./_browser-lifetime.adapter.ts";
 import { clickCropTarget } from "./_terminal-crop.adapter.ts";
 import { waitForTerminal } from "./_terminal-journey.adapter.ts";
 import { delayResizeAndPaint, readTargetPosition, startResizeProbe } from "./_terminal-resize.adapter.ts";
 import { readRenderedGrid } from "./_terminal-size.adapter.ts";
+import { waitUntil } from "./_workspace-journey.adapter.ts";
 
-const FIXTURE_TIMEOUT_MS = 300_000;
 const JOURNEY_TIMEOUT_MS = 90_000;
 const HTTP_OK = 200;
 const MAX_NARROW_COLUMNS = 60;
 const RESIZED_DIMENSIONS = /^\d{2} × /u;
-let world: Awaited<ReturnType<typeof startBrowserWorld>> | undefined;
-
-beforeAll(async () => {
-  world = await startBrowserWorld();
-}, FIXTURE_TIMEOUT_MS);
-const newBrowserContext = journeyContexts(
-  chromium,
-  async () => {
-    await world?.stop();
-  },
-  JOURNEY_TIMEOUT_MS,
-);
+const { startedWorld, newBrowserContext } = browserJourney(chromium, JOURNEY_TIMEOUT_MS);
 
 test(
   "local reflow and a delayed older paint cannot send a wrong target, while typed keys and fresh clicks survive",
   async () => {
-    if (world === undefined) {
-      throw new Error("The isolated compiled browser fixture did not start.");
-    }
     const context = await newBrowserContext({ viewport: { width: 1200, height: 800 } });
     const page = await context.newPage();
     const delayed = await delayResizeAndPaint(page);
     try {
-      const response = await page.goto(world.invitations.control);
+      const response = await page.goto(startedWorld().invitations.control);
       expect(response, "control navigation response").not.toBeNull();
       expect(response?.status()).toBe(HTTP_OK);
       await startResizeProbe(page);
@@ -66,7 +51,6 @@ test(
       await waitForTerminal(page, "KEYS=2 MOUSE=0 WRONG=0");
       await clickCropTarget(page);
       await waitForTerminal(page, "GOOD MOUSE=1 WRONG=0");
-      expect(await page.locator("#terminal .xterm-rows").textContent()).toContain("GOOD MOUSE=1 WRONG=0");
       expect(await page.locator("#notice").isVisible()).toBe(false);
       await page.getByRole("button", { name: "Keyboard", exact: true }).click();
       await page.keyboard.type("e");
@@ -90,8 +74,6 @@ interface RelayServer {
 }
 
 const DELAY_TEST_TIMEOUT_MS = 30_000;
-const RELAY_WAIT_MS = 5000;
-const RELAY_POLL_MS = 10;
 const SETTLE_MS = 100;
 const OLD_GRID: Grid = { cols: 108, rows: 30 };
 const NEW_GRID: Grid = { cols: 40, rows: 30 };
@@ -192,16 +174,6 @@ function startRelayServer(received: string[]): RelayServer {
   return { port: server.port ?? 0, stop: (): Promise<void> => server.stop(true) };
 }
 
-async function until(predicate: () => boolean, description: string): Promise<void> {
-  const deadline = Date.now() + RELAY_WAIT_MS;
-  while (!predicate()) {
-    if (Date.now() > deadline) {
-      throw new Error(`Timed out after ${String(RELAY_WAIT_MS)} ms waiting for ${description}`);
-    }
-    await Bun.sleep(RELAY_POLL_MS);
-  }
-}
-
 test(
   "a resize of the grid the browser already asked for delays nothing, and the viewport's resize holds the keys after it",
   async () => {
@@ -214,26 +186,24 @@ test(
       await page.goto(`http://127.0.0.1:${String(server.port)}/`);
       await page.locator("#ready").filter({ hasText: "ready" }).waitFor();
       await page.getByRole("button", { name: "Same resize", exact: true }).click();
-      await until(() => received.join(",") === "resize", "the first resize to reach the server");
+      await waitUntil(async () => received.join(",") === "resize", "the first resize to reach the server");
       delayed.arm();
       await page.getByRole("button", { name: "Same resize", exact: true }).click();
       await page.getByRole("button", { name: "Write old", exact: true }).click();
-      await until(
-        () => received.join(",") === "resize,resize,write",
+      await waitUntil(
+        async () => received.join(",") === "resize,resize,write",
         "the key written after a same-grid resize",
       );
-      expect(received).toEqual(["resize", "resize", "write"]);
       await page.getByRole("button", { name: "New resize", exact: true }).click();
       await delayed.waitForResize();
       await page.getByRole("button", { name: "Write new", exact: true }).click();
       await Bun.sleep(SETTLE_MS);
       expect(received).toEqual(["resize", "resize", "write"]);
       delayed.releaseResize();
-      await until(
-        () => received.join(",") === "resize,resize,write,resize,write",
+      await waitUntil(
+        async () => received.join(",") === "resize,resize,write,resize,write",
         "the held resize and write",
       );
-      expect(received).toEqual(["resize", "resize", "write", "resize", "write"]);
     } finally {
       delayed.releasePaint();
       delayed.releaseResize();

@@ -1,6 +1,6 @@
 import type { AdapterCatalog, AdapterFact } from "@seatd/protocol/pipe-interfaces.types";
 import { type MeterCoreFact, validateMeterFact } from "./fleet-meter.policy.ts";
-import type { AttemptMeterTotals } from "./fleet-meter.types.ts";
+import type { SeatMeterTotals } from "./fleet-meter.types.ts";
 import {
   applyPrompt,
   applyUsage,
@@ -12,12 +12,12 @@ import {
 } from "./fleet-meter-attempt.service.ts";
 
 /**
- * The fleet meter's count for a session that is one account from its first fact to its last, each told once and in
- * order, as while it runs. With nobody to tell apart it keeps the totals alone, however long the session goes on.
+ * The count of a session that is one account from its first fact to its last, each told once and in order, as while
+ * it runs. With nobody to tell apart it keeps the totals alone, however long the session goes on.
  */
 class SeatMeter {
   readonly #catalog: AdapterCatalog;
-  readonly #attempt: MutableAttempt = newAttempt({ attemptId: "seat", owner: "seat" });
+  readonly #attempt: MutableAttempt = newAttempt();
   /** The last total of the running count. A total of another scope begins the count again, and none goes back. */
   readonly #baselines = new Map<string, number>();
   /** The open prompts the conversation itself asked. One of a subagent, or asked between turns, is none of them. */
@@ -51,9 +51,7 @@ class SeatMeter {
     }
     const { fact } = read;
     this.replaced(fact.generation, at);
-    if (fact.name === "turnOpened") {
-      this.#attempt.turnsOpened += 1;
-    } else if (fact.name === "turnEnded") {
+    if (fact.name === "turnEnded") {
       this.#attempt.turnsEnded += 1;
     } else if (fact.name === "promptOpened" || fact.name === "promptSettled") {
       this.#noteTurnPrompt(fact);
@@ -64,7 +62,7 @@ class SeatMeter {
         this.#scope = scope;
         this.#baselines.clear();
       }
-      applyUsage(this.#attempt, fact, deltaOf(this.#baselines, fact, "observe-first"));
+      applyUsage(this.#attempt, fact, deltaOf(this.#baselines, fact));
     }
   }
 
@@ -76,7 +74,7 @@ class SeatMeter {
     }
   }
 
-  totals(at: number): AttemptMeterTotals {
+  totals(at: number): SeatMeterTotals {
     return attemptTotals(this.#attempt, at);
   }
 }

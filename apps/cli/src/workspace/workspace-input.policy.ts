@@ -5,7 +5,7 @@ import type {
   WorkspaceInputTarget,
 } from "./workspace-input.types.ts";
 import { WORKSPACE_ACTIONS } from "./workspace-input-actions.policy.ts";
-import { mouseBytes } from "./workspace-mouse.policy.ts";
+import { MOUSE, mouseBytes } from "./workspace-mouse.policy.ts";
 import { PASTE_END, PASTE_START, shouldRetainWorkspaceEscape } from "./workspace-paste.policy.ts";
 import { isUtf8Lead, WorkspaceUtf8Input } from "./workspace-utf8.policy.ts";
 
@@ -16,7 +16,6 @@ const SS3 = 79;
 const MAX_ESCAPE = 256;
 const FINAL_MIN = 64;
 const FINAL_MAX = 126;
-const MOUSE = /^<(?<button>\d+);(?<col>\d+);(?<row>\d+)(?<end>[Mm])$/u;
 
 /** Every partial escape, prefix and entire paste retains the target at its first byte. */
 class WorkspaceInput {
@@ -295,5 +294,4 @@ class WorkspaceInput {
   }
 }
 
-export type { WorkspaceInputTarget } from "./workspace-input.types.ts";
 export { WorkspaceInput };

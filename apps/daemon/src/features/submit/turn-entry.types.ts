@@ -93,20 +93,10 @@ export type TurnEntryState =
       readonly piece: number;
       readonly before: string;
     }
-  | { readonly kind: "entering"; readonly request: TurnEnterRequest; readonly presses: number }
-  | { readonly kind: "awaitingCleared"; readonly request: TurnEnterRequest; readonly presses: number }
-  | {
-      readonly kind: "erasing";
-      readonly limits: SubmitLimits;
-      readonly after: AfterErase;
-      readonly presses: number;
-    }
-  | {
-      readonly kind: "awaitingErased";
-      readonly limits: SubmitLimits;
-      readonly after: AfterErase;
-      readonly presses: number;
-    }
+  | { readonly kind: "entering"; readonly request: TurnEnterRequest }
+  | { readonly kind: "awaitingCleared"; readonly request: TurnEnterRequest }
+  | { readonly kind: "erasing"; readonly limits: SubmitLimits; readonly after: AfterErase }
+  | { readonly kind: "awaitingErased"; readonly limits: SubmitLimits; readonly after: AfterErase }
   | { readonly kind: "entered"; readonly outcome: TurnEntryMachineOutcome }
   | { readonly kind: "failed"; readonly outcome: TurnEntryMachineOutcome };
 
@@ -124,7 +114,7 @@ export type TurnEntryInput =
 export type TurnEntryEffect =
   /**
    * The first key of this attempt is about to go to the seat: the caller's hook runs here, before the first byte of
-   * every attempt that sends one, a resumed attempt too (35-durable-turn-inbox.md section 4).
+   * every attempt that sends one, a resumed attempt too.
    */
   | { readonly kind: "typingStarts" }
   /** The one Enter is about to go: the caller's hook runs here, once, after every piece was seen and before `\r`. */

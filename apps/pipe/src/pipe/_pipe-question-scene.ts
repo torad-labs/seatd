@@ -1,5 +1,4 @@
-import { pipeBindings } from "../composition/pipe-bindings.ts";
-import type { DesktopRecord } from "./pipe-desktop.port.ts";
+import { wireObject } from "../acp/acp-json.policy.ts";
 import { createOpenTurnWatch, type OpenTurnWatch } from "./pipe-open-turn.service.ts";
 import type { DecodedChildLine } from "./pipe-open-turn-output.service.ts";
 import { createQuestionTracker, type QuestionTracker } from "./pipe-questions.service.ts";
@@ -10,12 +9,6 @@ import type { PipeTimer } from "./pipe-timer.service.ts";
  * A Desktop pipe seat's question tracker for its tests: the real stdout relay and open-turn watch, with the lines
  * that reach Desktop and the program kept for the test to read.
  */
-
-function wireOf(
-  entries: Parameters<typeof pipeBindings.process.desktop.startSession.wireObject>[0],
-): DesktopRecord {
-  return pipeBindings.process.desktop.startSession.wireObject(entries);
-}
 
 /** A line of the program's own turn, which opens one. */
 const TURN_LINE = '{"type":"assistant","message":{"role":"assistant","content":[]}}';
@@ -39,10 +32,10 @@ function askUserQuestionLine(input: {
 }): string {
   return JSON.stringify({
     type: "control_request",
-    ...wireOf([["request_id", input.requestId]]),
+    ...wireObject([["request_id", input.requestId]]),
     request: {
       subtype: "can_use_tool",
-      ...wireOf([
+      ...wireObject([
         ["tool_name", "AskUserQuestion"],
         ["tool_use_id", input.toolUseId],
         ["agent_id", input.agentId],
@@ -55,7 +48,7 @@ function askUserQuestionLine(input: {
 function desktopReplyLine(requestId: string, behavior: "allow" | "deny"): string {
   return JSON.stringify({
     type: "control_response",
-    response: { subtype: "success", ...wireOf([["request_id", requestId]]), response: { behavior } },
+    response: { subtype: "success", ...wireObject([["request_id", requestId]]), response: { behavior } },
   });
 }
 
@@ -79,17 +72,10 @@ function createScene(timer?: PipeTimer): QuestionScene {
     }
   });
   const openTurn = createOpenTurnWatch(stdout, {
-    frames: pipeBindings.process.desktop.frames,
     // As the launcher does: each line of the running program the watch took goes on to the tracker.
     onCurrentLine: (line: string, decoded?: DecodedChildLine): void => tracker.onChildLine(line, decoded),
   });
-  const tracker = createQuestionTracker({
-    bridge: pipeBindings.process.desktop.startSession,
-    frames: pipeBindings.process.desktop.frames,
-    stdout,
-    openTurn,
-    timer,
-  });
+  const tracker = createQuestionTracker({ stdout, openTurn, timer });
   // As the relay does, a line is written only if it is still wanted when its turn comes.
   tracker.bindInsert((line: string, isCurrent: () => boolean) => {
     if (!isCurrent()) {
@@ -101,5 +87,4 @@ function createScene(timer?: PipeTimer): QuestionScene {
   return { tracker, toDesktop, toChild, openTurn };
 }
 
-export type { QuestionScene };
-export { asEscapedChild, askUserQuestionLine, createScene, desktopReplyLine, TURN_LINE, wireOf };
+export { asEscapedChild, askUserQuestionLine, createScene, desktopReplyLine, TURN_LINE };

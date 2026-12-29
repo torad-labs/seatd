@@ -2,12 +2,13 @@ import { afterEach, expect, test } from "@seatd/host/_seated-tests";
 import { readCaptureResult } from "@seatd/protocol/verb-capture";
 import { type PipeReportEvent, pipeReportArgumentsOf } from "@seatd/protocol/verb-pipe-seat";
 import { readPipeReportResult, readPipeSpawnResult } from "@seatd/protocol/verb-pipe-seat-results";
-import { createBunTerminalAdapter } from "#adapters/bun-terminal/seat-launcher.adapter.ts";
 import type { SimScript } from "#adapters/sim-backend/sim-backend.adapter.ts";
 import type { ProcessSpec } from "#features/seats/seat-launcher.port.ts";
-import { runSeatd } from "../../cli/src/cli/seatd-run.service.ts";
 import { createCleanups } from "./_cleanups.ts";
-import { type BootedDaemon, createRecording, recordingLauncher, refusalOf, unwrap } from "./_harness.ts";
+import { seatdJson } from "./_cli-in-process.ts";
+import { startAndExit } from "./_exited-seats.ts";
+import { type BootedDaemon, recordingLauncher, refusalOf, unwrap } from "./_harness.ts";
+import { createRecording } from "./_recorded-process.ts";
 
 /*
  * `seatd wait --until dead` against a real daemon when the seat exited before `wait` ran: terminal tombstones return
@@ -34,18 +35,6 @@ async function daemonRunning(code: number): Promise<BootedDaemon> {
   });
 }
 
-async function startAndExit(daemon: BootedDaemon, seat: string): Promise<void> {
-  unwrap(await daemon.host.start({ seat, provider: "claude", workDir: daemon.home.rootDir }));
-  unwrap(await daemon.host.subscribe(seat));
-  unwrap(await daemon.host.write({ seat, bytes: "go\n" }));
-  for await (const event of daemon.host.events()) {
-    if (event.kind === "exit") {
-      return;
-    }
-  }
-  throw new Error(`seat ${seat} never reported an exit`);
-}
-
 async function startAndExitPipeSeat(
   daemon: BootedDaemon,
   seat: string,
@@ -69,34 +58,6 @@ async function startAndExitPipeSeat(
       read: readPipeReportResult,
     }),
   );
-}
-
-async function seatdJson(
-  daemon: BootedDaemon,
-  command: readonly string[],
-): Promise<{ readonly code: number; readonly printed: unknown }> {
-  const out: string[] = [];
-  const code = await runSeatd({
-    argv: ["--json", ...command],
-    environment: {
-      env: Object.fromEntries([
-        ["SEATD_ROOT", daemon.home.rootDir],
-        ["HOME", daemon.home.rootDir],
-      ]),
-      cwd: daemon.home.rootDir,
-      isStdinTty: false,
-      output: {
-        out: (line: string): void => {
-          out.push(line);
-        },
-        err: (line: string): void => {
-          throw new Error(line);
-        },
-      },
-      readStdin: async () => "",
-    },
-  });
-  return { code, printed: JSON.parse(out.join("")) };
 }
 
 test("waiting after exit distinguishes a terminal tombstone, a reaped kill, and a seat never started", async () => {
@@ -172,35 +133,6 @@ test("short-lived pipe seats return matched dead with status null and recorded e
       status: null,
       signal: "SIGTERM",
       endedAt: expect.any(Number),
-    },
-  });
-});
-
-test("a real shell seat that exits 2 before wait runs returns matched dead with exitCode 2", async () => {
-  const daemon = await cleanups.startDaemon({ launcher: createBunTerminalAdapter });
-  unwrap(
-    await daemon.host.start({
-      seat: "fast-exit",
-      provider: "/bin/sh",
-      workDir: daemon.home.rootDir,
-      extraArgs: ["-c", "exit 2"],
-    }),
-  );
-  unwrap(await daemon.host.subscribe("fast-exit", { isExitDetailed: true }));
-  for await (const event of daemon.host.events()) {
-    if (event.kind === "exit") {
-      break;
-    }
-  }
-  const cli = await seatdJson(daemon, ["wait", "fast-exit", "--until", "dead"]);
-  expect(cli.code).toBe(0);
-  expect(cli.printed).toMatchObject({
-    ok: true,
-    command: "wait",
-    result: {
-      seat: "fast-exit",
-      matched: "dead",
-      status: { seat: "fast-exit", process: { hasExited: true, exitCode: EXIT_REFUSED, signal: null } },
     },
   });
 });

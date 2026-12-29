@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { createHostFactsMemory } from "@seatd/host/host-facts.memory";
+import { createManualClock, type ManualClock } from "@seatd/host/manual-clock.memory";
 import type { MemoryLevel } from "@seatd/protocol/verb-memory-wait";
-import { createManualClock, type ManualClock } from "#kernel/manual-clock.memory.ts";
 import {
   createHostMemoryService,
   type HostMemoryService,

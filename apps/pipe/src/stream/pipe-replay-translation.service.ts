@@ -6,9 +6,10 @@ import { adapterFactFromFrame } from "@seatd/protocol/pipe-stream-facts";
 import type { TranslatorOutput } from "@seatd/protocol/pipe-translators.types";
 import type { PipeAdapter } from "../drivers/pipe-adapter.port.ts";
 import { DEFAULT_VOLATILE_KEYS } from "../pipe/pipe-protocol-corpus.policy.ts";
+import { eachRow } from "../pipe/pipe-stream-drain.service.ts";
 import type { TranslatorSession } from "../translators/pipe-translator.port.ts";
 import { eventOf } from "./pipe-frame-event.policy.ts";
-import { eachRow, equal } from "./pipe-replay.service.ts";
+import { equal } from "./pipe-replay.service.ts";
 
 type Source = Pick<PipeAdapter, "catalog"> & Partial<Pick<PipeAdapter, "driver">>;
 class ReplayTranslation {

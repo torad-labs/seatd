@@ -1,8 +1,7 @@
 import { expect, setDefaultTimeout, test } from "bun:test";
 import fc from "fast-check";
-import { TEST_TIMEOUT_MS } from "../test-timeout.ts";
 import { awsKey } from "./_export-oss-key.ts";
-import { exportOf, isWithoutGitleaks, redactedAs } from "./_export-oss-rig.ts";
+import { exportOf, MANY_CASES_MS, redactedAs } from "./_export-oss-rig.ts";
 
 /**
  * That a credential anywhere in a large file is found, in the copy and in a decoded view alike. gitleaks reads a file
@@ -12,10 +11,7 @@ import { exportOf, isWithoutGitleaks, redactedAs } from "./_export-oss-rig.ts";
  * those cuts, at any place in it, in a file of any length past it, so a check that hands gitleaks whole files fails.
  */
 
-/** One export holds every case, so it is given the time of several tests. */
-const MANY_CASES_TESTS = 4;
-const MANY_CASES_TIMEOUT_MS: number = TEST_TIMEOUT_MS * MANY_CASES_TESTS;
-setDefaultTimeout(MANY_CASES_TIMEOUT_MS);
+setDefaultTimeout(MANY_CASES_MS);
 
 const FIRST_CUT = 125_000;
 const LATER_CUTS = 28_672;
@@ -116,12 +112,11 @@ test("finds a credential however a large file is cut, in the copy and in a decod
   for (const { key, label, files } of cases) {
     for (const [path] of files) {
       const hit = `gitleaks:aws-access-token\t${redactedAs("credential", path)}`;
-      // With the stand-in gitleaks, which finds nothing, nothing is expected.
-      expect(found.includes(hit), `${label}, ${path}`).toBe(!isWithoutGitleaks);
+      expect(found, `${label}, ${path}`).toContain(hit);
     }
     expect(result.printed).not.toContain(key.slice("AKIA".length));
   }
-  expect(found).toHaveLength([tracked.size, 0][Number(isWithoutGitleaks)] ?? 0);
+  expect(found).toHaveLength(tracked.size);
 });
 
 /** A long folder name, under the 255 bytes a file system holds in one. */
@@ -142,9 +137,9 @@ test("finds a credential in a path far down a long list of paths, and names that
     [named, "x\n"],
   ]);
   const result = await exportOf(tracked);
-  const found = [`gitleaks:aws-access-token\t${redactedAs("credential", named)}`];
-  const expected = [found, []][Number(isWithoutGitleaks)] ?? found;
-  expect(result.hits.filter((hit) => hit.startsWith("gitleaks:"))).toEqual(expected);
+  expect(result.hits.filter((hit) => hit.startsWith("gitleaks:"))).toEqual([
+    `gitleaks:aws-access-token\t${redactedAs("credential", named)}`,
+  ]);
   expect(result.printed).not.toContain(key.slice("AKIA".length));
 });
 
@@ -166,7 +161,7 @@ test("reads a decoded view that begins like a binary file", async () => {
     ],
   ]);
   const result = await exportOf(tracked);
-  const found = [`gitleaks:aws-access-token\t${redactedAs("credential", "fixtures/binary-start.json")}`];
-  const expected = [found, []][Number(isWithoutGitleaks)] ?? found;
-  expect(result.hits.filter((hit) => hit.startsWith("gitleaks:"))).toEqual(expected);
+  expect(result.hits.filter((hit) => hit.startsWith("gitleaks:"))).toEqual([
+    `gitleaks:aws-access-token\t${redactedAs("credential", "fixtures/binary-start.json")}`,
+  ]);
 });

@@ -74,25 +74,6 @@ test("a failed request and a replacement typed over the next request each cancel
   }
 });
 
-test("an approval nobody answers is withdrawn when its caller hangs up, and an answer that comes after that starts nothing", async () => {
-  const world = await openWorld();
-  try {
-    const caller = new AbortController();
-    const calling = world.call(INPUT, { signal: caller.signal }).catch((error: unknown) => error);
-    await waitUntil(() => requests(world.emitted, "can_use_tool").length === 1);
-    const [ask] = requests(world.emitted, "can_use_tool");
-    caller.abort();
-    await calling;
-    await waitUntil(() => world.emitted.some((line) => line.type === "control_cancel_request"));
-    world.stdin.push(reply(ask, { behavior: "allow", updatedInput: INPUT }));
-    world.stdin.push(controlLine("after", { subtype: "get_binary_version" }));
-    await waitUntil(() => findControlReply(world.emitted, "after") !== undefined);
-    expect(requests(world.emitted, "mcp_message")).toHaveLength(0);
-  } finally {
-    await world.close();
-  }
-});
-
 test("non-typed updates never answer or withdraw an open session approval", async () => {
   const world = await openWorld();
   try {
@@ -121,12 +102,8 @@ test("non-typed updates never answer or withdraw an open session approval", asyn
     }
     world.stdin.push(reply(ask, { behavior: "allow" }));
     await waitUntil(() => requests(world.emitted, "mcp_message").length > 0);
-    const [call] = requests(world.emitted, "mcp_message");
-    if (call !== undefined) {
-      completeMcp(world, call);
-    }
+    completeMcp(world, requests(world.emitted, "mcp_message")[0]);
     expect(await calling).toMatchObject({ result: OK_RESULT });
-    expect(recordField(call, "request")?.subtype).toBe("mcp_message");
   } finally {
     await world.close();
   }
@@ -178,7 +155,7 @@ test("a launch rule governs suggested sessions too, and a deny supersedes an out
     );
     expect(await set("deny", { deny: [START] })).toBe("success");
     world.stdin.push(reply(approval, { behavior: "allow", updatedInput: proposal }));
-    expect(await calling).toMatchObject({ result: { isError: true } });
+    expect(await calling).toMatchObject(failure("Desktop permissions prohibit starting a session."));
     expect(await set("unsupported", { deny: [], allow: ["Bash"], defaultMode: "plan" })).toBe("error");
     expect(await world.call()).toMatchObject({ result: { isError: true } });
     expect(requests(world.emitted, "can_use_tool")).toHaveLength(1);

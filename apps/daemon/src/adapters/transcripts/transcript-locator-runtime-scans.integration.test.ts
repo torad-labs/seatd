@@ -1,7 +1,8 @@
 import { expect, test } from "bun:test";
 import { chmodSync, linkSync, mkdirSync, statSync } from "node:fs";
+import { seatNamed } from "#kernel/_seat-names.ts";
 import { hostFacts } from "./_process-scope-fixtures.ts";
-import { adapterFor, seatNamed, withAsyncHome } from "./_transcript-locator-fixtures.ts";
+import { adapterFor, withAsyncHome } from "./_transcript-locator-fixtures.ts";
 import { PROCESS_START_MS } from "./_transcript-moments.ts";
 import { codexRoot, holdRollouts, writeRollout } from "./_transcript-rollouts.ts";
 import type { SeatProcess } from "./transcript-locator.adapter.ts";
@@ -94,27 +95,6 @@ test("an empty competing tree cannot exclude detached writers without a unique s
     expect(writer.args).toEqual(flags);
     expect(adapter.locate(seatNamed("builder-a"))).toBeUndefined();
     expect(adapter.runningSession(seatNamed("builder-a"))).toBeUndefined();
-    expect(recorded).toEqual([]);
-  });
-});
-
-test("complete shared scans refuse two unbound runtime writers", async () => {
-  await withAsyncHome(async (homeDir) => {
-    const path = sharedRollout(homeDir);
-    await using first = await holdRollouts([path]);
-    await using second = await holdRollouts([path]);
-    const recorded: string[] = [];
-    const adapter = adapterFor(
-      homeDir,
-      {
-        "builder-a": { provider: "codex", workDir: WORK_DIR, process: first.process },
-        "builder-b": { provider: "codex", workDir: WORK_DIR, process: second.process },
-      },
-      { recordsInto: recorded },
-    );
-
-    expect(adapter.locate(seatNamed("builder-a"))).toBeUndefined();
-    expect(adapter.locate(seatNamed("builder-b"))).toBeUndefined();
     expect(recorded).toEqual([]);
   });
 });

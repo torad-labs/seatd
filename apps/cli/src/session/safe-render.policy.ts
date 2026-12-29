@@ -42,8 +42,6 @@ import {
   isEscapeFinal,
   isEscapeIntermediate,
   isViewportInputCsi,
-  MAX_CONTROL_LENGTH,
-  MAX_CSI_LENGTH,
   passedEscape,
   privateModeSwitch,
 } from "./terminal-units.policy.ts";
@@ -65,10 +63,6 @@ export interface SafeRenderOptions {
    * queries itself, a raw attach hands them, and a replayed clipboard write, to the operator's own terminal.
    */
   readonly isSafe: boolean;
-  /** The longest CSI kept before it is dropped as hostile, with the rest of it up to its final byte. */
-  readonly maxCsiLength?: number;
-  /** The longest control string kept before it is dropped unrendered, with the rest of it up to its terminator. */
-  readonly maxControlLength?: number;
   /**
    * Told once per family the first time one is dropped, with the dropped sequence's length and never
    * its payload: a clipboard write must not reach a log either.
@@ -78,8 +72,8 @@ export interface SafeRenderOptions {
 
 export class SafeRenderParser {
   private readonly isSafe: boolean;
-  private readonly csi: CsiReader;
-  private readonly control: ControlStringReader;
+  private readonly csi = new CsiReader();
+  private readonly control = new ControlStringReader();
   private readonly onBlocked: (family: string, length: number) => void;
   private readonly reportedFamilies = new Set<string>();
   private state: ParserState = "text";
@@ -90,8 +84,6 @@ export class SafeRenderParser {
   constructor(options: SafeRenderOptions) {
     this.isSafe = options.isSafe;
     this.isViewportPaint = false;
-    this.csi = new CsiReader(options.maxCsiLength ?? MAX_CSI_LENGTH);
-    this.control = new ControlStringReader(options.maxControlLength ?? MAX_CONTROL_LENGTH);
     this.onBlocked = options.onBlocked ?? ignoreBlocked;
   }
 
@@ -114,9 +106,6 @@ export class SafeRenderParser {
    */
   reset(): void {
     this.state = "text";
-    this.csi.clear();
-    this.escapeLength = 0;
-    this.control.clear();
   }
 
   private consume(unit: string, output: string[]): void {
@@ -221,7 +210,6 @@ export class SafeRenderParser {
       this.block("ESC", this.escapeLength);
     }
     this.state = "text";
-    this.escapeLength = 0;
     if (!isComplete) {
       this.consumeText(unit, output);
     }
@@ -252,14 +240,12 @@ export class SafeRenderParser {
     if (step.kind === "finished") {
       this.finishCsi(step.sequence, output);
       this.state = "text";
-      this.csi.clear();
     } else if (step.kind === "dropped") {
       this.block("CSI", step.length);
       this.state = "text";
       if (step.next === "discard") {
         this.state = "csi-discard";
       }
-      this.csi.clear();
       this.retry(step.retry, output);
     }
   }

@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { DeclarationsFailure } from "#features/declarations/declarations.service.ts";
+import { seatNamed } from "#kernel/_seat-names.ts";
 import { err, type Result } from "#kernel/result.ts";
 import {
   CHOICE,
@@ -13,7 +14,6 @@ import {
   launchesOf,
   NEW_PIN,
   newestOf,
-  seatNamed,
   storedBy,
   typedInto,
   WAKE_TEXT,

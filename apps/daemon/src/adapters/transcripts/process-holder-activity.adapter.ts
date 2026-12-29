@@ -1,5 +1,10 @@
+import { messageOf } from "@seatd/protocol/thrown-error";
+import type {
+  SeatObservedProcess,
+  SeatProcessObservation,
+} from "#features/seats/seat-process-inspection.port.ts";
 import type { StatusProcessActivityObservation } from "#features/status/status.types.ts";
-import type { ProcessObservation, ProcessOwner } from "./process-observation.adapter.ts";
+import type { ProcessOwner } from "./process-observation.adapter.ts";
 
 interface InputWait {
   readonly sampledAt: number;
@@ -8,7 +13,7 @@ interface InputWait {
   readonly reason: string;
 }
 
-interface Deps {
+interface HolderActivityDeps {
   readonly readInput?:
     | ((pid: number, identity: string, options: { readonly cpuTicks: number }) => Promise<InputWait>)
     | undefined;
@@ -16,12 +21,19 @@ interface Deps {
 
 interface Sample {
   readonly owner: ProcessOwner | undefined;
-  readonly snapshot: ProcessObservation;
+  readonly snapshot: SeatProcessObservation;
   readonly activity: StatusProcessActivityObservation;
 }
 
 function withoutLocalRead(activity: StatusProcessActivityObservation): StatusProcessActivityObservation {
   return { ...activity, terminalInputCount: 0, hasUnresolvedWaits: true };
+}
+
+/** A first sample that holds one process, its seat's leader. */
+interface LoneLeader {
+  readonly owner: ProcessOwner;
+  readonly snapshot: Extract<SeatProcessObservation, { readonly kind: "known" }>;
+  readonly leader: SeatObservedProcess;
 }
 
 function hasWork(activity: StatusProcessActivityObservation): boolean {
@@ -38,23 +50,16 @@ function sameOwner(left: ProcessOwner, right: ProcessOwner | undefined): boolean
 }
 
 function combined(
-  initial: Sample,
+  initial: LoneLeader,
   after: Sample,
   input: InputWait | undefined,
 ): StatusProcessActivityObservation {
-  const { owner, snapshot } = initial;
-  if (owner === undefined || snapshot.kind !== "known") {
-    return withoutLocalRead(initial.activity);
-  }
-  const [leader] = snapshot.processes;
-  if (leader === undefined) {
-    return withoutLocalRead(initial.activity);
-  }
+  const { owner, snapshot, leader } = initial;
   const activity = withoutLocalRead(after.activity);
   if (hasWork(activity)) {
     return activity;
   }
-  let current: typeof leader | undefined;
+  let current: SeatObservedProcess | undefined;
   if (after.snapshot.kind === "known" && after.snapshot.processes.length === 1) {
     [current] = after.snapshot.processes;
   }
@@ -93,7 +98,7 @@ function combined(
   };
 }
 
-export type HolderActivityDeps = Deps;
+export type { HolderActivityDeps };
 
 /** A holder proves input interest only; the shared observer still owns all membership and CPU evidence. */
 export async function holderActivity(
@@ -125,17 +130,13 @@ export async function holderActivity(
   try {
     input = await deps.readInput?.(leader.pid, leader.identity, { cpuTicks: leader.cpuTicks });
   } catch (error) {
-    let detail = String(error);
-    if (error instanceof Error && error.message.length > 0) {
-      detail = error.message;
-    }
     input = {
       sampledAt: Date.now(),
       cpuTicks: null,
       hasTerminalInputWait: false,
-      reason: `The holder input observation could not be read: ${detail}`,
+      reason: `The holder input observation could not be read: ${messageOf(error)}`,
     };
   }
   const after = await options.fresh();
-  return combined(initial, after, input);
+  return combined({ owner, snapshot, leader }, after, input);
 }

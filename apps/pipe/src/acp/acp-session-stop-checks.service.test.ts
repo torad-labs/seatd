@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import type { Trace, TraceEvent } from "./_acp-model-trace.ts";
 import { echo, frame, result, stop, stoppedResult } from "./_acp-model-trace-lines.ts";
-import { violationsOf } from "./_acp-session-model-checks.ts";
+import { brokenBy } from "./_acp-session-model-checks.ts";
 
 /*
  * The session model's checker on what a Stop owes the messages sent before it (`_acp-session-stop-checks.ts`), on
@@ -12,10 +12,6 @@ import { violationsOf } from "./_acp-session-model-checks.ts";
 const USER_1: TraceEvent = { kind: "user", uuid: "user-1" };
 const USER_2: TraceEvent = { kind: "user", uuid: "user-2" };
 const SETTLED: TraceEvent = { kind: "settled", failure: undefined };
-
-function brokenBy(trace: Trace): readonly string[] {
-  return [...new Set(violationsOf(trace, { isEnd: true }).map((violation) => violation.invariant))];
-}
 
 test("a message a Stop reached while agy was idle, answered once as stopped, and one sent after the Stop that runs", () => {
   expect(

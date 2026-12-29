@@ -1,16 +1,19 @@
+import type { ClientFailure } from "@seatd/client/client-failure";
+import type { SeatdClient } from "@seatd/client/seatd-client";
 import {
   ATTEMPT_LEASE_MAX_TTL_MS,
   ATTEMPT_LEASES_CAPABILITY,
   ATTEMPT_LEASES_VERB,
   readAttemptLeaseReply,
+  validBinding,
 } from "@seatd/protocol/attempt-leases";
 import { isJsonObjectValue } from "@seatd/protocol/field-readers";
 import type { JsonObject } from "@seatd/protocol/json-value.types";
+import type { Result } from "@seatd/protocol/protocol-result";
 import { withDaemon } from "./daemon-connection.adapter.ts";
-import { checkTime, type Limit } from "./endpoint-wait.adapter.ts";
+import type { Limit } from "./endpoint-wait.adapter.ts";
 import type { LeaseFenceRecord } from "./lifetime.types.ts";
 
-const SEAT_GENERATION_RE = /^seat_[0-9]+$/u;
 const RENEW_WINDOW_MS = Math.floor(ATTEMPT_LEASE_MAX_TTL_MS / 2);
 const LEASE_RENEW_DIVISOR = 3;
 const LEASE_RENEW_INTERVAL_MS = Math.floor(ATTEMPT_LEASE_MAX_TTL_MS / LEASE_RENEW_DIVISOR);
@@ -31,79 +34,64 @@ interface ReleaseLeaseOptions {
   readonly limit?: Limit;
 }
 
-function isSeatGeneration(value: string): value is `seat_${number}` {
-  return SEAT_GENERATION_RE.test(value);
+/** Only the four fields that fence a lease: the daemon refuses a request that carries any other. */
+function fenceOf({ environmentId, leaseId, generation, fence }: LeaseFenceRecord): LeaseFenceRecord {
+  return { environmentId, leaseId, generation, fence };
 }
 
-function readLeaseBinding(reply: JsonObject): LeaseFenceRecord {
-  const { lease } = reply;
-  if (
-    !isJsonObjectValue(lease) ||
-    typeof lease.environmentId !== "string" ||
-    typeof lease.leaseId !== "string" ||
-    typeof lease.generation !== "string" ||
-    !isSeatGeneration(lease.generation) ||
-    typeof lease.fence !== "number"
-  ) {
+function readLeaseBinding({ lease }: JsonObject): LeaseFenceRecord {
+  if (!(isJsonObjectValue(lease) && validBinding(lease))) {
     throw new Error("Invalid attempt lease binding in daemon reply");
   }
-  return {
-    environmentId: lease.environmentId,
-    leaseId: lease.leaseId,
-    generation: lease.generation,
-    fence: lease.fence,
-  };
+  return fenceOf(lease);
 }
 
 function recoverSameOwnerLease(
-  reply: JsonObject,
+  { environments }: JsonObject,
   options: AcquireLeaseOptions,
 ): LeaseFenceRecord | undefined {
-  const { environments } = reply;
   if (!Array.isArray(environments)) {
     return undefined;
   }
-  const active = environments.find(
-    (entry): entry is JsonObject =>
+  for (const entry of environments) {
+    if (
       isJsonObjectValue(entry) &&
+      validBinding(entry) &&
       entry.state === "leased" &&
       entry.environmentId === options.environmentId &&
       entry.runId === options.runId &&
-      entry.episodeId === options.episodeId,
-  );
-  if (
-    active === undefined ||
-    typeof active.leaseId !== "string" ||
-    typeof active.generation !== "string" ||
-    !isSeatGeneration(active.generation) ||
-    typeof active.fence !== "number"
-  ) {
-    return undefined;
+      entry.episodeId === options.episodeId
+    ) {
+      return fenceOf(entry);
+    }
   }
-  return {
-    environmentId: options.environmentId,
-    leaseId: active.leaseId,
-    generation: active.generation,
-    fence: active.fence,
-  };
+  return undefined;
+}
+
+function requireLeases(client: SeatdClient): void {
+  if (!client.hasCapability(ATTEMPT_LEASES_CAPABILITY)) {
+    throw new Error(
+      `Daemon does not advertise ${ATTEMPT_LEASES_CAPABILITY}; exclusive mode requires attempt-leases support`,
+    );
+  }
+}
+
+function inspectEnvironment(
+  client: SeatdClient,
+  environmentId: string,
+): Promise<Result<JsonObject, ClientFailure>> {
+  return client.call(ATTEMPT_LEASES_VERB, {
+    args: { action: "inspect", environmentId },
+    read: readAttemptLeaseReply,
+  });
 }
 
 /** Acquires a daemon `attempt-leases` exclusive fence when the daemon advertises `attempt-leases-v1`. */
-async function acquireExclusiveLease(
-  root: string,
-  options: AcquireLeaseOptions,
-): Promise<LeaseFenceRecord | undefined> {
-  if (options.limit !== undefined) {
-    checkTime(options.limit);
-  }
+async function acquireExclusiveLease(root: string, options: AcquireLeaseOptions): Promise<LeaseFenceRecord> {
   return await withDaemon(
     root,
     async (client) => {
-      if (!client.hasCapability(ATTEMPT_LEASES_CAPABILITY)) {
-        throw new Error(
-          `Daemon does not advertise ${ATTEMPT_LEASES_CAPABILITY}; exclusive mode requires attempt-leases support`,
-        );
-      }
+      requireLeases(client);
       const reply = await client.call(ATTEMPT_LEASES_VERB, {
         args: {
           action: "reserve",
@@ -118,10 +106,7 @@ async function acquireExclusiveLease(
       if (reply.ok) {
         return readLeaseBinding(reply.value);
       }
-      const inspected = await client.call(ATTEMPT_LEASES_VERB, {
-        args: { action: "inspect", environmentId: options.environmentId },
-        read: readAttemptLeaseReply,
-      });
+      const inspected = await inspectEnvironment(client, options.environmentId);
       if (inspected.ok) {
         const recovered = recoverSameOwnerLease(inspected.value, options);
         if (recovered !== undefined) {
@@ -134,7 +119,6 @@ async function acquireExclusiveLease(
   );
 }
 
-/** Releases or resets an exclusive lease; revokes/quarantines when `isClean` is false or reset fails. */
 // A successful waitExit can observe a normal process exit before the daemon
 // receives release. Exit proof survives a writer restart; reset still requires the exact fence.
 function interruptedOwner({ environments }: JsonObject, lease: LeaseFenceRecord): boolean {
@@ -153,48 +137,37 @@ function interruptedOwner({ environments }: JsonObject, lease: LeaseFenceRecord)
   );
 }
 
+/** Releases or resets an exclusive lease; revokes/quarantines when `isClean` is false or reset fails. */
 async function releaseExclusiveLease(
   root: string,
   lease: LeaseFenceRecord,
   options: ReleaseLeaseOptions,
 ): Promise<"released" | "reset" | "quarantined"> {
-  if (options.limit !== undefined) {
-    checkTime(options.limit);
-  }
   return await withDaemon(
     root,
     async (client) => {
       if (!client.hasCapability(ATTEMPT_LEASES_CAPABILITY)) {
         return "released";
       }
-      const bindingArgs: JsonObject = {
-        environmentId: lease.environmentId,
-        leaseId: lease.leaseId,
-        generation: lease.generation,
-        fence: lease.fence,
-      };
       if (!options.isClean) {
         await client.call(ATTEMPT_LEASES_VERB, {
-          args: { action: "revoke", ...bindingArgs },
+          args: { action: "revoke", ...lease },
           read: readAttemptLeaseReply,
         });
         return "quarantined";
       }
       const releaseReply = await client.call(ATTEMPT_LEASES_VERB, {
-        args: { action: "release", ...bindingArgs },
+        args: { action: "release", ...lease },
         read: readAttemptLeaseReply,
       });
       let hasExited = false;
       if (!releaseReply.ok && options.hasExitProof === true) {
-        const inventory = await client.call(ATTEMPT_LEASES_VERB, {
-          args: { action: "inspect", environmentId: lease.environmentId },
-          read: readAttemptLeaseReply,
-        });
+        const inventory = await inspectEnvironment(client, lease.environmentId);
         hasExited = inventory.ok && interruptedOwner(inventory.value, lease);
       }
       if (!(releaseReply.ok || hasExited)) {
         await client.call(ATTEMPT_LEASES_VERB, {
-          args: { action: "revoke", ...bindingArgs },
+          args: { action: "revoke", ...lease },
           read: readAttemptLeaseReply,
         });
         return "quarantined";
@@ -203,7 +176,7 @@ async function releaseExclusiveLease(
         return "released";
       }
       const resetReply = await client.call(ATTEMPT_LEASES_VERB, {
-        args: { action: "reset", ...bindingArgs },
+        args: { action: "reset", ...lease },
         read: readAttemptLeaseReply,
       });
       if (!resetReply.ok) {
@@ -221,27 +194,18 @@ async function verifyAndRenewLease(
   lease: LeaseFenceRecord,
   options: { readonly ttlMs: number; readonly limit?: Limit },
 ): Promise<void> {
-  if (options.limit !== undefined) {
-    checkTime(options.limit);
-  }
   await withDaemon(
     root,
     async (client) => {
-      if (!client.hasCapability(ATTEMPT_LEASES_CAPABILITY)) {
-        throw new Error(
-          `Daemon does not advertise ${ATTEMPT_LEASES_CAPABILITY}; exclusive mode requires attempt-leases support`,
-        );
-      }
-      const inspected = await client.call(ATTEMPT_LEASES_VERB, {
-        args: { action: "inspect", environmentId: lease.environmentId },
-        read: readAttemptLeaseReply,
-      });
+      requireLeases(client);
+      const inspected = await inspectEnvironment(client, lease.environmentId);
       if (!(inspected.ok && Array.isArray(inspected.value.environments))) {
         throw new Error(`Unable to verify exclusive lease for ${lease.environmentId}`);
       }
       const active = inspected.value.environments.find(
-        (entry): entry is JsonObject =>
+        (entry): entry is JsonObject & { expiresAtMs: number } =>
           isJsonObjectValue(entry) &&
+          typeof entry.expiresAtMs === "number" &&
           entry.environmentId === lease.environmentId &&
           entry.state === "leased" &&
           entry.leaseId === lease.leaseId &&
@@ -250,19 +214,12 @@ async function verifyAndRenewLease(
       if (active === undefined) {
         throw new Error(`Exclusive lease ${lease.leaseId} for ${lease.environmentId} is no longer active`);
       }
-      let expiresAtMs = 0;
-      if (typeof active.expiresAtMs === "number") {
-        ({ expiresAtMs } = active);
-      }
       const renewThreshold = Math.min(RENEW_WINDOW_MS, Math.floor(options.ttlMs / 2));
-      if (expiresAtMs - Date.now() <= renewThreshold) {
+      if (active.expiresAtMs - Date.now() <= renewThreshold) {
         const renewReply = await client.call(ATTEMPT_LEASES_VERB, {
           args: {
             action: "renew",
-            environmentId: lease.environmentId,
-            leaseId: lease.leaseId,
-            generation: lease.generation,
-            fence: lease.fence,
+            ...lease,
             ttlMs: Math.min(ATTEMPT_LEASE_MAX_TTL_MS, Math.max(1, options.ttlMs)),
             requestId: crypto.randomUUID(),
           },
@@ -280,4 +237,12 @@ async function verifyAndRenewLease(
 }
 
 export type { AcquireLeaseOptions, ReleaseLeaseOptions };
-export { acquireExclusiveLease, LEASE_RENEW_INTERVAL_MS, releaseExclusiveLease, verifyAndRenewLease };
+export {
+  acquireExclusiveLease,
+  fenceOf,
+  inspectEnvironment,
+  LEASE_RENEW_INTERVAL_MS,
+  releaseExclusiveLease,
+  requireLeases,
+  verifyAndRenewLease,
+};

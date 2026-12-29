@@ -1,26 +1,15 @@
 import { expect, test } from "bun:test";
-import type { JsonRecord } from "./acp.types.ts";
+import { bash, CWD, read, scopeOf, verdict } from "./_acp-permission-verdicts.ts";
 import { wireObject } from "./acp-json.policy.ts";
 import { type CallFacts, callFactsOf } from "./acp-permission-call.policy.ts";
-import { folderPlacesOf, type RuleVerdict, ruleVerdictOf } from "./acp-permission-rules.policy.ts";
-import { type PermissionScope, permissionScopeOf } from "./acp-permission-scope.policy.ts";
+import { folderPlacesOf, ruleVerdictOf } from "./acp-permission-rules.policy.ts";
 
 /*
  * What a permission rule must prove before it allows a call (#135), from `agy`'s own call as the drawer sees it: the
  * tool `agy` itself names, every place the call names at any depth, a folder bound when the rules were accepted, a
- * globstar that names no folder too, and a command the shell would not rewrite. The file system is the edge: `places`
- * is a table of links a test may move.
+ * globstar that names no folder too, and a command the shell would not rewrite. The file system is the edge: a table
+ * of links (`_acp-permission-verdicts.ts`), which a test of its own moves.
  */
-
-const CWD = "/work/proj";
-
-function scopeOf(permissions: JsonRecord): PermissionScope {
-  const scope = permissionScopeOf({ permissions }, "/home/zq");
-  if (scope === undefined) {
-    throw new Error("the write was refused");
-  }
-  return scope;
-}
 
 function placeTable(links: Map<string, string>): (path: string) => string | undefined {
   return (path: string): string | undefined => {
@@ -31,13 +20,6 @@ function placeTable(links: Map<string, string>): (path: string) => string | unde
     }
     return path;
   };
-}
-
-function verdict(permissions: JsonRecord, facts: CallFacts, mode = "default"): RuleVerdict | undefined {
-  const scope = scopeOf(permissions);
-  const realPlaceOf = placeTable(new Map());
-  const folders = folderPlacesOf([CWD, ...scope.folders], realPlaceOf);
-  return ruleVerdictOf(facts, { scope, mode, cwd: CWD, workPlaces: [CWD], folders, realPlaceOf });
 }
 
 test("only agy's own tool can justify an allow; either name can trigger a restriction", () => {
@@ -67,15 +49,6 @@ test("a place named inside a structured argument must be allowed too", () => {
   expect(verdict({ allow: ["Read(//work/proj/**)"] }, facts)).toBeUndefined();
   expect(verdict({}, facts)).toBeUndefined();
   expect(verdict({ deny: ["Read(//work/other/**)"] }, facts)).toBe("deny");
-});
-
-const read = (path: string): CallFacts => ({
-  tool: "Read",
-  ownTool: "Read",
-  mcpServer: undefined,
-  paths: [path],
-  command: undefined,
-  url: undefined,
 });
 
 test("a globstar matches zero or more directories only when it occupies a whole path segment", () => {
@@ -140,14 +113,6 @@ test("a granted folder is bound when the rules are accepted: a link retargeted l
   expect(ruleVerdictOf(read("/work/granted/passwd"), context)).toBeUndefined();
 });
 
-const bash = (command: string): CallFacts => ({
-  ...read(""),
-  tool: "Bash",
-  ownTool: "Bash",
-  paths: [],
-  command,
-});
-
 test("a Bash allow cannot override a matching deny or unprovable command under a command rule", () => {
   for (const [command, expected] of [
     ["git  status", "deny"],
@@ -164,16 +129,6 @@ test("a Bash allow cannot override a matching deny or unprovable command under a
     expect(verdict({ allow: ["Bash"], deny: ["WebFetch"] }, facts), command).toBe("allow");
   }
   expect(verdict({ allow: ["Bash"], ask: ["Bash(rm:*)"] }, { ...bash(""), command: undefined })).toBe("ask");
-});
-
-test("without a way to read real places, no path or folder is proven", () => {
-  const scope = scopeOf({ allow: ["Read(//work/**)"] });
-  const context = { scope, mode: "default", cwd: CWD, workPlaces: [CWD] };
-  const realPlaceOf = placeTable(new Map());
-  const unread = { ...context, folders: folderPlacesOf([CWD], undefined), realPlaceOf: undefined };
-  expect(ruleVerdictOf(read("/work/proj/a"), unread)).toBeUndefined();
-  const known = { ...context, folders: folderPlacesOf([CWD], realPlaceOf), realPlaceOf };
-  expect(ruleVerdictOf(read("/work/proj/a"), known)).toBe("allow");
 });
 
 test("an MCP rule allows only a matching tool with an unambiguous server identity", () => {

@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import {
   encodeData,
   encodeHeldEnd,
-  encodeHolderMessage,
+  encodeOutputGap,
   encodeRefused,
   encodeReplayData,
   encodeReplayEnd,
@@ -12,8 +12,7 @@ import {
 } from "@seatd/holder-protocol/holder-encoders";
 import { MAX_HOLDER_FRAME_BYTES, OUTPUT_GAP_CAPABILITY } from "@seatd/holder-protocol/holder-protocol";
 import type { TerminalSpawn } from "#features/seats/terminal-holder.port.ts";
-import { type SessionPeerRig, sessionPeerRig } from "./_holder-session-peer.ts";
-import { waitFor } from "./_holder-wait-peer.ts";
+import { type SessionPeerRig, sessionPeerRig, waitFor } from "./_holder-session-peer.ts";
 import { openSession } from "./holder-session.ts";
 
 const HANDOVER_MS = 1000;
@@ -24,26 +23,6 @@ function connect(rig: SessionPeerRig): ReturnType<typeof openSession> {
     ...rig,
     deadline: rig.clock.monotonicMs() + HANDOVER_MS,
   });
-}
-
-/** The failure must settle while the peer remains open, rather than relying on fixture teardown. */
-async function settled<T>(promise: Promise<T>): Promise<T> {
-  const answer: {
-    value?: { readonly ok: true; readonly result: T } | { readonly ok: false; readonly error: unknown };
-  } = {};
-  void promise.then(
-    (result) => {
-      answer.value = { ok: true, result };
-    },
-    (error: unknown) => {
-      answer.value = { ok: false, error };
-    },
-  );
-  const outcome = await waitFor(() => answer.value);
-  if (!outcome.ok) {
-    throw outcome.error;
-  }
-  return outcome.result;
 }
 
 function spawnRequest(rig: SessionPeerRig): TerminalSpawn {
@@ -98,7 +77,7 @@ test("a negotiated gap is heard before the surviving bytes for that terminal", a
   if (!connected.ok) {
     throw new Error(connected.error.reason);
   }
-  peer.send(encodeHolderMessage({ kind: "outputGap", id: 1 }));
+  peer.send(encodeOutputGap({ id: 1 }));
   peer.send(encodeData({ id: 1, bytes: new TextEncoder().encode("tail") }));
   await waitFor(() => heard[1]);
   expect(heard).toEqual(["gap 1", "1 tail"]);
@@ -122,7 +101,7 @@ test("an oversized accumulated environment is refused, and later valid spawns st
       "x".repeat(ENV_ENTRY_BYTES),
     ]),
   );
-  expect(await settled(connection.spawn({ ...request, env }))).toMatchObject({
+  expect(await connection.spawn({ ...request, env })).toMatchObject({
     ok: false,
     error: { reason: expect.stringContaining("too large") },
   });
@@ -144,7 +123,7 @@ test("an oversized accumulated environment is refused, and later valid spawns st
   expect(await good).toEqual({ ok: true, value: { id: 1, pid: 5150 } });
   const closing = connection.spawn(request);
   peer.close();
-  expect(await settled(closing)).toMatchObject({
+  expect(await closing).toMatchObject({
     ok: false,
     error: { reason: expect.stringContaining("connection") },
   });
@@ -167,7 +146,7 @@ test.each(["greeting", "handing"])(
     expect(rig.clock.pendingTimers).toBe(1);
     expect(peer.isClosed).toBe(false);
     rig.clock.advance(1);
-    expect(await settled(connecting)).toMatchObject({
+    expect(await connecting).toMatchObject({
       ok: false,
       error: { kind: "unreachable", reason: expect.stringContaining("deadline") },
     });
@@ -241,7 +220,7 @@ test.each(["refused", "protocol", "closed"])("a %s handover settles and clears i
   } else {
     peer.close();
   }
-  const answer = await settled(connecting);
+  const answer = await connecting;
   let kind = "refused";
   if (ending === "closed") {
     kind = "unreachable";

@@ -10,7 +10,7 @@ import {
   requireString,
 } from "./result-field-readers.ts";
 import type { VerbShape as SeatProcessCheckVerbShape } from "./verb-set.types.ts";
-import type { VerbSpec } from "./verb-spec.ts";
+import { CORE_VERB_ACCESS, type VerbSpec } from "./verb-spec.ts";
 
 declare module "./verb-set.types.ts" {
   interface VerbShapes {
@@ -111,19 +111,11 @@ export function readSeatProcessCheckResult(result: JsonValue): ParseResult<SeatP
 
 /** An ordinary, bounded observational query; the reply grants no continuing authority over the process. */
 export const SEAT_PROCESS_CHECK_VERB: VerbSpec<SeatProcessCheckArguments, SeatProcessCheckResult> = {
-  access: {
-    callers: "everyone",
-    attach: "never",
-    web: "control",
-    mode: "observe",
-    targetRelations: ["self", "owned-child", "granted"],
-  },
+  access: CORE_VERB_ACCESS.observeControl,
   waits: false,
   targetArgument: "seat",
   capability: SEAT_PROCESS_CHECK_CAPABILITY,
-  addedCapabilities: [
-    { capability: SEAT_PROCESS_CHECK_CAPABILITY, place: CAPABILITY_PLACE, optIn: undefined },
-  ],
+  addedCapabilities: [{ capability: SEAT_PROCESS_CHECK_CAPABILITY, place: CAPABILITY_PLACE }],
   parseArguments: parseSeatProcessCheck,
   readResult: readSeatProcessCheckResult,
 };

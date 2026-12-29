@@ -2,14 +2,12 @@ import type { AdapterFact } from "@seatd/protocol/pipe-interfaces.types";
 import type { TranslatorAction, TranslatorOutput } from "@seatd/protocol/pipe-translators.types";
 import type { LineAdapter } from "../drivers/pipe-adapter.service.ts";
 import type { DriverResult } from "../drivers/pipe-adapter.types.ts";
-import type { OpenTranslatorResult } from "../translators/pipe-translator.service.ts";
+import type { OpenedTranslator } from "../translators/pipe-translator.service.ts";
 import { driverAction } from "./pipe-driver-action.policy.ts";
-
-type Session = Extract<OpenTranslatorResult, { ok: true }>["session"];
 
 interface AgentLink {
   readonly adapter: LineAdapter;
-  readonly session: Session;
+  readonly session: OpenedTranslator["session"];
   readonly owner: string;
   now(): number;
   tell(line: string): void;

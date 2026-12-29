@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { createProcessSignalsMemory, type ProcessSignalsMemory } from "@seatd/host/process-signals.memory";
 import { processScopeFixture } from "#adapters/transcripts/_process-scope-fixtures.ts";
+import { harnessLayoutOf } from "#adapters/transcripts/_transcript-layouts.ts";
 import {
   claudeTranscriptPath,
   jsonLines,
@@ -9,12 +10,11 @@ import {
 } from "#adapters/transcripts/_transcript-locator-fixtures.ts";
 import { holdRollouts } from "#adapters/transcripts/_transcript-rollouts.ts";
 import { createTranscriptAdapter } from "#adapters/transcripts/transcript.adapter.ts";
-import type { ProcessRecordsLayout } from "#adapters/transcripts/transcript-locator.adapter.ts";
 import type { ScopeName } from "#kernel/scope-name.ts";
 import { HOLDING, SEAT, started } from "./_pipe-seat-world.ts";
 import { createSeatWorld, type SeatWorld } from "./_seat-world.ts";
 import { createSeatProcessReader } from "./fleet-bridges.ts";
-import { type LeaderStart, leaderStartOfHost, leaderStartOfObserver } from "./seat-process-start.ts";
+import { type LeaderStart, leaderStartOfHost } from "./seat-process-start.ts";
 
 /*
  * A pipe seat whose process ran long before this daemon opened its episode, as one a restart took over: its caller
@@ -22,14 +22,9 @@ import { type LeaderStart, leaderStartOfHost, leaderStartOfObserver } from "./se
  * the seat's transcript is found from that record only once the seat's process is dated by the kernel's start. The
  * process is real, read through the host's own facts in a scripted scope; the seat service and the transcript lookup
  * are the daemon's own, and the clock is the world's. The daemon dates the leader from its one read of the host
- * (`leaderStartOfHost`); a test's scripted observer dates it as well (`leaderStartOfObserver`).
+ * (`leaderStartOfHost`).
  */
 
-const LAYOUT: ProcessRecordsLayout = {
-  format: "processRecords",
-  recordsDir: ".claude/sessions",
-  projectsDir: ".claude/projects",
-};
 const WORK_DIR = "/home/m/lab";
 const LIVE = "e2955dba-0000-4000-8000-000000000002";
 /** How long after the process began the daemon opened the seat's episode. */
@@ -66,7 +61,7 @@ function writeRecord(
   process: { readonly pid: number; readonly startedAtMs: number },
 ): string {
   writeFile(
-    `${homeDir}/${LAYOUT.recordsDir}/${process.pid}.json`,
+    `${homeDir}/.claude/sessions/${process.pid}.json`,
     JSON.stringify({ pid: process.pid, cwd: WORK_DIR, sessionId: LIVE, startedAt: process.startedAtMs }),
   );
   const livePath = claudeTranscriptPath(homeDir, WORK_DIR, LIVE);
@@ -82,7 +77,7 @@ function lookupOf(
   return createTranscriptAdapter({
     processObserver: scene.fixture.observer,
     homeDir,
-    layoutOf: () => LAYOUT,
+    layoutOf: harnessLayoutOf,
     getDeclaration: () => ({ provider: "claude", workDir: WORK_DIR }),
     getProcess: createSeatProcessReader({
       seats: scene.world.seats,
@@ -130,11 +125,9 @@ async function withScene(
 
 test("a seat registered hours after its process began finds its transcript from the record that process wrote", async () => {
   await withScene(0, (scene, homeDir) => {
-    for (const leaderStart of [scene.hostStart, leaderStartOfObserver(scene.fixture.observer)]) {
-      const startedAtMs = datedOf(scene, leaderStart) ?? Number.NaN;
-      expect(startedAtMs).toBeGreaterThan(scene.spawnedAtMs - DATED_EARLY_MS);
-      expect(startedAtMs).toBeLessThan(scene.spawnedAtMs + DATED_LATE_MS);
-    }
+    const startedAtMs = datedOf(scene, scene.hostStart) ?? Number.NaN;
+    expect(startedAtMs).toBeGreaterThan(scene.spawnedAtMs - DATED_EARLY_MS);
+    expect(startedAtMs).toBeLessThan(scene.spawnedAtMs + DATED_LATE_MS);
     expect(lookupOf(scene, homeDir, undefined).locate(SEAT)).not.toEqual({ path: scene.livePath });
     expect(lookupOf(scene, homeDir, scene.hostStart).locate(SEAT)).toEqual({ path: scene.livePath });
   });
@@ -180,8 +173,11 @@ test("a seat whose program moved to another scope still finds its transcript, by
     scene.world.scopes.loseLeader(scene.scope);
     scene.fixture.setMembers([]);
     expect(scene.world.seats.hasChangedScope(SEAT)).toBe(true);
-    const leaderStart = leaderStartOfObserver(scene.fixture.observer);
-    expect(lookupOf(scene, homeDir, leaderStart).locate(SEAT)).toEqual({ path: scene.livePath });
+    // The start `lives` recorded is a memory one, which the host's facts cannot read.
+    const lookup = lookupOf(scene, homeDir, (leader) =>
+      scene.hostStart({ ...leader, leaderStart: undefined }),
+    );
+    expect(lookup.locate(SEAT)).toEqual({ path: scene.livePath });
   };
   await withScene(0, run, createProcessSignalsMemory());
 });

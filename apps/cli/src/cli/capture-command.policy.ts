@@ -16,7 +16,7 @@ export function buildCapture(tokens: CommandTokens): Result<CaptureCommand, stri
     return ok({ name: "capture", seat: operandAt(tokens, 0), lines: undefined });
   }
   const lines = Number(raw);
-  if (!(WHOLE_NUMBER.test(raw) && Number.isInteger(lines)) || lines < 1 || lines > MAX_CAPTURE_LINES) {
+  if (!WHOLE_NUMBER.test(raw) || lines < 1 || lines > MAX_CAPTURE_LINES) {
     return err(`capture --lines must be an integer from 1 to ${MAX_CAPTURE_LINES}`);
   }
   return ok({ name: "capture", seat: operandAt(tokens, 0), lines });

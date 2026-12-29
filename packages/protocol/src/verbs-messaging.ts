@@ -18,7 +18,7 @@ export interface SendMessageArguments {
   readonly delivery: "terminal" | undefined;
   /**
    * Behind `verbatim-turn`: the text is a person's own turn, delivered as it was written, its newlines kept and no
-   * sender stamp before it, through the terminal (docs/cli-reference.md section 4.3).
+   * sender stamp before it, through the terminal.
    */
   readonly verbatim: boolean | undefined;
   /**

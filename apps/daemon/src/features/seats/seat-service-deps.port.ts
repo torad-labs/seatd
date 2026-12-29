@@ -17,9 +17,7 @@ import type { SeatInputGate } from "#kernel/seat-input-gate.ts";
 import type { NewSeatNameRefusal, SeatName } from "#kernel/seat-name.ts";
 import type { WorkLabel } from "#kernel/work-label.ts";
 import type { EpisodeRepository } from "./episode.repository.ts";
-import type { EpisodeExtensions, ReplyFields } from "./episode-extensions.port.ts";
-import type { ExecutableLookup } from "./executable-lookup.port.ts";
-import type { ProviderTrustSettings } from "./provider-trust.policy.ts";
+import type { ProviderFileFacts, ProviderTrustSettings } from "./provider-trust.types.ts";
 import type { SeatRepository } from "./seat.repository.ts";
 import type { EpisodeEnd, SeatExit } from "./seat.types.ts";
 import type { SeatCredentials } from "./seat-credentials.port.ts";
@@ -46,12 +44,12 @@ export interface SeatLimits {
   readonly scopeLimits: ScopeLimits;
   /**
    * The most a spawn may ask of each of its seat's caps: the caps every seat runs under unless it asks less, and for
-   * a weight, `SEATD_SEAT_CPU_WEIGHT` and `SEATD_SEAT_IO_WEIGHT` or the default of 100 (28-seat-groups.md).
+   * a weight, `SEATD_SEAT_CPU_WEIGHT` and `SEATD_SEAT_IO_WEIGHT` or the default of 100.
    */
   readonly capCeilings: CapCeilings;
   /** How long a spawn, a capacity wait or the daemon's start waits for a survivor scan, which goes on past it. */
   readonly survivorScanTimeoutMs: number;
-  /** How often a seat whose screen changed sends the terminal holder a checkpoint: 30 s (docs/architecture.md section 5). */
+  /** How often a seat whose screen changed sends the terminal holder a checkpoint: 30 s. */
   readonly checkpointIntervalMs: number;
   /** Where a spawn with no `workDir` runs: the daemon's working directory. */
   readonly defaultWorkDir: AbsolutePath;
@@ -67,7 +65,7 @@ export interface SeatLimits {
 /** What provider trust reads: the daemon's own settings, and the files they name. */
 export interface ProviderTrust {
   readonly settings: ProviderTrustSettings;
-  readonly files: ExecutableLookup;
+  readonly files: ProviderFileFacts;
 }
 
 export interface SeatServiceDeps {
@@ -75,9 +73,8 @@ export interface SeatServiceDeps {
   readonly isolation?: SeatIsolation | undefined;
   readonly launcher: SeatLauncher;
   /**
-   * The terminal holder's side of the launcher, when the seats' terminals live in it
-   * (docs/architecture.md section 6). Undefined when they live in this process, and a planned stop
-   * then ends every seat (section 6.5).
+   * The terminal holder's side of the launcher, when the seats' terminals live in it. Undefined when they live in this
+   * process, and a planned stop then ends every seat.
    */
   readonly holding: SeatHolding | undefined;
   readonly scopes: SeatScopes;
@@ -101,7 +98,6 @@ export interface SeatServiceDeps {
   readonly storage: SeatStorage;
   readonly credentials: SeatCredentials;
   readonly screens: SeatScreens;
-  readonly extensions: EpisodeExtensions;
   readonly notices: SeatNotices;
   /** Who hears each committed seat transition and change of screen (`seat-facts.port.ts`). */
   readonly facts: SeatFacts;
@@ -116,10 +112,10 @@ export interface SeatServiceDeps {
   /** Which program holds a seat's terminal, for `seatInfo`. Absent, it reports none. */
   readonly foreground?: SeatForeground | undefined;
   /** Signals, stops and liveness for pipe seats' processes, which no terminal holds (docs/architecture.md). */
-  readonly pids?: (PidControl & TreeStop) | undefined;
+  readonly pids: PidControl & TreeStop;
   /**
    * The model switch a program's profile names, handed in its pipe seat's plan so the launcher can swap the program
-   * under the seat (docs/architecture.md section 2.1). Absent, every line reaches the program the launcher started.
+   * under the seat. Absent, every line reaches the program the launcher started.
    */
   readonly pipeUsageOf?: ((executable: AbsolutePath) => "turn" | undefined) | undefined;
   readonly pipeModelSwitchOf?: ((executable: AbsolutePath) => PipeModelSwitch | undefined) | undefined;
@@ -131,8 +127,7 @@ export interface SeatServiceDeps {
   readonly processInspector?: SeatProcessInspector | undefined;
   /**
    * The arguments a seat's process starts with, given the spawn's: a harness that names its sessions by an argument
-   * gains the seat's name, unless the session the launch runs keeps a name a person gave it (docs/architecture.md
-   * section 3). Absent, the spawn's own.
+   * gains the seat's name, unless the session the launch runs keeps a name a person gave it. Absent, the spawn's own.
    */
   launchArguments?(launch: {
     readonly seat: SeatName;
@@ -149,7 +144,7 @@ export interface SeatServiceDeps {
   }): readonly string[];
   /**
    * The renames of running seats, kept so a later daemon that takes them over from the terminal holder calls them
-   * by their new names (docs/architecture.md section 5). Absent, a rename lasts this daemon's life.
+   * by their new names. Absent, a rename lasts this daemon's life.
    */
   readonly seatNames?: SeatNameRepository | undefined;
   /**
@@ -180,11 +175,6 @@ export interface SpawnedSeat {
   readonly seat: SeatName;
   readonly pid: number;
   readonly token: string;
-  /**
-   * What the running extensions answered for the episode, which the spawn reply appends after its
-   * own keys. Nothing when no extension runs.
-   */
-  readonly extensionFields: ReplyFields;
   /** The episode this spawn's generation opened, for connection-loss ownership. */
   readonly episode: EpisodeId | undefined;
 }
@@ -205,7 +195,7 @@ export type SpawnFailure =
 
 /**
  * What a seat runs, where, for whom and since when: the facts `seatInfo`, `status` and attach show, so a seat whose
- * program draws nothing can still be told apart (docs/agent-integration.md section 3.1).
+ * program draws nothing can still be told apart.
  */
 export interface SeatLaunchFacts {
   readonly isolation?: IsolationSummary | undefined;
@@ -225,7 +215,7 @@ export interface SeatLaunchFacts {
 export interface SeatSummary {
   /** The name the seat's process was launched under, which every part of the daemon keys it by. */
   readonly seat: SeatName;
-  /** The name it is called by: `seat`, or the one a rename gave it while it runs (docs/architecture.md section 5). */
+  /** The name it is called by: `seat`, or the one a rename gave it while it runs. */
   readonly name: SeatName;
   readonly pid: number | undefined;
   /** The start of the life of `pid` that became the seat's leader, where the host could read it then. */
@@ -237,7 +227,7 @@ export interface SeatSummary {
   readonly exit: SeatExit | undefined;
   /** The folder the seat's program was launched in; undefined only for a seat with no generation of its own. */
   readonly workDir: AbsolutePath | undefined;
-  /** The resource group the seat runs in (28-seat-groups.md), when it has one. */
+  /** The resource group the seat runs in, when it has one. */
   readonly group: SeatGroup | undefined;
   /** The work the seat is part of, as its caller labelled it, when one did. */
   readonly work: WorkLabel | undefined;

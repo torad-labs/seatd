@@ -8,23 +8,6 @@ const WAIT_BEACON = "http://seatd-wait.invalid/**";
 const NO_CONTENT = 204;
 const DISCONNECTED = /^Disconnected$/u;
 
-interface HeldResponse {
-  readonly route: Route;
-  readonly response: APIResponse;
-}
-
-async function deliver(held: HeldResponse): Promise<void> {
-  try {
-    await held.route.fulfill({ response: held.response });
-  } catch (error) {
-    if (held.route.request().failure() === null) {
-      throw error;
-    }
-  } finally {
-    await held.response.dispose();
-  }
-}
-
 /** The real terminal view, bundled once, for the scenarios that drive it in a page of their own. */
 let overflowDriver: Promise<string> | undefined;
 
@@ -38,6 +21,23 @@ async function bundledOverflowDriver(): Promise<string> {
     throw new AggregateError(built.logs, "The terminal view did not bundle.");
   }
   return (await built.outputs[0]?.text()) ?? "";
+}
+
+export interface HeldResponse {
+  readonly route: Route;
+  readonly response: APIResponse;
+}
+
+export async function deliver(held: HeldResponse): Promise<void> {
+  try {
+    await held.route.fulfill({ response: held.response });
+  } catch (error) {
+    if (held.route.request().failure() === null) {
+      throw error;
+    }
+  } finally {
+    await held.response.dispose();
+  }
 }
 
 /** Observe the settled signed-out view over the interval in which a released local reply can act. */
@@ -82,17 +82,17 @@ export async function delayAuthentication(page: Page): Promise<{
     }
   };
   await page.route(SESSION_URL, interceptSession);
+  const release = async (): Promise<void> => {
+    isHolding = false;
+    await Promise.all(held.splice(0).map(deliver));
+  };
   return {
     statuses: () => [...statuses],
     waitFor: (count: number) =>
       observed.when(() => held.length >= count, `${count} delayed session responses`),
-    async release(): Promise<void> {
-      isHolding = false;
-      await Promise.all(held.splice(0).map(deliver));
-    },
+    release,
     async stop(): Promise<void> {
-      isHolding = false;
-      await Promise.all(held.splice(0).map(deliver));
+      await release();
       await page.unroute(SESSION_URL, interceptSession);
     },
   };

@@ -8,7 +8,7 @@ import { parseAcpBridgeConfig } from "./acp-bridge-config.policy.ts";
 import type { FolderSession } from "./acp-carried-records.policy.ts";
 import { type ConnectionWitnesses, createConnectionWitnesses } from "./acp-connection-witnesses.adapter.ts";
 import { hookEdgesOf } from "./acp-hook-edges.adapter.ts";
-import { createGenerations, type LaunchWitness } from "./acp-launch-witness.adapter.ts";
+import type { LaunchWitness } from "./acp-launch-witness.adapter.ts";
 
 /*
  * The connections of the connection-replacement scene (`_acp-reconnect-scene.ts`): the real hook edges over the
@@ -64,8 +64,6 @@ async function connectionsOver(
     readonly env: Readonly<Record<string, string>>;
     /** The conversation its `agy` begins. */
     readonly conversation: string;
-    /** The translator holds its folders by no lease, as on a host that has none to give. */
-    readonly isUnleased?: boolean | undefined;
     /** The translator's witnesses, when it has them already: those of one that took an earlier one's folders over. */
     readonly witnesses?: ConnectionWitnesses | undefined;
   },
@@ -78,16 +76,14 @@ async function connectionsOver(
   readonly witnesses: ConnectionWitnesses;
 }> {
   const { root, env } = place;
-  let options: Parameters<typeof createConnectionWitnesses>[0] = {
-    env,
-    isScheduleDenied: false,
-    session: SCENE_SESSION,
-    log: (): void => undefined,
-  };
-  if (place.isUnleased === true) {
-    options = { ...options, lease: undefined };
-  }
-  const real = place.witnesses ?? createConnectionWitnesses(options);
+  const real =
+    place.witnesses ??
+    createConnectionWitnesses({
+      env,
+      isScheduleDenied: false,
+      session: SCENE_SESSION,
+      log: (): void => undefined,
+    });
   const made: LaunchWitness[] = [];
   const witnesses: ConnectionWitnesses = {
     ...real,
@@ -142,7 +138,6 @@ async function resumedOver(
     env,
     isScheduleDenied: false,
     session: SCENE_SESSION,
-    generations: createGenerations(),
     log: (): void => undefined,
   });
   await waitFor(

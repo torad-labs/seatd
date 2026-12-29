@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { inWorld } from "@seatd/host/_in-world";
 import type { Result } from "#kernel/result.ts";
 import type { SeatGroup } from "#kernel/seat-group.ts";
 import type { GroupContainment, GroupReading } from "./group-containment.port.ts";
@@ -15,25 +16,13 @@ const CPU_WEIGHT = 50;
 
 interface GroupWorld {
   readonly groups: GroupContainment;
-  /** Whether this host can cap a group (`ContainmentCapabilities.hasGroupCaps`). */
+  /** Whether this host can cap a group. */
   readonly hasGroupCaps: boolean;
   /** A group no other test of the run names, and, given one, a group nested in it. */
   group(outer?: SeatGroup): SeatGroup;
   /** Starts a seat's scope in the group, with a program of one task running in it, and answers the scope's id. */
   place(group: SeatGroup): Promise<string>;
   end(): Promise<void>;
-}
-
-async function inWorld(
-  makeWorld: () => GroupWorld,
-  body: (world: GroupWorld) => Promise<void>,
-): Promise<void> {
-  const world = makeWorld();
-  try {
-    await body(world);
-  } finally {
-    await world.end();
-  }
 }
 
 function readingOf(read: Result<GroupReading, string>): GroupReading {

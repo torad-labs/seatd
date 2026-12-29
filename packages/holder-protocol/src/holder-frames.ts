@@ -114,9 +114,7 @@ export type FrameFailure =
   /** A frame longer than 4 MiB, by its length prefix or by what an encoder was handed. */
   | { readonly kind: "oversized"; readonly byteLength: number; readonly maxByteLength: number }
   /** A length prefix of zero: a frame with no kind byte. */
-  | { readonly kind: "empty" }
-  /** The stream ended inside a frame. */
-  | { readonly kind: "truncated"; readonly heldBytes: number };
+  | { readonly kind: "empty" };
 
 /** What one `push` produced: the whole frames, in order, and the failure that stopped it, if one did. */
 export interface FramePush {
@@ -129,8 +127,6 @@ export interface FramePush {
 export interface HolderFrameDecoder {
   /** Takes a chunk as it came: a frame may be split across chunks, and one chunk may hold many frames. */
   push(chunk: Uint8Array): FramePush;
-  /** The stream ended: a frame still unfinished is `truncated`. */
-  finish(): Result<void, FrameFailure>;
 }
 
 /** What `encodeRawFrame` refuses: a frame that would pass 4 MiB. */
@@ -163,15 +159,6 @@ export function createHolderFrameDecoder(): HolderFrameDecoder {
   const state: DecoderState = { carried: EMPTY_BYTES, carriedLength: 0, failure: undefined };
   return {
     push: (chunk: Uint8Array): FramePush => pushChunk(state, chunk),
-    finish: (): Result<void, FrameFailure> => {
-      if (state.failure !== undefined) {
-        return err(state.failure);
-      }
-      if (state.carriedLength > 0) {
-        return err({ kind: "truncated", heldBytes: state.carriedLength });
-      }
-      return ok(undefined);
-    },
   };
 }
 

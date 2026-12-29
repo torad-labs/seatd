@@ -15,12 +15,6 @@ interface Request {
   client: { namespace: string; snapshot: string };
 }
 
-const transforms: Record<string, (source: string) => string> = {
-  a: (source: string) => source.toLowerCase(),
-  b: (source: string) => source.toUpperCase(),
-  c: (source: string) => Array.from(source).reverse().join(""),
-};
-
 async function respond(
   store: WorkflowStore,
   { id, name, client }: Request,
@@ -42,11 +36,7 @@ async function respond(
     served = pin.revision;
   }
   if (name === "publish") {
-    const publish = transforms[revision];
-    if (!publish) {
-      throw new Error("Unknown provider revision");
-    }
-    store.db.run("INSERT INTO mutations VALUES (?,?,?,?)", [id, revision, process.pid, publish("New build")]);
+    store.db.run("INSERT INTO mutations VALUES (?,?,?,?)", [id, revision, process.pid, "NEW BUILD"]);
     await Bun.write(alias, "c");
     process.exit(LOST);
   }

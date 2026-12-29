@@ -14,8 +14,6 @@ interface SharedCheck {
 }
 
 const LOCK_RETRY_MS = 250;
-/** A signal belongs to one caller, never to the other callers waiting for a report. */
-const INTERRUPTED_EXIT = 130;
 
 function sameCheckKey(input: {
   check: AgentCheck;
@@ -82,8 +80,6 @@ function joinFinished(
     typeof latest?.owner !== "string" ||
     !input.observed.has(latest.owner) ||
     latest.identity !== input.identity ||
-    latest.harness !== input.harness ||
-    latest.exit === INTERRUPTED_EXIT ||
     typeof latest.exit !== "number"
   ) {
     return undefined;
@@ -98,4 +94,4 @@ function joinFinished(
   return { report, exit: latest.exit };
 }
 
-export { INTERRUPTED_EXIT, joinFinished, publishReport, sameCheckKey, takeObservedLock, waitForCheck };
+export { joinFinished, publishReport, sameCheckKey, takeObservedLock, waitForCheck };

@@ -2,14 +2,14 @@ import { expect, test } from "bun:test";
 import { type CheckObjective, compileReactions } from "@seatd/program/reactions";
 import { replayDirectory } from "../adapters/host-files/program-files.adapter.ts";
 import { verifiedPlan } from "../adapters/sqlite/_verified-plan.ts";
-import { reactions } from "../adapters/sqlite/reactions.sqlite.ts";
+import { ReactionStore } from "../adapters/sqlite/reactions.sqlite.ts";
 import { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
 import type { Observation } from "../run/evidence.policy.ts";
 import { replay } from "../run/reactions.policy.ts";
 import type { Input } from "../run/reactions.types.ts";
 import { admission, binding, objective, rules, run } from "./_inspection.ts";
 
-type Journal = ReturnType<typeof reactions>;
+type Journal = ReactionStore;
 const version = 13;
 const changed = 14;
 const ports = ["branch", "permission", "rating"];
@@ -59,7 +59,7 @@ function accept(journal: Journal): void {
   });
 }
 function begin(db: WorkflowStore): Journal {
-  const j = reactions(db);
+  const j = new ReactionStore(db);
   const admitted = verifiedPlan(plan);
   j.admit({ ...admission, version, plan: admitted, objective: admitted.objective }, 1);
   for (const id of ports) {
@@ -97,7 +97,7 @@ for (const change of changes) {
         const prior = j.read(run);
         expect(prior.cut.finish !== undefined).toBe(timing === "during grading");
         using other = new WorkflowStore(path);
-        observe(reactions(other), replacement);
+        observe(new ReactionStore(other), replacement);
         expect(j.commit(run, prior.revision, { at: 3, input: { kind: "reduce" } })).toBeUndefined();
         expect(j.read(run).cut).toMatchObject({
           remaining: prior.cut.remaining,
@@ -106,7 +106,7 @@ for (const change of changes) {
         });
       }
       using db = new WorkflowStore(path);
-      const j = reactions(db);
+      const j = new ReactionStore(db);
       const history = j.history(run);
       observe(j, replacement);
       observe(j, original(change.id));
@@ -139,7 +139,7 @@ for (const change of changes) {
       });
     }
     using db = new WorkflowStore(path);
-    const j = reactions(db);
+    const j = new ReactionStore(db);
     observe(j, fact);
     expect(replay(j.history(run)).disposition).toBe("success");
     expect(j.cursors(run).proofRevision?.ordinal).toBe(1);
@@ -192,7 +192,7 @@ test("explicit invalidations are idempotent and cannot overwrite a terminal cut"
 
 test("a correction between grading and retirement defeats the pending success", () => {
   using db = new WorkflowStore(":memory:");
-  const j = reactions(db);
+  const j = new ReactionStore(db);
   const managed = compileReactions("release", rules, {
     objective: {
       ...objective,
@@ -272,7 +272,7 @@ test("a publication result after invalidation is retained only against its own d
     );
   }
   using reopened = new WorkflowStore(path);
-  expect(replay(reactions(reopened).history(run))).toMatchObject({
+  expect(replay(new ReactionStore(reopened).history(run))).toMatchObject({
     disposition: "invalidated",
     invalidated: "withdrawn",
   });

@@ -15,11 +15,10 @@ import type { HeldTerminal, TerminalSpawn } from "./terminal-holder.port.ts";
 import type { TerminalWaitObservation } from "./terminal-wait.port.ts";
 
 /*
- * The seat processes the terminal holder keeps, driven over one connection at a time
- * (docs/architecture.md section 6). Each process is a terminal the holder holds: what this daemon
- * writes goes to the holder, and what the terminal reads comes back as the connection's events. When
- * the connection drops, this reconnects, and decides from what the holder still lists which processes
- * lived through it (section 6.4).
+ * The seat processes the terminal holder keeps, driven over one connection at a time. Each process is a terminal the
+ * holder holds: what this daemon writes goes to the holder, and what the terminal reads comes back as the connection's
+ * events. When the connection drops, this reconnects, and decides from what the holder still lists which processes
+ * lived through it.
  */
 
 const UNREACHABLE = "the terminal holder is unreachable";
@@ -93,8 +92,6 @@ async function spawn(holding: Holding, spec: ProcessSpec): Promise<Result<SeatPr
     });
   }
   const { state } = holding;
-  // A terminal's id names it only within one life of the holder: one answered after a new life began is not its.
-  const { instance } = state;
   state.pendingSpawns += 1;
   const started = await connection.spawn(terminalSpawnOf(spec));
   state.pendingSpawns -= 1;
@@ -105,21 +102,6 @@ async function spawn(holding: Holding, spec: ProcessSpec): Promise<Result<SeatPr
   if (state.isDetached) {
     dropUnclaimed(holding);
     return err({ kind: "launchFailed", reason: HANDED_OVER });
-  }
-  if (state.instance !== instance) {
-    dropUnclaimed(holding);
-    return err({
-      kind: "launchFailed",
-      reason: "the terminal holder restarted while the spawn was answered",
-    });
-  }
-  if (
-    state.connection !== connection &&
-    state.connection !== undefined &&
-    !state.connection.held.some((held) => held.id === started.value.id)
-  ) {
-    dropUnclaimed(holding);
-    return err({ kind: "launchFailed", reason: "the terminal ended during holder reconnect" });
   }
   const claimed = ok(claim(holding, createEntry(holding, started.value)));
   dropUnclaimed(holding);
@@ -135,37 +117,31 @@ function checkpoint(holding: Holding, process: SeatProcess, drawing: ScreenDrawi
   connection.checkpoint(entry.id, { offset: entry.offset, size: drawing.size, screen: drawing.screen });
 }
 
-function detach(holding: Holding): void {
+/** Lets go of the holder for good, and answers the connection still to be told so, or none when there is none. */
+function letGo(holding: Holding): Holding["state"]["connection"] {
   const { state } = holding;
   if (state.isDetached) {
-    return;
+    return undefined;
   }
   state.isDetached = true;
   clearRetry(holding);
-  const previous = state.connection;
+  const { connection } = state;
   state.connection = undefined;
   state.link = undefined;
-  previous?.detach();
+  return connection;
+}
+
+function detach(holding: Holding): void {
+  letGo(holding)?.detach();
 }
 
 async function detachAndDrain(holding: Holding, deadlineMs: number): Promise<void> {
-  const { state } = holding;
-  if (state.isDetached) {
+  const connection = letGo(holding);
+  if (connection?.detachAndDrain === undefined) {
+    connection?.detach();
     return;
   }
-  state.isDetached = true;
-  clearRetry(holding);
-  const previous = state.connection;
-  state.connection = undefined;
-  state.link = undefined;
-  if (previous === undefined) {
-    return;
-  }
-  if (previous.detachAndDrain !== undefined) {
-    await previous.detachAndDrain(deadlineMs);
-    return;
-  }
-  previous.detach();
+  await connection.detachAndDrain(deadlineMs);
 }
 
 async function observeInput(
@@ -243,7 +219,6 @@ export function createHeldTerminals(deps: HeldTerminalsDeps): HeldTerminals {
       left: new Set(),
       pendingSpawns: 0,
       unclaimed: new Map(),
-      untracked: new Set(),
       outage: undefined,
       retry: undefined,
       isConnecting: false,

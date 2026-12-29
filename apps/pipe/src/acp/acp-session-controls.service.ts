@@ -20,11 +20,10 @@ import {
   handleMcpReconnectControl,
   handleMcpToggleControl,
   handleSetMcpServersControl,
-  pruneRemovedManifests,
+  persistUpdatedMcpState,
 } from "./acp-mcp-refresh.service.ts";
 import { refreshMcpServers } from "./acp-mcp-register.service.ts";
 import { writeAppResource } from "./acp-mcp-resource.service.ts";
-import { appliedListOf } from "./acp-mcp-status.policy.ts";
 import { writeMcpStatus } from "./acp-mcp-status.service.ts";
 import {
   DECLARED_FEATURE_NAMES,
@@ -45,30 +44,20 @@ import {
   type AcpSessionState,
   type QueuedControlAction,
   queuedControlOf,
-  storeManifests,
   trackImmediate,
 } from "./acp-session-mcp.service.ts";
 import { noteControlRequest } from "./acp-session-pending-controls.service.ts";
-
-function persistParsedMcp(state: AcpSessionState, parsed: ParsedMcpServers): void {
-  pruneRemovedManifests(state, parsed.sdkNames);
-  storeManifests(state, parsed.manifests);
-  state.appliedMcp = appliedListOf(parsed, state.mcpShare);
-  state.lastParsedMcp = parsed;
-}
 
 /** Gives the running `agy` the servers of a repeated `initialize`; with none running, they are the next open's. */
 async function refreshMcpForReinitialize(state: AcpSessionState, parsed: ParsedMcpServers): Promise<void> {
   await enqueueMcpMutation(state, async (): Promise<void> => {
     const { live } = state;
     if (live === undefined) {
-      persistParsedMcp(state, parsed);
+      persistUpdatedMcpState(state, parsed);
       return;
     }
     await refreshMcpServers(state, live, parsed);
-    pruneRemovedManifests(state, parsed.sdkNames);
-    state.appliedMcp = appliedListOf(parsed, state.mcpShare);
-    state.lastParsedMcp = parsed;
+    persistUpdatedMcpState(state, parsed);
     live.drawer.setMcpServerNames(sessionCardServerNamesOf(parsed, state.ownMcpServers));
   });
 }
@@ -129,44 +118,30 @@ function handleControlResponse(state: AcpSessionState, line: JsonRecord): void {
 
 type FromQueue = (state: AcpSessionState, asked: Asked) => Promise<void>;
 
-function configure(state: AcpSessionState, { requestId, request }: Asked): Promise<void> {
-  return configureSession(state, requestId, request);
+/** Serves a request with a handler that takes its id and body apart. */
+function servedBy(
+  serve: (state: AcpSessionState, requestId: string, request: JsonRecord) => Promise<void>,
+): FromQueue {
+  return (state: AcpSessionState, { requestId, request }: Asked): Promise<void> =>
+    serve(state, requestId, request);
 }
+
+const configure = servedBy(configureSession);
 
 /** How each request the table serves from the queue is served, there or at once when its route allows. */
 const FROM_QUEUE = readerOf<QueuedRequest, FromQueue>(
   namingEvery<QueuedRequest, FromQueue>()([
-    [
-      "initialize",
-      (state: AcpSessionState, { requestId, request }: Asked): Promise<void> =>
-        handleInitializeControl(state, requestId, request),
-    ],
-    [
-      "rename_session",
-      (state: AcpSessionState, { requestId, request }: Asked): Promise<void> =>
-        renameSession(state, requestId, request),
-    ],
-    [
-      "get_context_usage",
-      (state: AcpSessionState, { requestId, request }: Asked): Promise<void> =>
-        writeContextUsage(state, requestId, request),
-    ],
+    ["initialize", servedBy(handleInitializeControl)],
+    ["rename_session", servedBy(renameSession)],
+    ["get_context_usage", servedBy(writeContextUsage)],
     ["mcp_read_resource", writeAppResource],
     ["mcp_status", writeMcpStatus],
     ["set_model", configure],
     ["apply_flag_settings", configure],
     ["get_settings", configure],
     ["list_permission_rules", configure],
-    [
-      "mcp_set_servers",
-      (state: AcpSessionState, { requestId, request }: Asked): Promise<void> =>
-        handleSetMcpServersControl(state, requestId, request),
-    ],
-    [
-      "mcp_reconnect",
-      (state: AcpSessionState, { requestId, request }: Asked): Promise<void> =>
-        handleMcpReconnectControl(state, requestId, request),
-    ],
+    ["mcp_set_servers", servedBy(handleSetMcpServersControl)],
+    ["mcp_reconnect", servedBy(handleMcpReconnectControl)],
     ["mcp_toggle", handleMcpToggleControl],
     ["add_directory", configure],
     ["set_cwd", configure],

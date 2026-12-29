@@ -10,13 +10,12 @@ import {
 } from "node:fs";
 import { commonDirOf, gitdirOf } from "@seatd/client/git-files-policy";
 import { writePrivateFile } from "@seatd/host/files/private-file";
-import { startGit } from "../../commands/fleet-review.adapter.ts";
+import { OBJECT_ID, startGit } from "../../commands/fleet-review.adapter.ts";
 
 const MAX_DIFF_BYTES = 32_768;
 /** The scratch reader's own files, read only by the git it starts as this user. */
 const OWNER_ONLY = 0o600;
 const MAX_LIST_BYTES = 131_072;
-const OBJECT_ID = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/u;
 const SHA1_DIGITS = 40;
 const SHA256_DIGITS = 64;
 const NUMSTAT = /^(?<added>\d+|-)\t(?<removed>\d+|-)\t(?<path>.+)$/su;

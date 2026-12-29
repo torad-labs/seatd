@@ -1,14 +1,9 @@
+import { messageOf } from "@seatd/protocol/thrown-error";
 import type { SeatScopes } from "#features/seats/seat-scopes.port.ts";
+import { seatNamed } from "#kernel/_seat-names.ts";
 import type { ScopeName } from "#kernel/scope-name.ts";
 import { ran, runToText } from "./_process-runs.ts";
-import {
-  CHOOM_ARGUMENT_COUNT,
-  LIMITS,
-  newScopes,
-  prepared,
-  RUN,
-  seatNamed,
-} from "./_seat-scopes-fixtures.ts";
+import { CHOOM_ARGUMENT_COUNT, LIMITS, newScopes, prepared, RUN } from "./_seat-scopes-fixtures.ts";
 import type { SystemdScopesDeps } from "./seat-scopes.adapter.ts";
 
 /** How long a real scope's survivor scan may run in these tests. */
@@ -56,7 +51,6 @@ async function showScope(scope: ScopeName, names: readonly string[]): Promise<Re
 interface RunningSeat {
   readonly scope: ScopeName;
   readonly subprocess: Bun.Subprocess<"ignore", "pipe", "pipe">;
-  readonly hasChoom: boolean;
 }
 
 async function spawnUntilReady(
@@ -84,13 +78,6 @@ async function spawnUntilReady(
   return subprocess;
 }
 
-function messageOf(error: unknown): string {
-  if (error instanceof Error) {
-    return error.message;
-  }
-  return String(error);
-}
-
 /** Starts `script` under a fresh scope and waits until it says `ready`, as a seat's shell would. */
 async function startInScope(
   scopes: SeatScopes,
@@ -99,8 +86,7 @@ async function startInScope(
   const launch = prepared(scopes, seatNamed(`itest-${RUN}-${options.name}`));
   try {
     const subprocess = await spawnUntilReady(launch.argvPrefix, options.script);
-    const hasChoom = launch.argvPrefix.some((argument) => argument.endsWith("/choom"));
-    return { scope: launch.scope, subprocess, hasChoom };
+    return { scope: launch.scope, subprocess };
   } catch (error) {
     const message = messageOf(error);
     const isChoomPermissionDenied = message.includes("choom") && message.includes("Permission denied");
@@ -111,7 +97,7 @@ async function startInScope(
     const fallbackLaunch = prepared(scopes, seatNamed(`itest-${RUN}-${options.name}-fallback`));
     const fallbackPrefix = fallbackLaunch.argvPrefix.slice(0, -CHOOM_ARGUMENT_COUNT);
     const subprocess = await spawnUntilReady(fallbackPrefix, options.script);
-    return { scope: fallbackLaunch.scope, subprocess, hasChoom: false };
+    return { scope: fallbackLaunch.scope, subprocess };
   }
 }
 
@@ -262,7 +248,6 @@ async function untilState(scope: ScopeName, state: string): Promise<void> {
   throw new Error(`scope ${scope} never reached ${state}`);
 }
 
-export type { RunningSeat };
 export {
   canStartRealScopes,
   installScript,

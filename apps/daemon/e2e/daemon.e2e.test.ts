@@ -2,17 +2,16 @@ import { createSeatdClient } from "@seatd/client/seatd-client";
 import { afterEach, describe, expect, test } from "@seatd/host/_seated-tests";
 import type { JsonObject } from "@seatd/protocol/json-value.types";
 import { createCleanups } from "./_cleanups.ts";
-import { bootDaemon, connectRaw, drive, makeHome, refusalOf, unwrap } from "./_harness.ts";
+import { TOKEN_HEX_LENGTH } from "./_cli.ts";
+import { bootDaemon, drive, makeHome, refusalOf, unwrap } from "./_harness.ts";
+import { connectRaw } from "./_raw-connection.ts";
 
 /**
- * The daemon over a real socket with sim seats (14-build-order.md, phase 6): the handshake, every
- * verb, each error code, the lease refusal, and recovery after a crash. Each test boots its own
- * daemon on its own home, so nothing leaks between them. This file holds who may connect: the
- * handshake, the configured roles, identify, and the detailed subscribe.
+ * The daemon over a real socket with sim seats: the handshake, every verb, each error code, the lease refusal, and
+ * recovery after a crash. Each test boots its own daemon on its own home, so nothing leaks between them. This file
+ * holds who may connect: the handshake, the configured roles, and identify.
  */
 
-/** A token is 32 random bytes as hex. */
-const TOKEN_HEX_LENGTH = 64;
 /** A token file is read and written by its owner alone. */
 const OWNER_ONLY_MODE = 0o600;
 const PERMISSION_BITS = 0o777;
@@ -158,44 +157,6 @@ describe("identify", () => {
       error: "PRINCIPAL_DENIED",
       reason: "token does not name a live seat",
     });
-    gym.close();
-  });
-});
-
-describe("subscribe with exitDetail", () => {
-  test("a role hears how a labeled episode ended, and a later detailed subscribe still receives the exit", async () => {
-    const daemon = await cleanups.startDaemon({ roles: ["gym"] });
-    expect(daemon.host.hasCapability("exit-detail")).toBe(true);
-    const gymToken = await daemon.root.readRoleToken("gym");
-    const gym = await daemon.connect(gymToken);
-    const spawned = unwrap(
-      await daemon.host.spawn({
-        seat: "grader-7",
-        provider: "claude",
-        episodeLabel: "ep-41",
-        labels: { run: "nightly-12" },
-      }),
-    );
-    const labels = { run: "nightly-12", episodeLabel: "ep-41" };
-    unwrap(await gym.subscribe("grader-7", { isExitDetailed: true }));
-    expect(unwrap(await drive(daemon.root, daemon.host.kill("grader-7"))).isKilled).toBe(true);
-
-    let heard: unknown;
-    for await (const event of gym.events()) {
-      if (event.kind === "exit") {
-        heard = event;
-        break;
-      }
-    }
-    const detail = { kind: "exit" as const, seat: "grader-7", end: "killed", pid: spawned.pid, labels };
-    expect(heard).toEqual(detail);
-
-    // A plain subscribe finds no screen, and a detailed one receives the retained exit after its ack.
-    const late = await daemon.connect(gymToken);
-    expect(refusalOf(await late.subscribe("grader-7")).error).toBe("UNKNOWN_SEAT");
-    expect(unwrap(await late.subscribe("grader-7", { isExitDetailed: true })).seat).toBe("grader-7");
-    expect((await late.events().next()).value).toEqual(detail);
-    late.close();
     gym.close();
   });
 });

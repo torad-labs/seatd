@@ -1,6 +1,4 @@
 import { createSeatdClient, type SeatdClient } from "@seatd/client/seatd-client";
-import { buildTokenFrame } from "@seatd/protocol/frame-builders";
-import type { JsonObject } from "@seatd/protocol/json-value.types";
 import type { Result } from "@seatd/protocol/protocol-result";
 import { createSimBackend, type SimScript, type SimTurn } from "#adapters/sim-backend/sim-backend.adapter.ts";
 import { claudeProjectSlug } from "#adapters/transcripts/_claude-project-slug.ts";
@@ -9,10 +7,10 @@ import type { ProcessSpec, SeatLauncher } from "#features/seats/seat-launcher.po
 import type { AbsolutePath } from "#kernel/absolute-path.ts";
 import { prepareHomeFolders } from "./_daemon-home.ts";
 import { connectHostWhenReady, watchExit } from "./_host-ready.ts";
-import { objectOf, textFieldOf } from "./_json-reading.ts";
-import { createRawPayloads, frameObject, framePayload } from "./_raw-frames.ts";
+import { textFieldOf } from "./_json-reading.ts";
 import { realSeatScript } from "./_real-seat-script.ts";
-import { createRecordingSink, type RecordingSink, recordSpawns } from "./_recorded-process.ts";
+import { type Recording, recordSpawns } from "./_recorded-process.ts";
+import { removeFolder } from "./_scratch-folder.ts";
 
 /** How many slices `drive` gives a promise to settle, and how far each slice moves the manual clock. */
 const MAX_DRIVE_SLICES = 20_000;
@@ -20,11 +18,6 @@ const DRIVE_SLICE_MS = 20;
 
 /** The pid the test root's own sim backend gives its first seat. */
 const TEST_ROOT_FIRST_PID = 900_000_000;
-
-/** Removes a home's folder and everything under it. */
-async function removeFolder(dir: string): Promise<void> {
-  await Bun.spawn(["rm", "-rf", dir]).exited;
-}
 
 /** One daemon home on disk: its root folder, and a bin folder holding a fake `claude`. */
 export interface DaemonHome {
@@ -66,6 +59,7 @@ export interface BootOptions
     | "taskSignalStallMs"
     | "processObserver"
     | "inboxListener"
+    | "pasteConfirmWindowMs"
   > {
   readonly launcher?: TestRootOptions["launcher"];
   scriptFor?(spec: ProcessSpec): SimScript;
@@ -82,15 +76,19 @@ export interface BootOptions
   readonly holder?: TestRootOptions["holder"];
 }
 
+/** Writes a program others may run: a PATH lookup requires the permission even of one a sim seat stands in for. */
+export async function putExecutable(path: string, text = ""): Promise<void> {
+  await Bun.write(path, text);
+  await Bun.spawn(["chmod", "755", path]).exited;
+}
+
 /**
  * A fresh home under /tmp. The folders are made through the host-files adapter, the one place
  * node:fs may be touched; the harness itself only ever holds paths.
  */
 export async function makeHome(): Promise<DaemonHome> {
   const folders = prepareHomeFolders();
-  // Sim programs still have the executable permission PATH lookup requires.
-  await Bun.write(`${folders.providerBinDir}/claude`, "");
-  await Bun.spawn(["chmod", "755", `${folders.providerBinDir}/claude`]).exited;
+  await putExecutable(`${folders.providerBinDir}/claude`);
   return { ...folders, remove: (): Promise<void> => removeFolder(folders.dir) };
 }
 
@@ -106,8 +104,7 @@ export interface RealDaemonHome extends DaemonHome {
 export async function makeRealHome(): Promise<RealDaemonHome> {
   const folders = prepareHomeFolders();
   const seatReadyPath = `${folders.dir}/seat-ready`;
-  await Bun.write(`${folders.providerBinDir}/claude`, realSeatScript(seatReadyPath));
-  await Bun.spawn(["chmod", "755", `${folders.providerBinDir}/claude`]).exited;
+  await putExecutable(`${folders.providerBinDir}/claude`, realSeatScript(seatReadyPath));
   return { ...folders, seatReadyPath, remove: (): Promise<void> => removeFolder(folders.dir) };
 }
 
@@ -169,16 +166,13 @@ export async function bootDaemon(home: DaemonHome, options: BootOptions = {}): P
   };
 }
 
-/**
- * What the PTY edge saw, per seat: the spec of every start, the text typed into it, the screen's
- * replies to it, the signals sent to it and the sizes its terminal was set to, each in order. The sim
- * backend plays its script whatever bytes a caller sends and ignores a resize, so a test reads what
- * reached the seat here.
- */
-export type Recording = RecordingSink;
-
-export function createRecording(): Recording {
-  return createRecordingSink();
+/** Ends the daemon as a crash does: no drain, no graceful marker, every seat killed. */
+export async function crash(daemon: Pick<BootedDaemon, "host" | "root" | "exited">): Promise<number> {
+  daemon.host.close();
+  daemon.root.signals.fail(new Error("e2e crash"));
+  const code = await drive(daemon.root, daemon.exited);
+  await daemon.root[Symbol.asyncDispose]();
+  return code;
 }
 
 /** The spec the seat was most recently started with. */
@@ -276,53 +270,4 @@ export function refusalOf<T>(result: Result<T, { readonly kind: string }>): {
     throw new Error(`expected a daemon refusal, got ${JSON.stringify(result.error)}`);
   }
   return { error, reason: textFieldOf(failure, "reason") ?? "" };
-}
-
-/**
- * A connection that speaks raw frames, for the wire shapes the client library will not produce:
- * malformed payloads and unregistered verbs. Replies and events arrive in wire order; `next` reads
- * them one at a time, and `nextPayload` reads the next one as the text the daemon framed, for a test
- * that pins its bytes.
- */
-export interface RawConnection {
-  /** The hello's payload, as the daemon framed it. */
-  readonly helloPayload: string;
-  sendPayload(payload: string): void;
-  send(object: JsonObject): void;
-  next(): Promise<JsonObject>;
-  nextPayload(): Promise<string>;
-  close(): void;
-}
-
-export async function connectRaw(socketPath: string, token: string): Promise<RawConnection> {
-  const payloads = createRawPayloads();
-  const socket = await Bun.connect({
-    unix: socketPath,
-    socket: {
-      data(_peer: Bun.Socket<undefined>, chunk: Uint8Array): void {
-        payloads.accept(chunk);
-      },
-    },
-  });
-  const send = (object: JsonObject): void => {
-    socket.write(frameObject(object));
-  };
-  send(buildTokenFrame(token));
-  const helloPayload = await payloads.next();
-  if (objectOf(helloPayload).ok !== true) {
-    socket.terminate();
-    throw new Error(`the raw handshake was refused: ${helloPayload}`);
-  }
-  return {
-    helloPayload,
-    sendPayload: (payload: string): void => {
-      socket.write(framePayload(payload));
-    },
-    send,
-    next: async (): Promise<JsonObject> => objectOf(await payloads.next()),
-    nextPayload: (): Promise<string> => payloads.next(),
-    close: (): void => {
-      socket.terminate();
-    },
-  };
 }

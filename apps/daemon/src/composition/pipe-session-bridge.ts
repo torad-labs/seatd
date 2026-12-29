@@ -4,7 +4,6 @@ import { pipeInboxLine } from "#features/harnesses/pipe-inbox.policy.ts";
 import type { PipeInbox, PipeLineTemplate } from "#features/harnesses/pipe-inbox.types.ts";
 import { ruleNeedles } from "#features/harnesses/pipe-inbox-records.policy.ts";
 import type {
-  PipeMark,
   PipeMessageLine,
   PipeRead,
   PipeSession,
@@ -13,6 +12,7 @@ import type {
   PipeWrite,
 } from "#features/messaging/pipe-session.port.ts";
 import type { TranscriptPort } from "#features/messaging/transcript.port.ts";
+import type { TranscriptMark } from "#features/messaging/turn-inbox.types.ts";
 import type { SeatService } from "#features/seats/seat.service.ts";
 import { type PipeTarget, samePipeTarget } from "#kernel/pipe-target.ts";
 import { runningToolUses } from "#kernel/record-rules.ts";
@@ -85,7 +85,7 @@ function messageTemplate(inbox: PipeInbox, message: PipeMessageLine): PipeLineTe
   return template;
 }
 
-function nothingRead(mark: PipeMark): PipeRead {
+function nothingRead(mark: TranscriptMark): PipeRead {
   return {
     mark,
     started: new Set(),
@@ -226,7 +226,7 @@ function runningFor(
   return running(deps, seat);
 }
 
-function markFor(deps: PipeSessionBridgeDeps, seat: SeatName): PipeMark {
+function markFor(deps: PipeSessionBridgeDeps, seat: SeatName): TranscriptMark {
   const path = deps.transcripts.locate(seat)?.path;
   if (path === undefined) {
     return { path, offset: 0 };
@@ -259,7 +259,7 @@ function createPipeSessionBridge(deps: PipeSessionBridgeDeps): PipeSession {
       toolUse: string,
       options: { readonly target: PipeTarget | undefined },
     ): Promise<PipeWrite> => detachLine(deps, seat, toolUse, options),
-    mark: (seat: SeatName): PipeMark => markFor(deps, seat),
+    mark: (seat: SeatName): TranscriptMark => markFor(deps, seat),
     read: (seat: SeatName, watch: PipeWatch): PipeRead => read(deps, seat, watch),
   };
 }

@@ -10,7 +10,7 @@ import {
   resultsOf,
   userLine,
 } from "./_codex-events-world.ts";
-import { createFakeCodex } from "./_codex-fake-server.ts";
+import { oneTurnCodex } from "./_codex-fake-server.ts";
 
 /*
  * What Desktop is shown of a command's output (`get_task_output`): what Codex has sent of it so far while it runs, in
@@ -50,12 +50,7 @@ function answered(task: string, output: string, printed = output): JsonRecord {
 }
 
 test("a command's output can be read as it is printed, after its turn, and once it is over", async () => {
-  const server = createFakeCodex((method) => {
-    if (method === "thread/start") {
-      return { kind: "result", result: { thread: { id: "thread-1" } } };
-    }
-    return { kind: "result", result: { turn: { id: "turn-1" } } };
-  });
+  const server = oneTurnCodex();
   const world = await openCodexWorld([server]);
   const print = (delta: string): void =>
     notifyFrom(server, "item/commandExecution/outputDelta", { turnId: "turn-1", itemId: "cmd-1", delta });

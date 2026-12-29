@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { createLineStream, createSessionHarness, parsedRecord } from "./_acp-fake.ts";
+import { createLineStream, createSessionHarness, removalReasonsIn } from "./_acp-fake.ts";
 import { createFakeAgy, ROSTER_RESULT } from "./_acp-fake-connection.ts";
 import { countedWakeup } from "./_acp-interaction-edges.ts";
 import { promptCalls, readStepOf } from "./_acp-steer-scene.ts";
@@ -86,13 +86,7 @@ async function inboxTurn(readSettleMs?: number): Promise<InboxTurn> {
     },
     statuses: (uuid: string): readonly string[] =>
       inputs.filter((fact) => fact.input === uuid).map((fact) => fact.status),
-    removals: (uuid: string): readonly unknown[] =>
-      harness.transcriptLines
-        .map((line) => parsedRecord(line))
-        .filter(
-          (row) => row?.type === "queue-operation" && row.operation === "remove" && row.commandUuid === uuid,
-        )
-        .map((row) => row?.reason),
+    removals: (uuid: string): readonly unknown[] => removalReasonsIn(harness.transcriptLines, uuid),
     close: async (): Promise<void> => {
       stdin.end();
       await running;

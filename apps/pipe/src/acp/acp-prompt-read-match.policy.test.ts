@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import type { JsonRecord } from "./acp.types.ts";
+import { stepOf, text } from "./_acp-prompt-steps.ts";
 import {
   createPromptReads,
   isAwaitingRead,
@@ -11,19 +11,6 @@ import {
 } from "./acp-prompt-reads.policy.ts";
 
 /* Mode-aware `/plan ` matching and bare-prefix guards (`acp-prompt-read-match.policy.ts`). */
-
-const OPEN = "<USER_REQUEST>";
-const CLOSE = "</USER_REQUEST>";
-const NOTE =
-  "<ADDITIONAL_METADATA>\nThe current local time is: 2026-12-19T17:27:22-06:00.\n</ADDITIONAL_METADATA>";
-
-function text(words: string): JsonRecord {
-  return { type: "text", text: words };
-}
-
-function stepOf(body: string): { readonly content: string; readonly isTruncated: false } {
-  return { content: `${OPEN}\n${body}\n${CLOSE}\n${NOTE}`, isTruncated: false };
-}
 
 function sent(reads: PromptReads, uuid: string, words: string, isPlanMode = false): PromptReads {
   return withPromptSent(reads, uuid, [text(words)], { isPlanMode });

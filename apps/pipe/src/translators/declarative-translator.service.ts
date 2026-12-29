@@ -4,13 +4,14 @@ import type {
   TranslatorRequirements,
   TranslatorStreamEvent,
 } from "@seatd/protocol/pipe-translators.types";
-import {
-  type CompiledTranslatorSpec,
-  compileTranslatorSpec,
-  parseClientForDeclarative,
-} from "./declarative-translator.policy.ts";
+import { type CompiledTranslatorSpec, compileTranslatorSpec } from "./declarative-translator.policy.ts";
 import type { PipeTranslator, ReplacementNotice, TranslatorSessionContext } from "./pipe-translator.port.ts";
-import { buildTranslatorAction, emptyTranslatorOutput, framedWire } from "./translator-wire.policy.ts";
+import {
+  buildTranslatorAction,
+  emptyTranslatorOutput,
+  framedWire,
+  parseWireLine,
+} from "./translator-wire.policy.ts";
 
 class DeclarativeTranslatorState implements PipeTranslator {
   readonly compiled: CompiledTranslatorSpec;
@@ -58,7 +59,7 @@ class DeclarativeTranslatorState implements PipeTranslator {
     if (this.context === undefined) {
       return emptyTranslatorOutput();
     }
-    const record = parseClientForDeclarative(line);
+    const record = parseWireLine(line);
     if (record === undefined) {
       return emptyTranslatorOutput();
     }
@@ -85,12 +86,7 @@ class DeclarativeTranslatorState implements PipeTranslator {
   onReplacement(notice: ReplacementNotice): TranslatorOutput {
     this.generation = notice.generation;
     if (this.context !== undefined) {
-      this.context = {
-        ...this.context,
-        generation: notice.generation,
-        catalog: notice.catalog,
-        negotiation: notice.negotiation,
-      };
+      this.context = { ...this.context, ...notice };
     }
     return emptyTranslatorOutput();
   }

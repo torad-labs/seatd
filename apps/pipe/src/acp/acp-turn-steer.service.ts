@@ -1,5 +1,5 @@
+import { messageOf } from "@seatd/protocol/thrown-error";
 import type { AgentAnswer, JsonRecord } from "./acp.types.ts";
-import { describeError } from "./acp-error.policy.ts";
 import { recordInboxOutcome, watchInboxPrompt } from "./acp-inbox-cancel.service.ts";
 import { retireSteer, settleInboxSteer } from "./acp-inbox-steer.service.ts";
 import { stringField } from "./acp-json.policy.ts";
@@ -10,7 +10,7 @@ import { takenOf } from "./acp-peer-marks.service.ts";
 import { createPromptReads } from "./acp-prompt-reads.policy.ts";
 import { readUnnamedPrompt, takeUnreadAtTurnStart } from "./acp-read-table.service.ts";
 import { requeueUntaken } from "./acp-requeue.service.ts";
-import { releaseReadyHead, takeFromQueue, withdrawFromQueue } from "./acp-scheduler.service.ts";
+import { releaseReadyHead, removeFromQueue } from "./acp-scheduler.service.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
 import {
   isReadWatchable,
@@ -30,6 +30,7 @@ import { isPromptOfTurn } from "./acp-turn-end.service.ts";
 import { sendUserPrompt, showSteered, takeUnshownSteer } from "./acp-turn-prompt.service.ts";
 import type { ActivePrompt, QueuedUserAction, TurnSteerState } from "./acp-turn-steer.types.ts";
 import { steerableHead } from "./acp-turn-steer-head.service.ts";
+import { isTerminalToolStatus } from "./acp-turn-tasks.service.ts";
 
 /*
  * Steers queued Desktop messages (human, `seatd` inbox, or peer) into a running `agy` turn, which it reads before its
@@ -37,7 +38,6 @@ import { steerableHead } from "./acp-turn-steer-head.service.ts";
  * steered in is shown to Desktop when `agy` reads it (`acp-steer-read.service.ts`).
  */
 
-const TERMINAL_TOOL_STATUSES: ReadonlySet<string> = new Set(["completed", "failed", "cancelled"]);
 /** Guards against concurrent duplicate peer steers for the same queued entry while its delivery persists. */
 const inFlightPeerSteers = new WeakSet<QueuedUserAction>();
 
@@ -88,7 +88,7 @@ function submitSteer(
   live: LiveSession,
   steer: { readonly queued: QueuedUserAction; readonly steered: QueuedUserAction },
 ): void {
-  takeFromQueue(state, steer.queued);
+  removeFromQueue(state, steer.queued);
   const entry = steer.steered;
   state.steer.steerCount += 1;
   const pending = watchInboxPrompt(state, entry);
@@ -138,7 +138,7 @@ function submitSteer(
       }
     },
     (error: unknown): void => {
-      state.deps.log(`seatd-pipe: steered prompt rejected: ${describeError(error)}`);
+      state.deps.log(`seatd-pipe: steered prompt rejected: ${messageOf(error)}`);
     },
   );
 }
@@ -183,7 +183,7 @@ function finishPeerSteer(
     return;
   }
   if (queued !== undefined) {
-    withdrawFromQueue(state, queued);
+    removeFromQueue(state, queued);
   }
   steerQueuedUser(state);
 }
@@ -211,7 +211,7 @@ function steerPeer(state: AcpSessionState, live: LiveSession, peer: PeerSteerInp
     .then((isGiven: boolean): void => finishPeerSteer(state, peer, isGiven))
     .catch((error: unknown): void => {
       inFlightPeerSteers.delete(peer.entry);
-      state.deps.log(`seatd-pipe: peer steer failed: ${describeError(error)}`);
+      state.deps.log(`seatd-pipe: peer steer failed: ${messageOf(error)}`);
     });
 }
 
@@ -229,7 +229,7 @@ function observeTurnUpdate(state: AcpSessionState, update: JsonRecord): void {
   } else if (
     kind === "tool_call_update" &&
     toolCallId !== undefined &&
-    TERMINAL_TOOL_STATUSES.has(stringField(update, "status") ?? "")
+    isTerminalToolStatus(stringField(update, "status"))
   ) {
     state.steer.openForegroundTools.delete(toolCallId);
   }
@@ -241,11 +241,7 @@ function observeTurnUpdate(state: AcpSessionState, update: JsonRecord): void {
  * `agy` read a prompt: the one `named` by its whole text; for any other read, the one `withUnnamedRead` takes it for,
  * which for a read `agy` cut short may be one the turn does not wait on.
  */
-function observeInputRead(
-  state: AcpSessionState,
-  named: string | undefined,
-  options?: { readonly cut?: string | undefined; readonly body?: string | undefined },
-): void {
+function observeInputRead(state: AcpSessionState, named: string | undefined, cut?: string): void {
   if (!state.isTurnRunning) {
     return;
   }
@@ -255,7 +251,7 @@ function observeInputRead(
   let joined: readonly string[] = [];
   let isByOrder = false;
   if (named === undefined) {
-    ({ read, joined, isByOrder } = readUnnamedPrompt(state, options));
+    ({ read, joined, isByOrder } = readUnnamedPrompt(state, cut));
   }
   if (read !== undefined && unreadPrompts.includes(read)) {
     unreadPrompts.splice(unreadPrompts.indexOf(read), 1);
@@ -298,5 +294,4 @@ export {
   observeTurnUpdate,
   requeueUngivenJoined,
   steerQueuedUser,
-  TERMINAL_TOOL_STATUSES,
 };

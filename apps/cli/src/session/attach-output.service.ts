@@ -1,11 +1,11 @@
 import type { ClientEvent, LocalViewport, SeatdClient } from "@seatd/client/seatd-client";
+import { messageOf } from "@seatd/protocol/thrown-error";
 import type { ViewportInput } from "@seatd/protocol/viewport-input";
 import type { TtyPort } from "../adapters/tty/tty.adapter.ts";
 import {
   type AttachEnd,
   attachLost,
   connectionClosed,
-  detailOf,
   SEAT_EXITED,
   STREAM_ENDED_BY_DAEMON,
 } from "./attach-end.policy.ts";
@@ -183,7 +183,7 @@ export class OutputPump {
       }
       finish(connectionClosed(client.failure));
     } catch (error) {
-      finish(attachLost(detailOf(error)));
+      finish(attachLost(messageOf(error)));
     }
   }
 
@@ -275,7 +275,7 @@ export class OutputPump {
     this.onLocalNotice();
     void this.options.window.repaintByResizeWiggle().catch((error: unknown): void => {
       if (!this.options.isEnded()) {
-        this.options.tty.writeNotice(`attach: repaint resize failed: ${detailOf(error)}`);
+        this.options.tty.writeNotice(`attach: repaint resize failed: ${messageOf(error)}`);
       }
     });
   }
@@ -294,7 +294,7 @@ export class OutputPump {
           isKeepingUp = this.followSeatMouse(visible) && isKeepingUp;
         }
       } catch (error) {
-        this.options.finish(attachLost(`terminal write failed: ${detailOf(error)}`));
+        this.options.finish(attachLost(`terminal write failed: ${messageOf(error)}`));
         return true;
       }
     }

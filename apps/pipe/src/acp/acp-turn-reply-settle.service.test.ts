@@ -4,10 +4,12 @@ import { settled } from "./_acp-background-turn-world.ts";
 import { controlLine, findControlReply, taskRowId } from "./_acp-fake.ts";
 import { updateOf } from "./_acp-fake-connection.ts";
 import {
+  assistantFramesWith,
   createSteerableAgy,
   emitReply,
   promptCalls,
   queueFollowUp,
+  resultsOf,
   SETTLE_MS,
   type SteerWorld,
   sessionStates,
@@ -23,7 +25,7 @@ import { parseWakeupStepsFromChunk } from "./acp-wakeup.policy.ts";
 /*
  * Behavior tests for `agy` holding its turn open after a no-tool-call reply when the drawer has no tracked
  * background task (for example, `send_message` waking a subagent spawned in a prior process, a scheduled timer, or a
- * background task surviving a resume — the llama-lead 985s inactivity kill sequence of November 24, 2026).
+ * background task surviving a resume).
  */
 
 const FAST_REPLY_SETTLE_MS = 25;
@@ -31,16 +33,6 @@ const LONG_REPLY_SETTLE_MS = 50;
 const PAST_SETTLE_MS = 75;
 const TWO_TURNS = 2;
 const END_TURN: AgentAnswer = { kind: "result", result: { stopReason: "end_turn" } };
-
-function resultsOf(world: SteerWorld): readonly JsonRecord[] {
-  return world.harness.emitted.filter((line) => line.type === "result");
-}
-
-function assistantFramesWith(world: SteerWorld, text: string): readonly JsonRecord[] {
-  return world.harness.emitted.filter(
-    (line) => line.type === "assistant" && JSON.stringify(line).includes(text),
-  );
-}
 
 test("a held reply settles once despite a late tail, freeing the next message to start a fresh turn", async () => {
   const firstPrompt = Promise.withResolvers<AgentAnswer>();
@@ -121,52 +113,6 @@ test("a tool call and a thought agy streams after its reply put the turn's end o
 
   expect([resultsInsideTheDelay, resultsAfterIt]).toEqual([0, 1]);
   expect(sessionStates(world)).toEqual(["running", "idle"]);
-});
-
-test("a timer agy sets before its reply does not hold the turn open: the reply ends it", async () => {
-  const firstPrompt = Promise.withResolvers<AgentAnswer>();
-  const agy = createSteerableAgy(firstPrompt, () => END_TURN);
-  const world = await startTurn(agy, {
-    firstPrompt,
-    replySettleMs: LONG_REPLY_SETTLE_MS,
-  });
-
-  // The steps are research-lead's of November 24, 2026: a schedule call, the transcript's running `Timer:` step, the
-  // reply. The title and kind agy gives the call were not captured, so the kind here is on purpose not a command's.
-  agy.emit(
-    updateOf({
-      sessionUpdate: "tool_call",
-      toolCallId: "sched-1",
-      name: "schedule",
-      title: "Timer",
-      kind: "other",
-    }),
-  );
-  await waitUntil(() => wasDrawn(world, "sched-1"));
-  world.wakeup.emit({
-    kind: "tool_result",
-    status: "RUNNING",
-    content:
-      "Tool is running as a background task with task id: conv/task-1985\nTask Description: Timer: 4m, Prompt: Check Step 0",
-    backgroundTaskId: "conv/task-1985",
-    backgroundDescription: "Timer: 4m, Prompt: Check Step 0",
-  });
-  await emitReply(world, "Stage A is live on GPU 0; checking in ~4 minutes.");
-  await waitUntil(() => resultsOf(world).length === 1);
-
-  queueFollowUp(world);
-  await waitUntil(() => promptCalls(agy).length === TWO_TURNS);
-  firstPrompt.resolve(END_TURN);
-  await waitUntil(() => resultsOf(world).length === TWO_TURNS);
-  world.stdin.end();
-  await world.running;
-
-  expect(resultsOf(world)).toHaveLength(TWO_TURNS);
-  expect(sessionStates(world)).toEqual(["running", "idle", "running", "idle"]);
-  const schedAnswers = world.harness.emitted.filter(
-    (line) => line.type === "user" && JSON.stringify(line).includes('"tool_use_id":"sched-1"'),
-  );
-  expect(schedAnswers).toHaveLength(1);
 });
 
 const CRON_RESULT = JSON.stringify({

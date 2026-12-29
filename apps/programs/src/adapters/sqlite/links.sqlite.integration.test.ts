@@ -1,8 +1,9 @@
 import { expect, test } from "bun:test";
 import { type CheckObjective, compileReactions, type ProgramPlan } from "@seatd/program/reactions";
+import { storeDirectory } from "./_tap.ts";
 import { wakeAt } from "./link-escrow.sqlite.ts";
 import { type LinkCommand, Links } from "./links.sqlite.ts";
-import { reactions } from "./reactions.sqlite.ts";
+import { ReactionStore } from "./reactions.sqlite.ts";
 import { WorkflowStore } from "./workflows.sqlite.ts";
 
 const base: CheckObjective = {
@@ -61,7 +62,7 @@ function branch(child: ProgramPlan, ...names: string[]): ProgramPlan {
 }
 
 function start(db: WorkflowStore, id: string, plan: ProgramPlan, at = Date.now()): Links {
-  reactions(db).admit(
+  new ReactionStore(db).admit(
     {
       principal: "host",
       launchKey: id,
@@ -95,7 +96,7 @@ test("the parent revision fences proposals, not sibling triggers pinned against 
   expect(() => links.apply({ ...right, revision: 1 }, "host")).toThrow("stale");
   const second = links.apply(right, "host");
   links.apply({ ...trigger, port: "right" }, "host");
-  const journal = reactions(db);
+  const journal = new ReactionStore(db);
   const fact = {
     id: "right",
     producer: "right",
@@ -123,45 +124,38 @@ function move(action: string, epoch = 1): LinkCommand {
 }
 
 test("only the designated successor can cross the durable barrier and recover its start", () => {
-  const directory = Bun.spawnSync(["mktemp", "-d", "/tmp/seatd-links.XXXXXX"]).stdout.toString().trim();
-  if (!directory) {
-    throw new Error("Missing links database directory");
-  }
-  const path = `${directory}/workflows.sqlite`;
-  try {
-    {
-      using db = new WorkflowStore(path);
-      const links = start(db, slot.id, branch(leaf, "left"));
-      expect(() => links.apply(attach, "operator")).toThrow();
-      links.apply(attach, "host");
-      expect(() => links.apply(move("barrier"), "host")).toThrow();
-      links.apply(move("prepare"), "host");
-      expect(() => links.apply(trigger, "host")).toThrow();
-      expect(() => links.apply(move("ready"), "host")).toThrow();
-      links.apply(move("ready"), "operator");
-      expect(() => links.apply(move("activate", 2), "operator")).toThrow();
-      expect(links.apply(move("barrier"), "host").state).toBe("fenced");
-    }
+  using dir = storeDirectory();
+  const path = `${dir.path}/workflows.sqlite`;
+  {
     using db = new WorkflowStore(path);
-    const links = new Links(db);
-    expect(links.apply(move("barrier"), "host").epoch).toBe(2);
+    const links = start(db, slot.id, branch(leaf, "left"));
+    expect(() => links.apply(attach, "operator")).toThrow();
+    links.apply(attach, "host");
+    expect(() => links.apply(move("barrier"), "host")).toThrow();
+    links.apply(move("prepare"), "host");
     expect(() => links.apply(trigger, "host")).toThrow();
-    expect(() => links.apply(move("trigger", 2), "operator")).toThrow();
-    expect(() => links.apply(move("activate", 2), "other")).toThrow();
-    expect(links.apply(move("activate", 2), "operator").owner).toBe("operator");
-    const command = move("trigger", 2);
-    expect(() => links.apply(command, "host")).toThrow();
-    expect(() => links.apply(trigger, "operator")).toThrow();
-    const running = links.apply(command, "operator");
-    expect(running.state).toBe("running");
-    expect(new Links(db).apply(command, "operator")).toEqual(running);
-    db.db.transaction(() => links.complete(running.child, "returned")).immediate();
-    links.complete(running.child, "failed");
-    expect(links.apply(command, "operator").state).toBe("returned");
-    expect(links.pending()).toEqual([]);
-  } finally {
-    Bun.spawnSync(["rm", "-rf", "--", directory]);
+    expect(() => links.apply(move("ready"), "host")).toThrow();
+    links.apply(move("ready"), "operator");
+    expect(() => links.apply(move("activate", 2), "operator")).toThrow();
+    expect(links.apply(move("barrier"), "host").state).toBe("fenced");
   }
+  using db = new WorkflowStore(path);
+  const links = new Links(db);
+  expect(links.apply(move("barrier"), "host").epoch).toBe(2);
+  expect(() => links.apply(trigger, "host")).toThrow();
+  expect(() => links.apply(move("trigger", 2), "operator")).toThrow();
+  expect(() => links.apply(move("activate", 2), "other")).toThrow();
+  expect(links.apply(move("activate", 2), "operator").owner).toBe("operator");
+  const command = move("trigger", 2);
+  expect(() => links.apply(command, "host")).toThrow();
+  expect(() => links.apply(trigger, "operator")).toThrow();
+  const running = links.apply(command, "operator");
+  expect(running.state).toBe("running");
+  expect(new Links(db).apply(command, "operator")).toEqual(running);
+  db.db.transaction(() => links.complete(running.child, "returned")).immediate();
+  links.complete(running.child, "failed");
+  expect(links.apply(command, "operator").state).toBe("returned");
+  expect(links.pending()).toEqual([]);
 });
 
 test("deadline escrow includes time already spent waiting, cleanup and parent reserve", () => {
@@ -201,7 +195,7 @@ test("a late trigger cannot start work after invalidation or replace a pinned pl
   const changed = { ...attach, child: compile("different", base) };
   expect(() => links.apply(changed, "host")).toThrow("Conflicting");
   expect(() => links.apply({ ...trigger, trigger: "different" }, "host")).toThrow();
-  reactions(db).capture(slot.id, {
+  new ReactionStore(db).capture(slot.id, {
     input: { kind: "invalidate", reason: "superseded", version: 2 },
     at: Date.now(),
   });

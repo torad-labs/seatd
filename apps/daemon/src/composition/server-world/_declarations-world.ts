@@ -1,9 +1,12 @@
 import { expect } from "bun:test";
+import { createManualClock } from "@seatd/host/manual-clock.memory";
 import type { DeclarationRead, StoredDeclaration } from "#features/declarations/declaration.types.ts";
 import type { DeclarationsFailure } from "#features/declarations/declarations.service.ts";
-import { createManualClock } from "#kernel/manual-clock.memory.ts";
+import { seatNamed } from "#kernel/_seat-names.ts";
+import { settle } from "#kernel/_settle.ts";
 import type { Result } from "#kernel/result.ts";
-import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
+import type { SeatName } from "#kernel/seat-name.ts";
+import { typedInto as typedIntoProcess } from "./_connection-world.ts";
 import {
   createMemoryFeatures,
   type MemoryFeatures,
@@ -19,7 +22,6 @@ import {
 const FIRST_PID = 4000;
 /** How many turns of pending promise work a flush lets pass. */
 const MICROTASK_TURNS = 50;
-const decoder = new TextDecoder();
 
 export type WorldProcess = MemoryFeatures["launcher"]["processes"][number];
 
@@ -58,17 +60,9 @@ export const NEW_PIN = expect.stringMatching(
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u,
 );
 
-export function seatNamed(raw: string): SeatName {
-  const parsed = parseSeatName(raw);
-  if (!parsed.ok) {
-    throw new Error(`bad seat: ${raw}`);
-  }
-  return parsed.value;
-}
-
 /** A world wired as the daemon root wires it, with its clock starting at `startMs`. */
 export function worldAt(startMs: number, options?: Omit<MemoryFeaturesOptions, "clock">): MemoryFeatures {
-  return createMemoryFeatures({ ...options, clock: createManualClock({ startMs }) });
+  return createMemoryFeatures({ ...options, clock: createManualClock(startMs) });
 }
 
 /** Every process the PTY started for the seat, oldest first. */
@@ -83,11 +77,7 @@ export function argsOf(world: MemoryFeatures, seatRaw: string): string[][] {
 
 /** The newest process the PTY started for the seat. */
 export function newestOf(world: MemoryFeatures, seatRaw: string): WorldProcess {
-  const newest = launchesOf(world, seatRaw).at(-1);
-  if (newest === undefined) {
-    throw new Error(`no process was started for ${seatRaw}`);
-  }
-  return newest;
+  return world.processOf(seatNamed(seatRaw));
 }
 
 export function launchedAs(started: WorldProcess): LaunchedAs {
@@ -111,15 +101,7 @@ export function nextPid(world: MemoryFeatures): number {
 
 /** What callers typed into the seat's newest process, without the screen's replies. */
 export function typedInto(world: MemoryFeatures, seatRaw: string): string {
-  const newest = launchesOf(world, seatRaw).at(-1);
-  if (newest === undefined) {
-    return "";
-  }
-  const replies = new Set(newest.replies);
-  return newest.written
-    .filter((chunk) => !replies.has(chunk))
-    .map((chunk) => decoder.decode(chunk))
-    .join("");
+  return typedIntoProcess(newestOf(world, seatRaw));
 }
 
 export function isAlive(world: MemoryFeatures, seatRaw: string): boolean {
@@ -143,10 +125,8 @@ export function seatOf(read: DeclarationRead): SeatName {
 }
 
 /** Lets every queued microtask run, with the clock standing still. */
-export async function flushMicrotasks(): Promise<void> {
-  for (let turn = 0; turn < MICROTASK_TURNS; turn += 1) {
-    await Promise.resolve();
-  }
+export function flushMicrotasks(): Promise<void> {
+  return settle(MICROTASK_TURNS);
 }
 
 /** The verb's answer, given with the clock standing still: the test fails when the verb waited on a timer. */
@@ -161,6 +141,29 @@ export async function answeredAtOnce<T>(pending: Promise<T>): Promise<T> {
     throw new Error("the verb waited on the clock instead of answering");
   }
   return pending;
+}
+
+/**
+ * A claude row put on disk past declare, with `changes` over it: as a hand edit, or a daemon with older rules,
+ * left it.
+ */
+export function storeRow(
+  world: MemoryFeatures,
+  changes: { readonly seat: string } & Partial<Omit<StoredDeclaration, "seat">>,
+): void {
+  world.declarationRows.put({
+    provider: "claude",
+    workDir: "/x",
+    model: undefined,
+    effort: "high",
+    extraArgs: [],
+    harnessSessionId: undefined,
+    endpoint: undefined,
+    declaredAt: 0,
+    updatedAt: 0,
+    ...changes,
+    seat: seatNamed(changes.seat),
+  });
 }
 
 /** A seat running with no say from its declaration, as a spawn on its own leaves it. */

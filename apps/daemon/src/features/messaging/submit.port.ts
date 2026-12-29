@@ -1,14 +1,9 @@
 import type { EpisodeId } from "#kernel/episode-id.ts";
 import type { InputKind } from "#kernel/input-box.ts";
 import type { Result } from "#kernel/result.ts";
-import type { SeatName } from "#kernel/seat-name.ts";
+import type { SeatGone, SeatName } from "#kernel/seat-name.ts";
 
 export type ScreenHash = number;
-
-export interface SeatGone {
-  readonly kind: "seatGone";
-  readonly seat: SeatName;
-}
 
 /**
  * A pipe seat's launcher took no line (docs/architecture.md), or a terminal took no key (docs/architecture.md), so nothing
@@ -48,7 +43,7 @@ export interface SubmitReceipt {
 }
 
 /**
- * Messaging feature -> submit path (docs/cli-reference.md §8).
+ * Messaging feature -> submit path (docs/cli-reference.md).
  * Mirrors SubmitService + the shell wall probe; the verbatim signature builders on both sides code to.
  */
 export interface SubmitPort {
@@ -78,11 +73,11 @@ export interface SubmitPort {
   takesPipeTurns?(seat: SeatName): boolean;
   /** Why the seat's launcher takes no line sent to `session` now though it may later. Absent means it always may. */
   launcherWait?(seat: SeatName, session: EpisodeId | undefined): LauncherWait | undefined;
-  /** True when the seat's frame currently shows a modal that should hold delivery (docs/cli-reference.md §4.5). Absent means never held. */
+  /** True when the seat's frame currently shows a modal that should hold delivery (docs/cli-reference.md). Absent means never held. */
   isModalHeld?(seat: SeatName): boolean;
   /**
    * False while the seat's harness profile names an input box or a composer and its frame draws none yet, as while the
-   * program starts (docs/cli-reference.md §4.5). True for a seat whose harness draws neither, and for a frame that
+   * program starts (docs/cli-reference.md). True for a seat whose harness draws neither, and for a frame that
    * cannot be read, which the closed loop then reports. Absent means the input is always shown.
    */
   isInputShown?(seat: SeatName): boolean;
@@ -104,7 +99,7 @@ export interface SubmitPort {
    */
   screenHasStyles?(seat: SeatName): boolean | undefined;
   /**
-   * True while no paste may start on any seat, as while the daemon stops (docs/cli-reference.md §4.5). A row's
+   * True while no paste may start on any seat, as while the daemon stops (docs/cli-reference.md). A row's
    * turn then writes nothing and ends, so the row stays queued or held as it was for the next daemon, and no
    * modal hold is stamped or timed for it. Absent means pastes may always start.
    */

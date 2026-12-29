@@ -1,13 +1,15 @@
 import { expect, test } from "bun:test";
 import {
+  agyAt,
   END_TURN,
-  promptsOf,
-  promptTextOf,
+  givenCount,
   type ReadScene,
+  resultCount,
   type SeenAgy,
   startReadScene,
 } from "./_acp-steer-read-scene.ts";
 import { shownOf } from "./_acp-steer-read-shown.ts";
+import { promptCalls, promptTextOf } from "./_acp-steer-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { JsonRecord, WakeupTranscriptStep } from "./acp.types.ts";
 
@@ -23,25 +25,6 @@ const ASIDE = "An aside";
 const THIRD = 3;
 const LAST_OF_THREE = 5;
 
-function agyAt(scene: ReadScene, at: number): SeenAgy {
-  const seen = scene.agys[at];
-  if (seen === undefined) {
-    throw new Error(`the scene has no agy ${at}`);
-  }
-  return seen;
-}
-
-/** How many prompts, to any `agy`, gave `text`. */
-function givenCount(scene: ReadScene, text: string): number {
-  return scene.agys
-    .flatMap((seen) => promptsOf(seen.agy).map((_, at) => promptTextOf(seen.agy, at + 1)))
-    .filter((given) => given.includes(text)).length;
-}
-
-function resultCount(scene: ReadScene): number {
-  return scene.harness.emitted.filter((line) => line.type === "result").length;
-}
-
 /** The person sends a message, and it is given to the first `agy` as its prompt number `nth`. */
 async function send(
   scene: ReadScene,
@@ -49,7 +32,7 @@ async function send(
   nth: number,
 ): Promise<void> {
   scene.send(message.uuid, message.text);
-  await waitUntil(() => promptsOf(agyAt(scene, 0).agy).length === nth, `${message.uuid} given to agy`);
+  await waitUntil(() => promptCalls(agyAt(scene, 0).agy).length === nth, `${message.uuid} given to agy`);
   await scene.quiet();
 }
 
@@ -61,7 +44,7 @@ async function stop(scene: ReadScene, id: string): Promise<void> {
 /** Every prompt any `agy` holds is answered, and Desktop's input closes. */
 async function finishAll(scene: ReadScene): Promise<void> {
   for (const seen of scene.agys) {
-    for (let nth = 1; nth <= promptsOf(seen.agy).length; nth += 1) {
+    for (let nth = 1; nth <= promptCalls(seen.agy).length; nth += 1) {
       seen.finish(nth, END_TURN);
     }
   }
@@ -131,7 +114,7 @@ async function exitHoldingUnread(scene: ReadScene): Promise<SeenAgy> {
   const next = agyAt(scene, 1);
   await send(scene, { uuid: "u-2", text: ASIDE }, 2);
   agyAt(scene, 0).exit();
-  await waitUntil(() => promptsOf(next.agy).length === 1, "the unread message given to the next agy");
+  await waitUntil(() => promptCalls(next.agy).length === 1, "the unread message given to the next agy");
   await scene.quiet();
   scene.step(backgroundStep("srv/1"));
   scene.read(1, 1);
@@ -161,11 +144,11 @@ test("after agy exits holding a message unread, a later message in the same word
   next.finish(1, END_TURN);
   await waitUntil(() => resultCount(scene) === 2, "the result of the turn given again");
   scene.send("u-3", "Count again");
-  await waitUntil(() => promptsOf(next.agy).length === 2, "the next message given to agy");
+  await waitUntil(() => promptCalls(next.agy).length === 2, "the next message given to agy");
   scene.read(1, 2);
   await scene.quiet();
   scene.send("u-4", ASIDE);
-  await waitUntil(() => promptsOf(next.agy).length === THIRD, "the message in the same words given to agy");
+  await waitUntil(() => promptCalls(next.agy).length === THIRD, "the message in the same words given to agy");
   scene.read(1, THIRD);
   await scene.quiet();
   const shownBeforeStop = shownOf(scene);
@@ -180,7 +163,7 @@ test("after agy exits holding a message unread, a later message in the same word
     "echo u-3",
     "echo u-4",
   ]);
-  expect(promptsOf(next.agy)).toHaveLength(THIRD);
+  expect(promptCalls(next.agy)).toHaveLength(THIRD);
 });
 
 test("three messages agy was stopped holding unread are given again as one prompt, in the order sent, a blank line before each after the first, and each shown at agy's read", async () => {
@@ -190,13 +173,13 @@ test("three messages agy was stopped holding unread are given again as one promp
   await send(scene, { uuid: "u-3", text: "then push" }, THIRD);
   await send(scene, { uuid: "u-4", text: "80 more times" }, THIRD + 1);
   await stop(scene, "stop-1");
-  await waitUntil(() => promptsOf(seen.agy).length === LAST_OF_THREE, "the three messages given again");
+  await waitUntil(() => promptCalls(seen.agy).length === LAST_OF_THREE, "the three messages given again");
   scene.read(0, LAST_OF_THREE);
   seen.finish(LAST_OF_THREE, END_TURN);
   await waitUntil(() => resultCount(scene) === 2, "the result of the turn they make");
   await finishAll(scene);
 
-  expect(promptsOf(seen.agy)).toHaveLength(LAST_OF_THREE);
+  expect(promptCalls(seen.agy)).toHaveLength(LAST_OF_THREE);
   expect(promptTextOf(seen.agy, LAST_OF_THREE)).toBe("run the tests\n\nthen push\n\n80 more times");
   expect(shownOf(scene)).toEqual([
     "echo u-1",
@@ -217,6 +200,6 @@ test("a read of a message agy was stopped holding, written as the Stop's result 
   await stop(scene, "stop-1");
   await finishAll(scene);
 
-  expect(promptsOf(seen.agy)).toHaveLength(2);
+  expect(promptCalls(seen.agy)).toHaveLength(2);
   expect(shownOf(scene)).toEqual(["echo u-1", "result u-1 cancelled", "echo u-2"]);
 });

@@ -25,10 +25,9 @@ interface PipeSpawnResult {
   /** The containment the process runs in, which an adoption names again; absent for an uncapped seat. */
   readonly scope: string | undefined;
   /**
-   * True when this launch matched a session's one-shot bypass (`bypassOnFirstLaunch`,
-   * docs/architecture.md section 3): the caller appends `--permission-mode bypassPermissions` to the program's
-   * argv, and the daemon never says it again. Absent from a daemon that lacks the fact and from a launch
-   * that matched none, which an older launcher reads as no field at all.
+   * True when this launch matched a session's one-shot bypass (`bypassOnFirstLaunch`): the caller appends
+   * `--permission-mode bypassPermissions` to the program's argv, and the daemon never says it again. Absent from a
+   * daemon that lacks the fact and from a launch that matched none, which an older launcher reads as no field at all.
    */
   readonly firstLaunchBypass?: true | undefined;
   /**
@@ -37,9 +36,9 @@ interface PipeSpawnResult {
    */
   readonly bypassArgs?: readonly string[] | undefined;
   /**
-   * How the launcher swaps the program when Desktop switches to or from a model served by another program
-   * (docs/architecture.md section 2.1), as the program's profile names it: absent, the launcher relays every line to the
-   * program it started. A field a launcher built before it ignores.
+   * How the launcher swaps the program when Desktop switches to or from a model served by another program, as the
+   * program's profile names it: absent, the launcher relays every line to the program it started. A field a launcher
+   * built before it ignores.
    */
   readonly modelSwitch?: PipeModelSwitch | undefined;
   /**

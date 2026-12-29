@@ -1,10 +1,10 @@
+import { codeOf, messageOf } from "@seatd/protocol/thrown-error";
 import {
   createHookEnvFileSync,
   readHookEnvFileSync,
   removeHookEnvFileSync,
 } from "../adapters/host-files/hook-env-file.adapter.ts";
 import { hostSignals } from "../composition/platform.ts";
-import { describeError, errorCode } from "./acp-error.policy.ts";
 import { captureOf, type PipeCapture } from "./acp-hook-capture.adapter.ts";
 import type { HookEnvFile, HookRunInput, HookRunner, HookRunOutcome } from "./acp-hook-edge.types.ts";
 import { type ChildEnv, childEnvWith, hookExportsOf } from "./acp-hook-env.policy.ts";
@@ -31,7 +31,6 @@ import { type ChildEnv, childEnvWith, hookExportsOf } from "./acp-hook-env.polic
 const SHELL = "/bin/sh";
 /** Once the hook exited, how long a pipe a child of it still holds may take to hand over what the hook wrote. */
 const EXIT_DRAIN_GRACE_MS = 100;
-const TRAILING_SLASHES = /\/+$/u;
 
 /** The hook's shell, which leads its process group in a session of its own: Bun's child, reaped once it has exited. */
 type HookChild = Pick<Bun.Subprocess, "pid" | "exitCode" | "signalCode">;
@@ -130,11 +129,8 @@ async function runHookCommand(
       options.live.groups.delete(child);
     })
     .catch((error: unknown): void => {
-      process.stderr.write(`seatd-pipe: hook child exit watch failed: ${describeError(error)}\n`);
+      process.stderr.write(`seatd-pipe: hook child exit watch failed: ${messageOf(error)}\n`);
     });
-  if (input.signal?.aborted === true) {
-    signalHookGroup(child, "SIGKILL");
-  }
   const stdout = captureOf(child.stdout);
   const stderr = captureOf(child.stderr);
   const { timeoutMs, signal, until } = input;
@@ -155,16 +151,13 @@ function createPrivateEnvFileInAny(tempDirs: readonly string[]): string | undefi
   let lastError: unknown;
   for (const tempDir of tempDirs) {
     try {
-      return createHookEnvFileSync(
-        tempDir.replace(TRAILING_SLASHES, ""),
-        `seatd-hook-env-${crypto.randomUUID()}`,
-      );
+      return createHookEnvFileSync(tempDir, `seatd-hook-env-${crypto.randomUUID()}`);
     } catch (error: unknown) {
       lastError = error;
     }
   }
   if (lastError !== undefined) {
-    process.stderr.write(`seatd-pipe: could not create hook env file: ${describeError(lastError)}\n`);
+    process.stderr.write(`seatd-pipe: could not create hook env file: ${messageOf(lastError)}\n`);
   }
   return undefined;
 }
@@ -202,8 +195,8 @@ function stopLiveHooksSync(live: LiveHookParts): void {
       removeHookEnvFileSync(path);
     } catch (error: unknown) {
       // Gone already, or never to be reached; the process is exiting either way.
-      if (errorCode(error) !== "ENOENT") {
-        process.stderr.write(`seatd-pipe: could not remove hook env file ${path}: ${describeError(error)}\n`);
+      if (codeOf(error) !== "ENOENT") {
+        process.stderr.write(`seatd-pipe: could not remove hook env file ${path}: ${messageOf(error)}\n`);
       }
     }
   }
@@ -214,14 +207,9 @@ function stopLiveHooksSync(live: LiveHookParts): void {
 function createHookRunner(options: {
   readonly cwd: string;
   readonly parentEnv: ChildEnv;
-  readonly tempDir?: string | undefined;
-  readonly tempDirs?: readonly string[] | undefined;
+  readonly tempDirs: readonly string[];
 }): HookRunner {
-  const { cwd, parentEnv } = options;
-  let tempDirs: readonly string[] = options.tempDirs ?? [];
-  if (tempDirs.length === 0 && options.tempDir !== undefined) {
-    tempDirs = [options.tempDir];
-  }
+  const { cwd, parentEnv, tempDirs } = options;
   const live: LiveHookParts = { groups: new Set(), envFiles: new Set() };
   return {
     run: (input: HookRunInput): Promise<HookRunOutcome> => runHookCommand(input, { cwd, parentEnv, live }),

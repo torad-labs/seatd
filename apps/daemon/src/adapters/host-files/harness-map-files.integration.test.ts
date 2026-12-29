@@ -1,6 +1,7 @@
-import { afterAll, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
-import { type AbsolutePath, parseAbsolutePath } from "#kernel/absolute-path.ts";
+import { expect, test } from "bun:test";
+import { absolute } from "#kernel/_seat-names.ts";
+import type { AbsolutePath } from "#kernel/absolute-path.ts";
+import { temporaryFolders } from "./_temp-folders.ts";
 import { createHarnessMapFiles } from "./harness-map-files.adapter.ts";
 
 /*
@@ -12,23 +13,10 @@ import { createHarnessMapFiles } from "./harness-map-files.adapter.ts";
 const OVER_CAP_BYTES = 4_194_305;
 
 const files = createHarnessMapFiles();
-const folders: string[] = [];
-
-// The tests of an integration file run at once (bunfig.toml, concurrentTestGlob), so the folders go when all are done.
-afterAll(() => {
-  for (const folder of folders.splice(0)) {
-    rmSync(folder, { recursive: true, force: true });
-  }
-});
+const newFolder = temporaryFolders("/tmp/seatd-harness-map-");
 
 function mapPathInNewFolder(): AbsolutePath {
-  const folder = mkdtempSync("/tmp/seatd-harness-map-");
-  folders.push(folder);
-  const parsed = parseAbsolutePath(`${folder}/desktop-harnesses.json`);
-  if (!parsed.ok) {
-    throw new Error(`test path refused: ${folder}`);
-  }
-  return parsed.value;
+  return absolute(`${newFolder()}/desktop-harnesses.json`);
 }
 
 test("the stamp and exact bytes follow the map from absent through creation and a BOM rewrite", async () => {

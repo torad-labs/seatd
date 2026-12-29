@@ -1,6 +1,6 @@
 import { hostProcesses } from "../composition/platform.ts";
 import type { PipeTimer } from "../pipe/pipe-timer.service.ts";
-import { createLineStream, createSessionHarness } from "./_acp-fake.ts";
+import { createLineStream, createSessionHarness, findControlReply } from "./_acp-fake.ts";
 import { createFakeAgy, type FakeAgy, ROSTER_RESULT, updateOf } from "./_acp-fake-connection.ts";
 import { createFakeWakeupWatch } from "./_acp-fake-stores.ts";
 import { interruptOver, sayOver, type Turns, type Wire } from "./_acp-launch-session-wire.ts";
@@ -19,7 +19,7 @@ import { waitUntil } from "./_acp-wait.ts";
 import { beganStep } from "./_acp-wakeup-reports-scene.ts";
 import type { AgentAnswer, JsonRecord } from "./acp.types.ts";
 import { type WitnessLaunches, witnessLaunchesOf } from "./acp-command-stop.adapter.ts";
-import { wireObject } from "./acp-json.policy.ts";
+import { recordField, wireObject } from "./acp-json.policy.ts";
 import { launchBindingsOf } from "./acp-launch-bindings.adapter.ts";
 import { runAcpSession } from "./acp-session.service.ts";
 import type { AgyNews } from "./agy-connection.types.ts";
@@ -216,10 +216,13 @@ function announced(world: SessionScene, callId: string, step: number): Promise<s
   return announcedCommand(world.scene.witness, { ...commandCall(callId, COMMAND), stepIdx: step });
 }
 
-interface BackgroundCall {
+interface ForegroundCall {
   readonly callId: string;
   readonly step: number;
   readonly command: string;
+}
+
+interface BackgroundCall extends ForegroundCall {
   /** Its shell leads no process group of its own, so nothing shows which processes are the command's. */
   readonly isUngrouped?: boolean;
 }
@@ -255,6 +258,24 @@ async function served(world: SessionScene, call: BackgroundCall): Promise<Launch
   return shell;
 }
 
+/** `agy` begins a command in the open turn: its hook is asked, the call is told, its shell runs. It is not answered. */
+async function runningInForeground(world: SessionScene, call: ForegroundCall): Promise<Launched> {
+  const { witness } = world.scene;
+  const line = await announcedCommand(witness, {
+    ...commandCall(call.callId, call.command),
+    stepIdx: call.step,
+  });
+  world.agy.emit(commandRun(call.callId, call.command));
+  await waitUntil(
+    () =>
+      world.emitted.some((frame) => frame.subtype === "task_started" && frame.tool_use_id === call.callId),
+    "the call's row",
+  );
+  const shell = world.scene.launch(line);
+  await recorded(witness, call.callId);
+  return shell;
+}
+
 /** `agy` runs the call and it ends in the foreground, before its shell has read anything. */
 async function endedInForeground(world: SessionScene, callId: string): Promise<void> {
   world.agy.emit(commandRun(callId));
@@ -262,6 +283,11 @@ async function endedInForeground(world: SessionScene, callId: string): Promise<v
   await waitUntil(() =>
     world.emitted.some((line) => line.subtype === "task_notification" && line.tool_use_id === callId),
   );
+}
+
+/** The body of the reply to `requestId`. */
+function replied(world: SessionScene, requestId: string): JsonRecord | undefined {
+  return recordField(findControlReply(world.emitted, requestId), "response");
 }
 
 export type { SessionScene };
@@ -273,6 +299,8 @@ export {
   commandRun,
   endedInForeground,
   inSessionScene,
+  replied,
+  runningInForeground,
   served,
   taskOf,
 };

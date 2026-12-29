@@ -107,7 +107,6 @@ interface Route {
   readonly refusal?: string;
 }
 
-/** The launchers' contract, supplied independently of the program being checked. */
 type Reservation = boolean;
 interface Execution {
   readonly mode?: "autonomous" | "attended" | "service";
@@ -118,6 +117,7 @@ interface Execution {
   }[];
   readonly realmPolicy?: RealmPolicy;
 }
+/** The launchers' contract, supplied independently of the program being checked. */
 interface ProgramObjective extends Execution {
   readonly policy?: Policy;
   readonly routes?: readonly Route[];
@@ -195,8 +195,6 @@ interface ProgramPlan extends ProgramData {
   readonly scopes?: readonly ScopeSpec[];
 }
 
-type ReactionPlan = ProgramPlan;
-
 // Execution length is independent of declaration width and the default action allowance.
 const MAX_REQUESTS = 256;
 
@@ -264,7 +262,6 @@ export type {
   ProgramMonitor,
   ProgramObjective,
   ProgramPlan,
-  ReactionPlan,
   ReactionRule,
   Route,
   Source,

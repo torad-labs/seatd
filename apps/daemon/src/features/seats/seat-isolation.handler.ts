@@ -1,4 +1,5 @@
 import type { IsolatedLaunch, IsolationQuery } from "@seatd/protocol/isolation.types";
+import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
 import type { VerbReply } from "@seatd/protocol/verb-reply.types";
 import { parseAbsolutePath } from "#kernel/absolute-path.ts";
 import { launchedEpisodeField } from "#kernel/seat-id.ts";
@@ -39,6 +40,11 @@ async function spawn(context: VerbContext<Ports>, args: IsolatedLaunch): Promise
   } catch (error) {
     if (error instanceof Error && error.message === "forbidden_environment") {
       return denied("forbidden isolated environment key");
+    }
+    if (error instanceof Error && error.message === "invalid_seat_path") {
+      return denied(
+        `${SEATD_VARIABLE.seatPath.current} must hold only absolute folders: correct it and restart the daemon`,
+      );
     }
     return denied("isolated seat unavailable: check declarations, mode and operator profile");
   }

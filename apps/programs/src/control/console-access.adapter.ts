@@ -45,7 +45,7 @@ interface ConsoleAccess {
 async function consoleAccess(args: readonly string[]): Promise<ConsoleAccess> {
   const [path, role] = args;
   if (!path?.startsWith("/") || args.length > 2) {
-    throw new Error("Usage: bun run apps/programs/src/console.ts /absolute/ROOT [ROLE]");
+    throw new Error("Usage: seatd console [--root DIR] [--role ROLE] (DIR must be absolute)");
   }
   const found = await resolveRuntimeRoot({ rootFlag: path, env: Bun.env });
   if (!found.ok) {

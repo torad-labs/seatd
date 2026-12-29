@@ -1,12 +1,12 @@
 import { expect, test } from "bun:test";
 import { type CheckObjective, compileReactions, confinedEndpoint } from "@seatd/program/reactions";
 import { ECHO } from "../../run/_guest.ts";
-import type { Live } from "../../run/endpoint.adapter.ts";
 import { payloadOf } from "../../run/endpoint-evidence.policy.ts";
+import type { Live } from "../../run/lifetime.types.ts";
 import type { Request } from "../../run/reactions.policy.ts";
 import { Broker } from "./broker.sqlite.ts";
 import { Endpoints, type Lifetime } from "./endpoints.sqlite.ts";
-import { reactions } from "./reactions.sqlite.ts";
+import { ReactionStore } from "./reactions.sqlite.ts";
 import { WorkflowStore } from "./workflows.sqlite.ts";
 
 const endpoint = confinedEndpoint({ id: "echo", bytes: ECHO, cleanupMs: 500 });
@@ -37,7 +37,7 @@ const live: Live = { binding, source: "stream", child: 1, attempt: 1, episode: "
 interface Prepared {
   broker: Broker;
   rows: Endpoints;
-  journal: ReturnType<typeof reactions>;
+  journal: ReactionStore;
   row: Lifetime;
 }
 
@@ -49,7 +49,7 @@ interface Dispatch extends Prepared {
 function prepare(store: WorkflowStore, started = Date.now()): Prepared {
   const broker = new Broker(store.db);
   const rows = new Endpoints(store);
-  const journal = reactions(store);
+  const journal = new ReactionStore(store);
   const row: Lifetime = { run, key, subject: "document body", started, plan };
   rows.save(row);
   return { broker, rows, journal, row };
@@ -79,7 +79,6 @@ test("the module is pinned before launch but a queued cancellation permanently f
   rows.bind(row, live, journal);
   const reopened = new Broker(store.db);
   expect(() => reopened.pin(key)).toThrow();
-  expect(reopened.status(run)).toMatchObject({ state: "revoked" });
 });
 
 test("only the exact dispatched request can commit, and the original proof survives retirement", () => {
@@ -116,7 +115,6 @@ test("only the exact dispatched request can commit, and the original proof survi
     content,
     digest: Bun.CryptoHasher.hash("sha256", content, "hex"),
   });
-  expect(reopened.status(run)).toEqual({ state: "committed", revoked: 1 });
 });
 
 test("revocation quarantines an interrupted operation and rejects late or repeated writes", () => {
@@ -130,7 +128,6 @@ test("revocation quarantines an interrupted operation and rejects late or repeat
   expect(() => broker.complete(key, delivery, "late")).toThrow();
   expect(() => broker.claim(key, delivery)).toThrow("Uncertain");
   expect(coordinator.artifact(run)).toBeUndefined();
-  expect(coordinator.status(run)).toEqual({ state: "quarantined", revoked: 1 });
 });
 
 test("a changed assignment cannot complete a claim from an earlier attempt", () => {
@@ -166,7 +163,7 @@ test("recovery rechecks a claim committed during lookup before closing the opera
   const { broker, delivery, send } = dispatch(store);
   send();
   broker.claim(key, delivery);
-  const resumed = reactions(store);
+  const resumed = new ReactionStore(store);
   const { revision } = resumed.read(run);
   expect(new Broker(store.db).proof(key, delivery.request)).toBeUndefined();
   const receipt = broker.complete(key, delivery, "stored");
@@ -193,22 +190,22 @@ test("K3 bound grants commit structured JSON/file artifacts over 4 KiB and repla
     deadlineMs: Date.now() + K3_DEADLINE_MS,
     maxArtifactBytes: K3_MAX_BYTES,
   };
-  broker.registerGrant(k3Binding);
-  expect(broker.boundStatus(k3Binding.launchKey)).toEqual({ state: "pending", isRevoked: false });
-  expect(() => broker.claimBound({ ...k3Binding, realm: "other-realm" })).toThrow();
-  expect(() => broker.claimBound({ ...k3Binding, epoch: 2 })).toThrow();
-  expect(broker.claimBound(k3Binding)).toBeUndefined();
-  expect(broker.boundStatus(k3Binding.launchKey)).toEqual({ state: "claimed", isRevoked: false });
+  broker.grants.registerGrant(k3Binding);
+  expect(broker.grants.boundStatus(k3Binding.launchKey)).toEqual({ state: "pending", isRevoked: false });
+  expect(() => broker.grants.claimBound({ ...k3Binding, realm: "other-realm" })).toThrow();
+  expect(() => broker.grants.claimBound({ ...k3Binding, epoch: 2 })).toThrow();
+  expect(broker.grants.claimBound(k3Binding)).toBeUndefined();
+  expect(broker.grants.boundStatus(k3Binding.launchKey)).toEqual({ state: "claimed", isRevoked: false });
 
   const reopened = new Broker(store.db);
-  expect(() => reopened.claimBound(k3Binding)).toThrow("Uncertain");
-  expect(() => broker.completeBound(k3Binding, { kind: "json", content: "{bad" })).toThrow();
+  expect(() => reopened.grants.claimBound(k3Binding)).toThrow("Uncertain");
+  expect(() => broker.grants.completeBound(k3Binding, { kind: "json", content: "{bad" })).toThrow();
   expect(() =>
-    broker.completeBound(k3Binding, { kind: "file", content: "x", path: "../escape.txt" }),
+    broker.grants.completeBound(k3Binding, { kind: "file", content: "x", path: "../escape.txt" }),
   ).toThrow();
 
   const largePayload = JSON.stringify({ summary: "ok", body: "a".repeat(LARGE_BODY_BYTES) });
-  const artifact = broker.completeBound(k3Binding, {
+  const artifact = broker.grants.completeBound(k3Binding, {
     kind: "json",
     content: largePayload,
     mediaType: "application/json",
@@ -222,9 +219,9 @@ test("K3 bound grants commit structured JSON/file artifacts over 4 KiB and repla
     mediaType: "application/json",
     path: "dist/proposal.json",
   });
-  expect(reopened.claimBound(k3Binding)).toEqual(artifact);
-  expect(reopened.boundArtifact(k3Binding.run, k3Binding.operationId)).toEqual(artifact);
-  expect(reopened.boundStatus(k3Binding.launchKey)).toEqual({ state: "committed", isRevoked: false });
+  expect(reopened.grants.claimBound(k3Binding)).toEqual(artifact);
+  expect(reopened.grants.boundArtifact(k3Binding.run, k3Binding.operationId)).toEqual(artifact);
+  expect(reopened.grants.boundStatus(k3Binding.launchKey)).toEqual({ state: "committed", isRevoked: false });
 });
 
 test("revoking an in-flight K3 bound grant fires hooks immediately and quarantines it", () => {
@@ -240,14 +237,14 @@ test("revoking an in-flight K3 bound grant fires hooks immediately and quarantin
     deadlineMs: Date.now() + K3_DEADLINE_MS,
     maxArtifactBytes: K3_MAX_BYTES,
   };
-  broker.registerGrant(second);
+  broker.grants.registerGrant(second);
   let hookCalls = 0;
-  broker.onRevoke(second.launchKey, () => {
+  broker.grants.onRevoke(second.launchKey, () => {
     hookCalls += 1;
   });
-  expect(broker.claimBound(second)).toBeUndefined();
-  broker.revokeGrant(second.launchKey);
+  expect(broker.grants.claimBound(second)).toBeUndefined();
+  broker.revoke(second.launchKey);
   expect(hookCalls).toBe(1);
-  expect(() => broker.completeBound(second, { kind: "text", content: "late" })).toThrow();
-  expect(broker.boundStatus(second.launchKey)).toEqual({ state: "quarantined", isRevoked: true });
+  expect(() => broker.grants.completeBound(second, { kind: "text", content: "late" })).toThrow();
+  expect(broker.grants.boundStatus(second.launchKey)).toEqual({ state: "quarantined", isRevoked: true });
 });

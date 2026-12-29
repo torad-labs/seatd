@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { type DecodedFrame, encodeFrame } from "@seatd/protocol/frame-codec";
 import type { JsonValue } from "@seatd/protocol/json-value.types";
-import { openSocketTransport, type SocketTransport } from "./socket-transport.ts";
+import { drainOutbound, openSocketTransport, type SocketTransport } from "./socket-transport.ts";
 
 /**
  * The transport against a real unix socket. The daemon side is a bare listener that writes frames and
@@ -64,23 +64,7 @@ function startFloodingPeer(): FloodingPeer {
   const socketPath = `${Bun.env.TMPDIR ?? "/tmp"}/seatd-transport-${Math.random().toString(SUFFIX_RADIX).slice(2)}.sock`;
   const queued: Uint8Array[] = [];
   let peer: { write(bytes: Uint8Array): number } | undefined;
-  const sendQueued = (): void => {
-    if (peer === undefined) {
-      return;
-    }
-    while (queued.length > 0) {
-      const [head] = queued;
-      if (head === undefined) {
-        return;
-      }
-      const written = peer.write(head);
-      if (written < head.byteLength) {
-        queued[0] = head.subarray(Math.max(written, 0));
-        return;
-      }
-      queued.shift();
-    }
-  };
+  const sendQueued = (): void => drainOutbound(queued, (bytes) => peer?.write(bytes) ?? 0);
   const server = Bun.listen({
     unix: socketPath,
     socket: {

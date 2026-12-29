@@ -1,12 +1,11 @@
 import type { JsonValue } from "@seatd/protocol/json-value.types";
 import type { LauncherIdentity } from "../acp/acp-launcher-identity.policy.ts";
-import { pipeBindings } from "../composition/pipe-bindings.ts";
 import { asDesktop } from "./_pipe-desktop.ts";
 import type { FakeProcess, Host } from "./_pipe-host.ts";
 import { GROUP, inScene, PROGRAM, SCOPE, SEAT, SEAT_TOKEN, until, WRAPPER } from "./_pipe-scene.ts";
 import type { StandIn } from "./_pipe-stand-in.ts";
 import { wireHost } from "./_pipe-switch-scene.ts";
-import { DESKTOP_SESSION } from "./_pipe-turn-scene.ts";
+import { DESKTOP_SESSION, INITIALIZE } from "./_pipe-turn-scene.ts";
 import { runPipe } from "./pipe-run.service.ts";
 import type { PipeRunDeps } from "./pipe-run.types.ts";
 import type { PipeTimer } from "./pipe-timer.service.ts";
@@ -23,7 +22,6 @@ const CLEAR_UUID = "0d1e2f30-0000-4000-8000-0000000000c1";
 const GEMINI = "claude-antigravity--gem-4-neon";
 const CODEX = "claude-oai--6.2-sol";
 const FABLE = "claude-fable-5-2";
-const INITIALIZE = '{"type":"control_request","request_id":"init","request":{"subtype":"initialize"}}';
 const SET_FABLE = `{"type":"control_request","request_id":"r-fable","request":{"subtype":"set_model","model":"${FABLE}"}}`;
 const BRIEF = '{"type":"user","uuid":"brief-1","message":{"role":"user","content":"Run the brief"}}';
 const PERMISSION_ASK =
@@ -141,7 +139,6 @@ interface ClearSession {
 interface SessionOptions {
   readonly firstLines?: readonly string[];
   readonly hasSeatdLines?: boolean;
-  readonly hasPipeControl?: boolean;
   beforeRecordRead?(): Promise<void>;
   beforeOutput?(bytes: Uint8Array): Promise<void> | undefined;
   onStart?(started: FakeProcess, index: number): void;
@@ -204,9 +201,9 @@ function launchedWith(deps: PipeRunDeps, options: SessionOptions = {}): PipeRunD
 
 /**
  * Runs `body` on a session Desktop launched with `args`, after Desktop's `initialize` and then `firstLines`; with
- * `hasSeatdLines`, the daemon is one that hands seatd's own lines over, each when the test offers it, and with
- * `hasPipeControl` its control commands too; with `sleep`, the launcher's waits go through it, given the scene's own;
- * with `onSignal`, the test is handed what delivers a signal to the launcher.
+ * `hasSeatdLines`, the daemon hands seatd's own lines over, each when the test offers it; with `sleep`, the launcher's
+ * waits go through it, given the scene's own; with `onSignal`, the test is handed what delivers a signal to the
+ * launcher.
  */
 async function onSession(
   args: readonly string[],
@@ -216,14 +213,13 @@ async function onSession(
   const script = {
     pipeSpawn: planFor(args),
     ...(options?.hasSeatdLines === true && { pipeInput: [] }),
-    ...(options?.hasPipeControl === true && { hasPipeControl: true }),
   };
   await inScene(script, async ({ daemon, host, deps, lines }) => {
     wireHost(host);
     if (options?.onStart !== undefined) {
       host.onStart(options.onStart);
     }
-    const desktop = asDesktop(deps, { session: DESKTOP_SESSION, bridge: pipeBindings.process.desktop });
+    const desktop = asDesktop(deps, { session: DESKTOP_SESSION });
     host.send([INITIALIZE, ...(options?.firstLines ?? [])].map((line) => `${line}\n`).join(""));
     const running = runPipe(
       ["--root", daemon.root, "--name", SEAT, "--group", GROUP, "--", PROGRAM, ...args],
@@ -245,7 +241,6 @@ export {
   FABLE,
   freshIdOf,
   GEMINI,
-  INITIALIZE,
   initOf,
   inputOf,
   launchArgsOn,
@@ -253,6 +248,7 @@ export {
   onSession,
   PERMISSION_ANSWER,
   PERMISSION_ASK,
+  REQUEST_ID,
   resultOf,
   resumingArgsOf,
   SET_FABLE,

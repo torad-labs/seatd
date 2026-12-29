@@ -4,18 +4,18 @@ import { parseProcessStart } from "@seatd/host/process-start";
 import { ESCAPE_MARKER, type EscapeEnv, trimmedBaseOf } from "./pipe-escape.policy.ts";
 
 /*
- * The hand-off between the escape's two runs of the launcher (CONTRIBUTING.md section 6.2): which
- * environment names cross, the text they cross as, where their folder sits, and what the run inside puts back.
+ * The hand-off between the escape's two runs of the launcher: which environment names cross, the text they cross as,
+ * where their folder sits, and what the run inside puts back.
  * The folder is made fresh for each launch by the adapter, owner-only with an unpredictable name, and holds three
  * files: the environment's, whose unlink is the one claim that decides which of the two runs launches, and the
  * ready file the run inside publishes with its own pid before it claims, which is how the outer launcher learns
  * where its stops belong; beside it, published first, the start of that run's life (`readyRunOf`), so that no later
  * process given the pid is taken for it.
  *
- * Which names cross: all of the launch's, in their given order, once each, minus the ones below. A name that is
- * not a shell identifier (such as `BASH_FUNC_x%%`) cannot be set in a service, and the names a service manager
- * sets for each unit it starts are left for the session's own manager to set, since carrying the caller's would
- * hand the new service another unit's identity, listen sockets and watchdog. The marker is set by the escape.
+ * Which names cross: all of the launch's, in their given order, minus the ones below. A name that is not a shell
+ * identifier (such as `BASH_FUNC_x%%`) cannot be set in a service, and the names a service manager sets for each unit
+ * it starts are left for the session's own manager to set, since carrying the caller's would hand the new service
+ * another unit's identity, listen sockets and watchdog. The marker is set by the escape.
  */
 
 const SHELL_IDENTIFIER = /^[A-Za-z_][A-Za-z0-9_]*$/u;
@@ -41,17 +41,6 @@ const MANAGER_NAMES = new Set([
 /** The per-unit name families a manager sets itself: listen sockets, the watchdog, memory pressure, monitors. */
 const MANAGER_PREFIXES = ["LISTEN_", "WATCHDOG_", "MEMORY_PRESSURE_", "MONITOR_"] as const;
 
-/**
- * What reading the hand-off file found. `read` means the file was one this launch wrote; reading claims
- * nothing, the unlink after it does that. `refused` means a file was there but was not one this launch wrote.
- * `absent` means no claim stands to win: the file was never there, or the outer launcher's unlink landed first
- * and the launch is its.
- */
-type HandoffRead =
-  | { readonly kind: "read"; readonly text: string }
-  | { readonly kind: "refused" }
-  | { readonly kind: "absent" };
-
 function isManagerName(name: string): boolean {
   if (MANAGER_NAMES.has(name)) {
     return true;
@@ -61,15 +50,7 @@ function isManagerName(name: string): boolean {
 
 /** The names among `names` that cross into the service, as this file's head sets out. */
 function forwardedEnvNamesOf(names: readonly string[]): readonly string[] {
-  const forwarded: string[] = [];
-  const seen = new Set<string>();
-  for (const name of names) {
-    if (SHELL_IDENTIFIER.test(name) && !isManagerName(name) && !seen.has(name)) {
-      seen.add(name);
-      forwarded.push(name);
-    }
-  }
-  return forwarded;
+  return names.filter((name) => SHELL_IDENTIFIER.test(name) && !isManagerName(name));
 }
 
 /**
@@ -114,13 +95,10 @@ function handoffTextOf(env: EscapeEnv): string {
 
 /**
  * The pairs a hand-off file's text gives back, read by the run inside the service. A text that is not a record
- * of strings gives nothing, and neither does an unread file: the run then keeps the environment the manager
- * gave it, which is the worse outcome but never a failed launch. The marker itself is never a pair.
+ * of strings gives nothing: the run then keeps the environment the manager gave it, which is the worse outcome
+ * but never a failed launch. The marker itself is never a pair.
  */
-function restoredEnvOf(text: string | undefined): Record<string, string> {
-  if (text === undefined) {
-    return {};
-  }
+function restoredEnvOf(text: string): Record<string, string> {
   let parsed: unknown;
   try {
     parsed = JSON.parse(text);
@@ -210,7 +188,7 @@ function droppedEnvNamesOf(
   return present.filter((name) => !(isManagerName(name) || Object.hasOwn(restored, name)));
 }
 
-export type { HandoffClaim, HandoffRead, ReadyRead };
+export type { HandoffClaim, ReadyRead };
 export {
   droppedEnvNamesOf,
   forwardedEnvNamesOf,
@@ -218,7 +196,6 @@ export {
   handoffFileOf,
   handoffTextOf,
   readyFileOf,
-  readyPidOf,
   readyRunOf,
   readyStartFileOf,
   restoredEnvOf,

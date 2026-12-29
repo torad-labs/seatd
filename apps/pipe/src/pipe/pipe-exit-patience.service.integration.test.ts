@@ -2,8 +2,7 @@ import { expect, test } from "bun:test";
 import { manualPipeTimer } from "./_manual-pipe-timer.ts";
 import { createExitPatience, readPatiently } from "./pipe-exit-patience.service.ts";
 import type { ByteRead } from "./pipe-stream.types.ts";
-import type { TimeoutOutcome } from "./pipe-stream-drain.service.ts";
-import { SYSTEM_TIMER } from "./pipe-timer.service.ts";
+import { SYSTEM_TIMER, type TimeoutOutcome } from "./pipe-timer.service.ts";
 
 const GRACE_MS = 300;
 /** One tick of the patient read. */

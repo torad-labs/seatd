@@ -1,4 +1,14 @@
 import { activityOfRow, type SeatRow } from "@seatd/protocol/verb-results-roster";
+import {
+  backgroundTasksChangedFrame,
+  controlError,
+  controlOk,
+  taskNotificationFrame,
+  taskProgressFrame,
+  taskStartedFrame,
+} from "../acp/acp-control-frames.policy.ts";
+import type { FrameContext } from "../acp/acp-frames.policy.ts";
+import { parseJsonRecordLine, recordField, stringField } from "../acp/acp-json.policy.ts";
 
 /*
  * Pure Desktop stream-json frame builders and control-request parsing for `seatd` child seats projected into
@@ -16,31 +26,6 @@ interface TrackedChildSeat {
   readonly description: string;
   readonly activity: string;
   readonly work: string | undefined;
-}
-
-function isPlainRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function stringProperty(record: Record<string, unknown> | undefined, key: string): string | undefined {
-  if (record === undefined) {
-    return undefined;
-  }
-  const value = record[key];
-  if (typeof value === "string") {
-    return value;
-  }
-  return undefined;
-}
-
-function wireJson(entries: readonly (readonly [string, unknown])[]): string {
-  const result: Record<string, unknown> = {};
-  for (const [key, value] of entries) {
-    if (value !== undefined) {
-      result[key] = value;
-    }
-  }
-  return JSON.stringify(result);
 }
 
 function descriptionOfSeat(row: SeatRow): string {
@@ -90,106 +75,46 @@ function exitOutcomeOfSeat(evidence: ExitEvidence | undefined): ExitOutcome | un
   return undefined;
 }
 
-function childTaskStartedLine(
-  entry: TrackedChildSeat,
-  options: { readonly sessionId: string; readonly uuid: string },
-): string {
-  const taskId = `${CHILD_TASK_PREFIX}${entry.key}`;
-  return wireJson([
-    ["type", "system"],
-    ["subtype", "task_started"],
-    ["task_id", taskId],
-    ["tool_use_id", taskId],
-    ["task_type", "local_agent"],
-    ["description", entry.description],
-    ["subagent_type", SUBAGENT_TYPE],
-    ["is_backgrounded", true],
-    ["uuid", options.uuid],
-    ["session_id", options.sessionId],
-  ]);
+/** What every line about one child seat's task says of it. */
+function taskOf(key: string): {
+  readonly taskId: string;
+  readonly toolUseId: string;
+  readonly taskType: "local_agent";
+  readonly isBackgrounded: true;
+} {
+  const taskId = `${CHILD_TASK_PREFIX}${key}`;
+  return { taskId, toolUseId: taskId, taskType: "local_agent", isBackgrounded: true };
+}
+
+function childTaskStartedLine(context: FrameContext, { key, description }: TrackedChildSeat): string {
+  return JSON.stringify(
+    taskStartedFrame(context, { ...taskOf(key), description, subagentType: SUBAGENT_TYPE }),
+  );
 }
 
 function childTaskProgressLine(
-  entry: TrackedChildSeat,
-  options: { readonly sessionId: string; readonly uuid: string; readonly summary: string },
+  context: FrameContext,
+  { key, description }: TrackedChildSeat,
+  summary: string,
 ): string {
-  const taskId = `${CHILD_TASK_PREFIX}${entry.key}`;
-  return wireJson([
-    ["type", "system"],
-    ["subtype", "task_progress"],
-    ["task_id", taskId],
-    ["tool_use_id", taskId],
-    ["task_type", "local_agent"],
-    ["description", entry.description],
-    ["is_backgrounded", true],
-    ["summary", options.summary],
-    ["uuid", options.uuid],
-    ["session_id", options.sessionId],
-  ]);
+  return JSON.stringify(taskProgressFrame(context, { ...taskOf(key), description, summary }));
 }
 
-function childTaskNotificationLine(options: {
-  readonly seat: string;
-  readonly status: "completed" | "failed" | "stopped";
-  readonly summary: string;
-  readonly sessionId: string;
-  readonly uuid: string;
-}): string {
-  const taskId = `${CHILD_TASK_PREFIX}${options.seat}`;
-  return wireJson([
-    ["type", "system"],
-    ["subtype", "task_notification"],
-    ["task_id", taskId],
-    ["tool_use_id", taskId],
-    ["task_type", "local_agent"],
-    ["status", options.status],
-    ["is_backgrounded", true],
-    ["summary", options.summary],
-    ["uuid", options.uuid],
-    ["session_id", options.sessionId],
-  ]);
+function childTaskNotificationLine(context: FrameContext, key: string, outcome: ExitOutcome): string {
+  return JSON.stringify(taskNotificationFrame(context, { ...taskOf(key), ...outcome }));
 }
 
-function childBackgroundTasksLine(
-  active: readonly TrackedChildSeat[],
-  options: { readonly sessionId: string; readonly uuid: string },
-): string {
-  const tasks = active.map((entry) =>
-    Object.fromEntries([
-      ["task_id", `${CHILD_TASK_PREFIX}${entry.key}`],
-      ["task_type", "local_agent"],
-      ["description", entry.description],
-    ]),
-  );
-  return wireJson([
-    ["type", "system"],
-    ["subtype", "background_tasks_changed"],
-    ["tasks", tasks],
-    ["uuid", options.uuid],
-    ["session_id", options.sessionId],
-  ]);
+function childBackgroundTasksLine(context: FrameContext, active: Iterable<TrackedChildSeat>): string {
+  const tasks = Array.from(active, ({ key, description }) => ({ ...taskOf(key), description }));
+  return JSON.stringify(backgroundTasksChangedFrame(context, tasks));
 }
 
 function stopTaskAckLine(requestId: string): string {
-  return JSON.stringify({
-    type: "control_response",
-    response: Object.fromEntries([
-      ["subtype", "success"],
-      ["request_id", requestId],
-      ["response", {}],
-    ]),
-  });
+  return JSON.stringify(controlOk(requestId));
 }
 
 function stopTaskErrorLine(requestId: string, error: string): string {
-  return JSON.stringify({
-    type: "control_response",
-    response: Object.fromEntries([
-      ["subtype", "error"],
-      ["request_id", requestId],
-      ["error", error],
-    ]),
-  });
+  return JSON.stringify(controlError(requestId, error));
 }
 
 function parseStopSeatRequest(
@@ -198,27 +123,16 @@ function parseStopSeatRequest(
   if (!(line.includes("stop_task") && line.includes(CHILD_TASK_PREFIX))) {
     return undefined;
   }
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(line);
-  } catch (error: unknown) {
-    if (error instanceof SyntaxError) {
-      return undefined;
-    }
-    throw error;
-  }
-  if (!isPlainRecord(parsed) || stringProperty(parsed, "type") !== "control_request") {
+  const parsed = parseJsonRecordLine(line);
+  const requestId = stringField(parsed, "request_id");
+  if (requestId === undefined || stringField(parsed, "type") !== "control_request") {
     return undefined;
   }
-  const requestId = stringProperty(parsed, "request_id");
-  const { request } = parsed;
-  if (requestId === undefined || !isPlainRecord(request)) {
+  const request = recordField(parsed, "request");
+  if (stringField(request, "subtype") !== "stop_task") {
     return undefined;
   }
-  if (stringProperty(request, "subtype") !== "stop_task") {
-    return undefined;
-  }
-  const taskId = stringProperty(request, "task_id");
+  const taskId = stringField(request, "task_id");
   if (taskId === undefined || !taskId.startsWith(CHILD_TASK_PREFIX)) {
     return undefined;
   }
@@ -238,11 +152,9 @@ export {
   childTaskStartedLine,
   descriptionOfSeat,
   exitOutcomeOfSeat,
-  isPlainRecord,
   parseStopSeatRequest,
   progressSummaryOfSeat,
   stopTaskAckLine,
   stopTaskErrorLine,
-  stringProperty,
   UNREPORTED_END_SUMMARY,
 };

@@ -106,5 +106,4 @@ function wentOnWithout(judging: Judging, input: Reading): WentOn | undefined {
   return failing.toSorted((one, other) => one.at - other.at).at(0);
 }
 
-export type { WentOn };
 export { wentOnWithout };

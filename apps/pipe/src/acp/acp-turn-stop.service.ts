@@ -1,11 +1,9 @@
-import { taskProgressFrame } from "./acp-control-frames.policy.ts";
 import {
   bindTranscriptSubagentConversationId,
   resolveTrackedTaskId,
 } from "./acp-subagent-bindings.service.ts";
 import {
   cancelSubagent,
-  completeReportedTask,
   isStopUnconfirmed,
   type SubagentCancelled,
   type SubagentCancelRequest,
@@ -14,25 +12,26 @@ import type { SubagentAcknowledgement } from "./acp-subagent-join.policy.ts";
 import {
   awaitSubagentStop,
   closeEndWatches,
+  isDrawerClosed,
   tellAwaitedStops,
   whenTaskEnds,
 } from "./acp-subagent-stop.service.ts";
+import type { ExternalTaskCompletion } from "./acp-task-end.service.ts";
 import { type LaunchBinding, launchOf, recordStopOf } from "./acp-task-launch.service.ts";
 import { isOwnRow, lifecycleOfName, lifecycleOfRow, siblingRowOf } from "./acp-task-lifecycle.service.ts";
 import type { TaskLifecycle } from "./acp-task-lifecycle.types.ts";
-import { endReportedLate, forgetUnreportedEnds } from "./acp-task-unreported.service.ts";
+import { forgetUnreportedEnds } from "./acp-task-unreported.service.ts";
 import type { DrawerState, SubagentStopWaiter } from "./acp-turn-drawer.types.ts";
 import { type ExternalTaskRegistration, registerTrackedTask } from "./acp-turn-external-tasks.service.ts";
 import { isUngrantedCommand } from "./acp-turn-leave.service.ts";
 import { tellAfterTurn } from "./acp-turn-model.service.ts";
 import { emitBackgroundTasksSnapshot } from "./acp-turn-stream.service.ts";
 import {
-  backgroundTrackedTasks,
   closeSubagentWatchers,
   completeTrackedTask,
-  type ExternalTaskCompletion,
   hasBackgroundTasks,
   retireTrackedTask,
+  writeTaskProgress,
 } from "./acp-turn-tasks.service.ts";
 
 /*
@@ -187,13 +186,6 @@ async function taskEnds(state: DrawerState, taskId: string): Promise<boolean> {
   return await taskEnds(state, next);
 }
 
-/** The drawers that have closed: what becomes of their rows is the close's to say. */
-const closedDrawers = new WeakSet<DrawerState>();
-
-function isDrawerClosed(state: DrawerState): boolean {
-  return closedDrawers.has(state);
-}
-
 /**
  * Lists the running rows again after a stop that ended nothing, so Desktop takes back its guess that the row
  * stopped. A drawer that is closing lists nothing: a stop given up because of the close must not show its rows anew.
@@ -205,7 +197,7 @@ function relistBackgroundTasks(state: DrawerState): void {
 }
 
 function closeTasks(state: DrawerState): void {
-  closedDrawers.add(state);
+  closeEndWatches(state);
   forgetUnreportedEnds(state);
   // A connection can close before the turn ends. Do not carry a command the agent never had leave to run.
   for (const faceId of state.unansweredToolUses) {
@@ -214,30 +206,16 @@ function closeTasks(state: DrawerState): void {
     }
   }
   closeSubagentWatchers(state);
-  closeEndWatches(state);
   // Nothing more is drawn here: what waited for the turn's end, as a model change's answer does, is told now.
   tellAfterTurn(state);
 }
 
 function progressTrackedTask(state: DrawerState, taskIdOrConversationId: string, summary: string): boolean {
   const taskId = resolveTrackedTaskId(state, taskIdOrConversationId);
-  const tracked = state.trackedTasks.get(taskId ?? "");
-  if (taskId === undefined || tracked === undefined) {
+  if (taskId === undefined || !state.trackedTasks.has(taskId)) {
     return false;
   }
-  const text = summary.trim();
-  if (text.length > 0) {
-    state.deps.writeLine(
-      taskProgressFrame(state.frameContext, {
-        taskId: tracked.rowId,
-        toolUseId: taskId,
-        taskType: tracked.taskType,
-        description: tracked.description,
-        isBackgrounded: tracked.isBackgrounded,
-        summary: text,
-      }),
-    );
-  }
+  writeTaskProgress(state, taskId, summary.trim());
   return true;
 }
 
@@ -269,7 +247,6 @@ interface DrawerTaskMethods {
   relistBackgroundTasks(): void;
   /** Stops a subagent once `agy` names its conversation, or gives the stop up when the task ends first. */
   stopSubagentWhenKnown(taskId: string, waiter: SubagentStopWaiter): void;
-  backgroundTasks(toolUseId: string | undefined): boolean;
   registerExternalTask(task: ExternalTaskRegistration): void;
   /**
    * Takes a subagent conversation `agy` acknowledged in the parent's transcript, with where it was read. It becomes
@@ -288,7 +265,8 @@ interface DrawerTaskMethods {
   close(): void;
 }
 
-function taskMethodsOf(state: DrawerState): DrawerTaskMethods {
+/** All of them but `completeExternalTask`, which knows of shared names (`acp-task-shared.service.ts`). */
+function taskMethodsOf(state: DrawerState): Omit<DrawerTaskMethods, "completeExternalTask"> {
   return {
     taskToStop: (taskId: string): StopTarget => stopTargetOf(state, taskId),
     trackedCommandOf: (record: TaskLifecycle, token: string): string | undefined =>
@@ -309,7 +287,6 @@ function taskMethodsOf(state: DrawerState): DrawerTaskMethods {
     relistBackgroundTasks: (): void => relistBackgroundTasks(state),
     stopSubagentWhenKnown: (taskId: string, waiter: SubagentStopWaiter): void =>
       awaitSubagentStop(state, taskId, waiter),
-    backgroundTasks: (toolUseId: string | undefined): boolean => backgroundTrackedTasks(state, toolUseId),
     registerExternalTask: (task: ExternalTaskRegistration): void => registerTrackedTask(state, task),
     bindTranscriptSubagent: (acknowledgement: SubagentAcknowledgement): void =>
       bindTranscriptSubagentConversationId(state, acknowledgement),
@@ -317,8 +294,6 @@ function taskMethodsOf(state: DrawerState): DrawerTaskMethods {
     hasUnansweredTools: (): boolean => state.unansweredToolUses.size > 0,
     progressExternalTask: (taskId: string, summary: string): boolean =>
       progressTrackedTask(state, taskId, summary),
-    completeExternalTask: (taskId: string, completion: ExternalTaskCompletion): boolean =>
-      endReportedLate(state, taskId, completion) || completeReportedTask(state, taskId, completion),
     close: (): void => closeTasks(state),
   };
 }
@@ -338,4 +313,4 @@ function subagentDiscoveryTimedOut(state: DrawerState, taskId: string): void {
 }
 
 export type { DrawerTaskMethods, StopTarget };
-export { isDrawerClosed, subagentDiscoveryTimedOut, taskMethodsOf };
+export { subagentDiscoveryTimedOut, taskMethodsOf };

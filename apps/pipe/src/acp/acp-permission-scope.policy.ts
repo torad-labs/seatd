@@ -179,4 +179,4 @@ function launchRulesOf(scope: PermissionScope): LaunchRules {
 }
 
 export type { LeftOutRule, PermissionScope, PermissionsRead };
-export { launchRulesOf, leftOutNoticeOf, permissionScopeOf, permissionsReadOf, RULE_KIND_NAMES, RULE_KINDS };
+export { launchRulesOf, leftOutNoticeOf, permissionScopeOf, permissionsReadOf, RULE_KINDS };

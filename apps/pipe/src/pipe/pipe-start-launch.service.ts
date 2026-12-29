@@ -1,12 +1,11 @@
 import { hostSessionOf } from "./pipe-host-session.policy.ts";
 import { modelOfArgs } from "./pipe-model-switch.policy.ts";
-import { describeError } from "./pipe-relay-framing.policy.ts";
 import type { PipeRunDeps } from "./pipe-run.types.ts";
 import {
   CLAIM_TTL_MS,
   expiryOf,
   intentOf,
-  isRecordFor,
+  isAddressedTo,
   isRecordOf,
   type KeptIntent,
   kindOf,
@@ -26,12 +25,12 @@ import { effortOfArgs, pickerFormOf } from "./pipe-start-model.policy.ts";
 import type { StartRecordStore } from "./pipe-start-records.port.ts";
 
 /*
- * The first thing the launcher of a session Claude Desktop has just started does (docs/architecture.md section 2.1):
- * it takes what the session that asked for it left (`pipe-start-intent.policy.ts`) and puts the model and effort
- * asked on its own launch, before seatd is asked for a seat and before any program starts. So the session's first
- * program is the one for the model asked, and nothing is stopped, cleared or sent again to get there. It leaves a
- * claim saying what it started on, for the asking session's launcher to read. Nothing here can keep a session from
- * starting: whatever goes wrong is said, and the session starts as Desktop launched it.
+ * The first thing the launcher of a session Claude Desktop has just started does: it takes what the session that
+ * asked for it left (`pipe-start-intent.policy.ts`) and puts the model and effort asked on its own launch, before
+ * seatd is asked for a seat and before any program starts. So the session's first program is the one for the model
+ * asked, and nothing is stopped, cleared or sent again to get there. It leaves a claim saying what it started on,
+ * for the asking session's launcher to read. Nothing here can keep a session from starting: whatever goes wrong is
+ * said, and the session starts as Desktop launched it.
  */
 
 /** Where Claude Desktop names the session a launcher is started for: the title its `start_session` call gave. */
@@ -84,7 +83,7 @@ function keptRecords(store: StartRecordStore, nowMs: number, isSweeping = false)
 }
 
 function addressedIn(kept: readonly KeptIntent[], child: string): KeptIntent | undefined {
-  return kept.find(({ name }) => isRecordFor(name, "addressed", child));
+  return kept.find(({ name }) => isAddressedTo(name, child));
 }
 
 /**
@@ -199,7 +198,11 @@ function hasStarted(store: StartRecordStore, child: string): boolean {
   return store.names().some((name) => isRecordOf(name, "started", child));
 }
 
-async function argsBy(deps: StartDeps, args: readonly string[]): Promise<readonly string[]> {
+/**
+ * The arguments this launch's program starts by: Desktop's own, or, when another session's `start_session` call
+ * left a model or effort for this session, those with what it asked for.
+ */
+async function startArgsOf(deps: StartDeps, args: readonly string[]): Promise<readonly string[]> {
   const child = hostSessionOf(deps.env);
   const store = deps.startRecords;
   // Only a session's first launch starts on what was left for it.
@@ -224,21 +227,6 @@ async function argsBy(deps: StartDeps, args: readonly string[]): Promise<readonl
   const mark = JSON.stringify({ ...ranOn, ...started.claim, child, expiresAtMs: nowMs + STARTED_TTL_MS });
   store.write(recordNameOf("started", child, "first"), mark);
   return started.args;
-}
-
-/**
- * The arguments this launch's program starts by: Desktop's own, or, when another session's `start_session` call
- * left a model or effort for this session, those with what it asked for.
- */
-async function startArgsOf(deps: StartDeps, args: readonly string[]): Promise<readonly string[]> {
-  try {
-    return await argsBy(deps, args);
-  } catch (error: unknown) {
-    deps.err(
-      `seatd-pipe: the start records could not be used, so this session starts as Desktop launched it: ${describeError(error)}`,
-    );
-    return args;
-  }
 }
 
 export { startArgsOf };

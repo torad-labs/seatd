@@ -156,17 +156,14 @@ class Replay {
 
 async function openReplay(): Promise<Replay> {
   const { catalog } = agyAdapter(OWNER);
-  const opened = await openTranslator(desktopTranslator(), {
+  const { session } = await openTranslator(desktopTranslator(), {
     source: "agy",
     sessionId: "desktop-session",
     actor: OWNER,
     generation: 1,
     catalog,
   });
-  if (!opened.ok) {
-    throw new Error(opened.negotiation.reason);
-  }
-  const replay = new Replay(opened.session);
+  const replay = new Replay(session);
   await replay.adapter.driver.initialize(1);
   return replay;
 }

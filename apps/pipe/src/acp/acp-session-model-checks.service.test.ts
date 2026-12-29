@@ -3,7 +3,7 @@ import type { Trace, TraceEvent } from "./_acp-model-trace.ts";
 import { answer, card, drawn, echo, frame, result, stop, withdrawal } from "./_acp-model-trace-lines.ts";
 import { MORE_BROKEN } from "./_acp-session-broken.ts";
 import { INVARIANTS, type Invariant } from "./_acp-session-invariants.ts";
-import { violationsOf } from "./_acp-session-model-checks.ts";
+import { brokenBy, violationsOf } from "./_acp-session-model-checks.ts";
 import { EXCEPTIONS } from "./_acp-session-model-exceptions.ts";
 
 /*
@@ -169,10 +169,6 @@ const BROKEN: ReadonlyMap<Invariant, Trace> = new Map<Invariant, Trace>([
   ],
   ...MORE_BROKEN,
 ]);
-
-function brokenBy(trace: Trace): readonly Invariant[] {
-  return [...new Set(violationsOf(trace, { isEnd: true }).map((violation) => violation.invariant))];
-}
 
 test("a clean session's trace breaks no invariant", () => {
   expect(brokenBy(CLEAN)).toEqual([]);

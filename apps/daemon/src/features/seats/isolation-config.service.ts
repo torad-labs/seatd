@@ -1,4 +1,5 @@
 import { parseAbsolutePath } from "#kernel/absolute-path.ts";
+import { ISOLATION_PROFILE_NAME } from "#kernel/isolation.ts";
 import { isJsonRecord } from "#kernel/json-shape.ts";
 import type { Logger } from "#kernel/logger.port.ts";
 import { absolute, exact, fieldsOf, requireRestrictivePolicy } from "./isolation-config.policy.ts";
@@ -6,7 +7,6 @@ import type { IsolationFiles, ProfileSource } from "./seat-isolation.port.ts";
 import type { OpenShellProfile } from "./seat-isolation.types.ts";
 
 const PLATFORMS = ["linux-x64", "linux-arm64", "darwin-arm64"];
-const PROFILE_NAME = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$/u;
 function isolationProfiles(
   files: IsolationFiles,
   host: { readonly platform: string; readonly home: string },
@@ -47,7 +47,7 @@ function isolationProfiles(
     directory.configDir = absolute(spec.configDir);
   }
   for (const [name, value] of Object.entries(spec.profiles)) {
-    if (!PROFILE_NAME.test(name)) {
+    if (!ISOLATION_PROFILE_NAME.test(name)) {
       throw new Error("invalid profile name");
     }
     const fields = fieldsOf(value);

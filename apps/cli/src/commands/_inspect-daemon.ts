@@ -2,18 +2,6 @@ import { isJsonObjectValue } from "@seatd/protocol/field-readers";
 import { encodeFrame, FrameDecoder } from "@seatd/protocol/frame-codec";
 import type { JsonObject, JsonValue } from "@seatd/protocol/json-value.types";
 
-function hello(capabilities: readonly string[]): JsonValue {
-  return {
-    ok: true,
-    result: {
-      authenticated: true,
-      protocolVersion: 1,
-      capabilities: [...capabilities],
-      writeEnc: ["latin1", "base64"],
-    },
-  };
-}
-
 /** The fixture's answer: fixed, or made from the request it answers. */
 function answerTo(
   response: JsonValue | ((request: JsonObject) => JsonValue),
@@ -35,6 +23,19 @@ function reply(socket: Bun.Socket<undefined>, payload: JsonValue, shouldClose = 
   }
 }
 
+/** The daemon's reply to the token: the hello of a protocol 1 daemon that offers `capabilities`. */
+export function hello(capabilities: readonly string[]): JsonValue {
+  return {
+    ok: true,
+    result: {
+      authenticated: true,
+      protocolVersion: 1,
+      capabilities: [...capabilities],
+      writeEnc: ["latin1", "base64"],
+    },
+  };
+}
+
 /** A socket-edge fixture answering the handshake and one inspection verb. */
 export function startDaemon(
   response: JsonValue | ((request: JsonObject) => JsonValue),
@@ -54,7 +55,7 @@ export function startDaemon(
   }
   const decoder = new FrameDecoder();
   const greeting =
-    options.hello ?? hello(options.capabilities ?? ["fleet-status", "seat-info", "styled-screen"]);
+    options.hello ?? hello(options.capabilities ?? ["seat-status", "seat-info", "styled-screen"]);
   const server = Bun.listen({
     unix: socketPath,
     socket: {

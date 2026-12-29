@@ -27,16 +27,6 @@ import {
 } from "./turn-frame.ts";
 import { createTurnScreenBridge } from "./turn-screen-bridge.ts";
 
-function refused(reason: string, detail?: string): Promise<TurnEntryAnswer> {
-  return Promise.resolve({ kind: "refused", reason, detail });
-}
-
-/** A seat that takes no typed turn: a pipe seat, a shell seat, or a profile with no input box. */
-function takesNoTurn(bridge: Bridge, seat: SeatName, turn: TurnFrame | undefined): boolean {
-  const { seats } = bridge.deps;
-  return seats.isPipeSeat(seat) || seats.isShellSeat(seat) || turn === undefined;
-}
-
 /** Whether the program has drawn its box since it started (or since this daemon took the seat over). */
 function hasProgramDrawn(bridge: Bridge, seat: SeatName, turn: TurnFrame): boolean {
   const pid = bridge.deps.seats.summary(seat)?.pid;
@@ -85,10 +75,12 @@ function checkBeforeTyping(
   request: TurnEntryRequest,
 ): TurnEntryAnswer | undefined {
   const { text } = request;
-  if (bridge.deps.seats.summary(seat) === undefined) {
+  const { seats } = bridge.deps;
+  if (seats.summary(seat) === undefined) {
     return { kind: "seatGone" };
   }
-  if (turn === undefined || takesNoTurn(bridge, seat, turn)) {
+  // A pipe seat, a shell seat and a profile with no input box take no typed turn.
+  if (turn === undefined || seats.isPipeSeat(seat) || seats.isShellSeat(seat)) {
     return { kind: "refused", reason: "no-input-box" };
   }
   const { continuationSuffix } = turn.box;
@@ -205,7 +197,7 @@ function createTurnEntryBridge(deps: TurnEntryBridgeDeps): TurnEntry {
   return {
     enter: (seat: SeatName, request: TurnEntryRequest): Promise<TurnEntryAnswer> => {
       if (request.text.length === 0) {
-        return refused("malformed", "the text is empty");
+        return Promise.resolve({ kind: "refused", reason: "malformed", detail: "the text is empty" });
       }
       return deps.seatInput.exclusive(seat, () => enterTyped(bridge, seat, request));
     },

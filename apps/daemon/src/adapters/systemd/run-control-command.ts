@@ -1,4 +1,5 @@
 import { sayOnStderr } from "@seatd/host/stderr/say-on-stderr";
+import { codeOf, hasErrorCode, messageOf } from "@seatd/protocol/thrown-error";
 
 /** A control command's output stops being read, and the command is killed, past this many bytes. */
 const MAX_OUTPUT_BYTES = 262_144;
@@ -36,15 +37,7 @@ const EXPECTED_CANCEL_CODES: ReadonlySet<string> = new Set([
 ]);
 
 function isAlreadyClosedCancelError(error: unknown): boolean {
-  if (error instanceof TypeError) {
-    return true;
-  }
-  return (
-    error instanceof Error &&
-    "code" in error &&
-    typeof error.code === "string" &&
-    EXPECTED_CANCEL_CODES.has(error.code)
-  );
+  return error instanceof TypeError || hasErrorCode(error, EXPECTED_CANCEL_CODES);
 }
 
 /**
@@ -92,29 +85,8 @@ async function readAll(reader: PipeReader, capture: Capture): Promise<void> {
   }
 }
 
-function decode(chunks: readonly Uint8Array[]): string {
-  if (chunks.length === 0) {
-    return "";
-  }
-  if (chunks.length === 1) {
-    return new TextDecoder().decode(chunks[0]);
-  }
-  const total = chunks.reduce((sum, chunk) => sum + chunk.length, 0);
-  const joined = new Uint8Array(total);
-  let offset = 0;
-  for (const chunk of chunks) {
-    joined.set(chunk, offset);
-    offset += chunk.length;
-  }
-  return new TextDecoder().decode(joined);
-}
-
-/** The text of a thrown value: an Error's message, or the value as a string. */
-function messageOf(error: unknown): string {
-  if (error instanceof Error) {
-    return error.message;
-  }
-  return String(error);
+function decode(chunks: Uint8Array[]): string {
+  return new TextDecoder().decode(Bun.concatArrayBuffers(chunks));
 }
 
 /** Why a pipe's capture is not the command's whole output, or undefined when it is. */
@@ -163,7 +135,7 @@ function killTimedOutSubprocess(subprocess: Bun.Subprocess<"ignore", "pipe", "pi
   try {
     subprocess.kill("SIGKILL");
   } catch (error) {
-    if (!(error instanceof Error && "code" in error && error.code === "ESRCH")) {
+    if (codeOf(error) !== "ESRCH") {
       sayOnStderr(`seatd: killing timed-out control command failed: ${messageOf(error)}`);
     }
   }
@@ -210,6 +182,21 @@ export type ControlOutcome =
    */
   | { readonly kind: "incomplete"; readonly code: number; readonly reason: string }
   | { readonly kind: "notStarted"; readonly reason: string };
+
+/** What a control command's ending says when it did not exit 0 with all of its output. */
+export function controlFailureOf(command: string, outcome: ControlOutcome): string {
+  if (outcome.kind === "exited") {
+    const detail = outcome.stderr.trim();
+    if (detail.length === 0) {
+      return `${command} exited ${outcome.code}`;
+    }
+    return `${command} exited ${outcome.code}: ${detail}`;
+  }
+  if (outcome.kind === "killed") {
+    return `${command} was killed by ${outcome.signal}`;
+  }
+  return `${command} failed: ${outcome.reason}`;
+}
 
 export interface ControlCommand {
   readonly argv: readonly string[];

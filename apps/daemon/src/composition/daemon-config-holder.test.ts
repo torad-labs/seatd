@@ -1,10 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import { type EnvEntry, load, loadManaged, loadOnHost, refusalOf } from "./_daemon-config-rig.ts";
+import { type EnvEntry, load, loadOnHost, loadWith, refusalOf } from "./_daemon-config-rig.ts";
 
 /*
- * Where the seats' terminals live (20-terminal-holder.md section 6.5): in the terminal holder unless
- * `SEATD_TERMINAL_HOLDER` is `off`, and whether the daemon may start a holder itself, which it never
- * does when a service manager runs it (section 3).
+ * Where the seats' terminals live: in the terminal holder unless `SEATD_TERMINAL_HOLDER` is `off`, and whether the
+ * daemon may start a holder itself, which it never does when a service manager runs it.
  */
 
 const HOME: EnvEntry = ["HOME", "/h"];
@@ -27,7 +26,7 @@ describe("a daemon a service manager runs", () => {
   test("is managed as the host's platform says, and no seat's caller hands it the manager's variables", () => {
     expect(load().isManaged).toBe(false);
     const systemd = { isManaged: true, ownVariables: ["MANAGER_SOCKET", "MANAGER_RUN"] };
-    const config = loadManaged(systemd, HOME);
+    const config = loadWith({ finding: { kind: "none" } }, [HOME], { serviceManager: systemd });
     expect(config.isManaged).toBe(true);
     expect(config.managerVariables).toEqual(systemd.ownVariables);
     expect(config.seatLimits.envDenylist).toEqual(["LD_*", "DYLD_*", "BASH_FUNC_*", ...systemd.ownVariables]);

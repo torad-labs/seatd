@@ -1,24 +1,18 @@
-/** Pure error formatting and errno classification helpers for the bridge. */
+import { hasErrorCode, messageOf } from "@seatd/protocol/thrown-error";
+
+/** Which file and pipe errors the bridge expects. */
 
 const EXPECTED_FS_CODES = new Set(["ENOENT", "ENOTDIR", "EISDIR", "EACCES", "EPERM", "ELOOP"]);
 
-export function describeError(error: unknown): string {
-  if (error instanceof Error) {
-    return error.message;
-  }
-  return String(error);
-}
-
-export function errorCode(error: unknown): string | undefined {
-  if (error instanceof Error && "code" in error && typeof error.code === "string") {
-    return error.code;
-  }
-  return undefined;
-}
+const CLOSED_PIPE_CODES = new Set(["EPIPE", "ERR_STREAM_DESTROYED", "ECONNRESET", "EBADF"]);
 
 export function isExpectedFsError(error: unknown): boolean {
-  const code = errorCode(error);
-  return code !== undefined && EXPECTED_FS_CODES.has(code);
+  return hasErrorCode(error, EXPECTED_FS_CODES);
+}
+
+/** Whether a write failed because the other end of the pipe is closed. */
+export function isClosedPipeError(error: unknown): boolean {
+  return hasErrorCode(error, CLOSED_PIPE_CODES);
 }
 
 export function ignoreExpectedFsError(
@@ -27,19 +21,7 @@ export function ignoreExpectedFsError(
 ): (error: unknown) => undefined {
   return (error: unknown): undefined => {
     if (!isExpectedFsError(error)) {
-      log(`${message}: ${describeError(error)}`);
+      log(`${message}: ${messageOf(error)}`);
     }
   };
-}
-
-/** Classifies a `process.kill(pid, 0)` error: `ESRCH` means gone, `EPERM` means alive, anything else rethrows. */
-export function isPidAliveOnError(error: unknown): boolean {
-  const code = errorCode(error);
-  if (code === "ESRCH") {
-    return false;
-  }
-  if (code === "EPERM") {
-    return true;
-  }
-  throw error;
 }

@@ -1,5 +1,6 @@
 import { Database } from "bun:sqlite";
 import { err, ok, type Result } from "@seatd/protocol/protocol-result";
+import { codeOf, messageOf } from "@seatd/protocol/thrown-error";
 
 /*
  * One `seatd upgrade` at a time per installed folder. The lock is SQLite's exclusive lock on a small file in the
@@ -18,33 +19,13 @@ interface UpgradeLock {
 /** Why the lock was not taken: another run holds it, or the folder would not hold the lock's file, and why. */
 type LockRefusal = { readonly kind: "held" } | { readonly kind: "unavailable"; readonly reason: string };
 
-function codeOf(error: unknown): string | undefined {
-  if (typeof error === "object" && error !== null && "code" in error && typeof error.code === "string") {
-    return error.code;
-  }
-  return undefined;
-}
-
-function reasonOf(error: unknown): string {
-  if (error instanceof Error) {
-    return error.message;
-  }
-  return String(error);
-}
-
 /** Takes the folder's upgrade lock without waiting, or says another run holds it. */
-/** Delay between lock attempts. Never keep a SQLite handle open during this pause. */
-const NEXT_WRITER_MS = 200;
-async function waitForWriter(): Promise<void> {
-  await Bun.sleep(NEXT_WRITER_MS);
-}
-
 function takeUpgradeLock(folder: string): Result<UpgradeLock, LockRefusal> {
   let database: Database;
   try {
     database = new Database(`${folder}/${LOCK_FILE}`, { create: true });
   } catch (error: unknown) {
-    return err({ kind: "unavailable", reason: reasonOf(error) });
+    return err({ kind: "unavailable", reason: messageOf(error) });
   }
   try {
     // Return to the event loop between attempts so a waiting client can be interrupted.
@@ -55,7 +36,7 @@ function takeUpgradeLock(folder: string): Result<UpgradeLock, LockRefusal> {
     if (codeOf(error) === "SQLITE_BUSY") {
       return err({ kind: "held" });
     }
-    return err({ kind: "unavailable", reason: reasonOf(error) });
+    return err({ kind: "unavailable", reason: messageOf(error) });
   }
   return ok({
     release: (): void => {
@@ -66,4 +47,4 @@ function takeUpgradeLock(folder: string): Result<UpgradeLock, LockRefusal> {
 }
 
 export type { LockRefusal, UpgradeLock };
-export { LOCK_FILE, takeUpgradeLock, waitForWriter };
+export { LOCK_FILE, takeUpgradeLock };

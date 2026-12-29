@@ -3,12 +3,12 @@ import { afterEach, describe, expect, setDefaultTimeout, test } from "@seatd/hos
 import { createCleanups } from "./_cleanups.ts";
 import { seatdAt } from "./_cli.ts";
 import { type DaemonHome, makeHome } from "./_harness.ts";
+import { connectedTo } from "./_real-daemon.ts";
 import { startRealHolder } from "./_real-holder.ts";
 import {
   closedAfterItsRelease,
   endReasonOf,
   holdsWithin,
-  hostOf,
   isEpisodeOpen,
   isLifeEnded,
   killLife,
@@ -55,7 +55,7 @@ async function closedScene(): Promise<Scene> {
   const holder = await startRealHolder(home.rootDir);
   cleanups.add(holder.stop);
   const first = startDaemon(cleanups, { root: home.rootDir, home: home.dir });
-  const caller = await hostOf(home.rootDir);
+  const caller = await connectedTo(home.rootDir);
   const saved = `${home.dir}/saved-on-hang-up`;
   const spawned = await caller.spawn({
     seat: SEAT,
@@ -72,7 +72,7 @@ async function closedScene(): Promise<Scene> {
 
 /** A fresh host connection to the daemon now serving the root, closed by a cleanup. */
 async function hostNow(scene: Scene): Promise<SeatdClient> {
-  const host = await hostOf(scene.home.rootDir);
+  const host = await connectedTo(scene.home.rootDir);
   cleanups.add((): void => host.close());
   return host;
 }

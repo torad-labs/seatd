@@ -5,7 +5,7 @@ import {
   type MemoryProcess,
   type ProcessFactsMemory,
 } from "@seatd/host/process-facts.memory";
-import { parseProcessStart } from "@seatd/host/process-start";
+import { sleepingFact } from "./_sleeping-process.ts";
 import { createProcessObserver, type ProcessOwner } from "./process-observation.adapter.ts";
 
 /*
@@ -39,8 +39,8 @@ interface Edge {
   remove(pid: number): void;
 }
 
-// The observer's scan budget runs on the wall clock. These tests drive thousands of synchronous observations over
-// in-memory facts, so a descheduled run must not spend a budget that has no meaning here: the clock stands still.
+// The clock stands still, so the observer's 200 ms cache never runs out: an entry is gone only when a retired leader's
+// key dropped it, however slowly these thousands of observations run.
 beforeEach(() => {
   setSystemTime(new Date(FROZEN_AT_MS));
 });
@@ -67,23 +67,8 @@ function processEdge(): Edge {
       identity: number,
       options: { readonly cpuTicks?: number; readonly isUnreadable?: boolean } = {},
     ): ProcessOwner => {
-      const start = parseProcessStart(String(identity));
-      if (start === undefined) {
-        throw new Error(`no start ${identity}`);
-      }
       facts.put(
-        {
-          pid,
-          start,
-          parent: 0,
-          group: pid,
-          terminal: 0,
-          foregroundGroup: 0,
-          isSessionLeader: false,
-          run: "sleeping",
-          cpuTicks: options.cpuTicks ?? CPU_TICKS,
-          command: "leader",
-        },
+        sleepingFact(pid, { parent: 0, start: identity, cpuTicks: options.cpuTicks ?? CPU_TICKS }),
         refusals(options.isUnreadable === true),
       );
       return { pid, startedAtMs: identity };

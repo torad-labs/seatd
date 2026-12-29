@@ -204,7 +204,6 @@ function lifecycleLineOf(entry: {
   );
 }
 
-export type { AliasClaim, AliasRefusal, AliasVerdict };
 export {
   aliasVerdictOf,
   faceIdOf,

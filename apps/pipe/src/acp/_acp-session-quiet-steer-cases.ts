@@ -1,10 +1,10 @@
 import type { QuietOp } from "./_acp-session-quiet-ops.ts";
 
 /*
- * The model's find (`ACP_QUIET_SEED=-1069315357`, shrunk): `A_REPLY_THAT_REPEATS_UNRECORDED_WORDS` with a message
- * steered into the person's turn after its words. The steer is that turn's, so the translator still awaits a record
- * of the words when the turn ends (it clears that record only as the next person's turn begins), and `agy`'s own reply
- * of the same words is read as that record: the turn of `agy`'s own stays running until a person's message.
+ * `A_REPLY_THAT_REPEATS_UNRECORDED_WORDS` with a message steered into the person's turn after its words. The steer is
+ * that turn's, so the translator still awaits a record of the words when the turn ends (it clears that record only as
+ * the next person's turn begins), and `agy`'s own reply of the same words is read as that record: the turn of `agy`'s
+ * own stays running until a person's message.
  */
 /** Where the message steered into the person's turn, and `agy`'s own word after the turn ended, sit. */
 const STEER_AT = 2;
@@ -23,7 +23,7 @@ const A_STEER_BEFORE_A_REPLY_THAT_REPEATS_UNRECORDED_WORDS: readonly QuietOp[] =
 
 /**
  * The same, but `agy`'s own reply says other words than the ended turn's: it cannot be their record, so it is the own
- * turn's reply, and ends that turn once quiet; with the steer, as without it (the review of #443).
+ * turn's reply, and ends that turn once quiet; with the steer, as without it.
  */
 const A_STEER_BEFORE_A_REPLY_OF_OTHER_WORDS: readonly QuietOp[] =
   A_STEER_BEFORE_A_REPLY_THAT_REPEATS_UNRECORDED_WORDS.map((op: QuietOp, at: number): QuietOp => {
@@ -38,7 +38,7 @@ const A_REPLY_OF_OTHER_WORDS: readonly QuietOp[] = A_STEER_BEFORE_A_REPLY_OF_OTH
 
 /**
  * The words of the ended turn its own reply step recorded, with later words said after it: the translator awaits a
- * record only of those later words, so `agy`'s own reply of the first is its turn's reply (the review of #443).
+ * record only of those later words, so `agy`'s own reply of the first is its turn's reply.
  */
 const A_REPLY_OF_WORDS_A_STEP_IN_THE_TURN_RECORDED: readonly QuietOp[] = [
   { kind: "user" },
@@ -55,7 +55,7 @@ const A_REPLY_OF_WORDS_A_STEP_IN_THE_TURN_RECORDED: readonly QuietOp[] = [
 
 /**
  * The ended turn's words still awaited when `agy`'s own turn begins, then a step of no words read at rest, which
- * leaves nothing awaited: `agy`'s own reply of those words is its turn's reply (the review of #443).
+ * leaves nothing awaited: `agy`'s own reply of those words is its turn's reply.
  */
 const A_REPLY_AFTER_A_STEP_CLEARED_THE_RECORD: readonly QuietOp[] = [
   { kind: "user" },
@@ -70,10 +70,9 @@ const A_REPLY_AFTER_A_STEP_CLEARED_THE_RECORD: readonly QuietOp[] = [
 ];
 
 /**
- * The model's find (`ACP_QUIET_SEED=-642734768`, shrunk): the person's turn ends at a reply the transcript wrote that
- * the driver said none of, so the translator drew it whole and awaits its record; the driver's late copy of it
- * passes, and `agy`'s own reply of its first words is read as that record. The turn of `agy`'s own stays running
- * until a person's message.
+ * The person's turn ends at a reply the transcript wrote that the driver said none of, so the translator drew it whole
+ * and awaits its record; the driver's late copy of it passes, and `agy`'s own reply of its first words is read as that
+ * record. The turn of `agy`'s own stays running until a person's message.
  */
 const A_REPLY_THAT_REPEATS_A_DRAWN_REPLY: readonly QuietOp[] = [
   { kind: "user" },
@@ -90,8 +89,7 @@ const A_REPLY_THAT_REPEATS_A_DRAWN_REPLY: readonly QuietOp[] = [
 /**
  * A person's message queued behind the running turn begins its own turn in the same operation the first ends: that
  * turn's words are its own alone, the first turn's recorded at its end. `agy`'s own reply of the first turn's words,
- * after the queued turn said others, is no record of the queued turn, so it is the own turn's reply (the review of
- * #443).
+ * after the queued turn said others, is no record of the queued turn, so it is the own turn's reply.
  */
 const A_REPLY_AFTER_A_QUEUED_TURN: readonly QuietOp[] = [
   { kind: "user" },

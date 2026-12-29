@@ -9,6 +9,8 @@ interface LockRow {
   readonly state: string;
 }
 
+type LockRequest = Omit<LockRow, "state">;
+
 function isConflictingPath(workspacePath: string, existing: LockRow): boolean {
   if (existing.workspacePath.length === 0) {
     return false;
@@ -18,15 +20,7 @@ function isConflictingPath(workspacePath: string, existing: LockRow): boolean {
   );
 }
 
-function checkLockRow(
-  existing: LockRow,
-  input: {
-    readonly environmentId: string;
-    readonly workspacePath: string;
-    readonly run: string;
-    readonly capId: string;
-  },
-): "same" | "none" {
+function checkLockRow(existing: LockRow, input: LockRequest): "same" | "none" {
   const isSameEnv = existing.environmentId === input.environmentId;
   if (!(isSameEnv || isConflictingPath(input.workspacePath, existing))) {
     return "none";
@@ -46,25 +40,7 @@ function checkLockRow(
   return "none";
 }
 
-function ensureWorkspaceLocksSchema(db: WorkflowStore["db"]): void {
-  const cols = db
-    .query<{ name: string }, []>("PRAGMA table_info(workspace_locks)")
-    .all()
-    .map((col) => col.name);
-  if (!cols.includes("workspace_path")) {
-    db.run("ALTER TABLE workspace_locks ADD COLUMN workspace_path TEXT NOT NULL DEFAULT ''");
-  }
-}
-
-function acquireWorkspaceLockRow(
-  db: WorkflowStore["db"],
-  input: {
-    readonly environmentId: string;
-    readonly workspacePath: string;
-    readonly run: string;
-    readonly capId: string;
-  },
-): void {
+function acquireWorkspaceLockRow(db: WorkflowStore["db"], input: LockRequest): void {
   db.transaction(() => {
     const rows = db
       .query<LockRow, []>(
@@ -89,16 +65,14 @@ function releaseWorkspaceLockRow(
   run: string,
   isClean: boolean,
 ): void {
-  db.transaction(() => {
-    if (isClean) {
-      db.run("DELETE FROM workspace_locks WHERE environment_id=? AND run=?", [environmentId, run]);
-    } else {
-      db.run("UPDATE workspace_locks SET state='quarantined' WHERE environment_id=? AND run=?", [
-        environmentId,
-        run,
-      ]);
-    }
-  }).immediate();
+  if (isClean) {
+    db.run("DELETE FROM workspace_locks WHERE environment_id=? AND run=?", [environmentId, run]);
+  } else {
+    db.run("UPDATE workspace_locks SET state='quarantined' WHERE environment_id=? AND run=?", [
+      environmentId,
+      run,
+    ]);
+  }
 }
 
 function resetWorkspaceLockRow(db: WorkflowStore["db"], environmentId: string): boolean {
@@ -118,9 +92,4 @@ function resetWorkspaceLockRow(db: WorkflowStore["db"], environmentId: string): 
   return cleared;
 }
 
-export {
-  acquireWorkspaceLockRow,
-  ensureWorkspaceLocksSchema,
-  releaseWorkspaceLockRow,
-  resetWorkspaceLockRow,
-};
+export { acquireWorkspaceLockRow, releaseWorkspaceLockRow, resetWorkspaceLockRow };

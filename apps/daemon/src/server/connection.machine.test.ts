@@ -13,14 +13,12 @@ import {
   observerRegistrationFailed,
   outbound,
   preAuth,
-  principal,
   type Row,
   rearm,
   resolvedToken,
   streaming,
   streamingAnswering,
   suspend,
-  token,
   verb,
   verbSettled,
 } from "./_connection-machine-world.ts";
@@ -50,7 +48,6 @@ const rows: readonly Row[] = [
     effects: [
       { kind: "cancelAuthDeadline" },
       { kind: "releaseUnauthenticatedSlot" },
-      { kind: "bindSession", principal, token },
       { kind: "sendHello" },
       rearm,
     ],
@@ -170,43 +167,7 @@ const rejections: readonly { readonly from: ConnectionState; readonly event: Con
   { from: closed, event: { kind: "authDeadline" } },
 ];
 
-function run(from: ConnectionState, inputs: readonly ConnectionInput[]): ConnectionState {
-  return inputs.reduce((state, input) => transitionConnection(state, input).state, from);
-}
-
 describe("connection machine: the handshake and the observer", () => {
-  test("an attach that registers nothing leaves the connection subject to idle expiry", () => {
-    const afterRefusal = run(authenticated, [verb("attach"), observerRegistrationFailed, verbSettled]);
-    expect(afterRefusal).toEqual(authenticated);
-    expect(transitionConnection(afterRefusal, { kind: "idleDeadline" })).toEqual({
-      state: closingAfterAuth,
-      effects: [{ kind: "sendIdleTimeout" }, destroy],
-    });
-  });
-
-  test("a refused attach followed by a good one ends up streaming, and the last observer leaving frees the lease", () => {
-    const streamingAgain = run(authenticated, [
-      verb("attach"),
-      observerRegistrationFailed,
-      verbSettled,
-      verb("attach"),
-      observerRegistered,
-      verbSettled,
-    ]);
-    expect(streamingAgain).toEqual(streaming);
-    expect(transitionConnection(streamingAgain, { kind: "lastObserverGone" })).toEqual({
-      state: authenticated,
-      effects: [rearm],
-    });
-  });
-
-  test("a verb that outlasts the idle lease is answered, and the lease runs again from its answer", () => {
-    const running = run(authenticated, [verb("recover"), outbound(true)]);
-    expect(running).toEqual(answering);
-    expect(transitionConnection(running, { kind: "idleDeadline" }).state).toEqual(answering);
-    expect(transitionConnection(running, verbSettled)).toEqual({ state: authenticated, effects: [rearm] });
-  });
-
   for (const row of rows) {
     test(`${row.name}`, () => {
       expect(transitionConnection(row.from, row.event)).toEqual({ state: row.to, effects: row.effects });

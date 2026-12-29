@@ -3,7 +3,7 @@ import { isJsonObjectValue } from "@seatd/protocol/field-readers";
 import type { JsonObject, JsonValue } from "@seatd/protocol/json-value.types";
 import { fenceDrainedInPlace, fenced, inventory } from "../adapters/sqlite/drain.sqlite.ts";
 import type { LinkCommand } from "../adapters/sqlite/links.sqlite.ts";
-import { reactions } from "../adapters/sqlite/reactions.sqlite.ts";
+import { ReactionStore } from "../adapters/sqlite/reactions.sqlite.ts";
 import type { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
 import { authenticate, lifecycleCaller, type OwnerMatch } from "../control/authority.adapter.ts";
 import { parse } from "../control/program-request.adapter.ts";
@@ -13,7 +13,7 @@ import { programRoster } from "./prebind-inspection.ts";
 import { startProgramCoordinators } from "./program-coordinators.ts";
 import type { Command } from "./program-router.ts";
 
-type Journal = ReturnType<typeof reactions>;
+type Journal = ReactionStore;
 
 function expand(journal: Journal, payload: JsonObject): JsonObject {
   if (payload.requestDigest === undefined) {
@@ -111,7 +111,7 @@ function programHost(
   options: { failed(error: unknown): void; bind(respond: Respond): Disposable },
 ): Disposable {
   ensureFencedHost(store);
-  const journal = reactions(store);
+  const journal = new ReactionStore(store);
   using resources = new DisposableStack();
   const { lifetimeSignal, taps, children, dispatch, sideCommand } = startProgramCoordinators(store, root, {
     journal,

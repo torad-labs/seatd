@@ -1,4 +1,5 @@
 import type { Database } from "bun:sqlite";
+import { digest } from "./signal-evaluator.policy.ts";
 
 /** Native producer identities, never an export's filename, label or allocation ID. */
 type NativeSample = {
@@ -51,14 +52,11 @@ const schema = `
     consumer TEXT NOT NULL, uses TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS scheduled_uses(
     operation TEXT PRIMARY KEY, schedule TEXT NOT NULL REFERENCES sample_schedules(schedule),
-    use_id TEXT NOT NULL, delivery TEXT, receipt TEXT, UNIQUE(schedule,use_id));
-  CREATE TABLE IF NOT EXISTS sample_deliveries(
-    operation TEXT NOT NULL REFERENCES scheduled_uses(operation), delivery TEXT NOT NULL,
-    PRIMARY KEY(operation,delivery));`;
+    use_id TEXT NOT NULL, delivery TEXT, receipt TEXT, UNIQUE(schedule,use_id));`;
 
 function identifier(value: string): string {
   if (typeof value !== "string" || value.trim().length === 0 || value.includes("\0")) {
-    throw new Error("Missing native consumption identity");
+    throw new Error("Missing identity");
   }
   return value;
 }
@@ -138,7 +136,7 @@ class ConsumptionLedger {
           throw new Error("Schedule does not match the approved publication");
         }
         return uses.map((use) => {
-          const operation = Bun.CryptoHasher.hash("sha256", JSON.stringify([schedule, use]), "hex");
+          const operation = digest([schedule, use]);
           db.run("INSERT OR IGNORE INTO scheduled_uses(operation,schedule,use_id) VALUES (?,?,?)", [
             operation,
             schedule,
@@ -178,7 +176,6 @@ class ConsumptionLedger {
         if (!row) {
           throw new Error("Missing acknowledged active publication for scheduled use");
         }
-        db.run("INSERT OR IGNORE INTO sample_deliveries VALUES (?,?)", [operation, delivery]);
         if (row.receipt !== null) {
           return { status: "confirmed", operation, receipt: row.receipt };
         }
@@ -232,4 +229,4 @@ class ConsumptionLedger {
 }
 
 export type { Consumption, NativeSample, SampleDelivery, ScheduledUse, TrainerReceipt, UseSchedule };
-export { ConsumptionLedger, nativeKey };
+export { ConsumptionLedger, identifier, nativeKey };

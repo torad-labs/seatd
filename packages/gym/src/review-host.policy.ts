@@ -52,11 +52,6 @@ function detectRentalHost(
   env: Readonly<Record<string, string | undefined>>,
   options?: RentalHostCheckOptions,
 ): RentalHostVerdict {
-  if (options?.isMarkedRental === true) {
-    return refused(
-      "host is explicitly marked as a rental; Claude Code and Splice sessions never run on rentals",
-    );
-  }
   const envRefusal = checkRentalEnvironment(env);
   if (envRefusal !== undefined) {
     return envRefusal;

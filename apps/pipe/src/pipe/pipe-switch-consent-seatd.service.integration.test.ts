@@ -21,9 +21,9 @@ import { acceptSwitch, switchPlan } from "./_pipe-switch-scene.ts";
 import { DESKTOP_SET_MODEL_TIMEOUT_MS } from "./pipe-control.service.ts";
 
 /*
- * seatd while the launcher's question before a switch or a clear stands (32-pipe-seats.md section 2.1), which can be for
- * hours. The program runs on and the launcher goes on asking for lines, so seatd is told of no replacement: a message
- * goes in at once before a switch, and is handed back at once before a clear, which seatd offers again.
+ * seatd while the launcher's question before a switch or a clear stands, which can be for hours. The program runs on
+ * and the launcher goes on asking for lines, so seatd is told of no replacement: a message goes in at once before a
+ * switch, and is handed back at once before a clear, which seatd offers again.
  */
 
 const SERVER = { id: "bg-1", words: "bun run dev" };
@@ -157,11 +157,13 @@ test("a set-model seatd sends while a switch waits for an answer hears what the 
       expect(told()[0]).toMatchObject({
         id: "c-1",
         errorKind: "uncertain",
-        reason: expect.stringContaining(`still runs to end: ${SERVER.words}`),
+        reason: expect.stringContaining(
+          `still runs to end: ${SERVER.words}. The person is asked in the session`,
+        ),
       });
       first?.end({ code: 0, signal: undefined });
       expect(await running).toBe(0);
     },
-    { hasSeatdLines: true, hasPipeControl: true, timer },
+    { hasSeatdLines: true, timer },
   );
 });

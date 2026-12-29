@@ -1,21 +1,19 @@
 import { expect, test } from "bun:test";
 import { wireObject } from "../acp/acp-json.policy.ts";
-import { given, stepEnded, stepStarted } from "./_check-agy-records.ts";
+import { FIRST, given, LATER, seen, stepEnded, stepStarted } from "./_check-agy-records.ts";
 import {
   answered,
   asked,
   BEFORE,
   carded,
-  FIRST,
   failuresOf,
-  LATER,
   looked,
   namesOf,
   notesOf,
   PICKED,
+  REFUSAL,
   readAndAnswered,
   STEP,
-  seen,
   shown,
   taskEnded,
   taskFrame,
@@ -49,7 +47,6 @@ import { answeredAgainLines } from "./check-report.policy.ts";
  * a held message's card is held to beside that is in `check-change-counts.policy.test.ts`.
  */
 
-const REFUSAL = "Stop that work or let it finish first.";
 const WAIT = "changeEndlessWait";
 const IN_BACKGROUND = ["changeBackground", "changeSubagent"] as const;
 

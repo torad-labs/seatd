@@ -3,6 +3,7 @@ import { PIPE_EVENT_CHUNK_BYTES, type PipeEvent, type PipeEventStream } from "@s
 import { endOwned } from "../acp/_acp-owned-processes.ts";
 import { realPathOf } from "../adapters/host-files/real-path.adapter.ts";
 import {
+  firstChunk,
   LAUNCHER_LIMIT_MS,
   type LauncherScene,
   launcherScene,
@@ -24,16 +25,6 @@ function collect(events: readonly PipeEvent[], stream: PipeEventStream): Uint8Ar
     return [];
   });
   return new Uint8Array(Bun.concatArrayBuffers(pieces));
-}
-
-async function firstChunk(stream: ReadableStream<Uint8Array>): Promise<Uint8Array> {
-  const reader = stream.getReader();
-  const first = await reader.read();
-  reader.releaseLock();
-  if (first.done) {
-    throw new Error("stream ended before the first write");
-  }
-  return first.value;
 }
 
 test("a plain child retains its bytes, stderr and exit status without a daemon", async () => {

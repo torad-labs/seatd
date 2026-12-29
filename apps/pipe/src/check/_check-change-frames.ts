@@ -1,13 +1,11 @@
 import { changeCardOf } from "../acp/acp-change-card.policy.ts";
 import { wireObject } from "../acp/acp-json.policy.ts";
 import type { JsonRecord } from "../acp/acp-json.types.ts";
+import { CHECK, FIRST, LATER, seen } from "./_check-agy-records.ts";
 import type { CardChoice } from "./check-card.policy.ts";
-import { readAgentChecks } from "./check-data.policy.ts";
-import type { AgentCheck } from "./check-data.types.ts";
-import builtIn from "./check-defaults.json" with { type: "json" };
 import { desktopAnswerOf } from "./check-desktop-tools.policy.ts";
 import type { QuestionResult } from "./check-result.types.ts";
-import type { Observation, ObservationSource, SentMessage, SentRequest } from "./check-timeline.types.ts";
+import type { Observation, SentMessage, SentRequest } from "./check-timeline.types.ts";
 
 /*
  * The lines a run sees when the person changes the model while the agent has work running, for the scene of
@@ -16,9 +14,6 @@ import type { Observation, ObservationSource, SentMessage, SentRequest } from ".
  * Desktop.
  */
 
-const CHECK: AgentCheck = readCheck(readAgentChecks({ builtIn, profiles: undefined }).checks.antigravity);
-const FIRST: SentMessage = { label: "the first message", uuid: "u-first", marker: "m-first", reply: "DONE" };
-const LATER: SentMessage = { label: "the later message", uuid: "u-later", marker: "m-later", reply: "PONG" };
 const BEFORE = "claude-antigravity--gem-4-carbon";
 const PICKED = "claude-antigravity--gem-4-neon";
 /** That model by the name the person's picker shows it under, which is what a card says of it. */
@@ -26,25 +21,12 @@ const PICKED_SHOWN = "Gemini Neon";
 /** The model in force, by the name the picker shows. */
 const BEFORE_LABEL = "Gem 4 Carbon";
 const TASK = "task-1";
+/** What a build that breaks a change refuses it with. */
+const REFUSAL = "Stop that work or let it finish first.";
 /** The time the session opens at. */
 const OPENED_AT = 0;
 /** Where each stands in the agent's transcript. */
 const STEP = { command: 3, read: 5, reply: 6, again: 8 } as const;
-
-function readCheck(check: AgentCheck | undefined): AgentCheck {
-  if (check === undefined) {
-    throw new Error("the shipped check did not read");
-  }
-  return check;
-}
-
-function seen(at: number, source: ObservationSource, record: JsonRecord): Observation {
-  return { at, source, record };
-}
-
-function sent(at: number, message: SentMessage): Observation {
-  return seen(at, "desktopIn", { type: "user", uuid: message.uuid });
-}
 
 function asked(at: number, request: SentRequest): Observation {
   return seen(
@@ -226,24 +208,20 @@ export {
   answered,
   asked,
   BEFORE,
-  CHECK,
   cardAnswered,
   carded,
   delegated,
   echoed,
-  FIRST,
   failuresOf,
-  LATER,
   looked,
   namesOf,
   notesOf,
   offered,
   PICKED,
   PICKED_SHOWN,
+  REFUSAL,
   readAndAnswered,
   STEP,
-  seen,
-  sent,
   shown,
   taskEnded,
   taskFrame,

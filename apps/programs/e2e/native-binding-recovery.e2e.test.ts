@@ -10,8 +10,8 @@ import { becomes } from "../../daemon/e2e/_real-daemon.ts";
 import { readFrames } from "../src/adapters/host-files/program-files.adapter.ts";
 import { Endpoints } from "../src/adapters/sqlite/endpoints.sqlite.ts";
 import { WorkflowStore } from "../src/adapters/sqlite/workflows.sqlite.ts";
-import type { History } from "../src/run/reactions.policy.ts";
-import { ENV, invoke, LIMIT_MS, PEER } from "./_native-binding-cli.ts";
+import { ENV, LIMIT_MS, PEER } from "./_native-binding-cli.ts";
+import { cli, receiptsOf, snapshot } from "./_program-session.ts";
 
 const DISCONNECTED = /disconnected|ECONNRESET|Connection reset/iu;
 
@@ -35,7 +35,7 @@ export default program({name:"grading",caps:[client],initial:{credits:0},timeout
 
 function pauseAfterApplication(
   ledger: string,
-): Disposable & { reached(running: Promise<void>): Promise<Bun.Socket<undefined>> } {
+): Disposable & { reached(running: Promise<unknown>): Promise<Bun.Socket<undefined>> } {
   const paused = Promise.withResolvers<Bun.Socket<undefined>>();
   const gate = Bun.listen<undefined>({
     unix: `${ledger}.gate`,
@@ -46,7 +46,7 @@ function pauseAfterApplication(
     },
   });
   return {
-    reached(running: Promise<void>): Promise<Bun.Socket<undefined>> {
+    reached(running: Promise<unknown>): Promise<Bun.Socket<undefined>> {
       return Promise.race([
         paused.promise,
         running.then((): never => {
@@ -86,7 +86,7 @@ test(
       using gate = pauseAfterApplication(ledger);
       await Bun.write(ledger, "");
       await Bun.write(path, grading(home, ledger, "pause"));
-      const submit = (): Promise<void> => invoke(place, "run", path, "first", "--id", id);
+      const submit = (): Promise<unknown> => cli(place, "run", path, "first", "--id", id);
       const pending = submit();
       const peer = await gate.reached(pending);
       const before = await daemon.host.programs.show({ id });
@@ -110,18 +110,16 @@ test(
         process.kill(daemon.pid, "SIGKILL");
         await daemon.kill();
       }
-      await expect(pending).rejects.toThrow(DISCONNECTED);
+      // Not `expect().rejects`: it blocks the test on an event loop of its own, which can miss the CLI's exit for good.
+      expect(await pending.catch(String)).toMatch(DISCONNECTED);
       daemon = await bootPlainDaemon(place, ENV);
       await submit();
-      const recovered = await daemon.host.programs.show({ id });
+      const recovered = await snapshot(daemon, id);
       expect(recovered).toMatchObject({
         cut: { phase: "closed", disposition: "success", values: { credits: 1 } },
       });
-      const { history }: { history: History } = JSON.parse(JSON.stringify(recovered));
-      expect(history.entries.filter(({ input }) => input.kind === "receipt")).toMatchObject([
-        { input: { receipt: { application: `jsonl:${operation.id}` } } },
-      ]);
-      await invoke(place, "replay", id);
+      expect(receiptsOf(recovered.history)).toMatchObject([{ application: `jsonl:${operation.id}` }]);
+      await cli(place, "replay", id);
       expect(await Bun.file(ledger).text()).toBe(applied);
     } finally {
       await daemon.close();
@@ -144,24 +142,23 @@ test(
       const path = `${home}/pause.ts`;
       await Bun.write(ledger, "");
       await Bun.write(path, grading(home, ledger, "pause"));
-      const pending = invoke(place, "run", path, "first", "--id", id);
+      const pending = cli(place, "run", path, "first", "--id", id);
       const peer = await gate.reached(pending);
       await daemon.host.stopProgram({ id });
       await pending;
       peer.write("late");
       const other = `${home}/next.ts`;
       await Bun.write(other, grading(home, ledger, "next"));
-      await invoke(place, "run", other, "next", "--id", "next");
+      await cli(place, "run", other, "next", "--id", "next");
       expect(await daemon.host.programs.show({ id: "next" })).toMatchObject({
         cut: { phase: "closed", disposition: "success", values: { credits: 1 } },
       });
-      const stopped = await daemon.host.programs.show({ id });
+      const stopped = await snapshot(daemon, id);
       expect(stopped).toMatchObject({
         endpoint: { settled: true, cancelled: true },
         cut: { invalidated: "cancelled", values: { credits: 0 } },
       });
-      const { history }: { history: History } = JSON.parse(JSON.stringify(stopped));
-      expect(history.entries.filter(({ input }) => input.kind === "receipt")).toEqual([]);
+      expect(receiptsOf(stopped.history)).toEqual([]);
       const rows = (await Bun.file(ledger).text())
         .trim()
         .split("\n")

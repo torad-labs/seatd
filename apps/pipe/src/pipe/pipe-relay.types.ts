@@ -1,3 +1,4 @@
+import type { ReplayHooks } from "./pipe-control-replay.policy.ts";
 import type { DrainTrigger } from "./pipe-stream-drain.service.ts";
 
 /*
@@ -92,7 +93,7 @@ type ControlDecision =
       readonly shouldSendLine?: boolean;
     };
 
-interface RelayOptions {
+interface RelayOptions extends ReplayHooks {
   readonly controlPrefixes: readonly string[];
   onControlLine(line: string): ControlDecision | Promise<() => ControlDecision>;
   onHeldUnwritten?(line: string, isTerminal: boolean): void;
@@ -102,19 +103,8 @@ interface RelayOptions {
    * or absent closes the relay, every waiting line said unwritten, as any failed write does.
    */
   onWriteFailed?(error: unknown): boolean;
-  onError?(line: string): void;
-  isInitLine?(line: string): boolean;
-  /** The replay keys of a stateful post-init control request, replayed across swaps; none for any other line. */
-  replayStateKeysOf?(line: string): readonly string[];
-  /** A stateful control line was kept for replay under `stateKey`, once for each key it holds, as it was taken. */
-  onRemembered?(stateKey: string, line: string): void;
-  afterAcceptance?(): ((line: string, answer: { accept(): void }) => void) | undefined;
-  /** Rewrites a replayed control line (e.g. with a synthetic request_id) for a replacement; none to leave it out. */
-  prepareReplayLine?(line: string): string | undefined;
-  /** Lines that open with this, from the caller or put in, are user messages: each is told as it goes to the program. */
-  readonly userPrefix?: string;
-  /** A user message goes to the program: its text, or as much of it as the relay read before it went on, when known. */
-  onUserLine?(text?: string): Uint8Array | undefined;
+  /** A user message goes to the program: its text, or as much of it as the relay read before it went on. */
+  onUserLine?(text: string): Uint8Array | undefined;
   /** When given, the caller's user messages are held whole and decided as control lines are, such as a typed clear. */
   decideUserLine?(line: string): ControlDecision;
   /**

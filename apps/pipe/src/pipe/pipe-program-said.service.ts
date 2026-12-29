@@ -23,13 +23,10 @@ interface ProgramSaid extends Pick<ModeSaidBuffer, "take"> {
   restart(): void;
 }
 
-function createProgramSaid(options: {
-  readonly initialSessionId: string | undefined;
-  readonly onWorkChanged: (() => void) | undefined;
-}): ProgramSaid {
+function createProgramSaid(onWorkChanged: (() => void) | undefined): ProgramSaid {
   const mode = createModeSaidBuffer();
   const work = createRunningWork();
-  let learnedSessionId = options.initialSessionId;
+  let learnedSessionId: string | undefined;
   let sessionIdSaid: string | undefined;
   let priorSessionIds = new Set<string>();
   const forgetSession = (): void => {
@@ -56,7 +53,7 @@ function createProgramSaid(options: {
     },
     noteWork: (line: string): void => {
       if (work.note(line)) {
-        options.onWorkChanged?.();
+        onWorkChanged?.();
       }
     },
     take: mode.take,

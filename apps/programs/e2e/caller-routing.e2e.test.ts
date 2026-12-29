@@ -131,30 +131,6 @@ async function forgeReceipt(daemon: Parameters<typeof snapshot>[0], id: string):
 }
 
 test(
-  "a caller action colliding with a bare tool name cannot be compiled into a seat action",
-  async () => {
-    await using resources = new AsyncDisposableStack();
-    const { daemon } = await isolated(resources);
-    const { home } = daemon.place;
-    const path = `${home}/collision.ts`;
-    const ambiguous = `
-import { cap, callerAction, on, program, stop } from "@seatd/program";
-const tool=cap.program("tool",{io:"jsonl",cwd:${JSON.stringify(home)},
-  cmd:${JSON.stringify([process.execPath, peer, home, "none"])},
-  actions:{measure:{input:{},outcomes:{Measured:{}}}}});
-const read=callerAction("measure",{});
-export default program({name:"collision",caps:[tool],effects:{measure:{input:{},outcomes:{Reviewed:{}}}},
-  rules:[on({when:"program.started",requests:[read]},()=>read({})),
-    on({when:"Reviewed",requests:[tool.actions.measure]},()=>tool.actions.measure({})),
-    on({when:"Measured",stops:["success"]},()=>stop("success"))]});`;
-    await Bun.write(path, ambiguous);
-    await expect(buildProgram(path)).rejects.toThrow("conflicts with a capability");
-    expect(await applications(home, "measure")).toHaveLength(0);
-  },
-  LIMIT_MS,
-);
-
-test(
   "a mixed run delivers only caller requests, keeps a claimed request across restart and rejects forged seat receipts",
   async () => {
     await using resources = new AsyncDisposableStack();

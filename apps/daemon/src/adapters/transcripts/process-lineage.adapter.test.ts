@@ -9,14 +9,14 @@ import type {
   Membership,
 } from "@seatd/host/containment-membership.port";
 import { createProcessFactsMemory, type ProcessFactsMemory } from "@seatd/host/process-facts.memory";
-import { parseProcessStart } from "@seatd/host/process-start";
+import type { SeatProcessLineage } from "#features/seats/seat-process-inspection.port.ts";
+import { sleepingFact } from "./_sleeping-process.ts";
 import { createProcessObserver, type ProcessOwner } from "./process-observation.adapter.ts";
-import type { ProcessLineage } from "./process-observation.types.ts";
 
 /*
  * One member's walk up its parents to the seat's leader, over a scripted process table and scope: `descendant` and
  * `outside` are proofs, `unresolved` leaves the answer to the scope, and a membership the host cannot tell makes the
- * walk unknown, never outside (.dev/plans/macos-support, milestone 03).
+ * walk unknown, never outside.
  */
 
 const SCOPE = "seatd-spawn-lineage-0001.scope";
@@ -34,7 +34,7 @@ interface World {
   lineageOf(
     member: number,
     asked?: { readonly owner?: ProcessOwner; readonly procStart?: string },
-  ): ProcessLineage;
+  ): SeatProcessLineage;
 }
 
 function startOf(pid: number): string {
@@ -56,32 +56,14 @@ function world(
     [GRANDCHILD, CHILD],
     [STRANGER, INIT],
   ] as const) {
-    const start = parseProcessStart(startOf(pid));
-    if (start === undefined) {
-      throw new Error(`no start for ${pid}`);
-    }
-    facts.put({
-      pid,
-      start,
-      parent,
-      group: pid,
-      terminal: 0,
-      foregroundGroup: 0,
-      isSessionLeader: false,
-      run: "sleeping",
-      cpuTicks: 0,
-      command: "p",
-    });
+    facts.put(sleepingFact(pid, { parent, start: FIRST_START + pid }));
   }
   membership.place(SCOPE, [LEADER, CHILD, GRANDCHILD]);
   const observer = createProcessObserver({ facts, membership: edge(membership) });
   return {
     facts,
     membership,
-    lineageOf: (member: number, asked = {}): ProcessLineage => {
-      if (observer.lineage === undefined) {
-        throw new Error("the observer walks no lineage");
-      }
+    lineageOf: (member: number, asked = {}): SeatProcessLineage => {
       const owner = asked.owner ?? { pid: LEADER, scope: SCOPE };
       return observer.lineage(owner, { pid: member, procStart: asked.procStart ?? startOf(member) });
     },

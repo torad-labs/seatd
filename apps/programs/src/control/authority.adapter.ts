@@ -59,36 +59,26 @@ interface OwnerMatch {
   accepts(token: string): boolean;
 }
 
-async function authenticate(root: string, proof: Credential, matches?: OwnerMatch): Promise<Principal> {
+async function authenticate(root: string, proof: Credential, matches: OwnerMatch): Promise<Principal> {
   if (typeof proof.token !== "string" || proof.token.length === 0) {
     throw new Error("credential required");
   }
-  if (proof.role === undefined && matches !== undefined) {
+  if (proof.role === undefined) {
     if (matches.accepts(proof.token)) {
       return { kind: "host" };
     }
     return episode(root, proof.token);
   }
-  let path = `${root}/host.token`;
-  if (proof.role !== undefined) {
-    path = rolePath(root, proof.role);
-  }
-  const expected = (await Bun.file(path).text()).trim();
+  const expected = (await Bun.file(rolePath(root, proof.role)).text()).trim();
   if (expected !== proof.token) {
-    if (proof.role !== undefined) {
-      throw new Error("role credential refused");
-    }
-    return episode(root, proof.token);
+    throw new Error("role credential refused");
   }
   const live = await createSeatdClient({ socketPath: daemonAddress(root), token: proof.token });
   if (!live.ok) {
     throw new Error("daemon rejected workflow credential");
   }
   live.value.close();
-  if (proof.role !== undefined) {
-    return { kind: "role", role: proof.role };
-  }
-  return { kind: "host" };
+  return { kind: "role", role: proof.role };
 }
 
 async function episode(root: string, token: string): Promise<Principal> {
@@ -113,18 +103,6 @@ async function lifecycleCaller(root: string, token: string): Promise<void> {
   }
 }
 
-class WorkflowRealmError extends Error {
-  readonly realmRefusal: RealmRefusal;
-
-  constructor(refusal: RealmRefusal) {
-    super(
-      `Workflow control requires an unscoped caller and a daemon supporting peer checks (${refusal.heldRealm} lacks ${refusal.requiredMode} on ${refusal.target}; ${refusal.howToGrant})`,
-    );
-    this.name = "WorkflowRealmError";
-    this.realmRefusal = refusal;
-  }
-}
-
 /** A coordinator credential authenticates the lookup, not the caller on seatd.sock. */
 async function requireWorkflowPeer(root: string, peer: ControlPeer): Promise<OwnerMatch> {
   const token = (await Bun.file(`${root}/host.token`).text()).trim();
@@ -144,7 +122,9 @@ async function requireWorkflowPeer(root: string, peer: ControlPeer): Promise<Own
       if (decision.ok && decision.value.realmRefusal !== undefined) {
         refusal = decision.value.realmRefusal;
       }
-      throw new WorkflowRealmError(refusal);
+      throw new Error(
+        `Workflow control requires an unscoped caller and a daemon supporting peer checks (${refusal.heldRealm} lacks ${refusal.requiredMode} on ${refusal.target}; ${refusal.howToGrant})`,
+      );
     }
     // Bound to one exchange only. The host-only peer lookup validated this exact
     // credential. A different token still needs its own live episode lookup.
@@ -154,5 +134,5 @@ async function requireWorkflowPeer(root: string, peer: ControlPeer): Promise<Own
   }
 }
 
-export type { Credential, OwnerMatch, Principal };
-export { authenticate, credential, lifecycleCaller, requireWorkflowPeer, WorkflowRealmError };
+export type { OwnerMatch };
+export { authenticate, credential, lifecycleCaller, requireWorkflowPeer };

@@ -10,8 +10,9 @@ import {
   THIRD_PROMPT,
   URGENT,
 } from "./_acp-held-order-scene.ts";
-import { END_TURN, promptsOf, type ReadScene } from "./_acp-steer-read-scene.ts";
+import { END_TURN, type ReadScene } from "./_acp-steer-read-scene.ts";
 import { shownOf } from "./_acp-steer-read-shown.ts";
+import { promptCalls } from "./_acp-steer-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
 
 /*
@@ -30,7 +31,7 @@ async function typeForLater(scene: ReadScene): Promise<void> {
 async function reopening(...then: readonly ((scene: ReadScene) => Promise<void>)[]): Promise<Reopening> {
   const { scene, first } = await holdingUnread(2);
   await scene.control("stop-1", { subtype: "interrupt" });
-  await waitUntil(() => promptsOf(first.agy).length === THIRD_PROMPT, "u-2 given again");
+  await waitUntil(() => promptCalls(first.agy).length === THIRD_PROMPT, "u-2 given again");
   const opening = await exited(scene, first);
   for (const act of then) {
     await act(scene);
@@ -47,14 +48,14 @@ async function pastStopped(): Promise<Reopening> {
   await scene.control("stop-1", { subtype: "interrupt" });
   await choosePlan(scene);
   opening.hold.release();
-  await waitUntil(() => promptsOf(opening.next.agy).length === 1, "u-2 given again");
+  await waitUntil(() => promptCalls(opening.next.agy).length === 1, "u-2 given again");
   return opening;
 }
 
 /** `agy` finishes its first prompt, then `u-3`'s, which goes last, and Desktop's input closes. */
 async function finishBoth({ scene, next }: Reopening): Promise<void> {
   next.finish(1, END_TURN);
-  await waitUntil(() => promptsOf(next.agy).length === 2, "u-3 given to agy");
+  await waitUntil(() => promptCalls(next.agy).length === 2, "u-3 given to agy");
   next.finish(2, END_TURN);
   await scene.end();
 }

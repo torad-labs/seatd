@@ -47,4 +47,5 @@ function historyBlock(block: JsonRecord, save: Save): JsonRecord {
   return block;
 }
 
+export type { Save };
 export { historyBlock };

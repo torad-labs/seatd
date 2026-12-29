@@ -1,13 +1,13 @@
 import { afterAll, describe, expect, test } from "@seatd/host/_linux-tests";
 import { testsOn } from "@seatd/host/_platform-tests";
 import { removeScratch, scratchProgram } from "@seatd/host/linux/_scratch-program";
+import { createMemoryLogger, type MemoryLogger } from "@seatd/host/logger.memory";
 import {
   type ManagerState,
   type UserManagerWorld,
   userManagerContract,
 } from "#features/daemon/user-manager.contract.ts";
 import type { UserManager } from "#features/daemon/user-manager.port.ts";
-import { createMemoryLogger, type MemoryLogger } from "#kernel/logger.memory.ts";
 import { createUserManagerSystemd } from "./user-manager.adapter.ts";
 
 /*

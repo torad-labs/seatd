@@ -1,37 +1,12 @@
 import { describe, expect, test } from "bun:test";
-import { type BridgeWorld, bridgeWorld, enterText, typedPiecesOf } from "./_turn-bridge-world.ts";
+import { LONG_TEXT, pastedPieces } from "#features/submit/_turn-entry-enter.ts";
+import { bridgeWorld, enterText, typedPiecesOf } from "./_turn-bridge-world.ts";
 
 // The terminal adapter over a real seat service and screen, with a program in the seat's terminal that behaves like
 // Claude Code's prompt box (_claude-box-program.ts). Each test types nothing but what the adapter decides to.
 
-const LINE_COUNT = 30;
-const LINE_WIDTH = 99;
 const FOLD_CHARS = 800;
 const FOLD_NEWLINES = 2;
-const ALPHABET_SIZE = 26;
-const FIRST_LETTER = 97;
-const STRIDE = 7;
-const OFFSET = 3;
-
-function lineOf(index: number): string {
-  const label = `line ${index + 1} `;
-  const filler = Array.from({ length: LINE_WIDTH - label.length }, (_, at) =>
-    String.fromCharCode(FIRST_LETTER + ((index * STRIDE + at * at + OFFSET) % ALPHABET_SIZE)),
-  );
-  return `${label}${filler.join("")}`;
-}
-
-/** A 3,000-character message of 30 lines. */
-const LONG_TEXT = Array.from({ length: LINE_COUNT }, (_, index) => lineOf(index)).join("\n");
-
-function pasted(world: BridgeWorld): string[] {
-  const start = "\u001b[200~";
-  const end = "\u001b[201~";
-  return world.program
-    .received()
-    .filter((keys) => keys.startsWith(start))
-    .map((keys) => keys.slice(start.length, -end.length));
-}
 
 describe("an empty box takes a whole message", () => {
   test("a message goes in as pastes under the fold rule and one Enter, under a named top rule and past a mode prefix alike", async () => {
@@ -61,7 +36,7 @@ describe("an empty box takes a whole message", () => {
 
       expect(sentAtTyping, label).toBe(0);
       expect(answer, label).toEqual({ kind: "entered", isSeatIdle: true });
-      const pieces = pasted(world);
+      const pieces = pastedPieces(world.program.received());
       expect(pieces.join(""), label).toBe(text);
       expect(Math.max(...pieces.map((piece) => piece.length)), label).toBeLessThanOrEqual(FOLD_CHARS);
       expect(Math.max(...pieces.map((piece) => piece.split("\n").length - 1)), label).toBeLessThanOrEqual(

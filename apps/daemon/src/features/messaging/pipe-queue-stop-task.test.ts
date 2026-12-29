@@ -4,7 +4,7 @@ import { queueWorld } from "./_turn-queue-world.ts";
 import type { PipeTaskStop } from "./pipe-session.port.ts";
 
 /*
- * Stopping one background task from the inbox (34-seat-inbox.md section 14): the program is asked, its answer is the
+ * Stopping one background task from the inbox: the program is asked, its answer is the
  * action's, and neither the running turn nor what waits behind it is touched.
  */
 

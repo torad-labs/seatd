@@ -5,12 +5,12 @@ import {
   type ConfinementAvailability,
   type ConfinementBackend,
   type ConfinementLaunchSpec,
-  isPathWithin,
-  normalizeAbsolutePath,
   validateConfinementSpec,
 } from "../confinement.port.ts";
-import { BROKER_FD_VARIABLE } from "../scope-variables.ts";
-import { createDarwinBrokerPair, type DarwinBrokerPair } from "./broker-channel.adapter.ts";
+import { assertDisjoint, buildSafeEnv, shellQuote } from "../confinement-launch.ts";
+import type { BrokerPair } from "../posix/broker-channel.ts";
+import { spawnWithBroker } from "../posix/confined-spawn.ts";
+import { createDarwinBrokerPair } from "./broker-channel.adapter.ts";
 import { expandPathVariants } from "./confinement-paths.adapter.ts";
 import { trackDarwinProcessTree } from "./process-tree.adapter.ts";
 import { buildSeatbeltProfile } from "./seatbelt-profile.ts";
@@ -23,34 +23,7 @@ interface DarwinConfinementOptions {
 const DEFAULT_SANDBOX_EXEC = "/usr/bin/sandbox-exec";
 const DARWIN_PERL = "/usr/bin/perl";
 const SETPGID_EXEC = "use POSIX qw(setpgid); setpgid(0, 0); exec { $ARGV[0] } @ARGV or exit 127;";
-const DEFAULT_PATH = "/usr/local/bin:/usr/bin:/bin";
 const PREFLIGHT_TIMEOUT_MS = 5000;
-
-function buildSafeEnv(
-  spec: ConfinementLaunchSpec,
-  options: { readonly workspace: string; readonly scratchDir: string; readonly shouldAttachBroker: boolean },
-): Record<string, string> {
-  const entries: [string, string][] = [
-    ["PATH", DEFAULT_PATH],
-    ["HOME", options.workspace],
-    ["TMPDIR", options.scratchDir],
-  ];
-  if (spec.env !== undefined) {
-    for (const [key, value] of Object.entries(spec.env)) {
-      if (key !== BROKER_FD_VARIABLE) {
-        entries.push([key, value]);
-      }
-    }
-  }
-  if (options.shouldAttachBroker) {
-    entries.push([BROKER_FD_VARIABLE, "3"]);
-  }
-  return Object.fromEntries(entries);
-}
-
-function shellQuote(value: string): string {
-  return `'${value.replaceAll("'", "'\\''")}'`;
-}
 
 async function probeSandboxExec(binary: string): Promise<boolean> {
   const probeDir = mkdtempSync("/tmp/seatd-k3-preflight-");
@@ -77,23 +50,9 @@ async function probeSandboxExec(binary: string): Promise<boolean> {
   }
 }
 
-function assertDisjoint(path: string, label: string, denied: readonly string[]): void {
-  for (const blocked of denied) {
-    if (isPathWithin(path, blocked) || isPathWithin(blocked, path)) {
-      throw new Error(`confinement_invalid_spec: resolved ${label} overlaps denied path ${blocked}`);
-    }
-  }
-}
-
-/** Where a launch keeps its temporary files: the folder its caller named, or one of its own. */
-interface Scratch {
-  readonly path: string;
-  readonly isOwned: boolean;
-}
-
 function resolveDarwinPaths(
   spec: ConfinementLaunchSpec,
-  scratch: Scratch,
+  scratchPath: string,
 ): {
   readonly workspace: string;
   readonly scratchDir: string;
@@ -108,15 +67,9 @@ function resolveDarwinPaths(
   }
   const resolvedWorkspace = realpathSync(workspace);
   const expandedDenied = expandPathVariants(denied);
-  assertDisjoint(resolvedWorkspace, "workspace", expandedDenied);
-  if (!existsSync(scratch.path)) {
-    mkdirSync(scratch.path, { recursive: true });
-  }
-  const resolvedScratch = realpathSync(scratch.path);
-  if (resolvedScratch === "/" || (!scratch.isOwned && isPathWithin(resolvedScratch, resolvedWorkspace))) {
-    throw new Error("confinement_invalid_spec: scratchDir must be a non-root path outside workspace");
-  }
-  assertDisjoint(resolvedScratch, "scratchDir", expandedDenied);
+  assertDisjoint({ path: resolvedWorkspace, label: "workspace" }, expandedDenied);
+  const resolvedScratch = realpathSync(scratchPath);
+  assertDisjoint({ path: resolvedScratch, label: "scratchDir" }, expandedDenied);
   return {
     workspace: resolvedWorkspace,
     scratchDir: resolvedScratch,
@@ -124,46 +77,15 @@ function resolveDarwinPaths(
   };
 }
 
-function spawnSandbox(
-  cmd: readonly string[],
-  options: {
-    readonly workspace: string;
-    readonly env: Readonly<Record<string, string>>;
-    readonly timeoutMs: number | undefined;
-    readonly input: string | undefined;
-    readonly brokerPair: DarwinBrokerPair | undefined;
-  },
-): Bun.Subprocess<Blob | "ignore", "pipe", "pipe"> {
-  const common = {
-    cwd: options.workspace,
-    env: options.env,
-    ...(options.timeoutMs !== undefined && { timeout: options.timeoutMs, killSignal: "SIGKILL" as const }),
-  };
-  if (options.input !== undefined) {
-    return Bun.spawn([...cmd], {
-      ...common,
-      stdin: new Blob([options.input]),
-      stdout: "pipe",
-      stderr: "pipe",
-    });
-  }
-  let stdio: ["ignore", "pipe", "pipe"] | ["ignore", "pipe", "pipe", number] = ["ignore", "pipe", "pipe"];
-  if (options.brokerPair !== undefined) {
-    stdio = ["ignore", "pipe", "pipe", options.brokerPair.childFd];
-  }
-  return Bun.spawn([...cmd], { ...common, stdio });
-}
-
-function launchInScratch(binary: string, spec: ConfinementLaunchSpec, scratch: Scratch): ConfinedProcess {
-  const { workspace, scratchDir, denied } = resolveDarwinPaths(spec, scratch);
+function launchInScratch(
+  spec: ConfinementLaunchSpec,
+  options: { readonly binary: string; readonly scratchPath: string },
+): ConfinedProcess {
+  const { workspace, scratchDir, denied } = resolveDarwinPaths(spec, options.scratchPath);
   const profile = buildSeatbeltProfile({ writableDirs: [workspace, scratchDir], deniedPaths: denied });
-  const shouldAttachBroker = spec.shouldAttachBroker === true;
-  if (shouldAttachBroker && spec.stdin !== undefined) {
-    throw new Error("Choose either broker messaging or plain input");
-  }
-  const env = buildSafeEnv(spec, { workspace, scratchDir, shouldAttachBroker });
-  let brokerPair: DarwinBrokerPair | undefined;
-  if (shouldAttachBroker) {
+  const env = buildSafeEnv(spec, { workspace, tmpDir: scratchDir });
+  let brokerPair: BrokerPair | undefined;
+  if (spec.shouldAttachBroker === true) {
     brokerPair = createDarwinBrokerPair();
   }
   const hasOwnProcessGroup = existsSync(DARWIN_PERL);
@@ -172,10 +94,10 @@ function launchInScratch(binary: string, spec: ConfinementLaunchSpec, scratch: S
   if (hasOwnProcessGroup) {
     innerCmd = [DARWIN_PERL, "-e", SETPGID_EXEC, "--", ...innerCmd];
   }
-  const launchCmd = [binary, "-p", profile, ...innerCmd];
-  let child: ReturnType<typeof spawnSandbox>;
+  const launchCmd = [options.binary, "-p", profile, ...innerCmd];
+  let child: ReturnType<typeof spawnWithBroker>;
   try {
-    child = spawnSandbox(launchCmd, {
+    child = spawnWithBroker(launchCmd, {
       workspace,
       env,
       timeoutMs: spec.timeoutMs,
@@ -198,9 +120,7 @@ function launchInScratch(binary: string, spec: ConfinementLaunchSpec, scratch: S
     exited: child.exited.finally(() => {
       brokerPair?.channel.close();
       tracker.killAll();
-      if (scratch.isOwned) {
-        rmSync(scratch.path, { recursive: true, force: true });
-      }
+      rmSync(options.scratchPath, { recursive: true, force: true });
     }),
     kill(): void {
       brokerPair?.channel.close();
@@ -212,16 +132,13 @@ function launchInScratch(binary: string, spec: ConfinementLaunchSpec, scratch: S
   };
 }
 
-/** Launches in the scratch folder the caller named, or in one of its own, which goes when the launch fails or ends. */
+/** Launches with a scratch folder of its own, which goes when the launch fails or ends. */
 function launchDarwinConfined(binary: string, spec: ConfinementLaunchSpec): ConfinedProcess {
-  if (spec.scratchDir !== undefined) {
-    return launchInScratch(binary, spec, { path: normalizeAbsolutePath(spec.scratchDir), isOwned: false });
-  }
-  const path = mkdtempSync("/tmp/seatd-k3-scratch-");
+  const scratchPath = mkdtempSync("/tmp/seatd-k3-scratch-");
   try {
-    return launchInScratch(binary, spec, { path, isOwned: true });
+    return launchInScratch(spec, { binary, scratchPath });
   } catch (error) {
-    rmSync(path, { recursive: true, force: true });
+    rmSync(scratchPath, { recursive: true, force: true });
     throw error;
   }
 }
@@ -261,5 +178,4 @@ function createDarwinConfinement(options: DarwinConfinementOptions = {}): Confin
   };
 }
 
-export type { DarwinConfinementOptions };
 export { createDarwinConfinement };

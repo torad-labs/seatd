@@ -2,9 +2,8 @@ import manifest from "../../package.json" with { type: "json" };
 import type { JsonRecord } from "./acp.types.ts";
 
 /*
- * Who the bridge says it is when it opens an agent (`agy`'s and Codex `app-server`'s `initialize`): its own program
- * name and the version it was built from, never a client it is not (doc 37 §7.1). The name is one source constant
- * until the build defines it, so a public build can say its own name (doc 37 §3).
+ * Who the bridge says it is in the `initialize` of an ACP agent or of Codex `app-server`: its own program name and the
+ * version it was built from, never a client it is not.
  */
 
 /** The program the agent is talking to. */

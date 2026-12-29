@@ -1,15 +1,14 @@
+import { createManualClock } from "@seatd/host/manual-clock.memory";
 import { hostPidDomain } from "#adapters/transcripts/_message-channel-files.ts";
 import { claudeRecordedStartOf, processScopeFixture } from "#adapters/transcripts/_process-scope-fixtures.ts";
 import { writeFile } from "#adapters/transcripts/_transcript-locator-fixtures.ts";
-import { createTranscriptAdapter } from "#adapters/transcripts/transcript.adapter.ts";
+import type { createTranscriptAdapter } from "#adapters/transcripts/transcript.adapter.ts";
 import { builtInProfileOf } from "#features/harnesses/configured-profile.policy.ts";
-import type { HarnessProfile, TranscriptLayout } from "#features/harnesses/harness.types.ts";
+import type { HarnessProfile } from "#features/harnesses/harness.types.ts";
 import { createPipeInputs, type PipeInputs } from "#features/seats/seat-pipe-input.service.ts";
-import { createSessionBindingRepositoryMemory } from "#features/sessions/session-binding.repository.memory.ts";
-import { createManualClock } from "#kernel/manual-clock.memory.ts";
+import { episodeIdOf } from "#kernel/episode-id.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
-import { claudeStartForms } from "./_message-channel-fixtures.ts";
-import { episodeId } from "./_seats-fixtures.ts";
+import { layoutFor, sessionsFor } from "./_message-channel-fixtures.ts";
 import { createMessageChannels } from "./message-channels.ts";
 
 /*
@@ -19,20 +18,13 @@ import { createMessageChannels } from "./message-channels.ts";
 
 const STARTED_AT_MS = 1000;
 /** The session the seat's process runs. */
-const SESSION = episodeId(1);
+const SESSION = episodeIdOf(1);
+/** A message the research seat sends to the session the seat's process runs. */
+const HELLO = { text: "research: hello", session: SESSION } as const;
 /** Past the wait a new daemon keeps before its first native reservation. */
 const COLD_START_ADVANCE_MS = 60_000;
 const TOKEN_DIGITS = 64;
 const SEAT_TOKEN = "a".repeat(TOKEN_DIGITS);
-
-function layoutFor(home: string): TranscriptLayout {
-  return {
-    format: "processRecords",
-    recordsDir: `${home}/.claude/sessions`,
-    projectsDir: `${home}/.claude/projects`,
-    procStartForms: claudeStartForms(),
-  };
-}
 
 interface BridgeScene {
   readonly seat: SeatName;
@@ -75,15 +67,7 @@ function buildBridgeScene(options: {
       }
     },
   });
-  const sessions = createTranscriptAdapter({
-    homeDir: options.home,
-    processObserver: scope.observer,
-    sessionBindings: createSessionBindingRepositoryMemory(),
-    getDeclaration: () => ({ provider: "claude", workDir: options.home }),
-    layoutOf: () => layoutFor(options.home),
-    getProcess: () => owner,
-    listSeatProcesses: () => [],
-  });
+  const sessions = sessionsFor(options.home, owner, scope.observer);
   const channels = createMessageChannels({
     clock,
     homeDir: options.home,
@@ -103,4 +87,4 @@ function buildBridgeScene(options: {
 }
 
 export type { BridgeScene };
-export { buildBridgeScene, COLD_START_ADVANCE_MS, SEAT_TOKEN, SESSION, TOKEN_DIGITS };
+export { buildBridgeScene, COLD_START_ADVANCE_MS, HELLO, SEAT_TOKEN, SESSION, TOKEN_DIGITS };

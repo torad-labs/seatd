@@ -6,9 +6,9 @@ import type { TerminalWaitObservation } from "./terminal-wait.port.ts";
 
 /*
  * What every TerminalEvidence promises (.dev/plans/macos-support, milestone 06), stated once and run against each
- * implementation: the memory one everywhere, Linux's on Linux. A world launches programs on terminals of
- * their own through the evidence's bracket, as the holder's launcher does, without the suite knowing how. Every
- * observation a test asks is timed, and each test holds all of them to the budget, whatever its program does.
+ * implementation: today Linux's, on Linux. A world launches programs on terminals of their own through the evidence's
+ * bracket, as the holder's launcher does, without the suite knowing how. Every observation a test asks is timed, and
+ * each test holds all of them to the budget, whatever its program does.
  */
 
 /** An observation's budget, and what a loaded host's timers may add to it. */

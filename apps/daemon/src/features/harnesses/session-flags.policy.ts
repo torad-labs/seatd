@@ -117,22 +117,18 @@ function declaredSessionIn(args: readonly string[], flags: SessionFlags): string
 /** Where a session id goes in a pin or resume template. */
 const SESSION_PLACEHOLDER = "{session}";
 
-/** A resume with no session id to continue, for a harness that only offers a picker then (docs/cli-reference.md §3.3). */
+/** A resume with no session id to continue, for a harness that only offers a picker then (docs/cli-reference.md). */
 const PICKER_ONLY_RESUME = "picker-only resume is not automatable";
 
-/** How a harness resumes: the argv with an id, and the argv without one. */
-interface ResumeTemplates {
+/**
+ * A harness's session rules as exact flags, the ones Codex and every configured profile use
+ * (docs/harness-profiles.md).
+ */
+interface SessionFlags {
   /** Added to the options for a resume with an id, `{session}` replaced by it. Undefined: the harness never resumes. */
   readonly resume: readonly string[] | undefined;
   /** Added to the options for a resume with no id. Undefined: such a resume is refused as picker-only. */
   readonly continueArgs: readonly string[] | undefined;
-}
-
-/**
- * A harness's session rules as exact flags, the ones Codex and every configured profile use
- * (docs/harness-profiles.md section 3.1).
- */
-interface SessionFlags extends ResumeTemplates {
   /** Added to the options of a fresh start whose declared args choose no session, `{session}` a new id. Undefined: never pinned. */
   readonly pin: readonly string[] | undefined;
   /** The flags that name a session in the next argument, unless that starts with `-`, or after `=`. */
@@ -150,7 +146,7 @@ interface SessionFlags extends ResumeTemplates {
  * id is given, else the picker-only refusal. Undefined when it has no `resume`, so it never resumes.
  */
 function resumeFromTemplates(
-  templates: ResumeTemplates,
+  templates: SessionFlags,
 ): ((sessionId: string | undefined) => Result<readonly string[], string>) | undefined {
   const { resume, continueArgs } = templates;
   if (resume === undefined) {
@@ -235,5 +231,5 @@ function sessionsFromFlags(flags: SessionFlags): HarnessSessions {
   };
 }
 
-export type { ResumeTemplates, SessionFlags };
+export type { SessionFlags };
 export { SESSION_PLACEHOLDER, sessionsFromFlags };

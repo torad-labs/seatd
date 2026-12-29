@@ -3,10 +3,10 @@ import { skillIndexOf } from "./acp-skill-index.policy.ts";
 import type { LocalSkillItem } from "./acp-skills.types.ts";
 
 /*
- * Behavior tests for the bounded skill index a new `agy` session carries, ported from Splice's SkillIndexTest:
- * commands and `agy`-served skills stay out, a skill is named by the path its folder lets the index name it by, a
- * long description is cut to one line, and a large library ends with a count of what was left out. Which path a
- * folder gives a skill is in `acp-skill-roots.policy.test.ts`.
+ * Behavior tests for the bounded skill index a new `agy` session carries: commands and `agy`-served skills stay out,
+ * a skill is named by the path its folder lets the index name it by, a long description is cut to one line, and a
+ * large library ends with a count of what was left out. Which path a folder gives a skill is in
+ * `acp-skill-roots.policy.test.ts`.
  */
 
 const HEADER =

@@ -2,10 +2,10 @@ import { fileErrorCause, isMissingFile } from "@seatd/client/root-finder";
 import type { SeatdClient } from "@seatd/client/seatd-client";
 import { err, ok, type Result } from "@seatd/protocol/protocol-result";
 import {
+  HARNESS_PROFILES_CHECK_CAPABILITY,
   type HarnessProfilesCheckResult,
   readHarnessProfilesCheckResult,
 } from "@seatd/protocol/verb-harness-profiles-check";
-import { verbSpecOf } from "@seatd/protocol/verbs";
 import type { Environment } from "../cli/cli-environment.types.ts";
 import type { DoctorCheck } from "../cli/doctor.policy.ts";
 import { judgeProfiles, profilesFilePathIn } from "../cli/doctor-profiles.policy.ts";
@@ -16,8 +16,6 @@ import { failureOf } from "../cli/exit-codes.policy.ts";
  * with its own environment (`harnessProfilesCheck`); with none to ask, the file is read here
  * (`doctor-profiles.policy.ts`), and the line says so.
  */
-
-const PROFILES_CHECK_CAPABILITY: string | undefined = verbSpecOf("harnessProfilesCheck").capability;
 
 function profilesLine(status: DoctorCheck["status"], detail: string): DoctorCheck {
   return { name: "profiles", status, detail };
@@ -51,10 +49,7 @@ function lineOfVerdict(verdict: HarnessProfilesCheckResult): DoctorCheck {
 
 /** The daemon's own verdict on its profiles file, or undefined when this daemon cannot give one. */
 async function daemonProfilesCheck(client: SeatdClient): Promise<DoctorCheck | undefined> {
-  if (
-    PROFILES_CHECK_CAPABILITY === undefined ||
-    !client.hello.capabilities.includes(PROFILES_CHECK_CAPABILITY)
-  ) {
+  if (!client.hasCapability(HARNESS_PROFILES_CHECK_CAPABILITY)) {
     return undefined;
   }
   const answered = await client.call("harnessProfilesCheck", { read: readHarnessProfilesCheckResult });

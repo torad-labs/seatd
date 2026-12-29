@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "@seatd/host/_seated-tests";
-import { awaitAlive, awaitDelivery, awaitSeatGone } from "./_awaits.ts";
+import { awaitAlive, awaitDelivery } from "./_awaits.ts";
 import {
   ACTUATED_OR_TERMINAL,
   appendTo,
@@ -10,7 +10,15 @@ import {
   userTurn,
 } from "./_fleet.ts";
 import { drive, refusalOf, unwrap } from "./_harness.ts";
-import { deliverWork, resultOf, SEAT, seatClientOf, startConfirmingSeat, stopSeat } from "./_seat-done.ts";
+import {
+  deliverWork,
+  resultOf,
+  SEAT,
+  seatClientOf,
+  sendAndConfirm,
+  startConfirmingSeat,
+  stopSeat,
+} from "./_seat-done.ts";
 
 /**
  * The messages around a Done: a retry of an accepted message is answered while the seat closes, a work id stays with
@@ -58,7 +66,7 @@ test(
 
     // Once the run has stopped, the retry still answers the message the run was asked, and queues nothing new.
     asSeat.close();
-    await awaitSeatGone(daemon, SEAT, { what: "the seat ended by its own Done" });
+    await awaitAlive(daemon, SEAT, { isAlive: false });
     const afterStop = unwrap(await daemon.host.sendMessage({ ...message, idempotencyKey: key }));
     expect(afterStop.messageId).toBe(first);
     expect(await resultOf(daemon, { seat: SEAT, episode: receipt.episode })).toMatchObject({
@@ -135,7 +143,7 @@ test(
     const receipt = unwrap(await asSeat.done({ result: "all done" }));
     expect(receipt).toMatchObject({ isRepeated: false, workId: undefined });
     asSeat.close();
-    await awaitSeatGone(daemon, SEAT, { what: "the seat ended by its plain Done" });
+    await awaitAlive(daemon, SEAT, { isAlive: false });
     expect(await resultOf(daemon, { seat: SEAT, episode: receipt.episode })).toMatchObject({
       state: "done",
       result: "all done",
@@ -162,14 +170,12 @@ test(
     ).toBe(taggedFirst);
     expect(await resultOf(daemon, { seat: SEAT })).toMatchObject({ state: "running", workId: "task-1" });
 
-    const untagged = unwrap(
-      await daemon.host.sendMessage({ seat: SEAT, text: "untagged first", idempotencyKey: "untagged-first" }),
-    );
-    await awaitDelivery(daemon, untagged.messageId, { states: ACTUATED_OR_TERMINAL });
-    await appendTo(transcript, userTurn("host: untagged first"));
-    expect((await awaitDelivery(daemon, untagged.messageId, { states: TERMINAL_STATES })).state).toBe(
-      "confirmed",
-    );
+    const untagged = await sendAndConfirm(daemon, {
+      seat: SEAT,
+      text: "untagged first",
+      transcript,
+      idempotencyKey: "untagged-first",
+    });
     expect(
       unwrap(
         await daemon.host.sendMessage({
@@ -179,7 +185,7 @@ test(
           idempotencyKey: "untagged-first",
         }),
       ).messageId,
-    ).toBe(untagged.messageId);
+    ).toBe(untagged);
     const afterRetry = await resultOf(daemon, { seat: SEAT });
     expect(afterRetry).toMatchObject({ state: "running" });
     expect("workId" in afterRetry && afterRetry.workId !== undefined).toBe(false);
@@ -199,7 +205,7 @@ test(
           idempotencyKey: "untagged-first",
         }),
       ).messageId,
-    ).toBe(untagged.messageId);
+    ).toBe(untagged);
   },
   SLOW_TEST_TIMEOUT_MS,
 );
@@ -211,30 +217,18 @@ test(
     const { daemon, transcript, token } = await startConfirmingSeat(world);
     unwrap(await daemon.host.seatRename(SEAT, renamed));
     const key = "send-after-rename";
-    const sent = unwrap(
-      await daemon.host.sendMessage({
-        seat: renamed,
-        text: "hello builder",
-        workId: "task-1",
-        idempotencyKey: key,
-      }),
-    );
-    await awaitDelivery(daemon, sent.messageId, { states: ACTUATED_OR_TERMINAL });
-    await appendTo(transcript, userTurn("host: hello builder"));
-    expect((await awaitDelivery(daemon, sent.messageId, { states: TERMINAL_STATES })).state).toBe(
-      "confirmed",
-    );
+    const message = { seat: renamed, text: "hello builder", workId: "task-1", idempotencyKey: key };
+    const sent = await sendAndConfirm(daemon, { ...message, transcript });
 
     const asSeat = await seatClientOf(world, { daemon, token });
     unwrap(await asSeat.done({ result: "done under new name", workId: "task-1" }));
     asSeat.close();
-    await awaitSeatGone(daemon, renamed, { what: "the renamed seat ended by its own Done" });
+    await awaitAlive(daemon, renamed, { isAlive: false });
 
-    const message = { seat: renamed, text: "hello builder", workId: "task-1", idempotencyKey: key };
-    expect(unwrap(await daemon.host.sendMessage(message)).messageId).toBe(sent.messageId);
+    expect(unwrap(await daemon.host.sendMessage(message)).messageId).toBe(sent);
 
     unwrap(await daemon.host.start({ seat: renamed }));
-    expect(unwrap(await daemon.host.sendMessage(message)).messageId).toBe(sent.messageId);
+    expect(unwrap(await daemon.host.sendMessage(message)).messageId).toBe(sent);
     const nextRun = await resultOf(daemon, { seat: renamed });
     expect(nextRun).toMatchObject({ state: "running", seat: renamed });
     expect("workId" in nextRun && nextRun.workId !== undefined).toBe(false);

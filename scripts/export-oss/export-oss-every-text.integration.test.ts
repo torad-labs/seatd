@@ -1,7 +1,7 @@
 import { expect, setDefaultTimeout, test } from "bun:test";
 import { TEST_TIMEOUT_MS } from "../test-timeout.ts";
 import { awsKey } from "./_export-oss-key.ts";
-import { committedLink, exportOf, isWithoutGitleaks, redactedAs } from "./_export-oss-rig.ts";
+import { committedLink, exportOf, redactedAs } from "./_export-oss-rig.ts";
 
 /**
  * That gitleaks reads every text the export publishes, whatever the file is called and whatever its first bytes are.
@@ -73,10 +73,9 @@ function credentialHitsOf(hits: readonly string[]): string[] {
   return hits.filter((hit) => hit.startsWith("gitleaks:")).sort();
 }
 
-/** What the export must report for `paths`: each one, or nothing with the stand-in gitleaks, which finds nothing. */
+/** What the export must report for `paths`: each one. */
 function expectedFor(paths: readonly string[]): string[] {
-  const found = paths.map((path) => `gitleaks:aws-access-token\t${redactedAs("credential", path)}`).sort();
-  return [found, []][Number(isWithoutGitleaks)] ?? found;
+  return paths.map((path) => `gitleaks:aws-access-token\t${redactedAs("credential", path)}`).sort();
 }
 
 test("credentials survive ignored file names, binary signatures and symlink targets in the same export", async () => {
@@ -126,8 +125,7 @@ test("reads a file under its own name for the rules of its kind, whatever folder
   ]);
   const result = await exportOf(tracked);
   const hits = result.hits.filter((hit) => hit.startsWith("gitleaks:kubernetes-secret-yaml"));
-  const found = paths.map((path) => `gitleaks:kubernetes-secret-yaml\t${redactedAs("credential", path)}`);
-  const expected = [found, []][Number(isWithoutGitleaks)] ?? found;
+  const expected = paths.map((path) => `gitleaks:kubernetes-secret-yaml\t${redactedAs("credential", path)}`);
   expect(new Set(hits)).toEqual(new Set(expected));
   expect(result.printed).not.toContain(vendored);
   expect(result.printed).not.toContain(marked);

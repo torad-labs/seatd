@@ -1,4 +1,5 @@
 import { err, ok, type Result } from "@seatd/protocol/protocol-result";
+import type { Environment } from "@seatd/protocol/variable-names";
 import { environmentFiles, ROOTS } from "./root-environment.adapter.ts";
 
 /*
@@ -39,8 +40,6 @@ const ASSIGNMENT = /"(?<quoted>(?:[^"\\]|\\.)*)"|(?<bare>[^\s"]+)/gu;
 /** A backslash escape inside a quoted assignment. */
 const ESCAPED = /\\(?<character>.)/gu;
 
-type Env = Readonly<Record<string, string | undefined>>;
-
 /** A unit as the manager answered: running, not running in the state it named, or the manager could not be asked. */
 type UnitState =
   | { readonly kind: "active" }
@@ -50,7 +49,7 @@ type UnitState =
 /** One systemctl run's output and how it ended. */
 async function systemctl(
   program: string,
-  input: { readonly words: readonly string[]; readonly env: Env; readonly timeoutMs?: number },
+  input: { readonly words: readonly string[]; readonly env: Environment; readonly timeoutMs?: number },
 ): Promise<{ readonly exitCode: number; readonly stdout: string; readonly stderr: string }> {
   const child = Bun.spawn([program, "--user", ...input.words], {
     env: { ...input.env },
@@ -78,7 +77,7 @@ function saidOf(run: { readonly exitCode: number; readonly stderr: string }): st
 /** The folders systemctl is looked for in: those named, else the PATH's and then where distributions put it. */
 function systemctlFolders(input: {
   readonly named?: readonly string[] | undefined;
-  readonly env: Env;
+  readonly env: Environment;
 }): readonly string[] {
   if (input.named !== undefined) {
     return input.named;
@@ -99,7 +98,7 @@ function systemctlIn(folders: readonly string[]): string | undefined {
  */
 async function unitState(
   program: string,
-  input: { readonly unit: string; readonly env: Env },
+  input: { readonly unit: string; readonly env: Environment },
 ): Promise<UnitState> {
   const run = await systemctl(program, { words: ["is-active", input.unit], env: input.env });
   const state = run.stdout.split("\n")[0] ?? "";
@@ -115,7 +114,7 @@ async function unitState(
 /** The program `unit` starts, as its ExecStart names it, or undefined when that cannot be read. */
 async function unitProgram(
   program: string,
-  input: { readonly unit: string; readonly env: Env },
+  input: { readonly unit: string; readonly env: Environment },
 ): Promise<string | undefined> {
   const run = await systemctl(program, {
     words: ["show", input.unit, "--property=ExecStart", "--value"],
@@ -130,8 +129,8 @@ async function unitProgram(
 /** Keep each source separate: the newest database at any named root decides, not just the last assignment. */
 async function unitEnvironments(
   program: string,
-  input: { readonly unit: string; readonly env: Env },
-): Promise<readonly Result<Env, string>[]> {
+  input: { readonly unit: string; readonly env: Environment },
+): Promise<readonly Result<Environment, string>[]> {
   const { env, unit } = input;
   const [run, userEnvironment, list, unset] = await Promise.all([
     systemctl(program, { words: ["show", unit, "--property=Environment", "--value"], env }),
@@ -140,7 +139,7 @@ async function unitEnvironments(
     systemctl(program, { words: ["show", unit, "--property=UnsetEnvironment", "--value"], env }),
   ]);
   const unknown = err("the user manager could not report the daemon environment");
-  const sources: Result<Env, string>[] = [];
+  const sources: Result<Environment, string>[] = [];
   for (const property of [userEnvironment, run]) {
     if (property.exitCode === 0) {
       sources.push(ok(assignments(property.stdout)));
@@ -163,7 +162,7 @@ async function unitEnvironments(
 }
 
 /** UnsetEnvironment is applied last, by name or by an exact NAME=value match. */
-function removals(sources: readonly Env[], text: string): Env {
+function removals(sources: readonly Environment[], text: string): Environment {
   const unset = new Set(wordsOf(text));
   const removed: Record<string, undefined> = {};
   for (const name of ROOTS) {
@@ -183,7 +182,7 @@ function wordsOf(text: string): readonly string[] {
 }
 
 /** The manager exposes the same Environment property as a unit, without show-environment's shell quoting. */
-function assignments(text: string): Env {
+function assignments(text: string): Environment {
   const variables: Record<string, string> = {};
   for (const assignment of wordsOf(text)) {
     const equals = assignment.indexOf("=");
@@ -198,7 +197,7 @@ function assignments(text: string): Env {
 /** Restarts `unit`; undefined when it restarted, else what systemctl said. */
 async function restartUnit(
   program: string,
-  input: { readonly unit: string; readonly env: Env },
+  input: { readonly unit: string; readonly env: Environment },
 ): Promise<string | undefined> {
   const run = await systemctl(program, { words: ["restart", input.unit], env: input.env });
   if (run.exitCode === 0) {
@@ -213,7 +212,7 @@ async function restartUnit(
  */
 async function isUnitInstalled(
   program: string,
-  input: { readonly unit: string; readonly env: Env },
+  input: { readonly unit: string; readonly env: Environment },
 ): Promise<boolean | undefined> {
   const run = await systemctl(program, {
     words: ["show", input.unit, "--property=LoadState", "--value"],

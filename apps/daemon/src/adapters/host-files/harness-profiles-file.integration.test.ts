@@ -1,6 +1,8 @@
-import { afterAll, describe, expect, test } from "bun:test";
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { type AbsolutePath, parseAbsolutePath } from "#kernel/absolute-path.ts";
+import { describe, expect, test } from "bun:test";
+import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
+import { absolute } from "#kernel/_seat-names.ts";
+import type { AbsolutePath } from "#kernel/absolute-path.ts";
+import { temporaryFolders } from "./_temp-folders.ts";
 import { createHarnessProfilesFile } from "./harness-profiles-file.adapter.ts";
 
 const NO_ACCESS_MODE = 0o000;
@@ -8,28 +10,10 @@ const OWNER_READ_WRITE_MODE = 0o600;
 /** One byte past the most profiles text the daemon reads whole. */
 const OVER_CAP_BYTES = 4_194_305;
 
-function absolute(raw: string): AbsolutePath {
-  const parsed = parseAbsolutePath(raw);
-  if (!parsed.ok) {
-    throw new Error(`test path refused: ${raw}`);
-  }
-  return parsed.value;
-}
-
-const folders: string[] = [];
-
-// The tests of an integration file run at once (bunfig.toml, concurrentTestGlob), so the folders go when all
-// of them are done: removed after each, one test's would go while another still reads its file.
-afterAll(() => {
-  for (const folder of folders.splice(0)) {
-    rmSync(folder, { recursive: true, force: true });
-  }
-});
+const newFolder = temporaryFolders("/tmp/seatd-profiles-file-");
 
 function profilesPathInNewFolder(): AbsolutePath {
-  const folder = mkdtempSync("/tmp/seatd-profiles-file-");
-  folders.push(folder);
-  return absolute(`${folder}/harness-profiles.json`);
+  return absolute(`${newFolder()}/harness-profiles.json`);
 }
 
 describe("the harness profiles file", () => {

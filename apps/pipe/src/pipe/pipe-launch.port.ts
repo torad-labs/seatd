@@ -1,10 +1,8 @@
 import type { SeatdClient } from "@seatd/client/seatd-client";
 import type { Result } from "@seatd/protocol/protocol-result";
 import type { Environment } from "@seatd/protocol/variable-names";
-import type { DesktopBridge } from "./pipe-desktop.port.ts";
 
 interface PipeProcessBindings {
-  readonly desktop: DesktopBridge;
   appendRecordLine(filePath: string, text: string): void;
   connectToDaemon(input: {
     readonly env: Environment;

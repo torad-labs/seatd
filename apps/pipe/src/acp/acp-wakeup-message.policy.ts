@@ -56,12 +56,13 @@ type WakeupReport =
   /** Nothing in it says which task it is about, or what became of one. */
   | { readonly kind: "unrecognized" };
 
-function clipText(text: string): string {
+/** `text` on one line, cut to `limit` characters. */
+function clipText(text: string, limit: number): string {
   const collapsed = text.replace(/\s+/gu, " ").trim();
-  if (collapsed.length <= SUMMARY_LIMIT) {
+  if (collapsed.length <= limit) {
     return collapsed;
   }
-  return `${collapsed.slice(0, SUMMARY_LIMIT - 1)}…`;
+  return `${collapsed.slice(0, limit - 1)}…`;
 }
 
 function namedExitOf(body: string): { readonly taskId: string; readonly outcome: TaskEnd } | undefined {
@@ -119,7 +120,7 @@ function parseSystemMessage(record: JsonRecord): WakeupTranscriptStep | undefine
   const body = said.trim();
   const idle = IDLE_SUBAGENT.exec(body);
   if (sender === forms.idleSubagent.sender && idle !== null) {
-    const summary = clipText(body.slice(idle[0].length));
+    const summary = clipText(body.slice(idle[0].length), SUMMARY_LIMIT);
     return {
       kind: "wakeup_message",
       sender: idle.groups?.subagent,
@@ -131,7 +132,13 @@ function parseSystemMessage(record: JsonRecord): WakeupTranscriptStep | undefine
   const named = namedExitOf(body);
   if (named === undefined || (sender !== undefined && sender !== named.taskId)) {
     const status = noteStatusOf(sender, content, body);
-    return { kind: "wakeup_message", sender, taskId: undefined, status, summary: clipText(said) };
+    return {
+      kind: "wakeup_message",
+      sender,
+      taskId: undefined,
+      status,
+      summary: clipText(said, SUMMARY_LIMIT),
+    };
   }
   const status = exitOutcomeOf(named.outcome, content, body);
   let summary = resultTextOf(said);
@@ -139,7 +146,13 @@ function parseSystemMessage(record: JsonRecord): WakeupTranscriptStep | undefine
   if (status === "completed" && waited !== undefined) {
     summary = `${waited.seat} reached ${waited.state}`;
   }
-  return { kind: "wakeup_message", sender, taskId: named.taskId, status, summary: clipText(summary) };
+  return {
+    kind: "wakeup_message",
+    sender,
+    taskId: named.taskId,
+    status,
+    summary: clipText(summary, SUMMARY_LIMIT),
+  };
 }
 
 /** Whether `agy` describes a task, as it begins, as a one-shot timer: a recurring schedule is described otherwise. */
@@ -148,31 +161,23 @@ function isOneShotTimer(description: string | undefined): boolean {
 }
 
 /**
- * What a step reports, of which name. A task is named by its banner alone, and a banner whose sender is another is
- * no one's end. A sender that is a task has not ended without one, whatever the step's status says.
+ * What a step reports, of which name. A task is named by its banner alone, which ends it; whatever else a task sends
+ * leaves it running.
  */
 function wakeupReportOf(step: WakeupMessageStep): WakeupReport {
-  const { sender, taskId, status } = step;
-  if (taskId !== undefined) {
-    if (sender !== undefined && sender !== taskId) {
-      return { kind: "unrecognized" };
-    }
-    if (status === "running") {
-      return { kind: "progress", name: taskId };
-    }
-    return { kind: "exit", name: taskId, outcome: status };
-  }
-  if (sender === undefined) {
+  const { taskId, status } = step;
+  const name = taskId ?? step.sender;
+  if (name === undefined) {
     return { kind: "unrecognized" };
   }
   if (status === "running") {
-    return { kind: "progress", name: sender };
+    return { kind: "progress", name };
   }
-  if (TASK_NAME.test(sender)) {
-    return { kind: "unrecognized" };
+  if (taskId !== undefined) {
+    return { kind: "exit", name, outcome: status };
   }
-  return { kind: "report", name: sender, outcome: status };
+  return { kind: "report", name, outcome: status };
 }
 
 export type { WakeupMessageStep, WakeupReport };
-export { isOneShotTimer, parseSystemMessage, wakeupReportOf };
+export { clipText, isOneShotTimer, parseSystemMessage, wakeupReportOf };

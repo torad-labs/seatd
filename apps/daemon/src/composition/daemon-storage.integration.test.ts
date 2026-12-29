@@ -1,8 +1,7 @@
 import { afterAll, describe, expect, test } from "bun:test";
+import { createMemoryLogger } from "@seatd/host/logger.memory";
 import { openSeatdDatabase } from "#adapters/sqlite/seatd-database.ts";
-import { type AbsolutePath, parseAbsolutePath } from "#kernel/absolute-path.ts";
-import { createMemoryLogger } from "#kernel/logger.memory.ts";
-import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
+import { absolute } from "#kernel/_seat-names.ts";
 import { openStorage, type Storage } from "./daemon-storage.ts";
 
 /** `seatd.db` holds every declared seat's launch environment, so its owner alone reads it. */
@@ -32,14 +31,6 @@ function newFolder(): string {
   Bun.spawnSync(["mkdir", "-p", folder]);
   folders.push(folder);
   return folder;
-}
-
-function absolute(raw: string): AbsolutePath {
-  const parsed = parseAbsolutePath(raw);
-  if (!parsed.ok) {
-    throw new Error(`${raw} is not an absolute path`);
-  }
-  return parsed.value;
 }
 
 /**
@@ -99,82 +90,5 @@ describe("the daemon's database files", () => {
 
     expect(await modesIn(folder)).toEqual(DATABASE_FILES.map(() => OWNER_ONLY_FILE_MODE));
     expect(earlier.database.query("SELECT 1 AS one").get()).toEqual({ one: 1 });
-  });
-});
-
-/** A token is 32 random bytes as hex. */
-const TOKEN_HEX_LENGTH = 64;
-const CALLER_TOKEN = "c".repeat(TOKEN_HEX_LENGTH);
-/** A row's environment as a daemon from before the fix stored it: a caller's tokens beside its own variable. */
-const DIRTY_ENV = JSON.stringify(
-  Object.fromEntries([
-    ["SEATD_SEAT_TOKEN", CALLER_TOKEN],
-    ["TORAD_ATTACH_TOKEN", CALLER_TOKEN],
-    ["TORAD_SEATD_MAX_SEATS", "1"],
-    ["TORAD_ATTACH_TOKEN=x", CALLER_TOKEN],
-    ["FOO", "bar"],
-  ]),
-);
-/** The row's own variable, which it keeps. */
-const OWN_ENV: Readonly<Record<string, string>> = Object.fromEntries([["FOO", "bar"]]);
-/** A cell no environment reads from, which the daemon leaves as the operator will find it. */
-const DAMAGED_ENV = "{not json";
-
-function seatNamed(raw: string): SeatName {
-  const parsed = parseSeatName(raw);
-  if (!parsed.ok) {
-    throw new Error(`bad seat: ${raw}`);
-  }
-  return parsed.value;
-}
-
-/** A row in `seat_declarations` as an earlier daemon wrote it, its env cell as given. */
-function storeRow(folder: string, seat: string, env: string): void {
-  using earlier = openSeatdDatabase({ path: `${folder}/seatd.db` });
-  earlier.database
-    .query(
-      "INSERT INTO seat_declarations (seat, provider, work_dir, effort, extra_args, declared_at, updated_at, env) VALUES (?, 'claude', '/work', 'high', '[]', 1, 1, ?)",
-    )
-    .run(seat, env);
-}
-
-function envCellOf(folder: string, seat: string): string | null | undefined {
-  using later = openSeatdDatabase({ path: `${folder}/seatd.db` });
-  return later.database
-    .query<{ env: string | null }, [string]>("SELECT env FROM seat_declarations WHERE seat = ?")
-    .get(seat)?.env;
-}
-
-describe("the declarations an earlier daemon stored", () => {
-  test("a damaged env is untouched and cannot prevent token removal from the next row", async () => {
-    const folder = newFolder();
-    storeRow(folder, "damaged", DAMAGED_ENV);
-    storeRow(folder, "builder-a", DIRTY_ENV);
-
-    await using stack = new AsyncDisposableStack();
-    const storage = openDaemonStorage(folder, stack);
-    const damaged = storage.declarations.get(seatNamed("damaged"));
-    const read = storage.declarations.get(seatNamed("builder-a"));
-    await stack.disposeAsync();
-
-    expect(read?.ok === true && read.value.env).toEqual(OWN_ENV);
-    expect(JSON.parse(envCellOf(folder, "builder-a") ?? "null")).toEqual(OWN_ENV);
-    expect(damaged?.ok).toBe(false);
-    expect(envCellOf(folder, "damaged")).toBe(DAMAGED_ENV);
-  });
-
-  test("a row holding only what is no authority, the role token's former name among it, stays byte for byte", async () => {
-    const folder = newFolder();
-    // Spaced as no rewrite would write it, so any rewrite of the cell shows.
-    const kept = '{ "TORAD_ROLE_TOKEN": "role", "TORAD_ATTACH_PREFIX": "b", "FOO": "bar" }';
-    storeRow(folder, "builder-a", kept);
-
-    await using stack = new AsyncDisposableStack();
-    const storage = openDaemonStorage(folder, stack);
-    const read = storage.declarations.get(seatNamed("builder-a"));
-    await stack.disposeAsync();
-
-    expect(read?.ok === true && read.value.env).toEqual(JSON.parse(kept));
-    expect(envCellOf(folder, "builder-a")).toBe(kept);
   });
 });

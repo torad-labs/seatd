@@ -1,9 +1,10 @@
 import type { ClientFailure } from "@seatd/client/client-failure";
-import { CLI_VARIABLE, chooseTokenSource } from "@seatd/client/fleet-root";
+import { chooseTokenSource } from "@seatd/client/fleet-root";
 import { resolveRuntimeRoot } from "@seatd/client/root-finder";
 import { ERROR_CODE } from "@seatd/protocol/error-codes";
 import { err, ok, type Result } from "@seatd/protocol/protocol-result";
 import { describeRootRefusal } from "@seatd/protocol/root-folder";
+import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
 import {
   describeVariableConflict,
   readVariable,
@@ -37,7 +38,7 @@ interface AttachSetup {
   readonly token: string;
   /**
    * Whether the credential can be shown to a daemon again. A minted attach token cannot: the attach it
-   * opens spends it (docs/agent-integration.md section 2), so an attach made with one has nothing to reconnect with.
+   * opens spends it, so an attach made with one has nothing to reconnect with.
    */
   readonly canShowAgain: boolean;
   readonly settings: AttachSettings;
@@ -45,8 +46,8 @@ interface AttachSetup {
 
 /** The names a minted attach token is read under, its seatd name and its old one. */
 const ATTACH_TOKEN_NAMES: ReadonlySet<string> = new Set([
-  CLI_VARIABLE.attachToken.current,
-  ...CLI_VARIABLE.attachToken.former,
+  SEATD_VARIABLE.attachToken.current,
+  ...SEATD_VARIABLE.attachToken.former,
 ]);
 
 /** The size file's setting, read only for this process's own terminal, the one place it is used. */
@@ -57,7 +58,7 @@ function readSizeFileSetting(
   if (tty !== undefined) {
     return ok(undefined);
   }
-  return readVariable(env, CLI_VARIABLE.attachSizeFile);
+  return readVariable(env, SEATD_VARIABLE.attachSizeFile);
 }
 
 /**
@@ -65,7 +66,7 @@ function readSizeFileSetting(
  * taken. Fails with the line to print.
  */
 function readAttachSettings(env: Environment, tty: TtyPort | undefined): Result<AttachSettings, string> {
-  const prefixRead = readVariable(env, CLI_VARIABLE.attachPrefix);
+  const prefixRead = readVariable(env, SEATD_VARIABLE.attachPrefix);
   if (!prefixRead.ok) {
     return err(`attach: ${describeVariableConflict(prefixRead.error)}`);
   }
@@ -112,7 +113,7 @@ export async function settleSetup(run: AttachRun): Promise<Result<AttachSetup, s
     return settings;
   }
   // A token that is there but cannot be read is not a missing one: it is named, with the path and the
-  // system's cause, as every other command names it (docs/cli-reference.md section 7).
+  // system's cause, as every other command names it.
   const found = await findToken(chosen.value);
   if (!found.ok) {
     return err(`attach: ${found.error.reason}`);

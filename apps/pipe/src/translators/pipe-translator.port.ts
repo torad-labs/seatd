@@ -50,9 +50,7 @@ interface PipeTranslator {
 interface TranslatorSession {
   readonly hasEnded: boolean;
   readonly name: string;
-  readonly negotiation: AcceptedNegotiation;
   readonly generation: number;
-  readonly isClosed: boolean;
   onStream(event: TranslatorStreamEvent): Promise<TranslatorOutput>;
   onClient(line: string): Promise<TranslatorOutput>;
   /** What tells the client, or nothing when its translator has no way to. */

@@ -1,10 +1,11 @@
 import { FOLDERS_APPLIED } from "../acp/acp-desktop-commands.policy.ts";
+import { isJsonRecord, parseJsonRecordLine } from "../acp/acp-json.policy.ts";
 import { topLevelStringOf } from "./pipe-json-field.policy.ts";
 import type { InputKey, SeatFrame, SeatLine } from "./pipe-open-turn.types.ts";
 
 /*
- * What one stream-json line says about what a pipe seat's program has open with Desktop (docs/architecture.md section
- * 2.1): a line of a turn (a user message it runs, its echo, a stream event or an assistant message), the `result` that
+ * What one stream-json line says about what a pipe seat's program has open with Desktop (docs/architecture.md):
+ * a line of a turn (a user message it runs, its echo, a stream event or an assistant message), the `result` that
  * ends a turn, or a control request or answer with its id. A program replaced under the seat answers none of what it
  * left open, so the launcher keeps this ledger of it. A subagent's line (one with a `parent_tool_use_id`) is part of
  * the turn that started the subagent and opens none: a background subagent goes on writing after that turn's `result`,
@@ -15,23 +16,8 @@ import type { InputKey, SeatFrame, SeatLine } from "./pipe-open-turn.types.ts";
  * the translators (`presentUserEntry`) do; a user line it writes is read for that uuid.
  */
 
-const TURN_LINE_PREFIXES: readonly { readonly text: string; readonly type: string }[] = [
-  { text: '{"type":"user"', type: "user" },
-  { text: '{"type":"stream_event"', type: "stream_event" },
-  { text: '{"type":"assistant"', type: "assistant" },
-];
 const TURN_LINE_TYPES: ReadonlySet<string> = new Set(["user", "stream_event", "assistant"]);
-const RESULT_LINE_PREFIX = '{"type":"result"';
-const TYPE_MARKER = '"type"';
-const CONTROL_MARKER = '"control_';
-const PARENT_MARKER = '"parent_tool_use_id"';
-const SIDECHAIN_MARKER = '"isSidechain"';
-
 const OTHER: SeatLine = { kind: "other" };
-
-function isRecord(value: unknown): value is SeatFrame {
-  return typeof value === "object" && value !== null;
-}
 
 /** Whether a decoded frame is the seat's own top-level frame, not a subagent's or sidechain's. */
 function isOwnFrame(frame: SeatFrame): boolean {
@@ -52,23 +38,8 @@ function recordOf(
   key: string,
 ): Readonly<Record<string, unknown>> | undefined {
   const value = record[key];
-  if (isRecord(value)) {
+  if (isJsonRecord(value)) {
     return value;
-  }
-  return undefined;
-}
-
-function parsed(line: string): Readonly<Record<string, unknown>> | undefined {
-  try {
-    const value: unknown = JSON.parse(line);
-    if (isRecord(value)) {
-      return value;
-    }
-  } catch (error: unknown) {
-    if (error instanceof SyntaxError) {
-      return undefined;
-    }
-    throw error;
   }
   return undefined;
 }
@@ -117,23 +88,6 @@ function controlLineOf(record: Readonly<Record<string, unknown>>): SeatLine {
     return { kind: "request", requestId, subtype };
   }
   return OTHER;
-}
-
-/** A child reports progress and results to Desktop, but cannot open or close the parent turn. */
-function turnLineOf(line: string, type: string, record?: Readonly<Record<string, unknown>>): SeatLine {
-  if (record !== undefined || line.includes(PARENT_MARKER) || line.includes(SIDECHAIN_MARKER)) {
-    const frame = record ?? parsed(line);
-    if (frame?.isSidechain === true || stringOf(frame, "parent_tool_use_id") !== undefined) {
-      return OTHER;
-    }
-  }
-  if (type === "result") {
-    return { kind: "result" };
-  }
-  if (type === "user") {
-    return { kind: "turn", isUser: true };
-  }
-  return { kind: "turn" };
 }
 
 function sessionStateOf(record: Readonly<Record<string, unknown>>): SeatLine {
@@ -187,30 +141,17 @@ function seatLineOfFrame(frame: SeatFrame): SeatLine {
   return controlLineOf(frame);
 }
 
-/** Reads one line, in either direction; handles any JSON key order while keeping a fast path for common lines. */
+/** Reads one line, in either direction. */
 function seatLineOf(line: string): SeatLine {
-  if (line.startsWith(RESULT_LINE_PREFIX)) {
-    return turnLineOf(line, "result");
-  }
-  const prefixed = TURN_LINE_PREFIXES.find((prefix) => line.startsWith(prefix.text));
-  if (prefixed !== undefined) {
-    return turnLineOf(line, prefixed.type);
-  }
-  if (!(line.includes(TYPE_MARKER) || line.includes(CONTROL_MARKER))) {
+  const frame = parseJsonRecordLine(line);
+  if (frame === undefined) {
     return OTHER;
   }
-  const record = parsed(line);
-  if (record === undefined) {
-    return OTHER;
-  }
-  return seatLineOfFrame(record);
+  return seatLineOfFrame(frame);
 }
 
 /** The uuid of a user message, its own top-level field, from its text or as much of it as has come. */
-function uuidOfUserLine(text: string | undefined): string | undefined {
-  if (text === undefined) {
-    return undefined;
-  }
+function uuidOfUserLine(text: string): string | undefined {
   return topLevelStringOf(text, "uuid");
 }
 
@@ -222,12 +163,12 @@ function signatureOf(frame: Readonly<Record<string, unknown>> | undefined): bigi
   return Bun.hash(JSON.stringify([frame.message, frame.origin]));
 }
 
-function inputKeyOf(line: string | undefined): InputKey {
+function inputKeyOf(line: string): InputKey {
   const uuid = uuidOfUserLine(line);
   if (uuid !== undefined) {
     return uuid;
   }
-  return { signature: signatureOf(parsed(line ?? "")) };
+  return { signature: signatureOf(parseJsonRecordLine(line)) };
 }
 
 /**
@@ -260,7 +201,6 @@ export {
   inputKeyOf,
   isAsked,
   isOwnFrame,
-  parsed as parsedSeatLine,
   recordOf,
   resultOwnerOfFrame,
   seatLineOf,

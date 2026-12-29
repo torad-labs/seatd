@@ -1,9 +1,10 @@
 import type { SeatExit, SeatSignal } from "#features/seats/seat.types.ts";
 import type { WriteOutcome } from "#features/seats/seat-input.types.ts";
-import type { ProcessSpawnFailure, ProcessSpec, SeatProcess } from "#features/seats/seat-launcher.port.ts";
-import { ok, type Result } from "#kernel/result.ts";
+import type { SeatProcess } from "#features/seats/seat-launcher.port.ts";
+import { ok } from "#kernel/result.ts";
 import { type ClaudeBox, createClaudeBox } from "../src/composition/server-world/_claude-box-program.ts";
 import type { BootOptions } from "./_harness.ts";
+import { namedSeatLauncher } from "./_named-seats.ts";
 
 /*
  * A seat process that runs a program like Claude Code's or agy's prompt box in its terminal, for the turn inbox's
@@ -30,7 +31,7 @@ interface SeatProgram {
 function createProgramSeat<Program extends SeatProgram>(
   pid: number,
   createProgram: (terminal: SeatTerminal) => Program,
-): { readonly program: Program; readonly seatProcess: SeatProcess } {
+): { readonly controls: Program; readonly seatProcess: SeatProcess } {
   let listener: ((chunk: Uint8Array) => void) | undefined;
   let resolveExit: (exit: SeatExit) => void = () => undefined;
   const exited = new Promise<SeatExit>((resolve) => {
@@ -42,7 +43,7 @@ function createProgramSeat<Program extends SeatProgram>(
     emit: (chunk: Uint8Array): void => listener?.(chunk),
   });
   return {
-    program,
+    controls: program,
     seatProcess: {
       pid,
       exited,
@@ -66,24 +67,14 @@ function createProgramSeat<Program extends SeatProgram>(
   };
 }
 
-/** The seat name the daemon put in the process's environment, or a placeholder where it put none. */
-function seatNameOf(env: Readonly<Record<string, string | undefined>>): string {
-  return env.TORAD_SEAT ?? "unnamed";
-}
-
 /** A launcher whose every seat runs a program of the test's, reachable by the seat name it was started under. */
 function programSeatLauncher<Program extends SeatProgram>(
   programs: Map<string, Program>,
   createProgram: (terminal: SeatTerminal) => Program,
 ): NonNullable<BootOptions["launcher"]> {
-  let nextPid = FIRST_PID;
-  return () => ({
-    spawn: (spec: ProcessSpec): Promise<Result<SeatProcess, ProcessSpawnFailure>> => {
-      const { program, seatProcess } = createProgramSeat(nextPid, createProgram);
-      nextPid += 1;
-      programs.set(seatNameOf(spec.env), program);
-      return Promise.resolve(ok(seatProcess));
-    },
+  return namedSeatLauncher(programs, {
+    firstPid: FIRST_PID,
+    create: (pid: number) => createProgramSeat(pid, createProgram),
   });
 }
 

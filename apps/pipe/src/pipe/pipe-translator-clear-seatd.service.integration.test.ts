@@ -6,7 +6,6 @@ import {
   BRIEF,
   CLEAR_UUID,
   GEMINI,
-  INITIALIZE,
   initOf,
   inputOf,
   launchArgsOn,
@@ -20,14 +19,15 @@ import type { FakeProcess } from "./_pipe-host.ts";
 import { PROGRAM, SCOPE, until } from "./_pipe-scene.ts";
 import type { StandIn } from "./_pipe-stand-in.ts";
 import { acceptSwitch, replayedLinesMatch, switchPlan } from "./_pipe-switch-scene.ts";
+import { INITIALIZE } from "./_pipe-turn-scene.ts";
 
 /*
  * A line seatd puts in, such as another session's message, while a clear typed on a translated session waits for the
- * running turn (32-pipe-seats.md section 2.1). It cannot go to the program before the clear, and the launcher cannot
- * keep it: seatd hands a seat one line at a time and hands it nothing else, a question's answer or a model change
- * among them, until the launcher says what became of the line. So the launcher hands it back unwritten, saying why,
- * and goes on asking; seatd keeps a message and offers it again, and once the clear has run it goes to the new conversation. It is
- * never read as a clear, whatever its words, so another session cannot clear this one.
+ * running turn. It cannot go to the program before the clear, and the launcher cannot keep it: seatd hands a seat
+ * one line at a time and hands it nothing else, a question's answer or a model change among them, until the launcher
+ * says what became of the line. So the launcher hands it back unwritten, saying why, and goes on asking; seatd keeps
+ * a message and offers it again, and once the clear has run it goes to the new conversation. It is never read as a
+ * clear, whatever its words, so another session cannot clear this one.
  */
 
 const SECOND = 2;

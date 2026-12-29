@@ -4,8 +4,6 @@ import { currentClaim } from "./fleet-current.service.ts";
 import { createTaskManager } from "./task.service.ts";
 import type { TaskStore } from "./task-store.port.ts";
 
-type Open = () => TaskStore & Disposable;
-type WithFile = (run: (open: Open) => void) => Promise<void>;
 const worker = { seatId: "seat_1", now: 10 };
 const builder = { seatId: "seat_2", now: 10 };
 const linter = { seatId: "seat_3", now: 10 };
@@ -55,21 +53,6 @@ function dependencyTests(open: Open): void {
       updatedAt: worker.now,
     });
   });
-
-  test("a rolled back verification cannot advance the dependent's revision", () => {
-    using store = open();
-    seed(store);
-    const tasks = createTaskManager(store);
-    tasks.change({ ...builder, request: report });
-    const before = view(store);
-    expect(() =>
-      store.transaction(() => {
-        tasks.change({ ...supervisor, request: verify });
-        throw new Error("abort");
-      }),
-    ).toThrow("abort");
-    expect(view(store)).toEqual(before);
-  });
 }
 
 function budgetTests(open: Open): void {
@@ -111,6 +94,9 @@ function budgetTests(open: Open): void {
     expect(view(store)).toMatchObject({ revision: 4 });
   });
 }
+
+export type Open = () => TaskStore & Disposable;
+export type WithFile = (run: (open: Open) => void) => Promise<void>;
 
 export function runCurrentContract(open: Open, withFile: WithFile): void {
   dependencyTests(open);

@@ -1,4 +1,4 @@
-import type { DesktopTurnFrames } from "./pipe-desktop.port.ts";
+import { errorResultFrame } from "../acp/acp-frames.policy.ts";
 import { forgetAsked, isAsked, type RequestAnswer, seatLineOf } from "./pipe-open-turn.policy.ts";
 import { admitInput } from "./pipe-open-turn-admission.service.ts";
 import {
@@ -39,7 +39,6 @@ import type { PipeChild } from "./pipe-run.types.ts";
 import type { StdoutRelay } from "./pipe-stdout-relay.service.ts";
 import { createDrainTrigger, type DrainTrigger } from "./pipe-stream-drain.service.ts";
 
-const USER_LINE_PREFIX = '{"type":"user"';
 /** Idle grace window after a child exits before cancelling a stdout reader held open by a grandchild. */
 const DEFAULT_DRAIN_GRACE_MS = 2000;
 
@@ -52,7 +51,6 @@ function outputOf(stdout: StdoutRelay, child: PipeChild, drain: DrainTrigger): P
 
 interface WatchState {
   readonly stdout: StdoutRelay;
-  readonly frames: DesktopTurnFrames;
   uuid(): string;
   readonly drainGraceMs: number;
   readonly terminalLines: string[];
@@ -99,9 +97,9 @@ function attachWatchChild(state: WatchState, child: PipeChild, attachOptions?: A
     if (isAskedAgain) {
       again.resolve(moveAskedAgain(left, next));
     }
-    closeOut(state.stdout, left, { frames: state.frames, uuid: state.uuid, words });
+    closeOut(state.stdout, left, { uuid: state.uuid, words });
     if (attachOptions?.failedSwitch !== undefined) {
-      emitFailedSwitchError(state.stdout, state.frames, attachOptions.failedSwitch);
+      emitFailedSwitchError(state.stdout, attachOptions.failedSwitch);
     }
     for (const line of attachOptions?.openingLines ?? []) {
       state.stdout.insertLine(line);
@@ -141,10 +139,10 @@ async function endUnstartedIn(state: WatchState, line: string, ending: Unstarted
   await untilOutputReadIn(state);
   const words = endingWords(ending);
   const isOpen = isLedgerOpen(state.running);
-  closeOut(state.stdout, state.running, { frames: state.frames, uuid: state.uuid, words });
+  closeOut(state.stdout, state.running, { uuid: state.uuid, words });
   if (ending.hasNoWayBack === true && !isOpen) {
     const context = { sessionId: state.stdout.sessionId() ?? "", uuid: state.uuid };
-    state.stdout.insertLine(JSON.stringify(state.frames.errorResultFrame(context, words.turn)));
+    state.stdout.insertLine(JSON.stringify(errorResultFrame(context, words.turn)));
   }
   for (const answerLine of ending.answer ?? []) {
     state.stdout.insertLine(answerLine);
@@ -157,7 +155,7 @@ async function drainOnExit(state: WatchState): Promise<void> {
   await untilOutputReadIn(state);
   for (const ledger of new Set([state.reading, state.running])) {
     payOwedOf(state.stdout, ledger);
-    settleControls(state.stdout, ledger, state.frames, "The program exited before it answered this request.");
+    settleControls(state.stdout, ledger, "The program exited before it answered this request.");
     settleAccepted(state, ledger);
     endTurn(ledger);
   }
@@ -169,7 +167,6 @@ async function drainOnExit(state: WatchState): Promise<void> {
 }
 
 interface WatchOptions extends OutputObservers {
-  readonly frames: DesktopTurnFrames;
   uuid?(): string;
   readonly drainGraceMs?: number;
 }
@@ -178,7 +175,6 @@ function newWatchState(stdout: StdoutRelay, options: WatchOptions): WatchState {
   const initial = newLedger();
   return {
     stdout,
-    frames: options.frames,
     uuid: options.uuid ?? ((): string => crypto.randomUUID()),
     drainGraceMs: options.drainGraceMs ?? DEFAULT_DRAIN_GRACE_MS,
     terminalLines: [],
@@ -194,21 +190,21 @@ function newWatchState(stdout: StdoutRelay, options: WatchOptions): WatchState {
   };
 }
 
-function createOpenTurnWatch(stdout: StdoutRelay, options: WatchOptions): OpenTurnWatch {
+function createOpenTurnWatch(stdout: StdoutRelay, options: WatchOptions = {}): OpenTurnWatch {
   const state = newWatchState(stdout, options);
   return {
     onChildLine: (line: string): void => {
       readChildLine(state, options, line);
       notifyWatchIdle(state);
     },
-    onUserLine: (text?: string, isTranslated?: boolean): Uint8Array | undefined => {
+    onUserLine: (text: string, isTranslated?: boolean): Uint8Array | undefined => {
       const receipt = admitInput(state.running, stdout, text, isTranslated);
       options.onTurn?.(true);
       return receipt;
     },
     rejectControl: (line: string, reason: string): void => {
       forgetAsked(state.running.desktopAsked, line);
-      refuseRequest(stdout, state.frames, line, reason);
+      refuseRequest(stdout, line, reason);
     },
     onHeldUnwritten: (line: string, isTerminal: boolean): void => settleUnwritten(state, line, isTerminal),
     confirmDrained: (): void => {
@@ -231,8 +227,7 @@ function createOpenTurnWatch(stdout: StdoutRelay, options: WatchOptions): OpenTu
         notifyWatchIdle(state);
       };
     },
-    waitUntilIdle: (waitOptions?: { readonly signal?: AbortSignal }): Promise<boolean> =>
-      waitForIdle(state, waitOptions?.signal),
+    waitUntilIdle: (): Promise<void> => waitForIdle(state),
     waitUntilStill: (): Promise<void> => waitForStill(state),
     clearProgramRequest: (requestId: string): void => clearRequest(state, requestId),
     onAccepted: (line: string, answer: RequestAnswer): void => rememberOnSuccess(state.running, line, answer),
@@ -258,4 +253,4 @@ function createOpenTurnWatch(stdout: StdoutRelay, options: WatchOptions): OpenTu
 }
 
 export type { AttachChildOptions, OpenTurnWatch } from "./pipe-open-turn-watch.types.ts";
-export { createOpenTurnWatch, DEFAULT_DRAIN_GRACE_MS, USER_LINE_PREFIX };
+export { createOpenTurnWatch, DEFAULT_DRAIN_GRACE_MS };

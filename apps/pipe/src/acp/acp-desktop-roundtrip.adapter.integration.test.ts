@@ -1,22 +1,12 @@
 import { afterAll, expect, test } from "bun:test";
-import { controlLine } from "./_acp-fake.ts";
-import { agysIn, layFakeAgy, messagesGivenIn } from "./_acp-fake-agy-control.adapter.ts";
-import { type End, endEach, endOwned, ownChild, ownFolder } from "./_acp-owned-processes.ts";
-import { runtimeEnvOf } from "./_acp-reconnect-scene.ts";
+import { serveDesktop } from "./_acp-desktop-child-scene.adapter.ts";
+import { agysIn, messagesGivenIn } from "./_acp-fake-agy-control.adapter.ts";
+import { type End, endEach, endOwned, ownFolder } from "./_acp-owned-processes.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { JsonRecord } from "./acp.types.ts";
-import { bytesOfReadable, linesOfBytes } from "./acp-files.adapter.ts";
-import {
-  arrayField,
-  isJsonRecord,
-  parseJsonRecordLine,
-  recordField,
-  stringField,
-  wireObject,
-} from "./acp-json.policy.ts";
+import { arrayField, isJsonRecord, recordField, stringField, wireObject } from "./acp-json.policy.ts";
 
 afterAll(endOwned);
-const PIPE = Bun.fileURLToPath(new URL("../main.ts", import.meta.url));
 
 /** `agy` finds the tool on the list's second page and calls it three times, each answered its own way. */
 async function callEditor(home: string): Promise<JsonRecord> {
@@ -91,51 +81,25 @@ function desktopAnswer(frame: JsonRecord, token: string): JsonRecord {
   };
 }
 
-async function runSession(home: string, ends: End[], token: string): Promise<JsonRecord> {
-  const child = Bun.spawn({
-    cmd: [process.execPath, PIPE, "--agy", `--agy-bin=${await layFakeAgy(home, {})}`],
-    cwd: home,
-    env: runtimeEnvOf(home),
-    stdin: "pipe",
-    stdout: "pipe",
-    stderr: "pipe",
-  });
-  ends.push(ownChild(child));
-  const stderr = new Response(child.stderr).text();
-  const send = (frame: JsonRecord): void => {
-    child.stdin.write(`${JSON.stringify(frame)}\n`);
-  };
-  send(
-    controlLine("init", {
-      subtype: "initialize",
-      sdkMcpServers: ["editor"],
-      sdkMcpServerManifests: {
-        editor: { toolsListResult: { tools: [{ name: "first" }], nextCursor: "more" } },
-      },
-    }),
-  );
-  send({ type: "user", message: { role: "user", content: "Inspect" } });
-  const received = callEditor(home);
-  for await (const line of linesOfBytes(bytesOfReadable(child.stdout))) {
-    const frame = parseJsonRecordLine(line);
-    if (frame?.type === "control_request") {
-      send(desktopAnswer(frame, token));
-    } else if (frame?.type === "result") {
-      await child.stdin.end();
-    }
-  }
-  if ((await child.exited) !== 0) {
-    throw new Error(await stderr);
-  }
-  return await received;
-}
-
 test("a second-page Desktop tool reaches agy with its schema, reply and correlated failures", async () => {
   const home = `/tmp/seatd-mcp-stream-${crypto.randomUUID()}`;
   const ends: End[] = [ownFolder(home)];
   const token = crypto.randomUUID();
   try {
-    expect(await runSession(home, ends, token)).toMatchObject({
+    const received = await serveDesktop({
+      home,
+      ends,
+      initialize: {
+        sdkMcpServers: ["editor"],
+        sdkMcpServerManifests: {
+          editor: { toolsListResult: { tools: [{ name: "first" }], nextCursor: "more" } },
+        },
+      },
+      prompt: "Inspect",
+      answer: (frame: JsonRecord) => desktopAnswer(frame, token),
+      act: callEditor,
+    });
+    expect(received).toMatchObject({
       good: { id: "good", result: { content: [{ type: "text", text: `read:${token}` }] } },
       wrong: { id: "wrong", error: { message: expect.stringContaining("unmatched") } },
       denied: { id: "denied", error: { message: "Action refused" } },

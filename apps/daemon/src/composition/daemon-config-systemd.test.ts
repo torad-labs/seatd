@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { systemdManagerOf } from "@seatd/host/linux/sd-notify.adapter";
-import { load, loadFinding, loadWith } from "./_daemon-config-rig.ts";
+import { load, loadWith } from "./_daemon-config-rig.ts";
 
 /** The width of the unsigned integer systemd's size parser wraps at. */
 const SIZE_BITS = 64n;
@@ -118,7 +118,7 @@ test("the user's runtime folder is found only for a missing user bus, and only t
     ["runtime", [home, ["XDG_RUNTIME_DIR", supplied]], found, supplied, undefined, undefined],
     ["address", [home, ["DBUS_SESSION_BUS_ADDRESS", address]], found, undefined, address, undefined],
   ] as const) {
-    const config = loadFinding(folder, ...env);
+    const config = loadWith({ finding: { kind: "none" } }, env, { found: folder });
     expect(config.userBus, label).toEqual({ xdgRuntimeDir, dbusSessionBusAddress });
     expect(config.systemdCommandEnv, label).toEqual(commands);
   }

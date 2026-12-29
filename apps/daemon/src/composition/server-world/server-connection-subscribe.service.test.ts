@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { buildEventFrame } from "@seatd/protocol/frame-builders";
 import { FRAME_HEADER_BYTES, MAX_OUTBOUND_BUFFER_BYTES } from "@seatd/protocol/limits";
+import { seatNamed } from "#kernel/_seat-names.ts";
 import { SEAT_NAME_MAX_BYTES } from "#kernel/seat-name.ts";
 import {
   ANSWERS_AS_HOST,
@@ -14,7 +15,7 @@ import {
   untilUnread,
   utf8,
 } from "./_connection-peer.ts";
-import { hostPeer, liveSeat, printed, seatNamed, startedWorld } from "./_connection-world.ts";
+import { hostPeer, liveSeat, printed, startedWorld } from "./_connection-world.ts";
 
 test("only an opted-in subscriber hears a changed assessment on the same working word", async () => {
   const world = await startedWorld();
@@ -27,10 +28,10 @@ test("only an opted-in subscriber hears a changed assessment on the same working
   await untilUnread(legacy, 1);
   peer.messages();
   legacy.messages();
-  world.features.events.activityChanged(seatNamed(seat), "working", { assessed: "unknown" });
+  world.features.events.activityChanged(seat, "working", { assessed: "unknown" });
   eventsRead(peer);
-  world.features.events.activityChanged(seatNamed(seat), "working");
-  world.features.events.activityChanged(seatNamed(seat), "working");
+  world.features.events.activityChanged(seat, "working");
+  world.features.events.activityChanged(seat, "working");
   await settled();
   expect(eventsRead(peer)).toEqual([{ kind: "activity", seat }]);
   expect(eventsRead(legacy)).toEqual([]);

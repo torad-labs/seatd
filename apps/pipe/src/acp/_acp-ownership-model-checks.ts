@@ -1,6 +1,6 @@
 import { isRunning } from "./_acp-launch-witness-scene.ts";
 import type { Violation } from "./_acp-ownership-accepted.ts";
-import { isFolder, isInForce, namesIn } from "./_acp-ownership-evidence.ts";
+import { isInForce, namesIn } from "./_acp-ownership-evidence.ts";
 import { unlisted } from "./_acp-ownership-inventory.ts";
 import { closedSince } from "./_acp-ownership-launcher-ops.ts";
 import {
@@ -18,6 +18,7 @@ import type { JsonRecord } from "./acp.types.ts";
 import { GONE_SUMMARY } from "./acp-carried-launches.policy.ts";
 import { UNAVAILABLE_SUMMARY } from "./acp-carried-launches.service.ts";
 import { stringField } from "./acp-json.policy.ts";
+import { isFolder } from "./acp-work-folders.adapter.ts";
 
 /*
  * What must hold after every operation of an ownership run (`_acp-ownership-model.ts`), judged by what the system

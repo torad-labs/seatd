@@ -5,8 +5,8 @@ import type { StoredTurnMessage } from "./turn-inbox.types.ts";
 import { answerOf } from "./turn-inbox-answers.service.ts";
 
 /*
- * A terminal seat's queue writes the turn inbox's store (35-durable-turn-inbox.md section 3.2, step C): a message is
- * stored before its first receipt, every answer before it is sent, each mark of section 4 before its key goes, and
+ * A terminal seat's queue writes the turn inbox's store: a message is
+ * stored before its first receipt, every answer before it is sent, each mark of its entry before its key goes, and
  * an id it no longer holds is answered from the store.
  */
 
@@ -52,7 +52,6 @@ describe("the store before the receipt", () => {
       stage: "entered",
       text: "",
       sent: { text: "", attachments: [] },
-      origin: "socket",
     });
     expect(row?.finalAt).toBeNumber();
     expect(row?.seam).toMatchObject({ kind: "terminal", attempts: 1 });

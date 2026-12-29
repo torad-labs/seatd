@@ -3,7 +3,6 @@ import { endSuite } from "./_acp-job-probe.adapter.ts";
 import { isSuccess } from "./_acp-stop-frames.ts";
 import {
   answer,
-  closeSession,
   control,
   controlReply,
   inSession,
@@ -89,7 +88,7 @@ test("a reply that ends its turn as a model picked meanwhile is made names the m
 
     await say(session, "A second question.");
     await answer(session, NEXT_REPLY);
-    expect(await closeSession(session)).toBe(0);
+    expect(await session.world.close()).toBe(0);
 
     const live = session.world.frames;
     const reloaded = await transcriptOf(session);
@@ -117,7 +116,7 @@ test("a reply cut short by Switch now names the model that wrote it, and the nex
 
     await say(session, "A second question.");
     await answer(session, NEXT_REPLY);
-    expect(await closeSession(session)).toBe(0);
+    expect(await session.world.close()).toBe(0);
 
     const live = session.world.frames;
     const reloaded = await transcriptOf(session);

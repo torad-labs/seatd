@@ -2,6 +2,7 @@ import { afterAll, expect, test } from "bun:test";
 import { peerPathExists } from "../adapters/host-files/peer-files.adapter.ts";
 import { controlLine, findControlReply } from "./_acp-fake.ts";
 import { commandHook, settingsOf } from "./_acp-hooks-scene.ts";
+import { endOwned } from "./_acp-owned-processes.ts";
 import { startPeerSession } from "./_acp-peer-session-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { DiscoveredSkills } from "./acp.types.ts";
@@ -18,10 +19,7 @@ import { hookTableOf } from "./acp-hook-settings.policy.ts";
 // Shutdown gets this long to finish once asked, stuck scan or not.
 const EXIT_WAIT_MS = 3000;
 
-const roots: string[] = [];
-afterAll(async () => {
-  await Promise.all(roots.map((root) => Bun.$`rm -rf ${root}`.quiet()));
-});
+afterAll(endOwned);
 
 test("shutdown removes the socket, key and record while a reload_skills scan never finishes", async () => {
   const started = Promise.withResolvers<void>();
@@ -32,9 +30,6 @@ test("shutdown removes the socket, key and record while a reload_skills scan nev
     discovery: (): Promise<DiscoveredSkills> => {
       started.resolve();
       return stuck.promise;
-    },
-    trackRoot: (root: string): void => {
-      roots.push(root);
     },
   });
   expect([world.socketPath, world.keyPath, world.recordPath].every(peerPathExists)).toBe(true);
@@ -63,9 +58,6 @@ test("the record, socket and key are gone before SessionEnd can hold shutdown op
           return finish.promise;
         },
       },
-    },
-    trackRoot: (root: string): void => {
-      roots.push(root);
     },
   });
   try {

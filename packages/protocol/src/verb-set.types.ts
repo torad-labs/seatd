@@ -41,7 +41,7 @@ export interface VerbShape<Arguments, Result, Waits extends boolean = false> {
  * Each verb's arguments and result, one line a verb, in the order of the protocol's one table
  * (`verbs.ts`). Its keys are the verb set. A verb whose own file holds its spec writes its line there,
  * merged into this interface, as `verb-whoami.ts` does, so a verb added or changed in its file takes no
- * line here (04-dependency-injection.md, Blocks).
+ * line here.
  */
 export interface VerbShapes {
   readonly spawn: VerbShape<SpawnArguments, SpawnResult>;

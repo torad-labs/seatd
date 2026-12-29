@@ -144,7 +144,7 @@ async function agyOf(root: string, reading: Reading): Promise<FakeAgy> {
   return last;
 }
 
-/** Starts the launcher in a group of its own and registers its end, the lease's and the reading tick's. */
+/** Starts the launcher in a group of its own and registers its end and the lease's. */
 function startLauncher(ends: End[], argv: string[], root: string): Bun.Subprocess<"pipe", "pipe", "pipe"> {
   const child = Bun.spawn({
     cmd: argv,

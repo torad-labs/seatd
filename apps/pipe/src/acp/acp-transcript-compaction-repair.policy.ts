@@ -9,7 +9,7 @@ import type { TranscriptOwner } from "./acp-transcript.policy.ts";
  * until no model can resume it. This ends it where `agy` compacted, as the bridge now does live: the standard
  * boundary and `agy`'s summary go in at the first turn written after `agy` began compacting, moved past any result
  * of a call made before it, and every later line chained to a line before the boundary is chained to the summary.
- * Nothing is removed. It is the hand repair of November 24, 2026 (`transcript-repair-compaction.ts`) as a policy.
+ * Nothing is removed.
  */
 
 type Line = JsonRecord | undefined;
@@ -182,5 +182,4 @@ function compactionRepairOf(input: CompactionRepairInput): CompactionRepair | un
   };
 }
 
-export type { CompactionRepair, CompactionRepairInput };
 export { compactionRepairOf, isBoundary };

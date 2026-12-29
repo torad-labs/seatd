@@ -1,3 +1,4 @@
+import { isJsonObjectValue } from "@seatd/protocol/field-readers";
 import { buildTokenFrame, buildVerbFrame } from "@seatd/protocol/frame-builders";
 import { encodeFrame, FrameDecoder } from "@seatd/protocol/frame-codec";
 import { readInboundFrame } from "@seatd/protocol/inbound-frame";
@@ -12,6 +13,7 @@ import type { ResizeResult } from "@seatd/protocol/verb-results-seat-input";
 import { readResizeResult } from "@seatd/protocol/verb-results-seat-input";
 import { readAttachAck, readSubscribeAck } from "@seatd/protocol/verb-results-streams";
 import type { VerbName } from "@seatd/protocol/verb-set.types";
+import { settle } from "#kernel/_settle.ts";
 import type { OpenedConnection } from "#server/socket-listener.memory.ts";
 
 /*
@@ -28,12 +30,8 @@ const UNREAD_WAIT_TURNS = 200;
 
 const encoder = new TextEncoder();
 
-function isJsonObject(value: JsonValue): value is JsonObject {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function objectOf(value: JsonValue): JsonObject {
-  if (!isJsonObject(value)) {
+export function objectOf(value: JsonValue): JsonObject {
+  if (!isJsonObjectValue(value)) {
     throw new Error("expected an object on the wire");
   }
   return value;
@@ -45,10 +43,8 @@ export function utf8(text: string): Uint8Array {
 }
 
 /** Lets the connection's verb pump and the screen's deferred flush run, without sleeping. */
-export async function settled(): Promise<void> {
-  for (let turn = 0; turn < SETTLE_TURNS; turn += 1) {
-    await Promise.resolve();
-  }
+export function settled(): Promise<void> {
+  return settle(SETTLE_TURNS);
 }
 
 /** One peer on the memory listener: sends frames, reads new replies and events. */
@@ -136,6 +132,12 @@ export function okResult(response: ResponseFrame): JsonObject {
   return objectOf(response.result);
 }
 
+/** The one reply a peer gets to the verb it just sent. */
+export async function replyTo(peer: Peer): Promise<JsonObject> {
+  await untilUnread(peer, 1);
+  return okResult(onlyResponse(peer.messages()));
+}
+
 export function errorOf(response: ResponseFrame): { readonly error: string } {
   if (response.ok) {
     throw new Error("expected a refusal");
@@ -160,14 +162,10 @@ export function onlyEvent(messages: InboundMessage[], index: number): SeatEventM
   return message.event;
 }
 
-/** Every message read as an event, in the order the daemon sent them. */
-export function eventsOf(messages: InboundMessage[]): SeatEventMessage[] {
-  return messages.map((_, index) => onlyEvent(messages, index));
-}
-
-/** The events a peer read since its last read. */
+/** The events a peer read since its last read, in the order the daemon sent them. */
 export function eventsRead(peer: Peer): SeatEventMessage[] {
-  return eventsOf(peer.messages());
+  const messages = peer.messages();
+  return messages.map((_, index) => onlyEvent(messages, index));
 }
 
 export function outputChunk(event: SeatEventMessage): string | undefined {

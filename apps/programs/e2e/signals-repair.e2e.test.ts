@@ -1,10 +1,11 @@
 import { expect, test } from "bun:test";
-import { parseSignalSubscription } from "@seatd/signals/rules";
+import { parseSignalSubscription } from "@seatd/signals";
 import { SqliteSignalStore } from "@seatd/signals/sqlite";
 import { SignalSubscriber } from "@seatd/signals/subscriber";
 import type { AllocationPage } from "@seatd/signals/types";
 import type { PlainDaemon } from "../../daemon/e2e/_plain-daemon.ts";
-import { accepted, LIMIT_MS, open } from "./_observer.ts";
+import { writer } from "./_batch.ts";
+import { accepted, LIMIT_MS } from "./_observer.ts";
 import { control, layer2SchemaMatches, setup, signalsDbPath, tapSource } from "./_signals.ts";
 import {
   brokenTapSource,
@@ -81,7 +82,7 @@ test(
   async () => {
     await using resources = new AsyncDisposableStack();
     const daemon = await setup(resources);
-    using _host = open(daemon);
+    using _host = writer(daemon.place.root);
 
     const absent = await runGitRepair(daemon, "git-absent");
     const active = await runGitRepair(daemon, "git-active");

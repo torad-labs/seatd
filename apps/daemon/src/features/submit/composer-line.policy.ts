@@ -15,11 +15,11 @@ interface ComposerMatch {
 
 /**
  * The lowest match on the frame of a pattern that names an `input` capture; undefined when none matches.
- * A pattern compiled without the `d` and `g` flags cannot say where its capture is, and finds nothing.
+ * Every pattern is compiled with the `d` and `g` flags, so it says where its capture is.
  */
 function liveComposerOf(text: string, composer: InputComposer): ComposerMatch | undefined {
   let live: ComposerMatch | undefined;
-  for (const pattern of composer.patterns.filter((candidate) => candidate.global && candidate.hasIndices)) {
+  for (const pattern of composer.patterns) {
     for (const match of text.matchAll(pattern)) {
       const input = match.groups?.input;
       const span = match.indices?.groups?.input;
@@ -37,7 +37,7 @@ function liveComposerOf(text: string, composer: InputComposer): ComposerMatch | 
  */
 function typedComposerOf(text: string, composer: InputComposer): ComposerMatch | undefined {
   const pattern = composer.typedComposer;
-  if (pattern === undefined || !(pattern.global && pattern.hasIndices)) {
+  if (pattern === undefined) {
     return undefined;
   }
   for (const match of text.matchAll(pattern)) {
@@ -81,7 +81,6 @@ function isComposerDim(cells: InputCells, text: string, live: ComposerMatch): bo
 /** Whether the composer's text is the placeholder, drawn dim as only an empty composer draws it. */
 function showsPlaceholder(text: string, live: ComposerMatch, options: ComposerReading): boolean {
   const { placeholder } = options.composer;
-  placeholder.lastIndex = 0;
   return placeholder.test(live.input) && isComposerDim(options.readCells(), text, live);
 }
 

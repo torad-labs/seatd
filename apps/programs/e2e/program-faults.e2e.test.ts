@@ -8,7 +8,7 @@ import {
   removePlace,
 } from "../../daemon/e2e/_plain-daemon.ts";
 import { startRealHolder } from "../../daemon/e2e/_real-holder.ts";
-import { reactions } from "../src/adapters/sqlite/reactions.sqlite.ts";
+import { ReactionStore } from "../src/adapters/sqlite/reactions.sqlite.ts";
 import { WorkflowStore } from "../src/adapters/sqlite/workflows.sqlite.ts";
 import { rules } from "../src/composition/_inspection.ts";
 import { acquire } from "../src/composition/platform.ts";
@@ -121,7 +121,7 @@ for (const moment of ["boot", "alarm"]) {
       const { path, boot } = await setup(resources);
       using store = new WorkflowStore(path);
       const plan = compileReactions("inspection", rules, { objective: { action: "inspect", timeoutMs } });
-      const journal = reactions(store);
+      const journal = new ReactionStore(store);
       for (const run of ["bad", "good"]) {
         journal.admit(launch({ run, plan, input: run }, run), Date.now());
       }

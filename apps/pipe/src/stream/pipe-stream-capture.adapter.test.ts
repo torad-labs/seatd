@@ -1,9 +1,9 @@
 import { expect, test } from "bun:test";
 import { PIPE_EVENT_CHUNK_BYTES, type PipeEventBody } from "@seatd/protocol/pipe-events";
-import { decodeOutputFrameBytes } from "@seatd/protocol/pipe-stream";
 import { ChildCapture } from "../pipe/pipe-child-capture.adapter.ts";
 import { createDrainTrigger, readStreamWithDrain } from "../pipe/pipe-stream-drain.service.ts";
 import { SYSTEM_TIMER } from "../pipe/pipe-timer.service.ts";
+import { outputBytesOf } from "./_recorded-output.ts";
 import { createMemoryPipeJournal } from "./pipe-journal.memory.ts";
 import { pipeEventsOf } from "./pipe-legacy-events.service.ts";
 import { nativeSession } from "./pipe-native-session.service.ts";
@@ -64,17 +64,7 @@ function captureBurst(): {
         }),
       ),
     );
-  const recorded = (): Uint8Array =>
-    new Uint8Array(
-      Bun.concatArrayBuffers(
-        journal.after(0).flatMap((frame) => {
-          if (frame.kind === "output" && frame.descriptor === "stdout") {
-            return [decodeOutputFrameBytes(frame)];
-          }
-          return [];
-        }),
-      ),
-    );
+  const recorded = (): Uint8Array => outputBytesOf(journal.after(0), "stdout");
   return { bytes, capture, events, observed, recorded, journal };
 }
 
@@ -149,7 +139,7 @@ test("abandoning a partially forwarded burst cannot revive its remaining bytes",
   const iterator = capture.output("stdout")[Symbol.asyncIterator]();
   await iterator.next();
   expect(recorded().byteLength).toBeLessThan(BURST);
-  capture.abandonOutput();
+  capture.incomplete("stdout");
   const stopped = recorded().byteLength;
   capture.died({ code: 0, signal: undefined });
   expect((await iterator.next()).done).toBe(true);

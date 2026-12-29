@@ -1,6 +1,6 @@
+import { messageOf } from "@seatd/protocol/thrown-error";
 import { compactBoundaryFrame, compactingStatusFrame, compactionLinesOf } from "./acp-compaction.policy.ts";
 import type { Compaction } from "./acp-compaction.types.ts";
-import { describeError } from "./acp-error.policy.ts";
 import type { DrawerState } from "./acp-turn-drawer.types.ts";
 import { closeMessage, recordBlock } from "./acp-turn-stream.service.ts";
 import { queueRawTranscriptLine } from "./acp-turn-transcript.service.ts";
@@ -110,7 +110,7 @@ function compactTranscript(state: DrawerState, compaction: Compaction): void {
   });
   for (const line of lines) {
     void queueRawTranscriptLine(state, line).catch((error: unknown): void => {
-      state.deps.log?.(`seatd-pipe: compaction transcript write failed: ${describeError(error)}`);
+      state.deps.log?.(`seatd-pipe: compaction transcript write failed: ${messageOf(error)}`);
     });
   }
   state.parentUuid = summaryUuid;

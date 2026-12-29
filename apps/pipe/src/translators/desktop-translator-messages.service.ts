@@ -2,8 +2,7 @@ import type { AdapterCatalog, Fields } from "@seatd/protocol/pipe-interfaces.typ
 import { isObject } from "@seatd/protocol/pipe-interfaces-catalog";
 import { isName } from "@seatd/protocol/pipe-interfaces-core";
 import { INPUT_FLAGS, inputBlocksOf } from "../acp/acp-record-actions.policy.ts";
-import { desktopTextOf } from "./desktop-translator.policy.ts";
-import { wireObject } from "./translator-wire.policy.ts";
+import { textOf, wireObject } from "./translator-wire.policy.ts";
 
 /*
  * The messages Desktop is owed an answer to. A message is here from the moment Desktop sends it until it is answered,
@@ -155,7 +154,7 @@ function inputOf(record: Fields, catalog: AdapterCatalog | undefined): Fields {
   if (isObject(record.message)) {
     ({ content } = record.message);
   }
-  let payload: Fields = { text: desktopTextOf(content) };
+  let payload: Fields = { text: textOf(content) };
   if (catalog?.actions.input?.properties?.blocks?.type === "array") {
     payload = {
       ...payload,
@@ -166,5 +165,5 @@ function inputOf(record: Fields, catalog: AdapterCatalog | undefined): Fields {
   return payload;
 }
 
-export type { DesktopMessage, OwedMessage };
+export type { OwedMessage };
 export { DesktopMessages, inputOf };

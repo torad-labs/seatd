@@ -13,6 +13,7 @@
 // The counts come from the matrix itself. Neither this nor the workflow says how many shards a platform should have: a
 // second place to say the number would be a second place to forget.
 
+import { messageOf } from "../packages/protocol/src/thrown-error.ts";
 import { legsOf, mappingOf, matrixOfJob, platformsOf, runsOnIsUnreadable } from "./ci-shards-matrix.ts";
 import { wiringFindings } from "./ci-shards-wiring.ts";
 
@@ -93,21 +94,13 @@ function whereOf(job: string, platform: string): string {
   return `\`${job}\` on ${platform}`;
 }
 
-/** Why `error` stopped the read, in a line. */
-function describeError(error: unknown): string {
-  if (error instanceof Error) {
-    return error.message;
-  }
-  return String(error);
-}
-
 /** Everything wrong with the workflow's test shards, as lines to print. Empty while the suite is covered. */
 export function ciShardFindings(yaml: string): string[] {
   let parsed: unknown;
   try {
     parsed = Bun.YAML.parse(yaml);
   } catch (error) {
-    return [`the workflow is not readable as YAML: ${describeError(error)}`];
+    return [`the workflow is not readable as YAML: ${messageOf(error)}`];
   }
   const jobs = mappingOf(mappingOf(parsed).jobs);
   const sharded = Object.keys(jobs).filter((name) =>

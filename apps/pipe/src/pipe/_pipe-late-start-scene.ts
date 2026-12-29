@@ -1,10 +1,9 @@
-import type { JsonObject } from "@seatd/protocol/json-value.types";
-import { pipeBindings } from "../composition/pipe-bindings.ts";
 import { initOf, OLD_ID, resultOf } from "./_pipe-clear-scene.ts";
 import { asDesktop } from "./_pipe-desktop.ts";
 import type { FakeProcess, Host } from "./_pipe-host.ts";
-import { mcpReplyLine } from "./_pipe-launch-conformance-helpers.ts";
+import { controlRequestLine, mcpReplyLine } from "./_pipe-launch-conformance-helpers.ts";
 import { inScene, PROGRAM, until } from "./_pipe-scene.ts";
+import { MANAGEMENT_SERVER } from "./_pipe-start-gate-scene.ts";
 import { CHILD, desktopArgs, FABLE_LAUNCH, NOW_MS, SWITCHES } from "./_pipe-start-scene.ts";
 import { callsOn, type SeenCall } from "./_pipe-start-seen.ts";
 import { cliArgv, switchPlan, wireHost } from "./_pipe-switch-scene.ts";
@@ -17,8 +16,6 @@ import type { StartRecordStore } from "./pipe-start-records.port.ts";
  * A session another one started, driven through its whole launcher once its first turn runs on plain Claude, so what
  * was asked for it comes too late for its launch (`pipe-start-late.service.ts`).
  */
-
-const MANAGEMENT_SERVER = "ccd_session_mgmt";
 
 interface LateSession {
   readonly host: Host;
@@ -33,15 +30,8 @@ interface LateSession {
 
 /** Desktop does what the launcher asked in `call`: it sends the program the model, `answering` once that is over. */
 function setsModel(host: Host, call: SeenCall | undefined, requestId: string): void {
-  const request: JsonObject = { subtype: "set_model", model: String(call?.args.model) };
-  const line = JSON.stringify(
-    Object.fromEntries<unknown>([
-      ["type", "control_request"],
-      ["request_id", requestId],
-      ["request", request],
-    ]),
-  );
-  host.send(`${line}\n`);
+  const request = { subtype: "set_model", model: String(call?.args.model) };
+  host.send(`${controlRequestLine(requestId, request)}\n`);
 }
 
 function answersCall(host: Host, call: SeenCall | undefined): void {
@@ -54,7 +44,7 @@ async function onLateSession(body: (session: LateSession) => Promise<void>): Pro
   const pipeSpawn = switchPlan(PROGRAM, args, { modelSwitches: SWITCHES });
   await inScene({ pipeSpawn, routes: { current: [...SWITCHES] } }, async ({ daemon, host, deps }) => {
     wireHost(host);
-    const desktop = asDesktop(deps, { session: CHILD, bridge: pipeBindings.process.desktop });
+    const desktop = asDesktop(deps, { session: CHILD });
     const { seen } = desktop;
     host.send(`${INITIALIZE}\n${BRIEF}\n`);
     const running = runPipe(cliArgv(daemon.root, PROGRAM, args), {

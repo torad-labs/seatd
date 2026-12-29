@@ -44,16 +44,11 @@ function pastCutText(streamed: string, said: string, cut: RegExpExecArray): stri
  */
 function streamedPastAttempt(drawn: string, attempt: string): string {
   const said = attempt.trim();
-  const text = drawn.trimStart();
   const cut = CUT_MARK.exec(said);
   if (cut !== null) {
-    return pastCutText(text, said, cut) ?? drawn;
+    return pastCutText(drawn.trimStart(), said, cut) ?? drawn;
   }
-  const at = text.indexOf(said);
-  if (said.length === 0 || at === -1) {
-    return drawn;
-  }
-  return text.slice(at + said.length);
+  return textPastStep(drawn, said);
 }
 
 interface LateReply {
@@ -108,5 +103,4 @@ function textPastStep(text: string, content: string): string {
   return text.slice(at + said.length);
 }
 
-export type { LateReply };
 export { lateReplyOf, replyTailOf, streamedPastAttempt, textPastStep };

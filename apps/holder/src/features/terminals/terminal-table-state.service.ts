@@ -1,6 +1,7 @@
 import type { ProcessStart } from "@seatd/host/process-start";
+import { messageOf } from "@seatd/protocol/thrown-error";
 import type { JsonValue } from "#kernel/json-value.ts";
-import type { GridSize, TerminalObserver, TerminalSignal } from "./terminal.types.ts";
+import type { GridSize, TerminalObserver } from "./terminal.types.ts";
 import type { ExitGate } from "./terminal-exit-gate.service.ts";
 import type { LaunchedTerminal } from "./terminal-launcher.port.ts";
 import type { TerminalReplay } from "./terminal-replay.service.ts";
@@ -8,13 +9,6 @@ import type { TerminalTableDeps } from "./terminal-table.port.ts";
 import type { TerminalWaitObservation } from "./terminal-wait.port.ts";
 
 const MAX_PENDING_WAITS = 64;
-
-function describeError(error: unknown): string {
-  if (error instanceof Error) {
-    return error.message;
-  }
-  return String(error);
-}
 
 export interface TerminalEntry {
   readonly id: number;
@@ -64,37 +58,12 @@ export function settleExitWaiters(state: TableState): void {
   }
 }
 
-export function closeTerminal(state: TableState, entry: TerminalEntry): void {
+export function closeTerminal(entry: TerminalEntry): void {
   if (!entry.isClosed) {
     entry.isClosed = true;
-    try {
-      entry.launched.close();
-    } catch (error: unknown) {
-      state.deps.logger.warn("closing a terminal failed", {
-        id: entry.id,
-        pid: entry.pid,
-        reason: describeError(error),
-      });
-    }
+    entry.launched.close();
     // A closed terminal gives no more output, so an exit waiting for it is due now.
     entry.exitGate.outputDone();
-  }
-}
-
-export function signalTerminalSafely(
-  state: TableState,
-  entry: TerminalEntry,
-  options: { readonly signal: TerminalSignal },
-): void {
-  try {
-    entry.launched.signal(options.signal);
-  } catch (error: unknown) {
-    state.deps.logger.warn("signaling a terminal failed", {
-      id: entry.id,
-      pid: entry.pid,
-      signal: options.signal,
-      reason: describeError(error),
-    });
   }
 }
 
@@ -131,7 +100,7 @@ export async function observeInput(
     return unknown(unavailableReason);
   } catch (error: unknown) {
     state.deps.logger.warn("terminal input wait observation failed", { id, pid, error });
-    return unknown(`The terminal input wait observation failed: ${describeError(error)}`);
+    return unknown(`The terminal input wait observation failed: ${messageOf(error)}`);
   } finally {
     state.pendingWaits -= 1;
   }

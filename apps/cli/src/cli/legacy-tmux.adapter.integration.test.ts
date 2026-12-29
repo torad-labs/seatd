@@ -1,4 +1,5 @@
 import { afterAll, expect, test } from "bun:test";
+import { sink } from "../commands/_messaging-run-fixtures.ts";
 import { runSeatd } from "./seatd-run.service.ts";
 
 /**
@@ -34,27 +35,28 @@ afterAll(() => {
   }
 });
 
-async function legacy(
-  socket: string,
-  args: readonly string[],
+/** `seatd legacy` run with `env`, and the request on stdin. */
+async function legacyOf(
+  request: string,
+  env: readonly (readonly [string, string])[],
 ): Promise<{ readonly code: number; readonly replies: unknown[] }> {
-  const lines: string[] = [];
+  const { out, output } = sink();
   const code = await runSeatd({
     argv: ["legacy", "--json"],
     environment: {
-      env: Object.fromEntries([["PATH", SEARCH_PATH]]),
+      env: Object.fromEntries(env),
       cwd: "/tmp",
       isStdinTty: false,
-      readStdin: async (): Promise<string> => JSON.stringify({ socket, args }),
-      output: {
-        out: (line: string): void => {
-          lines.push(line);
-        },
-        err: (): void => undefined,
-      },
+      readStdin: (): Promise<string> => Promise.resolve(request),
+      output,
     },
   });
-  return { code, replies: lines.map((line: string): unknown => JSON.parse(line)) };
+  return { code, replies: out.map((line: string): unknown => JSON.parse(line)) };
+}
+
+/** With no program named, so the command finds `tmux` on the PATH by itself. */
+function legacy(socket: string, args: readonly string[]): ReturnType<typeof legacyOf> {
+  return legacyOf(JSON.stringify({ socket, args }), [["PATH", SEARCH_PATH]]);
 }
 
 // Existing live tmux seats must stay reachable while new launches move to the native daemon.
@@ -86,39 +88,14 @@ test("the explicit legacy command reaches only its named tmux server and preserv
   expect((await legacy(socket, ["has-session", "-t", "=existing"])).code).toBe(0);
 });
 
-/** `seatd legacy` run with `SEATD_LEGACY_TMUX_BIN` naming `program` and `env` beside it, and the request on stdin. */
-async function legacyThrough(
-  program: string,
-  input: { readonly request: string; readonly env: readonly (readonly [string, string])[] },
-): Promise<{ readonly code: number; readonly replies: unknown[] }> {
-  const lines: string[] = [];
-  const code = await runSeatd({
-    argv: ["legacy", "--json"],
-    environment: {
-      env: Object.fromEntries([["PATH", "/usr/bin:/bin"], ["SEATD_LEGACY_TMUX_BIN", program], ...input.env]),
-      cwd: "/tmp",
-      isStdinTty: false,
-      readStdin: (): Promise<string> => Promise.resolve(input.request),
-      output: {
-        out: (line: string): void => {
-          lines.push(line);
-        },
-        err: (): void => undefined,
-      },
-    },
-  });
-  return { code, replies: lines.map((line: string): unknown => JSON.parse(line)) };
-}
-
 test("tmux gets the caller's environment without seatd's credentials, which a server it starts would hand every pane", async () => {
-  const printed = await legacyThrough("/usr/bin/env", {
-    request: JSON.stringify({ args: [] }),
-    env: [
-      ["HOME", "/home/someone"],
-      ["SEATD_SEAT_TOKEN", "seat-secret"],
-      ["TORAD_SEAT_TOKEN", "legacy-secret"],
-    ],
-  });
+  const printed = await legacyOf(JSON.stringify({ args: [] }), [
+    ["PATH", "/usr/bin:/bin"],
+    ["SEATD_LEGACY_TMUX_BIN", "/usr/bin/env"],
+    ["HOME", "/home/someone"],
+    ["SEATD_SEAT_TOKEN", "seat-secret"],
+    ["TORAD_SEAT_TOKEN", "legacy-secret"],
+  ]);
   expect(printed.code).toBe(0);
   expect(printed.replies).toEqual([
     {
@@ -132,10 +109,10 @@ test("tmux gets the caller's environment without seatd's credentials, which a se
 });
 
 test("a null socket is no socket, as every other optional string of the protocol reads it", async () => {
-  const printed = await legacyThrough("/bin/echo", {
-    request: JSON.stringify({ args: ["ls"], socket: null }),
-    env: [],
-  });
+  const printed = await legacyOf(JSON.stringify({ args: ["ls"], socket: null }), [
+    ["PATH", "/usr/bin:/bin"],
+    ["SEATD_LEGACY_TMUX_BIN", "/bin/echo"],
+  ]);
   expect(printed.replies).toEqual([
     { ok: true, command: "legacy", result: { code: 0, err: "", out: "ls\n" } },
   ]);

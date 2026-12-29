@@ -3,7 +3,8 @@ import { on, program, reduce } from "@seatd/program/program";
 import { type CheckObjective, compileProgram } from "@seatd/program/reactions";
 import { simulateProgram } from "../src/composition/program-router.ts";
 import type { Menu, Request } from "../src/run/reactions.types.ts";
-import { accepted, CYLINDER_SERIAL, fixture, LIMIT_MS, open, send } from "./_observer.ts";
+import { writer } from "./_batch.ts";
+import { accepted, CYLINDER_SERIAL, fixture, LIMIT_MS, send } from "./_observer.ts";
 
 const source = program({
   name: "route",
@@ -50,7 +51,7 @@ test(
     await using resources = new AsyncDisposableStack();
     const daemon = await fixture(resources);
     {
-      using _first = open(daemon);
+      using _first = writer(daemon.place.root);
       const { dispatch } = await accepted<{ dispatch: Request }>(daemon, start);
       const receipt = { ...result, request: dispatch };
       expect(await accepted(daemon, { action: "answer", receipt })).toMatchObject({
@@ -58,7 +59,7 @@ test(
       });
       expect(await send(daemon, { action: "menu", role: "clerk" })).toMatchObject({ ok: false });
     }
-    using _second = open(daemon);
+    using _second = writer(daemon.place.root);
     const menu = await accepted<Menu>(daemon, { action: "menu", role });
     expect(menu).not.toHaveProperty("role");
     expect(menu.context).toEqual({ ready: false });
@@ -113,7 +114,7 @@ test(
   async () => {
     await using resources = new AsyncDisposableStack();
     const daemon = await fixture(resources);
-    using _host = open(daemon);
+    using _host = writer(daemon.place.root);
     const policy = {
       rule: "route",
       role,

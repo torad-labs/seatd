@@ -162,7 +162,6 @@ function resultsNaming(
   );
 }
 
-/** Desktop's results in the window that are errors. */
 function errorResults(
   timeline: readonly Observation[],
   window: { readonly after: number | undefined; readonly until: number },
@@ -218,7 +217,6 @@ function echoAt(timeline: readonly Observation[], message: SentMessage): number 
   return echoesOf(timeline, message)[0]?.at;
 }
 
-export type { Look };
 export {
   answeredAt,
   answerSeen,
@@ -229,7 +227,6 @@ export {
   givenAt,
   isRuleRecord,
   messageSent,
-  pathText,
   readAt,
   readSeen,
   repliedAt,

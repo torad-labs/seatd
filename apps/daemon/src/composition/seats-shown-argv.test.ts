@@ -1,13 +1,13 @@
 import { expect, test } from "bun:test";
 import { connected } from "#features/seats/_held-terminals-world.ts";
 import { createHeldTerminals, DEFAULT_HOLDING_LIMITS } from "#features/seats/held-terminals.service.ts";
+import { seatNamed } from "#kernel/_seat-names.ts";
 import { NO_LABELS } from "#kernel/label-map.ts";
-import { createSeatWorld, type SeatWorld, seatNamed, spawnRequest } from "./_seat-world.ts";
+import { createSeatWorld, type SeatWorld, spawnRequest } from "./_seat-world.ts";
 
 /*
- * The argv a seat's row shows, which names the harness session the launch resumes only as `{session}`
- * (15-fleet-commands.md section 5): from its launch, and from its terminal's tag for the next daemon, which takes the
- * seat over.
+ * The argv a seat's row shows, which names the harness session the launch resumes only as `{session}`: from its
+ * launch, and from its terminal's tag for the next daemon, which takes the seat over.
  */
 
 const SEAT = seatNamed("builder-a");

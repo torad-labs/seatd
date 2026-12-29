@@ -6,7 +6,7 @@ import { ACTIVITY_WAIT_CAPABILITY } from "@seatd/protocol/verbs-messaging";
 import { type ClientFailure, refusedFailure } from "./client-failure.ts";
 import type { SubscribeOptions } from "./seatd-client.types.ts";
 import type { SeatdConnection } from "./seatd-connection.service.ts";
-import { argsOf, exitDetailArgOf } from "./verb-arguments.policy.ts";
+import { argsOf } from "./verb-arguments.policy.ts";
 
 /**
  * Subscribes to one seat's events. A daemon that does not list `silent-for` would ignore a silence threshold and
@@ -38,7 +38,7 @@ export function subscribeOn(
     "subscribe",
     argsOf({
       seat,
-      exitDetail: exitDetailArgOf(options),
+      ...(options.isExitDetailed === true && { exitDetail: true }),
       silentForMs,
       activity: options.shouldWatchActivity,
     }),

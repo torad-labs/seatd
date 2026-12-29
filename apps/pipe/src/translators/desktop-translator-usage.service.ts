@@ -1,18 +1,12 @@
 import type { CoreFact, Fields } from "@seatd/protocol/pipe-interfaces.types";
 import type { TurnUsage } from "../acp/acp.types.ts";
-import { hasNonZeroUsage } from "../acp/acp-control.policy.ts";
+import { EMPTY_USAGE, hasNonZeroUsage } from "../acp/acp-control.policy.ts";
 import { modelUsageOf, usageCountsOf } from "../acp/acp-usage-fields.policy.ts";
 import type { DesktopHost, TurnUse } from "./desktop-translator.types.ts";
 import { wireObject } from "./translator-wire.policy.ts";
 
 /* What the turns of a session used, as the program tells it and as Desktop is told it. */
 
-const NOTHING_COUNTED: TurnUsage = {
-  inputTokens: 0,
-  outputTokens: 0,
-  cacheCreationInputTokens: 0,
-  cacheReadInputTokens: 0,
-};
 /** How the count of all a turn was billed is marked, so that whoever meters the result reads it. */
 const BILLED = "acp-prompt";
 
@@ -107,7 +101,7 @@ function handleUsageFact(host: DesktopHost, fact: UsageFact): void {
 
 /** What a turn used, as its result says it: each figure only when the program told it. */
 function usedFieldsOf(use: TurnUse, contextTokens: number | undefined): Fields {
-  const { model, counts = NOTHING_COUNTED, window, tokens, durationMs } = use;
+  const { model, counts = EMPTY_USAGE, window, tokens, durationMs } = use;
   let source: string | undefined;
   if (tokens !== undefined) {
     source = BILLED;

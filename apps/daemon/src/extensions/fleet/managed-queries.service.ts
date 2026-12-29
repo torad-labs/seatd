@@ -70,10 +70,7 @@ async function lookup(ctx: Context, record: Registration, id: string): Promise<R
   return found(receipt ?? earlierReceipt(ctx, record, id));
 }
 function found(receipt: ActionReceipt | null): Reply {
-  if (receipt === null) {
-    return ok({ receipt: null });
-  }
-  return ok({ receipt: { ...receipt } });
+  return ok({ receipt: receipt && { ...receipt } });
 }
 /** What an earlier episode of the launch recorded of an action. The oldest journals may have been removed for their room. */
 function earlierReceipt({ store, deps }: Context, record: Registration, id: string): ActionReceipt | null {

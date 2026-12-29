@@ -27,10 +27,10 @@ import {
 import { answersRead, callsOn } from "./_pipe-start-seen.ts";
 
 /*
- * What a session's launcher does with Claude Desktop's answer to its program's `start_session` call
- * (32-pipe-seats.md section 2.1): it addresses what was asked to the session the answer names, waits a short while
- * for that session's launcher to say what it started on, has Desktop record that, and tells the program plainly
- * what the session runs on, or why it is not what was asked.
+ * What a session's launcher does with Claude Desktop's answer to its program's `start_session` call: it addresses
+ * what was asked to the session the answer names, waits a short while for that session's launcher to say what it
+ * started on, has Desktop record that, and tells the program plainly what the session runs on, or why it is not what
+ * was asked.
  */
 
 /** Caller, exact request, model on the first launch, and any change to Desktop's own picker. */

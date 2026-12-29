@@ -1,17 +1,13 @@
-import { describeError } from "./acp-error.policy.ts";
 import { agyTaskOf } from "./acp-launch-witness.policy.ts";
-import { STOP_SETTLE_MS } from "./acp-session-stop.policy.ts";
 import { completeReportedTask } from "./acp-subagent-cancel.service.ts";
+import type { ExternalTaskCompletion } from "./acp-task-end.service.ts";
 import { launchOf } from "./acp-task-launch.service.ts";
 import { logLifecycle } from "./acp-task-lifecycle.service.ts";
 import type { TaskLifecycle } from "./acp-task-lifecycle.types.ts";
 import { isTaskNameShared } from "./acp-task-link.service.ts";
-import { endUnreported } from "./acp-task-unconfirmed.service.ts";
+import { endUnreported, watchExit } from "./acp-task-unconfirmed.service.ts";
 import { endReportedLate } from "./acp-task-unreported.service.ts";
-import { sleepOnTimer, timerOf } from "./acp-timer.service.ts";
 import type { DrawerState } from "./acp-turn-drawer.types.ts";
-import { isDrawerClosed } from "./acp-turn-stop.service.ts";
-import type { ExternalTaskCompletion } from "./acp-turn-tasks.service.ts";
 
 /*
  * What `agy` reports of a task's name that more than one call was left under (`isTaskNameShared`,
@@ -26,29 +22,16 @@ import type { ExternalTaskCompletion } from "./acp-turn-tasks.service.ts";
 
 /** Ends the row of the call known by `name` once its own launch is seen gone, if it is still that call's open row. */
 function watchOwnLaunch(state: DrawerState, name: string, record: TaskLifecycle): void {
-  const rowId = state.trackedTasks.get(name)?.rowId;
-  const token = launchOf(state, record);
-  if (rowId === undefined || token === undefined || token === "ambiguous" || token === "conflict") {
-    return;
-  }
-  const seen = state.deps.watchLaunch?.({ taskId: name, token });
-  if (seen === undefined) {
-    return;
-  }
-  const endOnceGone = async (isGone: boolean): Promise<void> => {
-    if (!isGone) {
-      return;
-    }
-    await sleepOnTimer(timerOf(state.deps), state.deps.stopSettleMs ?? STOP_SETTLE_MS);
-    // A drawer closed meanwhile has handed its rows over: what it would draw now is stale.
-    if (!isDrawerClosed(state) && state.trackedTasks.get(name)?.rowId === rowId && record.phase !== "ended") {
-      endUnreported(state, name, "shared_task_exit_seen_by_watch");
-    }
-  };
-  void seen.then(endOnceGone).catch((error: unknown): void => {
-    state.deps.log?.(
-      `seatd-pipe: the end of a command under a shared task was not drawn (${describeError(error)})`,
-    );
+  watchExit(state, {
+    taskId: name,
+    token: launchOf(state, record),
+    isAgyFirst: true,
+    failure: "the end of a command under a shared task was not drawn",
+    endRow: (): void => {
+      if (record.phase !== "ended") {
+        endUnreported(state, name, "shared_task_exit_seen_by_watch");
+      }
+    },
   });
 }
 

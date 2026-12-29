@@ -18,10 +18,6 @@ function canonicalWorkspace(cwd: string): { readonly workspacePath: string; read
   return { workspacePath, environmentId: deterministicUuidV4(["workspace", workspacePath]) };
 }
 
-function canonicalEnvironmentId(cwd: string): string {
-  return canonicalWorkspace(cwd).environmentId;
-}
-
 /**
  * Resolves the effective workspace path and attempt-lease environment ID for an endpoint capability.
  * - `workspace: "shared"` keys both `workspace_locks` and daemon `attempt-leases` on the canonical `template.cwd`.
@@ -33,7 +29,8 @@ function resolveCapWorkspace(
   cap: EndpointCapability,
   run: string,
 ): { readonly workspacePath: string; readonly environmentId: string; readonly isIsolated: boolean } {
-  const base = canonicalWorkspacePath(normalizeAbsolutePath(cap.endpoint.template.cwd));
+  const shared = canonicalWorkspace(cap.endpoint.template.cwd);
+  const base = shared.workspacePath;
   if (cap.endpoint.template.workspace === "isolated") {
     const slotHash = digest(["isolated-workspace", run, cap.id]).slice(0, ISOLATED_HASH_LENGTH);
     let root = `${base}/.seatd-isolated`;
@@ -47,11 +44,7 @@ function resolveCapWorkspace(
       isIsolated: cap.endpoint.confinement?.provider !== "wasm-v1",
     };
   }
-  return {
-    workspacePath: base,
-    environmentId: deterministicUuidV4(["workspace", base]),
-    isIsolated: false,
-  };
+  return { ...shared, isIsolated: false };
 }
 
 /** Whether another capability of the run launches the same endpoint, so the run's one session cannot serve both. */
@@ -84,10 +77,4 @@ function endpointWithWorkspace(endpoint: Endpoint, workspacePath: string): Endpo
   return { ...endpoint, template: { ...endpoint.template, cwd: workspacePath } };
 }
 
-export {
-  canonicalEnvironmentId,
-  canonicalWorkspace,
-  endpointSpecFor,
-  endpointWithWorkspace,
-  resolveCapWorkspace,
-};
+export { canonicalWorkspace, endpointSpecFor, endpointWithWorkspace, resolveCapWorkspace };

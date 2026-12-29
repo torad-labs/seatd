@@ -1,10 +1,10 @@
 import { expect, test } from "bun:test";
 import { on, program, spec } from "@seatd/program";
 import { compileProgram } from "@seatd/program/reactions";
+import { makeFourRoleEnvironment, TIMEOUT_MS, threeTrials } from "./_lesson.ts";
 import { makeEnvRecord, makeScratchFolder, removeScratchFolder } from "./_review-scratch.ts";
 import {
   capture,
-  environment,
   lesson,
   lessonAttachment,
   REVIEW_AUDIT_INPUT_SHAPE,
@@ -14,28 +14,19 @@ import {
   trainingReview,
   trials,
 } from "./gym.ts";
-import {
-  buildReviewAuditPrompt,
-  buildReviewFindingJsonSchema,
-  detectRentalHost,
-  REVIEW_FINDING_JSON_SCHEMA,
-  validateReviewFinding,
-} from "./review.ts";
+import { buildReviewFindingJsonSchema, validateReviewFinding } from "./review-finding.policy.ts";
+import { detectRentalHost } from "./review-host.policy.ts";
+import { buildReviewAuditPrompt } from "./review-prompt.policy.ts";
 import {
   buildClaudeReviewArgv,
   buildConfinedReviewCommand,
   buildDarwinSeatbeltProfile,
-  isPathEqualOrWithin,
 } from "./review-sandbox.policy.ts";
-import { runReviewWorkerCli } from "./review-worker.adapter.ts";
 
 const WORKER_SCRIPT = `${import.meta.dir}/review-worker.adapter.ts`;
 const MAX_TURNS = 4;
 const REVIEW_TIMEOUT_MS = 15_000;
 const RULE_BUDGET = 4;
-const WORLD_CLEANUP_MS = 1000;
-const LESSON_TIMEOUT_MS = 10_000;
-const LESSON_BUDGET = 8;
 const LESSON_STEPS = 2;
 const RETENTION_SIZE = 64;
 
@@ -87,60 +78,15 @@ function buildCompiledReviewProgram(folder: string): ReturnType<typeof compilePr
   );
 }
 
-function buildSampleLessonAttachment(folder: string): ReturnType<typeof lessonAttachment> {
-  const examiner = spec("examiner", {
-    isSealed: true,
-    observes: ["program.started", "closed", "unclean", "interrupted"],
-    state: { isDone: false },
-    initial: "idle",
-    successStates: ["done"],
-    states: {
-      idle: { kind: "cold", on: { "program.started": "running" } },
-      running: {
-        kind: "hot",
-        on: {
-          closed: { to: "done", patch: { isDone: { op: "lit", value: true } } },
-          unclean: "failed",
-          interrupted: "failed",
-        },
-      },
-      done: { kind: "cold" },
-      failed: { kind: "cold" },
-    },
-  });
-  const env = environment("browser-env", {
-    participant: { id: "student", kind: "policy", reads: ["subject"] },
-    world: {
-      id: "world",
-      kind: "pipe-tool",
-      mode: "exclusive",
-      endpoint: {
-        template: {
-          id: "world",
-          cwd: folder,
-          workspace: "isolated",
-          argv: ["world"],
-          adapter: "jsonl",
-          io: "jsonl",
-        },
-        catalog: { adapter: "seatd:jsonl", revision: "1" },
-        actions: ["reset", "step"],
-        cleanupMs: WORLD_CLEANUP_MS,
-      },
-      resetAction: "reset",
-    },
-    services: [],
-    examiner: { id: "examiner", sealedFields: [], sealedActions: [], monitor: examiner },
-    budget: { maxActions: LESSON_BUDGET, timeoutMs: LESSON_TIMEOUT_MS },
-  });
+function buildSampleLessonAttachment(): ReturnType<typeof lessonAttachment> {
   const lessonPlan = lesson("eval-round", {
     mode: "evaluate",
-    environment: env,
+    environment: makeFourRoleEnvironment(),
     trials: trials("t1", {
-      trials: [{ id: "s1", caseId: "c1", attempt: "1", seed: "1", worldVersion: "1", evidenceVersion: "1" }],
+      trials: threeTrials.slice(0, 1),
       concurrency: 1,
       maxSteps: LESSON_STEPS,
-      timeoutMs: LESSON_TIMEOUT_MS,
+      timeoutMs: TIMEOUT_MS,
     }),
     capture: capture(["receipts"], { retention: RETENTION_SIZE }),
   });
@@ -150,10 +96,8 @@ function buildSampleLessonAttachment(folder: string): ReturnType<typeof lessonAt
 test("review schemas and restricted sandbox argv omit Bash and bypassPermissions", () => {
   const folder = makeScratchFolder("seatd-review-policies");
   try {
-    expect(typeof runReviewWorkerCli).toBe("function");
-    expect(REVIEW_FINDING_JSON_SCHEMA.required).toContain("strongestOtherCause");
+    expect(buildReviewFindingJsonSchema().required).toContain("strongestOtherCause");
     expect(buildReviewFindingJsonSchema(["broken", "student-mistake"]).required).toContain("verdict");
-    expect(isPathEqualOrWithin(`${folder}/confirm/a.jsonl`, `${folder}/confirm`)).toBe(true);
     const seatbelt = buildDarwinSeatbeltProfile(
       [{ requestedPath: "/tmp/c", realPath: "/tmp/c", kind: "file" }],
       "/tmp/seatd-review-scratch-abc",
@@ -177,7 +121,6 @@ test("review schemas and restricted sandbox argv omit Bash and bypassPermissions
         sandboxExecutable: "/usr/bin/bwrap",
         claudeArgv: args,
         cwd: folder,
-        homeDir: folder,
         existingClaudeScratchDirs: [],
         sealedTargets: [
           { requestedPath: `${folder}/confirm`, realPath: `${folder}/confirm`, kind: "directory" },
@@ -222,7 +165,7 @@ test("review prompts, extraInstructions, verdictOptions, and LessonPlan attachme
     ).toMatchObject({ isOk: false, reason: "invalid-finding" });
     expect(detectRentalHost(makeEnvRecord([["RIG_RENTAL", "1"]]))).toMatchObject({ isAllowed: false });
     expect(buildCompiledReviewProgram(folder).subscriptions.ReviewSkipped).toBe("review-flow");
-    expect(JSON.parse(buildSampleLessonAttachment(folder).batch).slots).toHaveLength(1);
+    expect(JSON.parse(buildSampleLessonAttachment().batch).slots).toHaveLength(1);
   } finally {
     removeScratchFolder(folder);
   }

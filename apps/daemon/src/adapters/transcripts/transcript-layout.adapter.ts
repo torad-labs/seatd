@@ -1,25 +1,19 @@
-import {
-  isRecordedStart,
-  type ProcessStart,
-  parseProcessStart,
-  type StartForm,
-} from "@seatd/host/process-start";
+import { isRecordedStart } from "@seatd/host/process-start";
 import { readBoundedJsonRecord } from "#adapters/host-files/bounded-record.ts";
 import type { TranscriptLayout } from "#features/harnesses/harness.types.ts";
+import type { SeatObservedProcess } from "#features/seats/seat-process-inspection.port.ts";
 import { type LayoutContext, pathTemplateKeys, templatePathOf } from "./path-template.policy.ts";
 import type {
-  ObservedProcess,
   OwnedHarnessEvidence,
   ProcessObserver,
   ProcessOwner,
   ProcessWriters,
 } from "./process-observation.types.ts";
 import { isStampedStart, isStreamJsonRecord, namedFiles } from "./process-reads.policy.ts";
-import { sessionRootsOf, sessionsRootOf } from "./rollout-days.ts";
+import { isRolloutOf } from "./rollout-days.ts";
 import { isSessionFilesCandidate } from "./session-files-layout.adapter.ts";
 import { isExpectedFsError, resolveFolder } from "./transcript-files.ts";
 
-const DAY_ROLLOUT = /\/\d{4}\/\d{2}\/\d{2}\/rollout-[^/]+\.jsonl$/u;
 const MAX_PROCESS_RECORD_BYTES = 32_768;
 
 interface ResolvedTranscriptLayout {
@@ -75,11 +69,7 @@ function isProfileTranscript(layout: TranscriptLayout, homeDir: string, path: st
   if (layout.format === "sessionFiles") {
     return isSessionFilesCandidate(layout, homeDir, path);
   }
-  if (!DAY_ROLLOUT.test(path)) {
-    return false;
-  }
-  const root = resolveFolder(sessionsRootOf(path));
-  return sessionRootsOf(homeDir, layout).some((candidate) => root === resolveFolder(candidate));
+  return isRolloutOf(layout, homeDir, path);
 }
 
 /**
@@ -91,24 +81,20 @@ function isStartOfRecord(
   seen: {
     readonly layout: Extract<TranscriptLayout, { readonly format: "processRecords" }>;
     readonly field: string;
-    readonly candidate: ObservedProcess;
+    readonly candidate: SeatObservedProcess;
     readonly observer: ProcessObserver;
   },
 ): boolean {
   const { layout, field, candidate, observer } = seen;
-  const startAs = (written: string, form: StartForm): string | undefined => observer.startAs(written, form);
+  const { startAs } = observer;
   if (record[field] === undefined && isStreamJsonRecord(record)) {
     return isStampedStart(record.startedAt, { identity: candidate.identity, startAs });
   }
-  const start = parseProcessStart(candidate.identity);
-  return (
-    start !== undefined &&
-    isRecordedStart(record[field], {
-      start,
-      forms: layout.procStartForms,
-      startAs: (written: ProcessStart, form: StartForm): string | undefined => startAs(written, form),
-    })
-  );
+  return isRecordedStart(record[field], {
+    start: candidate.identity,
+    forms: layout.procStartForms,
+    startAs,
+  });
 }
 
 /**
@@ -117,7 +103,7 @@ function isStartOfRecord(
  */
 function hasCurrentProcessRecord(
   layout: TranscriptLayout,
-  seen: { readonly candidate: ObservedProcess; readonly observer: ProcessObserver },
+  seen: { readonly candidate: SeatObservedProcess; readonly observer: ProcessObserver },
 ): boolean {
   const { candidate, observer } = seen;
   if (
@@ -150,7 +136,7 @@ function ownedHarnessEvidence(
     cachedWriters ??= context.observer.writers(context.owner, { isFresh: true });
     return cachedWriters;
   };
-  const writesTranscript = (process: ObservedProcess, candidate: TranscriptLayout): boolean => {
+  const writesTranscript = (process: SeatObservedProcess, candidate: TranscriptLayout): boolean => {
     const writers = writersOf();
     return (
       writers.kind === "complete" &&
@@ -164,7 +150,7 @@ function ownedHarnessEvidence(
   return {
     isFoundThroughEnvironment: layout.format === "processRecords",
     isInconclusive: (): boolean => cachedWriters?.kind === "unknown",
-    isCandidate: (process: ObservedProcess): boolean => {
+    isCandidate: (process: SeatObservedProcess): boolean => {
       if (layout.format === "processRecords") {
         return true;
       }
@@ -173,7 +159,7 @@ function ownedHarnessEvidence(
         writers.kind === "complete" && writers.files.some((file) => file.pids?.includes(process.pid) === true)
       );
     },
-    matches: (process: ObservedProcess, values: ReadonlyMap<string, string | undefined>): boolean => {
+    matches: (process: SeatObservedProcess, values: ReadonlyMap<string, string | undefined>): boolean => {
       const candidate = resolveTranscriptLayout(layout, { ...context, ownedValues: values });
       return (
         candidate !== undefined &&

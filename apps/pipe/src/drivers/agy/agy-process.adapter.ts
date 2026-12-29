@@ -1,7 +1,7 @@
 import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
+import { messageOf } from "@seatd/protocol/thrown-error";
 import type { AgyChildren } from "../../acp/acp-agy-children.adapter.ts";
-import { describeError } from "../../acp/acp-error.policy.ts";
-import { bytesOfReadable, linesOfBytes } from "../../acp/acp-files.adapter.ts";
+import { linesOfBytes } from "../../acp/acp-files.adapter.ts";
 import { stripChildCredentials } from "../../child-credentials.policy.ts";
 import type { AgyPipeDeps, AgyProgram } from "./agy-pipe.types.ts";
 import { isGiveUpLine, isPipeLine, pipeArgsOf } from "./agy-pipe-lines.policy.ts";
@@ -80,7 +80,7 @@ function startAgyProcess(
     output: typeof proc.stdout,
     isForDriver: (line: string) => boolean,
   ): Promise<void> => {
-    for await (const line of linesOfBytes(bytesOfReadable(output))) {
+    for await (const line of linesOfBytes(output)) {
       if (isForDriver(line)) {
         started.onLine(line);
       } else {
@@ -90,8 +90,7 @@ function startAgyProcess(
   };
   const read = Promise.all([readLines(proc.stdout, isPipeLine), readLines(proc.stderr, isGiveUpLine)]);
   // `agy` takes no more messages then, and its end is on its way.
-  const inputClosed = (error: unknown): void =>
-    options.onWords(`agy closed its input: ${describeError(error)}`);
+  const inputClosed = (error: unknown): void => options.onWords(`agy closed its input: ${messageOf(error)}`);
   return {
     id,
     isOver: (): boolean => hasEnded(proc),

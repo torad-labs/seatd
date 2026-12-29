@@ -1,27 +1,24 @@
 import type { ClientFailure } from "@seatd/client/client-failure";
-import { CLI_VARIABLE } from "@seatd/client/fleet-root";
 import type { SeatdClient } from "@seatd/client/seatd-client";
 import { ERROR_CODE, REFUSAL_REASON } from "@seatd/protocol/error-codes";
 import { FLEET_CAPABILITY, readFleetReply } from "@seatd/protocol/fleet";
 import type { JsonObject, JsonValue } from "@seatd/protocol/json-value.types";
 import { err, malformed, ok, type ParseResult, type Result } from "@seatd/protocol/protocol-result";
+import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
 import { readVariable } from "@seatd/protocol/variable-names";
 import { createTtyAdapter } from "../adapters/tty/tty.adapter.ts";
-import type { Environment, Output, OutWrite } from "../cli/cli-environment.types.ts";
+import type { Environment, OutWrite } from "../cli/cli-environment.types.ts";
 import type { CommandContext } from "../cli/command-context.types.ts";
 import { type CliFailure, EXIT_CODE, failureOf } from "../cli/exit-codes.policy.ts";
 import { connectToDaemon } from "../cli/fleet-connection.adapter.ts";
-import { type Printable, printOut, reportFailure } from "../cli/report.service.ts";
-import { plainText } from "../style/paint.policy.ts";
-import { fleetLines } from "../views/fleet-view.policy.ts";
+import { reportFailure } from "../cli/report.service.ts";
+import { fleetLines, isSnapshot, type Snapshot } from "../views/fleet-view.policy.ts";
+import { printEventLine } from "./event-stream.service.ts";
 import { MIN_REFRESH_MS, paceOf } from "./fleet-watch-pace.policy.ts";
 import { SYSTEM_WAIT_CLOCK, type WaitClock } from "./wait-wake.service.ts";
 
 const WATCH_MS = 25_000;
 const HOST_ROTATION_MS = 60_000;
-
-type Reply = Extract<ReturnType<typeof readFleetReply>, { ok: true }>["value"];
-type Snapshot = Extract<Reply, { cursor: string }>;
 
 // Pin the root placed for the first connection, including --root and client.json. A running
 // watch must not follow a later config change to another fleet with the old fleet's credentials.
@@ -40,36 +37,21 @@ interface Watch {
   stopWaiting: (() => void) | undefined;
 }
 
-function writeLine(output: Output, line: Printable): Promise<OutWrite> {
-  if (typeof line !== "string" && output.writeOutLine !== undefined) {
-    return output.writeOutLine(line);
-  }
-  if (output.writeOut === undefined) {
-    printOut(output, line);
-    return Promise.resolve("written");
-  }
-  if (typeof line === "string") {
-    return output.writeOut(line);
-  }
-  return output.writeOut(plainText(line));
-}
-
 // Yield one write at a time. A slow reader holds back both the rest of the frame and the next watch.
 function* writes(
   { report, root }: WatchContext,
   snapshot: Snapshot,
 ): Generator<Promise<OutWrite>, void, void> {
   if (report.isJson) {
-    yield writeLine(report.output, JSON.stringify({ ok: true, command: report.command, result: snapshot }));
+    yield printEventLine(
+      report.output,
+      JSON.stringify({ ok: true, command: report.command, result: snapshot }),
+    );
     return;
   }
   for (const line of fleetLines(snapshot, { root, now: Date.now(), isAttention: false })) {
-    yield writeLine(report.output, line);
+    yield printEventLine(report.output, line);
   }
-}
-
-function isSnapshot(reply: Reply): reply is Snapshot {
-  return typeof reply.cursor === "string";
 }
 
 function readSnapshot(result: JsonValue): ParseResult<Snapshot> {
@@ -121,14 +103,14 @@ function isUnavailable(watch: Watch, failure: CliFailure): boolean {
 }
 
 function hasSeatVariable(env: Environment): boolean {
-  const { current, former } = CLI_VARIABLE.seatToken;
+  const { current, former } = SEATD_VARIABLE.seatToken;
   return [current, ...former].some((name) => env[name] !== undefined);
 }
 
 // Read credentials anew, but never turn an absent or emptied seat credential into a host connection.
 function canReconnect(env: Environment, isSeat: boolean): boolean {
-  const attach = readVariable(env, CLI_VARIABLE.attachToken);
-  const { current, former } = CLI_VARIABLE.seatToken;
+  const attach = readVariable(env, SEATD_VARIABLE.attachToken);
+  const { current, former } = SEATD_VARIABLE.seatToken;
   return (
     attach.ok &&
     attach.value === undefined &&

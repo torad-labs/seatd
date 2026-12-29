@@ -2,7 +2,7 @@ import { isJsonObjectValue } from "@seatd/protocol/field-readers";
 import type { JsonObject, JsonValue } from "@seatd/protocol/json-value.types";
 import { matches } from "../../run/choice.policy.ts";
 import type { Cut, Menu, Selection } from "../../run/reactions.types.ts";
-import { reactions } from "./reactions.sqlite.ts";
+import { ReactionStore } from "./reactions.sqlite.ts";
 import type { WorkflowStore } from "./workflows.sqlite.ts";
 
 const unavailable = "Policy decision unavailable";
@@ -48,11 +48,11 @@ function servingCheckpoint(payload: JsonObject, prior: Menu, actor: string): str
 
 /** Acknowledgement is separate from dispatch. Only the current owner may collect an outbox. */
 class Choices {
-  private readonly journal: ReturnType<typeof reactions>;
+  private readonly journal: ReactionStore;
   private readonly db: WorkflowStore["db"];
   constructor(store: WorkflowStore) {
     this.db = store.db;
-    this.journal = reactions(store);
+    this.journal = new ReactionStore(store);
     this.db.run(`CREATE TABLE IF NOT EXISTS policy_answers(
  run TEXT NOT NULL REFERENCES reaction_runs(run),revision INTEGER NOT NULL,
  actor TEXT NOT NULL, answer TEXT NOT NULL, PRIMARY KEY(run,revision))`);

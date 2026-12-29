@@ -1,12 +1,12 @@
 import { expect, test } from "bun:test";
 import { controlLine, createLineStream, findControlReply } from "../acp/_acp-fake.ts";
 import { waitUntil } from "../acp/_acp-wait.ts";
-import type { AcpMcpServer, AcpSessionMapping, JsonRecord } from "../acp/acp.types.ts";
+import type { AcpMcpServer, JsonRecord } from "../acp/acp.types.ts";
 import { parseClaudeArgs } from "../acp/acp-args.policy.ts";
 import type { FakeRpc } from "./_codex-fake-rpc.ts";
 import { createFakeCodex } from "./_codex-fake-server.ts";
+import { codexDeps, sessionMapIn } from "./_codex-session-deps.ts";
 import type { CodexSessionDeps, CodexStartOptions } from "./codex.types.ts";
-import { CODEX_MODEL_PREFIX } from "./codex-protocol.policy.ts";
 import { runCodexSession } from "./codex-session.service.ts";
 
 /*
@@ -16,8 +16,6 @@ import { runCodexSession } from "./codex-session.service.ts";
  * respawn.
  */
 
-const CLOCK_START = 1_700_000_000_000;
-const CLOCK_STEP = 50;
 const ERROR_CODE_BUSY = -32_603;
 
 function createResumableFakeCodex(turnId: string): FakeRpc {
@@ -67,32 +65,10 @@ function createResumableFakeCodex(turnId: string): FakeRpc {
 function createRecoveryDeps(
   onStart: (start: CodexStartOptions) => FakeRpc | undefined,
   emitted: JsonRecord[],
-  options?: { readonly argv?: readonly string[] | undefined },
+  argv: readonly string[] = ["--model=claude-oai--6.2-sol", "--session-id=desktop-codex-recover"],
 ): CodexSessionDeps {
-  const mappings = new Map<string, AcpSessionMapping>();
-  let seq = 0;
-  let clock = CLOCK_START;
-  const deps: CodexSessionDeps = {
-    cwd: "/workspace/project",
-    prefix: CODEX_MODEL_PREFIX,
-    realFolderOf: (path: string): string => path,
-    saveAttached: (): string => "/attached/file",
-    moveSession: (): void => undefined,
-    launch: parseClaudeArgs(
-      options?.argv ?? ["--model=claude-oai--6.2-sol", "--session-id=desktop-codex-recover"],
-    ),
-    now: () => {
-      clock += CLOCK_STEP;
-      return clock;
-    },
-    uuid: () => {
-      seq += 1;
-      return `c-${seq}`;
-    },
-    writeLine: (line: JsonRecord): void => {
-      emitted.push(line);
-    },
-    log: (): void => undefined,
+  return codexDeps(emitted, {
+    launch: parseClaudeArgs(argv),
     startCodex: (start: CodexStartOptions) => {
       const server = onStart(start);
       if (server === undefined) {
@@ -100,26 +76,8 @@ function createRecoveryDeps(
       }
       return Promise.resolve({ connection: server.connection, reason: "" });
     },
-    startSdkBridge: () =>
-      Promise.resolve({
-        urlPrefix: "http://127.0.0.1:42000/mcp",
-        token: "codex-bridge-token",
-        close: (): void => undefined,
-      }),
-    openTranscript: () => ({
-      readExisting: () => Promise.resolve(undefined),
-      appendLine: () => Promise.resolve(),
-    }),
-    openSessionRecord: () => ({ write: () => Promise.resolve(), remove: () => Promise.resolve() }),
-    sessionMap: {
-      read: (id: string) => Promise.resolve(mappings.get(id)),
-      write: (id: string, mapping: AcpSessionMapping): Promise<void> => {
-        mappings.set(id, mapping);
-        return Promise.resolve();
-      },
-    },
-  };
-  return deps;
+    sessionMap: sessionMapIn(new Map()),
+  });
 }
 
 test("Desktop and external servers survive failed initialization, a successful retry and a thread resume after exit", async () => {
@@ -213,7 +171,7 @@ test("currentModel set via set_model survives a crash and respawn without revert
       return secondCodex;
     },
     emitted,
-    { argv: ["--session-id=desktop-model-keep"] },
+    ["--session-id=desktop-model-keep"],
   );
   const stdin = createLineStream();
   const running = runCodexSession(deps, stdin.iterable);

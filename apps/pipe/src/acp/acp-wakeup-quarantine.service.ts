@@ -1,4 +1,5 @@
-import type { WakeupTranscriptStep } from "./acp.types.ts";
+import type { ToolResultStep } from "./acp.types.ts";
+import type { LiveSession } from "./acp-open.service.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
 import type { WakeupMessageStep } from "./acp-wakeup-message.policy.ts";
 import { noteTaskReport, type ReportResult, type TaskReports } from "./acp-wakeup-reports.service.ts";
@@ -25,49 +26,34 @@ import { noteTaskReport, type ReportResult, type TaskReports } from "./acp-wakeu
  * already.
  */
 
-/** Whether a row still held for an earlier connection is known by the name now. */
-function isCarriedNow(session: AcpSessionState, name: string): boolean {
-  return session.deps.carriedLaunches?.isCarriedName(name) === true;
-}
-
-/** Whether a command that outlived an earlier connection bore the name, now or earlier while this translator ran. */
-function wasCarried(session: AcpSessionState, name: string): boolean {
-  return session.deps.carriedLaunches?.wasCarriedName(name) === true;
-}
-
 /** Whether nothing of this connection is tied to the task name exactly, and the name is not one to guess for. */
-function isQuarantinedTask(session: AcpSessionState, name: string): boolean {
-  const { live } = session;
-  if (live === undefined || live.drawer.callOfTask(name) !== undefined) {
+function isQuarantinedTask(session: AcpSessionState, live: LiveSession, name: string): boolean {
+  if (live.drawer.callOfTask(name) !== undefined) {
     return false;
   }
-  return live.drawer.isTaskContested(name) || isCarriedNow(session, name);
+  return live.drawer.isTaskContested(name) || session.deps.carriedLaunches?.isCarriedName(name) === true;
 }
 
 /**
  * Whether what a `[Message]` says of the task name is set aside: an earlier connection's carried command bore the
  * name, now or earlier in this session, whatever this connection has tied to it; or it is no one call's here.
  */
-function isReportSetAside(session: AcpSessionState, name: string): boolean {
-  const { live } = session;
-  if (live === undefined) {
-    return false;
-  }
-  if (wasCarried(session, name)) {
+function isReportSetAside(session: AcpSessionState, live: LiveSession, name: string): boolean {
+  if (session.deps.carriedLaunches?.wasCarriedName(name) === true) {
     return true;
   }
   return live.drawer.callOfTask(name) === undefined && live.drawer.isTaskContested(name);
 }
 
 /** Whether a result read from the transcript says a task went to the background under a name that is set aside. */
-function isQuarantinedResult(session: AcpSessionState, step: WakeupTranscriptStep): boolean {
-  if (step.kind !== "tool_result" || step.status !== "RUNNING" || step.backgroundTaskId === undefined) {
+function isQuarantinedResult(session: AcpSessionState, live: LiveSession, step: ToolResultStep): boolean {
+  if (step.status !== "RUNNING" || step.backgroundTaskId === undefined) {
     return false;
   }
-  if (!isQuarantinedTask(session, step.backgroundTaskId)) {
+  if (!isQuarantinedTask(session, live, step.backgroundTaskId)) {
     return false;
   }
-  const generation = session.live?.connection.generation ?? "unknown";
+  const generation = live.connection.generation ?? "unknown";
   session.deps.log(
     `seatd-pipe: a backgrounded result was set aside (generation=${generation} result=quarantined): its task ` +
       "name is an earlier connection's, or no one call's",
@@ -88,7 +74,7 @@ function noteReport(
   if (live === undefined) {
     return undefined;
   }
-  const isSetAside = (name: string): boolean => isReportSetAside(session, name);
+  const isSetAside = (name: string): boolean => isReportSetAside(session, live, name);
   return noteTaskReport(
     reports,
     { drawer: live.drawer, isSetAside, log: (line: string): void => deps.log(line) },

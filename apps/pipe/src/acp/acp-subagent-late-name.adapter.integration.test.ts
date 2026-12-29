@@ -5,15 +5,15 @@ import {
   cancelsOf,
   endsOf,
   openingAgy,
-  resultsOf,
+  repliesTo,
   sessionOver,
   stopLine,
 } from "./_acp-stop-connection-scene.ts";
-import { POLL_MS, subagentFixture, writeReview } from "./_acp-subagent-watch-scene.ts";
+import { resultsIn } from "./_acp-stop-frames.ts";
+import { POLL_MS, spawnForReview, subagentFixture, writeReview } from "./_acp-subagent-watch-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { AgentAnswer, JsonRecord, SubagentWatchPort } from "./acp.types.ts";
 import { createTranslatorAgyState } from "./acp-agy-state.adapter.ts";
-import { wireObject } from "./acp-json.policy.ts";
 import { createSubagentWatchPort } from "./acp-subagent-watch.adapter.ts";
 import type { AgyNews } from "./agy-connection.types.ts";
 
@@ -33,18 +33,7 @@ const PAST_SEARCH_FACTOR = 4;
 const PAST_SEARCH_MS: number = SEARCH_MS * PAST_SEARCH_FACTOR;
 
 function spawn(): AgyNews {
-  return updateOf({
-    sessionUpdate: "tool_call",
-    toolCallId: CALL,
-    name: "invoke_subagent",
-    title: "Reviewer",
-    kind: "other",
-    rawInput: wireObject([
-      ["Prompt", "Review the changes"],
-      ["Role", "Reviewer"],
-      ["TypeName", "research"],
-    ]),
-  });
+  return updateOf({ ...spawnForReview(CALL), title: "Reviewer", kind: "other" });
 }
 
 /** `agy` answers the spawn without naming the conversation the subagent runs in. */
@@ -64,10 +53,6 @@ function named(): AgyNews {
     status: "in_progress",
     rawOutput: { conversationId: NAMED },
   });
-}
-
-function repliesOf(emitted: readonly JsonRecord[], requestId: string): readonly JsonRecord[] {
-  return emitted.filter((line) => findControlReply([line], requestId) !== undefined);
 }
 
 function progressOf(emitted: readonly JsonRecord[], summary: string): readonly JsonRecord[] {
@@ -94,8 +79,8 @@ test("a subagent agy answered but never named is not ended when the search gives
   await Bun.sleep(PAST_SEARCH_MS);
   expect(endsOf(emitted, row)).toEqual([]);
   session.ask(stopLine("stop-unnamed", row));
-  await waitUntil(() => repliesOf(emitted, "stop-unnamed").length > 0, "the stop's answer");
-  expect(repliesOf(emitted, "stop-unnamed")).toHaveLength(1);
+  await waitUntil(() => repliesTo(emitted, "stop-unnamed").length > 0, "the stop's answer");
+  expect(repliesTo(emitted, "stop-unnamed")).toHaveLength(1);
   expect(findControlReply(emitted, "stop-unnamed")).toMatchObject({
     response: { subtype: "success" },
   });
@@ -108,7 +93,7 @@ test("a subagent agy answered but never named is not ended when the search gives
   expect(progressOf(emitted, NAMED_STEP).map((line) => line.task_id)).toEqual([row]);
   await waitUntil(() => cancelsOf(agy).length > 0, "the stop asked before the name");
   expect(cancelsOf(agy)).toEqual([NAMED]);
-  expect(repliesOf(emitted, "stop-unnamed")).toHaveLength(1);
+  expect(repliesTo(emitted, "stop-unnamed")).toHaveLength(1);
   expect(endsOf(emitted, row)).not.toContain("completed");
 
   turn.resolve({ kind: "result", result: { stopReason: "end_turn" } });
@@ -127,7 +112,7 @@ test("where no agy file can be found, a subagent agy answered but never named st
   await Bun.sleep(PAST_SEARCH_MS);
   expect(endsOf(emitted, row)).toEqual([]);
   turn.resolve({ kind: "result", result: { stopReason: "end_turn" } });
-  await waitUntil(() => resultsOf(emitted) === 1, "the turn's end");
+  await waitUntil(() => resultsIn(emitted) === 1, "the turn's end");
   await Bun.sleep(PAST_SEARCH_MS);
   expect(endsOf(emitted, row)).toEqual([]);
 

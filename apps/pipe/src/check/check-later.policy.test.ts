@@ -1,13 +1,21 @@
 import { expect, test } from "bun:test";
-import type { JsonRecord } from "../acp/acp-json.types.ts";
-import { given, type Step, stepEnded, stepStarted } from "./_check-agy-records.ts";
-import { readAgentChecks } from "./check-data.policy.ts";
-import type { AgentCheck } from "./check-data.types.ts";
-import builtIn from "./check-defaults.json" with { type: "json" };
+import {
+  CHECK,
+  FIRST,
+  given,
+  LATER,
+  read,
+  replied,
+  type Step,
+  seen,
+  sent,
+  stepEnded,
+  stepStarted,
+} from "./_check-agy-records.ts";
 import { answerQuestion } from "./check-questions.policy.ts";
 import type { ScenarioRun } from "./check-result.types.ts";
 import { NOTHING_SENT } from "./check-send.service.ts";
-import type { Observation, ObservationSource, SentMessage } from "./check-timeline.types.ts";
+import type { Observation } from "./check-timeline.types.ts";
 
 /*
  * A message sent mid-turn is the agent's to read when the step it is in ends, as every agent reads one. This
@@ -18,35 +26,9 @@ import type { Observation, ObservationSource, SentMessage } from "./check-timeli
  * its own (`check-later-thought.policy.test.ts`).
  */
 
-const CHECK: AgentCheck = readCheck(readAgentChecks({ builtIn, profiles: undefined }).checks.antigravity);
-const FIRST: SentMessage = { label: "the first message", uuid: "u-first", marker: "m-first", reply: "DONE" };
-const LATER: SentMessage = { label: "the later message", uuid: "u-later", marker: "m-later", reply: "PONG" };
 const SLEEP: Step = { index: 2, command: "sleep 45" };
 /** How far past its bound a late read comes. */
 const OVER = { ms: 1000 };
-
-function readCheck(check: AgentCheck | undefined): AgentCheck {
-  if (check === undefined) {
-    throw new Error("the shipped check did not read");
-  }
-  return check;
-}
-
-function seen(at: number, source: ObservationSource, record: JsonRecord): Observation {
-  return { at, source, record };
-}
-
-function sent(at: number, message: SentMessage): Observation {
-  return seen(at, "desktopIn", { type: "user", uuid: message.uuid });
-}
-
-function read(at: number, message: SentMessage): Observation {
-  return seen(at, "transcript", { type: "USER_INPUT", content: `Seatd check ${message.marker}.` });
-}
-
-function replied(at: number, word: string): Observation {
-  return seen(at, "desktopOut", { type: "assistant", message: { content: [{ type: "text", text: word }] } });
-}
 
 function backgroundRun(endAt: number): ScenarioRun {
   return {
@@ -174,7 +156,7 @@ test("a message given at once but read only after the agent's next steps, its re
   });
 });
 
-/** The reviewer's sequence: a wait ends at 47.0 s, the reply at 50.0 s, the result 10 ms on, the read 0.3 s on. */
+/** A wait ends at 47.0 s, the reply at 50.0 s, the result 10 ms on, the read 0.3 s on. */
 const TURN_END = {
   stepStart: 2000,
   laterSent: 12_000,

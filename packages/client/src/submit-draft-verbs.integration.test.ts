@@ -1,6 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import type { JsonValue } from "@seatd/protocol/json-value.types";
-import { connectTo, HELLO, startRecordingDaemon } from "./_fake-daemon.ts";
+import { connectTo, HELLO, helloWith, startRecordingDaemon } from "./_fake-daemon.ts";
 
 /*
  * `submitDraft` against a daemon that speaks protocol 1 by hand: what a look and a press send, how their replies read, a refusal
@@ -8,15 +7,7 @@ import { connectTo, HELLO, startRecordingDaemon } from "./_fake-daemon.ts";
  * `submit-draft`.
  */
 
-const DRAFT_HELLO: JsonValue = {
-  ok: true,
-  result: {
-    authenticated: true,
-    protocolVersion: 1,
-    capabilities: ["write-enc", "submit-draft"],
-    writeEnc: ["latin1", "base64"],
-  },
-};
+const DRAFT_HELLO = helloWith("write-enc", "submit-draft");
 
 /** A draft id as a look gives it: 16 lowercase hex digits. */
 const ID_DIGITS = 16;

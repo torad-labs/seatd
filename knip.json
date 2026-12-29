@@ -10,7 +10,6 @@
         "integrations/campaign/workflow/plan.ts",
         "scripts/_soak-holder.ts",
         "scripts/downloads/{publish,release-notes,worker}.ts",
-        "scripts/lint-scope/biome-scope.ts",
         "scripts/systemd-acceptance/accept-systemd-scopes.ts",
         "scripts/export-oss/export-oss.ts",
         "scripts/**/*.test.ts"
@@ -59,7 +58,7 @@
       ]
     },
     "apps/pipe": {
-      "entry": ["src/**/*.test.ts", "src/check/_check-lock-writer.adapter.ts", "src/adapters/host-files/_sweeper.ts"],
+      "entry": ["src/**/*.test.ts", "src/check/_check-lock-writer.adapter.ts", "src/adapters/host-files/_sweeper.ts", "src/acp/_acp-never-reaping-shell.ts"],
       "project": ["src/**/*.ts!"]
     },
     "apps/web": {

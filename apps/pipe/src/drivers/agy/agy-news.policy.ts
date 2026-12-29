@@ -1,4 +1,3 @@
-import type { TurnUsage } from "../../acp/acp.types.ts";
 import type { JsonRecord } from "../../acp/acp-json.types.ts";
 import type { AgentAnswer, AgyNews } from "../../acp/agy-connection.types.ts";
 import type { AgyAnswer, AgyCall, AgyEvent, AgyMessageAnswer } from "./agy-pipe.types.ts";
@@ -33,15 +32,6 @@ function textUpdateOf(kind: string, text: string): JsonRecord {
   return { sessionUpdate: kind, content: { type: "text", text } };
 }
 
-function usageRecordOf(usage: TurnUsage): JsonRecord {
-  return {
-    inputTokens: usage.inputTokens,
-    outputTokens: usage.outputTokens,
-    cacheCreationInputTokens: usage.cacheCreationInputTokens,
-    cacheReadInputTokens: usage.cacheReadInputTokens,
-  };
-}
-
 function updateOf(
   event: Exclude<AgyEvent, { readonly kind: "ask" | "withdrawn" | "calls_over" }>,
 ): JsonRecord {
@@ -55,7 +45,7 @@ function updateOf(
     return callRecordOf(event.call);
   }
   if (event.kind === "usage") {
-    return { sessionUpdate: "usage_update", ...usageRecordOf(event.usage) };
+    return { sessionUpdate: "usage_update", ...event.usage };
   }
   return {
     sessionUpdate: "tool_call_update",
@@ -81,7 +71,7 @@ function newsOf(event: AgyEvent): AgyNews {
 
 function endingOf(answer: AgyAnswer): AgentAnswer {
   if (answer.kind === "done") {
-    return { kind: "result", result: { stopReason: "end_turn", usage: usageRecordOf(answer.usage) } };
+    return { kind: "result", result: { stopReason: "end_turn", usage: { ...answer.usage } } };
   }
   if (answer.kind === "stopped") {
     return { kind: "result", result: { stopReason: "cancelled" } };

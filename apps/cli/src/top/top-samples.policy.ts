@@ -1,4 +1,4 @@
-import { isSeatUsageGap, type SeatScopeUsage, type SeatUsageResult } from "@seatd/protocol/verb-seat-usage";
+import type { SeatScopeUsage } from "@seatd/protocol/verb-seat-usage";
 
 /*
  * What `seatd top` keeps of the readings it makes, one each refresh: each seat's last CPU time, which the next
@@ -8,6 +8,8 @@ import { isSeatUsageGap, type SeatScopeUsage, type SeatUsageResult } from "@seat
 
 const USEC_PER_MS = 1000;
 const PERCENT = 100;
+/** The most readings a sparkline keeps. */
+const MOST_SAMPLES = 200;
 
 /** A seat's CPU time, in microseconds, as read at `at`, in epoch milliseconds. */
 interface CpuReading {
@@ -27,11 +29,8 @@ interface TopSamples {
 
 const NO_SAMPLES: TopSamples = { readings: new Map(), cpu: new Map(), totalCpu: [], totalMemory: [] };
 
-function kept(
-  figures: readonly number[],
-  input: { readonly next: number; readonly most: number },
-): readonly number[] {
-  return [...figures, input.next].slice(-input.most);
+function kept(figures: readonly number[], next: number): readonly number[] {
+  return [...figures, next].slice(-MOST_SAMPLES);
 }
 
 /** The seat's CPU use between its last reading and this one, or undefined with no last reading to measure from. */
@@ -48,13 +47,13 @@ function cpuPercent(last: CpuReading | undefined, now: CpuReading): number | und
  */
 function sampled(
   samples: TopSamples,
-  input: { readonly at: number; readonly usage: SeatUsageResult | undefined; readonly most: number },
+  input: { readonly at: number; readonly usage: ReadonlyMap<string, SeatScopeUsage> | undefined },
 ): TopSamples {
-  const { at, usage, most } = input;
+  const { at, usage } = input;
   if (usage === undefined) {
     return samples;
   }
-  const read = usage.seats.filter((seat): seat is SeatScopeUsage => !isSeatUsageGap(seat));
+  const read = [...usage.values()];
   const readings = new Map<string, CpuReading>();
   const cpu = new Map<string, readonly number[]>();
   const percents: number[] = [];
@@ -67,15 +66,21 @@ function sampled(
       cpu.set(seat.seat, before);
     } else {
       percents.push(percent);
-      cpu.set(seat.seat, kept(before, { next: percent, most }));
+      cpu.set(seat.seat, kept(before, percent));
     }
   }
   let { totalCpu, totalMemory } = samples;
   if (percents.length > 0) {
-    totalCpu = kept(totalCpu, { next: percents.reduce((sum, percent) => sum + percent, 0), most });
+    totalCpu = kept(
+      totalCpu,
+      percents.reduce((sum, percent) => sum + percent, 0),
+    );
   }
   if (read.length > 0) {
-    totalMemory = kept(totalMemory, { next: read.reduce((sum, seat) => sum + seat.memoryBytes, 0), most });
+    totalMemory = kept(
+      totalMemory,
+      read.reduce((sum, seat) => sum + seat.memoryBytes, 0),
+    );
   }
   return { readings, cpu, totalCpu, totalMemory };
 }

@@ -1,13 +1,12 @@
 import { afterAll, expect, test } from "bun:test";
-import { findControlReply, taskRowId } from "./_acp-fake.ts";
+import { taskRowId } from "./_acp-fake.ts";
 import { inSessionScene, served, taskOf } from "./_acp-launch-session-scene.ts";
 import { intentLeftIn } from "./_acp-launch-stops-scene.ts";
-import { heard, isProcessRunning, ownGroup, STEP } from "./_acp-launch-witness-scene.ts";
+import { COUNTING, heard, isProcessRunning, ownGroup, STEP } from "./_acp-launch-witness-scene.ts";
 import { endOwned } from "./_acp-owned-processes.ts";
+import { listedAfter } from "./_acp-stop-frames.ts";
 import { cameTo } from "./_acp-stop-outcome.ts";
 import { waitUntil } from "./_acp-wait.ts";
-import type { JsonRecord } from "./acp.types.ts";
-import { arrayField, isJsonRecord } from "./acp-json.policy.ts";
 
 /*
  * What Desktop is told of a `stop_task` of a command an earlier stop may or may not have signalled: a translator
@@ -18,28 +17,12 @@ import { arrayField, isJsonRecord } from "./acp-json.policy.ts";
 
 afterAll(endOwned);
 
-/** Says each stop signal it is sent, and goes on. */
-const COUNTING = "trap 'echo term' TERM; echo ready; while :; do sleep 0.05; done";
 /** A stop given this long answers a command that does not end as still running, at once. */
 const AT_ONCE_MS = 20;
 /** Long enough for a signal that was sent to have been said by the job. */
 const SETTLE_MS = 300;
 /** Long enough that what `agy` reports once the command is gone comes before the row would be retired unreported. */
 const AGY_FIRST_MS = 5000;
-
-/** The rows listed to Desktop in the frame written right after `reply`; none when that frame is no list. */
-function listedAfter(
-  emitted: readonly JsonRecord[],
-  reply: JsonRecord | undefined,
-): readonly unknown[] | undefined {
-  const next = emitted[emitted.indexOf(reply ?? {}) + 1];
-  if (reply === undefined || next?.subtype !== "background_tasks_changed") {
-    return undefined;
-  }
-  return arrayField(next, "tasks")
-    .filter(isJsonRecord)
-    .map((task) => task.task_id);
-}
 
 /** What the session logged of the stop `stop-1`: its answer, and what its watch came to see. */
 function stopLogsOf(logs: readonly string[]): readonly string[] {
@@ -69,9 +52,8 @@ test("a stop of a command whose earlier stop may or may not have been sent says 
         await intentLeftIn(world.scene.witness.dir);
         const row = taskRowId(world.emitted, taskOf(STEP));
         expect(await world.stop(row, "stop-1")).toMatchObject(cameTo("uncertain"));
-        const reply = findControlReply(world.emitted, "stop-1");
         // The row Desktop took for stopped when Stop was pressed is listed to it again at once.
-        expect(listedAfter(world.emitted, reply)).toEqual([row]);
+        expect(listedAfter(world.emitted, "stop-1")).toEqual([row]);
         await Bun.sleep(SETTLE_MS);
         expect(isProcessRunning(shell.pid)).toBe(true);
         expect(world.ends(STEP)).toEqual([]);

@@ -3,10 +3,7 @@ import type { InboxStatusResult } from "@seatd/protocol/verb-inbox-status";
 import type { ResolveSessionArguments, ResolveSessionResult } from "@seatd/protocol/verb-resolve-session";
 import type { ClientFailure } from "./client-failure.ts";
 
-/**
- * The turn inbox's two reads on `seatd.sock`, behind `durable-inbox` (35-durable-turn-inbox.md sections 6.4, 6.8
- * and 8). Against a daemon that does not advertise it, each fails `daemon-too-old` and sends nothing.
- */
+/** The turn inbox's two reads on `seatd.sock`, behind `durable-inbox`. */
 export interface InboxStoreClientVerbs {
   /**
    * A session reference turned into the live seat that runs it, its run and its socket, or a refusal by name in

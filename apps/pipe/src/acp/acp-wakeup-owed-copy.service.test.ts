@@ -3,7 +3,7 @@ import { replied, resultsOf, type TranscriptLines, written } from "./_acp-backgr
 import { closeTurn, openTurn, quiet, settled } from "./_acp-background-turn-world.ts";
 import { agyAtWork } from "./_acp-driver-tells.ts";
 import { controlLine } from "./_acp-fake.ts";
-import { askOf, updateOf } from "./_acp-fake-connection.ts";
+import { askOf, said, thought } from "./_acp-fake-connection.ts";
 import { promptCalls, queueFollowUp, type SteerWorld, sessionStates, wasDrawn } from "./_acp-steer-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { JsonRecord } from "./acp.types.ts";
@@ -25,14 +25,6 @@ const STREAMED = "Suite started.";
 const RECORDED = `${STREAMED} Report is ready.`;
 /** The end of the reply the stream owes, in the chunks it comes in. */
 const OWED_CHUNKS = [" Report ", "is ", "ready."] as const;
-
-function said(text: string): AgyNews {
-  return updateOf({ sessionUpdate: "agent_message_chunk", content: { type: "text", text } });
-}
-
-function thought(text: string): AgyNews {
-  return updateOf({ sessionUpdate: "agent_thought_chunk", content: { type: "text", text } });
-}
 
 /** `agy` asks the person's leave to run a command, with no turn open. */
 const CALL = { toolCallId: "ask-1", title: "run_command", kind: "execute", rawInput: { command: "ls" } };

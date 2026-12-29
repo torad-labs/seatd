@@ -6,7 +6,7 @@ import {
   recordField,
   stringField,
 } from "../acp/acp-json.policy.ts";
-import type { JsonRecord, JsonValue } from "../acp/acp-json.types.ts";
+import type { JsonRecord } from "../acp/acp-json.types.ts";
 import { SCENARIO_NAMES } from "./check-data.policy.ts";
 import type { ScenarioRun, SentChange, Trouble } from "./check-result.types.ts";
 import type { Observation, ObservationSource, SentMessage, SentRequest } from "./check-timeline.types.ts";
@@ -36,57 +36,8 @@ interface KeptRuns {
   readonly runs: readonly ScenarioRun[];
 }
 
-function messageJson(message: SentMessage | undefined): JsonValue {
-  if (message === undefined) {
-    return null;
-  }
-  return { ...message };
-}
-
-function requestJson(request: SentRequest | undefined): JsonValue {
-  if (request === undefined) {
-    return null;
-  }
-  return { ...request };
-}
-
-function changeJson(change: SentChange | undefined): JsonValue {
-  if (change === undefined) {
-    return null;
-  }
-  return {
-    model: change.model,
-    effort: change.effort ?? null,
-    modelRequest: requestJson(change.modelRequest),
-    effortRequest: requestJson(change.effortRequest),
-  };
-}
-
-function troubleJson(trouble: Trouble | undefined): JsonValue {
-  if (trouble === undefined) {
-    return null;
-  }
-  return { ...trouble };
-}
-
 function keptRunsText(kept: KeptRuns): string {
-  const runs = kept.runs.map(
-    (run): JsonRecord => ({
-      name: run.name,
-      first: messageJson(run.first),
-      steered: messageJson(run.steered),
-      later: messageJson(run.later),
-      sendNow: requestJson(run.sendNow),
-      change: changeJson(run.change),
-      stopTask: requestJson(run.stopTask),
-      anchorAt: run.anchorAt ?? null,
-      endAt: run.endAt,
-      stopped: run.stopped ?? null,
-      notApplicable: run.notApplicable ?? null,
-      trouble: troubleJson(run.trouble),
-    }),
-  );
-  return `${JSON.stringify({ harness: kept.harness, runs })}\n`;
+  return `${JSON.stringify(kept)}\n`;
 }
 
 function messageOf(raw: JsonRecord, key: string): SentMessage | undefined {
@@ -183,5 +134,4 @@ function observationsOf(text: string): readonly Observation[] {
   return seen;
 }
 
-export type { KeptRuns };
 export { KEPT_RUNS_FILE, KEPT_TIMELINE_FILE, keptRunsText, observationsOf, readKeptRuns };

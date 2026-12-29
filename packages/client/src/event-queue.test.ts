@@ -5,6 +5,14 @@ interface Tick {
   readonly seq: number;
 }
 
+/** The bounds the small cases below are written against. */
+const SMALL_BOUND = 2;
+const WEIGHT_BOUND = 10;
+const HEAVY = 6;
+const LIGHTER = 5;
+const MANY = 50;
+const ROOMY = 100;
+
 async function takeAll(queue: EventQueue<Tick>): Promise<readonly Tick[]> {
   const taken: Tick[] = [];
   for await (const tick of queue.events()) {
@@ -15,7 +23,7 @@ async function takeAll(queue: EventQueue<Tick>): Promise<readonly Tick[]> {
 
 describe("replacement event readers", () => {
   test("a replacement reader finishes the old reader and owns later events", async () => {
-    const queue = new EventQueue<Tick>();
+    const queue = new EventQueue<Tick>({ maxEvents: ROOMY, maxWeight: ROOMY });
     const first = queue.events();
     const firstRead = first.next();
     const second = queue.events();
@@ -31,7 +39,7 @@ describe("replacement event readers", () => {
 
 describe("the event queue", () => {
   test("ending twice drains only the events buffered before the end", async () => {
-    const queue = new EventQueue<Tick>();
+    const queue = new EventQueue<Tick>({ maxEvents: ROOMY, maxWeight: ROOMY });
     queue.push({ seq: 1 });
     queue.push({ seq: 2 });
     queue.end();
@@ -40,14 +48,6 @@ describe("the event queue", () => {
     expect(await takeAll(queue)).toEqual([{ seq: 1 }, { seq: 2 }]);
   });
 });
-
-/** The bounds the small cases below are written against. */
-const SMALL_BOUND = 2;
-const WEIGHT_BOUND = 10;
-const HEAVY = 6;
-const LIGHTER = 5;
-const MANY = 50;
-const ROOMY = 100;
 
 describe("a bounded event queue", () => {
   test("an event past the count bound is refused, and what was admitted is still handed over in order", async () => {

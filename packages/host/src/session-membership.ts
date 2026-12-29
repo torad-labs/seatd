@@ -12,11 +12,11 @@ import { leaderPlacement, memberPlacement, ownTerminalOf } from "./session-evide
 import { sparedByScope, startedFrom } from "./spared-processes.ts";
 
 /*
- * Session containment's membership (.dev/plans/macos-support, milestone 10): ContainmentMembership for a host that
- * keeps no grouping of a seat's processes, so a process can leave (`canLeave`), over the evidence in
- * session-evidence.ts. `members` is what the activity scan reads on every look: the leader, its terminal and its tree,
- * never the user's whole process table. `sweep` is the one pass over that table stop, the survivor scan and the group
- * reading make. An algorithm over ProcessFacts, composed by the daemon and the pipe launcher alike.
+ * Session containment's membership: ContainmentMembership for a host that keeps no grouping of a seat's processes,
+ * so a process can leave (`canLeave`), over the evidence in session-evidence.ts. `members` is what the activity scan
+ * reads on every look: the leader, its terminal and its tree, never the user's whole process table. `sweep` is the
+ * one pass over that table stop, the survivor scan and the group reading make. An algorithm over ProcessFacts,
+ * composed by the daemon and the pipe launcher alike.
  */
 
 /** What session membership reads the host through. */
@@ -44,9 +44,6 @@ interface SweepRequest {
   readonly placements?: Placements | undefined;
   readonly budget: MemberBudget;
 }
-
-/** What a read of a scope's members found: its processes and the mark of its leader, or that the leader is gone. */
-type Found = Read<Members>;
 
 /**
  * The leader, when the containment may hold it: alive, not spared, and placed here or where its environment cannot be
@@ -173,7 +170,7 @@ function matesOf(
 function membersOf(
   deps: SweepDeps,
   request: { readonly containment: ContainmentKey; readonly budget: MemberBudget },
-): Found {
+): Read<Members> {
   const { containment, budget } = request;
   const root = rootOf(deps, containment);
   if (root.kind !== "known") {
@@ -312,5 +309,5 @@ function createSessionMembership(deps: SessionDeps): ContainmentMembership {
   };
 }
 
-export type { Placements, SessionDeps, SweepDeps, SweepRequest };
+export type { Placements, SweepDeps };
 export { createSessionMembership, sweep, treeOf, userPlacements };

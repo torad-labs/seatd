@@ -1,19 +1,18 @@
 import { afterEach, expect, test } from "@seatd/host/_seated-tests";
 import type { PipeEvent, PipeEventStream } from "@seatd/protocol/pipe-events";
-import { realPathOf } from "#adapters/host-files/_real-path.ts";
-import { bootWithWorkDir, childEnvironment, LONG_TEST_TIMEOUT_MS } from "./_cli.ts";
+import { realPathOf } from "#adapters/host-files/root-folder.adapter.ts";
+import { bootWithWorkDir, childEnvironment, LONG_TEST_TIMEOUT_MS, PIPE_ENTRY } from "./_cli.ts";
 import { createFleetWorld, type FleetDaemon } from "./_fleet.ts";
 import { scriptOf } from "./_harness.ts";
 import { connectInbox, untilReceipt } from "./_inbox-socket.ts";
 import { desktopInbox, desktopSession, linesRead } from "./_pipe-desktop.ts";
 
-const ENTRY = Bun.fileURLToPath(new URL("../../pipe/src/main.ts", import.meta.url));
 const world = createFleetWorld();
 afterEach(world.runAll);
 
 /** A separate consumer, ready only after the first bytes actually arrived (no timing assumption). */
 async function subscribe(daemon: FleetDaemon, path: string): Promise<{ result: Promise<string> }> {
-  const observer = Bun.spawn([process.execPath, ENTRY, "--subscribe", path], {
+  const observer = Bun.spawn([process.execPath, PIPE_ENTRY, "--subscribe", path], {
     env: childEnvironment({}, daemon.home.rootDir),
     cwd: daemon.home.dir,
     stdin: "ignore",

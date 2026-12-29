@@ -39,7 +39,7 @@ import type { JsonRecord } from "./acp.types.ts";
  *   ends it, its message not given again and its result saying stopped (`_acp-session-stop-checks.ts`);
  * - a turn's result comes only once `agy` has answered every prompt of the turn: a person is not shown a finished
  *   turn while `agy` still holds one of its messages. Production has one exception, a turn ended at `agy`'s reply
- *   while background work holds its prompt (`endTurnAtReply`); it needs `agy`'s reply in its transcript, which the
+ *   while background work holds its prompt (`isReplyTheTurnsEnd`); it needs `agy`'s reply in its transcript, which the
  *   model's `agy` writes only reads to, so it cannot occur here;
  * - work Desktop was shown is not run a second time without a word: a message `agy` was lost holding is given to
  *   the next `agy` only when nothing of its turn's work had reached Desktop (`isAgentWorkFrame`), or when it was

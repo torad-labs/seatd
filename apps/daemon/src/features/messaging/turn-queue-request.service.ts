@@ -1,9 +1,9 @@
-import { INBOX_REFUSAL, type InboxAnswer, type InboxRequest } from "@seatd/protocol/inbox";
+import { INBOX_REFUSAL, type InboxAnswer } from "@seatd/protocol/inbox";
 import { replayFromStore } from "./turn-queue-admission.service.ts";
 import { deliver } from "./turn-queue-answers.service.ts";
-import type { AnsweringState, InboxFollower } from "./turn-queue-state.service.ts";
+import { isQueueActive } from "./turn-queue-marks.service.ts";
+import type { AnsweringState, InboxFollower, QueueRequest } from "./turn-queue-state.service.ts";
 
-type QueueRequest = Exclude<InboxRequest, { readonly kind: "hello" }>;
 type RequestState = AnsweringState & { readonly isDetached: boolean; readonly isEnded: boolean };
 
 function goneAnswer(request: QueueRequest): InboxAnswer {
@@ -26,13 +26,13 @@ function goneAnswer(request: QueueRequest): InboxAnswer {
 
 function acceptsRequest(
   context: { readonly state: RequestState; readonly follower: InboxFollower },
-  request: InboxRequest,
-): request is QueueRequest {
+  request: QueueRequest,
+): boolean {
   const { state, follower } = context;
-  if (state.isDetached || request.kind === "hello") {
+  if (state.isDetached) {
     return false;
   }
-  if (state.isEnded || state.isCurrent?.() === false) {
+  if (!isQueueActive(state)) {
     const hasReplayed =
       (request.kind === "status" && replayFromStore(state, { id: request.id, follower })) ||
       (request.kind === "message" &&
@@ -57,4 +57,4 @@ function acceptsRequest(
   return true;
 }
 
-export { acceptsRequest, type QueueRequest };
+export { acceptsRequest };

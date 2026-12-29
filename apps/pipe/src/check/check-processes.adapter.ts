@@ -70,8 +70,11 @@ const PID_NAME = /^\d+$/u;
 /** What Linux adds to a process's executable once the file it ran was replaced. */
 const REPLACED_SUFFIX = / \(deleted\)$/u;
 
-/** The pids whose environment holds `mark`, read from `/proc` where there is one. */
-function markedOnLinux(mark: string): ReadonlySet<number> {
+/**
+ * The pids of every process carrying the run's mark in its environment, where the system shows environments. macOS
+ * shows no other process's environment (`ps -E` prints none), so there the tree alone is known, read every interval.
+ */
+function markedPids(mark: string): ReadonlySet<number> {
   const marked = new Set<number>();
   for (const name of (folderNamesSync(PROC) ?? []).filter((one) => PID_NAME.test(one))) {
     if (readTextSync(`${PROC}/${name}/environ`)?.split("\0").includes(mark) === true) {
@@ -81,17 +84,6 @@ function markedOnLinux(mark: string): ReadonlySet<number> {
   return marked;
 }
 
-/**
- * The pids of every process carrying the run's mark in its environment, where the system shows environments. macOS
- * shows no other process's environment (`ps -E` prints none), so there the tree alone is known, read every interval.
- */
-function markedPids(mark: string): ReadonlySet<number> {
-  if (readTextSync(`${PROC}/self/environ`) === undefined) {
-    return new Set<number>();
-  }
-  return markedOnLinux(mark);
-}
-
 /** The life of `pid` now; none when it has ended or cannot be read, and then it is read again at the next reading. */
 function lifeNow(signals: ProcessSignals, pid: number): ExactProcess | undefined {
   const life = signals.lifeOf(pid);
@@ -99,21 +91,6 @@ function lifeNow(signals: ProcessSignals, pid: number): ExactProcess | undefined
     return life.value;
   }
   return undefined;
-}
-
-/**
- * Sends `name` to one life, and answers what became of it; undefined when no life was read, and nothing is sent. One
- * already gone has nothing left to end; any other refusal is said.
- */
-function signal(signals: ProcessSignals, life: ExactProcess | undefined, name: string): Delivery | undefined {
-  if (life === undefined) {
-    return undefined;
-  }
-  const delivery = signals.signal(life, name);
-  if (delivery === "refused" || delivery === "unknown") {
-    process.stderr.write(`seatd-pipe --check: ${name} to pid ${String(life.pid)} was ${delivery}\n`);
-  }
-  return delivery;
 }
 
 /**
@@ -138,9 +115,20 @@ interface Lives {
   readonly of: Map<string, ExactProcess | undefined>;
 }
 
-/** Kills `row` as its life, and answers what became of it; undefined when its life was never read, and none is sent. */
+/**
+ * Kills `row` as its life, and answers what became of it; undefined when its life was never read, and nothing is sent.
+ * One already gone has nothing left to end; any other refusal is said.
+ */
 function killAsLife(lives: Lives, row: ProcessRow): Delivery | undefined {
-  return signal(lives.signals, lives.of.get(keyOf(row)), "SIGKILL");
+  const life = lives.of.get(keyOf(row));
+  if (life === undefined) {
+    return undefined;
+  }
+  const delivery = lives.signals.signal(life, "SIGKILL");
+  if (delivery === "refused" || delivery === "unknown") {
+    process.stderr.write(`seatd-pipe --check: SIGKILL to pid ${String(life.pid)} was ${delivery}\n`);
+  }
+  return delivery;
 }
 
 /**

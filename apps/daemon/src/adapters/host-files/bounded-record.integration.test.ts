@@ -1,5 +1,6 @@
-import { afterAll, describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { describe, expect, test } from "bun:test";
+import { symlinkSync, writeFileSync } from "node:fs";
+import { temporaryFolders } from "./_temp-folders.ts";
 import { readBoundedJsonRecord, readPrivateTail } from "./bounded-record.ts";
 
 const RECORD_CAP = 64;
@@ -7,7 +8,7 @@ const RECORD_TEXT = '{"pid":4242,"sessionId":"s-1"}';
 /** How a missing file's error reads, when it reaches the caller. */
 const MISSING_FILE = /ENOENT/u;
 
-const folders: string[] = [];
+const newFolder = temporaryFolders("/tmp/seatd-bounded-record-");
 
 /** A caller that takes a missing record, or a link in its place, as no record. */
 const MISSING_OR_LINKED = {
@@ -17,18 +18,8 @@ const MISSING_OR_LINKED = {
 /** A caller that expects no file-system error at all. */
 const EXPECTS_NONE = { isExpectedFsError: (): boolean => false };
 
-// The tests of an integration file run at once (bunfig.toml, concurrentTestGlob), so the folders go when all
-// of them are done.
-afterAll(() => {
-  for (const folder of folders.splice(0)) {
-    rmSync(folder, { recursive: true, force: true });
-  }
-});
-
 function recordPathInNewFolder(name: string): string {
-  const folder = mkdtempSync("/tmp/seatd-bounded-record-");
-  folders.push(folder);
-  return `${folder}/${name}`;
+  return `${newFolder()}/${name}`;
 }
 
 describe("a bounded JSON record read", () => {

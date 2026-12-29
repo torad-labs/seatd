@@ -69,20 +69,20 @@ function acknowledgedOf(state: DrawerState): Acknowledged {
   return ledger;
 }
 
-/** Whether a conversation was attributed to the task's row. */
-function hasAttribution(ledger: Acknowledged, taskId: string): boolean {
-  return [...ledger.attributed.values()].some((join) => join.taskId === taskId);
+/** Whether the spawn's acknowledgement is known, or can no longer be told: none read later is its own. */
+function isSettled(state: DrawerState, ledger: Acknowledged, taskId: string): boolean {
+  return (
+    state.authoritativeSubagentTasks.has(taskId) ||
+    ledger.covered.has(taskId) ||
+    [...ledger.attributed.values()].some((join) => join.taskId === taskId)
+  );
 }
 
 /** Subagent rows no conversation is proven for, whose acknowledgement may still come. */
 function unnamedSubagents(state: DrawerState, ledger: Acknowledged): readonly string[] {
   const unnamed: string[] = [];
   for (const [taskId, tracked] of state.trackedTasks.entries()) {
-    const isSettled =
-      state.authoritativeSubagentTasks.has(taskId) ||
-      ledger.covered.has(taskId) ||
-      hasAttribution(ledger, taskId);
-    if (tracked.taskType === "local_agent" && !isSettled) {
+    if (tracked.taskType === "local_agent" && !isSettled(state, ledger, taskId)) {
       unnamed.push(taskId);
     }
   }
@@ -209,11 +209,7 @@ function noteNamedByDriver(
  */
 function noteSpawnEnded(state: DrawerState, taskId: string): void {
   const ledger = acknowledgedOf(state);
-  const isSettled =
-    state.authoritativeSubagentTasks.has(taskId) ||
-    ledger.covered.has(taskId) ||
-    hasAttribution(ledger, taskId);
-  if (lifecycleOfName(state, taskId)?.kind === "subagent" && !isSettled) {
+  if (lifecycleOfName(state, taskId)?.kind === "subagent" && !isSettled(state, ledger, taskId)) {
     ledger.ended.add(taskId);
   }
 }

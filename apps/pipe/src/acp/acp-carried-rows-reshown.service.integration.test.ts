@@ -1,5 +1,6 @@
 import { afterAll, expect, test } from "bun:test";
 import { replacePrivateFileSync } from "../adapters/host-files/replace-file.adapter.ts";
+import { ownerWith } from "./_acp-carried-fixtures.ts";
 import {
   CARRIED_TEST_MS,
   endsOf,
@@ -15,7 +16,6 @@ import {
 import { type End, endEach, endOwned } from "./_acp-owned-processes.ts";
 import { inReconnectScene } from "./_acp-reconnect-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
-import { ownerOf, ownerTextOf } from "./acp-carried-records.policy.ts";
 
 /*
  * A carried row is shown again on each connection that opens, as what is found of its command then. Finding that
@@ -80,15 +80,6 @@ test(
   CARRIED_TEST_MS,
 );
 
-/** The owner record `text` of another session: the one thing in it that is not what its translator wrote. */
-function ofAnotherSession(text: string): string {
-  const owner = ownerOf(text);
-  if (owner === undefined) {
-    throw new Error("the folder's owner record did not read as one");
-  }
-  return ownerTextOf({ ...owner, session: { ...owner.session, id: "session-elsewhere" } });
-}
-
 test(
   "a row whose command ends after its folder's owner record comes to name another session is not retired by the watch it has: its record stays, it stays listed, and it says its state is unknown",
   async () => {
@@ -104,7 +95,13 @@ test(
           "the first command's row shown again",
         );
         const owner = `${first.old.dir}/owner.json`;
-        replacePrivateFileSync(owner, ofAnotherSession(await Bun.file(owner).text()));
+        replacePrivateFileSync(
+          owner,
+          ownerWith(await Bun.file(owner).text(), (written) => ({
+            ...written,
+            session: { ...written.session, id: "session-elsewhere" },
+          })),
+        );
         // Nothing reads the folder again before the command ends, by the test's hand: its watch sees it gone.
         first.shell.kill("SIGKILL");
         await first.shell.exited;

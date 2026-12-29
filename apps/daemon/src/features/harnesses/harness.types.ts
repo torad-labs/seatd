@@ -7,11 +7,6 @@ import type { PipeInbox } from "./pipe-inbox.types.ts";
 import type { PipeTurn } from "./pipe-turn.policy.ts";
 import type { ScreenStateRules } from "./screen-state.types.ts";
 
-/**
- * One harness a seat runs, described once (docs/harness-profiles.md). The built-in profiles and the
- * ones configuration adds are values of this shape, and every consumer reads only the part it needs,
- * through a port of its own that the composition root satisfies from the catalog.
- */
 export interface TurnRecord {
   readonly match: Readonly<Record<string, string>>;
 }
@@ -31,11 +26,16 @@ export interface TerminalTurnRules {
 /** `pipeAdapter`: a built-in adapter's name, or the definition of another kind. */
 export type PipeAdapterSpec = string | Readonly<Record<string, unknown>>;
 
+/**
+ * One harness a seat runs, described once (docs/harness-profiles.md). The built-in profiles and the
+ * ones configuration adds are values of this shape, and every consumer reads only the part it needs,
+ * through a port of its own that the composition root satisfies from the catalog.
+ */
 export interface HarnessProfile {
   /** The provider name a declaration stores and the wire carries. */
   readonly provider: string;
   /** Validated JSON and the explicit patch, retained for recursive runtime overrides. */
-  readonly definition?: Readonly<Record<string, unknown>>;
+  readonly definition: Readonly<Record<string, unknown>>;
   readonly overrides?: Readonly<Record<string, unknown>> | undefined;
   readonly warnings?: readonly string[];
   readonly screenState?: ScreenStateRules | undefined;
@@ -90,12 +90,12 @@ export interface HarnessProfile {
   readonly pipeUsage?: "turn" | undefined;
   /**
    * What a pipe seat's inbox writes into the program's input and reads from its transcript (pipe-inbox.policy.ts,
-   * docs/harness-profiles.md section 14); undefined: a pipe seat of this program has no inbox.
+   * docs/harness-profiles.md); undefined: a pipe seat of this program has no inbox.
    */
   readonly pipeInbox?: PipeInbox | undefined;
   /**
    * How a pipe seat's launcher swaps the program when Desktop switches to or from a model another program serves
-   * (pipe-model-switch.policy.ts, docs/architecture.md section 2.1); undefined: every line reaches the program it started.
+   * (pipe-model-switch.policy.ts, docs/architecture.md); undefined: every line reaches the program it started.
    */
   readonly pipeModelSwitch?: PipeModelSwitch | undefined;
   /** Multiple model switches when more than one translator serves prefixes for this program. */
@@ -161,7 +161,7 @@ export interface HarnessSessions {
    * The session a process launched with these arguments runs, read from the arguments alone with the
    * harness's own grammar, so a word that is another option's value never names one. Undefined when
    * they name none the process is sure to run, as a fork or a picker does. It is what binds a session
-   * to a process before any rollout is found (docs/harness-profiles.md section 4.1), so a seat's
+   * to a process before any rollout is found (docs/harness-profiles.md), so a seat's
    * declaration never stands in for it.
    */
   sessionOfLaunch(args: readonly string[]): string | undefined;
@@ -179,7 +179,6 @@ export interface LaunchedCommand {
   readonly executable: string;
   readonly workDir: string;
   readonly args: readonly string[];
-  readonly env?: Readonly<Record<string, string>>;
 }
 
 /**
@@ -226,7 +225,7 @@ export type SessionNameFile =
   | { readonly kind: "shared"; readonly path: string };
 
 /**
- * How a harness's sessions are named (docs/architecture.md section 2): the arguments that give a new process its
+ * How a harness's sessions are named (docs/architecture.md): the arguments that give a new process its
  * session's name, the entries that hold a name, the one seatd writes to name a session, and which entries are the
  * harness's own titles rather than a person's. All of it is profile data, so a harness release that moves a name
  * needs no seatd release.

@@ -2,8 +2,8 @@ import { describe, expect, test } from "bun:test";
 import type { HostFacts } from "./host-facts.port.ts";
 
 /*
- * What every HostFacts promises of a machine that runs the check (.dev/plans/macos-support, milestone 05), stated once
- * and run against each implementation: the memory one everywhere, Linux's on Linux, macOS's on a Mac (milestone 12).
+ * What every HostFacts promises of a machine that runs the check, stated once. Linux's facts run it; macOS's have
+ * tests of their own (darwin/host-facts.integration.test.ts).
  */
 
 const KIBIBYTE = 1024;

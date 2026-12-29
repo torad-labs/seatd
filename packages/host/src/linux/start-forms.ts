@@ -1,7 +1,6 @@
-import { readFileSync } from "node:fs";
 import type { ProcessStart, StartForm } from "../process-start.ts";
 import { utcCtimeOf } from "../utc-ctime.ts";
-import { codeOf } from "./proc-root.ts";
+import { textOf } from "./proc-root.ts";
 import { USEC_PER_TICK } from "./stat-line.ts";
 
 /*
@@ -14,27 +13,12 @@ import { USEC_PER_TICK } from "./stat-line.ts";
 const BOOT_SECOND = /^btime (?<seconds>\d+)$/mu;
 const USEC_PER_SECOND = 1_000_000;
 const TICKS_PER_SECOND: number = USEC_PER_SECOND / USEC_PER_TICK;
-const UNREADABLE_STAT_CODES: ReadonlySet<string> = new Set([
-  "ENOENT",
-  "EACCES",
-  "EPERM",
-  "ENOTDIR",
-  "EISDIR",
-]);
 
 /** The second the host booted, from `<procRoot>/stat`, or undefined where it cannot be read. */
 function bootSecondOf(procRoot: string): number | undefined {
-  try {
-    const seconds = Number(BOOT_SECOND.exec(readFileSync(`${procRoot}/stat`, "utf8"))?.groups?.seconds);
-    if (Number.isSafeInteger(seconds) && seconds > 0) {
-      return seconds;
-    }
-  } catch (error) {
-    const code = codeOf(error);
-    if (code !== undefined && UNREADABLE_STAT_CODES.has(code)) {
-      return undefined;
-    }
-    throw error;
+  const seconds = Number(BOOT_SECOND.exec(textOf(`${procRoot}/stat`) ?? "")?.groups?.seconds);
+  if (Number.isSafeInteger(seconds) && seconds > 0) {
+    return seconds;
   }
   return undefined;
 }

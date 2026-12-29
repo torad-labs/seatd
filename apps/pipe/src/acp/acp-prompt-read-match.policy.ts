@@ -35,15 +35,8 @@ interface ReadMatchOptions {
   readonly isPlanMode?: boolean | undefined;
 }
 
-function ownBodyOf(entry: string | OwnPrompt): string {
-  if (typeof entry === "string") {
-    return entry;
-  }
-  return entry.body;
-}
-
-function ownIsPlan(entry: string | OwnPrompt, isPlanMode: boolean): boolean {
-  return isPlanMode || (typeof entry !== "string" && entry.isPlanMode === true);
+function ownIsPlan(entry: OwnPrompt, isPlanMode: boolean): boolean {
+  return isPlanMode || entry.isPlanMode === true;
 }
 
 /** Whether a read's full body matches `sentBody`, directly or (in plan mode) with `agy`'s `/plan ` prefix. */
@@ -127,6 +120,5 @@ export {
   isPlanPrefixCut,
   matchesCutBody,
   matchesReadBody,
-  ownBodyOf,
   ownIsPlan,
 };

@@ -86,15 +86,7 @@ export function createReplier(outbound: Outbound): (outcome: JsonValue | Promise
   };
 }
 
-/** A frame's payload as a request. Anything that is not an object has none of a request's fields. */
-export function requestOf(payload: JsonValue): JsonObject {
-  if (isJsonObjectValue(payload)) {
-    return payload;
-  }
-  return {};
-}
-
-/** The fields of a request's `args`, or none when the client sent something else. */
+/** The fields of a request, or of its `args`: none when the client sent something that is not an object. */
 export function fieldsOf(value: JsonValue | undefined): JsonObject {
   if (isJsonObjectValue(value)) {
     return value;

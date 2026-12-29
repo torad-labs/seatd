@@ -18,10 +18,10 @@ interface RecoveryWiringDeps {
 }
 
 /**
- * A terminal holder that stopped gracefully stopped every seat with it. Once a new holder answers, those
- * seats resume as after the daemon's own graceful stop (docs/cli-reference.md section 2.5), while the daemon
- * serves. A daemon that no longer serves leaves them to its next start, which finds its own run graceful
- * and resumes every seat stopped since that run began.
+ * A terminal holder that stopped gracefully stopped every seat with it. Once a new holder answers, those seats resume
+ * as after the daemon's own graceful stop (docs/cli-reference.md), while the daemon serves. A daemon that no longer
+ * serves leaves them to its next start, which finds its own run graceful and resumes every seat stopped since that run
+ * began.
  */
 function resumeAfterHolderStops(deps: RecoveryWiringDeps, resumeDrained: ResumeDrained): void {
   deps.seatsGraph.seats.onHolderReturned((stop: { readonly since: number }): void => {
@@ -56,7 +56,7 @@ export function buildRecovery(deps: RecoveryWiringDeps, stack: AsyncDisposableSt
       }
     },
   });
-  const stop = (): void => resume.stop?.();
+  const stop = (): void => resume.stop();
   deps.signals.onShutdown(stop);
   deps.signals.onFatal(stop);
   deferStep(stack, "the drained-seat recovery", stop);

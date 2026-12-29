@@ -3,7 +3,7 @@
 // the byte's value, so no two names a byte apart share a key. Its text is those bytes read as UTF-8.
 
 /** Reads a name's bytes as UTF-8, a byte that is none as U+FFFD, never failing: the text every rule is compared with. */
-const UTF8 = new TextDecoder("utf-8", Object.fromEntries([["fatal", false]]));
+const UTF8 = new TextDecoder();
 /** How many bytes a key is made of at a time, under the engine's limit on a call's arguments. */
 const KEY_CHUNK = 8192;
 

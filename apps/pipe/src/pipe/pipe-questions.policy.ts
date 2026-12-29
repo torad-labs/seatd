@@ -1,5 +1,6 @@
 import type { PipeAnswerQuestionCommand, PipeControlOutcome } from "@seatd/protocol/pipe-control-wire";
-import type { DesktopRecord, DesktopStartSession } from "./pipe-desktop.port.ts";
+import { wireObject } from "../acp/acp-json.policy.ts";
+import type { JsonRecord } from "../acp/acp-json.types.ts";
 
 /*
  * Which of a program's open `AskUserQuestion` prompts an answer from `seatd answer` is for, and the
@@ -12,7 +13,7 @@ interface PendingQuestion {
   readonly requestId: string;
   /** Empty when the program's request named no tool use. */
   readonly toolUseId: string;
-  readonly input: DesktopRecord;
+  readonly input: JsonRecord;
   /** Asked by the turn that ran, which ends it. A subagent's, or one asked between turns, outlives any turn. */
   readonly isTurns: boolean;
 }
@@ -53,7 +54,8 @@ function selectPending(
       },
     };
   }
-  if (pendingQuestions.size === 0) {
+  const [sole] = pendingQuestions.values();
+  if (sole === undefined) {
     return {
       ok: false,
       outcome: {
@@ -76,31 +78,15 @@ function selectPending(
       },
     };
   }
-  const [sole] = pendingQuestions.values();
-  if (sole === undefined) {
-    return {
-      ok: false,
-      outcome: {
-        id: command.id,
-        ok: false,
-        reason: "no pending AskUserQuestion on seat",
-        errorKind: "not-pending",
-      },
-    };
-  }
   return { ok: true, match: sole };
 }
 
-function responseLineOf(
-  bridge: Pick<DesktopStartSession, "wireObject">,
-  match: PendingQuestion,
-  command: PipeAnswerQuestionCommand,
-): string {
-  let toolField: DesktopRecord = {};
+function responseLineOf(match: PendingQuestion, command: PipeAnswerQuestionCommand): string {
+  let toolField: JsonRecord = {};
   if (match.toolUseId.length > 0) {
-    toolField = bridge.wireObject([["toolUseID", match.toolUseId]]);
+    toolField = wireObject([["toolUseID", match.toolUseId]]);
   }
-  const requestField = bridge.wireObject([["request_id", match.requestId]]);
+  const requestField = wireObject([["request_id", match.requestId]]);
   if (command.deny === true) {
     return JSON.stringify({
       type: "control_response",
@@ -134,4 +120,4 @@ function responseLineOf(
 }
 
 export type { PendingQuestion };
-export { DEFAULT_DENY_MESSAGE, responseLineOf, selectPending };
+export { responseLineOf, selectPending };

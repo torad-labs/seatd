@@ -1,69 +1,117 @@
 import { describe, expect, test } from "bun:test";
+import { confinementFolders, launchProbe, probeReport } from "./_confined-probe.ts";
 import type { ConfinementBackend } from "./confinement.port.ts";
+import { run } from "./posix/_socket-files.ts";
 
 const UNAVAILABLE_RE = /confinement_unavailable/u;
 const INVALID_SPEC_RE = /confinement_invalid_spec/u;
+const OVERLAP_RE = /confinement_invalid_spec: workspace overlaps denied path/u;
+const CHILD_BROKER_FD = 3;
+const CREDENTIAL_FOLDERS: readonly string[] = [
+  ".claude",
+  ".splice",
+  ".ssh",
+  ".config",
+  ".gnupg",
+  ".aws",
+  "Library/Keychains",
+];
 
 interface ConfinementContractSubject {
   readonly name: string;
+  /** Where the platform keeps a program that only succeeds. */
+  readonly trueProgram: string;
   createUnavailable(): ConfinementBackend;
-  createAvailable(): {
-    readonly backend: ConfinementBackend;
-    readonly workspace: string;
-    readonly deniedPath: string;
-    readonly argv: readonly string[];
-    cleanup(): void;
-  };
+  createAvailable(): ConfinementBackend;
+}
+
+/**
+ * The platform's backend, its preflight done. `expect().rejects` runs an event loop of its own until its promise
+ * settles, and one that waits there for the preflight's child can lose the exit of a child a test beside it waits for.
+ */
+async function preparedBackend(subject: ConfinementContractSubject): Promise<ConfinementBackend> {
+  const backend = subject.createAvailable();
+  await backend.preflight();
+  return backend;
+}
+
+function refusalTests(subject: ConfinementContractSubject): void {
+  test("preflight fails closed and spawn refuses when confinement is unavailable", async () => {
+    const backend = subject.createUnavailable();
+    const status = await backend.preflight();
+    expect(status.available).toBe(false);
+    await expect(
+      backend.spawn({
+        argv: ["/bin/true"],
+        workspace: "/tmp/seatd-k3-contract-unused",
+        deniedPaths: ["/tmp/seatd-k3-contract-denied"],
+      }),
+    ).rejects.toThrow(UNAVAILABLE_RE);
+  });
+
+  test("spawn rejects a workspace that overlaps a denied path or a credential folder, however it is written", async () => {
+    const { workspace, deniedPath, homeDir, remove } = await confinementFolders();
+    const backend = await preparedBackend(subject);
+    const launch = { argv: [subject.trueProgram], deniedPaths: [`${deniedPath}/`], homeDir: `${homeDir}/` };
+    try {
+      for (const overlapping of [
+        deniedPath,
+        `${deniedPath}/inside`,
+        `${workspace}/../denied`,
+        ...CREDENTIAL_FOLDERS.map((name) => `${homeDir}/${name}`),
+      ]) {
+        const refused = backend.spawn({ ...launch, workspace: overlapping });
+        await expect(refused, overlapping).rejects.toThrow(OVERLAP_RE);
+      }
+      const sibling = `${deniedPath}-sibling`;
+      await run(["mkdir", sibling]);
+      const launched = await backend.spawn({ ...launch, workspace: sibling });
+      expect(await launched.exited).toBe(0);
+    } finally {
+      await remove();
+    }
+  });
+
+  test("spawn rejects empty argv", async () => {
+    const { workspace, deniedPath, homeDir, remove } = await confinementFolders();
+    const backend = await preparedBackend(subject);
+    try {
+      await expect(
+        backend.spawn({ argv: [], workspace, deniedPaths: [deniedPath], homeDir }),
+      ).rejects.toThrow(INVALID_SPEC_RE);
+    } finally {
+      await remove();
+    }
+  });
+}
+
+function boundaryTest(subject: ConfinementContractSubject): void {
+  test("enforces the boundary, allows workspace writes, and exchanges messages over SEATD_BROKER_FD", async () => {
+    const folders = await confinementFolders();
+    try {
+      const backend = subject.createAvailable();
+      expect((await backend.preflight()).available).toBe(true);
+      const launched = await launchProbe(backend, folders);
+      expect(launched.broker).toBeDefined();
+      const { fd, probe } = await probeReport(launched);
+      expect(fd).toBe(CHILD_BROKER_FD);
+      expect(probe.first).not.toBe("LEAKED");
+      expect(probe.second).not.toBe("LEAKED");
+      await launched.broker?.write("broker-ack\n");
+      expect(await launched.exited).toBe(0);
+      expect(await new Response(launched.stdout).text()).toBe("broker-ack\n");
+      expect(await Bun.file(`${folders.workspace}/built.txt`).text()).toBe("ok");
+    } finally {
+      await folders.remove();
+    }
+  });
 }
 
 function confinementContract(subject: ConfinementContractSubject): void {
   describe(`ConfinementBackend contract: ${subject.name}`, () => {
-    test("preflight fails closed and spawn refuses when confinement is unavailable", async () => {
-      const backend = subject.createUnavailable();
-      const status = await backend.preflight();
-      expect(status.available).toBe(false);
-      await expect(
-        backend.spawn({
-          argv: ["/bin/true"],
-          workspace: "/tmp/seatd-k3-contract-unused",
-          deniedPaths: ["/tmp/seatd-k3-contract-denied"],
-        }),
-      ).rejects.toThrow(UNAVAILABLE_RE);
-    });
-
-    test("spawn rejects a workspace that overlaps a denied path", async () => {
-      const env = subject.createAvailable();
-      try {
-        await expect(
-          env.backend.spawn({
-            argv: env.argv,
-            workspace: env.deniedPath,
-            deniedPaths: [env.deniedPath],
-            homeDir: "/tmp/seatd-k3-contract-home",
-          }),
-        ).rejects.toThrow(INVALID_SPEC_RE);
-      } finally {
-        env.cleanup();
-      }
-    });
-
-    test("spawn rejects empty argv", async () => {
-      const env = subject.createAvailable();
-      try {
-        await expect(
-          env.backend.spawn({
-            argv: [],
-            workspace: env.workspace,
-            deniedPaths: [env.deniedPath],
-            homeDir: "/tmp/seatd-k3-contract-home",
-          }),
-        ).rejects.toThrow(INVALID_SPEC_RE);
-      } finally {
-        env.cleanup();
-      }
-    });
+    refusalTests(subject);
+    boundaryTest(subject);
   });
 }
 
-export type { ConfinementContractSubject };
 export { confinementContract };

@@ -1,14 +1,10 @@
 import { expect, test } from "bun:test";
 import { wireObject } from "../acp/acp-json.policy.ts";
-import type { JsonRecord } from "../acp/acp-json.types.ts";
-import { pipeOpened, stepStarted } from "./_check-agy-records.ts";
-import { readAgentChecks } from "./check-data.policy.ts";
-import type { AgentCheck } from "./check-data.types.ts";
-import builtIn from "./check-defaults.json" with { type: "json" };
+import { CHECK, pipeOpened, read, replied, seen, sent, stepStarted } from "./_check-agy-records.ts";
 import { answerQuestion } from "./check-questions.policy.ts";
 import type { QuestionResult, ScenarioRun } from "./check-result.types.ts";
 import { NOTHING_SENT } from "./check-send.service.ts";
-import type { Observation, ObservationSource, SentMessage } from "./check-timeline.types.ts";
+import type { Observation, SentMessage } from "./check-timeline.types.ts";
 
 /*
  * Stop while the agent holds two messages it has not read. This protects what the person sees come of them: each one's
@@ -17,7 +13,6 @@ import type { Observation, ObservationSource, SentMessage } from "./check-timeli
  * before asks nothing. The same of one message held as the agent ends and is started again.
  */
 
-const CHECK: AgentCheck = readCheck(readAgentChecks({ builtIn, profiles: undefined }).checks.antigravity);
 const FIRST: SentMessage = { label: "the first message", uuid: "u-first", marker: "m-first", reply: "571" };
 const ONE: SentMessage = { label: "the first held message", uuid: "u-one", marker: "m-one", reply: "ACTED" };
 const TWO: SentMessage = { label: "the second held message", uuid: "u-two", marker: "m-two", reply: "ACTED" };
@@ -41,21 +36,6 @@ const AT = {
   end: 60_000,
 } as const;
 
-function readCheck(check: AgentCheck | undefined): AgentCheck {
-  if (check === undefined) {
-    throw new Error("the shipped check did not read");
-  }
-  return check;
-}
-
-function seen(at: number, source: ObservationSource, record: JsonRecord): Observation {
-  return { at, source, record };
-}
-
-function sent(at: number, message: SentMessage): Observation {
-  return seen(at, "desktopIn", { type: "user", uuid: message.uuid });
-}
-
 function stop(at: number): Observation {
   const request = wireObject([
     ["type", "control_request"],
@@ -65,21 +45,12 @@ function stop(at: number): Observation {
   return seen(at, "desktopIn", request);
 }
 
-function read(at: number, message: SentMessage): Observation {
-  return seen(at, "transcript", { type: "USER_INPUT", content: `Seatd check ${message.marker}.` });
-}
-
 function command(at: number, message: SentMessage): Observation {
   return stepStarted(at, { index: at, command: `echo ${message.marker}` });
 }
 
 function echo(at: number, message: SentMessage): Observation {
   return seen(at, "desktopOut", { type: "user", isReplay: true, uuid: message.uuid });
-}
-
-/** The agent's answer as Desktop is shown it, streamed before the turn's result. */
-function answerShown(at: number, text: string): Observation {
-  return seen(at, "desktopOut", { type: "assistant", message: { content: [{ type: "text", text }] } });
 }
 
 interface Answered {
@@ -111,7 +82,7 @@ function clean(): Observation[] {
     echo(AT.twoShown, TWO),
     command(AT.oneRan, ONE),
     command(AT.twoRan, TWO),
-    answerShown(AT.answered, "ACTED\nACTED"),
+    replied(AT.answered, "ACTED\nACTED"),
     result(AT.result, { uuid: ONE.uuid }),
   ];
 }
@@ -211,7 +182,7 @@ function cleanExit(): Observation[] {
     read(AT.read, HELD),
     echo(AT.oneShown, HELD),
     command(AT.oneRan, HELD),
-    answerShown(AT.answered, "ACTED"),
+    replied(AT.answered, "ACTED"),
     result(AT.result, { uuid: HELD.uuid }),
   ];
 }

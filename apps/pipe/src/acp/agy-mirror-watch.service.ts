@@ -11,19 +11,19 @@ import type { Closable, MirrorWatch, MirrorWatchEdges, WatchState } from "./agy-
  *
  * Behind the watches, a full pass every five minutes catches whatever a watch missed, makes again the watch of any
  * conversation it found written to unannounced, and of the summaries when a change there went unannounced, and forgets
- * conversations no longer listed. A pass that fails is followed by the next on the old clock, never at once, and a
- * failed full pass is the next one. Where a watch cannot
- * hold, the mirror looks every five seconds, as it did for every conversation before: while a conversation's
- * transcript has no watch (its folder not made yet), while the summaries database has none, while a conversation's
- * last sync failed, and while a live session owns a conversation, so the mirror takes the conversation up within five
- * seconds of its owner letting go. A host whose watches do not tell of writes inside a file gets the old clock whole.
+ * conversations no longer listed. A pass that fails is followed by the next five seconds later, never at once, and a
+ * failed full pass is the next one. Where a watch cannot hold, the mirror looks every five seconds: while a
+ * conversation's transcript has no watch (its folder not made yet), while the summaries database has none, while a
+ * conversation's last sync failed, and while a live session owns a conversation, so the mirror takes the conversation up
+ * within five seconds of its owner letting go. A host whose watches do not tell of writes inside a file has every
+ * conversation synced every five seconds.
  */
 
 /** How often every conversation is synced, whatever the watches said. */
 const FULL_PASS_MS = 300_000;
 /** How long after a change to the summaries the mirror looks again, once the row it told of can be read. */
 const SETTLE_LOOK_MS = 1000;
-/** The mirror's old interval, kept wherever a watch cannot hold, so nothing is noticed later than before. */
+/** How often the mirror looks wherever a watch cannot hold, so nothing is noticed later than that. */
 const UNWATCHED_LOOK_MS = 5000;
 
 function forget(state: WatchState, conversationId: string): void {
@@ -236,7 +236,7 @@ async function runWatchedPass(state: WatchState): Promise<AgyMirrorStats | undef
   return await syncNamed(state, { conversations, owned, named, only });
 }
 
-/** Whether something the mirror needs to see has no watch, so it looks on the old clock. */
+/** Whether something the mirror needs to see has no watch, so it looks every five seconds. */
 function isLooking(state: WatchState): boolean {
   return (
     state.unwatched.size > 0 || state.failed.size > 0 || state.owned.size > 0 || state.summaries === undefined

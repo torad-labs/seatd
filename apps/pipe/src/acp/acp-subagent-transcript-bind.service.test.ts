@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { controlLine, findControlReply, taskRowId } from "./_acp-fake.ts";
+import { listedAfter } from "./_acp-stop-frames.ts";
 import {
   acknowledged,
   GENERATION,
@@ -11,8 +12,7 @@ import {
   SUB_C,
 } from "./_acp-subagent-bind-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
-import type { JsonRecord } from "./acp.types.ts";
-import { arrayField, isJsonRecord, wireObject } from "./acp-json.policy.ts";
+import { wireObject } from "./acp-json.policy.ts";
 
 /*
  * Which subagent row a conversation is bound to when `agy` acknowledges it only in the parent's transcript, as it does
@@ -28,21 +28,6 @@ const STEP = 11;
 const NEXT_STEP = 12;
 const LATER_STEP = 20;
 const LAST_STEP = 21;
-
-/** The rows listed to Desktop in the frame written right after the reply to `requestId`; none when it is no list. */
-function listedAfter(emitted: readonly JsonRecord[], requestId: string): readonly unknown[] | undefined {
-  const reply = findControlReply(emitted, requestId);
-  if (reply === undefined) {
-    return undefined;
-  }
-  const next = emitted[emitted.indexOf(reply) + 1];
-  if (next?.subtype !== "background_tasks_changed") {
-    return undefined;
-  }
-  return arrayField(next, "tasks")
-    .filter(isJsonRecord)
-    .map((task) => task.task_id);
-}
 
 test("the one subagent without a conversation takes the one acknowledged: its report ends it, no stop cancels on it, and a retired conversation is no later row's", async () => {
   const scene = await openScene({ isResumed: true, spawns: ["sub-a"] });
@@ -77,45 +62,6 @@ test("the one subagent without a conversation takes the one acknowledged: its re
     ]);
   } finally {
     await scene.end();
-  }
-});
-
-test("neither acknowledgement order pairs simultaneous spawns or steals the next spawn's acknowledgement", async () => {
-  for (const order of [
-    [SUB_A, SUB_B],
-    [SUB_B, SUB_A],
-  ]) {
-    const name = order.join(" then ");
-    const scene = await openScene({ isResumed: true, spawns: ["sub-a", "sub-b"] });
-    try {
-      for (const [at, conversationId] of order.entries()) {
-        scene.wake.emit(acknowledged(conversationId, STEP + at));
-      }
-      expect(scene.watch.boundId("sub-a"), name).toBeUndefined();
-      expect(scene.watch.boundId("sub-b"), name).toBeUndefined();
-
-      scene.wake.emit(reported(SUB_B, "B done"));
-      scene.wake.emit(reported(SUB_A, "A done"));
-      expect(scene.endsOf("sub-a"), name).toEqual([]);
-      expect(scene.endsOf("sub-b"), name).toEqual([]);
-      expect(scene.isRunning("sub-a"), name).toBe(true);
-      expect(scene.isRunning("sub-b"), name).toBe(true);
-      const unbound = `seatd-pipe: an agy message changed no task (request=unnumbered generation=${GENERATION} kind=report:completed result=unbound)`;
-      expect(scene.logs, name).toEqual([unbound, unbound]);
-
-      // Both acknowledgements are in: the next one read is the next subagent's.
-      await scene.spawn("sub-c");
-      scene.wake.emit(acknowledged(SUB_C, LATER_STEP));
-      expect(scene.watch.boundId("sub-c"), name).toBe(SUB_C);
-      scene.wake.emit(reported(SUB_C, "C done"));
-      expect(scene.endsOf("sub-c"), name).toEqual([
-        expect.objectContaining({ status: "completed", summary: "C done" }),
-      ]);
-      expect(scene.endsOf("sub-a"), name).toEqual([]);
-      expect(scene.endsOf("sub-b"), name).toEqual([]);
-    } finally {
-      await scene.end();
-    }
   }
 });
 

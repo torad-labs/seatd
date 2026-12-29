@@ -1,3 +1,4 @@
+import { messageOf } from "@seatd/protocol/thrown-error";
 import { formatPrincipal } from "#kernel/principal.ts";
 import { err, ok, type Result } from "#kernel/result.ts";
 import type { ScopeName } from "#kernel/scope-name.ts";
@@ -18,12 +19,7 @@ import type { ExternalLaunch } from "./seat-pipe.port.ts";
 import { logRefusal, refusalKindOf } from "./seat-refusal-log.service.ts";
 import type { SpawnedSeat, SpawnFailure } from "./seat-service-deps.port.ts";
 import { shownArgvOf } from "./seat-shown-argv.policy.ts";
-import {
-  closeAttemptScreen,
-  errorReasonOf,
-  failLaunch,
-  failSpawnedAttempt,
-} from "./seat-spawn-cleanup.service.ts";
+import { closeAttemptScreen, failLaunch, failSpawnedAttempt } from "./seat-spawn-cleanup.service.ts";
 import { listen } from "./seat-spawn-output.service.ts";
 import { capRefusalOf } from "./seat-spawn-scope.service.ts";
 
@@ -72,7 +68,7 @@ async function launchProcess(
     if (request.isolation !== undefined) {
       return failLaunch(generation, { scope, reason: "isolated launch failed" });
     }
-    failLaunch(generation, { scope, reason: errorReasonOf(error) });
+    failLaunch(generation, { scope, reason: messageOf(error) });
     throw error;
   }
   if (launched.ok) {
@@ -136,10 +132,10 @@ function answerLaunch(
     recordLeader(generation, seatProcess.pid);
     goLive(generation, seatProcess, scope);
   } catch (bookkeepingError) {
-    // A throw from the leader's record, the episode's stamp, the screen or an extension leaves this attempt's child
+    // A throw from the leader's record, the episode's stamp or the screen leaves this attempt's child
     // running. Stop and reap only it before the spawn answers (`server/Dispatch.kt:688-696`); its exit settles the kill
     // it asks for.
-    const reason = errorReasonOf(bookkeepingError);
+    const reason = messageOf(bookkeepingError);
     const identity = runtime.request?.isolation;
     if (identity !== undefined) {
       core.deps.isolation?.awaitExit(identity.resourceId);
@@ -149,7 +145,7 @@ function answerLaunch(
     return err({ kind: "launchFailed", reason });
   }
   // Once the screen is open, as for an adopted seat: the launcher keeps what the process printed before this.
-  core.deps.notices.spawned?.(seat, {
+  core.deps.notices.spawned(seat, {
     pid: seatProcess.pid,
     group: runtime.request?.group,
     isPipe: runtime.external !== undefined,
@@ -165,7 +161,6 @@ function answerLaunch(
     seat,
     pid: seatProcess.pid,
     token: context.token,
-    extensionFields: runtime.extensionFields,
     episode: core.deps.registry.get(seat)?.episode,
   });
 }

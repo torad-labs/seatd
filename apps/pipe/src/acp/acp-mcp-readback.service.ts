@@ -1,6 +1,6 @@
+import { messageOf } from "@seatd/protocol/thrown-error";
 import type { AcpSessionDeps, SdkMcpManifest } from "./acp.types.ts";
 import type { AgyCatalogServer } from "./acp-context.types.ts";
-import { describeError } from "./acp-error.policy.ts";
 import { type McpStatusInput, mcpStatusRowsOf, unwaitedWatchOf } from "./acp-mcp-status.policy.ts";
 import type { AppliedMcpServer, McpWatch, OwnMcpServer } from "./acp-mcp-status.types.ts";
 
@@ -23,26 +23,20 @@ interface McpView extends McpEvidence {
   readonly isDescribed: boolean;
 }
 
-interface McpStatusRead {
-  readonly rows: readonly AppliedMcpServer[];
-  readonly catalog: readonly AgyCatalogServer[];
-}
-
-async function readMcpStatus(deps: AcpSessionDeps, view: McpView): Promise<McpStatusRead> {
+async function readMcpStatus(deps: AcpSessionDeps, view: McpView): Promise<readonly AppliedMcpServer[]> {
   const own = view.own ?? deps.ownMcpServers ?? [];
   const names = [...view.applied.map((server) => server.name), ...own.map((server) => server.name)];
   let catalog: readonly AgyCatalogServer[] | undefined;
   if (deps.readAgyCatalog !== undefined && names.length > 0) {
-    const loaded: readonly AgyCatalogServer[] | undefined = await deps
+    // When a catalog reader exists, a failed or empty read must never masquerade as "no reader" (all connected).
+    catalog = await deps
       .readAgyCatalog(names, { isDescribed: view.isDescribed })
       .catch((error: unknown): readonly AgyCatalogServer[] => {
-        deps.log(`seatd-pipe: could not read agy MCP catalog: ${describeError(error)}`);
+        deps.log(`seatd-pipe: could not read agy MCP catalog: ${messageOf(error)}`);
         return [];
       });
-    // When a catalog reader exists, a failed or empty read must never masquerade as "no reader" (all connected).
-    catalog = loaded ?? [];
   }
-  const rows = mcpStatusRowsOf({
+  return mcpStatusRowsOf({
     desktop: view.applied,
     own,
     catalog,
@@ -53,28 +47,26 @@ async function readMcpStatus(deps: AcpSessionDeps, view: McpView): Promise<McpSt
     externalHttpReadbackOf: view.externalHttpReadbackOf,
     now: deps.now(),
   });
-  return { rows, catalog: catalog ?? [] };
 }
 
 /**
  * Extends `settledAt` for a server being reconnected while keeping `since` so an earlier listing still counts. A watch
- * that waits for a native restart is left to it: the restart settles that very watch (`reconnectNative`).
+ * that waits for a native restart is left to it: the restart settles that very watch (`reconnectNative`). A server with
+ * no watch gets none.
  */
 function rearmServerWatch(watches: Map<string, McpWatch>, serverName: string, at: number): void {
-  const fresh = unwaitedWatchOf(at);
   const existing = watches.get(serverName);
-  if (existing === undefined) {
-    watches.set(serverName, fresh);
-    return;
-  }
-  if (existing.isNativeReconnect === true && existing.settledAt === Number.POSITIVE_INFINITY) {
+  if (
+    existing === undefined ||
+    (existing.isNativeReconnect === true && existing.settledAt === Number.POSITIVE_INFINITY)
+  ) {
     return;
   }
   watches.set(serverName, {
     since: existing.since,
-    settledAt: Math.max(existing.settledAt, fresh.settledAt),
+    settledAt: Math.max(existing.settledAt, unwaitedWatchOf(at).settledAt),
   });
 }
 
-export type { McpEvidence, McpStatusRead, McpView };
+export type { McpEvidence, McpView };
 export { readMcpStatus, rearmServerWatch };

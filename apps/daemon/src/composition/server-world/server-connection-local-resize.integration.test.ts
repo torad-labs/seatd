@@ -2,11 +2,7 @@ import { expect, test } from "bun:test";
 import type { JsonValue } from "@seatd/protocol/json-value.types";
 import { inSession } from "../../../../cli/src/session/_attach-fixture.ts";
 import { until } from "../../../../cli/src/session/_fake-terminal.ts";
-import {
-  bytesOfWrite,
-  type RecordedResize,
-  type StandInDaemon,
-} from "../../../../cli/src/session/_stand-in-daemon.ts";
+import { inputOf, type RecordedResize } from "../../../../cli/src/session/_stand-in-daemon.ts";
 import { CANONICAL_TARGET, mouseAt, NativeResizeReceiver } from "./_local-resize-cli.ts";
 
 const ORIGINAL = { cols: 80, rows: 24 };
@@ -20,10 +16,6 @@ const RETRIED_RESIZE_COUNT = 4;
 const OVERSIZED = { cols: 600, rows: 250 };
 const CLAMPED = { cols: 500, rows: 200 };
 const LARGE_CANONICAL = { cols: 800, rows: 400 };
-
-function inputOf(daemon: StandInDaemon): string {
-  return daemon.writes.map((write) => new TextDecoder().decode(bytesOfWrite(write))).join("");
-}
 
 test(
   "a native terminal larger than the viewport tier cannot turn clicks outside its painted rectangle into canonical targets",

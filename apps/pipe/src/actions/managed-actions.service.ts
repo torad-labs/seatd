@@ -35,7 +35,7 @@ function lifecycle(
       }
       const { episode, generation } = identity;
       const receipt = reportLaunch(launches, { kind: "ready", episode, generation });
-      if (receipt.status === "ready" && receipt.registration?.episode === episode) {
+      if (receipt.status === "ready" && receipt.registration.episode === episode) {
         server.ready(identity);
       }
     },

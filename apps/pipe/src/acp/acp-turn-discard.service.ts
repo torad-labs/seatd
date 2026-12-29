@@ -1,4 +1,4 @@
-import type { WakeupTranscriptStep } from "./acp.types.ts";
+import type { PlannerStep } from "./acp.types.ts";
 import { timerOf } from "./acp-timer.service.ts";
 import { endTurnAtSettledReply } from "./acp-turn-end.service.ts";
 import { streamedPastAttempt } from "./acp-turn-reply.policy.ts";
@@ -18,8 +18,6 @@ import { clearIdleTimer, closeSelfTurn, type WakeupState } from "./acp-wakeup-st
 
 /** How long a turn waits for `agy` to try again before it is taken as over. */
 const DEFAULT_RETRY_WAIT_MS = 90_000;
-
-type PlannerStep = Extract<WakeupTranscriptStep, { readonly kind: "planner" }>;
 
 /** Waits for `agy` to try again, and ends the turn that is open, its own or the person's, if it does not. */
 function awaitRetry(state: WakeupState): void {
@@ -53,7 +51,7 @@ function discardSelfTurnAttempt(state: WakeupState): void {
   if (state.selfTurnSource === "none") {
     return;
   }
-  state.session.live?.drawer.flushOpenMessage("pause_turn");
+  state.session.live?.drawer.flushOpenMessage();
   if (state.session.live !== undefined) {
     state.session.interaction.restartReply(state.session.live.connection, "");
   }

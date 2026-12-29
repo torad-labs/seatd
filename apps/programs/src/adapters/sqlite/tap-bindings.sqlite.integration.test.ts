@@ -2,9 +2,9 @@ import { expect, test } from "bun:test";
 import { cap, on, program } from "@seatd/program/program";
 import { compileProgram, type ProgramPlan } from "@seatd/program/reactions";
 import type { JsonObject } from "@seatd/protocol/json-value.types";
-import { start, storeDirectory, withTapStore } from "./_tap.ts";
+import { admitHost, dispatchFirst, start, storeDirectory, withTapStore } from "./_tap.ts";
 import { verifiedPlan } from "./_verified-plan.ts";
-import { reactions } from "./reactions.sqlite.ts";
+import { ReactionStore } from "./reactions.sqlite.ts";
 import { Taps } from "./taps.sqlite.ts";
 import { WorkflowStore } from "./workflows.sqlite.ts";
 
@@ -41,7 +41,7 @@ test("a linked grant receives only the exact applied dispute, even across a page
       }
       expect(taps.submit(read, "auditor")).toMatchObject({ head: ANSWERED });
       disputeOperation(taps, operation, {});
-      reactions(db).commit(id, ANSWERED, { input: { kind: "reduce" }, at: CLOSED });
+      new ReactionStore(db).commit(id, ANSWERED, { input: { kind: "reduce" }, at: CLOSED });
       expect(taps.submit({ ...read, after: ANSWERED, limit: 1 }, "auditor")).toMatchObject({
         head: CLOSED + 2,
         deltas: [
@@ -129,21 +129,7 @@ function inspectionPlan(): ProgramPlan {
 test("an admitted profile creates a host-only grant that cannot be widened or revived", () => {
   using dir = storeDirectory();
   using db = new WorkflowStore(`${dir.path}/workflows.sqlite`);
-  const plan = verifiedPlan(inspectionPlan());
-  const journal = reactions(db);
-  const binding = { launch: id, realm: { run: id, id, revision: 1 }, child: id, generation: 1 };
-  journal.admit(
-    {
-      principal: "host",
-      launchKey: id,
-      binding,
-      input: "private",
-      version: 1,
-      plan,
-      objective: plan.objective,
-    },
-    0,
-  );
+  const journal = admitHost(db, id, verifiedPlan(inspectionPlan()));
   const taps = new Taps(db);
   taps.activate(id);
   const query = { ...read, subscriber: "binding-checker" };
@@ -152,11 +138,7 @@ test("an admitted profile creates a host-only grant that cannot be widened or re
   expect(() =>
     taps.submit({ ...subscribe, profile: { ...lineage, id: query.subscriber } }, "host"),
   ).toThrow();
-  const request = journal.commit(id, 0, { input: { kind: "reduce" }, at: 1 })?.request;
-  if (!request) {
-    throw new Error("Missing inspection");
-  }
-  journal.commit(id, 1, { input: { kind: "dispatch", binding }, at: 2 });
+  const request = dispatchFirst(journal, id);
   const receipt = {
     request,
     application: "applied",
@@ -182,28 +164,11 @@ test("an admitted profile creates a host-only grant that cannot be widened or re
 
 function recordInspection(path: string, query: JsonObject): { operation: string; reply: unknown } {
   const plan = verifiedPlan(inspectionPlan());
-  const binding = { launch: id, realm: { run: id, id, revision: 1 }, child: id, generation: 1 };
   using db = new WorkflowStore(path);
-  const journal = reactions(db);
-  journal.admit(
-    {
-      principal: "host",
-      launchKey: id,
-      binding,
-      input: "sample",
-      version: 1,
-      plan,
-      objective: plan.objective,
-    },
-    0,
-  );
+  const journal = admitHost(db, id, plan);
   const taps = new Taps(db);
   taps.activate(id);
-  const request = journal.commit(id, 0, { input: { kind: "reduce" }, at: 1 })?.request;
-  if (!request) {
-    throw new Error("Missing inspection");
-  }
-  journal.commit(id, 1, { input: { kind: "dispatch", binding }, at: 2 });
+  const request = dispatchFirst(journal, id);
   const fields = {
     subject: "candidate",
     code: "good",

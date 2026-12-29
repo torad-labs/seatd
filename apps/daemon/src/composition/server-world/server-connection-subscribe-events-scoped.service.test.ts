@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { MAX_OBSERVER_QUEUE_FRAMES } from "@seatd/protocol/limits";
 import type { SeatEventMessage } from "@seatd/protocol/messages.types";
 import type { ScopedSeatEvent } from "#features/events/event.types.ts";
-import { parseSeatGroup } from "#kernel/seat-group.ts";
+import { groupNamed, seatNamed } from "#kernel/_seat-names.ts";
 import {
   drainTransport,
   eventsRead,
@@ -12,23 +12,12 @@ import {
   untilUnread,
   utf8,
 } from "./_connection-peer.ts";
-import {
-  hostPeer,
-  liveSeat,
-  type SeatProcess,
-  seatNamed,
-  startedWorld,
-  type World,
-} from "./_connection-world.ts";
+import { hostPeer, liveSeat, type SeatProcess, startedWorld, type World } from "./_connection-world.ts";
 
 const PIPE_PID_A = 7100;
 const PIPE_PID_B = 7101;
 
 function grouped(name: string, groupRaw: string): Parameters<World["features"]["seats"]["spawn"]>[0] {
-  const group = parseSeatGroup(groupRaw);
-  if (!group.ok) {
-    throw new Error(`bad group ${groupRaw}`);
-  }
   return {
     seat: seatNamed(name),
     provider: "claude",
@@ -39,7 +28,7 @@ function grouped(name: string, groupRaw: string): Parameters<World["features"]["
     model: undefined,
     requester: { kind: "host" },
     labels: {},
-    group: group.value,
+    group: groupNamed(groupRaw),
   };
 }
 
@@ -92,22 +81,6 @@ test("only established generations emit activity and a pipe replacement changes 
   await world.server.close();
 });
 
-async function spawnGroupedSeat(
-  world: World,
-  name: string,
-  groupRaw: string,
-): Promise<{ readonly process: SeatProcess }> {
-  const spawned = await world.features.ports.seats.spawn(grouped(name, groupRaw));
-  if (!spawned.ok) {
-    throw new Error(`spawn failed: ${spawned.error.kind}`);
-  }
-  const process = world.features.launcher.processes.at(-1);
-  if (process === undefined) {
-    throw new Error("no process spawned");
-  }
-  return { process };
-}
-
 const STALL_SLACK = 40;
 
 async function overflowCycle(
@@ -156,8 +129,8 @@ describe("subscribeEvents shared connection ordering", () => {
     await untilUnread(peer, 2);
     expect(peer.messages()).toHaveLength(2);
 
-    const other = await spawnGroupedSeat(world, "other-1", "other");
-    const worker = await spawnGroupedSeat(world, "worker-1", "workers");
+    const other = await liveSeat(world, "other-1", { group: groupNamed("other") });
+    const worker = await liveSeat(world, "worker-1", { group: groupNamed("workers") });
     // The all stream: spawns flush immediately, so a full cap of non-workers output fills it.
     await overflowCycle(peer, other, worker, "y");
 

@@ -23,7 +23,7 @@ export interface StoredDeclaration {
 
 /**
  * A seat's declaration as status reads it: the stored row, a row that is stored but damaged and cannot
- * be read back, or none, for a seat that never had one (docs/cli-reference.md §5).
+ * be read back, or none, for a seat that never had one.
  */
 export type StatusDeclarationRead =
   | { readonly kind: "declared"; readonly declaration: StoredDeclaration }

@@ -2,7 +2,8 @@ import { closeSync, readdirSync, readlinkSync } from "node:fs";
 import type { Following, ProcessEvent, ProcessEvents } from "../process-events.port.ts";
 import type { ProcessFacts } from "../process-facts.port.ts";
 import { ProcessFollowers } from "../process-followers.ts";
-import { boundedRead, codeOf, isIgnorableProcError } from "./proc-root.ts";
+import { codeOf } from "../thrown-error.ts";
+import { boundedRead, isIgnorableProcError } from "./proc-root.ts";
 import { type ConnectorEvent, connectorEvents, openConnector } from "./process-connector.ts";
 import { factOf } from "./stat-line.ts";
 

@@ -7,10 +7,6 @@ import { isSeatAlive } from "./seat-queries.service.ts";
 import type { ExitedSeatFacts } from "./seat-service-deps.port.ts";
 import { exitOf, hasExited } from "./seat-state-view.policy.ts";
 
-/*
- * Recorded exit facts for a seat name or `seat_<episode>` id whose generation is no longer running.
- */
-
 function exitedEpisodeFacts(core: SeatCore, episodeId: EpisodeId): ExitedSeatFacts | undefined {
   const reached = seatOfEpisodeId(core, episodeId);
   if (reached !== undefined && isSeatAlive(core, reached)) {

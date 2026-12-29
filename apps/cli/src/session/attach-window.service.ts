@@ -1,9 +1,9 @@
 import { describeFailure } from "@seatd/client/client-failure";
 import type { CallOptions, SeatdClient } from "@seatd/client/seatd-client";
+import { messageOf } from "@seatd/protocol/thrown-error";
 import { type ResizeResult, readResizeResult } from "@seatd/protocol/verb-results-seat-input";
 import type { TerminalDimensions, TtyPort } from "../adapters/tty/tty.adapter.ts";
 import { isClosedIoError } from "../cli/closed-io.policy.ts";
-import { detailOf } from "./attach-end.policy.ts";
 import { fitToTier, fittedNotice, type GridTier } from "./seat-size.policy.ts";
 
 export interface WindowSizerOptions {
@@ -69,7 +69,7 @@ export class WindowSizer {
       return;
     }
     try {
-      this.notice(`attach: window resize failed: ${detailOf(error)}`);
+      this.notice(`attach: window resize failed: ${messageOf(error)}`);
     } catch (noticeError: unknown) {
       if (!isClosedIoError(noticeError)) {
         reportError(noticeError);
@@ -155,7 +155,7 @@ export class WindowSizer {
       return await this.options.tty.getDimensions();
     } catch (error: unknown) {
       if (!this.options.isEnded()) {
-        this.notice(`attach: could not read terminal size: ${detailOf(error)}`);
+        this.notice(`attach: could not read terminal size: ${messageOf(error)}`);
       }
       return undefined;
     }
@@ -169,7 +169,16 @@ export class WindowSizer {
   private async sendResize(size: TerminalDimensions, generation?: number): Promise<void> {
     const { seat, client, isViewport } = this.options;
     let resized: Awaited<ReturnType<SeatdClient["resize"]>>;
-    try {
+    if (this.options.isReadOnly === true) {
+      let watching: CallOptions<ResizeResult> = {
+        args: { seat, cols: size.cols, rows: size.rows },
+        read: readResizeResult,
+      };
+      if (generation !== undefined) {
+        watching = { ...watching, localViewportGeneration: generation };
+      }
+      resized = await client.call("watchResize", watching);
+    } else {
       let request: Parameters<SeatdClient["resize"]>[0] = {
         seat,
         cols: size.cols,
@@ -179,23 +188,7 @@ export class WindowSizer {
       if (generation !== undefined) {
         request = { ...request, localViewportGeneration: generation };
       }
-      if (this.options.isReadOnly === true) {
-        let watching: CallOptions<ResizeResult> = {
-          args: { seat, cols: size.cols, rows: size.rows },
-          read: readResizeResult,
-        };
-        if (generation !== undefined) {
-          watching = { ...watching, localViewportGeneration: generation };
-        }
-        resized = await client.call("watchResize", watching);
-      } else {
-        resized = await client.resize(request);
-      }
-    } catch (error: unknown) {
-      if (!this.options.isEnded()) {
-        this.notice(`attach: resize request failed: ${detailOf(error)}`);
-      }
-      return;
+      resized = await client.resize(request);
     }
     if (resized.ok) {
       this.isLastResizeRefused = false;

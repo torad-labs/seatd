@@ -1,6 +1,7 @@
 import { afterAll, expect, setDefaultTimeout, test } from "bun:test";
-import { newScopes, scopeNamed } from "#adapters/systemd/_seat-scopes-fixtures.ts";
+import { newScopes } from "#adapters/systemd/_seat-scopes-fixtures.ts";
 import { installScript, scratchFolders } from "#adapters/systemd/_seat-scopes-host.ts";
+import { scopeNamed } from "#kernel/_seat-names.ts";
 import { createSeatWorld, spawnRequest, until } from "./_seat-world.ts";
 import { SCAN_WAIT_MS } from "./_seats-fixtures.ts";
 

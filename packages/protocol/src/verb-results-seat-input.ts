@@ -50,7 +50,6 @@ export function readSubmitResult(result: JsonValue): ParseResult<SubmitResult> {
   });
 }
 
-/** `{unchanged:true,hash}` when the caller's hash still matches, else `{frame,hash}`. */
 export function readReadScreenResult(result: JsonValue): ParseResult<ReadScreenResult> {
   const shape = objectOf(result);
   if (!shape.ok) {
@@ -70,7 +69,6 @@ export function readReadScreenResult(result: JsonValue): ParseResult<ReadScreenR
   return ok({ frame: frame.value, hash: hash.value });
 }
 
-/** A viewport resize echoes the grid it applied; a canonical one replies with nothing. */
 export function readResizeResult(result: JsonValue): ParseResult<ResizeResult> {
   const shape = objectOf(result);
   if (!shape.ok) {

@@ -74,9 +74,9 @@ interface RosterWorld {
 }
 
 /** Makes the world in a fresh folder under /tmp, its home folder inside it. */
-async function rosterWorld(base?: { readonly dir: string; readonly home: string }): Promise<RosterWorld> {
-  const dir = base?.dir ?? (await ran(["mktemp", "-d", "/tmp/seatd-roster-world.XXXXXX"]));
-  const home = base?.home ?? `${dir}/home`;
+async function rosterWorld(): Promise<RosterWorld> {
+  const dir = await ran(["mktemp", "-d", "/tmp/seatd-roster-world.XXXXXX"]);
+  const home = `${dir}/home`;
   const widgets = `${home}/src/widgets`;
   const core = `${widgets}/packages/core`;
   const worktree = `${home}/src/widgets-wt`;
@@ -115,9 +115,7 @@ async function rosterWorld(base?: { readonly dir: string; readonly home: string 
       await ran(["chmod", mode, folder]);
     },
     close: async (): Promise<void> => {
-      if (base === undefined) {
-        await ran(["rm", "-rf", "--", dir]);
-      }
+      await ran(["rm", "-rf", "--", dir]);
     },
   };
 }

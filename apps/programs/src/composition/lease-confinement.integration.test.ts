@@ -5,12 +5,11 @@ import { compileProgram } from "@seatd/program/reactions";
 import { replayDirectory } from "../adapters/host-files/program-files.adapter.ts";
 import { fenceDrainedInPlace, fenced } from "../adapters/sqlite/drain.sqlite.ts";
 import { Endpoints } from "../adapters/sqlite/endpoints.sqlite.ts";
-import { reactions } from "../adapters/sqlite/reactions.sqlite.ts";
 import { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
 import { fenceSupersededEpoch } from "../run/cluster-lifecycle.service.ts";
-import { isFinalizerSuccessOutcome } from "../run/finalizer-drain.service.ts";
+import { isAcceptedOutcome } from "../run/finalizer-claim.policy.ts";
 import { isolateChecker, revokeIsolateScope } from "../run/isolate-endpoint.adapter.ts";
-import { canonicalEnvironmentId, canonicalWorkspace } from "../run/workspace-target.service.ts";
+import { canonicalWorkspace } from "../run/workspace-target.service.ts";
 
 const TIMEOUT_MS = 60_000;
 const CHECKER_DEADLINE_MS = 5000;
@@ -57,49 +56,6 @@ function buildStreamPlan(): {
   return { plan: compileProgram(source, objective), objective };
 }
 
-test("commitStreamBatch atomically commits daemon-stream observations and cursor", () => {
-  using store = new WorkflowStore(":memory:");
-  const rows = new Endpoints(store);
-  const journal = reactions(store);
-  const { plan, objective } = buildStreamPlan();
-  journal.admit(
-    {
-      run: "stream-run",
-      binding: {
-        launch: "l1",
-        realm: { run: "stream-run", id: "events", revision: 1 },
-        child: "events",
-        generation: 1,
-      },
-      principal: "host",
-      launchKey: "l1",
-      plan,
-      objective,
-      input: "subj",
-      version: 1,
-    },
-    Date.now(),
-  );
-  rows.commitStreamBatch("stream-run", {
-    observations: [
-      {
-        kind: "event",
-        capId: "events",
-        source: "daemon-events",
-        cursor: 1,
-        eventKind: "exited",
-        payload: { seat: "s1" },
-      },
-    ],
-    cursorUpdate: { run: "stream-run", capId: "events", source: "daemon-events", watch: "all", cursor: 1 },
-    journal,
-    subject: "subj",
-    at: Date.now(),
-  });
-  expect(rows.readStreamCursor("stream-run", "events")?.cursor).toBe(1);
-  expect(journal.read("stream-run").cut.frontier?.mailbox).toHaveLength(1);
-});
-
 test("compiler rejects undeclared onExit cleanup action", () => {
   const tool = cap.endpoint("tool", {
     kind: "pipe-tool",
@@ -137,7 +93,7 @@ test("compiler rejects undeclared onExit cleanup action", () => {
   expect(() => compileProgram(badSource, badObjective)).toThrow("Reserved or missing capability action");
 });
 
-test("drained store fences in place, canonicalEnvironmentId resolves symlinks, and revokeIsolateScope fences by epoch", () => {
+test("drained store fences in place, canonicalWorkspace resolves symlinks, and revokeIsolateScope fences by epoch", () => {
   using store = new WorkflowStore(":memory:");
   expect(fenced(store.db)).toBe(false);
   fenceDrainedInPlace(store);
@@ -147,7 +103,7 @@ test("drained store fences in place, canonicalEnvironmentId resolves symlinks, a
   const link = `${dir.path}-link`;
   try {
     Bun.spawnSync(["ln", "-s", dir.path, link]);
-    expect(canonicalEnvironmentId(dir.path)).toBe(canonicalEnvironmentId(link));
+    expect(canonicalWorkspace(dir.path)).toEqual(canonicalWorkspace(link));
   } finally {
     Bun.spawnSync(["rm", "-rf", link]);
   }
@@ -221,15 +177,15 @@ test("workspace_locks enforces path overlap, quarantines dirty runs, and resets 
   rows.releaseWorkspaceLock(parent.environmentId, "run-2", true);
 });
 
-test("isFinalizerSuccessOutcome rejects turn.failed and custom failure outcomes", () => {
-  expect(isFinalizerSuccessOutcome("check.passed")).toBe(true);
-  expect(isFinalizerSuccessOutcome("terminal.exited")).toBe(true);
-  expect(isFinalizerSuccessOutcome("turn.completed")).toBe(true);
-  expect(isFinalizerSuccessOutcome("cleanup.ok")).toBe(true);
-  expect(isFinalizerSuccessOutcome("turn.failed")).toBe(false);
-  expect(isFinalizerSuccessOutcome("terminal.failed")).toBe(false);
-  expect(isFinalizerSuccessOutcome("cleanup.failed")).toBe(false);
-  expect(isFinalizerSuccessOutcome("world.broken")).toBe(false);
+test("isAcceptedOutcome rejects turn.failed and custom failure outcomes", () => {
+  expect(isAcceptedOutcome("check.passed")).toBe(true);
+  expect(isAcceptedOutcome("terminal.exited")).toBe(true);
+  expect(isAcceptedOutcome("turn.completed")).toBe(true);
+  expect(isAcceptedOutcome("cleanup.ok")).toBe(true);
+  expect(isAcceptedOutcome("turn.failed")).toBe(false);
+  expect(isAcceptedOutcome("terminal.failed")).toBe(false);
+  expect(isAcceptedOutcome("cleanup.failed")).toBe(false);
+  expect(isAcceptedOutcome("world.broken")).toBe(false);
 });
 
 test("fenceSupersededEpoch advances across two keyed scopes and preserves stable binding generation", () => {
@@ -280,8 +236,8 @@ test("fenceSupersededEpoch advances across two keyed scopes and preserves stable
       scopeB: { key: "b2", epoch: 2, supersededKeys: [] },
     },
   };
-  const fencedResult = fenceSupersededEpoch(rows.broker, row, cut);
-  expect(fencedResult.epoch).toBe(EXPECTED_EPOCH_AFTER_TWO_SCOPES);
+  const fencedResult = fenceSupersededEpoch(rows, row, cut);
+  expect(fencedResult.activeEpoch).toBe(EXPECTED_EPOCH_AFTER_TWO_SCOPES);
   expect(fencedResult.capLives?.builder).toMatchObject({
     kind: "isolate",
     epoch: EXPECTED_EPOCH_AFTER_TWO_SCOPES,

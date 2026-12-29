@@ -1,11 +1,9 @@
 import { expect, test } from "bun:test";
 import type { PipeStreamV2Frame } from "@seatd/protocol/pipe-stream.types";
 import type { PipeJournal } from "./pipe-journal.port.ts";
-import type { PipeStreamSnapshot } from "./pipe-journal.types.ts";
 
 const MANY_READERS = 24;
 const PID = 5001;
-const SMALL_PENDING_FRAMES = 2;
 const SEQ_TWO = 2;
 const SEQ_THREE = 3;
 const SEQ_FOUR = 4;
@@ -16,11 +14,10 @@ const TIME_T3 = 30;
 const TIME_T4 = 40;
 const TIME_T5 = 50;
 const TIME_T6 = 60;
-const TIME_T7 = 70;
 
 interface JournalContractOpenOptions {
   readonly source?: string;
-  failAppend?(): { readonly reason: string; readonly isPersistent: boolean } | undefined;
+  failAppend?(): string | undefined;
 }
 
 interface JournalContractHarness {
@@ -69,50 +66,29 @@ function seedFiveFrames(journal: PipeJournal): void {
 }
 
 function testReadsAndWatermarks(name: string, harness: JournalContractHarness): void {
-  test(`PipeJournal (${name}): range, after, snapshot, watermarks, and sealing`, () => {
+  test(`PipeJournal (${name}): reads from a sequence on, snapshots, watermarks, and sealing`, () => {
     const opened = harness.open({ source: "src-contract-1" });
     try {
       const { journal } = opened;
       seedFiveFrames(journal);
-      expect(journal.range(SEQ_TWO, SEQ_FOUR).map((frame) => frame.seq)).toEqual([
-        SEQ_TWO,
-        SEQ_THREE,
-        SEQ_FOUR,
-      ]);
-
-      let capturedSnapshot: PipeStreamSnapshot | undefined;
-      const tail: PipeStreamV2Frame[] = [];
-      const sub = journal.subscribe(
-        { kind: "snapshot", seq: SEQ_THREE },
-        {
-          onSnapshot: (snap: PipeStreamSnapshot): void => {
-            capturedSnapshot = snap;
-          },
-          onFrame: (frame: PipeStreamV2Frame): boolean => {
-            tail.push(frame);
-            return true;
-          },
-        },
-      );
-      expect(capturedSnapshot?.atSeq).toBe(SEQ_THREE);
-      expect(capturedSnapshot?.turns.map((turn) => turn.id)).toEqual(["turn-1"]);
-      expect(capturedSnapshot?.processes.map((proc) => proc.pid)).toEqual([PID]);
-      expect(tail.map((frame) => frame.seq)).toEqual([SEQ_FOUR, SEQ_FIVE]);
-      sub.unsubscribe();
-
-      const ack = journal.acknowledge("coordinator", SEQ_FOUR, { at: TIME_T6 });
-      expect(ack.ackSeq).toBe(SEQ_FOUR);
-      expect(journal.watermarkOf("coordinator")?.ackSeq).toBe(SEQ_FOUR);
-      expect(journal.range(1, SEQ_FIVE).map((frame) => frame.seq)).toEqual([
-        1,
+      expect([...journal.from(SEQ_TWO)].map((frame) => frame.seq)).toEqual([
         SEQ_TWO,
         SEQ_THREE,
         SEQ_FOUR,
         SEQ_FIVE,
       ]);
 
+      const snapshot = journal.snapshotAt(SEQ_THREE);
+      expect(snapshot.atSeq).toBe(SEQ_THREE);
+      expect(snapshot.turns.map((turn) => turn.id)).toEqual(["turn-1"]);
+      expect(snapshot.processes.map((proc) => proc.pid)).toEqual([PID]);
+
+      expect(journal.acknowledge("coordinator", SEQ_FOUR).ackSeq).toBe(SEQ_FOUR);
+      expect(journal.snapshotAt().watermarks).toMatchObject({ coordinator: { ackSeq: SEQ_FOUR } });
+      expect(journal.after(0).map((frame) => frame.seq)).toEqual([1, SEQ_TWO, SEQ_THREE, SEQ_FOUR, SEQ_FIVE]);
+
       journal.descriptorSettled();
-      const sealed = journal.seal(0, { at: TIME_T7 });
+      const sealed = journal.seal(0, { at: TIME_T6 });
       expect(sealed).toMatchObject({ ok: true, frame: { kind: "closed", code: 0, isSealed: true } });
       expect(journal.identity().isSealed).toBe(true);
       expect(journal.canAdmitInput()).toBe(false);
@@ -122,122 +98,79 @@ function testReadsAndWatermarks(name: string, harness: JournalContractHarness): 
   });
 }
 
-function testManyReadersAndSlowCutoff(name: string, harness: JournalContractHarness): void {
-  test(`PipeJournal (${name}): >16 concurrent readers and slow reader cut-off + cursor resume`, () => {
+function testManyReadersAndResume(name: string, harness: JournalContractHarness): void {
+  test(`PipeJournal (${name}): >16 concurrent readers, and one that takes no more resumes by its cursor`, () => {
     const opened = harness.open({ source: "src-contract-2" });
     try {
       const { journal } = opened;
-      const received: PipeStreamV2Frame[][] = [];
+      const received: number[][] = [];
       const subs = Array.from({ length: MANY_READERS }, () => {
-        const bucket: PipeStreamV2Frame[] = [];
+        const bucket: number[] = [];
         received.push(bucket);
-        return journal.subscribe(
-          { kind: "after", cursorSeq: 0 },
-          {
-            onFrame: (frame: PipeStreamV2Frame): boolean => {
-              bucket.push(frame);
-              return true;
-            },
-          },
-        );
+        return journal.subscribe(0, { onFrame: (frame: PipeStreamV2Frame) => bucket.push(frame.seq) > 0 });
       });
-      expect(journal.subscriberCount()).toBe(MANY_READERS);
 
-      const slowSeen: PipeStreamV2Frame[] = [];
-      let cutOffCursor: number | undefined;
-      journal.subscribe(
-        { kind: "after", cursorSeq: 0, maxPendingFrames: SMALL_PENDING_FRAMES },
-        {
-          onFrame: (frame: PipeStreamV2Frame): boolean => {
-            if (frame.seq === 1) {
-              slowSeen.push(frame);
-              return true;
-            }
-            return false;
-          },
-          onCutOff: (_reason: string, lastDeliveredSeq: number): void => {
-            cutOffCursor = lastDeliveredSeq;
-          },
+      const offered: number[] = [];
+      journal.subscribe(0, {
+        onFrame: (frame: PipeStreamV2Frame): boolean => {
+          offered.push(frame.seq);
+          return frame.seq === 1;
         },
-      );
+      });
 
       for (let step = 1; step <= SEQ_FOUR; step += 1) {
         expect(
           journal.append({ kind: "output", descriptor: "stdout", text: `line-${step}\n` }, { child: 1 }).ok,
         ).toBe(true);
       }
-      expect(cutOffCursor).toBe(1);
-      expect(journal.subscriberCount()).toBe(MANY_READERS);
+      expect(offered).toEqual([1, SEQ_TWO]);
       for (const bucket of received) {
-        expect(bucket.map((frame) => frame.seq)).toEqual([1, SEQ_TWO, SEQ_THREE, SEQ_FOUR]);
+        expect(bucket).toEqual([1, SEQ_TWO, SEQ_THREE, SEQ_FOUR]);
       }
 
-      const resumed: PipeStreamV2Frame[] = [];
-      const resumedSub = journal.subscribe(
-        { kind: "after", cursorSeq: cutOffCursor ?? 0 },
-        {
-          onFrame: (frame: PipeStreamV2Frame): boolean => {
-            resumed.push(frame);
-            return true;
-          },
-        },
-      );
-      expect([...slowSeen, ...resumed].map((frame) => frame.seq)).toEqual([1, SEQ_TWO, SEQ_THREE, SEQ_FOUR]);
-      resumedSub.unsubscribe();
+      const resumed: number[] = [];
+      subs.push(journal.subscribe(1, { onFrame: (frame: PipeStreamV2Frame) => resumed.push(frame.seq) > 0 }));
+      expect(resumed).toEqual([SEQ_TWO, SEQ_THREE, SEQ_FOUR]);
       for (const sub of subs) {
         sub.unsubscribe();
       }
+      journal.append({ kind: "output", descriptor: "stdout", text: "line-5\n" }, { child: 1 });
+      expect(resumed).toEqual([SEQ_TWO, SEQ_THREE, SEQ_FOUR]);
     } finally {
       opened.dispose?.();
     }
   });
 }
 
-function testAppendFailures(name: string, harness: JournalContractHarness): void {
-  test(`PipeJournal (${name}): only persistent append failures stop admission; transient loss leaves a gap`, () => {
-    for (const [cause, isPersistent, reason] of [
-      ["disk full", true, "ENOSPC: no space left on device"],
-      ["busy", false, "disk busy"],
-    ] as const) {
-      let failing = false;
-      const opened = harness.open({
-        source: "src-contract-3",
-        failAppend: () => {
-          if (failing) {
-            return { reason, isPersistent };
-          }
-        },
-      });
-      try {
-        const { journal } = opened;
-        expect(journal.canAdmitInput(), cause).toBe(true);
-        const append = (text: string): ReturnType<PipeJournal["append"]> =>
-          journal.append({ kind: "output", descriptor: "stdout", text }, { child: 1 });
-        if (isPersistent && !append("before\n").ok) {
-          throw new Error("failed before fault injection");
+function testAppendFailure(name: string, harness: JournalContractHarness): void {
+  test(`PipeJournal (${name}): a frame that cannot be written stops admission, and the journal ends unsealed`, () => {
+    const reason = "ENOSPC: no space left on device";
+    let isFull = false;
+    const opened = harness.open({
+      source: "src-contract-3",
+      failAppend: () => {
+        if (isFull) {
+          return reason;
         }
-        failing = true;
-        expect(append("lost"), cause).toEqual({ ok: false, reason });
-        failing = false;
-        expect(journal.canAdmitInput(), cause).toBe(!isPersistent);
-        expect(journal.health().kind === "unhealthy", cause).toBe(isPersistent);
-        expect(journal.identity().health === "unhealthy", cause).toBe(isPersistent);
-        expect(journal.seal(0), cause).toMatchObject({
-          ok: true,
-          frame: { kind: "closed", isSealed: !isPersistent },
-        });
-        const kinds = journal.after(0).map((frame) => frame.kind);
-        const expected: PipeStreamV2Frame["kind"][] = [];
-        if (isPersistent) {
-          expected.push("output");
-        } else {
-          expected.push("gap");
-        }
-        expect(kinds, cause).toEqual([...expected, "closed"]);
-        expect(journal.snapshotAt().hasGap, cause).toBe(!isPersistent);
-      } finally {
-        opened.dispose?.();
-      }
+      },
+    });
+    try {
+      const { journal } = opened;
+      expect(journal.canAdmitInput()).toBe(true);
+      const append = (text: string): ReturnType<PipeJournal["append"]> =>
+        journal.append({ kind: "output", descriptor: "stdout", text }, { child: 1 });
+      expect(append("before\n").ok).toBe(true);
+      isFull = true;
+      expect(append("lost")).toEqual({ ok: false, reason });
+      isFull = false;
+      expect(journal.canAdmitInput()).toBe(false);
+      expect(journal.health().kind).toBe("unhealthy");
+      expect(journal.identity().health).toBe("unhealthy");
+      expect(journal.seal(0)).toMatchObject({ ok: true, frame: { kind: "closed", isSealed: false } });
+      expect(journal.after(0).map((frame) => frame.kind)).toEqual(["output", "closed"]);
+      expect(journal.snapshotAt().hasGap).toBe(false);
+    } finally {
+      opened.dispose?.();
     }
   });
 }
@@ -245,25 +178,13 @@ function testAppendFailures(name: string, harness: JournalContractHarness): void
 /** Shared behavioral contract suite verified identically against memory and durable file journals. */
 function runPipeJournalContract(name: string, harness: JournalContractHarness): void {
   testReadsAndWatermarks(name, harness);
-  testManyReadersAndSlowCutoff(name, harness);
-  test(`PipeJournal (${name}): historical snapshots and stalled readers stay at a contiguous prefix`, () => {
+  testManyReadersAndResume(name, harness);
+  test(`PipeJournal (${name}): a live reader sees each frame once, and a snapshot is as things were then`, () => {
     const opened = harness.open();
     try {
       const { journal } = opened;
       const seen: number[] = [];
-      const blocked = new Set([1]);
-      const sub = journal.subscribe(
-        { kind: "after", cursorSeq: 0 },
-        {
-          onFrame(frame: PipeStreamV2Frame): boolean {
-            if (blocked.has(frame.seq)) {
-              return false;
-            }
-            seen.push(frame.seq);
-            return true;
-          },
-        },
-      );
+      journal.subscribe(0, { onFrame: (frame: PipeStreamV2Frame) => seen.push(frame.seq) > 0 });
       const catalog = {
         kind: "catalog",
         catalogRev: 1,
@@ -275,8 +196,6 @@ function runPipeJournalContract(name: string, harness: JournalContractHarness): 
       journal.descriptorOpened();
       expect(journal.append({ kind: "closed", code: 0, isSealed: true }).ok).toBe(false);
       expect(journal.append(catalog).ok).toBe(true);
-      expect(sub.lastDeliveredSeq).toBe(0);
-      blocked.clear();
       expect(journal.append({ ...catalog, catalogRev: SEQ_TWO }).ok).toBe(true);
       expect(seen).toEqual([1, SEQ_TWO]);
       journal.descriptorSettled();
@@ -289,7 +208,7 @@ function runPipeJournalContract(name: string, harness: JournalContractHarness): 
       opened.dispose?.();
     }
   });
-  testAppendFailures(name, harness);
+  testAppendFailure(name, harness);
 }
 
 export type { JournalContractHarness, JournalContractOpenOptions };

@@ -1,9 +1,5 @@
 import { findScreenLibrary, RioScreen } from "@seatd/screen-engine";
-import type {
-  RioScreenCell,
-  RioScreenCellStyle,
-  RioScreenCheckpointCursor,
-} from "@seatd/screen-engine/rio-screen.types";
+import type { RioScreenCell, RioScreenCheckpointCursor } from "@seatd/screen-engine/rio-screen.types";
 import { screenLibraryLookupOf } from "@seatd/screen-engine/rio-screen-library";
 import type {
   CellStyle,
@@ -21,12 +17,8 @@ import type {
 import type { ScreenEngine, ScreenEngineFactory } from "#features/screen/screen-engine-factory.port.ts";
 import type { GridSize } from "#kernel/grid-size.ts";
 
-function toCellStyle(style: RioScreenCellStyle): CellStyle {
-  return { ...style };
-}
-
 function toCheckpointCursor(cursor: RioScreenCheckpointCursor): ScreenCheckpointCursor {
-  return { col: cursor.x, row: cursor.y, isWrapPending: cursor.isWrapPending, pen: toCellStyle(cursor.pen) };
+  return { col: cursor.x, row: cursor.y, isWrapPending: cursor.isWrapPending, pen: cursor.pen };
 }
 
 function toSnapshotRows(rows: readonly (readonly RioScreenCell[])[]): SnapshotRow[] {
@@ -57,25 +49,14 @@ function toCheckpointState(screen: RioScreen): ScreenCheckpointState {
 }
 
 function toSnapshotCell(cell: RioScreenCell): SnapshotCell {
-  return { chars: cell.text, width: cell.width, style: toCellStyle(cell.style) };
+  return { chars: cell.text, width: cell.width, style: cell.style };
 }
 
-/**
- * Spread, not an explicit `undefined`: `exactOptionalPropertyTypes` tells an absent option and one set
- * to undefined apart, and the engine's defaults belong to the engine.
- */
-function scrollbackOption(scrollback: number | undefined): { readonly scrollback?: number } {
-  if (scrollback === undefined) {
-    return {};
-  }
-  return { scrollback };
-}
-
-function libraryPathOption(libraryPath: string | undefined): { readonly libraryPath?: string } {
-  if (libraryPath === undefined) {
-    return {};
-  }
-  return { libraryPath };
+export interface RioScreenFactoryOptions {
+  /** Where `libseatd_screen.so` is, the only place looked. `undefined` looks beside a compiled executable, or in the source tree when run from source. */
+  readonly libraryPath: string | undefined;
+  /** Lines kept above the viewport. `undefined` uses 10,000 retained rows. */
+  readonly scrollback: number | undefined;
 }
 
 /**
@@ -91,13 +72,6 @@ function libraryPathOption(libraryPath: string | undefined): { readonly libraryP
  * The factory opens the library when it is made, so a daemon without one fails at start, where
  * its root builds the factory before the socket binds, and never on its first spawn.
  */
-export interface RioScreenFactoryOptions {
-  /** Where `libseatd_screen.so` is, the only place looked. `undefined` looks beside a compiled executable, or in the source tree when run from source. */
-  readonly libraryPath: string | undefined;
-  /** Lines kept above the viewport. `undefined` uses 10,000 retained rows. */
-  readonly scrollback: number | undefined;
-}
-
 export function createRioScreenEngineFactory(options: RioScreenFactoryOptions): ScreenEngineFactory {
   // Throws with the one place looked and dlopen's reason, which is the reason the daemon gives.
   findScreenLibrary(screenLibraryLookupOf(options.libraryPath));
@@ -106,8 +80,8 @@ export function createRioScreenEngineFactory(options: RioScreenFactoryOptions): 
       const screen = new RioScreen({
         cols: size.cols,
         rows: size.rows,
-        ...scrollbackOption(options.scrollback),
-        ...libraryPathOption(options.libraryPath),
+        scrollback: options.scrollback,
+        libraryPath: options.libraryPath,
       });
       return {
         feed: (bytes: Uint8Array): FeedOutcome => ({ isDamaged: screen.feed(bytes) }),
@@ -115,7 +89,7 @@ export function createRioScreenEngineFactory(options: RioScreenFactoryOptions): 
         frame: (): string => screen.frame(),
         capture: (lines: number): ScreenCapture => screen.capture(lines),
         cells: (): SnapshotRow[] => toSnapshotRows(screen.cells()),
-        pen: (): CellStyle => toCellStyle(screen.pen()),
+        pen: (): CellStyle => screen.pen(),
         takeReplies: (): Uint8Array => screen.takeReplies(),
         resize: (next: GridSize): void => {
           screen.resize(next.cols, next.rows);

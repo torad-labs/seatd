@@ -1,21 +1,23 @@
 import { chooseRoot } from "@seatd/protocol/root-folder";
+import { codeOf, messageOf } from "@seatd/protocol/thrown-error";
 import type { TranscriptSlice } from "../adapters/agy-state/agy-file.adapter.ts";
-import type { AgyState } from "../adapters/agy-state/agy-state.adapter.ts";
+import type { TranscriptSource } from "../adapters/agy-state/agy-state.adapter.ts";
 import {
   replaceFileIfSizeIsSync,
   replacePrivateFileSync,
   writePrivateFileSync,
 } from "../adapters/host-files/replace-file.adapter.ts";
 import type { JsonRecord } from "./acp.types.ts";
+import { safeIdOf } from "./acp-args.policy.ts";
 import type { CheckpointStep, Compaction } from "./acp-compaction.types.ts";
-import { describeError, errorCode } from "./acp-error.policy.ts";
 import { parseJsonRecordLine, stringField } from "./acp-json.policy.ts";
+import { fullStepContentOf } from "./acp-transcript-full.policy.ts";
 import {
   repairTranscriptLines,
   syncedUuidAfterMend,
   type TranscriptRepair,
 } from "./acp-transcript-repair.policy.ts";
-import { fullCheckpointSummaryOf, parseWakeupStepsFromChunk } from "./acp-wakeup.policy.ts";
+import { parseWakeupStepsFromChunk } from "./acp-wakeup.policy.ts";
 
 /*
  * Mends a Claude transcript an earlier bridge left damaged, when a bridge opens it again (see
@@ -28,11 +30,12 @@ import { fullCheckpointSummaryOf, parseWakeupStepsFromChunk } from "./acp-wakeup
  */
 
 const FIRST_TAIL_BYTES = 1_048_576;
-const SAFE_ID_PATTERN = /[^a-zA-Z0-9._-]/gu;
 const JSONL_SUFFIX = /\.jsonl$/u;
 
 interface TranscriptRepairRoots {
-  readonly agyState: Pick<AgyState, "readTranscript" | "readFullTranscriptTail">;
+  readonly agyState: Pick<TranscriptSource, "readTranscript"> & {
+    readonly whole: Pick<TranscriptSource, "readTranscript">;
+  };
   /** Where copies of mended transcripts are kept, outside Claude's projects folder. */
   readonly backupRoot: string | undefined;
 }
@@ -52,7 +55,7 @@ interface TranscriptRepairRequest {
   readonly now: number;
   uuid(): string;
   /** Told once the mended transcript has replaced the original, with the summary's id when a compaction went in. */
-  onMended?(repair: TranscriptRepair, summaryUuid: string): Promise<void>;
+  onMended?(repair: TranscriptRepair, summaryUuid: string): void;
 }
 
 /** seatd's state folder and `agy`'s brain, by the environment the bridge runs in. */
@@ -113,13 +116,14 @@ async function lastCompactionOf(
   let { summary } = checkpoint;
   const { stepIndex } = checkpoint;
   if (checkpoint.isTruncated && stepIndex !== undefined) {
-    const isTheStep = (text: string): boolean => fullCheckpointSummaryOf(text, stepIndex) !== undefined;
-    const fullLine = await lastLineWith((length) => agyState.readFullTranscriptTail(id, length), {
+    const summaryIn = (text: string): string | undefined =>
+      fullStepContentOf(text, { kind: "CHECKPOINT", stepIndex });
+    const fullLine = await lastLineWith((tail) => agyState.whole.readTranscript(id, { tail }), {
       marker: "CHECKPOINT",
       span: FIRST_TAIL_BYTES,
-      accept: isTheStep,
+      accept: (text: string): boolean => summaryIn(text) !== undefined,
     });
-    summary = fullCheckpointSummaryOf(fullLine ?? "", stepIndex) ?? summary;
+    summary = summaryIn(fullLine ?? "") ?? summary;
   }
   return { summary, preTokens: checkpoint.preTokens, createdAtMs: checkpoint.createdAtMs };
 }
@@ -179,7 +183,7 @@ async function repairOrThrow(request: TranscriptRepairRequest): Promise<string |
   if (!replaceFileIfSizeIsSync(transcriptPath, `${repair.lines.join("\n")}\n`, bytes.byteLength)) {
     return `transcript ${name}: grew while it was mended, left as it was; mended next time it opens`;
   }
-  await request.onMended?.(repair, summaryUuid);
+  request.onMended?.(repair, summaryUuid);
   return `transcript ${name}: mended (${whatChanged(repair)}); the original is at ${backup}`;
 }
 
@@ -197,7 +201,7 @@ async function sessionMapOf(
   if (sessionsDir === undefined) {
     return undefined;
   }
-  const path = `${sessionsDir}/acp-map-${sessionId.replace(SAFE_ID_PATTERN, "_")}.json`;
+  const path = `${sessionsDir}/acp-map-${safeIdOf(sessionId)}.json`;
   try {
     const record = parseJsonRecordLine(await Bun.file(path).text());
     if (record === undefined) {
@@ -206,8 +210,8 @@ async function sessionMapOf(
     return { path, record };
   } catch (error: unknown) {
     // No map, or one that cannot be read: it names no other conversation.
-    if (errorCode(error) !== "ENOENT") {
-      log(`seatd-pipe: could not read session map ${path} before transcript repair: ${describeError(error)}`);
+    if (codeOf(error) !== "ENOENT") {
+      log(`seatd-pipe: could not read session map ${path} before transcript repair: ${messageOf(error)}`);
     }
     return undefined;
   }
@@ -220,11 +224,11 @@ async function sessionMapOf(
 function moveSyncedPastCompaction(
   map: SessionMapFile,
   mended: { readonly repair: TranscriptRepair; readonly summaryUuid: string; log(line: string): void },
-): Promise<void> {
+): void {
   const lastSyncedUuid = stringField(map.record, "lastSyncedUuid") ?? null;
   const synced = syncedUuidAfterMend(mended.repair, { summaryUuid: mended.summaryUuid, lastSyncedUuid });
   if (synced === undefined) {
-    return Promise.resolve();
+    return;
   }
   try {
     replacePrivateFileSync(map.path, JSON.stringify({ ...map.record, lastSyncedUuid: synced }));
@@ -233,7 +237,6 @@ function moveSyncedPastCompaction(
       `transcript mended, but agy's place in it could not be moved past its compaction: ${String(error)}`,
     );
   }
-  return Promise.resolve();
 }
 
 /**
@@ -250,9 +253,9 @@ async function mendTranscriptBeforeRead(transcriptPath: string, places: Transcri
     roots: places.roots,
     now: Date.now(),
     uuid: (): string => crypto.randomUUID(),
-    onMended: async (repair: TranscriptRepair, summaryUuid: string): Promise<void> => {
+    onMended: (repair: TranscriptRepair, summaryUuid: string): void => {
       if (map !== undefined) {
-        await moveSyncedPastCompaction(map, { repair, summaryUuid, log: places.log });
+        moveSyncedPastCompaction(map, { repair, summaryUuid, log: places.log });
       }
     },
   });
@@ -270,5 +273,5 @@ async function repairTranscriptFile(request: TranscriptRepairRequest): Promise<s
   }
 }
 
-export type { TranscriptMendPlaces, TranscriptRepairRequest, TranscriptRepairRoots };
+export type { TranscriptMendPlaces, TranscriptRepairRoots };
 export { mendTranscriptBeforeRead, repairTranscriptFile, transcriptRepairRootsOf };

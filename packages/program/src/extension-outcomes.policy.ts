@@ -13,11 +13,8 @@ function checkAttachmentOutcomes(parent: CheckObjective, id: string): void {
   if (!effect || Object.keys(effect.outcomes).length !== 2) {
     throw new Error(`${id}: expected attachment success and refusal outcomes`);
   }
-  const [, refusal] = Object.keys(effect.outcomes);
+  const [, refusal = ""] = Object.keys(effect.outcomes);
   const message = `${id}: unsupported attachment refusal payload`;
-  if (refusal === undefined || refusal === "") {
-    throw new Error(message);
-  }
   const shape = effect.outcomes[refusal];
   if (!shape || (Object.hasOwn(shape, "reason") && shape.reason !== "string")) {
     throw new Error(message);

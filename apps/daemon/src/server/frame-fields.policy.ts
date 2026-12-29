@@ -1,14 +1,13 @@
-import { isJsonObjectValue } from "@seatd/protocol/field-readers";
-import type { JsonValue } from "@seatd/protocol/json-value.types";
+import { isJsonRecord } from "#kernel/json-shape.ts";
 
-/** The string a payload holds under `key`, or undefined when the payload is no object or the field no string. */
-export function textFieldOf(payload: JsonValue, key: string): string | undefined {
-  if (!isJsonObjectValue(payload)) {
+/** The string a value holds under `key`, or undefined when the value is no object or the field no string. */
+export function textFieldOf(value: unknown, key: string): string | undefined {
+  if (!isJsonRecord(value)) {
     return undefined;
   }
-  const value = payload[key];
-  if (typeof value === "string") {
-    return value;
+  const field = value[key];
+  if (typeof field === "string") {
+    return field;
   }
   return undefined;
 }

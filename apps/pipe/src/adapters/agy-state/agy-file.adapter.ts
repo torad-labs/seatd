@@ -1,3 +1,5 @@
+import { isExpectedFsError } from "../../acp/acp-error.policy.ts";
+
 type TranscriptRange =
   | { readonly head: number }
   | { readonly tail: number }
@@ -15,36 +17,23 @@ interface TranscriptStat {
   readonly mtimeMs: number;
 }
 
-const ABSENT_FILE_CODES: ReadonlySet<string> = new Set([
-  "ENOENT",
-  "ENOTDIR",
-  "EISDIR",
-  "EACCES",
-  "EPERM",
-  "ELOOP",
-]);
-
-function isAbsentFileError(error: unknown): boolean {
-  return (
-    error instanceof Error &&
-    "code" in error &&
-    typeof error.code === "string" &&
-    ABSENT_FILE_CODES.has(error.code)
-  );
+/** What `read` gives, or undefined when there is no file it may read. */
+async function whenThere<T>(read: () => Promise<T>): Promise<T | undefined> {
+  try {
+    return await read();
+  } catch (error: unknown) {
+    if (isExpectedFsError(error)) {
+      return undefined;
+    }
+    throw error;
+  }
 }
 
 async function statOf(path: string | undefined): Promise<TranscriptStat | undefined> {
   if (path === undefined) {
     return undefined;
   }
-  const stat = await Bun.file(path)
-    .stat()
-    .catch((error: unknown) => {
-      if (isAbsentFileError(error)) {
-        return;
-      }
-      throw error;
-    });
+  const stat = await whenThere(() => Bun.file(path).stat());
   if (stat?.isFile()) {
     const { size, dev, ino, mtimeMs } = stat;
     return { size, dev, ino, mtimeMs };
@@ -70,15 +59,7 @@ async function sliceOf(
     from = Math.min(range.from, to);
     to = Math.min(range.to ?? to, to);
   }
-  const bytes = await Bun.file(path)
-    .slice(from, to)
-    .bytes()
-    .catch((error: unknown) => {
-      if (isAbsentFileError(error)) {
-        return;
-      }
-      throw error;
-    });
+  const bytes = await whenThere(() => Bun.file(path).slice(from, to).bytes());
   if (bytes === undefined) {
     return undefined;
   }
@@ -89,39 +70,21 @@ async function textOf(path: string | undefined): Promise<string | undefined> {
   if (path === undefined || (await statOf(path)) === undefined) {
     return undefined;
   }
-  try {
-    return await Bun.file(path).text();
-  } catch (error: unknown) {
-    if (isAbsentFileError(error)) {
-      return undefined;
-    }
-    throw error;
-  }
+  return await whenThere(() => Bun.file(path).text());
 }
 
 async function entriesOf(dir: string | undefined, pattern: string): Promise<readonly string[]> {
   if (dir === undefined) {
     return [];
   }
-  try {
-    return await Array.fromAsync(new Bun.Glob(pattern).scan({ cwd: dir, onlyFiles: false }));
-  } catch (error: unknown) {
-    if (isAbsentFileError(error)) {
-      return [];
-    }
-    throw error;
-  }
+  const names = await whenThere(() =>
+    Array.fromAsync(new Bun.Glob(pattern).scan({ cwd: dir, onlyFiles: false })),
+  );
+  return names ?? [];
 }
 
 async function dirMtimeOf(dir: string): Promise<number | undefined> {
-  const stat = await Bun.file(dir)
-    .stat()
-    .catch((error: unknown) => {
-      if (isAbsentFileError(error)) {
-        return;
-      }
-      throw error;
-    });
+  const stat = await whenThere(() => Bun.file(dir).stat());
   if (!stat?.isDirectory()) {
     return undefined;
   }

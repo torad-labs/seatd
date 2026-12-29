@@ -5,17 +5,17 @@ import { err, ok, type Result } from "../result.ts";
 import { createLaunchdService } from "./launchd-service.adapter.ts";
 
 /*
- * launchd played for the service's suite (.dev/plans/macos-support, milestone 12): each service runs in a child process
- * started with the variables a launchd job has (_launchd-service-child.ts), since its alarm is the process's and would
- * end the test runner. What reaches the manager is what reached the kernel's alarm. The answers known from the
- * environment alone come from the adapter built here over the same variables; the calls go to the child's.
+ * launchd played for the service's suite: each service runs in a child process started with the variables a launchd
+ * job has (_launchd-service-child.ts), since its alarm is the process's and would end the test runner. What reaches
+ * the manager is what reached the kernel's alarm. The answers known from the environment alone come from the adapter
+ * built here over the same variables; the calls go to the child's.
  */
 
 const CHILD = `${import.meta.dir}/_launchd-service-child.ts`;
 const MICROSECONDS_PER_MILLISECOND = 1000;
 /** The label the world's jobs are loaded under, as the plist's `Label` would name them. */
 const LABEL = "ai.torad.seatd-test";
-/** The variables launchd set in the job whose environment milestone 12 read on macOS 15.6, and the plist's limit. */
+/** The variables launchd set in the job whose environment was read on macOS 15.6, and the plist's limit. */
 const MANAGER_VARIABLES = ["XPC_SERVICE_NAME", "XPC_FLAGS", "WATCHDOG_USEC"];
 
 /** What the child answered for one call. */
@@ -25,18 +25,17 @@ interface Reply {
   readonly told: readonly ManagerMessage[];
 }
 
-/** How a service's process ended, and when, by the epoch millisecond. */
+/** Which signal ended a service's process, if one did, and when it ended, by the epoch millisecond. */
 interface Ended {
-  readonly code: number | null;
-  readonly signal: string | null;
+  readonly signal: string | number | null;
   readonly at: number;
 }
 
 /** A service in its own process: the service, and its process, which a test can hold and see end. */
 interface ServiceProcess {
   readonly service: HostService;
-  /** Holds the process's main thread for `ms`, from now; answers when the hold was asked for. */
-  hold(ms: number): Promise<number>;
+  /** Holds the process's main thread for `ms`, from now. */
+  hold(ms: number): void;
   /** How the process ended; it is started at the service's first call, so a service never called never ends. */
   ended(): Promise<Ended>;
 }
@@ -68,14 +67,6 @@ function failureOf(reply: Reply): Result<void, NotifyFailure> {
 interface Running {
   readonly child: Bun.Subprocess;
   readonly ended: Promise<Ended>;
-}
-
-/** A signal's name as Bun reports it, which its types also allow as a number. */
-function signalNameOf(signal: number | string | null): string | null {
-  if (signal === null) {
-    return null;
-  }
-  return String(signal);
 }
 
 /** The world's bookkeeping: what reached the manager, and every process it started, which it ends with it. */
@@ -110,9 +101,7 @@ function serviceProcess(env: Record<string, string>, records: Records): ServiceP
       },
     });
     records.started.push(child);
-    const ended = child.exited.then(
-      (): Ended => ({ code: child.exitCode, signal: signalNameOf(child.signalCode), at: Date.now() }),
-    );
+    const ended = child.exited.then((): Ended => ({ signal: child.signalCode, at: Date.now() }));
     return { child, ended };
   };
   let running: Running | undefined;
@@ -135,9 +124,8 @@ function serviceProcess(env: Record<string, string>, records: Records): ServiceP
       heartbeat: (): Promise<Result<void, NotifyFailure>> => call("heartbeat"),
       stopping: (): Promise<Result<void, NotifyFailure>> => call("stopping"),
     },
-    hold: (ms: number): Promise<number> => {
+    hold: (ms: number): void => {
       started().child.send({ holdMs: ms });
-      return Promise.resolve(Date.now());
     },
     ended: (): Promise<Ended> => started().ended,
   };

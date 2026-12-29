@@ -1,4 +1,5 @@
 import type { JsonObject } from "@seatd/protocol/json-value.types";
+import { messageOf } from "@seatd/protocol/thrown-error";
 import { type DoneResult, resultRefusal } from "@seatd/protocol/verb-done";
 import type { SeatResult } from "@seatd/protocol/verb-seat-result";
 import type { CommandContext } from "../cli/command-context.types.ts";
@@ -26,11 +27,7 @@ async function fileText(path: string, context: CommandContext): Promise<ResultTe
   try {
     return checkedText(await readTextFile(path));
   } catch (error) {
-    let reason = String(error);
-    if (error instanceof Error) {
-      reason = error.message;
-    }
-    return { failure: usageFailure(`cannot read --result-file ${path}: ${reason}`) };
+    return { failure: usageFailure(`cannot read --result-file ${path}: ${messageOf(error)}`) };
   }
 }
 

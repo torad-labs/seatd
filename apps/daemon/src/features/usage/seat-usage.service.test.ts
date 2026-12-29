@@ -1,7 +1,8 @@
 import { expect, test } from "bun:test";
+import { scopeNamed, seatNamed } from "#kernel/_seat-names.ts";
 import { ok } from "#kernel/result.ts";
-import { parseScopeName, type ScopeName } from "#kernel/scope-name.ts";
-import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
+import type { ScopeName } from "#kernel/scope-name.ts";
+import type { SeatName } from "#kernel/seat-name.ts";
 import { createScopeUsageMemory } from "./scope-usage.memory.ts";
 import type { ScopeUse } from "./scope-usage.port.ts";
 import { createSeatUsageService, type UsageSeat } from "./seat-usage.service.ts";
@@ -11,9 +12,9 @@ import { usageVerbs } from "./seat-usage-verbs.handler.ts";
 const KEPT_CONNECTION: AbortSignal = new AbortController().signal;
 
 /*
- * `seatUsage` as a caller sees it (28-seat-groups.md): each seat's own scope read in one call, and a seat whose
- * figures cannot be read answered with why in their place. Which seats a call names, and the refusal of a name no
- * seat has, are the root's bridge's, read through the server's test world (dispatch-readings.service.test.ts).
+ * `seatUsage` as a caller sees it: each seat's own scope read in one call, and a seat whose figures cannot be
+ * read answered with why in their place. Which seats a call names, and the refusal of a name no seat has, are the
+ * root's bridge's, read through the server's test world (dispatch-readings.service.test.ts).
  */
 
 const HOST = { kind: "host" } as const;
@@ -27,20 +28,8 @@ const USE: ScopeUse = {
   memoryMax: undefined,
 };
 
-function seatNamed(raw: string): SeatName {
-  const seat = parseSeatName(raw);
-  if (!seat.ok) {
-    throw new Error(`${raw} is not a seat name`);
-  }
-  return seat.value;
-}
-
 function scopeOf(seat: string): ScopeName {
-  const scope = parseScopeName(`seatd-spawn-${seat}-0001.scope`);
-  if (!scope.ok) {
-    throw new Error(`no scope for ${seat}`);
-  }
-  return scope.value;
+  return scopeNamed(`seatd-spawn-${seat}-0001.scope`);
 }
 
 /** The daemon's seats: one read, one whose scope holds nothing, one that exited, one with no scope, and one moved. */
@@ -58,7 +47,6 @@ function world(accounting?: "summed"): ReturnType<typeof usageVerbs> {
   const service = createSeatUsageService({
     seats: { named: () => ok(seats), hasChangedScope: (seat: SeatName) => seat === seatNamed("moved") },
     scopes,
-    ...(accounting && { accounting }),
   });
   return usageVerbs({ usage: service });
 }

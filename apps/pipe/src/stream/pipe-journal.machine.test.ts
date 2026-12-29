@@ -1,65 +1,30 @@
 import { expect, test } from "bun:test";
-import {
-  canAdmitPipeInput,
-  INITIAL_JOURNAL_STATE,
-  isSealedJournalState,
-  transitionPipeJournal,
-} from "./pipe-journal.machine.ts";
+import { canAdmitPipeInput, INITIAL_JOURNAL_STATE, transitionPipeJournal } from "./pipe-journal.machine.ts";
 import type { PipeJournalEffect, PipeJournalInput, PipeJournalState } from "./pipe-journal.types.ts";
 
-const ACTIVE_ONE: PipeJournalState = {
-  kind: "active",
-  openDescriptors: 1,
-  consecutiveAppendFailures: 0,
-  hasGap: false,
-};
-const DEGRADED_ONE: PipeJournalState = {
-  kind: "degraded",
-  openDescriptors: 1,
-  consecutiveAppendFailures: 1,
-  lastFailure: "EAGAIN",
-  hasGap: true,
-};
-const UNHEALTHY_ONE: PipeJournalState = {
-  kind: "unhealthy",
-  openDescriptors: 1,
-  reason: "ENOSPC",
-  hasGap: true,
-};
+const ACTIVE_ONE: PipeJournalState = { kind: "active", openDescriptors: 1, hasGap: false };
+const DEGRADED_ONE: PipeJournalState = { kind: "degraded", openDescriptors: 1, hasGap: true };
+const UNHEALTHY_ONE: PipeJournalState = { kind: "unhealthy", openDescriptors: 1, hasGap: true };
 const SEALING_ONE: PipeJournalState = {
   kind: "sealing",
   openDescriptors: 1,
   isUnhealthy: false,
   hasGap: false,
-  exitCode: 0,
 };
 const SEALING_ZERO: PipeJournalState = {
   kind: "sealing",
   openDescriptors: 0,
   isUnhealthy: false,
   hasGap: false,
-  exitCode: 0,
 };
 const SEALING_UNHEALTHY_ZERO: PipeJournalState = {
   kind: "sealing",
   openDescriptors: 0,
   isUnhealthy: true,
   hasGap: true,
-  exitCode: 1,
 };
-const SEALED: PipeJournalState = {
-  kind: "sealed",
-  exitCode: 0,
-  hasGap: false,
-  closedSeq: 5,
-};
-const CLOSED_UNSEALED: PipeJournalState = {
-  kind: "closedUnsealed",
-  exitCode: 1,
-  reason: "closed after capture became unhealthy",
-  hasGap: true,
-  closedSeq: 6,
-};
+const SEALED: PipeJournalState = { kind: "sealed", hasGap: false };
+const CLOSED_UNSEALED: PipeJournalState = { kind: "closedUnsealed", hasGap: true };
 
 interface Row {
   readonly name: string;
@@ -87,7 +52,7 @@ const rows: readonly Row[] = [
   {
     name: "active records a gap frame without losing health",
     from: ACTIVE_ONE,
-    event: { kind: "frameCommitted", seq: 2, isGap: true },
+    event: { kind: "frameCommitted", isGap: true },
     to: { ...ACTIVE_ONE, hasGap: true },
     effects: [],
   },
@@ -103,15 +68,12 @@ const rows: readonly Row[] = [
     from: ACTIVE_ONE,
     event: { kind: "appendFailed", reason: "ENOSPC", isPersistent: true },
     to: UNHEALTHY_ONE,
-    effects: [
-      { kind: "stopInputAdmission", reason: "ENOSPC" },
-      { kind: "markPipeUnhealthy", reason: "ENOSPC" },
-    ],
+    effects: [{ kind: "markPipeUnhealthy", reason: "ENOSPC" }],
   },
   {
     name: "degraded recovers to active on a committed frame while remembering the gap",
     from: DEGRADED_ONE,
-    event: { kind: "frameCommitted", seq: 3, isGap: false },
+    event: { kind: "frameCommitted", isGap: false },
     to: { ...ACTIVE_ONE, hasGap: true },
     effects: [],
   },
@@ -119,7 +81,7 @@ const rows: readonly Row[] = [
     name: "degraded stays degraded while passing append failures go on",
     from: DEGRADED_ONE,
     event: { kind: "appendFailed", reason: "ENOSPC", isPersistent: false },
-    to: { ...DEGRADED_ONE, consecutiveAppendFailures: 2, lastFailure: "ENOSPC" },
+    to: DEGRADED_ONE,
     effects: [],
   },
   {
@@ -127,67 +89,55 @@ const rows: readonly Row[] = [
     from: DEGRADED_ONE,
     event: { kind: "appendFailed", reason: "ENOSPC", isPersistent: true },
     to: UNHEALTHY_ONE,
-    effects: [
-      { kind: "stopInputAdmission", reason: "ENOSPC" },
-      { kind: "markPipeUnhealthy", reason: "ENOSPC" },
-    ],
+    effects: [{ kind: "markPipeUnhealthy", reason: "ENOSPC" }],
   },
   {
     name: "unhealthy stays unhealthy even if a later frame commits",
     from: UNHEALTHY_ONE,
-    event: { kind: "frameCommitted", seq: 4, isGap: false },
+    event: { kind: "frameCommitted", isGap: false },
     to: UNHEALTHY_ONE,
     effects: [],
   },
   {
-    name: "beginSeal with open descriptors waits before committing closed",
+    name: "beginSeal keeps count of the descriptors still open",
     from: ACTIVE_ONE,
-    event: { kind: "beginSeal", exitCode: 0 },
+    event: { kind: "beginSeal" },
     to: SEALING_ONE,
-    effects: [{ kind: "stopInputAdmission", reason: "journal sealing" }],
+    effects: [],
   },
   {
-    name: "beginSeal with zero open descriptors commits closed immediately",
+    name: "beginSeal with no open descriptor is ready to close",
     from: INITIAL_JOURNAL_STATE,
-    event: { kind: "beginSeal", exitCode: 0 },
+    event: { kind: "beginSeal" },
     to: SEALING_ZERO,
-    effects: [
-      { kind: "stopInputAdmission", reason: "journal sealing" },
-      { kind: "commitClosed", exitCode: 0, isSealed: true },
-    ],
+    effects: [],
   },
   {
-    name: "settling the final descriptor while sealing triggers commitClosed",
+    name: "settling the final descriptor while sealing makes it ready to close",
     from: SEALING_ONE,
     event: { kind: "descriptorSettled" },
     to: SEALING_ZERO,
-    effects: [{ kind: "commitClosed", exitCode: 0, isSealed: true }],
+    effects: [],
   },
   {
     name: "committing closed after all descriptors settled seals the journal",
     from: SEALING_ZERO,
-    event: { kind: "closedCommitted", seq: 5, exitCode: 0, isSealed: true },
+    event: { kind: "closedCommitted", isSealed: true },
     to: SEALED,
     effects: [],
   },
   {
     name: "committing closed after an unhealthy capture ends closedUnsealed",
     from: SEALING_UNHEALTHY_ZERO,
-    event: { kind: "closedCommitted", seq: 6, exitCode: 1, isSealed: false },
+    event: { kind: "closedCommitted", isSealed: false },
     to: CLOSED_UNSEALED,
     effects: [],
   },
   {
     name: "committing closed while descriptors remain open never seals the journal",
     from: SEALING_ONE,
-    event: { kind: "closedCommitted", seq: 6, exitCode: 0, isSealed: true },
-    to: {
-      kind: "closedUnsealed",
-      exitCode: 0,
-      reason: "closed with unsettled descriptors",
-      hasGap: true,
-      closedSeq: 6,
-    },
+    event: { kind: "closedCommitted", isSealed: true },
+    to: CLOSED_UNSEALED,
     effects: [],
   },
   {
@@ -201,20 +151,20 @@ const rows: readonly Row[] = [
 
 const rejections: readonly { readonly from: PipeJournalState; readonly event: PipeJournalInput }[] = [
   { from: INITIAL_JOURNAL_STATE, event: { kind: "descriptorSettled" } },
-  { from: INITIAL_JOURNAL_STATE, event: { kind: "closedCommitted", seq: 1, exitCode: 0, isSealed: true } },
-  { from: DEGRADED_ONE, event: { kind: "closedCommitted", seq: 1, exitCode: 0, isSealed: true } },
-  { from: UNHEALTHY_ONE, event: { kind: "closedCommitted", seq: 1, exitCode: 0, isSealed: false } },
+  { from: INITIAL_JOURNAL_STATE, event: { kind: "closedCommitted", isSealed: true } },
+  { from: DEGRADED_ONE, event: { kind: "closedCommitted", isSealed: true } },
+  { from: UNHEALTHY_ONE, event: { kind: "closedCommitted", isSealed: false } },
   { from: SEALING_ONE, event: { kind: "descriptorOpened" } },
-  { from: SEALING_ONE, event: { kind: "beginSeal", exitCode: 0 } },
+  { from: SEALING_ONE, event: { kind: "beginSeal" } },
   { from: SEALING_ZERO, event: { kind: "descriptorSettled" } },
   // Late and repeated events after sealed or closedUnsealed are rejected without mutating state.
-  { from: SEALED, event: { kind: "frameCommitted", seq: 6, isGap: false } },
+  { from: SEALED, event: { kind: "frameCommitted", isGap: false } },
   { from: SEALED, event: { kind: "descriptorOpened" } },
   { from: SEALED, event: { kind: "descriptorSettled" } },
-  { from: SEALED, event: { kind: "beginSeal", exitCode: 0 } },
-  { from: SEALED, event: { kind: "closedCommitted", seq: 6, exitCode: 0, isSealed: true } },
-  { from: CLOSED_UNSEALED, event: { kind: "frameCommitted", seq: 7, isGap: false } },
-  { from: CLOSED_UNSEALED, event: { kind: "closedCommitted", seq: 7, exitCode: 0, isSealed: true } },
+  { from: SEALED, event: { kind: "beginSeal" } },
+  { from: SEALED, event: { kind: "closedCommitted", isSealed: true } },
+  { from: CLOSED_UNSEALED, event: { kind: "frameCommitted", isGap: false } },
+  { from: CLOSED_UNSEALED, event: { kind: "closedCommitted", isSealed: true } },
 ];
 
 for (const row of rows) {
@@ -242,6 +192,4 @@ test("pipe journal machine: input admission is refused once unhealthy, sealing, 
   expect(canAdmitPipeInput(SEALING_ONE)).toBe(false);
   expect(canAdmitPipeInput(SEALED)).toBe(false);
   expect(canAdmitPipeInput(CLOSED_UNSEALED)).toBe(false);
-  expect(isSealedJournalState(SEALED)).toBe(true);
-  expect(isSealedJournalState(CLOSED_UNSEALED)).toBe(false);
 });

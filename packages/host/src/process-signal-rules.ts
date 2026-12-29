@@ -103,13 +103,10 @@ function leaderReach(kernel: SignalKernel, group: ProcessGroup): Reach {
   if (holder.kind === "absent") {
     return "ours";
   }
-  if (leader.kind === "child") {
-    return "gone";
+  if (leader.kind === "life" && holder.value.start === leader.start) {
+    return "ours";
   }
-  if (leader.kind === "life" && holder.value.start !== leader.start) {
-    return "gone";
-  }
-  return "ours";
+  return "gone";
 }
 
 /**

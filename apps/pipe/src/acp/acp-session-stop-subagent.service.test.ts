@@ -1,12 +1,11 @@
 import { expect, test } from "bun:test";
 import { findControlReply } from "./_acp-fake.ts";
 import { UNCONFIRMED_AT_ONCE_MS } from "./_acp-stop-connection-scene.ts";
+import { listedAfter, listedRowsOf } from "./_acp-stop-frames.ts";
 import {
   CALL,
   CONVERSATION,
   GUIDANCE,
-  listedAfter,
-  listedNow,
   namedSubagent,
   PROMPT,
   replyTo,
@@ -62,7 +61,7 @@ test("a Stop of a subagent agy has not confirmed ended is no failure, and the ro
       response: {},
       ...requestIdOf("stop-1"),
     });
-    expect(listedAfter(scene, "stop-1")).toEqual([scene.row]);
+    expect(listedAfter(scene.emitted, "stop-1")).toEqual([scene.row]);
     expect(scene.cancels()).toEqual([CONVERSATION]);
     expect(scene.ends()).toEqual([]);
 
@@ -72,7 +71,7 @@ test("a Stop of a subagent agy has not confirmed ended is no failure, and the ro
     scene.works(STILL_WORKING);
     await waitUntil(() => scene.progress().includes(STILL_WORKING), "the subagent working on");
     expect(scene.ends()).toEqual([]);
-    expect(listedNow(scene)).toEqual([scene.row]);
+    expect(listedRowsOf(scene.emitted)).toEqual([scene.row]);
 
     scene.confirm();
     await waitUntil(() => scene.ends().length > 0, "the subagent's end");
@@ -119,7 +118,7 @@ test("a Stop pressed again after the wait ran out tells agy again, and still end
     expect(await replyTo(scene, "stop-1")).toMatchObject({ subtype: "success" });
     scene.press("stop-2");
     expect(await replyTo(scene, "stop-2")).toMatchObject({ subtype: "success" });
-    expect(listedAfter(scene, "stop-2")).toEqual([scene.row]);
+    expect(listedAfter(scene.emitted, "stop-2")).toEqual([scene.row]);
     expect(scene.cancels()).toEqual([CONVERSATION, CONVERSATION]);
     expect(scene.ends()).toEqual([]);
   } finally {
@@ -142,8 +141,8 @@ test("a Stop of a row nothing runs under lets the row go, one that names no row 
       ...requestIdOf("stop-unnamed"),
       error: "stop_task: task_id must be a string",
     });
-    expect(listedAfter(scene, "stop-none")).toBeUndefined();
-    expect(listedAfter(scene, "stop-unnamed")).toBeUndefined();
+    expect(listedAfter(scene.emitted, "stop-none")).toBeUndefined();
+    expect(listedAfter(scene.emitted, "stop-unnamed")).toBeUndefined();
     expect(scene.cancels()).toEqual([]);
     expect(stopLogs(scene)).toEqual([
       "seatd-pipe: stop_task answered (request=stop-none generation=unknown task=none owner=none outcome=not_found reply=ok)",

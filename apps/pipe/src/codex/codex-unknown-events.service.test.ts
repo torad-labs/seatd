@@ -2,9 +2,8 @@ import { expect, test } from "bun:test";
 import { waitUntil } from "../acp/_acp-wait.ts";
 import type { JsonRecord } from "../acp/acp.types.ts";
 import { arrayField, isJsonRecord, recordField, stringField } from "../acp/acp-json.policy.ts";
-import { notifyFrom, openCodexWorld, resultsOf, userLine } from "./_codex-events-world.ts";
-import type { FakeRpc } from "./_codex-fake-rpc.ts";
-import { createFakeCodex } from "./_codex-fake-server.ts";
+import { notifyFrom, notifyStep, openCodexWorld, resultsOf, userLine } from "./_codex-events-world.ts";
+import { oneTurnCodex } from "./_codex-fake-server.ts";
 
 /*
  * What a person sees of what Codex does that this session has no special drawing for: a step of a type it does not
@@ -16,23 +15,6 @@ import { createFakeCodex } from "./_codex-fake-server.ts";
 const THREAD = "thread-1";
 const TURN = "turn-1";
 
-/** Codex's app-server, whose turn runs until the test ends it. */
-function fakeCodex(): FakeRpc {
-  return createFakeCodex((method) => {
-    if (method === "thread/start") {
-      return { kind: "result", result: { thread: { id: THREAD } } };
-    }
-    if (method === "turn/start") {
-      return { kind: "result", result: { turn: { id: TURN, status: "inProgress" } } };
-    }
-    return { kind: "result", result: {} };
-  });
-}
-
-function step(server: FakeRpc, method: "item/started" | "item/completed", entry: JsonRecord): void {
-  notifyFrom(server, method, { threadId: THREAD, turnId: TURN, item: entry });
-}
-
 /** The tool results Desktop was shown, by the id of the step each ends. */
 function toolResultsOf(emitted: readonly JsonRecord[]): readonly JsonRecord[] {
   return emitted
@@ -42,15 +24,15 @@ function toolResultsOf(emitted: readonly JsonRecord[]): readonly JsonRecord[] {
 }
 
 test("unknown steps stay visible, unknown statuses fail and unknown notices log once per method", async () => {
-  const server = fakeCodex();
+  const server = oneTurnCodex();
   const world = await openCodexWorld([server]);
   world.stdin.push(userLine("u-1", "Draw the architecture"));
   await waitUntil(() => server.calls.some((call) => call.method === "turn/start"), "the turn started");
 
-  step(server, "item/started", { type: "holographRender", id: "step-1", tool: "holograph" });
-  step(server, "item/completed", { type: "holographRender", id: "step-1", status: "completed" });
-  step(server, "item/started", { type: "commandExecution", id: "step-2", command: "make diagram" });
-  step(server, "item/completed", { type: "commandExecution", id: "step-2", status: "parked" });
+  notifyStep(server, "item/started", { type: "holographRender", id: "step-1", tool: "holograph" });
+  notifyStep(server, "item/completed", { type: "holographRender", id: "step-1", status: "completed" });
+  notifyStep(server, "item/started", { type: "commandExecution", id: "step-2", command: "make diagram" });
+  notifyStep(server, "item/completed", { type: "commandExecution", id: "step-2", status: "parked" });
   notifyFrom(server, "turn/hologram/updated", { threadId: THREAD, turnId: TURN });
   notifyFrom(server, "turn/hologram/updated", { threadId: THREAD, turnId: TURN });
   notifyFrom(server, "turn/echo/updated", { threadId: THREAD, turnId: TURN });
@@ -73,17 +55,10 @@ test("unknown steps stay visible, unknown statuses fail and unknown notices log 
 });
 
 test("a warning from Codex is logged with what it said, also one sent as Codex opens its thread", async () => {
-  const server = createFakeCodex((method, _params, self) => {
-    if (method === "thread/start") {
-      // Codex 0.170.0 warns in the same moment it answers `thread/start`, while the session is still starting it.
-      notifyFrom(self, "warning", { threadId: null, message: "Under-development features enabled: goals" });
-      return { kind: "result", result: { thread: { id: THREAD } } };
-    }
-    if (method === "turn/start") {
-      return { kind: "result", result: { turn: { id: TURN, status: "inProgress" } } };
-    }
-    return { kind: "result", result: {} };
-  });
+  // Codex 0.170.0 warns in the same moment it answers `thread/start`, while the session is still starting it.
+  const server = oneTurnCodex((self) =>
+    notifyFrom(self, "warning", { threadId: null, message: "Under-development features enabled: goals" }),
+  );
   const world = await openCodexWorld([server]);
   world.stdin.push(userLine("u-1", "Warn me"));
   await waitUntil(() => server.calls.some((call) => call.method === "turn/start"), "the turn started");

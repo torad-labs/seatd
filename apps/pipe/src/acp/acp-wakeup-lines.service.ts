@@ -3,7 +3,7 @@ import { stringField } from "./acp-json.policy.ts";
 import type { PostTurnEvent } from "./acp-post-turn.types.ts";
 import type { WaitingAsk } from "./acp-session-state.types.ts";
 import { askAllHeld, askHeld } from "./acp-waiting-asks.service.ts";
-import { discardLateReply, passLateReply, releaseLateReply } from "./acp-wakeup-copies.service.ts";
+import { passLateReply, releaseLateReply } from "./acp-wakeup-copies.service.ts";
 import { endAtToldReply, trackOwnUpdate } from "./acp-wakeup-own-state.service.ts";
 import { armIdleTimer, closeSelfTurn, openSelfTurn, type WakeupState } from "./acp-wakeup-state.service.ts";
 
@@ -121,7 +121,8 @@ function replayPostTurnEvent(state: WakeupState, event: PostTurnEvent): void {
     }
     return;
   }
-  discardLateReply(state);
+  // The driver sends a prompt's lines before its answer: what was withheld belongs to the turn already drawn.
+  releaseLateReply(state);
   if (state.selfTurnSource === "driver") {
     closeSelfTurn(state, "end_turn");
   }

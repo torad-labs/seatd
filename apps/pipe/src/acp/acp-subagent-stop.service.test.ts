@@ -1,7 +1,6 @@
 import { expect, test } from "bun:test";
 import { runAgyDesktop } from "../stream/pipe-agy-desktop.service.ts";
 import {
-  controlLine,
   createLineStream,
   createSessionHarness,
   findControlReply,
@@ -10,7 +9,7 @@ import {
 } from "./_acp-fake.ts";
 import { createFakeAgy, type FakeAgy, ROSTER_RESULT, updateOf } from "./_acp-fake-connection.ts";
 import { createFakeSubagentWatch, type FakeSubagentControl } from "./_acp-fake-stores.ts";
-import { UNCONFIRMED_AT_ONCE_MS } from "./_acp-stop-connection-scene.ts";
+import { stopLine, UNCONFIRMED_AT_ONCE_MS } from "./_acp-stop-connection-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { AgentAnswer, JsonRecord, SubagentWatchPort } from "./acp.types.ts";
 import { createTranslatorAgyState } from "./acp-agy-state.adapter.ts";
@@ -62,16 +61,6 @@ function stoppedTasks(emitted: readonly JsonRecord[], taskId: string): readonly 
     .map((line) => line.status);
 }
 
-function stopLine(requestId: string, taskId: string): JsonRecord {
-  return controlLine(
-    requestId,
-    wireObject([
-      ["subtype", "stop_task"],
-      ["task_id", taskId],
-    ]),
-  );
-}
-
 interface EarlyStop {
   readonly harness: SessionHarness;
   readonly subWatch: FakeSubagentControl;
@@ -104,7 +93,10 @@ async function earlyStop(spawn = { isAnswered: true }, watchPort?: SubagentWatch
     subagentWatch: watchPort ?? subWatch.port,
   });
   const stdin = createLineStream();
-  const running = runAgyDesktop({ ...harness.deps, stopConfirmMs: UNCONFIRMED_AT_ONCE_MS }, stdin.iterable);
+  const running = runAgyDesktop(
+    { ...harness.deps, stopConfirmMs: UNCONFIRMED_AT_ONCE_MS, subagentKillMs: UNCONFIRMED_AT_ONCE_MS },
+    stdin.iterable,
+  );
   stdin.push({ type: "user", uuid: "u-1", message: { role: "user", content: "Spawn it" } });
   await waitUntil(() => harness.emitted.some((line) => line.subtype === "task_started"));
   const rowId = taskRowId(harness.emitted, "sub-early");
@@ -178,24 +170,6 @@ test("a transcript match cannot authorize a pending stop; an acknowledgement fro
   await end();
 });
 
-test.each([true, false])(
-  "a stop is answered as waiting for the name when the search for the subagent's conversation gives up (its call answered: %p)",
-  async (isAnswered) => {
-    const { harness, subWatch, cancels, end } = await earlyStop({ isAnswered });
-    expect(findControlReply(harness.emitted, "stop-early")).toBeUndefined();
-    subWatch.timeout("sub-early");
-    await waitUntil(() => findControlReply(harness.emitted, "stop-early") !== undefined);
-
-    expect(findControlReply(harness.emitted, "stop-early")).toMatchObject({
-      response: { subtype: "success" },
-    });
-    expect(cancels()).toEqual([]);
-    expect(stoppedTasks(harness.emitted, "sub-early")).toEqual([]);
-    await end();
-    expect(stoppedTasks(harness.emitted, "sub-early")).not.toContain("stopped");
-  },
-);
-
 test("a subagent whose call fails in the update that names its conversation is not cancelled or called stopped", async () => {
   const { harness, agy, cancels, end } = await earlyStop({ isAnswered: false });
   agy.emit(
@@ -266,6 +240,7 @@ test("where no agy file can be found, a stop for a subagent no one names is answ
   const port = createSubagentWatchPort(reader, { discoveryTimeoutMs: SEARCH_TIMEOUT_MS });
   const { harness, cancels, end } = await earlyStop({ isAnswered: false }, port);
   await waitUntil(() => findControlReply(harness.emitted, "stop-early") !== undefined, "the stop's answer");
+  expect(stoppedTasks(harness.emitted, "sub-early")).toEqual([]);
   await end();
 
   const answers = harness.emitted.filter((line) => findControlReply([line], "stop-early") !== undefined);

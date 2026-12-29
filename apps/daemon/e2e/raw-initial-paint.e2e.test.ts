@@ -1,10 +1,12 @@
 // Integration test: a native screen hands raw attach its canonical SGR pen after bounded replay drops the setter.
 import { expect, test } from "bun:test";
+import { createMemoryLogger } from "@seatd/host/logger.memory";
+import { createManualClock } from "@seatd/host/manual-clock.memory";
+import { FrameDecoder } from "@seatd/protocol/frame-codec";
 import { createRioScreenEngineFactory } from "#adapters/rio-screen/rio-screen.adapter.ts";
 import { createScreenService, type ScreenService } from "#features/screen/screen.service.ts";
-import { createMemoryLogger } from "#kernel/logger.memory.ts";
-import { createManualClock } from "#kernel/manual-clock.memory.ts";
-import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
+import { seatNamed } from "#kernel/_seat-names.ts";
+import { textFieldOf } from "../src/server/frame-fields.policy.ts";
 import { rawInitialPaint } from "../src/server/raw-initial-paint.service.ts";
 
 const ESC = "\u001b";
@@ -17,11 +19,7 @@ const DEFAULT_COLOR = 0;
 const SAVED_CURSOR_ROW = 2;
 const SAVED_CURSOR_COLUMN = 3;
 const encoder = new TextEncoder();
-const seatResult = parseSeatName("raw-pen");
-if (!seatResult.ok) {
-  throw new Error("bad raw pen test seat");
-}
-const seat: SeatName = seatResult.value;
+const seat = seatNamed("raw-pen");
 
 function nativeScreens(): ScreenService {
   return createScreenService({
@@ -33,19 +31,38 @@ function nativeScreens(): ScreenService {
   });
 }
 
+/** The terminal text the paint's output frames carry. */
+function paintedText(frames: readonly Uint8Array[] | undefined): string {
+  if (frames === undefined) {
+    throw new Error("expected a raw paint");
+  }
+  const decoder = new FrameDecoder();
+  return frames
+    .flatMap((frame) => decoder.push(frame).frames)
+    .map((frame) => {
+      if (frame.kind !== "payload") {
+        throw new Error("a paint frame did not decode");
+      }
+      return textFieldOf(frame.payload, "data");
+    })
+    .join("");
+}
+
 test("a raw attach paints the alternate screen even when a custom tab stop prevents checkpointing", () => {
   const screens = nativeScreens();
   screens.open(seat, GRID);
   try {
     screens.feed(seat, encoder.encode(`shell${CSI}?1049h${CSI}Hmenu${ESC}H`));
     expect(screens.checkpoint(seat)).toBeUndefined();
-    const paint = rawInitialPaint(
-      { features: { screens } },
-      {
-        stream: { seat, label: seat, flavor: { kind: "raw" }, decoder: new TextDecoder() },
-        retained: [],
-        inputModes: undefined,
-      },
+    const paint = paintedText(
+      rawInitialPaint(
+        { features: { screens } },
+        {
+          stream: { seat, label: seat, flavor: { kind: "raw" }, decoder: new TextDecoder() },
+          retained: [],
+          inputModes: undefined,
+        },
+      ),
     );
     using receiver = createRioScreenEngineFactory({ libraryPath: undefined, scrollback: undefined }).create(
       GRID,
@@ -74,17 +91,16 @@ test("a raw repaint restores the native current pen after its SGR setter fell ou
     flavor: { kind: "raw" } as const,
     decoder: new TextDecoder(),
   };
-  const paint = rawInitialPaint(
-    { features: { screens } },
-    {
-      stream,
-      retained: [{ kind: "output", seat, bytes: encoder.encode(evicted) }],
-      inputModes: undefined,
-    },
+  const paint = paintedText(
+    rawInitialPaint(
+      { features: { screens } },
+      {
+        stream,
+        retained: [{ kind: "output", seat, bytes: encoder.encode(evicted) }],
+        inputModes: undefined,
+      },
+    ),
   );
-  if (paint === undefined) {
-    throw new Error("expected a raw paint");
-  }
 
   const completePaint = paint.indexOf("\u0018");
   expect(paint.slice(0, completePaint)).not.toContain(`${CSI}31m`);

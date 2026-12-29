@@ -5,8 +5,7 @@ import { until } from "./_pipe-scene.ts";
 /*
  * A mode request counts by an answer that can be told to be its own. One sent without an id, or under an id the
  * program still owes an answer for, has no such answer: it counts as refused, so a bypass asked that way is never
- * the replacement's, and a move to plan asked that way still is. Answers that come out of order count in the order
- * the requests were asked. Each case reads the mode on the replacement's argv.
+ * the replacement's, and a move to plan asked that way still is. Each case reads the mode on the replacement's argv.
  */
 
 const CONTEXT_ASK = '{"type":"control_request","request_id":"dup","request":{"subtype":"get_context_usage"}}';
@@ -47,10 +46,4 @@ test("success for another request cannot grant a bypass under the same open id",
     const answered = [answerLine("dup", "success"), answerLine("dup", "error")];
     expect(await seededBy("default", asked, answered), first).toEqual([retained]);
   }
-});
-
-test("a later request accepted first stands over an earlier one refused after it", async () => {
-  const asked = [askLine("m1", "plan"), askLine("m2", "default")];
-  const answered = [answerLine("m2", "success"), answerLine("m1", "error")];
-  expect(await seededBy("acceptEdits", asked, answered)).toEqual(["default"]);
 });

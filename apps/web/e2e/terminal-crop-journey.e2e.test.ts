@@ -1,43 +1,29 @@
-import { beforeAll, expect, test } from "@seatd/host/_seated-tests";
+import { expect, test } from "@seatd/host/_seated-tests";
 import { chromium } from "playwright";
-import { journeyContexts } from "./_browser-lifetime.adapter.ts";
-import { startBrowserWorld } from "./_browser-world.adapter.ts";
+import { browserJourney } from "./_browser-lifetime.adapter.ts";
 import { clickCropTarget, startCropProbe } from "./_terminal-crop.adapter.ts";
 import { waitForTerminal } from "./_terminal-journey.adapter.ts";
 
-const FIXTURE_TIMEOUT_MS = 300_000;
 const JOURNEY_TIMEOUT_MS = 90_000;
 const HTTP_OK = 200;
 const MIN_CANONICAL_COLS = 120;
 const GRID = /GRID_PROOF=(?<cols>\d+),(?<rows>\d+)/u;
-let world: Awaited<ReturnType<typeof startBrowserWorld>> | undefined;
-beforeAll(async () => {
-  world = await startBrowserWorld();
-}, FIXTURE_TIMEOUT_MS);
-const newBrowserContext = journeyContexts(
-  chromium,
-  async () => {
-    await world?.stop();
-  },
-  JOURNEY_TIMEOUT_MS,
-);
+const { startedWorld, newBrowserContext } = browserJourney(chromium, JOURNEY_TIMEOUT_MS);
 
 test(
   "small and large control viewers click the same canonical item in SGR and legacy mouse modes",
   async () => {
-    if (world?.invitations.controlPeer === undefined) {
-      throw new Error("The fixture needs a second one-use control invitation.");
-    }
+    const { invitations } = startedWorld();
     const smallContext = await newBrowserContext({ viewport: { width: 800, height: 650 } });
     const largeContext = await newBrowserContext({ viewport: { width: 1600, height: 1000 } });
     try {
       const small = await smallContext.newPage();
-      const response = await small.goto(world.invitations.control);
+      const response = await small.goto(invitations.control);
       expect(response, "small control navigation").not.toBeNull();
       expect(response?.status()).toBe(HTTP_OK);
       await startCropProbe(small);
       const large = await largeContext.newPage();
-      const peerResponse = await large.goto(world.invitations.controlPeer);
+      const peerResponse = await large.goto(invitations.controlPeer);
       expect(peerResponse, "large control navigation").not.toBeNull();
       expect(peerResponse?.status()).toBe(HTTP_OK);
       await waitForTerminal(large, "CROP_READY");

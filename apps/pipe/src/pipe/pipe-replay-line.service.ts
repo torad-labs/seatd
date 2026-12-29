@@ -26,7 +26,7 @@ function rememberFolders(state: SwitchState, line: string): void {
 function rememberAddedFolder(state: SwitchState, line: string): void {
   const folder = addedFolderOfLine(line);
   if (folder !== undefined) {
-    state.addedPlaces.set(folder, state.deps.realPlaceOf?.(folder));
+    state.addedPlaces.set(folder, state.deps.realPlaceOf(folder));
   }
 }
 
@@ -37,7 +37,7 @@ function isAddedFolderMoved(state: SwitchState, line: string): boolean {
     return false;
   }
   const bound = state.addedPlaces.get(folder);
-  return bound === undefined || bound !== state.deps.realPlaceOf?.(folder);
+  return bound === undefined || bound !== state.deps.realPlaceOf(folder);
 }
 
 function prepareReplayLine(state: SwitchState, line: string): string | undefined {

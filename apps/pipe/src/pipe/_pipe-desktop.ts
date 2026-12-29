@@ -1,4 +1,4 @@
-import type { DesktopBridge } from "./pipe-desktop.port.ts";
+import type { DesktopOutput } from "./pipe-desktop.port.ts";
 import type { RelaySink } from "./pipe-relay.types.ts";
 import type { PipeRunDeps } from "./pipe-run.types.ts";
 
@@ -41,15 +41,12 @@ function inputOf(isRelayed: boolean | undefined): {
   };
 }
 
-/** A relayed process's output, which the test writes lines on and its end closes; none for a process with the launcher's own. */
-function outputOf(isRelayed: boolean | undefined): {
-  readonly output: AsyncIterable<Uint8Array> | undefined;
+/** An output the test writes lines on until it closes it. */
+function openOutput(): {
+  readonly output: ReadableStream<Uint8Array>;
   say(line: string): void;
   close(): void;
 } {
-  if (isRelayed !== true) {
-    return { output: undefined, say: (): void => undefined, close: (): void => undefined };
-  }
   const encoder = new TextEncoder();
   let controller: ReadableStreamDefaultController<Uint8Array> | undefined;
   const output = new ReadableStream<Uint8Array>({
@@ -70,13 +67,25 @@ function outputOf(isRelayed: boolean | undefined): {
   };
 }
 
+/** A relayed process's output, which its end closes; none for a process with the launcher's own. */
+function outputOf(isRelayed: boolean | undefined): {
+  readonly output: AsyncIterable<Uint8Array> | undefined;
+  say(line: string): void;
+  close(): void;
+} {
+  if (isRelayed !== true) {
+    return { output: undefined, say: (): void => undefined, close: (): void => undefined };
+  }
+  return openOutput();
+}
+
 /** Where Claude Desktop names the Code session it starts a launcher for. */
 const HOST_SESSION_VARIABLE = "CLAUDE_CODE_HOST_SESSION_ID";
 
 /** The launcher's deps as Desktop starts it, its session named, and its standard output as Desktop reads it. */
 function asDesktop(
   deps: PipeRunDeps,
-  options: { readonly session: string; readonly bridge: DesktopBridge },
+  options: { readonly session: string },
 ): { readonly deps: PipeRunDeps; seen(): readonly string[] } {
   const decoder = new TextDecoder();
   const written: string[] = [];
@@ -85,7 +94,6 @@ function asDesktop(
       ...deps,
       env: { ...deps.env, [HOST_SESSION_VARIABLE]: options.session },
       desktop: {
-        ...options.bridge,
         write: (bytes: Uint8Array): void => {
           written.push(decoder.decode(bytes, { stream: true }));
         },
@@ -99,4 +107,20 @@ function asDesktop(
   };
 }
 
-export { asDesktop, inputOf, outputOf };
+/** `desktop`'s output, which has taken `line` once it is written but takes nothing more until `released`. */
+function blockedAt(
+  desktop: ReturnType<typeof asDesktop>,
+  line: string,
+  released: Promise<void>,
+): DesktopOutput {
+  return {
+    write: async (bytes: Uint8Array): Promise<void> => {
+      await desktop.deps.desktop?.write(bytes);
+      if (desktop.seen().at(-1) === line) {
+        await released;
+      }
+    },
+  };
+}
+
+export { asDesktop, blockedAt, inputOf, openOutput, outputOf };

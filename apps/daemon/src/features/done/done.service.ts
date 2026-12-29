@@ -55,7 +55,6 @@ interface DoneState {
   readonly journal: JournalRepository;
   readonly clock: Clock;
   readonly logger: Logger;
-  readonly stopGraceMs: number;
   readonly lastRefusals: Map<EpisodeId, string>;
 }
 
@@ -92,7 +91,7 @@ function issueStop(state: DoneState, run: DoneEpisode, pending: PendingStop): vo
 function scheduleStop(state: DoneState, run: DoneEpisode, signal: AbortSignal | undefined): void {
   const pending: PendingStop = { isIssued: false, timer: undefined, detach: undefined };
   const issue = (): void => issueStop(state, run, pending);
-  pending.timer = state.clock.setTimer(state.stopGraceMs, issue);
+  pending.timer = state.clock.setTimer(DONE_STOP_GRACE_MS, issue);
   if (signal === undefined) {
     return;
   }
@@ -274,8 +273,6 @@ export interface DoneServiceDeps {
   readonly journal: JournalRepository;
   readonly clock: Clock;
   readonly logger: Logger;
-  /** How long an accepted Done waits for its caller to hang up before stopping the run. Default 2 s. */
-  readonly stopGraceMs?: number | undefined;
 }
 
 /** A seat's own Done, the reading of a run's end, and the gate a message to a seat passes first. */
@@ -297,7 +294,6 @@ export function createDoneService(deps: DoneServiceDeps): DoneService {
     journal: deps.journal,
     clock: deps.clock,
     logger: deps.logger,
-    stopGraceMs: deps.stopGraceMs ?? DONE_STOP_GRACE_MS,
     lastRefusals: new Map<EpisodeId, string>(),
   };
   return {

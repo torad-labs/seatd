@@ -1,5 +1,6 @@
+import type { SeatProcessObservation } from "#features/seats/seat-process-inspection.port.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
-import type { ProcessObservation, ProcessOwner } from "./process-observation.types.ts";
+import type { ProcessOwner } from "./process-observation.types.ts";
 import type {
   ReaderAnswer,
   ReaderProcess,
@@ -176,10 +177,6 @@ function startReader(state: ReaderState): void {
   }
 }
 
-function armCheck(state: ReaderState): void {
-  armReaderCheck(state, () => scheduleFlush(state));
-}
-
 /**
  * Sends the waiting orders to a free reader, but those of a seat a reader holds an order of, which wait for it, and
  * starts another reader when none is free.
@@ -221,7 +218,7 @@ function flush(state: ReaderState): void {
       retire(state, reader);
     }
   }
-  armCheck(state);
+  armReaderCheck(state, () => scheduleFlush(state));
 }
 
 /**
@@ -278,7 +275,7 @@ function createSeatReader(deps: SeatReaderDeps): SeatReader {
     processes: async (
       seat: SeatName,
       request: { readonly owner: ProcessOwner; readonly isFresh: boolean },
-    ): Promise<ProcessObservation | undefined> => {
+    ): Promise<SeatProcessObservation | undefined> => {
       const answer = await ask(state, {
         kind: "processes",
         seat,

@@ -34,9 +34,6 @@ function stageDrain(source: Pick<WorkflowStore, "db">, path: string): void {
  * Refuses if any running/unsettled v1 workflow remains so active work is never stranded silently.
  */
 function fenceDrainedInPlace(store: WorkflowStore): void {
-  if (fenced(store.db)) {
-    return;
-  }
   requireDrained(store.db);
   store.db.run(DRAIN_TRIGGER_SQL);
 }

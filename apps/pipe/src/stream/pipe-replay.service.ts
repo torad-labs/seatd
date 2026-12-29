@@ -2,11 +2,12 @@ import type { AdapterFact } from "@seatd/protocol/pipe-interfaces.types";
 import { decodeOutputFrameBytes } from "@seatd/protocol/pipe-stream";
 import type { PipeStreamV2Descriptor, PipeStreamV2Frame } from "@seatd/protocol/pipe-stream.types";
 import { adapterFactFromFrame } from "@seatd/protocol/pipe-stream-facts";
+import { asRpc } from "../drivers/acp/rpc-adapter.service.ts";
 import type { PipeAdapter, ReadProgram } from "../drivers/pipe-adapter.port.ts";
 import type { DriverResult, ProgramOutput } from "../drivers/pipe-adapter.types.ts";
 import { diffFrameStreams } from "../pipe/pipe-protocol-corpus.policy.ts";
 import { signalExitOf } from "../pipe/pipe-signals.policy.ts";
-import { runUntilDone } from "../pipe/pipe-stream-drain.service.ts";
+import { eachRow } from "../pipe/pipe-stream-drain.service.ts";
 import { canJoin, driverAction, targetOf } from "./pipe-driver-action.policy.ts";
 
 function equal(
@@ -22,16 +23,6 @@ function equal(
       `${differences.length} divergences, first at index ${differences[0]?.index}, expected ${expected.length} frames, replayed ${actual.length}`,
     );
   }
-}
-function eachRow<T>(rows: readonly T[], step: (row: T, index: number) => Promise<void>): Promise<void> {
-  return runUntilDone(0, async (index) => {
-    const row = rows[index];
-    if (row === undefined) {
-      return { kind: "done" };
-    }
-    await step(row, index);
-    return { kind: "continue", next: index + 1 };
-  });
 }
 
 type Frame = PipeStreamV2Frame;
@@ -114,11 +105,11 @@ class Replay {
       // Only a whole recording is replayed.
       this.facts.push(...(program?.ended({ at: frame.at, code, isComplete: true }) ?? []));
     }
-    if (!("process" in adapter && typeof adapter.process === "function")) {
+    if (!asRpc(adapter)) {
       return;
     }
     if (frame.event === "started") {
-      this.facts.push(...adapter.process(1, { kind: "start", process: pid, parent: null }));
+      this.facts.push(...adapter.process(1, { kind: "start", process: pid }));
     } else {
       this.facts.push(...adapter.process(1, { kind: "exit", process: pid, code }));
       this.facts.push(...adapter.process(1, { kind: "output", process: pid, isComplete: true }));
@@ -156,4 +147,4 @@ class Replay {
   }
 }
 
-export { eachRow, equal, Replay };
+export { equal, Replay };

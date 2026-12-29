@@ -1,4 +1,5 @@
 import { createSeatdClient, type SeatdClient } from "@seatd/client/seatd-client";
+import { makeFolders } from "./_scratch-folder.ts";
 
 /*
  * One isolated daemon started from source, with no terminal holder, on a place of its own under /tmp: a HOME, and a
@@ -8,7 +9,8 @@ import { createSeatdClient, type SeatdClient } from "@seatd/client/seatd-client"
  */
 
 const ROOT = Bun.fileURLToPath(new URL("../../..", import.meta.url)).replace(/\/$/u, "");
-const FOREIGN = /^(?:SEATD_|TORAD_|NOTIFY_SOCKET$|WATCHDOG_|INVOCATION_ID$|CODEX_HOME$|CLAUDE_CONFIG_DIR$)/u;
+const FOREIGN =
+  /^(?:SEATD_|TORAD_|NOTIFY_SOCKET$|WATCHDOG_|INVOCATION_ID$|XPC_SERVICE_NAME$|CODEX_HOME$|CLAUDE_CONFIG_DIR$)/u;
 const WAIT_MS = 15_000;
 const POLL_MS = 100;
 
@@ -28,6 +30,8 @@ interface LogLine {
   readonly pid?: number;
   readonly level?: string;
   readonly message?: string;
+  readonly reason?: string;
+  readonly detail?: string;
   readonly lateMs?: number;
   readonly verbs?: Readonly<Record<string, number>>;
   readonly watchdogLimitMs?: number;
@@ -47,12 +51,6 @@ interface PlainDaemon {
   close(): Promise<void>;
 }
 
-async function made(command: readonly string[]): Promise<void> {
-  if ((await Bun.spawn([...command]).exited) !== 0) {
-    throw new Error(`${command.join(" ")} failed`);
-  }
-}
-
 /** A fresh place: `private` names a root of its own; `default` leaves the daemon to find $HOME/.local/state/seatd. */
 async function plainPlace(kind: "private" | "default"): Promise<PlainPlace> {
   const dir = `/tmp/seatd-plain-${crypto.randomUUID().slice(0, NAME_LENGTH)}`;
@@ -62,9 +60,9 @@ async function plainPlace(kind: "private" | "default"): Promise<PlainPlace> {
     root = `${home}/.local/state/seatd`;
   }
   // The journal refuses a group-writable ancestor even when the root itself is private.
-  await made(["mkdir", "-m", "700", dir]);
-  await made(["mkdir", "-p", home]);
-  await made(["mkdir", "-m", "700", "-p", root]);
+  await makeFolders([dir], "700");
+  await makeFolders([home]);
+  await makeFolders([root], "700");
   return { dir, home, root, isRootNamed: kind === "private" };
 }
 
@@ -74,19 +72,15 @@ async function removePlace(place: PlainPlace | undefined): Promise<void> {
   }
 }
 
-async function logLinesOf(path: string): Promise<LogLine[]> {
-  let text = "";
-  try {
-    text = await Bun.file(path).text();
-  } catch (error: unknown) {
-    if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) {
-      throw error;
-    }
-  }
+function logLinesIn(text: string): LogLine[] {
   return text
     .split("\n")
     .filter((line) => line.startsWith("{"))
     .map((line): LogLine => JSON.parse(line));
+}
+
+async function logLinesOf(path: string): Promise<LogLine[]> {
+  return logLinesIn(await Bun.file(path).text());
 }
 
 async function connect(place: PlainPlace, logPath: string): Promise<{ host: SeatdClient; token: string }> {
@@ -111,23 +105,20 @@ async function connect(place: PlainPlace, logPath: string): Promise<{ host: Seat
     }
     await Bun.sleep(POLL_MS);
   }
-  const log = await Bun.file(logPath)
-    .text()
-    .catch((error: unknown) => `(could not read daemon log: ${String(error)})`);
+  const log = await Bun.file(logPath).text();
   throw new Error(`the isolated daemon did not answer: ${log}`, { cause: lastError });
 }
 
-/** Boots the daemon on `place`, with `settings` among its variables. */
-async function bootPlainDaemon(
+/** The environment of a daemon on `place`: this process's without what is foreign, then `settings`. */
+function environmentOn(
   place: PlainPlace,
-  settings: Readonly<Record<string, string>> = {},
-  entry = "src/main.ts",
-): Promise<PlainDaemon> {
+  settings: Readonly<Record<string, string>>,
+): Record<string, string> {
   const named: [string, string][] = [];
   if (place.isRootNamed) {
     named.push(["SEATD_ROOT", place.root]);
   }
-  const env: Record<string, string> = Object.fromEntries([
+  return Object.fromEntries([
     ...Object.entries(Bun.env).filter(
       (pair): pair is [string, string] => pair[1] !== undefined && !FOREIGN.test(pair[0]),
     ),
@@ -136,10 +127,34 @@ async function bootPlainDaemon(
     ...named,
     ...Object.entries(settings),
   ]);
+}
+
+/** Starts the daemon on a `place` it refuses, and answers how it ended: its code, its log and the errors in it. */
+async function refusedStart(
+  place: PlainPlace,
+  settings: Readonly<Record<string, string>> = {},
+): Promise<{ readonly exit: number; readonly stderr: string; readonly errors: readonly LogLine[] }> {
+  const daemon = Bun.spawn([process.execPath, `${ROOT}/apps/daemon/src/main.ts`], {
+    cwd: ROOT,
+    env: environmentOn(place, settings),
+    stdin: "ignore",
+    stdout: "ignore",
+    stderr: "pipe",
+  });
+  const [stderr, exit] = await Promise.all([new Response(daemon.stderr).text(), daemon.exited]);
+  return { exit, stderr, errors: logLinesIn(stderr).filter((line) => line.level === "error") };
+}
+
+/** Boots the daemon on `place`, with `settings` among its variables. */
+async function bootPlainDaemon(
+  place: PlainPlace,
+  settings: Readonly<Record<string, string>> = {},
+  entry = "src/main.ts",
+): Promise<PlainDaemon> {
   const logPath = `${place.dir}/daemon-${crypto.randomUUID()}.log`;
   const child = Bun.spawn([process.execPath, `${ROOT}/apps/daemon/${entry}`], {
     cwd: ROOT,
-    env,
+    env: environmentOn(place, settings),
     stdin: "ignore",
     stdout: "ignore",
     stderr: Bun.file(logPath),
@@ -184,4 +199,4 @@ export function bootTransportDaemon(
 }
 
 export type { LogLine, PlainDaemon, PlainPlace };
-export { bootPlainDaemon, plainPlace, removePlace };
+export { bootPlainDaemon, plainPlace, refusedStart, removePlace };

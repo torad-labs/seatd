@@ -33,7 +33,7 @@ const SGR_REPORT = /^(?<button>\d+);(?<col>\d+);(?<row>\d+)(?<end>[Mm])$/u;
 const SGR_PARTIAL = /^[\d;]*$/u;
 const encoder = new TextEncoder();
 
-function unit(bytes: readonly number[], index: number, isUtf8: boolean): readonly number[] | undefined {
+function unit(bytes: readonly number[], index: number, isUtf8: boolean): [number, number] | undefined {
   const first = bytes[index];
   if (first === undefined) {
     return undefined;
@@ -78,8 +78,9 @@ function legacyReport(
     if (decoded === undefined) {
       return undefined;
     }
-    values.push(decoded[0] ?? 0);
-    index += decoded[1] ?? 1;
+    const [value, size] = decoded;
+    values.push(value);
+    index += size;
   }
   const button = values[0] ?? 0;
   const point = { col: (values[1] ?? 0) - OFFSET, row: (values[2] ?? 0) - OFFSET };

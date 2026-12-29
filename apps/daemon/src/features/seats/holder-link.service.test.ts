@@ -16,7 +16,7 @@ import type { SeatSignal } from "./seat.types.ts";
 import type { ReplayStep } from "./terminal-holder.port.ts";
 
 /*
- * A lost connection to the terminal holder (20-terminal-holder.md section 6.4), over the memory holder:
+ * A lost connection to the terminal holder, over the memory holder:
  * the same holder replays its seats' output and takes their pending controls; a new holder ends the
  * old seats. The cases past the retry window live in holder-presence.service.test.ts.
  */

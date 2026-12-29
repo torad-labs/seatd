@@ -22,6 +22,4 @@ const EXAMPLE_TEXT: Partial<Record<HelpTopic, Readonly<Record<number, string>>>>
   screenState: { 1: "seatd screen-state --provider claude < frame.txt" },
 };
 
-/** Each topic has three examples, tested as argv against the same parser used at the terminal. */
-
 export { EXAMPLE_TEXT };

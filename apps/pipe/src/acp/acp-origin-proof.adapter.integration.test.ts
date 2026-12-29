@@ -1,6 +1,7 @@
 import { afterAll, expect, test } from "bun:test";
 import { ofThisPlatform } from "@seatd/host/_platform-tests";
 import { hostBootId, hostPidDomain } from "../composition/platform.ts";
+import { ASKED, ROW, SESSION } from "./_acp-carried-fixtures.ts";
 import { inCarriedWorld, namesUnder, rowsOf, taken } from "./_acp-carried-scene.ts";
 import {
   at,
@@ -10,15 +11,13 @@ import {
   NOW,
   REBOOTED,
   RECORDED,
-  RESUMES,
-  ROW,
-  SESSION,
   sweptOn,
   UNVERIFIED,
 } from "./_acp-origin-proof-scene.ts";
 import { endOwned } from "./_acp-owned-processes.ts";
-import { type OriginScope, originScopeOf } from "./acp-carried-launches.policy.ts";
+import { originScopeOf } from "./acp-carried-launches.policy.ts";
 import type { FolderOrigin } from "./acp-carried-records.policy.ts";
+import type { RecordScope } from "./acp-command-stop.policy.ts";
 
 /*
  * What is concluded from a folder's records by where they were recorded, with its real parts
@@ -109,7 +108,7 @@ test.each(UNCERTAIN_ORIGINS)("$why never proves reboot, even after another recov
         const reading = `${label}: ${JSON.stringify(host)}`;
         expect(await sweptOn(world, host, left.witness.dir), reading).toEqual(before);
         const next = world.translator({ session: SESSION, host });
-        const { swept } = await taken(next, RESUMES, ROW);
+        const { swept } = await taken(next, ASKED, ROW);
         const { carried } = next.witnesses;
         expect(await carried.stateOf(ROW), reading).toEqual({ kind: "unresolved", words: UNVERIFIED });
         expect(await carried.stop(ROW), reading).toEqual({ outcome: "unverified" });
@@ -143,8 +142,8 @@ test("a folder outside this pid space is never swept, taken over or signalled", 
       expect(before, label).toContain(`rows/${ROW}.json`);
       expect(await sweptOn(world, host, left.witness.dir), label).toEqual(before);
       const next = world.translator({ session: SESSION, host });
-      await next.witnesses.takeOver(RESUMES).swept;
-      await next.witnesses.takeOver(RESUMES).swept;
+      await next.witnesses.takeOver(ASKED).swept;
+      await next.witnesses.takeOver(ASKED).swept;
       expect(rowsOf(next), label).toEqual([]);
       expect(await next.witnesses.carried.stop(ROW), label).toBeUndefined();
       expect(await namesUnder(left.witness.dir), label).toEqual(before);
@@ -154,7 +153,7 @@ test("a folder outside this pid space is never swept, taken over or signalled", 
 });
 
 /** What another boot in this host's own pid space is: Linux names the machine by its id, and a Mac names none. */
-const ANOTHER_BOOT_HERE = ofThisPlatform<OriginScope>({ linux: "rebooted", darwin: "unknown" });
+const ANOTHER_BOOT_HERE = ofThisPlatform<RecordScope>({ linux: "rebooted", darwin: "unknown" });
 
 test("the host these tests run on says its pid space as a real translator reads it: a reboot is proven on Linux alone", () => {
   const here = at(hostPidDomain(), hostBootId());

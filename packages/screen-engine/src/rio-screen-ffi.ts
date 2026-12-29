@@ -46,11 +46,9 @@ const NATIVE_ERROR_U32 = 0xff_ff_ff_ff;
 const NATIVE_ERROR_I32 = -2_147_483_648;
 const NATIVE_ERROR_U64 = 0xff_ff_ff_ff_ff_ff_ff_ffn;
 
-class NativeScreenPanicError extends Error {}
-
 const readNativeLength = (raw: number | bigint, operation: string): number => {
   if (raw === NATIVE_ERROR_U64) {
-    throw new NativeScreenPanicError(`the screen engine panicked during ${operation}`);
+    throw new Error(`the screen engine panicked during ${operation}`);
   }
   const length = Number(raw);
   if (!Number.isSafeInteger(length) || length < 0) {
@@ -61,21 +59,21 @@ const readNativeLength = (raw: number | bigint, operation: string): number => {
 
 const readNativeU32 = (raw: number, message: string): number => {
   if (raw === NATIVE_ERROR_U32) {
-    throw new NativeScreenPanicError(message);
+    throw new Error(message);
   }
   return raw;
 };
 
 const readNativeHash = (raw: number | bigint): number => {
   if (raw === NATIVE_ERROR_U64) {
-    throw new NativeScreenPanicError("the screen engine panicked during hash");
+    throw new Error("the screen engine panicked during hash");
   }
   return Number(raw);
 };
 
 const readNativeDeadline = (ms: number): number => {
   if (ms === NATIVE_ERROR_I32) {
-    throw new NativeScreenPanicError("the screen engine panicked during syncDeadlineMs");
+    throw new Error("the screen engine panicked during syncDeadlineMs");
   }
   return ms;
 };
@@ -182,4 +180,4 @@ const openLibrary = (lookup: ScreenLibraryLookup): OpenedLibrary => {
 };
 
 export type { NativeScreenApi, OpenedLibrary };
-export { NativeScreenPanicError, openLibrary };
+export { openLibrary };

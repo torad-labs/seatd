@@ -5,9 +5,9 @@ import { workspaceSeats } from "@seatd/protocol/workspace-reader";
 import { createWorkspaceRepositoryMemory } from "#features/workspaces/workspace.repository.memory.ts";
 import type { WorkspaceRepository } from "#features/workspaces/workspace.repository.ts";
 import type { WorkspacesService } from "#features/workspaces/workspaces.service.ts";
-import { seatNamed } from "./_seat-world.ts";
-import { createCountingIds } from "./_seat-world-parts.ts";
+import { seatNamed } from "#kernel/_seat-names.ts";
 import { createMemoryFeatures } from "./server-world/feature-ports.memory.ts";
+import { createCountingIdSource } from "./server-world/memory-doubles.memory.ts";
 import { workspaceServiceOf } from "./workspaces.ts";
 
 /*
@@ -31,7 +31,7 @@ async function renamedSeatWorld(): Promise<RenamedSeatWorld> {
     throw new Error(`rename refused: ${JSON.stringify(renamed.error)}`);
   }
   const repository = createWorkspaceRepositoryMemory();
-  const workspaces = workspaceServiceOf({ repository, ids: createCountingIds(), seats, declarations });
+  const workspaces = workspaceServiceOf({ repository, ids: createCountingIdSource(), seats, declarations });
   return { workspaces, repository };
 }
 function seatsOf(result: ParseResult<Workspace>): readonly string[] {

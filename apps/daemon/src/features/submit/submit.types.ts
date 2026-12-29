@@ -23,12 +23,6 @@ export interface InputCell {
 /** A frame's cells, one row per frame row, one cell per column. */
 export type InputCells = readonly (readonly InputCell[])[];
 
-/** The seat is not live: it never was, or it exited before or during the submit. */
-export interface SeatGone {
-  readonly kind: "seatGone";
-  readonly seat: SeatName;
-}
-
 /** The seat's live run recorded its Done and is ending: no new turn is entered into it. */
 export interface SeatClosing {
   readonly kind: "seatClosing";
@@ -55,12 +49,11 @@ export interface SubmitReceipt {
   readonly screenHash: ScreenHash;
 }
 
-/** A frame's hash, a u32 inside the daemon; the protocol codec renders it as hex (05-ports.md, Screen). */
+/** A frame's hash, a u32 inside the daemon; the protocol codec renders it as hex. */
 export type ScreenHash = number;
 
-/** The numbers one submit runs under. The legacy defaults are 3 attempts, 2 s waits, 5 ms polls. */
+/** The numbers one submit runs under. The defaults are 2 s waits and 5 ms polls. */
 export interface SubmitLimits {
-  readonly maxAttempts: number;
   readonly waitMs: number;
   readonly pollMs: number;
 }
@@ -95,8 +88,8 @@ export type SubmitState =
   | { readonly kind: "awaitingEmpty"; readonly request: SubmitRequest }
   | { readonly kind: "pasting"; readonly request: SubmitRequest }
   | { readonly kind: "awaitingEcho"; readonly request: SubmitRequest }
-  | { readonly kind: "entering"; readonly request: SubmitRequest; readonly attempt: number }
-  | { readonly kind: "awaitingCleared"; readonly request: SubmitRequest; readonly attempt: number }
+  | { readonly kind: "entering"; readonly request: SubmitRequest }
+  | { readonly kind: "awaitingCleared"; readonly request: SubmitRequest }
   | { readonly kind: "submitted"; readonly outcome: SubmitOutcome }
   | { readonly kind: "failed"; readonly outcome: SubmitOutcome };
 
@@ -112,13 +105,8 @@ export type SubmitInput =
 export type SubmitEffect =
   /** Keys for the seat, as a string the service encodes to bytes and sends through `SeatKeyboard`. */
   | { readonly kind: "sendKeys"; readonly keys: string }
-  /** Wait for the input line to be empty, or to show the text, through `ScreenObserver`. */
-  | {
-      readonly kind: "awaitInput";
-      readonly until: "empty" | "echo";
-      readonly timeoutMs: number;
-      readonly pollMs: number;
-    }
+  /** Wait for a reading of the input line, through `ScreenObserver`. */
+  | { readonly kind: "awaitInput"; readonly timeoutMs: number; readonly pollMs: number }
   | { readonly kind: "finish"; readonly outcome: SubmitOutcome }
   | {
       readonly kind: "rejected";

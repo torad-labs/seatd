@@ -1,8 +1,9 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!--
-  seatd, the PTY session daemon, as a launchd agent of the logged-in user. README.md says how to install it. It is
-  packaging/systemd/seatd.service on a Mac, and each key below keeps that unit's reason.
+  seatd, the PTY session daemon, as a launchd agent of the logged-in user. docs/getting-started.md, "Install the
+  programs", says how to install it. It is packaging/systemd/seatd.service on a Mac, and each key below keeps that
+  unit's reason.
 
   The program is the release's seatd-daemon copied to ~/.local/lib/seatd, with libseatd_screen.dylib beside it.
   launchd expands neither ~ nor a variable in a path, so the program is started by one line of /bin/sh that does: it

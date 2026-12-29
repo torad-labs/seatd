@@ -10,22 +10,12 @@ import type { SeatWorld } from "./_seat-world.ts";
  * look that says how many callers the seat service holds, which is how a test knows a caller is held before it acts.
  */
 
-/** How many looks a test takes before it gives up on a caller being held. */
+/** How many times a test looks again before it gives up on a caller being held. */
 const LOOK_TURNS = 100;
 
-/** Looks until the seat service holds `wanted.count` callers, at most `wanted.turnsLeft` more times. */
-async function lookUntil(
-  world: SeatWorld,
-  wanted: { readonly count: number; readonly turnsLeft: number },
-): Promise<void> {
-  const seen = await world.seats.waitCapacity({ timeoutMs: 0 });
-  if ((seen.kind === "available" || seen.kind === "full") && seen.reading.waiters === wanted.count) {
-    return;
-  }
-  if (wanted.turnsLeft === 0) {
-    throw new Error(`the seat service never held ${wanted.count} caller(s): ${JSON.stringify(seen)}`);
-  }
-  await lookUntil(world, { count: wanted.count, turnsLeft: wanted.turnsLeft - 1 });
+/** Whether the look counted `count` held callers. */
+function isHolding(seen: CapacityWaitOutcome, count: number): boolean {
+  return (seen.kind === "available" || seen.kind === "full") && seen.reading.waiters === count;
 }
 
 /** A deadline far past anything a test drives the clock through. */
@@ -57,7 +47,13 @@ export async function look(world: SeatWorld): Promise<CapacityWaitOutcome> {
 
 /** Looks until the seat service holds `count` callers. */
 export async function untilHeld(world: SeatWorld, count: number): Promise<void> {
-  await lookUntil(world, { count, turnsLeft: LOOK_TURNS });
+  let seen = await look(world);
+  for (let looks = 0; !isHolding(seen, count); looks += 1) {
+    if (looks === LOOK_TURNS) {
+      throw new Error(`the seat service never held ${count} caller(s): ${JSON.stringify(seen)}`);
+    }
+    seen = await look(world);
+  }
 }
 
 /** Starts a caller at the ceiling and looks until the seat service holds it. */

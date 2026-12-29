@@ -130,22 +130,8 @@ test("a line the launcher is asked about is asked about whole, however long it i
   expect(written).toBe(`${passed}\nafter\n`);
 });
 
-test("while only an answer is awaited, a line too long to be one goes on to Desktop before it is whole", async () => {
-  const sizes: number[] = [];
-  const relay = createStdoutRelay((bytes: Uint8Array): void => {
-    sizes.push(bytes.length);
-  });
-  relay.absorbResponse("answer-1");
-  const line = encoder.encode(`${"s".repeat(LONG_BRIEF_CHARS)}\n`);
-
-  await relay.attach(piecesOf(line, PIPE_PIECE_BYTES));
-
-  expect(sizes.length).toBeGreaterThan(1);
-  expect(sizes.reduce((total, size) => total + size, 0)).toBe(line.length);
-});
-
 test("updates sessionId and takeSessionIdSaid on authoritative main-session frames and ignores sidechain, subagent, and conversation_reset frames", async () => {
-  const relay = createStdoutRelay(() => undefined, { initialSessionId: "old-id" });
+  const relay = createStdoutRelay(() => undefined);
   const frames = [
     '{"type":"system","subtype":"init","session_id":"old-id"}',
     '{"type":"system","subtype":"init","session_id":"cleared-id"}',

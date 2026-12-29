@@ -1,10 +1,8 @@
 import { afterAll, expect, test } from "bun:test";
-import { LAUNCHER, NO_ONE } from "./_acp-carried-fixtures.ts";
+import { ASKED, ROW, SESSION } from "./_acp-carried-fixtures.ts";
 import { type CarriedWorld, inCarriedWorld, namesUnder, rowsOf, run, taken } from "./_acp-carried-scene.ts";
 import { announcedCommand, commandCall, inScene, isProcessRunning } from "./_acp-launch-witness-scene.ts";
 import { endOwned, ownChild } from "./_acp-owned-processes.ts";
-import type { AskedSession } from "./acp-carried-launches.policy.ts";
-import type { FolderSession } from "./acp-carried-records.policy.ts";
 
 /*
  * An install replaces the program while translators and launchers of the build before it go on running, and the
@@ -18,9 +16,6 @@ import type { FolderSession } from "./acp-carried-records.policy.ts";
 afterAll(endOwned);
 
 const PLAIN = { isScheduleDenied: false };
-const ROW = "acp-task-00000000-0000-4000-8000-000000000001";
-const SESSION: FolderSession = { id: "session-a", launcher: LAUNCHER };
-const RESUMES: AskedSession = { ...NO_ONE, resumeId: SESSION.id, launcher: LAUNCHER };
 const PERMISSIONS = 0o1000;
 const OWNER_ONLY = 0o600;
 /** Where a launch's token says its version; the earlier build's hook names every launch by a version-4 token. */
@@ -89,7 +84,7 @@ test.each(PLACES)(
       const before = await everythingIn(earlier.dir);
 
       const next = world.translator({ session: SESSION });
-      await (await taken(next, RESUMES, ROW)).swept;
+      await (await taken(next, ASKED, ROW)).swept;
       expect(rowsOf(next)).toEqual([ROW]);
       expect(await everythingIn(earlier.dir)).toEqual(before);
       expect(isProcessRunning(earlier.pid)).toBe(true);

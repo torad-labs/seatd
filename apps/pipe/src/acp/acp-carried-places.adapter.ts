@@ -3,7 +3,6 @@ import { candidatesOf, type KeptFolder, type Runtime } from "./acp-carried-folde
 import { ownerIn } from "./acp-carried-reads.adapter.ts";
 import { isRowId, rowOf } from "./acp-carried-records.policy.ts";
 import { eachBatch } from "./acp-carried-turns.adapter.ts";
-import { describeError } from "./acp-error.policy.ts";
 import type { RowPlace } from "./acp-session-deps.types.ts";
 
 /*
@@ -98,30 +97,25 @@ async function whereIs(runtime: Runtime, rowId: string): Promise<RowPlace> {
   if (runtime.takingNow > 0) {
     place = "unread";
   }
-  try {
-    const unheld = candidatesOf(runtime);
-    if (!unheld.isComplete) {
-      // A root that could not be listed may hold the row: that it is nowhere is not known.
-      place = "unread";
+  const unheld = candidatesOf(runtime);
+  if (!unheld.isComplete) {
+    // A root that could not be listed may hold the row: that it is nowhere is not known.
+    place = "unread";
+  }
+  for (const kept of runtime.kept.values()) {
+    place = lessCertain(place, placeInKept(kept, rowId));
+  }
+  let isElsewhere = false;
+  await eachBatch(unheld.dirs, (dirs): boolean => {
+    for (const dir of dirs) {
+      const found = placeInCandidate(runtime, dir, rowId);
+      isElsewhere ||= found === "elsewhere";
+      place = lessCertain(place, found);
     }
-    for (const kept of runtime.kept.values()) {
-      place = lessCertain(place, placeInKept(kept, rowId));
-    }
-    let isElsewhere = false;
-    await eachBatch(unheld.dirs, (dirs): boolean => {
-      for (const dir of dirs) {
-        const found = placeInCandidate(runtime, dir, rowId);
-        isElsewhere ||= found === "elsewhere";
-        place = lessCertain(place, found);
-      }
-      return !isElsewhere;
-    });
-    if (isElsewhere) {
-      return "elsewhere";
-    }
-  } catch (error: unknown) {
-    runtime.options.log(`seatd-pipe: the runtime folders could not be searched (${describeError(error)})`);
-    return "unread";
+    return !isElsewhere;
+  });
+  if (isElsewhere) {
+    return "elsewhere";
   }
   return place;
 }

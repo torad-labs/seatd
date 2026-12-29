@@ -199,8 +199,6 @@ export {
   answerCliControl,
   appFramesOf,
   buildReplayAgy,
-  findCliControl,
-  frameSummaryOf,
   lifecycleMilestonesOf,
   OWN_SERVER,
   requestBodyForSubtype,

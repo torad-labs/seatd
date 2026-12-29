@@ -29,6 +29,31 @@ const RUNNER: Fields = {
   templates: { say: "{text}" },
 };
 
+const TOOK = /^took (?<quantity>\d+) ms/u;
+
+/** `base`, whose catalog is `catalog`, reading how long each "took N ms" line says something took. */
+function timing(base: Fields, catalog: AdapterCatalog): Fields {
+  return {
+    ...base,
+    catalog: { ...catalog, interfaces: ["usage@1"], facts: { usage: { type: "object" } } },
+    rules: [
+      {
+        name: "usage",
+        regex: TOOK.source,
+        payload: {
+          quantity: "{number:quantity}",
+          unit: "ms",
+          scope: "run",
+          measurement: "time",
+          mode: "incremental",
+          provenance: "tests",
+        },
+        evidence: "process",
+      },
+    ],
+  };
+}
+
 interface Ran {
   readonly code: number;
   readonly said: readonly (JsonObject | undefined)[];
@@ -108,4 +133,4 @@ function ofKind(ran: Ran, kind: string): (JsonObject | undefined)[] {
   return ran.said.filter((event) => event?.kind === kind);
 }
 
-export { answering, CATALOG, inFolder, lingering, ofKind, pipe, RUNNER };
+export { answering, CATALOG, inFolder, lingering, ofKind, pipe, RUNNER, timing };

@@ -59,5 +59,4 @@ function settingsAnswerOf(held: {
   };
 }
 
-export type { FlagWrite };
 export { flagWriteOf, settingsAnswerOf };

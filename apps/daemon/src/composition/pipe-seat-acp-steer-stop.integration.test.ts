@@ -6,6 +6,7 @@ import {
   createLineStream,
   createSessionHarness,
   findControlReply,
+  recordOf,
 } from "../../../pipe/src/acp/_acp-fake.ts";
 import type { FakeAgy } from "../../../pipe/src/acp/_acp-fake-connection.ts";
 import { createFakeWakeupWatch } from "../../../pipe/src/acp/_acp-fake-stores.ts";
@@ -15,7 +16,7 @@ import type { AgentAnswer, JsonRecord, TranscriptStore } from "../../../pipe/src
 import { recordField } from "../../../pipe/src/acp/acp-json.policy.ts";
 import { runAgyDesktop } from "../../../pipe/src/stream/pipe-agy-desktop.service.ts";
 import { CLAUDE, pipeInboxOf, sessionWrites, TICK_MS, withRig } from "./_pipe-inbox-rig.ts";
-import { recordOf, startRelayPump } from "./_pipe-launcher-relay.ts";
+import { startRelayPump } from "./_pipe-launcher-relay.ts";
 
 /*
  * End to end, the real `seatd-pipe --agy` bridge (`runAgyDesktop`) and the real daemon pipe turn inbox on the shipped

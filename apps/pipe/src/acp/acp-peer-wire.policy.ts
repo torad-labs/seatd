@@ -1,6 +1,12 @@
 import type { JsonRecord } from "./acp.types.ts";
-import { isJsonRecord, recordField, stringField, wireObject } from "./acp-json.policy.ts";
-import type { PeerOutcome, PeerWireMessage, PeerWireReceipt } from "./acp-peer.types.ts";
+import {
+  isJsonRecord,
+  parseJsonRecordLine,
+  recordField,
+  stringField,
+  wireObject,
+} from "./acp-json.policy.ts";
+import type { PeerOutcome, PeerWireMessage } from "./acp-peer.types.ts";
 import { ownUserLine } from "./acp-user-author.policy.ts";
 
 const PEER_PROTOCOL = 1;
@@ -11,14 +17,6 @@ const MAX_DETAIL_CHARS = 200;
 const PEER_LEAD_IDLE = "Another Claude session sent a message:\n";
 const PEER_LEAD_WORKING = "Another Claude session sent a message while you were working:\n";
 const RECEIPT_ACTION = "peer_message_status";
-const RECEIPT_STATUSES: readonly PeerWireReceipt["status"][] = [
-  "delivered",
-  "dropped",
-  "refused",
-  "denied",
-  "held",
-  "expired",
-];
 const ENVELOPE_START = /<(?=\s*(?:\/\s*)?cross-session-message)/giu;
 const ENVELOPE =
   /^<cross-session-message\b(?<attributes>[^>]*)>\n(?<text>[\s\S]*)\n<\/cross-session-message>$/u;
@@ -29,23 +27,8 @@ type PeerAuthLine =
   | { readonly kind: "absent" | "malformed" }
   | { readonly kind: "token"; readonly token: string };
 
-function parseObject(line: string): JsonRecord | undefined {
-  try {
-    const parsed: unknown = JSON.parse(line);
-    if (isJsonRecord(parsed)) {
-      return parsed;
-    }
-  } catch (error: unknown) {
-    // A peer socket ignores unrecognized lines.
-    if (!(error instanceof SyntaxError)) {
-      throw error;
-    }
-  }
-  return undefined;
-}
-
 function peerAuthLine(line: string): PeerAuthLine {
-  const frame = parseObject(line);
+  const frame = parseJsonRecordLine(line);
   if (frame?.type !== "auth") {
     return { kind: "absent" };
   }
@@ -97,30 +80,10 @@ function decodeMessage(frame: JsonRecord): PeerWireMessage | undefined {
   };
 }
 
-function decodeReceipt(frame: JsonRecord): PeerWireReceipt | undefined {
-  const status = RECEIPT_STATUSES.find((candidate) => candidate === frame.status);
-  if (frame.action !== RECEIPT_ACTION || status === undefined) {
-    return undefined;
-  }
-  return {
-    kind: "receipt",
-    id: stringField(frame, "orig_msg_id"),
-    status,
-    address: stringField(frame, "from"),
-    detail: (stringField(frame, "status_detail") ?? stringField(frame, "drop_reason"))?.slice(
-      0,
-      MAX_DETAIL_CHARS,
-    ),
-  };
-}
-
-function decodePeerFrame(line: string): PeerWireMessage | PeerWireReceipt | undefined {
-  const frame = parseObject(line);
+function decodePeerFrame(line: string): PeerWireMessage | undefined {
+  const frame = parseJsonRecordLine(line);
   if (frame?.type === "user") {
     return decodeMessage(frame);
-  }
-  if (frame?.type === "control") {
-    return decodeReceipt(frame);
   }
   return undefined;
 }
@@ -211,5 +174,4 @@ export {
   peerAuthLine,
   peerEnvelope,
   peerUserLine,
-  safePeerAttribute,
 };

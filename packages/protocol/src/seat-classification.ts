@@ -1,7 +1,7 @@
-import { isJsonObjectValue, rawField } from "./field-readers.ts";
+import { isJsonObjectValue, strictOptionalBooleanField } from "./field-readers.ts";
 import type { JsonObject, JsonValue } from "./json-value.types.ts";
 import { malformed, ok, type ParseResult } from "./protocol-result.ts";
-import { type OrUnknown, stringOrUndefined } from "./result-field-readers.ts";
+import type { OrUnknown } from "./result-field-readers.ts";
 
 /**
  * First-class seat classification (`kind`, `ephemeral`, `tags`) carried on `spawn` and `pipeSpawn`,
@@ -25,12 +25,6 @@ const CONTROL_CHARACTER_PATTERN = /\p{Cc}/u;
 const LONE_SURROGATE_PATTERN = /\p{Cs}/u;
 
 type SeatKind = (typeof SEAT_KINDS)[number];
-
-interface SeatClassification {
-  readonly kind: SeatKind;
-  readonly isEphemeral: boolean;
-  readonly tags: Readonly<Record<string, string>>;
-}
 
 interface SeatClassificationInput {
   readonly kind?: SeatKind | undefined;
@@ -56,16 +50,6 @@ function parseSeatKind(value: JsonValue | undefined): ParseResult<SeatKind | und
     return ok(value);
   }
   return malformed('kind must be "interactive" or "worker"');
-}
-
-function parseSeatEphemeral(value: JsonValue | undefined): ParseResult<boolean | undefined> {
-  if (value === undefined || value === null) {
-    return ok(undefined);
-  }
-  if (typeof value === "boolean") {
-    return ok(value);
-  }
-  return malformed("ephemeral must be a boolean");
 }
 
 function parseSeatTagKey(key: string): ParseResult<string> {
@@ -195,15 +179,15 @@ function classificationResultOf<Kind extends OrUnknown<SeatKind>>(fields: {
 
 /** Parses optional `kind`, `ephemeral`, and `tags` from a launch frame, omitting unset fields. */
 function parseSeatClassification(args: JsonObject): ParseResult<SeatClassificationInput> {
-  const kind = parseSeatKind(rawField(args, "kind"));
+  const kind = parseSeatKind(args.kind);
   if (!kind.ok) {
     return kind;
   }
-  const isEphemeral = parseSeatEphemeral(rawField(args, "ephemeral"));
+  const isEphemeral = strictOptionalBooleanField(args, "ephemeral");
   if (!isEphemeral.ok) {
     return isEphemeral;
   }
-  const tags = parseSeatTags(rawField(args, "tags"));
+  const tags = parseSeatTags(args.tags);
   if (!tags.ok) {
     return tags;
   }
@@ -218,9 +202,8 @@ function readWireKind(result: JsonObject): ParseResult<OrUnknown<SeatKind> | und
   if (typeof raw !== "string") {
     return malformed("reply kind must be a string");
   }
-  const word = stringOrUndefined(result, "kind");
-  if (word !== undefined && isSeatKind(word)) {
-    return ok(word);
+  if (isSeatKind(raw)) {
+    return ok(raw);
   }
   return ok("unknown");
 }
@@ -234,7 +217,7 @@ function readSeatClassificationFields(result: JsonObject): ParseResult<SeatClass
   if (!kind.ok) {
     return kind;
   }
-  const isEphemeral = parseSeatEphemeral(result.ephemeral);
+  const isEphemeral = strictOptionalBooleanField(result, "ephemeral");
   if (!isEphemeral.ok) {
     return isEphemeral;
   }
@@ -254,6 +237,7 @@ function writeSeatClassificationFields(input: SeatClassificationInput): JsonObje
   };
 }
 
+/** The classification fields that are set, for a launch request or a reply passed on, without inventing missing ones. */
 function presentClassificationFields(fields: SeatClassificationResult): JsonObject {
   let json: JsonObject = {};
   if (fields.kind !== undefined) {
@@ -268,19 +252,8 @@ function presentClassificationFields(fields: SeatClassificationResult): JsonObje
   return json;
 }
 
-/** Serializes only explicitly set classification fields for outbound launch requests. */
-function seatClassificationArgumentsOf(input: SeatClassificationInput): JsonObject {
-  return presentClassificationFields(input);
-}
-
-/** Serializes present classification result fields for CLI `--json` passthrough without inventing missing ones. */
-function classificationWireOf(result: SeatClassificationResult): JsonObject {
-  return presentClassificationFields(result);
-}
-
-export type { SeatClassification, SeatClassificationInput, SeatClassificationResult, SeatKind };
+export type { SeatClassificationInput, SeatClassificationResult, SeatKind };
 export {
-  classificationWireOf,
   DEFAULT_SEAT_KIND,
   isSeatKind,
   MAX_SEAT_TAG_KEY_LENGTH,
@@ -288,16 +261,15 @@ export {
   MAX_SEAT_TAGS,
   MAX_SEAT_TAGS_BYTES,
   parseSeatClassification,
-  parseSeatEphemeral,
   parseSeatKind,
   parseSeatTagEntries,
   parseSeatTagEntry,
   parseSeatTags,
   parseSeatTagValue,
+  presentClassificationFields,
   readSeatClassificationFields,
   SEAT_CLASSIFICATION_CAPABILITY,
   SEAT_KINDS,
-  seatClassificationArgumentsOf,
   seatTagsByteLength,
   writeSeatClassificationFields,
 };

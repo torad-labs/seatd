@@ -1,11 +1,11 @@
-import { isPlainRecord, stringProperty } from "./pipe-child-seats.policy.ts";
+import { parseJsonRecordLine, stringField } from "../acp/acp-json.policy.ts";
 
 /*
  * The permission mode a swapped-in program starts in. A program takes its mode from `--permission-mode` on its
  * argv and from Desktop's `set_permission_mode` after that, and changes it itself as well: entering or leaving plan
  * mode, or a permission answer that carries a mode. A replacement is started from the first launch's argv, so
- * without this it would start in the mode the session began in (or in the one-time bypass of its first launch,
- * docs/architecture.md section 3) and silently undo a stricter mode the session is in since.
+ * without this it would start in the mode the session began in (or in the one-time bypass of its first launch) and
+ * silently undo a stricter mode the session is in since.
  */
 
 const PERMISSION_MODE_FLAG = "--permission-mode";
@@ -32,19 +32,11 @@ function permissionModeSaidBy(line: string): string | undefined {
   if (!line.includes('"permissionMode"')) {
     return undefined;
   }
-  let said: unknown;
-  try {
-    said = JSON.parse(line);
-  } catch (error: unknown) {
-    if (error instanceof SyntaxError) {
-      return undefined;
-    }
-    throw error;
-  }
-  if (!isPlainRecord(said) || said.type !== "system" || said.subtype !== "status") {
+  const said = parseJsonRecordLine(line);
+  if (said?.type !== "system" || said.subtype !== "status") {
     return undefined;
   }
-  const mode = stringProperty(said, "permissionMode");
+  const mode = stringField(said, "permissionMode");
   if (mode === "") {
     return undefined;
   }

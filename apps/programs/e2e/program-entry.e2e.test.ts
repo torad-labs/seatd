@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import type { PlainDaemon } from "../../daemon/e2e/_plain-daemon.ts";
 import { canonicalWorkspacePath } from "../src/adapters/host-files/confined-path.adapter.ts";
 import { pipeline, preview } from "./_program-entry.ts";
-import { cli, isolated, LIMIT_MS, snapshot } from "./_program-session.ts";
+import { cli, isolated, LIMIT_MS, receiptsOf, snapshot } from "./_program-session.ts";
 
 const EXPECTED_BUILDS = 4;
 
@@ -47,12 +47,7 @@ test(
     const result = await cli(place, "run", "lookup.ts", "orchard", "--id", "lookup");
     expect(result).toMatchObject({ id: "lookup", cut: { disposition: "success" } });
     const { history: lookupHistory } = await snapshot(daemon, "lookup");
-    const receipts = lookupHistory.entries.flatMap(({ input }) => {
-      if (input.kind === "receipt") {
-        return [input.receipt];
-      }
-      return [];
-    });
+    const receipts = receiptsOf(lookupHistory);
     expect(receipts.map((receipt) => receipt.request.action)).toEqual(["upper.convert", "match.find"]);
     expect(receipts[1]?.fields?.stdout).toContain("ORCHARD");
     await Bun.write(`${place.home}/history.json`, JSON.stringify(lookupHistory));

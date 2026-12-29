@@ -3,18 +3,13 @@ import type { HostService } from "@seatd/host/host-service.port";
 import { createSocketLeaseMemory } from "@seatd/host/socket-lease.memory";
 import type { SocketLease } from "@seatd/host/socket-lease.port";
 import { daemonSeatsOf, hostTokenOf } from "#composition/server-bridges.ts";
-import {
-  createDaemonService,
-  type DaemonExitCode,
-  type DaemonService,
-} from "#features/daemon/daemon.service.ts";
+import { createDaemonService, type DaemonService } from "#features/daemon/daemon.service.ts";
 import { createDaemonRunRepositoryMemory } from "#features/daemon/daemon-run.repository.memory.ts";
 import type { DaemonRunRepository } from "#features/daemon/daemon-run.repository.ts";
 import type { DaemonServer } from "#features/daemon/daemon-server.port.ts";
 import { createShutdownSignalsMemory } from "#features/daemon/shutdown-signals.memory.ts";
 import type { ShutdownSignals } from "#features/daemon/shutdown-signals.port.ts";
 import { createUserManagerMemory } from "#features/daemon/user-manager.memory.ts";
-import type { UserManager } from "#features/daemon/user-manager.port.ts";
 import type { AbsolutePath } from "#kernel/absolute-path.ts";
 import type { MemoryCore } from "./memory-core.memory.ts";
 import type { MemoryDoubles } from "./memory-doubles.memory.ts";
@@ -29,13 +24,13 @@ const DEFAULT_SOCKET_PATH = "/run/seatd/memory.sock";
  */
 const NO_SEAT_PROCESS_LOG = { adopted: (): void => undefined };
 
-/**
- * The world keeps no declarations, so it has no seat a drain stopped to resume: the server's tests start
- * every seat they drive.
- */
-function resumeNoDrainedSeat(): Promise<void> {
-  return Promise.resolve();
-}
+/** The world resumes no seat after a drain: its tests start every seat they drive. */
+const RESUME_NO_DRAINED_SEAT = Object.assign((): Promise<void> => Promise.resolve(), {
+  prepare: (): void => undefined,
+  pending: (): Promise<void> => Promise.resolve(),
+  settled: (): Promise<void> => Promise.resolve(),
+  stop: (): void => undefined,
+});
 
 /** The options of the memory world that reach the daemon. */
 interface MemoryDaemonOptions {
@@ -77,8 +72,8 @@ function createServerBridge(run: DaemonRunState): DaemonServer {
 
 /**
  * Where the daemon meets the machine outside the features: the socket lease, the run markers on
- * disk, systemd's notify socket, the process's signals, its pid, and the user manager. A test that boots a second
- * daemon after the first hands both the same lease and run markers, as one machine does.
+ * disk, systemd's notify socket, the process's signals and its pid. A test that boots a second daemon after
+ * the first hands both the same lease and run markers, as one machine does.
  */
 export interface MemoryDaemonEdges {
   readonly lease: SocketLease;
@@ -86,14 +81,11 @@ export interface MemoryDaemonEdges {
   readonly notifier: HostService;
   readonly signals: ShutdownSignals;
   readonly pid: number;
-  /** The user manager the daemon asks at its stop. Absent, one that never stops. */
-  readonly userManager?: UserManager;
 }
 
-/** The daemon's run: the server it was given to run over, and the run itself once it has started. */
+/** The daemon's run: the server it was given to run over, once it has started. */
 export interface DaemonRunState {
   server: DaemonServer | undefined;
-  running: Promise<DaemonExitCode> | undefined;
 }
 
 /** The daemon service, and the state its run is kept in. */
@@ -107,7 +99,7 @@ export function createMemoryDaemon(
   core: MemoryCore,
   options: MemoryDaemonOptions,
 ): MemoryDaemon {
-  const run: DaemonRunState = { server: undefined, running: undefined };
+  const run: DaemonRunState = { server: undefined };
   const edges = createDaemonEdges(options.edges);
   const daemon = createDaemonService({
     lease: edges.lease,
@@ -116,9 +108,9 @@ export function createMemoryDaemon(
     ...daemonSeatsOf({
       seats: core.seats,
       seatProcesses: NO_SEAT_PROCESS_LOG,
-      resumeDrained: resumeNoDrainedSeat,
+      resumeDrained: RESUME_NO_DRAINED_SEAT,
     }),
-    userManager: edges.userManager ?? createUserManagerMemory(),
+    userManager: createUserManagerMemory(),
     hostToken: hostTokenOf(core.access),
     notifier: edges.notifier,
     signals: edges.signals,

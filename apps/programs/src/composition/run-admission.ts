@@ -1,5 +1,5 @@
 import type { Endpoints, Lifetime } from "../adapters/sqlite/endpoints.sqlite.ts";
-import type { reactions } from "../adapters/sqlite/reactions.sqlite.ts";
+import type { ReactionStore } from "../adapters/sqlite/reactions.sqlite.ts";
 import type { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
 import { requireExecutables } from "../control/native-preflight.adapter.ts";
 import { requireBoundServices } from "../control/program-frames.policy.ts";
@@ -9,13 +9,16 @@ import type { Command } from "./program-router.ts";
 interface Context {
   rows: Endpoints;
   store: WorkflowStore;
-  journal: ReturnType<typeof reactions>;
+  journal: ReactionStore;
+}
+
+function hasManagedCapabilities(plan: Command["plan"]): boolean {
+  return plan?.endpoint !== undefined || (plan?.caps !== undefined && plan.caps.length > 0);
 }
 
 function admit(ctx: Context, command: Command, existing: Lifetime | undefined): Lifetime {
   const { id, plan, subject, ticket } = command;
-  const hasCapabilities = plan?.endpoint !== undefined || (plan?.caps !== undefined && plan.caps.length > 0);
-  if (!(plan && hasCapabilities) || subject === undefined) {
+  if (!(plan && hasManagedCapabilities(plan)) || subject === undefined) {
     throw new Error("Expected managed endpoint");
   }
   checkMemberGrants(plan);
@@ -49,4 +52,4 @@ function admit(ctx: Context, command: Command, existing: Lifetime | undefined): 
   return row;
 }
 
-export { admit };
+export { admit, hasManagedCapabilities };

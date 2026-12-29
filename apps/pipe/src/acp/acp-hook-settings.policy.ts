@@ -8,11 +8,11 @@ import { arrayField, isJsonRecord, numberField, recordField, stringField } from 
  * (a `prompt` or `agent` hook asks a Claude model, which an `agy` session has none of). Sources are read in Claude
  * Code's order (managed, user, project, local, then Desktop's `--settings` and each `--extra-settings` file) and their
  * groups are concatenated per event, as Splice's `LoginInterception.concat` merges overlays: no source replaces
- * another's hooks. `disableAllHooks: true` in any source turns every hook off; in managed settings,
- * `allowManagedHooksOnly: true` keeps only the managed hooks. A matcher is a tool-name pattern for PreToolUse and
- * PostToolUse (absent, empty and `*` match all; otherwise a whole-name regular expression, `Edit|Write` included) and
- * a source (`startup`, `resume`) for SessionStart; other events ignore it. One that does not compile takes nothing, and
- * the log names it (`acp-hook-settings.adapter.ts`).
+ * another's hooks. `disableAllHooks: true` turns off the hooks of its own source's tier and of those below it, and in
+ * managed settings every hook; there, `allowManagedHooksOnly: true` keeps only the managed hooks. A matcher is a
+ * tool-name pattern for PreToolUse and PostToolUse (absent, empty and `*` match all; otherwise a whole-name regular
+ * expression, `Edit|Write` included) and a source (`startup`, `resume`) for SessionStart; other events ignore it. One
+ * that does not compile takes nothing, and the log names it (`acp-hook-settings.adapter.ts`).
  */
 
 const FAILURE_SUFFIX = "Failure";
@@ -49,8 +49,7 @@ type SettingsScope = "managed" | "extra" | "user" | "local" | "project";
 /** One settings source as read: where it came from (for the log), its authority tier, and its parsed JSON. */
 interface SettingsSource {
   readonly origin: string;
-  readonly isManaged: boolean;
-  readonly scope?: SettingsScope | undefined;
+  readonly scope: SettingsScope;
   readonly settings: JsonRecord | undefined;
 }
 
@@ -115,22 +114,12 @@ const SCOPE_RANK: Readonly<Record<SettingsScope, number>> = {
   project: 0,
 };
 
-function scopeOf(source: SettingsSource): SettingsScope {
-  if (source.scope !== undefined) {
-    return source.scope;
-  }
-  if (source.isManaged) {
-    return "managed";
-  }
-  return "user";
-}
-
 /** Whether a managed source turns `setting` on. */
 function hasManagedSetting(
   sources: readonly SettingsSource[],
   setting: "disableAllHooks" | "allowManagedHooksOnly",
 ): boolean {
-  return sources.some((source) => scopeOf(source) === "managed" && source.settings?.[setting] === true);
+  return sources.some((source) => source.scope === "managed" && source.settings?.[setting] === true);
 }
 
 /**
@@ -143,15 +132,15 @@ function keptSourcesOf(sources: readonly SettingsSource[]): readonly SettingsSou
     return [];
   }
   if (hasManagedSetting(sources, "allowManagedHooksOnly")) {
-    return sources.filter((source) => scopeOf(source) === "managed");
+    return sources.filter((source) => source.scope === "managed");
   }
   let highestDisabledRank = -1;
   for (const source of sources) {
     if (source.settings?.disableAllHooks === true) {
-      highestDisabledRank = Math.max(highestDisabledRank, SCOPE_RANK[scopeOf(source)]);
+      highestDisabledRank = Math.max(highestDisabledRank, SCOPE_RANK[source.scope]);
     }
   }
-  return sources.filter((source) => SCOPE_RANK[scopeOf(source)] > highestDisabledRank);
+  return sources.filter((source) => SCOPE_RANK[source.scope] > highestDisabledRank);
 }
 
 /** The hooks the session runs, of every source whose hooks do. */
@@ -214,37 +203,15 @@ function settingsFlagValuesOf(args: readonly string[]): readonly string[] {
   return values.filter((value) => value.trim().length > 0);
 }
 
-/** A settings file's or a hook's output text as its JSON object, or none when it is not one. */
-function jsonObjectOf(text: string | undefined): JsonRecord | undefined {
-  if (text === undefined) {
-    return undefined;
-  }
-  try {
-    const parsed: unknown = JSON.parse(text);
-    if (isJsonRecord(parsed)) {
-      return parsed;
-    }
-  } catch (error: unknown) {
-    if (error instanceof SyntaxError) {
-      return undefined;
-    }
-    throw error;
-  }
-  return undefined;
-}
-
 export type { SettingsScope, SettingsSource };
 export {
   brokenMatchersOf,
   commandsFor,
-  concatHookTables,
   hasManagedSetting,
   hookTableOf,
-  jsonObjectOf,
   keptSourcesOf,
   matcherTakes,
   mergeHookSources,
   POST_TOOL_USE_FAILURE,
-  scopeOf,
   settingsFlagValuesOf,
 };

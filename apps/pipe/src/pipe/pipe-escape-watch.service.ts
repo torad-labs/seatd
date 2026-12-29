@@ -1,4 +1,5 @@
 import type { ExactProcess, PidOnly, Presence } from "@seatd/host/process-signals.port";
+import { messageOf } from "@seatd/protocol/thrown-error";
 import type { EscapeEnv } from "./pipe-escape.policy.ts";
 import { escapeEnvOf } from "./pipe-escape.policy.ts";
 import { type HandoffClaim, handoffFileOf, readyFileOf } from "./pipe-escape-handoff.policy.ts";
@@ -89,22 +90,13 @@ function forwardStop(
   deps.signalRun(watch.signalled, signal);
 }
 
-function describeError(error: unknown): string {
-  if (error instanceof Error) {
-    return error.message;
-  }
-  return String(error);
-}
-
 function warnFallback(
   deps: EscapeWatchDeps,
   outcome: { readonly end: EscapeSpawnEnd | undefined; readonly spawnError: string | undefined },
 ): void {
-  let reason = "systemd-run could not be started";
+  let reason = `systemd-run could not be started (${outcome.spawnError})`;
   if (outcome.end !== undefined) {
     reason = `systemd-run did not start the launch (exit ${outcome.end.exitCode})`;
-  } else if (outcome.spawnError !== undefined) {
-    reason = `systemd-run could not be started (${outcome.spawnError})`;
   }
   deps.err(`seatd-pipe: ${reason}; the program runs in place with the no-new-privileges bit set`);
 }
@@ -159,18 +151,14 @@ async function finishRunner(
     deps.err("seatd-pipe: the escape could not settle the launch's hand-off");
     return FAILED_EXIT;
   }
-  const run = owner;
   // A surviving service still holds the caller's streams. Stop it only if no stop went there already, and only
   // while it is seen to be that very run: one the host cannot answer for is sent nothing, and waited for.
-  const presence = deps.presenceOf(run);
-  const wasAlive = presence === "alive";
+  const wasAlive = deps.presenceOf(owner) === "alive";
   if (wasAlive && watch.signalled === undefined) {
-    watch.signalled = run;
-    deps.signalRun(run, TERMINATE_SIGNAL);
+    watch.signalled = owner;
+    deps.signalRun(owner, TERMINATE_SIGNAL);
   }
-  if (presence !== "gone") {
-    await waitRunGone(deps, run);
-  }
+  await waitRunGone(deps, owner);
   if (end?.signal !== undefined) {
     return deps.signalExit(end.signal);
   }
@@ -211,7 +199,7 @@ async function runEscaped(
   const ended = deps
     .spawnEscape(input.argv, escapeEnvOf(deps.env, input.dir), { abort: runner.signal })
     .catch((error: unknown): undefined => {
-      spawnError = describeError(error);
+      spawnError = messageOf(error);
     });
   const end = await Promise.race([stopped.promise, ended]);
   let exit: number | undefined;

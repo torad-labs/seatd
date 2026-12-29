@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import fc from "fast-check";
 import type { Killer } from "./_acp-owned-processes.ts";
-import { isAccepted, nameOf, type Violation } from "./_acp-ownership-accepted.ts";
+import { nameOf, type Violation } from "./_acp-ownership-accepted.ts";
 import { modelOpsArb } from "./_acp-ownership-model-openings.ts";
 import type { ModelOp } from "./_acp-ownership-model-ops.ts";
 import { playedOver } from "./_acp-ownership-played.ts";
@@ -12,11 +12,6 @@ import { playedOver } from "./_acp-ownership-played.ts";
  * so the suite can cut the slowest file and play the parts side by side without changing a single run of any lane.
  */
 
-/**
- * `SEATD_OWNERSHIP_SURVEY=1` plays the same runs to the end without failing at the first violation and prints every
- * kind of violation found with the shortest run that showed it, one line for each lane part (`runs X-Y`): what the
- * model finds, as a list. Run all three files to see all 60 runs of each lane.
- */
 const FIXED_SEED = 20_261_215;
 /** The seed of the runs: the fixed one, or another a run is asked to play with `SEATD_OWNERSHIP_SEED`. */
 const SEED: number = Number(Bun.env.SEATD_OWNERSHIP_SEED ?? FIXED_SEED);
@@ -54,7 +49,7 @@ function tallied(surveyed: Surveyed, found: readonly Violation[], ops: readonly 
 
 /** Whether a run's violations are the ones this run fails on. */
 function failuresOf(played: { readonly violations: readonly Violation[] }): readonly Violation[] {
-  return played.violations.filter((violation) => !isAccepted(violation) && nameOf(violation).includes(FOCUS));
+  return played.violations.filter((violation) => nameOf(violation).includes(FOCUS));
 }
 
 /**

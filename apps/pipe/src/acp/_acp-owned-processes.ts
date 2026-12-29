@@ -37,10 +37,8 @@ interface OwnedChild {
   kill(signal: NodeJS.Signals): void;
 }
 
-/** What is registered and not yet ended, in the order it was registered. */
-const owned = new Set<End>();
-/** The test file that was running when each was registered. */
-const fileOf = new Map<End, string>();
+/** What is registered and not yet ended, in the order it was registered, each with the test file running then. */
+const owned = new Map<End, string>();
 let sweeper: ReturnType<typeof setInterval> | undefined;
 
 /** The test file running now. */
@@ -57,11 +55,9 @@ function own(end: End): End {
     }
     isEnded = true;
     owned.delete(once);
-    fileOf.delete(once);
     end();
   };
-  owned.add(once);
-  fileOf.set(once, runningFile());
+  owned.set(once, runningFile());
   startSweeping();
   return once;
 }
@@ -83,12 +79,12 @@ function endEach(ends: readonly End[]): void {
 
 /** The runner's scope for the file (`afterAll`): ends what a test that never reached its `finally` left. */
 function endOwned(): void {
-  endEach([...owned]);
+  endEach([...owned.keys()]);
 }
 
 /** Ends what an earlier file registered and did not end, once another file runs. */
 function sweepStale(): void {
-  const stale = [...owned].filter((end) => fileOf.get(end) !== runningFile());
+  const stale = [...owned].filter(([, file]) => file !== runningFile()).map(([end]) => end);
   try {
     endEach(stale);
   } catch (error: unknown) {
@@ -122,8 +118,13 @@ function owning<T extends OwnedChild>(child: T): T {
   return child;
 }
 
-/** Makes a folder (mode 700, a name no one else has), failing when it exists: it is someone else's. */
-function makeFolder(root: string): void {
+/**
+ * Makes a folder (mode 700, a name no one else has), failing when it exists: it is someone else's. It is in no one's
+ * registry, so it outlives the file that made it, as a build the files of a worker share. No file's end and no later
+ * file's start removes it, and nothing removes it when the process ends: the caller names it so that the next run
+ * replaces it (`_acp-product-build.adapter.ts`).
+ */
+function makeSharedFolder(root: string): void {
   const made = Bun.spawnSync(["/bin/mkdir", "-m", "700", root], { stdout: "ignore", stderr: "pipe" });
   if (made.exitCode !== 0) {
     throw new Error(`could not make ${root}: ${made.stderr.toString().trim()}`);
@@ -136,19 +137,10 @@ function makeFolder(root: string): void {
  * nothing is removed.
  */
 function ownFolder(root: string): End {
-  makeFolder(root);
+  makeSharedFolder(root);
   return own(() => {
     Bun.spawnSync(["rm", "-rf", root]);
   });
-}
-
-/**
- * Makes a folder that outlives the file that made it, as a build the files of a worker share. No file's end and no
- * later file's start removes it, and nothing removes it when the process ends: the caller names it so that the next
- * run replaces it (`_acp-product-build.adapter.ts`).
- */
-function makeSharedFolder(root: string): void {
-  makeFolder(root);
 }
 
 /**

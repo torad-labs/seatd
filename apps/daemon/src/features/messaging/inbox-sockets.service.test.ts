@@ -1,10 +1,10 @@
 import { describe, expect, test } from "bun:test";
+import { seatNamed } from "#kernel/_seat-names.ts";
 import {
   line,
   OWNER_ONLY_FOLDER,
   OWNER_ONLY_SOCKET,
   ROOT,
-  seatNamed,
   settle,
   takingTurns,
   world,
@@ -24,7 +24,6 @@ describe("which seats get a socket", () => {
     const terminalPath = `${ROOT}/inbox/builder-a.sock`;
     const pipePath = `${ROOT}/inbox/desk.sock`;
     listener.failNextBind(terminalPath);
-    sockets.start();
     await sockets.reconcile();
     expect(listener.bound()).toEqual([pipePath]);
     expect(sockets.pathOf("builder-a")).toBeUndefined();
@@ -156,13 +155,12 @@ describe("seat loss and profile reloads", () => {
 });
 
 describe("daemon restart", () => {
-  test("start removes what a previous daemon left, and stop leaves the folder empty with every connection ended", async () => {
+  test("the first look removes what a previous daemon left, and stop leaves the folder empty with every connection ended", async () => {
     const { folder, listener, sockets } = world([takingTurns("builder-a")]);
     folder.put("old-seat", "socket");
     folder.put("note", "file");
-    sockets.start();
-    expect(folder.entries()).toEqual({ ok: true, value: ["note"] });
     await sockets.reconcile();
+    expect(folder.entries()).toEqual({ ok: true, value: ["note"] });
     const transport = createInboxTransportMemory();
     listener.connect(`${ROOT}/inbox/builder-a.sock`, transport);
 

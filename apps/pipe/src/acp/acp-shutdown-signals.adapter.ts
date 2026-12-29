@@ -1,4 +1,6 @@
-import { describeError } from "./acp-error.policy.ts";
+import { signalNumbersOf } from "@seatd/host/signal-numbers";
+import { messageOf } from "@seatd/protocol/thrown-error";
+import { signalExitOf } from "../pipe/pipe-signals.policy.ts";
 
 /*
  * How termination signals end a `seatd-pipe --agy` process (`acp-process.adapter.ts`), and what a forced end, or a
@@ -7,16 +9,8 @@ import { describeError } from "./acp-error.policy.ts";
 
 const SHUTDOWN_SIGNALS = ["SIGTERM", "SIGHUP", "SIGINT"] as const;
 
-/** A shell reports a process a signal ended as 128 plus the signal's number. */
-const SIGNAL_EXIT_BASE = 128;
-const HANGUP = 1;
-const INTERRUPT = 2;
-const TERMINATE = 15;
-const SIGNAL_EXIT_STATUS: ReadonlyMap<string, number> = new Map([
-  ["SIGHUP", SIGNAL_EXIT_BASE + HANGUP],
-  ["SIGINT", SIGNAL_EXIT_BASE + INTERRUPT],
-  ["SIGTERM", SIGNAL_EXIT_BASE + TERMINATE],
-]);
+/** These signals have the same numbers on both of the hosts seatd runs on. */
+const SIGNAL_NUMBERS = signalNumbersOf("linux");
 
 /**
  * What a forced end must withdraw at once, registered as each part comes to exist during startup and the session:
@@ -34,20 +28,19 @@ function createForcedCleanup(): AcpShutdownSignals["cleanup"] {
           withdraw();
         } catch (error: unknown) {
           // One part that cannot be withdrawn never keeps the others.
-          process.stderr.write(`seatd-pipe: forced cleanup step failed: ${describeError(error)}\n`);
+          process.stderr.write(`seatd-pipe: forced cleanup step failed: ${messageOf(error)}\n`);
         }
       }
     },
   };
 }
 
-/** How termination signals end the session, and the status the process then exits with. */
+/** How termination signals end the session. */
 interface AcpShutdownSignals {
   readonly requested: Promise<void>;
   readonly cleanup: { add(withdraw: () => void): void; runSync(): void };
   /** Bounds an end that no signal asked for: after `ms` the process ends at once, as it does past a signal's bound. */
   endWithin(ms: number): void;
-  exitStatus(): number;
   dispose(): void;
 }
 
@@ -68,7 +61,7 @@ function acpShutdownSignals(boundMs: number | undefined): AcpShutdownSignals {
     process.exit(status);
   };
   const onSignal = (signal: string): void => {
-    status = SIGNAL_EXIT_STATUS.get(signal) ?? 1;
+    status = signalExitOf(SIGNAL_NUMBERS, signal);
     if (isRequested) {
       endAtOnce();
       return;
@@ -92,8 +85,6 @@ function acpShutdownSignals(boundMs: number | undefined): AcpShutdownSignals {
       // Unref'd, so an end that comes sooner is never held for it.
       setTimeout(endAtOnce, ms).unref();
     },
-    // A shutdown that ran its course exits cleanly; only a forced end exits with the signal's status.
-    exitStatus: (): number => 0,
     dispose: (): void => {
       for (const signal of SHUTDOWN_SIGNALS) {
         process.off(signal, onSignal);

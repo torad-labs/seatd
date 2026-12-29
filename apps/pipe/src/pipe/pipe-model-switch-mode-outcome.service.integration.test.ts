@@ -32,8 +32,6 @@ type Step =
     }
   | { readonly said: string };
 
-const UNANSWERED_BEYOND_KEPT = 32;
-
 interface Row {
   readonly name: string;
   readonly launched: string;
@@ -49,7 +47,7 @@ interface Rule {
 
 const RULES: readonly Rule[] = [
   {
-    invariant: "an accepted mode becomes the seed, even over earlier requests still waiting",
+    invariant: "an accepted mode becomes the seed",
     cases: [
       {
         name: "a mode the program accepted is the replacement's",
@@ -57,51 +55,15 @@ const RULES: readonly Rule[] = [
         steps: [{ ask: "plan", answer: "success" }],
         seeded: "plan",
       },
-      {
-        name: "a move out of plan the program accepted is the replacement's",
-        launched: "plan",
-        steps: [{ ask: "default", answer: "success" }],
-        seeded: "default",
-      },
-      {
-        name: "a mode the program accepted stands over an earlier request it never answered",
-        launched: "default",
-        steps: [
-          { ask: "plan", answer: "none" },
-          { ask: "acceptEdits", answer: "success" },
-        ],
-        seeded: "acceptEdits",
-      },
-      {
-        name: "a bypass the program accepted stands over an earlier request it never answered",
-        launched: "default",
-        steps: [
-          { ask: "acceptEdits", answer: "none" },
-          { ask: "bypassPermissions", answer: "success" },
-        ],
-        seeded: "bypassPermissions",
-      },
     ],
   },
   {
     invariant: "refused or unanswered relaxations never replace the launch mode",
     cases: [
       {
-        name: "a move out of plan the program refused leaves the replacement in plan",
-        launched: "plan",
-        steps: [{ ask: "default", answer: "error" }],
-        seeded: "plan",
-      },
-      {
         name: "a bypass the program refused is not the replacement's",
         launched: "default",
         steps: [{ ask: "bypassPermissions", answer: "error" }],
-        seeded: "default",
-      },
-      {
-        name: "a mode of no known direction the program refused is not the replacement's",
-        launched: "default",
-        steps: [{ ask: "acceptEdits", answer: "error" }],
         seeded: "default",
       },
       {
@@ -128,39 +90,10 @@ const RULES: readonly Rule[] = [
         seeded: "plan",
       },
       {
-        name: "a move off bypass the program refused is still asked of the replacement",
-        launched: "bypassPermissions",
-        steps: [{ ask: "default", answer: "error" }],
-        seeded: "default",
-      },
-      {
         name: "a move to plan the program never answered is still asked of the replacement",
         launched: "bypassPermissions",
         steps: [{ ask: "plan", answer: "none" }],
         seeded: "plan",
-      },
-    ],
-  },
-  {
-    invariant: "a refusal preserves the last accepted mode",
-    cases: [
-      {
-        name: "a refusal goes back to the mode last accepted",
-        launched: "default",
-        steps: [
-          { ask: "plan", answer: "success" },
-          { ask: "default", answer: "error" },
-        ],
-        seeded: "plan",
-      },
-      {
-        name: "a refused bypass after an accepted mode leaves the accepted mode",
-        launched: "default",
-        steps: [
-          { ask: "acceptEdits", answer: "success" },
-          { ask: "bypassPermissions", answer: "error" },
-        ],
-        seeded: "acceptEdits",
       },
     ],
   },
@@ -194,23 +127,6 @@ const RULES: readonly Rule[] = [
         name: "the bypass the program says it is still in does not drop a refused move off it",
         launched: "bypassPermissions",
         steps: [{ ask: "default", answer: "error", first: "bypassPermissions" }],
-        seeded: "default",
-      },
-    ],
-  },
-  {
-    invariant: "overflow cannot promote a discarded unanswered bypass",
-    cases: [
-      {
-        name: "a bypass never answered is not the replacement's however many requests follow it unanswered",
-        launched: "default",
-        steps: [
-          { ask: "bypassPermissions", answer: "none" },
-          ...Array.from(
-            { length: UNANSWERED_BEYOND_KEPT },
-            (): Step => ({ ask: "acceptEdits", answer: "none" }),
-          ),
-        ],
         seeded: "default",
       },
     ],

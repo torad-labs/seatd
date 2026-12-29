@@ -1,12 +1,11 @@
-import type { StatusService } from "#features/status/status.service.ts";
 import type { NamedSeatsFailure } from "#kernel/named-seats.ts";
 import { err, ok, type Result } from "#kernel/result.ts";
 import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
 
 /*
- * The bridges the reading verbs are built over, `seatUsage` and `activityHistory`, written once here so the daemon's
+ * The bridge the reading verbs are built over, `seatUsage` and `activityHistory`, written once here so the daemon's
  * root and the server's test world both build them the same way: the seats a call names, taken from the seats
- * feature's list, and the readings the activity history asks of status.
+ * feature's list.
  */
 
 /** The seats feature's list, and the seats a call names from it. */
@@ -43,7 +42,8 @@ function createNamedSeatsBridge<
           return err({ kind: "invalidName", name });
         }
         const resolved = seats.seatOf?.(seat.value) ?? seat.value;
-        // A seat renamed while it runs is named by either name (docs/architecture.md section 5), its `seat_<n>` id, or Desktop's id.
+        // A seat renamed while it runs is named by either name (docs/architecture.md), its `seat_<n>` id, or Desktop's
+        // id.
         const row = listed.find(
           (candidate) =>
             candidate.seat === resolved ||
@@ -65,12 +65,5 @@ function createNamedSeatsBridge<
   };
 }
 
-/** The activity history's readings: status reads the seat's activity, and notes the reading in the record. */
-function createHistoryReadingsBridge(status: Pick<StatusService, "activityStateOf">): {
-  read(seat: SeatName): Promise<unknown>;
-} {
-  return { read: (seat: SeatName): Promise<unknown> => status.activityStateOf(seat) };
-}
-
 export type { NamedSeats };
-export { createHistoryReadingsBridge, createNamedSeatsBridge };
+export { createNamedSeatsBridge };

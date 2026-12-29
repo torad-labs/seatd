@@ -2,7 +2,8 @@ import { afterEach, expect, test } from "@seatd/host/_seated-tests";
 import { EXIT_CODE } from "../../cli/src/cli/exit-codes.policy.ts";
 import { runSeatd } from "../../cli/src/cli/seatd-run.service.ts";
 import { createCleanups } from "./_cleanups.ts";
-import { createRecording, lastSpecOf, recordingLauncher, scriptOf } from "./_harness.ts";
+import { lastSpecOf, recordingLauncher, scriptOf } from "./_harness.ts";
+import { createRecording } from "./_recorded-process.ts";
 
 /** A run's id as a launch reply names it. */
 const SEAT_EPISODE = /^seat_[1-9]\d*$/u;

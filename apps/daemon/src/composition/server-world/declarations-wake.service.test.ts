@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { isAlive, newestOf, nextPid, seatNamed, typedInto, WAKE_TEXT } from "./_declarations-world.ts";
+import { seatNamed } from "#kernel/_seat-names.ts";
+import { isAlive, newestOf, nextPid, typedInto, WAKE_TEXT } from "./_declarations-world.ts";
 import { createMemoryFeatures } from "./feature-ports.memory.ts";
 
 describe("a start wakes the seat it starts", () => {

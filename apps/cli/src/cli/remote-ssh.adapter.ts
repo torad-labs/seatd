@@ -1,39 +1,26 @@
+import { withoutSeatdOwn } from "@seatd/protocol/seatd-environment";
+import { exitPassingSignals } from "./child-signals.adapter.ts";
 import type { CliEnvironment } from "./cli-environment.types.ts";
 import {
   type RemoteInvocation,
   type RemoteProgram,
   remoteInvocationOf,
   sshCommandOf,
-  withoutSeatdAuthority,
 } from "./remote-ssh.policy.ts";
 import { terminalSafeOutput } from "./terminal-safe.policy.ts";
 
 const SSH_FAILURE = 255;
 const USAGE_FAILURE = 2;
-const FORWARDED_SIGNALS = ["SIGHUP", "SIGINT", "SIGTERM"] as const;
 
 /** SSH owns authentication, host keys, terminal modes, window changes, and all three byte streams. */
 async function relay(invocation: RemoteInvocation, environment: CliEnvironment): Promise<number> {
   const child = Bun.spawn([...sshCommandOf(invocation)], {
-    env: withoutSeatdAuthority(environment.env),
+    env: withoutSeatdOwn(environment.env),
     stdin: "inherit",
     stdout: "inherit",
     stderr: "inherit",
   });
-  const listeners = FORWARDED_SIGNALS.map((signal) => {
-    const forward = (): void => {
-      child.kill(signal);
-    };
-    process.on(signal, forward);
-    return { signal, forward };
-  });
-  try {
-    return await child.exited;
-  } finally {
-    for (const { signal, forward } of listeners) {
-      process.off(signal, forward);
-    }
-  }
+  return await exitPassingSignals(child);
 }
 
 interface RemoteRequest {

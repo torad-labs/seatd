@@ -9,15 +9,14 @@ import { createCgroupMembership } from "@seatd/host/linux/cgroup-membership.adap
 import { createLinuxProcessFacts } from "@seatd/host/linux/process-facts.adapter";
 import type {
   OpenFiles,
-  ProcessCpu,
   ProcessFact,
   ProcessFacts,
   ProcessIdentity,
-  ProcessUse,
   Read,
 } from "@seatd/host/process-facts.port";
-import { type ProcessStart, parseProcessStart, type StartForm } from "@seatd/host/process-start";
+import { parseProcessStart } from "@seatd/host/process-start";
 import { createSessionMembership } from "@seatd/host/session-membership";
+import type { TranscriptLayout } from "#features/harnesses/harness.types.ts";
 import { createProcessObserver, type ProcessObserver } from "./process-observation.adapter.ts";
 import type { SeatProcess } from "./transcript-locator.adapter.ts";
 
@@ -130,30 +129,21 @@ function alteredFacts(facts: ProcessFacts): AlteredFacts {
     return { kind: "known", value: anotherStart(read.value) };
   };
   return {
+    ...facts,
     fact: (pid: number): Read<ProcessFact> => lifeOf(pid, facts.fact(pid)),
     identity: (pid: number): Read<ProcessIdentity> => lifeOf(pid, facts.identity(pid)),
-    threads: (pid: number): Read<readonly string[]> => facts.threads(pid),
-    children: (pid: number): Read<readonly number[]> => facts.children(pid),
-    hasTerminalInputWait: (fact: ProcessFact): boolean => facts.hasTerminalInputWait(fact),
-    startAs: (start: ProcessStart, form: StartForm): string | undefined => facts.startAs(start, form),
     openFiles: (pid: number, limit: number): Read<OpenFiles> => {
       if (isRefused(pid, "openFiles")) {
         return refusal;
       }
       return facts.openFiles(pid, limit);
     },
-    openPaths: (pid: number, limit: number): Read<readonly string[]> => facts.openPaths(pid, limit),
     environment: (pid: number, names: readonly string[]): Read<ReadonlyMap<string, string | undefined>> => {
       if (isRefused(pid, "environment")) {
         return refusal;
       }
       return environments.read(pid, names);
     },
-    use: (pid: number): Read<ProcessUse> => facts.use(pid),
-    cpu: (pid: number): Read<ProcessCpu> => facts.cpu(pid),
-    onTerminal: (device: number): Read<readonly number[]> => facts.onTerminal(device),
-    ofUser: (): Read<readonly number[]> => facts.ofUser(),
-    inGroup: (pgid: number): Read<readonly number[]> => facts.inGroup(pgid),
     restart: (pid: number, options: { readonly afterReads?: number } = {}): void => {
       restarted.set(pid, readsOf(pid) + (options.afterReads ?? 0));
     },
@@ -164,6 +154,20 @@ function alteredFacts(facts: ProcessFacts): AlteredFacts {
     },
   };
 }
+
+/** The variable that moves a Claude Code process's config folder. */
+export const CONFIG_KEY = "CLAUDE_CONFIG_DIR";
+
+/** Where the claude profile keeps its records and transcripts, as the daemon's default profile names them. */
+export const CLAUDE_LAYOUT: TranscriptLayout = {
+  format: "processRecords",
+  recordsDir: `\${${CONFIG_KEY}:-~/.claude}/sessions`,
+  projectsDir: `\${${CONFIG_KEY}:-~/.claude}/projects`,
+  pidField: "pid",
+  procStartField: "procStart",
+  // As the shipped Claude profile: Linux's start ticks, or macOS's UTC ctime of its second.
+  procStartForms: ["start", "utc-ctime-seconds"],
+};
 
 /** The host's own process reads, its platform's adapter, made when a test asks and never when a file loads. */
 export function hostFacts(): ProcessFacts {
@@ -181,6 +185,15 @@ export function claudeRecordedStartOf(pid: number): string {
     return "";
   }
   return facts.startAs(fact.value.start, ofThisPlatform(CLAUDE_START_FORM)) ?? "";
+}
+
+/** `pid`'s children, as the host's facts list them. */
+export function childrenOf(pid: number): readonly number[] {
+  const read = hostFacts().children(pid);
+  if (read.kind !== "known") {
+    return [];
+  }
+  return read.value;
 }
 
 /** The host's own facts, which a test can make read differently for a process it names. */

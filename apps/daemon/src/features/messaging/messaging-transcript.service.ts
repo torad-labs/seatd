@@ -66,8 +66,8 @@ function readTranscript(
 }
 
 /**
- * The matches in the confirm-time file that were there before the message was pasted (docs/cli-reference.md
- * §4.4: `countMatches(path, 0, baseline)` on the file the poll reads, never the file the baseline was read from).
+ * The matches in the confirm-time file that were there before the message was pasted (docs/cli-reference.md:
+ * `countMatches(path, 0, baseline)` on the file the poll reads, never the file the baseline was read from).
  * The baseline is the file the seat wrote just before the paste (see writeIntent), so a session started
  * between the send and the paste is already the baseline's file.
  *
@@ -122,7 +122,7 @@ export interface Baseline {
 }
 
 /**
- * What one confirmation look at the transcript found (docs/cli-reference.md §4.4), with the baseline it took
+ * What one confirmation look at the transcript found (docs/cli-reference.md), with the baseline it took
  * when the row had none.
  */
 export type TranscriptLook =
@@ -148,7 +148,7 @@ export function baselineChanges(baseline: Baseline | undefined): BaselineChanges
 }
 
 /**
- * The baseline as of now (docs/cli-reference.md §4.4). A known path with nothing written to it is a true
+ * The baseline as of now (docs/cli-reference.md). A known path with nothing written to it is a true
  * baseline of 0: no copy of the message can be in a file that is not there. No transcript attributed to the
  * seat at all answers undefined, an unknown baseline, which a later look takes once it finds the file.
  */
@@ -177,8 +177,8 @@ export function readBaseline(
 
 /**
  * True when the message's body, the text after its `${sender}: ` stamp, is under 4 characters once
- * normalized. Such a body is inside too many turns for a transcript to tell its own (docs/cli-reference.md
- * §4.4), so no transcript file is read for it at all: not at the send, not before the paste, not after it.
+ * normalized. Such a body is inside too many turns for a transcript to tell its own (docs/cli-reference.md),
+ * so no transcript file is read for it at all: not at the send, not before the paste, not after it.
  * The terminal loop's answer alone settles it. Native delivery instead matches its generated frame nonce
  * against verified peer origin metadata, independent of body length or rendered text.
  */

@@ -1,4 +1,5 @@
 import { handoffPromptOf, recordsOfJsonl } from "./acp-handoff.policy.ts";
+import type { Save } from "./acp-history-block.policy.ts";
 import {
   heldPeerUuidsOf,
   type OwedPeerMessage,
@@ -6,7 +7,6 @@ import {
   unreadPeerMessagesOf,
 } from "./acp-peer-owed.policy.ts";
 import { PEER_MAX_LINE_BYTES } from "./acp-peer-wire.policy.ts";
-import type { AttachedFile } from "./agy-connection.types.ts";
 
 /*
  * What an opened `agy` conversation's first prompt carries of the Claude conversation it continues, and what the log
@@ -29,11 +29,9 @@ interface OwedPeers {
 }
 
 /** The conversation before, or what was said since `agy`'s last turn. */
-type Save = (file: AttachedFile) => string;
-
 interface History {
   /** Recreate private references on the receiving connection if a first send is lost. */
-  render?(save: Save): string;
+  render(save: Save): string;
   readonly text: string;
   /** The record it was read after, which is where the session map said `agy` stood; none for a new conversation. */
   readonly after: string | null | undefined;
@@ -101,16 +99,11 @@ function handoffAfterReopen(
   reopened: {
     readonly pendingHandoff: Handoff | undefined;
     readonly isResumed: boolean;
-    readonly save?: Save;
+    readonly save: Save;
   },
 ): Handoff | undefined {
   const { pendingHandoff, isResumed } = reopened;
-  const refresh = (prior: History): History => {
-    if (prior.render === undefined || reopened.save === undefined) {
-      return prior;
-    }
-    return { ...prior, text: prior.render(reopened.save) };
-  };
+  const refresh = (prior: History): History => ({ ...prior, text: prior.render(reopened.save) });
   if (pendingHandoff === undefined) {
     if (untold === undefined) {
       return undefined;
@@ -134,7 +127,7 @@ function handoffAfterReopen(
 function openHandoffOf(
   existingTranscript: string | undefined,
   options: {
-    readonly save?: ((file: AttachedFile) => string) | undefined;
+    readonly save?: Save | undefined;
     readonly resumeId: string | undefined;
     readonly isResumed: boolean;
     readonly lastSyncedUuid: string | null | undefined;
@@ -147,43 +140,32 @@ function openHandoffOf(
     return { pendingHandoff: undefined, unansweredPeers: [] };
   }
   const records = recordsOfJsonl(existingTranscript);
-  let messages: readonly OwedPeerMessage[];
+  let messages = owedPeerMessagesOf(records);
   let unansweredPeers: readonly string[] = [];
-  let text: string | undefined;
   let after: string | null | undefined;
   if (options.isResumed) {
     messages = unreadPeerMessagesOf(records, options.agySessionId);
     unansweredPeers = heldPeerUuidsOf(records, options.agySessionId);
-    if (options.lastSyncedUuid !== undefined) {
-      after = options.lastSyncedUuid;
-      text = handoffPromptOf(existingTranscript, {
-        afterUuid: after,
-        save: options.save,
-        isResumed: true,
-        resumedAgySessionId: options.agySessionId,
-      });
-    }
-  } else {
-    messages = owedPeerMessagesOf(records);
-    text = handoffPromptOf(existingTranscript, { save: options.save });
+    after = options.lastSyncedUuid;
   }
+  const render = (save: Save | undefined): string | undefined => {
+    if (!options.isResumed) {
+      return handoffPromptOf(existingTranscript, { save });
+    }
+    if (after === undefined) {
+      return undefined;
+    }
+    return handoffPromptOf(existingTranscript, {
+      afterUuid: after,
+      save,
+      isResumed: true,
+      resumedAgySessionId: options.agySessionId,
+    });
+  };
   const history: History[] = [];
+  const text = render(options.save);
   if (text !== undefined) {
-    const { isResumed, agySessionId } = options;
-    const render = (save: Save): string => {
-      if (isResumed) {
-        return (
-          handoffPromptOf(existingTranscript, {
-            afterUuid: after,
-            isResumed,
-            resumedAgySessionId: agySessionId,
-            save,
-          }) ?? ""
-        );
-      }
-      return handoffPromptOf(existingTranscript, { save }) ?? "";
-    };
-    history.push({ text, after, render });
+    history.push({ text, after, render: (save: Save): string => render(save) ?? "" });
   }
   const owed = owedPeerPromptOf(messages.filter(({ uuid }) => options.toGive?.has(uuid) !== true));
   return { pendingHandoff: handoffOf(history, owed?.text, owed?.peerUuids ?? []), unansweredPeers };

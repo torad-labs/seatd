@@ -1,4 +1,5 @@
-import type { JsonObject, JsonValue } from "@seatd/protocol/json-value.types";
+import { cost, count, only } from "@seatd/protocol/fleet-fields";
+import type { JsonObject } from "@seatd/protocol/json-value.types";
 import type { ParseResult, Result } from "@seatd/protocol/protocol-result";
 import { err, ok } from "#kernel/result.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
@@ -27,13 +28,9 @@ const FIELDS = [
   "contextTokens",
 ];
 
-function count(value: JsonValue | undefined): value is number {
-  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
-}
-
 function valid(row: JsonObject): row is JsonObject & RegisteredMeter {
   return (
-    Object.keys(row).every((key) => FIELDS.includes(key)) &&
+    only(row, FIELDS) &&
     typeof row.seat === "string" &&
     typeof row.token === "string" &&
     count(row.pid) &&
@@ -45,8 +42,7 @@ function valid(row: JsonObject): row is JsonObject & RegisteredMeter {
     [row.approvals, row.humanWaitMs, row.tokens, row.contextTokens].every(
       (value) => value === undefined || count(value),
     ) &&
-    (row.costUsd === undefined ||
-      (typeof row.costUsd === "number" && Number.isFinite(row.costUsd) && row.costUsd >= 0))
+    (row.costUsd === undefined || cost(row.costUsd))
   );
 }
 

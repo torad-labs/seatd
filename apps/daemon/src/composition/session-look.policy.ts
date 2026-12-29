@@ -1,7 +1,7 @@
 /*
- * When the name watch may keep a seat's last session lookup rather than make it again (docs/architecture.md section 4).
- * It keeps it only while nothing the daemon holds about the seat or its folder changed, the lookup was made a settling
- * time after the seat last drew, and it is less than a minute old. Each of the three bounds a different miss:
+ * When the name watch may keep a seat's last session lookup rather than make it again (docs/architecture.md). It keeps
+ * it only while nothing the daemon holds about the seat or its folder changed, the lookup was made a settling time
+ * after the seat last drew, and it is less than a minute old. Each of the three bounds a different miss:
  *
  * - a change the daemon sees (a process, a screen, a binding, a declaration, a profile, a neighbour) is acted on at the
  *   next period;
@@ -63,8 +63,8 @@ function isSettledAt(marks: SeatMarks, at: number): boolean {
 }
 
 /** Whether the lookup made at `looked` still answers for the seat at `now`; otherwise it is looked up again. */
-function isLookKept(looked: SeatMoment | undefined, now: SeatMoment): boolean {
-  if (looked === undefined || looked.folder !== now.folder || !isSameMarks(looked.marks, now.marks)) {
+function isLookKept(looked: SeatMoment, now: SeatMoment): boolean {
+  if (looked.folder !== now.folder || !isSameMarks(looked.marks, now.marks)) {
     return false;
   }
   const age = now.at - looked.at;

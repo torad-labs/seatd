@@ -1,5 +1,5 @@
+import { messageOf } from "@seatd/protocol/thrown-error";
 import type { WakeupTranscriptStep } from "../../acp/acp.types.ts";
-import { describeError } from "../../acp/acp-error.policy.ts";
 import type { AgySettings } from "../../acp/agy-connection.types.ts";
 import { AgyHandOver } from "./agy-hand-over.service.ts";
 import { STOPPED, stoppedAnswerOf } from "./agy-hook-answers.policy.ts";
@@ -117,19 +117,17 @@ class AgyPipe {
     }
   }
 
-  stop(): Promise<void> {
-    if (this.turn.phase === "idle" || this.background.isHolding()) {
-      return Promise.resolve();
+  stop(): void {
+    const { phase } = this.turn;
+    if (phase === "idle" || this.background.isHolding()) {
+      return;
     }
-    if (this.turn.phase === "saying") {
-      this.turn.finish({ kind: "stopped" });
-    } else {
+    if (phase === "busy") {
       this.hooks.isStopping = true;
       this.asks.denyAll(STOPPED);
       this.deps.stopCommands(this.output.openCalls(this.runner.program?.id));
-      this.turn.finish({ kind: "stopped" });
     }
-    return Promise.resolve();
+    this.turn.finish({ kind: "stopped" });
   }
 
   /** Ends the process, with the turn and all else it runs. A message sent from here on waits for the next one. */
@@ -168,7 +166,7 @@ class AgyPipe {
 
   take(next: () => Promise<void> | void): void {
     this.chain = this.chain.then(next).catch((error: unknown): void => {
-      this.deps.log(`seatd-pipe: could not follow agy: ${describeError(error)}`);
+      this.deps.log(`seatd-pipe: could not follow agy: ${messageOf(error)}`);
     });
   }
 
@@ -212,15 +210,13 @@ class AgyPipe {
     this.background.step(step);
   }
 
-  async line(line: AgyLine): Promise<void> {
+  async line(line: Exclude<AgyLine, { readonly kind: "gave_up" }>): Promise<void> {
     if (line.kind === "ready") {
       this.runner.ready(line);
     } else if (line.kind === "result") {
       await this.ended(line);
     } else if (line.kind === "ended") {
       this.background.over(line.step);
-    } else if (line.kind === "gave_up") {
-      this.runner.gaveUp(line.canRetry);
     } else if (line.kind === "broken") {
       this.output.isGapped = true;
       this.runner.broken(line);

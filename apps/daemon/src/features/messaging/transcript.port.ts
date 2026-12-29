@@ -1,18 +1,18 @@
 import type { SeatName } from "#kernel/seat-name.ts";
 
-/** Newest transcript for one seat (docs/cli-reference.md §8). */
+/** Newest transcript for one seat (docs/cli-reference.md). */
 export interface TranscriptSource {
   readonly path: string;
 }
 
 /**
- * Messaging feature -> transcript files (docs/cli-reference.md §8).
- * Implements the Fleet normalization + distinct-turn rules (docs/cli-reference.md §4.4).
+ * Messaging feature -> transcript files (docs/cli-reference.md).
+ * Implements the Fleet normalization + distinct-turn rules (docs/cli-reference.md).
  */
 export interface TranscriptPort {
   /**
    * False only when the seat's provider is known to keep no transcript this port reads: its harness
-   * profile names none (docs/cli-reference.md §4.4, docs/harness-profiles.md). A transcript that does not
+   * profile names none (docs/cli-reference.md, docs/harness-profiles.md). A transcript that does not
    * exist yet, or a provider that is not known yet, is not "none": the file can still appear, so `locate`
    * answering undefined says nothing about this.
    */
@@ -29,7 +29,7 @@ export interface TranscriptPort {
   size(path: string): number | undefined;
   /**
    * Occurrences of the normalized stamped text in [fromByte, toByte). A file that cannot be opened or read
-   * throws: an unreadable transcript is never counted as one holding zero matches (docs/cli-reference.md §4.4).
+   * throws: an unreadable transcript is never counted as one holding zero matches (docs/cli-reference.md).
    */
   countMatches(
     path: string,
@@ -44,7 +44,7 @@ export interface TranscriptPort {
   /**
    * The normalization `countMatches` matches with: every run of whitespace collapsed to one space, trimmed. The
    * messaging service stores a message's match text through it, so the text it counts and the turns it reads
-   * are normalized by one function (docs/cli-reference.md §4.3).
+   * are normalized by one function (docs/cli-reference.md).
    */
   normalize(text: string): string;
 }

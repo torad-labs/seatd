@@ -1,4 +1,5 @@
 import type { SeatLaunchSection } from "@seatd/protocol/seat-launch";
+import { displayArgument } from "../cli/help-examples.policy.ts";
 import type { Field } from "../style/blocks.policy.ts";
 import { toned } from "../style/paint.policy.ts";
 import { clockText, spanText } from "./age-text.policy.ts";
@@ -9,8 +10,6 @@ import { clockText, spanText } from "./age-text.policy.ts";
  * `claude --print`, is still told apart from the next one.
  */
 
-/** An argument a shell would read back as itself without quotes. */
-const PLAIN_ARGUMENT = /^[A-Za-z0-9_\-.,:/=@%+^]+$/u;
 /** Below it, and DEL, a character is a control, which `$'…'` spells as an escape so the argv stays on one line. */
 const FIRST_PRINTABLE = 0x20;
 const DELETE = 0x7f;
@@ -41,14 +40,11 @@ function ansiQuoted(character: string): string {
 
 /** One argument as a shell would take it back: bare, single-quoted, or `$'…'` when it holds a control. */
 function quotedArgument(argument: string): string {
-  if (PLAIN_ARGUMENT.test(argument)) {
-    return argument;
-  }
   const characters = [...argument];
   if (characters.some(isControl)) {
     return `$'${characters.map(ansiQuoted).join("")}'`;
   }
-  return `'${argument.replaceAll("'", "'\\''")}'`;
+  return displayArgument(argument);
 }
 
 /** The argv on one line, each argument quoted as a shell would need it, and a mark when the daemon cut it. */

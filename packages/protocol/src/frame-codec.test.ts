@@ -21,14 +21,7 @@ function frameBytesOf(fixture: Parameters<typeof encodeFrame>[0]): Uint8Array {
 }
 
 function concatBytes(chunks: readonly Uint8Array[]): Uint8Array {
-  const total = chunks.reduce((sum, chunk) => sum + chunk.byteLength, 0);
-  const joined = new Uint8Array(total);
-  let offset = 0;
-  for (const chunk of chunks) {
-    joined.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return joined;
+  return Uint8Array.from(chunks.flatMap((chunk) => [...chunk]));
 }
 
 /** A 4-byte big-endian prefix with no body behind it. */

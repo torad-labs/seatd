@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { readFleetReply } from "@seatd/protocol/fleet";
 import type { PlainDaemon } from "../../daemon/e2e/_plain-daemon.ts";
 import { Endpoints } from "../src/adapters/sqlite/endpoints.sqlite.ts";
-import { reactions } from "../src/adapters/sqlite/reactions.sqlite.ts";
+import { ReactionStore } from "../src/adapters/sqlite/reactions.sqlite.ts";
 import { WorkflowStore } from "../src/adapters/sqlite/workflows.sqlite.ts";
 import { command } from "../src/run/managed.adapter.ts";
 import type { Cut } from "../src/run/reactions.policy.ts";
@@ -65,7 +65,7 @@ test(
     expect(new Set(all.map(({ receipt }) => receipt.application)).size).toBe(WORK.length);
     expect(new Set(batch.slots.map(({ run }) => run)).size).toBe(WORK.length);
     using store = new WorkflowStore(`${root}/workflows.sqlite`);
-    const journal = reactions(store);
+    const journal = new ReactionStore(store);
     for (const slot of WORK) {
       const head = batch.slots.find(({ id }) => id === slot.id);
       if (!head) {
@@ -111,7 +111,7 @@ function suspended(root: string, row: Application): Suspension {
   if (!endpoint?.live) {
     throw new Error("No original endpoint for the applied request");
   }
-  const { cut } = reactions(store).read(request.run);
+  const { cut } = new ReactionStore(store).read(request.run);
   return { key: endpoint.key, source: endpoint.live.source, cut };
 }
 
@@ -167,7 +167,7 @@ test(
       ]);
     }
     using store = new WorkflowStore(`${root}/workflows.sqlite`);
-    const { entries } = reactions(store).history(run);
+    const { entries } = new ReactionStore(store).history(run);
     expect(
       entries.filter((entry) => entry.input.kind === "reduce" && entry.cut.phase === "closed"),
     ).toMatchObject([{ cut: { receipt: row.receipt, disposition: "failure" } }]);
@@ -250,7 +250,7 @@ async function retired(root: string, rows: readonly Application[]): Promise<Reti
       throw new Error("Lost the cancelled endpoint");
     }
     const launch = await command(root, { op: "inspect", launchKey: row.key });
-    const { cut } = reactions(store).read(run);
+    const { cut } = new ReactionStore(store).read(run);
     launches.push({ status: launch.status, cut });
   }
   return { pending: endpoints.pending().length, launches };

@@ -8,7 +8,7 @@ import { memoryValueBytes } from "./cap-size.policy.ts";
 import { type Env, setting } from "./daemon-environment.ts";
 
 /*
- * The most a caller may ask of each cap (28-seat-groups.md). A seat's ceilings are the caps every seat runs under, so a
+ * The most a caller may ask of each cap. A seat's ceilings are the caps every seat runs under, so a
  * spawn may ask its seat less than the operator set and never more. A group's are their own settings. Each ceiling
  * keeps the name its variable was set under, so the refusal of a cap above it names what to change, and a value that
  * is not one stops the daemon at start, naming it.

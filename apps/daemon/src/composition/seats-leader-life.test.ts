@@ -1,16 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import { createProcessSignalsMemory, type ProcessSignalsMemory } from "@seatd/host/process-signals.memory";
 import { UNOBSERVED_EXIT } from "#features/seats/seat.types.ts";
-import type { SpawnedSeat } from "#features/seats/seat-service-deps.port.ts";
+import { seatNamed } from "#kernel/_seat-names.ts";
 import { looks } from "./_pipe-seat-world.ts";
-import {
-  createSeatWorld,
-  exitsHeard,
-  type SeatWorld,
-  seatNamed,
-  spawnRequest,
-  until,
-} from "./_seat-world.ts";
+import { type SeatOnLives, seatOnLives } from "./_seat-on-lives.ts";
+import { exitsHeard, spawnRequest, until } from "./_seat-world.ts";
 import { KILL_EXIT, scopeOf } from "./_seats-fixtures.ts";
 import { betweenPrograms, holdStop, NEXT_PID } from "./_switching-pipe-world.ts";
 
@@ -22,22 +15,13 @@ import { betweenPrograms, holdStop, NEXT_PID } from "./_switching-pipe-world.ts"
  * seat's leader is the life that ended, so the new process is never taken for it.
  */
 
-/** A seat at a ceiling of one, and the memory host its processes run on. */
-interface Ceiling {
-  readonly world: SeatWorld;
-  readonly lives: ProcessSignalsMemory;
-  readonly seat: SpawnedSeat;
-}
-
-async function seatAtCeiling(): Promise<Ceiling> {
-  const lives = createProcessSignalsMemory();
-  const world = createSeatWorld({ isCapping: true, maxSeats: 1, lives });
-  const seat = await world.spawned(spawnRequest("lab-1"));
-  return { world, lives, seat };
+/** The seat at a ceiling of one. */
+function seatAtCeiling(): Promise<SeatOnLives> {
+  return seatOnLives({ isCapping: true, maxSeats: 1 });
 }
 
 /** The seat's leader ends unheard, and the host gives its pid to a new process, still entering the seat's scope. */
-function leaderReplacedUnheard(ceiling: Ceiling): void {
+function leaderReplacedUnheard(ceiling: SeatOnLives): void {
   const { world, lives, seat } = ceiling;
   world.processOf(seat).loseReports();
   lives.end(seat.pid);
@@ -62,6 +46,7 @@ test("admission ends only a provably dead leader, including a zombie or a reused
     expect(world.stampOf(seat.episode)?.reason, evidence).toBe("faultTruncated");
   }
 });
+
 test("answers a kill while the holder that has not reaped it takes the kill and never answers", async () => {
   const { world, lives, seat } = await seatAtCeiling();
   const scope = scopeOf(world, seat);

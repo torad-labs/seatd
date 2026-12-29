@@ -1,19 +1,13 @@
 import { describe, expect, test } from "bun:test";
-import { createProcessSignalsMemory, type ProcessSignalsMemory } from "@seatd/host/process-signals.memory";
-import type { SpawnedSeat } from "#features/seats/seat.service.ts";
+import { createProcessSignalsMemory } from "@seatd/host/process-signals.memory";
 import { UNOBSERVED_EXIT } from "#features/seats/seat.types.ts";
 import type { ScopeStopOutcome } from "#features/seats/seat-scopes.port.ts";
+import { seatNamed } from "#kernel/_seat-names.ts";
 import type { ScopeName } from "#kernel/scope-name.ts";
 import { type Moved, move, movedPipe } from "./_changed-scope-world.ts";
 import { CALLER_PID, SEAT, settle, started } from "./_pipe-seat-world.ts";
-import {
-  createSeatWorld,
-  exitsHeard,
-  type SeatWorld,
-  seatNamed,
-  spawnRequest,
-  until,
-} from "./_seat-world.ts";
+import { type SeatOnLives, seatOnLives } from "./_seat-on-lives.ts";
+import { createSeatWorld, exitsHeard, type SeatWorld, spawnRequest, until } from "./_seat-world.ts";
 import {
   episodeOf,
   NATURAL_EXIT,
@@ -137,21 +131,16 @@ test("a kill of a moved program ends what it started but another seat's program,
 });
 
 /** A terminal seat neither its scope's stop nor its terminal's kill ended, so it is stuck with its program running. */
-async function stuckTerminal(): Promise<{
-  readonly world: SeatWorld;
-  readonly lives: ProcessSignalsMemory;
-  readonly seat: SpawnedSeat;
-}> {
-  const lives = createProcessSignalsMemory();
-  const world = createSeatWorld({ isCapping: true, maxSeats: 1, lives });
-  const seat = await world.spawned(spawnRequest("lab-1"));
+async function stuckTerminal(): Promise<SeatOnLives> {
+  const stuck = await seatOnLives({ isCapping: true, maxSeats: 1 });
+  const { world, seat } = stuck;
   const watched = world.watch(seat.seat);
   world.scopes.failNextStops(STOP_ATTEMPT_LIMIT);
   world.processOf(seat).stopExact = (): Promise<boolean> => Promise.resolve(false);
   await world.seats.kill(seat.seat);
   await runStopRetries(world, STOP_ATTEMPT_LIMIT);
   await until(() => exitsHeard(watched).length === 1);
-  return { world, lives, seat };
+  return stuck;
 }
 
 describe("the later tries of a stuck terminal seat", () => {

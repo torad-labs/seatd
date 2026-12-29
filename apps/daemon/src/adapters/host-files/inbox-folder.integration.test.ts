@@ -102,16 +102,16 @@ describe("probing for a stale socket", () => {
     const folder = createInboxFolder({ root: freshRoot("probe") });
     expect(folder.prepare().ok).toBe(true);
     const socketPath = folder.socketPathOf("builder-a");
-    expect(await folder.isSocketAlive?.(socketPath)).toBe(false);
+    expect(await folder.isSocketAlive(socketPath)).toBe(false);
     const server = Bun.listen({ unix: socketPath, socket: QUIET });
     try {
-      expect(await folder.isSocketAlive?.(socketPath)).toBe(true);
+      expect(await folder.isSocketAlive(socketPath)).toBe(true);
       chmodSync(socketPath, NO_PERMISSION_MODE);
-      expect(await folder.isSocketAlive?.(socketPath)).toBe(true);
+      expect(await folder.isSocketAlive(socketPath)).toBe(true);
     } finally {
       chmodSync(socketPath, OWNER_ONLY_SOCKET_MODE);
       server.stop(true);
     }
-    expect(await folder.isSocketAlive?.(socketPath)).toBe(false);
+    expect(await folder.isSocketAlive(socketPath)).toBe(false);
   });
 });

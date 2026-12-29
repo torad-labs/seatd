@@ -4,7 +4,6 @@ import type { SeatName } from "#kernel/seat-name.ts";
 import {
   bindingOf,
   type CandidateFile,
-  type InspectedSession,
   isExclusive,
   type SessionQuery,
 } from "./session-candidates.adapter.ts";
@@ -33,20 +32,16 @@ function storeBinding(
   state: RolloutState,
   seat: SeatName,
   options: {
-    readonly inspected: InspectedSession;
+    readonly owner: string;
     readonly file: CandidateFile;
     readonly previous: SessionBinding | undefined;
   },
-): "the live seat has no readable declaration" | "session ownership is unavailable" | undefined {
+): "the live seat has no readable declaration" | undefined {
   const declaration = state.deps.getDeclaration(seat);
   if (declaration === undefined) {
     return "the live seat has no readable declaration";
   }
-  const { owner } = options.inspected;
-  if (owner === undefined) {
-    return "session ownership is unavailable";
-  }
-  const { file, previous } = options;
+  const { owner, file, previous } = options;
   const template = declaration.bindingTemplate ?? JSON.stringify([declaration.provider, declaration.workDir]);
   let previousSessionId = declaration.harnessSessionId;
   if (
@@ -105,7 +100,7 @@ export function bindInspectedSession(
         reason: "the selected session is absent, ambiguous, shared or incompletely observed",
       };
     }
-    const refusal = storeBinding(state, seat, { inspected, file, previous });
+    const refusal = storeBinding(state, seat, { owner: inspected.owner, file, previous });
     if (refusal !== undefined) {
       return { ok: false, reason: refusal };
     }

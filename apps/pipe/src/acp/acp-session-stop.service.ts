@@ -1,7 +1,7 @@
+import { messageOf } from "@seatd/protocol/thrown-error";
 import type { JsonRecord } from "./acp.types.ts";
 import { stopCarriedRow } from "./acp-carried-stop.service.ts";
 import { stopCommandTask } from "./acp-command-task-stop.service.ts";
-import { describeError } from "./acp-error.policy.ts";
 import { diagnosticIdOf } from "./acp-input-admission.service.ts";
 import { stringField } from "./acp-json.policy.ts";
 import type { LiveSession } from "./acp-open.service.ts";
@@ -94,9 +94,7 @@ async function cancelAndConfirm(
         noteStop(state, stop, { event: "settled", owner: "subagent", outcome });
       },
       (error: unknown): void => {
-        state.deps.log(
-          `seatd-pipe: stop_task ${taskId}: its late end was not noted (${describeError(error)})`,
-        );
+        state.deps.log(`seatd-pipe: stop_task ${taskId}: its late end was not noted (${messageOf(error)})`);
       },
     );
     return await endGoingOn(state, { live, taskId, description, conversationId, ended });

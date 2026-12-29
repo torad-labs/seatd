@@ -15,8 +15,7 @@ function verifiedPlan(plan: ProgramPlan): ProgramPlan {
   if (!result.success) {
     throw new Error(result.stderr.toString());
   }
-  const verified: ProgramPlan = JSON.parse(result.stdout.toString());
-  return verified;
+  return JSON.parse(result.stdout.toString());
 }
 
 export { verifiedPlan };

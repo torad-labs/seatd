@@ -1,5 +1,5 @@
 import type { JsonValue } from "@seatd/protocol/json-value.types";
-import type { ActionReceipt, ConfigFailure as Failure, PipeAction } from "@seatd/protocol/pipe-actions.types";
+import type { ConfigFailure as Failure } from "@seatd/protocol/pipe-actions.types";
 
 type Setting = "model" | "effort" | "mode" | "mcp";
 interface Ticket {
@@ -52,41 +52,9 @@ function ticketsAfter(tickets: readonly Ticket[], change: Change): readonly Tick
   });
 }
 
-// Admission numbers are monotone and duplicate sender/id submissions attach to
-// that same row. Applied is selected by ticket order, never callback order.
-function configuration(
-  rows: readonly {
-    readonly action: PipeAction;
-    readonly receipt: ActionReceipt;
-    readonly admission: number;
-  }[],
-  key: Setting,
-): { desired?: Ticket; applied?: Ticket } {
-  let tickets: readonly Ticket[] = [];
-  for (const { action, receipt, admission } of rows.filter(
-    (row) =>
-      configKey(row.action.kind) === key &&
-      (row.receipt.outcome !== "refused" || row.receipt.reason === "driver_refused"),
-  )) {
-    tickets = ticketsAfter(tickets, { number: admission, key, desired: action.payload });
-    if (receipt.outcome === "applied") {
-      tickets = ticketsAfter(tickets, { number: admission, status: "applied" });
-    }
-    if (receipt.outcome === "refused") {
-      tickets = ticketsAfter(tickets, {
-        number: admission,
-        status: receipt.failure ?? { kind: "refused", words: receipt.detail ?? "" },
-      });
-    }
-  }
-  const desired = tickets.at(-1);
-  const applied = tickets.findLast((ticket) => ticket.status === "applied");
-  return { ...(desired !== undefined && { desired }), ...(applied !== undefined && { applied }) };
-}
-
 function strongerFailure(before: Failure, after: Failure): boolean {
   return PRIORITY[after.kind] > PRIORITY[before.kind];
 }
 
 export type { Ticket };
-export { configKey, configuration, strongerFailure, ticketsAfter };
+export { configKey, strongerFailure, ticketsAfter };

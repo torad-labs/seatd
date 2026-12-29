@@ -1,9 +1,9 @@
 import type { Read } from "./process-facts.port.ts";
 
 /*
- * Who is in a seat's containment (.dev/plans/macos-support, milestone 03): the grouping the host keeps a seat's
- * processes in, a cgroup on Linux. The daemon's process scan and lineage walk ask it, and so will the launcher. Each
- * platform's adapter is in its own folder; the contract's suite is containment-membership.contract.ts.
+ * Who is in a seat's containment: the grouping the host keeps a seat's processes in, a cgroup on Linux. The daemon's
+ * process scan and lineage walk ask it, and so will the launcher. Each platform's adapter is in its own folder; the
+ * contract's suite is containment-membership.contract.ts.
  */
 
 /**

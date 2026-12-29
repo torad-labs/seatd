@@ -1,4 +1,5 @@
 import { err, ok, type Result } from "@seatd/protocol/protocol-result";
+import { isJsonRecord } from "../acp/acp-json.policy.ts";
 
 /*
  * The CPUs a group's programs start on, which the machine's owner names in the installed client's `client.json`:
@@ -14,10 +15,6 @@ const GROUP_CPUS_KEY = "groupCpus";
 /** What `taskset --cpu-list` takes, less its strides: numbers and ranges, with commas between them. */
 const CPU_LIST = /^\d+(?:-\d+)?(?:,\d+(?:-\d+)?)*$/u;
 
-function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
 /** The group and the groups it sits in, itself first: `a-b-c` is `a-b-c`, `a-b`, `a`. */
 function nestingOf(group: string): readonly string[] {
   const segments = group.split("-");
@@ -29,11 +26,11 @@ function nestingOf(group: string): readonly string[] {
  * names none. What is there and is no list of CPUs is an error, in words that name it.
  */
 function groupCpusIn(config: unknown, group: string): Result<string | undefined, string> {
-  if (!isRecord(config) || config[GROUP_CPUS_KEY] === undefined) {
+  if (!isJsonRecord(config) || config[GROUP_CPUS_KEY] === undefined) {
     return ok(undefined);
   }
   const byGroup = config[GROUP_CPUS_KEY];
-  if (!isRecord(byGroup)) {
+  if (!isJsonRecord(byGroup)) {
     return err(`${GROUP_CPUS_KEY} must be an object of CPU lists by group`);
   }
   const named = nestingOf(group).find((name) => Object.hasOwn(byGroup, name));

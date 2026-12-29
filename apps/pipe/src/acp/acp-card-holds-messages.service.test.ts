@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { answeredIdOf, cancelledCardOf, type Trace } from "./_acp-model-trace.ts";
 import { runModel, unexcused } from "./_acp-session-model-exceptions.ts";
-import type { ModelOp } from "./_acp-session-model-ops.ts";
+import { ASK, END_TURN, LATER, type ModelOp, USER } from "./_acp-session-model-ops.ts";
 import { runQuietModel } from "./_acp-session-quiet-model.ts";
 import type { QuietOp } from "./_acp-session-quiet-ops.ts";
 import type { JsonRecord } from "./acp.types.ts";
@@ -10,19 +10,8 @@ import { recordField, stringField } from "./acp-json.policy.ts";
 /*
  * A card `agy` or the translator opens holds the person's messages, and nothing else: a change sent after a message
  * waiting for it is made at once, and the message runs once the card closes, however it closes, as soon as it does.
- * Send now on such a message sends it in place of an answer, so its `applied` is true. Each sequence is one a review
- * of the card rule found, and each waited, on that rule, until Desktop's input closed; a model change was already
- * made at once, and its test keeps the order a mode change now has too.
+ * Send now on such a message sends it in place of an answer, so its `applied` is true.
  */
-
-const USER: ModelOp = { kind: "user" };
-const LATER: ModelOp = { kind: "user", priority: "later" };
-const END_TURN: ModelOp = { kind: "finish", end: "end_turn" };
-const ASK: ModelOp = {
-  kind: "ask",
-  ask: "leave",
-  isUnread: false,
-};
 
 function indexOf(trace: Trace, isIt: (event: Trace[number]) => boolean): number {
   return trace.findIndex(isIt);

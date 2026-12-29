@@ -16,6 +16,11 @@ const UNRESOLVED: DispatchOutcome = {
   failure: { code: "PRINCIPAL_DENIED", reason: "launcher not verified; reconnect the original launcher" },
 };
 
+const GENERATION_CHANGED: DispatchOutcome = {
+  kind: "refused",
+  failure: { code: "UNKNOWN_SEAT", reason: "launcher generation changed; refresh registration" },
+};
+
 function unresolvedOwner(verb: string, heldRealm: string): DispatchOutcome {
   return {
     kind: "refused",
@@ -242,10 +247,7 @@ async function executeSigned(
   }
   const next = nextBinding(binding, facts, operation, fields);
   if (operation === "input" && (next === undefined || !isCurrent(bindings.get(binding.seat), binding))) {
-    return {
-      kind: "refused",
-      failure: { code: "UNKNOWN_SEAT", reason: "launcher generation changed; refresh registration" },
-    };
+    return GENERATION_CHANGED;
   }
   if (
     next === undefined ||
@@ -263,10 +265,7 @@ async function executeSigned(
   if (isFresh) {
     bindings.put(await withPlan(next, outcome.result));
   } else if (!isCurrent(bindings.get(binding.seat), binding)) {
-    return {
-      kind: "refused",
-      failure: { code: "UNKNOWN_SEAT", reason: "launcher generation changed; refresh registration" },
-    };
+    return GENERATION_CHANGED;
   } else if (next !== binding) {
     bindings.put(advanceChild(control, binding, next));
   }

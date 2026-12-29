@@ -56,7 +56,7 @@ function isSessionId(id: string): boolean {
   return SESSION_ID.test(id) && id !== "." && id !== "..";
 }
 
-function generatedDirOf(id: string, name: "logs" | "messages" | "tasks"): string | undefined {
+function generatedDirOf(id: string, name: "logs" | "tasks"): string | undefined {
   if (!isSessionId(id)) {
     return undefined;
   }
@@ -67,11 +67,6 @@ function logsDirOf(id: string): string | undefined {
   return generatedDirOf(id, "logs");
 }
 
-/** Where what tasks and subagents tell the conversation lies, a file each, with the list of those it has read. */
-function messagesDirOf(id: string): string | undefined {
-  return generatedDirOf(id, "messages");
-}
-
 /** Where `agy` writes what the task printed: beside the transcript of its conversation (agy 1.6.2). */
 function taskLogOf(task: string): string | undefined {
   const { conversation = "", name } = TASK.exec(task)?.groups ?? {};
@@ -80,13 +75,6 @@ function taskLogOf(task: string): string | undefined {
     return undefined;
   }
   return `${dir}/${name}.log`;
-}
-
-function ruleRelativeOf(name: string): AgyRuleName | undefined {
-  if (name === "AGENTS.md" || name === "GEMINI.md") {
-    return name;
-  }
-  return undefined;
 }
 
 function serverDirOf(server: string): string | undefined {
@@ -107,10 +95,8 @@ export {
   isWithinRoot,
   logsDirOf,
   MCP_CONFIG,
-  messagesDirOf,
   OWN_READS,
   pathUnderRoot,
-  ruleRelativeOf,
   STORE_SILENT_NOTE,
   SUMMARIES_DB,
   serverDirOf,

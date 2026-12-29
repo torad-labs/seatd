@@ -11,8 +11,8 @@ import type { AgyNews } from "./agy-connection.types.ts";
 /*
  * A subagent's progress draws its direct `mcp_<server>_<tool>` calls as the live session draws its own: as
  * `mcp__<server>__<tool>`, without `agy`'s `toolSummary`, the server told apart by the session's own server names.
- * Before, Desktop was shown `agy`'s raw name, which it does not recognize. An `mcp_` name no server explains keeps
- * `agy`'s name and arguments in both: arguments that look like a subagent's start no task, and none gain a description.
+ * Desktop does not recognize `agy`'s raw name. An `mcp_` name no server explains keeps `agy`'s name and arguments in
+ * both: arguments that look like a subagent's start no task, and none gain a description.
  */
 
 const TASK_ID = "sub-1";

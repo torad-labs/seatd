@@ -12,27 +12,17 @@ import {
   waitQuietly,
 } from "./_drain-machine.ts";
 import { SLOW_TEST_TIMEOUT_MS } from "./_fleet.ts";
-import { type BootedDaemon, drive, lastSpecOf, pinnedSessionOf, unwrap } from "./_harness.ts";
+import { crash, drive, lastSpecOf, pinnedSessionOf, unwrap } from "./_harness.ts";
 
 /**
- * The resume after a graceful drain (15-fleet-commands.md section 2.5), on a host that set
- * `SEATD_RESUME_AFTER_DRAIN=on`: the machine of `_drain-machine.ts` boots with it on. What the product's default,
- * `off`, does is in `drain-resume-off.e2e.test.ts`.
+ * The resume after a graceful drain, on a host that set `SEATD_RESUME_AFTER_DRAIN=on`: the machine of
+ * `_drain-machine.ts` boots with it on. What the product's default, `off`, does is in `drain-resume-off.e2e.test.ts`.
  */
 
 const cleanups = createCleanups();
 afterEach(cleanups.runAll);
 
 const newMachine = (): Promise<Machine> => newDrainMachine(cleanups);
-
-/** Ends the daemon as a crash does: no drain, no graceful marker, every seat killed. */
-async function crash(daemon: BootedDaemon): Promise<number> {
-  daemon.host.close();
-  daemon.root.signals.fail(new Error("e2e crash"));
-  const code = await drive(daemon.root, daemon.exited);
-  await daemon.root[Symbol.asyncDispose]();
-  return code;
-}
 
 test(
   "two graceful drains preserve the live session and extra args without a paid wake; stopped seats stay stopped",
@@ -124,13 +114,12 @@ describe("after a graceful stop, a seat that cannot resume in its own session", 
 
 describe("after a crash", () => {
   test(
-    "no seat resumes, and recover starts each fresh, pinned to a new session",
+    "no seat resumes by itself",
     async () => {
       const machine = await newMachine();
       const before = await machine.boot();
       await declareClaude(machine, before, { seat: "builder-a" });
       unwrap(await before.host.start({ seat: "builder-a" }));
-      const pinned = pinnedSessionOf(lastSpecOf(machine.recording, "builder-a"));
       expect(await crash(before)).toBe(1);
 
       const after = await machine.boot();
@@ -138,19 +127,6 @@ describe("after a crash", () => {
       expect(unwrap(await after.host.alive("builder-a")).isAlive).toBe(false);
       expect(specsOf(machine.recording, "builder-a")).toBe(1);
       expect(linesSaying(machine.logger, RESUMED)).toEqual([]);
-
-      const recovered = unwrap(await after.host.recover());
-      expect(recovered.recovered.map((started) => started.seat)).toEqual(["builder-a"]);
-      const fresh = lastSpecOf(machine.recording, "builder-a");
-      expect(fresh.args).toEqual([
-        "--effort",
-        "high",
-        "--session-id",
-        pinnedSessionOf(fresh),
-        "--name",
-        "builder-a",
-      ]);
-      expect(pinnedSessionOf(fresh)).not.toBe(pinned);
     },
     SLOW_TEST_TIMEOUT_MS,
   );

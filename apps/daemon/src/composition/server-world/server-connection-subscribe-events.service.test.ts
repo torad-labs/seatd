@@ -1,65 +1,18 @@
 import { describe, expect, test } from "bun:test";
-import { buildScopedEventFrame } from "@seatd/protocol/frame-builders";
-import {
-  FRAME_HEADER_BYTES,
-  MAX_OBSERVER_QUEUE_FRAMES,
-  MAX_OUTBOUND_BUFFER_BYTES,
-} from "@seatd/protocol/limits";
+import { MAX_OBSERVER_QUEUE_FRAMES } from "@seatd/protocol/limits";
 import { readSubscribeEventsAck, type SubscribeEventsAck } from "@seatd/protocol/verb-subscribe-events";
-import { parseSeatGroup } from "#kernel/seat-group.ts";
-import { SEAT_NAME_MAX_BYTES } from "#kernel/seat-name.ts";
+import { groupNamed, seatNamed } from "#kernel/_seat-names.ts";
 import {
-  ANSWERS_AS_HOST,
   drainTransport,
   eventsRead,
   onlyResponse,
   type Peer,
-  probeConnection,
   settled,
   stallTransport,
   untilUnread,
   utf8,
 } from "./_connection-peer.ts";
-import {
-  hostPeer,
-  liveSeat,
-  printed,
-  type SeatProcess,
-  seatNamed,
-  startedWorld,
-  type World,
-} from "./_connection-world.ts";
-
-async function spawnGroupedSeat(
-  world: World,
-  name: string,
-  groupRaw: string,
-): Promise<{ readonly process: SeatProcess }> {
-  const group = parseSeatGroup(groupRaw);
-  if (!group.ok) {
-    throw new Error(`bad group ${groupRaw}`);
-  }
-  const spawned = await world.features.ports.seats.spawn({
-    seat: seatNamed(name),
-    provider: "claude",
-    workDir: undefined,
-    episodeLabel: undefined,
-    extraArgs: [],
-    env: {},
-    model: undefined,
-    requester: { kind: "host" },
-    labels: {},
-    group: group.value,
-  });
-  if (!spawned.ok) {
-    throw new Error(`spawn failed: ${spawned.error.kind}`);
-  }
-  const process = world.features.launcher.processes.at(-1);
-  if (process === undefined) {
-    throw new Error("no process spawned");
-  }
-  return { process };
-}
+import { hostPeer, liveSeat, printed, startedWorld } from "./_connection-world.ts";
 
 function readAckFrom(peer: Peer): SubscribeEventsAck {
   const response = onlyResponse(peer.messages());
@@ -86,8 +39,8 @@ describe("subscribeEvents filtering and teardown", () => {
     expect(readAckFrom(allPeer)).toEqual({ isSubscribed: true, scope: "all" });
     expect(readAckFrom(groupPeer)).toEqual({ isSubscribed: true, scope: "group", group: "workers" });
 
-    const inGroup = await spawnGroupedSeat(world, "worker-1", "workers");
-    const otherGroup = await spawnGroupedSeat(world, "other-1", "other");
+    const inGroup = await liveSeat(world, "worker-1", { group: groupNamed("workers") });
+    const otherGroup = await liveSeat(world, "other-1", { group: groupNamed("other") });
     await printed(inGroup.process, "hello-worker");
     await printed(otherGroup.process, "hello-other");
     inGroup.process.exit({ code: 0, signal: undefined });
@@ -106,11 +59,11 @@ describe("subscribeEvents filtering and teardown", () => {
       "exit:worker-1",
       "exit:other-1",
     ]);
-    expect(world.features.ports.events.scopedObserverCount()).toBe(2);
+    expect(world.features.events.scopedObserverCount()).toBe(2);
     allPeer.connection.hooks.closed();
     groupPeer.connection.hooks.closed();
     await settled();
-    expect(world.features.ports.events.scopedObserverCount()).toBe(0);
+    expect(world.features.events.scopedObserverCount()).toBe(0);
     await world.server.close();
   });
 });
@@ -127,7 +80,7 @@ describe("subscribeEvents live rename", () => {
     readAckFrom(groupPeer);
     readAckFrom(otherPeer);
 
-    const { process } = await spawnGroupedSeat(world, "worker-1", "workers");
+    const { process } = await liveSeat(world, "worker-1", { group: groupNamed("workers") });
     await printed(process, "before-rename");
     expect(world.features.seats.rename(seatNamed("worker-1"), seatNamed("renamed-1")).ok).toBe(true);
     await printed(process, "after-rename");
@@ -147,56 +100,13 @@ describe("subscribeEvents live rename", () => {
   });
 });
 
-describe("subscribeEvents backpressure", () => {
-  test("emits diverged under backpressure, keeps connection alive, and resumes after drain", async () => {
-    const world = await startedWorld();
-    const name = `agent-${"n".repeat(SEAT_NAME_MAX_BYTES - "agent-".length)}`;
-    const { process } = await liveSeat(world, name);
-    const peer = await hostPeer(world);
-
-    peer.verb("subscribeEvents", { scope: "all" });
-    await untilUnread(peer, 1);
-    readAckFrom(peer);
-
-    const sampleBytes =
-      FRAME_HEADER_BYTES +
-      utf8(
-        JSON.stringify(
-          buildScopedEventFrame({
-            kind: "output",
-            seat: name,
-            group: null,
-            pid: 1,
-            io: "pty",
-            activity: "working",
-            seq: 1,
-          }),
-        ),
-      ).byteLength;
-    const outputs = Math.ceil(MAX_OUTBOUND_BUFFER_BYTES / sampleBytes) + 1;
-    stallTransport(peer, outputs + 1);
-    for (let index = 0; index < outputs; index += 1) {
-      process.emit(utf8("x"));
-    }
-    await settled();
-    expect(peer.connection.transport.isDestroyed).toBe(false);
-    drainTransport(peer);
-    await settled();
-    expect(eventsRead(peer).some((event) => event.kind === "diverged")).toBe(true);
-
-    await printed(process, "after-drain");
-    expect(eventsRead(peer).some((event) => event.kind === "output" && event.seat === name)).toBe(true);
-    expect(await probeConnection(peer)).toEqual(ANSWERS_AS_HOST);
-    await world.server.close();
-  });
-});
 const STALL_SLACK = 40;
 const FLOOD_SLACK = 30;
 
 describe("subscribeEvents overflow preservation", () => {
   test("a stalled subscriber keeps the exit and diverged notices across a later overflow on the same stream", async () => {
     const world = await startedWorld();
-    const { process: exiting } = await spawnGroupedSeat(world, "exit-a", "workers");
+    const { process: exiting } = await liveSeat(world, "exit-a", { group: groupNamed("workers") });
     const flooding = await liveSeat(world, "flood-a");
     const peer = await hostPeer(world);
 

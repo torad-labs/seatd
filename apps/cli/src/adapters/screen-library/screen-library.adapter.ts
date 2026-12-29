@@ -1,3 +1,4 @@
+import { messageOf } from "@seatd/protocol/thrown-error";
 import { findScreenLibrary } from "@seatd/screen-engine";
 import { screenLibraryLookupOf } from "@seatd/screen-engine/rio-screen-library";
 
@@ -17,10 +18,7 @@ function screenLibraryState(): ScreenLibraryState {
   try {
     return { loads: true, path: findScreenLibrary(screenLibraryLookupOf(undefined)) };
   } catch (error: unknown) {
-    if (error instanceof Error) {
-      return { loads: false, reason: error.message };
-    }
-    return { loads: false, reason: String(error) };
+    return { loads: false, reason: messageOf(error) };
   }
 }
 

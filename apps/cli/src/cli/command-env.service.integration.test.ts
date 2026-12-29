@@ -2,11 +2,10 @@ import { expect, test } from "bun:test";
 import { isJsonObjectValue } from "@seatd/protocol/field-readers";
 import { encodeFrame, FrameDecoder } from "@seatd/protocol/frame-codec";
 import type { JsonObject, JsonValue } from "@seatd/protocol/json-value.types";
+import { TOKEN } from "../commands/_attach-run-fixtures.ts";
 import { EXIT_CODE } from "./exit-codes.policy.ts";
 import { runSeatd } from "./seatd-run.service.ts";
 
-const TOKEN_LENGTH = 64;
-const TOKEN = "a".repeat(TOKEN_LENGTH);
 const CALLER = Object.fromEntries([
   ["SEATD_SEAT_TOKEN", TOKEN],
   ["HOME", "/caller/home"],

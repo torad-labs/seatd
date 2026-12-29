@@ -5,14 +5,14 @@ import type { HeldLease, LeaseRefused, SocketLease } from "../socket-lease.port.
 import { closeLocked, openLocked } from "./exlock-file.ts";
 
 /*
- * The one-holder-per-socket lease on macOS (.dev/plans/macos-support, milestone 12), the daemon's and the holder's
- * alike. macOS has no abstract sockets, so the lease of `<socket path>` is an exclusive advisory lock on the file
- * `<socket path>.lock` beside it, taken by the open itself without waiting (`exlock-file.ts`): a lock another
- * process holds makes the open fail at once. The lock belongs to the open file, so the kernel drops it
- * when the process ends, however it ends, which is the property Linux's abstract name has. The descriptor is opened
- * close-on-exec, so a child the holder starts never keeps the lease. Two links to one folder name one file, so they
- * take one lease. The lock file is never removed: removing it while another process waits to open the old one would
- * let two holders each lock a different file of the same name.
+ * The one-holder-per-socket lease on macOS, the daemon's and the holder's alike. macOS has no abstract sockets, so
+ * the lease of `<socket path>` is an exclusive advisory lock on the file `<socket path>.lock` beside it, taken by
+ * the open itself without waiting (`exlock-file.ts`): a lock another process holds makes the open fail at once. The
+ * lock belongs to the open file, so the kernel drops it when the process ends, however it ends, which is the
+ * property Linux's abstract name has. The descriptor is opened close-on-exec, so a child the holder starts never
+ * keeps the lease. Two links to one folder name one file, so they take one lease. The lock file is never removed:
+ * removing it while another process waits to open the old one would let two holders each lock a different file of
+ * the same name.
  *
  * Once the lock is held the path is settled (posix/socket-settle.ts): a stale socket this user owns is removed,
  * anything else there refuses the lease. Nothing is removed without the lock. Where no lock file is there yet, the

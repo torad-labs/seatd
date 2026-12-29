@@ -1,3 +1,4 @@
+import { messageOf } from "@seatd/protocol/thrown-error";
 import {
   createAgyMcpFolderSync,
   ownedAgyMcpFoldersIn,
@@ -8,7 +9,7 @@ import { hostBootId, hostPidDomain } from "../composition/platform.ts";
 import type { AcpMcpServer, McpRegistration } from "./acp.types.ts";
 import { agyMcpConfigOf, folderOwnerJsonOf, isFolderOwnerDead } from "./acp-agy-registration.policy.ts";
 import type { FolderOrigin } from "./acp-carried-records.policy.ts";
-import { describeError } from "./acp-error.policy.ts";
+import { runtimeRootsOf } from "./acp-launch-witness.adapter.ts";
 import { readLauncherIdentity } from "./acp-process-witnesses.adapter.ts";
 
 /*
@@ -21,7 +22,6 @@ import { readLauncherIdentity } from "./acp-process-witnesses.adapter.ts";
  * that starts removes those whose process is proven dead (`isFolderOwnerDead`). Any other is left alone.
  */
 
-const DEFAULT_TEMP_DIR = "/tmp";
 const FOLDER_PREFIX = "seatd-pipe-mcp-";
 
 interface AgyRegistration extends McpRegistration {
@@ -33,12 +33,6 @@ interface AgyRegistration extends McpRegistration {
 interface AgyRegistrationOptions {
   readonly env: Readonly<Record<string, string | undefined>>;
   log(line: string): void;
-}
-
-function runtimeRootsOf(env: AgyRegistrationOptions["env"]): readonly string[] {
-  return [env.XDG_RUNTIME_DIR, env.TMPDIR, DEFAULT_TEMP_DIR].filter(
-    (root): root is string => root?.startsWith("/") === true,
-  );
 }
 
 function ownOwnerJson(host: FolderOrigin): string | undefined {
@@ -58,7 +52,7 @@ function sweepDeadFolders(root: string, host: FolderOrigin, log: (line: string) 
     try {
       clear();
     } catch (error: unknown) {
-      log(`seatd-pipe: could not clear the MCP folders of dead sessions in ${root}: ${describeError(error)}`);
+      log(`seatd-pipe: could not clear the MCP folders of dead sessions in ${root}: ${messageOf(error)}`);
     }
   };
   attempt(() => {
@@ -93,7 +87,7 @@ function createAgyRegistration(options: AgyRegistrationOptions): AgyRegistration
         close: (): void => removeAgyMcpFolderSync(dir),
       };
     } catch (error: unknown) {
-      failure = describeError(error);
+      failure = messageOf(error);
     }
   }
   throw new Error(`no folder for agy's MCP servers could be made (${failure})`);

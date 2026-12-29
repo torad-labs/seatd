@@ -1,19 +1,19 @@
 import { expect, test } from "bun:test";
 import { pipeRecordFact } from "#features/harnesses/pipe-inbox-records.policy.ts";
 import { listenerOf, message } from "#features/messaging/_turn-queue-world.ts";
-import { controlLine, findControlReply } from "../../../pipe/src/acp/_acp-fake.ts";
+import { findControlReply, recordOf } from "../../../pipe/src/acp/_acp-fake.ts";
 import { waitUntil } from "../../../pipe/src/acp/_acp-wait.ts";
 import type { JsonRecord } from "../../../pipe/src/acp/acp.types.ts";
+import { resultsOf } from "../../../pipe/src/codex/_codex-events-world.ts";
 import {
   callsOf,
   closeWorld,
   inputOf,
   openStartWorld,
   pressStop,
-  resultsOf,
 } from "../../../pipe/src/codex/_codex-turn-start-world.ts";
 import { CLAUDE, pipeInboxOf, sessionWrites, TICK_MS, withRig } from "./_pipe-inbox-rig.ts";
-import { recordOf, startRelayPump } from "./_pipe-launcher-relay.ts";
+import { startRelayPump } from "./_pipe-launcher-relay.ts";
 
 /*
  * End to end, the real `seatd-pipe --codex` bridge (`runCodexSession`) and the real daemon pipe turn inbox on the
@@ -56,7 +56,6 @@ test("an inbox message whose turn is stopped before Codex says it started was gi
         sessionWrites(rig, recordOf(line));
       },
     });
-    world.stdin.push(controlLine("init-1", { subtype: "initialize" }));
     await waitUntil(() => findControlReply(world.emitted, "init-1") !== undefined, "initialize answered");
     const inbox = pipeInboxOf(rig, () => crypto.randomUUID());
     const stopRelay = startRelayPump(rig, TARGET, world.stdin);

@@ -1,4 +1,4 @@
-import { formatPrincipal, type Principal } from "#kernel/principal.ts";
+import type { Principal } from "#kernel/principal.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import type {
   AuthorizationDecision,
@@ -7,6 +7,8 @@ import type {
   Denial,
 } from "./authorization.types.ts";
 import { authorizeScopedRealm } from "./realm-authority.policy.ts";
+
+const ALLOWED: AuthorizationDecision = { kind: "allowed" };
 
 function outsideAttachVerbs(verb: string): AuthorizationDecision {
   return denied(
@@ -31,7 +33,7 @@ function authorizeAttachOpen(
       if (target !== seat) {
         return denied("attachOtherSeat", "attach: principal may only address its own seat");
       }
-      return allowed(`${verb} on its own seat is the attach: principal's whole scope`);
+      return ALLOWED;
     default: {
       const unjudged: never = attach;
       throw new Error(`unjudged attach access ${JSON.stringify(unjudged)}`);
@@ -62,29 +64,24 @@ function authorizeHostRights(
   request: { readonly verb: string; readonly access: CallAccess },
 ): AuthorizationDecision {
   const { verb, access } = request;
-  const unrestricted = allowed(`${formatPrincipal(principal)} principal is unrestricted`);
   switch (access.callers) {
     case "hostOnly":
       if (principal.kind === "host") {
-        return unrestricted;
+        return ALLOWED;
       }
       return denied("hostOnly", `${verb} is open to the local host only`);
     case "seatOnly":
       if (principal.kind === "seat") {
-        return allowed(`${verb} answers ${formatPrincipal(principal)} about itself`);
+        return ALLOWED;
       }
       return denied("seatOnly", `${verb} is open to a running seat only`);
     case "everyone":
-      return unrestricted;
+      return ALLOWED;
     default: {
       const unjudged: never = access;
       throw new Error(`unjudged callers access ${JSON.stringify(unjudged)}`);
     }
   }
-}
-
-function allowed(reason: string): AuthorizationDecision {
-  return { kind: "allowed", reason };
 }
 
 function denied(denial: Denial, reason: string): AuthorizationDecision {
@@ -97,8 +94,7 @@ function denied(denial: Denial, reason: string): AuthorizationDecision {
  * The host may call every verb but one that answers a seat about itself. A role and a seat may call every verb whose
  * row is open to everyone, on any seat (`hasHostRights` in `kernel/principal.ts`). The attach principal is narrow: a verb its row opens to it,
  * on its own seat (`server/auth/PrincipalGuard.kt:179-206`), so a minted capability cannot mint more. A verb
- * no row names never reaches this: the server answers it as unknown first. A reason names a role by its bare
- * spelling and a seat as `seat:<name>`.
+ * no row names never reaches this: the server answers it as unknown first.
  */
 export function authorize(request: AuthorizationRequest): AuthorizationDecision {
   const { principal, verb, access, target, realm, outputPath, partition } = request;

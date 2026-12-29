@@ -5,8 +5,9 @@ import { mayAdopt, provenanceOf, refusedSuccessionOf } from "./acp-carried-launc
 /*
  * What a translator takes of the session before it by how it was started, from its own arguments and one read of the
  * host for its launcher, through to whether the folder is its to take. A translator takes a session's commands, and
- * the right to stop them, only when its launcher was checked and it was told one thing of that session. The same
- * starts between real translators and real commands are `acp-succession.adapter.integration.test.ts`.
+ * the right to stop them, only when its launcher was checked and it was told one thing of that session. Starts read
+ * from whole argument lists, between real translators and real commands, are
+ * `acp-succession-order.adapter.integration.test.ts`.
  */
 
 type Started = Parameters<typeof provenanceOf>[0];
@@ -48,7 +49,6 @@ const OLD: Omit<Started, "life"> = {
   said: SAID,
   argv: ["--resume", "s-old"],
 };
-const OLD_FORK = { resume: "s-old", sessionId: "s-fork", argv: ["--resume=s-old", "--fork-session"] };
 const UNSETTLED_CLEAR: Started["said"] = { launcher: LAUNCHER, unsettled: ["--agy-succeeds"] };
 const RESUME_A = { resumeId: "session-a" };
 const SUCCEEDS_OLD = { succeeds: "s-old" };
@@ -96,14 +96,6 @@ const STARTS: readonly StartCase[] = [
     { resumeId: "s-old" },
     false,
     undefined,
-  ],
-  [{ ...OLD, life: "unread" }, "s-old", { resumeId: "s-old" }, false, UNREAD],
-  [
-    { ...OLD, life: "alive", resume: "s-other", argv: ["--resume=s-old", "--resume=s-other"] },
-    "s-other",
-    {},
-    false,
-    CONTESTED,
   ],
   [
     {
@@ -170,13 +162,6 @@ const STARTS: readonly StartCase[] = [
     false,
     UNUSABLE,
   ],
-  [
-    { ...BEGINS, argv: [...BEGINS.argv, "--resume"], said: SAID_AT_CLEAR, life: "alive" },
-    "s-new",
-    {},
-    false,
-    UNUSABLE,
-  ],
   [{ ...OLD, resume: undefined, argv: ["--resume="], life: "alive" }, undefined, {}, false, UNUSABLE],
   [
     { ...RESUMES_IT, said: SAID_AT_CLEAR, life: "alive" },
@@ -186,29 +171,9 @@ const STARTS: readonly StartCase[] = [
     BOTH,
   ],
   // A fork keeps the new id, never a predecessor. Unsettled flags outrank all other refusals.
-  [{ ...OLD_FORK, said: SAID, life: "alive" }, "s-fork", {}, false, undefined],
-  [
-    { ...OLD_FORK, argv: [...OLD_FORK.argv, "--session-id=s-fork"], said: SAID_AT_CLEAR, life: "alive" },
-    "s-fork",
-    {},
-    false,
-    FORK_CLEAR,
-  ],
   [{ ...FORK, said: SAID, life: "alive" }, "session-f", {}, false, undefined],
   [
     { ...FORK, said: { launcher: LAUNCHER, succeeds: "session-a" }, life: "alive" },
-    "session-f",
-    {},
-    false,
-    FORK_CLEAR,
-  ],
-  [
-    {
-      ...FORK,
-      argv: [...FORK.argv, "--session-id", "session-f"],
-      said: { launcher: LAUNCHER, succeeds: "session-a" },
-      life: "alive",
-    },
     "session-f",
     {},
     false,

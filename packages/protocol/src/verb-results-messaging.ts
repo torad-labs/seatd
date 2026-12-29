@@ -133,7 +133,7 @@ function readDeliveryProgress(result: JsonObject): ParseResult<DeliveryProgress>
   });
 }
 
-/** The six states of the delivery outbox (§4.2) this build knows. The last three are terminal. */
+/** The six states of the delivery outbox this build knows. The last three are terminal. */
 export const DELIVERY_STATES = [
   "queued",
   "actuating",
@@ -153,9 +153,9 @@ export interface SendMessageResult {
 }
 
 /**
- * Why the daemon's last confirmation poll left a row `actuated` (docs/cli-reference.md §4.4): no transcript
- * file to read yet, a file that could not be read, a file read with no new occurrence of the message, or an
- * occurrence the outbox could not tell was free.
+ * Why the daemon's last confirmation poll left a row `actuated`: no transcript file to read yet, a file that could
+ * not be read, a file read with no new occurrence of the message, or an occurrence the outbox could not tell was
+ * free.
  */
 export const DELIVERY_CHECKS = [
   "transcript-missing",
@@ -225,7 +225,7 @@ export const DELIVERY_WAITS = [
 /** One of these, or `"unknown"`: the message waits only its turn, was sent or is settled, or the daemon is older. */
 export type DeliveryWait = OrUnknown<(typeof DELIVERY_WAITS)[number]>;
 
-/** One outbox row (§4.1), in the wire's camelCase. Times are the daemon's wall milliseconds. */
+/** One outbox row, in the wire's camelCase. Times are the daemon's wall milliseconds. */
 export interface DeliveryStatusResult {
   /** Managed receipts outside the outbox cannot arm a row watch. */
   readonly canWait?: false;

@@ -63,15 +63,15 @@ test("literal false guards and transitions shadowed by an unconditional case pro
   expect(() => compile("program", { ...source, specs: [shadowed] })).toThrow("HOT_TRAP");
 });
 
-test("a possibly uncertified branch cannot borrow the other branch's proof", () => {
-  const guard = {
-    op: "eq",
-    left: { op: "event", path: ["valid"] },
-    right: { op: "lit", value: true },
-  } as const;
-  const monitor = gate({ [saved]: [{ guard, to: "passed" }, { to: "failed" }], [lost]: "failed" });
-  expect(() => compile("program", { ...source, specs: [monitor] })).toThrow("UNSEALED_CUT");
-  const aligned: Source = {
+const guard = {
+  op: "eq",
+  left: { op: "event", path: ["valid"] },
+  right: { op: "lit", value: true },
+} as const;
+
+/** The source, watched by `monitor`, whose saved rule stops in success only behind the guard. */
+function branching(monitor: SpecMonitor): Source {
+  return {
     ...source,
     specs: [monitor],
     rules: source.rules.map((rule) => {
@@ -90,7 +90,12 @@ test("a possibly uncertified branch cannot borrow the other branch's proof", () 
       };
     }),
   };
-  expect(compile("program", aligned).objective.contract?.proof).toBe(saved);
+}
+
+test("a possibly uncertified branch cannot borrow the other branch's proof", () => {
+  const monitor = gate({ [saved]: [{ guard, to: "passed" }, { to: "failed" }], [lost]: "failed" });
+  expect(() => compile("program", { ...source, specs: [monitor] })).toThrow("UNSEALED_CUT");
+  expect(compile("program", branching(monitor)).objective.contract?.proof).toBe(saved);
 });
 
 test("one cooling outcome cannot discharge a different reachable hot branch", () => {
@@ -104,32 +109,8 @@ test("one cooling outcome cannot discharge a different reachable hot branch", ()
 });
 
 test("a same-event failure branch cannot stop hot behind a cooling guard", () => {
-  const guard = {
-    op: "eq",
-    left: { op: "event", path: ["valid"] },
-    right: { op: "lit", value: true },
-  } as const;
   const monitor = gate({ [saved]: [{ guard, to: "passed" }], [lost]: "failed" });
-  const branching: Source = {
-    ...source,
-    specs: [monitor],
-    rules: source.rules.map((rule) => {
-      if (rule.when !== saved) {
-        return rule;
-      }
-      return {
-        ...rule,
-        intent: {
-          kind: "match",
-          branches: [
-            { guard, intent: { kind: "stop", disposition: "success" } },
-            { intent: { kind: "stop", disposition: "failure" } },
-          ],
-        },
-      };
-    }),
-  };
-  expect(() => compile("program", branching)).toThrow("HOT_TRAP");
+  expect(() => compile("program", branching(monitor))).toThrow("HOT_TRAP");
 });
 
 test("a hot wait may expire to failure but cannot certify a hot success", () => {

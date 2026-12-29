@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { PLAIN_LOOK } from "../style/look.policy.ts";
+import { PLAIN_LOOK } from "../style/_plain-look.ts";
 import { plainText } from "../style/paint.policy.ts";
 import { canonicalNameOf } from "./command-alias.policy.ts";
 import { COMMAND_SPECS, type CommandName, isCommandName } from "./command-spec.policy.ts";
@@ -10,7 +10,7 @@ import type { HelpPage } from "./help-topic.policy.ts";
 import { HELP_GROUPS } from "./usage.policy.ts";
 
 /*
- * The help pages a person reads: the summary stays one screen and names every command once, and a
+ * The help pages a person reads: the summary stays one screen and names the commands used most, and a
  * command's page carries its own flags and examples rather than the shared options repeated.
  */
 
@@ -53,7 +53,7 @@ test("the one-screen summary locates every topic and executable in order", () =>
     "attemptLeases",
     "taskSignals",
   ]) {
-    const internal = ["workflow", "attemptLeases", "taskSignals", "pipeSpawn"].includes(topic);
+    const internal = ["workflow", "attemptLeases", "taskSignals"].includes(topic);
     expect(topicLineCount(summary, canonicalNameOf(topic)), topic).toBe(Number(!internal));
   }
   expect(summary).toContain("  send-key ");
@@ -130,6 +130,7 @@ test("command pages describe the accepted syntax and limits of the operation", (
     ["sendMessage", ["For a plain shell, use type"]],
     ["type", ["use send-message"]],
     ["wait", ["assessed activity", "not its output"]],
+    ["submitDraft", ["at most once", "NOT_CLEARED"]],
     ["capture", ["still works after the program has exited"]],
     [
       "fleet",

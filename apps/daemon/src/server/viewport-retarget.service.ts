@@ -6,20 +6,7 @@ import { applyPaint, computePaint, type PreparedPaint } from "./viewport-paint.s
 /** One stream's share of a retarget: its repaint at the new crop, computed ahead of the ack. */
 interface PreparedRetargetEntry {
   readonly stream: SeatStream;
-  readonly repaint: PreparedPaint | undefined;
-}
-
-function repaintOf(
-  ctx: ConnectionContext,
-  stream: SeatStream,
-  retarget: { readonly seat: SeatName; readonly viewport: GridSize },
-): PreparedPaint | undefined {
-  if (ctx.isEnded || ctx.hasReleased || stream.isGone) {
-    return undefined;
-  }
-  // The browser may have reflowed away and back to the same grid while resize was debounced.
-  // A fresh paint behind this acknowledgement restores its coordinates even when the digest matches.
-  return computePaint(ctx, { stream, seat: retarget.seat, viewport: retarget.viewport, isForced: true });
+  readonly repaint: PreparedPaint;
 }
 
 export type PreparedRetarget = readonly PreparedRetargetEntry[];
@@ -45,7 +32,9 @@ export function prepareViewportRetarget(ctx: ConnectionContext, request: Retarge
   const prepared: PreparedRetargetEntry[] = [];
   for (const stream of ctx.streams) {
     if (stream.streamKind === "seat" && stream.flavor.kind === "viewport" && stream.seat === request.seat) {
-      prepared.push({ stream, repaint: repaintOf(ctx, stream, request) });
+      // The browser may have reflowed away and back to the same grid while resize was debounced.
+      // A fresh paint behind this acknowledgement restores its coordinates even when the digest matches.
+      prepared.push({ stream, repaint: computePaint(ctx, { stream, ...request, isForced: true }) });
     }
   }
   return prepared;
@@ -61,9 +50,7 @@ export function applyViewportRetarget(ctx: ConnectionContext, application: Retar
     const { flavor } = stream;
     if (flavor.kind === "viewport") {
       flavor.viewport = viewport;
-      if (repaint !== undefined) {
-        applyPaint(ctx, { stream, prepared: repaint });
-      }
+      applyPaint(ctx, { stream, prepared: repaint });
     }
   }
 }

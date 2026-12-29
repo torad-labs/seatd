@@ -2,12 +2,11 @@ import type { Batch } from "@seatd/program/reactions";
 import { Batches } from "../src/adapters/sqlite/batches.sqlite.ts";
 import { Endpoints } from "../src/adapters/sqlite/endpoints.sqlite.ts";
 import { Links } from "../src/adapters/sqlite/links.sqlite.ts";
-import { reactions } from "../src/adapters/sqlite/reactions.sqlite.ts";
+import { ReactionStore } from "../src/adapters/sqlite/reactions.sqlite.ts";
 import { WorkflowStore } from "../src/adapters/sqlite/workflows.sqlite.ts";
 import { readPeerEvents } from "./_late-cleanup-restart.ts";
+import { waitUntil } from "./_program-session.ts";
 
-const BATCH_POLL_MS = 25;
-const BATCH_WAIT_TIMEOUT_MS = 45_000;
 const QUIET_VERIFY_MS = 180;
 const BATCH_CAPACITY = 1;
 const BATCH_MAX_ACTIONS = 6;
@@ -25,7 +24,6 @@ const TWO_SLOT_BATCH: Batch = {
 };
 
 interface HeldSlotState {
-  readonly slotOneRun: string;
   readonly childRun: string;
   readonly parentValues: Readonly<Record<string, unknown>>;
   readonly childIsRetired: boolean | undefined;
@@ -48,28 +46,27 @@ interface CompletedBatchSnapshot {
   readonly isJobTwoAfterJobOneExit: boolean;
 }
 
-function readHeldSlotState(root: string, batchId: string): HeldSlotState | null {
+function readHeldSlotState(root: string, batchId: string): HeldSlotState | undefined {
   using store = new WorkflowStore(`${root}/workflows.sqlite`);
   const record = new Batches(store).read(batchId);
   const slotOne = record?.slots[0];
   if (!slotOne) {
-    return null;
+    return;
   }
   const rows = new Endpoints(store);
   const parentRow = rows.read(slotOne.run);
   if (parentRow?.settled !== true) {
-    return null;
+    return;
   }
   const [childLink] = new Links(store).list(slotOne.run);
   if (childLink?.state !== "returned") {
-    return null;
+    return;
   }
-  const journal = reactions(store);
+  const journal = new ReactionStore(store);
   const parentCut = journal.read(slotOne.run).cut;
   const childRow = rows.read(childLink.child);
   const childCut = journal.read(childLink.child).cut;
   return {
-    slotOneRun: slotOne.run,
     childRun: childLink.child,
     parentValues: parentCut.values ?? {},
     childIsRetired: childRow?.isRetired,
@@ -84,22 +81,12 @@ async function waitForHeldBatchSlot(
   home: string,
   options: { readonly batchId: string },
 ): Promise<HeldSlotSnapshot> {
-  const deadline = Date.now() + BATCH_WAIT_TIMEOUT_MS;
-  async function poll(): Promise<HeldSlotState> {
-    const found = readHeldSlotState(root, options.batchId);
-    if (found !== null) {
-      return found;
-    }
-    if (Date.now() >= deadline) {
-      throw new Error(`Timed out waiting for held batch slot in ${options.batchId}`);
-    }
-    await Bun.sleep(BATCH_POLL_MS);
-    return await poll();
-  }
-  await poll();
+  await waitUntil(`held batch slot in ${options.batchId}`, () =>
+    Promise.resolve(readHeldSlotState(root, options.batchId)),
+  );
   await Bun.sleep(QUIET_VERIFY_MS);
   const verified = readHeldSlotState(root, options.batchId);
-  if (verified === null) {
+  if (verified === undefined) {
     throw new Error(`Held batch slot state disappeared in ${options.batchId}`);
   }
   const events = await readPeerEvents(home);
@@ -112,29 +99,20 @@ async function waitForBatchSettledInStore(
   home: string,
   options: { readonly batchId: string; readonly childRun: string },
 ): Promise<CompletedBatchSnapshot> {
-  const deadline = Date.now() + BATCH_WAIT_TIMEOUT_MS;
-  async function poll(): Promise<void> {
-    {
-      using store = new WorkflowStore(`${root}/workflows.sqlite`);
-      const record = new Batches(store).read(options.batchId);
-      if (record?.slots.every((slot) => slot.state === "settled")) {
-        return;
-      }
+  await waitUntil(`batch ${options.batchId} to settle`, () => {
+    using store = new WorkflowStore(`${root}/workflows.sqlite`);
+    if (new Batches(store).read(options.batchId)?.slots.every((slot) => slot.state === "settled")) {
+      return Promise.resolve(true);
     }
-    if (Date.now() >= deadline) {
-      throw new Error(`Timed out waiting for batch ${options.batchId} to settle`);
-    }
-    await Bun.sleep(BATCH_POLL_MS);
-    return await poll();
-  }
-  await poll();
+    return Promise.resolve(undefined);
+  });
   const events = await readPeerEvents(home);
   const jobOneExit = events.find((entry) => entry.ev === "exited" && entry.name === "job-1");
   const jobTwoStart = events.find((entry) => entry.ev === "start" && entry.name === "job-2");
   using store = new WorkflowStore(`${root}/workflows.sqlite`);
   const record = new Batches(store).read(options.batchId);
   const childRow = new Endpoints(store).read(options.childRun);
-  const childCut = reactions(store).read(options.childRun).cut;
+  const childCut = new ReactionStore(store).read(options.childRun).cut;
   return {
     slotStates: (record?.slots ?? []).map((slot) => slot.state),
     slotDispositions: (record?.slots ?? []).map((slot) => slot.disposition),
@@ -148,28 +126,20 @@ async function waitForBatchSettledInStore(
 }
 
 async function waitForChildRetiredInStore(root: string, childId: string): Promise<void> {
-  const deadline = Date.now() + BATCH_WAIT_TIMEOUT_MS;
-  async function poll(): Promise<void> {
-    {
-      using store = new WorkflowStore(`${root}/workflows.sqlite`);
-      const row = new Endpoints(store).read(childId);
-      const { cut } = reactions(store).read(childId);
-      if (row?.fault !== undefined || cut.cleanup === "failed") {
-        throw new Error(
-          `Background retirement failed for ${childId}: ${row?.fault ?? `cleanup=${cut.cleanup ?? "unknown"}`}`,
-        );
-      }
-      if (row?.isRetired === true && row.isRetiring === undefined && cut.cleanup === "proven") {
-        return;
-      }
+  await waitUntil(`${childId} background retirement`, () => {
+    using store = new WorkflowStore(`${root}/workflows.sqlite`);
+    const row = new Endpoints(store).read(childId);
+    const { cut } = new ReactionStore(store).read(childId);
+    if (row?.fault !== undefined || cut.cleanup === "failed") {
+      throw new Error(
+        `Background retirement failed for ${childId}: ${row?.fault ?? `cleanup=${cut.cleanup ?? "unknown"}`}`,
+      );
     }
-    if (Date.now() >= deadline) {
-      throw new Error(`Timed out waiting for ${childId} background retirement`);
+    if (row?.isRetired === true && row.isRetiring === undefined && cut.cleanup === "proven") {
+      return Promise.resolve(true);
     }
-    await Bun.sleep(BATCH_POLL_MS);
-    return await poll();
-  }
-  await poll();
+    return Promise.resolve(undefined);
+  });
 }
 
 export { TWO_SLOT_BATCH, waitForBatchSettledInStore, waitForChildRetiredInStore, waitForHeldBatchSlot };

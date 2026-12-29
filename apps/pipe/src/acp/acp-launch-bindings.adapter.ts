@@ -1,10 +1,10 @@
+import { messageOf } from "@seatd/protocol/thrown-error";
 import { readCallBindingSync } from "../adapters/host-files/launch-call-binding-files.adapter.ts";
 import {
   readLaunchBindingSync,
   readLaunchCallSync,
   readLaunchTokenSync,
 } from "../adapters/host-files/launch-witness-files.adapter.ts";
-import { describeError } from "./acp-error.policy.ts";
 import type { LaunchWitness } from "./acp-launch-witness.adapter.ts";
 import { launchNameOfTask } from "./acp-launch-witness.policy.ts";
 import type { LaunchBindings, NamedLaunch, NamedPart } from "./acp-task-lifecycle.types.ts";
@@ -43,7 +43,7 @@ function launchBindingsOf(
       }
       if (!hasFailed) {
         hasFailed = true;
-        log(`seatd-pipe: a launch binding could not be read (${describeError(error)})`);
+        log(`seatd-pipe: a launch binding could not be read (${messageOf(error)})`);
       }
       return "unreadable";
     }

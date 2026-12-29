@@ -19,17 +19,13 @@ const CATALOG: AdapterCatalog = {
 
 test("executableTranslator speaks the stdio translator contract across open, client, stream, replace, and close", async () => {
   const translator = await executableTranslator({ argv: [process.execPath, TRANSLATOR_PEER_PATH] });
-  const opened = await openTranslator(translator, {
+  const { session } = await openTranslator(translator, {
     source: "pipe:exec",
     sessionId: "sess-exec",
     actor: "client",
     generation: 1,
     catalog: CATALOG,
   });
-  if (!opened.ok) {
-    throw new Error(opened.negotiation.reason);
-  }
-  const { session } = opened;
   try {
     const fromClient = await session.onClient(JSON.stringify({ say: "hello peer" }));
     const [action] = fromClient.actions;

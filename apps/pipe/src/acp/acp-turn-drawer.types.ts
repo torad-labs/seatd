@@ -6,7 +6,7 @@ import type { AppResults } from "./acp-mcp-app-results.service.ts";
 import type { CommandStopTarget } from "./acp-session-deps.types.ts";
 import type { ActiveTaskSummary, TrackedTaskMeta } from "./acp-task.types.ts";
 import type { LaunchBindings, LifecycleLedger, TaskLifecycle } from "./acp-task-lifecycle.types.ts";
-import type { TranscriptOwner } from "./acp-transcript.policy.ts";
+import type { QueueOperationInput, TranscriptOwner } from "./acp-transcript.policy.ts";
 
 /*
  * The turn drawer's shapes (`acp-turn.service.ts`): its edges, the state its services share, and a queue operation it
@@ -119,12 +119,6 @@ interface DrawerState {
   lastThinkingBeatAt: number;
 }
 
-interface QueueOperationRecord {
-  readonly operation: "enqueue" | "dequeue" | "remove";
-  readonly commandUuid: string | undefined;
-  readonly content: string | undefined;
-  readonly reason: string | undefined;
-  readonly origin?: JsonRecord | undefined;
-}
+type QueueOperationRecord = Omit<QueueOperationInput, "sessionId" | "timestamp">;
 
 export type { DrawerState, QueueOperationRecord, SubagentStopWaiter, TurnDrawerDeps };

@@ -1,12 +1,6 @@
 import { expect, setDefaultTimeout, test } from "bun:test";
 import { TEST_TIMEOUT_MS } from "../test-timeout.ts";
-import {
-  astGrepFindings,
-  expectedLinesOf,
-  linesReportedBy,
-  type SourceLine,
-  sourceOf,
-} from "./_check-rules-tree.ts";
+import { ruleScope, type SourceLine } from "./_check-rules-tree.ts";
 
 setDefaultTimeout(TEST_TIMEOUT_MS);
 
@@ -39,16 +33,11 @@ const CASES: readonly SourceLine[] = [
 ];
 
 test("home literals are refused in shared scenes, not the callers of those scenes", async () => {
-  const sample = sourceOf(CASES);
-  const covered = [DAEMON_SCENE, WEB_SCENE, TEST_ROOT];
-  const excluded = [OTHER_RIG, INTEGRATION];
-  const findings = await astGrepFindings(
-    Object.fromEntries([...covered, ...excluded].map((file) => [file, sample])),
-  );
-  for (const file of covered) {
-    expect(linesReportedBy(findings, { ruleId: RULE, file }), file).toEqual(expectedLinesOf(CASES));
-  }
-  for (const file of excluded) {
-    expect(linesReportedBy(findings, { ruleId: RULE, file }), file).toEqual([]);
-  }
+  const { reported, expected } = await ruleScope({
+    ruleId: RULE,
+    cases: CASES,
+    covered: [DAEMON_SCENE, WEB_SCENE, TEST_ROOT],
+    left: [OTHER_RIG, INTEGRATION],
+  });
+  expect(reported).toEqual(expected);
 });

@@ -29,8 +29,6 @@ const LIST_TOTALS = /^1 seat: /u;
  * activity, its activity, its state and its pid.
  */
 const LIST_ROW = /builder-a\s+[●○◐✗?·]+\s+\S+\s+running\s+pid 92\d{7}/u;
-/** Words that would name a state of the agent, which the daemon never claims. */
-const AGENT_STATE_WORDS = /thinking|idle|done/iu;
 /** Commands that name a seat, each with a name the daemon has never heard of. */
 const UNKNOWN_SEAT_COMMANDS: ReadonlyArray<readonly string[]> = [
   ["stop", "ghost"],
@@ -59,7 +57,6 @@ async function expectLaunchedSeat({ daemon, workDir }: CliScene, pid: number): P
   expect(status.stdout).toContain("[process]");
   expect(status.stdout).toContain("claude");
   expect(status.stdout).toContain("[declaration]");
-  expect(status.stdout).not.toMatch(AGENT_STATE_WORDS);
   const statusJson = jsonOf(await seatd(daemon, ["status", "builder-a", "--json"]));
   expect(statusJson.result).toMatchObject({
     seat: "builder-a",

@@ -1,5 +1,4 @@
 import type { CoreFact, Fields } from "@seatd/protocol/pipe-interfaces.types";
-import { isObject } from "@seatd/protocol/pipe-interfaces-catalog";
 import { framedWire, wireObject } from "./translator-wire.policy.ts";
 
 const ACP_PROTOCOL_VERSION = 1;
@@ -28,19 +27,6 @@ function jsonRpcNotification(method: string, params: Fields): string {
 
 function jsonRpcRequest(id: RpcId, method: string, options: { readonly params: Fields }): string {
   return framedWire({ jsonrpc: "2.0", id, method, params: options.params });
-}
-
-function extractAcpPromptText(params: Fields): string {
-  if (!Array.isArray(params.prompt)) {
-    return "";
-  }
-  const parts: string[] = [];
-  for (const block of params.prompt) {
-    if (isObject(block) && block.type === "text" && typeof block.text === "string") {
-      parts.push(block.text);
-    }
-  }
-  return parts.join("");
 }
 
 function sessionUpdateFrame(sessionId: string, update: Fields): string {
@@ -145,11 +131,8 @@ export {
   acpConfigOptionsOf,
   agentMessageChunkFrame,
   elicitationRpcFrame,
-  extractAcpPromptText,
   isRpcId,
   jsonRpcError,
-  jsonRpcNotification,
-  jsonRpcRequest,
   jsonRpcResult,
   METHOD_NOT_FOUND_CODE,
   requestPermissionRpcFrame,

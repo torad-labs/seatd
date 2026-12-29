@@ -9,7 +9,7 @@ function isAbsent(error: unknown): boolean {
 }
 
 /** Open regular files without blocking on a FIFO placed at the path. */
-export const READ_FLAGS: number = constants.O_RDONLY + constants.O_NONBLOCK;
+const READ_FLAGS: number = constants.O_RDONLY + constants.O_NONBLOCK;
 
 /** A span of a file's bytes: `from` is the first byte, `to` the one after the last. */
 export interface ByteRange {

@@ -1,7 +1,8 @@
 import { afterAll, expect, test } from "bun:test";
 import { askOf, ROSTER_RESULT } from "./_acp-fake-connection.ts";
+import { endOwned } from "./_acp-owned-processes.ts";
 import { peerMessage, receivePeerReceipt, sendPeerLines } from "./_acp-peer-scene.ts";
-import { type SceneOptions, startPeerSession, TURN_END } from "./_acp-peer-session-scene.ts";
+import { startPeerSession, TURN_END } from "./_acp-peer-session-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { AgentAnswer, JsonRecord } from "./acp.types.ts";
 import { wireObject } from "./acp-json.policy.ts";
@@ -17,21 +18,9 @@ const LONG_TEST_MS = 30_000;
 /** More messages than the receipts the pipe writes at once (128): a burst that waits must still be answered. */
 const BURST = 130;
 
-const roots: string[] = [];
-afterAll(async () => {
-  await Promise.all(roots.map((root) => Bun.$`rm -rf ${root}`.quiet()));
-});
+afterAll(endOwned);
 
 type World = Awaited<ReturnType<typeof startPeerSession>>;
-
-function startSession(options: SceneOptions = {}): Promise<World> {
-  return startPeerSession(process.pid, {
-    ...options,
-    trackRoot: (root: string): void => {
-      roots.push(root);
-    },
-  });
-}
 
 function promptTexts(world: World): readonly string[] {
   return world.agy.calls
@@ -61,7 +50,7 @@ test(
   "a peer message sent while agy is still starting waits for it, then starts a turn and is reported delivered",
   async () => {
     const open = Promise.withResolvers<AgentAnswer>();
-    const world = await startSession({ open: open.promise });
+    const world = await startPeerSession(process.pid, { open: open.promise });
     const sender = await receivePeerReceipt(world.root);
     try {
       await sendPeerLines(world.socketPath, [
@@ -99,7 +88,7 @@ test(
   "peer messages sent while a permission card is open wait for it to close, then reach agy once each, in order",
   async () => {
     const firstPrompt = Promise.withResolvers<AgentAnswer>();
-    const world = await startSession({ firstPrompt: firstPrompt.promise });
+    const world = await startPeerSession(process.pid, { firstPrompt: firstPrompt.promise });
     const sender = await receivePeerReceipt(world.root);
     try {
       world.stdin.push({
@@ -149,7 +138,7 @@ test(
   "a burst of peer messages larger than the receipt bound waits for agy to start, and each sender is told delivered",
   async () => {
     const open = Promise.withResolvers<AgentAnswer>();
-    const world = await startSession({ open: open.promise });
+    const world = await startPeerSession(process.pid, { open: open.promise });
     const sender = await receivePeerReceipt(world.root);
     try {
       const ids = Array.from({ length: BURST }, (_unused, index) => `burst-${index}`);

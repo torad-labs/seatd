@@ -1,9 +1,10 @@
 import { afterAll, expect, test } from "bun:test";
+import { createMemoryLogger } from "@seatd/host/logger.memory";
 import { createDeliveryRepositorySqlite } from "#adapters/sqlite/delivery.sqlite.ts";
 import { openSeatdDatabase } from "#adapters/sqlite/seatd-database.ts";
 import { createTurnInboxRepositorySqlite } from "#adapters/sqlite/turn-inbox.sqlite.ts";
 import { breakableInbox, message, queueWorld } from "#features/messaging/_turn-queue-world.ts";
-import { createMemoryLogger } from "#kernel/logger.memory.ts";
+import { seatNamed } from "#kernel/_seat-names.ts";
 import {
   type DaemonConnection,
   fillDisk,
@@ -11,7 +12,7 @@ import {
   newSeatdFile,
   openDaemonConnection,
 } from "./_seatd-file.ts";
-import { createMessagingWorld, seatName } from "./server-world/_messaging-world.ts";
+import { createMessagingWorld } from "./server-world/_messaging-world.ts";
 
 /*
  * Messages over `seatd.db` on disk when the disk refuses the write that keeps them: a full disk (SQLITE_FULL) or
@@ -21,7 +22,7 @@ import { createMessagingWorld, seatName } from "./server-world/_messaging-world.
  * or the real turn queue, wired as the root wires them.
  */
 
-const builderA = seatName("builder-a");
+const builderA = seatNamed("builder-a");
 /** How many times the long message says its sentence: about 15 KiB, several of SQLite's 4 KiB pages. */
 const LONG_REPEATS = 400;
 /** Words long enough that keeping them takes pages the full disk does not have. */
@@ -46,13 +47,13 @@ function afterRestart(path: string): { outbox: number; inbox: string | undefined
 for (const { fault, request, reason, block } of [
   {
     fault: "a full disk",
-    request: { recipient: "builder-a", text: LONG_WORDS },
+    request: { recipient: builderA, sender: "host", text: LONG_WORDS },
     reason: "database or disk is full",
     block: (seatd: DaemonConnection): Disposable => fillDisk(seatd),
   },
   {
     fault: "a held write lock",
-    request: { recipient: "builder-a", text: SHORT_WORDS, idempotencyKey: "retry-me" },
+    request: { recipient: builderA, sender: "host", text: SHORT_WORDS, idempotencyKey: "retry-me" },
     reason: "database is locked",
     block: (_seatd: DaemonConnection, path: string): Disposable => holdWriteLock(path),
   },

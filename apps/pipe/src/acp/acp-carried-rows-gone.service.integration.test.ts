@@ -6,6 +6,7 @@ import {
   lose,
   lostWithCommand,
   reopened,
+  SETTLE_MS,
   saidOf,
 } from "./_acp-carried-rows-scene.ts";
 import { isProcessRunning } from "./_acp-launch-witness-scene.ts";
@@ -28,8 +29,6 @@ const OPEN_TO_OTHERS = "644";
 const OWNER_ONLY = "600";
 
 const NOT_REPORTED = "No longer running; its outcome was not reported.";
-/** Long enough for a signal that was sent to have ended the shell. */
-const SETTLE_MS = 300;
 
 test(
   "after agy is lost, a command that ended with nobody to report it says so once and is listed no longer: it is told no terminal status",

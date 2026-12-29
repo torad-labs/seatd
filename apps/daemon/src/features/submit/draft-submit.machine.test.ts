@@ -4,6 +4,7 @@ import {
   DRAFT,
   deadline,
   ENTER,
+  ended,
   entering,
   idle,
   idOf,
@@ -19,19 +20,15 @@ import {
   WAIT_MS,
 } from "./_draft-submit-machine-rows.ts";
 import { transitionDraftSubmit } from "./draft-submit.machine.ts";
-import type { DraftSubmitInput, DraftSubmitMachineOutcome, DraftSubmitState } from "./draft-submit.types.ts";
+import type { DraftSubmitInput, DraftSubmitState } from "./draft-submit.types.ts";
 import { INPUT_UNAVAILABLE } from "./input-line.policy.ts";
 
 /*
- * The draft-submit machine's transition table, row by row (06-state-machines.md). A look alone never presses a key.
+ * The draft-submit machine's transition table, row by row. A look alone never presses a key.
  * A press looks at the frame once and presses Enter only when that frame showed the box drawn, holding the very text
  * the caller saw (the same id), with no dialog; after that it only watches. The sweep that no row presses Enter twice
  * is in draft-submit-enter.machine.test.ts.
  */
-
-function ended(outcome: DraftSubmitMachineOutcome): Pick<Row, "to" | "effects"> {
-  return { to: { kind: "ended", outcome }, effects: [{ kind: "finish", outcome }] };
-}
 
 function rejectedIn(state: DraftSubmitState, event: DraftSubmitInput): Pick<Row, "to" | "effects"> {
   return { to: state, effects: [{ kind: "rejected", event: event.kind, state: state.kind }] };
@@ -241,7 +238,7 @@ const afterEnterRows: readonly Row[] = [
   },
 ];
 
-describe("the draft-submit machine's table (06-state-machines.md)", () => {
+describe("the draft-submit machine's table", () => {
   for (const row of [...startRows, ...lookOnlyRows, ...pressingRows, ...afterEnterRows]) {
     test(`${row.name}`, () => {
       expect(transitionDraftSubmit(row.from, row.event)).toEqual({ state: row.to, effects: row.effects });

@@ -1,8 +1,7 @@
+import { parseSignalSubscription } from "@seatd/signals";
 import { MemorySignalStore } from "@seatd/signals/memory";
-import { parseSignalSubscription } from "@seatd/signals/rules";
 import { SignalSubscriber } from "@seatd/signals/subscriber";
 import type {
-  AllocationPage,
   IngestResult,
   Rule,
   SignalChange,
@@ -33,7 +32,6 @@ interface ViewProjectorOptions {
   readonly run: string;
   readonly revision?: number;
   readonly store?: SignalStore;
-  readonly pageLimit?: number;
 }
 
 function toSignalRule(rule: LabelRule): SignalRule | Rule {
@@ -73,26 +71,6 @@ function toSignalSubscription(
   });
 }
 
-function partitionChanges(page: AllocationPage): {
-  readonly labels: readonly Extract<SignalChange, { readonly kind: "label" }>[];
-  readonly allocations: readonly Extract<SignalChange, { readonly kind: "allocation" }>[];
-  readonly exclusions: readonly Extract<SignalChange, { readonly kind: "exclusion" }>[];
-} {
-  const labelRows: Extract<SignalChange, { readonly kind: "label" }>[] = [];
-  const allocationRows: Extract<SignalChange, { readonly kind: "allocation" }>[] = [];
-  const exclusionRows: Extract<SignalChange, { readonly kind: "exclusion" }>[] = [];
-  for (const change of page.changes) {
-    if (change.kind === "label") {
-      labelRows.push(change);
-    } else if (change.kind === "allocation") {
-      allocationRows.push(change);
-    } else {
-      exclusionRows.push(change);
-    }
-  }
-  return { labels: labelRows, allocations: allocationRows, exclusions: exclusionRows };
-}
-
 /**
  * Pure Layer-2 subscriber projecting post-commit tap deltas into Gym label/credit views
  * without adding any Gym or RL table to workflows.sqlite.
@@ -110,12 +88,7 @@ class GymViewProjector {
       subscriber: subscription.subscriber,
       revision: subscription.revision,
     };
-    const store = options.store ?? new MemorySignalStore();
-    if (options.pageLimit === undefined) {
-      this.subscriber = new SignalSubscriber(source, store);
-    } else {
-      this.subscriber = new SignalSubscriber(source, store, { pageLimit: options.pageLimit });
-    }
+    this.subscriber = new SignalSubscriber(source, options.store ?? new MemorySignalStore());
     this.subscriber.register(subscription);
   }
 
@@ -123,11 +96,8 @@ class GymViewProjector {
     return await this.subscriber.syncOnce(this.address);
   }
 
-  async catchUp(maxPages?: number): Promise<IngestResult> {
-    if (maxPages === undefined) {
-      return await this.subscriber.catchUp(this.address);
-    }
-    return await this.subscriber.catchUp(this.address, { maxPages });
+  async catchUp(): Promise<IngestResult> {
+    return await this.subscriber.catchUp(this.address);
   }
 
   snapshot(options?: { readonly after?: number; readonly limit?: number }): GymViewSnapshot {
@@ -136,14 +106,15 @@ class GymViewProjector {
       after: options?.after ?? 0,
       limit: options?.limit ?? DEFAULT_LIMIT,
     });
-    const partitioned = partitionChanges(page);
     return {
       view: this.viewSpec.name,
       purpose: this.viewSpec.purpose,
       isReady: page.isReady,
       through: page.through,
       head: page.head,
-      ...partitioned,
+      labels: page.changes.filter((change) => change.kind === "label"),
+      allocations: page.changes.filter((change) => change.kind === "allocation"),
+      exclusions: page.changes.filter((change) => change.kind === "exclusion"),
       gaps: page.gaps,
     };
   }

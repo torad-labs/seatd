@@ -5,8 +5,8 @@ import { quietSessionArb } from "./_acp-session-quiet-ops.ts";
 
 /*
  * Shared property harness for the watched (`acp-session-model-quiet.service.test.ts`) and unwatched
- * (`acp-session-model-quiet-unwatched.service.test.ts`) quiet-session suites so CI shards can run both 5,000-ordering
- * properties across separate workers without altering draws, replay flags, or deadlines.
+ * (`acp-session-model-quiet-unwatched.service.test.ts`) quiet-session suites, which are two so CI shards can run
+ * both 5,000-ordering properties across separate workers.
  */
 
 const QUIET_MAX_OPS = 30;

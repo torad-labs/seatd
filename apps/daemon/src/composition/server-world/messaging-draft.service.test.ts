@@ -1,14 +1,18 @@
 import { describe, expect, test } from "bun:test";
 import { builderA, frameHash, outboxOnDisk, pastes } from "./_messaging-outbox.ts";
-import { accepted, createMessagingWorld, cycleFailures, type MessagingWorld } from "./_messaging-world.ts";
+import {
+  AN_HOUR_MS,
+  accepted,
+  createMessagingWorld,
+  cycleFailures,
+  type MessagingWorld,
+} from "./_messaging-world.ts";
 
 // What the messaging service does over the real seat, screen and submit services when a seat's input holds text
 // at a row's turn: a draft someone is writing, or a message the program moved back. The row waits with nothing
 // typed for as long as the text stays, says what it waits for, and goes once the input is empty.
 
 const DRAFT = "a draft the operator left";
-/** Far longer than any wait of the daemon's own. */
-const AN_HOUR_MS = 3_600_000;
 
 /** What `deliveryStatus` says the message waits for. */
 function waitsFor(world: MessagingWorld, messageId: string): string | undefined {

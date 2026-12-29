@@ -1,5 +1,4 @@
 import { owning } from "./_acp-owned-processes.ts";
-import { PREFIX } from "./_acp-product-build-folder.adapter.ts";
 import { type Ending, waitUntil } from "./_acp-wait.ts";
 
 /*
@@ -17,12 +16,6 @@ interface Claimer {
   readonly folder: string;
   /** The helper that removes the folder: the one program the claimer started and keeps; none when it started none. */
   readonly helper: number | undefined;
-}
-
-interface Claimed {
-  readonly isInRoot: boolean;
-  readonly code: number;
-  readonly said: readonly string[];
 }
 
 /** The folder is claimed, said on a line, and the process then waits for its input to close. */
@@ -147,34 +140,6 @@ function removeMadeFolders(): void {
   }
 }
 
-/** The start of process `pid` as `ps` prints it in UTC and the C locale, the text a record before the name carried. */
-function startTextOf(pid: number): string {
-  const looked = Bun.spawnSync(["ps", "-o", "lstart=", "-p", String(pid)], {
-    env: {
-      ...Bun.env,
-      ...Object.fromEntries([
-        ["TZ", "UTC"],
-        ["LC_ALL", "C"],
-      ]),
-    },
-    stdout: "pipe",
-    stderr: "ignore",
-  });
-  return looked.stdout.toString().trim();
-}
-
-/** What a build made before the owner was put in the name did, as far as the sweep of today must still serve it. */
-function oldClaimsIn(root: string): string {
-  return `
-const folder = ${JSON.stringify(`${root}/${PREFIX}`)} + crypto.randomUUID();
-Bun.spawnSync(["/bin/mkdir", "-m", "700", folder]);
-const looked = Bun.spawnSync(["ps", "-o", "lstart=", "-p", String(process.pid)], { env: { ...Bun.env, TZ: "UTC", LC_ALL: "C" }, stdout: "pipe" });
-await Bun.write(folder + "/owner", process.pid + " " + looked.stdout.toString().trim());
-console.log(folder);
-for await (const ignored of Bun.stdin.stream()) {}
-`;
-}
-
 /** A process that claims in `root` and waits to be killed, as a test kills it at a moment of its own. */
 function claimsAndWaits(root: string): string {
   return `
@@ -184,40 +149,11 @@ await new Promise(() => {});
 `;
 }
 
-/** The sweep of a build made before the owner was put in the name: it removes a folder whose record names a gone owner. */
-function oldSweepsIn(root: string): string {
-  return `
-const found = new Bun.Glob(${JSON.stringify(`${PREFIX}*`)}).scanSync({ cwd: ${JSON.stringify(root)}, onlyFiles: false, absolute: true });
-for (const folder of found) {
-  let record;
-  try { record = await Bun.file(folder + "/owner").text(); } catch { continue; }
-  const owner = /^(\\d+) (.+)$/.exec(record.trim());
-  if (owner === null) continue;
-  const looked = Bun.spawnSync(["ps", "-o", "lstart=", "-p", owner[1]], { env: { ...Bun.env, TZ: "UTC", LC_ALL: "C" }, stdout: "pipe", stderr: "ignore" });
-  const value = looked.stdout.toString().trim();
-  if ((looked.exitCode === 1 && value === "") || (looked.exitCode === 0 && value !== owner[2])) {
-    Bun.spawnSync(["rm", "-rf", "--", folder]);
-  }
-}
-`;
-}
-
 /** A folder at `path` that goes when the file ends, as the build folders of an earlier process are left. */
 async function madeAt(path: string): Promise<string> {
   await Bun.$`mkdir -p ${path}`.quiet();
   made.push(path);
   return path;
-}
-
-/** A process that claims a folder the way a build did before the owner was put in the name, and waits to be stopped. */
-async function oldClaimer(root: string): Promise<Claimer> {
-  const child = run(oldClaimsIn(root));
-  return { process: child, folder: await firstLine(child.stdout), helper: undefined };
-}
-
-/** A sweep as a build made before the owner was put in the name makes it, and how it ended. */
-async function oldSweep(root: string): Promise<number> {
-  return await run(oldSweepsIn(root)).exited;
 }
 
 /** A folder holding only the named programs, as a `PATH` that lacks every other. */
@@ -233,56 +169,19 @@ async function pathWith(...programs: readonly string[]): Promise<string> {
   return bin;
 }
 
-/** What a claimer that has ended said on stderr, and how it ended. */
-async function endedWith(root: string, claimed: Claimer): Promise<Claimed> {
-  claimed.process.stdin.end();
-  const [text, code] = await Promise.all([
-    new Response(claimed.process.stderr).text(),
-    claimed.process.exited,
-  ]);
-  return {
-    isInRoot: claimed.folder.startsWith(`${root}/${PREFIX}`),
-    code,
-    said: text.split("\n").filter((line) => line.length > 0),
-  };
-}
-
-/** One claim made in `root` by a process started with `path` for its `PATH`, and the lines it said on stderr. */
-async function claimedWith(root: string, path: string): Promise<Claimed> {
-  return await endedWith(root, await claimer(root, Object.fromEntries([["PATH", path]])));
-}
-
-/** Runs `claim` with a root and a `PATH` folder of its own, which go when the file ends. */
-async function inTrouble(
-  programs: readonly string[],
-  claim: (root: string, path: string) => Promise<void>,
-): Promise<void> {
-  await claim(await madeFolder(), await pathWith(...programs));
-}
-
-export type { Claimed, Claimer };
 export {
   ADAPTER,
-  claimedWith,
   claimer,
   claimsAndWaits,
-  endedWith,
   endingOfHelpers,
   exists,
-  firstLine,
-  hasEnded,
   helpersOf,
-  inTrouble,
   madeAt,
   madeFolder,
-  oldClaimer,
-  oldClaimsIn,
-  oldSweep,
   pathWith,
   RUNTIME,
   removalEnding,
   removeMadeFolders,
   run,
-  startTextOf,
   stopped,
 };

@@ -1,7 +1,6 @@
 import { expect, test } from "bun:test";
 import type { PlainDaemon } from "../../daemon/e2e/_plain-daemon.ts";
 import { readFrames } from "../src/adapters/host-files/program-files.adapter.ts";
-import { Broker } from "../src/adapters/sqlite/broker.sqlite.ts";
 import { Endpoints } from "../src/adapters/sqlite/endpoints.sqlite.ts";
 import { WorkflowStore } from "../src/adapters/sqlite/workflows.sqlite.ts";
 import { ECHO } from "../src/run/_guest.ts";
@@ -16,11 +15,13 @@ const CONFINED_VERSION = 2;
 
 type Answer = { ok: true; reply?: { cut?: Cut } } | { ok: false; reply?: { cut?: Cut }; message: string };
 
-function state(broker: Broker, id: string): unknown {
-  const status = broker.status(id);
-  if (status !== null && typeof status === "object" && "state" in status) {
-    return status.state;
-  }
+function claim(store: WorkflowStore, id: string): { receipt: string | null; revoked: number } | null {
+  return store.db
+    .query<{ receipt: string | null; revoked: number }, [string]>(
+      `SELECT receipt,EXISTS(SELECT 1 FROM broker_revocations r WHERE r.launch_key=o.launch_key) AS revoked
+       FROM broker_operations o WHERE run=?`,
+    )
+    .get(id);
 }
 
 async function diagnostic(daemon: PlainDaemon, id: string, result: unknown): Promise<never> {
@@ -126,7 +127,6 @@ test(
     const { root } = daemon.place;
     using _writer = writer(root);
     using store = new WorkflowStore(`${root}/workflows.sqlite`);
-    const broker = new Broker(store.db);
     const start = submission(ECHO, "pinned");
     const other = submission(PROBE, "pinned");
     expect(await send(daemon, { ...start, id: "mismatch", objective: other.objective })).toMatchObject({
@@ -147,8 +147,8 @@ test(
         return diagnostic(daemon, id, result);
       }
       const launch = await command(root, { op: "inspect", launchKey: row.key });
-      const grant = state(broker, id);
-      if (!(grant === "pending" || grant === "revoked")) {
+      const grant = claim(store, id);
+      if (grant !== null) {
         throw new Error(JSON.stringify({ result, launch, grant }));
       }
       expect(result.ok && !result.reply?.cut).toBe(false);
@@ -160,12 +160,7 @@ test(
   TIMEOUT_MS,
 );
 
-async function claimed(
-  daemon: PlainDaemon,
-  broker: Broker,
-  id: string,
-  pending: Promise<unknown>,
-): Promise<void> {
+async function claimed(daemon: PlainDaemon, id: string, pending: Promise<unknown>): Promise<void> {
   const controller = new AbortController();
   const { root } = daemon.place;
   const budget = { ...limit(), signal: controller.signal };
@@ -183,7 +178,7 @@ async function claimed(
       const frames = await readFrames(launch.directory, 0);
       if (
         frames.some(({ frame }) => frame.kind === "fact" && frame.fact === "claimed") &&
-        state(broker, id) === "claimed"
+        claim(store, id)?.receipt === null
       ) {
         return true;
       }
@@ -209,11 +204,10 @@ test(
     const start = { id, ...submission(SPIN, "data") };
     const cancelled = { phase: "closed", invalidated: "cancelled" };
     using store = new WorkflowStore(`${root}/workflows.sqlite`);
-    const broker = new Broker(store.db);
     {
       using _writer = writer(root);
       const pending = send(daemon, start);
-      await claimed(daemon, broker, id, pending);
+      await claimed(daemon, id, pending);
       expect(await send(daemon, { id, action: "cancel" })).toMatchObject({
         ok: true,
         reply: { cut: cancelled },
@@ -228,7 +222,7 @@ test(
     expect(launch.status).toBe("settled");
     using _writer = writer(root);
     expect(await send(daemon, start)).toMatchObject({ ok: true, reply: { cut: cancelled } });
-    expect(broker.status(id)).toMatchObject({ state: "quarantined", revoked: 1 });
+    expect(claim(store, id)).toEqual({ receipt: null, revoked: 1 });
     const shown = await send(daemon, { id, action: "show" });
     expect(shown).toMatchObject({ ok: true, reply: { cut: cancelled } });
     expect(shown).not.toHaveProperty("reply.artifact");

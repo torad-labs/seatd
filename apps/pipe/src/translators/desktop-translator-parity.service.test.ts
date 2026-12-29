@@ -1,15 +1,7 @@
 import { expect, test } from "bun:test";
 import { controlLine } from "../acp/_acp-fake.ts";
 import { updateOf } from "../acp/_acp-fake-connection.ts";
-import {
-  askPermission,
-  barrier,
-  callTool,
-  END_TURN,
-  readStep,
-  say,
-  think,
-} from "../acp/_acp-interaction-scene.ts";
+import { barrier, callTool, END_TURN, readStep, say, think } from "../acp/_acp-interaction-scene.ts";
 import { waitUntil } from "../acp/_acp-wait.ts";
 import type { JsonRecord } from "../acp/acp.types.ts";
 import { recordField, stringField } from "../acp/acp-json.policy.ts";
@@ -24,8 +16,6 @@ import { ended, FIRST, MODEL, message, SECOND, started, stopRunningTurn } from "
  * them. Neither missing lines nor changes to the fields of a reply are expected. What `agy` is told must also agree.
  */
 
-/** The call `agy` asks about, by its own id. */
-const PERMISSION = "call-2";
 const IN_CONTEXT = 5200;
 
 /** Desktop asks each in turn, once the one before it is answered. */
@@ -56,26 +46,6 @@ test("both routes join thinking, repeated progress and parallel reads to their o
     ).toEqual([]);
   });
   expect(await checkLostCall()).toEqual([]);
-  expect(told.translator).toEqual(told.bridge);
-  expect(fields).toEqual([]);
-  expect(gaps).toEqual([]);
-});
-
-test("a call Desktop approves as it was shown", async () => {
-  const { gaps, fields, told } = await compared(async (route) => {
-    const [agy] = route.scene.agys;
-    await started(route, "Write it");
-    askPermission(agy, PERMISSION);
-    await waitUntil(() => route.shown.some((line) => line.type === "control_request"), "the card");
-    const card = route.shown.find((line) => line.type === "control_request") ?? {};
-    const input = recordField(recordField(card, "request"), "input") ?? {};
-    const id = Object.fromEntries([["request_id", stringField(card, "request_id") ?? ""]]);
-    const response = { subtype: "success", ...id, response: { behavior: "allow", updatedInput: input } };
-    await route.say({ type: "control_response", response });
-    await waitUntil(() => agy?.replies.some((reply) => reply.id === PERMISSION) === true, "agy was answered");
-    route.scene.prompts[0]?.resolve(END_TURN);
-    await ended(route);
-  });
   expect(told.translator).toEqual(told.bridge);
   expect(fields).toEqual([]);
   expect(gaps).toEqual([]);

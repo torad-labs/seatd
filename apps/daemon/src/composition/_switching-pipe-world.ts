@@ -10,9 +10,9 @@ import { CALLER_PID, type Planned, SEAT, settle, started } from "./_pipe-seat-wo
 import { createSeatWorld, exitsHeard, type SeatWorld } from "./_seat-world.ts";
 
 /*
- * A pipe seat `desk-1` whose launcher switches its program (docs/architecture.md section 2.1), over a host in memory: it says
- * so, ends the program, starts the next one in a scope of the same name and says which process that is. The launcher is
- * no part of the seat, so it goes on whatever the daemon does with the seat meanwhile.
+ * A pipe seat `desk-1` whose launcher switches its program (docs/architecture.md), over a host in memory: it says so,
+ * ends the program, starts the next one in a scope of the same name and says which process that is. The launcher is no
+ * part of the seat, so it goes on whatever the daemon does with the seat meanwhile.
  */
 
 /** The program a switch starts, and the one the launcher goes back to when that one ends before it took the switch. */

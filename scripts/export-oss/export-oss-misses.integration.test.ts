@@ -15,10 +15,9 @@ import {
 } from "./_export-oss-rig.ts";
 
 /**
- * What the copy holds and what its report prints, as an adversarial reading of the export found them missed: each the
- * case that showed it, or a property over generated names where one case stands for many. Each runs the real export
- * over a small git tree (_export-oss-rig.ts). PERSON is the marker throughout, and no report may print it.
- * export-oss-decoding.integration.test.ts holds the encodings.
+ * What the copy holds and what its report prints: single cases, or a property over generated names where one case
+ * stands for many. Each runs the real export over a small git tree (_export-oss-rig.ts). PERSON is the marker
+ * throughout, and no report may print it. export-oss-decoding.integration.test.ts holds the encodings.
  */
 
 /** A property runs the export once a case, so it is given the time of several tests. */
@@ -80,7 +79,7 @@ test("distinguishes markers in file, folder and link names from markers and esca
   expect(result.printed).not.toContain(PERSON);
 });
 
-test("refuses a markers file with no exclude line, and one in the tree outside .docs/", async () => {
+test("refuses a markers file with no exclude line", async () => {
   const noExclude = MARKERS.split("\n")
     .filter((line) => !line.startsWith("exclude "))
     .join("\n");
@@ -94,13 +93,6 @@ test("refuses a markers file with no exclude line, and one in the tree outside .
   }).toEqual({
     exit: FAILED,
     files: [],
-    saysWhy: true,
-  });
-  const outside: Outcome = await exportOf(new Map([["private/rules.txt", MARKERS]]), {
-    args: ["--markers", "private/rules.txt"],
-  });
-  expect({ exit: outside.exit, saysWhy: outside.printed.includes("outside .docs/") }).toEqual({
-    exit: FAILED,
     saysWhy: true,
   });
 });

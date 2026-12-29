@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import type { AdapterFact } from "@seatd/protocol/pipe-interfaces.types";
 import { claudeStreamAdapter } from "../drivers/claude-stream-adapter.service.ts";
-import { createFleetMeterConsumer } from "./fleet-meter.service.ts";
+import { FleetMeter } from "./fleet-meter.service.ts";
 import { SeatMeter } from "./seat-meter.service.ts";
 
 const STEP_MS = 10;
@@ -52,17 +52,21 @@ async function said(generation: number): Promise<readonly AdapterFact[]> {
   return (await driver.receive({ generation, chunk })).facts;
 }
 
-test("one account adds up to what the fleet meter counts for it, over a replacement too", async () => {
-  const owner = { attemptId: "seat", owner: "seat" };
+test("one account adds up to what the fleet meter bills, over a replacement too", async () => {
   const { catalog } = claudeStreamAdapter("owner");
-  const fleet = createFleetMeterConsumer({ catalog, initialOwner: owner });
+  const fleet = new FleetMeter(catalog);
+  const billed = (measurement: "tokens" | "spend"): number =>
+    fleet
+      .snapshot()
+      .records.filter((record) => record.measurement === measurement)
+      .reduce((total, record) => total + record.delta, 0);
   const seat = new SeatMeter(catalog);
   let at = 0;
   for (const fact of [...(await said(1)), ...(await said(2))]) {
     at += STEP_MS;
-    fleet.consumeFact(fact, at);
+    fleet.consumeFact(fact);
     seat.consumeFact(fact, at);
-    expect(fleet.snapshot(at).attempts.seat, fact.id).toEqual(seat.totals(at));
+    expect(seat.totals(at), fact.id).toMatchObject({ tokens: billed("tokens"), spendUsd: billed("spend") });
   }
   expect(seat.totals(at)).toMatchObject({
     turnsEnded: TURNS * 2,

@@ -1,11 +1,12 @@
 import { afterEach, expect, test } from "@seatd/host/_seated-tests";
+import { absolute } from "#kernel/_seat-names.ts";
 import { awaitValue } from "./_awaits.ts";
 import { createCleanups } from "./_cleanups.ts";
 import { LONG_TEST_TIMEOUT_MS } from "./_cli.ts";
-import { type BootedDaemon, unwrap } from "./_harness.ts";
+import type { BootedDaemon } from "./_harness.ts";
 import { type Answer, connectInbox, type InboxSocket, untilReceipt } from "./_inbox-socket.ts";
-import { absolute, memoryHolder, memoryHolderRig } from "./_memory-holder-rig.ts";
-import { desktopSession, linesRead, startDesktopTurn } from "./_pipe-desktop.ts";
+import { memoryHolder, memoryHolderRig } from "./_memory-holder-rig.ts";
+import { desktopInbox, desktopSession, END_TURN, linesRead, startDesktopTurn } from "./_pipe-desktop.ts";
 
 /*
  * A person's message to a Claude Desktop Code session is held in the session's queue while a turn runs, and seatd
@@ -17,25 +18,14 @@ import { desktopSession, linesRead, startDesktopTurn } from "./_pipe-desktop.ts"
 const SESSION = "5e55a0f0-0000-4000-8000-000000000031";
 const WORDS = "Deploy once the tests pass, then tell me";
 const ID = "held-across-restart";
-const END_TURN = '{"type":"stand_in","do":"endTurn"}';
 const FINALS = ["entered", "settled", "uncertain", "unconfirmed", "cancelled", "refused"];
 
 const cleanups = createCleanups();
 afterEach(cleanups.runAll);
 const rig = memoryHolderRig(cleanups);
 
-/** The inbox path the pipe seat's `list` row shows, once the daemon's look has made the socket. */
-function inboxOf(daemon: BootedDaemon): Promise<string> {
-  return awaitValue(
-    daemon,
-    async (): Promise<string | undefined> =>
-      unwrap(await daemon.host.list()).seats.find((row) => row.seat === "desk" && row.isPipe)?.inbox,
-    { what: "the inbox of the pipe seat" },
-  );
-}
-
 async function connected(daemon: BootedDaemon): Promise<InboxSocket> {
-  const inbox = await connectInbox(await inboxOf(daemon));
+  const inbox = await connectInbox(await desktopInbox(daemon));
   cleanups.add(() => inbox.close());
   return inbox;
 }

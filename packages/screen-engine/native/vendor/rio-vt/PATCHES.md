@@ -54,6 +54,6 @@ or bounded:
   The answers say so, so a program prints its text form: `identify_terminal` leaves out `4` (sixel), and
   `graphics_attribute` (`CSI ? Pi ; Pa S`) answers every item with status 1, an item it does not have.
 - `src/performer/parser/mod.rs`: `OscBuffer` caps accumulation at `MAX_OSC_BYTES = 65_536`.
-- `src/performer/handler.rs`: APC accumulation (`apc_start`/`apc_put`/`apc_put_slice`/`apc_end`) is a no-op,
-  and `XtgettcapState::buffer` is capped at `MAX_XTGETTCAP_BYTES = 16_384`; `get_termcap_capability` knows no
-  `sixel`, `iterm2`, `TK` or `kitty`.
+- `src/performer/handler.rs`: the upstream `apc_start`, `apc_put`, `apc_put_slice` and `apc_end` of `Performer` are
+  deleted, so `Perform`'s empty defaults drop every APC payload; `XtgettcapState::buffer` is capped at
+  16,384 bytes; `get_termcap_capability` knows no `sixel`, `iterm2`, `TK` or `kitty`.

@@ -20,9 +20,7 @@ interface ExternalTaskRegistration {
   readonly taskId: string;
   /** A schedule owned by the launcher keeps its row when the connection changes. */
   readonly rowId?: string;
-  readonly taskType: TrackedTaskKind;
   readonly description: string;
-  readonly isBackgrounded: boolean;
   readonly command?: string | undefined;
   /** The ToolCard's task whose human description and command this task inherits, when one started it. */
   readonly originToolUseId?: string | undefined;
@@ -36,11 +34,8 @@ interface ExternalTaskRegistration {
 /** The card a backgrounded command came from; its description and command survive the card's own end. */
 function originOf(
   state: DrawerState,
-  originToolUseId: string | undefined,
+  originToolUseId: string,
 ): { readonly description: string; readonly command: string | undefined } | undefined {
-  if (originToolUseId === undefined) {
-    return undefined;
-  }
   const tracked = state.trackedTasks.get(originToolUseId);
   if (tracked === undefined) {
     return undefined;
@@ -80,14 +75,6 @@ function scheduleTextOf(description: string): { readonly description: string; re
   return { description: `${NATIVE_SCHEDULE_LABEL}: ${description}`, command: undefined };
 }
 
-/** Both a command and a workflow run are named in the same words, and the call says which the task is. */
-function taskTypeOf(task: ExternalTaskRegistration, record: TaskLifecycle): TrackedTaskKind {
-  if (record.kind === "workflow") {
-    return "local_workflow";
-  }
-  return task.taskType;
-}
-
 function registerTrackedTask(state: DrawerState, task: ExternalTaskRegistration): void {
   const isKnown = state.trackedTasks.has(task.taskId) || state.completedTools.has(task.taskId);
   if (isKnown && task.isOwnResult !== true) {
@@ -113,14 +100,18 @@ function registerTrackedTask(state: DrawerState, task: ExternalTaskRegistration)
     text = scheduleTextOf(text.description);
   }
   const { description, command } = text;
-  const taskType = taskTypeOf(task, record);
+  // Both a command and a workflow run are named in the same words, and the call says which the task is.
+  let taskType: TrackedTaskKind = "local_bash";
+  if (record.kind === "workflow") {
+    taskType = "local_workflow";
+  }
   const rowId = task.rowId ?? state.deps.newTaskRowId?.() ?? name;
   state.trackedTasks.set(name, {
     rowId,
     taskType,
     description,
     subagentType: undefined,
-    isBackgrounded: task.isBackgrounded,
+    isBackgrounded: true,
     command,
     isNativeSchedule,
     scheduleKind: record.scheduleKind,
@@ -136,12 +127,10 @@ function registerTrackedTask(state: DrawerState, task: ExternalTaskRegistration)
       taskType,
       description,
       subagentType: undefined,
-      isBackgrounded: task.isBackgrounded,
+      isBackgrounded: true,
     }),
   );
-  if (taskType === "local_agent" || task.isBackgrounded) {
-    emitBackgroundTasksSnapshot(state);
-  }
+  emitBackgroundTasksSnapshot(state);
   if (name !== task.taskId) {
     state.onOwnedBeside?.(name, record);
   }

@@ -34,8 +34,7 @@ interface ServerSubmits {
 
 /** What the gate reads and writes: the seats' live runs, and where each run's result and current work are kept. */
 interface SubmitGate {
-  /** Absent in a daemon that records no Done: its submit services are then the seats' own. */
-  readonly results: Pick<DoneRepository, "get" | "clearWork" | "restoreWork"> | undefined;
+  readonly results: Pick<DoneRepository, "get" | "clearWork" | "restoreWork">;
   readonly seats: Pick<ServerSeats, "liveRun" | "seatOf">;
 }
 
@@ -46,9 +45,6 @@ type TurnTaken =
 /** Refuses a closing run, or clears the current work of the seat's live run before an untagged turn is entered. */
 function takeTurn(gate: SubmitGate, name: SeatName): TurnTaken {
   const { results } = gate;
-  if (results === undefined) {
-    return { kind: "taken", cleared: undefined };
-  }
   const seat = gate.seats.seatOf(name);
   const episode = gate.seats.liveRun(seat);
   if (episode === undefined) {
@@ -67,7 +63,7 @@ function restoreIfLive(gate: SubmitGate, name: SeatName, cleared: ClearedWork | 
   if (gate.seats.liveRun(gate.seats.seatOf(name)) !== cleared.episode) {
     return;
   }
-  gate.results?.restoreWork(cleared);
+  gate.results.restoreWork(cleared);
 }
 
 function isUntypedSubmit(result: Result<SubmitReceipt, SubmitFailure>): boolean {

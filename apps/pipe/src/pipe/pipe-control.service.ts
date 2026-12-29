@@ -5,19 +5,14 @@ import type {
   PipeDesktopSetEffortCommand,
   PipeDesktopSetModelCommand,
 } from "@seatd/protocol/pipe-control-wire";
-import {
-  type LocalSwitchPorts,
-  PIPE_SET_MODEL_TIMEOUT_MS,
-  runPipeSetEffort,
-  runPipeSetModel,
-  runPipeStopTask,
-} from "./pipe-control-local.service.ts";
+import { runStopTask, STOP_TASK_TIMEOUT_MS, type StopTaskPorts } from "./pipe-control-stop-task.service.ts";
 import {
   type DesktopCall,
   type DesktopMcpChannel,
   desktopUnavailable,
   runDesktopCall,
 } from "./pipe-desktop-control.service.ts";
+import type { OpenTurnWatch } from "./pipe-open-turn.service.ts";
 import type { QuestionTracker } from "./pipe-questions.service.ts";
 import type { Relay } from "./pipe-relay.types.ts";
 import { pickerFormOf } from "./pipe-start-model.policy.ts";
@@ -28,8 +23,8 @@ import { type PipeTimer, SYSTEM_TIMER } from "./pipe-timer.service.ts";
  * - `desktopSetModel` and `desktopSetEffort`: call Claude Desktop's `ccd_session_mgmt` tools over this seat's
  *   upstream MCP channel (`pipe-desktop-control.service.ts`), so Desktop keeps the change; this works whether the
  *   seat runs native Claude, `--agy` Gemini, or Codex.
- * - `pipeSetModel` and `pipeSetEffort`: change it in `seatd-pipe` alone (`pipe-control-local.service.ts`).
- * - `stopTask`: asks the program to stop one background task, as Desktop's own Stop on it does.
+ * - `stopTask`: asks the program to stop one background task, as Desktop's own Stop on it does
+ *   (`pipe-control-stop-task.service.ts`).
  * - `answerQuestion`: delegates to `QuestionTracker`.
  */
 
@@ -41,12 +36,15 @@ interface PipeControlRunner {
   stop(): void;
 }
 
-interface PipeControlOptions extends LocalSwitchPorts {
+interface PipeControlOptions extends StopTaskPorts {
   readonly relay?: Pick<Relay, "insertControl" | "isOpen" | "hasFirstLine" | "waitForFirstLine"> | undefined;
   readonly desktopMcp?: DesktopMcpChannel | undefined;
+  readonly openTurn?: Pick<OpenTurnWatch, "hasQueuedMessages"> | undefined;
+  /** What a model change held in the launcher waits for, in words; undefined while none is held. */
+  heldChange?(): string | undefined;
   readonly questions?: Pick<QuestionTracker, "answer"> | undefined;
   readonly desktopTimeoutMs?: number | undefined;
-  readonly pipeTimeoutMs?: number | undefined;
+  readonly stopTaskTimeoutMs?: number | undefined;
   readonly timer?: PipeTimer | undefined;
   uuid?(): string;
 }
@@ -55,7 +53,7 @@ interface RunnerState {
   readonly options: PipeControlOptions;
   uuid(): string;
   readonly desktopTimeoutMs: number;
-  readonly pipeTimeoutMs: number;
+  readonly stopTaskTimeoutMs: number;
   readonly timer: PipeTimer;
   readonly activeTimers: Set<() => void>;
   readonly stopWaiters: Set<() => void>;
@@ -118,14 +116,16 @@ function executeCommand(state: RunnerState, command: PipeControlCommand): Promis
   if (command.kind === "desktopSetEffort") {
     return runDesktopCall(state, desktopSetEffortCall(command));
   }
-  if (command.kind === "pipeSetModel") {
-    return runPipeSetModel(state, command);
-  }
-  if (command.kind === "pipeSetEffort") {
-    return runPipeSetEffort(state, command);
+  if (command.kind === "pipeSetModel" || command.kind === "pipeSetEffort") {
+    return Promise.resolve({
+      id: command.id,
+      ok: false,
+      reason: "this launcher changes the model and the effort through Desktop only",
+      errorKind: "refused",
+    });
   }
   if (command.kind === "stopTask") {
-    return runPipeStopTask(state, command);
+    return runStopTask(state, command);
   }
   if (questions === undefined) {
     return Promise.resolve({
@@ -143,7 +143,7 @@ function createPipeControl(options: PipeControlOptions): PipeControlRunner {
     options,
     uuid: options.uuid ?? ((): string => crypto.randomUUID()),
     desktopTimeoutMs: options.desktopTimeoutMs ?? DESKTOP_SET_MODEL_TIMEOUT_MS,
-    pipeTimeoutMs: options.pipeTimeoutMs ?? PIPE_SET_MODEL_TIMEOUT_MS,
+    stopTaskTimeoutMs: options.stopTaskTimeoutMs ?? STOP_TASK_TIMEOUT_MS,
     timer: options.timer ?? SYSTEM_TIMER,
     activeTimers: new Set(),
     stopWaiters: new Set(),
@@ -157,9 +157,6 @@ function createPipeControl(options: PipeControlOptions): PipeControlRunner {
       // first line inside `runDesktopCall` before forwarding.
       if (options.desktopMcp !== undefined && options.relay !== undefined) {
         caps.push("desktop-set-model", "desktop-set-effort");
-      }
-      if (options.desktopMcp === undefined && options.relay !== undefined && options.stdout !== undefined) {
-        caps.push("pipe-set-model", "pipe-set-effort");
       }
       if (options.relay !== undefined && options.stdout !== undefined) {
         caps.push("stop-task");

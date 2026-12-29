@@ -10,7 +10,7 @@ import {
 import type { Workspace, WorkspaceEdit, WorkspaceNode } from "./workspace.types.ts";
 import { WORKSPACE_LIMITS } from "./workspace.types.ts";
 import { editWorkspace } from "./workspace-edit.ts";
-import { workspaceGeometry, workspacePointer } from "./workspace-geometry.ts";
+import { workspaceGeometry } from "./workspace-geometry.ts";
 import { readWorkspace } from "./workspace-reader.ts";
 
 const base: Workspace = {
@@ -205,7 +205,7 @@ test("revision, ratios, control characters and unknown edit kinds are refused at
     }).ok,
   ).toBe(false);
 });
-test("integer panes fill available cells, respect subtree minima and translate mouse coordinates", () => {
+test("integer panes fill available cells and respect subtree minima", () => {
   const nested = accepted(
     editWorkspace(split(), {
       edit: { kind: "splitPane", paneId: "added", seat: "log", axis: "vertical", ratio: 0.9 },
@@ -223,14 +223,8 @@ test("integer panes fill available cells, respect subtree minima and translate m
     geometry.panes.reduce((area, pane) => area + pane.cols * pane.rows, 0) +
       geometry.dividers.reduce((area, divider) => area + divider.cols * divider.rows, 0),
   ).toBe(viewport.cols * viewport.rows);
-  expect(workspacePointer(geometry, { x: 41, y: 6 })).toEqual({
-    paneId: "third",
-    seat: "log",
-    col: 1,
-    row: 1,
-  });
 });
-test("separators receive no input and compact viewers keep geometry separate", () => {
+test("a separator takes one cell and a viewer too small for the panes is compact", () => {
   const root = rootOf(split());
   const wide = workspaceGeometry(root, { cols: 81, rows: 24 });
   expect(wide.isCompact).toBe(false);
@@ -238,13 +232,6 @@ test("separators receive no input and compact viewers keep geometry separate", (
     { x: 0, cols: 40 },
     { x: 41, cols: 40 },
   ]);
-  expect(workspacePointer(wide, { x: 40, y: 3 })).toBeUndefined();
-  expect(workspacePointer(wide, { x: 43, y: 3 })).toEqual({
-    paneId: "added",
-    seat: "editor",
-    col: 3,
-    row: 4,
-  });
   expect(workspaceGeometry(root, { cols: 20, rows: 4 })).toEqual({
     isCompact: true,
     panes: [],

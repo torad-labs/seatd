@@ -1,13 +1,13 @@
 import { describe, expect, test } from "bun:test";
 import { SESSION_CAPABILITIES } from "#adapters/session-containment/seat-scopes.adapter.ts";
-import { createSeatWorld, seatNamed, spawnRequest } from "./_seat-world.ts";
+import { seatNamed } from "#kernel/_seat-names.ts";
+import { createSeatWorld, spawnRequest } from "./_seat-world.ts";
 
 /*
- * What a seat gets where its host's containment cannot hold a cap (.dev/plans/macos-support, milestones 04 and 10:
- * the capabilities are session containment's own, as a Mac's daemon has them), over the
- * real seat service wired as the root wires it: a spawn that asks such a cap of its own seat is refused with the
- * cap's name, and the daemon's own caps for every seat are left out of each scope, said once at start. Where every
- * cap is held, as on Linux, neither happens.
+ * What a seat gets where its host's containment cannot hold a cap (the capabilities are session containment's own, as
+ * a Mac's daemon has them), over the real seat service wired as the root wires it: a spawn that asks such a cap of its
+ * own seat is refused with the cap's name, and the daemon's own caps for every seat are left out of each scope, said
+ * once at start. Where every cap is held, as on Linux, neither happens.
  */
 
 /** 512 MiB, a memory cap a spawn asks of its own seat. */

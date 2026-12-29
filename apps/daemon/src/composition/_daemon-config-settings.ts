@@ -1,8 +1,8 @@
 import type { DaemonConfig } from "./daemon-config.ts";
 
 /*
- * Every setting the daemon reads, under its seatd name and its old one (docs/cli-reference.md section 1),
- * with a value that differs from the default, how to see it, and a value the daemon refuses.
+ * Every setting the daemon reads, under its seatd name and its old one, with a value that differs from the default,
+ * how to see it, and a value the daemon refuses.
  */
 
 /** One setting of the daemon's environment, as the names test checks it. */

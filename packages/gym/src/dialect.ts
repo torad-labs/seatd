@@ -170,17 +170,7 @@ function capture(classes: readonly CaptureClass[], options?: { readonly retentio
 }
 
 /** Declare a reproducible Layer-2 dataset/credit view backed by @seatd/signals tap deltas. */
-function view(
-  name: string,
-  config: {
-    readonly purpose: ViewSpec["purpose"];
-    readonly subscriber: string;
-    readonly fields: readonly string[];
-    readonly rules: readonly LabelRule[];
-    readonly capture: CaptureSpec;
-    readonly isRequired?: true;
-  },
-): ViewSpec {
+function view(name: string, config: Omit<ViewSpec, "name" | "retention">): ViewSpec {
   if (!(isPresent(name) && isPresent(config.subscriber)) || config.fields.length === 0) {
     throw new Error(`Invalid view specification: ${name}`);
   }

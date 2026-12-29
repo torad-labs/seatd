@@ -1,13 +1,9 @@
-import { parseAbsolutePath } from "#kernel/absolute-path.ts";
+import { absolute } from "#kernel/_seat-names.ts";
 import { defaults } from "./_provider-trust-filesystem.ts";
-import type { ProviderTrustSettings, ProviderVerdict } from "./provider-trust.policy.ts";
+import type { ProviderTrustSettings, ProviderVerdict } from "./provider-trust.types.ts";
 
 function trusted(executable: string, isShell = false): ProviderVerdict {
-  const parsed = parseAbsolutePath(executable);
-  if (!parsed.ok) {
-    throw new Error(`bad path in test: ${executable}`);
-  }
-  return { kind: "trusted", executable: parsed.value, isShell };
+  return { kind: "trusted", executable: absolute(executable), isShell };
 }
 
 export interface Row {

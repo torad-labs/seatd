@@ -1,11 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import { createSessionTable, type SessionTable } from "@seatd/host/_session-table";
+import { createMemoryLogger } from "@seatd/host/logger.memory";
 import type { SeatSignal } from "#features/seats/seat.types.ts";
 import type { PidControl, PidIdentity } from "#features/seats/seat-pipe.port.ts";
 import type { SeatScopes } from "#features/seats/seat-scopes.port.ts";
-import { createMemoryLogger } from "#kernel/logger.memory.ts";
-import { parseScopeName, type ScopeName } from "#kernel/scope-name.ts";
-import { parseSeatGroup } from "#kernel/seat-group.ts";
+import { groupNamed, scopeNamed } from "#kernel/_seat-names.ts";
 import { createSessionGroups } from "./group-containment.adapter.ts";
 import type { OwnProcess } from "./own-processes.ts";
 import { createSessionScopes } from "./seat-scopes.adapter.ts";
@@ -31,16 +30,8 @@ const PLACED_SEAT = 6002;
 const ANOTHER_START = "1";
 const SCAN_MS = 1000;
 
-function scopeOf(slug: string): ScopeName {
-  const scope = parseScopeName(`seatd-spawn-${slug}-00aa11bb_${ROOT_TAG}.scope`);
-  if (!scope.ok) {
-    throw new Error(`not a scope's name: ${slug}`);
-  }
-  return scope.value;
-}
-
-const SCOPE = scopeOf("worker");
-const OTHER_SCOPE = scopeOf("other");
+const SCOPE = scopeNamed(`seatd-spawn-worker-00aa11bb_${ROOT_TAG}.scope`);
+const OTHER_SCOPE = scopeNamed(`seatd-spawn-other-00aa11bb_${ROOT_TAG}.scope`);
 
 /** The start the table gave `pid`, which names its life. */
 function startOf(table: SessionTable, pid: number): string {
@@ -175,14 +166,11 @@ describe("a scan while the daemon and the holder carry a seat's id", () => {
 
   test("reads the seat's group as inactive once nothing of the seat's own runs in it", async () => {
     const table = createSessionTable();
-    const group = parseSeatGroup("team");
-    if (!group.ok) {
-      throw new Error("not a group's name");
-    }
+    const group = groupNamed("team");
     table.put({ pid: DAEMON, scope: SCOPE, group: "team" });
     const groups = createSessionGroups({ facts: table.facts, ownProcesses: () => [{ pid: DAEMON }] });
-    expect(await groups.read(group.value)).toMatchObject({ ok: true, value: { isActive: false, tasks: 0 } });
+    expect(await groups.read(group)).toMatchObject({ ok: true, value: { isActive: false, tasks: 0 } });
     table.put({ pid: LEFT_TERMINAL, scope: SCOPE, group: "team" });
-    expect(await groups.read(group.value)).toMatchObject({ ok: true, value: { isActive: true, tasks: 1 } });
+    expect(await groups.read(group)).toMatchObject({ ok: true, value: { isActive: true, tasks: 1 } });
   });
 });

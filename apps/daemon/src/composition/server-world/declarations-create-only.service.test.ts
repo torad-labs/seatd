@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
-import { exitsOnItsOwn, kindOf, newestOf, seatNamed, storedBy } from "./_declarations-world.ts";
+import { seatNamed } from "#kernel/_seat-names.ts";
+import { exitsOnItsOwn, kindOf, newestOf, storedBy } from "./_declarations-world.ts";
 import { createMemoryFeatures } from "./feature-ports.memory.ts";
 
 test("a create-only collision preserves the declaration both before launch and after exit", async () => {

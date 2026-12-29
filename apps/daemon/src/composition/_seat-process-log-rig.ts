@@ -9,10 +9,10 @@ import {
   type SeatLauncherMemory,
 } from "#features/seats/seat-launcher.memory.ts";
 import type { ProcessSpec } from "#features/seats/seat-launcher.port.ts";
-import { type AbsolutePath, parseAbsolutePath } from "#kernel/absolute-path.ts";
+import { absolute, seatNamed, testOwner } from "#kernel/_seat-names.ts";
 import type { EpisodeId } from "#kernel/episode-id.ts";
 import { CANONICAL_GRID_SIZE } from "#kernel/grid-size.ts";
-import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
+import type { SeatName } from "#kernel/seat-name.ts";
 import { createSeatProcessLog, type SeatProcessLog } from "./seat-process-log.ts";
 
 /*
@@ -20,37 +20,12 @@ import { createSeatProcessLog, type SeatProcessLog } from "./seat-process-log.ts
  * clock the test sets, and the launches, places and moments the tests share.
  */
 
-function seatNamed(raw: string): SeatName {
-  const parsed = parseSeatName(raw);
-  if (!parsed.ok) {
-    throw new Error(`test seat name refused: ${raw}`);
-  }
-  return parsed.value;
-}
-
-function absolute(raw: string): AbsolutePath {
-  const parsed = parseAbsolutePath(raw);
-  if (!parsed.ok) {
-    throw new Error(`test path refused: ${raw}`);
-  }
-  return parsed.value;
-}
-
 const BUILT_IN_HARNESSES: HarnessCatalog = harnessesOf([]);
 
 /** A process the log launched, and the episode opened for it. */
 interface StartedProcess {
   readonly id: EpisodeId;
   readonly process: MemoryProcess;
-}
-
-/** The seat a test process runs for; only the terminal holder reads it. */
-function testOwner(): ProcessSpec["owner"] {
-  const seat = parseSeatName("launcher-test");
-  if (!seat.ok) {
-    throw new Error("the test seat name is not a seat name");
-  }
-  return { seat: seat.value, token: "test-token", isShell: false };
 }
 
 /** How far a process start reaches, as the root gives the log. */

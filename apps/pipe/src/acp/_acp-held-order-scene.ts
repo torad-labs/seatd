@@ -1,12 +1,7 @@
 import { controlLine } from "./_acp-fake.ts";
 import type { StartHold } from "./_acp-start-hold.ts";
-import {
-  promptsOf,
-  promptTextOf,
-  type ReadScene,
-  type SeenAgy,
-  startReadScene,
-} from "./_acp-steer-read-scene.ts";
+import { type ReadScene, type SeenAgy, startReadScene } from "./_acp-steer-read-scene.ts";
+import { promptCalls, promptTextOf } from "./_acp-steer-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import { recordField, stringField, wireObject } from "./acp-json.policy.ts";
 
@@ -36,7 +31,7 @@ async function holdingUnread(
     throw new Error("the scene has no agy");
   }
   scene.sendLine({ uuid: "u-2", origin: { kind: origin }, message: { role: "user", content: ASIDE } });
-  await waitUntil(() => promptsOf(first.agy).length === 2, "u-2 given to agy");
+  await waitUntil(() => promptCalls(first.agy).length === 2, "u-2 given to agy");
   return { scene, first };
 }
 
@@ -61,10 +56,10 @@ type Mode = "default" | "plan";
 
 /** The mode `agy` was given its `nth` prompt in, and that prompt. */
 async function given(scene: ReadScene, { agy }: SeenAgy, nth: number): Promise<readonly [Mode, string]> {
-  await waitUntil(() => promptsOf(agy).length === nth, `prompt ${nth} given to agy`);
+  await waitUntil(() => promptCalls(agy).length === nth, `prompt ${nth} given to agy`);
   await scene.quiet();
   let mode: Mode = "default";
-  if (promptsOf(agy)[nth - 1]?.isPlan === true) {
+  if (promptCalls(agy)[nth - 1]?.isPlan === true) {
     mode = "plan";
   }
   return [mode, promptTextOf(agy, nth)];

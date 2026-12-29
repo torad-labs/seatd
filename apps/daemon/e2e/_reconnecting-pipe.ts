@@ -43,3 +43,5 @@ export async function makeReconnectingPipe(
   await Bun.write(entry, source);
   return { entry, marker };
 }
+
+export { PIPE_BINDINGS, PIPE_PLATFORM, PIPE_PROCESS_ADAPTER, PIPE_RUN_SERVICE };

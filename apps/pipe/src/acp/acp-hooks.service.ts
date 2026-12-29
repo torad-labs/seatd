@@ -1,4 +1,4 @@
-import { describeError } from "./acp-error.policy.ts";
+import { messageOf } from "@seatd/protocol/thrown-error";
 import type { HookCommand, HookEvent, SettingsHooks } from "./acp-hook-edge.types.ts";
 import { joinedContextOf } from "./acp-hook-output.policy.ts";
 import { type HookPayloadBase, sessionEndPayload, sessionStartPayload } from "./acp-hook-payload.policy.ts";
@@ -33,8 +33,6 @@ function hookEnvOf(state: AcpSessionState): Readonly<Record<string, string>> {
   return { ...state.hookEnv, ...Object.fromEntries([["CLAUDE_PROJECT_DIR", state.deps.cwd]]) };
 }
 
-const inFlightStarts = new WeakMap<HookSessionState, Promise<void>>();
-
 /**
  * Runs SessionStart's hooks once, before `agy` first starts, keeping what they export as the session's `hookEnv`. A
  * second caller waits for the run already under way.
@@ -49,34 +47,21 @@ async function runSessionStart(state: AcpSessionState): Promise<void> {
     await session.started.promise;
     return;
   }
-  const active = inFlightStarts.get(session);
-  if (active !== undefined) {
-    await active;
-    return;
-  }
-  const run = (async (): Promise<void> => {
-    try {
-      let source: "startup" | "resume" = "startup";
-      if (state.deps.launch.resume !== undefined) {
-        source = "resume";
-      }
-      const commands = commandsFor(hooks.table, { event: "SessionStart", subject: source });
-      if (commands.length === 0) {
-        session.hasStarted = true;
-        return;
-      }
-      await startWithEnvFile(state, { hooks, session, commands, source });
-    } catch (error: unknown) {
-      state.deps.log(`seatd-pipe: SessionStart hook failed: ${describeError(error)}`);
-    } finally {
-      inFlightStarts.delete(session);
-      if (session.hasStarted) {
-        session.started.resolve();
-      }
+  session.hasStarted = true;
+  try {
+    let source: "startup" | "resume" = "startup";
+    if (state.deps.launch.resume !== undefined) {
+      source = "resume";
     }
-  })();
-  inFlightStarts.set(session, run);
-  await run;
+    const commands = commandsFor(hooks.table, { event: "SessionStart", subject: source });
+    if (commands.length > 0) {
+      await startWithEnvFile(state, { hooks, session, commands, source });
+    }
+  } catch (error: unknown) {
+    state.deps.log(`seatd-pipe: SessionStart hook failed: ${messageOf(error)}`);
+  } finally {
+    session.started.resolve();
+  }
 }
 
 /** Runs SessionStart's commands with a fresh `CLAUDE_ENV_FILE`, keeping their exports and what they gave the model. */
@@ -96,7 +81,6 @@ async function startWithEnvFile(
   }
   try {
     const stdin = sessionStartPayload(payloadBaseOf(state, options.hooks), options.source);
-    options.session.hasStarted = true;
     const decisions = await runCommands(state, {
       commands: options.commands,
       stdin,
@@ -134,7 +118,7 @@ function observe(
       await runCommands(state, { commands, stdin: run.stdin, env, isContextEvent: false, until: run.until });
     })
     .catch((error: unknown): void => {
-      state.deps.log(`seatd-pipe: ${event} hook failed: ${describeError(error)}`);
+      state.deps.log(`seatd-pipe: ${event} hook failed: ${messageOf(error)}`);
     });
 }
 

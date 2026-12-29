@@ -6,8 +6,8 @@ import type { Printable } from "../cli/report.service.ts";
 import { plainText } from "../style/paint.policy.ts";
 
 /*
- * What every `subscribe` stream shares, whatever it follows: a line printed as it comes, what ends the printing, and
- * how a stream whose connection ended is reported.
+ * What every `subscribe` stream shares, whatever it follows: a line printed as it comes, as the fleet's watch prints
+ * its own, what ends the printing, and how a stream whose connection ended is reported.
  */
 
 /** `readerGone`: standard output closed. `eventsStopped`: the daemon sends no more. */

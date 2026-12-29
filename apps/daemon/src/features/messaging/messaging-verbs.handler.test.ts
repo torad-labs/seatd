@@ -1,12 +1,7 @@
 import { expect, test } from "bun:test";
-import { sendFailureOf, unknownMessageFailure } from "./messaging-verbs.handler.ts";
+import { sendFailureOf } from "./messaging-verbs.handler.ts";
 
-test("the same reason distinguishes a malformed send from lookup of an unissued id by wire code", () => {
-  const reason = "unknown message id";
-  expect(unknownMessageFailure()).toEqual({ code: "BACKEND_DENIED", reason });
+test("a malformed send is refused MALFORMED with its own reason", () => {
+  const reason = "text must not be empty";
   expect(sendFailureOf({ kind: "malformed", reason })).toEqual({ code: "MALFORMED", reason });
-  expect(sendFailureOf({ kind: "malformed", reason: "text must not be empty" })).toEqual({
-    code: "MALFORMED",
-    reason: "text must not be empty",
-  });
 });

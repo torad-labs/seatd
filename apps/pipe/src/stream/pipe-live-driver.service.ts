@@ -1,11 +1,12 @@
 import type { PipeAction } from "@seatd/protocol/pipe-actions.types";
+import { messageOf } from "@seatd/protocol/thrown-error";
 import type { ActionDriver } from "../actions/action-server.port.ts";
-import type { RpcAdapter } from "../drivers/acp/rpc-adapter.service.ts";
+import { asRpc } from "../drivers/acp/rpc-adapter.service.ts";
 import type { PipeAdapter } from "../drivers/pipe-adapter.port.ts";
 import type { DriverResult } from "../drivers/pipe-adapter.types.ts";
 import { textReader } from "../drivers/pipe-lines.policy.ts";
 import type { RelaySink } from "../pipe/pipe-relay.types.ts";
-import { describeError, ProgramEnded } from "../pipe/pipe-relay-framing.policy.ts";
+import { ProgramEnded } from "../pipe/pipe-relay-framing.policy.ts";
 import { canJoin, driverAction, trackable } from "./pipe-driver-action.policy.ts";
 import { DriverFacts } from "./pipe-driver-facts.service.ts";
 import { Strand } from "./pipe-driver-strand.service.ts";
@@ -15,13 +16,10 @@ import type { PipeStreamV2Session } from "./pipe-stream.service.ts";
 /** What is said of a failure goes into several records, and some programs say a great deal. */
 const MAX_WORDS = 2000;
 function wordsOf(error: unknown): string {
-  return describeError(error).slice(0, MAX_WORDS);
+  return messageOf(error).slice(0, MAX_WORDS);
 }
 
 type Application = Awaited<ReturnType<ActionDriver["actuate"]>>;
-function asRpc(adapter: PipeAdapter): adapter is RpcAdapter {
-  return "process" in adapter && typeof adapter.process === "function";
-}
 
 // Serialize individual adapter transitions, never whole turns. The output reader and the socket share this lane. What
 // a transition wants written goes to the program in the same order, but nobody in the lane waits for it: a program may
@@ -145,9 +143,7 @@ class LiveDriver extends DriverFacts implements ActionDriver {
         }
         this.apply(initialized);
         if (asRpc(this.adapter)) {
-          this.publish(
-            this.adapter.process(this.generation, { kind: "start", process: this.pid, parent: null }),
-          );
+          this.publish(this.adapter.process(this.generation, { kind: "start", process: this.pid }));
         } else {
           this.ready();
         }
@@ -162,7 +158,7 @@ class LiveDriver extends DriverFacts implements ActionDriver {
 
   /** Why an action cannot be tried now, if it cannot. */
   unready(): string | undefined {
-    if (this.actions.driver.child?.generation !== this.generation || !this.stream.canAdmitInput()) {
+    if (this.actions.driver.child?.generation !== this.generation || !this.stream.journal.canAdmitInput()) {
       return "the program takes no input now";
     }
     if (this.stopped !== undefined) {
@@ -186,7 +182,7 @@ class LiveDriver extends DriverFacts implements ActionDriver {
       this.endWrite([action.id], false);
       this.unwritten(error);
       // Some of it may have gone in, so nobody can say that it did not.
-      return { outcome: "uncertain", detail: `the program did not take it all: ${describeError(error)}` };
+      return { outcome: "uncertain", detail: `the program did not take it all: ${messageOf(error)}` };
     }
     return step.outcome;
   }

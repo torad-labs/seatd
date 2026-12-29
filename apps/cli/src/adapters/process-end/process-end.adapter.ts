@@ -17,20 +17,13 @@ export interface ProcessEndPort {
 export function createProcessEndAdapter(): ProcessEndPort {
   return {
     onEnd({ onExit, onFatal }: ProcessEndHandlers): () => void {
-      // Their own functions, so removing them takes off only these, however many share the handlers.
-      const onProcessExit = (): void => {
-        onExit();
-      };
-      const onUncaught = (error: unknown): void => {
-        onFatal(error);
-      };
-      process.on("exit", onProcessExit);
-      process.on("uncaughtException", onUncaught);
-      process.on("unhandledRejection", onUncaught);
+      process.on("exit", onExit);
+      process.on("uncaughtException", onFatal);
+      process.on("unhandledRejection", onFatal);
       return () => {
-        process.off("exit", onProcessExit);
-        process.off("uncaughtException", onUncaught);
-        process.off("unhandledRejection", onUncaught);
+        process.off("exit", onExit);
+        process.off("uncaughtException", onFatal);
+        process.off("unhandledRejection", onFatal);
       };
     },
 

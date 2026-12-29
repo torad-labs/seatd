@@ -58,21 +58,6 @@ function isRowSaid(said: Partial<RowSaid>): boolean {
   );
 }
 
-/** What a row is told of its invocation by what its record says, and no more: an earlier record's row is as it was. */
-function rowSaidFields(said: RowSaid): Partial<Record<keyof RowSaid, string>> {
-  let fields: Partial<Record<keyof RowSaid, string>> = {};
-  if (said.invocation !== undefined) {
-    fields = { ...fields, invocation: said.invocation };
-  }
-  if (said.task !== undefined) {
-    fields = { ...fields, task: said.task };
-  }
-  if (said.ofCall !== undefined) {
-    fields = { ...fields, ofCall: said.ofCall };
-  }
-  return fields;
-}
-
 /** What a row's record says a Stop did: nothing when it says nothing, `unread` for anything a record may not say. */
 function rowStopOf(said: JsonValue | undefined): RowStop | undefined | "unread" {
   if (said === undefined) {
@@ -84,4 +69,4 @@ function rowStopOf(said: JsonValue | undefined): RowStop | undefined | "unread" 
   return "unread";
 }
 
-export { isRowSaid, rowSaidFields, rowSaidIn, rowStopOf };
+export { isRowSaid, rowSaidIn, rowStopOf };

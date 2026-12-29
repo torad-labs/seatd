@@ -1,4 +1,5 @@
 import { isJsonObjectValue } from "./field-readers.ts";
+import { only } from "./fleet-fields.ts";
 import type { JsonObject, JsonValue } from "./json-value.types.ts";
 import { isSeatEpisodeId } from "./seat-episode-id.ts";
 
@@ -19,10 +20,6 @@ function isAttemptId(value: unknown): value is string {
 
 function integer(value: unknown, min: number, max: number = Number.MAX_SAFE_INTEGER): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= min && value <= max;
-}
-
-function only(value: JsonObject, keys: readonly string[]): boolean {
-  return Object.keys(value).every((key) => keys.includes(key));
 }
 
 // The operational schema has its own field names, independent of the RPC vocabulary.
@@ -237,7 +234,6 @@ export {
   isAttemptEndReason,
   isAttemptId,
   K as ATTEMPT_KEYS,
-  only,
   validateAttemptEvidenceRecord,
   validateAttemptEvidenceStream,
 };

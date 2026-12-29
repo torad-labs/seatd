@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
-import { envOf, ptyRun } from "./_rich-cli.ts";
+import { envOf } from "../../cli/src/style/_env-of.ts";
+import { ptyRun } from "./_rich-cli.ts";
 
 /*
  * The terminal tests read what a program printed on a PTY as the text it wrote, a newline at each line's end. A

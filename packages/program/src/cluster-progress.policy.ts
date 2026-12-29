@@ -10,7 +10,7 @@ import type {
   ScopeSpec,
   Source,
 } from "./program-data.types.ts";
-import { enqueueDestinations } from "./proof-events.policy.ts";
+import { enqueueDestinations, isSuccessfulStop } from "./proof-events.policy.ts";
 import { seedQueue } from "./scopes.policy.ts";
 
 interface Position {
@@ -112,7 +112,7 @@ function checkClusterProgress(graph: Graph, contract: Contract, scopes: readonly
   }
   function follow(rule: Controller, position: Position, exit: Exit): void {
     if (exit.kind === "stop") {
-      if (exit.disposition === "success" || exit.disposition === "graduated") {
+      if (isSuccessfulStop(exit)) {
         found ||= proofs.has(position.event);
       }
       return;

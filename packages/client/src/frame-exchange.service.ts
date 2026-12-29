@@ -3,6 +3,7 @@ import { readInboundFrame } from "@seatd/protocol/inbound-frame";
 import type { JsonObject } from "@seatd/protocol/json-value.types";
 import type { ResponseFrame } from "@seatd/protocol/messages.types";
 import { err, ok, type Result } from "@seatd/protocol/protocol-result";
+import { messageOf } from "@seatd/protocol/thrown-error";
 import {
   type ClientFailure,
   closedFailure,
@@ -46,13 +47,6 @@ function writeRequest(state: ConnectionState, frame: JsonObject): ClientFailure 
   return undefined;
 }
 
-function errorMessageOf(error: unknown): string {
-  if (error instanceof Error) {
-    return error.message;
-  }
-  return String(error);
-}
-
 /**
  * Joins the queue of callers waiting for a reply. Called in the same synchronous step as the write, so
  * the order calls were made in is the order their replies are claimed in.
@@ -70,7 +64,7 @@ function awaitReply(
           deadline?.onResponse?.(outcome.value);
         }
       } catch (error) {
-        const failure = protocolFailure(`could not apply the ordered reply: ${errorMessageOf(error)}`);
+        const failure = protocolFailure(`could not apply the ordered reply: ${messageOf(error)}`);
         resolve(err(failure));
         abandon(state, failure);
         return;

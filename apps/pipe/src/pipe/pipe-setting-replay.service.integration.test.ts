@@ -1,5 +1,4 @@
 import { expect, test } from "bun:test";
-import { pipeBindings } from "../composition/pipe-bindings.ts";
 import { answerDrain } from "./_pipe-clear-scene.ts";
 import { asDesktop } from "./_pipe-desktop.ts";
 import { inScene, PROGRAM, until } from "./_pipe-scene.ts";
@@ -31,7 +30,7 @@ test.each([
 ])("only settings accepted by $program survive replacement", async ({ program, args, change, changeId }) => {
   await inScene({ pipeSpawn: switchPlan(program, args) }, async ({ daemon, host, deps }) => {
     wireHost(host);
-    const desktop = asDesktop(deps, { session: DESKTOP_SESSION, bridge: pipeBindings.process.desktop });
+    const desktop = asDesktop(deps, { session: DESKTOP_SESSION });
     host.send(`${DENIAL}\n${INITIALIZE}\n`);
     const running = runPipe(cliArgv(daemon.root, program, args), desktop.deps);
     await until(() => daemon.reports().length === 1, "program started");

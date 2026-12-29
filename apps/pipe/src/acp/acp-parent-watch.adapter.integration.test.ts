@@ -91,6 +91,7 @@ function watched(ends: End[]): Watched {
   const log = (line: string): void => {
     lines.push(line);
   };
+  const identity = answeringWhile(host);
   const launcher = launcherWatchOf({
     boundMs: BOUND_MS,
     endWithin: (): void => {
@@ -102,9 +103,10 @@ function watched(ends: End[]): Watched {
       pollMs: POLL_MS,
       ppid: (): number => WRAPPER,
       launcher: identityOf(launcherProcess),
-      identity: answeringWhile(host),
+      identity,
       log,
     }),
+    identity,
   });
   return { launcherProcess, agent, command, children, sent, atCleanup, lines, host, launcher };
 }
@@ -122,11 +124,7 @@ test("a named launcher the host stops answering for while it still runs, behind 
     await Bun.sleep(SETTLE_MS);
     expect(isProcessRunning(scene.launcherProcess.pid)).toBe(true);
     expect(launcher.isGone()).toBe(false);
-    expect({ atCleanup: scene.atCleanup, sent: scene.sent, held: children.held() }).toEqual({
-      atCleanup: [],
-      sent: [],
-      held: 1,
-    });
+    expect({ atCleanup: scene.atCleanup, sent: scene.sent }).toEqual({ atCleanup: [], sent: [] });
     expect(children.mayStart()).toBe(true);
     expect(isProcessRunning(agent.pid)).toBe(true);
     expect(scene.lines).toEqual([
@@ -153,7 +151,6 @@ async function endedByDeath(scene: Watched): Promise<Record<string, unknown>> {
     isGone: scene.launcher.isGone(),
     atCleanup: scene.atCleanup,
     agentEndedBy: scene.agent.signalCode,
-    held: scene.children.held(),
     sent: scene.sent,
     isCommandRunning: isProcessRunning(scene.command.pid),
     said: scene.lines.at(-1),
@@ -168,7 +165,6 @@ const ENDED_BY_DEATH = {
   isGone: true,
   atCleanup: [{ sent: ["SIGKILL"], canStartAnother: false }],
   agentEndedBy: "SIGKILL",
-  held: 0,
   sent: ["SIGKILL"],
   isCommandRunning: true,
   said: "seatd-pipe: the launcher is gone; closing the session",
@@ -180,11 +176,7 @@ test("a named launcher that dies is dead once the host says there is no such pro
     const scene = watched(ends);
     await Bun.sleep(SETTLE_MS);
     expect(scene.launcher.isGone()).toBe(false);
-    expect({ atCleanup: scene.atCleanup, sent: scene.sent, held: scene.children.held() }).toEqual({
-      atCleanup: [],
-      sent: [],
-      held: 1,
-    });
+    expect({ atCleanup: scene.atCleanup, sent: scene.sent }).toEqual({ atCleanup: [], sent: [] });
 
     scene.launcherProcess.kill("SIGKILL");
     await scene.launcherProcess.exited;

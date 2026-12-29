@@ -13,10 +13,13 @@ import type {
 
 const HEX_SHA256 = /^[0-9a-f]{64}$/u;
 
+/** The identity every award, delivery and scheduled use is stored under: its parts in order, as one hash. */
+function digest(parts: readonly unknown[]): string {
+  return Bun.CryptoHasher.hash("sha256", JSON.stringify(parts), "hex");
+}
+
 interface ReceiptFact {
-  readonly seq: number;
   readonly operation: string;
-  readonly hasRawOperation: boolean;
   readonly action: string;
   readonly version: number;
   readonly applicationDigest: string;
@@ -45,9 +48,8 @@ function extractReceiptFact(delta: ReactionTapDelta): ReceiptFact | undefined {
     return undefined;
   }
   const operationDigest = fields["operation.digest"];
-  const hasRawOperation = typeof rawOperation === "string" && rawOperation.length > 0;
   let operation: string | undefined;
-  if (hasRawOperation) {
+  if (typeof rawOperation === "string" && rawOperation.length > 0) {
     operation = rawOperation;
   } else if (typeof operationDigest === "string" && operationDigest.length > 0) {
     operation = operationDigest;
@@ -61,14 +63,12 @@ function extractReceiptFact(delta: ReactionTapDelta): ReceiptFact | undefined {
     version = rawVersion;
   }
   const rawApp = fields["receipt.application"];
-  let applicationDigest = `app:${Bun.CryptoHasher.hash("sha256", JSON.stringify([delta.seq, operation]), "hex")}`;
+  let applicationDigest = `app:${digest([delta.seq, operation])}`;
   if (typeof rawApp === "string" && rawApp.length > 0) {
     applicationDigest = rawApp;
   }
   return {
-    seq: delta.seq,
     operation,
-    hasRawOperation,
     action,
     version,
     applicationDigest,
@@ -192,7 +192,7 @@ function evaluateEvidence(
 
 function awardIdentity(run: string, address: SignalSubject): string {
   const { rule, operation, version, subject } = address;
-  return Bun.CryptoHasher.hash("sha256", JSON.stringify([run, rule, operation, version, subject]), "hex");
+  return digest([run, rule, operation, version, subject]);
 }
 
 function awardBasis(rule: SignalRule): string {
@@ -226,6 +226,7 @@ export type { AnnotationSlot, EvaluatedEvidence, ReceiptFact, SlotReader };
 export {
   awardBasis,
   awardIdentity,
+  digest,
   evaluateEvidence,
   extractReceiptFact,
   matchRuleSubject,

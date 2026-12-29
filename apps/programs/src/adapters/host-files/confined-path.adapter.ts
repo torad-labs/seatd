@@ -1,19 +1,7 @@
 import { existsSync, mkdirSync, realpathSync } from "node:fs";
+import { isPathWithin } from "@seatd/host/confinement.port";
 
 const ISOLATED_WORKSPACE_MODE = 0o700;
-
-function splitRelative(raw: string): string[] | undefined {
-  const parts: string[] = [];
-  for (const part of raw.split("/")) {
-    if (part === "..") {
-      return undefined;
-    }
-    if (part !== "" && part !== ".") {
-      parts.push(part);
-    }
-  }
-  return parts;
-}
 
 function parentOf(path: string): string {
   const slash = path.lastIndexOf("/");
@@ -38,24 +26,16 @@ function resolveCanonical(candidate: string): string | undefined {
     if (leaf !== "" && leaf !== ".") {
       tail.unshift(leaf);
     }
-    const next = parentOf(probe);
-    if (next === probe) {
-      return undefined;
-    }
-    probe = next;
+    probe = parentOf(probe);
   }
   const base = realpathSync(probe);
-  const safeTail = splitRelative(tail.join("/"));
-  if (safeTail === undefined) {
-    return undefined;
-  }
-  if (safeTail.length === 0) {
+  if (tail.length === 0) {
     return base;
   }
   if (base === "/") {
-    return `/${safeTail.join("/")}`;
+    return `/${tail.join("/")}`;
   }
-  return `${base}/${safeTail.join("/")}`;
+  return `${base}/${tail.join("/")}`;
 }
 
 /**
@@ -66,19 +46,8 @@ function canonicalConfinedPath(workspace: string, candidate: string): string | u
   if (!(workspace.startsWith("/") && existsSync(workspace))) {
     return undefined;
   }
-  const canonicalRoot = realpathSync(workspace);
   const canonicalTarget = resolveCanonical(candidate);
-  if (canonicalTarget === undefined) {
-    return undefined;
-  }
-  if (canonicalTarget === canonicalRoot) {
-    return canonicalTarget;
-  }
-  let prefix = `${canonicalRoot}/`;
-  if (canonicalRoot === "/") {
-    prefix = "/";
-  }
-  if (canonicalTarget.startsWith(prefix)) {
+  if (canonicalTarget !== undefined && isPathWithin(canonicalTarget, realpathSync(workspace))) {
     return canonicalTarget;
   }
   return undefined;

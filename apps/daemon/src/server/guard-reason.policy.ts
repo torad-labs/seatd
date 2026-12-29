@@ -6,8 +6,7 @@ const GUARD_REASONS: Readonly<Record<Exclude<GuardViolation, "unknownVerb">, str
   depthExceeded: "frame nests deeper than the protocol allows",
   nodeBudgetExceeded: "frame visits more nodes than the protocol allows",
   argsNotAnObject: "verb args must be an object",
-  unknownErrorCode: "error frame carries no known error code",
-  neitherVerbNorOk: "frame is neither a verb nor a reply",
+  missingVerb: "frame has no verb",
 };
 
 /** The reason a frame the guard refused is answered with. */

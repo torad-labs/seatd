@@ -1,3 +1,4 @@
+import { parentFolderOf } from "@seatd/host/parent-folder";
 import type { MemoryFileText, MemoryFileType } from "./acp-context.types.ts";
 
 /*
@@ -112,9 +113,10 @@ function isTextFileName(path: string): boolean {
   return TEXT_EXTENSIONS.has(name.slice(dot).toLowerCase());
 }
 
-function absolutePathOf(parts: readonly string[]): string {
+/** An absolute path free of `.` and `..`, as far as its text alone says. */
+function logicalPathOf(path: string): string {
   const resolved: string[] = [];
-  for (const part of parts) {
+  for (const part of path.split("/")) {
     if (part === "..") {
       resolved.pop();
     } else if (part !== "." && part.length > 0) {
@@ -122,10 +124,6 @@ function absolutePathOf(parts: readonly string[]): string {
     }
   }
   return `/${resolved.join("/")}`;
-}
-
-function logicalPathOf(path: string): string {
-  return absolutePathOf(path.split("/"));
 }
 
 /** Whether the absolute path is the folder or inside it after resolving lexical `.` and `..` components. */
@@ -136,14 +134,6 @@ function isInsideFolder(path: string, folder: string): boolean {
   const base = logicalPathOf(folder);
   const candidate = logicalPathOf(path);
   return base === "/" || candidate === base || candidate.startsWith(`${base}/`);
-}
-
-function parentOf(path: string): string {
-  const slash = path.lastIndexOf("/");
-  if (slash <= 0) {
-    return "/";
-  }
-  return path.slice(0, slash);
 }
 
 /** Resolves an import against the importing file's folder, or the home folder for `~/`; `undefined` if it cannot. */
@@ -160,7 +150,7 @@ function importPathOf(
   if (reference.startsWith("/")) {
     return reference;
   }
-  return absolutePathOf([...parentOf(options.importer).split("/"), ...reference.split("/")]);
+  return logicalPathOf(`${parentFolderOf(options.importer)}/${reference}`);
 }
 
 function compareBytes(left: Uint8Array, right: Uint8Array): number {
@@ -182,11 +172,7 @@ function rulePathsInByteOrder(paths: readonly string[]): readonly string[] {
 }
 
 function memoryEntryOf(file: MemoryFileText): string {
-  const body = file.text.trim();
-  if (body.length === 0) {
-    return "";
-  }
-  return `\n\nContents of ${file.path} (${DESCRIPTIONS.get(file.type) ?? ""}):\n\n${body}`;
+  return `\n\nContents of ${file.path} (${DESCRIPTIONS.get(file.type) ?? ""}):\n\n${file.text.trim()}`;
 }
 
 /** Keep the ordered prefix that fits, counting the same UTF-8 bytes the renderer emits. */

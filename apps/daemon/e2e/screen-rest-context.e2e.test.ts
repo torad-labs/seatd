@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "@seatd/host/_seated-tests";
 import { readStyledScreenResult } from "@seatd/protocol/verb-styled-screen";
 import { createCleanups } from "./_cleanups.ts";
 import { unwrap } from "./_harness.ts";
-import { frame, paint, screenStateScene, spawnFixture, verdictOf } from "./_screen-state.ts";
+import { ACTIVE_HEADINGS, frame, paint, screenStateScene, spawnFixture, verdictOf } from "./_screen-state.ts";
 
 const cleanups = createCleanups();
 afterEach(cleanups.runAll);
@@ -10,16 +10,10 @@ afterEach(cleanups.runAll);
 const CLIPPING_TIMEOUT_MS = 120_000;
 const WORKING_DURATIONS = ["1", "9", "60", "3600", "999999"] as const;
 
-/** Every left/right clipping of actual active headings, without inventing another blacklist. */
+/** Every left/right clipping of actual active headings. */
 async function clippedHeadings(): Promise<readonly string[]> {
-  const headings = [
-    ["working", "• Working"],
-    ["question", "  Question"],
-    ["approval", "  Would"],
-    ["menu", "  Select"],
-  ] as const;
   const fragments = new Set<string>(["unrecognized current UI", "[partial redraw]"]);
-  for (const [name, prefix] of headings) {
+  for (const [name, prefix] of ACTIVE_HEADINGS) {
     const header = (await frame(name, "txt")).split("\n").find((row) => row.startsWith(prefix));
     if (header === undefined) {
       throw new Error(`capture has no active heading: ${name}`);

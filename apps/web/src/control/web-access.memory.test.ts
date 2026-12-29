@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { WORKSPACE_LIMITS } from "@seatd/protocol/workspace.types";
-import { createWebAccessStore } from "./web-access.memory.ts";
+import { WebAccessMemory } from "./web-access.memory.ts";
 
 const CREDENTIAL_LENGTH = 64;
 const HEX_RADIX = 16;
@@ -12,16 +12,16 @@ const MAX_WORKSPACE_VIEWERS = 4;
 const MAX_OBSERVERS: number = MAX_WORKSPACE_VIEWERS * (WORKSPACE_LIMITS.panes + 1);
 
 function createWorld(): {
-  readonly access: ReturnType<typeof createWebAccessStore>;
+  readonly access: WebAccessMemory;
   advance(milliseconds: number): void;
 } {
   let now = 1000;
   let sequence = 0;
   return {
-    access: createWebAccessStore({
+    access: new WebAccessMemory({
       now: () => now,
       isEqualCredential: (candidate: string, expected: string): boolean => candidate === expected,
-      credential: () => {
+      credential: (): string => {
         sequence += 1;
         return sequence.toString(HEX_RADIX).padStart(CREDENTIAL_LENGTH, "0");
       },

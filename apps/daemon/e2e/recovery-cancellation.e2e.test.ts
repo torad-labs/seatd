@@ -1,5 +1,5 @@
 import { afterEach, expect, setDefaultTimeout, test } from "@seatd/host/_seated-tests";
-import { createMemoryLogger } from "#kernel/logger.memory.ts";
+import { createMemoryLogger } from "@seatd/host/logger.memory";
 import { awaitValue } from "./_awaits.ts";
 import { createCleanups } from "./_cleanups.ts";
 import { drive, unwrap } from "./_harness.ts";

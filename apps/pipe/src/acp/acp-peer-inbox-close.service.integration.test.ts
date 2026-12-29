@@ -1,4 +1,5 @@
 import { afterAll, expect, test } from "bun:test";
+import { endOwned } from "./_acp-owned-processes.ts";
 import { peerMessage, receivePeerReceipt, sendPeerLines } from "./_acp-peer-scene.ts";
 import { holdNextMessages, startPeerSession, TURN_END } from "./_acp-peer-session-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
@@ -11,18 +12,12 @@ import { wireObject } from "./acp-json.policy.ts";
  * as long as it likes.
  */
 
-const roots: string[] = [];
-afterAll(async () => {
-  await Promise.all(roots.map((root) => Bun.$`rm -rf ${root}`.quiet()));
-});
+afterAll(endOwned);
 
 test("a peer message waiting behind a running turn is answered dropped as soon as the session's input ends", async () => {
   const firstPrompt = Promise.withResolvers<AgentAnswer>();
   const world = await startPeerSession(process.pid, {
     firstPrompt: firstPrompt.promise,
-    trackRoot: (root: string): void => {
-      roots.push(root);
-    },
   });
   const sender = await receivePeerReceipt(world.root);
   try {

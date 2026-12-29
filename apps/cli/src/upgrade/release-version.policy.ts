@@ -5,17 +5,11 @@
  */
 
 const RELEASE_VERSION =
-  /^(?<major>0|[1-9]\d*)\.(?<minor>0|[1-9]\d*)\.(?<patch>0|[1-9]\d*)(?:-(?<pre>[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$/u;
-const NUMERIC_IDENTIFIER = /^\d+$/u;
+  /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/u;
 
-/** A version's parts, in the order semantic versioning compares them. */
+/** A version spelled as a release's is, without the leading `v` of its tag. */
 interface ReleaseVersion {
   readonly text: string;
-  readonly major: number;
-  readonly minor: number;
-  readonly patch: number;
-  /** The pre-release's dot-separated identifiers; none for a release. */
-  readonly prerelease: readonly string[];
 }
 
 /** The version `text` names, with or without a leading `v` as a tag carries it; undefined when it names none. */
@@ -24,51 +18,15 @@ function parseReleaseVersion(text: string): ReleaseVersion | undefined {
   if (bare.startsWith("v")) {
     bare = bare.slice(1);
   }
-  const parts = RELEASE_VERSION.exec(bare)?.groups;
-  if (parts === undefined) {
+  if (!RELEASE_VERSION.test(bare)) {
     return undefined;
   }
-  return {
-    text: bare,
-    major: Number(parts.major),
-    minor: Number(parts.minor),
-    patch: Number(parts.patch),
-    prerelease: parts.pre?.split(".") ?? [],
-  };
-}
-
-/** One pre-release identifier against another: numbers by value and below words, words by their characters. */
-function compareIdentifiers(left: string, right: string): number {
-  const isLeftNumber = NUMERIC_IDENTIFIER.test(left);
-  const isRightNumber = NUMERIC_IDENTIFIER.test(right);
-  if (isLeftNumber && isRightNumber) {
-    return Math.sign(Number(left) - Number(right));
-  }
-  if (isLeftNumber !== isRightNumber) {
-    return Math.sign(Number(isRightNumber) - Number(isLeftNumber));
-  }
-  return Math.sign(Number(left > right) - Number(left < right));
+  return { text: bare };
 }
 
 /** Below zero when `left` comes before `right`, zero when they name one version, above zero after. */
 function compareReleaseVersions(left: ReleaseVersion, right: ReleaseVersion): number {
-  const core = [left.major - right.major, left.minor - right.minor, left.patch - right.patch].find(
-    (difference) => difference !== 0,
-  );
-  if (core !== undefined) {
-    return Math.sign(core);
-  }
-  // A pre-release comes before the release it leads to.
-  if (left.prerelease.length === 0 || right.prerelease.length === 0) {
-    return Math.sign(right.prerelease.length - left.prerelease.length);
-  }
-  for (let index = 0; index < Math.min(left.prerelease.length, right.prerelease.length); index += 1) {
-    const order = compareIdentifiers(left.prerelease[index] ?? "", right.prerelease[index] ?? "");
-    if (order !== 0) {
-      return order;
-    }
-  }
-  return Math.sign(left.prerelease.length - right.prerelease.length);
+  return Bun.semver.order(left.text, right.text);
 }
 
 export type { ReleaseVersion };

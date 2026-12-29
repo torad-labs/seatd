@@ -3,7 +3,13 @@ import type { EpisodeId } from "#kernel/episode-id.ts";
 import type { ScopeName } from "#kernel/scope-name.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import { EPISODE_END_NAMES, HOLDER_ENDED_CAUSE, type SeatRecord } from "./seat.types.ts";
-import { appendJournal, isLedByDaemon, type SeatCore, type SeatGeneration } from "./seat-core.service.ts";
+import {
+  appendJournal,
+  cancelStopTimer,
+  isLedByDaemon,
+  type SeatCore,
+  type SeatGeneration,
+} from "./seat-core.service.ts";
 import { dispatch } from "./seat-dispatch.service.ts";
 import { retryPendingStamps, stamp } from "./seat-stamps.service.ts";
 import { isEndPending, scopeOf } from "./seat-state-view.policy.ts";
@@ -13,13 +19,12 @@ const RECOVERY_CAUSE = "daemon restart: the previous run did not end gracefully"
 
 /**
  * Shutdown stamps the seats it interrupts before stopping them. A leader already completed keeps its
- * pending natural end until scope cleanup decides it. The first stamp wins (06-state-machines.md, section 2).
+ * pending natural end until scope cleanup decides it. The first stamp wins.
  */
 function stampAndStop(generation: SeatGeneration, record: SeatRecord): void {
   const { kind } = record.state;
-  if (kind === "stuck" && generation.runtime.stopTimer !== undefined) {
-    generation.core.deps.clock.clearTimer(generation.runtime.stopTimer);
-    generation.runtime.stopTimer = undefined;
+  if (kind === "stuck") {
+    cancelStopTimer(generation.core, generation.runtime);
   }
   if (hasUnstampedEnd(kind) && !isEndPending(record.state)) {
     stamp(generation.core, record, { reason: "daemonShutdown", cause: undefined });
@@ -27,19 +32,6 @@ function stampAndStop(generation: SeatGeneration, record: SeatRecord): void {
   if (kind === "live") {
     dispatch(generation, { kind: "killRequested" });
   }
-}
-
-/**
- * The seats that have not settled, and the episodes whose stamp is unwritten, each counted once. A seat led by this
- * daemon settles when the daemon exits, so it is not waited for.
- */
-function unsettledCount(core: SeatCore): number {
-  const unsettled = core.deps.registry
-    .live()
-    .filter((record) => record.state.kind !== "settled" && !isLedByDaemon(core, record));
-  const counted = new Set(unsettled.map((record) => record.episode));
-  const unwritten = [...core.pendingStamps.keys()].filter((episode) => !counted.has(episode));
-  return unsettled.length + unwritten.length;
 }
 
 /** Whether a seat in this state has ended for good: settled, or stuck behind a scope that would not stop. */
@@ -93,24 +85,16 @@ function killLeader(core: SeatCore, record: SeatRecord): void {
 
 /** Stops a scope without waiting for the answer, logging a stop that fails or throws. */
 function stopScopeUnawaited(core: SeatCore, seat: SeatName, scope: ScopeName): void {
-  try {
-    void core.deps.scopes.stop(scope).then(
-      () => undefined,
-      (stopError: unknown) => {
-        core.deps.logger.warn("emergency stop could not stop a scope", {
-          seat,
-          scope,
-          stopError: String(stopError),
-        });
-      },
-    );
-  } catch (error) {
+  const stop = async (): Promise<void> => {
+    await core.deps.scopes.stop(scope);
+  };
+  void stop().catch((error: unknown) => {
     core.deps.logger.warn("emergency stop could not stop a scope", {
       seat,
       scope,
       stopError: String(error),
     });
-  }
+  });
 }
 
 function emergencyStop(core: SeatCore, record: SeatRecord): void {
@@ -123,6 +107,14 @@ function emergencyStop(core: SeatCore, record: SeatRecord): void {
   if (scope !== undefined && !isConfirmedStopped) {
     stopScopeUnawaited(core, record.seat, scope);
   }
+}
+
+/** The seats `isDone` does not hold for, and the episodes whose stamp is unwritten, each counted once. */
+export function unsettledCount(core: SeatCore, isDone: (record: SeatRecord) => boolean): number {
+  const unsettled = core.deps.registry.live().filter((record) => !isDone(record));
+  const counted = new Set(unsettled.map((record) => record.episode));
+  const unwritten = [...core.pendingStamps.keys()].filter((episode) => !counted.has(episode));
+  return unsettled.length + unwritten.length;
 }
 
 /** Whether a seat in this state has an episode whose end is not yet stamped. */
@@ -171,8 +163,7 @@ export function waitForSettled(
 /**
  * Stamps every episode the previous run left open and no seat this daemon took over holds, each stamp
  * and its journal line in one transaction, so a crash part way leaves no episode ended without the line
- * that says so (docs/architecture.md, "Recovery at startup"). It runs after the takeover
- * (docs/architecture.md section 6.2). Returns how many it stamped.
+ * that says so. It runs after the takeover. Returns how many it stamped.
  */
 export function recoverOpenEpisodes(
   core: SeatCore,
@@ -181,7 +172,7 @@ export function recoverOpenEpisodes(
   const cause = recoveryCauseOf(options.isPreviousRunGraceful);
   const current = new Set(core.deps.registry.live().map((record) => record.episode));
   return core.deps.storage.transaction(() => {
-    const unheld = core.deps.episodes.listOpen().filter((episode) => !current.has(episode.id));
+    const unheld = core.deps.episodes.listOpenEpisodes().filter((episode) => !current.has(episode.id));
     const won = unheld.map((episode) => stampRecovered(core, { ...episode, cause }));
     return won.filter((isWinner) => isWinner).length;
   });
@@ -205,14 +196,17 @@ export async function drainSeats(
   }
   await waitForSettled(core, { deadlineMs: options.deadlineMs });
   retryPendingStamps(core);
-  return { unsettled: unsettledCount(core) };
+  // A seat led by this daemon settles when the daemon exits, so it is not waited for.
+  const isDone = (record: SeatRecord): boolean =>
+    record.state.kind === "settled" || isLedByDaemon(core, record);
+  return { unsettled: unsettledCount(core, isDone) };
 }
 
 /** The daemon's `EmergencyStop`: stamps every unsettled seat's open episode, first-stamp-wins. */
-export function stampLiveSeats(core: SeatCore, reason: "faultTruncated"): void {
+export function stampLiveSeats(core: SeatCore): void {
   for (const record of core.deps.registry.live()) {
     if (hasUnstampedEnd(record.state.kind)) {
-      stamp(core, record, { reason, cause: undefined });
+      stamp(core, record, { reason: "faultTruncated", cause: undefined });
     }
   }
 }

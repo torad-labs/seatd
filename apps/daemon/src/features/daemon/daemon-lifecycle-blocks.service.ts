@@ -1,6 +1,6 @@
 /*
  * Uniform lifecycle coordinator for background daemon blocks (`messaging-pump`, `turn-inbox`, `history-retention`,
- * `drained-recovery`, and any future subsystem): arms blocks idempotently once `daemon.run()` begins, awaits their
+ * `drained-recovery`, and any future subsystem): arms the blocks once `daemon.run()` begins, awaits their
  * in-flight work in parallel during `quiesce`, and stops them in reverse registration order (LIFO) on disposal. Every
  * block is stopped even when one fails, and the failures are thrown together once all have run.
  */
@@ -46,14 +46,8 @@ async function stopReverse(
 }
 
 function createDaemonLifecycle(blocks: readonly DaemonLifecycleBlock[]): DaemonLifecycle {
-  let hasArmed = false;
-  let hasStopped = false;
   return {
     armAll(): void {
-      if (hasArmed || hasStopped) {
-        return;
-      }
-      hasArmed = true;
       for (const block of blocks) {
         block.arm?.();
       }
@@ -62,10 +56,6 @@ function createDaemonLifecycle(blocks: readonly DaemonLifecycleBlock[]): DaemonL
       await Promise.all(blocks.map((block) => block.settled?.()));
     },
     stopAll: async (): Promise<void> => {
-      if (hasStopped) {
-        return;
-      }
-      hasStopped = true;
       const failures = await stopReverse(blocks, blocks.length - 1);
       if (failures.length > 0) {
         throw new AggregateError(failures, `${failures.length} daemon block(s) did not stop cleanly`);

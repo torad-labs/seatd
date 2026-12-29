@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { StatusResult } from "@seatd/protocol/verb-results-status";
-import { PLAIN_LOOKS } from "../style/look.policy.ts";
+import { PLAIN_LOOKS } from "../style/_plain-look.ts";
 import { styledOutput } from "../style/styled-output.policy.ts";
 import { statusBlock } from "../views/status-view.policy.ts";
 import { escapeControls, terminalSafeOutput, uncaughtErrorText } from "./terminal-safe.policy.ts";

@@ -33,16 +33,16 @@ export type DaemonState =
   | { readonly kind: "quiesced" }
   | { readonly kind: "draining" }
   | { readonly kind: "finalizing" }
-  | { readonly kind: "stopped"; readonly exitCode: 0 | 1 }
+  | { readonly kind: "stopped" }
   | { readonly kind: "crashed" };
 
 export type DaemonLifecycleEvent =
   | { readonly kind: "configLoaded" }
   /** A squatter, a live peer or a foreign owner holds the lease (`server/SocketServer.kt:1821-1833`). */
-  | { readonly kind: "leaseRefused"; readonly reason: string }
+  | { readonly kind: "leaseRefused" }
   | { readonly kind: "listening" }
   | { readonly kind: "foreignScopesScanned" }
-  | { readonly kind: "recoveryDone"; readonly recoveredEpisodes: number }
+  | { readonly kind: "recoveryDone" }
   | { readonly kind: "hostTokenWritten" }
   | { readonly kind: "quiesceRequested" }
   | { readonly kind: "shutdownSignal"; readonly signal: "SIGTERM" | "SIGINT" }
@@ -51,8 +51,7 @@ export type DaemonLifecycleEvent =
   /** The graceful shutdown steps finished without throwing. */
   | { readonly kind: "finalized" }
   | { readonly kind: "forceDeadline" }
-  | { readonly kind: "uncaughtError"; readonly message: string }
-  | { readonly kind: "heartbeatFailed"; readonly reason: string };
+  | { readonly kind: "uncaughtError" };
 
 export type DaemonEffect =
   /** List prior generations' seat scopes, so capacity counts them. Outcome: `foreignScopesScanned`. */
@@ -73,9 +72,8 @@ export type DaemonEffect =
   /** `READY=1`. */
   | { readonly kind: "notifyReady" }
   /**
-   * In the background, resume each seat the previous run's graceful drain stopped, in its own session
-   * (docs/cli-reference.md section 2.5). Nothing after a run that did not end gracefully, or with no run
-   * before this one.
+   * In the background, resume each seat the previous run's graceful drain stopped, in its own session.
+   * Nothing after a run that did not end gracefully, or with no run before this one.
    */
   | { readonly kind: "resumeDrainedSeats" }
   | { readonly kind: "startHeartbeat" }
@@ -95,8 +93,8 @@ export type DaemonEffect =
   | { readonly kind: "markGraceful" }
   | { readonly kind: "closeServer" }
   | { readonly kind: "releaseLease" }
-  /** Stamp every live seat, without waiting for anything (`Main.kt:1236-1248`). */
-  | { readonly kind: "stampLiveSeats"; readonly reason: "faultTruncated" }
+  /** Stamp every live seat `faultTruncated`, without waiting for anything (`Main.kt:1236-1248`). */
+  | { readonly kind: "stampLiveSeats" }
   | { readonly kind: "killAllSeats" }
   | { readonly kind: "exit"; readonly code: 0 | 1 }
   | {

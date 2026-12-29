@@ -1,6 +1,6 @@
+import { codeOf, messageOf } from "@seatd/protocol/thrown-error";
 import type { AgyState, TranscriptSource, TranscriptWatch } from "../adapters/agy-state/agy-state.adapter.ts";
 import type { WakeupTranscriptStep, WakeupWatcher, WakeupWatchPort } from "./acp.types.ts";
-import { describeError, errorCode } from "./acp-error.policy.ts";
 import { isChatQuestionStep, parseWakeupStepsFromChunk } from "./acp-wakeup.policy.ts";
 import { DEFAULT_FULL_WAIT_MS, type FullStepReader, resolveWholeStep } from "./acp-wakeup-full.adapter.ts";
 
@@ -36,8 +36,8 @@ interface WakeupWatchState {
 }
 
 function logWatchError(sessionId: string, context: string, error: unknown): void {
-  if (errorCode(error) !== "ENOENT") {
-    process.stderr.write(`seatd-pipe: ${context} for ${sessionId}: ${describeError(error)}\n`);
+  if (codeOf(error) !== "ENOENT") {
+    process.stderr.write(`seatd-pipe: ${context} for ${sessionId}: ${messageOf(error)}\n`);
   }
 }
 
@@ -96,52 +96,49 @@ async function readAndEmit(
   isAfterTurn: boolean,
   onTrigger: () => void,
 ): Promise<void> {
-  if (state.isStopped) {
+  await ensureFsWatch(state, onTrigger);
+  const identity = await state.transcript.statTranscript(state.sessionId);
+  if (identity === undefined) {
     return;
   }
-  try {
-    await ensureFsWatch(state, onTrigger);
-    const identity = await state.transcript.statTranscript(state.sessionId);
-    if (identity === undefined) {
+  if (hasFileReplacedOrTruncated(state, identity)) {
+    state.byteOffset = 0;
+  }
+  state.lastIno = identity.ino;
+  state.lastDev = identity.dev;
+  if (identity.size <= state.byteOffset) {
+    return;
+  }
+  const slice = await state.transcript.readTranscript(state.sessionId, {
+    from: state.byteOffset,
+    to: identity.size,
+  });
+  if (state.isStopped || slice === undefined) {
+    return;
+  }
+  const lastNewline = slice.bytes.lastIndexOf(NEWLINE_BYTE);
+  if (lastNewline === -1) {
+    return;
+  }
+  state.byteOffset += lastNewline + 1;
+  const read = parseWakeupStepsFromChunk(decoder.decode(slice.bytes.subarray(0, lastNewline))).filter(
+    (candidate) => !isAfterTurn || isKeptAfterTurn(candidate),
+  );
+  for (const step of await Promise.all(
+    read.map((candidate) => resolveWholeStep(state.fullReader, candidate)),
+  )) {
+    if (state.isStopped) {
       return;
     }
-    if (hasFileReplacedOrTruncated(state, identity)) {
-      state.byteOffset = 0;
-    }
-    state.lastIno = identity.ino;
-    state.lastDev = identity.dev;
-    if (identity.size <= state.byteOffset) {
-      return;
-    }
-    const slice = await state.transcript.readTranscript(state.sessionId, {
-      from: state.byteOffset,
-      to: identity.size,
-    });
-    if (state.isStopped || slice === undefined) {
-      return;
-    }
-    const lastNewline = slice.bytes.lastIndexOf(NEWLINE_BYTE);
-    if (lastNewline === -1) {
-      return;
-    }
-    state.byteOffset += lastNewline + 1;
-    const read = parseWakeupStepsFromChunk(decoder.decode(slice.bytes.subarray(0, lastNewline))).filter(
-      (candidate) => !isAfterTurn || isKeptAfterTurn(candidate),
-    );
-    for (const step of await Promise.all(
-      read.map((candidate) => resolveWholeStep(state.fullReader, candidate)),
-    )) {
-      if (state.isStopped) {
-        return;
-      }
-      state.onStep(step);
-    }
-  } catch (error: unknown) {
-    logWatchError(state.sessionId, "transcript read error", error);
+    state.onStep(step);
   }
 }
 
-async function pollOrInitialize(state: WakeupWatchState, trigger: () => void): Promise<void> {
+async function pollOrInitialize(
+  state: WakeupWatchState,
+  isAfterTurn: boolean,
+  trigger: () => void,
+): Promise<void> {
   if (state.isStopped) {
     return;
   }
@@ -149,7 +146,7 @@ async function pollOrInitialize(state: WakeupWatchState, trigger: () => void): P
     await initializeBaseline(state, trigger);
     return;
   }
-  await readAndEmit(state, false, trigger);
+  await readAndEmit(state, isAfterTurn, trigger);
 }
 
 function schedulePoll(state: WakeupWatchState): void {
@@ -164,7 +161,7 @@ function schedulePoll(state: WakeupWatchState): void {
   const trigger = (): void => schedulePoll(state);
   void enqueueRead(state, async () => {
     try {
-      await pollOrInitialize(state, trigger);
+      await pollOrInitialize(state, false, trigger);
     } finally {
       state.isPolling = false;
       if (state.hasPendingEvent && !state.isStopped) {
@@ -176,30 +173,17 @@ function schedulePoll(state: WakeupWatchState): void {
 }
 
 async function initializeBaseline(state: WakeupWatchState, onTrigger: () => void): Promise<void> {
-  try {
-    const identity = await state.transcript.statTranscript(state.sessionId);
-    if (identity !== undefined) {
-      state.byteOffset = identity.size;
-      state.lastIno = identity.ino;
-      state.lastDev = identity.dev;
-    }
-  } catch (error: unknown) {
-    logWatchError(state.sessionId, "transcript baseline stat error", error);
-    return;
+  const identity = await state.transcript.statTranscript(state.sessionId);
+  if (identity !== undefined) {
+    state.byteOffset = identity.size;
+    state.lastIno = identity.ino;
+    state.lastDev = identity.dev;
   }
   state.isInitialized = true;
-  await ensureFsWatch(state, onTrigger).catch((error: unknown) => {
-    logWatchError(state.sessionId, "transcript watch attach error", error);
-  });
+  await ensureFsWatch(state, onTrigger);
 }
 
 type WatchInput = Parameters<WakeupWatchPort["watch"]>[0];
-
-const NOOP_WATCHER: WakeupWatcher = {
-  resumeFromEnd: (): Promise<void> => Promise.resolve(),
-  pollNow: (): Promise<void> => Promise.resolve(),
-  stop: (): void => undefined,
-};
 
 interface WakeupWatchOptions {
   readonly pollMs?: number;
@@ -217,9 +201,6 @@ function createWakeupWatchPort(agy: AgyState, options?: WakeupWatchOptions): Wak
   }
   return {
     watch: (input: WatchInput): WakeupWatcher => {
-      if (input.agySessionId.length === 0) {
-        return NOOP_WATCHER;
-      }
       const state: WakeupWatchState = {
         transcript,
         sessionId: input.agySessionId,
@@ -245,18 +226,8 @@ function createWakeupWatchPort(agy: AgyState, options?: WakeupWatchOptions): Wak
       const trigger = (): void => schedulePoll(state);
       const timer = setInterval(trigger, pollMs);
       return {
-        resumeFromEnd: (): Promise<void> =>
-          enqueueRead(state, async () => {
-            if (state.isStopped) {
-              return;
-            }
-            if (!state.isInitialized) {
-              await initializeBaseline(state, trigger);
-              return;
-            }
-            await readAndEmit(state, true, trigger);
-          }),
-        pollNow: (): Promise<void> => enqueueRead(state, () => pollOrInitialize(state, trigger)),
+        resumeFromEnd: (): Promise<void> => enqueueRead(state, () => pollOrInitialize(state, true, trigger)),
+        pollNow: (): Promise<void> => enqueueRead(state, () => pollOrInitialize(state, false, trigger)),
         stop: (): void => {
           state.isStopped = true;
           state.fsWatcher?.close();

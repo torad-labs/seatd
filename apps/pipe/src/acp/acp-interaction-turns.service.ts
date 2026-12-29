@@ -255,21 +255,13 @@ function endTurn(state: TraceState, connection: object, ending: TurnEnding): voi
   }
 }
 
-/** Whatever the turn said before a call was progress, not its reply. */
-function dropReply(turn: OpenTurn | undefined): void {
-  if (turn !== undefined) {
-    turn.reply = "";
-    turn.replyStep = undefined;
-    turn.priorReplyTail = undefined;
-  }
-}
-
 function turnOutput(state: TraceState, connection: object, output: TurnOutput): void {
   const held = heardOn(state, connection);
   if (held?.turn !== undefined && output.kind === "text") {
     held.turn.reply += output.text;
   } else if (output.kind === "call") {
-    dropReply(held?.turn);
+    // Whatever the turn said before a call was progress, not its reply.
+    restartReply(state, connection, "");
   }
   noteWork(state, connection, output);
 }

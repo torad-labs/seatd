@@ -10,10 +10,10 @@ import { stripChildCredentials } from "../child-credentials.policy.ts";
  * translator's credentials on its own before they are merged: a hook could name another variable in
  * `CLAUDE_CODE_HOST_AUTH_ENV_VAR`, and merging first would make the strip spare the one the parent's selector names.
  * What hooks add also passes the seats' environment denylist (`SEATD_ENV_DENYLIST`, default `LD_*`, `DYLD_*`,
- * `BASH_FUNC_*`, and the interpreter preload variables under `SEATD_EXEC_POLICY=profiles`; 21-pty-server.md), read
- * from the translator's own environment by the environment contract the daemon reads it by, so a hook's export never
- * preloads a library into `agy` or a later hook; and never sets `CLAUDE_ENV_FILE` or `CLAUDE_PROJECT_DIR`, which the
- * bridge sets.
+ * `BASH_FUNC_*`, and the interpreter preload variables under `SEATD_EXEC_POLICY=profiles`), read from the
+ * translator's own environment by the environment contract the daemon reads it by, so a hook's export never preloads
+ * a library into `agy` or a later hook; and never sets `CLAUDE_ENV_FILE` or `CLAUDE_PROJECT_DIR`, which the bridge
+ * sets.
  */
 
 type ChildEnv = Readonly<Record<string, string | undefined>>;
@@ -41,9 +41,8 @@ function partTextOf(groups: Readonly<Record<string, string | undefined>>): strin
 
 /** Where the line holding `at` ends, past its line break. */
 function nextLineOf(text: string, at: number): number {
-  const ending = new RegExp(LINE_END.source, "gu");
-  ending.lastIndex = at;
-  const found = ending.exec(text);
+  LINE_END.lastIndex = at;
+  const found = LINE_END.exec(text);
   if (found === null) {
     return text.length;
   }
@@ -59,28 +58,25 @@ function assignmentAt(
   text: string,
   lineStart: number,
 ): { readonly key?: string; readonly value?: string; readonly next: number } {
-  const head = new RegExp(ASSIGNMENT_HEAD.source, "uy");
-  head.lastIndex = lineStart;
-  const key = head.exec(text)?.groups?.key;
+  ASSIGNMENT_HEAD.lastIndex = lineStart;
+  const key = ASSIGNMENT_HEAD.exec(text)?.groups?.key;
   if (key === undefined) {
     return { next: nextLineOf(text, lineStart) };
   }
-  const parts = new RegExp(WORD_PART.source, "uy");
-  parts.lastIndex = head.lastIndex;
+  let end = ASSIGNMENT_HEAD.lastIndex;
+  WORD_PART.lastIndex = end;
   let value = "";
-  let match = parts.exec(text);
-  let end = head.lastIndex;
+  let match = WORD_PART.exec(text);
   while (match?.groups !== undefined) {
     value += partTextOf(match.groups);
-    end = parts.lastIndex;
-    match = parts.exec(text);
+    end = WORD_PART.lastIndex;
+    match = WORD_PART.exec(text);
   }
-  const trailer = new RegExp(TRAILER.source, "uy");
-  trailer.lastIndex = end;
-  if (trailer.exec(text) === null) {
+  TRAILER.lastIndex = end;
+  if (TRAILER.exec(text) === null) {
     return { next: nextLineOf(text, lineStart) };
   }
-  return { key, value, next: trailer.lastIndex };
+  return { key, value, next: TRAILER.lastIndex };
 }
 
 /** The variables a `CLAUDE_ENV_FILE` exports, a later assignment over an earlier one. */

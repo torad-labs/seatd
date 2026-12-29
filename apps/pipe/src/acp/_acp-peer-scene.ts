@@ -1,3 +1,4 @@
+import { own } from "./_acp-owned-processes.ts";
 import { awaiting, type Ending } from "./_acp-wait.ts";
 import type { JsonRecord } from "./acp.types.ts";
 import { isJsonRecord, wireObject } from "./acp-json.policy.ts";
@@ -6,6 +7,15 @@ const RECEIPT_FILE = "sender.sock";
 
 async function peerFolder(): Promise<string> {
   return (await Bun.$`mktemp -d /tmp/acpp.XXXXXX`.quiet().text()).trim();
+}
+
+/** A folder as `peerFolder` makes one, removed when the test file that asked for it ends (`endOwned`). */
+async function ownPeerFolder(): Promise<string> {
+  const root = await peerFolder();
+  own(() => {
+    Bun.spawnSync(["rm", "-rf", root]);
+  });
+  return root;
 }
 
 async function sendPeerLines(path: string, lines: readonly string[]): Promise<void> {
@@ -117,4 +127,12 @@ async function validPeerAuth(path: string): Promise<string> {
   return JSON.stringify({ type: "auth", token: key.peerToken });
 }
 
-export { inboxKeyPath, peerFolder, peerMessage, receivePeerReceipt, sendPeerLines, validPeerAuth };
+export {
+  inboxKeyPath,
+  ownPeerFolder,
+  peerFolder,
+  peerMessage,
+  receivePeerReceipt,
+  sendPeerLines,
+  validPeerAuth,
+};

@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { createMemoryLogger } from "#kernel/logger.memory.ts";
-import { createManualClock, type ManualClock } from "#kernel/manual-clock.memory.ts";
-import { parseSeatName } from "#kernel/seat-name.ts";
+import { createMemoryLogger } from "@seatd/host/logger.memory";
+import { createManualClock, type ManualClock } from "@seatd/host/manual-clock.memory";
+import { seatNamed } from "#kernel/_seat-names.ts";
 import { createPidControlMemory, type PidControlMemory } from "./pid-control.memory.ts";
 import type { SeatExit } from "./seat.types.ts";
 import { PIPE_REPLACE_WINDOW_MS } from "./seat-pipe-line.service.ts";
@@ -32,10 +32,6 @@ interface Running {
 }
 
 function running(): Running {
-  const seat = parseSeatName("leader");
-  if (!seat.ok) {
-    throw new Error("test seat name is not canonical");
-  }
   const clock = createManualClock();
   const pids = createPidControlMemory();
   pids.run(LEADER_PID);
@@ -51,7 +47,7 @@ function running(): Running {
   const disposals: number[] = [];
   const pipe = startPipeProcess(
     deps,
-    { seat: seat.value, pid: LEADER_PID, scope: undefined },
+    { seat: seatNamed("leader"), pid: LEADER_PID, scope: undefined },
     {
       onDisposed: (): void => {
         disposals.push(clock.now());

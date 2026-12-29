@@ -15,7 +15,7 @@ import type {
   ResumeInput,
   StartInput,
 } from "#features/declarations/declarations.service.ts";
-import type { SeatStartOutcome } from "#features/declarations/seat-control.port.ts";
+import type { StartedSeat } from "#features/declarations/seat-control.port.ts";
 import type { DoneService } from "#features/done/done.service.ts";
 import type { EventService } from "#features/events/events.service.ts";
 import type { GroupsService } from "#features/groups/groups.service.ts";
@@ -44,7 +44,7 @@ import type {
   SpawnedSeat,
   SpawnFailure,
 } from "#features/seats/seat.service.ts";
-import type { SeatGone, SeatRunsDaemon, SeatSignal, SpawnRequest } from "#features/seats/seat.types.ts";
+import type { SeatRunsDaemon, SeatSignal, SpawnRequest } from "#features/seats/seat.types.ts";
 import type { CapacityWaitOutcome, CapacityWaitRequest } from "#features/seats/seat-capacity-wait.types.ts";
 import type { EpisodeStop } from "#features/seats/seat-control.service.ts";
 import type { SeatWriteFailure, WriteOptions } from "#features/seats/seat-input.types.ts";
@@ -53,12 +53,7 @@ import type { PipeLaunches } from "#features/seats/seat-pipes.service.ts";
 import type { LaunchOptions } from "#features/seats/seat-spawn.service.ts";
 import type { SessionIdentity } from "#features/sessions/session-identity.port.ts";
 import type { SessionResolver } from "#features/sessions/session-resolve.service.ts";
-import type {
-  ListedActivity,
-  StatusActivityState,
-  StatusFailure,
-  StatusResult,
-} from "#features/status/status.types.ts";
+import type { ListedActivity, StatusFailure, StatusResult } from "#features/status/status.types.ts";
 import type { DraftSubmitService } from "#features/submit/draft-submit.service.ts";
 import type { SubmitFailure, SubmitReceipt } from "#features/submit/submit.service.ts";
 import type { SeatUsageService } from "#features/usage/seat-usage.service.ts";
@@ -68,7 +63,7 @@ import type { EpisodeId } from "#kernel/episode-id.ts";
 import type { GridSize } from "#kernel/grid-size.ts";
 import type { Principal } from "#kernel/principal.ts";
 import type { Result } from "#kernel/result.ts";
-import type { SeatName } from "#kernel/seat-name.ts";
+import type { SeatGone, SeatName } from "#kernel/seat-name.ts";
 import type { VerbContext, VerbHandler, WaitingVerbHandler } from "#kernel/verb-handler.ts";
 import type { ServerAttribution } from "./attribution.port.ts";
 import type { DispatchOutcome } from "./dispatch-outcome.types.ts";
@@ -88,8 +83,7 @@ type UndeclareResult = Result<{ readonly seat: SeatName; readonly isRemoved: boo
  * Revocations reach the server as deliveries, never as reads: `watchRevoked` fires its listener
  * with the invalidated principals on every revocation and reissue path (a kill's credential
  * close, a natural exit's session drop, a token reissue), and the daemon destroys the bound
- * connections. A second `revokeSeat` read would find the grants already consumed, so the server
- * never calls it.
+ * connections.
  */
 export interface ServerAccess {
   authenticate(token: string): Result<Principal, AuthenticationFailure>;
@@ -98,7 +92,6 @@ export interface ServerAccess {
   /** The live seat a token names, without spending it, or undefined (docs/architecture.md section 3). */
   identify(token: string): SeatName | undefined;
   mintAttachToken(command: AttachMintCommand): Result<MintedToken, MintRefusal>;
-  revokeSeat(seat: SeatName): readonly Principal[];
   releaseSession(principal: Principal): void;
   /** Calls the listener with every later invalidation. Returns the unwatch. */
   watchRevoked(listener: (revoked: readonly Principal[]) => void): () => void;
@@ -179,8 +172,7 @@ export interface ServerSeats {
  * or closed. The listener runs once the transition has run all its effects and the seat operation returned,
  * before what follows it (a settled seat is heard before it is reaped), so a read from it sees the state the
  * fact names, unless a subscriber to all seats, told first, changed the seat again; no committed transition is
- * missed, and none half-done is heard. A waiting extension call watches here (docs/agent-integration.md, Waiting
- * verbs); returns the unwatch.
+ * missed, and none half-done is heard. A waiting extension call watches here; returns the unwatch.
  */
 export interface ServerSeatChanges {
   /** A live fact was committed for this seat, not yet removed, including during normal cleanup. */
@@ -204,8 +196,6 @@ export type ServerEvents = Pick<
   | "subscribeScoped"
   | "observerDrained"
   | "scopedObserverDrained"
-  | "observerCount"
-  | "scopedObserverCount"
   | "viewerCount"
   | "hasRetainedExit"
 >;
@@ -227,9 +217,9 @@ export interface ServerDeclarations {
   declare(input: DeclareInput): DeclareResult;
   undeclare(seat: string): UndeclareResult;
   get(seat: string): Result<StoredDeclaration, DeclarationsFailure>;
-  start(input: StartInput): Promise<Result<SeatStartOutcome, DeclarationsFailure>>;
-  resume(input: ResumeInput): Promise<Result<SeatStartOutcome, DeclarationsFailure>>;
-  restart(input: ResumeInput): Promise<Result<SeatStartOutcome, DeclarationsFailure>>;
+  start(input: StartInput): Promise<Result<StartedSeat, DeclarationsFailure>>;
+  resume(input: ResumeInput): Promise<Result<StartedSeat, DeclarationsFailure>>;
+  restart(input: ResumeInput): Promise<Result<StartedSeat, DeclarationsFailure>>;
   recover(): Promise<RecoverResult>;
 }
 
@@ -258,20 +248,19 @@ export interface ServerKnownSeats {
  */
 export interface ServerStatus {
   status(seat: SeatName): Promise<Result<StatusResult, StatusFailure>>;
-  activityStatesOf(seats: readonly SeatName[]): Promise<StatusActivityState[]>;
   listedActivitiesOf(seats: readonly SeatName[]): Promise<ListedActivity[]>;
 }
 
 /**
- * Every feature capability the server and the blocks call, as the server declares it (05-ports.md). The
- * root builds each block's verbs over these, and each compiled-in extension over them too.
+ * Every feature capability the server and the blocks call, as the server declares it. The root
+ * builds each block's verbs over these, and each compiled-in extension over them too.
  */
 export interface FeatureServices extends Pick<MessagingVerbPorts, "managedMessage"> {
   readonly sessions?: SessionIdentity | undefined;
-  /** Seat renames and everything that follows a seat's name (docs/architecture.md); absent, `seatRename` refuses. */
-  readonly names?: SeatRenaming | undefined;
-  /** A seat's own Done and the reading of a run's end (`done`, `result`); absent, both refuse. */
-  readonly done?: DoneService | undefined;
+  /** Seat renames and everything that follows a seat's name (docs/architecture.md). */
+  readonly names: SeatRenaming;
+  /** A seat's own Done and the reading of a run's end (`done`, `result`). */
+  readonly done: DoneService;
   readonly workspaces: WorkspacesService;
   readonly access: ServerAccess;
   readonly seats: ServerSeats;
@@ -292,7 +281,7 @@ export interface FeatureServices extends Pick<MessagingVerbPorts, "managedMessag
   readonly channels: ChannelService;
   /** The host's available memory, which `waitMemory` waits on. */
   readonly hostMemory: HostMemoryService;
-  /** Seat groups' slices: their caps, their use and their seats (28-seat-groups.md). */
+  /** Seat groups' slices: their caps, their use and their seats. */
   readonly groups: GroupsService;
   /** The sessions whose first matching launch runs in bypass (docs/architecture.md section 3). */
   readonly firstLaunchBypass: FirstLaunchBypass;
@@ -300,7 +289,7 @@ export interface FeatureServices extends Pick<MessagingVerbPorts, "managedMessag
   readonly harnessProfiles: HarnessProfilesCheck;
   /** This daemon's build and its holder's while it has one, which `builds` answers. */
   builds(): DaemonBuilds;
-  /** What each seat's own scope uses (28-seat-groups.md). */
+  /** What each seat's own scope uses. */
   readonly usage: SeatUsageService;
   /** Each seat's record of the activity status reports (docs/agent-integration.md). */
   readonly activityHistory: ActivityHistoryService;
@@ -309,9 +298,9 @@ export interface FeatureServices extends Pick<MessagingVerbPorts, "managedMessag
    * (docs/harness-profiles.md). Absent: this server has no inbox sockets, and no reply has the field.
    */
   inboxOf?(name: SeatName): string | undefined;
-  /** Session references turned into seats, which `resolveSession` answers (35-durable-turn-inbox.md section 8). */
+  /** Session references turned into seats, which `resolveSession` answers. */
   readonly sessionResolve: SessionResolver;
-  /** The turn inbox's messages, which `inboxStatus` reads (section 6.4). */
+  /** The turn inbox's messages, which `inboxStatus` reads. */
   readonly turnInbox: Pick<TurnInboxRepository, "find">;
 }
 
@@ -323,8 +312,8 @@ export type CoreVerbRunners = {
 /**
  * The daemon's record of core verbs, keyed by the protocol table's verb names and typed over every verb's
  * own arguments: a verb added to the table is not built until a block hands it a handler, and each
- * handler reads the shape its parser produces (04-dependency-injection.md, Blocks). A waiting verb's
- * handler is a waiting one, so its body is given the lifetime of the connection it answers.
+ * handler reads the shape its parser produces. A waiting verb's handler is a waiting one, so its body is
+ * given the lifetime of the connection it answers.
  */
 export type CoreVerbHandlers = CoreVerbRunners & {
   readonly [Name in WaitingVerbName]: WaitingVerbHandler<VerbArgumentMap[Name], DispatchOutcome>;

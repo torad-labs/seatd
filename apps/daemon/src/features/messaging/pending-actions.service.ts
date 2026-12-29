@@ -45,16 +45,7 @@ function errorDetailOf(error: unknown): string {
 }
 
 function refusalOf(asked: AskedAction, reason: string, detail?: string): InboxActionAnswer {
-  if ("cancel" in asked) {
-    return { cancel: asked.cancel, receipt: "refused", reason, ...(detail !== undefined && { detail }) };
-  }
-  if ("now" in asked) {
-    return { now: asked.now, receipt: "refused", reason, ...(detail !== undefined && { detail }) };
-  }
-  if ("stopTask" in asked) {
-    return { stopTask: asked.stopTask, receipt: "refused", reason, ...(detail !== undefined && { detail }) };
-  }
-  return { stop: true, receipt: "refused", reason, ...(detail !== undefined && { detail }) };
+  return { ...asked, receipt: "refused", reason, ...(detail !== undefined && { detail }) };
 }
 
 async function answerWhenDecided(

@@ -1,4 +1,6 @@
-import { type JsonObject, parsedObject, recordIn, trimmed } from "./pipe-start-model.policy.ts";
+import { isJsonRecord, parseJsonRecordLine, recordField } from "../acp/acp-json.policy.ts";
+import type { JsonRecord } from "../acp/acp-json.types.ts";
+import { trimmed } from "./pipe-start-model.policy.ts";
 
 /*
  * Reading a program's `ccd_session` calls off its output, and Claude Desktop's answers off its input, as the
@@ -20,9 +22,9 @@ interface ToolCall {
   readonly requestId: string;
   readonly serverName: string;
   readonly tool: string;
-  readonly args: JsonObject;
+  readonly args: JsonRecord;
   /** The whole line, parsed, which a changed call is written from again. */
-  readonly frame: JsonObject;
+  readonly frame: JsonRecord;
 }
 
 /** What a `start_session` call asks for, and which of Desktop's three ways of starting it takes. */
@@ -48,10 +50,10 @@ interface ToolAnswer {
 
 /** The `tools/call` a program's output line carries for a Desktop server; nothing for any other line. */
 function toolCallOf(line: string): ToolCall | undefined {
-  const frame = parsedObject(line);
-  const request = recordIn(frame, "request");
-  const message = recordIn(request, "message");
-  const params = recordIn(message, "params");
+  const frame = parseJsonRecordLine(line);
+  const request = recordField(frame, "request");
+  const message = recordField(request, "message");
+  const params = recordField(message, "params");
   const requestId = trimmed(frame, "request_id");
   const serverName = trimmed(request, "server_name");
   const tool = trimmed(params, "name");
@@ -66,12 +68,12 @@ function toolCallOf(line: string): ToolCall | undefined {
   ) {
     return undefined;
   }
-  return { requestId, serverName, tool, args: recordIn(params, "arguments") ?? {}, frame };
+  return { requestId, serverName, tool, args: recordField(params, "arguments") ?? {}, frame };
 }
 
 /** The line that answers `call` to the program as Desktop answers a tool that failed, saying `text`. */
 function toolErrorLineOf(call: ToolCall, text: string): string {
-  const message = recordIn(recordIn(call.frame, "request"), "message");
+  const message = recordField(recordField(call.frame, "request"), "message");
   const reply = {
     jsonrpc: "2.0",
     id: message?.id ?? null,
@@ -87,16 +89,16 @@ function toolErrorLineOf(call: ToolCall, text: string): string {
 
 /** `call` with `model` as the model it asks for, and nothing else changed. */
 function withModelAsked(call: ToolCall, model: string): ToolCall {
-  const request = recordIn(call.frame, "request");
-  const message = recordIn(request, "message");
+  const request = recordField(call.frame, "request");
+  const message = recordField(request, "message");
   const args = { ...call.args, model };
-  const params = { ...recordIn(message, "params"), arguments: args };
+  const params = { ...recordField(message, "params"), arguments: args };
   const frame = { ...call.frame, request: { ...request, message: { ...message, params } } };
   return { ...call, args, frame };
 }
 
 /** What a `start_session` call's arguments ask for. */
-function startAskOf(args: JsonObject): StartAsk {
+function startAskOf(args: JsonRecord): StartAsk {
   const taskId = trimmed(args, "proposal_id");
   let kind: StartAsk["kind"] = "direct";
   if (taskId !== undefined) {
@@ -120,12 +122,12 @@ function startAskOf(args: JsonObject): StartAsk {
   };
 }
 
-function replyOf(frame: JsonObject | undefined): JsonObject | undefined {
-  return recordIn(recordIn(recordIn(frame, "response"), "response"), "mcp_response");
+function replyOf(frame: JsonRecord | undefined): JsonRecord | undefined {
+  return recordField(recordField(recordField(frame, "response"), "response"), "mcp_response");
 }
 
-function textBlocksOf(reply: JsonObject | undefined): readonly unknown[] {
-  const content = recordIn(reply, "result")?.content;
+function textBlocksOf(reply: JsonRecord | undefined): readonly unknown[] {
+  const content = recordField(reply, "result")?.content;
   if (Array.isArray(content)) {
     return content;
   }
@@ -133,19 +135,20 @@ function textBlocksOf(reply: JsonObject | undefined): readonly unknown[] {
 }
 
 /** What a tool call's reply says: its first text, or its JSON-RPC error's message, and whether it is a failure. */
-function answerOfReply(reply: JsonObject | undefined): { readonly text: string; readonly isError: boolean } {
+function answerOfReply(reply: JsonRecord | undefined): { readonly text: string; readonly isError: boolean } {
   const said = textBlocksOf(reply)
-    .map((block) => trimmed(parsedObject(JSON.stringify(block)), "text") ?? "")
+    .filter(isJsonRecord)
+    .map((block) => trimmed(block, "text") ?? "")
     .find((text) => text.length > 0);
   const isError =
-    reply === undefined || reply.error !== undefined || recordIn(reply, "result")?.isError === true;
-  return { text: said ?? trimmed(recordIn(reply, "error"), "message") ?? "", isError };
+    reply === undefined || reply.error !== undefined || recordField(reply, "result")?.isError === true;
+  return { text: said ?? trimmed(recordField(reply, "error"), "message") ?? "", isError };
 }
 
 /** Desktop's answer to a tool call, when `line` is one; nothing for any other line. */
 function toolAnswerOf(line: string): ToolAnswer | undefined {
-  const frame = parsedObject(line);
-  const requestId = trimmed(recordIn(frame, "response"), "request_id");
+  const frame = parseJsonRecordLine(line);
+  const requestId = trimmed(recordField(frame, "response"), "request_id");
   if (frame?.type !== "control_response" || requestId === undefined) {
     return undefined;
   }
@@ -154,19 +157,18 @@ function toolAnswerOf(line: string): ToolAnswer | undefined {
 
 /** The answer's line again with `note` added to what it says. A line that says nothing in text is left as it is. */
 function withAnswerNote(line: string, note: string): string {
-  const frame = parsedObject(line);
-  const outer = recordIn(frame, "response");
-  const inner = recordIn(outer, "response");
+  const frame = parseJsonRecordLine(line);
+  const outer = recordField(frame, "response");
+  const inner = recordField(outer, "response");
   const reply = replyOf(frame);
-  const result = recordIn(reply, "result");
+  const result = recordField(reply, "result");
   let hasAdded = false;
   const content = textBlocksOf(reply).map((block) => {
-    const said = parsedObject(JSON.stringify(block));
-    if (hasAdded || said?.type !== "text" || typeof said.text !== "string") {
+    if (hasAdded || !isJsonRecord(block) || block.type !== "text" || typeof block.text !== "string") {
       return block;
     }
     hasAdded = true;
-    return { ...said, text: `${said.text} ${note}` };
+    return { ...block, text: `${block.text} ${note}` };
   });
   if (!hasAdded) {
     return line;
@@ -180,11 +182,11 @@ function effortOfControlLine(line: string): string | undefined {
   if (!line.includes("apply_flag_settings")) {
     return undefined;
   }
-  const request = recordIn(parsedObject(line), "request");
+  const request = recordField(parseJsonRecordLine(line), "request");
   if (request?.subtype !== "apply_flag_settings") {
     return undefined;
   }
-  return trimmed(recordIn(request, "settings"), "effortLevel");
+  return trimmed(recordField(request, "settings"), "effortLevel");
 }
 
 /**

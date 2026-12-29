@@ -1,24 +1,18 @@
 import type { Database, SQLQueryBindings, Statement } from "bun:sqlite";
 import type { TurnInboxRepository } from "#features/messaging/turn-inbox.repository.ts";
-import type {
-  StoredTurnMessage,
-  TurnInboxOrigin,
-  TurnInboxStage,
-  WallMs,
-} from "#features/messaging/turn-inbox.types.ts";
+import type { StoredTurnMessage, TurnInboxStage, WallMs } from "#features/messaging/turn-inbox.types.ts";
 import type { Logger } from "#kernel/logger.port.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import { readSeatName } from "./row-values.policy.ts";
 import { answersCellOf, readAnswersCell, readItemCell, readSeamCell } from "./turn-inbox-cells.policy.ts";
 
 const SELECT_LIST =
-  "seat, id, message_id AS messageId, origin, sender, sender_peer AS senderPeer, text, item AS sentCell, text_hash AS textHash, run, stage, answers, seam, admitted_at AS admittedAt, updated_at AS updatedAt, final_at AS finalAt";
+  "seat, id, message_id AS messageId, sender, sender_peer AS senderPeer, text, item AS sentCell, text_hash AS textHash, run, stage, answers, seam, admitted_at AS admittedAt, updated_at AS updatedAt, final_at AS finalAt";
 
 interface TurnInboxRow {
   readonly seat: string;
   readonly id: string;
   readonly messageId: string;
-  readonly origin: string;
   readonly sender: string;
   readonly senderPeer: string | null;
   readonly text: string;
@@ -33,7 +27,6 @@ interface TurnInboxRow {
   readonly finalAt: number | null;
 }
 
-const ORIGINS: readonly TurnInboxOrigin[] = ["socket", "verb"];
 const STAGES: readonly TurnInboxStage[] = [
   "waiting",
   "entering",
@@ -43,26 +36,12 @@ const STAGES: readonly TurnInboxStage[] = [
   "final",
 ];
 
-function isOrigin(value: string): value is TurnInboxOrigin {
-  return ORIGINS.some((origin) => origin === value);
-}
-
-function isStage(value: string): value is TurnInboxStage {
-  return STAGES.some((stage) => stage === value);
-}
-
-function readOrigin(row: TurnInboxRow): TurnInboxOrigin {
-  if (!isOrigin(row.origin)) {
-    throw new Error(`turn message ${row.messageId} has an unknown origin: ${row.origin}`);
-  }
-  return row.origin;
-}
-
 function readStage(row: TurnInboxRow): TurnInboxStage {
-  if (!isStage(row.stage)) {
+  const found = STAGES.find((stage) => stage === row.stage);
+  if (found === undefined) {
     throw new Error(`turn message ${row.messageId} has an unknown stage: ${row.stage}`);
   }
-  return row.stage;
+  return found;
 }
 
 function toMessage(row: TurnInboxRow): StoredTurnMessage {
@@ -71,7 +50,6 @@ function toMessage(row: TurnInboxRow): StoredTurnMessage {
     messageId: row.messageId,
     seat: readSeatName(row.seat),
     id: row.id,
-    origin: readOrigin(row),
     sender: row.sender,
     ...(row.senderPeer !== null && { senderPeer: JSON.parse(row.senderPeer) }),
     text: row.text,
@@ -129,7 +107,6 @@ function insertValuesOf(message: StoredTurnMessage): SQLQueryBindings[] {
     message.seat,
     message.id,
     message.messageId,
-    message.origin,
     message.sender,
     senderCell(message),
     words.text,
@@ -173,8 +150,9 @@ interface TurnInboxStatements {
 
 function prepareStatements(database: Database): TurnInboxStatements {
   return {
+    // Every message comes in by the seat's socket; `origin` allows no NULL, and earlier daemons read it.
     insertStmt: database.query<Record<string, never>, SQLQueryBindings[]>(
-      "INSERT INTO turn_inbox (seat, id, message_id, origin, sender, sender_peer, text, item, text_hash, run, stage, answers, seam, admitted_at, updated_at, final_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      "INSERT INTO turn_inbox (seat, id, message_id, origin, sender, sender_peer, text, item, text_hash, run, stage, answers, seam, admitted_at, updated_at, final_at) VALUES (?, ?, ?, 'socket', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     ),
     // A row that is over is rewritten only by a write that keeps it over: the last condition is the new final_at.
     updateStmt: database.query<Record<string, never>, SQLQueryBindings[]>(
@@ -199,21 +177,20 @@ function prepareStatements(database: Database): TurnInboxStatements {
 }
 
 /**
- * Migration 21: the turn inbox's messages (35-durable-turn-inbox.md section 3.1). A build from before it refuses a
- * store at schema 21, so rolling back past it needs the store from before it. It only creates, and touches no row
- * of any other table.
+ * Migration 21: the turn inbox's messages. A build from before it refuses a store at schema 21, so rolling back
+ * past it needs the store from before it. It only creates, and touches no row of any other table.
  *
  * `seq` is the order messages came in, never reused. `seat` is the name the seat's process was launched under, `id`
  * the caller's idempotency key, `message_id` seatd's uuid, which sendMessage answers with. `sender` is the line's
  * `from` or the verb's principal: a label. `text` is what is entered and `item` his words and files as sent, a JSON
  * object; once the message is over they are `''` and `'{}'`. `text_hash` is the SHA-256 of his words and his files'
- * paths as admitted. `run` is which run of the seat it was sent to (section 5.3). `answers` is a JSON array of every
- * answer so far, as it was written, and `seam` a JSON object of the facts of the seam that carries it (section 4).
- * `final_at` is when it was over, NULL until then.
+ * paths as admitted. `run` is which run of the seat it was sent to. `answers` is a JSON array of every answer so
+ * far, as it was written, and `seam` a JSON object of the facts of the seam that carries it. `final_at` is when it
+ * was over, NULL until then.
  *
- * Two CHECKs beyond section 3.1's table hold what being over means. A message at stage `final` is over, so it has a
- * `final_at`; the converse does not hold, since a settled message is over at stage `entered` (section 5.2, T16). And
- * a message that is over keeps no words.
+ * Two CHECKs hold what being over means. A message at stage `final` is over, so it has a
+ * `final_at`; the converse does not hold, since a settled message is over at stage `entered`. And a
+ * message that is over keeps no words.
  */
 export const TURN_INBOX_MIGRATION_SQL = `
   CREATE TABLE turn_inbox (
@@ -242,7 +219,7 @@ export const TURN_INBOX_MIGRATION_SQL = `
   CREATE INDEX turn_inbox_over ON turn_inbox(final_at) WHERE final_at IS NOT NULL;
 `;
 
-/** The turn inbox in seatd.db (35-durable-turn-inbox.md section 3). */
+/** The turn inbox in seatd.db. */
 export function createTurnInboxRepositorySqlite(options: {
   readonly database: Database;
   readonly logger: Pick<Logger, "warn">;
@@ -272,14 +249,6 @@ export function createTurnInboxRepositorySqlite(options: {
 
     find: (seat: SeatName, id: string): StoredTurnMessage | undefined => {
       const row = selectBySeatId.get(seat, id);
-      if (row === null) {
-        return undefined;
-      }
-      return toMessage(row);
-    },
-
-    findByMessageId: (messageId: string): StoredTurnMessage | undefined => {
-      const row = selectByMessageId.get(messageId);
       if (row === null) {
         return undefined;
       }

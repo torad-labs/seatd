@@ -1,25 +1,10 @@
+import { isBindingMode } from "@seatd/protocol/verb-spec";
+import { actionsOf } from "./capability-actions.policy.ts";
 import { pin } from "./endpoint.policy.ts";
-import type { BindingMode, Capability, CheckObjective, Endpoint } from "./program.types.ts";
+import { compareKey } from "./field-schema.policy.ts";
+import type { Capability, CheckObjective, Endpoint } from "./program.types.ts";
 import { named, reservedAction } from "./requirements.policy.ts";
 import { text } from "./schema.policy.ts";
-
-const BINDING_MODES = new Set<BindingMode>([
-  "observe",
-  "shared-service",
-  "partitioned",
-  "exclusive",
-  "admin",
-]);
-type Order = -1 | 0 | 1;
-function compareCapId(left: Capability, right: Capability): Order {
-  if (left.id < right.id) {
-    return -1;
-  }
-  if (left.id > right.id) {
-    return 1;
-  }
-  return 0;
-}
 
 function pinServiceCapability(
   entry: Extract<Capability, { kind: "service" }>,
@@ -66,25 +51,6 @@ function pinServiceCapability(
 }
 
 const AGENT_TURN_ACTIONS = new Set<string>(["prompt", "steer", "cancelTurn"]);
-const LAUNCHER_CONTROL_ACTIONS = new Set<string>([
-  "switchModel",
-  "pipeSetModel",
-  "desktopSetModel",
-  "set_model",
-  "set_effort",
-  "set_mode",
-  "open",
-  "adopt",
-  "replace",
-  "register",
-  "launcherTakeover",
-  "interrupt_session",
-  "stop_carried_task",
-  "reply_hook",
-  "permission",
-  "question",
-  "input",
-]);
 
 function pinEndpointCapability(
   entry: Extract<Capability, { kind: "pipe-tool" | "pipe-agent" | "terminal" | "transform-wasm" }>,
@@ -100,7 +66,7 @@ function pinEndpointCapability(
   }
   if (entry.kind === "pipe-agent") {
     for (const action of endpoint.actions) {
-      if (reservedAction(action) || LAUNCHER_CONTROL_ACTIONS.has(action) || !AGENT_TURN_ACTIONS.has(action)) {
+      if (!AGENT_TURN_ACTIONS.has(action)) {
         throw new Error(`${entry.id}: pipe-agent only permits prompt, steer, or cancelTurn (${action})`);
       }
     }
@@ -115,7 +81,7 @@ function pinEndpointCapability(
 }
 
 function pinCapability(entry: Capability, timeoutMs: number): Capability {
-  if (!(named(entry.id) && BINDING_MODES.has(entry.mode))) {
+  if (!(named(entry.id) && isBindingMode(entry.mode))) {
     throw new Error(`Invalid capability declaration: ${entry.id}`);
   }
   let deps: string[] | undefined;
@@ -148,23 +114,13 @@ function pinCapability(entry: Capability, timeoutMs: number): Capability {
   return pinEndpointCapability(entry, timeoutMs, deps);
 }
 
-function actionsOf(cap: Capability): readonly string[] {
-  if (cap.kind === "service") {
-    return cap.actions;
-  }
-  if (cap.kind === "daemon-stream") {
-    return [];
-  }
-  return cap.endpoint.actions;
-}
-
 function collectCapabilityActions(
   cap: Capability,
   qualified: Set<string>,
   unqualifiedCounts: Map<string, number>,
 ): void {
   for (const action of actionsOf(cap)) {
-    if (reservedAction(action) || (cap.kind === "pipe-agent" && LAUNCHER_CONTROL_ACTIONS.has(action))) {
+    if (reservedAction(action)) {
       throw new Error(`${cap.id}: reserved capability action ${action}`);
     }
     qualified.add(`${cap.id}.${action}`);
@@ -177,15 +133,7 @@ function isActionAuthorized(
   qualified: ReadonlySet<string>,
   unqualifiedCounts: ReadonlyMap<string, number>,
 ): boolean {
-  if (reservedAction(action)) {
-    return false;
-  }
-  if (qualified.has(action)) {
-    const dot = action.indexOf(".");
-    const bare = action.slice(dot + 1);
-    return !reservedAction(bare);
-  }
-  return unqualifiedCounts.get(action) === 1;
+  return !reservedAction(action) && (qualified.has(action) || unqualifiedCounts.get(action) === 1);
 }
 
 function collectRequiredActions(objective: CheckObjective, requests: ReadonlySet<string>): Set<string> {
@@ -279,11 +227,11 @@ function capsFor(
     pinned.push(cap);
     collectCapabilityActions(cap, qualifiedActions, unqualifiedCounts);
   }
-  const sorted = pinned.toSorted(compareCapId);
+  const sorted = pinned.toSorted((left, right) => compareKey(left.id, right.id));
   if (declared !== undefined && declared.length > 0) {
     const pinnedDeclared = declared
       .map((entry) => pinCapability(entry, objective.timeoutMs))
-      .toSorted(compareCapId);
+      .toSorted((left, right) => compareKey(left.id, right.id));
     if (JSON.stringify(pinnedDeclared) !== JSON.stringify(sorted)) {
       throw new Error("Declared capabilities do not match the launch objective");
     }

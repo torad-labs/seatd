@@ -1,67 +1,51 @@
 import { baselineKeyString, computeCumulativeDelta, type MeterCoreFact } from "./fleet-meter.policy.ts";
-import type { AttemptMeterTotals, FleetMeterOptions, SeatOwnerBinding } from "./fleet-meter.types.ts";
+import type { SeatMeterTotals } from "./fleet-meter.types.ts";
 
-/* One account of the meter: what each fact adds to it, whoever keeps it and however many there are. */
+/* What each fact adds to the count a seat reports, and what a measurement adds to the ones before it. */
 
 type UsageFact = Extract<MeterCoreFact, { readonly name: "usage" }>;
 type PromptFact = Extract<MeterCoreFact, { readonly name: "promptOpened" | "promptSettled" }>;
 
-const MS_PER_SECOND = 1000;
-
 interface MutableAttempt {
-  readonly binding: SeatOwnerBinding;
-  turnsOpened: number;
   turnsEnded: number;
   tokens: number;
   spendUsd: number;
-  timeMs: number;
   contextTokens: number | undefined;
   readonly openQuestions: Set<string>;
   readonly openApprovals: Set<string>;
   waitingSince: number | undefined;
   waitedMs: number;
-  readonly provenances: Set<string>;
 }
 
-function newAttempt(binding: SeatOwnerBinding): MutableAttempt {
+function newAttempt(): MutableAttempt {
   return {
-    binding,
-    turnsOpened: 0,
     turnsEnded: 0,
     tokens: 0,
     spendUsd: 0,
-    timeMs: 0,
     contextTokens: undefined,
     openQuestions: new Set(),
     openApprovals: new Set(),
     waitingSince: undefined,
     waitedMs: 0,
-    provenances: new Set(),
   };
 }
 
-function waitDuration(attempt: MutableAttempt, at: number | undefined): number {
-  if (attempt.waitingSince === undefined || at === undefined) {
+function waitDuration(attempt: MutableAttempt, at: number): number {
+  if (attempt.waitingSince === undefined) {
     return attempt.waitedMs;
   }
   return attempt.waitedMs + Math.max(0, at - attempt.waitingSince);
 }
 
-function attemptTotals(attempt: MutableAttempt, at: number | undefined): AttemptMeterTotals {
+function attemptTotals(attempt: MutableAttempt, at: number): SeatMeterTotals {
   return {
-    attemptId: attempt.binding.attemptId,
-    owner: attempt.binding.owner,
-    ...(attempt.binding.workId !== undefined && { workId: attempt.binding.workId }),
-    turnsOpened: attempt.turnsOpened,
     turnsEnded: attempt.turnsEnded,
     tokens: attempt.tokens,
     spendUsd: attempt.spendUsd,
-    timeMs: attempt.timeMs,
     contextTokens: attempt.contextTokens,
     openQuestions: attempt.openQuestions.size,
     openApprovals: attempt.openApprovals.size,
     humanWaitMs: waitDuration(attempt, at),
-    provenances: [...attempt.provenances],
   };
 }
 
@@ -91,11 +75,7 @@ function applyPrompt(attempt: MutableAttempt, { name, payload }: PromptFact, at:
 }
 
 /** What a measurement adds to the ones before it. Totals advance in the order they were seen. */
-function deltaOf(
-  baselines: Map<string, number>,
-  { generation, payload }: UsageFact,
-  baselineMode: NonNullable<FleetMeterOptions["baselineMode"]>,
-): number {
+function deltaOf(baselines: Map<string, number>, { generation, payload }: UsageFact): number {
   const { quantity, unit, scope, mode, measurement, provenance } = payload;
   if (measurement === "context") {
     return 0;
@@ -104,24 +84,19 @@ function deltaOf(
     return quantity;
   }
   const key = baselineKeyString({ generation, scope, measurement, unit, provenance });
-  const { delta, nextBaseline } = computeCumulativeDelta(baselines.get(key), quantity, { baselineMode });
+  const { delta, nextBaseline } = computeCumulativeDelta(baselines.get(key), quantity);
   baselines.set(key, nextBaseline);
   return delta;
 }
 
 function applyUsage(attempt: MutableAttempt, { payload }: UsageFact, delta: number): void {
-  const { quantity, unit, measurement, provenance } = payload;
-  attempt.provenances.add(provenance);
+  const { quantity, measurement } = payload;
   if (measurement === "context") {
     attempt.contextTokens = quantity;
   } else if (measurement === "tokens") {
     attempt.tokens += delta;
   } else if (measurement === "spend") {
     attempt.spendUsd += delta;
-  } else if (unit === "s") {
-    attempt.timeMs += delta * MS_PER_SECOND;
-  } else {
-    attempt.timeMs += delta;
   }
 }
 

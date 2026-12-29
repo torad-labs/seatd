@@ -1,12 +1,10 @@
 import { expect, test } from "bun:test";
-import type { SeatdClient } from "@seatd/client/seatd-client";
-import type { Result } from "@seatd/protocol/protocol-result";
+import { openOutput } from "./_pipe-desktop.ts";
 import { launch, PLAN } from "./_pipe-meter-scene.ts";
-import { inScene, type Scene, SEAT, until } from "./_pipe-scene.ts";
+import { connected, inScene, localRegistration, until } from "./_pipe-scene.ts";
 import { createPipeControl } from "./pipe-control.service.ts";
 import { createRelay } from "./pipe-relay.service.ts";
 import type { Relay } from "./pipe-relay.types.ts";
-import type { Registration } from "./pipe-run.types.ts";
 import { createStdoutRelay } from "./pipe-stdout-relay.service.ts";
 import { carryTurns } from "./pipe-turns.service.ts";
 
@@ -16,52 +14,16 @@ import { carryTurns } from "./pipe-turns.service.ts";
  * connection, or on its next ask when that connection cannot take the report.
  */
 
-const SET_MODEL_COMMAND = { id: "c-1", kind: "pipeSetModel", model: "claude-sonnet-4-6" };
+const STOP_TASK_COMMAND = { id: "c-1", kind: "stopTask", task: "b1d5ag194" };
 const INIT = '{"type":"system","subtype":"init","session_id":"program-session"}';
 const WHOLE_LAUNCH_MS = 30_000;
-const ENCODER = new TextEncoder();
 const DECODER = new TextDecoder();
-
-function registrationOf(root: string, client: SeatdClient | undefined): Registration {
-  return {
-    plan: { seat: SEAT, token: "tok", argv: [], env: {}, scope: undefined },
-    executable: "/opt/claude",
-    args: [],
-    group: undefined,
-    root,
-    hostSession: undefined,
-    client,
-    pid: 1,
-    isDone: false,
-    isOutageSaid: false,
-    hasReplaced: false,
-  };
-}
-
-/** A stream the test writes into, line by line, until it closes it. */
-function openStream(): {
-  readonly stream: ReadableStream<Uint8Array>;
-  say(line: string): void;
-  close(): void;
-} {
-  let source: ReadableStreamDefaultController<Uint8Array> | undefined;
-  const stream = new ReadableStream<Uint8Array>({
-    start(controller: ReadableStreamDefaultController<Uint8Array>): void {
-      source = controller;
-    },
-  });
-  return {
-    stream,
-    say: (line: string): void => source?.enqueue(ENCODER.encode(`${line}\n`)),
-    close: (): void => source?.close(),
-  };
-}
 
 /** The program's input behind a relay whose caller has said its first line, and the program's output as it reads. */
 async function program(): Promise<{
   readonly relay: Relay;
   readonly input: string[];
-  readonly output: ReturnType<typeof openStream>;
+  readonly output: ReturnType<typeof openOutput>;
   readonly stdout: ReturnType<typeof createStdoutRelay>;
   end(): Promise<void>;
 }> {
@@ -72,13 +34,13 @@ async function program(): Promise<{
     },
     end: (): void => undefined,
   });
-  const caller = openStream();
-  const pumping = relay.pump(caller.stream);
+  const caller = openOutput();
+  const pumping = relay.pump(caller.output);
   caller.say("first");
   await until(() => relay.hasFirstLine(), "the caller's first line reached the program");
-  const output = openStream();
+  const output = openOutput();
   const stdout = createStdoutRelay(() => undefined);
-  const reading = stdout.attach(output.stream);
+  const reading = stdout.attach(output.output);
   return {
     relay,
     input,
@@ -92,19 +54,11 @@ async function program(): Promise<{
   };
 }
 
-async function connected(scene: Scene): Promise<SeatdClient> {
-  const made: Result<SeatdClient, string> = await scene.deps.connect(scene.daemon.root);
-  if (!made.ok) {
-    throw new Error("the stand-in daemon refused a connection");
-  }
-  return made.value;
-}
-
 test("a registration refused during reconnect backoff never asks the returning daemon for a turn", async () => {
   await inScene({}, async (scene) => {
     const { daemon, deps, lines } = scene;
     const seat = await program();
-    const registration = registrationOf(daemon.root, undefined);
+    const registration = localRegistration(daemon.root);
     const backoff = Promise.withResolvers<void>();
     let socketRoot = `${daemon.root}/missing`;
     const stop = carryTurns(
@@ -127,7 +81,7 @@ test("a registration refused during reconnect backoff never asks the returning d
     try {
       await backoff.promise;
       // A round trip on a new connection proves that the daemon really is available again.
-      const probe = await connected(scene);
+      const probe = await connected(scene.deps, scene.daemon.root);
       probe.close();
       expect(daemon.sent("pipeInput")).toEqual([]);
       expect(lines).toEqual([]);
@@ -139,57 +93,50 @@ test("a registration refused during reconnect backoff never asks the returning d
 });
 
 test("to a seatd with pipe-control: says what it can do, runs what it is handed, reports on the registration connection", async () => {
-  await inScene(
-    { pipeInput: [{ ok: true, result: { control: SET_MODEL_COMMAND } }], hasPipeControl: true },
-    async (scene) => {
-      const seat = await program();
-      const client = await connected(scene);
-      const stop = carryTurns(scene.deps, {
-        registration: registrationOf(scene.daemon.root, client),
-        relay: seat.relay,
-        program: { childId: () => "child-1", cancelScope: () => undefined },
-        pipeControl: createPipeControl({ relay: seat.relay, stdout: seat.stdout, uuid: () => "u1" }),
-      });
-      await until(
-        () => seat.input.some((line) => line.includes("seatd-pipe-set-model-u1")),
-        "set_model sent",
-      );
-      seat.output.say(
-        JSON.stringify({
-          type: "control_response",
-          response: {
-            subtype: "success",
-            ...Object.fromEntries([["request_id", "seatd-pipe-set-model-u1"]]),
-          },
-        }),
-      );
-      await until(
-        () => scene.daemon.requests("pipeInput").some((asked) => asked.args.isControlReport === true),
-        "the outcome reported",
-      );
-      stop();
-      client.close();
-      await seat.end();
+  await inScene({ pipeInput: [{ ok: true, result: { control: STOP_TASK_COMMAND } }] }, async (scene) => {
+    const seat = await program();
+    const client = await connected(scene.deps, scene.daemon.root);
+    const stop = carryTurns(scene.deps, {
+      registration: { ...localRegistration(scene.daemon.root), client },
+      relay: seat.relay,
+      program: { childId: () => "child-1", cancelScope: () => undefined },
+      pipeControl: createPipeControl({ relay: seat.relay, stdout: seat.stdout, uuid: () => "u1" }),
+    });
+    await until(() => seat.input.some((line) => line.includes("seatd-pipe-stop-task-u1")), "stop_task sent");
+    seat.output.say(
+      JSON.stringify({
+        type: "control_response",
+        response: {
+          subtype: "success",
+          ...Object.fromEntries([["request_id", "seatd-pipe-stop-task-u1"]]),
+        },
+      }),
+    );
+    await until(
+      () => scene.daemon.requests("pipeInput").some((asked) => asked.args.isControlReport === true),
+      "the outcome reported",
+    );
+    stop();
+    client.close();
+    await seat.end();
 
-      const [firstAsk] = scene.daemon.requests("pipeInput");
-      const report = scene.daemon.requests("pipeInput").find((asked) => asked.args.isControlReport === true);
-      expect(firstAsk?.args.capabilities).toEqual(["pipe-set-model", "pipe-set-effort", "stop-task"]);
-      expect(report?.args.controlResult).toMatchObject({ id: "c-1", ok: true, via: "pipe" });
-      expect(report?.connection).not.toBe(firstAsk?.connection);
-    },
-  );
+    const [firstAsk] = scene.daemon.requests("pipeInput");
+    const report = scene.daemon.requests("pipeInput").find((asked) => asked.args.isControlReport === true);
+    expect(firstAsk?.args.capabilities).toEqual(["stop-task"]);
+    expect(report?.args.controlResult).toMatchObject({ id: "c-1", ok: true, via: "pipe" });
+    expect(report?.connection).not.toBe(firstAsk?.connection);
+  });
 });
 
 test("to a seatd with pipe-control: an outcome the registration connection cannot take goes on the next ask", async () => {
   await inScene(
     {
       pipeInput: [{ ok: true, result: { control: { id: "c-2", kind: "answerQuestion", deny: true } } }],
-      hasPipeControl: true,
     },
     async (scene) => {
       const seat = await program();
       const stop = carryTurns(scene.deps, {
-        registration: registrationOf(scene.daemon.root, undefined),
+        registration: localRegistration(scene.daemon.root),
         relay: seat.relay,
         program: { childId: () => "child-1", cancelScope: () => undefined },
         pipeControl: createPipeControl({ relay: seat.relay, stdout: seat.stdout }),
@@ -213,7 +160,7 @@ test("to a seatd with pipe-control: an outcome the registration connection canno
 /** What the launcher's held ask named under a daemon that does or does not offer the news, and how it ended. */
 async function heldAskOf(hasChildSeatNews: boolean): Promise<{ capabilities: unknown; code: number }> {
   const seen: { capabilities: unknown; code: number } = { capabilities: undefined, code: -1 };
-  const script = { pipeSpawn: PLAN, hasPipeControl: true, hasChildSeatNews, pipeInput: [] };
+  const script = { pipeSpawn: PLAN, hasChildSeatNews, pipeInput: [] };
   await inScene(script, async (scene) => {
     const { daemon, host } = scene;
     const { finish } = launch(scene);

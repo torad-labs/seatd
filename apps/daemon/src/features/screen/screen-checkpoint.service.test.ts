@@ -1,17 +1,20 @@
 import { describe, expect, test } from "bun:test";
+import { DEFAULT_CAPTURE_LINES } from "@seatd/protocol/verb-capture";
+import { seatNamed } from "#kernel/_seat-names.ts";
+import type { SeatName } from "#kernel/seat-name.ts";
 import {
   CANONICAL,
   createHarness,
   decoder,
   encoder,
+  type Harness,
   SYNC_DEADLINE_MS,
-  seatNamed,
 } from "./_screen-harness.ts";
 import type { ScreenReplayStep } from "./screen.types.ts";
 
 /*
  * A checkpoint redraws a seat's screen, and a screen rebuilt from the checkpoint and the output after
- * it is the seat's own screen again (20-terminal-holder.md section 5).
+ * it is the seat's own screen again.
  */
 
 /** Every control sequence here starts with the control sequence introducer. */
@@ -121,7 +124,7 @@ describe("a checkpoint of a seat's screen", () => {
     const drawing = harness.screens.checkpoint(seat);
 
     expect(decoder.decode(drawing?.screen)).toBe(
-      `${CSI}?1049h${CSI}?2004h${CSI}1;1H${CSI}0m${CSI}39m${CSI}49mmenu${CSI}0m${CSI}2;4H${CSI}?25l${harness.screens.inputModes(seat)}`,
+      `${CSI}?1049h${CSI}1;1H${CSI}0m${CSI}39m${CSI}49mmenu${CSI}0m${CSI}2;4H${CSI}?25l${harness.screens.inputModes(seat)}`,
     );
   });
 });
@@ -186,20 +189,24 @@ describe("a screen rebuilt from a replay", () => {
   });
 });
 
+function captureOf(harness: Harness, target: SeatName): ReturnType<Harness["screens"]["capture"]> {
+  return harness.screens.capture(target, DEFAULT_CAPTURE_LINES);
+}
+
 describe("a screen that lost output", () => {
   test("only a gap in this run or a cut replay blocks checkpoints, until a whole replay", () => {
     const harness = createHarness(seat);
     harness.screens.markTruncated(seat);
     harness.screens.open(seat, CANONICAL);
     harness.feed("kept");
-    expect(harness.screens.capture(seat)).toEqual({
+    expect(captureOf(harness, seat)).toEqual({
       ok: true,
       value: { text: "kept\n\n\n\n", isTruncated: false },
     });
     expect(harness.screens.checkpoint(seat)).toBeDefined();
     harness.screens.markTruncated(seat);
 
-    expect(harness.screens.capture(seat)).toEqual({
+    expect(captureOf(harness, seat)).toEqual({
       ok: true,
       value: { text: "kept\n\n\n\n", isTruncated: true },
     });
@@ -208,13 +215,13 @@ describe("a screen that lost output", () => {
     for (const cut of [seat, rebuilt]) {
       harness.screens.restore(cut, { size: CANONICAL, steps: [output("tail")], isTruncated: true });
       expect(harness.frameOf(cut), cut).toBe("tail\n\n\n\n");
-      expect(harness.screens.capture(cut), cut).toMatchObject({ ok: true, value: { isTruncated: true } });
+      expect(captureOf(harness, cut), cut).toMatchObject({ ok: true, value: { isTruncated: true } });
       expect(harness.screens.checkpoint(cut), cut).toBeUndefined();
     }
 
     harness.screens.restore(seat, { size: CANONICAL, steps: [output("whole")] });
 
-    expect(harness.screens.capture(seat)).toMatchObject({ ok: true, value: { isTruncated: false } });
+    expect(captureOf(harness, seat)).toMatchObject({ ok: true, value: { isTruncated: false } });
     expect(harness.screens.checkpoint(seat)).toBeDefined();
   });
 
@@ -228,7 +235,7 @@ describe("a screen that lost output", () => {
 
     expect(harness.screens.isIncomplete(seat)).toBe(true);
     harness.feed("after");
-    expect(harness.screens.capture(seat)).toEqual({
+    expect(captureOf(harness, seat)).toEqual({
       ok: true,
       value: { text: "after\n\n\n\n", isTruncated: true },
     });

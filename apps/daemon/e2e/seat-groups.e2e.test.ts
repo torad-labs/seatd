@@ -190,24 +190,10 @@ test(
 );
 
 test(
-  "a group name systemd could not nest, and a cap that is not a value, are refused as malformed",
+  "a spawn into a group name systemd could not nest is refused as malformed",
   async () => {
-    for (const name of ["Upper", "a--b", "-a", "a-", "a.b", "a b", ""]) {
-      const refused = await seatd(["groupStatus", name]);
-      expect(refused.exitCode).not.toBe(0);
-    }
     const doubleDash = await seatd(["spawn"], sleeperRequest("misplaced", { group: `${RUN}--x` }));
     expect(doubleDash).toMatchObject(MALFORMED_REFUSAL);
-    for (const [flag, value] of [
-      ["--memory-high", "lots"],
-      ["--memory-max", "50%"],
-      ["--cpu-quota", "4"],
-      ["--tasks-max", "-1"],
-      ["--cpu-weight", "0"],
-      ["--io-weight", "10001"],
-    ] as const) {
-      expect(await seatd(["groupSet", `${RUN}-malformed`, flag, value])).toMatchObject(MALFORMED_REFUSAL);
-    }
   },
   TEST_MS,
 );

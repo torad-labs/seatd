@@ -6,10 +6,9 @@ import {
 import type { Batches } from "../adapters/sqlite/batches.sqlite.ts";
 import type { Endpoints } from "../adapters/sqlite/endpoints.sqlite.ts";
 import type { Link, Links } from "../adapters/sqlite/links.sqlite.ts";
-import type { reactions } from "../adapters/sqlite/reactions.sqlite.ts";
+import type { ReactionStore } from "../adapters/sqlite/reactions.sqlite.ts";
 import type { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
 import type { ChildResult } from "../run/child-result.types.ts";
-import type { Cut } from "../run/reactions.types.ts";
 import { isReadyChildLink } from "./attachment-selection.ts";
 import type { BatchRunner } from "./batch-runner.ts";
 import type { runCoordinator } from "./run-coordinator.ts";
@@ -21,21 +20,6 @@ function isBatchCancelled(record: BatchRecord): boolean {
     (slot) =>
       (slot.state === "cancelled" || slot.state === "withdrawing") && slot.disposition !== "early-stop",
   );
-}
-
-function canStartBatchLink(link: Link, cut: Cut, existingBatch: BatchRecord | undefined): boolean {
-  const now = Date.now();
-  let canReturn = cut.phase === "waiting";
-  if (link.continuation) {
-    canReturn = cut.phase === "sent" && cut.request?.operation === link.trigger;
-  }
-  if (!canReturn || now >= link.deadline) {
-    return false;
-  }
-  if (existingBatch === undefined && now + link.plan.objective.timeoutMs > link.deadline) {
-    return false;
-  }
-  return true;
 }
 
 function submitBatchLink(
@@ -109,8 +93,8 @@ function evaluateSettledBatch(link: Link, batches: Batches): ChildResult | "pend
 interface BatchAttachmentDriver {
   readonly links: Links;
   readonly batches: Batches;
-  readonly journal: ReturnType<typeof reactions>;
-  readonly groups: BatchRunner | undefined;
+  readonly journal: ReactionStore;
+  readonly groups: BatchRunner;
   readonly signal: AbortSignal;
   schedule(link: Link): void;
   fail(link: Link): Promise<void>;
@@ -122,7 +106,7 @@ async function driveBatchAttachment(driver: BatchAttachmentDriver, link: Link): 
     return;
   }
   const existingBatch = driver.batches.read(link.child);
-  if (!(driver.groups && canStartBatchLink(link, driver.journal.read(link.id).cut, existingBatch))) {
+  if (!isReadyChildLink(link, driver.journal.read(link.id).cut, existingBatch !== undefined)) {
     return driver.fail(link);
   }
   try {
@@ -140,15 +124,12 @@ async function driveBatchAttachment(driver: BatchAttachmentDriver, link: Link): 
   await driver.deliver(link);
 }
 
-async function cancelBatchIds(
-  groups: BatchRunner | undefined,
-  batchIds: readonly string[],
-): Promise<unknown[]> {
+async function cancelBatchIds(groups: BatchRunner, batchIds: readonly string[]): Promise<unknown[]> {
   const errors: unknown[] = [];
   await batchIds.reduce(async (prior, batchId) => {
     await prior;
     try {
-      await groups?.submit({ id: batchId, action: "cancel" });
+      await groups.submit({ id: batchId, action: "cancel" });
     } catch (error) {
       errors.push(error);
     }
@@ -161,8 +142,8 @@ interface SubtreeCancelContext {
   readonly links: Links;
   readonly batches: Batches;
   readonly rows: Endpoints;
-  readonly journal: ReturnType<typeof reactions>;
-  readonly groups: BatchRunner | undefined;
+  readonly journal: ReactionStore;
+  readonly groups: BatchRunner;
   readonly managed: ReturnType<typeof runCoordinator>;
   readonly signal: AbortSignal;
   unschedule(child: string): void;
@@ -234,7 +215,7 @@ async function cancelAttachmentSubtree(ctx: SubtreeCancelContext, id: string): P
 interface SingleAttachmentDriver {
   readonly links: Links;
   readonly rows: Endpoints;
-  readonly journal: ReturnType<typeof reactions>;
+  readonly journal: ReactionStore;
   readonly managed: ReturnType<typeof runCoordinator>;
   readonly signal: AbortSignal;
   schedule(link: Link): void;
@@ -247,7 +228,8 @@ async function driveSingleAttachment(driver: SingleAttachmentDriver, link: Link)
   if (driver.links.parent(child)?.state !== "running") {
     return;
   }
-  if (!isReadyChildLink(link, driver.rows, { journal: driver.journal })) {
+  const hasStarted = driver.rows.read(child) !== undefined;
+  if (!isReadyChildLink(link, driver.journal.read(id).cut, hasStarted)) {
     return driver.fail(link);
   }
   try {

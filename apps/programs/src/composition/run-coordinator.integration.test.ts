@@ -1,34 +1,24 @@
 import { expect, jest, test } from "bun:test";
-import { compileReactions, type Ticket } from "@seatd/program/reactions";
+import type { Ticket } from "@seatd/program/reactions";
 import type { JsonObject } from "@seatd/protocol/json-value.types";
 import { MANAGED_CAPABILITY } from "@seatd/protocol/managed-pipes";
 import { replayDirectory } from "../adapters/host-files/program-files.adapter.ts";
 import { Endpoints, type Lifetime } from "../adapters/sqlite/endpoints.sqlite.ts";
-import { reactions } from "../adapters/sqlite/reactions.sqlite.ts";
+import { ReactionStore } from "../adapters/sqlite/reactions.sqlite.ts";
 import { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
 import { standIn } from "../run/_daemon-stand-in.ts";
-import type { Live } from "../run/endpoint.adapter.ts";
 import { payloadOf } from "../run/endpoint-evidence.policy.ts";
 import { LEASE_RENEW_INTERVAL_MS } from "../run/lease-fence.adapter.ts";
+import type { Live } from "../run/lifetime.types.ts";
 import { matchesReceipt } from "../run/proposal-issue.policy.ts";
 import { advance, initial, type Request, replay } from "../run/reactions.policy.ts";
-import { admission, binding, objective, rules } from "./_inspection.ts";
+import { admission, binding, workerPlan } from "./_inspection.ts";
 import { runCoordinator } from "./run-coordinator.ts";
 import { startRenewal } from "./run-timers.ts";
 
 const id = "batch:documents:one";
 const ticket = { id: "slot", provider: "index", client: "one", revision: "r1" };
-const plan = compileReactions("inspection", rules, {
-  objective: {
-    ...objective,
-    endpoint: {
-      template: { id: "worker", adapter: "test", argv: ["worker"], cwd: "/tmp", workspace: "shared" },
-      catalog: { adapter: "test", revision: "v1" },
-      actions: ["inspect"],
-      cleanupMs: 5000,
-    },
-  },
-});
+const plan = workerPlan("shared");
 const row: Lifetime = { run: id, key: "key", subject: "document", started: 1, plan, ticket };
 const live: Live = { binding, source: "stream", child: 1, attempt: 1, episode: "seat_1", seat: "worker" };
 
@@ -57,7 +47,7 @@ test("service identity changes the fingerprint without changing ordinary endpoin
 
 test("the journal and replay require the original client's request and served revision", () => {
   using store = new WorkflowStore(":memory:");
-  const journal = reactions(store);
+  const journal = new ReactionStore(store);
   new Endpoints(store).bind(row, live, journal);
   const request = journal.commit(id, 0, { at: 1, input: { kind: "reduce" } })?.request;
   if (!request) {
@@ -134,7 +124,7 @@ test("live snapshot damage stops only that renewal without overwriting evidence"
   using dir = replayDirectory();
   const path = `${dir.path}/workflows.sqlite`;
   using store = new WorkflowStore(path);
-  const journal = reactions(store);
+  const journal = new ReactionStore(store);
   const rows = new Endpoints(store);
   rows.bind(row, live, journal);
   const failures: string[] = [];

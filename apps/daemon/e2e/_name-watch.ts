@@ -12,9 +12,10 @@ import type {
 import { type ProcessStart, parseProcessStart, type StartForm } from "@seatd/host/process-start";
 import type { SimScript } from "#adapters/sim-backend/sim-backend.adapter.ts";
 import { createProcessObserver } from "#adapters/transcripts/process-observation.adapter.ts";
-import { type AbsolutePath, parseAbsolutePath } from "#kernel/absolute-path.ts";
-import type { createCleanups } from "./_cleanups.ts";
-import { appendTo } from "./_fleet.ts";
+import { absolute } from "#kernel/_seat-names.ts";
+import type { AbsolutePath } from "#kernel/absolute-path.ts";
+import type { Cleanups } from "./_cleanups.ts";
+import { appendTo, BUILDER_SESSION, type FleetScene, userTurn } from "./_fleet.ts";
 import { type BootedDaemon, bootDaemon, claudeTranscriptPath, drive, makeHome, unwrap } from "./_harness.ts";
 
 /*
@@ -32,8 +33,6 @@ const REAL_POLL_MS = 5;
 const FIRST_START = 7_000_000;
 const TURNS = 8;
 const SESSION_PREFIX = "c1a2b3d4-0000-4000-8000-0000000000";
-
-type Cleanups = ReturnType<typeof createCleanups>;
 
 /**
  * The process table, its reads counted by the pid each names. A pid made unreadable answers every read of it as a
@@ -106,14 +105,6 @@ interface Watched {
   readonly transcriptHome: AbsolutePath;
 }
 
-function absolute(raw: string): AbsolutePath {
-  const parsed = parseAbsolutePath(raw);
-  if (!parsed.ok) {
-    throw new Error(`test path refused: ${raw}`);
-  }
-  return parsed.value;
-}
-
 async function bootWatched(cleanups: Cleanups): Promise<Watched> {
   const home = await makeHome();
   cleanups.add(() => home.remove());
@@ -178,6 +169,17 @@ function customTitle(name: string, sessionId: string): string {
   return `${JSON.stringify({ type: "custom-title", customTitle: name, sessionId })}\n`;
 }
 
+/** The declared session's transcript in a scene, seeded with a turn and whatever `before` adds. */
+async function seededTranscript(scene: FleetScene, before: string): Promise<string> {
+  const transcript = claudeTranscriptPath({
+    transcriptHome: scene.transcriptHome,
+    workDir: scene.workDir,
+    sessionId: BUILDER_SESSION,
+  });
+  await appendTo(transcript, `${userTurn("hi")}${before}`);
+  return transcript;
+}
+
 /** The first lines of a session's transcript: a person's turn. */
 function firstTurn(sessionId: string): string {
   return `${JSON.stringify({ type: "user", message: { role: "user", content: "hi" }, sessionId })}\n`;
@@ -236,6 +238,7 @@ export {
   SESSION_PREFIX,
   SLICE_MS,
   seatNames,
+  seededTranscript,
   tabled,
   transcriptOf,
   WATCH_MS,

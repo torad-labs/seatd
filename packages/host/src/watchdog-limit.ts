@@ -1,8 +1,8 @@
 /*
  * The watchdog's limit as a service manager hands it to the process, `WATCHDOG_USEC` in microseconds, and the beat
- * below it (.dev/plans/macos-support, milestone 12). systemd sets the variable for a unit with `WatchdogSec=`; on
- * macOS the launchd job's plist carries it, so the daemon reads one setting on both. Pure: the adapters decide when
- * the variable applies to this process, and pass its raw value here.
+ * below it. systemd sets the variable for a unit with `WatchdogSec=`; on macOS the launchd job's plist carries it,
+ * so the daemon reads one setting on both. Pure: the adapters decide when the variable applies to this process, and
+ * pass its raw value here.
  */
 
 /** A beat at a third of the limit, systemd's own advice, leaves two beats' room on a loaded host. */

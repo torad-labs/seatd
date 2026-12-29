@@ -1,5 +1,4 @@
 import { expect, test } from "bun:test";
-import type { JsonValue } from "@seatd/protocol/json-value.types";
 import {
   MANAGED_CAPABILITY,
   MANAGED_LAUNCH_GROUP_CAPABILITY,
@@ -7,7 +6,7 @@ import {
   MANAGED_LAUNCH_SCOPED_CAPABILITY,
 } from "@seatd/protocol/managed-pipes";
 import { SEAT_GROUPS_CAPABILITY } from "@seatd/protocol/seat-placement";
-import { connectTo, HELLO, startRecordingDaemon } from "./_fake-daemon.ts";
+import { connectTo, HELLO, helloWith, startRecordingDaemon } from "./_fake-daemon.ts";
 import { managed } from "./seatd-client.ts";
 
 test("an unadvertised managed verb never falls back to starting a seat", async () => {
@@ -22,11 +21,6 @@ test("an unadvertised managed verb never falls back to starting a seat", async (
     daemon.stop();
   }
 });
-
-function helloWith(...capabilities: readonly string[]): JsonValue {
-  const result = { authenticated: true, protocolVersion: 1, capabilities, writeEnc: ["latin1", "base64"] };
-  return { ok: true, result };
-}
 
 test("a launch that names a group is sent only to a daemon that reads one there", async () => {
   const template = {
@@ -78,59 +72,34 @@ test("a launch that names a group is sent only to a daemon that reads one there"
   }
 });
 
-test("a launch that asks to come back is not sent to a daemon that would refuse the field", async () => {
-  const template = {
-    id: "cat",
-    workspace: "shared",
-    cwd: "/tmp",
-    argv: ["/bin/cat"],
-    adapter: "raw",
-  } as const;
-  const { daemon, seen } = startRecordingDaemon([], helloWith(MANAGED_CAPABILITY.launch));
-  const client = await connectTo(daemon);
-  try {
-    expect(
-      await managed(client, {
+test.each([
+  [{ restore: true }, MANAGED_LAUNCH_RESTORE_CAPABILITY],
+  [{ scoped: true }, MANAGED_LAUNCH_SCOPED_CAPABILITY],
+] as const)(
+  "a launch asking for %j is not sent to a daemon that does not list %s",
+  async (asked, capability) => {
+    const { daemon, seen } = startRecordingDaemon([], helloWith(MANAGED_CAPABILITY.launch));
+    const client = await connectTo(daemon);
+    try {
+      const reply = await managed(client, {
         op: "launch",
         launchKey: "key",
         session: "run",
         seat: "writer",
-        restore: true,
-        template,
-      }),
-    ).toMatchObject({
-      ok: false,
-      error: { reason: `daemon does not advertise ${MANAGED_LAUNCH_RESTORE_CAPABILITY}` },
-    });
-    expect(seen).toEqual([]);
-  } finally {
-    client.close();
-    daemon.stop();
-  }
-});
-
-test("a scoped launch never reaches a daemon offering only ordinary managed launches", async () => {
-  const { daemon, seen } = startRecordingDaemon([], helloWith(MANAGED_CAPABILITY.launch));
-  const client = await connectTo(daemon);
-  try {
-    const reply = await managed(client, {
-      op: "launch",
-      launchKey: "key",
-      session: "run",
-      seat: "writer",
-      scoped: true,
-      template: { id: "cat", workspace: "shared", cwd: "/tmp", argv: ["/bin/cat"], adapter: "raw" },
-    });
-    expect(reply).toMatchObject({
-      ok: false,
-      error: { reason: `daemon does not advertise ${MANAGED_LAUNCH_SCOPED_CAPABILITY}` },
-    });
-    expect(seen).toEqual([]);
-  } finally {
-    client.close();
-    daemon.stop();
-  }
-});
+        ...asked,
+        template: { id: "cat", workspace: "shared", cwd: "/tmp", argv: ["/bin/cat"], adapter: "raw" },
+      });
+      expect(reply).toMatchObject({
+        ok: false,
+        error: { reason: `daemon does not advertise ${capability}` },
+      });
+      expect(seen).toEqual([]);
+    } finally {
+      client.close();
+      daemon.stop();
+    }
+  },
+);
 
 test("a daemon advertising scope cannot answer a scoped request with an ordinary launch", async () => {
   const identity = { seat: "writer", session: "run", launchKey: "key" };
@@ -167,15 +136,6 @@ test("a spawn that names a group is not sent to a daemon that would ignore it", 
 });
 
 test("the action call preserves payload and fences, rejecting a reply of the wrong operation", async () => {
-  const hello = {
-    ok: true,
-    result: {
-      authenticated: true,
-      protocolVersion: 1,
-      capabilities: [MANAGED_CAPABILITY.action],
-      writeEnc: ["latin1", "base64"],
-    },
-  };
   const key = { sender: "writer", id: "action" };
   const receipt = { ...key, outcome: "accepted", seq: 1, generation: 1 } as const;
   const { daemon, seen } = startRecordingDaemon(
@@ -183,7 +143,7 @@ test("the action call preserves payload and fences, rejecting a reply of the wro
       { ok: true, result: { receipt } },
       { ok: true, result: { seat: "writer", episode: "seat_1" } },
     ],
-    hello,
+    helloWith(MANAGED_CAPABILITY.action),
   );
   const client = await connectTo(daemon);
   const args = {

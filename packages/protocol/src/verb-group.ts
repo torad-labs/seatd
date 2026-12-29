@@ -1,15 +1,15 @@
-import { argumentsOf, isJsonObjectValue, rawField, requireStringField } from "./field-readers.ts";
+import { argumentsOf, isJsonObjectValue, requireStringField } from "./field-readers.ts";
 import type { JsonObject, JsonValue } from "./json-value.types.ts";
 import { malformed, ok, type ParseResult } from "./protocol-result.ts";
 import { type ResourceUse, readResourceUse } from "./resource-use.ts";
-import { objectOf, requireBoolean, requireString } from "./result-field-readers.ts";
+import { eachOf, objectOf, requireBoolean, requireString } from "./result-field-readers.ts";
 import { SEAT_GROUPS_CAPABILITY } from "./seat-placement.ts";
-import type { VerbSpec } from "./verb-spec.ts";
+import { CORE_VERB_ACCESS, type VerbSpec } from "./verb-spec.ts";
 
 /**
  * `groupSet` and `groupStatus`, whole: what each takes and answers, their lines in the verb set's types and their
- * specs (28-seat-groups.md). A group is a set of seats whose scopes the host contains together; these set the group's
- * caps and read what it uses. `slice` is the host's name for that containment: on Linux, the systemd user slice.
+ * specs. A group is a set of seats whose scopes the host contains together; these set the group's caps and read what
+ * it uses. `slice` is the host's name for that containment: on Linux, the systemd user slice.
  */
 
 declare module "./verb-set.types.ts" {
@@ -72,7 +72,7 @@ function parseGroupSet(args: JsonObject | undefined): ParseResult<GroupSetArgume
   if (!group.ok) {
     return group;
   }
-  const caps = rawField(present, "caps");
+  const { caps } = present;
   if (!isJsonObjectValue(caps)) {
     return malformed("caps must be an object");
   }
@@ -133,22 +133,6 @@ function readSeat(value: JsonValue): ParseResult<GroupSeat> {
   return ok({ seat, group: group.value, scope: scope.value });
 }
 
-function readSeats(reply: JsonObject): ParseResult<readonly GroupSeat[]> {
-  const raw = reply.seats;
-  if (!Array.isArray(raw)) {
-    return malformed("reply has no seats");
-  }
-  const seats: GroupSeat[] = [];
-  for (const element of raw) {
-    const seat = readSeat(element);
-    if (!seat.ok) {
-      return seat;
-    }
-    seats.push(seat.value);
-  }
-  return ok(seats);
-}
-
 /** The group and the host's name for it, which both replies open with. */
 function readNamed(
   result: JsonValue,
@@ -198,7 +182,7 @@ function readGroupStatusResult(result: JsonValue): ParseResult<GroupStatusResult
   if (!caps.ok) {
     return caps;
   }
-  const seats = readSeats(reply);
+  const seats = eachOf(reply, "seats", { read: readSeat });
   if (!seats.ok) {
     return seats;
   }
@@ -224,20 +208,14 @@ const GROUP_SET_VERB: VerbSpec<GroupSetArguments, GroupSetResult> = {
   waits: false,
   targetArgument: undefined,
   capability: SEAT_GROUPS_CAPABILITY,
-  addedCapabilities: [{ capability: SEAT_GROUPS_CAPABILITY, place: CAPABILITY_PLACE, optIn: undefined }],
+  addedCapabilities: [{ capability: SEAT_GROUPS_CAPABILITY, place: CAPABILITY_PLACE }],
   parseArguments: parseGroupSet,
   readResult: readGroupSetResult,
 };
 
 /** The host and the roles read a group's use; it names no seat. */
 const GROUP_STATUS_VERB: VerbSpec<GroupStatusArguments, GroupStatusResult> = {
-  access: {
-    callers: "everyone",
-    attach: "never",
-    web: "control",
-    mode: "observe",
-    targetRelations: ["self", "owned-child", "granted"],
-  },
+  access: CORE_VERB_ACCESS.observeControl,
   waits: false,
   targetArgument: undefined,
   capability: SEAT_GROUPS_CAPABILITY,
@@ -253,11 +231,4 @@ export type {
   GroupStatusArguments,
   GroupStatusResult,
 };
-export {
-  GROUP_SET_VERB,
-  GROUP_STATUS_VERB,
-  parseGroupSet,
-  parseGroupStatus,
-  readGroupSetResult,
-  readGroupStatusResult,
-};
+export { GROUP_SET_VERB, GROUP_STATUS_VERB, readGroupSetResult, readGroupStatusResult };

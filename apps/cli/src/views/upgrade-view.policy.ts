@@ -4,6 +4,7 @@ import { glyphsOf } from "../style/glyphs.policy.ts";
 import type { Look } from "../style/look.policy.ts";
 import { toned } from "../style/paint.policy.ts";
 import type { Block, Line } from "../style/rich-line.types.ts";
+import type { SwapName } from "../upgrade/swap-journal.policy.ts";
 
 /*
  * What `seatd upgrade` says: whether a newer release exists, that nothing needed doing, or what it replaced, what it
@@ -26,13 +27,6 @@ interface UpgradeCheck {
 interface PlatformMove {
   readonly from: string;
   readonly to: string;
-}
-
-/** One of the folder's names as the change found it: absent, a file, or a link and what it named. */
-interface ReplacedName {
-  readonly name: string;
-  readonly was: "absent" | "file" | "link";
-  readonly target?: string | undefined;
 }
 
 /** One unit's outcome: restarted, left alone and why, or a restart that failed or could not be asked for. */
@@ -58,7 +52,7 @@ interface UpgradeDone {
   readonly to: string;
   readonly folder: string;
   readonly previous: string;
-  readonly replaced: readonly ReplacedName[];
+  readonly replaced: readonly SwapName[];
   /** The executable's name, which every applet links to. */
   readonly executableName: string;
   /** Each daemon unit's outcome, or undefined where there is no systemd to ask. */
@@ -263,7 +257,7 @@ function doneWire(done: UpgradeDone): JsonObject {
   };
 }
 
-export type { PlatformMove, RecoveredSwap, ReplacedName, UnitResult, UpgradeCheck, UpgradeDone };
+export type { PlatformMove, RecoveredSwap, UnitResult, UpgradeCheck, UpgradeDone };
 export {
   checkBlock,
   checkWire,

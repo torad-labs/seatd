@@ -46,5 +46,4 @@ function createWaker(): Waker {
   };
 }
 
-export type { Waker };
 export { createWaker };

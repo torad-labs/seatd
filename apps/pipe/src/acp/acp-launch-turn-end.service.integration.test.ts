@@ -3,6 +3,7 @@ import { CARRIED_TEST_MS, endsOf, listedNow } from "./_acp-carried-rows-scene.ts
 import {
   broughtTo,
   firstUseLaunched,
+  laterUseLaunched,
   openCallShown,
   recordedOf,
   SETTLE_MS,
@@ -11,22 +12,10 @@ import {
   turnEnded,
   witnessOf,
 } from "./_acp-launch-reuse-scene.ts";
-import {
-  commandAllowedBySession,
-  commandCall,
-  isProcessRunning,
-  recorded,
-  waitReady,
-} from "./_acp-launch-witness-scene.ts";
+import { isProcessRunning } from "./_acp-launch-witness-scene.ts";
 import { type End, endEach, endOwned, waitFor } from "./_acp-owned-processes.ts";
-import {
-  COMMAND,
-  CONVERSATION,
-  inReconnectScene,
-  OPEN_CALL,
-  type ReconnectScene,
-} from "./_acp-reconnect-scene.ts";
-import { type Launched, startedUnder } from "./_acp-reconnect-shells.ts";
+import { inReconnectScene, type ReconnectScene } from "./_acp-reconnect-scene.ts";
+import type { Launched } from "./_acp-reconnect-shells.ts";
 import { cameTo } from "./_acp-stop-outcome.ts";
 
 /*
@@ -43,10 +32,6 @@ afterAll(endOwned);
 
 const UNIDENTIFIED = cameTo("unidentified");
 
-/** The step `agy` uses the call's id again at, and the task it would make of that use: a name that is its alone. */
-const NEXT_STEP = 9;
-const NEXT_TASK = `${CONVERSATION}/task-${NEXT_STEP}`;
-
 /** A Stop on the live connection is the matrix's; these reach the row through what the folder recorded of it. */
 const OWN_LAUNCHES = [
   { ended: "was interrupted", stopReason: "cancelled", state: "detached" },
@@ -56,14 +41,10 @@ const OWN_LAUNCHES = [
 /**
  * `agy` uses the call's id again in the next turn: its hook is asked at that use's own step, and a real shell runs
  * it.
- */ async function nextUseLaunched(scene: ReconnectScene, started: End[]): Promise<Launched> {
-  const witness = witnessOf(scene);
+ */
+async function nextUseLaunched(scene: ReconnectScene, started: End[]): Promise<Launched> {
   await scene.begin("go on");
-  const call = { ...commandCall(OPEN_CALL, COMMAND, CONVERSATION), stepIdx: NEXT_STEP };
-  const shell = startedUnder(witness, started, { command: await commandAllowedBySession(witness, call) });
-  await waitReady(shell);
-  await recorded(witness, NEXT_TASK);
-  return shell;
+  return await laterUseLaunched(scene, started);
 }
 
 test(

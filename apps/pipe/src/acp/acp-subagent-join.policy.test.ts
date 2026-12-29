@@ -44,12 +44,11 @@ test("only a nonnegative integral step with matching parent and generation has a
   ] as const) {
     expect(readAcknowledgement({ ...OWN, [key]: foreign }, SCOPE), key).toEqual({ kind: "foreign" });
     expect(readAcknowledgement(OWN, { ...SCOPE, [key]: foreign }), key).toEqual({ kind: "foreign" });
-    const acknowledgement = { ...OWN, [key]: undefined };
-    const scope = { ...SCOPE, [key]: undefined };
-    expect(readAcknowledgement(acknowledgement, SCOPE), key).toEqual({ kind: "incomplete" });
-    expect(readAcknowledgement(OWN, scope), key).toEqual({ kind: "incomplete" });
-    expect(readAcknowledgement(acknowledgement, scope), key).toEqual({ kind: "incomplete" });
+    expect(readAcknowledgement({ ...OWN, [key]: undefined }, SCOPE), key).toEqual({ kind: "incomplete" });
   }
+  const unnamed = { ...SCOPE, generation: undefined };
+  expect(readAcknowledgement(OWN, unnamed)).toEqual({ kind: "incomplete" });
+  expect(readAcknowledgement({ ...OWN, generation: undefined }, unnamed)).toEqual({ kind: "incomplete" });
 });
 
 const NEXT_STEP = 8;
@@ -119,9 +118,7 @@ test("only one complete live key binds; partial groups wait and ambiguous groups
       );
     }
   }
-  for (const key of ["generation", "parentConversationId"] as const) {
-    expect(joinOf({ scope: { ...SCOPE, [key]: undefined }, held: [heldA(ROW_A)] }), key).toEqual(unpaired);
-  }
+  expect(joinOf({ scope: { ...SCOPE, generation: undefined }, held: [heldA(ROW_A)] })).toEqual(unpaired);
 });
 
 test("held acknowledgements group by the spawns they share, and one that shares two groups' spawns joins them", () => {

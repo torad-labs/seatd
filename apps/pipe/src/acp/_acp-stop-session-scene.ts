@@ -1,6 +1,6 @@
 import { isPidAlive, liveMembersOf, outlasting } from "./_acp-job-probe.adapter.ts";
 import { isRowShown, questionIn, resultsIn, rowsOf } from "./_acp-stop-frames.ts";
-import { agyState, type Session, turnEnd } from "./_acp-stop-scene.ts";
+import { agyState, type Session, turnEnd, userLine } from "./_acp-stop-scene.ts";
 import type { JsonRecord } from "./acp.types.ts";
 import { arrayField, isJsonRecord, stringField, wireObject } from "./acp-json.policy.ts";
 
@@ -175,16 +175,7 @@ async function agyDies(session: Session): Promise<void> {
 async function clear(session: Session): Promise<void> {
   const before = resultsIn(session.world.frames);
   const agys = session.world.agyCount();
-  session.world.send(
-    wireObject([
-      ["type", "user"],
-      ["uuid", crypto.randomUUID()],
-      ["session_id", ""],
-      ["parent_tool_use_id", null],
-      ["origin", { kind: "human" }],
-      ["message", { role: "user", content: "/clear" }],
-    ]),
-  );
+  session.world.send(userLine("/clear"));
   await turnEnd(session, before);
   await session.world.until({
     what: "the new conversation's agy",

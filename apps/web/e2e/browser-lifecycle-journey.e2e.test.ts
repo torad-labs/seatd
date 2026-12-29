@@ -3,7 +3,7 @@ import type { Page } from "playwright";
 import { chromium } from "playwright";
 import { delayPairing, terminalReceipts } from "./_browser-lifecycle.adapter.ts";
 import { journeyContexts } from "./_browser-lifetime.adapter.ts";
-import { startBrowserWorld } from "./_browser-world.adapter.ts";
+import { type BrowserWorld, startBrowserWorld } from "./_browser-world.adapter.ts";
 import { typeMarker, waitForTerminal } from "./_terminal-journey.adapter.ts";
 
 const FIXTURE_TIMEOUT_MS = 300_000;
@@ -11,7 +11,7 @@ const JOURNEY_TIMEOUT_MS = 90_000;
 const HTTP_OK = 200;
 const RESIZED_VIEWPORT = { width: 900, height: 700 };
 const LIVE_ACTIVITY = /idle|working|waiting|running|unknown/u;
-let world: Awaited<ReturnType<typeof startBrowserWorld>> | undefined;
+let world: BrowserWorld | undefined;
 const createdSeats = new Set<string>();
 
 beforeAll(async () => {
@@ -34,19 +34,11 @@ const newBrowserContext = journeyContexts(
   JOURNEY_TIMEOUT_MS,
 );
 
-function fixture(): Required<Pick<NonNullable<typeof world>, "command" | "controlInvitation">> & {
-  origin: string;
-  seat: string;
-} {
-  if (world?.command === undefined || world.controlInvitation === undefined) {
-    throw new Error("Lifecycle acceptance requires its own isolated browser fixture.");
+function fixture(): BrowserWorld {
+  if (world === undefined) {
+    throw new Error("The isolated browser fixture did not start.");
   }
-  return {
-    command: world.command,
-    controlInvitation: world.controlInvitation,
-    origin: world.origin,
-    seat: world.invitations.seat,
-  };
+  return world;
 }
 
 async function startSeat(seat: string): Promise<void> {
@@ -98,15 +90,19 @@ test(
       await receipts.disconnect();
       await removeSeat(missing);
       await page.getByRole("button", { name: "Reconnect", exact: true }).click();
-      await page.locator("#seat-name").filter({ hasText: fixture().seat }).waitFor();
+      await page.locator("#seat-name").filter({ hasText: fixture().invitations.seat }).waitFor();
       await waitForTerminal(page, await typeMarker(page));
       expect(await page.locator("#notice").isVisible()).toBe(false);
       await startSeat(added);
       await page.getByRole("button", { name: added, exact: true }).waitFor();
       const polls = receipts.count("list");
-      const race = receipts.hold({ verb: "status", seat: fixture().seat, shouldPauseRequest: true });
+      const race = receipts.hold({
+        verb: "status",
+        seat: fixture().invitations.seat,
+        shouldPauseRequest: true,
+      });
       await race.waitForRequest();
-      await removeSeat(fixture().seat);
+      await removeSeat(fixture().invitations.seat);
       race.sendRequest();
       await race.waitForReply();
       expect(race.replies).toContainEqual(expect.objectContaining({ ok: false, error: "UNKNOWN_SEAT" }));
@@ -118,8 +114,8 @@ test(
     } finally {
       await context.close();
       await removeSeat(added);
-      if (!createdSeats.has(fixture().seat)) {
-        await startSeat(fixture().seat);
+      if (!createdSeats.has(fixture().invitations.seat)) {
+        await startSeat(fixture().invitations.seat);
       }
     }
   },
@@ -188,7 +184,7 @@ test(
       const stale = receipts.hold({ verb: "watch", seat: obsolete });
       await page.getByRole("button", { name: obsolete, exact: true }).click();
       await stale.waitForReply();
-      await page.getByRole("button", { name: fixture().seat, exact: true }).click();
+      await page.getByRole("button", { name: fixture().invitations.seat, exact: true }).click();
       stale.release();
       await waitForTerminal(page, await typeMarker(page));
       expect(await page.locator("#notice").isVisible()).toBe(false);
@@ -225,7 +221,7 @@ test.each([{ verb: "resize" }, { verb: "watchResize" }])(
       const receipts = await terminalReceipts(page);
       expect(await openViewer(page)).toBe(HTTP_OK);
       await waitForTerminal(page, await typeMarker(page));
-      const delayed = receipts.hold({ verb, seat: fixture().seat });
+      const delayed = receipts.hold({ verb, seat: fixture().invitations.seat });
       await page.setViewportSize(RESIZED_VIEWPORT);
       await delayed.waitForReply();
       expect(delayed.replies).toContainEqual(expect.objectContaining({ ok: true }));

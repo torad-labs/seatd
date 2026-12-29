@@ -10,7 +10,7 @@ import {
   recordLaunchedSession,
 } from "./declarations-state.service.ts";
 
-/** What ends the wake turn, typed after the harness's wake text so the seat submits it (§3.3). */
+/** What ends the wake turn, typed after the harness's wake text so the seat submits it. */
 const WAKE_SUBMIT = "\r";
 
 /** What to start the row as it stands now from. A row removed by now is `undeclared`, and a damaged one is refused. */
@@ -46,9 +46,9 @@ function recordedWarnings(
       seat: launch.declaration.seat,
       error: recordError,
     });
-    return [...launch.warnings, SESSION_NOT_RECORDED_WARNING];
+    return [SESSION_NOT_RECORDED_WARNING];
   }
-  return launch.warnings;
+  return [];
 }
 
 /**
@@ -71,7 +71,7 @@ export async function waitUntilStartable(
 }
 
 /**
- * Types the wake turn into a seat that just started (§3.3) and says whether it reached the seat: its
+ * Types the wake turn into a seat that just started and says whether it reached the seat: its
  * harness's wake text, then a carriage return. A harness with no wake text is skipped, and so is
  * every seat trust started as a shell, because typing into a shell prompt executes. A failed write
  * degrades to false, never to a verb failure: the seat is already running and a failure would

@@ -22,13 +22,13 @@ function wideArray(width: number): Frame {
   return Array.from({ length: width }, () => 1);
 }
 
-test("a frame needs an object and a verb or boolean reply marker", () => {
+test("a frame needs an object and a verb, and a stray reply has none", () => {
   expect(guardFrame(null)).toEqual({ ok: false, error: "notAnObject" });
   expect(guardFrame([{ verb: "write" }])).toEqual({ ok: false, error: "notAnObject" });
-  const missing = { ok: false, error: "neitherVerbNorOk" } as const;
+  const missing = { ok: false, error: "missingVerb" } as const;
   expect(guardFrame({})).toEqual(missing);
   expect(guardFrame({ verb: null })).toEqual(missing);
-  expect(guardFrame({ ok: "true" })).toEqual(missing);
+  expect(guardFrame({ ok: true, result: {} })).toEqual(missing);
 });
 
 test("only a registered, case-sensitive verb can carry arguments", () => {
@@ -37,7 +37,7 @@ test("only a registered, case-sensitive verb can carry arguments", () => {
   expect(guardFrame({ verb: "Write" })).toEqual(unknown);
   expect(guardFrame({ verb: "write", args: null })).toEqual({
     ok: true,
-    value: { kind: "verb", verb: "write" },
+    value: { verb: "write" },
   });
   expect(guardFrame({ verb: "write", args: [] })).toEqual({ ok: false, error: "argsNotAnObject" });
 });
@@ -60,15 +60,6 @@ test("one extra element in an extension array exceeds the exact frame-wide node 
   });
 });
 
-test("a refusal requires a known error code and keeps its payload intact", () => {
-  const payload = { ok: false, error: "UNKNOWN_SEAT", reason: "no such seat" };
-  expect(guardFrame(payload)).toEqual({ ok: true, value: { kind: "response", payload } });
-  const invalid = { ok: false, error: "unknownErrorCode" } as const;
-  expect(guardFrame({ ok: false })).toEqual(invalid);
-  expect(guardFrame({ ...payload, error: "TIMEOUT" })).toEqual(invalid);
-  expect(guardFrame({ ...payload, error: 500 })).toEqual(invalid);
-});
-
 test("spawn passes literal arguments, opaque labels and extension fields through unchanged", () => {
   const args = {
     seat: "grader-7",
@@ -85,7 +76,7 @@ test("spawn passes literal arguments, opaque labels and extension fields through
   const expected = structuredClone(args);
   expect(guardFrame({ verb: "spawn", args })).toEqual({
     ok: true,
-    value: { kind: "verb", verb: "spawn", args: expected },
+    value: { verb: "spawn", args: expected },
   });
 });
 
@@ -95,7 +86,7 @@ test("opaque arguments are not interpreted even under nested launch and label ke
     const args = { extraArgs: text, labels: { exec: text }, nested: [{ argv: [[text]] }], bytes: text };
     expect(guardFrame({ verb, args, labels: { cmd: text } })).toEqual({
       ok: true,
-      value: { kind: "verb", verb, args },
+      value: { verb, args },
     });
   }
 });

@@ -5,15 +5,15 @@ import { updateOf } from "./_acp-fake-connection.ts";
 import type { Trace } from "./_acp-model-trace.ts";
 import { openMessageViolations } from "./_acp-session-text-checks.ts";
 import {
+  agyAt,
   CANCELLED,
   END_TURN,
-  promptsOf,
-  promptTextOf,
   type ReadScene,
   type SeenAgy,
   startReadScene,
 } from "./_acp-steer-read-scene.ts";
 import { shownOf } from "./_acp-steer-read-shown.ts";
+import { promptCalls, promptTextOf } from "./_acp-steer-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { AgentAnswer } from "./acp.types.ts";
 import { arrayField, isJsonRecord, recordField } from "./acp-json.policy.ts";
@@ -29,16 +29,8 @@ const ALONE = 5;
 const BOTH_ASIDES = /First aside.*Second aside/su;
 const FAILED: AgentAnswer = { kind: "refused", message: "agy could not start" };
 
-function agyAt(scene: ReadScene, at: number): SeenAgy {
-  const seen = scene.agys[at];
-  if (seen === undefined) {
-    throw new Error(`the scene has no agy ${at}`);
-  }
-  return seen;
-}
-
 function given(seen: SeenAgy, count: number): Promise<void> {
-  return waitUntil(() => promptsOf(seen.agy).length === count, `${count} prompts given to agy`);
+  return waitUntil(() => promptCalls(seen.agy).length === count, `${count} prompts given to agy`);
 }
 
 /** The calls Desktop was shown a result of. */

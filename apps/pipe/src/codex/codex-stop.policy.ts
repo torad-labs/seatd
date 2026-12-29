@@ -1,12 +1,21 @@
 import { namingEvery, readerOf } from "../acp/acp-every-name.policy.ts";
-import type { SendNowPhase } from "./codex-send-now.policy.ts";
 
 /*
- * What the person's Stop (`interrupt`) does on a Codex session, and what withdrawing a waiting message
- * (`cancel_async_message`) does to a stop Send now owed for it, by the phase the session is in
- * (`codex-send-now.policy.ts`). Every phase has a row in each table (`namingEvery`).
+ * What the person's Stop (`interrupt`) does on a Codex session, by the phase the session is in. Every phase has a row
+ * (`namingEvery`).
  *
- * Stop:
+ * Phases:
+ * - `not-initialized`: `initialize` is not answered, and no message is being given to Codex;
+ * - `codex-starting`: a message has been taken off the queue and Codex is being started, or restarted, for it;
+ * - `before-turn`: that message's Codex is open and its own turn has not started;
+ * - `user-turn-running`: a message's own turn runs on Codex;
+ * - `after-turn`: that turn has ended and is being recorded, so the next message is about to be given to Codex;
+ * - `codex-restarting`: no message is being given to Codex, which is restarted for a change to what it is started with
+ *   (`codex-restart.service.ts`), a message waits for that, and none was stopped meanwhile;
+ * - `idle-with-queue`: otherwise, no message is being given to Codex, and requests or messages wait (a request may be served);
+ * - `idle-empty`: no message is being given to Codex, and nothing waits.
+ *
+ * Decisions:
  * - `stop-running`: a person's turn runs on Codex, and it is stopped (`turn/interrupt`, sent once Codex has said
  *   `turn/started` for the turn, which it takes no stop before: `codex-interrupt.service.ts`); it ends cancelled.
  * - `end-before-turn`: a person's message is being prepared (Codex starting, the moment before its
@@ -19,20 +28,21 @@ import type { SendNowPhase } from "./codex-send-now.policy.ts";
  * - `nothing-running`: no person's turn is running or being prepared (before `initialize`, while the ended turn is
  *   recorded, after the message being prepared was stopped or withdrawn, after one waiting for a restart was stopped,
  *   while a request is served, or idle). Stop is answered and changes nothing; waiting messages stay.
- *
- * A withdrawal:
- * - `drop-owed-stop`: the message being given to Codex owes a stop for the withdrawn message, because Codex has not
- *   started its turn yet (it is prepared, or Codex has not said `turn/started`); it no longer does, unless a Stop or
- *   another Send now still asks for it. Once Codex starts the turn, the owed stop is sent, and taking it back is too
- *   late.
- * - `nothing-owed`: no stop is owed in this phase, so withdrawing the message changes only the queue.
  */
 
+type CodexPhase =
+  | "not-initialized"
+  | "codex-starting"
+  | "before-turn"
+  | "user-turn-running"
+  | "after-turn"
+  | "codex-restarting"
+  | "idle-with-queue"
+  | "idle-empty";
 type StopDecision = "stop-running" | "end-before-turn" | "nothing-running";
-type WithdrawDecision = "drop-owed-stop" | "nothing-owed";
 
-const STOPS = readerOf<SendNowPhase, StopDecision>(
-  namingEvery<SendNowPhase, StopDecision>()([
+const stopDecisionOf = readerOf<CodexPhase, StopDecision>(
+  namingEvery<CodexPhase, StopDecision>()([
     ["not-initialized", "nothing-running"],
     ["codex-starting", "end-before-turn"],
     ["before-turn", "end-before-turn"],
@@ -44,26 +54,5 @@ const STOPS = readerOf<SendNowPhase, StopDecision>(
   ]),
 );
 
-const WITHDRAWS = readerOf<SendNowPhase, WithdrawDecision>(
-  namingEvery<SendNowPhase, WithdrawDecision>()([
-    ["not-initialized", "nothing-owed"],
-    ["codex-starting", "drop-owed-stop"],
-    ["before-turn", "drop-owed-stop"],
-    ["user-turn-running", "drop-owed-stop"],
-    ["after-turn", "nothing-owed"],
-    ["codex-restarting", "nothing-owed"],
-    ["idle-with-queue", "nothing-owed"],
-    ["idle-empty", "nothing-owed"],
-  ]),
-);
-
-function stopDecisionOf(phase: SendNowPhase): StopDecision {
-  return STOPS(phase);
-}
-
-function withdrawDecisionOf(phase: SendNowPhase): WithdrawDecision {
-  return WITHDRAWS(phase);
-}
-
-export type { StopDecision, WithdrawDecision };
-export { stopDecisionOf, withdrawDecisionOf };
+export type { CodexPhase, StopDecision };
+export { stopDecisionOf };

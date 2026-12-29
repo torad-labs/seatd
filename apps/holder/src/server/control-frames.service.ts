@@ -1,3 +1,4 @@
+import { compactFront } from "#kernel/front-list.ts";
 import type { LiveTurnOutcome } from "./live-output-queues.service.ts";
 import type { Transport } from "./socket-listener.port.ts";
 
@@ -23,13 +24,6 @@ interface ControlState {
   head: number;
   /** The bytes of whole frames queued or made and not yet written; a frame's unwritten rest is the caller's. */
   unsentBytes: number;
-}
-
-function _compact(state: ControlState): void {
-  if (state.head >= COMPACT_AFTER_CONTROL_FRAMES && state.head * 2 >= state.entries.length) {
-    state.entries = state.entries.slice(state.head);
-    state.head = 0;
-  }
 }
 
 /** Writes one frame: all of it, none of it (it waits), or part of it (the rest is handed back to write next). */
@@ -73,7 +67,7 @@ function _pumpFront(state: ControlState, transport: Transport): LiveTurnOutcome 
   const outcome = _writeFrame(state, transport, front.bytes);
   if (outcome.kind !== "backpressured") {
     state.head += 1;
-    _compact(state);
+    compactFront(state, COMPACT_AFTER_CONTROL_FRAMES);
   }
   return outcome;
 }

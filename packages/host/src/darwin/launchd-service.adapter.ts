@@ -5,14 +5,14 @@ import { watchdogLimitOf } from "../watchdog-limit.ts";
 import { alarm } from "./libsystem.ts";
 
 /*
- * launchd as the host's service manager (.dev/plans/macos-support, milestone 12), for the daemon and the holder alike.
- * launchd has no readiness protocol and no watchdog: a job is up once it is started, and launchd notices only that it
- * exited, which `KeepAlive` answers by starting it again. So readiness tells nobody, and the watchdog is the process's
- * own kernel alarm (posix/alarm-watchdog.ts), armed at the limit the plist hands it in `WATCHDOG_USEC`, as systemd's
- * unit does: readiness arms it, as systemd starts a unit's watchdog once its start is complete, each beat arms it
- * again, and the stop disarms it, so a stop that takes its time is not cut at the limit. A main thread that stops
- * beating is ended by SIGALRM, and launchd starts the job again (measured on macOS 15.6: `last terminating signal =
- * Alarm clock: 14`, a new start 10 s after the last, the default throttle).
+ * launchd as the host's service manager, for the daemon and the holder alike. launchd has no readiness protocol and
+ * no watchdog: a job is up once it is started, and launchd notices only that it exited, which `KeepAlive` answers by
+ * starting it again. So readiness tells nobody, and the watchdog is the process's own kernel alarm
+ * (posix/alarm-watchdog.ts), armed at the limit the plist hands it in `WATCHDOG_USEC`, as systemd's unit does:
+ * readiness arms it, as systemd starts a unit's watchdog once its start is complete, each beat arms it again, and
+ * the stop disarms it, so a stop that takes its time is not cut at the limit. A main thread that stops beating is
+ * ended by SIGALRM, and launchd starts the job again (measured on macOS 15.6: `last terminating signal = Alarm
+ * clock: 14`, a new start 10 s after the last, the default throttle).
  *
  * A job is managed when `XPC_SERVICE_NAME`, which launchd sets to the job's label, is this program's label: a process
  * started by hand from Terminal inherits Terminal's own value, so the variable being set says nothing.

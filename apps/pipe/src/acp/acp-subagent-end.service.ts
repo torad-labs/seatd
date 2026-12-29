@@ -1,4 +1,4 @@
-import { describeError } from "./acp-error.policy.ts";
+import { messageOf } from "@seatd/protocol/thrown-error";
 import type { LiveSession } from "./acp-open.service.ts";
 import { askOwnQuestion } from "./acp-own-question.service.ts";
 import { interruptAgyTurn } from "./acp-session-detach.service.ts";
@@ -11,8 +11,8 @@ import type { SubagentPlace } from "./agy-connection.types.ts";
 /*
  * A subagent that goes on after a Stop told it to end at its next step: one that writes a long answer, or waits on a
  * long command, takes none for minutes (agy 1.6.4). `agy`'s own tool ends that one alone, so the conversation's `agy` is
- * told to use it, which takes a model call. Where that does not end it in time, or its process no longer has the
- * conversation, only the end of the process is left. The person is asked, on a question that is withdrawn once the subagent ends by itself.
+ * told to use it, which takes a model call. Where that does not end it in time, only the end of the process is left. The
+ * person is asked, on a question that is withdrawn once the subagent ends by itself.
  */
 
 /** How long `agy`'s model may take to end a subagent: it was seen to take 13 s, and Desktop waits 20 s for a Stop. */
@@ -97,7 +97,7 @@ function askOnce(state: AcpSessionState, subagent: GoingOn, place: SubagentPlace
   open.add(taskId);
   const answered = askToEnd(state, subagent, place).finally((): boolean => open.delete(taskId));
   void answered.catch((error: unknown): void =>
-    state.deps.log(`seatd-pipe: could not ask about a subagent being stopped: ${describeError(error)}`),
+    state.deps.log(`seatd-pipe: could not ask about a subagent being stopped: ${messageOf(error)}`),
   );
 }
 
@@ -111,7 +111,7 @@ async function endGoingOn(
     return "pending";
   }
   const timer = timerOf(state.deps);
-  if (placeOf(state, subagent)?.isParked === false) {
+  if (placeOf(state, subagent) !== undefined) {
     live.connection.act(endingSubagent(subagent));
     if (await hasEndedWithin(timer, state.deps.subagentKillMs ?? DEFAULT_SUBAGENT_KILL_MS, ended)) {
       return "stopped";

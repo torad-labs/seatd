@@ -8,6 +8,7 @@ import type {
 } from "#features/seats/seat-launcher.port.ts";
 import type { GridSize } from "#kernel/grid-size.ts";
 import { ok } from "#kernel/result.ts";
+import { seatNameOf } from "./_named-seats.ts";
 
 /** The seat's list in a map of lists, made when the seat has none yet. */
 function listFor<T>(lists: Map<string, T[]>, seat: string): T[] {
@@ -21,21 +22,15 @@ function listFor<T>(lists: Map<string, T[]>, seat: string): T[] {
 }
 
 /** Where a write is recorded: input typed for the seat, or the screen's answer to the program. */
-function writtenListFor(sink: RecordingSink, seat: string, origin: WriteOrigin): string[] {
+function writtenListFor(sink: Recording, seat: string, origin: WriteOrigin): string[] {
   if (origin === "caller") {
     return sink.typedInto(seat);
   }
   return sink.repliesTo(seat);
 }
 
-/** The seat's name in its start's environment, which a start without one still gets. */
-function seatNameOf(spec: ProcessSpec): string {
-  const named: string | undefined = spec.env.TORAD_SEAT;
-  return named ?? "unnamed";
-}
-
 /** The process, with a recorder around what a caller does to it: each write, resize and signal is kept, then passed on. */
-function recordProcess(sink: RecordingSink, seat: string, process: SeatProcess): SeatProcess {
+function recordProcess(sink: Recording, seat: string, process: SeatProcess): SeatProcess {
   const decoder = new TextDecoder();
   return {
     pid: process.pid,
@@ -62,7 +57,7 @@ function recordProcess(sink: RecordingSink, seat: string, process: SeatProcess):
  * it, the signals sent to it and the sizes its terminal was set to, each in order. Each call answers the
  * seat's own list, made on first use, so a test reads it and the recorder writes to it.
  */
-export interface RecordingSink {
+export interface Recording {
   readonly specs: ProcessSpec[];
   /** Text a caller wrote: keys, a submit, the wake turn. A terminal's reply to the program is not typed. */
   typedInto(seat: string): string[];
@@ -72,7 +67,7 @@ export interface RecordingSink {
   resizesOf(seat: string): GridSize[];
 }
 
-export function createRecordingSink(): RecordingSink {
+export function createRecording(): Recording {
   const typed = new Map<string, string[]>();
   const replies = new Map<string, string[]>();
   const signals = new Map<string, string[]>();
@@ -87,7 +82,7 @@ export function createRecordingSink(): RecordingSink {
 }
 
 /** The launcher, with each spec it is asked to start kept and a recorder around each process it starts. */
-export function recordSpawns(inner: SeatLauncher, sink: RecordingSink): SeatLauncher {
+export function recordSpawns(inner: SeatLauncher, sink: Recording): SeatLauncher {
   return {
     spawn: async (spec: ProcessSpec): ReturnType<SeatLauncher["spawn"]> => {
       const spawned = await inner.spawn(spec);
@@ -95,7 +90,7 @@ export function recordSpawns(inner: SeatLauncher, sink: RecordingSink): SeatLaun
         return spawned;
       }
       sink.specs.push(spec);
-      return ok<SeatProcess>(recordProcess(sink, seatNameOf(spec), spawned.value));
+      return ok<SeatProcess>(recordProcess(sink, seatNameOf(spec.env), spawned.value));
     },
   };
 }

@@ -2,7 +2,7 @@ import { encodeProgramFrame, ProgramMessageReader } from "@seatd/client/program-
 import { encodeFrame, FrameDecoder } from "@seatd/protocol/frame-codec";
 import type { JsonObject, JsonValue } from "@seatd/protocol/json-value.types";
 import { PROGRAM_PREFACE } from "@seatd/protocol/limits";
-import { requestOf, textOf } from "../session/_stand-in-wire.ts";
+import { fieldsOf, textOf } from "../session/_stand-in-wire.ts";
 
 /*
  * A stand-in daemon that hosts programs, on a real unix socket in a root of the test's own: one live seat, `api`, and
@@ -16,7 +16,7 @@ const DISCONNECT = "disconnect";
 const HELLO: JsonObject = {
   authenticated: true,
   protocolVersion: 1,
-  capabilities: ["fleet-lifecycle", "program-control-v1"],
+  capabilities: ["seat-lifecycle", "program-control-v1"],
   writeEnc: ["latin1"],
 };
 
@@ -43,8 +43,6 @@ function seatAnswer(request: JsonObject): JsonValue {
     return { ok: true, result: HELLO };
   }
   switch (request.verb) {
-    case "whoami":
-      return { ok: true, result: { seat: "host" } };
     case "list":
       return { ok: true, result: { seats: [{ seat: SEAT, pid: 1 }] } };
     default:
@@ -55,7 +53,7 @@ function seatAnswer(request: JsonObject): JsonValue {
 function answerSeats(socket: Bun.Socket<Connection>, bytes: Uint8Array): void {
   for (const frame of socket.data.frames.push(bytes).frames) {
     if (frame.kind === "payload") {
-      const encoded = encodeFrame(seatAnswer(requestOf(frame.payload)));
+      const encoded = encodeFrame(seatAnswer(fieldsOf(frame.payload)));
       if (encoded.ok) {
         socket.write(encoded.value);
       }
@@ -95,7 +93,7 @@ async function startProgramDaemon(answers: JsonValue[]): Promise<ProgramDaemon> 
         }
         const request = socket.data.program.read(bytes);
         if (request !== undefined) {
-          answerProgram(socket, requestOf(request));
+          answerProgram(socket, fieldsOf(request));
         }
       },
     },

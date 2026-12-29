@@ -3,6 +3,7 @@ import { count, key, only, seatReference } from "./fleet-fields.ts";
 import type { JsonObject, JsonValue } from "./json-value.types.ts";
 import type { ManagedRestore } from "./managed-restore.types.ts";
 import { ok, type ParseResult } from "./protocol-result.ts";
+import { isSeatEpisodeId } from "./seat-episode-id.ts";
 import { parseSeatPlacement } from "./seat-placement.ts";
 import { isBindingMode } from "./verb-spec.ts";
 
@@ -103,21 +104,13 @@ function launchPlaced(row: JsonObject): ParseResult<JsonObject> {
 }
 
 const STATUS = ["reserved", "registered", "ready", "exited", "failed", "retiring", "settled"] as const;
-const EPISODE = /^seat_[1-9]\d*$/u;
-function episode(value: JsonValue | undefined): boolean {
-  return (
-    typeof value === "string" &&
-    EPISODE.test(value) &&
-    Number.isSafeInteger(Number(value.slice("seat_".length)))
-  );
-}
 function attempt(value: JsonObject): boolean {
   return key(value.id) && count(value.attempt) && value.attempt > 0;
 }
 function binding(row: JsonObject): boolean {
   return (
-    episode(row.episode) &&
-    episode(row.origin) &&
+    isSeatEpisodeId(row.episode) &&
+    isSeatEpisodeId(row.origin) &&
     word(row.source) &&
     count(row.generation) &&
     count(row.child)
@@ -172,10 +165,10 @@ function launchReply(row: JsonObject): boolean {
     word(row.status) &&
     LAUNCH_STATES.includes(row.status) &&
     (row.status !== "ready" || binding(row)) &&
-    (row.episode === undefined || episode(row.episode)) &&
+    (row.episode === undefined || isSeatEpisodeId(row.episode)) &&
     (row.assignment === undefined || (isJsonObjectValue(row.assignment) && attempt(row.assignment)))
   );
 }
 
 export type { LaunchStatus };
-export { attempt, episode, launchFields, launchPlaced, launchReply, word };
+export { attempt, launchFields, launchPlaced, launchReply, word };

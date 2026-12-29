@@ -1,13 +1,9 @@
 import { runAgyDesktop } from "../stream/pipe-agy-desktop.service.ts";
-import {
-  controlLine,
-  createLineStream,
-  createSessionHarness,
-  findControlReply,
-  parsedRecord,
-} from "./_acp-fake.ts";
+import { controlLine, createLineStream, createSessionHarness, findControlReply } from "./_acp-fake.ts";
 import { createFakeAgy, type FakeAgy, ROSTER_RESULT, updateOf } from "./_acp-fake-connection.ts";
 import { createFakeWakeupWatch, type FakeContextOptions } from "./_acp-fake-stores.ts";
+import { transcriptRecords } from "./_acp-steer-scene.ts";
+import { resultsIn } from "./_acp-stop-frames.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { AgentAnswer, JsonRecord } from "./acp.types.ts";
 import type { SessionFact } from "./acp-interaction-work.types.ts";
@@ -36,10 +32,6 @@ interface CompactionWorld {
 
 function promptsOf(agy: FakeAgy): number {
   return agy.calls.filter((call) => call.method === "prompt").length;
-}
-
-function resultsOf(harness: CompactionWorld["harness"]): number {
-  return harness.emitted.filter((line) => line.type === "result").length;
 }
 
 /** `agy` compacts on its own at a point the bridge is told; an agent said never to has none. */
@@ -93,17 +85,11 @@ async function startTurn(
   await waitUntil(() => findControlReply(harness.emitted, "init-1") !== undefined);
   if (earlierTurns > 0) {
     stdin.push({ type: "user", uuid: "u-0", message: { role: "user", content: "Where are we?" } });
-    await waitUntil(() => resultsOf(harness) === earlierTurns);
+    await waitUntil(() => resultsIn(harness.emitted) === earlierTurns);
   }
   stdin.push({ type: "user", uuid: "u-1", message: { role: "user", content: "Run the suites" } });
   await waitUntil(() => promptsOf(agy) === earlierTurns + 1);
   return { agy, harness, wakeup, stdin, running, prompt, told };
-}
-
-function transcriptRecords(world: CompactionWorld): readonly JsonRecord[] {
-  return world.harness.transcriptLines
-    .map((line) => parsedRecord(line))
-    .filter((line): line is JsonRecord => line !== undefined);
 }
 
 /** A line of the transcript, or one shown to Desktop, that answers the tool call. */
@@ -143,16 +129,16 @@ async function say(world: CompactionWorld, text: string): Promise<void> {
 
 /** `agy` answers the turn's prompt, and the turn ends. */
 async function answerTurn(world: CompactionWorld, stopReason = "end_turn"): Promise<void> {
-  const before = resultsOf(world.harness);
+  const before = resultsIn(world.harness.emitted);
   world.prompt.resolve({ kind: "result", result: { stopReason } });
-  await waitUntil(() => resultsOf(world.harness) > before);
+  await waitUntil(() => resultsIn(world.harness.emitted) > before);
 }
 
 /** Another user message once the turn ended, which `agy` answers at once as it answered the turn before. */
 async function askAgain(world: CompactionWorld): Promise<void> {
-  const before = resultsOf(world.harness);
+  const before = resultsIn(world.harness.emitted);
   world.stdin.push({ type: "user", uuid: "u-2", message: { role: "user", content: "Try again" } });
-  await waitUntil(() => resultsOf(world.harness) > before);
+  await waitUntil(() => resultsIn(world.harness.emitted) > before);
 }
 
 async function closeSession(world: CompactionWorld): Promise<void> {
@@ -180,5 +166,4 @@ export {
   runCommand,
   say,
   startTurn,
-  transcriptRecords,
 };

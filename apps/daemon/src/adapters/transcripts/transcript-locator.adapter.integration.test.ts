@@ -1,12 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
+import { seatNamed } from "#kernel/_seat-names.ts";
 import { hostObserver } from "./_process-scope-fixtures.ts";
 import {
   adapterFor,
   claudeTranscriptPath,
   claudeTurns,
   layoutOf,
-  seatNamed,
   setModifiedAt,
   withHome,
   writeClaudeRecord,

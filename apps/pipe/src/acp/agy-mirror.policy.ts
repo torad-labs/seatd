@@ -1,20 +1,10 @@
 import type { JsonRecord, JsonValue } from "./acp.types.ts";
-import { MODEL_PREFIX } from "./acp-args.policy.ts";
 import { compactionLinesOf } from "./acp-compaction.policy.ts";
 import { toolResultBlockOf } from "./acp-frames.policy.ts";
-import {
-  arrayField,
-  isJsonRecord,
-  numberField,
-  parseJsonRecordLine,
-  recordField,
-  stringField,
-  wireObject,
-} from "./acp-json.policy.ts";
-import { normalizeTranscriptArgs } from "./acp-subagent-transcript.policy.ts";
+import { numberField, parseJsonRecordLine, stringField, wireObject } from "./acp-json.policy.ts";
 import { toolCardOf } from "./acp-tool-cards.policy.ts";
 import { transcriptLineOf } from "./acp-transcript.policy.ts";
-import { stepStatusOf } from "./acp-wakeup.policy.ts";
+import { stepStatusOf, toolCallsFromPlannerRecord } from "./acp-wakeup.policy.ts";
 import type { MirrorChunkOptions, MirrorChunkResult } from "./agy-mirror.types.ts";
 import {
   desktopModelFromAgyStep,
@@ -28,13 +18,11 @@ import {
  */
 
 const WATERMARK_GRACE_MS = 2000;
-const FALLBACK_ISO_TIMESTAMP = "1970-01-01T00:00:00.000Z";
 const INTERRUPTED_TOOL_TEXT = "Interrupted before tool result was recorded.";
 
-/** What translating one step needs beside the step: the calls still open, the model prefix and the server names. */
+/** What translating one step needs beside the step: the calls still open and the server names. */
 interface StepContext {
   readonly pendingToolIds: string[];
-  readonly prefix: string;
   readonly mcpServerNames: readonly string[];
   uuid(): string;
 }
@@ -52,24 +40,14 @@ function plannerContentOf(
   if (text.length > 0) {
     content.push({ type: "text", text });
   }
-  let hasToolCalls = false;
-  for (const entry of arrayField(record, "tool_calls").filter(isJsonRecord)) {
-    const name = stringField(entry, "name");
-    if (name !== undefined && name.length > 0) {
-      hasToolCalls = true;
-      const toolId = `agy_${options.uuid()}`;
-      options.pendingToolIds.push(toolId);
-      const rawArgs =
-        recordField(entry, "args") ?? recordField(entry, "arguments") ?? recordField(entry, "input");
-      let rawInput: JsonRecord = {};
-      if (rawArgs !== undefined) {
-        rawInput = normalizeTranscriptArgs(rawArgs);
-      }
-      const card = toolCardOf({ name, title: name, kind: "other", rawInput }, options.mcpServerNames);
-      content.push({ type: "tool_use", id: toolId, name: card.name, input: card.input });
-    }
+  const calls = toolCallsFromPlannerRecord(record);
+  for (const { name, input } of calls) {
+    const toolId = `agy_${options.uuid()}`;
+    options.pendingToolIds.push(toolId);
+    const card = toolCardOf({ name, title: name, kind: "other", rawInput: input }, options.mcpServerNames);
+    content.push({ type: "tool_use", id: toolId, name: card.name, input: card.input });
   }
-  return { content, hasToolCalls };
+  return { content, hasToolCalls: calls.length > 0 };
 }
 
 function plannerMessageOf(record: JsonRecord, options: StepContext): JsonRecord | undefined {
@@ -91,7 +69,7 @@ function plannerMessageOf(record: JsonRecord, options: StepContext): JsonRecord 
     ["id", `msg_${options.uuid()}`],
     ["type", "message"],
     ["role", "assistant"],
-    ["model", desktopModelFromAgyStep(stringField(record, "model"), options.prefix)],
+    ["model", desktopModelFromAgyStep(stringField(record, "model"))],
     ["content", built.content],
     ["stop_reason", stopReason],
     ["stop_sequence", null],
@@ -124,7 +102,6 @@ function translateStepRecord(
   const kind = stringField(record, "type");
   const source = stringField(record, "source");
   if (kind === "USER_INPUT" && source === "USER_EXPLICIT") {
-    options.pendingToolIds.length = 0;
     const cleaned = stripAgyUserRequest(stringField(record, "content") ?? "");
     if (cleaned.length === 0) {
       return undefined;
@@ -156,13 +133,8 @@ function isBeforeWatermark(record: JsonRecord, minStepTimestampMs: number | unde
 }
 
 function interruptedToolsMessageOf(pendingToolIds: readonly string[]): JsonRecord {
-  const content: readonly JsonValue[] = pendingToolIds.map((toolId) =>
-    wireObject([
-      ["type", "tool_result"],
-      ["tool_use_id", toolId],
-      ["content", INTERRUPTED_TOOL_TEXT],
-      ["is_error", true],
-    ]),
+  const content = pendingToolIds.map((toolId) =>
+    toolResultBlockOf(toolId, { text: INTERRUPTED_TOOL_TEXT, isError: true }),
   );
   return { role: "user", content };
 }
@@ -204,7 +176,6 @@ function appendCompaction(
 interface RecordContext {
   readonly options: MirrorChunkOptions;
   readonly pendingToolIds: string[];
-  readonly prefix: string;
   readonly parentUuid: string | null;
   readonly lines: string[];
 }
@@ -239,14 +210,13 @@ function appendRecordLine(record: JsonRecord, context: RecordContext): string | 
   if (isBeforeWatermark(record, context.options.minStepTimestampMs)) {
     return context.parentUuid;
   }
-  const timestamp = stringField(record, "created_at") ?? context.options.now?.() ?? FALLBACK_ISO_TIMESTAMP;
+  const timestamp = stringField(record, "created_at") ?? context.options.now();
   const nextParent = appendInterruptedTools(record, context, timestamp);
   if (stringField(record, "type") === "CHECKPOINT") {
     return appendCompaction(record, { ...context, parentUuid: nextParent, timestamp });
   }
   const translated = translateStepRecord(record, {
     pendingToolIds: context.pendingToolIds,
-    prefix: context.prefix,
     mcpServerNames: context.options.mcpServerNames,
     uuid: context.options.uuid,
   });
@@ -271,12 +241,11 @@ function appendRecordLine(record: JsonRecord, context: RecordContext): string | 
 function mirrorAgyChunkToClaudeLines(chunk: string, options: MirrorChunkOptions): MirrorChunkResult {
   const lines: string[] = [];
   const pendingToolIds = [...options.initialPendingToolIds];
-  const prefix = options.prefix ?? MODEL_PREFIX;
   let parentUuid = options.initialParentUuid;
   for (const rawLine of chunk.split("\n")) {
     const record = parseJsonRecordLine(rawLine);
     if (record !== undefined) {
-      parentUuid = appendRecordLine(record, { options, pendingToolIds, prefix, parentUuid, lines });
+      parentUuid = appendRecordLine(record, { options, pendingToolIds, parentUuid, lines });
     }
   }
   return { lines, lastUuid: parentUuid, pendingToolIds };

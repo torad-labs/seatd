@@ -2,7 +2,7 @@ import { isCertified } from "@seatd/program/monitor";
 import type { Batches, BatchRecord } from "../adapters/sqlite/batches.sqlite.ts";
 import type { Endpoints, Lifetime } from "../adapters/sqlite/endpoints.sqlite.ts";
 import type { Links } from "../adapters/sqlite/links.sqlite.ts";
-import type { reactions } from "../adapters/sqlite/reactions.sqlite.ts";
+import type { ReactionStore } from "../adapters/sqlite/reactions.sqlite.ts";
 import type { Cut } from "../run/reactions.types.ts";
 import { hasDescendantCleanupFailure, isDeferredSlotRetirement } from "./descendant-retirement.ts";
 
@@ -95,11 +95,7 @@ function negative(cut: Cut, plan: BatchRecord["plan"]): string {
   return "missing-grade";
 }
 
-function measureSlot(
-  journal: ReturnType<typeof reactions>,
-  run: string,
-  lifetime: Lifetime | undefined,
-): string {
+function measureSlot(journal: ReactionStore, run: string, lifetime: Lifetime | undefined): string {
   if (!lifetime?.settled || lifetime.fault !== undefined || lifetime.cancelled) {
     return "uncertain";
   }
@@ -119,7 +115,7 @@ function measureSlot(
 }
 
 function resolveSlotDisposition(
-  journal: ReturnType<typeof reactions>,
+  journal: ReactionStore,
   run: string,
   options: {
     readonly lifetime: Lifetime | undefined;
@@ -144,7 +140,7 @@ function resolveSlotDisposition(
 }
 
 interface SlotFinishContext {
-  readonly journal: ReturnType<typeof reactions>;
+  readonly journal: ReactionStore;
   readonly leases: Endpoints;
   readonly links: Links;
   readonly queue: Batches;

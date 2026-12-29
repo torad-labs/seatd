@@ -1,4 +1,4 @@
-import { argumentsOf, isJsonObjectValue, rawField } from "./field-readers.ts";
+import { argumentsOf, isJsonObjectValue } from "./field-readers.ts";
 import type { JsonObject } from "./json-value.types.ts";
 import { malformed, ok, type ParseResult } from "./protocol-result.ts";
 import { parseSilentForMs } from "./seat-silence.ts";
@@ -9,7 +9,7 @@ import type { RawGridArguments } from "./verbs-seat-input.ts";
  * own way (`server/SocketServer.kt:1216,1437`).
  */
 function requireStreamSeat(args: JsonObject | undefined, verb: string): ParseResult<string> {
-  const seat = rawField(argumentsOf(args), "seat");
+  const { seat } = argumentsOf(args);
   if (typeof seat !== "string") {
     return malformed(`${verb} requires seat arg`);
   }
@@ -21,7 +21,7 @@ export interface SubscribeArguments {
   readonly seat: string;
   /**
    * `exitDetail: true`, behind `exit-detail`: the exit event names how the episode ended, its pid
-   * and labels, and the seat's retained exit follows the ack (docs/architecture.md section 4).
+   * and labels, and the seat's retained exit follows the ack.
    */
   readonly isExitDetailed: boolean;
   /**
@@ -54,16 +54,16 @@ export function parseViewportStream(
   if (!seat.ok) {
     return seat;
   }
-  const inputModes = rawField(argumentsOf(args), "inputModes");
+  const { inputModes } = argumentsOf(args);
   if (inputModes !== undefined && typeof inputModes !== "boolean") {
     return malformed(`${verb} inputModes must be a boolean`);
   }
   const shouldRestoreInputModes = inputModes === true;
-  const terminalReplies = rawField(argumentsOf(args), "terminalReplies");
+  const { terminalReplies } = argumentsOf(args);
   if (terminalReplies !== undefined && typeof terminalReplies !== "boolean") {
     return malformed(`${verb} terminalReplies must be a boolean`);
   }
-  const viewport = rawField(argumentsOf(args), "viewport");
+  const { viewport } = argumentsOf(args);
   if (viewport === undefined || viewport === null) {
     return ok({
       seat: seat.value,
@@ -74,7 +74,7 @@ export function parseViewportStream(
   }
   let grid: RawGridArguments = { cols: undefined, rows: undefined };
   if (isJsonObjectValue(viewport)) {
-    grid = { cols: rawField(viewport, "cols"), rows: rawField(viewport, "rows") };
+    grid = { cols: viewport.cols, rows: viewport.rows };
   }
   return ok({ seat: seat.value, shouldRestoreInputModes, viewport: grid });
 }
@@ -89,15 +89,15 @@ export function parseSubscribe(args: JsonObject | undefined): ParseResult<Subscr
   if (!seat.ok) {
     return seat;
   }
-  const exitDetail = rawField(argumentsOf(args), "exitDetail");
+  const { exitDetail } = argumentsOf(args);
   if (exitDetail !== undefined && typeof exitDetail !== "boolean") {
     return malformed("subscribe exitDetail must be a boolean");
   }
-  const silentForMs = parseSilentForMs(rawField(argumentsOf(args), "silentForMs"), "subscribe");
+  const silentForMs = parseSilentForMs(argumentsOf(args).silentForMs, "subscribe");
   if (!silentForMs.ok) {
     return silentForMs;
   }
-  const activity = rawField(argumentsOf(args), "activity");
+  const { activity } = argumentsOf(args);
   if (activity !== undefined && typeof activity !== "boolean") {
     return malformed("subscribe activity must be a boolean");
   }

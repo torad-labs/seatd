@@ -1,16 +1,13 @@
-import { chmodSync, linkSync, lstatSync, unlinkSync } from "node:fs";
-import { SEATED_PLATFORMS, socketPathBytesOf } from "@seatd/host/host-platform";
 import { isJsonObjectValue } from "@seatd/protocol/field-readers";
 import type { JsonValue } from "@seatd/protocol/json-value.types";
 import type { PipeStreamV2Frame } from "@seatd/protocol/pipe-stream.types";
+import { isWhole } from "@seatd/protocol/pipe-stream-fields";
 import type { PipeJournalSubscription } from "../../stream/pipe-journal.port.ts";
 import { verifyExistingPrivateJournalDir } from "./pipe-journal-dir.adapter.ts";
+import { bindPrivateSocket, checkSocketPath, ownedIdentity } from "./private-socket.adapter.ts";
 
 const STREAM_V2_SOCKET_NAME = "stream-v2.sock";
-const SOCKET_PATH_BYTES = Math.min(...SEATED_PLATFORMS.map(socketPathBytesOf));
-const PRIVATE_SOCKET_MODE = 0o600;
 const MAX_REQUEST_BYTES = 4096;
-const encoder = new TextEncoder();
 const decoder = new TextDecoder("utf-8", { fatal: true });
 
 type SocketRequest =
@@ -51,38 +48,6 @@ function newSocketClientState(): SocketClientState {
   };
 }
 
-function writeQueuedSocketBytes(socket: Bun.Socket, client: SocketClientState): boolean {
-  while (client.pendingBytes > 0) {
-    const [head] = client.chunks;
-    if (head === undefined) {
-      return false;
-    }
-    const written = socket.write(head);
-    if (written < 0) {
-      return false;
-    }
-    client.pendingBytes -= written;
-    if (written < head.byteLength) {
-      client.chunks[0] = head.subarray(written);
-      break;
-    }
-    client.chunks.shift();
-  }
-  return true;
-}
-
-function ownedSocketIdentity(path: string): string | undefined {
-  const stat = lstatSync(path, { bigint: true, throwIfNoEntry: false });
-  if (stat === undefined || Number(stat.uid) !== process.getuid?.() || !stat.isSocket()) {
-    return undefined;
-  }
-  return `${stat.dev}:${stat.ino}`;
-}
-
-function isWhole(value: JsonValue | undefined): value is number {
-  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
-}
-
 function parseSocketRequest(line: Uint8Array): SocketRequest | undefined {
   try {
     const parsed: JsonValue = JSON.parse(decoder.decode(line));
@@ -118,7 +83,7 @@ function parseSocketRequest(line: Uint8Array): SocketRequest | undefined {
 function trustedPipeStreamV2Socket(directory: string): string {
   verifyExistingPrivateJournalDir(directory);
   const path = `${directory}/${STREAM_V2_SOCKET_NAME}`;
-  if (ownedSocketIdentity(path) === undefined) {
+  if (ownedIdentity(path, "socket") === undefined) {
     throw new Error("the stream-v2 socket is not present or does not belong to this user");
   }
   return path;
@@ -130,38 +95,17 @@ function bindStreamV2Socket(
 ): { readonly socketPath: string; stop(): void } {
   verifyExistingPrivateJournalDir(directory);
   const socketPath = `${directory}/${STREAM_V2_SOCKET_NAME}`;
-  if (encoder.encode(socketPath).byteLength > SOCKET_PATH_BYTES) {
-    throw new Error(`stream-v2 socket path exceeds ${SOCKET_PATH_BYTES} bytes`);
-  }
-  const staging = `${directory}/.${crypto.randomUUID().slice(0, STREAM_V2_SOCKET_NAME.length - 1)}`;
-  let listener: Bun.UnixSocketListener<undefined> | undefined;
-  let boundId: string | undefined;
-
+  checkSocketPath(socketPath);
+  const bound = bindPrivateSocket({ directory, name: STREAM_V2_SOCKET_NAME }, handler);
   function stop(): void {
     try {
-      listener?.stop();
-      if (boundId !== undefined && ownedSocketIdentity(socketPath) === boundId) {
-        unlinkSync(socketPath);
-      }
+      bound.stop();
+      bound.unlink();
     } catch (error: unknown) {
       if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) {
         process.stderr.write("seatd-pipe: could not clean up the stream-v2 socket\n");
       }
     }
-  }
-
-  try {
-    listener = Bun.listen({ unix: staging, socket: handler });
-    boundId = ownedSocketIdentity(staging);
-    if (boundId === undefined) {
-      throw new Error("stream-v2 did not bind an owned socket");
-    }
-    chmodSync(staging, PRIVATE_SOCKET_MODE);
-    linkSync(staging, socketPath);
-    unlinkSync(staging);
-  } catch (error: unknown) {
-    stop();
-    throw error;
   }
   return { socketPath, stop };
 }
@@ -172,7 +116,5 @@ export {
   MAX_REQUEST_BYTES,
   newSocketClientState,
   parseSocketRequest,
-  STREAM_V2_SOCKET_NAME,
   trustedPipeStreamV2Socket,
-  writeQueuedSocketBytes,
 };

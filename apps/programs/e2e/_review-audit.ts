@@ -9,7 +9,7 @@ interface Result {
 // the sign-in hop exposes a private route that the public smoke suite misses.
 function guestDestination(routes: Partial<Record<string, string>>): string {
   const account = routes["/account"];
-  if (account === undefined || account === "") {
+  if (account === undefined) {
     throw new Error("No account route");
   }
   return routes[account] ?? account;

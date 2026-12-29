@@ -1,13 +1,11 @@
-declare const timerIdBrand: unique symbol;
-
 /** An opaque handle to a timer the clock set. Only the clock that made it can read it. */
 export interface TimerId {
-  readonly [timerIdBrand]: "TimerId";
+  readonly timerId: "TimerId";
 }
 
 /**
  * Time and scheduling. Features never read `Date` or call `setTimeout`; they ask this port, and
- * tests drive it by hand (04-dependency-injection.md).
+ * tests drive it by hand.
  */
 export interface Clock {
   /** Wall time in ms since the epoch, for records. */

@@ -5,13 +5,6 @@ import { createRecoveryScopesSqlite } from "./recovery-scopes.sqlite.ts";
 import { readSeatName } from "./row-values.policy.ts";
 import { createRecoveryCommands } from "./seat-recovery-commands.sqlite.ts";
 
-function cancellationOf(cancellation: number | undefined): number | undefined {
-  if (cancellation === 0) {
-    return undefined;
-  }
-  return cancellation;
-}
-
 export function createSeatRecoveryRepositorySqlite(database: Database): SeatRecoveryRepository {
   const scopes = createRecoveryScopesSqlite(database);
   const insert = database.query("INSERT OR IGNORE INTO pending_recovery (seat) VALUES (?)");
@@ -25,7 +18,7 @@ export function createSeatRecoveryRepositorySqlite(database: Database): SeatReco
     "SELECT seat FROM pending_recovery WHERE seat = ? AND attempt = ? AND cancelled = 0",
   );
   const cancelled = database.query<{ cancelled: number }, [string]>(
-    "SELECT cancelled FROM pending_recovery WHERE seat = ?",
+    "SELECT cancelled FROM pending_recovery WHERE seat = ? AND cancelled > 0",
   );
   const allow = database.query(
     "DELETE FROM pending_recovery WHERE seat = ? AND cancelled = ? AND cancelled > 0",
@@ -39,7 +32,7 @@ export function createSeatRecoveryRepositorySqlite(database: Database): SeatReco
     ...createRecoveryCommands({ database, scopes }),
     enqueue,
     list: (): readonly SeatName[] => select.all().map((row) => readSeatName(row.seat)),
-    cancellationOf: (seat: SeatName): number | undefined => cancellationOf(cancelled.get(seat)?.cancelled),
+    cancellationOf: (seat: SeatName): number | undefined => cancelled.get(seat)?.cancelled,
     isAttemptCancelled: (seat: SeatName, attempt: string): boolean =>
       attemptCancelled.get(seat, attempt) !== null,
     isAttemptPending: (seat: SeatName, attempt: string): boolean =>

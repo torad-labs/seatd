@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "@seatd/host/_seated-tests";
-import { awaitAlive, awaitSeatGone, awaitValue } from "./_awaits.ts";
+import { awaitAlive, awaitValue } from "./_awaits.ts";
 import { bootWithWorkDir, isSeatAlive } from "./_cli.ts";
 import { createFleetWorld, SLOW_TEST_TIMEOUT_MS } from "./_fleet.ts";
 import { drive, scriptOf, unwrap } from "./_harness.ts";
@@ -38,7 +38,7 @@ test(
 
     daemon.root.clock.advance(PAST_STOP_GRACE_MS);
     await Bun.sleep(1);
-    await awaitSeatGone(daemon, OTHER, { what: "the run stopped at the grace's end" });
+    await awaitAlive(daemon, OTHER, { isAlive: false });
     expect(await resultOf(daemon, { seat: OTHER })).toMatchObject({ state: "done", result: "finished" });
     expect(await isSeatAlive(daemon, SEAT)).toBe(true);
     expect(await resultOf(daemon, { seat: SEAT })).toMatchObject({ state: "running", episode: next.episode });
@@ -59,7 +59,7 @@ test(
     const receipt = unwrap(await asSeat.done({ result: "finished under a new name" }));
     expect(receipt.seat).toBe(RENAMED);
     asSeat.close();
-    await awaitSeatGone(daemon, RENAMED, { what: "the renamed seat ended by its own Done" });
+    await awaitAlive(daemon, RENAMED, { isAlive: false });
 
     // The pair the receipt gave reads the run, by the name the episode store keeps it under once it ended.
     const read = await awaitValue(

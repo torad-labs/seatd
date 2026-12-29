@@ -2,16 +2,16 @@ import { isJsonRecord } from "./json-shape.ts";
 import { err, ok, type Result } from "./result.ts";
 
 /*
- * The caps a caller may set on one seat's scope or on a group (28-seat-groups.md), each in its own unit: memory in
- * bytes, CPU quota in percent of one CPU, tasks as a count, and CPU and IO weights from 1 to 10000. A caller writes
- * memory as a size with a base-1024 suffix, `512M` or `8G`, or as bytes; a quota as `400%`; and `none` removes a
- * group's cap. The daemon holds each cap under its own ceiling, which its operator sets.
+ * The caps a caller may set on one seat's scope or on a group, each in its own unit: memory in bytes, CPU quota in
+ * percent of one CPU, tasks as a count, and CPU and IO weights from 1 to 10000. A caller writes memory as a size
+ * with a base-1024 suffix, `512M` or `8G`, or as bytes; a quota as `400%`; and `none` removes a group's cap. The
+ * daemon holds each cap under its own ceiling, which its operator sets.
  */
 
 /** The caps, in the order a refusal and a reply name them. */
-const CAP_NAME_LIST = ["memoryHigh", "memoryMax", "cpuQuota", "tasksMax", "cpuWeight", "ioWeight"] as const;
+const CAP_NAMES = ["memoryHigh", "memoryMax", "cpuQuota", "tasksMax", "cpuWeight", "ioWeight"] as const;
 
-type CapName = (typeof CAP_NAME_LIST)[number];
+type CapName = (typeof CAP_NAMES)[number];
 
 /** One cap as asked: its amount in the cap's unit, or `none`, which removes a group's cap. */
 type CapAmount = number | "none";
@@ -31,9 +31,9 @@ interface CapCeiling {
 type CapCeilings = { readonly [Name in CapName]: CapCeiling };
 
 /** The weight a scope or a group has when none is set, and so what `none` amounts to for a weight. */
-const UNSET_WEIGHT = 100;
+const DEFAULT_WEIGHT = 100;
 /** The largest a CPU or IO weight may be. */
-const LARGEST_WEIGHT = 10_000;
+const MAX_WEIGHT = 10_000;
 /** The largest quota a caller may write: a thousand CPUs. */
 const MAX_CPU_QUOTA_PERCENT = 100_000;
 
@@ -52,7 +52,7 @@ const PERCENT_SPELLING = /^(?<percent>[0-9]+)%$/u;
 const COUNT_SPELLING = /^[0-9]+$/u;
 
 function isCapName(key: string): key is CapName {
-  const names: readonly string[] = CAP_NAME_LIST;
+  const names: readonly string[] = CAP_NAMES;
   return names.includes(key);
 }
 
@@ -75,7 +75,7 @@ function spellingOf(name: CapName): string {
   if (name === "tasksMax") {
     return "a whole number of tasks, at least 1";
   }
-  return `a whole weight from 1 to ${LARGEST_WEIGHT}`;
+  return `a whole weight from 1 to ${MAX_WEIGHT}`;
 }
 
 /** An integer amount within the cap's range, or undefined. */
@@ -83,7 +83,7 @@ function inRange(name: CapName, amount: number): number | undefined {
   if (!Number.isSafeInteger(amount) || amount < 1) {
     return undefined;
   }
-  if (isWeight(name) && amount > LARGEST_WEIGHT) {
+  if (isWeight(name) && amount > MAX_WEIGHT) {
     return undefined;
   }
   if (name === "cpuQuota" && amount > MAX_CPU_QUOTA_PERCENT) {
@@ -155,12 +155,12 @@ function parseCaps(
   options: { readonly subject: string; readonly isNoneAllowed: boolean },
 ): Result<SeatCaps, string> {
   if (!isJsonRecord(raw)) {
-    return err(`${options.subject} must be an object of caps: ${CAP_NAME_LIST.join(", ")}`);
+    return err(`${options.subject} must be an object of caps: ${CAP_NAMES.join(", ")}`);
   }
   const caps: Partial<Record<CapName, CapAmount>> = {};
   for (const [key, value] of Object.entries(raw)) {
     if (!isCapName(key)) {
-      return err(`${options.subject}.${key} is not a cap; the caps are ${CAP_NAME_LIST.join(", ")}`);
+      return err(`${options.subject}.${key} is not a cap; the caps are ${CAP_NAMES.join(", ")}`);
     }
     const amount = parseAmount(key, value, options);
     if (!amount.ok) {
@@ -178,7 +178,7 @@ function parseSeatLimits(raw: unknown, subject: string): Result<CapAmounts, stri
     return parsed;
   }
   const amounts: Partial<Record<CapName, number>> = {};
-  for (const name of CAP_NAME_LIST) {
+  for (const name of CAP_NAMES) {
     const amount = parsed.value[name];
     if (typeof amount === "number") {
       amounts[name] = amount;
@@ -219,7 +219,7 @@ function aboveCeiling(
     amount = asked;
     shown = formatCapAmount(name, asked);
   } else if (isWeight(name)) {
-    amount = UNSET_WEIGHT;
+    amount = DEFAULT_WEIGHT;
   }
   if (amount <= ceiling.amount) {
     return undefined;
@@ -232,7 +232,7 @@ function aboveCeiling(
  * amounts to no cap at all for a limit, and to the unset weight of 100 for a weight.
  */
 function capAboveCeiling(caps: SeatCaps, ceilings: CapCeilings): string | undefined {
-  const reasons = CAP_NAME_LIST.flatMap((name) => {
+  const reasons = CAP_NAMES.flatMap((name) => {
     const asked = caps[name];
     if (asked === undefined) {
       return [];
@@ -241,13 +241,6 @@ function capAboveCeiling(caps: SeatCaps, ceilings: CapCeilings): string | undefi
   });
   return reasons.find((reason) => reason !== undefined);
 }
-
-/** The caps, in the order a refusal and a reply name them. */
-const CAP_NAMES: typeof CAP_NAME_LIST = CAP_NAME_LIST;
-/** The weight a scope or a group has when none is set, and so what `none` amounts to for a weight. */
-const DEFAULT_WEIGHT: number = UNSET_WEIGHT;
-/** The largest a CPU or IO weight may be. */
-const MAX_WEIGHT: number = LARGEST_WEIGHT;
 
 export type { CapAmount, CapAmounts, CapCeiling, CapCeilings, CapName, SeatCaps };
 export {

@@ -8,30 +8,18 @@ import {
   mkdirSync,
   openSync,
 } from "node:fs";
+import { codeOf, hasErrorCode } from "@seatd/protocol/thrown-error";
 import {
   hasControlledMode,
-  hasErrnoCode,
-  lookupPeerKey,
-  type PeerPresence,
   PRIVATE_FILE,
-  readPeerOwnerUid,
+  peerOwnerUid,
   reapStalePeerKey,
-  removePeerPathIfThere,
-  unlinkPeerPath,
-  writeAtomicPeerKey,
+  unlinkPeerFile,
 } from "./peer-key-files.adapter.ts";
 
 const PRIVATE_FOLDER = 0o700;
 const PERMISSIONS_RANGE = 0o1000;
 const SOCKET_CHECK_ABSENT_CODES: ReadonlySet<string> = new Set(["ENOENT", "ENOTDIR", "EACCES", "EPERM"]);
-
-function peerOwnerUid(): number {
-  return readPeerOwnerUid();
-}
-
-function ensurePeerFolder(path: string, options: { readonly isRegistry: boolean }): void {
-  mkdirSync(path, { mode: PRIVATE_FOLDER, recursive: options.isRegistry });
-}
 
 function openCheckedFolder(path: string, isRegistry: boolean): void {
   const fd = openSync(path, constants.O_RDONLY + constants.O_DIRECTORY + constants.O_NOFOLLOW);
@@ -51,9 +39,9 @@ function openCheckedFolder(path: string, isRegistry: boolean): void {
 
 function preparePeerFolder(path: string, options: { readonly isRegistry: boolean }): void {
   try {
-    ensurePeerFolder(path, options);
+    mkdirSync(path, { mode: PRIVATE_FOLDER, recursive: options.isRegistry });
   } catch (error) {
-    if (!(error instanceof Error && "code" in error && error.code === "EEXIST")) {
+    if (codeOf(error) !== "EEXIST") {
       throw error;
     }
   }
@@ -82,7 +70,7 @@ function isPrivatePeerSocket(path: string, parent: string): boolean {
       hasControlledMode(socket.mode, false)
     );
   } catch (error: unknown) {
-    if (hasErrnoCode(error, SOCKET_CHECK_ABSENT_CODES)) {
+    if (hasErrorCode(error, SOCKET_CHECK_ABSENT_CODES)) {
       return false;
     }
     throw error;
@@ -109,42 +97,18 @@ function reapStalePeerPaths(
     throw new Error("peer socket changed while checking its liveness");
   }
   reapStalePeerKey(options.keyPath);
-  unlinkPeerPath(path);
+  unlinkPeerFile(path);
 }
 
 function peerPathExists(path: string): boolean {
   return lstatSync(path, { throwIfNoEntry: false }) !== undefined;
 }
 
-function unlinkPeerFile(path: string): void {
-  unlinkPeerPath(path);
-}
-
-/** Removes the file at `path` when there is one; one gone already, or that cannot be removed, is left as it is. */
-function removeFileIfThereSync(path: string | undefined): void {
-  removePeerPathIfThere(path);
-}
-
-/** Atomically writes a private peer key beside `path` and renames it into place so readers never see a partial key. */
-function writePeerKey(path: string, token: string): void {
-  writeAtomicPeerKey(path, token);
-}
-
-/** The token of a peer key for `suffix`, reaping only keys whose pid the host says no process has. */
-function findPeerKey(sessionsDir: string, suffix: string, host: PeerPresence): string | undefined {
-  return lookupPeerKey(sessionsDir, suffix, host);
-}
-
 export {
-  findPeerKey,
   isPrivatePeerSocket,
   ownedPeerSocketIdentity,
-  peerOwnerUid,
   peerPathExists,
   preparePeerFolder,
   reapStalePeerPaths,
-  removeFileIfThereSync,
   sealPeerSocket,
-  unlinkPeerFile,
-  writePeerKey,
 };

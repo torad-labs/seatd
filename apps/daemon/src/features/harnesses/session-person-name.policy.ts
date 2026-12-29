@@ -2,7 +2,7 @@ import { isJsonRecord } from "#kernel/json-shape.ts";
 import type { SessionNaming } from "./harness.types.ts";
 
 /*
- * Which of a session's names a person gave (docs/architecture.md section 2). A harness keeps its names as JSON
+ * Which of a session's names a person gave (docs/architecture.md). A harness keeps its names as JSON
  * lines: Claude Code's `custom-title` entries in the session's transcript, which `--name` and `/rename` write and
  * its automatic `ai-title` never matches; Codex's `thread_name` lines in its session index, whose first line for a
  * session is Codex's automatic title and whose later lines a person's renames. The profile says which is which.

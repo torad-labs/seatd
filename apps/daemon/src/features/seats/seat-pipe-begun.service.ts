@@ -3,7 +3,7 @@ import type { SeatName } from "#kernel/seat-name.ts";
 import type { PipeAsk, PipeInputs, PipeInputsDeps, PipeTakeResult } from "./seat-pipe-input.types.ts";
 
 /*
- * Which of seatd's messages each pipe seat's program said it began (docs/harness-profiles.md section 14), as its launcher
+ * Which of seatd's messages each pipe seat's program said it began, as its launcher
  * reports them on its asks. They are kept for the seat's running process, by its token, and let go when it ends.
  */
 

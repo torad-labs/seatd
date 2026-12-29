@@ -14,12 +14,12 @@ import {
 import { until } from "./_pipe-scene.ts";
 
 /*
- * A message withdrawn (`cancel_async_message`) before the program started it owes no `result` (32-pipe-seats.md
- * section 2.1): the translators answer `cancelled: true` with the message's uuid (`acp-inbox-cancel.service.ts`,
- * `codex-session-commands.service.ts`) and write nothing more for it, as Claude Code writes nothing more for a queued
- * message it takes back. A turn the launcher saw open only because that message went to the program is then closed,
- * so a clear typed after it runs at once; a turn the program is running stays open until its own `result`, and a
- * message the program would not give back still runs before the clear.
+ * A message withdrawn (`cancel_async_message`) before the program started it owes no `result`: the translators answer
+ * `cancelled: true` with the message's uuid (`acp-inbox-cancel.service.ts`, `codex-session-commands.service.ts`) and
+ * write nothing more for it, as Claude Code writes nothing more for a queued message it takes back. A turn the
+ * launcher saw open only because that message went to the program is then closed, so a clear typed after it runs at
+ * once; a turn the program is running stays open until its own `result`, and a message the program would not give
+ * back still runs before the clear.
  */
 
 const SECOND = 2;

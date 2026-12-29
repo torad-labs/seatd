@@ -1,22 +1,8 @@
 import { validateExpr } from "./expr.policy.ts";
-import type { Contract, ControllerIntent, Exit, Fields, Reducer, Shape } from "./program.types.ts";
-import {
-  checkExitReads,
-  MAX_PROGRAM_FIELDS,
-  requireBoundedRecord,
-  requireToken,
-} from "./program-input-checks.policy.ts";
+import type { ControllerIntent, Exit, Fields, Reducer, Shape } from "./program.types.ts";
+import { MAX_PROGRAM_FIELDS, requireBoundedRecord, requireToken } from "./program-input-checks.policy.ts";
 
-const maximum: number = MAX_PROGRAM_FIELDS;
 const minMenuOptions = 2;
-
-function name(value: unknown): asserts value is string {
-  requireToken(value);
-}
-
-function record(value: unknown): void {
-  requireBoundedRecord(value);
-}
 
 function validatePatch(
   reducer: Reducer | undefined,
@@ -24,9 +10,9 @@ function validatePatch(
   options: { fields: Shape; id: string },
 ): void {
   const patch = reducer?.patch ?? {};
-  record(patch);
+  requireBoundedRecord(patch);
   for (const [key, field] of Object.entries(patch)) {
-    name(field);
+    requireToken(field);
     const fieldSchema = options.fields[field];
     const isInvalid =
       !Object.hasOwn(state, key) ||
@@ -37,7 +23,7 @@ function validatePatch(
     }
   }
   if (reducer?.compute !== undefined) {
-    record(reducer.compute);
+    requireBoundedRecord(reducer.compute);
     for (const [key, expression] of Object.entries(reducer.compute)) {
       if (!Object.hasOwn(state, key)) {
         throw new Error(`${options.id}: cannot compute undeclared state ${key}`);
@@ -47,15 +33,11 @@ function validatePatch(
   }
 }
 
-function checkReads(exit: Exit, state: Fields, options: { spec: Contract; when: string }): void {
-  checkExitReads(exit, state, options);
-}
-
 function possibleFromMenu(
   intent: Extract<ControllerIntent, { kind: "choose"; port: string }>,
   ruleId: string,
 ): readonly Exit[] {
-  name(intent.port);
+  requireToken(intent.port);
   if (
     intent.fromView !== undefined &&
     (intent.fromView !== true || intent.defaultOption !== undefined || intent.context.length > 0)
@@ -63,11 +45,11 @@ function possibleFromMenu(
     throw new Error(`${ruleId}: view menus use only the current observation and offered moves`);
   }
   const optionEntries = Object.entries(intent.options);
-  if (optionEntries.length < minMenuOptions || optionEntries.length > maximum) {
-    throw new Error(`${ruleId}: choice menu requires 2 to ${maximum} options`);
+  if (optionEntries.length < minMenuOptions || optionEntries.length > MAX_PROGRAM_FIELDS) {
+    throw new Error(`${ruleId}: choice menu requires 2 to ${MAX_PROGRAM_FIELDS} options`);
   }
   for (const [optionName] of optionEntries) {
-    name(optionName);
+    requireToken(optionName);
   }
   if (intent.defaultOption !== undefined && !Object.hasOwn(intent.options, intent.defaultOption)) {
     throw new Error(`${ruleId}: unknown defaultOption ${intent.defaultOption}`);
@@ -97,7 +79,7 @@ function possibleFromIntent(
   if ("options" in intent) {
     return possibleFromMenu(intent, ruleId);
   }
-  name(intent.field);
+  requireToken(intent.field);
   const patch = reducer?.patch ?? {};
   const compute = reducer?.compute ?? {};
   if (!(Object.hasOwn(patch, intent.field) || Object.hasOwn(compute, intent.field))) {
@@ -129,7 +111,7 @@ function checkChoiceContext(intent: ControllerIntent, state: Fields, ruleId: str
   }
   if ("options" in intent) {
     for (const key of intent.context) {
-      name(key);
+      requireToken(key);
       if (!Object.hasOwn(state, key)) {
         throw new Error(`${ruleId}: undeclared choice context key ${key}`);
       }
@@ -141,13 +123,4 @@ function checkChoiceContext(intent: ControllerIntent, state: Fields, ruleId: str
   }
 }
 
-export {
-  checkChoiceContext,
-  checkReads,
-  maximum,
-  name,
-  possibleFromIntent,
-  record,
-  validatePatch,
-  withExpiryRoutes,
-};
+export { checkChoiceContext, possibleFromIntent, validatePatch, withExpiryRoutes };

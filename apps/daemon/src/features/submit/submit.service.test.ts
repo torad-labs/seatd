@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { seatNamed } from "#kernel/_seat-names.ts";
 import {
   cooperative,
   dropsPaste,
@@ -11,7 +12,6 @@ import {
   rig,
   START_MS,
   seat,
-  seatName,
   settle,
 } from "./_submit-world.ts";
 import { INPUT_UNAVAILABLE } from "./input-line.policy.ts";
@@ -108,7 +108,7 @@ describe("submit service: a loop that stops short", () => {
   test("seat lookup precedes marker validation, and neither refusal writes a byte", async () => {
     const { clock, keyboard, service } = rig({ tui: cooperative });
     const text = `a${PASTE_END}b`;
-    const stranger = seatName("builder-z");
+    const stranger = seatNamed("builder-z");
     const gone = { ok: false, error: { kind: "seatGone", seat: stranger } } as const;
     expect(await settle(clock, service.submit(stranger, "hello"))).toEqual(gone);
     expect(await settle(clock, service.submit(stranger, text))).toEqual(gone);

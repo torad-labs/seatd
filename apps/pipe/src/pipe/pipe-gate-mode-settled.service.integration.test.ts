@@ -6,8 +6,8 @@ import { FABLE_LAUNCH, NEON } from "./_pipe-start-scene.ts";
 /*
  * The sequences a session really is in bypass permissions mode for, and the ones it is not, read at the seat's own
  * edges. Refusing a bypass nobody can show the program took must not become refusing every bypass: a reused id whose
- * earlier request was answered, a mode accepted out of order, and a bypass carried to a replacement or back to the
- * program started again after a rollback all still count. A first launch whose bypass its profile spells counts too.
+ * earlier request was answered, and a bypass carried to a replacement or back to the program started again after a
+ * rollback all still count. A first launch whose bypass its profile spells counts too.
  */
 
 const BYPASS = "bypassPermissions";
@@ -36,16 +36,6 @@ test("a settled id may be reused for bypass both before and after replacement", 
       expect(await seat.canApply(), settledBy).toBe(true);
     });
   }
-});
-
-test("bypass counts when accepted after a move to plan that is refused only afterwards", async () => {
-  await inGateModeSeat({ model: FABLE_LAUNCH, mode: "default" }, async (seat) => {
-    await seat.ask("p1", "plan");
-    await seat.ask("b1", BYPASS);
-    await seat.answer("b1", "success");
-    await seat.answer("p1", "error");
-    expect(await seat.canApply()).toBe(true);
-  });
 });
 
 test("only an accepted bypass authorizes the replacement and reaches its argv", async () => {

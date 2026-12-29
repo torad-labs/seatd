@@ -2,13 +2,13 @@ import { expect, test } from "bun:test";
 import {
   commandsFor,
   hookTableOf,
-  jsonObjectOf,
   matcherTakes,
   mergeHookSources,
   type SettingsScope,
   type SettingsSource,
   settingsFlagValuesOf,
 } from "./acp-hook-settings.policy.ts";
+import { parseJsonRecordLine } from "./acp-json.policy.ts";
 
 /*
  * Claude Code's hook schema as the bridge reads it: event to matcher groups to command hooks with a timeout in seconds,
@@ -26,7 +26,7 @@ function onEvent(event: string, command: string, extra = ""): string {
 }
 
 function source(origin: string, text: string | undefined, scope: SettingsScope = "user"): SettingsSource {
-  return { origin, isManaged: scope === "managed", scope, settings: jsonObjectOf(text) };
+  return { origin, scope, settings: parseJsonRecordLine(text ?? "") };
 }
 
 function stopCommands(...sources: SettingsSource[]): readonly string[] {
@@ -35,7 +35,7 @@ function stopCommands(...sources: SettingsSource[]): readonly string[] {
 
 test("a settings file's command hooks are read per event with their matcher and timeout; other hook kinds are left out", () => {
   const table = hookTableOf(
-    jsonObjectOf(`{"hooks": {
+    parseJsonRecordLine(`{"hooks": {
       "SessionStart": [{"matcher": "startup", "hooks": [{"type": "command", "command": "/state/door-start.sh", "timeout": 15}]}],
       "UserPromptSubmit": [{"hooks": [{"type": "command", "command": "/state/login.sh"}, {"type": "command", "command": "log-prompt", "async": true}]}],
       "Stop": [{"hooks": [{"type": "prompt", "prompt": "Is the work done?"}]}],
@@ -53,7 +53,7 @@ test("a settings file's command hooks are read per event with their matcher and 
     { command: "log-prompt", timeoutMs: TIMEOUT_DEFAULT_MS, hasOwnTimeout: false, isAsync: true },
   ]);
   expect(hookTableOf(undefined)).toEqual({});
-  expect(hookTableOf(jsonObjectOf('{"hooks": "nope"}'))).toEqual({});
+  expect(hookTableOf(parseJsonRecordLine('{"hooks": "nope"}'))).toEqual({});
 });
 
 test("disableAllHooks silences only its tier and below, up to managed-only and managed shutdown", () => {
@@ -95,7 +95,7 @@ test("a tool matcher is a whole-name pattern; absent, empty and * take every too
   expect(matcherTakes("mcp__.*_.*_.*_.*_.*", "mcp__a_b_c_d_e")).toBe(true);
   expect(matcherTakes("(", "Bash")).toBe(false);
   const table = hookTableOf(
-    jsonObjectOf(`{"hooks": {"PreToolUse": [
+    parseJsonRecordLine(`{"hooks": {"PreToolUse": [
       {"matcher": "Bash", "hooks": [{"type": "command", "command": "bash-only"}]},
       {"hooks": [{"type": "command", "command": "every-tool"}]}
     ]}}`),

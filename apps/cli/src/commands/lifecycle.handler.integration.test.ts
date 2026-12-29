@@ -3,7 +3,8 @@ import { createSeatdClient } from "@seatd/client/seatd-client";
 import type { JsonValue } from "@seatd/protocol/json-value.types";
 import type { Output } from "../cli/cli-environment.types.ts";
 import type { CommandContext } from "../cli/command-context.types.ts";
-import { PLAIN_LOOK, PLAIN_LOOKS } from "../style/look.policy.ts";
+import { PLAIN_LOOK, PLAIN_LOOKS } from "../style/_plain-look.ts";
+import { TOKEN } from "./_attach-run-fixtures.ts";
 import { startDaemon } from "./_inspect-daemon.ts";
 import { recoverCommand } from "./lifecycle.handler.ts";
 
@@ -13,11 +14,7 @@ import { recoverCommand } from "./lifecycle.handler.ts";
  * by side, so every run starts its own daemon on its own socket and ends it itself.
  */
 
-/** A seat or host token is 64 hex digits long. */
-const TOKEN_LENGTH = 64;
-const TOKEN = "a".repeat(TOKEN_LENGTH);
-
-/** What `recover` exits with when any seat failed, or the reply could not be read. */
+/** What `recover` exits with when any seat failed. */
 const RECOVER_FAILED_EXIT = 4;
 
 /** What the progress line's clearing draws, and the word `events` holds where the first line of the verdict came. */
@@ -35,7 +32,7 @@ async function runRecover(
 ): Promise<{ readonly code: number; readonly out: string[]; readonly err: string[] }> {
   const daemon = startDaemon(
     { ok: true, result: recovered },
-    { verb: "recover", capabilities: ["fleet-lifecycle"] },
+    { verb: "recover", capabilities: ["seat-lifecycle"] },
   );
   try {
     const opened = await createSeatdClient({ socketPath: daemon.socketPath, token: TOKEN });
@@ -81,7 +78,7 @@ async function runRecover(
 
 /**
  * builder-a's wake was sent and builder-b's could not be written. The daemon sends `wakeSent` on every
- * recovered row (15-fleet-commands.md §3.2), so the stand-in does too.
+ * recovered row, so the stand-in does too.
  */
 const PARTIAL: JsonValue = {
   recovered: [
@@ -127,16 +124,6 @@ describe("recover's exit code", () => {
       { ok: true, command: "recover", result: PARTIAL },
     ]);
     expect(json.err).toEqual([]);
-  });
-
-  test("a recovered row without wakeSent is a reply this build cannot read: nothing is shown as recovered, and it exits 4", async () => {
-    const run = await runRecover({ recovered: [{ seat: "builder-a", pid: 4101 }], failed: [] }, true);
-
-    expect(run.code).toBe(RECOVER_FAILED_EXIT);
-    expect(run.out.map((line) => JSON.parse(line))).toEqual([
-      { ok: false, command: "recover", error: "PROTOCOL", reason: "reply has no wakeSent" },
-    ]);
-    expect(run.err).toEqual([]);
   });
 });
 

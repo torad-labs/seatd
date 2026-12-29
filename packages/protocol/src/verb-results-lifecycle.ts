@@ -1,6 +1,7 @@
 import type { JsonValue } from "./json-value.types.ts";
-import { malformed, ok, type ParseResult } from "./protocol-result.ts";
+import { ok, type ParseResult } from "./protocol-result.ts";
 import {
+  eachOf,
   objectOf,
   requireBoolean,
   requireNumber,
@@ -62,22 +63,21 @@ function readRecoverFailure(row: JsonValue): ParseResult<RecoverFailure> {
   return ok({ seat: seat.value, reason: reason.value });
 }
 
-/** `{seat,updated}`. `updated` is false on a seat's first declaration (§3.2). */
+/** `{seat,updated}`. `updated` is false on a seat's first declaration. */
 export interface DeclareResult {
   readonly seat: string;
   readonly isUpdated: boolean;
 }
 
-/** `{seat,removed}`. */
 export interface UndeclareResult {
   readonly seat: string;
   readonly isRemoved: boolean;
 }
 
 /**
- * What `start`, `resume` and `restart` answer: `spawn`'s shape, plus the two things §3.3 says the
- * result carries. A wake that could not be written is `isWakeSent: false`, never a failed verb. The
- * daemon always sends both, so a reply without either is one this build cannot read.
+ * What `start`, `resume` and `restart` answer: `spawn`'s shape, plus the wake and the warnings.
+ * A wake that could not be written is `isWakeSent: false`, never a failed verb. The daemon always sends
+ * both, so a reply without either is one this build cannot read.
  */
 export interface StartResult extends SpawnResult {
   /** Shell seats are never woken, so it is false for them. */
@@ -88,7 +88,7 @@ export interface StartResult extends SpawnResult {
 export interface RecoveredSeat {
   readonly seat: string;
   readonly pid: number;
-  /** As `start`'s: false when the wake could not be written, and for a shell seat (§3.3). */
+  /** As `start`'s: false when the wake could not be written, and for a shell seat. */
   readonly isWakeSent: boolean;
   /** As `start`'s warnings, sent only for a seat whose start warned; absent from an older daemon's reply. */
   readonly warnings?: readonly string[];
@@ -99,7 +99,7 @@ export interface RecoverFailure {
   readonly reason: string;
 }
 
-/** One seat's failure never stops the rest, so a recovery reports both lists (§2.5). */
+/** One seat's failure never stops the rest, so a recovery reports both lists. */
 export interface RecoverResult {
   readonly recovered: readonly RecoveredSeat[];
   readonly failed: readonly RecoverFailure[];
@@ -137,10 +137,6 @@ export function readUndeclareResult(result: JsonValue): ParseResult<UndeclareRes
   return ok({ seat: seat.value, isRemoved: isRemoved.value });
 }
 
-/**
- * `start`, `resume` and `restart` all answer `spawn`'s shape, with the wake and the warnings, which the
- * daemon always sends, and any extension's fields after them.
- */
 export function readStartResult(result: JsonValue): ParseResult<StartResult> {
   const shape = objectOf(result);
   if (!shape.ok) {
@@ -198,29 +194,13 @@ export function readRecoverResult(result: JsonValue): ParseResult<RecoverResult>
   if (!shape.ok) {
     return shape;
   }
-  const recoveredRows = shape.value.recovered;
-  if (!Array.isArray(recoveredRows)) {
-    return malformed("reply has no recovered");
+  const recovered = eachOf(shape.value, "recovered", { read: readRecoveredSeat });
+  if (!recovered.ok) {
+    return recovered;
   }
-  const failedRows = shape.value.failed;
-  if (!Array.isArray(failedRows)) {
-    return malformed("reply has no failed");
+  const failed = eachOf(shape.value, "failed", { read: readRecoverFailure });
+  if (!failed.ok) {
+    return failed;
   }
-  const recovered: RecoveredSeat[] = [];
-  for (const row of recoveredRows) {
-    const parsed = readRecoveredSeat(row);
-    if (!parsed.ok) {
-      return parsed;
-    }
-    recovered.push(parsed.value);
-  }
-  const failed: RecoverFailure[] = [];
-  for (const row of failedRows) {
-    const parsed = readRecoverFailure(row);
-    if (!parsed.ok) {
-      return parsed;
-    }
-    failed.push(parsed.value);
-  }
-  return ok({ recovered, failed });
+  return ok({ recovered: recovered.value, failed: failed.value });
 }

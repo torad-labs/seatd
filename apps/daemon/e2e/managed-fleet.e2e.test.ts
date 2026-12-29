@@ -10,7 +10,8 @@ import {
 import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
 import { createCleanups } from "./_cleanups.ts";
 import { refusalOf, unwrap } from "./_harness.ts";
-import { DEADLINE, launchKey, ready, settle } from "./_managed-pipe.ts";
+import { until } from "./_holder-activity-rig.ts";
+import { DEADLINE, launchKey, managedFixture, ready, settle } from "./_managed-pipe.ts";
 import { bootPlainDaemon, type PlainDaemon, plainPlace, removePlace } from "./_plain-daemon.ts";
 
 const cleanups = createCleanups();
@@ -142,13 +143,7 @@ async function loseAssignmentReply(
   cleanups.add(() => client.close());
   client.pauseReads();
   const pending = managed(client, assign);
-  const deadline = Date.now() + DEADLINE;
-  while ((await ready(first.host)).assignment === undefined) {
-    if (Date.now() > deadline) {
-      throw new Error("assignment never committed");
-    }
-    await Bun.sleep(1);
-  }
+  await until(async () => (await ready(first.host)).assignment, "the assignment to commit", DEADLINE);
   client.close();
   expect((await pending).ok).toBe(false);
   return assign;
@@ -157,15 +152,9 @@ async function loseAssignmentReply(
 test(
   "a lost assignment reply remains cancellable after adoption, without reopening released capacity",
   async () => {
-    const place = await plainPlace("private");
-    cleanups.add(() => removePlace(place));
-    const launcher = Bun.fileURLToPath(new URL("../../pipe/src/main.ts", import.meta.url));
-    const settings: Readonly<Record<string, string>> = {
-      [SEATD_VARIABLE.managedLauncher.current]: launcher,
-      [SEATD_VARIABLE.allowUncapped.current]: "1",
-    };
-    const first = await bootPlainDaemon(place, settings);
-    cleanups.add(() => first.close());
+    const { home, boot } = managedFixture(cleanups);
+    const place = await home();
+    const first = await boot(place);
     const template = {
       id: "cat",
       workspace: "shared",
@@ -187,9 +176,7 @@ test(
     expect(row.assignment).toBeUndefined();
     const assign = await loseAssignmentReply(first, row.episode);
     await first.kill();
-    const second = await bootPlainDaemon(place, settings);
-    cleanups.add(() => second.close());
-    const { host } = second;
+    const { host } = await boot(place);
     const { assignment, episode } = await ready(host);
     if (assignment === undefined) {
       throw new Error("lost assignment after adoption");

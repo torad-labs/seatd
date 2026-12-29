@@ -1,3 +1,4 @@
+import { INBOX_REFUSAL } from "@seatd/protocol/inbox";
 import { detachRunning, serially } from "./pipe-queue-advance.service.ts";
 import type { PipeMessage, PipeState } from "./pipe-queue-state.service.ts";
 import {
@@ -6,11 +7,13 @@ import {
   admissionTargetOf,
   isForAnyProgram,
 } from "./pipe-queue-targets.policy.ts";
-import type { PipeLineWait, PipeMark, PipeWrite } from "./pipe-session.port.ts";
+import type { PipeWrite } from "./pipe-session.port.ts";
+import type { LauncherWait } from "./submit.port.ts";
+import type { TranscriptMark } from "./turn-inbox.types.ts";
 import { emitStored, hold, refuse } from "./turn-queue-answers.service.ts";
+import { isQueueActive } from "./turn-queue-marks.service.ts";
 import { keep, keepOrLog } from "./turn-queue-store.service.ts";
 
-const ENTRY_FAILED = "entry-failed";
 const NO_PIPE_INBOX = "no-pipe-inbox";
 
 function unwritten(written: Exclude<PipeWrite, { readonly settleMs: number }>): {
@@ -18,7 +21,7 @@ function unwritten(written: Exclude<PipeWrite, { readonly settleMs: number }>): 
   readonly detail?: string | undefined;
 } {
   if (written.kind === "notTaken") {
-    return { reason: ENTRY_FAILED, detail: written.reason };
+    return { reason: INBOX_REFUSAL.entryFailed, detail: written.reason };
   }
   return { reason: NO_PIPE_INBOX, detail: "the program's profile names no pipeInbox lines" };
 }
@@ -82,7 +85,7 @@ function putBack(
   state: PipeState,
   message: PipeMessage,
   why: {
-    readonly wait: PipeLineWait;
+    readonly wait: LauncherWait["wait"];
     readonly reason: string;
     readonly isHandedBack?: true | undefined;
   },
@@ -137,11 +140,11 @@ function settleSend(state: PipeState, message: PipeMessage, written: PipeWrite):
   return isStored;
 }
 
-/** Persist the handed mark, whom the line goes to and the first entering receipt before it is offered (doc 35 section 4). */
+/** Persist the handed mark, whom the line goes to and the first entering receipt before it is offered. */
 function markHanded(
   state: PipeState,
   message: PipeMessage,
-  handed: { readonly mark: PipeMark; readonly to: AdmissionTarget },
+  handed: { readonly mark: TranscriptMark; readonly to: AdmissionTarget },
 ): boolean {
   const before = {
     phase: message.phase,
@@ -188,8 +191,8 @@ function recipientOf(state: PipeState, message: PipeMessage): AdmissionTarget | 
     }
     return { target, targetGeneration };
   }
-  const resolved = state.session.targetForGeneration?.(state.seat, targetGeneration);
-  if (resolved === undefined || resolved.kind === "waiting") {
+  const resolved = state.session.targetForGeneration(state.seat, targetGeneration);
+  if (resolved.kind === "waiting") {
     return "waiting";
   }
   if (resolved.kind === "gone") {
@@ -203,7 +206,7 @@ function recipientOf(state: PipeState, message: PipeMessage): AdmissionTarget | 
 
 /** Offers one message to the program it goes to, in its turn at the launcher: no line goes between the two. */
 async function offerInTurn(state: PipeState, message: PipeMessage): Promise<boolean> {
-  if (state.isEnded || state.isCurrent?.() === false) {
+  if (!isQueueActive(state)) {
     // The seat ended while an earlier line went in, and the message was answered then.
     return true;
   }
@@ -242,7 +245,7 @@ async function offerInTurn(state: PipeState, message: PipeMessage): Promise<bool
     });
     written = { kind: "notTaken", reason: errorReason(error) };
   }
-  if (state.isEnded || state.isCurrent?.() === false || message.phase !== "sending") {
+  if (!isQueueActive(state) || message.phase !== "sending") {
     // The seat ended while the line went in, and the message was answered then.
     return true;
   }

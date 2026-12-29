@@ -2,10 +2,10 @@ import type { Delivery } from "@seatd/host/process-signals.port";
 import type { EpisodeId } from "#kernel/episode-id.ts";
 import type { GridSize } from "#kernel/grid-size.ts";
 import { ok, type Result } from "#kernel/result.ts";
-import type { SeatName } from "#kernel/seat-name.ts";
-import type { SeatExit, SeatGone, SeatLifecycleEvent, SeatRunsDaemon, SeatSignal } from "./seat.types.ts";
+import type { SeatGone, SeatName } from "#kernel/seat-name.ts";
+import type { SeatExit, SeatLifecycleEvent, SeatRunsDaemon, SeatSignal } from "./seat.types.ts";
 import { isLedByDaemon, type SeatCore, type SeatGeneration } from "./seat-core.service.ts";
-import { dispatch } from "./seat-dispatch.service.ts";
+import { dispatch, reapSettled } from "./seat-dispatch.service.ts";
 import { liveRuntime } from "./seat-input.service.ts";
 import type { SeatProcess } from "./seat-launcher.port.ts";
 import { stopLaunches } from "./seat-launches.service.ts";
@@ -162,17 +162,11 @@ export function signalSeatLeader(
 
 /**
  * Removes the row a seat whose process has exited still keeps in `list`: a natural exit's tombstone, or the dead pane
- * of a seat that remained on exit. Its owner said, by undeclaring it, that the seat is gone (docs/agent-integration.md section
- * 3.2). A seat still running, or still settling its exit, is left as it is. Says whether a row was removed.
+ * of a seat that remained on exit. Its owner said, by undeclaring it, that the seat is gone. A seat still running, or
+ * still settling its exit, is left as it is. Says whether a row was removed.
  */
 export function forgetExitedSeat(core: SeatCore, seat: SeatName): boolean {
-  const record = core.deps.registry.get(seat);
-  const runtime = core.runtimes.get(seat);
-  if (record?.state.kind !== "settled" || runtime === undefined) {
-    return false;
-  }
-  dispatch({ core, seat, runtime }, { kind: "reaped" });
-  return true;
+  return reapSettled(core, seat);
 }
 
 /**

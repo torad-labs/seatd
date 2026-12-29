@@ -27,11 +27,11 @@ interface AgyChunkRead {
 interface AgyMirrorDeps {
   readonly version: string;
   uuid(): string;
-  now?(): string;
+  now(): string;
   warn?(message: string): void;
   listConversations(): Promise<readonly AgyConversationSummary[]>;
   activeOwnedSessionIds(): Promise<ReadonlySet<string>>;
-  targetSessionIds?(): Promise<ReadonlyMap<string, string>>;
+  targetSessionIds(): Promise<ReadonlyMap<string, string>>;
   isWorkspaceDir(cwd: string): Promise<boolean>;
   /**
    * The MCP servers `agy` knows, as it names them in a direct `mcp_<server>_<tool>` call: its catalog's folders, since
@@ -62,10 +62,9 @@ interface MirrorChunkOptions {
   readonly initialParentUuid: string | null;
   readonly minStepTimestampMs: number | undefined;
   readonly initialPendingToolIds: readonly string[];
-  readonly prefix?: string;
-  readonly now?: (() => string) | undefined;
   /** The MCP servers `agy` knows, which tell a direct `mcp_<server>_<tool>` call's server from its tool. */
   readonly mcpServerNames: readonly string[];
+  now(): string;
   uuid(): string;
 }
 

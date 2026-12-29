@@ -1,5 +1,5 @@
+import { messageOf } from "@seatd/protocol/thrown-error";
 import type { TranscriptWatch } from "../adapters/agy-state/agy-state.adapter.ts";
-import { describeError } from "./acp-error.policy.ts";
 import type { WatchState } from "./acp-subagent-watch.types.ts";
 
 /*
@@ -74,7 +74,7 @@ async function watchFollowed(
     if (!state.hasWarnedOfWatch) {
       state.hasWarnedOfWatch = true;
       process.stderr.write(
-        `seatd-pipe: cannot watch subagent transcript ${options.id}: ${describeError(error)}\n`,
+        `seatd-pipe: cannot watch subagent transcript ${options.id}: ${messageOf(error)}\n`,
       );
     }
     return;

@@ -1,10 +1,15 @@
 import { expect, test } from "bun:test";
-import { ADOPTION_BOOM, adoptingDeps, NEON, refusedWith } from "./_acp-adopt-helpers.ts";
+import { ADOPTION_BOOM, adoptingDeps, refusedWith, resumedHarness } from "./_acp-adopt-helpers.ts";
 import { scriptedAgy, startingInTurn, turnResults } from "./_acp-config-scene.ts";
-import { controlLine, createLineStream, createSessionHarness, findControlReply } from "./_acp-fake.ts";
-import { type FakeAgy, ROSTER_SESSION_ID, updateOf } from "./_acp-fake-connection.ts";
+import { controlLine, createLineStream, type createSessionHarness, findControlReply } from "./_acp-fake.ts";
+import { type FakeAgy, updateOf } from "./_acp-fake-connection.ts";
 import { waitUntil } from "./_acp-wait.ts";
-import { countingWakeupPort, minimalSessionState, openDetachHarness } from "./_acp-wakeup-detach-harness.ts";
+import {
+  countingWakeupPort,
+  minimalSessionState,
+  openDetachHarness,
+  openOptionsOf,
+} from "./_acp-wakeup-detach-harness.ts";
 import type { AcpSessionDeps, AgyConnection, TranscriptStore } from "./acp.types.ts";
 import { stringField } from "./acp-json.policy.ts";
 import { openLiveAcpSession } from "./acp-open.service.ts";
@@ -24,28 +29,8 @@ import { createWakeupCoordinator } from "./acp-wakeup.service.ts";
  * map of an adoption that succeeded, and nowhere after one that failed.
  */
 
-const PRIOR_TRANSCRIPT = [
-  JSON.stringify({ type: "user", uuid: "u-old", message: { role: "user", content: "Old turn" } }),
-  JSON.stringify({
-    type: "user",
-    uuid: "u-missed",
-    message: { role: "user", content: "UNSENT_TURN_CONTEXT" },
-  }),
-].join("\n");
-
 const SELF_TURN_IDLE_MS = 5;
 const SELF_TURN_LINE = "UNSOLICITED_SELF_TURN_LINE";
-
-function resumedHarness(agy: FakeAgy): ReturnType<typeof createSessionHarness> {
-  const mapping = { agySessionId: ROSTER_SESSION_ID, lastSyncedUuid: "u-old", hasPinnedServers: false };
-  return createSessionHarness({
-    argv: [`--model=${NEON}`, "--resume=desk-1"],
-    agy,
-    existingTranscript: PRIOR_TRANSCRIPT,
-    initialMappings: new Map([["desk-1", mapping]]),
-    unsolicitedIdleMs: SELF_TURN_IDLE_MS,
-  });
-}
 
 /** `agy` says something nobody asked it for. */
 function sayUnasked(agy: FakeAgy, text: string): void {
@@ -61,27 +46,14 @@ async function openResumed(deps: AcpSessionDeps): Promise<{
   const state = minimalSessionState(deps);
   const wakeup = createWakeupCoordinator(state);
   state.wakeup = wakeup;
-  const opened = await openLiveAcpSession(deps, {
-    sessionId: state.earlySessionId,
+  const options = openOptionsOf(state, {
     resumeSessionId: "desk-1",
-    hookEnv: {},
-    mcpFolderServers: [],
-    serverNames: [],
-    startSettings: () => ({}),
-    cwd: () => "/workspace/project",
-    brief: () => undefined,
-    toGive: (): ReadonlySet<string> => new Set(),
-    mcp: { applied: [], toolsListedAt: () => undefined },
-    currentModel: state.currentModel,
-    currentEffort: state.currentEffort,
-    permissionMode: state.permissionMode,
-    sessionRecord: state.sessionRecord,
-    commands: () => [],
     onConnection: (connection: AgyConnection): void => {
       state.openingConnections.add(connection);
       drainIncoming(state, wakeup, connection);
     },
   });
+  const opened = await openLiveAcpSession(deps, options);
   if (opened.live === undefined) {
     throw new Error("expected the session to open");
   }
@@ -135,7 +107,7 @@ async function selfTurnDuringAdoption(how: {
     landed.resolve();
   }
   const agy = scriptedAgy();
-  const harness = resumedHarness(agy);
+  const { harness } = resumedHarness(agy, { unsolicitedIdleMs: SELF_TURN_IDLE_MS });
   const slow = withLateRow(harness.deps, { words: SELF_TURN_LINE, released: landed.promise });
   const deps = adoptingDeps(slow, {
     held: held.promise,
@@ -191,7 +163,7 @@ test("an unsolicited self-turn while the adoption waits does not advance the map
   const held = Promise.withResolvers<void>();
   const first = scriptedAgy();
   const second = scriptedAgy();
-  const harness = resumedHarness(first);
+  const { harness } = resumedHarness(first, { unsolicitedIdleMs: SELF_TURN_IDLE_MS });
   const stdin = createLineStream();
   const deps = adoptingDeps(startingInTurn(harness, [first, second]), {
     held: held.promise,
@@ -231,23 +203,7 @@ test("a late cursor write from a discarded generation does not advance the durab
   expect(harness.sessionMapWrites).toEqual([]);
   // A new generation is adopting: its stage is active; the old generation's late cursor is dropped,
   // and the adopting generation's is staged, not written to the durable map.
-  const reopened = await openLiveAcpSession(harness.deps, {
-    sessionId: state.earlySessionId,
-    hookEnv: {},
-    mcpFolderServers: [],
-    serverNames: [],
-    startSettings: () => ({}),
-    cwd: () => "/workspace/project",
-    brief: () => undefined,
-    toGive: (): ReadonlySet<string> => new Set(),
-    mcp: { applied: [], toolsListedAt: () => undefined },
-    currentModel: state.currentModel,
-    currentEffort: state.currentEffort,
-    permissionMode: state.permissionMode,
-    sessionRecord: state.sessionRecord,
-    commands: () => [],
-    onConnection: (): void => undefined,
-  });
+  const reopened = await openLiveAcpSession(harness.deps, openOptionsOf(state));
   if (reopened.live === undefined) {
     throw new Error("expected the second session to open");
   }

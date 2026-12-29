@@ -80,10 +80,6 @@ function scheduleCall(prompt: string, cron?: string): JsonRecord {
   ]);
 }
 
-function planLine(step: number, commands: readonly string[], text: string): string {
-  return plannerLine(step, commands.map(commandCall), text);
-}
-
 function scheduleArgs(prompt: string, cron: string | undefined): JsonRecord {
   if (cron === undefined) {
     return wireObject([
@@ -147,7 +143,8 @@ function transcriptLines(): TranscriptLines {
     nextTask: (): string => taskOf(steps.last + 1),
     read: (content: string): string =>
       doneLine(next(), { source: "USER_EXPLICIT", type: "USER_INPUT" }, content),
-    plan: (commands: readonly string[], text = ""): string => planLine(next(), commands, text),
+    plan: (commands: readonly string[], text = ""): string =>
+      plannerLine(next(), commands.map(commandCall), text),
     planSchedule: (prompt: string, cron?: string): string =>
       plannerLine(next(), [scheduleCall(prompt, cron)], ""),
     planCalls: (calls: readonly JsonRecord[], text: string): string => plannerLine(next(), calls, text),

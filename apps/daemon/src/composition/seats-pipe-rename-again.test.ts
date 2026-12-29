@@ -3,28 +3,30 @@ import type { PipeSpawnArguments } from "@seatd/protocol/verb-pipe-seat";
 import { createFirstLaunchBypass } from "#features/seats/first-launch-bypass.service.ts";
 import type { PipeAdoption, PipeRegistration } from "#features/seats/seat-pipe-launch.port.ts";
 import { pipeVerbs } from "#features/seats/seat-pipe-verbs.handler.ts";
+import { seatNamed } from "#kernel/_seat-names.ts";
 import {
   CALLER_PID,
   HOLDING,
   type Planned,
+  RENAMED,
   RESTART,
   registerAgain,
   registeredWith,
+  renamedPipe,
   restartedOver,
+  rows,
   SEAT,
   started,
 } from "./_pipe-seat-world.ts";
-import { createSeatWorld, type SeatWorld, seatNamed, spawnRequest } from "./_seat-world.ts";
+import { createSeatWorld, type SeatWorld, spawnRequest } from "./_seat-world.ts";
 
 /*
- * A renamed pipe seat's caller registering the process again (32-pipe-seats.md section 4, 33-session-names.md section
- * 5), over the real seat service and pipe verbs as the daemon root wires them. After a rename, `identify` names the
- * seat by its new name, so a launcher that lost its connection sends `pipeSpawn` with `adopt` even to a daemon that
- * still runs its process: that registration launches nothing, so a stopping daemon's closed admission does not refuse
- * it, and the seat stays as it is.
+ * A renamed pipe seat's caller registering the process again, over the real seat service and pipe verbs as the daemon
+ * root wires them. After a rename, `identify` names the seat by its new name, so a launcher that lost its connection
+ * sends `pipeSpawn` with `adopt` even to a daemon that still runs its process: that registration launches nothing, so
+ * a stopping daemon's closed admission does not refuse it, and the seat stays as it is.
  */
 
-const RENAMED = seatNamed("desk-reviews");
 const LATER_PID = 7300;
 const OTHER_SEAT = seatNamed("desk-2");
 
@@ -33,17 +35,6 @@ function renamed(world: SeatWorld, seat: typeof SEAT, to: typeof RENAMED): void 
   if (!answer.ok) {
     throw new Error(`rename refused: ${JSON.stringify(answer.error)}`);
   }
-}
-
-/** `desk-1` started by its caller and called `desk-reviews`. */
-async function renamedPipe(world: SeatWorld): Promise<Awaited<ReturnType<typeof started>>> {
-  const seat = await started(world);
-  renamed(world, SEAT, RENAMED);
-  return seat;
-}
-
-function rows(world: SeatWorld): readonly (readonly [string, string])[] {
-  return world.seats.list().map((row) => [row.seat, row.name] as const);
 }
 
 /** The registration again a launcher sends for the seat's process, as `pipeSpawn` with `adopt` carries it. */

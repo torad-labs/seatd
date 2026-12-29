@@ -1,6 +1,6 @@
 /*
  * The package's own result, the same shape as the daemon kernel's and the protocol's, so the three interchange: the
- * package imports no app's kernel (.dev/plans/macos-support, milestone 05).
+ * package imports no app's kernel.
  */
 
 /** A success. `ok` is the discriminant. */

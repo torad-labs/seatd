@@ -1,7 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { bytesOfBrokenFrame, connectTo, startFakeDaemon, TOKEN, withHello } from "./_fake-daemon.ts";
-import { describeFailure } from "./client-failure.ts";
-import { createSeatdClient } from "./seatd-client.ts";
+import { bytesOfBrokenFrame, connectTo, startFakeDaemon, withHello } from "./_fake-daemon.ts";
 
 /** How the client ends, and what it says about why, against a daemon that speaks protocol 1 by hand. */
 
@@ -54,12 +52,7 @@ describe("the daemon hanging up", () => {
     );
     const client = await connectTo(daemon);
 
-    const outcome = await client.alive("builder-a");
-    expect(outcome.ok).toBe(false);
-    if (outcome.ok) {
-      throw new Error("a call cannot succeed after the daemon hangs up");
-    }
-    expect(outcome.error.kind).toBe("transport");
+    expect(await client.alive("builder-a")).toMatchObject({ ok: false, error: { kind: "transport" } });
 
     daemon.stop();
   });
@@ -68,15 +61,7 @@ describe("the daemon hanging up", () => {
 describe("a verb the daemon never answers", () => {
   test("a daemon that accepts the token and then stops answering a verb fails the call once the reply time runs out", async () => {
     const daemon = startFakeDaemon(withHello(() => undefined));
-    const opened = await createSeatdClient({
-      socketPath: daemon.socketPath,
-      token: TOKEN,
-      replyTimeoutMs: 50,
-    });
-    if (!opened.ok) {
-      throw new Error(`the client did not connect: ${describeFailure(opened.error)}`);
-    }
-    const client = opened.value;
+    const client = await connectTo(daemon, { replyTimeoutMs: 50 });
 
     const silent = {
       ok: false,
@@ -103,15 +88,7 @@ describe("an attach that goes silent", () => {
         }
       }),
     );
-    const opened = await createSeatdClient({
-      socketPath: daemon.socketPath,
-      token: TOKEN,
-      replyTimeoutMs: 80,
-    });
-    if (!opened.ok) {
-      throw new Error(`the client did not connect: ${describeFailure(opened.error)}`);
-    }
-    const client = opened.value;
+    const client = await connectTo(daemon, { replyTimeoutMs: 80 });
     expect((await client.attach({ seat: "builder-a" })).ok).toBe(true);
 
     const typing = client.write({ seat: "builder-a", bytes: "ls" });
@@ -139,15 +116,7 @@ describe("a reply inside the time", () => {
         }, 10);
       }),
     );
-    const opened = await createSeatdClient({
-      socketPath: daemon.socketPath,
-      token: TOKEN,
-      replyTimeoutMs: 300,
-    });
-    if (!opened.ok) {
-      throw new Error(`the client did not connect: ${describeFailure(opened.error)}`);
-    }
-    const client = opened.value;
+    const client = await connectTo(daemon, { replyTimeoutMs: 300 });
 
     expect(await client.alive("builder-a")).toEqual({ ok: true, value: { isAlive: true } });
     // The first call's deadline would have passed by now. The client is still usable, so it was cleared.
@@ -173,11 +142,7 @@ test("a silent submit expires independently and the same client can still stop i
       }
     }),
   );
-  const opened = await createSeatdClient({ socketPath: daemon.socketPath, token: TOKEN, replyTimeoutMs: 50 });
-  if (!opened.ok) {
-    throw new Error(describeFailure(opened.error));
-  }
-  const client = opened.value;
+  const client = await connectTo(daemon, { replyTimeoutMs: 50 });
   try {
     expect(await client.submit({ seat: "desk", text: "hello" })).toMatchObject({
       ok: false,

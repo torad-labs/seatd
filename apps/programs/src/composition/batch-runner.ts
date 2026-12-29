@@ -3,7 +3,7 @@ import { type BatchRecord, summary } from "../adapters/sqlite/batch-summary.sqli
 import { Batches } from "../adapters/sqlite/batches.sqlite.ts";
 import { Endpoints } from "../adapters/sqlite/endpoints.sqlite.ts";
 import { Links } from "../adapters/sqlite/links.sqlite.ts";
-import { reactions } from "../adapters/sqlite/reactions.sqlite.ts";
+import { ReactionStore } from "../adapters/sqlite/reactions.sqlite.ts";
 import type { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
 import { requireExecutables } from "../control/native-preflight.adapter.ts";
 import { decideBatchSlotFinish } from "./batch-grade.ts";
@@ -19,7 +19,7 @@ function running(slot: Slot): boolean {
 
 class BatchRunner {
   private readonly queue: Batches;
-  private readonly journal: ReturnType<typeof reactions>;
+  private readonly journal: ReactionStore;
   private readonly leases: Endpoints;
   private readonly links: Links;
   private readonly store: WorkflowStore;
@@ -40,7 +40,7 @@ class BatchRunner {
     this.queue = new Batches(store);
     this.leases = new Endpoints(store);
     this.links = new Links(store);
-    this.journal = reactions(store);
+    this.journal = new ReactionStore(store);
     this.controller = controller;
     this.signal = signal;
     signal.addEventListener("abort", () => {

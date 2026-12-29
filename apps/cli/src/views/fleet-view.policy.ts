@@ -9,9 +9,6 @@ import { hint, scoped } from "./fleet-hint.policy.ts";
 import { taskWorklist } from "./fleet-task-view.policy.ts";
 import { dollars, humanWait, INSPECT_AFTER_MS, usage } from "./fleet-usage.policy.ts";
 
-type Reply = Extract<ReturnType<typeof readFleetReply>, { ok: true }>["value"];
-type Snapshot = Extract<Reply, { cursor: string }>;
-
 function observation(seat: FleetSeat, now: number): Line {
   let observed = "?";
   if (seat.observedAt !== null) {
@@ -178,7 +175,10 @@ function worklist(reply: Snapshot, options: { readonly now: number; readonly isA
   return lines;
 }
 
-function isSnapshot(reply: Reply): reply is Snapshot {
+export type Reply = Extract<ReturnType<typeof readFleetReply>, { ok: true }>["value"];
+export type Snapshot = Extract<Reply, { cursor: string }>;
+
+export function isSnapshot(reply: Reply): reply is Snapshot {
   return typeof reply.cursor === "string";
 }
 

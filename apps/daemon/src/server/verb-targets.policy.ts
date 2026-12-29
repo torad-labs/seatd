@@ -4,6 +4,7 @@ import type { AuthorizationRequest } from "#features/access/authorization.types.
 import type { Principal } from "#kernel/principal.ts";
 import type { CallerRealm } from "#kernel/realm.types.ts";
 import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
+import { textFieldOf } from "./frame-fields.policy.ts";
 
 /** Whether a verb names a seat it addresses, which authorization judges, as the protocol's table says. */
 export function needsSeatTarget(verb: VerbName, parsed?: unknown): boolean {
@@ -23,15 +24,10 @@ export function needsSeatTarget(verb: VerbName, parsed?: unknown): boolean {
  */
 export function seatTextOf(verb: VerbName, parsed: unknown): string {
   const { targetArgument } = verbSpecOf(verb);
-  if (targetArgument === undefined || typeof parsed !== "object" || parsed === null) {
+  if (targetArgument === undefined) {
     return "";
   }
-  for (const [key, value] of Object.entries(parsed)) {
-    if (key === targetArgument && typeof value === "string") {
-      return value;
-    }
-  }
-  return "";
+  return textFieldOf(parsed, targetArgument) ?? "";
 }
 
 /** The seat a verb's arguments name, or undefined for a verb with no seat or a seat text that is not canonical. */

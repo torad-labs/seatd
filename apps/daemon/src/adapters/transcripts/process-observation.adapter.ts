@@ -1,45 +1,33 @@
 import type { ContainmentKey, ContainmentMembership } from "@seatd/host/containment-membership.port";
 import type { ProcessFacts } from "@seatd/host/process-facts.port";
-import { coverageOf, harnessScan, reasonOf } from "./harness-processes.ts";
-import { collectProcesses, MAX_PROCESSES, ownReadOf, topologyOf } from "./observed-processes.ts";
+import { messageOf } from "@seatd/protocol/thrown-error";
+import type {
+  SeatObservedProcess,
+  SeatProcessCandidate,
+  SeatProcessLineage,
+  SeatProcessObservation,
+} from "#features/seats/seat-process-inspection.port.ts";
+import { coverageOf, type Host, harnessScan } from "./harness-processes.ts";
+import { MAX_PROCESSES, ownReadOf, scopeMembers, topologyOf, walkedTree } from "./observed-processes.ts";
 import { resolveOwnedEnvironment } from "./process-environment.adapter.ts";
 import { lineageLeaderIdentity, traceLineage } from "./process-lineage.adapter.ts";
-import type {
-  LineageMember,
-  ObservedProcess,
-  OwnedEnvironmentRequest,
-  ProcessLineage,
-  ProcessObservation,
-  ProcessObserver,
-  ProcessOwner,
-} from "./process-observation.types.ts";
-import {
-  knownValue,
-  ProcessReadUnavailableError,
-  seatScopeOf,
-  startsWrittenBy,
-} from "./process-reads.policy.ts";
+import type { OwnedEnvironmentRequest, ProcessObserver, ProcessOwner } from "./process-observation.types.ts";
+import { knownValue, ownerKeyOf, ProcessReadUnavailableError, seatScopeOf } from "./process-reads.policy.ts";
 import { createRootIdentityGuard, observedLeaderIdentity } from "./process-roots.adapter.ts";
 import { createStrayWriters } from "./process-stray-writers.adapter.ts";
 import { createProcessWriters } from "./process-writers.adapter.ts";
 import { isExpectedFsError } from "./transcript-files.ts";
 
 /*
- * The seat's processes, read through the host's two contracts (.dev/plans/macos-support, milestone 03): ProcessFacts
- * for what each process is, ContainmentMembership for who is in the seat's scope. Every read is bounded and read twice,
- * and the seat is unknown when, between the two, its scope's members or mark changed, a process's life changed, or in
- * a tree a process's children changed. The rest of what is read of a process (its run state, CPU time, threads and
- * terminal-input wait) is a sample from the first read, never compared. Nothing here knows which platform answers.
+ * The seat's processes, read through the host's two contracts: ProcessFacts for what each process is,
+ * ContainmentMembership for who is in the seat's scope. Every read is bounded and read twice, and the seat is unknown
+ * when, between the two, its scope's members or mark changed, a process's life changed, or in a tree a process's
+ * children changed. The rest of what is read of a process (its run state, CPU time, threads and terminal-input wait)
+ * is a sample from the first read, never compared. Nothing here knows which platform answers.
  */
 
 const MAX_CACHE = 256;
 const CACHE_MS = 200;
-
-/** What the observer reads the host through. */
-interface Host {
-  readonly facts: ProcessFacts;
-  readonly membership: ContainmentMembership;
-}
 
 function sameIds(left: readonly (number | string)[], right: readonly (number | string)[]): boolean {
   return left.join(" ") === right.join(" ");
@@ -57,7 +45,7 @@ function membersOf(host: Host, containment: ContainmentKey): ReturnType<Containm
  * children, listed thread by thread in a tree, are compared here whole; a child of a thread that ended is its
  * process's still.
  */
-function sameProcess(facts: ProcessFacts, before: ObservedProcess, coverage: "scope" | "tree"): boolean {
+function sameProcess(facts: ProcessFacts, before: SeatObservedProcess, coverage: "scope" | "tree"): boolean {
   // A scope's members are compared whole (`validate`), so a child that came or went is seen there, never here.
   if (coverage === "scope") {
     const after = ownReadOf(facts, before.pid);
@@ -75,7 +63,7 @@ function sameProcess(facts: ProcessFacts, before: ObservedProcess, coverage: "sc
  * Whether the scope still holds exactly the processes it held, under the same mark, and each process is still the one
  * read. A process that left the scope is gone from its members, so membership needs no read of its own here.
  */
-function validate(host: Host, owner: ProcessOwner, observation: ProcessObservation): boolean {
+function validate(host: Host, owner: ProcessOwner, observation: SeatProcessObservation): boolean {
   if (observation.kind === "unknown") {
     return false;
   }
@@ -99,36 +87,42 @@ function validate(host: Host, owner: ProcessOwner, observation: ProcessObservati
 }
 
 /** Every process in the seat's scope, or, for a seat without one, in its leader's tree. */
-function scan(host: Host, owner: ProcessOwner): ProcessObservation {
+function scan(host: Host, owner: ProcessOwner): SeatProcessObservation {
   const sampledAt = Date.now();
   try {
     const scope = seatScopeOf(owner);
     let scopeIdentity: string | undefined;
-    let pending = [owner.pid];
     let coverage: "scope" | "tree" = "tree";
-    if (scope !== undefined) {
+    let processes: readonly SeatObservedProcess[];
+    if (scope === undefined) {
+      processes = walkedTree(host.facts, owner.pid);
+    } else {
       const members = knownValue(membersOf(host, { id: scope, leader: owner.pid }));
       scopeIdentity = members.mark;
-      pending = [...members.pids];
       coverage = coverageOf(host);
+      processes = scopeMembers(host.facts, members.pids, coverage);
     }
-    const processes = collectProcesses(host.facts, pending, { isTree: scope === undefined, coverage });
-    const observation: ProcessObservation = { kind: "known", sampledAt, coverage, scopeIdentity, processes };
+    const observation: SeatProcessObservation = {
+      kind: "known",
+      sampledAt,
+      coverage,
+      scopeIdentity,
+      processes,
+    };
     if (!validate(host, owner, observation)) {
       throw new Error("process or scope identity changed during observation");
     }
     return observation;
   } catch (error) {
-    return { kind: "unknown", sampledAt, reason: reasonOf(error, "process observation failed") };
+    return { kind: "unknown", sampledAt, reason: messageOf(error) };
   }
 }
 
-/** The key a seat's observations are cached and guarded under. */
-function keyOf(owner: ProcessOwner): string {
-  return `${owner.pid}:${owner.startedAtMs ?? ""}:${owner.scope ?? ""}`;
-}
-
-function revalidateObservation(host: Host, owner: ProcessOwner, observation: ProcessObservation): boolean {
+function revalidateObservation(
+  host: Host,
+  owner: ProcessOwner,
+  observation: SeatProcessObservation,
+): boolean {
   try {
     return validate(host, owner, observation);
   } catch (error) {
@@ -139,12 +133,9 @@ function revalidateObservation(host: Host, owner: ProcessOwner, observation: Pro
   }
 }
 
-/**
- * Shared cheap ownership and CPU snapshots over the host's facts and the seat's containment, with a separate scan and
- * budget for descriptors. The composition root picks both contracts for the platform it runs on.
- */
-export function createProcessObserver(host: Host): ProcessObserver {
-  const cache = new Map<string, ProcessObservation>();
+/** Reads a seat's processes, answering again from a reading under `CACHE_MS` old while the seat's leader is the same. */
+function cachedObserve(host: Host): ProcessObserver["observe"] {
+  const cache = new Map<string, SeatProcessObservation>();
   const roots = createRootIdentityGuard({
     facts: host.facts,
     sample: (owner: ProcessOwner) => scan(host, owner),
@@ -153,24 +144,8 @@ export function createProcessObserver(host: Host): ProcessObserver {
     },
     identityOf: observedLeaderIdentity,
   });
-  // The harness's own reads keep the same tie of a seat's key to its leader's first identity, in a guard of their
-  // own: they are never cached, so there is nothing for a retired key to drop.
-  const harnessRoots = createRootIdentityGuard({
-    facts: host.facts,
-    sample: (owner: ProcessOwner) => harnessScan(host, owner),
-    retire: (): void => undefined,
-    identityOf: observedLeaderIdentity,
-  });
-  // One member's lineage keeps the tie in a guard of its own too, uncached, as a process check reads it fresh.
-  const lineageRoots = createRootIdentityGuard({
-    facts: host.facts,
-    sample: (request: ProcessOwner & { readonly member: LineageMember }) =>
-      traceLineage(host, { owner: request, member: request.member }),
-    retire: (): void => undefined,
-    identityOf: lineageLeaderIdentity,
-  });
-  const observe = (owner: ProcessOwner, request: { readonly isFresh?: boolean } = {}): ProcessObservation => {
-    const key = keyOf(owner);
+  return (owner: ProcessOwner, request: { readonly isFresh?: boolean } = {}): SeatProcessObservation => {
+    const key = ownerKeyOf(owner);
     const cached = cache.get(key);
     if (request.isFresh !== true && cached !== undefined && Date.now() - cached.sampledAt < CACHE_MS) {
       return cached;
@@ -182,29 +157,49 @@ export function createProcessObserver(host: Host): ProcessObserver {
     cache.set(key, answer);
     return answer;
   };
-  const revalidate = (owner: ProcessOwner, observation: ProcessObservation): boolean =>
+}
+
+/**
+ * Shared cheap ownership and CPU snapshots over the host's facts and the seat's containment, with a separate scan and
+ * budget for descriptors. The composition root picks both contracts for the platform it runs on.
+ */
+export function createProcessObserver(host: Host): ProcessObserver {
+  const observe = cachedObserve(host);
+  // The harness's own reads keep the same tie of a seat's key to its leader's first identity, in a guard of their
+  // own: they are never cached, so there is nothing for a retired key to drop.
+  const harnessRoots = createRootIdentityGuard({
+    facts: host.facts,
+    sample: (owner: ProcessOwner) => harnessScan(host, owner),
+    retire: (): void => undefined,
+    identityOf: observedLeaderIdentity,
+  });
+  // One member's lineage keeps the tie in a guard of its own too, uncached, as a process check reads it fresh.
+  const lineageRoots = createRootIdentityGuard({
+    facts: host.facts,
+    sample: (request: ProcessOwner & { readonly member: SeatProcessCandidate }) =>
+      traceLineage(host, { owner: request, member: request.member }),
+    retire: (): void => undefined,
+    identityOf: lineageLeaderIdentity,
+  });
+  const revalidate = (owner: ProcessOwner, observation: SeatProcessObservation): boolean =>
     revalidateObservation(host, owner, observation);
   return {
     observe,
     revalidate,
-    lineage: (owner: ProcessOwner, member: LineageMember): ProcessLineage =>
-      lineageRoots.observe(keyOf(owner), { pid: owner.pid, scope: owner.scope, member }),
+    lineage: (owner: ProcessOwner, member: SeatProcessCandidate): SeatProcessLineage =>
+      lineageRoots.observe(ownerKeyOf(owner), { pid: owner.pid, scope: owner.scope, member }),
     resolveOwnedEnvironment: (owner: ProcessOwner, options: OwnedEnvironmentRequest) =>
       resolveOwnedEnvironment(
         {
           facts: host.facts,
-          observeHarness: (seat: ProcessOwner) => harnessRoots.observe(keyOf(seat), seat),
+          observeHarness: (seat: ProcessOwner) => harnessRoots.observe(ownerKeyOf(seat), seat),
         },
         owner,
         options,
       ),
     writers: createProcessWriters({ facts: host.facts, observer: { observe, revalidate } }),
     strayWriters: createStrayWriters(host),
-    startAs: startsWrittenBy(host.facts),
+    startAs: host.facts.startAs,
   };
 }
-export type {
-  ProcessObservation,
-  ProcessObserver,
-  ProcessOwner,
-} from "./process-observation.types.ts";
+export type { ProcessObserver, ProcessOwner } from "./process-observation.types.ts";

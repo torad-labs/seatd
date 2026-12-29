@@ -1,5 +1,5 @@
-import { DEFAULT_FLAGS, OFFERED_MODELS, UNOFFERED_MODEL } from "./_acp-model-config.ts";
-import type { ModelOp } from "./_acp-session-model-ops.ts";
+import { DEFAULT_FLAGS } from "./_acp-model-config.ts";
+import { LATER, SLOW_OPEN, USER } from "./_acp-session-model-ops.ts";
 import { QUEUE_REGRESSIONS } from "./_acp-session-model-queue-regressions.ts";
 import type { Regression } from "./_acp-session-model-regressions.ts";
 
@@ -8,11 +8,6 @@ import type { Regression } from "./_acp-session-model-regressions.ts";
  * ones whose every invariant holds are `SWEEP_REGRESSIONS`; the ones whose only violation a named exception excuses are
  * `SWEEP_EXCUSED_REGRESSIONS`.
  */
-
-const NEON_NAME: string = OFFERED_MODELS[0]?.desktop ?? UNOFFERED_MODEL;
-const SLOW_OPEN: ModelOp = { kind: "slow_open", isSlow: true };
-const LATER: ModelOp = { kind: "user", priority: "later" };
-const USER: ModelOp = { kind: "user" };
 
 const SWEEP_REGRESSIONS: readonly Regression[] = [
   ...QUEUE_REGRESSIONS,
@@ -47,7 +42,6 @@ const SWEEP_REGRESSIONS: readonly Regression[] = [
       { kind: "read", isCut: true },
       { kind: "exit" },
     ],
-    flags: { ...DEFAULT_FLAGS },
   },
   {
     name:
@@ -103,7 +97,6 @@ const SWEEP_REGRESSIONS: readonly Regression[] = [
       { kind: "interrupt" },
       { kind: "exit" },
     ],
-    flags: { ...DEFAULT_FLAGS },
   },
   {
     name: "a message agy let go of unread with no read of its own is given to the next agy with the joined ones behind it",
@@ -156,7 +149,6 @@ const SWEEP_REGRESSIONS: readonly Regression[] = [
       { kind: "advance", milliseconds: 1000 },
       { kind: "advance", milliseconds: 1000 },
     ],
-    flags: { ...DEFAULT_FLAGS },
   },
 ];
 
@@ -176,7 +168,6 @@ const SWEEP_EXCUSED_REGRESSIONS: readonly Regression[] = [
       { kind: "interrupt" },
       { kind: "send_now", pick: 1_751_289_113 },
     ],
-    flags: { ...DEFAULT_FLAGS },
   },
   {
     name: "seed 1463779024: Send now pressed after a Stop's turn was lost with agy, its steer given again with the next message",
@@ -190,7 +181,6 @@ const SWEEP_EXCUSED_REGRESSIONS: readonly Regression[] = [
       { kind: "exit" },
       { kind: "send_now", pick: 0 },
     ],
-    flags: { model: NEON_NAME, effort: undefined },
   },
   {
     name: "seed -1638706925: Send now pressed for a message typed now after a later one typed into the same turn was lost with agy",
@@ -204,7 +194,6 @@ const SWEEP_EXCUSED_REGRESSIONS: readonly Regression[] = [
       USER,
       { kind: "send_now", pick: 0 },
     ],
-    flags: { model: NEON_NAME, effort: undefined },
   },
   {
     name: "seed 385633547: a done answer closes the stale given-back turn before its Stop",
@@ -218,7 +207,6 @@ const SWEEP_EXCUSED_REGRESSIONS: readonly Regression[] = [
       { kind: "exit" },
       { kind: "interrupt" },
     ],
-    flags: { ...DEFAULT_FLAGS },
   },
   {
     name: "seed -1673605856: a cancelled turn then a slow reopen and Stop does not resend the opener",
@@ -232,7 +220,6 @@ const SWEEP_EXCUSED_REGRESSIONS: readonly Regression[] = [
       { kind: "exit" },
       { kind: "interrupt" },
     ],
-    flags: { ...DEFAULT_FLAGS },
   },
   {
     name: "seed 1463779024 shrunk: a failed prompt after a slow reopen and exit settles before the Stop",
@@ -279,7 +266,6 @@ const SWEEP_EXCUSED_REGRESSIONS: readonly Regression[] = [
       { kind: "finish", end: "failed" },
       { kind: "finish", end: "cancelled" },
     ],
-    flags: { ...DEFAULT_FLAGS },
   },
 ];
 

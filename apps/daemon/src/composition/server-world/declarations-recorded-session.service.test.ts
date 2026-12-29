@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { seatNamed } from "#kernel/_seat-names.ts";
 import {
   answeredAtOnce,
   argsOf,
@@ -15,9 +16,9 @@ import {
   newestOf,
   reasonOf,
   runningAdHoc,
-  seatNamed,
   seatOf,
   storedBy,
+  storeRow,
   worldAt,
 } from "./_declarations-world.ts";
 import { createMemoryFeatures, type MemoryFeatures } from "./feature-ports.memory.ts";
@@ -42,21 +43,6 @@ async function startedWhile(
   meanwhile();
   release();
   return world.drive(pending);
-}
-
-function healthy(world: MemoryFeatures, seatRaw: string, extraArgs: readonly string[]): void {
-  world.declarationRows.put({
-    seat: seatNamed(seatRaw),
-    provider: "claude",
-    workDir: "/work",
-    model: undefined,
-    effort: "high",
-    extraArgs,
-    harnessSessionId: undefined,
-    endpoint: undefined,
-    declaredAt: 1,
-    updatedAt: 1,
-  });
 }
 
 describe("a seat's session is recorded only onto the declaration its process was launched from", () => {
@@ -163,13 +149,13 @@ describe("a damaged stored row is refused by start, declare, get, resume and res
 describe("recover starts the healthy seats around a damaged row", () => {
   test("recover starts the healthy seats, reports the damaged one as failed, and keeps its row", async () => {
     const world = worldAt(WORLD_START_MS);
-    healthy(world, "builder-a", ["--a"]);
+    storeRow(world, { seat: "builder-a", extraArgs: ["--a"] });
     world.declarationRows.damage(seatNamed("builder-b"), DAMAGED_REASON);
     const reads = world.declarations.listDeclarations();
 
     expect(reads.map((read) => read.ok)).toEqual([true, false]);
     expect(reads.map(seatOf)).toEqual([seatNamed("builder-a"), seatNamed("builder-b")]);
-    healthy(world, "builder-c", ["--c"]);
+    storeRow(world, { seat: "builder-c", extraArgs: ["--c"] });
 
     const result = await world.drive(world.declarations.recover());
 

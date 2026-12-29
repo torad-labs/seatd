@@ -1,16 +1,16 @@
 import { createHolderFrameDecoder } from "@seatd/holder-protocol/holder-frames";
 import type { WelcomeFields } from "@seatd/holder-protocol/holder-messages.types";
 import { EXACT_STOP_CAPABILITY, OUTPUT_GAP_CAPABILITY } from "@seatd/holder-protocol/holder-protocol";
+import { createMemoryLogger, type MemoryLogger } from "@seatd/host/logger.memory";
+import { createManualClock, type ManualClock } from "@seatd/host/manual-clock.memory";
 import type {
   HolderConnection,
   HolderDisconnect,
   HolderRefusal,
   TerminalSpawn,
 } from "#features/seats/terminal-holder.port.ts";
-import { parseAbsolutePath } from "#kernel/absolute-path.ts";
+import { absolute } from "#kernel/_seat-names.ts";
 import type { GridSize } from "#kernel/grid-size.ts";
-import { createMemoryLogger, type MemoryLogger } from "#kernel/logger.memory.ts";
-import { createManualClock, type ManualClock } from "#kernel/manual-clock.memory.ts";
 import type { Result } from "#kernel/result.ts";
 import { createSession, type Session, type SessionSocket } from "./holder-session-state.ts";
 
@@ -20,13 +20,9 @@ import { createSession, type Session, type SessionSocket } from "./holder-sessio
  */
 
 const CHECKPOINT_GRID: GridSize = { cols: 80, rows: 24 };
-const ROOT = parseAbsolutePath("/");
-if (!ROOT.ok) {
-  throw new Error("/ is not an absolute path");
-}
 const SPAWN_REQUEST: TerminalSpawn = {
   argv: ["/usr/bin/true"],
-  cwd: ROOT.value,
+  cwd: absolute("/"),
   env: {},
   size: CHECKPOINT_GRID,
   terminalName: "xterm-256color",

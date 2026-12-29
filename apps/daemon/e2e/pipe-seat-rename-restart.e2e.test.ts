@@ -2,22 +2,22 @@ import { afterEach, expect, test } from "@seatd/host/_seated-tests";
 import { AUTHENTICATED_IDLE_TIMEOUT_MS } from "@seatd/protocol/limits";
 import { pipeSpawnArgumentsOf } from "@seatd/protocol/verb-pipe-seat";
 import { readPipeSpawnResult } from "@seatd/protocol/verb-pipe-seat-results";
-import type { SeatRow } from "@seatd/protocol/verb-results-roster";
-import { awaitValue } from "./_awaits.ts";
+import { absolute } from "#kernel/_seat-names.ts";
+import { awaitPipeRow, awaitValue } from "./_awaits.ts";
 import { createCleanups } from "./_cleanups.ts";
 import { LONG_TEST_TIMEOUT_MS } from "./_cli.ts";
-import { type BootedDaemon, type DaemonHome, unwrap } from "./_harness.ts";
-import { absolute, memoryHolder, memoryHolderRig } from "./_memory-holder-rig.ts";
+import { type DaemonHome, unwrap } from "./_harness.ts";
+import { memoryHolder, memoryHolderRig } from "./_memory-holder-rig.ts";
 import { type DesktopSession, desktopSession, linesRead } from "./_pipe-desktop.ts";
 import { turnTo } from "./_pipe-turn.ts";
+import { becomes } from "./_real-daemon.ts";
 
 /*
- * A renamed pipe seat whose launcher loses its connection (32-pipe-seats.md section 4, 33-session-names.md section 5):
- * a real `seatd-pipe` runs the Claude Code stand-in (_pipe-claude.ts) as seat `desk`, as Claude Desktop starts one,
- * and a caller calls the seat `desk-reviews`. Its launcher's connection closes as idle, and the launcher, asking
- * `identify`, hears the new name and registers its process again: with the daemon that runs it, with one that is
- * stopping, and with the next one. The seat stays one seat under its new name, and a turn sent by that name through
- * seatd reaches the program.
+ * A renamed pipe seat whose launcher loses its connection: a real `seatd-pipe` runs the Claude Code stand-in
+ * (_pipe-claude.ts) as seat `desk`, as Claude Desktop starts one, and a caller calls the seat `desk-reviews`. Its
+ * launcher's connection closes as idle, and the launcher, asking `identify`, hears the new name and registers its
+ * process again: with the daemon that runs it, with one that is stopping, and with the next one. The seat stays one
+ * seat under its new name, and a turn sent by that name through seatd reaches the program.
  */
 
 const LAUNCHED = "desk";
@@ -26,9 +26,6 @@ const SESSION = "5e55a0f0-0000-4000-8000-000000000001";
 /** What the launcher says once a seatd answered its registration again, and once one refused it for good. */
 const REGISTERED_AGAIN = `seat ${LAUNCHED} registered again`;
 const REFUSED_FOR_GOOD = "would not register";
-/** How long a wait that must not move the daemon's clock waits in real time, and how often it looks. */
-const REAL_WAIT_MS = 20_000;
-const REAL_LOOK_MS = 20;
 
 const cleanups = createCleanups();
 afterEach(cleanups.runAll);
@@ -67,20 +64,6 @@ function bootOptions(home: DaemonHome): { readonly transcriptHomeDir: ReturnType
   return { transcriptHomeDir: absolute(`${home.dir}/harness-home`) };
 }
 
-/** The pipe seat's row once it runs, by whichever name it is listed under. */
-function deskRow(daemon: Pick<BootedDaemon, "root" | "host">, listedAs: string): Promise<SeatRow> {
-  return awaitValue(
-    daemon,
-    async () => {
-      const row = unwrap(await daemon.host.list()).seats.find((listed) => listed.seat === listedAs);
-      if (row?.isPipe === true && row.pid !== undefined && row.pid > 0) {
-        return row;
-      }
-    },
-    { what: `the pipe seat listed as ${listedAs}` },
-  );
-}
-
 /** What a person's turn the stand-in read said. */
 function contentOf(line: Readonly<Record<string, unknown>>): unknown {
   const { message } = line;
@@ -96,21 +79,6 @@ async function turnsRead(desk: Desk): Promise<readonly unknown[]> {
   return linesRead(ended.stdout)
     .filter((line) => line.type === "user")
     .map((line) => contentOf(line));
-}
-
-/**
- * Waits in real time, the daemon's clock left where it is, for the probe to answer: a stopping daemon's deadline is
- * on that clock, so the wait cannot be what ends the stop.
- */
-async function realWait<T>(probe: () => T | undefined, what: string): Promise<T> {
-  for (let waited = 0; waited < REAL_WAIT_MS; waited += REAL_LOOK_MS) {
-    const found = probe();
-    if (found !== undefined) {
-      return found;
-    }
-    await Bun.sleep(REAL_LOOK_MS);
-  }
-  throw new Error(`never saw ${what}`);
 }
 
 /** What the launcher said last about registering again: answered, refused for good, or nothing yet. */
@@ -132,7 +100,7 @@ test(
     const holder = memoryHolder();
     const first = await rig.bootOver(home, holder, bootOptions(home));
     const desk = await deskOf(home);
-    const before = await deskRow(first, LAUNCHED);
+    const before = await awaitPipeRow(first, LAUNCHED);
     unwrap(await first.host.seatRename(LAUNCHED, RENAMED));
 
     // Every connection idle past its lease is closed, the launcher's held one among them.
@@ -143,18 +111,14 @@ test(
     expect(await awaitValue(reconnected, () => registrationSaid(desk, 0), { what: "the registration" })).toBe(
       "registered",
     );
-    expect(await deskRow(reconnected, RENAMED)).toMatchObject({ launchedAs: LAUNCHED, pid: before.pid });
+    expect(await awaitPipeRow(reconnected, RENAMED)).toMatchObject({ launchedAs: LAUNCHED, pid: before.pid });
     expect(unwrap(await host.list()).seats.map((row) => row.seat)).toEqual([RENAMED]);
-    expect(["actuated", "confirmed"]).toContain(
-      await turnTo(reconnected, { seat: RENAMED, words: "after the reconnect" }),
-    );
+    await turnTo(reconnected, { seat: RENAMED, words: "after the reconnect" });
 
     expect(await first.stop()).toBe(0);
     const second = await rig.bootOver(home, holder, bootOptions(home));
-    expect(await deskRow(second, RENAMED)).toMatchObject({ launchedAs: LAUNCHED, pid: before.pid });
-    expect(["actuated", "confirmed"]).toContain(
-      await turnTo(second, { seat: RENAMED, words: "after the restart" }),
-    );
+    expect(await awaitPipeRow(second, RENAMED)).toMatchObject({ launchedAs: LAUNCHED, pid: before.pid });
+    await turnTo(second, { seat: RENAMED, words: "after the restart" });
     expect(await turnsRead(desk)).toEqual(["after the reconnect", "after the restart"]);
   },
   LONG_TEST_TIMEOUT_MS,
@@ -167,7 +131,7 @@ test(
     const holder = memoryHolder();
     const first = await rig.bootOver(home, holder, bootOptions(home));
     const desk = await deskOf(home);
-    const before = await deskRow(first, LAUNCHED);
+    const before = await awaitPipeRow(first, LAUNCHED);
 
     // The launcher is held still while its connection closes as idle, and the seat is renamed while it is away.
     process.kill(desk.process.pid, "SIGSTOP");
@@ -199,7 +163,9 @@ test(
     // The launcher wakes inside the drain, connects, hears the new name, and registers its process again.
     const saidBefore = desk.said().length;
     process.kill(desk.process.pid, "SIGCONT");
-    expect(await realWait(() => registrationSaid(desk, saidBefore), "the registration during the stop")).toBe(
+    // Waited for in real time: the stopping daemon's deadline is on its manual clock, which awaitValue would advance,
+    // so the wait itself could end the stop.
+    expect(await becomes("the registration during the stop", () => registrationSaid(desk, saidBefore))).toBe(
       "registered",
     );
     const listed = unwrap(await host.list()).seats.find((row) => row.seat === RENAMED);
@@ -207,10 +173,8 @@ test(
 
     expect(await first.stop()).toBe(0);
     const second = await rig.bootOver(home, holder, bootOptions(home));
-    expect(await deskRow(second, RENAMED)).toMatchObject({ launchedAs: LAUNCHED, pid: before.pid });
-    expect(["actuated", "confirmed"]).toContain(
-      await turnTo(second, { seat: RENAMED, words: "after the stop" }),
-    );
+    expect(await awaitPipeRow(second, RENAMED)).toMatchObject({ launchedAs: LAUNCHED, pid: before.pid });
+    await turnTo(second, { seat: RENAMED, words: "after the stop" });
     expect(await turnsRead(desk)).toEqual(["after the stop"]);
   },
   LONG_TEST_TIMEOUT_MS,

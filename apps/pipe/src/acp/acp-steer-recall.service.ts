@@ -1,5 +1,5 @@
 import { isInboxEntry } from "./acp-inbox-cancel.service.ts";
-import { putBackInQueue } from "./acp-scheduler.service.ts";
+import { admitToQueue } from "./acp-scheduler.service.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
 import { isPersonsMessage } from "./acp-stop-unsent.service.ts";
 import { omitPrompt } from "./acp-turn-end.service.ts";
@@ -45,7 +45,7 @@ function recallWaitingSteer(state: AcpSessionState, uuid: string, action: "withd
   steer.reads = { sent: steer.reads.sent.filter((sent) => sent.uuid !== uuid) };
   state.interaction.requeue(uuid, "given back");
   // Already admitted before the remaining queue, including any later settings change.
-  putBackInQueue(state, entry, { at: 0 });
+  admitToQueue(state, entry, { at: 0 });
 }
 
 export { recallWaitingSteer, waitingAgain };

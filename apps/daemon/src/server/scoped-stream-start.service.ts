@@ -76,12 +76,6 @@ export function startScopedStreamFlow(ctx: ConnectionContext, outcome: ScopedStr
     ctx.steer.feed({ kind: "observerRegistrationFailed" });
     return;
   }
-  if (ctx.isEnded || ctx.hasReleased || stream.isGone) {
-    subscribed.value.unsubscribe();
-    removeStream(ctx, stream);
-    ctx.steer.feed({ kind: "observerRegistrationFailed" });
-    return;
-  }
   stream.subscription = subscribed.value;
   ctx.pendingStream = stream;
   enqueueFrame(ctx, buildOkFrame(scopedAck(outcome)));

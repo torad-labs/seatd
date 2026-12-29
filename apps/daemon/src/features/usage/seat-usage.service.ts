@@ -5,9 +5,9 @@ import type { SeatName } from "#kernel/seat-name.ts";
 import type { ScopeUsage, ScopeUse } from "./scope-usage.port.ts";
 
 /*
- * `seatUsage` (28-seat-groups.md): what each seat's own scope uses, read from its containment for a seat in
- * a group and a seat in none alike. A seat whose figures cannot be read answers why in their place, so one seat
- * never fails the call for the others.
+ * `seatUsage`: what each seat's own scope uses, read from its containment for a seat in a group and a seat in
+ * none alike. A seat whose figures cannot be read answers why in their place, so one seat never fails the call
+ * for the others.
  */
 
 const EXITED = "the seat has exited, and its scope ended with it";
@@ -25,8 +25,6 @@ interface UsageSeat {
 type SeatUsageReading =
   | { readonly seat: SeatName; readonly scope: ScopeName; readonly use: ScopeUse }
   | { readonly seat: SeatName; readonly reason: string };
-
-type SeatUsageFailure = NamedSeatsFailure;
 
 /** The daemon's seats, as a call names them. */
 interface UsageSeats {
@@ -47,7 +45,7 @@ interface SeatUsageService {
   /** Every listed seat's reading, or only the named seats', in the order named; a name no seat has is refused. */
   usageOf(
     names: readonly string[] | undefined,
-  ): Promise<Result<readonly SeatUsageReading[], SeatUsageFailure>>;
+  ): Promise<Result<readonly SeatUsageReading[], NamedSeatsFailure>>;
 }
 
 async function readingOf(deps: SeatUsageDeps, row: UsageSeat): Promise<SeatUsageReading> {
@@ -73,7 +71,7 @@ function createSeatUsageService(deps: SeatUsageDeps): SeatUsageService {
     accounting: deps.scopes.accounting ?? "accounted",
     usageOf: async (
       names: readonly string[] | undefined,
-    ): Promise<Result<readonly SeatUsageReading[], SeatUsageFailure>> => {
+    ): Promise<Result<readonly SeatUsageReading[], NamedSeatsFailure>> => {
       const chosen = deps.seats.named(names);
       if (!chosen.ok) {
         return chosen;
@@ -83,5 +81,5 @@ function createSeatUsageService(deps: SeatUsageDeps): SeatUsageService {
   };
 }
 
-export type { SeatUsageDeps, SeatUsageFailure, SeatUsageReading, SeatUsageService, UsageSeat, UsageSeats };
+export type { SeatUsageDeps, SeatUsageReading, SeatUsageService, UsageSeat, UsageSeats };
 export { createSeatUsageService };

@@ -1,6 +1,7 @@
 import { EVENT_FRAME_TYPE, SEAT_EVENT_KIND } from "./event-kinds.ts";
 import type { JsonObject, JsonValue } from "./json-value.types.ts";
 import type { SeatSilenceMessage } from "./messages.types.ts";
+import { isWhole } from "./pipe-stream-fields.ts";
 import { malformed, ok, type ParseResult } from "./protocol-result.ts";
 
 /*
@@ -10,13 +11,9 @@ import { malformed, ok, type ParseResult } from "./protocol-result.ts";
  * its leader alive, so its assessed activity stays `working`; silence is what tells it from a slow build that prints.
  */
 
-function isCount(value: JsonValue | undefined): value is number {
-  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
-}
-
 function nullableCount(frame: JsonObject, key: string): ParseResult<number | null | undefined> {
   const value = frame[key];
-  if (value === undefined || value === null || isCount(value)) {
+  if (value === undefined || value === null || isWhole(value)) {
     return ok(value);
   }
   return malformed(`silence event ${key} is not a count or null`);
@@ -84,10 +81,10 @@ export function readSilenceEvent(
 ): ParseResult<SeatSilenceMessage> {
   const { seat, kind } = options;
   const { silentForMs, lastOutputAt } = frame;
-  if (!isCount(silentForMs)) {
+  if (!isWhole(silentForMs)) {
     return malformed(`${kind} event has no silentForMs`);
   }
-  if (lastOutputAt !== null && !isCount(lastOutputAt)) {
+  if (lastOutputAt !== null && !isWhole(lastOutputAt)) {
     return malformed(`${kind} event lastOutputAt is not a time or null`);
   }
   const processCount = nullableCount(frame, "processCount");

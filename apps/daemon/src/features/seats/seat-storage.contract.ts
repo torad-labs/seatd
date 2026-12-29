@@ -1,39 +1,13 @@
 import { describe, expect, test } from "bun:test";
+import { journalSeqOf } from "#kernel/_journal-seq.ts";
+import { seatNamed } from "#kernel/_seat-names.ts";
 import type { EpisodeId } from "#kernel/episode-id.ts";
-import type { JournalRepository, JournalSeq } from "#kernel/journal.repository.ts";
-import { type LabelMap, NO_LABELS } from "#kernel/label-map.ts";
-import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
-import type { EpisodeRepository, NewEpisode, TerminalStamp } from "./episode.repository.ts";
+import type { JournalRepository } from "#kernel/journal.repository.ts";
+import { KILLED, labelsFor } from "./_episode-fixtures.ts";
+import type { EpisodeRepository, NewEpisode } from "./episode.repository.ts";
 import type { SeatStorage } from "./seat-storage.port.ts";
 
-function seatNamed(raw: string): SeatName {
-  const parsed = parseSeatName(raw);
-  if (!parsed.ok) {
-    throw new Error(`bad seat name in contract: ${raw}`);
-  }
-  return parsed.value;
-}
-
 const SEAT = seatNamed("builder-a");
-
-function labelsFor(label: string | undefined): LabelMap {
-  if (label === undefined) {
-    return NO_LABELS;
-  }
-  return { episodeLabel: label };
-}
-
-/** A journal position is a whole number; 0 is the cursor before the first entry. */
-function isJournalSeq(value: number): value is JournalSeq {
-  return Number.isInteger(value) && value >= 0;
-}
-
-function journalSeqOf(value: number): JournalSeq {
-  if (!isJournalSeq(value)) {
-    throw new Error(`not a journal position: ${value}`);
-  }
-  return value;
-}
 
 function episodeLabeled(label: string | undefined): NewEpisode {
   return {
@@ -49,7 +23,6 @@ function episodeLabeled(label: string | undefined): NewEpisode {
 
 const BEFORE_FIRST_ENTRY = journalSeqOf(0);
 const JOURNAL_PAGE = 100;
-const KILLED: TerminalStamp = { reason: "killed", at: 2000, exit: undefined, cause: undefined };
 
 /** What the seat service writes when an episode ends: the stamp and its journal line. */
 function endEpisode(stores: SeatStores, episode: EpisodeId): void {
@@ -83,7 +56,7 @@ function transactionTests(create: () => SeatStores): void {
     });
     expect(thrown).toBe(failure);
     expect(stores.episodes.get(episode)?.terminal).toBeUndefined();
-    expect(stores.episodes.listOpen().map((open) => open.id)).toEqual([episode]);
+    expect(stores.episodes.listOpenEpisodes().map((open) => open.id)).toEqual([episode]);
     expect(stores.episodes.hasLabel("tb-2")).toBe(false);
     expect(journalKinds(stores)).toEqual([]);
     expect(stores.episodes.hasLabel("tb-1")).toBe(true);
@@ -105,7 +78,7 @@ function transactionTests(create: () => SeatStores): void {
       endEpisode(stores, episode);
       const inner = thrownBy(stores, () => {
         stores.journal.append({
-          kind: "seatd_daemon_started",
+          kind: "seat_renamed",
           seat: undefined,
           episode: undefined,
           body: {},

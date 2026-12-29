@@ -19,30 +19,13 @@ function translatorContract(name: string, fixture: TranslatorContractFixture): v
   test(`${name} satisfies translator contract for negotiation, valid actions, replacement, and stale filtering`, async () => {
     const translator = await fixture.create();
     expect(isTranslatorRequirements(translator.requirements)).toBe(true);
-    let isIncompatibleRefused = true;
-    if (fixture.incompatibleCatalog !== undefined) {
-      const refused = await openTranslator(translator, {
-        source: "pipe:contract",
-        sessionId: "sess-1",
-        actor: "owner",
-        generation: 1,
-        catalog: fixture.incompatibleCatalog,
-      });
-      isIncompatibleRefused = !refused.ok;
-    }
-    expect(isIncompatibleRefused).toBe(true);
-    const opened = await openTranslator(translator, {
-      source: "pipe:contract",
-      sessionId: "sess-1",
-      actor: "owner",
-      generation: 1,
-      catalog: fixture.compatibleCatalog,
-    });
-    expect(opened.ok).toBe(true);
-    if (!opened.ok) {
-      throw new Error(opened.negotiation.reason);
-    }
-    const { session } = opened;
+    const opening = { source: "pipe:contract", sessionId: "sess-1", actor: "owner", generation: 1 };
+    const incompatible = [fixture.incompatibleCatalog].filter((catalog) => catalog !== undefined);
+    const openings = await Promise.allSettled(
+      incompatible.map((catalog) => openTranslator(translator, { ...opening, catalog })),
+    );
+    expect(openings.every(({ status }) => status === "rejected")).toBe(true);
+    const { session } = await openTranslator(translator, { ...opening, catalog: fixture.compatibleCatalog });
     try {
       const fromClient = await session.onClient(fixture.clientLine);
       for (const action of fromClient.actions) {
@@ -62,5 +45,4 @@ function translatorContract(name: string, fixture: TranslatorContractFixture): v
   });
 }
 
-export type { TranslatorContractFixture };
 export { translatorContract };

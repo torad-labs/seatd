@@ -15,7 +15,7 @@ test("peer authority binds one process life and requires an explicit boolean dec
   expect(readManagedReply("peerAuthority", { isAllowed: "false" }).ok).toBe(false);
 });
 
-test("a launch needs a complete workspace and argv; caller credentials are never accepted", () => {
+test("a launch needs a complete workspace and argv, and delegates only explicit scoped grants; caller credentials are never accepted", () => {
   const template = {
     id: "script",
     workspace: "shared",
@@ -41,6 +41,26 @@ test("a launch needs a complete workspace and argv; caller credentials are never
     expect(parseManagedRequest({ ...valid, template: { ...template, ...patch } }).ok).toBe(false);
   }
   expect(parseManagedRequest({ ...valid, owner: "other" }).ok).toBe(false);
+  const grant = { target: "reports", mode: "observe" } as const;
+  const delegated = { ...scoped, realmPolicy: { grants: [grant] } } as const;
+  expect(parseManagedRequest(delegated)).toEqual({ ok: true, value: delegated });
+  expect(parseManagedRequest({ ...valid, realmPolicy: { grants: [grant] } }).ok).toBe(false);
+  for (const invalid of [
+    { mode: "host" },
+    { target: "*" },
+    { target: "host" },
+    { target: "seat:reports" },
+    { target: "../reports" },
+    { target: "." },
+    { partition: "unbound" },
+    { relation: "owned-child" },
+    { mode: "partitioned" },
+    { admin: true },
+  ]) {
+    expect(parseManagedRequest({ ...scoped, realmPolicy: { grants: [{ ...grant, ...invalid }] } }).ok).toBe(
+      false,
+    );
+  }
 });
 test("launch-only group and restore fields are typed and cannot leak into unrelated operations", () => {
   const template = {

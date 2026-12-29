@@ -8,16 +8,6 @@ const MAX_PENDING_REPLIES = 64;
 const MAX_BUFFER_BYTES = 1_048_576;
 const REPLY_TIMEOUT_MS = 15_000;
 
-function describeReplyError(error: unknown): string {
-  if (error instanceof Error && error.message.length > 0) {
-    return error.message;
-  }
-  if (typeof error === "string" && error.length > 0) {
-    return error;
-  }
-  return "unexpected error";
-}
-
 interface PendingReply {
   resolve(value: JsonValue): void;
   reject(reason: Error): void;
@@ -140,14 +130,7 @@ export class BrowserWire {
     }
     clearTimeout(pending.timer);
     if (response.ok) {
-      try {
-        pending.onReply?.();
-      } catch (error: unknown) {
-        const reason = `Cannot apply the terminal reply: ${describeReplyError(error)}`;
-        pending.reject(new Error(reason, { cause: error }));
-        this.#fail(reason);
-        return;
-      }
+      pending.onReply?.();
       pending.resolve(response.result);
     } else {
       pending.reject(new BrowserReplyError(response));

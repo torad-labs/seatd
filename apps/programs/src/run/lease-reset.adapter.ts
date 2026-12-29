@@ -2,11 +2,14 @@ import {
   ATTEMPT_LEASES_CAPABILITY,
   ATTEMPT_LEASES_VERB,
   readAttemptLeaseReply,
+  validBinding,
 } from "@seatd/protocol/attempt-leases";
 import { isJsonObjectValue } from "@seatd/protocol/field-readers";
-import type { JsonValue } from "@seatd/protocol/json-value.types";
+import type { JsonObject, JsonValue } from "@seatd/protocol/json-value.types";
 import { withDaemon } from "./daemon-connection.adapter.ts";
-import { checkTime, type Limit } from "./endpoint-wait.adapter.ts";
+import type { Limit } from "./endpoint-wait.adapter.ts";
+import { fenceOf, inspectEnvironment, requireLeases } from "./lease-fence.adapter.ts";
+import type { LeaseFenceRecord } from "./lifetime.types.ts";
 
 function checkAvailabilityEntry(
   entry: JsonValue,
@@ -30,21 +33,11 @@ async function assertEnvironmentAvailable(
   environmentId: string,
   options: { readonly runId: string; readonly episodeId: string; readonly limit?: Limit },
 ): Promise<void> {
-  if (options.limit !== undefined) {
-    checkTime(options.limit);
-  }
   await withDaemon(
     root,
     async (client) => {
-      if (!client.hasCapability(ATTEMPT_LEASES_CAPABILITY)) {
-        throw new Error(
-          `Daemon does not advertise ${ATTEMPT_LEASES_CAPABILITY}; exclusive mode requires attempt-leases support`,
-        );
-      }
-      const inspected = await client.call(ATTEMPT_LEASES_VERB, {
-        args: { action: "inspect", environmentId },
-        read: readAttemptLeaseReply,
-      });
+      requireLeases(client);
+      const inspected = await inspectEnvironment(client, environmentId);
       if (!(inspected.ok && Array.isArray(inspected.value.environments))) {
         throw new Error(`Unable to verify exclusive environment availability for ${environmentId}`);
       }
@@ -58,49 +51,28 @@ async function assertEnvironmentAvailable(
 
 /** Resets a quarantined daemon attempt-lease for `environmentId`, if present. */
 async function resetQuarantinedLease(root: string, environmentId: string, limit?: Limit): Promise<boolean> {
-  if (limit !== undefined) {
-    checkTime(limit);
-  }
   return await withDaemon(
     root,
     async (client) => {
       if (!client.hasCapability(ATTEMPT_LEASES_CAPABILITY)) {
         return false;
       }
-      const inspected = await client.call(ATTEMPT_LEASES_VERB, {
-        args: { action: "inspect", environmentId },
-        read: readAttemptLeaseReply,
-      });
+      const inspected = await inspectEnvironment(client, environmentId);
       if (!(inspected.ok && Array.isArray(inspected.value.environments))) {
         return false;
       }
-      let binding:
-        | { readonly leaseId: string; readonly generation: string; readonly fence: number }
-        | undefined;
-      for (const entry of inspected.value.environments) {
-        if (
+      const held = inspected.value.environments.find(
+        (entry): entry is JsonObject & LeaseFenceRecord =>
           isJsonObjectValue(entry) &&
+          validBinding(entry) &&
           entry.environmentId === environmentId &&
-          entry.state === "quarantined" &&
-          typeof entry.leaseId === "string" &&
-          typeof entry.generation === "string" &&
-          typeof entry.fence === "number"
-        ) {
-          binding = { leaseId: entry.leaseId, generation: entry.generation, fence: entry.fence };
-          break;
-        }
-      }
-      if (binding === undefined) {
+          entry.state === "quarantined",
+      );
+      if (held === undefined) {
         return false;
       }
       const resetReply = await client.call(ATTEMPT_LEASES_VERB, {
-        args: {
-          action: "reset",
-          environmentId,
-          leaseId: binding.leaseId,
-          generation: binding.generation,
-          fence: binding.fence,
-        },
+        args: { action: "reset", ...fenceOf(held) },
         read: readAttemptLeaseReply,
       });
       if (!resetReply.ok) {

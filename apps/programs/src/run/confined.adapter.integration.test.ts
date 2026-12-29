@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { replayDirectory } from "../adapters/host-files/program-files.adapter.ts";
 import { Endpoints } from "../adapters/sqlite/endpoints.sqlite.ts";
-import { reactions } from "../adapters/sqlite/reactions.sqlite.ts";
+import { ReactionStore } from "../adapters/sqlite/reactions.sqlite.ts";
 import { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
 import { endpoint, members, pair } from "./_confined-pair.ts";
 import { capLaunchKey } from "./cluster-order.policy.ts";
@@ -30,7 +30,7 @@ function sendFirst(
   store: WorkflowStore,
   rows: Endpoints,
 ): { readonly id: string; readonly request: Request } {
-  const journal = reactions(store);
+  const journal = new ReactionStore(store);
   const started = Date.now();
   const primary = liveOf("cluster");
   const capLives = Object.fromEntries(

@@ -62,15 +62,10 @@ const PINNED_LISTS: readonly (readonly number[])[] = [
   [TRAJECTORY_CURRENT, RUN_CONFIG, CONFIG_BODY, SERVERS_BLOCK, BLOCK_LIST],
 ];
 const BRIDGE_URL = /^http:\/\/127\.0\.0\.1:\d+\/mcp\/(?<route>[^/?#]+)$/u;
-const PERCENT_ESCAPE = /(?<escape>%[0-9A-Fa-f]{2})/u;
-const HEX = 16;
 /** How `agy` names a server Desktop names otherwise (`acp-mcp-status.policy.ts`): `Claude Browser` is `Claude_Browser`. */
 const NOT_IN_AGY_NAME = /[^A-Za-z0-9_-]/gu;
 const decoder = new TextDecoder();
-const encoder = new TextEncoder();
 const REPLACEMENT = "\uFFFD";
-/** A route segment `encodeURIComponent` could have written: every `%` starts a whole escape. */
-const ENCODED_SEGMENT = /^(?:[^%]|%[0-9A-Fa-f]{2})*$/u;
 
 function readVarint(
   bytes: Uint8Array,
@@ -164,14 +159,8 @@ function textOf(bytes: Uint8Array): string | undefined {
   return text;
 }
 
-function concat(parts: readonly Uint8Array[]): Uint8Array {
-  const out = new Uint8Array(parts.reduce((size, part) => size + part.length, 0));
-  let at = 0;
-  for (const part of parts) {
-    out.set(part, at);
-    at += part.length;
-  }
-  return out;
+function concat(parts: Uint8Array[]): Uint8Array {
+  return new Uint8Array(Bun.concatArrayBuffers(parts));
 }
 
 /** A length-delimited field written whole: its tag as it was, then the new value's length and the value. */
@@ -180,17 +169,16 @@ function rewrittenField(bytes: Uint8Array, field: WireField, value: Uint8Array):
   return concat([bytes.subarray(field.start, tagEnd), Uint8Array.from(encodeVarint(value.length)), value]);
 }
 
-/** A percent-encoded segment's bytes, without `decodeURIComponent`, which throws on a segment that is not UTF-8. */
-function unescapedBytesOf(segment: string): number[] {
-  const out: number[] = [];
-  for (const piece of segment.split(PERCENT_ESCAPE)) {
-    if (piece.startsWith("%")) {
-      out.push(Number.parseInt(piece.slice(1), HEX));
-    } else {
-      out.push(...encoder.encode(piece));
+/** The name a route's segment encodes; none when `encodeURIComponent` could not have written it. */
+function decodedSegmentOf(segment: string): string | undefined {
+  try {
+    return decodeURIComponent(segment);
+  } catch (error: unknown) {
+    if (error instanceof URIError) {
+      return undefined;
     }
+    throw error;
   }
-  return out;
 }
 
 /** True for a server the launcher's bridge served: its URL is the bridge's route for the server's own name. */
@@ -203,10 +191,10 @@ function isBridgeSpec(spec: Uint8Array): boolean {
   }
   const route = BRIDGE_URL.exec(textOf(fieldValueOf(spec, url)) ?? "")?.groups?.route;
   const ownName = textOf(fieldValueOf(spec, name));
-  if (route === undefined || ownName === undefined || !ENCODED_SEGMENT.test(route)) {
+  if (route === undefined || ownName === undefined) {
     return false;
   }
-  const routeName = textOf(Uint8Array.from(unescapedBytesOf(route)));
+  const routeName = decodedSegmentOf(route);
   return (
     routeName !== undefined &&
     routeName.replace(NOT_IN_AGY_NAME, "_") === ownName.replace(NOT_IN_AGY_NAME, "_")
@@ -307,5 +295,4 @@ function unpinnedBridgeServersOf(metadata: Uint8Array): UnpinnedMetadata {
   return { kind: "unpinned", removed, metadata: bytes };
 }
 
-export type { UnpinnedMetadata };
 export { unpinnedBridgeServersOf };

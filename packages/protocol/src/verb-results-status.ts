@@ -231,7 +231,7 @@ function readStatusFields(result: JsonObject): ParseResult<StatusResult> {
   });
 }
 
-/** The process section of `status`, from the seats service (§5). */
+/** The process section of `status`, from the seats service. */
 export interface StatusProcess {
   readonly pid: number | undefined;
   readonly hasExited: boolean;

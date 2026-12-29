@@ -12,7 +12,7 @@ type RecoverStep =
   | { readonly kind: "recovered"; readonly recovered: RecoveredSeat }
   | { readonly kind: "failed"; readonly seat: SeatName; readonly reason: string };
 
-/** How long recover waits for the seats that are still ending, all of them together (§2.5). */
+/** How long recover waits for the seats that are still ending, all of them together. */
 const RECOVER_DEADLINE_MS = 10_000;
 
 const SKIPPED: RecoverStep = { kind: "skipped" };
@@ -43,12 +43,12 @@ async function recoverRow(
   if (state.seats.isAlive(seat)) {
     return SKIPPED;
   }
-  // A damaged row fails for its own seat only: the rest are still recovered (§2.5).
+  // A damaged row fails for its own seat only: the rest are still recovered.
   if (!read.ok) {
     return { kind: "failed", seat, reason: `declaration is corrupt: ${read.error.reason}` };
   }
   // Recover spawns fresh from the row, never resume, and wakes the seat as start does, as what
-  // it was started as (§2.5). A local row with no loopback endpoint is a failed entry, and a
+  // it was started as. A local row with no loopback endpoint is a failed entry, and a
   // row undeclared while its seat waits to be admitted is skipped as one removed before.
   const ended = await state.seats.untilEnded(seat, { deadline });
   if (!ended.ok) {

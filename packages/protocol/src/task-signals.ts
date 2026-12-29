@@ -198,15 +198,7 @@ function isEvent(value: JsonValue): boolean {
 }
 
 function isEventList(events: JsonValue | undefined): boolean {
-  if (!Array.isArray(events)) {
-    return false;
-  }
-  for (const event of events) {
-    if (!isEvent(event)) {
-      return false;
-    }
-  }
-  return true;
+  return Array.isArray(events) && events.every(isEvent);
 }
 
 /** A client must not forward extra fields from the socket to a task event consumer either. */

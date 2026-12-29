@@ -2,7 +2,7 @@ import { type BuildIdentity, buildIdentityWire, readBuildIdentity } from "./buil
 import type { JsonObject, JsonValue } from "./json-value.types.ts";
 import { malformed, ok, type ParseResult } from "./protocol-result.ts";
 import { objectOf } from "./result-field-readers.ts";
-import type { VerbSpec } from "./verb-spec.ts";
+import { CORE_VERB_ACCESS, type VerbSpec } from "./verb-spec.ts";
 import { type NoArguments, parseNothing } from "./verbs-seat-or-nothing.ts";
 
 /*
@@ -13,7 +13,7 @@ import { type NoArguments, parseNothing } from "./verbs-seat-or-nothing.ts";
 
 declare module "./verb-set.types.ts" {
   interface VerbShapes {
-    readonly builds: VerbShape<NoArguments, BuildsResult>;
+    readonly builds: VerbShape<NoArguments, DaemonBuilds>;
   }
 }
 
@@ -27,9 +27,6 @@ interface DaemonBuilds {
   /** Its holder's: null from a holder older than build identities, undefined while it has no holder. */
   readonly holder: BuildIdentity | null | undefined;
 }
-
-/** The builds as a client reads them. */
-type BuildsResult = DaemonBuilds;
 
 /** The reply: the daemon's build, and the holder's, `null` when it names none and absent while there is no holder. */
 function buildsResultWire(builds: DaemonBuilds): JsonObject {
@@ -51,7 +48,7 @@ function holderOf(value: JsonValue | undefined): BuildIdentity | null | undefine
   return readBuildIdentity(value) ?? null;
 }
 
-function readBuildsResult(result: JsonValue): ParseResult<BuildsResult> {
+function readBuildsResult(result: JsonValue): ParseResult<DaemonBuilds> {
   const shape = objectOf(result);
   if (!shape.ok) {
     return shape;
@@ -67,21 +64,15 @@ function readBuildsResult(result: JsonValue): ParseResult<BuildsResult> {
  * The host, a role or a seat may ask; it names no seat and changes nothing. An attach token may not, and the browser
  * gateway forwards it only under a control grant, as it does `harnessProfilesCheck`: a viewer needs no build.
  */
-const BUILDS_VERB: VerbSpec<NoArguments, BuildsResult> = {
-  access: {
-    callers: "everyone",
-    attach: "never",
-    web: "control",
-    mode: "observe",
-    targetRelations: ["granted", "host"],
-  },
+const BUILDS_VERB: VerbSpec<NoArguments, DaemonBuilds> = {
+  access: CORE_VERB_ACCESS.observeGranted,
   waits: false,
   targetArgument: undefined,
   capability: BUILDS_CAPABILITY,
-  addedCapabilities: [{ capability: BUILDS_CAPABILITY, place: CAPABILITY_PLACE, optIn: undefined }],
+  addedCapabilities: [{ capability: BUILDS_CAPABILITY, place: CAPABILITY_PLACE }],
   parseArguments: parseNothing,
   readResult: readBuildsResult,
 };
 
-export type { BuildsResult, DaemonBuilds };
+export type { DaemonBuilds };
 export { BUILDS_VERB, buildsResultWire, readBuildsResult };

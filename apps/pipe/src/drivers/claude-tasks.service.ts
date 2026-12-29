@@ -4,7 +4,7 @@ import { isName } from "@seatd/protocol/pipe-interfaces-core";
 import { accepted, refused } from "./pipe-adapter.service.ts";
 import type { DriverAction, DriverResult } from "./pipe-adapter.types.ts";
 import type { Evidence } from "./pipe-evidence.service.ts";
-import { framed } from "./pipe-lines.policy.ts";
+import { controlRequest } from "./pipe-lines.policy.ts";
 
 /** What a task is, by the name Claude Code gives its kind. Any other runs a command. */
 const KINDS: ReadonlyMap<unknown, string> = new Map([
@@ -80,13 +80,8 @@ class ClaudeTasks {
     }
     const [native, start] = found;
     this.stops.set(id, start);
-    return accepted([
-      framed({
-        type: "control_request",
-        ...Object.fromEntries([["request_id", id]]),
-        request: { subtype: "stop_task", ...Object.fromEntries([["task_id", native]]) },
-      }),
-    ]);
+    const request = { subtype: "stop_task", ...Object.fromEntries([["task_id", native]]) };
+    return accepted([controlRequest(id, request)]);
   }
   /** The program's answer to a stop. A yes proves nothing: the task's own end does. */
   answered(response: unknown): AdapterFact[] {

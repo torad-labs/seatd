@@ -3,7 +3,7 @@ import { controlLine, findControlReply } from "../acp/_acp-fake.ts";
 import { waitUntil } from "../acp/_acp-wait.ts";
 import type { JsonRecord } from "../acp/acp.types.ts";
 import { recordField, wireObject } from "../acp/acp-json.policy.ts";
-import { holdOf, type Phase } from "./_codex-send-now-phases.ts";
+import { holdOf } from "./_codex-send-now-phases.ts";
 import {
   DEFAULT_EDGES,
   finishEveryTurn,
@@ -16,6 +16,7 @@ import {
   turnInputs,
   userLine,
 } from "./_codex-send-now-world.ts";
+import type { CodexPhase } from "./codex-stop.policy.ts";
 
 /*
  * The person's Stop on a Codex session, in every phase it can arrive in, as the person sees it. A message whose turn
@@ -28,18 +29,18 @@ import {
  * `codex-send-now.service.test.ts`.
  */
 
-const INACTIVE: readonly Phase[] = ["not-initialized", "after-turn", "idle-with-queue", "idle-empty"];
+const INACTIVE: readonly CodexPhase[] = ["not-initialized", "after-turn", "idle-with-queue", "idle-empty"];
 
 /** Phases with the person's message `u-1` being prepared for Codex. */
-const PREPARING: readonly Phase[] = ["codex-starting", "before-turn"];
+const PREPARING: readonly CodexPhase[] = ["codex-starting", "before-turn"];
 
 /** Phases a Stop ends `u-1` in before its turn: in hand, or the next one waiting while Codex is restarted. */
-const BEFORE_TURN: readonly Phase[] = [...PREPARING, "codex-restarting"];
+const BEFORE_TURN: readonly CodexPhase[] = [...PREPARING, "codex-restarting"];
 
 const STOPPED_MARK = "[Request interrupted by user]";
 
 /** A message waiting behind; none in an idle session with nothing waiting, where it would be given to Codex at once. */
-function waitingIn(phase: Phase): readonly string[] {
+function waitingIn(phase: CodexPhase): readonly string[] {
   if (phase === "idle-empty") {
     return [];
   }

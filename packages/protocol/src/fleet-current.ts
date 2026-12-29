@@ -2,6 +2,7 @@ import { isJsonObjectValue } from "./field-readers.ts";
 import { count, key, label, only } from "./fleet-fields.ts";
 import type { JsonObject, JsonValue } from "./json-value.types.ts";
 import { malformed, ok, type ParseResult } from "./protocol-result.ts";
+import { isSeatEpisodeId } from "./seat-episode-id.ts";
 
 /**
  * A seat's read-only view of its own active assignment. The one version this build speaks is named by the
@@ -12,8 +13,7 @@ const FLEET_CURRENT_VERSION = 1;
 
 const STATES = ["pending", "assigned", "working", "blocked"] as const;
 const STATE_NAMES: readonly string[] = STATES;
-const SEAT_GENERATION = /^seat_[1-9][0-9]*$/u;
-/** The only fields a view carries, in the order it prints them. */
+/** The only fields a view carries. */
 const FIELDS = [
   "id",
   "seatId",
@@ -65,8 +65,7 @@ function isFleetCurrentWork(row: JsonValue | undefined): row is FleetCurrentWork
     isJsonObjectValue(row) &&
     only(row, FIELDS) &&
     key(row.id) &&
-    typeof row.seatId === "string" &&
-    SEAT_GENERATION.test(row.seatId) &&
+    isSeatEpisodeId(row.seatId) &&
     count(row.attempt) &&
     row.attempt > 0 &&
     count(row.revision) &&
@@ -83,23 +82,6 @@ function isFleetCurrentWork(row: JsonValue | undefined): row is FleetCurrentWork
   );
 }
 
-/** The view rebuilt from its allowlisted fields alone, in contract order. */
-function canonical(work: FleetCurrentWork): FleetCurrentWork {
-  return {
-    id: work.id,
-    seatId: work.seatId,
-    attempt: work.attempt,
-    revision: work.revision,
-    updatedAt: work.updatedAt,
-    goal: work.goal,
-    criteria: work.criteria,
-    state: work.state,
-    pendingCount: work.pendingCount,
-    failedCount: work.failedCount,
-    budgetExhausted: work.budgetExhausted,
-  };
-}
-
 function parseFleetCurrentRequest(args: JsonObject | undefined): ParseResult<FleetCurrentRequest> {
   if (args !== undefined && only(args, ["version"]) && args.version === FLEET_CURRENT_VERSION) {
     return ok({ version: FLEET_CURRENT_VERSION });
@@ -114,7 +96,7 @@ function readFleetCurrentReply(result: JsonValue): ParseResult<FleetCurrentReply
     result.version === FLEET_CURRENT_VERSION &&
     isFleetCurrentWork(result.current)
   ) {
-    return ok({ version: FLEET_CURRENT_VERSION, current: canonical(result.current) });
+    return ok({ version: FLEET_CURRENT_VERSION, current: result.current });
   }
   return malformed("invalid fleet current reply");
 }

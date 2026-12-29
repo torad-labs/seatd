@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { connectPrograms } from "@seatd/client/program-client";
 import type { ProgramClient, ProgramJsonObject, ProgramJsonValue } from "@seatd/client/program-types";
-import { cap, on, program, spec } from "@seatd/program";
+import { cap, on, program } from "@seatd/program";
 import { compileProgram, type ProgramPlan, verifyBatch } from "@seatd/program/reactions";
 import type { PlainPlace } from "../../daemon/e2e/_plain-daemon.ts";
 import { invoke, isolated, LIMIT_MS } from "./_program-session.ts";
@@ -12,11 +12,6 @@ const MENU_RETRIES = 80;
 const TWO_REQUESTS = 2;
 const TWO_SLOTS = 2;
 const BATCH_ACTIONS = 4;
-const SUBMIT_EFFECT = {
-  cap: "launcher",
-  input: { tokenOut: "string", reply: "string" },
-  outcomes: { submitted: {} },
-} as const;
 
 async function createLauncherCap(home: string): Promise<ReturnType<typeof cap.program>> {
   const peerScript = `${home}/slot-peer.js`;
@@ -24,7 +19,6 @@ async function createLauncherCap(home: string): Promise<ReturnType<typeof cap.pr
     peerScript,
     [
       "for await (const line of console) {",
-      "  if (!line.trim()) continue;",
       "  const msg = JSON.parse(line);",
       "  await Bun.stdout.write(JSON.stringify({ id: msg.id, outcome: 'submitted', fields: {} }) + '\\n');",
       "}",
@@ -34,34 +28,15 @@ async function createLauncherCap(home: string): Promise<ReturnType<typeof cap.pr
     cmd: [process.execPath, peerScript],
     cwd: home,
     io: "jsonl",
-    actions: { submit: { input: { tokenOut: "string", reply: "string" }, outcomes: { submitted: {} } } },
+    actions: { submit: { input: {}, outcomes: { submitted: {} } } },
   });
 }
 
 function buildInteractiveSlotPlan(launcher: ReturnType<typeof cap.program>): ProgramPlan {
-  const emptySubmitArgs = { tokenOut: { op: "lit", value: "" }, reply: { op: "lit", value: "" } } as const;
   return compileProgram(
     program({
       name: "interactive-slot-batch",
-      caps: [launcher],
-      initial: {},
-      reducers: [],
-      rules: [
-        on({ id: "pick", when: "program.started", chooses: ["turn"] }, ({ chooseMenu, request }) =>
-          chooseMenu("turn", {
-            context: [],
-            options: {
-              wait: request("launcher.submit", {}, { payload: emptySubmitArgs }),
-              respond: request("launcher.submit", {}, { payload: emptySubmitArgs }),
-            },
-          }),
-        ),
-        on({ id: "finish", when: "submitted" }, ({ stop }) => stop("success")),
-      ],
-    }),
-    {
-      caps: [launcher.declaration],
-      action: "launcher.submit",
+      limit: TWO_REQUESTS,
       timeoutMs: TIMEOUT_MS,
       policy: {
         rule: "pick",
@@ -71,13 +46,22 @@ function buildInteractiveSlotPlan(launcher: ReturnType<typeof cap.program>): Pro
         visible: [],
         limit: 1,
       },
-      contract: spec({
-        scope: "slot-choice",
-        limit: TWO_REQUESTS,
-        proof: "submitted",
-        effects: { "launcher.submit": SUBMIT_EFFECT },
-      }),
-    },
+      caps: [launcher],
+      initial: {},
+      reducers: [],
+      rules: [
+        on({ id: "pick", when: "program.started", chooses: ["turn"] }, ({ chooseMenu, request }) =>
+          chooseMenu("turn", {
+            context: [],
+            options: {
+              wait: request("launcher.submit", {}),
+              respond: request("launcher.submit", {}),
+            },
+          }),
+        ),
+        on({ id: "finish", when: "submitted" }, ({ stop }) => stop("success")),
+      ],
+    }),
   );
 }
 
@@ -184,7 +168,7 @@ test(
     const batchView = await batchPromise;
     expect(batchView).toMatchObject({ status: "complete", counts: { success: TWO_SLOTS } });
     const slotDecisions = await programs.decisions({ id: "hearing-wave", slotId: "ep-1" });
-    expect(Array.isArray(slotDecisions)).toBe(true);
+    expect(slotDecisions).toMatchObject([{ selection: { option: "wait" } }]);
   },
   LIMIT_MS,
 );

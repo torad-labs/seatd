@@ -6,7 +6,6 @@ import {
   encodeSignal,
   encodeStopExact,
 } from "@seatd/holder-protocol/holder-encoders";
-import { EXACT_STOP_CAPABILITY, OUTPUT_GAP_CAPABILITY } from "@seatd/holder-protocol/holder-protocol";
 import { ok } from "#kernel/result.ts";
 import {
   CHECKPOINT_GRID,
@@ -58,16 +57,7 @@ describe("holder session socket write failure", () => {
     const fake = createFakeSocket();
     fake.writeBehavior = "prefix";
     const { session, disconnected } = liveSession(fake);
-    const connection = connectionOf(session, {
-      welcome: {
-        protocol: 1,
-        holder: { pid: 100, instance: "i1", startedAt: 1 },
-        capabilities: [EXACT_STOP_CAPABILITY],
-        replayBytes: 1024,
-        build: undefined,
-      },
-      held: [],
-    });
+    const connection = connectionOf(session, { welcome: WELCOME, held: [] });
     const stopping = connection.stopExact?.(1);
     expect(fake.written.map((part) => part.byteLength)).toEqual([1]);
     fake.writeBehavior = "throw";
@@ -132,16 +122,7 @@ describe("holder session detach drain", () => {
     const fake = createFakeSocket();
     fake.writeBehavior = "backpressured";
     const { session, disconnected } = liveSession(fake);
-    const connection = connectionOf(session, {
-      welcome: {
-        protocol: 1,
-        holder: { pid: 100, instance: "i1", startedAt: 1 },
-        capabilities: [OUTPUT_GAP_CAPABILITY],
-        replayBytes: 1024,
-        build: undefined,
-      },
-      held: [],
-    });
+    const connection = connectionOf(session, { welcome: WELCOME, held: [] });
 
     const screen = encoder.encode("ABC");
     connection.checkpoint(1, { offset: 0, size: CHECKPOINT_GRID, screen });

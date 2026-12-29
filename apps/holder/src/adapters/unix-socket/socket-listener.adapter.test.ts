@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { err, type Result } from "#kernel/result.ts";
+import { err, type Result } from "@seatd/host/result";
 import type { ConnectionHooks, ListenRefusal } from "#server/socket-listener.port.ts";
 import { createUnixSocketListener } from "./socket-listener.adapter.ts";
 

@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { environmentIn, MAX_ENVIRONMENT_BYTES } from "./process-args.ts";
+import { MAX_ENVIRONMENT_BYTES } from "../environment-variables.ts";
+import { environmentIn } from "./process-args.ts";
 
 /*
  * How a process's argument area, as KERN_PROCARGS2 copies it, becomes its environment, over areas this test writes in

@@ -19,9 +19,6 @@ const ROOT = Bun.fileURLToPath(new URL("..", import.meta.url));
  * run would go red after its full length and point at the journeys rather than at the build.
  */
 async function buildLibrary(): Promise<boolean> {
-  if (!(await Bun.file(`${ROOT}packages/screen-engine/native/Cargo.toml`).exists())) {
-    return true;
-  }
   const build = Bun.spawn(["bun", "scripts/build-native.ts"], {
     cwd: ROOT,
     stdout: "inherit",

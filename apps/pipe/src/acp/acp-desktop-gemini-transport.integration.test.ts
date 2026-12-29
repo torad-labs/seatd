@@ -1,18 +1,9 @@
 import { afterAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { endSuite } from "./_acp-job-probe.adapter.ts";
 import { isRunning, startJob } from "./_acp-stop-commands.ts";
+import { resultsIn } from "./_acp-stop-frames.ts";
 import { plainCommand } from "./_acp-stop-jobs.ts";
-import {
-  agyState,
-  answer,
-  closeSession,
-  held,
-  inSession,
-  type Session,
-  say,
-  userLine,
-} from "./_acp-stop-scene.ts";
-import type { JsonRecord } from "./acp.types.ts";
+import { agyState, answer, held, inSession, type Session, say, userLine } from "./_acp-stop-scene.ts";
 import { arrayField, isJsonRecord, recordField, stringField } from "./acp-json.policy.ts";
 
 /*
@@ -63,10 +54,6 @@ async function given(session: Session): Promise<readonly string[]> {
   return arrayField(await agyState(session), "messages")
     .filter(isJsonRecord)
     .flatMap((message) => stringField(message, "text") ?? []);
-}
-
-function results(session: Session): readonly JsonRecord[] {
-  return session.world.frames.filter((frame) => frame.type === "result");
 }
 
 /** `agy` writes each piece once Desktop shows the one before it, while the reply goes on. */
@@ -131,7 +118,7 @@ for (const route of [{ isTranslated: false }, { isTranslated: true }]) {
           });
           expect((await given(session)).slice(1)).toEqual([text]);
           await answer(session, "Read.");
-          expect(await closeSession(session)).toBe(0);
+          expect(await session.world.close()).toBe(0);
         }, route);
       });
     }
@@ -139,11 +126,11 @@ for (const route of [{ isTranslated: false }, { isTranslated: true }]) {
     test("a reply is in Desktop piece by piece as agy writes it, unchanged, and once", async () => {
       await inSession(async (session) => {
         await writesEach(session, 0);
-        expect(results(session)).toEqual([]);
+        expect(resultsIn(session.world.frames)).toBe(0);
         await answer(session, "The end.");
         expect(shown(session, 0)).toBe(`${PIECES.join("")}The end.`);
-        expect(results(session)).toHaveLength(1);
-        expect(await closeSession(session)).toBe(0);
+        expect(resultsIn(session.world.frames)).toBe(1);
+        expect(await session.world.close()).toBe(0);
       }, route);
     });
 
@@ -160,7 +147,7 @@ for (const route of [{ isTranslated: false }, { isTranslated: true }]) {
         await visibleReply(session, from, `${PIECES.join("")}The end.`);
         expect(shown(session, from)).toBe(`${PIECES.join("")}The end.`);
         expect(isRunning(job)).toBe(true);
-        expect(await closeSession(session)).toBe(0);
+        expect(await session.world.close()).toBe(0);
       }, route);
     });
 
@@ -176,8 +163,8 @@ for (const route of [{ isTranslated: false }, { isTranslated: true }]) {
         await answer(session, "Read the third.");
         expect((await given(session)).slice(1)).toEqual(["second\nmessage", "third message"]);
         expect(shown(session, 0)).toBe("Thinking done.Read the second.Read the third.");
-        expect(results(session)).toHaveLength(["done", "second", "third"].length);
-        expect(await closeSession(session)).toBe(0);
+        expect(resultsIn(session.world.frames)).toBe(["done", "second", "third"].length);
+        expect(await session.world.close()).toBe(0);
       }, route);
     });
   });

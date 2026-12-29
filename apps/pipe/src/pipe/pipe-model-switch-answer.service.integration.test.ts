@@ -20,13 +20,13 @@ import {
 import { acceptSwitch } from "./_pipe-switch-scene.ts";
 
 /*
- * What a person sees when they switch a Desktop session's model and the program started for the new model answers
- * the switch (32-pipe-seats.md section 2.1), through the whole launcher with the production translator. A switch it
- * accepts stands: Desktop is told so and the next message runs on the new model. A switch it refuses, or whose program
- * ends before it answers, leaves the session on the program it replaced, as a replacement that cannot start does:
- * Desktop is told why, the program that runs is the one Desktop says, and the next message, even one sent before the
- * answer came, reaches that program in its own conversation. When that program cannot be started again either, the
- * session ends and says so; it never goes on with the program Desktop was told it is not using.
+ * What a person sees when they switch a Desktop session's model and the program started for the new model answers the
+ * switch, through the whole launcher with the production translator. A switch it accepts stands: Desktop is told so
+ * and the next message runs on the new model. A switch it refuses, or whose program ends before it answers, leaves the
+ * session on the program it replaced, as a replacement that cannot start does: Desktop is told why, the program that
+ * runs is the one Desktop says, and the next message, even one sent before the answer came, reaches that program in
+ * its own conversation. When that program cannot be started again either, the session ends and says so; it never goes
+ * on with the program Desktop was told it is not using.
  */
 
 const SECOND = 2;

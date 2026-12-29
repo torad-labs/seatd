@@ -1,12 +1,8 @@
-import { pipeBindings } from "../composition/pipe-bindings.ts";
-import type { DesktopStartSession } from "./pipe-desktop.port.ts";
-
-const { isJsonRecord, recordField, stringField }: DesktopStartSession =
-  pipeBindings.process.desktop.startSession;
+import { isJsonRecord, recordField, stringField } from "../acp/acp-json.policy.ts";
 
 /*
- * The Desktop session the model-switch turn tests drive (docs/architecture.md section 2.1): plain Claude on Fable resuming
- * a session, Desktop's own lines to it, the programs' lines of a turn, and how a test reads what Desktop was sent.
+ * The Desktop session the model-switch turn tests drive: plain Claude on Fable resuming a session, Desktop's own
+ * lines to it, the programs' lines of a turn, and how a test reads what Desktop was sent.
  */
 
 const DESKTOP_SESSION = "local_2c9c7404-6835-4311-8fff-b11ab2550f7c";

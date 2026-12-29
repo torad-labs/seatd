@@ -8,8 +8,8 @@ import {
   readProcessEventsReply,
 } from "@seatd/protocol/process-events";
 import type { Result } from "@seatd/protocol/protocol-result";
+import { messageOf } from "@seatd/protocol/thrown-error";
 import { WAIT_TIMEOUT_ARGUMENT } from "@seatd/protocol/waits";
-import { describeError } from "../pipe/pipe-relay-framing.policy.ts";
 import { type PipeTimer, within } from "../pipe/pipe-timer.service.ts";
 import { daemonProcessEvents } from "./daemon-process-events.service.ts";
 
@@ -102,9 +102,7 @@ async function openProcessEvents(deps: OpenDeps): Promise<ProcessEvents | undefi
   }
   opening
     .then((late) => late?.close())
-    .catch((error: unknown) =>
-      deps.err(`seatd-pipe: the daemon told of no processes: ${describeError(error)}`),
-    );
+    .catch((error: unknown) => deps.err(`seatd-pipe: the daemon told of no processes: ${messageOf(error)}`));
   return undefined;
 }
 

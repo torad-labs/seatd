@@ -1,5 +1,6 @@
 import { requests } from "./batch.policy.ts";
 import { capsFor } from "./capabilities.policy.ts";
+import { actionsOf } from "./capability-actions.policy.ts";
 import { fields } from "./control-fields.policy.ts";
 import { endpointFor } from "./endpoint.policy.ts";
 import { checkAttachmentOutcomes } from "./extension-outcomes.policy.ts";
@@ -8,7 +9,7 @@ import type { Capability, CheckObjective, Endpoint, Extension, ExtensionPort } f
 import { certify, evidence, named, ordered, reservedAction } from "./requirements.policy.ts";
 import { json, positive } from "./schema.policy.ts";
 import { validateClusters } from "./scopes.policy.ts";
-import { SUBPROGRAM_ADAPTER } from "./subprogram-binding.policy.ts";
+import { isSubprogramCapability } from "./subprogram-binding.policy.ts";
 import { vocabulary } from "./vocabulary.policy.ts";
 import { checkWorkspaceWaits } from "./wait.policy.ts";
 
@@ -105,21 +106,12 @@ function checker(goal: CheckObjective): CheckObjective {
   return base;
 }
 
-function operationsFor(cap: Capability): readonly string[] {
-  if (cap.kind === "daemon-stream") {
-    return [];
-  }
-  if (cap.kind === "service") {
-    return cap.actions;
-  }
-  return cap.endpoint.actions;
-}
 function cleanupFor(
   port: ExtensionPort,
   { caps, endpoint }: { caps: readonly Capability[] | undefined; endpoint: Endpoint | undefined },
 ): number {
   const widened = caps?.some((cap) =>
-    operationsFor(cap).some(
+    actionsOf(cap).some(
       (action) => !(port.actions.includes(`${cap.id}.${action}`) || port.actions.includes(action)),
     ),
   );
@@ -235,12 +227,7 @@ function pinOnePort(
   options: { readonly isWait: boolean; readonly inherited: readonly string[] | undefined },
 ): ExtensionPort {
   const isSubprogramCap =
-    parent.caps?.some(
-      (cap) =>
-        cap.kind === "pipe-tool" &&
-        cap.id === original.id &&
-        cap.endpoint.catalog.adapter === SUBPROGRAM_ADAPTER,
-    ) === true;
+    parent.caps?.some((cap) => cap.id === original.id && isSubprogramCapability(cap)) === true;
   if (!(options.isWait || isSubprogramCap)) {
     checkAttachmentOutcomes(parent, original.id);
   }

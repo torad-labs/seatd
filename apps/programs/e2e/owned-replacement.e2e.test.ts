@@ -4,6 +4,7 @@ import { type Capability, cap, scope } from "@seatd/program/capabilities";
 import { on, program, reduce } from "@seatd/program/program";
 import { compileProgram, type ProgramPlan } from "@seatd/program/reactions";
 import { changed } from "../src/run/endpoint-wait.adapter.ts";
+import { waitForRelease } from "./_batch-peer.ts";
 import { buildPeer } from "./_owned-build.ts";
 import { isolated, LIMIT_MS, snapshot } from "./_program-session.ts";
 import { launch } from "./_settlement.ts";
@@ -253,15 +254,7 @@ test(
     const turn = { id, scope: "changes", event: "write", key: "old", payload: { head: "old" } };
     const pending = Promise.allSettled([programs.keyed(turn, { timeoutMs: LIMIT_MS })]);
     const path = `${home}/received`;
-    await changed(
-      home,
-      { deadline: Date.now() + timeoutMs, signal: new AbortController().signal },
-      async () => {
-        if (await Bun.file(path).exists()) {
-          return true;
-        }
-      },
-    );
+    await waitForRelease(home, "received", timeoutMs);
     const prior = await snapshot(daemon, id);
     expect(prior.cut.phase).toBe("sent");
     await programs.keyed({ ...turn, event: "confirm", key: "new", payload: { head: "new" } });

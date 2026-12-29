@@ -1,18 +1,14 @@
 import { expect, test } from "bun:test";
-import { type CheckObjective, compileReactions } from "@seatd/program/reactions";
-import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
-import { bootTransportDaemon, plainPlace, removePlace } from "../../daemon/e2e/_plain-daemon.ts";
+import type { CheckObjective } from "@seatd/program/reactions";
 import { isAlive } from "../../daemon/e2e/_real-daemon.ts";
 import { Batches } from "../src/adapters/sqlite/batches.sqlite.ts";
 import { WorkflowStore } from "../src/adapters/sqlite/workflows.sqlite.ts";
 import { programHost } from "../src/composition/_interruptible-host.ts";
 import { watchEndpoint } from "../src/composition/platform.ts";
-import { exchangeDedicated as exchange } from "../src/control/_socket.ts";
-import { client } from "../src/control/client.adapter.ts";
-import { PEER } from "./_endpoint-peer.ts";
+import { exchange } from "../src/control/_socket.ts";
+import { failed, fixture, plan, printerEndpoint } from "./_batch.ts";
 import { ENTRY, type Job, type Provider, provider } from "./_preview-provider.ts";
 
-const LAUNCHER = Bun.fileURLToPath(new URL("../../pipe/src/main.ts", import.meta.url));
 const SERVICE = { id: "proofs", revision: "ink2", capacity: 2, queue: 4 };
 const LIMIT_MS = 60_000;
 
@@ -31,41 +27,22 @@ interface Slot {
   readonly ticket: { id: string; client: string; provider: string; revision: string };
 }
 
-function template(cwd: string, unix: string): CheckObjective {
-  return {
+function submit(host: Host, service: Provider, id: string): Promise<unknown> {
+  const objective: CheckObjective = {
     action: "typeset",
     timeoutMs: 25_000,
-    endpoint: {
-      template: {
-        id: "printer",
-        workspace: "shared",
-        cwd,
-        argv: [process.execPath, ENTRY, unix],
-        adapter: JSON.stringify({ kind: "executable", argv: [process.execPath, PEER] }),
-      },
-      catalog: { adapter: "printer", revision: "1" },
-      actions: ["typeset"],
-      cleanupMs: 5000,
-    },
+    endpoint: printerEndpoint(host.home, [ENTRY, service.unix], ["typeset"]),
   };
-}
-
-function submit(host: Host, service: Provider, id: string): Promise<unknown> {
-  const objective = template(host.home, service.unix);
-  const plan = compileReactions(
-    "preview",
-    [
-      { id: "print", when: "program.started", intent: "typeset" },
-      { id: "accept", when: "check.passed", intent: "success" },
-      { id: "reject", when: "check.failed", intent: "failure" },
-      { id: "resolve", when: "check.unknown", intent: "uncertain" },
-      { id: "timeout", when: "check.expired", intent: "expired" },
-    ],
-    { objective },
-  );
   const slots = [{ id: "cover", subject: id }];
   const batch = { version: 1, capacity: 1, maxActions: 1, slots, service: SERVICE };
-  return exchange(host.socket, { token: host.token, action: "batch", id, plan, objective, batch });
+  return exchange(host.socket, {
+    token: host.token,
+    action: "batch",
+    id,
+    plan: plan("preview", objective),
+    objective,
+    batch,
+  });
 }
 
 function cancelPreview(host: Host, id: string): Promise<unknown> {
@@ -124,20 +101,9 @@ function success({ subject, run, ticket }: Slot): Record<string, unknown> {
   return { ok: true, reply: { id: subject, slots: [result] } };
 }
 
-function failed(error: unknown): never {
-  throw error;
-}
-
 async function setup(resources: AsyncDisposableStack): Promise<Host> {
-  const place = await plainPlace("private");
-  resources.defer(() => removePlace(place));
-  const daemon = await bootTransportDaemon(place, {
-    [SEATD_VARIABLE.managedLauncher.current]: LAUNCHER,
-    [SEATD_VARIABLE.allowUncapped.current]: "1",
-  });
-  resources.defer(() => daemon.close());
-  const { root, home } = place;
-  await client(["init", "--program-root", root]);
+  const daemon = await fixture(resources);
+  const { root, home } = daemon.place;
   return { root, home, socket: `${root}/workflows.sock`, token: daemon.token };
 }
 

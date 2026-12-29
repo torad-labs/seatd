@@ -77,7 +77,7 @@ for (const expected of [
       expect(await applications(home, "release")).toHaveLength(1);
       expect(await applications(home, "grade")).toHaveLength(0);
       expect(await applications(home, "archiveProof")).toHaveLength(0);
-      expect(await daemon.host.replayProgram({ id })).toEqual(JSON.parse(JSON.stringify(cut)));
+      expect(await daemon.host.replayProgram({ id })).toEqual<typeof cut>(cut);
       expect(await applications(home, "release")).toHaveLength(1);
     },
     LIMIT_MS,

@@ -26,9 +26,10 @@ const HASH_RADIX = 36;
 const HASH_MULTIPLIER = 31;
 const PREFIX_SEPARATOR = "--";
 const SEMVER_PART = /^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$/u;
-const STRICT_SEMVER = /^(?<major>\d+)\.(?<minor>\d+)\.(?<patch>\d+)$/u;
+const STRICT_SEMVER = /^\d+\.\d+\.\d+$/u;
 const TIER_SUFFIX = /\[\d+[km]\]$/iu;
 const NON_PROJECT_CHARS = /[^a-zA-Z0-9]/gu;
+const UNSAFE_ID_CHARS = /[^a-zA-Z0-9._-]/gu;
 const OTHER_LAB_PATTERN =
   /ark-code|astron|command-r|deepseek|doubao|gemini|gemma|glm|gpt|grok|hermes|hy3|kimi|lfm|\bling\b|llama|longcat|mimo|minimax|mistral|mixtral|moonshot|nemotron|openai|phi-|qianfan|qwen|tc-code|\bunic\b|yi-|stepfun|step-3|seed-|bytedance|hunyuan|granite|amazon\.nova|nova-|devstral|ministral|ernie|codex|arcee|trinity|abab|phi\d|\bk2\.|\bm2\.|jamba|arctic|solar|mercury|zamba|kat-coder|\bds-|dpsk/giu;
 const CLAUDE_WORDS = ["claude", "sonnet", "opus", "haiku", "fable", "mythos", "anthropic"] as const;
@@ -61,33 +62,13 @@ function versionFromStandIn(path: string | undefined): string | undefined {
   return path.split("/").findLast((segment) => SEMVER_PART.test(segment));
 }
 
-function compareSemverParts(
-  left: readonly [number, number, number],
-  right: readonly [number, number, number],
-): number {
-  return left[0] - right[0] || left[1] - right[1] || left[2] - right[2];
-}
-
 /** Picks the highest `X.Y.Z` semver string from `candidates`, or undefined when none match. */
 function highestSemverOf(candidates: readonly string[]): string | undefined {
-  let bestVersion: string | undefined;
-  let bestParts: readonly [number, number, number] | undefined;
-  for (const candidate of candidates) {
-    const matched = STRICT_SEMVER.exec(candidate.trim());
-    if (matched?.groups !== undefined) {
-      const [version] = matched;
-      const parts: readonly [number, number, number] = [
-        Number(matched.groups.major),
-        Number(matched.groups.minor),
-        Number(matched.groups.patch),
-      ];
-      if (bestParts === undefined || compareSemverParts(parts, bestParts) > 0) {
-        bestParts = parts;
-        bestVersion = version;
-      }
-    }
-  }
-  return bestVersion;
+  return candidates
+    .map((candidate) => candidate.trim())
+    .filter((candidate) => STRICT_SEMVER.test(candidate))
+    .toSorted(Bun.semver.order)
+    .at(-1);
 }
 
 /** Extracts the semver segment from `--stands-in-for` in `args`, if present. */
@@ -184,6 +165,11 @@ function javaHashCode(text: string): number {
   return hash;
 }
 
+/** The session or conversation id as the names of its files hold it. */
+function safeIdOf(id: string): string {
+  return id.replace(UNSAFE_ID_CHARS, "_");
+}
+
 /** Encodes `cwd` into Claude's `<config>/projects/<slug>` folder name (exact Desktop 6.28899.2 `sf`). */
 function claudeProjectFolderOf(cwd: string): string {
   const slug = cwd.replace(NON_PROJECT_CHARS, "-");
@@ -204,6 +190,7 @@ export {
   isKeptClaudeModel,
   MODEL_PREFIX,
   parseClaudeArgs,
+  safeIdOf,
   standInVersionOf,
   upstreamModelOf,
 };

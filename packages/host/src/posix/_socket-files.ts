@@ -1,3 +1,5 @@
+import { codeOf } from "../thrown-error.ts";
+
 /*
  * What the lease's and the settle's tests leave at a socket path, and how they look at it: a socket a listener
  * answers on, one whose listener died, and the stat of the path.
@@ -62,6 +64,23 @@ export async function leaveStaleSocket(path: string): Promise<void> {
   } finally {
     child.kill("SIGKILL");
     await child.exited;
+  }
+}
+
+/** Whether a process has the pid. One this user may not signal does. */
+export function isAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    const code = codeOf(error);
+    if (code === "ESRCH") {
+      return false;
+    }
+    if (code === "EPERM") {
+      return true;
+    }
+    throw error;
   }
 }
 

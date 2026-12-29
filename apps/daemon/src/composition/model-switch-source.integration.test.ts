@@ -11,10 +11,9 @@ import {
 } from "./_model-switch-homes.ts";
 
 /*
- * A Claude Desktop pipe seat's model switches over Splice's `desktop-harnesses.json` (16-provider-profiles.md,
- * "Desktop model switches from Splice's harness map"), read from real files: the shared fixture, which is the map as
- * Splice's version 1 writer renders it (GPT models on Codex CLI by the person's choice, Antigravity on), and the
- * variants of its `families` a person makes in Splice's console.
+ * A Claude Desktop pipe seat's model switches over Splice's `desktop-harnesses.json`, read from real files: the shared
+ * fixture, which is the map as Splice's version 1 writer renders it (GPT models on Codex CLI by the person's choice,
+ * Antigravity on), and the variants of its `families` a person makes in Splice's console.
  */
 
 const AGY_ON = { family: "antigravity", harness: "antigravity", enabled: true };

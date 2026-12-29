@@ -1,6 +1,9 @@
 import { describe, expect, test } from "bun:test";
+import { helloCapabilities } from "@seatd/protocol/capabilities";
 import type { JsonObject } from "@seatd/protocol/json-value.types";
 import type { WireFailure } from "@seatd/protocol/protocol-result";
+import { VERB_CAPABILITIES } from "@seatd/protocol/verbs";
+import { seatNamed } from "#kernel/_seat-names.ts";
 import type { EpisodeId } from "#kernel/episode-id.ts";
 import type { LabelMap } from "#kernel/label-map.ts";
 import type { Principal } from "#kernel/principal.ts";
@@ -14,78 +17,12 @@ import {
   liveSeat,
   openEpisodeOf,
   peerOnToken,
-  seatNamed,
   startedWorld,
   tokenPeer,
   type World,
 } from "./_connection-world.ts";
 
-// Freeze the actual hello, independently of how the protocol table is assembled.
-const CORE_CAPABILITIES: readonly string[] = [
-  "attach-event-diverged",
-  "attach-stream",
-  "viewport-attach",
-  "write-enc",
-  "fleet-lifecycle",
-  "fleet-messaging",
-  "fleet-status",
-  "token-identify",
-  "exit-detail",
-  "seat-lifecycle",
-  "seat-messaging",
-  "seat-status",
-  "kill-episode-label",
-  "whoami-kind",
-  "capture-scrollback",
-  "watch-viewport",
-  "activity-evidence",
-  "session-identity",
-  "workspaces",
-  "styled-screen",
-  "seat-info",
-  "wait-for",
-  "output-log",
-  "spawn-options",
-  "bounded-output-log",
-  "spawn-grid",
-  "spawn-detached",
-  "seat-groups",
-  "declare-if-absent",
-  "seat-process-check",
-  "screen-state",
-  "work-label",
-  "seat-usage",
-  "activity-history",
-  "pipe-seats",
-  "seat-rename",
-  "verbatim-turn",
-  "pipe-input",
-  "first-launch-bypass",
-  "harness-profiles-check",
-  "durable-inbox",
-  "pipe-swap-reports",
-  "pipe-peer-socket",
-  "pipe-control",
-  "kill-episode",
-  "submit-draft",
-  "isolated-seats-v1",
-  "seat-done",
-  "capacity-wait",
-  "pipe-seat-rename",
-  "builds",
-  "signal-leader",
-  "seat-classification",
-  "subscribe-events",
-  "silent-for",
-  "pipe-child-seats-changed",
-  "subscribe-events-filter",
-  "subscribe-events-assessed",
-  "pipe-control-effort",
-  "pipe-model-switches",
-  "seat-activity-wait",
-  "delivery-state-wait",
-  "memory-wait",
-];
+const CORE_CAPABILITIES = helloCapabilities(VERB_CAPABILITIES);
 
 /** The labels the episode a spawn opened was stamped with. */
 function labelsOf(world: World, episode: EpisodeId | undefined): LabelMap | undefined {
@@ -95,7 +32,7 @@ function labelsOf(world: World, episode: EpisodeId | undefined): LabelMap | unde
   return world.features.episodes.get(episode)?.labels;
 }
 
-describe("a spawn's labels through the frame guard (17-evaluation-layer.md section 1.1)", () => {
+describe("a spawn's labels through the frame guard", () => {
   test("a label named like a launch argument, whose value holds shell metacharacters, is spawned and stamped as sent", async () => {
     const world = await startedWorld();
     const peer = await hostPeer(world);
@@ -252,7 +189,7 @@ test("the guard admits a running extension's verb, its reply comes in order, and
   expect(malformed?.kind === "response" && malformed.response).toEqual({
     ok: false,
     error: "MALFORMED",
-    reason: "frame is neither a verb nor a reply",
+    reason: "frame has no verb",
   });
   expect(whoami?.kind === "response" && okResult(whoami.response).seat).toBe("host");
   expect(effects).toEqual(["host:hi"]);

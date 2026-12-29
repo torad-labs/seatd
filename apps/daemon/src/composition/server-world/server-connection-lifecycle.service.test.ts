@@ -1,11 +1,11 @@
 import { expect, test } from "bun:test";
+import { seatNamed } from "#kernel/_seat-names.ts";
 import { okResult, onlyResponse, type Peer, settled, untilUnread } from "./_connection-peer.ts";
 import {
   endedEpisodes,
   hostPeer,
   openEpisodeOf,
   refusalOf,
-  seatNamed,
   startedWorld,
   tokenPeer,
 } from "./_connection-world.ts";

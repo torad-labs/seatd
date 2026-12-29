@@ -2,7 +2,9 @@ import { expect, test } from "bun:test";
 import type { PlainDaemon } from "../../daemon/e2e/_plain-daemon.ts";
 import type { TapProfile } from "../src/adapters/sqlite/tap-fields.sqlite.ts";
 import type { History, Request } from "../src/run/reactions.policy.ts";
-import { accepted, CYLINDER_SERIAL, finish, fixture, LIMIT_MS, open, START, send } from "./_observer.ts";
+import { writer } from "./_batch.ts";
+import { accepted, CYLINDER_SERIAL, finish, fixture, LIMIT_MS, START, send } from "./_observer.ts";
+import { control } from "./_signals.ts";
 
 const BAND = "annotation.fields.band";
 const STATION = "annotation.fields.station";
@@ -28,26 +30,6 @@ interface Page {
   readonly gap?: unknown;
 }
 
-function decisions({ entries }: History): unknown[] {
-  return entries.map(({ input, cut }) => {
-    const { event, phase, selected, values, remaining, disposition, request } = cut;
-    const { action, operation, payload, fingerprint } = request ?? {};
-    return {
-      kind: input.kind,
-      event,
-      phase,
-      selected,
-      values,
-      remaining,
-      disposition,
-      action,
-      operation,
-      payload,
-      fingerprint,
-    };
-  });
-}
-
 function report(operation: string, band: string): Record<string, unknown> {
   const fields = { band, station: "north", internal: CYLINDER_SERIAL };
   return { key: "dial", version: 1, kind: "sample", operation, fields };
@@ -66,7 +48,7 @@ test(
   async () => {
     await using resources = new AsyncDisposableStack();
     const daemon = await fixture(resources);
-    using _host = open(daemon);
+    using _host = writer(daemon.place.root);
     const { dispatch } = await accepted<{ dispatch: Request }>(daemon, START);
     expect(await send(daemon, { action: "subscribe", profile: PROFILE, role: "analyst" })).toMatchObject({
       ok: false,
@@ -108,11 +90,11 @@ test(
   async () => {
     await using resources = new AsyncDisposableStack();
     const daemon = await fixture(resources);
-    using _host = open(daemon);
+    using _host = writer(daemon.place.root);
     const plain = await accepted<{ dispatch: Request }>(daemon, { ...START, id: "plain" });
     const baseline = await finish(daemon, "plain", plain.dispatch);
     const { history, operation } = await observed(daemon);
-    expect(decisions(history)).toEqual(decisions(baseline));
+    expect(control(history)).toEqual(control(baseline));
     expect(history.entries.filter(({ input }) => input.kind === "dispatch")).toHaveLength(2);
     expect(await send(daemon, { ...READ, id: "plain" })).toMatchObject({ ok: false });
     const { prior, page } = await annotate(daemon, operation);
@@ -132,7 +114,7 @@ test(
 );
 
 async function dispute(daemon: PlainDaemon, operation: string, after: number): Promise<[Page, Page]> {
-  using _host = open(daemon);
+  using _host = writer(daemon.place.root);
   await accepted(daemon, { action: "annotate", record: report(operation, "high") });
   const correction = await accepted<Page>(daemon, { ...READ, after, limit: 1 });
   const disputed = await accepted<Page>(daemon, { ...READ, after: correction.through });
@@ -148,7 +130,7 @@ test(
     let operation: string;
     let page: Page;
     {
-      using _host = open(daemon);
+      using _host = writer(daemon.place.root);
       ({ history, operation } = await observed(daemon));
       ({ page } = await annotate(daemon, operation));
       await accepted(daemon, { action: "ack", role: "analyst", ...ADDRESS, through: page.through });
@@ -160,7 +142,7 @@ test(
     expect(disputed.deltas).toMatchObject([{ sign: 1, operation, status: "disputed" }]);
     expect(disputed.deltas[0]?.fields).toEqual({});
     expect(disputed.through).toBeGreaterThan(correction.through);
-    using _reopened = open(daemon);
+    using _reopened = writer(daemon.place.root);
     const after = disputed.through;
     await accepted(daemon, { action: "annotate", record: report(operation, "high") });
     await accepted(daemon, { action: "annotate", record: report(operation, "low") });

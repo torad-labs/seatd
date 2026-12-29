@@ -1,11 +1,6 @@
 import { expect, test } from "bun:test";
-import {
-  askUserQuestionLine,
-  createScene,
-  desktopReplyLine,
-  TURN_LINE,
-  wireOf,
-} from "./_pipe-question-scene.ts";
+import { wireObject } from "../acp/acp-json.policy.ts";
+import { askUserQuestionLine, createScene, desktopReplyLine, TURN_LINE } from "./_pipe-question-scene.ts";
 
 function prompt(requestId: string): string {
   return askUserQuestionLine({ requestId, toolUseId: "shared", questions: [{ question: requestId }] });
@@ -13,13 +8,15 @@ function prompt(requestId: string): string {
 test("subagent and sidechain results leave the parent question answerable", async () => {
   const scene = createScene();
   scene.tracker.onChildLine(prompt("parent"));
-  scene.tracker.onChildLine(JSON.stringify({ type: "result", ...wireOf([["parent_tool_use_id", "other"]]) }));
+  scene.tracker.onChildLine(
+    JSON.stringify({ type: "result", ...wireObject([["parent_tool_use_id", "other"]]) }),
+  );
   scene.tracker.onChildLine(JSON.stringify({ isSidechain: true, type: "result" }));
   const answers = { parent: "blue" };
   const outcome = await scene.tracker.answer({ id: "control", kind: "answerQuestion", answers });
   expect(outcome).toMatchObject({ ok: true, requestId: "parent" });
   expect(JSON.parse(scene.toChild[0] ?? "")).toMatchObject({
-    response: { ...wireOf([["request_id", "parent"]]), response: { updatedInput: { answers } } },
+    response: { ...wireObject([["request_id", "parent"]]), response: { updatedInput: { answers } } },
   });
 });
 
@@ -44,7 +41,7 @@ test("a shared tool use does not choose a question; its unique request id does",
   });
   expect(selected).toMatchObject({ ok: true, requestId: "second" });
   expect(JSON.parse(scene.toChild[0] ?? "")).toMatchObject({
-    response: { ...wireOf([["request_id", "second"]]), response: { behavior: "deny" } },
+    response: { ...wireObject([["request_id", "second"]]), response: { behavior: "deny" } },
   });
 });
 
@@ -88,7 +85,7 @@ const SENT = '{"type":"user","uuid":"mine","message":{"role":"user","content":"h
 const ECHO = '{"type":"user","uuid":"mine","isReplay":true,"message":{"role":"user","content":"hello"}}';
 
 function resultFor(uuid: string): string {
-  return JSON.stringify({ type: "result", subtype: "success", ...wireOf([["user_message_uuid", uuid]]) });
+  return JSON.stringify({ type: "result", subtype: "success", ...wireObject([["user_message_uuid", uuid]]) });
 }
 
 test("a turn's result ends its own question and leaves a subagent's, until the program withdraws it", async () => {

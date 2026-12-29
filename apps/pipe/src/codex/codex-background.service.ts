@@ -1,5 +1,5 @@
+import { messageOf } from "@seatd/protocol/thrown-error";
 import type { JsonRecord } from "../acp/acp.types.ts";
-import { describeError } from "../acp/acp-error.policy.ts";
 import { arrayField, recordField, stringField } from "../acp/acp-json.policy.ts";
 import type { CodexLineState, CodexState, LiveCodex } from "./codex.types.ts";
 import { nameCommandOutput } from "./codex-command-output.service.ts";
@@ -252,7 +252,7 @@ function stopCommand(state: CodexState, requestId: string, name: string): boolea
       answerCodexStop(state, live, { requestId, why });
     })
     .catch((error: unknown) => {
-      answerCodexStop(state, live, { requestId, why: describeError(error) });
+      answerCodexStop(state, live, { requestId, why: messageOf(error) });
     })
     // A restart may have waited for the stop to be over (`codex-restart.service.ts`).
     .finally(() => state.wake());

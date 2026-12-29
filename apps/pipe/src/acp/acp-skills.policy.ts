@@ -2,17 +2,18 @@ import type { SkillDocument } from "./acp-skill-markdown.policy.ts";
 import type { AgyCommand, LocalSkillItem, SkillSource } from "./acp-skills.types.ts";
 
 /*
- * What a Claude skill or command file says about itself, read the way Splice's Kotlin `SkillFrontmatter` reads
- * it: YAML scalars by hand (plain, single- and double-quoted, block markers, a value begun on the line below an
- * empty key), `#` a comment only at a word's start or after a space or tab, folded to one line for the menu; the
- * description frontmatter did not give falls back to the body's first line. Discovery keeps the first winner of
- * each name, file and folder, and Desktop's menu puts `agy`'s commands before the local ones, each name once.
+ * What a Claude skill or command file says about itself: YAML scalars by hand (plain, single- and double-quoted, block
+ * markers, a value begun on the line below an empty key), `#` a comment only at a word's start or after a space or
+ * tab, folded to one line for the menu; the description frontmatter did not give falls back to the body's first line.
+ * Discovery keeps the first winner of each name, file and folder, and Desktop's menu puts `agy`'s commands before the
+ * local ones, each name once.
  */
 
 const NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u;
 const BLOCK_MARKERS: ReadonlySet<string> = new Set([">", ">-", ">+", "|", "|-", "|+"]);
 const HEADING_PREFIX = /^#{1,6}(?:\s+|$)/u;
 const WHITESPACE_FIRST = /^\s/u;
+const YAML_COMMENT = /(?:^|[ \t])#.*$/su;
 const LINE_BREAK = /\r\n|\r|\n/u;
 // Autocomplete needs a short summary even when the first body line is very long.
 const FALLBACK_DESCRIPTION_MAX_CODE_POINTS = 250;
@@ -26,26 +27,12 @@ function validSkillNameOf(text: string): string | undefined {
   return undefined;
 }
 
-function isCommentSpace(char: string): boolean {
-  return char === " " || char === "\t";
-}
-
 /**
  * `line` without its YAML comment: a `#` at its start or after a space or tab begins one, while a `#` inside a
  * word (`C#`, `a#b`) or after another space character (a no-break space) is text. Trimmed.
  */
 function uncommented(line: string): string {
-  let cut = -1;
-  for (let at = 0; at < line.length; at += 1) {
-    if (line.startsWith("#", at) && (at === 0 || isCommentSpace(line.charAt(at - 1)))) {
-      cut = at;
-      break;
-    }
-  }
-  if (cut === -1) {
-    return line.trim();
-  }
-  return line.slice(0, cut).trim();
+  return line.replace(YAML_COMMENT, "").trim();
 }
 
 interface ContinuationLine {

@@ -2,7 +2,8 @@ import type { TurnEntryRequest, TurnErase, TurnInterrupt } from "#features/messa
 import { isPasteMarkerOf } from "#features/submit/paste-echo.policy.ts";
 import type { SeatKeyboard } from "#features/submit/seat-keyboard.port.ts";
 import { createTurnEntryService, type TurnEntryService } from "#features/submit/turn-entry.service.ts";
-import { splitTurnText, squeezed } from "#features/submit/turn-pieces.policy.ts";
+import { splitTurnText } from "#features/submit/turn-pieces.policy.ts";
+import { squeezed } from "#kernel/input-box.ts";
 import { type InputRefusal, refusalEffect } from "#kernel/input-refusal.ts";
 import { err } from "#kernel/result.ts";
 import type { SeatName } from "#kernel/seat-name.ts";

@@ -1,4 +1,5 @@
 import { isGroupNumber } from "./kill-answers.ts";
+import { codeOf } from "./thrown-error.ts";
 
 /*
  * How a test signals a process group it started, on Linux and macOS alike, and which processes it takes as ended. Once
@@ -14,13 +15,6 @@ const BLANKS = /\s+/u;
 /** What sends a test's signals: its own `process`, or a stand-in that answers as a system would. */
 interface Killer {
   kill(pid: number, signal: string): void;
-}
-
-function codeOf(error: unknown): string | undefined {
-  if (error instanceof Error && "code" in error && typeof error.code === "string") {
-    return error.code;
-  }
-  return undefined;
 }
 
 /**

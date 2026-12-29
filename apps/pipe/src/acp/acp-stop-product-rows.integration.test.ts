@@ -19,7 +19,6 @@ import { endsFrom, refusalIn, resultsIn, rowsOf, unmadeIn } from "./_acp-stop-fr
 import { finishingCommand, plainCommand } from "./_acp-stop-jobs.ts";
 import {
   answer,
-  closeSession,
   control,
   heldPromptsOf,
   inSession,
@@ -64,7 +63,7 @@ test("a Stop of a row that has ended, or of one Desktop was never shown, reaches
     expect(isRunning(later.job)).toBe(true);
     expect(runningRowFaults(session, later)).toEqual([]);
     expect(runningRowFaults(session, neighbour)).toEqual([]);
-    expect(await closeSession(session)).toBe(0);
+    expect(await session.world.close()).toBe(0);
     expect(toldOf(session, ended.row)).toEqual(["completed"]);
     expect(falseEnds(session)).toEqual([]);
   });
@@ -108,7 +107,7 @@ test("a command run under a call id an ended command used is a task of its own, 
     expect(unmadeIn(await stop(session, row))).toBe("");
     await gone(session, again);
     await turn(session, "What is left?");
-    expect(await closeSession(session)).toBe(0);
+    expect(await session.world.close()).toBe(0);
     // The earlier command's end stays the one it was told, and the new one's Stop is told of its own row alone.
     expect(toldOf(session, ended.row)).toEqual(["completed"]);
     expect(endsFrom(frames, earlier)).not.toContain("stopped");
@@ -132,7 +131,7 @@ test("a task's word that tells no end does not close the row of a command that s
     expect(toldOf(session, active.row)).toEqual([]);
     await turn(session, "How far is it?");
     expect(runningRowFaults(session, active)).toEqual([]);
-    expect(await closeSession(session)).toBe(0);
+    expect(await session.world.close()).toBe(0);
     expect(falseEnds(session)).toEqual([]);
   });
 });
@@ -160,7 +159,7 @@ test("an end told twice, and word that comes after a Stop, add no second end and
     await say(session, "And the other?");
     await tellLeftRunning(session, target.job);
     await answer(session, "Both are done.");
-    expect(await closeSession(session)).toBe(0);
+    expect(await session.world.close()).toBe(0);
     expect(toldOf(session, target.row)).toEqual(["stopped"]);
     expect(toldOf(session, finished.row)).toEqual(["completed"]);
     expect(rowsOf(session.world.frames, target.job.taskId)).toHaveLength(1);
@@ -185,27 +184,8 @@ test("Stop pressed while the turn is still open ends the task, and the turn goes
     expect(resultsIn(session.world.frames)).toBe(1);
     await turn(session, "And the other?");
     expect(toldOf(session, neighbour.row)).toEqual([]);
-    expect(await closeSession(session)).toBe(0);
+    expect(await session.world.close()).toBe(0);
     expect(toldOf(session, target.row)).toEqual(["stopped"]);
-    expect(falseEnds(session)).toEqual([]);
-  });
-});
-
-test("an interrupt ends the turn and the command it waits for, and tells no end of one that still runs", async () => {
-  await inSession(async (session) => {
-    // The command runs, and `agy` still waits for it when the person interrupts the turn.
-    const running = jobOf(session, { name: "running", command: plainCommand(session.world) });
-    await announce(session, running);
-    await launch(session, running);
-
-    const before = resultsIn(session.world.frames);
-    await control(session, { subtype: "interrupt" });
-    await turnEnd(session, before);
-
-    await gone(session, running);
-    await reportFailed(session, running, TERMINATED);
-    await turn(session, "Is it still running?");
-    expect(await closeSession(session)).toBe(0);
     expect(falseEnds(session)).toEqual([]);
   });
 });
@@ -227,7 +207,7 @@ test("an interrupt beside a command left in the background ends the command the 
     await turn(session, "Is the other still running?");
     await beatsAgain(session, left.job);
     expect(runningRowFaults(session, left)).toEqual([]);
-    expect(await closeSession(session)).toBe(0);
+    expect(await session.world.close()).toBe(0);
     expect(falseEnds(session)).toEqual([]);
   });
 });

@@ -1,7 +1,7 @@
 import { isVersionAsked, ownBuildIdentity, versionText } from "@seatd/protocol/build-identity";
 import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
 import { type HolderExitCode, runHolder } from "#composition/holder-root.ts";
-import { holderHost, terminalEvidence } from "#composition/platform.ts";
+import { terminalEvidence } from "#composition/platform.ts";
 
 const USAGE_EXIT = 64;
 const HELP_EXIT = 0;
@@ -38,7 +38,6 @@ async function runHolderEntry(words: readonly string[]): Promise<never> {
     env: process.env,
     pid: process.pid,
     evidenceFor: terminalEvidence,
-    hostFor: holderHost,
   });
   process.exit(code);
 }

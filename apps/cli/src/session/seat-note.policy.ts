@@ -1,11 +1,10 @@
 import type { SeatLaunchSection } from "@seatd/protocol/seat-launch";
 import { argvText, requesterText, startedText } from "../views/launch-view.policy.ts";
+import { isControlUnit } from "./terminal-units.policy.ts";
 
 /*
  * The note a raw attach draws in the empty bottom of a quiet seat's screen: what it runs, where, who started it and
- * since when. An attach to a seat running a headless `claude --print` review (November 18, 2026) showed
- * only two startup warnings and a cursor, with nothing to say what ran there or why. The Kotlin attach reserved a
- * banner row for the same reason (`attach/Cli.kt`, "otherwise there is no way for me to recognize it", July 25).
+ * since when.
  *
  * The note is the client's alone: it never enters the seat's screen model, which `readScreen`, status and every
  * other consumer read as the program's own output. It is drawn only in rows the seat's screen holds blank, keeping
@@ -28,22 +27,13 @@ const PEN_DEFAULT = `${CSI}0m`;
 const PEN_DIM = `${CSI}2m`;
 const ERASE_LINE = `${CSI}2K`;
 const ELLIPSIS = "…";
-const FIRST_PRINTABLE = 0x20;
-const DELETE = 0x7f;
-const C1_LAST = 0x9f;
 
 /** The blank rows kept between what the seat drew and the note, so the note never reads as the program's. */
 const GAP_ROWS = 1;
 
-/** A character that would act on the terminal rather than show: C0, DEL and C1. */
-function isControl(character: string): boolean {
-  const code = character.charCodeAt(0);
-  return code < FIRST_PRINTABLE || (code >= DELETE && code <= C1_LAST);
-}
-
 /** A control shown as `?`, so nothing in a path or an argument can act on the terminal. */
 function shown(character: string): string {
-  if (isControl(character)) {
+  if (isControlUnit(character)) {
     return "?";
   }
   return character;

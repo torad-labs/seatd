@@ -1,6 +1,7 @@
 import type { FleetRequest, FleetTask } from "@seatd/protocol/fleet";
 import { fleetCheckVerifier, matchesFleetArtifact } from "@seatd/protocol/fleet-fields";
 import { err, ok, type Result } from "#kernel/result.ts";
+import type { Attempt } from "./fleet-turn.service.ts";
 import { isClaimed, nextTaskState } from "./task.machine.ts";
 import {
   BUDGET_EXHAUSTED,
@@ -260,8 +261,6 @@ function transition(store: TaskStore, current: StoredTask, request: Step, input:
   updateDependents(store, task, next);
   return ok(next);
 }
-
-type Attempt = Pick<FleetTask, "id" | "attempt">;
 
 interface TaskManager {
   list(now: number): readonly FleetTask[];

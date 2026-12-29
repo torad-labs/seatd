@@ -1,11 +1,18 @@
 import {
   agreement,
   canonical as canonicalJson,
-  compare,
+  identity,
   declarations as metadata,
   union,
 } from "./declarations.policy.ts";
-import { positioned, scopedController, scopedReducer, terminates } from "./fragment-scope.policy.ts";
+import { byKey, compareKey } from "./field-schema.policy.ts";
+import {
+  positioned,
+  qualifyExpr as qualifyExpression,
+  scopedController,
+  scopedReducer,
+  terminates,
+} from "./fragment-scope.policy.ts";
 import type {
   Capability,
   Controller,
@@ -17,6 +24,8 @@ import type {
   Source,
   StateValue,
 } from "./program-data.types.ts";
+
+const qualifyExpr: typeof qualifyExpression = qualifyExpression;
 
 /** A named snapshot of local declarations, not a second program entry point. */
 interface Fragment {
@@ -58,21 +67,12 @@ function effectPort<const Schema extends Effect>(action: string, schema: Schema)
   };
 }
 
-const token = /^[a-zA-Z][a-zA-Z0-9_.-]{0,127}$/u;
-
-function identity(key: unknown): string {
-  if (typeof key !== "string" || !token.test(key) || Object.hasOwn(Object.prototype, key)) {
-    throw new Error(`Invalid fragment identity: ${key}`);
-  }
-  return key;
-}
-
 function fragment(instance: string, source: Source): Fragment {
-  return { instance: identity(instance), source: structuredClone(source) };
+  return { instance: identity("fragment", instance), source: structuredClone(source) };
 }
 
 function qualify(instance: string, key: string): string {
-  return identity(`${instance}.${identity(key)}`);
+  return identity("fragment", `${instance}.${identity("fragment", key)}`);
 }
 
 function local(part: Fragment, key: string): string {
@@ -86,7 +86,7 @@ function control(part: Fragment, rule: Controller): Controller {
   return positioned(rule, () =>
     scopedController(rule, {
       qualify: (key: string) => qualify(part.instance, key),
-      identity,
+      identity: (key: unknown) => identity("fragment", key),
       local: (key: string) => local(part, key),
     }),
   );
@@ -101,10 +101,6 @@ function writer(part: Fragment, reducer: Reducer): Reducer {
   );
 }
 
-function byKey([left]: readonly [string, unknown], [right]: readonly [string, unknown]): -1 | 0 | 1 {
-  return compare(left, right);
-}
-
 function unique(keys: Set<string>, key: string, options: { kind: string }): void {
   if (keys.has(key)) {
     throw new Error(`Duplicate fragment ${options.kind}: ${key}`);
@@ -115,7 +111,7 @@ function unique(keys: Set<string>, key: string, options: { kind: string }): void
 function ordered(parts: readonly Fragment[]): Fragment[] {
   const instances = new Set<string>();
   for (const part of parts) {
-    unique(instances, identity(part.instance), { kind: "instance" });
+    unique(instances, identity("fragment", part.instance), { kind: "instance" });
   }
   for (const { instance } of parts) {
     const segments = instance.split(".");
@@ -126,7 +122,7 @@ function ordered(parts: readonly Fragment[]): Fragment[] {
       }
     }
   }
-  return parts.toSorted((left, right) => compare(left.instance, right.instance));
+  return parts.toSorted((left, right) => compareKey(left.instance, right.instance));
 }
 
 function declarations<T extends Controller | Reducer>(rows: T[], ids: Set<string>): T[] {
@@ -135,7 +131,7 @@ function declarations<T extends Controller | Reducer>(rows: T[], ids: Set<string
     unique(ids, row.id, { kind: "rule id" });
     unique(events, row.when, { kind: "event owner" });
   }
-  return rows.toSorted((left, right) => compare(left.id, right.id));
+  return rows.toSorted((left, right) => compareKey(left.id, right.id));
 }
 
 function registerDistinctEndpoints(
@@ -193,7 +189,7 @@ function mergedCapabilities(parts: readonly Fragment[]): Pick<Source, "endpoint"
   if (distinctEndpoints.length > 1) {
     registerDistinctEndpoints(distinctEndpoints, capsById);
   }
-  const caps = [...capsById.values()].toSorted((a, b) => compare(a.id, b.id));
+  const caps = [...capsById.values()].toSorted((a, b) => compareKey(a.id, b.id));
   return { ...(soleEndpoint !== undefined && { endpoint: soleEndpoint }), ...(caps.length > 0 && { caps }) };
 }
 
@@ -268,7 +264,7 @@ function compose(
     reducers.push(...part.source.reducers.map((row) => writer(part, row)));
   }
   return {
-    name: identity(name),
+    name: identity("fragment", name),
     initial,
     rules: declarations(rules, ids),
     reducers: declarations(reducers, ids),
@@ -278,4 +274,4 @@ function compose(
 }
 
 export type { EffectPort, EventPort, Fragment };
-export { compose, effectPort, fragment };
+export { compose, effectPort, fragment, qualifyExpr };

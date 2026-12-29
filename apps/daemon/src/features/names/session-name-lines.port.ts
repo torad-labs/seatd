@@ -1,5 +1,5 @@
 /**
- * The files a harness keeps its sessions' names in, read as they grow (docs/architecture.md section 2): a Claude
+ * The files a harness keeps its sessions' names in, read as they grow (docs/architecture.md): a Claude
  * Code session's transcript, Codex's session index. Each is JSON lines a harness only appends to.
  */
 export interface SessionNameLines {

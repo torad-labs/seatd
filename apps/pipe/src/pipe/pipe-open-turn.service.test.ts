@@ -1,5 +1,4 @@
 import { expect, test } from "bun:test";
-import { pipeBindings } from "../composition/pipe-bindings.ts";
 import { createProgram, createSeat, settle } from "./_pipe-watch-seat.ts";
 import { createOpenTurnWatch } from "./pipe-open-turn.service.ts";
 import { createStdoutRelay } from "./pipe-stdout-relay.service.ts";
@@ -65,7 +64,6 @@ test("bounds draining an outgoing child whose stdout is held open by a lingering
     { onLine: (line: string): void => watch?.onChildLine(line) },
   );
   watch = createOpenTurnWatch(stdout, {
-    frames: pipeBindings.process.desktop.frames,
     uuid: () => "uuid-grandchild",
     drainGraceMs: SHORT_GRACE_MS,
   });

@@ -1,15 +1,7 @@
 import { expect, test } from "bun:test";
+import { okResult, onlyResponse, settled, untilUnread } from "./_connection-peer.ts";
 import { attachTokenFor } from "./_connection-world.ts";
-import {
-  connected,
-  hostPeer,
-  okResult,
-  onlyResponse,
-  settled,
-  startedWorld,
-  stringOf,
-  untilUnread,
-} from "./_daemon-server-world.ts";
+import { connected, hostPeer, startedWorld, stringOf } from "./_daemon-server-world.ts";
 
 // Terminal clients retain exact process identity and final output without owning lifecycle or PTY transport.
 test("spawn options retain final screen evidence and seatInfo reports the exited process", async () => {
@@ -81,7 +73,7 @@ test("an attach token cannot respawn but the host can replace the process with l
 /** How long the reviewed seat ran before the host respawned it. */
 const RESPAWN_AFTER_MS = 5000;
 
-// A seat whose program draws nothing is told apart by what it runs and who started it (19-contracts.md section 3.1).
+// A seat whose program draws nothing is told apart by what it runs and who started it.
 test("seatInfo and status say what a seat runs, where, which seat started it and since when, and a respawn changes them", async () => {
   const world = await startedWorld();
   try {

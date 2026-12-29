@@ -1,9 +1,16 @@
 import { afterAll, expect, test } from "bun:test";
-import { CARRIED_TEST_MS, listedNow, lose, lostWithCommand, TASK } from "./_acp-carried-rows-scene.ts";
+import { noteFiller, rowNumbered } from "./_acp-carried-fixtures.ts";
+import {
+  backgroundingOf,
+  CARRIED_TEST_MS,
+  listedNow,
+  lose,
+  lostWithCommand,
+  TASK,
+} from "./_acp-carried-rows-scene.ts";
 import { type End, endEach, endOwned } from "./_acp-owned-processes.ts";
 import { inReconnectScene, type ReconnectScene } from "./_acp-reconnect-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
-import { recordField, wireObject } from "./acp-json.policy.ts";
 
 /*
  * How the rows of one large folder are shown on the connection that opens after theirs was lost. They are read and
@@ -19,13 +26,8 @@ afterAll(endOwned);
 const MANY_ROWS = 700;
 /** The most rows that are read, and so drawn, before the event loop is let turn. */
 const AT_ONCE = 64;
-const ID_TAIL = 12;
+/** What the id of every one of them begins with (`rowNumbered`). */
 const FILLER = "acp-task-00000000-0000-4000-9000-";
-
-/** A row of a command no launch was witnessed for, as the session records one, by a number of its own. */
-function fillerRow(index: number): string {
-  return `${FILLER}${String(index).padStart(ID_TAIL, "0")}`;
-}
 
 /** How many of the folder's many rows Desktop was shown on the second connection so far. */
 function shownSoFar(scene: ReconnectScene): number {
@@ -65,33 +67,18 @@ test(
       try {
         const { old } = await lostWithCommand(scene, started);
         for (let index = 0; index < MANY_ROWS; index += 1) {
-          old.noteRow?.({
-            rowId: fillerRow(index),
-            toolUseId: `item-${index}`,
-            launchName: `item-${index}`,
-            launch: undefined,
-            taskType: "local_bash",
-            isBackgrounded: true,
-            description: "another command",
-          });
+          noteFiller(old, index);
         }
         await lose(scene, old);
         // The reading is held where it reads the last of the rows: what was read before it is drawn by then.
-        const last = scene.holdStateOf(fillerRow(MANY_ROWS - 1));
+        const last = scene.holdStateOf(rowNumbered(MANY_ROWS - 1));
 
         const shown = await shownEachTurn(scene, async () => {
           scene.say("second");
           await last.found;
           expect(shownSoFar(scene)).toBeGreaterThan(0);
           expect(shownSoFar(scene)).toBeLessThan(MANY_ROWS);
-          const asked = await scene.control(
-            "background-1",
-            wireObject([
-              ["subtype", "background_tasks"],
-              ["tool_use_id", TASK],
-            ]),
-          );
-          expect(recordField(recordField(asked, "response"), "response")).toEqual({ backgrounded: true });
+          expect(await backgroundingOf(scene, "background-1", TASK)).toEqual({ backgrounded: true });
           expect(shownSoFar(scene)).toBeLessThan(MANY_ROWS);
           last.release();
           await waitUntil(() => shownSoFar(scene) === MANY_ROWS, "every row shown");
@@ -99,8 +86,8 @@ test(
 
         expect(Math.max(...shown)).toBeLessThanOrEqual(AT_ONCE);
         const listed = listedNow(scene);
-        expect(listed).toContain(fillerRow(0));
-        expect(listed).toContain(fillerRow(MANY_ROWS - 1));
+        expect(listed).toContain(rowNumbered(0));
+        expect(listed).toContain(rowNumbered(MANY_ROWS - 1));
       } finally {
         endEach(started);
       }

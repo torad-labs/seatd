@@ -9,6 +9,7 @@ import {
   turnEndArb,
 } from "./_acp-ownership-model-arbs.ts";
 import { FIRST_STEP, LAST_STEP, LATER_STEP, type ModelOp, type Step } from "./_acp-ownership-model-ops.ts";
+import { backgrounded, LOSE, RESUMED, stopped } from "./_acp-ownership-sequences.ts";
 
 /*
  * How a run of the ownership model opens (`acp-ownership-model.service.integration.test.ts`). Any operation may come
@@ -28,17 +29,7 @@ function witness(step: Step, isStubborn = false): ModelOp {
   return { kind: "witness", call: "b", step, isStubborn };
 }
 
-function background(step: Step): ModelOp {
-  return { kind: "background", call: "b", step };
-}
-
-function stop(row: number): ModelOp {
-  return { kind: "stop", row };
-}
-
 const STEPS: readonly Step[] = [FIRST_STEP, LATER_STEP, LAST_STEP];
-const LOSE: ModelOp = { kind: "lose" };
-const RESUME: ModelOp = { kind: "restart", start: "resume" };
 /** The row of the call a run's first prompt is left open on. */
 const OPEN_ROW = 0;
 /** The task row of call `b`'s first use. */
@@ -66,7 +57,7 @@ const leftRunningArb: fc.Arbitrary<Ops> = fc
  * use's row is stopped. After Desktop's interrupt `agy` runs nothing until the next prompt.
  */
 const cutOffArb: fc.Arbitrary<Ops> = fc.tuple(turnEndArb, stepArb).map(([turnEnd, step]): Ops => {
-  const usedAgain: ModelOp[] = [witness(step), stop(OPEN_ROW)];
+  const usedAgain: ModelOp[] = [witness(step), stopped(OPEN_ROW)];
   if (turnEnd.by === "cancel") {
     return [turnEnd, { kind: "prompt" }, ...usedAgain];
   }
@@ -75,7 +66,7 @@ const cutOffArb: fc.Arbitrary<Ops> = fc.tuple(turnEndArb, stepArb).map(([turnEnd
 
 /** A command that runs on through the stop signal is stopped, and `agy` then answers its call as failed. */
 const stubbornFailedArb: fc.Arbitrary<Ops> = stepArb.map(
-  (step): Ops => [witness(step, true), stop(0), { kind: "fail", call: "b" }],
+  (step): Ops => [witness(step, true), stopped(0), { kind: "fail", call: "b" }],
 );
 
 /** The same command, carried: stopped once, its stop mark gone, and stopped again in the session resumed. */
@@ -84,19 +75,19 @@ const markGoneArb: fc.Arbitrary<Ops> = fc
   .map(
     ([step, how]): Ops => [
       witness(step, true),
-      background(step),
-      stop(TASK_ROW),
+      backgrounded("b", step),
+      stopped(TASK_ROW),
       LOSE,
       { kind: "damage", target: { record: "mark", shell: 0 }, how },
-      RESUME,
-      stop(TASK_ROW),
+      ...RESUMED,
+      stopped(TASK_ROW),
     ],
   );
 
 /** A turn ends over a running call, which `agy` answers late as left running. */
 const answeredLateArb: fc.Arbitrary<Ops> = fc
   .tuple(stepArb, turnEndArb)
-  .map(([step, turnEnd]): Ops => [witness(step), turnEnd, background(step)]);
+  .map(([step, turnEnd]): Ops => [witness(step), turnEnd, backgrounded("b", step)]);
 
 /** The same, with Desktop's next prompt and the id's next use running at its own step before the late answer. */
 const answeredAcrossArb: fc.Arbitrary<Ops> = fc
@@ -125,15 +116,15 @@ const rivalOwnerArb: fc.Arbitrary<Ops> = fc
   .map(
     (how): Ops => [
       witness(FIRST_STEP),
-      background(FIRST_STEP),
+      backgrounded("b", FIRST_STEP),
       LOSE,
       { kind: "reopen" },
       witness(FIRST_STEP),
       { kind: "duplicate", row: TASK_ROW, shell: 1 },
       LOSE,
       { kind: "damage", target: { record: "owner", folder: 1 }, how },
-      RESUME,
-      stop(TASK_ROW),
+      ...RESUMED,
+      stopped(TASK_ROW),
     ],
   );
 
@@ -141,7 +132,7 @@ const rivalOwnerArb: fc.Arbitrary<Ops> = fc
 const changedAmidArb: fc.Arbitrary<Ops> = fc
   .tuple(stepArb, amidArb, fc.boolean())
   .map(([step, amid, isExited]): Ops => {
-    const carried: ModelOp[] = [witness(step), background(step), LOSE];
+    const carried: ModelOp[] = [witness(step), backgrounded("b", step), LOSE];
     if (amid.at === "removal") {
       // A start of another session finds the folder, whose command has exited or not, and may sweep it.
       const exits: ModelOp[] = [];
@@ -150,7 +141,11 @@ const changedAmidArb: fc.Arbitrary<Ops> = fc
       }
       return [...carried, ...exits, { kind: "restart", start: "begin", amid: { ...amid, folder: 0 } }];
     }
-    return [...carried, { kind: "restart", start: "resume", amid: { ...amid, folder: 0 } }, stop(TASK_ROW)];
+    return [
+      ...carried,
+      { kind: "restart", start: "resume", amid: { ...amid, folder: 0 } },
+      stopped(TASK_ROW),
+    ];
   });
 
 /** The host says nothing readable of the launcher for a moment, or names another process in its place. */

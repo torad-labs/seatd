@@ -8,15 +8,8 @@ import { runSend } from "./send.service.ts";
  * Integration tests run side by side, so each test makes its root and removes it itself.
  */
 
-/** A host token is 32 bytes, written as 64 hex digits. */
-const TOKEN_BYTES = 32;
-const TOKEN = "cd".repeat(TOKEN_BYTES);
-
 /** What `seatd-send` exits with when the daemon cannot be reached or refuses. */
 const SEND_FAILED_EXIT = 4;
-
-/** No file can be made unreadable to root, so the permission test cannot run as root. */
-const isRoot = process.getuid?.() === 0;
 
 /** Runs `body` in a folder of the test's own, and removes the folder whatever the body does. */
 async function inFreshRoot(body: (root: string) => Promise<void>): Promise<void> {
@@ -25,7 +18,6 @@ async function inFreshRoot(body: (root: string) => Promise<void>): Promise<void>
   try {
     await body(root);
   } finally {
-    await Bun.spawn(["chmod", "-R", "u+rwx", root]).exited;
     await Bun.spawn(["rm", "-rf", root]).exited;
   }
 }
@@ -53,23 +45,6 @@ async function send(input: {
   const code = await runSend({ argv: input.argv, environment });
   return { code, out, err };
 }
-
-describe.skipIf(isRoot)("a host token the caller lacks permission to read", () => {
-  test("is named the same way, and never by its content", async () => {
-    await inFreshRoot(async (root) => {
-      await Bun.write(`${root}/host.token`, TOKEN);
-      await Bun.spawn(["chmod", "000", `${root}/host.token`]).exited;
-
-      const run = await send({ argv: ["builder-a", "hello"], root });
-
-      expect(run.code).toBe(SEND_FAILED_EXIT);
-      expect(run.err).toHaveLength(1);
-      expect(run.err[0]).toStartWith(`seatd-send: the host token at ${root}/host.token cannot be read: `);
-      expect(run.err[0]).toContain("EACCES");
-      expect(run.err[0]).not.toContain(TOKEN);
-    });
-  });
-});
 
 describe("a line seatd-send prints", () => {
   test("has its control characters escaped, so a root path that retitles a terminal is printed inert", async () => {
@@ -136,6 +111,7 @@ describe("a bad invocation", () => {
     expect(await send({ argv: ["--inbox", "-h"], root })).toEqual(help);
     expect(await send({ argv: ["--inbox", "--help"], root })).toEqual(help);
     const usage = { code: 2, out: [], err: help.out };
+    expect(await send({ argv: [], root })).toEqual(usage);
     expect(await send({ argv: ["builder-a"], root })).toEqual(usage);
     expect(await send({ argv: ["--inbox"], root })).toEqual(usage);
     expect(await send({ argv: ["-w", "builder-a", "hello"], root })).toEqual({

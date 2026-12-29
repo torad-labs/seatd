@@ -1,24 +1,21 @@
 import { ISOLATED_SEATS_CAPABILITY } from "./capabilities.ts";
 import { isJsonObjectValue, stringArrayField, stringRecordField } from "./field-readers.ts";
+import { seatReference } from "./fleet-fields.ts";
 import type { IsolatedLaunch, IsolationQuery } from "./isolation.types.ts";
-import { readIsolation } from "./isolation-summary.ts";
+import { ISOLATION_RESOURCE_ID, readIsolation } from "./isolation-summary.ts";
 import type { JsonObject, JsonValue } from "./json-value.types.ts";
 import { malformed, ok, type ParseResult } from "./protocol-result.ts";
 import { isIsolatedEnvKey } from "./seatd-environment.ts";
 import { parseSpawnOptions } from "./spawn-options.ts";
-import type { VerbShape as IsolationShape } from "./verb-set.types.ts";
 import type { VerbSpec } from "./verb-spec.ts";
 import { parseLabelValue } from "./verbs-spawn-labels.ts";
 
-const MAX_NAME = 64;
 const MAX_ARG = 32_768;
 const MAX_ARGS = 256;
 const MAX_TOTAL = 262_144;
-const BAD_NAME = /[:/\p{Cc}\p{Cs}]/u;
 const EPISODE = /^seat_[0-9]+$/u;
 const SURROGATE = /\p{Cs}/u;
 const PROFILE = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$/u;
-const RESOURCE = /^res_[a-f0-9]{32}$/u;
 const LAUNCH_KEYS = [
   "seat",
   "mode",
@@ -32,16 +29,9 @@ const LAUNCH_KEYS = [
   "label",
   "outputLog",
 ];
-function validSeat(name: unknown): name is string {
-  return (
-    typeof name === "string" &&
-    name.length > 0 &&
-    !BAD_NAME.test(name) &&
-    name !== "." &&
-    name !== ".." &&
-    !EPISODE.test(name) &&
-    new TextEncoder().encode(name).length <= MAX_NAME
-  );
+/** A seat's name as a caller may choose it: a `seat_<n>` id is the daemon's to give. */
+function validSeat(name: JsonValue | undefined): name is string {
+  return seatReference(name) && !EPISODE.test(name);
 }
 
 function withinGuestLimits(argv: readonly string[]): boolean {
@@ -158,7 +148,7 @@ function parseIsolationQuery(args: JsonObject = {}): ParseResult<IsolationQuery>
     if (validSeat(seat)) {
       return ok({ seat });
     }
-    if (typeof resourceId === "string" && RESOURCE.test(resourceId)) {
+    if (typeof resourceId === "string" && ISOLATION_RESOURCE_ID.test(resourceId)) {
       return ok({ resourceId });
     }
   }
@@ -167,9 +157,9 @@ function parseIsolationQuery(args: JsonObject = {}): ParseResult<IsolationQuery>
 
 declare module "./verb-set.types.ts" {
   interface VerbShapes {
-    readonly spawnIsolated: IsolationShape<IsolatedLaunch, JsonObject>;
-    readonly isolationStatus: IsolationShape<IsolationQuery, JsonObject>;
-    readonly isolationReconcile: IsolationShape<IsolationQuery, JsonObject>;
+    readonly spawnIsolated: VerbShape<IsolatedLaunch, JsonObject>;
+    readonly isolationStatus: VerbShape<IsolationQuery, JsonObject>;
+    readonly isolationReconcile: VerbShape<IsolationQuery, JsonObject>;
   }
 }
 
@@ -209,7 +199,7 @@ const hostOnly = {
 } as const;
 const ISOLATED_SPAWN: VerbSpec<IsolatedLaunch, JsonObject> = {
   ...hostOnly,
-  addedCapabilities: [{ capability: ISOLATED_SEATS_CAPABILITY, place: 47, optIn: undefined }],
+  addedCapabilities: [{ capability: ISOLATED_SEATS_CAPABILITY, place: 47 }],
   parseArguments: parseSpawnIsolated,
   readResult(result: JsonValue): ParseResult<JsonObject> {
     if (

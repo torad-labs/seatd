@@ -43,10 +43,10 @@ remains, return `done:false`, then call `loop` action `resume` with
 carries the handoff and the supervisor's result. While that supervisor is still
 at work, the reply names its receipt in `waiting_for`; resume again once the
 receipt is there. A final
-`done:true` with a channel still waits for that exact supervisor. Only a
-successful receipt with unchanged framing permits completion. Failure aborts
-without dispatching a second turn. For a panel
-or room, return its outer completion channel, not a phase. A snapshot reads the
+`done:true` with a channel still waits for that exact supervisor; `resume` ends
+the run once its receipt is there. Only a successful receipt with unchanged
+framing permits completion. Failure aborts without dispatching a second turn.
+For a panel or room, return its outer completion channel, not a phase. A snapshot reads the
 matching atomically published result. It never takes a channel signal away from
 a caller. A missing receipt leaves the run waiting until its deadline; it never
 causes a second launch.
@@ -106,8 +106,8 @@ bun tests/research_workflow_cutover.ts "$SEATD_BUILD_DIR" "$LEGACY_ARCHIVE"
 
 The rehearsal creates private HOME, seatd root, state and synthetic checkout.
 It drives the legacy step and outbox with a recording inbox, then exercises
-the registered MCP handlers, real CLI, daemons and managed Codex bridge with
-a local deterministic protocol peer, not a live model. It checks a rejected
+the registered MCP handlers, the real CLI and the daemon, answering each turn
+itself instead of a live model. It checks a rejected
 attempt to supply approval, replacement by apply and rollback at the framing gate,
 receipt delivery, replay, idempotent start, two distinct turns and retirement.
 Run again with `--failed-final` after the build directory instead of a legacy

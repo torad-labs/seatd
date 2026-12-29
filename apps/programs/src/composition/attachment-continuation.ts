@@ -1,7 +1,7 @@
 import { matchesShape } from "@seatd/program/schema-match";
 import type { Endpoints } from "../adapters/sqlite/endpoints.sqlite.ts";
 import type { Link, Links } from "../adapters/sqlite/links.sqlite.ts";
-import type { reactions } from "../adapters/sqlite/reactions.sqlite.ts";
+import type { ReactionStore } from "../adapters/sqlite/reactions.sqlite.ts";
 import type { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
 import { exportedFields } from "../run/child-result.policy.ts";
 import type { ChildResult } from "../run/child-result.types.ts";
@@ -12,7 +12,7 @@ interface Context {
   store: WorkflowStore;
   links: Links;
   rows: Endpoints;
-  journal: ReturnType<typeof reactions>;
+  journal: ReactionStore;
 }
 
 function isAttachmentSettled(ctx: Context, link: Link, result: ChildResult): boolean {

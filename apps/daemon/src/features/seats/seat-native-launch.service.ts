@@ -25,7 +25,7 @@ function withoutNames(
 
 /**
  * The arguments the process starts with: the spawn's, and for a harness that names its sessions by an argument the
- * seat's name, so the session is called what the seat is (docs/architecture.md section 3). A pipe seat's caller
+ * seat's name, so the session is called what the seat is. A pipe seat's caller
  * chose its program's arguments, so they are its own.
  */
 function launchArgsOf(

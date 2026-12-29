@@ -4,6 +4,7 @@ import {
   type AttachMintCommand,
   type AuthenticationFailure,
   createAccessService,
+  DEFAULT_ATTACH_TOKEN_LIMITS,
 } from "#features/access/access.service.ts";
 import type { MintedToken, MintRefusal } from "#features/access/attach-token.types.ts";
 import type { AuthorizationDecision, AuthorizationRequest } from "#features/access/authorization.types.ts";
@@ -49,7 +50,7 @@ export function createDaemonAccess(deps: DaemonAccessDeps): AccessService {
     journal,
     ids,
     clock,
-    limits: config.attachTokenLimits,
+    limits: DEFAULT_ATTACH_TOKEN_LIMITS,
     logger,
   });
 }
@@ -106,11 +107,6 @@ export function createServerAccess(access: AccessService, post: RevocationPost):
     identify: (token: string): SeatName | undefined => access.identify(token),
     mintAttachToken: (command: AttachMintCommand): Result<MintedToken, MintRefusal> =>
       access.mintAttachToken(command),
-    revokeSeat: (seat: SeatName): readonly Principal[] => {
-      const revoked = access.revokeSeat(seat);
-      post.deliver(revoked);
-      return revoked;
-    },
     releaseSession: (principal: Principal): void => access.releaseSession(principal),
     watchRevoked: (listener: RevokedListener): (() => void) => post.watch(listener),
   };

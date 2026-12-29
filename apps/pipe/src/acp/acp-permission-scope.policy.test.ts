@@ -1,11 +1,11 @@
 import { expect, test } from "bun:test";
+import { HOME, scopeOf } from "./_acp-permission-verdicts.ts";
 import type { JsonRecord } from "./acp.types.ts";
 import { type LaunchRules, START_SESSION } from "./acp-launch-rules.policy.ts";
 import type { PermissionRule } from "./acp-permission-rule.policy.ts";
 import {
   launchRulesOf,
   leftOutNoticeOf,
-  type PermissionScope,
   permissionScopeOf,
   permissionsReadOf,
 } from "./acp-permission-scope.policy.ts";
@@ -16,16 +16,7 @@ import {
  * about. Only a write with a kind the session does not know sets nothing.
  */
 
-const HOME = "/home/zq";
 const NOT_TEXT = 7;
-
-function readOf(permissions: JsonRecord): PermissionScope {
-  const scope = permissionScopeOf({ permissions }, HOME);
-  if (scope === undefined) {
-    throw new Error("the write was refused");
-  }
-  return scope;
-}
 
 function textsOf(rules: readonly PermissionRule[]): readonly string[] {
   return rules.map(({ text }) => text);
@@ -42,11 +33,11 @@ test("an allow rule or a folder that cannot be read is left out, and the rest of
     ["a relative folder grant", { additionalDirectories: ["work/other"] }],
     ["a folder grant that is not text", { additionalDirectories: [null] }],
   ] as const) {
-    const scope = readOf({ ...permissions, deny: ["WebFetch"] });
+    const scope = scopeOf({ ...permissions, deny: ["WebFetch"] });
     expect(scope, name).toMatchObject({ allow: [], ask: [], folders: [] });
     expect(textsOf(scope.deny), name).toEqual(["WebFetch"]);
   }
-  const mixed = readOf({ allow: ["Bash", "Task(x)", "Edit"], additionalDirectories: ["other", "/data"] });
+  const mixed = scopeOf({ allow: ["Bash", "Task(x)", "Edit"], additionalDirectories: ["other", "/data"] });
   expect(textsOf(mixed.allow)).toEqual(["Bash", "Edit"]);
   expect(mixed.folders).toEqual(["/data"]);
 });
@@ -64,13 +55,13 @@ test("a deny or an ask that cannot be read asks of every call it may be about, w
     [NOT_TEXT, "*"],
   ] as const) {
     for (const kind of ["deny", "ask"]) {
-      const scope = readOf({ allow: ["Bash"], [kind]: ["WebFetch", rule] });
+      const scope = scopeOf({ allow: ["Bash"], [kind]: ["WebFetch", rule] });
       expect(textsOf(scope.ask), `${kind} ${rule}`).toContain(asked);
       expect(textsOf(scope.deny), `${kind} ${rule}`).not.toContain(asked);
       expect(textsOf(scope.allow), `${kind} ${rule}`).toEqual(["Bash"]);
     }
   }
-  expect(textsOf(readOf({ deny: "Bash" }).ask)).toEqual(["*"]);
+  expect(textsOf(scopeOf({ deny: "Bash" }).ask)).toEqual(["*"]);
 });
 
 test("each rule not applied as written is reported, and the person reads what holds instead", () => {
@@ -102,11 +93,11 @@ test("a home path is read only where the home is known", () => {
     expect(scope?.folders).toEqual([]);
     expect(textsOf(scope?.ask ?? [])).toEqual(["Read"]);
   }
-  expect(readOf(permissions).folders).toEqual(["/home/zq/x"]);
+  expect(scopeOf(permissions).folders).toEqual(["/home/zq/x"]);
 });
 
 function launchOf(permissions: JsonRecord): LaunchRules {
-  return launchRulesOf(readOf(permissions));
+  return launchRulesOf(scopeOf(permissions));
 }
 
 test("a scope's launch rules: whether the launch tool, or its whole server, is asked or denied", () => {

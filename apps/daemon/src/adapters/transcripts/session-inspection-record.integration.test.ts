@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import type { SessionInspection } from "@seatd/protocol/verb-session-identity";
+import { seatNamed } from "#kernel/_seat-names.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import { hostObserver } from "./_process-scope-fixtures.ts";
 import {
@@ -9,7 +10,6 @@ import {
   claudeTranscriptPath,
   claudeTurns,
   layoutOf,
-  seatNamed,
   withAsyncHome,
   writeClaudeRecord,
   writeFile,

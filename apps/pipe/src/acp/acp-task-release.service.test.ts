@@ -128,7 +128,6 @@ test("Desktop is told work is in the background only when agy released it, and a
     reason: "no such task is running",
     hasTask: false,
   });
-  expect(scene.drawer.backgroundTasks("call-a")).toBe(false);
 
   // Nothing was drawn and no row was changed: the foreground call is still not listed.
   expect(scene.frames).toHaveLength(before);
@@ -138,7 +137,6 @@ test("Desktop is told work is in the background only when agy released it, and a
     "request=r2 task=call-b#1 kind=command owner=launch outcome=backgrounding_confirmed",
     "request=r3 task=- kind=- owner=- outcome=backgrounding_refused_not_released",
     "request=r4 task=- kind=- owner=- outcome=backgrounding_refused_no_task",
-    "request=- task=call-a#1 kind=command owner=launch outcome=backgrounding_refused_not_released",
   ]);
 });
 

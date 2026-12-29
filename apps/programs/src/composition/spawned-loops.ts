@@ -2,7 +2,7 @@ import type { ProgramPlan } from "@seatd/program/reactions";
 import { Batches } from "../adapters/sqlite/batches.sqlite.ts";
 import { Endpoints, type Lifetime } from "../adapters/sqlite/endpoints.sqlite.ts";
 import { Links } from "../adapters/sqlite/links.sqlite.ts";
-import { reactions } from "../adapters/sqlite/reactions.sqlite.ts";
+import { ReactionStore } from "../adapters/sqlite/reactions.sqlite.ts";
 import { type SpawnedLoopRecord, SpawnedLoopStore } from "../adapters/sqlite/spawned-loops.sqlite.ts";
 import type { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
 import { bareActionName } from "../run/endpoint-evidence.policy.ts";
@@ -15,6 +15,7 @@ import {
   executeSpawnLoopAction,
   executeSyncRunAction,
   type LoopActionExecutor,
+  startBackgroundLoop,
 } from "./spawned-loop-actions.ts";
 import {
   closeLoopSubtree,
@@ -42,7 +43,7 @@ class SpawnedLoops implements SubprogramRuntime {
   private readonly loops: SpawnedLoopStore;
   private readonly rows: Endpoints;
   private readonly batches: Batches;
-  private readonly journal: ReturnType<typeof reactions>;
+  private readonly journal: ReactionStore;
   private readonly managed: ReturnType<typeof runCoordinator>;
   private readonly groups: BatchRunner;
   private readonly signal: AbortSignal;
@@ -58,7 +59,7 @@ class SpawnedLoops implements SubprogramRuntime {
     this.loops = new SpawnedLoopStore(store);
     this.rows = new Endpoints(store);
     this.batches = new Batches(store);
-    this.journal = reactions(store);
+    this.journal = new ReactionStore(store);
     this.managed = options.managed;
     this.groups = options.groups;
     this.signal = options.signal;
@@ -147,15 +148,13 @@ class SpawnedLoops implements SubprogramRuntime {
     });
   }
 
-  async closeChildrenOf(
-    parentRun: string,
-    options: { readonly signal: AbortSignal; readonly closingRuns?: ReadonlySet<string> },
-  ): Promise<void> {
+  async closeChildrenOf(parentRun: string, { signal }: { readonly signal: AbortSignal }): Promise<void> {
     const directChildren = this.loops.childrenOf([parentRun]);
     if (directChildren.length === 0) {
       return;
     }
     const ctx = this.actionContext();
+    const closing = new Set([parentRun]);
     const allDescendants: SpawnedLoopRecord[] = [];
     const closeAt = async (index: number): Promise<void> => {
       const direct = directChildren[index];
@@ -164,18 +163,15 @@ class SpawnedLoops implements SubprogramRuntime {
       }
       allDescendants.push(...subtreeOf(ctx, direct.child, { shouldIncludeRoot: true }));
       await closeLoopSubtree(ctx, direct.child, {
-        signal: options.signal,
-        finalState: "cancelled",
+        signal,
         shouldIncludeRoot: true,
-        ...(options.closingRuns !== undefined && { extraClosingRuns: options.closingRuns }),
+        extraClosingRuns: closing,
       });
       return await closeAt(index + 1);
     };
     await closeAt(0);
-    const closingRuns = collectClosingRunIds(this.batches, allDescendants, {
-      ...(options.closingRuns !== undefined && { extra: options.closingRuns }),
-    });
-    await retireLoopServices(ctx, allDescendants, { signal: options.signal, closingRuns });
+    const closingRuns = collectClosingRunIds(this.batches, allDescendants, { extra: closing });
+    await retireLoopServices(ctx, allDescendants, { signal, closingRuns });
   }
 
   private settleLoopOnce(record: SpawnedLoopRecord, signal: AbortSignal): Promise<void> {
@@ -195,7 +191,6 @@ class SpawnedLoops implements SubprogramRuntime {
     if (this.loops.read(record.child)?.state === "running") {
       await closeLoopSubtree(ctx, record.child, {
         signal,
-        finalState: "cancelled",
         shouldIncludeRoot: false,
       });
       if (this.loops.read(record.child)?.state === "running") {
@@ -255,13 +250,7 @@ class SpawnedLoops implements SubprogramRuntime {
 
   private restoreBackgroundLoop(record: SpawnedLoopRecord): void {
     if (record.isBatch) {
-      const pending = this.groups.submit({ id: record.child, action: "reconcile" });
-      if (pending !== undefined) {
-        void pending.then(
-          () => this.finishNaturalLoop(record),
-          (error: unknown) => this.reportError(error),
-        );
-      }
+      startBackgroundLoop(this.actionContext(), record);
       return;
     }
     if (isRunSettledAndRetired(this.rows.read(record.child))) {
@@ -276,7 +265,6 @@ class SpawnedLoops implements SubprogramRuntime {
       if (parentRow?.settled === true || parentRow?.cancelled === true) {
         void closeLoopSubtree(ctx, record.child, {
           signal: this.signal,
-          finalState: "cancelled",
           shouldIncludeRoot: true,
           extraClosingRuns: new Set([record.parent]),
         }).catch((error: unknown) => this.reportError(error));

@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { Batches } from "../src/adapters/sqlite/batches.sqlite.ts";
 import { Endpoints } from "../src/adapters/sqlite/endpoints.sqlite.ts";
 import { Links } from "../src/adapters/sqlite/links.sqlite.ts";
-import { reactions } from "../src/adapters/sqlite/reactions.sqlite.ts";
+import { ReactionStore } from "../src/adapters/sqlite/reactions.sqlite.ts";
 import { ancestorCeilingOf } from "../src/adapters/sqlite/subprogram-schema.sqlite.ts";
 import { WorkflowStore } from "../src/adapters/sqlite/workflows.sqlite.ts";
 import { buildSubjectAndRaceParent, waitClosed, waitFor, writeRacePeer } from "./_organism-fixtures.ts";
@@ -93,7 +93,9 @@ test(
       if (!grandLink) {
         return;
       }
-      expect(ancestorCeilingOf(store.db, reactions(store), { run: slot.run })).toBe(outerLink.deadline);
+      expect(ancestorCeilingOf(store.db, new ReactionStore(store), { run: slot.run })).toBe(
+        outerLink.deadline,
+      );
       return grandLink.child;
     }, "grandchild link created");
 

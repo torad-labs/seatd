@@ -31,7 +31,7 @@ interface PipeLineFramerOptions {
   readonly descriptor: PipeStreamV2Descriptor;
   readonly timer: PipeFramerTimer;
   readonly maxFrameBytes?: number;
-  readonly quietFlushMs?: number;
+  readonly quietFlushMs: number;
   onFrame(body: PipeOutputFrameBody): void;
 }
 
@@ -109,18 +109,10 @@ class PipeLineFramer {
 
   constructor(options: PipeLineFramerOptions) {
     this.#isClosed = false;
-    const requestedMax = options.maxFrameBytes ?? MAX_PIPE_V2_OUTPUT_BYTES;
-    if (!Number.isSafeInteger(requestedMax) || requestedMax < 1 || requestedMax > MAX_PIPE_V2_OUTPUT_BYTES) {
-      throw new Error(`maxFrameBytes must be between 1 and ${MAX_PIPE_V2_OUTPUT_BYTES}`);
-    }
-    const requestedQuiet = options.quietFlushMs ?? DEFAULT_QUIET_FLUSH_MS;
-    if (!Number.isSafeInteger(requestedQuiet) || requestedQuiet < 0) {
-      throw new Error("quietFlushMs must be a non-negative integer");
-    }
     this.#descriptor = options.descriptor;
     this.#timer = options.timer;
-    this.#maxFrameBytes = requestedMax;
-    this.#quietFlushMs = requestedQuiet;
+    this.#maxFrameBytes = options.maxFrameBytes ?? MAX_PIPE_V2_OUTPUT_BYTES;
+    this.#quietFlushMs = options.quietFlushMs;
     this.#onFrame = options.onFrame;
   }
 
@@ -154,13 +146,6 @@ class PipeLineFramer {
     }
     this.flush();
     this.#isClosed = true;
-  }
-
-  /** Cancels any pending quiet timer without emitting buffered bytes. */
-  dispose(): void {
-    this.#isClosed = true;
-    this.#clearQuietTimer();
-    this.#pending = new Uint8Array(0);
   }
 
   #drainCompleteAndOversize(): void {
@@ -201,9 +186,7 @@ class PipeLineFramer {
   #armQuietTimer(): void {
     this.#cancelQuiet = this.#timer.after(this.#quietFlushMs, () => {
       this.#cancelQuiet = undefined;
-      if (!this.#isClosed) {
-        this.flush();
-      }
+      this.flush();
     });
   }
 

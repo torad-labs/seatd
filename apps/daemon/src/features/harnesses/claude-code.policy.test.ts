@@ -1,9 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import { CLAUDE_CODE_PROFILE } from "./claude-code.policy.ts";
+import { builtInProfileOf } from "./configured-profile.policy.ts";
 
 const PIN = "00000000-0000-4000-8000-000000000001";
 
-const sessions: typeof CLAUDE_CODE_PROFILE.sessions = CLAUDE_CODE_PROFILE.sessions;
+const { sessions } = builtInProfileOf("claude");
 
 describe("a fresh start pins a claude seat only without an operator's session choice", () => {
   test("a prompt that mentions resume is not a flag, and the resulting pin is read back", () => {

@@ -2,13 +2,15 @@ import { expect, test } from "bun:test";
 import { err as errOf, ok, type Result } from "@seatd/protocol/protocol-result";
 import type { ObservedExit } from "@seatd/protocol/verb-kill-episode";
 import type { SeatRow } from "@seatd/protocol/verb-results-roster";
+import { isJsonRecord, stringField } from "../acp/acp-json.policy.ts";
+import type { JsonRecord } from "../acp/acp-json.types.ts";
 import {
   createFakeSeatClient,
   makeRow,
   parseEmittedFrames,
   stopTaskLine,
 } from "./_pipe-child-seat-fixtures.ts";
-import { CHILD_TASK_PREFIX, isPlainRecord, stringProperty } from "./pipe-child-seats.policy.ts";
+import { CHILD_TASK_PREFIX } from "./pipe-child-seats.policy.ts";
 import { createChildSeatWatcher } from "./pipe-child-seats.service.ts";
 import { createStdoutRelay, type StdoutRelay } from "./pipe-stdout-relay.service.ts";
 
@@ -32,19 +34,17 @@ function recordingRelay(
   const emitted: string[] = [];
   let pending = replies;
   const acknowledgment = Promise.withResolvers<void>();
-  const stdout = createStdoutRelay(
-    (bytes: Uint8Array): void => {
-      const chunk = decoder.decode(bytes);
-      emitted.push(chunk);
-      if (chunk.includes("control_response")) {
-        pending -= 1;
-        if (pending === 0) {
-          acknowledgment.resolve();
-        }
+  const relay = createStdoutRelay((bytes: Uint8Array): void => {
+    const chunk = decoder.decode(bytes);
+    emitted.push(chunk);
+    if (chunk.includes("control_response")) {
+      pending -= 1;
+      if (pending === 0) {
+        acknowledgment.resolve();
       }
-    },
-    { initialSessionId: sessionId },
-  );
+    }
+  });
+  const stdout = { ...relay, sessionId: (): string => sessionId };
   return { stdout, emitted, acknowledged: acknowledgment.promise };
 }
 
@@ -133,21 +133,18 @@ function responsesOf(frames: readonly Record<string, unknown>[]): readonly unkno
   return frames
     .filter((frame) => frame.type === "control_response")
     .map((frame) => frame.response)
-    .filter(isPlainRecord)
+    .filter(isJsonRecord)
     .map((reply) => [reply.request_id, reply.subtype]);
 }
 
-function taskEvents(
-  frames: readonly Record<string, unknown>[],
-  seat: string,
-): readonly (string | undefined)[] {
+function taskEvents(frames: readonly JsonRecord[], seat: string): readonly (string | undefined)[] {
   return frames
     .filter((frame) => frame.task_id === `seatd:${seat}`)
     .map((frame) => {
       if (frame.subtype === "task_notification") {
-        return stringProperty(frame, "status");
+        return stringField(frame, "status");
       }
-      return stringProperty(frame, "subtype");
+      return stringField(frame, "subtype");
     });
 }
 
@@ -175,12 +172,12 @@ test("a stale child task cannot stop the next episode under its name, or an unbo
   const frames: string[] = [];
   const watcher = createChildSeatWatcher({
     source: { parentSeat: "parent", isDone: false, client: () => createFakeSeatClient(() => rows, killed) },
-    stdout: createStdoutRelay(
-      (bytes: Uint8Array) => {
+    stdout: {
+      ...createStdoutRelay((bytes: Uint8Array): void => {
         frames.push(decoder.decode(bytes));
-      },
-      { initialSessionId: "session" },
-    ),
+      }),
+      sessionId: (): string => "session",
+    },
     pollMs: LONG_POLL_MS,
   });
   try {

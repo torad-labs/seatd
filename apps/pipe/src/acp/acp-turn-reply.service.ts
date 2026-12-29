@@ -1,4 +1,4 @@
-import type { JsonRecord, WakeupTranscriptStep } from "./acp.types.ts";
+import type { JsonRecord, PlannerStep } from "./acp.types.ts";
 import { recordField, stringField } from "./acp-json.policy.ts";
 import type { LiveSession } from "./acp-open.service.ts";
 import { noteStepUsage } from "./acp-session-context.service.ts";
@@ -6,7 +6,6 @@ import { writeSessionCursor } from "./acp-session-cursor.service.ts";
 import { timerOf } from "./acp-timer.service.ts";
 import { discardUserTurnAttempt } from "./acp-turn-discard.service.ts";
 import {
-  endTurnAtReply,
   endTurnAtSettledReply,
   isDriverCaughtUp,
   isReplyReadyToEnd,
@@ -81,7 +80,7 @@ function flushPendingReply(state: WakeupState): void {
     return;
   }
   state.isPendingReplyUnflushed = false;
-  live.drawer.flushOpenMessage("pause_turn");
+  live.drawer.flushOpenMessage();
   writeSessionCursor(state.session, live);
 }
 
@@ -110,7 +109,7 @@ function settlePendingReply(state: WakeupState): void {
   endTurnAtSettledReply(state.session);
 }
 
-function scheduleReplySettle(state: WakeupState, _live: LiveSession): void {
+function scheduleReplySettle(state: WakeupState): void {
   state.replySettleTimer?.();
   const delayMs = state.session.deps.replySettleMs ?? DEFAULT_REPLY_SETTLE_MS;
   state.replySettleTimer = timerOf(state.session.deps).after(delayMs, (): void => {
@@ -138,12 +137,11 @@ function isReplyDueNow(state: WakeupState): boolean {
 
 /** A driver line after the reply puts its end off by the settle wait, once in all: it may tell of before the reply. */
 function delayPendingReply(state: WakeupState): void {
-  const { live } = state.session;
-  if (state.replySettleTimer === undefined || state.isReplyDelayed || live === undefined) {
+  if (state.replySettleTimer === undefined || state.isReplyDelayed) {
     return;
   }
   state.isReplyDelayed = true;
-  scheduleReplySettle(state, live);
+  scheduleReplySettle(state);
 }
 
 /** Ends the Desktop turn immediately if a reply step already arrived and the last foreground tool or read just settled. */
@@ -155,12 +153,8 @@ function finishPendingReplyIfReady(state: WakeupState): void {
     settlePendingReply(state);
     return;
   }
-  if (
-    isReplyReadyToEnd(state.session) &&
-    state.replySettleTimer === undefined &&
-    state.session.live !== undefined
-  ) {
-    scheduleReplySettle(state, state.session.live);
+  if (isReplyReadyToEnd(state.session) && state.replySettleTimer === undefined) {
+    scheduleReplySettle(state);
   }
 }
 
@@ -236,19 +230,16 @@ function holdPendingReply(
     state.isPendingReplyUnflushed = reply.hasTextOutput;
   } else {
     // Mid-turn reply that cannot end the turn yet: flush and persist immediately with nonterminal `pause_turn`.
-    live.drawer.flushOpenMessage("pause_turn");
+    live.drawer.flushOpenMessage();
     if (reply.hasTextOutput) {
       writeSessionCursor(state.session, live);
     }
   }
-  scheduleReplySettle(state, live);
+  scheduleReplySettle(state);
 }
 
 /** A planner step of the running user turn: with no tool calls, the reply is flushed and may end the turn. */
-function flushUserTurnPlannerStep(
-  state: WakeupState,
-  step: Extract<WakeupTranscriptStep, { readonly kind: "planner" }>,
-): void {
+function flushUserTurnPlannerStep(state: WakeupState, step: PlannerStep): void {
   const { live } = state.session;
   if (live === undefined) {
     return;
@@ -262,7 +253,7 @@ function flushUserTurnPlannerStep(
     clearReplySettleTimer(state);
     const drawn = continuedTurnText(state);
     // Mid-turn flush: `pause_turn` closes the block without flipping Desktop's renderer to `endTurnSeen`.
-    live.drawer.flushOpenMessage("pause_turn");
+    live.drawer.flushOpenMessage();
     persistFlushedTurn(state, live);
     discardUserTurnAttempt(state, drawn, step);
     return;
@@ -289,11 +280,6 @@ function flushUserTurnPlannerStep(
   const drawn = continuedTurnText(state);
   const hasTextOutput = state.hasUserTurnTextOutput;
   state.hasUserTurnTextOutput = false;
-  if (isReplyTheTurnsEnd(state.session)) {
-    drawReplyTail(state, live, { content: step.content, drawn, stepIndex: step.stepIndex });
-    endTurnAtReply(state.session);
-    return;
-  }
   holdPendingReply(state, live, {
     content: step.content,
     drawn,
@@ -304,7 +290,6 @@ function flushUserTurnPlannerStep(
 
 export {
   cancelPendingReply,
-  DEFAULT_REPLY_SETTLE_MS,
   drawReplyTail,
   finishPendingReplyIfReady,
   flushUserTurnPlannerStep,

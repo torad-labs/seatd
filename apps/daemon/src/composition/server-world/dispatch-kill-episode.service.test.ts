@@ -2,16 +2,16 @@ import { expect, test } from "bun:test";
 import type { JsonObject } from "@seatd/protocol/json-value.types";
 import { readListResult } from "@seatd/protocol/verb-results-roster";
 import type { VerbName } from "@seatd/protocol/verb-set.types";
-import { okResult, onlyResponse, type Peer, untilUnread } from "./_connection-peer.ts";
-import { liveSeat, seatNamed, startedWorld, tokenPeer } from "./_connection-world.ts";
+import { seatNamed } from "#kernel/_seat-names.ts";
+import { type Peer, replyTo } from "./_connection-peer.ts";
+import { liveSeat, startedWorld, tokenPeer } from "./_connection-world.ts";
 import { attached, harness, refusalOf } from "./_dispatch-world.ts";
 
 const SIGKILL_NUMBER = 9;
 
-async function reply(peer: Peer, verb: VerbName, args?: JsonObject): Promise<JsonObject> {
+function reply(peer: Peer, verb: VerbName, args?: JsonObject): Promise<JsonObject> {
   peer.verb(verb, args);
-  await untilUnread(peer, 1);
-  return okResult(onlyResponse(peer.messages()));
+  return replyTo(peer);
 }
 
 test("a parent stops its disposable child by the listed episode after rename, never its replacement", async () => {

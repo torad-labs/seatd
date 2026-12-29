@@ -1,23 +1,15 @@
 import { expect, test } from "bun:test";
 import { described, openedOver, outsideMenu, realOf } from "./_acp-skill-index-scene.ts";
-import {
-  catalogIn,
-  INDEX_HEADER,
-  inTempRoot,
-  link,
-  makeDirs,
-  workIn,
-  writeSkill,
-} from "./_acp-skills-fixture.ts";
+import { catalogIn, inTempRoot, link, makeDirs, workIn, writeSkill } from "./_acp-skills-fixture.ts";
+import { INDEX_HEADER } from "./_acp-skills-scene.ts";
 
 /*
- * What a project's skill or command sends when its document or folder is not in the project, the decision of
- * November 27: the person keeps every entry in Desktop's menu, and the one thing they cannot see for themselves —
- * where the link lands — is said where they decide. The document and base directory are not sent, and `agy` is
- * told only that it was not, never where it is, since naming it would aim the model's own read at the target the
- * index refuses to name. A skill installed where the person's own folders point at is already one of theirs and is
- * reached by none of this. The boundary that keeps a project's link out of the index is in
- * `acp-session-skill-boundary.service.integration.test.ts`.
+ * What a project's skill or command sends when its document or folder is not in the project: the person keeps every
+ * entry in Desktop's menu, and the one thing they cannot see for themselves — where the link lands — is said where
+ * they decide. The document and base directory are not sent, and `agy` is told only that it was not, never where it
+ * is, since naming it would aim the model's own read at the target the index refuses to name. A skill installed where
+ * the person's own folders point at is already one of theirs and is reached by none of this. The boundary that keeps a
+ * project's link out of the index is in `acp-session-skill-boundary.service.integration.test.ts`.
  */
 
 test("a project whose every skill is a relative link to a folder of its own keeps them all, indexed and sent", async () => {

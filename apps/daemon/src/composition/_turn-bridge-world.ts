@@ -1,9 +1,9 @@
+import { createManualClock } from "@seatd/host/manual-clock.memory";
 import { createDaemonServerMemory } from "#features/daemon/daemon-server.memory.ts";
 import type { HarnessProfile } from "#features/harnesses/harness.types.ts";
 import { buildHarnessCatalog } from "#features/harnesses/harness-catalog.policy.ts";
 import type { TurnEntry, TurnEntryAnswer } from "#features/messaging/turn-entry.port.ts";
 import type { SubmitLimits } from "#features/submit/submit.types.ts";
-import { createManualClock } from "#kernel/manual-clock.memory.ts";
 import { createSeatInputGate, type SeatInputGate } from "#kernel/seat-input-gate.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import { harnessOfSeat } from "./fleet-bridges.ts";
@@ -17,8 +17,7 @@ const START_MS = 1_795_125_845_000;
 const MAX_SEATS = 8;
 const WAIT_MS = 2000;
 const POLL_MS = 5;
-const MAX_ATTEMPTS = 3;
-const LIMITS: SubmitLimits = { maxAttempts: MAX_ATTEMPTS, waitMs: WAIT_MS, pollMs: POLL_MS };
+const LIMITS: SubmitLimits = { waitMs: WAIT_MS, pollMs: POLL_MS };
 
 interface BridgeWorld {
   readonly features: MemoryFeatures;
@@ -35,7 +34,7 @@ async function bridgeWorld(
   options: { readonly hasInputBox?: boolean; readonly sessionName?: string } = {},
 ): Promise<BridgeWorld> {
   const features = createMemoryFeatures({
-    clock: createManualClock({ startMs: START_MS }),
+    clock: createManualClock(START_MS),
     maxSeats: MAX_SEATS,
   });
   await features.runDaemon(createDaemonServerMemory());

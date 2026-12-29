@@ -2,7 +2,7 @@ import type { Capability, Exit, ExtensionPort, Source } from "./program.types.ts
 import { possibleFromIntent, withExpiryRoutes } from "./program-checks.policy.ts";
 import { isRecord, json } from "./schema.policy.ts";
 import {
-  SUBPROGRAM_ADAPTER,
+  isSubprogramCapability,
   SUBPROGRAM_OPERATIONS,
   type SubprogramOperations,
 } from "./subprogram-binding.policy.ts";
@@ -31,25 +31,17 @@ function referencedRuleActions(source: Source): Set<string> {
   return used;
 }
 
-function isSubprogramCapability(cap: Capability): boolean {
-  return cap.kind === "pipe-tool" && cap.endpoint.catalog.adapter === SUBPROGRAM_ADAPTER;
-}
+const operationsByName: ReadonlyMap<string, SubprogramOperations[keyof SubprogramOperations]> = new Map(
+  Object.entries(SUBPROGRAM_OPERATIONS),
+);
 
 function isSubprogramReferenced(
   capId: string,
   usedActions: ReadonlySet<string>,
   subprogramCount: number,
 ): boolean {
-  const hasQualified =
-    usedActions.has(`${capId}.run`) ||
-    usedActions.has(`${capId}.spawnLoop`) ||
-    usedActions.has(`${capId}.cancelLoop`);
-  if (hasQualified) {
-    return true;
-  }
-  return (
-    subprogramCount === 1 &&
-    (usedActions.has("run") || usedActions.has("spawnLoop") || usedActions.has("cancelLoop"))
+  return [...operationsByName.keys()].some(
+    (name) => usedActions.has(`${capId}.${name}`) || (subprogramCount === 1 && usedActions.has(name)),
   );
 }
 
@@ -95,19 +87,6 @@ function inheritedExtension(
   return { ...grant.child.extension, ports: activePorts };
 }
 
-function subprogramOpOf(name: string): SubprogramOperations[keyof SubprogramOperations] | undefined {
-  if (name === "run") {
-    return SUBPROGRAM_OPERATIONS.run;
-  }
-  if (name === "spawnLoop") {
-    return SUBPROGRAM_OPERATIONS.spawnLoop;
-  }
-  if (name === "cancelLoop") {
-    return SUBPROGRAM_OPERATIONS.cancelLoop;
-  }
-  return undefined;
-}
-
 function subprogramEffectFor(
   actionName: string,
   activeCaps: readonly Capability[] | undefined,
@@ -116,13 +95,13 @@ function subprogramEffectFor(
   const dot = actionName.indexOf(".");
   if (dot > 0) {
     const capId = actionName.slice(0, dot);
-    const op = subprogramOpOf(actionName.slice(dot + 1));
+    const op = operationsByName.get(actionName.slice(dot + 1));
     if (op !== undefined && subCaps.some((cap) => cap.id === capId)) {
       return { cap: capId, input: op.input, outcomes: op.outcomes };
     }
   }
   const [sole] = subCaps;
-  const bareOp = subprogramOpOf(actionName);
+  const bareOp = operationsByName.get(actionName);
   if (subCaps.length === 1 && sole !== undefined && bareOp !== undefined) {
     return { cap: sole.id, input: bareOp.input, outcomes: bareOp.outcomes };
   }

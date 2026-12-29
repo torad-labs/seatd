@@ -163,11 +163,4 @@ function buildTerminalTool(
 }
 
 export type { TerminalToolInvocation };
-export {
-  buildLogOutput,
-  buildSignalChannel,
-  buildSpawn,
-  buildTerminalTool,
-  buildWaitFor,
-  isTerminalToolName,
-};
+export { buildTerminalTool, isTerminalToolName };

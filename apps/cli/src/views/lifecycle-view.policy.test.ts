@@ -1,12 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import type { StartResult } from "@seatd/protocol/verb-results-lifecycle";
 import { startedWire, stoppedWire } from "../cli/wire-json.policy.ts";
-import type { Look } from "../style/look.policy.ts";
+import { PLAIN_LOOK } from "../style/_plain-look.ts";
 import { plainText } from "../style/paint.policy.ts";
 import type { Block } from "../style/rich-line.types.ts";
 import { startedBlock, stoppedBlock } from "./lifecycle-view.policy.ts";
 
-const PLAIN: Look = { isColor: false, isAscii: false, width: undefined, isLive: false };
 const SEAT_TOKEN = "this-seat-token-must-never-be-printed";
 /** What the daemon reports a probe counted, as a bare number the line must print as it came. */
 const PROBE_COUNT = 3;
@@ -27,7 +26,7 @@ const started: StartResult = {
 test("stop reports an already stopped seat as a success, with killed false on the wire", () => {
   const stopped = { isKilled: true };
   const idle = { isKilled: false };
-  const command = { seat: "b", look: PLAIN };
+  const command = { seat: "b", look: PLAIN_LOOK };
   expect(textOf(stoppedBlock({ ...command, result: stopped }))).toEqual(["✓ stopped b"]);
   expect(textOf(stoppedBlock({ ...command, result: idle }))).toEqual(["✓ b is not running"]);
   expect(stoppedWire(stopped)).toEqual({ killed: true });
@@ -42,7 +41,7 @@ describe("a seat spawned from its declaration", () => {
       ["__proto__", "p"],
     ];
     const result = { ...started, extensionFields, warnings: ["note"] };
-    expect(textOf(startedBlock({ verb: "started", result, look: PLAIN }))).toEqual([
+    expect(textOf(startedBlock({ verb: "started", result, look: PLAIN_LOOK }))).toEqual([
       "✓ started b",
       "  pid        9",
       '  lane       {"id":2}',
@@ -61,7 +60,7 @@ describe("a seat spawned from its declaration", () => {
       startedBlock({
         verb: "restarted",
         result: { ...started, isWakeSent: false, warnings: ["session id ignored"] },
-        look: PLAIN,
+        look: PLAIN_LOOK,
       }),
     );
     expect(restarted).toEqual([

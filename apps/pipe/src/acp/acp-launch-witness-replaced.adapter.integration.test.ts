@@ -2,7 +2,8 @@ import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import { testsOn } from "@seatd/host/_platform-tests";
 import { agysIn, type FakeAgy, layFakeAgy, messagesGivenIn } from "./_acp-fake-agy-control.adapter.ts";
 import { type End, endEach, endOwned, ownChild, ownFolder, waitFor } from "./_acp-owned-processes.ts";
-import { REPOSITORY } from "./_acp-product-build.adapter.ts";
+import { GEMINI_MODEL, HARNESS_MAP } from "./_acp-product-argv.ts";
+import { builtInto } from "./_acp-product-build.adapter.ts";
 import type { JsonRecord } from "./acp.types.ts";
 import {
   arrayField,
@@ -26,11 +27,8 @@ import {
 const NAME_LENGTH = 8;
 const TEST_TIMEOUT_MS = 60_000;
 const BUILD_TIMEOUT_MS = 120_000;
-const BUILD_SCRIPT = `${REPOSITORY}scripts/build.ts`;
-const HARNESS_MAP = `${REPOSITORY}fixtures/splice-harness-map/desktop-harnesses.v1.json`;
 const HOST_SESSION_VARIABLE = "CLAUDE_CODE_HOST_SESSION_ID";
 const HOST_SESSION = "local_2c9c7404-6835-4311-8fff-b11ab2550f7c";
-const GEMINI_MODEL = "claude-antigravity--gem-4-neon";
 const SYSTEM_PATH = "/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin";
 const REQUEST_ID = "request_id";
 const ARRIVAL_TICKS_PATTERN = /^v1 \d+ ticks \d+\n$/u;
@@ -56,64 +54,27 @@ const INSTALL_FORMS: readonly InstallForm[] = [
   { form: "slim", replacedName: "seatd-pipe", isSymlink: false },
 ];
 
-function requireOk(exitCode: number, message: string): void {
-  if (exitCode !== 0) {
-    throw new Error(message);
-  }
-}
-
-function chmodExecutable(path: string): void {
-  requireOk(Bun.spawnSync(["chmod", "0755", path]).exitCode, `chmod failed for ${path}`);
-}
-
 function readlinkOf(path: string): string {
   return Bun.spawnSync(["readlink", path], { stdout: "pipe", stderr: "pipe" }).stdout.toString().trim();
 }
 
-async function buildMulticallSeatd(buildRoot: string): Promise<void> {
-  const built = Bun.spawn([process.execPath, BUILD_SCRIPT, "--out", `${buildRoot}/out`, "seatd"], {
-    cwd: "/",
-    env: Bun.env,
-    stdout: "pipe",
-    stderr: "pipe",
-  });
-  const [out, err, code] = await Promise.all([
-    new Response(built.stdout).text(),
-    new Response(built.stderr).text(),
-    built.exited,
-  ]);
-  requireOk(code, `building seatd failed (${code}):\n${out}\n${err}`);
-}
-
 async function prepareScene(root: string, builtSeatd: string, form: InstallForm): Promise<ScenePaths> {
-  const dirs = ["install", "bin", "home", "run", "config", "state", "tmp", "project", "out"];
-  requireOk(
-    Bun.spawnSync(["mkdir", "-p", "-m", "700", ...dirs.map((d) => `${root}/${d}`)]).exitCode,
-    `could not create test directories under ${root}`,
-  );
+  const names = ["install", "bin", "home", "run", "config", "state", "tmp", "project", "out"];
+  // Bun's own `mkdir` takes no mode.
+  await Bun.$`/bin/mkdir -p -m 700 ${names.map((name) => `${root}/${name}`)}`.quiet();
   const installedTarget = `${root}/install/${form.replacedName}`;
-  requireOk(
-    Bun.spawnSync(["cp", builtSeatd, installedTarget]).exitCode,
-    `could not copy ${builtSeatd} to ${installedTarget}`,
-  );
-  chmodExecutable(installedTarget);
+  await Bun.$`cp ${builtSeatd} ${installedTarget}`.quiet();
   if (form.isSymlink) {
-    requireOk(
-      Bun.spawnSync(["ln", "-s", "seatd", `${root}/install/seatd-pipe`]).exitCode,
-      "could not symlink seatd-pipe -> seatd",
-    );
+    await Bun.$`ln -s seatd ${root}/install/seatd-pipe`.quiet();
   }
+  const claude = `${root}/bin/claude`;
   const claudeStarted = `${root}/out/claude-started`;
-  await Bun.write(`${root}/bin/claude`, `#!/bin/sh\necho started > '${claudeStarted}'\ncat >/dev/null\n`);
-  chmodExecutable(`${root}/bin/claude`);
+  await Bun.write(claude, `#!/bin/sh\necho started > '${claudeStarted}'\ncat >/dev/null\n`);
   await layFakeAgy(root, {});
   // Stage a fresh copy (new inode) of the compiled binary to simulate a real atomic rename-over upgrade.
   const replacementStaging = `${root}/install/.${form.replacedName}.new`;
-  requireOk(
-    Bun.spawnSync(["cp", builtSeatd, replacementStaging]).exitCode,
-    `could not stage replacement ${replacementStaging}`,
-  );
-  chmodExecutable(replacementStaging);
+  await Bun.$`cp ${builtSeatd} ${replacementStaging}`.quiet();
+  await Bun.$`chmod 0755 ${installedTarget} ${claude} ${replacementStaging}`.quiet();
   return { root, installedTarget, replacementStaging, claudeStarted };
 }
 
@@ -225,10 +186,7 @@ async function runReplacedCase(builtSeatd: string, form: InstallForm): Promise<R
     const stdoutText = new Response(launcher.stdout).text();
     const stderrText = new Response(launcher.stderr).text();
     await waitFor(async () => await Bun.file(paths.claudeStarted).exists(), "native claude started", isOver);
-    requireOk(
-      Bun.spawnSync(["mv", "-f", paths.replacementStaging, paths.installedTarget]).exitCode,
-      `could not replace ${paths.installedTarget}`,
-    );
+    await Bun.$`mv -f ${paths.replacementStaging} ${paths.installedTarget}`.quiet();
     const launcherExeAfterReplace = readlinkOf(`/proc/${launcher.pid}/exe`);
     const message = { role: "user", content: "Run it." };
     launcher.stdin.write(lineOf("initialize"));
@@ -259,10 +217,10 @@ async function runReplacedCase(builtSeatd: string, form: InstallForm): Promise<R
 function registerLinuxTests(): void {
   setDefaultTimeout(TEST_TIMEOUT_MS);
   const buildRoot = `/tmp/seatd-pipe-replaced-build-${crypto.randomUUID()}`;
-  const builtSeatd = `${buildRoot}/out/seatd`;
+  let builtSeatd = "";
 
   beforeAll(async () => {
-    await buildMulticallSeatd(buildRoot);
+    builtSeatd = await builtInto(buildRoot, "seatd", Bun.env);
   }, BUILD_TIMEOUT_MS);
 
   afterAll(async () => {

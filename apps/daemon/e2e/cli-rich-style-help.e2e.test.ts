@@ -1,14 +1,6 @@
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "@seatd/host/_seated-tests";
-import {
-  cliOn,
-  envOf,
-  hasEscape,
-  hasSgr,
-  linesOf,
-  type RichWorld,
-  stripEscapes,
-  widestCells,
-} from "./_rich-cli.ts";
+import { envOf } from "../../cli/src/style/_env-of.ts";
+import { cliOn, hasEscape, hasSgr, linesOf, type RichWorld, widestCells } from "./_rich-cli.ts";
 import { makeFolders, newScratchFolder, removeFolder } from "./_scratch-folder.ts";
 
 /*
@@ -50,7 +42,7 @@ afterAll(async () => {
 
 /** The characters past ASCII a run drew, each once. */
 function glyphsIn(text: string): string {
-  return [...new Set([...stripEscapes(text)].filter((ch) => (ch.codePointAt(0) ?? 0) >= FIRST_NON_ASCII))]
+  return [...new Set([...Bun.stripANSI(text)].filter((ch) => (ch.codePointAt(0) ?? 0) >= FIRST_NON_ASCII))]
     .sort()
     .join("");
 }
@@ -106,7 +98,7 @@ describe("seatd help lists the commands", () => {
 describe("seatd help options shows the general options", () => {
   test("in a panel, every line of it as wide as the frame", async () => {
     const options = (await world.pipe(["help", "options"])).out;
-    const all = linesOf(stripEscapes(options));
+    const all = linesOf(Bun.stripANSI(options));
     const top = all.findIndex((line) => line.startsWith("╭─ Options for every command"));
     const bottom = all.findIndex((line, index) => index > top && line.startsWith("╰"));
     expect(top).toBeGreaterThan(0);
@@ -118,13 +110,13 @@ describe("seatd help options shows the general options", () => {
     }
     expect(new Set(all.slice(top, bottom + 1).map((line) => Bun.stringWidth(line))).size).toBe(1);
     const termed = await world.pty(["help", "options"], { cols: GRID.unbounded });
-    expect(stripEscapes(termed.out)).toBe(options);
+    expect(Bun.stripANSI(termed.out)).toBe(options);
   });
 
   test("and help <command> shows that command alone, its own words, and the pointer in place of the panel", async () => {
     const run = await world.pipe(["help", "group-status"]);
     expect(run.code).toBe(EXIT.ok);
-    const text = stripEscapes(run.out);
+    const text = Bun.stripANSI(run.out);
     expect(text).toStartWith("usage: seatd group-status <group>\n");
     expect(text).toContain("memory, CPU time, tasks and caps");
     expect(text).toContain("Examples");
@@ -139,7 +131,7 @@ describe("seatd help workspace shows the workspace actions as every command's he
   test("its actions aligned, the options panel, colored on a terminal, and the same from workspace --help", async () => {
     const run = await world.pipe(["help", "workspace"]);
     expect(run.code).toBe(EXIT.ok);
-    const lines = linesOf(stripEscapes(run.out));
+    const lines = linesOf(Bun.stripANSI(run.out));
     expect(lines[0]).toBe("usage: seatd workspace <action> [arguments]");
     const columns = ["show", "pane-split", "layout-restore"].map((action) => {
       const line = lines.find((candidate) => candidate.startsWith(`  ${action} `)) ?? "";
@@ -166,13 +158,13 @@ describe("seatd help fits where it is drawn", () => {
     const piped = await world.pipe(["-h"], { env: envOf(`COLUMNS=${GRID.pipe}`) });
     expect(piped.code).toBe(EXIT.ok);
     expect(widestCells(piped.out)).toBeLessThanOrEqual(GRID.pipe);
-    const words = (text: string): string => stripEscapes(text).split(WORD_GAP).join(" ");
+    const words = (text: string): string => Bun.stripANSI(text).split(WORD_GAP).join(" ");
     const unbounded = await world.pipe(["help"]);
     expect(unbounded.code).toBe(EXIT.ok);
     expect(words(piped.out)).toBe(words(unbounded.out));
     expect(words(termed.out)).toBe(words(unbounded.out));
     const whole = await world.pipe(["help", "declare"]);
-    expect(stripEscapes(whole.out)).toContain("[--env KEY=VALUE]... [-- <extra args...>]");
+    expect(Bun.stripANSI(whole.out)).toContain("[--env KEY=VALUE]... [-- <extra args...>]");
     expect(widestCells(whole.out)).toBeGreaterThan(UNCUT_HELP_CELLS);
   });
 

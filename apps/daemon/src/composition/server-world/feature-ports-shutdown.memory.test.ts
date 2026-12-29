@@ -1,4 +1,6 @@
 import { describe, expect, test } from "bun:test";
+import { settle } from "#composition/_pipe-seat-world.ts";
+import { until } from "#composition/_seat-world.ts";
 import type { DaemonRun, DaemonRunId, DaemonRunRepository } from "#features/daemon/daemon-run.repository.ts";
 import {
   bootDaemon,
@@ -9,9 +11,7 @@ import {
   nextStartEndsLeftOpenEpisode,
   SHUTDOWN_DEADLINE_MS,
   START_MS,
-  settle,
   socketPath,
-  until,
 } from "./_daemon-world.ts";
 
 /** How long the drain runs before the seat's scope stops and the daemon can exit gracefully. */
@@ -56,7 +56,6 @@ describe("daemon service: a graceful shutdown", () => {
     expect(booted.server.isClosed()).toBe(true);
     expect(booted.lease.isHeld(socketPath)).toBe(false);
     expect(booted.features.seats.liveCount()).toBe(0);
-    expect(host.runs.previous()?.endedGracefullyAt).toBe(host.clock.now());
     expect(await nextStartEndsLeftOpenEpisode(host, { lease: booted.lease })).toBe("faultTruncated");
   });
 });

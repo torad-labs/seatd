@@ -1,41 +1,21 @@
 import { expect, test } from "bun:test";
 import { controlLine, findControlReply } from "./_acp-fake.ts";
-import { askOf } from "./_acp-fake-connection.ts";
 import {
   type ApprovalWorld,
+  askAcpStart,
   completeMcp,
   INPUT,
   openWorld,
   reply,
   requests,
-  SERVER,
 } from "./_acp-start-approval.ts";
+import { resultsIn } from "./_acp-stop-frames.ts";
 import { waitUntil } from "./_acp-wait.ts";
-import type { JsonRecord } from "./acp.types.ts";
-import { wireObject } from "./acp-json.policy.ts";
 
 /*
  * A one-time approval `agy` obtained for a start-session call belongs to the turn it was asked in. A call `agy` never
  * made then cannot spend it later: a later turn's identical call asks Desktop again.
  */
-
-function askAgy(world: ApprovalWorld): void {
-  world.agy.emit(
-    askOf({
-      toolCallId: "start-place",
-      name: "call_mcp_tool",
-      rawInput: wireObject([
-        ["ServerName", SERVER],
-        ["ToolName", "start_session"],
-        ["Arguments", INPUT],
-      ]),
-    }),
-  );
-}
-
-function resultsIn(emitted: readonly JsonRecord[]): number {
-  return emitted.filter((line) => line.type === "result").length;
-}
 
 /** Lets the pending call finish whichever way it went, so a wrong path cannot hold the fixture open. */
 function release(world: ApprovalWorld, cardsBefore: number): void {
@@ -50,7 +30,7 @@ function release(world: ApprovalWorld, cardsBefore: number): void {
 test("an approval granted in one turn cannot run the same launch in a later turn", async () => {
   const world = await openWorld();
   try {
-    askAgy(world);
+    askAcpStart(world);
     await waitUntil(() => requests(world.emitted, "can_use_tool").length === 1);
     world.stdin.push(
       reply(requests(world.emitted, "can_use_tool")[0], { behavior: "allow", updatedInput: INPUT }),
@@ -81,7 +61,7 @@ test("an approval granted in one turn cannot run the same launch in a later turn
 test("a repeated Desktop allow answers agy's permission request once", async () => {
   const world = await openWorld();
   try {
-    askAgy(world);
+    askAcpStart(world);
     await waitUntil(() => requests(world.emitted, "can_use_tool").length === 1);
     const [card] = requests(world.emitted, "can_use_tool");
     world.stdin.push(reply(card, { behavior: "deny", message: "No" }));

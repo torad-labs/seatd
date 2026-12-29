@@ -1,9 +1,9 @@
 import type { ProcessStart, StartForm } from "./process-start.ts";
 
 /*
- * What the operating system says about a process (.dev/plans/macos-support, milestone 02): the primitive reads, one
- * contract for every platform, with the algorithms that walk processes written once above it. Each platform's
- * adapter is in its own folder; the contract's suite is process-facts.contract.ts.
+ * What the operating system says about a process: the primitive reads, one contract for every platform, with the
+ * algorithms that walk processes written once above it. Each platform's adapter is in its own folder; the contract's
+ * suite is process-facts.contract.ts.
  */
 
 /** A read never guesses. `absent`: no such live process. `unreadable`: it may exist, and the host did not answer. */
@@ -11,6 +11,11 @@ export type Read<Value> =
   | { readonly kind: "known"; readonly value: Value }
   | { readonly kind: "absent" }
   | { readonly kind: "unreadable"; readonly reason: string };
+
+/** A read the host did not answer, and why. */
+export function unreadable(reason: string): Read<never> {
+  return { kind: "unreadable", reason };
+}
 
 /**
  * `blocked` is a wait no signal interrupts, usually disk. A dead or zombie process is `absent`, not a state, and so is

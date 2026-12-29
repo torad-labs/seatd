@@ -197,4 +197,4 @@ function compileProfile(value: unknown): CompiledProfile {
 }
 
 export type { Match };
-export { compileProfile };
+export { compileProfile, fieldOf };

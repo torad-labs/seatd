@@ -15,8 +15,8 @@ import { MESSAGE_ID } from "./_stand-in-messaging-daemon.ts";
 
 /**
  * The messaging commands against a daemon newer than this build, one that answers with a state, a last check or
- * a refusal code no build here knows, and a field it does not read (19-contracts.md section 3.3). Each command
- * prints the value as unknown, never fails on it, and exits as it would for the nearest case it does know.
+ * a refusal code no build here knows, and a field it does not read. Each command prints the value as unknown,
+ * never fails on it, and exits as it would for the nearest case it does know.
  */
 
 /** What `sendMessage` exits with when the message was accepted, and what `deliveryStatus` exits with when it read a row. */

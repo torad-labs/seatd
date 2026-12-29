@@ -1,7 +1,7 @@
+import { messageOf } from "@seatd/protocol/thrown-error";
 import type { JsonRecord } from "../acp/acp.types.ts";
 import { controlError, controlOk } from "../acp/acp-control-frames.policy.ts";
 import { foldersAppliedReplyOf, unsupportedReplyOf } from "../acp/acp-desktop-commands.policy.ts";
-import { describeError } from "../acp/acp-error.policy.ts";
 import { flagWriteOf } from "../acp/acp-flag-settings.policy.ts";
 import { recordField, stringField, wireObject } from "../acp/acp-json.policy.ts";
 import { warningFrame } from "../acp/acp-notifications.policy.ts";
@@ -39,7 +39,7 @@ function setCodexCwd(state: CodexState, { requestId, request }: CodexAsked): voi
     try {
       state.deps.moveSession(state.live?.sessionId ?? state.resumeSessionId ?? state.earlySessionId, folder);
     } catch (error: unknown) {
-      state.deps.writeLine(controlError(requestId, `set_cwd: ${describeError(error)}`));
+      state.deps.writeLine(controlError(requestId, `set_cwd: ${messageOf(error)}`));
       return;
     }
   }

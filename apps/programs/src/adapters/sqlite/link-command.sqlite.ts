@@ -26,8 +26,4 @@ function fingerprint({ port, trigger, revision, child, batch, subject }: LinkCom
   );
 }
 
-function named(key: string): boolean {
-  return typeof key === "string" && key.trim().length > 0 && !key.includes("\0");
-}
-
-export { fingerprint, type LinkCommand, named };
+export { fingerprint, type LinkCommand };

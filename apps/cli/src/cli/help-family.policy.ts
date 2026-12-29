@@ -28,10 +28,5 @@ const HELP_FAMILIES: Readonly<Record<HelpFamilyName, HelpFamily>> = {
   workflow: { usage: WORKFLOW_USAGE_LINE, actions: WORKFLOW_ACTIONS, notes: WORKFLOW_NOTES },
 };
 
-/** The family's help as the table holds it. */
-function helpFamilyOf(family: HelpFamilyName): HelpFamily {
-  return HELP_FAMILIES[family];
-}
-
 export type { HelpFamilyName };
-export { HELP_FAMILY_NAMES, helpFamilyOf };
+export { HELP_FAMILIES, HELP_FAMILY_NAMES };

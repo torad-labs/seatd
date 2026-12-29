@@ -38,8 +38,8 @@ export function isSeatAuthorityKey(key: string): boolean {
  * The environment a stored declaration may hold: every variable but seatd's authority, and only keys that name one
  * variable. An entry's name ends at its first `=`, so a key `TORAD_ATTACH_TOKEN=x` is that token's entry, and an empty
  * key names none; the spawn drops both. The declaration store applies this to every row it writes, whatever path
- * wrote it, and to the rows an earlier daemon left when it opens them, so no row holds the authority of whoever
- * declared it. Undefined stays undefined: a row with no environment of its own starts from the daemon's.
+ * wrote it, so no row holds the authority of whoever declared it. Undefined stays undefined: a row with no
+ * environment of its own starts from the daemon's.
  */
 export function storableLaunchEnv(
   env: Readonly<Record<string, string>> | undefined,

@@ -16,7 +16,7 @@ import {
 import { examplesOf, quickStartExamples } from "./help-examples.policy.ts";
 import { exitCodesOf } from "./help-exit-codes.policy.ts";
 import { type HelpFlag, helpFlagsOf, helpOperandsOf } from "./help-flags.policy.ts";
-import { requestExampleOf } from "./help-requests.policy.ts";
+import { REQUEST_EXAMPLES } from "./help-requests.policy.ts";
 import type { HelpPage } from "./help-topic.policy.ts";
 import {
   closingLines,
@@ -36,7 +36,6 @@ import { HELP_GROUPS, PROGRAM_SYNOPSIS, usageLineOf } from "./usage.policy.ts";
 
 const INDENT = "  ";
 
-/** One topic of the summary: its canonical name in the group's column, its one line beside it. */
 const PROGRAM_TOPICS = [
   ["run", "start a command, program.ts or plan.json"],
   ["build", "compile a program and write its plan and route map"],
@@ -56,6 +55,7 @@ const PROGRAM_TOPICS = [
 ] as const;
 const PROGRAM_WIDTH = Math.max(...PROGRAM_TOPICS.map(([name]) => Bun.stringWidth(name)));
 
+/** One topic of the summary: its canonical name in the group's column, its one line beside it. */
 function topicLines(input: {
   readonly name: string;
   readonly summary: string;
@@ -72,8 +72,8 @@ function topicLines(input: {
 }
 
 /**
- * The summary a bare `seatd` prints: what it is, a first shell seat in four lines, every command
- * once under a heading for its task, the sibling binaries, and where to read more.
+ * The summary a bare `seatd` prints: what it is, a first shell seat in four lines, the commands used
+ * most under a heading for their task, the sibling binaries, and where to read more.
  */
 function summaryBlock(look: Look): Block {
   const primary = new Set([
@@ -156,7 +156,7 @@ function noteLines(command: CommandName, look: Look): Block {
 
 /** For a command that reads JSON on stdin, a minimal request.json it accepts; nothing for any other. */
 function requestLines(command: CommandName): Block {
-  const request = requestExampleOf(command);
+  const request = REQUEST_EXAMPLES[command];
   if (request === undefined) {
     return [];
   }

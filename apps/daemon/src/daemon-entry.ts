@@ -2,6 +2,7 @@ import { socketPathBytesOf } from "@seatd/host/host-platform";
 import { createProcessSignals } from "@seatd/host/posix/process-signals.adapter";
 import { isVersionAsked, starterMismatch, versionText } from "@seatd/protocol/build-identity";
 import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
+import { messageOf } from "@seatd/protocol/thrown-error";
 import { findLegacyProof } from "#adapters/host-files/root-folder.adapter.ts";
 import { findUserRuntimeDir } from "#adapters/host-files/user-runtime-dir.adapter.ts";
 import {
@@ -15,13 +16,6 @@ import { finishDaemon } from "#composition/daemon-finish.ts";
 import { createDaemonRoot, type DaemonRootParts } from "#composition/daemon-root.ts";
 import { DAEMON_BUILD } from "#composition/own-build.ts";
 import { platformHost, seatReaderHost } from "#composition/platform.ts";
-
-function messageOf(error: unknown): string {
-  if (error instanceof Error) {
-    return error.message;
-  }
-  return String(error);
-}
 
 /** The edges a caller may give in place of the daemon's own, as the root takes them: all but the host the entry reads. */
 type EntryParts = Omit<DaemonRootParts, "host">;

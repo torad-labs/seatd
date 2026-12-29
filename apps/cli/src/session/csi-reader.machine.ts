@@ -5,6 +5,7 @@ import {
   isCsiAbort,
   isCsiFinal,
   isCsiParameter,
+  MAX_CSI_LENGTH,
   PRIVATE_MARKER,
 } from "./terminal-units.policy.ts";
 
@@ -36,35 +37,17 @@ function retryOf(unit: string): string | undefined {
   return undefined;
 }
 
-/** A dropped sequence's step. */
-function droppedStep(step: Omit<Extract<CsiStep, { readonly kind: "dropped" }>, "kind">): CsiStep {
-  return { kind: "dropped", ...step };
-}
-
 /**
  * One CSI being read, from its introducer (`ESC [` or C1 CSI) to its final byte. It keeps parameters and a leading
- * private marker; past `maxLength` units, or at an intermediate or a second marker, it is not a visual sequence and
- * is dropped, the rest of it skipped up to its final byte so no tail of it prints as text. A finished or dropped
- * sequence stays in the buffer until the sanitizer has reported it and calls `clear`, so a report that renders again
- * sees the sequence as it stood.
+ * private marker; past `MAX_CSI_LENGTH` units, or at an intermediate or a second marker, it is not a visual sequence
+ * and is dropped, the rest of it skipped up to its final byte so no tail of it prints as text.
  */
 class CsiReader {
-  private readonly maxLength: number;
-  private sequence: string;
-
-  constructor(maxLength: number) {
-    this.maxLength = maxLength;
-    this.sequence = "";
-  }
+  private sequence = "";
 
   /** Starts reading a CSI opened by `introducer`. */
   begin(introducer: string): void {
     this.sequence = introducer;
-  }
-
-  /** Forgets the sequence being read. */
-  clear(): void {
-    this.sequence = "";
   }
 
   read(unit: string): CsiStep {
@@ -73,17 +56,17 @@ class CsiReader {
     }
     if (isCsiParameter(unit) || (unit === PRIVATE_MARKER && this.isAtStart())) {
       this.sequence += unit;
-      if (this.sequence.length > this.maxLength) {
+      if (this.sequence.length > MAX_CSI_LENGTH) {
         // Too long to be a visual sequence. Its remaining digits and final byte are dropped, not printed.
-        return droppedStep({ length: this.sequence.length, next: "discard", retry: undefined });
+        return { kind: "dropped", length: this.sequence.length, next: "discard", retry: undefined };
       }
       return READING;
     }
     if (isCsiAbort(unit)) {
-      return droppedStep({ length: this.sequence.length + 1, next: "text", retry: retryOf(unit) });
+      return { kind: "dropped", length: this.sequence.length + 1, next: "text", retry: retryOf(unit) };
     }
     // Another private marker, or an intermediate: the sequence is not a visual one, so the rest of it is skipped.
-    return droppedStep({ length: this.sequence.length + 1, next: "discard", retry: undefined });
+    return { kind: "dropped", length: this.sequence.length + 1, next: "discard", retry: undefined };
   }
 
   /** True while nothing but the introducer has arrived, the one place a private marker stands. */
@@ -97,13 +80,7 @@ class CsiReader {
  * abort that opens a sequence of its own ended it.
  */
 function skipCsiRest(unit: string): { readonly isOver: boolean; readonly retry: string | undefined } {
-  if (isCsiFinal(unit)) {
-    return { isOver: true, retry: undefined };
-  }
-  if (isCsiAbort(unit)) {
-    return { isOver: true, retry: retryOf(unit) };
-  }
-  return { isOver: false, retry: undefined };
+  return { isOver: isCsiFinal(unit) || isCsiAbort(unit), retry: retryOf(unit) };
 }
 
 export type { CsiStep };

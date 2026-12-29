@@ -8,8 +8,7 @@ import { TerminalTurns } from "#adapters/transcripts/terminal-turn.adapter.ts";
 import { exchangeAction } from "#adapters/unix-socket/managed-action.adapter.ts";
 import { createRecoveryRetry } from "#features/daemon/recovery-retry.service.ts";
 import { failureKindOf, stampMessage } from "#features/messaging/delivery.policy.ts";
-import type { ManagedMessage } from "#features/messaging/messaging-verbs.handler.ts";
-import { sizeRefusalOf } from "#features/messaging/messaging-verbs.handler.ts";
+import { type ManagedMessage, sizeRefusalOf } from "#features/messaging/messaging-verbs.handler.ts";
 import { judgeProvider } from "#features/seats/provider-trust.policy.ts";
 import type { EpisodeId } from "#kernel/episode-id.ts";
 import type { FeatureServices } from "#server/feature-ports.port.ts";
@@ -139,7 +138,7 @@ function managedBridge(
         logger: base.logger,
         ids: base.ids,
         launchers: base.storage.launchers,
-        facts: base.processFacts,
+        facts: base.host.facts,
         scopes: options.containment.scopes,
         membership: options.containment.membership,
         exchange,
@@ -174,7 +173,7 @@ export function supervisionOf(
   const { episodes } = base.storage;
   const openAtStart = new Set<EpisodeId>();
   if (hasLedger && base.holding !== undefined) {
-    for (const episode of episodes.listOpen()) {
+    for (const episode of episodes.listOpenEpisodes()) {
       openAtStart.add(episode.id);
     }
   }

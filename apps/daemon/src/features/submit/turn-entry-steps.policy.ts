@@ -1,4 +1,5 @@
-import { INPUT_UNAVAILABLE, PASTE_END_MARKER } from "./input-line.policy.ts";
+import { squeezed } from "#kernel/input-box.ts";
+import { ENTER, INPUT_UNAVAILABLE, PASTE_END_MARKER, PASTE_START_MARKER } from "./input-line.policy.ts";
 import { hasEchoed } from "./paste-echo.policy.ts";
 import type { InputLine, SubmitLimits } from "./submit.types.ts";
 import type {
@@ -11,10 +12,7 @@ import type {
   TurnEntryState,
   TurnEntryTransition,
 } from "./turn-entry.types.ts";
-import { squeezed } from "./turn-pieces.policy.ts";
 
-const PASTE_START_MARKER = "\u001b[200~";
-const ENTER = "\r";
 /** DEL, what Backspace sends: it erases one character before the cursor, and nothing in an empty box. */
 const DELETE = "\u007f";
 const VISIBLE = /\S/u;
@@ -92,12 +90,12 @@ function pause(view: Exclude<EntryView, "clear">, typedPieces: number): TurnEntr
 
 /** One DEL per UTF-16 unit of `text`, which erases it from the box and does nothing in an empty one. */
 function erase(
-  to: { readonly text: string; readonly limits: SubmitLimits },
-  context: { readonly after: AfterErase; readonly presses: number },
+  held: { readonly text: string; readonly limits: SubmitLimits },
+  after: AfterErase,
 ): TurnEntryTransition {
   return {
-    state: { kind: "erasing", limits: to.limits, after: context.after, presses: context.presses },
-    effects: [{ kind: "sendKeys", keys: DELETE.repeat(to.text.length) }],
+    state: { kind: "erasing", limits: held.limits, after },
+    effects: [{ kind: "sendKeys", keys: DELETE.repeat(held.text.length) }],
   };
 }
 
@@ -125,7 +123,7 @@ function paste(
  */
 function pressEnter(request: TurnEnterRequest): TurnEntryTransition {
   return {
-    state: { kind: "entering", request, presses: 1 },
+    state: { kind: "entering", request },
     effects: [{ kind: "enterStarts" }, { kind: "sendKeys", keys: ENTER }],
   };
 }

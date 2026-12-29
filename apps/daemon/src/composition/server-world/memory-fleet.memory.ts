@@ -38,8 +38,8 @@ interface MemoryFleetOptions {
 }
 
 /**
- * Declarations start a seat through the root's seat control bridge, over the machine's files. The
- * running sessions are the transcript lookup's answer, which the world keeps as a double.
+ * Declarations start a seat through the root's seat control bridge. The running sessions are the transcript lookup's
+ * answer, which the world keeps as a double, and no process outside the world holds a session.
  */
 function createMemoryDeclarations(
   doubles: MemoryDoubles,
@@ -52,12 +52,12 @@ function createMemoryDeclarations(
     seats: createSeatControlBridge({
       seats: core.seats,
       config: { harnesses, trustSettings: doubles.trustSettings, seatEnv: doubles.seatEnv },
-      files: doubles.executables,
     }),
     clock: doubles.clock,
     ids: doubles.ids,
     runningSessions: doubles.runningSessions,
     harnesses: declaredHarnessesOf(harnesses),
+    sessionRegistry: { holderOf: (): undefined => undefined },
     logger: doubles.logger,
     nameMaxBytes,
   });

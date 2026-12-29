@@ -1,6 +1,7 @@
 import {
   type Fields,
   isFields,
+  mergeFields,
   optional,
   readFields,
   readName,
@@ -21,7 +22,6 @@ import { readSessionRegistry } from "./configured-session-registry.policy.ts";
 import { readTranscripts } from "./configured-transcript-layout.policy.ts";
 import defaults from "./default-profiles.json" with { type: "json" };
 import type { ExecutableRule, HarnessProfile, LaunchedCommand, TranscriptLayout } from "./harness.types.ts";
-import { workDirOfLaunch } from "./harness-launch.policy.ts";
 import { type PipeSection, readPipeSections } from "./pipe-inbox.policy.ts";
 import { PROFILE_KEYS } from "./profile-keys.policy.ts";
 import { profileWarnings } from "./profile-warnings.policy.ts";
@@ -154,7 +154,7 @@ function profileFromDefinition(raw: unknown, overrides?: Fields): Result<Harness
   if (!directoryRules.ok) {
     return directoryRules;
   }
-  let workDirOf: HarnessProfile["workDirOf"] = workDirOfLaunch;
+  let workDirOf: HarnessProfile["workDirOf"] = (launch: LaunchedCommand): string => launch.workDir;
   const rules = directoryRules.value;
   if (rules !== undefined) {
     workDirOf = (launch: LaunchedCommand): string | undefined => workDirFromRules(launch, rules);
@@ -185,20 +185,6 @@ function profileLabel(raw: unknown, index: number): string {
     provider = ` (${raw.provider})`;
   }
   return `profile ${index + 1}${provider}`;
-}
-
-function mergeProfileFields(base: Fields, patch: Fields): Fields {
-  const merged: Record<string, unknown> = { ...base };
-  for (const [key, value] of Object.entries(patch)) {
-    if (key !== "__proto__" && key !== "constructor" && key !== "prototype") {
-      const before = merged[key];
-      merged[key] = value;
-      if (isFields(value) && isFields(before)) {
-        merged[key] = mergeProfileFields(before, value);
-      }
-    }
-  }
-  return merged;
 }
 
 function executableName(raw: unknown): string | undefined {
@@ -236,7 +222,7 @@ function profileOverDefaults(raw: unknown, known: readonly Fields[]): Result<Har
   const before = defaultDefinitionOf(raw, known);
   let definition = raw;
   if (before !== undefined) {
-    definition = mergeProfileFields(before, raw);
+    definition = mergeFields(before, raw);
   }
   return profileFromDefinition(definition, raw);
 }
@@ -250,7 +236,7 @@ function parseConfiguredProfiles(
   try {
     parsed = JSON.parse(json);
   } catch (parseError) {
-    return err(`is not JSON: ${messageOf(parseError, "unreadable")}`);
+    return err(`is not JSON: ${messageOf(parseError)}`);
   }
   if (!Array.isArray(parsed)) {
     return err("must be a JSON list of profiles");
@@ -258,9 +244,7 @@ function parseConfiguredProfiles(
   const profiles: HarnessProfile[] = [];
   const known: Fields[] = [...defaults];
   for (const profile of base) {
-    if (profile.definition !== undefined) {
-      known.push(profile.definition);
-    }
+    known.push(profile.definition);
   }
   for (const [index, raw] of parsed.entries()) {
     const profile = profileOverDefaults(raw, known);
@@ -268,9 +252,7 @@ function parseConfiguredProfiles(
       return err(`${profileLabel(raw, index)}: ${profile.error}`);
     }
     profiles.push(profile.value);
-    if (profile.value.definition !== undefined) {
-      known.push(profile.value.definition);
-    }
+    known.push(profile.value.definition);
   }
   return ok(profiles);
 }
@@ -285,4 +267,4 @@ function builtInProfileOf(provider: string): HarnessProfile {
   return profile.value;
 }
 
-export { builtInProfileOf, mergeProfileFields, parseConfiguredProfiles, profileFromDefinition };
+export { builtInProfileOf, parseConfiguredProfiles, profileFromDefinition };

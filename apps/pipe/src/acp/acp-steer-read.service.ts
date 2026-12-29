@@ -1,5 +1,5 @@
+import { messageOf } from "@seatd/protocol/thrown-error";
 import type { AgentAnswer } from "./acp.types.ts";
-import { describeError } from "./acp-error.policy.ts";
 import { answerSpent, isGivenBackHere, noteGivenBack, settleUnread } from "./acp-give-back.service.ts";
 import { isInboxEntry } from "./acp-inbox-cancel.service.ts";
 import { withdrawReadSteer } from "./acp-inbox-steer.service.ts";
@@ -7,7 +7,7 @@ import type { LiveSession } from "./acp-open.service.ts";
 import { markPeerRead } from "./acp-peer-marks.service.ts";
 import { isAwaitingRead } from "./acp-prompt-reads.policy.ts";
 import { isHeldMessage, requeueUntaken } from "./acp-requeue.service.ts";
-import { takeQueuedWhere } from "./acp-scheduler.service.ts";
+import { removeQueuedWhere } from "./acp-scheduler.service.ts";
 import type { AcpSessionState, QueuedAction } from "./acp-session-mcp.service.ts";
 import { notePromptAnswer } from "./acp-turn-end.service.ts";
 import { showSteered } from "./acp-turn-prompt.service.ts";
@@ -53,7 +53,7 @@ import type { ActivePrompt, InboxPrompt, QueuedUserAction, TurnSteerState } from
 function watchFinish(state: AcpSessionState, prompt: ActivePrompt): void {
   void prompt.answer.then(
     (answer: AgentAnswer): void => notePromptAnswer(state.steer, prompt, answer),
-    (error: unknown): void => state.deps.log(`seatd-pipe: a prompt's answer failed: ${describeError(error)}`),
+    (error: unknown): void => state.deps.log(`seatd-pipe: a prompt's answer failed: ${messageOf(error)}`),
   );
 }
 
@@ -244,7 +244,7 @@ function takeHeldBehind(
     return [];
   }
   const isJoining = (action: QueuedAction): boolean => isHeldMessage(action) && action.stopsFor?.work !== own;
-  return takeQueuedWhere(state, isJoining).filter(isHeldMessage).map(asJoined);
+  return removeQueuedWhere(state, isJoining).filter(isHeldMessage).map(asJoined);
 }
 
 /**

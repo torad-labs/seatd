@@ -2,8 +2,8 @@ import { expect, test } from "bun:test";
 import type { SeatRow } from "@seatd/protocol/verb-results-roster";
 import { seatRow } from "../roster/_seat-row.ts";
 import type { PlacedSeat } from "../roster/roster-groups.policy.ts";
+import { PLAIN_LOOK } from "../style/_plain-look.ts";
 import { tableLines } from "../style/blocks.policy.ts";
-import { PLAIN_LOOK } from "../style/look.policy.ts";
 import { plainText } from "../style/paint.policy.ts";
 import { NO_SAMPLES } from "../top/top-samples.policy.ts";
 import { seatCells } from "../top/top-seat-line.policy.ts";
@@ -33,7 +33,6 @@ test("list and top agree on assessed activity and fall back to the legacy word o
     frame: {
       at: 0,
       seats: SEATS,
-      usageReply: undefined,
       usage: undefined,
       records: undefined,
       groups: new Map(),

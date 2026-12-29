@@ -25,10 +25,6 @@ const SLEEP_MS = 20;
 const READ_STEP = 7;
 const LONG_BRIEF_SENTENCES = 400;
 
-async function removeTempDir(dir: string): Promise<void> {
-  await Bun.$`rm -rf ${dir}`.quiet();
-}
-
 test("tails newly appended wakeup lines after resumeFromEnd and skips lines written before it", async () => {
   const root = `/tmp/seatd-wakeup-watch-${crypto.randomUUID()}`;
   const sessionId = "conv-wakeup-1";
@@ -67,7 +63,7 @@ test("tails newly appended wakeup lines after resumeFromEnd and skips lines writ
     expect(steps[1]).toMatchObject({ kind: "planner", content: "Background job done!" });
   } finally {
     watcher.stop();
-    await removeTempDir(root);
+    await Bun.$`rm -rf ${root}`.quiet();
   }
 });
 
@@ -92,7 +88,7 @@ test("attaches watcher cleanly when transcript directory appears after initial r
     expect(steps[0]).toMatchObject({ kind: "planner", content: "Created late" });
   } finally {
     watcher.stop();
-    await removeTempDir(root);
+    await Bun.$`rm -rf ${root}`.quiet();
   }
 });
 
@@ -137,7 +133,7 @@ test("a read agy writes is delivered by a look that passes over the turn's own r
     expect(steps).toEqual([{ kind: "user_input", stepIndex: READ_STEP, content, isTruncated: false }]);
   } finally {
     watcher.stop();
-    await removeTempDir(root);
+    await Bun.$`rm -rf ${root}`.quiet();
   }
 });
 
@@ -186,7 +182,7 @@ test("pollNow flushes a planner immediately and restores truncated reads only fo
     ]);
   } finally {
     watcher.stop();
-    await removeTempDir(root);
+    await Bun.$`rm -rf ${root}`.quiet();
   }
 });
 
@@ -223,7 +219,7 @@ test("delivers timestamped GENERIC DONE spawn and [Message] in one turn-end chun
     ]);
   } finally {
     watcher.stop();
-    await removeTempDir(root);
+    await Bun.$`rm -rf ${root}`.quiet();
   }
 });
 
@@ -238,15 +234,21 @@ test("a cut read whose full transcript line flushes after transcript.jsonl wakes
   let tailReads = 0;
   const agy = {
     ...driven.agy,
-    readFullTranscriptTail: async (
-      ...args: Parameters<typeof driven.agy.readFullTranscriptTail>
-    ): ReturnType<typeof driven.agy.readFullTranscriptTail> => {
-      tailReads += 1;
-      const slice = await driven.agy.readFullTranscriptTail(...args);
-      if (tailReads === 1) {
-        await Bun.write(`${logs}/transcript_full.jsonl`, readLine({ stepIndex: READ_STEP, content: whole }));
-      }
-      return slice;
+    whole: {
+      ...driven.agy.whole,
+      readTranscript: async (
+        ...args: Parameters<typeof driven.agy.whole.readTranscript>
+      ): ReturnType<typeof driven.agy.whole.readTranscript> => {
+        tailReads += 1;
+        const slice = await driven.agy.whole.readTranscript(...args);
+        if (tailReads === 1) {
+          await Bun.write(
+            `${logs}/transcript_full.jsonl`,
+            readLine({ stepIndex: READ_STEP, content: whole }),
+          );
+        }
+        return slice;
+      },
     },
   };
   const steps: WakeupTranscriptStep[] = [];
@@ -264,6 +266,6 @@ test("a cut read whose full transcript line flushes after transcript.jsonl wakes
     expect(steps).toEqual([{ kind: "user_input", stepIndex: READ_STEP, content: whole, isTruncated: false }]);
   } finally {
     watcher.stop();
-    await removeTempDir(root);
+    await Bun.$`rm -rf ${root}`.quiet();
   }
 });

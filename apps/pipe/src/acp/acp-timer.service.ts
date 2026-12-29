@@ -28,5 +28,4 @@ async function sleepOnTimer(timer: PipeTimer, milliseconds: number): Promise<voi
   await waitOnTimer(timer, milliseconds).done;
 }
 
-export type { TimerDeps };
 export { sleepOnTimer, timerOf, waitOnTimer };

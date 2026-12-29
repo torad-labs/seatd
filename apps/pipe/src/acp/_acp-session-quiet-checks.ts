@@ -91,6 +91,14 @@ function desktopViewOf(trace: Trace, until: number = trace.length): DesktopView 
   return view;
 }
 
+/** What Desktop was last shown before the run's end closed the session. */
+function viewAtOpsEnd(trace: Trace): DesktopView {
+  return desktopViewOf(
+    trace,
+    trace.findIndex((event) => event.kind === "ops_end"),
+  );
+}
+
 /** The state invariants, at a moment the session has settled with Desktop still listening. */
 function stateViolations(trace: Trace): readonly QuietViolation[] {
   const view = desktopViewOf(trace);
@@ -219,5 +227,12 @@ function unansweredViolations(trace: Trace): readonly QuietViolation[] {
   return found;
 }
 
-export type { DesktopView, QuietInvariant, QuietViolation };
-export { desktopViewOf, QUIET_INVARIANTS, stateViolations, textOnceViolations, unansweredViolations };
+export type { QuietViolation };
+export {
+  desktopViewOf,
+  QUIET_INVARIANTS,
+  stateViolations,
+  textOnceViolations,
+  unansweredViolations,
+  viewAtOpsEnd,
+};

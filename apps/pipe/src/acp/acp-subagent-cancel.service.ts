@@ -1,9 +1,10 @@
 import { type PipeTimer, SYSTEM_TIMER } from "../pipe/pipe-timer.service.ts";
 import { resolveTrackedTaskId } from "./acp-subagent-bindings.service.ts";
 import { whenTaskEnds } from "./acp-subagent-stop.service.ts";
+import type { ExternalTaskCompletion } from "./acp-task-end.service.ts";
 import { waitOnTimer } from "./acp-timer.service.ts";
 import type { DrawerState } from "./acp-turn-drawer.types.ts";
-import { completeTrackedTask, type ExternalTaskCompletion } from "./acp-turn-tasks.service.ts";
+import { completeTrackedTask } from "./acp-turn-tasks.service.ts";
 
 /*
  * A Desktop stop made of a subagent (`acp-session-stop.service.ts`): `agy` is told to end it at its next step, and is

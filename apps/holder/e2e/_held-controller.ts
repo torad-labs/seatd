@@ -1,6 +1,7 @@
 import { encodeHello, encodeSpawn } from "@seatd/holder-protocol/holder-encoders";
 import { HOLDER_PROTOCOL_VERSION } from "@seatd/holder-protocol/holder-protocol";
-import { connect, controllerOf, outputOf, startHolder, within } from "./_holder-controller.ts";
+import { connect, controllerOf, outputOf } from "./_holder-controller.ts";
+import { startHolder, within } from "./_running-holder.ts";
 
 async function tryOuter(root: string): Promise<void> {
   const peer = await connect(`${root}/holder.sock`);

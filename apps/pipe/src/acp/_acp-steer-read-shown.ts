@@ -12,17 +12,6 @@ interface Shown {
   readonly harness: SessionHarness;
 }
 
-function isEchoOf(uuid: string): (line: JsonRecord) => boolean {
-  return (line: JsonRecord): boolean => line.type === "user" && line.isReplay === true && line.uuid === uuid;
-}
-
-/** The uuids of the messages Desktop was shown as taken in, in the order shown. */
-function echoesOf(scene: Shown): readonly (string | undefined)[] {
-  return scene.harness.emitted
-    .filter((line) => line.type === "user" && line.isReplay === true)
-    .map((line) => stringField(line, "uuid"));
-}
-
 /** What Desktop was sent, each line reduced to what these tests follow: echoes, results and session states. */
 function shownOf(scene: Shown): readonly string[] {
   return scene.harness.emitted.flatMap((line): string[] => {
@@ -61,4 +50,4 @@ function queueRecordsOf(scene: Shown): readonly string[] {
     .map((line) => `${stringField(line, "operation")} ${stringField(line, "commandUuid")}`);
 }
 
-export { echoesAndWarningsOf, echoesOf, isEchoOf, queueRecordsOf, shownOf };
+export { echoesAndWarningsOf, queueRecordsOf, shownOf };

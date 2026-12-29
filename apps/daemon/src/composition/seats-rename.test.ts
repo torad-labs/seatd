@@ -1,33 +1,17 @@
 import { describe, expect, test } from "bun:test";
-import type { RespawnChange } from "#features/seats/seat.service.ts";
-import {
-  createSeatWorld,
-  exitsHeard,
-  type SeatWorld,
-  seatNamed,
-  spawnRequest,
-  until,
-} from "./_seat-world.ts";
+import { seatNamed } from "#kernel/_seat-names.ts";
+import { createSeatWorld, exitsHeard, type SeatWorld, spawnRequest, until } from "./_seat-world.ts";
+import { NO_CHANGE } from "./_seats-fixtures.ts";
 
 /*
- * A seat renamed while its process runs (33-session-names.md section 5), over the real seat service wired as the
- * daemon root wires it (`_seat-world.ts`): the new name lists it and reaches it, the name its process was launched
- * under still reaches it, and once the process ends its next episode runs under the new name.
+ * A seat renamed while its process runs, over the real seat service wired as the daemon root wires it
+ * (`_seat-world.ts`): the new name lists it and reaches it, the name its process was launched under still reaches it,
+ * and once the process ends its next episode runs under the new name.
  */
 
 const LAUNCHED = seatNamed("lab-1");
 const RENAMED = seatNamed("seatd-dev-composer");
 const OTHER = seatNamed("lab-2");
-
-const NO_CHANGE: RespawnChange = {
-  argv: undefined,
-  workDir: undefined,
-  env: undefined,
-  unsetEnv: undefined,
-  shouldRemainOnExit: undefined,
-  outputLog: undefined,
-  requester: spawnRequest("lab-1").requester,
-};
 
 /** The bytes past the 64 a new seat's name may take. */
 const TOO_LONG_NAME_BYTES = 65;

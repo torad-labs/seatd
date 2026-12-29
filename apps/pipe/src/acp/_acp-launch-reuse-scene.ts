@@ -12,6 +12,7 @@ import { taskRowId } from "./_acp-fake.ts";
 import { commandEnd, commandRun } from "./_acp-launch-session-scene.ts";
 import { commandAllowedBySession, commandCall, recorded, waitReady } from "./_acp-launch-witness-scene.ts";
 import type { End } from "./_acp-owned-processes.ts";
+import { nameRecordOf } from "./_acp-ownership-evidence.ts";
 import { COMMAND, CONVERSATION, OPEN_CALL, type ReconnectScene } from "./_acp-reconnect-scene.ts";
 import { type Launched, startedUnder } from "./_acp-reconnect-shells.ts";
 import { waitUntil } from "./_acp-wait.ts";
@@ -85,11 +86,6 @@ async function firstUseLaunched(
   return shell;
 }
 
-/** The record a witness's folder keeps of the launches announced with a call's id. */
-function idRecordOf(witness: LaunchWitness, callId: string): string {
-  return `${witness.dir}/names/call.${new Bun.CryptoHasher("sha256").update(callId).digest("hex")}`;
-}
-
 /**
  * The first use of the call id is run by a real shell that outlives the end `agy` reports of it; the id is then used
  * again, for a command no hook has announced. No word of the first use comes between its launch and its end. With
@@ -102,11 +98,8 @@ async function reusedWithEarlierShellAlive(
   order: FirstLaunch = "witnessed_first",
   idRecord: "read" | "unread" = "read",
 ): Promise<{ readonly shell: Launched; readonly row: string }> {
-  await scene.begin("first");
-  scene.agySays(commandRun(OPEN_CALL, COMMAND));
-  await waitUntil(() => rowsShownFor(scene, OPEN_CALL).length === 1, "the first use's row");
+  const earlier = await openCallShown(scene);
   const witness = witnessOf(scene);
-  const earlier = taskRowId(scene.emitted, OPEN_CALL);
   const line = await firstUseAnnounced(witness);
   let shell: Launched | undefined;
   if (order === "witnessed_first") {
@@ -116,14 +109,14 @@ async function reusedWithEarlierShellAlive(
   await waitUntil(() => endsOf(scene, earlier).length === 1, "the first use's reported end");
   shell ??= await firstUseLaunched(witness, started, line);
   if (idRecord === "unread") {
-    run("chmod", OPEN_TO_OTHERS, idRecordOf(witness, OPEN_CALL));
+    run("chmod", OPEN_TO_OTHERS, nameRecordOf(witness.dir, OPEN_CALL));
   }
   try {
     scene.agySays(commandRun(OPEN_CALL, COMMAND));
     await waitUntil(() => rowsShownFor(scene, SECOND_USE).length === 1, "the second use's row");
   } finally {
     if (idRecord === "unread") {
-      run("chmod", OWNER_ONLY, idRecordOf(witness, OPEN_CALL));
+      run("chmod", OWNER_ONLY, nameRecordOf(witness.dir, OPEN_CALL));
     }
   }
   return { shell, row: taskRowId(scene.emitted, SECOND_USE) };

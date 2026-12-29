@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { seatNamed } from "#kernel/_seat-names.ts";
 import { err } from "#kernel/result.ts";
 import {
   answeredAtOnce,
@@ -14,8 +15,8 @@ import {
   newestOf,
   reasonOf,
   runningAdHoc,
-  seatNamed,
   storedBy,
+  storeRow,
   wasKilled,
 } from "./_declarations-world.ts";
 import { createMemoryFeatures, type MemoryFeatures } from "./feature-ports.memory.ts";
@@ -39,28 +40,15 @@ const REFUSED_ENDPOINTS = [
   ["unix:relative/path", RemoteRefusal],
 ] as const;
 
+/** A quill row with a session to resume. A test adds the endpoint a hand edit, or a profile that took one later, left it. */
+const QUILL_ROW = { seat: "quill-a", provider: "quill", harnessSessionId: "quill-session-1" };
+
 /** The seat's newest process, begun as the world's clock stands: nothing in these tests moves it. */
 function processOf(
   world: MemoryFeatures,
   seatRaw: string,
 ): { readonly pid: number; readonly startedAtMs: number } {
   return { pid: newestOf(world, seatRaw).pid, startedAtMs: world.clock.now() };
-}
-
-/** A quill row with a session to resume, and the endpoint a hand edit, or a profile that took an endpoint later, left it. */
-function storedQuill(world: MemoryFeatures, endpoint: string | undefined): void {
-  world.declarationRows.put({
-    seat: seatNamed("quill-a"),
-    provider: "quill",
-    workDir: "/x",
-    model: undefined,
-    effort: "high",
-    extraArgs: [],
-    harnessSessionId: "quill-session-1",
-    endpoint,
-    declaredAt: 0,
-    updatedAt: 0,
-  });
 }
 
 describe("a codex seat resumes the session it runs, as the daemon finds it on disk", () => {
@@ -140,17 +128,13 @@ test("an invalid path cannot replace a stored session, create a process or kill 
     workDir: "/x",
     harnessSessionId: sessionId,
   });
-  const pinned = await answeredAtOnce(
-    world.declarations.start({ seat: "builder-a", harnessSessionId: sessionId }),
-  );
   const discarded = await answeredAtOnce(
     world.declarations.start({ seat: "builder-a", resumeSessionId: sessionId }),
   );
   const resumed = await answeredAtOnce(world.declarations.resume({ seat: "builder-a", sessionId }));
   const restarted = await answeredAtOnce(world.declarations.restart({ seat: "live", sessionId }));
 
-  expect([declared, pinned, discarded, resumed, restarted].map(kindOf)).toEqual([
-    "malformed",
+  expect([declared, discarded, resumed, restarted].map(kindOf)).toEqual([
     "malformed",
     "malformed",
     "malformed",
@@ -183,18 +167,7 @@ describe("the session ids claude and codex really use are accepted, and an old u
 
   test("a stored id that is not a plain file name, from before the rule, is refused at resume, and a fresh start replaces it", async () => {
     const world = createMemoryFeatures();
-    world.declarationRows.put({
-      seat: seatNamed("builder-a"),
-      provider: "claude",
-      workDir: "/x",
-      model: undefined,
-      effort: "high",
-      extraArgs: [],
-      harnessSessionId: "../../../tmp/x",
-      endpoint: undefined,
-      declaredAt: 1,
-      updatedAt: 1,
-    });
+    storeRow(world, { seat: "builder-a", harnessSessionId: "../../../tmp/x" });
 
     const resumed = await answeredAtOnce(world.declarations.resume({ seat: "builder-a" }));
     const started = await world.drive(world.declarations.start({ seat: "builder-a" }));
@@ -210,18 +183,18 @@ test("a configured endpoint must be local both before launch and after an operat
   const world = createMemoryFeatures({ harnessProfiles: QuillProfiles });
   const seat = "quill-a";
   for (const [endpoint, refusal] of REFUSED_ENDPOINTS) {
-    storedQuill(world, endpoint);
+    storeRow(world, { ...QUILL_ROW, endpoint });
     expect(reasonOf(await answeredAtOnce(world.declarations.resume({ seat })))).toBe(refusal);
   }
   expect(world.launcher.processes).toEqual([]);
-  storedQuill(world, LOOPBACK_ENDPOINT);
+  storeRow(world, { ...QUILL_ROW, endpoint: LOOPBACK_ENDPOINT });
   expect((await world.drive(world.declarations.resume({ seat }))).ok).toBe(true);
   const running = newestOf(world, seat);
   expect(argsOf(world, seat)).toEqual([["--resume", "quill-session-1"]]);
   expect(running.spec.env.QUILL_BASE_URL).toBe(LOOPBACK_ENDPOINT);
 
   for (const [endpoint, refusal] of REFUSED_ENDPOINTS) {
-    storedQuill(world, endpoint);
+    storeRow(world, { ...QUILL_ROW, endpoint });
     expect(reasonOf(await answeredAtOnce(world.declarations.restart({ seat })))).toBe(refusal);
   }
   expect(isAlive(world, seat)).toBe(true);
@@ -231,7 +204,7 @@ test("a configured endpoint must be local both before launch and after an operat
 
 test("resume and restart continue the configured session without inventing an optional endpoint", async () => {
   const world = createMemoryFeatures({ harnessProfiles: QuillProfiles });
-  storedQuill(world, undefined);
+  storeRow(world, QUILL_ROW);
   expect((await world.drive(world.declarations.resume({ seat: "quill-a" }))).ok).toBe(true);
   const before = newestOf(world, "quill-a");
   expect(before.spec.env.QUILL_BASE_URL).toBeUndefined();

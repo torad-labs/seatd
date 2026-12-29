@@ -1,5 +1,5 @@
 import { type ProcessStart, parseProcessStart } from "@seatd/host/process-start";
-import type { OpenEpisode, StoredEpisode, TerminalStamp } from "#features/seats/episode.repository.ts";
+import type { StoredEpisode, TerminalStamp } from "#features/seats/episode.repository.ts";
 import type { EpisodeEnd, SeatExit } from "#features/seats/seat.types.ts";
 import type { LabelMap } from "#kernel/label-map.ts";
 import type { ScopeName } from "#kernel/scope-name.ts";
@@ -132,15 +132,6 @@ function readClassification(row: EpisodeRow): Pick<StoredEpisode, "kind" | "isEp
   return { kind: kind.value, isEphemeral: row.isEphemeral === 1, tags: tags.value };
 }
 
-function toOpenEpisode(row: EpisodeRow): OpenEpisode {
-  return {
-    id: mintEpisodeId(row.id),
-    seat: readSeatName(row.seat),
-    label: row.label ?? undefined,
-    startedAt: row.startedAt,
-  };
-}
-
 function toStoredEpisode(row: EpisodeRow): StoredEpisode {
   return {
     id: mintEpisodeId(row.id),
@@ -175,11 +166,4 @@ function toOptionalEpisode(row: EpisodeRow | null): StoredEpisode | undefined {
 }
 
 export type { EpisodeRow };
-export {
-  END_REASON_ENDS,
-  EPISODE_COLUMNS,
-  toLatestEpisode,
-  toOpenEpisode,
-  toOptionalEpisode,
-  toStoredEpisode,
-};
+export { EPISODE_COLUMNS, toLatestEpisode, toOptionalEpisode, toStoredEpisode };

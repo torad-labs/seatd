@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { UNOBSERVED_EXIT } from "#features/seats/seat.types.ts";
 import type { SeatHolding } from "#features/seats/seat-holding.port.ts";
 import type { PipePlan } from "#features/seats/seat-pipe-launch.port.ts";
 import { PIPE_EXIT_REPORT_GRACE_MS } from "#features/seats/seat-pipe-process.service.ts";
@@ -13,16 +14,15 @@ import {
   SEAT,
   started,
 } from "./_pipe-seat-world.ts";
-import { createSeatWorld, exitsHeard, type SeatWorld, seatNamed, until } from "./_seat-world.ts";
+import { createSeatWorld, exitsHeard, type SeatWorld, until } from "./_seat-world.ts";
 
 /*
- * A pipe seat whose leader is gone before its launcher has said how it ended (32-pipe-seats.md section 3), over the
- * real seat service and the host's processes in memory: how it ended is the launcher's to say for as long as the launcher
- * may be there to say it, and a seat whose launcher is gone ends at the next look, with no exit.
+ * A pipe seat whose leader is gone before its launcher has said how it ended, over the real seat service and the
+ * host's processes in memory: how it ended is the launcher's to say for as long as the launcher may be there to say
+ * it, and a seat whose launcher is gone ends at the next look, with no exit.
  */
 
 const REPORTED = { code: 0, signal: undefined };
-const UNREPORTED = { code: undefined, signal: undefined };
 /** The looks a launcher on a loaded machine was seen to take before it reported: 19 s after its program ended. */
 const LATE_LOOKS = 9;
 /** The looks that find a silent launcher's leader gone before the grace has passed since the first of them. */
@@ -65,7 +65,7 @@ async function running(holding?: SeatHolding): Promise<Running> {
   const world = createSeatWorld({ isCapping: true, ...(holding !== undefined && { holding }) });
   const launcher = new AbortController();
   const { plan } = await started(world, { connectionLost: launcher.signal });
-  const watched = world.watch(seatNamed(SEAT));
+  const watched = world.watch(SEAT);
   await lookOnce(world);
   return {
     world,
@@ -108,7 +108,7 @@ describe("a pipe seat whose leader is gone with no exit reported yet", () => {
       expect(world.seats.isAlive(SEAT)).toBe(true);
       launcher.abort();
       await lookOnce(world);
-      expect(exits(), `${awaited} looks awaited`).toEqual([UNREPORTED]);
+      expect(exits(), `${awaited} looks awaited`).toEqual([UNOBSERVED_EXIT]);
     }
   });
 
@@ -119,7 +119,7 @@ describe("a pipe seat whose leader is gone with no exit reported yet", () => {
       await looksWhile(seat, GRACE_LOOKS, closedAt);
       expect(seat.world.seats.isAlive(SEAT), connection).toBe(true);
       await lookOnce(seat.world);
-      expect(seat.exits(), connection).toEqual([UNREPORTED]);
+      expect(seat.exits(), connection).toEqual([UNOBSERVED_EXIT]);
     }
   });
 

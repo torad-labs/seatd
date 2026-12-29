@@ -1,11 +1,11 @@
 import { expect, test } from "bun:test";
+import { listedRowsOf } from "./_acp-stop-frames.ts";
 import {
   type DrawerScene,
   drawerScene,
   endByDriver,
   endsOf,
   GENERATION,
-  listed,
   nameByDriver,
   PARENT,
   spawn,
@@ -90,7 +90,7 @@ test("a step read again as acknowledging another conversation is believed for ne
   expect(report(scene, SUB_A)).toBe(false);
   expect(report(scene, SUB_B)).toBe(false);
   expect(endsOf(scene, "sub-a")).toEqual([]);
-  expect(listed(scene)).toEqual([row]);
+  expect(listedRowsOf(scene.frames)).toEqual([row]);
   expect(scene.logs).toEqual([
     `seatd-pipe: a subagent acknowledgement bound no row (step=${STEP} generation=${GENERATION} key=disputed)`,
   ]);
@@ -144,7 +144,7 @@ test("simultaneous spawns stay unbound in either acknowledgement order until agy
     expect(report(scene, SUB_B), name).toBe(false);
     expect(stoppable(scene, rowA), name).toBeUndefined();
     expect(stoppable(scene, rowB), name).toBeUndefined();
-    expect(listed(scene), name).toEqual([rowA, rowB]);
+    expect(listedRowsOf(scene.frames), name).toEqual([rowA, rowB]);
 
     // agy names one on its stream: that row alone is settled, for a report and for a stop.
     nameByDriver(scene, { callId: "sub-b", conversationId: SUB_B });
@@ -154,7 +154,7 @@ test("simultaneous spawns stay unbound in either acknowledgement order until agy
     expect(report(scene, SUB_B), name).toBe(true);
     expect(endsOf(scene, "sub-b"), name).toEqual(["completed"]);
     expect(endsOf(scene, "sub-a"), name).toEqual([]);
-    expect(listed(scene), name).toEqual([rowA]);
+    expect(listedRowsOf(scene.frames), name).toEqual([rowA]);
   }
 });
 
@@ -191,7 +191,7 @@ test("an unnamed failure never donates its acknowledgement to the surviving row,
     expect(scene.watch.boundId("sub-b"), when).toBeUndefined();
     expect(report(scene, SUB_A), when).toBe(false);
     expect(endsOf(scene, "sub-b"), when).toEqual([]);
-    expect(listed(scene), when).toEqual([rowB]);
+    expect(listedRowsOf(scene.frames), when).toEqual([rowB]);
     expect(stoppable(scene, rowB), when).toBeUndefined();
     if (when === "before failure") {
       acknowledge(scene, SUB_B, STEP + 1);
@@ -229,10 +229,10 @@ test("a later row can bind only after the failed spawn's own acknowledgement has
       initialEnds.push(outcome);
     }
     expect(endsOf(scene, "sub-c"), label).toEqual(initialEnds);
-    expect(listed(scene), label).toEqual(waiting);
+    expect(listedRowsOf(scene.frames), label).toEqual(waiting);
 
     endByDriver(scene, "sub-c", "failed");
     expect(endsOf(scene, "sub-c"), label).toEqual([outcome]);
-    expect(listed(scene), label).toEqual([]);
+    expect(listedRowsOf(scene.frames), label).toEqual([]);
   }
 });

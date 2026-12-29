@@ -1,29 +1,18 @@
 import { describe, expect, test } from "bun:test";
-import { createMemoryLogger } from "#kernel/logger.memory.ts";
-import { createManualClock, type ManualClock } from "#kernel/manual-clock.memory.ts";
-import type { SpawnOrder, TerminalExit, TerminalSpec } from "./terminal.types.ts";
-import {
-  createMemoryTerminalLauncher,
-  type MemoryTerminal,
-  type MemoryTerminalLauncher,
-} from "./terminal-launcher.memory.ts";
+import { createMemoryLogger } from "@seatd/host/logger.memory";
+import { createManualClock, type ManualClock } from "@seatd/host/manual-clock.memory";
+import { nextTurn, ORDER, spawned } from "./_terminal-table-world.ts";
+import type { TerminalExit, TerminalSpec } from "./terminal.types.ts";
+import { createMemoryTerminalLauncher, type MemoryTerminalLauncher } from "./terminal-launcher.memory.ts";
 import type { TerminalOutput } from "./terminal-launcher.port.ts";
 import { createTerminalTable, type TerminalTable } from "./terminal-table.service.ts";
 
-/* Doc 20 section 2: the terminal table, over terminals in memory. */
+/* The terminal table, over terminals in memory. */
 
 const STARTED_AT = 1_700_000_000_000;
 const REPLAY_BYTES = 1024;
 const EXIT_GRACE_MS = 250;
 const EXITED_ZERO: TerminalExit = { code: 0, signal: undefined };
-const ORDER: SpawnOrder = {
-  argv: ["sh", "-c", "cat"],
-  cwd: "/tmp",
-  env: Object.fromEntries([["HOME", "/tmp"]]),
-  size: { cols: 80, rows: 24 },
-  terminalName: "xterm-256color",
-  tag: { seat: "alpha" },
-};
 const textDecoder = new TextDecoder();
 
 type Reported =
@@ -55,23 +44,6 @@ function harness(launcher = createMemoryTerminalLauncher()): Harness {
     },
   });
   return { clock, launcher, table, reported };
-}
-
-async function spawned(rig: Harness): Promise<{ readonly id: number; readonly terminal: MemoryTerminal }> {
-  const started = await rig.table.spawn(ORDER);
-  if (!started.ok) {
-    throw new Error(started.error.reason);
-  }
-  const terminal = rig.launcher.launched.at(-1);
-  if (terminal === undefined) {
-    throw new Error("nothing was launched");
-  }
-  return { id: started.value.id, terminal };
-}
-
-/** Lets the process's exit, which settles a promise, reach the table. */
-async function nextTurn(): Promise<void> {
-  await Promise.resolve();
 }
 
 describe("output and exits", () => {
@@ -126,6 +98,15 @@ describe("release", () => {
     expect(rig.table.release(id).ok).toBe(true);
     expect(rig.table.snapshot()).toEqual([]);
   });
+});
+
+test("killRemaining kills every process that outlived the close, not only the first", async () => {
+  const rig = harness(createMemoryTerminalLauncher({ isHangupIgnored: true }));
+  const first = await spawned(rig);
+  const second = await spawned(rig);
+  rig.table.closeAll();
+  rig.table.killRemaining();
+  expect([first.terminal.signals, second.terminal.signals]).toEqual([["SIGKILL"], ["SIGKILL"]]);
 });
 
 test("stopping accounts for an allocation in flight and ends a late process before allExited", async () => {

@@ -1,16 +1,16 @@
 import { expect, test } from "bun:test";
 import type { DeclarationMark } from "#features/declarations/declaration.types.ts";
 import type { SeatSummary } from "#features/seats/seat.service.ts";
-import { type AbsolutePath, parseAbsolutePath } from "#kernel/absolute-path.ts";
-import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
+import { absolute, seatNamed } from "#kernel/_seat-names.ts";
+import type { SeatName } from "#kernel/seat-name.ts";
 import { SETTLE_MS } from "./session-look.policy.ts";
 import { createSessionLookups, folderMarksOf } from "./session-lookups.ts";
 
 /*
- * Which changes elsewhere in the fleet have the name watch look a seat up again at the next period
- * (33-session-names.md section 4): those in its folder, as the folder its program was launched in is written. Each
- * row is a fleet before and after one change, and whether the watched seat sees a new session. Two spellings of one
- * folder count as two folders today; the minute look follows what they miss.
+ * Which changes elsewhere in the fleet have the name watch look a seat up again at the next period: those in its
+ * folder, as the folder its program was launched in is written. Each row is a fleet before and after one change, and
+ * whether the watched seat sees a new session. Two spellings of one folder count as two folders today; the minute look
+ * follows what they miss.
  */
 
 type Row = Pick<SeatSummary, "seat" | "pid" | "run" | "hasExited" | "workDir">;
@@ -27,25 +27,9 @@ interface Case {
   readonly isLookedUpAgain: boolean;
 }
 
-function seatOf(raw: string): SeatName {
-  const parsed = parseSeatName(raw);
-  if (!parsed.ok) {
-    throw new Error(`test seat refused: ${raw}`);
-  }
-  return parsed.value;
-}
-
-function folderOf(raw: string): AbsolutePath {
-  const parsed = parseAbsolutePath(raw);
-  if (!parsed.ok) {
-    throw new Error(`test folder refused: ${raw}`);
-  }
-  return parsed.value;
-}
-
-const WATCHED = seatOf("watched");
-const BESIDE = seatOf("beside");
-const STOPPED = seatOf("stopped");
+const WATCHED = seatNamed("watched");
+const BESIDE = seatNamed("beside");
+const STOPPED = seatNamed("stopped");
 const WORK = "/work/app";
 const OTHER = "/work/other";
 /** The watched seat's process, its neighbour's before and after it is started again, and two declaration times. */
@@ -56,7 +40,7 @@ const FIRST_UPDATE = 1;
 const NEXT_UPDATE = 2;
 
 function row(seat: SeatName, workDir: string, pid: number): Row {
-  return { seat, pid, run: 1, hasExited: false, workDir: folderOf(workDir) };
+  return { seat, pid, run: 1, hasExited: false, workDir: absolute(workDir) };
 }
 
 function declared(seat: SeatName, workDir: string, updatedAt: number): DeclarationMark {

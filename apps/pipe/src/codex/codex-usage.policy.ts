@@ -1,6 +1,6 @@
 import type { JsonRecord, TurnUsage } from "../acp/acp.types.ts";
 import type { ContextUsageInput } from "../acp/acp-context.types.ts";
-import { EMPTY_USAGE } from "../acp/acp-control.policy.ts";
+import { contextSizeOf, EMPTY_USAGE } from "../acp/acp-control.policy.ts";
 import { numberField, recordField } from "../acp/acp-json.policy.ts";
 
 /*
@@ -53,11 +53,6 @@ function codexUsageOf(params: JsonRecord): {
   return { usage, contextWindow, isCompactedSize: false };
 }
 
-/** The tokens a usage says the thread holds, counted as Desktop's context meter counts them. */
-function contextTokensOf(usage: TurnUsage): number {
-  return usage.inputTokens + usage.cacheReadInputTokens + usage.cacheCreationInputTokens + usage.outputTokens;
-}
-
 /** Codex reports its thread's size and no split of it, so the answer is that size, unsplit, in Claude Code's shape. */
 function codexContextInputOf(input: {
   readonly usage: TurnUsage;
@@ -65,7 +60,7 @@ function codexContextInputOf(input: {
   readonly model: string;
 }): ContextUsageInput {
   return {
-    contextUsed: contextTokensOf(input.usage),
+    contextUsed: contextSizeOf(input.usage),
     window: input.window,
     compactAt: undefined,
     model: input.model,
@@ -77,4 +72,4 @@ function codexContextInputOf(input: {
   };
 }
 
-export { codexContextInputOf, codexUsageOf, contextTokensOf };
+export { codexContextInputOf, codexUsageOf };

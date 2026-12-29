@@ -8,27 +8,13 @@ import { framed } from "../pipe-lines.policy.ts";
 import type { Conversation } from "./rpc-turns.service.ts";
 
 type Kind = "permission" | "question";
-interface Grant {
-  delegate: string;
-  capability: string;
-}
 interface ConnectionOptions {
   owner: string;
   cwd: string;
-  // The capability here is a public grant id. Authentication belongs to the ledger.
-  grant?(request: {
-    generation: number;
-    prompt: string;
-    native: string;
-    call: string;
-    kind: Kind;
-    params: JsonRecord;
-  }): Grant | undefined;
 }
 interface Card {
   identity: { prompt: string; native: string; call: string; kind: Kind };
   callFingerprint: string;
-  grant: Grant | undefined;
   id: string;
   wire: string | number;
   result(payload: Fields): Fields | undefined;
@@ -46,22 +32,14 @@ function rpcToolAndTitleOf(
   let tool: string | undefined;
   if (isName(toolCall?.kind)) {
     tool = toolCall.kind;
-  } else if (isName(params.tool)) {
-    ({ tool } = params);
   } else if (kind === "question") {
     tool = "AskUserQuestion";
-  } else if (isName(params.command)) {
-    tool = "Bash";
   }
   let title = tool;
   if (isName(toolCall?.title)) {
     ({ title } = toolCall);
   } else if (isName(params.message)) {
     title = params.message;
-  } else if (isName(params.command)) {
-    title = params.command;
-  } else if (isName(params.reason)) {
-    title = params.reason;
   }
   return {
     ...(tool !== undefined && { tool }),
@@ -88,8 +66,6 @@ function rpcPromptDetailsOf(
     input = structuredClone(toolCall.rawInput);
   } else if (isObject(toolCall?.input)) {
     input = structuredClone(toolCall.input);
-  } else if (isObject(params.input)) {
-    input = structuredClone(params.input);
   }
   const callFingerprint = Bun.CryptoHasher.hash("sha256", JSON.stringify([kind, call, params]), "hex");
   return {
@@ -139,17 +115,11 @@ class Entities {
     }
     const identity = { native, call, kind, prompt };
     const details = rpcPromptDetailsOf(kind, call, { params });
-    const grant = this.options.grant?.({
-      ...identity,
-      generation: this.events.source.generation,
-      params: structuredClone(params),
-    });
     const id = this.events.emit(
       "promptOpened",
       {
         ...identity,
         ...details,
-        ...grant,
         owner: this.options.owner,
         params: structuredClone(params),
       },
@@ -159,7 +129,6 @@ class Entities {
       identity,
       callFingerprint: details.callFingerprint,
       wire,
-      grant,
       id,
       result,
     });
@@ -167,12 +136,6 @@ class Entities {
   settle(card: Card, fields: Fields): void {
     this.cards.delete(card.identity.native);
     this.events.emit("promptSettled", { ...card.identity, ...fields }, [card.id]);
-  }
-  withdraw(wire: unknown): void {
-    const card = this.cards.get(nativeOf(wire) ?? "");
-    if (card !== undefined && card.wire === wire) {
-      this.settle(card, { outcome: "withdrawn" });
-    }
   }
   clear(outcome: "lost" | "withdrawn"): void {
     for (const card of this.cards.values()) {
@@ -206,12 +169,8 @@ class Entities {
   }
   answerCard(card: Card, action: DriverAction): string | undefined {
     const { actor, payload, name } = action;
-    let credentials: Fields = { actor };
     if (actor !== this.options.owner) {
-      if (card.grant?.delegate !== actor || card.grant.capability !== payload.capability) {
-        return undefined;
-      }
-      credentials = { actor, capability: card.grant.capability };
+      return undefined;
     }
     let outcome = "answered";
     if (name === "permission") {
@@ -232,7 +191,7 @@ class Entities {
       // Nobody answers a question they decline.
       this.settle(card, { outcome: "withdrawn" });
     } else {
-      this.settle(card, { ...credentials, outcome });
+      this.settle(card, { actor, outcome });
     }
     return line;
   }

@@ -1,14 +1,9 @@
 import { readdirSync } from "node:fs";
-import {
-  isRecordedStart,
-  type ProcessStart,
-  parseProcessStart,
-  type StartForm,
-} from "@seatd/host/process-start";
 import { readBoundedJsonRecord } from "#adapters/host-files/bounded-record.ts";
-import type { PeerLookup } from "./claude-peer-target.adapter.ts";
+import type { SeatObservedProcess } from "#features/seats/seat-process-inspection.port.ts";
+import { isRecordOf, MAX_RECORD_BYTES, type PeerLookup, RECORD_NAME } from "./claude-peer-target.adapter.ts";
 import { peerRouteOf } from "./peer-route.policy.ts";
-import type { ObservedProcess, ProcessObserver } from "./process-observation.types.ts";
+import type { ProcessObserver } from "./process-observation.types.ts";
 import { isStampedStart, isStreamJsonRecord } from "./process-reads.policy.ts";
 import { isExpectedFsError } from "./transcript-files.ts";
 
@@ -22,9 +17,6 @@ import { isExpectedFsError } from "./transcript-files.ts";
  * carries only the wall-clock ms the process stamped as it began (`startedAt`), which binds it within the window
  * `isStampedStart` keeps.
  */
-
-const MAX_RECORD_BYTES = 32_768;
-const RECORD_NAME = /^[1-9]\d*\.json$/u;
 
 /** What binds a record to one life of its pid: the start it records, or the wall-clock ms it stamped. */
 type RecordedStart =
@@ -89,45 +81,28 @@ function pipeBridgeRecordOf(path: string, pidDomain: string | undefined): PipeBr
   return { pid: row.pid, sessionId: row.sessionId, start };
 }
 
-function sameBridgeRecord(left: PipeBridgeRecord, right: PipeBridgeRecord | undefined): boolean {
-  return (
-    right !== undefined &&
-    left.pid === right.pid &&
-    left.sessionId === right.sessionId &&
-    JSON.stringify(left.start) === JSON.stringify(right.start)
-  );
-}
-
 function isRecordOfProcess(
   record: PipeBridgeRecord,
   seen: {
-    readonly process: ObservedProcess;
+    readonly process: SeatObservedProcess;
     readonly lookup: PeerLookup;
     readonly observer: ProcessObserver;
   },
 ): boolean {
-  const { process, lookup, observer } = seen;
-  const start = parseProcessStart(process.identity);
-  if (process.pid !== record.pid || start === undefined) {
-    return false;
+  if (record.start.kind === "procStart") {
+    return isRecordOf({ pid: record.pid, procStart: record.start.procStart }, seen);
   }
-  if (record.start.kind === "startedAt") {
-    return isStampedStart(record.start.startedAtMs, {
-      identity: process.identity,
-      startAs: (identity: string, form: StartForm): string | undefined => observer.startAs(identity, form),
-    });
-  }
-  return isRecordedStart(record.start.procStart, {
-    start,
-    forms: lookup.procStartForms,
-    startAs: (written: ProcessStart, form: StartForm): string | undefined => observer.startAs(written, form),
-  });
+  const { process, observer } = seen;
+  return (
+    process.pid === record.pid &&
+    isStampedStart(record.start.startedAtMs, { identity: process.identity, startAs: observer.startAs })
+  );
 }
 
 interface BridgeMatch {
   readonly path: string;
   readonly row: PipeBridgeRecord;
-  readonly process: ObservedProcess;
+  readonly process: SeatObservedProcess;
 }
 
 function matchBridgeEntry(
@@ -135,7 +110,7 @@ function matchBridgeEntry(
   context: {
     readonly lookup: PeerLookup;
     readonly observer: ProcessObserver;
-    readonly processes: readonly ObservedProcess[];
+    readonly processes: readonly SeatObservedProcess[];
   },
 ): BridgeMatch | undefined {
   if (!RECORD_NAME.test(name)) {
@@ -169,16 +144,16 @@ function findPipeBridgePeer(lookup: PeerLookup, observer: ProcessObserver): Pipe
       .map((name) => matchBridgeEntry(name, { lookup, observer, processes: observation.processes }))
       .filter((entry): entry is BridgeMatch => entry !== undefined);
     const [match] = matches;
-    const verifiedStart = parseProcessStart(match?.process.identity ?? "");
-    if (matches.length !== 1 || match === undefined || verifiedStart === undefined) {
+    if (matches.length !== 1 || match === undefined) {
       return undefined;
     }
+    const verifiedStart = match.process.identity;
     return {
       pid: match.row.pid,
       procStart: verifiedStart,
       sessionId: match.row.sessionId,
       isCurrent: (): boolean => {
-        if (!sameBridgeRecord(match.row, pipeBridgeRecordOf(match.path, lookup.pidDomain))) {
+        if (!Bun.deepEquals(match.row, pipeBridgeRecordOf(match.path, lookup.pidDomain))) {
           return false;
         }
         const current = findPipeBridgePeer(lookup, observer);
@@ -197,5 +172,4 @@ function findPipeBridgePeer(lookup: PeerLookup, observer: ProcessObserver): Pipe
   }
 }
 
-export type { PipeBridgeTarget };
 export { findPipeBridgePeer };

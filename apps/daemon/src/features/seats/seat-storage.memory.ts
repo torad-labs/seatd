@@ -16,10 +16,11 @@ export interface MemoryCheckpoints {
  * (seat-storage.port.ts says when SQLite ends the enclosing transaction instead). A store it does not
  * cover keeps what a failed run wrote.
  */
-export function createSeatStorageMemory(options?: {
+export function createSeatStorageMemory({
+  covers,
+}: {
   readonly covers: readonly MemoryCheckpoints[];
 }): SeatStorage {
-  const covers = options?.covers ?? [];
   const open = { depth: 0 };
   return {
     transaction: <Outcome>(run: () => Outcome): Outcome => {

@@ -10,6 +10,7 @@ import {
   statSync,
 } from "node:fs";
 import { type PrivateFileFailure, writePrivateFile } from "@seatd/host/files/private-file";
+import { codeOf } from "@seatd/protocol/thrown-error";
 import { noteWritten } from "./replace-file.adapter.ts";
 
 /*
@@ -107,9 +108,21 @@ function writeOwnTextSync(path: string, text: string): void {
   writeNewSync(path, { text, mode: OWNER_FILE });
 }
 
+/** What `read` gives, or undefined when the system refuses it. */
+function readOrNone<Read>(read: () => Read): Read | undefined {
+  try {
+    return read();
+  } catch (error: unknown) {
+    if (codeOf(error) === undefined) {
+      throw error;
+    }
+    return undefined;
+  }
+}
+
 /** What is at `path`, links followed, or undefined when nothing can be read there. */
 function fileIdentitySync(path: string): FileIdentity | undefined {
-  try {
+  return readOrNone(() => {
     const stats = statSync(path);
     return {
       path,
@@ -118,24 +131,12 @@ function fileIdentitySync(path: string): FileIdentity | undefined {
       inode: stats.ino,
       device: stats.dev,
     };
-  } catch (error: unknown) {
-    if (error instanceof Error && "code" in error && typeof error.code === "string") {
-      return undefined;
-    }
-    throw error;
-  }
+  });
 }
 
 /** A file's whole text, or undefined when it cannot be read; reads files the system makes up as it is read. */
 function readTextSync(path: string): string | undefined {
-  try {
-    return readFileSync(path, "utf8");
-  } catch (error: unknown) {
-    if (error instanceof Error && "code" in error && typeof error.code === "string") {
-      return undefined;
-    }
-    throw error;
-  }
+  return readOrNone(() => readFileSync(path, "utf8"));
 }
 
 /** Closes a file this process opened. */
@@ -145,38 +146,17 @@ function closeFileSync(descriptor: number): void {
 
 /** Where a link points, as the system says it, or undefined when it cannot be read (another user's process). */
 function linkTargetSync(path: string): string | undefined {
-  try {
-    return readlinkSync(path);
-  } catch (error: unknown) {
-    if (error instanceof Error && "code" in error && typeof error.code === "string") {
-      return undefined;
-    }
-    throw error;
-  }
+  return readOrNone(() => readlinkSync(path));
 }
 
 /** A path with every link resolved, or undefined when it cannot be. */
 function realPathSync(path: string): string | undefined {
-  try {
-    return realpathSync(path);
-  } catch (error: unknown) {
-    if (error instanceof Error && "code" in error && typeof error.code === "string") {
-      return undefined;
-    }
-    throw error;
-  }
+  return readOrNone(() => realpathSync(path));
 }
 
 /** The names in a folder, or undefined when it cannot be listed. */
 function folderNamesSync(path: string): readonly string[] | undefined {
-  try {
-    return readdirSync(path);
-  } catch (error: unknown) {
-    if (error instanceof Error && "code" in error && typeof error.code === "string") {
-      return undefined;
-    }
-    throw error;
-  }
+  return readOrNone(() => readdirSync(path));
 }
 
 export type { FileIdentity };

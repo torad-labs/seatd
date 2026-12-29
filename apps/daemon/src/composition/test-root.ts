@@ -1,6 +1,7 @@
+import { createManualClock, type ManualClock } from "@seatd/host/manual-clock.memory";
+import { ROOT_FILE } from "@seatd/protocol/root-folder";
 import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
 import { createSimBackend, type SimScript } from "#adapters/sim-backend/sim-backend.adapter.ts";
-import { DEFAULT_ATTACH_TOKEN_LIMITS } from "#features/access/access.service.ts";
 import {
   createShutdownSignalsMemory,
   type ShutdownSignalsMemory,
@@ -8,23 +9,22 @@ import {
 import { createUserManagerMemory } from "#features/daemon/user-manager.memory.ts";
 import type { UserManager } from "#features/daemon/user-manager.port.ts";
 import { DECLARATIONS_SETTINGS } from "#features/declarations/declarations-settings.policy.ts";
-import { DEFAULT_EVENT_LIMITS } from "#features/events/event.types.ts";
 import { createGroupContainmentMemory } from "#features/groups/group-containment.memory.ts";
 import type { HarnessCatalog } from "#features/harnesses/harness-catalog.policy.ts";
-import { HARNESS_PROFILES_FILE, HARNESS_SETTINGS } from "#features/harnesses/harness-settings.policy.ts";
+import { HARNESS_SETTINGS } from "#features/harnesses/harness-settings.policy.ts";
 import type { ProcessSpec, SeatLauncher } from "#features/seats/seat-launcher.port.ts";
 import { createSeatScopesMemory } from "#features/seats/seat-scopes.memory.ts";
 import { type AbsolutePath, parseAbsolutePath } from "#kernel/absolute-path.ts";
 import type { Logger } from "#kernel/logger.port.ts";
-import { createManualClock, type ManualClock } from "#kernel/manual-clock.memory.ts";
 import { parseRoleName, type RoleName } from "#kernel/principal.ts";
+import { groupCapCeilingsOf } from "./cap-ceilings.ts";
 import type { DaemonConfig } from "./daemon-config.ts";
 import type { EndingRoot } from "./daemon-finish.ts";
 import { createDaemonRoot, type DaemonRoot, type DaemonRootParts, type RootExitCode } from "./daemon-root.ts";
 import { harnessCatalogFrom } from "./harness-profile-config.ts";
 import { testHomeOf } from "./test-root-home.ts";
 import { type TestRootMachine, testRootHost } from "./test-root-host.ts";
-import { TEST_ROOT_REACH, testRootGroupCapCeilings, testRootSeatLimits } from "./test-root-limits.ts";
+import { TEST_ROOT_REACH, testRootSeatLimits } from "./test-root-limits.ts";
 import { rootStorageFor, type TestStorage } from "./test-root-storage.ts";
 
 const FIRST_SIM_PID = 900_000_000;
@@ -102,7 +102,7 @@ function configFor(options: TestRootOptions, storage: TestStorage, harnesses: Ha
     logLevel: "error",
     pid: process.pid,
     seatLimits: testRootSeatLimits(options.maxSeats, rootDir),
-    groupCapCeilings: testRootGroupCapCeilings(),
+    groupCapCeilings: groupCapCeilingsOf({}, { hostMemoryBytes: undefined }),
     isUncappedAllowed: true,
     trustSettings: {
       execPolicy: options.execPolicy ?? "any",
@@ -115,7 +115,7 @@ function configFor(options: TestRootOptions, storage: TestStorage, harnesses: Ha
       homeDir: testHomeOf(rootDir),
     },
     harnesses,
-    harnessProfilesPath: joinPath(rootDir, HARNESS_PROFILES_FILE),
+    harnessProfilesPath: joinPath(rootDir, ROOT_FILE.harnessProfiles),
     harnessProfilesVariable: harnessProfilesVariableOf(options),
     resumeAfterDrain: options.resumeAfterDrain ?? DECLARATIONS_SETTINGS.resumeAfterDrain.defaultValue,
     seatEnv: Object.fromEntries([
@@ -123,9 +123,7 @@ function configFor(options: TestRootOptions, storage: TestStorage, harnesses: Ha
       ["SHELL", "/bin/bash"],
       ["PATH", searchPath],
     ]),
-    attachTokenLimits: DEFAULT_ATTACH_TOKEN_LIMITS,
-    eventLimits: DEFAULT_EVENT_LIMITS,
-    submitLimits: { maxAttempts: 3, waitMs: 2000, pollMs: 5 },
+    submitLimits: { waitMs: 2000, pollMs: 5 },
     ...TEST_ROOT_REACH,
     screenEngineLibrary: options.screenEngineLibrary,
     terminalHolder: terminalHolderSettingOf(options),
@@ -150,22 +148,6 @@ function terminalHolderSettingOf(options: TestRootOptions): DaemonConfig["termin
     return "off";
   }
   return "on";
-}
-
-/** Present only when the test named a transcript home: an absent part leaves the config's home. */
-function transcriptHomePart(dir: AbsolutePath | undefined): Pick<DaemonRootParts, "transcriptHomeDir"> {
-  if (dir === undefined) {
-    return {};
-  }
-  return { transcriptHomeDir: dir };
-}
-
-/** Present only when the test handed in a logger: an absent part logs to standard error. */
-function loggerPart(logger: Logger | undefined): Pick<DaemonRootParts, "logger"> {
-  if (logger === undefined) {
-    return {};
-  }
-  return { logger };
 }
 
 /**
@@ -204,12 +186,12 @@ function partsFor(
     signals,
     userManager: options.userManager ?? createUserManagerMemory(),
     bootId: options.bootId ?? "test-boot",
-    ...transcriptHomePart(options.transcriptHomeDir),
+    ...(options.transcriptHomeDir !== undefined && { transcriptHomeDir: options.transcriptHomeDir }),
     ...(options.extensions !== undefined && { extensions: options.extensions }),
     attemptLimits: options.attemptLimits,
     ...(options.taskSignalStallMs !== undefined && { taskSignalStallMs: options.taskSignalStallMs }),
     ...(options.inboxListener !== undefined && { inboxListener: options.inboxListener }),
-    ...loggerPart(options.logger),
+    ...(options.logger !== undefined && { logger: options.logger }),
   };
 }
 
@@ -262,8 +244,8 @@ export interface TestRootOptions extends TestRootMachine, Pick<DaemonConfig, "pa
   /** The script each sim seat plays. Default: one greeting turn, then it stays alive. */
   scriptFor?(spec: ProcessSpec): SimScript;
   /**
-   * The seat launcher to run instead of the sim backend: the replay backend over a cast, or the
-   * real bun-terminal adapter. The no-tells differential builds one root per backend this way.
+   * The seat launcher to run instead of the sim backend: the real bun-terminal adapter. The no-tells differential
+   * builds one root per backend this way.
    */
   readonly launcher?: DaemonRootParts["launcher"];
   /**
@@ -293,8 +275,8 @@ export interface TestRootOptions extends TestRootMachine, Pick<DaemonConfig, "pa
   readonly transcriptHomeDir?: AbsolutePath;
   /**
    * The harness profiles the environment adds, as the JSON `SEATD_HARNESS_PROFILES` carries
-   * (docs/harness-profiles.md section 3). Absent, only the built-in profiles and the root's profiles
-   * file, `harness-profiles.json`, which a test writes into its root folder, add any.
+   * (docs/harness-profiles.md). Absent, only the built-in profiles and the root's profiles file,
+   * `harness-profiles.json`, which a test writes into its root folder, add any.
    */
   readonly harnessProfiles?: string;
   /**
@@ -314,8 +296,8 @@ export interface TestRootOptions extends TestRootMachine, Pick<DaemonConfig, "pa
   /** The client roles configured, as `SEATD_ROLES` names them. Absent, there are none. */
   readonly roles?: readonly string[];
   /**
-   * The extensions the daemon runs. Default: the compiled extensions. A test hands in a test
-   * extension to hold the seam a future extension plugs into (docs/architecture.md section 6).
+   * The extensions the daemon runs. Default: the compiled extensions. A test hands in a test extension to hold the
+   * seam a future extension plugs into (docs/architecture.md).
    */
   readonly extensions?: DaemonRootParts["extensions"];
   readonly attemptLimits?: DaemonRootParts["attemptLimits"];
@@ -325,9 +307,8 @@ export interface TestRootOptions extends TestRootMachine, Pick<DaemonConfig, "pa
 }
 
 /**
- * Builds the daemon with sim seats, memory scopes, a manual clock and raised-by-hand signals,
- * over a real socket and the real screen engine (04-dependency-injection.md, the test root).
- * The clock starts at 0 and moves only when the test advances it.
+ * Builds the daemon with sim seats, memory scopes, a manual clock and raised-by-hand signals, over a real socket and
+ * the real screen engine. The clock starts at 0 and moves only when the test advances it.
  */
 export async function createTestRoot(options: TestRootOptions): Promise<TestRoot> {
   const clock = createManualClock(options.clockStartMs);

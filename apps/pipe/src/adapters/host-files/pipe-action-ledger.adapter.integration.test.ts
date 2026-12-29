@@ -1,10 +1,10 @@
 import { expect, test } from "bun:test";
 import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { launch, message, registration, request } from "../../actions/_actions.ts";
+import { launch, message, registration } from "../../actions/_actions.ts";
 import { ledgerContract } from "../../actions/action-ledger.contract.ts";
 import type { ActionLedger } from "../../actions/action-ledger.port.ts";
 import { ActionServer } from "../../actions/action-server.service.ts";
-import { managedLaunch, reportLaunch, type Supervisor } from "../../actions/managed-launch.service.ts";
+import { reportLaunch } from "../../actions/managed-launch.service.ts";
 import { actionJournal, launchJournal } from "./pipe-action-ledger.adapter.ts";
 
 function fixture(): Disposable & { directory: string; open(): ActionLedger } {
@@ -18,29 +18,17 @@ function fixture(): Disposable & { directory: string; open(): ActionLedger } {
   };
 }
 ledgerContract(fixture);
-test("recover a reserved launch by observation, retain its receipt across exit", async () => {
+test("only its own episode moves a recorded launch on, and nothing moves it once it has exited", () => {
   using place = fixture();
-  const journal = launchJournal(place.directory);
-  const supervisor: Supervisor = {
-    start: () => Promise.reject(new Error("reply lost")),
-    recover: () => Promise.resolve({ kind: "registered", registration }),
-  };
-  await expect(managedLaunch(request, { journal, supervisor })).rejects.toThrow("reply lost");
-  expect(journal.load()?.value.status).toBe("reserved");
+  launchJournal(place.directory).commit(0, launch);
   const reopened = launchJournal(place.directory);
-  expect(await managedLaunch(request, { journal: reopened, supervisor })).toEqual(launch);
   const edge = { episode: registration.episode, generation: 1 } as const;
   expect(reportLaunch(reopened, { ...edge, kind: "ready", episode: "old" })).toEqual(launch);
   expect(reportLaunch(reopened, { ...edge, kind: "ready" }).status).toBe("ready");
   const exited = reportLaunch(reopened, { ...edge, kind: "exited" });
   expect(exited.status).toBe("exited");
   expect(reportLaunch(reopened, { ...edge, kind: "ready" })).toEqual(exited);
-  expect(await managedLaunch(request, { journal: launchJournal(place.directory), supervisor })).toEqual(
-    exited,
-  );
-  await expect(managedLaunch({ ...request, argv: ["other"] }, { journal, supervisor })).rejects.toThrow(
-    "conflict",
-  );
+  expect(launchJournal(place.directory).load()?.value).toEqual(exited);
 });
 test("files a power cut left empty at the end count as never written, and one before a whole file as damage", () => {
   using place = fixture();
@@ -56,19 +44,12 @@ test("files a power cut left empty at the end count as never written, and one be
   writeFileSync(`${place.directory}/launch-2`, "");
   expect(load()).toBeUndefined();
 });
-test("a missing scope never registers or falls back to a standalone launch", async () => {
+test("a launch that is no longer registered takes no actions", () => {
   using place = fixture();
-  const journal = launchJournal(place.directory);
-  const supervisor: Supervisor = {
-    start: () => Promise.resolve({ kind: "registered", registration: { ...registration, scope: "" } }),
-    recover: () => Promise.resolve(undefined),
-  };
-  expect((await managedLaunch(request, { journal, supervisor })).status).toBe("reserved");
-  expect((await managedLaunch(request, { journal, supervisor })).status).toBe("reserved");
   expect(
     () =>
       new ActionServer(
-        { ...launch, status: "failed" },
+        { ...launch, status: "exited" },
         {
           journal: place.open(),
           driver: {

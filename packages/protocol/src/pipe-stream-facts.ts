@@ -1,6 +1,7 @@
 import { isJsonObjectValue } from "./field-readers.ts";
 import type { JsonObject, JsonValue } from "./json-value.types.ts";
 import type { AdapterFact, Fields } from "./pipe-interfaces.types.ts";
+import { isObject } from "./pipe-interfaces-catalog.ts";
 import { isCoreFact } from "./pipe-interfaces-core.ts";
 import type { PipeFactFrameBody, PipeStreamV2Frame } from "./pipe-stream.types.ts";
 
@@ -21,14 +22,8 @@ function jsonValueOf(value: unknown): JsonValue {
   if (Array.isArray(value)) {
     return value.map((fieldValue) => jsonValueOf(fieldValue));
   }
-  if (typeof value === "object" && value !== null) {
-    const entries: [string, JsonValue][] = [];
-    for (const [key, fieldValue] of Object.entries(value)) {
-      if (fieldValue !== undefined) {
-        entries.push([key, jsonValueOf(fieldValue)]);
-      }
-    }
-    return Object.fromEntries(entries);
+  if (isObject(value)) {
+    return jsonObjectOf(value);
   }
   return null;
 }
@@ -116,4 +111,4 @@ function adapterFactFromFrame(frame: Extract<PipeStreamV2Frame, { readonly kind:
   };
 }
 
-export { adapterFactFromFrame, clippedFactBody, factBodyFromAdapterFact };
+export { adapterFactFromFrame, clippedFactBody, factBodyFromAdapterFact, jsonObjectOf };

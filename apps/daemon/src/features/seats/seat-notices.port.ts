@@ -4,7 +4,7 @@ import type { SeatExit } from "./seat.types.ts";
 
 /**
  * A generation's exit as seats publishes it: the process's code and signal, how its episode ended,
- * its pid and its labels (docs/architecture.md section 4).
+ * its pid and its labels.
  */
 export interface SeatExitReport extends SeatExit {
   /** The winning stamp's end in the `EPISODE_END_NAMES` spelling; undefined when no episode was opened. */
@@ -35,8 +35,8 @@ export interface SeatNotices {
   /** A spawn under this name launched its process, so the name begins a new episode. A failed launch sends nothing. */
   started(seat: SeatName): void;
   /** A seat's process has launched and entered running state. */
-  spawned?(seat: SeatName, notice: SeatSpawnedReport): void;
+  spawned(seat: SeatName, notice: SeatSpawnedReport): void;
   /** A pipe seat's child was replaced under the same generation; the generation itself did not change. */
-  replaced?(seat: SeatName, notice: SeatReplacedReport): void;
+  replaced(seat: SeatName, notice: SeatReplacedReport): void;
   exited(seat: SeatName, exit: SeatExitReport): void;
 }

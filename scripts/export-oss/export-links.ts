@@ -3,7 +3,7 @@
 // folder link climbs from where the link leads, not from where it lies. A `..` at the copy's top leaves it, as it
 // does on disk, and more than MOST_HOPS links on the way is a loop. A link reaches a path the copy holds, or it is a
 // symlink hit.
-import type { Entry } from "./export-copy.ts";
+import { folderOf } from "../folder-path.ts";
 
 /**
  * How many links one lookup follows, the link it starts from among them, before the chain is taken for a loop: Linux
@@ -11,11 +11,6 @@ import type { Entry } from "./export-copy.ts";
  * chain it lets pass resolves on Linux.
  */
 const MOST_HOPS = 40;
-
-/** The folder `path` lies in, "" for the copy's top. */
-function folderOf(path: string): string {
-  return path.slice(0, Math.max(0, path.lastIndexOf("/")));
-}
 
 /** Each folder `paths` hold, as a path of its own, so a folder holding only a link is swept like any other name. */
 function foldersOf(paths: readonly string[]): string[] {
@@ -45,9 +40,10 @@ interface Walk {
   hops: number;
 }
 
-/** What the copy holds, as a walk reads it: its links and their targets, and which of its paths are folders. */
+/** The copy as its links are read: each link's target, every path it holds, and the folders among them. */
 interface Tree {
   readonly links: ReadonlyMap<string, string>;
+  readonly held: ReadonlySet<string>;
   readonly folders: ReadonlySet<string>;
 }
 
@@ -104,24 +100,13 @@ function reached(from: string, { target, tree }: { target: string; tree: Tree })
 }
 
 /**
- * Whether the link `entry` reaches a file or folder the copy holds, found as the filesystem finds it: a target that
- * leaves the copy's top, reaches a path the copy does not hold, runs through a file, or loops reaches none. The
- * copy's top, "", is a folder it holds. `folders` are the folders the copy's files and links lie in.
+ * Whether the link at `link` to `target` reaches a file or folder the copy holds, found as the filesystem finds it: a
+ * target that leaves the copy's top, reaches a path the copy does not hold, runs through a file, or loops reaches
+ * none. The copy's top, "", is a folder it holds.
  */
-function isLinkInCopy(
-  entry: Entry,
-  {
-    links,
-    held,
-    folders,
-  }: { links: ReadonlyMap<string, string>; held: ReadonlySet<string>; folders: ReadonlySet<string> },
-): boolean {
-  const target = links.get(entry.path);
-  if (target === undefined) {
-    return held.has(entry.path);
-  }
-  const path = reached(folderOf(entry.path), { target, tree: { links, folders } });
-  return path !== undefined && (path === "" || held.has(path));
+function isLinkInCopy(link: string, target: string, tree: Tree): boolean {
+  const path = reached(folderOf(link), { target, tree });
+  return path !== undefined && (path === "" || tree.held.has(path));
 }
 
-export { folderOf, foldersOf, isLinkInCopy };
+export { foldersOf, isLinkInCopy, type Tree };

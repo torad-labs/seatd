@@ -1,7 +1,7 @@
+import { messageOf } from "@seatd/protocol/thrown-error";
 import type { JsonRecord, ParsedMcpServers } from "./acp.types.ts";
 import { controlError, controlOk } from "./acp-control-frames.policy.ts";
 import { isAgentsOwn } from "./acp-delivery.service.ts";
-import { describeError } from "./acp-error.policy.ts";
 import { stringField } from "./acp-json.policy.ts";
 import {
   parseInitializeMcpRequest,
@@ -27,7 +27,7 @@ function enqueueMcpMutation<T>(state: AcpSessionState, work: () => Promise<T>): 
   state.mcpRefreshChain = next.then(
     (): void => undefined,
     (error: unknown): void => {
-      state.deps.log(`seatd-pipe: MCP server update failed: ${describeError(error)}`);
+      state.deps.log(`seatd-pipe: MCP server update failed: ${messageOf(error)}`);
     },
   );
   return next;
@@ -38,7 +38,7 @@ async function refreshOwnMcpServers(state: AcpSessionState): Promise<void> {
     return;
   }
   const reloaded = await state.deps.readOwnMcpServers().catch((error: unknown) => {
-    state.deps.log(`seatd-pipe: could not reload agy MCP config: ${describeError(error)}`);
+    state.deps.log(`seatd-pipe: could not reload agy MCP config: ${messageOf(error)}`);
   });
   if (reloaded !== undefined) {
     state.ownMcpServers = reloaded;
@@ -68,19 +68,18 @@ function persistUpdatedMcpState(state: AcpSessionState, parsed: ParsedMcpServers
   state.lastParsedMcp = parsed;
 }
 
+/** An `agy` still to be opened with `parsed`, and what the request that needs it is then answered. */
 interface PendingMcpRevival {
   readonly parsed: ParsedMcpServers;
-  readonly added: readonly string[];
-  readonly removed: readonly string[];
-  readonly errors: Readonly<Record<string, string>>;
+  readonly answer?: JsonRecord;
 }
 
-async function finishSetMcpRevival(
+async function finishMcpRevival(
   state: AcpSessionState,
   requestId: string,
-  revival: PendingMcpRevival,
+  { parsed, answer }: PendingMcpRevival,
 ): Promise<void> {
-  const revived = await state.ensureLive(revival.parsed);
+  const revived = await state.ensureLive(parsed);
   if (state.isClosed) {
     return;
   }
@@ -88,8 +87,7 @@ async function finishSetMcpRevival(
     state.deps.writeLine(controlError(requestId, state.unusableReason ?? "agy is unavailable"));
     return;
   }
-  const { added, removed, errors } = revival;
-  state.deps.writeLine(controlOk(requestId, { added, removed, errors }));
+  state.deps.writeLine(controlOk(requestId, answer));
 }
 
 async function handleSetMcpServersControl(
@@ -110,30 +108,29 @@ async function handleSetMcpServersControl(
     const nextNames = new Set(parsed.allNames);
     const added = parsed.allNames.filter((name) => !previous.has(name));
     const removed = [...previous].filter((name) => !nextNames.has(name));
+    const answer = { added, removed, errors };
     const { live } = state;
     if (live === undefined) {
       persistUpdatedMcpState(state, parsed);
       if (!state.hasEmittedSystemInit) {
-        state.deps.writeLine(controlOk(requestId, { added, removed, errors }));
+        state.deps.writeLine(controlOk(requestId, answer));
         return;
       }
-      revival = { parsed, added, removed, errors };
+      revival = { parsed, answer };
       return;
     }
     await refreshMcpServers(state, live, parsed);
     if (state.isClosed) {
       return;
     }
-    pruneRemovedManifests(state, parsed.sdkNames);
-    state.appliedMcp = appliedListOf(parsed, state.mcpShare);
-    state.lastParsedMcp = parsed;
+    persistUpdatedMcpState(state, parsed);
     live.drawer.setMcpServerNames(sessionCardServerNamesOf(parsed, state.ownMcpServers));
-    state.deps.writeLine(controlOk(requestId, { added, removed, errors }));
+    state.deps.writeLine(controlOk(requestId, answer));
   });
   if (revival === undefined || state.isClosed) {
     return;
   }
-  await finishSetMcpRevival(state, requestId, revival);
+  await finishMcpRevival(state, requestId, revival);
 }
 
 /** Whether Connectors lists `serverName` for this session: one Desktop handed over, or one of `agy`'s own. */
@@ -177,23 +174,13 @@ async function handleMcpReconnectControl(
       reconnectNative(state, live, serverName, requestId);
       return;
     }
-    if (live.mcpWatches.has(serverName)) {
-      rearmServerWatch(live.mcpWatches, serverName, state.deps.now());
-    }
+    rearmServerWatch(live.mcpWatches, serverName, state.deps.now());
     state.deps.writeLine(controlOk(requestId));
   });
   if (!shouldRevive || state.isClosed) {
     return;
   }
-  const revived = await state.ensureLive(state.lastParsedMcp);
-  if (state.isClosed) {
-    return;
-  }
-  if (revived === undefined) {
-    state.deps.writeLine(controlError(requestId, state.unusableReason ?? "agy is unavailable"));
-    return;
-  }
-  state.deps.writeLine(controlOk(requestId));
+  await finishMcpRevival(state, requestId, { parsed: state.lastParsedMcp });
 }
 
 /** Why a server cannot be turned on or off, or nothing when it can. */
@@ -228,7 +215,7 @@ async function toggleServer(state: AcpSessionState, serverName: string, isEnable
   }
   await refreshMcpServers(state, live, state.lastParsedMcp);
   live.connection.configure(startSettingsOf(state));
-  if (isEnabled && live.mcpWatches.has(serverName)) {
+  if (isEnabled) {
     rearmServerWatch(live.mcpWatches, serverName, state.deps.now());
   }
 }
@@ -270,5 +257,5 @@ export {
   handleMcpReconnectControl,
   handleMcpToggleControl,
   handleSetMcpServersControl,
-  pruneRemovedManifests,
+  persistUpdatedMcpState,
 };

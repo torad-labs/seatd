@@ -3,7 +3,6 @@ import {
   AT_FABLE,
   CARD,
   intentWith,
-  NOTICE_ID,
   OTHER_CARD,
   OTHER_SESSION,
   sceneWith,
@@ -13,7 +12,13 @@ import {
 } from "./_pipe-start-intents-scene.ts";
 import { ASKER, CHILD, FABLE, NEON, NOW_MS, OPUS, TITLE } from "./_pipe-start-scene.ts";
 import { startAskOf } from "./pipe-start-call.policy.ts";
-import { ADDRESSED_TTL_MS, intentOf, NOTICE_TTL_MS, recordNameOf } from "./pipe-start-intent.policy.ts";
+import {
+  ADDRESSED_TTL_MS,
+  intentOf,
+  isRecordOf,
+  NOTICE_TTL_MS,
+  recordNameOf,
+} from "./pipe-start-intent.policy.ts";
 import {
   type AskerNow,
   forget,
@@ -26,8 +31,8 @@ import {
 } from "./pipe-start-intents.service.ts";
 
 /*
- * What a session's launcher writes about the calls and proposals it makes (32-pipe-seats.md section 2.1): what a
- * call or proposal asks, the notice of a call Desktop has not answered, and what is kept under a session or a card.
+ * What a session's launcher writes about the calls and proposals it makes: what a call or proposal asks, the notice
+ * of a call Desktop has not answered, and what is kept under a session or a card.
  */
 
 const THREE_DAYS_MS = 259_200_000;
@@ -49,7 +54,7 @@ test("a direct start records the writer's family and settings once until its not
     expiresAtMs: NOW_MS + NOTICE_TTL_MS,
   });
   const name = leaveNotice(writer, intent);
-  expect(name).toBe(recordNameOf("notice", ASKER, NOTICE_ID));
+  expect(isRecordOf(name ?? "", "notice", ASKER)).toBe(true);
   expect(store.names()).toEqual([name ?? ""]);
   expect(intentOf(store.read(name ?? "") ?? "")).toEqual(intent);
 
@@ -149,6 +154,6 @@ test("only a complete card is taken, and only by its first reader", () => {
   expect(first).toEqual({ ...intent, expiresAtMs: NOW_MS + ADDRESSED_TTL_MS });
   expect(first?.model).toBe(OPUS);
   expect(first?.isFromCard).toBe(false);
-  expect(takeCard(writerOver(store, []), CARD)).toBeUndefined();
+  expect(takeCard(writerOver(store), CARD)).toBeUndefined();
   expect(store.names()).toEqual([]);
 });

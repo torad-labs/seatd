@@ -1,14 +1,15 @@
 import { afterEach, describe, expect, setDefaultTimeout, test } from "@seatd/host/_seated-tests";
 import { awaitValue } from "./_awaits.ts";
 import { createCleanups } from "./_cleanups.ts";
-import { appendTo, BUILDER_SESSION, createFleetWorld, type FleetScene } from "./_fleet.ts";
-import { type BootedDaemon, claudeTranscriptPath, drive, unwrap } from "./_harness.ts";
+import { appendTo, BUILDER_SESSION, createFleetWorld } from "./_fleet.ts";
+import { drive, unwrap } from "./_harness.ts";
 import { memoryHolder, memoryHolderRig } from "./_memory-holder-rig.ts";
+import { customTitle, seatNames, seededTranscript } from "./_name-watch.ts";
 
 /*
- * The name a launch's own arguments set across a takeover from the terminal holder (33-session-names.md section 2):
- * the adoption reads the same launch from the tag, so a seat whose launch carried `-n` keeps its declared name
- * while its record still says it, and renames on a person's later one.
+ * The name a launch's own arguments set across a takeover from the terminal holder: the adoption reads the
+ * same launch from the tag, so a seat whose launch carried `-n` keeps its declared name while its record still
+ * says it, and renames on a person's later one.
  */
 
 // Each test boots daemons and drives their manual clock; at a high load that took longer than Bun's default 5 s.
@@ -45,34 +46,12 @@ afterEach(async () => {
   await world.runAll();
 });
 
-async function listedRows(host: BootedDaemon["host"]): Promise<readonly { seat: string }[]> {
-  return unwrap(await host.list()).seats.map((row) => ({ seat: row.seat }));
-}
-
-/** The declared session's transcript, seeded with a turn and whatever `before` adds. */
-async function seededTranscript(scene: FleetScene, before: string): Promise<string> {
-  const transcript = claudeTranscriptPath({
-    transcriptHome: scene.transcriptHome,
-    workDir: scene.workDir,
-    sessionId: BUILDER_SESSION,
-  });
-  await appendTo(
-    transcript,
-    `${JSON.stringify({ type: "user", message: { role: "user", content: "hi" } })}\n${before}`,
-  );
-  return transcript;
-}
-
-function customTitle(name: string): string {
-  return `${JSON.stringify({ type: "custom-title", customTitle: name, sessionId: BUILDER_SESSION })}\n`;
-}
-
 describe("the launch's own name across a takeover from the holder", () => {
   test("an adopted seat whose launch carried -n keeps its declared name while its record still says it, and renames on a person's later one", async () => {
     const scene = await world.newScene();
     const home = await holders.freshHome();
     const holder = memoryHolder();
-    const transcript = await seededTranscript(scene, customTitle("lab"));
+    const transcript = await seededTranscript(scene, customTitle("lab", BUILDER_SESSION));
     const first = await holders.bootOver(home, holder, {
       transcriptHomeDir: scene.transcriptHome,
       harnessProfiles: ADOPTED_PROFILES,
@@ -89,7 +68,7 @@ describe("the launch's own name across a takeover from the holder", () => {
     unwrap(await drive(first.root, first.host.resume("builder-a")));
     first.root.clock.advance(TWO_NAME_READS_MS);
     await Bun.sleep(REAL_SETTLE_MS);
-    expect(await listedRows(first.host)).toEqual([{ seat: "builder-a" }]);
+    expect(await seatNames(first)).toEqual(["builder-a"]);
     expect(await first.stop()).toBe(0);
 
     // The adoption reads the launch the tag carried, `-n lab` among it, so the record's lab is still no person's.
@@ -99,14 +78,14 @@ describe("the launch's own name across a takeover from the holder", () => {
     });
     second.root.clock.advance(TWO_NAME_READS_MS);
     await Bun.sleep(REAL_SETTLE_MS);
-    expect(await listedRows(second.host)).toEqual([{ seat: "builder-a" }]);
+    expect(await seatNames(second)).toEqual(["builder-a"]);
 
-    await appendTo(transcript, customTitle("Composer fix"));
+    await appendTo(transcript, customTitle("Composer fix", BUILDER_SESSION));
     const renamed = await awaitValue(
       second,
-      async () => (await listedRows(second.host)).find((row) => row.seat === "work-composer-fix"),
+      async () => (await seatNames(second)).find((seat) => seat === "work-composer-fix"),
       { what: "the adopted seat renamed after the person's title" },
     );
-    expect(renamed.seat).toBe("work-composer-fix");
+    expect(renamed).toBe("work-composer-fix");
   });
 });

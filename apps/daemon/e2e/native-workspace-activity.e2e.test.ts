@@ -13,7 +13,7 @@ test(
   async () => {
     const daemon = await realPair(cleanups);
     const workspace = await workspaceFor(daemon);
-    const { screen } = await viewer({ daemon, workspace, cleanups });
+    const { screen } = viewer({ daemon, workspace, cleanups });
     await until(() => screen.frame().includes("RIGHT"), "both real terminals");
     expect(unwrap(await drive(daemon.root, daemon.host.kill("right"))).isKilled).toBe(true);
     await until(() => screen.frame().includes("right | dead"), "the exit as the pane's activity");

@@ -1,17 +1,18 @@
 import { afterAll, expect, test } from "bun:test";
 import type { PipeTimer } from "../pipe/pipe-timer.service.ts";
 import { type DesktopWait, desktopWait } from "./_acp-desktop-wait.ts";
-import { findControlReply, taskRowId } from "./_acp-fake.ts";
+import { taskRowId } from "./_acp-fake.ts";
 import {
   COMMAND,
   commandRun,
   inSessionScene,
+  replied,
   type SessionScene,
   served,
   taskOf,
 } from "./_acp-launch-session-scene.ts";
 import { intentLeftIn } from "./_acp-launch-stops-scene.ts";
-import { heard, isProcessRunning, ownGroup, STEP, waitReady } from "./_acp-launch-witness-scene.ts";
+import { COUNTING, heard, isProcessRunning, ownGroup, STEP, waitReady } from "./_acp-launch-witness-scene.ts";
 import { endOwned } from "./_acp-owned-processes.ts";
 import { repliesTo, stopLine } from "./_acp-stop-connection-scene.ts";
 import { listedRowsOf } from "./_acp-stop-frames.ts";
@@ -19,7 +20,6 @@ import { cameTo, stopOutcomeIn } from "./_acp-stop-outcome.ts";
 import { answerStopQuestion, openStopQuestion, saidBy, stopQuestionsIn } from "./_acp-stop-question.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { JsonRecord } from "./acp.types.ts";
-import { recordField } from "./acp-json.policy.ts";
 
 /*
  * A Stop that ended nothing asks the person what is to happen to the command: one that goes on after its signal, one
@@ -30,18 +30,12 @@ import { recordField } from "./acp-json.policy.ts";
 
 afterAll(endOwned);
 
-/** Says each stop signal it is sent, and goes on. */
-const COUNTING = "trap 'echo term' TERM; echo ready; while :; do sleep 0.05; done";
 const AT_ONCE = { observeMs: 20 } as const;
 const AGAIN = "Ask it to end again";
 const NOW = "End it now";
 const LEAVE = "Leave it running";
 const BY_AGY = "Have Gemini end it";
 const STOP_TURN = "Stop the turn";
-
-function replied(world: SessionScene, requestId: string): JsonRecord | undefined {
-  return recordField(findControlReply(world.emitted, requestId), "response");
-}
 
 interface Resisting {
   readonly row: string;
@@ -167,7 +161,7 @@ test("a second Stop of a command that went on through the first asks what is to 
     expect(isProcessRunning(beside)).toBe(true);
     expect(world.ends(STEP + 1)).toEqual([]);
     expect(world.ends(STEP)).toEqual(["stopped"]);
-    // What `agy` reports late of the same exit, and an answer that comes a second time, end nothing more.
+    // What `agy` reports late of the same exit ends nothing more.
     world.endTask(STEP, "failed");
     expect(world.ends(STEP)).toEqual(["stopped"]);
   });

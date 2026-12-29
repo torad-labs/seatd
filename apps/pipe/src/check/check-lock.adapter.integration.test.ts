@@ -133,22 +133,19 @@ test("a takeover is exclusive until its taker dies, then the next run takes over
     expect(folderNamesSync(`${root}/agent-checks`)).toEqual([`${HARNESS}.lock`]);
   }));
 
-test("a killed writer's unlinked temporary is removed by the next run, and a live writer's draft is left", () =>
+test("a killed writer's unlinked temporary is removed by the next run, and a live writer's is left", () =>
   inRoot(async (root) => {
     const lock = `${root}/agent-checks/${HARNESS}.lock`;
     expect(await killLockWriter(lock)).toBe(true);
     const killed = expect.stringMatching(KILLED_WRITERS_TEMPORARY);
     expect(folderNamesSync(`${root}/agent-checks`)).toContainEqual(killed);
-    // The drafts a build before the one whole-file write left, by name, beside it.
-    const dead = String(await deadPid());
-    const live = String(process.pid);
-    const deadDrafts = [`${lock}.${dead}.dead-run.draft`, `${lock}.taking-old-run.${dead}.dead-run.draft`];
-    const liveDraft = `${lock}.${live}.writing-run.draft`;
-    await Promise.all(deadDrafts.map((draft) => Bun.write(draft, `${dead} dead-run`)));
-    await Bun.write(liveDraft, `${live} writing-run`);
+    const deadMarker = `${lock}.taking-old-run.${await deadPid()}.dead-run.${crypto.randomUUID()}.tmp`;
+    const live = `${lock}.${process.pid}.writing-run.${crypto.randomUUID()}.tmp`;
+    await Bun.write(deadMarker, "of a marker for the lock");
+    await Bun.write(live, "of a writer that still runs");
 
     expect(takeLock(root, { harness: HARNESS, me: { pid: process.pid, token: "next-run" } })).toBeUndefined();
     expect(folderNamesSync(`${root}/agent-checks`)?.toSorted()).toEqual(
-      [`${HARNESS}.lock`, liveDraft.slice(liveDraft.lastIndexOf("/") + 1)].toSorted(),
+      [`${HARNESS}.lock`, live.slice(live.lastIndexOf("/") + 1)].toSorted(),
     );
   }));

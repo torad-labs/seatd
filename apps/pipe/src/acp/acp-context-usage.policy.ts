@@ -1,4 +1,4 @@
-import type { JsonRecord, JsonValue, TurnUsage } from "./acp.types.ts";
+import type { JsonRecord, JsonValue } from "./acp.types.ts";
 import { isAlwaysLoaded } from "./acp-brief.policy.ts";
 import type { AgyTranscriptHead, ContextMcpTool, ContextUsageInput } from "./acp-context.types.ts";
 import { controlOk } from "./acp-control-frames.policy.ts";
@@ -37,11 +37,6 @@ interface Estimate {
   readonly row: "mcp" | "memory" | "skills";
   readonly entry: JsonRecord;
   readonly raw: number;
-}
-
-/** What one model call held: its input, cached or not, and its output. */
-function contextSizeOf(usage: TurnUsage): number {
-  return usage.inputTokens + usage.cacheReadInputTokens + usage.cacheCreationInputTokens + usage.outputTokens;
 }
 
 /**
@@ -307,4 +302,4 @@ function contextUsageResponse(requestId: string, input: ContextUsageInput): Json
   });
 }
 
-export { briefedToolsOf, contextBaselineOf, contextSizeOf, contextUsageResponse, skillTokensOf };
+export { briefedToolsOf, contextBaselineOf, contextUsageResponse, skillTokensOf };

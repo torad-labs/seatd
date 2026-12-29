@@ -26,11 +26,11 @@ import { ESCAPE_MARKER } from "./pipe-escape.policy.ts";
 import { createPipeEscape } from "./pipe-escape.service.ts";
 
 /*
- * The escape as a launch sees it (37-splice-bundled-seatd.md section 6.2): with the bit set and a user manager in
- * reach, the launcher writes its environment into a fresh hand-off folder, runs itself again inside a transient
- * service and answers with that run's exit. Which run launches is the claim on that file, settled in
- * `pipe-escape-watch.service.test.ts`; a run inside that wins no claim launches nothing. The edges are faked in
- * `_pipe-escape-edge.ts`, where claiming, becoming ready and the run ending are events a test drives apart.
+ * The escape as a launch sees it: with the bit set and a user manager in reach, the launcher writes its environment
+ * into a fresh hand-off folder, runs itself again inside a transient service and answers with that run's exit. Which
+ * run launches is the claim on that file, settled in `pipe-escape-watch.service.test.ts`; a run inside that wins no
+ * claim launches nothing. The edges are faked in `_pipe-escape-edge.ts`, where claiming, becoming ready and the run
+ * ending are events a test drives apart.
  */
 
 const SHELL_IDENTIFIER = /^[A-Za-z_][A-Za-z0-9_]*$/u;

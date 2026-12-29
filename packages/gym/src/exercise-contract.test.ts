@@ -3,9 +3,9 @@ import { expr } from "@seatd/program/expr";
 import { fragment } from "@seatd/program/fragments";
 import { program, type Source } from "@seatd/program/program";
 import { compileProgram, verifyBatch, verifyReactions } from "@seatd/program/reactions";
-import { input, production, result, review } from "./_exercise.ts";
-import { gymConsumer } from "./_gym-consumer.ts";
+import { authored, config, hosted, input, production, result, review } from "./_exercise.ts";
 import type { Rule } from "./binding.ts";
+import type { exercise } from "./gym.ts";
 
 const members = [{ id: "entry", subject: "sample" }];
 const participant = program({
@@ -32,24 +32,12 @@ const participant = program({
 });
 
 function campaign(source: Source): Source {
-  const trial = gymConsumer({ exerciseName: "document", participant: fragment("work", source) });
-  const start: Rule = {
-    id: "open",
-    when: "program.started",
-    emits: [trial.open.name],
-    ports: { [trial.open.name]: trial.open.schema },
-    intent: { kind: "emit", port: trial.open.name, payload: { subject: expr.event("subject") } },
-  };
-  return program({
-    ...trial,
-    name: "campaign",
-    rules: [
-      start,
-      ...trial.rules,
-      { id: "end", when: trial.graded.name, intent: { kind: "stop", disposition: "success" } },
-      { id: "gap", when: trial.incomplete.name, intent: { kind: "stop", disposition: "failure" } },
-    ],
-  });
+  return hosted(
+    authored<ReturnType<typeof exercise>>("exercise", "document", {
+      ...config,
+      participant: fragment("work", source),
+    }),
+  );
 }
 
 test("an exercise remaps mandatory receipts and monitors without weakening the parent manifest", () => {
@@ -119,8 +107,8 @@ test("keyed scopes and wake schemas retain their local identities after substitu
     wakes: [acknowledged],
     intent: { kind: "awakeable", port: acknowledged, deadlineMs: 100, onExpire: review[0].intent },
   };
-  const scoped = gymConsumer({
-    exerciseName: "nested",
+  const scoped = authored<ReturnType<typeof exercise>>("exercise", "nested", {
+    ...config,
     participant: {
       ...participant,
       rules: [wake, { ...review[0], id: "retry", when: acknowledged }, review[1]],

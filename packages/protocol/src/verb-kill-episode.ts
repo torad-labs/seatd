@@ -5,7 +5,7 @@ import { objectOf, requireBoolean } from "./result-field-readers.ts";
 import { isSeatEpisodeId } from "./seat-episode-id.ts";
 import type { KillResult } from "./verb-results-seat-input.ts";
 import type { VerbShape as KillEpisodeShape } from "./verb-set.types.ts";
-import type { VerbSpec } from "./verb-spec.ts";
+import { CORE_VERB_ACCESS, type VerbSpec } from "./verb-spec.ts";
 
 declare module "./verb-set.types.ts" {
   interface VerbShapes {
@@ -13,6 +13,7 @@ declare module "./verb-set.types.ts" {
   }
 }
 
+const KILL_EPISODE_CAPABILITY = "kill-episode";
 const CAPABILITY_PLACE = 45;
 
 function wholeNumber(value: JsonValue | undefined): number | undefined {
@@ -79,21 +80,13 @@ export interface KillEpisodeResult extends KillResult {
   readonly observedExit: ObservedExit | undefined;
 }
 
-export const KILL_EPISODE_CAPABILITY = "kill-episode";
-
 /** No seat-name target: the dispatcher must pass the roster ID through without resolving aliases. */
 export const KILL_EPISODE_VERB: VerbSpec<KillEpisodeArguments, KillEpisodeResult> = {
-  access: {
-    callers: "everyone",
-    attach: "never",
-    web: "control",
-    mode: "exclusive",
-    targetRelations: ["owned-child", "granted"],
-  },
+  access: CORE_VERB_ACCESS.exclusiveChild,
   waits: false,
   targetArgument: undefined,
   capability: KILL_EPISODE_CAPABILITY,
-  addedCapabilities: [{ capability: KILL_EPISODE_CAPABILITY, place: CAPABILITY_PLACE, optIn: undefined }],
+  addedCapabilities: [{ capability: KILL_EPISODE_CAPABILITY, place: CAPABILITY_PLACE }],
   parseArguments(args: JsonObject | undefined): ParseResult<KillEpisodeArguments> {
     const episodeId = args?.episodeId;
     if (!isSeatEpisodeId(episodeId)) {

@@ -1,5 +1,5 @@
 import type { JsonRecord } from "./acp.types.ts";
-import { isJsonRecord, recordField, stringField } from "./acp-json.policy.ts";
+import { canonicalJsonOf, recordField, stringField } from "./acp-json.policy.ts";
 
 /*
  * What closed one approval card, as a typed outcome, decided before anything is written to the program that asked.
@@ -36,25 +36,6 @@ interface CardCall {
 
 /** Whose tool the card is about: Desktop's own, whose arguments Desktop may change, or another's. */
 type CardOwner = "desktop" | "other";
-
-function sortedJsonValue(_key: string, value: unknown): unknown {
-  if (!isJsonRecord(value)) {
-    return value;
-  }
-  return Object.fromEntries(
-    Object.keys(value)
-      .sort((a, b) => a.localeCompare(b))
-      .map((key) => [key, value[key]]),
-  );
-}
-
-/**
- * Exact input equality, independent of the order `agy`, MCP or Codex encoded object keys; arrays keep their
- * order.
- */
-function permissionInputKey(input: JsonRecord): string {
-  return JSON.stringify(input, sortedJsonValue);
-}
 
 function nonEmpty(reason: string | undefined): string | undefined {
   if (reason === undefined || reason.length === 0) {
@@ -95,7 +76,7 @@ function cardOutcomeOf(response: JsonRecord, call: CardCall, owner: CardOwner): 
   }
   if (body.updatedInput !== undefined) {
     const updated = recordField(body, "updatedInput");
-    const isAsShown = updated !== undefined && permissionInputKey(updated) === call.inputKey;
+    const isAsShown = updated !== undefined && canonicalJsonOf(updated) === call.inputKey;
     if (updated === undefined || !(isAsShown || owner === "desktop")) {
       return { kind: "mismatched", what: "input" };
     }
@@ -167,4 +148,4 @@ function declinedResultOf(outcome: CardOutcome): string | undefined {
 }
 
 export type { CancelledBy, CardCall, CardOutcome, CardOwner };
-export { cardOutcomeOf, declinedResultOf, nonEmpty, permissionInputKey, refusalWordsOf };
+export { cardOutcomeOf, declinedResultOf, nonEmpty, refusalWordsOf };

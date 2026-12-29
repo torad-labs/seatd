@@ -1,3 +1,4 @@
+import { isObject } from "@seatd/protocol/pipe-interfaces-catalog";
 import type { DoctorCheck } from "./doctor.policy.ts";
 
 /*
@@ -19,12 +20,8 @@ const MANAGED_USAGE = "--managed-v2";
 type AgentCheckName = "agent-check" | "pipe-builds" | "check-data";
 type AgentCheckStatus = "ok" | "warn";
 
-function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
 function lineOf(raw: unknown): DoctorCheck | undefined {
-  if (!isRecord(raw)) {
+  if (!isObject(raw)) {
     return undefined;
   }
   const name = LINE_NAMES.find((known) => known === raw.name);
@@ -102,13 +99,10 @@ function agentLinesOf(
   } catch (error: unknown) {
     return unread(pipe, `its answer is not JSON (${String(error)})`);
   }
-  if (!(isRecord(parsed) && Array.isArray(parsed.checks))) {
+  if (!(isObject(parsed) && Array.isArray(parsed.checks) && parsed.checks.length > 0)) {
     return unread(pipe, "its answer names no checks");
   }
   const raw: readonly unknown[] = parsed.checks;
-  if (raw.length === 0) {
-    return unread(pipe, "its answer names no checks");
-  }
   const lines = raw.map(lineOf);
   if (lines.some((line) => line === undefined)) {
     return unread(pipe, "a line of its answer is not one doctor knows");
@@ -116,5 +110,4 @@ function agentLinesOf(
   return lines.filter((line): line is DoctorCheck => line !== undefined);
 }
 
-export type { AgentCheckName };
 export { agentLinesOf, isStatusOffered, managedSessionLines, predatesChecks };

@@ -1,29 +1,18 @@
-const FLAG_RAW = "--raw";
 const FLAG_SAFE = "--safe";
-const FLAG_UNSAFE_RAW = "--unsafe-raw";
+const ALLOWED_FLAGS: ReadonlySet<string> = new Set(["--raw", FLAG_SAFE, "--unsafe-raw"]);
 
 export interface AttachInvocation {
   readonly seat: string;
-  readonly isRawTransport: boolean;
   readonly isSafeRender: boolean;
 }
 
-export function parseAttachInvocation(argv: readonly string[]): AttachInvocation | undefined {
-  const operands = argv.slice(2);
-  const allowedFlags = new Set([FLAG_RAW, FLAG_SAFE, FLAG_UNSAFE_RAW]);
-  const flagCounts = new Map<string, number>();
-  for (const operand of operands) {
-    if (allowedFlags.has(operand)) {
-      flagCounts.set(operand, (flagCounts.get(operand) ?? 0) + 1);
-    }
+/** `seatd-attach`'s own words read: one seat and its flags, or nothing when they are not that. */
+export function parseAttachInvocation(args: readonly string[]): AttachInvocation | undefined {
+  const flags = args.filter((word) => ALLOWED_FLAGS.has(word));
+  if (new Set(flags).size !== flags.length) {
+    return undefined;
   }
-  for (const count of flagCounts.values()) {
-    if (count > 1) {
-      return undefined;
-    }
-  }
-  const flagOperands = operands.filter((operand) => allowedFlags.has(operand));
-  const seatCandidates = operands.filter((operand) => !allowedFlags.has(operand));
+  const seatCandidates = args.filter((word) => !ALLOWED_FLAGS.has(word));
   if (seatCandidates.length !== 1) {
     return undefined;
   }
@@ -33,7 +22,6 @@ export function parseAttachInvocation(argv: readonly string[]): AttachInvocation
   }
   return {
     seat,
-    isRawTransport: true,
-    isSafeRender: flagOperands.includes(FLAG_SAFE),
+    isSafeRender: flags.includes(FLAG_SAFE),
   };
 }

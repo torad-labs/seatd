@@ -2,9 +2,8 @@ import type { LogFields } from "#kernel/logger.port.ts";
 import type { VerbsInFlight } from "./daemon.types.ts";
 
 /*
- * What the daemon's log says when its main loop ran late (docs/agent-integration.md, section 10.1): how late, the requests it
- * was answering over that stretch by verb, and, with a watchdog armed, how much of the watchdog's limit the lateness
- * used.
+ * What the daemon's log says when its main loop ran late: how late, the requests it was answering over that stretch
+ * by verb, and, with a watchdog armed, how much of the watchdog's limit the lateness used.
  */
 
 /** How late the main loop may run before the daemon says so. */

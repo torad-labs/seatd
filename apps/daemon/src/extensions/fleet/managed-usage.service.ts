@@ -1,5 +1,5 @@
 import { isJsonObjectValue } from "@seatd/protocol/field-readers";
-import { count, label } from "@seatd/protocol/fleet-fields";
+import { cost, count, label } from "@seatd/protocol/fleet-fields";
 import type { JsonObject, JsonValue } from "@seatd/protocol/json-value.types";
 import type { Measured, MeterAttempt, Registration } from "./managed.port.ts";
 import { createTaskManager } from "./task.service.ts";
@@ -8,9 +8,6 @@ import type { ManagedDeps, TaskStore } from "./task-store.port.ts";
 
 const MS_PER_SECOND = 1000;
 
-function nonnegative(value: JsonValue | undefined): value is number {
-  return typeof value === "number" && Number.isFinite(value) && value >= 0;
-}
 function isBound(value: JsonValue, record: Registration): value is Measured {
   return (
     isJsonObjectValue(value) &&
@@ -30,7 +27,7 @@ function isBound(value: JsonValue, record: Registration): value is Measured {
 // Only its measured delta is billable; a context quantity is a gauge, never a cost or a burn.
 function units(row: JsonObject): Usage | undefined {
   const { measurement, unit, mode, quantity, delta, provenance } = row;
-  if (!(nonnegative(delta) && nonnegative(quantity))) {
+  if (!(cost(delta) && cost(quantity))) {
     return;
   }
   if (measurement === "context") {

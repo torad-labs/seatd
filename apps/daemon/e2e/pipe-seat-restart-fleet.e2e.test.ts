@@ -1,10 +1,10 @@
 import { afterEach, expect, test } from "@seatd/host/_seated-tests";
 import { type FleetTask, readFleetReply } from "@seatd/protocol/fleet";
-import type { JsonObject } from "@seatd/protocol/json-value.types";
 import { type PipeReportEvent, pipeReportArgumentsOf } from "@seatd/protocol/verb-pipe-seat";
 import { readPipeReportResult, readPipeSpawnResult } from "@seatd/protocol/verb-pipe-seat-results";
-import { awaitSeatGone } from "./_awaits.ts";
+import { awaitAlive } from "./_awaits.ts";
 import { createCleanups } from "./_cleanups.ts";
+import { fleetTask } from "./_fleet-verb.ts";
 import { type BootedDaemon, refusalOf, unwrap } from "./_harness.ts";
 import { memoryHolder, memoryHolderRig } from "./_memory-holder-rig.ts";
 
@@ -26,16 +26,6 @@ function child(): Bun.Subprocess<"pipe", "ignore", "ignore"> {
     }
   });
   return program;
-}
-
-async function task(daemon: BootedDaemon, args: JsonObject): Promise<FleetTask> {
-  const reply: { task: FleetTask } | { tasks: readonly FleetTask[] } = unwrap(
-    await daemon.host.call("fleet", { args, read: readFleetReply }),
-  );
-  if (!("task" in reply)) {
-    throw new Error("expected one task");
-  }
-  return reply.task;
 }
 
 async function notify(daemon: BootedDaemon, token: string, event: PipeReportEvent): Promise<void> {
@@ -74,7 +64,7 @@ async function restart(): Promise<{
   const leader = child();
   first.root.clock.advance(launchAt - first.root.clock.now());
   const token = await register(first, leader.pid);
-  const assigned = await task(first, assign);
+  const assigned = await fleetTask(first.host, assign);
   await first.stop();
   const daemon = await rig.bootOver(home, holder);
   daemon.root.clock.advance(launchAt - daemon.root.clock.now());
@@ -84,7 +74,7 @@ async function restart(): Promise<{
 test("a model switch after adoption keeps the same claim and worker reporting rights", async () => {
   const { daemon, leader, token, assigned } = await restart();
   await register(daemon, leader.pid, token);
-  const adopted = await task(daemon, show);
+  const adopted = await fleetTask(daemon.host, show);
   expect(adopted).toMatchObject({ recovery: "reconnected", deliverySeatId: assigned.seatId });
   await notify(daemon, token, { kind: "replacing" });
   await leader.stdin.end();
@@ -92,7 +82,10 @@ test("a model switch after adoption keeps the same claim and worker reporting ri
   const next = child();
   await notify(daemon, token, { kind: "replaced", pid: next.pid });
   expect(unwrap(await daemon.host.list()).seats).toMatchObject([{ id: adopted.seatId, pid: next.pid }]);
-  expect(await task(daemon, show)).toMatchObject({ recovery: "reconnected", seatId: adopted.seatId });
+  expect(await fleetTask(daemon.host, show)).toMatchObject({
+    recovery: "reconnected",
+    seatId: adopted.seatId,
+  });
   const rival = await daemon.host.call("fleet", { args: { ...assign, id: "other" }, read: readFleetReply });
   expect(refusalOf(rival).error).toBe("BACKEND_DENIED");
   const worker = await daemon.connect(token);
@@ -108,7 +101,7 @@ test("a model switch after adoption keeps the same claim and worker reporting ri
 test("a new registration at the same time and pid cannot inherit an interrupted claim", async () => {
   const { daemon, leader, assigned } = await restart();
   const token = await register(daemon, leader.pid);
-  expect(await task(daemon, show)).toMatchObject({ recovery: "replaced", seatId: assigned.seatId });
+  expect(await fleetTask(daemon.host, show)).toMatchObject({ recovery: "replaced", seatId: assigned.seatId });
   const stale = await daemon.host.sendMessage({ seat: assigned.seatId, text: "old brief" });
   expect(refusalOf(stale).error).toBe("UNKNOWN_SEAT");
   const worker = await daemon.connect(token);
@@ -128,15 +121,15 @@ test("an adopted worker's observed exit survives a later namesake's exit", async
   await leader.stdin.end();
   await leader.exited;
   await notify(daemon, token, exit);
-  await awaitSeatGone(daemon, seat, { what: "the adopted worker to exit" });
+  await awaitAlive(daemon, seat, { isAlive: false });
   const exited = { recovery: "exited", seatId: assigned.seatId };
-  expect(await task(daemon, show)).toMatchObject(exited);
+  expect(await fleetTask(daemon.host, show)).toMatchObject(exited);
   const other = child();
   const otherToken = await register(daemon, other.pid);
-  expect((await task(daemon, show)).recovery).toBe("replaced");
+  expect((await fleetTask(daemon.host, show)).recovery).toBe("replaced");
   await other.stdin.end();
   await other.exited;
   await notify(daemon, otherToken, exit);
-  await awaitSeatGone(daemon, seat, { what: "the namesake to exit" });
-  expect(await task(daemon, show)).toMatchObject(exited);
+  await awaitAlive(daemon, seat, { isAlive: false });
+  expect(await fleetTask(daemon.host, show)).toMatchObject(exited);
 });

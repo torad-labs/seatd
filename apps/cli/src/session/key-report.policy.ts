@@ -1,3 +1,5 @@
+import { isCsiFinal } from "./terminal-units.policy.ts";
+
 /**
  * The keys in one read from the operator's keyboard, as the detach gate reads them. A terminal types most
  * keys as their characters, until a program in the seat asks for the kitty keyboard protocol or xterm's
@@ -11,7 +13,6 @@ const CSI = `${ESC}[`;
 /** A CSI's parameter and intermediate bytes run from `0x20` to `0x3F`, and one byte from `0x40` to `0x7E` ends it. */
 const CSI_BODY_FIRST_CODE = 0x20;
 const CSI_FINAL_FIRST_CODE = 0x40;
-const CSI_FINAL_LAST_CODE = 0x7e;
 /** kitty: `CSI code[:alternates] [; modifiers[:event] [; text]] u`. */
 const KITTY_KEY = /^(?<code>\d+)(?::\d*)*(?:;(?<modifiers>\d*)(?::(?<event>\d+))?(?:;[\d:]*)?)?u$/u;
 /** xterm's modifyOtherKeys: `CSI 27 ; modifiers ; code ~`. */
@@ -32,10 +33,6 @@ const LAST_MODIFIER_KEY = 57_452;
 /** kitty reports the keys that type no character, arrows and modifiers among them, with codes from here up. */
 const FIRST_FUNCTIONAL_KEY = 57_344;
 
-function isCsiFinal(code: number): boolean {
-  return code >= CSI_FINAL_FIRST_CODE && code <= CSI_FINAL_LAST_CODE;
-}
-
 function isCsiBody(code: number): boolean {
   return code >= CSI_BODY_FIRST_CODE && code < CSI_FINAL_FIRST_CODE;
 }
@@ -46,11 +43,10 @@ function csiLengthAt(segment: string, start: number): number {
     return 0;
   }
   for (let index = start + CSI.length; index < segment.length; index += 1) {
-    const code = segment.charCodeAt(index);
-    if (isCsiFinal(code)) {
+    if (isCsiFinal(segment.charAt(index))) {
       return index + 1 - start;
     }
-    if (!isCsiBody(code)) {
+    if (!isCsiBody(segment.charCodeAt(index))) {
       return 0;
     }
   }

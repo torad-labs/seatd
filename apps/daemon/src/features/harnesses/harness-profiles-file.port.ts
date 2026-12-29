@@ -8,7 +8,7 @@ export type ProfilesFileRead =
 
 /**
  * The file in seatd's root that the configured harness profiles are read from, at start and at each
- * reload (docs/harness-profiles.md section 3). Reading it never throws: whatever goes wrong is a read
+ * reload (docs/harness-profiles.md). Reading it never throws: whatever goes wrong is a read
  * that says why.
  */
 export interface HarnessProfilesFile {

@@ -73,8 +73,8 @@ function bootIdOf(base: RootBase): string | undefined {
 }
 
 /**
- * Seat renames, and the watch that renames a seat after the name a person gives its session
- * (docs/architecture.md sections 4 and 5), which ends with the stack.
+ * Seat renames, and the watch that renames a seat after the name a person gives its session,
+ * which ends with the stack.
  */
 function seatRenamesOf(deps: ServerWiringDeps, stack: AsyncDisposableStack): SeatRenaming {
   const { base, seatsGraph, fleet } = deps;
@@ -239,7 +239,7 @@ export interface DaemonWiringDeps {
  * The server's ports name the daemon's quiesce, and the daemon's ports name the server. The server is
  * built first with the daemon reached through a slot, so neither side's factory changes and the loop
  * closes in the root, once. Disposal closes the server first, then releases the lease. The extensions
- * this daemon runs (docs/architecture.md section 6) are built with the ports, and must add verbs the
+ * this daemon runs (docs/architecture.md, "Extension ports") are built with the ports, and must add verbs the
  * daemon does not already serve: one that names a core verb, or a verb another names, stops the daemon
  * before it serves.
  */

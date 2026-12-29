@@ -5,8 +5,8 @@ import { parseClaudeArgs } from "../acp/acp-args.policy.ts";
 import { isJsonRecord, stringField } from "../acp/acp-json.policy.ts";
 import type { FakeRpc } from "./_codex-fake-rpc.ts";
 import { createFakeCodex } from "./_codex-fake-server.ts";
+import { codexDeps, sessionMapIn } from "./_codex-session-deps.ts";
 import type { CodexSessionDeps } from "./codex.types.ts";
-import { CODEX_MODEL_PREFIX } from "./codex-protocol.policy.ts";
 import { runCodexSession } from "./codex-session.service.ts";
 
 /*
@@ -18,16 +18,6 @@ import { runCodexSession } from "./codex-session.service.ts";
 
 const SESSION_ID = "desktop-stopped";
 const THREAD_ID = "thread-1";
-
-/** A conversation another model ran, which Codex is owed as a handoff before the person's first message. */
-const EARLIER_CONVERSATION: readonly string[] = [
-  JSON.stringify({ type: "user", uuid: "t-1", message: { role: "user", content: "Prior prompt" } }),
-  JSON.stringify({
-    type: "assistant",
-    uuid: "t-2",
-    message: { role: "assistant", content: [{ type: "text", text: "Prior reply" }] },
-  }),
-];
 
 interface Stores {
   readonly transcript: string[];
@@ -49,8 +39,9 @@ interface Session {
   readonly running: Promise<void>;
 }
 
-function storesHolding(transcript: readonly string[]): Stores {
-  return { transcript: [...transcript], mappings: new Map() };
+/** Stores that hold the lines of `transcript`. */
+function storesHolding(transcript: string): Stores {
+  return { transcript: transcript.split("\n"), mappings: new Map() };
 }
 
 function textOf(input: unknown): string {
@@ -96,29 +87,17 @@ function sessionDeps(
 ): CodexSessionDeps {
   let seq = 0;
   let starts = 0;
-  return {
-    cwd: "/workspace/project",
-    prefix: CODEX_MODEL_PREFIX,
-    realFolderOf: (path: string): string => path,
-    saveAttached: (): string => "/attached/file",
-    moveSession: (): void => undefined,
+  return codexDeps(emitted, {
     launch: parseClaudeArgs(["--model=claude-oai--6.2-sol", `--resume=${SESSION_ID}`]),
-    now: () => Date.now(),
     uuid: (): string => {
       seq += 1;
       return `c-${emitted.length}-${seq}`;
     },
-    writeLine: (line: JsonRecord): void => {
-      emitted.push(line);
-    },
-    log: (): void => undefined,
     startCodex: (): ReturnType<CodexSessionDeps["startCodex"]> => {
       const next = codexes[starts];
       starts += 1;
       return Promise.resolve({ connection: next?.server.connection, reason: "no more Codex in this test" });
     },
-    startSdkBridge: () =>
-      Promise.resolve({ urlPrefix: "http://127.0.0.1:1/mcp", token: "t", close: (): void => undefined }),
     openTranscript: () => ({
       readExisting: (): Promise<string | undefined> => {
         if (stores.transcript.length === 0) {
@@ -142,14 +121,8 @@ function sessionDeps(
       },
       remove: () => Promise.resolve(),
     }),
-    sessionMap: {
-      read: (id: string) => Promise.resolve(stores.mappings.get(id)),
-      write: (id: string, mapping: AcpSessionMapping): Promise<void> => {
-        stores.mappings.set(id, mapping);
-        return Promise.resolve();
-      },
-    },
-  };
+    sessionMap: sessionMapIn(stores.mappings),
+  });
 }
 
 /** A session of the conversation over `stores`, started and answered `initialize`, with `codexes` to start in order. */
@@ -195,9 +168,8 @@ function stopReasonsOf(session: Session): readonly (string | undefined)[] {
   return resultsOf(session).map((frame) => stringField(frame, "stop_reason"));
 }
 
-export type { Session, StoppedCodex, Stores };
+export type { StoppedCodex, Stores };
 export {
-  EARLIER_CONVERSATION,
   hasRecordedStop,
   openSession,
   resultsOf,

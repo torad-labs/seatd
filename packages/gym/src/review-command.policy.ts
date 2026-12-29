@@ -1,15 +1,15 @@
+import { isPathWithin, normalizeAbsolutePath } from "@seatd/host/confinement.port";
 import type { ReviewAuditInput } from "./review.types.ts";
 import type { ReviewWorkerConfig } from "./review-cli.policy.ts";
 import { buildReviewAuditPrompt } from "./review-prompt.policy.ts";
 import {
+  absoluteInputPaths,
   buildClaudeReviewArgv,
-  isPathEqualOrWithin,
-  normalizePosixPath,
   type ResolvedSealedPath,
 } from "./review-sandbox.policy.ts";
 
 function parentDirectoryOf(filePath: string): string {
-  const normalized = normalizePosixPath(filePath);
+  const normalized = normalizeAbsolutePath(filePath);
   const slashIndex = normalized.lastIndexOf("/");
   if (slashIndex <= 0) {
     return "/";
@@ -36,16 +36,12 @@ function checkAllowedRoots(
   }
   const matchesAllowed = (candidate: string): boolean =>
     allowedRoots.some(
-      (root) =>
-        isPathEqualOrWithin(candidate, root.realPath) || isPathEqualOrWithin(candidate, root.requestedPath),
+      (root) => isPathWithin(candidate, root.realPath) || isPathWithin(candidate, root.requestedPath),
     );
   if (!(matchesAllowed(cwdTarget.realPath) || matchesAllowed(cwdTarget.requestedPath))) {
     return `cwd '${cwdTarget.requestedPath}' lies outside readOnlyFrom roots`;
   }
-  const inputPaths = [input.triesPath, input.logsPath, input.dataPath, input.historyPath]
-    .map((entry) => entry.trim())
-    .filter((entry) => entry.startsWith("/"));
-  const disallowed = inputPaths.find((candidate) => !matchesAllowed(candidate));
+  const disallowed = absoluteInputPaths(input).find((candidate) => !matchesAllowed(candidate));
   if (disallowed !== undefined) {
     return `input path '${disallowed}' lies outside readOnlyFrom roots`;
   }
@@ -75,13 +71,7 @@ function resolveAddDirs(
     }
     return dirs;
   }
-  for (const rawInput of [input.triesPath, input.logsPath, input.dataPath, input.historyPath]) {
-    const trimmed = rawInput.trim();
-    if (trimmed.startsWith("/")) {
-      dirs.push(parentDirectoryOf(trimmed));
-    }
-  }
-  return dirs;
+  return [...dirs, ...absoluteInputPaths(input).map(parentDirectoryOf)];
 }
 
 function buildReviewInnerArgv(

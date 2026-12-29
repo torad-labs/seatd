@@ -5,7 +5,7 @@ import type { ActiveTurn } from "./claude-turn.types.ts";
 import { accepted, refused } from "./pipe-adapter.service.ts";
 import type { DriverAction, DriverResult } from "./pipe-adapter.types.ts";
 import type { Evidence } from "./pipe-evidence.service.ts";
-import { framed } from "./pipe-lines.policy.ts";
+import { controlRequest } from "./pipe-lines.policy.ts";
 
 /** Requests to stop the turn that runs. The program's yes is one more reason the turn ended, and never its end. */
 class ClaudeInterrupts {
@@ -20,13 +20,7 @@ class ClaudeInterrupts {
       return refused("turn not open");
     }
     this.asked.add(id);
-    return accepted([
-      framed({
-        type: "control_request",
-        ...Object.fromEntries([["request_id", id]]),
-        request: { subtype: "interrupt" },
-      }),
-    ]);
+    return accepted([controlRequest(id, { subtype: "interrupt" })]);
   }
   answered(response: unknown, active: ActiveTurn | undefined): AdapterFact[] {
     if (

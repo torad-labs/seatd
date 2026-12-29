@@ -1,9 +1,9 @@
+import { messageOf } from "@seatd/protocol/thrown-error";
 import { removeRowSync, writeRowSync } from "../adapters/host-files/launch-carry-files.adapter.ts";
 import { type LostRow, type Runtime, rememberNames } from "./acp-carried-folders.adapter.ts";
 import { carriedLabelOf } from "./acp-carried-launches.policy.ts";
 import { DOUBT_WORDS, doubtOf, rowIn } from "./acp-carried-reads.adapter.ts";
 import { type CarriedRowRecord, isRecordableRow, isRowId, rowTextOf } from "./acp-carried-records.policy.ts";
-import { describeError } from "./acp-error.policy.ts";
 
 /*
  * The rows of a live connection as its folder records them (`acp-connection-witnesses.adapter.ts`), and the ones
@@ -32,30 +32,13 @@ import { describeError } from "./acp-error.policy.ts";
  * still be spoken of by, never depend on a record being readable at that moment.
  */
 
-/** A row as its record holds it: what it was shown as is kept apart, and never written. */
-function recordOf(row: CarriedRowRecord): CarriedRowRecord {
-  return {
-    generation: row.generation,
-    rowId: row.rowId,
-    toolUseId: row.toolUseId,
-    launchName: row.launchName,
-    launch: row.launch,
-    taskType: row.taskType,
-    isBackgrounded: row.isBackgrounded,
-    invocation: row.invocation,
-    task: row.task,
-    ofCall: row.ofCall,
-    stop: row.stop,
-  };
-}
-
 /** Writes the row's record in the folder; why it could not be written, or nothing when it was. */
 function writeFailureOf(dir: string, row: CarriedRowRecord): string | undefined {
   try {
     writeRowSync(dir, row.rowId, rowTextOf(row));
     return undefined;
   } catch (error: unknown) {
-    return describeError(error);
+    return messageOf(error);
   }
 }
 
@@ -117,7 +100,7 @@ function unrecordedReasonOf(
       removeRowSync(dir, row.rowId);
     } catch (error: unknown) {
       runtime.options.log(
-        `seatd-pipe: a row's earlier record could not be removed when it was no longer recorded (${describeError(error)})`,
+        `seatd-pipe: a row's earlier record could not be removed when it was no longer recorded (${messageOf(error)})`,
       );
     }
   }
@@ -125,21 +108,15 @@ function unrecordedReasonOf(
 }
 
 /**
- * Desktop is shown the row under these names and with these words, on a connection still open whose rows are held
- * under `held`.
+ * Desktop is shown the row under these names, on a connection still open whose rows are held under `held`.
  */
-function noteShown(
-  runtime: Runtime,
-  held: string,
-  row: CarriedRowRecord & { readonly description: string },
-): void {
-  runtime.descriptions.set(row.rowId, row.description);
+function noteShown(runtime: Runtime, held: string, row: CarriedRowRecord): void {
   const names = runtime.names.get(row.rowId) ?? new Set<string>();
   runtime.names.set(row.rowId, names);
   names.add(row.toolUseId).add(row.launchName);
   const shown = runtime.shown.get(held) ?? new Map<string, CarriedRowRecord>();
   runtime.shown.set(held, shown);
-  shown.set(row.rowId, recordOf(row));
+  shown.set(row.rowId, row);
 }
 
 /** Holds the row as one nothing records, under what its connection's rows are held by. Said once for each row. */
@@ -161,21 +138,23 @@ function hold(
 
 /**
  * Desktop is shown a row of the open connection whose folder is `dir`, or what is known of its launch changed: the
- * row is recorded in the folder, or held here as one the folder does not record.
+ * row is recorded in the folder, or held here as one the folder does not record. The words it was shown with are
+ * kept apart, and never written.
  */
 function noteRow(
   runtime: Runtime,
   dir: string,
-  row: CarriedRowRecord & { readonly description: string },
+  { description, ...row }: CarriedRowRecord & { readonly description: string },
 ): void {
   const recorded = recordedIn(runtime, dir, row.rowId);
+  runtime.descriptions.set(row.rowId, description);
   noteShown(runtime, dir, row);
   const why = unrecordedReasonOf(runtime, dir, { row, recorded });
   if (why === undefined) {
     runtime.unkept.get(dir)?.delete(row.rowId);
     return;
   }
-  hold(runtime, dir, { row: recordOf(row), why });
+  hold(runtime, dir, { row, why });
 }
 
 /**
@@ -205,7 +184,7 @@ function noteRowEnded(runtime: Runtime, dir: string, rowId: string): void {
   try {
     removeRowSync(dir, rowId);
   } catch (error: unknown) {
-    runtime.options.log(`seatd-pipe: a row's record could not be removed (${describeError(error)})`);
+    runtime.options.log(`seatd-pipe: a row's record could not be removed (${messageOf(error)})`);
   }
 }
 

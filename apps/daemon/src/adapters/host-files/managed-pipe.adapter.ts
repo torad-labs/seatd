@@ -4,6 +4,7 @@ import { isJsonObjectValue } from "@seatd/protocol/field-readers";
 import type { JsonValue } from "@seatd/protocol/json-value.types";
 import type { ActionReceipt } from "@seatd/protocol/pipe-actions.types";
 import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
+import { codeOf } from "@seatd/protocol/thrown-error";
 import type { PipeAdapterSpec } from "#features/harnesses/harness.types.ts";
 import type { ProcessSpec } from "#features/seats/seat-launcher.port.ts";
 import { isJsonRecord } from "#kernel/json-shape.ts";
@@ -17,6 +18,9 @@ const OWNER_FILE = 0o600;
 const SMALL_RECORD = 4096;
 const MAX_RECORD = 67_108_864;
 const LEDGER = /^ledger-[1-9]\d*$/u;
+const MISSING_IS_NO_RECORD = {
+  isExpectedFsError: (error: unknown): boolean => codeOf(error) === "ENOENT",
+};
 function isPrivate(path: string, kind: "directory" | "socket" | "file"): boolean {
   const metadata = lstatSync(path, { throwIfNoEntry: false });
   if (metadata === undefined) {
@@ -74,10 +78,7 @@ function registration(record: Registration): ReturnType<ManagedIo["registration"
   if (!isPrivate(directory, "directory")) {
     return;
   }
-  const metadata = readBoundedJsonRecord(`${directory}/identity.json`, SMALL_RECORD, {
-    isExpectedFsError: (error: unknown) =>
-      error instanceof Error && "code" in error && error.code === "ENOENT",
-  });
+  const metadata = readBoundedJsonRecord(`${directory}/identity.json`, SMALL_RECORD, MISSING_IS_NO_RECORD);
   if (
     metadata === undefined ||
     metadata.v !== 2 ||
@@ -126,10 +127,7 @@ function program(record: Registration): ProgramRecord | undefined {
   if (!isPrivate(directory, "directory")) {
     return;
   }
-  const saved = readBoundedJsonRecord(`${directory}/program.json`, SMALL_RECORD, {
-    isExpectedFsError: (error: unknown) =>
-      error instanceof Error && "code" in error && error.code === "ENOENT",
-  });
+  const saved = readBoundedJsonRecord(`${directory}/program.json`, SMALL_RECORD, MISSING_IS_NO_RECORD);
   if (saved === undefined) {
     return;
   }

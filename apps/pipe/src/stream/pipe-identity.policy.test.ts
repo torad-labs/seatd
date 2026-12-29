@@ -21,12 +21,7 @@ const STALE_ACK = 4;
 const OVER_ACK = 99;
 const SMALL_SEQ = 5;
 
-const SEALED: PipeJournalState = {
-  kind: "sealed",
-  exitCode: 0,
-  hasGap: false,
-  closedSeq: SMALL_SEQ,
-};
+const SEALED: PipeJournalState = { kind: "sealed", hasGap: false };
 
 test("identity mapping and consumer watermarks advance monotonically", () => {
   const start = createIdentityMapping({ source: "src-1", seat: "s1", episode: "ep-1", at: START_AT });

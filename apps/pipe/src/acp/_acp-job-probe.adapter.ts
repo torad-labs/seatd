@@ -1,11 +1,11 @@
 import { isEndedState, signalOwnGroup } from "@seatd/host/_own-group";
+import { codeOf } from "@seatd/protocol/thrown-error";
 import { type End, endOwned, own } from "./_acp-owned-processes.ts";
 
 /*
  * What the operating system says of the shell jobs a product test started, and their end. Nothing here reads a
  * protocol frame: a job is alive when the process table lists a member of its group that has not ended
- * (`isEndedState`), and gone when it lists none. `ps -A -o pid=,pgid=,stat=` reads the same on Linux and macOS, and
- * signal 0 is asked as a second witness that can only ever confirm an end (a group with nobody in it answers ESRCH).
+ * (`isEndedState`), and gone when it lists none. `ps -A -o pid=,pgid=,stat=` reads the same on Linux and macOS.
  *
  * Every group a test registers is killed when its end runs, whatever the test's outcome (`_acp-owned-processes.ts`),
  * and `leftBehind` names the groups still alive for the suite's last look. A group is the test's own only while one
@@ -45,31 +45,21 @@ function isLive(row: ProcessRow): boolean {
   return !isEndedState(row.state);
 }
 
-function errorCodeOf(error: unknown): string | undefined {
-  if (error instanceof Error && "code" in error && typeof error.code === "string") {
-    return error.code;
-  }
-  return undefined;
-}
-
-/** Whether signal 0 says nobody is there: only ESRCH does, since a refusal (EPERM) names a process that exists. */
+/**
+ * Whether signal 0 says nobody is there, asked of a pid or, negated, of the group it leads: only ESRCH does, since a
+ * refusal (EPERM) names a process that exists. One that ended and is not reaped yet is still there.
+ */
 function isAbsentBySignal(target: number): boolean {
   try {
     process.kill(target, 0);
     return false;
   } catch (error: unknown) {
-    if (errorCodeOf(error) === undefined) {
-      throw error;
-    }
-    return errorCodeOf(error) === NO_SUCH_PROCESS;
+    return codeOf(error) === NO_SUCH_PROCESS;
   }
 }
 
 /** The live members of the group `pgid` leads or led, by pid. */
 function liveMembersOf(pgid: number): readonly number[] {
-  if (isAbsentBySignal(-pgid)) {
-    return [];
-  }
   return processTable()
     .filter((row) => row.pgid === pgid && isLive(row))
     .map((row) => row.pid);
@@ -80,9 +70,6 @@ function isGroupAlive(pgid: number): boolean {
 }
 
 function isPidAlive(pid: number): boolean {
-  if (isAbsentBySignal(pid)) {
-    return false;
-  }
   return processTable().some((row) => row.pid === pid && isLive(row));
 }
 
@@ -187,4 +174,4 @@ async function endSuite(): Promise<void> {
   }
 }
 
-export { endSuite, groupOf, isGroupAlive, isPidAlive, liveMembersOf, outlasting, ownGroup };
+export { endSuite, groupOf, isAbsentBySignal, isGroupAlive, isPidAlive, liveMembersOf, outlasting, ownGroup };

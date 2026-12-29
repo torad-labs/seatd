@@ -3,14 +3,13 @@ import type { SeatdClient } from "@seatd/client/seatd-client";
 import { observeProgram, type SignalSubscriber } from "@seatd/signals/subscriber";
 import type { AllocationPage, SignalStore, SignalSubscription } from "@seatd/signals/types";
 import type { PlainDaemon } from "../../daemon/e2e/_plain-daemon.ts";
-import { reactions } from "../src/adapters/sqlite/reactions.sqlite.ts";
+import { ReactionStore } from "../src/adapters/sqlite/reactions.sqlite.ts";
 import { Taps } from "../src/adapters/sqlite/taps.sqlite.ts";
 import { WorkflowStore } from "../src/adapters/sqlite/workflows.sqlite.ts";
 import type { History } from "../src/run/reactions.policy.ts";
 import type { Menu } from "../src/run/reactions.types.ts";
-import { serveEditor } from "./_review-policy.ts";
+import { editorCheckpoint } from "./_review-policy.ts";
 
-const OPTIONAL = /(?:@seatd|packages)\/(?:gym|signals)(?:\/|$)/u;
 const PAGE = 64;
 const address = { run: "repair", subscriber: "binding-workspace", revision: 1 };
 
@@ -30,16 +29,19 @@ function decisions({ entries }: History): Decision[] {
   });
 }
 
-async function chooseAsEditor(daemon: PlainDaemon, id: string, task: string): Promise<unknown> {
+async function chooseAsEditor(daemon: PlainDaemon, id: string, option: string): Promise<unknown> {
   const token = (await Bun.file(`${daemon.place.root}/editor.token`).text()).trim();
   const editor = connectPrograms(daemon.socketPath, { token, role: "editor" });
   const menu: Omit<Menu, "role"> = JSON.parse(JSON.stringify(await editor.menu({ id })));
-  const { option, servedCheckpoint } = serveEditor(menu.options, task);
-  if (menu.run !== id || menu.checkpoint !== servedCheckpoint) {
+  const { run, decision, revision, checkpoint, options } = menu;
+  if (run !== id || checkpoint !== editorCheckpoint || !options.includes(option)) {
     throw new Error("Unexpected editor assignment");
   }
-  const { run, decision, revision, checkpoint } = menu;
-  await editor.select({ id, selection: { run, decision, revision, checkpoint, option }, servedCheckpoint });
+  await editor.select({
+    id,
+    selection: { run, decision, revision, checkpoint, option },
+    servedCheckpoint: editorCheckpoint,
+  });
   return await daemon.host.programs.recover({ id }, { timeoutMs: 60_000 });
 }
 
@@ -81,7 +83,7 @@ function removeSignals(admission: History["admission"]): void {
 
 function reproduce(history: History, fault?: SignalSubscription): { failures: number; bytes: string } {
   using store = new WorkflowStore(":memory:");
-  const journal = reactions(store);
+  const journal = new ReactionStore(store);
   const { run: id, subscriber, revision } = address;
   const admission = structuredClone(history.admission);
   if (!fault) {
@@ -111,44 +113,4 @@ function reproduce(history: History, fault?: SignalSubscription): { failures: nu
   return { failures, bytes: JSON.stringify(journal.history(id).entries) };
 }
 
-// Run the committed inputs against the executor without either optional package.
-async function stripped(home: string, history: History): Promise<void> {
-  const built = await Bun.build({
-    entrypoints: [Bun.fileURLToPath(new URL("./_automatic-credit-replay.ts", import.meta.url))],
-    target: "bun",
-    format: "esm",
-    plugins: [
-      {
-        name: "execution-only",
-        setup(builder: Bun.PluginBuilder): void {
-          builder.onResolve({ filter: OPTIONAL }, ({ path }) => {
-            throw new Error(`Execution cannot depend on ${path}`);
-          });
-        },
-      },
-    ],
-  });
-  const [entry] = built.outputs;
-  if (!entry || built.outputs.length !== 1) {
-    throw new Error("Expected a self-contained replay module");
-  }
-  const file = `${home}/replay.mjs`;
-  await Bun.write(file, entry, { createPath: true });
-  const processRun = Bun.spawn([process.execPath, "--no-install", file], {
-    cwd: home,
-    env: {},
-    stdin: Response.json(history),
-    stdout: "pipe",
-    stderr: "pipe",
-  });
-  const [status, text, failure] = await Promise.all([
-    processRun.exited,
-    new Response(processRun.stdout).text(),
-    new Response(processRun.stderr).text(),
-  ]);
-  if (status !== 0 || text !== JSON.stringify(history.entries.at(-1)?.cut)) {
-    throw new Error(`Stripped replay diverged: ${failure}`);
-  }
-}
-
-export { address, chooseAsEditor, decisions, project, reproduce, stripped };
+export { address, chooseAsEditor, decisions, project, reproduce };

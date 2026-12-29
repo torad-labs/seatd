@@ -5,12 +5,18 @@ import {
   applyIdentityPatch,
   createIdentityMapping,
 } from "./pipe-identity.policy.ts";
-import { canAdmitPipeInput, INITIAL_JOURNAL_STATE, transitionPipeJournal } from "./pipe-journal.machine.ts";
+import {
+  canAdmitPipeInput,
+  INITIAL_JOURNAL_STATE,
+  isAllowedInJournal,
+  isEndedJournal,
+  isSealable,
+  transitionPipeJournal,
+} from "./pipe-journal.machine.ts";
 import type {
   PipeJournal,
   PipeJournalAppendResult,
   PipeJournalListener,
-  PipeJournalReadRequest,
   PipeJournalSubscription,
 } from "./pipe-journal.port.ts";
 import type {
@@ -25,27 +31,19 @@ import { projectPipeSnapshot } from "./pipe-snapshot.policy.ts";
 
 interface MemoryJournalOptions {
   readonly source: string;
-  readonly seat?: string;
-  readonly episode?: string;
-  readonly catalogRev?: number;
-  now?(): number;
-  failAppend?(): { readonly reason: string; readonly isPersistent: boolean } | undefined;
-  onUnhealthy?(reason: string): void;
+  failAppend?(): string | undefined;
 }
+
+/** When a change that names no time of its own happened. */
+const UNDATED = 0;
 
 interface MemoryStore {
   readonly frames: PipeStreamV2Frame[];
   readonly watermarks: Map<string, PipeConsumerWatermark>;
   readonly broker: JournalBroker;
   readonly options: MemoryJournalOptions;
-  clock(): number;
   state: PipeJournalState;
   identity: PipeIdentityMapping;
-  pendingGapDetail: string | undefined;
-}
-
-function isTerminalState(state: PipeJournalState): boolean {
-  return state.kind === "sealed" || state.kind === "closedUnsealed";
 }
 
 function syncMemoryIdentity(store: MemoryStore, patch: PipeIdentityPatch, at: number): PipeIdentityMapping {
@@ -62,27 +60,8 @@ function applyMemoryTransition(
   input: Parameters<typeof transitionPipeJournal>[1],
   at: number,
 ): void {
-  const { state: nextState, effects } = transitionPipeJournal(store.state, input);
-  store.state = nextState;
+  store.state = transitionPipeJournal(store.state, input).state;
   syncMemoryIdentity(store, {}, at);
-  for (const effect of effects) {
-    if (effect.kind === "markPipeUnhealthy") {
-      store.options.onUnhealthy?.(effect.reason);
-    } else if (effect.kind === "recordGap") {
-      store.pendingGapDetail = effect.detail;
-    }
-  }
-}
-
-function isAllowedMemoryClosed(store: MemoryStore, body: PipeStreamV2Body): boolean {
-  if (body.kind !== "closed") {
-    return true;
-  }
-  if (store.state.kind !== "sealing") {
-    return false;
-  }
-  const canSeal = store.state.openDescriptors === 0 && !store.state.isUnhealthy;
-  return body.isSealed === canSeal;
 }
 
 function commitMemoryFrame(
@@ -105,20 +84,16 @@ function commitMemoryFrame(
   }
   store.frames.push(frame);
   if (frame.kind === "closed") {
-    applyMemoryTransition(
-      store,
-      { kind: "closedCommitted", seq, exitCode: frame.code, isSealed: frame.isSealed },
-      options.at,
-    );
+    applyMemoryTransition(store, { kind: "closedCommitted", isSealed: frame.isSealed }, options.at);
   } else {
-    applyMemoryTransition(store, { kind: "frameCommitted", seq, isGap: frame.kind === "gap" }, options.at);
+    applyMemoryTransition(store, { kind: "frameCommitted", isGap: frame.kind === "gap" }, options.at);
   }
   syncMemoryIdentity(
     store,
     { child: options.child, ...(frame.kind === "catalog" && { catalogRev: frame.catalogRev }) },
     options.at,
   );
-  store.broker.publish(frame, validated.value.byteLength);
+  store.broker.publish(frame);
   return { ok: true, frame };
 }
 
@@ -127,52 +102,24 @@ function appendMemoryFrame(
   body: PipeStreamV2Body,
   appendOptions?: { readonly child?: number; readonly at?: number },
 ): PipeJournalAppendResult {
-  const at = appendOptions?.at ?? store.clock();
-  if (isTerminalState(store.state)) {
+  const at = appendOptions?.at ?? UNDATED;
+  if (isEndedJournal(store.state)) {
     return { ok: false, reason: "journal is already closed" };
   }
-  if (!isAllowedMemoryClosed(store, body)) {
+  if (!isAllowedInJournal(store.state, body)) {
     return { ok: false, reason: "closed frame requires validated seal transition" };
   }
   const fault = store.options.failAppend?.();
   if (fault !== undefined) {
-    applyMemoryTransition(
-      store,
-      { kind: "appendFailed", reason: fault.reason, isPersistent: fault.isPersistent },
-      at,
-    );
-    return { ok: false, reason: fault.reason };
-  }
-  if (store.pendingGapDetail !== undefined && body.kind !== "gap") {
-    const detail = store.pendingGapDetail;
-    store.pendingGapDetail = undefined;
-    commitMemoryFrame(
-      store,
-      { kind: "gap", reason: "append-failed", stream: "journal", detail },
-      { child: 0, at },
-    );
+    applyMemoryTransition(store, { kind: "appendFailed", reason: fault, isPersistent: true }, at);
+    return { ok: false, reason: fault };
   }
   const child = appendOptions?.child ?? store.identity.child;
   return commitMemoryFrame(store, body, { child, at });
 }
 
-function rangeOfMemory(store: MemoryStore, fromSeq: number, toSeq: number): readonly PipeStreamV2Frame[] {
-  if (fromSeq < 1 || toSeq < fromSeq) {
-    return [];
-  }
-  return store.frames.slice(fromSeq - 1, toSeq);
-}
-
-function afterOfMemory(
-  store: MemoryStore,
-  cursorSeq: number,
-  readOptions?: { readonly limit?: number },
-): readonly PipeStreamV2Frame[] {
-  const slice = store.frames.slice(Math.max(0, cursorSeq));
-  if (readOptions?.limit !== undefined && readOptions.limit >= 0) {
-    return slice.slice(0, readOptions.limit);
-  }
-  return slice;
+function afterOfMemory(store: MemoryStore, cursorSeq: number): readonly PipeStreamV2Frame[] {
+  return store.frames.slice(Math.max(0, cursorSeq));
 }
 
 function snapshotOfMemory(store: MemoryStore, seq?: number): PipeStreamSnapshot {
@@ -195,84 +142,67 @@ function sealMemoryJournal(
   exitCode: number,
   sealOptions?: { readonly at?: number },
 ): PipeJournalAppendResult {
-  const at = sealOptions?.at ?? store.clock();
-  if (isTerminalState(store.state)) {
+  const at = sealOptions?.at ?? UNDATED;
+  if (isEndedJournal(store.state)) {
     return { ok: false, reason: "journal is already closed" };
   }
   if (store.state.kind !== "sealing") {
-    applyMemoryTransition(store, { kind: "beginSeal", exitCode }, at);
+    applyMemoryTransition(store, { kind: "beginSeal" }, at);
   }
-  const isSealed =
-    store.state.kind === "sealing" && store.state.openDescriptors === 0 && !store.state.isUnhealthy;
-  return appendMemoryFrame(store, { kind: "closed", code: exitCode, isSealed }, { child: 0, at });
+  return appendMemoryFrame(
+    store,
+    { kind: "closed", code: exitCode, isSealed: isSealable(store.state) },
+    { child: 0, at },
+  );
 }
 
 function acknowledgeMemoryWatermark(
   store: MemoryStore,
   consumer: string,
   seq: number,
-  ackOptions?: { readonly at?: number },
 ): PipeConsumerWatermark {
   const updated = advanceConsumerWatermark(store.watermarks.get(consumer), {
     consumer,
     ackSeq: seq,
     committedSeq: store.frames.length,
-    at: ackOptions?.at ?? store.clock(),
+    at: UNDATED,
   });
   store.watermarks.set(consumer, updated);
   return updated;
 }
 
-/** Real in-memory implementation of `PipeJournal` with unbounded reader count and slow-reader cut-off. */
+/** Real in-memory implementation of `PipeJournal` with any number of readers. */
 function createMemoryPipeJournal(options: MemoryJournalOptions): PipeJournal {
-  const clock = options.now ?? ((): number => 0);
   const store: MemoryStore = {
     frames: [],
     watermarks: new Map(),
-    broker: createJournalBroker("sub"),
+    broker: createJournalBroker(),
     options,
-    clock,
     state: INITIAL_JOURNAL_STATE,
-    identity: createIdentityMapping({
-      source: options.source,
-      ...(options.seat !== undefined && { seat: options.seat }),
-      ...(options.episode !== undefined && { episode: options.episode }),
-      ...(options.catalogRev !== undefined && { catalogRev: options.catalogRev }),
-      at: clock(),
-    }),
-    pendingGapDetail: undefined,
+    identity: createIdentityMapping({ source: options.source, at: UNDATED }),
   };
 
   return {
     identity: (): PipeIdentityMapping => store.identity,
     health: (): PipeJournalState => store.state,
     canAdmitInput: (): boolean => canAdmitPipeInput(store.state),
-    updateIdentity: (
-      patch: PipeIdentityPatch,
-      updateOptions?: { readonly at?: number },
-    ): PipeIdentityMapping => syncMemoryIdentity(store, patch, updateOptions?.at ?? clock()),
-    descriptorOpened: (): void => applyMemoryTransition(store, { kind: "descriptorOpened" }, clock()),
-    descriptorSettled: (): void => applyMemoryTransition(store, { kind: "descriptorSettled" }, clock()),
+    updateIdentity: (patch: PipeIdentityPatch): PipeIdentityMapping =>
+      syncMemoryIdentity(store, patch, UNDATED),
+    descriptorOpened: (): void => applyMemoryTransition(store, { kind: "descriptorOpened" }, UNDATED),
+    descriptorSettled: (): void => applyMemoryTransition(store, { kind: "descriptorSettled" }, UNDATED),
     append: (body: PipeStreamV2Body, appendOptions?: { readonly child?: number; readonly at?: number }) =>
       appendMemoryFrame(store, body, appendOptions),
     seal: (exitCode: number, sealOptions?: { readonly at?: number }) =>
       sealMemoryJournal(store, exitCode, sealOptions),
-    range: (fromSeq: number, toSeq: number) => rangeOfMemory(store, fromSeq, toSeq),
-    after: (cursorSeq: number, readOptions?: { readonly limit?: number }) =>
-      afterOfMemory(store, cursorSeq, readOptions),
+    after: (cursorSeq: number) => afterOfMemory(store, cursorSeq),
     from: (seq: number) => afterOfMemory(store, seq - 1),
     snapshotAt: (seq?: number) => snapshotOfMemory(store, seq),
-    acknowledge: (consumer: string, seq: number, ackOptions?: { readonly at?: number }) =>
-      acknowledgeMemoryWatermark(store, consumer, seq, ackOptions),
-    watermarkOf: (consumer: string): PipeConsumerWatermark | undefined => store.watermarks.get(consumer),
-    subscribe: (request: PipeJournalReadRequest, listener: PipeJournalListener): PipeJournalSubscription =>
-      store.broker.subscribe(request, listener, {
-        isClosed: isTerminalState(store.state),
-        range: (fromSeq: number, toSeq: number) => rangeOfMemory(store, fromSeq, toSeq),
-        after: (cursorSeq: number) => afterOfMemory(store, cursorSeq),
-        snapshotAt: (seq?: number) => snapshotOfMemory(store, seq),
+    acknowledge: (consumer: string, seq: number) => acknowledgeMemoryWatermark(store, consumer, seq),
+    subscribe: (cursorSeq: number, listener: PipeJournalListener): PipeJournalSubscription =>
+      store.broker.subscribe(listener, {
+        frames: afterOfMemory(store, cursorSeq),
+        isEnded: isEndedJournal(store.state),
       }),
-    subscriberCount: (): number => store.broker.count(),
   };
 }
 

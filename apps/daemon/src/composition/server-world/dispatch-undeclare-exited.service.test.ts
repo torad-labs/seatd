@@ -1,26 +1,17 @@
 import { describe, expect, test } from "bun:test";
+import { isJsonObjectValue } from "@seatd/protocol/field-readers";
 import type { JsonObject } from "@seatd/protocol/json-value.types";
-import {
-  arrayAt,
-  builder,
-  DECLARE_ARGS,
-  type Harness,
-  harness,
-  isJsonObject,
-  replyOf,
-  settle,
-} from "./_dispatch-world.ts";
+import { arrayAt, builder, DECLARE_ARGS, type Harness, harness, replyOf, settle } from "./_dispatch-world.ts";
 
 /*
  * A seat that exits on its own stays in `list`, among the newest natural exits, so a person can see how it ended. An
- * undeclare is its owner saying the seat is gone (19-contracts.md section 3.2): demo's demo-main-cloudrift-image exited
- * 0, its lead undeclared and stopped it, and `list` still showed it exited 0 with no way to clear it.
+ * undeclare is its owner saying the seat is gone.
  */
 
 /** The `list` row of builder-a, or undefined when `list` names no such seat. */
 async function listedBuilder(world: Harness): Promise<JsonObject | undefined> {
   const rows = arrayAt(replyOf(await world.run("list", undefined)), "seats");
-  return rows.filter(isJsonObject).find((row) => row.seat === builder);
+  return rows.filter(isJsonObjectValue).find((row) => row.seat === builder);
 }
 
 describe("an exited seat's row in list", () => {

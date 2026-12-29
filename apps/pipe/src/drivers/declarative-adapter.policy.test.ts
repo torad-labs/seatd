@@ -37,7 +37,7 @@ test("a partial line survives a chunk boundary but cannot cross a replacement", 
     { metric: "fail", value: 2 },
   ]);
   await adapter.driver.replace(2);
-  expect(await adapter.observers[0]?.observe({ generation: 2, chunk: " pass\n" })).toEqual([]);
+  expect((await adapter.driver.receive({ generation: 2, chunk: " pass\n" })).facts).toEqual([]);
 });
 test("a program is read to its end though its replacement is read already", () => {
   const { catalog, templates: _, ...rest } = runner;

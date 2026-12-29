@@ -2,16 +2,22 @@ import { expect, setDefaultTimeout, test } from "@seatd/host/_seated-tests";
 import type { SimScript } from "#adapters/sim-backend/sim-backend.adapter.ts";
 import { drive, unwrap } from "../../e2e/_harness.ts";
 import { bootCodexDaemon, type CodexDaemon } from "./_codex-daemon.ts";
-import { advance, EARLIER_SESSION, LATER_SESSION, replyIn } from "./_codex-probes.ts";
+import {
+  advance,
+  appendIndex,
+  EARLIER_SESSION,
+  indexPathOf,
+  LATER_SESSION,
+  writeRollout,
+} from "./_codex-probes.ts";
 
 /*
- * What the names that follow Codex seats still see while an idle seat's session is not looked up again
- * (33-session-names.md sections 3 and 4, 15-fleet-commands.md section 8). A rollout begun in the window of two seats in
- * one checkout, refused to one while the other could have begun it, is found once the other's session is, though
- * nothing about that seat itself changed: at the next read when the other's session is recorded in its declaration,
- * and within a minute when the other has none. A rollout filed with nothing drawn, or found only after the profiles
- * are reloaded, is found too. Only the PTY, systemd and the clock are fakes; the rollouts, the index and the profiles
- * are files the test writes where Codex and the operator do.
+ * What the names that follow Codex seats still see while an idle seat's session is not looked up again. A rollout
+ * begun in the window of two seats in one checkout, refused to one while the other could have begun it, is found
+ * once the other's session is, though nothing about that seat itself changed: at the next read when the other's
+ * session is recorded in its declaration, and within a minute when the other has none. A rollout filed with nothing
+ * drawn, or found only after the profiles are reloaded, is found too. Only the PTY, systemd and the clock are fakes;
+ * the rollouts, the index and the profiles are files the test writes where Codex and the operator do.
  */
 
 const TEST_TIMEOUT_MS = 120_000;
@@ -25,8 +31,6 @@ const TURNS = 8;
 /** When the first seat's session began after its start, and when the second seat starts: past the skew of that. */
 const FIRST_SESSION_AFTER_MS = 1000;
 const SECOND_STARTS_AFTER_MS = 7000;
-/** The length of `YYYY-MM-DDTHH:MM:SS`, which is what a rollout's file name carries of its start. */
-const ROLLOUT_STAMP_LENGTH = 19;
 /** How long after a seat started a rollout it filed with nothing drawn is found: a minute after its last draw, and a read or two. */
 const LATE_FOUND_MS = 64_000;
 /** Past the first minute after a seat last drew, so the next lookup of it is one the minute made. */
@@ -40,21 +44,6 @@ const NAMED = "beside-named";
 function drawsWhenWritten(): SimScript {
   const output = new TextEncoder().encode("ok\r\n");
   return { turns: Array.from({ length: TURNS }, () => ({ output, exitCode: undefined })) };
-}
-
-function indexPathOf(daemon: CodexDaemon): string {
-  return `${daemon.folders.harnessHome}/.codex/session_index.jsonl`;
-}
-
-/** A line of Codex's session index, as Codex writes its own first title for a session. */
-async function appendIndex(
-  daemon: CodexDaemon,
-  line: { readonly id: string; readonly name: string },
-): Promise<void> {
-  const file = Bun.file(indexPathOf(daemon));
-  const before = await file.text();
-  const at = new Date(daemon.root.clock.now()).toISOString();
-  await Bun.write(file, `${before}{"id":"${line.id}","thread_name":"${line.name}","updated_at":"${at}"}\n`);
 }
 
 async function indexNamesOf(daemon: CodexDaemon, id: string): Promise<readonly string[]> {
@@ -74,26 +63,8 @@ async function begin(
   daemon: CodexDaemon,
   rollout: { readonly sessionId: string; readonly beganAt: number; readonly sessionsDir?: string },
 ): Promise<void> {
-  const { sessionId, sessionsDir = ".codex/sessions" } = rollout;
-  const iso = new Date(rollout.beganAt).toISOString();
-  const day = iso.slice(0, 10).replaceAll("-", "/");
-  const stamp = iso.slice(0, ROLLOUT_STAMP_LENGTH).replaceAll(":", "-");
-  const path = `${daemon.folders.harnessHome}/${sessionsDir}/${day}/rollout-${stamp}-${sessionId}.jsonl`;
-  const meta = {
-    timestamp: iso,
-    type: "session_meta",
-    payload: { id: sessionId, timestamp: iso, cwd: daemon.folders.declared, originator: "codex-tui" },
-  };
-  const reply = {
-    type: "response_item",
-    payload: {
-      type: "message",
-      role: "assistant",
-      content: [{ type: "output_text", text: replyIn(sessionId) }],
-    },
-  };
-  await Bun.write(path, `${JSON.stringify(meta)}\n${JSON.stringify(reply)}\n`);
-  await appendIndex(daemon, { id: sessionId, name: `Codex ${sessionId.slice(-1)}` });
+  await writeRollout(daemon, { ...rollout, cwd: daemon.folders.declared });
+  await appendIndex(daemon, { id: rollout.sessionId, name: `Codex ${rollout.sessionId.slice(-1)}` });
 }
 
 test("a Codex seat beside another in its checkout is named once the other's session is found, though it drew nothing since", async () => {

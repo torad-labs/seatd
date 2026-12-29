@@ -6,7 +6,7 @@ import { type BatchRecord, summary } from "../adapters/sqlite/batch-summary.sqli
 import { Batches } from "../adapters/sqlite/batches.sqlite.ts";
 import { Endpoints } from "../adapters/sqlite/endpoints.sqlite.ts";
 import { Links } from "../adapters/sqlite/links.sqlite.ts";
-import { reactions } from "../adapters/sqlite/reactions.sqlite.ts";
+import { ReactionStore } from "../adapters/sqlite/reactions.sqlite.ts";
 import { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
 import { binding, objective, rules } from "./_inspection.ts";
 import { decideBatchSlotFinish } from "./batch-grade.ts";
@@ -135,7 +135,7 @@ test("decideBatchSlotFinish quarantines a slot when a descendant child fails ret
   const store = new Batches(db);
   const leases = new Endpoints(db);
   const links = new Links(db);
-  const journal = reactions(db);
+  const journal = new ReactionStore(db);
   store.admit(id, plan, batch(1, {}));
   store.claim();
   const slotRun = head(store, 0);

@@ -1,7 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { ProcessSpec, SeatLauncher, SeatProcess } from "#features/seats/seat-launcher.port.ts";
-import { type AbsolutePath, parseAbsolutePath } from "#kernel/absolute-path.ts";
-import { parseSeatName } from "#kernel/seat-name.ts";
+import { absolute, testOwner } from "#kernel/_seat-names.ts";
 import { createSimBackend, type SimScript, type SimTurn } from "./sim-backend.adapter.ts";
 
 const encoder = new TextEncoder();
@@ -13,29 +12,12 @@ const FIRST_PID = 900_000;
 const CURSOR_POSITION_QUERY = "\u001b[6n";
 const WHERE_OUTPUT = `where?${CURSOR_POSITION_QUERY}`;
 
-function absolute(raw: string): AbsolutePath {
-  const parsed = parseAbsolutePath(raw);
-  if (!parsed.ok) {
-    throw new Error(`test path is not absolute: ${raw}`);
-  }
-  return parsed.value;
-}
-
 function turn(output: string, extra: Partial<SimTurn> = {}): SimTurn {
   return {
     output: encoder.encode(output),
     exitCode: undefined,
     ...extra,
   };
-}
-
-/** The seat a test process runs for; only the terminal holder reads it. */
-function testOwner(): ProcessSpec["owner"] {
-  const seat = parseSeatName("launcher-test");
-  if (!seat.ok) {
-    throw new Error("the test seat name is not a seat name");
-  }
-  return { seat: seat.value, token: "test-token", isShell: false };
 }
 
 const SPEC: ProcessSpec = {

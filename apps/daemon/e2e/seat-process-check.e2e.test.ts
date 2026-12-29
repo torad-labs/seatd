@@ -17,6 +17,7 @@ import {
 } from "#adapters/transcripts/_process-scope-fixtures.ts";
 import { createProcessObserver } from "#adapters/transcripts/process-observation.adapter.ts";
 import { parseScopeName } from "#kernel/scope-name.ts";
+import { awaitAlive } from "./_awaits.ts";
 import { createCleanups } from "./_cleanups.ts";
 import { refusalOf, unwrap } from "./_harness.ts";
 
@@ -24,8 +25,6 @@ const cleanups = createCleanups();
 afterEach(cleanups.runAll);
 
 const HOLD_SECONDS = 30;
-const EXIT_SETTLE_MS = 5000;
-const DRIVE_STEP_MS = 10;
 /** One more than the scope scan's 64-process budget (process-observation.adapter.ts), so the scan cannot answer. */
 const CROWD = 65;
 const NEXT_TICK = 1n;
@@ -130,11 +129,7 @@ test("the public daemon socket distinguishes owned, foreign, missing and exited 
   });
   expect(refusalOf(await query("missing-query", spawned.pid, member.start)).error).toBe("UNKNOWN_SEAT");
   unwrap(await daemon.host.write({ seat: "process-query", bytes: "done\n" }));
-  const deadline = Date.now() + EXIT_SETTLE_MS;
-  while (unwrap(await daemon.host.alive("process-query")).isAlive && Date.now() < deadline) {
-    daemon.root.clock.advance(DRIVE_STEP_MS);
-    await Bun.sleep(1);
-  }
+  await awaitAlive(daemon, "process-query", { isAlive: false });
   expect(unwrap(await query("process-query", spawned.pid, member.start))).toMatchObject({
     state: "unknown",
     isForeground: undefined,
@@ -258,7 +253,7 @@ test("seatProcessCheck makes unavailable or changing evidence unknown", async ()
     const candidate = { pid: child, procStart: member.start };
     // How many reads of the leader the ownership proof alone makes: the lineage walk, read twice.
     const before = scope.facts.readsOf(seat.pid);
-    expect(scope.observer.lineage?.(owner, candidate).kind).toBe("descendant");
+    expect(scope.observer.lineage(owner, candidate).kind).toBe("descendant");
     const proofReads = scope.facts.readsOf(seat.pid) - before;
     // The leader reads as another life of its pid from the first read after the proof: the foreground's own reads.
     scope.facts.restart(seat.pid, { afterReads: proofReads });

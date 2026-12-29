@@ -52,15 +52,8 @@ export function openSeatdDatabase(options: { readonly path: string }): SeatdData
     database.close();
     throw error;
   }
-  let isDisposed = false;
   return {
     database,
-    [Symbol.dispose]: (): void => {
-      if (isDisposed) {
-        return;
-      }
-      isDisposed = true;
-      database.close();
-    },
+    [Symbol.dispose]: (): void => database.close(),
   };
 }

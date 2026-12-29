@@ -1,8 +1,9 @@
 import type { MemoryProcess } from "#features/seats/seat-launcher.memory.ts";
-import type { EpisodeId } from "#kernel/episode-id.ts";
-import { parseSeatId } from "#kernel/seat-id.ts";
+import { seatNamed } from "#kernel/_seat-names.ts";
+import { type EpisodeId, episodeIdOf } from "#kernel/episode-id.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
-import { type SeatWorld, seatNamed, spawnRequest, until } from "./_seat-world.ts";
+import { type SeatWorld, spawnRequest, until } from "./_seat-world.ts";
+import { episodeOf } from "./_seats-fixtures.ts";
 
 /*
  * What `seats-kill-episode-sequence.test.ts` drives: a seeded sequence of starts, natural exits and Stops by episode
@@ -83,14 +84,6 @@ function pick<T>(random: () => number, options: readonly T[]): T {
   return chosen;
 }
 
-function episodeNamed(id: number): EpisodeId {
-  const parsed = parseSeatId(`seat_${id}`);
-  if (parsed === undefined) {
-    throw new Error(`no episode ${id}`);
-  }
-  return parsed;
-}
-
 /** What the world's recorders hold: the scopes asked to stop, and each process's signals, in the order started. */
 function recordedIn(sequence: Sequence): { readonly stops: string; readonly signals: readonly string[] } {
   return {
@@ -117,16 +110,14 @@ async function start(sequence: Sequence): Promise<void> {
   const seat = seatNamed(pick(sequence.random, empty));
   const scopesBefore = [...world.scopes.running];
   const spawned = await world.spawned(spawnRequest(seat));
-  if (spawned.episode === undefined) {
-    throw new Error("the spawn opened no episode");
-  }
+  const episode = episodeOf(spawned);
   const process = world.processOf(spawned);
   backend.prepare(process);
   const scope = world.scopes.running.find((running) => !scopesBefore.includes(running));
   if ((scope !== undefined) !== backend.isScoped) {
     note(sequence, `${seat} did not run as ${backend.name} does, scope ${String(scope)}`);
   }
-  history.push({ seat, episode: spawned.episode, process, scope, isLive: true });
+  history.push({ seat, episode, process, scope, isLive: true });
 }
 
 /** Every invocation the model says is live runs, and no signal reached one but by a Stop that named it. */
@@ -231,7 +222,7 @@ async function stepOf(sequence: Sequence, kind: Kind, step: number): Promise<voi
     }
     case "never":
       outcome.reached.neverIssued += 1;
-      await stop(sequence, episodeNamed(NEVER_ISSUED + step));
+      await stop(sequence, episodeIdOf(NEVER_ISSUED + step));
       return;
     default:
       throw new Error(`no step of kind ${String(kind satisfies never)}`);

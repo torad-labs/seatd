@@ -1,5 +1,9 @@
 import type { ReviewAuditInput } from "./review.types.ts";
-import type { ResolvedSealedPath, SealedTargetKind } from "./review-sandbox.policy.ts";
+import {
+  absoluteInputPaths,
+  type ResolvedSealedPath,
+  type SealedTargetKind,
+} from "./review-sandbox.policy.ts";
 
 const TRAILING_SLASHES = /\/+$/u;
 const CLAUDE_SCRATCH_SUBDIRS = [
@@ -26,13 +30,6 @@ const PASSTHROUGH_ENV_KEYS = [
   "ANTHROPIC_AUTH_TOKEN",
 ] as const;
 
-function isDirectoryError(caughtError: unknown): boolean {
-  if (typeof caughtError !== "object" || caughtError === null) {
-    return false;
-  }
-  return "code" in caughtError && caughtError.code === "EISDIR";
-}
-
 async function classifyPath(targetPath: string): Promise<ResolvedSealedPath> {
   let realPath = targetPath;
   const resolved = Bun.spawnSync(["realpath", "--", targetPath], {
@@ -54,8 +51,8 @@ async function classifyPath(targetPath: string): Promise<ResolvedSealedPath> {
     }
     return { requestedPath: targetPath, realPath, kind };
   } catch (statError) {
-    if (isDirectoryError(statError)) {
-      return { requestedPath: targetPath, realPath, kind: "directory" };
+    if (!(statError instanceof Error)) {
+      throw statError;
     }
     return { requestedPath: targetPath, realPath, kind: "missing" };
   }
@@ -76,9 +73,7 @@ async function findExistingTmpReadablePaths(
   input: ReviewAuditInput,
   allowedRoots: readonly ResolvedSealedPath[],
 ): Promise<readonly string[]> {
-  const rawPaths = [input.triesPath, input.logsPath, input.dataPath, input.historyPath]
-    .map((entry) => entry.trim())
-    .filter((entry) => entry.startsWith("/tmp/"));
+  const rawPaths = absoluteInputPaths(input).filter((entry) => entry.startsWith("/tmp/"));
   const classified = await Promise.all(rawPaths.map((entry) => classifyPath(entry)));
   return [...allowedRoots, ...classified]
     .filter((entry) => entry.kind !== "missing")
@@ -150,12 +145,7 @@ function createReviewScratchTmpDir(): string {
 }
 
 function removeReviewScratchTmpDir(dirPath: string): void {
-  if (
-    dirPath.startsWith("/tmp/seatd-review-scratch-") ||
-    dirPath.startsWith("/private/tmp/seatd-review-scratch-")
-  ) {
-    Bun.spawnSync(["rm", "-rf", "--", dirPath], { stdin: "ignore", stdout: "ignore", stderr: "ignore" });
-  }
+  Bun.spawnSync(["rm", "-rf", "--", dirPath], { stdin: "ignore", stdout: "ignore", stderr: "ignore" });
 }
 
 function buildSanitizedChildEnv(

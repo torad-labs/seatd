@@ -121,5 +121,4 @@ async function sweepGoneRuns(parent: string): Promise<readonly string[]> {
   return removed;
 }
 
-export type { LeftNote };
 export { noteLeft, sweepGoneRuns };

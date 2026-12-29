@@ -65,7 +65,7 @@ test("agy's files are read only at the designated transcripts, catalog, config a
     expect(await agy.listTranscriptIds()).toEqual(["conv"]);
     expect(textOf(await agy.readTranscript("conv", { head: 4 }))).toBe("head");
     expect(textOf(await agy.readTranscript("conv", { tail: 5 }))).toBe("tail\n");
-    expect(textOf(await agy.readFullTranscriptTail("conv", "whole\n".length))).toBe("whole\n");
+    expect(textOf(await agy.whole.readTranscript("conv", { tail: "whole\n".length }))).toBe("whole\n");
     expect((await agy.statTranscript("conv"))?.size).toBe("head\ntail\n".length);
     expect(await agy.listCatalogServers()).toEqual(["caps"]);
     expect((await agy.readCatalog("caps", true))?.tools.map(({ text }) => text)).toEqual([
@@ -79,22 +79,6 @@ test("agy's files are read only at the designated transcripts, catalog, config a
     await Bun.file(path).delete();
     expect(await statOf(path)).toBeUndefined();
     expect(await agy.statTranscript("conv")).toBeUndefined();
-  });
-});
-
-test("the messages a conversation has not read are those its list of read ones does not name", async () => {
-  await withFixture(async (home) => {
-    const agy = createTranslatorAgyState(home);
-    expect(await agy.readUnreadMessages("conv")).toEqual([]);
-    const dir = `${fixtureBrainOf(home)}/conv/.system_generated/messages`;
-    await Bun.write(`${dir}/one.json`, '{"id":"one"}');
-    await Bun.write(`${dir}/two.json`, '{"id":"two"}');
-    expect((await agy.readUnreadMessages("conv")).toSorted()).toEqual(['{"id":"one"}', '{"id":"two"}']);
-    await Bun.write(`${dir}/read.json`, '{"one":true}');
-    expect(await agy.readUnreadMessages("conv")).toEqual(['{"id":"two"}']);
-    // Half written: which were read cannot be told until it is whole.
-    await Bun.write(`${dir}/read.json`, '{"one":tr');
-    expect(await agy.readUnreadMessages("conv")).toEqual([]);
   });
 });
 
@@ -142,7 +126,7 @@ test("escaping symlinks and aliases to other Gemini entries are refused", async 
     expect(await agy.statTranscript("conv")).toBeUndefined();
     const noop = (): undefined => undefined;
     expect(await agy.watchTranscript("conv", { onEvent: noop, onError: noop })).toBeUndefined();
-    expect(await agy.readFullTranscriptTail("conv", Number.MAX_SAFE_INTEGER)).toBeUndefined();
+    expect(await agy.whole.readTranscript("conv", { from: 0 })).toBeUndefined();
     expect(await agy.resolveOutside(alias)).toBeUndefined();
     expect(await agy.readMcpConfig(file)).toBeUndefined();
   });

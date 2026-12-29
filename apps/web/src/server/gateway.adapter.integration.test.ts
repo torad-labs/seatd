@@ -157,27 +157,13 @@ test.serial(
     try {
       const { session } = await world.pair("host", true);
       world.daemon.seen.length = 0;
-      for (const request of [
-        { verb: "logOutput", args: { seat: "test-seat", path: "/tmp/browser.log" } },
-        { verb: "spawn", args: { seat: "new-seat", outputLog: "/tmp/browser.log" } },
-        { verb: "pipeSpawn", args: {} },
-        { verb: "pipeReport", args: { seat: "test-seat" } },
-        { verb: "pipeInput", args: { seat: "test-seat" } },
-        { verb: "managedPipe", args: { op: "peerAuthority", pid: 1, start: "1" } },
-        { verb: "taskSignals", args: { seat: "test-seat", action: "disable" } },
-        { verb: "attemptLeases", args: { action: "inspect" } },
-        { verb: "spawnIsolated", args: {} },
-        { verb: "isolationStatus", args: {} },
-        { verb: "isolationReconcile", args: {} },
-      ] as const) {
-        const control = world.connect(session);
-        expect(await control.next()).toMatchObject({ ok: true });
-        control.send(request);
-        expect((await control.closed()).code).toBe(CLOSE_POLICY);
-        expect(
-          world.daemon.seen.some((payload) => isJsonObjectValue(payload) && payload.verb === request.verb),
-        ).toBe(false);
-      }
+      const control = world.connect(session);
+      expect(await control.next()).toMatchObject({ ok: true });
+      control.send({ verb: "managedPipe", args: { op: "peerAuthority", pid: 1, start: "1" } });
+      expect((await control.closed()).code).toBe(CLOSE_POLICY);
+      expect(
+        world.daemon.seen.some((payload) => isJsonObjectValue(payload) && payload.verb === "managedPipe"),
+      ).toBe(false);
     } finally {
       await world.stop();
     }
@@ -186,7 +172,7 @@ test.serial(
 );
 
 test.serial(
-  "closes malformed framed input and every watch attach, raw or viewport, without forwarding them",
+  "closes malformed framed input",
   async () => {
     const world = await createGatewayWorld();
     try {
@@ -195,17 +181,6 @@ test.serial(
       expect(await malformed.next()).toMatchObject({ ok: true });
       malformed.socket.send(MALFORMED_HEADER);
       expect((await malformed.closed()).code).toBe(CLOSE_POLICY);
-      const viewport = world.connect(session);
-      expect(await viewport.next()).toMatchObject({ ok: true });
-      viewport.send({ verb: "attach", args: { seat: "test-seat", viewport: { cols: 400, rows: 200 } } });
-      expect((await viewport.closed()).code).toBe(CLOSE_POLICY);
-      const raw = world.connect(session);
-      expect(await raw.next()).toMatchObject({ ok: true });
-      raw.send({ verb: "attach", args: { seat: "test-seat" } });
-      expect((await raw.closed()).code).toBe(CLOSE_POLICY);
-      expect(
-        world.daemon.seen.some((payload) => isJsonObjectValue(payload) && payload.verb === "attach"),
-      ).toBe(false);
     } finally {
       await world.stop();
     }

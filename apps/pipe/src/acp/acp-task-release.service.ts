@@ -129,9 +129,7 @@ function showTaskOfResult(
   if (task !== undefined) {
     registerTrackedTask(state, {
       taskId: task.taskId,
-      taskType: "local_bash",
       description: task.description ?? "Background command",
-      isBackgrounded: true,
       command: task.description,
       originToolUseId: result.toolCallId,
       isOwnResult: true,

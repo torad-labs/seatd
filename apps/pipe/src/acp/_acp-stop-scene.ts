@@ -1,3 +1,4 @@
+import { controlLine } from "./_acp-fake.ts";
 import { messagesGivenIn } from "./_acp-fake-agy-control.adapter.ts";
 import { isGroupAlive } from "./_acp-job-probe.adapter.ts";
 import { type End, endEach } from "./_acp-owned-processes.ts";
@@ -77,14 +78,6 @@ function userLine(text: string): JsonRecord {
     ["priority", "default"],
     ["origin", { kind: "human" }],
     ["message", { role: "user", content: text }],
-  ]);
-}
-
-function controlLine(requestId: string, request: JsonRecord): JsonRecord {
-  return wireObject([
-    ["type", "control_request"],
-    ["request_id", requestId],
-    ["request", request],
   ]);
 }
 
@@ -260,16 +253,10 @@ async function rowEnded(session: Session, row: string): Promise<void> {
   });
 }
 
-/** Closes Desktop's side, so that every frame the product will ever write has been read. */
-async function closeSession(session: Session): Promise<number> {
-  return await session.world.close();
-}
-
 export type { Job, JobSpec, Session, Started };
 export {
   agyState,
   answer,
-  closeSession,
   control,
   controlReply,
   conversationOf,

@@ -3,9 +3,9 @@
  * the sessions roots a layout names, the window a seat's process start allows, and the walk of the day
  * folders that window reaches (`<root>/YYYY/MM/DD/rollout-<timestamp>-<sessionId>.jsonl`).
  */
-import { joinPath, listFolder, scanFiles } from "./transcript-files.ts";
+import { joinPath, listFolder, resolveFolder, scanFiles } from "./transcript-files.ts";
 
-/** How far a harness's clock may read behind the daemon's when it stamps the session's start (Fleet: 5 s). */
+/** How far a harness's clock may read behind the daemon's when it stamps the session's start. */
 const SESSION_START_SKEW_MS = 5000;
 /**
  * How long after the daemon stamped the process start a `dayFolders` harness may still be creating the
@@ -23,6 +23,7 @@ const DAY_FOLDER_DEPTH = 3;
 /** A rollout's path ends in `YYYY/MM/DD/<file>`: four segments below its sessions root. */
 const SEGMENTS_BELOW_ROOT = 4;
 const ROLLOUT_GLOB = "*/*/*/rollout-*.jsonl";
+const DAY_ROLLOUT = /\/\d{4}\/\d{2}\/\d{2}\/rollout-[^/]+\.jsonl$/u;
 
 /** The sessions roots a `dayFolders` layout names. */
 interface SessionRoots {
@@ -89,6 +90,15 @@ function sessionRootsOf(homeDir: string, layout: SessionRoots): string[] {
 /** The sessions root a rollout is filed under, above its `YYYY/MM/DD` folders. */
 function sessionsRootOf(rolloutPath: string): string {
   return rolloutPath.split("/").slice(0, -SEGMENTS_BELOW_ROOT).join("/");
+}
+
+/** Whether `path` is a rollout in a day folder of one of the sessions roots a layout names under the home folder. */
+function isRolloutOf(layout: SessionRoots, homeDir: string, path: string): boolean {
+  if (!DAY_ROLLOUT.test(path)) {
+    return false;
+  }
+  const root = resolveFolder(sessionsRootOf(path));
+  return sessionRootsOf(homeDir, layout).some((candidate) => root === resolveFolder(candidate));
 }
 
 /** Whether two `dayFolders` roots, as written, name one folder once a `*` segment of either stands for the other's folder there. */
@@ -169,6 +179,7 @@ function rolloutsBetween(root: string, days: DayRange): RolloutFile[] {
 
 export type { DayRange, RolloutFile, SessionRoots, SessionWindow };
 export {
+  isRolloutOf,
   isSameRootPattern,
   listRollouts,
   rolloutsBetween,

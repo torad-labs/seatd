@@ -9,9 +9,9 @@ import {
 } from "./_model-switch-homes.ts";
 
 /*
- * What seatd does with a Splice map it cannot use, whole or in part (16-provider-profiles.md, "Desktop model switches
- * from Splice's harness map"): never a crash and never a silent wrong program. A whole file it cannot use leaves the
- * profile's own switches in force; a row it cannot use is left out; each says why in one line.
+ * What seatd does with a Splice map it cannot use, whole or in part: never a crash and never a silent wrong program. A
+ * whole file it cannot use leaves the profile's own switches in force; a row it cannot use is left out; each says why
+ * in one line.
  */
 
 const AGY_ON = { family: "antigravity", harness: "antigravity", enabled: true };

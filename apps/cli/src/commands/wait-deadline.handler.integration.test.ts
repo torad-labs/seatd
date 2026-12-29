@@ -120,9 +120,7 @@ test("seatd wait deadline: a reply that is read after the deadline has passed is
       timeoutMs: SHORT_TIMEOUT_MS,
       clock: time.clock,
     });
-    while (rig.statusReads() < 1 || time.sleeping() < 1) {
-      await Bun.sleep(1);
-    }
+    await untilBlocked(rig, time, 1);
     // The process was not scheduled while the deadline passed, so no timer has fired when the reply is read.
     time.advance(LATE_BY_MS);
     rig.releaseStatuses();

@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
+import { seatNamed } from "#kernel/_seat-names.ts";
 import { parseSeatId } from "#kernel/seat-id.ts";
-import { type CreateRepository, deliveryFor, seatName } from "./_delivery-contract-fixtures.ts";
+import { type CreateRepository, deliveryFor } from "./_delivery-contract-fixtures.ts";
 import type { StoredDelivery } from "./delivery.types.ts";
 
 function defineManagedTests(create: CreateRepository): void {
@@ -17,7 +18,7 @@ function defineManagedTests(create: CreateRepository): void {
     expect(repository.legacyMessageId(row.recipient, "brief")).toBeUndefined();
     repository.insert({ ...row, isManaged: true, messageId: "managed" });
     repository.insert({ ...row, isManaged: true, messageId: "next", recipientEpisode: next });
-    const renamed = { ...row, isManaged: true, messageId: "again", recipient: seatName("packager") };
+    const renamed = { ...row, isManaged: true, messageId: "again", recipient: seatNamed("packager") };
     expect(() => repository.insert(renamed)).toThrow();
     expect(repository.findManaged(recipientEpisode, "brief")?.messageId).toBe("managed");
     expect(repository.findManaged(next, "brief")?.messageId).toBe("next");
@@ -56,7 +57,7 @@ function defineManagedTests(create: CreateRepository): void {
 function defineChannelPacingTests(create: CreateRepository): void {
   test("episode and name rows share one native lane without including neighboring names", () => {
     const repository = create();
-    const recipient = seatName("worker-*");
+    const recipient = seatNamed("worker-*");
     const recipientEpisode = parseSeatId("seat_17");
     const pinned: StoredDelivery = {
       ...deliveryFor("pinned", recipient, { state: "actuated", idempotencyKey: "brief" }),
@@ -64,7 +65,7 @@ function defineChannelPacingTests(create: CreateRepository): void {
       recipientEpisode,
     };
     repository.insert(pinned);
-    repository.insert({ ...pinned, messageId: "neighbor", recipient: seatName("worker-*0") });
+    repository.insert({ ...pinned, messageId: "neighbor", recipient: seatNamed("worker-*0") });
     repository.insert({ ...pinned, messageId: "named", recipientEpisode: undefined });
     expect(repository.findByIdempotency(recipient, "brief", pinned)?.messageId).toBe("pinned");
     expect(repository.findByIdempotency(recipient, "brief")?.messageId).toBe("named");
@@ -104,7 +105,7 @@ function defineReceiptOrderTests(create: CreateRepository): void {
       nativeSessionId: "selected-peer-session",
     };
     repository.insert(waiting);
-    const peer = seatName("builder-b");
+    const peer = seatNamed("builder-b");
     repository.insert({ ...waiting, recipient: peer, messageId: "msg-peer", state: "actuated" });
     expect(repository.channelPacingOf(peer)).toEqual({ outstanding: 1 });
     expect(repository.channelPacingOf(waiting.recipient).outstanding).toBe(0);
@@ -119,7 +120,7 @@ function defineReceiptOrderTests(create: CreateRepository): void {
       updatedAt: 9000,
     });
 
-    expect(repository.channelPacingOf(seatName("builder-a"))).toEqual({
+    expect(repository.channelPacingOf(seatNamed("builder-a"))).toEqual({
       outstanding: 1,
       receipt: { text: "host: latest same-time receipt", at: 5000 },
     });

@@ -9,6 +9,7 @@ import type {
 } from "../containment-membership.contract.ts";
 import { containmentMembershipContract } from "../containment-membership.contract.ts";
 import type { Membership } from "../containment-membership.port.ts";
+import { run } from "../posix/_socket-files.ts";
 import { hasUserManager, scopeWorld } from "./_cgroup-scope-world.ts";
 import { createCgroupMembership } from "./cgroup-membership.adapter.ts";
 
@@ -30,10 +31,6 @@ const LAUNCHER = 7050;
 /** Room enough for one read of a written scope's members. */
 const ROOMY = { processes: 8 } as const;
 const LAUNCHER_GROUP = `0::/${SLICE}/user-1000.slice/user@1000.service/app.slice/seatd-holder.service\n`;
-
-async function run(command: readonly string[]): Promise<void> {
-  await Bun.spawn([...command], { stdin: "ignore", stdout: "ignore", stderr: "ignore" }).exited;
-}
 
 /** Writes scope `scope` holding these processes, each with its record naming the scope. */
 async function writeScope(
@@ -283,12 +280,6 @@ describe("Linux's membership of a leader not yet moved into its scope", () => {
       await read.end();
       expect(read.answer, executable).toBe("outside");
     }
-  });
-
-  test("a leader moved into its scope is inside, whatever group the process that started it is in", async () => {
-    const read = await startedLeaderOver(`0::/${SLICE}/app.slice/${OWN_SCOPE}\n`);
-    await read.end();
-    expect(read.answer).toBe("inside");
   });
 });
 

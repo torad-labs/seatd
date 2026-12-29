@@ -1,14 +1,7 @@
-import { type Principal, parseRoleName } from "#kernel/principal.ts";
-import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
+import { seatNamed } from "#kernel/_seat-names.ts";
+import type { Principal } from "#kernel/principal.ts";
+import type { SeatName } from "#kernel/seat-name.ts";
 import type { AuthorizationDecision, CallAccess, Denial } from "./authorization.types.ts";
-
-function seatName(raw: string): SeatName {
-  const parsed = parseSeatName(raw);
-  if (!parsed.ok) {
-    throw new Error(`test seat name ${raw} is not canonical`);
-  }
-  return parsed.value;
-}
 
 export type Verdict = "allowed" | Denial;
 
@@ -41,17 +34,8 @@ export const SEAT_ONLY: CallAccess = {
   targetRelations: ["self"],
 };
 
-/** A configured role's principal, by the name `SEATD_ROLES` would give it. */
-export function roleOf(raw: string): Principal {
-  const parsed = parseRoleName(raw);
-  if (!parsed.ok) {
-    throw new Error(`test role name ${raw} is not valid`);
-  }
-  return { kind: "role", role: parsed.value };
-}
-
-export const own = seatName("builder-a");
-export const other = seatName("builder-b");
+export const own = seatNamed("builder-a");
+export const other = seatNamed("builder-b");
 export const seat: Principal = { kind: "seat", seat: own };
 export const attach: Principal = { kind: "attach", seat: own, mintId: "0000000000000001" };
 /** What an unrestricted principal may address: the seat's own seat, another seat, and no seat. */

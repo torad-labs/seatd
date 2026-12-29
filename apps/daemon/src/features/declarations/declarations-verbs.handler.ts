@@ -1,4 +1,3 @@
-import { withExtensionFields } from "@seatd/protocol/extension-fields";
 import type { JsonObject } from "@seatd/protocol/json-value.types";
 import type { WireFailure } from "@seatd/protocol/protocol-result";
 import type { VerbReply } from "@seatd/protocol/verb-reply.types";
@@ -17,16 +16,16 @@ import { newSeatNameRefusalReason, parseSeatName, type SeatName } from "#kernel/
 import { handlerOf, type VerbContext, type VerbHandler } from "#kernel/verb-handler.ts";
 import { parseWorkLabel, type WorkLabel } from "#kernel/work-label.ts";
 import type { DeclarationsFailure, DeclarationsService } from "./declarations.service.ts";
-import type { SeatStartOutcome } from "./seat-control.port.ts";
+import type { StartedSeat } from "./seat-control.port.ts";
 
 type DeclarationsContext = VerbContext<DeclarationsVerbPorts>;
 
 /**
  * The reply of `start`, `resume` and `restart`: the `spawn` shape, plus whether the wake turn was
- * typed and the warnings the resume argv carried (§3.3).
+ * typed and the warnings the resume argv carried.
  */
-function startedReply(started: SeatStartOutcome): VerbReply {
-  const base: JsonObject = {
+function startedReply(started: StartedSeat): VerbReply {
+  const result: JsonObject = {
     seat: started.seat,
     pid: started.pid,
     token: started.token,
@@ -34,7 +33,7 @@ function startedReply(started: SeatStartOutcome): VerbReply {
     warnings: [...started.warnings],
     ...launchedEpisodeField(started.episode),
   };
-  return { kind: "reply", result: withExtensionFields(base, started.extensionFields) };
+  return { kind: "reply", result };
 }
 
 /** A field as sent, judged by its parser before anything is stored: refused as malformed when it is not one. */
@@ -135,9 +134,8 @@ async function runStart(context: DeclarationsContext, args: StartArguments): Pro
 
 /**
  * `stop` is a kill by another name: the same scope stop, the same `{killed}` shape. A seat with no
- * live process is not the same as a seat the daemon never heard of (§3.4 lists `stop` among the
- * verbs that name an unknown seat). A name the daemon still tracks or has a declaration for has
- * nothing to stop and answers `{killed: false}`, as `kill` does. Only a name it knows nowhere is
+ * live process is not the same as a seat the daemon never heard of. A name the daemon still tracks or has a
+ * declaration for has nothing to stop and answers `{killed: false}`, as `kill` does. Only a name it knows nowhere is
  * `UNKNOWN_SEAT`. The seat that runs this daemon is refused, as `kill` refuses it.
  *
  * A seat whose spawn is still in flight is waited for first, as long as that spawn takes, and then
@@ -194,14 +192,6 @@ async function runRestart(context: DeclarationsContext, args: ResumeArguments): 
   return startedReply(restarted.value);
 }
 
-/** A recovered row's warnings: only a row that warned carries the key, so every other is as earlier daemons sent it. */
-function warningsField(warnings: readonly string[] | undefined): JsonObject {
-  if (warnings === undefined) {
-    return {};
-  }
-  return { warnings: [...warnings] };
-}
-
 async function runRecover(context: DeclarationsContext): Promise<VerbReply> {
   const outcome = await context.features.declarations.recover();
   return {
@@ -211,7 +201,8 @@ async function runRecover(context: DeclarationsContext): Promise<VerbReply> {
         seat: row.seat,
         pid: row.pid,
         wakeSent: row.isWakeSent,
-        ...warningsField(row.warnings),
+        // Only a row that warned carries the key, so every other is as earlier daemons sent it.
+        ...(row.warnings !== undefined && { warnings: [...row.warnings] }),
       })),
       failed: outcome.failed.map((row) => ({ seat: row.seat, reason: row.reason })),
     },
@@ -219,7 +210,7 @@ async function runRecover(context: DeclarationsContext): Promise<VerbReply> {
 }
 
 /**
- * A refused fleet lifecycle verb (docs/cli-reference.md §3.4). Bad declaration fields and a seat
+ * A refused fleet lifecycle verb (docs/cli-reference.md). Bad declaration fields and a seat
  * with no declaration are `MALFORMED`; a seat the daemon does not know is `UNKNOWN_SEAT`; the
  * refusals a spawn can hit keep the codes `spawn` gives them, so a live seat, an untrusted
  * provider, a refused resume and a failed launch are `SPAWN_FAILED` and a closed daemon or a full
@@ -229,19 +220,16 @@ export function declarationsFailureOf(failure: DeclarationsFailure): WireFailure
   switch (failure.kind) {
     case "malformed":
       return { code: "MALFORMED", reason: failure.reason };
-    case "notDeclared":
-      // §2.3: a start, resume or restart with no row and nothing supplied to make one.
-      return { code: "MALFORMED", reason: "not declared and no --provider/--work-dir" };
     case "declarationExists":
       return { code: "DECLARATION_EXISTS", reason: `declaration already exists: ${failure.seat}` };
     case "unknownSeat":
     case "seatGone":
       return seatUnknownFailure(failure.seat);
     case "resumeRefused":
-      // §3.3: a blank session id, or a provider that cannot resume, is a launch the daemon refuses.
+      // A blank session id, or a provider that cannot resume, is a launch the daemon refuses.
       return { code: "SPAWN_FAILED", reason: failure.reason };
     case "nameRefused":
-      // A declaration's name is one of its fields, and a field the daemon refuses is MALFORMED (§3.4).
+      // A declaration's name is one of its fields, and a field the daemon refuses is MALFORMED.
       return { code: "MALFORMED", reason: newSeatNameRefusalReason(failure.refusal) };
     case "shuttingDown":
     case "alreadyLive":
@@ -261,7 +249,7 @@ export function declarationsFailureOf(failure: DeclarationsFailure): WireFailure
 
 /**
  * The declarations block: the durable seat template and the lifecycle verbs that spawn from it
- * (docs/cli-reference.md §2, §3). `stop` is a kill, so the block asks the seats for it, waiting first on a
+ * (docs/cli-reference.md). `stop` is a kill, so the block asks the seats for it, waiting first on a
  * spawn in flight, and a seat the daemon knows of answers `killed: false` rather than unknown.
  */
 export interface DeclarationsVerbPorts {

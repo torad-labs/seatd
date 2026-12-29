@@ -9,9 +9,9 @@ import type { SeatProcess } from "./seat-launcher.port.ts";
 import type { HeldTerminal, HolderConnection } from "./terminal-holder.port.ts";
 
 /*
- * The terminals the holder speaks of that no entry of this daemon holds yet (docs/architecture.md section 6): a
- * spawn not yet answered here may claim one, so what the holder says of them is kept, and they are let go, while a
- * spawn is pending. Once none is, what no spawn claimed belongs to no terminal of this daemon's.
+ * The terminals the holder speaks of that no entry of this daemon holds yet: a spawn not yet answered here may claim
+ * one, so what the holder says of them is kept while a spawn is pending. Once none is, what no spawn claimed belongs
+ * to no terminal of this daemon's.
  */
 
 /** What the holder said about a terminal no entry holds, kept only while a spawn may yet claim it. */
@@ -83,23 +83,10 @@ export function releaseUntracked(
   connection.release(id);
 }
 
-/**
- * Once no spawn is pending, what no entry claimed belongs to no terminal of this daemon's: what the holder said of
- * it is dropped, and a terminal it listed on reconnect that no spawn claimed is let go.
- */
+/** Drops what the holder said of terminals no entry claimed, once no spawn is pending that could claim one. */
 export function dropUnclaimed(holding: Holding): void {
   const { state } = holding;
-  if (state.pendingSpawns > 0) {
-    return;
-  }
-  state.unclaimed.clear();
-  const untracked = [...state.untracked];
-  state.untracked.clear();
-  const { connection, isDetached } = state;
-  if (connection === undefined || isDetached) {
-    return;
-  }
-  for (const id of untracked.filter((candidate) => !isTracked(holding, candidate))) {
-    releaseUntracked(holding, { connection, id });
+  if (state.pendingSpawns === 0) {
+    state.unclaimed.clear();
   }
 }

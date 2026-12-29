@@ -1,7 +1,7 @@
 import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
+import { messageOf } from "@seatd/protocol/thrown-error";
 import { appendFileTextSync } from "../adapters/host-files/append-file.adapter.ts";
 import { witnessRecordOf } from "../check/check-interaction-record.policy.ts";
-import { describeError } from "./acp-error.policy.ts";
 import { isInteractionFact } from "./acp-interaction-kinds.policy.ts";
 import type { InteractionObserver, SessionFact } from "./acp-interaction-work.types.ts";
 
@@ -45,7 +45,7 @@ function interactionWitnessOf(
     } catch (error: unknown) {
       if (!failure.isSaid) {
         failure.isSaid = true;
-        log(`seatd-pipe: the check run's interaction witness could not be kept: ${describeError(error)}`);
+        log(`seatd-pipe: the check run's interaction witness could not be kept: ${messageOf(error)}`);
       }
     }
   };

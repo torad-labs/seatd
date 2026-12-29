@@ -8,6 +8,7 @@ import type {
   AgyOpened,
   AgyOpening,
   AgyPrompt,
+  AgyWork,
   AttachedFile,
   SubagentPlace,
 } from "./agy-connection.types.ts";
@@ -155,6 +156,9 @@ function connectionOf(
     act: (text: string): void => {
       fake.calls.push({ method: "act", params: { text } });
     },
+    atIdle: (apply: () => void): void => apply(),
+    workAtRisk: (): AgyWork => ({ owner: undefined, turn: undefined, tasks: [], calls: [], steers: [] }),
+    endForChange: (): void => undefined,
     configure: (settings: AgyChange): void => {
       asked("configure", { ...settings }).catch((error: unknown): void => {
         queueMicrotask((): never => {
@@ -186,7 +190,7 @@ function createFakeAgy(responder: Responder, launches?: ConnectionLaunches): Fak
     replies: [],
     briefs: [],
     modelCalls: { isReached: true },
-    subagents: { place: { beside: ["conv/task-9"], isInTurn: false, isParked: true } },
+    subagents: { place: { beside: ["conv/task-9"], isInTurn: false } },
     emit: channel.push,
     isHeard: channel.isRead,
     closeIncoming: channel.end,
@@ -222,6 +226,16 @@ function updateOf(update: JsonRecord): AgyNews {
   return { kind: "update", update };
 }
 
+/** `agy` streams a piece of its reply. */
+function said(text: string): AgyNews {
+  return updateOf({ sessionUpdate: "agent_message_chunk", content: { type: "text", text } });
+}
+
+/** `agy` streams a piece of a thought. */
+function thought(text: string): AgyNews {
+  return updateOf({ sessionUpdate: "agent_thought_chunk", content: { type: "text", text } });
+}
+
 /** `agy` begins a `run_command` call under `toolCallId`. */
 function commandCallOf(toolCallId: string): AgyNews {
   return updateOf({ sessionUpdate: "tool_call", toolCallId, title: "run_command", kind: "execute" });
@@ -254,5 +268,7 @@ export {
   ROSTER,
   ROSTER_RESULT,
   ROSTER_SESSION_ID,
+  said,
+  thought,
   updateOf,
 };

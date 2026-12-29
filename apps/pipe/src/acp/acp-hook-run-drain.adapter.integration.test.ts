@@ -1,8 +1,8 @@
 import { afterAll, expect, test } from "bun:test";
+import { isAbsentBySignal } from "./_acp-job-probe.adapter.ts";
 import { isProcessRunning } from "./_acp-launch-witness-scene.ts";
 import { endOwned, ownFolder } from "./_acp-owned-processes.ts";
 import { waitUntil } from "./_acp-wait.ts";
-import { errorCode } from "./acp-error.policy.ts";
 import { createHookRunner } from "./acp-hook-run.adapter.ts";
 
 /*
@@ -15,26 +15,13 @@ afterAll(endOwned);
 
 const TIMEOUT_MS = 5000;
 
-/** Whether the system has a process of the pid, living or exited and not yet reaped. */
-function isHeld(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error: unknown) {
-    if (errorCode(error) === "ESRCH") {
-      return false;
-    }
-    throw error;
-  }
-}
-
 test("the session's end just after the hook's shell exited and was reaped kills the child it left in its group", async () => {
   const folder = `/tmp/seatd-acp-hook-drain-${crypto.randomUUID()}`;
   const endFolder = ownFolder(folder);
   const pids = `${folder}/pids`;
   const parentEnv: Record<string, string> = {};
   parentEnv.PATH = Bun.env.PATH ?? "/usr/bin:/bin";
-  const runner = createHookRunner({ cwd: folder, parentEnv, tempDir: folder });
+  const runner = createHookRunner({ cwd: folder, parentEnv, tempDirs: [folder] });
   const ending = new AbortController();
   // The child keeps the hook's output open, so the run waits out its drain grace once the shell has exited. It runs only
   // while a file of the test's own exists and the runner that started it does (`kill -0`), so that the folder's removal
@@ -46,7 +33,7 @@ test("the session's end just after the hook's shell exited and was reaped kills 
   try {
     await waitUntil(() => Bun.file(pids).exists(), `the hook's pids written to ${pids}`);
     const [shell = 0, left = 0] = (await Bun.file(pids).text()).trim().split(" ").map(Number);
-    await waitUntil(() => !isHeld(shell), `the hook's shell ${shell} reaped`);
+    await waitUntil(() => isAbsentBySignal(shell), `the hook's shell ${shell} reaped`);
     ending.abort();
     await running;
     await waitUntil(() => !isProcessRunning(left), `the child ${left} the hook left in its group ended`);

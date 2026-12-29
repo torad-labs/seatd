@@ -1,12 +1,13 @@
 import type { ProgramPlan } from "@seatd/program/reactions";
-import { verifyReactions } from "@seatd/program/reactions";
 import { MemorySignalStore } from "@seatd/signals/memory";
-import { observeProgram } from "@seatd/signals/subscriber";
-import type { SignalChange } from "@seatd/signals/types";
+import { observeProgram, type SignalSubscriber } from "@seatd/signals/subscriber";
+import type { AllocationPage, SignalChange, SignalSubscription } from "@seatd/signals/types";
 import type { PlainDaemon } from "../../daemon/e2e/_plain-daemon.ts";
 import type { Cut, History, Receipt } from "../src/run/reactions.policy.ts";
-import { chooseAsEditor, stripped } from "./_automatic-credit-projection.ts";
+import { chooseAsEditor } from "./_automatic-credit-projection.ts";
+import { receiptsOf, snapshot } from "./_program-session.ts";
 import { git, head } from "./_review-repository.ts";
+import { stripped } from "./_stripped-replay.ts";
 
 interface Submission {
   replay: unknown;
@@ -15,6 +16,26 @@ interface Submission {
   changes: readonly SignalChange[];
   subject: string;
   operation: string;
+}
+
+interface ReviewObservation {
+  readonly reader: SignalSubscriber;
+  readonly subscription: SignalSubscription;
+  readonly page: AllocationPage;
+  refresh(): Promise<void>;
+}
+
+/** What the check of a review, the real one or the fixture in its place, credited so far. */
+async function observeReview({ host }: PlainDaemon, id: string): Promise<ReviewObservation> {
+  const { reader, refresh, subscriptions } = await observeProgram(host.programs, id, new MemorySignalStore());
+  const subscription = subscriptions.find(({ subscriber }) =>
+    ["binding-ci", "binding-fixture"].includes(subscriber),
+  );
+  if (!subscription) {
+    throw new Error("Missing review subscription");
+  }
+  const page = reader.allocations({ ...subscription, after: 0, limit: 32 });
+  return { reader, subscription, page, refresh };
 }
 
 async function submit(
@@ -32,15 +53,8 @@ async function submit(
     throw new Error("Expected a review choice");
   }
   await chooseAsEditor(daemon, id, option);
-  const snapshot: { cut: Cut; history: History } = JSON.parse(
-    JSON.stringify(await host.programs.show({ id })),
-  );
-  const receipts = snapshot.history.entries.flatMap(({ input }) => {
-    if (input.kind === "receipt") {
-      return [input.receipt];
-    }
-    return [];
-  });
+  const { cut, history } = await snapshot(daemon, id);
+  const receipts = receiptsOf(history);
   const edit = receipts.find(({ request }) => request.action === "writer.update");
   const repo = `${daemon.place.home}/${id}`;
   const subject = head(repo);
@@ -51,25 +65,17 @@ async function submit(
   ) {
     throw new Error("No applied Git change for the selected edit");
   }
-  const observed = await observeProgram(host.programs, id, new MemorySignalStore());
-  const { reader } = observed;
-  const subscription = observed.subscriptions.find(
-    (grant) => grant.subscriber === "binding-ci" || grant.subscriber === "binding-fixture",
-  );
-  if (!subscription) {
-    throw new Error("Review binding did not expose its approved profile");
-  }
-  const page = reader.allocations({ ...subscription, after: 0, limit: 32 });
+  const { reader, subscription, page, refresh } = await observeReview(daemon, id);
   if (!Bun.deepEquals(page.gaps, [])) {
     throw new Error("Unexpected review gap");
   }
-  await observed.refresh();
+  await refresh();
   if (!Bun.deepEquals(reader.allocations({ ...subscription, after: page.through, limit: 32 }).changes, [])) {
     throw new Error("Repeated review allocation");
   }
   return {
     replay: await host.replayProgram({ id }),
-    cut: snapshot.cut,
+    cut,
     receipts,
     subject,
     operation: edit.request.operation,
@@ -87,29 +93,15 @@ async function restoredReview(
   history: History;
   after: History;
 }> {
-  const { host } = daemon;
-  const { history, cut }: { history: History; cut: Cut } = JSON.parse(
-    JSON.stringify(await host.programs.show({ id })),
-  );
-  await stripped(`${daemon.place.dir}/clean`, history);
-  const replay = await host.replayProgram({ id });
-  const observed = await observeProgram(host.programs, id, new MemorySignalStore());
-  const { reader } = observed;
-  const subscription = observed.subscriptions.find(
-    (grant) => grant.subscriber === "binding-ci" || grant.subscriber === "binding-fixture",
-  );
-  if (!subscription) {
-    throw new Error("Missing restored subscription");
-  }
-  const { changes } = reader.allocations({ ...subscription, after: 0, limit: 32 });
-  const after: { history: History } = JSON.parse(JSON.stringify(await host.programs.show({ id })));
-  return { cut, replay, changes, history, after: after.history };
+  const { history, cut } = await snapshot(daemon, id);
+  await stripped(`${daemon.place.dir}/clean`, [history]);
+  const replay = await daemon.host.replayProgram({ id });
+  const { page } = await observeReview(daemon, id);
+  const { history: after } = await snapshot(daemon, id);
+  return { cut, replay, changes: page.changes, history, after };
 }
 
-function missingTool(
-  daemon: PlainDaemon,
-  plan: ProgramPlan,
-): { missing: string; pinned: string; run(): Promise<unknown>; head: Bun.BunFile } {
+function missingTool(daemon: PlainDaemon, plan: ProgramPlan): { run(): Promise<unknown>; head: Bun.BunFile } {
   // Omit the last executable. The genuine first operation would initialize a Git repository.
   const missing = `${daemon.place.home}/absent-verifier`;
   const candidate = JSON.parse(
@@ -120,14 +112,11 @@ function missingTool(
       return value;
     }),
   );
-  const pinned = verifyReactions(candidate, candidate.objective);
   const id = "trial-missing";
   return {
-    missing,
-    pinned: JSON.stringify(pinned),
     run: () => daemon.host.runProgram({ id, subject: id, plan: candidate }),
     head: Bun.file(`${daemon.place.home}/${id}/.git/HEAD`),
   };
 }
 
-export { missingTool, restoredReview, type Submission, submit };
+export { missingTool, observeReview, restoredReview, type Submission, submit };

@@ -2,7 +2,7 @@ import { dieAtSignal } from "./_acp-carried-crash.adapter.ts";
 import type { AskedSession } from "./acp-carried-launches.policy.ts";
 import type { FolderSession } from "./acp-carried-records.policy.ts";
 import { type ConnectionWitnesses, createConnectionWitnesses } from "./acp-connection-witnesses.adapter.ts";
-import { createGenerations, type LaunchWitness } from "./acp-launch-witness.adapter.ts";
+import type { LaunchWitness } from "./acp-launch-witness.adapter.ts";
 import type { WitnessedRow } from "./acp-task-lifecycle.types.ts";
 
 /*
@@ -16,7 +16,7 @@ import type { WitnessedRow } from "./acp-task-lifecycle.types.ts";
  * after, and before anything more of the stop is written. Nothing of seatd-pipe's own is replaced for that.
  */
 
-/** How long a take-over is tried again for, so that contenders started together really meet. */
+/** The pause between two tries of a take-over: short, so that contenders started together really meet. */
 const POLL_MS = 5;
 
 type Asked =
@@ -45,7 +45,6 @@ function translatorOf(root: string, session: FolderSession): Translator {
     ]),
     isScheduleDenied: false,
     session,
-    generations: createGenerations(),
     log: (): void => undefined,
   });
   return { witnesses, open: new Map<string, LaunchWitness>() };

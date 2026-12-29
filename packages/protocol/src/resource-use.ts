@@ -4,8 +4,8 @@ import { requireNumber } from "./result-field-readers.ts";
 
 /**
  * What a seat's containment or a group's uses now: the figures `groupStatus` answers for a group and `seatUsage` for
- * a seat's own scope (28-seat-groups.md). Both replies carry them under these names, so one reader reads both. On
- * Linux they are the kernel's own counters for the cgroup.
+ * a seat's own scope. Both replies carry them under these names, so one reader reads both. On Linux they are the
+ * kernel's own counters for the cgroup.
  */
 
 /** The numbers every reply of a resource use carries, in their order. */

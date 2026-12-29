@@ -37,5 +37,4 @@ function createSessionScopeUsage(deps: SessionUsageDeps): ScopeUsage {
   };
 }
 
-export type { SessionUsageDeps };
 export { createSessionScopeUsage };

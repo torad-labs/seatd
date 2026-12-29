@@ -18,7 +18,7 @@ interface SeatDrainOptions {
 interface HoldingParts {
   takeOver(): Promise<readonly AdoptedSeat[]>;
   drain(options: SeatDrainOptions): Promise<{ readonly unsettled: number }>;
-  stampLiveSeats(reason: "faultTruncated"): void;
+  stampLiveSeats(): void;
   killAllSeats(): void;
   onHolderReturned(listener: HolderReturnListener): void;
 }
@@ -39,8 +39,8 @@ function inProcessParts(core: SeatCore): HoldingParts {
   return {
     takeOver: () => takeOverSeats(core),
     drain: (options: SeatDrainOptions) => drainTelling(core, () => drainSeats(core, options)),
-    stampLiveSeats: (reason: "faultTruncated"): void => {
-      stampLiveSeats(core, reason);
+    stampLiveSeats: (): void => {
+      stampLiveSeats(core);
     },
     killAllSeats: (): void => {
       killAllSeats(core);

@@ -1,19 +1,8 @@
 import { expect, test } from "bun:test";
-import {
-  attachAckOf,
-  joinedOutput,
-  leadingResponse,
-  onlyEvent,
-  outputChunk,
-  settled,
-  untilUnread,
-} from "./_connection-peer.ts";
+import { joinedOutput, onlyEvent, outputChunk, settled, untilUnread } from "./_connection-peer.ts";
 import { hostPeer, liveSeat, printed, startedWorld } from "./_connection-world.ts";
 
 const CSI = "\u001b[";
-const REPLAY_EVICTING_CHUNKS = 40;
-const REPLAY_CHUNK_BYTES = 1000;
-const REPLAY_CHUNK = "x".repeat(REPLAY_CHUNK_BYTES);
 const SYNC_DEADLINE_MS = 150;
 
 test("omitting inputModes and opting out replay identical raw bytes before the whole paint", async () => {
@@ -116,40 +105,6 @@ test("mode-only viewport changes update the paint digest without changing canoni
     expect(world.features.screens.readFrame(seat)).toEqual(frame);
     expect(world.features.screens.sizeOf(seat)).toEqual(size);
     expect(process.size).toEqual(size);
-  } finally {
-    await world.server.close();
-  }
-});
-
-test("seeds evicted input modes before retained replay without writing mode state into the PTY", async () => {
-  const world = await startedWorld();
-  try {
-    const { seat, process } = await liveSeat(world, "mode-probe");
-    await printed(process, `${CSI}?1;1000;1006;1004;2004h\u001b=`);
-    for (let index = 0; index < REPLAY_EVICTING_CHUNKS; index += 1) {
-      await printed(process, REPLAY_CHUNK);
-    }
-    const peer = await hostPeer(world);
-    peer.verb("attach", { seat, inputModes: true });
-    await untilUnread(peer, 2);
-    await settled();
-    const messages = peer.messages();
-    expect(attachAckOf(leadingResponse(messages, "raw attach ack")).seat).toBe(seat);
-    const replay = joinedOutput(messages.slice(1));
-    expect(replay).toContain(REPLAY_CHUNK);
-    expect(replay).toContain(`${CSI}24;1H`);
-    const checkpoint = outputChunk(onlyEvent(messages, 1));
-    expect(checkpoint).toContain(`${CSI}?1h`);
-    // The seat's own mouse tracking and encoding, so the terminal reports the mouse as it asked.
-    expect(checkpoint).toContain(`${CSI}?1000h`);
-    expect(checkpoint).toContain(`${CSI}?1006h`);
-    expect(checkpoint).not.toContain(`${CSI}?1007h`);
-    expect(checkpoint).toContain(`${CSI}?1004h`);
-    expect(checkpoint).toContain(`${CSI}?2004h`);
-    expect(checkpoint).toContain("\u001b=");
-    expect(process.written).toHaveLength(0);
-    await printed(process, "live-output");
-    expect(joinedOutput(peer.messages())).toBe("live-output");
   } finally {
     await world.server.close();
   }

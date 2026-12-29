@@ -1,11 +1,10 @@
 import { createSeatdClient, managed, type SeatdClient } from "@seatd/client/seatd-client";
 import { afterEach, expect, test } from "@seatd/host/_seated-tests";
-import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
 import type { ListResult } from "@seatd/protocol/verb-results-roster";
 import { createCleanups } from "./_cleanups.ts";
 import { unwrap } from "./_harness.ts";
-import { DEADLINE, launchKey, type Ready, ready, settle } from "./_managed-pipe.ts";
-import { bootPlainDaemon, type PlainPlace, plainPlace, removePlace } from "./_plain-daemon.ts";
+import { DEADLINE, launchKey, managedFixture, type Ready, ready, settle } from "./_managed-pipe.ts";
+import type { PlainPlace } from "./_plain-daemon.ts";
 import { spawnOnceFree } from "./_spawn-once-free.ts";
 
 // A managed session whose program runs in a terminal: a real daemon, launcher and bridge, and a program that draws an
@@ -13,12 +12,8 @@ import { spawnOnceFree } from "./_spawn-once-free.ts";
 
 const cleanups = createCleanups();
 afterEach(cleanups.runAll);
-const LAUNCHER = Bun.fileURLToPath(new URL("../../pipe/src/main.ts", import.meta.url));
+const fixture = managedFixture(cleanups);
 const PROGRAM = Bun.fileURLToPath(new URL("_terminal-program.ts", import.meta.url));
-const SETTINGS: Readonly<Record<string, string>> = {
-  [SEATD_VARIABLE.managedLauncher.current]: LAUNCHER,
-  [SEATD_VARIABLE.allowUncapped.current]: "1",
-};
 const TERMINAL = "writer-tty";
 const POLL_MS = 50;
 const THIRD = 3;
@@ -143,16 +138,22 @@ async function firstOf<Value>(
   return value;
 }
 
+/** Whether every seat has ended, looked at until each has. */
+async function hasEverySeatEnded(host: SeatdClient): Promise<boolean> {
+  const isOver = await firstOf(
+    host,
+    (seats) => seats.every(({ hasExited }) => hasExited === true) || undefined,
+  );
+  return isOver === true;
+}
+
 /** A session that has been asked for, on a daemon of its own. */
 async function asked(
   adapter = "terminal",
 ): Promise<{ readonly host: SeatdClient; readonly socketPath: string }> {
-  const place = await plainPlace("private");
-  cleanups.add(() => removePlace(place));
+  const place = await fixture.home();
   const program = await install(place);
-  const daemon = await bootPlainDaemon(place, SETTINGS);
-  cleanups.add(() => daemon.close());
-  const { host, socketPath } = daemon;
+  const { host, socketPath } = await fixture.boot(place);
   const template = {
     id: "scribe",
     workspace: "shared",
@@ -180,13 +181,7 @@ test(
     await session.say("short", "yes");
     expect(await session.fact("input", SHORT_FATE)).toEqual({ input: "short", status: "uncertain" });
     await session.type("\u0004");
-    const until = Date.now() + DEADLINE;
-    let isRunning = true;
-    while (isRunning && Date.now() < until) {
-      await Bun.sleep(POLL_MS);
-      isRunning = unwrap(await host.list()).seats.some(({ hasExited }) => hasExited !== true);
-    }
-    expect(isRunning).toBe(false);
+    expect(await hasEverySeatEnded(host)).toBe(true);
   },
   TEST_MS,
 );
@@ -246,13 +241,7 @@ test(
     );
     killOne(bridge?.pid);
     // Nobody has asked for the session to end yet.
-    const until = Date.now() + DEADLINE;
-    let isRunning = true;
-    while (isRunning && Date.now() < until) {
-      await Bun.sleep(POLL_MS);
-      isRunning = unwrap(await host.list()).seats.some(({ hasExited }) => hasExited !== true);
-    }
-    expect(isRunning).toBe(false);
+    expect(await hasEverySeatEnded(host)).toBe(true);
     await settle(host, row.episode);
     expect(unwrap(await host.list()).seats.map(({ seat }) => seat)).toEqual([]);
   },
@@ -269,11 +258,7 @@ test(
       }
     });
     killOne(launcher);
-    const isOver = await firstOf(
-      host,
-      (seats) => seats.every(({ hasExited }) => hasExited === true) || undefined,
-    );
-    expect(isOver).toBe(true);
+    expect(await hasEverySeatEnded(host)).toBe(true);
 
     // Each name is free again once what held it is cleared away, for a seat that has nothing to do with the session.
     const { token } = unwrap(await spawnOnceFree(host, "writer"));

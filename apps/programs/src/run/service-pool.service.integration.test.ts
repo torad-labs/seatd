@@ -22,6 +22,10 @@ test("retiring a provider fences active work but preserves FIFO and drops only t
   const deadline = Date.now() + waitMs;
   const options = { deadline, signal: new AbortController().signal };
   const active = await pool.acquire("original", service, options);
+  const withdrawn = AbortSignal.abort(new Error("already withdrew"));
+  await expect(pool.acquire("late", service, { deadline, signal: withdrawn })).rejects.toThrow(
+    "already withdrew",
+  );
   const stop = new AbortController();
   const leaving = Bun.spawn([process.execPath, "-e", "await Bun.stdin.text()"], {
     stdin: "pipe",

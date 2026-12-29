@@ -1,20 +1,17 @@
 import { Database } from "bun:sqlite";
-import { afterAll, describe, expect, test } from "bun:test";
+import { describe, expect, test } from "bun:test";
 import { runSeatNameRepositoryContract } from "#features/seats/seat-name.repository.contract.ts";
+import { memoryDatabases } from "./_memory-database.ts";
+import { migrate } from "./_older-schema.ts";
 import { ownDatabasePath, removeOwnDatabase } from "./_own-database-file.ts";
 import { SEATD_MIGRATIONS } from "./migrations.ts";
 import { createSeatNameRepositorySqlite, SEAT_NAME_PIPE_MIGRATION_SQL } from "./seat-name.sqlite.ts";
 import { openSeatdDatabase } from "./seatd-database.ts";
 
-// Each contract test opens its own database, and they all stay open until the file's tests are done.
-const openDatabases = new DisposableStack();
-
-afterAll(() => {
-  openDatabases.dispose();
-});
+const memoryDatabase = memoryDatabases();
 
 runSeatNameRepositoryContract("the renames of running seats in seatd.db", () =>
-  createSeatNameRepositorySqlite(openDatabases.use(openSeatdDatabase({ path: ":memory:" })).database),
+  createSeatNameRepositorySqlite(memoryDatabase()),
 );
 
 /** The schema before the migration that marked the renames of pipe seats. */
@@ -25,10 +22,7 @@ describe("a seatd.db a daemon before the pipe mark left", () => {
     const path = ownDatabasePath("sqlite-seat-names");
     try {
       const older = new Database(path, { create: true, strict: true });
-      for (const migration of SEATD_MIGRATIONS.slice(0, SCHEMA_BEFORE_PIPE_MARK)) {
-        older.run(migration);
-      }
-      older.run(`PRAGMA user_version = ${SCHEMA_BEFORE_PIPE_MARK}`);
+      migrate(older, { to: SCHEMA_BEFORE_PIPE_MARK });
       older.run("INSERT INTO seat_names (seat, name, episode_id) VALUES ('lab-1', 'seatd-dev-composer', 7)");
       older.close();
       using seatd = openSeatdDatabase({ path });

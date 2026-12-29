@@ -25,7 +25,7 @@ function acceptedNames(): ReadonlyMap<string, string> {
 }
 
 const ACCEPTED_NAMES: ReadonlyMap<string, string> = acceptedNames();
-const ALL_NAMES: readonly string[] = Object.freeze([...ACCEPTED_NAMES.keys()]);
+const ALL_COMMAND_NAMES: readonly string[] = [...ACCEPTED_NAMES.keys()];
 
 /** The unchanged internal command name for either accepted spelling, or for a short name. */
 function resolveCommandName(word: string): string | undefined {
@@ -37,16 +37,12 @@ function canonicalNameOf(legacy: string): string {
   return CANONICAL_NAMES.get(legacy) ?? legacy;
 }
 
-function aliasesOf(legacy: string): readonly string[] {
-  const internal = resolveCommandName(legacy);
-  if (internal !== undefined && canonicalNameOf(internal) !== internal) {
+/** The other spelling a command takes: its internal name, where help shows another. */
+function aliasesOf(internal: string): readonly string[] {
+  if (canonicalNameOf(internal) !== internal) {
     return [internal];
   }
   return [];
 }
 
-function allCommandNames(): readonly string[] {
-  return ALL_NAMES;
-}
-
-export { aliasesOf, allCommandNames, canonicalNameOf, resolveCommandName };
+export { ALL_COMMAND_NAMES, aliasesOf, canonicalNameOf, resolveCommandName };

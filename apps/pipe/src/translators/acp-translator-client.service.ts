@@ -6,7 +6,6 @@ import type { TranslatorAction, TranslatorOutput } from "@seatd/protocol/pipe-tr
 import {
   ACP_PROTOCOL_VERSION,
   acpConfigOptionsOf,
-  extractAcpPromptText,
   isRpcId,
   jsonRpcError,
   jsonRpcResult,
@@ -18,19 +17,15 @@ import {
 import type { OpenTurn, PendingPrompt } from "./acp-translator-answers.service.ts";
 import { handleCancel } from "./acp-translator-cancel.service.ts";
 import type { AcpModes } from "./acp-translator-modes.service.ts";
-import { emptyTranslatorOutput } from "./translator-wire.policy.ts";
+import { emptyTranslatorOutput, textOf } from "./translator-wire.policy.ts";
 
 const SET_MODE = "set_mode";
 
 interface OpenAcpPrompt {
-  readonly rpcId: string;
   readonly prompt: string;
   readonly native: string;
   readonly call: string;
   readonly kind: "permission" | "question";
-  readonly tool?: string;
-  readonly title?: string;
-  readonly input?: Fields;
   readonly callFingerprint?: string;
 }
 
@@ -160,9 +155,7 @@ function handleAcpClientRequest(
     host.pendingPrompts.set(inputId, { rpcId: id, isCancelled: false });
     return {
       frames: [],
-      actions: [
-        host.makeAction(inputId, "input", { payload: { text: extractAcpPromptText(options.params) } }),
-      ],
+      actions: [host.makeAction(inputId, "input", { payload: { text: textOf(options.params.prompt) } })],
     };
   }
   if (options.method === "session/set_config_option") {
@@ -177,6 +170,31 @@ function handleAcpClientRequest(
   };
 }
 
+/** What the editor's reply to a request says to the program. */
+function answerOf(kind: OpenAcpPrompt["kind"], { outcome, content, answers, action }: Fields): Fields {
+  if (kind === "question") {
+    if (isObject(content)) {
+      return { answers: content };
+    }
+    if (isObject(answers)) {
+      return { answers };
+    }
+    if (action === "accept") {
+      return { answers: {} };
+    }
+    // Declined with no answers, and not without the field: the catalog of an adapter may ask for it.
+    return { decision: "deny", answers: {} };
+  }
+  if (
+    isObject(outcome) &&
+    outcome.outcome === "selected" &&
+    (outcome.optionId === "allow_once" || outcome.optionId === "allow")
+  ) {
+    return { decision: "allow" };
+  }
+  return { decision: "deny" };
+}
+
 function handleAcpClientResponse(host: AcpClientHost, id: RpcId, record: Fields): TranslatorOutput {
   const key = String(id);
   const open = host.openRequests.get(key);
@@ -189,53 +207,19 @@ function handleAcpClientResponse(host: AcpClientHost, id: RpcId, record: Fields)
   if (isObject(record.result)) {
     ({ result } = record);
   }
-  const actionId = host.nextActionId(`acp-${open.kind}`);
-  if (open.kind === "question") {
-    // Declined with no answers, and not without the field: the catalog of an adapter may ask for it.
-    let answer: Fields = { decision: "deny", answers: {} };
-    if (isObject(result.content)) {
-      answer = { answers: result.content };
-    } else if (isObject(result.answers)) {
-      answer = { answers: result.answers };
-    } else if (result.action === "accept") {
-      answer = { answers: {} };
-    }
-    return {
-      frames: [],
-      actions: [
-        host.makeAction(actionId, "question", {
-          payload: {
-            native: open.native,
-            prompt: open.prompt,
-            call: open.call,
-            ...(open.callFingerprint !== undefined && { callFingerprint: open.callFingerprint }),
-            ...answer,
-          },
-          target: { kind: "prompt", id: open.prompt },
-        }),
-      ],
-    };
-  }
-  let decision = "deny";
-  if (
-    isObject(result.outcome) &&
-    result.outcome.outcome === "selected" &&
-    (result.outcome.optionId === "allow_once" || result.outcome.optionId === "allow")
-  ) {
-    decision = "allow";
-  }
+  const { kind, native, prompt, call, callFingerprint } = open;
   return {
     frames: [],
     actions: [
-      host.makeAction(actionId, "permission", {
+      host.makeAction(host.nextActionId(`acp-${kind}`), kind, {
         payload: {
-          native: open.native,
-          prompt: open.prompt,
-          call: open.call,
-          ...(open.callFingerprint !== undefined && { callFingerprint: open.callFingerprint }),
-          decision,
+          native,
+          prompt,
+          call,
+          ...(callFingerprint !== undefined && { callFingerprint }),
+          ...answerOf(kind, result),
         },
-        target: { kind: "prompt", id: open.prompt },
+        target: { kind: "prompt", id: prompt },
       }),
     ],
   };

@@ -4,15 +4,10 @@ import { createSessionWorld, endAll, type Started, startProgram } from "./_sessi
 import { containmentMembershipContract } from "./containment-membership.contract.ts";
 import { createDarwinProcessFacts } from "./darwin/process-facts.adapter.ts";
 import { createLinuxProcessFacts } from "./linux/process-facts.adapter.ts";
-import type { ProcessFacts } from "./process-facts.port.ts";
 import { SCOPE_VARIABLE } from "./scope-variables.ts";
 import { createSessionMembership, sweep } from "./session-membership.ts";
 
-const factsOfThisPlatform: () => ProcessFacts = ofThisPlatform<() => ProcessFacts>({
-  linux: createLinuxProcessFacts,
-  darwin: createDarwinProcessFacts,
-});
-const facts = factsOfThisPlatform();
+const facts = ofThisPlatform({ linux: createLinuxProcessFacts, darwin: createDarwinProcessFacts })();
 
 containmentMembershipContract("session containment, each leader on a terminal of its own", () =>
   createSessionWorld(facts, { hasTerminal: true }),

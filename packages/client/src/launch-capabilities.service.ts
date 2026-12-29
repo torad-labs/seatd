@@ -9,6 +9,14 @@ export function unadvertisedFailure(capability: string): ClientFailure {
   return refusedFailure("MALFORMED", `daemon does not advertise ${capability}`);
 }
 
+/** What a verb answers against a daemon too old to serve it: the call is never sent. */
+export function tooOld(capability: string): Promise<Result<never, ClientFailure>> {
+  return Promise.resolve({
+    ok: false,
+    error: refusedFailure("MALFORMED", `daemon-too-old: the daemon does not advertise ${capability}`),
+  });
+}
+
 /**
  * Sends a spawn, a declare or a start, unless it carries a field the daemon would not read: one that does not list
  * `seat-groups` ignores a group, so the seat would start outside the group its caller put it in, and one that does
@@ -18,7 +26,7 @@ export function unadvertisedFailure(capability: string): ClientFailure {
 export function whenLaunchRead<Value>(
   launch: {
     readonly connection: SeatdConnection;
-    readonly group: string | undefined;
+    readonly group?: string | undefined;
     readonly work?: string | undefined;
     readonly shouldClearWork?: boolean | undefined;
   },
