@@ -17,10 +17,10 @@ import {
   answer,
   closeSession,
   controlReply,
+  held,
   inSession,
   openSession,
   requestControl,
-  say,
   userLine,
 } from "./_acp-stop-scene.ts";
 import { agyDies } from "./_acp-stop-session-scene.ts";
@@ -91,9 +91,9 @@ test("Desktop closing while a model waits for a command with no end closes the s
     first.changePick = "Wait";
     requestControl(first, { subtype: "set_model", model: OTHER_MODEL });
     expect(await pendingOf(first)).toEqual([`model ${OTHER_SHOWN}`]);
-    const held = userLine(QUESTION);
-    const uuid = stringField(held, "uuid") ?? "";
-    first.world.send(held);
+    const waiting = userLine(QUESTION);
+    const uuid = stringField(waiting, "uuid") ?? "";
+    first.world.send(waiting);
     expect(await pendingOf(first)).toEqual([`model ${OTHER_SHOWN}`]);
 
     // Desktop closes its input. Nothing ends the command, so the change would wait for it without end.
@@ -123,7 +123,7 @@ test("Desktop closing while a model waits for a command with no end closes the s
   }
 });
 
-test("a model that waits when its agy ends is made: the pick is answered with success, the agy started next runs it, and the command runs on", async () => {
+test("a model that waits when its agy ends is made: the agy started next runs it and is given the held message, and the command runs on", async () => {
   await inSession(async (session) => {
     const left = await startJob(session, { name: "left", command: notingCommand(session.world) });
     await answer(session, "It is running.");
@@ -132,15 +132,19 @@ test("a model that waits when its agy ends is made: the pick is answered with su
     session.changePick = "Wait";
     const request = requestControl(session, { subtype: "set_model", model: OTHER_MODEL });
     expect(await pendingOf(session)).toEqual([`model ${OTHER_SHOWN}`]);
+    session.world.send(userLine(QUESTION));
+    expect(await pendingOf(session)).toEqual([`model ${OTHER_SHOWN}`]);
+    expect(await givenTexts(session)).not.toContain(QUESTION);
 
     // The work the change waited for went with its agy: nothing is left to wait for, and nothing to pick again.
     await agyDies(session);
     expect(isSuccess(await controlReply(session, request))).toBe(true);
-    expect(await pendingOf(session)).toBeUndefined();
-    await say(session, "Are you there?");
+    await held(session, QUESTION);
     expect(session.world.agyCount()).toBe(agys + 1);
     expect(await lastStartedWith(session)).toContain("argon");
-    await answer(session, "I am back.");
+    expect((await givenTexts(session)).filter((text) => text.includes(QUESTION))).toHaveLength(1);
+    expect(await pendingOf(session)).toBeUndefined();
+    await answer(session, "Yes, it is.");
     expect(await unaskedFaults(session, left.job)).toEqual([]);
     expect(await closeSession(session)).toBe(0);
     expect(falseEnds(session)).toEqual([]);
