@@ -217,13 +217,18 @@ class AgyRunner {
   private async acquire(canReplace = true): Promise<void> {
     if (this.isOutdated()) {
       await this.end();
-    } else if (
-      canReplace &&
-      this.program !== undefined &&
-      this.deps.readSignInStamp !== undefined &&
-      (await this.deps.readSignInStamp()) !== this.startedSignIn
-    ) {
-      await this.end();
+    } else if (this.program !== undefined) {
+      if (canReplace && this.deps.readSignInStamp !== undefined) {
+        const { generation } = this;
+        const stamp = await this.deps.readSignInStamp();
+        this.assertCurrent(generation);
+        if (stamp !== this.startedSignIn) {
+          await this.end();
+        }
+      }
+      if (this.program !== undefined) {
+        return;
+      }
     }
     const { generation } = this;
     await this.ending;
