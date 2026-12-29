@@ -25,12 +25,16 @@ interface Settled {
 class DriverControls {
   readonly settle: (action: PipeAction, settled: Settled) => void;
   readonly waiting = new Map<string, PipeAction[]>();
-  constructor(settle: (action: PipeAction, settled: Settled) => void) {
+  /** Whether the adapter says what the program answered to its setup request, so that answer can be waited for. */
+  readonly hasSetup: boolean;
+  constructor(settle: (action: PipeAction, settled: Settled) => void, hasSetup: boolean) {
     this.settle = settle;
+    this.hasSetup = hasSetup;
   }
   track(action: PipeAction): boolean {
     const { kind, payload } = action;
-    if (kind === SETUP) {
+    // An adapter whose session answers `initialize` like any other request of a front never gives that word.
+    if (kind === SETUP && this.hasSetup) {
       this.waiting.set(`${SETUP_FACT}:${action.id}`, [action]);
       return true;
     }

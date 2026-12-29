@@ -73,7 +73,10 @@ function isAnothersResult(frame: Fields, { opener, own }: Pick<ActiveTurn, "open
 function takenBy(frame: Fields): string[] {
   const { type, subtype, isReplay, origin, uuid } = frame;
   if (type === "user") {
-    return [uuid].filter((message) => isReplay === true && isObject(origin) && isName(message));
+    if (isReplay === true && isObject(origin) && isName(uuid)) {
+      return [uuid];
+    }
+    return [];
   }
   if (type === "system" && subtype !== "init") {
     return [];

@@ -258,7 +258,7 @@ test(
     const opened = await factsUntil(row, "turnOpened", all.length + 1);
     const openers = [null, null, null, input, held].map((opener) => expect.objectContaining({ opener }));
     expect(opened).toEqual(openers);
-    const { turn } = { turn: "", ...opened.at(-1) };
+    const { turn } = JSON.parse(JSON.stringify(opened.at(-1)));
     await act(host, row, "stop", { class: "control", kind: "interrupt", payload: { turn } });
     const last = await factsUntil(row, "turnEnded", all.length + 1);
     expect(last).toEqual([...all, ended(held, null, "interrupted")]);

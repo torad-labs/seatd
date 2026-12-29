@@ -22,6 +22,7 @@ test("a pipe takes every action of an adapter's catalog as a translator writes i
       ["question", "control"],
       ["permission", "control"],
       ["interrupt", "control"],
+      ["initialize", "ordinary"],
       ["set_model", "ordinary"],
       ["set_effort", "ordinary"],
       ["set_mode", "ordinary"],

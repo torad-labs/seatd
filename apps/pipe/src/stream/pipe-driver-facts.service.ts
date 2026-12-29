@@ -1,5 +1,6 @@
 import type { AdapterCatalog, AdapterFact } from "@seatd/protocol/pipe-interfaces.types";
 import type { DriverResult } from "../drivers/pipe-adapter.types.ts";
+import { SETUP_FACT } from "./pipe-driver-controls.service.ts";
 import { DriverState } from "./pipe-driver-state.service.ts";
 import { InputLane } from "./pipe-input-lane.service.ts";
 import type { PipeStreamV2Session } from "./pipe-stream.service.ts";
@@ -15,6 +16,7 @@ class DriverFacts extends DriverState {
     super(stream.actions, {
       hasConversation: interfaces.includes("conversation@1"),
       hasSession: Object.hasOwn(facts, "session"),
+      hasSetup: Object.hasOwn(facts, SETUP_FACT),
     });
     this.stream = stream;
     this.isManaged = isManaged;

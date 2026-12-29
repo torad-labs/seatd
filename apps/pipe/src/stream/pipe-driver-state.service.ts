@@ -37,14 +37,18 @@ class DriverState {
 
   constructor(
     actions: StreamV2ManagedActions,
-    { hasConversation, hasSession }: { readonly hasConversation: boolean; readonly hasSession: boolean },
+    {
+      hasConversation,
+      hasSession,
+      hasSetup,
+    }: Readonly<Record<"hasConversation" | "hasSession" | "hasSetup", boolean>>,
     generation = actions.driver.generation,
   ) {
     this.actions = actions;
     this.generation = generation;
     this.controls = new DriverControls(({ sender, id }, settled) => {
       actions.receiver?.server.evidence({ sender, id, generation: this.generation, ...settled });
-    });
+    }, hasSetup);
     this.hasConversation = hasConversation;
     this.hasSession = hasSession;
     this.isReady = false;
