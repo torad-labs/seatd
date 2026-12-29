@@ -2,6 +2,8 @@ import { managed } from "@seatd/client/seatd-client";
 import { ofThisPlatform } from "@seatd/host/_platform-tests";
 import { expect, test } from "@seatd/host/_seated-tests";
 import { socketPathBytesOf } from "@seatd/host/host-platform";
+import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
+import { PIPE_ENTRY } from "./_cli.ts";
 import { launchKey } from "./_managed-pipe.ts";
 import { bootPlainDaemon, type PlainDaemon, refusedStart, removePlace } from "./_plain-daemon.ts";
 
@@ -25,6 +27,11 @@ const LIMIT_BYTES = ofThisPlatform({
 });
 /** A root whose seatd.sock fits the host's limit and leaves an inbox socket `LONGEST_NAME_BYTES` of name. */
 const ROOT_BYTES: number = LIMIT_BYTES - INBOX_PATH_BYTES - LONGEST_NAME_BYTES;
+/** What lets a daemon start a managed launch here: the pipe launcher from source, and no caps to hold. */
+const MANAGED_SETTINGS: Readonly<Record<string, string>> = {
+  [SEATD_VARIABLE.managedLauncher.current]: PIPE_ENTRY,
+  [SEATD_VARIABLE.allowUncapped.current]: "1",
+};
 /** The longest name any seat may have. */
 const NAME_MAX_BYTES = 64;
 /** How many characters of a UUID tell two runs' folders apart. */
@@ -72,7 +79,7 @@ async function underRootLeaving(
   try {
     await Bun.spawn(["mkdir", "-p", place.home]).exited;
     await Bun.spawn(["mkdir", "-m", "700", "-p", root]).exited;
-    daemon = await bootPlainDaemon(place);
+    daemon = await bootPlainDaemon(place, MANAGED_SETTINGS);
     await body(daemon, place.home);
   } finally {
     await daemon?.close();
@@ -103,7 +110,7 @@ test(
   "a root that starts the daemon and leaves no seat name a byte says so at start, and every spawn says why",
   async () => {
     await underRootLeaving(0, async (daemon, home) => {
-      const said = (await daemon.logLines()).map((line) => line.message);
+      const said = (await daemon.logLines()).map((line) => line.message ?? "");
       expect(said.filter((line) => line.includes("too long for any seat"))).toEqual([
         `the daemon root is ${LIMIT_BYTES - INBOX_PATH_BYTES} bytes long, 1 byte too long for any seat: a seat's inbox socket is <root>/inbox/<name>.sock, and under this root no name fits this host's socket path limit, so every new seat is refused; a root ${NAME_MAX_BYTES} bytes shorter, of ${LIMIT_BYTES - INBOX_PATH_BYTES - NAME_MAX_BYTES} bytes or less, takes any name`,
       ]);
