@@ -80,7 +80,10 @@ interface TurnDrawer extends DrawerTaskMethods, DrawerRecordMethods, DrawerLeave
   flushOpenMessage(): void;
   /** `agy` compacted its context: the transcript ends there too, between two steps. */
   compact(compaction: Compaction): void;
-  /** Ends the turn drawn. Its result names the model the turn began with, whatever was changed since. */
+  /**
+   * Ends the turn drawn. Its result names the model that wrote its end: the one the turn began with, whatever was
+   * picked since, unless a message was handed over inside it to the `agy` started with the pick (`handOver`).
+   */
   endTurn(end: TurnClose): void;
   /** The turn's message is given again: what `agy` left open of the turn is closed for Desktop, with no result. */
   breakOff(how: { readonly isLost: boolean }): void;

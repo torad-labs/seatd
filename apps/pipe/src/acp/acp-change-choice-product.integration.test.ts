@@ -20,6 +20,7 @@ import {
   inSession,
   openSession,
   requestControl,
+  turn,
   userLine,
 } from "./_acp-stop-scene.ts";
 import { agyDies } from "./_acp-stop-session-scene.ts";
@@ -30,11 +31,13 @@ import { stringField } from "./acp-json.policy.ts";
  * The product check of what becomes of a model picked while `agy` has work running, for a Gemini session in Claude
  * Desktop, past the choices on the card themselves (`acp-stop-product-connection.integration.test.ts`): a choice typed
  * while a turn runs, Desktop closing its input while the change still waits, and the `agy` whose work the change
- * waited for ending first.
+ * waited for ending first, between two turns or in the middle of one.
  */
 
 const TEST_TIMEOUT_MS = 180_000;
 const QUESTION = "Is it still running?";
+/** What the scene's session is opened with (`openSession`). */
+const FIRST_MESSAGE = "Start the work.";
 
 setDefaultTimeout(TEST_TIMEOUT_MS);
 afterAll(endSuite);
@@ -147,5 +150,37 @@ test("a model that waits when its agy ends is made: the agy started next runs it
     expect(await unaskedFaults(session, left.job)).toEqual([]);
     expect(await session.world.close()).toBe(0);
     expect(falseEnds(session)).toEqual([]);
+  });
+});
+
+test("a model that waits when its agy dies in the middle of a turn is made: the agy started next runs it, takes the turn again and is given the held message once", async () => {
+  await inSession(async (session) => {
+    // The session's first turn is open: the model is picked in it, a message is sent behind the pick, and `agy` dies.
+    const agys = session.world.agyCount();
+    session.changePick = "Wait";
+    const request = requestControl(session, { subtype: "set_model", model: OTHER_MODEL });
+    expect(await pendingOf(session)).toEqual([`model ${OTHER_SHOWN}`]);
+    session.world.send(userLine(QUESTION));
+    expect(await pendingOf(session)).toEqual([`model ${OTHER_SHOWN}`]);
+    expect(await givenTexts(session)).not.toContain(QUESTION);
+
+    // The turn the change waited for went with its agy. The pick is not lost with it, and nothing asks for it again:
+    // the agy started next runs the model picked, and is given the turn's message again.
+    await agyDies(session);
+    expect(isSuccess(await controlReply(session, request))).toBe(true);
+    await held(session, FIRST_MESSAGE);
+    expect(session.world.agyCount()).toBe(agys + 1);
+    expect(await lastStartedWith(session)).toContain("argon");
+    expect(await pendingOf(session)).toBeUndefined();
+    expect(await givenTexts(session)).not.toContain(QUESTION);
+    await answer(session, "Back at work.");
+
+    // The message that waited behind the pick follows that turn, the once, and later turns run on the same agy.
+    await held(session, QUESTION);
+    await answer(session, "Yes, it is.");
+    await turn(session, "And now?");
+    expect(session.world.agyCount()).toBe(agys + 1);
+    expect((await givenTexts(session)).filter((text) => text.includes(QUESTION))).toHaveLength(1);
+    expect(await session.world.close()).toBe(0);
   });
 });

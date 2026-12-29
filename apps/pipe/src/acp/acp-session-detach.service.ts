@@ -150,7 +150,7 @@ function stepRunner(
 function detachLiveSession(state: AcpSessionState, live: NonNullable<AcpSessionState["live"]>): void {
   const { log } = state.deps;
   const runStep = stepRunner(log, "detach");
-  runStep("cancel pending changes", (): void => live.cancelChanges?.());
+  runStep("settle pending changes", (): void => live.settleChanges?.());
   runStep("drop cards", (): void => dropCards(state, "all-over"));
   // Wakeup detach first: `closeSelfTurn` needs `state.live` set to emit the final result, idle and cursor.
   runStep("detach wakeup", (): void => state.wakeup?.detachLive());

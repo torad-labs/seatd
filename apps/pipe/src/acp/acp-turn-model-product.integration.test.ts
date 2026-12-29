@@ -1,14 +1,18 @@
 import { afterAll, expect, setDefaultTimeout, test } from "bun:test";
+import { givenTexts, lastStartedWith } from "./_acp-change-scene.ts";
 import { endSuite } from "./_acp-job-probe.adapter.ts";
 import { isSuccess } from "./_acp-stop-frames.ts";
 import {
   answer,
   control,
   controlReply,
+  endsTurn,
+  held,
   inSession,
   requestControl,
   type Session,
   say,
+  userLine,
 } from "./_acp-stop-scene.ts";
 import { transcriptOf } from "./_acp-stop-transcript.ts";
 import type { JsonRecord } from "./acp.types.ts";
@@ -26,6 +30,8 @@ const OTHER_SHOWN = "gemini-4-argon";
 const FIRST_REPLY = "Written by the model the session began with.";
 const CUT_REPLY = "Half an answer by the model the session began with";
 const NEXT_REPLY = "Written by the model picked meanwhile.";
+const HELD_QUESTION = "A question sent behind the pick.";
+const LAST_REPLY = "Written after the pick was sent again.";
 
 setDefaultTimeout(TEST_TIMEOUT_MS);
 afterAll(endSuite);
@@ -59,8 +65,12 @@ function resultModelsFrom(session: Session, from: number): readonly (readonly st
     .map((frame) => Object.keys(recordField(frame, "modelUsage") ?? {}));
 }
 
+function isResult(frame: JsonRecord): boolean {
+  return frame.type === "result";
+}
+
 function resultsIn(session: Session): number {
-  return session.world.frames.filter((frame) => frame.type === "result").length;
+  return session.world.frames.filter(isResult).length;
 }
 
 /** Picks the other model while the turn runs: the request, and what the translator then says waits. */
@@ -125,5 +135,57 @@ test("a reply cut short by Switch now names the model that wrote it, and the nex
     expect(modelsNaming(live, NEXT_REPLY)).toEqual([OTHER_MODEL]);
     expect(modelsNaming(reloaded, NEXT_REPLY)).toEqual([OTHER_MODEL]);
     expect(resultModelsFrom(session, results)).toEqual([[began], [OTHER_MODEL]]);
+  });
+});
+
+test("a message held behind a model picked mid-turn is given once the pick is answered, and its reply names the model picked", async () => {
+  await inSession(async (session) => {
+    const began = modelAtStart(session);
+    session.changePick = "Wait";
+    const { request, pending } = await pickOtherModel(session);
+    expect(pending).toEqual([`model ${OTHER_SHOWN}`]);
+    const waiting = userLine(HELD_QUESTION);
+    session.world.send(waiting);
+
+    // The turn's `agy` writes its last reply and goes idle: the change is made, and the message that waited goes to
+    // the `agy` started with it, whether Desktop's turn has ended by then or goes on with it.
+    await endsTurn(session, FIRST_REPLY);
+    const taken = await controlReply(session, request);
+    expect(isSuccess(taken)).toBe(true);
+    await held(session, HELD_QUESTION);
+    expect(await lastStartedWith(session)).toContain(OTHER_SHOWN);
+    await endsTurn(session, NEXT_REPLY);
+    const shownAt = (words: string): number =>
+      session.world.frames.findIndex((frame) => frame.type === "assistant" && wordsOf(frame) === words);
+    await session.world.until({
+      what: "the turn of the reply by the model picked told its end",
+      settled: () =>
+        shownAt(NEXT_REPLY) >= 0 && session.world.frames.findLastIndex(isResult) > shownAt(NEXT_REPLY),
+    });
+
+    // The pick was answered once the first reply was written, and before Desktop was shown the message as taken.
+    const answeredAt = session.world.frames.indexOf(taken);
+    const echoedAt = session.world.frames.findIndex(
+      (frame) => frame.type === "user" && frame.uuid === waiting.uuid,
+    );
+    expect(echoedAt).toBeGreaterThan(answeredAt);
+    expect(shownAt(FIRST_REPLY)).toBeGreaterThanOrEqual(0);
+    expect(shownAt(FIRST_REPLY)).toBeLessThan(answeredAt);
+    expect((await givenTexts(session)).filter((text) => text.includes(HELD_QUESTION))).toHaveLength(1);
+
+    // Sent again once it is made, the pick is answered the same and changes nothing of what is shown.
+    expect(isSuccess(await control(session, { subtype: "set_model", model: OTHER_MODEL }))).toBe(true);
+    await say(session, "A last question.");
+    await answer(session, LAST_REPLY);
+    expect(await session.world.close()).toBe(0);
+
+    const live = session.world.frames;
+    const reloaded = await transcriptOf(session);
+    expect(modelsNaming(live, FIRST_REPLY)).toEqual([began]);
+    expect(modelsNaming(reloaded, FIRST_REPLY)).toEqual([began]);
+    for (const words of [NEXT_REPLY, LAST_REPLY]) {
+      expect(modelsNaming(live, words)).toEqual([OTHER_MODEL]);
+      expect(modelsNaming(reloaded, words)).toEqual([OTHER_MODEL]);
+    }
   });
 });
