@@ -135,7 +135,7 @@ test("a take that could not stop the tools is applied again by the next program 
   using dir = replayDirectory();
   using tools = heldDaemon(dir.path, alive);
   using db = new WorkflowStore(":memory:");
-  const first = firstSlotHeld(db, pages(2));
+  const first = firstSlotHeld(db, pages(THREE));
   const before = runnerIn(db, dir.path);
   expect(await before.groups.submit({ action: "take", id, onHeld: "take" })).toMatchObject({
     waitingOn: [{ slot: "0", run: first }],
@@ -147,9 +147,11 @@ test("a take that could not stop the tools is applied again by the next program 
   // An answer waits for a take that is under way, so this one comes once the take is through.
   const answer = await groups.submit({ action: "recover", id, onHeld: "ask" });
   expect(new Endpoints(db).read(first)).toMatchObject(recovered);
+  // No tool starts here, so the second slot ends uncertain too, and the kept take closes it as well.
   expect(slotState(db, 1)).toMatchObject({ state: "settled", disposition: "uncertain" });
+  expect(slotState(db, 2)).not.toHaveProperty("state", "queued");
   expect(answer).not.toHaveProperty("waitingOn");
-  // The batch has no slot left, so nothing is kept of the take.
+  // The batch has no slot left to start, so nothing is kept of the take.
   expect(new BatchTakes(db).all()).toEqual([]);
   stop.abort();
 });
