@@ -60,11 +60,15 @@ test(
     const launched = await sent(daemon, launchOf(daemon), ["--wait-ready"]);
     expect(launched.exitCode).toBe(0);
     const receipt = printed(launched);
+    // Read before the receipt is matched: a matcher that stands for any value takes that value's place in it.
+    const { episode } = receipt;
+    if (typeof episode !== "string") {
+      throw new Error("the ready receipt names no episode");
+    }
     expect(receipt).toMatchObject({
       launchKey: KEY,
       session: KEY,
       status: "ready",
-      episode: expect.any(String),
       child: expect.any(Number),
       generation: expect.any(Number),
     });
@@ -74,12 +78,8 @@ test(
     expect(jsonOf(seen)).toMatchObject({
       ok: true,
       command: "managed",
-      result: { status: "ready", episode: receipt.episode },
+      result: { status: "ready", episode },
     });
-    const { episode } = receipt;
-    if (typeof episode !== "string") {
-      throw new Error("the ready receipt names no episode");
-    }
     const retire = { op: "retire", launchKey: KEY, episode } as const;
     const retired = await sent(daemon, retire, ["--wait-settled"]);
     expect(retired.exitCode).toBe(0);
