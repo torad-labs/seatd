@@ -102,6 +102,7 @@ export function createMemoryDaemon(
   const run: DaemonRunState = { server: undefined };
   const edges = createDaemonEdges(options.edges);
   const daemon = createDaemonService({
+    onReady: (): void => undefined,
     lease: edges.lease,
     server: createServerBridge(run),
     runs: edges.runs,

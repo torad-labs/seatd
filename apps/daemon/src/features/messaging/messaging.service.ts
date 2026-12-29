@@ -178,7 +178,7 @@ async function runCycle(state: MessagingState, running: RunningLanes, recipient?
 }
 
 export interface MessagingServiceDeps {
-  readonly watchInput?: MessagingState["watchInput"];
+  readonly watchInput: MessagingState["watchInput"];
   readonly pasteConfirmWindowMs?: number | undefined;
   readonly modalHoldWindowMs?: number | undefined;
   readonly inputWaitWindowMs?: number | undefined;

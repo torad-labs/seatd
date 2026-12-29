@@ -85,6 +85,7 @@ interface Walk {
   isInputClosed: boolean;
 }
 
+/** What a request asks of the model picker, if anything. */
 function pickerOf(
   request: JsonRecord,
 ): { readonly subtype: PickerSubtype; readonly value?: string | undefined } | undefined {
@@ -291,4 +292,4 @@ function pickerRepliesOf(trace: Trace): readonly PickerReply[] {
 }
 
 export type { AgentStand, PickerReply, Refusal };
-export { pickerRepliesOf };
+export { pickerOf, pickerRepliesOf };

@@ -84,9 +84,6 @@ async function act(host: SeatdClient, row: Ready, id: string, asked: Asked = SET
   }
   return receipt;
 }
-function initialize(host: SeatdClient, row: Ready, id: string): Promise<ActionReceipt> {
-  return act(host, row, id);
-}
 /** Sends the session a person's words, under an id of their own. */
 async function say(host: SeatdClient, row: Ready, text: string): Promise<string> {
   const id = crypto.randomUUID();
@@ -129,7 +126,7 @@ async function factsUntil(row: Ready, fact: string, count: number): Promise<unkn
     }
     await Bun.sleep(STEP);
   } while (Date.now() < until);
-  throw new Error(`fewer than ${count} ${fact}: ${JSON.stringify(await factsNamed(row, "turnOpened"))}`);
+  throw new Error(`fewer than ${count} ${fact}: ${JSON.stringify(await factsNamed(row, fact))}`);
 }
 /** How a turn opened by `opener` shows that it ended with `reply`. */
 function ended(opener: string | null, reply: string | null, status = "succeeded"): unknown {
@@ -184,13 +181,13 @@ test(
     const { row, notes, go } = await setupSession(daemon);
     // Both ask before the program answers. Neither is settled by being asked.
     const unsettled = ["accepted", "uncertain"];
-    expect(unsettled).toContain((await initialize(host, row, "one")).outcome);
-    expect(unsettled).toContain((await initialize(host, row, "two")).outcome);
+    expect(unsettled).toContain((await act(host, row, "one")).outcome);
+    expect(unsettled).toContain((await act(host, row, "two")).outcome);
     await Bun.write(go, "");
     expect(await outcomeFor(host, "one")).toMatchObject({ outcome: "applied" });
     expect(await outcomeFor(host, "two")).toMatchObject({ outcome: "applied" });
     // After its yes, whoever asks is told so at once, and the program is not asked again.
-    await initialize(host, row, "three");
+    await act(host, row, "three");
     expect(await outcomeFor(host, "three")).toMatchObject({ outcome: "applied" });
     expect(await Bun.file(notes).text()).toBe("one\n");
     // The program said its yes twice. Each request is settled once, and its fact holds the yes alone.
@@ -212,9 +209,9 @@ test(
     const words = "already initialized";
     const { row, notes, go } = await setupSession(daemon, words);
     await Bun.write(go, "");
-    await initialize(host, row, "one");
+    await act(host, row, "one");
     expect(await outcomeFor(host, "one")).toMatchObject({ outcome: "refused", detail: words });
-    await initialize(host, row, "two");
+    await act(host, row, "two");
     expect(await outcomeFor(host, "two")).toMatchObject({ outcome: "refused", detail: words });
     expect(await Bun.file(notes).text()).toBe("one\ntwo\n");
     expect(await setupFacts(row)).toEqual([
@@ -243,7 +240,7 @@ test(
     );
     const row = await ready(host, SESSION);
     // Its setup is what a plugin's prompts follow: the program then says two turns that no input opened.
-    await initialize(host, row, "one");
+    await act(host, row, "one");
     const [first = "", second = ""] = REPLIES;
     // The first turn's result comes by again while the second runs, and ends nothing a second time.
     const own = [ended(null, first), ended(null, second)];

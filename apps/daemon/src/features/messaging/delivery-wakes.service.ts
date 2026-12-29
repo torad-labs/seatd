@@ -27,7 +27,7 @@ function park(
   const ready = (): void => state.wake?.(recipient);
   let unwatch: (() => void) | undefined;
   if (options.shouldWatchInput) {
-    unwatch = state.watchInput?.(recipient, ready);
+    unwatch = state.watchInput(recipient, ready);
   }
   const { delay } = options;
   if (delay === undefined) {
