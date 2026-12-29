@@ -2,7 +2,9 @@ import { normalizeAbsolutePath } from "@seatd/host/confinement.port";
 import type { EndpointCapability } from "@seatd/program/capabilities";
 import type { Endpoint } from "@seatd/program/reactions";
 import { canonicalWorkspacePath } from "../adapters/host-files/confined-path.adapter.ts";
-import { deterministicUuidV4 } from "./cluster-order.policy.ts";
+import { capLaunchKey, deterministicUuidV4 } from "./cluster-order.policy.ts";
+import type { Spec } from "./endpoint-identity.policy.ts";
+import type { Lifetime } from "./lifetime.types.ts";
 import { digest } from "./values.policy.ts";
 
 const ISOLATED_HASH_LENGTH = 24;
@@ -25,6 +27,7 @@ function canonicalEnvironmentId(cwd: string): string {
  * - `workspace: "shared"` keys both `workspace_locks` and daemon `attempt-leases` on the canonical `template.cwd`.
  * - `workspace: "isolated"` derives a deterministic per-(run, capId) subdirectory under `<base>/.seatd-isolated/<hash>`
  *   so concurrent slots neither mutate each other's files nor self-lock on the static `template.cwd`.
+ * A pinned wasm module launches from the program root, so `isIsolated` asks for no folder of its own.
  */
 function resolveCapWorkspace(
   cap: EndpointCapability,
@@ -41,13 +44,36 @@ function resolveCapWorkspace(
     return {
       workspacePath,
       environmentId: deterministicUuidV4(["workspace", workspacePath]),
-      isIsolated: true,
+      isIsolated: cap.endpoint.confinement?.provider !== "wasm-v1",
     };
   }
   return {
     workspacePath: base,
     environmentId: deterministicUuidV4(["workspace", base]),
     isIsolated: false,
+  };
+}
+
+/** Whether another capability of the run launches the same endpoint, so the run's one session cannot serve both. */
+function isEndpointShared(row: Lifetime, cap: EndpointCapability): boolean {
+  return (row.plan.caps ?? []).some(
+    (other) =>
+      other.id !== cap.id &&
+      other.kind !== "service" &&
+      other.kind !== "daemon-stream" &&
+      other.kind !== "terminal" &&
+      other.endpoint.template.id === cap.endpoint.template.id,
+  );
+}
+
+function endpointSpecFor(row: Lifetime, cap: EndpointCapability, deadline?: number): Spec {
+  return {
+    run: row.run,
+    key: capLaunchKey(row.key, cap.id),
+    capId: cap.id,
+    endpoint: endpointWithWorkspace(cap.endpoint, resolveCapWorkspace(cap, row.run).workspacePath),
+    deadline: deadline ?? row.started + row.plan.objective.timeoutMs,
+    ...(isEndpointShared(row, cap) && { sessionRun: `${row.run}:${cap.id}` }),
   };
 }
 
@@ -58,4 +84,10 @@ function endpointWithWorkspace(endpoint: Endpoint, workspacePath: string): Endpo
   return { ...endpoint, template: { ...endpoint.template, cwd: workspacePath } };
 }
 
-export { canonicalEnvironmentId, canonicalWorkspace, endpointWithWorkspace, resolveCapWorkspace };
+export {
+  canonicalEnvironmentId,
+  canonicalWorkspace,
+  endpointSpecFor,
+  endpointWithWorkspace,
+  resolveCapWorkspace,
+};

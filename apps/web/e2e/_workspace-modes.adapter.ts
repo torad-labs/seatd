@@ -114,4 +114,36 @@ async function resizeWorkspaceProbe(
   await waitForPane(page, options.seat, { marker: "APP_AFTER_RESIZE=r" });
 }
 
-export { exerciseWorkspaceModes, launchWorkspaceProbe };
+/** Splits the first of two panes while another window is open, and steps through the zoomed window. */
+async function exercisePaneOrder(
+  page: Page,
+  options: { readonly seat: string; readonly shell: string },
+): Promise<readonly number[]> {
+  const existing = page.getByRole("combobox", { name: "Existing seat", exact: true });
+  await workspaceAction(page, "New window");
+  await page.getByLabel("Name", { exact: true }).fill("Elsewhere");
+  await existing.selectOption(options.shell);
+  await applyWorkspaceAction(page);
+  await page.getByRole("tab", { name: "Elsewhere", exact: true }).click();
+  await page.getByRole("tab", { name: "main", exact: true }).click();
+  await focusWorkspacePane(page, options.shell);
+  await workspaceAction(page, "Split right", { menu: "pane-menu" });
+  await existing.selectOption(options.seat);
+  await applyWorkspaceAction(page);
+  const listed = page.locator("#pane-select");
+  await listed.locator("option").nth(2).waitFor({ state: "attached" });
+  await page.locator("#pane-menu summary").click();
+  await page.locator("#pane-zoom").click();
+  await listed.selectOption({ index: 0 });
+  const ids = await Promise.all(
+    (await listed.locator("option").all()).map((option) => option.getAttribute("value")),
+  );
+  const steps: number[] = [];
+  for (const _pane of ids) {
+    await page.getByRole("button", { name: "Next pane", exact: true }).click();
+    steps.push(ids.indexOf(await listed.inputValue()));
+  }
+  return steps;
+}
+
+export { exercisePaneOrder, exerciseWorkspaceModes, launchWorkspaceProbe };

@@ -34,41 +34,21 @@ test("profile lifecycle data accepts literal event fields and warns about unknow
   ]);
 });
 
-test("malformed lifecycle configuration is refused instead of accepting an unconditional idle rule", () => {
-  for (const transcript of [
-    { timestamp: 123, rules: [] },
-    { timestamp: "at", rules: "idle" },
-    { timestamp: "at", rules: [{ state: "dead", match: { type: "end" } }] },
-    { timestamp: "at", rules: [{ state: "idle", match: {} }] },
-    { timestamp: "at", rules: [{ state: "idle", match: { type: 1 } }] },
-  ]) {
-    expect(
-      parseConfiguredProfiles(
-        JSON.stringify([
-          {
-            provider: "quill",
-            executable: "quill",
-            status: { transcript },
-          },
-        ]),
-      ).ok,
-    ).toBe(false);
-  }
-});
-
-test("a malformed status.record is refused under its own name, beside a valid status.transcript", () => {
-  const transcript = { timestamp: "at", rules: [{ state: "idle", match: { type: "end" } }] };
-  for (const [record, refusal] of [
-    ["at", "status.record must be"],
-    [{ ...transcript, timestamp: 1 }, "status.record.timestamp"],
-    [{ ...transcript, rules: "idle" }, "status.record.rules must be a list"],
-    [{ ...transcript, rules: [{ state: "dead", match: { type: "end" } }] }, "status.record.rules[].state"],
-    [{ ...transcript, rules: [{ state: "idle", match: {} }] }, "status.record.rules[].match"],
-  ] as const) {
-    expect(
-      parseConfiguredProfiles(
-        JSON.stringify([{ provider: "quill", executable: "quill", status: { transcript, record } }]),
-      ),
-    ).toMatchObject({ ok: false, error: expect.stringContaining(refusal) });
+test("malformed lifecycle configuration is refused by its own name, never read as an unconditional idle rule", () => {
+  const usable = { timestamp: "at", rules: [{ state: "idle", match: { type: "end" } }] };
+  for (const section of ["transcript", "record"]) {
+    for (const [records, refused] of [
+      ["at", " must be an object"],
+      [{ ...usable, timestamp: 123 }, ".timestamp must be"],
+      [{ ...usable, rules: "idle" }, ".rules must be a list"],
+      [{ ...usable, rules: [{ state: "dead", match: { type: "end" } }] }, ".rules[].state must be"],
+      [{ ...usable, rules: [{ state: "idle", match: {} }] }, ".rules[].match must be"],
+      [{ ...usable, rules: [{ state: "idle", match: { type: 1 } }] }, ".rules[].match values must be"],
+    ] as const) {
+      const status = { transcript: usable, record: usable, [section]: records };
+      expect(
+        parseConfiguredProfiles(JSON.stringify([{ provider: "quill", executable: "quill", status }])),
+      ).toMatchObject({ ok: false, error: expect.stringContaining(`status.${section}${refused}`) });
+    }
   }
 });

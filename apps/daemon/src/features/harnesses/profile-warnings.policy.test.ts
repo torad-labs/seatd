@@ -14,7 +14,7 @@ function profileWithRule(extra: Readonly<Record<string, unknown>>): Readonly<Rec
   };
 }
 
-describe("a key a screen rule does not know warns where it is written", () => {
+describe("a key a screen rule or a turn record does not know warns where it is written", () => {
   const rows: readonly (readonly [string, Readonly<Record<string, unknown>>, string])[] = [
     [
       "the pattern a rule rejects before",
@@ -37,7 +37,7 @@ describe("a key a screen rule does not know warns where it is written", () => {
       "screenState.numbers[] has an unknown key 'extra'; ignored",
     ],
   ];
-  test("each nested screen-rule warning names its precise path, and a rule of known keys warns of nothing", () => {
+  test("each nested warning names its precise path, and a rule or record of known keys warns of nothing", () => {
     for (const [name, extra, warning] of rows) {
       expect(profileWarnings(profileWithRule(extra)), name).toContain(warning);
     }
@@ -49,24 +49,15 @@ describe("a key a screen rule does not know warns where it is written", () => {
       numbers: [{ capture: "n", min: 1, maxCapture: "m" }],
     };
     expect(profileWarnings(profileWithRule(known))).toEqual([]);
+    const match = { type: "end" };
+    const ended = [
+      { match, interrupted: true },
+      { match, interupted: true },
+    ];
+    const opened = [{ match }, { match, interrupted: true }];
+    expect(profileWarnings({ provider: "quill", terminalTurn: { ended, opened } })).toEqual([
+      "terminalTurn.ended[] has an unknown key 'interupted'; ignored",
+      "terminalTurn.opened[] has an unknown key 'interrupted'; ignored",
+    ]);
   });
-});
-
-test("a key a terminal turn's record does not know warns where it is written", () => {
-  const match = { type: "end" };
-  expect(
-    profileWarnings({
-      provider: "quill",
-      terminalTurn: {
-        ended: [
-          { match, interrupted: true },
-          { match, interupted: true },
-        ],
-        opened: [{ match }, { match, interrupted: true }],
-      },
-    }),
-  ).toEqual([
-    "terminalTurn.ended[] has an unknown key 'interupted'; ignored",
-    "terminalTurn.opened[] has an unknown key 'interrupted'; ignored",
-  ]);
 });

@@ -104,6 +104,12 @@ test("chunks >4 questions, deduplicates question texts, caps options at 4, and p
   ]);
   expect(formatAskUserQuestionResult(parsed.summaries)).toContain("Balanced three-way hero (Recommended)");
 
+  // A number written in Other is what the person says, never the choice at that place.
+  const typed = parseElicitationBatchAnswer(firstBatch, {
+    answers: { "Which qualities matter?": ["Accessible", "1"], "Pick one of five": "3" },
+  });
+  expect(typed.summaries.map(({ said }) => said)).toEqual([["Accessible", "1"], ["3"]]);
+
   // The visible label "1" is the second choice's, not the first choice's place.
   const last = parseElicitationBatchAnswer(secondBatch, { answers: { "Pick a number label": "1" } });
   expect(last).toEqual({
@@ -111,23 +117,6 @@ test("chunks >4 questions, deduplicates question texts, caps options at 4, and p
     summaries: [{ question: "Pick a number label", answer: "1", said: ["1"], note: undefined }],
   });
   expect(parseElicitationBatchAnswer(secondBatch, undefined).isComplete).toBe(false);
-});
-
-test("a number typed in Other is what the person says, never the choice at that place", () => {
-  const plan = elicitationPlanOf("call_1", {
-    questions: [
-      { question: "How many retries?", options: ["10", "20", "30"] },
-      { question: "Which sizes?", options: ["Small", "Large"], is_multi_select: true },
-    ],
-  });
-  const [batch] = plan?.batches ?? [];
-  if (batch === undefined) {
-    throw new Error("the questions were not shown");
-  }
-  const { summaries } = parseElicitationBatchAnswer(batch, {
-    answers: { "How many retries?": "3", "Which sizes?": ["Small", "2"] },
-  });
-  expect(summaries.map(({ said }) => said)).toEqual([["3"], ["Small", "2"]]);
 });
 
 test("a question with one option or none is shown with choices that take none, and the questions asked with it stay", () => {

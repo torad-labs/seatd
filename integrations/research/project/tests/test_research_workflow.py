@@ -79,7 +79,8 @@ class Seatd:
     def run(self, root, plan, subject, *args):
         run = args[args.index("--id") + 1]
         assert run not in self.runs
-        self.runs[run] = {"plan": Path(plan).read_text(), "history": {"entries": []}}
+        objective = json.loads(Path(args[args.index("--objective") + 1]).read_text())
+        self.runs[run] = {"plan": Path(plan).read_text(), "objective": objective, "history": {"entries": []}}
         self.ask(run, "snapshot")
 
     def cancel(self, root, run):
@@ -232,6 +233,26 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(seatd.runs[applied["id"]]["cut"]["phase"], "closed")
         with self.assertRaisesRegex(ValueError, "no earlier plan"):
             self.call("loop_workflow", "rollback")
+
+    def test_a_run_recorded_before_runs_could_be_replaced_still_changes_plan_and_back(self):
+        seatd = self.use_seatd()
+        turn = self.approved_turn()
+        folder = rt.default_state_db(self.root).parent / "workflows" / turn["id"]
+        record = json.loads((folder / "meta.json").read_text())
+        older = {key: value for key, value in record.items() if key not in ("run", "attempt", "replaces")}
+        (folder / "meta.json").write_text(json.dumps(older))
+        (folder / f"{turn['digest']}.objective.json").unlink()
+        (folder / "objective.json").write_text(json.dumps({"written": "earlier"}))
+
+        self.assertEqual(self.call("loop", "status")["id"], turn["id"])
+        source = self.root / workflow.SOURCE
+        source.write_text(source.read_text() + "// edited")
+        applied = self.call("loop_workflow", "apply")
+        self.assertEqual(applied["replaced"], turn["id"])
+        self.assertEqual(seatd.runs[applied["id"]]["objective"], workflow.OBJECTIVE)
+        restored = self.call("loop_workflow", "rollback")
+        self.assertEqual(restored["digest"], turn["digest"])
+        self.assertEqual(seatd.runs[restored["id"]]["objective"], {"written": "earlier"})
 
     def test_receipt_pinned_to_channel(self):
         turn = dict(channel=CHANNEL, next_step="Read it", evidence="room")

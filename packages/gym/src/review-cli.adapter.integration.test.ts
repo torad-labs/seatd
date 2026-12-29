@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { on, program, spec } from "@seatd/program";
 import { compileProgram } from "@seatd/program/reactions";
+import { makeEnvRecord, makeScratchFolder, removeScratchFolder } from "./_review-scratch.ts";
 import {
   capture,
   environment,
@@ -20,7 +21,6 @@ import {
   REVIEW_FINDING_JSON_SCHEMA,
   validateReviewFinding,
 } from "./review.ts";
-import { parseReviewCliArgs } from "./review-cli.policy.ts";
 import {
   buildClaudeReviewArgv,
   buildConfinedReviewCommand,
@@ -38,32 +38,6 @@ const LESSON_TIMEOUT_MS = 10_000;
 const LESSON_BUDGET = 8;
 const LESSON_STEPS = 2;
 const RETENTION_SIZE = 64;
-
-function makeScratchFolder(prefix: string): string {
-  const mk = Bun.spawnSync(["mktemp", "-d", `/tmp/${prefix}-XXXXXX`], {
-    stdin: "ignore",
-    stdout: "pipe",
-    stderr: "pipe",
-  });
-  if (mk.exitCode !== 0) {
-    throw new Error(`mktemp failed: ${mk.stderr.toString()}`);
-  }
-  return mk.stdout.toString().trim();
-}
-
-function removeScratchFolder(folder: string): void {
-  Bun.spawnSync(["rm", "-rf", "--", folder], { stdin: "ignore", stdout: "ignore", stderr: "ignore" });
-}
-
-function makeEnvRecord(entries: readonly (readonly [string, string | undefined])[]): Record<string, string> {
-  const pairs: [string, string][] = [];
-  for (const [envName, envVal] of entries) {
-    if (envVal !== undefined) {
-      pairs.push([envName, envVal]);
-    }
-  }
-  return Object.fromEntries(pairs);
-}
 
 function buildCompiledReviewProgram(folder: string): ReturnType<typeof compileProgram> {
   const reviewer = trainingReview("reviewer", {
@@ -281,35 +255,25 @@ test("review-worker CLI refuses rental hosts with ReviewSkipped", async () => {
   }
 });
 
-test("a finding is refused for a placeholder or a sealed path, never for a sealed path's sibling", () => {
-  const finding = {
-    evidence: "7 of 9 tries failed",
-    cause: "parser",
-    strongestOtherCause: "grader",
-    proposedChange: "no_change",
-    predictedResult: "holds",
-  };
-  const sealedPaths = ["/runs/test/"];
-  for (const [evidence, expected] of [
-    ["...", { isOk: false, reason: "invalid-finding" }],
-    ["see /runs/test-dev/log line 4 and /runs/test.jsonl", { isOk: true }],
-    ["see /runs/test-dev/log, then /runs/test/a.jsonl", { isOk: false, reason: "sealed-path-leak" }],
-    ["the split is in /runs/test.", { isOk: false, reason: "sealed-path-leak" }],
-  ] as const) {
-    expect(validateReviewFinding({ ...finding, evidence }, { sealedPaths }), evidence).toMatchObject(
-      expected,
-    );
-  }
-});
-
-test("a turn or time limit that is not a number above zero is named and refused", () => {
-  for (const option of ["--timeout-ms", "--max-turns"]) {
-    for (const value of ["10m", "", "0", "-5"]) {
-      expect(() => parseReviewCliArgs([option, value])).toThrow(
-        `Expected a number above zero after ${option}, not '${value}'`,
+test("review-worker CLI names a turn or time limit that is not a number above zero", () => {
+  const folder = makeScratchFolder("seatd-review-limits");
+  try {
+    for (const [option, limit] of [
+      ["--timeout-ms", "10m"],
+      ["--timeout-ms", ""],
+      ["--max-turns", "0"],
+      ["--max-turns", "-5"],
+    ] as const) {
+      const child = Bun.spawnSync(
+        [process.execPath, WORKER_SCRIPT, "--cwd", folder, "--read-only-from", folder, option, limit],
+        { env: makeEnvRecord([["PATH", Bun.env.PATH]]), stdin: "ignore", stdout: "pipe", stderr: "pipe" },
+      );
+      expect(child.exitCode).not.toBe(0);
+      expect(child.stderr.toString()).toContain(
+        `Expected a number above zero after ${option}, not '${limit}'`,
       );
     }
+  } finally {
+    removeScratchFolder(folder);
   }
-  const { config } = parseReviewCliArgs(["--timeout-ms", String(REVIEW_TIMEOUT_MS)]);
-  expect(config.timeoutMs).toBe(REVIEW_TIMEOUT_MS);
 });

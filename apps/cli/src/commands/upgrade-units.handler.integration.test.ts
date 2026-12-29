@@ -1,5 +1,5 @@
-import { Database } from "bun:sqlite";
 import { afterAll, describe, expect, test } from "bun:test";
+import { writeRunningWorkflowAt } from "../adapters/sqlite/_database-file.ts";
 import { seatdProgram } from "./_seatd-processes.ts";
 import { systemctlCalls, systemdStandIn } from "./_systemd-stand-in.ts";
 import {
@@ -92,10 +92,7 @@ describe("a daemon restart that fails", () => {
 describe("the way back a failed restart names", () => {
   test("carries the flag the rollback needs while a legacy workflow is still running", async () => {
     const { home, installed, root } = newHome();
-    await Bun.write(`${root}/workflows.sqlite`, "");
-    using workflows = new Database(`${root}/workflows.sqlite`);
-    workflows.run("CREATE TABLE runs (id TEXT PRIMARY KEY, status TEXT NOT NULL)");
-    workflows.run("INSERT INTO runs VALUES ('nightly', 'running')");
+    writeRunningWorkflowAt(`${root}/workflows.sqlite`, "nightly");
     const { base } = await releaseServer(home, { latest: NEWER });
     const systemd = await systemdStandIn(home, { runs: installed, failing: "seatd.service" });
 

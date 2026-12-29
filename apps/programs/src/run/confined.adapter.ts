@@ -84,10 +84,19 @@ function translate({ id, name, payload }: Frame["action"]): string {
   return `${JSON.stringify(payload)}\n`;
 }
 
+/** The lines given on standard input. Bun's console also gives the empty text after the last one, which is no line. */
+async function* inputLines(): AsyncGenerator<string> {
+  for await (const line of console) {
+    if (line !== "") {
+      yield line;
+    }
+  }
+}
+
 async function adapter(): Promise<void> {
   await Bun.stdout.write(`${JSON.stringify(catalog)}\n`);
   let tail = "";
-  for await (const line of console) {
+  for await (const line of inputLines()) {
     const frame: Frame = JSON.parse(line);
     const { sequence, generation } = frame;
     const input: string[] = [];
@@ -123,7 +132,7 @@ async function adapter(): Promise<void> {
 // authority crosses the private pipe until the engine has linked the exact ABI.
 async function vm(): Promise<void> {
   let guest: ReturnType<typeof prepareGuest> | undefined;
-  for await (const line of console) {
+  for await (const line of inputLines()) {
     if (guest !== undefined) {
       const content = guest.transform(JSON.parse(line));
       await Bun.stdout.write(JSON.stringify(content));
@@ -188,7 +197,7 @@ async function receive(root: string, key: string): Promise<void> {
   });
   try {
     await negotiate(child, broker, key);
-    for await (const line of console) {
+    for await (const line of inputLines()) {
       const delivery: Delivery = JSON.parse(line);
       const receipt = await perform(child, broker, key, delivery);
       await Bun.stdout.write(`${JSON.stringify({ id: delivery.id, receipt })}\n`);

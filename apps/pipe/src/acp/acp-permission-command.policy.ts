@@ -45,15 +45,18 @@ const COMMAND_WRAPPERS: ReadonlySet<string> = new Set([
 const SHELLS: ReadonlySet<string> = new Set(["sh", "bash", "zsh", "dash", "ksh", "fish"]);
 const SHELL_OPTION = /^[-+]./u;
 const SHELL_OPTION_WITH_VALUE = /^(?:[-+]\w*o|--rcfile|--init-file)$/u;
-const RUNS_NEXT_WORD = /^-\w*c/u;
+const RUNS_NEXT_WORD = /^-(?:\w*c|-command$)/u;
+/** An escaped character. An escaped newline is none at all to the shell: the next line goes on where it stood. */
+const ESCAPED = /\\([\s\S])/gu;
 /** What the shell rewrites before it runs a command, so the command's text is not what runs. */
 const REWRITTEN = /[$`]|(?:^|[\s;&|(])(?:eval|source|\.)\s/u;
 /** A redirection and its target, which may stand before the command it is for (`2>log rm x`). */
 const REDIRECTION =
-  /(?:\b\d+)?(?:<{1,3}-?|<?>{1,2}\|?)&?\s*(?:"[^";&|\n]*"|'[^';&|\n]*'|[^\s;&|<>(){}"'])+/gu;
+  /(?:\b\d+)?(?:<{1,3}-?|<?>{1,2}\|?)&?\s*(?:"[^";&|\n]*"|'[^';&|\n]*'|\\[\s\S]|[^\s;&|<>(){}"'\\])+/gu;
 const HERE_DOCUMENT = "<<";
 /** A comment, an escaped character or a quoted text: a comment is matched so that no quote in it opens a text. */
-const COMMENT_OR_QUOTED = /(?<=^|[\s;&|()])#[^\n]*|\\[\s\S]|'[^']*'|"(?:[^"\\]|\\[\s\S])*"/gu;
+const COMMENT_OR_QUOTED =
+  /(?<=^|[\s;&|()])(?<!(?<!\\)(?:\\\\)*\\[\s\S])#[^\n]*|\\[\s\S]|'[^']*'|"(?:[^"\\]|\\[\s\S])*"/gu;
 
 interface CommandSpecifier {
   readonly text: string;
@@ -176,6 +179,17 @@ function withQuotesWhole(command: string): string {
   });
 }
 
+/** `command` as written and with its continued lines joined: a comment ends with its line, whatever it ends in. */
+function readingsOf(command: string): readonly string[] {
+  const joined = command.replace(ESCAPED, (text, character: string) => {
+    if (character === "\n") {
+      return "";
+    }
+    return text;
+  });
+  return [command, joined];
+}
+
 /** The words of each part of `command`. A keyword counts in a quoted text only where the shell may run that text. */
 function partsOf(command: string): readonly (readonly string[])[] {
   let code = command;
@@ -192,7 +206,9 @@ function commandCaught(command: string | undefined, specifier: CommandSpecifier)
     return false;
   }
   const rule = { words: wordsOf(specifier.text), isPrefix: specifier.isPrefix };
-  return partsOf(command).some((words) => startsOf(words).some((at) => runsAt(words, at, rule)));
+  return readingsOf(command)
+    .flatMap(partsOf)
+    .some((words) => startsOf(words).some((at) => runsAt(words, at, rule)));
 }
 
 /** Whether what runs cannot be read from the command's text, or the call's command could not be read at all. */
@@ -200,7 +216,9 @@ function isUnreadableCommand(command: string | undefined): boolean {
   return (
     command === undefined ||
     REWRITTEN.test(command) ||
-    commandsIn(command).some((words) => words.some((_word, at) => shellTextAt(words, at) !== undefined))
+    readingsOf(command)
+      .flatMap(commandsIn)
+      .some((words) => words.some((_word, at) => shellTextAt(words, at) !== undefined))
   );
 }
 

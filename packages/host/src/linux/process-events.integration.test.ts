@@ -78,40 +78,6 @@ if (probe === undefined) {
       events.close();
     });
 
-    test("a process outlives its first thread, and is told of until the last of its threads ends", async () => {
-      const events = open();
-      const heard: ProcessEvent[] = [];
-      events.follow(process.pid, (event) => heard.push(event));
-      const leaving = Bun.spawn(["python3", "-I", "-c", firstThreadLeaves(`os._exit(${EXIT_CODE})`)]);
-      const becoming = Bun.spawn([
-        "python3",
-        "-I",
-        "-c",
-        firstThreadLeaves("os.execvp('sleep', ['sleep', '600'])"),
-      ]);
-      try {
-        const isBecome = (event: ProcessEvent): boolean =>
-          event.kind === "replaced" && event.pid === becoming.pid && event.command === "sleep";
-        await told(heard, () => heard.some(isBecome));
-        expect(heard.some(isBecome)).toBe(true);
-        becoming.kill("SIGTERM");
-        await Promise.all([leaving.exited, becoming.exited]);
-        const endsOf = (wanted: number): readonly ProcessEvent[] =>
-          heard.filter(({ kind, pid }) => kind === "exited" && pid === wanted);
-        await told(heard, () => endsOf(leaving.pid).length > 0 && endsOf(becoming.pid).length > 0);
-        expect(endsOf(leaving.pid)).toEqual([
-          { kind: "exited", pid: leaving.pid, code: EXIT_CODE, signal: null },
-        ]);
-        expect(endsOf(becoming.pid)).toEqual([
-          { kind: "exited", pid: becoming.pid, code: null, signal: SIGTERM },
-        ]);
-      } finally {
-        leaving.kill("SIGKILL");
-        becoming.kill("SIGKILL");
-        events.close();
-      }
-    });
-
     // Alone, since while it floods the kernel every listener in this process loses events.
     test.serial(
       "after more than the kernel could keep, the loss is said and the tree is right again",
@@ -137,5 +103,39 @@ if (probe === undefined) {
         events.close();
       },
     );
+  });
+
+  test("a process outlives its first thread, and is told of until the last of its threads ends", async () => {
+    const events = open();
+    const heard: ProcessEvent[] = [];
+    events.follow(process.pid, (event) => heard.push(event));
+    const leaving = Bun.spawn(["python3", "-I", "-c", firstThreadLeaves(`os._exit(${EXIT_CODE})`)]);
+    const becoming = Bun.spawn([
+      "python3",
+      "-I",
+      "-c",
+      firstThreadLeaves("os.execvp('sleep', ['sleep', '600'])"),
+    ]);
+    try {
+      const isBecome = (event: ProcessEvent): boolean =>
+        event.kind === "replaced" && event.pid === becoming.pid && event.command === "sleep";
+      await told(heard, () => heard.some(isBecome));
+      expect(heard.some(isBecome)).toBe(true);
+      becoming.kill("SIGTERM");
+      await Promise.all([leaving.exited, becoming.exited]);
+      const endsOf = (wanted: number): readonly ProcessEvent[] =>
+        heard.filter(({ kind, pid }) => kind === "exited" && pid === wanted);
+      await told(heard, () => endsOf(leaving.pid).length > 0 && endsOf(becoming.pid).length > 0);
+      expect(endsOf(leaving.pid)).toEqual([
+        { kind: "exited", pid: leaving.pid, code: EXIT_CODE, signal: null },
+      ]);
+      expect(endsOf(becoming.pid)).toEqual([
+        { kind: "exited", pid: becoming.pid, code: null, signal: SIGTERM },
+      ]);
+    } finally {
+      leaving.kill("SIGKILL");
+      becoming.kill("SIGKILL");
+      events.close();
+    }
   });
 }

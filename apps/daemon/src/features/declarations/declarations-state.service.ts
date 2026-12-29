@@ -79,15 +79,6 @@ function recordSession(state: DeclarationsState, seat: SeatName, sessionId: stri
   state.recordedSessions.add(seat);
 }
 
-/** Stores a row somebody declared. A session it changes is theirs, no longer one this service recorded. */
-export function putDeclared(state: DeclarationsState, declaration: StoredDeclaration): void {
-  const before = state.repository.get(declaration.seat);
-  state.repository.put(declaration);
-  if (before?.ok !== true || before.value.harnessSessionId !== declaration.harnessSessionId) {
-    state.recordedSessions.delete(declaration.seat);
-  }
-}
-
 /** Records a session the seat's newest process runs, onto the row that process was launched from alone. */
 function recordOntoLaunchedRow(
   state: DeclarationsState,
@@ -185,15 +176,24 @@ export function isSameDeclaration(read: StoredDeclaration, built: StoredDeclarat
   );
 }
 
+/** Stores a row somebody declared. A session it changes is theirs, no longer one this service recorded. */
+export function putDeclared(state: DeclarationsState, declaration: StoredDeclaration): void {
+  const before = state.repository.get(declaration.seat);
+  state.repository.put(declaration);
+  if (before?.ok !== true || before.value.harnessSessionId !== declaration.harnessSessionId) {
+    state.recordedSessions.delete(declaration.seat);
+  }
+}
+
 /**
  * Whether nobody re-declared a seat between two reads of its row: it declares the same template, the session aside
  * when this service recorded the one it names now, as it does while a stopped seat's process ends.
  */
 export function isDeclaredAsBefore(
   state: DeclarationsState,
-  now: StoredDeclaration,
-  before: StoredDeclaration,
+  reads: { readonly before: StoredDeclaration; readonly now: StoredDeclaration },
 ): boolean {
+  const { before, now } = reads;
   if (state.recordedSessions.has(now.seat)) {
     return isSameDeclaration({ ...now, harnessSessionId: before.harnessSessionId }, before);
   }
@@ -219,7 +219,7 @@ export function recordLaunchedSession(
   if (read === undefined || !read.ok) {
     return;
   }
-  if (isDeclaredAsBefore(state, read.value, declaration)) {
+  if (isDeclaredAsBefore(state, { before: declaration, now: read.value })) {
     state.declaredAnew.delete(declaration.seat);
     recordSession(state, declaration.seat, launch.sessionId);
   }

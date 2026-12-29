@@ -61,9 +61,7 @@ test("all daemon files follow the chosen root, but unnamed seat scopes always fo
       harnessProfilesPath: absolute(`${root}/harness-profiles.json`),
     });
   }
-});
-
-test("a blank isolation configuration path is absent, and a named one is read without the space around it", () => {
+  // The isolation file alone may be named elsewhere, and a blank name is none.
   for (const [value, path] of [
     [undefined, undefined],
     ["", undefined],

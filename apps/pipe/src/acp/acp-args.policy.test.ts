@@ -67,11 +67,9 @@ describe("claudeProjectFolderOf", () => {
     expect(slug.startsWith("-segment-")).toBe(true);
     expect(slug.length).toBeGreaterThan(MAX_SLUG_CHARS);
     expect(slug.slice(MAX_SLUG_CHARS, HASH_SEPARATOR_END)).toBe("-");
-  });
-
-  test("the hash of a long path is a 32-bit one, though its last character takes the sum past that", () => {
-    const slug = claudeProjectFolderOf(`/home/u/${"segment-".repeat(WRAPPING_REPEAT)}ewvd42z`);
-    expect(slug.slice(HASH_SEPARATOR_END)).toBe("zik0wz");
+    // The last character takes the sum past 32 bits, where the hash wraps.
+    const wrapping = claudeProjectFolderOf(`/home/u/${"segment-".repeat(WRAPPING_REPEAT)}ewvd42z`);
+    expect(wrapping.slice(HASH_SEPARATOR_END)).toBe("zik0wz");
   });
 });
 

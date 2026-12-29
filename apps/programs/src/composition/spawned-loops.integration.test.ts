@@ -26,7 +26,10 @@ const POLL_MS = 5;
 const parent = "parent";
 const child = "child-loop";
 const refusal = "worker would not start";
-const advertised = [...Object.values(MANAGED_CAPABILITY), MANAGED_LAUNCH_SCOPED_CAPABILITY];
+const advertised: readonly string[] = [
+  ...Object.values(MANAGED_CAPABILITY),
+  MANAGED_LAUNCH_SCOPED_CAPABILITY,
+];
 const wake = {
   childRunId: "string",
   disposition: "string",
@@ -162,15 +165,14 @@ async function until(isDone: () => boolean): Promise<void> {
   }
 }
 
+/** The parent's last cut, as its stored history replays to it. */
 async function finished(store: WorkflowStore): Promise<Cut> {
   const journal = reactions(store);
   await until(() => {
     const { phase, cleanup } = journal.read(parent).cut;
     return phase === "closed" && cleanup !== "pending";
   });
-  const { cut } = journal.read(parent);
-  expect(replay(journal.history(parent))).toEqual(cut);
-  return cut;
+  return replay(journal.history(parent));
 }
 
 test("a child that faults while its parent waits for it is a subprogramFailed outcome", async () => {

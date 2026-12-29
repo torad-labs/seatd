@@ -12,7 +12,10 @@ import { ECHO } from "./_guest.ts";
 import { openClusterCapabilities } from "./cluster-runtime.service.ts";
 import { ServicePool } from "./service-pool.service.ts";
 
-const advertised = [...Object.values(MANAGED_CAPABILITY), MANAGED_LAUNCH_SCOPED_CAPABILITY];
+const advertised: readonly string[] = [
+  ...Object.values(MANAGED_CAPABILITY),
+  MANAGED_LAUNCH_SCOPED_CAPABILITY,
+];
 const transform = cap.endpoint("echo", {
   kind: "transform-wasm",
   mode: "partitioned",

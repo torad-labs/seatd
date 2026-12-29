@@ -1,4 +1,5 @@
 import type { JsonObject, JsonValue } from "@seatd/protocol/json-value.types";
+import { readCaptureResult } from "@seatd/protocol/verb-capture";
 import { readStatusResult } from "@seatd/protocol/verb-results-status";
 import { readWorkspaceListResult, readWorkspaceResult } from "@seatd/protocol/verb-workspace";
 import type { Workspace } from "@seatd/protocol/workspace.types";
@@ -41,6 +42,19 @@ async function pidOf(request: Gateway, seat: string): Promise<number | undefined
     throw new Error("Malformed public seat status.");
   }
   return result.value.process.pid;
+}
+
+async function programHistory(request: Gateway, seat: string): Promise<string> {
+  let text = "";
+  await waitUntil(async () => {
+    const capture = readCaptureResult(await request("capture", { seat, lines: 100 }));
+    if (!capture.ok) {
+      throw new Error("Cannot read program history.");
+    }
+    ({ text } = capture.value);
+    return text.includes("line two; $(printf unexpected)");
+  }, "literal program output");
+  return text;
 }
 
 async function independentCtrl(
@@ -252,5 +266,6 @@ export {
   exerciseRestoreAndWatch,
   exerciseStop,
   pidOf,
+  programHistory,
   workspaceOf,
 };

@@ -5,6 +5,7 @@ import type {
   Contract,
   Controller,
   ControllerIntent,
+  Exit,
   RealmPolicy,
   Source,
 } from "./program.types.ts";
@@ -12,30 +13,25 @@ import { possibleFromIntent, withExpiryRoutes } from "./program-checks.policy.ts
 import { exitsByEvent, firstActions, requireInitialEvidence, terminalProofs } from "./startup.policy.ts";
 import { SUBPROGRAM_ADAPTER } from "./subprogram-binding.policy.ts";
 
+function cleanupsOf(exit: Exit): readonly string[] {
+  if ("onExit" in exit) {
+    return (exit.onExit ?? []).map(({ action }) => action);
+  }
+  return [];
+}
+
 /** Finalizer receipts are consumed by settlement, never by ordinary subscriptions. */
 function operationalEffects(source: Source): Contract["effects"] {
-  const callers = new Set<string>();
-  const cleanups = new Set<string>();
-  const actions = new Set<string>();
-  for (const rule of source.rules) {
+  const exits = source.rules.flatMap((rule) => {
     const reducer = source.reducers.find((patch) => patch.when === rule.when);
-    for (const exit of possibleFromIntent(rule.intent, reducer, rule.id)) {
-      for (const reached of withExpiryRoutes(exit)) {
-        if (reached.kind === "request") {
-          actions.add(reached.action);
-          if (reached.caller === true) {
-            callers.add(reached.action);
-          }
-        }
-      }
-      if ("onExit" in exit) {
-        for (const cleanup of exit.onExit ?? []) {
-          cleanups.add(cleanup.action);
-        }
-      }
-    }
-  }
-  return filterEffects(source, { callers, cleanups, actions });
+    return possibleFromIntent(rule.intent, reducer, rule.id);
+  });
+  const requests = exits.flatMap(withExpiryRoutes).filter((exit) => exit.kind === "request");
+  return filterEffects(source, {
+    callers: new Set(requests.filter(({ caller }) => caller === true).map(({ action }) => action)),
+    cleanups: new Set(exits.flatMap(cleanupsOf)),
+    actions: new Set(requests.map(({ action }) => action)),
+  });
 }
 
 function filterEffects(

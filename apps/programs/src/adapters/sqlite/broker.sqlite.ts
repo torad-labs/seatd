@@ -1,9 +1,16 @@
-import type { EndpointCapability } from "@seatd/program/capabilities";
 import { type Endpoint, verifyReactions } from "@seatd/program/reactions";
-import { capLaunchKey, resolveCapabilityAction } from "../../run/cluster-order.policy.ts";
-import { bareActionName } from "../../run/endpoint-evidence.policy.ts";
-import type { Lifetime, Live } from "../../run/lifetime.types.ts";
-import type { Admission, Cut, Receipt, Request } from "../../run/reactions.policy.ts";
+import {
+  addressed,
+  type ConfinedGrant,
+  capabilityFor,
+  checkDelivery,
+  type Delivery,
+  finishedOutcome,
+  liveOf,
+  receiver,
+} from "../../run/confined-grant.policy.ts";
+import type { Lifetime } from "../../run/lifetime.types.ts";
+import type { Cut, Receipt, Request } from "../../run/reactions.policy.ts";
 import { digest } from "../../run/values.policy.ts";
 import {
   type BrokerArtifact,
@@ -15,20 +22,10 @@ import {
 import type { WorkflowStore } from "./workflows.sqlite.ts";
 
 type Confinement = NonNullable<Endpoint["confinement"]>;
-interface Delivery {
-  id: string;
-  request: Request;
-}
 interface Artifact {
   id: string;
   content: string;
   digest: string;
-}
-/** What one launch key opens: the run's only endpoint, or one capability of its cluster. */
-interface ConfinedGrant {
-  readonly key: string;
-  readonly row: Lifetime;
-  readonly cap: EndpointCapability | undefined;
 }
 interface Current {
   admission: string;
@@ -37,7 +34,6 @@ interface Current {
   started: number;
 }
 
-const seatLength = 16;
 const maximumBytes = 4096;
 const schema = `
   CREATE TABLE IF NOT EXISTS broker_revocations(launch_key TEXT PRIMARY KEY);
@@ -76,88 +72,6 @@ function bounded(value: string): void {
   }
 }
 
-function capabilityFor(row: Lifetime, key: string): EndpointCapability | undefined {
-  for (const cap of row.plan.caps ?? []) {
-    if (
-      cap.kind !== "service" &&
-      cap.kind !== "daemon-stream" &&
-      cap.endpoint.confinement?.provider === "wasm-v1" &&
-      capLaunchKey(row.key, cap.id) === key
-    ) {
-      return cap;
-    }
-  }
-}
-
-function liveOf({ row, cap }: ConfinedGrant): Live | undefined {
-  if (cap === undefined) {
-    return row.live;
-  }
-  const live = row.capLives?.[cap.id];
-  if (live?.kind === "transform-wasm" || live?.kind === "pipe-tool") {
-    return live;
-  }
-}
-
-/** The sent request as its receiver gets it: a capability's is bound to that capability, not to its cluster. */
-function addressed(grant: ConfinedGrant, { request }: Cut): Request | undefined {
-  const { cap, row } = grant;
-  if (cap === undefined || request === undefined) {
-    return request;
-  }
-  const live = liveOf(grant);
-  if (live && resolveCapabilityAction(row.plan.caps ?? [], request.action)?.capability.id === cap.id) {
-    return { ...request, binding: live.binding };
-  }
-}
-
-function receiver(grant: ConfinedGrant, admission: Admission, request: Request): void {
-  const { cap, key, row } = grant;
-  const live = liveOf(grant);
-  if (
-    !live ||
-    live.seat !== key.slice(0, seatLength) ||
-    !live.source ||
-    !live.episode ||
-    !Number.isSafeInteger(live.child) ||
-    live.child < 1 ||
-    !Number.isSafeInteger(live.attempt) ||
-    live.attempt < 1 ||
-    (cap === undefined && !Bun.deepEquals(live.binding, admission.binding, true)) ||
-    !Bun.deepEquals(live.binding, request.binding, true)
-  ) {
-    throw new Error("Unbound confined receiver");
-  }
-  if (
-    admission.run !== row.run ||
-    admission.principal !== "host" ||
-    admission.launchKey !== row.key ||
-    admission.input !== row.subject ||
-    admission.version !== request.inputVersion ||
-    !Bun.deepEquals(admission.plan, row.plan, true) ||
-    !Bun.deepEquals(admission.ticket, row.ticket, true) ||
-    !Bun.deepEquals(request.ticket, row.ticket, true)
-  ) {
-    throw new Error("Conflicting confined admission");
-  }
-}
-
-function checkDelivery(delivery: Delivery, expected: Request): void {
-  if (
-    bareActionName(expected.action) !== "transform" ||
-    delivery.id !== digest([expected.run, expected.operation]) ||
-    !Bun.deepEquals(delivery.request, expected, true)
-  ) {
-    throw new Error("Conflicting confined request");
-  }
-}
-
-/** A finished transform's outcome: the first its contract declares, or the plain check's where there is none. */
-function finishedOutcome({ plan }: Lifetime, action: string): string {
-  const [declared = "check.passed"] = Object.keys(plan.objective.contract?.effects[action]?.outcomes ?? {});
-  return declared;
-}
-
 /** A single-use grant broker for pure wasm-v1 transforms and K3 OS-confined SEATD_BROKER_FD workloads. */
 class Broker {
   private readonly db: WorkflowStore["db"];
@@ -184,7 +98,7 @@ class Broker {
         const row: Lifetime = JSON.parse(entry.record);
         return { key, row, cap: capabilityFor(row, key) };
       })
-      .filter(({ row, cap }) => row.key === key || cap !== undefined);
+      .filter((entry) => entry.row.key === key || entry.cap !== undefined);
     const [grant] = grants;
     if (!grant || grants.length !== 1) {
       throw new Error("Missing or revoked confined grant");

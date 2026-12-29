@@ -73,7 +73,7 @@ test("a genuine canceled bare Escape admits a fresh key, chord or terminal unit 
   }
 });
 
-test("an active prompt retains fragmented terminal keys until the whole unit cancels it", () => {
+test("an active prompt ends at Enter or at a whole terminal unit, and hands back what the read holds after it", () => {
   for (const sequence of ["\u001bx", "\u001b[A", "\u001bOA", "\u001b🌍"]) {
     const bytes = encoder.encode(sequence);
     const input = new WorkspacePromptInput();
@@ -83,16 +83,14 @@ test("an active prompt retains fragmented terminal keys until the whole unit can
     expect(input.accept(bytes.subarray(-1)).kind).toBe("cancel");
     expect(input.text).toBe("");
   }
-});
-
-test("what a read holds after the key that ends the prompt is handed back", () => {
-  for (const [typed, kind, rest] of [
-    ["name\rls\r", "submit", "ls\r"],
-    ["name\u001bxls\r", "cancel", "ls\r"],
-    ["name\r", "submit", ""],
+  for (const [ending, kind] of [
+    ["\r", "submit"],
+    ["\u001bx", "cancel"],
   ] as const) {
-    const ended = new WorkspacePromptInput().accept(encoder.encode(typed));
-    expect(ended.kind).toBe(kind);
-    expect(new TextDecoder().decode(ended.rest)).toBe(rest);
+    for (const after of ["ls\r", ""]) {
+      const ended = new WorkspacePromptInput().accept(encoder.encode(`name${ending}${after}`));
+      expect(ended.kind).toBe(kind);
+      expect(new TextDecoder().decode(ended.rest)).toBe(after);
+    }
   }
 });

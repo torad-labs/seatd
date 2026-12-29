@@ -164,31 +164,23 @@ test("a large user line streams immediately and the next control still swaps wit
     '{"extra":1,"request":{"subtype":"set_model","model":"claude-antigravity--gem-4-neon"},"request_id":"r9","type":"control_request"}';
   const relay = createRelay(old.sink, switchingTo(next.sink));
   const partial = `${INITIALIZE}\n{"type":"user","message":"${"x".repeat(ONE_MIB)}`;
-  await relay.pump(
-    piecesOf([partial, `"}\n${reorderedSetModel}\n`], () => {
-      expect(old.read()).toBe(partial);
-      return Promise.resolve();
-    }),
-  );
+  const held = reorderedSetModel.slice(0, SPLIT_MID_PREFIX);
+  const pieces = piecesOf([partial, `"}\n${held}`], () => {
+    expect(old.read()).toBe(partial);
+    return Promise.resolve();
+  });
+  async function* typed(): AsyncGenerator<Uint8Array> {
+    for await (const piece of pieces) {
+      yield piece;
+    }
+    // The relay keeps what it holds of a line from the program, and says there is more to come.
+    expect(relay.hasPendingInput()).toBe(true);
+    yield encoder.encode(`${reorderedSetModel.slice(SPLIT_MID_PREFIX)}\n`);
+    expect(relay.hasPendingInput()).toBe(false);
+  }
+  await relay.pump(typed());
   expect(old.read()).toBe(`${partial}"}\n`);
   expect(next.read()).toBe(`${INITIALIZE}\n${reorderedSetModel}\n`);
-});
-
-test("a relay that holds part of a line of the caller's has input pending until the line is whole", async () => {
-  const relay = createRelay(program().sink, {
-    controlPrefixes: CONTROL_PREFIXES,
-    onControlLine: () => "pass",
-    decideUserLine: () => "pass",
-  });
-  const pending: boolean[] = [];
-  async function* reads(): AsyncGenerator<Uint8Array> {
-    for (const text of [`${INITIALIZE}\n`, '{"type":"user","message":"on its', ' way"}\n']) {
-      yield encoder.encode(text);
-      pending.push(relay.hasPendingInput());
-    }
-  }
-  await relay.pump(reads());
-  expect(pending).toEqual([false, true, false]);
 });
 
 test("a chunk that arrives mid-swap waits for the new program and never crosses to the old one", async () => {

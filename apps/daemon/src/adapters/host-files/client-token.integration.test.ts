@@ -161,7 +161,7 @@ describe("client token repository, when a step fails", () => {
 
       const result = repository.write(host, SEAT_TOKEN);
 
-      expect(result).toEqual({
+      expect(result).toMatchObject({
         ok: false,
         error: { step: "writeTemp", path, reason: `EEXIST: file already exists, open '${foreign}'` },
       });

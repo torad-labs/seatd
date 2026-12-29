@@ -21,7 +21,7 @@ function messageHeadOf({ command = "", operands }: LineRead): MessageHead | unde
     return INBOX_SEND;
   }
   const name = resolveCommandName(command);
-  if (!isCommandName(name) || !COMMAND_SPECS[name].isVariadic) {
+  if (!(isCommandName(name) && COMMAND_SPECS[name].isVariadic)) {
     return undefined;
   }
   const spec = COMMAND_SPECS[name];

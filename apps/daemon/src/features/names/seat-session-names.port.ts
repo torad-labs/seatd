@@ -1,5 +1,10 @@
 import type { SeatName } from "#kernel/seat-name.ts";
 
+/** What a seat's session was read to be called: `person` is the newest name a person gave it, if it has one. */
+export interface SessionNameRead {
+  readonly person: string | undefined;
+}
+
 /**
  * Each running seat's harness session, as the names that follow it see it (docs/architecture.md sections 2 to 4).
  * Composition reads it from the seat's bound session, its harness profile's `sessions.name`, and the files the
@@ -14,9 +19,9 @@ export interface SeatSessionNames {
   seats(): readonly SeatName[];
   /**
    * The newest name a person gave the seat's session, never one its harness made up nor one seatd gave it; undefined
-   * while there is none, or while the seat's session or its names cannot be read.
+   * while the seat's session cannot be told, which says nothing of its name.
    */
-  personNameOf(seat: SeatName): string | undefined;
+  personNameOf(seat: SeatName): SessionNameRead | undefined;
   /**
    * Gives the seat's session `name`, as `--name` or `/rename` would: a harness that names a session only by an entry
    * gets one written. False when its session is not known yet or the entry could not be written.

@@ -133,7 +133,6 @@ interface ProgramDeltasPage {
   readonly deltas: readonly ProgramJsonObject[];
   /** The last position this page covers, also when the reader may see none of its changes. */
   readonly through: number;
-  /** The run's latest position. */
   readonly head: number;
   readonly gaps?: readonly ProgramJsonObject[];
 }

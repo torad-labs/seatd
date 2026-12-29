@@ -8,6 +8,42 @@ import { commandAllows, commandCaught, isUnreadableCommand } from "./acp-permiss
 
 const GIT_STATUS = { text: "git status", isPrefix: true };
 const RM = { text: "rm", isPrefix: true };
+/** Commands that run `rm x`, each in its own way. */
+const RUNS_RM = [
+  "if rm x; then ls; fi",
+  "if true; then rm -rf x; fi",
+  "if false; then ls; elif rm x; then ls; fi",
+  "if false; then ls; else rm x; fi",
+  "while rm x; do ls; done",
+  "until rm x; do ls; done",
+  "for f in a b; do rm x; done",
+  "for f in a b\ndo\n  rm x\ndone",
+  "case x in x) rm y ;; esac",
+  "{ rm x; }",
+  "(rm x)",
+  "! rm x",
+  "time -p rm x",
+  "f() { rm x; }; f",
+  "function f { ! rm x; }; f",
+  "if ! sudo -u root rm x; then ls; fi",
+  "if true; then FOO=1 rm x; fi",
+  "if true; then \\\n rm x; fi",
+  "# don't stop\nif true; then rm x; fi\necho 'done'",
+  "cat <<EOF\ndon't\nEOF\nif true; then rm x; fi; echo 'done'",
+  "2>/dev/null rm x",
+  "if true; then &>log rm x; fi",
+  "bash -c 'rm x'",
+  "bash --norc -c 'rm x'",
+  "/bin/bash -euo pipefail --rcfile /dev/null -c 'ls; if true; then rm x; fi'",
+  "sudo bash --norc -c 'if true; then rm x; fi'",
+  "bash \\\n -c 'if true; then rm x; fi'",
+  "if true; then r\\\nm x; fi",
+  "echo \\\\\nrm x",
+  "# a note \\\nrm x",
+  "fish --command 'if true; then rm x; fi'",
+  "if true; then 2>a\\ b rm x; fi",
+  "echo \\ #'a\nb'; if true; then rm x; fi; echo 'c'",
+] as const;
 
 test("a prefix allow requires the plain command as written", () => {
   for (const [name, command, expected] of [
@@ -20,7 +56,7 @@ test("a prefix allow requires the plain command as written", () => {
   }
 });
 
-test("a prefix deny follows the program through shell spelling, wrappers and option arguments", () => {
+test("a prefix deny follows the program through shell spelling, keywords, redirections, wrappers and option arguments", () => {
   for (const [name, command] of [
     ["doubled spacing", "git  status"],
     ["a tab", "git\tstatus --short"],
@@ -42,57 +78,8 @@ test("a prefix deny follows the program through shell spelling, wrappers and opt
   ] as const) {
     expect(commandCaught(command, GIT_STATUS), name).toBe(true);
   }
-});
-
-test("a deny sees the command behind a shell keyword, a leading redirection or a shell's options", () => {
-  for (const command of [
-    "if rm x; then ls; fi",
-    "if true; then rm -rf x; fi",
-    "if false; then ls; elif rm x; then ls; fi",
-    "if false; then ls; else rm x; fi",
-    "while rm x; do ls; done",
-    "until rm x; do ls; done",
-    "for f in a b; do rm x; done",
-    "for f in a b\ndo\n  rm x\ndone",
-    "case x in x) rm y ;; esac",
-    "{ rm x; }",
-    "(rm x)",
-    "! rm x",
-    "time -p rm x",
-    "f() { rm x; }; f",
-    "function f { ! rm x; }; f",
-    "if ! sudo -u root rm x; then ls; fi",
-    "if true; then FOO=1 rm x; fi",
-    "if true; then \\\n rm x; fi",
-    "# don't stop\nif true; then rm x; fi\necho 'done'",
-    "cat <<EOF\ndon't\nEOF\nif true; then rm x; fi; echo 'done'",
-    "2>/dev/null rm x",
-    "if true; then &>log rm x; fi",
-    "bash -c 'rm x'",
-    "bash --norc -c 'rm x'",
-    "/bin/bash -euo pipefail --rcfile /dev/null -c 'ls; if true; then rm x; fi'",
-    "sudo bash --norc -c 'if true; then rm x; fi'",
-  ]) {
+  for (const command of RUNS_RM) {
     expect(commandCaught(command, RM), command).toBe(true);
-  }
-});
-
-test("a deny does not take a keyword or a shell's name in an argument, a message or a comment for the shell's own", () => {
-  for (const command of [
-    "echo then rm",
-    "grep do file rm",
-    "for rm in a b; do ls; done",
-    "git commit -m 'Fix the loop\n\nthen rm the file; do rm it'",
-    'git commit -m "Wait; then rm"',
-    "ls # do rm x",
-    "[ ! -f rm ]",
-    "echo x >out rm",
-    "cat <in rm",
-    "bash --norc clean.sh rm",
-    "./run.sh -c rm",
-  ]) {
-    expect(commandCaught(command, RM), command).toBe(false);
-    expect(isUnreadableCommand(command), command).toBe(false);
   }
 });
 
@@ -114,10 +101,26 @@ test("a deny reads a wrapped command thousands of words long, wherever the comma
   expect(commandCaught(`sudo -u root ls ${files}`, { text: "git status", isPrefix: true })).toBe(false);
 });
 
-test("a deny does not catch another command or a longer word", () => {
+test("a deny does not catch another command, a longer word, or a keyword in an argument, a message or a comment", () => {
   expect(commandCaught("git log", GIT_STATUS)).toBe(false);
   expect(commandCaught("git statusx", GIT_STATUS)).toBe(false);
   expect(commandCaught(undefined, GIT_STATUS)).toBe(false);
+  for (const command of [
+    "echo then rm",
+    "grep do file rm",
+    "for rm in a b; do ls; done",
+    "git commit -m 'Fix the loop\n\nthen rm the file; do rm it'",
+    'git commit -m "Wait; then rm"',
+    "ls # do rm x",
+    "[ ! -f rm ]",
+    "echo x >out rm",
+    "cat <in rm",
+    "bash --norc clean.sh rm",
+    "./run.sh -c rm",
+  ]) {
+    expect(commandCaught(command, RM), command).toBe(false);
+    expect(isUnreadableCommand(command), command).toBe(false);
+  }
 });
 
 test("a missing command or one rewritten by the shell cannot be read as a literal", () => {
@@ -132,6 +135,8 @@ test("a missing command or one rewritten by the shell cannot be read as a litera
     ["sh -c", "sh -c 'git status'", true],
     ["bash -lc", "bash -lc 'git status'", true],
     ["bash -c after other options", "bash --norc -o pipefail -c 'git status'", true],
+    ["bash -c on the next line", "bash \\\n -c 'git status'", true],
+    ["fish --command", "fish --command 'git status'", true],
     ["bash -c run by another program", "find . -exec bash --norc -c 'git status' +", true],
     ["a command that could not be read", undefined, true],
     ["a plain command", "git status --short", false],

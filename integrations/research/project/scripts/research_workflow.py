@@ -190,11 +190,10 @@ def cli(root: Path, *args: str, protocol: str = ""):
     return json.loads(proc.stdout)
 
 
-def spec_file(folder: Path) -> Path:
-    path = folder / "objective.json"
-    if not path.exists():
-        path.write_text(json.dumps(OBJECTIVE))
-    return path
+def spec_file(folder: Path, plan_digest: str) -> Path:
+    """The objective a plan was built with. Plans built before each kept its own share one."""
+    path = folder / f"{plan_digest}.objective.json"
+    return path if path.exists() else folder / "objective.json"
 
 
 def verify(root: Path, plan: Path, spec: Path, run_cases: bool = False) -> dict:
@@ -234,7 +233,8 @@ def meta_path(folder: Path) -> Path:
 
 
 def read_meta(folder: Path) -> dict:
-    return json.loads(meta_path(folder).read_text())
+    """The run's record. One written before a run could be replaced is its folder's first and only run."""
+    return {"run": folder.name, "attempt": 1, "replaces": "", **json.loads(meta_path(folder).read_text())}
 
 
 def write_meta(folder: Path, data: dict) -> None:
@@ -250,11 +250,15 @@ def check_reader(root: Path, expected_reader: str) -> None:
 
 
 def build(root: Path, folder: Path, protocol: str, run_cases: bool = False) -> tuple[Path, dict]:
-    spec = spec_file(folder)
     with tempfile.TemporaryDirectory(dir=folder) as tmp:
+        spec = Path(tmp) / "objective.json"
+        spec.write_text(json.dumps(OBJECTIVE))
         path = Path(tmp) / "plan.json"
         cli(root, "build", SOURCE, "--objective", str(spec), "-o", str(path), protocol=protocol)
         report = verify(root, path, spec, run_cases=run_cases)
+        objective = folder / f"{digest(path)}.objective.json"
+        if not objective.exists():
+            os.link(spec, objective)
         final = folder / f"{digest(path)}.json"
         if not final.exists():
             os.link(path, final)
@@ -412,7 +416,7 @@ def make_room(root: Path, prefix: str, runs: list, replaces: str) -> None:
 def launch(root: Path, folder: Path, meta: dict, runs: list) -> dict:
     """Admit the recorded run unless seatd already has it, then take every step this client answers."""
     if meta["run"] not in runs:
-        plan, spec = pinned(folder, meta["digest"]), spec_file(folder)
+        plan, spec = pinned(folder, meta["digest"]), spec_file(folder, meta["digest"])
         cli(root, "run", str(plan), meta["protocol"], "--objective", str(spec), "--id", meta["run"])
     return advance_host_steps(root, folder, meta["run"], cli(root, "show", meta["run"]), meta)
 
@@ -504,7 +508,7 @@ def client(root: Path, tool: str, args: dict) -> dict:
             if name not in SAMPLE_CASES:
                 raise ValueError("choose an embedded research test case")
             current = pinned(folder, meta["digest"])
-            spec = spec_file(folder)
+            spec = spec_file(folder, meta["digest"])
             with tempfile.TemporaryDirectory(dir=folder) as tmp:
                 fixture_path = Path(tmp) / f"{name}.json"
                 fixture_path.write_text(json.dumps(SAMPLE_CASES[name]))
@@ -519,7 +523,7 @@ def client(root: Path, tool: str, args: dict) -> dict:
             if len(meta["history"]) < 2:
                 raise ValueError("no earlier plan to roll back to")
             history = meta["history"][:-1]
-            verify(root, pinned(folder, history[-1]), spec_file(folder))
+            verify(root, pinned(folder, history[-1]), spec_file(folder, history[-1]))
         else:
             candidate, _ = build(root, folder, protocol)
             if digest(candidate) == meta["digest"]:

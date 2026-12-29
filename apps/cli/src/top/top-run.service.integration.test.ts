@@ -12,8 +12,9 @@ import { createTopScreen } from "./top-screen.service.ts";
 
 const SEAT = "api";
 const LISTED: JsonValue = { ok: true, result: { seats: [{ seat: SEAT, pid: 1 }] } };
-const OPENED = "\u001b[?1049h\u001b[?25l";
-const ERASE_LINE_END = "\u001b[K";
+const CSI = "\u001b[";
+const OPENED = `${CSI}?1049h${CSI}?25l`;
+const ERASE_LINE_END = `${CSI}K`;
 /** An interval no test reaches the end of. */
 const NEVER_MS = 60_000;
 const NARROW = { cols: 80, rows: 24 };

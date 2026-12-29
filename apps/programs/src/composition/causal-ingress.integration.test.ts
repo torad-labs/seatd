@@ -148,13 +148,14 @@ test("either arrival order survives restart after head 13 with one accepted suit
     journal.commit(run, journal.read(run).revision, { ...reduce, at: answeredAt });
     const final = replay(journal.history(run));
     expect(final.disposition).toBe("success");
-    expect(final.proofs).toHaveLength(1);
     expect(final.proofs).toMatchObject([{ receipt }]);
     await reader.catchUp(address);
     await reader.catchUp(address);
     const page = reader.allocations(query);
-    expect(page.changes).toHaveLength(1);
     expect(page.changes).toMatchObject([{ kind: "label", sign: 1, label: "passed", version }]);
+    const reopened = results(db);
+    await reopened.catchUp(address);
+    expect(reopened.allocations(query).changes).toEqual(page.changes);
   }
 });
 

@@ -109,30 +109,30 @@ describe("framing on the connection", () => {
     expect(peer.connection.transport.isDestroyed).toBe(false);
     await world.server.close();
   });
+});
 
-  test("each unfinished frame has the whole deadline, which more bytes of the same frame do not extend", async () => {
-    const world = await startedWorld();
-    const peer = await tokenPeer(world, world.features.hostToken());
-    const encoded = encodeFrame(buildVerbFrame("whoami"));
-    if (!encoded.ok) {
-      throw new Error("test frame too large");
-    }
-    const head = encoded.value.subarray(0, FRAME_PREFIX_BYTES);
-    const restAndNextHead = new Uint8Array(encoded.value.byteLength);
-    restAndNextHead.set(encoded.value.subarray(FRAME_PREFIX_BYTES));
-    restAndNextHead.set(head, encoded.value.byteLength - FRAME_PREFIX_BYTES);
+test("each unfinished frame has the whole deadline, which more bytes of the same frame do not extend", async () => {
+  const world = await startedWorld();
+  const peer = await tokenPeer(world, world.features.hostToken());
+  const encoded = encodeFrame(buildVerbFrame("whoami"));
+  if (!encoded.ok) {
+    throw new Error("test frame too large");
+  }
+  const head = encoded.value.subarray(0, FRAME_PREFIX_BYTES);
+  const restAndNextHead = new Uint8Array(encoded.value.byteLength);
+  restAndNextHead.set(encoded.value.subarray(FRAME_PREFIX_BYTES));
+  restAndNextHead.set(head, encoded.value.byteLength - FRAME_PREFIX_BYTES);
 
-    peer.sendBytes(head);
-    world.clock.advance(MOST_OF_FRAME_DEADLINE_MS);
-    peer.sendBytes(restAndNextHead);
-    await untilUnread(peer, 1);
-    expect(answerOf(onlyResponse(peer.messages()))).toBe("host");
-    world.clock.advance(MOST_OF_FRAME_DEADLINE_MS);
-    expect(peer.connection.transport.isDestroyed).toBe(false);
+  peer.sendBytes(head);
+  world.clock.advance(MOST_OF_FRAME_DEADLINE_MS);
+  peer.sendBytes(restAndNextHead);
+  await untilUnread(peer, 1);
+  expect(answerOf(onlyResponse(peer.messages()))).toBe("host");
+  world.clock.advance(MOST_OF_FRAME_DEADLINE_MS);
+  expect(peer.connection.transport.isDestroyed).toBe(false);
 
-    peer.sendBytes(encoded.value.subarray(FRAME_PREFIX_BYTES, FRAME_PREFIX_BYTES + 1));
-    world.clock.advance(MOST_OF_FRAME_DEADLINE_MS);
-    expect(peer.connection.transport.isDestroyed).toBe(true);
-    await world.server.close();
-  });
+  peer.sendBytes(encoded.value.subarray(FRAME_PREFIX_BYTES, FRAME_PREFIX_BYTES + 1));
+  world.clock.advance(MOST_OF_FRAME_DEADLINE_MS);
+  expect(peer.connection.transport.isDestroyed).toBe(true);
+  await world.server.close();
 });

@@ -31,14 +31,28 @@ async function documentedExample(): Promise<string> {
   return after.slice(opened, after.indexOf(FENCE, opened));
 }
 
-test("the documented check override is a file the daemon takes, and the pipe reads its override", async () => {
-  const text = await documentedExample();
-
-  expect(parseConfiguredProfiles(text).ok).toBe(true);
-  expect(judgeProfiles({ env: {}, file: { path: "/root/harness-profiles.json", text } }).ok).toBe(true);
-  const read = readAgentChecks({ builtIn, profiles: JSON.parse(text) });
+test("doctor judges a file as the daemon does: the documented check override, which the pipe reads, and a patch of part of an executable", async () => {
+  const documented: unknown = JSON.parse(await documentedExample());
+  const read = readAgentChecks({ builtIn, profiles: documented });
   expect(read.problems).toEqual([]);
   expect(antigravityOf(read)?.bounds.givenMs).toBe(DOCUMENTED_GIVEN_MS);
+
+  const partial = { provider: "openclaw", executable: { basename: "my-openclaw" } };
+  const again = { executable: { basename: "my-openclaw" }, wakeText: "go" };
+  for (const [entries, isTaken] of [
+    [documented, true],
+    [[partial], true],
+    [[partial, again], true],
+    [[{ provider: "openclaw", executable: { basename: "" } }], false],
+    [[{ provider: "claude", executable: { basename: "my-claude" } }], false],
+    [[{ provider: "goose", executable: { basename: "goose" } }], false],
+  ] as const) {
+    const text = JSON.stringify(entries);
+    expect(parseConfiguredProfiles(text).ok, text).toBe(isTaken);
+    expect(judgeProfiles({ env: {}, file: { path: "/root/harness-profiles.json", text } }).ok, text).toBe(
+      isTaken,
+    );
+  }
 });
 
 /** The names a file entry may patch a shipped profile by: each one's provider, and its executable's name. */
@@ -54,24 +68,6 @@ function shippedNames(): readonly Readonly<Record<string, string>>[] {
     return [{ provider: profile.provider }, { executable: name }];
   });
 }
-
-test("doctor takes a patch of part of an executable exactly where the daemon does", () => {
-  const partial = { provider: "openclaw", executable: { basename: "my-openclaw" } };
-  const again = { executable: { basename: "my-openclaw" }, wakeText: "go" };
-  for (const [entries, isTaken] of [
-    [[partial], true],
-    [[partial, again], true],
-    [[{ provider: "openclaw", executable: { basename: "" } }], false],
-    [[{ provider: "claude", executable: { basename: "my-claude" } }], false],
-    [[{ provider: "goose", executable: { basename: "goose" } }], false],
-  ] as const) {
-    const text = JSON.stringify(entries);
-    expect(parseConfiguredProfiles(text).ok, text).toBe(isTaken);
-    expect(judgeProfiles({ env: {}, file: { path: "/root/harness-profiles.json", text } }).ok, text).toBe(
-      isTaken,
-    );
-  }
-});
 
 test("the pipe applies a check override only to an entry that the daemon accepts, never to a nameless one", () => {
   const override = { pipeHarnessMap: { harnesses: { antigravity: { check: { bounds: { givenMs: 1 } } } } } };

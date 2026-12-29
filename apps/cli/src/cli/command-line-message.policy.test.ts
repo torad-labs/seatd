@@ -122,14 +122,11 @@ describe("sendMessage's own options", () => {
 });
 
 describe("done's result text", () => {
-  test("only a lone - reads standard input, so a bare done never waits on an open pipe", () => {
+  test("only a lone - reads standard input, and only a -h before every word of the result asks for help", () => {
     expect(commandOf("done", "-")).toMatchObject({ text: { kind: "stdin" } });
     expect(commandOf("done", "all", "green")).toMatchObject({ text: { kind: "words", text: "all green" } });
     expect(reasonOf("done")).toBe("no result text: give the words, - for standard input, or --result-file");
     expect(reasonOf("done", "--work-id", "task-1")).toStartWith("no result text:");
-  });
-
-  test("a -h before any word of the result asks for help; after one, or after --, it is part of the result", () => {
     expect(parse("done", "-h")).toMatchObject({ kind: "help", command: "done" });
     expect(parse("done", "--work-id", "task-1", "-h")).toMatchObject({ kind: "help", command: "done" });
     expect(commandOf("done", "fixed", "-h")).toMatchObject({ text: { kind: "words", text: "fixed -h" } });

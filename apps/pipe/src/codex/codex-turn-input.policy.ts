@@ -11,11 +11,11 @@ import { promptBlocksOf, type SaveAttached } from "../acp/acp-prompt-blocks.poli
 function imageInputOf(entry: JsonRecord): JsonRecord | undefined {
   const source = recordField(entry, "source");
   const mediaType = stringField(source, "media_type");
-  const data = stringField(source, "data");
-  if (stringField(entry, "type") !== "image" || mediaType === undefined || data === undefined) {
+  const base64 = stringField(source, "data");
+  if (stringField(entry, "type") !== "image" || mediaType === undefined || base64 === undefined) {
     return undefined;
   }
-  return { type: "image", url: `data:${mediaType};base64,${data}` };
+  return { type: "image", url: `data:${mediaType};base64,${base64}` };
 }
 
 /** Desktop's message content as Codex's input; `save` keeps an attached file where Codex can read it. */

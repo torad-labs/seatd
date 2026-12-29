@@ -243,9 +243,8 @@ test("feed gap forces abstention and ack failure recovers idempotently without d
   const store = new MemorySignalStore();
   const subscriber = new SignalSubscriber(feed, store, { pageLimit: 2 });
   const address = { run: RUN, subscriber: "counts", revision: 1 };
-  subscriber.register(
-    parseSignalSubscription({ ...address, fields: baseFields, retention: 64, signals: [coverageRule] }),
-  );
+  const coverage = { fields: baseFields, retention: 64, signals: [coverageRule] };
+  subscriber.register(parseSignalSubscription({ ...address, ...coverage }));
   feed.push(receiptDelta(1, 1));
   feed.push(annotationDelta(2, { kind: "stock", fields: { "annotation.fields.present": true } }));
   feed.failAck(new Error("Simulated ack outage"));
@@ -258,48 +257,23 @@ test("feed gap forces abstention and ack failure recovers idempotently without d
   expect(store.acknowledged(address)).toBe(2);
   expect(subscriber.allocations({ ...address, after: 0, limit: 32 }).changes).toHaveLength(2);
 
+  // A store that starts empty reads again from zero, below what its grant already acknowledged.
+  const empty = new MemorySignalStore();
+  const reopened = new SignalSubscriber(feed, empty, { pageLimit: 1 });
+  reopened.register(parseSignalSubscription({ ...address, ...coverage }));
+  expect(await reopened.syncOnce(address)).toMatchObject({ through: 1, acknowledged: 1 });
+  expect(feed.lastAcknowledged).toBe(2);
+
   const gappedAddress = { run: RUN, subscriber: "lagging", revision: 1 };
-  subscriber.register(
-    parseSignalSubscription({ ...gappedAddress, fields: baseFields, retention: 64, signals: [coverageRule] }),
-  );
+  subscriber.register(parseSignalSubscription({ ...gappedAddress, ...coverage }));
   feed.push(annotationDelta(CURSOR_THREE, { kind: "assignment", fields: recipientFields }));
+  await reopened.catchUp(address);
+  expect(empty.acknowledged(address)).toBe(CURSOR_THREE);
+  expect(feed.lastAcknowledged).toBe(CURSOR_THREE);
   feed.setRetention(1);
   const synced = await subscriber.catchUp(gappedAddress);
   expect(synced.hasGap).toBe(true);
   const gappedPage = subscriber.allocations({ ...gappedAddress, after: 0, limit: 32 });
   expect(gappedPage.isReady).toBe(false);
   expect(gappedPage.gaps).toContainEqual({ reason: "feed-gap", from: 1, through: 2 });
-});
-
-test("a fresh store catches up from zero below the position its grant already acknowledged", async () => {
-  const feed = new InMemoryTapFeed();
-  const address = { run: RUN, subscriber: "counts", revision: 1 };
-  const grant = parseSignalSubscription({
-    ...address,
-    fields: baseFields,
-    retention: 64,
-    signals: [coverageRule],
-  });
-  feed.push(receiptDelta(1, 1));
-  feed.push(annotationDelta(2, { kind: "assignment", fields: recipientFields }));
-  feed.push(annotationDelta(CURSOR_THREE, { kind: "stock", fields: { "annotation.fields.present": true } }));
-  const former = new SignalSubscriber(feed, new MemorySignalStore());
-  former.register(grant);
-  await former.catchUp(address);
-
-  const store = new MemorySignalStore();
-  const reopened = new SignalSubscriber(feed, store, { pageLimit: 1 });
-  reopened.register(grant);
-  expect(await reopened.syncOnce(address)).toMatchObject({ through: 1, acknowledged: 1 });
-  expect(feed.lastAcknowledged).toBe(CURSOR_THREE);
-  feed.push(
-    annotationDelta(CURSOR_FOUR, {
-      kind: "stock",
-      version: 2,
-      fields: { "annotation.fields.present": true },
-    }),
-  );
-  await reopened.catchUp(address);
-  expect(store.acknowledged(address)).toBe(CURSOR_FOUR);
-  expect(feed.lastAcknowledged).toBe(CURSOR_FOUR);
 });

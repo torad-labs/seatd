@@ -1,12 +1,10 @@
 import type { JsonObject } from "@seatd/protocol/json-value.types";
 import type { AdapterCatalog, AdapterFact, Fields } from "@seatd/protocol/pipe-interfaces.types";
 import {
-  addTurnUsage,
   boundText,
   mapTurnOutcome,
   parseStructuredResult,
   nonEmptyString as stringValue,
-  tokenPartsOf,
 } from "./agent-turn.policy.ts";
 import type {
   AgentTurnApplicationPayload,
@@ -18,6 +16,7 @@ import type {
   AgentTurnToolPayload,
   AgentTurnUsage,
 } from "./agent-turn.types.ts";
+import { addTurnUsage, turnUsageOf } from "./agent-turn-usage.policy.ts";
 import type { Evidence } from "./pipe-evidence.service.ts";
 
 interface PendingPrompt {
@@ -145,22 +144,19 @@ class AgentTurnTranslator {
       this.provenance = { ...this.provenance, model };
     }
     const { activeTurn } = this;
+    const used = turnUsageOf(payload);
     if (
       activeTurn === undefined ||
-      !parents.some((parent) => activeTurn.bounds.has(parent)) ||
-      payload.measurement !== "tokens" ||
-      typeof payload.quantity !== "number"
+      used === undefined ||
+      !parents.some((parent) => activeTurn.bounds.has(parent))
     ) {
       return;
     }
-    const parts = tokenPartsOf(payload.parts);
-    activeTurn.usage = addTurnUsage(activeTurn.usage, {
-      quantity: payload.quantity,
-      unit: "tokens",
-      measurement: "tokens",
-      ...(model !== undefined && { model }),
-      ...(parts !== undefined && { parts }),
-    });
+    if (activeTurn.usage === undefined) {
+      activeTurn.usage = used;
+    } else {
+      activeTurn.usage = addTurnUsage(activeTurn.usage, used);
+    }
   }
 
   private onTurnOpened(evidence: Evidence, { id, payload }: AdapterFact): AdapterFact[] {

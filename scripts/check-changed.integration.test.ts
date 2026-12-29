@@ -4,9 +4,9 @@ import {
   changedFiles,
   digestsOf,
   haveTestsPassed,
-  isGatedElsewhere,
   passedFiles,
   staticCommands,
+  testsHere,
   testsOf,
 } from "./check-changed.ts";
 import { commitOnMain } from "./lint-scope/_lint-scope-tree.ts";
@@ -72,36 +72,30 @@ test("a test that passed is owed again only when it or its own source changes", 
   });
 });
 
-const ofBun = 'import { test } from "bun:test";';
-const ofMac = 'import { describe, test } from "../_darwin-tests.ts";';
-const macBlock = 'testsOn("darwin", () => {\n  test("a", run);\n});';
-
-test.each([
-  [true, [ofBun, macBlock]],
-  [true, [ofBun, "setDefaultTimeout(1);", macBlock, macBlock]],
-  [true, [ofMac, 'describe("a", () => {\n  test("b", run);\n});']],
-  [false, [ofBun, macBlock, 'test("b", run);']],
-  [false, [ofBun, macBlock, 'test.each([1])("b", run);']],
-  [false, [ofBun, macBlock, 'testsOn("linux", () => {\n  test("b", run);\n});']],
-  [false, [ofBun, macBlock, "leaseContract(open);"]],
-  [false, [ofMac, "leaseContract(open);"]],
-  [false, [ofBun, 'import { expect } from "../_darwin-tests.ts";', 'test("b", run);']],
-  [false, [ofBun]],
-])("a test file is left to a Mac: %p, %j", (isLeft, lines) => {
-  expect(isGatedElsewhere(lines.join("\n"), "linux")).toBe(isLeft);
-});
-
-test("a change that owes only the other platform's tests passes here, each time it is checked", async () => {
-  const onMac = "packages/a/src/mac.test.ts";
-  const onLinux = "packages/a/src/linux.test.ts";
-  const other = [onMac, onLinux].filter((path) => path.includes("mac") === (process.platform === "linux"));
-  const files = {
-    [onMac]: `${ofBun}\n${macBlock}`,
-    [onLinux]: `${ofBun}\n${macBlock.replace("darwin", "linux")}`,
+test("a change that owes only the other platform's tests passes, and a test of this one is never left out", async () => {
+  const [other = ""] = ["linux", "darwin"].filter((name) => name !== process.platform);
+  const ofBun = 'import { test } from "bun:test";';
+  const ofTheOther = `import { describe, test } from "../_${other}-tests.ts";`;
+  const block = `testsOn("${other}", () => {\n  test("a", run);\n});`;
+  const theirs = {
+    "block.test.ts": [ofBun, block],
+    "blocks.test.ts": [ofBun, "beforeAll(open);", block, block],
+    "whole.test.ts": [ofTheOther, 'describe("a", () => {\n  test("b", run);\n});'],
   };
-  await withTree(files, async (root) => {
-    expect(await haveTestsPassed(root, other)).toBe(true);
-    expect(await haveTestsPassed(root, other)).toBe(true);
+  const ours = {
+    "plain.test.ts": [ofBun],
+    "beside.test.ts": [ofBun, block, 'test("b", run);'],
+    "each.test.ts": [ofBun, block, 'test.each([1])("b", run);'],
+    "both.test.ts": [ofBun, block, block.replace(other, process.platform)],
+    "contract.test.ts": [ofBun, block, "leaseContract(open);"],
+    "whole-contract.test.ts": [ofTheOther, "leaseContract(open);"],
+    "expects.test.ts": [ofBun, `import { expect } from "../_${other}-tests.ts";`, 'test("b", run);'],
+  };
+  const files = Object.entries({ ...theirs, ...ours }).map(([path, lines]) => [path, lines.join("\n")]);
+  await withTree(Object.fromEntries(files), async (root) => {
+    expect(await testsHere(root, [...Object.keys(theirs), ...Object.keys(ours)])).toEqual(Object.keys(ours));
+    expect(await haveTestsPassed(root, Object.keys(theirs))).toBe(true);
+    expect(await haveTestsPassed(root, Object.keys(theirs))).toBe(true);
   });
 });
 

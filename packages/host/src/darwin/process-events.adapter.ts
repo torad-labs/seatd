@@ -26,7 +26,7 @@ class KqueueListener implements ProcessEvents {
 
   constructor(queue: number, facts: ProcessFacts) {
     this.#queue = queue;
-    this.#followers = new ProcessFollowers(facts, { workDirOf, ask: (pid) => this.#ask(pid) });
+    this.#followers = new ProcessFollowers(facts, { workDirOf, ask: (pid: number): void => this.#ask(pid) });
     this.#timer = setInterval(() => this.#read(), READ_MS);
     this.#timer.unref();
   }

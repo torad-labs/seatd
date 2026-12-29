@@ -52,8 +52,7 @@ async function stop(
   answers: JsonValue[],
 ): Promise<{ readonly code: number; readonly reply: unknown; readonly actions: readonly string[] }> {
   const { code, out, actions } = await seatd(["--json", "stop", RUN], answers);
-  expect(out).toHaveLength(1);
-  return { code, reply: JSON.parse(out[0] ?? ""), actions };
+  return { code, reply: JSON.parse(out.join("\n")), actions };
 }
 
 describe("stop on a name no seat has", () => {

@@ -21,7 +21,7 @@ const DEL_CODE = 0x7f;
 const CSI_8BIT_CODE = 0x9b;
 const PASTE_END_PARAM = "201";
 /** An open sequence whose first parameter is `201` and complete, so only its final byte is left to see. */
-const PARAM_ENDED = PASTE_END_PARAM.length + 1;
+const PARAM_ENDED: number = PASTE_END_PARAM.length + 1;
 
 function isIgnoredInEscapeOrCsi(code: number): boolean {
   if (code >= DEL_CODE) {
@@ -31,40 +31,33 @@ function isIgnoredInEscapeOrCsi(code: number): boolean {
 }
 
 /**
- * Where `code` takes an open CSI sequence that has read `matched` digits of the paste end's parameter, leading zeros
- * aside; undefined once it can no longer be that marker.
+ * Where `code` takes the open CSI sequences, each by how many digits of the paste end's parameter it has read, leading
+ * zeros aside. One that can no longer be that marker is left out.
  */
-function advanced(matched: number, code: number): number | undefined {
-  if (code < CSI_BODY_MIN || code > CSI_BODY_MAX) {
-    return undefined;
+function advancedAll(open: Set<number>, code: number): Set<number> {
+  if (open.size === 0) {
+    return open;
   }
-  if (matched === PARAM_ENDED) {
-    return PARAM_ENDED;
-  }
-  if (code < DIGIT_ZERO || code > DIGIT_NINE) {
-    if (matched === PASTE_END_PARAM.length) {
-      return PARAM_ENDED;
-    }
-    return undefined;
-  }
-  if (code === PASTE_END_PARAM.charCodeAt(matched)) {
-    return matched + 1;
-  }
-  if (matched === 0 && code === DIGIT_ZERO) {
-    return 0;
-  }
-  return undefined;
-}
-
-function advancedAll(open: ReadonlySet<number>, code: number): Set<number> {
   const next = new Set<number>();
+  if (code < CSI_BODY_MIN || code > CSI_BODY_MAX) {
+    return next;
+  }
+  const isDigit = code >= DIGIT_ZERO && code <= DIGIT_NINE;
   for (const matched of open) {
-    const now = advanced(matched, code);
-    if (now !== undefined) {
-      next.add(now);
+    if (matched === PARAM_ENDED || (matched === PASTE_END_PARAM.length && !isDigit)) {
+      next.add(PARAM_ENDED);
+    } else if (code === PASTE_END_PARAM.charCodeAt(matched)) {
+      next.add(matched + 1);
+    } else if (matched === 0 && code === DIGIT_ZERO) {
+      next.add(0);
     }
   }
   return next;
+}
+
+/** Whether `code` ends one of the open sequences as the paste end's marker. */
+function isEnding(open: ReadonlySet<number>, code: number): boolean {
+  return code === TILDE_CODE && (open.has(PASTE_END_PARAM.length) || open.has(PARAM_ENDED));
 }
 
 /**
@@ -80,12 +73,10 @@ function hasPasteEndMarker(text: string): boolean {
     if (code === CSI_8BIT_CODE) {
       open.add(0);
     } else if (!isIgnoredInEscapeOrCsi(code)) {
-      if (code === TILDE_CODE && (open.has(PASTE_END_PARAM.length) || open.has(PARAM_ENDED))) {
+      if (isEnding(open, code)) {
         return true;
       }
-      if (open.size > 0) {
-        open = advancedAll(open, code);
-      }
+      open = advancedAll(open, code);
       if (isEscaped && code === LEFT_BRACKET) {
         open.add(0);
       }

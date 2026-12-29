@@ -18,7 +18,13 @@ const UTF8_CONTINUATION_MAX = 0xbf;
 const MAX_UTF8_CHAR_BYTES = 4;
 
 /** `ignoreBOM` keeps a leading byte order mark in the text, as every byte written must be. */
-const utf8StrictDecoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+const utf8StrictDecoder = new TextDecoder(
+  "utf-8",
+  Object.fromEntries([
+    ["fatal", true],
+    ["ignoreBOM", true],
+  ]),
+);
 const utf8Encoder = new TextEncoder();
 
 interface PipeLineFramerOptions {

@@ -1,21 +1,14 @@
-import type { ClientFailure } from "@seatd/client/client-failure";
-import type { SeatdClient } from "@seatd/client/seatd-client";
-import type { WorkingFolder } from "@seatd/client/working-folder";
-import type { TtyPort } from "../adapters/tty/tty.adapter.ts";
-import type { CliEnvironment, Output } from "../cli/cli-environment.types.ts";
+import type { Output } from "../cli/cli-environment.types.ts";
 import { isClosedIoError } from "../cli/closed-io.policy.ts";
-import { connectToDaemon } from "../cli/fleet-connection.adapter.ts";
-import type { TopCommand } from "../cli/top-command.policy.ts";
 import { runAttach } from "../commands/attach.handler.ts";
 import { detailOf } from "../session/attach-end.policy.ts";
-import type { Look } from "../style/look.policy.ts";
 import { toned } from "../style/paint.policy.ts";
 import type { Line } from "../style/rich-line.types.ts";
-import type { TopFrame, TopView } from "./top-frame.types.ts";
+import type { TopView } from "./top-frame.types.ts";
 import { keysOf } from "./top-keys.policy.ts";
-import { readTop } from "./top-reading.service.ts";
-import { NO_SAMPLES, sampled } from "./top-samples.policy.ts";
-import type { TopScreen } from "./top-screen.service.ts";
+import type { Live, TopRun } from "./top-live.types.ts";
+import { readStatus, refresh } from "./top-refresh.service.ts";
+import { NO_SAMPLES } from "./top-samples.policy.ts";
 import { initialState, pressed, type TopAction } from "./top-state.policy.ts";
 import { shownSeats, topBlock } from "./top-view.policy.ts";
 
@@ -26,38 +19,9 @@ import { shownSeats, topBlock } from "./top-view.policy.ts";
  * writes to a seat: the only verbs it sends read.
  */
 
-/** The most readings a sparkline keeps. */
-const MOST_SAMPLES = 200;
-const MS_PER_SECOND = 1000;
 const READ_ONLY = { isRawTransport: false, isSafeRender: false, isReadOnly: true } as const;
 /** The view's exit when its terminal refuses a drawing: what an attach whose terminal went away exits with. */
 const EXIT_SCREEN_FAILED = 1;
-
-interface TopRun {
-  readonly command: TopCommand;
-  readonly environment: CliEnvironment;
-  readonly rootFlag: string | undefined;
-  /** The terminal's look; the view keeps its width at the terminal's own. */
-  readonly look: Look;
-  readonly tty: TtyPort;
-  readonly screen: TopScreen;
-}
-
-/** What changes while the view runs. */
-interface Live {
-  view: TopView;
-  client: SeatdClient | undefined;
-  places: Map<string, WorkingFolder>;
-  lost: string | undefined;
-  said: string | undefined;
-  timer: ReturnType<typeof setTimeout> | undefined;
-  /** A tick is under way, which arms the next one when it ends. */
-  isTicking: boolean;
-  isAttached: boolean;
-  isEnded: boolean;
-  removers: (() => void)[];
-  end(exitCode: number): void;
-}
 
 function noticeOf(live: Live): Line | undefined {
   if (live.lost !== undefined) {
@@ -87,72 +51,6 @@ function draw(run: TopRun, live: Live): void {
   }
 }
 
-function everyText(run: TopRun): string {
-  return `${run.command.intervalMs / MS_PER_SECOND}s`;
-}
-
-/** Drops a connection that failed, so the next reading connects again; a refusal leaves it be. */
-function lostWith(run: TopRun, live: Live, failure: ClientFailure): void {
-  live.lost = `lost the daemon: ${failure.reason}; reconnecting every ${everyText(run)}`;
-  if (failure.kind !== "refused") {
-    live.client?.close();
-    live.client = undefined;
-  }
-}
-
-async function clientOf(run: TopRun, live: Live): Promise<SeatdClient | undefined> {
-  if (live.client !== undefined) {
-    return live.client;
-  }
-  const connected = await connectToDaemon({ env: run.environment.env, rootFlag: run.rootFlag });
-  if (!connected.ok) {
-    live.lost = `the daemon is not answering: ${connected.error.reason}; trying again every ${everyText(run)}`;
-    return undefined;
-  }
-  live.client = connected.value;
-  return live.client;
-}
-
-/**
- * The status of the seat whose panel is open, read again so the panel shows it as it is now, a refusal included. A
- * connection that failed leaves the panel be: the next reading says so and connects again.
- */
-async function readStatus(live: Live, client: SeatdClient): Promise<void> {
-  const { mode } = live.view.state;
-  if (mode.kind !== "status") {
-    return;
-  }
-  const { seat } = mode;
-  const read = await client.status(seat);
-  const { mode: open } = live.view.state;
-  if (open.kind !== "status" || open.seat !== seat) {
-    return;
-  }
-  if (read.ok || read.error.kind === "refused") {
-    live.view = { ...live.view, status: { seat, read } };
-  }
-}
-
-function took(live: Live, frame: TopFrame): void {
-  const samples = sampled(live.view.samples, { at: frame.at, usage: frame.usageReply, most: MOST_SAMPLES });
-  live.view = { ...live.view, frame, samples };
-  live.lost = undefined;
-}
-
-async function refresh(run: TopRun, live: Live): Promise<void> {
-  const client = await clientOf(run, live);
-  if (client === undefined) {
-    return;
-  }
-  const read = await readTop(client, { places: live.places, home: run.environment.env.HOME, now: Date.now });
-  if (!read.ok) {
-    lostWith(run, live, read.error);
-    return;
-  }
-  took(live, read.value);
-  await readStatus(live, client);
-}
-
 function failView(run: TopRun, live: Live, error: unknown): void {
   if (isClosedIoError(error)) {
     live.end(EXIT_SCREEN_FAILED);
@@ -175,19 +73,24 @@ function armTimer(run: TopRun, live: Live): void {
   }
 }
 
-/** Reads and draws, then arms the next tick. One still under way does that itself, so no second loop starts. */
+/** Reads and draws, then arms the next tick. */
+async function tick(run: TopRun, live: Live): Promise<void> {
+  live.isTicking = true;
+  try {
+    await refresh(run, live);
+    draw(run, live);
+  } finally {
+    live.isTicking = false;
+    armTimer(run, live);
+  }
+}
+
+/** Ticks now, unless a tick is under way: that one arms the next itself, so no second loop starts. */
 function runTick(run: TopRun, live: Live): void {
   if (live.isEnded || live.isAttached || live.isTicking) {
     return;
   }
-  live.isTicking = true;
-  void refresh(run, live)
-    .then((): void => draw(run, live))
-    .catch((error: unknown): void => failView(run, live, error))
-    .finally((): void => {
-      live.isTicking = false;
-      armTimer(run, live);
-    });
+  void tick(run, live).catch((error: unknown): void => failView(run, live, error));
 }
 
 /** The lines an attach prints, kept for the view to show, the last one said. */
@@ -315,5 +218,4 @@ async function runTopView(run: TopRun): Promise<number> {
   return code;
 }
 
-export type { TopRun };
 export { runTopView };

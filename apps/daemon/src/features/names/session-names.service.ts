@@ -30,7 +30,11 @@ interface WatchState {
 async function followSession(state: WatchState, seat: SeatName): Promise<void> {
   const { sessions, renaming, logger } = state.deps;
   sessions.nameNewSession(seat);
-  const person = sessions.personNameOf(seat);
+  const read = sessions.personNameOf(seat);
+  if (read === undefined) {
+    return;
+  }
+  const { person } = read;
   if (person === undefined) {
     // The session's newest name is no person's now, so a name the person gives it next is a change, the last one too.
     state.lastSeen.delete(seat);

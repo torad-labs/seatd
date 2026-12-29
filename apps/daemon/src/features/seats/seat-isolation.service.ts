@@ -43,8 +43,11 @@ function createIsolation(deps: IsolationDeps): SeatIsolation {
   return {
     plan: (seat: SeatName, args: IsolatedLaunch): ReturnType<SeatIsolation["plan"]> =>
       plan(state, { seat, args }),
-    reserve: (seat: SeatName, identity: IsolationIdentity, outputLog: AbsolutePath | undefined): void =>
-      reserve(state, { seat, identity, outputLog }),
+    reserve: (
+      seat: SeatName,
+      identity: IsolationIdentity,
+      options: { readonly outputLog: AbsolutePath | undefined },
+    ): void => reserve(state, { seat, identity, outputLog: options.outputLog }),
     outputLogOf: (id: string): AbsolutePath | undefined => state.get(id).outputLog,
     provision: (identity: IsolationIdentity): Promise<void> => provision(state, identity),
     program: (identity: IsolationIdentity, scope: ScopeName | undefined): LaunchProgram | undefined =>

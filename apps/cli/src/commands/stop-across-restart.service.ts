@@ -101,12 +101,12 @@ async function sentWithin(
   if (raced.kind === "timedOut") {
     return outOfTime(input.seat, "afterSend");
   }
-  const { outcome, wasSent } = raced.value;
+  const { outcome, isSent } = raced.value;
   if (!outcome.ok && isPassingStopFailure(outcome.error)) {
     return {
       kind: "passing",
       failure: failureOf(outcome.error),
-      isReplyLost: wasSent && isReplyLost(outcome.error),
+      isReplyLost: isSent && isReplyLost(outcome.error),
     };
   }
   return { kind: "ended", end: { kind: "answered", outcome } };
@@ -233,7 +233,7 @@ export type StopEnd =
 export interface StopAnswer {
   readonly outcome: Result<KillResult, ClientFailure>;
   /** False for a failure that came before the stop was sent, so nothing was stopped. */
-  readonly wasSent: boolean;
+  readonly isSent: boolean;
 }
 
 export interface StopAcrossRestartInput {

@@ -7,7 +7,8 @@ import { runChecks } from "../commands/diagnostics-checks.service.ts";
 import { doctorBlock } from "../views/setup-view.policy.ts";
 import { doneBlock, doneWire, type UnitResult, type UpgradeDone } from "../views/upgrade-view.policy.ts";
 import type { DatabaseNow } from "./database-guard.policy.ts";
-import { rollbackAdvice, upgradeRefusal } from "./release-install.service.ts";
+import { rollbackAdvice } from "./database-refusal.service.ts";
+import { upgradeRefusal } from "./release-install.service.ts";
 import { restartDaemonUnits, type UnitResult as UnitOutcome } from "./unit-restarts.service.ts";
 
 /*

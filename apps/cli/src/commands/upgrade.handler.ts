@@ -11,7 +11,7 @@ import { JOURNAL_FILE } from "../adapters/host-files/swap-steps.adapter.ts";
 import { CLI_VERSION } from "../cli/cli-version.ts";
 import type { CliFailure } from "../cli/exit-codes.policy.ts";
 import { type ReportContext, reportFailure, reportSuccess } from "../cli/report.service.ts";
-import type { UpgradeCommand } from "../cli/upgrade-command.policy.ts";
+import type { UpgradeCommand, UpgradeMode } from "../cli/upgrade-command.policy.ts";
 import {
   databasesOf,
   type Installed,
@@ -41,6 +41,7 @@ import {
   type PlatformMove,
   recoveredBlock,
   recoveredWire,
+  type UpgradeDone,
   unchangedBlock,
 } from "../views/upgrade-view.policy.ts";
 
@@ -171,6 +172,14 @@ async function replaceBuild(input: {
   }
 }
 
+/** What a change under `mode` is reported as, once it is done. */
+function doneKindOf(mode: UpgradeMode): UpgradeDone["kind"] {
+  if (mode.kind === "rollback") {
+    return "rolledBack";
+  }
+  return "upgraded";
+}
+
 /** Under the lock: settle what an earlier run left, or else move the install and report it. */
 async function changeLocked(
   command: UpgradeCommand,
@@ -213,15 +222,11 @@ async function changeLocked(
   if (!changed.ok) {
     return reportFailure(report, { failure: changed.error });
   }
-  let kind: "upgraded" | "rolledBack" = "upgraded";
-  if (mode.kind === "rollback") {
-    kind = "rolledBack";
-  }
   const { builtPlatform } = installed;
   using databases = databasesOf(installed, { rootFlag, env });
   return await finishChange(
     {
-      kind,
+      kind: doneKindOf(mode),
       from: CLI_VERSION,
       to: changed.value.to,
       folder,

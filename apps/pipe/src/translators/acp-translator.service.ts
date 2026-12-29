@@ -23,10 +23,10 @@ import {
   type OpenTurn,
   type PendingPrompt,
 } from "./acp-translator-answers.service.ts";
+import { heldInterruptOf } from "./acp-translator-cancel.service.ts";
 import {
   type AcpClientHost,
   handleAcpClientRecord,
-  heldInterruptOf,
   type OpenAcpPrompt,
   type PendingAcpConfig,
   sessionFrames,

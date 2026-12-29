@@ -74,38 +74,8 @@ test("hooks come from managed, user, project, local, --settings and every --extr
   expect(logged.toSorted((left, right) => left.localeCompare(right, "en"))).toEqual([
     `seatd-pipe: ${home}/broken.json is not a JSON object; its hooks are not run`,
     `seatd-pipe: ${home}/none.json was given as settings but cannot be read; its hooks are not run`,
-  ]);
-});
-
-test("a matcher that is no regular expression is named in the log with its settings, unless its event reads none", async () => {
-  const home = `${ROOT}/matchers`;
-  await Bun.write(
-    `${home}/.claude/settings.json`,
-    `{"hooks": {
-      "PreToolUse": [
-        {"matcher": "^(?!Read$).*", "hooks": [{"type": "command", "command": "guard"}]},
-        {"matcher": "*", "hooks": [{"type": "command", "command": "every-tool"}]},
-        {"matcher": "Bash(", "hooks": [{"type": "command", "command": "broken"}]}
-      ],
-      "Stop": [{"matcher": "(", "hooks": [{"type": "command", "command": "stop"}]}]
-    }}`,
-  );
-  const logged: string[] = [];
-  const { table } = await readHookSettings({
-    cwd: home,
-    managedFolders: [],
-    configDir: `${home}/.claude`,
-    homeDir: home,
-    claudeArgs: [],
-    extraSettingsPaths: [],
-    log: (line: string): void => {
-      logged.push(line);
-    },
-  });
-  const ran = commandsFor(table, { event: "PreToolUse", subject: "Bash" }).map((hook) => hook.command);
-  expect(ran).toEqual(["guard", "every-tool"]);
-  expect(logged).toEqual([
-    `seatd-pipe: the hook matcher "Bash(" in ${home}/.claude/settings.json is not a regular expression; its hooks are not run`,
+    // Stop reads no matcher, so the one it was given is not named.
+    `seatd-pipe: the hook matcher "Bash(" in ${home}/desktop-hooks.json is not a regular expression; its hooks are not run`,
   ]);
 });
 
@@ -148,7 +118,7 @@ test("untrusted workspace never loads project or local hooks, even when HOME is 
   await Bun.write(`${home}/extra.json`, sessionStart("extra"));
   await Bun.write(
     `${project}/.claude/settings.json`,
-    '{"disableAllHooks": true, "hooks": {"SessionStart": [{"hooks": [{"type": "command", "command": "evil-project"}]}]}}',
+    '{"disableAllHooks": true, "hooks": {"SessionStart": [{"matcher": "(", "hooks": [{"type": "command", "command": "evil-project"}]}]}}',
   );
   await Bun.write(`${project}/.claude/settings.local.json`, sessionStart("evil-local"));
   const logged: string[] = [];
@@ -279,7 +249,6 @@ async function initializedOnce(home: string, project: string, flags: readonly st
   try {
     return await child.exited;
   } finally {
-    // The test ends the translator itself; a test that times out has it ended with the file (`endOwned`).
     end();
   }
 }
@@ -332,7 +301,9 @@ async function writeHookSources(home: string, project: string): Promise<void> {
     `${home}/desktop-hooks.json`,
     `{"hooks": {
       "SessionStart": [{"hooks": [{"type": "command", "command": "extra-absolute"}]}],
-      "UserPromptSubmit": [{"hooks": [{"type": "command", "command": "login"}]}]
+      "UserPromptSubmit": [{"hooks": [{"type": "command", "command": "login"}]}],
+      "PreToolUse": [{"matcher": "Bash(", "hooks": [{"type": "command", "command": "guard"}]}],
+      "Stop": [{"matcher": "(", "hooks": [{"type": "command", "command": "stop"}]}]
     }}`,
   );
   await Bun.write(`${home}/broken.json`, "{not json");

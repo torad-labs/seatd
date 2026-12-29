@@ -43,6 +43,11 @@ const DONE = update({
 });
 const CONTEXT = 12;
 const USAGE = update({ sessionUpdate: "usage_update", used: CONTEXT, size: 100 });
+const TOLD_TOOL = { call: "job", tool: "execute", title: "List the files", input: { command: "ls" } };
+const REPLIED = { opener: "opener", status: "succeeded", reply: "the reply", unconfirmed: [] };
+const COUNTED = { measurement: "context", unit: "tokens", mode: "snapshot", provenance: "usage_update" };
+const ALLOWED = line({ id: 1, result: { outcome: { outcome: "selected", optionId: "yes" } } });
+const CANCELLED = line({ id: 1, result: { outcome: { outcome: "cancelled" } } });
 async function opened(): Promise<Scene> {
   const scene = new Scene(createAcpAdapter(OPTIONS));
   if (methodOf(await scene.start()) !== "initialize") {
@@ -54,53 +59,49 @@ async function opened(): Promise<Scene> {
   await scene.read(result(2, { sessionId: SESSION }));
   return scene;
 }
-test("after draining queued work a stop belongs only to the new turn, not a replayed reply", async () => {
+test("after draining queued work a stop belongs only to the new turn and answers what it asked, not a replayed reply", async () => {
   const scene = await opened();
   expect(methodOf(await scene.act("input", { text: "brief" }, "opener"))).toBe("session/prompt");
   await scene.read(chunk("first I look"), TOOL, DONE, chunk("the "), chunk("reply"), USAGE, ASK);
-  expect(last(scene.facts, "toolStarted")).toEqual({
-    call: "job",
-    tool: "execute",
-    title: "List the files",
-    turn: scene.turn,
-    input: { command: "ls" },
-  });
+  expect(last(scene.facts, "toolStarted")).toEqual({ ...TOLD_TOOL, turn: scene.turn });
   expect(last(scene.facts, "toolEnded")).toEqual({ call: "job", result: "ok", output: "a b" });
   expect((await scene.act("input", { text: "queued" }, "next")).input).toEqual([]);
   expect((await scene.act("drain", { barrier: "transport" })).outcome).toBe("refused");
-  expect((await scene.answer()).input).toEqual([
-    line({ id: 1, result: { outcome: { outcome: "selected", optionId: "yes" } } }),
-  ]);
+  expect((await scene.answer()).input).toEqual([ALLOWED]);
   await scene.read(QUESTION);
   expect((await scene.act("question", { ...scene.prompt, answers: { key: "ok" } })).input).toEqual([
     line({ id: 2, result: { action: "accept", content: { key: "ok" } } }),
   ]);
   const next = await scene.read(result(START, END));
   expect(methodOf(next)).toBe("session/prompt");
-  expect(last(scene.facts, "turnEnded")).toMatchObject({
-    opener: "opener",
-    status: "succeeded",
-    reply: "the reply",
-    unconfirmed: [],
-  });
-  expect(last(scene.facts, "usage")).toMatchObject({
-    measurement: "context",
-    unit: "tokens",
-    mode: "snapshot",
-    provenance: "usage_update",
-  });
+  expect(last(scene.facts, "turnEnded")).toMatchObject(REPLIED);
+  expect(last(scene.facts, "usage")).toMatchObject(COUNTED);
   await scene.read(chunk("ok"), result(STEER, END));
   expect((await scene.act("drain", { barrier: "settlement" })).outcome).toBe("accepted");
   await scene.act("input", { text: "stop this" });
   expect((await scene.read(result(STEER, END))).facts).toEqual([]);
   await scene.read(TOOL, ASK);
-  await scene.answer();
-  const stop = await scene.act("interrupt", { turn: scene.turn });
-  expect(methodOf(stop)).toBe("session/cancel");
+  const open = scene.prompt;
+  await scene.read(QUESTION);
+  const question = scene.prompt;
+  expect((await scene.act("interrupt", { turn: scene.turn })).input).toEqual([
+    line({ method: "session/cancel", params: { sessionId: SESSION } }),
+    CANCELLED,
+    line({ id: 2, result: { action: "cancel" } }),
+  ]);
+  await scene.refuse("permission", { ...open, decision: "allow" });
+  await scene.refuse("question", { ...question, answers: {} });
+  expect((await scene.act("interrupt", { turn: scene.turn })).input).toEqual([]);
+  // The agent asked this before it read the stop.
+  expect((await scene.read(ASK)).input).toEqual([CANCELLED]);
   await scene.read(USAGE, result(SECOND, { stopReason: "cancelled" }));
   expect(last(scene.facts, "interruptAcknowledged").turn).toBe(scene.turn);
   expect(last(scene.facts, "toolEnded").result).toBe("lost");
   expect(last(scene.facts, "turnEnded").status).toBe("interrupted");
+  await scene.act("input", { text: "go on" });
+  expect((await scene.read(ASK)).input).toEqual([]);
+  await scene.answer();
+  await scene.read(result(SECOND + 1, END));
   expect((await scene.act("drain", { barrier: "settlement" })).outcome).toBe("accepted");
   expect((await scene.act("drain", { barrier: "handover" })).outcome).toBe("refused");
   scene.exit();
@@ -115,61 +116,31 @@ test("the modes an ACP agent offers are told with its session", async () => {
   await scene.read(result(2, { sessionId: SESSION, modes }));
   expect(last(scene.facts, "session")).toEqual({ status: "ready", session: SESSION, modes });
 });
-test("a question an ACP agent asks can be declined without answers, and then nobody answered it", async () => {
-  const scene = await opened();
-  await scene.act("input", { text: "work" });
-  await scene.read(QUESTION);
-  await scene.refuse("question", scene.prompt);
-  expect((await scene.act("question", { ...scene.prompt, decision: "deny" })).input).toEqual([
-    line({ id: 2, result: { action: "decline" } }),
-  ]);
-  expect(last(scene.facts, "promptSettled")).toEqual({
-    native: "2",
-    call: "question",
-    kind: "question",
-    prompt: scene.prompt.prompt,
-    outcome: "withdrawn",
-  });
-});
-
-test("a question of the session, of no tool call, is shown and its answer reaches the agent", async () => {
-  const scene = await opened();
-  await scene.act("input", { text: "work" });
+test("a question an ACP agent asks, of a tool call or of none, can be answered, or declined without answers", async () => {
   const params = { sessionId: SESSION, mode: "form", message: "Which one?", requestedSchema: {} };
-  await scene.read(line({ id: 2, method: "elicitation/create", params }));
-  expect(scene.prompt).toMatchObject({ native: "2", kind: "question", title: "Which one?" });
-  expect((await scene.act("question", { ...scene.prompt, answers: { key: "ok" } })).input).toEqual([
-    line({ id: 2, result: { action: "accept", content: { key: "ok" } } }),
-  ]);
-});
-
-test("a stop answers each open request as cancelled, once, and so one the agent sent before it read the stop", async () => {
-  const scene = await opened();
-  await scene.act("input", { text: "work" });
-  await scene.read(ASK);
-  const permission = scene.prompt;
-  await scene.read(QUESTION);
-  const question = scene.prompt;
-  const stop = await scene.act("interrupt", { turn: scene.turn });
-  expect(stop.input).toEqual([
-    line({ method: "session/cancel", params: { sessionId: SESSION } }),
-    line({ id: 1, result: { outcome: { outcome: "cancelled" } } }),
-    line({ id: 2, result: { action: "cancel" } }),
-  ]);
-  expect(stop.facts.map(({ name, payload }) => [name, payload.native, payload.outcome])).toEqual([
-    ["promptSettled", "1", "withdrawn"],
-    ["promptSettled", "2", "withdrawn"],
-  ]);
-  await scene.refuse("permission", { ...permission, decision: "allow" });
-  await scene.refuse("question", { ...question, answers: {} });
-  expect((await scene.act("interrupt", { turn: scene.turn })).input).toEqual([]);
-  expect((await scene.read(ASK.replace('"id":1', '"id":9'))).input).toEqual([
-    line({ id: 9, result: { outcome: { outcome: "cancelled" } } }),
-  ]);
-  await scene.read(result(START, { stopReason: "cancelled" }));
-  expect(last(scene.facts, "turnEnded").status).toBe("interrupted");
-  await scene.act("input", { text: "next" });
-  expect((await scene.read(ASK)).input).toEqual([]);
+  for (const asked of [params, { ...params, toolCallId: "question" }]) {
+    const scene = await opened();
+    await scene.act("input", { text: "work" });
+    const question = line({ id: 2, method: "elicitation/create", params: asked });
+    await scene.read(question);
+    expect(scene.prompt).toMatchObject({ native: "2", kind: "question", title: "Which one?" });
+    expect((await scene.act("question", { ...scene.prompt, answers: { key: "ok" } })).input).toEqual([
+      line({ id: 2, result: { action: "accept", content: { key: "ok" } } }),
+    ]);
+    await scene.read(question);
+    await scene.refuse("question", scene.prompt);
+    expect((await scene.act("question", { ...scene.prompt, decision: "deny" })).input).toEqual([
+      line({ id: 2, result: { action: "decline" } }),
+    ]);
+    const { call, prompt } = scene.prompt;
+    expect(last(scene.facts, "promptSettled")).toEqual({
+      native: "2",
+      call,
+      kind: "question",
+      prompt,
+      outcome: "withdrawn",
+    });
+  }
 });
 
 test("a replaced ACP launcher loses its tool and its question, and gives back what it never sent", async () => {

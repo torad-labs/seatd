@@ -103,12 +103,12 @@ function desktopServerNameOf({ codexServerNames }: ServerNames, named: string): 
 /** The `params` of a line of Codex's, with the server that asks, or that a step calls, under Desktop's name. */
 function withDesktopServerNames(state: ServerNames, params: JsonRecord): JsonRecord {
   const asking = stringField(params, "serverName");
-  const item = recordField(params, "item");
-  const called = stringField(item, "server");
+  const step = recordField(params, "item");
+  const called = stringField(step, "server");
   return {
     ...params,
     ...(asking !== undefined && { serverName: desktopServerNameOf(state, asking) }),
-    ...(called !== undefined && { item: { ...item, server: desktopServerNameOf(state, called) } }),
+    ...(called !== undefined && { item: { ...step, server: desktopServerNameOf(state, called) } }),
   };
 }
 

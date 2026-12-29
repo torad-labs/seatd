@@ -145,7 +145,7 @@ describe("an outbound queue's lazy frames", () => {
 });
 
 describe("flood isolation", () => {
-  test("flood eviction, repeat notices and terminal removal never touch another terminal's live queue", () => {
+  test("flood eviction, repeat notices and terminal removal never touch another terminal's live queue, and output after an exit never evicts it", () => {
     const socket = fakeSocket(0);
     const notices: TerminalFloodNotice[] = [];
     const queue = createOutboundQueue(socket.transport, {
@@ -178,11 +178,8 @@ describe("flood isolation", () => {
     socket.room = Number.MAX_SAFE_INTEGER;
     queue.drained();
     expect(socket.written).toEqual(framesOf([THIRD, FOURTH, LAST, SECOND]));
-  });
-
-  test("output a terminal writes after its exit never evicts the exit, however often it floods", () => {
-    const socket = fakeSocket(0);
-    const queue = createOutboundQueue(socket.transport, { maxTerminalUnsentBytes: TWO_FRAMES });
+    socket.room = 0;
+    socket.written.length = 0;
     queue.sendLive(TERMINAL_A, frameOf(FIRST));
     expect(queue.appendExit(TERMINAL_A, frameOf(LAST))).toBe(true);
     for (const fill of [SECOND, THIRD, FOURTH]) {

@@ -1,11 +1,5 @@
 import type { JsonObject, JsonValue } from "@seatd/protocol/json-value.types";
-import type {
-  AdapterCatalog,
-  Fields,
-  PayloadSchema,
-  TokenParts,
-} from "@seatd/protocol/pipe-interfaces.types";
-import { isObject } from "@seatd/protocol/pipe-interfaces-catalog";
+import type { AdapterCatalog, Fields, PayloadSchema } from "@seatd/protocol/pipe-interfaces.types";
 import { isName } from "@seatd/protocol/pipe-interfaces-core";
 import type {
   AgentTurnActionClassification,
@@ -13,7 +7,6 @@ import type {
   AgentTurnOutcome,
   AgentTurnPromptPayload,
   AgentTurnSteerPayload,
-  AgentTurnUsage,
 } from "./agent-turn.types.ts";
 
 function isJsonValue(value: unknown): value is JsonValue {
@@ -268,49 +261,10 @@ function parseStructuredResult(reply: string | null, expectedSchema?: JsonObject
   return { reply: boundText(reply) };
 }
 
-function tokenPartsOf(value: unknown): TokenParts | undefined {
-  if (!isObject(value)) {
-    return undefined;
-  }
-  const { input, output, cacheRead, cacheWritten } = value;
-  if (
-    typeof input === "number" &&
-    typeof output === "number" &&
-    typeof cacheRead === "number" &&
-    typeof cacheWritten === "number"
-  ) {
-    return { input, output, cacheRead, cacheWritten };
-  }
-  return undefined;
-}
-
-/** The parts are of the whole quantity, so they are left out when some of it came with none. */
-function addTurnUsage(earlier: AgentTurnUsage | undefined, next: AgentTurnUsage): AgentTurnUsage {
-  if (earlier === undefined) {
-    return next;
-  }
-  const { parts, ...counted } = next;
-  const quantity = earlier.quantity + next.quantity;
-  if (earlier.parts === undefined || parts === undefined) {
-    return { ...counted, quantity };
-  }
-  return {
-    ...counted,
-    quantity,
-    parts: {
-      input: earlier.parts.input + parts.input,
-      output: earlier.parts.output + parts.output,
-      cacheRead: earlier.parts.cacheRead + parts.cacheRead,
-      cacheWritten: earlier.parts.cacheWritten + parts.cacheWritten,
-    },
-  };
-}
-
 export {
   AGENT_TURN_ACTION_SCHEMAS,
   AGENT_TURN_FACT_SCHEMAS,
   AGENT_TURN_INTERFACE,
-  addTurnUsage,
   agentTurnCatalogOf,
   boundText,
   classifyAgentTurnAction,
@@ -323,5 +277,4 @@ export {
   parsePromptPayload,
   parseSteerPayload,
   parseStructuredResult,
-  tokenPartsOf,
 };

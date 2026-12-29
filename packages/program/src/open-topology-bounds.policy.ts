@@ -1,5 +1,6 @@
-import { canonicalPolicy, canonicalRoutes } from "./authority.policy.ts";
+import { canonicalRoutes } from "./authority.policy.ts";
 import { cost } from "./extension.policy.ts";
+import { canonicalPolicy } from "./pin-policy.policy.ts";
 import type { CheckObjective, ExtensionPort, Policy, Route, ScopeSpec } from "./program.types.ts";
 
 function isSamePolicy(left: Policy | undefined, right: Policy): boolean {

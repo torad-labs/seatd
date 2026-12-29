@@ -21,9 +21,9 @@ test("a connector's page is read through Codex, and what Codex cannot read says 
     }
     return { kind: "result", result: { contents: [PAGE] } };
   });
-  const world = await openCodexWorld([codex]);
+  const world = await openCodexWorld([codex], ["Claude Browser"]);
   const read = async (uri: string): Promise<JsonRecord | undefined> => {
-    world.stdin.push(controlLine(uri, { subtype: "mcp_read_resource", serverName: "docs", uri }));
+    world.stdin.push(controlLine(uri, { subtype: "mcp_read_resource", serverName: "Claude Browser", uri }));
     await waitUntil(() => findControlReply(world.emitted, uri) !== undefined, `the answer for ${uri}`);
     return recordField(findControlReply(world.emitted, uri), "response");
   };
@@ -39,8 +39,10 @@ test("a connector's page is read through Codex, and what Codex cannot read says 
   expect(codex.calls.filter(({ method }) => method === "mcpServer/resource/read")).toEqual([
     {
       method: "mcpServer/resource/read",
-      params: { threadId: "thread-1", server: "docs", uri: PAGE.uri },
+      params: { threadId: "thread-1", server: "Claude_Browser", uri: PAGE.uri },
     },
-    expect.objectContaining({ params: { threadId: "thread-1", server: "docs", uri: "ui://docs/gone" } }),
+    expect.objectContaining({
+      params: { threadId: "thread-1", server: "Claude_Browser", uri: "ui://docs/gone" },
+    }),
   ]);
 });

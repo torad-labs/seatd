@@ -166,6 +166,33 @@ async function runSandboxedReview(options: {
   }
 }
 
+function refusePaths(
+  config: ReviewWorkerConfig,
+  input: ReviewAuditInput,
+  resolved: {
+    readonly cwd: ResolvedSealedPath;
+    readonly sealedTargets: readonly ResolvedSealedPath[];
+    readonly allowedRoots: readonly ResolvedSealedPath[];
+  },
+): ReviewOutcomeEnvelope | undefined {
+  if (resolved.cwd.kind !== "directory") {
+    return skippedEnvelope(
+      config.skippedEvent,
+      "missing-cwd",
+      `working directory '${config.cwd}' is missing`,
+    );
+  }
+  const rootViolation = checkAllowedRoots(resolved.cwd, input, resolved.allowedRoots);
+  if (rootViolation !== undefined) {
+    return skippedEnvelope(config.skippedEvent, "outside-read-only-roots", rootViolation);
+  }
+  const sealedOverlap = checkInputsOutsideSealed(resolved.cwd, input, resolved.sealedTargets);
+  if (sealedOverlap !== undefined) {
+    return skippedEnvelope(config.skippedEvent, "sealed-input-refused", sealedOverlap);
+  }
+  return undefined;
+}
+
 async function executeTrainingReview(
   config: ReviewWorkerConfig,
   input: ReviewAuditInput,
@@ -195,20 +222,9 @@ async function executeTrainingReview(
     Promise.all(config.sealedPaths.map((entry) => classifyPath(entry))),
     Promise.all((config.readOnlyFrom ?? []).map((entry) => classifyPath(entry))),
   ]);
-  if (cwdCheck.kind !== "directory") {
-    return skippedEnvelope(
-      config.skippedEvent,
-      "missing-cwd",
-      `working directory '${config.cwd}' is missing`,
-    );
-  }
-  const rootViolation = checkAllowedRoots(cwdCheck, input, allowedRoots);
-  if (rootViolation !== undefined) {
-    return skippedEnvelope(config.skippedEvent, "outside-read-only-roots", rootViolation);
-  }
-  const sealedOverlap = checkInputsOutsideSealed(cwdCheck, input, sealedTargets);
-  if (sealedOverlap !== undefined) {
-    return skippedEnvelope(config.skippedEvent, "sealed-input-refused", sealedOverlap);
+  const refusal = refusePaths(config, input, { cwd: cwdCheck, sealedTargets, allowedRoots });
+  if (refusal !== undefined) {
+    return refusal;
   }
   let launcherArgv: readonly string[] | undefined;
   if (config.customInnerArgv === undefined) {

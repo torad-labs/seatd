@@ -1,5 +1,5 @@
 /** Pure compilation (`compileProgram`) and independent verification (`verifyReactions`, `verifyLink`) of `ProgramPlan` data. */
-import { authorContract, governed, policyFor, routesFor } from "./authority.policy.ts";
+import { authorContract, governed, routesFor } from "./authority.policy.ts";
 import { type Admission, type Batch, type Demand, manifest, schedule } from "./batch.policy.ts";
 import { capsFor } from "./capabilities.policy.ts";
 import { clustersForAction as clusterOwners } from "./cluster-budget.policy.ts";
@@ -17,6 +17,7 @@ import {
 } from "./objective.policy.ts";
 import { verifyChildAgainstGrant } from "./open-topology.policy.ts";
 import { hydrateOpenTopologySource, parseSourceCandidate } from "./open-topology-source.policy.ts";
+import { policyFor } from "./pin-policy.policy.ts";
 import { pinRoutes } from "./pin-routes.policy.ts";
 import { indexProgram } from "./program.policy.ts";
 import type {

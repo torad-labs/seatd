@@ -13,7 +13,8 @@ import { type ReadyBuild, readyKept, unpackRelease } from "../adapters/host-file
 import { latestReleaseUrl, releaseFile } from "../adapters/release-feed/release-feed.adapter.ts";
 import type { Environment } from "../cli/cli-environment.types.ts";
 import { type CliFailure, EXIT_CODE } from "../cli/exit-codes.policy.ts";
-import { type DatabaseNow, type DatabaseRefusal, databaseRefusal } from "./database-guard.policy.ts";
+import type { DatabaseNow, DatabaseRefusal } from "./database-guard.policy.ts";
+import { refusalOver } from "./database-refusal.service.ts";
 import {
   archiveOf,
   CHECKSUMS_FILE,
@@ -169,26 +170,6 @@ async function trialOf(
   return ok(facts.value);
 }
 
-/** Why the build may not be put in place over the database as it was read, or undefined when it may. */
-function refusalOver(
-  database: DatabaseNow,
-  build: {
-    readonly version: string;
-    readonly schema: number | undefined;
-    /** The schema the build in place opens. */
-    readonly inPlace: number | undefined;
-    readonly shouldAbandonLegacyWorkflows: boolean;
-  },
-): DatabaseRefusal | undefined {
-  return databaseRefusal({
-    ...build,
-    database: database.state,
-    path: database.path,
-    ...(database.writer !== undefined && { writer: database.writer }),
-    ...(database.activeWorkflows !== undefined && { activeWorkflows: database.activeWorkflows }),
-  });
-}
-
 /** Puts `ready` in place once the database, read now, allows it; what was placed, or why nothing was replaced. */
 async function placeReady(
   install: OwnInstall,
@@ -301,31 +282,5 @@ async function restorePrevious(
   });
 }
 
-/** The command that puts the build just replaced back over the database as it is now, or why it would be refused. */
-async function rollbackAdvice(
-  replaced: {
-    readonly version: string;
-    readonly folder: string;
-    /** The schema the build now in place opens. */
-    readonly inPlace: number | undefined;
-  },
-  database: DatabaseNow,
-): Promise<string> {
-  const refused = refusalOver(database, {
-    version: replaced.version,
-    schema: await recordedSchema(replaced.folder),
-    inPlace: replaced.inPlace,
-    shouldAbandonLegacyWorkflows: true,
-  });
-  if (refused !== undefined) {
-    return `a rollback would be refused now: ${refused.reason}`;
-  }
-  let command = "seatd upgrade --rollback";
-  if (database.activeWorkflows !== undefined) {
-    command = `${command} --abandon-legacy-workflows`;
-  }
-  return `${command} puts the replaced build back`;
-}
-
 export type { ChangeSite };
-export { fromInstall, installRelease, latestVersion, restorePrevious, rollbackAdvice, upgradeRefusal };
+export { fromInstall, installRelease, latestVersion, restorePrevious, upgradeRefusal };

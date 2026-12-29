@@ -13,6 +13,8 @@ const QUILL: SessionFlags = {
   isRunningSessionAsked: false,
 };
 const sessions = sessionsFromFlags(QUILL);
+/** A prompt after a `--`, spelled as the flag that would choose a session before it. */
+const OPERANDS = ["--", "--resume", "is a prompt"];
 
 describe("a resume of a harness described by exact flags", () => {
   test("drops every session choice, with its value, and keeps the rest in order", () => {
@@ -25,11 +27,18 @@ describe("a resume of a harness described by exact flags", () => {
       "prompt",
       "--model",
       "big",
+      ...OPERANDS,
     ];
     const before = [...declared];
     expect(sessions.declaredSession(declared)).toBe(PIN);
     expect(sessions.sessionOfLaunch(declared)).toBeUndefined();
-    expect(sessions.argsKeptOnResume(declared)).toEqual(["--verbose", "prompt", "--model", "big"]);
+    expect(sessions.argsKeptOnResume(declared)).toEqual([
+      "--verbose",
+      "prompt",
+      "--model",
+      "big",
+      ...OPERANDS,
+    ]);
     expect(declared).toEqual(before);
   });
 
@@ -38,8 +47,18 @@ describe("a resume of a harness described by exact flags", () => {
     expect(sessions.argsKeptOnResume(args)).toEqual(["--verbose"]);
     expect(sessions.sessionOfLaunch(args)).toBeUndefined();
   });
+});
 
-  test("fresh starts respect both inline and separate id choices without adding a pin", () => {
+describe("a fresh start of a harness described by exact flags", () => {
+  test("a fresh start is pinned before a prompt that only looks like a choice, and never beside a real one", () => {
+    const pinned = sessions.freshStart(["--verbose", ...OPERANDS], () => PIN);
+    expect(pinned).toEqual({
+      extraArgs: ["--verbose", "--session", PIN, ...OPERANDS],
+      runningSessionId: PIN,
+    });
+    expect(sessions.sessionOfLaunch(pinned.extraArgs)).toBe(PIN);
+    expect(sessions.declaredSession(OPERANDS)).toBeUndefined();
+    expect(sessions.sessionOfLaunch(OPERANDS)).toBeUndefined();
     const inline = ["--resume=abc"];
     const separate = ["--session", "one", "--verbose"];
     const ambiguous = ["--continue", ...separate, "--resume=two"];
@@ -52,23 +71,6 @@ describe("a resume of a harness described by exact flags", () => {
       runningSessionId: "one",
     });
     expect(sessions.sessionOfLaunch(separate)).toBe("one");
-  });
-});
-
-describe("declared args with operands after a --", () => {
-  const operands = ["--", "--resume", "is a prompt"];
-
-  test("a pin goes before the operands, which choose no session and stay on resume", () => {
-    const declared = ["--verbose", ...operands];
-    const fresh = sessions.freshStart(declared, () => PIN);
-    expect(fresh).toEqual({
-      extraArgs: ["--verbose", "--session", PIN, ...operands],
-      runningSessionId: PIN,
-    });
-    expect(sessions.sessionOfLaunch(fresh.extraArgs)).toBe(PIN);
-    expect(sessions.declaredSession(declared)).toBeUndefined();
-    expect(sessions.sessionOfLaunch(declared)).toBeUndefined();
-    expect(sessions.argsKeptOnResume(fresh.extraArgs)).toEqual(declared);
   });
 });
 

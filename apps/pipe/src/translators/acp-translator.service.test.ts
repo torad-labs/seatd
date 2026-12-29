@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { readPipeAction } from "@seatd/protocol/pipe-actions";
 import type { AdapterFact, Fields } from "@seatd/protocol/pipe-interfaces.types";
 import { acceptsPayload } from "@seatd/protocol/pipe-interfaces-catalog";
+import type { TranslatorAction } from "@seatd/protocol/pipe-translators.types";
 import { claudeStreamAdapter } from "../drivers/claude-stream-adapter.service.ts";
 import {
   DESKTOP_FULL_CATALOG,
@@ -210,6 +211,12 @@ test("an editor that declines a question, or fails at it, declines it for the pr
   }
 });
 
+/** A refusal of input `id` that another client of the stream sent. */
+function refusedElsewhere(id: string): Parameters<TranslatorSession["onStream"]>[0] {
+  const receipt = { sender: "other", id, generation: 1, seq: 1, outcome: "refused" } as const;
+  return { kind: "outcome", child: 1, seq: 1, at: 1, receipt };
+}
+
 test("acpTranslator handles session/cancel and fails open prompts on generation replacement", async () => {
   const adapter = claudeStreamAdapter("editor");
   const opened = await openTranslator(acpTranslator(), {
@@ -223,35 +230,37 @@ test("acpTranslator handles session/cancel and fails open prompts on generation 
     throw new Error(opened.negotiation.reason);
   }
   const { session } = opened;
-  const pending = await session.onClient(
-    JSON.stringify({
-      jsonrpc: "2.0",
-      id: RPC_CANCEL_PROMPT_ID,
-      method: "session/prompt",
-      params: { sessionId: "acp-sess-2", prompt: [{ type: "text", text: "work" }] },
-    }),
-  );
-  const foreign = await session.onStream({
-    kind: "outcome",
-    child: 1,
-    seq: 1,
-    at: 1,
-    receipt: {
-      sender: "other",
-      id: requireAction(pending.actions).id,
-      generation: 1,
-      seq: 1,
-      outcome: "refused",
-    },
+  const prompt = async (id: number): Promise<string> => {
+    const params = { sessionId: "acp-sess-2", prompt: [{ type: "text", text: "work" }] };
+    const line = JSON.stringify({ jsonrpc: "2.0", id, method: "session/prompt", params });
+    return requireAction((await session.onClient(line)).actions).id;
+  };
+  const input = await prompt(RPC_CANCEL_PROMPT_ID);
+  expect((await session.onStream(refusedElsewhere(input))).frames).toEqual([]);
+  const cancel = JSON.stringify({
+    jsonrpc: "2.0",
+    method: "session/cancel",
+    params: { sessionId: "acp-sess-2" },
   });
-  expect(foreign.frames).toEqual([]);
-  await session.onStream(
-    factEvent(makeFact("f1", "turnOpened", { payload: { turn: "1:t1", opener: "acp-input:1:1" } }), 1),
-  );
-  const cancelled = await session.onClient(
-    JSON.stringify({ jsonrpc: "2.0", method: "session/cancel", params: { sessionId: "acp-sess-2" } }),
-  );
+  // No turn has the prompt yet. The program's own turn is not what was cancelled, until the prompt joins it.
+  expect((await session.onClient(cancel)).actions).toEqual([]);
+  const turn = "1:t0";
+  let seq = 0;
+  const told = async (name: string, payload: Fields): Promise<readonly TranslatorAction[]> => {
+    seq += 1;
+    return (await session.onStream(factEvent(makeFact(`f${seq}`, name, { payload }), seq))).actions;
+  };
+  expect(await told("turnOpened", { turn, opener: null })).toEqual([]);
+  const interrupt = { name: "interrupt", payload: { turn } };
+  expect(await told("input", { input, status: "absorbed", turn })).toMatchObject([interrupt]);
+  expect(await told("input", { input, status: "absorbed", turn })).toEqual([]);
+  expect(requireAction(await told("turnOpened", { turn: "1:t1", opener: input })).name).toBe("interrupt");
+  expect(await told("input", { input, status: "entered", turn: "1:t1" })).toEqual([]);
+  const cancelled = await session.onClient(cancel);
   expect(requireAction(cancelled.actions).name).toBe("interrupt");
+  // A prompt sent after the cancel is not what it stopped.
+  const next = await prompt(RPC_PROMPT_ID);
+  expect(await told("turnOpened", { turn: "1:t2", opener: next })).toEqual([]);
 
   const replaced = await session.replace(2, adapter.catalog);
   const [errFrame] = parseFrames(replaced.frames);

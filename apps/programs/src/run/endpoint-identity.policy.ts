@@ -9,7 +9,7 @@ interface Spec {
   readonly deadline: number;
   /** The capability that owns the endpoint, when requests may name it in front of an action. */
   readonly capId?: string;
-  /** Session owner key when a shared service endpoint serves multiple client runs. */
+  /** Who the session belongs to when it is not the run alone: a shared service, or one of several capabilities. */
   readonly sessionRun?: string;
 }
 

@@ -162,8 +162,8 @@ test("an isolated seat's output log goes on across a daemon restart", async () =
   await first.stop();
 
   const next = await rig.bootOver(home, holder, { scopes });
-  const info = unwrap(await next.host.call("seatInfo", { args: { seat }, read: readSeatInfoResult }));
-  expect(info).toMatchObject({ state: "live", outputLog });
+  const adopted = unwrap(await next.host.call("seatInfo", { args: { seat }, read: readSeatInfoResult }));
+  expect(adopted).toMatchObject({ state: "live", outputLog });
   terminal.emit(encoder.encode("after\n"));
   await logged(next, "before\nafter\n");
 });

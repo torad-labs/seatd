@@ -32,18 +32,22 @@ const REPEATED = [
   "-c",
 ] as const;
 
-/** Arguments a seat with a recorded session is declared with, and all its launches put in front of the one id. */
+const PROMPT = ["--", "fix the bug"] as const;
+
+/** Arguments a seat with a recorded session is declared with, and what all its launches put before and after the one id. */
 const DECLARED_CHOICES = [
-  ["continue", "claude", ["-c"], [...CHOICE, "--resume"]],
-  ["resume", "claude", ["--resume", "recorded", "--verbose"], [...CHOICE, "--verbose", "--resume"]],
-  ["repeated", "claude", REPEATED, [...CHOICE, "--verbose", "--model", "opus", "--resume"]],
-  ["codex", "codex", CODEX_OWN, [...CODEX_OWN, "resume"]],
+  ["continue", "claude", ["-c"], [...CHOICE, "--resume"], []],
+  ["resume", "claude", ["--resume", "recorded", "--verbose"], [...CHOICE, "--verbose", "--resume"], []],
+  ["repeated", "claude", REPEATED, [...CHOICE, "--verbose", "--model", "opus", "--resume"], []],
+  ["codex", "codex", CODEX_OWN, [...CODEX_OWN, "resume"], []],
+  ["prompted", "claude", PROMPT, [...CHOICE, "--resume"], PROMPT],
+  ["codex-prompted", "codex", PROMPT, ["resume"], PROMPT],
 ] as const;
 
 test("whatever session a seat was declared with, it goes on by the one id recorded or given, and a refused restart leaves it running", async () => {
   const world = createMemoryFeatures();
   const { declarations } = world;
-  for (const [seat, provider, extraArgs, beforeId] of DECLARED_CHOICES) {
+  for (const [seat, provider, extraArgs, beforeId, afterId] of DECLARED_CHOICES) {
     declarations.declare({ seat, provider, workDir: "/x", extraArgs, harnessSessionId: "recorded" });
     const answers = [
       await world.drive(declarations.restart({ seat })),
@@ -63,7 +67,9 @@ test("whatever session a seat was declared with, it goes on by the one id record
     expect(
       launches.filter((launched) => launched !== adHoc).map((launched) => launched.spec.args),
       seat,
-    ).toEqual(["recorded", "recorded", "recorded", "recorded", "given"].map((id) => [...beforeId, id]));
+    ).toEqual(
+      ["recorded", "recorded", "recorded", "recorded", "given"].map((id) => [...beforeId, id, ...afterId]),
+    );
 
     const refused = await answeredAtOnce(declarations.restart({ seat, sessionId: "-x" }));
     expect(refused, seat).toEqual(err({ kind: "malformed", reason: "session id must not start with -" }));
@@ -96,6 +102,11 @@ test("a fresh start respects the declared conversation; restart uses only its re
     expect(storedBy(world, seat)?.extraArgs, seat).toEqual(extraArgs);
     expect(storedBy(world, seat)?.harnessSessionId, seat).toBe(sessionId);
   }
+
+  // A prompt after a -- chooses no conversation, so the seat is pinned, before the prompt.
+  world.declarations.declare({ seat: "fresh", provider: "claude", workDir: "/x", extraArgs: PROMPT });
+  expect((await world.drive(world.declarations.start({ seat: "fresh" }))).ok).toBe(true);
+  expect(argsOf(world, "fresh")).toEqual([[...CHOICE, "--session-id", NEW_PIN, ...PROMPT]]);
 });
 
 test("a never-started seat resumes the declared id or gets exactly one continuation flag", async () => {
@@ -111,29 +122,6 @@ test("a never-started seat resumes the declared id or gets exactly one continuat
     expect(argsOf(world, seat), seat).toEqual([[...CHOICE, ...expected]]);
     expect(storedBy(world, seat)?.harnessSessionId, seat).toBe(session);
   }
-});
-
-test("a pin and a resume go before the -- in front of a declared prompt", async () => {
-  const world = createMemoryFeatures();
-  const prompt = ["--", "fix the bug"];
-  for (const [seat, provider, sessionArgs] of [
-    ["claude-a", "claude", [...CHOICE, "--resume", "recorded"]],
-    ["codex-a", "codex", ["resume", "recorded"]],
-  ] as const) {
-    world.declarations.declare({
-      seat,
-      provider,
-      workDir: "/x",
-      extraArgs: prompt,
-      harnessSessionId: "recorded",
-    });
-    expect((await world.drive(world.declarations.resume({ seat }))).ok, seat).toBe(true);
-    expect(argsOf(world, seat), seat).toEqual([[...sessionArgs, ...prompt]]);
-  }
-
-  world.declarations.declare({ seat: "fresh", provider: "claude", workDir: "/x", extraArgs: prompt });
-  expect((await world.drive(world.declarations.start({ seat: "fresh" }))).ok).toBe(true);
-  expect(argsOf(world, "fresh")).toEqual([[...CHOICE, "--session-id", NEW_PIN, ...prompt]]);
 });
 
 test("a declared session flag with an empty value is refused at resume rather than continuing the folder's newest", async () => {

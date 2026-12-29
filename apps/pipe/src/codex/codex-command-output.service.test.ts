@@ -65,32 +65,18 @@ test("a command's output can be read as it is printed, after its turn, and once 
   await waitUntil(() => world.emitted.some((line) => line.subtype === "task_started"), "the row shown");
   expect(await outputOf(world, "cmd-1")).toMatchObject(answered("cmd-1", ""));
 
-  print("one\n");
+  // A byte order mark is part of what was printed.
+  print("\uFEFFone\n");
   print("two\n");
   await Bun.sleep(0);
-  expect(await outputOf(world, "cmd-1")).toMatchObject(answered("cmd-1", "one\ntwo\n"));
-
-  // A byte order mark is part of what was printed, as it is printed and once the command is over.
-  const csv = { id: "cmd-2", type: "commandExecution", command: "cat export.csv" };
-  const marked = "\uFEFFa,b\n";
-  notifyFrom(server, "item/started", { item: { ...csv, status: "inProgress" } });
-  notifyFrom(server, "item/commandExecution/outputDelta", {
-    turnId: "turn-1",
-    itemId: "cmd-2",
-    delta: marked,
-  });
-  await Bun.sleep(0);
-  expect(await outputOf(world, "cmd-2")).toMatchObject(answered("cmd-2", marked));
-  notifyFrom(server, "item/completed", { item: { ...csv, status: "completed", aggregatedOutput: marked } });
-  await Bun.sleep(0);
-  expect(await outputOf(world, "cmd-2")).toMatchObject(answered("cmd-2", marked));
+  expect(await outputOf(world, "cmd-1")).toMatchObject(answered("cmd-1", "\uFEFFone\ntwo\n"));
 
   notifyFrom(server, "turn/completed", { turn: { id: "turn-1", status: "completed" } });
   await waitUntil(() => resultsOf(world).length === 1, "turn over");
   const task = "thread-1/task-4242";
   print("three\n");
   await Bun.sleep(0);
-  expect(await outputOf(world, task)).toMatchObject(answered(task, "one\ntwo\nthree\n"));
+  expect(await outputOf(world, task)).toMatchObject(answered(task, "\uFEFFone\ntwo\nthree\n"));
 
   // Only the last 8 KiB is kept, and never from inside a character.
   const long = `${"é".repeat(KEPT_BYTES)}z`;

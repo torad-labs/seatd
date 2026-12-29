@@ -32,11 +32,17 @@ test("declared exit codes distinguish a miss from an error without changing the 
   expect(declaredReceipt({ endpoint }, miss)).toEqual(miss);
 });
 
-test("an action with a dot in its name keeps its own declared outcomes", () => {
+test("an action keeps its declared outcomes with a dot in its name or its capability's ID before it", () => {
   const dotted: Endpoint = { ...command, actions: ["repo.check"], outcomes: { "repo.check": outcomes } };
   const miss = commandReceipt(1);
-  const answered = { ...miss, request: { ...miss.request, action: "repo.check" } };
-  expect(declaredReceipt({ endpoint: dotted }, answered).outcome).toBe("absent");
-  const routed = { ...miss, request: { ...miss.request, action: "lab.tool.repo.check" } };
-  expect(declaredReceipt({ endpoint: dotted, capId: "lab.tool" }, routed).outcome).toBe("absent");
+  const cases = [
+    { spec: { endpoint: dotted }, action: "repo.check" },
+    { spec: { endpoint: dotted, capId: "repo" }, action: "repo.check" },
+    { spec: { endpoint: dotted, capId: "lab.tool" }, action: "lab.tool.repo.check" },
+    { spec: { endpoint: command, capId: "lab.tool" }, action: "lab.tool.index" },
+  ];
+  for (const { spec, action } of cases) {
+    const answered = { ...miss, request: { ...miss.request, action } };
+    expect(declaredReceipt(spec, answered).outcome).toBe("absent");
+  }
 });

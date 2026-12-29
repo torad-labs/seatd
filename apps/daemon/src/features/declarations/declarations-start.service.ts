@@ -180,7 +180,7 @@ function isSameRow(
   now: DeclarationRead | undefined,
 ): boolean {
   if (earlier?.ok === true && now?.ok === true) {
-    return isDeclaredAsBefore(state, now.value, earlier.value);
+    return isDeclaredAsBefore(state, { before: earlier.value, now: now.value });
   }
   return earlier === undefined && now === undefined;
 }

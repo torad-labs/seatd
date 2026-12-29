@@ -8,21 +8,21 @@ class PageNode {
   get childElementCount() {
     return this.children.length;
   }
-  append(...nodes) {
-    this.children.push(...nodes);
+  append(...added) {
+    this.children.push(...added);
   }
-  replaceChildren(...nodes) {
-    this.children = nodes;
+  replaceChildren(...added) {
+    this.children = added;
   }
   setAttribute(name, value) {
     this[name] = value;
   }
   querySelector(tag) {
-    for (const child of this.children) {
-      if (child.tag === tag) {
-        return child;
+    for (const node of this.children) {
+      if (node.tag === tag) {
+        return node;
       }
-      const found = child.querySelector(tag);
+      const found = node.querySelector(tag);
       if (found) {
         return found;
       }
@@ -48,8 +48,8 @@ globalThis.document = {
 // The script reads the page as it loads.
 const { controls } = await import("./console-actions.js");
 
-function press(area, label) {
-  return area.children.find(({ tag, textContent }) => tag === "button" && textContent === label).onclick();
+function press(panel, label) {
+  return panel.children.find(({ tag, textContent }) => tag === "button" && textContent === label).onclick();
 }
 
 const run = { id: "batch", phase: "waiting", revision: 1, hasJournal: true };

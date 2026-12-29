@@ -1,14 +1,13 @@
 import { expect, test } from "bun:test";
+import { compile } from "./_compiler.ts";
 import {
   type CheckObjective,
-  compileOpenTopologySource,
   compileReactions,
   type Endpoint,
   type ExtensionPort,
   type Policy,
   type ProgramPlan,
   type Source,
-  verifyLink,
 } from "./reactions.policy.ts";
 
 const REQUESTS = 4;
@@ -93,13 +92,11 @@ test("a child inherits a granted action that it requests only when a wait expire
     ],
   };
   const { parent, grant } = parentOf(envelopeOf({ release: "released", finish: "finished" }));
-  const child = compileOpenTopologySource(source, grant);
-  expect(Object.keys(child.objective.contract?.effects ?? {}).toSorted()).toEqual([
-    "finish",
-    "measure",
-    "release",
-  ]);
-  expect(verifyLink(parent, "branch", child)).toEqual(child);
+  const child = compile("child", source, grant);
+  expect(new Set(Object.keys(child.objective.contract?.effects ?? {}))).toEqual(
+    new Set(["finish", "measure", "release"]),
+  );
+  expect(compile("link", parent, "branch", child)).toEqual(child);
 });
 
 const policy: Policy = {
@@ -154,19 +151,17 @@ const choosing: Source = {
 
 test("a child satisfies a pinned policy and routes in whatever order and form the port wrote them", () => {
   const { parent, grant } = parentOf(governed);
-  const inheriting = compileOpenTopologySource(choosing, grant);
+  const inheriting = compile("child", choosing, grant);
   expect(inheriting.objective.policy?.visible).toEqual(["draft", "score"]);
-  expect(verifyLink(parent, "branch", inheriting)).toEqual(inheriting);
+  expect(compile("link", parent, "branch", inheriting)).toEqual(inheriting);
 });
 
 test("a child cannot change what the pinned policy shows or where a pinned route leads", () => {
   const { parent, grant } = parentOf(governed);
-  const narrowed = compileOpenTopologySource(
-    { ...choosing, policy: { ...policy, visible: ["score"] } },
-    grant,
-  );
-  expect(() => verifyLink(parent, "branch", narrowed)).toThrow("cannot alter pinned port policy");
-  const rerouted = compileOpenTopologySource(
+  const narrowed = compile("child", { ...choosing, policy: { ...policy, visible: ["score"] } }, grant);
+  expect(() => compile("link", parent, "branch", narrowed)).toThrow("cannot alter pinned port policy");
+  const rerouted = compile(
+    "child",
     {
       ...choosing,
       routes: [
@@ -176,5 +171,5 @@ test("a child cannot change what the pinned policy shows or where a pinned route
     },
     grant,
   );
-  expect(() => verifyLink(parent, "branch", rerouted)).toThrow("cannot alter pinned port routes");
+  expect(() => compile("link", parent, "branch", rerouted)).toThrow("cannot alter pinned port routes");
 });

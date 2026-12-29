@@ -171,14 +171,14 @@ async function readPassed(root: string): Promise<Passed> {
 }
 
 /**
- * Whether the test file whose text is `text` registers no test on `platform`: each belongs to the other one, by a
- * `testsOn` or by where the file takes its `test` from, or to the run against the real Claude, not asked for here.
+ * Whether the test file whose text is `text` registers no test on this platform: each belongs to the other one, by
+ * a `testsOn` or by where the file takes its `test` from, or to the run against the real Claude, not asked for here.
  */
-function isGatedElsewhere(text: string, platform: string): boolean {
+function isGatedElsewhere(text: string): boolean {
   if (Bun.env.TURN_INBOX_REAL_CLAUDE !== "1" && text.includes("TURN_INBOX_REAL_CLAUDE")) {
     return true;
   }
-  const others = ["linux", "darwin"].filter((name) => name !== platform);
+  const others = ["linux", "darwin"].filter((name) => name !== process.platform);
   return others.some((other) => {
     const block = `\ntestsOn("${other}"`;
     const taken = new RegExp(`^import \\{(?<names>[^}]*)\\} from "[^"]*/_${other}-tests\\.ts"`, "mu").exec(
@@ -196,7 +196,7 @@ function isGatedElsewhere(text: string, platform: string): boolean {
 /** Those of `tests` that register a test on this machine. */
 async function testsHere(root: string, tests: readonly string[]): Promise<string[]> {
   const gated = await Promise.all(
-    tests.map(async (path) => isGatedElsewhere(await Bun.file(`${root}/${path}`).text(), process.platform)),
+    tests.map(async (path) => isGatedElsewhere(await Bun.file(`${root}/${path}`).text())),
   );
   return tests.filter((_, index) => !gated[index]);
 }
@@ -266,4 +266,4 @@ if (Bun.main === import.meta.path) {
   }
 }
 
-export { changedFiles, digestsOf, haveTestsPassed, isGatedElsewhere, passedFiles, staticCommands, testsOf };
+export { changedFiles, digestsOf, haveTestsPassed, passedFiles, staticCommands, testsHere, testsOf };

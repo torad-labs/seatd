@@ -1,18 +1,9 @@
 import { expect, test } from "bun:test";
-import { cap } from "@seatd/program/capabilities";
-import { on, program, spec } from "@seatd/program/program";
-import {
-  type CheckObjective,
-  compileProgram,
-  compileReactions,
-  confinedEndpoint,
-} from "@seatd/program/reactions";
+import { type CheckObjective, compileReactions, confinedEndpoint } from "@seatd/program/reactions";
 import { ECHO } from "../../run/_guest.ts";
-import { capLaunchKey, projectContractReceipt } from "../../run/cluster-order.policy.ts";
 import type { Live } from "../../run/endpoint.adapter.ts";
 import { payloadOf } from "../../run/endpoint-evidence.policy.ts";
-import type { CapabilityLive } from "../../run/lifetime.types.ts";
-import type { Binding, CommitOptions, Request } from "../../run/reactions.policy.ts";
+import type { Request } from "../../run/reactions.policy.ts";
 import { Broker } from "./broker.sqlite.ts";
 import { Endpoints, type Lifetime } from "./endpoints.sqlite.ts";
 import { reactions } from "./reactions.sqlite.ts";
@@ -183,95 +174,6 @@ test("recovery rechecks a claim committed during lookup before closing the opera
   expect(recovered).toMatchObject({ phase: "answered", receipt });
   expect(resumed.history(run).entries.at(-1)?.input).toEqual({ kind: "receipt", receipt });
   expect(resumed.commit(run, revision, { input: { kind: "unknown" }, at: Date.now() })).toBeUndefined();
-});
-
-const members = ["first", "text.second"];
-const caps = members.map((id) => cap.endpoint(id, { kind: "transform-wasm", mode: "exclusive", endpoint }));
-const pair = compileProgram(
-  program({
-    name: "pair",
-    caps,
-    initial: {},
-    rules: [
-      on({ id: "begin", when: "program.started" }, ({ request }) => request("first.transform", {})),
-      on({ id: "next", when: "converted" }, ({ request }) => request("text.second.transform", {})),
-      on({ id: "done", when: "finished" }, ({ stop }) => stop("success")),
-    ],
-  }),
-  {
-    action: "first.transform",
-    timeoutMs: 60_000,
-    caps,
-    contract: spec({
-      scope: "pair",
-      limit: 2,
-      proof: "finished",
-      effects: {
-        "first.transform": { cap: "first", input: {}, outcomes: { converted: {} } },
-        "text.second.transform": { cap: "text.second", input: {}, outcomes: { finished: {} } },
-      },
-    }),
-  },
-);
-
-function bindingOf(id: string): Binding {
-  return { ...binding, launch: capLaunchKey(key, id), realm: { ...binding.realm, id } };
-}
-
-test("each confined capability of a run transforms once, under its own key and declared outcome", () => {
-  using store = new WorkflowStore(":memory:");
-  const broker = new Broker(store.db);
-  const journal = reactions(store);
-  const row: Lifetime = { run, key, subject: "document body", started: Date.now(), plan: pair };
-  const lives = members.map((id): [string, CapabilityLive] => {
-    const own = capLaunchKey(key, id);
-    return [id, { ...live, kind: "transform-wasm", binding: bindingOf(id), seat: own.slice(0, seatLength) }];
-  });
-  new Endpoints(store).bindCluster(
-    row,
-    { primary: live, capLives: Object.fromEntries(lives), leaseBindings: {} },
-    journal,
-  );
-
-  function commit(input: CommitOptions["input"]): Request | undefined {
-    return journal.commit(run, journal.read(run).revision, { input, at: Date.now() })?.request;
-  }
-  for (const [index, id] of members.entries()) {
-    const own = capLaunchKey(key, id);
-    const request = commit({ kind: "reduce" });
-    if (!request) {
-      throw new Error("Missing request");
-    }
-    commit({ kind: "dispatch", binding });
-    const sent = { ...request, binding: bindingOf(id) };
-    const delivery = { id: payloadOf(sent).id, request: sent };
-    const other = capLaunchKey(key, members[1 - index] ?? "");
-    expect(broker.pin(own)).toEqual(endpoint.confinement);
-    expect(() => broker.claim(key, delivery)).toThrow();
-    expect(() => broker.claim(other, delivery)).toThrow();
-    expect(broker.claim(own, delivery)).toBeUndefined();
-    const receipt = broker.complete(own, delivery, `${id} output`);
-    expect(broker.claim(own, delivery)).toEqual(receipt);
-    commit({ kind: "receipt", receipt: projectContractReceipt(row, request, receipt) });
-  }
-  commit({ kind: "reduce" });
-  expect(journal.read(run).cut).toMatchObject({ phase: "closed", disposition: "success" });
-  expect(broker.artifacts(run).map(({ content }) => content)).toEqual(["first output", "text.second output"]);
-});
-
-test("a store that allowed one confined operation for each run keeps it and takes more", () => {
-  using store = new WorkflowStore(":memory:");
-  const artifact = { id: "old", content: "kept", digest: "digest" };
-  store.db.run(`CREATE TABLE broker_operations(
-    id TEXT PRIMARY KEY, run TEXT NOT NULL UNIQUE, launch_key TEXT NOT NULL UNIQUE,
-    issuer TEXT NOT NULL, grant_digest TEXT NOT NULL, request TEXT NOT NULL,
-    artifact TEXT, receipt TEXT, CHECK ((artifact IS NULL) = (receipt IS NULL)))`);
-  const insert = "INSERT INTO broker_operations VALUES (?,?,?,'issuer','grant','{}',?,'{}')";
-  store.db.run(insert, ["old", run, "one", JSON.stringify(artifact)]);
-  const broker = new Broker(store.db);
-  expect(broker.artifacts(run)).toEqual([artifact]);
-  store.db.run(insert, ["new", run, "two", JSON.stringify({ ...artifact, id: "new" })]);
-  expect(new Broker(store.db).artifacts(run).map(({ id }) => id)).toEqual(["old", "new"]);
 });
 
 const K3_DEADLINE_MS = 60_000;

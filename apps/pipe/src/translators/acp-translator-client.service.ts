@@ -16,6 +16,7 @@ import {
   sessionUpdateFrame,
 } from "./acp-translator.policy.ts";
 import type { OpenTurn, PendingPrompt } from "./acp-translator-answers.service.ts";
+import { handleCancel } from "./acp-translator-cancel.service.ts";
 import type { AcpModes } from "./acp-translator-modes.service.ts";
 import { emptyTranslatorOutput } from "./translator-wire.policy.ts";
 
@@ -240,41 +241,6 @@ function handleAcpClientResponse(host: AcpClientHost, id: RpcId, record: Fields)
   };
 }
 
-function interruptOf(host: AcpClientHost, open: OpenTurn): TranslatorAction {
-  open.isInterrupted = true;
-  return host.makeAction(host.nextActionId("acp-cancel"), "interrupt", {
-    payload: { turn: open.turn },
-    target: { kind: "turn", id: open.turn },
-  });
-}
-
-/** Stops the open turn, and marks each prompt not answered yet, for the turn that may still get it. */
-function handleCancel(host: AcpClientHost): TranslatorOutput {
-  if (!host.hasAction("interrupt")) {
-    return emptyTranslatorOutput();
-  }
-  for (const prompt of host.pendingPrompts.values()) {
-    prompt.isCancelled = true;
-  }
-  if (host.activeTurn === undefined) {
-    return emptyTranslatorOutput();
-  }
-  return { frames: [], actions: [interruptOf(host, host.activeTurn)] };
-}
-
-/** The interrupt still owed once the open turn has `input`, if the client cancelled it before. */
-function heldInterruptOf(host: AcpClientHost, input: string | null): TranslatorAction[] {
-  const { activeTurn } = host;
-  if (
-    activeTurn === undefined ||
-    activeTurn.isInterrupted ||
-    host.pendingPrompts.get(input ?? "")?.isCancelled !== true
-  ) {
-    return [];
-  }
-  return [interruptOf(host, activeTurn)];
-}
-
 function handleAcpClientRecord(host: AcpClientHost, record: Fields): TranslatorOutput {
   if (!isName(record.method)) {
     if (isRpcId(record.id)) {
@@ -299,4 +265,4 @@ function handleAcpClientRecord(host: AcpClientHost, record: Fields): TranslatorO
 }
 
 export type { AcpClientHost, OpenAcpPrompt, PendingAcpConfig };
-export { handleAcpClientRecord, heldInterruptOf, sessionFrames };
+export { handleAcpClientRecord, sessionFrames };

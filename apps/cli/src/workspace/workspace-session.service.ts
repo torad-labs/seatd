@@ -191,15 +191,18 @@ class WorkspaceSession {
       this.accept(rest);
     }
   }
+  private adopt(workspace: Workspace): void {
+    if (workspace.revision > this.workspace.revision) {
+      this.workspace = workspace;
+      this.reconcileViews();
+    }
+  }
   private async mutate(edit: WorkspaceEdit, workspace = this.workspace): Promise<void> {
     const changed = await editWorkspace({ client: this.client, workspace, edit });
     if (this.state.hasEnded) {
       return;
     }
-    if (changed.revision > this.workspace.revision) {
-      this.workspace = changed;
-      this.reconcileViews();
-    }
+    this.adopt(changed);
     this.notice = "";
     await this.redraw();
   }
@@ -262,19 +265,15 @@ class WorkspaceSession {
       if (result === undefined) {
         return;
       }
-      if (!result.ok) {
+      if (result.ok) {
+        this.adopt(result.value);
+      } else {
         this.notice = result.error.reason;
         if (isDeletedWorkspace(result.error)) {
           this.options.tty.writeNotice(this.notice);
           this.finish();
           return;
         }
-        await this.redraw();
-        return;
-      }
-      if (result.value.revision > this.workspace.revision) {
-        this.workspace = result.value;
-        this.reconcileViews();
       }
       await this.redraw();
     } catch (error) {

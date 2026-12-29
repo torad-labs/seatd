@@ -161,6 +161,16 @@ const REFUSAL_ROWS: readonly RefusalRow[] = [
     refusal: "profile 2 (quill): sessions.idFlags holds 'session', which is not a flag",
   },
   {
+    name: "a grammar whose levels are a list",
+    profile: { ...QUILL, sessions: { grammar: { levels: [] } } },
+    refusal: "profile 2 (quill): sessions.grammar.levels must be an object",
+  },
+  {
+    name: "a grammar with no levels",
+    profile: { ...QUILL, sessions: { grammar: { resumeSubcommand: "resume" } } },
+    refusal: "profile 2 (quill): sessions.grammar.levels must be an object",
+  },
+  {
     name: "a wake text with a control character",
     profile: { ...QUILL, wakeText: `wake${ESCAPE}[2J` },
     refusal: "profile 2 (quill): wakeText must be a non-empty string with no control characters",
@@ -257,15 +267,6 @@ test("unknown optional keys warn and are ignored throughout a profile", () => {
       "sessions has an unknown key 'futureFlag'; ignored",
     ]),
   );
-});
-
-test("a new program's grammar without its levels is refused by the field's own name", () => {
-  for (const levels of [undefined, []]) {
-    const sessions = { ...QUILL.sessions, grammar: { levels, resumeSubcommand: "resume" } };
-    expect(refusalOf({ ...QUILL, provider: "newt", sessions })).toContain(
-      "sessions.grammar.levels must be an object",
-    );
-  }
 });
 
 test("session option arity changes through a recursive JSON patch", () => {

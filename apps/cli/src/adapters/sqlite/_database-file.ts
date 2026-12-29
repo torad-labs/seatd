@@ -3,7 +3,7 @@ import { Database } from "bun:sqlite";
 /*
  * A root's seatd.db as `seatd upgrade`'s tests need one: an empty database at a given schema, as a daemon of that
  * schema leaves it, the command that moves it on, as a newer daemon's start does, and another process holding an
- * upgrade's lock, as a second run of `seatd upgrade` would.
+ * upgrade's lock, as a second run of `seatd upgrade` would. Beside it, a v1 workflow store with a run still going.
  */
 
 /** Writes a database at `path` whose schema is `schema`, as a daemon that applied that many migrations leaves it. */
@@ -13,6 +13,18 @@ function writeDatabaseAt(path: string, schema: number): void {
   try {
     database.run("PRAGMA busy_timeout = 5000");
     database.run(`PRAGMA user_version = ${schema}`);
+  } finally {
+    database.close();
+  }
+}
+
+/** Writes a workflow store at `path` as the v1 coordinator left it, with the one run `id` still running. */
+function writeRunningWorkflowAt(path: string, id: string): void {
+  Bun.spawnSync(["mkdir", "-p", path.slice(0, path.lastIndexOf("/"))]);
+  const database = new Database(path, { create: true });
+  try {
+    database.run("CREATE TABLE runs (id TEXT PRIMARY KEY, status TEXT NOT NULL)");
+    database.run("INSERT INTO runs VALUES (?, 'running')", [id]);
   } finally {
     database.close();
   }
@@ -55,4 +67,10 @@ function pendingMigration(path: string, schema: number): Disposable & { commit()
   };
 }
 
-export { holdLockInAnotherProcess, migrateCommand, pendingMigration, writeDatabaseAt };
+export {
+  holdLockInAnotherProcess,
+  migrateCommand,
+  pendingMigration,
+  writeDatabaseAt,
+  writeRunningWorkflowAt,
+};

@@ -52,6 +52,17 @@ function seatAnswer(request: JsonObject): JsonValue {
   }
 }
 
+function answerSeats(socket: Bun.Socket<Connection>, bytes: Uint8Array): void {
+  for (const frame of socket.data.frames.push(bytes).frames) {
+    if (frame.kind === "payload") {
+      const encoded = encodeFrame(seatAnswer(requestOf(frame.payload)));
+      if (encoded.ok) {
+        socket.write(encoded.value);
+      }
+    }
+  }
+}
+
 async function startProgramDaemon(answers: JsonValue[]): Promise<ProgramDaemon> {
   const root = `${Bun.env.TMPDIR ?? "/tmp"}/seatd-programs-${crypto.randomUUID()}`;
   await Bun.write(`${root}/host.token`, "a".repeat(TOKEN_LENGTH));
@@ -78,20 +89,13 @@ async function startProgramDaemon(answers: JsonValue[]): Promise<ProgramDaemon> 
           socket.data.program = new ProgramMessageReader();
           bytes = chunk.subarray(1);
         }
-        if (socket.data.program !== undefined) {
-          const request = socket.data.program.read(bytes);
-          if (request !== undefined) {
-            answerProgram(socket, requestOf(request));
-          }
+        if (socket.data.program === undefined) {
+          answerSeats(socket, bytes);
           return;
         }
-        for (const frame of socket.data.frames.push(bytes).frames) {
-          if (frame.kind === "payload") {
-            const encoded = encodeFrame(seatAnswer(requestOf(frame.payload)));
-            if (encoded.ok) {
-              socket.write(encoded.value);
-            }
-          }
+        const request = socket.data.program.read(bytes);
+        if (request !== undefined) {
+          answerProgram(socket, requestOf(request));
         }
       },
     },

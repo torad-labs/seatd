@@ -213,7 +213,7 @@ export function resumeLaunchFrom(
   options: { readonly requestedSessionId: string | undefined; readonly mode: "resume" | "restart" },
 ): LaunchFrom {
   return (declaration: StoredDeclaration): Result<Launch, DeclarationsFailure> => {
-    if (isDeclaredAsBefore(state, declaration, declared)) {
+    if (isDeclaredAsBefore(state, { before: declared, now: declaration })) {
       return resumeLaunch(state, declaration, options);
     }
     return err({
