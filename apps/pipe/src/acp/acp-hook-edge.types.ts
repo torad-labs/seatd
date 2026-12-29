@@ -45,6 +45,11 @@ interface HookRunInput {
   readonly env: Readonly<Record<string, string>>;
   /** Aborted when the session's end ran out of time: a hook still running is killed, and none starts after. */
   readonly signal?: AbortSignal | undefined;
+  /**
+   * Aborted once what the hook was told of is over, as a card that closed: a hook still running is told to stop, as
+   * Claude Code tells one (SIGTERM to the hook and all it started), and ends by itself.
+   */
+  readonly until?: AbortSignal | undefined;
 }
 
 /** How a hook command ended: its exit code, or none when it could not start or was killed at its timeout. */

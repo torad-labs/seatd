@@ -10,6 +10,10 @@ import { createHookRunner } from "./acp-hook-run.adapter.ts";
 
 const ROOT = `/tmp/seatd-acp-hook-stop-${crypto.randomUUID()}`;
 const TIMEOUT_MS = 5000;
+/** Long enough that a hook which holds on is not ended by its timeout while the test looks. */
+const HOLD_TIMEOUT_MS = 30_000;
+/** What the hook that holds on exits with when it is told to stop, and with nothing else. */
+const TOLD_EXIT = 7;
 
 beforeAll(async () => {
   await Bun.$`mkdir -p ${ROOT}`.quiet();
@@ -53,4 +57,33 @@ test("a forced end kills the hook still running and leaves a child a finished ho
   } finally {
     await Bun.$`rm -f ${keep}`.quiet();
   }
+});
+
+test("a hook told that what it holds for is over is told to stop with all it started, and ends by itself", async () => {
+  const parentEnv = Object.fromEntries([["PATH", Bun.env.PATH ?? "/usr/bin:/bin"]]);
+  const runner = createHookRunner({ cwd: ROOT, parentEnv, tempDir: ROOT });
+  const ready = `${ROOT}/ready-over`;
+  const told = `${ROOT}/told-over`;
+  const over = new AbortController();
+  // The hook's own program holds on under the shell the runner starts, as a board does that waits for an answer: the
+  // shell hands no signal on, so the program hears of the end only if the whole group is told.
+  const program = `trap ': > ${told}; exit ${TOLD_EXIT}' TERM; echo \\$\\$ > ${ready}; while :; do sleep 0.05; done`;
+  const running = runner.run({
+    command: `sh -c "${program}"; exit $?`,
+    timeoutMs: HOLD_TIMEOUT_MS,
+    stdin: "",
+    env: {},
+    until: over.signal,
+  });
+  // Its pid, once the shell has written the whole line.
+  await waitUntil(() => Bun.file(ready).size > 1);
+  const programPid = (await Bun.file(ready).text()).trim();
+
+  over.abort();
+
+  // It was told, the run ended well inside its timeout without being killed, and the program is gone.
+  const outcome = await running;
+  expect(outcome.isTimedOut).toBe(false);
+  await waitUntil(() => Bun.file(told).exists());
+  await waitUntil(async () => (await Bun.$`kill -0 ${programPid}`.nothrow().quiet()).exitCode !== 0);
 });

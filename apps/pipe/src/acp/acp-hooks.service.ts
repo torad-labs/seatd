@@ -110,11 +110,14 @@ async function startWithEnvFile(
   }
 }
 
-/** Queues one event's hooks after the session's earlier ones; nothing waits for them but SessionEnd. */
+/**
+ * Queues one event's hooks after the session's earlier ones; nothing waits for them but SessionEnd. With `until`, its
+ * `async` hooks are told to stop once that is aborted.
+ */
 function observe(
   state: AcpSessionState,
   event: HookEvent,
-  run: { readonly subject?: string; readonly stdin: string },
+  run: { readonly subject?: string; readonly stdin: string; readonly until?: AbortSignal | undefined },
 ): void {
   const found = hooksOf(state);
   if (found === undefined) {
@@ -128,7 +131,7 @@ function observe(
   // One event's failure never stops the hooks after it, SessionEnd's among them.
   found.session.observed = found.session.observed
     .then(async () => {
-      await runCommands(state, { commands, stdin: run.stdin, env, isContextEvent: false });
+      await runCommands(state, { commands, stdin: run.stdin, env, isContextEvent: false, until: run.until });
     })
     .catch((error: unknown): void => {
       state.deps.log(`seatd-pipe: ${event} hook failed: ${describeError(error)}`);

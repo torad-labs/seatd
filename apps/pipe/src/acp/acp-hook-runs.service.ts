@@ -62,19 +62,22 @@ async function runOne(
     readonly command: HookCommand;
     readonly stdin: string;
     readonly env: Readonly<Record<string, string>>;
+    /** Aborted once what the hook is told of is over: it is told to stop, and one not yet started does not start. */
+    readonly until?: AbortSignal | undefined;
   },
 ): Promise<HookRunOutcome | undefined> {
   const { hooks } = state.deps;
   const { ending } = state.hookState;
-  if (hooks === undefined || ending.signal.aborted) {
+  if (hooks === undefined || ending.signal.aborted || run.until?.aborted === true) {
     return undefined;
   }
-  const { command } = run;
+  const { command, until } = run;
   const outcome = await hooks.runner.run({
     ...command,
     stdin: run.stdin,
     env: run.env,
     signal: ending.signal,
+    until,
   });
   if (outcome.exitCode !== 0 && outcome.exitCode !== BLOCKING_EXIT) {
     // The command is the user's own text and may carry a token, so only how it ended is logged.
@@ -108,6 +111,8 @@ async function runCommands(
     readonly stdin: string;
     readonly env: Readonly<Record<string, string>>;
     readonly isContextEvent: boolean;
+    /** For the `async` commands, which hold on: aborted once what they are told of is over (`runOne`). */
+    readonly until?: AbortSignal | undefined;
   },
 ): Promise<readonly HookDecision[]> {
   const unique = [...new Map(run.commands.map((command) => [command.command, command])).values()];
@@ -115,7 +120,7 @@ async function runCommands(
   for (const command of unique) {
     const one = { command, stdin: run.stdin, env: run.env };
     if (command.isAsync) {
-      runInBackground(state, one);
+      runInBackground(state, { ...one, until: run.until });
     } else {
       awaited.push(runOne(state, one).then((outcome) => decisionOf(outcome, run.isContextEvent)));
     }

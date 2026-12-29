@@ -185,6 +185,15 @@ comes back with none of its choices was put aside, as Desktop does with the pers
 a message while it is open: it is shown once more, three times in a row at most, so a client that puts every
 card aside is not asked without end. After that one line says what is held, what it waits for and which
 words go on; the next message, or picking the setting once more, shows the card as before.
+
+Every card the translator asks itself, this one and Stop's among them, is told to the session's
+`PreToolUse` hooks as an `AskUserQuestion` call, as a question of agy's is, so a board that listens there
+for questions, as the phone's does, shows it and can answer it (`seatd answer <seat> --tool-use <id>`).
+The card is no call in the transcript, so nothing there says it closed: an `async` hook of its opening
+that still holds on is told to stop two seconds after (SIGTERM to the hook and all it started, as Claude
+Code tells a hook; the wait lets a hook that answered the card itself hear that its answer was taken),
+and `PostToolUse` follows with the answer, or `PostToolUseFailure` for a card closed unanswered. A card
+answered at the desk is so not left open elsewhere.
 The get_settings response lists pending changes separately from the effective model and effort.
 Native connector reconnects reopen the conversation at this same boundary. The shared catalog
 provides tool descriptions. A direct server stays unverified until a call in this chat succeeds
