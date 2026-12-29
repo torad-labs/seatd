@@ -61,6 +61,7 @@ proven separately; and live messaging and the watchdog are verified under load.
 
 ## Building and tests
 
+- Use `bun run fix [FILES]` instead of `biome check --write`: it checks syntax first and skips files that don't parse.
 - Every change leaves the tree working. `scripts/pre-commit.sh` is the pre-commit hook: it runs Biome and ast-grep on the
   staged files only, through `bun --bun x --no-install`, so commits stay fast. Git does not track `.git/hooks/`, so link it
   with the command in that file's header.
