@@ -216,6 +216,8 @@ async function loadCatalog(
       nativeRoots.push(path);
     }
   }
+  // Compared by folder and name alone, so the bodies read here take nothing from the catalog's cap.
+  scan.retainedBodyBytes = 0;
   const nativeSkills = await scanSkills(
     nativeRoots.map((path) => ({ path, project: undefined, disabled: NO_DISABLED })),
     scan,

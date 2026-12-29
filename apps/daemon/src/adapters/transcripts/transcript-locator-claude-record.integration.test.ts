@@ -153,6 +153,18 @@ describe("a Claude seat whose launch resumed one session while its record names 
     });
   });
 
+  test("a FIFO in the record's place is no record, and no look waits for its writer", () => {
+    withRig((rig, homeDir) => {
+      recordFor(homeDir, FIRST, RUNNING);
+      expect(rig.transcripts.locate(SEAT)).toEqual({ path: rig.runningPath });
+      const record = recordPathOf(homeDir, FIRST);
+      rmSync(record);
+      expect(Bun.spawnSync(["mkfifo", record]).exitCode).toBe(0);
+
+      expect(rig.transcripts.locate(SEAT)).toEqual({ path: rig.runningPath });
+    });
+  });
+
   test("a new process of the seat goes by its own launch until its own record exists", () => {
     withRig((rig, homeDir) => {
       recordFor(homeDir, FIRST, RUNNING);

@@ -158,3 +158,52 @@ test("Claude-stream session supports targeted steer, cancelTurn without killing 
   });
   expect(next.outcome).toBe("accepted");
 });
+
+const OWN_TOKENS = 20;
+const STEER_TOKENS = 10;
+const LATER_TOKENS = 500;
+
+function echoLine(uuid: string): string {
+  return `${JSON.stringify({ type: "user", uuid, isReplay: true })}\n`;
+}
+
+function resultLine(tokens: number, owner: string | null): string {
+  const usage = Object.fromEntries([
+    ["input_tokens", tokens],
+    ["output_tokens", 0],
+  ]);
+  return `${JSON.stringify(
+    Object.fromEntries([
+      ["type", "result"],
+      ["subtype", "success"],
+      ["uuid", crypto.randomUUID()],
+      ["session_id", "s"],
+      ["user_message_uuid", owner],
+      ["result", "done"],
+      ["total_cost_usd", 1],
+      ["usage", usage],
+    ]),
+  )}\n`;
+}
+
+test("a receipt counts its turn's tokens and its steer's, and none of a turn told in the same read", async () => {
+  const { driver } = createAgentTurnAdapter(claudeStreamAdapter("host", "claude-stream"));
+  await driver.initialize(1);
+  await driver.act({ generation: 1, id: "own", actor: "host", name: "prompt", payload: { brief: "Draft" } });
+  await driver.receive({ generation: 1, chunk: echoLine("own") });
+  const payload = { turnActionId: "own", guidance: "Be concise" };
+  await driver.act({ generation: 1, id: "steer", actor: "host", name: "steer", payload });
+  const { facts } = await driver.receive({
+    generation: 1,
+    chunk:
+      echoLine("steer") +
+      resultLine(STEER_TOKENS, "steer") +
+      resultLine(OWN_TOKENS, "own") +
+      resultLine(LATER_TOKENS, null),
+  });
+  expect(receiptOf(findFact(facts, "application")).usage).toEqual({
+    quantity: OWN_TOKENS + STEER_TOKENS,
+    unit: "tokens",
+    measurement: "tokens",
+  });
+});

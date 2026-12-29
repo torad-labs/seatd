@@ -69,6 +69,17 @@ describe("the screen engine's answers", () => {
     expect(replies.slice(attributes.length)).toBe(positions);
     expect(screen.takeReplies().length).toBe(0);
   });
+
+  test("tells a program that asks how it may draw images that it may not", () => {
+    using screen = new RioScreen({ cols: 80, rows: 24 });
+    screen.feed(encoder.encode(`${CSI}c${CSI}?1;1S${CSI}?2;1S${CSI}?2;4S`));
+    expect(decoder.decode(screen.takeReplies())).toBe(`${CSI}?62;6;22;52c${CSI}?1;1S${CSI}?2;1S${CSI}?2;1S`);
+    const names = ["sixel", "iterm2", "TK", "kitty"].map((name) =>
+      encoder.encode(name).toHex().toUpperCase(),
+    );
+    screen.feed(encoder.encode(`\x1bP+q${names.join(";")}${ST}`));
+    expect(decoder.decode(screen.takeReplies())).toBe(names.map((name) => `\x1bP0+r${name}${ST}`).join(""));
+  });
 });
 
 describe("the screen engine's state", () => {

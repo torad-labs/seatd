@@ -82,11 +82,11 @@ These apply to `seatd` (and, where noted, `seat`):
 
 | Option | Default | Meaning |
 |---|---|---|
-| `--json` | off | Machine-readable output. Put `--json` before the command; a `--json` that ends the command line also counts, even after free-form text. Ordinary commands and help print one envelope; `subscribe` streams. `type` and `sendMessage` reject a separate `--json` word in the middle of free-form text unless it follows the literal `--` separator (where it is message text). `inbox send` still recognizes it anywhere before that separator. Not accepted with `attach`, `start --attach`, `workspace attach` or `top`. |
+| `--json` | off | Machine-readable output. Put `--json` before the command; a `--json` that ends the command line also counts, even after free-form text. Ordinary commands and help print one envelope; `subscribe` streams. `type`, `sendMessage` and `inbox send` reject a separate `--json` word in the middle of free-form text unless it follows the literal `--` separator (where it is message text). Not accepted with `attach`, `start --attach`, `workspace attach` or `top`. |
 | `--root DIR`, `--root=DIR` | discovered | Use this daemon root for this invocation. Pass an absolute path. Repeated, the last value wins. |
 | `--color auto\|always\|never` | `auto` | Human styling. `auto` colors only a TTY and honors `NO_COLOR` and `TERM=dumb`. `--no-color` is the same as `--color never`. Not available on `seat`. |
 | `--remote DEST` | none | Run the same command on another host over SSH. Also on `seat`. See [Remote](#remote). |
-| `-h`, `--help` | | Human help; exit 0. |
+| `-h`, `--help` | | Human help; exit 0. Once a command's message text can start, `-h` is a word of it; `done -h` is still help. |
 
 `seatd help`, `seatd help COMMAND`, `seatd COMMAND --help` all print help, and so does a bare `seatd` (exit 0).
 `seatd help --json` prints the whole command index as one envelope, and `seatd help COMMAND --json` one command's
@@ -97,8 +97,9 @@ entry: its names, synopsis, flags, exit codes and examples.
 - Every command has a kebab-case canonical name, the one help lists: `read-screen`, `send-message`, `seat-info`. The
   legacy camelCase names (`readScreen`, `sendMessage`, `seatInfo`) keep working as aliases, `--json` envelopes and
   error lines still name the legacy command, and `seatd help --json` lists both spellings. Names are
-  case-sensitive. An unknown command exits 2 with a did-you-mean suggestion (`suggestion` under `--json`). There is
-  no top-level `send`, `kill`, `turn` or `--version` (use `version`).
+  case-sensitive. An unknown command exits 2 with a did-you-mean suggestion (`suggestion` under `--json`). `ps`
+  and `send` are short names for `list` and `send-message`. There is no top-level `kill`, `turn` or `--version` (use
+  `version`).
 - Most command-specific value flags accept `--flag VALUE` or `--flag=VALUE`; `workspace` action flags require a
   separate value. Long flags are never abbreviated. The common parser rejects a repeated command flag, except `--env`,
   which accumulates; repeated global `--root` and `--color` use the last value.
@@ -136,7 +137,7 @@ see which socket was chosen.
 | `2` | Usage: invalid command, flags or standard input. No command verb was sent (a connection may already have been attempted). |
 | `3` | Unknown seat (`UNKNOWN_SEAT`), unknown message id, or a `resolve` reference that names no seat. |
 | `4` | Any other refusal; no root, no token, unreachable daemon, protocol failure; failed `doctor`; any failed row in `recover`; lost `wait`/`subscribe` connection; `wait --capacity` against a daemon that went away (`DAEMON_LOST`), quiesced for a restart (`QUIESCED`) or does not offer it (`UNSUPPORTED`); missing inbox. |
-| `5` | `wait` timed out (`WAIT_TIMEOUT`), on a seat or for a slot; delivery failed, was unverifiable, or did not settle (`sendMessage --wait`). |
+| `5` | `wait` timed out (`WAIT_TIMEOUT`), on a seat or for a slot; delivery failed, was unverifiable, or did not settle (`sendMessage --wait`, `fleet dispatch`). |
 | `6` | An inbox message may not have been read: `inbox send` or `inbox status` ended on `uncertain`. The output names the command that sends it again under a new id. |
 | `255` / other | With `--remote`: SSH could not be started (255, with no JSON envelope), otherwise the remote command's exit status as SSH reports it. |
 
@@ -352,6 +353,8 @@ A later `stop` also cancels a waiting launch.
 - `--episode-label` returns `{"killed":false}` if the current generation differs or the seat is absent. A daemon that
   cannot honor the guard refuses.
 - A seat whose program is the daemon itself is refused: stop the daemon instead.
+- When no seat has the name, `stop` cancels the program run that has it. If the runs cannot be read, it says so and
+  exits 4.
 - If the daemon restarts mid-command, `stop` reconnects and retries for up to 60 seconds. If an unguarded stop loses
   its reply and the retry finds the seat unknown, the result is `{"killed":true,"confirmed":false}`.
 
@@ -423,8 +426,8 @@ seatd restart SEAT [--session ID]
 
 Both need a declaration. An explicit `--session` takes precedence. Otherwise, `restart` may first refresh the stored
 session from the running process if the profile requests it. Both then use the stored session, falling back to the
-session named in the declared arguments. The program's profile removes old session arguments and appends its own
-resume arguments without rewriting the stored argv.
+session named in the declared arguments. The program's profile removes old session arguments and adds its own
+resume arguments after the declared options, before any `--`, without rewriting the stored argv.
 
 - **`resume`** refuses a live seat. **It does not duplicate a live conversation:** when a concrete session is selected
   and the program's profile describes a session registry, `resume` checks it before launching. A live holder of that
@@ -663,6 +666,10 @@ and unknown fields from newer daemons pass through untouched in `--json`).
 ```json
 {"ok":true,"command":"list","result":{"seats":[{"seat":"api-server","pid":40211,"exited":false,"workDir":"/path/to/project","activity":"working","assessedActivity":"working","work":"checkout","kind":"interactive","ephemeral":false,"tags":{}}]}}
 ```
+
+The reply also carries `programs`, the ids of the program runs, when there are any, or `programsUnavailable` with the
+reason when the daemon would not list them, as it does not for a seat launched into a realm. Human output prints that
+reason on stderr.
 
 Row fields include `seat`, `pid`, `episodeLabel`, `exited`, `exitCode`, `signal`, `workDir`, `group`, `activity`,
 `assessedActivity`, `work`, `io` (`"pipe"` for pipe seats), `launchedAs`, `inbox`, `hostSession`, `requester`, `id`,
@@ -1068,8 +1075,9 @@ seatd activityHistory [SEAT...] [--since MINUTES]
 ```
 
 No seats means all. `seatUsage` reports current memory, configured memory thresholds or caps, CPU time and task
-counts. `activityHistory` reports activity changes; its human one-cell-per-minute strip defaults to 60 minutes, while
-JSON without `--since` returns all retained changes.
+counts. `activityHistory` reports activity changes; its human one-cell-per-minute strip defaults to 60 minutes and
+reaches no further back than the oldest record shown or the last hour, while JSON without `--since` returns all retained
+changes.
 
 ### fleet
 
@@ -2646,9 +2654,9 @@ Already on the latest release, or newer than it, prints so and changes nothing, 
 - It settled a change an earlier run left cut off and stopped there: `EARLIER_UPGRADE_SETTLED`, with `result.current`
   the version the folder now holds and `result.recovered` what was done.
 - The build was replaced, but a running daemon unit does not run it: `RESTART_FAILED` (a restart failed; the hint
-  offers `--rollback` only when the database still allows it), or `DAEMON_NOT_RESTARTED` (the user's systemd could not
-  be asked, as under `sudo` or `ssh` without `XDG_RUNTIME_DIR`, and the daemon still runs the old build; or a unit runs
-  a program from another folder, which is named, and was not restarted). The full result rides along.
+  gives the rollback command, or why a rollback would be refused now), or `DAEMON_NOT_RESTARTED` (the user's systemd
+  could not be asked, as under `sudo` or `ssh` without `XDG_RUNTIME_DIR`, and the daemon still runs the old build; or a
+  unit runs a program from another folder, which is named, and was not restarted). The full result rides along.
 
 ```json
 {"ok":true,"command":"upgrade","result":{"changed":true,"action":"upgraded","from":"0.1.0","to":"0.2.0","folder":"/home/me/.local/lib/seatd","previous":"/home/me/.local/lib/seatd/.seatd-previous","replaced":[{"name":"seatd","was":"file","target":null},"..."],"units":[{"unit":"seatd.service","outcome":"restarted","reason":null,"program":null},{"unit":"seatd-agy-mirror.service","outcome":"notActive","reason":null,"program":null},{"unit":"seatd-web.service","outcome":"notActive","reason":null,"program":null}],"holder":"not restarted","notice":null,"doctor":{"checks":["..."],"startOrder":["seatd-holder","seatd-daemon"]}}}

@@ -132,6 +132,46 @@ test("a question an ACP agent asks can be declined without answers, and then nob
   });
 });
 
+test("a question of the session, of no tool call, is shown and its answer reaches the agent", async () => {
+  const scene = await opened();
+  await scene.act("input", { text: "work" });
+  const params = { sessionId: SESSION, mode: "form", message: "Which one?", requestedSchema: {} };
+  await scene.read(line({ id: 2, method: "elicitation/create", params }));
+  expect(scene.prompt).toMatchObject({ native: "2", kind: "question", title: "Which one?" });
+  expect((await scene.act("question", { ...scene.prompt, answers: { key: "ok" } })).input).toEqual([
+    line({ id: 2, result: { action: "accept", content: { key: "ok" } } }),
+  ]);
+});
+
+test("a stop answers each open request as cancelled, once, and so one the agent sent before it read the stop", async () => {
+  const scene = await opened();
+  await scene.act("input", { text: "work" });
+  await scene.read(ASK);
+  const permission = scene.prompt;
+  await scene.read(QUESTION);
+  const question = scene.prompt;
+  const stop = await scene.act("interrupt", { turn: scene.turn });
+  expect(stop.input).toEqual([
+    line({ method: "session/cancel", params: { sessionId: SESSION } }),
+    line({ id: 1, result: { outcome: { outcome: "cancelled" } } }),
+    line({ id: 2, result: { action: "cancel" } }),
+  ]);
+  expect(stop.facts.map(({ name, payload }) => [name, payload.native, payload.outcome])).toEqual([
+    ["promptSettled", "1", "withdrawn"],
+    ["promptSettled", "2", "withdrawn"],
+  ]);
+  await scene.refuse("permission", { ...permission, decision: "allow" });
+  await scene.refuse("question", { ...question, answers: {} });
+  expect((await scene.act("interrupt", { turn: scene.turn })).input).toEqual([]);
+  expect((await scene.read(ASK.replace('"id":1', '"id":9'))).input).toEqual([
+    line({ id: 9, result: { outcome: { outcome: "cancelled" } } }),
+  ]);
+  await scene.read(result(START, { stopReason: "cancelled" }));
+  expect(last(scene.facts, "turnEnded").status).toBe("interrupted");
+  await scene.act("input", { text: "next" });
+  expect((await scene.read(ASK)).input).toEqual([]);
+});
+
 test("a replaced ACP launcher loses its tool and its question, and gives back what it never sent", async () => {
   const scene = await opened();
   await scene.act("input", { text: "brief" }, "first");

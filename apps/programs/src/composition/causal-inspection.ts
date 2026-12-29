@@ -174,7 +174,8 @@ function showEndpoint(ctx: SettlementContext, row: Lifetime): unknown {
   if (!row.live) {
     return { endpoint: row };
   }
-  const artifact = ctx.rows.broker.artifact(id) ?? ctx.rows.broker.boundArtifact(id);
+  const artifacts = ctx.rows.broker.artifacts(id);
+  const artifact = artifacts.at(-1) ?? ctx.rows.broker.boundArtifact(id);
   const snapshot = ctx.journal.read(id);
   const history = ctx.journal.history(id);
   const unresolvedDispatches = [...pendingDispatches(history.entries)];
@@ -187,6 +188,7 @@ function showEndpoint(ctx: SettlementContext, row: Lifetime): unknown {
     ...(proofRevision && { proofRevision }),
     ...(row.plan.objective.mode && programStatus(snapshot.cut)),
     ...(artifact && { artifact }),
+    ...(artifacts.length > 1 && { artifacts }),
   };
 }
 

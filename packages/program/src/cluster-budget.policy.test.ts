@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { compile } from "./_compiler.ts";
 import type { Unit } from "./authoring.ts";
 import { compose, fragment } from "./fragments.ts";
-import { cap, cluster, on, program, type Source } from "./program.types.ts";
+import { cap, cluster, MAX_REQUESTS, on, program, type Source } from "./program.types.ts";
 import { clustersForAction, verifyReactions } from "./reactions.policy.ts";
 
 const parsed = "Parsed";
@@ -10,8 +10,14 @@ const saved = "Saved";
 const siblingActions = 4;
 const siblingTimeoutMs = 400;
 const pipelineTimeoutMs = 300;
+const WIDE_ACTIONS = 100;
 
-function stages(): { read: Unit; write: Unit } {
+interface StageBudgets {
+  readonly readActions: number;
+  readonly writeActions: number;
+}
+
+function stages(budgets: StageBudgets = { readActions: 1, writeActions: 3 }): { read: Unit; write: Unit } {
   const parser = cap.program("parser", {
     cmd: ["parse"],
     io: "jsonl",
@@ -24,12 +30,12 @@ function stages(): { read: Unit; write: Unit } {
   });
   const read = cluster("read", {
     seats: { parser },
-    budget: { maxActions: 1, maxWallMs: 100 },
+    budget: { maxActions: budgets.readActions, maxWallMs: 100 },
     rules: [on({ id: "read", when: "program.started" }, ({ request }) => request("parser.run", {}))],
   });
   const write = cluster("write", {
     seats: { writer },
-    budget: { maxActions: 3, maxWallMs: 400 },
+    budget: { maxActions: budgets.writeActions, maxWallMs: 400 },
     rules: [
       on({ id: "store", when: parsed }, ({ request }) => request("writer.run", {})),
       on({ id: "done", when: saved }, ({ stop }) => stop("success")),
@@ -49,6 +55,17 @@ test("sibling declarations have one deterministic root budget and separate membe
   expect(clustersForAction(plan, "parser.run").map((unit) => unit.name)).toEqual(["read"]);
   expect(clustersForAction(plan, "writer.run").map((unit) => unit.name)).toEqual(["write"]);
   expect(verifyReactions(JSON.parse(JSON.stringify(plan)), plan.objective)).toEqual(plan);
+});
+
+test("clusters without a program limit get the actions they declare, up to the request ceiling", () => {
+  for (const [readActions, writeActions, limit] of [
+    [WIDE_ACTIONS, WIDE_ACTIONS, WIDE_ACTIONS + WIDE_ACTIONS],
+    [MAX_REQUESTS, WIDE_ACTIONS, MAX_REQUESTS],
+  ] as const) {
+    const { read, write } = stages({ readActions, writeActions });
+    const source = program({ name: "job", clusters: [read, write], rules: [] });
+    expect(compile("program", source).objective.contract?.limit).toBe(limit);
+  }
 });
 
 test("a nested unit cannot mint budget, escape its parent or spend a sibling's allowance", () => {

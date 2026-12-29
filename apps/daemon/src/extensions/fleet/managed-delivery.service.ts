@@ -67,7 +67,7 @@ async function evidence(deps: ManagedDeps, record: Registration, id: string): Pr
       return await deps.io.exchange(record, { lookup: { sender: record.seat, id } });
     } catch (error) {
       // The socket may disappear between observing a live launcher and connecting.
-      deps.io.logger.warn("managed delivery checking durable history", { kind: typeof error });
+      deps.io.logger.warn("managed delivery checking durable history", { error });
     }
   }
   return deps.io.history(record, id);
@@ -207,7 +207,7 @@ function fleetReceipt(deps: ManagedDeps, task: FleetTask): FleetTask | undefined
           row = progress(store, row, latest, deps.now());
         }
       } catch (error) {
-        deps.io.logger.warn("managed dispatch history unavailable", { kind: typeof error });
+        deps.io.logger.warn("managed dispatch history unavailable", { error });
       }
     }
   }

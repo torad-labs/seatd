@@ -16,6 +16,7 @@ import type {
 } from "../acp/acp.types.ts";
 import type { TurnDrawer } from "../acp/acp-turn.service.ts";
 import type { RecordedAuthor } from "../acp/acp-user-author.policy.ts";
+import type { AttachedFile } from "../acp/agy-connection.types.ts";
 import type { TaskRowCalls } from "../translators/desktop-task-row-call.policy.ts";
 import type { CodexAsk } from "./codex-asks.types.ts";
 import type { CodexCompactionLog } from "./codex-compaction.types.ts";
@@ -61,6 +62,8 @@ interface CodexSessionDeps {
   log(line: string): void;
   /** The real place of the folder at the absolute `path`; undefined when no folder is there. */
   realFolderOf(path: string): string | undefined;
+  /** Keeps a file the person attached where Codex can read it; answers with its path. */
+  saveAttached(file: AttachedFile): string;
   /** As `WorkFolders.moveSession` (`acp-session-deps.types.ts`). */
   moveSession(sessionId: string, folder: string): void;
   startCodex(
@@ -233,6 +236,8 @@ interface CodexState extends CodexRestarts {
   readonly mcpOff: Set<string>;
   /** What the last Codex opened was given of each server, by name (`codex-mcp-servers.policy.ts`). */
   openedMcp: Map<string, string>;
+  /** What the last Codex started calls each server, by Desktop's name (`codex-mcp-servers.policy.ts`). */
+  codexServerNames: ReadonlyMap<string, string>;
   /** The folder Codex works in, which Desktop can move. */
   cwd: string;
   /** The folders the session was started with or Desktop added, and those of its last `permissions` write. */

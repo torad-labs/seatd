@@ -173,3 +173,20 @@ test("a later compaction records what the thread held before it, whichever order
     SECOND_PRE_TOKENS,
   ]);
 });
+
+test("a subagent's words and its own compaction leave the session's answer and transcript as they are", async () => {
+  const world = await startTurn(rolloutWithCompaction);
+  await say(world, "Mac passed.");
+  const agent = { threadId: "thread-subagent", turnId: "turn-subagent" };
+  notify(world, "item/agentMessage/delta", { ...agent, delta: "The helper says." });
+  notify(world, "item/reasoning/summaryTextDelta", { ...agent, delta: "The helper thinks." });
+  notify(world, "item/completed", { ...agent, item: { id: "compaction-2", type: "contextCompaction" } });
+  notify(world, "thread/compacted", agent);
+  await say(world, "Linux next.");
+  await endTurn(world);
+
+  const shown = JSON.stringify([world.emitted, world.transcriptLines]);
+  expect(shown).not.toContain("The helper");
+  expect(shown).toContain("Linux next.");
+  expect(boundariesOf(world)).toEqual([]);
+});

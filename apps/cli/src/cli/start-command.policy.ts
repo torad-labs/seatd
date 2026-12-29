@@ -5,8 +5,8 @@ import { startRequestOf } from "./command-requests.policy.ts";
 import type { CommandTokens } from "./command-tokens.policy.ts";
 
 /*
- * `start`'s line as parsed: its request, and how `--attach` is to run. `--raw` and `--safe` render the
- * attached terminal only, so they are refused without it.
+ * `start`'s line as parsed: its request, and how `--attach` is to run. `--raw`, `--safe` and
+ * `--read-only` shape the attached terminal only, so they are refused without it.
  */
 
 /** The `--work-dir` of the line made absolute, or nothing when the line gave none. */
@@ -48,7 +48,7 @@ export function buildStart(tokens: CommandTokens, cwd: string): Result<StartComm
     !isAttach &&
     (tokens.switches.has("--raw") || tokens.switches.has("--safe") || tokens.switches.has("--read-only"))
   ) {
-    return err("--raw and --safe only apply with --attach");
+    return err("--raw, --safe and --read-only only apply with --attach");
   }
   const request = startRequestOf({ tokens, workDir: workDirOf(tokens, cwd) });
   if (!request.ok) {

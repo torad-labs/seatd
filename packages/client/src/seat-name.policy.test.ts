@@ -61,6 +61,15 @@ describe("what a name holds at its edges", () => {
     const clipped = seatNameFor({ place: SEATD_DEV, cwd: "/w/seatd", session: `${head}-suffix` });
     expect(clipped).toBe(head);
   });
+
+  test("a part cut at a word break leaves no dash behind it", () => {
+    const session = "Fix the composer redraw when the window is resized";
+    const cut = "fix-the-composer-redraw-when-the-window";
+    const place = { ...SEATD_DEV, checkout: undefined };
+    expect(seatNameFor({ place, cwd: "/w/seatd", session })).toBe(`seatd-${cut}`);
+    const branch = { ...SEATD_DEV, checkout: session.replaceAll(" ", "-") };
+    expect(seatNameFor({ place: branch, cwd: "/w/seatd", session: "claude" })).toBe(`seatd-${cut}-claude`);
+  });
 });
 
 describe("a name another seat holds gets the next count", () => {

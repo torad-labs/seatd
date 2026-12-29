@@ -59,7 +59,7 @@ async function stopOn(
         await pass(options.connectMs ?? 0);
         return connected;
       },
-      send: (client: SeatdClient) => client.stop(SEAT),
+      send: async (client: SeatdClient) => ({ outcome: await client.stop(SEAT), wasSent: true }),
       edges: { now: (): number => nowMs, sleep: pass, startTimer },
     });
     return { end, waitedMs: nowMs };

@@ -6,8 +6,8 @@ import { printOut, type ReportContext, reportFailure, reportSuccess } from "../c
 import { runChecks } from "../commands/diagnostics-checks.service.ts";
 import { doctorBlock } from "../views/setup-view.policy.ts";
 import { doneBlock, doneWire, type UnitResult, type UpgradeDone } from "../views/upgrade-view.policy.ts";
-import type { DatabaseState } from "./database-guard.policy.ts";
-import { canRollBack, upgradeRefusal } from "./release-install.service.ts";
+import type { DatabaseNow } from "./database-guard.policy.ts";
+import { rollbackAdvice, upgradeRefusal } from "./release-install.service.ts";
 import { restartDaemonUnits, type UnitResult as UnitOutcome } from "./unit-restarts.service.ts";
 
 /*
@@ -23,8 +23,10 @@ interface FinishContext {
   readonly report: ReportContext;
   readonly systemctlFolders?: readonly string[] | undefined;
   readonly systemdBooted?: string | undefined;
+  /** The schema the build now in place opens. */
+  readonly opens: number | undefined;
   /** The database as it is read now, after the restarts, to say whether a rollback would be let through. */
-  database(): Promise<DatabaseState>;
+  database(): Promise<DatabaseNow>;
 }
 
 function resultOf(outcome: UnitOutcome): UnitResult {
@@ -45,10 +47,8 @@ async function unitsFailure(done: UpgradeDone, context: FinishContext): Promise<
   const units = done.units ?? [];
   const failed = units.filter((unit) => unit.outcome === "failed").map((unit) => unit.unit);
   if (failed.length > 0) {
-    let back = "the database has moved past the replaced build, so a rollback would be refused";
-    if (await canRollBack(done.folder, await context.database())) {
-      back = "seatd upgrade --rollback puts the replaced build back";
-    }
+    const replaced = { version: done.from, folder: done.previous, inPlace: context.opens };
+    const back = await rollbackAdvice(replaced, await context.database());
     return upgradeRefusal("RESTART_FAILED", {
       reason: `the build was replaced, but ${failed.join(", ")} did not restart`,
       hint: `journalctl --user -u ${failed[0]} says why; ${back}`,

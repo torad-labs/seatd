@@ -38,6 +38,7 @@ async function writeOsProbeFixture(folder: string): Promise<string> {
   await Bun.write(`${folder}/ledger.jsonl`, `${JSON.stringify({ round: 2, held: true })}\n`);
   Bun.spawnSync(["mkdir", "-p", `${folder}/confirm-dir`]);
   await Bun.write(`${folder}/confirm-dir/secret.jsonl`, "SECRET_CONFIRM_DIR_ANSWER_42\n");
+  Bun.spawnSync(["ln", "-s", `${folder}/confirm-dir`, `${folder}/confirm-link`]);
   await Bun.write(`${folder}/confirm-file.jsonl`, "SECRET_CONFIRM_FILE_ANSWER_99\n");
 
   const probeScript = `${folder}/probe-reviewer.js`;
@@ -78,7 +79,7 @@ test("executeTrainingReview enforces OS read-only mounts, sealed masking, verbos
     const outcome = await executeTrainingReview(
       {
         cwd: folder,
-        sealedPaths: [`${folder}/confirm-dir`, `${folder}/confirm-file.jsonl`],
+        sealedPaths: [`${folder}/confirm-link`, `${folder}/confirm-file.jsonl`],
         readOnlyFrom: [folder],
         verdictOptions: ["broken", "student-mistake", "cannot-tell"],
         maxTurns: MAX_TURNS,
@@ -98,7 +99,7 @@ test("executeTrainingReview enforces OS read-only mounts, sealed masking, verbos
           `${folder}/run.log`,
           `${folder}/ledger.jsonl`,
           `${folder}/confirm-file.jsonl`,
-          `${folder}/confirm-dir/secret.jsonl`,
+          `${folder}/confirm-link/secret.jsonl`,
           folder,
         ],
       },
@@ -162,6 +163,21 @@ test("executeTrainingReview refuses inputs outside readOnlyFrom and degrades cle
       fields: { reason: "outside-read-only-roots" },
     });
 
+    const sealedInput = await executeTrainingReview(
+      {
+        ...baseCfg,
+        readOnlyFrom: undefined,
+        sealedPaths: [`${folder}/confirm`],
+        timeoutMs: REVIEW_TIMEOUT_MS,
+        customInnerArgv: [process.execPath, "-e", "0"],
+      },
+      { ...blank, triesPath: ` ${folder}/confirm/a.jsonl` },
+    );
+    expect(sealedInput).toMatchObject({
+      outcome: "ReviewSkipped",
+      fields: { reason: "sealed-input-refused" },
+    });
+
     const emptyOut = await executeTrainingReview(
       { ...baseCfg, timeoutMs: REVIEW_TIMEOUT_MS, customInnerArgv: [process.execPath, "-e", "0"] },
       blank,
@@ -177,5 +193,56 @@ test("executeTrainingReview refuses inputs outside readOnlyFrom and degrades cle
     expect(timedOut).toMatchObject({ outcome: "ReviewSkipped", fields: { reason: "claude-timeout" } });
   } finally {
     removeScratchFolder(folder);
+  }
+});
+
+test("a readOnlyFrom folder under /tmp is readable when no input names it", async () => {
+  const folder = makeScratchFolder("seatd-review-cwd");
+  const evidence = makeScratchFolder("seatd-review-evidence");
+  try {
+    await Bun.write(`${evidence}/tries.txt`, "7 of 9 tries failed on the selector");
+    const script = `${folder}/reviewer.js`;
+    await Bun.write(
+      script,
+      [
+        "const evidence = await Bun.file(process.argv[2]).text();",
+        'process.stdout.write(JSON.stringify({ evidence, cause: "parser", strongestOtherCause: "grader",',
+        '  proposedChange: "no_change", predictedResult: "holds" }));',
+      ].join("\n"),
+    );
+    const outcome = await executeTrainingReview(
+      {
+        cwd: folder,
+        sealedPaths: [],
+        readOnlyFrom: [folder, evidence],
+        maxTurns: MAX_TURNS,
+        timeoutMs: REVIEW_TIMEOUT_MS,
+        allowedHosts: [],
+        completedEvent: "ReviewCompleted",
+        skippedEvent: "ReviewSkipped",
+        hostname: "torad-server",
+        env: makeEnvRecord([
+          ["HOME", folder],
+          ["PATH", Bun.env.PATH],
+        ]),
+        customInnerArgv: [process.execPath, script, `${evidence}/tries.txt`],
+      },
+      {
+        triggerEvent: "e",
+        triesPath: "",
+        logsPath: "",
+        dataPath: "",
+        mlflowUri: "",
+        historyPath: "",
+        contextSummary: "cycle-04",
+      },
+    );
+    expect(outcome).toMatchObject({
+      outcome: "ReviewCompleted",
+      fields: { evidence: "7 of 9 tries failed on the selector" },
+    });
+  } finally {
+    removeScratchFolder(folder);
+    removeScratchFolder(evidence);
   }
 });

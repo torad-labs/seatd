@@ -63,6 +63,21 @@ describe("seatRename on a running seat", () => {
       "SPAWN_FAILED",
     );
   });
+
+  test("renamed back to its launched name by its run's id, it is answered by that name and not the id", async () => {
+    const daemon = await cleanups.startDaemon();
+    const { episode } = unwrap(await daemon.host.spawn({ seat: LAUNCHED, provider: "claude" }));
+    if (episode === undefined) {
+      throw new Error("the spawn named no run");
+    }
+    unwrap(await daemon.host.seatRename(LAUNCHED, RENAMED));
+    expect(unwrap(await daemon.host.seatRename(episode, LAUNCHED))).toMatchObject({
+      seat: LAUNCHED,
+      from: RENAMED,
+      launchedAs: LAUNCHED,
+    });
+    expect(await listedRows(daemon.host)).toEqual([{ seat: LAUNCHED }]);
+  });
 });
 
 describe("seatRename on a declared seat", () => {

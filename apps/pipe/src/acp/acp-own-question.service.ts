@@ -29,7 +29,7 @@ async function askOwnQuestion(state: AcpSessionState, asked: OwnQuestion): Promi
     {
       rawQuestion: question,
       isMultiSelect: false,
-      choices: choices.map(({ label, description }) => ({ constValue: label, rawTitle: label, description })),
+      choices: choices.map(({ label, description }) => ({ rawTitle: label, description })),
     },
   ]);
   if (batch === undefined || state.isClosed || signal.aborted) {

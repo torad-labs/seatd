@@ -174,6 +174,23 @@ test("a large user line streams immediately and the next control still swaps wit
   expect(next.read()).toBe(`${INITIALIZE}\n${reorderedSetModel}\n`);
 });
 
+test("a relay that holds part of a line of the caller's has input pending until the line is whole", async () => {
+  const relay = createRelay(program().sink, {
+    controlPrefixes: CONTROL_PREFIXES,
+    onControlLine: () => "pass",
+    decideUserLine: () => "pass",
+  });
+  const pending: boolean[] = [];
+  async function* reads(): AsyncGenerator<Uint8Array> {
+    for (const text of [`${INITIALIZE}\n`, '{"type":"user","message":"on its', ' way"}\n']) {
+      yield encoder.encode(text);
+      pending.push(relay.hasPendingInput());
+    }
+  }
+  await relay.pump(reads());
+  expect(pending).toEqual([false, true, false]);
+});
+
 test("a chunk that arrives mid-swap waits for the new program and never crosses to the old one", async () => {
   const old = program();
   const next = program();

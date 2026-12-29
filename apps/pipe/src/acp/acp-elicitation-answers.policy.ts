@@ -25,8 +25,7 @@ function findMatchingChoice(
   }
   return (
     choices.find((choice) => choice.label === trimmed) ??
-    choices.find((choice) => choice.rawTitle === trimmed) ??
-    choices.find((choice) => choice.constValue === trimmed)
+    choices.find((choice) => choice.rawTitle === trimmed)
   );
 }
 

@@ -6,7 +6,7 @@ import { recordField } from "./acp-json.policy.ts";
 import type { LiveSession } from "./acp-open.service.ts";
 import { markPeersTold } from "./acp-peer-marks.service.ts";
 import { warnPerson } from "./acp-person-notice.service.ts";
-import { promptBlocksOf } from "./acp-prompt-blocks.policy.ts";
+import { promptBlocksOf, savingOrWarning } from "./acp-prompt-blocks.policy.ts";
 import { withPromptSent } from "./acp-prompt-reads.policy.ts";
 import { noteOwnPrompt, startReadsOf } from "./acp-read-table.service.ts";
 import { noteFirstPrompt } from "./acp-session-context.service.ts";
@@ -49,24 +49,11 @@ function messageBlocksOf(state: AcpSessionState, live: LiveSession, entry: Queue
   if (isTypedTurn(entry)) {
     content = expandedContentOf(content, state.discovered?.commands ?? []);
   }
-  let number = 0;
-  return promptBlocksOf(content, (file: AttachedFile): string | undefined => {
-    number += 1;
-    try {
-      return live.connection.saveAttached(file);
-    } catch (error: unknown) {
-      // Neither the file contents nor the private destination path belong in a Desktop warning.
-      let why = "could not be saved";
-      if (error instanceof SyntaxError) {
-        why = "could not be decoded";
-      }
-      warnPerson(
-        state,
-        `Attachment ${number} ${why}. The other content will go through. Reattach this file or paste its text.`,
-      );
-      return undefined;
-    }
-  });
+  const save = savingOrWarning(
+    (file: AttachedFile): string => live.connection.saveAttached(file),
+    (warning: string): void => warnPerson(state, warning),
+  );
+  return promptBlocksOf(content, save);
 }
 
 /** What `agy` is told with the person's message that the person did not say, each thing once. */

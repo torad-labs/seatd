@@ -35,10 +35,11 @@ interface AgentTurnProvenance {
   readonly session?: string;
 }
 
+/** The tokens a turn used: its own, and those of the messages that joined it. */
 interface AgentTurnUsage {
   readonly quantity: number;
-  readonly unit: string;
-  readonly measurement: string;
+  readonly unit: "tokens";
+  readonly measurement: "tokens";
   readonly model?: string;
   readonly parts?: TokenParts;
 }

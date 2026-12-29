@@ -6,7 +6,7 @@ test("a truncated read still yields a document: frontmatter that never closed is
   const raw = skillDocumentOf(unclosed, true);
   expect(raw).toEqual({ frontmatter: [], body: unclosed, isTruncated: true });
   expect(skillBodyOf(raw, "/repo/example/SKILL.md")).toBe(
-    `${unclosed}\n\n[truncated: SKILL.md exceeds 1 MiB; read the full file at /repo/example/SKILL.md]`,
+    `${unclosed}\n\n[truncated: this is only the start of SKILL.md; read the full file at /repo/example/SKILL.md]`,
   );
   // The closing delimiter was read but nothing below it, so the body is empty rather than the document lost.
   expect(skillDocumentOf("---\nname: parsed\n---", true)).toEqual({

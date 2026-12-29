@@ -7,6 +7,10 @@ let ticket;
 function isActing() {
   return changing || dialog.open;
 }
+/** An open reply form stays while its run changes, with what the person typed in it. */
+function isReplying() {
+  return area.querySelector("textarea") !== null;
+}
 function clearActions() {
   ticket = null;
   area.replaceChildren();
@@ -130,10 +134,15 @@ async function load(session, action, show) {
   }
 }
 function controls({ id, phase, revision, hasJournal }, request, refresh) {
-  clearActions();
-  const session = { id, revision, request, refresh };
-  ticket = session;
+  if (isReplying()) {
+    ticket.revision = revision;
+  } else {
+    clearActions();
+    ticket = { id, revision, request, refresh };
+  }
+  const session = ticket;
   const actions = byId("actions");
+  actions.replaceChildren();
   if (phase === "choosing") {
     actions.append(button("View choices", () => load(session, "menu", choices)));
   }
@@ -147,4 +156,4 @@ function controls({ id, phase, revision, hasJournal }, request, refresh) {
   }
 }
 
-export { clearActions, controls, isActing };
+export { clearActions, controls, isActing, isReplying };

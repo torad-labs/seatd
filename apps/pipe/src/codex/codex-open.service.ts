@@ -14,7 +14,13 @@ import { forwardSdkToDesktop } from "./codex-events.service.ts";
 import { codexRosterFrom, greetCodex } from "./codex-greeting.service.ts";
 import { drainCodexIncoming } from "./codex-incoming.service.ts";
 import { codexBridgeReshapeOf } from "./codex-mcp-reshape.policy.ts";
-import { codexMcpRowsOf, mcpToOpenOf, wantedMcpOf } from "./codex-mcp-servers.policy.ts";
+import {
+  codexMcpRowsOf,
+  codexServerNameOf,
+  codexServerNamesOf,
+  mcpToOpenOf,
+  wantedMcpOf,
+} from "./codex-mcp-servers.policy.ts";
 import { owedOnOpenOf } from "./codex-owed.policy.ts";
 import type { CodexPlace } from "./codex-permission.policy.ts";
 import { desktopCodexModelOf, upstreamCodexModelOf } from "./codex-protocol.policy.ts";
@@ -205,11 +211,16 @@ async function openCodex(state: CodexState): Promise<LiveCodex | undefined> {
   // What this Codex is given: a change made while it opens is not among it, and is owed another restart.
   const openedMcp = mcpToOpenOf(state);
   const mcpServers = await prepareCodexMcp(state);
+  state.codexServerNames = codexServerNamesOf(mcpServers.allNames);
+  const desktopServers = mcpServers.sdkNames.map((server) => codexServerNameOf(state, server));
   const started = await state.deps.startCodex({
     cwd: state.cwd,
     launch: state.deps.launch,
-    mcpServers: agyMcpServersOf(mcpServers, state.bridge),
-    desktopServers: mcpServers.sdkNames,
+    mcpServers: agyMcpServersOf(mcpServers, state.bridge).map((server) => ({
+      ...server,
+      name: codexServerNameOf(state, server.name),
+    })),
+    desktopServers,
   });
   if (started.connection === undefined) {
     state.unusableReason = started.reason;
@@ -223,7 +234,7 @@ async function openCodex(state: CodexState): Promise<LiveCodex | undefined> {
   const roster = await codexRosterFrom(connection);
   const upstreamModel = resolveCodexModel(state, roster);
   const { earlier, lastSyncedUuid } = await earlierThreadOf(state);
-  const opened = await openCodexThread(state, connection, { model: upstreamModel, earlier });
+  const opened = await openCodexThread(state, connection, { model: upstreamModel, earlier, desktopServers });
   if (opened.threadId === undefined) {
     return failOpen(state, connection, opened.error ?? "codex returned no thread id");
   }

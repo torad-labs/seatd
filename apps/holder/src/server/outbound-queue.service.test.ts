@@ -179,6 +179,21 @@ describe("flood isolation", () => {
     queue.drained();
     expect(socket.written).toEqual(framesOf([THIRD, FOURTH, LAST, SECOND]));
   });
+
+  test("output a terminal writes after its exit never evicts the exit, however often it floods", () => {
+    const socket = fakeSocket(0);
+    const queue = createOutboundQueue(socket.transport, { maxTerminalUnsentBytes: TWO_FRAMES });
+    queue.sendLive(TERMINAL_A, frameOf(FIRST));
+    expect(queue.appendExit(TERMINAL_A, frameOf(LAST))).toBe(true);
+    for (const fill of [SECOND, THIRD, FOURTH]) {
+      queue.sendLive(TERMINAL_A, frameOf(fill));
+      expect(queue.terminalUnsentBytes(TERMINAL_A)).toBe(TWO_FRAMES);
+    }
+    socket.room = Number.MAX_SAFE_INTEGER;
+    queue.drained();
+    expect(socket.written).toEqual(framesOf([LAST, FOURTH]));
+    expect(queue.unsentBytes()).toBe(0);
+  });
 });
 
 describe("fair round-robin and terminal cleanup", () => {

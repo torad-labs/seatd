@@ -77,6 +77,38 @@ test("hooks come from managed, user, project, local, --settings and every --extr
   ]);
 });
 
+test("a matcher that is no regular expression is named in the log with its settings, unless its event reads none", async () => {
+  const home = `${ROOT}/matchers`;
+  await Bun.write(
+    `${home}/.claude/settings.json`,
+    `{"hooks": {
+      "PreToolUse": [
+        {"matcher": "^(?!Read$).*", "hooks": [{"type": "command", "command": "guard"}]},
+        {"matcher": "*", "hooks": [{"type": "command", "command": "every-tool"}]},
+        {"matcher": "Bash(", "hooks": [{"type": "command", "command": "broken"}]}
+      ],
+      "Stop": [{"matcher": "(", "hooks": [{"type": "command", "command": "stop"}]}]
+    }}`,
+  );
+  const logged: string[] = [];
+  const { table } = await readHookSettings({
+    cwd: home,
+    managedFolders: [],
+    configDir: `${home}/.claude`,
+    homeDir: home,
+    claudeArgs: [],
+    extraSettingsPaths: [],
+    log: (line: string): void => {
+      logged.push(line);
+    },
+  });
+  const ran = commandsFor(table, { event: "PreToolUse", subject: "Bash" }).map((hook) => hook.command);
+  expect(ran).toEqual(["guard", "every-tool"]);
+  expect(logged).toEqual([
+    `seatd-pipe: the hook matcher "Bash(" in ${home}/.claude/settings.json is not a regular expression; its hooks are not run`,
+  ]);
+});
+
 test("Desktop is told which settings each hook comes from", async () => {
   const home = `${ROOT}/listed`;
   const project = `${home}/project`;

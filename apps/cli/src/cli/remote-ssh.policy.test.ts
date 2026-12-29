@@ -8,6 +8,7 @@ const localRows = [
   ["seat", ["--name", "--remote", "claude"]],
   ["seat", ["--", "--remote", HOST]],
   ["seatd", ["sendMessage", "worker", "literal text", "--remote", HOST]],
+  ["seatd", ["send", "worker", "deploy", "--remote", HOST]],
   ["seatd", ["inbox", "send", "worker", "deploy", "--remote", HOST]],
   ["seatd", ["inbox", "send", "--from", "lead", "worker", "see", `--remote=${HOST}`, "in the docs"]],
   ["seatd", ["--color", "never", "sendMessage", "worker", "deploy", "--remote", HOST]],
@@ -45,6 +46,7 @@ test("strips just the transport selector before the program, workflow or provide
     ["seat", ["--remote", HOST, ...args], args, true, true],
     ["seatd", ["--remote", HOST, ...workflow], workflow, true, false],
     ["seatd", ["--color", "never", "--remote", HOST, "list"], ["--color", "never", "list"], false, false],
+    ["seatd", ["--remote", HOST, "send", "x", "hi"], ["sendMessage", "x", "hi"], false, false],
     [
       "seatd",
       ["start", "x", "--provider", "claude", "--remote", HOST, "--", "--remote", "literal"],

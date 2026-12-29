@@ -10,7 +10,7 @@ import { sendWake, startDeclared, waitUntilStartable } from "./declarations-admi
 import { endpointStartRefusal, providerFieldsKept, takesEndpoint } from "./declarations-endpoint.service.ts";
 import { admissionFailure, type DeclarationsFailure } from "./declarations-failure.service.ts";
 import { freshLaunchFrom } from "./declarations-launch.service.ts";
-import { type DeclarationsState, isSameDeclaration } from "./declarations-state.service.ts";
+import { type DeclarationsState, isDeclaredAsBefore, putDeclared } from "./declarations-state.service.ts";
 import {
   parseNewSeat,
   readDeclaration,
@@ -174,9 +174,13 @@ function warningsOfStart(
 }
 
 /** Whether the seat's row still declares what it did at the earlier read. */
-function isSameRow(earlier: DeclarationRead | undefined, now: DeclarationRead | undefined): boolean {
+function isSameRow(
+  state: DeclarationsState,
+  earlier: DeclarationRead | undefined,
+  now: DeclarationRead | undefined,
+): boolean {
   if (earlier?.ok === true && now?.ok === true) {
-    return isSameDeclaration(now.value, earlier.value);
+    return isDeclaredAsBefore(state, now.value, earlier.value);
   }
   return earlier === undefined && now === undefined;
 }
@@ -209,8 +213,8 @@ export async function start(
   }
 
   // A row declared while this start waited is newer than the fields it was asked with.
-  if (suppliesDeclarationField(input) && isSameRow(asked, found)) {
-    state.repository.put(prepared.value);
+  if (suppliesDeclarationField(input) && isSameRow(state, asked, found)) {
+    putDeclared(state, prepared.value);
   }
 
   // The seat starts from its row, as recover starts it, and is woken as what it then runs (§2.3, §3.3).

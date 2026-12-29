@@ -134,7 +134,7 @@ try {
   const before = await tool("status");
   assert.equal(before.pending, "framing");
 
-  writeFileSync(planSource, plan.replace('id: "inspect"', 'id: "inspect-plan"'));
+  writeFileSync(planSource, plan.replace('id:"inspect"', 'id:"inspect-plan"'));
   for (const [name, disposition] of Object.entries({
     approved: "success",
     rejected: "failure",
@@ -165,18 +165,24 @@ try {
   await rejectReaderChange("apply");
   const edited = await tool("apply");
   assert.notEqual(edited.digest, first.digest);
+  assert.equal(edited.replaced, first.id);
+  assert.equal(edited.pending, "framing");
+  assert.equal(seatdWorkflow("show", first.id).cut.phase, "closed");
   await rejectReaderChange("rollback");
   const restored = await tool("rollback");
   assert.equal(restored.digest, first.digest);
+  assert.equal(restored.replaced, edited.id);
   assert.equal(restored.pending, "framing");
-  console.log("gate preserved through plan update and rollback:", restored.digest);
+  const running = JSON.stringify(seatdWorkflow("show", restored.id).history.admission.plan);
+  assert.ok(!running.includes("inspect-plan"), "the replacement runs the first plan");
+  console.log("gate opened again through plan update and rollback:", restored.digest);
 
   python("verdict(root, True); commit(root, APPROVAL)");
   const afterApproval = await tool("sync_approval");
   assert.equal(afterApproval.pending, "turn");
   assert.ok(afterApproval.request);
 
-  // Answer turn 1 with an outstanding supervisor channel, then turn 2 with terminal completion.
+  // Answer turn 1 with work left and an outstanding supervisor, then turn 2 with terminal completion.
   const receiptFile = place + "/receipt.json";
   const finalChannel = "research-room-fedcba9876543210";
   const ok = !process.argv.includes("--failed-final");
@@ -185,9 +191,24 @@ try {
     request: afterApproval.request,
     application: "turn-1",
     outcome: "turn.done",
-    fields: { done: true, channel: finalChannel },
+    fields: { done: false, channel: python("print(CHANNEL)"), next_step: "read room", evidence: "synthetic" },
   }));
-  seatdWorkflow("answer", first.id, receiptFile);
+  seatdWorkflow("answer", restored.id, receiptFile);
+  const waitingRoom = await tool("resume");
+  assert.equal(waitingRoom.pending, "snapshot");
+  python('path = Path(' + JSON.stringify(waitingRoom.waiting_for) + '); ' +
+    'path.write_text(json.dumps(dict(completion_channel=CHANNEL, ok=True, mode="room")))');
+  const second = await tool("resume");
+  assert.equal(second.pending, "turn");
+  assert.match(second.request.payload, /read room/);
+
+  writeFileSync(receiptFile, JSON.stringify({
+    request: second.request,
+    application: "turn-2",
+    outcome: "turn.done",
+    fields: { done: true, channel: finalChannel, next_step: "", evidence: "synthetic" },
+  }));
+  seatdWorkflow("answer", restored.id, receiptFile);
 
   const waitingFinal = await tool("status");
   assert.equal(waitingFinal.status, "running", "done with an outstanding supervisor must not end the run");
@@ -199,7 +220,7 @@ try {
     outcome: "final-receipt.done",
     fields: { ok },
   }));
-  seatdWorkflow("answer", first.id, receiptFile);
+  seatdWorkflow("answer", restored.id, receiptFile);
 
   const after = await tool("history");
   assert.equal(after.status, ok ? "end" : "abort");

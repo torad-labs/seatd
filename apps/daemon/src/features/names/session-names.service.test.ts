@@ -26,7 +26,7 @@ describe("watchSessionNames", () => {
       clock,
       logger,
       sessions: {
-        seats: (): readonly SeatName[] => [current],
+        seats: (): readonly SeatName[] => [original],
         nameNewSession: (): void => undefined,
         nameSession: (): boolean => true,
         personNameOf: (): string => "my task",
@@ -42,7 +42,7 @@ describe("watchSessionNames", () => {
             return Promise.resolve(err({ kind: "nameTaken" as const, name: request.to }));
           }
           current = request.to;
-          return Promise.resolve(ok({ seat: request.to, from: seat, to: request.to, isSessionNamed: true }));
+          return Promise.resolve(ok({ seat, from: seat, to: request.to, isSessionNamed: false }));
         },
       },
     });
@@ -58,5 +58,45 @@ describe("watchSessionNames", () => {
     // Once renamed, the same session name is cached and not renamed again.
     await watch.check();
     expect(attempts).toBe(2);
+  });
+
+  test("a renamed seat keeps its name when a better one frees up, until the person names its session again", async () => {
+    const launched = seatNamed("seatd-main-01");
+    let person: string | undefined = "perf";
+    let free = seatNamed("work-perf-2");
+    let current = launched;
+    const taken: SeatName[] = [];
+
+    using watch = watchSessionNames({
+      clock: createManualClock(),
+      logger: createMemoryLogger(),
+      sessions: {
+        seats: (): readonly SeatName[] => [launched],
+        nameNewSession: (): void => undefined,
+        nameSession: (): boolean => true,
+        personNameOf: (): string | undefined => person,
+        seatNameFor: (): Promise<SeatName> => Promise.resolve(free),
+      },
+      renaming: {
+        rename: (seat: SeatName, { to }: { readonly to: SeatName }) => {
+          const from = current;
+          current = to;
+          taken.push(to);
+          return Promise.resolve(ok({ seat, from, to, isSessionNamed: false }));
+        },
+      },
+    });
+
+    await watch.check();
+    free = seatNamed("work-perf");
+    await watch.check();
+    expect(taken).toEqual([seatNamed("work-perf-2")]);
+
+    // A caller's rename names the session after the seat, and then the person names it perf once more.
+    person = undefined;
+    await watch.check();
+    person = "perf";
+    await watch.check();
+    expect(taken).toEqual([seatNamed("work-perf-2"), seatNamed("work-perf")]);
   });
 });

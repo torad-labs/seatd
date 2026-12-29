@@ -2,6 +2,7 @@ import type { Endpoint, EndpointTemplate } from "@seatd/program/reactions";
 import type { AdapterCatalog, PayloadSchema } from "@seatd/protocol/pipe-interfaces.types";
 import { Broker } from "../adapters/sqlite/broker.sqlite.ts";
 import { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
+import { bareActionName } from "./endpoint-evidence.policy.ts";
 import { prepareGuest } from "./guest.adapter.ts";
 import type { Receipt, Request } from "./reactions.types.ts";
 import { digest } from "./values.policy.ts";
@@ -72,7 +73,12 @@ interface Frame {
 
 function translate({ id, name, payload }: Frame["action"]): string {
   const { run, operation, action } = payload.request;
-  if (name !== "transform" || action !== name || id !== payload.id || digest([run, operation]) !== id) {
+  if (
+    name !== "transform" ||
+    bareActionName(action) !== name ||
+    id !== payload.id ||
+    digest([run, operation]) !== id
+  ) {
     throw new Error("Invalid confined operation");
   }
   return `${JSON.stringify(payload)}\n`;

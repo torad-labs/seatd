@@ -35,7 +35,6 @@ interface InboxCommand extends InboxDrawing {
   readonly root: string | undefined;
 }
 
-const INBOX_VALUE_OPTIONS: ReadonlySet<string> = new Set(["--id", "--from"]);
 const ACTIONS: ReadonlySet<string> = new Set(["send", "pending", "status", "cancel", "now", "stop"]);
 /** The actions that name one message: a seat and the message's id. */
 const MESSAGE_ACTIONS: ReadonlySet<string> = new Set(["status", "cancel", "now"]);
@@ -209,7 +208,7 @@ function parseInboxCommand(
   const split = splitAtTerminator(argv);
   const { head } = split;
   const tail = split.tail ?? [];
-  const taken = takeGlobalOptions(head, () => undefined);
+  const taken = takeGlobalOptions(head, { isAtArgvEnd: split.tail === undefined });
   if (!(taken.rest[0] === "inbox" || (taken.rest[0] === "help" && taken.rest[1] === "inbox"))) {
     return ok(undefined);
   }
@@ -250,4 +249,4 @@ function parseInboxCommand(
 }
 
 export type { InboxAction, InboxCommand, InboxCommandFailure, InboxHelp };
-export { INBOX_VALUE_OPTIONS, parseInboxCommand };
+export { parseInboxCommand };

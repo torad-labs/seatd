@@ -46,7 +46,9 @@ async function provenance(options: ScopeProofOptions): Promise<unknown> {
     return {
       mode: "source",
       head: (await runCommand(["git", "rev-parse", "HEAD"])).trim(),
-      dirtyPaths: (await runCommand(["git", "status", "--porcelain"])).trim().split("\n"),
+      dirtyPaths: (await runCommand(["git", "status", "--porcelain"]))
+        .split("\n")
+        .filter((line) => line !== ""),
       isInstalledReleaseProof: false,
     };
   }

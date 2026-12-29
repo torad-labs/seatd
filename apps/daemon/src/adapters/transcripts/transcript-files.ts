@@ -5,6 +5,7 @@
  */
 import { closeSync, fstatSync, openSync, readdirSync, readSync, realpathSync, statSync } from "node:fs";
 import { isSameWorkDir, slugifyWorkDir, withoutTrailingSlash } from "./transcript.policy.ts";
+import { READ_FLAGS } from "./transcript-bytes.adapter.ts";
 
 const NEWLINE_BYTE = 10;
 
@@ -220,7 +221,7 @@ function readSmallFile(
 ): { readonly text: string; readonly modifiedAtMs: number } | undefined {
   let descriptor: number;
   try {
-    descriptor = openSync(path, "r");
+    descriptor = openSync(path, READ_FLAGS);
   } catch (error) {
     if (isExpectedFsError(error)) {
       return undefined;

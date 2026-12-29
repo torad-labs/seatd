@@ -184,6 +184,7 @@ function lazySubprogramBridge(getLoops: () => SpawnedLoops | undefined): Subprog
     closeChildrenOf: async (...args): Promise<void> => {
       await getLoops()?.closeChildrenOf(...args);
     },
+    onRunChanged: (runId: string): void => getLoops()?.onRunChanged(runId),
   };
 }
 

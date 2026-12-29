@@ -105,6 +105,25 @@ test("refuses a markers file with no exclude line, and one in the tree outside .
   });
 });
 
+test("leaves out an excluded folder however its path is spelled, and refuses one that names the whole tree", async () => {
+  const markers = ["exclude ./private-records/", "exclude notes//./inner"].join("\n");
+  const result: Outcome = await exportOf(
+    new Map([
+      [".docs/spelled.txt", markers],
+      ["private-records/note.md", "a record\n"],
+      ["notes/inner/note.md", "a record\n"],
+      ["notes/kept.md", "kept\n"],
+    ]),
+    { args: ["--markers", ".docs/spelled.txt"] },
+  );
+  expect(result.files, result.printed).toContain("notes/kept.md");
+  expect(result.files.filter((file) => file.endsWith("note.md"))).toEqual([]);
+  const whole: Outcome = await exportOf(new Map([[".docs/whole.txt", "exclude ./\n"]]), {
+    args: ["--markers", ".docs/whole.txt"],
+  });
+  expect({ exit: whole.exit, files: whole.files }).toEqual({ exit: FAILED, files: [] });
+});
+
 test("leaves out the markers file by its real path when it is named through a link", async () => {
   const tracked = new Map([
     [".docs/rules.txt", MARKERS],

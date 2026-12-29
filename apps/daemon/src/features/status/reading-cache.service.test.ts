@@ -108,3 +108,15 @@ test("status bypasses a fresh result; a late replacement falls back without roll
   await settled();
   expect(cache.newest("one", "1")).toEqual({ value: "working" });
 });
+
+test("a replaced process's late reading never takes the place of its successor's", async () => {
+  const clock = createManualClock();
+  const cache = createReadingCache<string>({ clock, times: TIMES });
+  const late = Promise.withResolvers<string>();
+  const previous = cache.read("one", { version: "pid 1", read: () => late.promise });
+  clock.advance(1);
+  expect(await cache.read("one", { version: "pid 2", read: () => Promise.resolve("idle") })).toBe("idle");
+  late.resolve("working");
+  expect(await previous).toBe("working");
+  expect(cache.newest("one", "pid 2")).toEqual({ value: "idle" });
+});

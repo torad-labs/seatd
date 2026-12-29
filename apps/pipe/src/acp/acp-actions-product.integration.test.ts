@@ -2,7 +2,17 @@ import { afterAll, expect, test } from "bun:test";
 import { agyFixtureRootOf } from "../adapters/agy-state/_agy-state-fixture.ts";
 import { agysIn } from "./_acp-fake-agy-control.adapter.ts";
 import { endSuite } from "./_acp-job-probe.adapter.ts";
-import { answer, closeSession, control, held, inSession, type Session, userLine } from "./_acp-stop-scene.ts";
+import {
+  answer,
+  closeSession,
+  control,
+  controlReply,
+  held,
+  inSession,
+  requestControl,
+  type Session,
+  userLine,
+} from "./_acp-stop-scene.ts";
 import { promptsOf, toolDone, toolInFlight } from "./_acp-stop-session-scene.ts";
 import type { JsonRecord } from "./acp.types.ts";
 import { arrayField, isJsonRecord, recordField, wireObject } from "./acp-json.policy.ts";
@@ -143,6 +153,37 @@ test("native Reconnect rejects a shared catalog refresh as proof of this owner",
     });
     expect(await nativeStatus(session)).toMatchObject({ status: "pending" });
     expect((await agysIn(world.root)).filter((agent) => agent.pid === original)).toHaveLength(0);
+    expect(await closeSession(session)).toBe(0);
+  });
+});
+
+test("a server turned off and on while its Reconnect waits for the turn is watched from the new owner's start", async () => {
+  await inSession(async (session) => {
+    const { world } = session;
+    const original = (await world.agy()).pid;
+    const home = agyFixtureRootOf(`${world.root}/home`);
+    await Bun.write(
+      `${home}/config/mcp_config.json`,
+      JSON.stringify({ mcpServers: { qown: { command: "qown" } } }),
+    );
+    session.changePick = "Wait";
+    const reconnect = requestControl(session, { subtype: "mcp_reconnect", serverName: "qown" });
+    await control(session, { subtype: "mcp_toggle", serverName: "qown", enabled: false });
+    await control(session, { subtype: "mcp_toggle", serverName: "qown", enabled: true });
+    await answer(session, "Ready");
+    expect(recordField(await controlReply(session, reconnect), "response")?.response).toMatchObject({
+      status: "pending",
+    });
+    await world.until({
+      what: "the new Gemini owner",
+      settled: async () => (await world.agy()).pid !== original,
+    });
+    // Only a watch that knows when the new owner started takes a listing written after it.
+    await Bun.write(`${home}/antigravity-cli/mcp/qown/list.json`, '{"name":"list"}');
+    await world.until({
+      what: "the listing to count for the new owner",
+      settled: async () => JSON.stringify(await nativeStatus(session)).includes("shared catalog"),
+    });
     expect(await closeSession(session)).toBe(0);
   });
 });

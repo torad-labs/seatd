@@ -28,23 +28,31 @@ cleanup. No watcher process, inbox sender or scheduler is installed here.
 3. Preview `loop` action `start` with a stable lowercase `run_id` and the
    canonical `protocol_path` (`models/<model>/experiments/NNN-<slug>/PROTOCOL.md`).
    Set `execute:true` to start. Reuse the same label on a lost reply, even
-   after completion. The client scopes it to the checkout and trusted caller.
+   after completion: a start that was cut short is finished, never repeated.
+   The client scopes it to the checkout and trusted caller.
    `status` lists that caller's runs or shows one; `history` includes recent
    acceptances and evidence. Use the returned full id with `seatd inspect`
    for the complete record. `stop` with `execute:true` cancels, not rewinds.
 
 A turn returns `done`, `next_step`, `evidence` and one supervisor `channel`
-(empty string when none). If work remains, return `done:false`. A final
+(empty string when none). Put them in the `fields` of a receipt whose `outcome`
+is `turn.done`, with the open `request` as shown and an `application` id of your
+own, and send it with `seatd workflow answer ID RECEIPT`. If work
+remains, return `done:false`, then call `loop` action `resume` with
+`execute:true`: it takes the snapshot and opens the next turn, whose brief
+carries the handoff and the supervisor's result. While that supervisor is still
+at work, the reply names its receipt in `waiting_for`; resume again once the
+receipt is there. A final
 `done:true` with a channel still waits for that exact supervisor. Only a
 successful receipt with unchanged framing permits completion. Failure aborts
 without dispatching a second turn. For a panel
-or room, return its outer completion channel, not a phase. A snapshot watches
-for the matching atomically published result and reads it again after
-subscribing. It never takes a channel signal away from a caller. A missing
-receipt times out into a seatd intervention, **not** a second launch.
+or room, return its outer completion channel, not a phase. A snapshot reads the
+matching atomically published result. It never takes a channel signal away from
+a caller. A missing receipt leaves the run waiting until its deadline; it never
+causes a second launch.
 Use the handoff rather than the former engine's manual wait/unwait and handoff
-commands. Three unchanged wakes open a pause; `resume` with `execute:true`
-continues only that decision. The program also bounds returns and rechecks.
+commands. Three unchanged wakes open a pause, which `resume` with `execute:true`
+also continues. The program also bounds returns and rechecks.
 Inspect an exhausted or uncertain run before starting any successor.
 
 ## Authority and rollback
@@ -60,18 +68,25 @@ rechecks the verdict digest before continuing. A rejection aborts. No approval
 edits a protocol, grants delegation or satisfies separate proof or review gates.
 
 `loop_workflow` actions `check` and `test` build, verify and simulate this
-checkout's source. `show` returns a run's pinned digest and migration history.
+checkout's source. `show` returns a run's pinned digest and its earlier `plans`.
 `replay` takes a run label and an embedded `case` (e.g. `approved`); changed
 inputs with no matching receipt are unknown. Build and replay execute trusted
-project code. Snapshot settings survive migration. Both directions refuse
-changed reader modules, checkout, protocol or state directory before migrating.
-Restore the pinned reader before continuing a run, or retire and reconcile it
-before starting a new run with changed code.
-`apply` and `rollback` require the run label and `execute:true`. They migrate
-only at a seatd-validated quiescent boundary. Rollback uses the exact checked
-plan bytes from the previous migration in the private per-checkout state
-directory, not current source or a Git reset. Do not migrate concurrently via
-a second client. If the old plan cannot be restored, leave the case open or
+project code.
+
+seatd can't change the plan of a run that has started. `apply` and `rollback`
+therefore cancel the run and start a replacement under the same label, with a
+new full id (`….2`, `….3`) that the reply returns next to `replaced`. They
+require the run label and `execute:true`; without it they only say what they
+would do. The framing approval, stall count and last handoff carry over. An open
+request, such as a turn in progress, is withdrawn: its answer is refused and the
+replacement asks again. `apply` of a source that builds the same plan changes
+nothing. Both refuse changed reader modules. Restore the pinned reader before
+continuing a run, or retire and reconcile it before starting a new run with
+changed code. If a replacement is cut short, `loop` action `start` with the same
+label and protocol finishes it.
+Rollback uses the exact checked plan bytes that the run had before its last
+`apply`, from the private per-checkout state directory, not current source or a
+Git reset. If the old plan cannot be restored, leave the case open or
 cancel, verify retirement and reconcile all effects before returning control
 to the former owner. Never replay an uncertain action to see what happens.
 
@@ -93,7 +108,7 @@ The rehearsal creates private HOME, seatd root, state and synthetic checkout.
 It drives the legacy step and outbox with a recording inbox, then exercises
 the registered MCP handlers, real CLI, daemons and managed Codex bridge with
 a local deterministic protocol peer, not a live model. It checks a rejected
-attempt to supply approval, migration and rollback at the frozen gate,
+attempt to supply approval, replacement by apply and rollback at the framing gate,
 receipt delivery, replay, idempotent start, two distinct turns and retirement.
 Run again with `--failed-final` after the build directory instead of a legacy
 archive to verify that a failed final receipt aborts the run.

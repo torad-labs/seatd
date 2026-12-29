@@ -8,7 +8,7 @@ import type { Admission } from "./reactions.types.ts";
 function admittedServices(
   plan: ProgramPlan,
   lives: Readonly<Record<string, CapabilityLive>>,
-): Pick<Admission, "serviceTickets"> {
+): Pick<Admission, "serviceTickets" | "hasDottedServices"> {
   const serviceTickets: Record<string, Ticket> = {};
   for (const member of plan.caps ?? []) {
     if (member.kind === "service" && member.serviceId !== undefined) {
@@ -27,7 +27,8 @@ function admittedServices(
   if (Object.keys(serviceTickets).length === 0) {
     return {};
   }
-  return { serviceTickets };
+  const hasDottedServices = Object.keys(serviceTickets).some((id) => id.includes("."));
+  return { serviceTickets, ...(hasDottedServices && { hasDottedServices }) };
 }
 
 function verifyServices({ plan, serviceTickets }: Admission): void {
@@ -68,7 +69,11 @@ function ticketFor(admission: Admission, action: string): Ticket | undefined {
   }
   const routedCap = resolveCapabilityAction(admission.plan.caps ?? [], action)?.capability;
   let { ticket } = admission;
-  if (routedCap?.kind === "service" && admission.serviceTickets) {
+  if (
+    routedCap?.kind === "service" &&
+    admission.serviceTickets &&
+    (admission.hasDottedServices || !routedCap.id.includes("."))
+  ) {
     ticket = admission.serviceTickets[routedCap.id] ?? ticket;
   }
   return ticket;

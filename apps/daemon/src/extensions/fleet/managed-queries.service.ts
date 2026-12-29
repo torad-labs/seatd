@@ -86,7 +86,7 @@ function earlierReceipt({ store, deps }: Context, record: Registration, id: stri
     } catch (error) {
       deps.io.logger.warn("the journal of an earlier managed episode is unavailable", {
         seat: record.seat,
-        kind: typeof error,
+        error,
       });
     }
   }

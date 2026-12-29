@@ -38,6 +38,7 @@ function depsOf(connection: CodexRpc, emitted: JsonRecord[]): CodexSessionDeps {
     cwd: "/workspace/project",
     prefix: CODEX_MODEL_PREFIX,
     realFolderOf: (path: string): string => path,
+    saveAttached: (): string => "/attached/file",
     moveSession: (): void => undefined,
     launch: parseClaudeArgs(["--model=claude-oai--6.2-sol", "--permission-mode=default"]),
     now: () => Date.now(),

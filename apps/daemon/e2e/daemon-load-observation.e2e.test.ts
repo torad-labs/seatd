@@ -111,10 +111,12 @@ interface Callers {
 function roundOfCalls(callers: Callers, round: number): Promise<(readonly [string, number])[]> {
   const tree = treeSeats[round % treeSeats.length] ?? "tree-0";
   return Promise.all([
-    timed(() => callers.whoami.whoami()).then(({ ms }) => ["whoami", ms] as const),
-    timed(() => callers.list.list()).then(({ ms }) => ["list", ms] as const),
-    timed(() => callers.printer.status("printer")).then(({ ms }) => ["status", ms] as const),
-    timed(() => callers.tree.status(tree)).then(({ ms }) => ["status", ms] as const),
+    timed(async () => unwrap(await callers.whoami.whoami())).then(({ ms }) => ["whoami", ms] as const),
+    timed(async () => unwrap(await callers.list.list())).then(({ ms }) => ["list", ms] as const),
+    timed(async () => unwrap(await callers.printer.status("printer"))).then(
+      ({ ms }) => ["status", ms] as const,
+    ),
+    timed(async () => unwrap(await callers.tree.status(tree))).then(({ ms }) => ["status", ms] as const),
   ]);
 }
 

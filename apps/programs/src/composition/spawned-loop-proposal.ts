@@ -21,7 +21,6 @@ import { checkChildGrants, checkMemberGrants } from "../run/attachment-realm.pol
 import { resolveCapabilityAction } from "../run/cluster-order.policy.ts";
 import type { Cut, Receipt, Request } from "../run/reactions.types.ts";
 import { digest } from "../run/values.policy.ts";
-import { IDENTIFIER } from "./program-router.ts";
 
 const GENERATED_ID_HEX_LENGTH = 20;
 
@@ -66,15 +65,11 @@ function resolveChildRunId(
   options: { readonly parentRun: string; readonly operation: string },
 ): string {
   const trimmed = rawId.trim();
-  const suffix = digest([options.parentRun, options.operation]).slice(0, GENERATED_ID_HEX_LENGTH);
-  let resolved = `${fallbackPrefix}-${suffix}`;
   if (trimmed.length > 0) {
-    resolved = trimmed;
+    return trimmed;
   }
-  if (!IDENTIFIER.test(resolved)) {
-    throw new Error(`Invalid subprogram run ID ${resolved}`);
-  }
-  return resolved;
+  const suffix = digest([options.parentRun, options.operation]).slice(0, GENERATED_ID_HEX_LENGTH);
+  return `${fallbackPrefix}-${suffix}`;
 }
 
 function subprogramPortOf(parentPlan: ProgramPlan, actionName: string): ExtensionPort {

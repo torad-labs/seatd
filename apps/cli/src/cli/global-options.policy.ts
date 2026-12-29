@@ -1,6 +1,7 @@
 import { err, ok, type Result } from "@seatd/protocol/protocol-result";
 import { COLOR_CHOICES, type ColorChoice } from "../style/look.policy.ts";
-import { type CommandSpec, isFlagToken } from "./command-spec.policy.ts";
+import { isFlagToken } from "./command-spec.policy.ts";
+import { messageValueFlagsOf, startsMessageText } from "./message-start.policy.ts";
 
 const ROOT_FLAG = "--root";
 const ROOT_FLAG_WITH_VALUE = "--root=";
@@ -20,12 +21,9 @@ interface GlobalScan {
   readonly queue: string[];
   readonly rest: string[];
   readonly draft: GlobalDraft;
-  /** The spec of a word that names a command whose operands end in free-form text; nothing for any other. */
-  messageSpecOf(word: string): CommandSpec | undefined;
   failure: string | undefined;
-  messageSpec: CommandSpec | undefined;
-  isCommandRead: boolean;
-  operandCount: number;
+  command: string | undefined;
+  readonly operands: string[];
   isTextOpen: boolean;
 }
 
@@ -95,23 +93,13 @@ function takeOneGlobal(word: string, queue: string[], draft: GlobalDraft): Resul
   return ok(true);
 }
 
-/**
- * True when `word` is the first word of a message's text: a word that is not a `--` option, arriving after
- * every operand the command requires (the seat). From there the text is free-form, so `-h` is a word of it
- * like any other, and global options other than a final `--json` are no longer read.
- */
-function startsMessageText(word: string, messageSpec: CommandSpec, operandCount: number): boolean {
-  return operandCount >= messageSpec.operands.length && !isFlagToken(word);
-}
-
 /** Takes in a word that no global option claimed: the command's own name, a flag of it, or an operand. */
 function readCommandWord(scan: GlobalScan, word: string): void {
-  if (!scan.isCommandRead) {
-    scan.isCommandRead = true;
-    scan.messageSpec = scan.messageSpecOf(word);
+  if (scan.command === undefined) {
+    scan.command = word;
     return;
   }
-  if (scan.messageSpec?.valueFlags.includes(word)) {
+  if (messageValueFlagsOf(scan).includes(word)) {
     // The word after a value flag is its value, whatever it looks like; the tokenizer judges it.
     const value = scan.queue.shift();
     if (value !== undefined) {
@@ -120,7 +108,7 @@ function readCommandWord(scan: GlobalScan, word: string): void {
     return;
   }
   if (!isFlagToken(word)) {
-    scan.operandCount += 1;
+    scan.operands.push(word);
   }
 }
 
@@ -129,7 +117,7 @@ function readWord(scan: GlobalScan, word: string): void {
     scan.rest.push(word);
     return;
   }
-  if (scan.messageSpec !== undefined && startsMessageText(word, scan.messageSpec, scan.operandCount)) {
+  if (startsMessageText(word, scan)) {
     scan.isTextOpen = true;
     scan.rest.push(word);
     return;
@@ -165,7 +153,6 @@ export interface GlobalTake {
  */
 export function takeGlobalOptions(
   words: readonly string[],
-  messageSpecOf: (word: string) => CommandSpec | undefined,
   options?: { readonly isAtArgvEnd: boolean; readonly shouldStopAtCommand?: boolean },
 ): GlobalTake {
   const queue = [...words];
@@ -177,16 +164,14 @@ export function takeGlobalOptions(
     queue,
     rest: [],
     draft: { isJson, isHelp: false, root: undefined, color: "auto" },
-    messageSpecOf,
     failure: undefined,
-    messageSpec: undefined,
-    isCommandRead: false,
-    operandCount: 0,
+    command: undefined,
+    operands: [],
     isTextOpen: false,
   };
   for (let word = scan.queue.shift(); word !== undefined; word = scan.queue.shift()) {
     readWord(scan, word);
-    if (options?.shouldStopAtCommand === true && scan.isCommandRead) {
+    if (options?.shouldStopAtCommand === true && scan.command !== undefined) {
       // A command with its own parser owns the entire tail, even words that look like global options.
       scan.rest.push(...scan.queue);
       break;

@@ -4,7 +4,7 @@ import type { SeatName } from "#kernel/seat-name.ts";
 import type { StoredDeclaration } from "./declaration.types.ts";
 import { declaredEndpoint, providerFieldsKept } from "./declarations-endpoint.service.ts";
 import type { DeclarationsFailure } from "./declarations-failure.service.ts";
-import { type DeclarationsState, isSameDeclaration } from "./declarations-state.service.ts";
+import { type DeclarationsState, isSameDeclaration, putDeclared } from "./declarations-state.service.ts";
 import {
   parseNewSeat,
   parseSeat,
@@ -129,6 +129,7 @@ export function declare(
       return err({ kind: "declarationExists", seat });
     }
     state.declaredAnew.add(seat);
+    state.recordedSessions.delete(seat);
     return ok({ seat, isUpdated: false });
   }
 
@@ -152,7 +153,7 @@ export function declare(
     { seat, endpoint: endpoint.value, now: state.clock.now() },
     existing,
   );
-  state.repository.put(declaration);
+  putDeclared(state, declaration);
   if (isDeclaredAnew(existing, declaration)) {
     state.declaredAnew.add(seat);
   }

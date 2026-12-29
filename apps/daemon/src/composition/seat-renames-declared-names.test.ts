@@ -104,6 +104,21 @@ describe("a declared seat that is not running steadily", () => {
     expect(world.seats.list()).toEqual([]);
   });
 
+  test("is told its stored declaration is damaged when it is, and keeps its row", async () => {
+    const { declarations, renames } = renamingWorld([LAUNCHED]);
+    declarations.damage(LAUNCHED, "env is not valid JSON");
+
+    expect(await renames.rename(LAUNCHED, { to: RENAMED, cause: "caller" })).toEqual({
+      ok: false,
+      error: {
+        kind: "malformed",
+        reason: "declaration for lab-1 is corrupt: env is not valid JSON; undeclare it to repair",
+      },
+    });
+    expect(declarations.has(LAUNCHED)).toBe(true);
+    expect(declarations.has(RENAMED)).toBe(false);
+  });
+
   test("is renamed once it has started, when asked while it is starting", async () => {
     const { world, renames } = renamingWorld([LAUNCHED]);
     const launch = world.launcher.holdNextSpawn();

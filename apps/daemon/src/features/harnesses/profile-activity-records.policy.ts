@@ -7,6 +7,7 @@ import {
   ACTIVITY_RULE_KEYS,
   TERMINAL_TURN_KEYS,
   TURN_END_KEYS,
+  TURN_RECORD_KEYS,
 } from "./profile-keys.policy.ts";
 
 function readMatch(raw: unknown, at: string): Result<Readonly<Record<string, string>>, string> {
@@ -24,29 +25,29 @@ function readMatch(raw: unknown, at: string): Result<Readonly<Record<string, str
 }
 
 /** Event field values are literal strings, not regexes against serialized user content. */
-function readActivityRecords(raw: unknown): Result<ActivityRecordRules, string> {
-  const fields = readFields(raw, { at: "status.transcript", keys: ACTIVITY_RECORD_KEYS });
+function readActivityRecords(raw: unknown, at: string): Result<ActivityRecordRules, string> {
+  const fields = readFields(raw, { at, keys: ACTIVITY_RECORD_KEYS });
   if (!fields.ok) {
     return fields;
   }
-  const timestamp = readText(fields.value.timestamp, "status.transcript.timestamp");
+  const timestamp = readText(fields.value.timestamp, `${at}.timestamp`);
   if (!timestamp.ok) {
     return timestamp;
   }
   if (!Array.isArray(fields.value.rules)) {
-    return err("status.transcript.rules must be a list");
+    return err(`${at}.rules must be a list`);
   }
   const rules: ActivityRecordRules["rules"][number][] = [];
   for (const rawRule of fields.value.rules) {
-    const rule = readFields(rawRule, { at: "status.transcript.rules[]", keys: ACTIVITY_RULE_KEYS });
+    const rule = readFields(rawRule, { at: `${at}.rules[]`, keys: ACTIVITY_RULE_KEYS });
     if (!rule.ok) {
       return rule;
     }
     const { state } = rule.value;
     if (state !== "working" && state !== "idle" && state !== "waiting") {
-      return err("status.transcript.rules[].state must be working, idle or waiting");
+      return err(`${at}.rules[].state must be working, idle or waiting`);
     }
-    const match = readMatch(rule.value.match, "status.transcript.rules[].match");
+    const match = readMatch(rule.value.match, `${at}.rules[].match`);
     if (!match.ok) {
       return match;
     }
@@ -61,7 +62,7 @@ function readTurnRecords(raw: unknown, at: string): Result<readonly TurnRecord[]
   }
   const records: TurnRecord[] = [];
   for (const rawRule of raw) {
-    const rule = readFields(rawRule, { at: `${at}[]`, keys: ["match"] });
+    const rule = readFields(rawRule, { at: `${at}[]`, keys: TURN_RECORD_KEYS });
     if (!rule.ok) {
       return rule;
     }

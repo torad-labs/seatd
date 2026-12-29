@@ -166,7 +166,7 @@ function terminalChecker(
       },
       limit,
     );
-    const mapped = declaredReceipt(spec.endpoint, receipt);
+    const mapped = declaredReceipt(spec, receipt);
     receipts.set(request.operation, mapped);
     return mapped;
   }

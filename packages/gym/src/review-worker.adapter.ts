@@ -122,6 +122,7 @@ async function runSandboxedReview(options: {
   readonly sandbox: NonNullable<ReturnType<typeof detectSandboxBackend>>;
   readonly cwdRealPath: string;
   readonly sealedTargets: readonly ResolvedSealedPath[];
+  readonly allowedRoots: readonly ResolvedSealedPath[];
   readonly innerArgv: readonly string[];
 }): Promise<ReviewOutcomeEnvelope> {
   const homeDir = options.env.HOME ?? "/tmp";
@@ -131,7 +132,7 @@ async function runSandboxedReview(options: {
   if (options.sandbox.backend === "linux-bwrap") {
     [existingClaudeScratchDirs, readableTmpPaths] = await Promise.all([
       findExistingClaudeScratchDirs(homeDir),
-      findExistingTmpReadablePaths(options.input),
+      findExistingTmpReadablePaths(options.input, options.allowedRoots),
     ]);
   } else {
     scratchTmpDir = createReviewScratchTmpDir();
@@ -228,6 +229,7 @@ async function executeTrainingReview(
     sandbox,
     cwdRealPath: cwdCheck.realPath,
     sealedTargets,
+    allowedRoots,
     innerArgv,
   });
 }

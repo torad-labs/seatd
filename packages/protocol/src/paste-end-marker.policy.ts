@@ -19,8 +19,9 @@ const LEFT_BRACKET = 0x5b;
 const TILDE_CODE = 0x7e;
 const DEL_CODE = 0x7f;
 const CSI_8BIT_CODE = 0x9b;
-const PASTE_END_PARAM = 201;
-const PARAM_CLAMP = 1000;
+const PASTE_END_PARAM = "201";
+/** An open sequence whose first parameter is `201` and complete, so only its final byte is left to see. */
+const PARAM_ENDED = PASTE_END_PARAM.length + 1;
 
 function isIgnoredInEscapeOrCsi(code: number): boolean {
   if (code >= DEL_CODE) {
@@ -29,63 +30,66 @@ function isIgnoredInEscapeOrCsi(code: number): boolean {
   return code <= C0_MAX && code !== CAN_CODE && code !== SUB_CODE && code !== ESC_CODE;
 }
 
-function skipControls(text: string, from: number): number {
-  let cursor = from;
-  while (cursor < text.length && isIgnoredInEscapeOrCsi(text.charCodeAt(cursor))) {
-    cursor += 1;
+/**
+ * Where `code` takes an open CSI sequence that has read `matched` digits of the paste end's parameter, leading zeros
+ * aside; undefined once it can no longer be that marker.
+ */
+function advanced(matched: number, code: number): number | undefined {
+  if (code < CSI_BODY_MIN || code > CSI_BODY_MAX) {
+    return undefined;
   }
-  return cursor;
+  if (matched === PARAM_ENDED) {
+    return PARAM_ENDED;
+  }
+  if (code < DIGIT_ZERO || code > DIGIT_NINE) {
+    if (matched === PASTE_END_PARAM.length) {
+      return PARAM_ENDED;
+    }
+    return undefined;
+  }
+  if (code === PASTE_END_PARAM.charCodeAt(matched)) {
+    return matched + 1;
+  }
+  if (matched === 0 && code === DIGIT_ZERO) {
+    return 0;
+  }
+  return undefined;
 }
 
-function csiBodyStartAt(text: string, index: number): number {
-  const code = text.charCodeAt(index);
-  if (code === CSI_8BIT_CODE) {
-    return index + 1;
-  }
-  if (code !== ESC_CODE) {
-    return -1;
-  }
-  const afterEsc = skipControls(text, index + 1);
-  if (afterEsc < text.length && text.charCodeAt(afterEsc) === LEFT_BRACKET) {
-    return afterEsc + 1;
-  }
-  return -1;
-}
-
-function isPasteEndCsiBody(text: string, start: number): boolean {
-  let cursor = skipControls(text, start);
-  let param = 0;
-  let hasDigit = false;
-  while (cursor < text.length) {
-    const code = text.charCodeAt(cursor);
-    if (code >= DIGIT_ZERO && code <= DIGIT_NINE) {
-      hasDigit = true;
-      param = Math.min(PARAM_CLAMP, param * 10 + (code - DIGIT_ZERO));
-      cursor = skipControls(text, cursor + 1);
-    } else {
-      break;
+function advancedAll(open: ReadonlySet<number>, code: number): Set<number> {
+  const next = new Set<number>();
+  for (const matched of open) {
+    const now = advanced(matched, code);
+    if (now !== undefined) {
+      next.add(now);
     }
   }
-  if (!hasDigit || param !== PASTE_END_PARAM) {
-    return false;
-  }
-  while (cursor < text.length) {
-    const code = text.charCodeAt(cursor);
-    if (isIgnoredInEscapeOrCsi(code) || (code >= CSI_BODY_MIN && code <= CSI_BODY_MAX)) {
-      cursor += 1;
-    } else {
-      return code === TILDE_CODE;
-    }
-  }
-  return false;
+  return next;
 }
 
-/** Whether `text` contains any VT-parser representation of the `CSI 201 ~` bracketed-paste end marker. */
+/**
+ * Whether `text` contains any VT-parser representation of the `CSI 201 ~` bracketed-paste end marker, read in one pass:
+ * an 8-bit CSI is ignored inside a sequence and may start one of its own, so every sequence that may be open is
+ * followed at once, by how much of the parameter it has.
+ */
 function hasPasteEndMarker(text: string): boolean {
+  let open = new Set<number>();
+  let isEscaped = false;
   for (let index = 0; index < text.length; index += 1) {
-    const bodyStart = csiBodyStartAt(text, index);
-    if (bodyStart !== -1 && isPasteEndCsiBody(text, bodyStart)) {
-      return true;
+    const code = text.charCodeAt(index);
+    if (code === CSI_8BIT_CODE) {
+      open.add(0);
+    } else if (!isIgnoredInEscapeOrCsi(code)) {
+      if (code === TILDE_CODE && (open.has(PASTE_END_PARAM.length) || open.has(PARAM_ENDED))) {
+        return true;
+      }
+      if (open.size > 0) {
+        open = advancedAll(open, code);
+      }
+      if (isEscaped && code === LEFT_BRACKET) {
+        open.add(0);
+      }
+      isEscaped = code === ESC_CODE;
     }
   }
   return false;

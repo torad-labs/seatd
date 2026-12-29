@@ -63,6 +63,7 @@ class WorkspaceSession {
       mutate: (edit: WorkspaceEdit, workspace: Workspace): Promise<void> => this.mutate(edit, workspace),
       changed: (): Promise<void> => this.redraw(),
       failed: (error: unknown): Promise<void> => this.failed(error),
+      typed: (bytes: Uint8Array): void => this.accept(bytes),
     });
     this.workspace = options.workspace;
     this.selection = reconcileSelection(this.workspace, options);

@@ -1,5 +1,4 @@
 import { resolveCapabilityAction } from "./cluster-order.policy.ts";
-import { bareActionName } from "./endpoint-evidence.policy.ts";
 import { handleDrainFinalizer, nextFinalizer } from "./finalizer.policy.ts";
 import { matchesReceipt } from "./proposal-issue.policy.ts";
 import type { Admission, Binding, Cut, FinalizerRecord, Input, Request } from "./reactions.types.ts";
@@ -51,7 +50,7 @@ function expectedSuccess(admission: Admission, action: string): string | undefin
     return (outcomes?.[routed.action] ?? outcomes?.[action])?.success;
   }
   const outcomes = plan.endpoint?.outcomes;
-  return (outcomes?.[action] ?? outcomes?.[bareActionName(action)])?.success;
+  return (outcomes?.[action] ?? outcomes?.[action.slice(action.indexOf(".") + 1)])?.success;
 }
 
 function claim(admission: Admission, entry: FinalizerRecord, binding: Binding): Request {

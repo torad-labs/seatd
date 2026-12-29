@@ -3,7 +3,10 @@ import type { JsonRecord } from "./acp.types.ts";
 import { describeError, errorCode } from "./acp-error.policy.ts";
 import type { HookTable } from "./acp-hook-edge.types.ts";
 import {
+  brokenMatchersOf,
+  hookTableOf,
   jsonObjectOf,
+  keptSourcesOf,
   mergeHookSources,
   type SettingsScope,
   type SettingsSource,
@@ -211,6 +214,13 @@ async function readHookSettings(
   places: HookSettingsPlaces,
 ): Promise<{ readonly table: HookTable; readonly listing: JsonRecord }> {
   const sources = await readSettingsSources(places);
+  for (const { origin, settings } of keptSourcesOf(sources)) {
+    for (const matcher of brokenMatchersOf(hookTableOf(settings))) {
+      places.log(
+        `seatd-pipe: the hook matcher ${JSON.stringify(matcher)} in ${origin} is not a regular expression; its hooks are not run`,
+      );
+    }
+  }
   return { table: mergeHookSources(sources), listing: hooksListingOf(sources) };
 }
 

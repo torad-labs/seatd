@@ -71,7 +71,7 @@ interface CacheState<Value> {
 
 function keep<Value>(state: CacheState<Value>, key: string, entry: Entry<Value>): void {
   const known = state.entries.get(key);
-  if (known !== undefined && known.version === entry.version && known.takenAt > entry.takenAt) {
+  if (known !== undefined && known.takenAt > entry.takenAt) {
     return;
   }
   state.entries.delete(key);

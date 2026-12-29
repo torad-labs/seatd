@@ -13,6 +13,8 @@ const service = cap.service("build", {
   actions: ["compile"],
 });
 const waitMs = 5000;
+const longestTimerMs = 2_147_483_647;
+const timerSettleMs = 20;
 
 test("retiring a provider fences active work but preserves FIFO and drops only the withdrawn client", async () => {
   using db = new WorkflowStore(":memory:");
@@ -71,4 +73,17 @@ test("an idle owner reacquires its admitted ticket behind new work", async () =>
   await expect(pool.acquire("idle", service, { ...options, resume: fresh.ticketId })).rejects.toThrow(
     "ticket changed",
   );
+});
+
+test("a queued client waits for a deadline further away than one timer can count", async () => {
+  using db = new WorkflowStore(":memory:");
+  const rows = new Endpoints(db);
+  const pool = new ServicePool(rows);
+  const options = { deadline: Date.now() + longestTimerMs + waitMs, signal: new AbortController().signal };
+  await pool.acquire("first", service, options);
+  const queued = pool.acquire("second", service, options);
+  await Bun.sleep(timerSettleMs);
+  expect(rows.listServiceTickets(service.id).map((row) => row.state)).toEqual(["active", "queued"]);
+  pool.release(service.id, "first");
+  expect(pool.isTicketActive(service.id, "second", (await queued).ticketId)).toBe(true);
 });

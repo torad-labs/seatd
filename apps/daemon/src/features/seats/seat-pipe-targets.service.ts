@@ -35,6 +35,8 @@ interface TargetBook {
   beganReplace(seat: SeatName, token: string, options: BeginningOptions): void;
   endedReplace(seat: SeatName, token: string, options: EndedOptions): void;
   clearedReplace(seat: SeatName, token: string): void;
+  /** Lets go of what the process under `token` said, once it has ended. */
+  forget(seat: SeatName, token: string): void;
 }
 
 function createTargetBook(now: () => number): TargetBook {
@@ -76,6 +78,11 @@ function createTargetBook(now: () => number): TargetBook {
       const state = stateOf(seat, token);
       if (state !== undefined) {
         clearedReplaceIn(state);
+      }
+    },
+    forget: (seat: SeatName, token: string): void => {
+      if (stateOf(seat, token) !== undefined) {
+        states.delete(seat);
       }
     },
   };

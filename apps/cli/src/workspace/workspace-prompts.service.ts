@@ -15,6 +15,8 @@ interface WorkspacePromptOptions {
   mutate(edit: WorkspaceEdit, workspace: Workspace): Promise<void>;
   changed(): Promise<void>;
   failed(error: unknown): Promise<void>;
+  /** Takes what was typed ahead of a prompt's action, as if it were read now. */
+  typed(bytes: Uint8Array): void;
 }
 interface Prompt {
   readonly label: string;
@@ -57,6 +59,8 @@ class WorkspacePrompts {
   private prompt: Prompt | undefined;
   private pendingEscape: WorkspacePromptSequence | undefined;
   private queue: Promise<void> = Promise.resolve();
+  /** What the read that submitted a prompt held after its Enter, and every read since, until that prompt's action ends. */
+  private typedAhead: Uint8Array[] | undefined;
   constructor(options: WorkspacePromptOptions) {
     this.options = options;
   }
@@ -66,20 +70,41 @@ class WorkspacePrompts {
     }
     return this.prompt.label + this.prompt.input.text;
   }
+  /** Takes a read, and answers the bytes of it that are not the prompts'. */
   accept(bytes: Uint8Array): Uint8Array {
+    if (this.typedAhead !== undefined) {
+      this.typedAhead.push(bytes.slice());
+      return new Uint8Array();
+    }
     const { prompt } = this;
     if (prompt === undefined) {
       return this.acceptPendingEscape(bytes);
     }
-    const result = prompt.input.accept(bytes);
-    if (result !== "continue") {
+    const { kind, rest } = prompt.input.accept(bytes);
+    if (kind !== "continue") {
       this.prompt = undefined;
-      if (result === "submit") {
-        this.queue = this.queue.then(() => prompt.done(prompt.input.text)).catch(this.options.failed);
-      }
     }
     void this.options.changed().catch((error: unknown): Promise<void> => this.options.failed(error));
-    return new Uint8Array();
+    if (kind === "submit") {
+      this.submit(prompt, rest);
+      return new Uint8Array();
+    }
+    return rest;
+  }
+  /** Runs the prompt's action, and then hands on what was typed after its Enter: to the next prompt, or a pane. */
+  private submit(prompt: Prompt, rest: Uint8Array): void {
+    this.queue = this.queue.then(() => prompt.done(prompt.input.text)).catch(this.options.failed);
+    if (rest.length > 0) {
+      this.typedAhead = [rest.slice()];
+      this.queue = this.queue.then((): void => this.releaseTypedAhead()).catch(this.options.failed);
+    }
+  }
+  private releaseTypedAhead(): void {
+    const reads = this.typedAhead ?? [];
+    this.typedAhead = undefined;
+    for (const bytes of reads) {
+      this.options.typed(bytes);
+    }
   }
   flush(): void {
     if (this.prompt?.input.flush() === true) {

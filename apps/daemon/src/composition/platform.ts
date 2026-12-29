@@ -123,5 +123,5 @@ export function platformHost(): PlatformHost {
         createLaunchdService({ env: start.env, label: DAEMON_LAUNCHD_LABEL }),
     };
   }
-  throw new Error(`seatd's daemon runs on Linux, and this is ${process.platform}`);
+  throw new Error(`seatd's daemon runs on Linux and macOS, and this is ${process.platform}`);
 }

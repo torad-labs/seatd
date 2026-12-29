@@ -104,6 +104,26 @@ test("launch, explicit reload and doctor each consume a map change once and agre
   expect(source.planSwitchesOf(CLAUDE)).toEqual(off);
 });
 
+test("a map removed while the daemon runs is said once, and the profile's own switch is back in force", async () => {
+  const home = await newHome();
+  await home.writeMap(await fixtureWithFamilies([AGY_OFF]));
+  const source = await home.source();
+  expect(source.planSwitchesOf(CLAUDE).modelSwitches).toBeUndefined();
+
+  await Bun.file(home.mapPath).delete();
+
+  expect(source.refresh()).toEqual([
+    {
+      level: "info",
+      message: `Splice's harness map ${home.mapPath} is not there; the profile's own switches are in force`,
+    },
+  ]);
+  expect(source.planSwitchesOf(CLAUDE).modelSwitches).toEqual([
+    seatdPipe(home, { mode: "--agy", prefix: AGY_PREFIX }),
+  ]);
+  expect(source.refresh()).toEqual([]);
+});
+
 test("harness-profiles.json merges an args-only codex patch over inactive defaults, and its own switches win over the map", async () => {
   const override: PipeModelSwitch = {
     prefix: "claude-oai--",

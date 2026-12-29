@@ -77,12 +77,12 @@ function shardArgumentOf(run: string): string {
 type Step = Readonly<Record<string, unknown>>;
 
 /**
- * What is wrong with how the leg's part reaches Bun: a `--shard=` given a shard of its own rather than the part, so
- * every leg runs that same one and the rest of the suite runs nowhere.
+ * What is wrong with how the leg's part reaches Bun: no `--shard=` at all, or one given a shard of its own rather
+ * than the part, so every leg runs that same one and the rest of the suite runs nowhere.
  */
 function shardArgumentFindings(shardSteps: readonly Step[], job: string): string[] {
   const findings: string[] = [];
-  if (!shardSteps.some((step) => stepMentions(step, "matrix.part"))) {
+  if (shardSteps.length === 0) {
     findings.push(
       `no step of \`${job}\` passes its \`matrix.part\` to \`bun test --shard\`: the parts held here would not be ` +
         "the shards Bun cuts",

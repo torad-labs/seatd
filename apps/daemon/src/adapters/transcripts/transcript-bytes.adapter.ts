@@ -1,7 +1,7 @@
 import { closeSync, constants, fstatSync, openSync, readSync, statSync } from "node:fs";
 
 /** Open regular files without blocking on a FIFO placed at the path. */
-const READ_FLAGS: number = constants.O_RDONLY + constants.O_NONBLOCK;
+export const READ_FLAGS: number = constants.O_RDONLY + constants.O_NONBLOCK;
 
 /** The errors that mean no file is at the path, as opposed to a file that is there and cannot be reached. */
 function isAbsent(error: unknown): boolean {

@@ -23,6 +23,12 @@ SOURCE = ".seatd/workflows/research.ts"
 LOOP = {"start", "status", "history", "sync_approval", "resume", "stop", "observe"}
 WORKFLOW = {"show", "check", "test", "replay", "apply", "rollback"}
 MUTATIONS = {"start", "sync_approval", "resume", "stop", "apply", "rollback"}
+REPLACES = (
+    "seatd can't change the plan of a run that has started, so this cancels the run and starts a "
+    "replacement with the other plan under a new id. The framing approval, stall count and last "
+    "handoff carry over. An open request, such as a turn in progress, is withdrawn: its answer will be "
+    "refused and the replacement asks again."
+)
 READER_MODULES = (
     "workflow",
     "workflow_facts",
@@ -60,7 +66,14 @@ OBJECTIVE = {
             },
             "turn": {
                 "input": {"brief": "string"},
-                "outcomes": {"turn.done": {"done": "boolean", "channel": "string"}},
+                "outcomes": {
+                    "turn.done": {
+                        "done": "boolean",
+                        "channel": "string",
+                        "next_step": "string",
+                        "evidence": "string",
+                    },
+                },
             },
             "final-receipt": {
                 "input": {"channel": "string"},
@@ -69,6 +82,8 @@ OBJECTIVE = {
         },
     },
 }
+
+NO_HANDOFF = {"next_step": "", "evidence": ""}
 
 SAMPLE_CASES = {
     "rejected": {
@@ -93,7 +108,7 @@ SAMPLE_CASES = {
             {"application": "f1", "outcome": "framing.done", "fields": {"approved": True}},
             {"application": "c1", "outcome": "confirm.done", "fields": {"valid": True}},
             {"application": "s2", "outcome": "snapshot.done", "fields": {"outcome": "wake", "brief": "[research loop]"}},
-            {"application": "t1", "outcome": "turn.done", "fields": {"done": True, "channel": ""}},
+            {"application": "t1", "outcome": "turn.done", "fields": {"done": True, "channel": "", **NO_HANDOFF}},
             {"application": "r1", "outcome": "final-receipt.done", "fields": {"ok": True}},
         ],
     },
@@ -101,7 +116,7 @@ SAMPLE_CASES = {
         "subject": "example",
         "reports": [
             {"application": "s1", "outcome": "snapshot.done", "fields": {"outcome": "wake", "brief": "[research loop]"}},
-            {"application": "t1", "outcome": "turn.done", "fields": {"done": True, "channel": ""}},
+            {"application": "t1", "outcome": "turn.done", "fields": {"done": True, "channel": "", **NO_HANDOFF}},
             {"application": "r1", "outcome": "final-receipt.done", "fields": {"ok": True}},
         ],
     },
@@ -109,7 +124,7 @@ SAMPLE_CASES = {
         "subject": "example",
         "reports": [
             {"application": "s1", "outcome": "snapshot.done", "fields": {"outcome": "wake", "brief": "[research loop]"}},
-            {"application": "t1", "outcome": "turn.done", "fields": {"done": True, "channel": "room-1"}},
+            {"application": "t1", "outcome": "turn.done", "fields": {"done": True, "channel": "room-1", **NO_HANDOFF}},
             {"application": "r1", "outcome": "final-receipt.done", "fields": {"ok": True}},
         ],
     },
@@ -117,7 +132,7 @@ SAMPLE_CASES = {
         "subject": "example",
         "reports": [
             {"application": "s1", "outcome": "snapshot.done", "fields": {"outcome": "wake", "brief": "[research loop]"}},
-            {"application": "t1", "outcome": "turn.done", "fields": {"done": True, "channel": "room-1"}},
+            {"application": "t1", "outcome": "turn.done", "fields": {"done": True, "channel": "room-1", **NO_HANDOFF}},
             {"application": "r1", "outcome": "final-receipt.done", "fields": {"ok": False}},
         ],
     },
@@ -127,9 +142,9 @@ SAMPLE_CASES = {
             {"application": "s1", "outcome": "snapshot.done", "fields": {"outcome": "pause", "brief": ""}},
             {"application": "p1", "outcome": "pause.done", "fields": {"resume": True}},
             {"application": "s2", "outcome": "snapshot.done", "fields": {"outcome": "wake", "brief": "first"}},
-            {"application": "t1", "outcome": "turn.done", "fields": {"done": False, "channel": "old"}},
+            {"application": "t1", "outcome": "turn.done", "fields": {"done": False, "channel": "old", **NO_HANDOFF}},
             {"application": "s3", "outcome": "snapshot.done", "fields": {"outcome": "wake", "brief": "second"}},
-            {"application": "t2", "outcome": "turn.done", "fields": {"done": True, "channel": "current"}},
+            {"application": "t2", "outcome": "turn.done", "fields": {"done": True, "channel": "current", **NO_HANDOFF}},
             {"application": "r1", "outcome": "final-receipt.done", "fields": {"ok": True}},
         ],
     },
@@ -231,7 +246,7 @@ def write_meta(folder: Path, data: dict) -> None:
 
 def check_reader(root: Path, expected_reader: str) -> None:
     if reader_digest(root) != expected_reader:
-        raise ValueError("checkout reader differs from the pinned reader; restore it before migrating")
+        raise ValueError("checkout reader differs from the pinned reader; restore it before changing this run's plan")
 
 
 def build(root: Path, folder: Path, protocol: str, run_cases: bool = False) -> tuple[Path, dict]:
@@ -259,7 +274,9 @@ def summary(run_id: str, shown: dict, meta: dict | None = None, history: bool = 
         "phase": phase,
         "disposition": disposition,
         "digest": (meta or {}).get("digest", ""),
+        "plans": (meta or {}).get("history", []),
         "pending": pending.get("action") if isinstance(pending, dict) else None,
+        "waiting_for": shown.get("waiting_for"),
         "request": pending,
         "values": cut.get("values", {}),
         "receipts": [
@@ -305,6 +322,15 @@ def evaluate_policy(root: Path, facts: dict, memory: dict) -> dict:
     return json.loads(proc.stdout)
 
 
+def last_turn(shown: dict, meta: dict) -> dict:
+    """The run's latest answered turn, or the one its replaced run ended with."""
+    for entry in reversed(shown["history"]["entries"]):
+        receipt = entry["input"].get("receipt")
+        if receipt and receipt["outcome"] == "turn.done":
+            return receipt["fields"]
+    return meta["last_turn"]
+
+
 def advance_host_steps(root: Path, folder: Path, run_id: str, shown: dict, meta: dict) -> dict:
     protocol = meta["protocol"]
     while True:
@@ -314,14 +340,12 @@ def advance_host_steps(root: Path, folder: Path, run_id: str, shown: dict, meta:
         request = cut.get("request") or {}
         action = request.get("action")
         if action == "snapshot":
-            snap = snapshot(root, protocol, meta.get("last_turn", {}), meta.get("prior_confirm", {}))
+            snap = snapshot(root, protocol, last_turn(shown, meta), meta.get("prior_confirm", {}))
             if snap.get("pending"):
-                return shown
+                return {**shown, "waiting_for": snap["pending"]["path"]}
             meta["binding"] = snap["binding"]
-            decision = evaluate_policy(root, snap["facts"], meta.get("memory", {}))
-            meta["memory"] = decision["output"].get("memory", {})
-            meta["last_policy"] = decision["output"]
             write_meta(folder, meta)
+            decision = evaluate_policy(root, snap["facts"], meta.get("memory", {}))
             shown = answer_request(
                 root,
                 folder,
@@ -330,6 +354,10 @@ def advance_host_steps(root: Path, folder: Path, run_id: str, shown: dict, meta:
                 "snapshot.done",
                 {"outcome": decision["outcome"], "brief": decision["output"].get("brief", "")},
             )
+            # Only an accepted snapshot counts as a wake; a retry of a lost one must not add a stall.
+            meta["memory"] = decision["output"].get("memory", {})
+            meta["last_policy"] = decision["output"]
+            write_meta(folder, meta)
             continue
         if action == "confirm":
             exp, binding, approval = framing(root, protocol, {})
@@ -348,8 +376,12 @@ def resolve(root: Path, run: dict, action: str, protocol: str, folder: Path | No
         raise ValueError("expected one open program request")
     pending = request.get("action")
     if action == "resume":
+        if pending in ("snapshot", "confirm"):
+            return run
         if pending != "pause":
-            raise ValueError("only a paused research decision can resume")
+            raise ValueError(
+                f"only a paused research decision or a waiting snapshot can resume; this run waits for {pending}"
+            )
         if folder is not None:
             return answer_request(root, folder, run["id"], request, "pause.done", {"resume": True})
         return cli(root, "answer", run["id"], json.dumps({"resume": True}))
@@ -368,6 +400,23 @@ def resolve(root: Path, run: dict, action: str, protocol: str, folder: Path | No
     return cli(root, "answer", run["id"], json.dumps({"approved": bool(approval), "approval_sha256": approval}))
 
 
+def make_room(root: Path, prefix: str, runs: list, replaces: str) -> None:
+    """One research run per checkout: cancel the run being replaced and refuse beside any other."""
+    for other in runs:
+        if other.startswith(prefix) and cli(root, "show", other).get("cut", {}).get("phase") != "closed":
+            if other != replaces:
+                raise ValueError("research workflow already running in this checkout")
+            cli(root, "cancel", other)
+
+
+def launch(root: Path, folder: Path, meta: dict, runs: list) -> dict:
+    """Admit the recorded run unless seatd already has it, then take every step this client answers."""
+    if meta["run"] not in runs:
+        plan, spec = pinned(folder, meta["digest"]), spec_file(folder)
+        cli(root, "run", str(plan), meta["protocol"], "--objective", str(spec), "--id", meta["run"])
+    return advance_host_steps(root, folder, meta["run"], cli(root, "show", meta["run"]), meta)
+
+
 def client(root: Path, tool: str, args: dict) -> dict:
     action = args.get("action")
     if tool not in ("loop", "loop_workflow") or action not in (LOOP if tool == "loop" else WORKFLOW):
@@ -382,7 +431,8 @@ def client(root: Path, tool: str, args: dict) -> dict:
     if action == "start":
         experiment_id(protocol)
     if action in MUTATIONS and args.get("execute") is not True:
-        return {"executed": False, "action": action, "run_id": args.get("run_id"), "protocol_path": protocol}
+        preview = {"executed": False, "action": action, "run_id": args.get("run_id"), "protocol_path": protocol}
+        return {**preview, "effect": REPLACES} if action in ("apply", "rollback") else preview
     if action == "observe":
         return compare(rt.state_db_path(root), args.get("generation"))
 
@@ -399,45 +449,45 @@ def client(root: Path, tool: str, args: dict) -> dict:
     label = args.get("run_id", "")
     if not re.fullmatch("[a-z0-9][a-z0-9-]{0,39}", label):
         raise ValueError("run_id must be a short lowercase label")
-    run_id = owner + label
-    folder = db.parent / "workflows" / run_id
+    folder = db.parent / "workflows" / (owner + label)
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
     with (folder.parent / "client.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         if action == "start":
             legacy(db)
-            existing_ids = cli(root, "list")
-            for other_id in existing_ids:
-                if not isinstance(other_id, str) or not other_id.startswith(prefix):
-                    continue
-                if other_id == run_id:
-                    meta = read_meta(folder)
-                    if meta["protocol"] != protocol:
-                        raise ValueError("run_id already bound to another protocol")
-                    return summary(run_id, cli(root, "show", run_id), meta)
-                shown = cli(root, "show", other_id)
-                if shown.get("cut", {}).get("phase") != "closed":
-                    raise ValueError("research workflow already running in this checkout")
-            _, binding, _ = framing(root, protocol, {})
-            plan, _ = build(root, folder, protocol)
-            spec = spec_file(folder)
-            plan_digest = digest(plan)
-            meta = {
-                "protocol": protocol,
-                "digest": plan_digest,
-                "history": [plan_digest],
-                "reader": reader_digest(root),
-                "binding": binding,
-                "memory": {},
-                "last_turn": {},
-                "prior_confirm": {},
-            }
-            write_meta(folder, meta)
-            cli(root, "run", str(plan), protocol, "--objective", str(spec), "--id", run_id)
-            shown = advance_host_steps(root, folder, run_id, cli(root, "show", run_id), meta)
-            return summary(run_id, shown, meta)
+            meta = read_meta(folder) if meta_path(folder).exists() else None
+            if meta and meta["protocol"] != protocol:
+                raise ValueError("run_id already bound to another protocol")
+            runs = cli(root, "list")
+            if not meta or meta["run"] not in runs:
+                make_room(root, prefix, runs, meta["replaces"] if meta else "")
+            if not meta:
+                _, binding, _ = framing(root, protocol, {})
+                plan, _ = build(root, folder, protocol)
+                plan_digest = digest(plan)
+                meta = {
+                    "run": owner + label,
+                    "attempt": 1,
+                    "replaces": "",
+                    "protocol": protocol,
+                    "digest": plan_digest,
+                    "history": [plan_digest],
+                    "reader": reader_digest(root),
+                    "binding": binding,
+                    "memory": {},
+                    "last_turn": {},
+                    "prior_confirm": {},
+                }
+                write_meta(folder, meta)
+            return summary(meta["run"], launch(root, folder, meta, runs), meta)
 
         meta = read_meta(folder)
+        run_id = meta["run"]
+        runs = cli(root, "list")
+        if run_id not in runs:
+            raise ValueError(
+                "this run's start was cut short; loop start with the same run_id and protocol_path finishes it"
+            )
         shown = cli(root, "show", run_id)
         if action in ("show", "status", "history"):
             return summary(run_id, shown, meta, action == "history")
@@ -463,23 +513,32 @@ def client(root: Path, tool: str, args: dict) -> dict:
                 trace_path.write_text(json.dumps(trace))
                 return cli(root, "replay", str(current), str(trace_path), "--objective", str(spec))
         check_reader(root, meta["reader"])
+        if shown.get("cut", {}).get("phase") == "closed":
+            raise ValueError("this run has ended; loop start with a new run_id runs the current source")
         if action == "rollback":
-            if len(meta.get("history", [])) < 2:
-                raise ValueError("no migration to roll back")
-            prev = meta["history"][-2]
-            candidate = pinned(folder, prev)
-            verify(root, candidate, spec_file(folder))
-            meta["history"].pop()
-            meta["digest"] = prev
-            write_meta(folder, meta)
-            return summary(run_id, shown, meta)
-        candidate, _ = build(root, folder, protocol)
-        new_digest = digest(candidate)
-        if new_digest != meta["digest"]:
-            meta["digest"] = new_digest
-            meta.setdefault("history", []).append(new_digest)
-            write_meta(folder, meta)
-        return summary(run_id, shown, meta)
+            if len(meta["history"]) < 2:
+                raise ValueError("no earlier plan to roll back to")
+            history = meta["history"][:-1]
+            verify(root, pinned(folder, history[-1]), spec_file(folder))
+        else:
+            candidate, _ = build(root, folder, protocol)
+            if digest(candidate) == meta["digest"]:
+                note = "The source builds the plan this run already has. Nothing changed."
+                return {**summary(run_id, shown, meta), "replaced": None, "note": note}
+            history = [*meta["history"], digest(candidate)]
+        attempt = meta["attempt"] + 1
+        meta.update(
+            run=f"{owner}{label}.{attempt}",
+            attempt=attempt,
+            replaces=run_id,
+            digest=history[-1],
+            history=history,
+            last_turn=last_turn(shown, meta),
+        )
+        write_meta(folder, meta)
+        make_room(root, prefix, runs, run_id)
+        shown = launch(root, folder, meta, runs)
+        return {**summary(meta["run"], shown, meta), "replaced": run_id, "note": REPLACES}
 
 
 def main() -> int:

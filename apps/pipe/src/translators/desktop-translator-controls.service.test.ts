@@ -124,6 +124,7 @@ test("desktopTranslator tracks multi-producer tasks and stop_task capabilities",
   );
   expect(parseFrames(t1.frames)[0]?.subtype).toBe("task_started");
   expect(taskIdsOf(t2.frames)).toEqual(["bg-1", "wf-1"]);
+  expect(parseFrames(t2.frames)[0]?.task_type).toBe("local_workflow");
 
   const stopReq = JSON.stringify(
     wireObject([

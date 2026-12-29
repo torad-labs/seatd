@@ -1,6 +1,14 @@
 import { expect, setDefaultTimeout, test } from "bun:test";
 import { setUpGit, withTree } from "./_temp-tree.ts";
-import { changedFiles, digestsOf, passedFiles, staticCommands, testsOf } from "./check-changed.ts";
+import {
+  changedFiles,
+  digestsOf,
+  haveTestsPassed,
+  isGatedElsewhere,
+  passedFiles,
+  staticCommands,
+  testsOf,
+} from "./check-changed.ts";
 import { commitOnMain } from "./lint-scope/_lint-scope-tree.ts";
 import { TEST_TIMEOUT_MS } from "./test-timeout.ts";
 
@@ -61,6 +69,39 @@ test("a test that passed is owed again only when it or its own source changes", 
     expect(await digestsOf(root, [mine])).toEqual(before);
     await Bun.write(`${root}/${shape}`, 'export type Shape = "square";');
     expect(await digestsOf(root, [mine])).not.toEqual(before);
+  });
+});
+
+const ofBun = 'import { test } from "bun:test";';
+const ofMac = 'import { describe, test } from "../_darwin-tests.ts";';
+const macBlock = 'testsOn("darwin", () => {\n  test("a", run);\n});';
+
+test.each([
+  [true, [ofBun, macBlock]],
+  [true, [ofBun, "setDefaultTimeout(1);", macBlock, macBlock]],
+  [true, [ofMac, 'describe("a", () => {\n  test("b", run);\n});']],
+  [false, [ofBun, macBlock, 'test("b", run);']],
+  [false, [ofBun, macBlock, 'test.each([1])("b", run);']],
+  [false, [ofBun, macBlock, 'testsOn("linux", () => {\n  test("b", run);\n});']],
+  [false, [ofBun, macBlock, "leaseContract(open);"]],
+  [false, [ofMac, "leaseContract(open);"]],
+  [false, [ofBun, 'import { expect } from "../_darwin-tests.ts";', 'test("b", run);']],
+  [false, [ofBun]],
+])("a test file is left to a Mac: %p, %j", (isLeft, lines) => {
+  expect(isGatedElsewhere(lines.join("\n"), "linux")).toBe(isLeft);
+});
+
+test("a change that owes only the other platform's tests passes here, each time it is checked", async () => {
+  const onMac = "packages/a/src/mac.test.ts";
+  const onLinux = "packages/a/src/linux.test.ts";
+  const other = [onMac, onLinux].filter((path) => path.includes("mac") === (process.platform === "linux"));
+  const files = {
+    [onMac]: `${ofBun}\n${macBlock}`,
+    [onLinux]: `${ofBun}\n${macBlock.replace("darwin", "linux")}`,
+  };
+  await withTree(files, async (root) => {
+    expect(await haveTestsPassed(root, other)).toBe(true);
+    expect(await haveTestsPassed(root, other)).toBe(true);
   });
 });
 

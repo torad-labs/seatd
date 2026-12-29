@@ -56,7 +56,7 @@ function readOptions(raw: unknown): Result<OptionGrammar, string> {
 
 function readLevels(raw: unknown): Result<CommandGrammar["levels"], string> {
   if (!isFields(raw)) {
-    return err("sessions.raw must be an object");
+    return err("sessions.grammar.levels must be an object");
   }
   const root = readOptions(raw.root);
   if (!root.ok) {

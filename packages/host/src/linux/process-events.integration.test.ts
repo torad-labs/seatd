@@ -14,8 +14,21 @@ const FIRST_RELEASE = "6.6.0";
 const SHORT_RUNS = 50;
 const EXIT_CODE = 7;
 const SIGKILL = 9;
+const SIGTERM = 15;
 /** Enough processes, with nothing read meanwhile, to fill whatever buffer the machine allows. */
 const FLOOD = 3000;
+
+/** A program whose first thread ends at once, while a second one waits a moment and then runs `then`. */
+function firstThreadLeaves(then: string): string {
+  return [
+    "import ctypes, os, threading, time",
+    "def last():",
+    "  time.sleep(0.3)",
+    `  ${then}`,
+    "threading.Thread(target=last).start()",
+    "ctypes.CDLL(None).pthread_exit(None)",
+  ].join("\n");
+}
 
 const openHere = (lost?: (reason: string) => void): ProcessEvents | undefined =>
   openLinuxProcessEvents(createLinuxProcessFacts(), lost);
@@ -63,6 +76,40 @@ if (probe === undefined) {
         { kind: "exited", pid: killed.pid, code: null, signal: SIGKILL },
       ]);
       events.close();
+    });
+
+    test("a process outlives its first thread, and is told of until the last of its threads ends", async () => {
+      const events = open();
+      const heard: ProcessEvent[] = [];
+      events.follow(process.pid, (event) => heard.push(event));
+      const leaving = Bun.spawn(["python3", "-I", "-c", firstThreadLeaves(`os._exit(${EXIT_CODE})`)]);
+      const becoming = Bun.spawn([
+        "python3",
+        "-I",
+        "-c",
+        firstThreadLeaves("os.execvp('sleep', ['sleep', '600'])"),
+      ]);
+      try {
+        const isBecome = (event: ProcessEvent): boolean =>
+          event.kind === "replaced" && event.pid === becoming.pid && event.command === "sleep";
+        await told(heard, () => heard.some(isBecome));
+        expect(heard.some(isBecome)).toBe(true);
+        becoming.kill("SIGTERM");
+        await Promise.all([leaving.exited, becoming.exited]);
+        const endsOf = (wanted: number): readonly ProcessEvent[] =>
+          heard.filter(({ kind, pid }) => kind === "exited" && pid === wanted);
+        await told(heard, () => endsOf(leaving.pid).length > 0 && endsOf(becoming.pid).length > 0);
+        expect(endsOf(leaving.pid)).toEqual([
+          { kind: "exited", pid: leaving.pid, code: EXIT_CODE, signal: null },
+        ]);
+        expect(endsOf(becoming.pid)).toEqual([
+          { kind: "exited", pid: becoming.pid, code: null, signal: SIGTERM },
+        ]);
+      } finally {
+        leaving.kill("SIGKILL");
+        becoming.kill("SIGKILL");
+        events.close();
+      }
     });
 
     // Alone, since while it floods the kernel every listener in this process loses events.

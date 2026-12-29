@@ -104,7 +104,7 @@ function endingTerminal(deps: TerminalDeps, record: Session, launcher: SeatLaunc
         endWith(deps, record, started.value).catch((error: unknown) =>
           deps.io.logger.warn("managed terminal not ended with its launcher", {
             seat: record.seat,
-            kind: typeof error,
+            error,
           }),
         );
       }

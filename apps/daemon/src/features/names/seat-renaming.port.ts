@@ -3,14 +3,16 @@ import type { SeatName } from "#kernel/seat-name.ts";
 
 /**
  * Why a seat was not renamed (docs/architecture.md section 5): it is neither running nor declared, it is starting or
- * ending, the new name is another seat's, or no seat may have it. A pipe seat is renamed by a caller only, never after
- * the session its caller keeps.
+ * ending, its stored declaration is damaged, the new name is another seat's, or no seat may have it. A pipe seat is
+ * renamed by a caller only, never after the session its caller keeps.
  */
 export type SeatRenameFailure =
   | { readonly kind: "seatGone"; readonly seat: SeatName }
   | { readonly kind: "notRunning"; readonly seat: SeatName; readonly state: string }
   /** A pipe seat, asked to follow its session's name: that session is its caller's, which names the seat itself. */
   | { readonly kind: "pipeSeat"; readonly seat: SeatName }
+  /** The declaration that would move to the new name cannot be read back; the reason says which seat's and why. */
+  | { readonly kind: "malformed"; readonly reason: string }
   | { readonly kind: "nameTaken"; readonly name: SeatName }
   | { readonly kind: "nameRefused"; readonly reason: string };
 

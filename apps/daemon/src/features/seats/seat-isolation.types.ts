@@ -43,6 +43,11 @@ export type Resource = IsolationStatus & {
   readonly hasRequestedDeletion?: boolean;
   readonly hasStartedLaunch?: boolean;
   readonly hasVerifiedLocalStop?: boolean;
+  /**
+   * The file the launch copies its output to, opened again by the daemon that takes the seat over. It is kept here
+   * because an earlier daemon refuses an isolated tag with a field it does not know.
+   */
+  readonly outputLog?: AbsolutePath | undefined;
 };
 
 export interface IsolationIdentity {

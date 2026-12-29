@@ -15,12 +15,12 @@ interface DesktopTaskRecord {
   readonly stop?: string | undefined;
 }
 
-function taskTypeFor(kind: string): "local_agent" | "workflow_run" | "local_bash" {
+function taskTypeFor(kind: string): "local_agent" | "local_workflow" | "local_bash" {
   if (kind === "subagent") {
     return "local_agent";
   }
   if (kind === "workflow") {
-    return "workflow_run";
+    return "local_workflow";
   }
   return "local_bash";
 }

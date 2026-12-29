@@ -69,12 +69,13 @@ function allowedOf(allowance: Allowance): Allowed {
   return { ...allowance, matcher: new Bun.Glob(canonical(allowance.glob)) };
 }
 
-/** The path an `exclude` line names, relative to the tree and with no `..`. */
+/** The path an `exclude` line names, relative to the tree and with no `..`, as git writes it. */
 function excludedOf(path: string): { readonly excluded: string } {
-  if (path.startsWith("/") || path.split("/").includes("..")) {
-    throw new Refusal("an excluded path is relative to the tree and has no ..");
+  const parts = path.split("/").filter((part) => part !== "" && part !== ".");
+  if (path.startsWith("/") || parts.includes("..") || parts.length === 0) {
+    throw new Refusal("an excluded path is relative to the tree, has no .. and is not the whole tree");
   }
-  return { excluded: canonical(path) };
+  return { excluded: canonical(parts.join("/")) };
 }
 
 /** The rule one line gives, or undefined for a blank line or a comment. */

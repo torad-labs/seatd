@@ -190,6 +190,7 @@ async function upgrade(input: {
   readonly builtPlatform?: string | undefined;
   /** How writes reach the disk: this host's own unless a test gives one. */
   readonly disk?: DiskFlush | undefined;
+  readonly shouldAbandonLegacyWorkflows?: boolean;
 }): Promise<UpgradeRun> {
   const out: string[] = [];
   const output: Output = {
@@ -205,7 +206,11 @@ async function upgrade(input: {
     ["XDG_RUNTIME_DIR", `${input.home}/run`],
   ]);
   const exitCode = await upgradeCommand(
-    { name: "upgrade", mode: input.mode },
+    {
+      name: "upgrade",
+      mode: input.mode,
+      shouldAbandonLegacyWorkflows: input.shouldAbandonLegacyWorkflows === true,
+    },
     {
       environment: { env, cwd: input.home, isStdinTty: false, output, readStdin: () => Promise.resolve("") },
       rootFlag: `${input.home}/root`,

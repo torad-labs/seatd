@@ -10,8 +10,8 @@ import type { Environment } from "./cli-environment.types.ts";
  * reload would and with its own environment; this reading stands in for it only while there is none to ask, as when
  * a daemon will not start. It holds what an operator gets wrong most: the file's shape, an executable that is no
  * name, a patch of a profile nothing declares, a pattern that does not compile, and a session file path that names
- * no session or leaves its folder. It knows the built-in profiles by name only, so the daemon remains the judge of
- * everything else (docs/harness-profiles.md section 3).
+ * no session or leaves its folder. It knows only the names and executables of the built-in profiles, so the daemon remains
+ * the judge of everything else (docs/harness-profiles.md section 3).
  */
 
 type Fields = Readonly<Record<string, unknown>>;
@@ -23,8 +23,16 @@ interface ProfilesFile {
 }
 
 const HARNESS_PROFILES_FILE = "harness-profiles.json";
-/** The profiles seatd ships, each known by its provider and its executable's name, which a file entry may patch. */
-const BUILT_IN_NAMES: readonly string[] = ["claude", "codex", "openclaw", "agy"];
+/**
+ * The executables of the profiles seatd ships, by the name a file entry may patch each one by: its provider and its
+ * executable's name, which are the same word.
+ */
+const BUILT_IN_EXECUTABLES: ReadonlyMap<string, unknown> = new Map<string, unknown>([
+  ["claude", "claude"],
+  ["codex", "codex"],
+  ["openclaw", { kind: "localHarness", basename: "openclaw" }],
+  ["agy", "agy"],
+]);
 /** A provider's name, as the daemon reads it (`readName`): a plain name of at most 64 characters. */
 const PLAIN_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/u;
 const EVERY_FOLDER = "*";
@@ -148,15 +156,41 @@ function isProviderTaken(provider: unknown): boolean {
   return provider === undefined || (typeof provider === "string" && PLAIN_NAME.test(provider));
 }
 
+/** The entry's executable over that of the profile it patches: an object merges field by field, as the daemon merges. */
+function mergedExecutable(entry: Fields, known: ReadonlyMap<string, unknown>): unknown {
+  const { provider, executable } = entry;
+  if (!isFields(executable)) {
+    return executable;
+  }
+  const patched = [provider, executable.name, executable.basename].find(
+    (name): name is string => typeof name === "string" && known.has(name),
+  );
+  if (patched === undefined) {
+    return executable;
+  }
+  const declared = known.get(patched);
+  if (!isFields(declared)) {
+    return executable;
+  }
+  return { ...declared, ...executable };
+}
+
+/** What an entry declares: the names later entries may patch its profile by, and its executable when it gives one. */
+interface DeclaredEntry {
+  readonly names: readonly string[];
+  readonly executable: unknown;
+}
+
 /**
- * One entry judged against the names declared before it; the names it adds, or why the daemon would refuse it. An
+ * One entry judged against the profiles declared before it; what it declares, or why the daemon would refuse it. An
  * entry patches the profile it names by provider or by executable; any other declares a new profile, which needs both.
  */
-function entryNames(entry: unknown, known: ReadonlySet<string>): Result<readonly string[], string> {
+function judgeEntry(entry: unknown, known: ReadonlyMap<string, unknown>): Result<DeclaredEntry, string> {
   if (!isFields(entry)) {
     return err("must be an object");
   }
-  const executable = executableNameOf(entry.executable);
+  const merged = mergedExecutable(entry, known);
+  const executable = executableNameOf(merged);
   if (!executable.ok) {
     return executable;
   }
@@ -175,11 +209,12 @@ function entryNames(entry: unknown, known: ReadonlySet<string>): Result<readonly
   if (problem !== undefined) {
     return err(problem);
   }
-  return ok([provider, executable.value].filter((name): name is string => typeof name === "string"));
+  const names = [provider, executable.value].filter((name): name is string => typeof name === "string");
+  return ok({ names, executable: merged });
 }
 
-/** The entries of one source, each judged in turn, the names they declare added to `known` as they go. */
-function judgeEntries(text: string, known: Set<string>): Result<number, string> {
+/** The entries of one source, each judged in turn, the profiles they declare added to `known` as they go. */
+function judgeEntries(text: string, known: Map<string, unknown>): Result<number, string> {
   let parsed: unknown;
   try {
     parsed = JSON.parse(text);
@@ -190,13 +225,14 @@ function judgeEntries(text: string, known: Set<string>): Result<number, string> 
     return err("must be a JSON array of profiles");
   }
   for (const [index, entry] of parsed.entries()) {
-    const names = entryNames(entry, known);
-    if (!names.ok) {
+    const declared = judgeEntry(entry, known);
+    if (!declared.ok) {
       const label = (isFields(entry) && typeof entry.provider === "string" && entry.provider) || "?";
-      return err(`profile ${index + 1} (${label}): ${names.error}`);
+      return err(`profile ${index + 1} (${label}): ${declared.error}`);
     }
-    for (const name of names.value) {
-      known.add(name);
+    const { names, executable } = declared.value;
+    for (const name of names) {
+      known.set(name, executable ?? known.get(name));
     }
   }
   return ok(parsed.length);
@@ -211,7 +247,7 @@ function judgeProfiles(input: {
   if (!variable.ok) {
     return err(describeVariableConflict(variable.error));
   }
-  const known = new Set(BUILT_IN_NAMES);
+  const known = new Map(BUILT_IN_EXECUTABLES);
   let sources = "built-in profiles";
   if (variable.value !== undefined) {
     const declared = judgeEntries(variable.value.value, known);

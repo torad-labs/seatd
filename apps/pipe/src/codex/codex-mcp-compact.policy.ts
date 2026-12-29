@@ -96,9 +96,9 @@ function fallbackCompactTool(tool: JsonRecord): JsonRecord {
   const name = stringField(tool, "name") ?? "";
   const rawDesc = stringField(tool, "description") ?? "";
   const shortDesc = clipProse(rawDesc, MAX_FALLBACK_DESC_CHARS);
-  let description = "See instructions.md for full parameters.";
+  let description = "See server instructions for full parameters.";
   if (shortDesc.length > 0) {
-    description = `${shortDesc} See instructions.md for full parameters.`;
+    description = `${shortDesc} See server instructions for full parameters.`;
   }
   return wireObject([
     ["name", name],
@@ -169,12 +169,12 @@ function signedToolOf(tool: JsonRecord, maxBytes: number): JsonRecord | undefine
   if (groups === undefined) {
     return undefined;
   }
-  return describedToolOf(tool, `Args by type (details in instructions.md): ${groups}`, maxBytes);
+  return describedToolOf(tool, `Args by type (details in server instructions): ${groups}`, maxBytes);
 }
 
 /**
  * One tool within `maxBytes`: try the typed schema with shorter prose, then a typed signature,
- * then arguments grouped by type, and only then a bare pointer to `instructions.md`.
+ * then arguments grouped by type, and only then a bare pointer to the server's instructions.
  */
 function compactToolRecord(tool: JsonRecord, maxBytes: number): JsonRecord {
   for (const descriptionLimit of TYPED_DESC_LIMITS) {

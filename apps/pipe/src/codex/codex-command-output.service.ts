@@ -16,7 +16,8 @@ const CONTINUES_FROM = 0x80;
 const CONTINUES_BELOW = 0xc0;
 
 const encoder = new TextEncoder();
-const decoder = new TextDecoder();
+/** Keeps a byte order mark, which is part of what the command printed. */
+const decoder = new TextDecoder("utf-8", Object.fromEntries([["ignoreBOM", true]]));
 
 function sizeOf(text: string): number {
   return encoder.encode(text).length;

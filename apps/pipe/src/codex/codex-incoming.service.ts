@@ -110,7 +110,22 @@ function noteError(state: CodexLineState, line: LiveLine): void {
 
 type Handler = (state: CodexLineState, line: LiveLine, decision: NoticeDecision) => Promise<void> | undefined;
 
-function compactionOf(state: CodexLineState, line: LiveLine, via: "item" | "notice"): Promise<void> {
+/** Draws the words of the session's own thread. A subagent's are for the thread that started it, not the person. */
+function drawWords(line: LiveLine, sessionUpdate: "agent_message_chunk" | "agent_thought_chunk"): void {
+  if (line.agent === undefined) {
+    line.live.drawer.onUpdate({ sessionUpdate, content: { text: stringField(line.params, "delta") ?? "" } });
+  }
+}
+
+/** A subagent compacts its own thread, which the session's transcript holds nothing of. */
+function compactionOf(
+  state: CodexLineState,
+  line: LiveLine,
+  via: "item" | "notice",
+): Promise<void> | undefined {
+  if (line.agent !== undefined) {
+    return undefined;
+  }
   return compactCodexThread(state, line.live, {
     turnId: stringField(line.params, "turnId"),
     via,
@@ -124,19 +139,13 @@ const HANDLERS = readerOf<NoticeDecision["kind"], Handler>(
     [
       "text",
       (_state: CodexLineState, line: LiveLine): undefined => {
-        line.live.drawer.onUpdate({
-          sessionUpdate: "agent_message_chunk",
-          content: { text: stringField(line.params, "delta") ?? "" },
-        });
+        drawWords(line, "agent_message_chunk");
       },
     ],
     [
       "thought",
       (_state: CodexLineState, line: LiveLine): undefined => {
-        line.live.drawer.onUpdate({
-          sessionUpdate: "agent_thought_chunk",
-          content: { text: stringField(line.params, "delta") ?? "" },
-        });
+        drawWords(line, "agent_thought_chunk");
       },
     ],
     [
@@ -191,7 +200,8 @@ const HANDLERS = readerOf<NoticeDecision["kind"], Handler>(
     ],
     [
       "compacted",
-      (state: CodexLineState, line: LiveLine): Promise<void> => compactionOf(state, line, "notice"),
+      (state: CodexLineState, line: LiveLine): Promise<void> | undefined =>
+        compactionOf(state, line, "notice"),
     ],
     [
       "plan",

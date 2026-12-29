@@ -1,6 +1,6 @@
 import type { Endpoint } from "@seatd/program/reactions";
 import type { ManagedTemplate } from "@seatd/protocol/managed-pipes";
-import { bareActionName } from "./endpoint-evidence.policy.ts";
+import { endpointAction, type Spec } from "./endpoint-identity.policy.ts";
 import type { Receipt } from "./reactions.policy.ts";
 
 /** Keep declaration metadata out of the strict managed launch envelope. */
@@ -13,9 +13,10 @@ function managedTemplate(endpoint: Endpoint, template: Endpoint["template"]): Ma
   return { id, cwd, workspace, argv, adapter };
 }
 
-function declaredReceipt(endpoint: Endpoint, receipt: Receipt): Receipt {
+function declaredReceipt(spec: Pick<Spec, "endpoint" | "capId">, receipt: Receipt): Receipt {
+  const { endpoint } = spec;
   const { outcome, request } = receipt;
-  const mapping = endpoint.outcomes?.[bareActionName(request.action)];
+  const mapping = endpoint.outcomes?.[endpointAction(spec, request.action)];
   if (!mapping) {
     return receipt;
   }

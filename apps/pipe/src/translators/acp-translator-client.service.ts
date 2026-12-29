@@ -15,6 +15,7 @@ import {
   SERVER_ERROR_CODE,
   sessionUpdateFrame,
 } from "./acp-translator.policy.ts";
+import type { OpenTurn, PendingPrompt } from "./acp-translator-answers.service.ts";
 import type { AcpModes } from "./acp-translator-modes.service.ts";
 import { emptyTranslatorOutput } from "./translator-wire.policy.ts";
 
@@ -42,8 +43,8 @@ interface AcpClientHost {
   readonly sessionId: string;
   readonly model: string;
   readonly effort: string;
-  readonly activeTurn: string | undefined;
-  readonly pendingPrompts: Map<string, RpcId>;
+  readonly activeTurn: OpenTurn | undefined;
+  readonly pendingPrompts: Map<string, PendingPrompt>;
   readonly openRequests: Map<string, OpenAcpPrompt>;
   readonly openRequestsByNative: Map<string, string>;
   readonly pendingConfigs: Map<string, PendingAcpConfig>;
@@ -155,7 +156,7 @@ function handleAcpClientRequest(
   }
   if (options.method === "session/prompt") {
     const inputId = host.nextActionId("acp-input");
-    host.pendingPrompts.set(inputId, id);
+    host.pendingPrompts.set(inputId, { rpcId: id, isCancelled: false });
     return {
       frames: [],
       actions: [
@@ -239,6 +240,41 @@ function handleAcpClientResponse(host: AcpClientHost, id: RpcId, record: Fields)
   };
 }
 
+function interruptOf(host: AcpClientHost, open: OpenTurn): TranslatorAction {
+  open.isInterrupted = true;
+  return host.makeAction(host.nextActionId("acp-cancel"), "interrupt", {
+    payload: { turn: open.turn },
+    target: { kind: "turn", id: open.turn },
+  });
+}
+
+/** Stops the open turn, and marks each prompt not answered yet, for the turn that may still get it. */
+function handleCancel(host: AcpClientHost): TranslatorOutput {
+  if (!host.hasAction("interrupt")) {
+    return emptyTranslatorOutput();
+  }
+  for (const prompt of host.pendingPrompts.values()) {
+    prompt.isCancelled = true;
+  }
+  if (host.activeTurn === undefined) {
+    return emptyTranslatorOutput();
+  }
+  return { frames: [], actions: [interruptOf(host, host.activeTurn)] };
+}
+
+/** The interrupt still owed once the open turn has `input`, if the client cancelled it before. */
+function heldInterruptOf(host: AcpClientHost, input: string | null): TranslatorAction[] {
+  const { activeTurn } = host;
+  if (
+    activeTurn === undefined ||
+    activeTurn.isInterrupted ||
+    host.pendingPrompts.get(input ?? "")?.isCancelled !== true
+  ) {
+    return [];
+  }
+  return [interruptOf(host, activeTurn)];
+}
+
 function handleAcpClientRecord(host: AcpClientHost, record: Fields): TranslatorOutput {
   if (!isName(record.method)) {
     if (isRpcId(record.id)) {
@@ -251,17 +287,8 @@ function handleAcpClientRecord(host: AcpClientHost, record: Fields): TranslatorO
     ({ params } = record);
   }
   if (record.id === undefined) {
-    if (record.method === "session/cancel" && host.activeTurn !== undefined && host.hasAction("interrupt")) {
-      const actionId = host.nextActionId("acp-cancel");
-      return {
-        frames: [],
-        actions: [
-          host.makeAction(actionId, "interrupt", {
-            payload: { turn: host.activeTurn },
-            target: { kind: "turn", id: host.activeTurn },
-          }),
-        ],
-      };
+    if (record.method === "session/cancel") {
+      return handleCancel(host);
     }
     return emptyTranslatorOutput();
   }
@@ -272,4 +299,4 @@ function handleAcpClientRecord(host: AcpClientHost, record: Fields): TranslatorO
 }
 
 export type { AcpClientHost, OpenAcpPrompt, PendingAcpConfig };
-export { handleAcpClientRecord, sessionFrames };
+export { handleAcpClientRecord, heldInterruptOf, sessionFrames };

@@ -63,6 +63,17 @@ test("all daemon files follow the chosen root, but unnamed seat scopes always fo
   }
 });
 
+test("a blank isolation configuration path is absent, and a named one is read without the space around it", () => {
+  for (const [value, path] of [
+    [undefined, undefined],
+    ["", undefined],
+    ["  ", undefined],
+    [" /etc/seatd/isolation.json", "/etc/seatd/isolation.json"],
+  ] as const) {
+    expect(load(home, ["SEATD_ISOLATION_CONFIG", value]).isolationConfigPath, value).toBe(path);
+  }
+});
+
 describe("what stops the daemon from placing its root", () => {
   test("a host token that cannot be looked at stops the daemon, naming the path and the reason", () => {
     expect(() =>

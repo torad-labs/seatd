@@ -6,7 +6,6 @@ import type { JsonRecord } from "./acp.types.ts";
  */
 
 interface RawChoiceSpec {
-  readonly constValue: string;
   readonly rawTitle: string;
   /** What the card says under the choice. */
   readonly description?: string | undefined;
@@ -21,7 +20,6 @@ interface RawQuestionSpec {
 }
 
 interface NormalizedChoice {
-  readonly constValue: string;
   readonly rawTitle: string;
   readonly description: string;
   readonly label: string;

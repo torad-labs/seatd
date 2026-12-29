@@ -2,8 +2,10 @@ import { describe, expect, test } from "bun:test";
 import { type Checkout, refusalOf } from "./agent-checks.ts";
 
 const SEATD = "/work/seatd";
+const SPACED = "/work/my seatd; (copy)";
+const FOLDERS = new Set([SEATD, `${SEATD}/apps/pipe`, SPACED]);
 const checkout = (lines = 400): Checkout => ({
-  isOurs: (folder: string): boolean => folder.startsWith(SEATD),
+  isOurs: (folder: string): boolean => FOLDERS.has(folder),
   changedLines: (): number => lines,
 });
 const refused = (command: string, { isSubagent = false, lines = 400 } = {}): string | undefined =>
@@ -14,6 +16,13 @@ describe("an agent is kept to the one check", () => {
     "bun test",
     "bun test apps/pipe/src/a.test.ts",
     "cd apps/pipe && for i in 1 2 3; do bun test a.test.ts; done",
+    `cd "${SEATD}" && bun test a.test.ts`,
+    `cd '${SEATD}' && bun test a.test.ts`,
+    `cd "${SPACED}" && bun test a.test.ts`,
+    'cd "apps/pipe" && bun test a.test.ts',
+    `cd "${SEATD}"/apps/pipe && bun test a.test.ts`,
+    `cd /work/other && cd "${SEATD}" && bun test`,
+    `bash -c 'cd "${SEATD}" && bun test a.test.ts'`,
     "seatd-pipe --group checks --kind worker --ephemeral -- bash -c 'bun test a.test.ts'",
     "rig run -- bun run check",
     "bun run test",
@@ -36,6 +45,12 @@ describe("an agent is kept to the one check", () => {
     "bun --bun x --no-install biome check --write a.ts",
     "ast-grep run -p 'foo($A)' apps",
     "cd /work/other && bun test",
+    'cd "/work/other" && bun test',
+    "cd '/work/other' && bun test",
+    `cd "${SEATD}" && git commit -m "bun test hung; bun run check too"`,
+    `cd "${SEATD}" && grep -rn 'bun test' docs`,
+    'cd "/work/other" && echo "cd /work/seatd" && bun test',
+    `cd "${SEATD}" && bun run check:changed`,
     "CHECKS_ASKED_FOR=1 bun test a.test.ts",
   ])("%s runs", (command) => {
     expect(refused(command)).toBeUndefined();
@@ -50,6 +65,7 @@ describe("an agent is kept to the one check", () => {
 
 test("a few lines get no pull request of their own, unless the person asked for it", () => {
   expect(refused("git push && gh pr create --fill", { lines: 2 })).toContain("This change is 2 lines");
+  expect(refused(`cd "${SEATD}" && gh pr create --fill`, { lines: 2 })).toContain("This change is 2 lines");
   expect(refused("CHECKS_ASKED_FOR=1 gh pr create --fill", { lines: 2 })).toBeUndefined();
   expect(refused("gh pr create --fill", { lines: 400 })).toBeUndefined();
 });

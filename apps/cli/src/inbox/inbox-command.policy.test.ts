@@ -74,3 +74,39 @@ test("--id and --from each need a value: left without one, or given an empty one
     }
   }
 });
+
+test("global options are read up to the message text; in it -h is a word, a -- option is refused and a final --json counts", () => {
+  expect(parseInboxCommand(["inbox", "send", "-h"])).toMatchObject({ ok: true, value: { isHelp: true } });
+  expect(
+    parseInboxCommand([
+      "inbox",
+      "send",
+      "--from",
+      "lead",
+      "builder",
+      "--root",
+      "/r",
+      "what",
+      "does",
+      "-h",
+      "do",
+    ]),
+  ).toMatchObject({
+    ok: true,
+    value: { seat: "builder", fromLabel: "lead", root: "/r", textWords: ["what", "does", "-h", "do"] },
+  });
+  for (const option of ["--help", "--root", "--json"]) {
+    expect(parseInboxCommand(["inbox", "send", "builder", "run", option, "x"]), option).toMatchObject({
+      ok: false,
+      error: { reason: expect.stringContaining(`${option} follows the message text`), isJson: false },
+    });
+  }
+  expect(parseInboxCommand(["inbox", "send", "builder", "hi", "--json"])).toMatchObject({
+    ok: true,
+    value: { textWords: ["hi"], isJson: true },
+  });
+  expect(parseInboxCommand(["inbox", "send", "builder", "--", "hi", "--json"])).toMatchObject({
+    ok: true,
+    value: { textWords: ["hi", "--json"], isJson: false },
+  });
+});

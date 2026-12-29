@@ -9,6 +9,7 @@ import {
 } from "./cluster-order.policy.ts";
 import { catalogOf } from "./endpoint-catalog.policy.ts";
 import { Evidence } from "./endpoint-evidence.policy.ts";
+import { endpointAction } from "./endpoint-identity.policy.ts";
 import type { Request } from "./reactions.policy.ts";
 import { ServicePool, type ServiceTicketRecord, type ServiceTicketStore } from "./service-pool.service.ts";
 
@@ -86,6 +87,31 @@ test("resolveCapabilityAction routes qualified and unique unqualified actions an
   expect(resolveCapabilityAction(caps, "beta.run")?.capability.id).toBe("beta");
   expect(resolveCapabilityAction(caps, "onlyA")?.capability.id).toBe("alpha");
   expect(resolveCapabilityAction(caps, "run")).toBeUndefined();
+});
+
+test("a dot in a capability's ID or in an action's name does not hide the action's owner", () => {
+  const caps = [
+    { id: "lab.tool", actions: ["measure", "repo.check"] },
+    { id: "lab", actions: ["tool.weigh"] },
+  ].map(({ id, actions }) =>
+    cap.endpoint(id, { kind: "pipe-tool", mode: "exclusive", endpoint: { ...endpoint, actions } }),
+  );
+  const routed = (name: string): [string, string] | undefined => {
+    const match = resolveCapabilityAction(caps, name);
+    return match && [match.capability.id, match.action];
+  };
+  expect(routed("lab.tool.measure")).toEqual(["lab.tool", "measure"]);
+  expect(routed("lab.tool.repo.check")).toEqual(["lab.tool", "repo.check"]);
+  expect(routed("lab.tool.weigh")).toEqual(["lab", "tool.weigh"]);
+  expect(routed("lab.measure")).toBeUndefined();
+});
+
+test("an endpoint gets its own name for an action, without its capability's ID", () => {
+  const plain = { endpoint: { ...endpoint, actions: ["repo.check"] } };
+  expect(endpointAction(plain, "repo.check")).toBe("repo.check");
+  expect(endpointAction({ ...plain, capId: "lab.tool" }, "lab.tool.repo.check")).toBe("repo.check");
+  expect(endpointAction({ ...plain, capId: "repo" }, "repo.check")).toBe("repo.check");
+  expect(endpointAction({ endpoint, capId: "lab.tool" }, "lab.tool.act")).toBe("act");
 });
 
 test("ServicePool enforces capacity + queue and releases only the cancelled client's ticket", async () => {

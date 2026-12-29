@@ -42,7 +42,8 @@ permission to retry.
 Return to Live before changing work. View choices presents the daemon's
 menu. Callbacks & seats lists currently available callbacks and verified
 terminal instances. Supply a JSON object for a callback or plain text for
-a seat. Confirm the run, destination and content. A queued message is not
+a seat. The form stays open while the run moves on; press the button again
+to read the current list. Confirm the run, destination and content. A queued message is not
 a receipt. Service endpoints and seats without a verified run binding are
 not message targets. Stop run requests cancellation, not immediate cleanup.
 

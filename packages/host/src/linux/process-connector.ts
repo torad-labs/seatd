@@ -48,9 +48,11 @@ const FIRST_NAMESPACES = { pid: "pid:[4026531836]", user: "user:[4026531837]" } 
 type ConnectorEvent =
   | { readonly kind: "fork"; readonly parent: number; readonly pid: number }
   | { readonly kind: "exec"; readonly pid: number }
+  /** A thread of process `pid` ended, the process's first or another: the process ends with the last of them. */
   | {
       readonly kind: "exit";
       readonly pid: number;
+      readonly isFirst: boolean;
       readonly code: number | null;
       readonly signal: number | null;
     };
@@ -126,7 +128,7 @@ function openConnector(): number | undefined {
   return undefined;
 }
 
-/** How a process ended, by its wait status. */
+/** How a thread ended, by its wait status. */
 function endingOf(status: number): { readonly code: number | null; readonly signal: number | null } {
   const signal = status % SIGNALS;
   if (signal !== 0) {
@@ -135,7 +137,7 @@ function endingOf(status: number): { readonly code: number | null; readonly sign
   return { code: Math.floor(status / BYTE) % BYTE, signal: null };
 }
 
-/** One message as an event of a process; undefined for a thread's, which starts and ends no process. */
+/** One message as an event of a process; undefined for the start of a thread, which starts no process. */
 function eventIn(view: DataView, at: number): ConnectorEvent | undefined {
   const field = (offset: number): number => view.getUint32(at + offset, true);
   const what = field(EVENT.what);
@@ -148,8 +150,9 @@ function eventIn(view: DataView, at: number): ConnectorEvent | undefined {
   if (what === EVENT_EXEC) {
     return { kind: "exec", pid: field(EVENT.second) };
   }
-  if (what === EVENT_EXIT && field(EVENT.first) === field(EVENT.second)) {
-    return { kind: "exit", pid: field(EVENT.second), ...endingOf(field(EVENT.third)) };
+  if (what === EVENT_EXIT) {
+    const pid = field(EVENT.second);
+    return { kind: "exit", pid, isFirst: field(EVENT.first) === pid, ...endingOf(field(EVENT.third)) };
   }
   return undefined;
 }

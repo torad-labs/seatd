@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { testsOn } from "../_platform-tests.ts";
 import { confinementContract } from "../confinement.contract.ts";
 import { createDarwinConfinement } from "./confinement.adapter.ts";
@@ -140,8 +140,32 @@ testsOn("darwin", () => {
   describe("darwin K3 confinement adapter", () => {
     confinementContract({
       name: "darwin",
+      adapter: {
+        module: import.meta.resolve("./confinement.adapter.ts"),
+        create: createDarwinConfinement.name,
+      },
       createUnavailable: () => createDarwinConfinement({ sandboxExecPath: "" }),
       createAvailable: createContractFixture,
+    });
+
+    test("a launch refused for a path Seatbelt cannot name leaves no scratch folder behind", async () => {
+      const env = createContractFixture();
+      const scratchFolders = (): readonly string[] =>
+        readdirSync("/tmp").filter((name) => name.startsWith("seatd-k3-scratch-"));
+      const before = scratchFolders();
+      try {
+        await expect(
+          env.backend.spawn({
+            argv: env.argv,
+            workspace: env.workspace,
+            deniedPaths: [`${env.deniedPath}/my"dir`],
+            homeDir: env.deniedPath,
+          }),
+        ).rejects.toThrow("unsafe character in sandbox path");
+        expect(scratchFolders()).toEqual(before);
+      } finally {
+        env.cleanup();
+      }
     });
 
     test("enforces Seatbelt boundary, allows workspace writes, and exchanges messages over SEATD_BROKER_FD", async () => {

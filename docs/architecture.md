@@ -413,7 +413,7 @@ Wire 1 advertises `isolated-seats-v1`. Its three verbs are host-only before pars
 avoids sending options an older native spawn would silently ignore. A launch reserves a random resource
 ID in `seat_resources` only after admission succeeds, before provisioning. A rejected name collision
 neither writes a row nor intercepts a stop for the incumbent. The snapshot records original and current
-names, configuration revision, pinned backend, scope and eventual episode. Held launches bind
+names, configuration revision, pinned backend, scope, output log and eventual episode. Held launches bind
 `holderInstance` and `holderTerminalId` together: a new holder can reuse a terminal number without
 inheriting an earlier holder's quarantine. Process callbacks use the current runtime; provider replies,
 cleanup and reconciliation use the resource ID, so reuse of a name cannot redirect them.
@@ -692,8 +692,8 @@ pipe seat's launcher may hand it back, and it is then taken back before it is of
 how each ended, as the kernel tells the daemon (`packages/host/src/process-events.port.ts`: the process connector on
 Linux, kqueue on macOS). The first request opens a watch and returns its name; each later one names it and the last
 event seen, and waits for more. One listener serves every watch, and it is open only while there is one. A launcher
-records them in its [pipe stream](pipe-stream.md). A host that cannot tell refuses the verb's work with a reason,
-and the launcher samples instead.
+records them in its [pipe stream](pipe-stream.md). A host that cannot tell answers
+`coverage: "none"`: the launcher samples instead, and a program's `process-events` stream reports a gap.
 
 ## Wire protocol 1 at a glance
 

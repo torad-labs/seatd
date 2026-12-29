@@ -259,6 +259,15 @@ test("unknown optional keys warn and are ignored throughout a profile", () => {
   );
 });
 
+test("a new program's grammar without its levels is refused by the field's own name", () => {
+  for (const levels of [undefined, []]) {
+    const sessions = { ...QUILL.sessions, grammar: { levels, resumeSubcommand: "resume" } };
+    expect(refusalOf({ ...QUILL, provider: "newt", sessions })).toContain(
+      "sessions.grammar.levels must be an object",
+    );
+  }
+});
+
 test("session option arity changes through a recursive JSON patch", () => {
   const session = "019a2b3c-0000-7000-8000-00000000000a";
   const profile = parsedOne({

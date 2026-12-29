@@ -113,7 +113,7 @@ function parseWorkspaceCommand(
   const split = splitAtTerminator(argv);
   const { head } = split;
   const commandArgv = split.tail ?? [];
-  const taken = takeGlobalOptions(head, () => undefined);
+  const taken = takeGlobalOptions(head);
   if (!(taken.rest[0] === "workspace" || (taken.rest[0] === "help" && taken.rest[1] === "workspace"))) {
     return ok(undefined);
   }

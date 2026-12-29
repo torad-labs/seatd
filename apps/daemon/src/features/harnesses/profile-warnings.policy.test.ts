@@ -51,3 +51,22 @@ describe("a key a screen rule does not know warns where it is written", () => {
     expect(profileWarnings(profileWithRule(known))).toEqual([]);
   });
 });
+
+test("a key a terminal turn's record does not know warns where it is written", () => {
+  const match = { type: "end" };
+  expect(
+    profileWarnings({
+      provider: "quill",
+      terminalTurn: {
+        ended: [
+          { match, interrupted: true },
+          { match, interupted: true },
+        ],
+        opened: [{ match }, { match, interrupted: true }],
+      },
+    }),
+  ).toEqual([
+    "terminalTurn.ended[] has an unknown key 'interupted'; ignored",
+    "terminalTurn.opened[] has an unknown key 'interrupted'; ignored",
+  ]);
+});

@@ -55,6 +55,23 @@ describe("a resume of a harness described by exact flags", () => {
   });
 });
 
+describe("declared args with operands after a --", () => {
+  const operands = ["--", "--resume", "is a prompt"];
+
+  test("a pin goes before the operands, which choose no session and stay on resume", () => {
+    const declared = ["--verbose", ...operands];
+    const fresh = sessions.freshStart(declared, () => PIN);
+    expect(fresh).toEqual({
+      extraArgs: ["--verbose", "--session", PIN, ...operands],
+      runningSessionId: PIN,
+    });
+    expect(sessions.sessionOfLaunch(fresh.extraArgs)).toBe(PIN);
+    expect(sessions.declaredSession(declared)).toBeUndefined();
+    expect(sessions.sessionOfLaunch(declared)).toBeUndefined();
+    expect(sessions.argsKeptOnResume(fresh.extraArgs)).toEqual(declared);
+  });
+});
+
 describe("the session a launch reads from a template whose id sits inside an argument", () => {
   test("a template's id may sit inside an argument, between the template's own text", () => {
     const wrapped = sessionsFromFlags({

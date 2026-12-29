@@ -14,6 +14,8 @@ interface TerminalQueue {
   frames: Uint8Array[];
   head: number;
   unsentBytes: number;
+  /** The terminal's exit frame, which no later output evicts. */
+  exit: Uint8Array | undefined;
 }
 
 interface FloodEpisode {
@@ -41,14 +43,22 @@ function _compactQueue(queue: TerminalQueue): void {
 
 function _evictOldestToFit(state: LiveQueuesState, queue: TerminalQueue, neededBytes: number): number {
   let evictedBytes = 0;
+  let passedExit: Uint8Array | undefined;
   while (queue.head < queue.frames.length && queue.unsentBytes + neededBytes > state.maxTerminalUnsentBytes) {
     const oldest = queue.frames[queue.head];
     queue.head += 1;
-    if (oldest !== undefined) {
+    if (oldest !== undefined && oldest === queue.exit) {
+      passedExit = oldest;
+    } else if (oldest !== undefined) {
       queue.unsentBytes -= oldest.byteLength;
       state.totalUnsentBytes -= oldest.byteLength;
       evictedBytes += oldest.byteLength;
     }
+  }
+  if (passedExit !== undefined) {
+    // Everything before the exit is gone, so it leads what is left.
+    queue.head -= 1;
+    queue.frames[queue.head] = passedExit;
   }
   _compactQueue(queue);
   return evictedBytes;
@@ -83,7 +93,7 @@ function _enqueue(state: LiveQueuesState, terminalId: number, frame: Uint8Array)
     return;
   }
   if (queue === undefined) {
-    queue = { frames: [], head: 0, unsentBytes: 0 };
+    queue = { frames: [], head: 0, unsentBytes: 0, exit: undefined };
     state.queues.set(terminalId, queue);
   }
   queue.frames.push(frame);
@@ -170,6 +180,7 @@ function _appendExit(state: LiveQueuesState, id: number, frame: Uint8Array): boo
     return false;
   }
   queue.frames.push(frame);
+  queue.exit = frame;
   queue.unsentBytes += frame.byteLength;
   state.totalUnsentBytes += frame.byteLength;
   return true;

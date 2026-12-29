@@ -185,6 +185,20 @@ test("a green shard requires an unconditional whole-suite run of its own matrix 
   }
 });
 
+test("the leg's part may reach the step through the job's variables, unless the step sets its own over it", () => {
+  const steps = "    steps:\n      - name: Tests\n";
+  const variable = `SHARD: ${expression("matrix.part")}`;
+  const ofTheStep = `        env:\n          ${variable}\n`;
+  const valid = workflowWith(bothPlatforms(["static", "1/2", "2/2"]));
+  const ofTheJob = valid.replace(`${steps}${ofTheStep}`, `    env:\n      ${variable}\n${steps}`);
+  expect(ofTheJob).not.toContain(ofTheStep);
+  expect(ciShardFindings(ofTheJob)).toEqual([]);
+  const overridden = ofTheJob.replace(steps, `${steps}        env:\n          SHARD: 1/2\n`);
+  expect(ciShardFindings(overridden)).toContainEqual(expect.stringContaining("the leg's own"));
+  const unsharded = ofTheJob.replace(' --shard="$SHARD"', "");
+  expect(ciShardFindings(unsharded)).toContainEqual(expect.stringContaining("no step of `parts` passes"));
+});
+
 test("label syntax does not change per-platform holes, even with an unlabelled leg", () => {
   const matrix = `        os: [ubuntu-latest, macos-latest]
         part: [static, 1/2, 2/2]

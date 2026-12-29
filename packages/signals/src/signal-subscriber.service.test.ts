@@ -58,7 +58,10 @@ class InMemoryTapFeed implements TapDeltaSource {
     if (this.ackError !== undefined) {
       return Promise.reject(this.ackError);
     }
-    this.acked = Math.max(this.acked, request.through);
+    if (request.through < this.acked) {
+      return Promise.reject(new Error("Invalid observation range"));
+    }
+    this.acked = request.through;
     return Promise.resolve({ acknowledged: this.acked });
   }
 }
@@ -266,4 +269,37 @@ test("feed gap forces abstention and ack failure recovers idempotently without d
   const gappedPage = subscriber.allocations({ ...gappedAddress, after: 0, limit: 32 });
   expect(gappedPage.isReady).toBe(false);
   expect(gappedPage.gaps).toContainEqual({ reason: "feed-gap", from: 1, through: 2 });
+});
+
+test("a fresh store catches up from zero below the position its grant already acknowledged", async () => {
+  const feed = new InMemoryTapFeed();
+  const address = { run: RUN, subscriber: "counts", revision: 1 };
+  const grant = parseSignalSubscription({
+    ...address,
+    fields: baseFields,
+    retention: 64,
+    signals: [coverageRule],
+  });
+  feed.push(receiptDelta(1, 1));
+  feed.push(annotationDelta(2, { kind: "assignment", fields: recipientFields }));
+  feed.push(annotationDelta(CURSOR_THREE, { kind: "stock", fields: { "annotation.fields.present": true } }));
+  const former = new SignalSubscriber(feed, new MemorySignalStore());
+  former.register(grant);
+  await former.catchUp(address);
+
+  const store = new MemorySignalStore();
+  const reopened = new SignalSubscriber(feed, store, { pageLimit: 1 });
+  reopened.register(grant);
+  expect(await reopened.syncOnce(address)).toMatchObject({ through: 1, acknowledged: 1 });
+  expect(feed.lastAcknowledged).toBe(CURSOR_THREE);
+  feed.push(
+    annotationDelta(CURSOR_FOUR, {
+      kind: "stock",
+      version: 2,
+      fields: { "annotation.fields.present": true },
+    }),
+  );
+  await reopened.catchUp(address);
+  expect(store.acknowledged(address)).toBe(CURSOR_FOUR);
+  expect(feed.lastAcknowledged).toBe(CURSOR_FOUR);
 });

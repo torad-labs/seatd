@@ -1,10 +1,11 @@
+import { withOptions } from "#kernel/option-args.ts";
 import { err, ok, type Result } from "#kernel/result.ts";
 import type { StoredDeclaration } from "./declaration.types.ts";
 import { endpointStartRefusal, endpointToSpawn } from "./declarations-endpoint.service.ts";
 import type { DeclarationsFailure } from "./declarations-failure.service.ts";
 import {
   type DeclarationsState,
-  isSameDeclaration,
+  isDeclaredAsBefore,
   type Launch,
   type LaunchFrom,
 } from "./declarations-state.service.ts";
@@ -46,9 +47,10 @@ function givenSession(sessionId: string | undefined): string | undefined {
 
 /**
  * The resume argv for a declared seat (§3.3), worked out before anything is killed or started so a
- * refusal leaves the seat as it was. The declared extra args stay in front of the resume argv, but for
- * the ones that choose a session: a harness that takes one session choice refuses two, so its profile
- * leaves them out and the resume argv names the only one. The stored declaration keeps them. A session
+ * refusal leaves the seat as it was. The declared extra args stay, with the resume argv after their
+ * options and before a `--`, but for the ones that choose a session: a harness that takes one session
+ * choice refuses two, so its profile leaves them out and the resume argv names the only one. The stored
+ * declaration keeps them. A session
  * id given on the call wins over the stored one, and the stored one over the id the declared args
  * name; a blank one counts as none given. A seat whose harness pins no session resumes the one its
  * declaration names, which the daemon records once it finds the seat's own session on disk; with none
@@ -83,7 +85,7 @@ function planResume(
   }
   return ok({
     sessionId: givenSession(sessionId),
-    extraArgs: [...harness.sessions.argsKeptOnResume(declaration.extraArgs), ...built.value],
+    extraArgs: withOptions(harness.sessions.argsKeptOnResume(declaration.extraArgs), built.value),
     warnings: [],
   });
 }
@@ -199,19 +201,24 @@ export function resumeLaunch(
 }
 
 /**
- * How a resume or restart builds each attempt: from the plan it checked, while the row still
- * declares what the plan was made from. A row re-declared while the verb waited is refused rather
- * than resumed: the session the call or the row named belongs to the declaration the plan was made
- * from, and handed to another provider or folder it would name a conversation the seat never had.
+ * How a resume or restart builds each attempt: from the row as it stands, while it still declares what
+ * it did when the verb read it as `declared`. A row re-declared while the verb waited is refused rather
+ * than resumed: the session the call or the row named belongs to the declaration the verb read, and
+ * handed to another provider or folder it would name a conversation the seat never had. A session the
+ * daemon recorded meanwhile, the one the stopping process ran, is no re-declaration: it is resumed.
  */
-export function plannedLaunch(planned: Launch, verb: "resume" | "restart"): LaunchFrom {
+export function resumeLaunchFrom(
+  state: DeclarationsState,
+  declared: StoredDeclaration,
+  options: { readonly requestedSessionId: string | undefined; readonly mode: "resume" | "restart" },
+): LaunchFrom {
   return (declaration: StoredDeclaration): Result<Launch, DeclarationsFailure> => {
-    if (isSameDeclaration(declaration, planned.declaration)) {
-      return ok(planned);
+    if (isDeclaredAsBefore(state, declaration, declared)) {
+      return resumeLaunch(state, declaration, options);
     }
     return err({
       kind: "launchFailed",
-      reason: `seat ${planned.declaration.seat} was re-declared while ${verb} waited to start it; nothing was started`,
+      reason: `seat ${declared.seat} was re-declared while ${options.mode} waited to start it; nothing was started`,
     });
   };
 }

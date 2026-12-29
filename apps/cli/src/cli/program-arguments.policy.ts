@@ -2,10 +2,6 @@ import { takeGlobalOptions } from "./global-options.policy.ts";
 
 const INLINE_OPTION = /^--(?:id|root|objective|spec|program-root)=/u;
 const DOCUMENT = /\.(?:ts|json|plan)$/u;
-const aliases = new Map([
-  ["ps", "list"],
-  ["send", "send-message"],
-]);
 
 function optionWidth(key: string): 0 | 1 | 2 {
   if (["--id", "--root", "--objective", "--spec", "--program-root"].includes(key)) {
@@ -51,18 +47,11 @@ export function programArguments(
   argv: readonly string[],
   isExecutable: (name: string) => boolean,
 ): readonly string[] {
-  const prefix = takeGlobalOptions(argv, () => undefined, { isAtArgvEnd: false, shouldStopAtCommand: true });
+  const prefix = takeGlobalOptions(argv, { isAtArgvEnd: false, shouldStopAtCommand: true });
   const [verb, ...args] = prefix.rest;
-  if (prefix.failure !== undefined || prefix.isHelp || verb === undefined) {
+  if (prefix.failure !== undefined || prefix.isHelp || verb !== "run") {
     return argv;
   }
   const globals = argv.slice(0, argv.length - prefix.rest.length);
-  const alias = aliases.get(verb);
-  if (alias !== undefined) {
-    return [...globals, alias, ...args];
-  }
-  if (verb !== "run") {
-    return argv;
-  }
   return [...globals, verb, ...runArguments(args, isExecutable)];
 }

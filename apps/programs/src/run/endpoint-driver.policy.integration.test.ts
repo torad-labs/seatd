@@ -4,10 +4,11 @@ import { endpoint, receipt } from "./_recording.ts";
 import { declaredReceipt } from "./endpoint-driver.policy.ts";
 import type { Receipt } from "./reactions.policy.ts";
 
+const outcomes = { success: "found", failure: "error", exitCodes: { "1": "absent" } };
 const command: Endpoint = {
   ...endpoint,
   template: { ...endpoint.template, io: "stdio", adapter: "stdio" },
-  outcomes: { index: { success: "found", failure: "error", exitCodes: { "1": "absent" } } },
+  outcomes: { index: outcomes },
 };
 
 function commandReceipt(code: number): Receipt {
@@ -24,9 +25,18 @@ function commandReceipt(code: number): Receipt {
 
 test("declared exit codes distinguish a miss from an error without changing the raw receipt", () => {
   const miss = commandReceipt(1);
-  expect(declaredReceipt(command, miss)).toEqual({ ...miss, outcome: "absent" });
+  expect(declaredReceipt({ endpoint: command }, miss)).toEqual({ ...miss, outcome: "absent" });
   expect(miss).toEqual({ ...receipt, outcome: "process.failed", fields: { exitCode: 1 } });
-  expect(declaredReceipt(command, commandReceipt(2)).outcome).toBe("error");
-  expect(declaredReceipt(command, commandReceipt(0)).outcome).toBe("found");
-  expect(declaredReceipt(endpoint, miss)).toEqual(miss);
+  expect(declaredReceipt({ endpoint: command }, commandReceipt(2)).outcome).toBe("error");
+  expect(declaredReceipt({ endpoint: command }, commandReceipt(0)).outcome).toBe("found");
+  expect(declaredReceipt({ endpoint }, miss)).toEqual(miss);
+});
+
+test("an action with a dot in its name keeps its own declared outcomes", () => {
+  const dotted: Endpoint = { ...command, actions: ["repo.check"], outcomes: { "repo.check": outcomes } };
+  const miss = commandReceipt(1);
+  const answered = { ...miss, request: { ...miss.request, action: "repo.check" } };
+  expect(declaredReceipt({ endpoint: dotted }, answered).outcome).toBe("absent");
+  const routed = { ...miss, request: { ...miss.request, action: "lab.tool.repo.check" } };
+  expect(declaredReceipt({ endpoint: dotted, capId: "lab.tool" }, routed).outcome).toBe("absent");
 });

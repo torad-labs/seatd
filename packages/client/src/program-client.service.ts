@@ -21,7 +21,8 @@ import {
 } from "./program-client-methods.service.ts";
 import { DEFAULT_TIMEOUT_MS, exchangeProgramFrame, ProgramClientError } from "./program-exchange.adapter.ts";
 
-const DEFAULT_DELTA_LIMIT = 100;
+/** The most positions the daemon puts in one page. */
+const DEFAULT_DELTA_LIMIT = 64;
 
 function isObjectRecord(value: unknown): value is ProgramJsonObject {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -61,19 +62,18 @@ function unwrapReply(response: unknown): ProgramJsonValue {
   return response.reply ?? null;
 }
 
-function parseDeltasPage(reply: unknown, fallbackThrough: number): ProgramDeltasPage {
+function parseDeltasPage(reply: unknown): ProgramDeltasPage {
   if (!isObjectRecord(reply)) {
     throw new ProgramClientError("protocol", "expected deltas page object");
   }
-  const { deltas: rawDeltas, through: rawThrough, gaps: rawGaps, hasMore: rawHasMore } = reply;
+  const { deltas: rawDeltas, through, head, gaps: rawGaps } = reply;
   if (!Array.isArray(rawDeltas)) {
     throw new ProgramClientError("protocol", "expected deltas page with deltas array");
   }
-  const deltas = rawDeltas.filter(isObjectRecord);
-  let through = fallbackThrough;
-  if (typeof rawThrough === "number") {
-    through = rawThrough;
+  if (typeof through !== "number" || typeof head !== "number") {
+    throw new ProgramClientError("protocol", "expected deltas page with through and head positions");
   }
+  const deltas = rawDeltas.filter(isObjectRecord);
   let gaps: readonly ProgramJsonObject[] | undefined;
   if (Array.isArray(rawGaps)) {
     gaps = rawGaps.filter(isObjectRecord);
@@ -81,23 +81,12 @@ function parseDeltasPage(reply: unknown, fallbackThrough: number): ProgramDeltas
   if (isObjectRecord(reply.gap)) {
     gaps = [...(gaps ?? []), reply.gap];
   }
-  let hasMore: boolean | undefined;
-  if (typeof rawHasMore === "boolean") {
-    hasMore = rawHasMore;
-  }
   return {
     deltas,
     through,
+    head,
     ...(gaps !== undefined && { gaps }),
-    ...(hasMore !== undefined && { hasMore }),
   };
-}
-
-function shouldStopPaging(page: ProgramDeltasPage, cursor: number, limit: number): boolean {
-  if (page.through <= cursor || page.hasMore === false) {
-    return true;
-  }
-  return page.hasMore === undefined && page.deltas.length < limit;
 }
 
 interface PageStreamState {
@@ -124,15 +113,16 @@ async function* nextDeltaPage(
     },
     state.callOptions,
   );
-  if (page.deltas.length === 0 && (page.gaps === undefined || page.gaps.length === 0)) {
+  if (page.through <= cursor) {
     return;
   }
+  // A page can be empty and still move on: its positions held only changes this reader may not see.
   yield page;
   // A consumer must explicitly reconcile a skipped range before acknowledging it.
   if (page.gaps !== undefined && page.gaps.length > 0) {
     return;
   }
-  if (state.shouldAck && page.through > cursor) {
+  if (state.shouldAck) {
     await state.ack(
       {
         id: request.id,
@@ -144,7 +134,7 @@ async function* nextDeltaPage(
       state.callOptions,
     );
   }
-  if (!shouldStopPaging(page, cursor, state.limit)) {
+  if (page.through < page.head) {
     yield* nextDeltaPage(request, page.through, state);
   }
 }
@@ -193,7 +183,7 @@ function connectPrograms(
     request: ProgramDeltasRequest,
     options?: ProgramCallOptions,
   ): Promise<ProgramDeltasPage> {
-    return parseDeltasPage(await call("deltas", { ...request }, options), request.after);
+    return parseDeltasPage(await call("deltas", { ...request }, options));
   }
 
   function ack(request: ProgramAckRequest, options?: ProgramCallOptions): Promise<ProgramJsonValue> {

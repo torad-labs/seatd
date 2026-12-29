@@ -55,3 +55,20 @@ test("malformed lifecycle configuration is refused instead of accepting an uncon
     ).toBe(false);
   }
 });
+
+test("a malformed status.record is refused under its own name, beside a valid status.transcript", () => {
+  const transcript = { timestamp: "at", rules: [{ state: "idle", match: { type: "end" } }] };
+  for (const [record, refusal] of [
+    ["at", "status.record must be"],
+    [{ ...transcript, timestamp: 1 }, "status.record.timestamp"],
+    [{ ...transcript, rules: "idle" }, "status.record.rules must be a list"],
+    [{ ...transcript, rules: [{ state: "dead", match: { type: "end" } }] }, "status.record.rules[].state"],
+    [{ ...transcript, rules: [{ state: "idle", match: {} }] }, "status.record.rules[].match"],
+  ] as const) {
+    expect(
+      parseConfiguredProfiles(
+        JSON.stringify([{ provider: "quill", executable: "quill", status: { transcript, record } }]),
+      ),
+    ).toMatchObject({ ok: false, error: expect.stringContaining(refusal) });
+  }
+});

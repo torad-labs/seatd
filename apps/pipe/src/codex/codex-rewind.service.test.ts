@@ -25,6 +25,7 @@ import type { CodexAnswer } from "./codex-connection.types.ts";
 const SESSION = "desktop-codex-events";
 /** The turns the person began in the rewind test: each ends once, a repeated end of one included. */
 const TURNS_SAID = 3;
+const USED_TOKENS = 150_000;
 
 /** A Codex whose thread is `threadId`, which answers each message with "Answered: " and its last words. */
 function repeatingCodex(threadId: string): FakeRpc {
@@ -71,6 +72,14 @@ async function rewindTo(world: CodexEventsWorld, target: string, more: JsonRecor
   return recordField(recordField(findControlReply(world.emitted, id), "response"), "response");
 }
 
+/** The tokens Desktop's context meter shows. */
+async function contextUsed(world: CodexEventsWorld, id: string): Promise<unknown> {
+  world.stdin.push(controlLine(id, { subtype: "get_context_usage" }));
+  await waitUntil(() => findControlReply(world.emitted, id) !== undefined, "the context answered");
+  const answer = recordField(findControlReply(world.emitted, id), "response");
+  return recordField(answer, "response")?.totalTokens;
+}
+
 function lastTold(codex: FakeRpc): string {
   return JSON.stringify(codex.calls.findLast(({ method }) => method === "turn/start")?.params.input);
 }
@@ -107,13 +116,21 @@ test("a rewound conversation goes on from before the message, with a Codex never
   });
   await say(world, "u-2", "Now the lexer");
   await placeIsAnswerTo({ transcript, mappings }, "Now the lexer");
+  notifyFrom(first, "thread/tokenUsage/updated", {
+    threadId: "thread-a",
+    tokenUsage: { last: { totalTokens: USED_TOKENS, inputTokens: USED_TOKENS, outputTokens: 0 } },
+  });
+  await Bun.sleep(0);
+  const usedBefore = await contextUsed(world, "before");
   const answer = await rewindTo(world, "u-2", wireObject([["last_seen_user_message_uuid", "u-2"]]));
+  const usedAfter = await contextUsed(world, "after");
   await say(world, "u-3", "Now the printer");
   await placeIsAnswerTo({ transcript, mappings }, "Now the printer");
   world.stdin.end();
   await world.running;
 
   expect(answer).toEqual({ rewound: true });
+  expect([usedBefore, usedAfter]).toEqual([USED_TOKENS, 0]);
   expect(resultsOf(world)).toHaveLength(TURNS_SAID);
   expect(second.calls.map(({ method }) => method)).not.toContain("thread/resume");
   expect(lastTold(second)).toContain("Port the parser");

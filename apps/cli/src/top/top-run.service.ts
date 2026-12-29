@@ -11,7 +11,7 @@ import { detailOf } from "../session/attach-end.policy.ts";
 import type { Look } from "../style/look.policy.ts";
 import { toned } from "../style/paint.policy.ts";
 import type { Line } from "../style/rich-line.types.ts";
-import type { TopFrame, TopSize, TopView } from "./top-frame.types.ts";
+import type { TopFrame, TopView } from "./top-frame.types.ts";
 import { keysOf } from "./top-keys.policy.ts";
 import { readTop } from "./top-reading.service.ts";
 import { NO_SAMPLES, sampled } from "./top-samples.policy.ts";
@@ -37,6 +37,7 @@ interface TopRun {
   readonly command: TopCommand;
   readonly environment: CliEnvironment;
   readonly rootFlag: string | undefined;
+  /** The terminal's look; the view keeps its width at the terminal's own. */
   readonly look: Look;
   readonly tty: TtyPort;
   readonly screen: TopScreen;
@@ -50,6 +51,8 @@ interface Live {
   lost: string | undefined;
   said: string | undefined;
   timer: ReturnType<typeof setTimeout> | undefined;
+  /** A tick is under way, which arms the next one when it ends. */
+  isTicking: boolean;
   isAttached: boolean;
   isEnded: boolean;
   removers: (() => void)[];
@@ -73,7 +76,7 @@ function draw(run: TopRun, live: Live): void {
   live.view = { ...live.view, notice: noticeOf(live), now: Date.now() };
   const block = topBlock(live.view);
   try {
-    run.screen.draw(block, { ...run.look, width: live.view.size.cols });
+    run.screen.draw(block, live.view.look);
   } catch (error: unknown) {
     // A terminal that refuses the drawing ends the view as a failure, never as a quit the person asked for.
     if (isClosedIoError(error)) {
@@ -110,15 +113,23 @@ async function clientOf(run: TopRun, live: Live): Promise<SeatdClient | undefine
   return live.client;
 }
 
-/** The status of the seat whose panel is open, read again so the panel shows it as it is now. */
+/**
+ * The status of the seat whose panel is open, read again so the panel shows it as it is now, a refusal included. A
+ * connection that failed leaves the panel be: the next reading says so and connects again.
+ */
 async function readStatus(live: Live, client: SeatdClient): Promise<void> {
   const { mode } = live.view.state;
   if (mode.kind !== "status") {
     return;
   }
-  const read = await client.status(mode.seat);
-  if (read.ok && live.view.state.mode.kind === "status") {
-    live.view = { ...live.view, status: read.value };
+  const { seat } = mode;
+  const read = await client.status(seat);
+  const { mode: open } = live.view.state;
+  if (open.kind !== "status" || open.seat !== seat) {
+    return;
+  }
+  if (read.ok || read.error.kind === "refused") {
+    live.view = { ...live.view, status: { seat, read } };
   }
 }
 
@@ -164,20 +175,19 @@ function armTimer(run: TopRun, live: Live): void {
   }
 }
 
+/** Reads and draws, then arms the next tick. One still under way does that itself, so no second loop starts. */
 function runTick(run: TopRun, live: Live): void {
-  void tick(run, live).catch((error: unknown): void => {
-    failView(run, live, error);
-    armTimer(run, live);
-  });
-}
-
-async function tick(run: TopRun, live: Live): Promise<void> {
-  if (live.isEnded || live.isAttached) {
+  if (live.isEnded || live.isAttached || live.isTicking) {
     return;
   }
-  await refresh(run, live);
-  draw(run, live);
-  armTimer(run, live);
+  live.isTicking = true;
+  void refresh(run, live)
+    .then((): void => draw(run, live))
+    .catch((error: unknown): void => failView(run, live, error))
+    .finally((): void => {
+      live.isTicking = false;
+      armTimer(run, live);
+    });
 }
 
 /** The lines an attach prints, kept for the view to show, the last one said. */
@@ -211,9 +221,15 @@ function unlisten(live: Live): void {
   }
 }
 
+/** The terminal's size now, and the look at that width. */
+async function fitted(run: TopRun): Promise<Pick<TopView, "look" | "size">> {
+  const size = await run.screen.size();
+  return { size, look: { ...run.look, width: size.cols } };
+}
+
 async function resized(run: TopRun, live: Live): Promise<void> {
-  const size: TopSize = await run.screen.size();
-  live.view = { ...live.view, size };
+  const fit = await fitted(run);
+  live.view = { ...live.view, ...fit };
   draw(run, live);
 }
 
@@ -269,8 +285,7 @@ async function runTopView(run: TopRun): Promise<number> {
     state: initialState(run.command.levels),
     status: undefined,
     notice: undefined,
-    look: run.look,
-    size: await run.screen.size(),
+    ...(await fitted(run)),
     intervalMs: run.command.intervalMs,
     now: Date.now(),
   };
@@ -281,6 +296,7 @@ async function runTopView(run: TopRun): Promise<number> {
     lost: undefined,
     said: undefined,
     timer: undefined,
+    isTicking: false,
     isAttached: false,
     isEnded: false,
     removers: [],

@@ -54,10 +54,7 @@ function uniqueText(base: string, seen: Set<string>): string {
 /** The question's choices, with as many that take none as the card needs beside them. */
 function withEnoughChoices(choices: readonly RawChoiceSpec[]): readonly RawChoiceSpec[] {
   const missing = NO_CHOICES.slice(0, Math.max(0, MIN_OPTIONS_PER_QUESTION - choices.length));
-  return [
-    ...choices,
-    ...missing.map((title) => ({ constValue: title, rawTitle: title, description: OWN_WORDS })),
-  ];
+  return [...choices, ...missing.map((title) => ({ rawTitle: title, description: OWN_WORDS }))];
 }
 
 function normalizeQuestion(
@@ -72,7 +69,6 @@ function normalizeQuestion(
   const header = spec.header ?? `Question ${options.globalNumber}`;
   const seenLabels = new Set<string>();
   const allChoices: NormalizedChoice[] = withEnoughChoices(spec.choices).map((choice) => ({
-    constValue: choice.constValue,
     rawTitle: choice.rawTitle.trim(),
     description: choice.description ?? "",
     label: uniqueText(formatChoiceLabel(choice.rawTitle), seenLabels),
@@ -128,8 +124,8 @@ function specsFromRawInput(raw: JsonRecord): readonly RawQuestionSpec[] {
       (option): option is string => typeof option === "string",
     );
     const choices: RawChoiceSpec[] = rawOptions
-      .map((title, optionIdx) => ({ constValue: String(optionIdx + 1), rawTitle: title }))
-      .filter((choice) => choice.rawTitle.trim().length > 0);
+      .filter((title) => title.trim().length > 0)
+      .map((title) => ({ rawTitle: title }));
     const rawQuestion = stringField(entry, "question") ?? "";
     if (rawQuestion.trim().length > 0 || choices.length > 0) {
       specs.push({ rawQuestion, isMultiSelect: entry.is_multi_select === true, choices });

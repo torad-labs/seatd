@@ -2,6 +2,7 @@ import type { Fields } from "@seatd/protocol/pipe-interfaces.types";
 import { isObject } from "@seatd/protocol/pipe-interfaces-catalog";
 import { isName } from "@seatd/protocol/pipe-interfaces-core";
 import type { JsonRecord } from "../../acp/acp.types.ts";
+import { permissionOutcomeOf } from "../../acp/acp-control.policy.ts";
 import type { DriverAction } from "../pipe-adapter.types.ts";
 import { framed } from "../pipe-lines.policy.ts";
 import type { Conversation } from "./rpc-turns.service.ts";
@@ -32,6 +33,11 @@ interface Card {
   wire: string | number;
   result(payload: Fields): Fields | undefined;
 }
+/** What a request is answered with once the person stopped its turn. */
+const CANCELLED: Readonly<Record<Kind, Fields>> = {
+  permission: permissionOutcomeOf(undefined),
+  question: { action: "cancel" },
+};
 function rpcToolAndTitleOf(
   kind: Kind,
   params: JsonRecord,
@@ -111,21 +117,27 @@ class Entities {
     this.sequence += 1;
     return `${this.events.source.generation}:${kind}:${this.sequence}`;
   }
+  /** A request that names no tool call of its own is known by its prompt. */
   ask(
     wire: unknown,
-    call: unknown,
+    toolCall: unknown,
     request: { kind: Kind; params: JsonRecord },
     result: Card["result"],
   ): void {
     const { kind, params } = request;
     const native = nativeOf(wire);
-    if (native === undefined || !isName(call) || (typeof wire !== "number" && typeof wire !== "string")) {
+    if (native === undefined || (typeof wire !== "number" && typeof wire !== "string")) {
       return;
     }
     if (this.cards.has(native)) {
       throw new Error("ambiguous live request");
     }
-    const identity = { native, call, kind, prompt: this.key("prompt") };
+    const prompt = this.key("prompt");
+    let call = prompt;
+    if (isName(toolCall)) {
+      call = toolCall;
+    }
+    const identity = { native, call, kind, prompt };
     const details = rpcPromptDetailsOf(kind, call, { params });
     const grant = this.options.grant?.({
       ...identity,
@@ -166,6 +178,13 @@ class Entities {
     for (const card of this.cards.values()) {
       this.settle(card, { outcome });
     }
+  }
+  /** Answers every open request as cancelled. */
+  cancel(): string[] {
+    return Array.from(this.cards.values(), (card) => {
+      this.settle(card, { outcome: "withdrawn" });
+      return framed({ jsonrpc: "2.0", id: card.wire, result: CANCELLED[card.identity.kind] });
+    });
   }
   answer(action: DriverAction): string | undefined {
     const { payload, name } = action;

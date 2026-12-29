@@ -1,11 +1,19 @@
 import { expect } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { describe, test } from "../_linux-tests.ts";
 import { confinementContract } from "../confinement.contract.ts";
 import { createLinuxConfinement } from "./confinement.adapter.ts";
 
 const CHILD_BROKER_FD = 3;
 const TIMEOUT_MS = 10_000;
+/** Names what it can still read of a denied system folder, file and certificate store, with the shell alone. */
+const SYSTEM_PROBE = [
+  "set -- /usr/share/*",
+  '[ -e "$1" ] && echo folder',
+  "(exec 3< /usr/bin/env) 2>/dev/null && echo file",
+  "[ -e /etc/ssl ] && echo certificates",
+  "echo ran",
+].join("\n");
 
 interface ProbeOutput {
   readonly probe: { readonly first: string; readonly second: string };
@@ -54,6 +62,7 @@ function createContractFixture(): {
 describe("linux K3 confinement adapter", () => {
   confinementContract({
     name: "linux",
+    adapter: { module: import.meta.resolve("./confinement.adapter.ts"), create: createLinuxConfinement.name },
     createUnavailable: () => createLinuxConfinement({ bwrapPath: "" }),
     createAvailable: createContractFixture,
   });
@@ -100,6 +109,22 @@ describe("linux K3 confinement adapter", () => {
       expect(await Bun.file(`${workspace}/built.txt`).text()).toBe("ok");
     } finally {
       rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("a denied path in a system folder cannot be read, named itself or through a symbolic link", async () => {
+    const { backend, workspace, deniedPath, cleanup } = createContractFixture();
+    try {
+      const link = `${deniedPath}/shared`;
+      symlinkSync("/usr/share", link);
+      const outputFor = async (deniedPaths: readonly string[]): Promise<string> => {
+        const proc = await backend.spawn({ argv: ["/bin/sh", "-c", SYSTEM_PROBE], workspace, deniedPaths });
+        return await new Response(proc.stdout).text();
+      };
+      expect(await outputFor([link, "/usr/bin/env", "/etc/ssl"])).toBe("ran\n");
+      expect(await outputFor([deniedPath])).toStartWith("folder\nfile\n");
+    } finally {
+      cleanup();
     }
   });
 });

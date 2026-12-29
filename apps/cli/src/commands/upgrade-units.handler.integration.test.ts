@@ -1,4 +1,6 @@
+import { Database } from "bun:sqlite";
 import { afterAll, describe, expect, test } from "bun:test";
+import { seatdProgram } from "./_seatd-processes.ts";
 import { systemctlCalls, systemdStandIn } from "./_systemd-stand-in.ts";
 import {
   buildPicture,
@@ -84,6 +86,54 @@ describe("a daemon restart that fails", () => {
     });
     expect(await systemctlCalls(systemd.log)).not.toContain("--user restart seatd-web.service");
     expect(buildPicture(installed)).toMatchObject(installedBuild(NEWER));
+  });
+});
+
+describe("the way back a failed restart names", () => {
+  test("carries the flag the rollback needs while a legacy workflow is still running", async () => {
+    const { home, installed, root } = newHome();
+    await Bun.write(`${root}/workflows.sqlite`, "");
+    using workflows = new Database(`${root}/workflows.sqlite`);
+    workflows.run("CREATE TABLE runs (id TEXT PRIMARY KEY, status TEXT NOT NULL)");
+    workflows.run("INSERT INTO runs VALUES ('nightly', 'running')");
+    const { base } = await releaseServer(home, { latest: NEWER });
+    const systemd = await systemdStandIn(home, { runs: installed, failing: "seatd.service" });
+
+    const done = await upgrade({
+      mode: { kind: "latest" },
+      home,
+      installed,
+      base,
+      systemctl: systemd.folder,
+      shouldAbandonLegacyWorkflows: true,
+    });
+
+    expect(done.reply).toMatchObject({
+      error: "RESTART_FAILED",
+      hint: expect.stringContaining(
+        "seatd upgrade --rollback --abandon-legacy-workflows puts the replaced build back",
+      ),
+    });
+  });
+
+  test("is the rollback when no database can be read but both builds open the same schema", async () => {
+    const { home, installed } = newHome();
+    const { base } = await releaseServer(home, { latest: NEWER });
+    const systemd = await systemdStandIn(home, { runs: installed, failing: "seatd.service" });
+
+    const done = await upgrade({
+      mode: { kind: "latest" },
+      home,
+      installed,
+      base,
+      systemctl: systemd.folder,
+      processes: seatdProgram({ holds: `${home}/elsewhere/seatd.db`, isHidden: true }),
+    });
+
+    expect(done.reply).toMatchObject({
+      error: "RESTART_FAILED",
+      hint: expect.stringContaining("seatd upgrade --rollback puts the replaced build back"),
+    });
   });
 });
 

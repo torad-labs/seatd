@@ -188,19 +188,17 @@ test("PipeLineFramer preserves arbitrary non-UTF-8 binary bytes, BOM bytes, and 
   });
   const binaryLine = Uint8Array.of(HIGH_BYTE_A, HIGH_BYTE_B, HIGH_BYTE_C, LINE_FEED);
   const bomLine = Uint8Array.of(BOM_0, BOM_1, BOM_2, LETTER_H, LETTER_I, LINE_FEED);
+  const twoBomLine = Uint8Array.of(BOM_0, BOM_1, BOM_2, ...bomLine);
   const nuls = new Uint8Array(NUL_COUNT);
   framer.push(binaryLine);
   framer.push(bomLine);
+  framer.push(twoBomLine);
   framer.push(nuls);
   framer.close();
 
   expect("base64" in (frames[0] ?? {})).toBe(true);
   expect(frames[1]).toEqual({ kind: "output", descriptor: "stdout", text: "\uFEFFhi\n" });
-  expect("base64" in (frames[2] ?? {})).toBe(true);
-
-  const expected = new Uint8Array(binaryLine.byteLength + bomLine.byteLength + nuls.byteLength);
-  expected.set(binaryLine, 0);
-  expected.set(bomLine, binaryLine.byteLength);
-  expected.set(nuls, binaryLine.byteLength + bomLine.byteLength);
-  expect(reconstruct(frames)).toEqual(expected);
+  expect(frames[2]).toEqual({ kind: "output", descriptor: "stdout", text: "\uFEFF\uFEFFhi\n" });
+  expect("base64" in (frames[3] ?? {})).toBe(true);
+  expect(reconstruct(frames)).toEqual(Uint8Array.of(...binaryLine, ...bomLine, ...twoBomLine, ...nuls));
 });

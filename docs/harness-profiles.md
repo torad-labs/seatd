@@ -117,8 +117,8 @@ directory option, `worktreeFlag` for an option that makes the final directory un
 
 | Field | Meaning |
 | --- | --- |
-| `pin` | Nonempty argv template containing `{session}`; appends a newly generated ID to a fresh start when no argument already selects a session. |
-| `resume` | Nonempty argv template containing `{session}`, replaced by the ID to resume. Omit if the program cannot resume. |
+| `pin` | Nonempty argv template containing `{session}`; adds a newly generated ID to a fresh start, after its options and before any `--`, when no option already selects a session. |
+| `resume` | Nonempty argv template containing `{session}`, replaced by the ID to resume, added after the options and before any `--`. Omit if the program cannot resume. |
 | `continue` | Nonempty argv for resuming without a known ID. Requires `resume` and must not contain `{session}`. Without it, an ID-less, picker-only resume is refused. |
 | `idFlags` | Flags that name a session in the next word or after `=`. |
 | `switches` | Flags that select a session without taking an ID. Existing session-selection arguments are kept on fresh starts and replaced as needed on resume. |

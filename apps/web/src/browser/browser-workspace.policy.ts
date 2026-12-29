@@ -20,6 +20,21 @@ export function workspacePanes(node: WorkspaceNode): readonly WorkspacePane[] {
   return [...workspacePanes(node.first), ...workspacePanes(node.second)];
 }
 
+/** The views a window shows, in the order its pane list numbers them. */
+export function workspacePaneViews<View>(
+  root: WorkspaceNode,
+  views: ReadonlyMap<string, View>,
+): ReadonlyMap<string, View> {
+  const shown = new Map<string, View>();
+  for (const { id } of workspacePanes(root)) {
+    const view = views.get(id);
+    if (view !== undefined) {
+      shown.set(id, view);
+    }
+  }
+  return shown;
+}
+
 export function workspaceWindow(
   workspace: Workspace,
   windowId: string | undefined,

@@ -13,12 +13,7 @@ import { type ReadyBuild, readyKept, unpackRelease } from "../adapters/host-file
 import { latestReleaseUrl, releaseFile } from "../adapters/release-feed/release-feed.adapter.ts";
 import type { Environment } from "../cli/cli-environment.types.ts";
 import { type CliFailure, EXIT_CODE } from "../cli/exit-codes.policy.ts";
-import {
-  type DatabaseNow,
-  type DatabaseRefusal,
-  type DatabaseState,
-  databaseRefusal,
-} from "./database-guard.policy.ts";
+import { type DatabaseNow, type DatabaseRefusal, databaseRefusal } from "./database-guard.policy.ts";
 import {
   archiveOf,
   CHECKSUMS_FILE,
@@ -30,7 +25,7 @@ import {
   tagOfUrl,
 } from "./release-assets.policy.ts";
 import { parseReleaseVersion } from "./release-version.policy.ts";
-import type { Placed, SwapName } from "./swap-journal.policy.ts";
+import type { Placed } from "./swap-journal.policy.ts";
 
 /*
  * Bringing a release's build into an installed folder, or the kept one back, for `seatd upgrade`. Before anything is
@@ -174,7 +169,27 @@ async function trialOf(
   return ok(facts.value);
 }
 
-/** Puts `ready` in place once the database, read now, allows it; what each name was, or why nothing was replaced. */
+/** Why the build may not be put in place over the database as it was read, or undefined when it may. */
+function refusalOver(
+  database: DatabaseNow,
+  build: {
+    readonly version: string;
+    readonly schema: number | undefined;
+    /** The schema the build in place opens. */
+    readonly inPlace: number | undefined;
+    readonly shouldAbandonLegacyWorkflows: boolean;
+  },
+): DatabaseRefusal | undefined {
+  return databaseRefusal({
+    ...build,
+    database: database.state,
+    path: database.path,
+    ...(database.writer !== undefined && { writer: database.writer }),
+    ...(database.activeWorkflows !== undefined && { activeWorkflows: database.activeWorkflows }),
+  });
+}
+
+/** Puts `ready` in place once the database, read now, allows it; what was placed, or why nothing was replaced. */
 async function placeReady(
   install: OwnInstall,
   input: {
@@ -185,19 +200,14 @@ async function placeReady(
     readonly from: string;
     readonly site: ChangeSite;
   },
-): Promise<Result<readonly SwapName[], CliFailure>> {
+): Promise<Result<Placed, CliFailure>> {
   const { site, facts } = input;
-  const database = await site.database();
   const toOpens = facts.schema ?? input.recorded;
-  const refused = databaseRefusal({
+  const refused = refusalOver(await site.database(), {
     version: facts.version,
     schema: toOpens,
     inPlace: DATABASE_SCHEMA,
-    database: database.state,
-    path: database.path,
-    ...(database.writer !== undefined && { writer: database.writer }),
-    ...(database.activeWorkflows !== undefined && { activeWorkflows: database.activeWorkflows }),
-    ...(site.shouldAbandonLegacyWorkflows === true && { shouldAbandonLegacyWorkflows: true }),
+    shouldAbandonLegacyWorkflows: site.shouldAbandonLegacyWorkflows === true,
   });
   if (refused !== undefined) {
     return err(
@@ -223,14 +233,14 @@ async function placeReady(
   if (!placed.ok) {
     return err(fromInstall(placed.error));
   }
-  return placed;
+  return ok({ to: facts.version, platform: facts.platform, opens: toOpens, replaced: placed.value });
 }
 
 /** Fetches, checks and installs `version` in the folder; what was replaced, or why nothing was. */
 async function installRelease(
   install: OwnInstall,
   input: { readonly version: string; readonly from: string; readonly site: ChangeSite },
-): Promise<Result<readonly SwapName[], CliFailure>> {
+): Promise<Result<Placed, CliFailure>> {
   const { version, site } = input;
   const base = baseOf(site.env);
   if (!base.ok) {
@@ -281,7 +291,7 @@ async function restorePrevious(
   if (!facts.ok) {
     return facts;
   }
-  const placed = await placeReady(install, {
+  return await placeReady(install, {
     ready: ready.value,
     facts: facts.value,
     recorded: await recordedSchema(previous),
@@ -289,24 +299,33 @@ async function restorePrevious(
     from: input.from,
     site,
   });
-  if (!placed.ok) {
-    return placed;
-  }
-  return ok({ to: facts.value.version, platform: facts.value.platform, replaced: placed.value });
 }
 
-/** Whether `--rollback` would be let through now: a kept build whose recorded schema the database has not passed. */
-async function canRollBack(folder: string, database: DatabaseState): Promise<boolean> {
-  const previous = previousBuild(folder);
-  if (previous === undefined) {
-    return false;
+/** The command that puts the build just replaced back over the database as it is now, or why it would be refused. */
+async function rollbackAdvice(
+  replaced: {
+    readonly version: string;
+    readonly folder: string;
+    /** The schema the build now in place opens. */
+    readonly inPlace: number | undefined;
+  },
+  database: DatabaseNow,
+): Promise<string> {
+  const refused = refusalOver(database, {
+    version: replaced.version,
+    schema: await recordedSchema(replaced.folder),
+    inPlace: replaced.inPlace,
+    shouldAbandonLegacyWorkflows: true,
+  });
+  if (refused !== undefined) {
+    return `a rollback would be refused now: ${refused.reason}`;
   }
-  const recorded = await recordedSchema(previous);
-  if (database.kind === "absent") {
-    return true;
+  let command = "seatd upgrade --rollback";
+  if (database.activeWorkflows !== undefined) {
+    command = `${command} --abandon-legacy-workflows`;
   }
-  return database.kind === "at" && recorded !== undefined && database.schema <= recorded;
+  return `${command} puts the replaced build back`;
 }
 
 export type { ChangeSite };
-export { canRollBack, fromInstall, installRelease, latestVersion, restorePrevious, upgradeRefusal };
+export { fromInstall, installRelease, latestVersion, restorePrevious, rollbackAdvice, upgradeRefusal };

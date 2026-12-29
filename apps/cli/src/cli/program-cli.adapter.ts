@@ -87,7 +87,7 @@ function workflowHelp(argv: readonly string[], prefix: GlobalTake): GlobalTake |
   } else if (command !== "help") {
     return;
   }
-  const page = takeGlobalOptions(argv, () => undefined);
+  const page = takeGlobalOptions(argv);
   let topic = page.rest;
   if (topic[0] === "help") {
     topic = topic.slice(1);
@@ -192,7 +192,7 @@ async function runProgramCli(
   argv: readonly string[],
   environment: CliEnvironment,
 ): Promise<number | undefined> {
-  const prefix = takeGlobalOptions(argv, () => undefined, { isAtArgvEnd: false, shouldStopAtCommand: true });
+  const prefix = takeGlobalOptions(argv, { isAtArgvEnd: false, shouldStopAtCommand: true });
   if (prefix.failure !== undefined) {
     return;
   }

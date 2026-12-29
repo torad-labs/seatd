@@ -65,17 +65,17 @@ class SignalSubscriber {
     const page = await this.source.deltas({ ...address, after, limit: this.pageLimit });
     this.store.ingestPage(address, page);
     const committed = this.store.cursor(address);
-    let acknowledged = this.store.acknowledged(address);
+    // A fresh store can be behind what the grant acknowledged, and an acknowledgement never moves back.
+    let { acknowledged } = page;
     if (committed > acknowledged) {
-      const reply = await this.source.ack({ ...address, through: committed });
-      this.store.markAcknowledged(address, reply.acknowledged);
-      acknowledged = this.store.acknowledged(address);
+      ({ acknowledged } = await this.source.ack({ ...address, through: committed }));
     }
+    this.store.markAcknowledged(address, Math.min(acknowledged, committed));
     return {
       fetched: page.deltas.length,
       through: committed,
       head: page.head,
-      acknowledged,
+      acknowledged: this.store.acknowledged(address),
       hasGap: page.gap !== undefined,
     };
   }

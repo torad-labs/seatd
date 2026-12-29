@@ -70,6 +70,21 @@ test("a command's output can be read as it is printed, after its turn, and once 
   await Bun.sleep(0);
   expect(await outputOf(world, "cmd-1")).toMatchObject(answered("cmd-1", "one\ntwo\n"));
 
+  // A byte order mark is part of what was printed, as it is printed and once the command is over.
+  const csv = { id: "cmd-2", type: "commandExecution", command: "cat export.csv" };
+  const marked = "\uFEFFa,b\n";
+  notifyFrom(server, "item/started", { item: { ...csv, status: "inProgress" } });
+  notifyFrom(server, "item/commandExecution/outputDelta", {
+    turnId: "turn-1",
+    itemId: "cmd-2",
+    delta: marked,
+  });
+  await Bun.sleep(0);
+  expect(await outputOf(world, "cmd-2")).toMatchObject(answered("cmd-2", marked));
+  notifyFrom(server, "item/completed", { item: { ...csv, status: "completed", aggregatedOutput: marked } });
+  await Bun.sleep(0);
+  expect(await outputOf(world, "cmd-2")).toMatchObject(answered("cmd-2", marked));
+
   notifyFrom(server, "turn/completed", { turn: { id: "turn-1", status: "completed" } });
   await waitUntil(() => resultsOf(world).length === 1, "turn over");
   const task = "thread-1/task-4242";

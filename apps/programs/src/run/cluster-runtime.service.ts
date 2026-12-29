@@ -35,6 +35,7 @@ function endpointSpecFor(row: Lifetime, cap: EndpointCapability, deadlineOverrid
   return {
     run: row.run,
     key: capLaunchKey(row.key, cap.id),
+    capId: cap.id,
     endpoint: endpointWithWorkspace(cap.endpoint, workspace.workspacePath),
     deadline: deadlineOverride ?? row.started + row.plan.objective.timeoutMs,
   };
@@ -51,7 +52,8 @@ async function openEndpointCap(
   }
   const existing = row.capLives?.[cap.id];
   const workspace = resolveCapWorkspace(cap, row.run);
-  if (workspace.isIsolated) {
+  // A pinned module launches from the program root and gets no folder of its own.
+  if (workspace.isIsolated && cap.endpoint.confinement?.provider !== "wasm-v1") {
     ensureDirectory(workspace.workspacePath);
   }
   let acquiredLock = false;
@@ -188,6 +190,7 @@ async function checkerForCapability(
       root: ctx.root,
       broker: ctx.broker,
       endpoint: cap.endpoint,
+      capId: cap.id,
       live: capLive,
       deadline,
       signal: ctx.signal,

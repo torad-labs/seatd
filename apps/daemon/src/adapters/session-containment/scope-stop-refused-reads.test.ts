@@ -137,6 +137,20 @@ describe("on a host that gives only the identity of a setuid program or another 
   });
 });
 
+test("the stop of a scope hangs up on the leader and its hidden helper though it runs a program as root", async () => {
+  const scope = seatScope();
+  const table = createSessionTable();
+  table.put({ pid: PROGRAM, terminal: TERMINAL, isSessionLeader: true, scope });
+  table.put({ pid: HELPER, parent: PROGRAM, isHidden: true });
+  table.put({ pid: ROOTS, parent: PROGRAM, isForeign: true });
+  const { deps, sent } = stopOver(table, "SIGHUP");
+  expect(await scopesOver(deps).stop(scope, PROGRAM)).toBe("stopped");
+  expect(sent).toEqual([
+    [PROGRAM, "SIGHUP"],
+    [HELPER, "SIGHUP"],
+  ]);
+});
+
 /**
  * Signals that end the seat's program by its hangup and its helper by SIGKILL alone. Its other process becomes root's as
  * `turnsAt` is sent to it, is signalled no more, and ends once the helper it waits for has.

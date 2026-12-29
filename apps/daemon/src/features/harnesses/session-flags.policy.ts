@@ -1,3 +1,4 @@
+import { optionsOf, withOptions } from "#kernel/option-args.ts";
 import { err, ok, type Result } from "#kernel/result.ts";
 import { type CommandGrammar, sessionOfGrammar } from "./codex-session.policy.ts";
 import type { FreshStart, HarnessSessions } from "./harness.types.ts";
@@ -121,9 +122,9 @@ const PICKER_ONLY_RESUME = "picker-only resume is not automatable";
 
 /** How a harness resumes: the argv with an id, and the argv without one. */
 interface ResumeTemplates {
-  /** Appended for a resume with an id, `{session}` replaced by it. Undefined: the harness never resumes. */
+  /** Added to the options for a resume with an id, `{session}` replaced by it. Undefined: the harness never resumes. */
   readonly resume: readonly string[] | undefined;
-  /** Appended for a resume with no id. Undefined: such a resume is refused as picker-only. */
+  /** Added to the options for a resume with no id. Undefined: such a resume is refused as picker-only. */
   readonly continueArgs: readonly string[] | undefined;
 }
 
@@ -132,7 +133,7 @@ interface ResumeTemplates {
  * (docs/harness-profiles.md section 3.1).
  */
 interface SessionFlags extends ResumeTemplates {
-  /** Appended on a fresh start whose declared args choose no session, `{session}` a new id. Undefined: never pinned. */
+  /** Added to the options of a fresh start whose declared args choose no session, `{session}` a new id. Undefined: never pinned. */
   readonly pin: readonly string[] | undefined;
   /** The flags that name a session in the next argument, unless that starts with `-`, or after `=`. */
   readonly idFlags: readonly string[];
@@ -171,15 +172,17 @@ function resumeFromTemplates(
  * the operator's choice, so a fresh start pins nothing and runs the id they name, if any. A resume
  * drops them, with their values, before its own argv, since a harness that takes one session choice
  * would refuse two. A value is the argument after an id flag unless that starts with `-`, or what
- * follows its `=`. The declared args are read, never changed.
+ * follows its `=`. What follows a `--` is the program's operands: no choice is read there, none is dropped from
+ * there, and a pin goes before it. The declared args are read, never changed.
  */
 function sessionsFromFlags(flags: SessionFlags): HarnessSessions {
   const declaredSession = (extraArgs: readonly string[]): string | undefined =>
-    declaredSessionIn(extraArgs, flags);
+    declaredSessionIn(optionsOf(extraArgs), flags);
   const argsKeptOnResume = (extraArgs: readonly string[]): readonly string[] => {
+    const options = optionsOf(extraArgs);
     const kept: string[] = [];
     let isValueNext = false;
-    for (const arg of extraArgs) {
+    for (const arg of options) {
       const isValue = isValueNext && !arg.startsWith("-");
       isValueNext = false;
       if (!isValue) {
@@ -190,28 +193,33 @@ function sessionsFromFlags(flags: SessionFlags): HarnessSessions {
         isValueNext = choice === "idNext";
       }
     }
-    return kept;
+    return [...kept, ...extraArgs.slice(options.length)];
   };
   const freshStart = (extraArgs: readonly string[], newSessionId: () => string): FreshStart => {
-    if (extraArgs.some((arg) => sessionChoiceOf(arg, flags) !== undefined)) {
+    if (optionsOf(extraArgs).some((arg) => sessionChoiceOf(arg, flags) !== undefined)) {
       return { extraArgs, runningSessionId: declaredSession(extraArgs) };
     }
     if (flags.pin === undefined) {
       return { extraArgs, runningSessionId: undefined };
     }
     const sessionId = newSessionId();
-    return { extraArgs: [...extraArgs, ...withSession(flags.pin, sessionId)], runningSessionId: sessionId };
+    return {
+      extraArgs: withOptions(extraArgs, withSession(flags.pin, sessionId)),
+      runningSessionId: sessionId,
+    };
   };
   // A switch chooses a session the arguments do not name, so with one among them none is sure. A resume
-  // or a pin this profile appends comes last, with every other session choice dropped before it.
+  // or a pin this profile appends comes last of the options, with every other session choice dropped before it.
   const sessionOfLaunch = (args: readonly string[]): string | undefined => {
     if (flags.grammar !== undefined) {
       return sessionOfGrammar(args, flags.grammar);
     }
-    if (args.some((arg) => sessionChoiceOf(arg, flags) === "switch")) {
+    const options = optionsOf(args);
+    if (options.some((arg) => sessionChoiceOf(arg, flags) === "switch")) {
       return undefined;
     }
-    const named = sessionAtEnd(args, flags.resume) ?? sessionAtEnd(args, flags.pin) ?? declaredSession(args);
+    const named =
+      sessionAtEnd(options, flags.resume) ?? sessionAtEnd(options, flags.pin) ?? declaredSession(options);
     if (named === undefined || isBlank(named)) {
       return undefined;
     }

@@ -5,10 +5,10 @@ import type { AttachedFile } from "./agy-connection.types.ts";
 /*
  * What a Desktop message says, as the text `agy` is given: its text, a plain-text document's text, any other attached
  * file as the path it is kept at, a linked one as its link, and an attachment that is none of these as a note that
- * says so.
+ * says so. Codex is given the same, but for the images it takes as they are (`codex/codex-turn-input.policy.ts`).
  */
 
-/** Keeps a file where `agy` can read it, and answers with its path. */
+/** Keeps a file where the agent can read it, and answers with its path; undefined when it could not be kept. */
 type SaveAttached = (file: AttachedFile) => string | undefined;
 
 const UNNAMED_FILE = "application/octet-stream";
@@ -27,7 +27,7 @@ function placeOf(source: JsonRecord | undefined, mediaType: string, save: SaveAt
   return undefined;
 }
 
-/** An attachment as `agy` is told of it, so neither it nor the person is left guessing. */
+/** An attachment as the agent is told of it, so neither it nor the person is left guessing. */
 function attachedNoteOf(what: string, place: string | undefined): JsonRecord {
   let said = `The user attached ${what}: ${place}`;
   if (place === undefined) {
@@ -78,7 +78,31 @@ function promptBlockOf(entry: JsonRecord, save: SaveAttached): JsonRecord | unde
   return undefined;
 }
 
-/** Desktop's message content as text blocks for `agy`. */
+/** Keeps a message's files with `save`. One that cannot be kept is told to the person; the rest of the message goes. */
+function savingOrWarning(
+  save: (file: AttachedFile) => string,
+  warn: (warning: string) => void,
+): SaveAttached {
+  let number = 0;
+  return (file: AttachedFile): string | undefined => {
+    number += 1;
+    try {
+      return save(file);
+    } catch (error: unknown) {
+      // Neither the file contents nor the private destination path belong in a Desktop warning.
+      let why = "could not be saved";
+      if (error instanceof SyntaxError) {
+        why = "could not be decoded";
+      }
+      warn(
+        `Attachment ${number} ${why}. The other content will go through. Reattach this file or paste its text.`,
+      );
+      return undefined;
+    }
+  };
+}
+
+/** Desktop's message content as text blocks for the agent. */
 function promptBlocksOf(content: JsonValue | undefined, save: SaveAttached): JsonRecord[] {
   if (typeof content === "string") {
     return [{ type: "text", text: content }];
@@ -96,4 +120,5 @@ function promptBlocksOf(content: JsonValue | undefined, save: SaveAttached): Jso
   return blocks;
 }
 
-export { promptBlocksOf };
+export type { SaveAttached };
+export { promptBlocksOf, savingOrWarning };

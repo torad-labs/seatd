@@ -167,9 +167,12 @@ test("ACP session cancels fenced turn without killing seat and refuses launcher 
   expect(cancelled.outcome).toBe("accepted");
   expect(cancelled.input.some((line) => line.includes("session/cancel"))).toBe(true);
 
+  const context = { sessionUpdate: "usage_update", used: 12, size: 100 };
   const afterCancel = await adapter.driver.receive({
     generation: 1,
-    chunk: rpcLine({ id: parsedRequestId(prompted.input[0]), result: { stopReason: "cancelled" } }),
+    chunk:
+      rpcLine({ method: "session/update", params: { sessionId: "sess-acp-2", update: context } }) +
+      rpcLine({ id: parsedRequestId(prompted.input[0]), result: { stopReason: "cancelled" } }),
   });
   expect(findFact(afterCancel.facts, "turn.completed")?.payload).toMatchObject({
     id: "act-acp-2",
@@ -177,4 +180,6 @@ test("ACP session cancels fenced turn without killing seat and refuses launcher 
     detail: "superseded",
   });
   expect(findFact(afterCancel.facts, "application")?.payload.id).toBe("act-acp-2");
+  // The size of the context is no count of what the turn used.
+  expect(receiptOf(findFact(afterCancel.facts, "application")).usage).toBeUndefined();
 });

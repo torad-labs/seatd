@@ -53,6 +53,21 @@ function governed(objective: CheckObjective): boolean {
   return objective.policy !== undefined || objective.routes !== undefined;
 }
 
+/** A policy as every plan pins it, whatever order its author wrote it in. */
+function canonicalPolicy(policy: Policy): Policy {
+  const { rule, role, checkpoint, visible, limit, mode, learning, overrides } = policy;
+  return {
+    rule,
+    role,
+    checkpoint,
+    visible: visible.toSorted(),
+    limit,
+    mode,
+    ...(learning !== undefined && { learning }),
+    ...(overrides && { overrides }),
+  };
+}
+
 function policyFor(source: Source, policy: Policy): Policy {
   const { rule, role, checkpoint, visible, limit, mode } = policy;
   const choice = source.rules.find((controller) => controller.id === rule)?.intent;
@@ -96,16 +111,7 @@ function policyFor(source: Source, policy: Policy): Policy {
     throw new Error("Expected distinct visible state keys");
   }
   validateOverrides(policy);
-  return {
-    rule,
-    role,
-    checkpoint,
-    visible: visible.toSorted(),
-    limit,
-    mode,
-    ...(policy.learning !== undefined && { learning: policy.learning }),
-    ...(policy.overrides && { overrides: policy.overrides }),
-  };
+  return canonicalPolicy(policy);
 }
 
 function compatible(left: Effect, right: Effect): boolean {
@@ -159,7 +165,32 @@ function validateRoute(goal: CheckObjective, route: Route): void {
   }
 }
 
-function pinRoute(goal: CheckObjective, route: Route): Route {
+function canonicalRoute({ action, redirect, intercept, forbid, refusal }: Route): Route {
+  const target = redirect ?? intercept;
+  return {
+    action,
+    ...(target !== undefined && { redirect: target }),
+    ...(forbid === true && { forbid }),
+    ...(refusal !== undefined && { refusal }),
+  };
+}
+
+/** Routes as every plan pins them, whatever order and form their author wrote them in. */
+function canonicalRoutes(routes: readonly Route[]): Route[] {
+  return routes.map(canonicalRoute).toSorted((a, b) => {
+    const left = JSON.stringify(a);
+    const right = JSON.stringify(b);
+    if (left === right) {
+      return 0;
+    }
+    if (left < right) {
+      return -1;
+    }
+    return 1;
+  });
+}
+
+function checkRoute(goal: CheckObjective, route: Route): void {
   validateRoute(goal, route);
   const { action, refusal, forbid } = route;
   if (forbid && goal.duties?.some((duty) => duty.action === action)) {
@@ -169,17 +200,15 @@ function pinRoute(goal: CheckObjective, route: Route): Route {
   if (refusal !== undefined && (!named(refusal) || forbid !== true)) {
     throw new Error(`${action}: refusal requires a named event and forbid`);
   }
-  const reply = refusal !== undefined && { refusal };
   if (redirect === undefined) {
     if (forbid !== true) {
       throw new Error("Expected a redirect or prohibition");
     }
-    return { action, forbid, ...reply };
+    return;
   }
   if (!compatible(redirectable(goal, action), redirectable(goal, redirect))) {
     throw new Error("Incompatible redirect input or outcomes");
   }
-  return { action, redirect, ...(forbid === true && { forbid: true as const }), ...reply };
 }
 
 /** Follow the full chain even behind a veto so a dormant cycle cannot be admitted. */
@@ -267,23 +296,16 @@ function routesFor(goal: CheckObjective, routes: readonly Route[]): Route[] {
   if (!Array.isArray(routes) || routes.length > maximum || !json(routes, new Set())) {
     throw new Error("Expected bounded action routes");
   }
-  const pinned = routes.map((route: Route) => pinRoute(goal, route));
+  for (const route of routes) {
+    checkRoute(goal, route);
+  }
+  const pinned = canonicalRoutes(routes);
   for (const { action } of pinned) {
     const objective = { ...goal, routes: pinned };
     routeAction(objective, action);
     refusalFor(objective, action);
   }
-  return pinned.toSorted((a, b) => {
-    const left = JSON.stringify(a);
-    const right = JSON.stringify(b);
-    if (left === right) {
-      return 0;
-    }
-    if (left < right) {
-      return -1;
-    }
-    return 1;
-  });
+  return pinned;
 }
 
 /** Redirect targets are binding aliases, not additional events or author-selectable effects. */
@@ -296,4 +318,13 @@ function authorContract(contract: Contract, routes: readonly Route[]): Contract 
   return { ...contract, effects: Object.fromEntries(entries) };
 }
 
-export { authorContract, governed, policyFor, refusalFor, routeAction, routesFor };
+export {
+  authorContract,
+  canonicalPolicy,
+  canonicalRoutes,
+  governed,
+  policyFor,
+  refusalFor,
+  routeAction,
+  routesFor,
+};

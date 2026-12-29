@@ -72,12 +72,17 @@ async function findExistingClaudeScratchDirs(homeDir: string): Promise<readonly 
   return classified.filter((entry) => entry.kind === "directory").map((entry) => entry.realPath);
 }
 
-async function findExistingTmpReadablePaths(input: ReviewAuditInput): Promise<readonly string[]> {
+async function findExistingTmpReadablePaths(
+  input: ReviewAuditInput,
+  allowedRoots: readonly ResolvedSealedPath[],
+): Promise<readonly string[]> {
   const rawPaths = [input.triesPath, input.logsPath, input.dataPath, input.historyPath]
     .map((entry) => entry.trim())
     .filter((entry) => entry.startsWith("/tmp/"));
   const classified = await Promise.all(rawPaths.map((entry) => classifyPath(entry)));
-  return classified.filter((entry) => entry.kind !== "missing").map((entry) => entry.realPath);
+  return [...allowedRoots, ...classified]
+    .filter((entry) => entry.kind !== "missing")
+    .map((entry) => entry.realPath);
 }
 
 function detectSandboxBackend():

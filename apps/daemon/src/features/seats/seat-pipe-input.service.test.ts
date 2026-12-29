@@ -291,3 +291,24 @@ test("a word that a line already settled went unwritten is never handed the next
   expect(await acknowledge(world, again.id)).toEqual({ ok: true, value: undefined });
   expect(await next).toEqual({ kind: "written" });
 });
+
+test("an ended process's asks and target are let go, and a late end of the one before it takes nothing", async () => {
+  const world = lanes();
+  const asking = world.inputs.take(seat, { token: TOKEN, written: undefined, childId: "first" });
+  expect(world.inputs.isStarting(seat)).toBe(false);
+  expect(world.inputs.target(seat)).toMatchObject({ childId: "first" });
+
+  world.inputs.onSeatEnded(seat, TOKEN);
+  expect(await asking).toEqual({ ok: true, value: undefined });
+  expect(world.inputs.isStarting(seat)).toBe(true);
+  expect(world.inputs.isLauncherPresent(seat)).toBe(false);
+  expect(world.inputs.target(seat)).toBeUndefined();
+
+  world.replace(NEXT_TOKEN);
+  const next = world.inputs.take(seat, { token: NEXT_TOKEN, written: undefined, childId: "second" });
+  world.inputs.onSeatEnded(seat, TOKEN);
+  expect(world.inputs.isLauncherPresent(seat)).toBe(true);
+  expect(world.inputs.target(seat)).toMatchObject({ childId: "second" });
+  world.inputs.onSeatEnded(seat, NEXT_TOKEN);
+  expect(await next).toEqual({ ok: true, value: undefined });
+});

@@ -1,3 +1,4 @@
+import { EMPTY_USAGE } from "../acp/acp-control.policy.ts";
 import { controlError, controlOk } from "../acp/acp-control-frames.policy.ts";
 import { recordsOfJsonl } from "../acp/acp-handoff.policy.ts";
 import { stringField } from "../acp/acp-json.policy.ts";
@@ -78,6 +79,8 @@ async function rewindCodexConversation(state: CodexState, { requestId, request }
   state.resumeThreadId = undefined;
   state.isThreadLeft = true;
   state.pendingHandoff = undefined;
+  state.lastUsage = EMPTY_USAGE;
+  state.preCompactionTokens = undefined;
   // Opened now, so that no later start finds the thread that still holds what was taken back.
   await ensureLiveCodex(state);
   state.deps.writeLine(controlOk(requestId, { rewound: true }));

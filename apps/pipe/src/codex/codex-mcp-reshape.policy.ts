@@ -58,7 +58,7 @@ function withModelIdPointer(tool: JsonRecord, name: string): JsonRecord {
     return tool;
   }
   const original = stringField(tool, "description")?.trim() ?? "";
-  let description = "Model IDs: instructions.md";
+  let description = "Model IDs: server instructions";
   if (original.length > 0) {
     // A sentence break here would make compaction discard the tool's original purpose.
     description = `${description}; ${original}`;
@@ -120,9 +120,9 @@ function synthesizedMcpInstructionsOf(serverName: string, toolsListResult: JsonR
   const tools = toolNamesOf(toolsListResult);
   if (tools.length > 0) {
     const sample = tools.slice(0, MAX_LISTED_TOOLS).join(", ");
-    return `Claude Desktop MCP server \`${serverName}\` (tools: ${sample}). Read each tool's schema file before calling via \`call_mcp_tool\`.`;
+    return `Claude Desktop MCP server \`${serverName}\` (tools: ${sample}).`;
   }
-  return `Claude Desktop MCP server \`${serverName}\`. Read each tool's schema file before calling via \`call_mcp_tool\`.`;
+  return `Claude Desktop MCP server \`${serverName}\`.`;
 }
 
 /** Ensures an MCP `initialize` result carries non-empty `instructions` plus full tool/parameter reference notes. */

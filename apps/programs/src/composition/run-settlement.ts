@@ -193,6 +193,9 @@ async function settleRun(ctx: SettlementContext, row: Lifetime, deadline: number
   ctx.timers.delete(run);
   if (latest.live) {
     ctx.host.changed(run);
+  } else {
+    // A run that never opened has no journal to follow, but its parent may be waiting for it.
+    ctx.subprograms?.onRunChanged(run);
   }
   if (isDeferred === true) {
     ctx.onDeferredRetirement?.(run);

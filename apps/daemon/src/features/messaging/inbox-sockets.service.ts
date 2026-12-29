@@ -6,7 +6,12 @@ import type { InboxFolder } from "./inbox-folder.port.ts";
 import type { InboxListener, RunningInboxListener } from "./inbox-listener.port.ts";
 import { discoverOpenSeats, restoreWaiting, settleEndedRuns } from "./inbox-recovery.service.ts";
 import type { InboxSeat, InboxSeats } from "./inbox-seats.port.ts";
-import { clearStaleSocket, linkAliases, prepareInboxFolder } from "./inbox-socket-folder.service.ts";
+import {
+  clearStaleSocket,
+  linkAliases,
+  prepareInboxFolder,
+  unlinkAliases,
+} from "./inbox-socket-folder.service.ts";
 import { createPipeQueue } from "./pipe-queue.service.ts";
 import type { PipeSession } from "./pipe-session.port.ts";
 import type { TurnEntry } from "./turn-entry.port.ts";
@@ -191,6 +196,13 @@ async function reconcile(deps: InboxSocketsDeps, state: SocketsState): Promise<v
   }
   if (!(state.isPrepared || prepareInboxFolder(deps, state))) {
     return;
+  }
+  // A name may have moved from one running seat to another, so every name given up is unlinked before any is linked.
+  for (const seat of listed) {
+    const live = state.sockets.get(seat.key);
+    if (live !== undefined) {
+      unlinkAliases(deps, seat, live);
+    }
   }
   await Promise.all(
     listed

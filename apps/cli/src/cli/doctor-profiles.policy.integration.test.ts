@@ -55,6 +55,24 @@ function shippedNames(): readonly Readonly<Record<string, string>>[] {
   });
 }
 
+test("doctor takes a patch of part of an executable exactly where the daemon does", () => {
+  const partial = { provider: "openclaw", executable: { basename: "my-openclaw" } };
+  const again = { executable: { basename: "my-openclaw" }, wakeText: "go" };
+  for (const [entries, isTaken] of [
+    [[partial], true],
+    [[partial, again], true],
+    [[{ provider: "openclaw", executable: { basename: "" } }], false],
+    [[{ provider: "claude", executable: { basename: "my-claude" } }], false],
+    [[{ provider: "goose", executable: { basename: "goose" } }], false],
+  ] as const) {
+    const text = JSON.stringify(entries);
+    expect(parseConfiguredProfiles(text).ok, text).toBe(isTaken);
+    expect(judgeProfiles({ env: {}, file: { path: "/root/harness-profiles.json", text } }).ok, text).toBe(
+      isTaken,
+    );
+  }
+});
+
 test("the pipe applies a check override only to an entry that the daemon accepts, never to a nameless one", () => {
   const override = { pipeHarnessMap: { harnesses: { antigravity: { check: { bounds: { givenMs: 1 } } } } } };
   const text = JSON.stringify([override]);

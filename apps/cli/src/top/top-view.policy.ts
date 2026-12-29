@@ -4,7 +4,7 @@ import {
   seatGroupsOf,
   sortedSeats,
 } from "../roster/roster-groups.policy.ts";
-import { fieldLines, panel, tableLines } from "../style/blocks.policy.ts";
+import { fieldLines, markLine, panel, tableLines } from "../style/blocks.policy.ts";
 import { glyphsOf } from "../style/glyphs.policy.ts";
 import type { Look } from "../style/look.policy.ts";
 import { toned } from "../style/paint.policy.ts";
@@ -164,7 +164,12 @@ function bodyRows(view: TopView, room: number): Block {
     if (view.status?.seat !== mode.seat) {
       return [[toned("dim", `reading the status of ${mode.seat}…`)]];
     }
-    return statusBlock(view.status, view.look).slice(0, room);
+    const { read } = view.status;
+    if (!read.ok) {
+      const text = [`the status of ${mode.seat} cannot be read: ${read.error.reason}`];
+      return [markLine({ look: view.look, isDone: false, text })];
+    }
+    return statusBlock(read.value, view.look).slice(0, room);
   }
   return seatRows(view, room);
 }

@@ -72,9 +72,8 @@ function fileChangeCardOf(id: string, entry: JsonRecord): JsonRecord {
   const [first] = arrayField(entry, "changes").filter(isJsonRecord);
   const filePath = stringField(first, "path") ?? "file";
   const diff = stringField(first, "diff") ?? "";
-  const changeKind = stringField(first, "kind") ?? "update";
   let name = "edit_file";
-  if (changeKind === "add" || changeKind === "create") {
+  if (stringField(recordField(first, "kind"), "type") === "add") {
     name = "write_file";
   }
   return {

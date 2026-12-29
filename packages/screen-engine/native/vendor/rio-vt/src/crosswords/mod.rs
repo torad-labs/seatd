@@ -4011,10 +4011,11 @@ impl<U: EventListener> Handler for Crosswords<U> {
         match intermediate {
             None => {
                 trace!("Reporting primary device attributes");
-                // 62: VT220, 4: sixel, 6: selective erase, 22: ANSI
+                // 62: VT220, 6: selective erase, 22: ANSI
                 // color, 52: clipboard access via OSC 52 (probed by
                 // tcell and others before enabling clipboard writes).
-                let text = String::from("\x1b[?62;4;6;22;52c");
+                // seatd patch: no 4 (sixel); see PATCHES.md.
+                let text = String::from("\x1b[?62;6;22;52c");
                 self.event_proxy
                     .send_event(RioEvent::PtyWrite(self.route_id, text), self.window_id);
             }
@@ -4579,104 +4580,10 @@ impl<U: EventListener> Handler for Crosswords<U> {
     }
 
     #[inline]
-    fn graphics_attribute(&mut self, pi: u16, pa: u16) {
-        // From Xterm documentation:
-        //
-        // CSI ? Pi ; Pa ; Pv S
-        //
-        // Pi = 1 -> item is number of color registers.
-        // Pi = 2 -> item is Sixel graphics geometry (in pixels).
-        // Pi = 3 -> item is ReGIS graphics geometry (in pixels).
-        //
-        // Pa = 1 -> read attribute.
-        // Pa = 2 -> reset to default.
-        // Pa = 3 -> set to value in Pv.
-        // Pa = 4 -> read the maximum allowed value.
-        //
-        // Pv is ignored by xterm except when setting (Pa == 3).
-        // Pv = n <- A single integer is used for color registers.
-        // Pv = width ; height <- Two integers for graphics geometry.
-        //
-        // xterm replies with a control sequence of the same form:
-        //
-        // CSI ? Pi ; Ps ; Pv S
-        //
-        // where Ps is the status:
-        // Ps = 0 <- success.
-        // Ps = 1 <- error in Pi.
-        // Ps = 2 <- error in Pa.
-        // Ps = 3 <- failure.
-        //
-        // On success, Pv represents the value read or set.
-
-        fn generate_response(pi: u16, ps: u16, pv: &[usize]) -> String {
-            use std::fmt::Write;
-            let mut text = format!("\x1b[?{pi};{ps}");
-            for item in pv {
-                let _ = write!(&mut text, ";{item}");
-            }
-            text.push('S');
-            text
-        }
-
-        let (ps, pv) = match pi {
-            1 => {
-                match pa {
-                    1 => (0, &[sixel::MAX_COLOR_REGISTERS][..]), // current value is always the
-                    // maximum
-                    2 => (3, &[][..]), // Report unsupported
-                    3 => (3, &[][..]), // Report unsupported
-                    4 => (0, &[sixel::MAX_COLOR_REGISTERS][..]),
-                    _ => (2, &[][..]), // Report error in Pa
-                }
-            }
-
-            2 => {
-                match pa {
-                    1 => {
-                        self.event_proxy.send_event(
-                            RioEvent::TextAreaSizeRequest(
-                                self.route_id,
-                                Arc::new(move |window_size| {
-                                    let width = window_size.width;
-                                    let height = window_size.height;
-                                    let graphic_dimensions = [
-                                        std::cmp::min(
-                                            width as usize,
-                                            MAX_GRAPHIC_DIMENSIONS[0],
-                                        ),
-                                        std::cmp::min(
-                                            height as usize,
-                                            MAX_GRAPHIC_DIMENSIONS[1],
-                                        ),
-                                    ];
-
-                                    let (ps, pv) = (0, &graphic_dimensions[..]);
-                                    generate_response(pi, ps, pv)
-                                }),
-                            ),
-                            self.window_id,
-                        );
-                        return;
-                    }
-                    2 => (3, &[][..]), // Report unsupported
-                    3 => (3, &[][..]), // Report unsupported
-                    4 => (0, &MAX_GRAPHIC_DIMENSIONS[..]),
-                    _ => (2, &[][..]), // Report error in Pa
-                }
-            }
-
-            3 => {
-                (1, &[][..]) // Report error in Pi (ReGIS unknown)
-            }
-
-            _ => {
-                (1, &[][..]) // Report error in Pi
-            }
-        };
-
+    fn graphics_attribute(&mut self, pi: u16, _pa: u16) {
+        // seatd patch: no graphics item exists here, so each is an error in Pi (status 1); see PATCHES.md.
         self.event_proxy.send_event(
-            RioEvent::PtyWrite(self.route_id, generate_response(pi, ps, pv)),
+            RioEvent::PtyWrite(self.route_id, format!("\x1b[?{pi};1S")),
             self.window_id,
         );
     }

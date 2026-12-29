@@ -80,10 +80,20 @@ async function clearStaleSocket(
   return true;
 }
 
+/** Unlinks the names the seat is no longer called by. */
+function unlinkAliases(deps: FolderOpsDeps, seat: InboxSeat, socket: TrackedSocket): void {
+  for (const alias of [...socket.aliases]) {
+    if (!seat.names.includes(alias)) {
+      deps.folder.remove(alias);
+      socket.aliases.delete(alias);
+    }
+  }
+}
+
+/** Links the names the seat is called by besides its key. */
 function linkAliases(deps: FolderOpsDeps, seat: InboxSeat, socket: TrackedSocket): void {
-  const wanted = seat.names.filter((name) => name !== seat.key);
-  for (const alias of wanted) {
-    if (!socket.aliases.has(alias)) {
+  for (const alias of seat.names) {
+    if (alias !== seat.key && !socket.aliases.has(alias)) {
       const linked = deps.folder.link(alias, seat.key);
       if (linked.ok) {
         socket.aliases.add(alias);
@@ -92,12 +102,6 @@ function linkAliases(deps: FolderOpsDeps, seat: InboxSeat, socket: TrackedSocket
       }
     }
   }
-  for (const alias of [...socket.aliases]) {
-    if (!wanted.includes(alias)) {
-      deps.folder.remove(alias);
-      socket.aliases.delete(alias);
-    }
-  }
 }
 
-export { clearStaleSocket, linkAliases, prepareInboxFolder };
+export { clearStaleSocket, linkAliases, prepareInboxFolder, unlinkAliases };

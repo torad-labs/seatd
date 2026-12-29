@@ -8,6 +8,7 @@ import {
   isAlive,
   kindOf,
   launchesOf,
+  NEW_PIN,
   newestOf,
   runningAdHoc,
   storedBy,
@@ -111,6 +112,30 @@ test("a never-started seat resumes the declared id or gets exactly one continuat
     expect(storedBy(world, seat)?.harnessSessionId, seat).toBe(session);
   }
 });
+
+test("a pin and a resume go before the -- in front of a declared prompt", async () => {
+  const world = createMemoryFeatures();
+  const prompt = ["--", "fix the bug"];
+  for (const [seat, provider, sessionArgs] of [
+    ["claude-a", "claude", [...CHOICE, "--resume", "recorded"]],
+    ["codex-a", "codex", ["resume", "recorded"]],
+  ] as const) {
+    world.declarations.declare({
+      seat,
+      provider,
+      workDir: "/x",
+      extraArgs: prompt,
+      harnessSessionId: "recorded",
+    });
+    expect((await world.drive(world.declarations.resume({ seat }))).ok, seat).toBe(true);
+    expect(argsOf(world, seat), seat).toEqual([[...sessionArgs, ...prompt]]);
+  }
+
+  world.declarations.declare({ seat: "fresh", provider: "claude", workDir: "/x", extraArgs: prompt });
+  expect((await world.drive(world.declarations.start({ seat: "fresh" }))).ok).toBe(true);
+  expect(argsOf(world, "fresh")).toEqual([[...CHOICE, "--session-id", NEW_PIN, ...prompt]]);
+});
+
 test("a declared session flag with an empty value is refused at resume rather than continuing the folder's newest", async () => {
   const world = createMemoryFeatures();
   world.declarations.declare({

@@ -20,6 +20,7 @@ import {
   REVIEW_FINDING_JSON_SCHEMA,
   validateReviewFinding,
 } from "./review.ts";
+import { parseReviewCliArgs } from "./review-cli.policy.ts";
 import {
   buildClaudeReviewArgv,
   buildConfinedReviewCommand,
@@ -278,4 +279,37 @@ test("review-worker CLI refuses rental hosts with ReviewSkipped", async () => {
   } finally {
     removeScratchFolder(folder);
   }
+});
+
+test("a finding is refused for a placeholder or a sealed path, never for a sealed path's sibling", () => {
+  const finding = {
+    evidence: "7 of 9 tries failed",
+    cause: "parser",
+    strongestOtherCause: "grader",
+    proposedChange: "no_change",
+    predictedResult: "holds",
+  };
+  const sealedPaths = ["/runs/test/"];
+  for (const [evidence, expected] of [
+    ["...", { isOk: false, reason: "invalid-finding" }],
+    ["see /runs/test-dev/log line 4 and /runs/test.jsonl", { isOk: true }],
+    ["see /runs/test-dev/log, then /runs/test/a.jsonl", { isOk: false, reason: "sealed-path-leak" }],
+    ["the split is in /runs/test.", { isOk: false, reason: "sealed-path-leak" }],
+  ] as const) {
+    expect(validateReviewFinding({ ...finding, evidence }, { sealedPaths }), evidence).toMatchObject(
+      expected,
+    );
+  }
+});
+
+test("a turn or time limit that is not a number above zero is named and refused", () => {
+  for (const option of ["--timeout-ms", "--max-turns"]) {
+    for (const value of ["10m", "", "0", "-5"]) {
+      expect(() => parseReviewCliArgs([option, value])).toThrow(
+        `Expected a number above zero after ${option}, not '${value}'`,
+      );
+    }
+  }
+  const { config } = parseReviewCliArgs(["--timeout-ms", String(REVIEW_TIMEOUT_MS)]);
+  expect(config.timeoutMs).toBe(REVIEW_TIMEOUT_MS);
 });

@@ -18,10 +18,14 @@ interface SwapName {
   readonly target?: string | undefined;
 }
 
-/** What a swap put in place: the build's version, the archive platform it is of where it says, and what it replaced. */
+/**
+ * What a swap put in place: the build's version, the archive platform it is of and the schema it opens where it says,
+ * and what it replaced.
+ */
 interface Placed {
   readonly to: string;
   readonly platform: string | undefined;
+  readonly opens: number | undefined;
   readonly replaced: readonly SwapName[];
 }
 

@@ -1305,7 +1305,7 @@ const objective = {
   endpoint: confinedEndpoint({ id: &quot;copy&quot;, bytes, cleanupMs: 2000 }),
 };
 </code></pre>
-<p>Use exactly those three objective fields. There are no additional actions or settlement duties. An enclosing parent can request this objective at an extension port and check the returned artifact itself. Use the scoped managed service, not a local outbox.</p>
+<p>Use exactly those three objective fields. There are no additional actions or settlement duties. In a program with several capabilities, declare the endpoint as a <code>transform-wasm</code> capability and request its <code>transform</code> action. Each such capability transforms the run's subject once, and a finished transform is the first outcome its effect declares. An enclosing parent can request this objective at an extension port and check the returned artifact itself. Use the scoped managed service, not a local outbox.</p>
 <p>This identity transform illustrates the interface in WebAssembly text format. Supply its <strong>binary</strong>, not this text, to the endpoint:</p>
 <pre><code class="language-wat">(module
   (import &quot;seatd&quot; &quot;memory&quot; (memory 1 1))
@@ -1327,7 +1327,7 @@ const objective = {
 </tbody>
 </table>
 <p>If linking fails, inspect generated imports and exports, including compiler-added memory exports or runtime initialization. If output fails, check the returned byte count and UTF-8 encoding. A changed binary needs a newly pinned objective and plan.</p>
-<p>Use authenticated <code>show</code> for the artifact ID, content and digest, or <code>links</code> on the parent after a child returns. Cancellation fences writes before retirement. Recovery can recover a committed artifact after a lost reply; an interrupted claim without a committed artifact is quarantined rather than transformed a second time. See the <a href="https://github.com/torad-labs/seatd/blob/main/apps/programs/e2e/confined.e2e.test.ts">confined module examples</a> and <a href="https://github.com/torad-labs/seatd/blob/main/apps/programs/e2e/confined-return.e2e.test.ts">child artifact return</a>.</p>
+<p>Use authenticated <code>show</code> for the artifact ID, content and digest, or <code>links</code> on the parent after a child returns. When several capabilities have returned one, <code>show</code> gives the last as <code>artifact</code> and all of them as <code>artifacts</code>. Cancellation fences writes before retirement. Recovery can recover a committed artifact after a lost reply; an interrupted claim without a committed artifact is quarantined rather than transformed a second time. See the <a href="https://github.com/torad-labs/seatd/blob/main/apps/programs/e2e/confined.e2e.test.ts">confined module examples</a> and <a href="https://github.com/torad-labs/seatd/blob/main/apps/programs/e2e/confined-return.e2e.test.ts">child artifact return</a>.</p>
 <hr />
 <p><a href="#Observers">Observers and choices</a> · <a href="#Programming">Overview</a> · <a href="#Operations">Operations</a></p>
 </article>

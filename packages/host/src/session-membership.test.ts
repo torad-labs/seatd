@@ -23,6 +23,9 @@ const NESTED_LEADER = 22;
 const NESTED_CHILD = 23;
 /** What was started on the terminal in place of a starter that died, as a daemon run again in its shell. */
 const STARTERS_SUCCESSOR = 24;
+/** A program the seat runs as root, and what that started. */
+const ROOTS_CHILD = 25;
+const BELOW_ROOTS = 26;
 const NOT_PLACED = 31;
 const CARRIER = 40;
 const CARRIER_CHILD = 41;
@@ -143,6 +146,27 @@ describe("a sweep of the user's processes", () => {
     table.put({ pid: TREE_CHILD, parent: LEADER });
     const swept = sweep({ facts: table.facts }, { id: SCOPE, leader: LEADER, budget: ROOMY });
     expect(swept).toEqual({ kind: "known", value: [] });
+  });
+
+  test("keeps the leader and what it can reach round a process that hides its children, and nothing of another's", () => {
+    const table = seatTable();
+    table.put({ pid: ROOTS_CHILD, parent: LEADER, isForeign: true });
+    table.put({ pid: BELOW_ROOTS, parent: ROOTS_CHILD, isHidden: true });
+    table.put({ pid: TREE_CHILD, parent: LEADER, isHidden: true });
+    table.put({ pid: BELOW, parent: TREE_CHILD, isHidden: true });
+    table.put({ pid: ELSEWHERE, isHidden: true });
+    const found = { kind: "known", value: [LEADER, BELOW, TREE_CHILD, ROOTS_CHILD] } as const;
+    expect(sweep({ facts: table.facts }, { id: SCOPE, leader: LEADER, budget: ROOMY })).toEqual(found);
+    expect(sweep({ facts: table.facts }, { id: SCOPE, budget: ROOMY })).toEqual(found);
+    expect(createSessionMembership({ facts: table.facts }).members(KEY, ROOMY).kind).toBe("unreadable");
+  });
+
+  test("takes as much of a tree past its budget as the budget allows", () => {
+    const table = seatTable();
+    table.put({ pid: BELOW, parent: LEADER, isHidden: true });
+    table.put({ pid: BELOW_BELOW, parent: BELOW, isHidden: true });
+    const swept = sweep({ facts: table.facts }, { id: SCOPE, leader: LEADER, budget: { processes: 2 } });
+    expect(swept).toEqual({ kind: "known", value: [LEADER, BELOW] });
   });
 
   test("is unreadable when the user's processes cannot be listed", () => {

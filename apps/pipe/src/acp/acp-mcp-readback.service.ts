@@ -56,12 +56,18 @@ async function readMcpStatus(deps: AcpSessionDeps, view: McpView): Promise<McpSt
   return { rows, catalog: catalog ?? [] };
 }
 
-/** Extends `settledAt` for a server being reconnected while keeping `since` so an earlier listing still counts. */
+/**
+ * Extends `settledAt` for a server being reconnected while keeping `since` so an earlier listing still counts. A watch
+ * that waits for a native restart is left to it: the restart settles that very watch (`reconnectNative`).
+ */
 function rearmServerWatch(watches: Map<string, McpWatch>, serverName: string, at: number): void {
   const fresh = unwaitedWatchOf(at);
   const existing = watches.get(serverName);
   if (existing === undefined) {
     watches.set(serverName, fresh);
+    return;
+  }
+  if (existing.isNativeReconnect === true && existing.settledAt === Number.POSITIVE_INFINITY) {
     return;
   }
   watches.set(serverName, {

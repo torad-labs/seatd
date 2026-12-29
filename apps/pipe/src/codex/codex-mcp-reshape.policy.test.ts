@@ -8,6 +8,9 @@ import { withDesktopToolSchemas, withMcpServerInstructions } from "./codex-mcp-r
  * `scope` required on `update_plan`, and server instructions that name the tools when Desktop gave none.
  */
 
+/** A file and a tool `agy` has and Codex does not. */
+const NOT_CODEX = /instructions\.md|schema file|call_mcp_tool/u;
+
 function updatePlanManifest(): JsonRecord {
   return {
     tools: [
@@ -81,6 +84,10 @@ test("only missing instructions use a built-in guide or synthesized tool list", 
   );
   expect(custom.instructions).toContain("custom_desktop_tool");
   expect(custom.instructions).toContain("ping");
+  for (const name of ["ccd_session", "ccd_session_mgmt", "custom_desktop_tool"]) {
+    const { instructions } = withMcpServerInstructions(name, {}, none);
+    expect(instructions, name).not.toMatch(NOT_CODEX);
+  }
 
   const preserved = withMcpServerInstructions(
     "ccd_turn",

@@ -158,11 +158,11 @@ async function replaceBuild(input: {
     if (input.target === undefined) {
       return await restorePrevious(install, { from: CLI_VERSION, site });
     }
-    const replaced = await installRelease(install, { version: input.target, from: CLI_VERSION, site });
-    if (!replaced.ok) {
-      return replaced;
+    const placed = await installRelease(install, { version: input.target, from: CLI_VERSION, site });
+    if (!placed.ok) {
+      return placed;
     }
-    return ok({ to: input.target, platform, replaced: replaced.value });
+    return ok({ ...placed.value, platform });
   } finally {
     // A swap cut off part way keeps its folder for the next run, which its journal names; any other is removed.
     if (!(await Bun.file(`${install.folder}/${JOURNAL_FILE}`).exists())) {
@@ -237,7 +237,8 @@ async function changeLocked(
       report,
       systemctlFolders: context.host?.systemctlFolders,
       systemdBooted: context.host?.systemdBooted,
-      database: async () => (await databases.read()).state,
+      opens: changed.value.opens,
+      database: () => databases.read(),
     },
   );
 }

@@ -8,7 +8,7 @@ import { createWakeupWatchPort } from "../../acp/acp-wakeup-watch.adapter.ts";
 import type { AgyConnection, AttachedFile } from "../../acp/agy-connection.types.ts";
 import type { AgyState } from "../../adapters/agy-state/agy-state.adapter.ts";
 import { listenForHooks } from "../../adapters/host-files/agy-hook-socket.adapter.ts";
-import { writePrivateFileSync } from "../../adapters/host-files/replace-file.adapter.ts";
+import { saveAttachedSync } from "../../adapters/host-files/attached-files.adapter.ts";
 import { hostBootId, hostPidDomain, hostProcesses } from "../../composition/platform.ts";
 import { type AgyLink, linkAgy } from "./agy-connection.service.ts";
 import { killedReasonOf } from "./agy-ended-early.policy.ts";
@@ -24,8 +24,6 @@ import { type AgyProcess, startAgyProcess } from "./agy-process.adapter.ts";
 
 const WORDS_LIMIT = 4096;
 const PATH_VARIABLE = "PATH";
-/** The first word of a media type's kind, as in `application/pdf` or `image/svg+xml`: all of it a path may take. */
-const MEDIA_KIND = /^[a-z]+\/(?<kind>[a-z0-9]+)/u;
 
 interface AgyConnectionOptions {
   readonly binary: string;
@@ -40,13 +38,6 @@ interface AgyConnectionOptions {
   readonly children: AgyChildren;
   readonly agy: AgyState;
   log(line: string): void;
-}
-
-function saveAttached(dir: string, { mediaType, base64 }: AttachedFile): string {
-  const kind = MEDIA_KIND.exec(mediaType)?.groups?.kind ?? "bin";
-  const path = `${dir}/${crypto.randomUUID()}.${kind}`;
-  writePrivateFileSync(path, Uint8Array.fromBase64(base64));
-  return path;
 }
 
 async function marksHeldOf(agy: AgyState, conversation: string): Promise<readonly string[]> {
@@ -122,7 +113,7 @@ function createAgyConnection(options: AgyConnectionOptions): AgyConnection {
     watch: (agySessionId: string, onStep: (step: WakeupTranscriptStep) => void) =>
       transcripts.watch({ agySessionId, onStep }),
     marksHeld: (conversation: string) => marksHeldOf(agy, conversation),
-    saveAttached: (file: AttachedFile): string => saveAttached(attached, file),
+    saveAttached: (file: AttachedFile): string => saveAttachedSync(attached, file),
   });
   const hooks = hearHooks(witness.dir, link);
   return {

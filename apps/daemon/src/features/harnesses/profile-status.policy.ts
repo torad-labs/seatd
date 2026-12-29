@@ -54,11 +54,13 @@ export function readStatus(raw: unknown): Result<NonNullable<HarnessProfile["sta
   if (typeof idleAfterMs !== "number" || !Number.isSafeInteger(idleAfterMs) || idleAfterMs < 0) {
     return err("status.idleAfterMs must be a non-negative safe integer");
   }
-  const transcript = optional(status.transcript, readActivityRecords);
+  const transcript = optional(status.transcript, (present) =>
+    readActivityRecords(present, "status.transcript"),
+  );
   if (!transcript.ok) {
     return transcript;
   }
-  const record = optional(status.record, readActivityRecords);
+  const record = optional(status.record, (present) => readActivityRecords(present, "status.record"));
   if (!record.ok) {
     return record;
   }

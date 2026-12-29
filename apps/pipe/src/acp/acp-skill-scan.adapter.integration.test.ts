@@ -1,6 +1,14 @@
 import { expect, test } from "bun:test";
 import { realPathOf } from "../adapters/host-files/real-path.adapter.ts";
-import { byNameOf, catalogIn, inTempRoot, workIn, writeSkill } from "./_acp-skills-fixture.ts";
+import {
+  byNameOf,
+  catalogIn,
+  inTempRoot,
+  link,
+  makeDirs,
+  workIn,
+  writeSkill,
+} from "./_acp-skills-fixture.ts";
 import { createSkillCatalog } from "./acp-skills.adapter.ts";
 
 /*
@@ -38,7 +46,7 @@ test("a scan respects UTF-8 byte and frontmatter limits without losing wide or u
     const file = await realPathOf(`${folder}/SKILL.md`);
     expect(byName.get("large")?.description).toBe("Large document");
     expect(byName.get("large")?.body).toBe(
-      `${prefix}\n\n[truncated: SKILL.md exceeds 1 MiB; read the full file at ${file}]`,
+      `${prefix}\n\n[truncated: this is only the start of SKILL.md; read the full file at ${file}]`,
     );
   });
 });
@@ -70,6 +78,36 @@ test("total body cap budgets skills deterministically in root/entry order and lo
     expect(first.skillNames).toEqual(["alpha", "beta"]);
     expect(second.skillNames).toEqual(["alpha", "beta"]);
     expect(logs.filter((line) => line.includes("total body cap"))).toHaveLength(1);
+  });
+});
+
+test("skills agy serves are charged to the body cap once, so a link to one of them stays off the index", async () => {
+  await inTempRoot(async (root) => {
+    const work = await workIn(root);
+    const native = `${work}/.agents/skills`;
+    const bodyChars = 40;
+    const bodyText = "x".repeat(bodyChars);
+    await Promise.all([
+      writeSkill(`${native}/one`, `${bodyText}\n`),
+      writeSkill(`${native}/two`, `${bodyText}\n`),
+      makeDirs([`${work}/.claude/skills`]),
+    ]);
+    await link(`${native}/two`, `${work}/.claude/skills/alias`);
+    const logs: string[] = [];
+    const capBytes = 130;
+    const found = await createSkillCatalog({
+      cwd: work,
+      configDir: undefined,
+      homeDir: `${root}/home`,
+      pluginDir: undefined,
+      maxTotalBodyBytes: capBytes,
+      log: (line: string): void => {
+        logs.push(line);
+      },
+    }).load();
+    expect(found.skillNames).toContain("alias");
+    expect(found.index).toBeUndefined();
+    expect(logs).toEqual([]);
   });
 });
 

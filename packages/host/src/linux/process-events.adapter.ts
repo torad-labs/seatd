@@ -1,9 +1,10 @@
-import { closeSync, readlinkSync } from "node:fs";
+import { closeSync, readdirSync, readlinkSync } from "node:fs";
 import type { Following, ProcessEvent, ProcessEvents } from "../process-events.port.ts";
 import type { ProcessFacts } from "../process-facts.port.ts";
 import { ProcessFollowers } from "../process-followers.ts";
-import { codeOf, isIgnorableProcError } from "./proc-root.ts";
+import { boundedRead, codeOf, isIgnorableProcError } from "./proc-root.ts";
 import { type ConnectorEvent, connectorEvents, openConnector } from "./process-connector.ts";
+import { factOf } from "./stat-line.ts";
 
 /*
  * ProcessEvents on Linux, over the process connector. One listener hears the whole machine, at under a microsecond an
@@ -17,6 +18,30 @@ function workDirOf(pid: number): string | undefined {
   } catch (error) {
     if (isIgnorableProcError(error)) {
       return undefined;
+    }
+    throw error;
+  }
+}
+
+/** Whether thread `thread` of `pid` has not ended. */
+function isRunningThread(pid: number, thread: string): boolean {
+  try {
+    return factOf(Number(thread), boundedRead(`/proc/${pid}/task/${thread}/stat`)).kind === "known";
+  } catch (error) {
+    if (isIgnorableProcError(error)) {
+      return false;
+    }
+    throw error;
+  }
+}
+
+/** Whether any thread of `pid` runs, though its own row reads as a zombie's once its first has ended. */
+function hasRunningThread(pid: number): boolean {
+  try {
+    return readdirSync(`/proc/${pid}/task`).some((thread) => isRunningThread(pid, thread));
+  } catch (error) {
+    if (isIgnorableProcError(error)) {
+      return false;
     }
     throw error;
   }
@@ -51,7 +76,7 @@ class ConnectorListener implements ProcessEvents {
   #feed: Feed | undefined;
 
   constructor(facts: ProcessFacts, lost: (reason: string) => void) {
-    this.#followers = new ProcessFollowers(facts, workDirOf);
+    this.#followers = new ProcessFollowers(facts, { workDirOf, hasRunningThread });
     this.#lost = lost;
   }
 
@@ -113,7 +138,8 @@ class ConnectorListener implements ProcessEvents {
       } else if (event.kind === "exec") {
         this.#followers.replaced(event.pid);
       } else {
-        this.#followers.exited(event.pid, { code: event.code, signal: event.signal });
+        const { pid, isFirst, code, signal } = event;
+        this.#followers.threadEnded(pid, { isFirst, how: { code, signal } });
       }
     }
   }

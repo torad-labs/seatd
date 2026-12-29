@@ -17,7 +17,10 @@ const DEFAULT_WATCH_INTERVAL_MS = 2000;
 
 interface WatchState {
   readonly deps: SessionNamesDeps;
-  /** The person's name each seat's session was last seen with, so a name is acted on once, when it changes. */
+  /**
+   * The person's name each seat's session was last seen with, by the name the seat's process was launched under, so a
+   * name is acted on once, when it changes.
+   */
   readonly lastSeen: Map<SeatName, string>;
   timer: TimerId | undefined;
   isStopped: boolean;
@@ -28,7 +31,12 @@ async function followSession(state: WatchState, seat: SeatName): Promise<void> {
   const { sessions, renaming, logger } = state.deps;
   sessions.nameNewSession(seat);
   const person = sessions.personNameOf(seat);
-  if (person === undefined || state.lastSeen.get(seat) === person) {
+  if (person === undefined) {
+    // The session's newest name is no person's now, so a name the person gives it next is a change, the last one too.
+    state.lastSeen.delete(seat);
+    return;
+  }
+  if (state.lastSeen.get(seat) === person) {
     return;
   }
   const target = await sessions.seatNameFor(seat, person);
@@ -42,9 +50,8 @@ async function followSession(state: WatchState, seat: SeatName): Promise<void> {
     logger.warn("a seat was not renamed after its session", { seat, to: target, reason: renamed.error.kind });
     return;
   }
-  state.lastSeen.set(renamed.value.to, person);
+  state.lastSeen.set(seat, person);
   if (renamed.value.from !== renamed.value.to) {
-    state.lastSeen.delete(seat);
     logger.info("a seat took the name a person gave its session", {
       seat,
       from: renamed.value.from,

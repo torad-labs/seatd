@@ -19,6 +19,8 @@ interface Binding {
 interface Admission {
   readonly isLegacyReduction?: true;
   readonly serviceTickets?: Readonly<Record<string, Ticket>>;
+  /** Some service client's ID holds a dot. An older run without this mark replays its requests without a ticket. */
+  readonly hasDottedServices?: true;
   readonly ticket?: Ticket;
   readonly run?: string;
   readonly principal: string;

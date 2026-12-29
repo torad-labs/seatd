@@ -55,6 +55,14 @@ interface MutableCliState {
 
 type ValueOptionHandler = (state: MutableCliState, optionValue: string) => void;
 
+function aboveZero(option: string, optionValue: string): number {
+  const amount = Number(optionValue);
+  if (!(Number.isFinite(amount) && amount > 0)) {
+    throw new Error(`Expected a number above zero after ${option}, not '${optionValue}'`);
+  }
+  return amount;
+}
+
 const VALUE_OPTION_HANDLERS: Readonly<Record<string, ValueOptionHandler>> = {
   "--cwd": (state: MutableCliState, optionValue: string): void => {
     state.cwd = optionValue;
@@ -81,10 +89,10 @@ const VALUE_OPTION_HANDLERS: Readonly<Record<string, ValueOptionHandler>> = {
     state.effort = optionValue;
   },
   "--max-turns": (state: MutableCliState, optionValue: string): void => {
-    state.maxTurns = Number(optionValue);
+    state.maxTurns = aboveZero("--max-turns", optionValue);
   },
   "--timeout-ms": (state: MutableCliState, optionValue: string): void => {
-    state.timeoutMs = Number(optionValue);
+    state.timeoutMs = aboveZero("--timeout-ms", optionValue);
   },
   "--allow-host": (state: MutableCliState, optionValue: string): void => {
     state.allowedHosts.push(optionValue);
@@ -253,9 +261,9 @@ function checkInputsOutsideSealed(
       return `cwd '${cwdTarget.requestedPath}' cannot lie inside sealed path '${sealed.requestedPath}'`;
     }
   }
-  const candidates = [input.triesPath, input.logsPath, input.dataPath, input.historyPath].filter((entry) =>
-    entry.trim().startsWith("/"),
-  );
+  const candidates = [input.triesPath, input.logsPath, input.dataPath, input.historyPath]
+    .map((entry) => entry.trim())
+    .filter((entry) => entry.startsWith("/"));
   for (const candidate of candidates) {
     for (const sealed of sealedTargets) {
       if (

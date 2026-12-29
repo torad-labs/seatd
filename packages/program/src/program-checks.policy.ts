@@ -106,6 +106,17 @@ function possibleFromIntent(
   return [intent.yes, intent.no];
 }
 
+/** An exit and every exit its waits expire to, in the order they are reached. */
+function withExpiryRoutes(exit: Exit): readonly Exit[] {
+  if (exit.kind === "awakeable") {
+    return [exit, ...withExpiryRoutes(exit.onExpire)];
+  }
+  if (exit.kind === "request" && exit.reply) {
+    return [exit, ...withExpiryRoutes(exit.reply.wake)];
+  }
+  return [exit];
+}
+
 function checkChoiceContext(intent: ControllerIntent, state: Fields, ruleId: string): void {
   if (intent.kind === "match") {
     for (const branch of intent.branches) {
@@ -130,4 +141,13 @@ function checkChoiceContext(intent: ControllerIntent, state: Fields, ruleId: str
   }
 }
 
-export { checkChoiceContext, checkReads, maximum, name, possibleFromIntent, record, validatePatch };
+export {
+  checkChoiceContext,
+  checkReads,
+  maximum,
+  name,
+  possibleFromIntent,
+  record,
+  validatePatch,
+  withExpiryRoutes,
+};

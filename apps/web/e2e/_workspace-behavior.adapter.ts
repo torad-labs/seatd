@@ -234,6 +234,11 @@ async function exerciseStop(options: {
   await workspaceAction(control, "Delete workspace");
   await applyWorkspaceAction(control);
   observed.check((await control.locator("[data-pane]").count()) === 0, "Deleting workspace closes its views");
+  await control.locator("#terminal-scroll .xterm").waitFor();
+  observed.check(
+    (await control.locator("#workspace-select").inputValue()) === "",
+    "Deleting the open workspace returns to a single seat",
+  );
   observed.check(
     (await pidOf(request, options.shell)) === originalPid,
     "Deleting workspace preserves the program",

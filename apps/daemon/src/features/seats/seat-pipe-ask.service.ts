@@ -63,6 +63,8 @@ interface AskWaiters {
     options: { readonly token: string; readonly goneAfterMs: number },
   ): { readonly reason: string; readonly failureKind: "launcher-not-asking" } | undefined;
   wake(seat: SeatName, reply: PipeTakeResult): boolean;
+  /** Answers the ask the process under `token` holds, and lets go of all it asked, once it has ended. */
+  end(seat: SeatName, token: string): void;
   wait(
     seat: SeatName,
     options: { readonly token: string; readonly holdMs: number; readonly lost: AbortSignal | undefined },
@@ -150,6 +152,21 @@ function retireAskingIn(ctx: Pick<WaitContext, "asking" | "wake">, seat: SeatNam
   if (ctx.asking.get(seat)?.token === token) {
     ctx.wake(seat, EMPTY_INPUT);
   }
+}
+
+function endIn(
+  ctx: WaitContext,
+  targets: ReturnType<typeof createTargetBook>,
+  ended: { readonly seat: SeatName; readonly token: string },
+): void {
+  const { seat, token } = ended;
+  retireAskingIn(ctx, seat, token);
+  for (const kept of [ctx.askedAt, ctx.answeredAt]) {
+    if (kept.get(seat)?.token === token) {
+      kept.delete(seat);
+    }
+  }
+  targets.forget(seat, token);
 }
 
 function targetWaitersOf(
@@ -256,6 +273,7 @@ function createAskWaiters(clock: Pick<Clock, "monotonicMs" | "setTimer" | "clear
       return undefined;
     },
     wake,
+    end: (seat: SeatName, token: string): void => endIn(ctx, targets, { seat, token }),
     wait: (
       seat: SeatName,
       options: { readonly token: string; readonly holdMs: number; readonly lost: AbortSignal | undefined },

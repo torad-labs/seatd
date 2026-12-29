@@ -27,6 +27,11 @@ const EXTENSION = /\.ts$/u;
 const TEST = /\.test\.ts$/u;
 const TEST_NAME = /(?:\.integration|\.e2e)?\.test\.ts$/u;
 const TEST_SUFFIXES = [".test.ts", ".integration.test.ts", ".e2e.test.ts"];
+/** What a line at the top of a test file calls, where its tests are registered. */
+const TOP_CALL = /^(?:await|for|if)\b|^\w+(?=[.<(])/gmu;
+/** Calls there that register no test. */
+const SET_UP = ["setDefaultTimeout", "beforeAll", "beforeEach", "afterAll", "afterEach"];
+const NAMES_APART = /[\s,]+/u;
 const PASSED_FILE = "node_modules/.cache/check-changed.json";
 const INSTALL = ["bun", "install", "--frozen-lockfile", "--ignore-scripts"];
 const CALLER_SEAT_VARIABLES = new Set<string>(
@@ -165,48 +170,50 @@ async function readPassed(root: string): Promise<Passed> {
   return passed;
 }
 
-async function isGatedElsewhere(root: string, path: string): Promise<boolean> {
-  const text = await Bun.file(`${root}/${path}`).text();
+/**
+ * Whether the test file whose text is `text` registers no test on `platform`: each belongs to the other one, by a
+ * `testsOn` or by where the file takes its `test` from, or to the run against the real Claude, not asked for here.
+ */
+function isGatedElsewhere(text: string, platform: string): boolean {
   if (Bun.env.TURN_INBOX_REAL_CLAUDE !== "1" && text.includes("TURN_INBOX_REAL_CLAUDE")) {
     return true;
   }
-  const singleTest = (text.match(/\btest\s*\(/gu)?.length ?? 0) <= 1;
-  if (
-    process.platform !== "darwin" &&
-    singleTest &&
-    text.includes('testsOn("darwin"') &&
-    !text.includes('testsOn("linux"')
-  ) {
-    return true;
-  }
-  return (
-    process.platform !== "linux" &&
-    singleTest &&
-    text.includes('testsOn("linux"') &&
-    !text.includes('testsOn("darwin"')
-  );
+  const others = ["linux", "darwin"].filter((name) => name !== platform);
+  return others.some((other) => {
+    const block = `\ntestsOn("${other}"`;
+    const taken = new RegExp(`^import \\{(?<names>[^}]*)\\} from "[^"]*/_${other}-tests\\.ts"`, "mu").exec(
+      text,
+    );
+    if (taken === null && !text.includes(block)) {
+      return false;
+    }
+    const quiet = [...SET_UP, ...(taken?.groups?.names ?? "").split(NAMES_APART)];
+    const calls = text.replaceAll(block, "\n").match(TOP_CALL) ?? [];
+    return calls.every((call) => quiet.includes(call));
+  });
 }
 
-/** Runs those of `tests` that have not passed as they are now, and keeps which passed. */
-async function haveTestsPassed(root: string, tests: readonly string[]): Promise<boolean> {
+/** Those of `tests` that register a test on this machine. */
+async function testsHere(root: string, tests: readonly string[]): Promise<string[]> {
+  const gated = await Promise.all(
+    tests.map(async (path) => isGatedElsewhere(await Bun.file(`${root}/${path}`).text(), process.platform)),
+  );
+  return tests.filter((_, index) => !gated[index]);
+}
+
+/** Runs those of `changed` that register tests here and have not passed as they are now, and keeps which passed. */
+async function haveTestsPassed(root: string, changed: readonly string[]): Promise<boolean> {
+  const tests = await testsHere(root, changed);
   const digests = await digestsOf(root, tests);
   const passed = await readPassed(root);
   const owed = tests.filter((test) => passed[test] !== digests[test]);
-  console.log(`tests: ${owed.length} file(s) to run, ${tests.length - owed.length} passed already`);
+  console.log(
+    `tests: ${owed.length} file(s) to run, ${tests.length - owed.length} passed already, ` +
+      `${changed.length - tests.length} with no test for this machine`,
+  );
   if (owed.length === 0) {
     return true;
   }
-  const gated = new Set(
-    (
-      await Promise.all(
-        owed.map(async (path) => {
-          if (await isGatedElsewhere(root, path)) {
-            return path;
-          }
-        }),
-      )
-    ).filter((path): path is string => path !== undefined),
-  );
   const report = `${TEMP_FOLDER}/seatd-changed-${crypto.randomUUID()}.xml`;
   const isGreen = await hasPassed(root, [
     ...testCommand(report),
@@ -215,17 +222,10 @@ async function haveTestsPassed(root: string, tests: readonly string[]): Promise<
   ]);
   const file = Bun.file(report);
   if (await file.exists()) {
-    const passedPaths = passedFiles(await file.text());
-    if (isGreen) {
-      passedPaths.push(...gated);
-    }
-    const green = passedPaths.map((path) => [path, digests[path]]);
+    const green = passedFiles(await file.text()).map((path) => [path, digests[path]]);
     await Bun.write(`${root}/${PASSED_FILE}`, JSON.stringify({ ...passed, ...Object.fromEntries(green) }));
   }
-  const failure = await testReportVerdict(
-    report,
-    owed.filter((path) => !gated.has(path)),
-  );
+  const failure = await testReportVerdict(report, owed);
   if (failure !== undefined) {
     console.error(failure);
   }
@@ -266,4 +266,4 @@ if (Bun.main === import.meta.path) {
   }
 }
 
-export { changedFiles, digestsOf, passedFiles, staticCommands, testsOf };
+export { changedFiles, digestsOf, haveTestsPassed, isGatedElsewhere, passedFiles, staticCommands, testsOf };

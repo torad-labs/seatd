@@ -7,6 +7,7 @@ describe("sendMessage text and its options", () => {
     expect(commandOf("sendMessage", "b", "-")).toMatchObject({ text: { kind: "stdin", isExplicit: true } });
     const legacy = parse("sendMessage", "b", "hi", "-h");
     expect(parse("send-message", "b", "hi", "-h")).toEqual(legacy);
+    expect(parse("send", "b", "hi", "-h")).toEqual(legacy);
     expect(legacy).toMatchObject({
       kind: "run",
       command: { name: "sendMessage", text: { kind: "words", text: "hi -h" } },
@@ -126,5 +127,12 @@ describe("done's result text", () => {
     expect(commandOf("done", "all", "green")).toMatchObject({ text: { kind: "words", text: "all green" } });
     expect(reasonOf("done")).toBe("no result text: give the words, - for standard input, or --result-file");
     expect(reasonOf("done", "--work-id", "task-1")).toStartWith("no result text:");
+  });
+
+  test("a -h before any word of the result asks for help; after one, or after --, it is part of the result", () => {
+    expect(parse("done", "-h")).toMatchObject({ kind: "help", command: "done" });
+    expect(parse("done", "--work-id", "task-1", "-h")).toMatchObject({ kind: "help", command: "done" });
+    expect(commandOf("done", "fixed", "-h")).toMatchObject({ text: { kind: "words", text: "fixed -h" } });
+    expect(commandOf("done", "--", "-h")).toMatchObject({ text: { kind: "words", text: "-h" } });
   });
 });

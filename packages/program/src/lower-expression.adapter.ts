@@ -209,7 +209,12 @@ function access(node: ts.Expression, env: Environment): Expr | undefined {
       return fail(node);
     }
     if (node.name.text === "length") {
-      return { op: "len", target: expression(node.expression, env) };
+      const target = expression(node.expression, env);
+      if (target.op === "event" && target.path.length === 0) {
+        // The event is a record of its payload's fields, so this names one of them.
+        return { op: "event", path: ["length"] };
+      }
+      return { op: "len", target };
     }
     if (!(ts.isIdentifier(node.expression) || ts.isPropertyAccessExpression(node.expression))) {
       return { op: "get", target: expression(node.expression, env), key: node.name.text };

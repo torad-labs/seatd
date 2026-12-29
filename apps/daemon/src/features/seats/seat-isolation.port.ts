@@ -57,7 +57,9 @@ export interface SeatIsolation {
     readonly cwd: AbsolutePath;
     readonly env: Readonly<Record<string, string>>;
   };
-  reserve(seat: SeatName, identity: IsolationIdentity): void;
+  reserve(seat: SeatName, identity: IsolationIdentity, outputLog: AbsolutePath | undefined): void;
+  /** The file the resource's launch copies its output to, if it asked for one. */
+  outputLogOf(id: string): AbsolutePath | undefined;
   provision(identity: IsolationIdentity): Promise<void>;
   program(identity: IsolationIdentity, scope: ScopeName | undefined): LaunchProgram | undefined;
   activate(binding: ResourceBinding): void;

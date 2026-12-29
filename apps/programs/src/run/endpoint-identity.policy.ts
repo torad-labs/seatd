@@ -7,8 +7,24 @@ interface Spec {
   readonly key: string;
   readonly endpoint: Endpoint;
   readonly deadline: number;
+  /** The capability that owns the endpoint, when requests may name it in front of an action. */
+  readonly capId?: string;
   /** Session owner key when a shared service endpoint serves multiple client runs. */
   readonly sessionRun?: string;
+}
+
+/** The endpoint's own name for a requested action. */
+function endpointAction({ endpoint, capId }: Pick<Spec, "endpoint" | "capId">, action: string): string {
+  if (capId !== undefined && action.startsWith(`${capId}.`)) {
+    const own = action.slice(capId.length + 1);
+    if (endpoint.actions.includes(own)) {
+      return own;
+    }
+  }
+  if (endpoint.actions.includes(action)) {
+    return action;
+  }
+  return action.slice(action.indexOf(".") + 1);
 }
 
 const SEAT_LENGTH = 16;
@@ -62,4 +78,4 @@ function ready(spec: Spec, row: ManagedLaunch): Omit<Live, "attempt"> {
 }
 
 export type { Spec };
-export { identities, owned, ready };
+export { endpointAction, identities, owned, ready };

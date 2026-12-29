@@ -1,5 +1,8 @@
+import type { EndpointCapability } from "@seatd/program/capabilities";
 import { type Endpoint, verifyReactions } from "@seatd/program/reactions";
-import type { Lifetime } from "../../run/lifetime.types.ts";
+import { capLaunchKey, resolveCapabilityAction } from "../../run/cluster-order.policy.ts";
+import { bareActionName } from "../../run/endpoint-evidence.policy.ts";
+import type { Lifetime, Live } from "../../run/lifetime.types.ts";
 import type { Admission, Cut, Receipt, Request } from "../../run/reactions.policy.ts";
 import { digest } from "../../run/values.policy.ts";
 import {
@@ -21,6 +24,12 @@ interface Artifact {
   content: string;
   digest: string;
 }
+/** What one launch key opens: the run's only endpoint, or one capability of its cluster. */
+interface ConfinedGrant {
+  readonly key: string;
+  readonly row: Lifetime;
+  readonly cap: EndpointCapability | undefined;
+}
 interface Current {
   admission: string;
   snapshot: string;
@@ -33,9 +42,29 @@ const maximumBytes = 4096;
 const schema = `
   CREATE TABLE IF NOT EXISTS broker_revocations(launch_key TEXT PRIMARY KEY);
   CREATE TABLE IF NOT EXISTS broker_operations(
-    id TEXT PRIMARY KEY, run TEXT NOT NULL UNIQUE, launch_key TEXT NOT NULL UNIQUE,
+    id TEXT PRIMARY KEY, run TEXT NOT NULL, launch_key TEXT NOT NULL UNIQUE,
     issuer TEXT NOT NULL, grant_digest TEXT NOT NULL, request TEXT NOT NULL,
-    artifact TEXT, receipt TEXT, CHECK ((artifact IS NULL) = (receipt IS NULL)));`;
+    artifact TEXT, receipt TEXT, CHECK ((artifact IS NULL) = (receipt IS NULL)));
+  CREATE INDEX IF NOT EXISTS broker_operation_runs ON broker_operations(run);`;
+
+/** Stores written before a run could hold several confined capabilities allow it one operation. */
+function initialize(db: WorkflowStore["db"]): void {
+  db.transaction(() => {
+    const onePerRun = db
+      .query(
+        "SELECT 1 FROM sqlite_master WHERE name='broker_operations' AND sql LIKE '%run TEXT NOT NULL UNIQUE%'",
+      )
+      .get();
+    if (onePerRun === null) {
+      db.run(schema);
+      return;
+    }
+    db.run("ALTER TABLE broker_operations RENAME TO broker_operations_per_run");
+    db.run(schema);
+    db.run(`INSERT INTO broker_operations SELECT * FROM broker_operations_per_run;
+      DROP TABLE broker_operations_per_run;`);
+  }).immediate();
+}
 
 function bounded(value: string): void {
   if (
@@ -47,8 +76,44 @@ function bounded(value: string): void {
   }
 }
 
-function receiver(row: Lifetime, admission: Admission, request: Request): void {
-  const { live, key } = row;
+function capabilityFor(row: Lifetime, key: string): EndpointCapability | undefined {
+  for (const cap of row.plan.caps ?? []) {
+    if (
+      cap.kind !== "service" &&
+      cap.kind !== "daemon-stream" &&
+      cap.endpoint.confinement?.provider === "wasm-v1" &&
+      capLaunchKey(row.key, cap.id) === key
+    ) {
+      return cap;
+    }
+  }
+}
+
+function liveOf({ row, cap }: ConfinedGrant): Live | undefined {
+  if (cap === undefined) {
+    return row.live;
+  }
+  const live = row.capLives?.[cap.id];
+  if (live?.kind === "transform-wasm" || live?.kind === "pipe-tool") {
+    return live;
+  }
+}
+
+/** The sent request as its receiver gets it: a capability's is bound to that capability, not to its cluster. */
+function addressed(grant: ConfinedGrant, { request }: Cut): Request | undefined {
+  const { cap, row } = grant;
+  if (cap === undefined || request === undefined) {
+    return request;
+  }
+  const live = liveOf(grant);
+  if (live && resolveCapabilityAction(row.plan.caps ?? [], request.action)?.capability.id === cap.id) {
+    return { ...request, binding: live.binding };
+  }
+}
+
+function receiver(grant: ConfinedGrant, admission: Admission, request: Request): void {
+  const { cap, key, row } = grant;
+  const live = liveOf(grant);
   if (
     !live ||
     live.seat !== key.slice(0, seatLength) ||
@@ -58,7 +123,7 @@ function receiver(row: Lifetime, admission: Admission, request: Request): void {
     live.child < 1 ||
     !Number.isSafeInteger(live.attempt) ||
     live.attempt < 1 ||
-    !Bun.deepEquals(live.binding, admission.binding, true) ||
+    (cap === undefined && !Bun.deepEquals(live.binding, admission.binding, true)) ||
     !Bun.deepEquals(live.binding, request.binding, true)
   ) {
     throw new Error("Unbound confined receiver");
@@ -66,7 +131,7 @@ function receiver(row: Lifetime, admission: Admission, request: Request): void {
   if (
     admission.run !== row.run ||
     admission.principal !== "host" ||
-    admission.launchKey !== key ||
+    admission.launchKey !== row.key ||
     admission.input !== row.subject ||
     admission.version !== request.inputVersion ||
     !Bun.deepEquals(admission.plan, row.plan, true) ||
@@ -79,12 +144,18 @@ function receiver(row: Lifetime, admission: Admission, request: Request): void {
 
 function checkDelivery(delivery: Delivery, expected: Request): void {
   if (
-    expected.action !== "transform" ||
+    bareActionName(expected.action) !== "transform" ||
     delivery.id !== digest([expected.run, expected.operation]) ||
     !Bun.deepEquals(delivery.request, expected, true)
   ) {
     throw new Error("Conflicting confined request");
   }
+}
+
+/** A finished transform's outcome: the first its contract declares, or the plain check's where there is none. */
+function finishedOutcome({ plan }: Lifetime, action: string): string {
+  const [declared = "check.passed"] = Object.keys(plan.objective.contract?.effects[action]?.outcomes ?? {});
+  return declared;
 }
 
 /** A single-use grant broker for pure wasm-v1 transforms and K3 OS-confined SEATD_BROKER_FD workloads. */
@@ -95,36 +166,38 @@ class Broker {
 
   constructor(db: WorkflowStore["db"]) {
     this.db = db;
-    db.run(schema);
+    initialize(db);
     this.grants = new BrokerGrants(db, this.issuer);
   }
 
-  private active(key: string): Lifetime {
-    const rows = this.db
-      .query<{ run: string; record: string }, [string, string]>(
-        `SELECT run,record FROM endpoints WHERE json_extract(record,'$.key')=?
-         AND NOT EXISTS (SELECT 1 FROM broker_revocations WHERE launch_key=?) LIMIT 2`,
+  private active(key: string): ConfinedGrant {
+    const grants = this.db
+      .query<{ record: string }, [string, string]>(
+        `SELECT record FROM endpoints WHERE (json_extract(record,'$.key')=?
+           OR (json_extract(record,'$.settled') IS NULL AND EXISTS (
+             SELECT 1 FROM json_each(record,'$.plan.caps')
+             WHERE json_extract(value,'$.endpoint.confinement.provider')='wasm-v1')))
+         AND NOT EXISTS (SELECT 1 FROM broker_revocations WHERE launch_key=?)`,
       )
-      .all(key, key);
-    const [entry] = rows;
-    if (!entry || rows.length !== 1) {
+      .all(key, key)
+      .map((entry): ConfinedGrant => {
+        const row: Lifetime = JSON.parse(entry.record);
+        return { key, row, cap: capabilityFor(row, key) };
+      })
+      .filter(({ row, cap }) => row.key === key || cap !== undefined);
+    const [grant] = grants;
+    if (!grant || grants.length !== 1) {
       throw new Error("Missing or revoked confined grant");
     }
-    const row: Lifetime = JSON.parse(entry.record);
-    if (
-      row.key !== key ||
-      row.run !== entry.run ||
-      row.cancelled ||
-      row.settled ||
-      row.started + row.plan.objective.timeoutMs <= Date.now()
-    ) {
+    const { row } = grant;
+    if (row.cancelled || row.settled || row.started + row.plan.objective.timeoutMs <= Date.now()) {
       throw new Error("Inactive confined grant");
     }
-    return row;
+    return grant;
   }
 
   remaining(key: string): number {
-    const row = this.active(key);
+    const { row } = this.active(key);
     return Math.max(1, row.started + row.plan.objective.timeoutMs - Date.now());
   }
 
@@ -140,41 +213,47 @@ class Broker {
   }
 
   pin(key: string): Confinement {
-    const { plan } = this.active(key);
-    const pin = verifyReactions(plan, plan.objective).endpoint?.confinement;
+    const {
+      cap,
+      row: { plan },
+    } = this.active(key);
+    verifyReactions(plan, plan.objective);
+    const pin = (cap ?? plan).endpoint?.confinement;
     if (!pin) {
       throw new Error("Expected a confined endpoint");
     }
     return pin;
   }
 
-  private authorize(key: string, delivery: Delivery): { grant: string; request: Request } {
-    const row = this.active(key);
+  private authorize(key: string, delivery: Delivery): { grant: string; request: Request; row: Lifetime } {
+    const grant = this.active(key);
+    const { cap, row } = grant;
     const current = this.db
       .query<Current, [string, string]>(
         `SELECT admission,snapshot,deadline,started FROM reaction_runs
          WHERE run=? AND launch_key=? AND principal='host' AND phase='sent'`,
       )
-      .get(row.run, key);
-    if (!(current && row.plan.endpoint?.confinement) || current.started !== row.started) {
+      .get(row.run, row.key);
+    if (!(current && (cap ?? row.plan).endpoint?.confinement) || current.started !== row.started) {
       throw new Error("No sent confined request");
     }
     const cut: Cut = JSON.parse(current.snapshot);
-    const { request, deadline } = cut;
+    const { deadline } = cut;
+    const request = addressed(grant, cut);
     if (
       cut.phase !== "sent" ||
       !request ||
       request.run !== row.run ||
       deadline !== current.deadline ||
-      deadline !== row.started + row.plan.objective.timeoutMs ||
+      (cut.runDeadline ?? deadline) !== row.started + row.plan.objective.timeoutMs ||
       deadline <= Date.now()
     ) {
       throw new Error("No current confined request");
     }
     checkDelivery(delivery, request);
-    receiver(row, JSON.parse(current.admission), request);
+    receiver(grant, JSON.parse(current.admission), request);
     bounded(row.subject);
-    return { grant: digest([current.admission, row.live, deadline]), request };
+    return { grant: digest([current.admission, liveOf(grant), deadline]), request, row };
   }
 
   claim(key: string, delivery: Delivery): Receipt | undefined {
@@ -211,11 +290,11 @@ class Broker {
     const artifact = { id, content, digest: Bun.CryptoHasher.hash("sha256", content, "hex") };
     return this.db
       .transaction(() => {
-        const { grant, request } = this.authorize(key, delivery);
+        const { grant, request, row } = this.authorize(key, delivery);
         const receipt: Receipt = {
           request,
           application: `artifact:${id}`,
-          outcome: "check.passed",
+          outcome: finishedOutcome(row, request.action),
           ...(request.ticket && { served: request.ticket.revision }),
         };
         const result = this.db.run(
@@ -272,15 +351,18 @@ class Broker {
     return this.grants.boundStatus(launchKey);
   }
 
-  artifact(run: string): Artifact | undefined {
-    const row = this.db
+  /** One for each confined capability that has finished, in the order they were claimed. */
+  artifacts(run: string): Artifact[] {
+    return this.db
       .query<{ artifact: string }, [string]>(
-        "SELECT artifact FROM broker_operations WHERE run=? AND artifact IS NOT NULL",
+        "SELECT artifact FROM broker_operations WHERE run=? AND artifact IS NOT NULL ORDER BY rowid",
       )
-      .get(run);
-    if (row) {
-      return JSON.parse(row.artifact);
-    }
+      .all(run)
+      .map((row): Artifact => JSON.parse(row.artifact));
+  }
+
+  artifact(run: string): Artifact | undefined {
+    return this.artifacts(run).at(-1);
   }
 
   status(run: string): unknown {

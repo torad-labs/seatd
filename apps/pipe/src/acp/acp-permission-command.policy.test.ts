@@ -7,6 +7,7 @@ import { commandAllows, commandCaught, isUnreadableCommand } from "./acp-permiss
  */
 
 const GIT_STATUS = { text: "git status", isPrefix: true };
+const RM = { text: "rm", isPrefix: true };
 
 test("a prefix allow requires the plain command as written", () => {
   for (const [name, command, expected] of [
@@ -40,6 +41,58 @@ test("a prefix deny follows the program through shell spelling, wrappers and opt
     ["timeout with a duration", "timeout 10s git status"],
   ] as const) {
     expect(commandCaught(command, GIT_STATUS), name).toBe(true);
+  }
+});
+
+test("a deny sees the command behind a shell keyword, a leading redirection or a shell's options", () => {
+  for (const command of [
+    "if rm x; then ls; fi",
+    "if true; then rm -rf x; fi",
+    "if false; then ls; elif rm x; then ls; fi",
+    "if false; then ls; else rm x; fi",
+    "while rm x; do ls; done",
+    "until rm x; do ls; done",
+    "for f in a b; do rm x; done",
+    "for f in a b\ndo\n  rm x\ndone",
+    "case x in x) rm y ;; esac",
+    "{ rm x; }",
+    "(rm x)",
+    "! rm x",
+    "time -p rm x",
+    "f() { rm x; }; f",
+    "function f { ! rm x; }; f",
+    "if ! sudo -u root rm x; then ls; fi",
+    "if true; then FOO=1 rm x; fi",
+    "if true; then \\\n rm x; fi",
+    "# don't stop\nif true; then rm x; fi\necho 'done'",
+    "cat <<EOF\ndon't\nEOF\nif true; then rm x; fi; echo 'done'",
+    "2>/dev/null rm x",
+    "if true; then &>log rm x; fi",
+    "bash -c 'rm x'",
+    "bash --norc -c 'rm x'",
+    "/bin/bash -euo pipefail --rcfile /dev/null -c 'ls; if true; then rm x; fi'",
+    "sudo bash --norc -c 'if true; then rm x; fi'",
+  ]) {
+    expect(commandCaught(command, RM), command).toBe(true);
+  }
+});
+
+test("a deny does not take a keyword or a shell's name in an argument, a message or a comment for the shell's own", () => {
+  for (const command of [
+    "echo then rm",
+    "grep do file rm",
+    "for rm in a b; do ls; done",
+    "git commit -m 'Fix the loop\n\nthen rm the file; do rm it'",
+    'git commit -m "Wait; then rm"',
+    "ls # do rm x",
+    "[ ! -f rm ]",
+    "echo x >out rm",
+    "cat <in rm",
+    "bash --norc clean.sh rm",
+    "./run.sh -c rm",
+  ]) {
+    expect(commandCaught(command, RM), command).toBe(false);
+    expect(isUnreadableCommand(command), command).toBe(false);
   }
 });
 
@@ -78,6 +131,8 @@ test("a missing command or one rewritten by the shell cannot be read as a litera
     ["a dot", ". ./run.sh", true],
     ["sh -c", "sh -c 'git status'", true],
     ["bash -lc", "bash -lc 'git status'", true],
+    ["bash -c after other options", "bash --norc -o pipefail -c 'git status'", true],
+    ["bash -c run by another program", "find . -exec bash --norc -c 'git status' +", true],
     ["a command that could not be read", undefined, true],
     ["a plain command", "git status --short", false],
     ["a plain chain", "ls && git log", false],

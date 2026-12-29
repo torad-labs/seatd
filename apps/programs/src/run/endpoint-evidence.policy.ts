@@ -107,8 +107,9 @@ function agentTurnReceiptOf(value: unknown, request: Request, started?: JsonObje
   };
 }
 
+/** The verb of an action whose names hold no dot: a terminal's, an agent turn's or a subprogram's. */
 function bareActionName(action: string): string {
-  return action.slice(action.indexOf(".") + 1);
+  return action.slice(action.lastIndexOf(".") + 1);
 }
 
 function payloadOf(request: Request): { id: string; request: JsonObject } {
@@ -218,7 +219,6 @@ class Evidence {
   }
 
   private observeAction(frame: Extract<PipeStreamV2Frame, { kind: "action" }>): void {
-    const expectedAction = bareActionName(this.request.action);
     let expectedArgs: JsonObject = payloadOf(this.request);
     if (this.isAgentTurn) {
       expectedArgs = agentTurnPayloadOf(this.request);
@@ -226,7 +226,7 @@ class Evidence {
     if (
       this.admitted ||
       frame.sender !== this.sender ||
-      (frame.action !== this.request.action && frame.action !== expectedAction) ||
+      !(this.request.action === frame.action || this.request.action.endsWith(`.${frame.action}`)) ||
       JSON.stringify(frame.args) !== JSON.stringify(expectedArgs)
     ) {
       throw new Error("Conflicting endpoint action");

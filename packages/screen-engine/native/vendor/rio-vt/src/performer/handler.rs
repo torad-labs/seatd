@@ -1884,10 +1884,7 @@ fn get_termcap_capability(name: &str) -> Option<String> {
         "mc5i" => Some("".to_string()),  // Printer won't echo on screen
         "npc" => Some("".to_string()),   // No pad character
 
-        // Image protocol support
-        "sixel" => Some("".to_string()), // Sixel graphics support
-        "iterm2" => Some("".to_string()), // iTerm2 image protocol support
-        "TK" | "kitty" => Some("yes".to_string()), // Kitty graphics protocol support
+        // seatd patch: no image protocol (sixel, iterm2, TK, kitty); see PATCHES.md.
 
         // Cursor movement - from terminfo
         "cup" | "cm" => Some("\\E[%i%p1%d;%p2%dH".to_string()),
@@ -2656,8 +2653,9 @@ mod tests {
         );
 
         // Test image protocol capabilities
-        assert_eq!(get_termcap_capability("sixel"), Some("".to_string()));
-        assert_eq!(get_termcap_capability("iterm2"), Some("".to_string()));
+        for name in ["sixel", "iterm2", "TK", "kitty"] {
+            assert_eq!(get_termcap_capability(name), None);
+        }
     }
 
     // APC accumulation tests

@@ -168,22 +168,22 @@ test("frames, authenticates, covers all workflow operations, and handles large c
 });
 
 test("streams cursor-paged deltas and acknowledges each page when shouldAck is enabled", async () => {
-  const pages: Record<number, { deltas: ProgramJsonObject[]; through: number; hasMore: boolean }> = {
+  const pages: Record<number, { deltas: ProgramJsonObject[]; through: number; head: number }> = {
     0: {
       deltas: [
         { seq: 1, sign: 1, key: "a" },
         { seq: 2, sign: 1, key: "b" },
       ],
       through: 2,
-      hasMore: true,
+      head: FINAL_DELTA_THROUGH,
     },
-    2: { deltas: [{ seq: 3, sign: -1, key: "a" }], through: 3, hasMore: false },
+    2: { deltas: [{ seq: 3, sign: -1, key: "a" }], through: 3, head: FINAL_DELTA_THROUGH },
   };
   const acked: number[] = [];
   const server = startFakeWorkflowServer((request) => {
     if (request.action === "deltas") {
       const after = Number(request.after ?? 0);
-      return { ok: true, reply: pages[after] ?? { deltas: [], through: after, hasMore: false } };
+      return { ok: true, reply: pages[after] ?? { deltas: [], through: after, head: after } };
     }
     if (request.action === "ack") {
       acked.push(Number(request.through));
@@ -258,7 +258,7 @@ test("a retention gap is visible and prevents automatic acknowledgment past miss
     if (request.action === "ack") {
       acknowledged = Number(request.through);
     }
-    return { ok: true, reply: { gap: { from: 1, through: 2 }, through: 3, deltas: [{ seq: 3 }] } };
+    return { ok: true, reply: { gap: { from: 1, through: 2 }, through: 3, head: 3, deltas: [{ seq: 3 }] } };
   });
   try {
     const client = connectPrograms(server.socketPath, { token: "tok" });
@@ -267,6 +267,39 @@ test("a retention gap is visible and prevents automatic acknowledgment past miss
     );
     expect(pages).toMatchObject([{ gaps: [{ from: 1, through: 2 }], through: 3 }]);
     expect(acknowledged).toBe(0);
+  } finally {
+    await server.stop();
+  }
+});
+
+test("a page whose changes the reader may not see is passed, and paging goes on to the head", async () => {
+  const visible = 2;
+  const head = 5;
+  const acked: number[] = [];
+  const server = startFakeWorkflowServer((request) => {
+    if (request.action === "ack") {
+      acked.push(Number(request.through));
+      return { ok: true, reply: { acknowledged: request.through } };
+    }
+    const after = Number(request.after);
+    const through = Math.min(head, after + Number(request.limit));
+    const deltas: ProgramJsonObject[] = [];
+    if (after < head && through === head) {
+      deltas.push({ seq: visible, sign: 1 });
+    }
+    return { ok: true, reply: { deltas, through, head } };
+  });
+  try {
+    const client = connectPrograms(server.socketPath, { token: "tok" });
+    const pages = await Array.fromAsync(
+      client.streamDeltas(
+        { id: "scope", subscriber: "audit", revision: 1 },
+        { limit: DELTA_PAGE_LIMIT, shouldAck: true },
+      ),
+    );
+    expect(pages.map((page) => page.deltas.length)).toEqual([0, 0, 1]);
+    expect(acked).toEqual(pages.map((page) => page.through));
+    expect(acked.at(-1)).toBe(head);
   } finally {
     await server.stop();
   }

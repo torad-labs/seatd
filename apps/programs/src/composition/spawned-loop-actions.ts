@@ -1,6 +1,7 @@
 import type { ProgramPlan } from "@seatd/program/reactions";
 import type { SpawnedLoopKind, SpawnedLoopRecord } from "../adapters/sqlite/spawned-loops.sqlite.ts";
 import type { Receipt, Request } from "../run/reactions.types.ts";
+import { IDENTIFIER } from "./program-router.ts";
 import {
   admitSubprogramExecution,
   debitRefusedSubprogramAttempt,
@@ -49,12 +50,19 @@ async function driveAdmittedChild(
   },
 ): Promise<void> {
   if (options.compiled.batch === undefined) {
-    await ctx.managed.submit({
-      id: record.child,
-      action: "run",
-      plan: record.plan,
-      subject: record.subject,
-    });
+    try {
+      await ctx.managed.submit({
+        id: record.child,
+        action: "run",
+        plan: record.plan,
+        subject: record.subject,
+      });
+    } catch (error) {
+      // A child's own fault is its result, which the parent reads as subprogramFailed.
+      if (ctx.rows.read(record.child)?.fault === undefined) {
+        throw error;
+      }
+    }
     await ctx.waitForRunSettled(record.child, options.signal);
     return;
   }
@@ -110,6 +118,9 @@ function compileAndAdmitSubprogram(
     readonly wakeEvent: string;
   },
 ): { readonly compiled: CompiledSubprogramProposal; readonly record: SpawnedLoopRecord } {
+  if (!IDENTIFIER.test(options.childRunId)) {
+    throw new Error(`Invalid subprogram run ID ${options.childRunId}`);
+  }
   const existing = ctx.loops.read(options.childRunId);
   const isOwnedRetry =
     existing !== undefined &&
