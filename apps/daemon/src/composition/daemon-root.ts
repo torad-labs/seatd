@@ -40,6 +40,8 @@ function withLiveHarnesses(config: DaemonConfig, harnesses: LiveHarnesses): Daem
 }
 
 function signalsWithReload(options: {
+  readonly inbox: InboxRuntime;
+  readonly fleet: FleetGraph;
   readonly seatsGraph: SeatsGraph;
   readonly config: DaemonConfig;
   readonly harnesses: LiveHarnesses;
@@ -53,7 +55,12 @@ function signalsWithReload(options: {
   const signals = signalsOf(parts.signals, stack);
   signals.onReload((): Promise<void> => {
     options.seatsGraph.seats.isolation?.reload();
-    return reloadWithMaps(() => reloadHarnessProfiles(harnesses, base.logger), switches, base.logger);
+    return reloadWithMaps(() => reloadHarnessProfiles(harnesses, base.logger), switches, base.logger).then(
+      (): void => {
+        options.inbox.reloaded();
+        options.fleet.messaging.reloaded();
+      },
+    );
   });
   return signals;
 }
@@ -107,10 +114,11 @@ async function buildRoot(
   const daemon: DaemonSlot = createDaemonSlot();
   const { extensions, ...supervision } = supervisionOf(base, { config, parts, stack, containment, daemon });
   const seatsGraph = buildSeats({ config, base, containment, edges: parts, modelSwitches: switches });
-  const signals = signalsWithReload({ config, harnesses, switches, base, parts, stack, seatsGraph });
   const { transcriptHomeDir } = parts;
   const fleet = buildFleet({ ...supervision, config, base, seatsGraph, daemon, transcriptHomeDir, stack });
   const inbox = inboxForRoot({ config, base, seatsGraph, daemon, fleet, parts });
+  const reload = { config, harnesses, switches, base, parts, stack, seatsGraph };
+  const signals = signalsWithReload({ ...reload, inbox, fleet });
   const serverParts = buildServer(
     {
       base,
@@ -123,6 +131,7 @@ async function buildRoot(
       extensionVerbs: extensions.verbs,
       config,
       harnessProfiles: profilesCheckWithSwitches(harnesses, switches),
+      onRename: inbox.changed,
       inboxOf: (name: SeatName): string | undefined => inbox.pathOf(name),
     },
     stack,

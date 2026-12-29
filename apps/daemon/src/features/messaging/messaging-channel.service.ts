@@ -1,6 +1,7 @@
 import type { SeatName } from "#kernel/seat-name.ts";
 import { transitionDelivery } from "./delivery.machine.ts";
 import type { StoredDelivery } from "./delivery.types.ts";
+import { OBSERVE_MS, park } from "./delivery-wakes.service.ts";
 import type { MessageChannelOutcome, PreparedMessage } from "./message-channel.port.ts";
 import { actuating, advance, commit, defer, refuse, settleActuated } from "./messaging-outbox.service.ts";
 import { type MessagingState, waitFor } from "./messaging-state.service.ts";
@@ -51,6 +52,10 @@ export function holdNative(
   advance(state, row, {
     to: actuating(row),
     changes: { heldAt: since, holdReason: undefined, updatedAt: now },
+  });
+  park(state, row, {
+    shouldWatchInput: false,
+    delay: Math.min(OBSERVE_MS, since + state.modalHoldWindowMs - now),
   });
   return "waiting";
 }

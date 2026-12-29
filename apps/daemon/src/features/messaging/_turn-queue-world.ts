@@ -153,7 +153,7 @@ interface SeatSide {
 interface QueueDriver {
   /** Hands the queue a request from a connection, then lets the queue's work run. */
   send(request: QueueRequest, listener: Listener): Promise<void>;
-  /** The daemon's once-a-second tick, `times` times, the clock moving each time. */
+  /** An explicit observation, `times` times, the clock moving each time. */
   tick(times?: number): Promise<void>;
   /** Lets the queue's pending work run. */
   settle(): Promise<void>;

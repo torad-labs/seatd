@@ -250,21 +250,24 @@ function createMessageChannels(deps: MessageChannelDeps): MessageChannel {
         return { kind: "refused", reason: "native channel needs configured messagePacing" };
       }
       const reservedAt = deps.clock.now();
-      if (outstanding >= limits.maxOutstanding || pacer.isColdStarting(reservedAt, limits)) {
+      if (outstanding >= limits.maxOutstanding) {
         return { kind: "deferred" };
+      }
+      const warm = pacer.warmAt(limits);
+      if (warm > reservedAt) {
+        return { kind: "deferred", retryAt: warm };
       }
       const selected = selectRoute(deps, message);
       if (selected.kind === "refused" || selected.kind === "waits") {
         return selected;
       }
-      if (
-        !pacer.reserve(selected.key, peerTranscriptText(message.text), {
-          now: reservedAt,
-          limits,
-          receipt: receipt && { ...receipt, text: peerTranscriptText(receipt.text) },
-        })
-      ) {
-        return { kind: "deferred" };
+      const retryAt = pacer.reserve(selected.key, peerTranscriptText(message.text), {
+        now: reservedAt,
+        limits,
+        receipt: receipt && { ...receipt, text: peerTranscriptText(receipt.text) },
+      });
+      if (retryAt > reservedAt) {
+        return { kind: "deferred", retryAt };
       }
       // Freeze the checked target before durable intent; never resolve it again to a neighbor.
       return readyChannelMessage(deps, selected, {

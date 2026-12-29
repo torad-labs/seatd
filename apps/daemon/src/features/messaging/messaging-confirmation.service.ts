@@ -1,6 +1,7 @@
 import type { SeatName } from "#kernel/seat-name.ts";
 import { transitionDelivery } from "./delivery.machine.ts";
 import type { DeliveryCheck, StoredDelivery } from "./delivery.types.ts";
+import { watchReceipt } from "./delivery-wakes.service.ts";
 import { advance } from "./messaging-outbox.service.ts";
 import type { MessagingState } from "./messaging-state.service.ts";
 import {
@@ -177,7 +178,10 @@ export function pumpConfirmation(state: MessagingState, recipient?: SeatName): u
   const failures: unknown[] = [];
   for (const delivery of state.repository.listByState("actuated", recipient)) {
     try {
-      confirm(state, delivery, failures);
+      const checked = confirm(state, delivery, failures);
+      if (checked.lastCheck !== "claims-unreadable") {
+        watchReceipt(state, checked);
+      }
     } catch (error) {
       failures.push(error);
     }

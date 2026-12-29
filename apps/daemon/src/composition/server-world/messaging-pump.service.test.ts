@@ -35,6 +35,7 @@ test("a slow paste holds back its own seat alone, and shutdown waits for every p
   const first = accepted(world.messaging, { recipient: "builder-a", text: "hi" });
   pump.arm();
   await settle();
+  expect(clock.pendingTimers).toBe(0);
   expect(() =>
     world.outbox.transaction(() => {
       accepted(world.messaging, { recipient: "builder-b", text: "rollback" });
@@ -110,5 +111,18 @@ test("a locked outbox backs off to ten seconds, but a single failed row restores
   await pump.settled();
   expect(inner.get(messageId)?.state).toBe("confirmed");
   expect(pastes(world)).toEqual(["builder-a: host: hi"]);
+  expect(clock.pendingTimers).toBe(0);
+  // After startup, a read failure belongs to the recipient that woke, not an idle fleet.
+  const late = accepted(world.messaging, { recipient: "builder-a", text: "later" });
+  disk.isLocked = true;
+  clock.advance(0);
+  await pump.settled();
+  for (const delay of BACKOFF_MS) {
+    expect(logger.lines().at(-1)?.fields?.retryInMs).toBe(delay);
+    clock.advance(delay);
+    await pump.settled();
+  }
+  disk.isLocked = false;
+  expect(inner.get(late.messageId)?.state).toBe("queued");
   pump.stop();
 });

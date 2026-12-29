@@ -77,7 +77,7 @@ function rig(
   };
 }
 
-test("ticks respect readiness, retry a transient folder failure, then stop serving on shutdown", async () => {
+test("startup respects readiness, retry a transient folder failure, then stop serving on shutdown", async () => {
   const { builder, clock, folder, runtime, ready } = rig();
   folder.failNextPrepare();
   runtime.arm();
@@ -91,8 +91,17 @@ test("ticks respect readiness, retry a transient folder failure, then stop servi
   clock.advance(TICK_MS);
   await runtime.settled();
   expect(runtime.pathOf(builder)).toBe("/run/seatd/inbox/builder.sock");
+  // A quiet inbox has only its hourly retention deadline. A profile reload interrupts that quiet.
+  expect(clock.pendingTimers).toBe(1);
+  runtime.reloaded();
+  runtime.changed();
+  clock.advance(0);
+  await runtime.settled();
+  expect(clock.pendingTimers).toBe(1);
 
   await runtime.stop();
+  runtime.changed();
+  expect(clock.pendingTimers).toBe(0);
   expect(runtime.pathOf(builder)).toBeUndefined();
 });
 

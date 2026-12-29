@@ -225,6 +225,7 @@ export interface MessagingService {
   sendMessage(request: SendMessageRequest): Result<SendReceipt, SendFailure>;
   /** Drives one pump cycle: queued -> actuating -> actuated/confirmed/unverifiable/failed, then actuated -> confirmed/unverifiable. */
   pump(recipient?: SeatName): Promise<void>;
+  reloaded(): void;
   onWork(wake: (seat: SeatName) => void): () => void;
   /**
    * One delivery as the outbox keeps it. An actuated row whose 180 s window has ended gets its last transcript
@@ -270,6 +271,11 @@ export function createMessagingService(deps: MessagingServiceDeps): MessagingSer
     sendMessage: (request: SendMessageRequest): Result<SendReceipt, SendFailure> =>
       sendMessage(state, ids, request),
     pump: (recipient?: SeatName): Promise<void> => runCycle(state, running, recipient),
+    reloaded(): void {
+      for (const row of [...repository.listByState("queued"), ...repository.listByState("actuating")]) {
+        state.wake?.(row.recipient);
+      }
+    },
     onWork: (wake: (seat: SeatName) => void): (() => void) => {
       state.wake = wake;
       return (): void => {

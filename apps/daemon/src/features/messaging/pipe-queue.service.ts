@@ -1,4 +1,4 @@
-import type { InboxRequest } from "@seatd/protocol/inbox";
+import { INBOX_HOLD, type InboxRequest } from "@seatd/protocol/inbox";
 import { createPendingActions, type PendingActions } from "./pending-actions.service.ts";
 import { cancelOf, nowOf, stopOf, stopTaskOf } from "./pipe-queue-actions.service.ts";
 import { advanceQueuedNow } from "./pipe-queue-advance.service.ts";
@@ -11,7 +11,13 @@ import { pending, status } from "./turn-queue-actions.service.ts";
 import { admitLine } from "./turn-queue-admission.service.ts";
 import { endOpenMessage } from "./turn-queue-answers.service.ts";
 import { isQueueActive } from "./turn-queue-marks.service.ts";
-import { type QueuePass, sharedCalls, startPass } from "./turn-queue-passes.service.ts";
+import {
+  cancelDeadline,
+  type QueuePass,
+  RETRY_MS,
+  sharedCalls,
+  startPass,
+} from "./turn-queue-passes.service.ts";
 import { acceptsRequest } from "./turn-queue-request.service.ts";
 import type { InboxFollower, QueueRequest, StoredIdentity, TurnQueue } from "./turn-queue-state.service.ts";
 
@@ -59,7 +65,46 @@ async function pass(state: PipeState): Promise<void> {
 /** How often the transcript is read while a cancel is judged: the program acts on one within milliseconds. */
 const CANCEL_LOOK_MS = 50;
 
+function evidenceDelay(message: PipeMessage, now: number): number {
+  const times = [message.unconfirmedUntil, message.cancel?.judgeAt];
+  if (message.queuedSince !== undefined) {
+    times.push(message.queuedSince + message.queuedAfterMs);
+  }
+  let delay = RETRY_MS;
+  for (const at of times) {
+    if (at !== undefined && at > now) {
+      delay = Math.min(delay, at - now);
+    }
+  }
+  return delay;
+}
+
+/** Only an outstanding transcript, not a registered pipe, needs sampling. File appenders
+ * have no event on this port. Never step over an earlier receipt or cancellation deadline. */
+function nextPipeLook(state: PipeState): number | undefined {
+  const now = state.clock.now();
+  let delay = Number.POSITIVE_INFINITY;
+  for (const message of state.messages) {
+    if (message.phase === "waiting") {
+      const until = state.launcherWaitUntil - state.clock.monotonicMs();
+      if (until > 0 && state.session.launcherRefusal?.(state.seat)) {
+        delay = Math.min(delay, until);
+      } else if (message.hold?.reason !== INBOX_HOLD.launcherNotAsking) {
+        delay = Math.min(delay, RETRY_MS);
+      }
+    }
+    if (message.phase === "inSession" || message.phase === "cancelling") {
+      delay = Math.min(delay, evidenceDelay(message, now));
+    }
+  }
+  if (Number.isFinite(delay)) {
+    return delay;
+  }
+  return undefined;
+}
+
 const PASS: QueuePass<PipeState> = {
+  nextDelay: nextPipeLook,
   failure: "the pipe inbox could not take a message in",
   run: pass,
 };
@@ -68,7 +113,7 @@ function kick(state: PipeState): void {
   startPass(state, PASS);
 }
 
-/** After the settle window the regular tick keeps watching for a scoped verdict. */
+/** After the settle window only the outstanding scoped verdict keeps its observation deadline. */
 function lookSoon(state: PipeState): void {
   if (state.cancelLook !== undefined) {
     return;
@@ -180,6 +225,7 @@ function seatEnded(queue: PipeQueueParts, reason: string): void {
 
 function stopLooking(state: PipeState): void {
   state.isEnded = true;
+  cancelDeadline(state);
   if (state.cancelLook !== undefined) {
     state.clock.clearTimer(state.cancelLook);
     state.cancelLook = undefined;
@@ -196,6 +242,7 @@ function createPipeQueue(deps: PipeQueueDeps): TurnQueue {
     seatFollowers: new Set(),
     busy: undefined,
     isDirty: false,
+    deadline: undefined,
     isEnded: false,
     isDetached: false,
     writing: Promise.resolve(),

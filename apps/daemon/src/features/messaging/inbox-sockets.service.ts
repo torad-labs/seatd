@@ -46,17 +46,14 @@ interface InboxSocketsDeps {
 }
 
 interface InboxSockets {
+  startOpened(): void;
+  needsRetry(): boolean;
   reconcile(): Promise<void>;
   tick(): void;
   forgetOver(cutoff: number): void;
   settled(): Promise<void>;
   stop(): Promise<void>;
   pathOf(name: string): string | undefined;
-}
-
-/** A socket may outlive the seat run it was bound for. */
-function isCurrent(seats: InboxSeats, seat: InboxSeat): boolean {
-  return seats.runOf(seat.key) === seat.run;
 }
 
 function queueFor(deps: InboxSocketsDeps, seat: InboxSeat): TurnQueue {
@@ -67,7 +64,7 @@ function queueFor(deps: InboxSocketsDeps, seat: InboxSeat): TurnQueue {
     inbox: deps.inbox,
     run: seat.run,
     waiting: restoreWaiting({ ...deps, now: (): number => deps.clock.now() }, seat),
-    isCurrent: (): boolean => isCurrent(deps.seats, seat),
+    isCurrent: (): boolean => deps.seats.runOf(seat.key) === seat.run,
     isClosing: (): boolean => deps.seats.isClosing(seat.key),
     onAccepted: (): void => deps.seats.inputAccepted(seat.key),
     newId: (): string => deps.newId(),
@@ -139,6 +136,8 @@ function close(
 }
 
 interface SocketsState {
+  readonly opened: Set<LiveSocket>;
+  hasFailed: boolean;
   readonly sockets: Map<SeatName, LiveSocket>;
   readonly candidates: Set<SeatName>;
   hasDiscovered: boolean;
@@ -159,6 +158,7 @@ async function closeOld(
         return;
       }
       state.sockets.delete(key);
+      state.opened.delete(socket);
       state.candidates.add(key);
       let reason: string = INBOX_REFUSAL.seatGone;
       if (current?.run === socket.run) {
@@ -173,11 +173,10 @@ async function reconcile(deps: InboxSocketsDeps, state: SocketsState): Promise<v
   if (state.isStopped || !deps.isReady()) {
     return;
   }
+  state.hasFailed = false;
   if (!state.hasDiscovered) {
     state.hasDiscovered = discoverOpenSeats(deps, state.candidates);
   }
-  // The seat table is built once a look, not once for closing and again for opening (#112): an idle fleet's look
-  // changes nothing, and building the table is most of what it costs.
   let listed = deps.seats.list();
   await closeOld(deps, state, listed);
   const now = (): number => deps.clock.now();
@@ -210,19 +209,24 @@ async function reconcile(deps: InboxSocketsDeps, state: SocketsState): Promise<v
         const live = state.sockets.get(seat.key);
         if (live !== undefined) {
           linkAliases(deps, seat, live);
+          state.hasFailed ||= seat.names.some((name) => name !== seat.key && !live.aliases.has(name));
           return;
         }
-        state.candidates.add(seat.key);
         const socket = await open(deps, state, seat).catch((error: unknown): undefined => {
           deps.logger.error("the inbox could not open a seat's socket", { seat: seat.key, error });
         });
-        if (socket !== undefined) {
+        if (socket === undefined) {
+          state.candidates.add(seat.key);
+          state.hasFailed = true;
+        } else {
           if (!isReady()) {
             await close(deps, { seat: seat.key, socket });
             return;
           }
           state.sockets.set(seat.key, socket);
+          state.opened.add(socket);
           linkAliases(deps, seat, socket);
+          state.hasFailed ||= seat.names.some((name) => name !== seat.key && !socket.aliases.has(name));
         }
       }),
   );
@@ -233,6 +237,8 @@ function createInboxSockets(deps: InboxSocketsDeps): InboxSockets {
   const state: SocketsState = {
     sockets,
     candidates: new Set(),
+    opened: new Set(),
+    hasFailed: false,
     hasDiscovered: false,
     isPrepared: false,
     isStopped: false,
@@ -246,7 +252,16 @@ function createInboxSockets(deps: InboxSocketsDeps): InboxSockets {
       });
       return running;
     },
+    needsRetry: (): boolean =>
+      !(state.hasDiscovered && state.isPrepared) || state.hasFailed || state.candidates.size > 0,
+    startOpened(): void {
+      for (const socket of state.opened) {
+        socket.queue.tick();
+      }
+      state.opened.clear();
+    },
     tick: (): void => {
+      state.opened.clear();
       for (const socket of sockets.values()) {
         socket.queue.tick();
       }
@@ -264,6 +279,7 @@ function createInboxSockets(deps: InboxSocketsDeps): InboxSockets {
       state.isStopped = true;
       const live = [...sockets];
       sockets.clear();
+      state.opened.clear();
       await Promise.all([
         ...live.map(([seat, socket]) => close(deps, { seat, socket })),
         ...live.map(([, socket]) => socket.queue.settled()),

@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { message, queueWorld, TICK_MS } from "./_turn-queue-world.ts";
+import type { StoredTurnMessage } from "./turn-inbox.types.ts";
 
 const TEN_MINUTES_MS = 600_000;
 const THREE_TICKS = 3;
@@ -83,6 +84,7 @@ describe("a draft in the box", () => {
       { reason: "draft-in-box", since: "2026-11-19T22:04:05.000Z" },
       { reason: "question-open", since: "2026-11-19T22:14:06.000Z" },
     ]);
+    expect(world.clock.pendingTimers).toBe(0);
     world.entry.showQuestion(false);
     world.queue.ready();
     world.queue.ready();
@@ -96,8 +98,15 @@ describe("a draft in the box", () => {
   });
 });
 
+async function failSettlement(world: ReturnType<typeof queueWorld>): Promise<void> {
+  world.inbox.breaksUpdate = (row: StoredTurnMessage): boolean => row.finalAt !== undefined;
+  world.clock.advance(TICK_MS);
+  await world.settle();
+  world.inbox.breaksUpdate = (): boolean => false;
+}
+
 describe("ids and followers", () => {
-  test("reusing an id replays the original receipts only to a sender with the same text", async () => {
+  test("a matching id follows the same entry through a failed settlement and never submits twice", async () => {
     const world = queueWorld();
     const first = world.listener();
     await world.send(message("m1", "once"), first);
@@ -115,7 +124,13 @@ describe("ids and followers", () => {
     // Asking again on the original connection replays the same history, not another entry.
     await world.send({ kind: "status", id: "m1" }, first);
     expect(first.heard).toEqual([...again.heard, ...again.heard]);
+    await failSettlement(world);
+    expect(first.receiptsOf("m1").at(-1)).toBe("entered");
+    world.clock.advance(TICK_MS);
+    await world.settle();
     expect(world.entry.entered()).toHaveLength(1);
+    expect(world.clock.pendingTimers).toBe(0);
+    expect(again.receiptsOf("m1").at(-1)).toBe("settled");
   });
 
   test("pending lists what waits with its done line, then follows a later message on the seat", async () => {

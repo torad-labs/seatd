@@ -29,7 +29,7 @@ export interface NativeConfirmationTarget {
 }
 
 export type PreparedMessage =
-  | { readonly kind: "deferred" }
+  | { readonly kind: "deferred"; readonly retryAt?: number }
   | { readonly kind: "refused"; readonly reason: string; readonly retryable?: true }
   | ChannelWait
   | {

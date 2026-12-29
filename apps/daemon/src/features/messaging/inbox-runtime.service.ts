@@ -11,12 +11,9 @@ import type { TurnEntry } from "./turn-entry.port.ts";
 import type { TurnInboxRepository } from "./turn-inbox.repository.ts";
 import { TURN_INBOX_KEPT_MS } from "./turn-inbox.types.ts";
 
-/*
- * Turn Inbox runtime service (docs/harness-profiles.md): reconciles `<root>/inbox/<seat>.sock` sockets and ticks every
- * seat queue once a second while the daemon serves, over injected ports and deterministic `IdSource`.
- */
-
-const INBOX_LOOK_INTERVAL_MS = 1000;
+/** Reconcile on startup, lifecycle changes, renames and profile reloads. Only failed work and
+ * surviving pipe processes which have not registered again require a follow-up. */
+const RETRY_MS = 1000;
 const PRUNE_INTERVAL_MS = 3_600_000;
 
 interface InboxRuntimeDeps {
@@ -38,6 +35,8 @@ interface InboxRuntimeDeps {
 }
 
 interface InboxRuntime {
+  changed(): void;
+  reloaded(): void;
   pathOf(name: SeatName): string | undefined;
   arm(): void;
   settled(): Promise<void>;
@@ -48,26 +47,44 @@ interface LookLoop {
   timer: TimerId | undefined;
   looking: Promise<void> | undefined;
   isStopped: boolean;
-  nextPruneAt: number;
+  prune: TimerId | undefined;
   hasChanged: boolean;
+  hasReloaded: boolean;
 }
 
 async function runLook(parts: LookParts): Promise<void> {
-  const { deps, sockets, loop } = parts;
-  const now = deps.clock.monotonicMs();
-  if (now >= loop.nextPruneAt) {
-    loop.nextPruneAt = now + PRUNE_INTERVAL_MS;
-    const cutoff = deps.clock.now() - TURN_INBOX_KEPT_MS;
-    try {
-      deps.inbox.prune(cutoff);
-      sockets.forgetOver(cutoff);
-    } catch (error) {
-      deps.logger.error("the inbox could not prune finished messages", { error });
-    }
+  const { loop } = parts;
+  if (!loop.prune) {
+    prune(parts);
   }
+  await refresh(parts);
+}
+
+function prune(parts: LookParts): void {
+  const { deps, sockets, loop } = parts;
+  if (loop.isStopped || !deps.isReady()) {
+    return;
+  }
+  loop.prune = deps.clock.setTimer(PRUNE_INTERVAL_MS, (): void => prune(parts));
+  const cutoff = deps.clock.now() - TURN_INBOX_KEPT_MS;
+  try {
+    deps.inbox.prune(cutoff);
+    sockets.forgetOver(cutoff);
+  } catch (error) {
+    deps.logger.error("the inbox could not prune finished messages", { error });
+  }
+}
+
+async function refresh({ sockets, loop }: LookParts): Promise<void> {
+  const reloaded = loop.hasReloaded;
+  loop.hasReloaded = false;
   await sockets.reconcile();
   if (!loop.isStopped) {
-    sockets.tick();
+    if (reloaded) {
+      sockets.tick();
+    } else {
+      sockets.startOpened();
+    }
   }
 }
 
@@ -77,7 +94,7 @@ interface LookParts {
   readonly loop: LookLoop;
 }
 
-function scheduleNextLook(parts: LookParts, delay = INBOX_LOOK_INTERVAL_MS): void {
+function scheduleNextLook(parts: LookParts, delay: number): void {
   const { deps, loop } = parts;
   if (loop.isStopped) {
     return;
@@ -85,35 +102,29 @@ function scheduleNextLook(parts: LookParts, delay = INBOX_LOOK_INTERVAL_MS): voi
   loop.timer = deps.clock.setTimer(delay, (): void => {
     loop.timer = undefined;
     if (!deps.isReady()) {
-      scheduleNextLook(parts);
+      scheduleNextLook(parts, RETRY_MS);
       return;
     }
     loop.hasChanged = false;
+    let failed = false;
     loop.looking = runLook(parts)
       .catch((error: unknown): void => {
+        failed = true;
         deps.logger.error("the inbox could not look at the seats; looking again", { error });
       })
       .finally((): void => {
         loop.looking = undefined;
         if (loop.hasChanged) {
           scheduleNextLook(parts, 0);
-        } else {
-          scheduleNextLook(parts);
+        } else if (failed || parts.sockets.needsRetry()) {
+          scheduleNextLook(parts, RETRY_MS);
         }
       });
   });
 }
 
-function createInboxRuntime(deps: InboxRuntimeDeps): InboxRuntime {
-  let stopping: Promise<void> | undefined;
-  const loop: LookLoop = {
-    timer: undefined,
-    looking: undefined,
-    isStopped: false,
-    hasChanged: false,
-    nextPruneAt: 0,
-  };
-  const sockets = createInboxSockets({
+function socketsOf(deps: InboxRuntimeDeps, loop: LookLoop): InboxSockets {
+  return createInboxSockets({
     seats: deps.seats,
     watchInput: deps.watchInput,
     listener: deps.listener,
@@ -127,6 +138,19 @@ function createInboxRuntime(deps: InboxRuntimeDeps): InboxRuntime {
     logger: deps.logger,
     isReady: (): boolean => !loop.isStopped && deps.isReady(),
   });
+}
+
+function createInboxRuntime(deps: InboxRuntimeDeps): InboxRuntime {
+  let stopping: Promise<void> | undefined;
+  const loop: LookLoop = {
+    timer: undefined,
+    looking: undefined,
+    isStopped: false,
+    hasChanged: false,
+    hasReloaded: false,
+    prune: undefined,
+  };
+  const sockets = socketsOf(deps, loop);
   const parts = { deps, sockets, loop };
   let unsubscribe: (() => void) | undefined;
   function changed(): void {
@@ -142,6 +166,11 @@ function createInboxRuntime(deps: InboxRuntimeDeps): InboxRuntime {
     }
   }
   return {
+    changed,
+    reloaded(): void {
+      loop.hasReloaded = true;
+      changed();
+    },
     pathOf: (name: SeatName): string | undefined => sockets.pathOf(name),
     arm: (): void => {
       unsubscribe = deps.changes?.(changed);
@@ -157,6 +186,9 @@ function createInboxRuntime(deps: InboxRuntimeDeps): InboxRuntime {
       }
       loop.isStopped = true;
       unsubscribe?.();
+      if (loop.prune !== undefined) {
+        deps.clock.clearTimer(loop.prune);
+      }
       if (loop.timer !== undefined) {
         deps.clock.clearTimer(loop.timer);
         loop.timer = undefined;

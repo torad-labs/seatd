@@ -68,7 +68,10 @@ test("pacing precedes observation and a transient miss retries only to the origi
   await withMessageChannelWorld("bound", async (world) => {
     world.pacing.duplicateWindowMs = DUPLICATE_WINDOW_MS;
     world.setObservationMissing(true);
-    expect(world.channel.prepare(message(world), 0)).toEqual({ kind: "deferred" });
+    expect(world.channel.prepare(message(world), 0)).toEqual({
+      kind: "deferred",
+      retryAt: DUPLICATE_WINDOW_MS,
+    });
     world.advance(DUPLICATE_WINDOW_MS);
     expect(world.channel.prepare(message(world), 1)).toEqual({ kind: "deferred" });
     expect(await deliver(world)).toMatchObject({ kind: "refused", retryable: true });

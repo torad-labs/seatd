@@ -1,3 +1,4 @@
+import type { TimerId } from "#kernel/clock.port.ts";
 import { forgetOver } from "./turn-queue-rebuild.service.ts";
 import type {
   AnsweredMessage,
@@ -6,10 +7,21 @@ import type {
   TurnQueue,
 } from "./turn-queue-state.service.ts";
 
+const RETRY_MS = 1000;
+
+function cancelDeadline(state: PassingState): void {
+  if (state.deadline !== undefined) {
+    state.clock.clearTimer(state.deadline);
+    state.deadline = undefined;
+  }
+}
+
 /** What both turn queues keep to run one pass at a time over their messages. */
 interface PassingState extends AnsweringState {
   busy: Promise<void> | undefined;
   isDirty: boolean;
+  isEnded: boolean;
+  deadline: TimerId | undefined;
   isReady(): boolean;
 }
 
@@ -17,6 +29,7 @@ interface PassingState extends AnsweringState {
 interface QueuePass<State> {
   readonly failure: string;
   run(state: State): Promise<void>;
+  nextDelay(state: State): number | undefined;
 }
 
 /**
@@ -28,15 +41,26 @@ async function runUntilQuiet<State extends PassingState>(
   pass: QueuePass<State>,
 ): Promise<void> {
   state.isDirty = false;
+  let delay: number | undefined;
   try {
     await pass.run(state);
+    delay = pass.nextDelay(state);
   } catch (error) {
+    delay = RETRY_MS;
     state.logger.error(pass.failure, { seat: state.seat, error });
   }
-  if (state.isDirty) {
+  if (state.isDirty && !state.isEnded) {
     await runUntilQuiet(state, pass);
   } else {
     state.busy = undefined;
+    if (!state.isEnded && delay !== undefined) {
+      state.deadline = state.clock.setTimer(delay, (): void => {
+        state.deadline = undefined;
+        if (!state.isEnded && state.isReady()) {
+          startPass(state, pass);
+        }
+      });
+    }
   }
 }
 
@@ -49,6 +73,7 @@ function startPass<State extends PassingState>(state: State, pass: QueuePass<Sta
     state.isDirty = true;
     return;
   }
+  cancelDeadline(state);
   // Publish ownership before a pass can synchronously trigger a new input notification.
   const done = Promise.withResolvers<void>();
   state.busy = done.promise;
@@ -80,4 +105,4 @@ function sharedCalls<Message extends AnsweredMessage>(
 }
 
 export type { QueuePass };
-export { sharedCalls, startPass };
+export { cancelDeadline, RETRY_MS, sharedCalls, startPass };
