@@ -141,10 +141,13 @@ async function createAdapter(options: Launch, witness: LaunchWitness): Promise<D
 }
 
 function desktopSession(launch: ClaudeLaunchArgs, host?: string): string {
+  if (launch.sessionId !== undefined && launch.sessionId !== "") {
+    return launch.sessionId;
+  }
   if (launch.resume !== undefined && launch.resume !== "") {
     return launch.resume;
   }
-  return launch.sessionId ?? host ?? crypto.randomUUID();
+  return host ?? crypto.randomUUID();
 }
 
 export { desktopSession, runDirect };

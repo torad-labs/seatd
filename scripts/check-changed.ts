@@ -138,7 +138,11 @@ async function staticCommands(
   }
   if (changed.some((path) => SOURCE.test(path))) {
     commands.push(toolCommand("tsc", "--noEmit", "-p", "tsconfig.json"));
-    commands.push(...(await existing(root, ["scripts/worth-check.ts"])).map((script) => ["bun", script]));
+    commands.push(
+      ...(await existing(root, ["scripts/worth-check.ts", "scripts/pipe-ownership-check.ts"])).map(
+        (script) => ["bun", script],
+      ),
+    );
   }
   if (changed.some((path) => SOURCE.test(path) && path.startsWith("packages/"))) {
     commands.push(toolCommand("tsc", "--noEmit", "-p", "packages/tsconfig.json"));

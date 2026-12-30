@@ -410,6 +410,14 @@ Claude Desktop is a supported seatd client. The [versioned Desktop and AGY catal
 
 ### Desktop operation binding
 
+The [ownership check](../scripts/pipe-ownership.ts) enforces the [translator rules](../rules.md).
+A free editor can receive a command while an earlier transcript receipt is missing. The AGY
+transcript supplies the native input step for routing the result to the original Desktop UUID.
+An idle Stop carrying an error ends that exchange. A continuation keeps its reply address.
+The first native root hook reports `native_conversation_id` to the caller in a system notification.
+A caller can pass that ID to `--resume` and preserve its separate Desktop ID with `--session-id`.
+The journal records private aliases for IDs, callbacks and model selections.
+
 The [managed launcher](../apps/pipe/src/acp/acp-process.adapter.ts) selects a single native
 interactive AGY process on eligible Linux Desktop launches. The existing Desktop command
 line needs no extra flag. The [owner check](../apps/pipe/src/adapters/host-files/agy-desktop-owner.adapter.ts)

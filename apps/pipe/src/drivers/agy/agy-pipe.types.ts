@@ -26,7 +26,7 @@ interface AgyHookRun {
   readonly step: number | undefined;
   /** At a `Stop`: nothing the conversation started is still running. */
   readonly isIdle: boolean;
-  readonly termination?: "custom_hook" | "cancelled" | "natural" | "other" | "absent";
+  readonly termination?: "custom_hook" | "cancelled" | "natural" | "failed" | "other" | "absent";
   /** Settled once `agy` waits for this run no more, answered or not. */
   readonly gone: Promise<void>;
   answer(reply: JsonRecord): void;

@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import type { JsonRecord } from "../../acp/acp-json.types.ts";
 import { fixture } from "../../adapters/host-files/_native-fixture.ts";
 import { wireNames } from "../../stream/operation-keys.policy.ts";
 import { user } from "../../translators/_desktop-cases.ts";
@@ -7,8 +8,8 @@ import type { Trace } from "../../translators/_desktop-steering.ts";
 import { clickTrace } from "../../translators/_desktop-steering.ts";
 import type { Call, DesktopInput } from "../../translators/desktop-wire.policy.ts";
 import { encodeDesktop } from "../../translators/desktop-wire.policy.ts";
-
-import { bar, type OwnershipScene, paste, scene } from "./_ownership-scene.adapter.ts";
+import { bar, type OwnershipScene, panel, paste, scene } from "./_ownership-scene.adapter.ts";
+import { receiveHook } from "./agy-terminal-hook.adapter.ts";
 
 const { join, mkdirSync, writeFileSync }: typeof fixture = fixture;
 
@@ -24,7 +25,6 @@ function liveEditor(s: OwnershipScene): { file: string; live(bodies: string[], d
   mkdirSync(directory, { recursive: true });
   const file = join(directory, "transcript_full.jsonl");
   writeFileSync(file, "");
-  Object.assign(s.adapter, { turn: { step: 0, id: "root", fingerprint: "" } });
   Object.assign(s.adapter.queries, { identity: { conversation: root, model: undefined } });
   let clock = 0;
   Object.assign(s.adapter.keyboard, {
@@ -189,3 +189,89 @@ test("pending handoff is already journaled, controls stay live, disconnect retir
     await s.close();
   }
 });
+
+function native(s: OwnershipScene, conversationId: string, payload: JsonRecord): void {
+  receiveHook(s.wall, {
+    payload: { conversationId, ...payload },
+    gone: new Promise<void>(() => undefined),
+    answer: () => undefined,
+  });
+}
+
+function hookFiles(s: OwnershipScene): { owner: string; path: string } {
+  const owner = crypto.randomUUID();
+  const dir = join(s.dir, "brain", owner, ".system_generated", "logs");
+  mkdirSync(dir, { recursive: true });
+  const path = join(dir, "transcript_full.jsonl");
+  writeFileSync(path, "");
+  let now = 0;
+  Object.assign(s.wall, { listener: { close: (): void => undefined } });
+  Object.assign(s.wall.keyboard, {
+    clock: () => {
+      now += KEY_INTERVAL;
+      return now;
+    },
+  });
+  return { owner, path };
+}
+for (const early of [false, true]) {
+  test(`native receipts and Stop route independently of PreInvocation timing, stop first=${early}`, async () => {
+    const s = scene();
+    try {
+      const { owner, path } = hookFiles(s);
+      const first = crypto.randomUUID();
+      const second = crypto.randomUUID();
+      const invoke = { hookEventName: "PreInvocation" };
+      const stop = { hookEventName: "Stop", fullyIdle: true, terminationReason: "NO_TOOL_CALL" };
+      expect(s.bound.read(encodeDesktop(user(first, "first")))).toBe("transferring");
+      native(s, owner, invoke);
+      const a = row("first", 1);
+      writeFileSync(path, a);
+      s.show(panel);
+      native(s, owner, { ...stop, continuationActive: true });
+      expect(s.frames.some((f) => f.type === "result")).toBe(false);
+      native(s, owner, { ...stop, error: "provider failure", stepIdx: 2 });
+      expect(s.frames.filter((f) => f.type === "result")).toMatchObject([
+        { [wireNames.userMessageUuid]: first, [wireNames.isError]: true },
+      ]);
+      expect(s.bound.read(encodeDesktop(user(second, "second")))).toBe("transferring");
+      native(s, owner, invoke);
+      native(s, owner, { ...stop, error: "late", stepIdx: 2 });
+      const both = a + row("second", PAIR_STEP);
+      writeFileSync(path, both);
+      s.show(panel);
+      const reply = JSON.stringify({
+        type: "PLANNER_RESPONSE",
+        source: "MODEL",
+        status: "DONE",
+        [wireNames.stepIndex]: LATE_STEP,
+        content: "final",
+      });
+      if (early) {
+        native(s, owner, { ...stop, stepIdx: LATE_STEP });
+      } else {
+        writeFileSync(path, `${both}${reply}\n`);
+        s.show(panel);
+      }
+      expect(s.frames.filter((f) => f.type === "result")).toHaveLength(1);
+      if (early) {
+        writeFileSync(path, `${both}${reply}\n`);
+        s.show(panel);
+      } else {
+        native(s, owner, { ...stop, stepIdx: LATE_STEP });
+      }
+      native(s, owner, { ...stop, stepIdx: LATE_STEP });
+      expect(s.frames.filter((f) => f.type === "result")).toMatchObject([
+        { [wireNames.userMessageUuid]: first, [wireNames.isError]: true },
+        { [wireNames.userMessageUuid]: second, [wireNames.isError]: false, result: "final" },
+      ]);
+      expect(s.frames.filter((f) => f.native_conversation_id)).toMatchObject([
+        { [wireNames.nativeConversationId]: owner, [wireNames.sessionId]: session },
+      ]);
+      expect(s.writes).toEqual([`${paste("first")}\r`, `${paste("second")}\r`]);
+      expect(JSON.stringify(s.db.query("select data from exchange").all())).not.toContain(owner);
+    } finally {
+      await s.close();
+    }
+  });
+}

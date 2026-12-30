@@ -53,8 +53,15 @@ function registrationSummary(exchange: Command | Observation, alias: (id: string
       return { target: alias(exchange.target) };
     case "review":
       return { callback: alias(exchange.callback), call: alias(exchange.call) };
+    case "promptReview":
+      return { callback: alias(exchange.callback) };
+    case "nativeIdentity":
+      return { conversation: alias(exchange.conversation) };
     case "selectModel":
-      return { explicit: exchange.model !== undefined };
+      return {
+        explicit: exchange.model !== undefined,
+        ...(exchange.model !== undefined && { model: alias(exchange.model) }),
+      };
     case "replaceTools":
       return { servers: exchange.names.length };
     case "toolRpc":
@@ -222,7 +229,12 @@ function responseSummary(exchange: Command | Observation, alias: (id: string) =>
         };
       }
       if (exchange.facts.source === "native_picker") {
-        return { source: "native_picker", ownerSelection: true };
+        const model = exchange.facts.selected_model;
+        return {
+          source: "native_picker",
+          ownerSelection: true,
+          ...(typeof model === "string" && { model: alias(model) }),
+        };
       }
       return {};
     case "callbackIssue":

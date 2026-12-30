@@ -9,14 +9,11 @@ import {
 import type { JsonRecord } from "../../acp/acp-json.types.ts";
 import type { Observe } from "../../stream/operation.types.ts";
 import type { startNativeAgy } from "./agy-connection.adapter.ts";
-import type { DirectOptions, IsolatedBoundary } from "./agy-direct.types.ts";
 import type { DirectHooks } from "./agy-direct-hooks.service.ts";
 
-class DirectOutput {
-  readonly options: DirectOptions | IsolatedBoundary;
-  constructor(options: DirectOptions | IsolatedBoundary) {
-    this.options = options;
-  }
+import { DirectQueries } from "./agy-direct-queries.adapter.ts";
+
+class DirectOutput extends DirectQueries {
   owner: ReturnType<typeof startNativeAgy> | undefined;
   routes: DirectHooks | undefined;
   opening: string | undefined;
@@ -26,7 +23,6 @@ class DirectOutput {
   readonly inFlightInputs = new Map<string, number>();
   reading: string | undefined;
   address: { root: string; step: number } | undefined;
-  identity: { readonly conversation: string; readonly model: string | undefined } | undefined;
 
   line(line: string, observe: Observe): void {
     const frame = parseJsonRecordLine(line);

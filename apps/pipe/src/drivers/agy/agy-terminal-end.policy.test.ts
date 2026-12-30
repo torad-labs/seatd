@@ -6,7 +6,7 @@ import { session } from "../../translators/_desktop-samples.ts";
 import { desktopOperations } from "../../translators/desktop-operations.service.ts";
 import { project, received } from "./_desktop-stdio.adapter.ts";
 import { hookRunOf } from "./agy-pipe-lines.policy.ts";
-import { correlateHook, type EndAddress, plannerEnd } from "./agy-terminal-end.policy.ts";
+import { plannerEnd, type Stop, stopEvidence } from "./agy-terminal-end.policy.ts";
 
 const LATER_STEP = 6;
 
@@ -17,7 +17,7 @@ const planner = {
   content: "**Finished**",
   [wireNames.stepIndex]: 7,
 };
-function notify(t: EndAddress, values: JsonRecord = {}): void {
+function notify(values: JsonRecord = {}): Stop | undefined {
   const hook = hookRunOf({
     payload: {
       conversationId: "owner",
@@ -32,18 +32,13 @@ function notify(t: EndAddress, values: JsonRecord = {}): void {
   if (!hook) {
     throw new Error("invalid supplied callback");
   }
-  correlateHook(t, "owner", hook);
-}
-function start(): EndAddress {
-  const t: EndAddress = { step: 4 };
-  notify(t, { hookEventName: "PreInvocation" });
-  return t;
+  return stopEvidence(hook, "owner");
 }
 for (const stopFirst of [false, true]) {
   test(`root completion before render even with unresolved IDs, Stop first=${stopFirst}`, () => {
-    const t = start();
+    let t: Stop | undefined;
     if (stopFirst) {
-      notify(t);
+      t = notify();
     }
     let selectedObserved: (typeof planner)[];
     if (stopFirst) {
@@ -51,11 +46,11 @@ for (const stopFirst of [false, true]) {
     } else {
       selectedObserved = [planner];
     }
-    expect(plannerEnd(selectedObserved, t, true, false)).toBeUndefined();
+    expect(plannerEnd(selectedObserved, 1, t, false)).toBeUndefined();
     if (!stopFirst) {
-      notify(t);
+      t = notify();
     }
-    const result = plannerEnd([planner], t, true, false);
+    const result = plannerEnd([planner], 1, t, false);
     expect(result).toMatchObject({ source: "stop_and_planner", response: "**Finished**" });
     const out: JsonRecord[] = [];
     const endpoint = desktopOperations({ sessionId: session, uuid: () => crypto.randomUUID() }, (line) =>
@@ -84,17 +79,11 @@ test("a stale, child, interrupted or non-idle hook cannot complete this root", (
     { terminationReason: "TERMINAL_CUSTOM_HOOK" },
     { error: "failed" },
   ]) {
-    const t = start();
-    notify(t, v);
-    expect(plannerEnd([planner], t, true, true)).toBeUndefined();
+    expect(plannerEnd([planner], 1, notify(v), false)).toBeUndefined();
   }
-  const late = start();
-  late.step = LATER_STEP;
-  notify(late);
-  expect(plannerEnd([planner], late, true, true)).toBeUndefined();
-  notify(late, { hookEventName: "PreInvocation" });
-  notify(late);
-  const final = required(plannerEnd([planner], late, true, false));
+  expect(notify({ hookEventName: "PreInvocation" })).toBeUndefined();
+  expect(notify({ error: "failed" })).toMatchObject({ termination: "failed" });
+  const final = required(plannerEnd([planner], LATER_STEP, notify(), false));
   expect(final).toMatchObject({ step: 7 });
   expect(
     project([{ kind: "terminal", id: "late", status: "success", result: final }]).filter(
@@ -106,18 +95,10 @@ test("a stale, child, interrupted or non-idle hook cannot complete this root", (
       [wireNames.userMessageUuid]: "late",
     },
   ]);
-  const prev = start();
-  notify(prev);
-  prev.step = LATER_STEP;
-  expect(plannerEnd([planner], prev, true, true)).toBeUndefined();
-  const t = start();
-  notify(t);
-  notify(t, { hookEventName: "PreInvocation" });
-  expect(plannerEnd([planner], t, true, true)).toBeUndefined();
+  expect(plannerEnd([planner], planner.step_index, notify(), false)).toBeUndefined();
 });
 test("partial text, later tools and new user input cannot complete a previous response", () => {
-  const t = start();
-  notify(t);
+  const t = notify();
   expect(
     project([
       { kind: "progress", id: "running", step: 7, state: "RUNNING", text: "partial", detail: {} },
@@ -131,7 +112,7 @@ test("partial text, later tools and new user input cannot complete a previous re
     { content: " " },
   ]) {
     expect(
-      plannerEnd([planner, { ...planner, ...extra, [wireNames.stepIndex]: 8 }], t, true, true),
+      plannerEnd([planner, { ...planner, ...extra, [wireNames.stepIndex]: 8 }], 1, t, false),
     ).toBeUndefined();
   }
 });

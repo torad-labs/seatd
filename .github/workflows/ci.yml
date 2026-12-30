@@ -338,6 +338,10 @@ jobs:
         if: ${{ !cancelled() && matrix.part == 'static' }}
         run: bun scripts/ci-shards-check.ts
 
+      - name: Pipe ownership
+        if: ${{ !cancelled() && matrix.part == 'static' && steps.install.outcome == 'success' }}
+        run: bun scripts/pipe-ownership-check.ts
+
       - name: Tests that catch nothing, and dead ends
         if: ${{ !cancelled() && matrix.part == 'static' && steps.install.outcome == 'success' }}
         run: bun scripts/worth-check.ts

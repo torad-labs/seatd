@@ -3,13 +3,13 @@ import { wireNames } from "../../stream/operation-keys.policy.ts";
 import { ChildWire } from "./agy-direct-child.adapter.ts";
 import { DirectHooks } from "./agy-direct-hooks.service.ts";
 import { openOwner } from "./agy-direct-launch.adapter.ts";
-import { DirectQueries } from "./agy-direct-queries.adapter.ts";
+import { DirectOutput } from "./agy-direct-output.adapter.ts";
 import { submit } from "./agy-direct-send.adapter.ts";
 import { DirectTools } from "./agy-direct-tools.adapter.ts";
 import { limits } from "./agy-operation-limits.policy.ts";
 
 /** One owner process. Only the outstanding reply addresses can be correlated on this unnumbered wire. */
-class DirectAgy extends DirectQueries implements OperationAdapter {
+class DirectAgy extends DirectOutput implements OperationAdapter {
   readonly tools = new DirectTools();
   readonly childWire = new ChildWire();
   readonly finished = Promise.withResolvers<void>();
@@ -120,7 +120,7 @@ class DirectAgy extends DirectQueries implements OperationAdapter {
       case "usage":
       case "context":
       case "status":
-        return this.inspect(command, routes);
+        return this.inspect(command, routes, this.owner?.program.isOver() === false);
       case "hostReply":
       case "decision":
       case "cancel":

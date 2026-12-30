@@ -2,24 +2,25 @@ import type { Command, Dispatch, Observe } from "../../stream/operation.types.ts
 import type { DirectOptions, IsolatedBoundary } from "./agy-direct.types.ts";
 import { DirectActions, directHookListing } from "./agy-direct-actions.adapter.ts";
 import type { DirectHooks } from "./agy-direct-hooks.service.ts";
-import { DirectOutput } from "./agy-direct-output.adapter.ts";
 import { directReport } from "./agy-direct-report.service.ts";
 
 type Query = Extract<
   Command,
   { kind: "version" | "stopTask" | "taskOutput" | "hooks" | "settings" | "status" | "usage" | "context" }
 >;
-class DirectQueries extends DirectOutput {
+class DirectQueries {
+  readonly options: DirectOptions | IsolatedBoundary;
+  identity: { readonly conversation: string; readonly model: string | undefined } | undefined;
   readonly actions: DirectActions | undefined;
 
   constructor(options: DirectOptions | IsolatedBoundary) {
-    super(options);
+    this.options = options;
     if (!("capture" in options)) {
       this.actions = new DirectActions(options);
     }
   }
 
-  inspect(command: Query, routes: DirectHooks): Dispatch {
+  inspect(command: Query, routes: DirectHooks, connected = false): Dispatch {
     const { identity } = this;
     if (!identity) {
       return "unavailable";
@@ -34,7 +35,7 @@ class DirectQueries extends DirectOutput {
       routes.observe({
         kind: "status",
         id: command.id,
-        facts: { connected: this.owner?.program.isOver() === false },
+        facts: { connected },
       });
       return "local";
     }

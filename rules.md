@@ -15,6 +15,15 @@ A translator or adapter must never maintain its own queue, lifecycle model, pend
 state machine or database of reconstructed truth. Process supervision and daemon storage have separate
 responsibilities. Neither gives a translator authority over an application's session.
 
+**Enforcement** · `bun run check:pipe-ownership` follows TypeScript imports from the Desktop translator,
+the shared binding and the interactive AGY adapter. It checks which fields can survive a call, the shapes
+of correlation records and the dependencies of the writer. A new storage location must identify its
+endpoint, the wire address or physical resource it holds and the event that releases it.
+Changes to these constraints are architecture changes. A green behavior test alone cannot justify them.
+
+**Regression test** · Delay or omit an unrelated receipt. The same input and model selection must still
+reach an available editor. Deliver the receipt later and check the original address, including duplicate text.
+
 **Review** · Which endpoint can tell us whether this item is still waiting?
 
 ## 2. Correlate only to route

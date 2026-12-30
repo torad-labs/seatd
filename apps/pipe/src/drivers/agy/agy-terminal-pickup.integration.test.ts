@@ -42,12 +42,12 @@ test("busy keyboard, overlay and missing hint retain the original action and nev
   expect(io.writable(next("C"))).toBeInstanceOf(Promise);
   show([]);
   expect(events.some((e) => e.kind === "nativePromotion" || e.kind === "pickup")).toBe(false);
-  expect(io.pickup("A", 2)).toBe(true);
+  expect(io.pickup("A", 2)).toEqual(["A"]);
   expect(io.writable(next("C"))).toBeUndefined();
   io.submit(next("C"));
   show([], "C");
   show(["C"]);
-  expect(io.pickup("C", PICKUP_STEP_5)).toBe(true);
+  expect(io.pickup("C", PICKUP_STEP_5)).not.toEqual([]);
   expect(events.filter((e) => e.kind === "pickup").map((e) => e.id)).toEqual(["A", "C"]);
   expect(events.filter((e) => e.kind === "ack")).toEqual([
     { kind: "ack", id: "click", facts: { outcome: "applied", source: "native_terminal" } },
@@ -64,7 +64,7 @@ for (const issued of [true, false]) {
       hide();
     }
     io.control(promote);
-    expect(io.pickup("A", PICKUP_STEP_3)).toBe(true);
+    expect(io.pickup("A", PICKUP_STEP_3)).not.toEqual([]);
     if (issued) {
       io.fail();
     }
@@ -100,7 +100,7 @@ test("native five-row action never synthesizes five transcript records", () => {
   expect(io.control({ kind: "withdraw", id: "one", target: "A" })).toBe("scope_mismatch");
   io.control(promote);
   show(ids, "", false);
-  expect(io.pickup(ids.join("\n"), PICKUP_STEP_4)).toBe(true);
+  expect(io.pickup(ids.join("\n"), PICKUP_STEP_4)).toEqual(ids);
   show([]);
   expect(events.filter((e) => e.kind === "ack")).toHaveLength(1);
   expect(writes.filter((x) => x === "\r")).toHaveLength(PICKUP_STEP_5);
@@ -119,8 +119,8 @@ test("unobserved gesture on completion remains unknown, later input is correlate
     { kind: "unavailable", id: "click", reason: "uncertain" },
     { kind: "unresolvedInput", id: "A" },
   ]);
-  expect(io.pickup("A", PICKUP_STEP_9)).toBe(true);
-  expect(io.pickup("A", PICKUP_STEP_9)).toBe(false);
+  expect(io.pickup("A", PICKUP_STEP_9)).not.toEqual([]);
+  expect(io.pickup("A", PICKUP_STEP_9)).toEqual([]);
   expect(writes.filter((k) => k === "\x1bm")).toHaveLength(1);
   expect(events.some((e) => e.kind === "ack")).toBe(false);
 });
@@ -172,16 +172,16 @@ test("a real receipt without a click resolves only that occurrence of repeated c
     }
     show(selectedAfter);
   }
-  expect(io.pickup("same", 2)).toBe(true);
+  expect(io.pickup("same", 2)).toEqual(["one"]);
   show(["same"]);
   expect(io.has("one")).toBe(false);
   expect(io.has("two")).toBe(true);
-  expect(io.pickup("same", PICKUP_STEP_5)).toBe(true);
+  expect(io.pickup("same", PICKUP_STEP_5)).toEqual(["two"]);
   expect(events.filter((e) => e.kind === "pickup").map((e) => e.id)).toEqual(["one", "two"]);
   expect(writes.filter((s) => s === "\r")).toHaveLength(2);
   expect(writes).not.toContain("\x1bm");
 });
-test("later eligible head waits for the consumed prefix, Cancel never widens", async () => {
+test("a delayed earlier receipt cannot postpone a later Send Now or include a subsequent write", async () => {
   using transport = driver();
   const { io, events, show, writes, hide } = transport;
   io.submit(next("A"));
@@ -193,16 +193,18 @@ test("later eligible head waits for the consumed prefix, Cancel never widens", a
   const remaining = { ...promote, target: "B" };
   expect(io.control({ kind: "withdraw", id: "cancel", target: "B" })).toBe("scope_mismatch");
   hide();
-  const held = io.writable(remaining);
-  show(["B"]);
-  await held;
-  const blocked = io.writable(remaining);
-  expect(blocked).toBeInstanceOf(Promise);
-  expect(io.pickup("A", PICKUP_STEP_3)).toBe(true);
-  await blocked;
   expect(io.writable(remaining)).toBeUndefined();
-  io.control(remaining);
+  expect(io.control(remaining)).toBe("requested");
+  show(["B"]);
+  const later = io.writable(next("C"));
+  expect(later).toBeInstanceOf(Promise);
   show([]);
+  await later;
+  expect(io.writable(next("C"))).toBeUndefined();
+  io.submit(next("C"));
+  show([], "C");
+  show(["C"]);
+  expect(io.pickup("A", PICKUP_STEP_3)).not.toEqual([]);
   io.pickup("B", PICKUP_STEP_5);
   expect(events.filter((e) => e.kind === "pickup").map((x) => x.id)).toEqual(["A", "B"]);
   expect(writes.filter((k) => k === "\x1bm")).toHaveLength(1);
@@ -242,16 +244,16 @@ test("directed next is one multiline paste, physical receipt releases its addres
   expect(io.control({ kind: "queueUpdate", id: "button", target: "peer", priority: "now" })).toBe(
     "scope_mismatch",
   );
-  expect(io.pickup("A", 1)).toBe(false);
+  expect(io.pickup("A", 1)).toEqual([]);
   expect(events.filter((e) => e.kind === "pickup")).toHaveLength(0);
   const nextWrite = io.writable({ ...cmd, id: "next" });
   expect(nextWrite).toBeDefined();
-  expect(io.pickup(text, 2)).toBe(true);
+  expect(io.pickup(text, 2)).not.toEqual([]);
   await nextWrite;
 
   show([]);
   expect(events.filter((e) => e.kind === "pickup").map((e) => e.id)).toEqual(["peer"]);
-  expect(io.pickup(text, PICKUP_STEP_3)).toBe(false);
+  expect(io.pickup(text, PICKUP_STEP_3)).toEqual([]);
   expect(io.submit({ ...cmd, parts: ["bad\x1b"] })).toBe("scope_mismatch");
 });
 
@@ -275,8 +277,8 @@ test("owner's send-immediately mapping reverses fresh submission keys and leaves
     }
     expect(writes.at(-1)).toBe(selectedExpected);
     expect(events.some((e) => e.kind === "pickup")).toBe(false);
-    expect(io.pickup("A", PICKUP_STEP_4)).toBe(true);
-    expect(io.pickup("A", PICKUP_STEP_4)).toBe(false);
+    expect(io.pickup("A", PICKUP_STEP_4)).not.toEqual([]);
+    expect(io.pickup("A", PICKUP_STEP_4)).toEqual([]);
     expect(io.has()).toBe(false);
   }
 });

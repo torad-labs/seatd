@@ -11,13 +11,12 @@ import { session } from "../../translators/_desktop-samples.ts";
 import { desktopOperations } from "../../translators/desktop-operations.service.ts";
 import { encodeDesktop } from "../../translators/desktop-wire.policy.ts";
 import { received } from "./_desktop-stdio.adapter.ts";
+import { paste } from "./_ownership-scene.adapter.ts";
 import { profileText } from "./_terminal-input.adapter.ts";
 import { editor } from "./agy-editor.policy.ts";
 import { InteractiveAgy } from "./agy-interactive.adapter.ts";
-import { hookRunOf } from "./agy-pipe-lines.policy.ts";
 import { activePermission } from "./agy-prompt.policy.ts";
 import { agyRosterOf } from "./agy-roster.policy.ts";
-import { correlateHook, plannerEnd } from "./agy-terminal-end.policy.ts";
 import { loadTerminalProfile } from "./agy-terminal-profile.adapter.ts";
 import type { TerminalProfile } from "./agy-terminal-profile.policy.ts";
 
@@ -25,7 +24,6 @@ const TERMINAL_COLUMNS = 112;
 const SECOND_TASK = 3;
 const { join, rmSync, temporary, writeFileSync }: typeof fixture = fixture;
 
-const low = "gemini-helium-low";
 const after = "gemini-4-neon-low";
 const bar = "─".repeat(TERMINAL_COLUMNS);
 const input = (model: string, draft = ""): string =>
@@ -46,15 +44,6 @@ const change = encodeDesktop({
   payload: { model: "claude-antigravity--gem-4-neon" },
 });
 const settings = encodeDesktop({ type: "control_request", id: "read", name: "get_settings", payload: {} });
-const planner: JsonRecord = {
-  source: "MODEL",
-  type: "PLANNER_RESPONSE",
-  status: "DONE",
-  content: "visible",
-  [wireNames.stepIndex]: 4,
-  model: low,
-};
-
 function pickerAdapter(dir: string, ui?: TerminalProfile): InteractiveAgy {
   const standard = { folder: dir, library: "", namespace: [] };
   const adapter = new InteractiveAgy({
@@ -80,8 +69,6 @@ function windowOf(
   dir: string,
   ui?: TerminalProfile,
 ): {
-  address: { id: string; step: number; invocation: number; fingerprint: string };
-  run: NonNullable<ReturnType<typeof hookRunOf>>;
   wall: InteractiveAgy;
   show(view: string): void;
   writes: string[];
@@ -97,24 +84,8 @@ function windowOf(
   );
   const bound = bindOperations({ translator, adapter }, dir);
   let frame = input("Gemini Helium", " unsent");
-  const address = { id: "root", step: 0, invocation: 0, fingerprint: "" };
-  const run = hookRunOf({
-    payload: {
-      hookEventName: "Stop",
-      conversationId: "root",
-      rootConversationId: "root",
-      terminationReason: "NO_TOOL_CALL",
-      fullyIdle: false,
-    },
-    gone: new Promise<void>(() => undefined),
-    answer: () => undefined,
-  });
-  if (!run) {
-    throw new Error("no supplied hook");
-  }
   const wall = adapter;
   Object.assign(adapter, {
-    turn: address,
     profile: dir,
     roster: agyRosterOf("gemini-helium-low\tGemini Helium (Low)\ngemini-4-neon-low\tGemini Neon (Low)"),
     screen: { frame: () => frame, [Symbol.dispose]: (): void => undefined },
@@ -124,7 +95,7 @@ function windowOf(
     frame = view;
     wall.redraw();
   };
-  return { address, run, wall, show, writes, output, bound, current: (): string => frame };
+  return { wall, show, writes, output, bound, current: (): string => frame };
 }
 function running(wall: InteractiveAgy): void {
   const { tasks } = wall.routes;
@@ -155,11 +126,24 @@ const confirmed = [
     },
   },
 ];
+function selections(path: string): unknown[][] {
+  const audit = exchangeRecords(path);
+  try {
+    const rows = audit
+      .query(
+        "select json_extract(data,'$.model') from exchange where operation in ('selectModel','ack') and json_extract(data,'$.model') is not null",
+      )
+      .values();
+    return rows;
+  } finally {
+    audit.close();
+  }
+}
 test("standard binding with two running workers routes a parent picker independently of result or idle", async () => {
   // The final keyboard write is recorded only. These are supplied screen
   // fixtures, not model or worker observations. No AGY executable is opened.
   const dir = temporary("seatd-picker-");
-  const { wall, address, run, output, writes, bound, show, current } = windowOf(dir);
+  const { wall, output, writes, bound, show, current } = windowOf(dir);
   try {
     running(wall);
     const { tasks } = wall.routes;
@@ -167,8 +151,6 @@ test("standard binding with two running workers routes a parent picker independe
     expect(writes).toEqual([]);
     show("Requesting permission for:\ncommand\n> 1. Yes, run command");
     expect(writes).toEqual([]);
-    correlateHook(address, "root", run);
-    expect(plannerEnd([planner], address, true, true)).toBeUndefined();
     show(input("Gemini Helium"));
     expect(await pending).toBe("requested");
     expect(writes).toEqual(["/model"]);
@@ -187,18 +169,18 @@ test("standard binding with two running workers routes a parent picker independe
     show(input("Gemini Neon"));
     show(current());
     expect(output.filter((x) => x.type === "control_response")).toMatchObject(confirmed);
-    expect(wall.turn).toBe(address);
+    const rows = selections(bound.path);
+    const expectedAliases = 3;
+    expect(rows).toHaveLength(expectedAliases);
+    expect(new Set(rows.flat()).size).toBe(2);
+    expect(JSON.stringify(rows)).not.toContain("neon");
     expect(tasks.shell.size).toBe(2);
     expect(output.some((x) => x.type === "result" || x.subtype === "task_notification")).toBe(false);
     expect(await bound.read(settings)).toBe("local");
     expect(output.at(-1)).toMatchObject({ response: { response: { effective: { model: after } } } });
     expect(editor(current())).toMatchObject({ model: "Gemini Neon", draft: "" });
     expect(await bound.read(encodeDesktop(user(crypto.randomUUID(), "Confirm")))).toBe("transferring");
-    const confirmation = "Confirm";
-    expect(writes.at(-1)).toBe(`\x1b[200~${confirmation}\x1b[201~`);
-    show(input("Gemini Neon", " Confirm"));
-    expect(writes.at(-1)).toBe("\r");
-
+    expect(writes.at(-1)).toBe(`${paste("Confirm")}\r`);
     expect(received(output)).toEqual(output);
     expect(attempts(bound.path)).toEqual([["selectModel"], ["settings"], ["submit"]]);
   } finally {
@@ -211,9 +193,8 @@ test("rapid root input waits for the native keyboard and preserves one command",
   const dir = temporary("seatd-root-");
   const { wall, show, writes, bound, output } = windowOf(dir);
   try {
-    wall.turn = undefined;
     show(input("Gemini Helium"));
-    wall.keyboard.rootSent();
+    wall.keyboard.lastEnter = wall.keyboard.clock();
     const previous = wall.keyboard.lastEnter;
     const id = crypto.randomUUID();
     const followUp = "Fast follow up";
@@ -274,7 +255,7 @@ test("an active root preserves multiline follow-up as one paste and waits for th
   const dir = temporary("seatd-paragraphs-");
   const { wall, show, writes, bound, output } = windowOf(dir);
   try {
-    show(input("Gemini Helium"));
+    show(input("Gemini Helium").replace("? for shortcuts", "esc to cancel"));
     const id = crypto.randomUUID();
     const text = "First paragraph\n\n最後";
     expect(await bound.read(encodeDesktop(user(id, text, "next")))).toBe("transferring");
@@ -284,9 +265,9 @@ test("an active root preserves multiline follow-up as one paste and waits for th
     show(input("Gemini Helium"));
     expect(await switching).toBe("requested");
     expect(writes.at(-1)).toBe("/model");
-    expect(wall.keyboard.pickup("First paragraph", 1)).toBe(false);
-    expect(wall.keyboard.pickup(text, 2)).toBe(true);
-    expect(wall.keyboard.pickup(text, 2)).toBe(false);
+    expect(wall.keyboard.pickup("First paragraph", 1)).toEqual([]);
+    expect(wall.keyboard.pickup(text, 2)).toEqual([id]);
+    expect(wall.keyboard.pickup(text, 2)).toEqual([]);
     const receipts = received(output).filter((v) => v.type === "command_lifecycle" && v.state === "started");
     expect(receipts.map((v) => v.command_uuid)).toEqual([id]);
   } finally {
