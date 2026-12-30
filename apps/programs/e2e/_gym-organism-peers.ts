@@ -243,5 +243,4 @@ async function setupOrganismE2eFixtures(home: string): Promise<OrganismFixturePa
   return paths;
 }
 
-export type { OrganismFixturePaths } from "./_gym-organism-workers.ts";
 export { setupOrganismE2eFixtures };

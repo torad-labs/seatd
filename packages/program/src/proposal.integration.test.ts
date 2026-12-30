@@ -49,7 +49,7 @@ const gate = cap.program("gate", {
 });
 const loops = cap.subprogram("loops", { cwd: "/tmp", actions: ["run"] });
 const cleanPort = port<{ tsPath: string }>("clean", { tsPath: "string" });
-const initial = { era: 2, nextTs: "", summaryJson: "" };
+const initial = { era: 2, nextTs: "", summaryJson: "", inlineJson: "{\\"name\\":\\"str-child\\"}" };
 export default program({
   name: "proposal-parent",
   caps: [gate, loops],
@@ -91,7 +91,16 @@ export default program({
           proposal: tsProposal(ctx.state.nextTs, { initial: { era: ctx.state.era } }),
         }),
     ),
-    on({ id: "sub-fail", when: "subprogramFailed", stops: ["failure"] }, () => stop("failure")),
+    on<unknown, typeof initial>(
+      { id: "sub-fail", when: "subprogramFailed", reads: ["era", "inlineJson"], attaches: ["evolveBranch"] },
+      (_, ctx) =>
+        attach("evolveBranch", {
+          proposal:
+            ctx.state.era > 1
+              ? instantiate({ name: "inline-obj-child", initial: { focus: "inline" } }, { era: ctx.state.era })
+              : instantiate(ctx.state.inlineJson, { era: ctx.state.era }),
+        }),
+    ),
     on({ id: "branch-ok", when: "branchDone", stops: ["success"] }, () => stop("success")),
     on({ id: "branch-no", when: "branchRefused", stops: ["failure"] }, () => stop("failure")),
   ],
@@ -139,6 +148,32 @@ async function compileProposalParent(tree: string): Promise<ProgramPlan> {
   });
 }
 
+function evaluateRuntimeInstantiateBranches(parentPlan: ProgramPlan): {
+  readonly objRendered: unknown;
+  readonly strRendered: unknown;
+} {
+  const failRule = parentPlan.bank.subprogramFailed;
+  if (
+    failRule === undefined ||
+    typeof failRule.intent === "string" ||
+    failRule.intent.kind !== "attach" ||
+    failRule.intent.payload?.proposal === undefined
+  ) {
+    throw new Error("Expected lowered attach rule for runtime-bound instantiate");
+  }
+  const proposalExpr = failRule.intent.payload.proposal;
+  return {
+    objRendered: evalExpr(proposalExpr, {
+      state: { era: 2, nextTs: "", summaryJson: "", inlineJson: '{"name":"str-child"}' },
+      event: {},
+    }),
+    strRendered: evalExpr(proposalExpr, {
+      state: { era: 1, nextTs: "", summaryJson: "", inlineJson: '{"name":"str-child"}' },
+      event: {},
+    }),
+  };
+}
+
 test("lowers instantiate, tsProposal, JSON.stringify, and action retry cleanly", async () => {
   const parentPlan = await withTree({ "child.ts": CHILD_TS, "parent.ts": PARENT_TS }, compileProposalParent);
   expect(parentPlan.objective.contract?.effects["gate.probe"]?.retry).toEqual({
@@ -169,6 +204,16 @@ test("lowers instantiate, tsProposal, JSON.stringify, and action retry cleanly",
   expect(parsed.initial).toEqual({ era: testEra, focus: "turn-commit" });
   expect(parsed.templateJson).not.toContain("__source_");
   expect(JSON.parse(parsed.templateJson)).toMatchObject({ name: "drill-child" });
+
+  const { objRendered, strRendered } = evaluateRuntimeInstantiateBranches(parentPlan);
+  if (typeof objRendered !== "string" || typeof strRendered !== "string") {
+    throw new Error("Expected JSON strings from runtime-bound instantiate expressions");
+  }
+  expect(JSON.parse(JSON.parse(objRendered).templateJson)).toEqual({
+    name: "inline-obj-child",
+    initial: { focus: "inline" },
+  });
+  expect(JSON.parse(JSON.parse(strRendered).templateJson)).toEqual({ name: "str-child" });
 });
 
 test("rejects mutable top-level captures passed to instantiate", async () => {

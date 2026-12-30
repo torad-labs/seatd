@@ -90,6 +90,8 @@ function unwrapEnvelopeObject(record: JsonObject, outerInitial?: JsonObject): Un
   let candidateRaw: JsonValue | undefined = record.template;
   if (typeof record.templateJson === "string") {
     candidateRaw = JSON.parse(record.templateJson);
+  } else if (isJsonObjectValue(record.templateJson)) {
+    candidateRaw = record.templateJson;
   }
   if (!isJsonObjectValue(candidateRaw)) {
     throw new Error("Expected a JSON object template inside proposal envelope");

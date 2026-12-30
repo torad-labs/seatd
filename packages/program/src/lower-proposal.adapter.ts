@@ -67,7 +67,11 @@ function lowerInstantiateCall(node: ts.CallExpression, env: Environment, callbac
   }
   let templateExpr: Expr;
   if (isRuntimeBound(templateArg, env, callbacks) || !env.inspectCapture || !env.staticProposals) {
-    templateExpr = callbacks.expression(templateArg, env);
+    templateExpr = {
+      op: "concat",
+      left: { op: "lit", value: "" },
+      right: callbacks.expression(templateArg, env),
+    };
   } else {
     env.inspectCapture(templateArg);
     const placeholder = `__SEATD_STATIC_PROPOSAL_${crypto.randomUUID()}__`;

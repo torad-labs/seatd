@@ -83,7 +83,7 @@ function validateWorldRole(world: WorldRole): EndpointCapability {
   const { actions, cleanupMs } = world.endpoint;
   if (!(actions.includes(resetAction) || actions.includes(episodeAction))) {
     throw new Error(
-      `World ${world.id} must declare "${resetAction}" or "${episodeAction}" in endpoint.actions`,
+      `World ${world.id} must declare reset action "${resetAction}" or episode action "${episodeAction}" in endpoint.actions`,
     );
   }
   if (world.stepAction !== undefined && !actions.includes(world.stepAction)) {
