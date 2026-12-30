@@ -189,7 +189,7 @@ test("resume preserves the original wire address through translator and response
   endpoint.tell({ kind: "terminal", id, status: "success", result: { content: "visible" } });
   expect(received(frames).find((v) => v.type === "result")?.session_id).toBe(session);
 });
-test("assistant metadata reports the planner of that reply, falling back to the launch value only when absent", () => {
+test("assistant metadata uses only the current reply's planner, even after a model change", () => {
   const low = "gemini-helium-low";
   const after = "gemini-4-neon-low";
   const out: JsonRecord[] = [];
@@ -197,6 +197,7 @@ test("assistant metadata reports the planner of that reply, falling back to the 
     out.push(JSON.parse(line)),
   );
   projection.tell({ kind: "ready", id: "open", model: low });
+  projection.tell({ kind: "terminal", id: "first", status: "success", result: { response: "first" } });
   projection.tell({
     kind: "terminal",
     id: "later",
@@ -205,7 +206,8 @@ test("assistant metadata reports the planner of that reply, falling back to the 
   });
   projection.tell({ kind: "terminal", id: "without", status: "success", result: { response: "two" } });
   expect(received(out).filter((v) => v.type === "assistant")).toMatchObject([
+    { message: { model: "" } },
     { message: { model: after } },
-    { message: { model: low } },
+    { message: { model: "" } },
   ]);
 });
