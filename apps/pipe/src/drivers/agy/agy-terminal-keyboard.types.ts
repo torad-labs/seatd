@@ -24,7 +24,7 @@ interface Write {
 }
 interface TerminalKeyboard {
   readonly ui: TerminalProfile;
-  peerAddress: string | undefined;
+  foldedAddress: string | undefined;
   readonly refs: Map<string, string>;
   readonly witnessed: Map<string, string>;
   action: Action | undefined;

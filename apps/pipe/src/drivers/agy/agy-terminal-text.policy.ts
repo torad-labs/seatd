@@ -1,3 +1,5 @@
+import type { Input } from "./agy-terminal-keyboard.types.ts";
+
 const FIRST_PRINTABLE = 32;
 const DELETE_KEY = 127;
 function safePaste(text: string): boolean {
@@ -12,8 +14,11 @@ function safePaste(text: string): boolean {
   }
   return true;
 }
-function acceptable(text: string): boolean {
-  return safePaste(text) && !text.includes("\n");
+
+// The terminal folds multiline drafts into a preview. Only a full receipt can
+// identify these or an addressed envelope. Never send their lines separately.
+function requiresFullReceipt(command: Input): boolean {
+  return Boolean(command.origin) || command.parts.some((part) => part.includes("\n"));
 }
 
-export { acceptable, safePaste };
+export { requiresFullReceipt, safePaste };

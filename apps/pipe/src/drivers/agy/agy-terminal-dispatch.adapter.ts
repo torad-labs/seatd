@@ -13,7 +13,7 @@ import {
 } from "./agy-terminal-controls.adapter.ts";
 import { openTerminal } from "./agy-terminal-launch.adapter.ts";
 import type { TerminalOwner } from "./agy-terminal-owner.types.ts";
-import { acceptable, safePaste } from "./agy-terminal-text.policy.ts";
+import { safePaste } from "./agy-terminal-text.policy.ts";
 
 function dispatchTerminal(connection: TerminalOwner, command: Command): Dispatch {
   if (command.kind === "open") {
@@ -136,13 +136,7 @@ function submitPending(connection: TerminalOwner, command: Input): Dispatch {
   if (!connection.queueKey) {
     return "no_transport";
   }
-  let accepts: (text: string) => boolean;
-  if (command.origin) {
-    accepts = safePaste;
-  } else {
-    accepts = acceptable;
-  }
-  if (!accepts(command.parts.join(""))) {
+  if (!safePaste(command.parts.join(""))) {
     return "scope_mismatch";
   }
   return connection.keyboard.submit(

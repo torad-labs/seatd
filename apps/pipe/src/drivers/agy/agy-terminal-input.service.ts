@@ -3,6 +3,7 @@ import { editor, type View } from "./agy-editor.policy.ts";
 import { applyControl, receipt } from "./agy-terminal-gesture.service.ts";
 import type { Action, Input, Write } from "./agy-terminal-keyboard.types.ts";
 import { defaultTerminal, type TerminalProfile } from "./agy-terminal-profile.policy.ts";
+import { requiresFullReceipt } from "./agy-terminal-text.policy.ts";
 import { advanceInput, enterDelay, observePending, sendInput } from "./agy-terminal-write.service.ts";
 
 type Control = Extract<Command, { kind: "withdraw" | "queueUpdate" }>;
@@ -18,7 +19,7 @@ interface Keyboard {
 /** Only ephemeral receipts. The native terminal owns all pending content.
  * No retained prompt, timer-based batch, reconstructed draft or retry. */
 class TerminalDelivery {
-  peerAddress: string | undefined;
+  foldedAddress: string | undefined;
   readonly refs = new Map<string, string>();
   readonly witnessed = new Map<string, string>();
   action: Action | undefined;
@@ -103,7 +104,7 @@ class TerminalDelivery {
   }
   private forInput(command: Input): Promise<void> | undefined {
     const v = this.view();
-    if (this.refs.size > 0 && (this.peerAddress !== undefined || command.origin)) {
+    if (this.refs.size > 0 && (this.foldedAddress !== undefined || requiresFullReceipt(command))) {
       return this.waitForChange();
     }
     if (!v || v.draft || !this.same(v)) {
@@ -158,7 +159,7 @@ class TerminalDelivery {
     }
     this.refs.clear();
     this.witnessed.clear();
-    this.peerAddress = undefined;
+    this.foldedAddress = undefined;
   }
   // Root sends are serialized only through the native input handoff.
   rootReady(): boolean {
@@ -245,10 +246,10 @@ class TerminalDelivery {
     const { id, target } = command;
     const promote = command.kind === "queueUpdate";
     const ids = Array.from(this.refs.keys());
-    if (!promote && command.task !== undefined) {
+    if (command.kind === "withdraw" && command.task !== undefined) {
       return "scope_mismatch";
     }
-    if (promote && (command.priority !== "now" || command.before !== undefined)) {
+    if (command.kind === "queueUpdate" && (command.priority !== "now" || command.before !== undefined)) {
       return "no_transport";
     }
     if (!this.refs.has(target)) {
@@ -257,7 +258,7 @@ class TerminalDelivery {
     // Installed LV → r1 receives (pressed UUID, group) but sends the
     // first eligible UUID even for a button on the last row. Do not turn
     // an unrelated single UUID, especially Cancel, into a group operation.
-    if (this.peerAddress !== undefined || ids[0] !== target || (!promote && ids.length !== 1)) {
+    if (this.foldedAddress !== undefined || ids[0] !== target || (!promote && ids.length !== 1)) {
       return "scope_mismatch";
     }
     if (this.action) {

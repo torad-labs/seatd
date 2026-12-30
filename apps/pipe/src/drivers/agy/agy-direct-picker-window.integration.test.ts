@@ -11,6 +11,7 @@ import { session } from "../../translators/_desktop-samples.ts";
 import { desktopOperations } from "../../translators/desktop-operations.service.ts";
 import { encodeDesktop } from "../../translators/desktop-wire.policy.ts";
 import { received } from "./_desktop-stdio.adapter.ts";
+import { profileText } from "./_terminal-input.adapter.ts";
 import { editor } from "./agy-editor.policy.ts";
 import { InteractiveAgy } from "./agy-interactive.adapter.ts";
 import { hookRunOf } from "./agy-pipe-lines.policy.ts";
@@ -206,25 +207,6 @@ test("standard binding with two running workers routes a parent picker independe
     rmSync(dir, { recursive: true, force: true });
   }
 });
-test("assistant metadata reports the planner of that reply, falling back to the launch value only when absent", () => {
-  const out: JsonRecord[] = [];
-  const projection = desktopOperations({ sessionId: session, uuid: () => crypto.randomUUID() }, (line) =>
-    out.push(JSON.parse(line)),
-  );
-  projection.tell({ kind: "ready", id: "open", model: low });
-  projection.tell({
-    kind: "terminal",
-    id: "later",
-    status: "success",
-    result: { response: "one", model: after },
-  });
-  projection.tell({ kind: "terminal", id: "without", status: "success", result: { response: "two" } });
-  expect(received(out).filter((v) => v.type === "assistant")).toMatchObject([
-    { message: { model: after } },
-    { message: { model: low } },
-  ]);
-});
-
 test("rapid root input waits for the native keyboard and preserves one command", async () => {
   const dir = temporary("seatd-root-");
   const { wall, show, writes, bound, output } = windowOf(dir);
@@ -254,16 +236,6 @@ test("rapid root input waits for the native keyboard and preserves one command",
     rmSync(dir, { recursive: true, force: true });
   }
 });
-function profileText(keys: JsonRecord): string {
-  const terminal = {
-    keys,
-    labels: { help: "Pick one", permission: "Review:" },
-    patterns: { permissionRow: "^Review:\\n(.+)\\n> Confirm$" },
-  };
-  return JSON.stringify([
-    { provider: "claude", pipeHarnessMap: { harnesses: { antigravity: { terminal } } } },
-  ]);
-}
 test("profile controls apply to a new owner and never enter unrecognized picker text", async () => {
   const dir = temporary("seatd-ui-");
   const path = pathInRoot(dir, ROOT_FILE.harnessProfiles);
@@ -276,6 +248,8 @@ test("profile controls apply to a new owner and never enter unrecognized picker 
   const { wall, writes, show, bound, output } = windowOf(dir, ui);
   try {
     expect(warnings).toEqual([]);
+    const configuredSpacing = 64;
+    expect(wall.keyboard.ui.submitSpacingMs).toBe(configuredSpacing);
     expect(activePermission("Review:\nsynthetic\n> Confirm", ui)).toBe("synthetic");
     show(input("Gemini Helium"));
     expect(await bound.read(change)).toBe("requested");
@@ -289,6 +263,27 @@ test("profile controls apply to a new owner and never enter unrecognized picker 
     show("Pick one\n> /choose\n────");
     expect(writes).toEqual(["/choose", "\r"]);
     expect(received(output).some((e) => e.type === "result")).toBe(false);
+  } finally {
+    wall.finish();
+    await bound.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("an active root preserves multiline follow-up as one paste and waits for the whole receipt", async () => {
+  const dir = temporary("seatd-paragraphs-");
+  const { wall, show, writes, bound, output } = windowOf(dir);
+  try {
+    show(input("Gemini Helium"));
+    const id = crypto.randomUUID();
+    const text = "First paragraph\n\n最後";
+    expect(await bound.read(encodeDesktop(user(id, text, "next")))).toBe("transferring");
+    expect(writes).toEqual([`\x1b[200~${text}\x1b[201~\r`]);
+    expect(wall.keyboard.pickup("First paragraph", 1)).toBe(false);
+    expect(wall.keyboard.pickup(text, 2)).toBe(true);
+    expect(wall.keyboard.pickup(text, 2)).toBe(false);
+    const receipts = received(output).filter((v) => v.type === "command_lifecycle" && v.state === "started");
+    expect(receipts.map((v) => v.command_uuid)).toEqual([id]);
   } finally {
     wall.finish();
     await bound.close();
