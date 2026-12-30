@@ -413,7 +413,15 @@ Claude Desktop is a supported seatd client. The [versioned Desktop and AGY catal
 The [ownership check](../scripts/pipe-ownership.ts) enforces the [translator rules](../rules.md).
 A free editor can receive a command while an earlier transcript receipt is missing. The AGY
 transcript supplies the native input step for routing the result to the original Desktop UUID.
-An idle Stop carrying an error ends that exchange. A continuation keeps its reply address.
+An indexed Stop routes only to its matching exchange. A Stop without an index cannot select
+between outstanding addresses. An interrupt uses an open AGY hook or the live foreground
+cancel control. It never waits for a future invocation or answers a permission question.
+Child failures retain the original tool call ID. Ambiguous pastes stay unconfirmed and leave
+the editor available.
+
+`bun run check:pipe-ownership` checks retained data shapes and traces dependencies of the
+writer through TypeScript symbols. It also replays [the failure cases](../apps/pipe/src/drivers/agy/agy-owner-boundary.integration.test.ts)
+through the binding, even when the structural check fails.
 The first native root hook reports `native_conversation_id` to the caller in a system notification.
 A caller can pass that ID to `--resume` and preserve its separate Desktop ID with `--session-id`.
 The journal records private aliases for IDs, callbacks and model selections.

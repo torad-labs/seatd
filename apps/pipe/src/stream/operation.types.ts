@@ -128,6 +128,7 @@ type Observation = { readonly id: string } & (
     }
   | {
       readonly kind: "terminal";
+      readonly isIdle?: boolean;
       readonly elapsedMs?: number;
       readonly status: "success" | "failed" | "interrupted" | "stopped";
       readonly result: JsonRecord;

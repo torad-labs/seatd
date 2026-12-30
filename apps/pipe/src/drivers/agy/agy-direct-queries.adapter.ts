@@ -26,7 +26,7 @@ class DirectQueries {
       return "unavailable";
     }
     if (command.kind === "stopTask" && command.target !== identity.conversation) {
-      const result = routes.tasks.stopChild(command, routes.children, routes.replies);
+      const result = routes.tasks.stopChild(command, routes.children);
       if (result !== undefined) {
         return result;
       }

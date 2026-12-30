@@ -11,7 +11,6 @@ import type { DirectQueries } from "./agy-direct-queries.adapter.ts";
 import type { DirectTools } from "./agy-direct-tools.adapter.ts";
 import type { Options } from "./agy-interactive.types.ts";
 import type { Pick, PickerPhase } from "./agy-picker.policy.ts";
-import type { Stop } from "./agy-terminal-end.policy.ts";
 import type { TerminalDelivery } from "./agy-terminal-input.service.ts";
 import type { Input } from "./agy-terminal-keyboard.types.ts";
 
@@ -43,7 +42,6 @@ interface TerminalOwner {
   listener?: ReturnType<typeof listenForHooks>;
   keyboard: TerminalDelivery;
   sendInput(command: Input): Dispatch;
-  hasRecipient(id: string): boolean;
   queueKey: "queue" | "send-immediately" | undefined;
   roster?: AgyRoster;
   opening: string | undefined;
@@ -53,9 +51,8 @@ interface TerminalOwner {
   profile: string;
   initial: Set<string>;
   address: Address | undefined;
-  readonly recipients: Map<string, number>;
+  readonly outputIds: Map<number, string>;
   permission: PermissionReply | undefined;
-  stop: Stop | undefined;
   watcher?: FsWatcher;
   cursor: number;
   transcriptWatch?: FsWatcher;

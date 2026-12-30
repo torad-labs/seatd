@@ -8,26 +8,38 @@ function applyControl(io: TerminalKeyboard, v: View): void {
     return;
   }
   if (!action.isIssued) {
-    issue(io, v, action);
+    if (!v.draft && v.rows.length === 0) {
+      io.resolve("uncertain");
+    } else {
+      issue(io, v, action);
+    }
+    return;
+  }
+  if (action.kind === "promote") {
+    io.confirmPromotion();
+    return;
+  }
+  if (action.kind === "recall" && v.rows.length === 0 && !v.draft) {
+    io.resolve("uncertain");
     return;
   }
   if (
     action.kind === "recall" &&
     v.rows.length === 0 &&
     v.draft &&
-    digest(v.draft) === io.refs.get(action.target)?.fingerprint
+    digest(v.draft) === io.inputIds.get(action.target)?.fingerprint
   ) {
     action.kind = "clear";
     io.put(io.ui.keys.clear);
   } else if (action.kind === "clear" && v.rows.length === 0 && !v.draft && !io.write) {
     io.observe({ kind: "pendingRows", id: action.id, previous: io.visibleCount, members: [] });
     io.visibleCount = 0;
-    io.refs.delete(action.target);
+    io.inputIds.delete(action.target);
     io.resolve("recalled");
   }
 }
 function issue(io: TerminalKeyboard, v: View, action: Action): void {
-  const group = Array.from(io.refs.keys()).slice(-action.count);
+  const group = Array.from(io.inputIds.keys()).slice(-action.count);
   if (v.draft || group[0] !== action.target || !io.same(v, group)) {
     return;
   }
@@ -55,40 +67,61 @@ function issue(io: TerminalKeyboard, v: View, action: Action): void {
 }
 // AGY can log multiple pastes in one USER_INPUT. Match complete spans
 // at the original paste lengths, including embedded LFs and duplicates.
-function receiptIds(io: TerminalKeyboard, text: string): string[] {
-  const ids: string[] = [];
+function span(io: TerminalKeyboard, text: string, keys: string[], start: number): string[] | undefined {
   let offset = 0;
-  for (const [id, ref] of io.refs) {
+  for (let index = start; index < keys.length; index += 1) {
+    const ref = required(io.inputIds.get(required(keys[index])));
     const end = offset + ref.length;
     if ((end !== text.length && text[end] !== "\n") || digest(text.slice(offset, end)) !== ref.fingerprint) {
-      if (ids.length > 0) {
-        return [];
-      }
-    } else {
-      ids.push(id);
-      if (end === text.length) {
-        return ids;
-      }
-      offset = end + 1;
+      return;
     }
+    if (end === text.length) {
+      return keys.slice(start, index + 1);
+    }
+    offset = end + 1;
+  }
+  return undefined;
+}
+
+function addresses(io: TerminalKeyboard, text: string): string[] {
+  const keys = Array.from(io.inputIds.keys());
+  const candidates = keys.map((_, index) => span(io, text, keys, index)).filter((ids) => ids !== undefined);
+  const [only] = candidates;
+  if (!only || candidates.length === 1) {
+    return only ?? [];
+  }
+  // The complete native pending display is independent evidence for the
+  // order of identical rows. A missing row or a different split is ambiguous.
+  const visible = io.addressedView();
+  if (
+    visible &&
+    io.same(visible, keys) &&
+    only[0] === keys[0] &&
+    candidates.every((ids) => ids.length === 1)
+  ) {
+    return only;
+  }
+  const uncertain = new Set(candidates.flat());
+  for (const id of uncertain) {
+    io.observe({ kind: "unresolvedInput", id });
   }
   return [];
 }
 function receipt(io: TerminalKeyboard, text: string, step: number): string[] {
   const a = io.action;
-  const group = receiptIds(io, text);
+  const group = addresses(io, text);
   const count = group.length;
   if (!count) {
     return group;
   }
   io.observe({ kind: "inputReceipt", id: required(group[0]), step, members: group });
   for (const [ordinal, id] of group.entries()) {
-    const address = io.refs.get(id);
-    io.refs.delete(id);
+    const address = io.inputIds.get(id);
+    io.inputIds.delete(id);
     if (io.write?.id === id) {
       io.release(io.write);
     }
-    if (address?.isAtIdle === true && address.witnessed !== true) {
+    if (address?.kind === "submit") {
       io.observe({ kind: "ownerRead", id, step });
     } else {
       io.observe({ kind: "pickup", id, step, ordinal, count });
@@ -96,17 +129,17 @@ function receipt(io: TerminalKeyboard, text: string, step: number): string[] {
   }
   io.keyboardChanged();
   if (a && group.includes(a.target)) {
-    complete(io, a, count);
+    complete(io, a, count, step);
   }
   return group;
 }
-function complete(io: TerminalKeyboard, a: Action, count: number): void {
+function complete(io: TerminalKeyboard, a: Action, count: number, step: number): void {
   // The only definitive late case: an addressed USER_INPUT overtook a
   // control while no gesture had yet been written. Otherwise ambiguity stays explicit.
   if (a.isIssued && a.kind === "promote" && count === a.count) {
     // Independent native USER_INPUT, never a keyboard decoration. There
     // is no provider-issued gesture ID, so retain this attribution limit.
-    a.isReceived = true;
+    a.step = step;
     io.confirmPromotion();
   } else {
     let selectedValue: "uncertain" | "too_late";

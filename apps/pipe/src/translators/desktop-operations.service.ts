@@ -30,7 +30,6 @@ import { controlRequest } from "./desktop-wire.policy.ts";
 
 class DesktopProjection implements OperationTranslator {
   stream: string | undefined;
-  private launchModel = "";
   readonly context: DesktopContext;
   readonly send: (line: string) => void;
   read(line: string): ReturnType<typeof desktopCommand> {
@@ -60,7 +59,7 @@ class DesktopProjection implements OperationTranslator {
       ...details,
     });
   }
-  text(delta: string, model = this.launchModel): void {
+  text(delta: string, model = ""): void {
     const { context } = this;
     if (!delta) {
       return;
@@ -74,7 +73,7 @@ class DesktopProjection implements OperationTranslator {
   }
   finish(event: Terminal): void {
     const { context, stream } = this;
-    const model = stringField(event.result, "model") ?? this.launchModel;
+    const model = stringField(event.result, "model") ?? "";
     const reply = stringField(event.result, "response");
     if (reply !== undefined && reply.length > 0 && event.status === "success") {
       const message = assistantMessageOf({
@@ -97,7 +96,9 @@ class DesktopProjection implements OperationTranslator {
       this.stream = undefined;
     }
     this.write(terminalFrame(context, event));
-    this.write(sessionStateChangedFrame(context, "idle"));
+    if (event.isIdle === true) {
+      this.write(sessionStateChangedFrame(context, "idle"));
+    }
   }
   ask(event: Extract<Observation, { kind: "ask" }>): void {
     const { id } = event;
@@ -219,7 +220,6 @@ class DesktopProjection implements OperationTranslator {
         version(this, event);
         return;
       case "ready":
-        this.launchModel = event.model ?? "";
         ready(this, event);
         return;
       case "settings":
@@ -232,7 +232,7 @@ class DesktopProjection implements OperationTranslator {
         this.send(controlOkFrame(id, event.facts));
         return;
       case "progress":
-        this.text(event.text, stringField(event.detail, "model") ?? this.launchModel);
+        this.text(event.text, stringField(event.detail, "model") ?? "");
         return;
       case "terminal":
         this.finish(event);

@@ -224,17 +224,14 @@ function answerCards(hooks: HookRoutes, address: ReplyAddress, command: Answer):
   if (!complete) {
     hooks.observe({ kind: "callbackIssue", id, reason });
   }
-  run.answer({ decision: "deny", reason: cardSummary(received, complete, reason) });
+  if (complete && allowed) {
+    run.answer({ decision: "answer", reason: formatAskUserQuestionResult(received) });
+    return true;
+  }
+  run.answer({ decision: "deny", reason: cardSummary(received, reason) });
   return true;
 }
-function cardSummary(
-  received: AnsweredQuestionSummary[],
-  isComplete: boolean,
-  reason: CallbackIssue,
-): string {
-  if (isComplete) {
-    return formatAskUserQuestionResult(received);
-  }
+function cardSummary(received: AnsweredQuestionSummary[], reason: CallbackIssue): string {
   let message = failureMessage(reason);
   if (received.length > 0) {
     message += ` Answers received: ${JSON.stringify(received.map(({ question, answer: response }) => ({ question, answer: response })))}`;

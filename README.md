@@ -20,6 +20,8 @@ Seatd separates **process supervision**, **reactive coordination**, and **domain
 
 [Desktop pipe inbox](docs/desktop-pipe-bridge.md): Send now waits for the bridge to confirm whether a queued message entered or was taken back. Only a confirmed withdrawal permits a priority resend.
 
+[Claude Desktop and AGY](docs/pipe-drivers.md#desktop-operation-binding) own their respective queues and decisions. Run `bun run check:pipe-ownership` to check their translation boundary and replay the regression cases offline.
+
 ## 60-second quickstart
 
 A warehouse scanner sends `ab-123`. One program normalizes the label; another checks it. Now drop a digit. The commands still run, but the shipment must stop.
