@@ -31,6 +31,12 @@ test(
     const { home, root } = daemon.place;
     const fixtures = await setupOrganismE2eFixtures(home);
 
+    const examplePath = Bun.fileURLToPath(
+      new URL("../../../examples/programs/gym-organism.ts", import.meta.url),
+    );
+    const builtExample = await cli(daemon.place, "build", examplePath);
+    expect(builtExample).toMatchObject({ name: "hearing-rsi-organism", version: 2 });
+
     const cliReply = await cli(
       daemon.place,
       "run",
