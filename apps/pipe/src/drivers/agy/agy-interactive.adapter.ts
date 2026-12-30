@@ -21,7 +21,8 @@ import {RioScreen} from "@seatd/screen-engine";
 import {existsSync,readFileSync,readdirSync,realpathSync,statSync,watch,type FSWatcher} from "node:fs";
 import {join} from "node:path";
 import type {AgyRoster,ClaudeLaunchArgs} from "../../acp/acp.types.ts";
-import {parseJsonRecordLine,recordField,stringField,arrayField,isJsonRecord} from "../../acp/acp-json.policy.ts";
+import type { JsonRecord } from "../../acp/acp-json.types.ts";
+import {canonicalJsonOf,parseJsonRecordLine,recordField,stringField,arrayField,isJsonRecord} from "../../acp/acp-json.policy.ts";
 import {processAgyChildren} from "../../acp/acp-agy-children.adapter.ts";
 import {stripChildCredentials} from "../../child-credentials.policy.ts";
 import type {Command,Dispatch,Observe,OperationAdapter,PromptReview} from "../../stream/operation.types.ts";
@@ -35,10 +36,40 @@ interface Options {
   launch:ClaudeLaunchArgs;witness:LaunchWitness;log(text:string):void;
 }
 interface Address {id:string;target:Pick;phase:PickerPhase;prior:string;moves:number;deadline:ReturnType<typeof setTimeout>;}
-interface Turn extends EndAddress {id:string;fingerprint:string;choice?:{id:string;line:string;input:unknown;answered:boolean};}
+interface Turn extends EndAddress {id:string;fingerprint:string;choice?: { occurrence: string; id?: string } | undefined;}
+interface Transcript {
+  owner: string;
+  rows: JsonRecord[];
+}
+interface Permission {
+  occurrence: string;
+  input: JsonRecord;
+}
 const terminalSize={cols:112,rows:35};
 const ENTER="\r";
 const activeLine=/Requesting permission for:\n\s*(.*?)\n[\s\S]*\n> 1\. Yes, run command\n/u;
+
+function permissionAt(source: Transcript | undefined, prompt: { frame: string; step: number | undefined }): Permission | undefined {
+  const line = activeLine.exec(prompt.frame)?.at(1);
+  if (!source || prompt.step === undefined || !line) {
+    return;
+  }
+  const planner = source.rows.findLast((row) => row.type === "USER_INPUT" || row.type === "PLANNER_RESPONSE");
+  if (planner?.type !== "PLANNER_RESPONSE" || planner.source !== "MODEL" || planner.status !== "DONE" ||
+      typeof planner.step_index !== "number" || planner.step_index <= prompt.step) {
+    return;
+  }
+  const calls = arrayField(planner, "tool_calls");
+  const matches = calls.filter(isJsonRecord).filter((tool) =>
+    tool.name === "run_command" && recordField(tool, "args")?.CommandLine === line);
+  const [call] = matches;
+  const input = recordField(call, "args");
+  if (!call || matches.length !== 1 || !input) {
+    return;
+  }
+  const scope = createHash("sha256").update(canonicalJsonOf(input)).digest("hex");
+  return { occurrence: `${source.owner}/${planner.step_index}/${calls.indexOf(call)}/${scope}`, input };
+}
 
 /** Linux Desktop PTY. Only the owner process may observe or change its private preferences.
  * UI evidence and process I/O have one lifetime. No companion print owner or prompt replay. */
@@ -341,14 +372,38 @@ class InteractiveAgy implements OperationAdapter {
     clearTimeout(address.deadline);this.address=undefined;
     this.observe({kind:"ack",id:address.id,facts:{selected_model:target.model,effort:target.effort,source:"native_picker"}});
   }
+  private transcript(mode: "redraw" | "reply"): Transcript | undefined {
+    try {
+      const owner = this.currentOwner();
+      if (owner === undefined || owner === "") {
+        return;
+      }
+      const path = join(this.profile, "brain", owner, ".system_generated/logs/transcript_full.jsonl");
+      if (!existsSync(path) || realpathSync(path) !== path) {
+        return;
+      }
+      if (mode === "redraw") {
+        this.transcriptWatch ??= watch(path, () => this.redraw());
+      }
+      const rows = readFileSync(path, "utf8").split("\n").slice(0, -1).map(parseJsonRecordLine).filter(isJsonRecord);
+      return { owner, rows };
+    } catch (error) {
+      if (error instanceof Error) {
+        this.log(`unconfirmed transcript (${error.name})`);
+      } else {
+        this.log("unconfirmed transcript");
+      }
+    }
+  }
   private read(frame:string,turn?:Turn):void{
-    const root=join(this.profile,"brain");
-    const owner=this.currentOwner();
-    if(!owner)return;
-    const path=join(root,owner,".system_generated/logs/transcript_full.jsonl");
-    if(!existsSync(path)||realpathSync(path)!==path)return;
-    this.transcriptWatch??=watch(path,()=>this.redraw());
-    const rows=readFileSync(path,"utf8").split("\n").slice(0,-1).map(parseJsonRecordLine).filter(isJsonRecord);
+    const source = this.transcript("redraw");
+    if (!source) {
+      if (turn) {
+        turn.choice = undefined;
+      }
+      return;
+    }
+    const { owner, rows } = source;
     for(const row of rows.slice(this.cursor)){
       const body=stringField(row,"content")??"";
       if(row.type==="USER_INPUT"&&row.source==="USER_EXPLICIT"&&row.status==="DONE"&&typeof row.step_index==="number"){
@@ -379,25 +434,46 @@ class InteractiveAgy implements OperationAdapter {
       this.cursor++;
     }
     if(!turn)return;
-    const step=turn.step;
-    if(step===undefined)return;
-    const planner=rows.findLast(row=>row.type==="PLANNER_RESPONSE" && row.source==="MODEL" && row.status==="DONE" && typeof row.step_index==="number" && row.step_index>step);
-    if(!planner)return;
-    const line=activeLine.exec(frame)?.[1];
-    if(line && (!turn.choice || turn.choice.line!==line)){
-      const matches=arrayField(planner,"tool_calls").filter(isJsonRecord)
-        .filter(call=>call.name==="run_command" && recordField(call,"args")?.CommandLine===line);
-      if(matches.length!==1)return;
-      const id=crypto.randomUUID();turn.choice={line,id,input:recordField(matches[0],"args"),answered:false};
-      this.observe({kind:"ask",id,call:id,name:"run_command",input:recordField(matches[0],"args")!});
+    const permission = permissionAt(source, { frame, step: turn.step });
+    if (permission) {
+      const { occurrence, input } = permission;
+      if (turn.choice?.occurrence !== occurrence) {
+        const id = crypto.randomUUID();
+        turn.choice = { occurrence, id };
+        this.observe({ kind: "ask", id, call: id, name: "run_command", input });
+      }
       return;
     }
+    turn.choice = undefined;
     const result=plannerEnd(rows,turn,!!this.listener,idle(frame));
     if(!result)return;
     this.log(result.source);this.routes.settleStop(false,true);
     this.turn=undefined;this.shown();
     this.observe({kind:"terminal",id:turn.id,status:"success",result});
     this.keyboard.ownerFinished();
+  }
+  private answerPermission(command: Extract<Command, { kind: "decision" | "cancel" }>, frame: string): Dispatch {
+    const { id } = command;
+    const { turn } = this;
+    if (!turn || turn.choice?.id !== id || (command.kind === "decision" && command.call !== undefined && command.call !== id)) {
+      return "expired";
+    }
+    const permission = permissionAt(this.transcript("reply"), { frame, step: turn.step });
+    if (!permission || turn.choice.occurrence !== permission.occurrence) {
+      turn.choice = undefined;
+      return "expired";
+    }
+    if (command.kind === "decision" && command.verdict === "answer" && !isDeepStrictEqual(command.answer, permission.input)) {
+      return "scope_mismatch";
+    }
+    // The same visible native prompt can repaint after the reply address expires.
+    turn.choice = { occurrence: permission.occurrence };
+    if (command.kind === "decision" && (command.verdict === "allow" || command.verdict === "answer")) {
+      this.put(ENTER);
+    } else {
+      this.put("\x1b");
+    }
+    return "answered";
   }
   dispatch(command:Command):Dispatch{
     const {id}=command;
@@ -415,15 +491,7 @@ class InteractiveAgy implements OperationAdapter {
     if(command.kind==="decision"||command.kind==="cancel"||command.kind==="hostReply"){
       const answer=this.tools.answer(command)??this.routes.answer(command);
       if(answer==="answered"||command.kind==="hostReply")return answer;
-      const choice=this.turn?.choice;
-      if(!choice || choice.answered || choice.id!==id || (command.kind==="decision" && command.call && command.call!==id) ||
-         activeLine.exec(frame)?.[1]!==choice.line)return "expired";
-      if(command.kind==="decision" && command.verdict==="answer" && !isDeepStrictEqual(command.answer,choice.input))return "scope_mismatch";
-      choice.answered=true;
-      if(command.kind==="decision" && (command.verdict==="allow" ||
-        (command.verdict==="answer" && command.answer?.CommandLine===choice.line)))this.put(ENTER);
-      else this.put("\x1b");
-      return "answered";
+      return this.answerPermission(command, frame);
     }
     if(command.kind==="invalid")return "invalid";
     if(command.kind==="status"){
