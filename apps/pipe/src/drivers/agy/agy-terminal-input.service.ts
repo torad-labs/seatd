@@ -1,4 +1,4 @@
-import {createHash} from "node:crypto";
+import { createHash, type Hash } from "node:crypto";
 import type {Command, Dispatch, Observe, PromptReview} from "../../stream/operation.types.ts";
 
 type Control=Extract<Command,{kind:"withdraw"|"queueUpdate"}>;
@@ -55,6 +55,10 @@ function editor(frame:string,expected:readonly string[]=[]){
   return {rows:bodies.map(digest),prefixes,draft:prompt.slice(2),idle:match[1]==="? for shortcuts",model:match[2]!.trim(),effort:match[3]};
 }
 type View=NonNullable<ReturnType<typeof editor>>;
+interface PrefixEvidence {
+  hash: Hash;
+  witnessed: ReadonlyMap<string, string>;
+}
 // PromptModel.Update, installed 1.6.5 at byte 262935010, ignores nonempty
 // submits within 300 ms of a previous submit. This is keyboard flow control.
 // It never determines membership, steerability, cancellation or pickup.
@@ -70,7 +74,7 @@ function acceptable(text:string):boolean{
 /** Only ephemeral receipts. The native terminal owns all pending content.
  * No retained prompt, timer-based batch, reconstructed draft or retry. */
 class TerminalDelivery {
-  private directed=false;
+  private directed: boolean;
   private readonly refs=new Map<string,string>();
   private readonly witnessed=new Map<string,string>();
   private action?:Action;
@@ -85,13 +89,22 @@ class TerminalDelivery {
   private before?:Promise<void>;
   private unblock?:()=>void;
   constructor(private readonly observe:Observe, private readonly put:(keys:string)=>void,
-              private readonly frame:()=>string, private readonly matches:(view:View)=>boolean, private readonly clock:()=>number=()=>performance.now()){}
+              private readonly frame:()=>string, private readonly matches:(view:View)=>boolean, private readonly clock:()=>number=()=>performance.now()){
+    this.directed = false;
+  }
   private view(){
     const v=editor(this.frame(),Array.from(this.refs.values()));
     return v&&this.matches(v)?v:undefined;
   }
   private same(v:View,ids=Array.from(this.refs.keys())):boolean{
     return ids.length===v.rows.length && ids.every((id,i)=>this.refs.get(id)===v.rows[i]);
+  }
+  private distinctTail(v: View, ids: string[]): boolean {
+    if (v.rows.length === 0 || v.rows.length === ids.length) {
+      return true;
+    }
+    const [head] = v.rows;
+    return !ids.slice(0, ids.length - v.rows.length).some((id) => this.refs.get(id) === head);
   }
   private release(w:Write):void{
     if(this.write===w){this.write=undefined;}
@@ -114,7 +127,9 @@ class TerminalDelivery {
     if(command.kind==="defer"||command.kind==="steer"||command.kind==="submit"){
       const v=this.view();
       if(this.refs.size&&(this.directed||command.origin))return this.waitForChange();
-      if(!v||v.draft||!this.same(v))return (this.screenChange??=Promise.withResolvers<void>()).promise;
+      if (!v || v.draft || (command.origin !== undefined && !this.same(v))) {
+        return this.waitForChange();
+      }
     }
     return;
   }
@@ -195,7 +210,7 @@ class TerminalDelivery {
     const ids=Array.from(this.refs.keys());
     const visible=ids.slice(ids.length-v.rows.length);
     if(!v.draft&&this.action?.kind!=="clear"&&this.action?.kind!=="recall"&&
-       this.visibleCount!==v.rows.length && v.rows.length<=ids.length && this.same(v,visible)){
+       this.visibleCount!==v.rows.length && v.rows.length<=ids.length && this.same(v,visible) && this.distinctTail(v, ids)){
       this.observe({kind:"pendingRows",id:visible[0]??this.action?.id??ids[0]??"terminal",
         previous:this.visibleCount,members:visible});
       this.visibleCount=v.rows.length;
@@ -204,20 +219,34 @@ class TerminalDelivery {
         this.confirmPromotion();
       }
     }
-    if(w?.type&&!v.draft&&this.same(v)){w.type();return;}
-    if(w?.stage==="draft"&&v.draft&&digest(v.draft)===w.fingerprint&&this.same(v)){
+    // A fresh append uses the physical editor. Only directed envelopes
+    // and targeted gestures require an exact view of the whole queue.
+    const complete = this.same(v, ids);
+    const available = !v.draft && (!this.directed || complete);
+    if (w?.type && available) {
+      w.type();
+      return;
+    }
+    if (w?.stage === "draft" && v.draft && digest(v.draft) === w.fingerprint) {
       const gap=this.lastEnter+ENTER_GUARD_MS-this.clock();
       if(gap>0){
         if(!w.wake)w.wake=setTimeout(()=>{w.wake=undefined;if(this.write===w)this.redraw()},Math.ceil(gap));
       }else this.enter(w,w.immediate&&!v.idle);
       return;
     }
-    if(!v.draft&&this.same(v)){
-      for(const [i,id] of Array.from(this.refs.keys()).entries())this.witnessed.set(id,v.prefixes[i]!);
+    if (!v.draft && complete) {
+      for (const [i, id] of ids.entries()) {
+        const prefix = v.prefixes[i];
+        if (prefix !== undefined) {
+          this.witnessed.set(id, prefix);
+        }
+      }
     }
-    if(w?.stage==="enter"&&!v.draft&&this.same(v)){
+    if (w?.stage === "enter" && available) {
       this.release(w);
-      this.observe({kind:"pendingInput",id:w.id,count:v.rows.length});
+      if (complete) {
+        this.observe({kind:"pendingInput",id:w.id,count:v.rows.length});
+      }
     }
     const action=this.action;
     if(!action)return;
@@ -266,26 +295,34 @@ class TerminalDelivery {
     this.redraw();
     return "requested";
   }
+  // Only this synchronous transcript read can use the original prefixes.
+  prefixes(): PrefixEvidence {
+    return { hash: createHash("sha256"), witnessed: new Map(this.witnessed) };
+  }
   // One AGY user step is one receipt, even when it covers multiple IDs.
   // Correlate only a witnessed ordered prefix, never a text search or split.
-  pickup(text:string,step:number):boolean{
+  pickup(text: string, step: number, proof?: PrefixEvidence): boolean {
     const ids=Array.from(this.refs.keys());
-    const actual=digest(text);
+    const actual = proof?.hash.update(text).copy().digest("hex") ?? digest(text);
+    const witnessed = proof?.witnessed ?? this.witnessed;
     const a=this.action;
-    const index=ids.findIndex(id=>this.witnessed.get(id)===actual);
-    // A lone accepted prompt may reach the log before the first redraw.
-    // Without a witnessed prefix, it cannot account for two messages.
-    const count=index>=0?index+1:ids.length===1&&this.refs.get(ids[0]!)===actual?1:0;
-    if(!count)return false;
+    // A lone prompt may reach the log before its first redraw.
+    const count = ids.findIndex((id) =>
+      witnessed.get(id) === actual || (ids.length === 1 && this.refs.get(id) === digest(text)),
+    ) + 1;
+    if (count === 0) {
+      return false;
+    }
+    proof?.hash.update("\n");
+    this.witnessed.clear();
     const group=ids.slice(0,count);
     this.observe({kind:"inputReceipt",id:group[0]!,step,members:group});
     for(const [ordinal,id] of group.entries()){
-      this.refs.delete(id);this.witnessed.delete(id);
+      this.refs.delete(id);
       if(this.write?.id===id)this.release(this.write);
       this.observe({kind:"pickup",id,step,ordinal,count});
     }
-    // The next owner view, not a cached concatenation, identifies any suffix.
-    this.witnessed.clear();this.keyboardChanged();
+    this.keyboardChanged();
     if(a&&group.includes(a.target)){
       // The only definitive late case: an addressed USER_INPUT overtook a
       // control while no gesture had yet been written. Otherwise ambiguity stays explicit.

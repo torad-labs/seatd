@@ -49,6 +49,11 @@ const terminalSize={cols:112,rows:35};
 const ENTER="\r";
 const activeLine=/Requesting permission for:\n\s*(.*?)\n[\s\S]*\n> 1\. Yes, run command\n/u;
 
+const ownerRequest = /^<USER_REQUEST>\n(?<payload>[\s\S]*?)\n<\/USER_REQUEST>(?:\n|$)/u;
+function ownerInput(row: JsonRecord): string | undefined {
+  return ownerRequest.exec(stringField(row, "content") ?? "")?.groups?.payload;
+}
+
 function permissionAt(source: Transcript | undefined, prompt: { frame: string; step: number | undefined }): Permission | undefined {
   const line = activeLine.exec(prompt.frame)?.at(1);
   if (!source || prompt.step === undefined || !line) {
@@ -404,17 +409,21 @@ class InteractiveAgy implements OperationAdapter {
       return;
     }
     const { owner, rows } = source;
-    for(const row of rows.slice(this.cursor)){
-      const body=stringField(row,"content")??"";
+    const fresh = rows.slice(this.cursor);
+    let proof = fresh.length > 0 && this.keyboard.prefixes();
+    for (const row of fresh) {
       if(row.type==="USER_INPUT"&&row.source==="USER_EXPLICIT"&&row.status==="DONE"&&typeof row.step_index==="number"){
-        const payload=/^<USER_REQUEST>\n([\s\S]*?)\n<\/USER_REQUEST>(?:\n|$)/u.exec(body)?.[1];
+        const payload = ownerInput(row);
         if(turn&&turn.step===undefined&&payload!==undefined&&createHash("sha256").update(payload).digest("hex")===turn.fingerprint){
           turn.step=row.step_index;this.observe({kind:"ownerRead",id:turn.id,step:turn.step});
-        }else if(payload!==undefined && (!turn || (turn.step!==undefined&&turn.step<row.step_index))){
+        } else if (!turn || (turn.step !== undefined && turn.step < row.step_index)) {
           const first=this.keyboard.first();
-          if(first&&this.keyboard.pickup(payload,row.step_index)){
+          if (first !== undefined && payload !== undefined && proof !== false && this.keyboard.pickup(payload, row.step_index, proof)) {
             if(!turn)turn=this.turn={id:first,fingerprint:""};
             turn.step=row.step_index;
+          } else {
+            // Do not bridge a gap in the native receipts.
+            proof = false;
           }
         }
       }
