@@ -59,7 +59,6 @@ class InteractiveAgy implements OperationAdapter {
   private listener?:ReturnType<typeof listenForHooks>;
   private keyboard!:TerminalDelivery;
   private presenting?:PromiseWithResolvers<void>;
-  private expectedModel?:string;
   private eligible=false;
   private roster?:AgyRoster;
   private opening?:string;
@@ -114,8 +113,8 @@ class InteractiveAgy implements OperationAdapter {
     this.observe=observe;
     this.routes=new DirectHooks(observe);
     this.routes.tasks.witness=(task,call)=>this.queries.actions?.matches(task,call)===true;
-    this.keyboard=new TerminalDelivery(observe,k=>this.put(k),()=>this.screen!.frame(),v=>
-      !!this.expectedModel && v.model===this.expectedModel && !this.address);
+    this.keyboard=new TerminalDelivery(observe,k=>this.put(k),()=>this.screen!.frame(),()=>
+      this.opening===undefined && this.address===undefined);
   }
   writable(command:Command):Promise<void>|undefined{
     if(this.stopped||!this.term||!this.screen)return;
@@ -124,7 +123,7 @@ class InteractiveAgy implements OperationAdapter {
     // while another write, draft, approval or partial redraw owns the editor.
     if(command.kind==="selectModel"){
       if(this.closing)return;
-      if(this.address || this.keyboard.busy() || !pickerEditor(this.screen.frame(),this.expectedModel))
+      if(this.opening!==undefined || this.address || this.keyboard.busy() || !idle(this.screen.frame()))
         return this.keyboard.waitForChange();
       return;
     }
@@ -298,7 +297,6 @@ class InteractiveAgy implements OperationAdapter {
         const scoped=this.roster?.models.find(x=>model?x.id===model||x.id+"-"+f.effort===model:x.label===f.name);
         if(!scoped||scoped.label!==f.name||(effort&&f.effort!==effort)||
            (model && model!==scoped.id && model!==scoped.id+"-"+f.effort)){this.log("unverified terminal model");return;}
-        this.expectedModel=f.name;
         const id=this.opening;this.opening=undefined;
         this.log(this.options.standard?"standard native Desktop owner ready":"idle");
         this.observe({kind:"ready",id,...(this.options.standard&&{
@@ -340,7 +338,7 @@ class InteractiveAgy implements OperationAdapter {
     const settings=parseJsonRecordLine(readFileSync(join(this.profile,"settings.json"),"utf8"));
     const label=target.label+" ("+target.effort+")";
     if(!this.options.standard?.namespace.length && stringField(settings,"model")?.toLowerCase()!==label.toLowerCase())return;
-    clearTimeout(address.deadline);this.address=undefined;this.expectedModel=target.label;
+    clearTimeout(address.deadline);this.address=undefined;
     this.observe({kind:"ack",id:address.id,facts:{selected_model:target.model,effort:target.effort,source:"native_picker"}});
   }
   private read(frame:string,turn?:Turn):void{
@@ -477,7 +475,7 @@ class InteractiveAgy implements OperationAdapter {
       return this.keyboard.submit(command,this.routes.reviewPrompt(command.parts.join("")));
     }
     if(command.kind==="selectModel"){
-      if(this.closing || this.address || this.keyboard.busy() || !pickerEditor(frame,this.expectedModel))return "unavailable";
+      if(this.closing || this.opening!==undefined || this.address || this.keyboard.busy() || !idle(frame))return "unavailable";
       const effort=footer(frame)?.effort;
       const target=command.model && effort && this.roster && pickFor(command.model,this.options.prefix,this.roster,effort);
       if(!target)return "scope_mismatch";
