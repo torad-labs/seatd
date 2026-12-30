@@ -65,7 +65,7 @@ The [installed-source oracle](desktop_reference.py) invoked the actual click han
 
 ## Production entry and private staging
 
-The managed Splice launcher selects seatd with the Desktop program and harness map. The [outer selector](../../apps/pipe/src/pipe/pipe-model-launch.policy.ts) supplies the AGY translator with the original CLI as a stand-in. [Owner selection](../../apps/pipe/src/drivers/agy/agy-desktop-owner.adapter.ts) runs before any Desktop frame, once per process. The translator and an [interactive AGY process](../../apps/pipe/src/drivers/agy/agy-interactive.adapter.ts) share [one binding](../../apps/pipe/src/stream/operation-binding.service.ts). The ordinary managed launch has no wire override. Explicit transports and programs without a Desktop stand-in keep their entry points.
+The managed Splice launcher selects seatd with the Desktop program and harness map. The [outer selector](../../apps/pipe/src/pipe/pipe-model-launch.policy.ts) supplies the AGY translator with the original CLI as a stand-in. [Owner selection](../../apps/pipe/src/adapters/host-files/agy-desktop-owner.adapter.ts) runs before any Desktop frame, once per process. The translator and an [interactive AGY process](../../apps/pipe/src/drivers/agy/agy-interactive.adapter.ts) share [one binding](../../apps/pipe/src/stream/operation-binding.service.ts). The ordinary managed launch has no wire override. Explicit transports and programs without a Desktop stand-in keep their entry points.
 
 The staging fixture invokes the installed launcher in a private mount namespace. The fixture captures Desktop's safe CLI arguments and three descriptors, pins effort, and forbids alternate providers. The profile, test project and native conversation storage are separate from normal sessions. The launcher and harness map are read in place. The production build is mounted over the resolved pipe target only inside the test namespace. This checks the entry used by a new window. It does not upgrade an already-running daemon or reopen a user's chat.
 
@@ -85,7 +85,23 @@ Source 57 initialized the managed launcher and stopped because a substring searc
 | 48.117–48.131 s | The same two task and call addresses ended as completed. Both original workers wrote 72 consecutive pulses and natural exit markers. |
 | 50.260–50.263 s | A fully idle Stop and terminal observation for step 7 reached the binding. The caller checked process identity only then and did not send set_model. |
 
-The [completion join](../../apps/pipe/src/drivers/agy/agy-terminal-end.policy.ts#L15) requires a fully idle stop for success. The [dispatch guard](../../apps/pipe/src/drivers/agy/agy-interactive.adapter.ts#L459) also checks the outstanding turn before selectModel. The first condition was observed. The second is a source finding. This trial measures no provider reply to a switch. The earlier interactive comparison had different completion conditions and remains separate. No child agent ran.
+This first setup measured no provider reply to a switch. Its earlier caller waited for a terminal result. The [completion join](../../apps/pipe/src/drivers/agy/agy-terminal-end.policy.ts) still requires an owner-confirmed natural end plus the matching tool-free planner. A picker request no longer depends on this join.
+
+### The one submitted selection
+
+Source 60 used [the worker window](batch_scoped.py#L178) and verified two native task addresses plus two distinct process identities before sending the SDK request. The [saved readback](batch_picker_readback.py) correlates the control, worker pulses, transcript and allowed invocations. Times below start at binding open.
+
+| Elapsed | Evidence |
+|---|---|
+| 2.203–2.830 s | One setup input was submitted and observed in the native transcript. |
+| 8.814–8.816 s | Both original shell workers started. |
+| 10.801 s | A natural, non-idle Stop followed the tool-free answer at step 4. |
+| 10.811 s | One parent `selectModel` attempt reached the binding. |
+| 20.813 s | seatd returned a correlated uncertain outcome. The native picker gesture was unconfirmed. The same two workers advanced from one pulse each before sending to 23 each on response. |
+| 47.923–47.928 s | Both matching worker addresses completed normally after 72 pulses each. |
+| 49.395–49.398 s | The idle Stop and terminal observation reached the binding after the caller had stopped reading replies. This proves no additional caller receipt. |
+
+No interrupt, extra chat message, picker acknowledgment or Neon inference appears in this exchange. All three planner records identify Helium Low. The observation cannot establish why the local menu did not match. No screen from that moment was retained. The [selector recognizer](../../apps/pipe/src/drivers/agy/agy-picker.policy.ts) now handles a distinct highlighted suggestion below the draft and excludes stale help behind an editor border. It requires a local menu before Return and a matching owner selection before acknowledgment. This change is verified with supplied surfaces only. The older successful two-model comparison used another build and remains separate.
 
 ## Native lookup and the first planner call
 
@@ -110,7 +126,7 @@ The private UI guard extracts an enum from each launch source and carries only t
 
 In the first successful registration with an idle owner, the initial list came 385 ms after the terminal was ready. Both generated schema files were in a prefixed folder. The first observer missed the folder and treated an unsolicited MCP initialization notification as an invalid status response. The corrected caller answers that exact notification and validates the independently addressed status response.
 
-The [private registration](../../apps/pipe/src/drivers/agy/agy-terminal-registration.adapter.ts) is part of the owner’s mount namespace. The global MCP file stays in place. The [SDK relay](../../apps/pipe/src/drivers/agy/agy-direct-tools.adapter.ts) registers an existing `ccd_*` address with the `ccd` plugin using the suffix as its local key. For instance, `session_mgmt` resolves to `ccd_session_mgmt`. Other SDK servers with an upfront tool can use a `seatd-desktop_` native address while their HTTP routing, Desktop server name and permission identity stay unchanged. External servers, plain registrations and new runtime additions stay in the added folder. No config is placed over an occupied plugin. The private launcher mounts the registrations inside the owner’s namespace.
+The [private registration](../../apps/pipe/src/adapters/host-files/agy-terminal-registration.adapter.ts) is part of the owner’s mount namespace. The global MCP file stays in place. The [SDK relay](../../apps/pipe/src/drivers/agy/agy-direct-tools.adapter.ts) registers an existing `ccd_*` address with the `ccd` plugin using the suffix as its local key. For instance, `session_mgmt` resolves to `ccd_session_mgmt`. Other SDK servers with an upfront tool can use a `seatd-desktop_` native address while their HTTP routing, Desktop server name and permission identity stay unchanged. External servers, plain registrations and new runtime additions stay in the added folder. No config is placed over an occupied plugin. The private launcher mounts the registrations inside the owner’s namespace.
 
 [Initialization](../../apps/pipe/src/drivers/agy/agy-interactive.adapter.ts) joins the verified terminal footer with the outstanding initial server list requests and a native catalog observation for lists containing lazy entries. The guard for an unavailable plugin expires after ten seconds. The SDK's default initialization budget is sixty seconds (installed SDK byte 250904). On expiry server status still comes from the actual files. The guard never supplies an approval or an AGY receipt. A served page is evidence that AGY requested the list. Neither the list callback nor a catalog file reveals the model's complete input.
 

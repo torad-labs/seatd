@@ -79,6 +79,16 @@ seatd-pipe --group checks --kind worker --ephemeral -- ./batch.py \
 * A successful assertion about a negative reply tests correlation and safe failure. It does not turn the corresponding operation into a native success. A failed grouping check stays failed even if all messages eventually finish. The earlier PTY picker and two-model cases retain their original evidence.
 * `./batch.py --self-test` checks continuation and failure handling without launching a model. Keep private profiles, raw evidence and screenshots outside the repository. Only reviewed aggregate evidence belongs here.
 
+### Offline ownership checks
+
+From the seatd root, run the [focused verification](verify_boundary.py) without a provider or GUI. It uses supplied endpoint records, the actual binding, disposable pipes, private loopback MCP and an isolated keyboard recording boundary.
+
+```sh
+seatd-pipe --group checks --kind worker --ephemeral -- python3 -B docs/desktop-agy-contract/verify_boundary.py
+```
+
+For a saved parent trial, append `--saved "$FINISHED_BATCH"` to regenerate the two report views and verify their evidence. The optional readback expects the completed one-request trial and its predecessor. It never starts the live runner. [Failure register](failures.md#local-boundary-regressions-after-the-saved-batch) and [picker timing](provenance.md#the-one-submitted-selection) distinguish local checks from prior native measurements.
+
 ### Native pending input continuation
 
 Run from this directory with the saved user-only fixtures. The following command can use the existing AGY subscription for unresolved cases. The runner keeps successful prior results under their original source digests.
@@ -105,7 +115,7 @@ seatd-pipe --group checks --kind worker --ephemeral -- ./batch.py \
 
 [The runner](batch_standard.py) checks the Desktop builder corpus, framing and binding before it stages the production pipe in a private mount. It invokes the managed launcher with the original Desktop model alias and low effort. The executable that would otherwise start Claude is inaccessible in the test namespace. The guard verifies the installed binary in both ancestor processes, the launcher arguments, the translator stand-in, the AGY binary and model settings. It checks native planner records separately. The test harness owns the disposable launch environment. No Desktop flag selects a wire.
 
-Read the **standard** rows independently of earlier explicit PTY and print runs. A control response proves correlation only. Follow the named semantic assertions for actual owner outcomes. The standard fixture excludes competing providers, a second model, unpinned subagents, external connector accounts and changes to a personal workspace. The [one-use parent picker trial](provenance.md#one-parent-with-two-running-shell-commands) recorded a separate, scoped authorization. It ended before sending the model change. Use the saved report for review. Native-address resume and reopening a Desktop history entry are separate tests.
+Read the **standard** rows independently of earlier explicit PTY and print runs. A control response proves correlation only. Follow the named semantic assertions for actual owner outcomes. The standard fixture excludes competing providers, a second model, unpinned subagents, external connector accounts and changes to a personal workspace. The [one-use parent picker trial](provenance.md#one-parent-with-two-running-shell-commands) recorded a separate, scoped authorization. The first setup missed the active window. The corrected caller sent one control and received an uncertain result. No Neon inference occurred. Use the saved report for review. Native-address resume and reopening a Desktop history entry are separate tests.
 
 ### Tool discovery
 

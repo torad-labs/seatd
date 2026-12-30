@@ -11,7 +11,7 @@ def snapshot():
     return {'project':{str(p.relative_to(repo)):digest(p) for p in files},'bun':digest(Path(shutil.which('bun'))),'agy':digest(binary)}
 class Edge(Batch):
     def save(self,label):
-        safe=dict(stage=label,notes=self.notes,checks={k:v['checks'] for k,v in self.rows.items() if v['checks']},manifest=self.start)
+        safe=dict(stage=label,notes=self.notes,checks={k:v['checks'] for k,v in self.rows.items() if v['checks']},manifest={**self.start,"project":[{"path":path,"sha256":value} for path,value in self.start["project"].items()]})
         result_file('edges.json').write_text(json.dumps(safe,indent=2)+'\n')
         print(label,flush=True)
 def run():

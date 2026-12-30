@@ -1,41 +1,99 @@
-import { initializeLookup } from "./desktop-lookup.policy.ts";
 import { arrayField, isJsonRecord, recordField, stringField } from "../acp/acp-json.policy.ts";
 import type { JsonRecord } from "../acp/acp-json.types.ts";
 import type { Command } from "../stream/operation.types.ts";
+import { initializeLookup } from "./desktop-lookup.policy.ts";
 
-import {desktopOptions,metadata} from "./desktop-negotiation.policy.ts";
+import { desktopOptions, metadata, sdkConfigs } from "./desktop-negotiation.policy.ts";
+
 const MATCHER = /^[A-Za-z0-9_-]+$/u;
-function toolsOf(request:JsonRecord,hosted:boolean):Extract<Command,{kind:"open"}>["tools"]|false {
-  const names=arrayField(request,"sdkMcpServers").filter((name):name is string=>typeof name==="string" && name.trim().length>0 && name!=="." && name!=="..");
-  const manifests=recordField(request,"sdkMcpServerManifests");
-  const configs=recordField(request,"sdkMcpServerConfigs");
-  if(!hosted && request.sdkMcpServerConfigs!==undefined && (!configs || Object.keys(configs).length))return false;
-  if(request.sdkMcpServerManifests!==undefined && !manifests)return false;
-  if(request.sdkMcpServers!==undefined && (!Array.isArray(request.sdkMcpServers) || names.length!==request.sdkMcpServers.length))return false;
-  if(new Set(names).size!==names.length)return false;
-  for(const [name,value] of Object.entries(manifests??{})){
-    if(!names.includes(name) || !isJsonRecord(value))return false;
-    if(value.initializeResult!==undefined && !isJsonRecord(value.initializeResult))return false;
-    if(value.toolsListResult!==undefined && !Array.isArray(recordField(value,"toolsListResult")?.tools))return false;
+function toolsOf(
+  request: JsonRecord,
+  isHosted: boolean,
+): Extract<Command, { kind: "open" }>["tools"] | false {
+  const names = arrayField(request, "sdkMcpServers").filter(
+    (name): name is string =>
+      typeof name === "string" && name.trim().length > 0 && name !== "." && name !== "..",
+  );
+  const manifests = recordField(request, "sdkMcpServerManifests");
+  const configs = recordField(request, sdkConfigs);
+  if (!isHosted && request.sdkMcpServerConfigs !== undefined && (!configs || Object.keys(configs).length)) {
+    return false;
   }
-  return names.length?{names,manifests:manifests??{}}:undefined;
+  if (request.sdkMcpServerManifests !== undefined && !manifests) {
+    return false;
+  }
+  if (
+    request.sdkMcpServers !== undefined &&
+    (!Array.isArray(request.sdkMcpServers) || names.length !== request.sdkMcpServers.length)
+  ) {
+    return false;
+  }
+  if (new Set(names).size !== names.length) {
+    return false;
+  }
+
+  if (!validManifests(names, manifests)) {
+    return false;
+  }
+  if (names.length > 0) {
+    return { names, manifests: manifests ?? {} };
+  }
+  return undefined;
+}
+function validManifests(names: string[], manifests: JsonRecord | undefined): boolean {
+  for (const [name, value] of Object.entries(manifests ?? {})) {
+    if (!(names.includes(name) && isJsonRecord(value))) {
+      return false;
+    }
+    if (value.initializeResult !== undefined && !isJsonRecord(value.initializeResult)) {
+      return false;
+    }
+    if (value.toolsListResult !== undefined && !Array.isArray(recordField(value, "toolsListResult")?.tools)) {
+      return false;
+    }
+  }
+  return true;
+}
+function hasInvalidKeys(request: JsonRecord, hasDesktop: boolean): boolean {
+  return (
+    Object.keys(request).some(
+      (k) =>
+        !(
+          (hasDesktop && metadata.has(k)) ||
+          [
+            "subtype",
+            "hooks",
+            "settings",
+            "managedSettings",
+            "additionalDirectories",
+            "promptSuggestions",
+            "sdkMcpServers",
+            "sdkMcpServerManifests",
+            sdkConfigs,
+            "forwardSubagentText",
+          ].includes(k)
+        ),
+    ) ||
+    (!hasDesktop && request.promptSuggestions !== undefined && request.promptSuggestions !== false)
+  );
 }
 function init(id: string, request: JsonRecord): Command {
-  const desktop=desktopOptions(request);
+  const desktop = desktopOptions(request);
   const refused: Command = { kind: "unmapped", name: "initialize", id, fields: request };
-  if (
-    Object.keys(request).some(
-      (k) => !(desktop && metadata.has(k)) && !["subtype", "hooks", "settings", "managedSettings", "additionalDirectories", "promptSuggestions","sdkMcpServers","sdkMcpServerManifests","sdkMcpServerConfigs","forwardSubagentText"].includes(k),
-    ) ||
-    (!desktop && request.promptSuggestions !== undefined && request.promptSuggestions !== false)
-  ) {
+  if (hasInvalidKeys(request, desktop !== undefined)) {
     return refused;
   }
   const lookup = initializeLookup(request.settings, request.managedSettings);
-  if (lookup === false) return refused;
+  if (lookup === false) {
+    return refused;
+  }
   const settings = initSettings(request);
-  const tools=toolsOf(request,desktop!==undefined);
-  if (settings === undefined || tools===false || (request.forwardSubagentText!==undefined && request.forwardSubagentText!==true)) {
+  const tools = toolsOf(request, desktop !== undefined);
+  if (
+    settings === undefined ||
+    tools === false ||
+    (request.forwardSubagentText !== undefined && request.forwardSubagentText !== true)
+  ) {
     return refused;
   }
   const folders = arrayField(request, "additionalDirectories").filter(
@@ -48,12 +106,14 @@ function init(id: string, request: JsonRecord): Command {
     return refused;
   }
   const opening = {
-    ...(tools && {tools}),
-    ...((tools || lookup.mode !== "default") && {lookup}),
+    ...(tools && { tools }),
+    ...((tools || lookup.mode !== "default") && { lookup }),
     ...(folders.length > 0 && { folders }),
     ...settings,
   };
-  if(desktop)return {kind:"open",id,desktop,...opening};
+  if (desktop) {
+    return { kind: "open", id, desktop, ...opening };
+  }
   return initHooks({ kind: "open", id, ...opening }, request, refused);
 }
 function initSettings(request: JsonRecord): { model?: string; effort?: string } | undefined {

@@ -1,5 +1,6 @@
 import { afterAll, expect, test } from "bun:test";
 import { endOwned, ownFolder } from "../../acp/_acp-owned-processes.ts";
+import { realPathOf } from "../../adapters/host-files/real-path.adapter.ts";
 import { run } from "./_desktop-offline.adapter.ts";
 
 afterAll(endOwned);
@@ -7,7 +8,7 @@ test("Desktop request, real binding and isolated AGY projection keep identities,
   const root = `/tmp/sd-offline-${crypto.randomUUID()}`;
   const clean = ownFolder(root);
   try {
-    const report = await run(root);
+    const report = await run((await realPathOf(root)) ?? root);
     const entries = new Map(report.records.map((r) => [r.label, r]));
     const recorded = (label: string): (typeof report.effects)[number]["value"][] =>
       report.effects.filter((e) => e.label === label).map((e) => e.value);

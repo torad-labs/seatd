@@ -41,10 +41,17 @@ class DirectQueries extends DirectOutput {
     const deliver = (response: Parameters<Observe>[0]): void => {
       if (this.identity === identity) {
         if (command.kind === "stopTask") {
+          if (!addresses || routes.tasks.stopping.get(command.target) !== addresses) {
+            return;
+          }
           routes.tasks.settleShell(
             command.target,
             response.kind === "ack" && response.facts.stopped === true,
           );
+          for (const id of addresses) {
+            routes.observe({ ...response, id });
+          }
+          return;
         }
         routes.observe(response);
       }
@@ -56,16 +63,20 @@ class DirectQueries extends DirectOutput {
     if ("capture" in this.options) {
       return isolatedQuery(command, identity.conversation, this.options);
     }
-    if (command.kind === "stopTask" && !routes.tasks.beginStop(command.target)) {
-      return "busy";
+    if (command.kind === "stopTask" && !routes.tasks.beginStop(command.target, command.id)) {
+      return "requested";
+    }
+    let addresses: Set<string> | undefined;
+    if (command.kind === "stopTask") {
+      addresses = routes.tasks.stopping.get(command.target);
+    } else {
+      addresses = undefined;
     }
     const pending = this.resolveQuery(command, identity);
-    pending.then(deliver, (error: unknown): void => {
-      if (!(error instanceof Error)) {
-        throw error;
-      }
+    const failure = (): void => {
       deliver({ kind: "unavailable", id: command.id, reason: "io_error" });
-    });
+    };
+    pending.then(deliver, failure);
     return "requested";
   }
   resolveQuery(

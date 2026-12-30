@@ -3,6 +3,8 @@ import type { JsonRecord } from "../acp/acp-json.types.ts";
 /** The identity is a reply address. It never implies delivery or a turn state. */
 import type { OperationIntent } from "./operation-intents.types.ts";
 
+import type { ToolLookup } from "./tool-lookup.types.ts";
+
 type Limitation =
   | "host_only"
   | "internal_only"
@@ -11,38 +13,54 @@ type Limitation =
   | "unverified"
   | "launch_only"
   | "separate_interface";
-/** Discovery only. No raw launch settings, credential fields or application policy. */
-export interface ToolLookup {
-  readonly mode: "force" | "on" | "off" | "default" | "unknown";
-  readonly source: "omitted" | "settings" | "managed" | "environment" | "initialize" | "managedInitialize" | "multiple";
-  readonly upfrontKey: string;
-}
 interface RegisteredReview {
   readonly callback: string;
   readonly matcher: string;
 }
-export type ReviewFailure = "review_blocked" | "review_cancelled" | "review_error" |
-  "review_disconnected" | "review_missing" | "review_invalid" | "review_async";
-export type PromptReview = "approved" | ReviewFailure;
-export type CallbackIssue = ReviewFailure | "updatedInput" | "updatedPermissions" | "partial_answer" | "malformed_question";
+type ReviewFailure =
+  | "review_blocked"
+  | "review_cancelled"
+  | "review_timeout"
+  | "review_error"
+  | "review_disconnected"
+  | "review_missing"
+  | "review_invalid"
+  | "review_async";
+type PromptReview = "approved" | ReviewFailure;
+type CallbackIssue =
+  | ReviewFailure
+  | "additionalContext"
+  | "updatedInput"
+  | "updatedPermissions"
+  | "partial_answer"
+  | "malformed_question";
 type Command = { readonly id: string } & (
   | {
       readonly kind: "open";
       readonly lookup?: ToolLookup;
       readonly review?: RegisteredReview;
-      readonly desktop?:{instructions:string;reviews:RegisteredReview[];prompts:string[];omitted:string[]};
-      readonly tools?: {readonly names: readonly string[]; readonly manifests:JsonRecord};
+      readonly desktop?: {
+        instructions: string;
+        reviews: RegisteredReview[];
+        prompts: string[];
+        omitted: string[];
+      };
+      readonly tools?: { readonly names: readonly string[]; readonly manifests: JsonRecord };
       readonly folders?: readonly string[];
       readonly model?: string;
       readonly effort?: string;
     }
-  | { readonly kind:"selectModel";readonly model?:string }
-  | { readonly kind:"replaceTools";readonly names:readonly string[] }
+  | { readonly kind: "selectModel"; readonly model?: string }
+  | { readonly kind: "replaceTools"; readonly names: readonly string[] }
   | { readonly kind: "close"; readonly reason: string }
   | { readonly kind: "boundary"; readonly intent: OperationIntent; readonly fields: JsonRecord }
   | { readonly kind: "version" | "hooks" }
   | { readonly kind: "settings" | "usage" | "context" | "status" }
-  | { readonly kind: "submit" | "steer"; readonly origin?:"peer"|"auto-continuation"; readonly parts: readonly string[] }
+  | {
+      readonly kind: "submit" | "steer";
+      readonly origin?: "peer" | "auto-continuation";
+      readonly parts: readonly string[];
+    }
   | {
       readonly kind: "decision";
       readonly verdict: "allow" | "deny" | "answer";
@@ -50,7 +68,7 @@ type Command = { readonly id: string } & (
       readonly answer?: JsonRecord;
       readonly updatedPermissions?: readonly JsonRecord[];
     }
-  | { readonly kind: "cancel"; readonly error?: boolean }
+  | { readonly kind: "cancel"; readonly error?: "timeout" | "callback" }
   | {
       readonly kind: "defer";
       readonly origin?: "peer";
@@ -71,7 +89,12 @@ type Command = { readonly id: string } & (
   | { readonly kind: "unknown"; readonly name: string }
   | { readonly kind: "stopTask"; readonly target: string; readonly isByPerson?: boolean }
   | { readonly kind: "taskOutput"; readonly target: string }
-  | { readonly kind: "interrupt"; readonly target?: string; readonly cancelQueued?: boolean; readonly cancelLoopWakeups?: boolean }
+  | {
+      readonly kind: "interrupt";
+      readonly target?: string;
+      readonly shouldCancelQueued?: boolean;
+      readonly shouldCancelLoopWakeups?: boolean;
+    }
   | {
       readonly kind: "unmapped";
       readonly isInput?: boolean;
@@ -84,10 +107,10 @@ type Command = { readonly id: string } & (
 type Observation = { readonly id: string } & (
   | {
       readonly kind: "ready";
-      readonly servers?:JsonRecord[];
-      readonly models?:readonly JsonRecord[];
-      readonly queuePromotion?:boolean;
-      readonly omitted?:readonly string[];
+      readonly servers?: JsonRecord[];
+      readonly models?: readonly JsonRecord[];
+      readonly hasQueuePromotion?: boolean;
+      readonly omitted?: readonly string[];
       readonly conversation?: string;
       readonly model: string | undefined;
       readonly cwd?: string;
@@ -139,7 +162,10 @@ type Observation = { readonly id: string } & (
       readonly child: string;
       readonly parent: string;
       readonly step: number;
-      readonly item: {kind:"text"; text:string;model:string} | {kind:"tool";name:string;input:JsonRecord;call:string} | {kind:"result";call:string;text:string;isError:boolean};
+      readonly contentBlock:
+        | { kind: "text"; text: string; model: string }
+        | { kind: "tool"; name: string; input: JsonRecord; call: string }
+        | { kind: "result"; call: string; text: string; isError: boolean };
     }
   | {
       readonly kind: "childProgress";
@@ -156,10 +182,31 @@ type Observation = { readonly id: string } & (
       readonly description: string;
       readonly outcome?: "completed" | "failed" | "stopped";
     }
-  | {readonly kind:"promptReview";readonly callback:string;readonly prompt:string;readonly cwd:string}
-  | {readonly kind:"toolRpc";readonly server:string;readonly message:JsonRecord}
-  | {readonly kind:"toolRegistration"; readonly bundled:boolean;readonly early:number; readonly lookup:ToolLookup; readonly servers:number; readonly manifests:number; readonly eager:number}
-  | {readonly kind:"toolsListed";readonly eager?:number;readonly cursor?:boolean;readonly lookup?:ToolLookup;readonly server:string; readonly count:number;readonly characters:number}
+  | {
+      readonly kind: "promptReview";
+      readonly callback: string;
+      readonly prompt: string;
+      readonly cwd: string;
+    }
+  | { readonly kind: "toolRpc"; readonly server: string; readonly message: JsonRecord }
+  | {
+      readonly kind: "toolRegistration";
+      readonly isBundled: boolean;
+      readonly early: number;
+      readonly lookup: ToolLookup;
+      readonly servers: number;
+      readonly manifests: number;
+      readonly eager: number;
+    }
+  | {
+      readonly kind: "toolsListed";
+      readonly eager?: number;
+      readonly hasCursor?: boolean;
+      readonly lookup?: ToolLookup;
+      readonly server: string;
+      readonly count: number;
+      readonly characters: number;
+    }
   | { readonly kind: "hostRequest"; readonly name: string; readonly fields: JsonRecord }
   | { readonly kind: "withdrawn" }
   | {
@@ -169,7 +216,7 @@ type Observation = { readonly id: string } & (
     }
   | {
       readonly kind: "opportunity" | "stopHook";
-      readonly idle?: boolean;
+      readonly isIdle?: boolean;
       readonly step?: number;
       readonly scope: string;
       readonly termination?: "custom_hook" | "cancelled" | "natural" | "other" | "absent";
@@ -180,6 +227,7 @@ type Observation = { readonly id: string } & (
       readonly reason:
         | Limitation
         | ReviewFailure
+        | "handoff_closed"
         | "isolated"
         | "unsupported"
         | "invalid"
@@ -189,22 +237,28 @@ type Observation = { readonly id: string } & (
         | "unavailable"
         | "expired";
     }
-  | {readonly kind:"transport";readonly status:"unwritten"|"partial"|"unknown"|"flushed"}
-  | { readonly kind:"callbackIssue"; readonly reason:CallbackIssue }
-  | { readonly kind:"unresolvedInput" }
-  | { readonly kind:"pendingInput";readonly count:number }
-  | { readonly kind:"inputReceipt";readonly members:readonly string[];readonly step:number }
-  | { readonly kind:"terminalGesture";readonly target:string;readonly count:number;readonly action:"recall"|"promote" }
-  | { readonly kind:"pendingRows";readonly previous:number;readonly members:readonly string[] }
-  | { readonly kind:"nativePromotion";readonly target:string;readonly count:number }
-  | { readonly kind:"ownerRead";readonly step:number }
-  | { readonly kind: "pickup"; readonly ordinal?:number; readonly count?:number; readonly step: number }
+  | { readonly kind: "transport"; readonly status: "unwritten" | "partial" | "unknown" | "flushed" }
+  | { readonly kind: "callbackIssue"; readonly reason: CallbackIssue }
+  | { readonly kind: "unresolvedInput" }
+  | { readonly kind: "pendingInput"; readonly count: number }
+  | { readonly kind: "inputReceipt"; readonly members: readonly string[]; readonly step: number }
+  | {
+      readonly kind: "terminalGesture";
+      readonly target: string;
+      readonly count: number;
+      readonly action: "recall" | "promote";
+    }
+  | { readonly kind: "pendingRows"; readonly previous: number; readonly members: readonly string[] }
+  | { readonly kind: "nativePromotion"; readonly target: string; readonly count: number }
+  | { readonly kind: "ownerRead"; readonly step: number }
+  | { readonly kind: "pickup"; readonly ordinal?: number; readonly count?: number; readonly step: number }
   | { readonly kind: "terminationSent" }
   | { readonly kind: "lost" }
 );
 
 type Dispatch =
   | Limitation
+  | "io_error"
   | "isolated"
   | "transferring"
   | "written"
@@ -232,6 +286,7 @@ interface OperationTranslator {
 }
 
 export type {
+  CallbackIssue,
   Command,
   Dispatch,
   Limitation,
@@ -239,5 +294,7 @@ export type {
   Observe,
   OperationAdapter,
   OperationTranslator,
+  PromptReview,
   RegisteredReview,
+  ReviewFailure,
 };

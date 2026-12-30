@@ -2,6 +2,7 @@ import { afterAll, expect, test } from "bun:test";
 import { endOwned } from "../acp/_acp-owned-processes.ts";
 import { wireObject } from "../acp/acp-json.policy.ts";
 import { directClient } from "../stream/_direct-client.adapter.ts";
+import { wireNames } from "../stream/operation-keys.policy.ts";
 import { desktopCommand } from "./desktop-operations.policy.ts";
 
 afterAll(endOwned);
@@ -32,13 +33,16 @@ test("a waiting preview and a queued update cannot become new prompts", async ()
     "result",
   ]);
   for (const [i, id] of ["set_message_waiting", "update_queued_message"].entries()) {
-    expect(lines[i]?.response).toMatchObject({ request_id: id, subtype: "error" });
+    expect(lines[i]?.response).toMatchObject({ [wireNames.requestId]: id, subtype: "error" });
   }
   for (const [i, reason] of ["unavailable", "unavailable", "unsupported"].entries()) {
-    expect(lines.some(row=>row.state==="refused")).toBe(false);
+    expect(lines.some((row) => row.state === "refused")).toBe(false);
     expect(lines[2 + i]).toMatchObject({
-      type:"result",is_error:true,num_turns:0,user_message_uuid:"a",
-      result:expect.stringMatching(new RegExp("^seatd \\[" + reason + "\\] ")),
+      type: "result",
+      [wireNames.isError]: true,
+      [wireNames.numTurns]: 0,
+      [wireNames.userMessageUuid]: "a",
+      result: expect.stringMatching(new RegExp(`^seatd \\[${reason}\\] `, "u")),
     });
   }
   expect(desktopCommand(JSON.stringify(frame))).toEqual({ kind: "submit", id: "a", parts: ["one", "two"] });
@@ -49,9 +53,12 @@ test("a mixed unsupported attachment never sends a truncated text-only message",
   const message = { role: "user", content: [{ type: "text", text: "one" }, { type: "image" }] };
   const { lines } = await directClient([{ type: "user", message, uuid: "b" }]);
   expect(lines).toHaveLength(1);
-  expect(lines.some(row=>row.state==="refused")).toBe(false);
+  expect(lines.some((row) => row.state === "refused")).toBe(false);
   expect(lines[0]).toMatchObject({
-    type:"result",user_message_uuid:"b",is_error:true,num_turns:0,
-    result:"seatd [invalid] Invalid input or address.",
+    type: "result",
+    [wireNames.userMessageUuid]: "b",
+    [wireNames.isError]: true,
+    [wireNames.numTurns]: 0,
+    result: "seatd [invalid] Invalid input or address.",
   });
 });

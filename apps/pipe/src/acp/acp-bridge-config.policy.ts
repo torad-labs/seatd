@@ -63,7 +63,7 @@ interface AcpBridgeConfig extends Partial<LauncherSaid> {
    */
   readonly peerSocket: PeerSocketMode | undefined;
   /** An adapter runs the session and reads the record it keeps, in place of Desktop and its frames. */
-  readonly explicitWire?: boolean;
+  readonly hasExplicitWire?: boolean;
   readonly isInteractive?: boolean;
   readonly isDirect?: boolean;
   readonly isRecorded?: boolean | undefined;
@@ -171,7 +171,11 @@ function peerSocketModeOf(values: ReadonlyMap<string, string[]>): PeerSocketMode
 
 function isRecordedBy(values: ReadonlyMap<string, readonly string[]>): boolean {
   const wires = values.get(WIRE) ?? [];
-  if (wires.some((wire) => wire !== "record" && wire !== "desktop" && wire !== "direct" && wire !== "interactive")) {
+  if (
+    wires.some(
+      (wire) => wire !== "record" && wire !== "desktop" && wire !== "direct" && wire !== "interactive",
+    )
+  ) {
     throw new Error("--agy-wire must be desktop or record or direct or interactive");
   }
   return wires.at(-1) === "record";
@@ -207,7 +211,7 @@ function parseAcpBridgeConfig(argv: readonly string[], homeDir?: string | undefi
     compactAt: compactAtOf(values),
     ownMcpConfigPath: pathGivenTo("--agy-own-mcp-config", values, homeDir),
     peerSocket: peerSocketModeOf(values),
-    ...(values.get(WIRE)?.at(-1) === "desktop" && {explicitWire:true}),
+    ...(values.get(WIRE)?.at(-1) === "desktop" && { hasExplicitWire: true }),
     ...(values.get(WIRE)?.at(-1) === "direct" && { isDirect: true }),
     ...(values.get(WIRE)?.at(-1) === "interactive" && { isInteractive: true }),
     ...(isRecordedBy(values) && { isRecorded: true }),

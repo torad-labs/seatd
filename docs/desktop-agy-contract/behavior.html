@@ -1,4 +1,4 @@
-<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Desktop and AGY · batch</title><style>*{box-sizing:border-box}body{max-width:74rem;margin:auto;padding:3vw 4vw 6rem;font:16px/1.54 system-ui;background:#faf9f5;color:#182f36}h1{line-height:1.15;font-size:clamp(2rem,4vw,3rem);margin:.55em 0}a,summary{color:#00675c}a{margin-right:1em;text-underline-offset:3px}summary{cursor:pointer;display:flex;align-items:baseline;gap:.6rem;flex-wrap:wrap;padding:.7rem 0}summary:before{content:'+'}details[open]>summary:before{content:'−'}details{border-bottom:1px solid #c7d0ce;scroll-margin-top:9rem}details[open]{background:#fff;padding:0 1em 1em}p{max-width:85ch}code,pre,small{overflow-wrap:anywhere}code{font-size:.93em}pre{white-space:pre-wrap;font-size:.86em;background:#f1f3ee;padding:1em}small{color:#53676a}summary small{margin-left:auto}input,button{font:inherit;padding:.5em;border:1px solid #93aaa5;border-radius:.3rem;background:white}button{cursor:pointer}input{flex:1;min-width:10em}nav{display:flex;gap:.5em;align-items:center;position:sticky;z-index:2;top:0;background:#faf9f5;padding:.8em 0;flex-wrap:wrap}section{scroll-margin-top:8rem}h2{margin:1.8em 0 .35em}summary code{font-weight:bold}header{border-bottom:1px solid #c7d0ce;padding-bottom:.7em}aside{margin:1.2em 0;padding:1px 1.2rem;border-left:4px solid #c58030;background:#f6f0df}a:hover,summary:hover{text-decoration:underline}address{font-style:normal;font-size:.86em;color:#4a6360}article{padding-top:.5em}ul{padding-left:1.3rem}li{margin-bottom:.35em}</style><body><header><a href="index.html">Protocol atlas</a> <a href="process-map.html">Process map</a> <a href="operations.html">Operations</a> <a href="desktop.html">Claude Desktop</a> <a href="agy.html">Antigravity CLI</a></header><main><h1>Desktop and AGY · batch</h1><h1>Desktop &amp; AGY · behavior batch</h1><p><a href="index.html">Catalog</a> · <a href="behavior.json">JSON</a> · <a href="batch.py">Runner</a> · <a href="failures.md">Failure register</a></p><p>Product and runner digest at launch · <code>51229b75fe64ddaf3b95be03cefdeb1a644eaabe097a38641b8ade2bde6ffc44</code> · unchanged at finish</p><h2>Managed launcher · standard native path</h2><p>Private mount. Only these rows ran without a wire override. The source and history columns distinguish earlier launches. The legacy print failures remain in the history below.</p><p>{&#x27;offline&#x27;: {&#x27;pass&#x27;: 2}, &#x27;live&#x27;: {&#x27;pass&#x27;: 21, &#x27;blocked&#x27;: 2, &#x27;fail&#x27;: 1}, &#x27;ui&#x27;: {&#x27;pass&#x27;: 12}}</p><p><a href="tool-lookup.html">Lookup policy and native loading</a> · Each link below opens one measured case with its original source, prior attempts and evidence.</p><ul><li><a href="#run-278">blocked · Child transcript, Stop and reopen · source 56</a></li><li><a href="#run-279">fail · Picker with two active workers · source 58</a></li><li><a href="#run-280">blocked · Task model · source 56</a></li><li><a href="#run-260">pass · Arrival during an in-flight group action · source 48</a></li><li><a href="#run-277">pass · Close disposable UI · source 55</a></li><li><a href="#run-271">pass · Desktop connector call · source 49</a></li><li><a href="#run-251">pass · Desktop control correlation and no injected input · source 48</a></li><li><a href="#run-258">pass · Equal messages through the bound terminal · source 48</a></li><li><a href="#run-267">pass · Existing private Desktop profile · source 55</a></li><li><a href="#run-290">pass · Five messages from a middle-row click · source 50</a></li><li><a href="#run-255">pass · Foreground cooperative Stop · source 48</a></li><li><a href="#run-269">pass · Grouped Send Now · source 48</a></li><li><a href="#run-276">pass · Idle peer burst · source 49</a></li><li><a href="#run-275">pass · Idle peer message · source 48</a></li><li><a href="#run-250">pass · Managed launcher → installed seatd → native interactive AGY · source 48</a></li><li><a href="#run-256">pass · Native address resume after clean EOF · source 48</a></li><li><a href="#run-295">pass · Native pre-input SDK registration · source 55</a></li><li><a href="#run-259">pass · Native recall and fresh ID without a click · source 48</a></li><li><a href="#run-268">pass · Ordinary Send Now · source 48</a></li><li><a href="#run-292">pass · Ordinary first-turn Desktop lookup · source 55</a></li><li><a href="#run-293">pass · Ordinary parcel lookup · source 56</a></li><li><a href="#run-291">pass · Owner reports after a completed input · source 50</a></li><li><a href="#run-274">pass · Parent wake · source 48</a></li><li><a href="#run-281">pass · Personal installation intact · source 56</a></li><li><a href="#run-249">pass · Private installation · source 56</a></li><li><a href="#run-270">pass · Root Stop · source 49</a></li><li><a href="#run-252">pass · Root message · source 48</a></li><li><a href="#run-253">pass · Scoped file permission · source 48</a></li><li><a href="#run-272">pass · Stop and sibling · source 49</a></li><li><a href="#run-254">pass · Structured answer · source 48</a></li><li><a href="#run-273">pass · Task attachment · source 48</a></li><li><a href="#run-265">pass · dynamic · source 49</a></li><li><a href="#run-262">pass · forward · source 48</a></li><li><a href="#run-264">pass · http · source 48</a></li><li><a href="#run-266">pass · refresh · source 48</a></li><li><a href="#run-261">pass · sdk · source 49</a></li><li><a href="#run-257">pass · session · source 48</a></li><li><a href="#run-263">pass · stdio · source 49</a></li></ul><aside>Focused continuation. Each prior measurement was retained with its original source and conditions. Earlier successes do not certify the new code. Changes since prior run · 1 · current stages · worker-picker-once</aside><h2>Latest outcome for each case and launch mode</h2><p>Confirmed Helium Low planner · {&#x27;fail&#x27;: 3, &#x27;pass&#x27;: 42} · 216 superseded results kept under their case, excluded from totals. Prior results reflect the original build.</p><p>Cases are assertions, not model calls. A single launch can provide more than one assertion. Rows sharing the same source number refer to the same batch.</p><h3>Native pending inputs</h3><p>PTY and print have separate results. The physical update targets the head of the pending group. The native keypress, visible rows, explicit input and natural end are separate observations. One owner receipt may cover multiple Desktop addresses.</p><table><tr><th>Case</th><th>Pending rows</th><th>Native receipts</th><th>Desktop pickups</th><th>After update, ms</th></tr><tr><td>Equal messages through the bound terminal · pass</td><td>1 → 2 → 0</td><td>1</td><td>2</td><td>terminalGesture 2 · inputReceipt 1641 · terminal 3663</td></tr><tr><td>Ordinary Send Now · pass</td><td>1 → 2 → 0</td><td>1</td><td>2</td><td>terminalGesture 3 · inputReceipt 2542 · stopHook 4218 · terminal 4221</td></tr><tr><td>Grouped Send Now · pass</td><td>1 → 2 → 0</td><td>1</td><td>2</td><td>terminalGesture 3 · inputReceipt 1973 · stopHook 3328 · terminal 3332</td></tr><tr><td>Native recall and fresh ID without a click · pass</td><td>1 → 0 → 1 → 0</td><td>1</td><td>—</td><td></td></tr><tr><td>Arrival during an in-flight group action · pass</td><td>1 → 2 → 0 → 1 → 0</td><td>2</td><td>3</td><td></td></tr><tr><td>Equal messages through the bound terminal · pass</td><td>1 → 2 → 0</td><td>1</td><td>2</td><td>terminalGesture 2 · inputReceipt 2140 · stopHook 3842 · terminal 3845</td></tr><tr><td>Native recall and fresh ID without a click · pass</td><td>1 → 0 → 1 → 0</td><td>1</td><td>—</td><td></td></tr><tr><td>Arrival during an in-flight group action · pass</td><td>1 → 2 → 0 → 1 → 0</td><td>2</td><td>3</td><td></td></tr><tr><td>Ordinary Send Now · pass</td><td>1 → 2 → 0</td><td>1</td><td>2</td><td>terminalGesture 2 · inputReceipt 2830 · stopHook 4946 · terminal 4949</td></tr><tr><td>Grouped Send Now · pass</td><td>1 → 2 → 0</td><td>1</td><td>2</td><td>terminalGesture 2 · inputReceipt 2149 · stopHook 3775 · terminal 3778</td></tr></table><h3>Verified Helium Low cases</h3><ul><li>ui · print / Grouped Send Now · fail · source 25 · prior isolated run</li><li>ui · print / Ordinary Send Now · fail · source 25 · prior isolated run</li><li>ui · print / Stop and sibling · pass · source 19 · prior isolated run</li><li>ui · print / Task attachment · pass · source 21 · prior isolated run</li><li>ui · print / Parent wake · pass · source 21 · prior isolated run</li><li>ui · print / Idle peer burst · pass · source 28 · prior isolated run</li><li>ui · print / Desktop-hosted list_sessions call · pass · source 18 · prior isolated run</li><li>ui · print / Root Stop · pass · source 16 · prior isolated run</li><li>live · print / helium-stop / Foreground Stop with Desktop cancellation flags · pass · source 8 · prior isolated run</li><li>ui · print / Idle peer message · pass · source 22 · prior isolated run</li><li>ui · print / Ordinary Send Now withdrawal response · pass · source 25 · prior isolated run</li><li>ui · print / Grouped Send Now withdrawal response · pass · source 25 · prior isolated run</li><li>live · PTY / native-steer / Native empty-editor promotion · pass · source 32 · prior isolated run</li><li>live · PTY / interactive-steer / Equal messages through the bound terminal · pass · source 42 · prior isolated run</li><li>ui · PTY / Ordinary Send Now · pass · source 43 · prior isolated run</li><li>ui · PTY / Grouped Send Now · pass · source 43 · prior isolated run</li><li>live · PTY / interactive-steer / Native recall and fresh ID without a click · pass · source 44 · prior isolated run</li><li>live · PTY / interactive-steer / Arrival during an in-flight group action · pass · source 44 · prior isolated run</li><li>live · standard / standard-turns / Root message · pass · source 48 · prior isolated run</li><li>live · standard / standard-turns / Scoped file permission · pass · source 48 · prior isolated run</li><li>live · standard / standard-turns / Structured answer · pass · source 48 · prior isolated run</li><li>live · standard / standard-turns / Foreground cooperative Stop · pass · source 48 · prior isolated run</li><li>live · standard / standard-turns / Native address resume after clean EOF · pass · source 48 · prior isolated run</li><li>live · standard / standard-steer / Equal messages through the bound terminal · pass · source 48 · prior isolated run</li><li>live · standard / standard-steer / Native recall and fresh ID without a click · pass · source 48 · prior isolated run</li><li>live · standard / standard-steer / Arrival during an in-flight group action · pass · source 48 · prior isolated run</li><li>live · standard / standard-tools / sdk · pass · source 49 · prior isolated run</li><li>live · standard / standard-tools / forward · pass · source 48 · prior isolated run</li><li>live · standard / standard-tools / stdio · pass · source 49 · prior isolated run</li><li>live · standard / standard-tools / http · pass · source 48 · prior isolated run</li><li>live · standard / standard-tools / dynamic · pass · source 49 · prior isolated run</li><li>live · standard / standard-tools / refresh · pass · source 48 · prior isolated run</li><li>ui · standard / standard-windows / Ordinary Send Now · pass · source 48 · prior isolated run</li><li>ui · standard / standard-windows / Grouped Send Now · pass · source 48 · prior isolated run</li><li>ui · standard / standard-windows / Root Stop · pass · source 49 · prior isolated run</li><li>ui · standard / standard-windows / Desktop connector call · pass · source 49 · prior isolated run</li><li>ui · standard / standard-windows / Stop and sibling · pass · source 49 · prior isolated run</li><li>ui · standard / standard-windows / Task attachment · pass · source 48 · prior isolated run</li><li>ui · standard / standard-windows / Parent wake · pass · source 48 · prior isolated run</li><li>ui · standard / standard-windows / Idle peer message · pass · source 48 · prior isolated run</li><li>ui · standard / standard-windows / Idle peer burst · pass · source 49 · prior isolated run</li><li>live · standard / standard-scope / Picker with two active workers · fail · source 58 · current invocation</li><li>live · standard / standard-five / Five messages from a middle-row click · pass · source 50 · prior isolated run</li><li>ui · standard / standard-windows / Ordinary first-turn Desktop lookup · pass · source 55 · prior isolated run</li><li>live · standard / standard-discovery / Ordinary parcel lookup · pass · source 56 · prior isolated run</li></ul><p>Other model evidence stays with its original run. The caller issues one group control. Several UUIDs may share one native step. Safe negative cancellation replies do not count as steering.</p><p><b>offline</b> · {&#x27;pass&#x27;: 185, &#x27;skipped&#x27;: 4} · fresh {&#x27;pass&#x27;: 1} · reused {&#x27;pass&#x27;: 184, &#x27;skipped&#x27;: 4}</p><p><b>live</b> · {&#x27;skipped&#x27;: 7, &#x27;pass&#x27;: 56, &#x27;blocked&#x27;: 7, &#x27;fail&#x27;: 1} · fresh {&#x27;fail&#x27;: 1} · reused {&#x27;skipped&#x27;: 7, &#x27;pass&#x27;: 56, &#x27;blocked&#x27;: 7}</p><p><b>ui</b> · {&#x27;pass&#x27;: 31, &#x27;fail&#x27;: 2, &#x27;blocked&#x27;: 4} · fresh {} · reused {&#x27;pass&#x27;: 31, &#x27;fail&#x27;: 2, &#x27;blocked&#x27;: 4}</p><p>Cases count independent assertions. An offline pass means the named contract check held. A missing seatd route cannot establish a provider refusal. UI rows require a real private window. The 734-row inventory combines the control sweeps and specifically matched variants. Open a row to distinguish a valid target from a refusal. Host-only, unavailable and uncertain are never native receipts.</p><p>{&#x27;local only&#x27;: 100, &#x27;native evidence&#x27;: 29, &#x27;offline only&#x27;: 125, &#x27;inventory&#x27;: 411, &#x27;not run&#x27;: 51, &#x27;Desktop event&#x27;: 18}</p><nav><input type="search" placeholder="Search names, stages, evidence"><select><option value="">All phases</option><option>offline</option><option>live</option><option>ui</option><option>catalog</option></select><select><option value="">All states</option><option>Desktop event</option><option>blocked</option><option>fail</option><option>inventory</option><option>local only</option><option>native evidence</option><option>not run</option><option>offline only</option><option>pass</option><option>skipped</option></select><b></b></nav><details data-phase="offline" data-state="pass" id="run-0"><summary>PRIOR · offline · pass · offline / offline / No physical route was requested or written</summary><p>offline assertion</p><pre>{
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Desktop and AGY · batch</title><style>*{box-sizing:border-box}body{max-width:74rem;margin:auto;padding:3vw 4vw 6rem;font:16px/1.54 system-ui;background:#faf9f5;color:#182f36}h1{line-height:1.15;font-size:clamp(2rem,4vw,3rem);margin:.55em 0}a,summary{color:#00675c}a{margin-right:1em;text-underline-offset:3px}summary{cursor:pointer;display:flex;align-items:baseline;gap:.6rem;flex-wrap:wrap;padding:.7rem 0}summary:before{content:'+'}details[open]>summary:before{content:'−'}details{border-bottom:1px solid #c7d0ce;scroll-margin-top:9rem}details[open]{background:#fff;padding:0 1em 1em}p{max-width:85ch}code,pre,small{overflow-wrap:anywhere}code{font-size:.93em}pre{white-space:pre-wrap;font-size:.86em;background:#f1f3ee;padding:1em}small{color:#53676a}summary small{margin-left:auto}input,button{font:inherit;padding:.5em;border:1px solid #93aaa5;border-radius:.3rem;background:white}button{cursor:pointer}input{flex:1;min-width:10em}nav{display:flex;gap:.5em;align-items:center;position:sticky;z-index:2;top:0;background:#faf9f5;padding:.8em 0;flex-wrap:wrap}section{scroll-margin-top:8rem}h2{margin:1.8em 0 .35em}summary code{font-weight:bold}header{border-bottom:1px solid #c7d0ce;padding-bottom:.7em}aside{margin:1.2em 0;padding:1px 1.2rem;border-left:4px solid #c58030;background:#f6f0df}a:hover,summary:hover{text-decoration:underline}address{font-style:normal;font-size:.86em;color:#4a6360}article{padding-top:.5em}ul{padding-left:1.3rem}li{margin-bottom:.35em}</style><body><header><a href="index.html">Protocol atlas</a> <a href="process-map.html">Process map</a> <a href="operations.html">Operations</a> <a href="desktop.html">Claude Desktop</a> <a href="agy.html">Antigravity CLI</a></header><main><h1>Desktop and AGY · batch</h1><h1>Desktop &amp; AGY · behavior batch</h1><p><a href="index.html">Catalog</a> · <a href="behavior.json">JSON</a> · <a href="batch.py">Runner</a> · <a href="failures.md">Failure register</a></p><p>Product and runner digest at launch · <code>e8475c578ee6be359202a788d74fd4facd7d5b8669ffa5a73871d55cdae7c229</code> · unchanged at finish</p><h2>Managed launcher · standard native path</h2><p>Private mount. Only these rows ran without a wire override. The source and history columns distinguish earlier launches. The legacy print failures remain in the history below.</p><p>{&#x27;offline&#x27;: {&#x27;pass&#x27;: 3}, &#x27;live&#x27;: {&#x27;pass&#x27;: 21, &#x27;blocked&#x27;: 2, &#x27;fail&#x27;: 1}, &#x27;ui&#x27;: {&#x27;pass&#x27;: 12}}</p><p><a href="tool-lookup.html">Lookup policy and native loading</a> · Each link below opens one measured case with its original source, prior attempts and evidence.</p><ul><li><a href="#run-278">blocked · Child transcript, Stop and reopen · source 56</a></li><li><a href="#run-279">fail · Picker with two active workers · source 60</a></li><li><a href="#run-280">blocked · Task model · source 56</a></li><li><a href="#run-297">pass · Active picker binding and saved worker interval · source 60</a></li><li><a href="#run-260">pass · Arrival during an in-flight group action · source 48</a></li><li><a href="#run-277">pass · Close disposable UI · source 55</a></li><li><a href="#run-271">pass · Desktop connector call · source 49</a></li><li><a href="#run-251">pass · Desktop control correlation and no injected input · source 48</a></li><li><a href="#run-258">pass · Equal messages through the bound terminal · source 48</a></li><li><a href="#run-267">pass · Existing private Desktop profile · source 55</a></li><li><a href="#run-290">pass · Five messages from a middle-row click · source 50</a></li><li><a href="#run-255">pass · Foreground cooperative Stop · source 48</a></li><li><a href="#run-269">pass · Grouped Send Now · source 48</a></li><li><a href="#run-276">pass · Idle peer burst · source 49</a></li><li><a href="#run-275">pass · Idle peer message · source 48</a></li><li><a href="#run-250">pass · Managed launcher → installed seatd → native interactive AGY · source 48</a></li><li><a href="#run-256">pass · Native address resume after clean EOF · source 48</a></li><li><a href="#run-295">pass · Native pre-input SDK registration · source 55</a></li><li><a href="#run-259">pass · Native recall and fresh ID without a click · source 48</a></li><li><a href="#run-268">pass · Ordinary Send Now · source 48</a></li><li><a href="#run-292">pass · Ordinary first-turn Desktop lookup · source 55</a></li><li><a href="#run-293">pass · Ordinary parcel lookup · source 56</a></li><li><a href="#run-291">pass · Owner reports after a completed input · source 50</a></li><li><a href="#run-274">pass · Parent wake · source 48</a></li><li><a href="#run-281">pass · Personal installation intact · source 56</a></li><li><a href="#run-249">pass · Private installation · source 56</a></li><li><a href="#run-270">pass · Root Stop · source 49</a></li><li><a href="#run-252">pass · Root message · source 48</a></li><li><a href="#run-253">pass · Scoped file permission · source 48</a></li><li><a href="#run-272">pass · Stop and sibling · source 49</a></li><li><a href="#run-254">pass · Structured answer · source 48</a></li><li><a href="#run-273">pass · Task attachment · source 48</a></li><li><a href="#run-265">pass · dynamic · source 49</a></li><li><a href="#run-262">pass · forward · source 48</a></li><li><a href="#run-264">pass · http · source 48</a></li><li><a href="#run-266">pass · refresh · source 48</a></li><li><a href="#run-261">pass · sdk · source 49</a></li><li><a href="#run-257">pass · session · source 48</a></li><li><a href="#run-263">pass · stdio · source 49</a></li></ul><aside>Focused continuation. Each prior measurement was retained with its original source and conditions. Earlier successes do not certify the new code. Changes since prior run · 2 · current stages · worker-picker-once</aside><h2>Latest outcome for each case and launch mode</h2><p>Confirmed Helium Low planner · {&#x27;fail&#x27;: 3, &#x27;pass&#x27;: 42} · 218 superseded results kept under their case, excluded from totals. Prior results reflect the original build.</p><p>Cases are assertions, not model calls. A single launch can provide more than one assertion. Rows sharing the same source number refer to the same batch.</p><h3>Native pending inputs</h3><p>PTY and print have separate results. The physical update targets the head of the pending group. The native keypress, visible rows, explicit input and natural end are separate observations. One owner receipt may cover multiple Desktop addresses.</p><table><tr><th>Case</th><th>Pending rows</th><th>Native receipts</th><th>Desktop pickups</th><th>After update, ms</th></tr><tr><td>Equal messages through the bound terminal · pass</td><td>1 → 2 → 0</td><td>1</td><td>2</td><td>terminalGesture 2 · inputReceipt 1641 · terminal 3663</td></tr><tr><td>Ordinary Send Now · pass</td><td>1 → 2 → 0</td><td>1</td><td>2</td><td>terminalGesture 3 · inputReceipt 2542 · stopHook 4218 · terminal 4221</td></tr><tr><td>Grouped Send Now · pass</td><td>1 → 2 → 0</td><td>1</td><td>2</td><td>terminalGesture 3 · inputReceipt 1973 · stopHook 3328 · terminal 3332</td></tr><tr><td>Native recall and fresh ID without a click · pass</td><td>1 → 0 → 1 → 0</td><td>1</td><td>—</td><td></td></tr><tr><td>Arrival during an in-flight group action · pass</td><td>1 → 2 → 0 → 1 → 0</td><td>2</td><td>3</td><td></td></tr><tr><td>Equal messages through the bound terminal · pass</td><td>1 → 2 → 0</td><td>1</td><td>2</td><td>terminalGesture 2 · inputReceipt 2140 · stopHook 3842 · terminal 3845</td></tr><tr><td>Native recall and fresh ID without a click · pass</td><td>1 → 0 → 1 → 0</td><td>1</td><td>—</td><td></td></tr><tr><td>Arrival during an in-flight group action · pass</td><td>1 → 2 → 0 → 1 → 0</td><td>2</td><td>3</td><td></td></tr><tr><td>Ordinary Send Now · pass</td><td>1 → 2 → 0</td><td>1</td><td>2</td><td>terminalGesture 2 · inputReceipt 2830 · stopHook 4946 · terminal 4949</td></tr><tr><td>Grouped Send Now · pass</td><td>1 → 2 → 0</td><td>1</td><td>2</td><td>terminalGesture 2 · inputReceipt 2149 · stopHook 3775 · terminal 3778</td></tr></table><h3>Verified Helium Low cases</h3><ul><li>ui · print / Grouped Send Now · fail · source 25 · prior isolated run</li><li>ui · print / Ordinary Send Now · fail · source 25 · prior isolated run</li><li>ui · print / Stop and sibling · pass · source 19 · prior isolated run</li><li>ui · print / Task attachment · pass · source 21 · prior isolated run</li><li>ui · print / Parent wake · pass · source 21 · prior isolated run</li><li>ui · print / Idle peer burst · pass · source 28 · prior isolated run</li><li>ui · print / Desktop-hosted list_sessions call · pass · source 18 · prior isolated run</li><li>ui · print / Root Stop · pass · source 16 · prior isolated run</li><li>live · print / helium-stop / Foreground Stop with Desktop cancellation flags · pass · source 8 · prior isolated run</li><li>ui · print / Idle peer message · pass · source 22 · prior isolated run</li><li>ui · print / Ordinary Send Now withdrawal response · pass · source 25 · prior isolated run</li><li>ui · print / Grouped Send Now withdrawal response · pass · source 25 · prior isolated run</li><li>live · PTY / native-steer / Native empty-editor promotion · pass · source 32 · prior isolated run</li><li>live · PTY / interactive-steer / Equal messages through the bound terminal · pass · source 42 · prior isolated run</li><li>ui · PTY / Ordinary Send Now · pass · source 43 · prior isolated run</li><li>ui · PTY / Grouped Send Now · pass · source 43 · prior isolated run</li><li>live · PTY / interactive-steer / Native recall and fresh ID without a click · pass · source 44 · prior isolated run</li><li>live · PTY / interactive-steer / Arrival during an in-flight group action · pass · source 44 · prior isolated run</li><li>live · standard / standard-turns / Root message · pass · source 48 · prior isolated run</li><li>live · standard / standard-turns / Scoped file permission · pass · source 48 · prior isolated run</li><li>live · standard / standard-turns / Structured answer · pass · source 48 · prior isolated run</li><li>live · standard / standard-turns / Foreground cooperative Stop · pass · source 48 · prior isolated run</li><li>live · standard / standard-turns / Native address resume after clean EOF · pass · source 48 · prior isolated run</li><li>live · standard / standard-steer / Equal messages through the bound terminal · pass · source 48 · prior isolated run</li><li>live · standard / standard-steer / Native recall and fresh ID without a click · pass · source 48 · prior isolated run</li><li>live · standard / standard-steer / Arrival during an in-flight group action · pass · source 48 · prior isolated run</li><li>live · standard / standard-tools / sdk · pass · source 49 · prior isolated run</li><li>live · standard / standard-tools / forward · pass · source 48 · prior isolated run</li><li>live · standard / standard-tools / stdio · pass · source 49 · prior isolated run</li><li>live · standard / standard-tools / http · pass · source 48 · prior isolated run</li><li>live · standard / standard-tools / dynamic · pass · source 49 · prior isolated run</li><li>live · standard / standard-tools / refresh · pass · source 48 · prior isolated run</li><li>ui · standard / standard-windows / Ordinary Send Now · pass · source 48 · prior isolated run</li><li>ui · standard / standard-windows / Grouped Send Now · pass · source 48 · prior isolated run</li><li>ui · standard / standard-windows / Root Stop · pass · source 49 · prior isolated run</li><li>ui · standard / standard-windows / Desktop connector call · pass · source 49 · prior isolated run</li><li>ui · standard / standard-windows / Stop and sibling · pass · source 49 · prior isolated run</li><li>ui · standard / standard-windows / Task attachment · pass · source 48 · prior isolated run</li><li>ui · standard / standard-windows / Parent wake · pass · source 48 · prior isolated run</li><li>ui · standard / standard-windows / Idle peer message · pass · source 48 · prior isolated run</li><li>ui · standard / standard-windows / Idle peer burst · pass · source 49 · prior isolated run</li><li>live · standard / standard-scope / Picker with two active workers · fail · source 60 · current invocation</li><li>live · standard / standard-five / Five messages from a middle-row click · pass · source 50 · prior isolated run</li><li>ui · standard / standard-windows / Ordinary first-turn Desktop lookup · pass · source 55 · prior isolated run</li><li>live · standard / standard-discovery / Ordinary parcel lookup · pass · source 56 · prior isolated run</li></ul><p>Other model evidence stays with its original run. The caller issues one group control. Several UUIDs may share one native step. Safe negative cancellation replies do not count as steering.</p><p><b>offline</b> · {&#x27;pass&#x27;: 186, &#x27;skipped&#x27;: 4} · fresh {&#x27;pass&#x27;: 2} · reused {&#x27;pass&#x27;: 184, &#x27;skipped&#x27;: 4}</p><p><b>live</b> · {&#x27;skipped&#x27;: 7, &#x27;pass&#x27;: 56, &#x27;blocked&#x27;: 7, &#x27;fail&#x27;: 1} · fresh {&#x27;fail&#x27;: 1} · reused {&#x27;skipped&#x27;: 7, &#x27;pass&#x27;: 56, &#x27;blocked&#x27;: 7}</p><p><b>ui</b> · {&#x27;pass&#x27;: 31, &#x27;fail&#x27;: 2, &#x27;blocked&#x27;: 4} · fresh {} · reused {&#x27;pass&#x27;: 31, &#x27;fail&#x27;: 2, &#x27;blocked&#x27;: 4}</p><p>Cases count independent assertions. An offline pass means the named contract check held. A missing seatd route cannot establish a provider refusal. UI rows require a real private window. The 734-row inventory combines the control sweeps and specifically matched variants. Open a row to distinguish a valid target from a refusal. Host-only, unavailable and uncertain are never native receipts.</p><p>{&#x27;local only&#x27;: 100, &#x27;native evidence&#x27;: 29, &#x27;offline only&#x27;: 125, &#x27;inventory&#x27;: 411, &#x27;not run&#x27;: 51, &#x27;Desktop event&#x27;: 18}</p><nav><input type="search" placeholder="Search names, stages, evidence"><select><option value="">All phases</option><option>offline</option><option>live</option><option>ui</option><option>catalog</option></select><select><option value="">All states</option><option>Desktop event</option><option>blocked</option><option>fail</option><option>inventory</option><option>local only</option><option>native evidence</option><option>not run</option><option>offline only</option><option>pass</option><option>skipped</option></select><b></b></nav><details data-phase="offline" data-state="pass" id="run-0"><summary>PRIOR · offline · pass · offline / offline / No physical route was requested or written</summary><p>offline assertion</p><pre>{
   &quot;phase&quot;: &quot;offline&quot;,
   &quot;name&quot;: &quot;No physical route was requested or written&quot;,
   &quot;state&quot;: &quot;pass&quot;,
@@ -5380,8 +5380,8 @@
   &quot;stage&quot;: &quot;continuation-source&quot;,
   &quot;mode&quot;: &quot;offline&quot;,
   &quot;case_id&quot;: &quot;offline / Source integrity during invocation&quot;,
-  &quot;source_digest&quot;: &quot;51229b75fe64ddaf3b95be03cefdeb1a644eaabe097a38641b8ade2bde6ffc44&quot;,
-  &quot;source_index&quot;: 58,
+  &quot;source_digest&quot;: &quot;e8475c578ee6be359202a788d74fd4facd7d5b8669ffa5a73871d55cdae7c229&quot;,
+  &quot;source_index&quot;: 60,
   &quot;measurement&quot;: &quot;current invocation&quot;
 }</pre><h3>Superseded evidence</h3><pre>{
   &quot;phase&quot;: &quot;offline&quot;,
@@ -10002,7 +10002,139 @@
   &quot;case_id&quot;: &quot;live · standard / standard-scope / Child transcript, Stop and reopen&quot;,
   &quot;source_digest&quot;: &quot;9e4caab7e58b48f5888c263b8dee57bc3138afc553c92c31b4dd730d9041cd38&quot;,
   &quot;source_index&quot;: 48
-}</pre></details><details data-phase="live" data-state="fail" id="run-279"><summary>live · fail · live · standard / standard-scope / Picker with two active workers</summary><p>The caller waited for result and idle. The standard adapter held the result until both commands finished. No set_model request reached the binding. No Neon invocation.</p><pre>{
+}</pre></details><details data-phase="live" data-state="fail" id="run-279"><summary>live · fail · live · standard / standard-scope / Picker with two active workers</summary><p>One set_model arrived during two running shell commands. The native picker gesture was unconfirmed. The caller received a correlated seatd error. Both workers finished. No extra user input or Neon inference.</p><pre>{
+  &quot;phase&quot;: &quot;live&quot;,
+  &quot;name&quot;: &quot;Picker with two active workers&quot;,
+  &quot;state&quot;: &quot;fail&quot;,
+  &quot;reason&quot;: &quot;One set_model arrived during two running shell commands. The native picker gesture was unconfirmed. The caller received a correlated seatd error. Both workers finished. No extra user input or Neon inference.&quot;,
+  &quot;facts&quot;: {
+    &quot;standard&quot;: true,
+    &quot;sdk_matched&quot;: true,
+    &quot;binary&quot;: &quot;8d28f394d42f8e742c0872de34a8db643a223fc9619852d9f519938303809762&quot;,
+    &quot;pinned&quot;: true,
+    &quot;neon_efforts&quot;: [
+      &quot;high&quot;,
+      &quot;xhigh&quot;,
+      &quot;medium&quot;,
+      &quot;low&quot;
+    ],
+    &quot;initial_planners&quot;: [
+      &quot;gemini-helium-low&quot;
+    ],
+    &quot;initial_inputs&quot;: 1,
+    &quot;allowed_workers&quot;: 2,
+    &quot;guard_active&quot;: true,
+    &quot;waiting_for_idle&quot;: false,
+    &quot;original_workers&quot;: 2,
+    &quot;native_starts&quot;: 2,
+    &quot;matched_starts&quot;: true,
+    &quot;before&quot;: [
+      1,
+      1
+    ],
+    &quot;picker_ms&quot;: 11944.58,
+    &quot;correlated&quot;: true,
+    &quot;picker_ack&quot;: false,
+    &quot;switch_journal&quot;: false,
+    &quot;at_selection&quot;: [
+      23,
+      23
+    ],
+    &quot;same_at_selection&quot;: true,
+    &quot;picker_inputs&quot;: 0,
+    &quot;personal_files_unchanged&quot;: true,
+    &quot;ended&quot;: true,
+    &quot;exit&quot;: -15,
+    &quot;switch_requests&quot;: 1,
+    &quot;assistant_models&quot;: [],
+    &quot;terminal_results&quot;: 0,
+    &quot;neon_permits&quot;: 0,
+    &quot;guard_stops&quot;: 0,
+    &quot;gesture_unconfirmed&quot;: true,
+    &quot;acknowledged&quot;: false,
+    &quot;model_requests&quot;: 1,
+    &quot;binding_attempt_ms&quot;: 10811,
+    &quot;uncertain_ms&quot;: 20813,
+    &quot;extra_user_steps&quot;: 0,
+    &quot;offline_readback&quot;: true,
+    &quot;early_context&quot;: true,
+    &quot;early_planner_step&quot;: 4,
+    &quot;terminal_step&quot;: 7,
+    &quot;workers&quot;: 2,
+    &quot;pulses_at_first_stop&quot;: [
+      5,
+      5
+    ],
+    &quot;finished_pulses&quot;: [
+      72,
+      72
+    ],
+    &quot;paired_lifecycle&quot;: true,
+    &quot;submit_count&quot;: 1,
+    &quot;neon_steps&quot;: 0,
+    &quot;interrupt_requests&quot;: 0,
+    &quot;first_stop_idle&quot;: false,
+    &quot;last_stop_idle&quot;: true,
+    &quot;elapsed_ms&quot;: [
+      [
+        &quot;ready&quot;,
+        2179
+      ],
+      [
+        &quot;submit&quot;,
+        2203
+      ],
+      [
+        &quot;ownerRead&quot;,
+        2830
+      ],
+      [
+        &quot;taskStarted&quot;,
+        8814
+      ],
+      [
+        &quot;taskStarted&quot;,
+        8816
+      ],
+      [
+        &quot;stopHook&quot;,
+        10801
+      ],
+      [
+        &quot;selectModel&quot;,
+        10811
+      ],
+      [
+        &quot;unavailable&quot;,
+        20813
+      ],
+      [
+        &quot;taskEnded&quot;,
+        47923
+      ],
+      [
+        &quot;taskEnded&quot;,
+        47928
+      ],
+      [
+        &quot;stopHook&quot;,
+        49395
+      ],
+      [
+        &quot;terminal&quot;,
+        49398
+      ]
+    ]
+  },
+  &quot;stage&quot;: &quot;standard-scope&quot;,
+  &quot;mode&quot;: &quot;live · standard&quot;,
+  &quot;case_id&quot;: &quot;live · standard / standard-scope / Picker with two active workers&quot;,
+  &quot;source_digest&quot;: &quot;e8475c578ee6be359202a788d74fd4facd7d5b8669ffa5a73871d55cdae7c229&quot;,
+  &quot;source_index&quot;: 60,
+  &quot;original_reason&quot;: &quot;Isolated parent trial · unverified picker&quot;,
+  &quot;planner&quot;: &quot;gemini-helium-low&quot;,
+  &quot;measurement&quot;: &quot;current invocation&quot;
+}</pre><h3>Superseded evidence</h3><pre>{
   &quot;phase&quot;: &quot;live&quot;,
   &quot;name&quot;: &quot;Picker with two active workers&quot;,
   &quot;state&quot;: &quot;fail&quot;,
@@ -10099,9 +10231,8 @@
   &quot;source_digest&quot;: &quot;51229b75fe64ddaf3b95be03cefdeb1a644eaabe097a38641b8ade2bde6ffc44&quot;,
   &quot;source_index&quot;: 58,
   &quot;original_reason&quot;: &quot;Isolated parent trial · original process not uniquely active&quot;,
-  &quot;planner&quot;: &quot;gemini-helium-low&quot;,
-  &quot;measurement&quot;: &quot;current invocation&quot;
-}</pre><h3>Superseded evidence</h3><pre>{
+  &quot;planner&quot;: &quot;gemini-helium-low&quot;
+}</pre><pre>{
   &quot;phase&quot;: &quot;live&quot;,
   &quot;name&quot;: &quot;Picker with two active workers&quot;,
   &quot;state&quot;: &quot;blocked&quot;,
@@ -10926,6 +11057,35 @@
   &quot;source_digest&quot;: &quot;e9264e2e62e1a04111c31dbbf6373bc55dd5fc090c68dbbd25ce6ca4ae4028f4&quot;,
   &quot;source_index&quot;: 56,
   &quot;measurement&quot;: &quot;prior isolated run&quot;
+}</pre></details><details data-phase="offline" data-state="pass" id="run-297"><summary>offline · pass · offline · standard / standard-build / Active picker binding and saved worker interval</summary><p>Installed SDK comparison, saved zero-switch interval, active root, isolated keyboard boundary, settings, planner label, completion and keyboard regressions.</p><pre>{
+  &quot;phase&quot;: &quot;offline&quot;,
+  &quot;name&quot;: &quot;Active picker binding and saved worker interval&quot;,
+  &quot;state&quot;: &quot;pass&quot;,
+  &quot;reason&quot;: &quot;Installed SDK comparison, saved zero-switch interval, active root, isolated keyboard boundary, settings, planner label, completion and keyboard regressions.&quot;,
+  &quot;facts&quot;: {
+    &quot;assertions&quot;: 22,
+    &quot;previous_switches&quot;: 0
+  },
+  &quot;stage&quot;: &quot;standard-build&quot;,
+  &quot;mode&quot;: &quot;offline · standard&quot;,
+  &quot;case_id&quot;: &quot;offline · standard / standard-build / Active picker binding and saved worker interval&quot;,
+  &quot;source_digest&quot;: &quot;e8475c578ee6be359202a788d74fd4facd7d5b8669ffa5a73871d55cdae7c229&quot;,
+  &quot;source_index&quot;: 60,
+  &quot;measurement&quot;: &quot;current invocation&quot;
+}</pre><h3>Superseded evidence</h3><pre>{
+  &quot;phase&quot;: &quot;offline&quot;,
+  &quot;name&quot;: &quot;Active picker binding and saved worker interval&quot;,
+  &quot;state&quot;: &quot;fail&quot;,
+  &quot;reason&quot;: &quot;Installed SDK comparison, saved zero-switch interval, active root, isolated keyboard boundary, settings, planner label, completion and keyboard regressions.&quot;,
+  &quot;facts&quot;: {
+    &quot;assertions&quot;: 21,
+    &quot;previous_switches&quot;: 0
+  },
+  &quot;stage&quot;: &quot;standard-build&quot;,
+  &quot;mode&quot;: &quot;offline · standard&quot;,
+  &quot;case_id&quot;: &quot;offline · standard / standard-build / Active picker binding and saved worker interval&quot;,
+  &quot;source_digest&quot;: &quot;77e3a40d7c62c31efd938f60a90dca17ba81c897d14918a9f8feb3ec93e99786&quot;,
+  &quot;source_index&quot;: 59
 }</pre></details><details data-phase="catalog" data-state="local only" id="desktop/controls/out/add_directory"><summary>catalog · local only · desktop/controls/out/add_directory</summary><p>Add mount_path through launch roots where authorized. No hot mount acknowledgement. Desktop received seatd’s scoped limitation under the original request ID. No provider decision was asserted. The example projects settings and folders at process creation only. No hot mutation or alternate policy is claimed.</p><a href="operations.html#desktop/controls/out/add_directory">Operation</a><pre>{
   &quot;id&quot;: &quot;desktop/controls/out/add_directory&quot;,
   &quot;group&quot;: &quot;controls&quot;,
@@ -14750,7 +14910,7 @@
     &quot;status&quot;: &quot;fail&quot;,
     &quot;case&quot;: &quot;live · standard / standard-scope / Picker with two active workers&quot;,
     &quot;measurement&quot;: &quot;current invocation&quot;,
-    &quot;reason&quot;: &quot;The caller waited for result and idle. The standard adapter held the result until both commands finished. No set_model request reached the binding. No Neon invocation.&quot;
+    &quot;reason&quot;: &quot;One set_model arrived during two running shell commands. The native picker gesture was unconfirmed. The caller received a correlated seatd error. Both workers finished. No extra user input or Neon inference.&quot;
   }
 }</pre></details><details data-phase="catalog" data-state="local only" id="desktop/controls/out/set_peer_delivery"><summary>catalog · local only · desktop/controls/out/set_peer_delivery</summary><p>No messaging policy for addressed peers was established on the stream. Desktop received seatd’s scoped limitation under the original request ID. No provider decision was asserted.</p><a href="operations.html#desktop/controls/out/set_peer_delivery">Operation</a><pre>{
   &quot;id&quot;: &quot;desktop/controls/out/set_peer_delivery&quot;,

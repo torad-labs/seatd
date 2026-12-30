@@ -32,7 +32,7 @@ interface AgyRegistration extends McpRegistration {
 }
 
 interface AgyRegistrationOptions {
-  readonly preserveExisting?:boolean;
+  readonly shouldPreserveExisting?: boolean;
   readonly env: Readonly<Record<string, string | undefined>>;
   log(line: string): void;
 }
@@ -76,7 +76,9 @@ function createAgyRegistration(options: AgyRegistrationOptions): AgyRegistration
   const files = { ownerJson: ownOwnerJson(host), configJson: JSON.stringify(agyMcpConfigOf([])) };
   const roots = runtimeRootsOf(options.env);
   for (const root of roots) {
-    if(options.preserveExisting!==true)sweepDeadFolders(root, host, options.log);
+    if (options.shouldPreserveExisting !== true) {
+      sweepDeadFolders(root, host, options.log);
+    }
   }
   let failure = "no runtime folder";
   for (const root of roots) {

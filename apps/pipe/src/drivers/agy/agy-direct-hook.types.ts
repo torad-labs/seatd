@@ -1,0 +1,44 @@
+import type { AnsweredQuestionSummary } from "../../acp/acp-elicitation.types.ts";
+import type {
+  CallbackIssue,
+  Command,
+  Observe,
+  PromptReview,
+  RegisteredReview,
+} from "../../stream/operation.types.ts";
+import type { DirectTasks } from "./agy-direct-tasks.service.ts";
+import type { AgyHookRun } from "./agy-pipe.types.ts";
+
+type Answer = Extract<Command, { kind: "decision" | "cancel" | "hostReply" }>;
+interface ReplyAddress {
+  readonly run: AgyHookRun;
+  readonly hasReview: boolean;
+  readonly next: number;
+  readonly call: string;
+  readonly card: number;
+  readonly summaries: readonly AnsweredQuestionSummary[];
+}
+interface HookRoutes {
+  readonly replies: Map<string, ReplyAddress>;
+  readonly children: Map<string, AgyHookRun>;
+  review: RegisteredReview | undefined;
+  checks: RegisteredReview[];
+  instructions: string;
+  readonly awaiting: Map<string, (value: PromptReview) => void>;
+  cwd: string | undefined;
+  readonly observe: Observe;
+  opportunity: AgyHookRun | undefined;
+  stopRequest:
+    | {
+        readonly requests: Map<string, string[]>;
+        readonly root: string;
+        hasAnswered: boolean;
+        hasCooperativeEvidence?: boolean;
+      }
+    | undefined;
+  readonly tasks: DirectTasks;
+  uuid(): string;
+  incomplete(...callback: [id: string, run: AgyHookRun, reason: CallbackIssue]): void;
+}
+
+export type { Answer, HookRoutes, ReplyAddress };

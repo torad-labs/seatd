@@ -23,9 +23,9 @@ class DirectOutput {
   input: string | undefined;
   submittedAt: number | undefined;
   // Reply addresses only, after the native stdin write. No payload, scheduling or replay.
-  readonly inFlightInputs = new Map<string,number>();
-  reading: string|undefined;
-  address?:{root:string;step:number};
+  readonly inFlightInputs = new Map<string, number>();
+  reading: string | undefined;
+  address: { root: string; step: number } | undefined;
   identity: { readonly conversation: string; readonly model: string | undefined } | undefined;
 
   line(line: string, observe: Observe): void {
@@ -60,7 +60,7 @@ class DirectOutput {
       }
       observe({
         kind: "ready",
-        ...(this.routes?.omitted && {omitted:this.routes.omitted}),
+        ...(this.routes?.omitted && { omitted: this.routes.omitted }),
         id,
         ...this.identity,
         ...(cwd !== undefined && cwd.length > 0 && { cwd }),
@@ -80,8 +80,7 @@ class DirectOutput {
     const source = stringField(result ?? detail, "conversation_id");
     if (
       owner === undefined ||
-      (conversation !== undefined && conversation !== owner) ||
-      (source !== undefined && source !== owner)
+      [conversation, source].some((value) => value !== undefined && value !== owner)
     ) {
       return;
     }
@@ -89,13 +88,23 @@ class DirectOutput {
     if (frame.event === "step_update" && detail && (source === owner || conversation === owner)) {
       this.routes?.tasks.step(detail, owner);
     }
-    if (id === undefined) return;
+    if (id === undefined) {
+      return;
+    }
     if (frame.event === "step_update" && detail) {
-      const step=numberField(detail,"step_index");
-      if(detail.step_type==="user_input" && detail.state==="DONE" && this.reading===undefined &&
-        step!==undefined && Number.isSafeInteger(step) && step>=0 && source===owner){
-        this.reading=id;this.address={root:owner,step};
-        observe({kind:"ownerRead",id,step});
+      const step = numberField(detail, "step_index");
+      if (
+        detail.step_type === "user_input" &&
+        detail.state === "DONE" &&
+        this.reading === undefined &&
+        step !== undefined &&
+        Number.isSafeInteger(step) &&
+        step >= 0 &&
+        source === owner
+      ) {
+        this.reading = id;
+        this.address = { root: owner, step };
+        observe({ kind: "ownerRead", id, step });
       }
       DirectOutput.step(detail, id, owner, observe);
     } else if (frame.event === "result" && result) {
@@ -161,12 +170,12 @@ class DirectOutput {
   }
   finishResult(id: string, result: JsonRecord, observe: Observe): void {
     // The owner's result never waits for a pending correlation or a transcript lookup.
-    this.address=undefined;
     if (this.input !== id) {
       return;
     }
+    this.address = undefined;
     this.input = undefined;
-    this.reading=undefined;
+    this.reading = undefined;
     let elapsedMs: number | undefined;
     if (this.submittedAt !== undefined) {
       elapsedMs = Math.round(performance.now() - this.submittedAt);
@@ -176,10 +185,10 @@ class DirectOutput {
       result.finished_reason === "interrupted",
       result.status === "SUCCESS" && result.error === undefined,
     );
-    const next=this.inFlightInputs.entries().next().value;
-    if(next){
+    const next = this.inFlightInputs.entries().next().value;
+    if (next) {
       this.inFlightInputs.delete(next[0]);
-      [this.input,this.submittedAt]=next;
+      [this.input, this.submittedAt] = next;
     }
     DirectOutput.terminal(id, result, { observe, elapsedMs });
   }

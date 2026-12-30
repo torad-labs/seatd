@@ -1,0 +1,144 @@
+import { arrayField, isJsonRecord, recordField, stringField } from "../acp/acp-json.policy.ts";
+
+import type { JsonRecord } from "../acp/acp-json.types.ts";
+
+import type { Command } from "../stream/operation.types.ts";
+
+const CALLBACK_TIMEOUT = /^(?:timeout|timed out|ETIMEDOUT)$/iu;
+function textParts(message: JsonRecord | undefined): string[] {
+  const raw = stringField(message, "content");
+  const parts: string[] = [];
+  if (raw === undefined) {
+    for (const block of arrayField(message, "content")) {
+      if (!isJsonRecord(block) || block.type !== "text" || typeof block.text !== "string") {
+        return [];
+      }
+      parts.push(block.text);
+    }
+  } else {
+    parts.push(raw);
+  }
+  return parts;
+}
+function user(frame: JsonRecord, session?: string): Command {
+  const id = stringField(frame, "uuid") ?? "";
+  const message = recordField(frame, "message");
+  const parts = textParts(message);
+  if (
+    id.length === 0 ||
+    message?.role !== "user" ||
+    (session !== undefined && frame.session_id !== undefined && frame.session_id !== session) ||
+    (frame.send_now !== undefined && typeof frame.send_now !== "boolean") ||
+    !parts.some((text) => text.trim()) ||
+    (frame.parent_tool_use_id !== null && frame.parent_tool_use_id !== undefined)
+  ) {
+    return { kind: "invalid", id, isInput: true };
+  }
+  return directed(frame, id, userPriority(frame, id, parts));
+}
+function directed(frame: JsonRecord, id: string, command: Command): Command {
+  const origin = recordField(frame, "origin");
+  if (origin?.kind === "peer" || origin?.kind === "auto-continuation") {
+    // A directed notice is never a fragment of a person's Send Now batch.
+    if (origin.kind === "peer" && !stringField(origin, "from")?.trim()) {
+      return { kind: "invalid", id, isInput: true };
+    }
+    // Desktop marks a directed message next when the receiving window is busy.
+    // Preserve that origin so a peer can never complete a person's held batch.
+    if (origin.kind === "peer" && command.kind === "defer" && command.priority === "next") {
+      return { ...command, origin: "peer" };
+    }
+    if (command.kind !== "submit") {
+      return { kind: "unmapped", name: "directed-priority", id, isInput: true };
+    }
+    return { ...command, origin: origin.kind };
+  }
+  return command;
+}
+function userPriority(frame: JsonRecord, id: string, parts: string[]): Command {
+  if (
+    (frame.quick_reply !== undefined && typeof frame.quick_reply !== "boolean") ||
+    frame.quick_reply === true ||
+    (frame.send_now === true && frame.priority === "later")
+  ) {
+    return { kind: "unmapped", name: "user-options", id, isInput: true };
+  }
+  if (frame.priority === "later" || (frame.priority === "next" && frame.send_now !== true)) {
+    return { kind: "defer", id, parts, priority: frame.priority, isInput: true };
+  }
+  if (
+    frame.priority !== undefined &&
+    frame.priority !== "now" &&
+    frame.priority !== "next" &&
+    frame.priority !== "default"
+  ) {
+    return { kind: "invalid", id, isInput: true };
+  }
+  if (frame.send_now === true || frame.priority === "now") {
+    return { kind: "steer", parts, id };
+  }
+  return { kind: "submit", parts, id };
+}
+
+function callbackError(id: string, response: JsonRecord): Command {
+  const error = stringField(response, "error")?.trim();
+  let selectedError: "timeout" | "callback";
+  if (error && CALLBACK_TIMEOUT.test(error)) {
+    selectedError = "timeout";
+  } else {
+    selectedError = "callback";
+  }
+  return {
+    kind: "cancel",
+    id,
+    error: selectedError,
+  };
+}
+function decision(response: JsonRecord | undefined): Command {
+  const id = stringField(response, "request_id") ?? "";
+  const body = recordField(response, "response");
+  if (!id) {
+    return { kind: "invalid", id, isReply: true };
+  }
+  const call = stringField(body, "toolUseID");
+  if (body?.toolUseID !== undefined && (call?.length ?? 0) === 0) {
+    return { kind: "invalid", id, isReply: true };
+  }
+  if (response?.subtype === "success" && body && body.behavior === undefined) {
+    return { kind: "hostReply", id, result: body };
+  }
+  if (response?.subtype === "error") {
+    return callbackError(id, response);
+  }
+  if (response?.subtype !== "success" || !body) {
+    return { kind: "invalid", id, isReply: true };
+  }
+  return permission(id, body, call);
+}
+function permission(id: string, body: JsonRecord, call: string | undefined): Command {
+  const answer = recordField(body, "updatedInput");
+  const route = { ...(call !== undefined && { call }) };
+  if (body.behavior === "deny") {
+    return { kind: "decision", id, ...route, verdict: "deny" };
+  }
+  const changes = body.updatedPermissions;
+  if (
+    body.behavior !== "allow" ||
+    (body.updatedInput !== undefined && !answer) ||
+    (changes !== undefined && !(Array.isArray(changes) && changes.every(isJsonRecord) === true))
+  ) {
+    return { kind: "invalid", id, isReply: true };
+  }
+  let edits: { updatedPermissions?: JsonRecord[] };
+  if (changes === undefined) {
+    edits = {};
+  } else {
+    edits = { updatedPermissions: changes };
+  }
+  if (answer) {
+    return { kind: "decision", id, ...route, ...edits, verdict: "answer", answer };
+  }
+  return { kind: "decision", id, ...route, ...edits, verdict: "allow" };
+}
+
+export { decision, user };

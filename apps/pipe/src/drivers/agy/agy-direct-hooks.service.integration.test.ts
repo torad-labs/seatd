@@ -18,7 +18,11 @@ async function answerAt(
 ): Promise<JsonRecord> {
   const root = `/tmp/sd-hook-${crypto.randomUUID()}`;
   ownFolder(root);
-  const hooks = new DirectHooks((event: Observation): void => decide(hooks, event.id));
+  const hooks = new DirectHooks((event: Observation): void => {
+    if (event.kind === "ask" || event.kind === "opportunity") {
+      decide(hooks, event.id);
+    }
+  });
   const socket = listenForHooks(
     root,
     (waiting: Parameters<Parameters<typeof listenForHooks>[1]>[0]): void => {

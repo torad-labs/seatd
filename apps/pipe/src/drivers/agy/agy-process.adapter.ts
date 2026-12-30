@@ -3,9 +3,9 @@ import { messageOf } from "@seatd/protocol/thrown-error";
 import type { AgyChildren } from "../../acp/acp-agy-children.adapter.ts";
 import { linesOfBytes } from "../../acp/acp-files.adapter.ts";
 import { stripChildCredentials } from "../../child-credentials.policy.ts";
-import {directLines} from "../../stream/direct-lines.service.ts";
-import {DirectWriter,type Transfer} from "./agy-direct-io.adapter.ts";
+import { directLines } from "../../stream/direct-lines.service.ts";
 import { agyCommand } from "./agy-command.policy.ts";
+import { DirectWriter, type Transfer } from "./agy-direct-io.adapter.ts";
 import type { AgyPipeDeps, AgyProgram } from "./agy-pipe.types.ts";
 import { isGiveUpLine, isPipeLine } from "./agy-pipe-lines.policy.ts";
 
@@ -31,7 +31,7 @@ interface AgyProcessOptions {
 }
 
 interface AgyProcess extends AgyProgram {
-  sendFrame(text:string):Promise<Transfer>;
+  sendFrame(text: string): Promise<Transfer>;
   finishInput(): void;
   /** The signal that ended it; none while it runs, or when it ended by itself. */
   endSignal(): NodeJS.Signals | number | null;
@@ -55,6 +55,31 @@ function endProcess(proc: Pick<Bun.Subprocess, "kill" | "exited">, signal: "SIGI
   proc.exited.then(gone, gone);
 }
 
+function outputReader(
+  options: AgyProcessOptions,
+  started: Parameters<AgyPipeDeps["start"]>[0],
+): (output: ReadableStream<Uint8Array>, isForDriver: (line: string) => boolean) => Promise<void> {
+  const readLines = async (
+    output: ReadableStream<Uint8Array>,
+    isForDriver: (line: string) => boolean,
+  ): Promise<void> => {
+    let lines: AsyncIterable<string>;
+    if (options.hasNativeApproval === true && isForDriver === isPipeLine) {
+      lines = directLines(output, (kind) => options.onWords(`Malformed native frame: ${kind}`));
+    } else {
+      lines = linesOfBytes(output);
+    }
+    for await (const line of lines) {
+      if (isForDriver(line)) {
+        started.onLine(line);
+      } else {
+        options.onWords(line);
+      }
+    }
+  };
+
+  return readLines;
+}
 function startAgyProcess(
   options: AgyProcessOptions,
   started: Parameters<AgyPipeDeps["start"]>[0],
@@ -74,28 +99,15 @@ function startAgyProcess(
     stderr: "pipe",
   });
   options.children.own(proc);
-  const writer=new DirectWriter(proc);
-  const readLines = async (
-    output: typeof proc.stdout,
-    isForDriver: (line: string) => boolean,
-  ): Promise<void> => {
-    const lines=options.hasNativeApproval===true && isForDriver===isPipeLine?
-        directLines(output,kind=>options.onWords("Malformed native frame: "+kind)):linesOfBytes(output);
-    for await (const line of lines) {
-      if (isForDriver(line)) {
-        started.onLine(line);
-      } else {
-        options.onWords(line);
-      }
-    }
-  };
+  const writer = new DirectWriter(proc);
+  const readLines = outputReader(options, started);
   const read = Promise.all([readLines(proc.stdout, isPipeLine), readLines(proc.stderr, isGiveUpLine)]);
   // `agy` takes no more messages then, and its end is on its way.
   const inputClosed = (error: unknown): void => options.onWords(`agy closed its input: ${messageOf(error)}`);
   return {
     id,
     isOver: (): boolean => hasEnded(proc),
-    sendFrame:(text:string):Promise<Transfer>=>writer.write(text),
+    sendFrame: (text: string): Promise<Transfer> => writer.write(text),
     say: (text: string): boolean => {
       if (hasEnded(proc)) {
         return false;
@@ -115,8 +127,14 @@ function startAgyProcess(
     },
     interrupt: (): void => endProcess(proc, "SIGINT"),
     close: (): void => {
-      try{Promise.resolve(proc.stdin.end()).catch(inputClosed);}catch(error:unknown){inputClosed(error);}
-      if(!hasEnded(proc))endProcess(proc, "SIGTERM");
+      try {
+        Promise.resolve(proc.stdin.end()).catch(inputClosed);
+      } catch (error: unknown) {
+        inputClosed(error);
+      }
+      if (!hasEnded(proc)) {
+        endProcess(proc, "SIGTERM");
+      }
     },
     kill: (): void => proc.kill("SIGKILL"),
     endSignal: (): NodeJS.Signals | number | null => proc.signalCode,

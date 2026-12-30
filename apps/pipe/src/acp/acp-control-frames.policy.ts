@@ -282,12 +282,12 @@ function backgroundTasksChangedFrame(context: FrameContext, tasks: readonly Acti
 }
 
 export {
-  desktopModelsOf,
   backgroundTasksChangedFrame,
   canUseToolRequest,
   controlCancelRequest,
   controlError,
   controlOk,
+  desktopModelsOf,
   initializedResponse,
   mcpMessageRequest,
   mcpStatusResponse,

@@ -1,13 +1,13 @@
 {
   "prior": {
-    "source": "9df3672e46587cd6e92ebda770ae59ad957f988dbba2284ef925793badc60d62",
+    "source": "77e3a40d7c62c31efd938f60a90dca17ba81c897d14918a9f8feb3ec93e99786",
     "requested": [
       "worker-picker-once"
     ]
   },
   "fresh": {
     "offline": {
-      "pass": 1
+      "pass": 2
     },
     "live": {
       "fail": 1
@@ -40,12 +40,12 @@
       "native evidence": 12
     }
   },
-  "digest": "51229b75fe64ddaf3b95be03cefdeb1a644eaabe097a38641b8ade2bde6ffc44",
-  "end_digest": "51229b75fe64ddaf3b95be03cefdeb1a644eaabe097a38641b8ade2bde6ffc44",
+  "digest": "e8475c578ee6be359202a788d74fd4facd7d5b8669ffa5a73871d55cdae7c229",
+  "end_digest": "e8475c578ee6be359202a788d74fd4facd7d5b8669ffa5a73871d55cdae7c229",
   "drift": false,
   "totals": {
     "offline": {
-      "pass": 185,
+      "pass": 186,
       "skipped": 4
     },
     "live": {
@@ -5978,8 +5978,8 @@
       "stage": "continuation-source",
       "mode": "offline",
       "case_id": "offline / Source integrity during invocation",
-      "source_digest": "51229b75fe64ddaf3b95be03cefdeb1a644eaabe097a38641b8ade2bde6ffc44",
-      "source_index": 58,
+      "source_digest": "e8475c578ee6be359202a788d74fd4facd7d5b8669ffa5a73871d55cdae7c229",
+      "source_index": 60,
       "earlier": [
         {
           "phase": "offline",
@@ -10928,11 +10928,11 @@
       "phase": "live",
       "name": "Picker with two active workers",
       "state": "fail",
-      "reason": "The caller waited for result and idle. The standard adapter held the result until both commands finished. No set_model request reached the binding. No Neon invocation.",
+      "reason": "One set_model arrived during two running shell commands. The native picker gesture was unconfirmed. The caller received a correlated seatd error. Both workers finished. No extra user input or Neon inference.",
       "facts": {
         "standard": true,
         "sdk_matched": true,
-        "binary": "98d0b889f04a275b8bb5b9fb83c725b25f00c2495a54fd9d82e5874e178b2dba",
+        "binary": "8d28f394d42f8e742c0872de34a8db643a223fc9619852d9f519938303809762",
         "pinned": true,
         "neon_efforts": [
           "high",
@@ -10941,25 +10941,51 @@
           "low"
         ],
         "initial_planners": [
-          "gemini-helium-low",
-          "gemini-helium-low",
           "gemini-helium-low"
         ],
         "initial_inputs": 1,
         "allowed_workers": 2,
-        "initial_context": false,
         "guard_active": true,
+        "waiting_for_idle": false,
+        "original_workers": 2,
+        "native_starts": 2,
+        "matched_starts": true,
+        "before": [
+          1,
+          1
+        ],
+        "picker_ms": 11944.58,
+        "correlated": true,
+        "picker_ack": false,
+        "switch_journal": false,
+        "at_selection": [
+          23,
+          23
+        ],
+        "same_at_selection": true,
+        "picker_inputs": 0,
         "personal_files_unchanged": true,
         "ended": true,
+        "exit": -15,
+        "switch_requests": 1,
+        "assistant_models": [],
+        "terminal_results": 0,
+        "neon_permits": 0,
         "guard_stops": 0,
+        "gesture_unconfirmed": true,
+        "acknowledged": false,
+        "model_requests": 1,
+        "binding_attempt_ms": 10811,
+        "uncertain_ms": 20813,
+        "extra_user_steps": 0,
         "offline_readback": true,
         "early_context": true,
         "early_planner_step": 4,
         "terminal_step": 7,
         "workers": 2,
         "pulses_at_first_stop": [
-          4,
-          4
+          5,
+          5
         ],
         "finished_pulses": [
           72,
@@ -10967,7 +10993,6 @@
         ],
         "paired_lifecycle": true,
         "submit_count": 1,
-        "model_requests": 0,
         "neon_steps": 0,
         "interrupt_requests": 0,
         "first_stop_idle": false,
@@ -10975,52 +11000,60 @@
         "elapsed_ms": [
           [
             "ready",
-            2265
+            2179
           ],
           [
             "submit",
-            2296
+            2203
           ],
           [
             "ownerRead",
-            2887
+            2830
           ],
           [
             "taskStarted",
-            8997
+            8814
           ],
           [
             "taskStarted",
-            9000
+            8816
           ],
           [
             "stopHook",
-            10901
+            10801
+          ],
+          [
+            "selectModel",
+            10811
+          ],
+          [
+            "unavailable",
+            20813
           ],
           [
             "taskEnded",
-            48117
+            47923
           ],
           [
             "taskEnded",
-            48131
+            47928
           ],
           [
             "stopHook",
-            50260
+            49395
           ],
           [
             "terminal",
-            50263
+            49398
           ]
         ]
       },
       "stage": "standard-scope",
       "mode": "live · standard",
       "case_id": "live · standard / standard-scope / Picker with two active workers",
-      "source_digest": "51229b75fe64ddaf3b95be03cefdeb1a644eaabe097a38641b8ade2bde6ffc44",
-      "source_index": 58,
-      "original_reason": "Isolated parent trial · original process not uniquely active",
+      "source_digest": "e8475c578ee6be359202a788d74fd4facd7d5b8669ffa5a73871d55cdae7c229",
+      "source_index": 60,
+      "original_reason": "Isolated parent trial · unverified picker",
       "planner": "gemini-helium-low",
       "earlier": [
         {
@@ -11130,6 +11163,105 @@
           "case_id": "live · standard / standard-scope / Picker with two active workers",
           "source_digest": "9df3672e46587cd6e92ebda770ae59ad957f988dbba2284ef925793badc60d62",
           "source_index": 57
+        },
+        {
+          "phase": "live",
+          "name": "Picker with two active workers",
+          "state": "fail",
+          "reason": "The caller waited for result and idle. The standard adapter held the result until both commands finished. No set_model request reached the binding. No Neon invocation.",
+          "facts": {
+            "standard": true,
+            "sdk_matched": true,
+            "binary": "98d0b889f04a275b8bb5b9fb83c725b25f00c2495a54fd9d82e5874e178b2dba",
+            "pinned": true,
+            "neon_efforts": [
+              "high",
+              "xhigh",
+              "medium",
+              "low"
+            ],
+            "initial_planners": [
+              "gemini-helium-low",
+              "gemini-helium-low",
+              "gemini-helium-low"
+            ],
+            "initial_inputs": 1,
+            "allowed_workers": 2,
+            "initial_context": false,
+            "guard_active": true,
+            "personal_files_unchanged": true,
+            "ended": true,
+            "guard_stops": 0,
+            "offline_readback": true,
+            "early_context": true,
+            "early_planner_step": 4,
+            "terminal_step": 7,
+            "workers": 2,
+            "pulses_at_first_stop": [
+              4,
+              4
+            ],
+            "finished_pulses": [
+              72,
+              72
+            ],
+            "paired_lifecycle": true,
+            "submit_count": 1,
+            "model_requests": 0,
+            "neon_steps": 0,
+            "interrupt_requests": 0,
+            "first_stop_idle": false,
+            "last_stop_idle": true,
+            "elapsed_ms": [
+              [
+                "ready",
+                2265
+              ],
+              [
+                "submit",
+                2296
+              ],
+              [
+                "ownerRead",
+                2887
+              ],
+              [
+                "taskStarted",
+                8997
+              ],
+              [
+                "taskStarted",
+                9000
+              ],
+              [
+                "stopHook",
+                10901
+              ],
+              [
+                "taskEnded",
+                48117
+              ],
+              [
+                "taskEnded",
+                48131
+              ],
+              [
+                "stopHook",
+                50260
+              ],
+              [
+                "terminal",
+                50263
+              ]
+            ]
+          },
+          "stage": "standard-scope",
+          "mode": "live · standard",
+          "case_id": "live · standard / standard-scope / Picker with two active workers",
+          "source_digest": "51229b75fe64ddaf3b95be03cefdeb1a644eaabe097a38641b8ade2bde6ffc44",
+          "source_index": 58,
+          "original_reason": "Isolated parent trial · original process not uniquely active",
+          "planner": "gemini-helium-low"
         }
       ],
       "measurement": "current invocation"
@@ -11917,6 +12049,39 @@
       "source_index": 56,
       "earlier": [],
       "measurement": "prior isolated run"
+    },
+    {
+      "phase": "offline",
+      "name": "Active picker binding and saved worker interval",
+      "state": "pass",
+      "reason": "Installed SDK comparison, saved zero-switch interval, active root, isolated keyboard boundary, settings, planner label, completion and keyboard regressions.",
+      "facts": {
+        "assertions": 22,
+        "previous_switches": 0
+      },
+      "stage": "standard-build",
+      "mode": "offline · standard",
+      "case_id": "offline · standard / standard-build / Active picker binding and saved worker interval",
+      "source_digest": "e8475c578ee6be359202a788d74fd4facd7d5b8669ffa5a73871d55cdae7c229",
+      "source_index": 60,
+      "earlier": [
+        {
+          "phase": "offline",
+          "name": "Active picker binding and saved worker interval",
+          "state": "fail",
+          "reason": "Installed SDK comparison, saved zero-switch interval, active root, isolated keyboard boundary, settings, planner label, completion and keyboard regressions.",
+          "facts": {
+            "assertions": 21,
+            "previous_switches": 0
+          },
+          "stage": "standard-build",
+          "mode": "offline · standard",
+          "case_id": "offline · standard / standard-build / Active picker binding and saved worker interval",
+          "source_digest": "77e3a40d7c62c31efd938f60a90dca17ba81c897d14918a9f8feb3ec93e99786",
+          "source_index": 59
+        }
+      ],
+      "measurement": "current invocation"
     }
   ],
   "catalog": [
@@ -15824,7 +15989,7 @@
         "status": "fail",
         "case": "live · standard / standard-scope / Picker with two active workers",
         "measurement": "current invocation",
-        "reason": "The caller waited for result and idle. The standard adapter held the result until both commands finished. No set_model request reached the binding. No Neon invocation."
+        "reason": "One set_model arrived during two running shell commands. The native picker gesture was unconfirmed. The caller received a correlated seatd error. Both workers finished. No extra user input or Neon inference."
       }
     },
     {
@@ -28066,7 +28231,7 @@
   ],
   "standard": {
     "offline": {
-      "pass": 2
+      "pass": 3
     },
     "live": {
       "pass": 21,
@@ -28077,7 +28242,7 @@
       "pass": 12
     }
   },
-  "history_count": 216,
+  "history_count": 218,
   "helium": {
     "fail": 3,
     "pass": 42
@@ -28101,7 +28266,7 @@
       "skipped": 4
     },
     "offline · standard": {
-      "pass": 2
+      "pass": 3
     },
     "ui · PTY": {
       "pass": 4
@@ -28365,7 +28530,7 @@
     {
       "case": "live · standard / standard-scope / Picker with two active workers",
       "state": "fail",
-      "run": 58,
+      "run": 60,
       "measurement": "current invocation"
     },
     {
@@ -28622,10 +28787,10 @@
       }
     },
     {
-      "index": 58,
-      "digest": "51229b75fe64ddaf3b95be03cefdeb1a644eaabe097a38641b8ade2bde6ffc44",
+      "index": 60,
+      "digest": "e8475c578ee6be359202a788d74fd4facd7d5b8669ffa5a73871d55cdae7c229",
       "totals": {
-        "pass": 1,
+        "pass": 2,
         "fail": 1
       },
       "helium": {

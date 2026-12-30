@@ -14,6 +14,8 @@ def render(path,*,portable=False):
     for item in rows:
         readback(item,Path(item.get('reused',path)))
         item['earlier']=history.get(item['case_id'],[])
+        for previous in item['earlier']:
+            readback(previous,Path(previous.get('reused',path)))
     assert len(rows)==len(set(item['case_id'] for item in rows))
     start=read(path/'start.json');end=read(path/'end.json')
     ops=read(here/'operations.json')

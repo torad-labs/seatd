@@ -11,8 +11,7 @@
     "@seatd/host": "workspace:*",
     "@seatd/pipe-adapter": "workspace:*",
     "@seatd/pipe-plan": "workspace:*",
-    "@seatd/protocol": "workspace:*",
-    "@seatd/screen-engine": "workspace:*"
+    "@seatd/protocol": "workspace:*"
   },
   "devDependencies": {
     "fast-check": "4.10.3"

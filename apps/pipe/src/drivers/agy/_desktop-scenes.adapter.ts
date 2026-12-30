@@ -2,6 +2,7 @@ import type { JsonRecord } from "../../acp/acp-json.types.ts";
 import type { Client } from "../../stream/_desktop-mock.adapter.ts";
 /** Only the isolated construction is available here. Supplied stimuli never represent native observations. */
 import { desktopMock, type Exchange } from "../../stream/_desktop-mock.adapter.ts";
+import { required } from "../../stream/operation-value.policy.ts";
 import { answers, callbacks, requests, user, variants } from "../../translators/_desktop-cases.ts";
 import { a, opener, session, uuid } from "../../translators/_desktop-samples.ts";
 import type { Click, Trace } from "../../translators/_desktop-steering.ts";
@@ -9,6 +10,7 @@ import { clickCases, clickTrace } from "../../translators/_desktop-steering.ts";
 import { routing } from "../../translators/desktop-events.policy.ts";
 import { desktopKeys } from "../../translators/desktop-keys.policy.ts";
 import { readDesktopOutput, replyToDesktopCallback } from "../../translators/desktop-wire.policy.ts";
+import { decodeLine } from "./_desktop-stdio.adapter.ts";
 import { DirectAgy } from "./agy-direct.adapter.ts";
 import type { BoundaryRead } from "./agy-direct.types.ts";
 import type { DirectHooks } from "./agy-direct-hooks.service.ts";
@@ -163,6 +165,18 @@ function launch(scene: Scene): void {
     },
   });
 }
+function wireLaunch(scene: Scene): void {
+  launch(scene);
+  const request = required(scene.client.records.find((r) => r.label === "launch/settings"));
+  const command = decodeLine(required(request.serialized));
+  if (
+    command.kind !== "open" ||
+    command.id !== request.received?.id ||
+    command.review?.callback !== scene.routes.review?.callback
+  ) {
+    throw new Error("Desktop launch lost the callback address");
+  }
+}
 function controlsOf(scene: Scene): void {
   const { client, id, controls, send } = scene;
   for (const command of controls) {
@@ -221,4 +235,4 @@ function callerCases(scene: Scene): void {
 }
 
 export type { Effect, HookCase, Scene };
-export { callerCases, controlsOf, launch, order, setup };
+export { callerCases, controlsOf, launch, order, setup, wireLaunch };

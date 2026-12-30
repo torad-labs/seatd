@@ -1,10 +1,11 @@
 import { taskNotificationFrame, taskStartedFrame } from "../acp/acp-control-frames.policy.ts";
-import {assistantFrame,toolResultBlockOf,toolResultFrame} from "../acp/acp-frames.policy.ts";
-import {assistantMessageOf} from "../acp/acp-message-events.policy.ts";
 import type { FrameContext } from "../acp/acp-frames.policy.ts";
+import { assistantFrame, toolResultBlockOf, toolResultFrame } from "../acp/acp-frames.policy.ts";
 import { wireObject } from "../acp/acp-json.policy.ts";
 import type { JsonRecord } from "../acp/acp-json.types.ts";
+import { assistantMessageOf } from "../acp/acp-message-events.policy.ts";
 import type { Observation } from "../stream/operation.types.ts";
+import { wireNames } from "../stream/operation-keys.policy.ts";
 import { controlRequest } from "./desktop-wire.policy.ts";
 
 function reviewFrame(context: FrameContext, event: Extract<Observation, { kind: "review" }>): JsonRecord {
@@ -47,14 +48,41 @@ function taskFrame(
   return taskNotificationFrame(context, { ...row, status: event.outcome, summary: event.description });
 }
 
-function childFrame(context:FrameContext,event:Extract<Observation,{kind:"childMessage"}>):JsonRecord{
- const {item,parent,child}=event;
- const uuid=context.uuid();
- if(item.kind==="result"){
-   return {...toolResultFrame(context.sessionId,[toolResultBlockOf(item.call,item)],{uuid}),parent_tool_use_id:parent,agent_id:child};
- }
- const block:JsonRecord=item.kind==="text"?{type:"text",text:item.text}:{type:"tool_use",name:item.name,input:item.input,id:item.call};
- const message=assistantMessageOf({id:context.uuid(),model:item.kind==="text"?item.model:"",content:[block],stopReason:null});
- return {...assistantFrame(context.sessionId,message,{uuid,parentToolUseId:parent}),agent_id:child};
+function childFrame(
+  context: FrameContext,
+  event: Extract<Observation, { kind: "childMessage" }>,
+): JsonRecord {
+  const { contentBlock: entry, parent, child } = event;
+  const uuid = context.uuid();
+  if (entry.kind === "result") {
+    return {
+      ...toolResultFrame(context.sessionId, [toolResultBlockOf(entry.call, entry)], { uuid }),
+      [wireNames.parentToolUseId]: parent,
+      [wireNames.agentId]: child,
+    };
+  }
+  let block: JsonRecord;
+  if (entry.kind === "text") {
+    block = { type: "text", text: entry.text };
+  } else {
+    block = { type: "tool_use", name: entry.name, input: entry.input, id: entry.call };
+  }
+  let selectedValue: string;
+  if (entry.kind === "text") {
+    selectedValue = entry.model;
+  } else {
+    selectedValue = "";
+  }
+  const message = assistantMessageOf({
+    id: context.uuid(),
+    model: selectedValue,
+    content: [block],
+    stopReason: null,
+  });
+  return {
+    ...assistantFrame(context.sessionId, message, { uuid, parentToolUseId: parent }),
+    [wireNames.agentId]: child,
+  };
 }
-export { childFrame,reviewFrame, taskFrame };
+
+export { childFrame, reviewFrame, taskFrame };
