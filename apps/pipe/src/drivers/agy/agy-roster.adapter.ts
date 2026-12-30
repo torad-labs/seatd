@@ -61,4 +61,4 @@ function agyRosterReader(options: RosterOptions): AcpSessionDeps["readAgyRoster"
   return read;
 }
 
-export { agyRosterReader };
+export { agyRosterReader, readRoster };

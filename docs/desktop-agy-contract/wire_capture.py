@@ -12,13 +12,14 @@ tool agent_response subagent question Color? Blue Red blue red idle running sess
 command_lifecycle started hook_started hook_response hook_progress status started completed
 open ready close submit ack progress toolProgress ask withdrawn terminationSent stopHook custom_hook
 decision answer terminal unavailable hook to-translator to-adapter outcome attempt observation local
-requested transferring written answered parent root eof true false'''.split())
+flushed partial unwritten requested transferring written answered parent root eof true false'''.split())
 operations=set("""open close boundary version hooks settings usage context status submit steer decision cancel
 defer waiting queueUpdate promoteByInterrupt withdraw hostReply unknown stopTask taskOutput interrupt unmapped
 invalid ready ack progress terminal ask review toolProgress childProgress hostRequest withdrawn opportunity
-stopHook unavailable pickup transferred terminationSent lost""".split())
+stopHook unavailable pickup transferred terminationSent lost taskStarted taskEnded childMessage ownerRead toolsListed toolRpc transport replaceTools selectModel""".split())
 labels.update(operations)
-labels.update("taskStarted taskEnded".split())
+labels.update("seatd host_route transport_gap launch_scope scope translation_gap malformed expired_address missing_evidence busy_route unknown_outcome failed_io io_error originating_endpoint execution_endpoint".split())
+labels.update("set_task_model SIBLINGORBIT SECONDSTAR".split())
 labels.update("command agent set_model gemini-4-neon-low gemini-4-carbon-low gemini-4-carbon gemini-4-neon user_input stream_event tool_use message_start message_stop content_block_delta content_block_start content_block_stop text_delta".split())
 labels.update("unsupported isolated unknown unverified host_only internal_only separate_interface no_transport scope_mismatch launch_only invalid uncertain busy failure".split())
 labels.update("""invoke_subagent run_command read_file view_file task_started task_progress task_notification local_agent
@@ -99,7 +100,7 @@ function tapped(input:ReadableStream<Uint8Array>) {
 }
 """.replace('CMD',cmd)
     patch('drivers/agy/agy-process.adapter.ts',[
-      ('proc.stdin.write(text);','tap("AGY stdin attempt", text); proc.stdin.write(text);'),
+      ('=>writer.write(text),','=>{tap("AGY stdin attempt", text); return writer.write(text);},'),
       ('readLines(proc.stdout,','readLines(tapped(proc.stdout),'),
       ('function startAgyProcess(',extra+'\nfunction startAgyProcess(')])
     patch('adapters/sqlite/exchange.sqlite.ts',[

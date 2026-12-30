@@ -1,4 +1,6 @@
 import { taskNotificationFrame, taskStartedFrame } from "../acp/acp-control-frames.policy.ts";
+import {assistantFrame,toolResultBlockOf,toolResultFrame} from "../acp/acp-frames.policy.ts";
+import {assistantMessageOf} from "../acp/acp-message-events.policy.ts";
 import type { FrameContext } from "../acp/acp-frames.policy.ts";
 import { wireObject } from "../acp/acp-json.policy.ts";
 import type { JsonRecord } from "../acp/acp-json.types.ts";
@@ -45,4 +47,14 @@ function taskFrame(
   return taskNotificationFrame(context, { ...row, status: event.outcome, summary: event.description });
 }
 
-export { reviewFrame, taskFrame };
+function childFrame(context:FrameContext,event:Extract<Observation,{kind:"childMessage"}>):JsonRecord{
+ const {item,parent,child}=event;
+ const uuid=context.uuid();
+ if(item.kind==="result"){
+   return {...toolResultFrame(context.sessionId,[toolResultBlockOf(item.call,item)],{uuid}),parent_tool_use_id:parent,agent_id:child};
+ }
+ const block:JsonRecord=item.kind==="text"?{type:"text",text:item.text}:{type:"tool_use",name:item.name,input:item.input,id:item.call};
+ const message=assistantMessageOf({id:context.uuid(),model:item.kind==="text"?item.model:"",content:[block],stopReason:null});
+ return {...assistantFrame(context.sessionId,message,{uuid,parentToolUseId:parent}),agent_id:child};
+}
+export { childFrame,reviewFrame, taskFrame };

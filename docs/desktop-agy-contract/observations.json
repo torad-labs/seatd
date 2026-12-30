@@ -1,0 +1,189 @@
+{
+  "picker": {
+    "planners": [
+      "gemini-4-neon-low",
+      "gemini-4-carbon-low",
+      "gemini-4-neon-low"
+    ],
+    "original_workers": 2,
+    "pulses": [
+      [
+        6,
+        6
+      ],
+      [
+        6,
+        6
+      ],
+      [
+        13,
+        13
+      ],
+      [
+        18,
+        18
+      ],
+      [
+        96,
+        96
+      ]
+    ],
+    "stages": [
+      "before",
+      "picker",
+      "after",
+      "switched back",
+      "natural exit"
+    ],
+    "distinct_tasks": 2,
+    "matched_task_events": 4,
+    "permissions": 2,
+    "extra_inputs": 0,
+    "retained_context": true,
+    "unlisted": "seatd scope mismatch before dispatch",
+    "shutdown": "exit observed"
+  },
+  "peers": {
+    "separate_runs": [
+      1,
+      15
+    ],
+    "receipts": 16,
+    "ordered": true,
+    "matched_answers": 16,
+    "remaining": 0,
+    "errors": 0
+  },
+  "nested": {
+    "tool": "start_session",
+    "native_children": 1,
+    "host": "installed methods on supplied dependencies",
+    "correlated": true,
+    "success_wakes": 1,
+    "supplied_failure_wakes": 1,
+    "progress_wakes": 0
+  },
+  "shell": {
+    "started": 2,
+    "stopped": 1,
+    "completed": 1,
+    "parent_visible": true,
+    "stale_accepted": false,
+    "target": [
+      18,
+      19,
+      19
+    ],
+    "sibling": [
+      7,
+      42,
+      42
+    ]
+  },
+  "child": {
+    "started": 2,
+    "stopped": 1,
+    "completed": 1,
+    "parent_visible": true,
+    "stale_accepted": false,
+    "frames": [
+      [
+        "tool_use",
+        "tool_result"
+      ],
+      [
+        "tool_use",
+        "tool_result",
+        "text"
+      ]
+    ],
+    "duplicate_rows": 0,
+    "cross_child_rows": 0
+  },
+  "sdk": {
+    "description_lengths": [
+      32,
+      8248
+    ],
+    "schema_equal": true,
+    "digest_equal": true,
+    "matched_native_result": true,
+    "exact_suffix_calls": 1,
+    "methods": [
+      "tools/call"
+    ],
+    "warmup": false
+  },
+  "forward": {
+    "description_lengths": [
+      32,
+      8248
+    ],
+    "schema_equal": true,
+    "digest_equal": true,
+    "matched_native_result": true,
+    "exact_suffix_calls": 1,
+    "methods": [
+      "initialize",
+      "tools/list",
+      "tools/call"
+    ],
+    "warmup": false
+  },
+  "dynamic": {
+    "description_lengths": [
+      32,
+      8248
+    ],
+    "schema_equal": true,
+    "digest_equal": true,
+    "matched_native_result": true,
+    "exact_suffix_calls": 1,
+    "methods": [
+      "initialize",
+      "tools/list",
+      "tools/call"
+    ],
+    "warmup": false
+  },
+  "refresh": {
+    "description_lengths": [
+      32,
+      8248
+    ],
+    "schema_equal": true,
+    "digest_equal": true,
+    "matched_native_result": true,
+    "exact_suffix_calls": 1,
+    "methods": [
+      "initialize",
+      "tools/list",
+      "tools/call"
+    ],
+    "warmup": true
+  },
+  "stdio": {
+    "description_lengths": [
+      32,
+      8248
+    ],
+    "schema_equal": true,
+    "digest_equal": true,
+    "matched_native_result": true,
+    "exact_suffix_calls": 1,
+    "methods": [],
+    "warmup": false
+  },
+  "http": {
+    "description_lengths": [
+      32,
+      8248
+    ],
+    "schema_equal": true,
+    "digest_equal": true,
+    "matched_native_result": true,
+    "exact_suffix_calls": 1,
+    "methods": [],
+    "warmup": false
+  }
+}

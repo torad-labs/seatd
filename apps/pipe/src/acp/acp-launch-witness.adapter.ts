@@ -195,6 +195,11 @@ async function callReplyOf(
     if (decided.decision === "deny") {
       return decided;
     }
+    if (decided.decision === "auto_approve") {
+      // An affirmative, call-scoped answer from the direct Desktop port.
+      // Keep command witnessing and all pre-existing launch denials intact.
+      return { ...announcedReplyOf(verdict, dir), decision:"auto_approve" };
+    }
     if (decided.decision !== "allow") {
       throw new Error("the session neither allowed nor denied the call");
     }

@@ -1,3 +1,4 @@
+import {failureSources,failureOwner} from "../../stream/operation-failure.policy.ts";
 import { Database } from "bun:sqlite";
 import type { JsonRecord } from "../../acp/acp-json.types.ts";
 import type { Command, Dispatch, Observation } from "../../stream/operation.types.ts";
@@ -13,10 +14,28 @@ function summary(exchange: Command | Observation, alias: (id: string) => string)
         priority: exchange.priority,
         ...(typeof exchange.before === "string" && { before: alias(exchange.before) }),
       };
+    case "unresolvedInput":return {source:"seatd",cause:"missing_evidence"};
+    case "pendingInput": return {source:"native_terminal",count:exchange.count};
+    case "inputReceipt": return {step:exchange.step,source:"native_transcript",members:exchange.members.map(alias)};
+    case "terminalGesture":return {source:"seatd",action:exchange.action,target:alias(exchange.target),count:exchange.count};
+    case "pendingRows":return {source:"native_terminal",previous:exchange.previous,members:exchange.members.map(alias)};
+    case "nativePromotion":return {target:alias(exchange.target),count:exchange.count,source:"receipt_after_gesture"};
+    case "withdrawal":
+      return { source:exchange.disposition==="native_recalled"?"native_terminal":"seatd", target:alias(exchange.target), disposition:exchange.disposition };
     case "withdraw":
       return { target: alias(exchange.target) };
     case "review":
       return { callback: alias(exchange.callback), call: alias(exchange.call) };
+    case "selectModel":return {explicit:exchange.model!==undefined};
+    case "replaceTools":return {servers:exchange.names.length};
+    case "toolRpc":
+      return {server:alias(exchange.server),hasId:exchange.message.id!==undefined};
+    case "toolRegistration":
+      return {source:"seatd",bundled:exchange.bundled,early:exchange.early,servers:exchange.servers,manifests:exchange.manifests,eager:exchange.eager,
+        lookup:exchange.lookup.mode,lookupSource:exchange.lookup.source};
+    case "toolsListed":
+      return {server:alias(exchange.server),count:exchange.count,characters:exchange.characters,
+        eager:exchange.eager,cursor:exchange.cursor,lookup:exchange.lookup?.mode,lookupSource:exchange.lookup?.source};
     case "taskStarted":
     case "taskEnded":
       return {
@@ -25,9 +44,13 @@ function summary(exchange: Command | Observation, alias: (id: string) => string)
         category: exchange.category,
         outcome: exchange.outcome ?? "open",
       };
+    case "childMessage":
+      return {child:alias(exchange.child),parent:alias(exchange.parent),step:exchange.step,item:exchange.item.kind,...("call" in exchange.item && {call:alias(exchange.item.call)})};
     case "childProgress":
       return { child: alias(exchange.child), step: exchange.step };
-    case "pickup":
+    case "transport":return {status:exchange.status};
+    case "pickup":return {step:exchange.step,...(exchange.count && {ordinal:exchange.ordinal,count:exchange.count,source:"correlation"})};
+    case "ownerRead":
     case "toolProgress":
       return { step: exchange.step };
     default:
@@ -36,11 +59,17 @@ function summary(exchange: Command | Observation, alias: (id: string) => string)
 }
 function detail(exchange: Command | Observation, alias: (id: string) => string): JsonRecord {
   switch (exchange.kind) {
+    case "interrupt":
+      return {cancelQueued:exchange.cancelQueued===true,cancelLoopWakeups:exchange.cancelLoopWakeups===true,
+        ...(exchange.target && {target:alias(exchange.target)})};
     case "waiting":
       return { waiting: exchange.isWaiting, count: exchange.previews.length };
     case "open":
       return {
-        hasReview: exchange.review !== undefined,
+        servers:exchange.tools?.names.length??0,
+        lookup:exchange.lookup?.mode,lookupSource:exchange.lookup?.source,
+        hasReview: exchange.review !== undefined || !!exchange.desktop?.reviews.length,
+        ...(exchange.desktop && {promptHooks:exchange.desktop.prompts.length,instructionLength:exchange.desktop.instructions.length,unavailableOptions:exchange.desktop.omitted.length}),
         folders: exchange.folders?.length ?? 0,
         hasModel: exchange.model !== undefined,
         hasEffort: exchange.effort !== undefined,
@@ -48,17 +77,19 @@ function detail(exchange: Command | Observation, alias: (id: string) => string):
     case "defer":
     case "submit":
     case "steer":
-      return { lengths: exchange.parts.map((part) => part.length) };
+      return { ...("origin" in exchange && {origin:exchange.origin}), lengths: exchange.parts.map((part) => part.length) };
     case "decision":
-      return { verdict: exchange.verdict };
+      return { source:"originating_endpoint", verdict: exchange.verdict,
+        ...(exchange.call && {call:alias(exchange.call)}),
+        ...(exchange.updatedPermissions && {permissionEdits:exchange.updatedPermissions.length}) };
     case "ready":
-      return { conversation: alias(exchange.conversation), hasModel: exchange.model !== undefined };
+      return { ...(exchange.conversation && {conversation:alias(exchange.conversation)}), ...(exchange.queuePromotion && {queuePromotion:true}), hasModel: exchange.model !== undefined };
     case "progress":
       return { step: exchange.step, length: exchange.text.length, isDone: exchange.state === "DONE" };
     case "stopHook":
-      return { termination: exchange.termination ?? "absent" };
+      return { termination: exchange.termination ?? "absent",idle:exchange.idle,step:exchange.step };
     case "terminal":
-      return { status: exchange.status, hasUsage: exchange.result.usage !== undefined };
+      return { source:"execution_endpoint", ...((exchange.result.source==="stop_and_planner"||exchange.result.source==="terminal_and_planner")&&{evidence:exchange.result.source,step:exchange.result.step}), status: exchange.status, hasUsage: exchange.result.usage !== undefined };
     case "taskOutput":
     case "stopTask":
       return {
@@ -67,8 +98,17 @@ function detail(exchange: Command | Observation, alias: (id: string) => string):
       };
     case "ask":
       return { call: alias(exchange.call), hasChild: exchange.child !== undefined };
+    case "ack":
+      if(exchange.facts.outcome==="applied"||exchange.facts.outcome==="too_late")return {outcome:exchange.facts.outcome,source:exchange.facts.source==="native_terminal"?"native_terminal":"seatd"};
+      return exchange.facts.source==="native_picker" ? {source:"native_picker",ownerSelection:true} : {};
+    case "callbackIssue":
     case "unavailable":
-      return { reason: exchange.reason };
+      return { reason: exchange.reason, source:failureOwner(exchange.reason), cause:failureSources[exchange.reason] };
+    case "lost":
+      return { source:"seatd", cause:"unknown_outcome" };
+    case "hostReply":
+    case "cancel":
+      return {source:"originating_endpoint",...(exchange.kind==="cancel"&&exchange.error&&{callbackError:true})};
     case "unmapped":
       return { operationAlias: alias(exchange.name) };
     default:

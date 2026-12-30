@@ -4634,5 +4634,69 @@
     "interactive": 4,
     "driver": 5,
     "comparison": 12
+  },
+  "tool_lookup": {
+    "reference": "tool-lookup.html",
+    "entries": [
+      {
+        "name": "antigravity/alwaysLoad",
+        "direction": "MCP → AGY",
+        "description": "ListTools-range1 looks up the 22-byte key in tool metadata, checks the Go boolean and sets McpServerSpec.ToolConfig[name].Eager on true. The eager candidate path reads that same field. This is per tool on a real tools/list result. A successful list does not establish model visibility or execution.",
+        "condition": "",
+        "sites": [
+          "AGY @ 153638833 key, 195865239 lookup, 195865256 boolean type check, 195865608 Eager store",
+          "AGY @ 304295016 McpServerToolConfig.Eager +12, 309735592 McpServerSpec.ToolConfig +176",
+          "AGY @ 196342976 SplitEnabledToolsByEagerLazy, 196400960 isActiveEagerTool, 196401050 field read",
+          "AGY @ 165329093 bundled release note"
+        ]
+      },
+      {
+        "name": "call_mcp_tool",
+        "direction": "AGY discovery",
+        "description": "A lazy tool exposes a schema file and is invoked through the native dispatcher. A tool loaded directly can appear as a named call. File creation, selection and planner use are independent observations. An eager tool need not produce a lazy file.",
+        "condition": "",
+        "sites": [
+          "AGY @ 155648733 native lazy call description, 196440768 ResolveEagerTool"
+        ]
+      },
+      {
+        "name": "tools.<name>.eager",
+        "direction": "AGY server configuration",
+        "description": "The native MCP configuration schema has a per-tool eager boolean. ToSpec writes the named Eager field. Before AGY starts, seatd supplies tools.<name>.eager = true for upfront tools on a captured first page. Subsequent pages use native list metadata. Direct stdio and HTTP sources retain their own list metadata. No wildcard assumption.",
+        "condition": "",
+        "sites": [
+          "AGY @ 307862032 mcp.McpServer.Tools, 287594464 tools value, 292852372 eager JSON tag",
+          "AGY @ 196212896 mcp.ToSpec, 196214883 writes Eager, 196365312 syncDiscoveredToolConfig"
+        ]
+      },
+      {
+        "name": "plugin.json / mcp_config.json",
+        "direction": "AGY process configuration",
+        "description": "AGY discovers MCP definitions in an enabled plugin at startup. A private read-only bundle can make SDK tools available separately from workspace --add-dir registration. Only SDK loopback relays are eligible. AGY prefixes the config key with the plugin name and an underscore. A private ccd plugin preserves names of Desktop ccd_* servers. Other SDK manifests marked for upfront loading use the separate seatd-desktop prefix. Plain servers and live registration additions remain in workspace scope. Initialization listens for each early list and the lazy catalog. Missing evidence leaves a pending server.",
+        "condition": "",
+        "sites": [
+          "AGY @ 157583586 global and plugin scope, 157744951 customization roots, 157746265 ingestion, 159696820 configuration discovery",
+          "AGY @ 252792576 plugins.LoaderMcpSpecs, 252889248 plugins.DiscoverPluginDirs, 252793472 namedMcpSpecs, 252879360 ReadMcpSpecs, 200703424 sanitizeMcpNameComponent"
+        ]
+      },
+      {
+        "name": "forceAllToolsEager",
+        "direction": "Separate transport only",
+        "description": "A server field exists internally. The CLI override reader located here belongs to the ACP entry. No corresponding root option was established in mcp.McpServer. Never send this override to a terminal session.",
+        "condition": "",
+        "sites": [
+          "AGY @ 153288749, 252601618 entryForceAllToolsEager, 309735592 McpServerSpec, 165162333 ACP release note"
+        ]
+      },
+      {
+        "name": "enableLazyLoad / nonBlockingTurnLoad",
+        "direction": "Internal only",
+        "description": "These are internal McpToolConfig fields. Their presence does not establish user-selectable CLI --settings values or the actual first-turn timing.",
+        "condition": "",
+        "sites": [
+          "AGY @ 306422904 cortex_go_proto.McpToolConfig, 163927751 descriptor"
+        ]
+      }
+    ]
   }
 }

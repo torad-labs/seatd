@@ -39,11 +39,18 @@ function configEntryOf(server: AcpMcpServer): JsonRecord {
 }
 
 /** The `mcp_config.json` that registers `servers` with `agy`, the last of two with one name standing. */
-function agyMcpConfigOf(servers: readonly AcpMcpServer[]): JsonRecord {
+function agyMcpConfigOf(servers: readonly AcpMcpServer[],
+  upfront?: ReadonlyMap<string, readonly string[]>): JsonRecord {
   return {
     mcpServers: Object.fromEntries(
       servers
-        .map((server) => ({ name: agyCatalogNameOf(server.name), entry: configEntryOf(server) }))
+         .map((server) => {
+          const eager = upfront?.get(server.name);
+          const entry = configEntryOf(server);
+          return { name: agyCatalogNameOf(server.name), entry: eager?.length
+            ? { ...entry, tools: Object.fromEntries(eager.map(name => [name, { eager: true }])) }
+            : entry };
+        })
         .sort(byName)
         .map(({ name, entry }) => [name, entry]),
     ),

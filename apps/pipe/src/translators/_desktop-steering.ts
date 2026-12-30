@@ -9,6 +9,7 @@ type Click = Readonly<Record<"capability" | "accepted" | "equal" | "late" | "rem
 };
 interface Trace {
   selected: string[];
+  pressed: string;
   arrival: { id: string; text: string };
   arrivalAfter: number;
   boundary: number;
@@ -28,7 +29,7 @@ function targets(example: Click, selected: string[], head: string): string[] {
   return [head];
 }
 /** One local desktop action. No knowledge of provider events, timers or opportunities. */
-function clickTrace(caseOf: Click, extra: readonly string[] = []): Trace {
+function clickTrace(caseOf: Click, extra: readonly string[] = [], pressedRow?:string): Trace {
   const sent: DesktopInput[] = [];
   let removed: DesktopInput | undefined;
   const arrival = { id: c, text: "C" };
@@ -43,6 +44,10 @@ function clickTrace(caseOf: Click, extra: readonly string[] = []): Trace {
     return ["D", "E", "F"][extra.indexOf(key)] ?? "";
   };
   const held = caseOf.mode === "held";
+  // The renderer forwards the pressed UUID and the eligible suffix
+  // independently. A group operation always starts with the first member.
+  const pressed=pressedRow??selected.at(-1);
+  if(!pressed||!selected.includes(pressed))throw Error("outside eligible group");
   const [head, ...tail] = selected;
   if (head === undefined || head.length === 0) {
     throw new Error("no eligible input");
@@ -70,7 +75,7 @@ function clickTrace(caseOf: Click, extra: readonly string[] = []): Trace {
     }
     removed = promote(caseOf, { selected, sent, head, boundary, text });
   }
-  return { selected, arrival, arrivalAfter: boundary + 1, boundary, sent, removed };
+  return { pressed, selected, arrival, arrivalAfter: boundary + 1, boundary, sent, removed };
 }
 function promote(
   caseOf: Click,
@@ -82,6 +87,7 @@ function promote(
     text,
   }: {
     selected: string[];
+  pressed: string;
     sent: DesktopInput[];
     head: string;
     boundary: number;

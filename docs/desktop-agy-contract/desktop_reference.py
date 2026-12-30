@@ -8,7 +8,7 @@ def code():
     pins={'app.asar':'8ea4efa264c15b0ef35dcc16a95bc3f77c5f29e5a2a4d0cb7e174967baa4b63a','ion-dist.asar':'a8a0e1d8cf8704c778ba59615a41fe8c000df180530e9f3e19828da3d78594ff'}
     if any(digest(base/k)!=v for k,v in pins.items()):raise RuntimeError('review Desktop version before running')
     bundles={}
-    names='c4324c043 c39f31ec0 c73198ea4 cef1e6037 m27u34zt ojsprf27 o0kxq0e1 n6h1j8pz cd9rah4i'.split()
+    names='cce09bf6c c4324c043 c39f31ec0 c73198ea4 cef1e6037 m27u34zt ojsprf27 o0kxq0e1 n6h1j8pz cd9rah4i'.split()
     for f,k,o,s in alljs():
         for part in names:
             if part in k:bundles[part]=(s,f+' / '+k)
@@ -24,6 +24,10 @@ def code():
     source=[
       cut('c4324c043',380,'function cr(','function UE('),cut('c39f31ec0',88265,'function nb(','var lf='),
       cut('c39f31ec0',178080,'function is(','function uE('),cut('c73198ea4',11900,'async function YF(','function hc('),
+      # Keep pressed row separate from the group all the way into LV.
+      'const fire=(e,L,E)=>{const R=false,F=false;return ('+cut('c39f31ec0',180060,'()=>{R||F||L===void 0','),H=R||F')+')()};',
+      'const together=(fl,cI)=>{const Oi=false;return '+cut('cce09bf6c',1533180,'(e,t)=>{cI(t??OD(e)', '),Yp=')+'};',
+      'const grouped=(transport)=>{const e=()=>transport,r=r1,A1=()=>()=>true,KC=0,wP=v=>v;return '+cut('c73198ea4',12422,'async i=>{var{ref:a,uuid:o,together:s', 'var f=!r2(o)')+'}};',
       cut('c73198ea4',14030,'async function r1(','function tO('),
       cut('cd9rah4i',6413080,'var Z$s=','var $$s='),
       'const register='+cut('cd9rah4i',8923220,'function(e,t){let n="capabilities"',',exports.eLn')+';',
@@ -85,13 +89,25 @@ for(const {id} of rows){
  else if(Fme({steerIsHoldable:true,escalateNow:false,sendNow:false})==="nextStep"){deps.holdSteer(s,{msg,initiator:'user',machineSent:false});fU(s,true)}
 }
 const before=out.length;
-const renderer=await r1(transport,sid,snapshot,()=>true);
-console.log(JSON.stringify({snapshot,before,bridge,renderer,out,arrived,afterArrival:VA(rows,true).at(-1).sentTogether,remaining:(s.heldSteers?.entries??[]).map(x=>x.msg.uuid),eligible:Vme(s,query)}))
+let renderer,pressed,passed,selected;
+if(options.pressed){
+ const row=VA(rows,true).find(e=>e.id===options.pressed);
+ const suffix=row.sentTogether.slice(is(row.sentTogether,options.accepted?{A:"accepted"}:{})+1);
+ if(!suffix.includes(row.id)||!XF(row,{sendTogether:noop}))throw Error("unavailable row");
+ let sent;
+ const forward=together((uuid,_,promotes,together)=>{
+   pressed=uuid;passed=together;
+   sent=grouped(transport)({ref:{id:sid},uuid,together,promotes});
+ },(ids,run)=>{selected=ids;run()});
+ fire(row,{sendTogether:forward},suffix);
+ renderer=await sent;
+} else renderer=await r1(transport,sid,snapshot,()=>true);
+console.log(JSON.stringify({pressed,passed,selected,defaultRow:click.id,snapshot,before,bridge,renderer,out,arrived,afterArrival:VA(rows,true).at(-1).sentTogether,remaining:(s.heldSteers?.entries??[]).map(x=>x.msg.uuid),eligible:Vme(s,query)}))
 """
-def decision(capabilities,deferred=False,removable=False,outcome='applied',accepted=False,equal=False,labels=None):
+def decision(capabilities,deferred=False,removable=False,outcome='applied',accepted=False,equal=False,labels=None,pressed=None):
     if not isinstance(capabilities,list) or not all(isinstance(k,str) for k in capabilities):raise ValueError('bad negotiation')
     js,sites=code()
-    opts=dict(labels=labels or ["A","B"],capabilities=capabilities,deferred=deferred,removable=removable,outcome=outcome,accepted=accepted,equal=equal)
+    opts=dict(pressed=pressed,labels=labels or ["A","B"],capabilities=capabilities,deferred=deferred,removable=removable,outcome=outcome,accepted=accepted,equal=equal)
     # Pinned installed functions exist only in the child stdin, never in the catalog.
     src='const options='+json.dumps(opts)+';\n'+fixture.split('const t=')[0]+js+'\nconst t='+fixture.split('const t=',1)[1]
     with tempfile.TemporaryDirectory() as work:

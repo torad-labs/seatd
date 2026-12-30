@@ -3727,7 +3727,8 @@
         ]
       },
       "confirmation": "Compare identity, model, cwd and tools. Confirm only reported settings.",
-      "review": "process-map.html#session"
+      "review": "process-map.html#session",
+      "tool_lookup": "Read inline settings and managedSettings. For sdkMcpServerManifests.toolsListResult emit tools.<name>.eager for known upfront entries and use the first-page projection. Startup plugins use a private namespace. Normalize the server address on status and keep original SDK callback names. Project literal boolean anthropic/alwaysLoad to antigravity/alwaysLoad on every served page. Preserve descriptions, schemas, unrelated metadata, nextCursor, call approval and result correlation."
     },
     {
       "id": "desktop/controls/out/interrupt",
@@ -4438,7 +4439,8 @@
         ]
       },
       "confirmation": "Use actual configured server and advertised tool evidence. Do not fabricate a correlated JSON-RPC result.",
-      "review": "process-map.html#tools"
+      "review": "process-map.html#tools",
+      "tool_lookup": "Require the actual scoped owner call, approved arguments and matching RPC result. A discovery hint conveys no authorization."
     },
     {
       "id": "desktop/controls/out/mcp_clear_auth",
@@ -4605,7 +4607,8 @@
         ]
       },
       "confirmation": "Use actual configured server and advertised tool evidence. Do not fabricate a correlated JSON-RPC result.",
-      "review": "process-map.html#tools"
+      "review": "process-map.html#tools",
+      "tool_lookup": "A Desktop-initiated request is distinct from the matched control_response carrying an MCP list. Do not translate arbitrary MCP traffic into tool definitions."
     },
     {
       "id": "desktop/controls/out/mcp_oauth_callback_url",
@@ -4882,7 +4885,8 @@
         ]
       },
       "confirmation": "Use actual configured server and advertised tool evidence. Do not fabricate a correlated JSON-RPC result.",
-      "review": "process-map.html#tools"
+      "review": "process-map.html#tools",
+      "tool_lookup": "No generic reconnect proof. If the owner lists again, serve the latest scoped response."
     },
     {
       "id": "desktop/controls/out/mcp_set_servers",
@@ -5004,7 +5008,8 @@
         ]
       },
       "confirmation": "Use actual configured server and advertised tool evidence. Do not fabricate a correlated JSON-RPC result.",
-      "review": "process-map.html#tools"
+      "review": "process-map.html#tools",
+      "tool_lookup": "When Desktop replaces SDK routes, invalidate bootstrap manifests. New live tools/list replies use the same projection. No inferred refresh on a local write."
     },
     {
       "id": "desktop/controls/out/mcp_status",
@@ -5149,7 +5154,8 @@
         ]
       },
       "confirmation": "Use actual configured server and advertised tool evidence. Do not fabricate a correlated JSON-RPC result.",
-      "review": "process-map.html#tools"
+      "review": "process-map.html#tools",
+      "tool_lookup": "Native catalog observations can confirm lazy schemas. Absence of a file is inconclusive for directly loaded tools."
     },
     {
       "id": "desktop/controls/out/mcp_toggle",
@@ -11047,7 +11053,8 @@
         ]
       },
       "confirmation": "Use actual configured server and advertised tool evidence. Do not fabricate a correlated JSON-RPC result.",
-      "review": "process-map.html#tools"
+      "review": "process-map.html#tools",
+      "tool_lookup": "AGY requests tools/list through the SDK bridge. Match the Desktop control response and nested RPC ID, including cursor requests. Project literal boolean anthropic/alwaysLoad to antigravity/alwaysLoad on every served page. Preserve descriptions, schemas, unrelated metadata, nextCursor, call approval and result correlation."
     },
     {
       "id": "desktop/controls/in/oauth_token_refresh",
@@ -33500,7 +33507,8 @@
         ]
       },
       "confirmation": "Use actual configured server and advertised tool evidence. Do not fabricate a correlated JSON-RPC result.",
-      "review": "process-map.html#tools"
+      "review": "process-map.html#tools",
+      "tool_lookup": "A directly registered stdio or HTTP server is listed by AGY itself. Its own antigravity/alwaysLoad is native. No rewrite of raw server traffic or global eager override is implied."
     },
     {
       "id": "desktop/launch/out/setting_sources",
@@ -34991,7 +34999,8 @@
         ]
       },
       "confirmation": "Do not forward the control. Use an explicit unsupported outcome if a response is owed.",
-      "review": null
+      "review": null,
+      "tool_lookup": "Read managedSettings.env from the matching initialize, without granting permissions."
     },
     {
       "id": "desktop/launch/out/managed_settings",
@@ -35068,7 +35077,8 @@
         ]
       },
       "confirmation": "Do not forward the control. Use an explicit unsupported outcome if a response is owed.",
-      "review": null
+      "review": null,
+      "tool_lookup": "Read ENABLE_TOOL_SEARCH from the process environment and inline --settings or --managed-settings. force and true leave unmarked tools eligible for native discovery. Explicit false requests eager metadata on every served tool. Omission leaves AGY defaults in force. A missing signal cannot establish Desktop off."
     },
     {
       "id": "desktop/launch/out/replay_user_messages",
@@ -35244,7 +35254,8 @@
         "evidence": []
       },
       "confirmation": "Separate requested state, pending launch and observed effective settings.",
-      "review": "process-map.html#settings"
+      "review": "process-map.html#settings",
+      "tool_lookup": "Read ENABLE_TOOL_SEARCH from the process environment and inline --settings or --managed-settings. force and true leave unmarked tools eligible for native discovery. Explicit false requests eager metadata on every served tool. Omission leaves AGY defaults in force. A missing signal cannot establish Desktop off."
     },
     {
       "id": "desktop/launch/out/host_auth_is_org_sign_in",
@@ -40816,7 +40827,8 @@
         ]
       },
       "confirmation": "Require attributable output or error. Presence of a tool or invocation does not establish its effects.",
-      "review": "process-map.html#tools"
+      "review": "process-map.html#tools",
+      "tool_lookup": "Desktop ToolSearch is a built-in name. Native discovery is per tool, via eager schemas or lazy call_mcp_tool, with no injected tool text."
     },
     {
       "id": "desktop/builtins/local/waitformcpservers",
@@ -54769,7 +54781,8 @@
         "evidence": []
       },
       "confirmation": "This option belongs to process launch. Confirm observed configuration or startup errors. Never serialize the flag as a live control.",
-      "review": null
+      "review": null,
+      "tool_lookup": "No evidence that internal enableLazyLoad or nonBlockingTurnLoad are user settings. Use tool metadata on served lists."
     },
     {
       "id": "agy/commands/agent",
@@ -55553,7 +55566,8 @@
         "evidence": []
       },
       "confirmation": "A separate invocation has its own output and exit. No change in the running print conversation follows automatically.",
-      "review": null
+      "review": null,
+      "tool_lookup": "Native configuration and inspection are separate from AGY consuming a relayed tools/list. Project literal boolean anthropic/alwaysLoad to antigravity/alwaysLoad on every served page. Preserve descriptions, schemas, unrelated metadata, nextCursor, call approval and result correlation."
     },
     {
       "id": "agy/commands/mic_serve",
@@ -61889,5 +61903,24 @@
       "confirmation": "Use only in the indicated mode and verify the actual resulting state.",
       "review": null
     }
-  ]
+  ],
+  "tool_lookup": {
+    "reference": "tool-lookup.html",
+    "entries": {
+      "desktop/launch/out/settings": "Read ENABLE_TOOL_SEARCH from the process environment and inline --settings or --managed-settings. force and true leave unmarked tools eligible for native discovery. Explicit false requests eager metadata on every served tool. Omission leaves AGY defaults in force. A missing signal cannot establish Desktop off.",
+      "desktop/launch/out/managed_settings": "Read ENABLE_TOOL_SEARCH from the process environment and inline --settings or --managed-settings. force and true leave unmarked tools eligible for native discovery. Explicit false requests eager metadata on every served tool. Omission leaves AGY defaults in force. A missing signal cannot establish Desktop off.",
+      "desktop/launch/out/managed_settings_in_initialize": "Read managedSettings.env from the matching initialize, without granting permissions.",
+      "desktop/launch/out/mcp_config": "A directly registered stdio or HTTP server is listed by AGY itself. Its own antigravity/alwaysLoad is native. No rewrite of raw server traffic or global eager override is implied.",
+      "desktop/controls/out/initialize": "Read inline settings and managedSettings. For sdkMcpServerManifests.toolsListResult emit tools.<name>.eager for known upfront entries and use the first-page projection. Startup plugins use a private namespace. Normalize the server address on status and keep original SDK callback names. Project literal boolean anthropic/alwaysLoad to antigravity/alwaysLoad on every served page. Preserve descriptions, schemas, unrelated metadata, nextCursor, call approval and result correlation.",
+      "desktop/controls/out/mcp_set_servers": "When Desktop replaces SDK routes, invalidate bootstrap manifests. New live tools/list replies use the same projection. No inferred refresh on a local write.",
+      "desktop/controls/in/mcp_message": "AGY requests tools/list through the SDK bridge. Match the Desktop control response and nested RPC ID, including cursor requests. Project literal boolean anthropic/alwaysLoad to antigravity/alwaysLoad on every served page. Preserve descriptions, schemas, unrelated metadata, nextCursor, call approval and result correlation.",
+      "desktop/controls/out/mcp_message": "A Desktop-initiated request is distinct from the matched control_response carrying an MCP list. Do not translate arbitrary MCP traffic into tool definitions.",
+      "desktop/controls/out/mcp_reconnect": "No generic reconnect proof. If the owner lists again, serve the latest scoped response.",
+      "desktop/controls/out/mcp_status": "Native catalog observations can confirm lazy schemas. Absence of a file is inconclusive for directly loaded tools.",
+      "desktop/controls/out/mcp_call": "Require the actual scoped owner call, approved arguments and matching RPC result. A discovery hint conveys no authorization.",
+      "desktop/builtins/local/toolsearch": "Desktop ToolSearch is a built-in name. Native discovery is per tool, via eager schemas or lazy call_mcp_tool, with no injected tool text.",
+      "agy/flags/settings": "No evidence that internal enableLazyLoad or nonBlockingTurnLoad are user settings. Use tool metadata on served lists.",
+      "agy/commands/mcp": "Native configuration and inspection are separate from AGY consuming a relayed tools/list. Project literal boolean anthropic/alwaysLoad to antigravity/alwaysLoad on every served page. Preserve descriptions, schemas, unrelated metadata, nextCursor, call approval and result correlation."
+    }
+  }
 }

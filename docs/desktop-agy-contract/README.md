@@ -2,7 +2,7 @@
 
 Open index.html from a local checkout. These snapshots contain protocol names, offsets, authored analysis, synthetic cases and summarized observations. No installation is needed to read them. Archived live results describe earlier builds. The historical hand-written caller is retired. The reducer can regenerate its page from sanitized data with python3 -B -c "from live_results import render,read; render(read('live-results.json'))". Raw logs, databases and installed code remain outside Git.
 
-[Start with the linked index](index.html). The catalogs are standalone searchable HTML and plain UTF-8 JSON. The directory name predates the switch to AGY. No separate Claude CLI catalog or executable adapter is included.
+[Start with the linked index](index.html). The catalogs are standalone searchable HTML and plain UTF-8 JSON. The directory name predates the switch to AGY. The [production entry](../../apps/pipe/src/stream/direct-pipe.adapter.ts) lives in this checkout. The [coordinated batch](behavior.html) records a specific implementation and test run. The catalog describes the endpoint contract independently.
 
 ## Reproduce offline
 
@@ -50,3 +50,71 @@ Run `python3 -B offline.py` in this directory to regenerate only the isolated re
 ## Controlled native trials
 
 The [typed client](desktop-client.ts) is shared by the [matrix](matrix.py) and [task cases](task_trials.py). The default task script checks the installed manager builder offline. Live runs require explicit flags, an installed, authenticated AGY subscription and an isolated synthetic workspace. They may consume subscription quota. Review the allowlist and current installed version before running. [Wire capture](wire_capture.py) is isolated test instrumentation. Keep all per-run traces outside a checkout. Only reviewed aggregate evidence belongs here.
+
+## Coordinated behavior suite
+
+[Run provenance and the first-visible-event regression](provenance.md) · [Behavior report](behavior.html)
+
+From this directory, run the following for the isolated offline cases. No live backend is started by default.
+
+```sh
+seatd-pipe --group checks --kind worker --ephemeral -- ./batch.py
+```
+
+### Continue an existing review
+
+The old unrestricted live sweep is disabled. Current continuations require the saved batch, its prepared private Desktop fixture and the read-only AGY roster. The installed roster offered Helium Low, Medium, High and XHigh. The runner uses only `gemini-helium-low`. It checks the native argv and initialization before forwarding input and confirms the actual planner from the resulting transcript. It does not use alternate models to fill coverage.
+
+To regenerate the report and check the retained evidence without starting an application or a model turn, run this from the catalog directory.
+
+```sh
+seatd-pipe --group checks --kind worker --ephemeral -- ./batch.py \
+  --resume-from "$PREVIOUS_BATCH" --roster "$ROSTER_BATCH" \
+  --display-profile "$ISOLATED_DESKTOP" --remaining reconcile
+```
+
+* Replace `reconcile` with `withdrawal` for the offline withdrawal regressions. For an authorized targeted graphical test, specify only unresolved cases. For example, `--remaining ordinary question` exercises both physical Send Now buttons. Real prompts consume subscription quota. The launcher restricts the isolated session to Helium Low and the disposable project. It will stop if it cannot verify the requested scope.
+* A private Xvfb fixture requires a separate user data directory, managed wrapper and validated launcher paths. Per-session AGY stores remain separate. The wrapper passes inherited file descriptors to a private socket, checks the calling profile and rejects other models. The graphical stage uses the existing trusted folder. Neither a personal display nor an unrelated session is eligible.
+* Open `behavior.html` in the new private run directory or read `behavior.json`. [History reconciliation](batch_history.py) groups by mode and stable case, preserving older failures and original source digests. [Evidence readback](batch_followthrough.py) can resolve an early snapshot against the complete owner transcript and SQLite journal without sending another message. Every row carries the source number and measurement scope. The runner also retains a raw incremental `stages.json` and start and end manifests. Count individual assertions separately from turns, models and wire capabilities.
+* A successful assertion about a negative reply tests correlation and safe failure. It does not turn the corresponding operation into a native success. A failed grouping check stays failed even if all messages eventually finish. The earlier PTY picker and two-model cases retain their original evidence.
+* `./batch.py --self-test` checks continuation and failure handling without launching a model. Keep private profiles, raw evidence and screenshots outside the repository. Only reviewed aggregate evidence belongs here.
+
+### Native pending input continuation
+
+Run from this directory with the saved user-only fixtures. The following command can use the existing AGY subscription for unresolved cases. The runner keeps successful prior results under their original source digests.
+
+```sh
+seatd-pipe --group checks --kind worker --ephemeral -- ./batch.py \
+  --resume-from "$PREVIOUS_BATCH" --roster "$ROSTER_BATCH" \
+  --display-profile "$ISOLATED_DESKTOP" --picker-profile "$ISOLATED_TERMINAL" \
+  --remaining native-steer
+```
+
+[The steering stage](batch_steer.py) checks the pinned renderer and Desktop SDK, focused offline binding scenarios, the native pending rows, the user-step transcript and real private-window clicks. The opted-in interactive launcher starts one isolated terminal owner with a verified model. The print and interactive results stay separate. [Read the evidence boundaries](provenance.md) before interpreting per-UUID starts or cancellation results.
+
+### Staged Desktop entry
+
+Run from this directory using the existing approved, private display and picker fixtures. This continuation uses the current AGY subscription only for Gemini Helium Low. It requires the installed managed Splice launcher, local AGY login, isolated workspace mounts and an earlier successful Helium planner observation. It does not install anything over a personal binary.
+
+```sh
+seatd-pipe --group checks --kind worker --ephemeral -- ./batch.py \
+  --resume-from "$PREVIOUS_BATCH" --roster "$ROSTER_BATCH" \
+  --display-profile "$DISPLAY_FIXTURE" --picker-profile "$PICKER_FIXTURE" \
+  --remaining standard
+```
+
+[The runner](batch_standard.py) checks the Desktop builder corpus, framing and binding before it stages the production pipe in a private mount. It invokes the managed launcher with the original Desktop model alias and low effort. The executable that would otherwise start Claude is inaccessible in the test namespace. The guard verifies the installed binary in both ancestor processes, the launcher arguments, the translator stand-in, the AGY binary and model settings. It checks native planner records separately. The test harness owns the disposable launch environment. No Desktop flag selects a wire.
+
+Read the **standard** rows independently of earlier explicit PTY and print runs. A control response proves correlation only. Follow the named semantic assertions for actual owner outcomes. The standard fixture excludes competing providers, a second model, unpinned subagents, external connector accounts and changes to a personal workspace. The [one-use parent picker trial](provenance.md#one-parent-with-two-running-shell-commands) recorded a separate, scoped authorization. It ended before sending the model change. Use the saved report for review. Native-address resume and reopening a Desktop history entry are separate tests.
+
+### Tool discovery
+
+[Launch policy and native loading](tool-lookup.html) links the installed Desktop and AGY catalogs to fourteen operation variants. The [generator](tool_lookup.py) runs last in the static catalog build. [Trace the decision](provenance.md#native-lookup-and-the-first-planner-call) from the host launcher into the native MCP client. The heading **Ordinary** in the [batch report](behavior.html) selects first-turn cases without tool recipes. Earlier path-directed diagnostic tests remain separate. The managed entry uses the same host decision for real UI and typed-caller checks.
+
+The standard path keeps SDK registration private to the AGY owner. Desktop's own ccd servers retain their original addresses. The controlled registration case checks the two namespaces before sending a prompt. See [first-turn discovery and the verified outcomes](failures.md#first-turn-discovery).
+
+To rebuild the searchable private and sanitized views from completed evidence, run the following command here. It reads prior stage files and regenerates the two report views and index. It never launches Desktop or a model. The check reconciles source hashes, original and reused assertions, the 734 catalog identifiers, the fourteen lookup mappings, internal links and privacy markers.
+
+```sh
+seatd-pipe --group checks --kind worker --ephemeral -- python3 -B batch_views.py "$FINISHED_BATCH"
+```

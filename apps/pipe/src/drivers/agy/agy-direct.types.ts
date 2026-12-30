@@ -4,6 +4,7 @@ import type { AgyOpening } from "../../acp/agy-connection.types.ts";
 import type { AgyState } from "../../adapters/agy-state/agy-state.types.ts";
 
 type BoundaryRead =
+  | {readonly channel:"registration";readonly names:readonly string[];readonly manifests:import("../../acp/acp-json.types.ts").JsonRecord}
   | { readonly channel: "eof"; readonly reason: string; readonly conversation: string }
   | { readonly channel: "launch"; readonly argv: readonly string[] }
   | { readonly channel: "stdin"; readonly line: string }
@@ -24,6 +25,8 @@ interface IsolatedBoundary {
 }
 
 interface DirectOptions {
+  readonly picker?: string | undefined;
+  readonly launchMcp?:readonly string[];
   readonly state: AgyState;
   log(line: string): void;
   readonly binary: string;

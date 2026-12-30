@@ -1,4 +1,5 @@
 """Build and independently check the exact bytes used by the live caller. No provider I/O."""
+from run_output import result_file
 import json, subprocess, shutil, uuid, tempfile
 from viewer import here
 from offline import uid
@@ -6,6 +7,7 @@ def check(ok,reason):
     if not ok:raise ValueError(reason)
 def encode(kind,**kw):
     with tempfile.TemporaryDirectory() as tmp:
+        if kind=="tools" and kw.get("verify"):__import__("pathlib").Path(tmp,"run").mkdir(mode=0o700)
         p=subprocess.run([shutil.which('bun'),str(here/'desktop-client.ts')],input=json.dumps(dict(kind=kind,**kw)),capture_output=True,text=True,cwd=here,env={'HOME':tmp})
         check(p.returncode==0,'Desktop client failed')
     s=p.stdout.rstrip('\n')
@@ -17,7 +19,8 @@ def deck(reference=False,session=None,opener=None):
     if session:values[0]=session
     if opener:values[4]=opener
     return json.loads(encode('deck',reference=reference,id=fresh(),**dict(zip(['session','a','b','c','opener'],values))))
-def read(key):return json.loads((here/(key+'.json')).read_text())
+def read(key):
+    return json.loads((result_file('offline.json') if key=='offline' else here/(key+'.json')).read_text())
 def verify():
     source=read('offline'); catalog=read('operations')
     check(not source['counts']['failed_assertions'] and not source['counts']['fidelity'].get('mismatch'),'incomplete offline evidence')

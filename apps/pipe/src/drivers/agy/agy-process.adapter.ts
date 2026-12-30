@@ -3,6 +3,8 @@ import { messageOf } from "@seatd/protocol/thrown-error";
 import type { AgyChildren } from "../../acp/acp-agy-children.adapter.ts";
 import { linesOfBytes } from "../../acp/acp-files.adapter.ts";
 import { stripChildCredentials } from "../../child-credentials.policy.ts";
+import {directLines} from "../../stream/direct-lines.service.ts";
+import {DirectWriter,type Transfer} from "./agy-direct-io.adapter.ts";
 import { agyCommand } from "./agy-command.policy.ts";
 import type { AgyPipeDeps, AgyProgram } from "./agy-pipe.types.ts";
 import { isGiveUpLine, isPipeLine } from "./agy-pipe-lines.policy.ts";
@@ -29,6 +31,7 @@ interface AgyProcessOptions {
 }
 
 interface AgyProcess extends AgyProgram {
+  sendFrame(text:string):Promise<Transfer>;
   finishInput(): void;
   /** The signal that ended it; none while it runs, or when it ended by itself. */
   endSignal(): NodeJS.Signals | number | null;
@@ -71,11 +74,14 @@ function startAgyProcess(
     stderr: "pipe",
   });
   options.children.own(proc);
+  const writer=new DirectWriter(proc);
   const readLines = async (
     output: typeof proc.stdout,
     isForDriver: (line: string) => boolean,
   ): Promise<void> => {
-    for await (const line of linesOfBytes(output)) {
+    const lines=options.hasNativeApproval===true && isForDriver===isPipeLine?
+        directLines(output,kind=>options.onWords("Malformed native frame: "+kind)):linesOfBytes(output);
+    for await (const line of lines) {
       if (isForDriver(line)) {
         started.onLine(line);
       } else {
@@ -89,6 +95,7 @@ function startAgyProcess(
   return {
     id,
     isOver: (): boolean => hasEnded(proc),
+    sendFrame:(text:string):Promise<Transfer>=>writer.write(text),
     say: (text: string): boolean => {
       if (hasEnded(proc)) {
         return false;
@@ -108,8 +115,8 @@ function startAgyProcess(
     },
     interrupt: (): void => endProcess(proc, "SIGINT"),
     close: (): void => {
-      proc.stdin.end();
-      endProcess(proc, "SIGTERM");
+      try{Promise.resolve(proc.stdin.end()).catch(inputClosed);}catch(error:unknown){inputClosed(error);}
+      if(!hasEnded(proc))endProcess(proc, "SIGTERM");
     },
     kill: (): void => proc.kill("SIGKILL"),
     endSignal: (): NodeJS.Signals | number | null => proc.signalCode,

@@ -3,44 +3,109 @@ import {
   formatAskUserQuestionResult,
   parseElicitationBatchAnswer,
 } from "../../acp/acp-elicitation-answers.policy.ts";
-import { canonicalJsonOf } from "../../acp/acp-json.policy.ts";
-import type { Command, Observe, RegisteredReview } from "../../stream/operation.types.ts";
-import { permitsReview, rootQuestion, singleQuestion } from "./agy-direct-approval.policy.ts";
+import {matcherTakes} from "../../acp/acp-hook-settings.policy.ts";
+import {systemStepsOf} from "./agy-pipe-context.policy.ts";
+import { arrayField,canonicalJsonOf,recordField,stringField } from "../../acp/acp-json.policy.ts";
+import {failureMessage} from "../../stream/operation-failure.policy.ts";
+import type { AnsweredQuestionSummary } from "../../acp/acp-elicitation.types.ts";
+import type { CallbackIssue, Command, Observe, PromptReview, RegisteredReview } from "../../stream/operation.types.ts";
+import { permissionEdits, questions, reviewVerdict, rootQuestion } from "./agy-direct-approval.policy.ts";
 import { DirectTasks } from "./agy-direct-tasks.service.ts";
 import type { AgyHookRun } from "./agy-pipe.types.ts";
-import { SteerTransfer } from "./agy-steer-transfer.service.ts";
+import { steerAtOpenHook } from "./agy-steer-transfer.service.ts";
 
 /** A root PreInvocation is a short-lived reply address. The caller holds all unsent text. */
 const REPLY_WINDOW_MS = 250;
 const DENIED = { decision: "deny", reason: "No current approval for this call." };
 
+type Answer=Extract<Command,{kind:"decision"|"cancel"|"hostReply"}>;
+interface ReplyAddress {
+  readonly run:AgyHookRun;
+  readonly hasReview:boolean;
+  readonly next:number;
+  readonly call:string;
+  readonly card:number;
+  readonly summaries:readonly AnsweredQuestionSummary[];
+}
+function cancelledBy(command:Answer){
+  return command.kind==="cancel" ? (command.error?"review_error":"review_cancelled") : "review_invalid";
+}
 class DirectHooks {
-  readonly replies = new Map<string, { readonly run: AgyHookRun; readonly hasReview: boolean }>();
+  readonly replies = new Map<string, ReplyAddress>();
   readonly children = new Map<string, AgyHookRun>();
   review: RegisteredReview | undefined;
+  private checks:RegisteredReview[]=[];
+  private promptChecks:string[]=[];
+  private instructions="";
+  omitted?:string[];
+  private readonly awaiting=new Map<string,(value:PromptReview)=>void>();
+  configure(settings:Extract<Command,{kind:"open"}>["desktop"]):void{
+    this.checks=settings?.reviews??[];
+    this.instructions=settings?.instructions??"";
+    this.promptChecks=settings?.prompts??[];
+    this.omitted=settings?.omitted;
+  }
+  withdrawReview(reason:"review_cancelled"|"review_disconnected"="review_cancelled"):void{
+    // The print writer holds at most one handoff. On close release every
+    // callback address. Never expire a host decision on a local timer.
+    for(const [id,resolve] of this.awaiting){
+      this.awaiting.delete(id);
+      this.observe({kind:"withdrawn",id});
+      resolve(reason);
+    }
+  }
+  reviewPrompt(prompt:string,cancelled:()=>boolean=()=>false):Promise<PromptReview>|undefined{
+    if(!this.promptChecks.length)return;
+    const cwd=this.cwd;
+    if(!cwd)return Promise.resolve("review_missing");
+    return this.promptChecks.reduce<Promise<PromptReview>>(async(previous,callback)=>{
+      const verdict=await previous;
+      if(verdict!=="approved")return verdict;
+      if(cancelled())return "review_cancelled";
+      if(this.cwd!==cwd)return "review_disconnected";
+      const id=this.uuid();
+      const reply=Promise.withResolvers<PromptReview>();
+      this.awaiting.set(id,reply.resolve);
+      try{
+        this.observe({kind:"promptReview",callback,id,prompt,cwd});
+        return await reply.promise;
+      }finally{this.awaiting.delete(id);}
+    },Promise.resolve("approved"));
+  }
   cwd: string | undefined;
   readonly observe: Observe;
   opportunity: AgyHookRun | undefined;
 
   private stopRequest:
-    | { readonly id: string; readonly root: string; hasAnswered: boolean; hasCooperativeEvidence?: boolean }
+    | { readonly id: string; readonly root: string; omitted:string[]; hasAnswered: boolean; hasCooperativeEvidence?: boolean }
     | undefined;
   readonly tasks: DirectTasks;
-  readonly transfer: SteerTransfer;
   readonly uuid: () => string;
   constructor(observe: Observe, uuid: () => string = () => crypto.randomUUID()) {
     this.uuid = uuid;
     this.observe = observe;
-    this.transfer = new SteerTransfer(observe);
     this.tasks = new DirectTasks(observe);
   }
 
   take(run: AgyHookRun): void {
+    if(run.event==="PreInvocation" && run.conversation===run.root && this.instructions){
+      const prefix=systemStepsOf("Session instructions from Claude Desktop",this.instructions);
+      const original=run;
+      run={...run,answer:(reply)=>{
+        if(reply.terminationBehavior!==undefined){original.answer(reply);return;}
+        this.instructions="";
+        original.answer({...reply,injectSteps:[...prefix,...arrayField(reply,"injectSteps")]});
+      }};
+    }
     if (this.tasks.hook(run)) {
       return;
     }
     const id = this.uuid();
     if (run.event === "PreToolUse") {
+      if(this.stopRequest?.root===run.root && run.conversation===run.root && !this.stopRequest.hasAnswered){
+        run.answer({decision:"deny",reason:"The caller requested a stop on this turn."});
+        return;
+      }
       this.ask(id, run);
     } else if (run.event === "Stop") {
       const termination = run.termination ?? "absent";
@@ -53,7 +118,7 @@ class DirectHooks {
       ) {
         stop.hasCooperativeEvidence = true;
       }
-      this.observe({ kind: "stopHook", id, scope: run.event, termination });
+      this.observe({ kind: "stopHook", id, scope: run.event, termination, idle:run.isIdle, step:run.step });
       run.answer({ decision: "" });
     } else if (run.root !== run.conversation) {
       if (this.children.has(run.conversation)) {
@@ -79,8 +144,6 @@ class DirectHooks {
       this.stopRequest.hasAnswered = true;
       run.answer({ terminationBehavior: "terminate" });
       this.observe({ kind: "terminationSent", id: this.stopRequest.id });
-    } else if (this.transfer.handoff(run)) {
-      // Root hook already answered exactly once by the transfer.
     } else if (this.opportunity === undefined) {
       this.opportunity = run;
       const release = (): void => {
@@ -103,142 +166,123 @@ class DirectHooks {
     }
   }
 
-  ask(id: string, run: AgyHookRun, checked = false): void {
-    const { call } = run;
-    if (call === undefined) {
-      run.answer(DENIED);
-      return;
-    }
-    const question = singleQuestion(run);
-    if (call.name === "ask_question" && question === undefined) {
-      run.answer(DENIED);
-      return;
-    }
-    let card: ReturnType<typeof questionCardOf> | undefined;
-    if (question !== undefined) {
-      card = questionCardOf(question);
-    }
-    const check = this.review;
-    const review = !checked && check !== undefined && (check.matcher === "*" || check.matcher === call.name);
-    if (review && this.cwd === undefined) {
-      run.answer(DENIED);
-      return;
-    }
-    this.replies.set(id, { run, hasReview: review });
-    const expire = (): void => {
-      if (this.replies.delete(id)) {
-        this.transfer.release(id, false);
-        this.observe({ kind: "withdrawn", id });
-      }
-    };
-    run.gone.then(expire, expire);
-    if (review && check && this.cwd !== undefined) {
-      this.observe({
-        kind: "review",
-        id,
-        callback: check.callback,
-        name: call.name,
-        input: call.input,
-        call: call.id,
-        cwd: this.cwd,
-        ...(run.root !== run.conversation && { child: run.conversation }),
-      });
-      return;
-    }
-    if (question !== undefined) {
-      this.transfer.attach(id, run);
-    }
-    this.observe({
-      kind: "ask",
-      id,
-      call: call.id,
-      name: card?.name ?? call.name,
-      input: card?.input ?? call.input,
-      ...(run.conversation !== run.root && { child: run.conversation }),
-    });
+  private incomplete(id:string,run:AgyHookRun,reason:CallbackIssue):void{
+    this.observe({kind:"callbackIssue",id,reason});
+    // PreToolUse has no translation-error variant. Prevent execution of
+    // an unapproved call and say precisely which part of the exchange failed.
+    run.answer({decision:"deny",reason:failureMessage(reason)});
   }
 
-  answer(command: Extract<Command, { kind: "decision" | "cancel" | "hostReply" }>): "expired" | "answered" {
-    const address = this.replies.get(command.id);
-    const run = address?.run;
-    if (
-      run === undefined ||
-      (command.kind === "decision" && command.call !== undefined && run.call?.id !== command.call)
-    ) {
-      return "expired";
+  ask(id:string,run:AgyHookRun,index=0,card=0,summaries:readonly AnsweredQuestionSummary[]=[]):void{
+    const {call}=run;
+    if(!call){this.incomplete(id,run,"review_missing");return;}
+    const batch=questions(run)?.[card];
+    if(call.name==="ask_question"&&!batch){this.incomplete(id,run,"malformed_question");return;}
+    const check=card===0 ? (this.review?[this.review]:this.checks).filter(entry=>matcherTakes(entry.matcher,call.name))[index] : undefined;
+    const cwd=this.cwd;
+    if(check&&!cwd){this.incomplete(id,run,"review_missing");return;}
+    const use=card===0?call.id:call.id+"-"+(card+1);
+    this.replies.set(id,{run,hasReview:!!check,next:index+1,call:use,card,summaries});
+    const expire=():void=>{
+      if(this.replies.delete(id))this.observe({kind:"withdrawn",id});
+    };
+    run.gone.then(expire,expire);
+    const child=run.root===run.conversation?{}:{child:run.conversation};
+    if(check&&cwd){
+      this.observe({kind:"review",id,callback:check.callback,name:call.name,input:call.input,call:use,cwd,...child});
+      return;
     }
-    if (command.kind === "hostReply" && address?.hasReview !== true) {
-      return "expired";
-    }
-    this.replies.delete(command.id);
-    if (address?.hasReview === true) {
-      if (command.kind !== "hostReply") {
-        run.answer(DENIED);
-        return "answered";
+    const q=batch && questionCardOf(batch);
+    this.observe({kind:"ask",id,call:use,name:q?.name??call.name,input:q?.input??call.input,...child});
+  }
+
+  answer(command:Answer):"expired"|"answered"{
+    const {id}=command;
+    const pending=this.awaiting.get(id);
+    if(pending){
+      if(command.kind==="decision")return "expired";
+      this.awaiting.delete(id);
+      const body=command.kind==="hostReply"?command.result:undefined;
+      const outcome=body?reviewVerdict(body,"UserPromptSubmit"):cancelledBy(command);
+      if(outcome==="approved"){
+        const extra=stringField(recordField(body,"hookSpecificOutput"),"additionalContext");
+        if(extra)this.instructions+="\n"+extra;
       }
-      if (permitsReview(command.result)) {
-        // A host check never substitutes for approval of the original native tool call.
-        this.ask(this.uuid(), run, true);
-      } else {
-        run.answer(DENIED);
-      }
+      pending(outcome==="updatedInput"?"review_invalid":outcome);
       return "answered";
     }
-    this.resolveDecision(run, command);
+    const address=this.replies.get(id);
+    if(!address || (command.kind==="decision" && (address.hasReview || (command.call!==undefined && command.call!==address.call))) ||
+       (command.kind==="hostReply"&&!address.hasReview))return "expired";
+    this.replies.delete(id);
+    const {run}=address;
+    if(address.hasReview){
+      const result=command.kind==="hostReply"?reviewVerdict(command.result,"PreToolUse",run.call?.input):cancelledBy(command);
+      // Passing a host check does not grant permission to execute the tool.
+      if(result==="approved")this.ask(this.uuid(),run,address.next);
+      else this.incomplete(id,run,result);
+      return "answered";
+    }
+    permissionEdits(command,this.observe);
+    this.resolveDecision(address,command);
     return "answered";
   }
-  private resolveDecision(
-    run: AgyHookRun,
-    command: Extract<Command, { kind: "cancel" | "hostReply" | "decision" }>,
-  ): void {
-    const batch = singleQuestion(run);
-    if (batch !== undefined && (command.kind !== "decision" || command.verdict !== "answer")) {
-      this.transfer.release(command.id, false);
-    }
-    if (command.kind === "decision" && command.verdict === "answer" && batch !== undefined) {
-      const result = parseElicitationBatchAnswer(batch, command.answer);
-      this.transfer.release(command.id, result.isComplete);
-      if (result.isComplete) {
-        run.answer({ decision: "deny", reason: formatAskUserQuestionResult(result.summaries) });
-      } else {
-        run.answer(DENIED);
+
+  private resolveDecision(address:ReplyAddress,command:Answer):void{
+    const {run,card,summaries}=address;
+    const batches=questions(run);
+    const batch=batches?.[card];
+    const {id}=command;
+    if(batch && batches){
+      // The same native hook owns all cards. Carry only the answers required
+      // by its one response. Partial answers never become synthetic choices.
+      const allowed=command.kind==="decision" && command.verdict!=="deny";
+      const result=parseElicitationBatchAnswer(batch,allowed?command.answer:undefined);
+      const received=[...summaries,...result.summaries];
+      if(allowed && batches[card+1]){
+        this.ask(this.uuid(),run,0,card+1,received);
+        return;
       }
-    } else if (
-      command.kind === "decision" &&
-      command.verdict === "answer" &&
-      batch === undefined &&
-      command.answer &&
-      run.call &&
-      canonicalJsonOf(command.answer) === canonicalJsonOf(run.call.input)
-    ) {
-      run.answer({ decision: "allow" });
-    } else if (command.kind === "decision" && command.verdict === "allow" && batch === undefined) {
-      run.answer({ decision: "allow" });
-    } else {
-      run.answer(DENIED);
+      const complete=received.length===batches.reduce((n,b)=>n+b.questions.length,0);
+      const reason=allowed?"partial_answer":command.kind==="decision"?"review_blocked":cancelledBy(command);
+      if(!complete)this.observe({kind:"callbackIssue",id,reason});
+      // AGY's pre-tool protocol returns supplied answers via the reason
+      // and suppresses a second, native question prompt.
+      run.answer({decision:"deny",reason:complete?formatAskUserQuestionResult(received):
+        failureMessage(reason)+(received.length?" Answers received: "+JSON.stringify(received.map(({question,answer})=>({question,answer}))):"")});
+      return;
     }
+    if(command.kind!=="decision"){this.incomplete(id,run,cancelledBy(command));return;}
+    if(command.verdict==="deny"){run.answer({decision:"deny",reason:"Desktop denied this call."});return;}
+    if(command.verdict==="allow"){run.answer({decision:"allow"});return;}
+    if(!command.answer||!run.call||canonicalJsonOf(command.answer)!==canonicalJsonOf(run.call.input)){
+      this.incomplete(id,run,"updatedInput");return;
+    }
+    run.answer({decision:"auto_approve"});
   }
 
-  interrupt(id: string): "transferring" | "unavailable" {
+  interrupt(id: string, root?:string, omitted:string[] = []): "transferring" | "unavailable" {
     if (this.stopRequest !== undefined) {
       return "unavailable";
     }
     const hook = this.opportunity;
     if (hook !== undefined) {
       this.opportunity = undefined;
-      this.transfer.abort();
-      this.stopRequest = { id, root: hook.root, hasAnswered: true };
+      this.stopRequest = { id, omitted, root: hook.root, hasAnswered: true };
       hook.answer({ terminationBehavior: "terminate" });
       this.observe({ kind: "terminationSent", id });
       return "transferring";
     }
     const single = rootQuestion(this.replies);
     if (!single) {
+      if(root && !this.replies.size){
+        this.stopRequest={id,root,omitted,hasAnswered:false};
+        return "transferring";
+      }
       return "unavailable";
     }
     const [request, { run }] = single;
-    this.stopRequest = { id, root: run.root, hasAnswered: false };
-    this.transfer.abort();
+    this.stopRequest = { id, omitted, root: run.root, hasAnswered: false };
     this.replies.delete(request);
     this.observe({ kind: "withdrawn", id: request });
     run.answer(DENIED);
@@ -251,12 +295,15 @@ class DirectHooks {
     if (target === undefined) {
       return;
     }
+    // The print hook can terminate the current invocation. It has no
+    // cancellation list or wake registry. Never claim those were cleared.
+    const partial=target.omitted.length ? {seatd_unavailable:target.omitted} : {};
     if (isInterrupted && target.hasAnswered) {
-      this.observe({ kind: "ack", id: target.id, facts: { interrupted: true } });
+      this.observe({ kind: "ack", id: target.id, facts: { ...partial, interrupted: true } });
       return;
     }
     if (isSuccess && target.hasCooperativeEvidence === true) {
-      this.observe({ kind: "ack", id: target.id, facts: { stopped: true, reason: "terminal_custom_hook" } });
+      this.observe({ kind: "ack", id: target.id, facts: { ...partial, stopped: true, reason: "terminal_custom_hook" } });
       return;
     }
     this.observe({ kind: "unavailable", id: target.id, reason: "uncertain" });
@@ -268,14 +315,12 @@ class DirectHooks {
       return "unavailable";
     }
     this.opportunity = undefined;
-    hook.answer({ injectSteps: [{ userMessage: parts.join("") }] });
-    return "answered";
+    return steerAtOpenHook(hook,parts);
   }
 
   close(): void {
     this.tasks.close();
     this.settleStop(false);
-    this.transfer.abort();
     this.opportunity?.answer({});
     this.opportunity = undefined;
     for (const address of this.children.values()) {
@@ -283,9 +328,12 @@ class DirectHooks {
     }
     this.children.clear();
     this.review = undefined;
+    this.withdrawReview("review_disconnected");
+    this.checks=[];this.promptChecks=[];this.instructions="";
     this.cwd = undefined;
-    for (const { run } of this.replies.values()) {
-      run.answer(DENIED);
+    for (const [id,{run}] of this.replies) {
+      this.observe({kind:"withdrawn",id});
+      run.answer({decision:"deny",reason:failureMessage("review_disconnected")});
     }
     this.replies.clear();
   }

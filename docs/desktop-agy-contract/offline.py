@@ -103,7 +103,7 @@ def reduce(d):
             declared={s.split('.')[0].removesuffix('[]') for s in declarations[(table,name)]['fields']}
             require(set(keys)==declared,'field registry drift '+name)
     groups=[click(i,t,entries) for i,t in enumerate(data['trace'])]
-    expected={'end_session':'close','interrupt':'promoteByInterrupt','initialize':'open','get_settings':'settings','get_binary_version':'version','get_task_output':'taskOutput','get_context_usage':'context','stop_task':'stopTask','get_hooks_listing':'hooks','get_status':'status','get_usage':'usage','set_message_waiting':'waiting','update_queued_message':'queueUpdate','cancel_async_message':'withdraw'}
+    expected={'set_model':'selectModel','mcp_set_servers':'replaceTools','end_session':'close','interrupt':'promoteByInterrupt','initialize':'open','get_settings':'settings','get_binary_version':'version','get_task_output':'taskOutput','get_context_usage':'context','stop_task':'stopTask','get_hooks_listing':'hooks','get_status':'status','get_usage':'usage','set_message_waiting':'waiting','update_queued_message':'queueUpdate','cancel_async_message':'withdraw'}
     rows=[]
     supplied={}
     for r in entries.values():
@@ -139,24 +139,28 @@ def reduce(d):
                     keys=set(current)-{'subtype'}
                     fidelity='open payload' if meta.get('open_fields') and not keys else 'source fields only'
                     if not keys<=refkeys:fidelity='mismatch'
-                before='original missing' if kind=='boundary' or n in ('interrupt','end_session') else 'other original sample'
+                before='original missing' if kind=='boundary' or n in ('interrupt','end_session','mcp_set_servers','set_model') else 'other original sample'
                 route=r['disposition']
                 if kind=='boundary':
                     require(r['received']['fields']==current and r['received']['intent']==x['intent'] and not r.get('boundary'),'scope mismatch '+key)
                     allowed={'host only':{'host_only'},'unknown':{'unverified'},'internal only':{'internal_only'},'unsupported on specified route':{'no_transport'},'composed':{'launch_only','separate_interface','scope_mismatch'}}
                     require(route in allowed.get(owner,set()),'ownership diverged '+n)
-                    require(r['output'][0]['response']['subtype']=='error' and r['output'][0]['response']['error']==route,'false confirmation '+n)
-                    note=x['action']+' The scoped refusal reached Desktop under the original request ID.'
+                    require(r['output'][0]['response']['subtype']=='error' and r['output'][0]['response']['error'].startswith('seatd ['+route+'] '),'false confirmation '+n)
+                    note=x['action']+' Desktop received seatd’s scoped limitation under the original request ID. No provider decision was asserted.'
                     status={'host_only':'host only','unverified':'native route unknown','internal_only':'internal interface only','no_transport':'no print transport','launch_only':'launch scope only','scope_mismatch':'different scope','separate_interface':'separate interface'}[route]
                     if route=='launch_only':
                         trials.append(entries['launch/settings'])
                         note+=' The example projects settings and folders at process creation only. No hot mutation or alternate policy is claimed.'
+                elif n=='set_model':
+                    require(kind=='selectModel' and route=='launch_only' and r['received']['model']==current['model'],'picker scope')
+                    status='launch scope only';note='Typed model selection. Print mode has no live picker. The opt-in terminal route is tested separately.'
                 elif route=='isolated':
                     status='I/O isolated';note='Selected the physical boundary shown below. The sink prevented execution. No result from a source or process.'
                 elif route=='local':
                     status='local reply';note={'get_status':'No process exists. Status must report disconnected.','get_hooks_listing':'Registration definitions only. No running hooks.','set_message_waiting':'Acknowledged notice locally. No message submitted, held or accepted by the adapter.'}[n]
                 else:
                     status='typed but unsupported';note=x['action']+' The direct adapter returned '+route+' for this variant.'
+                if n=='mcp_set_servers':note+=' SDK registration projection only. Scope is limited to an already registered SDK bridge, without per-tool policy changes.'
                 if n=='initialize':
                     trials.extend(r for label,r in entries.items() if label.startswith('launch/'))
                     note+=' Supports a narrow initial folder, model, effort and single PreToolUse matcher. The supplied init has a fresh fixture address. Reinitialization is blocked while bound.'
@@ -189,7 +193,7 @@ def reduce(d):
                 elif n=='elicitation':
                     status='no native producer';note='The chosen form is a supplied MCP schema challenge. An ask_question option list lacks the original MCP identity, URL and schema.'
                 elif n=='mcp_message':
-                    status='no native producer';note='The Desktop host replies to the supplied JSON-RPC notification. No authenticated native stream tunnel established.'
+                    status='registered SDK bridge';note='The fixture tests only the supplied notification. An SDK registration permits actual native MCP callbacks and correlated JSON-RPC replies. See separate live tool evidence.'
                 else:
                     status='no native producer';note='Typed host request supplied to the shared binding. The mock replies through the translator. No AGY adapter source or reply route established.'
         elif g in ('frames','system','nested','capabilities'):
@@ -269,6 +273,9 @@ def history(entries):
         gaps[name]={'absent_from_example':sorted(set(keys)-set(current)),'extra_optional_or_unverified':sorted(set(current)-set(keys))}
     return dict(file='fixtures/desktop-cli-protocol/desktop-session.corpus.jsonl',rows=len(records),checks=checks,callback_shape_differences=gaps)
 def inspect_cases(entries):
+    def exact_input(label):
+        row=entries[label]
+        return row['disposition']=='isolated' and len(effects(label))==1 and only(label)['channel']=='stdin' and json.loads(only(label)['line'])=={'event':'user','message':{'role':'user','content':[{'type':'text','text':''.join(row['received']['parts'])}]}}
     def effects(label):return entries[label].get('boundary',[])
     def out(label):return entries[label]['output']
     def disp(label):return entries[label]['disposition']
@@ -284,7 +291,7 @@ def inspect_cases(entries):
       'Different session and incomplete image blocked':all(not effects('variant/'+str(i)) and disp('variant/'+str(i))=='invalid' for i in (8,9)),
       'Text block and string project identically':message('variant/0')==message('variant/1')==message('variant/6')==[dict(type='text',text='A')],
       'Multipart message stays one native command':message('variant/7')==[dict(type='text',text='AB')] and len(effects('variant/7'))==1,
-      'No click widened to interrupt or ordinary submit':all(not r.get('boundary') and r['received']['kind'] not in ('submit','interrupt') for k,r in entries.items() if k.startswith('click/')),
+      'No click widened to interrupt or ordinary submit':all((r['received']['priority']=='next' and exact_input(k) if r['received']['kind']=='defer' else not effects(k) and r['received']['kind'] in ('waiting','steer','withdraw','queueUpdate')) for k,r in entries.items() if k.startswith('click/')),
       'Mismatched call ID cannot resolve another child':disp('permission/wrong-child')=='expired' and not effects('permission/wrong-child'),
       'No response to a response, including retries':all(not v['output'] for v in entries.values() if v.get('original',{}).get('type') in ('control_response','control_cancel_request') and v['label']!='review/continue'),
       'Explicit refusal has no allow side effect':only('permission/deny')['reply']['decision']=='deny',
@@ -295,13 +302,15 @@ def inspect_cases(entries):
       'Tool step has its own display ID and late progress is discarded':out('activity/tool')[0]['tool_use_id']==uid(5)+'/step-2' and not out('activity/late'),
       'Registered check correlates one tool and blocks late replies':out('review/check')[0]['request']['callback_id']=='hook_0' and out('review/check')[0]['request']['tool_use_id']=='call-r1' and only('review/blocked')['reply']['decision']=='deny' and not effects('review/late'),
       'Continue is not approval':out('review/continue')[0]['request']['subtype']=='can_use_tool' and out('review/continue')[0]['request']['tool_use_id']=='call-r2' and only('review/then-deny')['reply']['decision']=='deny' and not effects('review/continue'),
-      'Unchanged permission input can be approved, changed arguments never silently run':only('permission/unchanged-answer')['reply']['decision']=='allow' and only('permission/changed-answer')['reply']['decision']=='deny',
+      'Unchanged permission input can be approved, changed arguments never silently run':only('permission/unchanged-answer')['reply']=={'decision':'auto_approve'} and only('permission/changed-answer')['reply']['decision']=='deny',
       'No extra reply to an expired or cancelled response':not out('review/late') and not out('permission/late'),
       'Launch setting scope':only('launch/settings')['argv'][6:12]==['--model','example-model','--effort','low','--add-dir','./workspace'] and not effects('launch/duplicate') and not effects('launch/reject'),
       'A supplied initialization advertises no queue update':out('launch/supplied-init')[0]['capabilities']==[] and out('launch/supplied-init')[0]['cwd']=='/synthetic',
       'Idle session close uses only EOF, busy remains explicit':only('out/end_session')['channel']=='eof' and disp('close/busy')=='busy' and not effects('close/busy'),
       'Two waiting notifications never release either UUID':all(not r.get('boundary') and r['disposition']=='local' for r in entries.values() if r.get('received',{}).get('kind')=='waiting'),
-      'Held and deferred messages are not normal submits':all(not effects('variant/'+str(i)) for i in [2,3,4,5,28,29]),
+      'Released next at idle uses one regular command':only('variant/2')==only('variant/0'),
+      'Later and invalid options never start idle work':all(not effects('variant/'+str(i)) for i in [3,28,29]),
+      'Idle priority now and send_now submit exactly one unchanged user input':all(entries['variant/'+str(i)]['received']['kind']=='steer' and exact_input('variant/'+str(i)) for i in [4,5]),
       'Host interrupt send-now is separate from scoped termination':entries['out/interrupt']['received']['kind']=='promoteByInterrupt' and not effects('out/interrupt'),
       'Child cancellation denied once, root separately allowed':only('permission/cancel')['reply']['decision']=='deny' and only('permission/allow')['reply']=={'decision':'allow'} and not effects('permission/late'),
       'Withdrawal carries the request ID':out('permission/withdrawn')[0]['request_id']==out('permission/expiring')[0]['request_id'] and not effects('permission/withdrawn-late'),

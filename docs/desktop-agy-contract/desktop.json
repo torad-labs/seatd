@@ -17114,5 +17114,72 @@
         "Historical · seatd/fixtures/desktop-cli-protocol/desktop-requests.json"
       ]
     }
-  ]
+  ],
+  "tool_lookup": {
+    "reference": "tool-lookup.html",
+    "entries": [
+      {
+        "name": "workspace.toolSearchEnabled",
+        "direction": "Desktop policy → launch",
+        "description": "Desktop first selects unpinned for third-party routes left to the provider. For pinned third-party routes, explicit false disables lookup. Explicit true or an enabled provider default selects host mode only for a gateway honoring host lookup. Otherwise only explicit true selects legacy mode. First-party mode and remaining branches select off. An unset field alone does not identify the emitted mode.",
+        "condition": "Gateway default depends on gatewayManagedClaudeCode and credential kind. Provider session environment also affects host capability.",
+        "sites": [
+          "app.asar / .vite/build/managedConfigSchemas.js @ 460268",
+          "app.asar / .vite/build/managedConfigSchemas.js @ 481845",
+          "app.asar / .vite/build/managedConfigSchemas.js @ 482141",
+          "app.asar / .vite/build/managedConfigSchemas.js @ 482244",
+          "app.asar / .vite/build/index.chunk-cd9rah4i.js @ 2798845",
+          "app.asar / .vite/build/index.chunk-cd9rah4i.js @ 2798914",
+          "app.asar / .vite/build/index.chunk-cd9rah4i.js @ 2931733",
+          "app.asar / .vite/build/index.chunk-cd9rah4i.js @ 2993881"
+        ]
+      },
+      {
+        "name": "ENABLE_TOOL_SEARCH",
+        "direction": "Desktop → launcher",
+        "description": "Host mode writes env.ENABLE_TOOL_SEARCH = \"force\" in managed settings. Legacy writes ENABLE_TOOL_SEARCH = \"true\" to process environment. Off and unpinned can both omit it. CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS and CLAUDE_CODE_MODEL_CAPABILITIES = \"-per_turn_effort\" are related effects, insufficient to infer an explicit search request independently. CLAUDE_CODE_UPFRONT_TOOLS for Monitor is a separate built-in choice.",
+        "condition": "",
+        "sites": [
+          "app.asar / .vite/build/index.chunk-cd9rah4i.js @ 2800282",
+          "app.asar / .vite/build/index.chunk-cd9rah4i.js @ 2800708",
+          "app.asar / .vite/build/index.chunk-cd9rah4i.js @ 2803714",
+          "app.asar / .vite/build/index.chunk-cd9rah4i.js @ 2994338",
+          "app.asar / .vite/build/index.chunk-cd9rah4i.js @ 2994385",
+          "app.asar / .vite/build/index.chunk-cd9rah4i.js @ 3003225",
+          "app.asar / .vite/build/index.chunk-jj8okn82.js @ 6439",
+          "app.asar / .vite/build/index.chunk-jj8okn82.js @ 6734"
+        ]
+      },
+      {
+        "name": "--managed-settings / --settings",
+        "direction": "Desktop → translator",
+        "description": "Inline JSON may carry an env field. The SDK can move managedSettings and settings to initialize instead. --managed-settings-in-initialize announces the former. Do not forward arbitrary environment, hook settings or credentials into the native tool process.",
+        "condition": "",
+        "sites": [
+          "app.asar / .vite/build/index.chunk-ojsprf27.js @ 237215",
+          "app.asar / .vite/build/index.chunk-ojsprf27.js @ 237511",
+          "app.asar / .vite/build/index.chunk-ojsprf27.js @ 237590",
+          "app.asar / .vite/build/index.chunk-ojsprf27.js @ 286953",
+          "app.asar / .vite/build/index.chunk-ojsprf27.js @ 345655",
+          "app.asar / .vite/build/index.chunk-ojsprf27.js @ 346519",
+          "app.asar / .vite/build/index.chunk-ojsprf27.js @ 346658"
+        ]
+      },
+      {
+        "name": "anthropic/alwaysLoad",
+        "direction": "Desktop MCP → translator",
+        "description": "An SDK tool can opt in via boolean _meta[\"anthropic/alwaysLoad\"]. The server default can set it on each registration. The installed list_sessions declaration alone has a read-only annotation but no alwaysLoad. Tool metadata participates in the registration spread. anthropic/searchHint is a separate hint. The SDK can send a captured first page in sdkMcpServerManifests or answer a live tools/list over mcp_message.",
+        "condition": "",
+        "sites": [
+          "app.asar / .vite/build/index.chunk-ojsprf27.js @ 357914",
+          "app.asar / .vite/build/index.chunk-ojsprf27.js @ 358634",
+          "app.asar / .vite/build/index.chunk-ojsprf27.js @ 280629",
+          "app.asar / .vite/build/index.chunk-ojsprf27.js @ 285410",
+          "app.asar / .vite/build/index.chunk-ojsprf27.js @ 345782",
+          "app.asar / .vite/build/index.chunk-kaih6tec.js @ 81324",
+          "app.asar / .vite/build/index.chunk-kaih6tec.js @ 124895"
+        ]
+      }
+    ]
+  }
 }

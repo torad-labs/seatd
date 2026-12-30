@@ -1,3 +1,4 @@
+import {subagentConversationIdFromText} from "../../acp/acp-subagent-transcript.policy.ts";
 import {
   arrayField,
   isJsonRecord,
@@ -61,13 +62,18 @@ class DirectTasks {
     }
     return false;
   }
+  running(index:number,root:string):void{
+    const row=this.launches.get(index);
+    if(row?.category!=="command"||row.root!==root)return;
+    this.launches.delete(index);
+    this.shell.set(row.task,row);
+    this.observe({...row,id:row.task,kind:"taskStarted",description:"Background command"});
+  }
   private releasedCommands(): void {
     // A later invocation with the command still outstanding and an independent launch witness.
     for (const [index, row] of this.launches) {
       if (row.category === "command" && this.witness?.(row.task, row.call) === true) {
-        this.launches.delete(index);
-        this.shell.set(row.task, row);
-        this.observe({ ...row, id: row.task, kind: "taskStarted", description: "Background command" });
+        this.running(index,row.root);
       }
     }
   }
@@ -97,19 +103,30 @@ class DirectTasks {
       }
     }
   }
+  // Both native surfaces name the child. Transcript text is accepted only
+  // inside the owner's completed result for the exact invoke_subagent call.
+  childResult(root:string,result:JsonRecord):void{
+    const step=numberField(result,"step_index");
+    if(step===undefined||result.type!=="GENERIC"||result.source!=="MODEL"||result.status!=="DONE"||
+      arrayField(result,"truncated_fields").includes("content"))return;
+    const parent=this.launches.get(step);
+    if(parent?.category!=="agent"||parent.root!==root)return;
+    const id=subagentConversationIdFromText(stringField(result,"content")??"");
+    if(!id||id===root)return;
+    this.launches.delete(step);
+    this.identifyChild(parent,id,"Subagent");
+  }
+  private identifyChild(parent:Row,task:string,description:string):void{
+    if(task&&task!==parent.root&&!this.children.has(task)){
+      const row={...parent,task};
+      this.children.set(task,row);
+      this.observe({...row,kind:"taskStarted",id:task,description});
+    }
+  }
   private spawned(parent: Row, detail: JsonRecord): void {
-    for (const entry of arrayField(recordField(detail, "subagent_info"), "subagents").filter(isJsonRecord)) {
-      const task = stringField(entry, "conversation_id");
-      if (task !== undefined && task.length > 0 && task !== parent.root && !this.children.has(task)) {
-        const row = { ...parent, task };
-        this.children.set(task, row);
-        this.observe({
-          ...row,
-          kind: "taskStarted",
-          id: task,
-          description: stringField(entry, "role") ?? "Subagent",
-        });
-      }
+    for(const entry of arrayField(recordField(detail,"subagent_info"),"subagents").filter(isJsonRecord)){
+      const task=stringField(entry,"conversation_id");
+      if(task)this.identifyChild(parent,task,stringField(entry,"role")??"Subagent");
     }
   }
   private childHook(run: AgyHookRun): boolean {

@@ -27,10 +27,12 @@ const FOLDER_PREFIX = "seatd-pipe-mcp-";
 interface AgyRegistration extends McpRegistration {
   /** Given to `agy` as an added directory, so it reads the MCP config there. */
   readonly dir: string;
+  write(servers: readonly AcpMcpServer[], upfront?: ReadonlyMap<string, readonly string[]>): void;
   close(): void;
 }
 
 interface AgyRegistrationOptions {
+  readonly preserveExisting?:boolean;
   readonly env: Readonly<Record<string, string | undefined>>;
   log(line: string): void;
 }
@@ -74,7 +76,7 @@ function createAgyRegistration(options: AgyRegistrationOptions): AgyRegistration
   const files = { ownerJson: ownOwnerJson(host), configJson: JSON.stringify(agyMcpConfigOf([])) };
   const roots = runtimeRootsOf(options.env);
   for (const root of roots) {
-    sweepDeadFolders(root, host, options.log);
+    if(options.preserveExisting!==true)sweepDeadFolders(root, host, options.log);
   }
   let failure = "no runtime folder";
   for (const root of roots) {
@@ -82,8 +84,8 @@ function createAgyRegistration(options: AgyRegistrationOptions): AgyRegistration
       const dir = createAgyMcpFolderSync(root, name, files);
       return {
         dir,
-        write: (servers: readonly AcpMcpServer[]): void =>
-          writeAgyMcpConfigSync(dir, JSON.stringify(agyMcpConfigOf(servers))),
+        write: (servers: readonly AcpMcpServer[], upfront?: ReadonlyMap<string, readonly string[]>): void =>
+          writeAgyMcpConfigSync(dir, JSON.stringify(agyMcpConfigOf(servers, upfront))),
         close: (): void => removeAgyMcpFolderSync(dir),
       };
     } catch (error: unknown) {

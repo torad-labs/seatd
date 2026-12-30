@@ -42,6 +42,32 @@ def option(req,mode,wd):
             return {'behavior':'allow','updatedInput':p},'scoped read'
     return {'behavior':'deny','message':'Declined by isolated test caller.'},'deny'
 
+def write_frame(fd,raw,output=None,absorb=None):
+    """One writer per disposable pipe. Resume only the unsent suffix, never retry an ambiguous record."""
+    remaining=memoryview(raw)
+    count=0
+    blocking=os.get_blocking(fd)
+    with selectors.DefaultSelector() as queue:
+        queue.register(fd,selectors.EVENT_WRITE)
+        if output is not None:queue.register(output,selectors.EVENT_READ)
+        os.set_blocking(fd,False)
+        try:
+            while remaining:
+                ready=queue.select(12)
+                check(ready,'backend stopped reading mid-frame')
+                for event,mode in ready:
+                    if event.fd==output:
+                        data=os.read(output,65536)
+                        check(data,'unexpected EOF while sending')
+                        absorb(data)
+                if not any(event.fd==fd for event,mode in ready):continue
+                try:n=os.write(fd,remaining)
+                except BlockingIOError:continue
+                check(n>0,'ambiguous write')
+                remaining=remaining[n:];count+=1
+        finally:os.set_blocking(fd,blocking)
+    return count
+
 class Session:
  def __init__(self,report,root,session,tag,resume=None):
     self.report=report;self.root=root;self.tag=tag;self.sid=session;self.owner=None;self.events=[];self.sent=[]
@@ -74,9 +100,12 @@ class Session:
     return rows
  def send(self,line):
     raw=(line+'\n').encode()
-    check(len(raw)<=4096 and b'\n' not in raw[:-1] and self.process.poll() is None,'unsafe write')
+    check(b'\n' not in raw[:-1] and self.process.poll() is None,'unsafe write')
     self.sent.append(json.loads(line))
-    check(os.write(self.process.stdin.fileno(),raw)==len(raw),'ambiguous write')
+    write_frame(self.process.stdin.fileno(),raw,self.process.stdout.fileno(),self.absorb)
+ def absorb(self,data):
+    self.buf+=data
+    check(len(self.buf)<8_000_000,'pending output exceeds diagnostic buffer')
  def received(self,raw):pass
  def receive(self,deadline):
     while b'\n' not in self.buf:
@@ -134,7 +163,8 @@ class Session:
             j,=[v for v in block if v['direction']=='to-translator']
             check(j['phase']=='observation','observation missing')
             status,why=assess(name,reply,planned,j,before)
-            self.add(out+name,status,why,ms=ms,sequence=first+1,reply_count=1,operation=block[0]['operation'],phase=next(r['phase'] for r in block if r['direction']=='to-adapter' and r['phase']!='attempt'))
+            meta=json.loads(j['data'])
+            self.add(out+name,status,why,source=meta.get('source'),cause=meta.get('cause'),ms=ms,sequence=first+1,reply_count=1,operation=block[0]['operation'],phase=next(r['phase'] for r in block if r['direction']=='to-adapter' and r['phase']!='attempt'))
         except (KeyError,IndexError,ValueError,StopIteration):
             self.add(out+name,'failed','Mismatch between actual response, journal, independent owner observation or offline scope.')
     after=steps(self.owner)
@@ -186,8 +216,9 @@ class Session:
     self.report.notes.append(dict(case=self.tag,status='journal reconciled',frames=len(self.events),attempts=len(self.sent),journal=len(ledger),callbacks=len(self.callbacks),results=len(self.terms)))
 def assess(name,reply,planned,j,previous):
     if reply['subtype']=='error':
-        reason=reply['error']
-        check(j['operation']=='unavailable' and json.loads(j['data'])['reason']==reason,'wrong refusal')
+        evidence=json.loads(j['data'])
+        reason=evidence['reason']
+        check(j['operation']=='unavailable' and evidence.get('source')=='seatd' and evidence.get('cause') and reply['error'].startswith('seatd ['+reason+'] '),'wrong provenance')
         if planned['disposition']=='isolated':
             check(reason in ('unavailable','expired','uncertain'),'unexpected refusal')
             return 'target unavailable','No matching active task or owner evidence. No fallback or replay.'
@@ -216,7 +247,7 @@ def assess(name,reply,planned,j,previous):
         check(body['session']['model_usage']==by and by,'tokens');return 'owner matched','Per-model sums equal completed planner steps. No prices inferred.'
     raise ValueError('unexpected success')
 
-def turn(client,case,parts,mode,click=None):
+def turn(client,case,parts,mode,click=None,*,at_question=False):
     before=steps(client.owner);edge=max((s['step_index'] for s in before),default=-1)
     tid=fresh();d=deck(session=client.sid,opener=tid)
     trace=next(c for c in d['clicks'] if c['config']==dict(mode='held',capability='update_queued_message_v1' in client.cap,accepted=False,equal=bool(click),late=False,removable=False))
@@ -231,6 +262,7 @@ def turn(client,case,parts,mode,click=None):
         f=client.receive(startTime+90)
         is_request=f['type']=='control_request'
         visible=is_request or (f['type']=='command_lifecycle' and f['state']=='started' and f['command_uuid']==tid)
+        if at_question:visible=is_request and f['request'].get('tool_name')=='AskUserQuestion'
         if visible and click is not None and not clicked:
             clicked=True
             for x in trace['frames']:client.send(x)
@@ -253,7 +285,7 @@ def turn(client,case,parts,mode,click=None):
     check(journal[0]['operation']=='submit' and journal[0]['phase']=='attempt','bad submit')
     local=[j for j in journal if j['correlation']==journal[0]['correlation']]
     done=[j for j in local if j['phase']=='outcome' and j['operation']=='terminal']
-    check(len(done)==1 and sum(r['phase']=='written' for r in local)==1,'missing or duplicate terminal')
+    check(len(done)==1 and sum(r['operation']=='transport' and json.loads(r['data']).get('status')=='flushed' for r in local)==1,'missing or duplicate terminal')
     linked=users.count(''.join(parts))==1 and users[0]==''.join(parts)
     answers=[text_of(s).strip() for s in window if s['type']=='PLANNER_RESPONSE' and s.get('status')=='DONE' and text_of(s).strip()]
     visibleReplies=[v.get('text','').strip() for f in framesNow if f['type']=='assistant' for v in f['message']['content'] if v['type']=='text']
@@ -277,7 +309,7 @@ def turn(client,case,parts,mode,click=None):
         selected=trace['selected']
         expected=list('ABDEF') if click=='five' else ['A','A' if click else 'B']
         reasons=[client.terms.get(i,{}).get('result') for i in selected]
-        denied=[s if s in ('unsupported','unavailable','busy','expired','invalid') else None for s in reasons]
+        denied=[('seatd failure' if str(s).startswith('seatd [') else 'unexpected terminal') if i in client.terms else None for i,s in zip(selected,reasons,strict=True)]
         success=clicked and linked and users[1:]==expected and not any(denied) and not term['is_error'] and len(done)==1 and note['terminal']=='success'
         note['batch']=dict(status='owner matched' if success else 'failed' if clicked else 'not triggered',capability=trace['config']['capability'],distinct_ids=len(set(selected)),caller_kept_C=all(json.loads(x).get('uuid')!=trace['late'] for x in trace['frames']),late_C_at_owner=users.count('C'),clicked=clicked,eligible_count=len(selected),owner_A_count=users.count('A'),owner_B_count=users.count('B'),exact_order=users[1:]==expected,refusals_by_eligible_id=denied,wire_order=['ABDEF'[selected.index(json.loads(x)['uuid'])] for x in trace['frames'] if json.loads(x)['type']=='user'],interrupt_count=sum(j['operation']=='interrupt' and j['phase']=='attempt' for j in journal))
         pickups=[x['command_uuid'] for x in framesNow if x['type']=='command_lifecycle' and x['state']=='started' and x.get('command_uuid') in selected]
@@ -286,7 +318,10 @@ def turn(client,case,parts,mode,click=None):
         note['batch']['one_original_terminal_only']=sum(v['type']=='result' for v in framesNow)==1
         note['batch']['matched_receipts']=sum(j['operation']=='pickup' for j in journal)
         note['batch']['hook_submissions']=sum(j['operation']=='transferred' for j in journal)
-        if clicked and not success:note['status']='batch failed'
+        batch=note['batch']
+        confirmed=success and pickups==selected and batch['one_original_terminal_only'] and batch['matched_receipts']==batch['hook_submissions']==len(selected) and not batch['interrupt_count'] and batch['caller_kept_C'] and batch['distinct_ids']==len(selected)
+        if clicked and not confirmed:batch['status']=note['status']='batch failed'
+    note['trigger']='visible question' if at_question else 'first visible event'
     note['stop_causes']=[json.loads(j['data']).get('termination') for j in journal if j['operation']=='stopHook']
     if abort:
         reply=client.responses.get(abort,{})
@@ -296,7 +331,7 @@ def turn(client,case,parts,mode,click=None):
         note['answer_withdrawn']=any(x['type']=='control_cancel_request' for x in framesNow)
         note['native_reason']=term.get('stop_reason') if term.get('stop_reason') in ('stop','interrupted','cancelled','end_turn','completed','error','print_timeout') else 'other or absent'
         note['interrupted']=term.get('stop_reason')=='cancelled'
-        note['timing']='private hook opportunity' if mode=='timed' else 'first user-visible event'
+        note['timing']='private hook opportunity' if mode=='timed' else note['trigger']
         note['cooperative']=note['interrupt_requested'] and note['control_confirmed'] and reply.get('response',{}).get('reason')=='terminal_custom_hook' and note['stop_causes']==['custom_hook'] and not answers and not match
         if note['cooperative']:note['status']='cooperative stop'
         elif not note['interrupted']:note['status']='stop unconfirmed'

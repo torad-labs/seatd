@@ -1,0 +1,147 @@
+{
+  "desktop_version": "20.3155.2",
+  "agy_version": "1.6.5",
+  "desktop_sha256": "8ea4efa264c15b0ef35dcc16a95bc3f77c5f29e5a2a4d0cb7e174967baa4b63a",
+  "agy_sha256": "effda63696d55f797d5035dcbb36337b02d74ac627c1d01ea2919feef2007056",
+  "desktop": [
+    {
+      "name": "workspace.toolSearchEnabled",
+      "direction": "Desktop policy → launch",
+      "description": "Desktop first selects unpinned for third-party routes left to the provider. For pinned third-party routes, explicit false disables lookup. Explicit true or an enabled provider default selects host mode only for a gateway honoring host lookup. Otherwise only explicit true selects legacy mode. First-party mode and remaining branches select off. An unset field alone does not identify the emitted mode.",
+      "condition": "Gateway default depends on gatewayManagedClaudeCode and credential kind. Provider session environment also affects host capability.",
+      "sites": [
+        "app.asar / .vite/build/managedConfigSchemas.js @ 460268",
+        "app.asar / .vite/build/managedConfigSchemas.js @ 481845",
+        "app.asar / .vite/build/managedConfigSchemas.js @ 482141",
+        "app.asar / .vite/build/managedConfigSchemas.js @ 482244",
+        "app.asar / .vite/build/index.chunk-cd9rah4i.js @ 2798845",
+        "app.asar / .vite/build/index.chunk-cd9rah4i.js @ 2798914",
+        "app.asar / .vite/build/index.chunk-cd9rah4i.js @ 2931733",
+        "app.asar / .vite/build/index.chunk-cd9rah4i.js @ 2993881"
+      ]
+    },
+    {
+      "name": "ENABLE_TOOL_SEARCH",
+      "direction": "Desktop → launcher",
+      "description": "Host mode writes env.ENABLE_TOOL_SEARCH = \"force\" in managed settings. Legacy writes ENABLE_TOOL_SEARCH = \"true\" to process environment. Off and unpinned can both omit it. CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS and CLAUDE_CODE_MODEL_CAPABILITIES = \"-per_turn_effort\" are related effects, insufficient to infer an explicit search request independently. CLAUDE_CODE_UPFRONT_TOOLS for Monitor is a separate built-in choice.",
+      "condition": "",
+      "sites": [
+        "app.asar / .vite/build/index.chunk-cd9rah4i.js @ 2800282",
+        "app.asar / .vite/build/index.chunk-cd9rah4i.js @ 2800708",
+        "app.asar / .vite/build/index.chunk-cd9rah4i.js @ 2803714",
+        "app.asar / .vite/build/index.chunk-cd9rah4i.js @ 2994338",
+        "app.asar / .vite/build/index.chunk-cd9rah4i.js @ 2994385",
+        "app.asar / .vite/build/index.chunk-cd9rah4i.js @ 3003225",
+        "app.asar / .vite/build/index.chunk-jj8okn82.js @ 6439",
+        "app.asar / .vite/build/index.chunk-jj8okn82.js @ 6734"
+      ]
+    },
+    {
+      "name": "--managed-settings / --settings",
+      "direction": "Desktop → translator",
+      "description": "Inline JSON may carry an env field. The SDK can move managedSettings and settings to initialize instead. --managed-settings-in-initialize announces the former. Do not forward arbitrary environment, hook settings or credentials into the native tool process.",
+      "condition": "",
+      "sites": [
+        "app.asar / .vite/build/index.chunk-ojsprf27.js @ 237215",
+        "app.asar / .vite/build/index.chunk-ojsprf27.js @ 237511",
+        "app.asar / .vite/build/index.chunk-ojsprf27.js @ 237590",
+        "app.asar / .vite/build/index.chunk-ojsprf27.js @ 286953",
+        "app.asar / .vite/build/index.chunk-ojsprf27.js @ 345655",
+        "app.asar / .vite/build/index.chunk-ojsprf27.js @ 346519",
+        "app.asar / .vite/build/index.chunk-ojsprf27.js @ 346658"
+      ]
+    },
+    {
+      "name": "anthropic/alwaysLoad",
+      "direction": "Desktop MCP → translator",
+      "description": "An SDK tool can opt in via boolean _meta[\"anthropic/alwaysLoad\"]. The server default can set it on each registration. The installed list_sessions declaration alone has a read-only annotation but no alwaysLoad. Tool metadata participates in the registration spread. anthropic/searchHint is a separate hint. The SDK can send a captured first page in sdkMcpServerManifests or answer a live tools/list over mcp_message.",
+      "condition": "",
+      "sites": [
+        "app.asar / .vite/build/index.chunk-ojsprf27.js @ 357914",
+        "app.asar / .vite/build/index.chunk-ojsprf27.js @ 358634",
+        "app.asar / .vite/build/index.chunk-ojsprf27.js @ 280629",
+        "app.asar / .vite/build/index.chunk-ojsprf27.js @ 285410",
+        "app.asar / .vite/build/index.chunk-ojsprf27.js @ 345782",
+        "app.asar / .vite/build/index.chunk-kaih6tec.js @ 81324",
+        "app.asar / .vite/build/index.chunk-kaih6tec.js @ 124895"
+      ]
+    }
+  ],
+  "agy": [
+    {
+      "name": "antigravity/alwaysLoad",
+      "direction": "MCP → AGY",
+      "description": "ListTools-range1 looks up the 22-byte key in tool metadata, checks the Go boolean and sets McpServerSpec.ToolConfig[name].Eager on true. The eager candidate path reads that same field. This is per tool on a real tools/list result. A successful list does not establish model visibility or execution.",
+      "condition": "",
+      "sites": [
+        "AGY @ 153638833 key, 195865239 lookup, 195865256 boolean type check, 195865608 Eager store",
+        "AGY @ 304295016 McpServerToolConfig.Eager +12, 309735592 McpServerSpec.ToolConfig +176",
+        "AGY @ 196342976 SplitEnabledToolsByEagerLazy, 196400960 isActiveEagerTool, 196401050 field read",
+        "AGY @ 165329093 bundled release note"
+      ]
+    },
+    {
+      "name": "call_mcp_tool",
+      "direction": "AGY discovery",
+      "description": "A lazy tool exposes a schema file and is invoked through the native dispatcher. A tool loaded directly can appear as a named call. File creation, selection and planner use are independent observations. An eager tool need not produce a lazy file.",
+      "condition": "",
+      "sites": [
+        "AGY @ 155648733 native lazy call description, 196440768 ResolveEagerTool"
+      ]
+    },
+    {
+      "name": "tools.<name>.eager",
+      "direction": "AGY server configuration",
+      "description": "The native MCP configuration schema has a per-tool eager boolean. ToSpec writes the named Eager field. Before AGY starts, seatd supplies tools.<name>.eager = true for upfront tools on a captured first page. Subsequent pages use native list metadata. Direct stdio and HTTP sources retain their own list metadata. No wildcard assumption.",
+      "condition": "",
+      "sites": [
+        "AGY @ 307862032 mcp.McpServer.Tools, 287594464 tools value, 292852372 eager JSON tag",
+        "AGY @ 196212896 mcp.ToSpec, 196214883 writes Eager, 196365312 syncDiscoveredToolConfig"
+      ]
+    },
+    {
+      "name": "plugin.json / mcp_config.json",
+      "direction": "AGY process configuration",
+      "description": "AGY discovers MCP definitions in an enabled plugin at startup. A private read-only bundle can make SDK tools available separately from workspace --add-dir registration. Only SDK loopback relays are eligible. AGY prefixes the config key with the plugin name and an underscore. A private ccd plugin preserves names of Desktop ccd_* servers. Other SDK manifests marked for upfront loading use the separate seatd-desktop prefix. Plain servers and live registration additions remain in workspace scope. Initialization listens for each early list and the lazy catalog. Missing evidence leaves a pending server.",
+      "condition": "",
+      "sites": [
+        "AGY @ 157583586 global and plugin scope, 157744951 customization roots, 157746265 ingestion, 159696820 configuration discovery",
+        "AGY @ 252792576 plugins.LoaderMcpSpecs, 252889248 plugins.DiscoverPluginDirs, 252793472 namedMcpSpecs, 252879360 ReadMcpSpecs, 200703424 sanitizeMcpNameComponent"
+      ]
+    },
+    {
+      "name": "forceAllToolsEager",
+      "direction": "Separate transport only",
+      "description": "A server field exists internally. The CLI override reader located here belongs to the ACP entry. No corresponding root option was established in mcp.McpServer. Never send this override to a terminal session.",
+      "condition": "",
+      "sites": [
+        "AGY @ 153288749, 252601618 entryForceAllToolsEager, 309735592 McpServerSpec, 165162333 ACP release note"
+      ]
+    },
+    {
+      "name": "enableLazyLoad / nonBlockingTurnLoad",
+      "direction": "Internal only",
+      "description": "These are internal McpToolConfig fields. Their presence does not establish user-selectable CLI --settings values or the actual first-turn timing.",
+      "condition": "",
+      "sites": [
+        "AGY @ 306422904 cortex_go_proto.McpToolConfig, 163927751 descriptor"
+      ]
+    }
+  ],
+  "operations": {
+    "desktop/launch/out/settings": "Read ENABLE_TOOL_SEARCH from the process environment and inline --settings or --managed-settings. force and true leave unmarked tools eligible for native discovery. Explicit false requests eager metadata on every served tool. Omission leaves AGY defaults in force. A missing signal cannot establish Desktop off.",
+    "desktop/launch/out/managed_settings": "Read ENABLE_TOOL_SEARCH from the process environment and inline --settings or --managed-settings. force and true leave unmarked tools eligible for native discovery. Explicit false requests eager metadata on every served tool. Omission leaves AGY defaults in force. A missing signal cannot establish Desktop off.",
+    "desktop/launch/out/managed_settings_in_initialize": "Read managedSettings.env from the matching initialize, without granting permissions.",
+    "desktop/launch/out/mcp_config": "A directly registered stdio or HTTP server is listed by AGY itself. Its own antigravity/alwaysLoad is native. No rewrite of raw server traffic or global eager override is implied.",
+    "desktop/controls/out/initialize": "Read inline settings and managedSettings. For sdkMcpServerManifests.toolsListResult emit tools.<name>.eager for known upfront entries and use the first-page projection. Startup plugins use a private namespace. Normalize the server address on status and keep original SDK callback names. Project literal boolean anthropic/alwaysLoad to antigravity/alwaysLoad on every served page. Preserve descriptions, schemas, unrelated metadata, nextCursor, call approval and result correlation.",
+    "desktop/controls/out/mcp_set_servers": "When Desktop replaces SDK routes, invalidate bootstrap manifests. New live tools/list replies use the same projection. No inferred refresh on a local write.",
+    "desktop/controls/in/mcp_message": "AGY requests tools/list through the SDK bridge. Match the Desktop control response and nested RPC ID, including cursor requests. Project literal boolean anthropic/alwaysLoad to antigravity/alwaysLoad on every served page. Preserve descriptions, schemas, unrelated metadata, nextCursor, call approval and result correlation.",
+    "desktop/controls/out/mcp_message": "A Desktop-initiated request is distinct from the matched control_response carrying an MCP list. Do not translate arbitrary MCP traffic into tool definitions.",
+    "desktop/controls/out/mcp_reconnect": "No generic reconnect proof. If the owner lists again, serve the latest scoped response.",
+    "desktop/controls/out/mcp_status": "Native catalog observations can confirm lazy schemas. Absence of a file is inconclusive for directly loaded tools.",
+    "desktop/controls/out/mcp_call": "Require the actual scoped owner call, approved arguments and matching RPC result. A discovery hint conveys no authorization.",
+    "desktop/builtins/local/toolsearch": "Desktop ToolSearch is a built-in name. Native discovery is per tool, via eager schemas or lazy call_mcp_tool, with no injected tool text.",
+    "agy/flags/settings": "No evidence that internal enableLazyLoad or nonBlockingTurnLoad are user settings. Use tool metadata on served lists.",
+    "agy/commands/mcp": "Native configuration and inspection are separate from AGY consuming a relayed tools/list. Project literal boolean anthropic/alwaysLoad to antigravity/alwaysLoad on every served page. Preserve descriptions, schemas, unrelated metadata, nextCursor, call approval and result correlation."
+  }
+}

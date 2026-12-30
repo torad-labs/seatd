@@ -22,7 +22,10 @@ class DirectOutput {
   opening: string | undefined;
   input: string | undefined;
   submittedAt: number | undefined;
-  confirming: Promise<void> | undefined;
+  // Reply addresses only, after the native stdin write. No payload, scheduling or replay.
+  readonly inFlightInputs = new Map<string,number>();
+  reading: string|undefined;
+  address?:{root:string;step:number};
   identity: { readonly conversation: string; readonly model: string | undefined } | undefined;
 
   line(line: string, observe: Observe): void {
@@ -57,6 +60,7 @@ class DirectOutput {
       }
       observe({
         kind: "ready",
+        ...(this.routes?.omitted && {omitted:this.routes.omitted}),
         id,
         ...this.identity,
         ...(cwd !== undefined && cwd.length > 0 && { cwd }),
@@ -75,16 +79,24 @@ class DirectOutput {
     const owner = this.identity?.conversation;
     const source = stringField(result ?? detail, "conversation_id");
     if (
-      this.confirming !== undefined ||
-      id === undefined ||
       owner === undefined ||
       (conversation !== undefined && conversation !== owner) ||
       (source !== undefined && source !== owner)
     ) {
       return;
     }
-    if (frame.event === "step_update" && detail) {
+    // A witnessed command can finish after the parent has become idle.
+    if (frame.event === "step_update" && detail && (source === owner || conversation === owner)) {
       this.routes?.tasks.step(detail, owner);
+    }
+    if (id === undefined) return;
+    if (frame.event === "step_update" && detail) {
+      const step=numberField(detail,"step_index");
+      if(detail.step_type==="user_input" && detail.state==="DONE" && this.reading===undefined &&
+        step!==undefined && Number.isSafeInteger(step) && step>=0 && source===owner){
+        this.reading=id;this.address={root:owner,step};
+        observe({kind:"ownerRead",id,step});
+      }
       DirectOutput.step(detail, id, owner, observe);
     } else if (frame.event === "result" && result) {
       this.finishResult(id, result, observe);
@@ -148,36 +160,28 @@ class DirectOutput {
     });
   }
   finishResult(id: string, result: JsonRecord, observe: Observe): void {
-    const { options } = this;
-    const confirm = this.routes?.transfer.confirm(async (root: string): Promise<string> => {
-      if ("capture" in options) {
-        return "";
-      }
-      const log = await options.state.whole.readTranscript(root, { from: 0 });
-      return new TextDecoder().decode(log?.bytes);
-    });
-    const finish = (): void => {
-      this.confirming = undefined;
-      if (this.input !== id) {
-        return;
-      }
-      this.input = undefined;
-      let elapsedMs: number | undefined;
-      if (this.submittedAt !== undefined) {
-        elapsedMs = Math.round(performance.now() - this.submittedAt);
-      }
-      this.submittedAt = undefined;
-      this.routes?.settleStop(
-        result.finished_reason === "interrupted",
-        result.status === "SUCCESS" && result.error === undefined,
-      );
-      DirectOutput.terminal(id, result, { observe, elapsedMs });
-    };
-    if (confirm === undefined) {
-      finish();
+    // The owner's result never waits for a pending correlation or a transcript lookup.
+    this.address=undefined;
+    if (this.input !== id) {
       return;
     }
-    this.confirming = confirm.then(finish, finish);
+    this.input = undefined;
+    this.reading=undefined;
+    let elapsedMs: number | undefined;
+    if (this.submittedAt !== undefined) {
+      elapsedMs = Math.round(performance.now() - this.submittedAt);
+    }
+    this.submittedAt = undefined;
+    this.routes?.settleStop(
+      result.finished_reason === "interrupted",
+      result.status === "SUCCESS" && result.error === undefined,
+    );
+    const next=this.inFlightInputs.entries().next().value;
+    if(next){
+      this.inFlightInputs.delete(next[0]);
+      [this.input,this.submittedAt]=next;
+    }
+    DirectOutput.terminal(id, result, { observe, elapsedMs });
   }
 
   static terminal(

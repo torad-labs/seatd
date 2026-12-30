@@ -6,6 +6,8 @@ def index():
  d,a=[json.loads((here/(n+'.json')).read_text()) for n in ('desktop','agy')]
  dc,ac=d['counts'],a['counts']
  out=head('Desktop and AGY')+f'''<small>CODE TAB &nbsp; / &nbsp; LOCAL PROTOCOL REFERENCE</small>
+ <p><strong><a href="tool-lookup.html">Desktop launch policy and native tool discovery →</a></strong><a href="tool-lookup.json">Configuration map</a></p>
+ <p><strong><a href="behavior.html">Behavior batch →</a></strong><a href="behavior.json">Results JSON</a><a href="batch.py">Run the cases</a></p>
  <p><strong><a href="failures.md">Failure register and rerun evidence →</a></strong></p>
  <p><strong><a href="matrix.html">Native test matrix →</a></strong><a href="matrix.json">Current observations</a></p>
  <p><strong><a href="offline.html">Offline Desktop mock →</a></strong><a href="offline.json">Isolated exchanges JSON</a></p>
@@ -30,5 +32,5 @@ def index():
  <p><a href="README.md">Methods, checks and limits</a></p></main></body></html>'''
  (here/'index.html').write_text(out)
 if __name__=='__main__':
- for file in ('desktop.py','agy.py','process_map.py','operations.py'):subprocess.run([sys.executable,'-B',str(here/file)],check=True)
+ for file in ('desktop.py','agy.py','process_map.py','operations.py','tool_lookup.py'):subprocess.run([sys.executable,'-B',str(here/file)],check=True)
  index()

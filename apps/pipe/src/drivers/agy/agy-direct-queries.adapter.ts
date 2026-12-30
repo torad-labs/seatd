@@ -64,7 +64,7 @@ class DirectQueries extends DirectOutput {
       if (!(error instanceof Error)) {
         throw error;
       }
-      deliver({ kind: "unavailable", id: command.id, reason: "unavailable" });
+      deliver({ kind: "unavailable", id: command.id, reason: "io_error" });
     });
     return "requested";
   }

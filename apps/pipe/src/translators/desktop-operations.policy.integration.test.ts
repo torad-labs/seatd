@@ -31,13 +31,16 @@ test("a waiting preview and a queued update cannot become new prompts", async ()
     "result",
     "result",
   ]);
-  expect(lines.map((line) => line.result)).toEqual([
-    undefined,
-    undefined,
-    "unavailable",
-    "unavailable",
-    "unsupported",
-  ]);
+  for (const [i, id] of ["set_message_waiting", "update_queued_message"].entries()) {
+    expect(lines[i]?.response).toMatchObject({ request_id: id, subtype: "error" });
+  }
+  for (const [i, reason] of ["unavailable", "unavailable", "unsupported"].entries()) {
+    expect(lines.some(row=>row.state==="refused")).toBe(false);
+    expect(lines[2 + i]).toMatchObject({
+      type:"result",is_error:true,num_turns:0,user_message_uuid:"a",
+      result:expect.stringMatching(new RegExp("^seatd \\[" + reason + "\\] ")),
+    });
+  }
   expect(desktopCommand(JSON.stringify(frame))).toEqual({ kind: "submit", id: "a", parts: ["one", "two"] });
   expect(desktopCommand(JSON.stringify(steer))).toEqual({ kind: "steer", id: "a", parts: ["one", "two"] });
 });
@@ -45,5 +48,10 @@ test("a waiting preview and a queued update cannot become new prompts", async ()
 test("a mixed unsupported attachment never sends a truncated text-only message", async () => {
   const message = { role: "user", content: [{ type: "text", text: "one" }, { type: "image" }] };
   const { lines } = await directClient([{ type: "user", message, uuid: "b" }]);
-  expect(lines[0]?.result).toBe("invalid");
+  expect(lines).toHaveLength(1);
+  expect(lines.some(row=>row.state==="refused")).toBe(false);
+  expect(lines[0]).toMatchObject({
+    type:"result",user_message_uuid:"b",is_error:true,num_turns:0,
+    result:"seatd [invalid] Invalid input or address.",
+  });
 });
