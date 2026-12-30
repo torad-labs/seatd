@@ -1,0 +1,46 @@
+{
+  "submitSpacingMs": 301,
+  "harness": "antigravity",
+  "profileNames": ["claude"],
+  "labels": {
+    "prompt": ">",
+    "pending": "▸ ",
+    "task": "task(s)",
+    "queued": "Press up to edit queued messages",
+    "idle": "? for shortcuts",
+    "selector": "Switch Model",
+    "help": "Set a model, or run a single prompt on another model",
+    "select": "enter Select",
+    "effortKeys": "←/→ Effort",
+    "effort": "Effort",
+    "marker": "◉",
+    "highlight": "> ",
+    "permission": "Requesting permission for:"
+  },
+  "keys": {
+    "picker": "/model",
+    "up": "\u001b[A",
+    "down": "\u001b[B",
+    "left": "\u001b[D",
+    "right": "\u001b[C",
+    "submit": "\r",
+    "cancel": "\u001b",
+    "alternate": "\u001bm",
+    "recall": "\u001b[A",
+    "clear": "\u0015",
+    "eof": "\u0004\u0004"
+  },
+  "patterns": {
+    "badge": "^.*?task\\(s\\).*?(?=\\? for shortcuts)",
+    "taskCount": "\\s*·\\s*\\d+ task\\(s\\)(?:\\s*·\\s*\\/tasks)?$",
+    "footer": "^(?<status>esc to cancel|Press up to edit queued messages|\\? for shortcuts)\\s+(?<model>[^·]+)·\\s*(?<effort>low|medium|high|xhigh|minimal|max)\\s*$",
+    "taskRow": "^\\s*● \\[\\d+:\\d+:\\d+\\] ",
+    "decoration": " \\([^()]*\\)$",
+    "border": "^─+$",
+    "modelFooter": "\\? for shortcuts\\s+(?<model>[^·\\n]+?)\\s*·\\s*(?<effort>low|medium|high|xhigh|max|minimal)\\b",
+    "prompt": "^>\\s*",
+    "modelRow": "^[> ] [A-Z]",
+    "currentModel": "\\s+\\(current\\)\\s*$",
+    "permissionRow": "^Requesting permission for:\\n\\s*(?<command>.*?)\\n[\\s\\S]*?^> 1\\. Yes, run command$"
+  }
+}

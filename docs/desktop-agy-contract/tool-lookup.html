@@ -1,0 +1,149 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Native tool discovery</title><style>*{box-sizing:border-box}body{max-width:74rem;margin:auto;padding:3vw 4vw 6rem;font:16px/1.54 system-ui;background:#faf9f5;color:#182f36}h1{line-height:1.15;font-size:clamp(2rem,4vw,3rem);margin:.55em 0}a,summary{color:#00675c}a{margin-right:1em;text-underline-offset:3px}summary{cursor:pointer;display:flex;align-items:baseline;gap:.6rem;flex-wrap:wrap;padding:.7rem 0}summary:before{content:'+'}details[open]>summary:before{content:'−'}details{border-bottom:1px solid #c7d0ce;scroll-margin-top:9rem}details[open]{background:#fff;padding:0 1em 1em}p{max-width:85ch}code,pre,small{overflow-wrap:anywhere}code{font-size:.93em}pre{white-space:pre-wrap;font-size:.86em;background:#f1f3ee;padding:1em}small{color:#53676a}summary small{margin-left:auto}input,button{font:inherit;padding:.5em;border:1px solid #93aaa5;border-radius:.3rem;background:white}button{cursor:pointer}input{flex:1;min-width:10em}nav{display:flex;gap:.5em;align-items:center;position:sticky;z-index:2;top:0;background:#faf9f5;padding:.8em 0;flex-wrap:wrap}section{scroll-margin-top:8rem}h2{margin:1.8em 0 .35em}summary code{font-weight:bold}header{border-bottom:1px solid #c7d0ce;padding-bottom:.7em}aside{margin:1.2em 0;padding:1px 1.2rem;border-left:4px solid #c58030;background:#f6f0df}a:hover,summary:hover{text-decoration:underline}address{font-style:normal;font-size:.86em;color:#4a6360}article{padding-top:.5em}ul{padding-left:1.3rem}li{margin-bottom:.35em}</style><body><header><a href="index.html">Protocol atlas</a> <a href="process-map.html">Process map</a> <a href="operations.html">Operations</a> <a href="desktop.html">Claude Desktop</a> <a href="agy.html">Antigravity CLI</a></header><main><h1>Native tool discovery</h1>
+<small>LOCAL EVIDENCE &nbsp; / &nbsp; <a href="tool-lookup.json">Machine-readable JSON</a></small>
+<aside><p>Desktop 20.3155.2 and AGY 1.6.5 · Static contract. Actual settings and first-turn calls require separate evidence. No privileges follow from loading a tool.</p><p><a href="operations.html#desktop/launch/out/settings">settings</a> <a href="operations.html#desktop/launch/out/managed_settings">managed_settings</a> <a href="operations.html#desktop/launch/out/managed_settings_in_initialize">managed_settings_in_initialize</a> <a href="operations.html#desktop/launch/out/mcp_config">mcp_config</a> <a href="operations.html#desktop/controls/out/initialize">initialize</a> <a href="operations.html#desktop/controls/out/mcp_set_servers">mcp_set_servers</a> <a href="operations.html#desktop/controls/in/mcp_message">mcp_message</a> <a href="operations.html#desktop/controls/out/mcp_message">mcp_message</a> <a href="operations.html#desktop/controls/out/mcp_reconnect">mcp_reconnect</a> <a href="operations.html#desktop/controls/out/mcp_status">mcp_status</a> <a href="operations.html#desktop/controls/out/mcp_call">mcp_call</a> <a href="operations.html#desktop/builtins/local/toolsearch">toolsearch</a> <a href="operations.html#agy/flags/settings">settings</a> <a href="operations.html#agy/commands/mcp">mcp</a></p></aside>
+<p>Desktop policy → scoped tool metadata → native loading</p>
+<article>
+<a href="#s0">Desktop launch and manifests (4)</a>
+<a href="#s1">AGY client and configuration (6)</a>
+<a href="#s2">Operation variants (14)</a>
+</article><nav><input id="q" type="search" placeholder="Search names, fields, conditions or evidence" aria-label="Search"><small id="t"></small><button id="expand">Expand</button><button id="collapse">Collapse</button></nav>
+<section id="s0"><h2>Desktop launch and manifests</h2>
+<details id="workspace.toolSearchEnabled"><summary><code>workspace.toolSearchEnabled</code><small>Desktop policy → launch &nbsp; </small></summary>
+<p>Gateway default depends on gatewayManagedClaudeCode and credential kind. Provider session environment also affects host capability.</p>
+<p>Desktop first selects unpinned for third-party routes left to the provider. For pinned third-party routes, explicit false disables lookup. Explicit true or an enabled provider default selects host mode only for a gateway honoring host lookup. Otherwise only explicit true selects legacy mode. First-party mode and remaining branches select off. An unset field alone does not identify the emitted mode.</p>
+<address>app.asar / .vite/build/managedConfigSchemas.js @ 460268</address>
+<address>app.asar / .vite/build/managedConfigSchemas.js @ 481845</address>
+<address>app.asar / .vite/build/managedConfigSchemas.js @ 482141</address>
+<address>app.asar / .vite/build/managedConfigSchemas.js @ 482244</address>
+<address>app.asar / .vite/build/index.chunk-cd9rah4i.js @ 2798845</address>
+<address>app.asar / .vite/build/index.chunk-cd9rah4i.js @ 2798914</address>
+<address>app.asar / .vite/build/index.chunk-cd9rah4i.js @ 2931733</address>
+<address>app.asar / .vite/build/index.chunk-cd9rah4i.js @ 2993881</address>
+<a href="#workspace.toolSearchEnabled">Permalink</a></details>
+<details id="ENABLE_TOOL_SEARCH"><summary><code>ENABLE_TOOL_SEARCH</code><small>Desktop → launcher &nbsp; </small></summary>
+<p>Host mode writes env.ENABLE_TOOL_SEARCH = &quot;force&quot; in managed settings. Legacy writes ENABLE_TOOL_SEARCH = &quot;true&quot; to process environment. Off and unpinned can both omit it. CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS and CLAUDE_CODE_MODEL_CAPABILITIES = &quot;-per_turn_effort&quot; are related effects, insufficient to infer an explicit search request independently. CLAUDE_CODE_UPFRONT_TOOLS for Monitor is a separate built-in choice.</p>
+<address>app.asar / .vite/build/index.chunk-cd9rah4i.js @ 2800282</address>
+<address>app.asar / .vite/build/index.chunk-cd9rah4i.js @ 2800708</address>
+<address>app.asar / .vite/build/index.chunk-cd9rah4i.js @ 2803714</address>
+<address>app.asar / .vite/build/index.chunk-cd9rah4i.js @ 2994338</address>
+<address>app.asar / .vite/build/index.chunk-cd9rah4i.js @ 2994385</address>
+<address>app.asar / .vite/build/index.chunk-cd9rah4i.js @ 3003225</address>
+<address>app.asar / .vite/build/index.chunk-jj8okn82.js @ 6439</address>
+<address>app.asar / .vite/build/index.chunk-jj8okn82.js @ 6734</address>
+<a href="#ENABLE_TOOL_SEARCH">Permalink</a></details>
+<details id="--managed-settings-/---settings"><summary><code>--managed-settings / --settings</code><small>Desktop → translator &nbsp; </small></summary>
+<p>Inline JSON may carry an env field. The SDK can move managedSettings and settings to initialize instead. --managed-settings-in-initialize announces the former. Do not forward arbitrary environment, hook settings or credentials into the native tool process.</p>
+<address>app.asar / .vite/build/index.chunk-ojsprf27.js @ 237215</address>
+<address>app.asar / .vite/build/index.chunk-ojsprf27.js @ 237511</address>
+<address>app.asar / .vite/build/index.chunk-ojsprf27.js @ 237590</address>
+<address>app.asar / .vite/build/index.chunk-ojsprf27.js @ 286953</address>
+<address>app.asar / .vite/build/index.chunk-ojsprf27.js @ 345655</address>
+<address>app.asar / .vite/build/index.chunk-ojsprf27.js @ 346519</address>
+<address>app.asar / .vite/build/index.chunk-ojsprf27.js @ 346658</address>
+<a href="#--managed-settings-/---settings">Permalink</a></details>
+<details id="anthropic/alwaysLoad"><summary><code>anthropic/alwaysLoad</code><small>Desktop MCP → translator &nbsp; </small></summary>
+<p>An SDK tool can opt in via boolean _meta[&quot;anthropic/alwaysLoad&quot;]. The server default can set it on each registration. The installed list_sessions declaration alone has a read-only annotation but no alwaysLoad. Tool metadata participates in the registration spread. anthropic/searchHint is a separate hint. The SDK can send a captured first page in sdkMcpServerManifests or answer a live tools/list over mcp_message.</p>
+<address>app.asar / .vite/build/index.chunk-ojsprf27.js @ 357914</address>
+<address>app.asar / .vite/build/index.chunk-ojsprf27.js @ 358634</address>
+<address>app.asar / .vite/build/index.chunk-ojsprf27.js @ 280629</address>
+<address>app.asar / .vite/build/index.chunk-ojsprf27.js @ 285410</address>
+<address>app.asar / .vite/build/index.chunk-ojsprf27.js @ 345782</address>
+<address>app.asar / .vite/build/index.chunk-kaih6tec.js @ 81324</address>
+<address>app.asar / .vite/build/index.chunk-kaih6tec.js @ 124895</address>
+<a href="#anthropic/alwaysLoad">Permalink</a></details>
+</section>
+<section id="s1"><h2>AGY client and configuration</h2>
+<details id="antigravity/alwaysLoad"><summary><code>antigravity/alwaysLoad</code><small>MCP → AGY &nbsp; </small></summary>
+<p>ListTools-range1 looks up the 22-byte key in tool metadata, checks the Go boolean and sets McpServerSpec.ToolConfig[name].Eager on true. The eager candidate path reads that same field. This is per tool on a real tools/list result. A successful list does not establish model visibility or execution.</p>
+<address>AGY @ 153638833 key, 195865239 lookup, 195865256 boolean type check, 195865608 Eager store</address>
+<address>AGY @ 304295016 McpServerToolConfig.Eager +12, 309735592 McpServerSpec.ToolConfig +176</address>
+<address>AGY @ 196342976 SplitEnabledToolsByEagerLazy, 196400960 isActiveEagerTool, 196401050 field read</address>
+<address>AGY @ 165329093 bundled release note</address>
+<a href="#antigravity/alwaysLoad">Permalink</a></details>
+<details id="call_mcp_tool"><summary><code>call_mcp_tool</code><small>AGY discovery &nbsp; </small></summary>
+<p>A lazy tool exposes a schema file and is invoked through the native dispatcher. A tool loaded directly can appear as a named call. File creation, selection and planner use are independent observations. An eager tool need not produce a lazy file.</p>
+<address>AGY @ 155648733 native lazy call description, 196440768 ResolveEagerTool</address>
+<a href="#call_mcp_tool">Permalink</a></details>
+<details id="tools.&lt;name&gt;.eager"><summary><code>tools.&lt;name&gt;.eager</code><small>AGY server configuration &nbsp; </small></summary>
+<p>The native MCP configuration schema has a per-tool eager boolean. ToSpec writes the named Eager field. Before AGY starts, seatd supplies tools.&lt;name&gt;.eager = true for upfront tools on a captured first page. Subsequent pages use native list metadata. Direct stdio and HTTP sources retain their own list metadata. No wildcard assumption.</p>
+<address>AGY @ 307862032 mcp.McpServer.Tools, 287594464 tools value, 292852372 eager JSON tag</address>
+<address>AGY @ 196212896 mcp.ToSpec, 196214883 writes Eager, 196365312 syncDiscoveredToolConfig</address>
+<a href="#tools.&lt;name&gt;.eager">Permalink</a></details>
+<details id="plugin.json-/-mcp_config.json"><summary><code>plugin.json / mcp_config.json</code><small>AGY process configuration &nbsp; </small></summary>
+<p>AGY discovers MCP definitions in an enabled plugin at startup. A private read-only bundle can make SDK tools available separately from workspace --add-dir registration. Only SDK loopback relays are eligible. AGY prefixes the config key with the plugin name and an underscore. A private ccd plugin preserves names of Desktop ccd_* servers. Other SDK manifests marked for upfront loading use the separate seatd-desktop prefix. Plain servers and live registration additions remain in workspace scope. Initialization listens for each early list and the lazy catalog. Missing evidence leaves a pending server.</p>
+<address>AGY @ 157583586 global and plugin scope, 157744951 customization roots, 157746265 ingestion, 159696820 configuration discovery</address>
+<address>AGY @ 252792576 plugins.LoaderMcpSpecs, 252889248 plugins.DiscoverPluginDirs, 252793472 namedMcpSpecs, 252879360 ReadMcpSpecs, 200703424 sanitizeMcpNameComponent</address>
+<a href="#plugin.json-/-mcp_config.json">Permalink</a></details>
+<details id="forceAllToolsEager"><summary><code>forceAllToolsEager</code><small>Separate transport only &nbsp; </small></summary>
+<p>A server field exists internally. The CLI override reader located here belongs to the ACP entry. No corresponding root option was established in mcp.McpServer. Never send this override to a terminal session.</p>
+<address>AGY @ 153288749, 252601618 entryForceAllToolsEager, 309735592 McpServerSpec, 165162333 ACP release note</address>
+<a href="#forceAllToolsEager">Permalink</a></details>
+<details id="enableLazyLoad-/-nonBlockingTurnLoad"><summary><code>enableLazyLoad / nonBlockingTurnLoad</code><small>Internal only &nbsp; </small></summary>
+<p>These are internal McpToolConfig fields. Their presence does not establish user-selectable CLI --settings values or the actual first-turn timing.</p>
+<address>AGY @ 306422904 cortex_go_proto.McpToolConfig, 163927751 descriptor</address>
+<a href="#enableLazyLoad-/-nonBlockingTurnLoad">Permalink</a></details>
+</section>
+<section id="s2"><h2>Operation variants</h2>
+<details id="desktop/launch/out/settings"><summary><code>desktop/launch/out/settings</code><small>Desktop → CLI &nbsp; </small></summary>
+<p>Read ENABLE_TOOL_SEARCH from the process environment and inline --settings or --managed-settings. force and true leave unmarked tools eligible for native discovery. Explicit false requests eager metadata on every served tool. Omission leaves AGY defaults in force. A missing signal cannot establish Desktop off.</p>
+<address>operations.json / desktop/launch/out/settings</address>
+<a href="#desktop/launch/out/settings">Permalink</a></details>
+<details id="desktop/launch/out/managed_settings"><summary><code>desktop/launch/out/managed_settings</code><small>Desktop → CLI &nbsp; </small></summary>
+<p>Read ENABLE_TOOL_SEARCH from the process environment and inline --settings or --managed-settings. force and true leave unmarked tools eligible for native discovery. Explicit false requests eager metadata on every served tool. Omission leaves AGY defaults in force. A missing signal cannot establish Desktop off.</p>
+<address>operations.json / desktop/launch/out/managed_settings</address>
+<a href="#desktop/launch/out/managed_settings">Permalink</a></details>
+<details id="desktop/launch/out/managed_settings_in_initialize"><summary><code>desktop/launch/out/managed_settings_in_initialize</code><small>Desktop → CLI &nbsp; </small></summary>
+<p>Read managedSettings.env from the matching initialize, without granting permissions.</p>
+<address>operations.json / desktop/launch/out/managed_settings_in_initialize</address>
+<a href="#desktop/launch/out/managed_settings_in_initialize">Permalink</a></details>
+<details id="desktop/launch/out/mcp_config"><summary><code>desktop/launch/out/mcp_config</code><small>Desktop → CLI &nbsp; </small></summary>
+<p>A directly registered stdio or HTTP server is listed by AGY itself. Its own antigravity/alwaysLoad is native. No rewrite of raw server traffic or global eager override is implied.</p>
+<address>operations.json / desktop/launch/out/mcp_config</address>
+<a href="#desktop/launch/out/mcp_config">Permalink</a></details>
+<details id="desktop/controls/out/initialize"><summary><code>desktop/controls/out/initialize</code><small>Desktop → CLI &nbsp; </small></summary>
+<p>Read inline settings and managedSettings. For sdkMcpServerManifests.toolsListResult emit tools.&lt;name&gt;.eager for known upfront entries and use the first-page projection. Startup plugins use a private namespace. Normalize the server address on status and keep original SDK callback names. Project literal boolean anthropic/alwaysLoad to antigravity/alwaysLoad on every served page. Preserve descriptions, schemas, unrelated metadata, nextCursor, call approval and result correlation.</p>
+<address>operations.json / desktop/controls/out/initialize</address>
+<a href="#desktop/controls/out/initialize">Permalink</a></details>
+<details id="desktop/controls/out/mcp_set_servers"><summary><code>desktop/controls/out/mcp_set_servers</code><small>Desktop → CLI &nbsp; </small></summary>
+<p>When Desktop replaces SDK routes, invalidate bootstrap manifests. New live tools/list replies use the same projection. No inferred refresh on a local write.</p>
+<address>operations.json / desktop/controls/out/mcp_set_servers</address>
+<a href="#desktop/controls/out/mcp_set_servers">Permalink</a></details>
+<details id="desktop/controls/in/mcp_message"><summary><code>desktop/controls/in/mcp_message</code><small>CLI → Desktop &nbsp; </small></summary>
+<p>AGY requests tools/list through the SDK bridge. Match the Desktop control response and nested RPC ID, including cursor requests. Project literal boolean anthropic/alwaysLoad to antigravity/alwaysLoad on every served page. Preserve descriptions, schemas, unrelated metadata, nextCursor, call approval and result correlation.</p>
+<address>operations.json / desktop/controls/in/mcp_message</address>
+<a href="#desktop/controls/in/mcp_message">Permalink</a></details>
+<details id="desktop/controls/out/mcp_message"><summary><code>desktop/controls/out/mcp_message</code><small>Desktop → CLI &nbsp; </small></summary>
+<p>A Desktop-initiated request is distinct from the matched control_response carrying an MCP list. Do not translate arbitrary MCP traffic into tool definitions.</p>
+<address>operations.json / desktop/controls/out/mcp_message</address>
+<a href="#desktop/controls/out/mcp_message">Permalink</a></details>
+<details id="desktop/controls/out/mcp_reconnect"><summary><code>desktop/controls/out/mcp_reconnect</code><small>Desktop → CLI &nbsp; </small></summary>
+<p>No generic reconnect proof. If the owner lists again, serve the latest scoped response.</p>
+<address>operations.json / desktop/controls/out/mcp_reconnect</address>
+<a href="#desktop/controls/out/mcp_reconnect">Permalink</a></details>
+<details id="desktop/controls/out/mcp_status"><summary><code>desktop/controls/out/mcp_status</code><small>Desktop → CLI &nbsp; </small></summary>
+<p>Native catalog observations can confirm lazy schemas. Absence of a file is inconclusive for directly loaded tools.</p>
+<address>operations.json / desktop/controls/out/mcp_status</address>
+<a href="#desktop/controls/out/mcp_status">Permalink</a></details>
+<details id="desktop/controls/out/mcp_call"><summary><code>desktop/controls/out/mcp_call</code><small>Desktop → CLI &nbsp; </small></summary>
+<p>Require the actual scoped owner call, approved arguments and matching RPC result. A discovery hint conveys no authorization.</p>
+<address>operations.json / desktop/controls/out/mcp_call</address>
+<a href="#desktop/controls/out/mcp_call">Permalink</a></details>
+<details id="desktop/builtins/local/toolsearch"><summary><code>desktop/builtins/local/toolsearch</code><small>SDK declaration &nbsp; </small></summary>
+<p>Desktop ToolSearch is a built-in name. Native discovery is per tool, via eager schemas or lazy call_mcp_tool, with no injected tool text.</p>
+<address>operations.json / desktop/builtins/local/toolsearch</address>
+<a href="#desktop/builtins/local/toolsearch">Permalink</a></details>
+<details id="agy/flags/settings"><summary><code>agy/flags/settings</code><small> &nbsp; </small></summary>
+<p>No evidence that internal enableLazyLoad or nonBlockingTurnLoad are user settings. Use tool metadata on served lists.</p>
+<address>operations.json / agy/flags/settings</address>
+<a href="#agy/flags/settings">Permalink</a></details>
+<details id="agy/commands/mcp"><summary><code>agy/commands/mcp</code><small>operator → CLI &nbsp; </small></summary>
+<p>Native configuration and inspection are separate from AGY consuming a relayed tools/list. Project literal boolean anthropic/alwaysLoad to antigravity/alwaysLoad on every served page. Preserve descriptions, schemas, unrelated metadata, nextCursor, call approval and result correlation.</p>
+<address>operations.json / agy/commands/mcp</address>
+<a href="#agy/commands/mcp">Permalink</a></details>
+</section>
+</main><script>
+const q=document.querySelector('#q'), ds=[...document.querySelectorAll('details')], groups=[...document.querySelectorAll('section')];
+function filter(){let words=q.value.toLowerCase().trim().split(/\s+/);for(const d of ds)d.hidden=!words.every(w=>d.textContent.toLowerCase().includes(w));for(const g of groups)g.hidden=!g.querySelector('details:not([hidden])');document.querySelector('#t').textContent=ds.filter(d=>!d.hidden).length+' / '+ds.length}
+q.oninput=filter;for(const id of ['expand','collapse'])document.getElementById(id).onclick=()=>ds.filter(d=>!d.hidden).forEach(d=>d.open=id==='expand');
+function focusHash(){let d=document.getElementById(decodeURIComponent(location.hash.slice(1)));if(d){q.value='';filter();if(d.tagName==='DETAILS')d.open=true;d.scrollIntoView()}}
+onhashchange=focusHash;filter();focusHash();</script></body></html>

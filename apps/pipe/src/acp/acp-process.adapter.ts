@@ -7,10 +7,13 @@ import {
   type FirstOriginal,
   keepFirstOriginalSync,
 } from "../adapters/host-files/first-original-file.adapter.ts";
-import { resolveMcpLaunchInputs } from "../adapters/host-files/mcp-launch-files.adapter.ts";
+import { privateSettings, resolveMcpLaunchInputs } from "../adapters/host-files/mcp-launch-files.adapter.ts";
 import { realPlaceOf } from "../adapters/host-files/real-place.adapter.ts";
+import { desktopOwner } from "../drivers/agy/agy-owner.adapter.ts";
 import { agyRosterReader } from "../drivers/agy/agy-roster.adapter.ts";
+import { runDirect } from "../stream/direct-pipe.adapter.ts";
 import { runAgyDesktop } from "../stream/pipe-agy-desktop.service.ts";
+import { launchLookup } from "../translators/desktop-lookup.policy.ts";
 import type { AcpSessionDeps, ClaudeLaunchArgs, JsonRecord, SessionRecordStore } from "./acp.types.ts";
 import { processAgyChildren } from "./acp-agy-children.adapter.ts";
 import { agyEdgesOf } from "./acp-agy-edges.adapter.ts";
@@ -234,6 +237,22 @@ async function runAcpProcess(
   const launch = parseClaudeArgs(bridge.restArgv, {
     fallbackVersion: await resolveFallbackClaudeVersion(bridge.restArgv, Bun.env),
   });
+  const standard = desktopOwner(bridge, launch);
+  if (standard || bridge.isDirect === true || bridge.isInteractive === true) {
+    await runDirect({
+      lookup: launchLookup(bridge.restArgv, Bun.env.ENABLE_TOOL_SEARCH, privateSettings),
+      isStandIn: bridge.isLaunched,
+      isInteractive: Boolean(standard) || bridge.isInteractive === true,
+      ...(standard && { standard }),
+      prefix: bridge.prefix,
+      binary: bridge.binary,
+      launch,
+      log,
+      shutdown: Promise.race([signals.requested, launcher.closing]),
+      cleanup: signals.cleanup,
+    });
+    return;
+  }
   const cwd = process.cwd();
   const agy = createTranslatorAgyState(Bun.env.HOME);
   const witnesses = startedWitnessesOf(bridge, { launch, log });

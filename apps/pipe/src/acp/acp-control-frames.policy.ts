@@ -287,6 +287,7 @@ export {
   controlCancelRequest,
   controlError,
   controlOk,
+  desktopModelsOf,
   initializedResponse,
   mcpMessageRequest,
   mcpStatusResponse,

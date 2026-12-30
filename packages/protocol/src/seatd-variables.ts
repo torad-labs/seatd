@@ -11,6 +11,8 @@
 
 /** Every variable, by the key the code reads it under. A key's entry is its seatd name, then its former names. */
 const SEATD_VARIABLE = {
+  agyInteractiveDir: { current: "SEATD_AGY_INTERACTIVE_DIR", former: [] },
+  screenLibrary: { current: "SEATD_SCREEN_LIBRARY", former: [] },
   // A seat's identity, which the daemon alone sets on every seat under both names.
   seat: { current: "SEATD_SEAT", former: ["TORAD_SEAT"] },
   seatToken: { current: "SEATD_SEAT_TOKEN", former: ["TORAD_SEAT_TOKEN"] },

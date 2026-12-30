@@ -167,6 +167,8 @@ test("Seatd runs agy's schedules, unless told to leave them to agy", () => {
 
 test("the bridge speaks to Desktop unless it is told that an adapter reads its record", () => {
   expect(parseAcpBridgeConfig(["--model=example"]).isRecorded).toBeUndefined();
+  expect(parseAcpBridgeConfig(["--agy-wire=direct"]).isDirect).toBe(true);
+  expect(parseAcpBridgeConfig(["--agy-wire=desktop"]).isDirect).toBeUndefined();
   expect(parseAcpBridgeConfig(["--agy-wire=desktop"]).isRecorded).toBeUndefined();
   expect(parseAcpBridgeConfig(["--agy-wire=record"]).isRecorded).toBe(true);
   expect(() => parseAcpBridgeConfig(["--agy-wire=claude"])).toThrow("must be desktop or record");

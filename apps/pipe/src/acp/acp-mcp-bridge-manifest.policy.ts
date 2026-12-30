@@ -5,7 +5,7 @@ import { recordField, stringField } from "./acp-json.policy.ts";
  * What the loopback SDK MCP bridge (`acp-mcp-bridge.adapter.ts`) answers of a server itself: the `initialize` and
  * `tools/list` results Desktop captured for it, as Desktop gave them, and an empty resource list for a server that
  * has no resources. Nothing of a server's instructions, tool descriptions or input schemas is rewritten on the way
- * unless the translator asks for it (`reshape`, the Codex translator's alone).
+ * unless the translator asks for it (`reshape`, per translator).
  */
 
 function shouldShortCircuitResources(manifest: SdkMcpManifest): boolean {

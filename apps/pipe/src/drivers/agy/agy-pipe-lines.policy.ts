@@ -194,6 +194,31 @@ function isUnknownConversation(message: string): boolean {
 }
 
 /** What a hook was run for; nothing for an event the session has no part in. */
+function stopCause(payload: JsonRecord): NonNullable<AgyHookRun["termination"]> {
+  const reason = stringField(payload, "terminationReason")
+    ?.toUpperCase()
+    .replace("EXECUTOR_TERMINATION_REASON_", "");
+  if (
+    payload.continuationActive === true ||
+    (typeof payload.error === "string" && payload.error.length > 0)
+  ) {
+    return "other";
+  }
+  switch (reason) {
+    case "TERMINAL_CUSTOM_HOOK":
+      return "custom_hook";
+    case "USER_CANCELED":
+      return "cancelled";
+    case "NO_TOOL_CALL":
+      return "natural";
+    case undefined:
+    case "":
+      return "absent";
+    default:
+      return "other";
+  }
+}
+
 function hookRunOf(
   hook: Pick<AgyHookRun, "answer" | "gone"> & { readonly payload: JsonRecord },
 ): AgyHookRun | undefined {
@@ -211,6 +236,7 @@ function hookRunOf(
     call: callOf(payload),
     step: numberField(payload, "stepIdx"),
     isIdle: payload.fullyIdle === true,
+    ...(event === "Stop" && { termination: stopCause(payload) }),
     gone,
     answer,
   };
