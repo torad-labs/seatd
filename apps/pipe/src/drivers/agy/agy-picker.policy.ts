@@ -36,9 +36,10 @@ function pickerEditor(frame:string,model:string|undefined):boolean{
 }
 function localPickerMenu(frame:string):boolean{
   const lines=frame.trimEnd().split("\n");
-  const prompt=lines.findLastIndex(line=>line.startsWith(">"));
-  if(prompt<0||lines[prompt]!=="> /model")return false;
   const help="Set a model, or run a single prompt on another model";
+  // AGY also prefixes the highlighted completion below the editor with ">".
+  const prompt=lines.findLastIndex(line=>line.startsWith(">") && line.replace(/\s+/gu," ")!==`> /model ${help}`);
+  if(prompt<0||lines[prompt]!=="> /model")return false;
   // Require the live suggestion next to the editor, never a stale /model
   // example in scrollback or the name of a different command.
   return lines.some((line,i)=>Math.abs(i-prompt)<=12 && line.includes(help));

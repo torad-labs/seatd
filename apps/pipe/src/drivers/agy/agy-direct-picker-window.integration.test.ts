@@ -64,9 +64,10 @@ test("standard binding with two running workers routes a parent picker independe
     expect(writes).toEqual(["/model"]);
     show(input("Gemini Helium"," /model"));
     expect(writes).toEqual(["/model"]);
-    show("Set a model, or run a single prompt on another model\n> /model x\n"+bar);
+    const suggestion="> /model                                           Set a model, or run a single prompt on another model";
+    show(["> /model",bar,"> /model x",bar,suggestion].join("\n"));
     expect(writes).toEqual(["/model"]);
-    show("Set a model, or run a single prompt on another model\n> /model\n"+bar);
+    show([bar,"> /model",bar,suggestion].join("\n"));
     const menu="\nSwitch Model\n> Gemini Neon\n  Gemini Helium (current)\n\n  Effort  ◂        ◉──────────────○\n                  low          medium\nKeyboard: ↑/↓ Navigate  ←/→ Effort  enter Select  esc Go Back";
     show(menu);show(menu);
     expect(writes).toEqual(["/model","\r","\r"]);
