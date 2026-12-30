@@ -24,7 +24,7 @@ import type {AgyRoster,ClaudeLaunchArgs} from "../../acp/acp.types.ts";
 import {parseJsonRecordLine,recordField,stringField,arrayField,isJsonRecord} from "../../acp/acp-json.policy.ts";
 import {processAgyChildren} from "../../acp/acp-agy-children.adapter.ts";
 import {stripChildCredentials} from "../../child-credentials.policy.ts";
-import type {Command,Dispatch,Observe,OperationAdapter} from "../../stream/operation.types.ts";
+import type {Command,Dispatch,Observe,OperationAdapter,PromptReview} from "../../stream/operation.types.ts";
 import {limits} from "./agy-operation-limits.policy.ts";
 import {footer,idle,pickFor,selection,pickerEditor,localPickerMenu,type Pick,type PickerPhase} from "./agy-picker.policy.ts";
 import {readRoster} from "./agy-roster.adapter.ts";
@@ -160,14 +160,17 @@ class InteractiveAgy implements OperationAdapter {
   private finish():void{
     if(this.stopped)return;
     this.stopped=true;this.releaseLists();this.queries.identity=undefined;
-    this.shown();
-    this.keyboard.fail();this.routes.close();this.listener?.close();this.tools.close();this.catalog?.close();
+    // close() settles unanswered callbacks. Keep the binding open until the
+    // in-flight writer has reported its verdict, including a reply already sent.
+    if(this.turn){this.shown();}
+    const writer=this.keyboard.fail();
+    this.routes.close();this.listener?.close();this.tools.close();this.catalog?.close();
     this.watcher?.close();this.transcriptWatch?.close();
     if(this.endRequest){clearTimeout(this.endRequest.timer);this.problem(this.endRequest.id,"uncertain");this.endRequest=undefined;}
     if(this.opening)this.problem(this.opening,"io_error");
     if(this.turn)this.observe({kind:"lost",id:this.turn.id});
     if(this.address){clearTimeout(this.address.deadline);this.problem(this.address.id,"uncertain");}
-    this.term?.close();this.screen?.[Symbol.dispose]();this.finished.resolve();
+    this.term?.close();this.screen?.[Symbol.dispose]();this.finished.resolve(this.presenting?.promise??writer?.done);
   }
   private async open(command:Extract<Command,{kind:"open"}>):Promise<void>{
     const {binary,log,model,effort}=this.options;
@@ -471,7 +474,7 @@ class InteractiveAgy implements OperationAdapter {
     if((this.turn||this.keyboard.has()) && (command.kind==="defer"||command.kind==="steer"||command.kind==="submit")){
       if(this.turn?.id===id||this.keyboard.has(id))return "transferring";
       if(!this.eligible||(command.kind==="defer"&&command.priority!=="next")||!(command.origin?safePaste:acceptable)(command.parts.join("")))return "scope_mismatch";
-      return this.keyboard.submit(command,this.routes.reviewPrompt(command.parts.join(""),()=>this.stopped));
+      return this.keyboard.submit(command,this.routes.reviewPrompt(command.parts.join("")));
     }
     if(command.kind==="selectModel"){
       if(this.closing || this.address || this.keyboard.busy() || !pickerEditor(frame,this.expectedModel))return "unavailable";
@@ -509,23 +512,26 @@ class InteractiveAgy implements OperationAdapter {
     if(command.kind==="submit"||command.kind==="steer"||(command.kind==="defer"&&command.priority==="next")){
       const text=command.parts.join("");
       if(!safePaste(text))return "scope_mismatch";
-      const root=this.turn={id,fingerprint:createHash("sha256").update(text).digest("hex")};
-      this.presenting=Promise.withResolvers<void>();
-      const present=(ok:boolean)=>{
-        if(this.stopped||this.turn!==root)return;
-        if(ok&&!idle(this.screen!.frame())){
-          void this.keyboard.waitForChange().then(()=>present(true));
+      const handoff=Promise.withResolvers<void>();
+      this.presenting=handoff;
+      const present=(verdict:PromptReview|"io_error"):void=>{
+        if(this.presenting!==handoff){return;}
+        let reason=verdict;
+        if(this.stopped&&verdict==="approved"){reason="io_error";}
+        if(reason!=="approved"){
+          this.shown();
+          this.observe({kind:"unavailable",id,isInput:true,reason});return;
+        }
+        if(!idle(this.screen!.frame())){
+          void this.keyboard.waitForChange().then(()=>present("approved"));
           return;
         }
-        if(!ok){
-          this.turn=undefined;this.shown();
-          this.observe({kind:"unavailable",id,isInput:true,reason:"host_only"});return;
-        }
+        this.turn={id,fingerprint:createHash("sha256").update(text).digest("hex")};
         this.keyboard.rootSent();
         this.put("\x1b[200~"+text+"\x1b[201~\r");
       };
-      const review=this.routes.reviewPrompt(text,()=>this.stopped);
-      if(review)void review.then(present,()=>present(false));else present(true);
+      const review=this.routes.reviewPrompt(text);
+      if(review===undefined){present("approved");}else{void review.then(present,()=>present("io_error"));}
       return "transferring";
     }
     return "no_transport";

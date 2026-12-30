@@ -1,5 +1,5 @@
 import {createHash} from "node:crypto";
-import type {Command, Dispatch, Observe} from "../../stream/operation.types.ts";
+import type {Command, Dispatch, Observe, PromptReview} from "../../stream/operation.types.ts";
 
 type Control=Extract<Command,{kind:"withdraw"|"queueUpdate"}>;
 type Input=Extract<Command,{kind:"defer"|"steer"|"submit"}>;
@@ -74,7 +74,7 @@ class TerminalDelivery {
   private readonly refs=new Map<string,string>();
   private readonly witnessed=new Map<string,string>();
   private action?:Action;
-  private write?:Write;
+  private write:Write|undefined;
   private screenChange?:PromiseWithResolvers<void>;
   private keyboardChanged():void{
     this.screenChange?.resolve();this.screenChange=undefined;
@@ -94,9 +94,9 @@ class TerminalDelivery {
     return ids.length===v.rows.length && ids.every((id,i)=>this.refs.get(id)===v.rows[i]);
   }
   private release(w:Write):void{
-    if(this.write!==w)return;
+    if(this.write===w){this.write=undefined;}
     clearTimeout(w.wake);
-    this.write=undefined;w.release();
+    w.release();
   }
   writable(command:Command):Promise<void>|undefined{
     if(!["submit","defer","steer","queueUpdate","withdraw"].includes(command.kind))return;
@@ -133,29 +133,30 @@ class TerminalDelivery {
     if(this.action?.issued)this.resolve("uncertain");
     for(const id of this.refs.keys())this.observe({kind:"unresolvedInput",id});
   }
-  fail():void{
+  fail():Pick<Write,"done">|undefined{
     this.keyboardChanged();
     const w=this.write;
-    if(w){this.release(w);if(!this.refs.has(w.id))this.observe({kind:"lost",id:w.id});}
+    if(w?.stage==="review"&&!w.type){this.write=undefined;}
+    else if(w){this.release(w);if(!this.refs.has(w.id)){this.observe({kind:"lost",id:w.id});}}
     if(this.action)this.resolve("uncertain");
     for(const id of this.refs.keys())this.observe({kind:"lost",id});
     this.refs.clear();this.witnessed.clear();
+    return w;
   }
   // Root sends are serialized only through the native input handoff.
   rootSent():void{this.lastEnter=this.clock();}
-  submit(command:Input,review?:Promise<boolean>):Dispatch{
-    const {id}=command;
+  submit(command:Input,review?:Promise<PromptReview>):Dispatch{
     const text=command.parts.join("");
     if(!(command.origin?safePaste(text):acceptable(text))|| (command.kind==="defer"&&command.priority!=="next"))return "scope_mismatch";
-    if(this.refs.has(id))return "transferring";
+    if(this.refs.has(command.id))return "transferring";
     // Only the binding calls this after writable resolves. No second writer or deferred payload.
     if(this.write||this.before)throw new Error("concurrent terminal writer bypassed binding");
     this.directed=!!command.origin;
     const signal=Promise.withResolvers<void>();
-    const w:Write=this.write={id,fingerprint:digest(text),stage:"review",done:signal.promise,release:signal.resolve,immediate:command.kind==="steer"};
-    const type=(ok:boolean)=>{
-      if(w!==this.write)return;
-      if(!ok){this.release(w);this.observe({kind:"unavailable",id,isInput:true,reason:"host_only"});return;}
+    const w:Write=this.write={id:command.id,fingerprint:digest(text),stage:"review",done:signal.promise,release:signal.resolve,immediate:command.kind==="steer"};
+    const type=(verdict:PromptReview|"io_error"):void=>{
+      if(verdict!=="approved"){this.release(w);this.observe({kind:"unavailable",id:w.id,isInput:true,reason:verdict});return;}
+      if(w!==this.write){w.release();this.observe({kind:"unavailable",id:w.id,isInput:true,reason:"io_error"});return;}
       w.type=()=>{
         if(command.origin){
           // Desktop's peer envelope is multiline. The editor folds such
@@ -167,7 +168,7 @@ class TerminalDelivery {
             return;
           }
           w.type=undefined;w.stage="enter";
-          this.refs.set(id,w.fingerprint);
+          this.refs.set(w.id,w.fingerprint);
           this.lastEnter=this.clock();
           this.put("\x1b[200~"+text+"\x1b[201~\r");
           return;
@@ -177,8 +178,7 @@ class TerminalDelivery {
       };
       this.redraw();
     };
-    if(review)void review.then(type,()=>type(false));
-    else type(true);
+    if(review===undefined){type("approved");}else{void review.then(type,()=>type("io_error"));}
     return "transferring";
   }
   private enter(w:Write,immediate=false):void{
