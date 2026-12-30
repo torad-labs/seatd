@@ -1,6 +1,6 @@
 import { afterAll, expect, test } from "bun:test";
 
-const check = Bun.fileURLToPath(new URL("pipe-ownership-check.ts", import.meta.url));
+const check = Bun.fileURLToPath(new URL("pipe-ownership.ts", import.meta.url));
 const trees = `/tmp/seatd-ownership-${crypto.randomUUID()}`;
 afterAll(async () => {
   await Bun.$`rm -rf ${trees}`;
@@ -25,8 +25,8 @@ test("owner addresses are allowed for projection and local variables for one ope
     await audit([
       `
     class InteractiveAgy {
-      readonly recipients=new Map<string,number>();
-      project(id:string){ return this.recipients.get(id); }
+      readonly outputIds=new Map<number,string>();
+      project(step:number){ return this.outputIds.get(step); }
       writable(command:Command){return this.keyboard.writable(command);}
       sendInput(command:Command){ return this.keyboard.submit(command); }
     }
@@ -36,15 +36,39 @@ test("owner addresses are allowed for projection and local variables for one ope
   ).toMatchObject({ exit: 0, errors: "" });
 });
 const violations = [
+  ["class InteractiveAgy { recipients = new Map<string,number>() }", "unreviewed storage"],
+  ["interface TerminalOwner { stop?: {step:number} }", "unreviewed storage"],
+  ["class DirectHooks { stopRequest?: {root:string, hasAnswered:boolean} }", "unreviewed storage"],
+  ["interface HookRoutes { future?: {id:string, root:string} }", "unreviewed storage"],
+  ["interface Address { prior: string; next?: boolean }", "unreviewed storage"],
+  ["interface Address { target: Pick & { holding:boolean } }", "changed correlation shape"],
+  ["interface Pick { label: string; phase:boolean }", "unreviewed storage"],
+  ["interface InputAddress { fingerprint:string; unseen:boolean }", "unreviewed storage"],
+  ["interface Write { type: () => void }", "unreviewed storage"],
+  ["interface Action { isReceived: boolean }", "unreviewed storage"],
+  ["class DirectHooks { instructions=new Map() }", "changed correlation shape"],
+  ["class TerminalDelivery { write:Write & {queue:string[]} }", "changed correlation shape"],
+  ["function project(x) {return x.outputIds.values().next().value}", "native step lookup"],
+  ["function drop(x){ x.outputIds.clear() }", "native step lookup"],
+  ["function typeInput(io){if(io.refs.size)return;}", "outbound route reads"],
+  ["function control(c){return c.hasRecipient('a');}", "outbound route reads"],
+  ["function view(c){const x=c; return x.inputIds.size;}", "outbound route reads"],
+  [
+    "function readIt(x){return x.outputIds.get(1)} function typeInput(c){return readIt(c)}",
+    "outbound route reads",
+  ],
+  ["const indirect=x=>x.inputIds.size; function view(c){return indirect(c)}", "outbound route reads"],
   ["class InteractiveAgy { turn?: Turn; }", "unreviewed storage"],
   ["class InteractiveAgy { private envelope = new Map(); }", "unreviewed storage"],
   ["class InteractiveAgy extends Inbox {}", "inherited endpoint storage"],
   ["class DesktopProjection {constructor(private buffer:string[]){} }", "unreviewed storage"],
   ["class Hidden { static memory = []; }", "unreviewed storage"],
-  ["class TerminalDelivery {readonly refs=new Map<string, Command>();}", "changed correlation shape"],
+  ["class TerminalDelivery {readonly inputIds=new Map<string, Command>();}", "changed correlation shape"],
   ["interface Receipt { fingerprint: string; body: string }", "unreviewed storage"],
-  ["interface Receipt { fingerprint: Command }", "changed correlation shape"],
+  ["interface InputAddress { fingerprint: Command }", "changed correlation shape"],
   ["interface TerminalOwner extends Hidden {}", "inherited correlation storage"],
+  ["interface InputAddress { length:number; }", "mutable wire address"],
+  ["const controls=new Map([['a',1]]); function later(){controls.set('b',2)}", "mutable module table"],
   ["let phase = 1", "mutable module binding"],
   ["const registry = new WeakMap()", "module storage"],
   ["const spool = (()=>{let count=0;return ()=>count++;})()", "module storage"],
@@ -71,4 +95,13 @@ test("the CI command rejects renamed storage and outbound receipt dependencies t
       errors.some((error) => error.includes(`drivers/agy/helper${index}.ts:1:`) && error.includes(reason)),
     ).toBe(true);
   }
+});
+
+test("a permitted writer helper cannot move a history gate into an aliased import", async () => {
+  const result = await audit([
+    'import { select as read } from "./helper1.ts"; export function typeInput(io){ return read(io); }',
+    "export function select(c){const {inputIds: data}=c; return data.size;}",
+  ]);
+  expect(result.exit).toBe(1);
+  expect(result.errors).toContain("helper1.ts:1: rules.md 1-2: outbound route aliases");
 });

@@ -49,8 +49,7 @@ function sendInput(
       io.observe({ kind: "unavailable", id, isInput: true, reason: verdict });
       return;
     }
-    w.type = (): void => typeInput(io, w, command);
-    io.redraw();
+    typeInput(io, w, command);
   };
   if (review === undefined) {
     type("approved");
@@ -68,17 +67,34 @@ function typeInput(io: TerminalKeyboard, w: Write, command: Input): void {
   const text = command.parts.join("");
   const isDirected = Boolean(command.origin);
   const { id } = w;
-  const isAtIdle = io.view()?.isIdle === true;
+  if (io.write !== w) {
+    return;
+  }
+  const editor = io.view();
+  if (!editor || editor.draft) {
+    void io
+      .waitForChange()
+      .then(() => typeInput(io, w, command))
+      .catch((error: unknown) => {
+        io.release(w);
+        if (error instanceof Error) {
+          io.observe({ kind: "unavailable", id, isInput: true, reason: "io_error" });
+        } else {
+          io.observe({ kind: "unavailable", id, isInput: true, reason: "uncertain" });
+        }
+      });
+    return;
+  }
+  const isAtIdle = editor.isIdle;
   if (isAtIdle || requiresFullReceipt(command)) {
     // Desktop can send several paragraphs or a peer envelope. AGY folds these
     // drafts. Use a single bracketed paste and correlate the next
     // physical input with its entire original digest, never a preview.
-    if (!readyForEnter(io, w)) {
+    if (!readyForEnter(io, w, () => typeInput(io, w, command))) {
       return;
     }
-    w.type = undefined;
     w.stage = "enter";
-    io.refs.set(id, { fingerprint: w.fingerprint, length: w.length, isAtIdle, isDirected });
+    io.inputIds.set(id, { fingerprint: w.fingerprint, length: w.length, kind: command.kind, isDirected });
     io.lastEnter = io.clock();
     let selectedEnter: string;
     if (w.isAlternate && !isAtIdle) {
@@ -87,23 +103,23 @@ function typeInput(io: TerminalKeyboard, w: Write, command: Input): void {
       selectedEnter = io.ui.keys.submit;
     }
     io.put(`\x1b[200~${text}\x1b[201~${selectedEnter}`);
+    io.keyboardChanged();
     return;
   }
-  w.type = undefined;
   w.stage = "draft";
   io.put(`\x1b[200~${text}\x1b[201~`);
 }
 function enterDelay(io: TerminalKeyboard): number {
   return Math.ceil(io.lastEnter + io.ui.submitSpacingMs - io.clock());
 }
-function readyForEnter(io: TerminalKeyboard, w: Write): boolean {
+function readyForEnter(io: TerminalKeyboard, w: Write, resume: () => void): boolean {
   const gap = enterDelay(io);
   if (gap > 0) {
     if (!(w.wake !== undefined)) {
       w.wake = setTimeout(() => {
         w.wake = undefined;
         if (io.write === w) {
-          io.redraw();
+          resume();
         }
       }, gap);
     }
@@ -113,16 +129,11 @@ function readyForEnter(io: TerminalKeyboard, w: Write): boolean {
 }
 function advanceInput(io: TerminalKeyboard, v: View): boolean {
   const w = io.write;
-  witness(io, v);
   if (!w) {
     return false;
   }
-  if (w.type && !v.draft) {
-    w.type();
-    return true;
-  }
   if (w.stage === "draft" && v.draft && digest(v.draft) === w.fingerprint) {
-    if (readyForEnter(io, w)) {
+    if (readyForEnter(io, w, () => io.redraw())) {
       io.enter(w, w.isAlternate && !v.isIdle);
     }
     return true;
@@ -130,44 +141,41 @@ function advanceInput(io: TerminalKeyboard, v: View): boolean {
   if (w.stage === "enter" && !v.draft) {
     // A new blank editor frees the physical writer, including after a folded
     // paste. Only exact native rows can report a pending message to Desktop.
+    // This write owns the new editor. A prior click with no native
+    // confirmation has no claim on its rows, even if text repeats.
+    if (io.action?.kind === "promote" && io.action.isIssued) {
+      io.resolve("uncertain");
+    }
     io.release(w);
   }
   return false;
 }
 function observePending(io: TerminalKeyboard, v: View): void {
-  const ids = Array.from(io.refs.keys());
-  const visible = ids.slice(ids.length - v.rows.length);
-  if (
-    !v.draft &&
-    io.action?.kind !== "clear" &&
-    io.action?.kind !== "recall" &&
-    io.visibleCount !== v.rows.length &&
-    v.rows.length <= ids.length &&
-    io.same(v, visible)
-  ) {
-    io.observe({
-      kind: "pendingRows",
-      id: visible[0] ?? io.action?.id ?? ids[0] ?? "terminal",
-      previous: io.visibleCount,
-      members: visible,
-    });
-    io.visibleCount = v.rows.length;
-    if (v.rows.length === 0 && io.action?.isIssued === true && io.action.kind === "promote") {
-      io.action.hasDeparted = true;
-      io.keyboardChanged();
-      io.confirmPromotion();
-    }
+  if (v.draft || io.action?.kind === "clear" || io.action?.kind === "recall") {
+    return;
   }
-}
-
-function witness(io: TerminalKeyboard, v: View): void {
-  if (!v.draft && io.same(v)) {
-    for (const [id, ref] of io.refs) {
-      if (!ref.witnessed) {
-        ref.witnessed = true;
-        io.observe({ kind: "pendingInput", id, count: v.rows.length });
-      }
-    }
+  const ids = Array.from(io.inputIds.keys());
+  const visible = ids.slice(ids.length - v.rows.length);
+  const previous = io.visibleCount;
+  const replaced =
+    io.write?.stage === "enter" &&
+    io.write.id === visible.at(-1) &&
+    !io.same(v, ids.slice(0, -1).slice(-v.rows.length));
+  if ((previous === v.rows.length && !replaced) || !io.same(v, visible)) {
+    return;
+  }
+  io.observe({
+    kind: "pendingRows",
+    id: visible[0] ?? io.action?.id ?? ids[0] ?? "terminal",
+    previous,
+    members: visible,
+  });
+  io.visibleCount = v.rows.length;
+  if (replaced && previous >= visible.length && io.write) {
+    io.observe({ kind: "pendingInput", id: io.write.id, count: visible.length });
+  }
+  for (const id of visible.slice(previous)) {
+    io.observe({ kind: "pendingInput", id, count: visible.length });
   }
 }
 

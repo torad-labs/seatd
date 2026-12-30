@@ -9,7 +9,7 @@ import type {
 import { failureMessage } from "../../stream/operation-failure.policy.ts";
 import { wireNames } from "../../stream/operation-keys.policy.ts";
 import { permissionEdits } from "./agy-direct-approval.policy.ts";
-import type { Answer, ReplyAddress } from "./agy-direct-hook.types.ts";
+import type { Answer, ReplyAddress, StopReply } from "./agy-direct-hook.types.ts";
 import {
   childOpportunity,
   interrupt,
@@ -21,6 +21,7 @@ import { answerPrompt, answerReview, deliverQuestion, resolveDecision } from "./
 import { DirectTasks } from "./agy-direct-tasks.service.ts";
 import type { AgyHookRun } from "./agy-pipe.types.ts";
 import { steerAtOpenHook } from "./agy-steer-transfer.service.ts";
+import { terminalHook } from "./agy-terminal-end.policy.ts";
 
 class DirectHooks {
   disconnected: boolean;
@@ -87,14 +88,7 @@ class DirectHooks {
   readonly observe: Observe;
   opportunity: AgyHookRun | undefined;
 
-  stopRequest:
-    | {
-        readonly requests: Map<string, string[]>;
-        readonly root: string;
-        hasAnswered: boolean;
-        hasCooperativeEvidence?: boolean;
-      }
-    | undefined;
+  readonly stopReplies = new Map<string, StopReply>();
   readonly tasks: DirectTasks;
   readonly uuid: () => string;
   constructor(observe: Observe, uuid: () => string = () => crypto.randomUUID()) {
@@ -117,27 +111,42 @@ class DirectHooks {
     }
 
     const run = withInstructions(this, native);
-    if (this.tasks.hook(run)) {
-      return;
-    }
+    this.tasks.hook(run);
     const id = this.uuid();
     if (run.event === "PreToolUse") {
-      if (
-        this.stopRequest?.root === run.root &&
-        run.conversation === run.root &&
-        !this.stopRequest.hasAnswered
-      ) {
-        this.tasks.retireLaunch(run);
-        run.answer({ decision: "deny", reason: "The caller requested a stop on this turn." });
-        return;
-      }
       deliverQuestion(this, id, run);
     } else if (run.event === "Stop") {
       observeStop(this, run, id);
+      this.closeHook(run);
     } else if (run.root === run.conversation) {
+      // A new invocation is never a destination for an older interrupt.
+      this.settleStop(false);
       rootOpportunity(this, run, id);
     } else {
       childOpportunity(this, run);
+    }
+  }
+  private closeHook(run: AgyHookRun): void {
+    if (!terminalHook(run)) {
+      return;
+    }
+    if (run.root === run.conversation) {
+      const current = this.opportunity;
+      if (
+        current &&
+        current.root === run.root &&
+        (current.step === undefined || run.step === undefined || current.step <= run.step)
+      ) {
+        this.opportunity = undefined;
+        current.answer({});
+      }
+      this.settleStop(run.termination === "cancelled", run.termination === "custom_hook", run);
+    } else {
+      const child = this.children.get(run.conversation);
+      if (child?.root === run.root) {
+        this.children.delete(run.conversation);
+        child.answer({});
+      }
     }
   }
   incomplete(id: string, run: AgyHookRun, reason: CallbackIssue): void {
@@ -175,24 +184,24 @@ class DirectHooks {
   interrupt(id: string, root?: string, omitted: string[] = []): "transferring" | "unavailable" {
     return interrupt(this, id, root, omitted);
   }
-  settleStop(isInterrupted: boolean, isSuccess = false): void {
-    const target = this.stopRequest;
-    this.stopRequest = undefined;
-    if (target === undefined) {
-      return;
-    }
-    // The print hook can terminate the current invocation. It has no
-    // cancellation list or wake registry. Never claim those were cleared.
-    for (const [id, omitted] of target.requests) {
+  settleStop(isInterrupted: boolean, cooperative = false, owner?: AgyHookRun): void {
+    this.stopReplies.forEach(({ root, step, omitted }, id) => {
+      if (
+        owner &&
+        (owner.root !== root || (owner.step !== undefined && step !== undefined && owner.step < step))
+      ) {
+        return;
+      }
+      this.stopReplies.delete(id);
       let partial: JsonRecord;
       if (omitted.length > 0) {
-        partial = { [wireNames.seatdUnavailable]: omitted };
+        partial = { [wireNames.seatdUnavailable]: [...omitted] };
       } else {
         partial = {};
       }
-      if (isInterrupted && target.hasAnswered) {
+      if (isInterrupted) {
         this.observe({ kind: "ack", id, facts: { ...partial, interrupted: true } });
-      } else if (isSuccess && target.hasCooperativeEvidence === true) {
+      } else if (cooperative && owner !== undefined) {
         this.observe({
           kind: "ack",
           id,
@@ -201,7 +210,7 @@ class DirectHooks {
       } else {
         this.observe({ kind: "unavailable", id, reason: "uncertain" });
       }
-    }
+    });
   }
 
   steer(parts: readonly string[]): "answered" | "unavailable" {

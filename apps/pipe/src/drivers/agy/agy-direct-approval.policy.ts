@@ -88,22 +88,4 @@ function reviewVerdict(
   return "approved";
 }
 
-interface Address {
-  readonly run: AgyHookRun;
-  readonly hasReview: boolean;
-}
-function rootQuestion(replies: ReadonlyMap<string, Address>): [string, Address] | undefined {
-  const waiting = [...replies].filter(
-    ([, address]) =>
-      address.run.root === address.run.conversation &&
-      !address.hasReview &&
-      address.run.call?.name === "ask_question",
-  );
-  const [first] = waiting;
-  if (first === undefined || waiting.length !== 1) {
-    return undefined;
-  }
-  return first;
-}
-
-export { cancelledBy, permissionEdits, questions, reviewVerdict, rootQuestion };
+export { cancelledBy, permissionEdits, questions, reviewVerdict };

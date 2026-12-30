@@ -18,6 +18,12 @@ interface ReplyAddress {
   readonly card: number;
   readonly summaries: readonly AnsweredQuestionSummary[];
 }
+// Only replies to an interrupt already written to a specific owner.
+interface StopReply {
+  readonly root: string;
+  readonly step: number | undefined;
+  readonly omitted: readonly string[];
+}
 interface HookRoutes {
   readonly replies: Map<string, ReplyAddress>;
   readonly children: Map<string, AgyHookRun>;
@@ -28,17 +34,10 @@ interface HookRoutes {
   cwd: string | undefined;
   readonly observe: Observe;
   opportunity: AgyHookRun | undefined;
-  stopRequest:
-    | {
-        readonly requests: Map<string, string[]>;
-        readonly root: string;
-        hasAnswered: boolean;
-        hasCooperativeEvidence?: boolean;
-      }
-    | undefined;
+  readonly stopReplies: Map<string, StopReply>;
   readonly tasks: DirectTasks;
   uuid(): string;
   incomplete(...callback: [id: string, run: AgyHookRun, reason: CallbackIssue]): void;
 }
 
-export type { Answer, HookRoutes, ReplyAddress };
+export type { Answer, HookRoutes, ReplyAddress, StopReply };

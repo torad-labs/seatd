@@ -3,6 +3,7 @@ import type { AgyHookRun } from "./agy-pipe.types.ts";
 import { hookRunOf } from "./agy-pipe-lines.policy.ts";
 import { stopEvidence } from "./agy-terminal-end.policy.ts";
 import type { TerminalOwner } from "./agy-terminal-owner.types.ts";
+import { readTranscript } from "./agy-terminal-transcript.adapter.ts";
 
 const CONVERSATION = /^[a-f0-9-]{36}$/u;
 function receiveHook(connection: TerminalOwner, hook: WaitingHook): void {
@@ -42,10 +43,9 @@ function receiveHook(connection: TerminalOwner, hook: WaitingHook): void {
     connection.redraw();
   }
   connection.routes.take(run);
-  const stop = stopEvidence(run, owner);
-  if (stop) {
-    connection.stop = stop;
-    connection.redraw();
+  const stop = stopEvidence(run, owner, hook.payload);
+  if (stop && connection.screen !== undefined) {
+    readTranscript(connection, connection.screen.frame(), stop);
   }
 }
 function childHook(connection: TerminalOwner, run: AgyHookRun, owner: string): void {

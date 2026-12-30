@@ -192,6 +192,16 @@ async function callReplyOf(
   const verdict = launchHookVerdictOf(input, hook);
   if (verdict.kind === "allow") {
     const decided = await askOf(dir, input);
+    // AGY's PreToolUse wire has no answered variant. For ask_question
+    // only, suppress the duplicate native question and return Desktop's answer
+    // in the hook reason. This is distinct from a Desktop permission denial.
+    if (
+      decided.decision === "answer" &&
+      recordField(input, "toolCall")?.name === "ask_question" &&
+      typeof decided.reason === "string"
+    ) {
+      return { decision: "deny", reason: decided.reason };
+    }
     if (decided.decision === "deny") {
       return decided;
     }

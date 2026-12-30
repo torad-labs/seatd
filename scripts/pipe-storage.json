@@ -1,0 +1,271 @@
+{
+  "Action": {
+    "id": "string",
+    "target": "string",
+    "kind": "\"promote\"|\"recall\"|\"clear\"",
+    "count": "number",
+    "isIssued": "boolean",
+    "step": "number"
+  },
+  "Address": {
+    "id": "string",
+    "target": "Pick",
+    "phase": "PickerPhase",
+    "prior": "string",
+    "moves": "number",
+    "deadline": "ReturnType<typeofsetTimeout>"
+  },
+  "AgyCall": {
+    "id": "string",
+    "name": "string",
+    "input": "JsonRecord"
+  },
+  "AgyHookRun": {
+    "event": "AgyHookEvent",
+    "conversation": "string",
+    "root": "string",
+    "process": "string|undefined",
+    "call": "AgyCall|undefined",
+    "step": "number|undefined",
+    "isIdle": "boolean",
+    "termination": "\"custom_hook\"|\"cancelled\"|\"natural\"|\"failed\"|\"other\"|\"absent\"",
+    "gone": "Promise<void>"
+  },
+  "CallbackAddress": {
+    "run": "AgyHookRun",
+    "hasReview": "boolean"
+  },
+  "Channel": {
+    "adapter": "OperationAdapter",
+    "journal": "ReturnType<typeofexchangeJournal>",
+    "signal": "AbortSignal"
+  },
+  "ChildWire": {
+    "cursors": "newMap<string,Cursor>()"
+  },
+  "Cursor": {
+    "offset": "number",
+    "calls": "Map<number,string>",
+    "parent": "string"
+  },
+  "DesktopProjection": {
+    "stream": "string|undefined",
+    "context": "DesktopContext",
+    "send": "(line:string)=>void"
+  },
+  "DirectActions": {
+    "options": "ActionOptions",
+    "launches": "ReturnType<typeofwitnessLaunchesOf>"
+  },
+  "DirectHooks": {
+    "disconnected": "boolean",
+    "replies": "newMap<string,ReplyAddress>()",
+    "children": "newMap<string,AgyHookRun>()",
+    "review": "RegisteredReview|undefined",
+    "checks": "RegisteredReview[]",
+    "promptChecks": "string[]",
+    "instructions": "\"\"",
+    "omitted": "string[]|undefined",
+    "awaiting": "newMap<string,(value:PromptReview)=>void>()",
+    "cwd": "string|undefined",
+    "observe": "Observe",
+    "opportunity": "AgyHookRun|undefined",
+    "tasks": "DirectTasks",
+    "uuid": "()=>string",
+    "stopReplies": "newMap<string,StopReply>()"
+  },
+  "DirectQueries": {
+    "options": "DirectOptions|IsolatedBoundary",
+    "identity": "{readonlyconversation:string;readonlymodel:string|undefined}|undefined",
+    "actions": "DirectActions|undefined"
+  },
+  "DirectTasks": {
+    "observe": "Observe",
+    "launches": "newMap<number,Row>()",
+    "children": "newMap<string,Row>()",
+    "shell": "newMap<string,Row>()",
+    "waiting": "newMap<string,Termination>()",
+    "stopping": "newMap<string,Set<string>>()",
+    "witness": "(task:string,call:string)=>boolean"
+  },
+  "DirectTools": {
+    "calls": "newMap<string,Address>()",
+    "bridge": "SdkBridgeHandle|undefined",
+    "folder": "AgyRegistration|undefined",
+    "bundles": "Array<{source:AgyRegistration;release():void;keys:Map<string,string>;prefix:string}>",
+    "opening": "newSet<string>()",
+    "opened": "(()=>void)|undefined",
+    "lazy": "newSet<string>()",
+    "manifests": "ReadonlyMap<string,SdkMcpManifest>|undefined",
+    "names": "readonlystring[]",
+    "launch": "readonlystring[]"
+  },
+  "HookRoutes": {
+    "replies": "Map<string,ReplyAddress>",
+    "children": "Map<string,AgyHookRun>",
+    "review": "RegisteredReview|undefined",
+    "checks": "RegisteredReview[]",
+    "instructions": "string",
+    "awaiting": "Map<string,(value:PromptReview)=>void>",
+    "cwd": "string|undefined",
+    "observe": "Observe",
+    "opportunity": "AgyHookRun|undefined",
+    "tasks": "DirectTasks",
+    "stopReplies": "Map<string,StopReply>"
+  },
+  "InputAddress": {
+    "fingerprint": "string",
+    "length": "number",
+    "isDirected": "boolean",
+    "kind": "Input[\"kind\"]"
+  },
+  "InteractiveAgy": {
+    "finished": "Promise.withResolvers<void>()",
+    "ended": "this.finished.promise",
+    "options": "Options",
+    "observe": "Observe",
+    "screen": "ReturnType<typeofNativeTerminal>",
+    "term": "Bun.Terminal|undefined",
+    "state": "createTranslatorAgyState(Bun.env.HOME)",
+    "childWire": "newChildWire()",
+    "queries": "DirectQueries",
+    "catalog": "TerminalCatalog",
+    "tools": "newDirectTools()",
+    "routes": "DirectHooks",
+    "listener": "ReturnType<typeoflistenForHooks>",
+    "keyboard": "TerminalDelivery",
+    "queueKey": "\"queue\"|\"send-immediately\"|undefined",
+    "roster": "AgyRoster",
+    "opening": "string|undefined",
+    "listWatch": "FsWatcher|undefined",
+    "listBudget": "ReturnType<typeofsetTimeout>|undefined",
+    "hasPendingLists": "boolean",
+    "refreshLists": "()=>void",
+    "profile": "\"\"",
+    "initial": "newSet<string>()",
+    "address": "Address|undefined",
+    "permission": "PermissionReply|undefined",
+    "watcher": "FsWatcher",
+    "cursor": "0",
+    "transcriptWatch": "FsWatcher",
+    "debug": "\"\"",
+    "isStopped": "boolean",
+    "isClosing": "boolean",
+    "isDisconnected": "boolean",
+    "endRequest": "{id:string;timer:ReturnType<typeofsetTimeout>}|undefined",
+    "isExiting": "boolean",
+    "outputIds": "newMap<number,string>()"
+  },
+  "OperationAdapter": {
+    "ended": "Promise<void>"
+  },
+  "OperationTranslator": {},
+  "Options": {
+    "ui": "TerminalProfile",
+    "standard": "DesktopOwner",
+    "binary": "string",
+    "prefix": "string",
+    "model": "string|undefined",
+    "effort": "string|undefined",
+    "launch": "ClaudeLaunchArgs",
+    "witness": "LaunchWitness"
+  },
+  "PermissionReply": {
+    "lineHash": "string",
+    "planner": "number",
+    "reply": "{id:string;inputHash:string}|undefined"
+  },
+  "Pick": {
+    "model": "string",
+    "label": "string",
+    "effort": "string"
+  },
+  "Receipt": {},
+  "ReplyAddress": {
+    "run": "AgyHookRun",
+    "hasReview": "boolean",
+    "next": "number",
+    "call": "string",
+    "card": "number",
+    "summaries": "readonlyAnsweredQuestionSummary[]"
+  },
+  "Row": {
+    "root": "string",
+    "task": "string",
+    "call": "string",
+    "category": "\"command\"|\"agent\""
+  },
+  "StopReply": {
+    "root": "string",
+    "omitted": "readonlystring[]",
+    "step": "number|undefined"
+  },
+  "TerminalDelivery": {
+    "action": "Action|undefined",
+    "write": "Write|undefined",
+    "screenChange": "PromiseWithResolvers<void>|undefined",
+    "visibleCount": "0",
+    "ui": "TerminalProfile",
+    "lastEnter": "Number.NEGATIVE_INFINITY",
+    "observe": "Observe",
+    "put": "(keys:string)=>void",
+    "frame": "()=>string",
+    "matches": "(view:View)=>boolean",
+    "clock": "()=>number",
+    "inputIds": "newMap<string,InputAddress>()"
+  },
+  "TerminalKeyboard": {
+    "ui": "TerminalProfile",
+    "action": "Action|undefined",
+    "write": "Write|undefined",
+    "visibleCount": "number",
+    "lastEnter": "number",
+    "observe": "Observe",
+    "inputIds": "Map<string,InputAddress>"
+  },
+  "TerminalOwner": {
+    "options": "Options",
+    "observe": "Observe",
+    "screen": "ReturnType<typeofNativeTerminal>",
+    "term": "Bun.Terminal|undefined",
+    "state": "ReturnType<typeofcreateTranslatorAgyState>",
+    "childWire": "ChildWire",
+    "queries": "DirectQueries",
+    "catalog": "TerminalCatalog",
+    "tools": "DirectTools",
+    "routes": "DirectHooks",
+    "listener": "ReturnType<typeoflistenForHooks>",
+    "keyboard": "TerminalDelivery",
+    "queueKey": "\"queue\"|\"send-immediately\"|undefined",
+    "roster": "AgyRoster",
+    "opening": "string|undefined",
+    "hasPendingLists": "boolean",
+    "profile": "string",
+    "initial": "Set<string>",
+    "address": "Address|undefined",
+    "permission": "PermissionReply|undefined",
+    "watcher": "FsWatcher",
+    "cursor": "number",
+    "transcriptWatch": "FsWatcher",
+    "isStopped": "boolean",
+    "isClosing": "boolean",
+    "isDisconnected": "boolean",
+    "endRequest": "{id:string;timer:ReturnType<typeofsetTimeout>}|undefined",
+    "isExiting": "boolean",
+    "outputIds": "Map<number,string>"
+  },
+  "Termination": {
+    "requests": "Set<string>",
+    "root": "string",
+    "timer": "ReturnType<typeofsetTimeout>"
+  },
+  "Write": {
+    "id": "string",
+    "fingerprint": "string",
+    "length": "number",
+    "stage": "\"review\"|\"draft\"|\"enter\"",
+    "isAlternate": "boolean",
+    "done": "Promise<void>",
+    "wake": "ReturnType<typeofsetTimeout>|undefined"
+  }
+}

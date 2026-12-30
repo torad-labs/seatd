@@ -9,16 +9,14 @@ interface Action {
   kind: "promote" | "recall" | "clear";
   count: number;
   isIssued: boolean;
-  hasDeparted?: boolean;
-  isReceived?: boolean;
+  step?: number;
 }
 // Ephemeral wire addresses. No prompt body survives the write.
-interface Receipt {
+interface InputAddress {
   readonly fingerprint: string;
   readonly isDirected: boolean;
   readonly length: number;
-  readonly isAtIdle: boolean;
-  witnessed?: true;
+  readonly kind: Input["kind"];
 }
 interface Write {
   id: string;
@@ -26,14 +24,13 @@ interface Write {
   length: number;
   stage: "review" | "draft" | "enter";
   isAlternate: boolean;
-  type?: (() => void) | undefined;
   release(): void;
   done: Promise<void>;
   wake?: ReturnType<typeof setTimeout> | undefined;
 }
 interface TerminalKeyboard {
   readonly ui: TerminalProfile;
-  readonly refs: Map<string, Receipt>;
+  readonly inputIds: Map<string, InputAddress>;
   action: Action | undefined;
   write: Write | undefined;
   keyboardChanged(): void;
@@ -43,12 +40,14 @@ interface TerminalKeyboard {
   put(keys: string): void;
   clock(): number;
   view(): View | undefined;
+  addressedView(): View | undefined;
   same(v: View, ids?: string[]): boolean;
   release(w: Write): void;
   enter(w: Write, isAlternate?: boolean): void;
+  waitForChange(): Promise<void>;
   redraw(): void;
   confirmPromotion(): void;
   resolve(status: "applied" | "uncertain" | "recalled" | "too_late"): void;
 }
 
-export type { Action, Input, Receipt, TerminalKeyboard, Write };
+export type { Action, Input, InputAddress, TerminalKeyboard, Write };

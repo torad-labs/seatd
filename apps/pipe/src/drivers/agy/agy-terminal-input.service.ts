@@ -1,7 +1,7 @@
 import type { Command, Dispatch, Observe, PromptReview } from "../../stream/operation.types.ts";
 import { editor, type View } from "./agy-editor.policy.ts";
 import { applyControl, receipt } from "./agy-terminal-gesture.service.ts";
-import type { Action, Input, Receipt, Write } from "./agy-terminal-keyboard.types.ts";
+import type { Action, Input, InputAddress, Write } from "./agy-terminal-keyboard.types.ts";
 import { defaultTerminal, type TerminalProfile } from "./agy-terminal-profile.policy.ts";
 import { advanceInput, observePending, sendInput } from "./agy-terminal-write.service.ts";
 
@@ -15,10 +15,10 @@ interface Keyboard {
   matches(view: View): boolean;
   clock?(): number;
 }
-/** Only ephemeral receipts. The native terminal owns all pending content.
- * No retained prompt, timer-based batch, reconstructed draft or retry. */
+/** Addresses bridge the UUID-less terminal wire until the native input appears.
+ * No prompt body or command callback survives the physical write. */
 class TerminalDelivery {
-  readonly refs = new Map<string, Receipt>();
+  readonly inputIds = new Map<string, InputAddress>();
   action: Action | undefined;
   write: Write | undefined;
   screenChange: PromiseWithResolvers<void> | undefined;
@@ -52,9 +52,16 @@ class TerminalDelivery {
     this.clock = clock;
   }
   view(): View | undefined {
+    const view = editor(this.frame(), [], this.ui);
+    if (view && this.matches(view)) {
+      return view;
+    }
+    return undefined;
+  }
+  addressedView(): View | undefined {
     const v = editor(
       this.frame(),
-      Array.from(this.refs.values(), (ref) => ref.fingerprint),
+      Array.from(this.inputIds.values(), (ref) => ref.fingerprint),
       this.ui,
     );
     if (v && this.matches(v)) {
@@ -62,8 +69,10 @@ class TerminalDelivery {
     }
     return undefined;
   }
-  same(v: View, ids = Array.from(this.refs.keys())): boolean {
-    return ids.length === v.rows.length && ids.every((id, i) => this.refs.get(id)?.fingerprint === v.rows[i]);
+  same(v: View, ids = Array.from(this.inputIds.keys())): boolean {
+    return (
+      ids.length === v.rows.length && ids.every((id, i) => this.inputIds.get(id)?.fingerprint === v.rows[i])
+    );
   }
   release(w: Write): void {
     if (this.write !== w) {
@@ -71,7 +80,6 @@ class TerminalDelivery {
     }
     clearTimeout(w.wake);
     this.write = undefined;
-    w.type = undefined;
     w.release();
     this.keyboardChanged();
   }
@@ -82,13 +90,12 @@ class TerminalDelivery {
     if (this.write) {
       return this.write.done;
     }
-    // A key gesture must address exactly the native rows present at click time.
-    // A missing transcript cannot reserve the writer once those rows depart.
-    if (this.action && this.action.hasDeparted !== true) {
+    const current = this.view();
+    // Respect an in-progress key effect only on an occupied editor.
+    if (this.action?.isIssued === true && current && current.rows.length > 0) {
       return this.waitForChange();
     }
-    // Only addressed gestures need to match pending rows.
-    if (["defer", "steer", "submit"].includes(command.kind) && this.view()?.draft !== "") {
+    if (["defer", "steer", "submit"].includes(command.kind) && current?.draft !== "") {
       return this.waitForChange();
     }
   }
@@ -98,9 +105,9 @@ class TerminalDelivery {
   }
   has(id?: string): boolean {
     if (id === undefined) {
-      return this.refs.size > 0;
+      return this.inputIds.size > 0;
     }
-    return this.refs.has(id);
+    return this.inputIds.has(id);
   }
   // A review or unconfirmed promotion has no draft of its own. Recall,
   // typing, and the first post-Enter redraw can still change the editor.
@@ -111,7 +118,7 @@ class TerminalDelivery {
     );
   }
   busy(): boolean {
-    return Boolean(this.write ?? this.action);
+    return this.write !== undefined || this.usesEditor();
   }
   ownerFinished(): void {
     // An owner result is authoritative even with incomplete input evidence.
@@ -120,7 +127,7 @@ class TerminalDelivery {
     if (this.action) {
       this.resolve("uncertain");
     }
-    for (const id of this.refs.keys()) {
+    for (const id of this.inputIds.keys()) {
       this.observe({ kind: "unresolvedInput", id });
     }
   }
@@ -129,24 +136,29 @@ class TerminalDelivery {
     const w = this.write;
     if (w) {
       this.release(w);
-      if (!this.refs.has(w.id)) {
+      if (!this.inputIds.has(w.id)) {
         this.observe({ kind: "lost", id: w.id });
       }
     }
     if (this.action) {
       this.resolve("uncertain");
     }
-    for (const id of this.refs.keys()) {
+    for (const id of this.inputIds.keys()) {
       this.observe({ kind: "lost", id });
     }
-    this.refs.clear();
+    this.inputIds.clear();
   }
   submit(command: Input, review?: Promise<PromptReview>, immediateByDefault = false): Dispatch {
     return sendInput(this, command, review, immediateByDefault);
   }
   enter(w: Write, isAlternate = false): void {
     w.stage = "enter";
-    this.refs.set(w.id, { fingerprint: w.fingerprint, length: w.length, isAtIdle: false, isDirected: false });
+    this.inputIds.set(w.id, {
+      fingerprint: w.fingerprint,
+      length: w.length,
+      kind: "defer",
+      isDirected: false,
+    });
     this.lastEnter = this.clock();
     let selectedEnter: string;
     if (isAlternate) {
@@ -158,7 +170,7 @@ class TerminalDelivery {
   }
   redraw(): void {
     this.keyboardChanged();
-    const v = this.view();
+    const v = this.addressedView();
     if (!v) {
       return;
     }
@@ -170,7 +182,7 @@ class TerminalDelivery {
   }
   confirmPromotion(): void {
     const a = this.action;
-    if (!(a?.hasDeparted === true && a.isReceived === true)) {
+    if (a?.step === undefined || this.view()?.rows.length !== 0) {
       return;
     }
     this.observe({ kind: "nativePromotion", id: a.id, target: a.target, count: a.count });
@@ -205,7 +217,7 @@ class TerminalDelivery {
   control(command: Control): Dispatch {
     const { id, target } = command;
     const promote = command.kind === "queueUpdate";
-    const all = Array.from(this.refs.keys());
+    const all = Array.from(this.inputIds.keys());
     if (command.kind === "withdraw" && command.task !== undefined) {
       return "scope_mismatch";
     }
@@ -220,13 +232,16 @@ class TerminalDelivery {
     const view = this.view();
     // Address the suffix AGY still displays. A delayed transcript for an
     // earlier row cannot reorder the button press behind a later write.
-    if (index > 0 && view && this.same(view, all)) {
+    if (index > 0 && view?.rows.length === all.length) {
       return "scope_mismatch";
     }
     // Installed LV → r1 receives (pressed UUID, group) but sends the
     // first eligible UUID even for a button on the last row. Do not turn
     // an unrelated single UUID, especially Cancel, into a group operation.
-    if ((!promote && ids.length !== 1) || (promote && ids.some((key) => this.refs.get(key)?.isDirected))) {
+    if (
+      (!promote && ids.length !== 1) ||
+      (promote && ids.some((key) => this.inputIds.get(key)?.isDirected))
+    ) {
       return "scope_mismatch";
     }
     return this.gesture(id, target, ids.length, promote);
@@ -248,8 +263,7 @@ class TerminalDelivery {
     this.redraw();
     return "requested";
   }
-  // One AGY user step is one receipt, even when it covers multiple IDs.
-  // Correlate exact paste spans, never a substring match or preview.
+  // One native input may name more than one Desktop UUID.
   pickup(text: string, step: number): string[] {
     return receipt(this, text, step);
   }

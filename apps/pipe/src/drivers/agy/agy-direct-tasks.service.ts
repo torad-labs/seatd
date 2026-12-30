@@ -9,8 +9,8 @@ import type { JsonRecord } from "../../acp/acp-json.types.ts";
 import { subagentConversationIdFromText } from "../../acp/acp-subagent-transcript.policy.ts";
 import type { Command, Dispatch, Observe } from "../../stream/operation.types.ts";
 import type { AgyHookRun } from "./agy-pipe.types.ts";
-
-import type { Address, Row, Termination } from "./agy-task-address.types.ts";
+import type { Row, Termination } from "./agy-task-address.types.ts";
+import { terminalHook } from "./agy-terminal-end.policy.ts";
 
 const STOP_CONFIRMATION_MS = 30_000;
 
@@ -27,9 +27,10 @@ class DirectTasks {
     this.observe = observe;
   }
 
-  hook(run: AgyHookRun): boolean {
+  hook(run: AgyHookRun): void {
     if (run.root !== run.conversation) {
-      return this.childHook(run);
+      this.childHook(run);
+      return;
     }
     if (run.event === "PreInvocation") {
       this.releasedCommands();
@@ -47,7 +48,6 @@ class DirectTasks {
       }
       this.launches.set(step, { category, root, task: `${root}/task-${step}`, call: call.id });
     }
-    return false;
   }
   retireLaunch(run: AgyHookRun): void {
     if (run.step === undefined || !run.call) {
@@ -138,25 +138,20 @@ class DirectTasks {
       }
     }
   }
-  private childHook(run: AgyHookRun): boolean {
+  private childHook(run: AgyHookRun): void {
     const { conversation: task, root } = run;
     const row = this.children.get(task);
     const pending = this.waiting.get(task);
     if (row?.root !== root && pending?.root !== root) {
-      return false;
+      return;
     }
-    if (pending !== undefined && !pending.hasAnswered && run.event === "PreInvocation") {
-      this.terminate(run, pending);
-      return true;
-    }
-    if (run.event === "Stop" && run.isIdle) {
+    if (terminalHook(run)) {
       this.finishChild(run, row, pending);
     }
-    return false;
   }
   private finishChild(run: AgyHookRun, row: Row | undefined, pending: Termination | undefined): void {
     const task = run.conversation;
-    const stopped = pending?.hasAnswered === true && run.termination === "custom_hook";
+    const stopped = pending !== undefined && run.termination === "custom_hook";
     this.children.delete(task);
     if (pending !== undefined) {
       clearTimeout(pending.timer);
@@ -173,36 +168,46 @@ class DirectTasks {
         }
       }
     }
-    if (row !== undefined && (stopped || run.termination === "natural" || run.termination === "cancelled")) {
-      let outcome: "completed" | "stopped" = "completed";
-      if (stopped || run.termination === "cancelled") {
+    if (!row) {
+      return;
+    }
+    let outcome: "completed" | "failed" | "stopped";
+    switch (run.termination) {
+      case "natural":
+        outcome = "completed";
+        break;
+      case "failed":
+        outcome = "failed";
+        break;
+      case "cancelled":
+      case "custom_hook":
         outcome = "stopped";
-      }
-      this.observe({ ...row, id: task, kind: "taskEnded", outcome, description: `Subagent ${outcome}` });
+        break;
+      default:
+        return;
     }
-  }
-  private terminate(hook: AgyHookRun, pending: Termination): void {
-    pending.hasAnswered = true;
-    hook.answer({ terminationBehavior: "terminate" });
-    for (const id of pending.requests) {
-      this.observe({ kind: "terminationSent", id });
-    }
+    this.observe({ ...row, id: task, kind: "taskEnded", outcome, description: `Subagent ${outcome}` });
   }
   stopChild(
     command: Extract<Command, { kind: "stopTask" }>,
     hooks: Map<string, AgyHookRun>,
-    replies: Map<string, Address>,
   ): Dispatch | undefined {
     const { target, id } = command;
     const hook = hooks.get(target);
-    const sent = this.waiting.get(target);
-    if (sent) {
-      sent.requests.add(id);
-      return "transferring";
-    }
-    const root = hook?.root ?? this.children.get(target)?.root;
-    if (root === undefined || root === target) {
+    if (!hook) {
+      if (this.children.has(target)) {
+        return "no_transport";
+      }
       return undefined;
+    }
+    const { root } = hook;
+    hooks.delete(target);
+    hook.answer({ terminationBehavior: "terminate" });
+    this.observe({ kind: "terminationSent", id });
+    const outstanding = this.waiting.get(target);
+    if (outstanding?.root === root) {
+      outstanding.requests.add(id);
+      return "transferring";
     }
     const requests = new Set([id]);
     const timer = setTimeout((): void => {
@@ -214,20 +219,7 @@ class DirectTasks {
         this.observe({ kind: "unavailable", id: key, reason: "uncertain" });
       }
     }, STOP_CONFIRMATION_MS);
-    const pending = { requests, root, timer, hasAnswered: false };
-    this.waiting.set(target, pending);
-    if (hook === undefined) {
-      for (const [key, reply] of replies) {
-        if (reply.run.conversation === target && target !== reply.run.root) {
-          replies.delete(key);
-          this.observe({ kind: "withdrawn", id: key });
-          reply.run.answer({ decision: "deny", reason: "Task stop requested" });
-        }
-      }
-    } else {
-      hooks.delete(target);
-      this.terminate(hook, pending);
-    }
+    this.waiting.set(target, { requests, root, timer });
     return "transferring";
   }
   beginStop(target: string, id = target): boolean {

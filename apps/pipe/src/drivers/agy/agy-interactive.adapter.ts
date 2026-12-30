@@ -15,10 +15,10 @@ import type { View } from "./agy-editor.policy.ts";
 import type { Options } from "./agy-interactive.types.ts";
 import { idle, pickerEditor } from "./agy-picker.policy.ts";
 import { dispatchTerminal } from "./agy-terminal-dispatch.adapter.ts";
-import type { Stop } from "./agy-terminal-end.policy.ts";
 import { TerminalDelivery } from "./agy-terminal-input.service.ts";
 import type { Input } from "./agy-terminal-keyboard.types.ts";
 import type { Address, FsWatcher, PermissionReply } from "./agy-terminal-owner.types.ts";
+import { disconnectReplies } from "./agy-terminal-transcript.adapter.ts";
 import { redrawTerminal } from "./agy-terminal-view.adapter.ts";
 
 const UUID = /^[0-9a-f-]{36}$/u;
@@ -90,10 +90,9 @@ class InteractiveAgy implements OperationAdapter {
   profile = "";
   initial = new Set<string>();
   address: Address | undefined;
-  // Desktop UUID -> native USER_INPUT step. These are output addresses only.
-  readonly recipients = new Map<string, number>();
+  // Point lookup from the native step to its Desktop reply address.
+  readonly outputIds = new Map<number, string>();
   permission: PermissionReply | undefined;
-  stop: Stop | undefined;
   watcher?: FsWatcher;
   cursor = 0;
   transcriptWatch?: FsWatcher;
@@ -163,9 +162,6 @@ class InteractiveAgy implements OperationAdapter {
       return this.keyboard.writable(command);
     }
   }
-  hasRecipient(id: string): boolean {
-    return this.recipients.has(id);
-  }
   sendInput(command: Input): Dispatch {
     return this.keyboard.submit(
       command,
@@ -204,6 +200,7 @@ class InteractiveAgy implements OperationAdapter {
     }
     this.isStopped = true;
     this.releaseLists();
+    disconnectReplies(this);
     this.queries.identity = undefined;
     this.keyboard.fail();
     this.routes.close();
@@ -223,12 +220,7 @@ class InteractiveAgy implements OperationAdapter {
     if (this.permission?.reply) {
       this.observe({ kind: "withdrawn", id: this.permission.reply.id });
     }
-    for (const id of this.recipients.keys()) {
-      this.observe({ kind: "lost", id });
-    }
-    this.recipients.clear();
     this.permission = undefined;
-    this.stop = undefined;
     if (this.address) {
       clearTimeout(this.address.deadline);
       this.problem(this.address.id, "uncertain");

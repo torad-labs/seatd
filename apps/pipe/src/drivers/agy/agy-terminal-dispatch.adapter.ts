@@ -40,17 +40,7 @@ function dispatchTerminal(connection: TerminalOwner, command: Command): Dispatch
 function control(connection: TerminalOwner, command: Command): Dispatch {
   const { id } = command;
   if (command.kind === "interrupt") {
-    if (command.target !== undefined && !connection.hasRecipient(command.target)) {
-      return "expired";
-    }
-    const omitted: string[] = [];
-    if (command.shouldCancelQueued === true) {
-      omitted.push("cancel_queued");
-    }
-    if (command.shouldCancelLoopWakeups === true) {
-      omitted.push("cancel_loop_wakeups");
-    }
-    return connection.routes.interrupt(id, connection.currentOwner(), omitted);
+    return interrupt(connection, command);
   }
   if (command.kind === "boundary") {
     return limits[command.intent];
@@ -70,6 +60,37 @@ function control(connection: TerminalOwner, command: Command): Dispatch {
     return connection.keyboard.control(command);
   }
   return "no_transport";
+}
+function interrupt(
+  connection: TerminalOwner,
+  command: Extract<Command, { kind: "interrupt" }>,
+): "no_transport" | "transferring" {
+  const { id } = command;
+  // AGY's cancel key acts on the foreground. Never widen an explicitly
+  // addressed UUID into an unscoped interrupt.
+  if (command.target !== undefined) {
+    return "no_transport";
+  }
+  const omitted: string[] = [];
+  if (command.shouldCancelQueued === true) {
+    omitted.push("cancel_queued");
+  }
+  if (command.shouldCancelLoopWakeups === true) {
+    omitted.push("cancel_loop_wakeups");
+  }
+  const root = connection.currentOwner();
+  if (connection.routes.interrupt(id, root, omitted) === "transferring") {
+    return "transferring";
+  }
+  const live = connection.keyboard.view();
+  // Only the native "esc to cancel" surface has a foreground cancel key.
+  if (root === undefined || root === "" || !live || live.draft || live.isIdle || live.rows.length > 0) {
+    return "no_transport";
+  }
+  connection.put(connection.keyboard.ui.keys.cancel);
+  connection.routes.stopReplies.set(id, { root, omitted, step: undefined });
+  connection.observe({ kind: "terminationSent", id });
+  return "transferring";
 }
 function begin(
   connection: TerminalOwner,
