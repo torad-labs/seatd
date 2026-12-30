@@ -279,6 +279,11 @@ test("an active root preserves multiline follow-up as one paste and waits for th
     const text = "First paragraph\n\n最後";
     expect(await bound.read(encodeDesktop(user(id, text, "next")))).toBe("transferring");
     expect(writes).toEqual([`\x1b[200~${text}\x1b[201~\r`]);
+    const switching = bound.read(change);
+    expect(writes).toHaveLength(1);
+    show(input("Gemini Helium"));
+    expect(await switching).toBe("requested");
+    expect(writes.at(-1)).toBe("/model");
     expect(wall.keyboard.pickup("First paragraph", 1)).toBe(false);
     expect(wall.keyboard.pickup(text, 2)).toBe(true);
     expect(wall.keyboard.pickup(text, 2)).toBe(false);

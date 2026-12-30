@@ -143,7 +143,11 @@ class InteractiveAgy implements OperationAdapter {
       if (this.isClosing) {
         return;
       }
-      if (this.address || this.keyboard.busy() || !pickerEditor(this.screen.frame(), this.keyboard.ui)) {
+      if (
+        this.address ||
+        this.keyboard.usesEditor() ||
+        !pickerEditor(this.screen.frame(), this.keyboard.ui)
+      ) {
         return this.keyboard.waitForChange();
       }
       return;

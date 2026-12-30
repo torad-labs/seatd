@@ -174,7 +174,7 @@ function requestModel(
 ): "unavailable" | "scope_mismatch" | "requested" {
   const { id } = command;
   const active = pickerEditor(frame, connection.keyboard.ui);
-  if (connection.isClosing || connection.address || connection.keyboard.busy() || !active) {
+  if (connection.isClosing || connection.address || connection.keyboard.usesEditor() || !active) {
     return "unavailable";
   }
   const { effort } = active;
