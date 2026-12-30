@@ -3,7 +3,7 @@ import { acceptedProfiles } from "../../check/check-profiles.policy.ts";
 import defaults from "./agy-terminal.json" with { type: "json" };
 
 type Fields = typeof defaults;
-type TerminalProfile = Pick<Fields, "keys" | "labels"> & {
+type TerminalProfile = Pick<Fields, "keys" | "labels" | "submitSpacingMs"> & {
   readonly patterns: { [K in keyof Fields["patterns"]]: RegExp };
 };
 const ESCAPE_SUFFIX = /^\[?[a-zA-Z]$/u;
@@ -33,6 +33,7 @@ function safeKey(name: string, key: string): boolean {
 function compile(configuration: Fields): TerminalProfile {
   const p = configuration.patterns;
   return {
+    submitSpacingMs: configuration.submitSpacingMs,
     labels: configuration.labels,
     keys: configuration.keys,
     patterns: {
@@ -70,6 +71,13 @@ function patchSection(
     }
   }
 }
+const MAX_TIMER_MS = 2_147_483_647;
+function spacing(value: unknown): number {
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0 || value > MAX_TIMER_MS) {
+    throw new Error("Invalid keyboard interval");
+  }
+  return value;
+}
 function patch(configuration: Fields, fields: unknown, warn: (message: string) => void): void {
   if (fields === undefined) {
     return;
@@ -78,7 +86,9 @@ function patch(configuration: Fields, fields: unknown, warn: (message: string) =
     throw new Error("Invalid terminal profile");
   }
   for (const [section, values] of Object.entries(fields)) {
-    if (section === "keys" || section === "labels" || section === "patterns") {
+    if (section === "submitSpacingMs") {
+      configuration.submitSpacingMs = spacing(values);
+    } else if (section === "keys" || section === "labels" || section === "patterns") {
       patchSection(configuration[section], values, section === "keys", warn);
     } else {
       warn("Unknown terminal section");

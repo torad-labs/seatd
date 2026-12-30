@@ -1,4 +1,5 @@
 {
+  "submitSpacingMs": 301,
   "harness": "antigravity",
   "profileNames": ["claude"],
   "labels": {

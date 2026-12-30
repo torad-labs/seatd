@@ -74,8 +74,8 @@ function receipt(io: TerminalKeyboard, text: string, step: number): boolean {
   const group = ids.slice(0, count);
   io.observe({ kind: "inputReceipt", id: required(group[0]), step, members: group });
   for (const [ordinal, id] of group.entries()) {
-    if (io.peerAddress === id) {
-      io.peerAddress = undefined;
+    if (io.foldedAddress === id) {
+      io.foldedAddress = undefined;
     }
     io.refs.delete(id);
     io.witnessed.delete(id);

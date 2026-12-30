@@ -442,6 +442,12 @@ the local selector and its expected native help line together, use this override
 }]
 ```
 
+The same terminal object accepts `submitSpacingMs` (default 301). This is the
+minimum interval between nonempty submissions. It applies to root, queued and
+multiline input. The keyboard guard does not set a deadline for a turn or approval.
+When the editor folds a multiline submission, only the entire native input can
+confirm receipt. A partial preview never authorizes an edit or group operation.
+
 These example strings must match the installed owner. Enter is sent only when
 the corresponding local completion is visible. The remaining fields inherit
 their defaults. Keep capture groups in the order shown in the profile when

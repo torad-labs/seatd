@@ -2,12 +2,12 @@ import type { PromptReview } from "../../stream/operation.types.ts";
 import { required } from "../../stream/operation-value.policy.ts";
 import { digest, type View } from "./agy-editor.policy.ts";
 import type { Input, TerminalKeyboard, Write } from "./agy-terminal-keyboard.types.ts";
-import { acceptable, safePaste } from "./agy-terminal-text.policy.ts";
+import { requiresFullReceipt, safePaste } from "./agy-terminal-text.policy.ts";
 
 // PromptModel.Update, installed 1.6.5 at byte 262935010, ignores nonempty
 // submits within 300 ms of a previous submit. This is keyboard flow control.
 // It never determines membership, steerability, cancellation or pickup.
-const ENTER_GUARD_MS = 301;
+
 function sendInput(
   io: TerminalKeyboard,
   command: Input,
@@ -16,13 +16,7 @@ function sendInput(
 ): "scope_mismatch" | "transferring" {
   const { id } = command;
   const text = command.parts.join("");
-  let selectedIsSafe: boolean;
-  if (command.origin) {
-    selectedIsSafe = safePaste(text);
-  } else {
-    selectedIsSafe = acceptable(text);
-  }
-  if (!selectedIsSafe || (command.kind === "defer" && command.priority !== "next")) {
+  if (!safePaste(text) || (command.kind === "defer" && command.priority !== "next")) {
     return "scope_mismatch";
   }
   if (io.refs.has(id)) {
@@ -58,7 +52,7 @@ function sendInput(
       io.observe({ kind: "unavailable", id, isInput: true, reason: verdict });
       return;
     }
-    w.type = (): void => typeInput(io, w, text, Boolean(command.origin));
+    w.type = (): void => typeInput(io, w, text, requiresFullReceipt(command));
     io.redraw();
   };
   if (review === undefined) {
@@ -73,10 +67,10 @@ function sendInput(
   }
   return "transferring";
 }
-function typeInput(io: TerminalKeyboard, w: Write, text: string, isPeer: boolean): void {
+function typeInput(io: TerminalKeyboard, w: Write, text: string, isFolded: boolean): void {
   const { id } = w;
-  if (isPeer) {
-    // Desktop's peer envelope is multiline. The editor folds such
+  if (isFolded) {
+    // Desktop can send several paragraphs or a peer envelope. AGY folds these
     // drafts. Use a single bracketed paste and correlate the next
     // physical input with its entire original digest, never a preview.
     if (!readyForEnter(io, w)) {
@@ -84,7 +78,7 @@ function typeInput(io: TerminalKeyboard, w: Write, text: string, isPeer: boolean
     }
     w.type = undefined;
     w.stage = "enter";
-    io.peerAddress = id;
+    io.foldedAddress = id;
     io.refs.set(id, w.fingerprint);
     io.lastEnter = io.clock();
     let selectedEnter: string;
@@ -101,7 +95,7 @@ function typeInput(io: TerminalKeyboard, w: Write, text: string, isPeer: boolean
   io.put(`\x1b[200~${text}\x1b[201~`);
 }
 function enterDelay(io: TerminalKeyboard): number {
-  return Math.ceil(io.lastEnter + ENTER_GUARD_MS - io.clock());
+  return Math.ceil(io.lastEnter + io.ui.submitSpacingMs - io.clock());
 }
 function readyForEnter(io: TerminalKeyboard, w: Write): boolean {
   const gap = enterDelay(io);
