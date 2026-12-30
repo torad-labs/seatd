@@ -403,3 +403,72 @@ newline-terminated program lines, and `outcome` of `accepted`, `entered`, `appli
 `refused`. Refusal requires a reason and empty input. Read-only observation accepts facts alone.
 The host rejects malformed replies and reaps the process. A fact the catalog does not declare is
 dropped with an `unreadable` gap. See [the test executable](../apps/pipe/src/drivers/_stdio-peer.adapter.ts).
+
+### Desktop contracts and verification
+
+Claude Desktop is a supported seatd client. The [versioned Desktop and AGY catalog](desktop-agy-contract/README.md) includes the [request inventory](desktop-agy-contract/desktop.json), [mapping](desktop-agy-contract/operations.json), [offline evidence](desktop-agy-contract/offline.json) and instructions for reviewing the searchable pages in a checkout. Support for a client does not imply every backend supplies every Desktop operation.
+
+### Desktop operation binding
+
+The [managed launcher](../apps/pipe/src/acp/acp-process.adapter.ts) selects a single native
+interactive AGY process on eligible Linux Desktop launches. The existing Desktop command
+line needs no extra flag. The [owner check](../apps/pipe/src/adapters/host-files/agy-desktop-owner.adapter.ts)
+requires a supported permission mode, the screen library, a trusted working directory
+and an isolated profile or a private bubblewrap overlay. A named resume also needs its
+native transcript. Explicit wire modes, recordings, forks and launches without the
+necessary resources retain their own entry paths. A running session never changes
+transport to retry a command.
+
+The [terminal profile](../apps/pipe/src/drivers/agy/agy-terminal.json) defines the
+editor, pending rows, permission prompts, local model selector and keyboard gestures.
+Override individual fields in `harness-profiles.json` under the Claude profile’s
+`pipeHarnessMap.harnesses.antigravity.terminal`. The pipe reads the file on each
+new launch. Live prompts retain their original controls. For example, to change
+the local selector and its expected native help line together, use this override.
+
+```json
+[{
+  "provider": "claude",
+  "pipeHarnessMap": {
+    "harnesses": {
+      "antigravity": {
+        "terminal": {
+          "keys": { "picker": "/choose" },
+          "labels": { "help": "Pick one" }
+        }
+      }
+    }
+  }
+}]
+```
+
+These example strings must match the installed owner. Enter is sent only when
+the corresponding local completion is visible. The remaining fields inherit
+their defaults. Keep capture groups in the order shown in the profile when
+changing patterns. Unrecognized fields produce warnings. Invalid key sequences
+and malformed patterns leave the built-in profile in effect.
+
+The [binding](../apps/pipe/src/stream/operation-binding.service.ts) creates a private
+diagnostic SQLite journal per connection. The pipe reports its location on stderr.
+Rows record the order, time, direction, operation, opaque correlation and phase, with
+an allowlisted summary. Raw text, tool arguments, IDs and arbitrary errors stay out.
+A write records an attempt. The journal never drives routing, delivery or recovery.
+
+Desktop owns unsent messages. AGY owns its pending rows. For a group Send Now, Desktop
+addresses the first eligible ID even when the button is on another row. The adapter
+checks the owner’s pending rows and correlates the departing group with native input
+evidence. A single native step can cover distinct message IDs. A waiting notice by
+itself carries no message and supplies no pickup evidence. Cancel targets one message.
+A task Stop accepts the bare SDK form and the manager’s optional boolean `by_person`.
+It needs a scoped task or child address and independent evidence of termination.
+
+The explicit `seatd-pipe --agy --agy-wire=direct --agy-bin=/absolute/path/to/agy`
+route uses the print stream. A root PreInvocation hook has a 250 ms response window.
+It can carry one immediate message while open. It cannot promote work that was already
+written. The pipe does not reconstruct a batch from waiting notices or interrupt work
+to steer.
+
+Only a matching approval for the same inputs can authorize an operation. Native
+permission checks stay enabled. A missing route is reported separately from a
+decision by Desktop or AGY. After an ambiguous disconnect, never replay a command
+or infer completion from process exit.

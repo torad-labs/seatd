@@ -10,6 +10,7 @@ import { createCgroupMembership } from "@seatd/host/linux/cgroup-membership.adap
 import { createLinuxHostFacts } from "@seatd/host/linux/host-facts.adapter";
 import { openLinuxProcessEvents } from "@seatd/host/linux/process-events.adapter";
 import { createLinuxProcessFacts } from "@seatd/host/linux/process-facts.adapter";
+import { TerminalView } from "@seatd/host/linux/terminal-view.adapter";
 import type { PathLease } from "@seatd/host/path-lease.port";
 import { createProcessSignals } from "@seatd/host/posix/process-signals.adapter";
 import type { ProcessEvents } from "@seatd/host/process-events.port";
@@ -238,7 +239,15 @@ function hostWatchesSeeWrites(): boolean {
   return hostPlatformOf(process.platform) === "linux";
 }
 
+function NativeTerminal(options: ConstructorParameters<typeof TerminalView>[0]): TerminalView {
+  return new TerminalView(options);
+}
+function hasLinuxTerminal(): boolean {
+  return process.platform === "linux";
+}
+
 export {
+  hasLinuxTerminal,
   hostBootId,
   hostFolderLease,
   hostLinuxPid,
@@ -247,6 +256,7 @@ export {
   hostSignals,
   hostStartForm,
   hostWatchesSeeWrites,
+  NativeTerminal,
   pipeEscape,
   pipeHost,
   readProcStart,

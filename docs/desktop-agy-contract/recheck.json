@@ -1,0 +1,2400 @@
+{
+  "stage": "Completed",
+  "notes": [
+    {
+      "case": "Two messages",
+      "status": "owner matched",
+      "generation": "combined",
+      "elapsed_ms": 9776,
+      "steps": [
+        0,
+        1,
+        2
+      ],
+      "input_matches": 1,
+      "result_matches": true,
+      "matched_step_indices": 6,
+      "result_count": 1,
+      "callbacks": [
+        "choice"
+      ],
+      "answer_in_transcript": true,
+      "states": [
+        "running",
+        "idle"
+      ],
+      "lifecycle": [
+        "started"
+      ],
+      "terminal": "success",
+      "first_seq": 4,
+      "last_seq": 34,
+      "batch": {
+        "status": "owner matched",
+        "capability": false,
+        "distinct_ids": 2,
+        "caller_kept_C": true,
+        "late_C_at_owner": 0,
+        "clicked": true,
+        "eligible_count": 2,
+        "owner_A_count": 1,
+        "owner_B_count": 1,
+        "exact_order": true,
+        "refusals_by_eligible_id": [
+          null,
+          null
+        ],
+        "wire_order": [
+          "B",
+          "A"
+        ],
+        "interrupt_count": 0,
+        "ordered_caller_pickup": true,
+        "native_input_count": 2,
+        "one_original_terminal_only": true,
+        "matched_receipts": 2,
+        "hook_submissions": 2
+      },
+      "stop_causes": [
+        "natural"
+      ]
+    },
+    {
+      "case": "Equal independent IDs",
+      "status": "owner matched",
+      "generation": "combined",
+      "elapsed_ms": 9126,
+      "steps": [
+        6,
+        7,
+        8
+      ],
+      "input_matches": 1,
+      "result_matches": true,
+      "matched_step_indices": 6,
+      "result_count": 1,
+      "callbacks": [
+        "choice"
+      ],
+      "answer_in_transcript": true,
+      "states": [
+        "running",
+        "idle"
+      ],
+      "lifecycle": [
+        "started"
+      ],
+      "terminal": "success",
+      "first_seq": 35,
+      "last_seq": 65,
+      "batch": {
+        "status": "owner matched",
+        "capability": false,
+        "distinct_ids": 2,
+        "caller_kept_C": true,
+        "late_C_at_owner": 0,
+        "clicked": true,
+        "eligible_count": 2,
+        "owner_A_count": 2,
+        "owner_B_count": 0,
+        "exact_order": true,
+        "refusals_by_eligible_id": [
+          null,
+          null
+        ],
+        "wire_order": [
+          "B",
+          "A"
+        ],
+        "interrupt_count": 0,
+        "ordered_caller_pickup": true,
+        "native_input_count": 2,
+        "one_original_terminal_only": true,
+        "matched_receipts": 2,
+        "hook_submissions": 2
+      },
+      "stop_causes": [
+        "natural"
+      ]
+    },
+    {
+      "case": "Five held messages",
+      "status": "owner matched",
+      "generation": "combined",
+      "elapsed_ms": 7625,
+      "steps": [
+        12,
+        13,
+        14,
+        15,
+        16,
+        17
+      ],
+      "input_matches": 1,
+      "result_matches": true,
+      "matched_step_indices": 9,
+      "result_count": 1,
+      "callbacks": [
+        "choice"
+      ],
+      "answer_in_transcript": true,
+      "states": [
+        "running",
+        "idle"
+      ],
+      "lifecycle": [
+        "started"
+      ],
+      "terminal": "success",
+      "first_seq": 66,
+      "last_seq": 120,
+      "batch": {
+        "status": "owner matched",
+        "capability": false,
+        "distinct_ids": 5,
+        "caller_kept_C": true,
+        "late_C_at_owner": 0,
+        "clicked": true,
+        "eligible_count": 5,
+        "owner_A_count": 1,
+        "owner_B_count": 1,
+        "exact_order": true,
+        "refusals_by_eligible_id": [
+          null,
+          null,
+          null,
+          null,
+          null
+        ],
+        "wire_order": [
+          "B",
+          "D",
+          "E",
+          "F",
+          "A"
+        ],
+        "interrupt_count": 0,
+        "ordered_caller_pickup": true,
+        "native_input_count": 5,
+        "one_original_terminal_only": true,
+        "matched_receipts": 5,
+        "hook_submissions": 5
+      },
+      "stop_causes": [
+        "natural"
+      ]
+    },
+    {
+      "case": "Control matrix",
+      "status": "completed",
+      "count": 110,
+      "added_inputs": 0,
+      "scope": "Host-only controls stop at the binding. No host services or account changes. Synthetic target for unwitnessed tasks."
+    },
+    {
+      "case": "combined",
+      "status": "journal reconciled",
+      "frames": 176,
+      "attempts": 136,
+      "journal": 453,
+      "callbacks": 3,
+      "results": 3
+    },
+    {
+      "case": "Resume",
+      "status": "same owner ID, no replay on initialization"
+    },
+    {
+      "case": "Read isolated file then cancel question",
+      "status": "owner matched",
+      "generation": "reopened",
+      "elapsed_ms": 13143,
+      "steps": [
+        21
+      ],
+      "input_matches": 1,
+      "result_matches": true,
+      "matched_step_indices": 7,
+      "result_count": 1,
+      "callbacks": [
+        "reviewed",
+        "scoped read",
+        "reviewed",
+        "cancelled"
+      ],
+      "answer_in_transcript": false,
+      "states": [
+        "running",
+        "idle"
+      ],
+      "lifecycle": [
+        "started"
+      ],
+      "terminal": "success",
+      "first_seq": 4,
+      "last_seq": 34,
+      "read_confirmed": true,
+      "stop_causes": [
+        "natural"
+      ]
+    },
+    {
+      "case": "Question stop",
+      "status": "cooperative stop",
+      "generation": "reopened",
+      "elapsed_ms": 399,
+      "steps": [
+        28
+      ],
+      "input_matches": 1,
+      "result_matches": false,
+      "matched_step_indices": 1,
+      "result_count": 1,
+      "callbacks": [],
+      "answer_in_transcript": false,
+      "states": [
+        "running",
+        "idle"
+      ],
+      "lifecycle": [
+        "started"
+      ],
+      "terminal": "success",
+      "first_seq": 35,
+      "last_seq": 45,
+      "stop_causes": [
+        "custom_hook"
+      ],
+      "interrupt_requested": true,
+      "control_confirmed": true,
+      "followup_planner_steps": 0,
+      "answer_withdrawn": false,
+      "native_reason": "other or absent",
+      "interrupted": false,
+      "timing": "first user-visible event",
+      "cooperative": true
+    },
+    {
+      "case": "reopened",
+      "status": "journal reconciled",
+      "frames": 30,
+      "attempts": 9,
+      "journal": 48,
+      "callbacks": 4,
+      "results": 2
+    }
+  ],
+  "checks": {
+    "desktop/controls/out/add_directory": [
+      {
+        "status": "local rejection",
+        "reason": "Binding returned launch_only for this input. No native operation demonstrated.",
+        "generation": "combined",
+        "source": "seatd",
+        "cause": "launch_scope",
+        "ms": 5.49,
+        "sequence": 121,
+        "reply_count": 1,
+        "operation": "boundary",
+        "phase": "launch_only"
+      }
+    ],
+    "desktop/controls/out/apply_flag_settings": [
+      {
+        "status": "local rejection",
+        "reason": "Binding returned launch_only for this input. No native operation demonstrated.",
+        "generation": "combined",
+        "source": "seatd",
+        "cause": "launch_scope",
+        "ms": 6.53,
+        "sequence": 124,
+        "reply_count": 1,
+        "operation": "boundary",
+        "phase": "launch_only"
+      }
+    ],
+    "desktop/controls/out/ask_about_blocked_call": [
+      {
+        "status": "local rejection",
+        "reason": "Binding returned unverified for this input. No native operation demonstrated.",
+        "generation": "combined",
+        "source": "seatd",
+        "cause": "translation_gap",
+        "ms": 5.56,
+        "sequence": 127,
+        "reply_count": 1,
+        "operation": "boundary",
+        "phase": "unverified"
+      }
+    ],
+    "desktop/controls/out/ask_remote_control": [
+      {
+        "status": "local rejection",
+        "reason": "Binding returned unverified for this input. No native operation demonstrated.",
+        "generation": "combined",
+        "source": "seatd",
+        "cause": "translation_gap",
+        "ms": 5.5,
+        "sequence": 130,
+        "reply_count": 1,
+        "operation": "boundary",
+        "phase": "unverified"
+      }
+    ],
+    "desktop/controls/out/ask_remote_control_permission": [
+      {
+        "status": "local rejection",
+        "reason": "Binding returned unverified for this input. No native operation demonstrated.",
+        "generation": "combined",
+        "source": "seatd",
+        "cause": "translation_gap",
+        "ms": 6.5,
+        "sequence": 133,
+        "reply_count": 1,
+        "operation": "boundary",
+        "phase": "unverified"
+      }
+    ],
+    "desktop/controls/out/background_tasks": [
+      {
+        "status": "local rejection",
+        "reason": "Binding returned unverified for this input. No native operation demonstrated.",
+        "generation": "combined",
+        "source": "seatd",
+        "cause": "translation_gap",
+        "ms": 6.88,
+        "sequence": 136,
+        "reply_count": 1,
+        "operation": "boundary",
+        "phase": "unverified"
+      }
+    ],
+    "desktop/controls/out/cancel_async_message": [
+      {
+        "status": "local rejection",
+        "reason": "Binding returned internal_only for this input. No native operation demonstrated.",
+        "generation": "combined",
+        "source": "seatd",
+        "cause": "transport_gap",
+        "ms": 7.3,
+        "sequence": 139,
+        "reply_count": 1,
+        "operation": "withdraw",
+        "phase": "internal_only"
+      }
+    ],
+    "desktop/controls/out/channel_enable": [
+      {
+        "status": "local rejection",
+        "reason": "Binding returned unverified for this input. No native operation demonstrated.",
+        "generation": "combined",
+        "source": "seatd",
+        "cause": "translation_gap",
+        "ms": 7.05,
+        "sequence": 142,
+        "reply_count": 1,
+        "operation": "boundary",
+        "phase": "unverified"
+      }
+    ],
+    "desktop/controls/out/check_network_request": [
+      {
+        "status": "local rejection",
+        "reason": "Binding returned unverified for this input. No native operation demonstrated.",
+        "generation": "combined",
+        "source": "seatd",
+        "cause": "translation_gap",
+        "ms": 5.85,
+        "sequence": 145,
+        "reply_count": 1,
+        "operation": "boundary",
+        "phase": "unverified"
+      }
+    ],
+    "desktop/controls/out/claim_session": [
+      {
+        "status": "local rejection",
+        "reason": "Binding returned scope_mismatch for this input. No native operation demonstrated.",
+        "generation": "combined",
+        "source": "seatd",
+        "cause": "scope",
+        "ms": 7.1,
+        "sequence": 148,
+        "reply_count": 1,
+        "operation": "boundary",
+        "phase": "scope_mismatch"
+      }
+    ],
+    "desktop/controls/out/claude_authenticate": [
+      {
+        "status": "local rejection",
+        "reason": "Binding returned host_only for this input. No native operation demonstrated.",
+        "generation": "combined",
+        "source": "seatd",
+        "cause": "host_route",
+        "ms": 8.47,
+        "sequence": 151,
+        "reply_count": 1,
+        "operation": "boundary",
+        "phase": "host_only"
+      }
+    ],
+    "desktop/controls/out/claude_oauth_callback": [
+      {
+        "status": "local rejection",
+        "reason": "Binding returned host_only for this input. No native operation demonstrated.",
+        "generation": "combined",
+        "source": "seatd",
+        "cause": "host_route",
+        "ms": 5.35,
+        "sequence": 154,
+        "reply_count": 1,
+        "operation": "boundary",
+        "phase": "host_only"
+      }
+    ],
+    "desktop/controls/out/claude_oauth_wait_for_completion": [
+      {
+        "status": "local rejection",
+        "reason": "Binding returned host_only for this input. No native operation demonstrated.",
+        "generation": "combined",
+        "source": "seatd",
+        "cause": "host_route",
+        "ms": 7.99,
+        "sequence": 157,
+        "reply_count": 1,
+        "operation": "boundary",
+        "phase": "host_only"
+      }
+    ],
+    "desktop/controls/out/decide_held_peer_message": [
+      {
+        "status": "local rejection",
+        "reason": "Binding returned unverified for this input. No native operation demonstrated.",
+        "generation": "combined",
+        "source": "seatd",
+        "cause": "translation_gap",
+        "ms": 7.67,
+        "sequence": 160,
+        "reply_count": 1,
+        "operation": "boundary",
+        "phase": "unverified"
+      }
+    ],
+    "desktop/controls/out/detach_browser_host": [
+      {
+        "status": "local rejection",
+        "reason": "Binding returned host_only for this input. No native operation demonstrated.",
+        "generation": "combined",
+        "source": "seatd",
+        "cause": "host_route",
+        "ms": 6.8,
+        "sequence": 163,
+        "reply_count": 1,
+        "operation": "boundary",
+        "phase": "host_only"
+      }
+    ],
+    "desktop/controls/out/detach_tool_host": [
+      {
+        "status": "local rejection",
+        "reason": "Binding returned unverified for this input. No native operation demonstrated.",
+        "generation": "combined",
+        "source": "seatd",
+        "cause": "translation_gap",
+        "ms": 6.58,
+        "sequence": 166,
+        "reply_count": 1,
+        "operation": "boundary",
+        "phase": "unverified"
+      }
+    ],
+    "desktop/controls/out/end_session": [
+      {
+        "status": "local boundary",
+        "reason": "Idle native stdin closed. One reply, process exit observed separately.",
+        "generation": "combined",
+        "ms": 7.72
+      },
+      {
+        "status": "local boundary",
+        "reason": "Idle native stdin closed. One reply, process exit observed separately.",
+        "generation": "reopened",
+        "ms": 6.43
+      }
+    ],
+    "desktop/controls/out/export_conversation": [
+      {
+        "status": "local rejection",
+        "reason": "Binding returned scope_mismatch for this input. No native operation demonstrated.",
+        "generation": "combined",
+        "source": "seatd",
+        "cause": "scope",
+        "ms": 4.93,
+        "sequence": 169,
+        "reply_count": 1,
+        "operation": "boundary",
+        "phase": "scope_mismatch"
+      }
+    ],
+    "desktop/controls/out/file_suggestions": [
+      {
+        "status": "local rejection",
+        "reason": "Binding returned unverified for this input. No native operation demonstrated.",
+        "generation": "combined",
+        "source": "seatd",
+        "cause": "translation_gap",
+        "ms": 5.41,
+        "sequence": 172,
+        "reply_count": 1,
+        "operation": "boundary",
+        "phase": "unverified"
+      }
+    ],
+    "desktop/controls/out/fork_conversation": [
+      {
+        "status": "local rejection",
+        "reason": "Binding returned internal_only for this input. No native operation demonstrated.",
+        "generation": "combined",
+        "source": "seatd",
+        "cause": "transport_gap",
+        "ms": 5.41,
+        "sequence": 175,
+        "reply_count": 1,
+        "operation": "boundary",
+        "phase": "internal_only"
+      }
+    ],
+    "desktop/controls/out/generate_session_title": [
+      {
+        "status": "local rejection",
+        "reason": "Binding returned unverified for this input. No native operation demonstrated.",
+        "generation": "combined",
+        "source": "seatd",
+        "cause": "translation_gap",
+        "ms": 5.34,
+        "sequence": 178,
+        "reply_count": 1,
+        "operation": "boundary",
+        "phase": "unverified"
+      }
+    ],
+    "desktop/controls/out/get_binary_version": [
+      {
+        "status": "native observed",
+        "reason": "Real binary version returned over the matched control.",
+        "generation": "combined",
+        "source": null,
+        "cause": null,
+        "ms": 84.91,
+        "sequence": 181,
+        "reply_count": 1,
+        "operation": "version",
+        "phase": "requested"
+      }
+    ],
+    "desktop/controls/out/get_chrome_browsers": [
+      {
+        "status": "local rejection",
+        "reason": "Binding returned host_only for this input. No native operation demonstrated.",
+        "generation": "combined",
+        "source": "seatd",
+        "cause": "host_route",
+        "ms": 8.25,
+        "sequence": 184,
+        "reply_count": 1,
+        "operation": "boundary",
+        "phase": "host_only"
+      }
+    ],
+    "desktop/controls/out/get_chrome_dialog": [
+      {
+        "status": "local rejection",
+        "reason": "Binding returned host_only for this input. No native operation demonstrated.",
+        "generation": "combined",
+        "source": "seatd",
+        "cause": "host_route",
+        "ms": 5.49,
+        "sequence": 187,
+        "reply_count": 1,
+        "operation": "boundary",
+        "phase": "host_only"
+      }
+    ],
+    "desktop/controls/out/get_context_usage": [
+      {
+        "status": "owner matched",
+        "reason": "Last planner input, not context capacity.",
+        "generation": "combined",
+        "source": null,
+        "cause": null,
+        "ms": 6.83,
+        "sequence": 190,
+        "reply_count": 1,
+        "operation": "context",
+        "phase": "requested"
+      }
+    ],
+    "desktop/controls/out/get_hooks_listing": [
+      {
+        "status": "local boundary",
+        "reason": "Launch hook registration. Check actual callbacks separately.",
+        "generation": "combined",
+        "source": null,
+        "cause": null,
+        "ms": 4.99,
+        "sequence": 193,
+        "reply_count": 1,
+        "operation": "hooks",
+        "phase": "local"
+      }
+    ],
+    "desktop/controls/out/get_memory_dialog": [
+      {
+        "status": "local rejection",
+        "reason": "Binding returned host_only for this input. No native operation demonstrated.",
+        "generation": "combined",
+        "source": "seatd",
+        "cause": "host_route",
+        "ms": 5.93,
+        "sequence": 196,
+        "reply_count": 1,
+        "operation": "boundary",
+        "phase": "host_only"
+      }
+    ],
+    "desktop/controls/out/get_plan": [
+      {
+        "status": "local rejection",
+        "reason": "Binding returned unverified for this input. No native operation demonstrated.",
+        "generation": "combined",
+        "source": "seatd",
+        "cause": "translation_gap",
+        "ms": 5.29,
+        "sequence": 199,
+        "reply_count": 1,
+        "operation": "boundary",
+        "phase": "unverified"
+      }
+    ],
+    "desktop/controls/out/get_sandbox_dialog": [
+      {
+        "status": "local rejection",
+        "reason": "Binding returned host_only for this input. No native operation demonstrated.",
+        "generation": "combined",
+        "source": "seatd",
+        "cause": "host_route",
+        "ms": 5.27,
+        "sequence": 202,
+        "reply_count": 1,
+        "operation": "boundary",
+        "phase": "host_only"
+      }
+    ],
+    "desktop/controls/out/get_settings": [
+      {
+        "status": "owner matched",
+        "reason": "Last planner model. Effort and policy unconfirmed.",
+        "generation": "combined",
+        "source": null,
+        "cause": null,
+        "ms": 6.04,
+        "sequence": 205,
+        "reply_count": 1,
+        "operation": "settings",
+        "phase": "requested"
+      }
+    ],
+    "desktop/controls/out/get_skills_dialog": [
+      {
+        "status": "local rejection",
+        "reason": "Binding returned separate_interface for this input. No native operation demonstrated.",
+        "generation": "combined",
+        "source": "seatd",
+        "cause": "transport_gap",
+        "ms": 5.8,
+        "sequence": 208,
+        "reply_count": 1,
+        "operation": "boundary",
+        "phase": "separate_interface"
+      }
+    ],
+    "desktop/controls/out/get_spend_tags": [
+      {
+        "status": "local rejection",
+        "reason": "Binding returned unverified for this input. No native operation demonstrated.",
+        "generation": "combined",
+        "source": "seatd",
+        "cause": "translation_gap",
+        "ms": 5.48,
+        "sequence": 211,
+        "reply_count": 1,
+        "operation": "boundary",
+        "phase": "unverified"
+      }
+    ],
+    "desktop/controls/out/get_status": [
+      {
+        "status": "local boundary",
+        "reason": "Current child handle was open.",
+        "generation": "combined",
+        "source": null,
+        "cause": null,
+        "ms": 4.29,
+        "sequence": 214,
+        "reply_count": 1,
+        "operation": "status",
+        "phase": "local"
+      }
+    ],
+    "desktop/controls/out/get_task_output": [
+      {
+        "status": "target unavailable",
+        "reason": "No matching active task or owner evidence. No fallback or replay.",
+        "generation": "combined",
+        "source": "seatd",
+        "cause": "missing_evidence",
+        "ms": 6.11,
+        "sequence": 217,
+        "reply_count": 1,
+        "operation": "taskOutput",
+        "phase": "requested"
+      }
+    ],
+    "desktop/controls/out/get_usage": [
+      {
+        "status": "owner matched",
+        "reason": "Per-model sums equal completed planner steps. No prices inferred.",
+        "generation": "combined",
+        "source": null,
+        "cause": null,
+        "ms": 5.27,
+        "sequence": 220,
+        "reply_count": 1,
+        "operation": "usage",
+        "phase": "requested"
+      }
+    ],
+    "desktop/controls/out/get_workspace_diff": [
+      {
+        "status": "local rejection",
+        "reason": "Binding returned unverified for this input. No native operation demonstrated.",
+        "generation": "combined",
+        "source": "seatd",
+        "cause": "translation_gap",
+        "ms": 5.36,
+        "sequence": 223,
+        "reply_count": 1,
+        "operation": "boundary",
+        "phase": "unverified"
+      }
+    ],
+    "desktop/controls/out/host_sleep_notice": [
+      {
+        "status": "local rejection",
+        "reason": "Binding returned host_only for this input. No native operation demonstrated.",
+        "generation": "combined",
+        "source": "seatd",
+        "cause": "host_route",
+        "ms": 5.5,
+        "sequence": 226,
+        "reply_count": 1,
+        "operation": "boundary",
+        "phase": "host_only"
+      }
+    ],
+    "desktop/controls/out/initialize": [
+      {
+        "status": "native observed",
+        "reason": "One owner init, ready observation and matching reply ID.",
+        "generation": "combined",
+        "resumed": false,
+        "registered_review": false,
+        "ms": 1481.36,
+        "update": false
+      },
+      {
+        "status": "native observed",
+        "reason": "One owner init, ready observation and matching reply ID.",
+        "generation": "reopened",
+        "resumed": true,
+        "registered_review": true,
+        "ms": 1162.3,
+        "update": false
+      }
+    ],
+    "desktop/controls/out/interrupt": [
+      {
+        "status": "local rejection",
+        "reason": "Binding returned no_transport for this input. No native operation demonstrated.",
+        "generation": "combined",
+        "source": "seatd",
+        "cause": "transport_gap",
+        "ms": 6.29,
+        "sequence": 229,
+        "reply_count": 1,
+        "operation": "promoteByInterrupt",
+        "phase": "no_transport"
+      },
+      {
+        "status": "native observed",
+        "reason": "Scoped stop at first user-visible event. No process-wide signal.",
+        "generation": "reopened",
+        "requested": true,
+        "interrupted": false,
+        "cooperative": true
+      }
+    ],
+    "desktop/controls/out/launch_fork": [
+      {
+        "status": "local rejection",
+        "reason": "Binding returned unverified for this input. No native operation demonstrated.",
+        "generation": "combined",
+        "source": "seatd",
+        "cause": "translation_gap",
+        "ms": 5.32,
+        "sequence": 232,
+        "reply_count": 1,
+        "operation": "boundary",
+        "phase": "unverified"
+      }
+    ],
+    "desktop/controls/out/list_directory": [
+      {
+        "status": "local rejection",
+        "reason": "Binding returned unverified for this input. No native operation demonstrated.",
+        "generation": "combined",
+        "source": "seatd",
+        "cause": "translation_gap",
+        "ms": 6.08,
+        "sequence": 235,
+        "reply_count": 1,
+        "operation": "boundary",
+        "phase": "unverified"
+      }
+    ],
+    "desktop/controls/out/list_permission_rules": [
+      {
+        "status": "local rejection",
+        "reason": "Binding returned separate_interface for this input. No native operation demonstrated.",
+        "generation": "combined",
+        "source": "seatd",
+        "cause": "transport_gap",
+        "ms": 5.3,
+        "sequence": 238,
+        "reply_count": 1,
+        "operation": "boundary",
+        "phase": "separate_interface"
+      }
+    ],
+    "desktop/controls/out/mcp_app_servers": [
+      {
+        "status": "local rejection",
+        "reason": "Binding returned unverified for this input. No native operation demonstrated.",
+        "generation": "combined",
+        "source": "seatd",
+        "cause": "translation_gap",
+        "ms": 5.3,
+        "sequence": 241,
+        "reply_count": 1,
+        "operation": "boundary",
+        "phase": "unverified"
+      }
+    ],
+    "desktop/controls/out/mcp_authenticate": [
+      {
+        "status": "local rejection",
+        "reason": "Binding returned host_only for this input. No native operation demonstrated.",
+        "generation": "combined",
+        "source": "seatd",
+        "cause": "host_route",
+        "ms": 5.47,
+        "sequence": 244,
+        "reply_count": 1,
+        "operation": "boundary",
+        "phase": "host_only"
+      }
+    ],
+    "desktop/controls/out/mcp_call": [
+      {
+        "status": "local rejection",
+        "reason": "Binding returned unverified for this input. No native operation demonstrated.",
+        "generation": "combined",
+        "source": "seatd",
+        "cause": "translation_gap",
+        "ms": 5.29,
+        "sequence": 247,
+        "reply_count": 1,
+        "operation": "boundary",
+        "phase": "unverified"
+      }
+    ],
+    "desktop/controls/out/mcp_clear_auth": [
+      {
+        "status": "local rejection",
+        "reason": "Binding returned host_only for this input. No native operation demonstrated.",
+        "generation": "combined",
+        "source": "seatd",
+        "cause": "host_route",
+        "ms": 5.26,
+        "sequence": 250,
+        "reply_count": 1,
+        "operation": "boundary",
+        "phase": "host_only"
+      }
+    ],
+    "desktop/controls/out/mcp_message": [
+      {
+        "status": "local rejection",
+        "reason": "Binding returned no_transport for this input. No native operation demonstrated.",
+        "generation": "combined",
+        "source": "seatd",
+        "cause": "transport_gap",
+        "ms": 7.21,
+        "sequence": 253,
+        "reply_count": 1,
+        "operation": "boundary",
+        "phase": "no_transport"
+      }
+    ],
+    "desktop/controls/out/mcp_oauth_callback_url": [
+      {
+        "status": "local rejection",
+        "reason": "Binding returned host_only for this input. No native operation demonstrated.",
+        "generation": "combined",
+        "source": "seatd",
+        "cause": "host_route",
+        "ms": 5.29,
+        "sequence": 256,
+        "reply_count": 1,
+        "operation": "boundary",
+        "phase": "host_only"
+      }
+    ],
+    "desktop/controls/out/mcp_read_resource": [
+      {
+        "status": "local rejection",
+        "reason": "Binding returned unverified for this input. No native operation demonstrated.",
+        "generation": "combined",
+        "source": "seatd",
+        "cause": "translation_gap",
+        "ms": 5.36,
+        "sequence": 259,
+        "reply_count": 1,
+        "operation": "boundary",
+        "phase": "unverified"
+      }
+    ],
+    "desktop/controls/out/mcp_reconnect": [
+      {
+        "status": "local rejection",
+        "reason": "Binding returned unverified for this input. No native operation demonstrated.",
+        "generation": "combined",
+        "source": "seatd",
+        "cause": "translation_gap",
+        "ms": 6.13,
+        "sequence": 262,
+        "reply_count": 1,
+        "operation": "boundary",
+        "phase": "unverified"
+      }
+    ],
+    "desktop/controls/out/mcp_set_servers": [
+      {
+        "status": "target unavailable",
+        "reason": "No matching active task or owner evidence. No fallback or replay.",
+        "generation": "combined",
+        "source": "seatd",
+        "cause": "missing_evidence",
+        "ms": 5.74,
+        "sequence": 265,
+        "reply_count": 1,
+        "operation": "replaceTools",
+        "phase": "unavailable"
+      }
+    ],
+    "desktop/controls/out/mcp_status": [
+      {
+        "status": "local rejection",
+        "reason": "Binding returned separate_interface for this input. No native operation demonstrated.",
+        "generation": "combined",
+        "source": "seatd",
+        "cause": "transport_gap",
+        "ms": 5.72,
+        "sequence": 268,
+        "reply_count": 1,
+        "operation": "boundary",
+        "phase": "separate_interface"
+      }
+    ],
+    "desktop/controls/out/mcp_toggle": [
+      {
+        "status": "local rejection",
+        "reason": "Binding returned separate_interface for this input. No native operation demonstrated.",
+        "generation": "combined",
+        "source": "seatd",
+        "cause": "transport_gap",
+        "ms": 5.27,
+        "sequence": 271,
+        "reply_count": 1,
+        "operation": "boundary",
+        "phase": "separate_interface"
+      }
+    ],
+    "desktop/controls/out/message_rated": [
+      {
+        "status": "local rejection",
+        "reason": "Binding returned host_only for this input. No native operation demonstrated.",
+        "generation": "combined",
+        "source": "seatd",
+        "cause": "host_route",
+        "ms": 5.2,
+        "sequence": 274,
+        "reply_count": 1,
+        "operation": "boundary",
+        "phase": "host_only"
+      }
+    ],
+    "desktop/controls/out/notify_remote_control": [
+      {
+        "status": "local rejection",
+        "reason": "Binding returned unverified for this input. No native operation demonstrated.",
+        "generation": "combined",
+        "source": "seatd",
+        "cause": "translation_gap",
+        "ms": 5.61,
+        "sequence": 277,
+        "reply_count": 1,
+        "operation": "boundary",
+        "phase": "unverified"
+      }
+    ],
+    "desktop/controls/out/offer_browser_host": [
+      {
+        "status": "local rejection",
+        "reason": "Binding returned host_only for this input. No native operation demonstrated.",
+        "generation": "combined",
+        "source": "seatd",
+        "cause": "host_route",
+        "ms": 6.02,
+        "sequence": 280,
+        "reply_count": 1,
+        "operation": "boundary",
+        "phase": "host_only"
+      }
+    ],
+    "desktop/controls/out/prefetch_attachments": [
+      {
+        "status": "local rejection",
+        "reason": "Binding returned unverified for this input. No native operation demonstrated.",
+        "generation": "combined",
+        "source": "seatd",
+        "cause": "translation_gap",
+        "ms": 5.44,
+        "sequence": 283,
+        "reply_count": 1,
+        "operation": "boundary",
+        "phase": "unverified"
+      }
+    ],
+    "desktop/controls/out/prompt_draft_activity": [
+      {
+        "status": "local rejection",
+        "reason": "Binding returned host_only for this input. No native operation demonstrated.",
+        "generation": "combined",
+        "source": "seatd",
+        "cause": "host_route",
+        "ms": 6.07,
+        "sequence": 286,
+        "reply_count": 1,
+        "operation": "boundary",
+        "phase": "host_only"
+      }
+    ],
+    "desktop/controls/out/read_file": [
+      {
+        "status": "local rejection",
+        "reason": "Binding returned unverified for this input. No native operation demonstrated.",
+        "generation": "combined",
+        "source": "seatd",
+        "cause": "translation_gap",
+        "ms": 6.04,
+        "sequence": 289,
+        "reply_count": 1,
+        "operation": "boundary",
+        "phase": "unverified"
+      }
+    ],
+    "desktop/controls/out/reload_output_styles": [
+      {
+        "status": "local rejection",
+        "reason": "Binding returned host_only for this input. No native operation demonstrated.",
+        "generation": "combined",
+        "source": "seatd",
+        "cause": "host_route",
+        "ms": 5.57,
+        "sequence": 292,
+        "reply_count": 1,
+        "operation": "boundary",
+        "phase": "host_only"
+      }
+    ],
+    "desktop/controls/out/reload_plugins": [
+      {
+        "status": "local rejection",
+        "reason": "Binding returned unverified for this input. No native operation demonstrated.",
+        "generation": "combined",
+        "source": "seatd",
+        "cause": "translation_gap",
+        "ms": 5.33,
+        "sequence": 295,
+        "reply_count": 1,
+        "operation": "boundary",
+        "phase": "unverified"
+      }
+    ],
+    "desktop/controls/out/reload_skills": [
+      {
+        "status": "local rejection",
+        "reason": "Binding returned unverified for this input. No native operation demonstrated.",
+        "generation": "combined",
+        "source": "seatd",
+        "cause": "translation_gap",
+        "ms": 6.24,
+        "sequence": 298,
+        "reply_count": 1,
+        "operation": "boundary",
+        "phase": "unverified"
+      }
+    ],
+    "desktop/controls/out/remote_control": [
+      {
+        "status": "local rejection",
+        "reason": "Binding returned unverified for this input. No native operation demonstrated.",
+        "generation": "combined",
+        "source": "seatd",
+        "cause": "translation_gap",
+        "ms": 6.08,
+        "sequence": 301,
+        "reply_count": 1,
+        "operation": "boundary",
+        "phase": "unverified"
+      }
+    ],
+    "desktop/controls/out/remote_tools_announce": [
+      {
+        "status": "local rejection",
+        "reason": "Binding returned unverified for this input. No native operation demonstrated.",
+        "generation": "combined",
+        "source": "seatd",
+        "cause": "translation_gap",
+        "ms": 5.65,
+        "sequence": 304,
+        "reply_count": 1,
+        "operation": "boundary",
+        "phase": "unverified"
+      }
+    ],
+    "desktop/controls/out/rename_session": [
+      {
+        "status": "local rejection",
+        "reason": "Binding returned internal_only for this input. No native operation demonstrated.",
+        "generation": "combined",
+        "source": "seatd",
+        "cause": "transport_gap",
+        "ms": 5.81,
+        "sequence": 307,
+        "reply_count": 1,
+        "operation": "boundary",
+        "phase": "internal_only"
+      }
+    ],
+    "desktop/controls/out/report_under_notice": [
+      {
+        "status": "local rejection",
+        "reason": "Binding returned host_only for this input. No native operation demonstrated.",
+        "generation": "combined",
+        "source": "seatd",
+        "cause": "host_route",
+        "ms": 5.93,
+        "sequence": 310,
+        "reply_count": 1,
+        "operation": "boundary",
+        "phase": "host_only"
+      }
+    ],
+    "desktop/controls/out/rewind_conversation": [
+      {
+        "status": "local rejection",
+        "reason": "Binding returned internal_only for this input. No native operation demonstrated.",
+        "generation": "combined",
+        "source": "seatd",
+        "cause": "transport_gap",
+        "ms": 5.32,
+        "sequence": 313,
+        "reply_count": 1,
+        "operation": "boundary",
+        "phase": "internal_only"
+      }
+    ],
+    "desktop/controls/out/rewind_files": [
+      {
+        "status": "local rejection",
+        "reason": "Binding returned unverified for this input. No native operation demonstrated.",
+        "generation": "combined",
+        "source": "seatd",
+        "cause": "translation_gap",
+        "ms": 5.05,
+        "sequence": 316,
+        "reply_count": 1,
+        "operation": "boundary",
+        "phase": "unverified"
+      }
+    ],
+    "desktop/controls/out/sandbox_host_command": [
+      {
+        "status": "local rejection",
+        "reason": "Binding returned unverified for this input. No native operation demonstrated.",
+        "generation": "combined",
+        "source": "seatd",
+        "cause": "translation_gap",
+        "ms": 5.87,
+        "sequence": 319,
+        "reply_count": 1,
+        "operation": "boundary",
+        "phase": "unverified"
+      }
+    ],
+    "desktop/controls/out/seed_read_state": [
+      {
+        "status": "local rejection",
+        "reason": "Binding returned unverified for this input. No native operation demonstrated.",
+        "generation": "combined",
+        "source": "seatd",
+        "cause": "translation_gap",
+        "ms": 5.32,
+        "sequence": 322,
+        "reply_count": 1,
+        "operation": "boundary",
+        "phase": "unverified"
+      }
+    ],
+    "desktop/controls/out/select_chrome_browser": [
+      {
+        "status": "local rejection",
+        "reason": "Binding returned host_only for this input. No native operation demonstrated.",
+        "generation": "combined",
+        "source": "seatd",
+        "cause": "host_route",
+        "ms": 5.24,
+        "sequence": 325,
+        "reply_count": 1,
+        "operation": "boundary",
+        "phase": "host_only"
+      }
+    ],
+    "desktop/controls/out/send_task_message": [
+      {
+        "status": "local rejection",
+        "reason": "Binding returned internal_only for this input. No native operation demonstrated.",
+        "generation": "combined",
+        "source": "seatd",
+        "cause": "transport_gap",
+        "ms": 5.14,
+        "sequence": 328,
+        "reply_count": 1,
+        "operation": "boundary",
+        "phase": "internal_only"
+      }
+    ],
+    "desktop/controls/out/set_account_disabled_plugins": [
+      {
+        "status": "local rejection",
+        "reason": "Binding returned host_only for this input. No native operation demonstrated.",
+        "generation": "combined",
+        "source": "seatd",
+        "cause": "host_route",
+        "ms": 5.3,
+        "sequence": 331,
+        "reply_count": 1,
+        "operation": "boundary",
+        "phase": "host_only"
+      }
+    ],
+    "desktop/controls/out/set_chrome_browser_hints": [
+      {
+        "status": "local rejection",
+        "reason": "Binding returned host_only for this input. No native operation demonstrated.",
+        "generation": "combined",
+        "source": "seatd",
+        "cause": "host_route",
+        "ms": 5.12,
+        "sequence": 334,
+        "reply_count": 1,
+        "operation": "boundary",
+        "phase": "host_only"
+      }
+    ],
+    "desktop/controls/out/set_cwd": [
+      {
+        "status": "local rejection",
+        "reason": "Binding returned launch_only for this input. No native operation demonstrated.",
+        "generation": "combined",
+        "source": "seatd",
+        "cause": "launch_scope",
+        "ms": 5.19,
+        "sequence": 337,
+        "reply_count": 1,
+        "operation": "boundary",
+        "phase": "launch_only"
+      }
+    ],
+    "desktop/controls/out/set_hook_idle": [
+      {
+        "status": "local rejection",
+        "reason": "Binding returned unverified for this input. No native operation demonstrated.",
+        "generation": "combined",
+        "source": "seatd",
+        "cause": "translation_gap",
+        "ms": 5.32,
+        "sequence": 340,
+        "reply_count": 1,
+        "operation": "boundary",
+        "phase": "unverified"
+      }
+    ],
+    "desktop/controls/out/set_host_prompt_open": [
+      {
+        "status": "local rejection",
+        "reason": "Binding returned host_only for this input. No native operation demonstrated.",
+        "generation": "combined",
+        "source": "seatd",
+        "cause": "host_route",
+        "ms": 5.91,
+        "sequence": 343,
+        "reply_count": 1,
+        "operation": "boundary",
+        "phase": "host_only"
+      }
+    ],
+    "desktop/controls/out/set_max_thinking_tokens": [
+      {
+        "status": "local rejection",
+        "reason": "Binding returned unverified for this input. No native operation demonstrated.",
+        "generation": "combined",
+        "source": "seatd",
+        "cause": "translation_gap",
+        "ms": 5.0,
+        "sequence": 346,
+        "reply_count": 1,
+        "operation": "boundary",
+        "phase": "unverified"
+      }
+    ],
+    "desktop/controls/out/set_mcp_permission_mode_override": [
+      {
+        "status": "local rejection",
+        "reason": "Binding returned unverified for this input. No native operation demonstrated.",
+        "generation": "combined",
+        "source": "seatd",
+        "cause": "translation_gap",
+        "ms": 4.89,
+        "sequence": 349,
+        "reply_count": 1,
+        "operation": "boundary",
+        "phase": "unverified"
+      }
+    ],
+    "desktop/controls/out/set_message_waiting": [
+      {
+        "status": "local boundary",
+        "reason": "Notice acknowledged. No input accepted or queued.",
+        "generation": "combined",
+        "source": null,
+        "cause": null,
+        "ms": 3.66,
+        "sequence": 352,
+        "reply_count": 1,
+        "operation": "waiting",
+        "phase": "local"
+      }
+    ],
+    "desktop/controls/out/set_model": [
+      {
+        "status": "local rejection",
+        "reason": "Binding returned launch_only for this input. No native operation demonstrated.",
+        "generation": "combined",
+        "source": "seatd",
+        "cause": "launch_scope",
+        "ms": 5.49,
+        "sequence": 355,
+        "reply_count": 1,
+        "operation": "selectModel",
+        "phase": "launch_only"
+      }
+    ],
+    "desktop/controls/out/set_peer_delivery": [
+      {
+        "status": "local rejection",
+        "reason": "Binding returned unverified for this input. No native operation demonstrated.",
+        "generation": "combined",
+        "source": "seatd",
+        "cause": "translation_gap",
+        "ms": 5.15,
+        "sequence": 358,
+        "reply_count": 1,
+        "operation": "boundary",
+        "phase": "unverified"
+      }
+    ],
+    "desktop/controls/out/set_permission_mode": [
+      {
+        "status": "local rejection",
+        "reason": "Binding returned launch_only for this input. No native operation demonstrated.",
+        "generation": "combined",
+        "source": "seatd",
+        "cause": "launch_scope",
+        "ms": 5.99,
+        "sequence": 361,
+        "reply_count": 1,
+        "operation": "boundary",
+        "phase": "launch_only"
+      }
+    ],
+    "desktop/controls/out/set_prompt_suggestions_paused": [
+      {
+        "status": "local rejection",
+        "reason": "Binding returned host_only for this input. No native operation demonstrated.",
+        "generation": "combined",
+        "source": "seatd",
+        "cause": "host_route",
+        "ms": 6.06,
+        "sequence": 364,
+        "reply_count": 1,
+        "operation": "boundary",
+        "phase": "host_only"
+      }
+    ],
+    "desktop/controls/out/set_spend_tags": [
+      {
+        "status": "local rejection",
+        "reason": "Binding returned unverified for this input. No native operation demonstrated.",
+        "generation": "combined",
+        "source": "seatd",
+        "cause": "translation_gap",
+        "ms": 6.03,
+        "sequence": 367,
+        "reply_count": 1,
+        "operation": "boundary",
+        "phase": "unverified"
+      }
+    ],
+    "desktop/controls/out/set_task_model": [
+      {
+        "status": "local rejection",
+        "reason": "Binding returned unverified for this input. No native operation demonstrated.",
+        "generation": "combined",
+        "source": "seatd",
+        "cause": "translation_gap",
+        "ms": 10.06,
+        "sequence": 370,
+        "reply_count": 1,
+        "operation": "boundary",
+        "phase": "unverified"
+      }
+    ],
+    "desktop/controls/out/side_question": [
+      {
+        "status": "local rejection",
+        "reason": "Binding returned internal_only for this input. No native operation demonstrated.",
+        "generation": "combined",
+        "source": "seatd",
+        "cause": "transport_gap",
+        "ms": 5.45,
+        "sequence": 373,
+        "reply_count": 1,
+        "operation": "boundary",
+        "phase": "internal_only"
+      }
+    ],
+    "desktop/controls/out/start_shell_task": [
+      {
+        "status": "local rejection",
+        "reason": "Binding returned unverified for this input. No native operation demonstrated.",
+        "generation": "combined",
+        "source": "seatd",
+        "cause": "translation_gap",
+        "ms": 5.74,
+        "sequence": 376,
+        "reply_count": 1,
+        "operation": "boundary",
+        "phase": "unverified"
+      }
+    ],
+    "desktop/controls/out/stop_task": [
+      {
+        "status": "target unavailable",
+        "reason": "No matching active task or owner evidence. No fallback or replay.",
+        "generation": "combined",
+        "source": "seatd",
+        "cause": "missing_evidence",
+        "ms": 6.53,
+        "sequence": 379,
+        "reply_count": 1,
+        "operation": "stopTask",
+        "phase": "requested"
+      }
+    ],
+    "desktop/controls/out/submit_feedback": [
+      {
+        "status": "local rejection",
+        "reason": "Binding returned host_only for this input. No native operation demonstrated.",
+        "generation": "combined",
+        "source": "seatd",
+        "cause": "host_route",
+        "ms": 5.38,
+        "sequence": 382,
+        "reply_count": 1,
+        "operation": "boundary",
+        "phase": "host_only"
+      }
+    ],
+    "desktop/controls/out/submit_survey_feedback": [
+      {
+        "status": "local rejection",
+        "reason": "Binding returned host_only for this input. No native operation demonstrated.",
+        "generation": "combined",
+        "source": "seatd",
+        "cause": "host_route",
+        "ms": 5.64,
+        "sequence": 385,
+        "reply_count": 1,
+        "operation": "boundary",
+        "phase": "host_only"
+      }
+    ],
+    "desktop/controls/out/ui_attach": [
+      {
+        "status": "local rejection",
+        "reason": "Binding returned host_only for this input. No native operation demonstrated.",
+        "generation": "combined",
+        "source": "seatd",
+        "cause": "host_route",
+        "ms": 5.8,
+        "sequence": 388,
+        "reply_count": 1,
+        "operation": "boundary",
+        "phase": "host_only"
+      }
+    ],
+    "desktop/controls/out/ui_client_fault": [
+      {
+        "status": "local rejection",
+        "reason": "Binding returned host_only for this input. No native operation demonstrated.",
+        "generation": "combined",
+        "source": "seatd",
+        "cause": "host_route",
+        "ms": 6.18,
+        "sequence": 391,
+        "reply_count": 1,
+        "operation": "boundary",
+        "phase": "host_only"
+      }
+    ],
+    "desktop/controls/out/ui_client_module": [
+      {
+        "status": "local rejection",
+        "reason": "Binding returned host_only for this input. No native operation demonstrated.",
+        "generation": "combined",
+        "source": "seatd",
+        "cause": "host_route",
+        "ms": 7.31,
+        "sequence": 394,
+        "reply_count": 1,
+        "operation": "boundary",
+        "phase": "host_only"
+      }
+    ],
+    "desktop/controls/out/ui_client_press": [
+      {
+        "status": "local rejection",
+        "reason": "Binding returned host_only for this input. No native operation demonstrated.",
+        "generation": "combined",
+        "source": "seatd",
+        "cause": "host_route",
+        "ms": 5.85,
+        "sequence": 397,
+        "reply_count": 1,
+        "operation": "boundary",
+        "phase": "host_only"
+      }
+    ],
+    "desktop/controls/out/ui_close": [
+      {
+        "status": "local rejection",
+        "reason": "Binding returned host_only for this input. No native operation demonstrated.",
+        "generation": "combined",
+        "source": "seatd",
+        "cause": "host_route",
+        "ms": 6.93,
+        "sequence": 400,
+        "reply_count": 1,
+        "operation": "boundary",
+        "phase": "host_only"
+      }
+    ],
+    "desktop/controls/out/ui_detach": [
+      {
+        "status": "local rejection",
+        "reason": "Binding returned host_only for this input. No native operation demonstrated.",
+        "generation": "combined",
+        "source": "seatd",
+        "cause": "host_route",
+        "ms": 5.55,
+        "sequence": 403,
+        "reply_count": 1,
+        "operation": "boundary",
+        "phase": "host_only"
+      }
+    ],
+    "desktop/controls/out/ui_focus": [
+      {
+        "status": "local rejection",
+        "reason": "Binding returned host_only for this input. No native operation demonstrated.",
+        "generation": "combined",
+        "source": "seatd",
+        "cause": "host_route",
+        "ms": 6.23,
+        "sequence": 406,
+        "reply_count": 1,
+        "operation": "boundary",
+        "phase": "host_only"
+      }
+    ],
+    "desktop/controls/out/ui_input": [
+      {
+        "status": "local rejection",
+        "reason": "Binding returned host_only for this input. No native operation demonstrated.",
+        "generation": "combined",
+        "source": "seatd",
+        "cause": "host_route",
+        "ms": 6.08,
+        "sequence": 409,
+        "reply_count": 1,
+        "operation": "boundary",
+        "phase": "host_only"
+      }
+    ],
+    "desktop/controls/out/ui_message": [
+      {
+        "status": "local rejection",
+        "reason": "Binding returned host_only for this input. No native operation demonstrated.",
+        "generation": "combined",
+        "source": "seatd",
+        "cause": "host_route",
+        "ms": 5.77,
+        "sequence": 412,
+        "reply_count": 1,
+        "operation": "boundary",
+        "phase": "host_only"
+      }
+    ],
+    "desktop/controls/out/ui_pane_focus": [
+      {
+        "status": "local rejection",
+        "reason": "Binding returned host_only for this input. No native operation demonstrated.",
+        "generation": "combined",
+        "source": "seatd",
+        "cause": "host_route",
+        "ms": 5.79,
+        "sequence": 415,
+        "reply_count": 1,
+        "operation": "boundary",
+        "phase": "host_only"
+      }
+    ],
+    "desktop/controls/out/ui_pane_show": [
+      {
+        "status": "local rejection",
+        "reason": "Binding returned host_only for this input. No native operation demonstrated.",
+        "generation": "combined",
+        "source": "seatd",
+        "cause": "host_route",
+        "ms": 5.89,
+        "sequence": 418,
+        "reply_count": 1,
+        "operation": "boundary",
+        "phase": "host_only"
+      }
+    ],
+    "desktop/controls/out/ui_panes": [
+      {
+        "status": "local rejection",
+        "reason": "Binding returned host_only for this input. No native operation demonstrated.",
+        "generation": "combined",
+        "source": "seatd",
+        "cause": "host_route",
+        "ms": 6.14,
+        "sequence": 421,
+        "reply_count": 1,
+        "operation": "boundary",
+        "phase": "host_only"
+      }
+    ],
+    "desktop/controls/out/ui_press": [
+      {
+        "status": "local rejection",
+        "reason": "Binding returned host_only for this input. No native operation demonstrated.",
+        "generation": "combined",
+        "source": "seatd",
+        "cause": "host_route",
+        "ms": 6.26,
+        "sequence": 424,
+        "reply_count": 1,
+        "operation": "boundary",
+        "phase": "host_only"
+      }
+    ],
+    "desktop/controls/out/ui_prompt_edit": [
+      {
+        "status": "local rejection",
+        "reason": "Binding returned host_only for this input. No native operation demonstrated.",
+        "generation": "combined",
+        "source": "seatd",
+        "cause": "host_route",
+        "ms": 5.5,
+        "sequence": 427,
+        "reply_count": 1,
+        "operation": "boundary",
+        "phase": "host_only"
+      }
+    ],
+    "desktop/controls/out/ui_render": [
+      {
+        "status": "local rejection",
+        "reason": "Binding returned host_only for this input. No native operation demonstrated.",
+        "generation": "combined",
+        "source": "seatd",
+        "cause": "host_route",
+        "ms": 6.04,
+        "sequence": 430,
+        "reply_count": 1,
+        "operation": "boundary",
+        "phase": "host_only"
+      }
+    ],
+    "desktop/controls/out/ui_scroll": [
+      {
+        "status": "local rejection",
+        "reason": "Binding returned host_only for this input. No native operation demonstrated.",
+        "generation": "combined",
+        "source": "seatd",
+        "cause": "host_route",
+        "ms": 5.55,
+        "sequence": 433,
+        "reply_count": 1,
+        "operation": "boundary",
+        "phase": "host_only"
+      }
+    ],
+    "desktop/controls/out/ui_select": [
+      {
+        "status": "local rejection",
+        "reason": "Binding returned host_only for this input. No native operation demonstrated.",
+        "generation": "combined",
+        "source": "seatd",
+        "cause": "host_route",
+        "ms": 5.03,
+        "sequence": 436,
+        "reply_count": 1,
+        "operation": "boundary",
+        "phase": "host_only"
+      }
+    ],
+    "desktop/controls/out/ultrareview_launch": [
+      {
+        "status": "local rejection",
+        "reason": "Binding returned unverified for this input. No native operation demonstrated.",
+        "generation": "combined",
+        "source": "seatd",
+        "cause": "translation_gap",
+        "ms": 5.39,
+        "sequence": 439,
+        "reply_count": 1,
+        "operation": "boundary",
+        "phase": "unverified"
+      }
+    ],
+    "desktop/controls/out/update_queued_message": [
+      {
+        "status": "local rejection",
+        "reason": "Binding returned internal_only for this input. No native operation demonstrated.",
+        "generation": "combined",
+        "source": "seatd",
+        "cause": "transport_gap",
+        "ms": 5.78,
+        "sequence": 442,
+        "reply_count": 1,
+        "operation": "queueUpdate",
+        "phase": "internal_only"
+      }
+    ],
+    "desktop/controls/out/update_settings": [
+      {
+        "status": "local rejection",
+        "reason": "Binding returned launch_only for this input. No native operation demonstrated.",
+        "generation": "combined",
+        "source": "seatd",
+        "cause": "launch_scope",
+        "ms": 6.03,
+        "sequence": 445,
+        "reply_count": 1,
+        "operation": "boundary",
+        "phase": "launch_only"
+      }
+    ],
+    "desktop/controls/out/wait_for_host": [
+      {
+        "status": "local rejection",
+        "reason": "Binding returned unverified for this input. No native operation demonstrated.",
+        "generation": "combined",
+        "source": "seatd",
+        "cause": "translation_gap",
+        "ms": 5.97,
+        "sequence": 448,
+        "reply_count": 1,
+        "operation": "boundary",
+        "phase": "unverified"
+      }
+    ],
+    "desktop/controls/in/can_use_tool": [
+      {
+        "status": "native observed",
+        "reason": "Actual request with one addressed Desktop answer. Native effect checked separately.",
+        "generation": "combined",
+        "choice": "choice"
+      },
+      {
+        "status": "owner matched",
+        "reason": "Addressed structured answer also appeared in the native answer step.",
+        "generation": "combined",
+        "case": "Two messages"
+      },
+      {
+        "status": "native observed",
+        "reason": "Actual request with one addressed Desktop answer. Native effect checked separately.",
+        "generation": "combined",
+        "choice": "choice"
+      },
+      {
+        "status": "owner matched",
+        "reason": "Addressed structured answer also appeared in the native answer step.",
+        "generation": "combined",
+        "case": "Equal independent IDs"
+      },
+      {
+        "status": "native observed",
+        "reason": "Actual request with one addressed Desktop answer. Native effect checked separately.",
+        "generation": "combined",
+        "choice": "choice"
+      },
+      {
+        "status": "owner matched",
+        "reason": "Addressed structured answer also appeared in the native answer step.",
+        "generation": "combined",
+        "case": "Five held messages"
+      },
+      {
+        "status": "native observed",
+        "reason": "Actual request with one addressed Desktop answer. Native effect checked separately.",
+        "generation": "reopened",
+        "choice": "scoped read"
+      },
+      {
+        "status": "native observed",
+        "reason": "Actual request with one addressed Desktop answer. Native effect checked separately.",
+        "generation": "reopened",
+        "choice": "cancelled"
+      }
+    ],
+    "desktop/controls/in/hook_callback": [
+      {
+        "status": "native observed",
+        "reason": "Actual request with one addressed Desktop answer. Native effect checked separately.",
+        "generation": "reopened",
+        "choice": "reviewed"
+      },
+      {
+        "status": "native observed",
+        "reason": "Actual request with one addressed Desktop answer. Native effect checked separately.",
+        "generation": "reopened",
+        "choice": "reviewed"
+      }
+    ],
+    "desktop/frames/both/control_request": [
+      {
+        "status": "Desktop observed",
+        "reason": "Returned by actual foreground pipe.",
+        "generation": "combined",
+        "count": 3
+      },
+      {
+        "status": "Desktop observed",
+        "reason": "Returned by actual foreground pipe.",
+        "generation": "reopened",
+        "count": 4
+      }
+    ],
+    "desktop/frames/both/control_response": [
+      {
+        "status": "Desktop observed",
+        "reason": "Returned by actual foreground pipe.",
+        "generation": "combined",
+        "count": 121
+      },
+      {
+        "status": "Desktop observed",
+        "reason": "Returned by actual foreground pipe.",
+        "generation": "reopened",
+        "count": 3
+      }
+    ],
+    "desktop/frames/both/control_cancel_request": [
+      {
+        "status": "local boundary",
+        "reason": "Cancelled one actual permission address. Hook answer is not tool execution.",
+        "generation": "reopened"
+      }
+    ],
+    "desktop/frames/out/user": [
+      {
+        "status": "owner matched",
+        "reason": "Submitted as one user message and matched to a correlated terminal.",
+        "generation": "combined",
+        "case": "Two messages",
+        "parts": 2,
+        "response_matched": true
+      },
+      {
+        "status": "owner matched",
+        "reason": "Submitted as one user message and matched to a correlated terminal.",
+        "generation": "combined",
+        "case": "Equal independent IDs",
+        "parts": 2,
+        "response_matched": true
+      },
+      {
+        "status": "owner matched",
+        "reason": "Submitted as one user message and matched to a correlated terminal.",
+        "generation": "combined",
+        "case": "Five held messages",
+        "parts": 2,
+        "response_matched": true
+      },
+      {
+        "status": "owner matched",
+        "reason": "Submitted as one user message and matched to a correlated terminal.",
+        "generation": "reopened",
+        "case": "Read isolated file then cancel question",
+        "parts": 1,
+        "response_matched": true
+      },
+      {
+        "status": "owner matched",
+        "reason": "Submitted as one user message and matched to a correlated terminal.",
+        "generation": "reopened",
+        "case": "Question stop",
+        "parts": 2,
+        "response_matched": false
+      }
+    ],
+    "desktop/frames/in/command_lifecycle": [
+      {
+        "status": "Desktop observed",
+        "reason": "Returned by actual foreground pipe.",
+        "generation": "combined",
+        "count": 12
+      },
+      {
+        "status": "Desktop observed",
+        "reason": "Returned by actual foreground pipe.",
+        "generation": "reopened",
+        "count": 2
+      }
+    ],
+    "desktop/frames/in/assistant": [
+      {
+        "status": "Desktop observed",
+        "reason": "Returned by actual foreground pipe.",
+        "generation": "combined",
+        "count": 3
+      },
+      {
+        "status": "Desktop observed",
+        "reason": "Returned by actual foreground pipe.",
+        "generation": "reopened",
+        "count": 1
+      }
+    ],
+    "desktop/frames/in/stream_event": [
+      {
+        "status": "Desktop observed",
+        "reason": "Returned by actual foreground pipe.",
+        "generation": "combined",
+        "count": 21
+      },
+      {
+        "status": "Desktop observed",
+        "reason": "Returned by actual foreground pipe.",
+        "generation": "reopened",
+        "count": 7
+      }
+    ],
+    "desktop/frames/in/result": [
+      {
+        "status": "Desktop observed",
+        "reason": "Returned by actual foreground pipe.",
+        "generation": "combined",
+        "count": 3
+      },
+      {
+        "status": "Desktop observed",
+        "reason": "Returned by actual foreground pipe.",
+        "generation": "reopened",
+        "count": 2
+      }
+    ],
+    "desktop/frames/in/system": [
+      {
+        "status": "Desktop observed",
+        "reason": "Returned by actual foreground pipe.",
+        "generation": "combined",
+        "count": 13
+      },
+      {
+        "status": "Desktop observed",
+        "reason": "Returned by actual foreground pipe.",
+        "generation": "reopened",
+        "count": 10
+      }
+    ],
+    "desktop/frames/in/tool_progress": [
+      {
+        "status": "Desktop observed",
+        "reason": "Returned by actual foreground pipe.",
+        "generation": "reopened",
+        "count": 1
+      }
+    ],
+    "desktop/system/in/system_init": [
+      {
+        "status": "Desktop observed",
+        "reason": "Returned by actual foreground pipe.",
+        "generation": "combined",
+        "count": 1
+      },
+      {
+        "status": "Desktop observed",
+        "reason": "Returned by actual foreground pipe.",
+        "generation": "reopened",
+        "count": 1
+      }
+    ],
+    "desktop/system/in/system_session_state_changed": [
+      {
+        "status": "Desktop observed",
+        "reason": "Returned by actual foreground pipe.",
+        "generation": "combined",
+        "count": 6
+      },
+      {
+        "status": "Desktop observed",
+        "reason": "Returned by actual foreground pipe.",
+        "generation": "reopened",
+        "count": 4
+      }
+    ],
+    "desktop/system/in/system_hook_started": [
+      {
+        "status": "Desktop observed",
+        "reason": "Returned by actual foreground pipe.",
+        "generation": "combined",
+        "count": 6
+      },
+      {
+        "status": "Desktop observed",
+        "reason": "Returned by actual foreground pipe.",
+        "generation": "reopened",
+        "count": 5
+      }
+    ],
+    "desktop/nested/local/message_start": [
+      {
+        "status": "Desktop observed",
+        "reason": "Returned by actual foreground pipe.",
+        "generation": "combined",
+        "count": 3
+      },
+      {
+        "status": "Desktop observed",
+        "reason": "Returned by actual foreground pipe.",
+        "generation": "reopened",
+        "count": 1
+      }
+    ],
+    "desktop/nested/local/message_delta": [
+      {
+        "status": "Desktop observed",
+        "reason": "Returned by actual foreground pipe.",
+        "generation": "combined",
+        "count": 3
+      },
+      {
+        "status": "Desktop observed",
+        "reason": "Returned by actual foreground pipe.",
+        "generation": "reopened",
+        "count": 1
+      }
+    ],
+    "desktop/nested/local/message_stop": [
+      {
+        "status": "Desktop observed",
+        "reason": "Returned by actual foreground pipe.",
+        "generation": "combined",
+        "count": 3
+      },
+      {
+        "status": "Desktop observed",
+        "reason": "Returned by actual foreground pipe.",
+        "generation": "reopened",
+        "count": 1
+      }
+    ],
+    "desktop/nested/local/content_block_start": [
+      {
+        "status": "Desktop observed",
+        "reason": "Returned by actual foreground pipe.",
+        "generation": "combined",
+        "count": 3
+      },
+      {
+        "status": "Desktop observed",
+        "reason": "Returned by actual foreground pipe.",
+        "generation": "reopened",
+        "count": 1
+      }
+    ],
+    "desktop/nested/local/content_block_delta": [
+      {
+        "status": "Desktop observed",
+        "reason": "Returned by actual foreground pipe.",
+        "generation": "combined",
+        "count": 6
+      },
+      {
+        "status": "Desktop observed",
+        "reason": "Returned by actual foreground pipe.",
+        "generation": "reopened",
+        "count": 2
+      }
+    ],
+    "desktop/nested/local/content_block_stop": [
+      {
+        "status": "Desktop observed",
+        "reason": "Returned by actual foreground pipe.",
+        "generation": "combined",
+        "count": 3
+      },
+      {
+        "status": "Desktop observed",
+        "reason": "Returned by actual foreground pipe.",
+        "generation": "reopened",
+        "count": 1
+      }
+    ],
+    "desktop/nested/local/text_delta": [
+      {
+        "status": "Desktop observed",
+        "reason": "Returned by actual foreground pipe.",
+        "generation": "combined",
+        "count": 6
+      },
+      {
+        "status": "Desktop observed",
+        "reason": "Returned by actual foreground pipe.",
+        "generation": "reopened",
+        "count": 2
+      }
+    ],
+    "desktop/nested/local/text": [
+      {
+        "status": "Desktop observed",
+        "reason": "Returned by actual foreground pipe.",
+        "generation": "combined",
+        "count": 6
+      },
+      {
+        "status": "Desktop observed",
+        "reason": "Returned by actual foreground pipe.",
+        "generation": "reopened",
+        "count": 2
+      }
+    ],
+    "agy/stream/user": [
+      {
+        "status": "owner matched",
+        "reason": "Exact single user text within owner and step window.",
+        "generation": "combined",
+        "case": "Two messages"
+      },
+      {
+        "status": "owner matched",
+        "reason": "Exact single user text within owner and step window.",
+        "generation": "combined",
+        "case": "Equal independent IDs"
+      },
+      {
+        "status": "owner matched",
+        "reason": "Exact single user text within owner and step window.",
+        "generation": "combined",
+        "case": "Five held messages"
+      },
+      {
+        "status": "owner matched",
+        "reason": "Exact single user text within owner and step window.",
+        "generation": "reopened",
+        "case": "Read isolated file then cancel question"
+      },
+      {
+        "status": "owner matched",
+        "reason": "Exact single user text within owner and step window.",
+        "generation": "reopened",
+        "case": "Question stop"
+      }
+    ],
+    "agy/stream/eof": [
+      {
+        "status": "native observed",
+        "reason": "EOF requested, native child and isolated pipe exited. No turn success inferred.",
+        "generation": "combined"
+      },
+      {
+        "status": "native observed",
+        "reason": "EOF requested, native child and isolated pipe exited. No turn success inferred.",
+        "generation": "reopened"
+      }
+    ],
+    "agy/stream/init": [
+      {
+        "status": "native observed",
+        "reason": "Conversation bound and checked against returned system/init.",
+        "generation": "combined"
+      },
+      {
+        "status": "native observed",
+        "reason": "Conversation bound and checked against returned system/init.",
+        "generation": "reopened"
+      }
+    ],
+    "agy/stream/step_update": [
+      {
+        "status": "owner matched",
+        "reason": "Step indices intersect the owner transcript for this turn.",
+        "generation": "combined",
+        "count": 6
+      },
+      {
+        "status": "owner matched",
+        "reason": "Step indices intersect the owner transcript for this turn.",
+        "generation": "combined",
+        "count": 6
+      },
+      {
+        "status": "owner matched",
+        "reason": "Step indices intersect the owner transcript for this turn.",
+        "generation": "combined",
+        "count": 9
+      },
+      {
+        "status": "owner matched",
+        "reason": "Step indices intersect the owner transcript for this turn.",
+        "generation": "reopened",
+        "count": 7
+      },
+      {
+        "status": "owner matched",
+        "reason": "Step indices intersect the owner transcript for this turn.",
+        "generation": "reopened",
+        "count": 1
+      }
+    ],
+    "agy/stream/result": [
+      {
+        "status": "owner matched",
+        "reason": "Final planner text, one assistant body and one correlated Desktop result agree.",
+        "generation": "combined",
+        "case": "Two messages"
+      },
+      {
+        "status": "owner matched",
+        "reason": "Final planner text, one assistant body and one correlated Desktop result agree.",
+        "generation": "combined",
+        "case": "Equal independent IDs"
+      },
+      {
+        "status": "owner matched",
+        "reason": "Final planner text, one assistant body and one correlated Desktop result agree.",
+        "generation": "combined",
+        "case": "Five held messages"
+      },
+      {
+        "status": "owner matched",
+        "reason": "Final planner text, one assistant body and one correlated Desktop result agree.",
+        "generation": "reopened",
+        "case": "Read isolated file then cancel question"
+      }
+    ],
+    "agy/hooks/pretooluse": [
+      {
+        "status": "native observed",
+        "reason": "Real hook observation in the binding journal.",
+        "generation": "combined",
+        "count": 3
+      },
+      {
+        "status": "native observed",
+        "reason": "Real hook observation in the binding journal.",
+        "generation": "reopened",
+        "count": 2
+      }
+    ],
+    "agy/hooks/preinvocation": [
+      {
+        "status": "native observed",
+        "reason": "Real hook observation in the binding journal.",
+        "generation": "combined",
+        "count": 3
+      },
+      {
+        "status": "native observed",
+        "reason": "Real hook observation in the binding journal.",
+        "generation": "reopened",
+        "count": 3
+      }
+    ],
+    "agy/hooks/stop": [
+      {
+        "status": "native observed",
+        "reason": "Real hook observation in the binding journal.",
+        "generation": "combined",
+        "count": 3
+      },
+      {
+        "status": "native observed",
+        "reason": "Real hook observation in the binding journal.",
+        "generation": "reopened",
+        "count": 2
+      }
+    ]
+  }
+}

@@ -3,8 +3,11 @@ import { messageOf } from "@seatd/protocol/thrown-error";
 import type { AgyChildren } from "../../acp/acp-agy-children.adapter.ts";
 import { linesOfBytes } from "../../acp/acp-files.adapter.ts";
 import { stripChildCredentials } from "../../child-credentials.policy.ts";
+import { directLines } from "../../stream/direct-lines.service.ts";
+import { agyCommand } from "./agy-command.policy.ts";
+import { DirectWriter, type Transfer } from "./agy-direct-io.adapter.ts";
 import type { AgyPipeDeps, AgyProgram } from "./agy-pipe.types.ts";
-import { isGiveUpLine, isPipeLine, pipeArgsOf } from "./agy-pipe-lines.policy.ts";
+import { isGiveUpLine, isPipeLine } from "./agy-pipe-lines.policy.ts";
 
 /* Starts `agy` on its own pipe, reads what it writes, and ends it. */
 
@@ -12,12 +15,10 @@ import { isGiveUpLine, isPipeLine, pipeArgsOf } from "./agy-pipe-lines.policy.ts
 const END_GRACE_MS = 3000;
 /** How long its output is read on after it ended: a command it left running may hold the pipe open for good. */
 const EXIT_DRAIN_GRACE_MS = 250;
-/** The session's hook decides every call, and `agy`'s own deny rules still hold (agy 1.6.2). */
-const ASKS_ONLY_THE_HOOK = "--dangerously-skip-permissions";
-const ADD_DIR = "--add-dir";
-
 interface AgyProcessOptions {
   readonly binary: string;
+  /** Keep native approval checks in addition to the hook on a direct binding. */
+  readonly hasNativeApproval?: boolean;
   /** Where it starts when the conversation names no folder; where this process is when neither does. */
   readonly cwd?: string | undefined;
   readonly env: Readonly<Record<string, string | undefined>>;
@@ -30,6 +31,8 @@ interface AgyProcessOptions {
 }
 
 interface AgyProcess extends AgyProgram {
+  sendFrame(text: string): Promise<Transfer>;
+  finishInput(): void;
   /** The signal that ended it; none while it runs, or when it ended by itself. */
   endSignal(): NodeJS.Signals | number | null;
 }
@@ -52,6 +55,31 @@ function endProcess(proc: Pick<Bun.Subprocess, "kill" | "exited">, signal: "SIGI
   proc.exited.then(gone, gone);
 }
 
+function outputReader(
+  options: AgyProcessOptions,
+  started: Parameters<AgyPipeDeps["start"]>[0],
+): (output: ReadableStream<Uint8Array>, isForDriver: (line: string) => boolean) => Promise<void> {
+  const readLines = async (
+    output: ReadableStream<Uint8Array>,
+    isForDriver: (line: string) => boolean,
+  ): Promise<void> => {
+    let lines: AsyncIterable<string>;
+    if (options.hasNativeApproval === true && isForDriver === isPipeLine) {
+      lines = directLines(output, (kind) => options.onWords(`Malformed native frame: ${kind}`));
+    } else {
+      lines = linesOfBytes(output);
+    }
+    for await (const line of lines) {
+      if (isForDriver(line)) {
+        started.onLine(line);
+      } else {
+        options.onWords(line);
+      }
+    }
+  };
+
+  return readLines;
+}
 function startAgyProcess(
   options: AgyProcessOptions,
   started: Parameters<AgyPipeDeps["start"]>[0],
@@ -63,12 +91,7 @@ function startAgyProcess(
   const { settings } = started;
   const cwd = settings.cwd ?? options.cwd;
   const proc = Bun.spawn({
-    cmd: [
-      Bun.which(options.binary) ?? options.binary,
-      ...pipeArgsOf(settings, started.conversation),
-      ASKS_ONLY_THE_HOOK,
-      ...[...(settings.folders ?? []), ...options.folders].flatMap((folder) => [ADD_DIR, folder]),
-    ],
+    cmd: agyCommand({ ...options, binary: Bun.which(options.binary) ?? options.binary }, started),
     ...(cwd !== undefined && { cwd }),
     env: { ...stripChildCredentials(options.env), [SEATD_VARIABLE.agyProcess.current]: id },
     stdin: "pipe",
@@ -76,24 +99,15 @@ function startAgyProcess(
     stderr: "pipe",
   });
   options.children.own(proc);
-  const readLines = async (
-    output: typeof proc.stdout,
-    isForDriver: (line: string) => boolean,
-  ): Promise<void> => {
-    for await (const line of linesOfBytes(output)) {
-      if (isForDriver(line)) {
-        started.onLine(line);
-      } else {
-        options.onWords(line);
-      }
-    }
-  };
+  const writer = new DirectWriter(proc);
+  const readLines = outputReader(options, started);
   const read = Promise.all([readLines(proc.stdout, isPipeLine), readLines(proc.stderr, isGiveUpLine)]);
   // `agy` takes no more messages then, and its end is on its way.
   const inputClosed = (error: unknown): void => options.onWords(`agy closed its input: ${messageOf(error)}`);
   return {
     id,
     isOver: (): boolean => hasEnded(proc),
+    sendFrame: (text: string): Promise<Transfer> => writer.write(text),
     say: (text: string): boolean => {
       if (hasEnded(proc)) {
         return false;
@@ -108,10 +122,19 @@ function startAgyProcess(
       }
       return true;
     },
+    finishInput: (): void => {
+      Promise.resolve(proc.stdin.end()).catch(inputClosed);
+    },
     interrupt: (): void => endProcess(proc, "SIGINT"),
     close: (): void => {
-      proc.stdin.end();
-      endProcess(proc, "SIGTERM");
+      try {
+        Promise.resolve(proc.stdin.end()).catch(inputClosed);
+      } catch (error: unknown) {
+        inputClosed(error);
+      }
+      if (!hasEnded(proc)) {
+        endProcess(proc, "SIGTERM");
+      }
     },
     kill: (): void => proc.kill("SIGKILL"),
     endSignal: (): NodeJS.Signals | number | null => proc.signalCode,

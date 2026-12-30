@@ -72,7 +72,7 @@ interface SdkBridgeOptions {
   manifestOf?(serverName: string): SdkMcpManifest | undefined;
   readonly share?: McpShare | undefined;
   /**
-   * Rewrites what a server says of itself before the agent is answered (the Codex translator's,
+   * Rewrites what a server says of itself before the agent is answered (for example,
    * `codex/codex-mcp-reshape.policy.ts`); with none every reply reaches the agent whole.
    */
   readonly reshape?:

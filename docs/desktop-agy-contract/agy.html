@@ -1,0 +1,3156 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Antigravity CLI 1.6.5</title><style>*{box-sizing:border-box}body{max-width:74rem;margin:auto;padding:3vw 4vw 6rem;font:16px/1.54 system-ui;background:#faf9f5;color:#182f36}h1{line-height:1.15;font-size:clamp(2rem,4vw,3rem);margin:.55em 0}a,summary{color:#00675c}a{margin-right:1em;text-underline-offset:3px}summary{cursor:pointer;display:flex;align-items:baseline;gap:.6rem;flex-wrap:wrap;padding:.7rem 0}summary:before{content:'+'}details[open]>summary:before{content:'−'}details{border-bottom:1px solid #c7d0ce;scroll-margin-top:9rem}details[open]{background:#fff;padding:0 1em 1em}p{max-width:85ch}code,pre,small{overflow-wrap:anywhere}code{font-size:.93em}pre{white-space:pre-wrap;font-size:.86em;background:#f1f3ee;padding:1em}small{color:#53676a}summary small{margin-left:auto}input,button{font:inherit;padding:.5em;border:1px solid #93aaa5;border-radius:.3rem;background:white}button{cursor:pointer}input{flex:1;min-width:10em}nav{display:flex;gap:.5em;align-items:center;position:sticky;z-index:2;top:0;background:#faf9f5;padding:.8em 0;flex-wrap:wrap}section{scroll-margin-top:8rem}h2{margin:1.8em 0 .35em}summary code{font-weight:bold}header{border-bottom:1px solid #c7d0ce;padding-bottom:.7em}aside{margin:1.2em 0;padding:1px 1.2rem;border-left:4px solid #c58030;background:#f6f0df}a:hover,summary:hover{text-decoration:underline}address{font-style:normal;font-size:.86em;color:#4a6360}article{padding-top:.5em}ul{padding-left:1.3rem}li{margin-bottom:.35em}</style><body><header><a href="index.html">Protocol atlas</a> <a href="process-map.html">Process map</a> <a href="operations.html">Operations</a> <a href="desktop.html">Claude Desktop</a> <a href="agy.html">Antigravity CLI</a></header><main><h1>Antigravity CLI 1.6.5</h1>
+<small>LOCAL EVIDENCE &nbsp; / &nbsp; <a href="agy.json">Machine-readable JSON</a></small>
+<aside><p><a href="tool-lookup.html">Tool lookup · Desktop launch policy and AGY metadata</a></p><p><strong>Native interfaces · static audit.</strong> Installed metadata, executable handlers, Go JSON declarations and protobuf hook descriptors. No live session or captured output. The seatd driver is a separate comparison source.</p></aside><p><strong>Print mode</strong> uses <code>--print= --input-format stream-json --output-format stream-json</code>. Write one <a href="#user">user</a> event per line. Read <a href="#init">init</a>, <a href="#step_update">step_update</a> and <a href="#result">result</a>. Hooks answer on their own channel.</p><p><strong>agy acp</strong> is a separate JSON-RPC stdio server. Start with <a href="#initialize">initialize</a>. See <a href="#session/cancel">session/cancel</a> and <a href="#session/request_permission">permission requests</a>. No exact Send Now or queue editing operation established.</p>
+<p>32 CLI flags · 19 subcommands · 6 native hook pairs · 18 ACP methods · 10 updates · 7 nested variants. AGY offsets are decimal file bytes. JSON tags describe serialization, not required inputs.</p>
+<article>
+<a href="#s0">Desktop correspondence (12)</a>
+<a href="#s1">Print stream (10)</a>
+<a href="#s2">Transport and process (9)</a>
+<a href="#s3">Print commands (13)</a>
+<a href="#s4">Hooks (6)</a>
+<a href="#s5">ACP methods (18)</a>
+<a href="#s6">ACP updates and content (17)</a>
+<a href="#s7">CLI flags (32)</a>
+<a href="#s8">Subcommands (19)</a>
+<a href="#s9">Management commands (30)</a>
+<a href="#s10">Interactive UI (4)</a>
+<a href="#s11">seatd cross-check (5)</a>
+<a href="#s12">ACP flags (27)</a>
+<a href="#s13">Hook declarations (25)</a>
+<a href="#s14">JSON declarations (118)</a>
+</article><nav><input id="q" type="search" placeholder="Search names, fields, conditions or evidence" aria-label="Search"><small id="t"></small><button id="expand">Expand</button><button id="collapse">Collapse</button></nav>
+<section id="s0"><h2>Desktop correspondence</h2>
+<details id="text-submission"><summary><code>text submission</code><small>Desktop ↔ AGY &nbsp; direct operation</small></summary>
+<p>A text message can start a turn on either interface. The envelope, correlation and lifecycle differ.</p>
+<pre>user · session/prompt</pre>
+<address>AGY catalog · user · AGY · printmode/printmode.(*session).handleStreamMessage @ 264324096–264325695</address>
+<address>AGY catalog · session/prompt · AGY · acp/server/server.(*Server).handleRequest @ 258561024–258562591</address>
+<a href="#text-submission">Permalink</a></details>
+<details id="initialize-and-capabilities"><summary><code>initialize and capabilities</code><small>Desktop ↔ AGY &nbsp; needs adapter</small></summary>
+<p>Print emits init. ACP negotiates initialization and session setup separately. Desktop launch confirmations require independent evidence.</p>
+<pre>init · initialize · session/new</pre>
+<address>AGY catalog · init · AGY · printmode/printmode.(*streamJSONEmitter).EmitInit @ 264194880–264195135</address>
+<address>AGY catalog · initialize · AGY · acp/server/server.(*Server).handleRequest @ 258561024–258562591</address>
+<address>AGY catalog · session/new · AGY · acp/server/server.(*Server).handleRequest @ 258561024–258562591</address>
+<a href="#initialize-and-capabilities">Permalink</a></details>
+<details id="Send-Now-·-update_queued_message"><summary><code>Send Now · update_queued_message</code><small>Desktop ↔ AGY &nbsp; no native equivalent established</small></summary>
+<p>No priority mutation by queued UUID found. ACP can steer with a second prompt. A seatd hook can inject queued input at a later boundary. Neither establishes applied or too_late for an existing item.</p>
+<pre>session/prompt · PreInvocation · queue and handover</pre>
+<address>AGY catalog · session/prompt · AGY · acp/server/server.(*Server).handleRequest @ 258561024–258562591</address>
+<address>AGY catalog · PreInvocation · AGY · hooks.proto / PreInvocationHookArgs @ 158075397</address>
+<address>AGY catalog · queue and handover · seatd · apps/pipe/src/drivers/agy/agy-hand-over.service.ts#L31</address>
+<a href="#Send-Now-·-update_queued_message">Permalink</a></details>
+<details id="edit-or-cancel-queued-input-·-cancel_async_message"><summary><code>edit or cancel queued input · cancel_async_message</code><small>Desktop ↔ AGY &nbsp; no native equivalent established</small></summary>
+<p>Manage unsent input in the client. RPC cancellation does not imply withdrawal of a delivered user message.</p>
+<pre>user · $/cancel_request · session/cancel</pre>
+<address>AGY catalog · user · AGY · printmode/printmode.(*session).handleStreamMessage @ 264324096–264325695</address>
+<address>AGY catalog · $/cancel_request · AGY · acp/server/server.(*Server).handleRequest @ 258561024–258562591</address>
+<address>AGY catalog · session/cancel · AGY · acp/server/server.(*Server).handleRequest @ 258561024–258562591</address>
+<a href="#edit-or-cancel-queued-input-·-cancel_async_message">Permalink</a></details>
+<details id="Stop-·-interrupt"><summary><code>Stop · interrupt</code><small>Desktop ↔ AGY &nbsp; needs adapter</small></summary>
+<p>ACP has session cancellation. Print uses lifecycle and process boundaries. A Stop callback is a continuation decision. No still_queued or cancelled UUID list established.</p>
+<pre>session/cancel · Stop · SIGINT · SIGTERM · SIGKILL</pre>
+<address>AGY catalog · session/cancel · AGY · acp/server/server.(*Server).handleRequest @ 258561024–258562591</address>
+<address>AGY catalog · Stop · AGY · hooks.proto / StopHookArgs @ 158075582</address>
+<address>AGY catalog · SIGINT · SIGTERM · SIGKILL · seatd · apps/pipe/src/drivers/agy/agy-process.adapter.ts#L48</address>
+<a href="#Stop-·-interrupt">Permalink</a></details>
+<details id="set_model-and-reasoning-effort"><summary><code>set_model and reasoning effort</code><small>Desktop ↔ AGY &nbsp; needs adapter</small></summary>
+<p>Launch with model and effort. ACP has a direct model selection and config options. Use the model-specific advertised levels.</p>
+<pre>--model · --effort · session/set_model · session/set_config_option</pre>
+<address>AGY catalog · --model · agy --help · line 17</address>
+<address>AGY catalog · --effort · agy --help · line 9</address>
+<address>AGY catalog · session/set_model · AGY · acp/server/server.(*Server).handleRequest @ 258561024–258562591</address>
+<address>AGY catalog · session/set_config_option · AGY · acp/server/server.(*Server).handleRequest @ 258561024–258562591</address>
+<a href="#set_model-and-reasoning-effort">Permalink</a></details>
+<details id="resume"><summary><code>resume</code><small>Desktop ↔ AGY &nbsp; direct operation</small></summary>
+<p>Resume by native ID. Maintain a mapping to the Desktop record. Distinguish replay and cross-transport visibility.</p>
+<pre>--conversation · session/load · session/resume</pre>
+<address>AGY catalog · --conversation · agy --help · line 6</address>
+<address>AGY catalog · session/load · AGY · acp/server/server.(*Server).handleRequest @ 258561024–258562591</address>
+<address>AGY catalog · session/resume · AGY · acp/server/server.(*Server).handleRequest @ 258561024–258562591</address>
+<a href="#resume">Permalink</a></details>
+<details id="can_use_tool-and-request_user_dialog"><summary><code>can_use_tool and request_user_dialog</code><small>Desktop ↔ AGY &nbsp; needs adapter</small></summary>
+<p>Map tool, request and user decision separately. A permission outcome, form answer and tool denial reason have distinct meanings.</p>
+<pre>PreToolUse · session/request_permission · elicitation/create</pre>
+<address>AGY catalog · PreToolUse · AGY · hooks.proto / PreToolHookArgs @ 158075232</address>
+<address>AGY catalog · session/request_permission · AGY · acp/server/server.(*Server).requestPermissionFromClient @ 258515456–258519487</address>
+<address>AGY catalog · elicitation/create · AGY · acp/server/server.(*Server).elicitQuestionAnswers @ 258490112–258490591</address>
+<a href="#can_use_tool-and-request_user_dialog">Permalink</a></details>
+<details id="tools-and-MCP"><summary><code>tools and MCP</code><small>Desktop ↔ AGY &nbsp; needs adapter</small></summary>
+<p>Print reports tool info. ACP sends calls and updates and accepts per-session MCP configuration. Desktop SDK in-process MCP transport is unresolved here.</p>
+<pre>step_update · tool_call · tool_call_update · session/new</pre>
+<address>AGY catalog · step_update · AGY · printmode/printmode.(*streamJSONEmitter).EmitStepUpdate @ 264194208–264194847</address>
+<address>AGY catalog · tool_call · AGY · acp/messages/messages.ToolCallSessionUpdate.SessionUpdate @ 171744096–171744127</address>
+<address>AGY catalog · tool_call_update · AGY · acp/messages/messages.ToolCallUpdateSessionUpdate.SessionUpdate @ 171744512–171744543</address>
+<address>AGY catalog · session/new · AGY · acp/server/server.(*Server).handleRequest @ 258561024–258562591</address>
+<a href="#tools-and-MCP">Permalink</a></details>
+<details id="stream-and-notifications"><summary><code>stream and notifications</code><small>Desktop ↔ AGY &nbsp; needs adapter</small></summary>
+<p>Translate deltas or ACP updates, usage and terminal outcomes. No one-to-one lifecycle acknowledgement or full Desktop system subtype set is established.</p>
+<pre>step_update · result · session/update</pre>
+<address>AGY catalog · step_update · AGY · printmode/printmode.(*streamJSONEmitter).EmitStepUpdate @ 264194208–264194847</address>
+<address>AGY catalog · result · AGY · printmode/printmode.(*streamJSONEmitter).emitResult @ 264196800–264197247</address>
+<address>AGY catalog · session/update · AGY · acp/server/server.(*Server).sendStepUpdatesForGen @ 258630400–258634623</address>
+<a href="#stream-and-notifications">Permalink</a></details>
+<details id="stop_task-and-background_tasks"><summary><code>stop_task and background_tasks</code><small>Desktop ↔ AGY &nbsp; no native equivalent established</small></summary>
+<p>Task ownership and queue policy in seatd do not create a public per-task control in the scanned transports.</p>
+<pre>stop and restart · session/cancel</pre>
+<address>AGY catalog · stop and restart · seatd · apps/pipe/src/drivers/agy/agy-pipe.service.ts#L135</address>
+<address>AGY catalog · session/cancel · AGY · acp/server/server.(*Server).handleRequest @ 258561024–258562591</address>
+<a href="#stop_task-and-background_tasks">Permalink</a></details>
+<details id="end_session"><summary><code>end_session</code><small>Desktop ↔ AGY &nbsp; needs adapter</small></summary>
+<p>ACP session/close and print EOF or process termination have different scopes.</p>
+<pre>session/close · EOF</pre>
+<address>AGY catalog · session/close · AGY · acp/server/server.(*Server).handleRequest @ 258561024–258562591</address>
+<address>AGY catalog · EOF · AGY · printmode/printmode.runStreamMessages @ 264322848–264324095</address>
+<a href="#end_session">Permalink</a></details>
+</section>
+<section id="s1"><h2>Print stream</h2>
+<details id="user"><summary><code>user</code><small>client → AGY &nbsp; </small></summary>
+<p>Write one JSON object per line to stdin. event must be user. message.content accepts a string or a list of text blocks. Each message supplies a turn. No queue handle, priority or edit key appears in the decoder. A role is present in the seatd writer but absent from this input declaration.</p>
+<p><strong>Reply </strong>Read step_update and result. Retain conversation_id. No per-input acknowledgement ID is declared.</p>
+<small>SHAPE</small><pre>{
+  &quot;printmode.StreamInputMessage&quot;: {
+    &quot;event&quot;: &quot;string&quot;,
+    &quot;message&quot;: &quot;*printmode.StreamInputUserMessage · omitempty&quot;
+  },
+  &quot;printmode.StreamInputUserMessage&quot;: {
+    &quot;content&quot;: &quot;JSON · omitempty&quot;
+  },
+  &quot;printmode.streamInputContentBlock&quot;: {
+    &quot;type&quot;: &quot;string&quot;,
+    &quot;text&quot;: &quot;string&quot;
+  }
+}</pre>
+<small>EXAMPLE</small><pre>{
+  &quot;event&quot;: &quot;user&quot;,
+  &quot;message&quot;: {
+    &quot;content&quot;: [
+      {
+        &quot;type&quot;: &quot;text&quot;,
+        &quot;text&quot;: &quot;&lt;text&gt;&quot;
+      }
+    ]
+  }
+}</pre>
+<address>AGY · printmode/printmode.(*session).handleStreamMessage @ 264324096–264325695</address>
+<address>AGY · printmode/printmode.(*StreamInputUserMessage).PromptText @ 264321216–264322303</address>
+<address>AGY · validation @ 155449544, 155191894, 154671457</address>
+<address>AGY · Go struct @ 296658088</address>
+<address>AGY · Go struct @ 294411048</address>
+<address>AGY · Go struct @ 296658376</address>
+<address>seatd · agy-pipe-lines.policy.ts / messageLineOf</address>
+<a href="#user">Permalink</a></details>
+<details id="control_request"><summary><code>control_request</code><small>client → AGY &nbsp; unsupported</small></summary>
+<p>Recognized but unsupported. The dispatcher routes this event to the unsupported-message error. No Claude control is carried here. Errors can unwind the stream before later buffered input runs.</p>
+<address>AGY · printmode/printmode.(*session).handleStreamMessage @ 264324096–264325695</address>
+<address>AGY · comparison @ 264324879 → diagnostic @ 154922115</address>
+<a href="#control_request">Permalink</a></details>
+<details id="control_response"><summary><code>control_response</code><small>client → AGY &nbsp; unsupported</small></summary>
+<p>Same unsupported branch. Write permission decisions to the hook process or use the separate ACP session.</p>
+<address>AGY · printmode/printmode.(*session).handleStreamMessage @ 264324096–264325695</address>
+<address>AGY · comparison @ 264324957 → diagnostic @ 154922115</address>
+<a href="#control_response">Permalink</a></details>
+<details id="unknown-/-missing-event"><summary><code>unknown / missing event</code><small>client → AGY &nbsp; </small></summary>
+<p>A missing event or user message is an input error. The default branch warns and ignores unknown event names. A malformed line can fail decoding.</p>
+<address>AGY · printmode/printmode.(*session).handleStreamMessage @ 264324096–264325695</address>
+<address>AGY · printmode/printmode.DecodeStreamInput @ 264322304–264322559</address>
+<address>AGY · diagnostics @ 154893855, 155122107, 155122165, 155170017, 154308211</address>
+<a href="#unknown-/-missing-event">Permalink</a></details>
+<details id="EOF"><summary><code>EOF</code><small>client → AGY &nbsp; </small></summary>
+<p>End the input stream. A later process can use --conversation. No in-band cancel is established by EOF.</p>
+<address>AGY · printmode/printmode.runStreamMessages @ 264322848–264324095</address>
+<address>AGY · close diagnostic @ 154863306</address>
+<a href="#EOF">Permalink</a></details>
+<details id="init"><summary><code>init</code><small>AGY → client &nbsp; </small></summary>
+<p>Session metadata. Retain conversation_id and inspect advertised tools and permission_mode. No client initialize handshake in this transport.</p>
+<p><strong>Reply </strong>No protocol response.</p>
+<small>SHAPE</small><pre>{
+  &quot;steps.StreamEvent&quot;: {
+    &quot;event&quot;: &quot;string&quot;,
+    &quot;conversation_id&quot;: &quot;string · omitempty&quot;,
+    &quot;init&quot;: &quot;*steps.InitPayload · omitempty&quot;,
+    &quot;step_update&quot;: &quot;*steps.StepUpdatePayload · omitempty&quot;,
+    &quot;result&quot;: &quot;*steps.JSONOutput · omitempty&quot;,
+    &quot;command&quot;: &quot;*steps.JSONCommand · omitempty&quot;
+  },
+  &quot;steps.InitPayload&quot;: {
+    &quot;model&quot;: &quot;string · omitempty&quot;,
+    &quot;cwd&quot;: &quot;string · omitempty&quot;,
+    &quot;agent&quot;: &quot;string · omitempty&quot;,
+    &quot;tools&quot;: &quot;[]string · omitempty&quot;,
+    &quot;permission_mode&quot;: &quot;string · omitempty&quot;,
+    &quot;json_schema&quot;: &quot;JSON · omitempty&quot;,
+    &quot;expanded_commands&quot;: &quot;[]steps.ExpandedCommand · omitempty&quot;
+  },
+  &quot;steps.ExpandedCommand&quot;: {
+    &quot;name&quot;: &quot;string&quot;,
+    &quot;type&quot;: &quot;string&quot;
+  }
+}</pre>
+<address>AGY · printmode/printmode.(*streamJSONEmitter).EmitInit @ 264194880–264195135</address>
+<address>AGY · Go struct @ 304211496</address>
+<address>AGY · Go struct @ 305402920</address>
+<address>AGY · Go struct @ 296456632</address>
+<a href="#init">Permalink</a></details>
+<details id="step_update"><summary><code>step_update</code><small>AGY → client &nbsp; </small></summary>
+<p>Apply text_delta in order by conversation and step_index. ACTIVE is ongoing. DONE and ERROR are step states. A finished step is distinct from a finished turn. Tool and subagent objects report activity. They do not request an answer on stdin.</p>
+<p><strong>Reply </strong>No protocol response.</p>
+<small>SHAPE</small><pre>{
+  &quot;steps.StreamEvent&quot;: {
+    &quot;event&quot;: &quot;string&quot;,
+    &quot;conversation_id&quot;: &quot;string · omitempty&quot;,
+    &quot;init&quot;: &quot;*steps.InitPayload · omitempty&quot;,
+    &quot;step_update&quot;: &quot;*steps.StepUpdatePayload · omitempty&quot;,
+    &quot;result&quot;: &quot;*steps.JSONOutput · omitempty&quot;,
+    &quot;command&quot;: &quot;*steps.JSONCommand · omitempty&quot;
+  },
+  &quot;steps.StepUpdatePayload&quot;: {
+    &quot;conversation_id&quot;: &quot;string&quot;,
+    &quot;step_index&quot;: &quot;int&quot;,
+    &quot;state&quot;: &quot;string&quot;,
+    &quot;step_type&quot;: &quot;string · omitempty&quot;,
+    &quot;tool_name&quot;: &quot;string · omitempty&quot;,
+    &quot;text_delta&quot;: &quot;string · omitempty&quot;,
+    &quot;duration_seconds&quot;: &quot;*float64 · omitempty&quot;,
+    &quot;usage&quot;: &quot;*steps.JSONUsage · omitempty&quot;,
+    &quot;tool_info&quot;: &quot;*steps.ToolInfo · omitempty&quot;,
+    &quot;subagent_info&quot;: &quot;*steps.SubagentInfo · omitempty&quot;
+  },
+  &quot;steps.ToolInfo&quot;: {
+    &quot;name&quot;: &quot;string · omitempty&quot;,
+    &quot;parameters&quot;: &quot;map[string]any · omitempty&quot;,
+    &quot;output&quot;: &quot;string · omitempty&quot;,
+    &quot;error&quot;: &quot;*steps.ToolError · omitempty&quot;
+  },
+  &quot;steps.ToolError&quot;: {
+    &quot;type&quot;: &quot;string&quot;,
+    &quot;message&quot;: &quot;string&quot;
+  },
+  &quot;steps.SubagentInfo&quot;: {
+    &quot;subagents&quot;: &quot;[]steps.SubagentSpecInfo&quot;
+  },
+  &quot;steps.SubagentSpecInfo&quot;: {
+    &quot;type_name&quot;: &quot;string · omitempty&quot;,
+    &quot;role&quot;: &quot;string · omitempty&quot;,
+    &quot;initial_prompt&quot;: &quot;string · omitempty&quot;,
+    &quot;conversation_id&quot;: &quot;string · omitempty&quot;,
+    &quot;log_uri&quot;: &quot;string · omitempty&quot;,
+    &quot;workspace_uris&quot;: &quot;[]string · omitempty&quot;
+  },
+  &quot;steps.JSONUsage&quot;: {
+    &quot;input_tokens&quot;: &quot;int&quot;,
+    &quot;output_tokens&quot;: &quot;int&quot;,
+    &quot;thinking_tokens&quot;: &quot;int&quot;,
+    &quot;cache_read_tokens&quot;: &quot;int&quot;,
+    &quot;total_tokens&quot;: &quot;int&quot;
+  }
+}</pre>
+<small>VALUES</small><pre>{
+  &quot;state&quot;: [
+    &quot;ERROR&quot;,
+    &quot;ACTIVE&quot;,
+    &quot;DONE&quot;
+  ],
+  &quot;step_type&quot;: [
+    &quot;agent_response&quot;,
+    &quot;user_input&quot;,
+    &quot;finish&quot;,
+    &quot;tool&quot;,
+    &quot;unknown&quot;,
+    &quot;subagent&quot;,
+    &quot;system_message&quot;,
+    &quot;checkpoint&quot;,
+    &quot;error_message&quot;
+  ]
+}</pre>
+<address>AGY · printmode/printmode.(*streamJSONEmitter).EmitStepUpdate @ 264194208–264194847</address>
+<address>AGY · Go struct @ 304211496</address>
+<address>AGY · Go struct @ 307132216</address>
+<address>AGY · Go struct @ 301013952</address>
+<address>AGY · Go struct @ 296457064</address>
+<address>AGY · Go struct @ 294227568</address>
+<address>AGY · Go struct @ 304211736</address>
+<address>AGY · Go struct @ 302522216</address>
+<address>AGY · steps/steps.DeriveStepState @ 224773984–224774111</address>
+<address>AGY · steps/steps.DeriveStepType @ 224774112–224774431</address>
+<a href="#step_update">Permalink</a></details>
+<details id="result"><summary><code>result</code><small>AGY → client &nbsp; </small></summary>
+<p>Per-turn result with SUCCESS or ERROR. finished_reason can mark print_timeout, interrupted or error. A partial response can accompany failure. Avoid replaying accumulated text as another delta. Usage and num_turns reflect a step snapshot. Do not sum overlapping result snapshots. json mode returns a final JSONOutput without the stream envelope.</p>
+<p><strong>Reply </strong>No protocol response.</p>
+<small>SHAPE</small><pre>{
+  &quot;steps.StreamEvent&quot;: {
+    &quot;event&quot;: &quot;string&quot;,
+    &quot;conversation_id&quot;: &quot;string · omitempty&quot;,
+    &quot;init&quot;: &quot;*steps.InitPayload · omitempty&quot;,
+    &quot;step_update&quot;: &quot;*steps.StepUpdatePayload · omitempty&quot;,
+    &quot;result&quot;: &quot;*steps.JSONOutput · omitempty&quot;,
+    &quot;command&quot;: &quot;*steps.JSONCommand · omitempty&quot;
+  },
+  &quot;steps.JSONOutput&quot;: {
+    &quot;conversation_id&quot;: &quot;string&quot;,
+    &quot;status&quot;: &quot;string&quot;,
+    &quot;response&quot;: &quot;string&quot;,
+    &quot;error&quot;: &quot;string · omitempty&quot;,
+    &quot;duration_seconds&quot;: &quot;float64&quot;,
+    &quot;num_turns&quot;: &quot;int&quot;,
+    &quot;structured_output&quot;: &quot;JSON · omitempty&quot;,
+    &quot;json_schema&quot;: &quot;JSON · omitempty&quot;,
+    &quot;usage&quot;: &quot;steps.JSONUsage&quot;,
+    &quot;command&quot;: &quot;*steps.JSONCommand · omitempty&quot;,
+    &quot;denied_actions&quot;: &quot;[]steps.JSONDeniedAction · omitempty&quot;,
+    &quot;finished_reason&quot;: &quot;string · omitempty&quot;
+  },
+  &quot;steps.JSONUsage&quot;: {
+    &quot;input_tokens&quot;: &quot;int&quot;,
+    &quot;output_tokens&quot;: &quot;int&quot;,
+    &quot;thinking_tokens&quot;: &quot;int&quot;,
+    &quot;cache_read_tokens&quot;: &quot;int&quot;,
+    &quot;total_tokens&quot;: &quot;int&quot;
+  },
+  &quot;steps.JSONDeniedAction&quot;: {
+    &quot;action&quot;: &quot;string · omitempty&quot;,
+    &quot;display_name&quot;: &quot;string&quot;
+  },
+  &quot;steps.JSONCommand&quot;: {
+    &quot;name&quot;: &quot;string&quot;,
+    &quot;data&quot;: &quot;JSON · omitempty&quot;
+  }
+}</pre>
+<address>AGY · printmode/printmode.(*streamJSONEmitter).emitResult @ 264196800–264197247</address>
+<address>AGY · Go struct @ 304211496</address>
+<address>AGY · Go struct @ 307524128</address>
+<address>AGY · Go struct @ 302522216</address>
+<address>AGY · Go struct @ 296456920</address>
+<address>AGY · Go struct @ 296456776</address>
+<address>AGY · steps/steps.BuildJSONOutput @ 224747904–224749791</address>
+<address>AGY · printmode/printmode.buildResultOutput @ 264198368–264199743</address>
+<address>AGY · printmode/printmode.(*streamJSONEmitter).EmitError @ 264195200–264195871</address>
+<address>AGY · printmode/printmode.(*streamJSONEmitter).EmitFinal @ 264195872–264196447</address>
+<address>AGY · release notes @ 165286524</address>
+<a href="#result">Permalink</a></details>
+<details id="command"><summary><code>command</code><small>AGY → client &nbsp; declaration</small></summary>
+<p>The stream envelope and final result declare a command object with name and optional data. Separate event emission is unverified. Treat command data as command-specific.</p>
+<small>SHAPE</small><pre>{
+  &quot;steps.JSONCommand&quot;: {
+    &quot;name&quot;: &quot;string&quot;,
+    &quot;data&quot;: &quot;JSON · omitempty&quot;
+  }
+}</pre>
+<address>AGY · Go struct @ 304211496</address>
+<address>AGY · Go struct @ 296456776</address>
+<address>AGY · Go struct @ 307524128</address>
+<a href="#command">Permalink</a></details>
+<details id="AGY_ERROR:"><summary><code>AGY_ERROR: </code><small>AGY → stderr &nbsp; </small></summary>
+<p>A structured error marker can accompany a failed result. Correlate with process exit and preserve retryable. The embedded release notes describe exit 3 for agent or model API failure.</p>
+<small>SHAPE</small><pre>{
+  &quot;printmode.agentErrorPayload&quot;: {
+    &quot;short_error&quot;: &quot;string&quot;,
+    &quot;status&quot;: &quot;string · omitempty&quot;,
+    &quot;error_code&quot;: &quot;uint32 · omitempty&quot;,
+    &quot;code_kind&quot;: &quot;string · omitempty&quot;,
+    &quot;retryable&quot;: &quot;bool&quot;,
+    &quot;error_id&quot;: &quot;string · omitempty&quot;,
+    &quot;reason&quot;: &quot;string · omitempty&quot;,
+    &quot;tasks&quot;: &quot;[]printmode.abandonedTask · omitempty&quot;
+  },
+  &quot;printmode.abandonedTask&quot;: {
+    &quot;id&quot;: &quot;string · omitempty&quot;,
+    &quot;description&quot;: &quot;string · omitempty&quot;,
+    &quot;elapsed_seconds&quot;: &quot;int64 · omitempty&quot;,
+    &quot;log_uri&quot;: &quot;string · omitempty&quot;
+  }
+}</pre>
+<address>AGY · printmode/printmode.WriteErrorMarker @ 264190656–264190975</address>
+<address>AGY · @ 152584872, 165364494</address>
+<address>AGY · Go struct @ 306494616</address>
+<address>AGY · Go struct @ 301305600</address>
+<a href="#AGY_ERROR:">Permalink</a></details>
+</section>
+<section id="s2"><h2>Transport and process</h2>
+<details id="print-/-text"><summary><code>print / text</code><small>launch &nbsp; </small></summary>
+<p>--print is noninteractive. --prompt and -p are aliases. --input-format text and --output-format text are defaults. --print-timeout is a launch limit. Zero waits for completion. --mode, --agent, --model, --effort and --settings select the session. Model support for a given effort is conditional.</p>
+<address>agy --help</address>
+<address>AGY · printmode/printmode.(*textEmitter).EmitFinal @ 264191136–264191167</address>
+<a href="#print-/-text">Permalink</a></details>
+<details id="print-/-json"><summary><code>print / json</code><small>stdout &nbsp; </small></summary>
+<p>One final JSON document. Optional --json-schema can affect structured_output. Check status, finished_reason and errors even when there is text.</p>
+<small>SHAPE</small><pre>{
+  &quot;steps.JSONOutput&quot;: {
+    &quot;conversation_id&quot;: &quot;string&quot;,
+    &quot;status&quot;: &quot;string&quot;,
+    &quot;response&quot;: &quot;string&quot;,
+    &quot;error&quot;: &quot;string · omitempty&quot;,
+    &quot;duration_seconds&quot;: &quot;float64&quot;,
+    &quot;num_turns&quot;: &quot;int&quot;,
+    &quot;structured_output&quot;: &quot;JSON · omitempty&quot;,
+    &quot;json_schema&quot;: &quot;JSON · omitempty&quot;,
+    &quot;usage&quot;: &quot;steps.JSONUsage&quot;,
+    &quot;command&quot;: &quot;*steps.JSONCommand · omitempty&quot;,
+    &quot;denied_actions&quot;: &quot;[]steps.JSONDeniedAction · omitempty&quot;,
+    &quot;finished_reason&quot;: &quot;string · omitempty&quot;
+  }
+}</pre>
+<address>AGY · printmode/printmode.(*jsonEmitter).EmitFinal @ 264192672–264193247</address>
+<address>AGY · printmode/printmode.finishedReason @ 264197856–264198367</address>
+<address>AGY · Go struct @ 307524128</address>
+<a href="#print-/-json">Permalink</a></details>
+<details id="print-/-stream-json"><summary><code>print / stream-json</code><small>stdin and stdout &nbsp; </small></summary>
+<p>Use --output-format stream-json for streamed events. Pair with --input-format stream-json for repeated NDJSON inputs. The pipe driver uses an empty --print= argument. Independent launch options remain separate from live event names. The decoder has one user branch. The handler runs turns synchronously. Input may be buffered before dispatch. Keep a client-side ledger if you need editable queued inputs.</p>
+<address>AGY · printmode/printmode.runStreamMessages @ 264322848–264324095</address>
+<address>AGY · printmode/printmode.(*session).handleStreamMessage @ 264324096–264325695</address>
+<address>seatd · apps/pipe/src/drivers/agy/agy-pipe-lines.policy.ts#L11</address>
+<address>AGY · printmode/printmode.(*session).runStreamTurn @ 264325696–264325951</address>
+<address>AGY · printmode/printmode.(*session).runTurn @ 264313728–264321215</address>
+<address>AGY · serial dispatch @ 264323328, 264324396, 264325784</address>
+<a href="#print-/-stream-json">Permalink</a></details>
+<details id="hooks.json"><summary><code>hooks.json</code><small>external command &nbsp; </small></summary>
+<p>A configured command hook receives event JSON on its own stdin and writes a JSON verdict on its own stdout. Merge the common and specific fields shown below for the flat event used by the pipe. The descriptor also contains an internal wrapper. Its nested HookArgs shape is not the seatd command payload. Match conversationId, rootConversationId, stepIdx and toolCall.id as applicable. The driver adds its own process marker. The timeout and hook selection are configuration, not live commands.</p>
+<small>EXAMPLE</small><pre>{
+  &quot;&lt;group&gt;&quot;: {
+    &quot;PreToolUse&quot;: [
+      {
+        &quot;matcher&quot;: &quot;*&quot;,
+        &quot;hooks&quot;: [
+          {
+            &quot;type&quot;: &quot;command&quot;,
+            &quot;command&quot;: &quot;&lt;handler&gt;&quot;,
+            &quot;timeout&quot;: &quot;&lt;seconds&gt;&quot;
+          }
+        ]
+      }
+    ]
+  }
+}</pre>
+<address>AGY · hooks.proto @ 158072234</address>
+<address>AGY · release notes @ 165267089</address>
+<address>seatd · apps/pipe/src/drivers/agy/agy-hooks-file.policy.ts#L24</address>
+<address>seatd · apps/pipe/src/drivers/agy/agy-pipe-lines.policy.ts#L197</address>
+<a href="#hooks.json">Permalink</a></details>
+<details id="portable-hooks.json"><summary><code>portable hooks.json</code><small>plugin compatibility &nbsp; release notes</small></summary>
+<p>A separate Agent Plugins 1.1.0 compatibility path includes UserPromptSubmit, SessionStart, PreToolUse, PostToolUse and Stop locally. It excludes remote-agent sessions per release notes. Do not assume the six native hook result shapes for portable plugins.</p>
+<address>AGY · release notes @ 165074330, 165063841</address>
+<a href="#portable-hooks.json">Permalink</a></details>
+<details id="ACP-stdio"><summary><code>ACP stdio</code><small>bidirectional &nbsp; </small></summary>
+<p>agy acp runs a distinct JSON-RPC 2.0 session server. Use a request id for calls and echo it with either result or error. Notifications have no id. The reader and writer have newline and Content-Length paths. Prefer one consistent framing method. No negotiation was performed. Inspect sessionId separately from requestId, messageId and toolCallId.</p>
+<small>SHAPE</small><pre>{
+  &quot;jsonrpc.Request&quot;: {
+    &quot;jsonrpc&quot;: &quot;string&quot;,
+    &quot;method&quot;: &quot;string&quot;,
+    &quot;params&quot;: &quot;*JSON · omitempty&quot;,
+    &quot;id&quot;: &quot;*JSON · omitempty&quot;
+  },
+  &quot;jsonrpc.Response&quot;: {
+    &quot;jsonrpc&quot;: &quot;string&quot;,
+    &quot;result&quot;: &quot;any · omitempty&quot;,
+    &quot;error&quot;: &quot;*jsonrpc.Error · omitempty&quot;,
+    &quot;id&quot;: &quot;*JSON · omitempty&quot;
+  },
+  &quot;jsonrpc.Error&quot;: {
+    &quot;code&quot;: &quot;int&quot;,
+    &quot;message&quot;: &quot;string&quot;,
+    &quot;data&quot;: &quot;any · omitempty&quot;
+  }
+}</pre>
+<address>AGY · acp/jsonrpc/jsonrpc.(*Stream).ReadMessage @ 236165920–236166751</address>
+<address>AGY · acp/jsonrpc/jsonrpc.(*Stream).WriteMessage @ 236166912–236167839</address>
+<address>AGY · acp/jsonrpc/jsonrpc.parseContentLengthHeader @ 236166752–236166911</address>
+<address>agy help acp</address>
+<address>AGY · Go struct @ 301020864</address>
+<address>AGY · Go struct @ 301021056</address>
+<address>AGY · Go struct @ 299082528</address>
+<a href="#ACP-stdio">Permalink</a></details>
+<details id="resume-and-discovery"><summary><code>resume and discovery</code><small>launch / ACP &nbsp; </small></summary>
+<p>--continue or -c selects the latest conversation. --conversation, --resume and -r select by ID. The bundled notes report rejection of unknown IDs and constraints on visibility of headless runs since 1.6.4. Keep IDs from init. ACP session/load and session/resume use session IDs. Cross-mode ID interchange is unverified.</p>
+<address>agy --help</address>
+<address>AGY · release notes @ 165196584, 165036632, 165280836</address>
+<a href="#resume-and-discovery">Permalink</a></details>
+<details id="SIGINT-·-SIGTERM-·-SIGKILL"><summary><code>SIGINT · SIGTERM · SIGKILL</code><small>operating system &nbsp; </small></summary>
+<p>Print sets a signal context for SIGINT and SIGTERM. SIGKILL cannot be handled. A result can say interrupted. Do not depend on a reply after termination. The Stop hook is invoked by AGY and cannot be sent as an input event. Use session/cancel for the ACP session path.</p>
+<p><strong>seatd </strong>Interrupt sends SIGINT. Close ends stdin and sends SIGTERM. After a 3000 ms grace the process adapter can escalate to SIGKILL. The turn stop path does not always signal the process.</p>
+<address>seatd · apps/pipe/src/drivers/agy/agy-process.adapter.ts#L48</address>
+<address>seatd · apps/pipe/src/drivers/agy/agy-process.adapter.ts#L111</address>
+<address>AGY · release notes @ 165286524</address>
+<address>AGY · signal context @ 264276754, 313815944, 166553496</address>
+<address>AGY · printmode/printmode.ExitCode @ 264276320–264276575</address>
+<a href="#SIGINT-·-SIGTERM-·-SIGKILL">Permalink</a></details>
+<details id="server-·-hub-·-remote"><summary><code>server · hub · remote</code><small>separate services &nbsp; </small></summary>
+<p>--server attaches to an existing shared CLI server for interactive local sessions. The installed headless guard excludes the print stream from this route. --no-server embeds one. --hub serves a web UI. Remote control and --remote-agent choose other routes. These are launch or service-management surfaces. No extra public print-stream request set was established.</p>
+<address>AGY · diagnostic @ 155085547, headless check @ 264932606</address>
+<address>agy --help</address>
+<address>agy help server</address>
+<address>agy help remote-control</address>
+<address>AGY · shared attachment @ 264870647, 264932606, 264933504, 155085547</address>
+<a href="#server-·-hub-·-remote">Permalink</a></details>
+</section>
+<section id="s3"><h2>Print commands</h2>
+<details id="/usage"><summary><code>/usage</code><small>one-shot print &nbsp; report and release notes</small></summary>
+<p>Use the standalone print route. Local report. No live model or session setting change is implied. Local commands can be rejected in a multi-turn stream. Check --disable-slash-commands and runtime availability.</p>
+<address>AGY · printmode/printmode.usageReport @ 264202912–264203583</address>
+<address>AGY · printmode/printmode.MaybeRejectLocalSlashCommand @ 264325952–264326367</address>
+<address>AGY · release notes @ 165418355</address>
+<a href="#/usage">Permalink</a></details>
+<details id="/quota"><summary><code>/quota</code><small>one-shot print &nbsp; report and release notes</small></summary>
+<p>Use the standalone print route. Local report. No live model or session setting change is implied. Local commands can be rejected in a multi-turn stream. Check --disable-slash-commands and runtime availability.</p>
+<address>AGY · printmode/printmode.usageReport @ 264202912–264203583</address>
+<address>AGY · printmode/printmode.MaybeRejectLocalSlashCommand @ 264325952–264326367</address>
+<address>AGY · release notes @ 165418355</address>
+<a href="#/quota">Permalink</a></details>
+<details id="/credits"><summary><code>/credits</code><small>one-shot print &nbsp; report and release notes</small></summary>
+<p>Use the standalone print route. Local report. No live model or session setting change is implied. Local commands can be rejected in a multi-turn stream. Check --disable-slash-commands and runtime availability.</p>
+<address>AGY · printmode/printmode.creditsReport @ 264213344–264215263</address>
+<address>AGY · printmode/printmode.MaybeRejectLocalSlashCommand @ 264325952–264326367</address>
+<address>AGY · release notes @ 165418355</address>
+<a href="#/credits">Permalink</a></details>
+<details id="/model"><summary><code>/model</code><small>one-shot print &nbsp; report and release notes</small></summary>
+<p>Use the standalone print route. Local report. No live model or session setting change is implied. Local commands can be rejected in a multi-turn stream. Check --disable-slash-commands and runtime availability.</p>
+<address>AGY · printmode/printmode.modelReport @ 264209504–264209695</address>
+<address>AGY · printmode/printmode.MaybeRejectLocalSlashCommand @ 264325952–264326367</address>
+<address>AGY · release notes @ 165418355</address>
+<a href="#/model">Permalink</a></details>
+<details id="/effort"><summary><code>/effort</code><small>one-shot print &nbsp; report and release notes</small></summary>
+<p>Use the standalone print route. Local report. No live model or session setting change is implied. Local commands can be rejected in a multi-turn stream. Check --disable-slash-commands and runtime availability.</p>
+<address>AGY · printmode/printmode.effortReport @ 264212256–264212447</address>
+<address>AGY · printmode/printmode.MaybeRejectLocalSlashCommand @ 264325952–264326367</address>
+<address>AGY · release notes @ 165418355</address>
+<a href="#/effort">Permalink</a></details>
+<details id="/skills"><summary><code>/skills</code><small>one-shot print &nbsp; report and release notes</small></summary>
+<p>Use the standalone print route. Local report. No live model or session setting change is implied. Local commands can be rejected in a multi-turn stream. Check --disable-slash-commands and runtime availability.</p>
+<address>AGY · printmode/printmode.skillsReport @ 264219328–264219519</address>
+<address>AGY · printmode/printmode.MaybeRejectLocalSlashCommand @ 264325952–264326367</address>
+<address>AGY · release notes @ 165418355</address>
+<a href="#/skills">Permalink</a></details>
+<details id="/permissions"><summary><code>/permissions</code><small>one-shot print &nbsp; report and release notes</small></summary>
+<p>Use the standalone print route. Local report. No live model or session setting change is implied. Local commands can be rejected in a multi-turn stream. Check --disable-slash-commands and runtime availability.</p>
+<address>AGY · printmode/printmode.permissionsReport @ 264233184–264233567</address>
+<address>AGY · printmode/printmode.MaybeRejectLocalSlashCommand @ 264325952–264326367</address>
+<address>AGY · release notes @ 165411766</address>
+<a href="#/permissions">Permalink</a></details>
+<details id="/hooks"><summary><code>/hooks</code><small>one-shot print &nbsp; report and release notes</small></summary>
+<p>Use the standalone print route. Local report. No live model or session setting change is implied. Local commands can be rejected in a multi-turn stream. Check --disable-slash-commands and runtime availability.</p>
+<address>AGY · printmode/printmode.hooksReport @ 264223744–264224351</address>
+<address>AGY · printmode/printmode.MaybeRejectLocalSlashCommand @ 264325952–264326367</address>
+<address>AGY · release notes @ 165411766</address>
+<a href="#/hooks">Permalink</a></details>
+<details id="/help"><summary><code>/help</code><small>one-shot print &nbsp; report and release notes</small></summary>
+<p>Use the standalone print route. Local report. No live model or session setting change is implied. Local commands can be rejected in a multi-turn stream. Check --disable-slash-commands and runtime availability.</p>
+<address>AGY · printmode/printmode.helpReport @ 264221184–264221823</address>
+<address>AGY · printmode/printmode.MaybeRejectLocalSlashCommand @ 264325952–264326367</address>
+<address>AGY · release notes @ 165411766</address>
+<a href="#/help">Permalink</a></details>
+<details id="/changelog"><summary><code>/changelog</code><small>one-shot print &nbsp; report and release notes</small></summary>
+<p>Use the standalone print route. Local report. No live model or session setting change is implied. Local commands can be rejected in a multi-turn stream. Check --disable-slash-commands and runtime availability.</p>
+<address>AGY · printmode/printmode.changelogReport @ 264199744–264200159</address>
+<address>AGY · printmode/printmode.MaybeRejectLocalSlashCommand @ 264325952–264326367</address>
+<address>AGY · release notes @ 165411766</address>
+<a href="#/changelog">Permalink</a></details>
+<details id="/config"><summary><code>/config</code><small>one-shot print &nbsp; report and release notes</small></summary>
+<p>Use the standalone print route. Local report. No live model or session setting change is implied. Local commands can be rejected in a multi-turn stream. Check --disable-slash-commands and runtime availability.</p>
+<address>AGY · printmode/printmode.configReport @ 264215264–264215455</address>
+<address>AGY · printmode/printmode.MaybeRejectLocalSlashCommand @ 264325952–264326367</address>
+<address>AGY · release notes @ 165411766</address>
+<a href="#/config">Permalink</a></details>
+<details id="/agents"><summary><code>/agents</code><small>one-shot print &nbsp; report handler</small></summary>
+<p>Use the standalone print route. Local report. No live model or session setting change is implied. Local commands can be rejected in a multi-turn stream. Check --disable-slash-commands and runtime availability.</p>
+<address>AGY · printmode/printmode.agentsReport @ 264218400–264219327</address>
+<address>AGY · printmode/printmode.MaybeRejectLocalSlashCommand @ 264325952–264326367</address>
+<a href="#/agents">Permalink</a></details>
+<details id="/plugin"><summary><code>/plugin</code><small>one-shot print &nbsp; report and release notes</small></summary>
+<p>Use the standalone print route. The plugin report and actions can modify installation state. Inspect subcommand help. Local commands can be rejected in a multi-turn stream. Check --disable-slash-commands and runtime availability.</p>
+<address>AGY · printmode/printmode.pluginReport @ 264237984–264264703</address>
+<address>AGY · printmode/printmode.MaybeRejectLocalSlashCommand @ 264325952–264326367</address>
+<address>AGY · release notes @ 165128210</address>
+<a href="#/plugin">Permalink</a></details>
+</section>
+<section id="s4"><h2>Hooks</h2>
+<details id="SessionStart"><summary><code>SessionStart</code><small>AGY → hook → AGY &nbsp; protobuf JSON names</small></summary>
+<p>May supply injectSteps.</p>
+<p><strong>seatd </strong>Outside the three registered pipe events.</p>
+<small>REQUEST</small><pre>{
+  &quot;common&quot;: {
+    &quot;conversationId&quot;: &quot;string&quot;,
+    &quot;workspacePaths&quot;: &quot;[]string&quot;,
+    &quot;transcriptPath&quot;: &quot;string&quot;,
+    &quot;artifactDirectoryPath&quot;: &quot;string&quot;,
+    &quot;executionId&quot;: &quot;string&quot;,
+    &quot;modelName&quot;: &quot;string&quot;,
+    &quot;isBattleMode&quot;: &quot;bool&quot;,
+    &quot;lastUserInput&quot;: &quot;string&quot;,
+    &quot;agentName&quot;: &quot;string&quot;,
+    &quot;parentConversationId&quot;: &quot;string&quot;,
+    &quot;callerContext&quot;: &quot;string&quot;,
+    &quot;rootConversationId&quot;: &quot;string&quot;,
+    &quot;hookEventName&quot;: &quot;string&quot;,
+    &quot;cwd&quot;: &quot;string&quot;,
+    &quot;trajectorySource&quot;: &quot;string&quot;,
+    &quot;lastResponseModel&quot;: &quot;string&quot;
+  },
+  &quot;eventFields&quot;: {}
+}</pre>
+<small>RESPONSE</small><pre>{
+  &quot;injectSteps&quot;: &quot;[]HookInjectedStep&quot;
+}</pre>
+<address>AGY · hooks.proto / SessionStartHookArgs @ 158075659</address>
+<address>AGY · SessionStartHookResult @ 158077509</address>
+<a href="#SessionStart">Permalink</a></details>
+<details id="PreToolUse"><summary><code>PreToolUse</code><small>AGY → hook → AGY &nbsp; protobuf JSON names</small></summary>
+<p>Return a decision and optional reason. allow and deny are used by seatd. ask, force_ask, deny_unless_prior_grant and auto_approve also occur in release notes. An omitted decision may allow. For a denial, exit successfully with explicit deny. Execution failures can fail open for user and workspace hooks.</p>
+<p><strong>seatd </strong>Configured by the pipe driver.</p>
+<small>REQUEST</small><pre>{
+  &quot;common&quot;: {
+    &quot;conversationId&quot;: &quot;string&quot;,
+    &quot;workspacePaths&quot;: &quot;[]string&quot;,
+    &quot;transcriptPath&quot;: &quot;string&quot;,
+    &quot;artifactDirectoryPath&quot;: &quot;string&quot;,
+    &quot;executionId&quot;: &quot;string&quot;,
+    &quot;modelName&quot;: &quot;string&quot;,
+    &quot;isBattleMode&quot;: &quot;bool&quot;,
+    &quot;lastUserInput&quot;: &quot;string&quot;,
+    &quot;agentName&quot;: &quot;string&quot;,
+    &quot;parentConversationId&quot;: &quot;string&quot;,
+    &quot;callerContext&quot;: &quot;string&quot;,
+    &quot;rootConversationId&quot;: &quot;string&quot;,
+    &quot;hookEventName&quot;: &quot;string&quot;,
+    &quot;cwd&quot;: &quot;string&quot;,
+    &quot;trajectorySource&quot;: &quot;string&quot;,
+    &quot;lastResponseModel&quot;: &quot;string&quot;
+  },
+  &quot;eventFields&quot;: {
+    &quot;toolCall&quot;: &quot;HookToolCall&quot;,
+    &quot;stepIdx&quot;: &quot;int32&quot;,
+    &quot;invokedBy&quot;: &quot;string&quot;
+  }
+}</pre>
+<small>RESPONSE</small><pre>{
+  &quot;decision&quot;: &quot;string&quot;,
+  &quot;reason&quot;: &quot;string&quot;,
+  &quot;overwrite&quot;: &quot;Struct&quot;,
+  &quot;permissionOverrides&quot;: &quot;[]string&quot;,
+  &quot;allowTool&quot;: &quot;bool&quot;,
+  &quot;denyReason&quot;: &quot;string&quot;
+}</pre>
+<small>EXAMPLE</small><pre>{
+  &quot;decision&quot;: &quot;deny&quot;,
+  &quot;reason&quot;: &quot;&lt;reason&gt;&quot;
+}</pre>
+<address>AGY · hooks.proto / PreToolHookArgs @ 158075232</address>
+<address>AGY · PreToolHookResult @ 158075880</address>
+<address>AGY · release notes @ 165125864, 165155080, 165167202, 165256562</address>
+<address>seatd · agy-pipe-asks.service.ts / decide</address>
+<a href="#PreToolUse">Permalink</a></details>
+<details id="PostToolUse"><summary><code>PostToolUse</code><small>AGY → hook → AGY &nbsp; protobuf JSON names</small></summary>
+<p>May supply overwriteResult. Match the original toolCall.id.</p>
+<p><strong>seatd </strong>Outside the three registered pipe events.</p>
+<small>REQUEST</small><pre>{
+  &quot;common&quot;: {
+    &quot;conversationId&quot;: &quot;string&quot;,
+    &quot;workspacePaths&quot;: &quot;[]string&quot;,
+    &quot;transcriptPath&quot;: &quot;string&quot;,
+    &quot;artifactDirectoryPath&quot;: &quot;string&quot;,
+    &quot;executionId&quot;: &quot;string&quot;,
+    &quot;modelName&quot;: &quot;string&quot;,
+    &quot;isBattleMode&quot;: &quot;bool&quot;,
+    &quot;lastUserInput&quot;: &quot;string&quot;,
+    &quot;agentName&quot;: &quot;string&quot;,
+    &quot;parentConversationId&quot;: &quot;string&quot;,
+    &quot;callerContext&quot;: &quot;string&quot;,
+    &quot;rootConversationId&quot;: &quot;string&quot;,
+    &quot;hookEventName&quot;: &quot;string&quot;,
+    &quot;cwd&quot;: &quot;string&quot;,
+    &quot;trajectorySource&quot;: &quot;string&quot;,
+    &quot;lastResponseModel&quot;: &quot;string&quot;
+  },
+  &quot;eventFields&quot;: {
+    &quot;stepIdx&quot;: &quot;int32&quot;,
+    &quot;toolCall&quot;: &quot;HookToolCall&quot;,
+    &quot;error&quot;: &quot;string&quot;,
+    &quot;result&quot;: &quot;string&quot;,
+    &quot;invokedBy&quot;: &quot;string&quot;
+  }
+}</pre>
+<small>RESPONSE</small><pre>{
+  &quot;overwriteResult&quot;: &quot;string&quot;
+}</pre>
+<address>AGY · hooks.proto / PostToolHookArgs @ 158075311</address>
+<address>AGY · PostToolHookResult @ 158076421</address>
+<a href="#PostToolUse">Permalink</a></details>
+<details id="PreInvocation"><summary><code>PreInvocation</code><small>AGY → hook → AGY &nbsp; protobuf JSON names</small></summary>
+<p>May inject steps. terminationBehavior set to terminate ends the turn before another invocation.</p>
+<p><strong>seatd </strong>Configured by the pipe driver.</p>
+<small>REQUEST</small><pre>{
+  &quot;common&quot;: {
+    &quot;conversationId&quot;: &quot;string&quot;,
+    &quot;workspacePaths&quot;: &quot;[]string&quot;,
+    &quot;transcriptPath&quot;: &quot;string&quot;,
+    &quot;artifactDirectoryPath&quot;: &quot;string&quot;,
+    &quot;executionId&quot;: &quot;string&quot;,
+    &quot;modelName&quot;: &quot;string&quot;,
+    &quot;isBattleMode&quot;: &quot;bool&quot;,
+    &quot;lastUserInput&quot;: &quot;string&quot;,
+    &quot;agentName&quot;: &quot;string&quot;,
+    &quot;parentConversationId&quot;: &quot;string&quot;,
+    &quot;callerContext&quot;: &quot;string&quot;,
+    &quot;rootConversationId&quot;: &quot;string&quot;,
+    &quot;hookEventName&quot;: &quot;string&quot;,
+    &quot;cwd&quot;: &quot;string&quot;,
+    &quot;trajectorySource&quot;: &quot;string&quot;,
+    &quot;lastResponseModel&quot;: &quot;string&quot;
+  },
+  &quot;eventFields&quot;: {
+    &quot;invocationNum&quot;: &quot;int32&quot;,
+    &quot;initialNumSteps&quot;: &quot;int32&quot;
+  }
+}</pre>
+<small>RESPONSE</small><pre>{
+  &quot;injectSteps&quot;: &quot;[]HookInjectedStep&quot;,
+  &quot;terminationBehavior&quot;: &quot;string&quot;
+}</pre>
+<small>EXAMPLE</small><pre>{
+  &quot;injectSteps&quot;: [
+    {
+      &quot;userMessage&quot;: &quot;&lt;text&gt;&quot;
+    }
+  ]
+}</pre>
+<address>AGY · hooks.proto / PreInvocationHookArgs @ 158075397</address>
+<address>AGY · PreInvocationHookResult @ 158076630</address>
+<address>AGY · release notes @ 165286104</address>
+<a href="#PreInvocation">Permalink</a></details>
+<details id="PostInvocation"><summary><code>PostInvocation</code><small>AGY → hook → AGY &nbsp; protobuf JSON names</small></summary>
+<p>The result declares injected steps and a termination policy. Exact accepted policy values remain conditional.</p>
+<p><strong>seatd </strong>Outside the three registered pipe events.</p>
+<small>REQUEST</small><pre>{
+  &quot;common&quot;: {
+    &quot;conversationId&quot;: &quot;string&quot;,
+    &quot;workspacePaths&quot;: &quot;[]string&quot;,
+    &quot;transcriptPath&quot;: &quot;string&quot;,
+    &quot;artifactDirectoryPath&quot;: &quot;string&quot;,
+    &quot;executionId&quot;: &quot;string&quot;,
+    &quot;modelName&quot;: &quot;string&quot;,
+    &quot;isBattleMode&quot;: &quot;bool&quot;,
+    &quot;lastUserInput&quot;: &quot;string&quot;,
+    &quot;agentName&quot;: &quot;string&quot;,
+    &quot;parentConversationId&quot;: &quot;string&quot;,
+    &quot;callerContext&quot;: &quot;string&quot;,
+    &quot;rootConversationId&quot;: &quot;string&quot;,
+    &quot;hookEventName&quot;: &quot;string&quot;,
+    &quot;cwd&quot;: &quot;string&quot;,
+    &quot;trajectorySource&quot;: &quot;string&quot;,
+    &quot;lastResponseModel&quot;: &quot;string&quot;
+  },
+  &quot;eventFields&quot;: {
+    &quot;invocationNum&quot;: &quot;int32&quot;,
+    &quot;initialNumSteps&quot;: &quot;int32&quot;,
+    &quot;modelOutput&quot;: &quot;string&quot;,
+    &quot;modelThinking&quot;: &quot;string&quot;
+  }
+}</pre>
+<small>RESPONSE</small><pre>{
+  &quot;injectSteps&quot;: &quot;[]HookInjectedStep&quot;,
+  &quot;terminationBehavior&quot;: &quot;string&quot;
+}</pre>
+<address>AGY · hooks.proto / PostInvocationHookArgs @ 158075494</address>
+<address>AGY · PostInvocationHookResult @ 158076985</address>
+<a href="#PostInvocation">Permalink</a></details>
+<details id="Stop"><summary><code>Stop</code><small>AGY → hook → AGY &nbsp; protobuf JSON names</small></summary>
+<p>This is a callback at a stopping point. seatd replies with decision continue plus a reason to continue or an empty decision to let the turn end. fullyIdle matters when work remains.</p>
+<p><strong>seatd </strong>Configured by the pipe driver.</p>
+<small>REQUEST</small><pre>{
+  &quot;common&quot;: {
+    &quot;conversationId&quot;: &quot;string&quot;,
+    &quot;workspacePaths&quot;: &quot;[]string&quot;,
+    &quot;transcriptPath&quot;: &quot;string&quot;,
+    &quot;artifactDirectoryPath&quot;: &quot;string&quot;,
+    &quot;executionId&quot;: &quot;string&quot;,
+    &quot;modelName&quot;: &quot;string&quot;,
+    &quot;isBattleMode&quot;: &quot;bool&quot;,
+    &quot;lastUserInput&quot;: &quot;string&quot;,
+    &quot;agentName&quot;: &quot;string&quot;,
+    &quot;parentConversationId&quot;: &quot;string&quot;,
+    &quot;callerContext&quot;: &quot;string&quot;,
+    &quot;rootConversationId&quot;: &quot;string&quot;,
+    &quot;hookEventName&quot;: &quot;string&quot;,
+    &quot;cwd&quot;: &quot;string&quot;,
+    &quot;trajectorySource&quot;: &quot;string&quot;,
+    &quot;lastResponseModel&quot;: &quot;string&quot;
+  },
+  &quot;eventFields&quot;: {
+    &quot;executionNum&quot;: &quot;int32&quot;,
+    &quot;terminationReason&quot;: &quot;string&quot;,
+    &quot;error&quot;: &quot;string&quot;,
+    &quot;fullyIdle&quot;: &quot;bool&quot;,
+    &quot;finalModelOutput&quot;: &quot;string&quot;,
+    &quot;continuationActive&quot;: &quot;bool&quot;
+  }
+}</pre>
+<small>RESPONSE</small><pre>{
+  &quot;decision&quot;: &quot;string&quot;,
+  &quot;reason&quot;: &quot;string&quot;
+}</pre>
+<small>EXAMPLE</small><pre>{
+  &quot;decision&quot;: &quot;continue&quot;,
+  &quot;reason&quot;: &quot;&lt;reason&gt;&quot;
+}</pre>
+<address>AGY · hooks.proto / StopHookArgs @ 158075582</address>
+<address>AGY · StopHookResult @ 158077397</address>
+<address>seatd · agy-hook-answers.policy.ts / GOES_ON, LETS_END</address>
+<a href="#Stop">Permalink</a></details>
+</section>
+<section id="s5"><h2>ACP methods</h2>
+<details id="initialize"><summary><code>initialize</code><small>client → AGY &nbsp; </small></summary>
+<p>Negotiate protocolVersion, client and agent capabilities before opening sessions. Inspect authMethods and sessionCapabilities.</p>
+<p><strong>Reply </strong>Match the JSON-RPC id. Inspect result or error.</p>
+<small>REQUEST</small><pre>{
+  &quot;schema.InitializeParams&quot;: {
+    &quot;protocolVersion&quot;: &quot;int&quot;,
+    &quot;clientInfo&quot;: &quot;JSON · omitempty&quot;,
+    &quot;client_info&quot;: &quot;JSON · omitempty&quot;,
+    &quot;clientCapabilities&quot;: &quot;*schema.ClientCapabilities · omitempty&quot;,
+    &quot;client_capabilities&quot;: &quot;*schema.ClientCapabilities · omitempty&quot;
+  }
+}</pre>
+<small>RESPONSE</small><pre>{
+  &quot;schema.InitializeResult&quot;: {
+    &quot;protocolVersion&quot;: &quot;int&quot;,
+    &quot;agentCapabilities&quot;: &quot;schema.AgentCapabilities&quot;,
+    &quot;agentInfo&quot;: &quot;schema.Implementation&quot;,
+    &quot;authMethods&quot;: &quot;[]schema.AuthMethod&quot;
+  }
+}</pre>
+<address>AGY · acp/server/server.(*Server).handleRequest @ 258561024–258562591</address>
+<address>AGY · acp/server/server.(*Server).handleInitialize @ 258456256–258457759</address>
+<address>AGY · Go struct @ 305406088</address>
+<address>AGY · Go struct @ 301021824</address>
+<address>AGY · ACP dispatcher call @ 258561383</address>
+<a href="#initialize">Permalink</a></details>
+<details id="authenticate"><summary><code>authenticate</code><small>client → AGY &nbsp; </small></summary>
+<p>Choose an advertised methodId. Authentication is separate from prompting.</p>
+<p><strong>Reply </strong>Match the JSON-RPC id. Inspect result or error.</p>
+<small>REQUEST</small><pre>{
+  &quot;schema.AuthenticateParams&quot;: {
+    &quot;methodId&quot;: &quot;string&quot;,
+    &quot;_meta&quot;: &quot;map[string]any · omitempty&quot;
+  }
+}</pre>
+<small>RESPONSE</small><pre>{
+  &quot;schema.AuthenticateResult&quot;: {
+    &quot;_meta&quot;: &quot;map[string]any · omitempty&quot;
+  }
+}</pre>
+<address>AGY · acp/server/server.(*Server).handleRequest @ 258561024–258562591</address>
+<address>AGY · acp/server/server.(*Server).handleAuthenticate @ 258458848–258462079</address>
+<address>AGY · Go struct @ 296467720</address>
+<address>AGY · Go struct @ 294233328</address>
+<address>AGY · ACP dispatcher call @ 258561516</address>
+<a href="#authenticate">Permalink</a></details>
+<details id="logout"><summary><code>logout</code><small>client → AGY &nbsp; </small></summary>
+<p>Session authentication lifecycle. Check advertised logout support.</p>
+<p><strong>Reply </strong>An empty result object is constructed on success. Handle errors by id.</p>
+<address>AGY · acp/server/server.(*Server).handleRequest @ 258561024–258562591</address>
+<address>AGY · acp/server/server.(*Server).handleLogout @ 258462080–258463519</address>
+<address>AGY · ACP dispatcher call @ 258561321</address>
+<a href="#logout">Permalink</a></details>
+<details id="session/new"><summary><code>session/new</code><small>client → AGY &nbsp; </small></summary>
+<p>Open with cwd and optional MCP and directory configuration. Retain the returned sessionId, modes, models and configOptions.</p>
+<p><strong>Reply </strong>Match the JSON-RPC id. Inspect result or error.</p>
+<small>REQUEST</small><pre>{
+  &quot;schema.NewSessionParams&quot;: {
+    &quot;cwd&quot;: &quot;string&quot;,
+    &quot;mcp_servers&quot;: &quot;[]schema.MCPServerConfig · omitempty&quot;,
+    &quot;mcpServers&quot;: &quot;[]schema.MCPServerConfig · omitempty&quot;,
+    &quot;additional_directories&quot;: &quot;[]string · omitempty&quot;,
+    &quot;additionalDirectories&quot;: &quot;[]string · omitempty&quot;,
+    &quot;_meta&quot;: &quot;*schema.SessionMeta · omitempty&quot;
+  }
+}</pre>
+<small>RESPONSE</small><pre>{
+  &quot;schema.NewSessionResult&quot;: {
+    &quot;sessionId&quot;: &quot;string&quot;,
+    &quot;models&quot;: &quot;*schema.SessionModelState · omitempty&quot;,
+    &quot;modes&quot;: &quot;*schema.SessionModeState · omitempty&quot;,
+    &quot;configOptions&quot;: &quot;[]schema.ConfigOption · omitempty&quot;,
+    &quot;_meta&quot;: &quot;map[string]any · omitempty&quot;
+  }
+}</pre>
+<address>AGY · acp/server/server.(*Server).handleRequest @ 258561024–258562591</address>
+<address>AGY · acp/server/server.(*Server).handleSessionNew @ 258566272–258568223</address>
+<address>AGY · Go struct @ 306382008</address>
+<address>AGY · Go struct @ 302526536</address>
+<address>AGY · ACP dispatcher call @ 258561457</address>
+<a href="#session/new">Permalink</a></details>
+<details id="session/list"><summary><code>session/list</code><small>client → AGY &nbsp; </small></summary>
+<p>List discoverable sessions. Unresumed headless runs started from 1.6.4 onward can be absent even with an exact ID.</p>
+<p><strong>Reply </strong>Match the JSON-RPC id. Inspect result or error.</p>
+<small>REQUEST</small><pre>{
+  &quot;schema.ListSessionsParams&quot;: {
+    &quot;cwd&quot;: &quot;string · omitempty&quot;
+  }
+}</pre>
+<small>RESPONSE</small><pre>{
+  &quot;schema.ListSessionsResult&quot;: {
+    &quot;sessions&quot;: &quot;[]schema.SessionInfo&quot;,
+    &quot;nextCursor&quot;: &quot;string · omitempty&quot;
+  }
+}</pre>
+<address>AGY · acp/server/server.(*Server).handleRequest @ 258561024–258562591</address>
+<address>AGY · acp/server/server.(*Server).handleSessionList @ 258605888–258607551</address>
+<address>AGY · Go struct @ 294233928</address>
+<address>AGY · Go struct @ 296468440</address>
+<address>AGY · ACP dispatcher call @ 258561637</address>
+<address>AGY · release notes @ 165036887, 165084794, 165280836</address>
+<a href="#session/list">Permalink</a></details>
+<details id="session/load"><summary><code>session/load</code><small>client → AGY &nbsp; </small></summary>
+<p>Reattach by sessionId with workspace options. Load and resume share a handler. Handle replayed updates. Shared setup constructs the session result. Exact per-route omissions remain open.</p>
+<p><strong>Reply </strong>Match the JSON-RPC id. Inspect result or error.</p>
+<small>REQUEST</small><pre>{
+  &quot;schema.NewSessionParams&quot;: {
+    &quot;cwd&quot;: &quot;string&quot;,
+    &quot;mcp_servers&quot;: &quot;[]schema.MCPServerConfig · omitempty&quot;,
+    &quot;mcpServers&quot;: &quot;[]schema.MCPServerConfig · omitempty&quot;,
+    &quot;additional_directories&quot;: &quot;[]string · omitempty&quot;,
+    &quot;additionalDirectories&quot;: &quot;[]string · omitempty&quot;,
+    &quot;_meta&quot;: &quot;*schema.SessionMeta · omitempty&quot;
+  },
+  &quot;params.287690776&quot;: {
+    &quot;sessionId&quot;: &quot;string&quot;,
+    &quot;session_id&quot;: &quot;string&quot;
+  }
+}</pre>
+<small>RESPONSE</small><pre>{
+  &quot;schema.NewSessionResult&quot;: {
+    &quot;sessionId&quot;: &quot;string&quot;,
+    &quot;models&quot;: &quot;*schema.SessionModelState · omitempty&quot;,
+    &quot;modes&quot;: &quot;*schema.SessionModeState · omitempty&quot;,
+    &quot;configOptions&quot;: &quot;[]schema.ConfigOption · omitempty&quot;,
+    &quot;_meta&quot;: &quot;map[string]any · omitempty&quot;
+  }
+}</pre>
+<address>AGY · acp/server/server.(*Server).handleRequest @ 258561024–258562591</address>
+<address>AGY · acp/server/server.(*Server).handleSessionLoad @ 258588832–258593567</address>
+<address>AGY · Go struct @ 306382008</address>
+<address>AGY · anonymous struct @ 287690776</address>
+<address>AGY · ACP dispatcher call @ 258561696</address>
+<address>AGY · acp/server/server.(*Server).completeSessionSetup @ 258575552–258577343</address>
+<address>AGY · Go struct @ 302526536</address>
+<address>AGY · release notes @ 165036887, 165084794, 165280836</address>
+<a href="#session/load">Permalink</a></details>
+<details id="session/resume"><summary><code>session/resume</code><small>client → AGY &nbsp; </small></summary>
+<p>Resume the named session. Check support during initialization. Embedded release notes specify restoration without history replay. Shared setup constructs the session result. Exact per-route omissions remain open.</p>
+<p><strong>Reply </strong>Match the JSON-RPC id. Inspect result or error.</p>
+<small>REQUEST</small><pre>{
+  &quot;schema.NewSessionParams&quot;: {
+    &quot;cwd&quot;: &quot;string&quot;,
+    &quot;mcp_servers&quot;: &quot;[]schema.MCPServerConfig · omitempty&quot;,
+    &quot;mcpServers&quot;: &quot;[]schema.MCPServerConfig · omitempty&quot;,
+    &quot;additional_directories&quot;: &quot;[]string · omitempty&quot;,
+    &quot;additionalDirectories&quot;: &quot;[]string · omitempty&quot;,
+    &quot;_meta&quot;: &quot;*schema.SessionMeta · omitempty&quot;
+  },
+  &quot;params.287690776&quot;: {
+    &quot;sessionId&quot;: &quot;string&quot;,
+    &quot;session_id&quot;: &quot;string&quot;
+  }
+}</pre>
+<small>RESPONSE</small><pre>{
+  &quot;schema.NewSessionResult&quot;: {
+    &quot;sessionId&quot;: &quot;string&quot;,
+    &quot;models&quot;: &quot;*schema.SessionModelState · omitempty&quot;,
+    &quot;modes&quot;: &quot;*schema.SessionModeState · omitempty&quot;,
+    &quot;configOptions&quot;: &quot;[]schema.ConfigOption · omitempty&quot;,
+    &quot;_meta&quot;: &quot;map[string]any · omitempty&quot;
+  }
+}</pre>
+<address>AGY · acp/server/server.(*Server).handleRequest @ 258561024–258562591</address>
+<address>AGY · acp/server/server.(*Server).handleSessionLoad @ 258588832–258593567</address>
+<address>AGY · Go struct @ 306382008</address>
+<address>AGY · anonymous struct @ 287690776</address>
+<address>AGY · ACP dispatcher call @ 258561958</address>
+<address>AGY · acp/server/server.(*Server).completeSessionSetup @ 258575552–258577343</address>
+<address>AGY · Go struct @ 302526536</address>
+<address>AGY · release notes @ 165036887, 165084794, 165280836</address>
+<a href="#session/resume">Permalink</a></details>
+<details id="session/fork"><summary><code>session/fork</code><small>client → AGY &nbsp; </small></summary>
+<p>Branch a session. A conditional _meta.jetbrains.air.fork can identify a message. Shared setup constructs the session result. Exact per-route omissions remain open.</p>
+<p><strong>Reply </strong>Match the JSON-RPC id. Inspect result or error.</p>
+<small>REQUEST</small><pre>{
+  &quot;schema.NewSessionParams&quot;: {
+    &quot;cwd&quot;: &quot;string&quot;,
+    &quot;mcp_servers&quot;: &quot;[]schema.MCPServerConfig · omitempty&quot;,
+    &quot;mcpServers&quot;: &quot;[]schema.MCPServerConfig · omitempty&quot;,
+    &quot;additional_directories&quot;: &quot;[]string · omitempty&quot;,
+    &quot;additionalDirectories&quot;: &quot;[]string · omitempty&quot;,
+    &quot;_meta&quot;: &quot;*schema.SessionMeta · omitempty&quot;
+  },
+  &quot;schema.ForkSessionParams&quot;: {
+    &quot;sessionId&quot;: &quot;string&quot;,
+    &quot;session_id&quot;: &quot;string&quot;
+  },
+  &quot;schema.SessionForkPoint&quot;: {
+    &quot;version&quot;: &quot;int&quot;,
+    &quot;messageId&quot;: &quot;string&quot;,
+    &quot;messageFingerprint&quot;: &quot;string · omitempty&quot;,
+    &quot;messageOccurrence&quot;: &quot;int · omitempty&quot;
+  }
+}</pre>
+<small>RESPONSE</small><pre>{
+  &quot;schema.NewSessionResult&quot;: {
+    &quot;sessionId&quot;: &quot;string&quot;,
+    &quot;models&quot;: &quot;*schema.SessionModelState · omitempty&quot;,
+    &quot;modes&quot;: &quot;*schema.SessionModeState · omitempty&quot;,
+    &quot;configOptions&quot;: &quot;[]schema.ConfigOption · omitempty&quot;,
+    &quot;_meta&quot;: &quot;map[string]any · omitempty&quot;
+  }
+}</pre>
+<address>AGY · acp/server/server.(*Server).handleRequest @ 258561024–258562591</address>
+<address>AGY · acp/server/server.(*Server).handleSessionFork @ 258569632–258575071</address>
+<address>AGY · Go struct @ 306382008</address>
+<address>AGY · Go struct @ 303933608</address>
+<address>AGY · Go struct @ 301022400</address>
+<address>AGY · ACP dispatcher call @ 258561576</address>
+<address>AGY · acp/server/server.(*Server).completeSessionSetup @ 258575552–258577343</address>
+<address>AGY · Go struct @ 302526536</address>
+<address>AGY · release notes @ 165145291</address>
+<a href="#session/fork">Permalink</a></details>
+<details id="session/prompt"><summary><code>session/prompt</code><small>client → AGY &nbsp; </small></summary>
+<p>Send content blocks with sessionId. A live prompt can steer under some conditions. Treat the correlated prompt reply as the turn outcome. No specific queued UUID promotion or edit is established. The embedded notes describe an additional prompt steering an active turn. The terminal stopReason can include end_turn or cancelled. Keep the two RPC IDs separate.</p>
+<p><strong>Reply </strong>Match the JSON-RPC id. Inspect result or error.</p>
+<small>REQUEST</small><pre>{
+  &quot;schema.PromptParams&quot;: {
+    &quot;sessionId&quot;: &quot;string&quot;,
+    &quot;prompt&quot;: &quot;messages.ContentBlocks&quot;,
+    &quot;messageId&quot;: &quot;string · omitempty&quot;,
+    &quot;_meta&quot;: &quot;*schema.SessionMeta · omitempty&quot;
+  }
+}</pre>
+<small>RESPONSE</small><pre>{
+  &quot;schema.PromptResult&quot;: {
+    &quot;stopReason&quot;: &quot;string&quot;,
+    &quot;usage&quot;: &quot;*messages.Usage · omitempty&quot;
+  }
+}</pre>
+<address>AGY · acp/server/server.(*Server).handleRequest @ 258561024–258562591</address>
+<address>AGY · acp/server/server.(*Server).handleSessionPrompt @ 258521152–258523871</address>
+<address>AGY · Go struct @ 301022016</address>
+<address>AGY · Go struct @ 296468584</address>
+<address>AGY · ACP dispatcher call @ 258561892</address>
+<address>AGY · release notes @ 165118463, 165213577, 165279156</address>
+<address>AGY · acp/server/server.(*Server).awaitTurnRelease @ 258532256–258533695</address>
+<address>AGY · release notes @ 165280836</address>
+<a href="#session/prompt">Permalink</a></details>
+<details id="session/cancel"><summary><code>session/cancel</code><small>client → AGY &nbsp; </small></summary>
+<p>Cancel work for sessionId by notification. Observe the outstanding prompt outcome. This does not identify one queued message.</p>
+<p><strong>Reply </strong>No response expected.</p>
+<small>REQUEST</small><pre>{
+  &quot;params.287636064&quot;: {
+    &quot;sessionId&quot;: &quot;string&quot;
+  }
+}</pre>
+<address>AGY · acp/server/server.(*Server).handleRequest @ 258561024–258562591</address>
+<address>AGY · acp/server/server.(*Server).handleSessionCancel @ 258600256–258601119</address>
+<address>AGY · anonymous struct @ 287636064</address>
+<address>AGY · ACP dispatcher call @ 258561837</address>
+<a href="#session/cancel">Permalink</a></details>
+<details id="session/close"><summary><code>session/close</code><small>client → AGY &nbsp; </small></summary>
+<p>Close a session. Pending interactions can be withdrawn.</p>
+<p><strong>Reply </strong>An empty result object is constructed on success. Handle errors by id.</p>
+<small>REQUEST</small><pre>{
+  &quot;params.287636064&quot;: {
+    &quot;sessionId&quot;: &quot;string&quot;
+  }
+}</pre>
+<address>AGY · acp/server/server.(*Server).handleRequest @ 258561024–258562591</address>
+<address>AGY · acp/server/server.(*Server).handleSessionClose @ 258601760–258602591</address>
+<address>AGY · anonymous struct @ 287636064</address>
+<address>AGY · ACP dispatcher call @ 258561766</address>
+<a href="#session/close">Permalink</a></details>
+<details id="session/set_model"><summary><code>session/set_model</code><small>client → AGY &nbsp; </small></summary>
+<p>Select an advertised modelId.</p>
+<p><strong>Reply </strong>An empty result object is constructed on success. Handle errors by id.</p>
+<small>REQUEST</small><pre>{
+  &quot;params.287636448&quot;: {
+    &quot;sessionId&quot;: &quot;string&quot;,
+    &quot;modelId&quot;: &quot;string&quot;
+  }
+}</pre>
+<address>AGY · acp/server/server.(*Server).handleRequest @ 258561024–258562591</address>
+<address>AGY · acp/server/server.(*Server).handleSessionSetModel @ 258478432–258479103</address>
+<address>AGY · anonymous struct @ 287636448</address>
+<address>AGY · ACP dispatcher call @ 258562147</address>
+<a href="#session/set_model">Permalink</a></details>
+<details id="session/set_mode"><summary><code>session/set_mode</code><small>client → AGY &nbsp; </small></summary>
+<p>Use an advertised modeId. Permission semantics depend on that mode. Release notes name default, accept-edits and plan. Query the active set.</p>
+<p><strong>Reply </strong>An empty result object is constructed on success. Handle errors by id.</p>
+<small>REQUEST</small><pre>{
+  &quot;params.287636320&quot;: {
+    &quot;sessionId&quot;: &quot;string&quot;,
+    &quot;modeId&quot;: &quot;string&quot;
+  }
+}</pre>
+<address>AGY · acp/server/server.(*Server).handleRequest @ 258561024–258562591</address>
+<address>AGY · acp/server/server.(*Server).handleSessionSetMode @ 258511392–258511999</address>
+<address>AGY · anonymous struct @ 287636320</address>
+<address>AGY · ACP dispatcher call @ 258562080</address>
+<address>AGY · release notes @ 165280836</address>
+<a href="#session/set_mode">Permalink</a></details>
+<details id="session/set_config_option"><summary><code>session/set_config_option</code><small>client → AGY &nbsp; </small></summary>
+<p>Send configId and value selected from the current configOptions. Effort depends on the advertised model and options. The handler compares mode, model, thought_level and thinking_level. Use the advertised ID and value. The success body includes configOptions.</p>
+<p><strong>Reply </strong>Match the JSON-RPC id. Inspect result or error.</p>
+<small>REQUEST</small><pre>{
+  &quot;params.287636168&quot;: {
+    &quot;sessionId&quot;: &quot;string&quot;,
+    &quot;configId&quot;: &quot;string&quot;,
+    &quot;value&quot;: &quot;string&quot;
+  }
+}</pre>
+<small>RESPONSE</small><pre>{
+  &quot;params.287598904&quot;: {
+    &quot;configOptions&quot;: &quot;[]schema.ConfigOption&quot;
+  }
+}</pre>
+<address>AGY · acp/server/server.(*Server).handleRequest @ 258561024–258562591</address>
+<address>AGY · acp/server/server.(*Server).handleSessionSetConfigOption @ 258483008–258484895</address>
+<address>AGY · anonymous struct @ 287636168</address>
+<address>AGY · ACP dispatcher call @ 258562216</address>
+<address>AGY · anonymous struct @ 287598904</address>
+<address>AGY · acp/sessionconfig/sessionconfig.ModelOptions @ 252589280–252592991</address>
+<a href="#session/set_config_option">Permalink</a></details>
+<details id="$/cancel_request"><summary><code>$/cancel_request</code><small>client → AGY &nbsp; </small></summary>
+<p>RPC cancellation by params.requestId. Distinct from session/cancel. Check the direction and ID of the outstanding request.</p>
+<p><strong>Reply </strong>No response expected.</p>
+<small>REQUEST</small><pre>{
+  &quot;params.287630352&quot;: {
+    &quot;requestId&quot;: &quot;JSON&quot;
+  }
+}</pre>
+<address>AGY · acp/server/server.(*Server).handleRequest @ 258561024–258562591</address>
+<address>AGY · acp/server/server.(*Server).handleCancelRequest @ 258562592–258563071</address>
+<address>AGY · anonymous struct @ 287630352</address>
+<address>AGY · ACP dispatcher call @ 258562010</address>
+<a href="#$/cancel_request">Permalink</a></details>
+<details id="session/request_permission"><summary><code>session/request_permission</code><small>AGY → client &nbsp; </small></summary>
+<p>Reply to the RPC id using an offered optionId. Inspect options and toolCall.toolCallId. The installed result reads outcome.optionId. The seatd ACP helper additionally uses a nested outcome discriminator selected or cancelled.</p>
+<p>Examples in the sender include allow_once and reject_once option kinds. allow_conversation is conditional. Never turn an unanswered prompt into a standing approval. The example follows the seatd ACP helper.</p>
+<small>REQUEST</small><pre>{
+  &quot;schema.RequestPermissionParams&quot;: {
+    &quot;sessionId&quot;: &quot;string&quot;,
+    &quot;toolCall&quot;: &quot;messages.ToolCallSessionUpdate&quot;,
+    &quot;options&quot;: &quot;[]schema.PermissionOption&quot;,
+    &quot;_meta&quot;: &quot;*messages.ToolCallMeta · omitempty&quot;
+  },
+  &quot;schema.PermissionOption&quot;: {
+    &quot;optionId&quot;: &quot;string&quot;,
+    &quot;name&quot;: &quot;string&quot;,
+    &quot;kind&quot;: &quot;string · omitempty&quot;
+  }
+}</pre>
+<small>RESPONSE</small><pre>{
+  &quot;schema.RequestPermissionResult&quot;: {
+    &quot;outcome&quot;: &quot;schema.AllowedOutcome&quot;
+  },
+  &quot;schema.AllowedOutcome&quot;: {
+    &quot;optionId&quot;: &quot;string&quot;
+  }
+}</pre>
+<small>EXAMPLE</small><pre>{
+  &quot;jsonrpc&quot;: &quot;2.0&quot;,
+  &quot;id&quot;: &quot;&lt;same RPC id&gt;&quot;,
+  &quot;result&quot;: {
+    &quot;outcome&quot;: {
+      &quot;outcome&quot;: &quot;selected&quot;,
+      &quot;optionId&quot;: &quot;&lt;offered optionId&gt;&quot;
+    }
+  }
+}</pre>
+<address>AGY · acp/server/server.(*Server).requestPermissionFromClient @ 258515456–258519487</address>
+<address>AGY · Go struct @ 301022208</address>
+<address>AGY · Go struct @ 299083536</address>
+<address>AGY · Go struct @ 294234288</address>
+<address>AGY · Go struct @ 294233088</address>
+<address>seatd · apps/pipe/src/acp/acp-control.policy.ts / permissionOutcomeOf</address>
+<a href="#session/request_permission">Permalink</a></details>
+<details id="elicitation/create"><summary><code>elicitation/create</code><small>AGY → client &nbsp; </small></summary>
+<p>A client advertising form support can receive a question. Return action and content keyed by requestedSchema, correlated to the request id. Do not turn answers into permission decisions. The answer reader checks action accept. Use the schema property names, including q&lt;n&gt; and optional q&lt;n&gt;_other when supplied. Chat fallback exists. Other action handling is unresolved.</p>
+<small>REQUEST</small><pre>{
+  &quot;schema.CreateElicitationParams&quot;: {
+    &quot;sessionId&quot;: &quot;string&quot;,
+    &quot;toolCallId&quot;: &quot;string · omitempty&quot;,
+    &quot;mode&quot;: &quot;string&quot;,
+    &quot;message&quot;: &quot;string&quot;,
+    &quot;requestedSchema&quot;: &quot;schema.ElicitationSchema&quot;
+  },
+  &quot;schema.ElicitationSchema&quot;: {
+    &quot;type&quot;: &quot;string&quot;,
+    &quot;properties&quot;: &quot;map[string]schema.ElicitationProperty&quot;,
+    &quot;required&quot;: &quot;[]string · omitempty&quot;
+  },
+  &quot;schema.ElicitationProperty&quot;: {
+    &quot;type&quot;: &quot;string&quot;,
+    &quot;title&quot;: &quot;string · omitempty&quot;,
+    &quot;description&quot;: &quot;string · omitempty&quot;,
+    &quot;oneOf&quot;: &quot;[]schema.ElicitationEnumOption · omitempty&quot;,
+    &quot;items&quot;: &quot;*schema.ElicitationMultiSelectItems · omitempty&quot;
+  }
+}</pre>
+<small>RESPONSE</small><pre>{
+  &quot;schema.CreateElicitationResult&quot;: {
+    &quot;action&quot;: &quot;string&quot;,
+    &quot;content&quot;: &quot;map[string]JSON · omitempty&quot;
+  }
+}</pre>
+<small>EXAMPLE</small><pre>{
+  &quot;jsonrpc&quot;: &quot;2.0&quot;,
+  &quot;id&quot;: &quot;&lt;same RPC id&gt;&quot;,
+  &quot;result&quot;: {
+    &quot;action&quot;: &quot;accept&quot;,
+    &quot;content&quot;: {
+      &quot;&lt;schema property&gt;&quot;: &quot;&lt;chosen value&gt;&quot;
+    }
+  }
+}</pre>
+<address>AGY · acp/server/server.(*Server).elicitQuestionAnswers @ 258490112–258490591</address>
+<address>AGY · Go struct @ 302526104</address>
+<address>AGY · Go struct @ 299083032</address>
+<address>AGY · Go struct @ 302526320</address>
+<address>AGY · Go struct @ 296468152</address>
+<address>AGY · acp/server/server.questionAnswersFromElicitation @ 258487744–258489023</address>
+<address>AGY · acp/server/server.buildQuestionElicitation @ 258485536–258487743</address>
+<address>AGY · acp/server/server.(*Server).presentAskedQuestionInChat @ 258494560–258496159</address>
+<a href="#elicitation/create">Permalink</a></details>
+<details id="session/update"><summary><code>session/update</code><small>AGY → client &nbsp; </small></summary>
+<p>Process update.sessionUpdate per sessionId. No reply.</p>
+<small>REQUEST</small><pre>{
+  &quot;schema.SessionNotification&quot;: {
+    &quot;sessionId&quot;: &quot;string&quot;,
+    &quot;update&quot;: &quot;messages.SessionUpdate&quot;
+  }
+}</pre>
+<address>AGY · acp/server/server.(*Server).sendStepUpdatesForGen @ 258630400–258634623</address>
+<address>AGY · Go struct @ 296469016</address>
+<address>AGY · acp/server/server.(*Server).sendToolAndInteractionUpdates @ 258634624–258640639</address>
+<address>AGY · acp/server/server.(*Server).writeUsageUpdate @ 258649856–258650303</address>
+<address>AGY · acp/server/server.(*Server).sendAvailableCommands @ 258650304–258651647</address>
+<a href="#session/update">Permalink</a></details>
+</section>
+<section id="s6"><h2>ACP updates and content</h2>
+<details id="text"><summary><code>text</code><small>ACP nested &nbsp; </small></summary>
+<p>Content discriminator type. Input support varies with capabilities and message context.</p>
+<small>SHAPE</small><pre>{
+  &quot;messages.TextContentBlock&quot;: {
+    &quot;text&quot;: &quot;string&quot;
+  }
+}</pre>
+<address>AGY · acp/messages/messages.TextContentBlock.Type @ 171736128–171736159</address>
+<address>AGY · Go struct @ 299283120</address>
+<a href="#text">Permalink</a></details>
+<details id="resource_link"><summary><code>resource_link</code><small>ACP nested &nbsp; </small></summary>
+<p>Content discriminator type. Input support varies with capabilities and message context.</p>
+<small>SHAPE</small><pre>{
+  &quot;messages.ResourceLinkContentBlock&quot;: {
+    &quot;uri&quot;: &quot;string&quot;,
+    &quot;name&quot;: &quot;string&quot;,
+    &quot;title&quot;: &quot;string · omitempty&quot;
+  }
+}</pre>
+<address>AGY · acp/messages/messages.ResourceLinkContentBlock.Type @ 171736320–171736351</address>
+<address>AGY · Go struct @ 302766512</address>
+<a href="#resource_link">Permalink</a></details>
+<details id="image"><summary><code>image</code><small>ACP nested &nbsp; </small></summary>
+<p>Content discriminator type. Input support varies with capabilities and message context.</p>
+<small>SHAPE</small><pre>{
+  &quot;messages.ImageContentBlock&quot;: {
+    &quot;data&quot;: &quot;string&quot;,
+    &quot;mimeType&quot;: &quot;string&quot;,
+    &quot;uri&quot;: &quot;string · omitempty&quot;
+  }
+}</pre>
+<address>AGY · acp/messages/messages.ImageContentBlock.Type @ 171736672–171736703</address>
+<address>AGY · Go struct @ 302766296</address>
+<a href="#image">Permalink</a></details>
+<details id="audio"><summary><code>audio</code><small>ACP nested &nbsp; </small></summary>
+<p>Content discriminator type. Input support varies with capabilities and message context.</p>
+<small>SHAPE</small><pre>{
+  &quot;messages.AudioContentBlock&quot;: {
+    &quot;data&quot;: &quot;string&quot;,
+    &quot;mimeType&quot;: &quot;string&quot;
+  }
+}</pre>
+<address>AGY · acp/messages/messages.AudioContentBlock.Type @ 171737024–171737055</address>
+<address>AGY · Go struct @ 301312128</address>
+<a href="#audio">Permalink</a></details>
+<details id="resource"><summary><code>resource</code><small>ACP nested &nbsp; </small></summary>
+<p>Content discriminator type. Input support varies with capabilities and message context.</p>
+<small>SHAPE</small><pre>{
+  &quot;messages.EmbeddedResourceContentBlock&quot;: {
+    &quot;resource&quot;: &quot;messages.EmbeddedResource&quot;
+  }
+}</pre>
+<address>AGY · acp/messages/messages.EmbeddedResourceContentBlock.Type @ 171737504–171737535</address>
+<address>AGY · Go struct @ 299282952</address>
+<a href="#resource">Permalink</a></details>
+<details id="diff"><summary><code>diff</code><small>ACP nested &nbsp; </small></summary>
+<p>Content discriminator type. Input support varies with capabilities and message context.</p>
+<small>SHAPE</small><pre>{
+  &quot;messages.DiffToolCallContent&quot;: {
+    &quot;path&quot;: &quot;string&quot;,
+    &quot;newText&quot;: &quot;string&quot;,
+    &quot;oldText&quot;: &quot;string · omitempty&quot;
+  }
+}</pre>
+<address>AGY · acp/messages/messages.DiffToolCallContent.Type @ 171742560–171742591</address>
+<address>AGY · Go struct @ 302766080</address>
+<a href="#diff">Permalink</a></details>
+<details id="content"><summary><code>content</code><small>ACP nested &nbsp; </small></summary>
+<p>Content discriminator type. Input support varies with capabilities and message context.</p>
+<small>SHAPE</small><pre>{
+  &quot;messages.ContentToolCallContent&quot;: {
+    &quot;content&quot;: &quot;messages.ContentBlock · omitempty&quot;
+  }
+}</pre>
+<address>AGY · acp/messages/messages.ContentToolCallContent.Type @ 171742912–171742943</address>
+<address>AGY · Go struct @ 299282616</address>
+<a href="#content">Permalink</a></details>
+<details id="agent_thought_chunk"><summary><code>agent_thought_chunk</code><small>AGY → client &nbsp; </small></summary>
+<p>update.sessionUpdate</p>
+<small>SHAPE</small><pre>{
+  &quot;messages.AgentThoughtChunkSessionUpdate&quot;: {
+    &quot;content&quot;: &quot;messages.ContentBlock&quot;,
+    &quot;messageId&quot;: &quot;string · omitempty&quot;
+  }
+}</pre>
+<address>AGY · acp/messages/messages.AgentThoughtChunkSessionUpdate.SessionUpdate @ 171743104–171743135</address>
+<address>AGY · Go struct @ 301311936</address>
+<a href="#agent_thought_chunk">Permalink</a></details>
+<details id="agent_message_chunk"><summary><code>agent_message_chunk</code><small>AGY → client &nbsp; </small></summary>
+<p>update.sessionUpdate</p>
+<small>SHAPE</small><pre>{
+  &quot;messages.AgentMessageChunkSessionUpdate&quot;: {
+    &quot;content&quot;: &quot;messages.ContentBlock&quot;,
+    &quot;messageId&quot;: &quot;string · omitempty&quot;
+  }
+}</pre>
+<address>AGY · acp/messages/messages.AgentMessageChunkSessionUpdate.SessionUpdate @ 171743360–171743391</address>
+<address>AGY · Go struct @ 301311744</address>
+<a href="#agent_message_chunk">Permalink</a></details>
+<details id="user_message_chunk"><summary><code>user_message_chunk</code><small>AGY → client &nbsp; </small></summary>
+<p>update.sessionUpdate</p>
+<small>SHAPE</small><pre>{
+  &quot;messages.UserMessageChunkSessionUpdate&quot;: {
+    &quot;content&quot;: &quot;messages.ContentBlock&quot;
+  }
+}</pre>
+<address>AGY · acp/messages/messages.UserMessageChunkSessionUpdate.SessionUpdate @ 171743616–171743647</address>
+<address>AGY · Go struct @ 299283288</address>
+<a href="#user_message_chunk">Permalink</a></details>
+<details id="available_commands_update"><summary><code>available_commands_update</code><small>AGY → client &nbsp; </small></summary>
+<p>update.sessionUpdate</p>
+<small>SHAPE</small><pre>{
+  &quot;messages.AvailableCommandsSessionUpdate&quot;: {
+    &quot;availableCommands&quot;: &quot;[]messages.AvailableCommand&quot;
+  }
+}</pre>
+<address>AGY · acp/messages/messages.AvailableCommandsSessionUpdate.SessionUpdate @ 171743808–171743839</address>
+<address>AGY · Go struct @ 299282280</address>
+<a href="#available_commands_update">Permalink</a></details>
+<details id="tool_call"><summary><code>tool_call</code><small>AGY → client &nbsp; </small></summary>
+<p>update.sessionUpdate</p>
+<p><strong>Reply </strong>Track by toolCallId. Permission requests and question forms use their own JSON-RPC IDs.</p>
+<small>SHAPE</small><pre>{
+  &quot;messages.ToolCallSessionUpdate&quot;: {
+    &quot;toolCallId&quot;: &quot;string&quot;,
+    &quot;name&quot;: &quot;string&quot;,
+    &quot;args&quot;: &quot;any · omitempty&quot;,
+    &quot;status&quot;: &quot;string&quot;,
+    &quot;kind&quot;: &quot;string · omitempty&quot;,
+    &quot;title&quot;: &quot;string · omitempty&quot;,
+    &quot;locations&quot;: &quot;[]messages.ToolCallLocation · omitempty&quot;,
+    &quot;rawInput&quot;: &quot;any · omitempty&quot;,
+    &quot;rawOutput&quot;: &quot;any · omitempty&quot;,
+    &quot;content&quot;: &quot;[]messages.ToolCallContent · omitempty&quot;,
+    &quot;_meta&quot;: &quot;*messages.ToolCallMeta · omitempty&quot;
+  }
+}</pre>
+<small>VALUES</small><pre>[
+  &quot;pending&quot;,
+  &quot;in_progress&quot;,
+  &quot;completed&quot;,
+  &quot;failed&quot;
+]</pre>
+<address>AGY · acp/messages/messages.ToolCallSessionUpdate.SessionUpdate @ 171744096–171744127</address>
+<address>AGY · Go struct @ 307694160</address>
+<address>AGY · acp/server/server.(*Server).sendToolAndInteractionUpdates @ 258634624–258640639</address>
+<a href="#tool_call">Permalink</a></details>
+<details id="tool_call_update"><summary><code>tool_call_update</code><small>AGY → client &nbsp; </small></summary>
+<p>update.sessionUpdate</p>
+<p><strong>Reply </strong>Track by toolCallId. Permission requests and question forms use their own JSON-RPC IDs.</p>
+<small>SHAPE</small><pre>{
+  &quot;messages.ToolCallUpdateSessionUpdate&quot;: {
+    &quot;toolCallId&quot;: &quot;string&quot;,
+    &quot;name&quot;: &quot;string&quot;,
+    &quot;args&quot;: &quot;any · omitempty&quot;,
+    &quot;status&quot;: &quot;string&quot;,
+    &quot;kind&quot;: &quot;string · omitempty&quot;,
+    &quot;title&quot;: &quot;string · omitempty&quot;,
+    &quot;locations&quot;: &quot;[]messages.ToolCallLocation · omitempty&quot;,
+    &quot;rawInput&quot;: &quot;any · omitempty&quot;,
+    &quot;rawOutput&quot;: &quot;any · omitempty&quot;,
+    &quot;content&quot;: &quot;[]messages.ToolCallContent · omitempty&quot;,
+    &quot;_meta&quot;: &quot;*messages.ToolCallMeta · omitempty&quot;
+  }
+}</pre>
+<small>VALUES</small><pre>[
+  &quot;pending&quot;,
+  &quot;in_progress&quot;,
+  &quot;completed&quot;,
+  &quot;failed&quot;
+]</pre>
+<address>AGY · acp/messages/messages.ToolCallUpdateSessionUpdate.SessionUpdate @ 171744512–171744543</address>
+<address>AGY · Go struct @ 307694568</address>
+<address>AGY · acp/server/server.(*Server).sendToolAndInteractionUpdates @ 258634624–258640639</address>
+<a href="#tool_call_update">Permalink</a></details>
+<details id="config_option_update"><summary><code>config_option_update</code><small>AGY → client &nbsp; </small></summary>
+<p>update.sessionUpdate</p>
+<small>SHAPE</small><pre>{
+  &quot;messages.ConfigOptionUpdateSessionUpdate&quot;: {
+    &quot;configOptions&quot;: &quot;any&quot;
+  }
+}</pre>
+<address>AGY · acp/messages/messages.ConfigOptionUpdateSessionUpdate.SessionUpdate @ 171744928–171744959</address>
+<address>AGY · Go struct @ 299282448</address>
+<a href="#config_option_update">Permalink</a></details>
+<details id="current_mode_update"><summary><code>current_mode_update</code><small>AGY → client &nbsp; </small></summary>
+<p>update.sessionUpdate</p>
+<small>SHAPE</small><pre>{
+  &quot;messages.CurrentModeUpdateSessionUpdate&quot;: {
+    &quot;currentModeId&quot;: &quot;string&quot;
+  }
+}</pre>
+<address>AGY · acp/messages/messages.CurrentModeUpdateSessionUpdate.SessionUpdate @ 171745120–171745151</address>
+<address>AGY · Go struct @ 299282784</address>
+<a href="#current_mode_update">Permalink</a></details>
+<details id="session_info_update"><summary><code>session_info_update</code><small>AGY → client &nbsp; </small></summary>
+<p>update.sessionUpdate</p>
+<small>SHAPE</small><pre>{
+  &quot;messages.SessionInfoUpdateSessionUpdate&quot;: {
+    &quot;title&quot;: &quot;string · omitempty&quot;,
+    &quot;updatedAt&quot;: &quot;string · omitempty&quot;
+  }
+}</pre>
+<address>AGY · acp/messages/messages.SessionInfoUpdateSessionUpdate.SessionUpdate @ 171745312–171745343</address>
+<address>AGY · Go struct @ 301312320</address>
+<a href="#session_info_update">Permalink</a></details>
+<details id="usage_update"><summary><code>usage_update</code><small>AGY → client &nbsp; </small></summary>
+<p>update.sessionUpdate</p>
+<small>SHAPE</small><pre>{
+  &quot;messages.UsageUpdateSessionUpdate&quot;: {
+    &quot;used&quot;: &quot;int64&quot;,
+    &quot;size&quot;: &quot;int64&quot;,
+    &quot;_meta&quot;: &quot;*messages.UsageUpdateMeta · omitempty&quot;
+  }
+}</pre>
+<address>AGY · acp/messages/messages.UsageUpdateSessionUpdate.SessionUpdate @ 171745568–171745599</address>
+<address>AGY · Go struct @ 302766728</address>
+<a href="#usage_update">Permalink</a></details>
+</section>
+<section id="s7"><h2>CLI flags</h2>
+<details id="--add-dir"><summary><code>--add-dir</code><small> &nbsp; launch</small></summary>
+<p>Add a directory to the workspace (repeatable) (default [])</p>
+<address>agy --help · line 2</address>
+<a href="#--add-dir">Permalink</a></details>
+<details id="--agent"><summary><code>--agent</code><small> &nbsp; launch</small></summary>
+<p>Agent for the current CLI session</p>
+<address>agy --help · line 3</address>
+<a href="#--agent">Permalink</a></details>
+<details id="-c"><summary><code>-c</code><small> &nbsp; launch</small></summary>
+<p>Short alias for --continue</p>
+<address>agy --help · line 4</address>
+<a href="#-c">Permalink</a></details>
+<details id="--continue"><summary><code>--continue</code><small> &nbsp; launch</small></summary>
+<p>Continue the most recent conversation</p>
+<address>agy --help · line 5</address>
+<a href="#--continue">Permalink</a></details>
+<details id="--conversation"><summary><code>--conversation</code><small> &nbsp; launch</small></summary>
+<p>Resume a previous conversation by ID</p>
+<address>agy --help · line 6</address>
+<a href="#--conversation">Permalink</a></details>
+<details id="--dangerously-skip-permissions"><summary><code>--dangerously-skip-permissions</code><small> &nbsp; launch</small></summary>
+<p>Auto-approve all tool permission requests without prompting</p>
+<address>agy --help · line 7</address>
+<a href="#--dangerously-skip-permissions">Permalink</a></details>
+<details id="--disable-slash-commands"><summary><code>--disable-slash-commands</code><small> &nbsp; launch</small></summary>
+<p>Disable slash command and skill expansion in print mode</p>
+<address>agy --help · line 8</address>
+<a href="#--disable-slash-commands">Permalink</a></details>
+<details id="--effort"><summary><code>--effort</code><small> &nbsp; launch</small></summary>
+<p>Reasoning effort for the current CLI session (none|low|medium|high|xhigh|max)</p>
+<address>agy --help · line 9</address>
+<a href="#--effort">Permalink</a></details>
+<details id="--hub"><summary><code>--hub</code><small> &nbsp; launch</small></summary>
+<p>Serve the Web UI on a local port instead of the terminal UI</p>
+<address>agy --help · line 10</address>
+<a href="#--hub">Permalink</a></details>
+<details id="--hub-port"><summary><code>--hub-port</code><small> &nbsp; launch</small></summary>
+<p>Port for the web UI in --hub mode; 0 uses 4400 (default 0)</p>
+<address>agy --help · line 11</address>
+<a href="#--hub-port">Permalink</a></details>
+<details id="-i"><summary><code>-i</code><small> &nbsp; launch</small></summary>
+<p>Short alias for --prompt-interactive</p>
+<address>agy --help · line 12</address>
+<a href="#-i">Permalink</a></details>
+<details id="--input-format"><summary><code>--input-format</code><small> &nbsp; launch</small></summary>
+<p>Input format for print mode (text, stream-json). stream-json reads one NDJSON message per line from stdin and runs a turn for each; it requires --output-format stream-json (default text)</p>
+<address>agy --help · line 13</address>
+<a href="#--input-format">Permalink</a></details>
+<details id="--json-schema"><summary><code>--json-schema</code><small> &nbsp; launch</small></summary>
+<p>Optional JSON schema string or path to a schema file to enforce structured output (for stream-json, only applicable to the final result)</p>
+<address>agy --help · line 14</address>
+<a href="#--json-schema">Permalink</a></details>
+<details id="--log-file"><summary><code>--log-file</code><small> &nbsp; launch</small></summary>
+<p>Override CLI log file path</p>
+<address>agy --help · line 15</address>
+<a href="#--log-file">Permalink</a></details>
+<details id="--mode"><summary><code>--mode</code><small> &nbsp; launch</small></summary>
+<p>Set the agent execution mode for this session (accept-edits, auto, plan)</p>
+<address>agy --help · line 16</address>
+<a href="#--mode">Permalink</a></details>
+<details id="--model"><summary><code>--model</code><small> &nbsp; launch</small></summary>
+<p>Model for the current CLI session</p>
+<address>agy --help · line 17</address>
+<a href="#--model">Permalink</a></details>
+<details id="--new-project"><summary><code>--new-project</code><small> &nbsp; launch</small></summary>
+<p>Create a new project for this session</p>
+<address>agy --help · line 18</address>
+<a href="#--new-project">Permalink</a></details>
+<details id="--no-server"><summary><code>--no-server</code><small> &nbsp; launch</small></summary>
+<p>Run with an embedded language server instead of attaching to or starting a shared server</p>
+<address>agy --help · line 19</address>
+<a href="#--no-server">Permalink</a></details>
+<details id="--output-format"><summary><code>--output-format</code><small> &nbsp; launch</small></summary>
+<p>Output format for print mode (text, json, stream-json) (default text)</p>
+<address>agy --help · line 20</address>
+<a href="#--output-format">Permalink</a></details>
+<details id="-p"><summary><code>-p</code><small> &nbsp; launch</small></summary>
+<p>Short alias for --print</p>
+<address>agy --help · line 21</address>
+<a href="#-p">Permalink</a></details>
+<details id="--print"><summary><code>--print</code><small> &nbsp; launch</small></summary>
+<p>Run a single prompt non-interactively and print the response</p>
+<address>agy --help · line 22</address>
+<a href="#--print">Permalink</a></details>
+<details id="--print-timeout"><summary><code>--print-timeout</code><small> &nbsp; launch</small></summary>
+<p>Optional time limit for print mode; 0 waits until the turn completes (default 0s)</p>
+<address>agy --help · line 23</address>
+<a href="#--print-timeout">Permalink</a></details>
+<details id="--project"><summary><code>--project</code><small> &nbsp; launch</small></summary>
+<p>Project ID or project name for the current CLI session</p>
+<address>agy --help · line 24</address>
+<a href="#--project">Permalink</a></details>
+<details id="--prompt"><summary><code>--prompt</code><small> &nbsp; launch</small></summary>
+<p>Alias for --print</p>
+<address>agy --help · line 25</address>
+<a href="#--prompt">Permalink</a></details>
+<details id="--prompt-interactive"><summary><code>--prompt-interactive</code><small> &nbsp; launch</small></summary>
+<p>Run an initial prompt interactively and continue the session</p>
+<address>agy --help · line 26</address>
+<a href="#--prompt-interactive">Permalink</a></details>
+<details id="-r"><summary><code>-r</code><small> &nbsp; launch</small></summary>
+<p>Short alias for --conversation</p>
+<address>agy --help · line 27</address>
+<a href="#-r">Permalink</a></details>
+<details id="--remote-agent"><summary><code>--remote-agent</code><small> &nbsp; launch</small></summary>
+<p>Run this session&#x27;s conversations using remote agents; --project then names a remote project by ID or name, otherwise they open in this machine&#x27;s default remote project</p>
+<address>agy --help · line 28</address>
+<a href="#--remote-agent">Permalink</a></details>
+<details id="--remote-control"><summary><code>--remote-control</code><small> &nbsp; launch</small></summary>
+<p>Create a remote connection for the CLI session on start up</p>
+<address>agy --help · line 29</address>
+<a href="#--remote-control">Permalink</a></details>
+<details id="--resume"><summary><code>--resume</code><small> &nbsp; launch</small></summary>
+<p>Alias for --conversation</p>
+<address>agy --help · line 30</address>
+<a href="#--resume">Permalink</a></details>
+<details id="--sandbox"><summary><code>--sandbox</code><small> &nbsp; launch</small></summary>
+<p>Run in a sandbox with terminal restrictions enabled</p>
+<address>agy --help · line 31</address>
+<a href="#--sandbox">Permalink</a></details>
+<details id="--server"><summary><code>--server</code><small> &nbsp; launch</small></summary>
+<p>Attach to a running shared CLI server (fail if none is running)</p>
+<address>agy --help · line 32</address>
+<a href="#--server">Permalink</a></details>
+<details id="--settings"><summary><code>--settings</code><small> &nbsp; launch</small></summary><p data-lookup><a href="tool-lookup.html">Native discovery</a> Project literal boolean anthropic/alwaysLoad to antigravity/alwaysLoad on every served page. Preserve descriptions, schemas, unrelated metadata, nextCursor, call approval and result correlation. Internal enableLazyLoad and nonBlockingTurnLoad remain unverified CLI controls.</p>
+<p>Settings for this session only, never saved: a JSON object of settings.json keys, inline or as a file path</p>
+<address>agy --help · line 33</address>
+<a href="#--settings">Permalink</a></details>
+</section>
+<section id="s8"><h2>Subcommands</h2>
+<details id="acp"><summary><code>acp</code><small>operator → CLI &nbsp; </small></summary>
+<p>Start the Agent Client Protocol (ACP) stdio server</p>
+<address>agy --help · line 36</address>
+<a href="#acp">Permalink</a></details>
+<details id="agent"><summary><code>agent</code><small>operator → CLI &nbsp; </small></summary>
+<p>List available agents</p>
+<address>agy --help · line 37</address>
+<a href="#agent">Permalink</a></details>
+<details id="agents"><summary><code>agents</code><small>operator → CLI &nbsp; </small></summary>
+<p>List available agents</p>
+<address>agy --help · line 38</address>
+<a href="#agents">Permalink</a></details>
+<details id="agentview"><summary><code>agentview</code><small>operator → CLI &nbsp; </small></summary>
+<p>Open the CLI on the Agent View: every conversation, what waits on you</p>
+<address>agy --help · line 39</address>
+<a href="#agentview">Permalink</a></details>
+<details id="changelog"><summary><code>changelog</code><small>operator → CLI &nbsp; </small></summary>
+<p>Show changelog and release notes</p>
+<address>agy --help · line 40</address>
+<a href="#changelog">Permalink</a></details>
+<details id="conversations"><summary><code>conversations</code><small>operator → CLI &nbsp; </small></summary>
+<p>Manage saved conversations (list, clean, compact)</p>
+<address>agy --help · line 41</address>
+<a href="#conversations">Permalink</a></details>
+<details id="help"><summary><code>help</code><small>operator → CLI &nbsp; </small></summary>
+<p>Show help for subcommands</p>
+<address>agy --help · line 42</address>
+<a href="#help">Permalink</a></details>
+<details id="install"><summary><code>install</code><small>operator → CLI &nbsp; </small></summary>
+<p>Configure environment paths and shell settings</p>
+<address>agy --help · line 43</address>
+<a href="#install">Permalink</a></details>
+<details id="login"><summary><code>login</code><small>operator → CLI &nbsp; </small></summary>
+<p>Sign in to your account</p>
+<address>agy --help · line 44</address>
+<a href="#login">Permalink</a></details>
+<details id="s8-logout"><summary><code>logout</code><small>operator → CLI &nbsp; </small></summary>
+<p>Sign out and clear saved credentials</p>
+<address>agy --help · line 45</address>
+<a href="#s8-logout">Permalink</a></details>
+<details id="mcp"><summary><code>mcp</code><small>operator → CLI &nbsp; </small></summary><p data-lookup><a href="tool-lookup.html">Native discovery</a> Project literal boolean anthropic/alwaysLoad to antigravity/alwaysLoad on every served page. Preserve descriptions, schemas, unrelated metadata, nextCursor, call approval and result correlation. Internal enableLazyLoad and nonBlockingTurnLoad remain unverified CLI controls.</p>
+<p>Manage MCP servers (add, remove, list, enable, disable)</p>
+<address>agy --help · line 46</address>
+<a href="#mcp">Permalink</a></details>
+<details id="mic-serve"><summary><code>mic-serve</code><small>operator → CLI &nbsp; </small></summary>
+<p>Serve this machine&#x27;s microphone to a CLI on another host</p>
+<address>agy --help · line 47</address>
+<a href="#mic-serve">Permalink</a></details>
+<details id="models"><summary><code>models</code><small>operator → CLI &nbsp; </small></summary>
+<p>List available models</p>
+<address>agy --help · line 48</address>
+<a href="#models">Permalink</a></details>
+<details id="plugin"><summary><code>plugin</code><small>operator → CLI &nbsp; </small></summary>
+<p>Manage plugins (install, uninstall, list, enable, disable)</p>
+<address>agy --help · line 49</address>
+<a href="#plugin">Permalink</a></details>
+<details id="plugins"><summary><code>plugins</code><small>operator → CLI &nbsp; </small></summary>
+<p>Alias for plugin</p>
+<address>agy --help · line 50</address>
+<a href="#plugins">Permalink</a></details>
+<details id="remote-control"><summary><code>remote-control</code><small>operator → CLI &nbsp; </small></summary>
+<p>Connect this machine to web/mobile Remote Control (start, status, stop)</p>
+<address>agy --help · line 51</address>
+<a href="#remote-control">Permalink</a></details>
+<details id="server"><summary><code>server</code><small>operator → CLI &nbsp; </small></summary>
+<p>Manage the shared local CLI server (start, status, stop, restart, run)</p>
+<address>agy --help · line 52</address>
+<a href="#server">Permalink</a></details>
+<details id="update"><summary><code>update</code><small>operator → CLI &nbsp; </small></summary>
+<p>Update CLI</p>
+<address>agy --help · line 53</address>
+<a href="#update">Permalink</a></details>
+<details id="usage"><summary><code>usage</code><small>operator → CLI &nbsp; </small></summary>
+<p>Show account quota usage</p>
+<address>agy --help · line 54</address>
+<a href="#usage">Permalink</a></details>
+</section>
+<section id="s9"><h2>Management commands</h2>
+<details id="agentview---needs-you"><summary><code>agentview --needs-you</code><small> &nbsp; launch</small></summary>
+<p>Show only the conversations that wait on you</p>
+<address>agy help agentview · line 8</address>
+<a href="#agentview---needs-you">Permalink</a></details>
+<details id="agentview---remote-agent"><summary><code>agentview --remote-agent</code><small> &nbsp; launch</small></summary>
+<p>Run this session&#x27;s conversations using remote agents</p>
+<address>agy help agentview · line 9</address>
+<a href="#agentview---remote-agent">Permalink</a></details>
+<details id="conversations-list"><summary><code>conversations list</code><small>operator → CLI &nbsp; help only</small></summary>
+<p>Separate management subcommand. Inspection or help.</p>
+<address>agy help conversations · line 4</address>
+<a href="#conversations-list">Permalink</a></details>
+<details id="conversations-clean"><summary><code>conversations clean</code><small>operator → CLI &nbsp; help only</small></summary>
+<p>Separate management subcommand. May change persistent or running state.</p>
+<address>agy help conversations · line 5</address>
+<a href="#conversations-clean">Permalink</a></details>
+<details id="conversations-compact"><summary><code>conversations compact</code><small>operator → CLI &nbsp; help only</small></summary>
+<p>Separate management subcommand. May change persistent or running state.</p>
+<address>agy help conversations · line 6</address>
+<a href="#conversations-compact">Permalink</a></details>
+<details id="mcp-add"><summary><code>mcp add</code><small>operator → CLI &nbsp; help only</small></summary>
+<p>Separate management subcommand. May change persistent or running state.</p>
+<address>agy help mcp · line 4</address>
+<a href="#mcp-add">Permalink</a></details>
+<details id="mcp-remove"><summary><code>mcp remove</code><small>operator → CLI &nbsp; help only</small></summary>
+<p>Separate management subcommand. May change persistent or running state.</p>
+<address>agy help mcp · line 5</address>
+<a href="#mcp-remove">Permalink</a></details>
+<details id="mcp-list"><summary><code>mcp list</code><small>operator → CLI &nbsp; help only</small></summary>
+<p>Separate management subcommand. Inspection or help.</p>
+<address>agy help mcp · line 6</address>
+<a href="#mcp-list">Permalink</a></details>
+<details id="mcp-enable"><summary><code>mcp enable</code><small>operator → CLI &nbsp; help only</small></summary>
+<p>Separate management subcommand. May change persistent or running state.</p>
+<address>agy help mcp · line 7</address>
+<a href="#mcp-enable">Permalink</a></details>
+<details id="mcp-disable"><summary><code>mcp disable</code><small>operator → CLI &nbsp; help only</small></summary>
+<p>Separate management subcommand. May change persistent or running state.</p>
+<address>agy help mcp · line 8</address>
+<a href="#mcp-disable">Permalink</a></details>
+<details id="plugin-list"><summary><code>plugin list</code><small>operator → CLI &nbsp; help only</small></summary>
+<p>Separate management subcommand. Inspection or help.</p>
+<address>agy help plugin · line 4</address>
+<a href="#plugin-list">Permalink</a></details>
+<details id="plugin-import"><summary><code>plugin import</code><small>operator → CLI &nbsp; help only</small></summary>
+<p>Separate management subcommand. May change persistent or running state.</p>
+<address>agy help plugin · line 5</address>
+<a href="#plugin-import">Permalink</a></details>
+<details id="plugin-install"><summary><code>plugin install</code><small>operator → CLI &nbsp; help only</small></summary>
+<p>Separate management subcommand. May change persistent or running state.</p>
+<address>agy help plugin · line 6</address>
+<a href="#plugin-install">Permalink</a></details>
+<details id="plugin-uninstall"><summary><code>plugin uninstall</code><small>operator → CLI &nbsp; help only</small></summary>
+<p>Separate management subcommand. May change persistent or running state.</p>
+<address>agy help plugin · line 7</address>
+<a href="#plugin-uninstall">Permalink</a></details>
+<details id="plugin-enable"><summary><code>plugin enable</code><small>operator → CLI &nbsp; help only</small></summary>
+<p>Separate management subcommand. May change persistent or running state.</p>
+<address>agy help plugin · line 9</address>
+<a href="#plugin-enable">Permalink</a></details>
+<details id="plugin-disable"><summary><code>plugin disable</code><small>operator → CLI &nbsp; help only</small></summary>
+<p>Separate management subcommand. May change persistent or running state.</p>
+<address>agy help plugin · line 11</address>
+<a href="#plugin-disable">Permalink</a></details>
+<details id="plugin-validate"><summary><code>plugin validate</code><small>operator → CLI &nbsp; help only</small></summary>
+<p>Separate management subcommand. Inspection or help.</p>
+<address>agy help plugin · line 13</address>
+<a href="#plugin-validate">Permalink</a></details>
+<details id="plugin-help"><summary><code>plugin help</code><small>operator → CLI &nbsp; help only</small></summary>
+<p>Separate management subcommand. Inspection or help.</p>
+<address>agy help plugin · line 17</address>
+<a href="#plugin-help">Permalink</a></details>
+<details id="remote-control-start"><summary><code>remote-control start</code><small>operator → CLI &nbsp; help only</small></summary>
+<p>Separate management subcommand. May change persistent or running state.</p>
+<address>agy help remote-control · line 4</address>
+<a href="#remote-control-start">Permalink</a></details>
+<details id="remote-control-status"><summary><code>remote-control status</code><small>operator → CLI &nbsp; help only</small></summary>
+<p>Separate management subcommand. Inspection or help.</p>
+<address>agy help remote-control · line 5</address>
+<a href="#remote-control-status">Permalink</a></details>
+<details id="remote-control-stop"><summary><code>remote-control stop</code><small>operator → CLI &nbsp; help only</small></summary>
+<p>Separate management subcommand. May change persistent or running state.</p>
+<address>agy help remote-control · line 6</address>
+<a href="#remote-control-stop">Permalink</a></details>
+<details id="remote-control-pair"><summary><code>remote-control pair</code><small>operator → CLI &nbsp; help only</small></summary>
+<p>Separate management subcommand. May change persistent or running state.</p>
+<address>agy help remote-control · line 7</address>
+<a href="#remote-control-pair">Permalink</a></details>
+<details id="remote-control-unpair"><summary><code>remote-control unpair</code><small>operator → CLI &nbsp; help only</small></summary>
+<p>Separate management subcommand. May change persistent or running state.</p>
+<address>agy help remote-control · line 8</address>
+<a href="#remote-control-unpair">Permalink</a></details>
+<details id="server-start"><summary><code>server start</code><small>operator → CLI &nbsp; help only</small></summary>
+<p>Separate management subcommand. May change persistent or running state.</p>
+<address>agy help server · line 7</address>
+<a href="#server-start">Permalink</a></details>
+<details id="server-status"><summary><code>server status</code><small>operator → CLI &nbsp; help only</small></summary>
+<p>Separate management subcommand. Inspection or help.</p>
+<address>agy help server · line 8</address>
+<a href="#server-status">Permalink</a></details>
+<details id="server-stop"><summary><code>server stop</code><small>operator → CLI &nbsp; help only</small></summary>
+<p>Separate management subcommand. May change persistent or running state.</p>
+<address>agy help server · line 9</address>
+<a href="#server-stop">Permalink</a></details>
+<details id="server-restart"><summary><code>server restart</code><small>operator → CLI &nbsp; help only</small></summary>
+<p>Separate management subcommand. May change persistent or running state.</p>
+<address>agy help server · line 10</address>
+<a href="#server-restart">Permalink</a></details>
+<details id="server-run"><summary><code>server run</code><small>operator → CLI &nbsp; help only</small></summary>
+<p>Separate management subcommand. May change persistent or running state.</p>
+<address>agy help server · line 11</address>
+<a href="#server-run">Permalink</a></details>
+<details id="usage---json"><summary><code>usage --json</code><small> &nbsp; launch</small></summary>
+<p>Shorthand for --output-format json</p>
+<address>agy help usage · line 8</address>
+<a href="#usage---json">Permalink</a></details>
+<details id="usage---output-format"><summary><code>usage --output-format</code><small> &nbsp; launch</small></summary>
+<p>Output format (text, json, stream-json)</p>
+<address>agy help usage · line 9</address>
+<a href="#usage---output-format">Permalink</a></details>
+</section>
+<section id="s10"><h2>Interactive UI</h2>
+<details id="queued-input-·-Up-/-Esc"><summary><code>queued input · Up / Esc</code><small>terminal UI &nbsp; </small></summary>
+<p>The editor can recall queued or undelivered input. This is terminal behavior. The stream decoder exposes no UUID to recall, replace or reprioritize.</p>
+<address>AGY · release notes @ 165074847, 165344206</address>
+<address>AGY · printmode/printmode.(*session).handleStreamMessage @ 264324096–264325695</address>
+<a href="#queued-input-·-Up-/-Esc">Permalink</a></details>
+<details id="/rewind-·-/resume-·-/tasks"><summary><code>/rewind · /resume · /tasks</code><small>terminal UI &nbsp; </small></summary>
+<p>Interactive navigation, history and task controls are separate from print JSON. No per-message rewind or background-task stop method appears in the scoped ACP dispatcher.</p>
+<address>AGY · release notes @ 165074936, 165127789, 165309862</address>
+<address>AGY · acp/server/server.(*Server).handleRequest @ 258561024–258562591</address>
+<a href="#/rewind-·-/resume-·-/tasks">Permalink</a></details>
+<details id="/model-·-/effort"><summary><code>/model · /effort</code><small>terminal UI &nbsp; </small></summary>
+<p>Interactive selection and completion differ from the one-shot read-only reports. Use launch flags or the ACP advertised option set for programmatic selection.</p>
+<address>AGY · release notes @ 165389039, 165389146</address>
+<address>agy --help</address>
+<a href="#/model-·-/effort">Permalink</a></details>
+<details id="skills-and-slash-expansion"><summary><code>skills and slash expansion</code><small>conditional &nbsp; </small></summary>
+<p>Print mode can expand configured skills and slash commands. These names are dynamic. A slash prefix in text does not define a new event or an ACP method. Inspect available_commands_update and init.expanded_commands.</p>
+<address>AGY · release notes @ 165425143, 165418722</address>
+<address>AGY · printmode/printmode.MaybeRejectUnsupportedSlashCommand @ 264296480–264296991</address>
+<address>AGY · Go struct @ 305402920</address>
+<a href="#skills-and-slash-expansion">Permalink</a></details>
+</section>
+<section id="s11"><h2>seatd cross-check</h2>
+<details id="launch-and-parser"><summary><code>launch and parser</code><small>seatd &nbsp; </small></summary>
+<p>The driver starts the print stream, adds --dangerously-skip-permissions and repeatable --add-dir, and passes configured --model, --effort and --conversation. It reads init, step_update and result, parses AGY_ERROR on stderr, and uses transcript side information. The pipe source comments mention older 1.6.2 and 1.6.3 builds. Tests with fake children do not verify installed behavior.</p>
+<address>seatd · apps/pipe/src/drivers/agy/agy-process.adapter.ts#L65</address>
+<address>seatd · apps/pipe/src/drivers/agy/agy-pipe-lines.policy.ts#L133</address>
+<address>seatd · apps/pipe/src/drivers/agy/agy-process.adapter.integration.test.ts#L34</address>
+<address>seatd · apps/pipe/src/drivers/agy/_agy-pipe-records.ts#L16</address>
+<a href="#launch-and-parser">Permalink</a></details>
+<details id="queue-and-handover"><summary><code>queue and handover</code><small>seatd &nbsp; </small></summary>
+<p>When idle, send a user turn. While busy, the driver queues input and can answer a held Stop hook. PreInvocation injects queued userMessage steps. isNow triggers reconciliation under a stopping condition. It is not serialized as a priority. Plan text prefixing is a driver convention.</p>
+<address>seatd · apps/pipe/src/drivers/agy/agy-hand-over.service.ts#L31</address>
+<address>seatd · apps/pipe/src/drivers/agy/agy-pipe.service.ts#L104</address>
+<address>seatd · apps/pipe/src/drivers/agy/agy-pipe-intake.service.ts#L57</address>
+<address>seatd · apps/pipe/src/drivers/agy/agy-pipe-lines.policy.ts#L46</address>
+<address>seatd · apps/pipe/src/drivers/agy/agy-delivery.service.integration.test.ts#L158</address>
+<a href="#queue-and-handover">Permalink</a></details>
+<details id="stop-and-restart"><summary><code>stop and restart</code><small>seatd &nbsp; </small></summary>
+<p>A turn stop can deny outstanding asks, stop owned commands and finish locally. An idle pipe or held background work changes that path. A subsequent hook, a boundary reconciliation or a process restart can follow. Settings changes can be deferred to the next process. Preserve the conversation ID and ignore late results from previous processes.</p>
+<address>seatd · apps/pipe/src/drivers/agy/agy-pipe.service.ts#L135</address>
+<address>seatd · apps/pipe/src/drivers/agy/agy-pipe-hooks.service.ts#L61</address>
+<address>seatd · apps/pipe/src/drivers/agy/agy-pipe-runner.service.ts#L21</address>
+<address>seatd · apps/pipe/src/drivers/agy/agy-pipe-stop.service.test.ts#L29</address>
+<address>seatd · apps/pipe/src/drivers/agy/agy-pipe-restart.service.test.ts#L91</address>
+<a href="#stop-and-restart">Permalink</a></details>
+<details id="permissions-and-questions"><summary><code>permissions and questions</code><small>seatd &nbsp; </small></summary>
+<p>Only PreToolUse, PreInvocation and Stop are registered here. The shell wrapper substitutes explicit denial if its marked verdict is absent. The driver holds toolCall.id until answered or withdrawn. It can deliver question text as a denial reason and settle it locally. This convention differs from ACP forms.</p>
+<address>seatd · apps/pipe/src/drivers/agy/agy-hooks-file.policy.ts#L24</address>
+<address>seatd · apps/pipe/src/drivers/agy/agy-pipe-asks.service.ts#L34</address>
+<address>seatd · apps/pipe/src/drivers/agy/agy-pipe.service.ts#L128</address>
+<a href="#permissions-and-questions">Permalink</a></details>
+<details id="adapter-only-actions"><summary><code>adapter-only actions</code><small>seatd &nbsp; </small></summary>
+<p>The action/name/payload envelope, settings actions such as set_effort, permission, question, interrupt, stop_task, and bridge facts such as turn opened belong to seatd. They are not additional print events or AGY RPC methods.</p>
+<address>seatd · apps/pipe/src/drivers/agy/agy-session-protocol.service.ts#L42</address>
+<address>seatd · apps/pipe/src/drivers/agy/agy-record.policy.ts#L99</address>
+<a href="#adapter-only-actions">Permalink</a></details>
+</section>
+<section id="s12"><h2>ACP flags</h2>
+<details id="s12---add-dir"><summary><code>--add-dir</code><small> &nbsp; launch</small></summary>
+<p>Add a directory to the workspace (repeatable) (default [])</p>
+<address>agy help acp · line 6</address>
+<a href="#s12---add-dir">Permalink</a></details>
+<details id="s12---agent"><summary><code>--agent</code><small> &nbsp; launch</small></summary>
+<p>Agent for the ACP session</p>
+<address>agy help acp · line 7</address>
+<a href="#s12---agent">Permalink</a></details>
+<details id="--app-data-dir"><summary><code>--app-data-dir</code><small> &nbsp; launch</small></summary>
+<p>Path where application data is stored (default antigravity-cli)</p>
+<address>agy help acp · line 8</address>
+<a href="#--app-data-dir">Permalink</a></details>
+<details id="--app_data_dir"><summary><code>--app_data_dir</code><small> &nbsp; launch</small></summary>
+<p>Path where application data is stored (default antigravity-cli)</p>
+<address>agy help acp · line 9</address>
+<a href="#--app_data_dir">Permalink</a></details>
+<details id="--cli_dir_name"><summary><code>--cli_dir_name</code><small> &nbsp; launch</small></summary>
+<p>Subdirectory under app_data_dir for CLI settings and logs</p>
+<address>agy help acp · line 10</address>
+<a href="#--cli_dir_name">Permalink</a></details>
+<details id="--cli_log_file"><summary><code>--cli_log_file</code><small> &nbsp; launch</small></summary>
+<p>Override ACP log file path</p>
+<address>agy help acp · line 11</address>
+<a href="#--cli_log_file">Permalink</a></details>
+<details id="--cloud_code_endpoint"><summary><code>--cloud_code_endpoint</code><small> &nbsp; launch</small></summary>
+<p>CCPA API URL</p>
+<address>agy help acp · line 12</address>
+<a href="#--cloud_code_endpoint">Permalink</a></details>
+<details id="s12---dangerously-skip-permissions"><summary><code>--dangerously-skip-permissions</code><small> &nbsp; launch</small></summary>
+<p>Auto-approve all tool permission requests</p>
+<address>agy help acp · line 13</address>
+<a href="#s12---dangerously-skip-permissions">Permalink</a></details>
+<details id="--disable-telemetry"><summary><code>--disable-telemetry</code><small> &nbsp; launch</small></summary>
+<p>If true, disable telemetry</p>
+<address>agy help acp · line 14</address>
+<a href="#--disable-telemetry">Permalink</a></details>
+<details id="--disable_telemetry"><summary><code>--disable_telemetry</code><small> &nbsp; launch</small></summary>
+<p>If true, disable telemetry</p>
+<address>agy help acp · line 15</address>
+<a href="#--disable_telemetry">Permalink</a></details>
+<details id="--gemini-dir"><summary><code>--gemini-dir</code><small> &nbsp; launch</small></summary>
+<p>Path where Gemini files are stored (default .gemini)</p>
+<address>agy help acp · line 16</address>
+<a href="#--gemini-dir">Permalink</a></details>
+<details id="--gemini_dir"><summary><code>--gemini_dir</code><small> &nbsp; launch</small></summary>
+<p>Path where Gemini files are stored (default .gemini)</p>
+<address>agy help acp · line 17</address>
+<a href="#--gemini_dir">Permalink</a></details>
+<details id="-h"><summary><code>-h</code><small> &nbsp; launch</small></summary>
+<p>Show help</p>
+<address>agy help acp · line 18</address>
+<a href="#-h">Permalink</a></details>
+<details id="--help"><summary><code>--help</code><small> &nbsp; launch</small></summary>
+<p>Show help</p>
+<address>agy help acp · line 19</address>
+<a href="#--help">Permalink</a></details>
+<details id="--ide-mcp-port"><summary><code>--ide-mcp-port</code><small> &nbsp; launch</small></summary>
+<p>Port for host IDE tools MCP server (requires &#x27;nc&#x27; in $PATH) (default 0)</p>
+<address>agy help acp · line 20</address>
+<a href="#--ide-mcp-port">Permalink</a></details>
+<details id="--ide_mcp_port"><summary><code>--ide_mcp_port</code><small> &nbsp; launch</small></summary>
+<p>Port for host IDE tools MCP server (requires &#x27;nc&#x27; in $PATH) (default 0)</p>
+<address>agy help acp · line 21</address>
+<a href="#--ide_mcp_port">Permalink</a></details>
+<details id="--include-default-customizations"><summary><code>--include-default-customizations</code><small> &nbsp; launch</small></summary>
+<p>Include default customizations (default true)</p>
+<address>agy help acp · line 22</address>
+<a href="#--include-default-customizations">Permalink</a></details>
+<details id="--is_google3_workspace"><summary><code>--is_google3_workspace</code><small> &nbsp; launch</small></summary>
+<p>Whether running in Google environment</p>
+<address>agy help acp · line 23</address>
+<a href="#--is_google3_workspace">Permalink</a></details>
+<details id="--is_google_internal"><summary><code>--is_google_internal</code><small> &nbsp; launch</small></summary>
+<p>Deprecated: use is_google3_workspace</p>
+<address>agy help acp · line 24</address>
+<a href="#--is_google_internal">Permalink</a></details>
+<details id="s12---log-file"><summary><code>--log-file</code><small> &nbsp; launch</small></summary>
+<p>Override ACP log file path</p>
+<address>agy help acp · line 25</address>
+<a href="#s12---log-file">Permalink</a></details>
+<details id="--login"><summary><code>--login</code><small> &nbsp; launch</small></summary>
+<p>Log in with Google interactively, then exit (ACP terminal auth)</p>
+<address>agy help acp · line 26</address>
+<a href="#--login">Permalink</a></details>
+<details id="--override_user_agent_name"><summary><code>--override_user_agent_name</code><small> &nbsp; launch</small></summary>
+<p>Override user agent name for HTTP requests</p>
+<address>agy help acp · line 27</address>
+<a href="#--override_user_agent_name">Permalink</a></details>
+<details id="--process-per-session"><summary><code>--process-per-session</code><small> &nbsp; launch</small></summary>
+<p>Serve each session from an isolated worker process</p>
+<address>agy help acp · line 28</address>
+<a href="#--process-per-session">Permalink</a></details>
+<details id="s12---sandbox"><summary><code>--sandbox</code><small> &nbsp; launch</small></summary>
+<p>Run in a sandbox with terminal restrictions enabled</p>
+<address>agy help acp · line 29</address>
+<a href="#s12---sandbox">Permalink</a></details>
+<details id="--stdio"><summary><code>--stdio</code><small> &nbsp; launch</small></summary>
+<p>Use stdio JSON-RPC transport (default)</p>
+<address>agy help acp · line 30</address>
+<a href="#--stdio">Permalink</a></details>
+<details id="--use_stubby_auth"><summary><code>--use_stubby_auth</code><small> &nbsp; launch</small></summary>
+<p>Use LOAS auth</p>
+<address>agy help acp · line 31</address>
+<a href="#--use_stubby_auth">Permalink</a></details>
+<details id="--worker"><summary><code>--worker</code><small> &nbsp; launch</small></summary>
+<p>Serve a single session for an ACP front process (internal)</p>
+<address>agy help acp · line 32</address>
+<a href="#--worker">Permalink</a></details>
+</section>
+<section id="s13"><h2>Hook declarations</h2>
+<details id="HookToolCall"><summary><code>HookToolCall</code><small> &nbsp; </small></summary>
+<small>SHAPE</small><pre>{
+  &quot;name&quot;: &quot;string&quot;,
+  &quot;args&quot;: &quot;Struct&quot;,
+  &quot;id&quot;: &quot;string&quot;
+}</pre>
+<address>AGY · hooks.proto @ 158072234 / HookToolCall</address>
+<a href="#HookToolCall">Permalink</a></details>
+<details id="HookSystemMessageRenderInfo"><summary><code>HookSystemMessageRenderInfo</code><small> &nbsp; </small></summary>
+<small>SHAPE</small><pre>{
+  &quot;title&quot;: &quot;string&quot;,
+  &quot;titlePrefix&quot;: &quot;string&quot;,
+  &quot;markdown&quot;: &quot;string&quot;,
+  &quot;hidden&quot;: &quot;bool&quot;
+}</pre>
+<address>AGY · hooks.proto @ 158072234 / HookSystemMessageRenderInfo</address>
+<a href="#HookSystemMessageRenderInfo">Permalink</a></details>
+<details id="HookSystemMessage"><summary><code>HookSystemMessage</code><small> &nbsp; </small></summary>
+<small>SHAPE</small><pre>{
+  &quot;systemMessage&quot;: &quot;string&quot;,
+  &quot;metadata&quot;: &quot;[]MetadataEntry&quot;,
+  &quot;media&quot;: &quot;[]Media&quot;,
+  &quot;renderInfo&quot;: &quot;HookSystemMessageRenderInfo&quot;
+}</pre>
+<address>AGY · hooks.proto @ 158072234 / HookSystemMessage</address>
+<a href="#HookSystemMessage">Permalink</a></details>
+<details id="HookErrorMessage"><summary><code>HookErrorMessage</code><small> &nbsp; </small></summary>
+<small>SHAPE</small><pre>{
+  &quot;modelMessage&quot;: &quot;string&quot;,
+  &quot;userMessage&quot;: &quot;string&quot;
+}</pre>
+<address>AGY · hooks.proto @ 158072234 / HookErrorMessage</address>
+<a href="#HookErrorMessage">Permalink</a></details>
+<details id="HookUserMessage"><summary><code>HookUserMessage</code><small> &nbsp; </small></summary>
+<small>SHAPE</small><pre>{
+  &quot;content&quot;: &quot;string&quot;,
+  &quot;media&quot;: &quot;[]Media&quot;
+}</pre>
+<address>AGY · hooks.proto @ 158072234 / HookUserMessage</address>
+<a href="#HookUserMessage">Permalink</a></details>
+<details id="HookEphemeralMessage"><summary><code>HookEphemeralMessage</code><small> &nbsp; </small></summary>
+<small>SHAPE</small><pre>{
+  &quot;content&quot;: &quot;string&quot;,
+  &quot;media&quot;: &quot;[]Media&quot;,
+  &quot;metadata&quot;: &quot;[]MetadataEntry&quot;
+}</pre>
+<address>AGY · hooks.proto @ 158072234 / HookEphemeralMessage</address>
+<a href="#HookEphemeralMessage">Permalink</a></details>
+<details id="HookCheckpoint"><summary><code>HookCheckpoint</code><small> &nbsp; </small></summary>
+<small>SHAPE</small><pre>{
+  &quot;sessionSummary&quot;: &quot;string&quot;
+}</pre>
+<address>AGY · hooks.proto @ 158072234 / HookCheckpoint</address>
+<a href="#HookCheckpoint">Permalink</a></details>
+<details id="HookInjectedStep"><summary><code>HookInjectedStep</code><small> &nbsp; </small></summary>
+<small>SHAPE</small><pre>{
+  &quot;toolCall&quot;: &quot;HookToolCall&quot;,
+  &quot;userMessage&quot;: &quot;string&quot;,
+  &quot;ephemeralMessage&quot;: &quot;string&quot;,
+  &quot;systemMessage&quot;: &quot;HookSystemMessage&quot;,
+  &quot;errorMessage&quot;: &quot;HookErrorMessage&quot;,
+  &quot;hookUserMessage&quot;: &quot;HookUserMessage&quot;,
+  &quot;hookEphemeralMessage&quot;: &quot;HookEphemeralMessage&quot;,
+  &quot;checkpoint&quot;: &quot;HookCheckpoint&quot;,
+  &quot;modelApiContentId&quot;: &quot;string&quot;
+}</pre>
+<address>AGY · hooks.proto @ 158072234 / HookInjectedStep</address>
+<a href="#HookInjectedStep">Permalink</a></details>
+<details id="HookArgsCommon"><summary><code>HookArgsCommon</code><small> &nbsp; </small></summary>
+<small>SHAPE</small><pre>{
+  &quot;conversationId&quot;: &quot;string&quot;,
+  &quot;workspacePaths&quot;: &quot;[]string&quot;,
+  &quot;transcriptPath&quot;: &quot;string&quot;,
+  &quot;artifactDirectoryPath&quot;: &quot;string&quot;,
+  &quot;executionId&quot;: &quot;string&quot;,
+  &quot;modelName&quot;: &quot;string&quot;,
+  &quot;isBattleMode&quot;: &quot;bool&quot;,
+  &quot;lastUserInput&quot;: &quot;string&quot;,
+  &quot;agentName&quot;: &quot;string&quot;,
+  &quot;parentConversationId&quot;: &quot;string&quot;,
+  &quot;callerContext&quot;: &quot;string&quot;,
+  &quot;rootConversationId&quot;: &quot;string&quot;,
+  &quot;hookEventName&quot;: &quot;string&quot;,
+  &quot;cwd&quot;: &quot;string&quot;,
+  &quot;trajectorySource&quot;: &quot;string&quot;,
+  &quot;lastResponseModel&quot;: &quot;string&quot;
+}</pre>
+<address>AGY · hooks.proto @ 158072234 / HookArgsCommon</address>
+<a href="#HookArgsCommon">Permalink</a></details>
+<details id="HookArgs"><summary><code>HookArgs</code><small> &nbsp; </small></summary>
+<small>SHAPE</small><pre>{
+  &quot;common&quot;: &quot;HookArgsCommon&quot;,
+  &quot;preToolHookArgs&quot;: &quot;PreToolHookArgs&quot;,
+  &quot;postToolHookArgs&quot;: &quot;PostToolHookArgs&quot;,
+  &quot;preInvocationHookArgs&quot;: &quot;PreInvocationHookArgs&quot;,
+  &quot;postInvocationHookArgs&quot;: &quot;PostInvocationHookArgs&quot;,
+  &quot;stopHookArgs&quot;: &quot;StopHookArgs&quot;,
+  &quot;sessionStartHookArgs&quot;: &quot;SessionStartHookArgs&quot;
+}</pre>
+<address>AGY · hooks.proto @ 158072234 / HookArgs</address>
+<a href="#HookArgs">Permalink</a></details>
+<details id="PreToolHookArgs"><summary><code>PreToolHookArgs</code><small> &nbsp; </small></summary>
+<small>SHAPE</small><pre>{
+  &quot;toolCall&quot;: &quot;HookToolCall&quot;,
+  &quot;stepIdx&quot;: &quot;int32&quot;,
+  &quot;invokedBy&quot;: &quot;string&quot;
+}</pre>
+<address>AGY · hooks.proto @ 158072234 / PreToolHookArgs</address>
+<a href="#PreToolHookArgs">Permalink</a></details>
+<details id="PreToolHookResult"><summary><code>PreToolHookResult</code><small> &nbsp; </small></summary>
+<small>SHAPE</small><pre>{
+  &quot;decision&quot;: &quot;string&quot;,
+  &quot;reason&quot;: &quot;string&quot;,
+  &quot;overwrite&quot;: &quot;Struct&quot;,
+  &quot;permissionOverrides&quot;: &quot;[]string&quot;,
+  &quot;allowTool&quot;: &quot;bool&quot;,
+  &quot;denyReason&quot;: &quot;string&quot;
+}</pre>
+<address>AGY · hooks.proto @ 158072234 / PreToolHookResult</address>
+<a href="#PreToolHookResult">Permalink</a></details>
+<details id="PostToolHookArgs"><summary><code>PostToolHookArgs</code><small> &nbsp; </small></summary>
+<small>SHAPE</small><pre>{
+  &quot;stepIdx&quot;: &quot;int32&quot;,
+  &quot;toolCall&quot;: &quot;HookToolCall&quot;,
+  &quot;error&quot;: &quot;string&quot;,
+  &quot;result&quot;: &quot;string&quot;,
+  &quot;invokedBy&quot;: &quot;string&quot;
+}</pre>
+<address>AGY · hooks.proto @ 158072234 / PostToolHookArgs</address>
+<a href="#PostToolHookArgs">Permalink</a></details>
+<details id="PostToolHookResult"><summary><code>PostToolHookResult</code><small> &nbsp; </small></summary>
+<small>SHAPE</small><pre>{
+  &quot;overwriteResult&quot;: &quot;string&quot;
+}</pre>
+<address>AGY · hooks.proto @ 158072234 / PostToolHookResult</address>
+<a href="#PostToolHookResult">Permalink</a></details>
+<details id="PreInvocationHookArgs"><summary><code>PreInvocationHookArgs</code><small> &nbsp; </small></summary>
+<small>SHAPE</small><pre>{
+  &quot;invocationNum&quot;: &quot;int32&quot;,
+  &quot;initialNumSteps&quot;: &quot;int32&quot;
+}</pre>
+<address>AGY · hooks.proto @ 158072234 / PreInvocationHookArgs</address>
+<a href="#PreInvocationHookArgs">Permalink</a></details>
+<details id="PreInvocationHookResult"><summary><code>PreInvocationHookResult</code><small> &nbsp; </small></summary>
+<small>SHAPE</small><pre>{
+  &quot;injectSteps&quot;: &quot;[]HookInjectedStep&quot;,
+  &quot;terminationBehavior&quot;: &quot;string&quot;
+}</pre>
+<address>AGY · hooks.proto @ 158072234 / PreInvocationHookResult</address>
+<a href="#PreInvocationHookResult">Permalink</a></details>
+<details id="PostInvocationHookArgs"><summary><code>PostInvocationHookArgs</code><small> &nbsp; </small></summary>
+<small>SHAPE</small><pre>{
+  &quot;invocationNum&quot;: &quot;int32&quot;,
+  &quot;initialNumSteps&quot;: &quot;int32&quot;,
+  &quot;modelOutput&quot;: &quot;string&quot;,
+  &quot;modelThinking&quot;: &quot;string&quot;
+}</pre>
+<address>AGY · hooks.proto @ 158072234 / PostInvocationHookArgs</address>
+<a href="#PostInvocationHookArgs">Permalink</a></details>
+<details id="PostInvocationHookResult"><summary><code>PostInvocationHookResult</code><small> &nbsp; </small></summary>
+<small>SHAPE</small><pre>{
+  &quot;injectSteps&quot;: &quot;[]HookInjectedStep&quot;,
+  &quot;terminationBehavior&quot;: &quot;string&quot;
+}</pre>
+<address>AGY · hooks.proto @ 158072234 / PostInvocationHookResult</address>
+<a href="#PostInvocationHookResult">Permalink</a></details>
+<details id="StopHookArgs"><summary><code>StopHookArgs</code><small> &nbsp; </small></summary>
+<small>SHAPE</small><pre>{
+  &quot;executionNum&quot;: &quot;int32&quot;,
+  &quot;terminationReason&quot;: &quot;string&quot;,
+  &quot;error&quot;: &quot;string&quot;,
+  &quot;fullyIdle&quot;: &quot;bool&quot;,
+  &quot;finalModelOutput&quot;: &quot;string&quot;,
+  &quot;continuationActive&quot;: &quot;bool&quot;
+}</pre>
+<address>AGY · hooks.proto @ 158072234 / StopHookArgs</address>
+<a href="#StopHookArgs">Permalink</a></details>
+<details id="StopHookResult"><summary><code>StopHookResult</code><small> &nbsp; </small></summary>
+<small>SHAPE</small><pre>{
+  &quot;decision&quot;: &quot;string&quot;,
+  &quot;reason&quot;: &quot;string&quot;
+}</pre>
+<address>AGY · hooks.proto @ 158072234 / StopHookResult</address>
+<a href="#StopHookResult">Permalink</a></details>
+<details id="SessionStartHookArgs"><summary><code>SessionStartHookArgs</code><small> &nbsp; </small></summary>
+<address>AGY · hooks.proto @ 158072234 / SessionStartHookArgs</address>
+<a href="#SessionStartHookArgs">Permalink</a></details>
+<details id="SessionStartHookResult"><summary><code>SessionStartHookResult</code><small> &nbsp; </small></summary>
+<small>SHAPE</small><pre>{
+  &quot;injectSteps&quot;: &quot;[]HookInjectedStep&quot;
+}</pre>
+<address>AGY · hooks.proto @ 158072234 / SessionStartHookResult</address>
+<a href="#SessionStartHookResult">Permalink</a></details>
+<details id="CommandHook"><summary><code>CommandHook</code><small> &nbsp; </small></summary>
+<small>SHAPE</small><pre>{
+  &quot;command&quot;: &quot;string&quot;
+}</pre>
+<address>AGY · hooks.proto @ 158072234 / CommandHook</address>
+<a href="#CommandHook">Permalink</a></details>
+<details id="PromptHook"><summary><code>PromptHook</code><small> &nbsp; </small></summary>
+<small>SHAPE</small><pre>{
+  &quot;prompt&quot;: &quot;string&quot;,
+  &quot;model&quot;: &quot;string&quot;
+}</pre>
+<address>AGY · hooks.proto @ 158072234 / PromptHook</address>
+<a href="#PromptHook">Permalink</a></details>
+<details id="HookHandlerConfig"><summary><code>HookHandlerConfig</code><small> &nbsp; </small></summary>
+<small>SHAPE</small><pre>{
+  &quot;timeout&quot;: &quot;int32&quot;,
+  &quot;command&quot;: &quot;CommandHook&quot;,
+  &quot;prompt&quot;: &quot;PromptHook&quot;
+}</pre>
+<address>AGY · hooks.proto @ 158072234 / HookHandlerConfig</address>
+<a href="#HookHandlerConfig">Permalink</a></details>
+</section>
+<section id="s14"><h2>JSON declarations</h2>
+<details id="params.287598904"><summary><code>params.287598904</code><small> &nbsp; </small></summary>
+<small>SHAPE</small><pre>{
+  &quot;configOptions&quot;: &quot;[]schema.ConfigOption&quot;
+}</pre>
+<address>AGY · anonymous struct @ 287598904</address>
+<a href="#params.287598904">Permalink</a></details>
+<details id="params.287630352"><summary><code>params.287630352</code><small> &nbsp; </small></summary>
+<small>SHAPE</small><pre>{
+  &quot;requestId&quot;: &quot;JSON&quot;
+}</pre>
+<address>AGY · anonymous struct @ 287630352</address>
+<a href="#params.287630352">Permalink</a></details>
+<details id="params.287636064"><summary><code>params.287636064</code><small> &nbsp; </small></summary>
+<small>SHAPE</small><pre>{
+  &quot;sessionId&quot;: &quot;string&quot;
+}</pre>
+<address>AGY · anonymous struct @ 287636064</address>
+<a href="#params.287636064">Permalink</a></details>
+<details id="params.287636168"><summary><code>params.287636168</code><small> &nbsp; </small></summary>
+<small>SHAPE</small><pre>{
+  &quot;sessionId&quot;: &quot;string&quot;,
+  &quot;configId&quot;: &quot;string&quot;,
+  &quot;value&quot;: &quot;string&quot;
+}</pre>
+<address>AGY · anonymous struct @ 287636168</address>
+<a href="#params.287636168">Permalink</a></details>
+<details id="params.287636320"><summary><code>params.287636320</code><small> &nbsp; </small></summary>
+<small>SHAPE</small><pre>{
+  &quot;sessionId&quot;: &quot;string&quot;,
+  &quot;modeId&quot;: &quot;string&quot;
+}</pre>
+<address>AGY · anonymous struct @ 287636320</address>
+<a href="#params.287636320">Permalink</a></details>
+<details id="params.287636448"><summary><code>params.287636448</code><small> &nbsp; </small></summary>
+<small>SHAPE</small><pre>{
+  &quot;sessionId&quot;: &quot;string&quot;,
+  &quot;modelId&quot;: &quot;string&quot;
+}</pre>
+<address>AGY · anonymous struct @ 287636448</address>
+<a href="#params.287636448">Permalink</a></details>
+<details id="params.287636576"><summary><code>params.287636576</code><small> &nbsp; </small></summary>
+<small>SHAPE</small><pre>{
+  &quot;sessionId&quot;: &quot;string&quot;,
+  &quot;session_id&quot;: &quot;string&quot;
+}</pre>
+<address>AGY · anonymous struct @ 287636576</address>
+<a href="#params.287636576">Permalink</a></details>
+<details id="params.287690776"><summary><code>params.287690776</code><small> &nbsp; </small></summary>
+<small>SHAPE</small><pre>{
+  &quot;sessionId&quot;: &quot;string&quot;,
+  &quot;session_id&quot;: &quot;string&quot;
+}</pre>
+<address>AGY · anonymous struct @ 287690776</address>
+<a href="#params.287690776">Permalink</a></details>
+<details id="steps.SubagentInfo"><summary><code>steps.SubagentInfo</code><small> &nbsp; JSON tags</small></summary>
+<small>SHAPE</small><pre>{
+  &quot;subagents&quot;: &quot;[]steps.SubagentSpecInfo&quot;
+}</pre>
+<address>AGY · Go struct @ 294227568</address>
+<a href="#steps.SubagentInfo">Permalink</a></details>
+<details id="schema.AgentAuthCapabilities"><summary><code>schema.AgentAuthCapabilities</code><small> &nbsp; JSON tags</small></summary>
+<small>SHAPE</small><pre>{
+  &quot;logout&quot;: &quot;*struct {} · omitempty&quot;
+}</pre>
+<address>AGY · Go struct @ 294232848</address>
+<a href="#schema.AgentAuthCapabilities">Permalink</a></details>
+<details id="schema.AgentCapabilitiesMeta"><summary><code>schema.AgentCapabilitiesMeta</code><small> &nbsp; JSON tags</small></summary>
+<small>SHAPE</small><pre>{
+  &quot;antigravity&quot;: &quot;*schema.AntigravityCapabilitiesMeta · omitempty&quot;
+}</pre>
+<address>AGY · Go struct @ 294232968</address>
+<a href="#schema.AgentCapabilitiesMeta">Permalink</a></details>
+<details id="schema.AllowedOutcome"><summary><code>schema.AllowedOutcome</code><small> &nbsp; JSON tags</small></summary>
+<small>SHAPE</small><pre>{
+  &quot;optionId&quot;: &quot;string&quot;
+}</pre>
+<address>AGY · Go struct @ 294233088</address>
+<a href="#schema.AllowedOutcome">Permalink</a></details>
+<details id="schema.AntigravitySystemPromptCap"><summary><code>schema.AntigravitySystemPromptCap</code><small> &nbsp; JSON tags</small></summary>
+<small>SHAPE</small><pre>{
+  &quot;append&quot;: &quot;bool&quot;
+}</pre>
+<address>AGY · Go struct @ 294233208</address>
+<a href="#schema.AntigravitySystemPromptCap">Permalink</a></details>
+<details id="schema.AuthenticateResult"><summary><code>schema.AuthenticateResult</code><small> &nbsp; JSON tags</small></summary>
+<small>SHAPE</small><pre>{
+  &quot;_meta&quot;: &quot;map[string]any · omitempty&quot;
+}</pre>
+<address>AGY · Go struct @ 294233328</address>
+<a href="#schema.AuthenticateResult">Permalink</a></details>
+<details id="schema.ClientElicitationCapabilities"><summary><code>schema.ClientElicitationCapabilities</code><small> &nbsp; JSON tags</small></summary>
+<small>SHAPE</small><pre>{
+  &quot;form&quot;: &quot;JSON · omitempty&quot;
+}</pre>
+<address>AGY · Go struct @ 294233448</address>
+<a href="#schema.ClientElicitationCapabilities">Permalink</a></details>
+<details id="schema.ElicitationMultiSelectItems"><summary><code>schema.ElicitationMultiSelectItems</code><small> &nbsp; JSON tags</small></summary>
+<small>SHAPE</small><pre>{
+  &quot;anyOf&quot;: &quot;[]schema.ElicitationEnumOption&quot;
+}</pre>
+<address>AGY · Go struct @ 294233568</address>
+<a href="#schema.ElicitationMultiSelectItems">Permalink</a></details>
+<details id="schema.JetBrainsAirSessionMeta"><summary><code>schema.JetBrainsAirSessionMeta</code><small> &nbsp; JSON tags</small></summary>
+<small>SHAPE</small><pre>{
+  &quot;fork&quot;: &quot;*schema.SessionForkPoint · omitempty&quot;
+}</pre>
+<address>AGY · Go struct @ 294233688</address>
+<a href="#schema.JetBrainsAirSessionMeta">Permalink</a></details>
+<details id="schema.JetBrainsSessionMeta"><summary><code>schema.JetBrainsSessionMeta</code><small> &nbsp; JSON tags</small></summary>
+<small>SHAPE</small><pre>{
+  &quot;air&quot;: &quot;*schema.JetBrainsAirSessionMeta · omitempty&quot;
+}</pre>
+<address>AGY · Go struct @ 294233808</address>
+<a href="#schema.JetBrainsSessionMeta">Permalink</a></details>
+<details id="schema.ListSessionsParams"><summary><code>schema.ListSessionsParams</code><small> &nbsp; JSON tags</small></summary>
+<small>SHAPE</small><pre>{
+  &quot;cwd&quot;: &quot;string · omitempty&quot;
+}</pre>
+<address>AGY · Go struct @ 294233928</address>
+<a href="#schema.ListSessionsParams">Permalink</a></details>
+<details id="schema.MCPCapabilities"><summary><code>schema.MCPCapabilities</code><small> &nbsp; JSON tags</small></summary>
+<small>SHAPE</small><pre>{
+  &quot;http&quot;: &quot;bool · omitempty&quot;
+}</pre>
+<address>AGY · Go struct @ 294234048</address>
+<a href="#schema.MCPCapabilities">Permalink</a></details>
+<details id="schema.MCPServerMeta"><summary><code>schema.MCPServerMeta</code><small> &nbsp; JSON tags</small></summary>
+<small>SHAPE</small><pre>{
+  &quot;antigravity&quot;: &quot;JSON · omitempty&quot;
+}</pre>
+<address>AGY · Go struct @ 294234168</address>
+<a href="#schema.MCPServerMeta">Permalink</a></details>
+<details id="schema.RequestPermissionResult"><summary><code>schema.RequestPermissionResult</code><small> &nbsp; JSON tags</small></summary>
+<small>SHAPE</small><pre>{
+  &quot;outcome&quot;: &quot;schema.AllowedOutcome&quot;
+}</pre>
+<address>AGY · Go struct @ 294234288</address>
+<a href="#schema.RequestPermissionResult">Permalink</a></details>
+<details id="printmode.StreamInputUserMessage"><summary><code>printmode.StreamInputUserMessage</code><small> &nbsp; JSON tags</small></summary>
+<small>SHAPE</small><pre>{
+  &quot;content&quot;: &quot;JSON · omitempty&quot;
+}</pre>
+<address>AGY · Go struct @ 294411048</address>
+<a href="#printmode.StreamInputUserMessage">Permalink</a></details>
+<details id="messages.AntigravityToolCallMeta"><summary><code>messages.AntigravityToolCallMeta</code><small> &nbsp; JSON tags</small></summary>
+<small>SHAPE</small><pre>{
+  &quot;autoReview&quot;: &quot;*messages.AutoReview · omitempty&quot;
+}</pre>
+<address>AGY · Go struct @ 294415368</address>
+<a href="#messages.AntigravityToolCallMeta">Permalink</a></details>
+<details id="messages.AntigravityUsageUpdateMeta"><summary><code>messages.AntigravityUsageUpdateMeta</code><small> &nbsp; JSON tags</small></summary>
+<small>SHAPE</small><pre>{
+  &quot;turnUsage&quot;: &quot;*messages.Usage · omitempty&quot;
+}</pre>
+<address>AGY · Go struct @ 294415488</address>
+<a href="#messages.AntigravityUsageUpdateMeta">Permalink</a></details>
+<details id="messages.AvailableCommandInput"><summary><code>messages.AvailableCommandInput</code><small> &nbsp; JSON tags</small></summary>
+<small>SHAPE</small><pre>{
+  &quot;hint&quot;: &quot;string&quot;
+}</pre>
+<address>AGY · Go struct @ 294415608</address>
+<a href="#messages.AvailableCommandInput">Permalink</a></details>
+<details id="messages.ToolCallMeta"><summary><code>messages.ToolCallMeta</code><small> &nbsp; JSON tags</small></summary>
+<small>SHAPE</small><pre>{
+  &quot;antigravity&quot;: &quot;*messages.AntigravityToolCallMeta · omitempty&quot;
+}</pre>
+<address>AGY · Go struct @ 294415728</address>
+<a href="#messages.ToolCallMeta">Permalink</a></details>
+<details id="messages.UsageUpdateMeta"><summary><code>messages.UsageUpdateMeta</code><small> &nbsp; JSON tags</small></summary>
+<small>SHAPE</small><pre>{
+  &quot;antigravity&quot;: &quot;*messages.AntigravityUsageUpdateMeta · omitempty&quot;
+}</pre>
+<address>AGY · Go struct @ 294415848</address>
+<a href="#messages.UsageUpdateMeta">Permalink</a></details>
+<details id="steps.ExpandedCommand"><summary><code>steps.ExpandedCommand</code><small> &nbsp; JSON tags</small></summary>
+<small>SHAPE</small><pre>{
+  &quot;name&quot;: &quot;string&quot;,
+  &quot;type&quot;: &quot;string&quot;
+}</pre>
+<address>AGY · Go struct @ 296456632</address>
+<a href="#steps.ExpandedCommand">Permalink</a></details>
+<details id="steps.JSONCommand"><summary><code>steps.JSONCommand</code><small> &nbsp; JSON tags</small></summary>
+<small>SHAPE</small><pre>{
+  &quot;name&quot;: &quot;string&quot;,
+  &quot;data&quot;: &quot;JSON · omitempty&quot;
+}</pre>
+<address>AGY · Go struct @ 296456776</address>
+<a href="#steps.JSONCommand">Permalink</a></details>
+<details id="steps.JSONDeniedAction"><summary><code>steps.JSONDeniedAction</code><small> &nbsp; JSON tags</small></summary>
+<small>SHAPE</small><pre>{
+  &quot;action&quot;: &quot;string · omitempty&quot;,
+  &quot;display_name&quot;: &quot;string&quot;
+}</pre>
+<address>AGY · Go struct @ 296456920</address>
+<a href="#steps.JSONDeniedAction">Permalink</a></details>
+<details id="steps.ToolError"><summary><code>steps.ToolError</code><small> &nbsp; JSON tags</small></summary>
+<small>SHAPE</small><pre>{
+  &quot;type&quot;: &quot;string&quot;,
+  &quot;message&quot;: &quot;string&quot;
+}</pre>
+<address>AGY · Go struct @ 296457064</address>
+<a href="#steps.ToolError">Permalink</a></details>
+<details id="schema.AuthenticateParams"><summary><code>schema.AuthenticateParams</code><small> &nbsp; JSON tags</small></summary>
+<small>SHAPE</small><pre>{
+  &quot;methodId&quot;: &quot;string&quot;,
+  &quot;_meta&quot;: &quot;map[string]any · omitempty&quot;
+}</pre>
+<address>AGY · Go struct @ 296467720</address>
+<a href="#schema.AuthenticateParams">Permalink</a></details>
+<details id="schema.ClientAuthCapabilities"><summary><code>schema.ClientAuthCapabilities</code><small> &nbsp; JSON tags</small></summary>
+<small>SHAPE</small><pre>{
+  &quot;terminal&quot;: &quot;bool · omitempty&quot;,
+  &quot;_meta&quot;: &quot;map[string]any · omitempty&quot;
+}</pre>
+<address>AGY · Go struct @ 296467864</address>
+<a href="#schema.ClientAuthCapabilities">Permalink</a></details>
+<details id="schema.ClientCapabilities"><summary><code>schema.ClientCapabilities</code><small> &nbsp; JSON tags</small></summary>
+<small>SHAPE</small><pre>{
+  &quot;auth&quot;: &quot;*schema.ClientAuthCapabilities · omitempty&quot;,
+  &quot;elicitation&quot;: &quot;*schema.ClientElicitationCapabilities · omitempty&quot;
+}</pre>
+<address>AGY · Go struct @ 296468008</address>
+<a href="#schema.ClientCapabilities">Permalink</a></details>
+<details id="schema.CreateElicitationResult"><summary><code>schema.CreateElicitationResult</code><small> &nbsp; JSON tags</small></summary>
+<small>SHAPE</small><pre>{
+  &quot;action&quot;: &quot;string&quot;,
+  &quot;content&quot;: &quot;map[string]JSON · omitempty&quot;
+}</pre>
+<address>AGY · Go struct @ 296468152</address>
+<a href="#schema.CreateElicitationResult">Permalink</a></details>
+<details id="schema.ElicitationEnumOption"><summary><code>schema.ElicitationEnumOption</code><small> &nbsp; JSON tags</small></summary>
+<small>SHAPE</small><pre>{
+  &quot;const&quot;: &quot;string&quot;,
+  &quot;title&quot;: &quot;string&quot;
+}</pre>
+<address>AGY · Go struct @ 296468296</address>
+<a href="#schema.ElicitationEnumOption">Permalink</a></details>
+<details id="schema.ListSessionsResult"><summary><code>schema.ListSessionsResult</code><small> &nbsp; JSON tags</small></summary>
+<small>SHAPE</small><pre>{
+  &quot;sessions&quot;: &quot;[]schema.SessionInfo&quot;,
+  &quot;nextCursor&quot;: &quot;string · omitempty&quot;
+}</pre>
+<address>AGY · Go struct @ 296468440</address>
+<a href="#schema.ListSessionsResult">Permalink</a></details>
+<details id="schema.PromptResult"><summary><code>schema.PromptResult</code><small> &nbsp; JSON tags</small></summary>
+<small>SHAPE</small><pre>{
+  &quot;stopReason&quot;: &quot;string&quot;,
+  &quot;usage&quot;: &quot;*messages.Usage · omitempty&quot;
+}</pre>
+<address>AGY · Go struct @ 296468584</address>
+<a href="#schema.PromptResult">Permalink</a></details>
+<details id="schema.SessionModeState"><summary><code>schema.SessionModeState</code><small> &nbsp; JSON tags</small></summary>
+<small>SHAPE</small><pre>{
+  &quot;currentModeId&quot;: &quot;string&quot;,
+  &quot;availableModes&quot;: &quot;[]schema.SessionMode&quot;
+}</pre>
+<address>AGY · Go struct @ 296468728</address>
+<a href="#schema.SessionModeState">Permalink</a></details>
+<details id="schema.SessionModelState"><summary><code>schema.SessionModelState</code><small> &nbsp; JSON tags</small></summary>
+<small>SHAPE</small><pre>{
+  &quot;availableModels&quot;: &quot;[]schema.ModelInfo&quot;,
+  &quot;currentModelId&quot;: &quot;string&quot;
+}</pre>
+<address>AGY · Go struct @ 296468872</address>
+<a href="#schema.SessionModelState">Permalink</a></details>
+<details id="schema.SessionNotification"><summary><code>schema.SessionNotification</code><small> &nbsp; JSON tags</small></summary>
+<small>SHAPE</small><pre>{
+  &quot;sessionId&quot;: &quot;string&quot;,
+  &quot;update&quot;: &quot;messages.SessionUpdate&quot;
+}</pre>
+<address>AGY · Go struct @ 296469016</address>
+<a href="#schema.SessionNotification">Permalink</a></details>
+<details id="printmode.StreamInputMessage"><summary><code>printmode.StreamInputMessage</code><small> &nbsp; JSON tags</small></summary>
+<small>SHAPE</small><pre>{
+  &quot;event&quot;: &quot;string&quot;,
+  &quot;message&quot;: &quot;*printmode.StreamInputUserMessage · omitempty&quot;
+}</pre>
+<address>AGY · Go struct @ 296658088</address>
+<a href="#printmode.StreamInputMessage">Permalink</a></details>
+<details id="printmode.streamInputContentBlock"><summary><code>printmode.streamInputContentBlock</code><small> &nbsp; JSON tags</small></summary>
+<small>SHAPE</small><pre>{
+  &quot;type&quot;: &quot;string&quot;,
+  &quot;text&quot;: &quot;string&quot;
+}</pre>
+<address>AGY · Go struct @ 296658376</address>
+<a href="#printmode.streamInputContentBlock">Permalink</a></details>
+<details id="messages.AutoReviewTrigger"><summary><code>messages.AutoReviewTrigger</code><small> &nbsp; JSON tags</small></summary>
+<small>SHAPE</small><pre>{
+  &quot;type&quot;: &quot;string&quot;,
+  &quot;detail&quot;: &quot;string · omitempty&quot;
+}</pre>
+<address>AGY · Go struct @ 296670760</address>
+<a href="#messages.AutoReviewTrigger">Permalink</a></details>
+<details id="messages.ToolCallLocation"><summary><code>messages.ToolCallLocation</code><small> &nbsp; JSON tags</small></summary>
+<small>SHAPE</small><pre>{
+  &quot;path&quot;: &quot;string&quot;,
+  &quot;line&quot;: &quot;*int · omitempty&quot;
+}</pre>
+<address>AGY · Go struct @ 296670904</address>
+<a href="#messages.ToolCallLocation">Permalink</a></details>
+<details id="jsonrpc.Error"><summary><code>jsonrpc.Error</code><small> &nbsp; JSON tags</small></summary>
+<small>SHAPE</small><pre>{
+  &quot;code&quot;: &quot;int&quot;,
+  &quot;message&quot;: &quot;string&quot;,
+  &quot;data&quot;: &quot;any · omitempty&quot;
+}</pre>
+<address>AGY · Go struct @ 299082528</address>
+<a href="#jsonrpc.Error">Permalink</a></details>
+<details id="schema.ConfigOptionValue"><summary><code>schema.ConfigOptionValue</code><small> &nbsp; JSON tags</small></summary>
+<small>SHAPE</small><pre>{
+  &quot;value&quot;: &quot;string&quot;,
+  &quot;name&quot;: &quot;string&quot;,
+  &quot;description&quot;: &quot;string · omitempty&quot;
+}</pre>
+<address>AGY · Go struct @ 299082864</address>
+<a href="#schema.ConfigOptionValue">Permalink</a></details>
+<details id="schema.ElicitationSchema"><summary><code>schema.ElicitationSchema</code><small> &nbsp; JSON tags</small></summary>
+<small>SHAPE</small><pre>{
+  &quot;type&quot;: &quot;string&quot;,
+  &quot;properties&quot;: &quot;map[string]schema.ElicitationProperty&quot;,
+  &quot;required&quot;: &quot;[]string · omitempty&quot;
+}</pre>
+<address>AGY · Go struct @ 299083032</address>
+<a href="#schema.ElicitationSchema">Permalink</a></details>
+<details id="schema.Implementation"><summary><code>schema.Implementation</code><small> &nbsp; JSON tags</small></summary>
+<small>SHAPE</small><pre>{
+  &quot;name&quot;: &quot;string&quot;,
+  &quot;title&quot;: &quot;string · omitempty&quot;,
+  &quot;version&quot;: &quot;string&quot;
+}</pre>
+<address>AGY · Go struct @ 299083200</address>
+<a href="#schema.Implementation">Permalink</a></details>
+<details id="schema.ModelInfo"><summary><code>schema.ModelInfo</code><small> &nbsp; JSON tags</small></summary>
+<small>SHAPE</small><pre>{
+  &quot;modelId&quot;: &quot;string&quot;,
+  &quot;name&quot;: &quot;string&quot;,
+  &quot;description&quot;: &quot;string · omitempty&quot;
+}</pre>
+<address>AGY · Go struct @ 299083368</address>
+<a href="#schema.ModelInfo">Permalink</a></details>
+<details id="schema.PermissionOption"><summary><code>schema.PermissionOption</code><small> &nbsp; JSON tags</small></summary>
+<small>SHAPE</small><pre>{
+  &quot;optionId&quot;: &quot;string&quot;,
+  &quot;name&quot;: &quot;string&quot;,
+  &quot;kind&quot;: &quot;string · omitempty&quot;
+}</pre>
+<address>AGY · Go struct @ 299083536</address>
+<a href="#schema.PermissionOption">Permalink</a></details>
+<details id="schema.PromptCapabilities"><summary><code>schema.PromptCapabilities</code><small> &nbsp; JSON tags</small></summary>
+<small>SHAPE</small><pre>{
+  &quot;image&quot;: &quot;bool&quot;,
+  &quot;audio&quot;: &quot;bool&quot;,
+  &quot;embeddedContext&quot;: &quot;bool&quot;
+}</pre>
+<address>AGY · Go struct @ 299083704</address>
+<a href="#schema.PromptCapabilities">Permalink</a></details>
+<details id="schema.SessionMode"><summary><code>schema.SessionMode</code><small> &nbsp; JSON tags</small></summary>
+<small>SHAPE</small><pre>{
+  &quot;id&quot;: &quot;string&quot;,
+  &quot;name&quot;: &quot;string&quot;,
+  &quot;description&quot;: &quot;string · omitempty&quot;
+}</pre>
+<address>AGY · Go struct @ 299083872</address>
+<a href="#schema.SessionMode">Permalink</a></details>
+<details id="printmode.creditsJSON"><summary><code>printmode.creditsJSON</code><small> &nbsp; JSON tags</small></summary>
+<small>SHAPE</small><pre>{
+  &quot;remaining_credits&quot;: &quot;int64&quot;,
+  &quot;plan_name&quot;: &quot;string · omitempty&quot;,
+  &quot;upgrade_uri&quot;: &quot;string · omitempty&quot;
+}</pre>
+<address>AGY · Go struct @ 299274384</address>
+<a href="#printmode.creditsJSON">Permalink</a></details>
+<details id="printmode.effortJSON"><summary><code>printmode.effortJSON</code><small> &nbsp; JSON tags</small></summary>
+<small>SHAPE</small><pre>{
+  &quot;adjustable&quot;: &quot;bool&quot;,
+  &quot;current&quot;: &quot;string · omitempty&quot;,
+  &quot;available&quot;: &quot;[]string · omitempty&quot;
+}</pre>
+<address>AGY · Go struct @ 299274552</address>
+<a href="#printmode.effortJSON">Permalink</a></details>
+<details id="printmode.groupJSON"><summary><code>printmode.groupJSON</code><small> &nbsp; JSON tags</small></summary>
+<small>SHAPE</small><pre>{
+  &quot;name&quot;: &quot;string&quot;,
+  &quot;description&quot;: &quot;string · omitempty&quot;,
+  &quot;buckets&quot;: &quot;[]printmode.bucketJSON&quot;
+}</pre>
+<address>AGY · Go struct @ 299274720</address>
+<a href="#printmode.groupJSON">Permalink</a></details>
+<details id="printmode.helpCommandJSON"><summary><code>printmode.helpCommandJSON</code><small> &nbsp; JSON tags</small></summary>
+<small>SHAPE</small><pre>{
+  &quot;name&quot;: &quot;string&quot;,
+  &quot;aliases&quot;: &quot;[]string · omitempty&quot;,
+  &quot;description&quot;: &quot;string&quot;
+}</pre>
+<address>AGY · Go struct @ 299274888</address>
+<a href="#printmode.helpCommandJSON">Permalink</a></details>
+<details id="printmode.quotaJSON"><summary><code>printmode.quotaJSON</code><small> &nbsp; JSON tags</small></summary>
+<small>SHAPE</small><pre>{
+  &quot;description&quot;: &quot;string · omitempty&quot;,
+  &quot;overage_enabled&quot;: &quot;bool · omitempty&quot;,
+  &quot;groups&quot;: &quot;[]printmode.groupJSON&quot;
+}</pre>
+<address>AGY · Go struct @ 299275224</address>
+<a href="#printmode.quotaJSON">Permalink</a></details>
+<details id="messages.AutoReview"><summary><code>messages.AutoReview</code><small> &nbsp; JSON tags</small></summary>
+<small>SHAPE</small><pre>{
+  &quot;decision&quot;: &quot;string&quot;,
+  &quot;mode&quot;: &quot;string&quot;,
+  &quot;trigger&quot;: &quot;*messages.AutoReviewTrigger · omitempty&quot;
+}</pre>
+<address>AGY · Go struct @ 299281944</address>
+<a href="#messages.AutoReview">Permalink</a></details>
+<details id="messages.AvailableCommand"><summary><code>messages.AvailableCommand</code><small> &nbsp; JSON tags</small></summary>
+<small>SHAPE</small><pre>{
+  &quot;name&quot;: &quot;string&quot;,
+  &quot;description&quot;: &quot;string&quot;,
+  &quot;input&quot;: &quot;*messages.AvailableCommandInput · omitempty&quot;
+}</pre>
+<address>AGY · Go struct @ 299282112</address>
+<a href="#messages.AvailableCommand">Permalink</a></details>
+<details id="messages.AvailableCommandsSessionUpdate"><summary><code>messages.AvailableCommandsSessionUpdate</code><small> &nbsp; JSON tags</small></summary>
+<small>SHAPE</small><pre>{
+  &quot;availableCommands&quot;: &quot;[]messages.AvailableCommand&quot;
+}</pre>
+<address>AGY · Go struct @ 299282280</address>
+<a href="#messages.AvailableCommandsSessionUpdate">Permalink</a></details>
+<details id="messages.ConfigOptionUpdateSessionUpdate"><summary><code>messages.ConfigOptionUpdateSessionUpdate</code><small> &nbsp; JSON tags</small></summary>
+<small>SHAPE</small><pre>{
+  &quot;configOptions&quot;: &quot;any&quot;
+}</pre>
+<address>AGY · Go struct @ 299282448</address>
+<a href="#messages.ConfigOptionUpdateSessionUpdate">Permalink</a></details>
+<details id="messages.ContentToolCallContent"><summary><code>messages.ContentToolCallContent</code><small> &nbsp; JSON tags</small></summary>
+<small>SHAPE</small><pre>{
+  &quot;content&quot;: &quot;messages.ContentBlock · omitempty&quot;
+}</pre>
+<address>AGY · Go struct @ 299282616</address>
+<a href="#messages.ContentToolCallContent">Permalink</a></details>
+<details id="messages.CurrentModeUpdateSessionUpdate"><summary><code>messages.CurrentModeUpdateSessionUpdate</code><small> &nbsp; JSON tags</small></summary>
+<small>SHAPE</small><pre>{
+  &quot;currentModeId&quot;: &quot;string&quot;
+}</pre>
+<address>AGY · Go struct @ 299282784</address>
+<a href="#messages.CurrentModeUpdateSessionUpdate">Permalink</a></details>
+<details id="messages.EmbeddedResourceContentBlock"><summary><code>messages.EmbeddedResourceContentBlock</code><small> &nbsp; JSON tags</small></summary>
+<small>SHAPE</small><pre>{
+  &quot;resource&quot;: &quot;messages.EmbeddedResource&quot;
+}</pre>
+<address>AGY · Go struct @ 299282952</address>
+<a href="#messages.EmbeddedResourceContentBlock">Permalink</a></details>
+<details id="messages.TextContentBlock"><summary><code>messages.TextContentBlock</code><small> &nbsp; JSON tags</small></summary>
+<small>SHAPE</small><pre>{
+  &quot;text&quot;: &quot;string&quot;
+}</pre>
+<address>AGY · Go struct @ 299283120</address>
+<a href="#messages.TextContentBlock">Permalink</a></details>
+<details id="messages.UserMessageChunkSessionUpdate"><summary><code>messages.UserMessageChunkSessionUpdate</code><small> &nbsp; JSON tags</small></summary>
+<small>SHAPE</small><pre>{
+  &quot;content&quot;: &quot;messages.ContentBlock&quot;
+}</pre>
+<address>AGY · Go struct @ 299283288</address>
+<a href="#messages.UserMessageChunkSessionUpdate">Permalink</a></details>
+<details id="steps.ToolInfo"><summary><code>steps.ToolInfo</code><small> &nbsp; JSON tags</small></summary>
+<small>SHAPE</small><pre>{
+  &quot;name&quot;: &quot;string · omitempty&quot;,
+  &quot;parameters&quot;: &quot;map[string]any · omitempty&quot;,
+  &quot;output&quot;: &quot;string · omitempty&quot;,
+  &quot;error&quot;: &quot;*steps.ToolError · omitempty&quot;
+}</pre>
+<address>AGY · Go struct @ 301013952</address>
+<a href="#steps.ToolInfo">Permalink</a></details>
+<details id="jsonrpc.Request"><summary><code>jsonrpc.Request</code><small> &nbsp; JSON tags</small></summary>
+<small>SHAPE</small><pre>{
+  &quot;jsonrpc&quot;: &quot;string&quot;,
+  &quot;method&quot;: &quot;string&quot;,
+  &quot;params&quot;: &quot;*JSON · omitempty&quot;,
+  &quot;id&quot;: &quot;*JSON · omitempty&quot;
+}</pre>
+<address>AGY · Go struct @ 301020864</address>
+<a href="#jsonrpc.Request">Permalink</a></details>
+<details id="jsonrpc.Response"><summary><code>jsonrpc.Response</code><small> &nbsp; JSON tags</small></summary>
+<small>SHAPE</small><pre>{
+  &quot;jsonrpc&quot;: &quot;string&quot;,
+  &quot;result&quot;: &quot;any · omitempty&quot;,
+  &quot;error&quot;: &quot;*jsonrpc.Error · omitempty&quot;,
+  &quot;id&quot;: &quot;*JSON · omitempty&quot;
+}</pre>
+<address>AGY · Go struct @ 301021056</address>
+<a href="#jsonrpc.Response">Permalink</a></details>
+<details id="schema.AntigravityCapabilitiesMeta"><summary><code>schema.AntigravityCapabilitiesMeta</code><small> &nbsp; JSON tags</small></summary>
+<small>SHAPE</small><pre>{
+  &quot;tier&quot;: &quot;bool&quot;,
+  &quot;systemPrompt&quot;: &quot;*schema.AntigravitySystemPromptCap · omitempty&quot;,
+  &quot;autoReview&quot;: &quot;bool&quot;,
+  &quot;turnUsage&quot;: &quot;bool&quot;
+}</pre>
+<address>AGY · Go struct @ 301021632</address>
+<a href="#schema.AntigravityCapabilitiesMeta">Permalink</a></details>
+<details id="schema.InitializeResult"><summary><code>schema.InitializeResult</code><small> &nbsp; JSON tags</small></summary>
+<small>SHAPE</small><pre>{
+  &quot;protocolVersion&quot;: &quot;int&quot;,
+  &quot;agentCapabilities&quot;: &quot;schema.AgentCapabilities&quot;,
+  &quot;agentInfo&quot;: &quot;schema.Implementation&quot;,
+  &quot;authMethods&quot;: &quot;[]schema.AuthMethod&quot;
+}</pre>
+<address>AGY · Go struct @ 301021824</address>
+<a href="#schema.InitializeResult">Permalink</a></details>
+<details id="schema.PromptParams"><summary><code>schema.PromptParams</code><small> &nbsp; JSON tags</small></summary>
+<small>SHAPE</small><pre>{
+  &quot;sessionId&quot;: &quot;string&quot;,
+  &quot;prompt&quot;: &quot;messages.ContentBlocks&quot;,
+  &quot;messageId&quot;: &quot;string · omitempty&quot;,
+  &quot;_meta&quot;: &quot;*schema.SessionMeta · omitempty&quot;
+}</pre>
+<address>AGY · Go struct @ 301022016</address>
+<a href="#schema.PromptParams">Permalink</a></details>
+<details id="schema.RequestPermissionParams"><summary><code>schema.RequestPermissionParams</code><small> &nbsp; JSON tags</small></summary>
+<small>SHAPE</small><pre>{
+  &quot;sessionId&quot;: &quot;string&quot;,
+  &quot;toolCall&quot;: &quot;messages.ToolCallSessionUpdate&quot;,
+  &quot;options&quot;: &quot;[]schema.PermissionOption&quot;,
+  &quot;_meta&quot;: &quot;*messages.ToolCallMeta · omitempty&quot;
+}</pre>
+<address>AGY · Go struct @ 301022208</address>
+<a href="#schema.RequestPermissionParams">Permalink</a></details>
+<details id="schema.SessionForkPoint"><summary><code>schema.SessionForkPoint</code><small> &nbsp; JSON tags</small></summary>
+<small>SHAPE</small><pre>{
+  &quot;version&quot;: &quot;int&quot;,
+  &quot;messageId&quot;: &quot;string&quot;,
+  &quot;messageFingerprint&quot;: &quot;string · omitempty&quot;,
+  &quot;messageOccurrence&quot;: &quot;int · omitempty&quot;
+}</pre>
+<address>AGY · Go struct @ 301022400</address>
+<a href="#schema.SessionForkPoint">Permalink</a></details>
+<details id="printmode.abandonedTask"><summary><code>printmode.abandonedTask</code><small> &nbsp; JSON tags</small></summary>
+<small>SHAPE</small><pre>{
+  &quot;id&quot;: &quot;string · omitempty&quot;,
+  &quot;description&quot;: &quot;string · omitempty&quot;,
+  &quot;elapsed_seconds&quot;: &quot;int64 · omitempty&quot;,
+  &quot;log_uri&quot;: &quot;string · omitempty&quot;
+}</pre>
+<address>AGY · Go struct @ 301305600</address>
+<a href="#printmode.abandonedTask">Permalink</a></details>
+<details id="printmode.modelJSON"><summary><code>printmode.modelJSON</code><small> &nbsp; JSON tags</small></summary>
+<small>SHAPE</small><pre>{
+  &quot;id&quot;: &quot;string&quot;,
+  &quot;label&quot;: &quot;string · omitempty&quot;,
+  &quot;effort&quot;: &quot;string · omitempty&quot;,
+  &quot;is_default&quot;: &quot;bool&quot;
+}</pre>
+<address>AGY · Go struct @ 301305792</address>
+<a href="#printmode.modelJSON">Permalink</a></details>
+<details id="printmode.permissionScopeJSON"><summary><code>printmode.permissionScopeJSON</code><small> &nbsp; JSON tags</small></summary>
+<small>SHAPE</small><pre>{
+  &quot;scope&quot;: &quot;string&quot;,
+  &quot;allow&quot;: &quot;[]string · omitempty&quot;,
+  &quot;deny&quot;: &quot;[]string · omitempty&quot;,
+  &quot;ask&quot;: &quot;[]string · omitempty&quot;
+}</pre>
+<address>AGY · Go struct @ 301305984</address>
+<a href="#printmode.permissionScopeJSON">Permalink</a></details>
+<details id="messages.AgentMessageChunkSessionUpdate"><summary><code>messages.AgentMessageChunkSessionUpdate</code><small> &nbsp; JSON tags</small></summary>
+<small>SHAPE</small><pre>{
+  &quot;content&quot;: &quot;messages.ContentBlock&quot;,
+  &quot;messageId&quot;: &quot;string · omitempty&quot;
+}</pre>
+<address>AGY · Go struct @ 301311744</address>
+<a href="#messages.AgentMessageChunkSessionUpdate">Permalink</a></details>
+<details id="messages.AgentThoughtChunkSessionUpdate"><summary><code>messages.AgentThoughtChunkSessionUpdate</code><small> &nbsp; JSON tags</small></summary>
+<small>SHAPE</small><pre>{
+  &quot;content&quot;: &quot;messages.ContentBlock&quot;,
+  &quot;messageId&quot;: &quot;string · omitempty&quot;
+}</pre>
+<address>AGY · Go struct @ 301311936</address>
+<a href="#messages.AgentThoughtChunkSessionUpdate">Permalink</a></details>
+<details id="messages.AudioContentBlock"><summary><code>messages.AudioContentBlock</code><small> &nbsp; JSON tags</small></summary>
+<small>SHAPE</small><pre>{
+  &quot;data&quot;: &quot;string&quot;,
+  &quot;mimeType&quot;: &quot;string&quot;
+}</pre>
+<address>AGY · Go struct @ 301312128</address>
+<a href="#messages.AudioContentBlock">Permalink</a></details>
+<details id="messages.SessionInfoUpdateSessionUpdate"><summary><code>messages.SessionInfoUpdateSessionUpdate</code><small> &nbsp; JSON tags</small></summary>
+<small>SHAPE</small><pre>{
+  &quot;title&quot;: &quot;string · omitempty&quot;,
+  &quot;updatedAt&quot;: &quot;string · omitempty&quot;
+}</pre>
+<address>AGY · Go struct @ 301312320</address>
+<a href="#messages.SessionInfoUpdateSessionUpdate">Permalink</a></details>
+<details id="messages.EmbeddedResource"><summary><code>messages.EmbeddedResource</code><small> &nbsp; JSON tags</small></summary>
+<small>SHAPE</small><pre>{
+  &quot;uri&quot;: &quot;string&quot;,
+  &quot;mimeType&quot;: &quot;string · omitempty&quot;,
+  &quot;text&quot;: &quot;string · omitempty&quot;,
+  &quot;blob&quot;: &quot;string · omitempty&quot;
+}</pre>
+<address>AGY · Go struct @ 302289776</address>
+<a href="#messages.EmbeddedResource">Permalink</a></details>
+<details id="steps.JSONUsage"><summary><code>steps.JSONUsage</code><small> &nbsp; JSON tags</small></summary>
+<small>SHAPE</small><pre>{
+  &quot;input_tokens&quot;: &quot;int&quot;,
+  &quot;output_tokens&quot;: &quot;int&quot;,
+  &quot;thinking_tokens&quot;: &quot;int&quot;,
+  &quot;cache_read_tokens&quot;: &quot;int&quot;,
+  &quot;total_tokens&quot;: &quot;int&quot;
+}</pre>
+<address>AGY · Go struct @ 302522216</address>
+<a href="#steps.JSONUsage">Permalink</a></details>
+<details id="schema.CreateElicitationParams"><summary><code>schema.CreateElicitationParams</code><small> &nbsp; JSON tags</small></summary>
+<small>SHAPE</small><pre>{
+  &quot;sessionId&quot;: &quot;string&quot;,
+  &quot;toolCallId&quot;: &quot;string · omitempty&quot;,
+  &quot;mode&quot;: &quot;string&quot;,
+  &quot;message&quot;: &quot;string&quot;,
+  &quot;requestedSchema&quot;: &quot;schema.ElicitationSchema&quot;
+}</pre>
+<address>AGY · Go struct @ 302526104</address>
+<a href="#schema.CreateElicitationParams">Permalink</a></details>
+<details id="schema.ElicitationProperty"><summary><code>schema.ElicitationProperty</code><small> &nbsp; JSON tags</small></summary>
+<small>SHAPE</small><pre>{
+  &quot;type&quot;: &quot;string&quot;,
+  &quot;title&quot;: &quot;string · omitempty&quot;,
+  &quot;description&quot;: &quot;string · omitempty&quot;,
+  &quot;oneOf&quot;: &quot;[]schema.ElicitationEnumOption · omitempty&quot;,
+  &quot;items&quot;: &quot;*schema.ElicitationMultiSelectItems · omitempty&quot;
+}</pre>
+<address>AGY · Go struct @ 302526320</address>
+<a href="#schema.ElicitationProperty">Permalink</a></details>
+<details id="schema.NewSessionResult"><summary><code>schema.NewSessionResult</code><small> &nbsp; JSON tags</small></summary>
+<small>SHAPE</small><pre>{
+  &quot;sessionId&quot;: &quot;string&quot;,
+  &quot;models&quot;: &quot;*schema.SessionModelState · omitempty&quot;,
+  &quot;modes&quot;: &quot;*schema.SessionModeState · omitempty&quot;,
+  &quot;configOptions&quot;: &quot;[]schema.ConfigOption · omitempty&quot;,
+  &quot;_meta&quot;: &quot;map[string]any · omitempty&quot;
+}</pre>
+<address>AGY · Go struct @ 302526536</address>
+<a href="#schema.NewSessionResult">Permalink</a></details>
+<details id="schema.SessionInfo"><summary><code>schema.SessionInfo</code><small> &nbsp; JSON tags</small></summary>
+<small>SHAPE</small><pre>{
+  &quot;sessionId&quot;: &quot;string&quot;,
+  &quot;cwd&quot;: &quot;string&quot;,
+  &quot;title&quot;: &quot;string · omitempty&quot;,
+  &quot;updatedAt&quot;: &quot;string · omitempty&quot;,
+  &quot;additionalDirectories&quot;: &quot;[]string · omitempty&quot;
+}</pre>
+<address>AGY · Go struct @ 302526752</address>
+<a href="#schema.SessionInfo">Permalink</a></details>
+<details id="printmode.hookJSON"><summary><code>printmode.hookJSON</code><small> &nbsp; JSON tags</small></summary>
+<small>SHAPE</small><pre>{
+  &quot;name&quot;: &quot;string&quot;,
+  &quot;enabled&quot;: &quot;bool&quot;,
+  &quot;source&quot;: &quot;string · omitempty&quot;,
+  &quot;read_only&quot;: &quot;bool · omitempty&quot;,
+  &quot;actions&quot;: &quot;[]printmode.hookHandlerJSON · omitempty&quot;
+}</pre>
+<address>AGY · Go struct @ 302760464</address>
+<a href="#printmode.hookJSON">Permalink</a></details>
+<details id="printmode.pluginActionJSON"><summary><code>printmode.pluginActionJSON</code><small> &nbsp; JSON tags</small></summary>
+<small>SHAPE</small><pre>{
+  &quot;action&quot;: &quot;string&quot;,
+  &quot;plugin&quot;: &quot;string&quot;,
+  &quot;marketplace&quot;: &quot;string · omitempty&quot;,
+  &quot;status&quot;: &quot;string&quot;,
+  &quot;message&quot;: &quot;string&quot;
+}</pre>
+<address>AGY · Go struct @ 302760680</address>
+<a href="#printmode.pluginActionJSON">Permalink</a></details>
+<details id="messages.DiffToolCallContent"><summary><code>messages.DiffToolCallContent</code><small> &nbsp; JSON tags</small></summary>
+<small>SHAPE</small><pre>{
+  &quot;path&quot;: &quot;string&quot;,
+  &quot;newText&quot;: &quot;string&quot;,
+  &quot;oldText&quot;: &quot;string · omitempty&quot;
+}</pre>
+<address>AGY · Go struct @ 302766080</address>
+<a href="#messages.DiffToolCallContent">Permalink</a></details>
+<details id="messages.ImageContentBlock"><summary><code>messages.ImageContentBlock</code><small> &nbsp; JSON tags</small></summary>
+<small>SHAPE</small><pre>{
+  &quot;data&quot;: &quot;string&quot;,
+  &quot;mimeType&quot;: &quot;string&quot;,
+  &quot;uri&quot;: &quot;string · omitempty&quot;
+}</pre>
+<address>AGY · Go struct @ 302766296</address>
+<a href="#messages.ImageContentBlock">Permalink</a></details>
+<details id="messages.ResourceLinkContentBlock"><summary><code>messages.ResourceLinkContentBlock</code><small> &nbsp; JSON tags</small></summary>
+<small>SHAPE</small><pre>{
+  &quot;uri&quot;: &quot;string&quot;,
+  &quot;name&quot;: &quot;string&quot;,
+  &quot;title&quot;: &quot;string · omitempty&quot;
+}</pre>
+<address>AGY · Go struct @ 302766512</address>
+<a href="#messages.ResourceLinkContentBlock">Permalink</a></details>
+<details id="messages.UsageUpdateSessionUpdate"><summary><code>messages.UsageUpdateSessionUpdate</code><small> &nbsp; JSON tags</small></summary>
+<small>SHAPE</small><pre>{
+  &quot;used&quot;: &quot;int64&quot;,
+  &quot;size&quot;: &quot;int64&quot;,
+  &quot;_meta&quot;: &quot;*messages.UsageUpdateMeta · omitempty&quot;
+}</pre>
+<address>AGY · Go struct @ 302766728</address>
+<a href="#messages.UsageUpdateSessionUpdate">Permalink</a></details>
+<details id="schema.ForkSessionParams"><summary><code>schema.ForkSessionParams</code><small> &nbsp; JSON tags</small></summary>
+<small>SHAPE</small><pre>{
+  &quot;sessionId&quot;: &quot;string&quot;,
+  &quot;session_id&quot;: &quot;string&quot;
+}</pre>
+<address>AGY · Go struct @ 303933608</address>
+<a href="#schema.ForkSessionParams">Permalink</a></details>
+<details id="steps.StreamEvent"><summary><code>steps.StreamEvent</code><small> &nbsp; JSON tags</small></summary>
+<small>SHAPE</small><pre>{
+  &quot;event&quot;: &quot;string&quot;,
+  &quot;conversation_id&quot;: &quot;string · omitempty&quot;,
+  &quot;init&quot;: &quot;*steps.InitPayload · omitempty&quot;,
+  &quot;step_update&quot;: &quot;*steps.StepUpdatePayload · omitempty&quot;,
+  &quot;result&quot;: &quot;*steps.JSONOutput · omitempty&quot;,
+  &quot;command&quot;: &quot;*steps.JSONCommand · omitempty&quot;
+}</pre>
+<address>AGY · Go struct @ 304211496</address>
+<a href="#steps.StreamEvent">Permalink</a></details>
+<details id="steps.SubagentSpecInfo"><summary><code>steps.SubagentSpecInfo</code><small> &nbsp; JSON tags</small></summary>
+<small>SHAPE</small><pre>{
+  &quot;type_name&quot;: &quot;string · omitempty&quot;,
+  &quot;role&quot;: &quot;string · omitempty&quot;,
+  &quot;initial_prompt&quot;: &quot;string · omitempty&quot;,
+  &quot;conversation_id&quot;: &quot;string · omitempty&quot;,
+  &quot;log_uri&quot;: &quot;string · omitempty&quot;,
+  &quot;workspace_uris&quot;: &quot;[]string · omitempty&quot;
+}</pre>
+<address>AGY · Go struct @ 304211736</address>
+<a href="#steps.SubagentSpecInfo">Permalink</a></details>
+<details id="schema.AuthMethod"><summary><code>schema.AuthMethod</code><small> &nbsp; JSON tags</small></summary>
+<small>SHAPE</small><pre>{
+  &quot;id&quot;: &quot;string&quot;,
+  &quot;name&quot;: &quot;string&quot;,
+  &quot;description&quot;: &quot;string · omitempty&quot;,
+  &quot;_meta&quot;: &quot;map[string]any · omitempty&quot;,
+  &quot;type&quot;: &quot;string · omitempty&quot;,
+  &quot;args&quot;: &quot;[]string · omitempty&quot;
+}</pre>
+<address>AGY · Go struct @ 304216056</address>
+<a href="#schema.AuthMethod">Permalink</a></details>
+<details id="schema.SessionCapabilities"><summary><code>schema.SessionCapabilities</code><small> &nbsp; JSON tags</small></summary>
+<small>SHAPE</small><pre>{
+  &quot;resume&quot;: &quot;*schema.SessionResumeCapabilities · omitempty&quot;,
+  &quot;close&quot;: &quot;*schema.SessionCloseCapabilities · omitempty&quot;,
+  &quot;load&quot;: &quot;*schema.SessionLoadCapabilities · omitempty&quot;,
+  &quot;list&quot;: &quot;*schema.SessionListCapabilities · omitempty&quot;,
+  &quot;additionalDirectories&quot;: &quot;*schema.SessionAdditionalDirectoriesCapabilities · omitempty&quot;,
+  &quot;fork&quot;: &quot;*schema.SessionForkCapabilities · omitempty&quot;
+}</pre>
+<address>AGY · Go struct @ 304216296</address>
+<a href="#schema.SessionCapabilities">Permalink</a></details>
+<details id="schema.SessionMeta"><summary><code>schema.SessionMeta</code><small> &nbsp; JSON tags</small></summary>
+<small>SHAPE</small><pre>{
+  &quot;disable_built_in_tools&quot;: &quot;bool&quot;,
+  &quot;disableBuiltInTools&quot;: &quot;bool&quot;,
+  &quot;additional_roots&quot;: &quot;[]string · omitempty&quot;,
+  &quot;additionalRoots&quot;: &quot;[]string · omitempty&quot;,
+  &quot;antigravity&quot;: &quot;JSON · omitempty&quot;,
+  &quot;jetbrains&quot;: &quot;*schema.JetBrainsSessionMeta · omitempty&quot;
+}</pre>
+<address>AGY · Go struct @ 304216536</address>
+<a href="#schema.SessionMeta">Permalink</a></details>
+<details id="printmode.pluginJSON"><summary><code>printmode.pluginJSON</code><small> &nbsp; JSON tags</small></summary>
+<small>SHAPE</small><pre>{
+  &quot;name&quot;: &quot;string&quot;,
+  &quot;enabled&quot;: &quot;bool&quot;,
+  &quot;version&quot;: &quot;string · omitempty&quot;,
+  &quot;description&quot;: &quot;string · omitempty&quot;,
+  &quot;source&quot;: &quot;string · omitempty&quot;,
+  &quot;path&quot;: &quot;string · omitempty&quot;
+}</pre>
+<address>AGY · Go struct @ 304407336</address>
+<a href="#printmode.pluginJSON">Permalink</a></details>
+<details id="printmode.skillJSON"><summary><code>printmode.skillJSON</code><small> &nbsp; JSON tags</small></summary>
+<small>SHAPE</small><pre>{
+  &quot;name&quot;: &quot;string&quot;,
+  &quot;description&quot;: &quot;string · omitempty&quot;,
+  &quot;path&quot;: &quot;string · omitempty&quot;,
+  &quot;plugin&quot;: &quot;string · omitempty&quot;,
+  &quot;builtin&quot;: &quot;bool&quot;,
+  &quot;model_invocable&quot;: &quot;bool&quot;
+}</pre>
+<address>AGY · Go struct @ 304407576</address>
+<a href="#printmode.skillJSON">Permalink</a></details>
+<details id="messages.Usage"><summary><code>messages.Usage</code><small> &nbsp; JSON tags</small></summary>
+<small>SHAPE</small><pre>{
+  &quot;inputTokens&quot;: &quot;int64&quot;,
+  &quot;outputTokens&quot;: &quot;int64&quot;,
+  &quot;cachedReadTokens&quot;: &quot;int64&quot;,
+  &quot;cachedWriteTokens&quot;: &quot;int64&quot;,
+  &quot;thoughtTokens&quot;: &quot;int64&quot;,
+  &quot;totalTokens&quot;: &quot;int64&quot;
+}</pre>
+<address>AGY · Go struct @ 304410696</address>
+<a href="#messages.Usage">Permalink</a></details>
+<details id="steps.InitPayload"><summary><code>steps.InitPayload</code><small> &nbsp; JSON tags</small></summary>
+<small>SHAPE</small><pre>{
+  &quot;model&quot;: &quot;string · omitempty&quot;,
+  &quot;cwd&quot;: &quot;string · omitempty&quot;,
+  &quot;agent&quot;: &quot;string · omitempty&quot;,
+  &quot;tools&quot;: &quot;[]string · omitempty&quot;,
+  &quot;permission_mode&quot;: &quot;string · omitempty&quot;,
+  &quot;json_schema&quot;: &quot;JSON · omitempty&quot;,
+  &quot;expanded_commands&quot;: &quot;[]steps.ExpandedCommand · omitempty&quot;
+}</pre>
+<address>AGY · Go struct @ 305402920</address>
+<a href="#steps.InitPayload">Permalink</a></details>
+<details id="schema.ConfigOption"><summary><code>schema.ConfigOption</code><small> &nbsp; JSON tags</small></summary>
+<small>SHAPE</small><pre>{
+  &quot;id&quot;: &quot;string&quot;,
+  &quot;name&quot;: &quot;string&quot;,
+  &quot;description&quot;: &quot;string · omitempty&quot;,
+  &quot;category&quot;: &quot;string · omitempty&quot;,
+  &quot;type&quot;: &quot;string&quot;,
+  &quot;currentValue&quot;: &quot;string&quot;,
+  &quot;options&quot;: &quot;[]schema.ConfigOptionValue · omitempty&quot;
+}</pre>
+<address>AGY · Go struct @ 305405824</address>
+<a href="#schema.ConfigOption">Permalink</a></details>
+<details id="schema.InitializeParams"><summary><code>schema.InitializeParams</code><small> &nbsp; JSON tags</small></summary>
+<small>SHAPE</small><pre>{
+  &quot;protocolVersion&quot;: &quot;int&quot;,
+  &quot;clientInfo&quot;: &quot;JSON · omitempty&quot;,
+  &quot;client_info&quot;: &quot;JSON · omitempty&quot;,
+  &quot;clientCapabilities&quot;: &quot;*schema.ClientCapabilities · omitempty&quot;,
+  &quot;client_capabilities&quot;: &quot;*schema.ClientCapabilities · omitempty&quot;
+}</pre>
+<address>AGY · Go struct @ 305406088</address>
+<a href="#schema.InitializeParams">Permalink</a></details>
+<details id="jsonrpc.Envelope"><summary><code>jsonrpc.Envelope</code><small> &nbsp; JSON tags</small></summary>
+<small>SHAPE</small><pre>{
+  &quot;jsonrpc&quot;: &quot;string&quot;,
+  &quot;id&quot;: &quot;JSON · omitempty&quot;,
+  &quot;method&quot;: &quot;string · omitempty&quot;,
+  &quot;params&quot;: &quot;JSON · omitempty&quot;,
+  &quot;result&quot;: &quot;JSON · omitempty&quot;,
+  &quot;error&quot;: &quot;*jsonrpc.Error · omitempty&quot;
+}</pre>
+<address>AGY · Go struct @ 305887896</address>
+<a href="#jsonrpc.Envelope">Permalink</a></details>
+<details id="schema.MCPServerConfig"><summary><code>schema.MCPServerConfig</code><small> &nbsp; JSON tags</small></summary>
+<small>SHAPE</small><pre>{
+  &quot;type&quot;: &quot;string · omitempty&quot;,
+  &quot;name&quot;: &quot;string&quot;,
+  &quot;command&quot;: &quot;string · omitempty&quot;,
+  &quot;args&quot;: &quot;[]string · omitempty&quot;,
+  &quot;env&quot;: &quot;any · omitempty&quot;,
+  &quot;url&quot;: &quot;string · omitempty&quot;,
+  &quot;headers&quot;: &quot;any · omitempty&quot;,
+  &quot;_meta&quot;: &quot;*schema.MCPServerMeta · omitempty&quot;
+}</pre>
+<address>AGY · Go struct @ 306381720</address>
+<a href="#schema.MCPServerConfig">Permalink</a></details>
+<details id="schema.NewSessionParams"><summary><code>schema.NewSessionParams</code><small> &nbsp; JSON tags</small></summary>
+<small>SHAPE</small><pre>{
+  &quot;cwd&quot;: &quot;string&quot;,
+  &quot;mcp_servers&quot;: &quot;[]schema.MCPServerConfig · omitempty&quot;,
+  &quot;mcpServers&quot;: &quot;[]schema.MCPServerConfig · omitempty&quot;,
+  &quot;additional_directories&quot;: &quot;[]string · omitempty&quot;,
+  &quot;additionalDirectories&quot;: &quot;[]string · omitempty&quot;,
+  &quot;_meta&quot;: &quot;*schema.SessionMeta · omitempty&quot;
+}</pre>
+<address>AGY · Go struct @ 306382008</address>
+<a href="#schema.NewSessionParams">Permalink</a></details>
+<details id="printmode.agentErrorPayload"><summary><code>printmode.agentErrorPayload</code><small> &nbsp; JSON tags</small></summary>
+<small>SHAPE</small><pre>{
+  &quot;short_error&quot;: &quot;string&quot;,
+  &quot;status&quot;: &quot;string · omitempty&quot;,
+  &quot;error_code&quot;: &quot;uint32 · omitempty&quot;,
+  &quot;code_kind&quot;: &quot;string · omitempty&quot;,
+  &quot;retryable&quot;: &quot;bool&quot;,
+  &quot;error_id&quot;: &quot;string · omitempty&quot;,
+  &quot;reason&quot;: &quot;string · omitempty&quot;,
+  &quot;tasks&quot;: &quot;[]printmode.abandonedTask · omitempty&quot;
+}</pre>
+<address>AGY · Go struct @ 306494616</address>
+<a href="#printmode.agentErrorPayload">Permalink</a></details>
+<details id="printmode.bucketJSON"><summary><code>printmode.bucketJSON</code><small> &nbsp; JSON tags</small></summary>
+<small>SHAPE</small><pre>{
+  &quot;id&quot;: &quot;string · omitempty&quot;,
+  &quot;name&quot;: &quot;string&quot;,
+  &quot;description&quot;: &quot;string · omitempty&quot;,
+  &quot;window&quot;: &quot;string · omitempty&quot;,
+  &quot;disabled&quot;: &quot;bool · omitempty&quot;,
+  &quot;remaining_fraction&quot;: &quot;*float64 · omitempty&quot;,
+  &quot;remaining_amount&quot;: &quot;*int64 · omitempty&quot;,
+  &quot;reset_time&quot;: &quot;string · omitempty&quot;
+}</pre>
+<address>AGY · Go struct @ 306494904</address>
+<a href="#printmode.bucketJSON">Permalink</a></details>
+<details id="printmode.hookHandlerJSON"><summary><code>printmode.hookHandlerJSON</code><small> &nbsp; JSON tags</small></summary>
+<small>SHAPE</small><pre>{
+  &quot;event&quot;: &quot;string&quot;,
+  &quot;matcher&quot;: &quot;string · omitempty&quot;,
+  &quot;type&quot;: &quot;string&quot;,
+  &quot;command&quot;: &quot;string · omitempty&quot;,
+  &quot;prompt&quot;: &quot;string · omitempty&quot;,
+  &quot;model&quot;: &quot;string · omitempty&quot;,
+  &quot;timeout_seconds&quot;: &quot;int · omitempty&quot;,
+  &quot;base_dir&quot;: &quot;string · omitempty&quot;
+}</pre>
+<address>AGY · Go struct @ 306495192</address>
+<a href="#printmode.hookHandlerJSON">Permalink</a></details>
+<details id="schema.AgentCapabilities"><summary><code>schema.AgentCapabilities</code><small> &nbsp; JSON tags</small></summary>
+<small>SHAPE</small><pre>{
+  &quot;loadSession&quot;: &quot;bool&quot;,
+  &quot;load_session&quot;: &quot;bool&quot;,
+  &quot;promptCapabilities&quot;: &quot;*schema.PromptCapabilities · omitempty&quot;,
+  &quot;sessionCapabilities&quot;: &quot;*schema.SessionCapabilities · omitempty&quot;,
+  &quot;session_capabilities&quot;: &quot;*schema.SessionCapabilities · omitempty&quot;,
+  &quot;mcpCapabilities&quot;: &quot;*schema.MCPCapabilities · omitempty&quot;,
+  &quot;mcp_capabilities&quot;: &quot;*schema.MCPCapabilities · omitempty&quot;,
+  &quot;auth&quot;: &quot;*schema.AgentAuthCapabilities · omitempty&quot;,
+  &quot;_meta&quot;: &quot;*schema.AgentCapabilitiesMeta · omitempty&quot;
+}</pre>
+<address>AGY · Go struct @ 306845392</address>
+<a href="#schema.AgentCapabilities">Permalink</a></details>
+<details id="steps.StepUpdatePayload"><summary><code>steps.StepUpdatePayload</code><small> &nbsp; JSON tags</small></summary>
+<small>SHAPE</small><pre>{
+  &quot;conversation_id&quot;: &quot;string&quot;,
+  &quot;step_index&quot;: &quot;int&quot;,
+  &quot;state&quot;: &quot;string&quot;,
+  &quot;step_type&quot;: &quot;string · omitempty&quot;,
+  &quot;tool_name&quot;: &quot;string · omitempty&quot;,
+  &quot;text_delta&quot;: &quot;string · omitempty&quot;,
+  &quot;duration_seconds&quot;: &quot;*float64 · omitempty&quot;,
+  &quot;usage&quot;: &quot;*steps.JSONUsage · omitempty&quot;,
+  &quot;tool_info&quot;: &quot;*steps.ToolInfo · omitempty&quot;,
+  &quot;subagent_info&quot;: &quot;*steps.SubagentInfo · omitempty&quot;
+}</pre>
+<address>AGY · Go struct @ 307132216</address>
+<a href="#steps.StepUpdatePayload">Permalink</a></details>
+<details id="steps.JSONOutput"><summary><code>steps.JSONOutput</code><small> &nbsp; JSON tags</small></summary>
+<small>SHAPE</small><pre>{
+  &quot;conversation_id&quot;: &quot;string&quot;,
+  &quot;status&quot;: &quot;string&quot;,
+  &quot;response&quot;: &quot;string&quot;,
+  &quot;error&quot;: &quot;string · omitempty&quot;,
+  &quot;duration_seconds&quot;: &quot;float64&quot;,
+  &quot;num_turns&quot;: &quot;int&quot;,
+  &quot;structured_output&quot;: &quot;JSON · omitempty&quot;,
+  &quot;json_schema&quot;: &quot;JSON · omitempty&quot;,
+  &quot;usage&quot;: &quot;steps.JSONUsage&quot;,
+  &quot;command&quot;: &quot;*steps.JSONCommand · omitempty&quot;,
+  &quot;denied_actions&quot;: &quot;[]steps.JSONDeniedAction · omitempty&quot;,
+  &quot;finished_reason&quot;: &quot;string · omitempty&quot;
+}</pre>
+<address>AGY · Go struct @ 307524128</address>
+<a href="#steps.JSONOutput">Permalink</a></details>
+<details id="messages.ToolCallSessionUpdate"><summary><code>messages.ToolCallSessionUpdate</code><small> &nbsp; JSON tags</small></summary>
+<small>SHAPE</small><pre>{
+  &quot;toolCallId&quot;: &quot;string&quot;,
+  &quot;name&quot;: &quot;string&quot;,
+  &quot;args&quot;: &quot;any · omitempty&quot;,
+  &quot;status&quot;: &quot;string&quot;,
+  &quot;kind&quot;: &quot;string · omitempty&quot;,
+  &quot;title&quot;: &quot;string · omitempty&quot;,
+  &quot;locations&quot;: &quot;[]messages.ToolCallLocation · omitempty&quot;,
+  &quot;rawInput&quot;: &quot;any · omitempty&quot;,
+  &quot;rawOutput&quot;: &quot;any · omitempty&quot;,
+  &quot;content&quot;: &quot;[]messages.ToolCallContent · omitempty&quot;,
+  &quot;_meta&quot;: &quot;*messages.ToolCallMeta · omitempty&quot;
+}</pre>
+<address>AGY · Go struct @ 307694160</address>
+<a href="#messages.ToolCallSessionUpdate">Permalink</a></details>
+<details id="messages.ToolCallUpdateSessionUpdate"><summary><code>messages.ToolCallUpdateSessionUpdate</code><small> &nbsp; JSON tags</small></summary>
+<small>SHAPE</small><pre>{
+  &quot;toolCallId&quot;: &quot;string&quot;,
+  &quot;name&quot;: &quot;string&quot;,
+  &quot;args&quot;: &quot;any · omitempty&quot;,
+  &quot;status&quot;: &quot;string&quot;,
+  &quot;kind&quot;: &quot;string · omitempty&quot;,
+  &quot;title&quot;: &quot;string · omitempty&quot;,
+  &quot;locations&quot;: &quot;[]messages.ToolCallLocation · omitempty&quot;,
+  &quot;rawInput&quot;: &quot;any · omitempty&quot;,
+  &quot;rawOutput&quot;: &quot;any · omitempty&quot;,
+  &quot;content&quot;: &quot;[]messages.ToolCallContent · omitempty&quot;,
+  &quot;_meta&quot;: &quot;*messages.ToolCallMeta · omitempty&quot;
+}</pre>
+<address>AGY · Go struct @ 307694568</address>
+<a href="#messages.ToolCallUpdateSessionUpdate">Permalink</a></details>
+</section>
+</main><script>
+const q=document.querySelector('#q'), ds=[...document.querySelectorAll('details')], groups=[...document.querySelectorAll('section')];
+function filter(){let words=q.value.toLowerCase().trim().split(/\s+/);for(const d of ds)d.hidden=!words.every(w=>d.textContent.toLowerCase().includes(w));for(const g of groups)g.hidden=!g.querySelector('details:not([hidden])');document.querySelector('#t').textContent=ds.filter(d=>!d.hidden).length+' / '+ds.length}
+q.oninput=filter;for(const id of ['expand','collapse'])document.getElementById(id).onclick=()=>ds.filter(d=>!d.hidden).forEach(d=>d.open=id==='expand');
+function focusHash(){let d=document.getElementById(decodeURIComponent(location.hash.slice(1)));if(d){q.value='';filter();if(d.tagName==='DETAILS')d.open=true;d.scrollIntoView()}}
+onhashchange=focusHash;filter();focusHash();</script></body></html>

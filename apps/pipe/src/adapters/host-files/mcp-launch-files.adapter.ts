@@ -51,4 +51,14 @@ function resolveMcpLaunchInputs(operands: readonly string[]): readonly string[] 
   });
 }
 
-export { resolveMcpLaunchInputs };
+/** The Desktop SDK normally supplies inline settings. Absolute references use
+ * the same private-file checks as other launch records. Never log their data. */
+function privateSettings(path: string): string | undefined {
+  const file = readPrivateRecordSync(path, MAX_MCP_CONFIG_BYTES);
+  if (file.kind === "record" && !file.text.includes(NOT_UTF8)) {
+    return file.text;
+  }
+  return undefined;
+}
+
+export { privateSettings, resolveMcpLaunchInputs };

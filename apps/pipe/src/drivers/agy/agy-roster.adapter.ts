@@ -47,7 +47,9 @@ async function readRoster(options: RosterOptions): Promise<AgyRoster> {
  */
 function agyRosterReader(options: RosterOptions): AcpSessionDeps["readAgyRoster"] {
   let reading: Promise<AgyRoster> | undefined;
-  const read: AcpSessionDeps["readAgyRoster"] = (wanted?: { readonly isFresh: boolean }) => {
+  const read: AcpSessionDeps["readAgyRoster"] = (wanted?: {
+    readonly isFresh: boolean;
+  }): Promise<AgyRoster> => {
     if (wanted?.isFresh === true) {
       reading = undefined;
     }
@@ -61,4 +63,4 @@ function agyRosterReader(options: RosterOptions): AcpSessionDeps["readAgyRoster"
   return read;
 }
 
-export { agyRosterReader };
+export { agyRosterReader, readRoster };

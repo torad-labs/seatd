@@ -17,6 +17,8 @@ const FORK_FLAG = "--fork-session";
 const RESUME_AT_FLAG = "--resume-session-at";
 const FLAG_VALUE_STEP = 2;
 const VALUE_FLAGS = new Set([
+  "--settings",
+  "--managed-settings",
   "--model",
   RESUME_FLAG,
   SESSION_ID_FLAG,

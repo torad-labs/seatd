@@ -77,3 +77,13 @@ Use this journal only for diagnosis. A journal write proves only that an entry w
 Never use it to reconstruct authoritative session state, manage a queue, decide delivery or replay commands.
 
 **Review** · Can we trace both sides of a failed exchange without adding code to either endpoint?
+
+## 8. Translate decisions made by the owner
+
+Route valid requests to the endpoint that owns the decision. Preserve its permissions and report a refusal
+only when that endpoint actually refused. Never invent provider policy or silently replace a requested action.
+When no faithful route exists, identify the missing seatd translation or transport and retain the request ID.
+Distinguish malformed or misaddressed input, a host decision, failed I/O and an unknown outcome. Keep
+the same attribution in the returned event and the diagnostic journal.
+
+**Review** · Which endpoint made this decision, and what did it actually receive?
