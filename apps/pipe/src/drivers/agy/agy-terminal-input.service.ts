@@ -1,9 +1,8 @@
 import type { Command, Dispatch, Observe, PromptReview } from "../../stream/operation.types.ts";
 import { editor, type View } from "./agy-editor.policy.ts";
 import { applyControl, receipt } from "./agy-terminal-gesture.service.ts";
-import type { Action, Input, Write } from "./agy-terminal-keyboard.types.ts";
+import type { Action, Input, Receipt, Write } from "./agy-terminal-keyboard.types.ts";
 import { defaultTerminal, type TerminalProfile } from "./agy-terminal-profile.policy.ts";
-import { requiresFullReceipt } from "./agy-terminal-text.policy.ts";
 import { advanceInput, enterDelay, observePending, sendInput } from "./agy-terminal-write.service.ts";
 
 type Control = Extract<Command, { kind: "withdraw" | "queueUpdate" }>;
@@ -19,9 +18,7 @@ interface Keyboard {
 /** Only ephemeral receipts. The native terminal owns all pending content.
  * No retained prompt, timer-based batch, reconstructed draft or retry. */
 class TerminalDelivery {
-  foldedAddress: string | undefined;
-  readonly refs = new Map<string, string>();
-  readonly witnessed = new Map<string, string>();
+  readonly refs = new Map<string, Receipt>();
   action: Action | undefined;
   write: Write | undefined;
   screenChange: PromiseWithResolvers<void> | undefined;
@@ -58,14 +55,18 @@ class TerminalDelivery {
     this.clock = clock;
   }
   view(): View | undefined {
-    const v = editor(this.frame(), Array.from(this.refs.values()), this.ui);
+    const v = editor(
+      this.frame(),
+      Array.from(this.refs.values(), (ref) => ref.fingerprint),
+      this.ui,
+    );
     if (v && this.matches(v)) {
       return v;
     }
     return undefined;
   }
   same(v: View, ids = Array.from(this.refs.keys())): boolean {
-    return ids.length === v.rows.length && ids.every((id, i) => this.refs.get(id) === v.rows[i]);
+    return ids.length === v.rows.length && ids.every((id, i) => this.refs.get(id)?.fingerprint === v.rows[i]);
   }
   release(w: Write): void {
     if (this.write !== w) {
@@ -73,7 +74,9 @@ class TerminalDelivery {
     }
     clearTimeout(w.wake);
     this.write = undefined;
+    w.type = undefined;
     w.release();
+    this.keyboardChanged();
   }
   writable(command: Command): Promise<void> | undefined {
     if (!["submit", "defer", "steer", "queueUpdate", "withdraw"].includes(command.kind)) {
@@ -95,19 +98,8 @@ class TerminalDelivery {
         return this.waitForChange();
       }
     }
-    // A disappeared prompt or redraw is not a provider decision. Keep the
-    // caller's original command in the binding, not a second copy of its data.
-
-    if (command.kind === "defer" || command.kind === "steer" || command.kind === "submit") {
-      return this.forInput(command);
-    }
-  }
-  private forInput(command: Input): Promise<void> | undefined {
-    const v = this.view();
-    if (this.refs.size > 0 && (this.foldedAddress !== undefined || requiresFullReceipt(command))) {
-      return this.waitForChange();
-    }
-    if (!v || v.draft || !this.same(v)) {
+    // Only addressed gestures need to match pending rows.
+    if (["defer", "steer", "submit"].includes(command.kind) && this.view()?.draft !== "") {
       return this.waitForChange();
     }
   }
@@ -123,6 +115,14 @@ class TerminalDelivery {
       return this.refs.size > 0;
     }
     return this.refs.has(id);
+  }
+  // A review or unconfirmed promotion has no draft of its own. Recall,
+  // typing, and the first post-Enter redraw can still change the editor.
+  usesEditor(): boolean {
+    return (
+      (this.write !== undefined && this.write.stage !== "review") ||
+      (this.action !== undefined && this.action.kind !== "promote" && this.action.isIssued)
+    );
   }
   busy(): boolean {
     return Boolean(this.write ?? this.action);
@@ -158,8 +158,6 @@ class TerminalDelivery {
       this.observe({ kind: "lost", id });
     }
     this.refs.clear();
-    this.witnessed.clear();
-    this.foldedAddress = undefined;
   }
   // Root sends are serialized only through the native input handoff.
   rootReady(): boolean {
@@ -183,7 +181,7 @@ class TerminalDelivery {
   }
   enter(w: Write, isAlternate = false): void {
     w.stage = "enter";
-    this.refs.set(w.id, w.fingerprint);
+    this.refs.set(w.id, { fingerprint: w.fingerprint, isDirected: false });
     this.lastEnter = this.clock();
     let selectedEnter: string;
     if (isAlternate) {
@@ -258,7 +256,11 @@ class TerminalDelivery {
     // Installed LV → r1 receives (pressed UUID, group) but sends the
     // first eligible UUID even for a button on the last row. Do not turn
     // an unrelated single UUID, especially Cancel, into a group operation.
-    if (this.foldedAddress !== undefined || ids[0] !== target || (!promote && ids.length !== 1)) {
+    if (
+      ids[0] !== target ||
+      (!promote && ids.length !== 1) ||
+      (promote && Array.from(this.refs.values()).some((ref) => ref.isDirected))
+    ) {
       return "scope_mismatch";
     }
     if (this.action) {

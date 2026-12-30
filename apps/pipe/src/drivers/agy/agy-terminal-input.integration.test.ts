@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { required } from "../../stream/operation-value.policy.ts";
+import { user } from "../../translators/_desktop-cases.ts";
 import { clickTrace } from "../../translators/_desktop-steering.ts";
 import { desktopCommand } from "../../translators/desktop-operations.policy.ts";
 import { encodeDesktop } from "../../translators/desktop-wire.policy.ts";
@@ -122,11 +123,14 @@ test("a native prefix pickup leaves only the remaining ID eligible, no inference
   ] as const) {
     io.submit({ id, kind: "defer", isInput: true, priority: "next", parts: [id] });
     show([...previous], id);
+    show([...previous]);
+    expect(events.some((e) => e.kind === "pendingInput" && e.id === id)).toBe(false);
     show([...previous, id]);
   }
   expect(io.pickup("B\nA", 1)).toBe(false);
   expect(io.pickup("A", 2)).toBe(true);
   show(["B"]);
+  expect(events.filter((e) => e.kind === "pendingInput").map((e) => e.id)).toEqual(["A", "B"]);
   expect(io.control({ kind: "queueUpdate", id: "late", target: "A", priority: "now" })).toBe("unavailable");
   expect(io.control({ kind: "queueUpdate", id: "send", target: "B", priority: "now" })).toBe("requested");
   show(["B"], "", false);
@@ -134,4 +138,33 @@ test("a native prefix pickup leaves only the remaining ID eligible, no inference
   expect(events.filter((e) => e.kind === "pickup").map((x) => x.id)).toEqual(["A", "B"]);
   expect(writes.filter((x) => x === "\x1bm")).toHaveLength(1);
   io.fail();
+});
+
+test("a witnessed row never holds new multiline input, and a folded preview proves no receipt", () => {
+  using transport = driver();
+  const { io, show, writes, events } = transport;
+  const text = "next\nparagraph";
+  const first = desktopCommand(encodeDesktop(user(crypto.randomUUID(), "first", "next")));
+  const later = desktopCommand(encodeDesktop(user(crypto.randomUUID(), text, "next")));
+  if (first.kind !== "defer" || later.kind !== "defer") {
+    throw new Error("missing inputs");
+  }
+  io.submit(first);
+  show([], "first");
+  show(["first"]);
+  expect(io.writable(later)).toBeUndefined();
+  expect(io.submit(later)).toBe("transferring");
+  expect(writes.at(-1)).toBe(`\x1b[200~${text}\x1b[201~\r`);
+  show(["first", "preview"]);
+  expect(io.writable({ ...first, id: crypto.randomUUID() })).toBeUndefined();
+  expect(io.pickup("preview", 1)).toBe(false);
+  expect(io.pickup("first", 2)).toBe(true);
+  const action = { kind: "queueUpdate", id: "click", priority: "now", target: later.id } as const;
+  expect(io.control(action)).toBe("requested");
+  show(["preview"]);
+  expect(writes).not.toContain("\x1bm");
+  const step = 3;
+  expect(io.pickup(text, step)).toBe(true);
+  expect(events.filter((e) => e.kind === "pickup").map((e) => e.id)).toEqual([first.id, later.id]);
+  expect(events.find((e) => e.kind === "ack")).toMatchObject({ id: "click", facts: { outcome: "too_late" } });
 });

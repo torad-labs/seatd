@@ -12,6 +12,12 @@ interface Action {
   hasDeparted?: boolean;
   isReceived?: boolean;
 }
+// Wire addresses only. A prefix is evidence from one complete native redraw.
+interface Receipt {
+  readonly fingerprint: string;
+  readonly isDirected: boolean;
+  prefix?: string | undefined;
+}
 interface Write {
   id: string;
   fingerprint: string;
@@ -24,9 +30,7 @@ interface Write {
 }
 interface TerminalKeyboard {
   readonly ui: TerminalProfile;
-  foldedAddress: string | undefined;
-  readonly refs: Map<string, string>;
-  readonly witnessed: Map<string, string>;
+  readonly refs: Map<string, Receipt>;
   action: Action | undefined;
   write: Write | undefined;
   keyboardChanged(): void;
@@ -45,4 +49,4 @@ interface TerminalKeyboard {
   resolve(status: "applied" | "uncertain" | "recalled" | "too_late"): void;
 }
 
-export type { Action, Input, TerminalKeyboard, Write };
+export type { Action, Input, Receipt, TerminalKeyboard, Write };
