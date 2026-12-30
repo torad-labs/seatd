@@ -34,7 +34,7 @@ test("installed Stop additions preserve the main action and never invent queue c
     decode({ [wireNames.cancelQueued]: true, [wireNames.sendNow]: true, [wireNames.messageUuid]: "m" }).kind,
   ).not.toBe("interrupt");
 });
-test("two Stop requests share only the matching root address", () => {
+test("a second Stop never attaches to a spent hook", () => {
   const observations: Observation[] = [];
   const hooks = new DirectHooks((v: Observation) => {
     observations.push(v);
@@ -53,23 +53,18 @@ test("two Stop requests share only the matching root address", () => {
   hooks.take(h);
   expect(hooks.interrupt("press", "owned", ["cancel_loop_wakeups"])).toBe("transferring");
   expect(hooks.interrupt("foreign", "other")).toBe("unavailable");
-  expect(hooks.interrupt("duplicate", "owned", ["cancel_queued"])).toBe("transferring");
-  expect(hooks.interrupt("duplicate", "owned", ["cancel_queued"])).toBe("transferring");
+  expect(hooks.interrupt("duplicate", "owned", ["cancel_queued"])).toBe("unavailable");
+  expect(hooks.interrupt("duplicate", "owned", ["cancel_queued"])).toBe("unavailable");
   expect(replies).toEqual([{ terminationBehavior: "terminate" }]);
   expect(observations.some((v: Observation) => v.kind === "ack")).toBe(false);
   expect(project(observations).filter((v) => v.type === "control_response")).toEqual([]);
   hooks.settleStop(true);
-  expect(project(observations).filter((v) => v.type === "control_response")).toHaveLength(2);
+  expect(project(observations).filter((v) => v.type === "control_response")).toHaveLength(1);
   expect(observations.filter((v: Observation) => v.kind === "ack")).toEqual([
     {
       kind: "ack",
       id: "press",
       facts: { interrupted: true, [wireNames.seatdUnavailable]: ["cancel_loop_wakeups"] },
-    },
-    {
-      kind: "ack",
-      id: "duplicate",
-      facts: { interrupted: true, [wireNames.seatdUnavailable]: ["cancel_queued"] },
     },
   ]);
   hooks.close();

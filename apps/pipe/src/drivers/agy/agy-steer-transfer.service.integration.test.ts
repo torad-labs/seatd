@@ -124,22 +124,31 @@ for (const mode of ["missing", "deferred", "cancel", "preview", "expired", "disc
     expect(f.answers.filter((answer) => answer.injectSteps !== undefined)).toEqual([]);
   });
 }
-test("an addressed stop retires the question, consumes one invocation and cannot confirm itself", async () => {
+test("a Stop without an invocation never arms a future hook or manufactures a denial", async () => {
   const f = await fixture();
-  f.hooks.interrupt("stop");
-  f.answer();
-  f.supply({ hookEventName: "PreInvocation" });
-  expect(f.answers.at(-1)).toEqual({ terminationBehavior: "terminate" });
-  f.hooks.settleStop(false);
-  expect(f.events.at(-1)).toMatchObject({ id: "stop", kind: "unavailable", reason: "uncertain" });
-  f.hooks.close();
+  try {
+    expect(f.hooks.interrupt("stop")).toBe("unavailable");
+    f.answer();
+    f.supply({ hookEventName: "PreInvocation" });
+    expect(f.hooks.steer(["fresh"])).toBe("answered");
+    expect(f.answers.at(-1)?.injectSteps).toEqual([{ userMessage: "fresh" }]);
+    expect(f.answers.every((v) => v.decision !== "deny" && v.terminationBehavior === undefined)).toBe(true);
+  } finally {
+    f.hooks.close();
+  }
 });
 
 test("only the same root's explicit custom hook cause and terminal success verify a cooperative stop", async () => {
   const f = await fixture();
-  f.hooks.interrupt("stop");
+  f.answer();
   f.supply({ hookEventName: "PreInvocation" });
-  f.supply({ hookEventName: "Stop", terminationReason: "EXECUTOR_TERMINATION_REASON_TERMINAL_CUSTOM_HOOK" });
+  expect(f.hooks.interrupt("stop")).toBe("transferring");
+  expect(f.answers.at(-1)).toEqual({ terminationBehavior: "terminate" });
+  f.supply({
+    hookEventName: "Stop",
+    fullyIdle: true,
+    terminationReason: "EXECUTOR_TERMINATION_REASON_TERMINAL_CUSTOM_HOOK",
+  });
   f.hooks.settleStop(false, true);
   expect(f.events.at(-1)).toEqual({
     id: "stop",
@@ -150,8 +159,10 @@ test("only the same root's explicit custom hook cause and terminal success verif
 });
 test("a sibling's terminal hook does not prove that a root stop succeeded", async () => {
   const f = await fixture();
-  f.hooks.interrupt("stop");
+  f.answer();
   f.supply({ hookEventName: "PreInvocation" });
+  expect(f.hooks.interrupt("stop")).toBe("transferring");
+  expect(f.answers.at(-1)).toEqual({ terminationBehavior: "terminate" });
   f.supply({
     hookEventName: "Stop",
     conversationId: "child",
@@ -205,9 +216,11 @@ test("withdrawing a transfer fragment never applies a partial batch", async () =
 });
 test("a natural owner finish cannot confirm a cooperative stop", async () => {
   const f = await fixture();
-  f.hooks.interrupt("stop");
+  f.answer();
   f.supply({ hookEventName: "PreInvocation" });
-  f.supply({ hookEventName: "Stop", terminationReason: "NO_TOOL_CALL" });
+  expect(f.hooks.interrupt("stop")).toBe("transferring");
+  expect(f.answers.at(-1)).toEqual({ terminationBehavior: "terminate" });
+  f.supply({ hookEventName: "Stop", fullyIdle: true, terminationReason: "NO_TOOL_CALL" });
   f.hooks.settleStop(false, true);
   expect(f.events.at(-1)).toMatchObject({ kind: "unavailable", reason: "uncertain" });
   f.hooks.close();

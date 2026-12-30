@@ -3,14 +3,16 @@ import { importPaths } from "./import-paths.ts";
 import {
   delegates,
   history,
-  protectedData,
-  records,
   routing,
-  storage,
   tables,
   transportCalls,
   transportProperties,
 } from "./pipe-capabilities.ts";
+import { inspectOutput, inspectRoutes } from "./pipe-routes.ts";
+import fields from "./pipe-storage.json" with { type: "json" };
+
+// Each address has an explicit data shape. No slot for an unissued command or a conversation lifetime.
+const layouts: Readonly<Record<string, Readonly<Record<string, string>>>> = fields;
 
 const SPACE = /\s+/gu;
 const roots = [
@@ -24,23 +26,28 @@ type Report = (node: ts.Node, reason: string) => void;
 function field(
   owner: string,
   node: ts.PropertyDeclaration | ts.PropertySignature | ts.ParameterDeclaration,
-  allowed: string | undefined,
   report: Report,
 ): void {
   const key = node.name.getText();
   if (
-    !allowed?.split(" ").includes(key) ||
+    !Object.hasOwn(layouts[owner] ?? {}, key) ||
     ts.getModifiers(node)?.some((m) => m.kind === ts.SyntaxKind.StaticKeyword)
   ) {
     report(node, `unreviewed storage ${owner}.${key}`);
   }
-  const expected = protectedData[`${owner}.${key}`];
+  const expected = layouts[owner]?.[key];
   let shape = node.type?.getText();
   if (shape === undefined && "initializer" in node) {
     shape = node.initializer?.getText();
   }
-  shape = shape?.replace(SPACE, "");
-  if (expected && shape !== expected) {
+  shape = shape?.replace(SPACE, "").replaceAll(";}", "}");
+  if (
+    ["InputAddress", "StopReply"].includes(owner) &&
+    !ts.getModifiers(node)?.some((m) => m.kind === ts.SyntaxKind.ReadonlyKeyword)
+  ) {
+    report(node, "mutable wire address");
+  }
+  if (expected !== undefined && shape !== expected) {
     report(node, `changed correlation shape ${owner}.${key}`);
   }
 }
@@ -59,7 +66,7 @@ function inspectClass(node: ts.ClassLikeDeclaration, report: Report): void {
       report(m, "dynamic class storage");
     }
     if (ts.isPropertyDeclaration(m)) {
-      field(name, m, storage.get(name), report);
+      field(name, m, report);
     }
     if (ts.isConstructorDeclaration(m)) {
       parameters(m, name, report);
@@ -69,7 +76,7 @@ function inspectClass(node: ts.ClassLikeDeclaration, report: Report): void {
 function parameters(m: ts.ConstructorDeclaration, name: string, report: Report): void {
   for (const p of m.parameters) {
     if (ts.isParameterPropertyDeclaration(p, m)) {
-      field(name, p, storage.get(name), report);
+      field(name, p, report);
     }
   }
 }
@@ -81,11 +88,15 @@ function inspectModule(node: ts.VariableStatement, report: Report): void {
     const init = d.initializer;
     if (
       init &&
-      !tables.has(d.name.getText()) &&
+      (!tables.has(d.name.getText()) ||
+        (ts.isNewExpression(init) &&
+          (["WeakMap", "WeakSet"].includes(init.expression.getText()) ||
+            (init.expression.getText() === "Map" && !init.arguments?.some(ts.isArrayLiteralExpression))))) &&
       (ts.isNewExpression(init) ||
         ts.isCallExpression(init) ||
         ts.isObjectLiteralExpression(init) ||
         ts.isArrayLiteralExpression(init) ||
+        ts.isParenthesizedExpression(init) ||
         ts.isAsExpression(init) ||
         ts.isSatisfiesExpression(init))
     ) {
@@ -174,7 +185,7 @@ function inspectRoutine(n: ts.MethodDeclaration | ts.FunctionDeclaration, report
   }
 }
 function inspectRecord(n: ts.InterfaceDeclaration, report: Report): void {
-  if (!records.has(n.name.text)) {
+  if (!Object.hasOwn(layouts, n.name.text)) {
     return;
   }
   if (n.heritageClauses) {
@@ -182,7 +193,7 @@ function inspectRecord(n: ts.InterfaceDeclaration, report: Report): void {
   }
   for (const m of n.members) {
     if (ts.isPropertySignature(m)) {
-      field(n.name.text, m, records.get(n.name.text), report);
+      field(n.name.text, m, report);
     }
     if (ts.isIndexSignatureDeclaration(m)) {
       report(m, "indexed correlation storage");
@@ -190,6 +201,7 @@ function inspectRecord(n: ts.InterfaceDeclaration, report: Report): void {
   }
 }
 function inspectSource(n: ts.Node, report: Report): void {
+  inspectOutput(n, report);
   if (ts.isClassLike(n)) {
     inspectClass(n, report);
   }
@@ -199,13 +211,13 @@ function inspectSource(n: ts.Node, report: Report): void {
   if (ts.isVariableStatement(n) && ts.isSourceFile(n.parent)) {
     inspectModule(n, report);
   }
-  if (ts.isTypeAliasDeclaration(n) && records.has(n.name.text)) {
+  if (ts.isTypeAliasDeclaration(n) && Object.hasOwn(layouts, n.name.text)) {
     report(n, "hidden correlation storage");
   }
   if (ts.isFunctionDeclaration(n) || ts.isMethodDeclaration(n)) {
     inspectRoutine(n, report);
   }
-  if (ts.isIdentifier(n) && n.text === "globalThis") {
+  if (ts.isIdentifier(n) && ["globalThis", "eval"].includes(n.text)) {
     report(n, "global escape");
   }
   if (
@@ -224,6 +236,13 @@ const externalDirectory = /^(?:acp|composition|adapters)\//u;
 async function ownershipFindings(root: string): Promise<string[]> {
   const findings: string[] = [];
   const seen = new Set<string>();
+  const sources: ts.SourceFile[] = [];
+  const report: Report = (n: ts.Node, reason: string): void => {
+    const source = n.getSourceFile();
+    const pos = source.getLineAndCharacterOfPosition(n.getStart(source));
+    const path = source.fileName.slice(root.length + 1);
+    findings.push(`${path}:${pos.line + 1}: rules.md 1-2: ${reason}`);
+  };
   async function visit(path: string): Promise<void> {
     if (seen.has(path)) {
       return;
@@ -231,11 +250,9 @@ async function ownershipFindings(root: string): Promise<string[]> {
     seen.add(path);
     const url = Bun.pathToFileURL([root, pipe + path].join("/"));
     const text = await Bun.file(url).text();
-    const source = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true);
-    inspectSource(source, (n, reason) => {
-      const position = source.getLineAndCharacterOfPosition(n.getStart(source));
-      findings.push(`${pipe}${path}:${position.line + 1}: rules.md 1-2: ${reason}`);
-    });
+    const source = ts.createSourceFile(Bun.fileURLToPath(url), text, ts.ScriptTarget.Latest, true);
+    sources.push(source);
+    inspectSource(source, report);
     const dependencies = importPaths(source)
       .filter((name) => name.startsWith(".") && name.endsWith(".ts"))
       .map((name) => new URL(name, url).pathname.split(pipe).at(-1) ?? "")
@@ -243,7 +260,16 @@ async function ownershipFindings(root: string): Promise<string[]> {
     await Promise.all(dependencies.map(visit));
   }
   await Promise.all(roots.map(visit));
-  return findings.sort((a, b) => a.localeCompare(b));
+  inspectRoutes(sources, report);
+  return [...new Set(findings)].sort((a, b) => a.localeCompare(b));
+}
+
+if (Bun.main === import.meta.path) {
+  const issues: string[] = await ownershipFindings(process.cwd());
+  if (issues.length > 0) {
+    console.error(issues.join("\n"));
+    process.exitCode = 1;
+  }
 }
 
 export { ownershipFindings };
