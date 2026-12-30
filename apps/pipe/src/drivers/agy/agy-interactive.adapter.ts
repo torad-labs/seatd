@@ -125,8 +125,6 @@ class InteractiveAgy implements OperationAdapter {
   bind(observe: Observe): void {
     this.observe = observe;
     this.routes = new DirectHooks(observe);
-    this.routes.tasks.witness = (task: string, call: string): boolean =>
-      this.queries.actions?.matches(task, call) === true;
     this.keyboard = new TerminalDelivery({
       ...(this.options.ui && { ui: this.options.ui }),
       observe,
@@ -165,8 +163,9 @@ class InteractiveAgy implements OperationAdapter {
   sendInput(command: Input): Dispatch {
     return this.keyboard.submit(
       command,
-      this.routes.reviewPrompt(command.parts.join(""), () => this.isStopped),
+      this.routes.reviewPrompt(command.parts.join(""), () => this.isStopped, command.id),
       this.queueKey === "send-immediately",
+      () => this.isStopped || this.isDisconnected,
     );
   }
   currentOwner(): string | undefined {

@@ -48,11 +48,13 @@ test("prompt review belongs to Desktop and has a distinct outcome for every fail
       const request = String(s.frames.at(-1)?.request_id);
       expect(s.reply("wrong", {})).toBe("expired");
       expect(s.writes).toEqual([]);
-      // Wait on the end of this handoff, not a wall-clock delay.
-      const done = s.adapter.writable({ kind: "submit", id: "after", parts: ["unused"] });
-      expect(done).toBeDefined();
+      // The callback belongs to this input. It never reserves AGY's keyboard.
+      expect(s.adapter.writable({ kind: "submit", id: "after", parts: ["unused"] })).toBeUndefined();
       await respond(s, request, reason);
-      await done;
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(
+        s.frames.filter((frame) => frame.type === "result" && frame[wireNames.userMessageUuid] === id),
+      ).toHaveLength(1);
       expect(s.frames.at(-1)).toMatchObject({
         type: "result",
         [wireNames.userMessageUuid]: id,

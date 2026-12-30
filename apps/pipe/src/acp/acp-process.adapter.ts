@@ -9,7 +9,7 @@ import {
 } from "../adapters/host-files/first-original-file.adapter.ts";
 import { privateSettings, resolveMcpLaunchInputs } from "../adapters/host-files/mcp-launch-files.adapter.ts";
 import { realPlaceOf } from "../adapters/host-files/real-place.adapter.ts";
-import { desktopOwner } from "../drivers/agy/agy-owner.adapter.ts";
+import { desktopOwner, desktopPrint } from "../drivers/agy/agy-owner.adapter.ts";
 import { agyRosterReader } from "../drivers/agy/agy-roster.adapter.ts";
 import { runDirect } from "../stream/direct-pipe.adapter.ts";
 import { runAgyDesktop } from "../stream/pipe-agy-desktop.service.ts";
@@ -238,10 +238,11 @@ async function runAcpProcess(
     fallbackVersion: await resolveFallbackClaudeVersion(bridge.restArgv, Bun.env),
   });
   const standard = desktopOwner(bridge, launch);
-  if (standard || bridge.isDirect === true || bridge.isInteractive === true) {
+  if (standard || bridge.isDirect === true || bridge.isInteractive === true || desktopPrint(bridge, launch)) {
     await runDirect({
       lookup: launchLookup(bridge.restArgv, Bun.env.ENABLE_TOOL_SEARCH, privateSettings),
       isStandIn: bridge.isLaunched,
+      isScheduleOwner: bridge.isScheduleOwner === true,
       isInteractive: Boolean(standard) || bridge.isInteractive === true,
       ...(standard && { standard }),
       prefix: bridge.prefix,

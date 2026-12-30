@@ -23,8 +23,6 @@ class DirectAgy extends DirectOutput implements OperationAdapter {
       ids = this.options.uuid;
     }
     this.routes = new DirectHooks(observe, ids);
-    this.routes.tasks.witness = (task: string, call: string): boolean =>
-      this.actions?.matches(task, call) === true;
   }
 
   open(command: Extract<Command, { kind: "open" }>, routes: DirectHooks): Dispatch {
@@ -33,7 +31,6 @@ class DirectAgy extends DirectOutput implements OperationAdapter {
   submit(command: Extract<Command, { kind: "submit" | "steer" | "defer" }>): Dispatch {
     return submit(this, command);
   }
-  reviewPending: { id: string; isWithdrawn: boolean } | undefined;
 
   private withdraw(command: Extract<Command, { kind: "withdraw" }>, routes: DirectHooks): Dispatch {
     const { id, target } = command;
@@ -42,15 +39,7 @@ class DirectAgy extends DirectOutput implements OperationAdapter {
     }
     // This is the existing, cancellable UserPromptSubmit handoff. Do not
     // extend its lifetime to wait for a possible click or retain its body.
-    const pending = this.reviewPending;
-    if (pending?.id === target && !pending.isWithdrawn) {
-      pending.isWithdrawn = true;
-      routes.withdrawReview();
-      this.inFlightInputs.delete(target);
-      if (this.input === target) {
-        this.input = undefined;
-        this.submittedAt = undefined;
-      }
+    if (routes.withdrawPrompt(target)) {
       routes.observe({ kind: "withdrawal", id, target, disposition: "before_dispatch" });
       return "local";
     }
@@ -80,7 +69,7 @@ class DirectAgy extends DirectOutput implements OperationAdapter {
       command.kind === "close" ||
       command.kind === "submit" ||
       command.kind === "defer" ||
-      (command.kind === "steer" && !(this.input !== undefined))
+      (command.kind === "steer" && this.routes?.opportunity === undefined)
     ) {
       return this.sending;
     }
@@ -128,7 +117,7 @@ class DirectAgy extends DirectOutput implements OperationAdapter {
       case "defer":
       case "steer":
       case "submit":
-        return this.inputCommand(command, routes);
+        return this.inputCommand(command);
       case "invalid":
         return "invalid";
       case "interrupt":
@@ -157,7 +146,7 @@ class DirectAgy extends DirectOutput implements OperationAdapter {
     return "local";
   }
   private interrupt(command: Extract<Command, { kind: "interrupt" }>, routes: DirectHooks): Dispatch {
-    if (this.input === undefined || (command.target !== undefined && command.target !== this.input)) {
+    if (command.target !== undefined && command.target !== this.input) {
       return "expired";
     }
     const omitted: string[] = [];
@@ -167,12 +156,9 @@ class DirectAgy extends DirectOutput implements OperationAdapter {
     if (command.shouldCancelLoopWakeups === true) {
       omitted.push("cancel_loop_wakeups");
     }
-    return routes.interrupt(command.id, this.address?.root, omitted);
+    return routes.interrupt(command.id, this.identity?.conversation, omitted);
   }
-  private inputCommand(
-    command: Extract<Command, { kind: "defer" | "steer" | "submit" }>,
-    routes: DirectHooks,
-  ): Dispatch {
+  private inputCommand(command: Extract<Command, { kind: "defer" | "steer" | "submit" }>): Dispatch {
     switch (command.kind) {
       case "defer":
         // Print accepts one next message per record. A waiting notice gives
@@ -182,10 +168,6 @@ class DirectAgy extends DirectOutput implements OperationAdapter {
         }
         return "unsupported";
       case "steer":
-        if (this.input === undefined) {
-          return this.submit(command);
-        }
-        return routes.steer(command.parts);
       case "submit":
         return this.submit(command);
       default:
@@ -228,7 +210,6 @@ class DirectAgy extends DirectOutput implements OperationAdapter {
     this.identity = undefined;
     this.reading = undefined;
     this.address = undefined;
-    this.reviewPending = undefined;
     this.sending = undefined;
     this.submittedAt = undefined;
     this.tools.close();

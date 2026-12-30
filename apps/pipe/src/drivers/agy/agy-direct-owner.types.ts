@@ -8,7 +8,6 @@ interface DirectOwner extends DirectOutput {
   readonly tools: DirectTools;
   readonly childWire: ChildWire;
   open(command: Extract<Command, { kind: "open" }>, routes: DirectHooks): Dispatch;
-  reviewPending: { id: string; isWithdrawn: boolean } | undefined;
   sending: Promise<void> | undefined;
   disconnect(): void;
 }

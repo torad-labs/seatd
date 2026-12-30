@@ -6,6 +6,18 @@ import { order, type Scene } from "./_desktop-scenes.adapter.ts";
 
 function activity(scene: Scene): void {
   const { owner, id, raw, send } = scene;
+  // Exercise steering into an addressed AGY step. A Desktop request ID
+  // by itself says nothing about whether AGY picked up the input.
+  raw("activity/input", {
+    event: "step_update",
+    [desktopKeys.conversationId]: owner,
+    [desktopKeys.stepUpdate]: {
+      [desktopKeys.conversationId]: owner,
+      [desktopKeys.stepType]: "user_input",
+      [desktopKeys.stepIndex]: 0,
+      state: "DONE",
+    },
+  });
   send("close/busy", {
     type: "control_request",
     id: id(),

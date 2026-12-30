@@ -1,5 +1,4 @@
 import type { JsonRecord } from "../acp/acp-json.types.ts";
-/** The identity is a reply address. It never implies delivery or a turn state. */
 import type { OperationIntent } from "./operation-intents.types.ts";
 import type { ToolLookup } from "./tool-lookup.types.ts";
 
@@ -24,7 +23,7 @@ type ReviewFailure =
   | "review_missing"
   | "review_invalid"
   | "review_async";
-type PromptReview = "approved" | ReviewFailure;
+type PromptReview = "approved" | "withdrawn" | ReviewFailure;
 type CallbackIssue =
   | ReviewFailure
   | "additionalContext"
@@ -32,6 +31,7 @@ type CallbackIssue =
   | "updatedPermissions"
   | "partial_answer"
   | "malformed_question";
+/** The identity is a reply address. It never implies delivery or a turn state. */
 type Command = { readonly id: string } & (
   | {
       readonly kind: "open";
@@ -183,6 +183,7 @@ type Observation = { readonly id: string } & (
     }
   | {
       readonly kind: "promptReview";
+      readonly inputId?: string;
       readonly callback: string;
       readonly prompt: string;
       readonly cwd: string;
@@ -238,7 +239,7 @@ type Observation = { readonly id: string } & (
     }
   | { readonly kind: "transport"; readonly status: "unwritten" | "partial" | "unknown" | "flushed" }
   | { readonly kind: "callbackIssue"; readonly reason: CallbackIssue }
-  | { readonly kind: "unresolvedInput" }
+  | { readonly kind: "unresolvedInput"; readonly stage?: "reply" }
   | { readonly kind: "pendingInput"; readonly count: number }
   | { readonly kind: "inputReceipt"; readonly members: readonly string[]; readonly step: number }
   | {
@@ -255,7 +256,6 @@ type Observation = { readonly id: string } & (
   | { readonly kind: "terminationSent" }
   | { readonly kind: "lost" }
 );
-
 type Dispatch =
   | Limitation
   | "io_error"

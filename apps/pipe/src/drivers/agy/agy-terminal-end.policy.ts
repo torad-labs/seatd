@@ -30,6 +30,21 @@ function stopEvidence(run: AgyHookRun, owner: string | undefined, native?: JsonR
   }
   return undefined;
 }
+// A Stop for a different native input cannot close an invocation or
+// confirm its interrupt. An unindexed Stop needs the same input address.
+function addressesStop(
+  sent: number | undefined,
+  end: number | undefined,
+  input: number | undefined,
+): boolean {
+  if (sent === undefined) {
+    return true;
+  }
+  if (end === undefined) {
+    return input === sent;
+  }
+  return end >= sent && (input === undefined || input <= sent);
+}
 // A failed invocation can end without a planner row. Require its exact
 // index or the step immediately after the input. A gap could hide a new input.
 function addressesFailure(rows: readonly JsonRecord[], input: number, end: number | undefined): boolean {
@@ -115,4 +130,4 @@ function plannerEnd(
   };
 }
 
-export { addressesFailure, plannerEnd, replyStep, type Stop, stopEvidence, terminalHook };
+export { addressesFailure, addressesStop, plannerEnd, replyStep, type Stop, stopEvidence, terminalHook };

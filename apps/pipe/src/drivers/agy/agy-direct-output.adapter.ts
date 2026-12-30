@@ -24,6 +24,23 @@ class DirectOutput extends DirectQueries {
   reading: string | undefined;
   address: { root: string; step: number } | undefined;
 
+  endStep(root: string, step: number | undefined): void {
+    // A terminal hook retires only the native steering address. It has
+    // no Desktop UUID and cannot complete or move a print result.
+    if (this.address?.root === root && (step === undefined || step >= this.address.step)) {
+      this.address = undefined;
+    }
+  }
+
+  releaseUnnumbered(observe: Observe): void {
+    // Multiple writes without matching reads have no indexed reply on
+    // this wire. A future submission must not inherit those addresses.
+    for (const id of this.inFlightInputs.keys()) {
+      observe({ kind: "unresolvedInput", id });
+    }
+    this.inFlightInputs.clear();
+  }
+
   line(line: string, observe: Observe): void {
     const frame = parseJsonRecordLine(line);
     if (!frame) {
@@ -69,7 +86,6 @@ class DirectOutput extends DirectQueries {
   }
   report(frame: JsonRecord, observe: Observe): void {
     const conversation = stringField(frame, "conversation_id");
-    const id = this.input;
     const detail = recordField(frame, "step_update");
     const result = recordField(frame, "result");
     const owner = this.identity?.conversation;
@@ -80,14 +96,12 @@ class DirectOutput extends DirectQueries {
     ) {
       return;
     }
-    // A witnessed command can finish after the parent has become idle.
-    if (frame.event === "step_update" && detail && (source === owner || conversation === owner)) {
-      this.routes?.tasks.step(detail, owner);
-    }
-    if (id === undefined) {
-      return;
-    }
     if (frame.event === "step_update" && detail) {
+      const isAddressed = source === owner || conversation === owner;
+      // A command can finish after the parent has become idle.
+      if (isAddressed) {
+        this.routes?.tasks.step(detail, owner);
+      }
       const step = numberField(detail, "step_index");
       if (
         detail.step_type === "user_input" &&
@@ -96,16 +110,33 @@ class DirectOutput extends DirectQueries {
         step !== undefined &&
         Number.isSafeInteger(step) &&
         step >= 0 &&
-        source === owner
+        isAddressed
       ) {
-        this.reading = id;
-        this.address = { root: owner, step };
-        observe({ kind: "ownerRead", id, step });
+        this.readInput(owner, step, observe);
       }
-      DirectOutput.step(detail, id, owner, observe);
-    } else if (frame.event === "result" && result) {
-      this.finishResult(id, result, observe);
+      if (this.input !== undefined) {
+        DirectOutput.step(detail, this.input, owner, observe);
+      }
+    } else if (frame.event === "result" && result && this.input !== undefined) {
+      this.finishResult(this.input, result, observe);
     }
+  }
+  private readInput(root: string, step: number, observe: Observe): void {
+    // An additional write may get its own native read after a result.
+    // Only a new read can supply that address, never the prior result.
+    if (this.input === undefined) {
+      const [only, another] = this.inFlightInputs;
+      if (!only || another) {
+        this.releaseUnnumbered(observe);
+        return;
+      }
+      this.input = only[0];
+      this.submittedAt = only[1];
+      this.inFlightInputs.delete(only[0]);
+    }
+    this.reading = this.input;
+    this.address = { root, step };
+    observe({ kind: "ownerRead", id: this.input, step });
   }
 
   static children(
@@ -181,11 +212,6 @@ class DirectOutput extends DirectQueries {
       result.finished_reason === "interrupted",
       result.status === "SUCCESS" && result.error === undefined,
     );
-    const next = this.inFlightInputs.entries().next().value;
-    if (next) {
-      this.inFlightInputs.delete(next[0]);
-      [this.input, this.submittedAt] = next;
-    }
     DirectOutput.terminal(id, result, { observe, elapsedMs });
   }
 

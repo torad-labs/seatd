@@ -38,9 +38,32 @@ function applyControl(io: TerminalKeyboard, v: View): void {
     io.resolve("recalled");
   }
 }
+// A suffix is usable only if the complete display has one possible
+// position among the outstanding paste addresses. In particular a repaint
+// of the old row can be byte-for-byte identical to a replacement.
+function uniqueSuffix(io: TerminalKeyboard, v: View, ids: string[]): boolean {
+  const start = ids.length - v.rows.length;
+  if (v.rows.length === 0) {
+    return true;
+  }
+  if (start < 0 || !io.same(v, ids.slice(start))) {
+    return false;
+  }
+  for (let index = 0; index < start; index += 1) {
+    if (io.same(v, ids.slice(index, index + v.rows.length))) {
+      return false;
+    }
+  }
+  return true;
+}
 function issue(io: TerminalKeyboard, v: View, action: Action): void {
-  const group = Array.from(io.inputIds.keys()).slice(-action.count);
-  if (v.draft || group[0] !== action.target || !io.same(v, group)) {
+  const ids = Array.from(io.inputIds.keys());
+  if (
+    v.draft ||
+    action.count !== v.rows.length ||
+    ids.at(-action.count) !== action.target ||
+    !uniqueSuffix(io, v, ids)
+  ) {
     return;
   }
   action.isIssued = true;
@@ -152,4 +175,4 @@ function complete(io: TerminalKeyboard, a: Action, count: number, step: number):
   }
 }
 
-export { applyControl, receipt };
+export { applyControl, receipt, uniqueSuffix };

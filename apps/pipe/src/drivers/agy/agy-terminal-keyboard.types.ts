@@ -45,6 +45,7 @@ interface TerminalKeyboard {
   release(w: Write): void;
   enter(w: Write, isAlternate?: boolean): void;
   waitForChange(): Promise<void>;
+  writable(command: Input): Promise<void> | undefined;
   redraw(): void;
   confirmPromotion(): void;
   resolve(status: "applied" | "uncertain" | "recalled" | "too_late"): void;

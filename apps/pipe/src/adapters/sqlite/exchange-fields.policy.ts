@@ -1,6 +1,7 @@
 import type { JsonRecord } from "../../acp/acp-json.types.ts";
 import type { Command, Observation } from "../../stream/operation.types.ts";
 import { failureOwner, failureSources } from "../../stream/operation-failure.policy.ts";
+import { wireNames } from "../../stream/operation-keys.policy.ts";
 
 /** Closed projection. No raw UUIDs, unknown keys, free text, credentials, tool inputs or error strings. */
 function summary(exchange: Command | Observation, alias: (id: string) => string): JsonRecord {
@@ -14,7 +15,7 @@ function summary(exchange: Command | Observation, alias: (id: string) => string)
         ...(typeof exchange.before === "string" && { before: alias(exchange.before) }),
       };
     case "unresolvedInput":
-      return { source: "seatd", cause: "missing_evidence" };
+      return { source: "seatd", stage: exchange.stage ?? "pickup", cause: "missing_evidence" };
     case "pendingInput":
       return { source: "native_terminal", count: exchange.count };
     case "inputReceipt":
@@ -54,7 +55,10 @@ function registrationSummary(exchange: Command | Observation, alias: (id: string
     case "review":
       return { callback: alias(exchange.callback), call: alias(exchange.call) };
     case "promptReview":
-      return { callback: alias(exchange.callback) };
+      return {
+        callback: alias(exchange.callback),
+        ...(exchange.inputId !== undefined && { input: alias(exchange.inputId) }),
+      };
     case "nativeIdentity":
       return { conversation: alias(exchange.conversation) };
     case "selectModel":
@@ -207,36 +211,64 @@ function resultSummary(exchange: Command | Observation, alias: (id: string) => s
       return responseSummary(exchange, alias);
   }
 }
+// Record only the protocol's fixed outcomes and option names.
+function stopSummary(facts: JsonRecord): JsonRecord {
+  let source = "native_stop";
+  if (facts.stopped === true && facts.reason !== "terminal_custom_hook") {
+    source = "process_stop";
+  }
+  const omitted = facts[wireNames.seatdUnavailable];
+  return {
+    source,
+    ...(facts.interrupted === true && { interrupted: true }),
+    ...(facts.stopped === true && { stopped: true }),
+    ...(facts.reason === "terminal_custom_hook" && { reason: "terminal_custom_hook" }),
+    ...(Array.isArray(omitted) && {
+      [wireNames.seatdUnavailable]: omitted.filter(
+        (key) => key === wireNames.cancelQueued || key === wireNames.cancelLoopWakeups,
+      ),
+    }),
+  };
+}
+function ackSummary(facts: JsonRecord, alias: (id: string) => string): JsonRecord {
+  if (facts.interrupted === true || facts.stopped === true) {
+    return stopSummary(facts);
+  }
+  if (facts.requested === true) {
+    return { source: "seatd", requested: true };
+  }
+  if (facts.notice_only === true) {
+    return { source: "seatd", noticeOnly: true };
+  }
+  if (facts.seatd_source === "registration") {
+    return { source: "seatd", registration: true };
+  }
+  if (facts.outcome === "applied" || facts.outcome === "too_late") {
+    let selectedSource: "native_terminal" | "seatd";
+    if (facts.source === "native_terminal") {
+      selectedSource = "native_terminal";
+    } else {
+      selectedSource = "seatd";
+    }
+    return {
+      outcome: facts.outcome,
+      source: selectedSource,
+    };
+  }
+  if (facts.source === "native_picker") {
+    const model = facts.selected_model;
+    return {
+      source: "native_picker",
+      ownerSelection: true,
+      ...(typeof model === "string" && { model: alias(model) }),
+    };
+  }
+  return {};
+}
 function responseSummary(exchange: Command | Observation, alias: (id: string) => string): JsonRecord {
   switch (exchange.kind) {
     case "ack":
-      if (exchange.facts.notice_only === true) {
-        return { source: "seatd", noticeOnly: true };
-      }
-      if (exchange.facts.seatd_source === "registration") {
-        return { source: "seatd", registration: true };
-      }
-      if (exchange.facts.outcome === "applied" || exchange.facts.outcome === "too_late") {
-        let selectedSource: "native_terminal" | "seatd";
-        if (exchange.facts.source === "native_terminal") {
-          selectedSource = "native_terminal";
-        } else {
-          selectedSource = "seatd";
-        }
-        return {
-          outcome: exchange.facts.outcome,
-          source: selectedSource,
-        };
-      }
-      if (exchange.facts.source === "native_picker") {
-        const model = exchange.facts.selected_model;
-        return {
-          source: "native_picker",
-          ownerSelection: true,
-          ...(typeof model === "string" && { model: alias(model) }),
-        };
-      }
-      return {};
+      return ackSummary(exchange.facts, alias);
     case "callbackIssue":
     case "unavailable":
       return {

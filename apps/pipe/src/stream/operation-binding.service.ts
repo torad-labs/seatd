@@ -19,7 +19,17 @@ function relay(translator: OperationTranslator, journal: Channel["journal"]): (e
   return (event: Observation): void => {
     const inbound = "to-translator";
     let phase: "outcome" | "observation" = "observation";
-    if (event.kind === "terminal" || event.kind === "withdrawal") {
+    if (
+      event.kind === "terminal" ||
+      event.kind === "withdrawal" ||
+      event.kind === "taskEnded" ||
+      (event.kind === "ack" &&
+        (event.facts.interrupted === true ||
+          event.facts.stopped === true ||
+          event.facts.outcome === "applied" ||
+          event.facts.outcome === "too_late" ||
+          event.facts.source === "native_picker"))
+    ) {
       phase = "outcome";
     }
     journal.write(event, { direction: inbound, phase });

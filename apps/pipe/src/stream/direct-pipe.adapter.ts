@@ -26,6 +26,7 @@ interface Launch {
   readonly binary: string;
   readonly prefix: string;
   readonly isInteractive: boolean;
+  readonly isScheduleOwner: boolean;
   readonly standard?: DesktopOwner;
   readonly isStandIn: boolean;
   readonly lookup?: ToolLookup;
@@ -42,7 +43,7 @@ async function runDirect(options: Launch): Promise<void> {
   const root = runtimeRootsOf(Bun.env)[0] ?? "/tmp";
   const made = makeLaunchWitness(
     { root, name: newWitnessName() },
-    { env: Bun.env, isScheduleDenied: true, generation: crypto.randomUUID() },
+    { env: Bun.env, isScheduleDenied: options.isScheduleOwner, generation: crypto.randomUUID() },
   );
   if ("failure" in made) {
     throw new Error("Unable to create a private hook directory");

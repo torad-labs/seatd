@@ -6,6 +6,7 @@ import type { DirectHooks } from "./agy-direct-hooks.service.ts";
 import type { DirectOwner } from "./agy-direct-owner.types.ts";
 import { validTools } from "./agy-direct-tool-config.policy.ts";
 import type { AgyHookRun } from "./agy-pipe.types.ts";
+import { terminalHook } from "./agy-terminal-end.policy.ts";
 
 type Open = Extract<Command, { kind: "open" }>;
 function ownerSettings(connection: DirectOwner, command: Open): AgyOpening | undefined {
@@ -157,7 +158,7 @@ function start(connection: DirectOwner, opening: AgyOpening, routes: DirectHooks
 function disconnectAfterWrite(connection: DirectOwner): void {
   // An unanswered review has no outstanding byte write. A dead owner
   // cannot receive the eventual verdict. Close its address immediately.
-  if (connection.reviewPending || !connection.sending) {
+  if (!connection.sending) {
     connection.disconnect();
     return;
   }
@@ -176,6 +177,9 @@ function onHook(
   ) {
     run.answer({ decision: "deny", reason: "Unknown owner" });
     return;
+  }
+  if (run.root === run.conversation && terminalHook(run)) {
+    connection.endStep(run.root, run.step);
   }
   const row = routes.tasks.children.get(run.conversation);
   if (row === undefined || row.root !== run.root || "capture" in connection.options) {

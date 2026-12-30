@@ -165,12 +165,14 @@ class DesktopProjection implements OperationTranslator {
           [wireNames.seatdReason]: event.reason,
         });
         return;
-      case "unresolvedInput":
-        this.system("notification", {
-          message: "seatd could not confirm pickup of an outstanding input. Delivery remains uncertain.",
-          [wireNames.commandUuid]: id,
-        });
+      case "unresolvedInput": {
+        let message = "seatd could not confirm pickup of an outstanding input. Delivery remains uncertain.";
+        if (event.stage === "reply") {
+          message = "AGY read these inputs together. No single Desktop input identifies the reply.";
+        }
+        this.system("notification", { message, [wireNames.commandUuid]: id });
         return;
+      }
       case "pendingInput":
         this.lifecycle(id, "queued");
         return;

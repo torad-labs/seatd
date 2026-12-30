@@ -10,6 +10,7 @@ import {
 } from "./agy-terminal-controls.adapter.ts";
 import { openTerminal } from "./agy-terminal-launch.adapter.ts";
 import type { TerminalOwner } from "./agy-terminal-owner.types.ts";
+import { nativeInputStep } from "./agy-terminal-transcript.adapter.ts";
 
 function dispatchTerminal(connection: TerminalOwner, command: Command): Dispatch {
   if (command.kind === "open") {
@@ -54,6 +55,14 @@ function control(connection: TerminalOwner, command: Command): Dispatch {
     return "local";
   }
   if (command.kind === "queueUpdate" || command.kind === "withdraw") {
+    if (
+      command.kind === "withdraw" &&
+      command.task === undefined &&
+      connection.routes.withdrawPrompt(command.target)
+    ) {
+      connection.observe({ kind: "withdrawal", id, target: command.target, disposition: "before_dispatch" });
+      return "local";
+    }
     if (connection.queueKey === undefined) {
       return "no_transport";
     }
@@ -64,7 +73,7 @@ function control(connection: TerminalOwner, command: Command): Dispatch {
 function interrupt(
   connection: TerminalOwner,
   command: Extract<Command, { kind: "interrupt" }>,
-): "no_transport" | "transferring" {
+): "no_transport" | "transferring" | "uncertain" {
   const { id } = command;
   // AGY's cancel key acts on the foreground. Never widen an explicitly
   // addressed UUID into an unscoped interrupt.
@@ -79,7 +88,11 @@ function interrupt(
     omitted.push("cancel_loop_wakeups");
   }
   const root = connection.currentOwner();
-  if (connection.routes.interrupt(id, root, omitted) === "transferring") {
+  let step: number | undefined;
+  if (root !== undefined && root !== "") {
+    step = nativeInputStep(connection.profile, root);
+  }
+  if (connection.routes.interrupt(id, root, omitted, step) === "transferring") {
     return "transferring";
   }
   const live = connection.keyboard.view();
@@ -88,8 +101,11 @@ function interrupt(
     return "no_transport";
   }
   connection.put(connection.keyboard.ui.keys.cancel);
-  connection.routes.stopReplies.set(id, { root, omitted, step: undefined });
   connection.observe({ kind: "terminationSent", id });
+  if (step === undefined) {
+    return "uncertain";
+  }
+  connection.routes.stopReplies.set(id, { root, omitted, step });
   return "transferring";
 }
 function begin(

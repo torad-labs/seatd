@@ -83,7 +83,7 @@ function rootOpportunity(hooks: HookRoutes, run: AgyHookRun, id: string): void {
 function interrupt(
   hooks: HookRoutes,
   id: string,
-  root: string | undefined,
+  { root, inputStep }: { root: string | undefined; inputStep: number | undefined },
   omitted: string[],
 ): "transferring" | "unavailable" {
   const hook = hooks.opportunity;
@@ -92,7 +92,7 @@ function interrupt(
   }
   hooks.opportunity = undefined;
   hook.answer({ terminationBehavior: "terminate" });
-  hooks.stopReplies.set(id, { root: hook.root, step: hook.step, omitted });
+  hooks.stopReplies.set(id, { root: hook.root, step: hook.step ?? inputStep, omitted });
   hooks.observe({ kind: "terminationSent", id });
   return "transferring";
 }

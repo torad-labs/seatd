@@ -3,7 +3,7 @@ import type { AgyHookRun } from "./agy-pipe.types.ts";
 import { hookRunOf } from "./agy-pipe-lines.policy.ts";
 import { stopEvidence } from "./agy-terminal-end.policy.ts";
 import type { TerminalOwner } from "./agy-terminal-owner.types.ts";
-import { readTranscript } from "./agy-terminal-transcript.adapter.ts";
+import { nativeInputStep, readTranscript } from "./agy-terminal-transcript.adapter.ts";
 
 const CONVERSATION = /^[a-f0-9-]{36}$/u;
 function receiveHook(connection: TerminalOwner, hook: WaitingHook): void {
@@ -42,8 +42,12 @@ function receiveHook(connection: TerminalOwner, hook: WaitingHook): void {
   if (run.event === "PreInvocation") {
     connection.redraw();
   }
-  connection.routes.take(run);
   const stop = stopEvidence(run, owner, hook.payload);
+  let inputStep: number | undefined;
+  if (stop && (stop.step !== undefined || stop.lastUserInput !== undefined)) {
+    inputStep = nativeInputStep(connection.profile, owner, stop);
+  }
+  connection.routes.take(run, inputStep);
   if (stop && connection.screen !== undefined) {
     readTranscript(connection, connection.screen.frame(), stop);
   }

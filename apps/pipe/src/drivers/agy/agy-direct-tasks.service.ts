@@ -22,7 +22,6 @@ class DirectTasks {
   readonly shell = new Map<string, Row>();
   readonly waiting = new Map<string, Termination>();
   readonly stopping = new Map<string, Set<string>>();
-  witness?: (task: string, call: string) => boolean;
   constructor(observe: Observe) {
     this.observe = observe;
   }
@@ -32,9 +31,8 @@ class DirectTasks {
       this.childHook(run);
       return;
     }
-    if (run.event === "PreInvocation") {
-      this.releasedCommands();
-    }
+    // An announced launch only binds a call to its native step. Only
+    // AGY's background envelope can say whether it left that step running.
     const { call, step, root } = run;
     if (
       run.event === "PreToolUse" &&
@@ -66,14 +64,6 @@ class DirectTasks {
     this.launches.delete(index);
     this.shell.set(row.task, row);
     this.observe({ ...row, id: row.task, kind: "taskStarted", description: "Background command" });
-  }
-  private releasedCommands(): void {
-    // A later invocation with the command still outstanding and an independent launch witness.
-    for (const [index, row] of this.launches) {
-      if (row.category === "command" && this.witness?.(row.task, row.call) === true) {
-        this.running(index, row.root);
-      }
-    }
   }
   step(detail: JsonRecord, root: string): void {
     const step = numberField(detail, "step_index");

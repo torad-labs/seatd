@@ -1,5 +1,6 @@
 import type { PromptReview } from "../../stream/operation.types.ts";
 import { digest, type View } from "./agy-editor.policy.ts";
+import { uniqueSuffix } from "./agy-terminal-gesture.service.ts";
 import type { Input, TerminalKeyboard, Write } from "./agy-terminal-keyboard.types.ts";
 import { requiresFullReceipt, safePaste } from "./agy-terminal-text.policy.ts";
 
@@ -11,45 +12,28 @@ function sendInput(
   io: TerminalKeyboard,
   command: Input,
   review: Promise<PromptReview> | undefined,
-  immediateByDefault = false,
+  {
+    isImmediateByDefault,
+    closed = (): boolean => false,
+  }: {
+    isImmediateByDefault: boolean;
+    closed: (() => boolean) | undefined;
+  },
 ): "scope_mismatch" | "transferring" {
   const { id } = command;
   const text = command.parts.join("");
   if (!safePaste(text) || (command.kind === "defer" && command.priority !== "next")) {
     return "scope_mismatch";
   }
-  // Only the binding calls this after writable resolves. No second writer or deferred payload.
-  if (io.write) {
-    throw new Error("concurrent terminal writer bypassed binding");
-  }
-  const signal = Promise.withResolvers<void>();
+  // Host review owns a callback only. Claim a physical writer after approval.
   let selectedAlternate: boolean;
   if (command.kind === "steer") {
-    selectedAlternate = !immediateByDefault;
+    selectedAlternate = !isImmediateByDefault;
   } else {
-    selectedAlternate = command.kind === "defer" && immediateByDefault;
+    selectedAlternate = command.kind === "defer" && isImmediateByDefault;
   }
-  const w: Write = {
-    id,
-    fingerprint: digest(text),
-    length: text.length,
-    stage: "review",
-    done: signal.promise,
-    release: signal.resolve,
-    isAlternate: selectedAlternate,
-  };
-  io.write = w;
-
   const type = (verdict: PromptReview | "io_error"): void => {
-    if (w !== io.write) {
-      return;
-    }
-    if (verdict !== "approved") {
-      io.release(w);
-      io.observe({ kind: "unavailable", id, isInput: true, reason: verdict });
-      return;
-    }
-    typeInput(io, w, command);
+    typeInput(io, command, { isAlternate: selectedAlternate, closed }, verdict);
   };
   if (review === undefined) {
     type("approved");
@@ -63,7 +47,49 @@ function sendInput(
   }
   return "transferring";
 }
-function typeInput(io: TerminalKeyboard, w: Write, command: Input): void {
+function typeInput(
+  io: TerminalKeyboard,
+  command: Input,
+  transfer: { isAlternate: boolean; closed(): boolean },
+  verdict: PromptReview | "io_error",
+): void {
+  if (transfer.closed() || verdict === "withdrawn") {
+    return;
+  }
+  if (verdict !== "approved") {
+    io.observe({ kind: "unavailable", id: command.id, isInput: true, reason: verdict });
+    return;
+  }
+  // Approval may arrive during another physical paste. Recheck that
+  // writer only. An unrelated unanswered review has no keyboard effect.
+  const waiting = io.writable(command);
+  if (waiting !== undefined) {
+    void waiting.then(
+      () => typeInput(io, command, transfer, verdict),
+      (error: unknown) => {
+        if (!(error instanceof Error)) {
+          throw error;
+        }
+        typeInput(io, command, transfer, "io_error");
+      },
+    );
+    return;
+  }
+  const text = command.parts.join("");
+  const signal = Promise.withResolvers<void>();
+  const w: Write = {
+    id: command.id,
+    fingerprint: digest(text),
+    length: text.length,
+    stage: "review",
+    done: signal.promise,
+    release: signal.resolve,
+    isAlternate: transfer.isAlternate,
+  };
+  io.write = w;
+  typePaste(io, w, command);
+}
+function typePaste(io: TerminalKeyboard, w: Write, command: Input): void {
   const text = command.parts.join("");
   const isDirected = Boolean(command.origin);
   const { id } = w;
@@ -74,7 +100,7 @@ function typeInput(io: TerminalKeyboard, w: Write, command: Input): void {
   if (!editor || editor.draft) {
     void io
       .waitForChange()
-      .then(() => typeInput(io, w, command))
+      .then(() => typePaste(io, w, command))
       .catch((error: unknown) => {
         io.release(w);
         if (error instanceof Error) {
@@ -90,7 +116,7 @@ function typeInput(io: TerminalKeyboard, w: Write, command: Input): void {
     // Desktop can send several paragraphs or a peer envelope. AGY folds these
     // drafts. Use a single bracketed paste and correlate the next
     // physical input with its entire original digest, never a preview.
-    if (!readyForEnter(io, w, () => typeInput(io, w, command))) {
+    if (!readyForEnter(io, w, () => typePaste(io, w, command))) {
       return;
     }
     w.stage = "enter";
@@ -161,7 +187,7 @@ function observePending(io: TerminalKeyboard, v: View): void {
     io.write?.stage === "enter" &&
     io.write.id === visible.at(-1) &&
     !io.same(v, ids.slice(0, -1).slice(-v.rows.length));
-  if ((previous === v.rows.length && !replaced) || !io.same(v, visible)) {
+  if ((previous === v.rows.length && !replaced) || !uniqueSuffix(io, v, ids)) {
     return;
   }
   io.observe({

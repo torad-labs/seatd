@@ -148,8 +148,13 @@ class TerminalDelivery {
     }
     this.inputIds.clear();
   }
-  submit(command: Input, review?: Promise<PromptReview>, immediateByDefault = false): Dispatch {
-    return sendInput(this, command, review, immediateByDefault);
+  submit(
+    command: Input,
+    review?: Promise<PromptReview>,
+    immediateByDefault = false,
+    closed?: () => boolean,
+  ): Dispatch {
+    return sendInput(this, command, review, { isImmediateByDefault: immediateByDefault, closed });
   }
   enter(w: Write, isAlternate = false): void {
     w.stage = "enter";

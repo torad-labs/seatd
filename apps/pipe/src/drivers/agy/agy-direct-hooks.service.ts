@@ -21,7 +21,13 @@ import { answerPrompt, answerReview, deliverQuestion, resolveDecision } from "./
 import { DirectTasks } from "./agy-direct-tasks.service.ts";
 import type { AgyHookRun } from "./agy-pipe.types.ts";
 import { steerAtOpenHook } from "./agy-steer-transfer.service.ts";
-import { terminalHook } from "./agy-terminal-end.policy.ts";
+import { addressesStop, terminalHook } from "./agy-terminal-end.policy.ts";
+
+// A prompt callback is addressed by both the originating input and a
+// unique callback nonce. A withdrawn input must never cancel a sibling.
+function promptScope(inputId: string): string {
+  return Bun.CryptoHasher.hash("sha256", inputId, "hex");
+}
 
 class DirectHooks {
   disconnected: boolean;
@@ -40,8 +46,8 @@ class DirectHooks {
     this.omitted = settings?.omitted;
   }
   withdrawReview(reason: "review_cancelled" | "review_disconnected" = "review_cancelled"): void {
-    // The print writer holds at most one handoff. On close release every
-    // callback address. Never expire a host decision on a local timer.
+    // On close release every callback address. Host decisions never expire
+    // on a local timer.
     for (const [id, resolve] of this.awaiting) {
       this.awaiting.delete(id);
       this.observe({ kind: "withdrawn", id });
@@ -51,7 +57,23 @@ class DirectHooks {
       resolve(reason);
     }
   }
-  reviewPrompt(prompt: string, cancelled: () => boolean = () => false): Promise<PromptReview> | undefined {
+  withdrawPrompt(inputId: string): boolean {
+    const scope = promptScope(inputId);
+    for (const [id, resolve] of this.awaiting) {
+      if (id.startsWith(scope)) {
+        this.awaiting.delete(id);
+        this.observe({ kind: "withdrawn", id });
+        resolve("withdrawn");
+        return true;
+      }
+    }
+    return false;
+  }
+  reviewPrompt(
+    prompt: string,
+    cancelled: () => boolean = () => false,
+    inputId?: string,
+  ): Promise<PromptReview> | undefined {
     if (this.disconnected) {
       return Promise.resolve("review_disconnected");
     }
@@ -62,27 +84,49 @@ class DirectHooks {
     if (!(cwd !== undefined && cwd !== "")) {
       return Promise.resolve("review_missing");
     }
-    return this.promptChecks.reduce<Promise<PromptReview>>(async (previous, callback) => {
-      const verdict = await previous;
+    return this.promptCallbacks({ prompt, cwd, inputId }, cancelled);
+  }
+  private async promptCallbacks(
+    { prompt, cwd, inputId }: { prompt: string; cwd: string; inputId: string | undefined },
+    cancelled: () => boolean,
+    index = 0,
+  ): Promise<PromptReview> {
+    const callback = this.promptChecks[index];
+    if (callback === undefined) {
+      return "approved";
+    }
+    if (cancelled()) {
+      return "review_cancelled";
+    }
+    if (this.cwd !== cwd) {
+      return "review_disconnected";
+    }
+    let id = this.uuid();
+    if (inputId !== undefined) {
+      id = promptScope(inputId) + id;
+    }
+    const reply = Promise.withResolvers<PromptReview>();
+    this.awaiting.set(id, reply.resolve);
+    try {
+      this.observe({
+        kind: "promptReview",
+        callback,
+        id,
+        prompt,
+        cwd,
+        ...(inputId !== undefined && { inputId }),
+      });
+      const verdict = await reply.promise;
       if (verdict !== "approved") {
         return verdict;
       }
-      if (cancelled()) {
-        return "review_cancelled";
-      }
-      if (this.cwd !== cwd) {
+      if (this.disconnected || this.cwd !== cwd || cancelled()) {
         return "review_disconnected";
       }
-      const id = this.uuid();
-      const reply = Promise.withResolvers<PromptReview>();
-      this.awaiting.set(id, reply.resolve);
-      try {
-        this.observe({ kind: "promptReview", callback, id, prompt, cwd });
-        return await reply.promise;
-      } finally {
-        this.awaiting.delete(id);
-      }
-    }, Promise.resolve("approved"));
+    } finally {
+      this.awaiting.delete(id);
+    }
+    return this.promptCallbacks({ prompt, cwd, inputId }, cancelled, index + 1);
   }
   cwd: string | undefined;
   readonly observe: Observe;
@@ -98,7 +142,7 @@ class DirectHooks {
     this.tasks = new DirectTasks(observe);
   }
 
-  take(native: AgyHookRun): void {
+  take(native: AgyHookRun, inputStep?: number): void {
     if (this.disconnected) {
       let selectedReply: { decision?: "deny"; reason?: string };
       if (native.event === "PreToolUse") {
@@ -117,7 +161,7 @@ class DirectHooks {
       deliverQuestion(this, id, run);
     } else if (run.event === "Stop") {
       observeStop(this, run, id);
-      this.closeHook(run);
+      this.closeHook(run, inputStep);
     } else if (run.root === run.conversation) {
       // A new invocation is never a destination for an older interrupt.
       this.settleStop(false);
@@ -126,21 +170,17 @@ class DirectHooks {
       childOpportunity(this, run);
     }
   }
-  private closeHook(run: AgyHookRun): void {
+  private closeHook(run: AgyHookRun, inputStep?: number): void {
     if (!terminalHook(run)) {
       return;
     }
     if (run.root === run.conversation) {
       const current = this.opportunity;
-      if (
-        current &&
-        current.root === run.root &&
-        (current.step === undefined || run.step === undefined || current.step <= run.step)
-      ) {
+      if (current && current.root === run.root && addressesStop(current.step, run.step, inputStep)) {
         this.opportunity = undefined;
         current.answer({});
       }
-      this.settleStop(run.termination === "cancelled", run.termination === "custom_hook", run);
+      this.settleStop(run.termination === "cancelled", run.termination === "custom_hook", run, inputStep);
     } else {
       const child = this.children.get(run.conversation);
       if (child?.root === run.root) {
@@ -181,15 +221,17 @@ class DirectHooks {
     resolveDecision(this, address, command);
     return "answered";
   }
-  interrupt(id: string, root?: string, omitted: string[] = []): "transferring" | "unavailable" {
-    return interrupt(this, id, root, omitted);
+  interrupt(
+    id: string,
+    root?: string,
+    omitted: string[] = [],
+    inputStep?: number,
+  ): "transferring" | "unavailable" {
+    return interrupt(this, id, { root, inputStep }, omitted);
   }
-  settleStop(isInterrupted: boolean, cooperative = false, owner?: AgyHookRun): void {
+  settleStop(isInterrupted: boolean, cooperative = false, owner?: AgyHookRun, inputStep?: number): void {
     this.stopReplies.forEach(({ root, step, omitted }, id) => {
-      if (
-        owner &&
-        (owner.root !== root || (owner.step !== undefined && step !== undefined && owner.step < step))
-      ) {
+      if (owner && (owner.root !== root || !addressesStop(step, owner.step, inputStep))) {
         return;
       }
       this.stopReplies.delete(id);
@@ -199,7 +241,7 @@ class DirectHooks {
       } else {
         partial = {};
       }
-      if (isInterrupted) {
+      if (isInterrupted && (!owner || step !== undefined)) {
         this.observe({ kind: "ack", id, facts: { ...partial, interrupted: true } });
       } else if (cooperative && owner !== undefined) {
         this.observe({
