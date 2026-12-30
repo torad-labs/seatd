@@ -1,6 +1,7 @@
 import type { ProgramPlan } from "@seatd/program/reactions";
 import { messageOf } from "@seatd/protocol/thrown-error";
 import type { SpawnedLoopKind, SpawnedLoopRecord } from "../adapters/sqlite/spawned-loops.sqlite.ts";
+import type { PrecompiledProposalInput } from "../run/proposal-envelope.policy.ts";
 import type { Receipt, Request } from "../run/reactions.types.ts";
 import { IDENTIFIER } from "./program-router.ts";
 import {
@@ -13,6 +14,7 @@ import {
   buildSubprogramReceipt,
   compileSubprogramProposal,
   decodeRequestArguments,
+  maybePrecompileLoopProposal,
   readStringField,
   resolveChildRunId,
 } from "./spawned-loop-proposal.ts";
@@ -70,11 +72,7 @@ async function driveAdmittedChild(
 async function finishSyncRun(
   ctx: LoopActionExecutor,
   parentRun: string,
-  options: {
-    readonly record: SpawnedLoopRecord;
-    readonly request: Request;
-    readonly signal: AbortSignal;
-  },
+  options: { readonly record: SpawnedLoopRecord; readonly request: Request; readonly signal: AbortSignal },
 ): Promise<Receipt> {
   const { record, request, signal } = options;
   const childRunId = record.child;
@@ -113,6 +111,7 @@ function compileAndAdmitSubprogram(
     readonly wakeScope: string;
     readonly wakeKey: string;
     readonly wakeEvent: string;
+    readonly precompiled?: PrecompiledProposalInput;
   },
 ): SpawnedLoopRecord {
   if (!IDENTIFIER.test(options.childRunId)) {
@@ -131,6 +130,7 @@ function compileAndAdmitSubprogram(
     request: options.request,
     rawProposal: readStringField(options.args, "proposal"),
     rawBatch: readStringField(options.args, "batch"),
+    ...(options.precompiled !== undefined && { precompiled: options.precompiled }),
   });
   return admitSubprogramExecution(ctx, {
     parentRun,
@@ -156,6 +156,12 @@ async function executeSyncRunAction(
     parentRun,
     operation: options.request.operation,
   });
+  const precompiled = await maybePrecompileLoopProposal(ctx, options.parentPlan, {
+    childRunId,
+    request: options.request,
+    rawProposal: readStringField(args, "proposal"),
+    signal: options.signal,
+  });
   let record: SpawnedLoopRecord;
   try {
     record = compileAndAdmitSubprogram(ctx, parentRun, {
@@ -167,23 +173,18 @@ async function executeSyncRunAction(
       wakeScope: "",
       wakeKey: "",
       wakeEvent: "",
+      ...(precompiled !== undefined && { precompiled }),
     });
   } catch (error) {
     debitRefusedSubprogramAttempt(ctx, options.parentPlan, {
       parentRun,
       operation: options.request.operation,
     });
-    const receipt = buildSubprogramReceipt(options.request, "subprogramFailed", {
-      childRunId,
-      fields: { childRunId, reason: messageOf(error) },
-    });
+    const fields = { childRunId, reason: messageOf(error) };
+    const receipt = buildSubprogramReceipt(options.request, "subprogramFailed", { childRunId, fields });
     return commitReceipt(ctx, parentRun, { request: options.request, receipt });
   }
-  return await finishSyncRun(ctx, parentRun, {
-    record,
-    request: options.request,
-    signal: options.signal,
-  });
+  return await finishSyncRun(ctx, parentRun, { record, request: options.request, signal: options.signal });
 }
 
 function startBackgroundLoop(ctx: LoopActionExecutor, record: SpawnedLoopRecord): void {
@@ -206,17 +207,23 @@ function startBackgroundLoop(ctx: LoopActionExecutor, record: SpawnedLoopRecord)
   }
 }
 
-function executeSpawnLoopAction(
+async function executeSpawnLoopAction(
   ctx: LoopActionExecutor,
   parentRun: string,
-  options: { readonly parentPlan: ProgramPlan; readonly request: Request },
-): Receipt {
+  options: { readonly parentPlan: ProgramPlan; readonly request: Request; readonly signal: AbortSignal },
+): Promise<Receipt> {
   const args = decodeRequestArguments(options.request);
   const childRunId = resolveChildRunId(readStringField(args, "childRunId"), "loop", {
     parentRun,
     operation: options.request.operation,
   });
   const wakeKey = readStringField(args, "wakeKey") || childRunId;
+  const precompiled = await maybePrecompileLoopProposal(ctx, options.parentPlan, {
+    childRunId,
+    request: options.request,
+    rawProposal: readStringField(args, "proposal"),
+    signal: options.signal,
+  });
   let record: SpawnedLoopRecord;
   try {
     record = compileAndAdmitSubprogram(ctx, parentRun, {
@@ -228,16 +235,15 @@ function executeSpawnLoopAction(
       wakeScope: readStringField(args, "wakeScope"),
       wakeKey,
       wakeEvent: readStringField(args, "wakeEvent"),
+      ...(precompiled !== undefined && { precompiled }),
     });
   } catch (error) {
     debitRefusedSubprogramAttempt(ctx, options.parentPlan, {
       parentRun,
       operation: options.request.operation,
     });
-    const receipt = buildSubprogramReceipt(options.request, "loopSpawnFailed", {
-      childRunId,
-      fields: { childRunId, reason: messageOf(error) },
-    });
+    const fields = { childRunId, reason: messageOf(error) };
+    const receipt = buildSubprogramReceipt(options.request, "loopSpawnFailed", { childRunId, fields });
     return commitReceipt(ctx, parentRun, { request: options.request, receipt });
   }
   const receipt = buildSubprogramReceipt(options.request, "loopSpawned", {
@@ -279,10 +285,7 @@ async function executeCancelLoopAction(
     return commitReceipt(ctx, parentRun, { request: options.request, receipt });
   }
   if (existing !== undefined) {
-    await closeLoopSubtree(ctx, childRunId, {
-      signal: options.signal,
-      shouldIncludeRoot: true,
-    });
+    await closeLoopSubtree(ctx, childRunId, { signal: options.signal, shouldIncludeRoot: true });
   }
   const receipt = buildSubprogramReceipt(options.request, "loopCancelled", {
     childRunId,

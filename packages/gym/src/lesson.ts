@@ -1,4 +1,3 @@
-import { expr } from "@seatd/program/expr";
 import {
   type CheckObjective,
   type CleanupIntent,
@@ -6,28 +5,45 @@ import {
   type Effect,
   type Exit,
   type Fields,
-  type MonitorStateSpec,
-  on,
   program,
   programAction,
   type Reducer,
-  type Route,
   reduce,
   type Shape,
   type Source,
-  type SpecMonitor,
   spec,
 } from "@seatd/program/program";
-import { assertParticipantBoundary } from "./boundary.ts";
-import { revisionHistory } from "./episode-rules.ts";
-import type { LessonConfig, LessonPlan } from "./gym.types.ts";
+import { assertParticipantBoundary, assertParticipantReducersBoundary } from "./boundary.ts";
+import type { LessonConfig, LessonPlan, LessonSchemaConfig } from "./gym.types.ts";
+import {
+  assertNoHarnessEventOverrides,
+  defaultReadsForShape,
+  fenceParticipantStepRules,
+  mergeLessonReducers,
+  type ResolvedLessonGrading,
+  resolveLessonGrading,
+} from "./lesson-grading.policy.ts";
+import {
+  activeRoutesFor,
+  buildInteractiveStepRules,
+  buildObservationReducers,
+  isWorldOnlyEffects,
+  resolveInteractiveShapes,
+  resolveWorldLessonActions,
+  withRefusalMonitor,
+} from "./lesson-schema.policy.ts";
 import { isPresent } from "./roles.ts";
 
 const closedShape: Shape = { evidence: "string", observationVersion: "string", end: "string" };
 const observationShape: Shape = { epoch: "string", observationVersion: "string" };
 
-function startWithCleanup(action: string, cleanup?: CleanupIntent): Controller {
-  const begin = programAction(action, { subject: "string" }).from({ subject: "subject" });
+function startWithCleanup(
+  action: string,
+  cleanup?: CleanupIntent,
+  options?: { readonly inputShape?: Shape },
+): Controller {
+  const inputShape = options?.inputShape ?? { subject: "string" };
+  const begin = programAction(action, inputShape).from(defaultReadsForShape(inputShape));
   return {
     id: "begin",
     when: "program.started",
@@ -36,105 +52,20 @@ function startWithCleanup(action: string, cleanup?: CleanupIntent): Controller {
 }
 
 function failOn(when: string): Controller {
-  return on({ id: `fail.${when}`, when }, ({ stop }) => stop("failure"));
+  return { id: `fail.${when}`, when, intent: { kind: "stop", disposition: "failure" } };
 }
 
 const remember: Reducer = reduce({ id: "pin", when: "program.started" }, { subject: "subject" });
-const finish: Controller = on({ id: "complete", when: "closed" }, ({ stop }) => stop("success"));
-
+const finish: Controller = {
+  id: "complete",
+  when: "closed",
+  intent: { kind: "stop", disposition: "success" },
+};
 const refused = "lesson.observationRejected";
-
-function stepController(when: "ready" | "advanced" | "closed"): Controller {
-  let intent: Exit = { kind: "stop", disposition: "success" };
-  if (when !== "closed") {
-    intent = {
-      kind: "request",
-      action: "step",
-      reads: { subject: "subject", epoch: "epoch", observationVersion: "observationVersion" },
-    };
-  }
-  return {
-    id: `act.${when}`,
-    when,
-    emits: [refused],
-    intent: {
-      kind: "match",
-      branches: [
-        { guard: expr.state("validObservation"), intent },
-        { intent: { kind: "emit", port: refused } },
-      ],
-    },
-  };
-}
-
-// The examiner may already have seen "closed" when the revision fence rejects it.
-function withRefusal(monitor: SpecMonitor): SpecMonitor {
-  let failure = refused;
-  while (Object.hasOwn(monitor.states, failure)) {
-    failure += ".failed";
-  }
-  const states: Record<string, MonitorStateSpec> = { [failure]: { kind: "cold" } };
-  for (const [key, state] of Object.entries(monitor.states)) {
-    states[key] = { ...state, on: { ...state.on, [refused]: failure } };
-  }
-  return { ...monitor, observes: [...new Set([...monitor.observes, refused])], states };
-}
-
-function observations(): Reducer[] {
-  const version = expr.event("observationVersion");
-  const fresh = expr.and(
-    expr.gt(expr.len(expr.event("epoch")), expr.lit(0)),
-    expr.gt(expr.len(version), expr.lit(0)),
-  );
-  const { seen, historyPatch, revisionPatch } = revisionHistory("versions", "pages");
-  const valid = expr.and(
-    expr.state("validObservation"),
-    fresh,
-    expr.eq(expr.state("epoch"), expr.event("epoch")),
-    expr.not(seen),
-  );
-  return [
-    {
-      id: "baseline",
-      when: "ready",
-      patch: { epoch: "epoch", observationVersion: "observationVersion" },
-      compute: {
-        versions: expr.array([version]),
-        validObservation: expr.and(
-          expr.eq(expr.state("epoch"), expr.lit("")),
-          fresh,
-          expr.eq(expr.event("goalAlreadyMet"), expr.lit(false)),
-        ),
-      },
-    },
-    ...["advanced", "closed"].map((when) => ({
-      id: `update.${when}`,
-      when,
-      patch: { observationVersion: "observationVersion" },
-      compute: { validObservation: valid, versions: revisionPatch, pages: historyPatch },
-    })),
-  ];
-}
-
-function activeRoutesFor(effects: Record<string, Effect>, routes: readonly Route[]): Route[] {
-  const active: Route[] = [];
-  for (const route of routes) {
-    if (Object.hasOwn(effects, route.action)) {
-      const target = route.redirect ?? route.intercept;
-      if (target !== undefined && !Object.hasOwn(effects, target)) {
-        const sourceEffect = effects[route.action];
-        if (sourceEffect !== undefined) {
-          effects[target] = { input: sourceEffect.input, outcomes: sourceEffect.outcomes };
-        }
-      }
-      active.push(route);
-    }
-  }
-  return active;
-}
 
 interface LessonBody {
   readonly action: string;
+  readonly proof: string;
   readonly limit: number;
   readonly initial: Fields;
   readonly reducers: readonly ReturnType<typeof reduce>[];
@@ -142,36 +73,36 @@ interface LessonBody {
   readonly effects: Record<string, Effect>;
 }
 
-function buildLessonBody(config: LessonConfig, resetAction: string, cleanup?: CleanupIntent): LessonBody {
-  const { environment: env, trials: trialPlan, mode } = config;
-  if (mode === "native") {
-    return {
-      action: "episode",
-      limit: 1,
-      initial: { subject: "" },
-      reducers: [remember],
-      baseRules: [startWithCleanup("episode", cleanup), finish, failOn("interrupted")],
-      effects: {
-        episode: {
-          cap: env.world.id,
-          input: { subject: "string" },
-          outcomes: { closed: closedShape, interrupted: {} },
-        },
-      },
-    };
-  }
-  return interactiveBody(trialPlan.maxSteps, resetAction, env.world.id, cleanup);
+interface InteractiveBodyOptions {
+  readonly cap?: string;
+  readonly cleanup?: CleanupIntent;
+  readonly stepAction?: string;
+  readonly schema?: LessonSchemaConfig;
+  readonly grading?: ResolvedLessonGrading;
+  readonly participantEvents?: ReadonlySet<string>;
 }
 
 function interactiveBody(
   maxSteps: number,
   resetAction: string,
-  cap?: string,
-  cleanup?: CleanupIntent,
+  options?: InteractiveBodyOptions,
 ): LessonBody {
+  const cap = options?.cap;
+  const stepAction = options?.stepAction ?? "step";
+  const shapes = resolveInteractiveShapes(closedShape, observationShape, {
+    ...(options?.schema !== undefined && { schema: options.schema }),
+  });
+  const closeExit: Exit = options?.grading?.closeExit ?? { kind: "stop", disposition: "success" };
+  const stepRules = buildInteractiveStepRules(options?.participantEvents ?? new Set(), {
+    stepAction,
+    stepReads: shapes.stepReads,
+    closeExit,
+    refusedPort: refused,
+  });
   return {
     action: resetAction,
-    limit: maxSteps + 1,
+    proof: options?.grading?.proof ?? "closed",
+    limit: maxSteps + 1 + (options?.grading?.extraBudget ?? 0),
     initial: {
       subject: "",
       epoch: "",
@@ -180,12 +111,11 @@ function interactiveBody(
       versions: [],
       pages: [],
     },
-    reducers: [remember, ...observations()],
+    reducers: [remember, ...buildObservationReducers()],
     baseRules: [
-      startWithCleanup(resetAction, cleanup),
-      stepController("ready"),
-      stepController("advanced"),
-      stepController("closed"),
+      startWithCleanup(resetAction, options?.cleanup, { inputShape: shapes.entryInput }),
+      ...stepRules,
+      ...(options?.grading?.extraRules ?? []),
       failOn(refused),
       failOn("unclean"),
       failOn("interrupted"),
@@ -193,57 +123,119 @@ function interactiveBody(
     effects: {
       [resetAction]: {
         ...(cap !== undefined && { cap }),
-        input: { subject: "string" },
-        outcomes: { ready: { ...observationShape, goalAlreadyMet: "boolean" }, unclean: {} },
+        input: shapes.entryInput,
+        outcomes: { ready: shapes.readyShape, unclean: {} },
       },
-      step: {
+      [stepAction]: {
         ...(cap !== undefined && { cap }),
-        input: { subject: "string", ...observationShape },
-        outcomes: {
-          advanced: observationShape,
-          closed: { ...closedShape, epoch: "string" },
-          interrupted: {},
-        },
+        input: shapes.stepInput,
+        outcomes: { advanced: shapes.advancedShape, closed: shapes.closedOutcomeShape, interrupted: {} },
       },
+      ...options?.grading?.extraEffects,
     },
   };
 }
 
-function worldActions(world: LessonConfig["environment"]["world"]): {
-  resetAction: string;
-  cleanup?: CleanupIntent;
-  duties?: CheckObjective["duties"];
-} {
-  const resetAction = world.resetAction ?? "reset";
-  const action = world.cleanupAction;
-  if (action === undefined) {
-    return { resetAction };
+function buildNativeCloseRule(config: LessonConfig, grading: ResolvedLessonGrading): Controller {
+  if (config.grading === undefined) {
+    return finish;
   }
+  const isReq = grading.closeExit.kind === "request";
   return {
-    resetAction,
-    cleanup: { action, cap: world.id, reads: { subject: "subject" } },
-    duties: [{ id: "cleanup.world", action, after: [] }],
+    id: "complete",
+    when: "closed",
+    ...(isReq && { reads: Object.values(grading.closeExit.reads), requests: [grading.closeExit.action] }),
+    intent: grading.closeExit,
   };
 }
 
-function lessonSource(name: string, config: LessonConfig, body: ReturnType<typeof buildLessonBody>): Source {
-  const { environment: env, participantRules = [] } = config;
+function buildNativeLessonBody(
+  config: LessonConfig,
+  options: { readonly cleanup?: CleanupIntent; readonly grading: ResolvedLessonGrading },
+): LessonBody {
+  const { environment: env, schema } = config;
+  const episodeAction = env.world.episodeAction ?? "episode";
+  const entryInput: Shape = { subject: "string", ...schema?.input };
+  const outcomes = { closed: { ...closedShape, ...schema?.closed }, interrupted: {} };
+  return {
+    action: episodeAction,
+    proof: options.grading.proof,
+    limit: 1 + options.grading.extraBudget,
+    initial: { subject: "" },
+    reducers: [remember],
+    baseRules: [
+      startWithCleanup(episodeAction, options.cleanup, { inputShape: entryInput }),
+      buildNativeCloseRule(config, options.grading),
+      ...options.grading.extraRules,
+      failOn("interrupted"),
+    ],
+    effects: {
+      [episodeAction]: { cap: env.world.id, input: entryInput, outcomes },
+      ...options.grading.extraEffects,
+    },
+  };
+}
+
+function buildLessonBody(
+  config: LessonConfig,
+  resetAction: string,
+  options: { readonly cleanup?: CleanupIntent; readonly grading: ResolvedLessonGrading },
+): LessonBody {
+  const { environment: env, trials: trialPlan, mode, schema } = config;
+  if (mode === "native") {
+    return buildNativeLessonBody(config, options);
+  }
+  const participantEvents = new Set((config.participantRules ?? []).map((rule) => rule.when));
+  return interactiveBody(trialPlan.maxSteps, resetAction, {
+    cap: env.world.id,
+    ...(options.cleanup !== undefined && { cleanup: options.cleanup }),
+    ...(env.world.stepAction !== undefined && { stepAction: env.world.stepAction }),
+    ...(schema !== undefined && { schema }),
+    grading: options.grading,
+    participantEvents,
+  });
+}
+
+function lessonSource(
+  name: string,
+  config: LessonConfig,
+  parts: { readonly body: LessonBody; readonly grading: ResolvedLessonGrading },
+): Source {
+  const { body, grading } = parts;
+  const { environment: env, participantRules = [], participantReducers = [] } = config;
+  const reservedEvents = new Set([
+    "program.started",
+    "closed",
+    refused,
+    "unclean",
+    "interrupted",
+    ...grading.reservedEvents,
+  ]);
+  assertNoHarnessEventOverrides(participantRules, reservedEvents);
   assertParticipantBoundary(participantRules, {
-    proofEvent: "closed",
+    proofEvent: body.proof,
     sealedFields: env.examiner.sealedFields,
-    sealedActions: env.examiner.sealedActions,
+    sealedActions: [...env.examiner.sealedActions, ...grading.sealedActions],
+  });
+  assertParticipantReducersBoundary(participantReducers, {
+    sealedFields: env.examiner.sealedFields,
+    reservedStateKeys: Object.keys(body.initial),
   });
   let { specs } = env;
   if (config.mode !== "native") {
-    specs = specs.map(withRefusal);
+    specs = specs.map((entry) => withRefusalMonitor(entry, refused));
   }
+  const fencedRules = fenceParticipantStepRules(participantRules, {
+    mode: config.mode,
+    refusedPort: refused,
+  });
   return program({
     name,
     clusters: [env.cluster],
     specs,
-    initial: body.initial,
-    reducers: body.reducers,
-    rules: [...body.baseRules, ...participantRules],
+    initial: { ...config.initial, ...body.initial },
+    reducers: mergeLessonReducers(body.reducers, participantReducers),
+    rules: [...body.baseRules, ...fencedRules],
   });
 }
 
@@ -256,21 +248,29 @@ function lesson(name: string, config: LessonConfig): LessonPlan {
   if (mode === "evaluate" && config.views?.some((entry) => entry.purpose === "training")) {
     throw new Error("Evaluation evidence cannot feed training views");
   }
-  const { cleanup, duties, resetAction } = worldActions(env.world);
-  const body = buildLessonBody(config, resetAction, cleanup);
+  const { cleanup, duties, resetAction } = resolveWorldLessonActions(env.world);
+  const grading = resolveLessonGrading(env.examiner, config.grading);
+  const body = buildLessonBody(config, resetAction, {
+    ...(cleanup !== undefined && { cleanup }),
+    grading,
+  });
   const activeRoutes = activeRoutesFor(body.effects, env.routes);
   const contract = spec({
     scope: name,
     limit: body.limit,
-    proof: "closed",
+    proof: body.proof,
     effects: body.effects,
     ...(mode !== "native" && { emits: { [refused]: {} } }),
   });
-  const source = lessonSource(name, config, body);
+  const source = lessonSource(name, config, { body, grading });
+  const isWorldOnly = isWorldOnlyEffects(env.world.id, env.world.endpoint.actions, {
+    effects: body.effects,
+    ...(config.participantRules !== undefined && { participantRules: config.participantRules }),
+  });
   const objective: CheckObjective = {
     action: body.action,
     timeoutMs: trialPlan.timeoutMs,
-    endpoint: env.world.endpoint,
+    ...(isWorldOnly && { endpoint: env.world.endpoint }),
     caps: env.caps,
     clusters: [env.cluster],
     ...(source.specs && { specs: source.specs }),

@@ -5,8 +5,11 @@
  *   (`loops.spawnLoop`) and an open-topology child program (`isOpenTopology: true` on `evolveBranch`).
  * - A sealed examiner (`examiner.certify`) gates promotion; once clean (`gateClean`),
  *   `loops.cancelLoop` prunes superseded background loops so the organism contracts cleanly.
+ * - See `examples/programs/gym-organism.ts` for the high-level `@seatd/gym` `organism(...)` builder
+ *   that compiles this entire pattern (including `trainingReview`, `sealedPaths`, and `.ts` proposals)
+ *   from a concise declaration.
  */
-import { attach, cap, on, port, program, reduce, scope, spec, stop } from "@seatd/program";
+import { attach, cap, on, port, program, reduce, scope, spec, stop, tsProposal } from "@seatd/program";
 
 const ORGANISM_TIMEOUT_MS = 86_400_000;
 const ORGANISM_CWD = "/workspace/organism";
@@ -207,8 +210,14 @@ export default program({
         }),
     ),
     on<unknown, typeof initial>(
-      { id: "attach-open-child", when: "loopSpawned", reads: ["nextChildPlan"], attaches: ["evolveBranch"] },
-      (_, ctx) => attach("evolveBranch", { proposal: ctx.state.nextChildPlan }),
+      { id: "attach-open-child", when: "loopSpawned", reads: ["era", "nextChildPlan"], attaches: ["evolveBranch"] },
+      (_, ctx) =>
+        attach("evolveBranch", {
+          proposal:
+            ctx.state.nextChildPlan.includes(".ts")
+              ? tsProposal(ctx.state.nextChildPlan, { initial: { era: ctx.state.era } })
+              : ctx.state.nextChildPlan,
+        }),
     ),
     on<unknown, typeof initial>(
       {

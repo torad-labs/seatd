@@ -1,17 +1,26 @@
 import type { Extension } from "@seatd/program/reactions";
 import { text } from "@seatd/program/schema";
 import type { ChildResult } from "../../run/child-result.types.ts";
+import type { PrecompiledProposalInput } from "../../run/proposal-envelope.policy.ts";
 import type { Admission, Request } from "../../run/reactions.policy.ts";
 import type { Broker } from "./broker.sqlite.ts";
 import { fingerprint, type LinkCommand } from "./link-command.sqlite.ts";
 import { admit, checkTime, type Reservation, remaining, waiting } from "./link-escrow.sqlite.ts";
 import { hashedReservation, populateDynamicProposal } from "./link-proposal.sqlite.ts";
-import { authorize, decode, type Final, type Link, open, type Row, schema } from "./link-state.sqlite.ts";
+import {
+  authorize,
+  decode,
+  type Final,
+  finalLinkState,
+  type Link,
+  open,
+  type Row,
+} from "./link-state.sqlite.ts";
 import { ReactionStore } from "./reactions.sqlite.ts";
 import {
   ancestorCeilingOf,
+  initExtensionTables,
   readSubprogramEscrowUsage,
-  SUBPROGRAM_SCHEMA,
 } from "./subprogram-schema.sqlite.ts";
 import type { WorkflowStore } from "./workflows.sqlite.ts";
 
@@ -22,12 +31,7 @@ class Links {
   constructor(store: WorkflowStore) {
     this.db = store.db;
     this.journal = new ReactionStore(store);
-    this.db
-      .transaction(() => {
-        this.db.run(schema);
-        this.db.run(SUBPROGRAM_SCHEMA);
-      })
-      .immediate();
+    initExtensionTables(this.db);
   }
 
   read(id: string, port: string): Link | undefined {
@@ -128,7 +132,7 @@ class Links {
   private attach(
     command: LinkCommand,
     prior: Link | undefined,
-    dynamic?: { slot: string; request: Request; broker: Broker },
+    dynamic?: { slot: string; request: Request; broker: Broker; precompiled?: PrecompiledProposalInput },
   ): Link | Error {
     const { id } = command;
     const key = dynamic?.slot ?? fingerprint(command);
@@ -144,9 +148,8 @@ class Links {
       }
       throw exhausted;
     }
-    const ceiling = this.ancestors(id);
     const { revision, cut } = this.journal.read(id);
-    const deadline = Math.min(ceiling, cut.deadline);
+    const deadline = Math.min(this.ancestors(id), cut.deadline);
     const parent = { cut: { ...cut, deadline }, revision, plan: admission.plan, limits, available };
     let reservation: Reservation;
     try {
@@ -201,7 +204,11 @@ class Links {
 
   /** The private slot is fenced from external transitions. A restart
    * reuses the registered child even if only the trigger committed before exit. */
-  continueRun(request: Request, broker: Broker): Link | Error {
+  continueRun(
+    request: Request,
+    broker: Broker,
+    options?: { readonly precompiled?: PrecompiledProposalInput },
+  ): Link | Error {
     const { run: id, action: port, operation: trigger } = request;
     const slot = `continuation:${Bun.SHA256.hash(JSON.stringify([port, trigger]), "hex")}`;
     return this.db
@@ -224,7 +231,7 @@ class Links {
           return prior;
         }
         const command = { id, port, trigger, revision, action: "attach" };
-        const link = this.attach(command, prior, { slot, request, broker });
+        const link = this.attach(command, prior, { slot, request, broker, ...options });
         if (link instanceof Error) {
           return link;
         }
@@ -264,12 +271,7 @@ class Links {
   }
 
   settle(link: Link, result: ChildResult): void {
-    let state: Final = "failed";
-    if (result.status === "success") {
-      state = "returned";
-    } else if (result.status === "cancelled") {
-      state = "cancelled";
-    }
+    const state = finalLinkState(result.status);
     const changed = this.db.run(
       `UPDATE extension_links SET pin=json_set(pin,'$.result',json(?)),state=?
        WHERE child=? AND state=? AND epoch=? AND ${open}`,

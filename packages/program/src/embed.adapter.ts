@@ -21,6 +21,7 @@ export async function authorSources(): Promise<Record<string, string>> {
     "fragment-scope.policy.ts",
     "fragments.ts",
     "cluster.ts",
+    "proposal.ts",
   ];
   const entries = names.map(
     async (name) => [name, await Bun.file(`${import.meta.dir}/${name}`).text()] as const,

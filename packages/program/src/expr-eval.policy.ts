@@ -238,6 +238,8 @@ function evaluate(expression: Expr, scope: EvalScope, depth: number): StateValue
     }
     case "integer":
       return Number.isSafeInteger(evalExpr(expression.target, scope, next));
+    case "json":
+      return JSON.stringify(evalExpr(expression.target, scope, next));
     case "get": {
       const { target, key: keyExpr } = expression;
       let key: StateValue;

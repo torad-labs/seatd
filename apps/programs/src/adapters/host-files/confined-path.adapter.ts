@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, realpathSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { isPathWithin } from "@seatd/host/confinement.port";
 
 const ISOLATED_WORKSPACE_MODE = 0o700;
@@ -70,4 +70,21 @@ function hostHomeDir(): string {
   throw new Error("confinement_invalid_spec: HOME must be set to an existing absolute directory");
 }
 
-export { canonicalConfinedPath, canonicalWorkspacePath, ensureDirectory, hostHomeDir };
+function createScratchWorkspace(prefix = "seatd-confined-"): { readonly path: string; remove(): void } {
+  const raw = mkdtempSync(`/tmp/${prefix}`);
+  const path = realpathSync(raw);
+  return {
+    path,
+    remove(): void {
+      rmSync(raw, { recursive: true, force: true });
+    },
+  };
+}
+
+export {
+  canonicalConfinedPath,
+  canonicalWorkspacePath,
+  createScratchWorkspace,
+  ensureDirectory,
+  hostHomeDir,
+};

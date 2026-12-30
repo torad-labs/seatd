@@ -1,6 +1,7 @@
 import type { Lifetime } from "../adapters/sqlite/endpoints.sqlite.ts";
 import { drainClusterFinalizers, fenceSupersededEpoch } from "../run/cluster-lifecycle.service.ts";
 import { clusterChecker, openClusterCapabilities } from "../run/cluster-runtime.service.ts";
+import { sleepUntilOrAbort } from "../run/endpoint-wait.adapter.ts";
 import { nextEvidence } from "../run/evidence.policy.ts";
 import type { Live } from "../run/lifetime.types.ts";
 import type { Cut } from "../run/reactions.policy.ts";
@@ -54,6 +55,8 @@ async function advanceCluster(
     checker,
     now: Date.now,
     evidence: guardedJournal(ctx.journal, ctx.host.signal),
+    waitUntil: (targetMs: number): Promise<void> =>
+      sleepUntilOrAbort(Math.min(targetMs, cut.deadline), signal),
   });
   return advanceCluster(ctx, currentRow(ctx, run), primary, signal);
 }

@@ -5,6 +5,7 @@ import { condition } from "./lower-condition.adapter.ts";
 import { expression, fail, fields, literal, properties, unwrap } from "./lower-expression.adapter.ts";
 import { bind } from "./lower-helper.adapter.ts";
 import { intent, replyExpression } from "./lower-intent.adapter.ts";
+import { injectStaticProposals } from "./lower-proposal.adapter.ts";
 
 function combine(cond: Expr, guard: Expr | undefined): Expr {
   if (guard) {
@@ -119,6 +120,9 @@ interface Options {
   helpers: Readonly<Record<string, string>>;
   signature?: Map<string, ts.Expression>;
   sealed?: Set<string>;
+  sdkAliases?: ReadonlyMap<string, string>;
+  sdkNamespaces?: ReadonlySet<string>;
+  inspectCapture?(value: ts.Expression): void;
 }
 function environment(
   fn: ts.ArrowFunction,
@@ -128,6 +132,9 @@ function environment(
     library,
     signature = new Map<string, ts.Expression>(),
     sealed = new Set<string>(),
+    sdkAliases,
+    sdkNamespaces,
+    inspectCapture,
   }: Options,
 ): Environment {
   if ((fn.modifiers?.length ?? 0) > 0 || fn.parameters.length > 2) {
@@ -164,6 +171,10 @@ function environment(
     reads: new Set(reads?.elements.map((entry) => literal(entry, fn))),
     event,
     state,
+    ...(sdkAliases !== undefined && { sdkAliases }),
+    ...(sdkNamespaces !== undefined && { sdkNamespaces }),
+    ...(inspectCapture !== undefined && { inspectCapture }),
+    staticProposals: new Map(),
   };
 }
 function bindState(param: ts.ParameterDeclaration, env: Environment): void {
@@ -225,15 +236,17 @@ function lower(fn: ts.ArrowFunction, options: Options): string {
   if (!first) {
     return fail(fn);
   }
+  const finalize = (rendered: string): string =>
+    injectStaticProposals(rendered, env.staticProposals ?? new Map());
   if (options.role === "reduce") {
     if (rows.length === 1) {
-      return `{},{compute:${first.value}}`;
+      return finalize(`{},{compute:${first.value}}`);
     }
-    return reduction(rows);
+    return finalize(reduction(rows));
   }
   const isController = options.role === "on";
   if (isController && rows.length === 1) {
-    return first.value;
+    return finalize(first.value);
   }
   let prefix = "...";
   if (isController) {
@@ -249,9 +262,9 @@ function lower(fn: ts.ArrowFunction, options: Options): string {
     })
     .join(",");
   if (isController) {
-    return `{kind:'match',branches:[${body}]}`;
+    return finalize(`{kind:'match',branches:[${body}]}`);
   }
-  return `[${body}]`;
+  return finalize(`[${body}]`);
 }
 
 export { lower };

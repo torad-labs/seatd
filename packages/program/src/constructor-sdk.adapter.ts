@@ -44,7 +44,14 @@ function sdkMember(specifier: string, path: readonly string[]): string | undefin
   if (!["@seatd/program", "@seatd/program/program", "@seatd/program/capabilities"].includes(specifier)) {
     return;
   }
-  if (path.length === 1 && (base === "port" || actionBuilder(base))) {
+  if (
+    path.length === 1 &&
+    (base === "port" ||
+      actionBuilder(base) ||
+      base === "instantiate" ||
+      base === "tsProposal" ||
+      base === "serializeProposal")
+  ) {
     return base;
   }
   if (

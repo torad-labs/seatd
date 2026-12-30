@@ -1,7 +1,9 @@
 import { MAX_PROGRAM_PLAN_BYTES as MAX_PLAN_BYTES } from "@seatd/client/program-frames";
-import { type AuthorModule, buildProgram } from "@seatd/program/compiler";
+import { type AuthorModule, buildProgram, buildSource, buildSourceFromText } from "@seatd/program/compiler";
 import type { CheckObjective, ProgramPlan } from "@seatd/program/reactions";
+import { COMPILED_MODULE_ROOT, isMulticallBinary } from "@seatd/protocol/compiled-program";
 import { publish } from "../adapters/host-files/program-files.adapter.ts";
+import { embeddedGymSource } from "./embed-gym.adapter.ts" with { type: "macro" };
 import { requireFit } from "./program-frames.policy.ts";
 
 interface Options {
@@ -11,8 +13,39 @@ interface Options {
   output: string | undefined;
 }
 
+const GYM_MODULE_NAME = "@seatd/gym";
+const GYM_CORE_MODULE_NAME = "@seatd/gym-core";
+
 function hash(source: string): string {
   return Bun.CryptoHasher.hash("sha256", source, "hex");
+}
+
+function reviewRunnerArgv(): readonly string[] {
+  if (!import.meta.path.startsWith(COMPILED_MODULE_ROOT)) {
+    const worker = Bun.fileURLToPath(
+      new URL("../../../../packages/gym/src/review-worker.adapter.ts", import.meta.url),
+    );
+    return [process.execPath, worker];
+  }
+  if (isMulticallBinary()) {
+    return [process.execPath, "review"];
+  }
+  return ["seatd", "review"];
+}
+
+function builtInGymModules(supplied: readonly AuthorModule[]): readonly AuthorModule[] {
+  if (supplied.some((entry) => entry.name === GYM_MODULE_NAME)) {
+    return [];
+  }
+  const wrapper = [
+    `import { setDefaultReviewRunnerCmd } from "${GYM_CORE_MODULE_NAME}";`,
+    `setDefaultReviewRunnerCmd(${JSON.stringify(reviewRunnerArgv())});`,
+    `export * from "${GYM_CORE_MODULE_NAME}";`,
+  ].join("\n");
+  return [
+    { name: GYM_CORE_MODULE_NAME, source: embeddedGymSource(), abi: 1 },
+    { name: GYM_MODULE_NAME, source: wrapper, abi: 1 },
+  ];
 }
 
 async function read<T>(path: string): Promise<T> {
@@ -22,6 +55,7 @@ async function read<T>(path: string): Promise<T> {
   }
   return await file.json();
 }
+
 async function libraries(path: string | undefined): Promise<readonly AuthorModule[]> {
   if (path === undefined) {
     return [];
@@ -72,9 +106,30 @@ async function compile(
   objective?: CheckObjective,
   modules: readonly AuthorModule[] = [],
 ): Promise<ProgramPlan> {
-  const plan = await buildProgram(path, objective, { modules });
+  const plan = await buildProgram(path, objective, {
+    modules,
+    builtInModules: builtInGymModules(modules),
+  });
   requireFit(plan);
   return plan;
+}
+
+async function compileTsSourceCandidate(
+  pathOrStdin: string,
+  options?: { readonly cwd?: string; readonly stdinText?: string },
+): Promise<unknown> {
+  const builtInModules = builtInGymModules([]);
+  if (pathOrStdin === "-") {
+    const code = options?.stdinText ?? "";
+    if (code.trim().length === 0) {
+      throw new Error("Expected TypeScript proposal source on stdin");
+    }
+    return await buildSourceFromText(code, {
+      cwd: options?.cwd ?? process.cwd(),
+      builtInModules,
+    });
+  }
+  return await buildSource(pathOrStdin, [], { builtInModules });
 }
 
 async function author(path: string, options: Options): Promise<unknown> {
@@ -107,4 +162,4 @@ async function author(path: string, options: Options): Promise<unknown> {
   return { built: output };
 }
 
-export { author, compile };
+export { author, compile, compileTsSourceCandidate };

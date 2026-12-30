@@ -12,7 +12,10 @@ function governed(objective: CheckObjective): boolean {
 }
 
 function compatible(left: Effect, right: Effect): boolean {
-  if (!sameShape(left.input, right.input)) {
+  if (
+    !sameShape(left.input, right.input) ||
+    JSON.stringify(left.retry ?? null) !== JSON.stringify(right.retry ?? null)
+  ) {
     return false;
   }
   const outcomes = Object.entries(left.outcomes);

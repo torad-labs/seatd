@@ -8,15 +8,19 @@ import type {
   StreamCapability,
 } from "./capability-data.types.ts";
 import type { Shape } from "./field-schema.policy.ts";
-import { endpointOutcomes, type NativeOperation } from "./native-outcomes.policy.ts";
+import type { NativeOperation } from "./native-outcomes.policy.ts";
+import { endpointOutcomes } from "./native-outcomes.policy.ts";
+import type { ActionRetrySpec } from "./program-data.types.ts";
 import type { RequestIntent, RequestOptions } from "./program-intents.types.ts";
 import { bindingRules } from "./signal-profile.policy.ts";
-import { stdioFor } from "./stdio.policy.ts";
+import { defaultCatalogFor, stdioFor, withServiceStdio } from "./stdio.policy.ts";
 import {
   buildSubprogramDeclaration,
   SUBPROGRAM_OPERATIONS,
+  type SubprogramActionName,
   type SubprogramOperations,
   type SubprogramOptions,
+  selectSubprogramOperations,
 } from "./subprogram-binding.policy.ts";
 
 interface Port<T = unknown> {
@@ -41,6 +45,7 @@ function eventName(ref: EventRef): string {
 interface Operation extends NativeOperation {
   readonly stdio?: StdioMapping;
   readonly input: Shape;
+  readonly retry?: ActionRetrySpec;
 }
 type Operations = Readonly<Record<string, Operation>>;
 type Input<S extends Shape> = {
@@ -108,16 +113,6 @@ function portsFor(id: string, operations: Operations): Record<string, Port> {
 }
 
 const defaultCleanupMs = 5000;
-function catalogFor(config: Launch, adapter: string): Endpoint["catalog"] {
-  const io = config.io ?? "stdio";
-  if (config.adapter === undefined && io === "agent") {
-    return { adapter: "agent-turn:acp", revision: "3" };
-  }
-  if (config.adapter === undefined && (io === "stdio" || io === "jsonl")) {
-    return { adapter: `seatd:${io}`, revision: "1" };
-  }
-  return { adapter, revision: "1" };
-}
 function buildEndpoint(id: string, config: Launch, operations: Operations): Endpoint {
   const { cmd } = config;
   if (cmd === undefined || cmd === "") {
@@ -142,7 +137,7 @@ function buildEndpoint(id: string, config: Launch, operations: Operations): Endp
       ...(config.adapter === undefined && { io }),
       ...(config.realmPolicy && { realmPolicy: config.realmPolicy }),
     },
-    catalog: config.catalog ?? catalogFor(config, adapter),
+    catalog: config.catalog ?? defaultCatalogFor(config.io, config.adapter, adapter),
     actions: Object.keys(operations),
     ...stdioFor(operations, isNativeStdio),
     cleanupMs: config.cleanupMs ?? defaultCleanupMs,
@@ -197,23 +192,12 @@ interface Shared<A extends Operations> extends Binding<A> {
 type SharedOptions<A extends Operations> = Omit<ServiceCapability, "id" | "kind" | "mode" | "actions"> &
   Launch & { readonly access: "shared"; readonly actions: A };
 type ServiceOptions = Omit<ServiceCapability, "id" | "kind">;
-function withStdio(provider: Endpoint | undefined, config: SharedOptions<Operations>): Endpoint | undefined {
-  const { actions } = config;
-  if (provider || config.cmd === undefined) {
-    const { stdio } = stdioFor(actions, provider?.template.io === "stdio");
-    if (provider && stdio) {
-      if (provider.stdio) {
-        throw new Error("Specify stdio mappings on either the service or endpoint");
-      }
-      return { ...provider, stdio };
-    }
-  }
-  return provider;
-}
 function serviceProvider(id: string, config: SharedOptions<Operations>): Endpoint | undefined {
   const { actions } = config;
   let provider = config.endpoint;
-  provider = withStdio(provider, config);
+  if (provider || config.cmd === undefined) {
+    provider = withServiceStdio(provider, actions);
+  }
   if (config.signals !== undefined && provider) {
     if (provider.signals !== undefined) {
       throw new Error("Specify observations on either the service or endpoint");
@@ -279,12 +263,20 @@ function stream(
 ): StreamCapability {
   return { id, kind: "daemon-stream", mode: "observe", ...config, events: config.events.map(eventName) };
 }
-function subprogram(id: string, config?: SubprogramOptions): Connected<SubprogramOperations> {
+function subprogram<const K extends SubprogramActionName = SubprogramActionName>(
+  id: string,
+  config?: SubprogramOptions<K>,
+): Connected<Pick<SubprogramOperations, K>>;
+function subprogram(
+  id: string,
+  config?: SubprogramOptions,
+): Binding & { readonly ports: Record<string, Port> } {
+  const activeOps = selectSubprogramOperations(config?.actions);
   return {
     id,
     ports: portsFor(id, SUBPROGRAM_OPERATIONS),
-    actions: handles(id, SUBPROGRAM_OPERATIONS),
-    operations: SUBPROGRAM_OPERATIONS,
+    actions: handles(id, activeOps),
+    operations: activeOps,
     declaration: buildSubprogramDeclaration(id, config),
   };
 }

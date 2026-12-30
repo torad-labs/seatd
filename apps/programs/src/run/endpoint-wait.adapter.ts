@@ -54,6 +54,8 @@ async function changed<T>(directory: string, limit: Limit, read: () => Promise<T
   }
 }
 
+const MAX_SLEEP_SLICE_MS = 2_147_483_647;
+
 /** Waits `ms`, or until the limit's signal aborts, and then holds the limit. */
 async function pause(limit: Limit, ms: number): Promise<void> {
   const waited = Promise.withResolvers<void>();
@@ -69,4 +71,24 @@ async function pause(limit: Limit, ms: number): Promise<void> {
   checkTime(limit);
 }
 
-export { changed, checkTime, type Limit, pause };
+/** Sleeps until `targetMs` (or aborts immediately on `signal`) without throwing `EndpointDeadlineError` on expiry. */
+async function sleepUntilOrAbort(targetMs: number, signal: AbortSignal): Promise<void> {
+  signal.throwIfAborted();
+  const remaining = targetMs - Date.now();
+  if (remaining <= 0) {
+    return;
+  }
+  const waited = Promise.withResolvers<void>();
+  const wake = (): void => waited.resolve();
+  const timer = setTimeout(wake, Math.min(remaining, MAX_SLEEP_SLICE_MS));
+  signal.addEventListener("abort", wake);
+  try {
+    await waited.promise;
+  } finally {
+    clearTimeout(timer);
+    signal.removeEventListener("abort", wake);
+  }
+  signal.throwIfAborted();
+}
+
+export { changed, checkTime, type Limit, pause, sleepUntilOrAbort };

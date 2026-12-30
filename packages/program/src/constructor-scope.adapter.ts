@@ -71,7 +71,8 @@ function constructorScope(
         ts.isImportClause(original) ||
         ts.isExportSpecifier(original))
     ) {
-      return checker.getAliasedSymbol(symbol).valueDeclaration ?? original;
+      const aliased = checker.getAliasedSymbol(symbol);
+      return aliased.valueDeclaration ?? aliased.declarations?.[0] ?? original;
     }
     return symbol.valueDeclaration ?? original;
   }

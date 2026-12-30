@@ -29,15 +29,31 @@ function assertSameEnvelope(actual: Endpoint, expected: Endpoint): void {
   }
 }
 
+function resolveGrantedPrimaryEndpoint(
+  actual: Endpoint,
+  grant: ExtensionPort,
+): { readonly expected: Endpoint | undefined; readonly capId: string | undefined } {
+  if (grant.child.endpoint !== undefined) {
+    return { expected: grant.child.endpoint, capId: undefined };
+  }
+  for (const entry of grant.child.caps ?? []) {
+    if (entry.kind !== "service" && entry.kind !== "daemon-stream" && entry.id === actual.template.id) {
+      return { expected: entry.endpoint, capId: entry.id };
+    }
+  }
+  return { expected: undefined, capId: undefined };
+}
+
 function assertEndpointWithinGrant(actual: Endpoint, grant: ExtensionPort): void {
-  const expected = grant.child.endpoint;
+  const { expected, capId } = resolveGrantedPrimaryEndpoint(actual, grant);
   if (!expected) {
     throw new Error("Open child declares ungranted primary endpoint");
   }
   assertSameEnvelope(actual, expected);
-  if (
-    actual.actions.some((action) => !(expected.actions.includes(action) && grant.actions.includes(action)))
-  ) {
+  const hasUngranted = actual.actions.some(
+    (action) => !(expected.actions.includes(action) && isActionPermitted(grant.actions, capId, action)),
+  );
+  if (hasUngranted) {
     throw new Error(`Endpoint ${actual.template.id} widens granted actions`);
   }
 }
@@ -131,22 +147,64 @@ function referencedObjectiveActions(goal: CheckObjective): string[] {
   return [...actions];
 }
 
+function inferGoalCapId(goal: CheckObjective, bare: string): string | undefined {
+  if (goal.endpoint?.actions.includes(bare) === true) {
+    return goal.endpoint.template.id;
+  }
+  for (const cap of goal.caps ?? []) {
+    if (cap.kind === "service" && cap.actions.includes(bare)) {
+      return cap.id;
+    }
+    if (cap.kind !== "service" && cap.kind !== "daemon-stream" && cap.endpoint.actions.includes(bare)) {
+      return cap.id;
+    }
+  }
+  return undefined;
+}
+
 function assertActionsPermitted(goal: CheckObjective, allowedActions: readonly string[]): void {
   for (const actionName of referencedObjectiveActions(goal)) {
-    if (goal.contract?.effects[actionName]?.caller === true) {
+    const effect = goal.contract?.effects[actionName];
+    if (effect?.caller === true) {
       throw new Error(`Open child cannot introduce caller-owned action ${actionName}`);
     }
     const dot = actionName.indexOf(".");
-    let capId: string | undefined;
+    let capId = effect?.cap;
     let bare = actionName;
     if (dot > 0) {
       capId = actionName.slice(0, dot);
       bare = actionName.slice(dot + 1);
     }
+    capId ??= inferGoalCapId(goal, bare);
     if (!isActionPermitted(allowedActions, capId, bare)) {
       throw new Error(`Open child requests ungranted action ${actionName}`);
     }
   }
+}
+
+const TRAILING_SLASHES = /\/+$/u;
+
+function isDeniedPathCovered(requiredPath: string, actualPaths: readonly string[]): boolean {
+  return actualPaths.some(
+    (entry) => entry === requiredPath || requiredPath.startsWith(`${entry.replace(TRAILING_SLASHES, "")}/`),
+  );
+}
+
+function assertNestedPortDeniedPaths(
+  nestedPort: ExtensionPort,
+  requiredDenied: readonly string[],
+): readonly string[] | undefined {
+  const actual = nestedPort.deniedPaths ?? [];
+  for (const requiredPath of requiredDenied) {
+    if (!isDeniedPathCovered(requiredPath, actual)) {
+      throw new Error(`Nested port ${nestedPort.id} drops inherited deniedPath ${requiredPath}`);
+    }
+  }
+  const combined = [...new Set([...requiredDenied, ...actual])].toSorted();
+  if (combined.length === 0) {
+    return undefined;
+  }
+  return combined;
 }
 
 function assertNestedPortsWithinEnvelope(
@@ -168,6 +226,10 @@ function assertNestedPortsWithinEnvelope(
     if (nestedPort.isOpenTopology === true && parentPortGrant.isOpenTopology !== true) {
       throw new Error(`Nested port ${nestedPort.id} cannot enable ungranted open topology`);
     }
+    const requiredDenied = [
+      ...new Set([...(grant.deniedPaths ?? []), ...(parentPortGrant.deniedPaths ?? [])]),
+    ];
+    const effectiveDenied = assertNestedPortDeniedPaths(nestedPort, requiredDenied);
     const portCeilingRealm = pinnedPort?.realmPolicy ?? pinnedPort?.child.realmPolicy ?? ceilingRealm;
     requireSubset(nestedPort.realmPolicy, portCeilingRealm, nestedPort.id);
     const narrowedGrant: ExtensionPort = {
@@ -175,6 +237,7 @@ function assertNestedPortsWithinEnvelope(
       id: nestedPort.id,
       actions: nestedPort.actions,
       ...(nestedPort.realmPolicy !== undefined && { realmPolicy: nestedPort.realmPolicy }),
+      ...(effectiveDenied !== undefined && { deniedPaths: effectiveDenied }),
     };
     assertObjectiveWithinEnvelope(nestedPort.child, narrowedGrant, parentMode);
   }

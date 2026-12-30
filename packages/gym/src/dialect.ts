@@ -1,4 +1,4 @@
-import { on, program, reduce, spec } from "@seatd/program/program";
+import { program, reduce, spec } from "@seatd/program/program";
 import type {
   CaptureClass,
   CaptureSpec,
@@ -29,11 +29,17 @@ function prepare(name: string, config: PrepareConfig): PreparePlan {
     initial: { source: config.source, split: config.split, seed: config.seed, manifest: "" },
     reducers: [reduce({ id: "recordManifest", when: "audited" }, { manifest: "manifest" })],
     rules: [
-      on({ id: "prepareStart", when: "program.started" }, ({ request }) =>
-        request("prepare", { source: "source", split: "split", seed: "seed" }),
-      ),
-      on({ id: "prepareAudited", when: "audited" }, ({ stop }) => stop("success")),
-      on({ id: "fail.rejected", when: "rejected" }, ({ stop }) => stop("failure")),
+      {
+        id: "prepareStart",
+        when: "program.started",
+        intent: {
+          kind: "request",
+          action: "prepare",
+          reads: { source: "source", split: "split", seed: "seed" },
+        },
+      },
+      { id: "prepareAudited", when: "audited", intent: { kind: "stop", disposition: "success" } },
+      { id: "fail.rejected", when: "rejected", intent: { kind: "stop", disposition: "failure" } },
     ],
   });
   const contract = spec({
@@ -72,19 +78,31 @@ function generated(name: string, config: PrepareConfig, generator: string): Prep
       reduce({ id: "pinAudit", when: "audited" }, { manifest: "manifest" }),
     ],
     rules: [
-      on({ id: "resolve", when: "program.started" }, ({ request }) =>
-        request("generate", { source: "source", split: "split", seed: "seed", generator: "generator" }),
-      ),
-      on({ id: "audit", when: "sealed" }, ({ request }) =>
-        request("audit", { digest: "digest", split: "split" }),
-      ),
-      on({ id: "publish", when: "audited" }, ({ request }) =>
-        request("publish", { digest: "digest", manifest: "manifest" }),
-      ),
-      on({ id: "complete", when: "published" }, ({ stop }) => stop("success")),
-      ...["invalid", "rejected", "unpublished"].map((when) =>
-        on({ id: `fail.${when}`, when }, ({ stop }) => stop("failure")),
-      ),
+      {
+        id: "resolve",
+        when: "program.started",
+        intent: {
+          kind: "request",
+          action: "generate",
+          reads: { source: "source", split: "split", seed: "seed", generator: "generator" },
+        },
+      },
+      {
+        id: "audit",
+        when: "sealed",
+        intent: { kind: "request", action: "audit", reads: { digest: "digest", split: "split" } },
+      },
+      {
+        id: "publish",
+        when: "audited",
+        intent: { kind: "request", action: "publish", reads: { digest: "digest", manifest: "manifest" } },
+      },
+      { id: "complete", when: "published", intent: { kind: "stop", disposition: "success" } },
+      ...(["invalid", "rejected", "unpublished"] as const).map((when) => ({
+        id: `fail.${when}`,
+        when,
+        intent: { kind: "stop" as const, disposition: "failure" as const },
+      })),
     ],
   });
   const contract = spec({

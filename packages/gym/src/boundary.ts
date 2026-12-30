@@ -1,24 +1,44 @@
-import { qualifyExpr } from "@seatd/program/fragments";
-import type { CleanupIntent, Controller, ControllerIntent, Expr } from "@seatd/program/program";
+import type { CleanupIntent, Controller, ControllerIntent, Expr, Reducer } from "@seatd/program/program";
 
 interface BoundaryContext {
   readonly proofEvent: string;
   readonly sealedFields: ReadonlySet<string>;
-  readonly sealedActions: ReadonlySet<string>;
+  readonly sealedActions: readonly string[];
   readonly ruleId: string;
   readonly when: string;
+}
+
+function checkExprNodeSealed(node: unknown, sealedFields: ReadonlySet<string>, label: string): void {
+  if (typeof node !== "object" || node === null) {
+    return;
+  }
+  if (Array.isArray(node)) {
+    for (const subNode of node) {
+      checkExprNodeSealed(subNode, sealedFields, label);
+    }
+    return;
+  }
+  if (
+    "op" in node &&
+    (node.op === "state" || node.op === "event") &&
+    "path" in node &&
+    Array.isArray(node.path)
+  ) {
+    const [root] = node.path;
+    if (typeof root === "string" && sealedFields.has(root)) {
+      throw new Error(`${label} cannot read sealed field: ${root}`);
+    }
+  }
+  for (const child of Object.values(node)) {
+    checkExprNodeSealed(child, sealedFields, label);
+  }
 }
 
 function checkExprSealed(expression: Expr | undefined, ctx: BoundaryContext): void {
   if (expression === undefined) {
     return;
   }
-  qualifyExpr(expression, (root) => {
-    if (ctx.sealedFields.has(root)) {
-      throw new Error(`Participant rule ${ctx.ruleId} cannot read sealed field: ${root}`);
-    }
-    return root;
-  });
+  checkExprNodeSealed(expression, ctx.sealedFields, `Participant rule ${ctx.ruleId}`);
 }
 
 function checkReadMap(
@@ -38,7 +58,7 @@ function checkReadMap(
 
 function checkCleanups(cleanups: readonly CleanupIntent[] | undefined, ctx: BoundaryContext): void {
   for (const cleanup of cleanups ?? []) {
-    if (ctx.sealedActions.has(cleanup.action)) {
+    if (findSealedActionCollision([cleanup.action], ctx.sealedActions) !== undefined) {
       throw new Error(`Participant rule ${ctx.ruleId} cannot invoke sealed action: ${cleanup.action}`);
     }
     checkReadMap(cleanup.reads, cleanup.payload, ctx);
@@ -103,7 +123,7 @@ function checkActionIntentBoundary(
     if (intent.reply) {
       checkIntentBoundary(intent.reply.wake, ctx);
     }
-    if (ctx.sealedActions.has(intent.action)) {
+    if (findSealedActionCollision([intent.action], ctx.sealedActions) !== undefined) {
       throw new Error(`Participant rule ${ctx.ruleId} cannot invoke sealed action: ${intent.action}`);
     }
     checkReadMap(intent.reads, intent.payload, ctx);
@@ -124,15 +144,52 @@ function assertParticipantBoundary(
   },
 ): void {
   const sealedFields = new Set(options.sealedFields);
-  const sealedActions = new Set(options.sealedActions);
   for (const rule of rules) {
     checkIntentBoundary(rule.intent, {
       proofEvent: options.proofEvent,
       sealedFields,
-      sealedActions,
+      sealedActions: options.sealedActions,
       ruleId: rule.id,
       when: rule.when,
     });
+  }
+}
+
+function checkSingleParticipantReducer(
+  reducer: Reducer,
+  options: { readonly sealed: ReadonlySet<string>; readonly reserved: ReadonlySet<string> },
+): void {
+  const label = `Participant reducer ${reducer.id}`;
+  const writtenKeys = [...Object.keys(reducer.patch), ...Object.keys(reducer.compute ?? {})];
+  for (const targetKey of writtenKeys) {
+    if (options.reserved.has(targetKey)) {
+      throw new Error(`${label} cannot overwrite harness fence field: ${targetKey}`);
+    }
+    if (options.sealed.has(targetKey)) {
+      throw new Error(`${label} cannot write sealed field: ${targetKey}`);
+    }
+  }
+  for (const sourceKey of Object.values(reducer.patch)) {
+    if (options.sealed.has(sourceKey)) {
+      throw new Error(`${label} cannot read sealed field: ${sourceKey}`);
+    }
+  }
+  for (const computeExpr of Object.values(reducer.compute ?? {})) {
+    checkExprNodeSealed(computeExpr, options.sealed, label);
+  }
+}
+
+function assertParticipantReducersBoundary(
+  reducers: readonly Reducer[],
+  options: {
+    readonly sealedFields: readonly string[];
+    readonly reservedStateKeys: readonly string[];
+  },
+): void {
+  const sealed = new Set(options.sealedFields);
+  const reserved = new Set(options.reservedStateKeys);
+  for (const reducer of reducers) {
+    checkSingleParticipantReducer(reducer, { sealed, reserved });
   }
 }
 
@@ -156,4 +213,4 @@ function findSealedActionCollision(
   return actions.find((action) => sealed.has(action) || sealed.has(bareAction(action)));
 }
 
-export { assertParticipantBoundary, findSealedActionCollision };
+export { assertParticipantBoundary, assertParticipantReducersBoundary, findSealedActionCollision };

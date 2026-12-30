@@ -56,22 +56,9 @@ function slotsFor(name: string, trialList: readonly Trial[], maxSteps: number, r
   });
 }
 
-function validateWorldRole(world: WorldRole): EndpointCapability {
-  if (!isPresent(world.id)) {
-    throw new Error("World role requires a non-empty id");
-  }
-  if (world.mode !== "exclusive") {
-    throw new Error(`World ${world.id} must use exclusive binding mode for reset proof`);
-  }
-  const resetAction = world.resetAction ?? "reset";
-  if (!world.endpoint.actions.includes(resetAction)) {
-    throw new Error(`World ${world.id} must declare reset action "${resetAction}" in endpoint.actions`);
-  }
-  if (!isPositive(world.endpoint.cleanupMs)) {
-    throw new Error(`World ${world.id} must declare positive cleanupMs`);
-  }
-  if (world.cleanupAction !== undefined && !world.endpoint.actions.includes(world.cleanupAction)) {
-    throw new Error(`World ${world.id} cleanup action "${world.cleanupAction}" is not in endpoint.actions`);
+function validateWorldConfinement(world: WorldRole): void {
+  if (world.mode === "partitioned" && world.endpoint.template.workspace !== "isolated") {
+    throw new Error(`Partitioned world ${world.id} requires workspace "isolated"`);
   }
   const { confinement } = world.endpoint;
   if (
@@ -81,7 +68,34 @@ function validateWorldRole(world: WorldRole): EndpointCapability {
   ) {
     throw new Error(`World ${world.id} isolate confinement requires profile and hasBrokerFd: true`);
   }
-  return { id: world.id, kind: world.kind, mode: "exclusive", endpoint: world.endpoint };
+}
+
+function validateWorldRole(world: WorldRole): EndpointCapability {
+  if (!isPresent(world.id)) {
+    throw new Error("World role requires a non-empty id");
+  }
+  if (world.mode !== "exclusive" && world.mode !== "partitioned") {
+    throw new Error(`World ${world.id} must use exclusive or partitioned binding mode`);
+  }
+  validateWorldConfinement(world);
+  const resetAction = world.resetAction ?? "reset";
+  const episodeAction = world.episodeAction ?? "episode";
+  const { actions, cleanupMs } = world.endpoint;
+  if (!(actions.includes(resetAction) || actions.includes(episodeAction))) {
+    throw new Error(
+      `World ${world.id} must declare reset action "${resetAction}" or episode action "${episodeAction}" in endpoint.actions`,
+    );
+  }
+  if (world.stepAction !== undefined && !actions.includes(world.stepAction)) {
+    throw new Error(`World ${world.id} step action "${world.stepAction}" is not in endpoint.actions`);
+  }
+  if (!isPositive(cleanupMs)) {
+    throw new Error(`World ${world.id} must declare positive cleanupMs`);
+  }
+  if (world.cleanupAction !== undefined && !actions.includes(world.cleanupAction)) {
+    throw new Error(`World ${world.id} cleanup action "${world.cleanupAction}" is not in endpoint.actions`);
+  }
+  return { id: world.id, kind: world.kind, mode: world.mode, endpoint: world.endpoint };
 }
 
 function validateExaminerRole(examiner: ExaminerRole): readonly Route[] {

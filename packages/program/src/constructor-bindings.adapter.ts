@@ -76,6 +76,9 @@ function captures(node: ts.Identifier, scope: ConstructorScope): readonly ts.Exp
   if (ts.isVariableDeclaration(declaration)) {
     return [initializer(declaration, node)];
   }
+  if (ts.isExportAssignment(declaration)) {
+    return [declaration.expression];
+  }
   return fail(node);
 }
 

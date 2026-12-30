@@ -1,10 +1,9 @@
 import { routeAction } from "@seatd/program/authority";
 import type { Controller } from "@seatd/program/reactions";
 import { positive } from "@seatd/program/schema";
-import { validateFindings } from "./assessment.policy.ts";
+import { clearRetry, isReadyToDispatch, validateAndPlanRetry } from "./action-retry.policy.ts";
 import { expireChoice, resolveChoice } from "./choice.policy.ts";
 import { budgeted, resumeBudget } from "./cluster-budget.policy.ts";
-import { verifyOutcome } from "./contract-evidence.policy.ts";
 import { revisedFrontier } from "./evidence.policy.ts";
 import { beginCleanup, drainFinalizers, finishCleanup, released } from "./finalizer.policy.ts";
 import { advanceFinalizer } from "./finalizer-claim.policy.ts";
@@ -160,24 +159,21 @@ function advanceCore(admission: Admission, before: Cut, step: StepOptions): Cut 
   if (input.kind === "reduce" && ["pending", "answered"].includes(before.phase)) {
     return reduce(admission, before, { seq, at });
   }
-  if (
-    input.kind === "dispatch" &&
-    before.phase === "committed" &&
-    at < before.deadline &&
-    JSON.stringify(input.binding) === JSON.stringify(admission.binding)
-  ) {
+  if (input.kind === "dispatch" && isReadyToDispatch(admission, before, { binding: input.binding, at })) {
     return dispatch(admission, before, seq);
   }
   if (input.kind === "receipt" && before.phase === "sent") {
-    verifyOutcome(admission, before, input.receipt);
-    validateFindings(admission, before, input.receipt);
-    return acknowledge(answer(before, input.receipt, { seq, at }));
+    const retryIssue = validateAndPlanRetry(admission, before, { receipt: input.receipt, seq, at });
+    if (retryIssue !== undefined) {
+      return issue(admission, before, retryIssue);
+    }
+    return acknowledge(answer(clearRetry(before), input.receipt, { seq, at }));
   }
   if (input.kind === "unknown" && before.phase === "sent") {
-    return acknowledge({ ...before, phase: "answered", cause: seq, event: "check.unknown" });
+    return acknowledge({ ...clearRetry(before), phase: "answered", cause: seq, event: "check.unknown" });
   }
   if (input.kind === "expire" && before.phase === "committed" && at >= before.deadline) {
-    return acknowledge({ ...before, phase: "answered", cause: seq, event: "check.expired" });
+    return acknowledge({ ...clearRetry(before), phase: "answered", cause: seq, event: "check.expired" });
   }
   throw new Error(`Cannot ${input.kind} at ${before.phase} for ${admission.binding.realm.run}`);
 }

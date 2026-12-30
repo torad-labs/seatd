@@ -6,58 +6,21 @@ import type { Command } from "../composition/program-router.ts";
 import { programAddress } from "../run/daemon-address.adapter.ts";
 import { author } from "./author.adapter.ts";
 import { credential } from "./authority.adapter.ts";
+import {
+  BLOCKING_CLI_ACTIONS,
+  USAGE as CLIENT_USAGE,
+  forbidExtraFlags,
+  parseClientFlags,
+  type Route,
+  flag as readFlag,
+} from "./client-flags.policy.ts";
 import { runRemoteCommand } from "./client-remote.adapter.ts";
 import { programClient, TAP_ARITY } from "./program.adapter.ts";
 import { announceRun, sendProgram } from "./program-send.adapter.ts";
 
 const CLIENT_DEADLINE = 180_000;
-
-const USAGE =
-  "seatd build FILE [--objective FILE] [-o PLAN] [--modules FILE] [--map PATH] | check PROGRAM [--objective FILE] | test PROGRAM FIXTURE | replay PLAN TRACE | run PROGRAM [SUBJECT] [--objective FILE] [--id ID] [--root DIR] [--take] | batch PLAN WORK [--objective FILE] --id ID [--root DIR] [--take] | take ID [--root DIR] | awake ID TOKEN PAYLOAD [--awakeable-id ID] [--root DIR] | keyed ID SCOPE KEY EVENT PAYLOAD [--event-id ID] [--root DIR] | reset-workspace ABSOLUTE_PATH | list | show ID [--slot SLOT] | cancel ID | receipt ID RECEIPT | reconcile ID [RECEIPT] | answer ID RECEIPT | recover ID [RECEIPT] | observe ID FACT [--slot SLOT] | replay ID [--slot SLOT] | withdraw ID SLOT | abandon ID SLOT RUN | cursors ID [--slot SLOT] | project ID FILE [--slot SLOT] | inventory | archive ID | attach ID PORT TRIGGER REVISION PLAN | links ID | trigger ID PORT TRIGGER 1 | prepare ID PORT TRIGGER 1 | ready ID PORT TRIGGER 1 --role ROLE | barrier ID PORT TRIGGER 1 | activate ID PORT TRIGGER 2 --role ROLE | trigger ID PORT TRIGGER 2 --role ROLE | [--root DIR] subscribe ID PROFILE [--slot SLOT] / annotate ID RECORD [--slot SLOT] / revoke ID SUBSCRIBER REVISION [--slot SLOT] / deltas ID SUBSCRIBER REVISION AFTER LIMIT [--slot SLOT] [--role ROLE] / ack ID SUBSCRIBER REVISION THROUGH [--slot SLOT] [--role ROLE] / menu ID [--slot SLOT] [--role ROLE] / select ID SELECTION [--slot SLOT] [--role ROLE] [--served-checkpoint CHECKPOINT] / decisions ID [--slot SLOT] | --program-root DIR init / drain-copy SOURCE / run PLAN SUBJECT --spec FILE --id ID / show ID / receipt ID RECEIPT / reconcile ID [RECEIPT] / answer ID RECEIPT / recover ID [RECEIPT] / observe ID FACT / inventory / archive ID";
-
-interface Route {
-  slotId: string | undefined;
-  role: string | undefined;
-  path: string | undefined;
-  programRoot: string | undefined;
-  spec: string | undefined;
-  id: string | undefined;
-  output: string | undefined;
-  /** `--take`: stop the tools a failed cleanup left on what this needs, and take it. */
-  onHeld: "take" | undefined;
-}
-
-interface ExtraFlags {
-  servedCheckpoint: string | undefined;
-  eventId: string | undefined;
-  awakeableId: string | undefined;
-}
-
-function flag(args: string[], key: string): string | undefined {
-  const matches = (word: string): boolean => word === key || word.startsWith(`${key}=`);
-  const index = args.findIndex(matches);
-  const option = args[index];
-  if (option === undefined) {
-    return undefined;
-  }
-  args.splice(index, 1);
-  let value: string | undefined = option.slice(key.length + 1);
-  if (option === key) {
-    [value] = args.splice(index, 1);
-  }
-  if (value === undefined || value.length === 0 || value.startsWith("--") || args.some(matches)) {
-    throw new Error(`expected one value for ${key}`);
-  }
-  return value;
-}
-
-function takeFlag(args: string[]): "take" | undefined {
-  const index = args.indexOf("--take");
-  if (index >= 0) {
-    args.splice(index, 1);
-    return "take";
-  }
-}
+const flag: typeof readFlag = readFlag;
+const USAGE: typeof CLIENT_USAGE = CLIENT_USAGE;
 
 async function rootOf(path: string | undefined): Promise<string> {
   const root = await resolveRuntimeRoot({ rootFlag: path, env: Bun.env });
@@ -67,9 +30,18 @@ async function rootOf(path: string | undefined): Promise<string> {
   return root.value;
 }
 
-async function programsAt(path: string | undefined, role?: string): Promise<ProgramClient> {
+async function programsAt(
+  path: string | undefined,
+  role?: string,
+  options?: { readonly timeoutMs?: number; readonly action?: string },
+): Promise<ProgramClient> {
   const root = await rootOf(path);
-  return connectPrograms(programAddress(root), await credential(root, role), { timeoutMs: CLIENT_DEADLINE });
+  let defaultTimeout = CLIENT_DEADLINE;
+  if (options?.action !== undefined && BLOCKING_CLI_ACTIONS.has(options.action)) {
+    defaultTimeout = 0;
+  }
+  const timeoutMs = options?.timeoutMs ?? defaultTimeout;
+  return connectPrograms(programAddress(root), await credential(root, role), { timeoutMs });
 }
 
 function served(words: string[]): boolean {
@@ -115,7 +87,10 @@ async function sendCommand(
   ) {
     throw new Error("Use run [--id ID] -- COMMAND [ARG ...]");
   }
-  const programs = await programsAt(path);
+  const programs = await programsAt(path, undefined, {
+    ...(options.timeoutMs !== undefined && { timeoutMs: options.timeoutMs }),
+    action: "run",
+  });
   const runId = id ?? crypto.randomUUID();
   await announceRun(runId, path);
   return programs.run({ id: runId, argv: command, cwd: process.cwd() });
@@ -133,25 +108,6 @@ function needsProgram(words: string[], options: Route): boolean {
     served(words) ||
     ["check", "test", "replay"].includes(action)
   );
-}
-
-function launchObjective(args: string[]): string | undefined {
-  const legacy = flag(args, "--spec");
-  const independent = flag(args, "--objective");
-  if (legacy !== undefined && independent !== undefined) {
-    throw new Error("Supply only one launch objective");
-  }
-  return independent ?? legacy;
-}
-
-function forbidExtraFlags(extras: ExtraFlags): void {
-  if (
-    extras.servedCheckpoint !== undefined ||
-    extras.eventId !== undefined ||
-    extras.awakeableId !== undefined
-  ) {
-    throw new Error(USAGE);
-  }
 }
 
 async function routeProgram(words: string[], options: Route): Promise<unknown> {
@@ -173,41 +129,17 @@ async function routeProgram(words: string[], options: Route): Promise<unknown> {
       id,
       output,
       send: async (command: Command) =>
-        sendProgram(await programsAt(path), path, {
-          ...command,
-          ...(slotId !== undefined && { slotId }),
-          ...(onHeld && { onHeld }),
-        }),
+        sendProgram(
+          await programsAt(path, undefined, {
+            ...(options.timeoutMs !== undefined && { timeoutMs: options.timeoutMs }),
+            action: command.action,
+          }),
+          path,
+          { ...command, ...(slotId !== undefined && { slotId }), ...(onHeld && { onHeld }) },
+        ),
     });
   }
   return await programClient(words, { root, spec, id, output });
-}
-
-function parseClientFlags(args: string[]): {
-  readonly route: Route;
-  readonly extras: ExtraFlags;
-  readonly build: { modules: string | undefined; map: string | undefined };
-} {
-  const route: Route = {
-    path: flag(args, "--root"),
-    role: flag(args, "--role"),
-    id: flag(args, "--id"),
-    output: flag(args, "-o"),
-    programRoot: flag(args, "--program-root"),
-    spec: launchObjective(args),
-    slotId: flag(args, "--slot"),
-    onHeld: takeFlag(args),
-  };
-  const extras: ExtraFlags = {
-    servedCheckpoint: flag(args, "--served-checkpoint"),
-    eventId: flag(args, "--event-id"),
-    awakeableId: flag(args, "--awakeable-id"),
-  };
-  const build = {
-    modules: flag(args, "--modules"),
-    map: flag(args, "--map"),
-  };
-  return { route, extras, build };
 }
 
 async function dispatchParsedClient(
@@ -236,7 +168,11 @@ async function dispatchParsedClient(
     if (file === undefined || words.length !== 2 || route.role !== undefined || route.slotId !== undefined) {
       throw new Error(USAGE);
     }
-    return await sendProgram(await programsAt(route.path), route.path, { action, id: file, onHeld: "take" });
+    const takeClient = await programsAt(route.path, undefined, {
+      ...(route.timeoutMs !== undefined && { timeoutMs: route.timeoutMs }),
+      action: "take",
+    });
+    return await sendProgram(takeClient, route.path, { action, id: file, onHeld: "take" });
   }
   if (route.slotId !== undefined) {
     selectSlot(words, route.spec);
@@ -253,7 +189,11 @@ async function dispatchParsedClient(
     slotId: route.slotId,
     ...extras,
     usage: USAGE,
-    programsAt,
+    programsAt: (targetPath: string | undefined, targetRole?: string) =>
+      programsAt(targetPath, targetRole, {
+        ...(route.timeoutMs !== undefined && { timeoutMs: route.timeoutMs }),
+        ...(words[0] !== undefined && { action: words[0] }),
+      }),
   });
 }
 

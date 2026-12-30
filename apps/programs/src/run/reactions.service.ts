@@ -45,11 +45,44 @@ function accept(
   }
 }
 
+async function awaitRetryBackoff(
+  cut: Cut,
+  now: () => number,
+  waitUntil: ((timestampMs: number) => Promise<void>) | undefined,
+): Promise<{ readonly isReady: boolean; readonly at: number }> {
+  const initialAt = now();
+  if (
+    cut.phase !== "committed" ||
+    cut.retry === undefined ||
+    initialAt >= cut.retry.notBefore ||
+    initialAt >= cut.deadline
+  ) {
+    return { isReady: true, at: initialAt };
+  }
+  if (!waitUntil) {
+    return { isReady: false, at: initialAt };
+  }
+  const targetMs = Math.min(cut.retry.notBefore, cut.deadline);
+  await waitUntil(targetMs);
+  const afterWait = now();
+  return { isReady: afterWait >= cut.retry.notBefore || afterWait >= cut.deadline, at: afterWait };
+}
+
 /** A transport error leaves a durable claim. Even a crash just before send requires reconciliation. */
 async function progress(
   journal: Journal,
   run: string,
-  { checker, now, evidence = journal }: { checker: Checker; now(): number; evidence?: Journal },
+  {
+    checker,
+    now,
+    evidence = journal,
+    waitUntil,
+  }: {
+    checker: Checker;
+    now(): number;
+    evidence?: Journal;
+    waitUntil?(timestampMs: number): Promise<void>;
+  },
 ): Promise<void> {
   const { revision, cut } = journal.read(run);
   if (cut.phase === "closed") {
@@ -67,14 +100,17 @@ async function progress(
   if (!request) {
     throw new Error(`Missing outbox for ${run}`);
   }
-  const at = now();
+  const backoff = await awaitRetryBackoff(cut, now, waitUntil);
+  if (!backoff.isReady) {
+    return;
+  }
+  const { at } = backoff;
   if (at >= cut.deadline) {
+    let expiredKind: "expire" | "unknown" = "unknown";
     if (cut.phase === "committed") {
-      journal.commit(run, revision, { input: { kind: "expire" }, at });
-      return;
+      expiredKind = "expire";
     }
-
-    journal.commit(run, revision, { input: { kind: "unknown" }, at });
+    journal.commit(run, revision, { input: { kind: expiredKind }, at });
     return;
   }
   if (request.attachment) {

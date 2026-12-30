@@ -3,6 +3,7 @@ import { COMPILED_MODULE_ROOT, isMulticallBinary } from "@seatd/protocol/compile
 import type { AdapterCatalog, PayloadSchema } from "@seatd/protocol/pipe-interfaces.types";
 import { Broker } from "../adapters/sqlite/broker.sqlite.ts";
 import { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
+import { compileTsSourceCandidate } from "../control/author.adapter.ts";
 import type { Delivery } from "./confined-grant.policy.ts";
 import { bareActionName } from "./endpoint-evidence.policy.ts";
 import { prepareGuest } from "./guest.adapter.ts";
@@ -13,6 +14,7 @@ const NAME = "seatd:confined";
 const RECEIVER = "--confined-receiver";
 const ADAPTER = "--confined-adapter";
 const VM = "--confined-vm";
+const BUILD_SOURCE = "--build-source";
 const READY = "wasm-v1";
 
 function self(): string[] {
@@ -206,6 +208,18 @@ async function receive(root: string, key: string): Promise<void> {
   }
 }
 
+async function runConfinedBuildSource(target: string, cwd?: string): Promise<void> {
+  let stdinText: string | undefined;
+  if (target === "-") {
+    stdinText = await new Response(Bun.stdin.stream()).text();
+  }
+  const built = await compileTsSourceCandidate(target, {
+    ...(cwd !== undefined && { cwd }),
+    ...(stdinText !== undefined && { stdinText }),
+  });
+  await Bun.stdout.write(JSON.stringify(built));
+}
+
 function confined(args: readonly string[]): Promise<void> | undefined {
   const [mode, root, key] = args;
   if (mode === VM) {
@@ -214,9 +228,12 @@ function confined(args: readonly string[]): Promise<void> | undefined {
   if (mode === ADAPTER) {
     return adapter();
   }
+  if (mode === BUILD_SOURCE && root !== undefined) {
+    return runConfinedBuildSource(root, key);
+  }
   if (mode === RECEIVER && root !== undefined && key !== undefined) {
     return receive(root, key);
   }
 }
 
-export { confined, launchTemplate };
+export { BUILD_SOURCE, confined, launchTemplate, self as workflowsSelfArgv };

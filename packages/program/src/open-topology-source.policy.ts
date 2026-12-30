@@ -125,10 +125,29 @@ function mergedOpenEffects(
   return merged;
 }
 
+function mergedOpenSpecs(
+  sourceSpecs: Source["specs"],
+  sealedSpecs: readonly NonNullable<Source["specs"]>[number][],
+): Source["specs"] {
+  if (sealedSpecs.length === 0) {
+    return sourceSpecs;
+  }
+  if (sourceSpecs === undefined) {
+    return sealedSpecs;
+  }
+  if (sourceSpecs.length === 0) {
+    return sourceSpecs;
+  }
+  const existing = new Set(sourceSpecs.map((entry) => entry.name));
+  const inherited = sealedSpecs.filter((entry) => !existing.has(entry.name));
+  return [...inherited, ...sourceSpecs];
+}
+
 function hydrateOpenTopologySource(source: Source, grant: ExtensionPort): Source {
   const usedActions = referencedRuleActions(source);
   const activeCaps = effectiveCapsOf(source, grant, usedActions);
   const sealedSpecs = (grant.child.specs ?? []).filter((entry) => entry.isSealed === true);
+  const specs = mergedOpenSpecs(source.specs, sealedSpecs);
   const extension = inheritedExtension(source, grant, { usedActions, activeCaps });
   const realmPolicy = source.realmPolicy ?? grant.realmPolicy ?? grant.child.realmPolicy;
   const limit = source.limit ?? grant.child.contract?.limit;
@@ -140,7 +159,7 @@ function hydrateOpenTopologySource(source: Source, grant: ExtensionPort): Source
     ...(activeCaps !== undefined && { caps: activeCaps }),
     ...(source.endpoint === undefined &&
       grant.child.endpoint !== undefined && { endpoint: grant.child.endpoint }),
-    ...(source.specs === undefined && sealedSpecs.length > 0 && { specs: sealedSpecs }),
+    ...(specs !== undefined && specs.length > 0 && { specs }),
     ...(source.policy === undefined && grant.child.policy !== undefined && { policy: grant.child.policy }),
     ...(source.routes === undefined && grant.child.routes !== undefined && { routes: grant.child.routes }),
     ...(extension !== undefined && { extension }),
@@ -155,4 +174,4 @@ function parseSourceCandidate(rawSource: unknown): Source {
   return JSON.parse(JSON.stringify(rawSource));
 }
 
-export { hydrateOpenTopologySource, parseSourceCandidate };
+export { hydrateOpenTopologySource, mergedOpenSpecs, parseSourceCandidate };

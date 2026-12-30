@@ -5,8 +5,11 @@ import type {
   ClusterWire,
   Controller,
   Endpoint,
+  Fields,
   Policy,
+  Reducer,
   Route,
+  Shape,
   Source,
   SpecMonitor,
   StreamCapability,
@@ -112,9 +115,11 @@ interface ParticipantRole {
 interface WorldRole {
   readonly id: string;
   readonly kind: "pipe-tool" | "terminal";
-  readonly mode: "exclusive";
+  readonly mode: "exclusive" | "partitioned";
   readonly endpoint: Endpoint;
   readonly resetAction?: string;
+  readonly episodeAction?: string;
+  readonly stepAction?: string;
   readonly cleanupAction?: string;
 }
 
@@ -202,13 +207,35 @@ interface TrialsPlan {
   readonly timeoutMs: number;
 }
 
+interface LessonSchemaConfig {
+  readonly input?: Shape;
+  readonly observation?: Shape;
+  readonly stepInput?: Shape;
+  readonly stepReads?: Readonly<Record<string, string>>;
+  readonly closed?: Shape;
+}
+
+interface LessonGradingConfig {
+  readonly action?: string;
+  readonly input: Shape;
+  readonly reads?: Readonly<Record<string, string>>;
+  readonly passOutcome: string;
+  readonly passShape?: Shape;
+  readonly failOutcome?: string;
+  readonly failShape?: Shape;
+}
+
 interface LessonConfig {
   readonly mode: "native" | "interactive" | "collect" | "evaluate";
   readonly environment: EnvironmentDescriptor;
   readonly trials: TrialsPlan;
+  readonly initial?: Fields;
+  readonly schema?: LessonSchemaConfig;
+  readonly grading?: LessonGradingConfig;
   readonly capture?: CaptureSpec;
   readonly labels?: readonly LabelRule[];
   readonly views?: readonly ViewSpec[];
+  readonly participantReducers?: readonly Reducer[];
   readonly participantRules?: readonly Controller[];
 }
 
@@ -232,7 +259,9 @@ export type {
   LabelMapping,
   LabelRule,
   LessonConfig,
+  LessonGradingConfig,
   LessonPlan,
+  LessonSchemaConfig,
   ParticipantRole,
   PrepareConfig,
   PreparePlan,

@@ -3,7 +3,7 @@ import type { Capability, ClusterSpec, MonitorStateSpec, SpecMonitor } from "./c
 import { agreement, declarations, dictionary, union } from "./declarations.policy.ts";
 import type { Expr, Fields } from "./expr.policy.ts";
 import { compareKey, type Shape } from "./field-schema.policy.ts";
-import type { Effect, Source } from "./program-data.types.ts";
+import type { ActionRetrySpec, Effect, Source } from "./program-data.types.ts";
 import type { Controller, ControllerIntent, Exit, Reducer } from "./program-intents.types.ts";
 
 interface Signature<T> {
@@ -143,12 +143,33 @@ function controller(sig: Signature<unknown>, intent: ControllerIntent): Authored
   };
 }
 
+function monitorState(state: MonitorDefinition["states"][string]): MonitorStateSpec {
+  const { on: transitions, ...rest } = state;
+  if (!transitions) {
+    return rest;
+  }
+  const rows: Record<string, NonNullable<MonitorStateSpec["on"]>[string]> = {};
+  for (const [event, target] of Object.entries(transitions)) {
+    if (typeof target === "function") {
+      throw new Error("Compile typed monitors with buildProgram");
+    }
+    rows[event] = target;
+  }
+  return { ...rest, on: rows };
+}
+
 function declareCapability(member: Capability | Binding, effects: Record<string, Effect>): Capability {
   if (!("declaration" in member)) {
     return member;
   }
   for (const [key, op] of Object.entries(member.operations)) {
-    effects[`${member.id}.${key}`] = { input: op.input, outcomes: op.outcomes, cap: member.id };
+    const retry: ActionRetrySpec | undefined = op.retry;
+    effects[`${member.id}.${key}`] = {
+      input: op.input,
+      outcomes: op.outcomes,
+      cap: member.id,
+      ...(retry !== undefined && { retry }),
+    };
   }
   return member.declaration;
 }
@@ -268,4 +289,4 @@ function assemble(def: Definition): Source {
 }
 
 export type { AuthoredRule, Context, Definition, MonitorDefinition, Signature, Unit };
-export { assemble, attach, awakeable, choose, controller, emit, movePort, stop };
+export { assemble, attach, awakeable, choose, controller, emit, monitorState, movePort, stop };

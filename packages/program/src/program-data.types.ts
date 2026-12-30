@@ -17,11 +17,20 @@ import type { Fields } from "./expr.policy.ts";
 import type { SchemaRegistry, Shape } from "./field-schema.policy.ts";
 import type { Controller, Reducer } from "./program-intents.types.ts";
 
+interface ActionRetrySpec {
+  readonly maxAttempts: number;
+  readonly backoffMs: number;
+  readonly multiplier?: number;
+  readonly maxBackoffMs?: number;
+  readonly retryOutcomes?: readonly string[];
+}
+
 interface Effect {
   readonly caller?: true;
   readonly input: Shape;
   readonly outcomes: Readonly<Record<string, Shape>>;
   readonly cap?: string;
+  readonly retry?: ActionRetrySpec;
 }
 
 interface Completion {
@@ -65,6 +74,7 @@ interface Criterion {
 interface ExtensionPort {
   readonly isOpenTopology?: true;
   readonly realmPolicy?: RealmPolicy;
+  readonly deniedPaths?: readonly string[];
   readonly id: string;
   readonly child: CheckObjective;
   readonly actions: readonly string[];
@@ -246,6 +256,7 @@ export type {
   StopIntent,
 } from "./program-intents.types.ts";
 export type {
+  ActionRetrySpec,
   CheckObjective,
   Contract,
   Criterion,

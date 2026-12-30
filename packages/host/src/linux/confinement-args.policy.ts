@@ -42,8 +42,28 @@ function appendReadOnlyBind(args: string[], path: string, targets: readonly stri
   }
 }
 
-function appendSystemMounts(args: string[], denied: readonly string[]): void {
-  const targets = deniedTargets(denied);
+function appendExtraReadOnlyMounts(
+  args: string[],
+  extraPaths: readonly string[],
+  targets: readonly string[],
+): void {
+  const mounted = new Set<string>();
+  for (const extraPath of extraPaths) {
+    if (extraPath.startsWith("/") && existsSync(extraPath)) {
+      const realExtra = realpathSync(extraPath);
+      if (!(isUnderSystemTree(realExtra) || mounted.has(realExtra))) {
+        mounted.add(realExtra);
+        appendReadOnlyBind(args, realExtra, targets);
+      }
+      if (extraPath !== realExtra && !(isUnderSystemTree(extraPath) || mounted.has(extraPath))) {
+        mounted.add(extraPath);
+        appendReadOnlyBind(args, extraPath, targets);
+      }
+    }
+  }
+}
+
+function appendSystemMounts(args: string[], targets: readonly string[]): void {
   for (const mountPath of SYSTEM_RO_BINDS) {
     if (existsSync(mountPath)) {
       const stat = lstatSync(mountPath);
@@ -91,9 +111,11 @@ function buildBwrapArgs(
     readonly env: Readonly<Record<string, string>>;
   },
 ): string[] {
+  const targets = deniedTargets(options.denied);
   const args: string[] = ["--unshare-all", "--die-with-parent", "--new-session", "--tmpfs", "/"];
-  appendSystemMounts(args, options.denied);
+  appendSystemMounts(args, targets);
   args.push("--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp");
+  appendExtraReadOnlyMounts(args, spec.readOnlyPaths ?? [], targets);
   args.push("--bind", options.workspace, options.workspace);
   const [program = "", ...programArgs] = spec.argv;
   const executable = resolvedProgram(program, options.env.PATH);

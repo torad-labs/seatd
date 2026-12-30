@@ -4,12 +4,22 @@ import {
   encodeProgramMessage as messageFrames,
 } from "@seatd/client/program-frames";
 import { capturePeer } from "@seatd/host/control-peer";
+import { isJsonObjectValue } from "@seatd/protocol/field-readers";
 import type { JsonValue } from "@seatd/protocol/json-value.types";
 import { AUTH_DEADLINE_MS, MAX_UNAUTHENTICATED_CONNECTIONS } from "@seatd/protocol/limits";
 import { controlInspector } from "../composition/platform.ts";
 import { type OwnerMatch, requireWorkflowPeer } from "./authority.adapter.ts";
 
 const CLIENT_DEADLINE = 180_000;
+const LONG_RUNNING_ACTIONS = new Set(["run", "batch", "reconcile", "recover", "take", "cancel", "trigger"]);
+
+function isLongRunningRequest(request: JsonValue): boolean {
+  return (
+    isJsonObjectValue(request) &&
+    typeof request.action === "string" &&
+    LONG_RUNNING_ACTIONS.has(request.action)
+  );
+}
 type Respond = (
   request: JsonValue,
   authenticated: () => AbortSignal,
@@ -67,7 +77,7 @@ async function replyTo(
       options.request,
       () => {
         clearTimeout(peer.deadline);
-        if (!peer.closed.signal.aborted) {
+        if (!(peer.closed.signal.aborted || isLongRunningRequest(options.request))) {
           peer.deadline = setTimeout(() => socket.terminate(), CLIENT_DEADLINE);
         }
         return peer.closed.signal;

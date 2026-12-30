@@ -3,6 +3,7 @@ import type { ReactionStore } from "../adapters/sqlite/reactions.sqlite.ts";
 import { fenceSupersededEpoch } from "../run/cluster-lifecycle.service.ts";
 import { capBinding, deterministicUuidV4 } from "../run/cluster-order.policy.ts";
 import { endpointChecker, openEndpoint, retireEndpoint, type Spec } from "../run/endpoint.adapter.ts";
+import { sleepUntilOrAbort } from "../run/endpoint-wait.adapter.ts";
 import { drainFinalizerStack } from "../run/finalizer-drain.service.ts";
 import { isolateChecker, revokeIsolateScope } from "../run/isolate-endpoint.adapter.ts";
 import { assertEnvironmentAvailable } from "../run/lease-reset.adapter.ts";
@@ -153,6 +154,8 @@ async function advanceSingle(
     checker,
     now: Date.now,
     evidence: guardedJournal(ctx.journal, ctx.host.signal ?? signal),
+    waitUntil: (targetMs: number): Promise<void> =>
+      sleepUntilOrAbort(Math.min(targetMs, cut.deadline), signal),
   });
   return advanceSingle(ctx, spec, live, signal);
 }

@@ -112,4 +112,30 @@ function checkStdio(objective: CheckObjective): void {
   }
 }
 
-export { checkStdio, pinStdio, stdioFor };
+function withServiceStdio(provider: Endpoint | undefined, operations: Operations): Endpoint | undefined {
+  const { stdio } = stdioFor(operations, provider?.template.io === "stdio");
+  if (provider && stdio) {
+    if (provider.stdio) {
+      throw new Error("Specify stdio mappings on either the service or endpoint");
+    }
+    return { ...provider, stdio };
+  }
+  return provider;
+}
+
+function defaultCatalogFor(
+  io: "stdio" | "jsonl" | "pty" | "agent" | undefined,
+  customAdapter: string | undefined,
+  resolvedAdapter: string,
+): Endpoint["catalog"] {
+  const resolvedIo = io ?? "stdio";
+  if (customAdapter === undefined && resolvedIo === "agent") {
+    return { adapter: "agent-turn:acp", revision: "3" };
+  }
+  if (customAdapter === undefined && (resolvedIo === "stdio" || resolvedIo === "jsonl")) {
+    return { adapter: `seatd:${resolvedIo}`, revision: "1" };
+  }
+  return { adapter: resolvedAdapter, revision: "1" };
+}
+
+export { checkStdio, defaultCatalogFor, pinStdio, stdioFor, withServiceStdio };
