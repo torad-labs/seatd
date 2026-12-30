@@ -56,6 +56,7 @@ A pipeline can transform the text. Seatd also tells you **which operation was cl
 | --- | --- |
 | React to typed results from executables and persistent services | [Write a program](wiki/Programming.md), [Program SDK](docs/program-sdk.md) and [managed workers & services](wiki/Managed-Lab.md) |
 | Run multi-role evaluations, interactive episodes and multi-stage training curricula | [Gym and evaluation](wiki/Gym-and-Evaluation.md), [Signals and credit](wiki/Signals-and-Credit.md) and [Extending Seatd](wiki/Extending-Seatd.md) |
+| Review Claude Desktop and AGY support | [Launch and controls](docs/pipe-drivers.md#desktop-operation-binding), [versioned catalog](docs/desktop-agy-contract/README.md) and [verified cases and limitations](docs/desktop-agy-contract/failures.md) |
 | Build custom domain libraries, new modality schemas or executable pipe adapters | [Developing on and extending Seatd](docs/development.md) and [Pipe adapter contracts](docs/pipe-drivers.md) |
 | Run several jobs against a limited resource or shared GPU/RPC pool | [Bound concurrency and withdraw one job](wiki/Concurrency.md) |
 | Coordinate a tree of programs | [Attach children and transfer a trigger](wiki/Delegation.md) |

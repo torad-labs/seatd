@@ -321,7 +321,7 @@ def continuation(args,path,api,stages,add,display):
         add('standard-five',item if isinstance(item,list) else [item])
         if quota(path/'five'):ready=False
     tags=[t for t,label in TITLES.items() if not done('standard-windows',label) or (t=='root' and not corrected)]
-    
+
     if ready and ('discovery' in tags or not done('standard-discovery','Ordinary parcel lookup')):
         from batch_lookup import bootstrap
         prior=next((r for r in current if r['stage']=='standard-windows' and r['name']==TITLES['discovery']),{})

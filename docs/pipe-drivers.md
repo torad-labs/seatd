@@ -408,40 +408,38 @@ dropped with an `unreadable` gap. See [the test executable](../apps/pipe/src/dri
 
 Claude Desktop is a supported seatd client. The [versioned Desktop and AGY catalog](desktop-agy-contract/README.md) includes the [request inventory](desktop-agy-contract/desktop.json), [mapping](desktop-agy-contract/operations.json), [offline evidence](desktop-agy-contract/offline.json) and instructions for reviewing the searchable pages in a checkout. Support for a client does not imply every backend supplies every Desktop operation.
 
-### Direct operation binding
+### Desktop operation binding
 
-The explicit `seatd-pipe --agy --agy-wire=direct --agy-bin=/absolute/path/to/agy` route
-binds one Desktop translator to one native process. Existing desktop and record launches
-keep their current behavior. The direct route is experimental. Start it in the desired
-working directory, with a new `--session-id`, and send a bare `initialize` control.
-A successful initialize requires the native init record. For `--resume`, supply the
-native conversation ID from that record. A resumed process must report the same ID.
+The [managed launcher](../apps/pipe/src/acp/acp-process.adapter.ts) selects a single native
+interactive AGY process on eligible Linux Desktop launches. The existing Desktop command
+line needs no extra flag. The [owner check](../apps/pipe/src/adapters/host-files/agy-desktop-owner.adapter.ts)
+requires a supported permission mode, the screen library, a trusted working directory
+and an isolated profile or a private bubblewrap overlay. A named resume also needs its
+native transcript. Explicit wire modes, recordings, forks and launches without the
+necessary resources retain their own entry paths. A running session never changes
+transport to retry a command.
 
-The binding creates a fresh private directory in the runtime area and reports its SQLite
-journal path on stderr. Rows are ordered by sequence with millisecond timestamps,
-direction, typed operation, per-binding opaque correlation, phase and an allowlisted
-summary. Raw text, tool arguments, arbitrary names, IDs and errors are excluded. The journal
-is diagnostic only. It has no role in routing or recovery.
+The [binding](../apps/pipe/src/stream/operation-binding.service.ts) creates a private
+diagnostic SQLite journal per connection. The pipe reports its location on stderr.
+Rows record the order, time, direction, operation, opaque correlation and phase, with
+an allowlisted summary. Raw text, tool arguments, IDs and arbitrary errors stay out.
+A write records an attempt. The journal never drives routing, delivery or recovery.
 
-Only one unnumbered native reply can be correlated at a time. Keep drafts and waiting
-messages with the caller. On the root PreInvocation hook the direct route reports
-`system.hook_started` and holds the response address for 250 ms. A cooperating caller can
-supply a single `user.send_now` frame during this window. The hook receives one
-userMessage for that UUID, joining its text blocks without separators. This requires caller cooperation
-and provides no receipt. It does not promote previously written messages. Once the hook
-closes, late inputs get an explicit error. The direct route never interrupts to steer.
+Desktop owns unsent messages. AGY owns its pending rows. For a group Send Now, Desktop
+addresses the first eligible ID even when the button is on another row. The adapter
+checks the owner’s pending rows and correlates the departing group with native input
+evidence. A single native step can cover distinct message IDs. A waiting notice by
+itself carries no message and supplies no pickup evidence. Cancel targets one message.
+A task Stop accepts the bare SDK form and the manager’s optional boolean `by_person`.
+It needs a scoped task or child address and independent evidence of termination.
 
-During an open root question, an eligible waiting notice can bound one transfer.
-The Desktop manager sends the later members with priority `next` before the first
-member with priority `now`. The transfer preserves distinct IDs and restores the
-first member to the front. It can use only the next matching invocation. The notice
-has no durable group ID. Outside this exchange no independent queue is available.
-A task Stop accepts the SDK form and the manager's optional boolean `by_person`.
-The target must match a scoped native witness or a correlated child. Confirmation
-requires observed termination, independent of the control request.
+The explicit `seatd-pipe --agy --agy-wire=direct --agy-bin=/absolute/path/to/agy`
+route uses the print stream. A root PreInvocation hook has a 250 ms response window.
+It can carry one immediate message while open. It cannot promote work that was already
+written. The pipe does not reconstruct a batch from waiting notices or interrupt work
+to steer.
 
-Only an unchanged, explicit approval can allow a matching live tool request. Native checks
-stay enabled. Settings report the observed model. Unsupported controls, queue mutations,
-task stops without an isolated target, other launch modes and missing routes have no
-automatic fallback. A disconnected owner leaves delivery uncertain. Never resend from
-the journal or infer completion from process exit.
+Only a matching approval for the same inputs can authorize an operation. Native
+permission checks stay enabled. A missing route is reported separately from a
+decision by Desktop or AGY. After an ambiguous disconnect, never replay a command
+or infer completion from process exit.
