@@ -108,6 +108,10 @@ interface Environment {
   readonly helpers: Readonly<Record<string, string>>;
   readonly locals: Map<string, Expr>;
   readonly signature: Map<string, ts.Expression>;
+  readonly sdkAliases?: ReadonlyMap<string, string>;
+  readonly sdkNamespaces?: ReadonlySet<string>;
+  readonly staticProposals?: Map<string, string>;
+  inspectCapture?(value: ts.Expression): void;
 }
 
 export type { Environment, Helper, HelperScope, Role };

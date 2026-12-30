@@ -6,6 +6,7 @@ import { encodeProgramMessage, ProgramMessageReader } from "./program-frames.pol
 
 const DEFAULT_TIMEOUT_MS = 30_000;
 const PREFACE_BYTES = 1;
+const MAX_TIMER_MS = 2_147_483_647;
 
 class ProgramClientError extends Error {
   readonly code: ProgramClientErrorCode;
@@ -88,6 +89,43 @@ function programRequest(request: unknown): Uint8Array {
   return bytes;
 }
 
+function startDeadlineTimer(timeoutMs: number, onExpire: () => void): { clear(): void } {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let isCancelled = false;
+  const arm = (remainingMs: number): void => {
+    const sliceMs = Math.min(remainingMs, MAX_TIMER_MS);
+    timer = setTimeout(() => {
+      if (isCancelled) {
+        return;
+      }
+      const leftMs = remainingMs - sliceMs;
+      if (leftMs > 0) {
+        arm(leftMs);
+        return;
+      }
+      onExpire();
+    }, sliceMs);
+  };
+  if (timeoutMs > 0) {
+    arm(timeoutMs);
+  }
+  return {
+    clear(): void {
+      isCancelled = true;
+      clearTimeout(timer);
+    },
+  };
+}
+
+function buildDisconnectedError(pendingLength: number): ProgramClientError {
+  let reason = "workflow service disconnected";
+  if (pendingLength > MAX_FRAME_BYTES + FRAME_HEADER_BYTES + PREFACE_BYTES) {
+    reason +=
+      " during a multi-frame request; delivery is unknown. A compatible daemon accepts multiple frames. Use seatd inspect ID to reconcile the original operation.";
+  }
+  return new ProgramClientError("disconnected", reason);
+}
+
 async function exchangeProgramFrame(
   socketPath: string,
   request: unknown,
@@ -99,6 +137,7 @@ async function exchangeProgramFrame(
   }
   const answer = Promise.withResolvers<JsonValue>();
   let isSettled = false;
+  let socket: Bun.Socket | undefined;
   const fail = (error: ProgramClientError): void => {
     if (!isSettled) {
       isSettled = true;
@@ -111,27 +150,21 @@ async function exchangeProgramFrame(
       answer.resolve(value);
     }
   };
-  let socket: Bun.Socket | undefined;
   const onAbort = (): void => {
     fail(new ProgramClientError("aborted", "workflow request aborted"));
     socket?.terminate();
   };
   signal?.addEventListener("abort", onAbort, { once: true });
-  const timer = setTimeout(() => {
+  const deadline = startDeadlineTimer(timeoutMs, () => {
     fail(new ProgramClientError("timeout", "workflow request timed out"));
     socket?.terminate();
-  }, timeoutMs);
+  });
   try {
     const pending = programRequest(request);
-    let reason = "workflow service disconnected";
-    if (pending.byteLength > MAX_FRAME_BYTES + FRAME_HEADER_BYTES + PREFACE_BYTES) {
-      reason +=
-        " during a multi-frame request; delivery is unknown. A compatible daemon accepts multiple frames. Use seatd inspect ID to reconcile the original operation.";
-    }
     const state: ExchangeState = {
       pending,
-      disconnected: new ProgramClientError("disconnected", reason),
       reader: new ProgramMessageReader(),
+      disconnected: buildDisconnectedError(pending.byteLength),
       fail,
       succeed,
     };
@@ -143,13 +176,11 @@ async function exchangeProgramFrame(
           socket = connected;
         }
       },
-      (error: unknown) => {
-        fail(connectErrorOf(socketPath, error));
-      },
+      (error: unknown) => fail(connectErrorOf(socketPath, error)),
     );
     return await answer.promise;
   } finally {
-    clearTimeout(timer);
+    deadline.clear();
     signal?.removeEventListener("abort", onAbort);
     socket?.terminate();
   }

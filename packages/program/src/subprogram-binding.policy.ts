@@ -64,12 +64,35 @@ const SUBPROGRAM_OPERATIONS = {
   },
 } as const;
 type SubprogramOperations = typeof SUBPROGRAM_OPERATIONS;
+type SubprogramActionName = keyof SubprogramOperations;
 
-interface SubprogramOptions {
+interface SubprogramOptions<K extends SubprogramActionName = SubprogramActionName> {
   readonly cwd?: string;
   readonly cleanupMs?: number;
   readonly dependsOn?: readonly string[];
   readonly realmPolicy?: RealmPolicy;
+  readonly actions?: readonly K[];
+}
+
+function selectSubprogramOperations(
+  selected?: readonly SubprogramActionName[],
+): Readonly<Record<string, SubprogramOperations[SubprogramActionName]>> {
+  if (selected === undefined) {
+    return SUBPROGRAM_OPERATIONS;
+  }
+  const unique = [...new Set(selected)];
+  if (unique.length === 0) {
+    throw new Error("subprogram capability requires at least one selected action");
+  }
+  const picked: Record<string, SubprogramOperations[SubprogramActionName]> = {};
+  for (const name of unique) {
+    const entry = SUBPROGRAM_OPERATIONS[name];
+    if (entry === undefined) {
+      throw new Error(`Unknown subprogram action: ${String(name)}`);
+    }
+    picked[name] = entry;
+  }
+  return picked;
 }
 
 function isSubprogramCapability(cap: Capability): cap is EndpointCapability {
@@ -77,7 +100,8 @@ function isSubprogramCapability(cap: Capability): cap is EndpointCapability {
 }
 
 function buildSubprogramEndpoint(id: string, config?: SubprogramOptions): Endpoint {
-  const outcomes = endpointOutcomes(SUBPROGRAM_OPERATIONS, false);
+  const activeOps = selectSubprogramOperations(config?.actions);
+  const outcomes = endpointOutcomes(activeOps, false);
   return {
     template: {
       id,
@@ -88,7 +112,7 @@ function buildSubprogramEndpoint(id: string, config?: SubprogramOptions): Endpoi
       ...(config?.realmPolicy !== undefined && { realmPolicy: config.realmPolicy }),
     },
     catalog: { adapter: SUBPROGRAM_ADAPTER, revision: "1" },
-    actions: Object.keys(SUBPROGRAM_OPERATIONS),
+    actions: Object.keys(activeOps),
     cleanupMs: config?.cleanupMs ?? DEFAULT_CLEANUP_MS,
     ...(Object.keys(outcomes).length > 0 && { outcomes }),
   };
@@ -104,5 +128,11 @@ function buildSubprogramDeclaration(id: string, config?: SubprogramOptions): End
   };
 }
 
-export type { SubprogramOperations, SubprogramOptions };
-export { buildSubprogramDeclaration, isSubprogramCapability, SUBPROGRAM_ADAPTER, SUBPROGRAM_OPERATIONS };
+export type { SubprogramActionName, SubprogramOperations, SubprogramOptions };
+export {
+  buildSubprogramDeclaration,
+  isSubprogramCapability,
+  SUBPROGRAM_ADAPTER,
+  SUBPROGRAM_OPERATIONS,
+  selectSubprogramOperations,
+};

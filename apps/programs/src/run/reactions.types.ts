@@ -181,6 +181,11 @@ interface Proof {
 }
 
 interface Cut {
+  readonly retry?: {
+    readonly attempt: number;
+    readonly notBefore: number;
+    readonly arguments?: Fields;
+  };
   readonly clusterStartedAt?: number;
   readonly clusterActions?: Readonly<Record<string, number>>;
   readonly runDeadline?: number;

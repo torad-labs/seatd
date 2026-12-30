@@ -66,6 +66,20 @@ function buildWireRequest(
   };
 }
 
+const BLOCKING_PROGRAM_ACTIONS = new Set([
+  "run",
+  "batch",
+  "reconcile",
+  "recover",
+  "take",
+  "cancel",
+  "trigger",
+]);
+
+function isBlockingProgramAction(action: string): boolean {
+  return BLOCKING_PROGRAM_ACTIONS.has(action);
+}
+
 /**
  * Creates a typed client for the program channel on `seatd.sock` covering all program, choice, tap-delta,
  * and awakeable operations with clean timeout and abort handling.
@@ -83,7 +97,11 @@ function connectPrograms(
     const signal = AbortSignal.any(
       [clientOptions.signal, options.signal].filter((given) => given !== undefined),
     );
-    const timeoutMs = options.timeoutMs ?? clientOptions.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+    let defaultTimeout = DEFAULT_TIMEOUT_MS;
+    if (isBlockingProgramAction(action)) {
+      defaultTimeout = 0;
+    }
+    const timeoutMs = options.timeoutMs ?? clientOptions.timeoutMs ?? defaultTimeout;
     if (signal.aborted) {
       throw new ProgramClientError("aborted", "workflow request aborted");
     }

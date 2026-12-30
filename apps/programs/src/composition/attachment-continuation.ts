@@ -6,9 +6,12 @@ import type { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
 import { exportedFields } from "../run/child-result.policy.ts";
 import type { ChildResult } from "../run/child-result.types.ts";
 import { projectContractReceipt } from "../run/cluster-order.policy.ts";
+import type { PrecompiledProposalInput } from "../run/proposal-envelope.policy.ts";
+import { precompileAttachmentTsProposal } from "../run/proposal-typescript.adapter.ts";
 import type { Receipt, Request } from "../run/reactions.policy.ts";
 
 interface Context {
+  root?: string;
   store: WorkflowStore;
   links: Links;
   rows: Endpoints;
@@ -85,7 +88,11 @@ function reply(ctx: Context, request: Request, link: Link | Error, result: Child
 
 /** Claim, immutable registration and the one-shot trigger are one local commit.
  * A proposal refusal also commits its debit and the typed reply together. */
-function claimChild(ctx: Context, request: Request): Link | undefined {
+function claimChild(
+  ctx: Context,
+  request: Request,
+  options?: { readonly precompiled?: PrecompiledProposalInput },
+): Link | undefined {
   return ctx.store.db
     .transaction(() => {
       const { run, binding } = request;
@@ -99,7 +106,7 @@ function claimChild(ctx: Context, request: Request): Link | undefined {
       if (cut.phase === "committed") {
         ctx.journal.commit(run, revision, { input: { kind: "dispatch", binding }, at: Date.now() });
       }
-      const result = ctx.links.continueRun(request, ctx.rows.broker);
+      const result = ctx.links.continueRun(request, ctx.rows.broker, options);
       if (result instanceof Error) {
         reply(ctx, request, result, { status: "failure" });
         return;
@@ -107,6 +114,27 @@ function claimChild(ctx: Context, request: Request): Link | undefined {
       return result;
     })
     .immediate();
+}
+
+async function claimChildAsync(
+  ctx: Context,
+  request: Request,
+  options: { readonly signal: AbortSignal },
+): Promise<Link | undefined> {
+  const slot = `continuation:${Bun.SHA256.hash(JSON.stringify([request.action, request.operation]), "hex")}`;
+  let precompiled: PrecompiledProposalInput | undefined;
+  if (ctx.links.read(request.run, slot) === undefined) {
+    const parentPlan = ctx.rows.read(request.run)?.plan ?? ctx.journal.admission(request.run).plan;
+    precompiled = await precompileAttachmentTsProposal({
+      root: ctx.root,
+      broker: ctx.rows.broker,
+      parentPlan,
+      request,
+      signal: options.signal,
+    });
+    options.signal.throwIfAborted();
+  }
+  return claimChild(ctx, request, { ...(precompiled !== undefined && { precompiled }) });
 }
 
 function returnChild(ctx: Context, link: Link, result: ChildResult): boolean {
@@ -165,4 +193,4 @@ function returnChild(ctx: Context, link: Link, result: ChildResult): boolean {
     .immediate();
 }
 
-export { claimChild, returnChild };
+export { claimChild, claimChildAsync, returnChild };

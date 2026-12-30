@@ -28,7 +28,11 @@ import {
   remember,
   startWithCleanup,
 } from "./lesson.ts";
-import { trainingReview as createTrainingReview } from "./review.ts";
+import { organism as createOrganism } from "./organism.ts";
+import {
+  setDefaultReviewRunnerCmd as configureReviewRunnerCmd,
+  trainingReview as createTrainingReview,
+} from "./review.ts";
 import {
   lessonAttachment as makeLessonAttachment,
   REVIEW_AUDIT_INPUT_SHAPE as reviewAuditInputShape,
@@ -41,6 +45,7 @@ import { trialCounts as countTrials } from "./trial-counts.ts";
 import { results as orderedResults, settleTrials as settle } from "./trial-results.ts";
 
 const trialCounts: typeof countTrials = countTrials;
+const setDefaultReviewRunnerCmd: typeof configureReviewRunnerCmd = configureReviewRunnerCmd;
 const trainingReview: typeof createTrainingReview = createTrainingReview;
 const lessonAttachment: typeof makeLessonAttachment = makeLessonAttachment;
 const REVIEW_AUDIT_INPUT_SHAPE: typeof reviewAuditInputShape = reviewAuditInputShape;
@@ -53,6 +58,7 @@ const trials: typeof createTrials = createTrials;
 const capture: typeof createCapture = createCapture;
 const view: typeof createView = createView;
 const lesson: typeof createLesson = createLesson;
+const organism: typeof createOrganism = createOrganism;
 const exercise: typeof createExercise = createExercise;
 const episode: typeof createEpisode = createEpisode;
 const settleTrials: typeof settle = settle;
@@ -143,7 +149,9 @@ export type {
   LabelMapping,
   LabelRule,
   LessonConfig,
+  LessonGradingConfig,
   LessonPlan,
+  LessonSchemaConfig,
   ParticipantRole,
   PrepareConfig,
   PreparePlan,
@@ -158,6 +166,16 @@ export type {
   ViewSpec,
   WorldRole,
 } from "./gym.types.ts";
+export type {
+  OrganismArchitectSpec,
+  OrganismBudgetConfig,
+  OrganismChildEnvelope,
+  OrganismConfig,
+  OrganismExaminerSpec,
+  OrganismGateSpec,
+  OrganismPlan,
+  OrganismReviewSpec,
+} from "./organism.types.ts";
 export type {
   RentalHostCheckOptions,
   RentalHostVerdict,
@@ -184,12 +202,14 @@ export {
   lesson,
   lessonAttachment,
   native,
+  organism,
   prepare,
   REVIEW_AUDIT_INPUT_SHAPE,
   REVIEW_COMPLETED_SHAPE,
   REVIEW_SETTLED_SHAPE,
   REVIEW_SKIPPED_SHAPE,
   reduceTrials,
+  setDefaultReviewRunnerCmd,
   settleTrials,
   trainingReview,
   trialCounts,

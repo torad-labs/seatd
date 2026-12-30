@@ -102,4 +102,14 @@ function decode({ pin, state, owner, epoch }: Row): Link {
   return { ...JSON.parse(pin), state, owner, epoch };
 }
 
-export { authorize, decode, type Final, type Link, open, type Row, schema };
+function finalLinkState(status: ChildResult["status"]): Final {
+  if (status === "success") {
+    return "returned";
+  }
+  if (status === "cancelled") {
+    return "cancelled";
+  }
+  return "failed";
+}
+
+export { authorize, decode, type Final, finalLinkState, type Link, open, type Row, schema };

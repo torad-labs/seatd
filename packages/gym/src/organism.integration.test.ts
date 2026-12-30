@@ -1,0 +1,149 @@
+import { expect, test } from "bun:test";
+import { compileProgram, mergedOpenSpecs, verifyBatch, verifyLink } from "@seatd/program/reactions";
+import { transition } from "./_exercise.ts";
+import {
+  FENCED_CUSTOM_READY_SCRIPT,
+  TAMPER_CLOSED_SCRIPT,
+  TAMPER_FENCE_REDUCER_SCRIPT,
+  TAMPER_GRADE_ACTION_SCRIPT,
+  TAMPER_SEALED_REDUCER_SCRIPT,
+} from "./_lesson-boundary-fixtures.ts";
+import {
+  authorGymProgram,
+  LEAKY_ORGANISM_SCRIPT,
+  LESSON_AUTHOR_SCRIPT,
+  ORGANISM_AUTHOR_SCRIPT,
+  SERVICE_AND_LESSON_ORG_SCRIPT,
+} from "./_organism-fixtures.ts";
+import { type LessonPlan, lessonAttachment, type OrganismPlan } from "./gym.ts";
+
+const EXPECTED_CAPACITY = 4;
+const OVERRIDE_THRESHOLD = 0.95;
+const CLEAN_SCORE = 0.96;
+const SEALED_EXAMINER_ERROR = /Sealed organism capability "examiner"/u;
+
+test("lesson supports partitioned isolated worlds, rich domain schemas, and sealed grading", () => {
+  const gradedLesson = authorGymProgram<LessonPlan>(LESSON_AUTHOR_SCRIPT);
+  const compiled = compileProgram(gradedLesson.source, gradedLesson.objective);
+  expect(compiled.objective.contract?.proof).toBe("verified");
+  expect(verifyBatch(compiled, gradedLesson.batch).capacity).toBe(EXPECTED_CAPACITY);
+
+  const attached = lessonAttachment(gradedLesson, { threshold: OVERRIDE_THRESHOLD });
+  expect(JSON.parse(attached.proposal).initial.threshold).toBe(OVERRIDE_THRESHOLD);
+});
+
+test("rejects participant rules and reducers that tamper with fences or sealed grading", () => {
+  expect(() => authorGymProgram(TAMPER_CLOSED_SCRIPT)).toThrow("cannot override harness event: closed");
+  expect(() => authorGymProgram(TAMPER_FENCE_REDUCER_SCRIPT)).toThrow(
+    "cannot overwrite harness fence field: validObservation",
+  );
+  expect(() => authorGymProgram(TAMPER_SEALED_REDUCER_SCRIPT)).toThrow(
+    "cannot read sealed field: heldOutRows",
+  );
+  expect(() => authorGymProgram(TAMPER_GRADE_ACTION_SCRIPT)).toThrow(
+    "cannot invoke sealed action: examiner.grade",
+  );
+});
+
+test("wraps custom participant step rules in the validObservation fence", () => {
+  const customReady = authorGymProgram<LessonPlan>(FENCED_CUSTOM_READY_SCRIPT);
+  const trial = { rules: [...customReady.source.reducers, ...customReady.source.rules] };
+  expect(
+    transition(trial, customReady.source.initial, "ready", {
+      epoch: "e1",
+      observationVersion: "v1",
+      goalAlreadyMet: true,
+    }).intent,
+  ).toEqual({ kind: "emit", port: "lesson.observationRejected" });
+});
+
+test("organism enforces sealed constitution and contracts to zero agents on clean eras", () => {
+  expect(() => authorGymProgram(LEAKY_ORGANISM_SCRIPT)).toThrow(SEALED_EXAMINER_ERROR);
+
+  const org = authorGymProgram<OrganismPlan>(ORGANISM_AUTHOR_SCRIPT);
+  const childGrant = org.objective.extension?.ports.find((entry) => entry.id === "evolveBranch");
+  expect(childGrant?.deniedPaths).toEqual(["/datasets/confirm-sealed"]);
+  expect(childGrant?.child.extension?.ports[0]?.deniedPaths).toEqual(["/datasets/confirm-sealed"]);
+  const childDrillCap = childGrant?.child.caps?.find((entry) => entry.id === "drillWorker");
+  expect(
+    childDrillCap?.kind !== "service" &&
+      childDrillCap?.kind !== "daemon-stream" &&
+      childDrillCap?.endpoint.confinement,
+  ).toEqual({
+    provider: "isolate",
+    profile: "k3-strict",
+    deniedPaths: ["/datasets/confirm-sealed"],
+  });
+  expect(childGrant?.child.extension?.ports[0]?.id).toBe("nestedBranch1");
+
+  const rules = [...org.source.reducers, ...org.source.rules];
+  const started = transition({ rules }, org.source.initial, "program.started", { subject: "week-1" });
+  expect(started.intent).toMatchObject({ kind: "request", action: "fastGate.check" });
+  const afterClean = transition({ rules }, started.state, "gateClean", {
+    score: CLEAN_SCORE,
+    isTargetMet: true,
+  });
+  expect(afterClean.intent).toMatchObject({ kind: "request", action: "examiner.certify" });
+  const graduated = transition({ rules }, afterClean.state, "certified", { isPromoted: true });
+  expect(graduated.intent).toMatchObject({ kind: "stop", disposition: "graduated" });
+});
+
+test("organism expands through fail-open review and architect on stall and graduates playbook", () => {
+  const org = authorGymProgram<OrganismPlan>(ORGANISM_AUTHOR_SCRIPT);
+  const rules = [...org.source.reducers, ...org.source.rules];
+  const started = transition({ rules }, org.source.initial, "program.started", { subject: "week-1" });
+  const stalled = transition({ rules }, started.state, "gateStalled", {
+    gap: "turn-commit",
+    triesPath: "/workspace/org/evidence/tries",
+  });
+  expect(stalled.intent).toMatchObject({ kind: "request", action: "hearing-organism-reviewer.audit" });
+  const reviewSkipped = transition({ rules }, stalled.state, "ReviewSkipped", {
+    status: "skipped",
+    reason: "timeout",
+    detail: "none",
+  });
+  expect(reviewSkipped.intent).toMatchObject({ kind: "request", action: "architect.synthesize" });
+  const proposed = transition({ rules }, reviewSkipped.state, "topologyProposed", {
+    childProposal: '{"name":"drill"}',
+    childBatch: "",
+    loopProposal: "",
+    loopId: "",
+    candidateLabel: "turn-commit-gate-v1",
+  });
+  expect(proposed.intent).toMatchObject({ kind: "attach", port: "evolveBranch" });
+  const branchDone = transition({ rules }, proposed.state, "branchDone", { child: "child:123" });
+  expect(branchDone.intent).toMatchObject({ kind: "request", action: "examiner.certify" });
+  const eraOnePromoted = transition({ rules }, branchDone.state, "certified", { isPromoted: true });
+  expect(eraOnePromoted.state.graduatedPlaybook).toEqual(["turn-commit-gate-v1"]);
+  expect(eraOnePromoted.state.playbookJson).toBe('["turn-commit-gate-v1"]');
+  expect(eraOnePromoted.intent).toMatchObject({ kind: "request", action: "fastGate.check" });
+});
+
+test("organism masks sealedPaths on confined architect and service-only ports and verifies LessonPlan children", () => {
+  const serviceAndLessonOrg = authorGymProgram<{
+    readonly org: OrganismPlan;
+    readonly serviceOnlyOrg: OrganismPlan;
+    readonly lessonChild: LessonPlan;
+  }>(SERVICE_AND_LESSON_ORG_SCRIPT);
+  const archCap = serviceAndLessonOrg.org.plan.caps?.find((c) => c.id === "architect");
+  expect(
+    archCap?.kind !== "service" && archCap?.kind !== "daemon-stream" && archCap?.endpoint.confinement,
+  ).toEqual({
+    provider: "isolate",
+    profile: "k3-arch",
+    deniedPaths: ["/datasets/confirm-sealed"],
+  });
+  const svcOnlyPort = serviceAndLessonOrg.serviceOnlyOrg.objective.extension?.ports.find(
+    (p) => p.id === "evolveBranch",
+  );
+  expect(svcOnlyPort?.deniedPaths).toEqual(["/datasets/confirm-sealed"]);
+  const port = serviceAndLessonOrg.org.objective.extension?.ports.find((p) => p.id === "evolveBranch");
+  expect(port?.deniedPaths).toEqual(["/datasets/confirm-sealed"]);
+  const sealedSpecs = (port?.child.specs ?? []).filter((s) => s.isSealed === true);
+  const { lessonChild } = serviceAndLessonOrg;
+  const hydratedPlan = compileProgram(
+    { ...lessonChild.source, specs: mergedOpenSpecs(lessonChild.source.specs, sealedSpecs) ?? [] },
+    { ...lessonChild.objective, specs: mergedOpenSpecs(lessonChild.objective.specs, sealedSpecs) ?? [] },
+  );
+  expect(verifyLink(serviceAndLessonOrg.org.plan, "evolveBranch", hydratedPlan).name).toBe("drill-lesson");
+});

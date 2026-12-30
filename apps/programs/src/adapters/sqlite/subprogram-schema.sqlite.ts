@@ -1,5 +1,5 @@
 import { type Escrow, waiting } from "./link-escrow.sqlite.ts";
-import { decode, type Row } from "./link-state.sqlite.ts";
+import { decode, schema as linkSchema, type Row } from "./link-state.sqlite.ts";
 import type { ReactionStore } from "./reactions.sqlite.ts";
 import type { WorkflowStore } from "./workflows.sqlite.ts";
 
@@ -123,4 +123,17 @@ function ancestorCeilingOf(
   return deadline;
 }
 
-export { ancestorCeilingOf, hasForeignRunReference, readSubprogramEscrowUsage, SUBPROGRAM_SCHEMA };
+function initExtensionTables(db: WorkflowStore["db"]): void {
+  db.transaction(() => {
+    db.run(linkSchema);
+    db.run(SUBPROGRAM_SCHEMA);
+  }).immediate();
+}
+
+export {
+  ancestorCeilingOf,
+  hasForeignRunReference,
+  initExtensionTables,
+  readSubprogramEscrowUsage,
+  SUBPROGRAM_SCHEMA,
+};

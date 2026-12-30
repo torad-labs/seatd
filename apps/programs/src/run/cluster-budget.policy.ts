@@ -13,7 +13,7 @@ function restoreWindow(cut: Cut): Cut {
 }
 
 function exhausted(admission: Admission, cut: Cut, priorFinalizers: Cut["finalizers"]): Cut {
-  const { request: _request, ...rest } = restoreWindow(cut);
+  const { request: _request, retry: _retry, ...rest } = restoreWindow(cut);
   return {
     ...rest,
     // This acquisition never reached the outbox. Only earlier owners need cleanup.

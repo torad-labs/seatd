@@ -3,6 +3,7 @@ import type { Expr } from "./expr.policy.ts";
 import type { Environment } from "./helper-scope.adapter.ts";
 import { condition } from "./lower-condition.adapter.ts";
 import { collection, localCall } from "./lower-helper.adapter.ts";
+import { lowerProposalCall } from "./lower-proposal.adapter.ts";
 
 const binary = new Map<string, "add" | "sub" | "mul" | "eq" | "neq" | "gt" | "gte" | "lt" | "lte">([
   ["+", "add"],
@@ -233,6 +234,20 @@ function access(node: ts.Expression, env: Environment): Expr | undefined {
   }
   if (ts.isIdentifier(node)) {
     return lookup(node, env);
+  }
+  if (ts.isCallExpression(node)) {
+    const proposalExpr = lowerProposalCall(node, env, {
+      expression,
+      fields,
+      properties,
+      literal,
+      reference,
+      unwrap,
+      fail,
+    });
+    if (proposalExpr !== undefined) {
+      return proposalExpr;
+    }
   }
   if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && !node.questionDotToken) {
     return inline(node, env);

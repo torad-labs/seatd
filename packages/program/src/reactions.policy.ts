@@ -16,7 +16,11 @@ import {
   deriveObjective as objectiveFor,
 } from "./objective.policy.ts";
 import { verifyChildAgainstGrant } from "./open-topology.policy.ts";
-import { hydrateOpenTopologySource, parseSourceCandidate } from "./open-topology-source.policy.ts";
+import {
+  hydrateOpenTopologySource,
+  mergedOpenSpecs as mergeOpenSpecs,
+  parseSourceCandidate,
+} from "./open-topology-source.policy.ts";
 import { policyFor } from "./pin-policy.policy.ts";
 import { pinRoutes } from "./pin-routes.policy.ts";
 import { indexProgram } from "./program.policy.ts";
@@ -222,10 +226,12 @@ const clustersForAction: typeof clusterOwners = clusterOwners;
 const confinedEndpoint: typeof pinConfined = pinConfined;
 const isProofEvent: typeof proofEvent = proofEvent;
 const checkWorkspaceWaits: typeof workspaceWaits = workspaceWaits;
+const mergedOpenSpecs: typeof mergeOpenSpecs = mergeOpenSpecs;
 const verifyProgramPlan: typeof verifyReactions = verifyReactions;
 
 export type { Batch, Ticket } from "./batch.policy.ts";
 export type {
+  ActionRetrySpec,
   BindingMode,
   Capability,
   CheckObjective,
@@ -267,6 +273,7 @@ export {
   deriveObjective,
   isProofEvent,
   linkCost,
+  mergedOpenSpecs,
   verifyBatch,
   verifyHistoricalPrefix,
   verifyLink,

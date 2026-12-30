@@ -67,7 +67,7 @@ seatd test read.plan case.json >history.json
 seatd replay read.plan history.json
 ```
 
-Build, check and test accept trusted source; use a compiled plan to work with data alone. The compiler lowers the arrows into a version 2 plan. A handler returns a proposal, not a promise or a process. It may read its event and declared state, not the clock, network or filesystem. Keep those operations inside executables.
+Build, check, test and run accept trusted TypeScript source directly — including imports from both `@seatd/program` and `@seatd/gym` (`organism`, `lesson`, `environment`, `episode`, `exercise`, `trials`, `trainingReview`) without extra `--modules` flags; use a compiled plan to work with data alone. Blocking lifecycle commands (`seatd run`, `seatd batch`, `seatd reconcile`, `seatd take`, and `programs.run` / `programs.batch`) wait until the run or batch settles with no 180-second cutoff; pass `--timeout DURATION` (for example `30s`, `5m`, `24h`, or `0`) when a caller wants an explicit client wait bound. The compiler lowers the arrows into a version 2 plan. A handler returns a proposal, not a promise or a process. It may read its event and declared state, not the clock, network or filesystem. Keep those operations inside executables.
 
 ## Who decides what counts?
 
@@ -118,6 +118,8 @@ A stream gap that could hide a required observation still missing from the curre
 ### Budgets, retries and refusals
 
 The issuing rule determines the charge. Each committed request counts once against the cluster that defines the rule and each ancestor. A parent rule borrowing a child's action does not spend the child's budget unless the rule also belongs to that child. A binding-only group meters requests to its owned bindings. A nested cluster does not enlarge its parent’s budget. The earliest applicable deadline runs from admission, not from a retry. Reopening the journal preserves time and action charges. Pass a stable `eventId` to `programs.keyed` for each source event within a run, scope and key. Distinct IDs permit repeated event names and identical values. Without an ID, the event name identifies the delivery. A duplicate keyed delivery with identical fields does not start a second operation. Reusing that identity with different fields is a conflict.
+
+To handle transient tool or service failures without wrapping commands in shell `sleep` loops, declare `retry` directly on a capability action (`retry: { maxAttempts: 3, backoffMs: 1_000, multiplier: 2, maxBackoffMs: 10_000, retryOutcomes: ["StepFailed"] }`). Each retry attempt is journaled with its own deterministic operation sequence and `notBefore` backoff timestamp, counts against the owning cluster and run action budgets, survives daemon restarts mid-backoff, and replays offline with zero external dispatch.
 
 To handle an explicit policy refusal, declare the named refusal outcome on the action and provide a controller for it. The refusal does not dispatch the action, generate a receipt or satisfy a proof requirement. Cancellation and replacement reconcile outstanding applications by the original operation ID; late evidence does not reopen the old branch.
 
@@ -221,7 +223,12 @@ const expandRule = on({ when: "BranchSynthesized", attaches: [DrillBranch] }, (p
 );
 ```
 
-At runtime (`link-proposal.sqlite.ts`), `proposal` may be a compiled `ProgramPlan` JSON **or raw data-only `Source` JSON** (which Seatd compiles on the spot via `compileProgram(source, port.child)`), or `{ artifactId }` committed over `SEATD_BROKER_FD` by an OS-confined (`isolate`) builder agent. Seatd never dynamically `import()`s or executes arbitrary JavaScript from a proposal: `verifyLink` checks the child against the parent's pinned `port.child` `CheckObjective` (`actions` and `realmPolicy` subsets, `timeoutMs + cleanupMs + reserveMs`, required proof, and `isSealed: true` monitors).
+At runtime (`link-proposal.sqlite.ts` and `spawned-loop-proposal.ts`), `proposal` in `attach` and `cap.subprogram` (`run` / `spawnLoop`) accepts:
+- **Parameterized sub-programs via `instantiate(childTemplate, { era: ctx.state.era, focus: event.gap })`:** Strips compiler location metadata and merges typed runtime `initial` state overrides into a `Source`, `ProgramPlan`, or `LessonPlan` with zero manual JSON string concatenation.
+- **Runtime `.ts`-authored Seatd programs via `tsProposal(pathOrCode, { initial, kind })` (or a `.ts` path):** Compiles an agent-authored TypeScript Seatd program (using `@seatd/program` and `@seatd/gym`) inside an OS-confined (`bwrap`/Seatbelt), network-isolated subprocess with `root` and all port `deniedPaths` (`sealedPaths`) kernel-masked into pure `Source` / `ProgramPlan` data before `verifyLink` admission.
+- **Data-only `ProgramPlan` / `Source` / `LessonPlan` JSON or `{ artifactId }` committed over `SEATD_BROKER_FD`.**
+
+Seatd never dynamically `import()`s or executes arbitrary JavaScript inside the coordinator: `verifyLink` checks every child against the parent's pinned `port.child` `CheckObjective` (`actions` and `realmPolicy` subsets, `timeoutMs + cleanupMs + reserveMs`, required proof, and `isSealed: true` monitors).
 
 - **Easy iterations skip `attach` completely** (`0` child processes spawned).
 - **Hard iterations can expand the same port repeatedly:** Each rule-issued `attach` mints its own `continuation:sha256([port, operation])` slot, up to `maxProposals` and `maxChildren`.

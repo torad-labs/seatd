@@ -1,6 +1,12 @@
 import { worklist } from "./batch.policy.ts";
 import { type SchemaRegistry, validateSchemaRegistry, validateShape } from "./field-schema.policy.ts";
-import { type Contract, MAX_REQUESTS, type Shape } from "./program-data.types.ts";
+import {
+  type ActionRetrySpec,
+  type Contract,
+  type Effect,
+  MAX_REQUESTS,
+  type Shape,
+} from "./program-data.types.ts";
 import { MAX_PROGRAM_FIELDS, requireBoundedRecord, requireToken } from "./program-input-checks.policy.ts";
 import { sameShape } from "./schema-match.policy.ts";
 
@@ -68,6 +74,68 @@ function validateReceipts(spec: Contract): void {
   }
 }
 
+const MIN_RETRY_ATTEMPTS = 2;
+const MAX_RETRY_ATTEMPTS = 16;
+const MAX_RETRY_BACKOFF_MS = 3_600_000;
+const MAX_RETRY_MULTIPLIER = 10;
+const RETRY_FIELDS: ReadonlySet<string> = new Set([
+  "maxAttempts",
+  "backoffMs",
+  "multiplier",
+  "maxBackoffMs",
+  "retryOutcomes",
+]);
+
+function isIntegerInRange(value: number, min: number, max: number): boolean {
+  return Number.isSafeInteger(value) && value >= min && value <= max;
+}
+
+function validateRetryBounds(action: string, retry: ActionRetrySpec): void {
+  requireBoundedRecord(retry);
+  for (const key of Object.keys(retry)) {
+    if (!RETRY_FIELDS.has(key)) {
+      throw new Error(`${action}: unknown retry field ${key}`);
+    }
+  }
+  if (!isIntegerInRange(retry.maxAttempts, MIN_RETRY_ATTEMPTS, MAX_RETRY_ATTEMPTS)) {
+    throw new Error(
+      `${action}: retry.maxAttempts must be an integer between ${MIN_RETRY_ATTEMPTS} and ${MAX_RETRY_ATTEMPTS}`,
+    );
+  }
+  if (!isIntegerInRange(retry.backoffMs, 0, MAX_RETRY_BACKOFF_MS)) {
+    throw new Error(`${action}: retry.backoffMs must be an integer between 0 and ${MAX_RETRY_BACKOFF_MS}`);
+  }
+  if (retry.multiplier !== undefined && !isIntegerInRange(retry.multiplier, 1, MAX_RETRY_MULTIPLIER)) {
+    throw new Error(`${action}: retry.multiplier must be an integer between 1 and ${MAX_RETRY_MULTIPLIER}`);
+  }
+  if (
+    retry.maxBackoffMs !== undefined &&
+    !isIntegerInRange(retry.maxBackoffMs, retry.backoffMs, MAX_RETRY_BACKOFF_MS)
+  ) {
+    throw new Error(`${action}: retry.maxBackoffMs must be an integer >= backoffMs`);
+  }
+}
+
+function validateEffectRetry(action: string, effect: Effect, proofs: ReadonlySet<string>): void {
+  const { retry } = effect;
+  if (retry === undefined) {
+    return;
+  }
+  if (effect.caller === true) {
+    throw new Error(`${action}: caller actions cannot declare automatic retry`);
+  }
+  validateRetryBounds(action, retry);
+  const targets = retry.retryOutcomes ?? Object.keys(effect.outcomes).slice(1);
+  if (!Array.isArray(targets) || targets.length === 0) {
+    throw new Error(`${action}: retry requires at least one failure outcome`);
+  }
+  for (const target of targets) {
+    if (typeof target !== "string" || !Object.hasOwn(effect.outcomes, target) || proofs.has(target)) {
+      throw new Error(`${action}: invalid or proof retry outcome ${String(target)}`);
+    }
+  }
+}
+
 function vocabulary(spec: Contract, extraSchemas?: SchemaRegistry): Map<string, Shape> {
   const { scope, effects, limit, emits, awakeables } = spec;
   requireToken(scope);
@@ -77,7 +145,7 @@ function vocabulary(spec: Contract, extraSchemas?: SchemaRegistry): Map<string, 
     worklist(spec.members);
   }
   validateReceipts(spec);
-  if (!Number.isSafeInteger(limit) || limit < 1 || limit > MAX_REQUESTS) {
+  if (!isIntegerInRange(limit, 1, MAX_REQUESTS)) {
     throw new Error("Expected finite request budget");
   }
   const registry = validateSchemaRegistry({ ...spec.schemas, ...extraSchemas });
@@ -88,6 +156,7 @@ function vocabulary(spec: Contract, extraSchemas?: SchemaRegistry): Map<string, 
     if (Object.keys(effect.outcomes).length === 0) {
       throw new Error(`${action}: no outcomes`);
     }
+    validateEffectRetry(action, effect, proofs);
     for (const [event, shape] of Object.entries(effect.outcomes)) {
       const previous = events.get(event);
       if (

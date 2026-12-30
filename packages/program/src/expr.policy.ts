@@ -47,7 +47,7 @@ type Expr =
   | { readonly op: "var"; readonly name: string }
   | { readonly op: "get"; readonly target: Expr; readonly key: string | Expr }
   | { readonly op: "len"; readonly target: Expr }
-  | { readonly op: "trim" | "integer"; readonly target: Expr }
+  | { readonly op: "trim" | "integer" | "json"; readonly target: Expr }
   | { readonly op: "add" | "sub" | "mul"; readonly scalar?: true; readonly left: Expr; readonly right: Expr }
   | {
       readonly op: "eq" | "neq" | "gt" | "gte" | "lt" | "lte";
@@ -108,6 +108,7 @@ function validateCompound(expression: Record<string, unknown>, next: number): vo
       return;
     case "trim":
     case "integer":
+    case "json":
     case "len":
       validateExpr(expression.target, next);
       return;
@@ -220,6 +221,7 @@ const expr: {
   var(name: string): Expr;
   get(target: Expr, key: string | Expr): Expr;
   len(target: Expr): Expr;
+  json(target: Expr): Expr;
   add(left: Expr, right: Expr): Expr;
   sub(left: Expr, right: Expr): Expr;
   mul(left: Expr, right: Expr): Expr;
@@ -247,6 +249,7 @@ const expr: {
   var: (name: string): Expr => ({ op: "var", name }),
   get: (target: Expr, key: string | Expr): Expr => ({ op: "get", target, key }),
   len: (target: Expr): Expr => ({ op: "len", target }),
+  json: (target: Expr): Expr => ({ op: "json", target }),
   add: (left: Expr, right: Expr): Expr => ({ op: "add", left, right }),
   sub: (left: Expr, right: Expr): Expr => ({ op: "sub", left, right }),
   mul: (left: Expr, right: Expr): Expr => ({ op: "mul", left, right }),

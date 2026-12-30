@@ -3,6 +3,7 @@ import { uncertifiedMonitors } from "@seatd/program/monitor";
 import type { Duty, Fields } from "@seatd/program/reactions";
 import { choose } from "@seatd/program/requirements";
 import { validOutput } from "@seatd/program/schema";
+import { initialRetryState, type RetrySchedule } from "./action-retry.policy.ts";
 import { released } from "./finalizer.policy.ts";
 import { hasAwakeableProof } from "./microstep.policy.ts";
 import type { Admission, Cut, Request } from "./reactions.types.ts";
@@ -17,6 +18,7 @@ interface RequestCut extends Cut {
 interface IssueOptions extends Duty {
   readonly attachment?: NonNullable<Request["attachment"]>;
   readonly arguments?: Fields;
+  readonly retrySchedule?: RetrySchedule;
   seq: number;
 }
 
@@ -100,6 +102,39 @@ function forbiddenRequest(admission: Admission, before: RequestCut, options: Iss
   };
 }
 
+function rebindRetriedReplySubmission(
+  awakeables: Cut["awakeables"],
+  priorRequest: Request | undefined,
+  nextRequest: Request,
+): Cut["awakeables"] {
+  if (awakeables === undefined || priorRequest === undefined) {
+    return awakeables;
+  }
+  let updated: Record<string, NonNullable<Cut["awakeables"]>[string]> | undefined;
+  for (const [token, entry] of Object.entries(awakeables)) {
+    if (
+      entry.status === "pending" &&
+      entry.submission?.operation === priorRequest.operation &&
+      entry.submission.action === nextRequest.action
+    ) {
+      updated ??= { ...awakeables };
+      updated[token] = { ...entry, submission: { ...entry.submission, operation: nextRequest.operation } };
+    }
+  }
+  return updated ?? awakeables;
+}
+
+function resolveActiveRetry(
+  admission: Admission,
+  proposed: string,
+  options: IssueOptions,
+): RetrySchedule | undefined {
+  if (options.attachment !== undefined) {
+    return undefined;
+  }
+  return options.retrySchedule ?? initialRetryState(admission, proposed, options.arguments);
+}
+
 function issue(admission: Admission, before: RequestCut, options: IssueOptions): Cut {
   const { binding, version, input } = admission;
   const { seq, id, action: proposed } = options;
@@ -121,7 +156,8 @@ function issue(admission: Admission, before: RequestCut, options: IssueOptions):
   if (options.arguments !== undefined) {
     family = action;
   }
-  const operation = [admission.objective.contract?.scope ?? "root", before.cause, id, 0];
+  const attempt = options.retrySchedule?.attempt ?? 0;
+  const operation = [admission.objective.contract?.scope ?? "root", before.cause, id, attempt];
   let content = payload;
   if (routed) {
     operation.push(proposed, action);
@@ -143,9 +179,13 @@ function issue(admission: Admission, before: RequestCut, options: IssueOptions):
     family,
     ...(ticket && { ticket }),
   };
-  const { receipt: _previous, ...cut } = before;
+  const { receipt: _previous, retry: _priorRetry, ...cut } = before;
+  const activeRetry = resolveActiveRetry(admission, proposed, options);
+  const awakeables = rebindRetriedReplySubmission(cut.awakeables, before.request, request);
   return {
     ...cut,
+    ...(awakeables !== undefined && { awakeables }),
+    ...(activeRetry !== undefined && { retry: activeRetry }),
     phase: "committed",
     state,
     cause: seq,

@@ -1,6 +1,6 @@
 import ts from "typescript";
 import type { ConstructorScope } from "./constructor-scope.adapter.ts";
-import { constructors } from "./constructors.adapter.ts";
+import { constructors, inspectStaticCapture } from "./constructors.adapter.ts";
 import type { HelperScope } from "./helper-scope.adapter.ts";
 import { lower } from "./lower-branches.adapter.ts";
 import { fail, properties } from "./lower-expression.adapter.ts";
@@ -134,11 +134,14 @@ function controller(node: ts.CallExpression, ctx: Context): void {
     }
     return;
   }
-  replace(
-    ctx,
-    fn,
-    lower(fn, { role: "on", library: ctx.library, helpers: ctx.helpers, signature, sealed: ctx.sealed }),
-  );
+  const lowerOpts = {
+    library: ctx.library,
+    helpers: ctx.helpers,
+    sdkAliases: ctx.aliases,
+    sdkNamespaces: ctx.namespaces,
+    inspectCapture: (value: ts.Expression): void => inspectStaticCapture(value, ctx.scope),
+  };
+  replace(ctx, fn, lower(fn, { role: "on", ...lowerOpts, signature, sealed: ctx.sealed }));
 }
 function rewrite(node: ts.CallExpression, ctx: Context): boolean {
   const name = method(node, ctx);
@@ -156,7 +159,15 @@ function rewrite(node: ts.CallExpression, ctx: Context): boolean {
     return true;
   }
   if (name === "reduce" && arg && fn && ts.isArrowFunction(fn) && !ts.isArrowFunction(arg)) {
-    replace(ctx, fn, lower(fn, { role: "reduce", library: ctx.library, helpers }));
+    const lowerOpts = {
+      role: "reduce" as const,
+      library: ctx.library,
+      helpers,
+      sdkAliases: ctx.aliases,
+      sdkNamespaces: ctx.namespaces,
+      inspectCapture: (value: ts.Expression): void => inspectStaticCapture(value, ctx.scope),
+    };
+    replace(ctx, fn, lower(fn, lowerOpts));
     return true;
   }
   if (

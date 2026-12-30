@@ -127,7 +127,7 @@ Never assume a node in a Seatd graph has to be a bash script, a Python wrapper, 
 
 | Fractal node mechanism | How a parent program invokes it | Concurrency, budget & authority |
 | --- | --- | --- |
-| **1. Runtime-attached child & open-topology grandchild programs (`attach` + `isOpenTopology: true`)** | A rule calls `attach(Port, { proposal, batch })` or `attach(Port, { artifactId })` (committed over `SEATD_BROKER_FD` from an `isolate` sandbox). Setting `isOpenTopology: true` on `extension.ports[i]` lets an agent-authored `Source` or `ProgramPlan` invent brand-new custom events (`emits`), local `spec` gates, and loops (`packages/program/src/open-topology.policy.ts`). | Spends **1 request** in the parent (out of `MAX_REQUESTS = 256`) while running an entire child `ProgramPlan` (`child:<uuid>`). `verifyLink` enforces the port's capability/confinement/action envelope, `isSealed: true` monitors, and budgets at every depth (`maxDepth >= 2` grandchildren included); invalid proposals return typed `refused` without crashing the parent (`apps/programs/e2e/living-organism-evolution.e2e.test.ts`). |
+| **1. Runtime-attached child & open-topology grandchild programs (`attach` + `isOpenTopology: true` + `tsProposal` / `instantiate`)** | A rule calls `attach(Port, { proposal, batch })` with `tsProposal(pathOrCode, { initial })` (a `.ts` Seatd program authored at runtime and compiled inside OS confinement!), `instantiate(childTemplate, { era: ctx.state.era })` (typed parameterized invocation without string concatenation), or `attach(Port, { artifactId })` (`SEATD_BROKER_FD`). Setting `isOpenTopology: true` on `extension.ports[i]` lets an agent-authored `.ts` program, `Source`, or `ProgramPlan` invent brand-new custom events (`emits`), local `spec` gates, and loops (`packages/program/src/open-topology.policy.ts`). | Spends **1 request** in the parent (out of `MAX_REQUESTS = 256`) while running an entire child `ProgramPlan` (`child:<uuid>`). `.ts` proposals are compiled in an OS-isolated (`bwrap`/Seatbelt), networkless subprocess with `root` + `deniedPaths` kernel-masked, then checked by `verifyLink` against the port's capability/confinement/action envelope, `isSealed: true` monitors, and budgets at every depth (`maxDepth >= 2` grandchildren included); invalid proposals return typed `refused` without crashing the parent (`apps/programs/e2e/gym-organism-authoring.e2e.test.ts`). |
 | **2. Single-rule multi-slot batch attachment (`lessonAttachment` + `BatchRunner`)** | Pass `{ proposal, batch }` to `attach` (or `lessonAttachment(lessonPlan)` from `@seatd/gym`). Seatd routes the child directly through `BatchRunner` (`apps/programs/src/composition/batch-attachment.ts`). | Runs hundreds of concurrent trial/agent slots (`capacity`, `maxReplacements`, `stopAfterSuccesses`, shared `cap.service` ticket rotation) in **1 parent request** with zero external driver loop, returning `batchStatus`, `expected`, `success`, `loss`, and `graded` when all slots retire. |
 | **3. Multi-port parallel waiting frontiers (`requires` + `extension.ports`)** | Declare multiple `requires` evidence ports (`after: []` for parallel peers, or `anyOf` alternatives) backed by distinct `extension.ports` with different child `CheckObjective` shapes; attach and trigger them concurrently (`seatd link attach` / `trigger`). | Runs **heterogeneous child Seatd programs simultaneously** while the parent waits at `cut.phase === "waiting"`, advancing only when required independent receipts settle (`apps/programs/src/adapters/sqlite/links.sqlite.integration.test.ts`). |
 | **4. First-class asynchronous multi-day loops (`cap.subprogram`)** | Bind `cap.subprogram("loops")` with a matching `extension.ports` grant (`id: "loops"`) and call `loops.actions.spawnLoop({ childRunId, subject, proposal, batch, wakeScope, wakeKey, wakeEvent })`, `loops.actions.cancelLoop({ childRunId })`, or synchronous `loops.actions.run(...)` (`examples/programs/living-organism.ts`). | Verified against the port grant via `verifyLink` and debited from the parent's shared `extension` escrow at every depth. Runs inside the host coordinator with zero wrapper seat and zero host-token exposure, persists owed `scope.keyed` wakes across daemon crashes, and automatically retires every nested loop, worker seat, and now-idle `cap.service` provider on `cancelLoop` or parent settlement (`apps/programs/e2e/living-organism-evolution.e2e.test.ts`). |
@@ -156,8 +156,8 @@ Never leave a stage (such as continuous 50 Hz audio/latent warmup) in an untrack
 | --- | --- |
 | Run a single CLI, REPL, build, or persistent terminal | Layer 0: `seat`, `seatd declare` / `start`, or `seatd run --id NAME COMMAND ...` |
 | Drive a resident GPU trainer, inference server, database, or RPC worker across many branches | Layer 1: `cap.service` (shared capacity/queue + `served` revision tickets) or `cap.program` with `io: "jsonl"` |
-| Build a self-improving, multi-day system that grows new agents, checks, loops, and sub-programs on hard problems and shrinks on easy ones | Layer 1 + Layer 2: Small deterministic parent core + `trainingReview` / `io: "agent"` architect nodes + runtime `attach(Port, { proposal, batch })` / `seatd keyed` child loops + `@seatd/signals` `transfer@1` selection |
-| Evaluate or train an agent/model in a resettable world without leaking answer keys | Layer 2: `@seatd/gym` (`environment`, `exercise`, `episode`, `lesson`, `trials`, `lessonAttachment`) with `isSealed: true` `examiner` monitor and `mode: "evaluate"` training-view blocking |
+| Build a self-improving, multi-day system that grows new agents, checks, loops, and sub-programs on hard problems and shrinks on easy ones | Layer 2 + Layer 1: `@seatd/gym` `organism(name, config)` (`examples/programs/gym-organism.ts`) — compiles a fast deterministic gate (with declarative `retry`), fail-open `trainingReview`, open-topology `.ts` / `instantiate` child branches & `cap.subprogram` loops, `sealedPaths` kernel masking, and an `isSealed: true` promotion constitution (`examiner`) directly to a verified `ProgramPlan` (`seatd run organism.ts`) |
+| Evaluate or train an agent/model in a resettable or concurrent isolated world without leaking answer keys | Layer 2: `@seatd/gym` (`environment`, `exercise`, `episode`, `lesson` with custom domain `schema` / `grading` and `mode: "partitioned"` isolated worlds, `trials`, `lessonAttachment`) with `isSealed: true` `examiner` monitor and `mode: "evaluate"` training-view blocking |
 | Run a read-only, fail-open root-cause & hypothesis audit over tries, logs, data, and experiment history | Layer 2: `@seatd/gym` `trainingReview(id, { cwd, readOnlyFrom, sealedPaths, verdictOptions, extraInstructions })` (`seatd review`) |
 | Attribute delayed, multi-agent, curriculum-transfer, or retractable credit to model checkpoints | Layer 2: `@seatd/signals` (`isolated@1`, `shared@1`, `weighted@1`, `transfer@1`) over authorized `tap` deltas |
 | Export training records for a non-token modality (continuous audio/video frames, latent activation shards, SDFT teacher-student vector pairs) | Use `"outcome"` exports + typed receipt artifact digests (`shardPath`, `sha256`, `frameCount`, `loss`) today, **or** add a typed export variant alongside `NativeSpan` in `@seatd/signals` |
@@ -169,7 +169,72 @@ Never leave a stage (such as continuous 50 Hz audio/latent warmup) in an untrack
 
 ### 3.1 Living, multi-day RSI organism: co-evolving topology and weights
 
-This is the flagship Seatd pattern for recursive self-improvement (RSI) and autonomous research. Look closely at what stays **fixed** versus what **breathes and evolves**:
+This is the flagship Seatd pattern for recursive self-improvement (RSI) and autonomous research. `@seatd/gym` provides a first-class **`organism(name, config)`** dialect (`examples/programs/gym-organism.ts`, compiled and run directly via `seatd run organism.ts` with built-in `@seatd/gym` authoring support and zero 180-second client timeout!) that lowers an entire living organism down to a verified Layer-1 `ProgramPlan`:
+
+```ts
+import { cap } from "@seatd/program";
+import { organism } from "@seatd/gym";
+
+export default organism("hearing-rsi", {
+  cwd: "/workspace/hearing",
+  sealedPaths: ["/datasets/spoken-qa-confirm"],
+  fastGate: cap.program("fastGate", {
+    cmd: ["bun", "fast-gate.ts"],
+    cwd: "/workspace/hearing",
+    io: "jsonl",
+    actions: {
+      check: {
+        input: { era: "number", playbookJson: "string" },
+        outcomes: {
+          gateClean: { score: "number", isTargetMet: "boolean" },
+          gateStalled: { gap: "string", triesPath: "string", logsPath: "string" },
+          gateTransientErr: { reason: "string" },
+        },
+        retry: { maxAttempts: 3, backoffMs: 2_000, multiplier: 2, retryOutcomes: ["gateTransientErr"] },
+      },
+    },
+  }),
+  review: {
+    cwd: "/workspace/hearing",
+    readOnlyFrom: ["/workspace/hearing/evidence"],
+    verdictOptions: ["capability-gap", "broken-env", "noise"],
+  },
+  architect: cap.program("architect", {
+    cmd: ["bun", "architect.ts"],
+    cwd: "/workspace/hearing",
+    io: "jsonl",
+    actions: {
+      synthesize: {
+        input: { era: "number", gap: "string", reviewVerdict: "string", playbookJson: "string" },
+        outcomes: {
+          topologyProposed: {
+            childProposal: "string", // accepts tsProposal("/path/branch.ts", { initial }), instantiate(...), or LessonPlan JSON!
+            childBatch: "string",
+            loopProposal: "string",
+            loopId: "string",
+            candidateLabel: "string",
+          },
+        },
+      },
+    },
+  }),
+  examiner: cap.program("examiner", {
+    cmd: ["bun", "sealed-examiner.ts"],
+    cwd: "/workspace/hearing",
+    io: "jsonl",
+    actions: {
+      certify: {
+        input: { era: "number", child: "string" },
+        outcomes: { certified: { isPromoted: "boolean" } },
+      },
+    },
+  }),
+  childEnvelope: { caps: [/* allowed world / trainer / verifier caps */] },
+  budget: { maxEras: 16, timeoutMs: 7 * 86_400_000, maxDepth: 2 },
+});
+```
+
+Look closely at what stays **fixed** versus what **breathes and evolves** (whether authored via `organism(...)` or assembled directly in `@seatd/program` below):
 
 - **Fixed outer constitution (untouchable by any agent):** The deterministic core pins the fast mechanistic gate (`gate.evaluate`), the sealed held-out benchmark (`examiner.certify` guarded by `spec(..., { isSealed: true })`), the action/time/descendant budgets (`extension`), and the kernel-masked `sealedPaths` (`confirm`).
 - **Compresses on an easy iteration:** `gate.evaluate` runs cheap deterministic checks (plus any checks previously graduated into `playbookRef`). When `stalledCategory === ""` (all categories progressing), the core skips diagnosis and expansion completely — `0` LLM agents and `0` child trees are spawned — and goes straight to candidate update and sealed certification.

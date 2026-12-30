@@ -4,16 +4,16 @@ import { actionsOf } from "./capability-actions.policy.ts";
 import { fields } from "./control-fields.policy.ts";
 import { endpointFor } from "./endpoint.policy.ts";
 import { checkAttachmentOutcomes } from "./extension-outcomes.policy.ts";
+import { grant } from "./extension-port-grant.policy.ts";
 import { checkDelegation, requireSubset } from "./objective.policy.ts";
 import type { Capability, CheckObjective, Endpoint, Extension, ExtensionPort } from "./program.types.ts";
-import { certify, evidence, named, ordered, reservedAction } from "./requirements.policy.ts";
+import { certify, evidence, named, ordered } from "./requirements.policy.ts";
 import { json, positive } from "./schema.policy.ts";
 import { validateClusters } from "./scopes.policy.ts";
 import { isSubprogramCapability } from "./subprogram-binding.policy.ts";
 import { vocabulary } from "./vocabulary.policy.ts";
 import { checkWorkspaceWaits } from "./wait.policy.ts";
 
-const role = /^[a-z][a-z0-9-]{0,31}$/u;
 const cost = (objective: CheckObjective): number => requests(objective) + (objective.duties?.length ?? 0);
 
 function declaration(objective: CheckObjective): void {
@@ -59,7 +59,7 @@ function declaration(objective: CheckObjective): void {
       "members",
     ]);
     for (const effect of Object.values(objective.contract.effects)) {
-      fields(effect, ["input", "outcomes", "cap", "caller"]);
+      fields(effect, ["input", "outcomes", "cap", "caller", "retry"]);
     }
   }
 }
@@ -167,49 +167,18 @@ function pinChild(goal: CheckObjective, port: ExtensionPort, deadline: number): 
     child = { ...child, requires: evidence(goal.requires) };
   }
   if (goal.extension !== undefined) {
-    return { ...child, extension: portsFor(child, goal.extension, port.actions) };
+    return {
+      ...child,
+      extension: portsFor(child, goal.extension, {
+        inherited: port.actions,
+        inheritedDeniedPaths: port.deniedPaths,
+      }),
+    };
   }
   if ((child.requires?.length ?? 0) > 0) {
     throw new Error(`${port.id}: child wait has no bounded producer`);
   }
   return child;
-}
-
-function grant(port: ExtensionPort, inherited?: readonly string[]): ExtensionPort {
-  fields(port, ["id", "child", "actions", "reserveMs", "successor", "realmPolicy", "isOpenTopology"]);
-  const { id, successor, actions, reserveMs, isOpenTopology } = port;
-  if (isOpenTopology !== undefined && isOpenTopology !== true) {
-    throw new Error(`${id}: expected isOpenTopology to be true when set`);
-  }
-  if (!(named(id) && positive(reserveMs))) {
-    throw new Error("Expected a named attachment port and positive reserve");
-  }
-  if (
-    successor !== undefined &&
-    !(
-      typeof successor === "string" &&
-      role.test(successor) &&
-      !["host", "seat", "attach"].includes(successor)
-    )
-  ) {
-    throw new Error(`${id}: expected a daemon role as successor`);
-  }
-  if (
-    !(Array.isArray(actions) && actions.every(named)) ||
-    new Set(actions).size !== actions.length ||
-    actions.some((action) => reservedAction(action) || (inherited && !inherited.includes(action)))
-  ) {
-    throw new Error(`${id}: invalid or widened action grant`);
-  }
-  return {
-    id,
-    child: port.child,
-    ...(isOpenTopology === true && { isOpenTopology: true }),
-    ...(port.realmPolicy && { realmPolicy: port.realmPolicy }),
-    actions: actions.toSorted(),
-    reserveMs,
-    ...(successor !== undefined && { successor }),
-  };
 }
 
 function checkInheritedCaps(parent: CheckObjective, port: ExtensionPort): void {
@@ -224,14 +193,21 @@ function checkInheritedCaps(parent: CheckObjective, port: ExtensionPort): void {
 function pinOnePort(
   parent: CheckObjective,
   original: ExtensionPort,
-  options: { readonly isWait: boolean; readonly inherited: readonly string[] | undefined },
+  options: {
+    readonly isWait: boolean;
+    readonly inherited: readonly string[] | undefined;
+    readonly inheritedDeniedPaths: readonly string[] | undefined;
+  },
 ): ExtensionPort {
   const isSubprogramCap =
     parent.caps?.some((cap) => cap.id === original.id && isSubprogramCapability(cap)) === true;
   if (!(options.isWait || isSubprogramCap)) {
     checkAttachmentOutcomes(parent, original.id);
   }
-  const port = grant(original, options.inherited);
+  const port = grant(original, {
+    inherited: options.inherited,
+    inheritedDeniedPaths: options.inheritedDeniedPaths,
+  });
   requireSubset(port.realmPolicy, parent.realmPolicy, port.id);
   if ((parent.mode ?? "autonomous") === "autonomous" && port.child.mode && port.child.mode !== "autonomous") {
     throw new Error(`${port.id}: UNBOUNDED_PARK: cannot await ${port.child.mode} termination`);
@@ -241,7 +217,14 @@ function pinOnePort(
 }
 
 // Every wait is run-local and points strictly down the tree. evidence() already checks sibling cycles.
-function portsFor(parent: CheckObjective, limits: Extension, inherited?: readonly string[]): Extension {
+function portsFor(
+  parent: CheckObjective,
+  limits: Extension,
+  options?: {
+    readonly inherited?: readonly string[] | undefined;
+    readonly inheritedDeniedPaths?: readonly string[] | undefined;
+  },
+): Extension {
   fields(limits, ["maxProposals", "maxActions", "maxChildren", "maxDepth", "ports"]);
   const { maxProposals, maxActions, maxChildren, maxDepth, ports } = limits;
   if (![maxProposals, maxActions, maxChildren, maxDepth].every(positive)) {
@@ -268,7 +251,11 @@ function portsFor(parent: CheckObjective, limits: Extension, inherited?: readonl
   });
   const dynamic = [...byId.values()].toSorted((a, b) => Number(a.id > b.id) - Number(a.id < b.id));
   const pinned = [...evidencePorts, ...dynamic].map((original, index) =>
-    pinOnePort(parent, original, { isWait: index < evidencePorts.length, inherited }),
+    pinOnePort(parent, original, {
+      isWait: index < evidencePorts.length,
+      inherited: options?.inherited,
+      inheritedDeniedPaths: options?.inheritedDeniedPaths,
+    }),
   );
   budget(limits, pinned);
   return { maxProposals, maxActions, maxChildren, maxDepth, ports: pinned };

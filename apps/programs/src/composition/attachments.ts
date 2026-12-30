@@ -5,7 +5,7 @@ import { ReactionStore } from "../adapters/sqlite/reactions.sqlite.ts";
 import type { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
 import type { ChildResult } from "../run/child-result.types.ts";
 import type { Request } from "../run/reactions.policy.ts";
-import { claimChild, returnChild } from "./attachment-continuation.ts";
+import { type claimChild, claimChildAsync, returnChild } from "./attachment-continuation.ts";
 import {
   assertSettledPortReturn,
   cancellationTarget,
@@ -31,6 +31,7 @@ import type { runCoordinator } from "./run-coordinator.ts";
 const MAX_DELAY = 2_147_483_647;
 
 class Attachments {
+  private readonly root: string | undefined;
   private readonly store: WorkflowStore;
   private readonly managed: ReturnType<typeof runCoordinator>;
   private readonly groups: BatchRunner;
@@ -45,8 +46,9 @@ class Attachments {
   constructor(
     store: WorkflowStore,
     managed: ReturnType<typeof runCoordinator>,
-    options: { signal: AbortSignal; groups: BatchRunner },
+    options: { root?: string; signal: AbortSignal; groups: BatchRunner },
   ) {
+    this.root = options.root;
     this.store = store;
     this.managed = managed;
     this.groups = options.groups;
@@ -67,12 +69,18 @@ class Attachments {
   }
 
   private context(): Parameters<typeof claimChild>[0] {
-    return { rows: this.rows, store: this.store, journal: this.journal, links: this.links };
+    return {
+      ...(this.root !== undefined && { root: this.root }),
+      rows: this.rows,
+      store: this.store,
+      journal: this.journal,
+      links: this.links,
+    };
   }
 
   private async continueRun(request: Request): Promise<void> {
     this.signal.throwIfAborted();
-    const link = claimChild(this.context(), request);
+    const link = await claimChildAsync(this.context(), request, { signal: this.signal });
     if (link) {
       await this.drive(link);
     }
@@ -260,18 +268,10 @@ class Attachments {
   }
 
   private async cancel(id: string): Promise<unknown> {
+    const { store, links, batches, rows, journal, groups, managed, signal } = this;
+    const unschedule = this.unschedule.bind(this);
     return await cancelAttachmentSubtree(
-      {
-        store: this.store,
-        links: this.links,
-        batches: this.batches,
-        rows: this.rows,
-        journal: this.journal,
-        groups: this.groups,
-        managed: this.managed,
-        signal: this.signal,
-        unschedule: (child: string): void => this.unschedule(child),
-      },
+      { store, links, batches, rows, journal, groups, managed, signal, unschedule },
       id,
     );
   }

@@ -1,4 +1,4 @@
-import { cap, port } from "@seatd/program";
+import { cap, port } from "@seatd/program/program";
 import type {
   ReviewSettled,
   TrainingReviewConfig,
@@ -16,6 +16,11 @@ import {
 } from "./review-shapes.policy.ts";
 
 const DEFAULT_CLEANUP_MS = 10_000;
+let reviewRunnerOverride: readonly string[] | undefined;
+
+function setDefaultReviewRunnerCmd(cmd: readonly string[]): void {
+  reviewRunnerOverride = [...cmd];
+}
 
 function normalizePathList(value: string | readonly string[] | undefined): readonly string[] {
   if (value === undefined) {
@@ -44,6 +49,9 @@ function validateReviewConfig(config: TrainingReviewConfig): void {
 }
 
 function defaultReviewRunnerCmd(): readonly string[] {
+  if (reviewRunnerOverride !== undefined && reviewRunnerOverride.length > 0) {
+    return reviewRunnerOverride;
+  }
   if (import.meta.dir.startsWith("/$bunfs/")) {
     return [process.execPath, "review"];
   }
@@ -127,4 +135,4 @@ function trainingReview(id: string, config: TrainingReviewConfig): TrainingRevie
   return { id, config, capability, completedEvent, skippedEvent, rules };
 }
 
-export { trainingReview };
+export { setDefaultReviewRunnerCmd, trainingReview };

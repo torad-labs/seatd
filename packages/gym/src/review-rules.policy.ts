@@ -1,4 +1,4 @@
-import { type Expr, type Fields, type Port, type Reducer, reduce } from "@seatd/program";
+import { type Expr, type Fields, type Port, type Reducer, reduce } from "@seatd/program/program";
 import type { AuthoredController, ReviewAuditInput, TrainingReviewRulesOptions } from "./review.types.ts";
 import { REVIEW_SETTLED_SHAPE } from "./review-shapes.policy.ts";
 

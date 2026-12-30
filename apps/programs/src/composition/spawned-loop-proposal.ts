@@ -17,6 +17,12 @@ import { requireExecutables } from "../control/native-preflight.adapter.ts";
 import { requireBoundServices, requireFit } from "../control/program-frames.policy.ts";
 import { checkChildGrants, checkMemberGrants } from "../run/attachment-realm.policy.ts";
 import { resolveCapabilityAction } from "../run/cluster-order.policy.ts";
+import {
+  applyInitialOverrides,
+  type PrecompiledProposalInput,
+  unwrapProposalInput,
+} from "../run/proposal-envelope.policy.ts";
+import { precompileSubprogramTsProposal } from "../run/proposal-typescript.adapter.ts";
 import type { Cut, Receipt, Request } from "../run/reactions.types.ts";
 import { digest } from "../run/values.policy.ts";
 
@@ -57,6 +63,19 @@ function resolveChildRunId(
   return `${fallbackPrefix}-${suffix}`;
 }
 
+function findSubprogramPort(parentPlan: ProgramPlan, actionName: string): ExtensionPort | undefined {
+  const routed = resolveCapabilityAction(parentPlan.caps ?? [], actionName);
+  const ownerCap = routed?.capability;
+  if (
+    ownerCap === undefined ||
+    ownerCap.kind !== "pipe-tool" ||
+    ownerCap.endpoint.catalog.adapter !== SUBPROGRAM_ADAPTER
+  ) {
+    return undefined;
+  }
+  return parentPlan.objective.extension?.ports.find((entry) => entry.id === ownerCap.id);
+}
+
 function subprogramPortOf(parentPlan: ProgramPlan, actionName: string): ExtensionPort {
   const routed = resolveCapabilityAction(parentPlan.caps ?? [], actionName);
   const ownerCap = routed?.capability;
@@ -74,15 +93,46 @@ function subprogramPortOf(parentPlan: ProgramPlan, actionName: string): Extensio
   return port;
 }
 
+async function prepareSubprogramTsProposal(
+  parentPlan: ProgramPlan,
+  options: {
+    readonly root: string;
+    readonly request: Request;
+    readonly rawProposal: string;
+    readonly signal: AbortSignal;
+  },
+): Promise<PrecompiledProposalInput | undefined> {
+  const port = findSubprogramPort(parentPlan, options.request.action);
+  if (port === undefined) {
+    return undefined;
+  }
+  return await precompileSubprogramTsProposal(options.rawProposal, {
+    root: options.root,
+    port,
+    parentPlan,
+    signal: options.signal,
+  });
+}
+
 function compileSubprogramProposal(
   parentPlan: ProgramPlan,
-  options: { readonly request: Request; readonly rawProposal: string; readonly rawBatch: string },
+  options: {
+    readonly request: Request;
+    readonly rawProposal: string;
+    readonly rawBatch: string;
+    readonly precompiled?: PrecompiledProposalInput;
+  },
 ): CompiledSubprogramProposal {
+  if (options.precompiled?.compileError !== undefined) {
+    throw options.precompiled.compileError;
+  }
   const port = subprogramPortOf(parentPlan, options.request.action);
-  const candidate: JsonValue = JSON.parse(options.rawProposal);
-  if (!isJsonObjectValue(candidate)) {
+  const unwrapped = unwrapProposalInput(options.rawProposal);
+  const baseCandidate = options.precompiled?.compiledCandidate ?? unwrapped.candidate;
+  if (!isJsonObjectValue(baseCandidate)) {
     throw new Error("Expected a data-only subprogram proposal");
   }
+  const candidate = applyInitialOverrides(baseCandidate, unwrapped.initial);
   const candidatePlan = compileCandidatePlan(candidate, port);
   const plan = verifyLink(parentPlan, port.id, candidatePlan);
   requireFit(plan);
@@ -90,10 +140,16 @@ function compileSubprogramProposal(
   checkMemberGrants(plan);
   checkChildGrants(parentPlan.objective, port, plan);
   requireExecutables(plan.objective);
-  if (options.rawBatch.trim().length === 0) {
+  const trimmedBatch = options.rawBatch.trim();
+  const fallbackBatch = unwrapped.batch ?? options.precompiled?.batchFromTs ?? candidate.batch;
+  if (trimmedBatch.length === 0 && fallbackBatch === undefined) {
     return { plan, port };
   }
-  const verified = verifyBatch(plan, JSON.parse(options.rawBatch));
+  let parsedBatch: JsonValue = fallbackBatch ?? {};
+  if (trimmedBatch.length > 0) {
+    parsedBatch = JSON.parse(trimmedBatch);
+  }
+  const verified = verifyBatch(plan, parsedBatch);
   return {
     plan,
     port,
@@ -181,6 +237,29 @@ function buildSubprogramReceipt(
   };
 }
 
+async function maybePrecompileLoopProposal(
+  ctx: { readonly root: string; readonly loops: { read(id: string): SpawnedLoopRecord | undefined } },
+  parentPlan: ProgramPlan,
+  options: {
+    readonly childRunId: string;
+    readonly request: Request;
+    readonly rawProposal: string;
+    readonly signal: AbortSignal;
+  },
+): Promise<PrecompiledProposalInput | undefined> {
+  if (ctx.loops.read(options.childRunId) !== undefined) {
+    return undefined;
+  }
+  const result = await prepareSubprogramTsProposal(parentPlan, {
+    root: ctx.root,
+    request: options.request,
+    rawProposal: options.rawProposal,
+    signal: options.signal,
+  });
+  options.signal.throwIfAborted();
+  return result;
+}
+
 export type { CompiledSubprogramProposal };
 export {
   buildBatchSummaryFields,
@@ -189,6 +268,8 @@ export {
   collectServiceCapabilities,
   compileSubprogramProposal,
   decodeRequestArguments,
+  maybePrecompileLoopProposal,
+  prepareSubprogramTsProposal,
   readStringField,
   resolveChildRunId,
 };

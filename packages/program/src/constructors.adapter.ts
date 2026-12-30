@@ -95,4 +95,103 @@ function inspectBody(body: ts.ConciseBody, names: ReadonlySet<string>, scope: Co
   inspect(body);
 }
 
-export { constructors };
+function isForbiddenProposalNode(node: ts.Node): boolean {
+  return (
+    ts.isAwaitExpression(node) ||
+    ts.isDeleteExpression(node) ||
+    ts.isNewExpression(node) ||
+    ts.isPostfixUnaryExpression(node)
+  );
+}
+
+function collectBindingNames(name: ts.BindingName, out: Set<string>): void {
+  if (ts.isIdentifier(name)) {
+    out.add(name.text);
+    return;
+  }
+  for (const element of name.elements) {
+    if (ts.isBindingElement(element)) {
+      collectBindingNames(element.name, out);
+    }
+  }
+}
+
+function extendArrowLocals(fn: ts.ArrowFunction, prior: ReadonlySet<string>): Set<string> {
+  if (!ts.isCallExpression(fn.parent)) {
+    fail(fn);
+  }
+  const next = new Set(prior);
+  for (const param of fn.parameters) {
+    collectBindingNames(param.name, next);
+  }
+  return next;
+}
+
+function isImportBinding(decl: ts.Declaration): boolean {
+  return ts.isImportSpecifier(decl) || ts.isNamespaceImport(decl) || ts.isImportClause(decl);
+}
+
+function isExternalModuleImport(decl: ts.Declaration | undefined): boolean {
+  if (decl === undefined || !isImportBinding(decl)) {
+    return false;
+  }
+  const statement = ts.findAncestor(decl, ts.isImportDeclaration);
+  if (!(statement && ts.isStringLiteral(statement.moduleSpecifier))) {
+    return false;
+  }
+  return !statement.moduleSpecifier.text.startsWith(".");
+}
+
+function shouldSkipCaptureIdentifier(
+  node: ts.Identifier,
+  localParams: ReadonlySet<string>,
+  scope: ConstructorScope,
+): boolean {
+  const { parent } = node;
+  if ((ts.isPropertyAccessExpression(parent) || ts.isPropertyAssignment(parent)) && parent.name === node) {
+    return true;
+  }
+  return localParams.has(node.text) || isExternalModuleImport(scope.declaration(node));
+}
+
+function inspectStaticCapture(value: ts.Expression, scope: ConstructorScope): void {
+  const active = new Set<ts.Expression>();
+  const checked = new Set<ts.Expression>();
+  function visitTarget(target: ts.Expression, at: ts.Identifier): void {
+    if (checked.has(target)) {
+      return;
+    }
+    if (active.has(target)) {
+      fail(at, "cyclic constructor capture");
+    }
+    active.add(target);
+    visit(target, new Set());
+    active.delete(target);
+    checked.add(target);
+    scope.captures.add(target);
+  }
+  function visit(node: ts.Node, localParams: ReadonlySet<string>): void {
+    if (ts.isTypeNode(node)) {
+      return;
+    }
+    if (ts.isArrowFunction(node)) {
+      visit(node.body, extendArrowLocals(node, localParams));
+      return;
+    }
+    if (ts.isIdentifier(node)) {
+      if (!shouldSkipCaptureIdentifier(node, localParams, scope)) {
+        for (const target of captures(node, scope)) {
+          visitTarget(target, node);
+        }
+      }
+      return;
+    }
+    if (isForbiddenProposalNode(node)) {
+      fail(node);
+    }
+    ts.forEachChild(node, (child) => visit(child, localParams));
+  }
+  visit(value, new Set());
+}
+
+export { constructors, inspectStaticCapture };

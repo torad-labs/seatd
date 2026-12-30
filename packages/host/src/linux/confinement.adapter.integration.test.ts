@@ -1,5 +1,5 @@
 import { expect } from "bun:test";
-import { symlinkSync } from "node:fs";
+import { mkdirSync, symlinkSync } from "node:fs";
 import { bareNameOutput } from "../_bare-name-launch.ts";
 import { confinementFolders } from "../_confined-probe.ts";
 import { describe, test } from "../_linux-tests.ts";
@@ -14,6 +14,43 @@ const SYSTEM_PROBE = [
   "[ -e /etc/ssl ] && echo certificates",
   "echo ran",
 ].join("\n");
+
+async function runReadOnlySymlinkProbe(): Promise<{ readonly exitCode: number; readonly stdout: string }> {
+  const { workspace, deniedPath, programs, remove } = await confinementFolders();
+  const backend = createLinuxConfinement();
+  try {
+    const roRoot = `${programs}/project`;
+    const roSealed = `${roRoot}/sealed`;
+    const roAlias = `${programs}/project-link`;
+    const deniedAlias = `${programs}/denied-link`;
+    mkdirSync(roSealed, { recursive: true });
+    await Promise.all([
+      Bun.write(`${roRoot}/open.txt`, "visible"),
+      Bun.write(`${roSealed}/secret.txt`, "hidden"),
+      Bun.write(`${deniedPath}/token.txt`, "blocked"),
+    ]);
+    symlinkSync(roRoot, roAlias);
+    symlinkSync(deniedPath, deniedAlias);
+    const script = [
+      `cat "${roRoot}/open.txt" && echo ""`,
+      `cat "${roAlias}/open.txt" && echo ""`,
+      `! touch "${roRoot}/tamper.txt" 2>/dev/null && echo "ro-enforced"`,
+      `! cat "${roRoot}/sealed/secret.txt" 2>/dev/null && echo "real-masked"`,
+      `! cat "${roAlias}/sealed/secret.txt" 2>/dev/null && echo "alias-masked"`,
+      `! cat "${deniedAlias}/token.txt" 2>/dev/null && echo "denied-alias-blocked"`,
+    ].join("\n");
+    const proc = await backend.spawn({
+      argv: ["/bin/sh", "-c", script],
+      workspace,
+      deniedPaths: [deniedPath, roSealed],
+      readOnlyPaths: [roRoot, roAlias, deniedAlias],
+    });
+    const [exitCode, stdout] = await Promise.all([proc.exited, new Response(proc.stdout).text()]);
+    return { exitCode, stdout };
+  } finally {
+    await remove();
+  }
+}
 
 describe("linux K3 confinement adapter", () => {
   confinementContract({
@@ -49,5 +86,12 @@ describe("linux K3 confinement adapter", () => {
     } finally {
       await remove();
     }
+  });
+
+  test("readOnlyPaths under /tmp and through symlinks stay mounted read-only while masking denied subpaths", async () => {
+    expect(await runReadOnlySymlinkProbe()).toEqual({
+      exitCode: 0,
+      stdout: "visible\nvisible\nro-enforced\nreal-masked\nalias-masked\ndenied-alias-blocked\n",
+    });
   });
 });

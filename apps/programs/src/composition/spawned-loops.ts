@@ -240,7 +240,7 @@ class SpawnedLoops implements SubprogramRuntime {
       return await executeSyncRunAction(ctx, parentRun, { parentPlan, ...options });
     }
     if (bare === "spawnLoop") {
-      return executeSpawnLoopAction(ctx, parentRun, { parentPlan, request: options.request });
+      return await executeSpawnLoopAction(ctx, parentRun, { parentPlan, ...options });
     }
     if (bare === "cancelLoop") {
       return await executeCancelLoopAction(ctx, parentRun, options);

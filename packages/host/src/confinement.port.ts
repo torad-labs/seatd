@@ -31,6 +31,8 @@ export interface ConfinementLaunchSpec {
   readonly workspace: string;
   /** Absolute paths that the confined child must not stat, read, write, or connect to. */
   readonly deniedPaths: readonly string[];
+  /** Optional host paths exposed read-only inside the confined boundary (with deniedPaths still masked). */
+  readonly readOnlyPaths?: readonly string[];
   /** Optional host home directory whose credential subdirectories must be excluded. */
   readonly homeDir?: string;
   /** Explicit minimal child environment variables; ambient host variables are never inherited. */

@@ -254,7 +254,7 @@ function startProgramCoordinators(
   const groups = new BatchRunner(store, managed, lifetime.signal, { shouldDeferPump: true });
   loops = new SpawnedLoops(store, root, { managed, groups, signal: lifetime.signal, failed: options.failed });
   wakeRun = (run: string): void => routeWake(run, { groups, children: childrenRef, managed });
-  const children = new Attachments(store, managed, { signal: lifetime.signal, groups });
+  const children = new Attachments(store, managed, { root, signal: lifetime.signal, groups });
   groups.bindCancel((run: string) => children.cancelRun(run));
   childrenRef = children;
   sweepHeld(managed.sweepHeld, lifetime.signal, options.failed);

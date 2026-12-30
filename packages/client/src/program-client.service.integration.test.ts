@@ -106,6 +106,23 @@ test("surfaces refusals, disconnects, timeouts, and AbortSignal cancellations cl
     setTimeout(() => inFlight.abort(), ABORT_DELAY_MS);
     await expect(pending).rejects.toBeInstanceOf(ProgramClientError);
     await expect(pending).rejects.toMatchObject({ code: "aborted" });
+
+    const runAbort = new AbortController();
+    const longRunError = client
+      .run({ id: "long-1", plan: { version: 2 }, subject: "s" }, { signal: runAbort.signal })
+      .catch((error: unknown) => error);
+    const triggerAbort = new AbortController();
+    const longTriggerError = client
+      .call("trigger", { id: "long-1", port: "p", trigger: "t", epoch: 1 }, { signal: triggerAbort.signal })
+      .catch((error: unknown) => error);
+    await Bun.sleep(SHORT_TIMEOUT_MS * 2);
+    runAbort.abort();
+    triggerAbort.abort();
+    expect(await longRunError).toMatchObject({ name: "ProgramClientError", code: "aborted" });
+    expect(await longTriggerError).toMatchObject({ name: "ProgramClientError", code: "aborted" });
+    await expect(
+      client.run({ id: "timed-1", plan: { version: 2 }, subject: "s" }, { timeoutMs: SHORT_TIMEOUT_MS }),
+    ).rejects.toMatchObject({ code: "timeout" });
   } finally {
     await server.stop();
   }

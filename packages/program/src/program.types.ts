@@ -19,6 +19,7 @@ import {
   emit as lowerEmit,
   stop as lowerStop,
   type MonitorDefinition,
+  monitorState,
   type Signature,
 } from "./authoring.ts";
 import {
@@ -38,7 +39,6 @@ import {
   type ControllerIntent,
   type Expr,
   type Fields,
-  type MonitorStateSpec,
   exits as outcomes,
   type Reducer,
   type RequestIntent,
@@ -48,10 +48,25 @@ import {
   type SpecMonitor,
 } from "./program-data.types.ts";
 
+import {
+  instantiate as makeInstantiation,
+  serializeProposal as makeSerializedProposal,
+  tsProposal as makeTsProposal,
+  PROPOSAL_ENVELOPE_TAG as proposalEnvelopeTag,
+  PROPOSAL_ENVELOPE_VERSION as proposalEnvelopeVersion,
+  stripCompilerLocations as stripSourceLocations,
+} from "./proposal.ts";
+
 // Only the authoring bundle sets this marker. An indirect call must not run
 // an unchecked constructor callback that the static lowering pass never saw.
 declare const programCheckedHandlerTag: string | undefined;
 const exits: typeof outcomes = outcomes;
+const instantiate: typeof makeInstantiation = makeInstantiation;
+const PROPOSAL_ENVELOPE_TAG: typeof proposalEnvelopeTag = proposalEnvelopeTag;
+const PROPOSAL_ENVELOPE_VERSION: typeof proposalEnvelopeVersion = proposalEnvelopeVersion;
+const serializeProposal: typeof makeSerializedProposal = makeSerializedProposal;
+const stripCompilerLocations: typeof stripSourceLocations = stripSourceLocations;
+const tsProposal: typeof makeTsProposal = makeTsProposal;
 interface ProgramAction<S extends Shape> extends Action<Input<S>, undefined> {
   from(reads: Readonly<Record<keyof S, string>>): RequestIntent;
 }
@@ -61,27 +76,17 @@ function actionHandle<const S extends Shape, T extends { readonly isCallerAction
   input: S,
   ownership: T,
 ): ProgramAction<S> & T {
-  return Object.freeze(
-    Object.assign(
-      (): never => {
-        throw new Error("Compile action calls with buildProgram or use .from() for state reads");
-      },
-      ownership,
-      {
-        key,
-        input,
-        owner: undefined,
-        from(reads: Readonly<Record<keyof S, string>>): RequestIntent {
-          return Object.freeze({
-            kind: "request",
-            action: key,
-            ...(ownership.isCallerAction && { caller: true as const }),
-            reads: Object.freeze({ ...reads }),
-          });
-        },
-      },
-    ),
-  );
+  const failDirect = (): never => {
+    throw new Error("Compile action calls with buildProgram or use .from() for state reads");
+  };
+  const from = (reads: Readonly<Record<keyof S, string>>): RequestIntent =>
+    Object.freeze({
+      kind: "request" as const,
+      action: key,
+      ...(ownership.isCallerAction && { caller: true as const }),
+      reads: Object.freeze({ ...reads }),
+    });
+  return Object.freeze(Object.assign(failDirect, ownership, { key, input, owner: undefined, from }));
 }
 
 /** The launch objective supplies the binding. Aliases must never replace the captured factory. */
@@ -190,24 +195,11 @@ function spec(contractOrName: Contract | string, definition?: MonitorDefinition)
     ),
   };
 }
-function monitorState(state: MonitorDefinition["states"][string]): MonitorStateSpec {
-  const { on: transitions, ...rest } = state;
-  if (!transitions) {
-    return rest;
-  }
-  const rows: Record<string, NonNullable<MonitorStateSpec["on"]>[string]> = {};
-  for (const [event, target] of Object.entries(transitions)) {
-    if (typeof target === "function") {
-      throw new Error("Compile typed monitors with buildProgram");
-    }
-    rows[event] = target;
-  }
-  return { ...rest, on: rows };
-}
 const monitor: typeof spec = spec;
 
 export type { Action, Binding, Operations, Port } from "./bindings.ts";
 export type {
+  ActionRetrySpec,
   AttachIntent,
   AwakeableIntent,
   AwakeableOptions,
@@ -278,6 +270,7 @@ export type {
   StreamCapability,
   Subscription,
 } from "./program-data.types.ts";
+export type { ProposalEnvelope, TsProposalOptions } from "./proposal.ts";
 export const MAX_REQUESTS: number = requestCeiling;
 export {
   attach,
@@ -288,14 +281,20 @@ export {
   cluster,
   emit,
   exits,
+  instantiate,
   monitor,
   movePort,
   on,
+  PROPOSAL_ENVELOPE_TAG,
+  PROPOSAL_ENVELOPE_VERSION,
   port,
   program,
   programAction,
   reduce,
   scope,
+  serializeProposal,
   spec,
   stop,
+  stripCompilerLocations,
+  tsProposal,
 };
