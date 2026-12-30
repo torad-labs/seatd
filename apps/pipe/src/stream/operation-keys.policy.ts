@@ -86,6 +86,7 @@ const wireNames = {
   sendNow: "send_now",
   separateInterface: "separate_interface",
   serverName: "ServerName",
+  nativeConversationId: "native_conversation_id",
   sessionId: "session_id",
   stepIndex: "step_index",
   stepType: "step_type",

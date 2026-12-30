@@ -169,6 +169,12 @@ if (hasLinuxTerminal() && existsSync("/usr/bin/bwrap")) {
 
 test("resume preserves the original wire address through translator and response", () => {
   const launch = parseClaudeArgs(["--resume", session], { fallbackVersion: "2.1.358" });
+  const native = crypto.randomUUID();
+  const distinct = parseClaudeArgs(["--session-id", session, "--resume", native], {
+    fallbackVersion: "2.1.358",
+  });
+  expect(desktopSession(distinct)).toBe(session);
+  expect(distinct.resume).toBe(native);
   const sessionId = desktopSession(launch);
   expect(desktopSession(launch, "other")).toBe(session);
   expect(sessionId).toBe(session);

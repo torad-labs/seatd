@@ -9,11 +9,6 @@ import { readTranscript } from "./agy-terminal-transcript.adapter.ts";
 
 const DIAGNOSTIC_ROWS = 8;
 const PICKER_MOVES = 16;
-function hasTranscript(connection: TerminalOwner): boolean {
-  return (
-    connection.turn !== undefined || connection.transcriptWatch !== undefined || connection.keyboard.has()
-  );
-}
 function redrawTerminal(connection: TerminalOwner): void {
   if (!connection.term || connection.isStopped) {
     return;
@@ -30,7 +25,7 @@ function redrawTerminal(connection: TerminalOwner): void {
     if (connection.address) {
       pick(connection, frame, connection.address);
     }
-    if (hasTranscript(connection)) {
+    if (connection.currentOwner() !== undefined) {
       readTranscript(connection, frame);
     }
     if (
@@ -40,13 +35,6 @@ function redrawTerminal(connection: TerminalOwner): void {
       connection.log(`unrecognized editor layout ${layout(frame, connection.keyboard.ui)}`);
     }
     connection.keyboard.redraw();
-    if (
-      connection.presenting &&
-      connection.turn?.step !== undefined &&
-      editor(frame, [], connection.keyboard.ui)
-    ) {
-      connection.shown();
-    }
     if (connection.isClosing) {
       connection.sendEof();
     }
@@ -154,7 +142,8 @@ function publishReady(connection: TerminalOwner, id: string, model: string): voi
       servers: required(connection.catalog)
         .rows(connection.tools.registered(), (name) => connection.tools.catalogName(name))
         .map((row) => ({ name: required(row.name), status: required(row.status) })),
-      permission: connection.options.launch.permissionMode,
+      ...(connection.options.launch.resume !== undefined &&
+        connection.options.launch.resume !== "" && { conversation: connection.options.launch.resume }),
     }),
     model,
     cwd: process.cwd(),

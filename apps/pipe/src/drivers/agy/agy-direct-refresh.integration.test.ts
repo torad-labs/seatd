@@ -57,7 +57,6 @@ async function connected(s: OwnershipScene): Promise<Connection> {
       name: "mcp_set_servers",
       payload: { servers: { [name]: { type: "sdk", name } } },
     });
-  Object.assign(s.adapter, { turn: { id: "busy", step: 0, fingerprint: "" } });
   return { invoke, change, next };
 }
 const rpc = (id: number, text: string, server: string): JsonRecord => ({

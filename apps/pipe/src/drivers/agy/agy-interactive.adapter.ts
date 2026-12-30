@@ -15,8 +15,10 @@ import type { View } from "./agy-editor.policy.ts";
 import type { Options } from "./agy-interactive.types.ts";
 import { idle, pickerEditor } from "./agy-picker.policy.ts";
 import { dispatchTerminal } from "./agy-terminal-dispatch.adapter.ts";
+import type { Stop } from "./agy-terminal-end.policy.ts";
 import { TerminalDelivery } from "./agy-terminal-input.service.ts";
-import type { Address, FsWatcher, Turn } from "./agy-terminal-owner.types.ts";
+import type { Input } from "./agy-terminal-keyboard.types.ts";
+import type { Address, FsWatcher, PermissionReply } from "./agy-terminal-owner.types.ts";
 import { redrawTerminal } from "./agy-terminal-view.adapter.ts";
 
 const UUID = /^[0-9a-f-]{36}$/u;
@@ -41,7 +43,6 @@ class InteractiveAgy implements OperationAdapter {
   routes!: DirectHooks;
   listener?: ReturnType<typeof listenForHooks>;
   keyboard!: TerminalDelivery;
-  presenting: PromiseWithResolvers<void> | undefined;
   // Keyboard mapping from the launch profile, never an inferred list of pending work.
   queueKey: "queue" | "send-immediately" | undefined = "queue";
   roster?: AgyRoster;
@@ -89,7 +90,10 @@ class InteractiveAgy implements OperationAdapter {
   profile = "";
   initial = new Set<string>();
   address: Address | undefined;
-  turn: Turn | undefined;
+  // Desktop UUID -> native USER_INPUT step. These are output addresses only.
+  readonly recipients = new Map<string, number>();
+  permission: PermissionReply | undefined;
+  stop: Stop | undefined;
   watcher?: FsWatcher;
   cursor = 0;
   transcriptWatch?: FsWatcher;
@@ -156,12 +160,18 @@ class InteractiveAgy implements OperationAdapter {
       return this.keyboard.waitForChange();
     }
     if (["defer", "steer", "submit", "withdraw", "queueUpdate"].includes(command.kind)) {
-      return this.presenting?.promise ?? this.keyboard.writable(command);
+      return this.keyboard.writable(command);
     }
   }
-  shown(): void {
-    this.presenting?.resolve();
-    this.presenting = undefined;
+  hasRecipient(id: string): boolean {
+    return this.recipients.has(id);
+  }
+  sendInput(command: Input): Dispatch {
+    return this.keyboard.submit(
+      command,
+      this.routes.reviewPrompt(command.parts.join(""), () => this.isStopped),
+      this.queueKey === "send-immediately",
+    );
   }
   currentOwner(): string | undefined {
     if (this.options.standard) {
@@ -195,7 +205,6 @@ class InteractiveAgy implements OperationAdapter {
     this.isStopped = true;
     this.releaseLists();
     this.queries.identity = undefined;
-    this.shown();
     this.keyboard.fail();
     this.routes.close();
     this.listener?.close();
@@ -211,12 +220,15 @@ class InteractiveAgy implements OperationAdapter {
     if (this.opening !== undefined && this.opening !== "") {
       this.problem(this.opening, "io_error");
     }
-    if (this.turn?.choice?.reply) {
-      this.observe({ kind: "withdrawn", id: this.turn.choice.reply.id });
+    if (this.permission?.reply) {
+      this.observe({ kind: "withdrawn", id: this.permission.reply.id });
     }
-    if (this.turn) {
-      this.observe({ kind: "lost", id: this.turn.id });
+    for (const id of this.recipients.keys()) {
+      this.observe({ kind: "lost", id });
     }
+    this.recipients.clear();
+    this.permission = undefined;
+    this.stop = undefined;
     if (this.address) {
       clearTimeout(this.address.deadline);
       this.problem(this.address.id, "uncertain");
@@ -224,7 +236,6 @@ class InteractiveAgy implements OperationAdapter {
     }
     this.childWire.cursors.clear();
     this.queries.actions?.launches.close();
-    this.turn = undefined;
     this.opening = undefined;
     this.endRequest = undefined;
     this.term?.close();

@@ -138,7 +138,7 @@ def controls(path,args,api,add):
             add('standard-turns',[api.row('live',label,'pass' if ok else 'fail','Native transcript, matched result and callback scope.',facts=dict(verified_model=verified,answers=len(actions),user_steps=len(sequence)))])
             expect(verified and not quota(root),'no verified native model')
         s.close()
-    owner,=[d.name for d in (root/'agy/brain').iterdir() if re.fullmatch('[0-9a-f-]{36}',d.name)]
+    owner,=[event['native_conversation_id'] for event in s.events if 'native_conversation_id' in event]
     s=stage(Caller(None,root,fresh(),'resume',resume=owner),path,args,work)
     with s:
         ack,_=s.control(s.controls['initialize']);scoped(s,path)

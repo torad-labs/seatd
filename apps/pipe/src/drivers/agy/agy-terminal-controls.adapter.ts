@@ -5,7 +5,7 @@ import { directHookListing } from "./agy-direct-actions.adapter.ts";
 import { cancelledBy, permissionEdits } from "./agy-direct-approval.policy.ts";
 import { observedReport } from "./agy-direct-report.service.ts";
 import { editor } from "./agy-editor.policy.ts";
-import { pickerEditor, pickFor } from "./agy-picker.policy.ts";
+import { localPickerMenu, pickerEditor, pickFor, selection } from "./agy-picker.policy.ts";
 import { activePermission, fingerprint } from "./agy-prompt.policy.ts";
 import type { TerminalOwner } from "./agy-terminal-owner.types.ts";
 
@@ -131,7 +131,7 @@ function answerTerminal(
   if (answer === "answered" || command.kind === "hostReply") {
     return answer;
   }
-  const choice = connection.turn?.choice;
+  const choice = connection.permission;
   if (
     !choice?.reply ||
     choice.reply.id !== id ||
@@ -191,19 +191,35 @@ function requestModel(
   if (!target) {
     return "scope_mismatch";
   }
-  const deadline = setTimeout(() => {
-    if (connection.address?.id === id) {
-      connection.log(`picker unconfirmed at ${connection.address.phase}`);
-      connection.address = undefined;
-      connection.problem(id, "uncertain");
-      connection.keyboard.redraw();
-    }
-  }, REPLY_BUDGET);
+  const deadline = setTimeout(() => expirePicker(connection, id), REPLY_BUDGET);
   connection.address = { id, target, phase: "gesture", prior: "", moves: 0, deadline };
   // Only a local TUI menu gesture. No Return accompanies this write.
   // pick() requires the live, matching native command completion first.
   connection.put(connection.keyboard.ui.keys.picker);
   return "requested";
+}
+
+// Never submit an expired gesture or clear an unrelated draft.
+function expirePicker(connection: TerminalOwner, id: string): void {
+  const { address } = connection;
+  if (address?.id !== id) {
+    return;
+  }
+  clearTimeout(address.deadline);
+  const frame = required(connection.screen).frame();
+  const { ui } = connection.keyboard;
+  connection.address = undefined;
+  connection.log(`picker unconfirmed at ${address.phase}`);
+  connection.problem(id, "uncertain");
+  if (
+    address.phase === "gesture" &&
+    (editor(frame, [], ui)?.draft === ui.keys.picker || localPickerMenu(frame, ui))
+  ) {
+    connection.put(ui.keys.clear);
+  } else if (address.phase === "options" && selection(frame, address.target, ui) !== undefined) {
+    connection.put(ui.keys.cancel);
+  }
+  connection.keyboard.keyboardChanged();
 }
 
 function requestEnd(
@@ -229,4 +245,4 @@ function requestEnd(
   return "requested";
 }
 
-export { answerTerminal, inspectTerminal, requestEnd, requestModel };
+export { answerTerminal, expirePicker, inspectTerminal, requestEnd, requestModel };

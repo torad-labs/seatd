@@ -173,6 +173,9 @@ class DesktopProjection implements OperationTranslator {
       case "pendingInput":
         this.lifecycle(id, "queued");
         return;
+      case "nativeIdentity":
+        this.system("notification", wireObject([[wireNames.nativeConversationId, event.conversation]]));
+        return;
       case "ownerRead":
         this.write(sessionStateChangedFrame(this.context, "running"));
         this.lifecycle(id, "started");
@@ -201,6 +204,7 @@ class DesktopProjection implements OperationTranslator {
           | "callbackIssue"
           | "unresolvedInput"
           | "pendingInput"
+          | "nativeIdentity"
           | "ownerRead"
           | "pickup";
       }

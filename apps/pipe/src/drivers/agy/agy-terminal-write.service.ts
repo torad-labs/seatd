@@ -1,5 +1,4 @@
 import type { PromptReview } from "../../stream/operation.types.ts";
-import { required } from "../../stream/operation-value.policy.ts";
 import { digest, type View } from "./agy-editor.policy.ts";
 import type { Input, TerminalKeyboard, Write } from "./agy-terminal-keyboard.types.ts";
 import { requiresFullReceipt, safePaste } from "./agy-terminal-text.policy.ts";
@@ -19,11 +18,8 @@ function sendInput(
   if (!safePaste(text) || (command.kind === "defer" && command.priority !== "next")) {
     return "scope_mismatch";
   }
-  if (io.refs.has(id)) {
-    return "transferring";
-  }
   // Only the binding calls this after writable resolves. No second writer or deferred payload.
-  if (io.write || io.before !== undefined) {
+  if (io.write) {
     throw new Error("concurrent terminal writer bypassed binding");
   }
   const signal = Promise.withResolvers<void>();
@@ -36,6 +32,7 @@ function sendInput(
   const w: Write = {
     id,
     fingerprint: digest(text),
+    length: text.length,
     stage: "review",
     done: signal.promise,
     release: signal.resolve,
@@ -71,7 +68,8 @@ function typeInput(io: TerminalKeyboard, w: Write, command: Input): void {
   const text = command.parts.join("");
   const isDirected = Boolean(command.origin);
   const { id } = w;
-  if (requiresFullReceipt(command)) {
+  const isAtIdle = io.view()?.isIdle === true;
+  if (isAtIdle || requiresFullReceipt(command)) {
     // Desktop can send several paragraphs or a peer envelope. AGY folds these
     // drafts. Use a single bracketed paste and correlate the next
     // physical input with its entire original digest, never a preview.
@@ -80,10 +78,10 @@ function typeInput(io: TerminalKeyboard, w: Write, command: Input): void {
     }
     w.type = undefined;
     w.stage = "enter";
-    io.refs.set(id, { fingerprint: w.fingerprint, isDirected });
+    io.refs.set(id, { fingerprint: w.fingerprint, length: w.length, isAtIdle, isDirected });
     io.lastEnter = io.clock();
     let selectedEnter: string;
-    if (w.isAlternate && !(io.view()?.isIdle === true)) {
+    if (w.isAlternate && !isAtIdle) {
       selectedEnter = io.ui.keys.alternate;
     } else {
       selectedEnter = io.ui.keys.submit;
@@ -156,6 +154,7 @@ function observePending(io: TerminalKeyboard, v: View): void {
     io.visibleCount = v.rows.length;
     if (v.rows.length === 0 && io.action?.isIssued === true && io.action.kind === "promote") {
       io.action.hasDeparted = true;
+      io.keyboardChanged();
       io.confirmPromotion();
     }
   }
@@ -163,16 +162,13 @@ function observePending(io: TerminalKeyboard, v: View): void {
 
 function witness(io: TerminalKeyboard, v: View): void {
   if (!v.draft && io.same(v)) {
-    // The pending row may appear after the empty editor releases the writer.
-    // A later prefix change updates the address without repeating that event.
-    for (const [i, [id, ref]] of Array.from(io.refs).entries()) {
-      const isFirstView = !Object.hasOwn(ref, "prefix");
-      ref.prefix = required(v.prefixes[i]);
-      if (isFirstView) {
+    for (const [id, ref] of io.refs) {
+      if (!ref.witnessed) {
+        ref.witnessed = true;
         io.observe({ kind: "pendingInput", id, count: v.rows.length });
       }
     }
   }
 }
 
-export { advanceInput, enterDelay, observePending, sendInput };
+export { advanceInput, observePending, sendInput };

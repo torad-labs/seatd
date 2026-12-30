@@ -5,6 +5,7 @@
   "workspaces": ["apps/*", "packages/*"],
   "scripts": {
     "check": "bun scripts/check.ts",
+    "check:pipe-ownership": "bun scripts/pipe-ownership-check.ts",
     "check:changed": "bun scripts/check-changed.ts",
     "fix": "bun scripts/fix.ts",
     "check:agy-live": "bun scripts/agy-live-check.ts",

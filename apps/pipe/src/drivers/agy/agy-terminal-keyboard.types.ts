@@ -12,15 +12,18 @@ interface Action {
   hasDeparted?: boolean;
   isReceived?: boolean;
 }
-// Wire addresses only. A prefix is evidence from one complete native redraw.
+// Ephemeral wire addresses. No prompt body survives the write.
 interface Receipt {
   readonly fingerprint: string;
   readonly isDirected: boolean;
-  prefix?: string | undefined;
+  readonly length: number;
+  readonly isAtIdle: boolean;
+  witnessed?: true;
 }
 interface Write {
   id: string;
   fingerprint: string;
+  length: number;
   stage: "review" | "draft" | "enter";
   isAlternate: boolean;
   type?: (() => void) | undefined;
@@ -36,7 +39,6 @@ interface TerminalKeyboard {
   keyboardChanged(): void;
   visibleCount: number;
   lastEnter: number;
-  before: Promise<void> | undefined;
   readonly observe: Observe;
   put(keys: string): void;
   clock(): number;

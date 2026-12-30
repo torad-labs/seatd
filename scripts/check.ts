@@ -52,6 +52,7 @@ const independent: readonly Step[] = [
     command: toolCommand("depcruise", "--config", ".dependency-cruiser.mjs", "apps", "packages", "scripts"),
   },
   { name: "knip", command: toolCommand("knip") },
+  { name: "pipe ownership", command: ["bun", "scripts/pipe-ownership-check.ts"] },
   { name: "ci shards", command: ["bun", "scripts/ci-shards-check.ts"] },
   { name: "tests that catch nothing, dead ends", command: ["bun", "scripts/worth-check.ts"] },
   { name: "ast-grep", command: toolCommand("ast-grep", "scan", "apps", "packages", "scripts") },

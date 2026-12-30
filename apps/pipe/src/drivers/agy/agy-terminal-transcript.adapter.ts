@@ -14,7 +14,7 @@ import { editor } from "./agy-editor.policy.ts";
 import { idle } from "./agy-picker.policy.ts";
 import { activePermission, fingerprint } from "./agy-prompt.policy.ts";
 import { plannerEnd } from "./agy-terminal-end.policy.ts";
-import type { TerminalOwner, Turn } from "./agy-terminal-owner.types.ts";
+import type { TerminalOwner } from "./agy-terminal-owner.types.ts";
 import { terminalTask } from "./agy-terminal-task.policy.ts";
 
 const USER_REQUEST = /^<USER_REQUEST>\n(?<message>[\s\S]*?)\n<\/USER_REQUEST>(?:\n|$)/u;
@@ -35,76 +35,90 @@ function readTranscript(connection: TerminalOwner, frame: string): void {
     observeTask(connection, row, owner);
     connection.cursor += 1;
   }
-  const { turn } = connection;
-  if (!turn) {
+  projectResult(connection, rows, frame);
+}
+
+// Output-only join. Native steps are keys, never a lifecycle or an input gate.
+// Re-read owner evidence on either channel. Do not guess from PreInvocation order.
+function projectResult(connection: TerminalOwner, rows: readonly JsonRecord[], frame: string): void {
+  const first = connection.recipients.entries().next().value;
+  if (!first) {
+    if (!connection.keyboard.has()) {
+      connection.stop = undefined;
+    }
     return;
   }
-  const { step } = turn;
-  if (step === undefined) {
+  const [id, step] = first;
+  const { stop } = connection;
+  if (stop?.step !== undefined && stop.step <= step) {
+    connection.stop = undefined;
     return;
   }
-  const planner = rows.findLast(
-    (row) =>
-      row.type === "PLANNER_RESPONSE" &&
-      row.source === "MODEL" &&
-      row.status === "DONE" &&
-      typeof row.step_index === "number" &&
-      row.step_index > step,
-  );
-  if (!planner) {
+  if (stop && stop.termination !== "natural") {
+    finishStop(connection, id, stop.termination);
     return;
   }
-  if (permission(connection, turn, planner, frame)) {
-    return;
+  const latest = rows.findLast((row) => row.type === "PLANNER_RESPONSE" || row.type === "USER_INPUT");
+  if (
+    latest?.type === "PLANNER_RESPONSE" &&
+    latest.status === "DONE" &&
+    latest.source === "MODEL" &&
+    typeof latest.step_index === "number" &&
+    latest.step_index > step
+  ) {
+    permission(connection, latest, frame);
   }
-  // A stale permission panel cannot delay a real terminal record.
   const result = plannerEnd(
     rows,
-    turn,
-    connection.listener !== undefined,
-    idle(frame, connection.keyboard.ui),
+    step,
+    stop,
+    connection.listener === undefined && idle(frame, connection.keyboard.ui),
   );
   if (!result) {
     return;
   }
-  if (turn.choice?.reply) {
-    connection.observe({ kind: "withdrawn", id: turn.choice.reply.id });
-  }
   connection.log(result.source);
+  retire(connection);
   connection.routes.settleStop(false, true);
-  connection.turn = undefined;
-  connection.shown();
-  connection.observe({ kind: "terminal", id: turn.id, status: "success", result });
+  connection.observe({ kind: "terminal", id, status: "success", result });
   connection.keyboard.ownerFinished();
 }
-
+function retire(connection: TerminalOwner): void {
+  if (connection.permission?.reply) {
+    connection.observe({ kind: "withdrawn", id: connection.permission.reply.id });
+  }
+  connection.permission = undefined;
+  connection.recipients.clear();
+  connection.stop = undefined;
+}
+function finishStop(connection: TerminalOwner, id: string, termination: string | undefined): void {
+  retire(connection);
+  connection.routes.settleStop(termination === "cancelled", termination === "custom_hook");
+  let status: "interrupted" | "stopped" | "failed" = "failed";
+  if (termination === "cancelled") {
+    status = "interrupted";
+  }
+  if (termination === "custom_hook") {
+    status = "stopped";
+  }
+  connection.observe({ kind: "terminal", id, status, result: { termination, source: "native_stop" } });
+  connection.keyboard.ownerFinished();
+}
 function inputReceipt(connection: TerminalOwner, row: JsonRecord): void {
-  let { turn } = connection;
-  const body = stringField(row, "content") ?? "";
   if (
-    !(
-      row.type === "USER_INPUT" &&
-      row.source === "USER_EXPLICIT" &&
-      row.status === "DONE" &&
-      typeof row.step_index === "number"
-    )
+    row.type !== "USER_INPUT" ||
+    row.source !== "USER_EXPLICIT" ||
+    row.status !== "DONE" ||
+    typeof row.step_index !== "number"
   ) {
     return;
   }
-  const payload = USER_REQUEST.exec(body)?.[1];
-  if (turn && turn.step === undefined && payload !== undefined && fingerprint(payload) === turn.fingerprint) {
-    turn.fingerprint = "";
-    turn.step = row.step_index;
-    connection.observe({ kind: "ownerRead", id: turn.id, step: turn.step });
-  } else if (payload !== undefined && (!turn || (turn.step !== undefined && turn.step < row.step_index))) {
-    const first = connection.keyboard.first();
-    if (first !== undefined && first !== "" && connection.keyboard.pickup(payload, row.step_index)) {
-      if (!turn) {
-        turn = { id: first, fingerprint: "" };
-        connection.turn = turn;
-      }
-      turn.step = row.step_index;
-    }
+  const payload = USER_REQUEST.exec(stringField(row, "content") ?? "")?.[1];
+  if (payload === undefined) {
+    return;
+  }
+  for (const id of connection.keyboard.pickup(payload, row.step_index)) {
+    connection.recipients.set(id, row.step_index);
   }
 }
 function observeTask(connection: TerminalOwner, row: JsonRecord, owner: string): void {
@@ -168,25 +182,29 @@ function legacyTask(connection: TerminalOwner, task: NonNullable<ReturnType<type
     ...(task.state !== "RUNNING" && { outcome }),
   });
 }
-function permission(connection: TerminalOwner, turn: Turn, planner: JsonRecord, frame: string): boolean {
+function permission(connection: TerminalOwner, planner: JsonRecord, frame: string): boolean {
   // An identical command line on a later planner is a different
   // approval. An intervening partial redraw alone is not a new request.
   if (typeof planner.step_index !== "number") {
     return false;
   }
-  clearPrevious(connection, turn, planner.step_index, frame);
+  clearPrevious(connection, planner.step_index, frame);
   const line = activePermission(frame, connection.keyboard.ui);
-  if (line !== undefined && line !== "" && (!turn.choice || turn.choice.lineHash !== fingerprint(line))) {
+  if (
+    line !== undefined &&
+    line !== "" &&
+    (!connection.permission || connection.permission.lineHash !== fingerprint(line))
+  ) {
     const matches = arrayField(planner, "tool_calls")
       .filter(isJsonRecord)
       .filter((call) => call.name === "run_command" && recordField(call, "args")?.CommandLine === line);
     if (matches.length === 1) {
-      if (turn.choice?.reply) {
-        connection.observe({ kind: "withdrawn", id: turn.choice.reply.id });
+      if (connection.permission?.reply) {
+        connection.observe({ kind: "withdrawn", id: connection.permission.reply.id });
       }
       const id = crypto.randomUUID();
       const args = required(recordField(matches[0], "args"));
-      turn.choice = {
+      connection.permission = {
         lineHash: fingerprint(line),
         planner: planner.step_index,
         reply: { id, inputHash: fingerprint(canonicalJsonOf(args)) },
@@ -199,21 +217,21 @@ function permission(connection: TerminalOwner, turn: Turn, planner: JsonRecord, 
   return false;
 }
 
-function clearPrevious(connection: TerminalOwner, turn: Turn, index: number, frame: string): void {
-  if (turn.choice && turn.choice.planner !== index) {
-    if (turn.choice.reply) {
-      connection.observe({ kind: "withdrawn", id: turn.choice.reply.id });
+function clearPrevious(connection: TerminalOwner, index: number, frame: string): void {
+  if (connection.permission && connection.permission.planner !== index) {
+    if (connection.permission.reply) {
+      connection.observe({ kind: "withdrawn", id: connection.permission.reply.id });
     }
-    turn.choice = undefined;
+    connection.permission = undefined;
   }
   if (
-    turn.choice?.reply &&
+    connection.permission?.reply &&
     (editor(frame, [], connection.keyboard.ui) || idle(frame, connection.keyboard.ui))
   ) {
-    connection.observe({ kind: "withdrawn", id: turn.choice.reply.id });
+    connection.observe({ kind: "withdrawn", id: connection.permission.reply.id });
     // A complete editor confirms this prompt is no longer addressed.
     // Keep only its planner cursor to suppress a stale redraw.
-    turn.choice.reply = undefined;
+    connection.permission.reply = undefined;
   }
 }
 

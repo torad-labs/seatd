@@ -198,11 +198,11 @@ function stopCause(payload: JsonRecord): NonNullable<AgyHookRun["termination"]> 
   const reason = stringField(payload, "terminationReason")
     ?.toUpperCase()
     .replace("EXECUTOR_TERMINATION_REASON_", "");
-  if (
-    payload.continuationActive === true ||
-    (typeof payload.error === "string" && payload.error.length > 0)
-  ) {
+  if (payload.continuationActive === true) {
     return "other";
+  }
+  if (typeof payload.error === "string" && payload.error.length > 0) {
+    return "failed";
   }
   switch (reason) {
     case "TERMINAL_CUSTOM_HOOK":

@@ -73,18 +73,8 @@ function editor(frame: string, expected: readonly string[] = [], ui = defaultTer
   if (!bodies) {
     return;
   }
-  // Prefix digests bind whole native records to the physically displayed
-  // rows. Never turn newline characters in a transcript into message IDs.
-  const h = new Bun.CryptoHasher("sha256");
-  const prefixes = bodies.map((body, i) => {
-    if (i) {
-      h.update("\n");
-    }
-    return h.update(body).copy().digest("hex");
-  });
   return {
     rows: bodies.map(digest),
-    prefixes,
     draft: prompt.slice(ui.labels.prompt.length + 1),
     isIdle: match[1] === ui.labels.idle,
     model: required(match[2]).trim(),
@@ -93,7 +83,6 @@ function editor(frame: string, expected: readonly string[] = [], ui = defaultTer
 }
 interface View {
   rows: string[];
-  prefixes: string[];
   draft: string;
   isIdle: boolean;
   model: string;

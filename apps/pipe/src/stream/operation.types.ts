@@ -1,8 +1,6 @@
 import type { JsonRecord } from "../acp/acp-json.types.ts";
-
 /** The identity is a reply address. It never implies delivery or a turn state. */
 import type { OperationIntent } from "./operation-intents.types.ts";
-
 import type { ToolLookup } from "./tool-lookup.types.ts";
 
 type Limitation =
@@ -219,7 +217,7 @@ type Observation = { readonly id: string } & (
       readonly isIdle?: boolean;
       readonly step?: number;
       readonly scope: string;
-      readonly termination?: "custom_hook" | "cancelled" | "natural" | "other" | "absent";
+      readonly termination?: "custom_hook" | "cancelled" | "natural" | "failed" | "other" | "absent";
     }
   | {
       readonly kind: "unavailable";
@@ -250,6 +248,7 @@ type Observation = { readonly id: string } & (
     }
   | { readonly kind: "pendingRows"; readonly previous: number; readonly members: readonly string[] }
   | { readonly kind: "nativePromotion"; readonly target: string; readonly count: number }
+  | { readonly kind: "nativeIdentity"; readonly conversation: string }
   | { readonly kind: "ownerRead"; readonly step: number }
   | { readonly kind: "pickup"; readonly ordinal?: number; readonly count?: number; readonly step: number }
   | { readonly kind: "terminationSent" }

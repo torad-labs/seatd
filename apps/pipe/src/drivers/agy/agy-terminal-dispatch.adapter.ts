@@ -1,10 +1,7 @@
-import type { Command, Dispatch, PromptReview } from "../../stream/operation.types.ts";
+import type { Command, Dispatch } from "../../stream/operation.types.ts";
 import { wireNames } from "../../stream/operation-keys.policy.ts";
-import { required } from "../../stream/operation-value.policy.ts";
-import { editor } from "./agy-editor.policy.ts";
+
 import { limits } from "./agy-operation-limits.policy.ts";
-import { idle } from "./agy-picker.policy.ts";
-import { fingerprint } from "./agy-prompt.policy.ts";
 import {
   answerTerminal,
   inspectTerminal,
@@ -13,7 +10,6 @@ import {
 } from "./agy-terminal-controls.adapter.ts";
 import { openTerminal } from "./agy-terminal-launch.adapter.ts";
 import type { TerminalOwner } from "./agy-terminal-owner.types.ts";
-import { safePaste } from "./agy-terminal-text.policy.ts";
 
 function dispatchTerminal(connection: TerminalOwner, command: Command): Dispatch {
   if (command.kind === "open") {
@@ -26,10 +22,6 @@ function dispatchTerminal(connection: TerminalOwner, command: Command): Dispatch
   if (command.kind === "decision" || command.kind === "cancel" || command.kind === "hostReply") {
     return answerTerminal(connection, command, frame);
   }
-  const reply = inspectTerminal(connection, command, frame);
-  if (reply) {
-    return reply;
-  }
   if (command.kind === "selectModel") {
     return requestModel(connection, command, frame);
   }
@@ -37,14 +29,18 @@ function dispatchTerminal(connection: TerminalOwner, command: Command): Dispatch
     return requestEnd(connection, command);
   }
   if (command.kind === "submit" || command.kind === "steer" || command.kind === "defer") {
-    return input(connection, command, frame);
+    return connection.sendInput(command);
+  }
+  const reply = inspectTerminal(connection, command, frame);
+  if (reply) {
+    return reply;
   }
   return control(connection, command);
 }
 function control(connection: TerminalOwner, command: Command): Dispatch {
   const { id } = command;
   if (command.kind === "interrupt") {
-    if (!connection.turn || (command.target !== undefined && command.target !== connection.turn.id)) {
+    if (command.target !== undefined && !connection.hasRecipient(command.target)) {
       return "expired";
     }
     const omitted: string[] = [];
@@ -103,92 +99,6 @@ function begin(
     connection.finish();
   });
   return "requested";
-}
-
-type Input = Extract<Command, { kind: "submit" | "steer" | "defer" }>;
-function input(connection: TerminalOwner, command: Input, frame: string): Dispatch {
-  const { id } = command;
-  if (command.kind === "defer" && command.priority !== "next") {
-    return "scope_mismatch";
-  }
-
-  if (
-    connection.turn ||
-    connection.keyboard.has() ||
-    editor(frame, [], connection.keyboard.ui)?.isIdle === false
-  ) {
-    return submitPending(connection, command);
-  }
-  if (connection.address || connection.isClosing || !idle(frame, connection.keyboard.ui)) {
-    return "unavailable";
-  }
-  const text = command.parts.join("");
-  if (!safePaste(text)) {
-    return "scope_mismatch";
-  }
-  return presentRoot(connection, id, text);
-}
-function submitPending(connection: TerminalOwner, command: Input): Dispatch {
-  const { id } = command;
-  if (connection.turn?.id === id || connection.keyboard.has(id)) {
-    return "transferring";
-  }
-  if (!connection.queueKey) {
-    return "no_transport";
-  }
-  if (!safePaste(command.parts.join(""))) {
-    return "scope_mismatch";
-  }
-  return connection.keyboard.submit(
-    command,
-    connection.routes.reviewPrompt(command.parts.join(""), () => connection.isStopped),
-    connection.queueKey === "send-immediately",
-  );
-}
-
-function presentRoot(connection: TerminalOwner, id: string, text: string): "transferring" {
-  const root = { id, fingerprint: fingerprint(text) };
-  connection.turn = root;
-  connection.presenting = Promise.withResolvers<void>();
-  const present = (outcome: PromptReview | "io_error"): void => {
-    if (connection.isStopped || connection.turn !== root) {
-      return;
-    }
-    let verdict = outcome;
-    if (connection.isDisconnected) {
-      verdict = "review_disconnected";
-    }
-    if (
-      verdict === "approved" &&
-      (connection.address ||
-        !idle(required(connection.screen).frame(), connection.keyboard.ui) ||
-        !connection.keyboard.rootReady())
-    ) {
-      connection.keyboard.waitForChange().then(() => present("approved"), failed);
-      return;
-    }
-    if (verdict !== "approved") {
-      connection.turn = undefined;
-      connection.shown();
-      connection.observe({ kind: "unavailable", id, isInput: true, reason: verdict });
-      return;
-    }
-    connection.keyboard.rootSent();
-    connection.put(`\x1b[200~${text}\x1b[201~${connection.keyboard.ui.keys.submit}`);
-  };
-  const failed = (error: unknown): void => {
-    if (error instanceof Error) {
-      connection.log("keyboard handoff failed");
-    }
-    present("io_error");
-  };
-  const review = connection.routes.reviewPrompt(text, () => connection.isStopped);
-  if (review === undefined) {
-    present("approved");
-  } else {
-    review.then(present, failed);
-  }
-  return "transferring";
 }
 
 export { dispatchTerminal };

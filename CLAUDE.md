@@ -10,6 +10,15 @@ Use `docs/development.md` for how to build on and extend every layer of seatd, a
 
 `AGENTS.md` is a symlink to this file.
 
+## Translator and adapter ownership
+
+Read [rules.md](rules.md) before changing any translator, adapter or binding. Rule 1 applies to behavior.
+Keep input dispatch independent of reply history. If delaying or dropping a receipt changes whether a
+later, unrelated request goes through a free editor, the change violates Rule 1. Exercise that ordering.
+The TypeScript ownership check audits retained capabilities and input routing. Do not add exceptions to
+make a new queue, lifecycle, decision or shadow session pass. Explain any new physical I/O or correlation
+capability and its retirement point in the same review.
+
 ## PTY server contract
 
 seatd runs the command and arguments its authorized caller gives it, in a PTY. Programs on PATH, absolute paths and paths

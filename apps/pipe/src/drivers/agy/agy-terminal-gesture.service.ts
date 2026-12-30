@@ -27,7 +27,8 @@ function applyControl(io: TerminalKeyboard, v: View): void {
   }
 }
 function issue(io: TerminalKeyboard, v: View, action: Action): void {
-  if (v.draft || !io.same(v) || v.rows.length !== action.count) {
+  const group = Array.from(io.refs.keys()).slice(-action.count);
+  if (v.draft || group[0] !== action.target || !io.same(v, group)) {
     return;
   }
   action.isIssued = true;
@@ -52,44 +53,52 @@ function issue(io: TerminalKeyboard, v: View, action: Action): void {
     action: selectedVerb,
   });
 }
-function receipt(io: TerminalKeyboard, text: string, step: number): boolean {
-  const ids = Array.from(io.refs.keys());
-  const actual = digest(text);
+// AGY can log multiple pastes in one USER_INPUT. Match complete spans
+// at the original paste lengths, including embedded LFs and duplicates.
+function receiptIds(io: TerminalKeyboard, text: string): string[] {
+  const ids: string[] = [];
+  let offset = 0;
+  for (const [id, ref] of io.refs) {
+    const end = offset + ref.length;
+    if ((end !== text.length && text[end] !== "\n") || digest(text.slice(offset, end)) !== ref.fingerprint) {
+      if (ids.length > 0) {
+        return [];
+      }
+    } else {
+      ids.push(id);
+      if (end === text.length) {
+        return ids;
+      }
+      offset = end + 1;
+    }
+  }
+  return [];
+}
+function receipt(io: TerminalKeyboard, text: string, step: number): string[] {
   const a = io.action;
-  const index = ids.findIndex((id) => io.refs.get(id)?.prefix === actual);
-  // A lone accepted prompt may reach the log before the first redraw.
-  // Without a witnessed prefix, it cannot account for two messages.
-  let count: number;
-  if (index >= 0) {
-    count = index + 1;
-  } else if (ids.length === 1 && io.refs.get(required(ids[0]))?.fingerprint === actual) {
-    count = 1;
-  } else {
-    count = 0;
-  }
+  const group = receiptIds(io, text);
+  const count = group.length;
   if (!count) {
-    return false;
+    return group;
   }
-  const group = ids.slice(0, count);
   io.observe({ kind: "inputReceipt", id: required(group[0]), step, members: group });
   for (const [ordinal, id] of group.entries()) {
+    const address = io.refs.get(id);
     io.refs.delete(id);
     if (io.write?.id === id) {
       io.release(io.write);
     }
-    io.observe({ kind: "pickup", id, step, ordinal, count });
-  }
-  // The next owner view, not a cached concatenation, identifies any suffix.
-  for (const ref of io.refs.values()) {
-    if (ref.prefix !== undefined) {
-      ref.prefix = undefined;
+    if (address?.isAtIdle === true && address.witnessed !== true) {
+      io.observe({ kind: "ownerRead", id, step });
+    } else {
+      io.observe({ kind: "pickup", id, step, ordinal, count });
     }
   }
   io.keyboardChanged();
   if (a && group.includes(a.target)) {
     complete(io, a, count);
   }
-  return true;
+  return group;
 }
 function complete(io: TerminalKeyboard, a: Action, count: number): void {
   // The only definitive late case: an addressed USER_INPUT overtook a
