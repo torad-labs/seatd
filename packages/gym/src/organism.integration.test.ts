@@ -137,8 +137,13 @@ test("organism masks sealedPaths on confined architect and service-only ports an
     (p) => p.id === "evolveBranch",
   );
   expect(svcOnlyPort?.deniedPaths).toEqual(["/datasets/confirm-sealed"]);
+  expect(svcOnlyPort?.child.extension).toBeUndefined();
+  expect(serviceAndLessonOrg.serviceOnlyOrg.objective.extension?.maxDepth).toBe(1);
   const port = serviceAndLessonOrg.org.objective.extension?.ports.find((p) => p.id === "evolveBranch");
   expect(port?.deniedPaths).toEqual(["/datasets/confirm-sealed"]);
+  expect(port?.child.caps?.map((c) => c.id)).toEqual(["episodeWorld", "trainerSvc"]);
+  expect(port?.child.extension?.ports[0]?.actions).toEqual(["episodeWorld.episode"]);
+  expect(port?.child.extension?.ports[0]?.child.caps?.map((c) => c.id)).toEqual(["episodeWorld"]);
   const sealedSpecs = (port?.child.specs ?? []).filter((s) => s.isSealed === true);
   const { lessonChild } = serviceAndLessonOrg;
   const hydratedPlan = compileProgram(

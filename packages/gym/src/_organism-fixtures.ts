@@ -209,7 +209,7 @@ const confinedArchitect = cap.program("architect", {
 const trainerSvc = cap.service("trainerSvc", {
   access: "shared",
   revision: "r1",
-  capacity: 2,
+  capacity: 1,
   queue: 8,
   cmd: ["/bin/trainer"],
   cwd: "/workspace/org",

@@ -16,6 +16,11 @@ import {
   type ResolvedOrganismBudget,
   resolveDefaultActionAndProof,
 } from "./organism-envelope.policy.ts";
+import {
+  buildChildConstitutionMonitor,
+  computeNestedAllowance,
+  narrowScopeForNestedDepth,
+} from "./organism-nesting.policy.ts";
 import { isPresent } from "./roles.ts";
 
 const MIN_NESTED_TIMEOUT_MS = 200;
@@ -35,19 +40,8 @@ function buildParentConstitutionMonitor(name: string, certifiedOutcome: string):
   });
 }
 
-function buildChildConstitutionMonitor(name: string, defaultProof: string): SpecMonitor {
-  return spec(`${name}.child-envelope`, {
-    isSealed: true,
-    observes: [defaultProof],
-    state: {},
-    initial: "active",
-    states: {
-      active: { kind: "cold", on: { [defaultProof]: "active" } },
-    },
-  });
-}
-
 interface RecursiveObjectiveOptions {
+  readonly chainDepth: number;
   readonly depthRemaining: number;
   readonly caps: readonly Capability[];
   readonly effects: Readonly<Record<string, Effect>>;
@@ -81,86 +75,24 @@ function buildLeafChildObjective(scopeName: string, options: RecursiveObjectiveO
   };
 }
 
-function computeNestedAllowance(
-  nestedDepth: number,
-  options: RecursiveObjectiveOptions,
-): {
-  readonly subProposals: number;
-  readonly subChildren: number;
-  readonly nestedLimit: number;
-  readonly subActions: number;
-} {
-  const hasDeeper =
-    nestedDepth > 1 &&
-    options.maxProposals >= HALF_DIVISOR &&
-    options.maxChildren >= HALF_DIVISOR &&
-    options.maxActions >= HALF_DIVISOR;
-  if (!hasDeeper) {
-    return {
-      subProposals: 0,
-      subChildren: 0,
-      nestedLimit: Math.max(1, Math.min(options.childLimit, options.maxActions)),
-      subActions: 0,
-    };
-  }
-  const nestedLimit = Math.max(
-    1,
-    Math.min(options.childLimit, Math.floor(options.maxActions / HALF_DIVISOR)),
-  );
-  return {
-    subProposals: Math.max(1, options.maxProposals - 1),
-    subChildren: Math.max(1, options.maxChildren - 1),
-    nestedLimit,
-    subActions: Math.max(1, options.maxActions - nestedLimit),
-  };
-}
-
-function buildRecursiveChildObjective(name: string, options: RecursiveObjectiveOptions): CheckObjective {
-  const scopeName = `${name}.depth${options.depthRemaining}`;
-  const canNest =
-    options.depthRemaining > 1 &&
-    options.maxProposals >= 1 &&
-    options.maxChildren >= 1 &&
-    options.maxActions >= 1;
-  if (!canNest) {
-    return buildLeafChildObjective(scopeName, options);
-  }
-  const nestedWindow = clampChildWindow(options.timeoutMs, options.caps, {
-    requestedChildTimeoutMs: Math.max(MIN_NESTED_TIMEOUT_MS, Math.floor(options.timeoutMs / HALF_DIVISOR)),
-    requestedReserveMs: options.reserveMs,
-  });
-  const nestedDepth = options.depthRemaining - 1;
-  const sub = computeNestedAllowance(nestedDepth, options);
-  const nestedObjective = buildRecursiveChildObjective(name, {
-    ...options,
-    depthRemaining: nestedDepth,
-    childLimit: sub.nestedLimit,
-    timeoutMs: nestedWindow.timeoutMs,
-    reserveMs: nestedWindow.reserveMs,
-    maxProposals: sub.subProposals,
-    maxChildren: sub.subChildren,
-    maxActions: sub.subActions,
-  });
-  const nestedPortId = `nestedBranch${nestedDepth}`;
-  const nestedPort: ExtensionPort = {
-    id: nestedPortId,
-    isOpenTopology: true,
-    actions: options.actions,
-    reserveMs: nestedWindow.reserveMs,
-    ...(options.realmPolicy !== undefined && { realmPolicy: options.realmPolicy }),
-    ...(options.deniedPaths !== undefined && { deniedPaths: options.deniedPaths }),
-    child: nestedObjective,
-  };
+function wrapWithNestedPort(
+  scopeName: string,
+  options: RecursiveObjectiveOptions & {
+    readonly nestedDepth: number;
+    readonly nestedPort: ExtensionPort;
+  },
+): CheckObjective {
+  const { nestedDepth, nestedPort } = options;
   return {
     ...buildLeafChildObjective(scopeName, {
       ...options,
       effects: {
         ...options.effects,
-        [nestedPortId]: {
+        [nestedPort.id]: {
           input: { proposal: "string" },
           outcomes: {
-            [`${nestedPortId}.done`]: { child: "string" },
-            [`${nestedPortId}.refused`]: { reason: "string" },
+            [`${nestedPort.id}.done`]: { child: "string" },
+            [`${nestedPort.id}.refused`]: { reason: "string" },
           },
         },
       },
@@ -173,6 +105,49 @@ function buildRecursiveChildObjective(name: string, options: RecursiveObjectiveO
       ports: [nestedPort],
     },
   };
+}
+
+function buildRecursiveChildObjective(name: string, options: RecursiveObjectiveOptions): CheckObjective {
+  const scopeName = `${name}.depth${options.depthRemaining}`;
+  const canNest =
+    options.depthRemaining > 1 &&
+    options.maxProposals >= 1 &&
+    options.maxChildren >= 1 &&
+    options.maxActions >= 1;
+  let nestedScope: ReturnType<typeof narrowScopeForNestedDepth>;
+  if (canNest) {
+    nestedScope = narrowScopeForNestedDepth(name, options);
+  }
+  if (nestedScope === undefined) {
+    return buildLeafChildObjective(scopeName, options);
+  }
+  const nestedWindow = clampChildWindow(options.timeoutMs, nestedScope.caps, {
+    requestedChildTimeoutMs: Math.max(MIN_NESTED_TIMEOUT_MS, Math.floor(options.timeoutMs / HALF_DIVISOR)),
+    requestedReserveMs: options.reserveMs,
+  });
+  const nestedDepth = options.depthRemaining - 1;
+  const sub = computeNestedAllowance(nestedDepth, options);
+  const nestedObjective = buildRecursiveChildObjective(name, {
+    ...options,
+    ...nestedScope,
+    depthRemaining: nestedDepth,
+    childLimit: sub.nestedLimit,
+    timeoutMs: nestedWindow.timeoutMs,
+    reserveMs: nestedWindow.reserveMs,
+    maxProposals: sub.subProposals,
+    maxChildren: sub.subChildren,
+    maxActions: sub.subActions,
+  });
+  const nestedPort: ExtensionPort = {
+    id: `nestedBranch${nestedDepth}`,
+    isOpenTopology: true,
+    actions: nestedScope.actions,
+    reserveMs: nestedWindow.reserveMs,
+    ...(options.realmPolicy !== undefined && { realmPolicy: options.realmPolicy }),
+    ...(options.deniedPaths !== undefined && { deniedPaths: options.deniedPaths }),
+    child: nestedObjective,
+  };
+  return wrapWithNestedPort(scopeName, { ...options, nestedDepth, nestedPort });
 }
 
 function validateSealedPaths(sealedPaths: readonly string[]): readonly string[] | undefined {
@@ -210,6 +185,43 @@ function buildTopExtensionPorts(
   );
 }
 
+function buildInitialChildObjective(
+  name: string,
+  options: {
+    readonly config: OrganismConfig;
+    readonly budget: ResolvedOrganismBudget;
+    readonly deniedPaths: readonly string[] | undefined;
+    readonly extracted: ReturnType<typeof extractChildCapsAndEffects>;
+    readonly allowedActions: readonly string[];
+    readonly share: ReturnType<typeof computeTopPortBudget>;
+    readonly topWindow: ReturnType<typeof clampChildWindow>;
+  },
+): CheckObjective {
+  const { config, deniedPaths, extracted, allowedActions, share, topWindow } = options;
+  const { defaultAction, defaultProof } = resolveDefaultActionAndProof(
+    config.childEnvelope,
+    extracted.effects,
+  );
+  return buildRecursiveChildObjective(name, {
+    chainDepth: 1,
+    depthRemaining: share.effectiveMaxDepth,
+    caps: extracted.caps,
+    effects: extracted.effects,
+    actions: allowedActions,
+    defaultAction,
+    defaultProof,
+    specs: [buildChildConstitutionMonitor(name, defaultProof), ...(config.childEnvelope.specs ?? [])],
+    realmPolicy: config.childEnvelope.realmPolicy,
+    deniedPaths,
+    childLimit: share.childLimit,
+    timeoutMs: topWindow.timeoutMs,
+    reserveMs: topWindow.reserveMs,
+    maxProposals: share.perPortProposals,
+    maxChildren: share.perPortChildren,
+    maxActions: share.perPortActions,
+  });
+}
+
 function buildOrganismExtension(
   name: string,
   config: OrganismConfig,
@@ -232,10 +244,6 @@ function buildOrganismExtension(
   if (allowedActions.length === 0) {
     throw new Error("Organism childEnvelope must grant at least one allowed action");
   }
-  const { defaultAction, defaultProof } = resolveDefaultActionAndProof(
-    config.childEnvelope,
-    extracted.effects,
-  );
   const portIds = [options.branchPort, options.loopCapId];
   const topWindow = clampChildWindow(options.budget.timeoutMs, extracted.caps, {
     requestedChildTimeoutMs: options.budget.childTimeoutMs,
@@ -246,28 +254,24 @@ function buildOrganismExtension(
     config.childEnvelope.childLimit ?? DEFAULT_CHILD_LIMIT,
     portIds.length,
   );
-  const childObjective = buildRecursiveChildObjective(name, {
-    depthRemaining: share.effectiveMaxDepth,
-    caps: extracted.caps,
-    effects: extracted.effects,
-    actions: allowedActions,
-    defaultAction,
-    defaultProof,
-    specs: [buildChildConstitutionMonitor(name, defaultProof), ...(config.childEnvelope.specs ?? [])],
-    realmPolicy: config.childEnvelope.realmPolicy,
+  const childObjective = buildInitialChildObjective(name, {
+    config,
+    budget: options.budget,
     deniedPaths,
-    childLimit: share.childLimit,
-    timeoutMs: topWindow.timeoutMs,
-    reserveMs: topWindow.reserveMs,
-    maxProposals: share.perPortProposals,
-    maxChildren: share.perPortChildren,
-    maxActions: share.perPortActions,
+    extracted,
+    allowedActions,
+    share,
+    topWindow,
   });
+  let topMaxDepth = 1;
+  if (childObjective.extension !== undefined) {
+    topMaxDepth = share.effectiveMaxDepth;
+  }
   return {
     maxProposals: options.budget.maxProposals,
     maxChildren: options.budget.maxChildren,
     maxActions: options.budget.maxChildActions,
-    maxDepth: share.effectiveMaxDepth,
+    maxDepth: topMaxDepth,
     ports: buildTopExtensionPorts(portIds, {
       allowedActions,
       reserveMs: topWindow.reserveMs,
