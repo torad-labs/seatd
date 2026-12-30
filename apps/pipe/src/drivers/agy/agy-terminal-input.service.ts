@@ -2,11 +2,13 @@ import type { Command, Dispatch, Observe, PromptReview } from "../../stream/oper
 import { editor, type View } from "./agy-editor.policy.ts";
 import { applyControl, receipt } from "./agy-terminal-gesture.service.ts";
 import type { Action, Input, Write } from "./agy-terminal-keyboard.types.ts";
-import { advanceInput, observePending, sendInput } from "./agy-terminal-write.service.ts";
+import { defaultTerminal, type TerminalProfile } from "./agy-terminal-profile.policy.ts";
+import { advanceInput, enterDelay, observePending, sendInput } from "./agy-terminal-write.service.ts";
 
 type Control = Extract<Command, { kind: "withdraw" | "queueUpdate" }>;
 
 interface Keyboard {
+  readonly ui?: TerminalProfile;
   observe: Observe;
   put(keys: string): void;
   frame(): string;
@@ -28,6 +30,8 @@ class TerminalDelivery {
   }
   // One display delta for diagnostics only. Counts never authorize input.
   visibleCount = 0;
+  readonly ui: TerminalProfile;
+  private rootWake: ReturnType<typeof setTimeout> | undefined;
   lastEnter = Number.NEGATIVE_INFINITY;
   before: Promise<void> | undefined;
   unblock: (() => void) | undefined;
@@ -37,7 +41,15 @@ class TerminalDelivery {
   readonly matches: (view: View) => boolean;
   readonly clock: () => number;
 
-  constructor({ observe, put, frame, matches, clock = (): number => performance.now() }: Keyboard) {
+  constructor({
+    ui = defaultTerminal,
+    observe,
+    put,
+    frame,
+    matches,
+    clock = (): number => performance.now(),
+  }: Keyboard) {
+    this.ui = ui;
     this.observe = observe;
     this.put = put;
     this.frame = frame;
@@ -45,7 +57,7 @@ class TerminalDelivery {
     this.clock = clock;
   }
   view(): View | undefined {
-    const v = editor(this.frame(), Array.from(this.refs.values()));
+    const v = editor(this.frame(), Array.from(this.refs.values()), this.ui);
     if (v && this.matches(v)) {
       return v;
     }
@@ -128,6 +140,8 @@ class TerminalDelivery {
     }
   }
   fail(): void {
+    clearTimeout(this.rootWake);
+    this.rootWake = undefined;
     this.keyboardChanged();
     const w = this.write;
     if (w) {
@@ -147,7 +161,20 @@ class TerminalDelivery {
     this.peerAddress = undefined;
   }
   // Root sends are serialized only through the native input handoff.
+  rootReady(): boolean {
+    const delay = enterDelay(this);
+    if (delay <= 0) {
+      return true;
+    }
+    this.rootWake ??= setTimeout(() => {
+      this.rootWake = undefined;
+      this.keyboardChanged();
+    }, delay);
+    return false;
+  }
   rootSent(): void {
+    clearTimeout(this.rootWake);
+    this.rootWake = undefined;
     this.lastEnter = this.clock();
   }
   submit(command: Input, review?: Promise<PromptReview>, immediateByDefault = false): Dispatch {
@@ -157,11 +184,11 @@ class TerminalDelivery {
     w.stage = "enter";
     this.refs.set(w.id, w.fingerprint);
     this.lastEnter = this.clock();
-    let selectedEnter: "\u001Bm" | "\r";
+    let selectedEnter: string;
     if (isAlternate) {
-      selectedEnter = "\x1bm";
+      selectedEnter = this.ui.keys.alternate;
     } else {
-      selectedEnter = "\r";
+      selectedEnter = this.ui.keys.submit;
     }
     this.put(selectedEnter);
   }

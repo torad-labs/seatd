@@ -1,20 +1,23 @@
 import { editor } from "./agy-editor.policy.ts";
 import { idle } from "./agy-picker.policy.ts";
+import { defaultTerminal } from "./agy-terminal-profile.policy.ts";
 
-const PERMISSION_ROW = /^Requesting permission for:\n\s*(?<command>.*?)\n[\s\S]*?^> 1\. Yes, run command$/mu;
 const fingerprint = (text: string): string => new Bun.CryptoHasher("sha256").update(text).digest("hex");
-const ENTER = "\r";
-function activePermission(frame: string): string | undefined {
+function activePermission(frame: string, ui = defaultTerminal): string | undefined {
   // The scrollback may still contain a previous confirmation. Never type
   // an approval at an editor, selector or unrelated newer permission.
-  if (editor(frame) || idle(frame)) {
+  if (editor(frame, [], ui) || idle(frame, ui)) {
     return;
   }
-  const panel = frame.slice(frame.lastIndexOf("Requesting permission for:"));
-  if (panel.includes("\nSwitch Model\n")) {
+  const start = frame.lastIndexOf(ui.labels.permission);
+  if (start < 0) {
     return;
   }
-  return PERMISSION_ROW.exec(panel)?.[1];
+  const panel = frame.slice(start);
+  if (panel.includes(`\n${ui.labels.selector}\n`)) {
+    return;
+  }
+  return ui.patterns.permissionRow.exec(panel)?.[1];
 }
 
-export { activePermission, ENTER, fingerprint };
+export { activePermission, fingerprint };

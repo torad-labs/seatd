@@ -37,6 +37,8 @@ const PIPE_HARNESS_KEYS: readonly string[] = [
   "translatorArgs",
   "standInFlag",
   "check",
+  // Read directly by the native pipe alongside check data.
+  "terminal",
 ];
 /*
  * `pipeModelSwitch` (docs/architecture.md section 2.1): how a pipe seat's launcher swaps the program under the seat when

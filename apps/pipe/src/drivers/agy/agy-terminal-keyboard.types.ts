@@ -1,5 +1,6 @@
 import type { Command, Observe } from "../../stream/operation.types.ts";
 import type { View } from "./agy-editor.policy.ts";
+import type { TerminalProfile } from "./agy-terminal-profile.policy.ts";
 
 type Input = Extract<Command, { kind: "defer" | "steer" | "submit" }>;
 interface Action {
@@ -22,6 +23,7 @@ interface Write {
   wake?: ReturnType<typeof setTimeout> | undefined;
 }
 interface TerminalKeyboard {
+  readonly ui: TerminalProfile;
   peerAddress: string | undefined;
   readonly refs: Map<string, string>;
   readonly witnessed: Map<string, string>;

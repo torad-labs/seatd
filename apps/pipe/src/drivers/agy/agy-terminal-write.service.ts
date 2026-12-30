@@ -87,11 +87,11 @@ function typeInput(io: TerminalKeyboard, w: Write, text: string, isPeer: boolean
     io.peerAddress = id;
     io.refs.set(id, w.fingerprint);
     io.lastEnter = io.clock();
-    let selectedEnter: "\u001Bm" | "\r";
+    let selectedEnter: string;
     if (w.isAlternate && !(io.view()?.isIdle === true)) {
-      selectedEnter = "\x1bm";
+      selectedEnter = io.ui.keys.alternate;
     } else {
-      selectedEnter = "\r";
+      selectedEnter = io.ui.keys.submit;
     }
     io.put(`\x1b[200~${text}\x1b[201~${selectedEnter}`);
     return;
@@ -100,8 +100,11 @@ function typeInput(io: TerminalKeyboard, w: Write, text: string, isPeer: boolean
   w.stage = "draft";
   io.put(`\x1b[200~${text}\x1b[201~`);
 }
+function enterDelay(io: TerminalKeyboard): number {
+  return Math.ceil(io.lastEnter + ENTER_GUARD_MS - io.clock());
+}
 function readyForEnter(io: TerminalKeyboard, w: Write): boolean {
-  const gap = io.lastEnter + ENTER_GUARD_MS - io.clock();
+  const gap = enterDelay(io);
   if (gap > 0) {
     if (!(w.wake !== undefined)) {
       w.wake = setTimeout(() => {
@@ -109,7 +112,7 @@ function readyForEnter(io: TerminalKeyboard, w: Write): boolean {
         if (io.write === w) {
           io.redraw();
         }
-      }, Math.ceil(gap));
+      }, gap);
     }
     return false;
   }
@@ -163,4 +166,4 @@ function observePending(io: TerminalKeyboard, v: View): void {
   }
 }
 
-export { advanceInput, observePending, sendInput };
+export { advanceInput, enterDelay, observePending, sendInput };

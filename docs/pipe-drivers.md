@@ -419,6 +419,35 @@ native transcript. Explicit wire modes, recordings, forks and launches without t
 necessary resources retain their own entry paths. A running session never changes
 transport to retry a command.
 
+The [terminal profile](../apps/pipe/src/drivers/agy/agy-terminal.json) defines the
+editor, pending rows, permission prompts, local model selector and keyboard gestures.
+Override individual fields in `harness-profiles.json` under the Claude profile’s
+`pipeHarnessMap.harnesses.antigravity.terminal`. The pipe reads the file on each
+new launch. Live prompts retain their original controls. For example, to change
+the local selector and its expected native help line together, use this override.
+
+```json
+[{
+  "provider": "claude",
+  "pipeHarnessMap": {
+    "harnesses": {
+      "antigravity": {
+        "terminal": {
+          "keys": { "picker": "/choose" },
+          "labels": { "help": "Pick one" }
+        }
+      }
+    }
+  }
+}]
+```
+
+These example strings must match the installed owner. Enter is sent only when
+the corresponding local completion is visible. The remaining fields inherit
+their defaults. Keep capture groups in the order shown in the profile when
+changing patterns. Unrecognized fields produce warnings. Invalid key sequences
+and malformed patterns leave the built-in profile in effect.
+
 The [binding](../apps/pipe/src/stream/operation-binding.service.ts) creates a private
 diagnostic SQLite journal per connection. The pipe reports its location on stderr.
 Rows record the order, time, direction, operation, opaque correlation and phase, with

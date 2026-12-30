@@ -125,6 +125,7 @@ class InteractiveAgy implements OperationAdapter {
     this.routes.tasks.witness = (task: string, call: string): boolean =>
       this.queries.actions?.matches(task, call) === true;
     this.keyboard = new TerminalDelivery({
+      ...(this.options.ui && { ui: this.options.ui }),
       observe,
       put: (k: string): void => this.put(k),
       frame: (): string => required(this.screen).frame(),
@@ -142,7 +143,7 @@ class InteractiveAgy implements OperationAdapter {
       if (this.isClosing) {
         return;
       }
-      if (this.address || this.keyboard.busy() || !pickerEditor(this.screen.frame())) {
+      if (this.address || this.keyboard.busy() || !pickerEditor(this.screen.frame(), this.keyboard.ui)) {
         return this.keyboard.waitForChange();
       }
       return;
@@ -257,11 +258,11 @@ class InteractiveAgy implements OperationAdapter {
     // hit a permission/menu control, or discard background workers on a disconnect.
     if (
       !(this.address || this.keyboard.busy()) &&
-      idle(required(this.screen).frame()) &&
+      idle(required(this.screen).frame(), this.keyboard.ui) &&
       (this.endRequest || !required(this.screen).frame().includes("task(s)"))
     ) {
       this.isExiting = true;
-      this.put("\x04\x04");
+      this.put(this.keyboard.ui.keys.eof);
       if (this.endRequest) {
         const { timer, id } = this.endRequest;
         clearTimeout(timer);

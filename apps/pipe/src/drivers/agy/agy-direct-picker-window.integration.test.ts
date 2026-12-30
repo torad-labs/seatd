@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { pathInRoot, ROOT_FILE } from "@seatd/protocol/root-folder";
 import { parseClaudeArgs } from "../../acp/acp-args.policy.ts";
 import type { JsonRecord } from "../../acp/acp-json.types.ts";
 import { fixture } from "../../adapters/host-files/_native-fixture.ts";
@@ -13,8 +14,11 @@ import { received } from "./_desktop-stdio.adapter.ts";
 import { editor } from "./agy-editor.policy.ts";
 import { InteractiveAgy } from "./agy-interactive.adapter.ts";
 import { hookRunOf } from "./agy-pipe-lines.policy.ts";
+import { activePermission } from "./agy-prompt.policy.ts";
 import { agyRosterOf } from "./agy-roster.policy.ts";
 import { correlateHook, plannerEnd } from "./agy-terminal-end.policy.ts";
+import { loadTerminalProfile } from "./agy-terminal-profile.adapter.ts";
+import type { TerminalProfile } from "./agy-terminal-profile.policy.ts";
 
 const TERMINAL_COLUMNS = 112;
 const SECOND_TASK = 3;
@@ -50,10 +54,11 @@ const planner: JsonRecord = {
   model: low,
 };
 
-function pickerAdapter(dir: string): InteractiveAgy {
+function pickerAdapter(dir: string, ui?: TerminalProfile): InteractiveAgy {
   const standard = { folder: dir, library: "", namespace: [] };
   const adapter = new InteractiveAgy({
     standard,
+    ...(ui && { ui }),
     launch: parseClaudeArgs([], { fallbackVersion: "2.1.358" }),
     binary: "",
     model: "gemini-helium",
@@ -70,7 +75,10 @@ function pickerAdapter(dir: string): InteractiveAgy {
   });
   return adapter;
 }
-function windowOf(dir: string): {
+function windowOf(
+  dir: string,
+  ui?: TerminalProfile,
+): {
   address: { id: string; step: number; invocation: number; fingerprint: string };
   run: NonNullable<ReturnType<typeof hookRunOf>>;
   wall: InteractiveAgy;
@@ -80,7 +88,7 @@ function windowOf(dir: string): {
   bound: ReturnType<typeof bindOperations>;
   current(): string;
 } {
-  const adapter = pickerAdapter(dir);
+  const adapter = pickerAdapter(dir, ui);
   const output: JsonRecord[] = [];
   const writes: string[] = [];
   const translator = desktopOperations({ sessionId: session, uuid: () => crypto.randomUUID() }, (line) =>
@@ -215,4 +223,75 @@ test("assistant metadata reports the planner of that reply, falling back to the 
     { message: { model: after } },
     { message: { model: low } },
   ]);
+});
+
+test("rapid root input waits for the native keyboard and preserves one command", async () => {
+  const dir = temporary("seatd-root-");
+  const { wall, show, writes, bound, output } = windowOf(dir);
+  try {
+    wall.turn = undefined;
+    show(input("Gemini Helium"));
+    wall.keyboard.rootSent();
+    const previous = wall.keyboard.lastEnter;
+    const id = crypto.randomUUID();
+    const followUp = "Fast follow up";
+    const dispatch = bound.read(encodeDesktop(user(id, followUp)));
+    expect(writes).toEqual([]);
+    expect(await dispatch).toBe("transferring");
+    expect(await bound.read(settings)).toBe("local");
+    expect(received(output).at(-1)?.type).toBe("control_response");
+    // Wait for the transport notification, never the end of the turn.
+    if (writes.length === 0) {
+      await wall.keyboard.waitForChange();
+    }
+    const minimumGap = 300;
+    expect(wall.keyboard.lastEnter - previous).toBeGreaterThanOrEqual(minimumGap);
+    expect(writes).toEqual([`\x1b[200~${followUp}\x1b[201~\r`]);
+    expect(attempts(bound.path)).toEqual([["submit"], ["settings"]]);
+  } finally {
+    wall.finish();
+    await bound.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+function profileText(keys: JsonRecord): string {
+  const terminal = {
+    keys,
+    labels: { help: "Pick one", permission: "Review:" },
+    patterns: { permissionRow: "^Review:\\n(.+)\\n> Confirm$" },
+  };
+  return JSON.stringify([
+    { provider: "claude", pipeHarnessMap: { harnesses: { antigravity: { terminal } } } },
+  ]);
+}
+test("profile controls apply to a new owner and never enter unrecognized picker text", async () => {
+  const dir = temporary("seatd-ui-");
+  const path = pathInRoot(dir, ROOT_FILE.harnessProfiles);
+  const warnings: string[] = [];
+  const log = (message: string): void => {
+    warnings.push(message);
+  };
+  writeFileSync(path, profileText({ picker: "/choose" }));
+  const ui = await loadTerminalProfile(log, dir);
+  const { wall, writes, show, bound, output } = windowOf(dir, ui);
+  try {
+    expect(warnings).toEqual([]);
+    expect(activePermission("Review:\nsynthetic\n> Confirm", ui)).toBe("synthetic");
+    show(input("Gemini Helium"));
+    expect(await bound.read(change)).toBe("requested");
+    expect(writes).toEqual(["/choose"]);
+    writeFileSync(path, profileText({ picker: "/bad\r" }));
+    const next = await loadTerminalProfile(log, dir);
+    expect(next.keys.picker).toBe("/model");
+    expect(warnings).toHaveLength(1);
+    show("> /choose\n────");
+    expect(writes).toEqual(["/choose"]);
+    show("Pick one\n> /choose\n────");
+    expect(writes).toEqual(["/choose", "\r"]);
+    expect(received(output).some((e) => e.type === "result")).toBe(false);
+  } finally {
+    wall.finish();
+    await bound.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

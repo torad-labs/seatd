@@ -6,7 +6,7 @@ import { cancelledBy, permissionEdits } from "./agy-direct-approval.policy.ts";
 import { observedReport } from "./agy-direct-report.service.ts";
 import { editor } from "./agy-editor.policy.ts";
 import { pickerEditor, pickFor } from "./agy-picker.policy.ts";
-import { activePermission, ENTER, fingerprint } from "./agy-prompt.policy.ts";
+import { activePermission, fingerprint } from "./agy-prompt.policy.ts";
 import type { TerminalOwner } from "./agy-terminal-owner.types.ts";
 
 const REPLY_BUDGET = 10_000;
@@ -92,12 +92,12 @@ function settings(
   const { id } = command;
   // A completed planner names the model of that reply. Only the owner
   // display can name a more recent selection before the next prompt.
-  const view = editor(frame);
+  const view = editor(frame, [], connection.keyboard.ui);
   let active: { name: string; effort: string | undefined } | undefined;
   if (view) {
     active = { name: view.model, effort: view.effort };
   } else {
-    active = pickerEditor(frame);
+    active = pickerEditor(frame, connection.keyboard.ui);
   }
   const entry = active && connection.roster?.models.find((m) => m.label === active.name);
   if (
@@ -136,7 +136,7 @@ function answerTerminal(
     !choice?.reply ||
     choice.reply.id !== id ||
     wrongCall(command) ||
-    fingerprint(activePermission(frame) ?? "") !== choice.lineHash
+    fingerprint(activePermission(frame, connection.keyboard.ui) ?? "") !== choice.lineHash
   ) {
     return "expired";
   }
@@ -149,7 +149,7 @@ function answerTerminal(
     connection.observe({ kind: "callbackIssue", id, reason: "updatedInput" });
     // Do not approve the original command when the person authorized an edit.
     choice.reply = undefined;
-    connection.put("\x1b");
+    connection.put(connection.keyboard.ui.keys.cancel);
     return "scope_mismatch";
   }
   choice.reply = undefined;
@@ -160,9 +160,9 @@ function answerTerminal(
     command.kind === "decision" &&
     (command.verdict === "allow" || (command.verdict === "answer" && command.answer !== undefined))
   ) {
-    connection.put(ENTER);
+    connection.put(connection.keyboard.ui.keys.submit);
   } else {
-    connection.put("\x1b");
+    connection.put(connection.keyboard.ui.keys.cancel);
   }
   return "answered";
 }
@@ -173,7 +173,7 @@ function requestModel(
   frame: string,
 ): "unavailable" | "scope_mismatch" | "requested" {
   const { id } = command;
-  const active = pickerEditor(frame);
+  const active = pickerEditor(frame, connection.keyboard.ui);
   if (connection.isClosing || connection.address || connection.keyboard.busy() || !active) {
     return "unavailable";
   }
@@ -202,7 +202,7 @@ function requestModel(
   connection.address = { id, target, phase: "gesture", prior: "", moves: 0, deadline };
   // Only a local TUI menu gesture. No Return accompanies this write.
   // pick() requires the live, matching native command completion first.
-  connection.put("/model");
+  connection.put(connection.keyboard.ui.keys.picker);
   return "requested";
 }
 

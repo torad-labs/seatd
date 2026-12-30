@@ -58,7 +58,12 @@ function readTranscript(connection: TerminalOwner, frame: string): void {
     return;
   }
   // A stale permission panel cannot delay a real terminal record.
-  const result = plannerEnd(rows, turn, connection.listener !== undefined, idle(frame));
+  const result = plannerEnd(
+    rows,
+    turn,
+    connection.listener !== undefined,
+    idle(frame, connection.keyboard.ui),
+  );
   if (!result) {
     return;
   }
@@ -170,7 +175,7 @@ function permission(connection: TerminalOwner, turn: Turn, planner: JsonRecord, 
     return false;
   }
   clearPrevious(connection, turn, planner.step_index, frame);
-  const line = activePermission(frame);
+  const line = activePermission(frame, connection.keyboard.ui);
   if (line !== undefined && line !== "" && (!turn.choice || turn.choice.lineHash !== fingerprint(line))) {
     const matches = arrayField(planner, "tool_calls")
       .filter(isJsonRecord)
@@ -201,7 +206,10 @@ function clearPrevious(connection: TerminalOwner, turn: Turn, index: number, fra
     }
     turn.choice = undefined;
   }
-  if (turn.choice?.reply && (editor(frame) || idle(frame))) {
+  if (
+    turn.choice?.reply &&
+    (editor(frame, [], connection.keyboard.ui) || idle(frame, connection.keyboard.ui))
+  ) {
     connection.observe({ kind: "withdrawn", id: turn.choice.reply.id });
     // A complete editor confirms this prompt is no longer addressed.
     // Keep only its planner cursor to suppress a stale redraw.

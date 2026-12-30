@@ -1,32 +1,29 @@
 import { required } from "../../stream/operation-value.policy.ts";
+import { defaultTerminal, type TerminalProfile } from "./agy-terminal-profile.policy.ts";
 
-const BADGE = /^.*?task\(s\).*?(?=\? for shortcuts)/u;
-const TASK_COUNT = /\s*·\s*\d+ task\(s\)(?:\s*·\s*\/tasks)?$/u;
-const FOOTER =
-  /^(?<status>esc to cancel|Press up to edit queued messages|\? for shortcuts)\s+(?<model>[^·]+)·\s*(?<effort>low|medium|high|xhigh|minimal|max)\s*$/u;
-const TASK_ROW = /^\s*● \[\d+:\d+:\d+\] /u;
-const DECORATION = / \([^()]*\)$/u;
 const digest = (text: string): string => new Bun.CryptoHasher("sha256").update(text).digest("hex");
 
-const rule = /^─+$/u;
-
-function promptOf(lines: string[], footer: string): string | undefined {
-  if (footer.includes("task(s)") && lines.at(-1)?.trim() !== ">") {
+function promptOf(lines: string[], footer: string, ui: TerminalProfile): string | undefined {
+  if (footer.includes(ui.labels.task) && lines.at(-1)?.trim() !== ui.labels.prompt) {
     const count = lines.length;
-    while (TASK_ROW.test(lines.at(-1) ?? "")) {
+    while (ui.patterns.taskRow.test(lines.at(-1) ?? "")) {
       lines.pop();
     }
-    if (lines.length === count || !rule.test(lines.pop() ?? "")) {
+    if (lines.length === count || !ui.patterns.border.test(lines.pop() ?? "")) {
       return;
     }
   }
   const prompt = lines.pop();
-  if (!prompt || (prompt !== ">" && !prompt.startsWith("> ")) || !rule.test(lines.pop() ?? "")) {
+  if (
+    !prompt ||
+    (prompt !== ui.labels.prompt && !prompt.startsWith(`${ui.labels.prompt} `)) ||
+    !ui.patterns.border.test(lines.pop() ?? "")
+  ) {
     return;
   }
   return prompt;
 }
-function queueRows(lines: string[], expected: readonly string[]): string[] | undefined {
+function queueRows(lines: string[], expected: readonly string[], ui: TerminalProfile): string[] | undefined {
   const bodies: string[] = [];
   // The row preceding the queue is live activity, not a second fixed
   // border. Only the editor itself has fixed top and bottom rules.
@@ -34,15 +31,15 @@ function queueRows(lines: string[], expected: readonly string[]): string[] | und
     lines.pop();
   }
   // A native activity line may follow the last row.
-  if (!lines.at(-1)?.startsWith("▸ ") && lines.at(-2)?.startsWith("▸ ")) {
+  if (!lines.at(-1)?.startsWith(ui.labels.pending) && lines.at(-2)?.startsWith(ui.labels.pending)) {
     lines.pop();
   }
-  while (lines.at(-1)?.startsWith("▸ ")) {
-    let body = required(lines.pop()).slice(2);
+  while (lines.at(-1)?.startsWith(ui.labels.pending)) {
+    let body = required(lines.pop()).slice(ui.labels.pending.length);
     // Optional decoration on the last row is presentation only. Accept
     // the entire body first (including literal parenthesized text).
     if (bodies.length === 0 && digest(body) !== expected.at(-1)) {
-      const plain = body.replace(DECORATION, "");
+      const plain = body.replace(ui.patterns.decoration, "");
       if (digest(plain) === expected.at(-1)) {
         body = plain;
       }
@@ -56,22 +53,22 @@ function queueRows(lines: string[], expected: readonly string[]): string[] | und
 }
 // Parse the live editor from its lower border, never from tool output or history.
 // Unknown key maps, overlays, hidden/truncated rows and non-blank drafts fail closed.
-function editor(frame: string, expected: readonly string[] = []): View | undefined {
+function editor(frame: string, expected: readonly string[] = [], ui = defaultTerminal): View | undefined {
   const lines = frame.trimEnd().split("\n");
   const footer = lines.pop()?.trimStart() ?? "";
   // Background task badges can follow the model or precede the editor hint.
-  const status = footer.replace(BADGE, "").replace(TASK_COUNT, "");
-  const match = FOOTER.exec(status);
-  if (!(match && rule.test(lines.pop() ?? ""))) {
+  const status = footer.replace(ui.patterns.badge, "").replace(ui.patterns.taskCount, "");
+  const match = ui.patterns.footer.exec(status);
+  if (!(match && ui.patterns.border.test(lines.pop() ?? ""))) {
     return;
   }
-  const prompt = promptOf(lines, footer);
+  const prompt = promptOf(lines, footer, ui);
   if (prompt === undefined) {
     return;
   }
   let bodies: string[] | undefined = [];
-  if (match[1] === "Press up to edit queued messages") {
-    bodies = queueRows(lines, expected);
+  if (match[1] === ui.labels.queued) {
+    bodies = queueRows(lines, expected, ui);
   }
   if (!bodies) {
     return;
@@ -88,8 +85,8 @@ function editor(frame: string, expected: readonly string[] = []): View | undefin
   return {
     rows: bodies.map(digest),
     prefixes,
-    draft: prompt.slice(2),
-    isIdle: match[1] === "? for shortcuts",
+    draft: prompt.slice(ui.labels.prompt.length + 1),
+    isIdle: match[1] === ui.labels.idle,
     model: required(match[2]).trim(),
     effort: match[3],
   };

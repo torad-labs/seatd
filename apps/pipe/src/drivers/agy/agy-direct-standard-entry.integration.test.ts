@@ -1,14 +1,20 @@
 import { expect, test } from "bun:test";
 import { parseClaudeArgs } from "../../acp/acp-args.policy.ts";
 import { parseAcpBridgeConfig } from "../../acp/acp-bridge-config.policy.ts";
+import type { JsonRecord } from "../../acp/acp-json.types.ts";
 import { AGY_PLUGINS, AGY_PROFILE } from "../../adapters/agy-state/agy-paths.policy.ts";
 import { fixture } from "../../adapters/host-files/_native-fixture.ts";
 import { TerminalCatalog } from "../../adapters/host-files/agy-terminal-catalog.adapter.ts";
 import { hasLinuxTerminal } from "../../composition/platform.ts";
+import { desktopSession } from "../../stream/direct-pipe.adapter.ts";
 import { wireNames } from "../../stream/operation-keys.policy.ts";
 import { required } from "../../stream/operation-value.policy.ts";
+import { user } from "../../translators/_desktop-cases.ts";
+import { session } from "../../translators/_desktop-samples.ts";
+import { desktopOperations } from "../../translators/desktop-operations.service.ts";
 import { terminalFrame } from "../../translators/desktop-terminal.policy.ts";
-import { project } from "./_desktop-stdio.adapter.ts";
+import { encodeDesktop } from "../../translators/desktop-wire.policy.ts";
+import { project, received } from "./_desktop-stdio.adapter.ts";
 import { desktopOwner, mountSdkBundle } from "./agy-owner.adapter.ts";
 
 const { existsSync, join, mkdirSync, readFileSync, rmSync, temporary, writeFileSync }: typeof fixture =
@@ -160,3 +166,20 @@ if (hasLinuxTerminal() && existsSync("/usr/bin/bwrap")) {
     }
   });
 }
+
+test("resume preserves the original wire address through translator and response", () => {
+  const launch = parseClaudeArgs(["--resume", session], { fallbackVersion: "2.1.358" });
+  const sessionId = desktopSession(launch);
+  expect(desktopSession(launch, "other")).toBe(session);
+  expect(sessionId).toBe(session);
+  const frames: JsonRecord[] = [];
+  const endpoint = desktopOperations({ sessionId, uuid: () => crypto.randomUUID() }, (line) =>
+    frames.push(JSON.parse(line)),
+  );
+  const id = crypto.randomUUID();
+  const original = user(id, "Follow up");
+  expect(endpoint.read(encodeDesktop(original))).toMatchObject({ kind: "submit", id });
+  expect(endpoint.read(encodeDesktop({ ...original, session: crypto.randomUUID() })).kind).not.toBe("submit");
+  endpoint.tell({ kind: "terminal", id, status: "success", result: { content: "visible" } });
+  expect(received(frames).find((v) => v.type === "result")?.session_id).toBe(session);
+});

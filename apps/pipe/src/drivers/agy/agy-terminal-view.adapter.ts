@@ -3,8 +3,8 @@ import { wireNames } from "../../stream/operation-keys.policy.ts";
 import { required } from "../../stream/operation-value.policy.ts";
 import { editor } from "./agy-editor.policy.ts";
 import { footer, idle, localPickerMenu, pickerEditor, selection } from "./agy-picker.policy.ts";
-import { ENTER } from "./agy-prompt.policy.ts";
 import type { Address, TerminalOwner } from "./agy-terminal-owner.types.ts";
+import type { TerminalProfile } from "./agy-terminal-profile.policy.ts";
 import { readTranscript } from "./agy-terminal-transcript.adapter.ts";
 
 const DIAGNOSTIC_ROWS = 8;
@@ -33,11 +33,18 @@ function redrawTerminal(connection: TerminalOwner): void {
     if (hasTranscript(connection)) {
       readTranscript(connection, frame);
     }
-    if ((connection.keyboard.busy() || connection.keyboard.has()) && !editor(frame)) {
-      connection.log(`unrecognized editor layout ${layout(frame)}`);
+    if (
+      (connection.keyboard.busy() || connection.keyboard.has()) &&
+      !editor(frame, [], connection.keyboard.ui)
+    ) {
+      connection.log(`unrecognized editor layout ${layout(frame, connection.keyboard.ui)}`);
     }
     connection.keyboard.redraw();
-    if (connection.presenting && connection.turn?.step !== undefined && editor(frame)) {
+    if (
+      connection.presenting &&
+      connection.turn?.step !== undefined &&
+      editor(frame, [], connection.keyboard.ui)
+    ) {
       connection.shown();
     }
     if (connection.isClosing) {
@@ -50,29 +57,31 @@ function redrawTerminal(connection: TerminalOwner): void {
     connection.log("unconfirmed terminal or transcript");
   }
 }
-function layout(frame: string): string {
-  return frame.trimEnd().split("\n").slice(-DIAGNOSTIC_ROWS).map(symbolOf).join("");
+function layout(frame: string, ui: TerminalProfile): string {
+  return frame
+    .trimEnd()
+    .split("\n")
+    .slice(-DIAGNOSTIC_ROWS)
+    .map((line) => symbolOf(line, ui))
+    .join("");
 }
-function symbolOf(x: string): "Q" | "q" | "-" | "_" | ">" | "d" | "E" | "x" {
-  if (x.startsWith("▸ ")) {
-    if (x.endsWith(" (alt+m to send immediately)")) {
-      return "Q";
-    }
+function symbolOf(x: string, ui: TerminalProfile): "q" | "-" | "_" | ">" | "d" | "E" | "x" {
+  if (x.startsWith(ui.labels.pending)) {
     return "q";
   }
-  if (x.startsWith("─")) {
+  if (ui.patterns.border.test(x)) {
     return "-";
   }
   if (x === "") {
     return "_";
   }
-  if (x === ">") {
+  if (x === ui.labels.prompt) {
     return ">";
   }
-  if (x.startsWith("> ")) {
+  if (x.startsWith(`${ui.labels.prompt} `)) {
     return "d";
   }
-  if (x.includes("edit queued messages")) {
+  if (x.includes(ui.labels.queued)) {
     return "E";
   }
   return "x";
@@ -103,11 +112,11 @@ function initialize(connection: TerminalOwner, frame: string, id: string): boole
   if (connection.hasPendingLists && !connection.isClosing) {
     return false;
   }
-  if (!idle(frame)) {
+  if (!idle(frame, connection.keyboard.ui)) {
     waiting(connection, frame);
     return false;
   }
-  const f = required(footer(frame));
+  const f = required(footer(frame, connection.keyboard.ui));
   const { model, effort } = connection.options;
   const scoped = connection.roster?.models.find((x) => {
     if (model !== undefined && model !== "") {
@@ -156,28 +165,28 @@ function publishReady(connection: TerminalOwner, id: string, model: string): voi
 function pick(connection: TerminalOwner, frame: string, address: Address): void {
   const { target, phase } = address;
   if (phase === "gesture") {
-    if (!localPickerMenu(frame)) {
+    if (!localPickerMenu(frame, connection.keyboard.ui)) {
       return;
     }
     address.phase = "options";
-    connection.put(ENTER);
+    connection.put(connection.keyboard.ui.keys.submit);
     return;
   }
   if (phase === "options") {
-    const key = selection(frame, target);
-    const menu = frame.slice(frame.lastIndexOf("\nSwitch Model\n"));
+    const key = selection(frame, target, connection.keyboard.ui);
+    const menu = frame.slice(frame.lastIndexOf(`\n${connection.keyboard.ui.labels.selector}\n`));
     if (!(key !== undefined && key !== "") || menu === address.prior || address.moves >= PICKER_MOVES) {
       return;
     }
     address.prior = menu;
     address.moves += 1;
-    if (key === ENTER) {
+    if (key === connection.keyboard.ui.keys.submit) {
       address.phase = "commit";
     }
     connection.put(key);
     return;
   }
-  const active = pickerEditor(frame);
+  const active = pickerEditor(frame, connection.keyboard.ui);
   if (active?.name !== target.label || active.effort !== target.effort) {
     return;
   }

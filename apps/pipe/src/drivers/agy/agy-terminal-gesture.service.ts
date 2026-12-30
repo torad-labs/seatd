@@ -18,7 +18,7 @@ function applyControl(io: TerminalKeyboard, v: View): void {
     digest(v.draft) === io.refs.get(action.target)
   ) {
     action.kind = "clear";
-    io.put("\x15");
+    io.put(io.ui.keys.clear);
   } else if (action.kind === "clear" && v.rows.length === 0 && !v.draft && !io.write) {
     io.observe({ kind: "pendingRows", id: action.id, previous: io.visibleCount, members: [] });
     io.visibleCount = 0;
@@ -32,11 +32,11 @@ function issue(io: TerminalKeyboard, v: View, action: Action): void {
     return;
   }
   action.isIssued = true;
-  let selectedGesture: "\u001Bm" | "\u001B[A";
+  let selectedGesture: string;
   if (action.kind === "promote") {
-    selectedGesture = "\x1bm";
+    selectedGesture = io.ui.keys.alternate;
   } else {
-    selectedGesture = "\x1b[A";
+    selectedGesture = io.ui.keys.recall;
   }
   io.put(selectedGesture);
   let selectedVerb: "promote" | "recall";

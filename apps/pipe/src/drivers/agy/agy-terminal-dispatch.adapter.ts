@@ -112,10 +112,14 @@ function input(connection: TerminalOwner, command: Input, frame: string): Dispat
     return "scope_mismatch";
   }
 
-  if (connection.turn || connection.keyboard.has() || editor(frame)?.isIdle === false) {
+  if (
+    connection.turn ||
+    connection.keyboard.has() ||
+    editor(frame, [], connection.keyboard.ui)?.isIdle === false
+  ) {
     return submitPending(connection, command);
   }
-  if (connection.address || connection.isClosing || !idle(frame)) {
+  if (connection.address || connection.isClosing || !idle(frame, connection.keyboard.ui)) {
     return "unavailable";
   }
   const text = command.parts.join("");
@@ -160,7 +164,12 @@ function presentRoot(connection: TerminalOwner, id: string, text: string): "tran
     if (connection.isDisconnected) {
       verdict = "review_disconnected";
     }
-    if (verdict === "approved" && (connection.address || !idle(required(connection.screen).frame()))) {
+    if (
+      verdict === "approved" &&
+      (connection.address ||
+        !idle(required(connection.screen).frame(), connection.keyboard.ui) ||
+        !connection.keyboard.rootReady())
+    ) {
       connection.keyboard.waitForChange().then(() => present("approved"), failed);
       return;
     }
@@ -171,7 +180,7 @@ function presentRoot(connection: TerminalOwner, id: string, text: string): "tran
       return;
     }
     connection.keyboard.rootSent();
-    connection.put(`\x1b[200~${text}\x1b[201~\r`);
+    connection.put(`\x1b[200~${text}\x1b[201~${connection.keyboard.ui.keys.submit}`);
   };
   const failed = (error: unknown): void => {
     if (error instanceof Error) {

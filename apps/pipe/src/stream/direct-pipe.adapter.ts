@@ -15,6 +15,7 @@ import { DirectAgy } from "../drivers/agy/agy-direct.adapter.ts";
 import { resolvePicker } from "../drivers/agy/agy-direct-model.policy.ts";
 import { InteractiveAgy } from "../drivers/agy/agy-interactive.adapter.ts";
 import { readRoster } from "../drivers/agy/agy-roster.adapter.ts";
+import { loadTerminalProfile } from "../drivers/agy/agy-terminal-profile.adapter.ts";
 import { desktopOperations } from "../translators/desktop-operations.service.ts";
 import { directLines } from "./direct-lines.service.ts";
 import { bindOperations } from "./operation-binding.service.ts";
@@ -60,7 +61,7 @@ async function runDirect(options: Launch): Promise<void> {
     {
       ...(options.lookup && { lookup: options.lookup }),
       ...(options.isStandIn && { contractVersion: launch.version }),
-      sessionId: launch.sessionId ?? first ?? crypto.randomUUID(),
+      sessionId: desktopSession(launch, first),
       uuid: (): string => crypto.randomUUID(),
     },
     (line: string): void => {
@@ -111,6 +112,7 @@ async function createAdapter(options: Launch, witness: LaunchWitness): Promise<D
   }
   if (options.isInteractive) {
     return new InteractiveAgy({
+      ui: await loadTerminalProfile(options.log),
       ...(options.standard && { standard: options.standard }),
       binary,
       model,
@@ -138,4 +140,11 @@ async function createAdapter(options: Launch, witness: LaunchWitness): Promise<D
   });
 }
 
-export { runDirect };
+function desktopSession(launch: ClaudeLaunchArgs, host?: string): string {
+  if (launch.resume !== undefined && launch.resume !== "") {
+    return launch.resume;
+  }
+  return launch.sessionId ?? host ?? crypto.randomUUID();
+}
+
+export { desktopSession, runDirect };
