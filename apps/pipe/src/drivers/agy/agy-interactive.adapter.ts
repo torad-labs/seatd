@@ -527,9 +527,6 @@ class InteractiveAgy implements OperationAdapter {
       return this.queries.inspect(command,this.routes);
     if(command.kind==="replaceTools")return this.tools.replace(id,command.names,this.observe);
     if(command.kind==="boundary"&&command.intent==="mcp.status"&&this.catalog){
-      const fields=command.fields;
-      if(Object.keys(fields).some(k=>k!=="subtype"&&k!=="with_config_errors")||
-         (fields.with_config_errors!==undefined&&typeof fields.with_config_errors!=="boolean"))return "invalid";
       this.observe({kind:"ack",id,facts:{mcpServers:this.catalog.rows(this.tools.registered(),name=>this.tools.catalogName(name))}});
       return "local";
     }

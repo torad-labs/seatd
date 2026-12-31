@@ -36,11 +36,20 @@ function pickerEvidence(facts: JsonRecord, alias: (id: string) => string): JsonR
   };
 }
 
+function boundaryDetails(command: Extract<Command, { kind: "boundary" }>): JsonRecord {
+  const { intent } = command;
+  if (intent === "mcp.status") {
+    const { shouldIncludeConfigErrors } = command;
+    return { intent, ...(typeof shouldIncludeConfigErrors === "boolean" && { shouldIncludeConfigErrors }) };
+  }
+  return { intent, fieldCount: Object.keys(command.fields).length };
+}
+
 /** Closed projection. No raw UUIDs, unknown keys, free text, credentials, tool inputs or error strings. */
 function summary(exchange: Command | Observation, alias: (id: string) => string): JsonRecord {
   switch (exchange.kind) {
     case "boundary":
-      return { intent: exchange.intent, fieldCount: Object.keys(exchange.fields).length };
+      return boundaryDetails(exchange);
     case "queueUpdate":
       return {
         target: alias(exchange.target),

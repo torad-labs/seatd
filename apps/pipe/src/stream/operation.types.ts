@@ -39,7 +39,13 @@ type Command = { readonly id: string } & (
   | { readonly kind:"selectModel";readonly model?:string }
   | { readonly kind:"replaceTools";readonly names:readonly string[] }
   | { readonly kind: "close"; readonly reason: string }
-  | { readonly kind: "boundary"; readonly intent: OperationIntent; readonly fields: JsonRecord }
+  | {
+      readonly kind: "boundary";
+      readonly intent: "mcp.status";
+      readonly shouldIncludeConfigErrors?: boolean;
+      readonly fields?: never;
+    }
+  | { readonly kind: "boundary"; readonly intent: Exclude<OperationIntent, "mcp.status">; readonly fields: JsonRecord }
   | { readonly kind: "version" | "hooks" }
   | { readonly kind: "settings" | "usage" | "context" | "status" }
   | { readonly kind: "submit" | "steer"; readonly origin?:"peer"|"auto-continuation"; readonly parts: readonly string[] }

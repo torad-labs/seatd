@@ -7,6 +7,7 @@ import {
 } from "../acp/acp-json.policy.ts";
 import type { JsonRecord } from "../acp/acp-json.types.ts";
 import type { Command } from "../stream/operation.types.ts";
+import type { OperationIntent } from "../stream/operation-intents.types.ts";
 import { init } from "./desktop-init.policy.ts";
 import { outgoing } from "./desktop-requests.policy.ts";
 import { requestIntents } from "./desktop-vocabulary.policy.ts";
@@ -259,6 +260,20 @@ function decision(response: JsonRecord | undefined): Command {
     {kind:"decision",id,...route,...edits,verdict:"allow"};
 }
 
+function boundary(intent: OperationIntent, id: string, request: JsonRecord): Command {
+  if (intent !== "mcp.status") {
+    return { kind: "boundary", id, intent, fields: request };
+  }
+  const shouldIncludeConfigErrors = request.with_config_errors;
+  if (
+    Object.keys(request).some((key) => key !== "subtype" && key !== "with_config_errors") ||
+    (shouldIncludeConfigErrors !== undefined && typeof shouldIncludeConfigErrors !== "boolean")
+  ) {
+    return { kind: "invalid", id };
+  }
+  return { kind: "boundary", id, intent, ...(shouldIncludeConfigErrors !== undefined && { shouldIncludeConfigErrors }) };
+}
+
 function requestCommand(name: string, id: string, request: JsonRecord): Command {
   if (name === "set_model" && ((request.model!==undefined && !stringField(request,"model")?.trim()) ||
       Object.keys(request).some(key=>key!=="subtype" && key!=="model")))return {kind:"invalid",id};
@@ -278,14 +293,7 @@ function requestCommand(name: string, id: string, request: JsonRecord): Command 
   ) {
     return { kind: "unmapped", id, name, fields: request };
   }
-  return (
-    controls.get(name)?.(id, request) ?? {
-      kind: "boundary",
-      id,
-      intent: requestIntents[name],
-      fields: request,
-    }
-  );
+  return controls.get(name)?.(id, request) ?? boundary(requestIntents[name], id, request);
 }
 function control(frame: JsonRecord, id: string): Command {
   const request = recordField(frame, "request");
