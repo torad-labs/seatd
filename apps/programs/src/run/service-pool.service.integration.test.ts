@@ -78,3 +78,54 @@ test("an idle owner reacquires its admitted ticket behind new work, however far 
     "ticket changed",
   );
 });
+
+test("per-request leases drain active revisions in FIFO order while active run leases reject incompatible revisions", async () => {
+  using db = new WorkflowStore(":memory:");
+  const rows = new Endpoints(db);
+  const pool = new ServicePool(rows);
+  const options = { deadline: Date.now() + waitMs, signal: new AbortController().signal };
+  const twoSlotV1 = cap.service("gpu", {
+    mode: "shared-service",
+    lease: "request",
+    revision: "v1",
+    capacity: 2,
+    queue: 2,
+    actions: ["step"],
+  });
+  const twoSlotV2 = { ...twoSlotV1, revision: "v2" };
+
+  const worker = Bun.spawn([process.execPath, "-e", "await Bun.stdin.text()"], { stdin: "pipe" });
+  const owner = String(worker.pid);
+  const first = await pool.acquire(owner, twoSlotV1, options);
+  expect(first.revision).toBe("v1");
+  expect(pool.canDrainToRevision("gpu", twoSlotV2)).toBe(true);
+
+  const pendingV2 = pool.acquire("run-b", twoSlotV2, options);
+  const pendingTrailingV1 = pool.acquire("run-c", twoSlotV1, options);
+  expect(rows.listServiceTickets("gpu").map((entry) => [entry.run, entry.state, entry.revision])).toEqual([
+    [owner, "active", "v1"],
+    ["run-b", "queued", "v2"],
+    ["run-c", "queued", "v1"],
+  ]);
+
+  await worker.stdin.end();
+  expect(await worker.exited).toBe(0);
+  pool.release("gpu", owner, twoSlotV1.capacity);
+  const promotedV2 = await pendingV2;
+  expect(promotedV2.revision).toBe("v2");
+  expect(rows.listServiceTickets("gpu").map((entry) => [entry.run, entry.state])).toEqual([
+    ["run-b", "active"],
+    ["run-c", "queued"],
+  ]);
+
+  pool.release("gpu", "run-b", twoSlotV2.capacity);
+  const promotedV1 = await pendingTrailingV1;
+  expect(promotedV1.revision).toBe("v1");
+  pool.release("gpu", "run-c", twoSlotV1.capacity);
+
+  const runLeasedV1 = { ...twoSlotV1, lease: "run" as const };
+  await pool.acquire("holder", runLeasedV1, options);
+  expect(pool.canDrainToRevision("gpu", twoSlotV2)).toBe(false);
+  await expect(pool.acquire("challenger", twoSlotV2, options)).rejects.toThrow("different admission policy");
+  pool.release("gpu", "holder", runLeasedV1.capacity);
+});

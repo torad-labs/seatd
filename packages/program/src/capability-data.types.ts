@@ -17,10 +17,14 @@ interface BindingRule {
   };
 }
 
+type TrailingJsonOption = boolean;
+
 interface StdioMapping {
   readonly stdin?: "json" | "none" | { readonly field: string };
   readonly argv?: readonly string[];
   readonly env?: Readonly<Record<string, string>>;
+  readonly envPassthrough?: readonly string[];
+  readonly parseLastJsonLine?: TrailingJsonOption;
 }
 
 interface AgentPromptMapping {
@@ -82,11 +86,13 @@ interface Endpoint {
       string,
       {
         readonly success: string;
-        readonly failure: string;
+        readonly failure?: string;
         readonly exitCodes?: Readonly<Record<string, string>>;
+        readonly outcomeField?: string;
       }
     >
   >;
+  readonly timeouts?: Readonly<Record<string, number>>;
   readonly prompts?: Readonly<Record<string, AgentPromptMapping>>;
   readonly signals?: readonly BindingRule[];
   readonly stdio?: Readonly<Record<string, StdioMapping>>;
@@ -109,6 +115,7 @@ interface ServiceCapability {
   readonly serviceId?: string;
   readonly namespace?: string;
   readonly snapshot?: string;
+  readonly lease?: "request" | "run";
   readonly id: string;
   readonly kind: "service";
   readonly mode: BindingMode;

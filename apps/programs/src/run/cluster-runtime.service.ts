@@ -1,27 +1,18 @@
-import { type Capability, type EndpointCapability, SUBPROGRAM_ADAPTER } from "@seatd/program/capabilities";
-import { ensureDirectory } from "../adapters/host-files/confined-path.adapter.ts";
+import type { Capability } from "@seatd/program/capabilities";
 import {
-  capBinding,
-  capLaunchKey,
-  deterministicUuidV4,
-  isolateLiveOf,
   primaryBindingOf,
   projectContractReceipt,
   resolveCapabilityAction,
   startupOrder,
-  subprogramLiveOf,
 } from "./cluster-order.policy.ts";
-import {
-  acquireLeaseIfExclusive,
-  type ClusterRuntimeContext,
-  openServiceCap,
-  openTerminalWithLease,
-} from "./cluster-service.service.ts";
+import { openOneCapability } from "./cluster-runtime-open.service.ts";
+import { catchableTimeoutReceipt, nonStdioActionTimeoutOf } from "./cluster-runtime-timeout.policy.ts";
+import { type ClusterRuntimeContext, retireServiceCap } from "./cluster-service.service.ts";
 import { resolveService } from "./cluster-service-route.service.ts";
-import { endpointChecker, openEndpoint, retireEndpoint } from "./endpoint.adapter.ts";
+import { endpointChecker } from "./endpoint.adapter.ts";
 import { isolateChecker } from "./isolate-endpoint.adapter.ts";
+import { EndpointDeadlineError } from "./late-cleanup.policy.ts";
 import { verifyAndRenewLease } from "./lease-fence.adapter.ts";
-import { assertEnvironmentAvailable } from "./lease-reset.adapter.ts";
 import type { CapabilityLive, LeaseFenceRecord, Lifetime, Live } from "./lifetime.types.ts";
 import type { Binding, Receipt, Request } from "./reactions.policy.ts";
 import type { Checker, Claim } from "./reactions.service.ts";
@@ -30,89 +21,6 @@ import { terminalChecker } from "./terminal-endpoint.adapter.ts";
 import { endpointSpecFor, endpointWithWorkspace, resolveCapWorkspace } from "./workspace-target.service.ts";
 
 const MIN_LEASE_TTL_MS = 1000;
-
-async function openEndpointCap(
-  ctx: ClusterRuntimeContext,
-  row: Lifetime,
-  cap: EndpointCapability,
-  deadline: number,
-): Promise<{ readonly live: CapabilityLive; readonly lease?: LeaseFenceRecord }> {
-  if (cap.endpoint.catalog.adapter === SUBPROGRAM_ADAPTER) {
-    return { live: subprogramLiveOf(row, cap) };
-  }
-  const existing = row.capLives?.[cap.id];
-  const workspace = resolveCapWorkspace(cap, row.run);
-  if (workspace.isIsolated) {
-    ensureDirectory(workspace.workspacePath);
-  }
-  if (cap.mode === "exclusive") {
-    ctx.rows.acquireWorkspaceLock(workspace.environmentId, workspace.workspacePath, row.run, cap.id);
-  }
-  try {
-    if (cap.mode === "exclusive") {
-      await assertEnvironmentAvailable(ctx.root, workspace.environmentId, {
-        runId: deterministicUuidV4(["run", row.run]),
-        episodeId: deterministicUuidV4(["episode", row.run, cap.id]),
-        limit: { deadline, signal: ctx.signal },
-      });
-    }
-    if (cap.kind === "terminal") {
-      return await openTerminalWithLease(ctx, row, cap, deadline);
-    }
-    if (cap.endpoint.confinement?.provider === "isolate") {
-      return { live: isolateLiveOf(row, cap, cap.endpoint.confinement.profile) };
-    }
-    if (
-      existing !== undefined &&
-      (existing.kind === "pipe-tool" || existing.kind === "pipe-agent" || existing.kind === "transform-wasm")
-    ) {
-      const lease = await acquireLeaseIfExclusive(ctx, row, { cap, seat: existing.seat, deadline });
-      return { live: existing, ...(lease !== undefined && { lease }) };
-    }
-    const spec = endpointSpecFor(row, cap);
-    const opened = await openEndpoint(ctx.root, spec, ctx.signal);
-    const live: CapabilityLive = { ...opened, kind: cap.kind };
-    try {
-      const lease = await acquireLeaseIfExclusive(ctx, row, { cap, seat: opened.seat, deadline });
-      return { live, ...(lease !== undefined && { lease }) };
-    } catch (error) {
-      await retireEndpoint(ctx.root, spec, ctx.signal).catch((retireError: unknown) => {
-        throw new AggregateError([error, retireError], "Failed to acquire lease and roll back endpoint");
-      });
-      throw error;
-    }
-  } catch (error) {
-    if (cap.mode === "exclusive") {
-      const isCleanRollback = !(error instanceof AggregateError);
-      ctx.rows.releaseWorkspaceLock(workspace.environmentId, row.run, isCleanRollback);
-    }
-    throw error;
-  }
-}
-
-async function openOneCapability(
-  ctx: ClusterRuntimeContext,
-  row: Lifetime,
-  cap: Capability,
-): Promise<{ readonly live: CapabilityLive; readonly lease?: LeaseFenceRecord }> {
-  const deadline = row.started + row.plan.objective.timeoutMs;
-  if (cap.kind === "service") {
-    return await openServiceCap(ctx, row, cap, { deadline });
-  }
-  if (cap.kind === "daemon-stream") {
-    const saved = ctx.rows.readStreamCursor(row.run, cap.id);
-    return {
-      live: {
-        kind: "daemon-stream",
-        source: cap.source,
-        cursor: saved?.cursor ?? 0,
-        ...(saved?.watch !== undefined && { watch: saved.watch }),
-        binding: capBinding(row.run, cap.id, capLaunchKey(row.key, cap.id)),
-      },
-    };
-  }
-  return await openEndpointCap(ctx, row, cap, deadline);
-}
 
 /** Opens all capabilities in `dependsOn` startup order and binds the run into the journal. */
 async function openClusterCapabilities(
@@ -133,7 +41,7 @@ async function openClusterCapabilities(
       return;
     }
     ctx.signal.throwIfAborted();
-    const opened = await openOneCapability(ctx, { ...row, capLives, leaseBindings }, cap);
+    const opened = await openOneCapability(ctx, { ...row, capLives, leaseBindings }, { cap });
     capLives[cap.id] = opened.live;
     if (opened.lease !== undefined) {
       leaseBindings[cap.id] = opened.lease;
@@ -197,6 +105,7 @@ interface Driver {
   checker: Checker;
   binding: Binding;
 }
+
 function driverFor(
   ctx: ClusterRuntimeContext,
   row: Lifetime,
@@ -219,8 +128,29 @@ function driverFor(
       throw new Error(`Capability ${routed.capability.id} is not open`);
     }
     const { capability } = routed;
+    let actionTimeoutMs: number | undefined;
+    if (!isPreflight) {
+      actionTimeoutMs = nonStdioActionTimeoutOf(routed);
+    }
+    let requestDeadline = effectiveDeadline;
+    if (actionTimeoutMs !== undefined) {
+      requestDeadline = Math.min(effectiveDeadline, Date.now() + actionTimeoutMs);
+    }
     if (capability.kind === "service" && capLive.kind === "service") {
-      return resolveService(ctx, row, { capability, capLive, request, isPreflight, effectiveDeadline });
+      return resolveService(ctx, row, {
+        capability,
+        capLive,
+        request,
+        isPreflight,
+        effectiveDeadline: requestDeadline,
+      });
+    }
+    if (actionTimeoutMs !== undefined) {
+      const timedChecker = await checkerForCapability(ctx, row, routed.capability, {
+        capLive,
+        deadline: requestDeadline,
+      });
+      return { capability: routed.capability, checker: timedChecker, binding: capLive.binding };
     }
     let checker = cache.get(routed.capability.id);
     if (checker === undefined) {
@@ -241,6 +171,7 @@ function clusterChecker(
 ): Checker {
   const effectiveDeadline = options?.deadlineOverride ?? row.started + row.plan.objective.timeoutMs;
   const resolveDriver = driverFor(ctx, row, effectiveDeadline);
+  let clearPendingServiceClaim: (() => void) | undefined;
   return {
     current(): Binding | undefined {
       if (ctx.signal.aborted) {
@@ -261,13 +192,38 @@ function clusterChecker(
         });
       }
       if (capability.kind === "service") {
+        if (capability.lease === "request") {
+          clearPendingServiceClaim?.();
+          const timer = setTimeout(() => {
+            clearPendingServiceClaim = undefined;
+            if (!ctx.signal.aborted) {
+              retireServiceCap(ctx, row, capability);
+            }
+          }, 0);
+          clearPendingServiceClaim = (): void => {
+            clearTimeout(timer);
+          };
+        }
         return { serviceLaunch: binding };
       }
       return checker.beforeClaim?.({ ...request, binding });
     },
     async send(request: Request): Promise<Receipt | undefined> {
-      const { checker, binding } = await resolveDriver(request);
-      const reply = await checker.send({ ...request, binding });
+      clearPendingServiceClaim?.();
+      clearPendingServiceClaim = undefined;
+      const { capability, checker, binding } = await resolveDriver(request);
+      let reply: Receipt | undefined;
+      try {
+        reply = await checker.send({ ...request, binding });
+      } catch (error) {
+        if (error instanceof EndpointDeadlineError && !ctx.signal.aborted && Date.now() < effectiveDeadline) {
+          const fallback = catchableTimeoutReceipt(row, capability, { request });
+          if (fallback !== undefined) {
+            return projectContractReceipt(row, request, fallback);
+          }
+        }
+        throw error;
+      }
       if (reply !== undefined) {
         return projectContractReceipt(row, request, reply);
       }

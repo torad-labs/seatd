@@ -10,13 +10,48 @@ interface Pool {
 }
 type Pools = ReadonlyMap<string, Pool>;
 
-function poolDemand(caps: readonly Capability[]): Pools {
+interface PoolDemandOptions {
+  readonly isHolding?: boolean;
+}
+
+interface PoolCount {
+  readonly runClients: number;
+  readonly hasRequestClient: boolean;
+  readonly capacity: number;
+}
+
+function summarizePoolCounts(caps: readonly Capability[]): Map<string, PoolCount> {
+  const counts = new Map<string, PoolCount>();
+  for (const cap of caps) {
+    if (cap.kind === "service") {
+      const provider = cap.serviceId ?? cap.id;
+      const current = counts.get(provider) ?? {
+        runClients: 0,
+        hasRequestClient: false,
+        capacity: cap.capacity,
+      };
+      if (cap.lease === "request") {
+        counts.set(provider, { ...current, hasRequestClient: true });
+      } else {
+        counts.set(provider, { ...current, runClients: current.runClients + 1 });
+      }
+    }
+  }
+  return counts;
+}
+
+function poolDemand(caps: readonly Capability[], options?: PoolDemandOptions): Pools {
+  const isHolding = options?.isHolding ?? true;
   const pools = new Map<string, Pool>();
-  for (const cap of caps.filter((candidate) => candidate.kind === "service")) {
-    const provider = cap.serviceId ?? cap.id;
-    const previous = pools.get(provider);
-    const clients = (previous?.clients ?? 0) + 1;
-    pools.set(provider, { clients, capacity: cap.capacity });
+  for (const [provider, summary] of summarizePoolCounts(caps)) {
+    let transient = 0;
+    if (!isHolding && summary.hasRequestClient) {
+      transient = 1;
+    }
+    const clients = summary.runClients + transient;
+    if (clients > 0) {
+      pools.set(provider, { clients, capacity: summary.capacity });
+    }
   }
   return pools;
 }
@@ -61,7 +96,7 @@ function checkProviders(goal: CheckObjective): void {
         pinProvider(cap, providers);
       }
     }
-    for (const [id, pool] of poolDemand(caps)) {
+    for (const [id, pool] of poolDemand(caps, { isHolding: false })) {
       if (pool.clients > pool.capacity) {
         throw new Error(
           `WAIT_CYCLE: ${member.action} → service:${id} → ${member.action}; the client set cannot fit the provider`,

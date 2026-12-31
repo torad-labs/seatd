@@ -12,7 +12,9 @@ function pinServiceCapability(
   timeoutMs: number,
   deps: readonly string[] | undefined,
 ): Capability {
+  const isValidLease = entry.lease === undefined || entry.lease === "request" || entry.lease === "run";
   const isValid =
+    isValidLease &&
     text(entry.revision) &&
     Number.isSafeInteger(entry.capacity) &&
     entry.capacity > 0 &&
@@ -39,6 +41,7 @@ function pinServiceCapability(
     id: entry.id,
     kind: "service",
     mode: entry.mode,
+    ...(entry.lease !== undefined && { lease: entry.lease }),
     revision: entry.revision,
     ...(entry.serviceId !== undefined && { serviceId: entry.serviceId }),
     ...(entry.namespace !== undefined && { namespace: entry.namespace }),

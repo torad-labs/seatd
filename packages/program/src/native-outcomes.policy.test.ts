@@ -62,3 +62,80 @@ test("stdio exit mappings must name a declared result and survive independent ve
   const changed = compile("program", search("stdio", false, { "1": "Found" }));
   expect(() => verifyReactions(changed, plan.objective)).toThrow("capabilities");
 });
+
+const judgeTimeoutMs = 2500;
+
+test("stdio outcomeField supports multi-outcome discriminators and action timeouts", () => {
+  const multi = cap.program("runner", {
+    cmd: ["evaluate"],
+    io: "stdio",
+    actions: {
+      judge: {
+        input: {},
+        outcomeField: "event",
+        timeoutMs: judgeTimeoutMs,
+        outcomes: { [found]: {}, [absent]: {}, [failed]: {} },
+      },
+    },
+  });
+  const multiPlan = compile(
+    "program",
+    program({
+      name: "multi-stdio",
+      caps: [multi],
+      rules: [
+        on({ id: "open", when: "program.started" }, ({ request }) => request("runner.judge", {})),
+        on({ id: "ok", when: found }, ({ stop }) => stop("success")),
+        on({ id: "miss", when: absent }, ({ stop }) => stop("failure")),
+        on({ id: "err", when: failed }, ({ stop }) => stop("failure")),
+      ],
+    }),
+  );
+  const [multiTool] = multiPlan.caps ?? [];
+  expect(multiTool?.kind === "pipe-tool" && multiTool.endpoint.outcomes?.judge).toEqual({
+    success: found,
+    failure: absent,
+    outcomeField: "event",
+  });
+  expect(multiTool?.kind === "pipe-tool" && multiTool.endpoint.timeouts).toEqual({ judge: judgeTimeoutMs });
+  expect(verifyReactions(JSON.parse(JSON.stringify(multiPlan)), multiPlan.objective)).toEqual(multiPlan);
+});
+
+test("stdio outcomeField permits mapped single-outcome actions and rejects non-stdio transports", () => {
+  const single = cap.program("singleRunner", {
+    cmd: ["probe"],
+    io: "stdio",
+    actions: {
+      probe: {
+        input: {},
+        outcomeField: "outcome",
+        outcomes: { [found]: { stdout: "string" } },
+      },
+    },
+  });
+  const singlePlan = compile(
+    "program",
+    program({
+      name: "single-stdio",
+      caps: [single],
+      rules: [
+        on({ id: "open", when: "program.started" }, ({ request }) => request("singleRunner.probe", {})),
+        on({ id: "ok", when: found }, ({ stop }) => stop("success")),
+      ],
+    }),
+  );
+  const [singleTool] = singlePlan.caps ?? [];
+  expect(singleTool?.kind === "pipe-tool" && singleTool.endpoint.outcomes?.probe).toEqual({
+    success: found,
+    outcomeField: "outcome",
+  });
+  expect(verifyReactions(JSON.parse(JSON.stringify(singlePlan)), singlePlan.objective)).toEqual(singlePlan);
+
+  expect(() =>
+    cap.program("badIo", {
+      cmd: ["peer"],
+      io: "jsonl",
+      actions: { read: { input: {}, outcomeField: "outcome", outcomes: { [found]: {}, [failed]: {} } } },
+    }),
+  ).toThrow("native stdio");
+});

@@ -62,7 +62,7 @@ function operationResult(
     }
     facts.push(source.fact("process.exited", { id, exitCode, outputDigest }));
     outcome = "process.failed";
-    if (exitCode === 0 && reply.cancelled !== true) {
+    if (exitCode === 0 && reply.cancelled !== true && reply.timedOut !== true) {
       outcome = "process.ok";
     }
   }

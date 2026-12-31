@@ -1,4 +1,5 @@
 import { cap } from "@seatd/program/capabilities";
+import { expr } from "@seatd/program/expr";
 import { on, program } from "@seatd/program/program";
 import {
   type ClusterSpec,
@@ -173,9 +174,45 @@ function buildShortDeadlineRetryPlan(): ProgramPlan {
   );
 }
 
+function buildConditionalRetryPlan(): ProgramPlan {
+  const worker = cap.program("worker", {
+    cmd: ["/bin/echo"],
+    cwd: "/tmp",
+    io: "jsonl",
+    actions: {
+      evaluate: {
+        input: {},
+        outcomes: {
+          passed: {},
+          failed: { disposition: "string" },
+        },
+        retry: {
+          maxAttempts: MAX_RETRY_ATTEMPTS,
+          backoffMs: BACKOFF_MS,
+          retryOutcomes: ["failed"],
+          when: expr.eq(expr.event("disposition"), expr.lit("retry")),
+        },
+      },
+    },
+  });
+  const source = program({
+    name: "conditional-retry",
+    caps: [worker],
+    limit: RUN_LIMIT,
+    timeoutMs: RUN_TIMEOUT_MS,
+    rules: [
+      on({ id: "start", when: "program.started" }, ({ request }) => request("worker.evaluate", {})),
+      on({ id: "on-passed", when: "passed", stops: ["success"] }, ({ stop }) => stop("success")),
+      on({ id: "on-failed", when: "failed", stops: ["failure"] }, ({ stop }) => stop("failure")),
+    ],
+  });
+  return compileProgram(source, deriveObjective(source));
+}
+
 export {
   BACKOFF_MS,
   buildClusterCappedRetryPlan,
+  buildConditionalRetryPlan,
   buildReplyRetryPlan,
   buildShortDeadlineRetryPlan,
   RUN_TIMEOUT_MS,

@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { compile } from "./_compiler.ts";
+import { cap } from "./bindings.ts";
 import type {
   CheckObjective,
   Endpoint,
@@ -144,4 +145,70 @@ test("an independent sibling cannot be replaced by an unpinned producer or a dif
     "mismatched attachment producer",
   );
   expect(verifyLink(admitted, "verify", child)).toEqual(child);
+});
+
+const childTimeoutMs = 100;
+const parentTimeoutMs = 500;
+const reserveMs = 10;
+
+function gpuStepProgram(
+  name: string,
+  serviceCap: ServiceCapability,
+  childObjective?: CheckObjective,
+): Source {
+  const action = `${serviceCap.id}.step`;
+  let limit = 1;
+  let timeoutMs = childTimeoutMs;
+  if (childObjective !== undefined) {
+    limit = 2;
+    timeoutMs = parentTimeoutMs;
+  }
+  return {
+    name,
+    caps: [serviceCap],
+    initial: {},
+    limit,
+    timeoutMs,
+    ...(childObjective !== undefined && {
+      requires: [wait("audit")],
+      extension: links({ id: "audit", child: childObjective, actions: ["childGpu.step"], reserveMs }),
+    }),
+    effects: { [action]: { cap: serviceCap.id, input: {}, outcomes: { stepped: {} } } },
+    reducers: [],
+    rules: [
+      { id: "open", when: "program.started", intent: { kind: "request", action, reads: {} } },
+      { id: "done", when: "stepped", intent: { kind: "stop", disposition: "success" } },
+    ],
+  };
+}
+
+test("per-request cap.service leases do not false-positive WAIT_CYCLE across parent-child waits on capacity 1", () => {
+  const gpu = cap.service("gpu", {
+    access: "shared",
+    revision: "v1",
+    capacity: 1,
+    queue: 2,
+    cmd: ["gpu-worker"],
+    cwd: "/workers",
+    io: "jsonl",
+    actions: { step: { input: {}, outcomes: { stepped: {} } } },
+  });
+  expect(gpu.declaration.kind === "service" && gpu.declaration.lease).toBe("request");
+  const childClient = gpu.client("childGpu", { use: ["step"], namespace: "child" });
+  const parentClient = gpu.client("parentGpu", { use: ["step"], namespace: "parent" });
+  if (childClient.declaration.kind !== "service" || parentClient.declaration.kind !== "service") {
+    throw new Error("Expected service client declarations");
+  }
+
+  const childPlan = compile("program", gpuStepProgram("child", childClient.declaration));
+  const parentPlan = compile(
+    "program",
+    gpuStepProgram("parent", parentClient.declaration, childPlan.objective),
+  );
+  expect(verifyLink(parentPlan, "audit", childPlan)).toEqual(childPlan);
+
+  const runHeldParent: ServiceCapability = { ...parentClient.declaration, lease: "run" };
+  expect(() =>
+    compile("program", gpuStepProgram("parent-run-held", runHeldParent, childPlan.objective)),
+  ).toThrow("WAIT_CYCLE: parentGpu.step → audit → service:gpu → parentGpu.step");
 });

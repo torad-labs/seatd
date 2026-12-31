@@ -54,7 +54,7 @@ function exclusive(goal: CheckObjective, isHolding: boolean, canonicalize: Canon
     }
   }
   const workspaces = sharedWorkspaces(goal, canonicalize);
-  return { resources, workspaces, pools: poolDemand(goal.caps ?? []) };
+  return { resources, workspaces, pools: poolDemand(goal.caps ?? [], { isHolding }) };
 }
 
 function contains(parent: string, child: string): boolean {
@@ -181,7 +181,8 @@ function blockedPaths(goal: CheckObjective, ports: readonly ExtensionPort[], sea
     if (lock !== undefined) {
       blocked.set(id, [id, lock]);
     } else if (child.extension) {
-      const pools = occupiedPools(search, needed);
+      const childHeld = exclusive(child, true, search.canonicalize);
+      const pools = occupiedPools(search, childHeld);
       const nested = shortest(
         blockedPaths(child, child.extension.ports, { ...search, held: { ...search.held, pools } }),
       );

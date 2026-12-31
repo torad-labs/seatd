@@ -1,4 +1,5 @@
 import { worklist } from "./batch.policy.ts";
+import { validateExpr } from "./expr.policy.ts";
 import { type SchemaRegistry, validateSchemaRegistry, validateShape } from "./field-schema.policy.ts";
 import {
   type ActionRetrySpec,
@@ -84,6 +85,7 @@ const RETRY_FIELDS: ReadonlySet<string> = new Set([
   "multiplier",
   "maxBackoffMs",
   "retryOutcomes",
+  "when",
 ]);
 
 function isIntegerInRange(value: number, min: number, max: number): boolean {
@@ -113,6 +115,9 @@ function validateRetryBounds(action: string, retry: ActionRetrySpec): void {
     !isIntegerInRange(retry.maxBackoffMs, retry.backoffMs, MAX_RETRY_BACKOFF_MS)
   ) {
     throw new Error(`${action}: retry.maxBackoffMs must be an integer >= backoffMs`);
+  }
+  if (retry.when !== undefined) {
+    validateExpr(retry.when);
   }
 }
 

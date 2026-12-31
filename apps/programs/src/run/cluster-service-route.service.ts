@@ -1,5 +1,6 @@
 import type { ServiceCapability } from "@seatd/program/capabilities";
-import { type ClusterRuntimeContext, openServiceCap, serviceCheckerFor } from "./cluster-service.service.ts";
+import { type ClusterRuntimeContext, openServiceCap } from "./cluster-service.service.ts";
+import { serviceCheckerFor } from "./cluster-service-checker.service.ts";
 import type { CapabilityLive, Lifetime } from "./lifetime.types.ts";
 import type { Binding, Request } from "./reactions.policy.ts";
 import type { Checker } from "./reactions.service.ts";
@@ -23,6 +24,7 @@ async function resolveService(
     ({ live } = await openServiceCap(ctx, row, capability, {
       deadline: effectiveDeadline,
       resume: capLive.ticketId,
+      isRequestAcquire: capability.lease === "request",
     }));
   } else {
     const expected = ctx.rows.serviceLaunch(row.run, request.operation) ?? JSON.stringify(capLive.binding);
@@ -32,7 +34,8 @@ async function resolveService(
     }
     live = { ...capLive, endpointLive: saved.live, binding: saved.live.binding };
   }
-  const checker = await serviceCheckerFor(ctx, row, capability, {
+  const checker = await serviceCheckerFor(ctx, row, {
+    client: capability,
     capLive: live,
     deadline: effectiveDeadline,
   });
