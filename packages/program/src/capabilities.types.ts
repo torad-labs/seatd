@@ -20,6 +20,14 @@ const scope: {
 };
 
 export type {
+  AgentOperation,
+  AgentOperations,
+  AgentOptions,
+  AgentProvider,
+} from "./agent-binding.policy.ts";
+export type { AgentSandbox } from "./agent-prompts.policy.ts";
+export type {
+  AgentPromptMapping,
   BindingMode,
   Capability,
   CapabilityKind,

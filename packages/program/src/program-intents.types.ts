@@ -124,6 +124,18 @@ interface MenuChoiceOptions {
   readonly defaultOption?: string;
 }
 
+interface Handles {
+  request(action: string, reads: RequestIntent["reads"], options?: RequestOptions): RequestIntent;
+  emit(port: string, options?: EmitOptions): EmitIntent;
+  stop(disposition: StopIntent["disposition"], evidence?: Expr): StopIntent;
+  awakeable(port: string, options: AwakeableOptions): AwakeableIntent;
+  attach(port: string, reads?: Readonly<Record<string, string>>, options?: RequestOptions): AttachIntent;
+  choose(field: string, alternatives: { yes: Exit; no: Exit }): BinaryChoice;
+  chooseMenu(port: string, options: MenuChoiceOptions): MenuChoice;
+  match(branches: readonly GuardedBranch[]): MatchIntent;
+  onExit(action: string, options?: Omit<CleanupIntent, "action">): CleanupIntent;
+}
+
 export type {
   AttachIntent,
   AwakeableIntent,
@@ -137,6 +149,7 @@ export type {
   EmitOptions,
   Exit,
   GuardedBranch,
+  Handles,
   MatchIntent,
   MenuChoice,
   MenuChoiceOptions,

@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import type { Fields } from "@seatd/protocol/pipe-interfaces.types";
 import { isAdapterCatalog } from "@seatd/protocol/pipe-interfaces-catalog";
 import { ACP_CATALOG } from "./acp/rpc-catalog.policy.ts";
 import {
@@ -17,6 +18,42 @@ import { CATALOG, catalogOf } from "./claude-catalog.policy.ts";
 
 const TEXT_LIMIT = 4096;
 const INVALID_REASON_NUMBER = 42;
+
+const OUTCOME_SCHEMA = {
+  type: "object",
+  required: ["passed", "count"],
+  properties: {
+    passed: { type: "boolean" },
+    count: { type: "number" },
+    note: { anyOf: [{ type: "string" }, { type: "null" }] },
+  },
+  additionalProperties: false,
+} as const;
+
+function fencedBlock(body: Record<string, unknown>, tag = "json"): string {
+  return [`\`\`\`${tag}`, JSON.stringify(body, null, 2), "```"].join("\n");
+}
+
+const VALID_STRUCTURED_CASES: readonly [string, Fields][] = [
+  [JSON.stringify({ passed: true, count: 3 }), { passed: true, count: 3 }],
+  [
+    `Suite verified:\n\n${fencedBlock({ passed: true, count: 3, note: null })}\nAll green.`,
+    { passed: true, count: 3, note: null },
+  ],
+  [
+    `Snippet:\n\`\`\`ts\nconst count = 3;\n\`\`\`\nVerdict:\n${fencedBlock({ passed: false, count: 1 })}`,
+    { passed: false, count: 1 },
+  ],
+  [fencedBlock({ passed: true, count: 2 }, ""), { passed: true, count: 2 }],
+];
+
+const INVALID_STRUCTURED_REPLIES: readonly string[] = [
+  "plain text reply",
+  "```json\n{broken\n```",
+  fencedBlock({ passed: true }),
+  fencedBlock({ passed: "yes", count: 3 }),
+  fencedBlock({ passed: true, count: 3, extra: 1 }),
+];
 
 test("agentTurnCatalogOf advertises seatd/agent-turn@1, and none of the inner adapter's actions but drain", () => {
   const turnActions = ["prompt", "steer", "cancelTurn"];
@@ -88,12 +125,12 @@ test("formatPromptText, boundText, mapTurnOutcome, and parseStructuredResult han
   expect(mapTurnOutcome("interrupted", false)).toBe("cancelled");
   expect(mapTurnOutcome("failed", true)).toBe("cancelled");
   expect(mapTurnOutcome("failed", false)).toBe("failed");
-  expect(parseStructuredResult('{"passed":true,"count":3}', { type: "object" })).toEqual({
-    passed: true,
-    count: 3,
-  });
-  expect(parseStructuredResult("plain text reply", { type: "object" })).toEqual({
-    reply: "plain text reply",
-  });
+  for (const [replyText, expected] of VALID_STRUCTURED_CASES) {
+    expect(parseStructuredResult(replyText, OUTCOME_SCHEMA)).toEqual(expected);
+  }
+  for (const invalidReply of INVALID_STRUCTURED_REPLIES) {
+    expect(parseStructuredResult(invalidReply, OUTCOME_SCHEMA)).toBeUndefined();
+  }
+  expect(parseStructuredResult("plain text reply")).toEqual({ reply: "plain text reply" });
   expect(parseStructuredResult(null)).toBeUndefined();
 });

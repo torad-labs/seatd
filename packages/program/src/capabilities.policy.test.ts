@@ -29,6 +29,23 @@ test("pipe-agent allows typed agent-turn actions and rejects raw launcher contro
   const pinned = capsFor(objectiveWith([agent], "agent.prompt"), new Set(["agent.prompt", "steer"]));
   expect(pinned).toHaveLength(1);
 
+  const domainAgent = cap.agent("specialist", {
+    provider: "claude",
+    cwd: "/tmp/work",
+    actions: {
+      diagnose: {
+        prompt: "Diagnose failure",
+        input: { log: "string" },
+        outcomes: { diagnosed: { cause: "string" }, diagnoseFailed: {} },
+      },
+    },
+  });
+  const pinnedDomain = capsFor(
+    objectiveWith([domainAgent.declaration], "specialist.diagnose"),
+    new Set(["specialist.diagnose"]),
+  );
+  expect(pinnedDomain).toHaveLength(1);
+
   for (const forbidden of [
     "interrupt",
     "switchModel",
@@ -36,6 +53,7 @@ test("pipe-agent allows typed agent-turn actions and rejects raw launcher contro
     "reply_mcp",
     "launcherTakeover",
     "input",
+    "unloweredCustomAction",
   ]) {
     const bad = cap.endpoint("agent", {
       kind: "pipe-agent",
@@ -88,7 +106,13 @@ test("isolate confinement profile pins cleanly on endpoint capabilities", () => 
     endpoint: {
       ...baseEndpoint,
       actions: ["build"],
-      confinement: { provider: "isolate", profile: "k3-strict", hasBrokerFd: true },
+      confinement: {
+        provider: "isolate",
+        profile: "k3-strict",
+        hasBrokerFd: true,
+        deniedPaths: ["/tmp/work/confirm"],
+        readOnlyPaths: ["/tmp/work"],
+      },
     },
   });
   const pinned = capsFor(objectiveWith([builder], "build"), new Set(["build"]));
@@ -96,5 +120,7 @@ test("isolate confinement profile pins cleanly on endpoint capabilities", () => 
     provider: "isolate",
     profile: "k3-strict",
     hasBrokerFd: true,
+    deniedPaths: ["/tmp/work/confirm"],
+    readOnlyPaths: ["/tmp/work"],
   });
 });

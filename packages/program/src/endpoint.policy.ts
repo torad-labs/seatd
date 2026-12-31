@@ -1,4 +1,10 @@
 import { checkProgramEnv } from "@seatd/protocol/program-stdio";
+import {
+  BUILTIN_PIPE_AGENT_CATALOGS,
+  checkPrompts,
+  normalizeAbsoluteList,
+  pinPrompts,
+} from "./agent-prompts.policy.ts";
 import type { CheckObjective, ConfinementSpec, Endpoint, EndpointTemplate } from "./program.types.ts";
 import { named, reservedAction } from "./requirements.policy.ts";
 import { isRecord, text } from "./schema.policy.ts";
@@ -92,29 +98,21 @@ function launch(template: EndpointTemplate): EndpointTemplate {
   };
 }
 
-function pinDeniedPaths(paths: readonly string[] | undefined): readonly string[] | undefined {
-  if (paths === undefined) {
-    return undefined;
-  }
-  if (!(Array.isArray(paths) && paths.every((entry) => text(entry) && entry.startsWith("/")))) {
-    throw new Error("Expected absolute isolate deniedPaths");
-  }
-  return [...new Set(paths)].toSorted();
-}
-
 function pinConfinement(base: Endpoint, confinement: ConfinementSpec): Endpoint {
   if (confinement.provider === "isolate") {
     if (!text(confinement.profile)) {
       throw new Error("Expected a named isolate confinement profile");
     }
-    const deniedPaths = pinDeniedPaths(confinement.deniedPaths);
+    const deniedPaths = normalizeAbsoluteList("deniedPaths", confinement.deniedPaths);
+    const readOnlyPaths = normalizeAbsoluteList("readOnlyPaths", confinement.readOnlyPaths);
     return {
       ...base,
       confinement: {
         provider: "isolate",
         profile: confinement.profile,
         ...(confinement.hasBrokerFd !== undefined && { hasBrokerFd: confinement.hasBrokerFd }),
-        ...(deniedPaths !== undefined && deniedPaths.length > 0 && { deniedPaths }),
+        ...(deniedPaths !== undefined && { deniedPaths }),
+        ...(readOnlyPaths !== undefined && { readOnlyPaths }),
       },
     };
   }
@@ -140,20 +138,23 @@ function pinConfinement(base: Endpoint, confinement: ConfinementSpec): Endpoint 
 function checkCatalog(template: EndpointTemplate, catalog: Endpoint["catalog"]): void {
   fields(catalog, ["adapter", "revision"]);
   const { adapter, revision } = catalog;
-  if (
-    !text(adapter) ||
-    (adapter !== template.adapter &&
-      !(
-        template.io === "agent" &&
-        template.adapter === "pipe-agent:acp" &&
-        adapter === "agent-turn:acp" &&
-        revision === "3"
-      ) &&
-      !(template.io && adapter === `seatd:${template.io}` && template.adapter === template.io) &&
-      !template.adapter.startsWith("{") &&
-      template.adapter !== "profile") ||
-    !text(revision)
-  ) {
+  if (!(text(adapter) && text(revision))) {
+    throw new Error(`${template.id}: expected matching endpoint catalog and revision`);
+  }
+  const builtInAgent = BUILTIN_PIPE_AGENT_CATALOGS[template.adapter];
+  if (builtInAgent !== undefined) {
+    const isValidAgentIo = template.io === "agent" || template.io === undefined;
+    if (!(isValidAgentIo && adapter === builtInAgent.adapter && revision === builtInAgent.revision)) {
+      throw new Error(`${template.id}: expected matching endpoint catalog and revision`);
+    }
+    return;
+  }
+  const isMatching =
+    adapter === template.adapter ||
+    (template.io !== undefined && adapter === `seatd:${template.io}` && template.adapter === template.io) ||
+    template.adapter.startsWith("{") ||
+    template.adapter === "profile";
+  if (!isMatching) {
     throw new Error(`${template.id}: expected matching endpoint catalog and revision`);
   }
 }
@@ -181,6 +182,7 @@ function pinLaunch(value: Endpoint, timeoutMs: number): Endpoint {
   const template = launch(value.template);
   checkCatalog(template, catalog);
   const { stdio } = pinStdio(value);
+  const { prompts } = pinPrompts(value);
   validateEnvironment(stdio);
   const { adapter, revision } = catalog;
   if (!Number.isSafeInteger(cleanupMs) || cleanupMs < 1 || !Number.isSafeInteger(timeoutMs + cleanupMs)) {
@@ -195,6 +197,7 @@ function pinLaunch(value: Endpoint, timeoutMs: number): Endpoint {
     catalog: { adapter, revision },
     actions: actions.toSorted(),
     ...(stdio && { stdio }),
+    ...(prompts && { prompts }),
     cleanupMs,
     ...(value.outcomes && { outcomes: value.outcomes }),
     ...(value.signals !== undefined && { signals: bindingRules(template.id, value.signals) }),
@@ -208,6 +211,9 @@ function pin(value: Endpoint, timeoutMs: number): Endpoint {
   }
   if (value.outcomes !== undefined) {
     keys.push("outcomes");
+  }
+  if (value.prompts !== undefined) {
+    keys.push("prompts");
   }
   if (value.signals !== undefined) {
     keys.push("signals");
@@ -266,6 +272,7 @@ function endpointFor(
 ): Endpoint | undefined {
   checkObservations(objective);
   checkStdio(objective);
+  checkPrompts(objective);
   if (objective.endpoint === undefined) {
     if (declared !== undefined) {
       throw new Error("Supply the endpoint in the independent objective");

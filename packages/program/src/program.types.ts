@@ -22,17 +22,14 @@ import {
   monitorState,
   type Signature,
 } from "./authoring.ts";
-import {
-  type Action,
-  cap as capabilities,
-  eventName,
-  type Input,
-  port as makePort,
-  type Port,
-} from "./bindings.ts";
+import { cap as capabilities, eventName, port as makePort, type Port } from "./bindings.ts";
 import { scope as scopes } from "./capabilities.types.ts";
 import { cluster as makeCluster } from "./cluster.ts";
-import { buildController, type Handles } from "./program-builders.ts";
+import {
+  buildController,
+  callerAction as makeCallerAction,
+  programAction as makeProgramAction,
+} from "./program-builders.ts";
 import {
   type Contract,
   type Controller,
@@ -41,12 +38,11 @@ import {
   type Fields,
   exits as outcomes,
   type Reducer,
-  type RequestIntent,
   MAX_REQUESTS as requestCeiling,
-  type Shape,
   type Source,
   type SpecMonitor,
 } from "./program-data.types.ts";
+import type { Handles } from "./program-intents.types.ts";
 
 import {
   instantiate as makeInstantiation,
@@ -67,40 +63,8 @@ const PROPOSAL_ENVELOPE_VERSION: typeof proposalEnvelopeVersion = proposalEnvelo
 const serializeProposal: typeof makeSerializedProposal = makeSerializedProposal;
 const stripCompilerLocations: typeof stripSourceLocations = stripSourceLocations;
 const tsProposal: typeof makeTsProposal = makeTsProposal;
-interface ProgramAction<S extends Shape> extends Action<Input<S>, undefined> {
-  from(reads: Readonly<Record<keyof S, string>>): RequestIntent;
-}
-
-function actionHandle<const S extends Shape, T extends { readonly isCallerAction?: true }>(
-  key: string,
-  input: S,
-  ownership: T,
-): ProgramAction<S> & T {
-  const failDirect = (): never => {
-    throw new Error("Compile action calls with buildProgram or use .from() for state reads");
-  };
-  const from = (reads: Readonly<Record<keyof S, string>>): RequestIntent =>
-    Object.freeze({
-      kind: "request" as const,
-      action: key,
-      ...(ownership.isCallerAction && { caller: true as const }),
-      reads: Object.freeze({ ...reads }),
-    });
-  return Object.freeze(Object.assign(failDirect, ownership, { key, input, owner: undefined, from }));
-}
-
-/** The launch objective supplies the binding. Aliases must never replace the captured factory. */
-function programAction<const S extends Shape>(key: string, input: S): ProgramAction<S> {
-  return actionHandle(key, input, {});
-}
-
-/** A caller action cannot be rebound to a managed endpoint, even by a matching bare name. */
-function callerAction<const S extends Shape>(
-  key: string,
-  input: S,
-): ProgramAction<S> & { readonly isCallerAction: true } {
-  return actionHandle(key, input, { isCallerAction: true });
-}
+const programAction: typeof makeProgramAction = makeProgramAction;
+const callerAction: typeof makeCallerAction = makeCallerAction;
 
 const cap: typeof capabilities = capabilities;
 const port: typeof makePort = makePort;
@@ -197,9 +161,21 @@ function spec(contractOrName: Contract | string, definition?: MonitorDefinition)
 }
 const monitor: typeof spec = spec;
 
-export type { Action, Binding, Operations, Port } from "./bindings.ts";
+export type {
+  Action,
+  AgentBinding,
+  AgentOperation,
+  AgentOperations,
+  AgentOptions,
+  AgentProvider,
+  AgentSandbox,
+  Binding,
+  Operations,
+  Port,
+} from "./bindings.ts";
 export type {
   ActionRetrySpec,
+  AgentPromptMapping,
   AttachIntent,
   AwakeableIntent,
   AwakeableOptions,

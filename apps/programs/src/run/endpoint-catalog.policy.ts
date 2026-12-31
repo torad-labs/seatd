@@ -34,6 +34,13 @@ function agentTurnActionSchema(value: unknown): boolean {
   );
 }
 
+function wireAgentActionOf(endpoint: Endpoint, actionName: string): string {
+  if (endpoint.prompts !== undefined && Object.hasOwn(endpoint.prompts, actionName)) {
+    return "prompt";
+  }
+  return actionName;
+}
+
 function catalogOf(endpoint: Endpoint, frame: PipeStreamV2Frame): Catalog {
   const expected = endpoint.catalog;
   if (
@@ -50,7 +57,9 @@ function catalogOf(endpoint: Endpoint, frame: PipeStreamV2Frame): Catalog {
     throw new Error("Expected a conversational agent binding");
   }
   if (isAgentTurnCatalog(frame)) {
-    const hasActions = endpoint.actions.every((name) => agentTurnActionSchema(frame.actions[name]));
+    const hasActions = endpoint.actions.every((name) =>
+      agentTurnActionSchema(frame.actions[wireAgentActionOf(endpoint, name)]),
+    );
     const hasFacts = isObject(frame.facts["turn.started"]) && isObject(frame.facts["turn.completed"]);
     if (!(hasActions && hasFacts)) {
       throw new Error("Agent-turn catalog does not provide required actions and turn facts");
@@ -89,4 +98,4 @@ function turnClaim(frame: Catalog, request: Request): string | null {
 }
 
 export type { Catalog };
-export { catalogOf, isAgentTurnCatalog, turnClaim };
+export { catalogOf, isAgentTurnCatalog, turnClaim, wireAgentActionOf };

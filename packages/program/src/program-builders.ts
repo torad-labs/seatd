@@ -1,4 +1,5 @@
 import type { Expr } from "./expr.policy.ts";
+import type { Shape } from "./field-schema.policy.ts";
 import type {
   AttachIntent,
   AwakeableIntent,
@@ -11,6 +12,7 @@ import type {
   EmitOptions,
   Exit,
   GuardedBranch,
+  Handles,
   MatchIntent,
   MenuChoice,
   MenuChoiceOptions,
@@ -18,17 +20,41 @@ import type {
   RequestOptions,
   StopIntent,
 } from "./program-intents.types.ts";
+import type { Action, Input } from "./shape-payload.types.ts";
 
-interface Handles {
-  request(action: string, reads: RequestIntent["reads"], options?: RequestOptions): RequestIntent;
-  emit(port: string, options?: EmitOptions): EmitIntent;
-  stop(disposition: StopIntent["disposition"], evidence?: Expr): StopIntent;
-  awakeable(port: string, options: AwakeableOptions): AwakeableIntent;
-  attach(port: string, reads?: Readonly<Record<string, string>>, options?: RequestOptions): AttachIntent;
-  choose(field: string, alternatives: { yes: Exit; no: Exit }): BinaryChoice;
-  chooseMenu(port: string, options: MenuChoiceOptions): MenuChoice;
-  match(branches: readonly GuardedBranch[]): MatchIntent;
-  onExit(action: string, options?: Omit<CleanupIntent, "action">): CleanupIntent;
+interface ProgramAction<S extends Shape> extends Action<Input<S>, undefined> {
+  from(reads: Readonly<Record<keyof S, string>>): RequestIntent;
+}
+
+function actionHandle<const S extends Shape, T extends { readonly isCallerAction?: true }>(
+  key: string,
+  input: S,
+  ownership: T,
+): ProgramAction<S> & T {
+  const failDirect = (): never => {
+    throw new Error("Compile action calls with buildProgram or use .from() for state reads");
+  };
+  const from = (reads: Readonly<Record<keyof S, string>>): RequestIntent =>
+    Object.freeze({
+      kind: "request" as const,
+      action: key,
+      ...(ownership.isCallerAction === true && { caller: true as const }),
+      reads: Object.freeze({ ...reads }),
+    });
+  return Object.freeze(Object.assign(failDirect, ownership, { key, input, owner: undefined, from }));
+}
+
+/** The launch objective supplies the binding. Aliases must never replace the captured factory. */
+function programAction<const S extends Shape>(key: string, input: S): ProgramAction<S> {
+  return actionHandle(key, input, {});
+}
+
+/** A caller action cannot be rebound to a managed endpoint, even by a matching bare name. */
+function callerAction<const S extends Shape>(
+  key: string,
+  input: S,
+): ProgramAction<S> & { readonly isCallerAction: true } {
+  return actionHandle(key, input, { isCallerAction: true });
 }
 
 const handles: Handles = {
@@ -104,5 +130,5 @@ function buildController(
   return { ...signature, intent: handler(handles) };
 }
 
-export type { Handles };
-export { buildController };
+export type { ProgramAction };
+export { buildController, callerAction, programAction };

@@ -255,16 +255,17 @@ class AgentTurnTranslator {
     if (typeof payload.reply === "string") {
       ({ reply } = payload);
     }
-    const outcome = mapTurnOutcome(
+    let outcome = mapTurnOutcome(
       stringValue(payload.status) ?? "failed",
       activeTurn.cancelActionId !== undefined,
     );
-    const detail = activeTurn.cancelReason ?? stringValue(payload.detail);
+    let detail = activeTurn.cancelReason ?? stringValue(payload.detail);
     const result = parseStructuredResult(reply, activeTurn.expectedSchema);
-    let summary: string | undefined;
-    if (reply !== null && reply.length > 0) {
-      summary = boundText(reply);
+    if (outcome === "completed" && activeTurn.expectedSchema !== undefined && result === undefined) {
+      outcome = "failed";
+      detail ??= "structured turn output did not match expectedSchema";
     }
+    const summary = stringValue(reply);
     const shared = {
       turnId: activeTurn.turnId,
       outcome,
@@ -272,7 +273,7 @@ class AgentTurnTranslator {
       ...this.provenance,
       ...(activeTurn.lastSteer && { lastSteer: activeTurn.lastSteer }),
       ...(result !== undefined && { result }),
-      ...(summary !== undefined && { summary }),
+      ...(summary !== undefined && { summary: boundText(summary) }),
       ...(detail !== undefined && { detail }),
       ...(activeTurn.usage !== undefined && { usage: activeTurn.usage }),
     };
@@ -281,12 +282,10 @@ class AgentTurnTranslator {
     this.activeTurn = undefined;
     const completedFact = evidence.fact("turn.completed", { ...completed }, { evidence: "protocol" });
     const application: AgentTurnApplicationPayload = { id: completed.id, receipt };
-    const applicationFact = evidence.fact(
-      "application",
-      { ...application },
-      { parents: [completedFact.id], evidence: "protocol" },
-    );
-    return [completedFact, applicationFact];
+    return [
+      completedFact,
+      evidence.fact("application", { ...application }, { parents: [completedFact.id], evidence: "protocol" }),
+    ];
   }
 }
 
