@@ -20,6 +20,7 @@ export function localStep(
     step.input.kind === "expire" &&
     before.phase === "waiting" &&
     (step.at >= before.deadline ||
+      (before.timer?.status === "pending" && step.at >= before.timer.deadline) ||
       Object.values(before.awakeables ?? {}).some(
         (wake) => wake.status === "pending" && step.at >= wake.deadline,
       ));

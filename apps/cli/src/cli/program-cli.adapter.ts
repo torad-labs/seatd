@@ -15,7 +15,7 @@ const PROGRAM_HELP = new Map([
   ],
   [
     "run",
-    "seatd run [--id ID] [--command | --] COMMAND [ARG ...] | seatd run [--program] FILE [SUBJECT] [--objective FILE] [--signals FILE] [--take]\n" +
+    "seatd run [--id ID] [--command | --] COMMAND [ARG ...] | seatd run [--program] FILE [SUBJECT] [--input JSON|@FILE] [--objective FILE] [--signals FILE] [--take]\n" +
       "If a failed cleanup left tools holding the workspace, the run reports it and waits. --take stops those tools and claims the workspace.",
   ],
   [

@@ -6,7 +6,8 @@ import {
   roleMappingOptions,
 } from "./organism-branch.policy.ts";
 import type { OrganismWiringSpec } from "./organism-state.policy.ts";
-import { REVIEW_AUDIT_INPUT_SHAPE } from "./review-shapes.policy.ts";
+import type { ReviewAuditInput } from "./review.types.ts";
+import { buildAuditRequestArgs, SCALAR_INPUT_KEYS } from "./review-rules.policy.ts";
 
 function buildActionRequestRule(
   id: string,
@@ -160,25 +161,29 @@ function buildReviewAndArchitectRules(spec: OrganismWiringSpec, initial: Fields)
     return [buildActionRequestRule("synthesize-on-stall", gate.stalledOutcome, { role: architect, initial })];
   }
   const auditAction = `${review.unit.id}.audit`;
-  const auditReads: Record<string, string> = {};
-  for (const key of Object.keys(REVIEW_AUDIT_INPUT_SHAPE)) {
+  const auditReads: Partial<Record<keyof ReviewAuditInput, string>> = {};
+  for (const key of SCALAR_INPUT_KEYS) {
     if (key !== "triggerEvent" && Object.hasOwn(initial, key)) {
       auditReads[key] = key;
     }
   }
+  const auditArgs = buildAuditRequestArgs(review.unit.config, {
+    when: gate.stalledOutcome,
+    reads: auditReads,
+  });
   const shouldSkipExpr = buildSkipReviewGuard(review);
   const routeAfterReview = buildPostReviewRouter(architect, initial, shouldSkipExpr);
   const rules: Controller[] = [
     {
       id: "audit-on-stall",
       when: gate.stalledOutcome,
-      reads: Object.values(auditReads),
+      ...(auditArgs.stateKeys.length > 0 && { reads: auditArgs.stateKeys }),
       requests: [auditAction],
       intent: {
         kind: "request",
         action: auditAction,
-        reads: auditReads,
-        payload: { triggerEvent: expr.lit(gate.stalledOutcome) },
+        reads: auditArgs.reads,
+        ...(Object.keys(auditArgs.payload).length > 0 && { payload: auditArgs.payload }),
       },
     },
     routeAfterReview("after-review-completed", review.unit.completedEvent),

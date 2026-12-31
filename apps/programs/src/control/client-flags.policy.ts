@@ -18,7 +18,7 @@ const BLOCKING_CLI_ACTIONS = new Set([
 ]);
 
 const USAGE =
-  "seatd build FILE [--objective FILE] [-o PLAN] [--modules FILE] [--map PATH] | check PROGRAM [--objective FILE] | test PROGRAM FIXTURE | replay PLAN TRACE | run PROGRAM [SUBJECT] [--objective FILE] [--id ID] [--root DIR] [--signals FILE] [--take] [--timeout DURATION] | batch PLAN WORK [--objective FILE] --id ID [--root DIR] [--signals FILE] [--take] [--timeout DURATION] | take ID [--root DIR] [--timeout DURATION] | awake ID TOKEN PAYLOAD [--awakeable-id ID] [--root DIR] | keyed ID SCOPE KEY EVENT PAYLOAD [--event-id ID] [--root DIR] | reset-workspace ABSOLUTE_PATH | list | show ID [--slot SLOT] | cancel ID | receipt ID RECEIPT | reconcile ID [RECEIPT] | answer ID RECEIPT | recover ID [RECEIPT] | observe ID FACT [--slot SLOT] | replay ID [--slot SLOT] | withdraw ID SLOT | abandon ID SLOT RUN | cursors ID [--slot SLOT] | project ID FILE [--slot SLOT] | inventory | archive ID | attach ID PORT TRIGGER REVISION PLAN | links ID | trigger ID PORT TRIGGER 1 | prepare ID PORT TRIGGER 1 | ready ID PORT TRIGGER 1 --role ROLE | barrier ID PORT TRIGGER 1 | activate ID PORT TRIGGER 2 --role ROLE | trigger ID PORT TRIGGER 2 --role ROLE | [--root DIR] subscribe ID PROFILE [--slot SLOT] / annotate ID RECORD [--slot SLOT] / revoke ID SUBSCRIBER REVISION [--slot SLOT] / deltas ID SUBSCRIBER REVISION AFTER LIMIT [--slot SLOT] [--role ROLE] / ack ID SUBSCRIBER REVISION THROUGH [--slot SLOT] [--role ROLE] / menu ID [--slot SLOT] [--role ROLE] / select ID SELECTION [--slot SLOT] [--role ROLE] [--served-checkpoint CHECKPOINT] / decisions ID [--slot SLOT] | --program-root DIR init / drain-copy SOURCE / run PLAN SUBJECT --spec FILE --id ID / show ID / receipt ID RECEIPT / reconcile ID [RECEIPT] / answer ID RECEIPT / recover ID [RECEIPT] / observe ID FACT / inventory / archive ID";
+  "seatd build FILE [--objective FILE] [-o PLAN] [--modules FILE] [--map PATH] | check PROGRAM [--objective FILE] | test PROGRAM FIXTURE | replay PLAN TRACE | run PROGRAM [SUBJECT] [--input JSON|@FILE] [--objective FILE] [--id ID] [--root DIR] [--signals FILE] [--take] [--timeout DURATION] | batch PLAN WORK [--objective FILE] --id ID [--root DIR] [--signals FILE] [--take] [--timeout DURATION] | take ID [--root DIR] [--timeout DURATION] | awake ID TOKEN PAYLOAD [--awakeable-id ID] [--root DIR] | keyed ID SCOPE KEY EVENT PAYLOAD [--event-id ID] [--root DIR] | reset-workspace ABSOLUTE_PATH | list | show ID [--slot SLOT] | cancel ID | receipt ID RECEIPT | reconcile ID [RECEIPT] | answer ID RECEIPT | recover ID [RECEIPT] | observe ID FACT [--slot SLOT] | replay ID [--slot SLOT] | withdraw ID SLOT | abandon ID SLOT RUN | cursors ID [--slot SLOT] | project ID FILE [--slot SLOT] | inventory | archive ID | attach ID PORT TRIGGER REVISION PLAN | links ID | trigger ID PORT TRIGGER 1 | prepare ID PORT TRIGGER 1 | ready ID PORT TRIGGER 1 --role ROLE | barrier ID PORT TRIGGER 1 | activate ID PORT TRIGGER 2 --role ROLE | trigger ID PORT TRIGGER 2 --role ROLE | [--root DIR] subscribe ID PROFILE [--slot SLOT] / annotate ID RECORD [--slot SLOT] / revoke ID SUBSCRIBER REVISION [--slot SLOT] / deltas ID SUBSCRIBER REVISION AFTER LIMIT [--slot SLOT] [--role ROLE] / ack ID SUBSCRIBER REVISION THROUGH [--slot SLOT] [--role ROLE] / menu ID [--slot SLOT] [--role ROLE] / select ID SELECTION [--slot SLOT] [--role ROLE] [--served-checkpoint CHECKPOINT] / decisions ID [--slot SLOT] | --program-root DIR init / drain-copy SOURCE / run PLAN SUBJECT [--input JSON|@FILE] --spec FILE --id ID / show ID / receipt ID RECEIPT / reconcile ID [RECEIPT] / answer ID RECEIPT / recover ID [RECEIPT] / observe ID FACT / inventory / archive ID";
 
 interface Route {
   slotId: string | undefined;
@@ -28,6 +28,7 @@ interface Route {
   spec: string | undefined;
   id: string | undefined;
   output: string | undefined;
+  input: string | undefined;
   signals: string | undefined;
   timeoutMs: number | undefined;
   /** `--take`: stop the tools a failed cleanup left on what this needs, and take it. */
@@ -112,6 +113,7 @@ function parseClientFlags(args: string[]): {
     role: flag(args, "--role"),
     id: flag(args, "--id"),
     output: flag(args, "-o"),
+    input: flag(args, "--input"),
     signals: flag(args, "--signals"),
     programRoot: flag(args, "--program-root"),
     spec: launchObjective(args),

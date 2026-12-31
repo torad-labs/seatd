@@ -14,12 +14,24 @@ interface Checker {
   lookup(request: Request, mode?: "recorded"): Promise<Receipt | undefined>;
 }
 
+function hasElapsedWaitingDeadline(cut: Cut, time: number): boolean {
+  if (cut.phase !== "waiting") {
+    return false;
+  }
+  if (cut.timer?.status === "pending" && time >= cut.timer.deadline) {
+    return true;
+  }
+  return Object.values(cut.awakeables ?? {}).some(
+    (entry) => entry.status === "pending" && time >= entry.deadline,
+  );
+}
+
 function waitForInput(
   journal: Journal,
   run: string,
   { cut, revision, time }: { cut: Cut; revision: number; time: number },
 ): void {
-  if (time >= cut.deadline) {
+  if (time >= cut.deadline || hasElapsedWaitingDeadline(cut, time)) {
     journal.commit(run, revision, { input: { kind: "expire" }, at: time });
   } else if (cut.phase === "waiting" && cut.frontier && nextEvidence(cut.frontier)) {
     journal.commit(run, revision, { input: { kind: "reduce" }, at: time });
@@ -68,6 +80,51 @@ async function awaitRetryBackoff(
   return { isReady: afterWait >= cut.retry.notBefore || afterWait >= cut.deadline, at: afterWait };
 }
 
+async function stepPausedCut(
+  journal: Journal,
+  run: string,
+  options: {
+    readonly cut: Cut;
+    readonly revision: number;
+    now(): number;
+    readonly waitUntil?: ((timestampMs: number) => Promise<void>) | undefined;
+  },
+): Promise<boolean> {
+  const { cut, revision, now, waitUntil } = options;
+  if (!["waiting", "choosing"].includes(cut.phase)) {
+    return false;
+  }
+  if (cut.phase === "waiting" && cut.timer?.status === "pending" && waitUntil) {
+    const due = Math.min(cut.timer.deadline, cut.deadline);
+    if (now() < due) {
+      await waitUntil(due);
+    }
+  }
+  waitForInput(journal, run, { cut, revision, time: now() });
+  return true;
+}
+
+async function reconcileSentRequest(
+  journal: Journal,
+  run: string,
+  options: {
+    readonly cut: Cut;
+    readonly request: Request;
+    readonly revision: number;
+    readonly checker: Checker;
+    now(): number;
+    readonly evidence: Journal;
+  },
+): Promise<void> {
+  const { cut, request, revision, checker, now, evidence } = options;
+  const receipt = await checker.lookup(request);
+  if (receipt) {
+    accept(evidence, run, { revision: cut.cause, receipt, at: now() });
+  } else {
+    journal.commit(run, revision, { input: { kind: "unknown" }, at: now() });
+  }
+}
+
 /** A transport error leaves a durable claim. Even a crash just before send requires reconciliation. */
 async function progress(
   journal: Journal,
@@ -85,11 +142,7 @@ async function progress(
   },
 ): Promise<void> {
   const { revision, cut } = journal.read(run);
-  if (cut.phase === "closed") {
-    return;
-  }
-  if (["waiting", "choosing"].includes(cut.phase)) {
-    waitForInput(journal, run, { cut, revision, time: now() });
+  if (cut.phase === "closed" || (await stepPausedCut(journal, run, { cut, revision, now, waitUntil }))) {
     return;
   }
   if (cut.phase === "pending" || cut.phase === "answered") {
@@ -121,12 +174,7 @@ async function progress(
     throw new Error(`Check binding is no longer current for ${run}`);
   }
   if (cut.phase === "sent") {
-    const receipt = await checker.lookup(request);
-    if (receipt) {
-      accept(evidence, run, { revision: cut.cause, receipt, at: now() });
-    } else {
-      journal.commit(run, revision, { input: { kind: "unknown" }, at: now() });
-    }
+    await reconcileSentRequest(journal, run, { cut, request, revision, checker, now, evidence });
     return;
   }
   return send(journal, run, { at, binding, request, revision, checker, now, evidence });

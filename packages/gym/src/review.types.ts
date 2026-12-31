@@ -1,9 +1,12 @@
-import type { Binding, Controller, Fields, Port, Reducer, Shape } from "@seatd/program";
+import type { Binding, Controller, Expr, Fields, Port, Reducer, Shape } from "@seatd/program";
 import type {
   REVIEW_AUDIT_INPUT_SHAPE,
   REVIEW_COMPLETED_SHAPE,
   REVIEW_SKIPPED_SHAPE,
 } from "./review-shapes.policy.ts";
+
+type ReviewPathInput = string | Expr;
+type ReviewPathListInput = string | Expr | readonly (string | Expr)[];
 
 interface ReviewFinding {
   readonly evidence: string;
@@ -23,6 +26,9 @@ interface ReviewAuditInput {
   readonly mlflowUri: string;
   readonly historyPath: string;
   readonly contextSummary: string;
+  readonly cwd?: string | undefined;
+  readonly sealedPaths?: string | readonly string[] | undefined;
+  readonly readOnlyFrom?: string | readonly string[] | undefined;
 }
 
 type ReviewFindingValidation =
@@ -69,9 +75,9 @@ interface TrainingReviewOutcomes {
 }
 
 interface TrainingReviewConfig {
-  readonly cwd: string;
-  readonly sealedPaths?: readonly string[] | undefined;
-  readonly readOnlyFrom?: string | readonly string[] | undefined;
+  readonly cwd?: ReviewPathInput | undefined;
+  readonly sealedPaths?: ReviewPathListInput | undefined;
+  readonly readOnlyFrom?: ReviewPathListInput | undefined;
   readonly extraInstructions?: string | undefined;
   readonly verdictOptions?: readonly string[] | undefined;
   readonly runnerCmd?: readonly string[] | undefined;
@@ -86,7 +92,11 @@ interface TrainingReviewConfig {
 
 interface TrainingReviewRulesOptions {
   readonly when: string | Port;
+  readonly cwd?: ReviewPathInput | undefined;
+  readonly sealedPaths?: ReviewPathListInput | undefined;
+  readonly readOnlyFrom?: ReviewPathListInput | undefined;
   readonly reads?: Partial<Record<keyof ReviewAuditInput, string>> | undefined;
+  readonly payload?: Partial<Record<keyof ReviewAuditInput, Expr>> | undefined;
   readonly defaults?: Partial<ReviewAuditInput> | undefined;
 }
 
@@ -133,6 +143,8 @@ export type {
   ReviewAuditInput,
   ReviewFinding,
   ReviewFindingValidation,
+  ReviewPathInput,
+  ReviewPathListInput,
   ReviewPromptOptions,
   ReviewSettled,
   TrainingReviewConfig,

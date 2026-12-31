@@ -50,6 +50,7 @@ function sdkMember(specifier: string, path: readonly string[]): string | undefin
       actionBuilder(base) ||
       base === "instantiate" ||
       base === "tsProposal" ||
+      base === "batchFrom" ||
       base === "serializeProposal")
   ) {
     return base;

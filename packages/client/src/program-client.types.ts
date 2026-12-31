@@ -40,6 +40,7 @@ type ProgramRunRequest =
       readonly plan?: never;
       readonly objective?: never;
       readonly subject?: never;
+      readonly input?: never;
       readonly signals?: never;
     }
   | {
@@ -49,6 +50,7 @@ type ProgramRunRequest =
       readonly plan: ProgramJsonObject;
       readonly objective?: ProgramJsonObject | undefined;
       readonly subject?: string | undefined;
+      readonly input?: ProgramJsonObject | undefined;
       readonly signals?: string | undefined;
       readonly onHeld?: ProgramOnHeld;
     };

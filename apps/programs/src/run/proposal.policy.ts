@@ -6,6 +6,7 @@ import { decide } from "./choice.policy.ts";
 import { pushFinalizers, released } from "./finalizer.policy.ts";
 import {
   buildAwakeableCut,
+  buildDelayCut,
   buildEmitStep,
   evalArguments,
   hasAwakeableProof,
@@ -72,6 +73,17 @@ function applyChoice(
   return apply(admission, decision.cut, { seq, id: rule.id, intent: branchExit, eventPayload, depth, at });
 }
 
+function startupPayload(admission: Admission): Fields {
+  if (admission.inputFields === undefined) {
+    return { subject: admission.input };
+  }
+  return {
+    subject: admission.input,
+    ...admission.inputFields,
+    ...(admission.input !== "" && { subject: admission.input }),
+  };
+}
+
 function propose(
   admission: Admission,
   before: Cut,
@@ -86,9 +98,8 @@ function propose(
   const { rule, seq, at } = options;
   const depth = options.depth ?? 0;
   const reducer = admission.plan.reducers?.[before.event];
-  const eventPayload = options.eventPayload ??
-    before.eventPayload ??
-    before.receipt?.fields ?? { subject: admission.input };
+  const eventPayload =
+    options.eventPayload ?? before.eventPayload ?? before.receipt?.fields ?? startupPayload(admission);
   const priorValues = Object.freeze({ ...(before.values ?? {}) });
   const patched: Record<string, Fields[string]> = {
     ...priorValues,
@@ -129,7 +140,7 @@ function selected(
   if (!rule || typeof rule.intent === "string") {
     throw new Error("Missing policy rule");
   }
-  const eventPayload = cut.eventPayload ?? cut.receipt?.fields ?? { subject: admission.input };
+  const eventPayload = cut.eventPayload ?? cut.receipt?.fields ?? startupPayload(admission);
   const resolved = resolveIntent(rule.intent, cut.values, eventPayload);
   if (resolved.kind !== "choose") {
     throw new Error("Missing policy choice rule");
@@ -235,9 +246,8 @@ function apply(
 ): Cut {
   const { seq, id, intent, at } = options;
   const depth = options.depth ?? 0;
-  const eventPayload = options.eventPayload ??
-    next.eventPayload ??
-    next.receipt?.fields ?? { subject: admission.input };
+  const eventPayload =
+    options.eventPayload ?? next.eventPayload ?? next.receipt?.fields ?? startupPayload(admission);
   if (intent.kind === "emit") {
     const step = buildEmitStep(admission, next, { seq, id, intent, eventPayload, depth });
     return propose(admission, step.stepCut, {
@@ -249,6 +259,9 @@ function apply(
     });
   }
   if (intent.kind === "awakeable") {
+    if (intent.isTimer === true) {
+      return buildDelayCut(admission, next, { seq, id, intent, eventPayload, at });
+    }
     return buildAwakeableCut(admission, next, { seq, id, intent, eventPayload, at });
   }
   if (intent.kind === "attach" || intent.kind === "request") {

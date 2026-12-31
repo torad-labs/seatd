@@ -13,11 +13,17 @@ function condition(value: Expr): Expr {
     case "lte":
     case "gt":
     case "gte":
+      return value;
     case "includes":
     case "integer":
     case "some":
     case "every":
-      return value;
+    case "startsWith":
+    case "endsWith":
+      if (value.optional !== true) {
+        return value;
+      }
+      return { op: "not", arg: { op: "not", truthy: true, arg: value } };
     default:
       return { op: "not", arg: { op: "not", truthy: true, arg: value } };
   }

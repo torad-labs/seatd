@@ -142,12 +142,14 @@ function compileSubprogramProposal(
   requireExecutables(plan.objective);
   const trimmedBatch = options.rawBatch.trim();
   const fallbackBatch = unwrapped.batch ?? options.precompiled?.batchFromTs ?? candidate.batch;
-  if (trimmedBatch.length === 0 && fallbackBatch === undefined) {
+  if (trimmedBatch.length === 0 && (fallbackBatch === undefined || fallbackBatch === "")) {
     return { plan, port };
   }
   let parsedBatch: JsonValue = fallbackBatch ?? {};
   if (trimmedBatch.length > 0) {
     parsedBatch = JSON.parse(trimmedBatch);
+  } else if (typeof parsedBatch === "string") {
+    parsedBatch = JSON.parse(parsedBatch);
   }
   const verified = verifyBatch(plan, parsedBatch);
   return {

@@ -51,6 +51,7 @@ function declaration(objective: CheckObjective): void {
     fields(objective.contract, [
       "scope",
       "limit",
+      "input",
       "effects",
       "emits",
       "awakeables",

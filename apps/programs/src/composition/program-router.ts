@@ -13,15 +13,15 @@ import { Endpoints } from "../adapters/sqlite/endpoints.sqlite.ts";
 import { ReactionStore } from "../adapters/sqlite/reactions.sqlite.ts";
 import { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
 import type { Observation } from "../run/evidence.policy.ts";
-import type { ServiceLive } from "../run/lifetime.types.ts";
-import { drive, launch } from "../run/program.service.ts";
+import { validateProgramInput } from "../run/initial.policy.ts";
+import { launch } from "../run/program.service.ts";
 import { programStatus } from "../run/program-status.policy.ts";
-import { type History, type Receipt, replay } from "../run/reactions.policy.ts";
+import { type Receipt, replay } from "../run/reactions.policy.ts";
 import type { Input } from "../run/reactions.types.ts";
-import { admittedServices } from "../run/service-ticket.policy.ts";
 import { copyForDrain } from "./drain.ts";
 import { acquire } from "./platform.ts";
 import { driveOrdinaryWithPolicies } from "./policy-runner.ts";
+import { runSimulatedProgram } from "./program-simulate.ts";
 import { withOfflineTapProjection } from "./tap-projection.ts";
 
 const IDENTIFIER = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,100}$/u;
@@ -38,6 +38,7 @@ interface Command {
   id: string;
   plan?: ProgramPlan;
   subject?: string;
+  input?: Fields;
   receipt?: Receipt;
   observation?: Observation;
   awakeable?: { readonly awakeableId: string; readonly payload: Fields; readonly callbackToken?: string };
@@ -82,7 +83,19 @@ function begin(store: WorkflowStore, journal: Journal, command: Command): void {
   if (journal.list().includes(id)) {
     launchId = journal.admission(id).binding.launch;
   }
-  journal.admit(launch({ plan, input: subject, run: id }, launchId), Date.now());
+  const validated = validateProgramInput(plan, { subject, inputFields: command.input });
+  journal.admit(
+    launch(
+      {
+        plan,
+        input: validated.subject,
+        ...(validated.inputFields !== undefined && { inputFields: validated.inputFields }),
+        run: id,
+      },
+      launchId,
+    ),
+    Date.now(),
+  );
 }
 
 /** The journal input for the callback or keyed event a command carries. */
@@ -176,7 +189,7 @@ async function preparePrograms(path: string): Promise<void> {
 /** A root has a single writer. A copied graph is only ever read by this host. */
 async function programs(directory: string, command: Command): Promise<unknown> {
   const creating = command.action === "init" || (command.action === "run" && !command.plan?.endpoint);
-  let root: string;
+  let root = "";
   if (creating) {
     root = privateProgramRoot(directory);
   } else {
@@ -207,64 +220,6 @@ async function programs(directory: string, command: Command): Promise<unknown> {
   }
 }
 
-interface Fixture {
-  selections?: readonly string[];
-  subject: string;
-  observations?: readonly Observation[];
-  reports: readonly Omit<Receipt, "request">[];
-}
-
-async function simulateProgram(plan: ProgramPlan, fixture: Fixture): Promise<History> {
-  using store = new WorkflowStore(":memory:");
-  const journal = new ReactionStore(store);
-  const run = "simulation";
-  const draft = launch({ plan, input: fixture.subject, run }, "simulation");
-  const providers: Record<string, ServiceLive> = {};
-  for (const cap of plan.caps ?? []) {
-    if (cap.kind === "service" && cap.serviceId !== undefined) {
-      providers[cap.id] = {
-        kind: "service",
-        serviceId: cap.serviceId,
-        revision: cap.snapshot ?? cap.revision,
-        ticketId: `simulation:${cap.id}`,
-        binding: draft.binding,
-      };
-    }
-  }
-  const admission = { ...draft, ...admittedServices(plan, providers) };
-  journal.admit(admission, 0);
-  for (const fact of fixture.observations ?? []) {
-    journal.capture(run, { input: { kind: "observe", fact }, at: 0 });
-  }
-  const options = { binding: admission.binding, now: (): number => 0, isRecovery: false };
-  const selections = [...(fixture.selections ?? [])];
-  async function step(receipt?: Receipt): Promise<Awaited<ReturnType<typeof drive>>> {
-    let current = await drive(journal, run, { ...options, ...(receipt && { receipt }) });
-    if (current.cut.phase === "choosing" && current.cut.choice) {
-      const { decision, checkpoint, revision } = current.cut.choice;
-      const option = selections.shift();
-      if (!option) {
-        throw new Error("Missing simulated selection");
-      }
-      const selection = { run, decision, checkpoint, revision, option };
-      journal.commit(run, revision, { input: { kind: "select", actor: "host", selection }, at: 0 });
-      current = await drive(journal, run, options);
-    }
-    return current;
-  }
-  const reply = await fixture.reports.reduce(async (prior, report) => {
-    const current = await prior;
-    if (!current.dispatch) {
-      throw new Error("Extra report with no matching operation");
-    }
-    return await step({ ...report, request: current.dispatch });
-  }, step());
-  if (reply.cut.phase !== "closed" || selections.length > 0) {
-    throw new Error("Incomplete simulation");
-  }
-  return journal.history(run);
-}
-
 async function runOrdinary(
   store: WorkflowStore,
   journal: Journal,
@@ -281,6 +236,8 @@ async function runOrdinary(
   }
   return result;
 }
+
+const simulateProgram: typeof runSimulatedProgram = runSimulatedProgram;
 
 export type { Command };
 export { IDENTIFIER, inputOf, preparePrograms, programs, runOrdinary, simulateProgram };

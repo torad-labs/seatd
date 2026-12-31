@@ -109,6 +109,9 @@ function attach(_port: EventRef, _payload?: Fields): Exit {
 function awakeable(_port: EventRef, _options: { deadlineMs: number; onExpire: Exit }): Exit {
   throw new Error("Lower awakeable at build time");
 }
+function delay(_duration: number | string, _after: Exit): Exit {
+  throw new Error("Lower delay at build time");
+}
 
 function declaredPorts(sig: Signature<unknown>): { emissions: EventRef[]; ports: Record<string, Shape> } {
   const ports: Record<string, Shape> = {};
@@ -263,16 +266,11 @@ function assemble(def: Definition): Source {
     { effects, ...(Object.keys(bindingSchemas).length > 0 && { schemas: bindingSchemas }) },
     ...units,
   ]);
-  const allCaps = union(
-    "capability",
-    [...owned, ...units.flatMap((unit) => unit.caps ?? [])],
-    (member) => member.id,
-  );
-  const allClusters = union("cluster", clusters.flatMap(clusterSpecs), (entry) => entry.name).toSorted(
-    (a, b) => compareKey(a.name, b.name),
+  const allCaps = union("capability", [...owned, ...units.flatMap((u) => u.caps ?? [])], (m) => m.id);
+  const allClusters = union("cluster", clusters.flatMap(clusterSpecs), (e) => e.name).toSorted((a, b) =>
+    compareKey(a.name, b.name),
   );
   const endpoint = agreement("endpoint", [def.endpoint, ...units.map((unit) => unit.endpoint)]);
-  const { limit, timeoutMs } = def;
   const { state, controls, patches, emits, awakeables } = collectRules({
     initial,
     reducers,
@@ -283,8 +281,8 @@ function assemble(def: Definition): Source {
   return {
     ...restBase,
     ...metadata,
-    ...(limit !== undefined && { limit }),
-    ...(timeoutMs !== undefined && { timeoutMs }),
+    ...(def.limit !== undefined && { limit: def.limit }),
+    ...(def.timeoutMs !== undefined && { timeoutMs: def.timeoutMs }),
     initial: state,
     rules: controls,
     reducers: patches,
@@ -297,4 +295,4 @@ function assemble(def: Definition): Source {
 }
 
 export type { AuthoredRule, Context, Definition, MonitorDefinition, Signature, Unit };
-export { assemble, attach, awakeable, choose, controller, emit, monitorState, movePort, stop };
+export { assemble, attach, awakeable, choose, controller, delay, emit, monitorState, movePort, stop };

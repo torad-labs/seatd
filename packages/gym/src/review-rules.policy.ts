@@ -1,9 +1,25 @@
+import { validateExpr } from "@seatd/program/expr";
 import { type Expr, type Fields, type Port, type Reducer, reduce } from "@seatd/program/program";
-import type { AuthoredController, ReviewAuditInput, TrainingReviewRulesOptions } from "./review.types.ts";
+import type { AuthoredController, TrainingReviewConfig, TrainingReviewRulesOptions } from "./review.types.ts";
+import {
+  assignCwdRequestArg,
+  assignPathListRequestArg,
+  collectExprStateKeys,
+} from "./review-paths.policy.ts";
 import { REVIEW_SETTLED_SHAPE } from "./review-shapes.policy.ts";
 
 const SETTLED_EVENT = "ReviewSettled";
-const INPUT_KEYS: readonly (keyof ReviewAuditInput)[] = [
+
+type ScalarAuditInputKey =
+  | "triggerEvent"
+  | "triesPath"
+  | "logsPath"
+  | "dataPath"
+  | "mlflowUri"
+  | "historyPath"
+  | "contextSummary";
+
+const SCALAR_INPUT_KEYS: readonly ScalarAuditInputKey[] = [
   "triggerEvent",
   "triesPath",
   "logsPath",
@@ -20,7 +36,40 @@ function triggerName(when: string | Port): string {
   return when.name;
 }
 
-function buildAuditRequestArgs(options: TrainingReviewRulesOptions): {
+function assignScalarInputArgs(
+  options: TrainingReviewRulesOptions,
+  defaultTrigger: string,
+  target: {
+    readonly reads: Record<string, string>;
+    readonly payload: Record<string, Expr>;
+    readonly stateKeys: Set<string>;
+  },
+): void {
+  for (const key of SCALAR_INPUT_KEYS) {
+    const stateField = options.reads?.[key];
+    const exprField = options.payload?.[key];
+    if (stateField !== undefined && stateField.length > 0) {
+      target.reads[key] = stateField;
+      target.stateKeys.add(stateField);
+    } else if (exprField === undefined) {
+      let defaultText = "";
+      if (key === "triggerEvent") {
+        defaultText = defaultTrigger;
+      }
+      target.payload[key] = { op: "lit", value: options.defaults?.[key] ?? defaultText };
+    } else {
+      validateExpr(exprField);
+      collectExprStateKeys(exprField, target.stateKeys);
+      target.payload[key] = exprField;
+    }
+  }
+}
+
+function buildAuditRequestArgs(
+  config: TrainingReviewConfig,
+  options: TrainingReviewRulesOptions,
+  validation?: { readonly shouldRequireCompletePaths?: boolean },
+): {
   readonly reads: Record<string, string>;
   readonly payload: Record<string, Expr>;
   readonly stateKeys: readonly string[];
@@ -28,18 +77,26 @@ function buildAuditRequestArgs(options: TrainingReviewRulesOptions): {
   const reads: Record<string, string> = {};
   const payload: Record<string, Expr> = {};
   const stateKeys = new Set<string>();
-  const defaultTrigger = triggerName(options.when);
-  for (const key of INPUT_KEYS) {
-    const stateField = options.reads?.[key];
-    if (stateField === undefined || stateField.length === 0) {
-      let defaultVal = "";
-      if (key === "triggerEvent") {
-        defaultVal = defaultTrigger;
-      }
-      payload[key] = { op: "lit", value: options.defaults?.[key] ?? defaultVal };
-    } else {
-      reads[key] = stateField;
-      stateKeys.add(stateField);
+  assignScalarInputArgs(options, triggerName(options.when), { reads, payload, stateKeys });
+  const hasCwd = assignCwdRequestArg(config, options, { reads, payload, stateKeys });
+  const hasSealed = assignPathListRequestArg("sealedPaths", config, {
+    rulesOptions: options,
+    reads,
+    payload,
+    stateKeys,
+  });
+  const hasReadOnly = assignPathListRequestArg("readOnlyFrom", config, {
+    rulesOptions: options,
+    reads,
+    payload,
+    stateKeys,
+  });
+  if (validation?.shouldRequireCompletePaths === true) {
+    if (!hasCwd) {
+      throw new Error("trainingReview requires an absolute cwd or runtime cwd expression");
+    }
+    if (!(hasSealed || hasReadOnly)) {
+      throw new Error("trainingReview requires at least one sealedPaths or readOnlyFrom entry");
     }
   }
   return { reads, payload, stateKeys: [...stateKeys] };
@@ -86,10 +143,15 @@ function buildReviewStateAndReducers(
 function buildReviewControllers(
   id: string,
   events: { readonly completedEvent: string; readonly skippedEvent: string },
-  options: TrainingReviewRulesOptions,
+  options: {
+    readonly config: TrainingReviewConfig;
+    readonly rulesOptions: TrainingReviewRulesOptions;
+  },
 ): readonly AuthoredController[] {
-  const { reads, payload, stateKeys } = buildAuditRequestArgs(options);
-  const whenName = triggerName(options.when);
+  const { reads, payload, stateKeys } = buildAuditRequestArgs(options.config, options.rulesOptions, {
+    shouldRequireCompletePaths: true,
+  });
+  const whenName = triggerName(options.rulesOptions.when);
   const actionKey = `${id}.audit`;
   const ports = { [SETTLED_EVENT]: REVIEW_SETTLED_SHAPE };
   return [
@@ -144,4 +206,11 @@ function buildReviewControllers(
   ];
 }
 
-export { buildReviewControllers, buildReviewStateAndReducers, SETTLED_EVENT };
+export type { ScalarAuditInputKey };
+export {
+  buildAuditRequestArgs,
+  buildReviewControllers,
+  buildReviewStateAndReducers,
+  SCALAR_INPUT_KEYS,
+  SETTLED_EVENT,
+};

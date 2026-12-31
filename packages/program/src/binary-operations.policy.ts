@@ -1,16 +1,41 @@
 import type { Scalar, StateValue } from "./expr.policy.ts";
 
-function evalBinaryMath(op: "add" | "sub" | "mul", left: StateValue, right: StateValue): number {
+function normalizeZero(value: number): number {
+  if (value === 0) {
+    return 0;
+  }
+  return value;
+}
+
+function evalBinaryMath(
+  op: "add" | "sub" | "mul" | "div" | "mod",
+  left: StateValue,
+  right: StateValue,
+): number {
   if (typeof left !== "number" || typeof right !== "number") {
     throw new Error(`Arithmetic ${op} requires numeric operands`);
   }
+  let computed: number;
   if (op === "add") {
-    return left + right;
+    computed = left + right;
+  } else if (op === "sub") {
+    computed = left - right;
+  } else if (op === "mul") {
+    computed = left * right;
+  } else {
+    if (right === 0) {
+      throw new Error(`Division by zero in ${op}`);
+    }
+    if (op === "div") {
+      computed = left / right;
+    } else {
+      computed = left % right;
+    }
   }
-  if (op === "sub") {
-    return left - right;
+  if (!Number.isFinite(computed)) {
+    throw new Error(`Non-finite arithmetic result in ${op}`);
   }
-  return left * right;
+  return normalizeZero(computed);
 }
 
 type Comparison = "gt" | "gte" | "lt" | "lte";
@@ -53,7 +78,11 @@ function scalarOperation(op: "add" | Comparison, a: StateValue, b: StateValue): 
     if (typeof left === "string" || typeof right === "string") {
       return `${left}${right}`;
     }
-    return Number(left) + Number(right);
+    const sum = Number(left) + Number(right);
+    if (!Number.isFinite(sum)) {
+      throw new Error("Non-finite arithmetic result in add");
+    }
+    return normalizeZero(sum);
   }
   if (typeof left === "string" && typeof right === "string") {
     return compareOrdered(op, left, right);

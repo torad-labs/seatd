@@ -27,6 +27,11 @@ function edges(intent: Intent): { kind: string; action: string; cap?: string; ca
       ];
     case "stop":
       return [{ kind, action: intent.disposition }];
+    case "awakeable":
+      if (intent.isTimer === true) {
+        return edges(intent.onExpire);
+      }
+      return [{ kind, action: intent.port }];
     default:
       return [{ kind, action: intent.port }];
   }

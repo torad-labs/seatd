@@ -76,6 +76,7 @@ function rebuildSourceWithSpecs(
   const { contract } = parsed.objective;
   return {
     name: parsed.name,
+    ...(parsed.input !== undefined && { input: parsed.input }),
     ...(contract?.requiredReceipts !== undefined && { requiredReceipts: contract.requiredReceipts }),
     ...(contract?.members !== undefined && { members: contract.members }),
     ...(parsed.endpoint !== undefined && { endpoint: parsed.endpoint }),

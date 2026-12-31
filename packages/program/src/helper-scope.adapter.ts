@@ -103,6 +103,7 @@ interface Environment {
   readonly replies: Map<string, string>;
   readonly event?: string;
   readonly state?: string;
+  readonly hasExplicitReads?: boolean;
   readonly reads: Set<string>;
   readonly sealed: Set<string>;
   readonly helpers: Readonly<Record<string, string>>;
@@ -112,6 +113,7 @@ interface Environment {
   readonly sdkNamespaces?: ReadonlySet<string>;
   readonly staticProposals?: Map<string, string>;
   inspectCapture?(value: ts.Expression): void;
+  lowerIntentHelper?(node: ts.CallExpression, env: Environment): string | undefined;
 }
 
 export type { Environment, Helper, HelperScope, Role };

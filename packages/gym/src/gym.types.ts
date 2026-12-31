@@ -1,20 +1,14 @@
 import type {
-  Capability,
   CheckObjective,
-  ClusterSpec,
-  ClusterWire,
   Controller,
   Endpoint,
   Fields,
-  Policy,
   Reducer,
-  Route,
   Shape,
   Source,
-  SpecMonitor,
-  StreamCapability,
 } from "@seatd/program/program";
 import type { Rule as SignalProfile } from "@seatd/signals";
+import type { EnvironmentDescriptor, ParticipantMoves } from "./gym-roles.types.ts";
 
 interface Trial {
   readonly id: string;
@@ -104,77 +98,6 @@ interface ViewSpec {
   readonly isRequired?: true;
 }
 
-interface ParticipantRole {
-  readonly id: string;
-  readonly kind: "pipe-agent" | "policy";
-  readonly endpoint?: Endpoint;
-  readonly policy?: Policy;
-  readonly policies?: readonly Policy[];
-  readonly reads?: readonly string[];
-}
-
-interface WorldRole {
-  readonly id: string;
-  readonly kind: "pipe-tool" | "terminal";
-  readonly mode: "exclusive" | "partitioned";
-  readonly endpoint: Endpoint;
-  readonly resetAction?: string;
-  readonly episodeAction?: string;
-  readonly stepAction?: string;
-  readonly cleanupAction?: string;
-}
-
-interface BuilderRole {
-  readonly id: string;
-  readonly kind: "pipe-tool";
-  readonly mode: "exclusive" | "partitioned";
-  readonly endpoint: Endpoint;
-  readonly dependsOn?: readonly string[];
-}
-
-interface ServiceRole {
-  readonly id: string;
-  readonly revision: string;
-  readonly capacity: number;
-  readonly queue: number;
-  readonly actions: readonly string[];
-  readonly endpoint?: Endpoint;
-  readonly dependsOn?: readonly string[];
-}
-
-interface ExaminerRole {
-  readonly id: string;
-  readonly sealedFields: readonly string[];
-  readonly sealedActions: readonly string[];
-  readonly monitor: SpecMonitor;
-  readonly endpoint?: Endpoint;
-  readonly routes?: readonly Route[];
-}
-
-interface EnvironmentConfig {
-  readonly participant: ParticipantRole;
-  readonly world: WorldRole;
-  readonly builder?: BuilderRole;
-  readonly services: readonly ServiceRole[];
-  readonly examiner: ExaminerRole;
-  readonly streams?: readonly StreamCapability[];
-  readonly wires?: readonly ClusterWire[];
-  readonly budget: { readonly maxActions: number; readonly timeoutMs: number };
-}
-
-interface EnvironmentDescriptor {
-  readonly name: string;
-  readonly participant: ParticipantRole;
-  readonly world: WorldRole;
-  readonly builder?: BuilderRole;
-  readonly services: readonly ServiceRole[];
-  readonly examiner: ExaminerRole;
-  readonly caps: readonly Capability[];
-  readonly cluster: ClusterSpec;
-  readonly routes: readonly Route[];
-  readonly specs: readonly SpecMonitor[];
-}
-
 interface PrepareConfig {
   /** If present, generate and seal before independent native audit and publication. */
   readonly generator?: string;
@@ -211,16 +134,22 @@ interface TrialsPlan {
 interface LessonSchemaConfig {
   readonly input?: Shape;
   readonly observation?: Shape;
+  readonly ready?: Shape;
   readonly stepInput?: Shape;
   readonly stepReads?: Readonly<Record<string, string>>;
+  readonly advanced?: Shape;
   readonly closed?: Shape;
+  readonly readyOutcome?: string;
+  readonly advancedOutcome?: string;
+  readonly closedOutcome?: string;
+  readonly isFenced?: boolean;
 }
 
 interface LessonGradingConfig {
   readonly action?: string;
-  readonly input: Shape;
+  readonly input?: Shape;
   readonly reads?: Readonly<Record<string, string>>;
-  readonly passOutcome: string;
+  readonly passOutcome?: string;
   readonly passShape?: Shape;
   readonly failOutcome?: string;
   readonly failShape?: Shape;
@@ -233,6 +162,9 @@ interface LessonConfig {
   readonly initial?: Fields;
   readonly schema?: LessonSchemaConfig;
   readonly grading?: LessonGradingConfig;
+  readonly moves?: ParticipantMoves;
+  readonly moveField?: string;
+  readonly defaultMove?: string;
   readonly capture?: CaptureSpec;
   readonly labels?: readonly LabelRule[];
   readonly views?: readonly ViewSpec[];
@@ -249,13 +181,30 @@ interface LessonPlan extends Project {
 }
 
 export type {
-  BatchManifest,
+  BuilderBindingRole,
   BuilderRole,
-  CaptureClass,
-  CaptureSpec,
+  BuilderRoleInput,
   EnvironmentConfig,
   EnvironmentDescriptor,
+  ExaminerBindingRole,
   ExaminerRole,
+  ExaminerRoleInput,
+  ParticipantBindingRole,
+  ParticipantMoveMap,
+  ParticipantMoves,
+  ParticipantRole,
+  ParticipantRoleInput,
+  ServiceBindingRole,
+  ServiceRole,
+  ServiceRoleInput,
+  WorldBindingRole,
+  WorldRole,
+  WorldRoleInput,
+} from "./gym-roles.types.ts";
+export type {
+  BatchManifest,
+  CaptureClass,
+  CaptureSpec,
   LabelDecision,
   LabelMapping,
   LabelRule,
@@ -263,17 +212,14 @@ export type {
   LessonGradingConfig,
   LessonPlan,
   LessonSchemaConfig,
-  ParticipantRole,
   PrepareConfig,
   PreparePlan,
   Project,
   Receipt,
   Recipe,
-  ServiceRole,
   Slot,
   Trial,
   TrialsConfig,
   TrialsPlan,
   ViewSpec,
-  WorldRole,
 };

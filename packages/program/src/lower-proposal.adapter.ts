@@ -1,7 +1,7 @@
 import ts from "typescript";
 import type { Expr } from "./expr.policy.ts";
 import type { Environment } from "./helper-scope.adapter.ts";
-import { PROPOSAL_ENVELOPE_VERSION } from "./proposal.ts";
+import { BATCH_ENVELOPE_VERSION, PROPOSAL_ENVELOPE_VERSION } from "./proposal.ts";
 
 interface LowerCallbacks {
   expression(node: ts.Expression, env: Environment): Expr;
@@ -13,13 +13,21 @@ interface LowerCallbacks {
   fail(node: ts.Node, message?: string): never;
 }
 
+const PROPOSAL_HELPERS: ReadonlySet<string> = new Set(["instantiate", "tsProposal", "batchFrom"]);
+const BATCH_COMPLETION_KEYS: ReadonlySet<string> = new Set([
+  "maxReplacements",
+  "minimumSuccesses",
+  "stopAfterSuccesses",
+  "shouldPreemptOnStop",
+]);
+
 function resolveSdkProposalHelper(callee: ts.Expression, env: Environment): string | undefined {
   if (ts.isIdentifier(callee)) {
     const resolved = env.sdkAliases?.get(callee.text);
-    if (resolved === "instantiate" || resolved === "tsProposal") {
+    if (resolved !== undefined && PROPOSAL_HELPERS.has(resolved)) {
       return resolved;
     }
-    if (!env.sdkAliases && (callee.text === "instantiate" || callee.text === "tsProposal")) {
+    if (!env.sdkAliases && PROPOSAL_HELPERS.has(callee.text)) {
       return callee.text;
     }
     return undefined;
@@ -28,7 +36,7 @@ function resolveSdkProposalHelper(callee: ts.Expression, env: Environment): stri
     ts.isPropertyAccessExpression(callee) &&
     ts.isIdentifier(callee.expression) &&
     env.sdkNamespaces?.has(callee.expression.text) === true &&
-    (callee.name.text === "instantiate" || callee.name.text === "tsProposal")
+    PROPOSAL_HELPERS.has(callee.name.text)
   ) {
     return callee.name.text;
   }
@@ -39,6 +47,7 @@ function isRuntimeBound(raw: ts.Expression, env: Environment, callbacks: LowerCa
   const node = callbacks.unwrap(raw);
   if (
     ts.isStringLiteralLike(node) ||
+    ts.isTemplateExpression(node) ||
     ts.isNumericLiteral(node) ||
     node.kind === ts.SyntaxKind.TrueKeyword ||
     node.kind === ts.SyntaxKind.FalseKeyword ||
@@ -83,7 +92,7 @@ function lowerInstantiateCall(node: ts.CallExpression, env: Environment, callbac
     templateJson: templateExpr,
   };
   if (overridesArg !== undefined) {
-    envelopeFields.initial = { op: "object", fields: callbacks.fields(overridesArg, env) };
+    envelopeFields.initial = callbacks.expression(overridesArg, env);
   }
   return { op: "json", target: { op: "object", fields: envelopeFields } };
 }
@@ -123,7 +132,7 @@ function parseTsProposalOptions(
   }
   const initialNode = opts.get("initial");
   if (initialNode !== undefined) {
-    extraFields.initial = { op: "object", fields: callbacks.fields(initialNode, env) };
+    extraFields.initial = callbacks.expression(initialNode, env);
   }
   const batchNode = opts.get("batch");
   if (batchNode !== undefined) {
@@ -162,6 +171,58 @@ function lowerTsProposalCall(node: ts.CallExpression, env: Environment, callback
   return { op: "json", target: { op: "object", fields: envelopeFields } };
 }
 
+function lowerBatchCompletionOption(
+  completionNode: ts.Expression,
+  env: Environment,
+  callbacks: LowerCallbacks,
+): Expr {
+  const unwrapped = callbacks.unwrap(completionNode);
+  if (ts.isObjectLiteralExpression(unwrapped)) {
+    const completionProps = callbacks.properties(unwrapped);
+    for (const key of completionProps.keys()) {
+      if (!BATCH_COMPLETION_KEYS.has(key)) {
+        return callbacks.fail(completionNode, `unsupported batchFrom completion option ${key}`);
+      }
+    }
+  }
+  return callbacks.expression(completionNode, env);
+}
+
+function lowerBatchFromCall(node: ts.CallExpression, env: Environment, callbacks: LowerCallbacks): Expr {
+  const [entriesArg, optionsArg, extra] = node.arguments;
+  if (!(entriesArg && optionsArg) || extra) {
+    return callbacks.fail(node, "batchFrom expects (entries, options)");
+  }
+  const opts = callbacks.properties(optionsArg);
+  for (const key of opts.keys()) {
+    if (!["capacity", "maxActions", "idPrefix", "completion"].includes(key)) {
+      return callbacks.fail(optionsArg, `unsupported batchFrom option ${key}`);
+    }
+  }
+  const capacityNode = opts.get("capacity");
+  if (capacityNode === undefined) {
+    return callbacks.fail(optionsArg, "batchFrom requires options.capacity");
+  }
+  const envelopeFields: Record<string, Expr> = {
+    seatdBatch: { op: "lit", value: BATCH_ENVELOPE_VERSION },
+    entries: callbacks.expression(entriesArg, env),
+    capacity: callbacks.expression(capacityNode, env),
+  };
+  const maxActionsNode = opts.get("maxActions");
+  if (maxActionsNode !== undefined) {
+    envelopeFields.maxActions = callbacks.expression(maxActionsNode, env);
+  }
+  const idPrefixNode = opts.get("idPrefix");
+  if (idPrefixNode !== undefined) {
+    envelopeFields.idPrefix = callbacks.expression(idPrefixNode, env);
+  }
+  const completionNode = opts.get("completion");
+  if (completionNode !== undefined) {
+    envelopeFields.completion = lowerBatchCompletionOption(completionNode, env, callbacks);
+  }
+  return { op: "json", target: { op: "object", fields: envelopeFields } };
+}
+
 function lowerProposalCall(
   node: ts.CallExpression,
   env: Environment,
@@ -191,6 +252,9 @@ function lowerProposalCall(
   }
   if (helperName === "tsProposal") {
     return lowerTsProposalCall(node, env, callbacks);
+  }
+  if (helperName === "batchFrom") {
+    return lowerBatchFromCall(node, env, callbacks);
   }
   return undefined;
 }

@@ -8,6 +8,9 @@ interface Pending extends Journal {
 
 function earliestDeadline(cut: Cut): number {
   let earliest = cut.deadline;
+  if (cut.timer?.status === "pending" && cut.phase === "waiting" && cut.timer.deadline < earliest) {
+    earliest = cut.timer.deadline;
+  }
   for (const record of Object.values(cut.awakeables ?? {})) {
     if (
       record.status === "pending" &&
@@ -30,7 +33,8 @@ function ready(cut: Cut, at: number): CommitOptions["input"] | undefined {
   }
   if (
     cut.phase === "waiting" &&
-    Object.values(cut.awakeables ?? {}).some((entry) => entry.status === "pending" && at >= entry.deadline)
+    ((cut.timer?.status === "pending" && at >= cut.timer.deadline) ||
+      Object.values(cut.awakeables ?? {}).some((entry) => entry.status === "pending" && at >= entry.deadline))
   ) {
     return { kind: "expire" };
   }

@@ -1,7 +1,7 @@
 import { evalExpr } from "@seatd/program/expr-eval";
 import type { Controller, Exit, Fields } from "@seatd/program/reactions";
 import { activeScopeOf, pushFinalizers } from "./finalizer.policy.ts";
-import type { Admission, AwakeableRecord, Cut } from "./reactions.types.ts";
+import type { Admission, AwakeableRecord, Cut, TimerRecord } from "./reactions.types.ts";
 
 const MAX_MICROSTEPS = 64;
 
@@ -75,6 +75,42 @@ function buildAwakeableCut(
   };
 }
 
+function buildDelayCut(
+  admission: Admission,
+  next: Cut & { values: Fields },
+  options: {
+    readonly seq: number;
+    readonly at: number;
+    readonly id: string;
+    readonly intent: Extract<Exit, { kind: "awakeable" }>;
+    readonly eventPayload: Fields;
+  },
+): Cut {
+  const { seq, at, id, intent, eventPayload } = options;
+  const run = admission.run ?? admission.binding.realm.run;
+  const withCleanups = pushFinalizers(next, intent.onExit, { run, seq, values: next.values, eventPayload });
+  const { id: scopeId, state: activeScope } = activeScopeOf(withCleanups);
+  const epoch = activeScope?.epoch ?? 1;
+  const timer: TimerRecord = {
+    id: `delay:${run}:${seq}:${epoch}`,
+    ruleId: id,
+    epoch,
+    ...(scopeId !== undefined && { scopeId }),
+    ...(activeScope?.activeKey !== undefined && { scopeKey: activeScope.activeKey }),
+    deadline: Math.min(withCleanups.deadline, at + intent.deadlineMs),
+    after: intent.onExpire,
+    eventPayload,
+    status: "pending",
+  };
+  return {
+    ...withCleanups,
+    phase: "waiting",
+    cause: seq,
+    rule: id,
+    timer,
+  };
+}
+
 function buildEmitStep(
   admission: Admission,
   next: Cut & { values: Fields },
@@ -112,4 +148,4 @@ function buildEmitStep(
   return { stepCut, controller, frozenPayload };
 }
 
-export { buildAwakeableCut, buildEmitStep, evalArguments, hasAwakeableProof, project };
+export { buildAwakeableCut, buildDelayCut, buildEmitStep, evalArguments, hasAwakeableProof, project };

@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { on } from "@seatd/program/program";
 import { compileProgram, type Policy, verifyReactions } from "@seatd/program/reactions";
-import { authored } from "./_exercise.ts";
+import { authored, transition } from "./_exercise.ts";
 import {
   authoredEnvironmentError,
   makeEndpoint,
@@ -110,6 +110,11 @@ test("interactive lesson lowers participant.policies governing multiple distinct
   const plan = compileProgram(built.source, built.objective);
   expect(plan.objective.policies?.map((entry) => entry.rule)).toEqual(["chooseFirst", "chooseFollowup"]);
   expect(verifyReactions(JSON.parse(JSON.stringify(plan)), plan.objective)).toEqual(plan);
+  const rules = [...built.source.reducers, ...built.source.rules];
+  expect(
+    transition({ rules }, built.source.initial, "closed", { epoch: "other", observationVersion: "v2" })
+      .intent,
+  ).toEqual({ kind: "emit", port: "lesson.observationRejected" });
 });
 
 test("rejects sealed examiner fields in participant.policies and simultaneous policy+policies", () => {
@@ -143,4 +148,28 @@ test("rejects sealed examiner fields in participant.policies and simultaneous po
     budget: { maxActions: SMALL_MAX_ACTIONS, timeoutMs: TIMEOUT_MS },
   });
   expect(bothErr).toContain("either policy or policies");
+});
+
+test("auto-wires participant.policies into ready and advanced chooseMenu rules without manual participantRules", () => {
+  const env = makeMultiPolicyEnvironment([firstPolicy, secondPolicy]);
+  const work = trials("auto-multi-policy-trials", {
+    trials: threeTrials.slice(0, 2),
+    concurrency: 2,
+    maxSteps: MAX_STEPS,
+    timeoutMs: TIMEOUT_MS,
+  });
+  const built = authored<LessonPlan>("lesson", "auto-multi-policy-lesson", {
+    mode: "interactive",
+    environment: env,
+    trials: work,
+    moves: ["fast", "deep"],
+  });
+  const plan = compileProgram(built.source, built.objective);
+  expect(plan.objective.policies?.map((entry) => entry.rule)).toEqual(["chooseFirst", "chooseFollowup"]);
+  expect(verifyReactions(JSON.parse(JSON.stringify(plan)), plan.objective)).toEqual(plan);
+  const rules = [...built.source.reducers, ...built.source.rules];
+  expect(
+    transition({ rules }, built.source.initial, "closed", { epoch: "other", observationVersion: "v2" })
+      .intent,
+  ).toEqual({ kind: "emit", port: "lesson.observationRejected" });
 });

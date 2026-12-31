@@ -8,6 +8,8 @@ import type {
   CleanupIntent,
   Controller,
   ControllerIntent,
+  DelayIntent,
+  DelayOptions,
   EmitIntent,
   EmitOptions,
   Exit,
@@ -87,6 +89,16 @@ const handles: Handles = {
       deadlineMs: options.deadlineMs,
       onExpire: options.onExpire,
       ...(options.onExit !== undefined && { onExit: options.onExit }),
+    };
+  },
+  delay(delayMs: number, after: Exit, options?: DelayOptions): DelayIntent {
+    return {
+      kind: "awakeable",
+      isTimer: true,
+      port: "check.timer",
+      deadlineMs: delayMs,
+      onExpire: after,
+      ...(options?.onExit !== undefined && { onExit: options.onExit }),
     };
   },
   attach(port: string, reads?: Readonly<Record<string, string>>, options?: RequestOptions): AttachIntent {

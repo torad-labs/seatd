@@ -1,9 +1,16 @@
-import { type ProgramPlan, verifyBatch, verifyReactions } from "@seatd/program/reactions";
+import { isStateValue } from "@seatd/program/expr";
+import { type Fields, type ProgramPlan, verifyBatch, verifyReactions } from "@seatd/program/reactions";
+import { isRecord } from "@seatd/program/schema";
 import { isJsonObjectValue } from "@seatd/protocol/field-readers";
 import type { JsonObject } from "@seatd/protocol/json-value.types";
 import { type Command, IDENTIFIER } from "../composition/program-router.ts";
+import { validateProgramInput } from "../run/initial.policy.ts";
 import { commandProgram } from "./command-program.policy.ts";
 import { requireBoundServices, requireFit } from "./program-frames.policy.ts";
+
+function isFieldsObject(value: unknown): value is Fields {
+  return isRecord(value) && isStateValue(value);
+}
 
 function parse(payload: JsonObject): Command {
   const { action, id } = payload;
@@ -100,6 +107,9 @@ function selected(payload: JsonObject, id: string): Command {
 }
 function admission(id: string, payload: JsonObject): Command {
   if (payload.argv !== undefined) {
+    if (payload.input !== undefined) {
+      throw new Error("Raw command execution does not accept typed program input");
+    }
     const candidate = commandProgram(payload);
     const plan = verifyReactions(candidate, candidate.objective);
     requireFit(plan);
@@ -110,12 +120,23 @@ function admission(id: string, payload: JsonObject): Command {
   if (typeof subject !== "string") {
     throw new Error("Expected a program, launch objective and subject");
   }
+  let inputFields: Fields | undefined;
+  if (payload.input !== undefined) {
+    const clonedInput: unknown = JSON.parse(JSON.stringify(payload.input));
+    if (!isFieldsObject(clonedInput)) {
+      throw new Error("Expected bounded JSON object for program input");
+    }
+    inputFields = clonedInput;
+  }
   const signals = parseSignalsPath(payload);
+  const plan = checkedPlan(payload, "subject");
+  const validated = validateProgramInput(plan, { subject, inputFields });
   return {
     action: "run",
     id,
-    plan: checkedPlan(payload, "subject"),
-    subject,
+    plan,
+    subject: validated.subject,
+    ...(validated.inputFields !== undefined && { input: validated.inputFields }),
     ...(signals !== undefined && { signals }),
   };
 }

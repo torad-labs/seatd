@@ -1,9 +1,9 @@
 import { validateContractPayload } from "./contract-evidence.policy.ts";
 import { capture, nextEvidence } from "./evidence.policy.ts";
-import { cancelAwakeables, drainFinalizers } from "./finalizer.policy.ts";
+import { cancelAwakeables, cancelTimer, drainFinalizers } from "./finalizer.policy.ts";
 import { missingPorts } from "./keyed-coverage.policy.ts";
-import { apply } from "./proposal.policy.ts";
 import type { Admission, AwakeableRecord, Cut, Entry, Input } from "./reactions.types.ts";
+import { expireAwakeable, expireTimer, hasPendingWaitRecord } from "./wait-expiry.policy.ts";
 
 type ReduceFn = (
   admission: Admission,
@@ -60,32 +60,6 @@ function resolveAwakeable(
   return options.reduce(admission, next, { seq: options.seq, at: options.at });
 }
 
-function expireAwakeable(
-  admission: Admission,
-  before: Cut,
-  options: { readonly seq: number; readonly at: number },
-): Cut | undefined {
-  const pending = Object.values(before.awakeables ?? {}).find(
-    (entry) => entry.status === "pending" && options.at >= entry.deadline,
-  );
-  if (!pending) {
-    return undefined;
-  }
-  const updated: AwakeableRecord = { ...pending, status: "expired" };
-  const next: Cut & { values: NonNullable<Cut["values"]> } = {
-    ...before,
-    values: before.values ?? {},
-    cause: options.seq,
-    awakeables: { ...before.awakeables, [pending.token]: updated },
-  };
-  return apply(admission, next, {
-    seq: options.seq,
-    at: options.at,
-    id: pending.ruleId,
-    intent: pending.onExpire,
-  });
-}
-
 function replaceKeyedScope(
   admission: Admission,
   before: Cut,
@@ -110,6 +84,7 @@ function replaceKeyedScope(
   };
   const finalizers = drainFinalizers(before.finalizers, oldKey, scopeId);
   const awakeables = cancelAwakeables(before.awakeables, oldKey, scopeId);
+  const timer = cancelTimer(before.timer, oldKey, scopeId);
   const { request: _oldReq, receipt: _oldReceipt, choice: _oldChoice, ...clean } = before;
   return reduce(
     admission,
@@ -117,6 +92,7 @@ function replaceKeyedScope(
       ...clean,
       ...(finalizers !== undefined && { finalizers }),
       ...(awakeables !== undefined && { awakeables }),
+      ...(timer !== undefined && { timer }),
       keyedScopes: nextScopes,
       activeScopeId: scopeId,
       event,
@@ -131,7 +107,6 @@ function replaceKeyedScope(
 function duplicateTurn(before: Cut, input: Extract<Input, { kind: "keyed" }>, prior?: Entry): boolean {
   const state = before.keyedScopes?.[input.scope];
   if (input.eventId === undefined && state?.activeKey !== input.key) {
-    // The first stale arrival is diagnostic, not a new turn.
     return (
       before.archivedReplies?.some(
         (entry) =>
@@ -152,6 +127,25 @@ function duplicateTurn(before: Cut, input: Extract<Input, { kind: "keyed" }>, pr
   return true;
 }
 
+function validateKeyedScopeInput(
+  admission: Admission,
+  input: Extract<Input, { kind: "keyed" }>,
+): NonNullable<Admission["plan"]["scopes"]>[number] & { readonly kind: "keyed" } {
+  const { scope: scopeId, event, payload, eventId } = input;
+  if (eventId !== undefined && (typeof eventId !== "string" || !eventId.trim() || eventId.includes("\0"))) {
+    throw new Error("Expected a nonempty keyed event identity");
+  }
+  const spec = admission.plan.scopes?.find((entry) => entry.kind === "keyed" && entry.id === scopeId);
+  if (spec?.kind !== "keyed") {
+    throw new Error(`Unknown keyed scope: ${scopeId}`);
+  }
+  if (!spec.events.includes(event)) {
+    throw new Error(`Undeclared event ${event} for keyed scope ${scopeId}`);
+  }
+  validateContractPayload(admission, event, payload);
+  return spec;
+}
+
 function handleKeyed(
   admission: Admission,
   before: Cut,
@@ -166,18 +160,8 @@ function handleKeyed(
   if (before.phase === "closed") {
     throw new Error("Cannot deliver keyed event to a closed run");
   }
+  const spec = validateKeyedScopeInput(admission, options.input);
   const { scope: scopeId, key, event, payload, eventId } = options.input;
-  if (eventId !== undefined && (typeof eventId !== "string" || !eventId.trim() || eventId.includes("\0"))) {
-    throw new Error("Expected a nonempty keyed event identity");
-  }
-  const spec = admission.plan.scopes?.find((entry) => entry.kind === "keyed" && entry.id === scopeId);
-  if (spec?.kind !== "keyed") {
-    throw new Error(`Unknown keyed scope: ${scopeId}`);
-  }
-  if (!spec.events.includes(event)) {
-    throw new Error(`Undeclared event ${event} for keyed scope ${scopeId}`);
-  }
-  validateContractPayload(admission, event, payload);
   const current = before.keyedScopes?.[scopeId] ?? { epoch: 0, supersededKeys: [] };
   if (options.isStale) {
     return {
@@ -193,8 +177,10 @@ function handleKeyed(
     if (current.activeKey === undefined) {
       epoch += 1;
     }
+    const timer = cancelTimer(before.timer);
     const nextCut: Cut = {
       ...before,
+      ...(timer !== undefined && { timer }),
       keyedScopes: {
         ...before.keyedScopes,
         [scopeId]: { activeKey: key, epoch, supersededKeys: current.supersededKeys },
@@ -220,6 +206,24 @@ function handleKeyed(
   });
 }
 
+function expirePendingWait(admission: Admission, before: Cut, step: Omit<Entry, "cut">): Cut | undefined {
+  const firedTimer = expireTimer(admission, before, { seq: step.seq, at: step.at });
+  if (firedTimer !== undefined) {
+    return firedTimer;
+  }
+  const expiredAwake = expireAwakeable(admission, before, { seq: step.seq, at: step.at });
+  if (expiredAwake !== undefined) {
+    return expiredAwake;
+  }
+  if (!hasPendingWaitRecord(before)) {
+    return undefined;
+  }
+  if (step.at >= before.deadline) {
+    return { ...before, phase: "answered", event: "check.expired", cause: step.seq };
+  }
+  throw new Error("Deadline has not elapsed");
+}
+
 function waiting(
   admission: Admission,
   before: Cut,
@@ -230,12 +234,9 @@ function waiting(
     return resolveAwakeable(admission, before, { input: step.input, seq: step.seq, at: step.at, reduce });
   }
   if (step.input.kind === "expire") {
-    const expiredAwake = expireAwakeable(admission, before, { seq: step.seq, at: step.at });
-    if (expiredAwake !== undefined) {
-      return expiredAwake;
-    }
-    if (Object.values(before.awakeables ?? {}).some((entry) => entry.status === "pending")) {
-      throw new Error("Deadline has not elapsed");
+    const expiredWait = expirePendingWait(admission, before, step);
+    if (expiredWait !== undefined) {
+      return expiredWait;
     }
   }
   const { frontier } = before;
@@ -271,4 +272,4 @@ function waiting(
   return next;
 }
 
-export { duplicateTurn, expireAwakeable, handleKeyed, resolveAwakeable, waiting };
+export { duplicateTurn, handleKeyed, resolveAwakeable, waiting };

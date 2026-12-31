@@ -1,17 +1,14 @@
 import ts from "typescript";
 import type { ConstructorScope } from "./constructor-scope.adapter.ts";
 import { constructors, inspectStaticCapture } from "./constructors.adapter.ts";
+import { compareKey } from "./field-schema.policy.ts";
 import type { HelperScope } from "./helper-scope.adapter.ts";
 import { lower } from "./lower-branches.adapter.ts";
 import { fail, properties } from "./lower-expression.adapter.ts";
 import { signatureOf } from "./signature.adapter.ts";
-import { eventKey } from "./source-locations.adapter.ts";
+import { type LocationEdit, locateDeclarationCall } from "./source-locations.adapter.ts";
 
-interface Edit {
-  start: number;
-  end: number;
-  value: string;
-}
+type Edit = LocationEdit;
 interface Context {
   scope: ConstructorScope;
   isModule: boolean;
@@ -81,12 +78,12 @@ function collect(source: ts.SourceFile, ctx: Context): void {
       collectImport(statement, ctx);
     }
   }
-  function visit(node: ts.Node): void {
+  const visit = (node: ts.Node): void => {
     if (ts.isCallExpression(node) && ["spec", "monitor"].includes(method(node, ctx))) {
       collectSpec(node, ctx);
     }
     ts.forEachChild(node, visit);
-  }
+  };
   visit(source);
 }
 function replace(ctx: Context, node: ts.ArrowFunction, value: string): void {
@@ -94,21 +91,20 @@ function replace(ctx: Context, node: ts.ArrowFunction, value: string): void {
 }
 function validateSuccessStops(signature: ReadonlyMap<string, ts.Expression>): void {
   const successes = signature.get("successStops");
-  if (successes) {
-    const stops = signature.get("stops");
-    if (!(ts.isArrayLiteralExpression(successes) && stops && ts.isArrayLiteralExpression(stops))) {
-      fail(successes, "declare successStops as a subset of stops");
-    }
-    for (const label of successes.elements) {
-      if (
-        !ts.isStringLiteralLike(label) ||
-        ["failure", "exhausted"].includes(label.text) ||
-        !stops.elements.some(
-          (stopLabel) => ts.isStringLiteralLike(stopLabel) && stopLabel.text === label.text,
-        )
-      ) {
-        fail(label, "invalid successful terminal");
-      }
+  if (!successes) {
+    return;
+  }
+  const stops = signature.get("stops");
+  if (!(ts.isArrayLiteralExpression(successes) && stops && ts.isArrayLiteralExpression(stops))) {
+    fail(successes, "declare successStops as a subset of stops");
+  }
+  for (const label of successes.elements) {
+    const isListed =
+      ts.isStringLiteralLike(label) &&
+      !["failure", "exhausted"].includes(label.text) &&
+      stops.elements.some((s) => ts.isStringLiteralLike(s) && s.text === label.text);
+    if (!isListed) {
+      fail(label, "invalid successful terminal");
     }
   }
 }
@@ -134,14 +130,29 @@ function controller(node: ts.CallExpression, ctx: Context): void {
     }
     return;
   }
-  const lowerOpts = {
-    library: ctx.library,
-    helpers: ctx.helpers,
-    sdkAliases: ctx.aliases,
-    sdkNamespaces: ctx.namespaces,
-    inspectCapture: (value: ts.Expression): void => inspectStaticCapture(value, ctx.scope),
-  };
-  replace(ctx, fn, lower(fn, { role: "on", ...lowerOpts, signature, sealed: ctx.sealed }));
+  const inferredReads = new Set<string>();
+  replace(
+    ctx,
+    fn,
+    lower(fn, {
+      role: "on",
+      library: ctx.library,
+      helpers: ctx.helpers,
+      sdkAliases: ctx.aliases,
+      sdkNamespaces: ctx.namespaces,
+      inspectCapture: (value: ts.Expression): void => inspectStaticCapture(value, ctx.scope),
+      signature,
+      sealed: ctx.sealed,
+      ...(!signature.has("reads") && { inferredReads }),
+    }),
+  );
+  if (!signature.has("reads") && inferredReads.size > 0) {
+    const sorted = [...inferredReads].toSorted(compareKey);
+    ctx.edits.push(
+      { start: arg.getStart(), end: arg.getStart(), value: "({...(" },
+      { start: arg.end, end: arg.end, value: `),reads:${JSON.stringify(sorted)}})` },
+    );
+  }
 }
 function rewrite(node: ts.CallExpression, ctx: Context): boolean {
   const name = method(node, ctx);
@@ -159,15 +170,18 @@ function rewrite(node: ts.CallExpression, ctx: Context): boolean {
     return true;
   }
   if (name === "reduce" && arg && fn && ts.isArrowFunction(fn) && !ts.isArrowFunction(arg)) {
-    const lowerOpts = {
-      role: "reduce" as const,
-      library: ctx.library,
-      helpers,
-      sdkAliases: ctx.aliases,
-      sdkNamespaces: ctx.namespaces,
-      inspectCapture: (value: ts.Expression): void => inspectStaticCapture(value, ctx.scope),
-    };
-    replace(ctx, fn, lower(fn, lowerOpts));
+    replace(
+      ctx,
+      fn,
+      lower(fn, {
+        role: "reduce",
+        library: ctx.library,
+        helpers,
+        sdkAliases: ctx.aliases,
+        sdkNamespaces: ctx.namespaces,
+        inspectCapture: (value: ts.Expression): void => inspectStaticCapture(value, ctx.scope),
+      }),
+    );
     return true;
   }
   if (
@@ -183,58 +197,6 @@ function rewrite(node: ts.CallExpression, ctx: Context): boolean {
   }
   return false;
 }
-function tagDeclaration(
-  call: ts.CallExpression,
-  ctx: Context,
-  {
-    name,
-    arg,
-    tag,
-    position,
-  }: { name: string; arg: ts.Expression; tag: string | undefined; position: string },
-): void {
-  const isSdkCall =
-    ts.isIdentifier(call.expression) || ctx.namespaces.has(call.expression.getText().split(".")[0] ?? "");
-  const isDeclaration =
-    ((name === "on" || name === "reduce") && isSdkCall) ||
-    (name === "on" && ts.isObjectLiteralExpression(arg));
-  if (tag !== undefined && isDeclaration) {
-    const start = call.getStart();
-    ctx.edits.push({ start, end: start, value: "({...(" });
-    ctx.edits.push({
-      start: call.end,
-      end: call.end,
-      value: `),${JSON.stringify(tag)}:${JSON.stringify(position)}})`,
-    });
-  }
-}
-function locate(call: ts.CallExpression, ctx: Context, locations: Map<string, string>): void {
-  const name = method(call, ctx);
-  const [arg] = call.arguments;
-  if (!(arg && ["spec", "monitor", "on", "program", "cluster", "port", "reduce"].includes(name))) {
-    return;
-  }
-  const source = call.getSourceFile();
-  const at = source.getLineAndCharacterOfPosition(call.getStart());
-  const position = `${source.fileName}:${at.line + 1}:${at.character + 1}`;
-  const tag = locations.get("@tag");
-  tagDeclaration(call, ctx, { name, arg, tag, position });
-  if (ts.isStringLiteralLike(arg)) {
-    locations.set(arg.text, position);
-    if (name === "spec" || name === "monitor") {
-      locations.set(`@${arg.text}`, position);
-    }
-  }
-  if (name === "on" && ts.isObjectLiteralExpression(arg)) {
-    const when = eventKey(arg);
-    if (when !== undefined) {
-      locations.set(when, position);
-    }
-  }
-  if (name === "program" || name === "cluster") {
-    locations.set("", position);
-  }
-}
 /** Replace executable arrows with data before bundling the local declaration. */
 function planSource(
   file: string,
@@ -248,7 +210,6 @@ function planSource(
 ): (guard: string) => string {
   const { helpers } = options;
   const source = options.scope.source(file);
-  const { text } = source;
   const ctx: Context = {
     library: options.library,
     helpers,
@@ -261,18 +222,20 @@ function planSource(
     edits: [],
   };
   collect(source, ctx);
-  function visit(node: ts.Node): void {
+  const visit = (node: ts.Node): void => {
     if (ts.isCallExpression(node)) {
-      locate(node, ctx, options.locations);
+      locateDeclarationCall(node, method(node, ctx), {
+        namespaces: ctx.namespaces,
+        edits: ctx.edits,
+        locations: options.locations,
+      });
       if (rewrite(node, ctx)) {
         return;
       }
     }
     ts.forEachChild(node, visit);
-  }
+  };
   visit(source);
-  // An importer can capture an initializer in a module visited earlier.
-  // Finish discovery in every module before inserting any protection.
   return (guard: string): string => {
     for (const value of options.scope.captures) {
       if (value.getSourceFile() === source) {
@@ -283,7 +246,7 @@ function planSource(
         );
       }
     }
-    let result = text;
+    let result = source.text;
     for (const edit of ctx.edits.toSorted((left, right) => right.start - left.start)) {
       result = `${result.slice(0, edit.start)}${edit.value}${result.slice(edit.end)}`;
     }

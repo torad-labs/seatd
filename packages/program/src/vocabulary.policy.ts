@@ -141,6 +141,17 @@ function validateEffectRetry(action: string, effect: Effect, proofs: ReadonlySet
   }
 }
 
+function programStartedShape(spec: Contract, registry: SchemaRegistry): Shape {
+  if (spec.input === undefined) {
+    return { subject: "string" };
+  }
+  validateShape(spec.input, registry);
+  if (Object.hasOwn(spec.input, "subject") && spec.input.subject !== "string") {
+    throw new Error("program.started: subject must be string");
+  }
+  return { ...spec.input, subject: "string" };
+}
+
 function vocabulary(spec: Contract, extraSchemas?: SchemaRegistry): Map<string, Shape> {
   const { scope, effects, limit, emits, awakeables } = spec;
   requireToken(scope);
@@ -154,7 +165,7 @@ function vocabulary(spec: Contract, extraSchemas?: SchemaRegistry): Map<string, 
     throw new Error("Expected finite request budget");
   }
   const registry = validateSchemaRegistry({ ...spec.schemas, ...extraSchemas });
-  const events = new Map<string, Shape>([["program.started", { subject: "string" }]]);
+  const events = new Map<string, Shape>([["program.started", programStartedShape(spec, registry)]]);
   for (const [action, effect] of Object.entries(effects)) {
     validateShape(effect.input, registry);
     requireBoundedRecord(effect.outcomes);

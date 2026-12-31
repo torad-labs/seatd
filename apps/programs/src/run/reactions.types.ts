@@ -27,6 +27,7 @@ interface Admission {
   readonly launchKey: string;
   readonly binding: Binding;
   readonly input: string;
+  readonly inputFields?: Fields;
   readonly version: number;
   readonly plan: ProgramPlan;
   readonly objective: CheckObjective;
@@ -109,6 +110,18 @@ interface AwakeableRecord {
   readonly onExpire: Exit;
   readonly status: "pending" | "resolved" | "expired" | "cancelled";
   readonly payload?: Fields;
+}
+
+interface TimerRecord {
+  readonly id: string;
+  readonly ruleId: string;
+  readonly epoch: number;
+  readonly scopeId?: string;
+  readonly scopeKey?: string;
+  readonly deadline: number;
+  readonly after: Exit;
+  readonly eventPayload: Fields;
+  readonly status: "pending" | "fired" | "cancelled";
 }
 
 interface KeyedScopeState {
@@ -210,6 +223,7 @@ interface Cut {
   readonly monitors?: Readonly<Record<string, MonitorRuntimeState>>;
   readonly finalizers?: readonly FinalizerRecord[];
   readonly awakeables?: Readonly<Record<string, AwakeableRecord>>;
+  readonly timer?: TimerRecord;
   readonly keyedScopes?: Readonly<Record<string, KeyedScopeState>>;
   readonly activeScopeId?: string;
   readonly archivedReplies?: readonly ArchivedReply[];
@@ -269,4 +283,5 @@ export type {
   Receipt,
   Request,
   Selection,
+  TimerRecord,
 };

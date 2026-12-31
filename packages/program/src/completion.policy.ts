@@ -1,4 +1,4 @@
-import { possibleFromIntent } from "./program-checks.policy.ts";
+import { possibleFromIntent, withExpiryRoutes } from "./program-checks.policy.ts";
 import type { Contract, Controller, Exit, Reducer, ScopeSpec } from "./program-data.types.ts";
 import { destinations, isSuccessfulStop } from "./proof-events.policy.ts";
 import { seedQueue } from "./scopes.policy.ts";
@@ -14,6 +14,9 @@ interface Receipt {
 
 function withoutReceipt(exit: Exit, receipt: Receipt, spec: Contract): string[] {
   if (exit.kind === "awakeable") {
+    if (exit.isTimer === true) {
+      return withoutReceipt(exit.onExpire, receipt, spec);
+    }
     return [exit.port, ...withoutReceipt(exit.onExpire, receipt, spec)];
   }
   if (exit.kind !== "request") {
@@ -47,8 +50,9 @@ function shortestGap(
       return;
     }
     for (const exit of possibleFromIntent(rule.intent, bank.reducers[event], rule.id)) {
-      if (isSuccessfulStop(exit)) {
-        return [...trace, `stop(${exit.disposition})`];
+      const terminal = withExpiryRoutes(exit).find(isSuccessfulStop);
+      if (terminal) {
+        return [...trace, `stop(${terminal.disposition})`];
       }
       for (const next of withoutReceipt(exit, receipt, spec)) {
         queue.push([...trace, next]);
