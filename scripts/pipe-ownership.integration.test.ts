@@ -44,6 +44,10 @@ const violations = [
   ["interface Address { target: Pick & { holding:boolean } }", "changed correlation shape"],
   ["interface Pick { label: string; phase:boolean }", "unreviewed storage"],
   ["interface InputAddress { fingerprint:string; unseen:boolean }", "unreviewed storage"],
+  [
+    "interface Write { wake?: ReturnType<typeof setTimeout> | PromiseWithResolvers<void> | string | undefined }",
+    "changed correlation shape",
+  ],
   ["interface Write { type: () => void }", "unreviewed storage"],
   ["interface Action { isReceived: boolean }", "unreviewed storage"],
   ["class DirectHooks { instructions=new Map() }", "changed correlation shape"],

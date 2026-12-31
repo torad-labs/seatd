@@ -1,12 +1,22 @@
 import type { JsonRecord } from "../../acp/acp-json.types.ts";
 import type { Command, Observation } from "../../stream/operation.types.ts";
 import { failureOwner, failureSources } from "../../stream/operation-failure.policy.ts";
+import { modelField, pickerEvidence } from "./exchange-model.policy.ts";
+
+function boundaryDetails(command: Extract<Command, { kind: "boundary" }>): JsonRecord {
+  const { intent } = command;
+  if (intent === "mcp.status") {
+    const { shouldIncludeConfigErrors } = command;
+    return { intent, ...(typeof shouldIncludeConfigErrors === "boolean" && { shouldIncludeConfigErrors }) };
+  }
+  return { intent, fieldCount: Object.keys(command.fields).length };
+}
 
 /** Closed projection. No raw UUIDs, unknown keys, free text, credentials, tool inputs or error strings. */
 function summary(exchange: Command | Observation, alias: (id: string) => string): JsonRecord {
   switch (exchange.kind) {
     case "boundary":
-      return { intent: exchange.intent, fieldCount: Object.keys(exchange.fields).length };
+      return boundaryDetails(exchange);
     case "queueUpdate":
       return {
         target: alias(exchange.target),
@@ -60,6 +70,7 @@ function registrationSummary(exchange: Command | Observation, alias: (id: string
     case "selectModel":
       return {
         explicit: exchange.model !== undefined,
+        ...modelField("requestedModel", exchange.model, alias),
         ...(exchange.model !== undefined && { model: alias(exchange.model) }),
       };
     case "replaceTools":
@@ -153,6 +164,8 @@ function detail(exchange: Command | Observation, alias: (id: string) => string):
         folders: exchange.folders?.length ?? 0,
         hasModel: exchange.model !== undefined,
         hasEffort: exchange.effort !== undefined,
+        ...modelField("requestedModel", exchange.model, alias),
+        ...modelField("requestedEffort", exchange.effort, alias),
       };
     case "defer":
     case "submit":
@@ -176,6 +189,8 @@ function resultSummary(exchange: Command | Observation, alias: (id: string) => s
   switch (exchange.kind) {
     case "ready":
       return {
+        source: "execution_endpoint",
+        ...modelField("selectedModel", exchange.model, alias),
         ...(exchange.conversation !== undefined && { conversation: alias(exchange.conversation) }),
         ...(exchange.hasQueuePromotion === true && { queuePromotion: true }),
         hasModel: exchange.model !== undefined,
@@ -228,15 +243,7 @@ function responseSummary(exchange: Command | Observation, alias: (id: string) =>
           source: selectedSource,
         };
       }
-      if (exchange.facts.source === "native_picker") {
-        const model = exchange.facts.selected_model;
-        return {
-          source: "native_picker",
-          ownerSelection: true,
-          ...(typeof model === "string" && { model: alias(model) }),
-        };
-      }
-      return {};
+      return pickerEvidence(exchange.facts, alias);
     case "callbackIssue":
     case "unavailable":
       return {

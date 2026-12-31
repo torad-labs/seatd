@@ -194,6 +194,16 @@ class InteractiveAgy implements OperationAdapter {
       this.options.log(`seatd-pipe: interactive ${stage}`);
     }
   }
+  private disconnectKeyboard(): void {
+    const { write } = this.keyboard;
+    const awaitingReview = this.routes.awaiting.size > 0;
+    this.routes.close();
+    if (write?.stage === "review" && awaitingReview) {
+      this.keyboard.release(write);
+      this.observe({ kind: "unavailable", id: write.id, isInput: true, reason: "review_disconnected" });
+    }
+    this.keyboard.fail();
+  }
   finish(): void {
     if (this.isStopped) {
       return;
@@ -202,8 +212,7 @@ class InteractiveAgy implements OperationAdapter {
     this.releaseLists();
     disconnectReplies(this);
     this.queries.identity = undefined;
-    this.keyboard.fail();
-    this.routes.close();
+    this.disconnectKeyboard();
     this.listener?.close();
     this.tools.close();
     this.catalog?.close();
@@ -234,8 +243,8 @@ class InteractiveAgy implements OperationAdapter {
     this.screen?.[Symbol.dispose]();
     this.finished.resolve();
   }
-  redraw(): void {
-    redrawTerminal(this);
+  redraw(bytes?: Uint8Array): void {
+    redrawTerminal(this, bytes);
   }
   dispatch(command: Command): Dispatch {
     return dispatchTerminal(this, command);
@@ -248,9 +257,8 @@ class InteractiveAgy implements OperationAdapter {
     // gone. No callback can arrive on it. Release only this binding's routes.
     this.isDisconnected = true;
     this.isClosing = true;
-    this.routes.close();
+    this.disconnectKeyboard();
     this.tools.close();
-    this.keyboard.fail();
     this.sendEof();
   }
   sendEof(): void {

@@ -66,7 +66,7 @@ interface TerminalOwner {
   problem(id: string, reason: "io_error" | "uncertain" | "scope_mismatch" | "unavailable" | "busy"): void;
   log(stage: string): void;
   finish(): void;
-  redraw(): void;
+  redraw(bytes?: Uint8Array): void;
   sendEof(): void;
 }
 

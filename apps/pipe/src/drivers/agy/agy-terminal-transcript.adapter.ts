@@ -1,10 +1,4 @@
-import {
-  arrayField,
-  canonicalJsonOf,
-  isJsonRecord,
-  recordField,
-  stringField,
-} from "../../acp/acp-json.policy.ts";
+import { arrayField, stringField } from "../../acp/acp-json.policy.ts";
 import type { JsonRecord } from "../../acp/acp-json.types.ts";
 import { join } from "../../adapters/host-files/agy-folder.policy.ts";
 import { ownerRows, watchOwner } from "../../adapters/host-files/agy-interactive-profile.adapter.ts";
@@ -12,9 +6,10 @@ import { wireNames } from "../../stream/operation-keys.policy.ts";
 import { required } from "../../stream/operation-value.policy.ts";
 import { editor } from "./agy-editor.policy.ts";
 import { idle } from "./agy-picker.policy.ts";
-import { activePermission, fingerprint } from "./agy-prompt.policy.ts";
 import { addressesFailure, plannerEnd, replyStep, type Stop } from "./agy-terminal-end.policy.ts";
+import { completeCover } from "./agy-terminal-gesture.service.ts";
 import type { TerminalOwner } from "./agy-terminal-owner.types.ts";
+import { permission } from "./agy-terminal-permission.adapter.ts";
 import { legacyTask, terminalTask } from "./agy-terminal-task.policy.ts";
 
 const USER_REQUEST = /^<USER_REQUEST>\n(?<message>[\s\S]*?)\n<\/USER_REQUEST>(?:\n|$)/u;
@@ -30,8 +25,10 @@ function readTranscript(connection: TerminalOwner, frame: string, stop?: Stop): 
     return;
   }
   connection.transcriptWatch ??= watchOwner(path, () => connection.redraw());
-  for (const row of rows.slice(connection.cursor)) {
-    inputAddress(connection, rows, row);
+  const fresh = rows.slice(connection.cursor);
+  const hasCover = orderedRead(connection, rows, fresh);
+  for (const row of fresh) {
+    inputAddress(connection, rows, row, hasCover);
     indexedReply(connection, rows, row);
     observeTask(connection, row, owner);
     connection.cursor += 1;
@@ -41,7 +38,7 @@ function readTranscript(connection: TerminalOwner, frame: string, stop?: Stop): 
     clearPrevious(connection, latest.step_index, frame);
   }
   if (latest?.type === "PLANNER_RESPONSE" && latest.status === "DONE" && latest.source === "MODEL") {
-    permission(connection, latest, frame);
+    permission(connection, latest, frame, owner);
   }
   if (stop || (connection.listener === undefined && idle(frame, connection.keyboard.ui))) {
     projectResult(connection, rows, stop);
@@ -150,21 +147,55 @@ function finishStop(
     result: { termination, source: "native_stop" },
   });
 }
-function inputAddress(connection: TerminalOwner, rows: readonly JsonRecord[], row: JsonRecord): void {
+function explicitInput(row: JsonRecord): string | undefined {
+  if (row.type !== "USER_INPUT" || row.source !== "USER_EXPLICIT" || row.status !== "DONE") {
+    return;
+  }
+  return USER_REQUEST.exec(stringField(row, "content") ?? "")?.[1];
+}
+function orderedRead(
+  connection: TerminalOwner,
+  rows: readonly JsonRecord[],
+  fresh: readonly JsonRecord[],
+): boolean {
+  const inputs: string[] = [];
+  const explicit = fresh.filter((record) => record.type === "USER_INPUT");
+  if (explicit.length < 2) {
+    return false;
+  }
+  const prior = rows
+    .slice(0, connection.cursor)
+    .findLast((record) => record.type === "USER_INPUT")?.step_index;
+  let previous = -1;
+  if (typeof prior === "number") {
+    previous = prior;
+  }
+  for (const row of explicit) {
+    const text = explicitInput(row);
+    const step = row.step_index;
+    if (text === undefined || typeof step !== "number" || !Number.isSafeInteger(step) || step <= previous) {
+      return false;
+    }
+    if (row.content !== `<USER_REQUEST>\n${text}\n</USER_REQUEST>`) {
+      return false;
+    }
+    previous = step;
+    inputs.push(text);
+  }
+  return completeCover(connection.keyboard, inputs);
+}
+function inputAddress(
+  connection: TerminalOwner,
+  rows: readonly JsonRecord[],
+  row: JsonRecord,
+  hasCover: boolean,
+): void {
   const step = row.step_index;
-  if (
-    row.type !== "USER_INPUT" ||
-    row.source !== "USER_EXPLICIT" ||
-    row.status !== "DONE" ||
-    typeof step !== "number"
-  ) {
+  const payload = explicitInput(row);
+  if (typeof step !== "number" || payload === undefined) {
     return;
   }
-  const payload = USER_REQUEST.exec(stringField(row, "content") ?? "")?.[1];
-  if (payload === undefined) {
-    return;
-  }
-  const group = connection.keyboard.pickup(payload, step);
+  const group = connection.keyboard.pickup(payload, step, hasCover);
   if (group.length === 1) {
     connection.outputIds.set(step, required(group[0]));
   } else if (group.length > 1) {
@@ -226,37 +257,6 @@ function observeTask(connection: TerminalOwner, row: JsonRecord, owner: string):
     }
   }
 }
-function permission(connection: TerminalOwner, planner: JsonRecord, frame: string): void {
-  // An identical command line on a later planner is a different
-  // approval. An intervening partial redraw alone is not a new request.
-  if (typeof planner.step_index !== "number") {
-    return;
-  }
-  const line = activePermission(frame, connection.keyboard.ui);
-  if (
-    line !== undefined &&
-    line !== "" &&
-    (!connection.permission || connection.permission.lineHash !== fingerprint(line))
-  ) {
-    const matches = arrayField(planner, "tool_calls")
-      .filter(isJsonRecord)
-      .filter((call) => call.name === "run_command" && recordField(call, "args")?.CommandLine === line);
-    if (matches.length === 1) {
-      if (connection.permission?.reply) {
-        connection.observe({ kind: "withdrawn", id: connection.permission.reply.id });
-      }
-      const id = crypto.randomUUID();
-      const args = required(recordField(matches[0], "args"));
-      connection.permission = {
-        lineHash: fingerprint(line),
-        planner: planner.step_index,
-        reply: { id, inputHash: fingerprint(canonicalJsonOf(args)) },
-      };
-      connection.observe({ kind: "ask", id, call: id, name: "run_command", input: args });
-    }
-  }
-}
-
 function clearPrevious(connection: TerminalOwner, index: number, frame: string): void {
   if (connection.permission && connection.permission.planner !== index) {
     if (connection.permission.reply) {

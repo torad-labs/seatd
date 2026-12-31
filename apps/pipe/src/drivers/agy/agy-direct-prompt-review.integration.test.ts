@@ -1,9 +1,10 @@
 import { expect, test } from "bun:test";
 import type { JsonRecord } from "../../acp/acp-json.types.ts";
 import { wireNames } from "../../stream/operation-keys.policy.ts";
+import { required } from "../../stream/operation-value.policy.ts";
 import { session, uuid } from "../../translators/_desktop-samples.ts";
 import { encodeDesktop } from "../../translators/desktop-wire.policy.ts";
-import { type OwnershipScene, scene } from "./_ownership-scene.adapter.ts";
+import { type OwnershipScene, paste, scene } from "./_ownership-scene.adapter.ts";
 import { hookRunOf } from "./agy-pipe-lines.policy.ts";
 
 async function respond(s: OwnershipScene, request: string, reason: string): Promise<void> {
@@ -123,6 +124,40 @@ test("a prompt callback cannot smuggle context to another invocation or accept a
     routes.close();
     expect(outputs).toEqual([{}]);
     expect(s.writes).toEqual([]);
+  } finally {
+    await s.close();
+  }
+});
+test("a second submission waiting on a writer that never drains closes before the journal", async () => {
+  const s = scene();
+  const first = uuid(1);
+  const second = uuid(2);
+  const send = (id: string): ReturnType<typeof s.bound.read> =>
+    s.bound.read(encodeDesktop({ type: "user", id, session, content: "unpublished" }));
+  try {
+    expect(await send(first)).toBe("transferring");
+    const waiting = send(second);
+    expect(waiting).toBeInstanceOf(Promise);
+    const rows = s.db
+      .query("select phase,correlation from exchange where operation='submit' order by seq")
+      .values();
+    expect(rows.map(([phase]) => phase)).toEqual(["attempt", "transferring", "attempt"]);
+    const alias = required(rows.at(-1)?.[1]);
+    expect(alias).not.toBe(second);
+    expect(alias).not.toBe(rows.at(0)?.[1]);
+    s.wall.finish();
+    await s.bound.close();
+    expect(await waiting).toBe("unavailable");
+    await Promise.resolve();
+    expect(s.writes).toEqual([`${paste("unpublished")}\r`]);
+    expect(
+      s.db.query("select correlation from exchange where operation='submit' and phase='failure'").values(),
+    ).toEqual([[alias]]);
+    expect(
+      s.db
+        .query("select correlation from exchange where json_extract(data,'$.reason')='handoff_closed'")
+        .values(),
+    ).toEqual([[alias]]);
   } finally {
     await s.close();
   }

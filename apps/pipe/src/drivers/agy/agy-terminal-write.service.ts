@@ -117,7 +117,7 @@ function readyForEnter(io: TerminalKeyboard, w: Write, resume: () => void): bool
   if (gap > 0) {
     if (!(w.wake !== undefined)) {
       w.wake = setTimeout(() => {
-        w.wake = undefined;
+        io.spacingElapsed(w);
         if (io.write === w) {
           resume();
         }

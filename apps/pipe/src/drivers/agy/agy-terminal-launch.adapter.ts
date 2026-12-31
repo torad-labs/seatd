@@ -205,8 +205,7 @@ function startTerminal(
         if (connection.isStopped) {
           return;
         }
-        connection.screen?.feed(bytes);
-        connection.redraw();
+        connection.redraw(bytes);
       },
     },
   });

@@ -4,9 +4,10 @@ import { fixture } from "../../adapters/host-files/_native-fixture.ts";
 import { exchangeRecords } from "../../adapters/sqlite/exchange.sqlite.ts";
 import type { Dispatch } from "../../stream/operation.types.ts";
 import { bindOperations } from "../../stream/operation-binding.service.ts";
+import { wireNames } from "../../stream/operation-keys.policy.ts";
 import { session } from "../../translators/_desktop-samples.ts";
 import { desktopOperations } from "../../translators/desktop-operations.service.ts";
-import { type Call, encodeDesktop } from "../../translators/desktop-wire.policy.ts";
+import { type Call, type DesktopInput, encodeDesktop } from "../../translators/desktop-wire.policy.ts";
 import { received } from "./_desktop-stdio.adapter.ts";
 import { InteractiveAgy } from "./agy-interactive.adapter.ts";
 import { hookRunOf } from "./agy-pipe-lines.policy.ts";
@@ -151,4 +152,74 @@ function paste(text: string): string {
   return `\x1b[200~${text}\x1b[201~`;
 }
 
-export { bar, type OwnershipScene, panel, paste, scene };
+const { join, mkdirSync, writeFileSync }: typeof fixture = fixture;
+const KEY_INTERVAL = 400;
+function liveEditor(s: OwnershipScene): { file: string; live(bodies: string[], draft?: string): void } {
+  const root = "owned";
+  const directory = join(s.dir, "brain", root, ".system_generated", "logs");
+  mkdirSync(directory, { recursive: true });
+  const file = join(directory, "transcript_full.jsonl");
+  writeFileSync(file, "");
+  Object.assign(s.adapter.queries, { identity: { conversation: root, model: undefined } });
+  let clock = 0;
+  Object.assign(s.adapter.keyboard, {
+    clock: () => {
+      clock += KEY_INTERVAL;
+      return clock;
+    },
+  });
+  const live = (bodies: string[], draft = ""): void => {
+    let selectedPrompt: string;
+    if (draft) {
+      selectedPrompt = `> ${draft}`;
+    } else {
+      selectedPrompt = ">";
+    }
+    let selectedHint: "Press up to edit queued messages" | "esc to cancel";
+    if (bodies.length > 0) {
+      selectedHint = "Press up to edit queued messages";
+    } else {
+      selectedHint = "esc to cancel";
+    }
+    s.show(
+      [
+        "owner",
+        ...bodies.map((x) => `▸ ${x}`),
+        bar,
+        selectedPrompt,
+        bar,
+        `${selectedHint}    Gemini Helium · low`,
+      ].join("\n"),
+    );
+  };
+
+  return { file, live };
+}
+
+function queue(
+  s: OwnershipScene,
+  live: ReturnType<typeof liveEditor>["live"],
+  inputs: DesktopInput[],
+): unknown[] {
+  const writes: unknown[] = [];
+  const rows: string[] = [];
+  live(rows);
+  for (const record of inputs) {
+    writes.push(s.bound.read(encodeDesktop(record)));
+    live(rows, "A");
+    rows.push("A");
+    live(rows);
+  }
+  return writes;
+}
+
+const row = (content: string, index: number): string =>
+  `${JSON.stringify({
+    type: "USER_INPUT",
+    status: "DONE",
+    source: "USER_EXPLICIT",
+    content: `<USER_REQUEST>\n${content}\n</USER_REQUEST>`,
+    [wireNames.stepIndex]: index,
+  })}\n`;
+
+export { bar, liveEditor, type OwnershipScene, panel, paste, queue, row, scene };
