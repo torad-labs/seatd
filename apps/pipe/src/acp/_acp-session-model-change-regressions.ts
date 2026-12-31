@@ -10,7 +10,34 @@ import type { Regression } from "./_acp-session-model-regressions.ts";
 
 const TO_ARGON: ModelOp = { kind: "set_model", isOffered: true, pick: 1 };
 
+// Seed -1752928226. The first change is queued behind the second message
+// during startup. The next change arrives once the first message is running.
+const OPENING_CHANGES: readonly ModelOp[] = [
+  SLOW_OPEN,
+  { kind: "user", priority: "later" },
+  { kind: "user", priority: "later" },
+  { kind: "effort", level: "high", ultracode: undefined },
+  DELIVER,
+  { kind: "effort", level: "max", ultracode: undefined },
+];
+const CANCEL_LATER: ModelOp = { kind: "cancel_message", pick: 536_140_401 };
+
 const CHANGE_REGRESSIONS: readonly Regression[] = [
+  {
+    name: "effort changes during a slow open keep their order when the earlier message is cancelled",
+    ops: [...OPENING_CHANGES, CANCEL_LATER],
+    flags: DEFAULT_FLAGS,
+  },
+  {
+    name: "a second copy of the later effort cannot pass the earlier queued change",
+    ops: [...OPENING_CHANGES, { kind: "control_again", pick: 1 }, CANCEL_LATER],
+    flags: DEFAULT_FLAGS,
+  },
+  {
+    name: "a settings read after both effort changes agrees with the running agent",
+    ops: [...OPENING_CHANGES, { kind: "get_settings" }, CANCEL_LATER],
+    flags: DEFAULT_FLAGS,
+  },
   {
     name: "a message sent after a switch, while agy reopens under an effort change, reaches agy after the switch",
     ops: [
