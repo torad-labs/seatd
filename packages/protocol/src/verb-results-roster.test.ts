@@ -2,6 +2,10 @@ import { describe, expect, test } from "bun:test";
 import { accepts, refusal, requiredFieldViolations } from "./_verb-result-rows.ts";
 import { activityOfRow, namesHeldBy, readListResult } from "./verb-results-roster.ts";
 
+const LAST_OUTPUT_AT_MS = 12_000;
+const ACTIVE_SILENCE_MS = 4500;
+const OPEN_SILENCE_MS = 9000;
+
 /*
  * What a client reads of a `list` reply: the legacy's fields, and the ones the port appended after them, which a
  * reply from an older daemon lacks.
@@ -62,6 +66,18 @@ describe("list", () => {
     expect(
       requiredFieldViolations((row) => readListResult({ seats: [row] }), { seat: "worker", pid: 1 }),
     ).toEqual([]);
+    const telemetry = readListResult({
+      seats: [
+        { seat: "a", pid: 1, lastOutputAt: LAST_OUTPUT_AT_MS, silenceMs: ACTIVE_SILENCE_MS },
+        { seat: "b", pid: 2, silenceMs: OPEN_SILENCE_MS },
+      ],
+    });
+    expect(telemetry.ok && telemetry.value.seats[0]).toMatchObject({
+      lastOutputAt: LAST_OUTPUT_AT_MS,
+      silenceMs: ACTIVE_SILENCE_MS,
+    });
+    expect(telemetry.ok && telemetry.value.seats[1]?.lastOutputAt).toBeUndefined();
+    expect(telemetry.ok && telemetry.value.seats[1]?.silenceMs).toBe(OPEN_SILENCE_MS);
   });
 });
 

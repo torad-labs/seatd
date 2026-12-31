@@ -84,8 +84,28 @@ function deliverHashChange(ctx: ConnectionContext, stream: SeatStream, seat: Sea
   return paintViewport(ctx, { stream, seat, isForced: false });
 }
 
+function shouldSendExitFrame(stream: SeatStream): boolean {
+  const wanted = stream.wantedEvents;
+  return wanted === undefined || wanted.has("exit") || wanted.has("exited") || wanted.has("dead");
+}
+
+function deliverActivity(
+  ctx: ConnectionContext,
+  stream: SeatStream,
+  event: Extract<SeatEvent, { readonly kind: "activity" }>,
+): DeliveryOutcome {
+  const frame = buildEventFrame("activity", stream.label);
+  let payload: JsonObject = frame;
+  if (stream.wantedEvents !== undefined) {
+    payload = { ...frame, activity: event.activity };
+  }
+  return enqueueCounted(ctx, { stream, payload });
+}
+
 function deliverExit(ctx: ConnectionContext, stream: SeatStream, exit: SeatExitNotice): "queued" {
-  enqueueUncounted(ctx, { stream, payload: exitFrameFor(stream.flavor, stream.label, exit) });
+  if (shouldSendExitFrame(stream)) {
+    enqueueUncounted(ctx, { stream, payload: exitFrameFor(stream.flavor, stream.label, exit) });
+  }
   teardownStream(ctx, stream);
   return "queued";
 }
@@ -161,7 +181,7 @@ export function deliverToStream(ctx: ConnectionContext, delivery: StreamDelivery
     case "output":
       return deliverOutput(ctx, stream, event.bytes);
     case "activity":
-      return enqueueCounted(ctx, { stream, payload: buildEventFrame("activity", stream.label) });
+      return deliverActivity(ctx, stream, event);
     case "screenHashChange":
       return deliverHashChange(ctx, stream, event.seat);
     case "exit":

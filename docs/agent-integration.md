@@ -234,7 +234,7 @@ A direct submit never creates a queued copy after a lost reply.
 | Area | Methods |
 |---|---|
 | Connection | `hello` (`protocolVersion`, `capabilities`, `writeEncodings`), `hasCapability(name)`, `isOpen`, `failure`, `close()` |
-| Events | `subscribe(seat, { isExitDetailed? })`, `attach(request)`, then `for await (const e of client.events())`; `pauseReads()` / `resumeReads()` for back-pressure |
+| Events | `subscribe(seat, { isExitDetailed?, events?, silentForMs? })`, `attach(request)`, then `for await (const e of client.events())`; `pauseReads()` / `resumeReads()` for back-pressure |
 | Launch | `spawn`, `declare`, `undeclare`, `start`, `stop(seat)`, `kill(seat, episodeLabel?)`, `resume(seat, sessionId?)`, `restart(seat, sessionId?)`, `recover()`, `quiesce()`, `bypassOnFirstLaunch(session)` |
 | Terminal | `write({ seat, bytes, encoding? })`, `submit({ seat, text, queueKey? })`, `submitDraft({ seat, draft? })`, `readScreen(seat, sinceHash?)`, `resize`, `signal(seat, sig)` |
 | Inspection | `list()`, `alive(seat)`, `status(seat)`, `whoami()`, `seatUsage(seats?)`, `activityHistory(request?)`, `sessionInspect`, `sessionBind`, `sessionClear` |
@@ -345,6 +345,10 @@ There are no request ids: **replies come back in request order**. Events may be 
 ```json
 {"type":"event","event":"output","seat":"worker-1"}
 ```
+
+With `subscribe-filter`, a single-seat `subscribe` can include `"events":["exited","idle"]`. The reply echoes
+`events`; the stream carries `exit` and `activity` with `"activity":"idle"`, without output or screen-hash
+notifications. See [event names and quiet timers](cli-reference.md#subscribe).
 
 Ignore event names you don't know. Plain `subscribe` events carry no payload. With `exitDetail: true` (capability
 `exit-detail`), an exit can include `end`, `pid` and `labels`, and a retained exit can follow the acknowledgement. An

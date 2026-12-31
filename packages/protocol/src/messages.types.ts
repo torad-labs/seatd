@@ -133,6 +133,7 @@ export interface HelloMessage {
 export interface SubscribeAck {
   readonly isSubscribed: true;
   readonly seat: string;
+  readonly events?: readonly string[];
 }
 
 /** The grid a viewport attach is looking through (`server/Dispatch.kt:1544-1549`). */

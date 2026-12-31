@@ -21,4 +21,9 @@ export interface SubscribeOptions {
    */
   readonly silentForMs?: number;
   readonly shouldWatchActivity?: boolean;
+  /**
+   * Behind `subscribe-filter`: narrows the single-seat stream at the daemon socket boundary to these event kinds
+   * (omitting high-rate `"output"` frames when not listed). Refused `BACKEND_DENIED` by a daemon without it.
+   */
+  readonly events?: readonly string[];
 }

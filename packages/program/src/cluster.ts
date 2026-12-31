@@ -1,8 +1,15 @@
 import { assemble, type Definition, type Unit } from "./authoring.ts";
 import type { Binding, Port } from "./bindings.ts";
-import { identity } from "./declarations.policy.ts";
+import { applyDefaultSandbox, identity } from "./declarations.policy.ts";
 import { compareKey } from "./field-schema.policy.ts";
-import type { Capability, ClusterBudget, ClusterSpec, ClusterWire, Source } from "./program-data.types.ts";
+import type {
+  Capability,
+  ClusterBudget,
+  ClusterSpec,
+  ClusterWire,
+  SandboxConfig,
+  Source,
+} from "./program-data.types.ts";
 
 /** Compute reverse-dependency drain order (dependents drain before their dependencies). */
 function computeDrainOrder(caps: readonly Capability[]): string[] {
@@ -41,6 +48,7 @@ interface ClusterOptions {
   readonly caps: readonly Capability[];
   readonly wires?: readonly ClusterWire[];
   readonly budget: ClusterBudget;
+  readonly sandbox?: SandboxConfig;
 }
 
 function ownedSpec(spec: ClusterSpec, source: Source): ClusterSpec {
@@ -63,8 +71,9 @@ function group(
   readonly caps: readonly Capability[];
 } {
   const clusterName = identity("cluster", name);
+  const resolvedCaps = applyDefaultSandbox(options.caps, options.sandbox);
   const capsById = new Map<string, Capability>();
-  for (const entry of options.caps) {
+  for (const entry of resolvedCaps) {
     const id = identity("cluster", entry.id);
     if (capsById.has(id)) {
       throw new Error(`Duplicate cluster capability: ${id}`);
@@ -86,6 +95,7 @@ function group(
 }
 
 interface ProgramCluster extends Omit<Definition, "name" | "caps" | "limit" | "timeoutMs"> {
+  readonly sandbox?: SandboxConfig;
   readonly seats: Readonly<Record<string, Binding | Capability>>;
   readonly clients?: Readonly<Record<string, Binding | Capability>>;
   readonly streams?: Readonly<Record<string, Capability>>;
@@ -104,7 +114,7 @@ function cluster(name: string, options: ClusterOptions | ProgramCluster): Unit |
   if ("caps" in options) {
     return group(name, options);
   }
-  const { seats, clients = {}, streams = {}, budget, wires = [], ...rest } = options;
+  const { seats, clients = {}, streams = {}, budget, wires = [], sandbox, ...rest } = options;
   const owned = Object.values(seats);
   const borrowed = Object.values(clients);
   if (owned.some(isService) || !borrowed.every(isService)) {
@@ -127,13 +137,14 @@ function cluster(name: string, options: ClusterOptions | ProgramCluster): Unit |
     }
     return { from: output.owner, to: input.owner, port: output.name };
   });
-  const caps = (source.caps ?? []).map((member) => {
+  const wiredCaps = (source.caps ?? []).map((member) => {
     const upstream = connections.filter((wire) => wire.to === member.id).map((wire) => wire.from);
     if (upstream.length === 0) {
       return member;
     }
     return { ...member, dependsOn: [...new Set([...(member.dependsOn ?? []), ...upstream])] };
   });
+  const caps = applyDefaultSandbox(wiredCaps, sandbox);
   const { spec: base } = group(name, {
     caps,
     wires: connections,
@@ -143,5 +154,6 @@ function cluster(name: string, options: ClusterOptions | ProgramCluster): Unit |
   return { ...source, caps, spec, clusters: [...(source.clusters ?? []), spec] };
 }
 
+export type { SandboxConfig } from "./program-data.types.ts";
 export type { ClusterOptions };
 export { cluster, computeDrainOrder };

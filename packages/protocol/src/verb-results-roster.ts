@@ -43,6 +43,8 @@ function readSeatRow(row: JsonValue): ParseResult<SeatRow> {
   if (!classification.ok) {
     return classification;
   }
+  const lastOutputAt = numberOrUndefined(shape.value, "lastOutputAt");
+  const silenceMs = numberOrUndefined(shape.value, "silenceMs");
   return ok({
     isolation: readIsolation(shape.value.isolation),
     launch: readSeatLaunchSection(shape.value),
@@ -63,6 +65,8 @@ function readSeatRow(row: JsonValue): ParseResult<SeatRow> {
     hostSession: stringOrUndefined(shape.value, "hostSession"),
     requester: stringOrUndefined(shape.value, "requester"),
     id: stringOrUndefined(shape.value, "id"),
+    ...(lastOutputAt !== undefined && { lastOutputAt }),
+    ...(silenceMs !== undefined && { silenceMs }),
     ...classification.value,
     ...readChangedScope(shape.value),
   });
@@ -131,6 +135,16 @@ export interface SeatRow extends SeatClassificationResult, ScopedSeat {
    * Appended after `requester`; undefined for a seat before its episode opens and from an older daemon.
    */
   readonly id?: string | undefined;
+  /**
+   * Epoch milliseconds when this active seat last produced output; undefined when no output has been observed, after
+   * exit, or from an older daemon.
+   */
+  readonly lastOutputAt?: number | undefined;
+  /**
+   * Elapsed milliseconds since this active seat last produced output (or opened); undefined after exit or from an
+   * older daemon.
+   */
+  readonly silenceMs?: number | undefined;
 }
 
 /**

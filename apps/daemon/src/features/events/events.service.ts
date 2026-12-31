@@ -299,7 +299,8 @@ export function createEventService(deps: EventServiceDeps): EventService {
     logger: deps.logger,
     channels: new Map(),
     scoped: createScopedEventHub({
-      wake: (seat: SeatName): void => wakeActivity(state.channels.get(seat), seat, { logger: state.logger }),
+      wake: (seat: SeatName, activity: ScopedEventActivity): void =>
+        wakeActivity(state.channels.get(seat), seat, { activity, logger: state.logger }),
       maxOutputObservers: deps.limits.maxObserversPerSeat,
       maxOutputFreeObservers: deps.limits.maxOutputFreeScopedObservers,
       logger: deps.logger,

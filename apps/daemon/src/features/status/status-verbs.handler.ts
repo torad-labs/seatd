@@ -78,6 +78,7 @@ function activitySectionOf(activity: NonNullable<StatusResult["activity"]>): Jso
     source: activity.source,
     observedAt: activity.observedAt,
     lastOutputAt: activity.lastOutputAt ?? null,
+    ...(activity.silenceMs !== undefined && { silenceMs: activity.silenceMs }),
     evidence: {
       state: activity.evidence.state,
       reason: activity.evidence.reason,
@@ -137,7 +138,13 @@ function statusObjectOf(status: StatusResult): JsonObject {
   if (status.activity === undefined) {
     return { ...result, ...tail };
   }
-  return { ...result, activity: activitySectionOf(status.activity), ...tail };
+  return {
+    ...result,
+    activity: activitySectionOf(status.activity),
+    ...(!process.hasExited && status.lastOutputAt !== undefined && { lastOutputAt: status.lastOutputAt }),
+    ...(!process.hasExited && status.silenceMs !== undefined && { silenceMs: status.silenceMs }),
+    ...tail,
+  };
 }
 
 async function runStatus(context: StatusContext, args: SeatArguments): Promise<VerbReply> {

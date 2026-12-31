@@ -149,6 +149,7 @@ const HELLO: readonly string[] = [
   "seat-activity-wait",
   "delivery-state-wait",
   "memory-wait",
+  "subscribe-filter",
 ];
 
 const CALLERS = { everyone: "anyone", hostOnly: "host" };

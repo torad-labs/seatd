@@ -1,11 +1,21 @@
 import { describe, expect, test } from "bun:test";
+import { createManualClock } from "@seatd/host/manual-clock.memory";
 import { seatNamed } from "#kernel/_seat-names.ts";
+import type { SeatName } from "#kernel/seat-name.ts";
 import { createHarness, declarationFor, LIVE_PROCESS, statusFailure, statusValue } from "./_status-world.ts";
+import { createStatusActivityMemory } from "./status-activity.memory.ts";
 
 const builder = seatNamed("builder-a");
 const other = seatNamed("builder-b");
 const EPISODE_STARTED_AT = 1_760_700_000_000;
 const SCREEN_HASH = 0x9f_2c;
+const CLOCK_START_MS = 5000;
+const SCREEN_OPENED_AT_MS = 1000;
+const LAST_OUTPUT_AT_MS = 2000;
+const INITIAL_SILENCE_MS = 3000;
+const CACHE_STEP_MS = 400;
+const STEPPED_SILENCE_MS = 3400;
+const TEST_PID = 100;
 
 test("status follows the process lifetime, not the stored declaration or episode", async () => {
   const harness = createHarness();
@@ -101,9 +111,27 @@ describe("status for an existing seat", () => {
 
 describe("status service: the pressure on the run", () => {
   test("the pressure on the seat's run is answered as the seats service read it, and none where it read none", async () => {
-    const harness = createHarness();
-    harness.processMemory.set(builder, { ...LIVE_PROCESS, pid: 100 });
-    expect(statusValue(await harness.service.status(builder)).pressure).toBeUndefined();
+    const clock = createManualClock(CLOCK_START_MS);
+    const activity = createStatusActivityMemory(clock);
+    const screenActivity = new Map<
+      SeatName,
+      { readonly openedAt: number; readonly lastOutputAt: number | undefined }
+    >([[builder, { openedAt: SCREEN_OPENED_AT_MS, lastOutputAt: LAST_OUTPUT_AT_MS }]]);
+    const harness = createHarness({ activity, clock });
+    harness.screenMemory.activityOf = (
+      seat: SeatName,
+    ): { readonly openedAt: number; readonly lastOutputAt: number | undefined } | undefined =>
+      screenActivity.get(seat);
+    harness.processMemory.set(builder, { ...LIVE_PROCESS, pid: TEST_PID });
+    const initial = statusValue(await harness.service.status(builder));
+    expect(initial.pressure).toBeUndefined();
+    expect(initial.lastOutputAt).toBe(LAST_OUTPUT_AT_MS);
+    expect(initial.silenceMs).toBe(INITIAL_SILENCE_MS);
+
+    clock.advance(CACHE_STEP_MS);
+    const [listed] = await harness.service.listedActivitiesOf([builder]);
+    expect(listed).toMatchObject({ lastOutputAt: LAST_OUTPUT_AT_MS, silenceMs: STEPPED_SILENCE_MS });
+
     const pressure = {
       inputBlocked: "holderBacklogged" as const,
       inputRefused: new Map([["holderBacklogged" as const, 2]]),
@@ -111,5 +139,10 @@ describe("status service: the pressure on the run", () => {
     };
     harness.processMemory.setPressure(builder, pressure);
     expect(statusValue(await harness.service.status(builder)).pressure).toEqual(pressure);
+
+    harness.processMemory.set(builder, { pid: TEST_PID, hasExited: true, exitCode: 0, signal: undefined });
+    const exitedStatus = statusValue(await harness.service.status(builder));
+    expect(exitedStatus.lastOutputAt).toBeUndefined();
+    expect(exitedStatus.silenceMs).toBeUndefined();
   });
 });

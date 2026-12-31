@@ -8,15 +8,8 @@ import type {
 } from "./capability-data.types.ts";
 import { type Fields, isToken } from "./expr.policy.ts";
 import { byKey, compareKey, type Shape } from "./field-schema.policy.ts";
-import type { CheckObjective } from "./program-data.types.ts";
+import type { AgentSandbox, CheckObjective } from "./program-data.types.ts";
 import { isRecord, text } from "./schema.policy.ts";
-
-interface AgentSandbox {
-  readonly profile?: string;
-  readonly deniedPaths?: readonly string[];
-  readonly readOnlyRoots?: readonly string[];
-  readonly readOnlyPaths?: readonly string[];
-}
 
 const DEFAULT_SANDBOX_PROFILE = "agent-sandbox";
 
@@ -185,7 +178,7 @@ function checkPrompts(objective: CheckObjective): void {
   }
 }
 
-export type { AgentSandbox };
+export type { AgentSandbox, SandboxConfig } from "./program-data.types.ts";
 export {
   AGENT_TURN_NATIVE_ACTIONS,
   BUILTIN_PIPE_AGENT_CATALOGS,

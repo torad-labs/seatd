@@ -9,6 +9,8 @@ import { statusBlock } from "./status-view.policy.ts";
 const NARROW_CELLS = 40;
 const LAST_TEXT_ROWS = 3;
 const OBSERVED_AT = 3000;
+const LAST_OUTPUT_EPOCH_MS = 1_760_700_000_000;
+const ACTIVE_SILENCE_MS = 45_000;
 const LONG_LINE: string = "x".repeat(NARROW_CELLS * 2);
 
 const status: StatusResult = {
@@ -137,15 +139,29 @@ describe("what a person reads of a status", () => {
       "declaration  none  [none]",
     );
   });
+});
 
-  test("a process that ended says how", () => {
-    const exited = { pid: 7, hasExited: true, exitCode: 3, signal: undefined };
-    expect(rowsOf({ ...status, process: exited })).toContain("process      pid 7, exited 3  [process]");
-    const signalled = { pid: 7, hasExited: true, exitCode: undefined, signal: "SIGKILL" };
-    expect(rowsOf({ ...status, process: signalled })).toContain(
-      "process      pid 7, ended by SIGKILL  [process]",
-    );
-  });
+test("a process that ended says how", () => {
+  const exited = { pid: 7, hasExited: true, exitCode: 3, signal: undefined };
+  const exitedActivity = { ...evidenced, state: "dead" as const, lastOutputAt: LAST_OUTPUT_EPOCH_MS };
+  expect(rowsOf({ ...status, process: exited, activity: exitedActivity })).toContain(
+    "process      pid 7, exited 3  [process]",
+  );
+  expect(
+    rowsOf({ ...status, process: exited, activity: exitedActivity }).some((r) => r.startsWith("output")),
+  ).toBe(false);
+  const activeActivity = {
+    ...evidenced,
+    lastOutputAt: LAST_OUTPUT_EPOCH_MS,
+    silenceMs: ACTIVE_SILENCE_MS,
+  };
+  expect(rowsOf({ ...status, activity: activeActivity })).toContain(
+    "output       silent 45s, last 2025-10-17T11:20:00.000Z",
+  );
+  const signalled = { pid: 7, hasExited: true, exitCode: undefined, signal: "SIGKILL" };
+  expect(rowsOf({ ...status, process: signalled })).toContain(
+    "process      pid 7, ended by SIGKILL  [process]",
+  );
 });
 
 describe("what a person reads of a status from a daemon newer than this build", () => {

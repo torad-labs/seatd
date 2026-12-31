@@ -32,7 +32,20 @@ function checkOnExit(
     if (effect?.caller) {
       throw new Error(`${options.when}: a caller action cannot be cleanup`);
     }
+    if (cleanup.reads !== undefined) {
+      requireBoundedRecord(cleanup.reads);
+    }
+    if (cleanup.lateReads !== undefined) {
+      requireBoundedRecord(cleanup.lateReads);
+    }
     checkBindingMap(cleanup.reads, cleanup.payload, {
+      state,
+      when: options.when,
+      label: "cleanup",
+      shape: effect?.input,
+      schemas: options.spec.schemas,
+    });
+    checkBindingMap(cleanup.lateReads, undefined, {
       state,
       when: options.when,
       label: "cleanup",

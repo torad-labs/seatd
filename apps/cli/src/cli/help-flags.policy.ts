@@ -74,7 +74,7 @@ const FLAG_DESCRIPTIONS: Readonly<Record<string, string>> = {
   "--until": "states to wait for, comma-separated: idle, waiting, working, dead, silent (needs --silent-for)",
   "--silent-for": "call the seat silent once it has printed nothing this long, such as 10m (at least 1s)",
   "--events":
-    "only these event kinds, comma-separated: spawned, activity, exit, output (diverged is always sent)",
+    "only these event kinds, comma-separated (for a seat: output, screen-hash-change, exit, exited, activity, idle, waiting, working, dead, silent, resumed; for --group or --all: spawned, activity, exit, output)",
   "--requester": "only seats this principal launched, as list shows it: host, a role, or seat:<name>",
   "--assessed":
     "activity events also carry assessedActivity, what the daemon assessed (unknown included), and one is sent when it changes",

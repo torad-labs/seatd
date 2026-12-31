@@ -76,7 +76,12 @@ import {
 import { parseNothing, parseSeatOnly } from "./verbs-seat-or-nothing.ts";
 import { ATTACH_TOKEN_MINT, IDENTIFY_VERB } from "./verbs-session.ts";
 import { parseSpawn } from "./verbs-spawn-labels.ts";
-import { parseAttach, parseSubscribe } from "./verbs-streams.ts";
+import {
+  parseAttach,
+  parseSubscribe,
+  SUBSCRIBE_FILTER_CAPABILITY,
+  SUBSCRIBE_FILTER_CAPABILITY_PLACE,
+} from "./verbs-streams.ts";
 
 /** The table's capabilities, each once: those the verbs are behind that none adds, then the added ones. */
 function inHelloOrder(): readonly string[] {
@@ -170,6 +175,7 @@ export const VERB_TABLE: VerbTable = {
     addedCapabilities: [
       { capability: ACTIVITY_WAIT_CAPABILITY, place: 61 },
       { capability: SILENT_FOR_CAPABILITY, place: SILENT_FOR_CAPABILITY_PLACE },
+      { capability: SUBSCRIBE_FILTER_CAPABILITY, place: SUBSCRIBE_FILTER_CAPABILITY_PLACE },
     ],
     parseArguments: parseSubscribe,
     readResult: readSubscribeAck,

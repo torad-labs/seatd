@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { JsonObject } from "@seatd/protocol/json-value.types";
-import { connectTo, startFakeDaemon, withHello } from "./_fake-daemon.ts";
+import { SUBSCRIBE_FILTER_CAPABILITY } from "@seatd/protocol/verbs-streams";
+import { connectTo, helloWith, startFakeDaemon, startRecordingDaemon, withHello } from "./_fake-daemon.ts";
 
 /** The event stream a subscribe or an attach opens, against a daemon that speaks protocol 1 by hand. */
 
@@ -70,6 +71,45 @@ describe("a subscriber's events", () => {
 
     daemon.stop();
   });
+});
+
+test("subscribe with events refuses older daemons and forwards the filter when subscribe-filter is advertised", async () => {
+  const older = startRecordingDaemon([{ ok: true, result: { subscribed: true, seat: "builder-a" } }]);
+  const legacyClient = await connectTo(older.daemon);
+  try {
+    const denied = await legacyClient.subscribe("builder-a", { events: ["exited", "idle"] });
+    expect(denied).toEqual({
+      ok: false,
+      error: {
+        kind: "refused",
+        error: "BACKEND_DENIED",
+        reason: `daemon does not offer ${SUBSCRIBE_FILTER_CAPABILITY}`,
+      },
+    });
+    expect(older.seen).toEqual([]);
+  } finally {
+    legacyClient.close();
+    older.daemon.stop();
+  }
+
+  const capable = startRecordingDaemon(
+    [{ ok: true, result: { subscribed: true, seat: "builder-a", events: ["exited", "idle"] } }],
+    helloWith("attach-event-diverged", "attach-stream", SUBSCRIBE_FILTER_CAPABILITY),
+  );
+  const filteredClient = await connectTo(capable.daemon);
+  try {
+    const accepted = await filteredClient.subscribe("builder-a", { events: ["exited", "idle"] });
+    expect(accepted).toEqual({
+      ok: true,
+      value: { isSubscribed: true, seat: "builder-a", events: ["exited", "idle"] },
+    });
+    expect(capable.seen).toEqual([
+      { verb: "subscribe", args: { seat: "builder-a", events: ["exited", "idle"] } },
+    ]);
+  } finally {
+    filteredClient.close();
+    capable.daemon.stop();
+  }
 });
 
 describe("an attach observer", () => {

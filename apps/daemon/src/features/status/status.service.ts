@@ -105,7 +105,7 @@ async function readSeatStatus(
   if (proc === undefined) {
     return err({ kind: "unknownSeat", seat });
   }
-  const { activity } = asNow(reading, proc);
+  const { activity } = asNow(reading, proc, { deps, seat });
   let transcriptText: string | undefined;
   if (assistant?.execution === executionOf(proc)) {
     transcriptText = assistant.text;
@@ -115,6 +115,8 @@ async function readSeatStatus(
   const screenResult = readScreen(deps.screen, seat);
   return ok({
     ...(activity !== undefined && { activity }),
+    ...(!proc.hasExited && activity?.lastOutputAt !== undefined && { lastOutputAt: activity.lastOutputAt }),
+    ...(!proc.hasExited && activity?.silenceMs !== undefined && { silenceMs: activity.silenceMs }),
     seat,
     work: proc.work,
     launch: proc.launch,

@@ -11,6 +11,7 @@ import {
   unwrap,
 } from "./lower-expression.adapter.ts";
 import {
+  cleanupOptionsSuffix,
   type IntentCall,
   lowerDelayCall,
   lowerMenuCall,
@@ -61,16 +62,17 @@ function declared(env: Environment, kind: string, node: ts.Expression): void {
 }
 
 function cleanup(entry: ts.Expression, env: Environment): string {
-  if (!ts.isCallExpression(entry) || entry.arguments.length !== 1) {
+  if (!ts.isCallExpression(entry) || entry.arguments.length === 0 || entry.arguments.length > 2) {
     return fail(entry);
   }
   const action = reference(entry.expression);
-  if (!action.includes(".actions.")) {
+  if (!isDeclaredRequestCall(entry, action, env)) {
     return fail(entry);
   }
   declared(env, "requests", entry.expression);
   const body = payload(entry.arguments[0], env, `${action}.input`);
-  return `{action:${action}.key,cap:${action}.owner,payload:${body}}`;
+  const extra = cleanupOptionsSuffix(entry.arguments[1], env);
+  return `{action:${action}.key,...(${action}.owner!==undefined && {cap:${action}.owner}),payload:${body}${extra}}`;
 }
 
 function replyExpression(raw: ts.Expression, env: Environment): string | undefined {

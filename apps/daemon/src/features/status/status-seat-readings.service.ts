@@ -1,3 +1,4 @@
+import type { Clock } from "#kernel/clock.port.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import type { ReadingCache } from "./reading-cache.service.ts";
 import type {
@@ -10,6 +11,7 @@ import { activityOf, reportedStateOf } from "./status-activity.policy.ts";
 import type { StatusActivityPort } from "./status-activity.port.ts";
 import type { StatusProcessPort } from "./status-process.port.ts";
 import type { StatusReading, StatusReadingsPort } from "./status-readings.port.ts";
+import type { StatusScreenPort } from "./status-screen.port.ts";
 import type { StatusTranscriptPort } from "./status-transcript.port.ts";
 
 /*
@@ -21,6 +23,8 @@ import type { StatusTranscriptPort } from "./status-transcript.port.ts";
 interface ReadingDeps {
   readonly process: StatusProcessPort;
   readonly transcript: StatusTranscriptPort;
+  readonly screen: StatusScreenPort;
+  readonly clock: Clock;
   readonly activity?: StatusActivityPort | undefined;
   readonly readings?: StatusReadingsPort | undefined;
 }
@@ -96,12 +100,49 @@ interface AssistantReading {
   readonly text: string | undefined;
 }
 
+function freshActivityOf(
+  deps: ReadingDeps,
+  options: {
+    readonly seat: SeatName;
+    readonly activity: StatusActivity | undefined;
+    readonly after: StatusProcessSnapshot;
+  },
+): StatusActivity | undefined {
+  const { seat, activity, after } = options;
+  if (activity === undefined) {
+    return undefined;
+  }
+  if (after.hasExited) {
+    const { silenceMs: _silenceMs, silentSince: _silentSince, ...exited } = activity;
+    return exited;
+  }
+  const screenActivity = deps.screen.activityOf?.(seat);
+  const lastOutputAt = screenActivity?.lastOutputAt ?? activity.lastOutputAt;
+  const silentSince =
+    lastOutputAt ?? screenActivity?.openedAt ?? activity.silentSince ?? after.launch?.startedAt;
+  if (silentSince === undefined) {
+    return activity;
+  }
+  const now = deps.clock.now();
+  return {
+    ...activity,
+    lastOutputAt,
+    silenceMs: Math.max(0, now - silentSince),
+    silentSince,
+  };
+}
+
 /** The reading as it stands for the seat's process now: none of an execution that has since changed. */
-function asNow(reading: ActivityReading | undefined, after: StatusProcessSnapshot): ActivityReading {
+function asNow(
+  reading: ActivityReading | undefined,
+  after: StatusProcessSnapshot,
+  fresh: { readonly deps: ReadingDeps; readonly seat: SeatName },
+): ActivityReading {
   if (reading === undefined || versionOf(reading.process) !== versionOf(after)) {
     return { process: after, activity: undefined, hasChangedScope: false };
   }
-  return { ...reading, process: after };
+  const activity = freshActivityOf(fresh.deps, { seat: fresh.seat, activity: reading.activity, after });
+  return { ...reading, process: after, activity };
 }
 
 /**
@@ -132,7 +173,7 @@ async function readActivity(
   if (after === undefined) {
     return undefined;
   }
-  return asNow(reading, after);
+  return asNow(reading, after, { deps, seat });
 }
 
 /** The state status reports for the activity of a reading: unknown when it has none. */
@@ -144,10 +185,16 @@ function reportedOf(reading: ActivityReading | undefined): StatusActivityState {
 }
 
 function listedOf(reading: ActivityReading | undefined): ListedActivity {
+  let active: StatusActivity | undefined;
+  if (reading !== undefined && !reading.process.hasExited) {
+    active = reading.activity;
+  }
   return {
     reported: reportedOf(reading),
     assessed: reading?.activity?.state,
     hasChangedScope: reading?.hasChangedScope === true,
+    ...(active?.lastOutputAt !== undefined && { lastOutputAt: active.lastOutputAt }),
+    ...(active?.silenceMs !== undefined && { silenceMs: active.silenceMs }),
   };
 }
 
@@ -174,7 +221,7 @@ async function readListActivity(
       return listedOf(undefined);
     }
     const latest = kept.activity.newest(seat, versionOf(after))?.value ?? waited[index];
-    return listedOf(asNow(latest, after));
+    return listedOf(asNow(latest, after, { deps, seat }));
   });
 }
 

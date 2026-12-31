@@ -95,6 +95,42 @@ function released(cut: Held): Held {
   };
 }
 
+function buildFinalizerRecord(
+  cleanup: CleanupIntent,
+  context: {
+    readonly id: string;
+    readonly seq: number;
+    readonly scopeId: string | undefined;
+    readonly activeScope: KeyedScopeState | undefined;
+    readonly values: Fields;
+    readonly eventPayload: Fields;
+  },
+): FinalizerRecord {
+  const args: Record<string, Fields[string]> = {};
+  for (const [target, source] of Object.entries(cleanup.reads ?? {})) {
+    const value = context.values[source];
+    if (value !== undefined) {
+      args[target] = value;
+    }
+  }
+  for (const [target, expression] of Object.entries(cleanup.payload ?? {})) {
+    args[target] = evalExpr(expression, { state: context.values, event: context.eventPayload });
+  }
+  const hasLateReads = cleanup.lateReads !== undefined && Object.keys(cleanup.lateReads).length > 0;
+  return {
+    id: context.id,
+    seq: context.seq,
+    action: cleanup.action,
+    ...(cleanup.cap !== undefined && { cap: cleanup.cap }),
+    ...(context.scopeId !== undefined && { scopeId: context.scopeId }),
+    ...(context.activeScope?.activeKey !== undefined && { scopeKey: context.activeScope.activeKey }),
+    epoch: context.activeScope?.epoch ?? 1,
+    ...(Object.keys(args).length > 0 && { arguments: args }),
+    ...(hasLateReads && { lateReads: { ...cleanup.lateReads } }),
+    status: "armed",
+  };
+}
+
 function pushFinalizers(
   cut: Cut,
   cleanups: readonly CleanupIntent[] | undefined,
@@ -110,29 +146,16 @@ function pushFinalizers(
   }
   const { id: scopeId, state: activeScope } = activeScopeOf(cut);
   const prior = cut.finalizers ?? [];
-  const added: FinalizerRecord[] = cleanups.map((cleanup, index) => {
-    const args: Record<string, Fields[string]> = {};
-    for (const [target, source] of Object.entries(cleanup.reads ?? {})) {
-      const value = options.values[source];
-      if (value !== undefined) {
-        args[target] = value;
-      }
-    }
-    for (const [target, expression] of Object.entries(cleanup.payload ?? {})) {
-      args[target] = evalExpr(expression, { state: options.values, event: options.eventPayload });
-    }
-    return {
+  const added = cleanups.map((cleanup, index) =>
+    buildFinalizerRecord(cleanup, {
       id: `fin:${options.run}:${options.seq}:${prior.length + index}:${cleanup.action}`,
       seq: options.seq,
-      action: cleanup.action,
-      ...(cleanup.cap !== undefined && { cap: cleanup.cap }),
-      ...(scopeId !== undefined && { scopeId }),
-      ...(activeScope?.activeKey !== undefined && { scopeKey: activeScope.activeKey }),
-      epoch: activeScope?.epoch ?? 1,
-      ...(Object.keys(args).length > 0 && { arguments: args }),
-      status: "armed" as const,
-    };
-  });
+      scopeId,
+      activeScope,
+      values: options.values,
+      eventPayload: options.eventPayload,
+    }),
+  );
   return { ...cut, finalizers: [...prior, ...added] };
 }
 

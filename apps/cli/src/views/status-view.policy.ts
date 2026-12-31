@@ -12,6 +12,7 @@ import type { Look } from "../style/look.policy.ts";
 import { toned } from "../style/paint.policy.ts";
 import type { Block, Line, Piece } from "../style/rich-line.types.ts";
 import { stateWord } from "../style/state-tone.policy.ts";
+import { spanText } from "./age-text.policy.ts";
 import { launchFields } from "./launch-view.policy.ts";
 import { classificationFields } from "./seat-facts-view.policy.ts";
 
@@ -147,11 +148,34 @@ function activityFields(activity: StatusActivity): Field[] {
   return fields;
 }
 
+function outputField(result: StatusResult): Field | undefined {
+  if (result.process.hasExited) {
+    return undefined;
+  }
+  const lastOutputAt = result.lastOutputAt ?? result.activity?.lastOutputAt;
+  const silenceMs = result.silenceMs ?? result.activity?.silenceMs;
+  if (lastOutputAt === undefined && silenceMs === undefined) {
+    return undefined;
+  }
+  const parts: string[] = [];
+  if (silenceMs !== undefined) {
+    parts.push(`silent ${spanText({ at: 0, now: silenceMs })}`);
+  }
+  if (lastOutputAt !== undefined) {
+    parts.push(`last ${isoTime(lastOutputAt)}`);
+  }
+  return { label: "output", value: [parts.join(", ")] };
+}
+
 /** Every row of the panel, each tagged with where its facts came from. */
 function statusFields(result: StatusResult, now: number | undefined): Field[] {
   const fields: Field[] = [];
   if (result.activity !== undefined) {
     fields.push(...activityFields(result.activity));
+  }
+  const output = outputField(result);
+  if (output !== undefined) {
+    fields.push(output);
   }
   fields.push(
     { label: "process", value: [...processValue(result), ...sourceTag(result.processSource)] },

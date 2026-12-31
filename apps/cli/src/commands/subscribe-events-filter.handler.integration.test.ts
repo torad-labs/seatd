@@ -6,6 +6,7 @@ import {
   SUBSCRIBE_EVENTS_FILTER_CAPABILITY,
 } from "@seatd/protocol/subscribe-events-filter";
 import { SUBSCRIBE_EVENTS_CAPABILITY } from "@seatd/protocol/verb-subscribe-events";
+import { SUBSCRIBE_FILTER_CAPABILITY } from "@seatd/protocol/verbs-streams";
 import type { OutWrite } from "../cli/cli-environment.types.ts";
 import { runSeatd } from "../cli/seatd-run.service.ts";
 import { startDaemon } from "./_inspect-daemon.ts";
@@ -33,6 +34,7 @@ function acknowledged(request: JsonObject): JsonValue {
 async function subscribeAgainst(
   capabilities: readonly string[],
   args: readonly string[],
+  expectedVerb: "subscribe" | "subscribeEvents" = "subscribeEvents",
 ): Promise<{
   readonly code: number;
   readonly out: readonly string[];
@@ -45,7 +47,7 @@ async function subscribeAgainst(
       requests.push(request);
       return acknowledged(request);
     },
-    { verb: "subscribeEvents", root, capabilities, shouldCloseAfterReply: true },
+    { verb: expectedVerb, root, capabilities, shouldCloseAfterReply: true },
   );
   const out: string[] = [];
   try {
@@ -115,21 +117,54 @@ test("a missing capability refuses the subscription without asking for a silentl
   }
 });
 
-describe("invalid scoped subscriptions", () => {
-  test("a filter on one seat, or a kind the stream does not carry, is a usage error", async () => {
-    const capabilities = [SUBSCRIBE_EVENTS_CAPABILITY, SUBSCRIBE_EVENTS_FILTER_CAPABILITY];
-    const oneSeat = await subscribeAgainst(capabilities, ["worker-1", "--events", "exit"]);
+describe("single-seat and invalid scoped subscriptions", () => {
+  test("single-seat --events narrows the subscribe verb behind subscribe-filter and refuses older daemons", async () => {
+    const accepted = await subscribeAgainst(
+      [SUBSCRIBE_FILTER_CAPABILITY],
+      ["worker-1", "--events", "exited,idle"],
+      "subscribe",
+    );
+    expect(accepted.requests).toEqual([
+      { verb: "subscribe", args: { seat: "worker-1", events: ["exited", "idle"] } },
+    ]);
+    expect(JSON.parse(accepted.out[0] ?? "null")).toEqual({
+      ok: true,
+      command: "subscribe",
+      result: { subscribed: true, seat: "worker-1", events: ["exited", "idle"] },
+    });
+
+    const denied = await subscribeAgainst([], ["worker-1", "--events", "exited,idle"], "subscribe");
+    expect({ code: denied.code, requests: denied.requests }).toEqual({
+      code: REFUSED_EXIT,
+      requests: [],
+    });
+    expect(denied.out.join("\n")).toContain(SUBSCRIBE_FILTER_CAPABILITY);
+  });
+
+  test("a scoped-only flag on one seat, or a kind the stream does not carry, is a usage error", async () => {
+    const capabilities = [
+      SUBSCRIBE_EVENTS_CAPABILITY,
+      SUBSCRIBE_EVENTS_FILTER_CAPABILITY,
+      SUBSCRIBE_FILTER_CAPABILITY,
+    ];
+    const requesterSeat = await subscribeAgainst(capabilities, ["worker-1", "--requester", "host"]);
+    const badSeatEvent = await subscribeAgainst(capabilities, ["worker-1", "--events", "spawned"]);
+    const repeatedSeatEvent = await subscribeAgainst(capabilities, ["worker-1", "--events", "idle,idle"]);
     const unknownKind = await subscribeAgainst(capabilities, ["--all", "--events", "screen-hash-change"]);
     const repeated = await subscribeAgainst(capabilities, ["--all", "--events", "exit,exit"]);
     const assessedSeat = await subscribeAgainst(capabilities, ["worker-1", "--assessed"]);
-    expect([oneSeat.code, unknownKind.code, repeated.code, assessedSeat.code]).toEqual([
-      USAGE_EXIT,
-      USAGE_EXIT,
-      USAGE_EXIT,
-      USAGE_EXIT,
-    ]);
     expect([
-      ...oneSeat.requests,
+      requesterSeat.code,
+      badSeatEvent.code,
+      repeatedSeatEvent.code,
+      unknownKind.code,
+      repeated.code,
+      assessedSeat.code,
+    ]).toEqual([USAGE_EXIT, USAGE_EXIT, USAGE_EXIT, USAGE_EXIT, USAGE_EXIT, USAGE_EXIT]);
+    expect([
+      ...requesterSeat.requests,
+      ...badSeatEvent.requests,
+      ...repeatedSeatEvent.requests,
       ...unknownKind.requests,
       ...repeated.requests,
       ...assessedSeat.requests,

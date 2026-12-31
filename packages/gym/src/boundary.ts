@@ -62,6 +62,7 @@ function checkCleanups(cleanups: readonly CleanupIntent[] | undefined, ctx: Boun
       throw new Error(`Participant rule ${ctx.ruleId} cannot invoke sealed action: ${cleanup.action}`);
     }
     checkReadMap(cleanup.reads, cleanup.payload, ctx);
+    checkReadMap(cleanup.lateReads, undefined, ctx);
   }
 }
 

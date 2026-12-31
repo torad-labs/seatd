@@ -98,19 +98,84 @@ test("a possibly uncertified branch cannot borrow the other branch's proof", () 
   expect(compile("program", branching(monitor)).objective.contract?.proof).toBe(saved);
 });
 
-test("one cooling outcome cannot discharge a different reachable hot branch", () => {
+test("explicit failure aborts discharge hot error branches while waiting dead-ends still trap", () => {
   const monitor = gate({ [saved]: "passed" });
-  expect(() => compile("program", { ...source, specs: [monitor] })).toThrow(
-    "HOT_TRAP: gate: program.started → Ready → Lost",
-  );
+  expect(compile("program", { ...source, specs: [monitor] }).specs).toHaveLength(1);
+  const abortOnly = gate({ [saved]: "passed", [lost]: "aborting" });
   expect(
-    compile("program", { ...source, specs: [gate({ [saved]: "passed", [lost]: "failed" })] }).specs,
+    compile("program", {
+      ...source,
+      specs: [{ ...abortOnly, states: { ...abortOnly.states, aborting: { kind: "hot" } } }],
+    }).specs,
   ).toHaveLength(1);
+
+  const parkedOnLost: Source = {
+    ...source,
+    specs: [monitor],
+    limit: 3,
+    awakeables: { retryWake: {} },
+    rules: [
+      ...source.rules.filter((rule) => rule.when !== lost),
+      {
+        id: "parkOnLost",
+        when: lost,
+        wakes: ["retryWake"],
+        intent: {
+          kind: "awakeable",
+          port: "retryWake",
+          deadlineMs: 1000,
+          onExpire: { kind: "stop", disposition: "failure" },
+        },
+      },
+      { id: "afterWake", when: "retryWake", intent: { kind: "stop", disposition: "failure" } },
+    ],
+  };
+  expect(() => compile("program", parkedOnLost)).toThrow(
+    "HOT_TRAP: gate: program.started → Ready → Lost → retryWake → unresolved hot branch",
+  );
 });
 
-test("a same-event failure branch cannot stop hot behind a cooling guard", () => {
-  const monitor = gate({ [saved]: [{ guard, to: "passed" }], [lost]: "failed" });
-  expect(() => compile("program", branching(monitor))).toThrow("HOT_TRAP");
+test("a same-event failure branch may abort hot behind a cooling guard, while hot cycles still trap", () => {
+  const monitor = gate({ [saved]: [{ guard, to: "passed" }] });
+  expect(compile("program", branching(monitor)).objective.contract?.proof).toBe(saved);
+
+  const retryGuard = {
+    op: "eq",
+    left: { op: "state", path: ["retry"] },
+    right: { op: "lit", value: true },
+  } as const;
+  const retryWait: Exit = {
+    kind: "awakeable",
+    port: "retryWake",
+    deadlineMs: 500,
+    onExpire: { kind: "stop", disposition: "failure" },
+  };
+  const unpaidCycle: Source = {
+    ...source,
+    specs: [gate({ [saved]: "passed" })],
+    limit: 3,
+    initial: { retry: false },
+    awakeables: { retryWake: {} },
+    rules: [
+      { id: "start", when: "program.started", intent: { kind: "request", action: "prepare", reads: {} } },
+      { id: "store", when: ready, wakes: ["retryWake"], intent: retryWait },
+      {
+        id: "loop",
+        when: "retryWake",
+        wakes: ["retryWake"],
+        intent: {
+          kind: "match",
+          branches: [
+            { guard: retryGuard, intent: retryWait },
+            { intent: { kind: "request", action: "save", reads: {} } },
+          ],
+        },
+      },
+      { id: "complete", when: saved, intent: { kind: "stop", disposition: "success" } },
+      { id: "abort", when: lost, intent: { kind: "stop", disposition: "failure" } },
+    ],
+  };
+  expect(() => compile("program", unpaidCycle)).toThrow("unbounded hot cycle");
 });
 
 test("a hot wait may expire to failure but cannot certify a hot success", () => {

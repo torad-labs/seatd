@@ -12,6 +12,8 @@ import type { SeatSummary } from "./seat-service-deps.port.ts";
 /** Seats enough, each with a label long enough, that their rows fit one frame only without their default fields. */
 const LONG_ROSTER = 256;
 const LONG_LABEL_LENGTH = 900;
+const LAST_OUTPUT_AT_MS = 15_000;
+const SILENCE_MS = 8500;
 
 function summaryOf(
   raw: string,
@@ -53,7 +55,16 @@ async function rowsOf(features: SeatListPorts): Promise<readonly SeatRow[]> {
 test("a mixed list uses displayed names for sockets and keeps each launched seat's assessment beside its row", async () => {
   const launched = seatNamed("builder-a");
   const renamed: SeatSummary = { ...summaryOf("builder-a"), name: seatNamed("review-a") };
-  const seats = [renamed, summaryOf("pipe-b", { isPipe: true })];
+  const exited: SeatSummary = { ...summaryOf("done"), hasExited: true, exit: { code: 0, signal: undefined } };
+  const seats = [renamed, summaryOf("pipe-b", { isPipe: true }), exited];
+  const idleRow = {
+    reported: "idle" as const,
+    assessed: undefined,
+    hasChangedScope: false,
+    lastOutputAt: LAST_OUTPUT_AT_MS,
+    silenceMs: SILENCE_MS,
+  };
+  const workingRow = { ...idleRow, reported: "working" as const, assessed: "unknown" as const };
   const features: SeatListPorts = {
     seats: { list: () => seats },
     status: {
@@ -61,16 +72,21 @@ test("a mixed list uses displayed names for sockets and keeps each launched seat
         Promise.resolve(
           names.map((name) => {
             if (name === launched) {
-              return { reported: "idle" as const, assessed: undefined, hasChangedScope: false };
+              return idleRow;
             }
-            return { reported: "working" as const, assessed: "unknown" as const, hasChangedScope: false };
+            return workingRow;
           }),
         ),
     },
   };
   const sockets = new Map<string, string>([["review-a", "/root/inbox/review-a.sock"]]);
   const rows = await rowsOf({ ...features, inboxOf: (name: SeatName) => sockets.get(name) });
-  expect(rows[1]).toMatchObject({ seat: "pipe-b", isPipe: true });
+  expect(rows[1]).toMatchObject({
+    seat: "pipe-b",
+    isPipe: true,
+    activity: "working",
+    assessedActivity: "unknown",
+  });
   expect(rows[1]?.inbox).toBeUndefined();
   expect(rows[0]?.assessedActivity).toBeUndefined();
   expect(rows[0]).toMatchObject({
@@ -78,8 +94,11 @@ test("a mixed list uses displayed names for sockets and keeps each launched seat
     launchedAs: launched,
     inbox: "/root/inbox/review-a.sock",
     activity: "idle",
+    lastOutputAt: LAST_OUTPUT_AT_MS,
+    silenceMs: SILENCE_MS,
   });
-  expect(rows[1]).toMatchObject({ activity: "working", assessedActivity: "unknown" });
+  expect(rows[2]?.lastOutputAt).toBeUndefined();
+  expect(rows[2]?.silenceMs).toBeUndefined();
 
   const withoutSockets = await rowsOf(features);
   expect(withoutSockets[0]?.inbox).toBeUndefined();

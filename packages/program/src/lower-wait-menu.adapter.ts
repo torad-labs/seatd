@@ -147,5 +147,40 @@ function lowerDelayCall(call: IntentCall, continuationNode: ts.Expression, drive
   return `{kind:'awakeable',isTimer:true,port:'check.timer',deadlineMs:${ms},onExpire:${continuation}}`;
 }
 
+function recordCleanupReadMap(node: ts.Expression, env: Environment): Record<string, string> {
+  const mapping: Record<string, string> = {};
+  for (const [target, sourceNode] of properties(node)) {
+    const stateKey = literal(sourceNode, node);
+    if (env.sealed.has(stateKey) || (env.hasExplicitReads !== false && !env.reads.has(stateKey))) {
+      fail(sourceNode, "undeclared or sealed state read");
+    }
+    env.reads.add(stateKey);
+    mapping[target] = stateKey;
+  }
+  return mapping;
+}
+
+function cleanupOptionsSuffix(optionsNode: ts.Expression | undefined, env: Environment): string {
+  if (!optionsNode) {
+    return "";
+  }
+  const opts = properties(optionsNode);
+  for (const key of opts.keys()) {
+    if (key !== "reads" && key !== "lateReads") {
+      return fail(optionsNode, "unsupported cleanup options");
+    }
+  }
+  let suffix = "";
+  const readsNode = opts.get("reads");
+  if (readsNode) {
+    suffix += `,reads:${JSON.stringify(recordCleanupReadMap(readsNode, env))}`;
+  }
+  const lateReadsNode = opts.get("lateReads");
+  if (lateReadsNode) {
+    suffix += `,lateReads:${JSON.stringify(recordCleanupReadMap(lateReadsNode, env))}`;
+  }
+  return suffix;
+}
+
 export type { IntentCall, WaitMenuDriver };
-export { lowerDelayCall, lowerMenuCall, lowerWaitForCall };
+export { cleanupOptionsSuffix, lowerDelayCall, lowerMenuCall, lowerWaitForCall };

@@ -1,6 +1,12 @@
 import type { Logger } from "#kernel/logger.port.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
-import type { ReplayRing, ScopedSeatEvent, ScopedWantedKind, SeatEvent } from "./event.types.ts";
+import type {
+  ReplayRing,
+  ScopedEventActivity,
+  ScopedSeatEvent,
+  ScopedWantedKind,
+  SeatEvent,
+} from "./event.types.ts";
 import type { ScopedSeatObserver, SeatObserver } from "./seat-observer.port.ts";
 
 interface EventRegistration {
@@ -85,6 +91,23 @@ function deliverDivergedNotices(
   }
 }
 
+function shouldDeliverEvent(observer: SeatObserver, event: SeatEvent): boolean {
+  const wanted = observer.wantedEvents;
+  if (event.kind === "activity") {
+    if (observer.shouldWatchActivity !== true) {
+      return false;
+    }
+    return wanted === undefined || wanted.has("activity") || wanted.has(event.activity);
+  }
+  if (event.kind === "output") {
+    return wanted === undefined || wanted.has("output");
+  }
+  if (event.kind === "screenHashChange") {
+    return wanted === undefined || wanted.has("screen-hash-change");
+  }
+  return true;
+}
+
 /** Delivers one event to one observer, isolating any throw so healthy observers keep receiving events. */
 export function deliverToObserver(
   observer: SeatObserver,
@@ -92,10 +115,10 @@ export function deliverToObserver(
   options: { readonly event: SeatEvent; readonly logger: Logger | undefined },
 ): void {
   const { event, logger } = options;
-  if (event.kind === "activity" && (observer.shouldWatchActivity !== true || target.isDiverged)) {
+  if (!shouldDeliverEvent(observer, event)) {
     return;
   }
-  if (event.kind === "output" && target.isDiverged) {
+  if ((event.kind === "activity" || event.kind === "output") && target.isDiverged) {
     return;
   }
   let outcome: ReturnType<SeatObserver["deliver"]>;
@@ -189,10 +212,10 @@ export function fanOutScopedEvent(
 export function wakeActivity(
   channel: EventChannel | undefined,
   seat: SeatName,
-  { logger }: { logger: Logger | undefined },
+  { activity, logger }: { readonly activity: ScopedEventActivity; readonly logger: Logger | undefined },
 ): void {
   if (channel && !channel.hasExited) {
-    fanOutEvent(channel, { kind: "activity", seat }, { logger });
+    fanOutEvent(channel, { kind: "activity", seat, activity }, { logger });
   }
 }
 

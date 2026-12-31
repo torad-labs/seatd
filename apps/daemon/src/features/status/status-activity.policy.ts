@@ -198,11 +198,18 @@ export function activityOf(hasExited: boolean, observation: StatusActivityObserv
     assessed = { state: "dead", source: "process", reason: "The seat process exited." };
     uncertainties = [];
   }
+  const silentSince = observation.lastOutputAt ?? observation.openedAt ?? observation.startedAt;
+  let silenceMs: number | undefined;
+  if (!hasExited && silentSince !== undefined) {
+    silenceMs = Math.max(0, observation.observedAt - silentSince);
+  }
   return {
     state: assessed.state,
     source: assessed.source,
     observedAt: observation.observedAt,
     lastOutputAt: observation.lastOutputAt,
+    ...(silenceMs !== undefined && { silenceMs }),
+    ...(!hasExited && silentSince !== undefined && { silentSince }),
     evidence: {
       state: assessed.state,
       reason: assessed.reason,

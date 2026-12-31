@@ -68,11 +68,17 @@ function seatEventLine(event: ClientEvent, isJson: boolean): Printable {
     if (isSilence) {
       return JSON.stringify({ event: name, seat: event.seat, ...silenceJson(event) });
     }
-    return JSON.stringify({ event: name, seat: event.seat });
+    return JSON.stringify({
+      event: name,
+      seat: event.seat,
+      ...(event.kind === "activity" && event.activity !== undefined && { activity: event.activity }),
+    });
   }
   let suffix = "";
   if (isSilence) {
     suffix = silenceText(event);
+  } else if (event.kind === "activity" && event.activity !== undefined) {
+    suffix = ` activity=${event.activity}`;
   }
   const tone = EVENT_TONES[name];
   if (tone === undefined) {
@@ -189,6 +195,45 @@ function filterLabelOf(filter: SubscribeEventsFilter | undefined): string {
   return ` (${parts.join("; ")})`;
 }
 
+async function subscribeSeatStream(
+  command: CommandOf<"subscribe">,
+  seatName: string,
+  context: CommandContext,
+): Promise<number> {
+  const { client, report } = context;
+  let options: { readonly silentForMs?: number; readonly events?: readonly string[] } | undefined;
+  if (command.silentForMs !== undefined || command.events !== undefined) {
+    options = {
+      ...(command.silentForMs !== undefined && { silentForMs: command.silentForMs }),
+      ...(command.events !== undefined && { events: command.events }),
+    };
+  }
+  const accepted = await client.subscribe(seatName, options);
+  if (!accepted.ok) {
+    return reportFailure(report, { failure: failureOf(accepted.error) });
+  }
+  const { seat, events } = accepted.value;
+  let labelSuffix = "";
+  if (events !== undefined) {
+    labelSuffix = ` (events ${events.join(",")})`;
+  }
+  reportSuccess(
+    report,
+    viewOf({
+      wire: { seat, subscribed: true, ...(events !== undefined && { events: [...events] }) },
+      out: [`subscribed to ${seat}${labelSuffix}`],
+    }),
+  );
+  const ending = await endedBy(printEvents(context, false), {
+    context,
+    isUntilStdinCloses: command.isUntilStdinCloses,
+  });
+  if (ending === "eventsStopped") {
+    return reportFailure(report, { failure: streamEndFailure(seat, client.failure) });
+  }
+  return EXIT_CODE.ok;
+}
+
 export async function subscribeCommand(
   command: CommandOf<"subscribe">,
   context: CommandContext,
@@ -198,24 +243,7 @@ export async function subscribeCommand(
     return await subscribeMemory(command.target, { context, isUntilStdinCloses: command.isUntilStdinCloses });
   }
   if (command.target.kind === "seat") {
-    let options: { readonly silentForMs: number } | undefined;
-    if (command.silentForMs !== undefined) {
-      options = { silentForMs: command.silentForMs };
-    }
-    const accepted = await client.subscribe(command.target.seat, options);
-    if (!accepted.ok) {
-      return reportFailure(report, { failure: failureOf(accepted.error) });
-    }
-    const { seat } = accepted.value;
-    reportSuccess(report, viewOf({ wire: { seat, subscribed: true }, out: [`subscribed to ${seat}`] }));
-    const ending = await endedBy(printEvents(context, false), {
-      context,
-      isUntilStdinCloses: command.isUntilStdinCloses,
-    });
-    if (ending === "eventsStopped") {
-      return reportFailure(report, { failure: streamEndFailure(seat, client.failure) });
-    }
-    return EXIT_CODE.ok;
+    return await subscribeSeatStream(command, command.target.seat, context);
   }
 
   const accepted = await client.subscribeEvents(scopedRequestOf(command.target));
