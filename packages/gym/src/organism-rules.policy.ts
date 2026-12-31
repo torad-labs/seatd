@@ -1,7 +1,8 @@
 import { expr } from "@seatd/program/expr";
 import type { Controller, Fields, RequestIntent } from "@seatd/program/program";
+import { mapInputReadsAndLiterals, roleMappingOptions } from "./organism-branch.policy.ts";
 import { buildActionRequestRule, buildReviewAndArchitectRules } from "./organism-review.policy.ts";
-import { mapInputReadsAndLiterals, type OrganismWiringSpec } from "./organism-state.policy.ts";
+import type { OrganismWiringSpec } from "./organism-state.policy.ts";
 
 function roleRequestIntent(action: string, call: ReturnType<typeof mapInputReadsAndLiterals>): RequestIntent {
   return {
@@ -17,7 +18,7 @@ function buildRouteToChildOrGate(
   initial: Fields,
 ): (id: string, when: string) => Controller {
   const { gate, branchPort } = spec;
-  const gateCall = mapInputReadsAndLiterals(gate.inputShape, initial);
+  const gateCall = mapInputReadsAndLiterals(gate.inputShape, initial, roleMappingOptions(gate));
   const attachReads = { proposal: "childProposal", batch: "childBatch" };
   return (id: string, when: string): Controller => ({
     id,
@@ -40,7 +41,7 @@ function buildRouteToChildOrGate(
 
 function buildTopologyProposedRule(spec: OrganismWiringSpec, initial: Fields): Controller {
   const { gate, architect, loopCap, branchPort } = spec;
-  const gateCall = mapInputReadsAndLiterals(gate.inputShape, initial);
+  const gateCall = mapInputReadsAndLiterals(gate.inputShape, initial, roleMappingOptions(gate));
   const spawnAction = `${loopCap.id}.spawnLoop`;
   const attachReads = { proposal: "childProposal", batch: "childBatch" };
   return {
@@ -92,8 +93,8 @@ function buildTopologyProposedRule(spec: OrganismWiringSpec, initial: Fields): C
 
 function buildGateCleanAndCancelRules(spec: OrganismWiringSpec, initial: Fields): readonly Controller[] {
   const { gate, examiner, loopCap } = spec;
-  const gateCall = mapInputReadsAndLiterals(gate.inputShape, initial);
-  const examCall = mapInputReadsAndLiterals(examiner.inputShape, initial);
+  const gateCall = mapInputReadsAndLiterals(gate.inputShape, initial, roleMappingOptions(gate));
+  const examCall = mapInputReadsAndLiterals(examiner.inputShape, initial, roleMappingOptions(examiner));
   const cancelAction = `${loopCap.id}.cancelLoop`;
   const routeAfterCancel = (id: string, when: string): Controller => ({
     id,
@@ -143,7 +144,7 @@ function buildRefusalContinuationRule(
   options: { readonly spec: OrganismWiringSpec; readonly initial: Fields },
 ): Controller {
   const { gate, budget } = options.spec;
-  const gateCall = mapInputReadsAndLiterals(gate.inputShape, options.initial);
+  const gateCall = mapInputReadsAndLiterals(gate.inputShape, options.initial, roleMappingOptions(gate));
   return {
     id,
     when,
@@ -165,7 +166,7 @@ function buildRefusalContinuationRule(
 
 function buildCertifiedRule(spec: OrganismWiringSpec, initial: Fields): Controller {
   const { gate, examiner } = spec;
-  const gateCall = mapInputReadsAndLiterals(gate.inputShape, initial);
+  const gateCall = mapInputReadsAndLiterals(gate.inputShape, initial, roleMappingOptions(gate));
   const maxErasLit = expr.lit(spec.budget.maxEras);
   return {
     id: "on-certified",

@@ -9,6 +9,12 @@ import {
   TAMPER_SEALED_REDUCER_SCRIPT,
 } from "./_lesson-boundary-fixtures.ts";
 import {
+  TYPED_BRANCH_ORGANISM_SCRIPT,
+  UNMAPPED_ARCHITECT_INPUT_SCRIPT,
+  UNMAPPED_EXAMINER_INPUT_SCRIPT,
+  UNMAPPED_GATE_INPUT_SCRIPT,
+} from "./_organism-branch-fixtures.ts";
+import {
   authorGymProgram,
   LEAKY_ORGANISM_SCRIPT,
   LESSON_AUTHOR_SCRIPT,
@@ -20,6 +26,8 @@ import { type LessonPlan, lessonAttachment, type OrganismPlan } from "./gym.ts";
 const EXPECTED_CAPACITY = 4;
 const OVERRIDE_THRESHOLD = 0.95;
 const CLEAN_SCORE = 0.96;
+const RETURNED_VAL_LOSS = 0.35;
+const EXPECTED_LOSS_GAIN = 0.65;
 const SEALED_EXAMINER_ERROR = /Sealed organism capability "examiner"/u;
 
 test("lesson supports partitioned isolated worlds, rich domain schemas, and sealed grading", () => {
@@ -151,4 +159,78 @@ test("organism masks sealedPaths on confined architect and service-only ports an
     { ...lessonChild.objective, specs: mergedOpenSpecs(lessonChild.objective.specs, sealedSpecs) ?? [] },
   );
   expect(verifyLink(serviceAndLessonOrg.org.plan, "evolveBranch", hydratedPlan).name).toBe("drill-lesson");
+});
+
+test("organism forwards custom branchOutcomeShape fields into reducers and examiner.certify", () => {
+  const org = authorGymProgram<OrganismPlan>(TYPED_BRANCH_ORGANISM_SCRIPT);
+  expect(org.plan.objective.contract?.effects.evolveBranch?.outcomes.branchDone).toEqual({
+    child: "string",
+    checkpointPath: "string",
+    valLoss: "number",
+    note: { kind: "nullable", of: "string" },
+  });
+
+  const rules = [...org.source.reducers, ...org.source.rules];
+  const started = transition({ rules }, org.source.initial, "program.started", { subject: "week-2" });
+  const stalled = transition({ rules }, started.state, "gateStalled", {
+    gap: "latency-spike",
+    triesPath: "/workspace/org/tries",
+  });
+  const proposed = transition({ rules }, stalled.state, "topologyProposed", {
+    childProposal: '{"name":"drill"}',
+    childBatch: "",
+    loopProposal: "",
+    loopId: "",
+    candidateLabel: "ckpt-branch-v1",
+  });
+  expect(proposed.intent).toMatchObject({ kind: "attach", port: "evolveBranch" });
+
+  const branchDone = transition({ rules }, proposed.state, "branchDone", {
+    child: "child:era-1",
+    checkpointPath: "/workspace/org/ckpt/era-1.pt",
+    valLoss: RETURNED_VAL_LOSS,
+  });
+  expect(branchDone.state).toMatchObject({
+    lastChild: "child:era-1",
+    checkpointPath: "/workspace/org/ckpt/era-1.pt",
+    valLoss: RETURNED_VAL_LOSS,
+    lossGain: EXPECTED_LOSS_GAIN,
+    note: null,
+  });
+  expect(branchDone.intent).toEqual({
+    kind: "request",
+    action: "metricExaminer.certify",
+    reads: {
+      era: "era",
+      child: "lastChild",
+      checkpointPath: "checkpointPath",
+      valLoss: "valLoss",
+      lossGain: "lossGain",
+      note: "note",
+    },
+  });
+
+  const certified = transition({ rules }, branchDone.state, "certified", { isPromoted: true });
+  expect(certified.state.checkpointPath).toBe("/workspace/org/ckpt/era-1.pt");
+  expect(certified.intent).toEqual({
+    kind: "request",
+    action: "checkpointGate.check",
+    reads: {
+      era: "era",
+      playbookJson: "playbookJson",
+      checkpointPath: "checkpointPath",
+    },
+  });
+});
+
+test("organism fails at compile time when any role action declares an unmapped required input field", () => {
+  expect(() => authorGymProgram(UNMAPPED_EXAMINER_INPUT_SCRIPT)).toThrow(
+    'Organism role "badExaminer.certify" declares unmapped required input field "unmappedMetric"',
+  );
+  expect(() => authorGymProgram(UNMAPPED_GATE_INPUT_SCRIPT)).toThrow(
+    'Organism role "badGate.check" declares unmapped required input field "unmappedFlag"',
+  );
+  expect(() => authorGymProgram(UNMAPPED_ARCHITECT_INPUT_SCRIPT)).toThrow(
+    'Organism role "badArchitect.synthesize" declares unmapped required input field "unmappedHint"',
+  );
 });

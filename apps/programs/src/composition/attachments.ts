@@ -12,17 +12,14 @@ import {
   continuationLinkFor,
   deadlineForLink,
   hasProvenSettledChild,
+  isClosingCleanChild,
   listAttachments,
   restoreAttachments,
   settledChildOutcome,
   summary,
 } from "./attachment-selection.ts";
-import {
-  cancelAttachmentSubtree,
-  driveBatchAttachment,
-  driveSingleAttachment,
-  evaluateSettledBatch,
-} from "./batch-attachment.ts";
+import { cancelAttachmentSubtree, driveBatchAttachment, driveSingleAttachment } from "./batch-attachment.ts";
+import { evaluateSettledBatch } from "./batch-evaluation.ts";
 import type { BatchRunner } from "./batch-runner.ts";
 import { assertDisplacedCleanup } from "./descendant-retirement.ts";
 import type { Command } from "./program-router.ts";
@@ -57,7 +54,7 @@ class Attachments {
     this.journal = new ReactionStore(store);
     this.rows = new Endpoints(store);
     this.signal = options.signal;
-    managed.bindAttachments(
+    this.managed.bindAttachments(
       (request) => this.continueRun(request),
       (request) => this.cancelDisplaced(request),
     );
@@ -69,13 +66,8 @@ class Attachments {
   }
 
   private context(): Parameters<typeof claimChild>[0] {
-    return {
-      ...(this.root !== undefined && { root: this.root }),
-      rows: this.rows,
-      store: this.store,
-      journal: this.journal,
-      links: this.links,
-    };
+    const { root, rows, store, journal, links } = this;
+    return { ...(root !== undefined && { root }), rows, store, journal, links };
   }
 
   private async continueRun(request: Request): Promise<void> {
@@ -225,7 +217,8 @@ class Attachments {
       await driveBatchAttachment({ ...common, batches: this.batches, groups: this.groups }, link);
       return;
     }
-    await driveSingleAttachment({ ...common, rows: this.rows, managed: this.managed }, link);
+    const { root, rows, managed } = this;
+    await driveSingleAttachment({ ...common, ...(root !== undefined && { root }), rows, managed }, link);
   }
 
   private async deliver(link: Link): Promise<void> {
@@ -236,7 +229,7 @@ class Attachments {
     if (link.batch === undefined) {
       outcome = settledChildOutcome(link, this.rows, { journal: this.journal });
     } else {
-      outcome = evaluateSettledBatch(link, this.batches);
+      outcome = evaluateSettledBatch(link, this.batches, { rows: this.rows, journal: this.journal });
     }
     if (outcome === "pending") {
       this.schedule(link);
@@ -280,7 +273,7 @@ class Attachments {
     if (this.links.parent(link.child)?.state !== link.state) {
       return;
     }
-    if (status === "incomplete" && Date.now() < deadlineForLink(link, this.rows, { journal: this.journal })) {
+    if (status === "incomplete" && isClosingCleanChild(link, this.rows, { journal: this.journal })) {
       this.schedule(link);
       return;
     }

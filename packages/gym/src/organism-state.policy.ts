@@ -1,25 +1,35 @@
 import { expr } from "@seatd/program/expr";
 import {
   type Binding,
+  type Controller,
   type Expr,
   type Fields,
   type Reducer,
   reduce,
   type Shape,
 } from "@seatd/program/program";
+import {
+  buildBranchDoneReducer,
+  defaultValueForFieldSchema,
+  type ResolvedRoleAction,
+} from "./organism-branch.policy.ts";
 import type { ResolvedOrganismBudget } from "./organism-envelope.policy.ts";
 import type { TrainingReviewUnit } from "./review.types.ts";
 
-interface ResolvedRoleAction {
-  readonly binding: Binding;
-  readonly actionKey: string;
-  readonly inputShape: Shape;
-  readonly outcomes: Readonly<Record<string, Shape>>;
-}
+const LOOP_SETTLED_SHAPE: Shape = {
+  childRunId: "string",
+  disposition: "string",
+  batchStatus: "string",
+  success: "number",
+  loss: "number",
+  valuesJson: "string",
+  wakeKey: "string",
+};
 
 interface OrganismWiringSpec {
   readonly budget: ResolvedOrganismBudget;
   readonly branchPort: string;
+  readonly branchOutcomeShape: Shape;
   readonly loopCap: Binding;
   readonly hasSyncSubprogramRun: boolean;
   readonly wakeScope: string;
@@ -34,69 +44,8 @@ interface OrganismWiringSpec {
   readonly examiner: ResolvedRoleAction & { readonly certifiedOutcome: string };
 }
 
-const STATE_FIELD_ALIASES: Readonly<Record<string, string>> = {
-  era: "era",
-  round: "era",
-  completedEras: "completedEras",
-  gap: "lastGap",
-  category: "lastGap",
-  stalledCategory: "lastGap",
-  playbookJson: "playbookJson",
-  playbookRef: "playbookJson",
-  activeLoopId: "activeLoopId",
-  child: "lastChild",
-  candidate: "lastChild",
-  candidateLabel: "candidateLabel",
-  verdict: "reviewVerdict",
-  reviewVerdict: "reviewVerdict",
-  proposedChange: "reviewProposedChange",
-  reviewProposedChange: "reviewProposedChange",
-  predictedResult: "reviewPredictedResult",
-  reviewPredictedResult: "reviewPredictedResult",
-  cause: "reviewCause",
-  reviewCause: "reviewCause",
-  lastRefusal: "lastRefusal",
-  triesPath: "triesPath",
-  logsPath: "logsPath",
-  dataPath: "dataPath",
-  mlflowUri: "mlflowUri",
-  historyPath: "historyPath",
-  contextSummary: "contextSummary",
-  subject: "subject",
-};
-
-function mapInputReadsAndLiterals(
-  inputShape: Shape,
-  initial: Fields,
-): {
-  readonly reads: Readonly<Record<string, string>>;
-  readonly payload: Readonly<Record<string, Expr>>;
-  readonly stateKeys: readonly string[];
-} {
-  const reads: Record<string, string> = {};
-  const payload: Record<string, Expr> = {};
-  const stateKeys = new Set<string>();
-  for (const [param, fieldSchema] of Object.entries(inputShape)) {
-    let mappedStateKey: string | undefined = STATE_FIELD_ALIASES[param];
-    if (Object.hasOwn(initial, param)) {
-      mappedStateKey = param;
-    }
-    if (mappedStateKey !== undefined && Object.hasOwn(initial, mappedStateKey)) {
-      reads[param] = mappedStateKey;
-      stateKeys.add(mappedStateKey);
-    } else if (fieldSchema === "number") {
-      payload[param] = expr.lit(0);
-    } else if (fieldSchema === "boolean") {
-      payload[param] = expr.lit(false);
-    } else {
-      payload[param] = expr.lit("");
-    }
-  }
-  return { reads, payload, stateKeys: [...stateKeys] };
-}
-
-function buildOrganismInitialState(extraInitial?: Fields): Fields {
-  return {
+function buildOrganismInitialState(extraInitial?: Fields, branchOutcomeShape?: Shape): Fields {
+  const baseInitial: Fields = {
     subject: "",
     era: 1,
     completedEras: 0,
@@ -131,8 +80,15 @@ function buildOrganismInitialState(extraInitial?: Fields): Fields {
     promotedCount: 0,
     graduatedPlaybook: [],
     playbookJson: "[]",
-    ...extraInitial,
   };
+  const branchDefaults: Record<string, Fields[string]> = {};
+  for (const [field, fieldSchema] of Object.entries(branchOutcomeShape ?? {})) {
+    const hasOverride = extraInitial !== undefined && Object.hasOwn(extraInitial, field);
+    if (field !== "child" && !Object.hasOwn(baseInitial, field) && !hasOverride) {
+      branchDefaults[field] = defaultValueForFieldSchema(fieldSchema, field);
+    }
+  }
+  return { ...baseInitial, ...branchDefaults, ...extraInitial };
 }
 
 function eventStringOrEmpty(field: string, fallbackField?: string): Expr {
@@ -239,7 +195,7 @@ function nextPlaybookExpr(): Expr {
   });
 }
 
-function buildOrganismReducers(spec: OrganismWiringSpec): readonly Reducer[] {
+function buildOrganismReducers(spec: OrganismWiringSpec, initial: Fields): readonly Reducer[] {
   const { examiner } = spec;
   const nextGraduatedList = nextPlaybookExpr();
   const reducers: Reducer[] = [
@@ -262,7 +218,7 @@ function buildOrganismReducers(spec: OrganismWiringSpec): readonly Reducer[] {
         },
       },
     ),
-    reduce({ id: "record-branch-done", when: "branchDone" }, { lastChild: "child" }),
+    buildBranchDoneReducer(spec.branchOutcomeShape, initial),
     buildRefusalReducer("record-branch-refused", "branchRefused"),
     reduce(
       { id: "record-certified", when: examiner.certifiedOutcome },
@@ -292,5 +248,25 @@ function buildOrganismReducers(spec: OrganismWiringSpec): readonly Reducer[] {
   return reducers;
 }
 
-export type { OrganismWiringSpec, ResolvedRoleAction };
-export { buildOrganismInitialState, buildOrganismReducers, mapInputReadsAndLiterals };
+function buildUnhandledOutcomeRules(
+  roles: readonly ResolvedRoleAction[],
+  explicitRules: readonly Controller[],
+): readonly Controller[] {
+  const handledEvents = new Set(explicitRules.map((rule) => rule.when));
+  return roles.flatMap((role) =>
+    Object.keys(role.outcomes)
+      .filter((event) => !handledEvents.has(event))
+      .map((event): Controller => {
+        handledEvents.add(event);
+        return {
+          id: `fail.${event}`,
+          when: event,
+          stops: ["failure"],
+          intent: { kind: "stop", disposition: "failure" },
+        };
+      }),
+  );
+}
+
+export type { OrganismWiringSpec };
+export { buildOrganismInitialState, buildOrganismReducers, buildUnhandledOutcomeRules, LOOP_SETTLED_SHAPE };

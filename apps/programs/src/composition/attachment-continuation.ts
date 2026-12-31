@@ -25,6 +25,20 @@ function isAttachmentSettled(ctx: Context, link: Link, result: ChildResult): boo
   return result.status !== "incomplete";
 }
 
+function hydratedChildResult(ctx: Context, link: Link, result: ChildResult): ChildResult {
+  if (link.batch !== undefined || result.values !== undefined) {
+    return result;
+  }
+  if (ctx.rows.read(link.child)?.live === undefined) {
+    return result;
+  }
+  const { values } = ctx.journal.read(link.child).cut;
+  if (values === undefined) {
+    return result;
+  }
+  return { ...result, values };
+}
+
 function replyData(
   ctx: Context,
   request: Request,
@@ -39,8 +53,9 @@ function replyData(
   }
   const { child, digest, epoch } = link;
   const { reference, status } = result;
+  const hydrated = hydratedChildResult(ctx, link, result);
   return {
-    fields: { ...exportedFields(result), child, digest },
+    fields: { ...exportedFields(hydrated), child, digest },
     application: child,
     attachment: {
       child,

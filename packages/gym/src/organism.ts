@@ -1,11 +1,9 @@
 import {
   type Binding,
   type Capability,
-  type Controller,
   cap,
   type Extension,
   program,
-  type Shape,
   type Source,
   scope,
 } from "@seatd/program/program";
@@ -18,6 +16,11 @@ import type {
   OrganismPlan,
   OrganismReviewSpec,
 } from "./organism.types.ts";
+import {
+  mergeOrganismReducers,
+  type ResolvedRoleAction,
+  resolveBranchOutcomeShape,
+} from "./organism-branch.policy.ts";
 import { buildOrganismExtension, buildParentConstitutionMonitor } from "./organism-constitution.policy.ts";
 import { resolveOrganismBudget, withMaskedBinding } from "./organism-envelope.policy.ts";
 import { buildReviewReducers } from "./organism-review.policy.ts";
@@ -25,25 +28,25 @@ import { buildOrganismRules } from "./organism-rules.policy.ts";
 import {
   buildOrganismInitialState,
   buildOrganismReducers,
+  buildUnhandledOutcomeRules,
+  LOOP_SETTLED_SHAPE,
   type OrganismWiringSpec,
-  type ResolvedRoleAction,
 } from "./organism-state.policy.ts";
 import { trainingReview } from "./review.ts";
 import type { TrainingReviewConfig, TrainingReviewUnit } from "./review.types.ts";
 import { isPresent } from "./roles.ts";
 
-const LOOP_SETTLED_SHAPE: Shape = {
-  childRunId: "string",
-  disposition: "string",
-  batchStatus: "string",
-  success: "number",
-  loss: "number",
-  valuesJson: "string",
-  wakeKey: "string",
-};
-
 function isBinding(value: unknown): value is Binding {
   return typeof value === "object" && value !== null && "declaration" in value && "operations" in value;
+}
+
+function normalizeRoleSpec<T extends { readonly capability: Binding }>(
+  specInput: Binding | T,
+): T | { readonly capability: Binding } {
+  if (isBinding(specInput)) {
+    return { capability: specInput };
+  }
+  return specInput;
 }
 
 function isTrainingReviewUnit(value: unknown): value is TrainingReviewUnit {
@@ -77,12 +80,7 @@ function resolveRoleOperation(
 }
 
 function resolveGateRole(specInput: Binding | OrganismGateSpec): OrganismWiringSpec["gate"] {
-  let normalized: OrganismGateSpec;
-  if (isBinding(specInput)) {
-    normalized = { capability: specInput };
-  } else {
-    normalized = specInput;
-  }
+  const normalized: OrganismGateSpec = normalizeRoleSpec(specInput);
   const resolved = resolveRoleOperation(normalized.capability, normalized.action ?? "check");
   const cleanOutcome = normalized.cleanOutcome ?? resolved.outcomeNames[0] ?? "";
   const stalledOutcome = normalized.stalledOutcome ?? resolved.outcomeNames[1] ?? "";
@@ -92,37 +90,36 @@ function resolveGateRole(specInput: Binding | OrganismGateSpec): OrganismWiringS
   ) {
     throw new Error(`Organism fastGate "${resolved.actionKey}" requires distinct clean and stalled outcomes`);
   }
-  return { ...resolved, cleanOutcome, stalledOutcome };
+  return {
+    ...resolved,
+    cleanOutcome,
+    stalledOutcome,
+    ...(normalized.reads !== undefined && { reads: normalized.reads }),
+  };
 }
 
 function resolveArchitectRole(
   specInput: Binding | OrganismArchitectSpec,
   sealedPaths: readonly string[],
 ): OrganismWiringSpec["architect"] {
-  let normalized: OrganismArchitectSpec;
-  if (isBinding(specInput)) {
-    normalized = { capability: specInput };
-  } else {
-    normalized = specInput;
-  }
+  const normalized: OrganismArchitectSpec = normalizeRoleSpec(specInput);
   const maskedCap = withMaskedBinding(normalized.capability, sealedPaths);
   const resolved = resolveRoleOperation(maskedCap, normalized.action ?? "synthesize");
   const proposedOutcome = normalized.proposedOutcome ?? resolved.outcomeNames[0] ?? "";
   if (!Object.hasOwn(resolved.outcomes, proposedOutcome)) {
     throw new Error(`Organism architect "${resolved.actionKey}" missing outcome "${proposedOutcome}"`);
   }
-  return { ...resolved, proposedOutcome };
+  return {
+    ...resolved,
+    proposedOutcome,
+    ...(normalized.reads !== undefined && { reads: normalized.reads }),
+  };
 }
 
 function resolveExaminerRole(
   specInput: Binding | OrganismExaminerSpec,
 ): OrganismWiringSpec["examiner"] & { readonly sealedActions: readonly string[] } {
-  let normalized: OrganismExaminerSpec;
-  if (isBinding(specInput)) {
-    normalized = { capability: specInput };
-  } else {
-    normalized = specInput;
-  }
+  const normalized: OrganismExaminerSpec = normalizeRoleSpec(specInput);
   const resolved = resolveRoleOperation(normalized.capability, normalized.action ?? "certify");
   const certifiedOutcome = normalized.certifiedOutcome ?? resolved.outcomeNames[0] ?? "";
   const certifiedShape = resolved.outcomes[certifiedOutcome];
@@ -135,6 +132,7 @@ function resolveExaminerRole(
     ...resolved,
     certifiedOutcome,
     sealedActions: [resolved.actionKey, ...(normalized.sealedActions ?? [])],
+    ...(normalized.reads !== undefined && { reads: normalized.reads }),
   };
 }
 
@@ -170,41 +168,30 @@ function resolveReviewRole(
   return { unit, skipExpansionVerdicts, shouldSkipOnNoChange };
 }
 
-function buildUnhandledOutcomeRules(
-  roles: readonly ResolvedRoleAction[],
-  explicitRules: readonly Controller[],
-): readonly Controller[] {
-  const handledEvents = new Set(explicitRules.map((rule) => rule.when));
-  return roles.flatMap((role) =>
-    Object.keys(role.outcomes)
-      .filter((event) => !handledEvents.has(event))
-      .map((event): Controller => {
-        handledEvents.add(event);
-        return {
-          id: `fail.${event}`,
-          when: event,
-          stops: ["failure"],
-          intent: { kind: "stop", disposition: "failure" },
-        };
-      }),
-  );
-}
-
 function assembleOrganismSource(
   name: string,
   config: OrganismConfig,
   parts: { readonly wiring: OrganismWiringSpec; readonly extension: Extension },
 ): Source {
   const { wiring, extension } = parts;
-  const { budget, branchPort, loopCap, wakeScope, wakeEvent, gate, review, architect, examiner } = wiring;
-  const initial = buildOrganismInitialState(config.extraInitial);
-  const reducers = [...buildOrganismReducers(wiring)];
+  const {
+    budget,
+    branchPort,
+    branchOutcomeShape,
+    loopCap,
+    wakeScope,
+    wakeEvent,
+    gate,
+    review,
+    architect,
+    examiner,
+  } = wiring;
+  const initial = buildOrganismInitialState(config.extraInitial, branchOutcomeShape);
+  const builtInReducers = [...buildOrganismReducers(wiring, initial)];
   if (review !== undefined) {
-    reducers.push(...buildReviewReducers(review));
+    builtInReducers.push(...buildReviewReducers(review));
   }
-  if (config.extraReducers !== undefined) {
-    reducers.push(...config.extraReducers);
-  }
+  const reducers = [...mergeOrganismReducers(builtInReducers, config.extraReducers)];
   const explicitRules = [...buildOrganismRules(wiring, initial), ...(config.extraRules ?? [])];
   const rules = [...explicitRules, ...buildUnhandledOutcomeRules([gate, architect, examiner], explicitRules)];
   const hasSkipEmit =
@@ -224,7 +211,7 @@ function assembleOrganismSource(
     effects: {
       [branchPort]: {
         input: { proposal: "string", batch: "string" },
-        outcomes: { branchDone: { child: "string" }, branchRefused: { reason: "string" } },
+        outcomes: { branchDone: branchOutcomeShape, branchRefused: { reason: "string" } },
       },
     },
     emits: {
@@ -240,19 +227,13 @@ function assembleOrganismSource(
   });
 }
 
-/**
- * Compile a living, multi-day self-improving organism down to a verified Layer-1 `ProgramPlan`:
- * - Fast deterministic gate runs first (contracting to 0 reviewer/architect/child calls on clean eras).
- * - Stalled eras trigger fail-open `trainingReview` (optional) + open-topology `architect` expansion
- *   (`attach` with `isOpenTopology: true` + `cap.subprogram` background loops).
- * - An immutable `isSealed: true` constitution monitor and separate sealed `examiner` gate every graduation.
- */
 function organism(name: string, config: OrganismConfig): OrganismPlan {
   if (!(isPresent(name) && isPresent(config.cwd) && config.cwd.startsWith("/"))) {
     throw new Error("Organism requires a non-empty name and absolute cwd");
   }
   const budget = resolveOrganismBudget(config.budget);
   const branchPort = config.branchPort ?? "evolveBranch";
+  const branchOutcomeShape = resolveBranchOutcomeShape(config.branchOutcomeShape);
   const loopCapId = config.loopCapId ?? "loops";
   const sealedPaths = config.sealedPaths ?? [];
   const gate = resolveGateRole(config.fastGate);
@@ -281,6 +262,7 @@ function organism(name: string, config: OrganismConfig): OrganismPlan {
   const wiring: OrganismWiringSpec = {
     budget,
     branchPort,
+    branchOutcomeShape,
     loopCap,
     hasSyncSubprogramRun,
     wakeScope: `${loopCapId}.wakes`,
@@ -293,13 +275,7 @@ function organism(name: string, config: OrganismConfig): OrganismPlan {
   const rawSource = assembleOrganismSource(name, config, { wiring, extension });
   const derived = deriveObjective(rawSource);
   const plan = compileProgram(rawSource, { ...derived, extension });
-  return {
-    name,
-    source: rawSource,
-    objective: plan.objective,
-    plan,
-    ports: { branchPort, loopCapId },
-  };
+  return { name, source: rawSource, objective: plan.objective, plan, ports: { branchPort, loopCapId } };
 }
 
 export { organism };
