@@ -25,6 +25,62 @@ function isAttachmentSettled(ctx: Context, link: Link, result: ChildResult): boo
   return result.status !== "incomplete";
 }
 
+function isCleanSingleChild(ctx: Context, childRun: string): boolean {
+  const row = ctx.rows.read(childRun);
+  if (
+    row === undefined ||
+    row.settled !== true ||
+    row.live === undefined ||
+    row.fault !== undefined ||
+    row.cleanupFault !== undefined ||
+    row.exitFault !== undefined ||
+    row.cancelled === true ||
+    row.isRetiring === true
+  ) {
+    return false;
+  }
+  const { cut } = ctx.journal.read(childRun);
+  return (
+    cut.phase === "closed" &&
+    cut.invalidated === undefined &&
+    (cut.cleanup === undefined || cut.cleanup === "proven")
+  );
+}
+
+function isCleanBatchAttachment(ctx: Context, batchId: string): boolean {
+  const hasBatches =
+    ctx.store.db.query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='batch_items'").get() !==
+    null;
+  if (!hasBatches) {
+    return false;
+  }
+  const slots = ctx.store.db
+    .query<{ run: string; state: string }, [string]>("SELECT run, state FROM batch_items WHERE client=?")
+    .all(batchId);
+  return (
+    slots.length > 0 &&
+    slots.every((slot) => {
+      if (slot.state === "cancelled") {
+        return true;
+      }
+      if (slot.state !== "settled") {
+        return false;
+      }
+      return isCleanSingleChild(ctx, slot.run);
+    })
+  );
+}
+
+function isCleanAttachmentSettlement(ctx: Context, link: Link, result: ChildResult): boolean {
+  if (result.status !== "success" && result.status !== "failure") {
+    return false;
+  }
+  if (link.batch === undefined) {
+    return isCleanSingleChild(ctx, link.child);
+  }
+  return isCleanBatchAttachment(ctx, link.child);
+}
+
 function hydratedChildResult(ctx: Context, link: Link, result: ChildResult): ChildResult {
   if (link.batch !== undefined || result.values !== undefined) {
     return result;
@@ -183,7 +239,10 @@ function returnChild(ctx: Context, link: Link, result: ChildResult): boolean {
           ctx.links.settle(link, { status: "cancelled" });
           return false;
         }
-        ctx.links.settle(link, reply(ctx, cut.request, link, result));
+        const settledResult = reply(ctx, cut.request, link, result);
+        ctx.links.settle(link, settledResult, {
+          isClean: isCleanAttachmentSettlement(ctx, link, settledResult),
+        });
         return true;
       }
       if (cut.phase !== "waiting") {
@@ -202,7 +261,9 @@ function returnChild(ctx: Context, link: Link, result: ChildResult): boolean {
         result,
       };
       ctx.journal.capture(link.id, { at, input: { kind: "observe", fact } });
-      ctx.links.settle(link, result);
+      ctx.links.settle(link, result, {
+        isClean: isCleanAttachmentSettlement(ctx, link, result),
+      });
       return true;
     })
     .immediate();

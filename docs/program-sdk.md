@@ -207,6 +207,13 @@ Every node in a Seatd program can itself be a full Seatd program: an inline `clu
 A managed program objective declares an `extension` with `maxProposals`, `maxActions`,
 `maxChildren`, `maxDepth` and a list of `ports`. Each port pins an `id`, an immutable child objective (`child`),
 the allowed `actions`, a positive `reserveMs` for the parent and optionally a successor role and `realmPolicy`.
+
+Each attachment reserves its worst-case action cost before launch. After a clean return, only
+the actions used by the child and its descendants stay charged to `extension.maxActions`.
+A fault, cancellation or incomplete return keeps the reservation. Neither proposal attempts
+nor child counts are refunded. With `--signals`, an authorized `operation.decision` report can
+credit a parent choice through the attachment, including through a batch slot.
+
 For an initial wait (where multiple heterogeneous children can run in parallel before the parent starts), declare required evidence with that `id`, `producer` and `generation: 1`. For a **mid-run dynamic expansion**, declare the port and its typed success/refusal outcomes in `effects`, then issue `attach` from a rule:
 
 ```ts
@@ -266,6 +273,15 @@ both `proposal` and `batch` in the `attach` payload. Seatd routes the child dire
 `BatchRunner` and returns `batchStatus`, `expected`, `success`, `loss`, `graded`, `skipped`,
 `invalid` and `replacements` on `returned`, keeping multi-hundred-slot campaigns well under
 the per-program 256-request ceiling with no outside driver loop.
+
+## Service request epochs
+
+For a finite program, `limit` is the total request budget (at most 256). For a program with
+`mode: "service"`, it is the budget per epoch. Closing the last request starts the next epoch
+in the same journal transaction. The run ID, state, receipts, active leases and pending
+`onExit` actions survive. Epochs do not extend an in-flight request deadline or renew
+topology budgets. `seatd inspect` shows `serviceEpoch` after the first rollover, and
+`terminalLabel` and a bounded `returned` summary when the program provides them.
 
 ## External event wakes
 

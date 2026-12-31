@@ -11,12 +11,14 @@ import {
   type History,
   initial,
 } from "../../run/reactions.policy.ts";
+import type { EpochHistory, ServiceEpochSummary } from "../../run/service-epoch.policy.ts";
 import { Broker } from "./broker.sqlite.ts";
 import { recordOrigin } from "./causal.sqlite.ts";
 import { type Cursors, positions, project } from "./projections.sqlite.ts";
 import { type Capture, captureProof } from "./proof-revisions.sqlite.ts";
 import { ReactionQueries } from "./reaction-queries.sqlite.ts";
 import {
+  recordServiceDispatch,
   repeatedTurn,
   staleKey,
   syncSideTables,
@@ -24,6 +26,11 @@ import {
   verifiedInput,
 } from "./reactions-side.sqlite.ts";
 import { initializeJournal } from "./schema.sqlite.ts";
+import {
+  listServiceEpochs,
+  readServiceEpochHistory,
+  recordServiceEpochRollover,
+} from "./service-epochs.sqlite.ts";
 import type { WorkflowStore } from "./workflows.sqlite.ts";
 
 interface Row {
@@ -31,19 +38,6 @@ interface Row {
   started: number;
   revision: number;
   snapshot: string;
-}
-
-function claimedOperation(input: Entry["input"], cut: Cut): string {
-  if (input.kind === "dispatch" && cut.phase === "sent" && cut.request) {
-    return cut.request.operation;
-  }
-  if (input.kind === "claimFinalizer") {
-    const entry = cut.finalizers?.find((duty) => duty.id === input.id);
-    if (entry?.request) {
-      return entry.request.operation;
-    }
-  }
-  throw new Error("Service launch requires a send claim");
 }
 
 /** Installed only when the coordinator opens the subscription surface. */
@@ -131,36 +125,52 @@ class ReactionStore {
     }
     const { db } = this;
     return db
-      .transaction(() => {
-        const step = { seq: revision + 1, at, input: this.reconcile(input, admission, before) };
-        const next = advance(admission, before, { ...step, isStale: staleKey(db, run, before, step.input) });
-        const cut = workingSet(before, next);
-        const changed = db.run(
-          "UPDATE reaction_runs SET revision=?, phase=?, deadline=?, snapshot=? WHERE run=? AND revision=?",
-          [step.seq, cut.phase, cut.deadline, JSON.stringify(cut), run, revision],
-        );
-        if (!changed.changes) {
-          return;
-        }
-        if (serviceLaunch) {
-          // Only a winning first claim can replace a pre-upgrade, preflight-only pin.
-          db.run(
-            `INSERT INTO service_dispatches(run, operation, launch) VALUES(?,?,?)
-             ON CONFLICT(run, operation) DO UPDATE SET launch=excluded.launch`,
-            [run, claimedOperation(step.input, cut), JSON.stringify(serviceLaunch)],
-          );
-        }
-        this.queries.fence();
-        db.run("INSERT INTO reaction_entries VALUES (?,?,?)", [
-          run,
-          step.seq,
-          JSON.stringify({ ...step, compact: true, cut }),
-        ]);
-        recordOrigin(db, run, before, { ...step, cut });
-        syncSideTables(db, run, next);
-        return cut;
-      })
+      .transaction(() =>
+        this.applyCommittedStep(run, revision, { admission, before, input, at, serviceLaunch }),
+      )
       .immediate();
+  }
+
+  private applyCommittedStep(
+    run: string,
+    revision: number,
+    options: {
+      readonly admission: Admission;
+      readonly before: Cut;
+      readonly input: Entry["input"];
+      readonly at: number;
+      readonly serviceLaunch: CommitOptions["serviceLaunch"];
+    },
+  ): Cut | undefined {
+    const { db } = this;
+    const { admission, before, input, at, serviceLaunch } = options;
+    const step = { seq: revision + 1, at, input: this.reconcile(input, admission, before) };
+    const next = advance(admission, before, { ...step, isStale: staleKey(db, run, before, step.input) });
+    const cut = workingSet(before, next);
+    const changed = db.run(
+      "UPDATE reaction_runs SET revision=?, phase=?, deadline=?, snapshot=? WHERE run=? AND revision=?",
+      [step.seq, cut.phase, cut.deadline, JSON.stringify(cut), run, revision],
+    );
+    if (!changed.changes) {
+      return;
+    }
+    recordServiceDispatch(db, run, { input: step.input, cut, serviceLaunch });
+    this.queries.fence();
+    db.run("INSERT INTO reaction_entries VALUES (?,?,?)", [
+      run,
+      step.seq,
+      JSON.stringify({ ...step, compact: true, cut }),
+    ]);
+    recordOrigin(db, run, before, { ...step, cut });
+    recordServiceEpochRollover(db, run, {
+      admission,
+      before,
+      after: cut,
+      throughSeq: step.seq,
+      at,
+    });
+    syncSideTables(db, run, next);
+    return cut;
   }
 
   priorWake(run: string, token: string, payload: Fields): Cut | undefined {
@@ -239,6 +249,20 @@ class ReactionStore {
         started,
         entries: rows.map((row): Entry => JSON.parse(row.entry)),
       };
+    })();
+  }
+
+  epochs(run: string): readonly ServiceEpochSummary[] {
+    return this.db.transaction(() => {
+      this.current(run);
+      return listServiceEpochs(this.db, run);
+    })();
+  }
+
+  epochHistory(run: string, epoch: number): EpochHistory {
+    return this.db.transaction(() => {
+      const row = this.current(run);
+      return readServiceEpochHistory(this.db, run, { epoch, row });
     })();
   }
 

@@ -16,32 +16,55 @@ function hasTable(db: WorkflowStore["db"], tableName: string): boolean {
   return db.query("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(tableName) !== null;
 }
 
-function parentRunOf(db: WorkflowStore["db"], id: string): string | undefined {
+interface ParentRunHop {
+  readonly parent: string;
+  readonly trigger?: string | undefined;
+  readonly revision?: number | undefined;
+}
+
+function parentRunHopOf(db: WorkflowStore["db"], id: string): ParentRunHop | undefined {
   if (hasTable(db, "batch_items")) {
     const batchRow = db
       .query<{ client: string }, [string]>("SELECT client FROM batch_items WHERE run=? LIMIT 1")
       .get(id);
     if (batchRow !== null) {
-      return batchRow.client;
+      return { parent: batchRow.client };
     }
   }
   if (hasTable(db, "extension_links")) {
     const linkRow = db
-      .query<{ id: string }, [string]>("SELECT id FROM extension_links WHERE child=? LIMIT 1")
+      .query<{ id: string; trigger: string | null; revision: number | null }, [string]>(
+        "SELECT id, json_extract(pin,'$.trigger') AS trigger, json_extract(pin,'$.revision') AS revision FROM extension_links WHERE child=? LIMIT 1",
+      )
       .get(id);
     if (linkRow !== null) {
-      return linkRow.id;
+      return {
+        parent: linkRow.id,
+        ...(typeof linkRow.trigger === "string" &&
+          linkRow.trigger.length > 0 && { trigger: linkRow.trigger }),
+        ...(typeof linkRow.revision === "number" &&
+          Number.isSafeInteger(linkRow.revision) && { revision: linkRow.revision }),
+      };
     }
   }
   if (hasTable(db, "spawned_loops")) {
     const loopRow = db
-      .query<{ parent: string }, [string]>("SELECT parent FROM spawned_loops WHERE child=? LIMIT 1")
+      .query<{ parent: string; operation: string }, [string]>(
+        "SELECT parent, operation FROM spawned_loops WHERE child=? LIMIT 1",
+      )
       .get(id);
     if (loopRow !== null) {
-      return loopRow.parent;
+      return {
+        parent: loopRow.parent,
+        ...(loopRow.operation.length > 0 && { trigger: loopRow.operation }),
+      };
     }
   }
   return undefined;
+}
+
+function parentRunOf(db: WorkflowStore["db"], id: string): string | undefined {
+  return parentRunHopOf(db, id)?.parent;
 }
 
 function bindTapSink(
@@ -100,4 +123,5 @@ function listTapSinkRuns(db: WorkflowStore["db"]): { readonly run: string; reado
   return matched;
 }
 
-export { bindTapSink, listTapSinkRuns, resolveTapSink, TAP_SINKS_SCHEMA };
+export type { ParentRunHop };
+export { bindTapSink, listTapSinkRuns, parentRunHopOf, parentRunOf, resolveTapSink, TAP_SINKS_SCHEMA };
