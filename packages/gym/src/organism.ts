@@ -34,6 +34,7 @@ import {
 } from "./organism-state.policy.ts";
 import { trainingReview } from "./review.ts";
 import type { TrainingReviewConfig, TrainingReviewUnit } from "./review.types.ts";
+import { toReviewPathEntries } from "./review-paths.policy.ts";
 import { isPresent } from "./roles.ts";
 
 function isBinding(value: unknown): value is Binding {
@@ -139,7 +140,7 @@ function resolveExaminerRole(
 function resolveReviewRole(
   name: string,
   reviewInput: OrganismConfig["review"],
-  sealedPaths: readonly string[],
+  options: { readonly defaultCwd: string; readonly sealedPaths: readonly string[] },
 ): OrganismWiringSpec["review"] {
   if (reviewInput === undefined) {
     return undefined;
@@ -159,8 +160,9 @@ function resolveReviewRole(
   if (isTrainingReviewUnit(unitOrConfig)) {
     unit = unitOrConfig;
   } else {
-    const mergedSealed = [...new Set([...(unitOrConfig.sealedPaths ?? []), ...sealedPaths])];
+    const mergedSealed = [...toReviewPathEntries(unitOrConfig.sealedPaths), ...options.sealedPaths];
     unit = trainingReview(`${name}-reviewer`, {
+      cwd: options.defaultCwd,
       ...unitOrConfig,
       ...(mergedSealed.length > 0 && { sealedPaths: mergedSealed }),
     });
@@ -237,7 +239,7 @@ function organism(name: string, config: OrganismConfig): OrganismPlan {
   const loopCapId = config.loopCapId ?? "loops";
   const sealedPaths = config.sealedPaths ?? [];
   const gate = resolveGateRole(config.fastGate);
-  const review = resolveReviewRole(name, config.review, sealedPaths);
+  const review = resolveReviewRole(name, config.review, { defaultCwd: config.cwd, sealedPaths });
   const architect = resolveArchitectRole(config.architect, sealedPaths);
   const examiner = resolveExaminerRole(config.examiner);
   const hasSyncSubprogramRun = (config.extraRules ?? []).some((rule) =>

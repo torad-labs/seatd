@@ -1,12 +1,4 @@
-import { computeDrainOrder } from "@seatd/program/cluster";
-import { compareKey } from "@seatd/program/field-schema";
-import type {
-  Capability,
-  ClusterSpec,
-  EndpointCapability,
-  Route,
-  ServiceCapability,
-} from "@seatd/program/program";
+import type { Capability, EndpointCapability, Route } from "@seatd/program/program";
 import { findSealedActionCollision } from "./boundary.ts";
 import type {
   BuilderRole,
@@ -14,11 +6,24 @@ import type {
   EnvironmentDescriptor,
   ExaminerRole,
   ParticipantRole,
-  ServiceRole,
   Slot,
   Trial,
   WorldRole,
 } from "./gym.types.ts";
+import {
+  normalizeBuilderRole,
+  normalizeParticipantRole,
+  normalizeWorldRole,
+} from "./roles-binding.policy.ts";
+import {
+  buildEnvironmentCluster,
+  collectEnvironmentSchemas,
+  normalizeExaminerRole,
+  normalizeServiceRole,
+  validateBuilderRole,
+  validateExaminerCap,
+  validateServiceRoles,
+} from "./roles-examiner-service.policy.ts";
 
 function isPositive(value: number): boolean {
   return Number.isSafeInteger(value) && value > 0;
@@ -128,23 +133,14 @@ function validateExaminerRole(examiner: ExaminerRole): readonly Route[] {
   return routes;
 }
 
-function validateParticipantRole(
-  participant: ParticipantRole,
-  examiner: ExaminerRole,
-  worldId: string,
-): EndpointCapability | undefined {
-  if (!isPresent(participant.id)) {
-    throw new Error("Participant role requires a non-empty id");
-  }
-  if (participant.policy !== undefined && participant.policies !== undefined) {
-    throw new Error(`Participant ${participant.id} must declare either policy or policies, not both`);
-  }
+function assertParticipantNotSealed(participant: ParticipantRole, examiner: ExaminerRole): void {
   const sealedFields = new Set(examiner.sealedFields);
   const policyVisible = [
     ...(participant.policy?.visible ?? []),
     ...(participant.policies?.flatMap((entry) => entry.visible) ?? []),
   ];
-  for (const field of [...(participant.reads ?? []), ...policyVisible]) {
+  const mappedReads = Object.values(participant.inputReads ?? {});
+  for (const field of [...(participant.reads ?? []), ...policyVisible, ...mappedReads]) {
     if (sealedFields.has(field)) {
       throw new Error(`Sealed examiner field forbidden for participant ${participant.id}: ${field}`);
     }
@@ -156,80 +152,37 @@ function validateParticipantRole(
   if (forbiddenAction !== undefined) {
     throw new Error(`Sealed examiner action forbidden for participant ${participant.id}: ${forbiddenAction}`);
   }
-  if (participant.kind !== "pipe-agent") {
+}
+
+function validateParticipantRole(
+  participant: ParticipantRole,
+  examiner: ExaminerRole,
+  options: { readonly worldId: string },
+): EndpointCapability | undefined {
+  if (!isPresent(participant.id)) {
+    throw new Error("Participant role requires a non-empty id");
+  }
+  if (participant.policy !== undefined && participant.policies !== undefined) {
+    throw new Error(`Participant ${participant.id} must declare either policy or policies, not both`);
+  }
+  assertParticipantNotSealed(participant, examiner);
+  if (participant.kind === "policy") {
     return undefined;
   }
   if (!participant.endpoint) {
-    throw new Error(`Participant ${participant.id} with kind pipe-agent requires an endpoint`);
+    throw new Error(`Participant ${participant.id} with kind ${participant.kind} requires an endpoint`);
+  }
+  let defaultMode: "exclusive" | "partitioned" = "partitioned";
+  if (participant.kind !== "pipe-agent" && participant.endpoint.template.workspace !== "isolated") {
+    defaultMode = "exclusive";
   }
   return {
     id: participant.id,
-    kind: "pipe-agent",
-    mode: "partitioned",
+    kind: participant.kind,
+    mode: participant.mode ?? defaultMode,
     endpoint: participant.endpoint,
-    dependsOn: [worldId],
+    dependsOn: [options.worldId],
   };
-}
-
-function validateServiceRoles(services: readonly ServiceRole[], worldId: string): ServiceCapability[] {
-  return services.map((svc) => {
-    const isValid =
-      isPresent(svc.id) &&
-      isPresent(svc.revision) &&
-      isPositive(svc.capacity) &&
-      Number.isSafeInteger(svc.queue) &&
-      svc.queue >= 0 &&
-      svc.actions.length > 0 &&
-      svc.actions.every(isPresent);
-    if (!isValid) {
-      throw new Error(`Invalid shared service role: ${svc.id}`);
-    }
-    return {
-      id: svc.id,
-      kind: "service",
-      mode: "shared-service",
-      revision: svc.revision,
-      capacity: svc.capacity,
-      queue: svc.queue,
-      actions: svc.actions,
-      ...(svc.endpoint !== undefined && { endpoint: svc.endpoint }),
-      dependsOn: svc.dependsOn ?? [worldId],
-    };
-  });
-}
-
-function validateBuilderRole(builder: BuilderRole, examiner: ExaminerRole): EndpointCapability {
-  const { confinement } = builder.endpoint;
-  if (
-    !(
-      isPresent(builder.id) &&
-      confinement?.provider === "isolate" &&
-      isPresent(confinement.profile) &&
-      confinement.hasBrokerFd === true
-    )
-  ) {
-    throw new Error(`Builder ${builder.id} requires isolate confinement with profile and hasBrokerFd: true`);
-  }
-  if (findSealedActionCollision(builder.endpoint.actions, examiner.sealedActions) !== undefined) {
-    throw new Error(`Sealed examiner action forbidden for builder ${builder.id}`);
-  }
-  return {
-    id: builder.id,
-    kind: "pipe-tool",
-    mode: builder.mode,
-    endpoint: builder.endpoint,
-    ...(builder.dependsOn !== undefined && { dependsOn: builder.dependsOn }),
-  };
-}
-
-function validateExaminerCap(examiner: ExaminerRole): EndpointCapability | undefined {
-  if (examiner.endpoint === undefined) {
-    return undefined;
-  }
-  if (examiner.endpoint.confinement?.provider === "isolate") {
-    throw new Error(`Examiner ${examiner.id} must remain outside K3 isolate confinement`);
-  }
-  return { id: examiner.id, kind: "pipe-tool", mode: "exclusive", endpoint: examiner.endpoint };
 }
 
 /** Declare a four-role separated Gym environment (participant, world, shared services, sealed examiner). */
@@ -237,48 +190,51 @@ function environment(name: string, config: EnvironmentConfig): EnvironmentDescri
   if (!(isPresent(name) && isPositive(config.budget.maxActions) && isPositive(config.budget.timeoutMs))) {
     throw new Error("Environment requires a non-empty name and positive budget");
   }
-  const allCaps: Capability[] = [validateWorldRole(config.world)];
-  const routes = validateExaminerRole(config.examiner);
-  const participantCap = validateParticipantRole(config.participant, config.examiner, config.world.id);
+  const world = normalizeWorldRole(config.world);
+  const participant = normalizeParticipantRole(config.participant);
+  const examiner = normalizeExaminerRole(config.examiner);
+  const services = (config.services ?? []).map(normalizeServiceRole);
+  let builder: BuilderRole | undefined;
+  if (config.builder !== undefined) {
+    builder = normalizeBuilderRole(config.builder);
+  }
+  const allCaps: Capability[] = [validateWorldRole(world)];
+  const routes = validateExaminerRole(examiner);
+  const participantCap = validateParticipantRole(participant, examiner, { worldId: world.id });
   if (participantCap !== undefined) {
     allCaps.push(participantCap);
   }
-  if (config.builder !== undefined) {
-    allCaps.push(validateBuilderRole(config.builder, config.examiner));
+  if (builder !== undefined) {
+    allCaps.push(validateBuilderRole(builder, examiner));
   }
-  const examinerCap = validateExaminerCap(config.examiner);
+  const examinerCap = validateExaminerCap(examiner);
   if (examinerCap !== undefined) {
     allCaps.push(examinerCap);
   }
-  allCaps.push(...validateServiceRoles(config.services, config.world.id), ...(config.streams ?? []));
-  const seenIds = new Set<string>();
-  for (const entry of allCaps) {
-    if (seenIds.has(entry.id)) {
-      throw new Error(`Duplicate environment capability: ${entry.id}`);
-    }
-    seenIds.add(entry.id);
-  }
-  const sortedCaps = allCaps.toSorted((left, right) => compareKey(left.id, right.id));
-  const clusterSpec: ClusterSpec = {
-    name,
-    caps: sortedCaps.map((entry) => entry.id),
-    wires: [...(config.wires ?? [])].toSorted((left, right) =>
-      compareKey(`${left.from}:${left.to}:${left.port}`, `${right.from}:${right.to}:${right.port}`),
-    ),
+  allCaps.push(...validateServiceRoles(services, world.id), ...(config.streams ?? []));
+  const { sortedCaps, clusterSpec } = buildEnvironmentCluster(name, allCaps, {
+    wires: config.wires,
     budget: config.budget,
-    drainOrder: computeDrainOrder(sortedCaps),
-  };
+  });
+  const schemas = collectEnvironmentSchemas([
+    world.schemas,
+    participant.schemas,
+    builder?.schemas,
+    examiner.schemas,
+    ...services.map((svc) => svc.schemas),
+  ]);
   return {
     name,
-    participant: config.participant,
-    world: config.world,
-    ...(config.builder !== undefined && { builder: config.builder }),
-    services: config.services,
-    examiner: config.examiner,
+    participant,
+    world,
+    ...(builder !== undefined && { builder }),
+    services,
+    examiner,
     caps: sortedCaps,
     cluster: clusterSpec,
     routes,
-    specs: [config.examiner.monitor],
+    specs: [examiner.monitor],
+    ...(schemas !== undefined && { schemas }),
   };
 }
 
