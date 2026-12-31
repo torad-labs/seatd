@@ -2,7 +2,7 @@ import { validateContractPayload } from "./contract-evidence.policy.ts";
 import { capture, nextEvidence } from "./evidence.policy.ts";
 import { cancelAwakeables, cancelTimer, drainFinalizers } from "./finalizer.policy.ts";
 import { missingPorts } from "./keyed-coverage.policy.ts";
-import type { Admission, AwakeableRecord, Cut, Entry, Input } from "./reactions.types.ts";
+import type { Admission, AwakeableRecord, Cut, Entry, Input, KeyedScopeState } from "./reactions.types.ts";
 import { expireAwakeable, expireTimer, hasPendingWaitRecord } from "./wait-expiry.policy.ts";
 
 type ReduceFn = (
@@ -60,71 +60,62 @@ function resolveAwakeable(
   return options.reduce(admission, next, { seq: options.seq, at: options.at });
 }
 
-function replaceKeyedScope(
-  admission: Admission,
-  before: Cut,
-  options: {
-    readonly input: Extract<Input, { kind: "keyed" }>;
-    readonly oldKey: string;
-    readonly current: { readonly epoch: number; readonly supersededKeys: readonly string[] };
-    readonly seq: number;
-    readonly at: number;
-    readonly reduce: ReduceFn;
-  },
-): Cut {
-  const { scope: scopeId, key, event, payload } = options.input;
-  const { oldKey, current, seq, at, reduce } = options;
-  const nextScopes = {
-    ...before.keyedScopes,
-    [scopeId]: {
-      activeKey: key,
-      epoch: current.epoch + 1,
-      supersededKeys: [...current.supersededKeys, oldKey],
-    },
-  };
-  const finalizers = drainFinalizers(before.finalizers, oldKey, scopeId);
-  const awakeables = cancelAwakeables(before.awakeables, oldKey, scopeId);
-  const timer = cancelTimer(before.timer, oldKey, scopeId);
-  const { request: _oldReq, receipt: _oldReceipt, choice: _oldChoice, ...clean } = before;
-  return reduce(
-    admission,
-    {
-      ...clean,
-      ...(finalizers !== undefined && { finalizers }),
-      ...(awakeables !== undefined && { awakeables }),
-      ...(timer !== undefined && { timer }),
-      keyedScopes: nextScopes,
-      activeScopeId: scopeId,
-      event,
-      eventPayload: payload,
-      phase: "answered",
-      cause: seq,
-    },
-    { seq, at },
+function isKeyQueued(cut: Cut, scopeId: string, key: string): boolean {
+  return cut.queuedKeyed?.some((entry) => entry.scope === scopeId && entry.key === key) === true;
+}
+
+function isKeyActiveOrQueued(cut: Cut, scopeId: string, key: string): boolean {
+  return cut.keyedScopes?.[scopeId]?.activeKey === key || isKeyQueued(cut, scopeId, key);
+}
+
+function isQuiescentWaitingCut(cut: Cut): boolean {
+  if (cut.phase !== "waiting") {
+    return false;
+  }
+  if (cut.frontier !== undefined && missingPorts(cut.frontier).length > 0) {
+    return false;
+  }
+  return !Object.values(cut.awakeables ?? {}).some(
+    (entry) => entry.status === "pending" && entry.submission !== undefined,
   );
 }
 
-function duplicateTurn(before: Cut, input: Extract<Input, { kind: "keyed" }>, prior?: Entry): boolean {
-  const state = before.keyedScopes?.[input.scope];
-  if (input.eventId === undefined && state?.activeKey !== input.key) {
-    return (
-      before.archivedReplies?.some(
-        (entry) =>
-          entry.eventId === undefined &&
-          entry.scope === input.scope &&
-          entry.key === input.key &&
-          entry.event === input.event &&
-          Bun.deepEquals(entry.payload, input.payload),
-      ) === true
-    );
+type KeyedInput = Extract<Input, { kind: "keyed" }>;
+
+function activateKey(before: Cut, input: KeyedInput, seq: number): Cut {
+  const { scope, key, event, payload } = input;
+  const current = before.keyedScopes?.[scope] ?? { epoch: 0, supersededKeys: [] };
+  const old = current.activeKey;
+  const isReplacement = old !== undefined && old !== key;
+  let base = before;
+  let state: KeyedScopeState = { ...current, activeKey: key, epoch: Math.max(1, current.epoch) };
+  if (isReplacement) {
+    const { request: _request, receipt: _receipt, choice: _choice, queuedKeyed, ...rest } = before;
+    const remaining = queuedKeyed?.filter((queued) => queued.scope !== scope || queued.key !== old);
+    const finalizers = drainFinalizers(before.finalizers, old, scope);
+    const awakeables = cancelAwakeables(before.awakeables, old, scope);
+    base = {
+      ...rest,
+      ...(remaining !== undefined && remaining.length > 0 && { queuedKeyed: remaining }),
+      ...(finalizers !== undefined && { finalizers }),
+      ...(awakeables !== undefined && { awakeables }),
+    };
+    state = { activeKey: key, epoch: current.epoch + 1, supersededKeys: [...current.supersededKeys, old] };
   }
-  if (prior?.input.kind !== "keyed") {
-    return false;
+  let timer = cancelTimer(before.timer);
+  if (isReplacement) {
+    timer = cancelTimer(before.timer, old, scope);
   }
-  if (prior.input.event !== input.event || !Bun.deepEquals(prior.input.payload, input.payload)) {
-    throw new Error("Conflicting keyed event payload");
-  }
-  return true;
+  return {
+    ...base,
+    ...(timer !== undefined && { timer }),
+    keyedScopes: { ...before.keyedScopes, [scope]: state },
+    activeScopeId: scope,
+    event,
+    eventPayload: payload,
+    phase: "answered",
+    cause: seq,
+  };
 }
 
 function validateKeyedScopeInput(
@@ -162,7 +153,13 @@ function handleKeyed(
   }
   const spec = validateKeyedScopeInput(admission, options.input);
   const { scope: scopeId, key, event, payload, eventId } = options.input;
-  const current = before.keyedScopes?.[scopeId] ?? { epoch: 0, supersededKeys: [] };
+  const current: KeyedScopeState = before.keyedScopes?.[scopeId] ?? { epoch: 0, supersededKeys: [] };
+  if (
+    spec.policy === "reject-duplicate" &&
+    (options.isStale || current.activeKey === key || isKeyQueued(before, scopeId, key))
+  ) {
+    throw new Error(`Keyed scope ${scopeId} rejected duplicate key ${key}`);
+  }
   if (options.isStale) {
     return {
       ...before,
@@ -172,38 +169,48 @@ function handleKeyed(
       ],
     };
   }
-  if (current.activeKey === undefined || current.activeKey === key) {
-    let { epoch } = current;
-    if (current.activeKey === undefined) {
-      epoch += 1;
-    }
-    const timer = cancelTimer(before.timer);
-    const nextCut: Cut = {
-      ...before,
-      ...(timer !== undefined && { timer }),
-      keyedScopes: {
-        ...before.keyedScopes,
-        [scopeId]: { activeKey: key, epoch, supersededKeys: current.supersededKeys },
-      },
-      activeScopeId: scopeId,
-      event,
-      eventPayload: payload,
-      phase: "answered",
-      cause: options.seq,
-    };
-    return options.reduce(admission, nextCut, { seq: options.seq, at: options.at });
+  const isSupersedingActiveScope =
+    spec.policy === "replace-by-key" &&
+    before.activeScopeId === scopeId &&
+    current.activeKey !== undefined &&
+    current.activeKey !== key;
+  if (!(isSupersedingActiveScope || isQuiescentWaitingCut(before))) {
+    return { ...before, queuedKeyed: [...(before.queuedKeyed ?? []), options.input] };
   }
-  if (spec.policy === "reject-duplicate") {
-    throw new Error(`Keyed scope ${scopeId} already active for ${current.activeKey}`);
+  return options.reduce(admission, activateKey(before, options.input, options.seq), options);
+}
+
+// Admit one queued event at the idle boundary. Its reducer runs as the next
+// ordinary journal step, with the usual failure, budget and replay semantics.
+function settleQuiescentKeyedState(admission: Admission, transitioned: Cut, seq: number): Cut {
+  let cut = transitioned;
+  if (cut.phase === "closed" && cut.queuedKeyed !== undefined) {
+    const { queuedKeyed: _discarded, ...closed } = cut;
+    return closed;
   }
-  return replaceKeyedScope(admission, before, {
-    input: options.input,
-    oldKey: current.activeKey,
-    current,
-    seq: options.seq,
-    at: options.at,
-    reduce: options.reduce,
-  });
+  if (!isQuiescentWaitingCut(cut)) {
+    return cut;
+  }
+  const scope = cut.activeScopeId;
+  const state = cut.keyedScopes?.[scope ?? ""];
+  if (
+    scope !== undefined &&
+    state?.activeKey !== undefined &&
+    admission.plan.scopes?.some(
+      (spec) => spec.id === scope && spec.kind === "keyed" && spec.policy === "reject-duplicate",
+    )
+  ) {
+    // The journal's stale-key index owns settled identities, not the live cut.
+    const { activeKey: _key, ...released } = state;
+    const { activeScopeId: _scope, ...rest } = cut;
+    cut = { ...rest, keyedScopes: { ...cut.keyedScopes, [scope]: released } };
+  }
+  const { queuedKeyed, ...rest } = cut;
+  const [head, ...tail] = queuedKeyed ?? [];
+  if (head === undefined) {
+    return cut;
+  }
+  return activateKey({ ...rest, ...(tail.length > 0 && { queuedKeyed: tail }) }, head, seq);
 }
 
 function expirePendingWait(admission: Admission, before: Cut, step: Omit<Entry, "cut">): Cut | undefined {
@@ -272,4 +279,4 @@ function waiting(
   return next;
 }
 
-export { duplicateTurn, handleKeyed, resolveAwakeable, waiting };
+export { handleKeyed, isKeyActiveOrQueued, resolveAwakeable, settleQuiescentKeyedState, waiting };

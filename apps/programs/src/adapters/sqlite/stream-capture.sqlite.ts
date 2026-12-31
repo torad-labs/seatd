@@ -20,6 +20,7 @@ import {
   streamMatcher,
 } from "../../run/stream-routing.policy.ts";
 import type { ReactionStore } from "./reactions.sqlite.ts";
+import { staleKey } from "./reactions-side.sqlite.ts";
 import { readCursor, writeCursor } from "./stream-cursor.sqlite.ts";
 import type { WorkflowStore } from "./workflows.sqlite.ts";
 
@@ -189,7 +190,11 @@ function nextDelivery(
     .all(run);
   for (const { seq, observation } of heads) {
     const obs: StreamEvent = JSON.parse(observation);
-    const input = resolveMidRunStreamInput(plan, cut, { obs, at });
+    const input = resolveMidRunStreamInput(plan, cut, {
+      obs,
+      at,
+      isStale: (event: Input) => staleKey(db, run, cut, event),
+    });
     if (input !== undefined) {
       return { seq, revision, input };
     }

@@ -238,6 +238,8 @@ export type {
   RequestIntent,
   RequestOptions,
   Route,
+  SandboxConfig,
+  SandboxNetwork,
   Scalar,
   SchemaNode,
   SchemaRegistry,

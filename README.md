@@ -106,6 +106,8 @@ Seatd is pre-1.0 (version 0.5.1). See the [upgrade and rollback notes](docs/rele
 
 Use [ephemeral seats](docs/cli-reference.md#isolate) for trusted commands that need a clean workspace; native ephemeral seats still have host access. When untrusted code must not reach host credentials or sockets, use [OS confinement (`isolate`)](wiki/Portability.md#os-confinement-isolate-and-seatd_broker_fd) (`bwrap` on Linux, Seatbelt `sandbox-exec` on macOS, `deniedPaths`, and single-turn `SEATD_BROKER_FD` grants) or a [confined Core WebAssembly transform](wiki/Portability.md#use-a-confined-transform-for-a-bounded-text-operation). [Security policy](SECURITY.md)
 
+For tools that need network access but must not read held-out files, use [filesystem masking](docs/development.md#network-and-filesystem-masking). Sandboxed agents keep their network by default. A sandboxed program must opt in with `network: "inherit"`.
+
 ## Why seatd instead of tmux
 
 If you need a terminal that stays running, start with the [command map](wiki/Migration-from-tmux.md). Choose Seatd when other programs also need to read screens, send work, share services, grade outcomes or coordinate recovery.

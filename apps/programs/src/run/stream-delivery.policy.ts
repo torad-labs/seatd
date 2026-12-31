@@ -2,6 +2,7 @@ import type { KeyedScopeSpec, StreamCapability } from "@seatd/program/capabiliti
 import { type Fields, isStateValue, type StateValue } from "@seatd/program/expr";
 import type { Shape } from "@seatd/program/field-schema";
 import type { ProgramPlan } from "@seatd/program/reactions";
+import { isKeyActiveOrQueued } from "./keyed.policy.ts";
 import { missingPorts } from "./keyed-coverage.policy.ts";
 import type { Cut, Input } from "./reactions.types.ts";
 import type { StreamObservation } from "./stream-observer.types.ts";
@@ -161,23 +162,23 @@ function isMidRunDeliverable(plan: ProgramPlan, obs: StreamEventObservation): bo
 
 /**
  * The input that delivers `obs` to a waiting run. `undefined`: no awakeable for it is armed yet, so it stays queued.
- * `"refused"`: its `reject-duplicate` scope is held by another key, and refusing it is what that policy asks for.
+ * `"refused"`: the same key is already active in a `reject-duplicate` scope.
  */
 function resolveMidRunStreamInput(
   plan: ProgramPlan,
   cut: Cut,
-  options: { readonly obs: StreamEventObservation; readonly at: number },
+  options: {
+    readonly obs: StreamEventObservation;
+    readonly at: number;
+    isStale?(input: Input): boolean;
+  },
 ): Input | "refused" | undefined {
   const { obs, at } = options;
   const stream = streamOf(plan, obs);
   const scopeSpec = resolveKeyedScopeForStream(plan, stream, { eventKind: obs.eventKind });
   if (scopeSpec !== undefined) {
     const key = extractStreamKey(stream, scopeSpec, { obs });
-    const activeKey = cut.keyedScopes?.[scopeSpec.id]?.activeKey;
-    if (scopeSpec.policy === "reject-duplicate" && activeKey !== undefined && activeKey !== key) {
-      return "refused";
-    }
-    return {
+    const input: Input = {
       kind: "keyed",
       eventId: streamEventIdOf(obs),
       scope: scopeSpec.id,
@@ -185,6 +186,13 @@ function resolveMidRunStreamInput(
       event: obs.eventKind,
       payload: projectStreamPayload(plan, obs, { scopeSpec, key }),
     };
+    if (
+      scopeSpec.policy === "reject-duplicate" &&
+      (isKeyActiveOrQueued(cut, scopeSpec.id, key) || options.isStale?.(input) === true)
+    ) {
+      return "refused";
+    }
+    return input;
   }
   const armed = Object.values(cut.awakeables ?? {}).find(
     (entry) =>

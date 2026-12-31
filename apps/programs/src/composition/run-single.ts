@@ -1,3 +1,4 @@
+import { isDirectIsolateEndpoint } from "@seatd/program/capabilities";
 import type { Endpoints, Lifetime } from "../adapters/sqlite/endpoints.sqlite.ts";
 import type { ReactionStore } from "../adapters/sqlite/reactions.sqlite.ts";
 import { fenceSupersededEpoch } from "../run/cluster-lifecycle.service.ts";
@@ -56,7 +57,7 @@ async function checkerForSingle(
   live: Live,
   signal: AbortSignal,
 ): Promise<Awaited<ReturnType<typeof endpointChecker>>> {
-  if (spec.endpoint.confinement?.provider === "isolate") {
+  if (isDirectIsolateEndpoint(spec.endpoint)) {
     const epoch = ctx.rows.read(spec.run)?.activeEpoch ?? 1;
     const { profile } = spec.endpoint.confinement;
     return isolateChecker({
@@ -213,7 +214,7 @@ async function driveSingle(
         limit: { deadline: spec.deadline, signal },
       });
     }
-    if (spec.endpoint.confinement?.provider === "isolate") {
+    if (isDirectIsolateEndpoint(spec.endpoint)) {
       const binding = capBinding(spec.run, spec.endpoint.template.id, spec.key);
       live = {
         binding,

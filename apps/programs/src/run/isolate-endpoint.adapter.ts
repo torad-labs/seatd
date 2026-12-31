@@ -19,6 +19,10 @@ const activeGrantKeys = new Map<string, Set<string>>();
 /** Highest revoked epoch per scopeKey; epochs > revokedEpoch remain runnable after supersession. */
 const revokedEpochByScope = new Map<string, number>();
 
+function hasActiveIsolateTurn(scopeKey: string, epoch: number): boolean {
+  return activeGrantKeys.has(epochBucketKey(scopeKey, epoch));
+}
+
 function epochBucketKey(scopeKey: string, epoch: number): string {
   return `${scopeKey}:${epoch}`;
 }
@@ -196,33 +200,34 @@ async function runIsolatedRequest(
   const opId = digest([request.run, request.operation]);
   const grantKey = digest([live.launchKey, String(live.epoch), opId]).slice(0, GRANT_KEY_LENGTH);
   trackGrantKey(live.launchKey, live.epoch, grantKey);
-  const hostHome = hostHomeDir();
-  const launchDir = resolveLaunchWorkspace(endpoint, options.isolatedWorkspace);
-  const session = await startConfinedOs(broker, {
-    binding: {
-      run: request.run,
-      realm: live.binding.realm.id,
-      launchKey: grantKey,
-      epoch: live.epoch,
-      action: request.action,
-      operationId: opId,
-      deadlineMs: deadline,
-    },
-    launch: {
-      ...command,
-      ...launchDir,
-      deniedPaths: deniedPathsFor(root, endpoint),
-      ...(endpoint.confinement?.provider === "isolate" &&
-        endpoint.confinement.readOnlyPaths !== undefined && {
-          readOnlyPaths: endpoint.confinement.readOnlyPaths,
-        }),
-      homeDir: hostHome,
-      timeoutMs: Math.max(1, deadline - Date.now()),
-    },
-  });
-  const onAbort = (): void => session.revoke();
-  signal.addEventListener("abort", onAbort, { once: true });
+  let onAbort: (() => void) | undefined;
   try {
+    const hostHome = hostHomeDir();
+    const launchDir = resolveLaunchWorkspace(endpoint, options.isolatedWorkspace);
+    const session = await startConfinedOs(broker, {
+      binding: {
+        run: request.run,
+        realm: live.binding.realm.id,
+        launchKey: grantKey,
+        epoch: live.epoch,
+        action: request.action,
+        operationId: opId,
+        deadlineMs: deadline,
+      },
+      launch: {
+        ...command,
+        ...launchDir,
+        deniedPaths: deniedPathsFor(root, endpoint),
+        ...(endpoint.confinement?.provider === "isolate" &&
+          endpoint.confinement.readOnlyPaths !== undefined && {
+            readOnlyPaths: endpoint.confinement.readOnlyPaths,
+          }),
+        homeDir: hostHome,
+        timeoutMs: Math.max(1, deadline - Date.now()),
+      },
+    });
+    onAbort = (): void => session.revoke();
+    signal.addEventListener("abort", onAbort, { once: true });
     if (signal.aborted || isEpochRevoked(live.launchKey, live.epoch)) {
       session.revoke();
       await session.done;
@@ -234,7 +239,15 @@ async function runIsolatedRequest(
     }
     return declaredReceipt(options, buildArtifactReceipt(request, result.artifact));
   } finally {
-    signal.removeEventListener("abort", onAbort);
+    if (onAbort !== undefined) {
+      signal.removeEventListener("abort", onAbort);
+    }
+    const bucket = epochBucketKey(live.launchKey, live.epoch);
+    const keys = activeGrantKeys.get(bucket);
+    keys?.delete(grantKey);
+    if (keys?.size === 0) {
+      activeGrantKeys.delete(bucket);
+    }
     broker.revoke(grantKey);
   }
 }
@@ -258,4 +271,4 @@ function isolateChecker(options: IsolateCheckerOptions): Checker {
 }
 
 export type { IsolateCheckerOptions };
-export { isolateChecker, revokeIsolateScope };
+export { hasActiveIsolateTurn, isolateChecker, revokeIsolateScope };

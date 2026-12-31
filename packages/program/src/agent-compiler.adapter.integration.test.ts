@@ -58,6 +58,7 @@ test("buildProgram compiles cap.agent with typed outcome ports, sandbox roots, a
       profile: "agent-sandbox",
       deniedPaths: ["/work/repo/confirm"],
       readOnlyPaths: ["/work/repo"],
+      network: "inherit",
     });
     expect(agentCap.endpoint.prompts?.reviewDiff).toEqual({
       brief: "Inspect the patch for regressions.",

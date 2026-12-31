@@ -8,7 +8,7 @@ import { revisedFrontier } from "./evidence.policy.ts";
 import { beginCleanup, drainFinalizers, finishCleanup, released } from "./finalizer.policy.ts";
 import { advanceFinalizer } from "./finalizer-claim.policy.ts";
 import { initial as initialCut, replayStart } from "./initial.policy.ts";
-import { handleKeyed, resolveAwakeable, waiting } from "./keyed.policy.ts";
+import { handleKeyed, resolveAwakeable, settleQuiescentKeyedState, waiting } from "./keyed.policy.ts";
 import { verifyLateReceipt } from "./late-receipt.policy.ts";
 import { localStep } from "./local-step.policy.ts";
 import { idleWindow, resumeWindow, terminal } from "./program-status.policy.ts";
@@ -191,13 +191,12 @@ function advance(admission: Admission, before: Cut, step: StepOptions): Cut {
     return finishCleanup(pending, step.input);
   }
   const current = resumeWindow(admission, before, step);
-  const next = idleWindow(
-    budgeted(
-      admission,
-      localStep(admission, current, { step, apply: () => transition(admission, current, step) }),
-      step,
-    ),
-  );
+  const transitioned = localStep(admission, current, {
+    step,
+    apply: () => transition(admission, current, step),
+  });
+  const drained = settleQuiescentKeyedState(admission, transitioned, step.seq);
+  const next = idleWindow(budgeted(admission, drained, step));
   if (
     !admission.isLegacyReduction &&
     before.phase !== "closed" &&

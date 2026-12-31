@@ -152,6 +152,7 @@ async function cancelAttachmentSubtree(ctx: SubtreeCancelContext, id: string): P
 
 interface SingleAttachmentDriver {
   readonly root?: string;
+  readonly store?: WorkflowStore;
   readonly links: Links;
   readonly rows: Endpoints;
   readonly journal: ReactionStore;

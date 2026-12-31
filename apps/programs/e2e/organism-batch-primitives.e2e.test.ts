@@ -144,7 +144,7 @@ test(
 );
 
 test(
-  "scope.keyed replace-by-key eagerly cancels displaced continuation attachments",
+  "initial keyed wake arriving while an unkeyed attach() is sent queues without cancelling the child and runs on waiting",
   async () => {
     await using resources = new AsyncDisposableStack();
     const { daemon } = await isolated(resources);
@@ -159,9 +159,8 @@ test(
       subject: "fast:replacement",
     });
 
-    const displacedChildId = await runningChild(root, "keyed-replace-run");
+    const activeChildId = await runningChild(root, "keyed-replace-run");
 
-    const replaceStartedAt = Date.now();
     await programs.keyed({
       id: "keyed-replace-run",
       scope: "frontier",
@@ -170,12 +169,27 @@ test(
       eventId: "ev-replace-1",
       payload: { frontierId: "epoch-2" },
     });
+
+    const midSnap = await snapshot(daemon, "keyed-replace-run");
+    expect(midSnap.cut.phase).toBe("sent");
+    expect(midSnap.cut.queuedKeyed?.map((entry) => entry.key)).toEqual(["epoch-2"]);
+    {
+      using store = new WorkflowStore(`${root}/workflows.sqlite`);
+      expect(new Links(store).parent(activeChildId)?.state).toBe("running");
+    }
+
+    await Bun.write(`${home}/release-initial-child`, "go");
     await keyedRun;
 
     const settledKeyed = await waitSettledEndpoint(daemon, "keyed-replace-run", TIMEOUT_MS);
     expect(settledKeyed.cut.disposition).toBe("success");
-    await waitChildCancelled(root, displacedChildId);
-    expect(Date.now() - replaceStartedAt).toBeLessThan(EAGER_CANCEL_CEILING_MS);
+    expect(settledKeyed.cut.values).toMatchObject({
+      childSeen: `gate:${home}/release-initial-child`,
+      keyedSeen: "epoch-2",
+    });
+    expect(await daemon.host.replayProgram({ id: "keyed-replace-run" })).toEqual(
+      JSON.parse(JSON.stringify(settledKeyed.cut)),
+    );
   },
   LIMIT_MS,
 );

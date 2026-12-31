@@ -219,6 +219,8 @@ export type {
   PolicyOverride,
   PolicyRunner,
   RealmPolicy,
+  SandboxConfig,
+  SandboxNetwork,
   ScopeSpec,
   ServiceCapability,
   SpecMonitor,

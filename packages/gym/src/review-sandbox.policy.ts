@@ -1,14 +1,11 @@
 import { normalizeAbsolutePath } from "@seatd/host/confinement.port";
+import {
+  buildDarwinFilesystemSeatbeltProfile,
+  buildFilesystemSandboxCommand,
+  type ResolvedSealedPath,
+} from "@seatd/host/filesystem-sandbox.policy";
 import type { ReviewAuditInput } from "./review.types.ts";
 import { buildReviewFindingJsonSchema } from "./review-finding.policy.ts";
-
-type SealedTargetKind = "directory" | "file" | "missing";
-
-interface ResolvedSealedPath {
-  readonly requestedPath: string;
-  readonly realPath: string;
-  readonly kind: SealedTargetKind;
-}
 
 interface ReviewSandboxSpec {
   readonly backend: "linux-bwrap" | "darwin-sandbox-exec";
@@ -31,8 +28,6 @@ interface BuildClaudeReviewArgsOptions {
   readonly effort?: string | undefined;
   readonly maxTurns: number;
 }
-
-const UNSAFE_SBPL = /["\\\r\n\0]/u;
 
 /** The files and folders a review input names, so every boundary check reads the same trimmed paths. */
 function absoluteInputPaths(input: ReviewAuditInput): readonly string[] {
@@ -75,136 +70,32 @@ function buildClaudeReviewArgv(options: BuildClaudeReviewArgsOptions): readonly 
   return args;
 }
 
-/** Masks go on real paths: bwrap can't mount on a symlink, and a link to a masked path meets the mask. */
-function sealedMounts(
-  targets: readonly ResolvedSealedPath[],
-): ReadonlyMap<string, Exclude<SealedTargetKind, "missing">> {
-  const mounts = new Map<string, Exclude<SealedTargetKind, "missing">>();
-  for (const target of targets) {
-    if (target.kind !== "missing") {
-      mounts.set(normalizeAbsolutePath(target.realPath), target.kind);
-    }
-  }
-  return mounts;
-}
-
-function appendReadableTmpMounts(args: string[], spec: ReviewSandboxSpec): void {
-  for (const path of new Set([spec.cwd, ...(spec.readableTmpPaths ?? [])].map(normalizeAbsolutePath))) {
-    if (path.startsWith("/tmp/")) {
-      args.push("--ro-bind", path, path);
-    }
-  }
-}
-
-function buildLinuxBwrapLaunch(spec: ReviewSandboxSpec): readonly string[] {
-  const args: string[] = [
-    spec.sandboxExecutable,
-    "--die-with-parent",
-    "--new-session",
-    "--ro-bind",
-    "/",
-    "/",
-    "--dev",
-    "/dev",
-    "--proc",
-    "/proc",
-    "--tmpfs",
-    "/tmp",
-  ];
-
-  appendReadableTmpMounts(args, spec);
-
-  for (const scratchSubdir of spec.existingClaudeScratchDirs) {
-    args.push("--tmpfs", normalizeAbsolutePath(scratchSubdir));
-  }
-
-  for (const [mountPath, kind] of sealedMounts(spec.sealedTargets)) {
-    if (kind === "directory") {
-      args.push("--tmpfs", mountPath, "--remount-ro", mountPath);
-    } else {
-      args.push("--ro-bind", "/dev/null", mountPath);
-    }
-  }
-
-  args.push("--chdir", spec.cwd, "--clearenv");
-  for (const [envKey, envVal] of Object.entries(spec.env)) {
-    args.push("--setenv", envKey, envVal);
-  }
-  args.push("--", ...spec.claudeArgv);
-  return args;
-}
-
-function sbplQuote(rawPath: string): string {
-  if (UNSAFE_SBPL.test(rawPath)) {
-    throw new Error(`Unsafe character in sandbox path: ${rawPath}`);
-  }
-  return `"${rawPath}"`;
-}
-
-function darwinVariants(rawPath: string): readonly string[] {
-  const normalized = normalizeAbsolutePath(rawPath);
-  const variants = new Set<string>([normalized]);
-  if (normalized.startsWith("/tmp/") || normalized === "/tmp") {
-    variants.add(`/private${normalized}`);
-  } else if (normalized.startsWith("/private/tmp/") || normalized === "/private/tmp") {
-    variants.add(normalized.slice("/private".length));
-  }
-  if (normalized.startsWith("/var/") || normalized === "/var") {
-    variants.add(`/private${normalized}`);
-  } else if (normalized.startsWith("/private/var/") || normalized === "/private/var") {
-    variants.add(normalized.slice("/private".length));
-  }
-  return [...variants];
-}
-
 function buildDarwinSeatbeltProfile(
   sealedTargets: readonly ResolvedSealedPath[],
   scratchTmpDir?: string,
 ): string {
-  const deniedPaths = new Set<string>();
-  for (const target of sealedTargets) {
-    for (const candidate of [target.requestedPath, target.realPath]) {
-      for (const variant of darwinVariants(candidate)) {
-        deniedPaths.add(variant);
-      }
-    }
-  }
-  const writableLiterals = [
-    '(literal "/dev/null")',
-    '(literal "/dev/zero")',
-    '(literal "/dev/dtracehelper")',
-  ];
-  const trimmedScratch = scratchTmpDir?.trim() ?? "";
-  if (trimmedScratch.startsWith("/")) {
-    for (const variant of darwinVariants(trimmedScratch)) {
-      writableLiterals.push(`(subpath ${sbplQuote(variant)})`);
-    }
-  }
-  const lines = [
-    "(version 1)",
-    "(allow default)",
-    "(deny file-write*)",
-    `(allow file-write* ${writableLiterals.join(" ")})`,
-  ];
-  if (deniedPaths.size > 0) {
-    const filters = [...deniedPaths].map((entry) => `(subpath ${sbplQuote(entry)})`).join(" ");
-    lines.push(`(deny file-read* ${filters})`);
-    lines.push(`(deny file-write* ${filters})`);
-  }
-  return lines.join("\n");
+  return buildDarwinFilesystemSeatbeltProfile({
+    sealedTargets,
+    ...(scratchTmpDir !== undefined && { scratchTmpDir }),
+  });
 }
 
 function buildConfinedReviewCommand(spec: ReviewSandboxSpec): readonly string[] {
-  if (spec.backend === "linux-bwrap") {
-    return buildLinuxBwrapLaunch(spec);
-  }
-  return [
-    spec.sandboxExecutable,
-    "-p",
-    buildDarwinSeatbeltProfile(spec.sealedTargets, spec.scratchTmpDir),
-    ...spec.claudeArgv,
-  ];
+  return buildFilesystemSandboxCommand({
+    backend: spec.backend,
+    sandboxExecutable: spec.sandboxExecutable,
+    innerArgv: spec.claudeArgv,
+    cwd: spec.cwd,
+    existingScratchDirs: spec.existingClaudeScratchDirs,
+    readableTmpPaths: spec.readableTmpPaths,
+    scratchTmpDir: spec.scratchTmpDir,
+    sealedTargets: spec.sealedTargets,
+    shouldClearEnv: true,
+    env: spec.env,
+    network: "inherit",
+  });
 }
 
-export type { BuildClaudeReviewArgsOptions, ResolvedSealedPath, ReviewSandboxSpec, SealedTargetKind };
+export type { ResolvedSealedPath, SealedTargetKind } from "@seatd/host/filesystem-sandbox.policy";
+export type { BuildClaudeReviewArgsOptions, ReviewSandboxSpec };
 export { absoluteInputPaths, buildClaudeReviewArgv, buildConfinedReviewCommand, buildDarwinSeatbeltProfile };

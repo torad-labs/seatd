@@ -3,6 +3,7 @@ import type {
   Endpoint,
   EndpointCapability,
   RealmPolicy,
+  SandboxConfig,
   ServiceCapability,
   StdioMapping,
 } from "./capability-data.types.ts";
@@ -55,12 +56,7 @@ interface Launch {
   readonly io?: "stdio" | "jsonl" | "pty" | "agent";
   readonly workspace?: "isolated" | "shared";
   readonly mode?: "exclusive" | "partitioned";
-  readonly sandbox?: {
-    readonly profile: string;
-    readonly deniedPaths?: readonly string[];
-    readonly readOnlyRoots?: readonly string[];
-    readonly readOnlyPaths?: readonly string[];
-  };
+  readonly sandbox?: SandboxConfig;
   readonly adapter?: string;
   readonly cleanupMs?: number;
   readonly catalog?: Endpoint["catalog"];

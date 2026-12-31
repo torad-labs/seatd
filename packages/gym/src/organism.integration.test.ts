@@ -1,5 +1,11 @@
 import { expect, test } from "bun:test";
-import { compileProgram, mergedOpenSpecs, verifyBatch, verifyLink } from "@seatd/program/reactions";
+import {
+  compileProgram,
+  inheritAutoSealedConfinement,
+  mergedOpenSpecs,
+  verifyBatch,
+  verifyLink,
+} from "@seatd/program/reactions";
 import { transition } from "./_exercise.ts";
 import {
   FENCED_CUSTOM_READY_SCRIPT,
@@ -69,6 +75,26 @@ test("organism enforces sealed constitution and contracts to zero agents on clea
   expect(() => authorGymProgram(LEAKY_ORGANISM_SCRIPT)).toThrow(SEALED_EXAMINER_ERROR);
 
   const org = authorGymProgram<OrganismPlan>(ORGANISM_AUTHOR_SCRIPT);
+  expect(org.plan.scopes).toMatchObject([{ id: "loops.wakes", policy: "reject-duplicate" }]);
+  const gateCap = org.plan.caps?.find((entry) => entry.id === "fastGate");
+  const archCap = org.plan.caps?.find((entry) => entry.id === "architect");
+  const examCap = org.plan.caps?.find((entry) => entry.id === "examiner");
+  const expectedAutoMask = {
+    provider: "isolate",
+    profile: "sealed-paths",
+    deniedPaths: ["/datasets/confirm-sealed"],
+    network: "inherit",
+  } as const;
+  expect(
+    gateCap?.kind !== "service" && gateCap?.kind !== "daemon-stream" && gateCap?.endpoint.confinement,
+  ).toEqual(expectedAutoMask);
+  expect(
+    archCap?.kind !== "service" && archCap?.kind !== "daemon-stream" && archCap?.endpoint.confinement,
+  ).toEqual(expectedAutoMask);
+  expect(
+    examCap?.kind !== "service" && examCap?.kind !== "daemon-stream" && examCap?.endpoint.confinement,
+  ).toBeUndefined();
+
   const childGrant = org.objective.extension?.ports.find((entry) => entry.id === "evolveBranch");
   expect(childGrant?.deniedPaths).toEqual(["/datasets/confirm-sealed"]);
   expect(childGrant?.child.extension?.ports[0]?.deniedPaths).toEqual(["/datasets/confirm-sealed"]);
@@ -152,11 +178,34 @@ test("organism masks sealedPaths on confined architect and service-only ports an
   expect(port?.child.caps?.map((c) => c.id)).toEqual(["episodeWorld", "trainerSvc"]);
   expect(port?.child.extension?.ports[0]?.actions).toEqual(["episodeWorld.episode"]);
   expect(port?.child.extension?.ports[0]?.child.caps?.map((c) => c.id)).toEqual(["episodeWorld"]);
+  const maskedEpisodeCap = port?.child.caps?.find((c) => c.id === "episodeWorld");
+  expect(maskedEpisodeCap?.kind === "pipe-tool" && maskedEpisodeCap.endpoint.confinement).toEqual({
+    provider: "isolate",
+    profile: "sealed-paths",
+    deniedPaths: ["/datasets/confirm-sealed"],
+    network: "inherit",
+  });
   const sealedSpecs = (port?.child.specs ?? []).filter((s) => s.isSealed === true);
   const { lessonChild } = serviceAndLessonOrg;
-  const hydratedPlan = compileProgram(
+  const unmaskedPlan = compileProgram(
     { ...lessonChild.source, specs: mergedOpenSpecs(lessonChild.source.specs, sealedSpecs) ?? [] },
     { ...lessonChild.objective, specs: mergedOpenSpecs(lessonChild.objective.specs, sealedSpecs) ?? [] },
+  );
+  expect(() => verifyLink(serviceAndLessonOrg.org.plan, "evolveBranch", unmaskedPlan)).toThrow(
+    "differs from port confinement or launch envelope",
+  );
+  if (!port) {
+    throw new Error("Missing child port");
+  }
+  const hydratedPlan = compileProgram(
+    {
+      ...inheritAutoSealedConfinement(lessonChild.source, port.child),
+      specs: mergedOpenSpecs(lessonChild.source.specs, sealedSpecs) ?? [],
+    },
+    {
+      ...inheritAutoSealedConfinement(lessonChild.objective, port.child),
+      specs: mergedOpenSpecs(lessonChild.objective.specs, sealedSpecs) ?? [],
+    },
   );
   expect(verifyLink(serviceAndLessonOrg.org.plan, "evolveBranch", hydratedPlan).name).toBe("drill-lesson");
 });

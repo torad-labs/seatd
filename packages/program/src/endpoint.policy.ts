@@ -4,6 +4,7 @@ import {
   checkPrompts,
   normalizeAbsoluteList,
   pinPrompts,
+  validateSandboxNetwork,
 } from "./agent-prompts.policy.ts";
 import { pinEndpointTimeouts, validateEndpointOutcomes } from "./native-outcomes.policy.ts";
 import type { CheckObjective, ConfinementSpec, Endpoint, EndpointTemplate } from "./program.types.ts";
@@ -104,6 +105,7 @@ function pinConfinement(base: Endpoint, confinement: ConfinementSpec): Endpoint 
     if (!text(confinement.profile)) {
       throw new Error("Expected a named isolate confinement profile");
     }
+    const network = validateSandboxNetwork(confinement.network);
     const deniedPaths = normalizeAbsoluteList("deniedPaths", confinement.deniedPaths);
     const readOnlyPaths = normalizeAbsoluteList("readOnlyPaths", confinement.readOnlyPaths);
     return {
@@ -114,6 +116,7 @@ function pinConfinement(base: Endpoint, confinement: ConfinementSpec): Endpoint 
         ...(confinement.hasBrokerFd !== undefined && { hasBrokerFd: confinement.hasBrokerFd }),
         ...(deniedPaths !== undefined && { deniedPaths }),
         ...(readOnlyPaths !== undefined && { readOnlyPaths }),
+        ...(network !== undefined && { network }),
       },
     };
   }

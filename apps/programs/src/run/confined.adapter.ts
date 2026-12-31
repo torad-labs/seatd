@@ -1,3 +1,4 @@
+import { isPipeSandboxedEndpoint } from "@seatd/program/capabilities";
 import type { Endpoint, EndpointTemplate } from "@seatd/program/reactions";
 import { COMPILED_MODULE_ROOT, isMulticallBinary } from "@seatd/protocol/compiled-program";
 import type { AdapterCatalog, PayloadSchema } from "@seatd/protocol/pipe-interfaces.types";
@@ -7,6 +8,7 @@ import { compileTsSourceCandidate } from "../control/author.adapter.ts";
 import type { Delivery } from "./confined-grant.policy.ts";
 import { bareActionName } from "./endpoint-evidence.policy.ts";
 import { prepareGuest } from "./guest.adapter.ts";
+import { pipeSandboxedTemplate } from "./pipe-sandbox.adapter.ts";
 import type { Receipt } from "./reactions.types.ts";
 import { digest } from "./values.policy.ts";
 
@@ -28,6 +30,9 @@ function self(): string[] {
 }
 
 function launchTemplate(root: string, key: string, endpoint: Endpoint): EndpointTemplate {
+  if (isPipeSandboxedEndpoint(endpoint)) {
+    return pipeSandboxedTemplate(root, endpoint);
+  }
   if (endpoint.confinement?.provider !== "wasm-v1") {
     return endpoint.template;
   }

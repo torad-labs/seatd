@@ -1,3 +1,4 @@
+import { isKeyActiveOrQueued } from "./keyed.policy.ts";
 import type { AwakeableRecord, Cut, Input } from "./reactions.types.ts";
 
 // Each entry keeps the live working set. The immutable inputs own key identity;
@@ -52,7 +53,7 @@ function rememberKey(seen: Set<string>, before: Cut, input: Input): boolean {
     return false;
   }
   const identity = JSON.stringify([input.scope, input.key]);
-  const stale = seen.has(identity) && before.keyedScopes?.[input.scope]?.activeKey !== input.key;
+  const stale = seen.has(identity) && !isKeyActiveOrQueued(before, input.scope, input.key);
   seen.add(identity);
   return stale;
 }

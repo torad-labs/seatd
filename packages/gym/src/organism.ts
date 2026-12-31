@@ -22,7 +22,8 @@ import {
   resolveBranchOutcomeShape,
 } from "./organism-branch.policy.ts";
 import { buildOrganismExtension, buildParentConstitutionMonitor } from "./organism-constitution.policy.ts";
-import { resolveOrganismBudget, withMaskedBinding } from "./organism-envelope.policy.ts";
+import { resolveOrganismBudget } from "./organism-envelope.policy.ts";
+import { withMaskedBinding, withMaskedMember } from "./organism-masking.policy.ts";
 import { buildReviewReducers } from "./organism-review.policy.ts";
 import { buildOrganismRules } from "./organism-rules.policy.ts";
 import {
@@ -80,9 +81,13 @@ function resolveRoleOperation(
   };
 }
 
-function resolveGateRole(specInput: Binding | OrganismGateSpec): OrganismWiringSpec["gate"] {
+function resolveGateRole(
+  specInput: Binding | OrganismGateSpec,
+  sealedPaths: readonly string[],
+): OrganismWiringSpec["gate"] {
   const normalized: OrganismGateSpec = normalizeRoleSpec(specInput);
-  const resolved = resolveRoleOperation(normalized.capability, normalized.action ?? "check");
+  const maskedCap = withMaskedBinding(normalized.capability, sealedPaths);
+  const resolved = resolveRoleOperation(maskedCap, normalized.action ?? "check");
   const cleanOutcome = normalized.cleanOutcome ?? resolved.outcomeNames[0] ?? "";
   const stalledOutcome = normalized.stalledOutcome ?? resolved.outcomeNames[1] ?? "";
   if (
@@ -158,7 +163,14 @@ function resolveReviewRole(
   }
   let unit: TrainingReviewUnit;
   if (isTrainingReviewUnit(unitOrConfig)) {
+    const { id, config } = unitOrConfig;
     unit = unitOrConfig;
+    if (options.sealedPaths.length > 0) {
+      unit = trainingReview(id, {
+        ...config,
+        sealedPaths: [...toReviewPathEntries(config.sealedPaths), ...options.sealedPaths],
+      });
+    }
   } else {
     const mergedSealed = [...toReviewPathEntries(unitOrConfig.sealedPaths), ...options.sealedPaths];
     unit = trainingReview(`${name}-reviewer`, {
@@ -202,13 +214,15 @@ function assembleOrganismSource(
   if (review !== undefined) {
     parentCaps.push(review.unit.capability);
   }
-  if (config.extraCaps !== undefined) {
-    parentCaps.push(...config.extraCaps);
+  for (const extra of config.extraCaps ?? []) {
+    parentCaps.push(withMaskedMember(extra, config.sealedPaths ?? []));
   }
   return program({
     name,
     caps: parentCaps,
-    scopes: [scope.keyed(wakeScope, { keyField: "wakeKey", policy: "replace-by-key", events: [wakeEvent] })],
+    scopes: [
+      scope.keyed(wakeScope, { keyField: "wakeKey", policy: "reject-duplicate", events: [wakeEvent] }),
+    ],
     specs: [buildParentConstitutionMonitor(name, examiner.certifiedOutcome), ...(config.extraSpecs ?? [])],
     effects: {
       [branchPort]: {
@@ -238,7 +252,7 @@ function organism(name: string, config: OrganismConfig): OrganismPlan {
   const branchOutcomeShape = resolveBranchOutcomeShape(config.branchOutcomeShape);
   const loopCapId = config.loopCapId ?? "loops";
   const sealedPaths = config.sealedPaths ?? [];
-  const gate = resolveGateRole(config.fastGate);
+  const gate = resolveGateRole(config.fastGate, sealedPaths);
   const review = resolveReviewRole(name, config.review, { defaultCwd: config.cwd, sealedPaths });
   const architect = resolveArchitectRole(config.architect, sealedPaths);
   const examiner = resolveExaminerRole(config.examiner);

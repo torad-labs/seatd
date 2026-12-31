@@ -183,8 +183,12 @@ function buildKeyedReplaceParent(home: string, peerPath: string): ProgramPlan {
       caps: [grand.echoCap],
       scopes: [keyedScope],
       emits: { frontierUpdated: { frontierId: "string" } },
-      initial: { phase: "init" },
-      reducers: [],
+      awakeables: { waitKeyed: { cmd: "string" } },
+      initial: { phase: "init", childSeen: "", keyedSeen: "" },
+      reducers: [
+        { id: "rec-child", when: "childDone", patch: { childSeen: "seen" } },
+        { id: "rec-echo", when: "done", patch: { keyedSeen: "seen" } },
+      ],
       rules: [
         on({ id: "start-slow", when: "program.started", attaches: ["slowChild"] }, ({ attach }) =>
           attach(
@@ -193,21 +197,24 @@ function buildKeyedReplaceParent(home: string, peerPath: string): ProgramPlan {
             {
               payload: {
                 proposal: { op: "lit", value: JSON.stringify(grand.plan) },
-                subject: { op: "lit", value: "hold:displaced" },
+                subject: { op: "lit", value: `gate:${home}/release-initial-child` },
               },
             },
           ),
         ),
+        on({ id: "on-child", when: "childDone" }, ({ awakeable, stop }) =>
+          awakeable("waitKeyed", { deadlineMs: TIMEOUT_MS, onExpire: stop("failure") }),
+        ),
+        on({ id: "on-wake", when: "waitKeyed" }, ({ stop }) => stop("failure")),
         on({ id: "on-frontier", when: "frontierUpdated" }, ({ request }) =>
           request("echo.run", {}, { payload: { subject: { op: "event", path: ["frontierId"] } } }),
         ),
         on({ id: "on-echo", when: "done" }, ({ stop }) => stop("success")),
         on({ id: "on-echo-fail", when: "failed" }, ({ stop }) => stop("failure")),
-        on({ id: "on-child", when: "childDone" }, ({ stop }) => stop("failure")),
         on({ id: "on-refused", when: "childRefused" }, ({ stop }) => stop("failure")),
       ],
     }),
-    keyedReplaceObjective(grand),
+    keyedReplaceObjective(grand, true),
   );
 }
 

@@ -180,7 +180,12 @@ async function retireRunStreams(
   }
 }
 
+function hasActiveStreamPoll(rows: Endpoints, run: string): boolean {
+  return activePolls.get(rows)?.has(run) === true;
+}
+
 export {
+  hasActiveStreamPoll,
   holdForStreams,
   nextStreamWakeDeadline,
   releaseAllStreams,

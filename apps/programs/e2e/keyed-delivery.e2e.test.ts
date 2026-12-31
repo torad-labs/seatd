@@ -250,6 +250,12 @@ test(
     await applied(home, "grade");
     try {
       const deadline = 10_000;
+      const current = await snapshot(daemon, id);
+      await programs.keyed({ ...old, eventId: "same-branch" }, { timeoutMs: deadline });
+      const queued = await snapshot(daemon, id);
+      expect(queued.cut.request).toEqual(current.cut.request);
+      expect(queued.cut.phase).toBe("sent");
+      expect(queued.cut.queuedKeyed).toMatchObject([{ eventId: "same-branch", key: old.key }]);
       await programs.keyed(
         { ...old, event: "finish", key: "two", payload: { branch: "two" } },
         { timeoutMs: deadline },

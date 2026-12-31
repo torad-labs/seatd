@@ -14,6 +14,7 @@ type ContinueRun = (request: Request) => Promise<void>;
 type CancelDisplacedAttachment = (request: Request) => Promise<void>;
 
 interface Controller {
+  isActive(id: string): boolean;
   observe(run: string, fact: Observation): void;
   bindAttachments(continuation: ContinueRun, cancelDisplaced?: CancelDisplacedAttachment): void;
   bindSubprograms(subprograms: SubprogramRuntime): void;

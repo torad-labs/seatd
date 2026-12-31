@@ -1,7 +1,7 @@
 import { controlFields } from "./control-fields.policy.ts";
 import { validateMonitorSpec } from "./monitor.policy.ts";
 import { requireSubset } from "./objective.policy.ts";
-import { assertOpenTopologyBounds } from "./open-topology-bounds.policy.ts";
+import { assertOpenTopologyBounds, isConfinementWithinEnvelope } from "./open-topology-bounds.policy.ts";
 import type {
   Capability,
   CheckObjective,
@@ -21,8 +21,8 @@ function assertSameEnvelope(actual: Endpoint, expected: Endpoint): void {
   const isIdenticalEnvelope =
     JSON.stringify(actual.template) === JSON.stringify(expected.template) &&
     JSON.stringify(actual.catalog) === JSON.stringify(expected.catalog) &&
-    JSON.stringify(actual.confinement ?? null) === JSON.stringify(expected.confinement ?? null) &&
-    actual.cleanupMs === expected.cleanupMs;
+    actual.cleanupMs === expected.cleanupMs &&
+    isConfinementWithinEnvelope(actual, expected);
   if (!isIdenticalEnvelope) {
     throw new Error(`Endpoint ${actual.template.id} differs from port confinement or launch envelope`);
   }

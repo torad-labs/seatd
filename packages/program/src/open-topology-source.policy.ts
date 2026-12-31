@@ -1,4 +1,4 @@
-import type { Capability, Exit, ExtensionPort, Source } from "./program.types.ts";
+import type { Capability, CheckObjective, Endpoint, Exit, ExtensionPort, Source } from "./program.types.ts";
 import { possibleFromIntent, withExpiryRoutes } from "./program-checks.policy.ts";
 import { isRecord, json } from "./schema.policy.ts";
 import {
@@ -43,6 +43,38 @@ function isSubprogramReferenced(
   return [...operationsByName.keys()].some(
     (name) => usedActions.has(`${capId}.${name}`) || (subprogramCount === 1 && usedActions.has(name)),
   );
+}
+
+// Only implicit organism masks travel with an otherwise unconfined binding.
+// An explicitly sandboxed grant must still be supplied and verified as authored.
+function maskedEndpoint(endpoint: Endpoint, grant: CheckObjective, id: string): Endpoint {
+  const member = grant.caps?.find((candidate) => candidate.id === id);
+  let expected = grant.endpoint;
+  if (member?.kind === "pipe-tool" || member?.kind === "pipe-agent") {
+    expected = member.endpoint;
+  }
+  const mask = expected?.confinement;
+  if (endpoint.confinement === undefined && mask?.provider === "isolate" && mask.profile === "sealed-paths") {
+    return { ...endpoint, confinement: mask };
+  }
+  return endpoint;
+}
+
+function inheritAutoSealedConfinement<T extends Pick<Source, "caps" | "endpoint">>(
+  value: T,
+  grant: CheckObjective,
+): T {
+  const caps = value.caps?.map((member) => {
+    if (member.kind === "pipe-tool" || member.kind === "pipe-agent") {
+      return { ...member, endpoint: maskedEndpoint(member.endpoint, grant, member.id) };
+    }
+    return member;
+  });
+  return {
+    ...value,
+    ...(caps !== undefined && { caps }),
+    ...(value.endpoint && { endpoint: maskedEndpoint(value.endpoint, grant, value.endpoint.template.id) }),
+  };
 }
 
 function effectiveCapsOf(
@@ -143,7 +175,8 @@ function mergedOpenSpecs(
   return [...inherited, ...sourceSpecs];
 }
 
-function hydrateOpenTopologySource(source: Source, grant: ExtensionPort): Source {
+function hydrateOpenTopologySource(raw: Source, grant: ExtensionPort): Source {
+  const source = inheritAutoSealedConfinement(raw, grant.child);
   const usedActions = referencedRuleActions(source);
   const activeCaps = effectiveCapsOf(source, grant, usedActions);
   const sealedSpecs = (grant.child.specs ?? []).filter((entry) => entry.isSealed === true);
@@ -176,4 +209,4 @@ function parseSourceCandidate(rawSource: unknown): Source {
   return JSON.parse(JSON.stringify(rawSource));
 }
 
-export { hydrateOpenTopologySource, mergedOpenSpecs, parseSourceCandidate };
+export { hydrateOpenTopologySource, inheritAutoSealedConfinement, mergedOpenSpecs, parseSourceCandidate };
