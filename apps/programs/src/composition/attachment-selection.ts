@@ -51,17 +51,30 @@ function cancellationTarget(links: Links, command: LinkCommand, actor: string): 
   return selected;
 }
 
-function deadlineForLink(link: Link, rows: Endpoints, options: { readonly journal: ReactionStore }): number {
+function isClosingCleanChild(
+  link: Link,
+  rows: Endpoints,
+  options: { readonly journal: ReactionStore },
+): boolean {
   const row = rows.read(link.child);
   if (
-    row &&
-    !row.settled &&
-    row.live !== undefined &&
-    options.journal.read(link.child).cut.phase === "closed"
+    row === undefined ||
+    row.settled === true ||
+    row.fault !== undefined ||
+    row.cancelled === true ||
+    row.live === undefined ||
+    options.journal.read(link.child).cut.phase !== "closed"
   ) {
+    return false;
+  }
+  return Date.now() < options.journal.read(link.id).cut.deadline;
+}
+
+function deadlineForLink(link: Link, rows: Endpoints, options: { readonly journal: ReactionStore }): number {
+  if (isClosingCleanChild(link, rows, options)) {
     return options.journal.read(link.id).cut.deadline;
   }
-  return wakeAt(link.deadline, row);
+  return wakeAt(link.deadline, rows.read(link.child));
 }
 
 function hasProvenSettledChild(rows: Endpoints, child: string, status: "cancelled" | "incomplete"): boolean {
@@ -188,6 +201,7 @@ export {
   continuationLinkFor,
   deadlineForLink,
   hasProvenSettledChild,
+  isClosingCleanChild,
   isDisplacedContinuation,
   isReadyChildLink,
   linkCommand,

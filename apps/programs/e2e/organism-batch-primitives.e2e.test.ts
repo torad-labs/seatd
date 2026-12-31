@@ -11,10 +11,13 @@ import {
   buildKeyedReplaceParent,
   buildNestedBatchParent,
 } from "./_organism-nested-fixtures.ts";
+import { buildSingleAttachCrashAndReturnOrganism } from "./_organism-single-attach.ts";
 import { isolated, LIMIT_MS, snapshot, waitSettledEndpoint, waitUntil } from "./_program-session.ts";
 
 const FAST_RACE_CEILING_MS = 10_000;
 const EAGER_CANCEL_CEILING_MS = 5000;
+const SINGLE_CRASH_RECOVERY_CEILING_MS = 15_000;
+const EXPECTED_ERA_TWO_LOSS = 0.125;
 
 function runningChild(root: string, id: string): Promise<string> {
   return waitUntil(
@@ -227,6 +230,37 @@ test(
     expect((await waitSettledEndpoint(daemon, "keyed-k2k-run", TIMEOUT_MS)).cut.disposition).toBe("success");
     await waitChildCancelled(root, displacedChildId);
     expect(Date.now() - replaceStartedAt).toBeLessThan(EAGER_CANCEL_CEILING_MS);
+  },
+  LIMIT_MS,
+);
+
+test(
+  "organism single-child attach propagates mid-request tool crash immediately and forwards typed stop payload to examiner.certify",
+  async () => {
+    await using resources = new AsyncDisposableStack();
+    const { daemon } = await isolated(resources);
+    const { home } = daemon.place;
+    const { programs } = daemon.host;
+    const orgPlan = await buildSingleAttachCrashAndReturnOrganism(home);
+
+    const startedAt = Date.now();
+    await programs.run({
+      id: "single-org-crash-return",
+      plan: JSON.parse(JSON.stringify(orgPlan)),
+      subject: "campaign-1",
+    });
+    const settled = await waitSettledEndpoint(daemon, "single-org-crash-return", TIMEOUT_MS);
+    const elapsedMs = Date.now() - startedAt;
+
+    expect(elapsedMs).toBeLessThan(SINGLE_CRASH_RECOVERY_CEILING_MS);
+    expect(settled.cut.disposition).toBe("graduated");
+    expect(settled.cut.values).toMatchObject({
+      refusalCount: 1,
+      promotedCount: 1,
+      checkpointPath: "/ckpt/era-2.pt",
+      valLoss: EXPECTED_ERA_TWO_LOSS,
+      graduatedPlaybook: ["era-2-single"],
+    });
   },
   LIMIT_MS,
 );

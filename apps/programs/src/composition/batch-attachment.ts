@@ -1,26 +1,13 @@
-import {
-  type BatchRecord,
-  summary as batchSummaryOf,
-  grade,
-} from "../adapters/sqlite/batch-summary.sqlite.ts";
+import type { BatchRecord } from "../adapters/sqlite/batch-summary.sqlite.ts";
 import type { Batches } from "../adapters/sqlite/batches.sqlite.ts";
 import type { Endpoints } from "../adapters/sqlite/endpoints.sqlite.ts";
 import type { Link, Links } from "../adapters/sqlite/links.sqlite.ts";
 import type { ReactionStore } from "../adapters/sqlite/reactions.sqlite.ts";
 import type { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
-import type { ChildResult } from "../run/child-result.types.ts";
 import { isReadyChildLink } from "./attachment-selection.ts";
 import type { BatchRunner } from "./batch-runner.ts";
+import { isInFlightChildStillLive } from "./child-liveness.ts";
 import type { runCoordinator } from "./run-coordinator.ts";
-
-const MAX_WINNING_SLOTS = 256;
-
-function isBatchCancelled(record: BatchRecord): boolean {
-  return record.slots.some(
-    (slot) =>
-      (slot.state === "cancelled" || slot.state === "withdrawing") && slot.disposition !== "early-stop",
-  );
-}
 
 function submitBatchLink(
   groups: BatchRunner,
@@ -39,55 +26,6 @@ function submitBatchLink(
     plan: link.plan,
     batch: { ...link.batch, completion: link.batch.completion ?? {} },
   });
-}
-
-function evaluateSettledBatch(link: Link, batches: Batches): ChildResult | "pending" {
-  const record = batches.read(link.child);
-  if (!record) {
-    return "pending";
-  }
-  const view = batchSummaryOf(record);
-  const wasCancelled = isBatchCancelled(record);
-  if (view.counts.unresolved > 0) {
-    if (wasCancelled) {
-      return { status: "cancelled" };
-    }
-    const isHaltedWithQuarantine =
-      !record.slots.some((slot) => slot.state === "active" || slot.state === "withdrawing") &&
-      record.slots.some((slot) => slot.state === "quarantined");
-    if (Date.now() >= link.deadline || isHaltedWithQuarantine) {
-      return { status: "incomplete" };
-    }
-    return "pending";
-  }
-  if (wasCancelled) {
-    return { status: "cancelled" };
-  }
-  if (Date.now() >= link.deadline) {
-    return { status: "incomplete" };
-  }
-  const winningSlots = record.slots
-    .filter((slot) => grade(slot) === "success")
-    .map((slot) => slot.id)
-    .slice(0, MAX_WINNING_SLOTS);
-  const fields = {
-    batchStatus: view.status,
-    expected: view.counts.expected,
-    success: view.counts.success,
-    loss: view.counts.loss,
-    graded: view.counts.graded,
-    skipped: view.counts.skipped,
-    invalid: view.counts.invalid,
-    replacements: view.counts.replacements,
-    winningSlots,
-  };
-  if (view.status === "complete" || view.status === "stopped" || view.status === "empty") {
-    return { status: "success", reference: `batch:${link.digest}`, value: fields };
-  }
-  if (view.status === "insufficient" || view.status === "invalid") {
-    return { status: "failure", value: fields };
-  }
-  return { status: "incomplete" };
 }
 
 interface BatchAttachmentDriver {
@@ -213,6 +151,7 @@ async function cancelAttachmentSubtree(ctx: SubtreeCancelContext, id: string): P
 }
 
 interface SingleAttachmentDriver {
+  readonly root?: string;
   readonly links: Links;
   readonly rows: Endpoints;
   readonly journal: ReactionStore;
@@ -221,6 +160,24 @@ interface SingleAttachmentDriver {
   schedule(link: Link): void;
   fail(link: Link): Promise<void>;
   deliver(link: Link): Promise<void>;
+}
+
+async function hasUnsettledInFlightFailure(
+  driver: SingleAttachmentDriver,
+  child: string,
+  deadline: number,
+): Promise<boolean> {
+  const latest = driver.rows.read(child);
+  if (latest === undefined || latest.settled === true) {
+    return false;
+  }
+  if (latest.fault !== undefined) {
+    return true;
+  }
+  if (latest.live === undefined || driver.journal.read(child).cut.phase !== "sent") {
+    return false;
+  }
+  return !(await isInFlightChildStillLive(driver, child, { deadline }));
 }
 
 async function driveSingleAttachment(driver: SingleAttachmentDriver, link: Link): Promise<void> {
@@ -242,15 +199,18 @@ async function driveSingleAttachment(driver: SingleAttachmentDriver, link: Link)
     if (!(error instanceof Error)) {
       throw error;
     }
-    const row = driver.rows.read(child);
-    if (row?.live && driver.journal.read(child).cut.phase === "sent" && Date.now() < deadline) {
+    if (await isInFlightChildStillLive(driver, child, { deadline })) {
       driver.schedule(link);
       return;
     }
     return driver.fail(link);
   }
   driver.signal.throwIfAborted();
+  if (await hasUnsettledInFlightFailure(driver, child, deadline)) {
+    return driver.fail(link);
+  }
   await driver.deliver(link);
 }
 
-export { cancelAttachmentSubtree, driveBatchAttachment, driveSingleAttachment, evaluateSettledBatch };
+export type { SingleAttachmentDriver };
+export { cancelAttachmentSubtree, driveBatchAttachment, driveSingleAttachment };

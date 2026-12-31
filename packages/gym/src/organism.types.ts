@@ -7,6 +7,7 @@ import type {
   ProgramPlan,
   RealmPolicy,
   Reducer,
+  Shape,
   Source,
   SpecMonitor,
 } from "@seatd/program/program";
@@ -17,6 +18,7 @@ interface OrganismGateSpec {
   readonly action?: string;
   readonly cleanOutcome?: string;
   readonly stalledOutcome?: string;
+  readonly reads?: Readonly<Record<string, string>>;
 }
 
 interface OrganismReviewSpec {
@@ -30,6 +32,7 @@ interface OrganismArchitectSpec {
   readonly capability: Binding;
   readonly action?: string;
   readonly proposedOutcome?: string;
+  readonly reads?: Readonly<Record<string, string>>;
 }
 
 interface OrganismExaminerSpec {
@@ -37,6 +40,7 @@ interface OrganismExaminerSpec {
   readonly action?: string;
   readonly certifiedOutcome?: string;
   readonly sealedActions?: readonly string[];
+  readonly reads?: Readonly<Record<string, string>>;
 }
 
 interface OrganismChildEnvelope {
@@ -73,6 +77,8 @@ interface OrganismConfig {
   readonly architect: Binding | OrganismArchitectSpec;
   readonly examiner: Binding | OrganismExaminerSpec;
   readonly childEnvelope: OrganismChildEnvelope;
+  /** Typed return fields expected on `branchDone` (merged with `{ child: "string" }`) and forwarded into state and `examiner.certify`. */
+  readonly branchOutcomeShape?: Shape;
   readonly budget?: OrganismBudgetConfig;
   readonly branchPort?: string;
   readonly loopCapId?: string;

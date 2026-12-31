@@ -2,9 +2,10 @@ import { expr } from "@seatd/program/expr";
 import { type Controller, type Expr, type Fields, type Reducer, reduce } from "@seatd/program/program";
 import {
   mapInputReadsAndLiterals,
-  type OrganismWiringSpec,
   type ResolvedRoleAction,
-} from "./organism-state.policy.ts";
+  roleMappingOptions,
+} from "./organism-branch.policy.ts";
+import type { OrganismWiringSpec } from "./organism-state.policy.ts";
 import { REVIEW_AUDIT_INPUT_SHAPE } from "./review-shapes.policy.ts";
 
 function buildActionRequestRule(
@@ -12,7 +13,11 @@ function buildActionRequestRule(
   when: string,
   options: { readonly role: ResolvedRoleAction; readonly initial: Fields },
 ): Controller {
-  const { reads, payload, stateKeys } = mapInputReadsAndLiterals(options.role.inputShape, options.initial);
+  const { reads, payload, stateKeys } = mapInputReadsAndLiterals(
+    options.role.inputShape,
+    options.initial,
+    roleMappingOptions(options.role),
+  );
   return {
     id,
     when,
@@ -88,7 +93,7 @@ function buildPostReviewRouter(
   initial: Fields,
   shouldSkipExpr: Expr | undefined,
 ): (ruleId: string, whenEvent: string) => Controller {
-  const archCall = mapInputReadsAndLiterals(architect.inputShape, initial);
+  const archCall = mapInputReadsAndLiterals(architect.inputShape, initial, roleMappingOptions(architect));
   const invokeArch = {
     kind: "request" as const,
     action: architect.actionKey,
@@ -117,8 +122,8 @@ function buildPostReviewRouter(
 
 function buildSkipContinuationRule(spec: OrganismWiringSpec, initial: Fields): Controller {
   const { gate, examiner } = spec;
-  const gateCall = mapInputReadsAndLiterals(gate.inputShape, initial);
-  const examCall = mapInputReadsAndLiterals(examiner.inputShape, initial);
+  const gateCall = mapInputReadsAndLiterals(gate.inputShape, initial, roleMappingOptions(gate));
+  const examCall = mapInputReadsAndLiterals(examiner.inputShape, initial, roleMappingOptions(examiner));
   return {
     id: "continue-after-review-skip",
     when: "reviewExpansionSkipped",
