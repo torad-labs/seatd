@@ -144,3 +144,22 @@ test("rejects sealed examiner fields in participant.policies and simultaneous po
   });
   expect(bothErr).toContain("either policy or policies");
 });
+
+test("auto-wires participant.policies into ready and advanced chooseMenu rules without manual participantRules", () => {
+  const env = makeMultiPolicyEnvironment([firstPolicy, secondPolicy]);
+  const work = trials("auto-multi-policy-trials", {
+    trials: threeTrials.slice(0, 2),
+    concurrency: 2,
+    maxSteps: MAX_STEPS,
+    timeoutMs: TIMEOUT_MS,
+  });
+  const built = authored<LessonPlan>("lesson", "auto-multi-policy-lesson", {
+    mode: "interactive",
+    environment: env,
+    trials: work,
+    moves: ["fast", "deep"],
+  });
+  const plan = compileProgram(built.source, built.objective);
+  expect(plan.objective.policies?.map((entry) => entry.rule)).toEqual(["chooseFirst", "chooseFollowup"]);
+  expect(verifyReactions(JSON.parse(JSON.stringify(plan)), plan.objective)).toEqual(plan);
+});

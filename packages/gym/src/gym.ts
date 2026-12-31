@@ -18,16 +18,9 @@ import { episode as createEpisode } from "./episode.ts";
 import { exercise as createExercise } from "./exercise.ts";
 import type { GradingSuite } from "./grading.ts";
 import type { BatchManifest, LabelRule, Project, Receipt, Recipe } from "./gym.types.ts";
-import {
-  closedShape,
-  lesson as createLesson,
-  failOn,
-  finish,
-  interactiveBody,
-  refused,
-  remember,
-  startWithCleanup,
-} from "./lesson.ts";
+import { lesson as createLesson } from "./lesson.ts";
+import { interactiveBody } from "./lesson-body.policy.ts";
+import { closedShape, failOn, finish, refused, remember, startWithCleanup } from "./lesson-native.policy.ts";
 import { organism as createOrganism } from "./organism.ts";
 import {
   setDefaultReviewRunnerCmd as configureReviewRunnerCmd,
@@ -139,12 +132,16 @@ export type { ExerciseConfig } from "./exercise.ts";
 export type { GradingSuite } from "./grading.ts";
 export type {
   BatchManifest,
+  BuilderBindingRole,
   BuilderRole,
+  BuilderRoleInput,
   CaptureClass,
   CaptureSpec,
   EnvironmentConfig,
   EnvironmentDescriptor,
+  ExaminerBindingRole,
   ExaminerRole,
+  ExaminerRoleInput,
   LabelDecision,
   LabelMapping,
   LabelRule,
@@ -152,19 +149,27 @@ export type {
   LessonGradingConfig,
   LessonPlan,
   LessonSchemaConfig,
+  ParticipantBindingRole,
+  ParticipantMoveMap,
+  ParticipantMoves,
   ParticipantRole,
+  ParticipantRoleInput,
   PrepareConfig,
   PreparePlan,
   Project,
   Receipt,
   Recipe,
+  ServiceBindingRole,
   ServiceRole,
+  ServiceRoleInput,
   Slot,
   Trial,
   TrialsConfig,
   TrialsPlan,
   ViewSpec,
+  WorldBindingRole,
   WorldRole,
+  WorldRoleInput,
 } from "./gym.types.ts";
 export type {
   OrganismArchitectSpec,
@@ -182,6 +187,8 @@ export type {
   ReviewAuditInput,
   ReviewFinding,
   ReviewFindingValidation,
+  ReviewPathInput,
+  ReviewPathListInput,
   ReviewPromptOptions,
   TrainingReviewConfig,
   TrainingReviewOutcomes,

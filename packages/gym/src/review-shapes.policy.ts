@@ -10,6 +10,15 @@ const REVIEW_AUDIT_INPUT_SHAPE = {
   mlflowUri: "string",
   historyPath: "string",
   contextSummary: "string",
+  cwd: "string",
+  sealedPaths: {
+    kind: "union",
+    variants: ["string", { kind: "array", element: "string" }],
+  },
+  readOnlyFrom: {
+    kind: "union",
+    variants: ["string", { kind: "array", element: "string" }],
+  },
 } as const;
 
 const REVIEW_COMPLETED_SHAPE = {

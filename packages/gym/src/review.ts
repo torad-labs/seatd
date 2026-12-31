@@ -7,6 +7,12 @@ import type {
   TrainingReviewUnit,
 } from "./review.types.ts";
 import { DEFAULT_MAX_TURNS, DEFAULT_TIMEOUT_MS } from "./review-cli.policy.ts";
+import {
+  assertStaticAbsolutePath,
+  isReviewExpr,
+  splitReviewPathList,
+  validatePathExpr,
+} from "./review-paths.policy.ts";
 import { buildReviewControllers, buildReviewStateAndReducers, SETTLED_EVENT } from "./review-rules.policy.ts";
 import {
   REVIEW_AUDIT_INPUT_SHAPE,
@@ -22,30 +28,34 @@ function setDefaultReviewRunnerCmd(cmd: readonly string[]): void {
   reviewRunnerOverride = [...cmd];
 }
 
-function normalizePathList(value: string | readonly string[] | undefined): readonly string[] {
-  if (value === undefined) {
-    return [];
+function resolveStaticCwd(cwd: TrainingReviewConfig["cwd"]): string | undefined {
+  if (cwd === undefined) {
+    return undefined;
   }
-  if (typeof value === "string") {
-    return [value];
+  if (typeof cwd === "string") {
+    assertStaticAbsolutePath(cwd, "trainingReview requires an absolute cwd");
+    return cwd;
   }
-  return value;
+  validatePathExpr(cwd, "trainingReview requires an absolute cwd");
+  if (cwd.op === "lit" && typeof cwd.value === "string") {
+    return cwd.value;
+  }
+  return undefined;
 }
 
-function validateReviewConfig(config: TrainingReviewConfig): void {
-  if (config.cwd.trim().length === 0 || !config.cwd.startsWith("/") || config.cwd.includes("\0")) {
-    throw new Error("trainingReview requires an absolute cwd");
-  }
-  const sealedPaths = config.sealedPaths ?? [];
-  const readOnlyFrom = normalizePathList(config.readOnlyFrom);
-  if (sealedPaths.length === 0 && readOnlyFrom.length === 0) {
-    throw new Error("trainingReview requires at least one absolute sealedPaths or readOnlyFrom entry");
-  }
-  for (const entry of [...sealedPaths, ...readOnlyFrom]) {
-    if (entry.trim().length === 0 || !entry.startsWith("/") || entry.includes("\0")) {
-      throw new Error(`trainingReview requires absolute paths without NUL bytes, got '${entry}'`);
-    }
-  }
+function validateReviewConfig(config: TrainingReviewConfig): {
+  readonly staticCwd: string | undefined;
+  readonly staticSealedPaths: readonly string[];
+  readonly staticReadOnlyFrom: readonly string[];
+} {
+  const staticCwd = resolveStaticCwd(config.cwd);
+  const sealed = splitReviewPathList(config.sealedPaths);
+  const readOnly = splitReviewPathList(config.readOnlyFrom);
+  return {
+    staticCwd,
+    staticSealedPaths: sealed.staticPaths,
+    staticReadOnlyFrom: readOnly.staticPaths,
+  };
 }
 
 function defaultReviewRunnerCmd(): readonly string[] {
@@ -84,12 +94,22 @@ function appendOptionalConfigFlags(args: string[], config: TrainingReviewConfig)
   }
 }
 
-function buildReviewRunnerArgv(config: TrainingReviewConfig): readonly string[] {
-  const args = [...(config.runnerCmd ?? defaultReviewRunnerCmd()), "--jsonl", "--cwd", config.cwd];
-  for (const sealed of config.sealedPaths ?? []) {
+function buildReviewRunnerArgv(
+  config: TrainingReviewConfig,
+  staticPaths: {
+    readonly staticCwd: string | undefined;
+    readonly staticSealedPaths: readonly string[];
+    readonly staticReadOnlyFrom: readonly string[];
+  },
+): readonly string[] {
+  const args = [...(config.runnerCmd ?? defaultReviewRunnerCmd()), "--jsonl"];
+  if (staticPaths.staticCwd !== undefined) {
+    args.push("--cwd", staticPaths.staticCwd);
+  }
+  for (const sealed of staticPaths.staticSealedPaths) {
     args.push("--sealed", sealed);
   }
-  for (const allowedRoot of normalizePathList(config.readOnlyFrom)) {
+  for (const allowedRoot of staticPaths.staticReadOnlyFrom) {
     args.push("--read-only-from", allowedRoot);
   }
   appendOptionalConfigFlags(args, config);
@@ -105,15 +125,25 @@ function trainingReview(id: string, config: TrainingReviewConfig): TrainingRevie
   if (id.trim().length === 0 || id.includes("\0")) {
     throw new Error("trainingReview requires a non-empty capability id");
   }
-  validateReviewConfig(config);
+  const staticPaths = validateReviewConfig(config);
+  const hasExplicitEmptyLists =
+    config.cwd !== undefined &&
+    !isReviewExpr(config.cwd) &&
+    Array.isArray(config.sealedPaths) &&
+    config.sealedPaths.length === 0 &&
+    Array.isArray(config.readOnlyFrom) &&
+    config.readOnlyFrom.length === 0;
+  if (hasExplicitEmptyLists) {
+    throw new Error("trainingReview requires at least one absolute sealedPaths or readOnlyFrom entry");
+  }
   const completedEvent = config.outcomes?.completed ?? "ReviewCompleted";
   const skippedEvent = config.outcomes?.skipped ?? "ReviewSkipped";
   if (completedEvent === skippedEvent) {
     throw new Error("trainingReview completed and skipped outcome names must be distinct");
   }
   const capability = cap.program(id, {
-    cmd: buildReviewRunnerArgv(config),
-    cwd: config.cwd,
+    cmd: buildReviewRunnerArgv(config, staticPaths),
+    cwd: staticPaths.staticCwd ?? process.cwd(),
     workspace: "isolated",
     io: "jsonl",
     cleanupMs: DEFAULT_CLEANUP_MS,
@@ -128,7 +158,7 @@ function trainingReview(id: string, config: TrainingReviewConfig): TrainingRevie
     const events = { completedEvent, skippedEvent };
     return {
       ...buildReviewStateAndReducers(id, events),
-      rules: buildReviewControllers(id, events, options),
+      rules: buildReviewControllers(id, events, { config, rulesOptions: options }),
       settledPort: port<ReviewSettled>(SETTLED_EVENT, REVIEW_SETTLED_SHAPE),
     };
   }
