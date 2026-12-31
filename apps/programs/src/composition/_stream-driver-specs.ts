@@ -5,7 +5,8 @@ import { compileProgram, type Source } from "@seatd/program/reactions";
 import type { JsonObject } from "@seatd/protocol/json-value.types";
 
 const TIMEOUT_MS = 45_000;
-const TIMER_INTERVAL_MS = 30;
+/** Always overdue by the time the run looks, so a wake that is set too late shows as a run that stops. */
+const TIMER_INTERVAL_MS = 1;
 const PLAN_LIMIT = 12;
 const TARGET_STEP_COUNT = 3;
 
@@ -54,10 +55,10 @@ function timerAndChannelRules(): Source["rules"] {
     on({ id: "start", when: "program.started" }, ({ awakeable, stop }) =>
       awakeable("poll.tick", { deadlineMs: TIMEOUT_MS, onExpire: stop("exhausted") }),
     ),
-    on({ id: "on-tick", when: "poll.tick", reads: ["ticksSeen"] }, ({ match, awakeable, request, stop }) =>
+    on({ id: "on-tick", when: "poll.tick", reads: ["recorded"] }, ({ match, awakeable, request, stop }) =>
       match([
         {
-          guard: expr.gte(expr.state("ticksSeen"), expr.lit(2)),
+          guard: expr.eq(expr.state("recorded"), expr.lit("tick")),
           intent: awakeable("idle.wait", { deadlineMs: TIMEOUT_MS, onExpire: stop("exhausted") }),
         },
         {
@@ -123,9 +124,9 @@ function buildTimerAndChannelSpec(cwd: string, workerPath: string): CompiledSpec
     name: "timer-channel-prog",
     caps: [worker, timer, rigChannels],
     scopes,
-    initial: { ticksSeen: 0, lastSignal: "" },
+    initial: { recorded: "", lastSignal: "" },
     reducers: [
-      reduce({ id: "r-tick", when: "poll.tick" }, { ticksSeen: "tick" }),
+      reduce({ id: "r-recorded", when: "worker.recorded" }, { recorded: "label" }),
       reduce({ id: "r-sig", when: "rig.train.succeeded" }, { lastSignal: "signal" }),
     ],
     rules: timerAndChannelRules(),

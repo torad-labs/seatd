@@ -195,8 +195,8 @@ async function settleRun(ctx: SettlementContext, row: Lifetime, deadline: number
     const current = currentRow(ctx, run);
     ctx.rows.save({ ...current, fault: current.fault ?? String(error) });
   }
-  const retirement = await attemptRunRetirement(ctx, run, { latest, deadline });
   await retireRunStreams(ctx, run);
+  const retirement = await attemptRunRetirement(ctx, run, { latest, deadline });
   const isResultKept = persistSettlement(ctx, run, retirement);
   const { cleanupError, isDeferred } = retirement;
   clearTimeout(ctx.timers.get(run));
@@ -226,8 +226,7 @@ async function waitClusterFrontier(
   const hasStreams = (row.plan.caps ?? []).some((cap) => cap.kind === "daemon-stream");
   const runDeadline = ctx.journal.read(row.run).cut.deadline;
   if (!hasStreams) {
-    scheduleDeadline(ctx, row.run, runDeadline, wake);
-    return false;
+    return scheduleDeadline(ctx, row.run, runDeadline, wake);
   }
   const { journal } = ctx;
   const streamCtx = clusterContext(ctx, signal);
@@ -242,8 +241,7 @@ async function waitClusterFrontier(
     ctx.host.changed(row.run);
     return true;
   }
-  scheduleDeadline(ctx, row.run, nextStreamWakeDeadline(ctx.rows, row, runDeadline), wake);
-  return false;
+  return scheduleDeadline(ctx, row.run, nextStreamWakeDeadline(ctx.rows, row, runDeadline), wake);
 }
 
 /** Records how the run's cleanup ended. True when a failed cleanup left the run its result. */

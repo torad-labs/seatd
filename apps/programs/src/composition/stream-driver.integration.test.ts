@@ -29,24 +29,21 @@ async function waitForRunningPhase(wf: ReturnType<typeof connectPrograms>, id: s
   }
 }
 
-async function waitForTicksSeen(
-  wf: ReturnType<typeof connectPrograms>,
-  id: string,
-  minTicks: number,
-): Promise<void> {
+/** The second tick has come: the program recorded the first, and arms no tick again. */
+async function waitForSecondTick(wf: ReturnType<typeof connectPrograms>, id: string): Promise<void> {
   for (let attempt = 0; attempt < MAX_POLL_ATTEMPTS; attempt += 1) {
     const snap: JsonValue = JSON.parse(JSON.stringify(await wf.show({ id })));
     if (
       isJsonObjectValue(snap) &&
       isJsonObjectValue(snap.cut) &&
-      isJsonObjectValue(snap.cut.values) &&
-      typeof snap.cut.values.ticksSeen === "number" &&
-      snap.cut.values.ticksSeen >= minTicks
+      snap.cut.phase === "waiting" &&
+      snap.cut.rule === "on-tick"
     ) {
       return;
     }
     await Bun.sleep(POLL_WAIT_MS);
   }
+  throw new Error("The second tick never came");
 }
 
 async function writeNdjsonBurstFixtures(wsPath: string): Promise<{
@@ -115,7 +112,7 @@ test("mid-run timer and channels cap.stream drive reactive rules and rig.* topic
     const runId = "midrun-timer-channel";
     await wf.run({ id: runId, plan: built.plan, objective: built.objective, subject: "train-loop" });
     await waitForRunningPhase(wf, runId);
-    await waitForTicksSeen(wf, runId, 2);
+    await waitForSecondTick(wf, runId);
 
     const signal = Bun.spawn([process.execPath, CLI, "signal-channel", "rig.train.succeeded"], {
       env: { ...withoutSeatdOwn(Bun.env), [SEATD_VARIABLE.root.current]: place.root },

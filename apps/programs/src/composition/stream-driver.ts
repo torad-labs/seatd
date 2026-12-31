@@ -143,16 +143,16 @@ async function holdForStreams(
   );
 }
 
-/** When a waiting run next has to look at its streams. Only a timer knows ahead. */
+/** When a waiting run next has to look at its streams. Only a timer knows it can look later. */
 function nextStreamWakeDeadline(rows: Endpoints, row: Lifetime, runDeadline: number): number {
-  const now = Date.now();
+  const soonest = Date.now() + WAIT_POLL_MS;
   const due = (row.plan.caps ?? [])
     .filter((cap) => cap.kind === "daemon-stream")
     .map((cap) => {
       if (cap.source === "timer") {
-        return Math.max(now + 1, nextTimerDueMs(cap, rows.readStreamCursor(row.run, cap.id)));
+        return Math.max(soonest, nextTimerDueMs(cap, rows.readStreamCursor(row.run, cap.id)));
       }
-      return now + WAIT_POLL_MS;
+      return soonest;
     });
   return Math.min(runDeadline, ...due);
 }

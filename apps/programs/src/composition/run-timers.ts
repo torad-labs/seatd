@@ -31,24 +31,28 @@ function earliestRunDeadline(ctx: TimerContext, run: string, fallbackDeadline: n
   return due;
 }
 
+/** Wakes the run at its earliest deadline. True when that has already passed, so no timer will: drive on now. */
 function scheduleDeadline(
   ctx: TimerContext,
   run: string,
   deadline: number,
   onWake: (id: string) => void,
-): void {
+): boolean {
   const effective = earliestRunDeadline(ctx, run, deadline);
   const delay = effective - Date.now();
   if (run.startsWith("batch:") || run.startsWith("child:")) {
-    return;
+    return false;
   }
   const prior = ctx.timers.get(run);
   if (prior !== undefined) {
     clearTimeout(prior);
     ctx.timers.delete(run);
   }
-  if (delay <= 0 || effective === Number.MAX_SAFE_INTEGER) {
-    return;
+  if (delay <= 0) {
+    return true;
+  }
+  if (effective === Number.MAX_SAFE_INTEGER) {
+    return false;
   }
   const timer = setTimeout(
     () => {
@@ -58,6 +62,7 @@ function scheduleDeadline(
     Math.min(MAX_DELAY, delay),
   );
   ctx.timers.set(run, timer);
+  return false;
 }
 
 interface RenewalContext extends TimerContext {

@@ -250,7 +250,9 @@ function runCoordinator(store: WorkflowStore, root: string, host: Host): Control
   const base: Omit<Context, "holds"> = {
     recovering: new Set(pending.map((row) => row.run)),
     wake: (id: string) => wake(ctx, id),
-    scheduleWake: (id: string, when: number) => scheduleDeadline(ctx, id, when, ctx.wake),
+    scheduleWake: (id: string, when: number): void => {
+      scheduleDeadline(ctx, id, when, ctx.wake);
+    },
     onDeferredRetirement: (id: string) => deferred.schedule(id),
     waitDeferredRetirement: (id: string, signal: AbortSignal) => deferred.wait(id, signal),
     continuation: binding.promise,
