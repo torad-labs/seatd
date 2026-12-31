@@ -76,6 +76,51 @@ function permissionAt(source: Transcript | undefined, prompt: { frame: string; s
   return { occurrence: `${source.owner}/${planner.step_index}/${calls.indexOf(call)}/${scope}`, input };
 }
 
+// A repaint can restore the same idle editor in one PTY delivery. Only
+// Rio can tell whether these bytes actually painted the two visible rows.
+function paintsRow(screen: RioScreen, bytes: Uint8Array, row: number, width: number): boolean {
+  const start = screen.cursor();
+  const damaged = screen.feed(bytes);
+  const end = screen.cursor();
+  return damaged && start.y === row && start.x === 0 && end.y === row && end.x === width;
+}
+
+function feedEditor(screen: RioScreen, bytes: Uint8Array, previous: string | undefined): boolean {
+  if (previous === undefined || !idle(previous)) {
+    screen.feed(bytes);
+    return false;
+  }
+  const rows = previous.trimEnd().split("\n");
+  // The markers are ASCII. A single-byte decode keeps offsets into the
+  // original PTY data even with UTF-8 rules, model names and SGR styling.
+  const offsets = new TextDecoder("latin1").decode(bytes);
+  const footerStart = offsets.lastIndexOf("? for shortcuts");
+  const prompt = offsets.lastIndexOf(">", footerStart);
+  const effort = footer(previous)?.effort ?? "";
+  const tail = offsets.lastIndexOf(effort);
+  const moves = offsets.includes(ENTER) || offsets.includes("\x1b");
+  if (!moves || prompt < 0 || footerStart <= prompt || tail <= footerStart) {
+    screen.feed(bytes);
+    return false;
+  }
+  if (prompt > 0) {
+    screen.feed(bytes.subarray(0, prompt));
+  }
+  const paintedPrompt = paintsRow(screen, bytes.subarray(prompt, prompt + 1), rows.lastIndexOf(">"), 1);
+  if (footerStart > prompt + 1) {
+    screen.feed(bytes.subarray(prompt + 1, footerStart));
+  }
+  const end = tail + effort.length;
+  const help = rows.at(-1) ?? "";
+  const expected = help.slice(0, help.lastIndexOf(effort) + effort.length);
+  const caption = bytes.subarray(footerStart, end);
+  const paintedFooter = paintsRow(screen, caption, rows.length - 1, Bun.stringWidth(expected));
+  if (end < bytes.length) {
+    screen.feed(bytes.subarray(end));
+  }
+  return paintedPrompt && paintedFooter && Bun.stripANSI(new TextDecoder().decode(caption)) === expected;
+}
+
 /** Linux Desktop PTY. Only the owner process may observe or change its private preferences.
  * UI evidence and process I/O have one lifetime. No companion print owner or prompt replay. */
 class InteractiveAgy implements OperationAdapter {
@@ -325,8 +370,8 @@ class InteractiveAgy implements OperationAdapter {
     if (this.presenting && !this.turn && !this.address && this.keyboard.hasChangeWaiter()) {
       previous = screen.frame();
     }
-    if (bytes !== undefined) {
-      screen.feed(bytes);
+    if (bytes !== undefined && feedEditor(screen, bytes, previous)) {
+      previous = undefined;
     }
     if (!this.term) {
       return;
