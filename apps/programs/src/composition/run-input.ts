@@ -55,17 +55,22 @@ function applyRunInput(
   ctx: SettlementContext,
   row: Lifetime,
   command: Command,
-): { readonly updated: Lifetime; readonly displacedAttachment?: Request } {
+): {
+  readonly updated: Lifetime;
+  readonly displacedAttachment?: Request;
+  readonly hasInterruptedTimer?: boolean;
+} {
   const { id } = command;
   const input = inputOf(command);
   if (input === undefined) {
     return { updated: row };
   }
   const before = ctx.journal.read(id);
+  const hadPendingTimer = before.cut.phase === "waiting" && before.cut.timer?.status === "pending";
   ctx.journal.commit(id, before.revision, { input, at: Date.now() });
   if (input.kind !== "keyed") {
     ctx.host.changed(id);
-    return { updated: row };
+    return { updated: row, ...(hadPendingTimer && { hasInterruptedTimer: true }) };
   }
   const after = ctx.journal.read(id).cut;
   const updated = fenceSupersededEpoch(ctx.rows, row, after);
@@ -78,7 +83,11 @@ function applyRunInput(
     displacedAttachment = before.cut.request;
   }
   ctx.host.changed(id);
-  return { updated, ...(displacedAttachment !== undefined && { displacedAttachment }) };
+  return {
+    updated,
+    ...(displacedAttachment !== undefined && { displacedAttachment }),
+    ...(hadPendingTimer && after.phase !== "waiting" && { hasInterruptedTimer: true }),
+  };
 }
 
 function resumeInput(
@@ -91,9 +100,14 @@ function resumeInput(
   if (command.observation) {
     captureObservation(ctx, id, command.observation);
   }
-  const { updated, displacedAttachment } = applyRunInput(ctx, row, command);
+  const { updated, displacedAttachment, hasInterruptedTimer } = applyRunInput(ctx, row, command);
   const prior = ctx.active.get(id);
-  if (prior && (updated.activeEpoch !== row.activeEpoch || displacedAttachment !== undefined)) {
+  if (
+    prior &&
+    (updated.activeEpoch !== row.activeEpoch ||
+      displacedAttachment !== undefined ||
+      hasInterruptedTimer === true)
+  ) {
     return replaceActive(ctx, id, resume, {
       prior,
       ...(displacedAttachment !== undefined && { displacedAttachment }),

@@ -96,6 +96,9 @@ function paths(
     ];
   }
   if (intent.kind === "awakeable") {
+    if (intent.isTimer === true) {
+      return paths(intent.onExpire, shape, facts);
+    }
     return [
       { exit: intent, facts },
       ...paths(intent.onExpire, shape, facts).map((path) => ({ ...path, hasExpired: true })),

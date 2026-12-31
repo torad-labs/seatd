@@ -1,7 +1,9 @@
 import type { Endpoints, Lifetime } from "../adapters/sqlite/endpoints.sqlite.ts";
 import type { ReactionStore } from "../adapters/sqlite/reactions.sqlite.ts";
 import { cleanupBudgetFor } from "../run/cluster-lifecycle.service.ts";
+import { sleepUntilOrAbort } from "../run/endpoint-wait.adapter.ts";
 import { LEASE_RENEW_INTERVAL_MS, verifyAndRenewLease } from "../run/lease-fence.adapter.ts";
+import type { Cut } from "../run/reactions.policy.ts";
 import { releaseDaemonStreams } from "../run/stream-subscription.adapter.ts";
 
 interface TimerContext {
@@ -21,6 +23,9 @@ function earliestRunDeadline(ctx: TimerContext, run: string, fallbackDeadline: n
     const { cut } = ctx.journal.read(run);
     if (cut.deadline < due) {
       due = cut.deadline;
+    }
+    if (cut.timer?.status === "pending" && cut.timer.deadline < due) {
+      due = cut.timer.deadline;
     }
     for (const record of Object.values(cut.awakeables ?? {})) {
       if (record.status === "pending" && record.deadline < due) {
@@ -211,6 +216,29 @@ function createCoordinatorRestorer(
   return { restoring, restore };
 }
 
+async function waitPendingSingleTimer(
+  journal: ReactionStore,
+  run: string,
+  options: { readonly cut: Cut; readonly specDeadline: number; readonly signal: AbortSignal },
+): Promise<boolean> {
+  const { cut, specDeadline, signal } = options;
+  if (cut.timer?.status !== "pending") {
+    return false;
+  }
+  const due = Math.min(cut.timer.deadline, cut.deadline, specDeadline);
+  await sleepUntilOrAbort(due, signal);
+  const nowMs = Date.now();
+  const latest = journal.read(run);
+  const hasElapsed =
+    nowMs >= latest.cut.deadline ||
+    (latest.cut.timer?.status === "pending" && nowMs >= latest.cut.timer.deadline);
+  if (latest.cut.phase === "waiting" && hasElapsed) {
+    journal.commit(run, latest.revision, { input: { kind: "expire" }, at: nowMs });
+    return true;
+  }
+  return false;
+}
+
 export {
   activeDeadline,
   createCoordinatorRestorer,
@@ -218,4 +246,5 @@ export {
   registerAbortCleanup,
   scheduleDeadline,
   startRenewal,
+  waitPendingSingleTimer,
 };

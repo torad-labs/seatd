@@ -20,7 +20,7 @@ function exitFields(exit: Exit): void {
       fields(exit, ["kind", "port", "reads", "payload", "onExit"]);
       return;
     case "awakeable":
-      fields(exit, ["kind", "port", "deadlineMs", "onExpire", "onExit"]);
+      fields(exit, ["kind", "isTimer", "port", "deadlineMs", "onExpire", "onExit"]);
       exitFields(exit.onExpire);
       return;
     case "attach":

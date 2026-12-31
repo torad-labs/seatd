@@ -35,11 +35,14 @@ interface StopIntent {
 
 interface AwakeableIntent {
   readonly kind: "awakeable";
+  readonly isTimer?: true;
   readonly port: string;
   readonly deadlineMs: number;
   readonly onExpire: Exit;
   readonly onExit?: readonly CleanupIntent[];
 }
+
+type DelayIntent = AwakeableIntent & { readonly isTimer: true };
 
 interface AttachIntent {
   readonly kind: "attach";
@@ -118,6 +121,10 @@ interface AwakeableOptions {
   readonly onExit?: readonly CleanupIntent[];
 }
 
+interface DelayOptions {
+  readonly onExit?: readonly CleanupIntent[];
+}
+
 interface MenuChoiceOptions {
   readonly context: readonly string[];
   readonly options: Readonly<Record<string, Exit>>;
@@ -129,6 +136,7 @@ interface Handles {
   emit(port: string, options?: EmitOptions): EmitIntent;
   stop(disposition: StopIntent["disposition"], evidence?: Expr): StopIntent;
   awakeable(port: string, options: AwakeableOptions): AwakeableIntent;
+  delay(delayMs: number, after: Exit, options?: DelayOptions): DelayIntent;
   attach(port: string, reads?: Readonly<Record<string, string>>, options?: RequestOptions): AttachIntent;
   choose(field: string, alternatives: { yes: Exit; no: Exit }): BinaryChoice;
   chooseMenu(port: string, options: MenuChoiceOptions): MenuChoice;
@@ -145,6 +153,8 @@ export type {
   CleanupIntent,
   Controller,
   ControllerIntent,
+  DelayIntent,
+  DelayOptions,
   EmitIntent,
   EmitOptions,
   Exit,

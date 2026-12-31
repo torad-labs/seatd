@@ -2,10 +2,10 @@ import type { Endpoints, Lifetime } from "../adapters/sqlite/endpoints.sqlite.ts
 import type { ReactionStore } from "../adapters/sqlite/reactions.sqlite.ts";
 import { fenceSupersededEpoch } from "../run/cluster-lifecycle.service.ts";
 import { capBinding, deterministicUuidV4 } from "../run/cluster-order.policy.ts";
-import { endpointChecker, openEndpoint, retireEndpoint, type Spec } from "../run/endpoint.adapter.ts";
+import { endpointChecker, openEndpoint, type Spec } from "../run/endpoint.adapter.ts";
 import { sleepUntilOrAbort } from "../run/endpoint-wait.adapter.ts";
 import { drainFinalizerStack } from "../run/finalizer-drain.service.ts";
-import { isolateChecker, revokeIsolateScope } from "../run/isolate-endpoint.adapter.ts";
+import { isolateChecker } from "../run/isolate-endpoint.adapter.ts";
 import { assertEnvironmentAvailable } from "../run/lease-reset.adapter.ts";
 import type { Live } from "../run/lifetime.types.ts";
 import type { Admission, Binding, Cut, Journal } from "../run/reactions.policy.ts";
@@ -14,8 +14,15 @@ import { canonicalWorkspace } from "../run/workspace-target.service.ts";
 import { callerTurn } from "./managed-caller.ts";
 import { type PolicyRunnerRuntime, stepActivePolicies } from "./policy-runner.ts";
 import type { ContinueRun } from "./run-host.types.ts";
+import {
+  isExclusiveSharedSingle as checkExclusiveSharedSingle,
+  isReadyToRetire as checkReadyToRetire,
+  settleSingleRun,
+} from "./run-single-settle.ts";
+import { waitPendingSingleTimer } from "./run-timers.ts";
 
 const SEAT_LENGTH = 16;
+
 interface SingleDriveContext {
   readonly continuation?: Promise<ContinueRun>;
   readonly policyRunner?: PolicyRunnerRuntime;
@@ -25,6 +32,7 @@ interface SingleDriveContext {
   readonly host: { readonly signal?: AbortSignal; changed(run: string): void };
   scheduleWake?(run: string, deadline: number): void;
 }
+
 function guardedJournal(journal: Journal, signal: AbortSignal): Journal {
   return {
     admission(run: string): Admission {
@@ -35,12 +43,13 @@ function guardedJournal(journal: Journal, signal: AbortSignal): Journal {
       signal.throwIfAborted();
       return journal.read(run);
     },
-    commit(run: string, revision: number, options: Parameters<Journal["commit"]>[2]): Cut | undefined {
+    commit(run: string, revision: number, opts: Parameters<Journal["commit"]>[2]): Cut | undefined {
       signal.throwIfAborted();
-      return journal.commit(run, revision, options);
+      return journal.commit(run, revision, opts);
     },
   };
 }
+
 async function checkerForSingle(
   ctx: SingleDriveContext,
   spec: Spec,
@@ -61,6 +70,7 @@ async function checkerForSingle(
   }
   return await endpointChecker(ctx.root, spec, live, signal);
 }
+
 async function drainSingleFinalizers(
   ctx: SingleDriveContext,
   row: Lifetime,
@@ -76,6 +86,7 @@ async function drainSingleFinalizers(
   const journal = guardedJournal(ctx.journal, signal);
   await drainFinalizerStack({ run: row.run, journal, checker, bindingFor: (): Binding => live.binding });
 }
+
 async function syncSingleEpochAndFinalizers(
   ctx: SingleDriveContext,
   run: string,
@@ -91,6 +102,7 @@ async function syncSingleEpochAndFinalizers(
     await drainSingleFinalizers(ctx, row, options);
   }
 }
+
 function commitWasmProof(ctx: SingleDriveContext, spec: Spec, cut: Cut): boolean {
   if (spec.endpoint.confinement?.provider === "wasm-v1" && cut.phase === "sent" && cut.request) {
     const receipt = ctx.rows.broker.proof(spec.key, cut.request);
@@ -101,6 +113,19 @@ function commitWasmProof(ctx: SingleDriveContext, spec: Spec, cut: Cut): boolean
     }
   }
   return false;
+}
+
+async function continueSingleAttachment(
+  ctx: SingleDriveContext,
+  run: string,
+  options: { readonly request: NonNullable<Cut["request"]>; readonly signal: AbortSignal },
+): Promise<boolean> {
+  if (!ctx.continuation) {
+    throw new Error("Missing attachment controller");
+  }
+  const continuation = await ctx.continuation;
+  options.signal.throwIfAborted();
+  return continuation(options.request).then((): boolean => ctx.journal.read(run).cut.phase !== "sent");
 }
 
 async function advanceSingle(
@@ -124,26 +149,24 @@ async function advanceSingle(
   ) {
     return advanceSingle(ctx, spec, live, signal);
   }
-  if (cut.phase === "choosing" || cut.phase === "closed" || cut.phase === "waiting") {
-    if (cut.phase === "waiting") {
-      ctx.scheduleWake?.(run, spec.deadline);
+  if (cut.phase === "choosing" || cut.phase === "closed") {
+    return;
+  }
+  if (cut.phase === "waiting") {
+    if (await waitPendingSingleTimer(ctx.journal, run, { cut, specDeadline: spec.deadline, signal })) {
+      return advanceSingle(ctx, spec, live, signal);
     }
+    ctx.scheduleWake?.(run, spec.deadline);
     return;
   }
   if (cut.request && callerTurn(ctx.journal.admission(run).plan, cut)) {
     return;
   }
   if (cut.request?.attachment && (cut.phase === "committed" || cut.phase === "sent")) {
-    if (!ctx.continuation) {
-      throw new Error("Missing attachment controller");
+    if (await continueSingleAttachment(ctx, run, { request: cut.request, signal })) {
+      return advanceSingle(ctx, spec, live, signal);
     }
-    const continuation = await ctx.continuation;
-    signal.throwIfAborted();
-    return continuation(cut.request).then(() => {
-      if (ctx.journal.read(run).cut.phase !== "sent") {
-        return advanceSingle(ctx, spec, live, signal);
-      }
-    });
+    return;
   }
   if (commitWasmProof(ctx, spec, cut)) {
     return advanceSingle(ctx, spec, live, signal);
@@ -159,15 +182,6 @@ async function advanceSingle(
   return advanceSingle(ctx, spec, live, signal);
 }
 
-function isExclusiveSharedSingle(row: Lifetime, endpoint: Spec["endpoint"]): boolean {
-  return (
-    endpoint.template.workspace === "shared" &&
-    row.ticket === undefined &&
-    !row.run.startsWith("child:") &&
-    !row.run.startsWith("batch:")
-  );
-}
-
 async function driveSingle(
   ctx: SingleDriveContext,
   spec: Spec,
@@ -180,7 +194,7 @@ async function driveSingle(
   if (row.live) {
     return advanceSingle(ctx, spec, row.live, signal);
   }
-  const isShared = isExclusiveSharedSingle(row, spec.endpoint);
+  const isShared = checkExclusiveSharedSingle(row, spec.endpoint);
   const workspace = canonicalWorkspace(spec.endpoint.template.cwd);
   if (isShared) {
     ctx.rows.acquireWorkspaceLock(
@@ -200,8 +214,9 @@ async function driveSingle(
       });
     }
     if (spec.endpoint.confinement?.provider === "isolate") {
+      const binding = capBinding(spec.run, spec.endpoint.template.id, spec.key);
       live = {
-        binding: capBinding(spec.run, spec.endpoint.template.id, spec.key),
+        binding,
         source: `isolate:${spec.key}`,
         child: 1,
         attempt: 1,
@@ -222,65 +237,26 @@ async function driveSingle(
   return advanceSingle(ctx, spec, live, signal);
 }
 
-interface SettleSingleOptions {
-  readonly deadline: number;
-  readonly signal: AbortSignal;
-  readonly isClean: boolean;
-  readonly minCleanupMs?: number;
-  readonly isRecovery?: true;
-}
-
 async function settleSingle(
   ctx: SingleDriveContext,
   row: Lifetime,
-  options: SettleSingleOptions,
+  options: Parameters<typeof settleSingleRun>[2],
 ): Promise<unknown> {
-  const { run, key, plan } = row;
-  if (!plan.endpoint) {
-    return undefined;
-  }
-  let finalizerError: unknown;
-  if (row.live !== undefined && options.isRecovery !== true) {
-    try {
-      await drainSingleFinalizers(ctx, row, { live: row.live, signal: options.signal });
-    } catch (error) {
-      finalizerError = error;
-    }
-  }
-  options.signal.throwIfAborted();
-  if (plan.endpoint.confinement) {
-    revokeIsolateScope(key, ctx.rows.broker);
-    ctx.rows.broker.revoke(key);
-  }
-  let retireFailure: unknown;
-  if (plan.endpoint.confinement?.provider !== "isolate") {
-    const cleanupMs = Math.max(plan.endpoint.cleanupMs, options.minCleanupMs ?? 0);
-    const spec = { run, key, endpoint: plan.endpoint, deadline: options.deadline };
-    try {
-      await retireEndpoint(ctx.root, spec, options.signal, cleanupMs);
-    } catch (error) {
-      retireFailure = error;
-    }
-  }
-  if (isExclusiveSharedSingle(row, plan.endpoint)) {
-    const clean = options.isClean && finalizerError === undefined && retireFailure === undefined;
-    ctx.rows.releaseWorkspaceLock(canonicalWorkspace(plan.endpoint.template.cwd).environmentId, run, clean);
-  }
-  if (retireFailure !== undefined) {
-    throw retireFailure;
-  }
-  return finalizerError;
+  return await settleSingleRun(
+    {
+      root: ctx.root,
+      rows: ctx.rows,
+      journal: ctx.journal,
+      drainFinalizers: (targetRow: Lifetime, drainOpts: { live: Live; signal: AbortSignal }): Promise<void> =>
+        drainSingleFinalizers(ctx, targetRow, drainOpts),
+    },
+    row,
+    options,
+  );
 }
 
-function isReadyToRetire(journal: Journal, deadline: number, row: Lifetime): boolean {
-  if (row.cancelled || row.fault !== undefined) {
-    return true;
-  }
-  if (row.live) {
-    return journal.read(row.run).cut.phase === "closed";
-  }
-  return Date.now() >= deadline;
-}
+const isExclusiveSharedSingle: typeof checkExclusiveSharedSingle = checkExclusiveSharedSingle;
+const isReadyToRetire: typeof checkReadyToRetire = checkReadyToRetire;
 
 export {
   checkerForSingle,

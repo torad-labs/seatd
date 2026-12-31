@@ -1,6 +1,12 @@
 import ts from "typescript";
-import { properties } from "./lower-expression.adapter.ts";
+import { properties } from "./lower-ast.adapter.ts";
 import { isRecord } from "./schema.policy.ts";
+
+interface LocationEdit {
+  start: number;
+  end: number;
+  value: string;
+}
 
 const ERROR_SEPARATOR = /[^\w.-]+/u;
 
@@ -88,4 +94,71 @@ function errorLocation(error: Error, locations: ReadonlyMap<string, string>, pat
   );
 }
 
-export { errorLocation, eventKey, extractLocations };
+function tagDeclarationCall(
+  call: ts.CallExpression,
+  name: string,
+  options: {
+    readonly arg: ts.Expression;
+    readonly tag: string | undefined;
+    readonly position: string;
+    readonly namespaces: ReadonlySet<string>;
+    readonly edits: LocationEdit[];
+  },
+): void {
+  const { arg, tag, position, namespaces, edits } = options;
+  const isSdkCall =
+    ts.isIdentifier(call.expression) || namespaces.has(call.expression.getText().split(".")[0] ?? "");
+  const isDeclaration =
+    ((name === "on" || name === "reduce") && isSdkCall) ||
+    (name === "on" && ts.isObjectLiteralExpression(arg));
+  if (tag !== undefined && isDeclaration) {
+    const start = call.getStart();
+    edits.push(
+      { start, end: start, value: "({...(" },
+      { start: call.end, end: call.end, value: `),${JSON.stringify(tag)}:${JSON.stringify(position)}})` },
+    );
+  }
+}
+
+function locateDeclarationCall(
+  call: ts.CallExpression,
+  name: string,
+  options: {
+    readonly namespaces: ReadonlySet<string>;
+    readonly edits: LocationEdit[];
+    readonly locations: Map<string, string>;
+  },
+): void {
+  const [arg] = call.arguments;
+  if (!(arg && ["spec", "monitor", "on", "program", "cluster", "port", "reduce"].includes(name))) {
+    return;
+  }
+  const source = call.getSourceFile();
+  const at = source.getLineAndCharacterOfPosition(call.getStart());
+  const position = `${source.fileName}:${at.line + 1}:${at.character + 1}`;
+  tagDeclarationCall(call, name, {
+    arg,
+    tag: options.locations.get("@tag"),
+    position,
+    namespaces: options.namespaces,
+    edits: options.edits,
+  });
+  if (ts.isStringLiteralLike(arg)) {
+    options.locations.set(arg.text, position);
+    if (name === "spec" || name === "monitor") {
+      options.locations.set(`@${arg.text}`, position);
+    }
+  }
+  if (name === "on" && ts.isObjectLiteralExpression(arg)) {
+    const when = eventKey(arg);
+    if (when !== undefined) {
+      options.locations.set(when, position);
+    }
+  }
+  if (name === "program" || name === "cluster") {
+    options.locations.set("", position);
+  }
+}
+
+export type { LocationEdit };
+export { errorLocation, eventKey, extractLocations, locateDeclarationCall };

@@ -5,7 +5,17 @@ import { condition } from "./lower-condition.adapter.ts";
 import { expression, fail, fields, literal, properties, unwrap } from "./lower-expression.adapter.ts";
 import { bind } from "./lower-helper.adapter.ts";
 import { intent, replyExpression } from "./lower-intent.adapter.ts";
+import {
+  createSingleExitHelperLowerer,
+  type IntentBranchDriver,
+  type LoweredBranch,
+  lowerIntentHelperBranches,
+  renderGuardedReduction,
+  resolveIntentHelperTarget,
+} from "./lower-intent-helper.adapter.ts";
 import { injectStaticProposals } from "./lower-proposal.adapter.ts";
+
+type Branch = LoweredBranch;
 
 function combine(cond: Expr, guard: Expr | undefined): Expr {
   if (guard) {
@@ -13,10 +23,14 @@ function combine(cond: Expr, guard: Expr | undefined): Expr {
   }
   return cond;
 }
-interface Branch {
-  guard?: Expr;
-  value: string;
-}
+
+const BRANCH_DRIVER: IntentBranchDriver = {
+  lowerBlock: block,
+  lowerCases: cases,
+};
+
+const lowerSingleExitHelper = createSingleExitHelperLowerer(BRANCH_DRIVER);
+
 function cases(node: ts.Expression, env: Environment): Branch[] {
   const value = unwrap(node);
   if (ts.isConditionalExpression(value)) {
@@ -26,6 +40,12 @@ function cases(node: ts.Expression, env: Environment): Branch[] {
     });
   }
   if (env.role === "on") {
+    if (ts.isCallExpression(value)) {
+      const helper = resolveIntentHelperTarget(value, env);
+      if (helper !== undefined) {
+        return lowerIntentHelperBranches(value, helper, { env, driver: BRANCH_DRIVER });
+      }
+    }
     return [{ value: intent(value, env) }];
   }
   if (env.role === "reduce") {
@@ -45,13 +65,15 @@ function cases(node: ts.Expression, env: Environment): Branch[] {
     },
   ];
 }
+
 function guarded(cond: Expr, { yes, no }: { yes: Branch[]; no: Branch[] }): Branch[] {
-  const branches = yes.map(
-    (row): Branch => ({
-      guard: combine(condition(cond), row.guard),
-      value: row.value,
-    }),
-  );
+  const branches = yes.map((row): Branch => {
+    let mergedGuard = condition(cond);
+    if (row.guard) {
+      mergedGuard = combine(mergedGuard, row.guard);
+    }
+    return { guard: mergedGuard, value: row.value };
+  });
   return [...branches, ...no];
 }
 
@@ -62,6 +84,7 @@ function branch(statement: ts.Statement, env: Environment): Branch[] {
   }
   return block([statement], scope, { at: statement });
 }
+
 function defineLocals(list: ts.VariableDeclarationList, env: Environment): void {
   if (list.getFirstToken()?.kind !== ts.SyntaxKind.ConstKeyword) {
     fail(list.parent);
@@ -81,6 +104,7 @@ function defineLocals(list: ts.VariableDeclarationList, env: Environment): void 
     }
   }
 }
+
 function conditional(
   head: ts.IfStatement,
   env: Environment,
@@ -96,6 +120,7 @@ function conditional(
   }
   return guarded(cond, { yes, no: block(rest, env, { at: head }) });
 }
+
 function block(statements: readonly ts.Statement[], env: Environment, { at }: { at: ts.Node }): Branch[] {
   const head = statements.at(0);
   if (head === undefined) {
@@ -114,29 +139,31 @@ function block(statements: readonly ts.Statement[], env: Environment, { at }: { 
   }
   return fail(head);
 }
+
 interface Options {
   role: Role;
   library: HelperScope;
   helpers: Readonly<Record<string, string>>;
   signature?: Map<string, ts.Expression>;
   sealed?: Set<string>;
+  inferredReads?: Set<string>;
   sdkAliases?: ReadonlyMap<string, string>;
   sdkNamespaces?: ReadonlySet<string>;
   inspectCapture?(value: ts.Expression): void;
 }
-function environment(
-  fn: ts.ArrowFunction,
-  {
+
+function environment(fn: ts.ArrowFunction, options: Options): Environment {
+  const {
     role,
     helpers,
     library,
     signature = new Map<string, ts.Expression>(),
     sealed = new Set<string>(),
+    inferredReads,
     sdkAliases,
     sdkNamespaces,
     inspectCapture,
-  }: Options,
-): Environment {
+  } = options;
   if ((fn.modifiers?.length ?? 0) > 0 || fn.parameters.length > 2) {
     return fail(fn);
   }
@@ -150,8 +177,14 @@ function environment(
     return "";
   });
   const reads = signature.get("reads");
-  if (reads && !ts.isArrayLiteralExpression(reads)) {
-    return fail(reads, "expected literal reads");
+  let hasExplicitReads = false;
+  let readsSet = inferredReads ?? new Set<string>();
+  if (reads !== undefined) {
+    if (!ts.isArrayLiteralExpression(reads)) {
+      return fail(reads, "expected literal reads");
+    }
+    hasExplicitReads = true;
+    readsSet = new Set(reads.elements.map((entry) => literal(entry, fn)));
   }
   let [event = "", state = ""] = params;
   if (role === "reduce") {
@@ -168,16 +201,19 @@ function environment(
     sealed,
     helpers,
     locals: new Map(),
-    reads: new Set(reads?.elements.map((entry) => literal(entry, fn))),
+    hasExplicitReads,
+    reads: readsSet,
     event,
     state,
     ...(sdkAliases !== undefined && { sdkAliases }),
     ...(sdkNamespaces !== undefined && { sdkNamespaces }),
     ...(inspectCapture !== undefined && { inspectCapture }),
+    lowerIntentHelper: lowerSingleExitHelper,
     staticProposals: new Map(),
   };
 }
-function bindState(param: ts.ParameterDeclaration, env: Environment): void {
+
+function bindDestructuredState(param: ts.ParameterDeclaration, env: Environment): void {
   if (env.role === "on" || !ts.isObjectBindingPattern(param.name)) {
     fail(param, "read context through ctx.state");
   }
@@ -189,6 +225,7 @@ function bindState(param: ts.ParameterDeclaration, env: Environment): void {
     bind(element.name, { op: "state", path: [key.text] }, env, { read: expression, fail });
   }
 }
+
 function bindParameters(fn: ts.ArrowFunction, env: Environment): void {
   const eventIndex = Number(env.role === "reduce");
   for (const [index, param] of fn.parameters.entries()) {
@@ -196,33 +233,12 @@ function bindParameters(fn: ts.ArrowFunction, env: Environment): void {
       if (index === eventIndex) {
         bind(param.name, { op: "event", path: [] }, env, { read: expression, fail });
       } else {
-        bindState(param, env);
+        bindDestructuredState(param, env);
       }
     }
   }
 }
-function reduction(rows: Branch[]): string {
-  const results = rows.map((row) => {
-    const patch: Record<string, Expr> = JSON.parse(row.value);
-    return { guard: row.guard, patch };
-  });
-  const keys = new Set(results.flatMap((result) => Object.keys(result.patch)));
-  const compute: Record<string, Expr> = {};
-  for (const key of keys) {
-    const current: Expr = { op: "state", path: [key] };
-    let value: Expr = current;
-    for (const result of results.toReversed()) {
-      const next = result.patch[key] ?? current;
-      if (result.guard) {
-        value = { op: "if", cond: result.guard, whenTrue: next, whenFalse: value };
-      } else {
-        value = next;
-      }
-    }
-    compute[key] = value;
-  }
-  return `{},{compute:${JSON.stringify(compute)}}`;
-}
+
 function lower(fn: ts.ArrowFunction, options: Options): string {
   const env = environment(fn, options);
   bindParameters(fn, env);
@@ -242,10 +258,10 @@ function lower(fn: ts.ArrowFunction, options: Options): string {
     if (rows.length === 1) {
       return finalize(`{},{compute:${first.value}}`);
     }
-    return finalize(reduction(rows));
+    return finalize(renderGuardedReduction(rows));
   }
   const isController = options.role === "on";
-  if (isController && rows.length === 1) {
+  if (isController && rows.length === 1 && first.guard === undefined) {
     return finalize(first.value);
   }
   let prefix = "...";

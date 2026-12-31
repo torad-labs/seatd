@@ -1,6 +1,13 @@
+import { isStateValue } from "@seatd/program/expr";
 import { initialMonitors } from "@seatd/program/monitor";
-import { verifyHistoricalPrefix, verifyReactions } from "@seatd/program/reactions";
-import { positive } from "@seatd/program/schema";
+import {
+  type Fields,
+  type ProgramPlan,
+  verifyHistoricalPrefix,
+  verifyReactions,
+} from "@seatd/program/reactions";
+import { isRecord, positive } from "@seatd/program/schema";
+import { matchesShape } from "@seatd/program/schema-match";
 import { idleWindow } from "./program-status.policy.ts";
 import type { Admission, Cut, KeyedScopeState } from "./reactions.types.ts";
 import { verifyServices, verifyTicket } from "./service-ticket.policy.ts";
@@ -11,6 +18,64 @@ function initialScopes(plan: Admission["plan"]): Record<string, KeyedScopeState>
     return Object.fromEntries(keyedEntries.map((entry) => [entry.id, { epoch: 0, supersededKeys: [] }]));
   }
   return undefined;
+}
+
+function resolveInputSubject(subject: string, inputFields: Fields | undefined): string {
+  if (inputFields === undefined) {
+    return subject;
+  }
+  if (!(isRecord(inputFields) && isStateValue(inputFields))) {
+    throw new Error("Expected bounded JSON object for program input");
+  }
+  if (inputFields.subject === undefined) {
+    return subject;
+  }
+  if (typeof inputFields.subject !== "string") {
+    throw new Error("Expected string subject in program input");
+  }
+  if (subject !== "" && inputFields.subject !== subject) {
+    throw new Error("Conflicting positional subject and input.subject");
+  }
+  if (subject === "") {
+    return inputFields.subject;
+  }
+  return subject;
+}
+
+function assertDeclaredInputShape(
+  plan: ProgramPlan,
+  effectiveSubject: string,
+  options: { readonly inputFields: Fields | undefined },
+): void {
+  const declaredShape = plan.input ?? plan.objective.contract?.input;
+  if (declaredShape === undefined) {
+    return;
+  }
+  const candidate: Record<string, Fields[string]> = { ...(options.inputFields ?? {}) };
+  if (Object.hasOwn(declaredShape, "subject") && !Object.hasOwn(candidate, "subject")) {
+    candidate.subject = effectiveSubject;
+  }
+  let checkShape = declaredShape;
+  if (!Object.hasOwn(declaredShape, "subject") && Object.hasOwn(candidate, "subject")) {
+    checkShape = { ...declaredShape, subject: "string" };
+  }
+  const registry = plan.schemas ?? plan.objective.contract?.schemas ?? {};
+  if (!matchesShape(checkShape, candidate, registry)) {
+    const expectedKeys = Object.keys(declaredShape).join(", ");
+    throw new Error(`${plan.name}: program input does not match declared input schema (${expectedKeys})`);
+  }
+}
+
+function validateProgramInput(
+  plan: ProgramPlan,
+  options: { readonly subject: string; readonly inputFields?: Fields | undefined },
+): { readonly subject: string; readonly inputFields?: Fields } {
+  const effectiveSubject = resolveInputSubject(options.subject, options.inputFields);
+  assertDeclaredInputShape(plan, effectiveSubject, { inputFields: options.inputFields });
+  return {
+    subject: effectiveSubject,
+    ...(options.inputFields !== undefined && { inputFields: options.inputFields }),
+  };
 }
 
 function initial(admission: Admission, at: number): Cut {
@@ -25,7 +90,7 @@ function historicalStart(admission: Admission, at: number): Cut {
 }
 
 function startingCut(admission: Admission, at: number): Cut {
-  const { binding, objective, plan, principal, launchKey, input, version } = admission;
+  const { binding, objective, plan, principal, launchKey, input, inputFields, version } = admission;
   verifyTicket(admission);
   verifyServices(admission);
   const deadline = at + objective.timeoutMs;
@@ -41,6 +106,7 @@ function startingCut(admission: Admission, at: number): Cut {
   ) {
     throw new Error("Invalid check admission");
   }
+  validateProgramInput(plan, { subject: input, inputFields });
   const { requires } = plan.objective;
   let monitors: Cut["monitors"];
   if (plan.specs?.length) {
@@ -94,4 +160,4 @@ function replayStart(history: {
   return historicalStart(admission, started);
 }
 
-export { initial, replayStart };
+export { initial, replayStart, validateProgramInput };

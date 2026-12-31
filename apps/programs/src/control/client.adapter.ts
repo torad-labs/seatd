@@ -75,7 +75,7 @@ async function sendCommand(
   options: Route,
   build: { modules: string | undefined; map: string | undefined },
 ): Promise<unknown> {
-  const { path, id, role, output, signals, programRoot, spec, slotId } = options;
+  const { path, id, role, output, input, signals, programRoot, spec, slotId } = options;
   const { modules, map } = build;
   const [action] = words;
   if (
@@ -83,7 +83,9 @@ async function sendCommand(
     words.length !== 1 ||
     command[0] === undefined ||
     command[0].length === 0 ||
-    [role, output, signals, programRoot, spec, slotId, modules, map].some((value) => value !== undefined)
+    [role, output, input, signals, programRoot, spec, slotId, modules, map].some(
+      (value) => value !== undefined,
+    )
   ) {
     throw new Error("Use run [--id ID] -- COMMAND [ARG ...]");
   }
@@ -117,13 +119,14 @@ function resolveSignalsPath(raw: string | undefined): string | undefined {
   return Bun.fileURLToPath(new URL(raw, Bun.pathToFileURL(`${process.cwd()}/`)));
 }
 
-async function routeProgram(words: string[], options: Route): Promise<unknown> {
-  const { role, path, programRoot: root, spec, id, output, slotId, onHeld } = options;
-  const signals = resolveSignalsPath(options.signals);
+function validateRouteFlags(action: string, options: Route, signals: string | undefined): void {
+  const { role, path, programRoot: root, input, slotId, onHeld } = options;
   if (role !== undefined || (root !== undefined && path !== undefined)) {
     throw new Error("Use one program root without role credentials");
   }
-  const [action = ""] = words;
+  if (input !== undefined && action !== "run") {
+    throw new Error("--input goes with run");
+  }
   if (signals !== undefined && !["run", "batch"].includes(action)) {
     throw new Error("--signals goes with run or batch");
   }
@@ -133,13 +136,24 @@ async function routeProgram(words: string[], options: Route): Promise<unknown> {
   if (slotId !== undefined && root !== undefined) {
     throw new Error("Use --root for batch slots");
   }
+}
+
+async function routeProgram(words: string[], options: Route): Promise<unknown> {
+  const { path, programRoot: root, spec, id, output, input, slotId, onHeld } = options;
+  const signals = resolveSignalsPath(options.signals);
+  const [action = ""] = words;
+  validateRouteFlags(action, options, signals);
+  const clientOptions = {
+    root,
+    spec,
+    id,
+    output,
+    ...(input !== undefined && { input }),
+    ...(signals !== undefined && { signals }),
+  };
   if (root === undefined && (slotId !== undefined || served(words))) {
     return await programClient(words, {
-      root,
-      spec,
-      id,
-      output,
-      ...(signals !== undefined && { signals }),
+      ...clientOptions,
       send: async (command: Command) =>
         sendProgram(
           await programsAt(path, undefined, {
@@ -151,7 +165,7 @@ async function routeProgram(words: string[], options: Route): Promise<unknown> {
         ),
     });
   }
-  return await programClient(words, { root, spec, id, output, ...(signals !== undefined && { signals }) });
+  return await programClient(words, clientOptions);
 }
 
 async function runTakeCommand(
@@ -182,6 +196,9 @@ async function dispatchParsedClient(
     return await sendCommand(words, command, route, build);
   }
   const [action, file] = words;
+  if (route.input !== undefined && action !== "run") {
+    throw new Error("--input goes with run");
+  }
   if (route.signals !== undefined && action !== "run" && action !== "batch") {
     throw new Error("--signals goes with run or batch");
   }

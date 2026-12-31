@@ -2,11 +2,13 @@ import { capsFor } from "./capabilities.policy.ts";
 import { union } from "./declarations.policy.ts";
 import { endpointFor } from "./endpoint.policy.ts";
 import { extensionFor } from "./extension.policy.ts";
+import { normalizeShape } from "./field-schema.policy.ts";
 import { checkDelegation } from "./objective.policy.ts";
 import {
   type Capability,
   type CheckObjective,
   type ClusterSpec,
+  type Controller,
   type Endpoint,
   type EventName,
   exits,
@@ -24,6 +26,7 @@ import { isRecord } from "./schema.policy.ts";
 const PROGRAM_VERSION = 2 as const;
 
 interface PlanExtras {
+  readonly input?: Source["input"];
   readonly endpoint?: Endpoint;
   readonly caps?: readonly Capability[];
   readonly clusters?: readonly ClusterSpec[];
@@ -53,7 +56,9 @@ function buildPlanExtras(
     (cluster) => cluster.name,
   );
   const scopes = mergeScopes(source, objective);
+  const input = objective.contract?.input ?? source.input;
   return {
+    ...(input !== undefined && { input: normalizeShape(input) }),
     ...(endpoint !== undefined && { endpoint }),
     ...(caps !== undefined && { caps }),
     ...(clusters.length > 0 && { clusters }),
@@ -65,7 +70,7 @@ function buildPlanExtras(
 
 /** Single unified ProgramPlan (version: 2) where every feature composes orthogonally. */
 function serialize(details: ProgramData, extras: PlanExtras, original: CheckObjective): ProgramPlan {
-  const declared: Omit<PlanExtras, "schemas"> = {
+  const declared: Omit<PlanExtras, "schemas" | "input"> = {
     ...(extras.endpoint !== undefined && { endpoint: extras.endpoint }),
     ...(extras.caps !== undefined && extras.caps.length > 0 && { caps: extras.caps }),
     ...(extras.clusters !== undefined && extras.clusters.length > 0 && { clusters: extras.clusters }),
@@ -84,6 +89,7 @@ function serialize(details: ProgramData, extras: PlanExtras, original: CheckObje
   return {
     version: PROGRAM_VERSION,
     ...details,
+    ...(extras.input !== undefined && { input: extras.input }),
     objective,
     ...declared,
     ...(extras.schemas !== undefined &&
@@ -144,4 +150,30 @@ function indexReactionRules(
   return { bank, subscriptions, ids };
 }
 
-export { buildPlanExtras, indexReactionRules, PROGRAM_VERSION, serialize, subscription };
+function candidateSourceFromPlan(candidate: ProgramPlan, completionFields: Partial<Source>): Source {
+  return {
+    name: candidate.name,
+    ...completionFields,
+    ...(candidate.input !== undefined && { input: candidate.input }),
+    ...(candidate.endpoint && { endpoint: candidate.endpoint }),
+    ...(candidate.caps && { caps: candidate.caps }),
+    ...(candidate.clusters && { clusters: candidate.clusters }),
+    ...(candidate.specs && { specs: candidate.specs }),
+    ...(candidate.scopes && { scopes: candidate.scopes }),
+    ...(candidate.schemas && { schemas: candidate.schemas }),
+    initial: candidate.initial ?? {},
+    rules: Object.values(candidate.bank).filter(
+      (rule): rule is Controller => typeof rule.intent !== "string",
+    ),
+    reducers: Object.values(candidate.reducers ?? {}),
+  };
+}
+
+export {
+  buildPlanExtras,
+  candidateSourceFromPlan,
+  indexReactionRules,
+  PROGRAM_VERSION,
+  serialize,
+  subscription,
+};

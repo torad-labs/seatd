@@ -1,4 +1,4 @@
-import type { ProgramPlan } from "@seatd/program/reactions";
+import type { Fields, ProgramPlan } from "@seatd/program/reactions";
 import { programStatus } from "./program-status.policy.ts";
 import type { Admission, Binding, Cut, Journal, Receipt, Request } from "./reactions.policy.ts";
 import { type Checker, progress } from "./reactions.service.ts";
@@ -6,10 +6,11 @@ import { type Checker, progress } from "./reactions.service.ts";
 interface Start {
   readonly plan: ProgramPlan;
   readonly input: string;
+  readonly inputFields?: Fields;
   readonly run: string;
 }
 function launch(start: Start, launchId: string): Admission {
-  const { plan, input, run } = start;
+  const { plan, input, inputFields, run } = start;
   const binding: Binding = {
     launch: launchId,
     realm: { run, id: "local", revision: 1 },
@@ -21,6 +22,7 @@ function launch(start: Start, launchId: string): Admission {
     launchKey: run,
     binding,
     input,
+    ...(inputFields !== undefined && { inputFields }),
     version: 1,
     plan,
     objective: plan.objective,

@@ -1,15 +1,31 @@
 import { evalBinaryMath, evalNumericCmp, scalarOperation } from "./binary-operations.policy.ts";
-import { type EvalScope, type Expr, MAX_ARRAY, MAX_EXPR_DEPTH, type StateValue } from "./expr.policy.ts";
-import { isRecord } from "./schema.policy.ts";
-
-function isStateRecord(value: unknown): value is { readonly [key: string]: StateValue } {
-  return isRecord(value);
-}
+import { type EvalScope, type Expr, isRecordKey, MAX_EXPR_DEPTH, type StateValue } from "./expr.policy.ts";
+import {
+  type CollectionExpr,
+  deepEqual,
+  evalAppend,
+  evalEntry,
+  evalIncludes,
+  evalIteration,
+  evalLen,
+  evalMerge,
+  evalObjectFields,
+  evalSpread,
+  isStateRecord,
+} from "./expr-collection-eval.policy.ts";
+import {
+  type ChildContext,
+  evalAffixCheck,
+  evalJoin,
+  evalReplace,
+  evalSlice,
+  evalSplit,
+} from "./expr-string-eval.policy.ts";
 
 function readPath(root: StateValue | undefined, path: readonly string[]): StateValue {
   let cursor: StateValue | undefined = root;
   for (const segment of path) {
-    if (!isStateRecord(cursor)) {
+    if (!(isStateRecord(cursor) && isRecordKey(segment))) {
       return null;
     }
     if (Object.hasOwn(cursor, segment)) {
@@ -21,99 +37,64 @@ function readPath(root: StateValue | undefined, path: readonly string[]): StateV
   return cursor ?? null;
 }
 
-function deepEqual(left: StateValue, right: StateValue): boolean {
-  return JSON.stringify(left) === JSON.stringify(right);
-}
-
 function evalGet(target: StateValue, key: StateValue): StateValue {
   if (Array.isArray(target) && typeof key === "number" && Number.isSafeInteger(key)) {
     return target[key] ?? null;
   }
-  if (isStateRecord(target) && typeof key === "string" && Object.hasOwn(target, key)) {
+  if (isStateRecord(target) && typeof key === "string" && isRecordKey(key) && Object.hasOwn(target, key)) {
     return target[key] ?? null;
   }
   return null;
 }
 
-function evalQuantifier(
-  expression: Extract<Expr, { op: "every" | "some" }>,
+function evalStringMethod(
+  expression: Extract<Expr, { op: "slice" | "split" | "join" | "startsWith" | "endsWith" | "replace" }>,
   scope: EvalScope,
-  next: number,
-): boolean {
-  const list = evalExpr(expression.list, scope, next);
-  if (Array.isArray(list) && list.length > MAX_ARRAY) {
-    throw new Error("Array state bound exceeded");
-  }
-  if (!Array.isArray(list)) {
-    return false;
-  }
-  const check = (entry: StateValue): boolean =>
-    evalExpr(
-      expression.predicate,
-      { ...scope, bindings: { ...scope.bindings, [expression.binding]: entry } },
-      next,
-    ) === true;
-  if (expression.op === "every") {
-    return list.every(check);
-  }
-  return list.some(check);
-}
-
-function evalLen(target: StateValue): number {
-  if (typeof target === "string" || Array.isArray(target)) {
-    return target.length;
-  }
-  if (isStateRecord(target)) {
-    return Object.keys(target).length;
-  }
-  return 0;
-}
-
-function evalAppend(list: StateValue, value: StateValue): StateValue {
-  if (!Array.isArray(list)) {
-    throw new Error("Spread requires an array");
-  }
-  if (list.length >= MAX_ARRAY) {
-    throw new Error("Array state bound exceeded");
-  }
-  return [...list, value];
-}
-
-function evalCollection(
-  expression: Extract<Expr, { op: "len" | "append" | "includes" | "every" | "some" | "object" | "array" }>,
-  scope: EvalScope,
-  next: number,
+  ctx: ChildContext,
 ): StateValue {
+  switch (expression.op) {
+    case "slice":
+      return evalSlice(expression, scope, ctx);
+    case "split":
+      return evalSplit(expression, scope, ctx);
+    case "join":
+      return evalJoin(expression, scope, ctx);
+    case "startsWith":
+    case "endsWith":
+      return evalAffixCheck(expression, scope, ctx);
+    case "replace":
+      return evalReplace(expression, scope, ctx);
+    default:
+      return null;
+  }
+}
+
+function evalCollection(expression: CollectionExpr, scope: EvalScope, next: number): StateValue {
+  const ctx: ChildContext = { next, evalChild: evalExpr };
   switch (expression.op) {
     case "every":
     case "some":
-      return evalQuantifier(expression, scope, next);
+    case "filter":
+    case "map":
+      return evalIteration(expression, scope, ctx);
     case "len":
-      return evalLen(evalExpr(expression.target, scope, next));
+      return evalLen(evalExpr(expression.target, scope, next), expression.optional);
     case "append":
       return evalAppend(evalExpr(expression.list, scope, next), evalExpr(expression.value, scope, next));
-    case "includes": {
-      const list = evalExpr(expression.list, scope, next);
-      const value = evalExpr(expression.value, scope, next);
-      if (typeof list === "string" && typeof value === "string") {
-        return list.includes(value);
-      }
-      if (Array.isArray(list) && list.length > MAX_ARRAY) {
-        throw new Error("Array state bound exceeded");
-      }
-      return Array.isArray(list) && list.some((entry) => deepEqual(entry, value));
-    }
-    case "object": {
-      const out: Record<string, StateValue> = {};
-      for (const [key, fieldExpr] of Object.entries(expression.fields)) {
-        out[key] = evalExpr(fieldExpr, scope, next);
-      }
-      return out;
-    }
+    case "includes":
+      return evalIncludes(expression, scope, ctx);
+    case "object":
+      return evalObjectFields(expression, scope, ctx);
+    case "merge":
+      return evalMerge(expression, scope, ctx);
+    case "entry":
+      return evalEntry(expression, scope, ctx);
     case "array":
       return expression.elements.map((element) => evalExpr(element, scope, next));
+    case "spread":
+      return evalSpread(expression, scope, ctx);
     default:
-      return null;
+      return evalStringMethod(expression, scope, ctx);
   }
 }
 
@@ -137,16 +118,22 @@ function evalOperands(
   return result;
 }
 
+function formatConcatOperand(value: StateValue): string {
+  if (typeof value === "string") {
+    return value;
+  }
+  return JSON.stringify(value);
+}
+
 function evalLogic(
-  expression: Extract<Expr, { op: "and" | "or" | "not" | "if" | "concat" }>,
+  expression: Extract<Expr, { op: "and" | "or" | "not" | "if" | "concat" | "coalesce" }>,
   scope: EvalScope,
   next: number,
 ): StateValue {
   switch (expression.op) {
     case "and":
-    case "or": {
+    case "or":
       return evalOperands(expression, scope, next);
-    }
     case "not": {
       const value = evalExpr(expression.arg, scope, next);
       if (expression.truthy === true) {
@@ -159,30 +146,32 @@ function evalLogic(
         return evalExpr(expression.whenTrue, scope, next);
       }
       return evalExpr(expression.whenFalse, scope, next);
-    case "concat": {
+    case "coalesce": {
       const left = evalExpr(expression.left, scope, next);
-      const right = evalExpr(expression.right, scope, next);
-      let leftText: string;
-      if (typeof left === "string") {
-        leftText = left;
-      } else {
-        leftText = JSON.stringify(left);
+      if (left !== null) {
+        return left;
       }
-      let rightText: string;
-      if (typeof right === "string") {
-        rightText = right;
-      } else {
-        rightText = JSON.stringify(right);
-      }
-      return leftText + rightText;
+      return evalExpr(expression.right, scope, next);
     }
+    case "concat":
+      return (
+        formatConcatOperand(evalExpr(expression.left, scope, next)) +
+        formatConcatOperand(evalExpr(expression.right, scope, next))
+      );
     default:
       return null;
   }
 }
 
+function isNonScalarMathOp(op: string): op is "sub" | "mul" | "div" | "mod" {
+  return op === "sub" || op === "mul" || op === "div" || op === "mod";
+}
+
 function evalBinary(
-  expression: Extract<Expr, { op: "add" | "sub" | "mul" | "eq" | "neq" | "gt" | "gte" | "lt" | "lte" }>,
+  expression: Extract<
+    Expr,
+    { op: "add" | "sub" | "mul" | "div" | "mod" | "eq" | "neq" | "gt" | "gte" | "lt" | "lte" }
+  >,
   scope: EvalScope,
   next: number,
 ): StateValue {
@@ -194,18 +183,40 @@ function evalBinary(
   if (expression.op === "neq") {
     return !deepEqual(left, right);
   }
-  if (expression.scalar && expression.op !== "sub" && expression.op !== "mul") {
+  if (expression.scalar && !isNonScalarMathOp(expression.op)) {
     return scalarOperation(expression.op, left, right);
   }
-  if (expression.op === "add" || expression.op === "sub" || expression.op === "mul") {
+  if (expression.op === "add" || isNonScalarMathOp(expression.op)) {
     return evalBinaryMath(expression.op, left, right);
   }
   return evalNumericCmp(expression.op, left, right);
 }
 
-const maxOperations = 65_536;
+function evalUnaryTransform(
+  expression: Extract<Expr, { op: "trim" | "integer" | "json" }>,
+  scope: EvalScope,
+  next: number,
+): StateValue {
+  const value = evalExpr(expression.target, scope, next);
+  if (value === null && expression.optional === true) {
+    return null;
+  }
+  if (expression.op === "trim") {
+    if (typeof value !== "string") {
+      throw new Error("trim requires a string");
+    }
+    return value.trim();
+  }
+  if (expression.op === "integer") {
+    return Number.isSafeInteger(value);
+  }
+  return JSON.stringify(value);
+}
+
+const MAX_OPERATIONS = 65_536;
+
 function evalExpr(expression: Expr, scope: EvalScope, depth = 0): StateValue {
-  const budget = scope.budget ?? { remaining: maxOperations };
+  const budget = scope.budget ?? { remaining: MAX_OPERATIONS };
   budget.remaining -= 1;
   if (budget.remaining < 0) {
     throw new Error("Expression operation bound exceeded");
@@ -215,6 +226,7 @@ function evalExpr(expression: Expr, scope: EvalScope, depth = 0): StateValue {
   }
   return evaluate(expression, { ...scope, budget }, depth);
 }
+
 function evaluate(expression: Expr, scope: EvalScope, depth: number): StateValue {
   if (depth > MAX_EXPR_DEPTH) {
     throw new Error("Expression evaluation depth exceeded");
@@ -229,30 +241,25 @@ function evaluate(expression: Expr, scope: EvalScope, depth: number): StateValue
       return readPath(scope.event, expression.path);
     case "var":
       return scope.bindings?.[expression.name] ?? null;
-    case "trim": {
-      const value = evalExpr(expression.target, scope, next);
-      if (typeof value !== "string") {
-        throw new Error("trim requires a string");
-      }
-      return value.trim();
-    }
+    case "trim":
     case "integer":
-      return Number.isSafeInteger(evalExpr(expression.target, scope, next));
     case "json":
-      return JSON.stringify(evalExpr(expression.target, scope, next));
+      return evalUnaryTransform(expression, scope, next);
     case "get": {
-      const { target, key: keyExpr } = expression;
+      const { target, key: keySpec } = expression;
       let key: StateValue;
-      if (typeof keyExpr === "string") {
-        key = keyExpr;
+      if (typeof keySpec === "string") {
+        key = keySpec;
       } else {
-        key = evalExpr(keyExpr, scope, next);
+        key = evalExpr(keySpec, scope, next);
       }
       return evalGet(evalExpr(target, scope, next), key);
     }
     case "add":
     case "sub":
     case "mul":
+    case "div":
+    case "mod":
     case "eq":
     case "neq":
     case "gt":
@@ -265,6 +272,7 @@ function evaluate(expression: Expr, scope: EvalScope, depth: number): StateValue
     case "not":
     case "if":
     case "concat":
+    case "coalesce":
       return evalLogic(expression, scope, next);
     default:
       return evalCollection(expression, scope, next);

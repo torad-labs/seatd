@@ -252,6 +252,14 @@ function validateShape(shape: Shape, registry: SchemaRegistry): void {
   }
 }
 
+function normalizeShape(shape: Shape): Shape {
+  const normalized: Record<string, FieldSchema> = {};
+  for (const [key, field] of Object.entries(shape).toSorted(byKey)) {
+    normalized[key] = normalizeFieldSchema(field);
+  }
+  return normalized;
+}
+
 export type {
   ArraySchema,
   FieldSchema,
@@ -265,4 +273,4 @@ export type {
   Shape,
   UnionSchema,
 };
-export { byKey, compareKey, normalizeFieldSchema, validateSchemaRegistry, validateShape };
+export { byKey, compareKey, normalizeFieldSchema, normalizeShape, validateSchemaRegistry, validateShape };

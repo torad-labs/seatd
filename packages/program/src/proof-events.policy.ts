@@ -27,7 +27,13 @@ function directEvents(exit: Exit, spec: Contract): string[] {
   if (exit.kind === "stop") {
     return [];
   }
-  if (exit.kind === "emit" || exit.kind === "awakeable") {
+  if (exit.kind === "awakeable") {
+    if (exit.isTimer === true) {
+      return [];
+    }
+    return [exit.port];
+  }
+  if (exit.kind === "emit") {
     return [exit.port];
   }
   if (exit.kind === "attach") {

@@ -115,6 +115,7 @@ function checkReplyCorrelation(
     effect.input[field] !== "string" ||
     !outcomes.includes(accepted) ||
     wake.kind !== "awakeable" ||
+    wake.isTimer === true ||
     wake.onExit !== undefined ||
     wake.onExpire.kind === "awakeable" ||
     (wake.onExpire.kind === "request" && wake.onExpire.reply)
@@ -176,50 +177,79 @@ function checkStopReads(
   }
 }
 
+function checkEmitReads(
+  exit: Extract<Exit, { kind: "emit" }>,
+  state: Fields,
+  options: { readonly spec: Contract; readonly when: string },
+): void {
+  const { spec, when } = options;
+  requireToken(exit.port);
+  if (!(spec.emits && Object.hasOwn(spec.emits, exit.port))) {
+    throw new Error(`${when}: undeclared emit port ${exit.port}`);
+  }
+  checkBindingMap(exit.reads, exit.payload, {
+    state,
+    when,
+    label: "emit",
+    shape: spec.emits[exit.port],
+    schemas: spec.schemas,
+  });
+  checkOnExit(exit.onExit, state, { when, spec });
+}
+
+function checkAwakeableReads(
+  exit: Extract<Exit, { kind: "awakeable" }>,
+  state: Fields,
+  options: { readonly spec: Contract; readonly when: string },
+): void {
+  const { spec, when } = options;
+  if (exit.isTimer !== undefined && exit.isTimer !== true) {
+    throw new Error(`${when}: invalid timer mode`);
+  }
+  if (exit.isTimer === true) {
+    if (exit.port !== "check.timer") {
+      throw new Error(`${when}: expected reserved check.timer port on delay`);
+    }
+  } else {
+    requireToken(exit.port);
+    if (!(spec.awakeables && Object.hasOwn(spec.awakeables, exit.port))) {
+      throw new Error(`${when}: undeclared awakeable port ${exit.port}`);
+    }
+  }
+  if (!Number.isSafeInteger(exit.deadlineMs) || exit.deadlineMs < 1) {
+    throw new Error(`${when}: expected positive awakeable deadline`);
+  }
+  checkExitReads(exit.onExpire, state, options);
+  checkOnExit(exit.onExit, state, { when, spec });
+}
+
 function checkExitReads(
   exit: Exit,
   state: Fields,
   options: { readonly spec: Contract; readonly when: string },
 ): void {
   const { spec, when } = options;
-  if (exit.kind === "stop") {
-    checkStopReads(exit, options);
-    return;
+  switch (exit.kind) {
+    case "stop":
+      checkStopReads(exit, options);
+      return;
+    case "emit":
+      checkEmitReads(exit, state, options);
+      return;
+    case "awakeable":
+      checkAwakeableReads(exit, state, options);
+      return;
+    case "attach":
+      requireToken(exit.port);
+      checkBindingMap(exit.reads, exit.payload, { state, when, label: "attach" });
+      checkOnExit(exit.onExit, state, { when, spec });
+      return;
+    case "request":
+      checkRequestReads(exit, state, options);
+      return;
+    default:
+      return;
   }
-  if (exit.kind === "emit") {
-    requireToken(exit.port);
-    if (!(spec.emits && Object.hasOwn(spec.emits, exit.port))) {
-      throw new Error(`${when}: undeclared emit port ${exit.port}`);
-    }
-    checkBindingMap(exit.reads, exit.payload, {
-      state,
-      when,
-      label: "emit",
-      shape: spec.emits[exit.port],
-      schemas: spec.schemas,
-    });
-    checkOnExit(exit.onExit, state, { when, spec });
-    return;
-  }
-  if (exit.kind === "awakeable") {
-    requireToken(exit.port);
-    if (!(spec.awakeables && Object.hasOwn(spec.awakeables, exit.port))) {
-      throw new Error(`${when}: undeclared awakeable port ${exit.port}`);
-    }
-    if (!Number.isSafeInteger(exit.deadlineMs) || exit.deadlineMs < 1) {
-      throw new Error(`${when}: expected positive awakeable deadline`);
-    }
-    checkExitReads(exit.onExpire, state, options);
-    checkOnExit(exit.onExit, state, { when, spec });
-    return;
-  }
-  if (exit.kind === "attach") {
-    requireToken(exit.port);
-    checkBindingMap(exit.reads, exit.payload, { state, when, label: "attach" });
-    checkOnExit(exit.onExit, state, { when, spec });
-    return;
-  }
-  checkRequestReads(exit, state, options);
 }
 
 export { checkExitReads, MAX_PROGRAM_FIELDS, requireBoundedRecord, requireToken };

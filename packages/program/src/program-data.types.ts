@@ -44,6 +44,7 @@ interface Completion {
 interface Contract extends Completion {
   readonly scope: string;
   readonly limit: number;
+  readonly input?: Shape;
   readonly effects: Readonly<Record<string, Effect>>;
   readonly emits?: Readonly<Record<string, Shape>>;
   readonly awakeables?: Readonly<Record<string, Shape>>;
@@ -133,6 +134,7 @@ type ReactionRule = Controller;
 type ProgramMonitor = SpecMonitor;
 
 interface Source extends Execution, Completion {
+  readonly input?: Shape;
   readonly routes?: readonly Route[];
   readonly effects?: Readonly<Record<string, Effect>>;
   readonly emits?: Readonly<Record<string, Shape>>;
@@ -182,6 +184,7 @@ interface ProgramData {
 /** Serializable program data shared by composition, admission and replay. */
 interface ProgramPlan extends ProgramData {
   readonly version: 2;
+  readonly input?: Shape;
   readonly endpoint?: Endpoint;
   readonly caps?: readonly Capability[];
   readonly clusters?: readonly ClusterSpec[];
@@ -232,6 +235,8 @@ export type {
   CleanupIntent,
   Controller,
   ControllerIntent,
+  DelayIntent,
+  DelayOptions,
   EmitIntent,
   EmitOptions,
   Exit,
