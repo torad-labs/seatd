@@ -1,3 +1,5 @@
+import type { JsonRecord } from "../acp/acp-json.types.ts";
+
 /** Stable operation names. A vocabulary entry alone conveys no backend support. */
 type OperationIntent =
   | "workspace.extend"
@@ -128,4 +130,17 @@ type OperationIntent =
   | "surface.read_selection"
   | "surface.view";
 
-export type { OperationIntent };
+type BoundaryCommand =
+  | {
+      readonly kind: "boundary";
+      readonly intent: "mcp.status";
+      readonly fields?: never;
+      readonly shouldIncludeConfigErrors?: boolean;
+    }
+  | {
+      readonly kind: "boundary";
+      readonly intent: Exclude<OperationIntent, "mcp.status">;
+      readonly fields: JsonRecord;
+    };
+
+export type { BoundaryCommand, OperationIntent };

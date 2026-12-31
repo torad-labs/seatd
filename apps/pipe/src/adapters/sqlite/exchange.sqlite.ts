@@ -35,13 +35,18 @@ function exchangeJournal(dir: string): {
           readonly phase: "attempt" | "observation" | "outcome" | "failure" | Dispatch;
         },
       ): void {
+        const details = summary(exchange, alias);
+        let { phase } = options;
+        if (phase === "observation" && exchange.kind === "ack" && details.ownerSelection === true) {
+          phase = "outcome";
+        }
         insert.run(
           Date.now(),
           options.direction,
           exchange.kind,
           alias(exchange.id),
-          options.phase,
-          JSON.stringify(summary(exchange, alias)),
+          phase,
+          JSON.stringify(details),
         );
       },
       close: (): void => db.close(),

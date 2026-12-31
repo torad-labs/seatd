@@ -209,13 +209,40 @@ function queuedMatchOf(state: AcpSessionState, asked: QueuedControlAction): numb
   );
 }
 
+// The configuration channel orders requests once they enter it. A change
+// queued behind a message during open has not entered it yet. A resend
+// keeps its original position, so only changes before that copy can block it.
+function hasEarlierWrite(state: AcpSessionState, first: QueuedControlAction): boolean {
+  for (const prior of state.queuedActions) {
+    if (prior.kind === "control") {
+      if (prior.repeatKey === first.repeatKey) {
+        return false;
+      }
+      const name = requestNameOf(prior.request);
+      if (
+        prior.serving === undefined &&
+        isHeldWhileServed(prior) &&
+        name !== undefined &&
+        isQueued(name) &&
+        FROM_QUEUE(name) === configure
+      ) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 /** Serves a request the table serves from the queue: at once when its route allows, else in its turn. */
 function serveQueued(state: AcpSessionState, name: QueuedRequest, asked: Asked): void {
   const first = queuedControlOf(state, asked.requestId, asked.request);
+  const ready =
+    canServeNow(state, name) && (FROM_QUEUE(name) !== configure || !hasEarlierWrite(state, first));
   // Several copies may have queued before agy opened. Serving only the last
   // leaves an older copy holding messages even after Desktop got its answer.
   for (const prior of [...state.queuedActions]) {
     if (
+      ready &&
       prior.kind === "control" &&
       prior.repeatKey === first.repeatKey &&
       prior.serving === undefined &&
@@ -226,14 +253,14 @@ function serveQueued(state: AcpSessionState, name: QueuedRequest, asked: Asked):
   }
   const action = queuedControlOf(state, asked.requestId, asked.request);
   const match = queuedMatchOf(state, action);
-  if (!canServeNow(state, name) || isHeldWhileServed(action)) {
+  if (!ready || isHeldWhileServed(action)) {
     let at = state.queuedActions.length;
     if (match >= 0) {
       at = match + 1;
     }
     admitToQueue(state, action, { at });
   }
-  if (!canServeNow(state, name)) {
+  if (!ready) {
     state.kickActions();
     return;
   }

@@ -97,11 +97,23 @@ function localPickerMenu(frame: string, ui = defaultTerminal): boolean {
   );
   return lines.slice(start).some(suggestion);
 }
+// The built-in keyboard caption also appears in lowercase. Custom
+// labels remain exact, including their capitalization.
+function hasHint(menu: string, hint: string, original: string): boolean {
+  return menu.includes(hint) || (hint === original && menu.includes(original.toLowerCase()));
+}
+
 // Never press Return on text in an unrecognized screen. The menu and the highlighted
 // entry must be present on this redraw. No model name is ever typed into a prompt.
 function selection(frame: string, target: Pick, ui = defaultTerminal): string | undefined {
   const menu = frame.slice(frame.lastIndexOf(`\n${ui.labels.selector}\n`));
-  if (!(menu.includes(ui.labels.select) && menu.includes(ui.labels.effortKeys))) {
+  const defaults = defaultTerminal.labels;
+  if (
+    !(
+      hasHint(menu, ui.labels.select, defaults.select) &&
+      hasHint(menu, ui.labels.effortKeys, defaults.effortKeys)
+    )
+  ) {
     return;
   }
   const rows = menu

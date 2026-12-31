@@ -51,7 +51,14 @@ class TerminalDelivery {
     this.matches = matches;
     this.clock = clock;
   }
+  waitingForEditor(): boolean {
+    const wake = this.write?.wake;
+    return this.write?.stage === "review" && wake !== undefined && "resolve" in wake;
+  }
   view(): View | undefined {
+    if (this.waitingForEditor()) {
+      return;
+    }
     const view = editor(this.frame(), [], this.ui);
     if (view && this.matches(view)) {
       return view;
@@ -78,7 +85,11 @@ class TerminalDelivery {
     if (this.write !== w) {
       return;
     }
-    clearTimeout(w.wake);
+    if (w.wake !== undefined && "resolve" in w.wake) {
+      w.wake.resolve();
+    } else {
+      clearTimeout(w.wake);
+    }
     this.write = undefined;
     w.release();
     this.keyboardChanged();
@@ -100,6 +111,10 @@ class TerminalDelivery {
     }
   }
   waitForChange(): Promise<void> {
+    const wake = this.write?.wake;
+    if (wake !== undefined && "resolve" in wake) {
+      return wake.promise;
+    }
     this.screenChange ??= Promise.withResolvers<void>();
     return this.screenChange.promise;
   }
@@ -113,7 +128,7 @@ class TerminalDelivery {
   // typing, and the first post-Enter redraw can still change the editor.
   usesEditor(): boolean {
     return (
-      (this.write !== undefined && this.write.stage !== "review") ||
+      (this.write !== undefined && (this.write.stage !== "review" || !this.view())) ||
       (this.action !== undefined && this.action.kind !== "promote" && this.action.isIssued)
     );
   }
@@ -264,8 +279,8 @@ class TerminalDelivery {
     return "requested";
   }
   // One native input may name more than one Desktop UUID.
-  pickup(text: string, step: number): string[] {
-    return receipt(this, text, step);
+  pickup(text: string, step: number, hasCover = false): string[] {
+    return receipt(this, text, step, hasCover);
   }
 }
 

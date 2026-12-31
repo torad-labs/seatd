@@ -266,6 +266,6 @@
     "stage": "\"review\"|\"draft\"|\"enter\"",
     "isAlternate": "boolean",
     "done": "Promise<void>",
-    "wake": "ReturnType<typeofsetTimeout>|undefined"
+    "wake": "ReturnType<typeofsetTimeout>|PromiseWithResolvers<void>|undefined"
   }
 }

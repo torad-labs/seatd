@@ -116,12 +116,15 @@ function readyForEnter(io: TerminalKeyboard, w: Write, resume: () => void): bool
   const gap = enterDelay(io);
   if (gap > 0) {
     if (!(w.wake !== undefined)) {
-      w.wake = setTimeout(() => {
-        w.wake = undefined;
+      const timer = setTimeout(() => {
+        if (w.wake === timer) {
+          w.wake = undefined;
+        }
         if (io.write === w) {
           resume();
         }
       }, gap);
+      w.wake = timer;
     }
     return false;
   }

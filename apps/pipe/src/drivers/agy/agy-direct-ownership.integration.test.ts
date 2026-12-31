@@ -8,7 +8,15 @@ import type { Trace } from "../../translators/_desktop-steering.ts";
 import { clickTrace } from "../../translators/_desktop-steering.ts";
 import type { Call, DesktopInput } from "../../translators/desktop-wire.policy.ts";
 import { encodeDesktop } from "../../translators/desktop-wire.policy.ts";
-import { bar, type OwnershipScene, panel, paste, scene } from "./_ownership-scene.adapter.ts";
+import {
+  liveEditor,
+  type OwnershipScene,
+  panel,
+  paste,
+  queue,
+  row,
+  scene,
+} from "./_ownership-scene.adapter.ts";
 import { receiveHook } from "./agy-terminal-hook.adapter.ts";
 
 const { join, mkdirSync, writeFileSync }: typeof fixture = fixture;
@@ -19,72 +27,6 @@ const LATE_STEP = 6;
 
 const UNSENT_ID = 9;
 
-function liveEditor(s: OwnershipScene): { file: string; live(bodies: string[], draft?: string): void } {
-  const root = "owned";
-  const directory = join(s.dir, "brain", root, ".system_generated", "logs");
-  mkdirSync(directory, { recursive: true });
-  const file = join(directory, "transcript_full.jsonl");
-  writeFileSync(file, "");
-  Object.assign(s.adapter.queries, { identity: { conversation: root, model: undefined } });
-  let clock = 0;
-  Object.assign(s.adapter.keyboard, {
-    clock: () => {
-      clock += KEY_INTERVAL;
-      return clock;
-    },
-  });
-  const live = (bodies: string[], draft = ""): void => {
-    let selectedPrompt: string;
-    if (draft) {
-      selectedPrompt = `> ${draft}`;
-    } else {
-      selectedPrompt = ">";
-    }
-    let selectedHint: "Press up to edit queued messages" | "esc to cancel";
-    if (bodies.length > 0) {
-      selectedHint = "Press up to edit queued messages";
-    } else {
-      selectedHint = "esc to cancel";
-    }
-    s.show(
-      [
-        "owner",
-        ...bodies.map((x) => `▸ ${x}`),
-        bar,
-        selectedPrompt,
-        bar,
-        `${selectedHint}    Gemini Helium · low`,
-      ].join("\n"),
-    );
-  };
-
-  return { file, live };
-}
-const row = (content: string, index: number): string =>
-  `${JSON.stringify({
-    type: "USER_INPUT",
-    status: "DONE",
-    source: "USER_EXPLICIT",
-    content: `<USER_REQUEST>\n${content}\n</USER_REQUEST>`,
-    [wireNames.stepIndex]: index,
-  })}\n`;
-
-function queue(
-  s: OwnershipScene,
-  live: ReturnType<typeof liveEditor>["live"],
-  inputs: DesktopInput[],
-): unknown[] {
-  const writes: unknown[] = [];
-  const rows: string[] = [];
-  live(rows);
-  for (const record of inputs) {
-    writes.push(s.bound.read(encodeDesktop(record)));
-    live(rows, "A");
-    rows.push("A");
-    live(rows);
-  }
-  return writes;
-}
 function group(): { trace: Trace; first: DesktopInput; second: DesktopInput; click: Call } {
   const trace = clickTrace({
     mode: "deferred",
@@ -270,6 +212,86 @@ for (const early of [false, true]) {
       ]);
       expect(s.writes).toEqual([`${paste("first")}\r`, `${paste("second")}\r`]);
       expect(JSON.stringify(s.db.query("select data from exchange").all())).not.toContain(owner);
+    } finally {
+      await s.close();
+    }
+  });
+}
+test("one transcript read preserves A and B+C as distinct equal-body receipts before D", async () => {
+  const s = scene();
+  try {
+    const { file, live } = liveEditor(s);
+    const inputs = Array.from("ABC", () => user(crypto.randomUUID(), "A", "next"));
+    expect(queue(s, live, inputs)).toEqual(["transferring", "transferring", "transferring"]);
+    const rows = row("A", 2) + row("A\nA", PAIR_STEP);
+    writeFileSync(file, rows);
+    live([]);
+    const late = user(uuid(LATE_STEP), "D", "next");
+    expect(await s.bound.read(encodeDesktop(late))).toBe("transferring");
+    live([], "D");
+    live(["D"]);
+    writeFileSync(file, rows + row("D", LATE_STEP));
+    live([]);
+    live([]);
+    expect(s.frames.filter((f) => f.state === "started").map((f) => f.command_uuid)).toEqual(
+      [...inputs, late].map((x) => x.id),
+    );
+    expect(
+      s.db
+        .query(
+          "select json_extract(data,'$.step'),json_extract(data,'$.ordinal'),json_extract(data,'$.count') from exchange where operation='pickup' order by seq",
+        )
+        .values(),
+    ).toEqual([
+      [2, 0, 1],
+      [PAIR_STEP, 0, 2],
+      [PAIR_STEP, 1, 2],
+      [LATE_STEP, 0, 1],
+    ]);
+    expect(
+      s.db
+        .query(
+          "select json_extract(data,'$.step'),json_array_length(data,'$.members') from exchange where operation='inputReceipt' order by seq",
+        )
+        .values(),
+    ).toEqual([
+      [2, 1],
+      [PAIR_STEP, 2],
+      [LATE_STEP, 1],
+    ]);
+  } finally {
+    await s.close();
+  }
+});
+
+for (const [reason, content] of Object.entries({
+  incomplete: row("A", 2),
+  extra: row("A", 2) + row("A\nA", PAIR_STEP) + row("A", LATE_STEP),
+  replay: row("old", 2) + row("A", 2) + row("A\nA", PAIR_STEP),
+  truncated: row(["A", "</USER_REQUEST>", "other"].join("\n"), 2) + row("A\nA", PAIR_STEP),
+  duplicate: row("A", 2) + row("A\nA", 2),
+  reversed: row("A", PAIR_STEP) + row("A\nA", 2),
+  gap: row("A", 1) + row("different", 2) + row("A\nA", PAIR_STEP),
+  malformed: row("A", 1) + row("different", 2).replace("DONE", "PENDING") + row("A\nA", PAIR_STEP),
+  reordered: row("A", 2) + row("B\nA", PAIR_STEP),
+})) {
+  test(`ambiguous equal bodies cannot take addresses from a ${reason} read`, async () => {
+    const s = scene();
+    try {
+      const { file, live } = liveEditor(s);
+      const inputs = Array.from("ABC", () => user(crypto.randomUUID(), "A", "next"));
+      expect(queue(s, live, inputs)).toEqual(["transferring", "transferring", "transferring"]);
+      if (reason === "replay") {
+        writeFileSync(file, row("old", 2));
+        live(["A", "A", "A"]);
+      }
+      writeFileSync(file, content);
+      live([]);
+      live([]);
+      expect(s.frames.filter((f) => f.state === "started")).toEqual([]);
+      expect(s.db.query("select operation from exchange where operation='inputReceipt'").values()).toEqual(
+        [],
+      );
     } finally {
       await s.close();
     }

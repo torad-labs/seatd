@@ -6,8 +6,10 @@ import { cancelledBy, permissionEdits } from "./agy-direct-approval.policy.ts";
 import { observedReport } from "./agy-direct-report.service.ts";
 import { editor } from "./agy-editor.policy.ts";
 import { localPickerMenu, pickerEditor, pickFor, selection } from "./agy-picker.policy.ts";
-import { activePermission, fingerprint } from "./agy-prompt.policy.ts";
+import { fingerprint } from "./agy-prompt.policy.ts";
 import type { TerminalOwner } from "./agy-terminal-owner.types.ts";
+
+import { currentPermission } from "./agy-terminal-permission.adapter.ts";
 
 const REPLY_BUDGET = 10_000;
 const CLOSE_BUDGET = 15_000;
@@ -43,13 +45,6 @@ function inspectTerminal(connection: TerminalOwner, command: Command, frame: str
     return connection.tools.replace(id, command.names, connection.observe);
   }
   if (command.kind === "boundary" && command.intent === "mcp.status" && connection.catalog) {
-    const { fields } = command;
-    if (
-      Object.keys(fields).some((k) => k !== "subtype" && k !== "with_config_errors") ||
-      (fields.with_config_errors !== undefined && typeof fields.with_config_errors !== "boolean")
-    ) {
-      return "invalid";
-    }
     connection.observe({
       kind: "ack",
       id,
@@ -132,12 +127,11 @@ function answerTerminal(
     return answer;
   }
   const choice = connection.permission;
-  if (
-    !choice?.reply ||
-    choice.reply.id !== id ||
-    wrongCall(command) ||
-    fingerprint(activePermission(frame, connection.keyboard.ui) ?? "") !== choice.lineHash
-  ) {
+  if (!choice?.reply || choice.reply.id !== id || wrongCall(command)) {
+    return "expired";
+  }
+  if (currentPermission(connection, frame) !== choice.lineHash) {
+    connection.permission = undefined;
     return "expired";
   }
   permissionEdits(command, connection.observe);
@@ -199,6 +193,28 @@ function requestModel(
   return "requested";
 }
 
+// Transfer the existing wait. Once the editor changes, ordinary waits
+// may resume even if a multi-feed repaint has not yet restored the footer.
+function holdEditor(keyboard: TerminalOwner["keyboard"]): void {
+  const { write } = keyboard;
+  if (write?.stage !== "review") {
+    keyboard.keyboardChanged();
+    return;
+  }
+  const timer = write.wake;
+  if (timer !== undefined) {
+    if ("resolve" in timer) {
+      return;
+    }
+    // Spacing still has to elapse. Retiring this writer also cancels its
+    // timer if the repaint wait now occupies its slot.
+    const cancel = (): void => clearTimeout(timer);
+    void write.done.then(cancel, cancel);
+  }
+  write.wake = keyboard.screenChange ?? Promise.withResolvers<void>();
+  keyboard.screenChange = undefined;
+}
+
 // Never submit an expired gesture or clear an unrelated draft.
 function expirePicker(connection: TerminalOwner, id: string): void {
   const { address } = connection;
@@ -210,6 +226,7 @@ function expirePicker(connection: TerminalOwner, id: string): void {
   const { ui } = connection.keyboard;
   connection.address = undefined;
   connection.log(`picker unconfirmed at ${address.phase}`);
+  holdEditor(connection.keyboard);
   connection.problem(id, "uncertain");
   if (
     address.phase === "gesture" &&
@@ -219,7 +236,6 @@ function expirePicker(connection: TerminalOwner, id: string): void {
   } else if (address.phase === "options" && selection(frame, address.target, ui) !== undefined) {
     connection.put(ui.keys.cancel);
   }
-  connection.keyboard.keyboardChanged();
 }
 
 function requestEnd(

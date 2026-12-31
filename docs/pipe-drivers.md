@@ -424,7 +424,18 @@ writer through TypeScript symbols. It also replays [the failure cases](../apps/p
 through the binding, even when the structural check fails.
 The first native root hook reports `native_conversation_id` to the caller in a system notification.
 A caller can pass that ID to `--resume` and preserve its separate Desktop ID with `--session-id`.
-The journal records private aliases for IDs, callbacks and model selections.
+The journal records private aliases for IDs and callbacks. It separates requested model
+and effort from observed values. Only allowlisted catalog names and effort tokens may
+appear verbatim. A confirmed native selection records its source and outcome. A timeout
+remains uncertain even when the requested model appears later.
+
+Desktop owns prompt review. A permission reply must still match the visible command
+and a unique native call in the current owner and planner step, including its arguments.
+The translator validates the optional MCP status flag before handing that typed choice
+to the driver. Server status still comes from the current process’s catalog.
+For repeated deferred inputs, multiple completed transcript rows in one read can
+establish their order when their full paste spans cover every pending address exactly.
+Incomplete or conflicting rows cannot supply that evidence.
 
 The [managed launcher](../apps/pipe/src/acp/acp-process.adapter.ts) selects a single native
 interactive AGY process on eligible Linux Desktop launches. The existing Desktop command
@@ -494,3 +505,21 @@ Only a matching approval for the same inputs can authorize an operation. Native
 permission checks stay enabled. A missing route is reported separately from a
 decision by Desktop or AGY. After an ambiguous disconnect, never replay a command
 or infer completion from process exit.
+
+### AGY terminal repaint
+
+The Linux AGY terminal uses the matching native screen library with
+`sd_take_sync_end` to answer a mode 2026 query. When AGY brackets a repaint,
+the writer waits for the end marker before inspecting the updated editor.
+A timed-out update alone provides no repaint evidence. An expired picker cannot confirm a late selection.
+Older libraries keep the unmarked path and do not advertise this capability.
+Without markers, PTY chunks can split the editor and draft or effort at a point
+indistinguishable from a complete repaint. The fallback checks visible changes
+and same-editor row paints, but cannot guarantee an atomic frame.
+
+When an initial review overlaps a picker timeout, the physical writer keeps
+the existing repaint wait in `Write.wake`. That slot holds either the submit
+spacing timer or the shared repaint resolver. Only picker expiry can transfer
+the wait into that slot. A spacing timer already running rechecks the editor
+at its deadline and is cancelled if the writer closes first.
+The timed-out selection address is retired. No answer or model is cached.

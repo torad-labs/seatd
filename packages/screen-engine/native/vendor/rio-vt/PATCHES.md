@@ -1,6 +1,6 @@
 # seatd's patches to rio-vt 0.5.28
 
-This is the crates.io rio-vt 0.5.28 source with five seatd patches, wired in through
+This is the crates.io rio-vt 0.5.28 source with six seatd patches, wired in through
 `[patch.crates-io]` in `../../Cargo.toml`. Reapply these edits when the rio-vt version moves.
 
 **Overline (SGR 53/55).** rio-vt's SGR table has no 53/55, so the attribute the legacy screen
@@ -57,3 +57,7 @@ or bounded:
 - `src/performer/handler.rs`: the upstream `apc_start`, `apc_put`, `apc_put_slice` and `apc_end` of `Performer` are
   deleted, so `Perform`'s empty defaults drop every APC payload; `XtgettcapState::buffer` is capped at
   16,384 bytes; `get_termcap_capability` knows no `sixel`, `iterm2`, `TK` or `kitty`.
+
+**Explicit synchronized update end.** In `src/performer/handler.rs`, `Processor::take_sync_end` lets
+a caller segment a completed update before parsing it. Only an unexpired, bounded update at the last
+byte of its end marker transfers the existing buffer. The caller feeds the returned bytes once.

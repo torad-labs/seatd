@@ -706,6 +706,21 @@ pub unsafe extern "C" fn sd_feed(s: *mut Screen, bytes: *const u8, len: usize) -
     }
 }
 
+/// Returns the size of an update ending with this byte, or zero for ordinary input.
+/// If the output fits, the caller must feed the returned bytes instead of the last byte.
+/// # Safety
+/// `s` must be live. A non-null `out` must point to `cap` writable bytes disjoint from the screen.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sd_take_sync_end(s: *mut Screen, last: u8, out: *mut u8, cap: usize) -> usize {
+    // SAFETY: the caller guarantees a live screen and a distinct writable output when present.
+    unsafe {
+        guarded(s, NATIVE_ERROR_USIZE, |s| {
+            let dest = if out.is_null() { &mut [] } else { std::slice::from_raw_parts_mut(out, cap) };
+            s.parser.take_sync_end(last, dest)
+        })
+    }
+}
+
 /// Milliseconds until the buffered synchronized update (DECSET 2026 without its end) expires,
 /// rounded up so a timer armed for this long fires at or after the deadline. 0 when it has
 /// already passed, -1 when no update is buffered. rio-vt checks the deadline only when fed, so

@@ -688,6 +688,29 @@ impl Processor {
         self.state.sync_state.buffer.len()
     }
 
+    /// seatd: on the exact final CSI byte, let a caller feed the held
+    /// update in slices through this same parser. Include the end sequence
+    /// so the parser consumes it normally. A short output only sizes the read.
+    pub fn take_sync_end(&mut self, last: u8, out: &mut [u8]) -> usize {
+        let sync = &mut self.state.sync_state;
+        let size = sync.buffer.len() + 1;
+        if last != ESU_CSI[SYNC_ESCAPE_LEN - 1]
+            || !sync.buffer.ends_with(&ESU_CSI[..SYNC_ESCAPE_LEN - 1])
+            || !sync.timeout.pending_timeout()
+            || sync.timeout.expired()
+            || size >= SYNC_BUFFER_SIZE - 1
+        {
+            return 0;
+        }
+        if out.len() >= size {
+            out[..size - 1].copy_from_slice(&sync.buffer);
+            out[size - 1] = last;
+            sync.buffer.clear();
+            sync.timeout.clear_timeout();
+        }
+        size
+    }
+
     /// Process a new byte during a synchronized update.
     #[cold]
     fn advance_sync<H>(&mut self, handler: &mut H, bytes: &[u8])

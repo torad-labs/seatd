@@ -4,16 +4,33 @@ import { required } from "../../stream/operation-value.policy.ts";
 import { editor } from "./agy-editor.policy.ts";
 import { footer, idle, localPickerMenu, pickerEditor, selection } from "./agy-picker.policy.ts";
 import type { Address, TerminalOwner } from "./agy-terminal-owner.types.ts";
+import { paintTerminal } from "./agy-terminal-paint.adapter.ts";
 import type { TerminalProfile } from "./agy-terminal-profile.policy.ts";
 import { readTranscript } from "./agy-terminal-transcript.adapter.ts";
 
 const DIAGNOSTIC_ROWS = 8;
 const PICKER_MOVES = 16;
-function redrawTerminal(connection: TerminalOwner): void {
-  if (!connection.term || connection.isStopped) {
+function redrawTerminal(connection: TerminalOwner, bytes?: Uint8Array): void {
+  if (connection.isStopped || connection.screen === undefined) {
     return;
   }
-  const frame = required(connection.screen).frame();
+  const { screen } = connection;
+  const wasPicking = connection.address !== undefined;
+  let changed = false;
+  if (bytes !== undefined) {
+    const paint = paintTerminal(connection, screen, bytes);
+    if (paint === undefined) {
+      return;
+    }
+    changed = paint;
+  }
+  if (!connection.term || screen.isSynchronizing) {
+    return;
+  }
+  projectFrame(connection, screen.frame(), changed || wasPicking);
+}
+
+function projectFrame(connection: TerminalOwner, frame: string, hasEvidence: boolean): void {
   try {
     if (
       connection.opening !== undefined &&
@@ -34,7 +51,7 @@ function redrawTerminal(connection: TerminalOwner): void {
     ) {
       connection.log(`unrecognized editor layout ${layout(frame, connection.keyboard.ui)}`);
     }
-    connection.keyboard.redraw();
+    resumeKeyboard(connection, hasEvidence);
     if (connection.isClosing) {
       connection.sendEof();
     }
@@ -45,6 +62,20 @@ function redrawTerminal(connection: TerminalOwner): void {
     connection.log("unconfirmed terminal or transcript");
   }
 }
+function resumeKeyboard(connection: TerminalOwner, hasEvidence: boolean): void {
+  const { keyboard, address } = connection;
+  if (!address && hasEvidence) {
+    const { write } = keyboard;
+    if (write?.wake !== undefined && "resolve" in write.wake) {
+      write.wake.resolve();
+      write.wake = undefined;
+    }
+  }
+  if (!keyboard.waitingForEditor() || hasEvidence) {
+    keyboard.redraw();
+  }
+}
+
 function layout(frame: string, ui: TerminalProfile): string {
   return frame
     .trimEnd()

@@ -239,3 +239,62 @@ test("host review is not permission and a valid delayed prompt answer hands off 
     await s.close();
   }
 });
+
+for (const mutation of ["step", "arguments", "owner", "ambiguous", "partial", "id"] as const) {
+  test(`a prompt reply must still address the same native command, ${mutation}`, async () => {
+    const s = scene();
+    const args = { [wireNames.commandLine]: "demo", [wireNames.cwd]: "first" };
+    const prompt = "Requesting permission for:\ndemo\n\n> 1. Yes, run command\n  2. No";
+    function planner(owner: string, row: JsonRecord): void {
+      const folder = join(s.dir, "brain", owner, ".system_generated", "logs");
+      mkdirSync(folder, { recursive: true });
+      writeFileSync(join(folder, "transcript_full.jsonl"), `${JSON.stringify(row)}\n`);
+      Object.assign(s.wall.queries, { identity: { conversation: owner, model: undefined } });
+    }
+    try {
+      planner("root", permissionPlanner(args));
+      s.show(prompt);
+      s.show(prompt);
+      const first = String(s.frames.at(-1)?.request_id);
+      expect(s.frames.filter((x) => x.type === "control_request")).toHaveLength(1);
+      const change = permissionPlanner(args);
+      if (mutation === "arguments") {
+        planner("root", permissionPlanner({ ...args, [wireNames.cwd]: "different" }));
+      } else if (mutation === "partial") {
+        s.show("");
+      } else if (mutation === "id") {
+        planner("root", {
+          ...change,
+          [wireNames.toolCalls]: [{ id: "different", name: "run_command", args }],
+        });
+      } else if (mutation === "step") {
+        planner("root", { ...change, [wireNames.stepIndex]: 3 });
+      } else if (mutation === "owner") {
+        planner("other", change);
+      } else {
+        const call = { name: "run_command", args };
+        planner("root", { ...change, [wireNames.toolCalls]: [call, call] });
+      }
+      expect(s.reply(first, { behavior: "allow", updatedInput: args })).toBe("expired");
+      expect(s.writes).toEqual([]);
+      s.show(prompt);
+      s.show(prompt);
+      const cards = s.frames.filter((x) => x.type === "control_request");
+      const expected = { step: 2, arguments: 2, owner: 2, ambiguous: 1, partial: 2, id: 2 };
+      expect(cards).toHaveLength(expected[mutation]);
+      if (mutation === "ambiguous") {
+        planner("root", permissionPlanner(args));
+        s.show(prompt);
+      }
+      const second = String(s.frames.at(-1)?.request_id);
+      expect(second).not.toBe(first);
+      expect(s.reply(first, { behavior: "allow" })).toBe("expired");
+      expect(s.reply(second, { behavior: "deny" })).toBe("answered");
+      s.show(prompt);
+      expect(s.writes).toEqual(["\x1b"]);
+      expect(s.frames.filter((x) => x.type === "control_request")).toHaveLength(2);
+    } finally {
+      await s.close();
+    }
+  });
+}

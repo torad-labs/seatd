@@ -5,13 +5,12 @@ import {
   recordField,
   stringField,
 } from "../acp/acp-json.policy.ts";
-
 import type { JsonRecord } from "../acp/acp-json.types.ts";
-
 import type { Command } from "../stream/operation.types.ts";
-
+import type { OperationIntent } from "../stream/operation-intents.types.ts";
 import { init } from "./desktop-init.policy.ts";
 import { decision, user } from "./desktop-input.policy.ts";
+import { desktopKeys } from "./desktop-keys.policy.ts";
 import { outgoing } from "./desktop-requests.policy.ts";
 import { requestIntents } from "./desktop-vocabulary.policy.ts";
 import { known } from "./desktop-wire.policy.ts";
@@ -203,6 +202,25 @@ function invalidModel(name: string, request: JsonRecord): boolean {
       Object.keys(request).some((key) => key !== "subtype" && key !== "model"))
   );
 }
+function boundary(intent: OperationIntent, id: string, request: JsonRecord): Command {
+  if (intent !== "mcp.status") {
+    return { kind: "boundary", id, intent, fields: request };
+  }
+  const shouldIncludeConfigErrors = request[desktopKeys.withConfigErrors];
+  if (
+    Object.keys(request).some((key) => key !== "subtype" && key !== desktopKeys.withConfigErrors) ||
+    (shouldIncludeConfigErrors !== undefined && typeof shouldIncludeConfigErrors !== "boolean")
+  ) {
+    return { kind: "invalid", id };
+  }
+  return {
+    kind: "boundary",
+    id,
+    intent,
+    ...(shouldIncludeConfigErrors !== undefined && { shouldIncludeConfigErrors }),
+  };
+}
+
 function requestCommand(name: string, id: string, request: JsonRecord): Command {
   if (invalidModel(name, request)) {
     return { kind: "invalid", id };
@@ -225,14 +243,7 @@ function requestCommand(name: string, id: string, request: JsonRecord): Command 
   ) {
     return { kind: "unmapped", id, name, fields: request };
   }
-  return (
-    controls.get(name)?.(id, request) ?? {
-      kind: "boundary",
-      id,
-      intent: requestIntents[name],
-      fields: request,
-    }
-  );
+  return controls.get(name)?.(id, request) ?? boundary(requestIntents[name], id, request);
 }
 function control(frame: JsonRecord, id: string): Command {
   const request = recordField(frame, "request");
