@@ -3,11 +3,7 @@ import { capture, nextEvidence } from "./evidence.policy.ts";
 import { cancelAwakeables, cancelTimer, drainFinalizers } from "./finalizer.policy.ts";
 import { missingPorts } from "./keyed-coverage.policy.ts";
 import type { Admission, AwakeableRecord, Cut, Entry, Input } from "./reactions.types.ts";
-import {
-  expireAwakeable as expirePendingAwakeable,
-  expireTimer,
-  hasPendingWaitRecord,
-} from "./wait-expiry.policy.ts";
+import { expireAwakeable, expireTimer, hasPendingWaitRecord } from "./wait-expiry.policy.ts";
 
 type ReduceFn = (
   admission: Admission,
@@ -215,7 +211,7 @@ function expirePendingWait(admission: Admission, before: Cut, step: Omit<Entry, 
   if (firedTimer !== undefined) {
     return firedTimer;
   }
-  const expiredAwake = expirePendingAwakeable(admission, before, { seq: step.seq, at: step.at });
+  const expiredAwake = expireAwakeable(admission, before, { seq: step.seq, at: step.at });
   if (expiredAwake !== undefined) {
     return expiredAwake;
   }
@@ -276,6 +272,4 @@ function waiting(
   return next;
 }
 
-const expireAwakeable: typeof expirePendingAwakeable = expirePendingAwakeable;
-
-export { duplicateTurn, expireAwakeable, handleKeyed, resolveAwakeable, waiting };
+export { duplicateTurn, handleKeyed, resolveAwakeable, waiting };
