@@ -1,6 +1,7 @@
 import { isObject } from "@seatd/protocol/pipe-interfaces-catalog";
 import { isName } from "@seatd/protocol/pipe-interfaces-core";
 import { programInput } from "@seatd/protocol/program-stdio";
+import { envDenylistOf } from "@seatd/protocol/seatd-environment";
 import { ownSelfCommand } from "../adapters/host-files/pipe-self.adapter.ts";
 import { hostLinuxPid, hostSignals } from "../composition/platform.ts";
 import { framed, Lines, recordOf } from "./pipe-lines.policy.ts";
@@ -18,11 +19,13 @@ async function* operations(stream: ReadableStream<Uint8Array> = Bun.stdin.stream
   yield* lines.push(decoder.decode(), true);
 }
 
-async function readOutput(stream: AsyncIterable<Uint8Array>): Promise<{
+interface CapturedOutput {
   chunks: Uint8Array[];
   size: number;
   outputDigest: string;
-}> {
+}
+
+async function readOutput(stream: AsyncIterable<Uint8Array>): Promise<CapturedOutput> {
   const digest = new Bun.CryptoHasher("sha256");
   const chunks: Uint8Array[] = [];
   let size = 0;
@@ -49,7 +52,14 @@ async function runStdioOwner(argv: readonly string[]): Promise<number> {
     throw new Error("Invalid stdio operation");
   }
   const { client } = input;
-  const mapped = programInput(input.mapping ?? {}, input.arguments, []);
+  const deny = envDenylistOf(process.env);
+  if (!deny.ok) {
+    throw new Error(deny.error);
+  }
+  const mapped = programInput(input.mapping ?? {}, input.arguments, {
+    denylist: deny.value,
+    hostEnv: process.env,
+  });
   const child = Bun.spawn({
     cmd: [...argv, ...mapped.argv],
     stdin: new Blob([mapped.stdin]),
@@ -114,12 +124,100 @@ function interruptOwner(owner: Bun.Subprocess): void {
     throw new Error(`Could not interrupt owned command: ${delivery}`);
   }
 }
+
+function parseStdoutRecord(stdout: string, mapping: unknown): ReturnType<typeof recordOf> {
+  const whole = recordOf(stdout);
+  if (whole !== undefined || (isObject(mapping) && mapping.parseLastJsonLine === false)) {
+    return whole;
+  }
+  const trimmed = stdout.trimEnd();
+  const lastBreak = trimmed.lastIndexOf("\n");
+  if (lastBreak === -1) {
+    return undefined;
+  }
+  const tail = trimmed.slice(lastBreak + 1).trim();
+  if (!(tail.startsWith("{") && tail.endsWith("}"))) {
+    return undefined;
+  }
+  return recordOf(tail);
+}
+
+interface FrameContext {
+  readonly id: string;
+  readonly pid: number;
+  readonly statusExitCode: number | undefined;
+  readonly client: unknown;
+  readonly mapping: unknown;
+  readonly isCancelled: boolean;
+  readonly isTimedOut: boolean;
+}
+
+function buildOperationFrame(captured: CapturedOutput, ctx: FrameContext): string {
+  const { chunks, size, outputDigest } = captured;
+  const { id, pid, client, mapping, isCancelled, isTimedOut } = ctx;
+  let exitCode = ctx.statusExitCode ?? -1;
+  if (isTimedOut && exitCode === 0) {
+    exitCode = -1;
+  }
+  const truncated = size > MAX_RESULT_BYTES;
+  // Leave an incomplete trailing code point buffered rather than inventing a replacement character.
+  const stdout = new TextDecoder().decode(Bun.concatArrayBuffers(chunks), { stream: truncated });
+  let result: ReturnType<typeof recordOf>;
+  if (!(truncated || isCancelled || isTimedOut)) {
+    result = parseStdoutRecord(stdout, mapping);
+  }
+  const fields = { truncated, ...result, stdout, ...(isTimedOut && { timedOut: true }) };
+  let served: unknown;
+  if (isObject(client)) {
+    served = result?.served;
+    if (served === undefined && isTimedOut) {
+      served = client.snapshot;
+    }
+  }
+  return framed({
+    id,
+    exitCode,
+    outputDigest,
+    served,
+    cancelled: isCancelled,
+    ...(isTimedOut && { timedOut: true }),
+    fields: { ...fields, exitCode, outputDigest, outputBytes: size, pid },
+  });
+}
+
+async function drainOwnedCommand(
+  owner: Bun.Subprocess<Blob, "pipe", "inherit">,
+  id: string,
+  options: { readonly invocation: Invocation; readonly mapping: unknown },
+): Promise<{ captured: CapturedOutput; status: CommandStatus; code: number; isTimedOut: boolean }> {
+  const { invocation, mapping } = options;
+  invocation.interrupt = (): void => interruptOwner(owner);
+  let isTimedOut = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  if (isObject(mapping) && typeof mapping.timeoutMs === "number" && mapping.timeoutMs > 0) {
+    timer = setTimeout(() => {
+      if (!invocation.isCancelled) {
+        isTimedOut = true;
+        interruptOwner(owner);
+      }
+    }, mapping.timeoutMs);
+  }
+  const status: CommandStatus = {};
+  try {
+    const captured = await readOutput(commandOutput(owner.stdout, id, status));
+    return { captured, status, code: await owner.exited, isTimedOut };
+  } finally {
+    clearTimeout(timer);
+    invocation.interrupt = undefined;
+  }
+}
+
 async function runOperation(argv: readonly string[], line: string, invocation: Invocation): Promise<void> {
   const input = recordOf(line);
   if (!(input && isName(input.id) && isObject(input.arguments))) {
     throw new Error("Invalid stdio operation");
   }
-  const { id, client } = input;
+  const { id, client, mapping } = input;
   if (invocation.isCancelled) {
     await Bun.stdout.write(framed({ id, event: "cancelled", fields: { cancelled: true } }));
     return;
@@ -132,40 +230,29 @@ async function runOperation(argv: readonly string[], line: string, invocation: I
     stdout: "pipe",
     stderr: "inherit",
   });
-  invocation.interrupt = (): void => interruptOwner(owner);
-  const status: CommandStatus = {};
-  const { chunks, size, outputDigest } = await readOutput(commandOutput(owner.stdout, id, status));
-  const code = await owner.exited;
-  invocation.interrupt = undefined;
-  if (!invocation.isCancelled && (code !== 0 || status.pid === undefined || status.exitCode === undefined)) {
+  const { captured, status, code, isTimedOut } = await drainOwnedCommand(owner, id, { invocation, mapping });
+  if (
+    !(invocation.isCancelled || isTimedOut) &&
+    (code !== 0 || status.pid === undefined || status.exitCode === undefined)
+  ) {
     throw new Error("Stdio command owner exited without a result");
   }
-  if (status.pid === undefined) {
+  if (status.pid === undefined && !isTimedOut) {
     await Bun.stdout.write(framed({ id, event: "cancelled", fields: { cancelled: true } }));
     return;
   }
-  const exitCode = status.exitCode ?? -1;
-  const truncated = size > MAX_RESULT_BYTES;
-  // Leave an incomplete trailing code point buffered rather than inventing
-  // a replacement character. A prefix is never a complete JSON response.
-  const stdout = new TextDecoder().decode(Bun.concatArrayBuffers(chunks), { stream: truncated });
-  let result: ReturnType<typeof recordOf>;
-  if (!(truncated || invocation.isCancelled)) {
-    result = recordOf(stdout);
-  }
-  const fields = { truncated, ...result, stdout };
-  let served: unknown;
-  if (isObject(client)) {
-    served = result?.served;
+  if (status.pid === undefined && isTimedOut) {
+    await Bun.stdout.write(framed({ id, event: "started", pid: owner.pid }));
   }
   await Bun.stdout.write(
-    framed({
+    buildOperationFrame(captured, {
       id,
-      exitCode,
-      outputDigest,
-      served,
-      cancelled: invocation.isCancelled,
-      fields: { ...fields, exitCode, outputDigest, outputBytes: size, pid: status.pid },
+      pid: status.pid ?? owner.pid,
+      statusExitCode: status.exitCode,
+      client,
+      mapping,
+      isCancelled: invocation.isCancelled,
+      isTimedOut,
     }),
   );
 }

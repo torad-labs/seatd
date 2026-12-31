@@ -5,6 +5,7 @@ import {
   normalizeAbsoluteList,
   pinPrompts,
 } from "./agent-prompts.policy.ts";
+import { pinEndpointTimeouts, validateEndpointOutcomes } from "./native-outcomes.policy.ts";
 import type { CheckObjective, ConfinementSpec, Endpoint, EndpointTemplate } from "./program.types.ts";
 import { named, reservedAction } from "./requirements.policy.ts";
 import { isRecord, text } from "./schema.policy.ts";
@@ -163,20 +164,12 @@ function validateEnvironment(stdio: Endpoint["stdio"]): void {
     for (const key of Object.keys(mapping.env ?? {})) {
       checkProgramEnv(key, []);
     }
-  }
-}
-function validateOutcomes(value: Endpoint): void {
-  const { actions } = value;
-  for (const [key, pair] of Object.entries(value.outcomes ?? {})) {
-    if (
-      !(actions.includes(key) && named(pair.success) && named(pair.failure)) ||
-      (pair.exitCodes !== undefined && value.template.io !== "stdio") ||
-      pair.success === pair.failure
-    ) {
-      throw new Error("Invalid endpoint outcomes");
+    for (const key of mapping.envPassthrough ?? []) {
+      checkProgramEnv(key, []);
     }
   }
 }
+
 function pinLaunch(value: Endpoint, timeoutMs: number): Endpoint {
   const { catalog, actions, cleanupMs } = value;
   const template = launch(value.template);
@@ -191,7 +184,8 @@ function pinLaunch(value: Endpoint, timeoutMs: number): Endpoint {
   if (!(Array.isArray(actions) && actions.every(named)) || new Set(actions).size !== actions.length) {
     throw new Error(`${template.id}: expected distinct endpoint actions`);
   }
-  validateOutcomes(value);
+  validateEndpointOutcomes(value);
+  const timeouts = pinEndpointTimeouts(value, cleanupMs);
   return {
     template,
     catalog: { adapter, revision },
@@ -200,6 +194,7 @@ function pinLaunch(value: Endpoint, timeoutMs: number): Endpoint {
     ...(prompts && { prompts }),
     cleanupMs,
     ...(value.outcomes && { outcomes: value.outcomes }),
+    ...(timeouts !== undefined && { timeouts }),
     ...(value.signals !== undefined && { signals: bindingRules(template.id, value.signals) }),
   };
 }
@@ -211,6 +206,9 @@ function pin(value: Endpoint, timeoutMs: number): Endpoint {
   }
   if (value.outcomes !== undefined) {
     keys.push("outcomes");
+  }
+  if (value.timeouts !== undefined) {
+    keys.push("timeouts");
   }
   if (value.prompts !== undefined) {
     keys.push("prompts");

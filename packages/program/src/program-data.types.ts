@@ -14,7 +14,7 @@ import type {
   ScopeSpec,
   SpecMonitor,
 } from "./capability-data.types.ts";
-import type { Fields } from "./expr.policy.ts";
+import type { Expr, Fields } from "./expr.policy.ts";
 import type { SchemaRegistry, Shape } from "./field-schema.policy.ts";
 import type { Controller, Reducer } from "./program-intents.types.ts";
 
@@ -24,6 +24,7 @@ interface ActionRetrySpec {
   readonly multiplier?: number;
   readonly maxBackoffMs?: number;
   readonly retryOutcomes?: readonly string[];
+  readonly when?: Expr;
 }
 
 interface Effect {

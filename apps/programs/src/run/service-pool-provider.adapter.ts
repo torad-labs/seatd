@@ -27,6 +27,44 @@ function verifyOwnership(row: ManagedReply<"inspect">, saved: NonNullable<Saved>
   }
 }
 
+async function resolveReadyProvider(
+  ctx: Context,
+  cap: ServiceCapability,
+  options: {
+    readonly saved: NonNullable<Saved>;
+    readonly row: ManagedReply<"inspect">;
+    readonly spec: Spec;
+    readonly digest: string;
+    readonly acquiring?: string;
+    readonly limit: { readonly deadline: number; readonly signal: AbortSignal };
+  },
+): Promise<Saved> {
+  const { saved, row, spec, digest, acquiring, limit } = options;
+  const { endpoint } = cap;
+  if (endpoint === undefined) {
+    return undefined;
+  }
+  if (saved.endpointDigest !== undefined && saved.endpointDigest !== digest) {
+    if (!ctx.servicePool.hasActiveOther(cap.id, acquiring)) {
+      verifyOwnership(row, saved, cap.id);
+      const template = { ...endpoint.template, id: row.declaration };
+      await retireEndpoint(ctx.root, { ...spec, endpoint: { ...endpoint, template } }, ctx.signal);
+      checkTime(limit);
+      ctx.rows.deleteServiceEndpoint(cap.id);
+      return undefined;
+    }
+    if (acquiring === undefined && ctx.servicePool.canDrainToRevision(cap.id, cap)) {
+      return saved;
+    }
+    throw new Error(`Shared service ${cap.id} has a different admission policy`);
+  }
+  const current = await inspectEndpoint(ctx.root, spec, saved.live, limit);
+  if (current.status !== "ready" || !current.binding) {
+    throw new Error(`Shared service ${cap.id} changed during admission`);
+  }
+  return saved;
+}
+
 /** Only terminal evidence releases the provider. Failed handshakes, changes of
  * identity or temporary loss of registration are not proof of death. */
 async function availableProvider(
@@ -45,14 +83,14 @@ async function availableProvider(
   try {
     const row = await command(root, { op: "inspect", launchKey: saved.key }, limit);
     if (row.status === "ready") {
-      if (saved.endpointDigest !== undefined && saved.endpointDigest !== options.digest) {
-        throw new Error(`Shared service ${cap.id} has a different admission policy`);
-      }
-      const current = await inspectEndpoint(root, spec, saved.live, limit);
-      if (current.status !== "ready" || !current.binding) {
-        throw new Error(`Shared service ${cap.id} changed during admission`);
-      }
-      return saved;
+      return await resolveReadyProvider(ctx, cap, {
+        saved,
+        row,
+        spec,
+        digest: options.digest,
+        ...(options.acquiring !== undefined && { acquiring: options.acquiring }),
+        limit,
+      });
     }
     if (!["settled", "failed", "exited", "retiring"].includes(row.status)) {
       throw new Error(`Shared service ${cap.id} is not ready: ${row.status}`);

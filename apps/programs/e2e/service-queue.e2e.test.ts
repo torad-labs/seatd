@@ -10,7 +10,7 @@ function source(home: string, namespace: string): string {
   return `
 import {awakeable,cap,cluster,on,port,scope,stop} from "@seatd/program";
 const pool=cap.service("build",{
-  access:"shared",revision:"r1",capacity:1,queue:1,cwd:${JSON.stringify(home)},io:"jsonl",
+  access:"shared",lease:"run",revision:"r1",capacity:1,queue:1,cwd:${JSON.stringify(home)},io:"jsonl",
   cmd:${JSON.stringify([process.execPath, PEER, "lines", `${home}/calls`])},
   actions:{compile:{input:{},outcomes:{Built:{serial:"number",pid:"number"},Error:{}}}}
 });
