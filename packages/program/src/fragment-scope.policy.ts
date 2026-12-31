@@ -1,4 +1,4 @@
-import type { Expr } from "./expr.policy.ts";
+import { qualifyExpr as qualifyFragmentExpr } from "./fragment-expr.policy.ts";
 import type { CleanupIntent, Controller, ControllerIntent, Exit, Reducer } from "./program-intents.types.ts";
 
 interface ScopeFns {
@@ -13,93 +13,6 @@ interface RuleScopeFns extends ScopeFns {
 interface ReducerScopeFns {
   qualify(key: string): string;
   local(key: string): string;
-}
-
-function qualifyCompound(expression: Expr, local: (key: string) => string): Expr {
-  switch (expression.op) {
-    case "get": {
-      let key: string | Expr = expression.key;
-      if (typeof key !== "string") {
-        key = qualifyExpr(key, local);
-      }
-      return { op: "get", target: qualifyExpr(expression.target, local), key };
-    }
-    case "append":
-    case "includes":
-      return {
-        op: expression.op,
-        list: qualifyExpr(expression.list, local),
-        value: qualifyExpr(expression.value, local),
-      };
-    case "every":
-    case "some":
-      return {
-        op: expression.op,
-        list: qualifyExpr(expression.list, local),
-        binding: expression.binding,
-        predicate: qualifyExpr(expression.predicate, local),
-      };
-    case "object": {
-      const fields: Record<string, Expr> = {};
-      for (const [key, entry] of Object.entries(expression.fields)) {
-        fields[key] = qualifyExpr(entry, local);
-      }
-      return { op: "object", fields };
-    }
-    case "array":
-      return { op: "array", elements: expression.elements.map((entry) => qualifyExpr(entry, local)) };
-    default:
-      return expression;
-  }
-}
-
-function qualifyExpr(expression: Expr, local: (key: string) => string): Expr {
-  switch (expression.op) {
-    case "state": {
-      const [head, ...rest] = expression.path;
-      if (head === undefined) {
-        return expression;
-      }
-      return { op: "state", path: [local(head), ...rest] };
-    }
-    case "lit":
-    case "event":
-    case "var":
-      return expression;
-    case "not":
-      return { ...expression, arg: qualifyExpr(expression.arg, local) };
-    case "trim":
-    case "integer":
-    case "len":
-      return { op: expression.op, target: qualifyExpr(expression.target, local) };
-    case "if":
-      return {
-        op: "if",
-        cond: qualifyExpr(expression.cond, local),
-        whenTrue: qualifyExpr(expression.whenTrue, local),
-        whenFalse: qualifyExpr(expression.whenFalse, local),
-      };
-    case "and":
-    case "or":
-      return { ...expression, args: expression.args.map((arg) => qualifyExpr(arg, local)) };
-    case "add":
-    case "sub":
-    case "mul":
-    case "eq":
-    case "neq":
-    case "gt":
-    case "gte":
-    case "lt":
-    case "lte":
-    case "concat":
-      return {
-        ...expression,
-        left: qualifyExpr(expression.left, local),
-        right: qualifyExpr(expression.right, local),
-      };
-    default:
-      return qualifyCompound(expression, local);
-  }
 }
 
 function scopedRecord<V>(
@@ -125,7 +38,7 @@ function scopedInputs(
   const reads = scopedRecord(inputs.reads, (field, key) => [options.identity(field), options.local(key)]);
   const payload = scopedRecord(inputs.payload, (field, expression) => [
     options.identity(field),
-    qualifyExpr(expression, (key) => options.local(key)),
+    qualifyFragmentExpr(expression, (key) => options.local(key)),
   ]);
   return { ...(reads !== undefined && { reads }), ...(payload !== undefined && { payload }) };
 }
@@ -149,7 +62,7 @@ function scopedExit(exit: Exit, options: ScopeFns): Exit {
     if (exit.evidence === undefined) {
       return exit;
     }
-    return { ...exit, evidence: qualifyExpr(exit.evidence, (key) => options.local(key)) };
+    return { ...exit, evidence: qualifyFragmentExpr(exit.evidence, (key) => options.local(key)) };
   }
   if (exit.kind === "awakeable") {
     const onExit = scopedOnExit(exit.onExit, options);
@@ -213,7 +126,7 @@ function scopedController(rule: Controller, options: RuleScopeFns): Controller {
       kind: "match",
       branches: intent.branches.map((branch) => ({
         ...(branch.guard !== undefined && {
-          guard: qualifyExpr(branch.guard, (key) => options.local(key)),
+          guard: qualifyFragmentExpr(branch.guard, (key) => options.local(key)),
         }),
         intent: scopedBranchIntent(branch.intent, options),
       })),
@@ -233,7 +146,7 @@ function scopedReducer(reducer: Reducer, options: ReducerScopeFns): Reducer {
   const patch = scopedRecord(reducer.patch, (key, field) => [options.local(key), field]) ?? {};
   const compute = scopedRecord(reducer.compute, (key, expression) => [
     options.local(key),
-    qualifyExpr(expression, (stateKey) => options.local(stateKey)),
+    qualifyFragmentExpr(expression, (stateKey) => options.local(stateKey)),
   ]);
   return {
     ...reducer,
@@ -274,5 +187,7 @@ function terminates(intent: ControllerIntent): boolean {
       return false;
   }
 }
+
+const qualifyExpr: typeof qualifyFragmentExpr = qualifyFragmentExpr;
 
 export { positioned, qualifyExpr, scopedController, scopedReducer, terminates };

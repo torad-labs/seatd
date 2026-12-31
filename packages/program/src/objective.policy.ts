@@ -1,4 +1,5 @@
 import { aggregateBudget } from "./cluster-budget.policy.ts";
+import { normalizeShape } from "./field-schema.policy.ts";
 import { declaredPolicies } from "./pin-policy.policy.ts";
 import type {
   AttachIntent,
@@ -82,12 +83,13 @@ function objectiveContract(source: Source): { action: string; contract: Contract
   if (action === undefined || proof === undefined || action === "" || proof === "") {
     throw new Error(`${source.name}: expected a declared action and reachable successful terminal proof`);
   }
-  const { emits, awakeables, schemas, clusters } = source;
+  const { emits, awakeables, schemas, clusters, input } = source;
   return {
     action,
     contract: {
       scope: source.name,
       limit: source.limit ?? aggregateBudget(clusters).maxActions,
+      ...(input !== undefined && { input: normalizeShape(input) }),
       effects,
       ...(source.requiredReceipts && { requiredReceipts: source.requiredReceipts }),
       ...(source.members && { members: source.members }),

@@ -1,4 +1,4 @@
-import type { ProgramPlan, Ticket } from "@seatd/program/reactions";
+import type { Fields, ProgramPlan, Ticket } from "@seatd/program/reactions";
 import type { Binding } from "./reactions.types.ts";
 
 interface Live {
@@ -104,6 +104,7 @@ interface Lifetime {
   key: string;
   plan: ProgramPlan;
   subject: string;
+  input?: Fields;
   started: number;
   ticket?: Ticket;
   live?: Live;

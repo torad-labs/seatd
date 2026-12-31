@@ -16,6 +16,7 @@ function firstActions(index: ReadonlyMap<string, readonly Exit[]>): string[] {
   const seen = new Set<string>();
   const actions = new Set<string>();
   const wakes = new Set<string>();
+  let hasDelay = false;
   function follow(exit: Exit): void {
     switch (exit.kind) {
       case "emit":
@@ -28,8 +29,12 @@ function firstActions(index: ReadonlyMap<string, readonly Exit[]>): string[] {
         actions.add(exit.port);
         break;
       case "awakeable":
-        wakes.add(exit.port);
-        queue.push(exit.port);
+        if (exit.isTimer === true) {
+          hasDelay = true;
+        } else {
+          wakes.add(exit.port);
+          queue.push(exit.port);
+        }
         follow(exit.onExpire);
         break;
       case "stop":
@@ -47,7 +52,13 @@ function firstActions(index: ReadonlyMap<string, readonly Exit[]>): string[] {
     }
   }
   if (actions.size === 0) {
-    return [...wakes].toSorted(compareKey);
+    if (wakes.size > 0) {
+      return [...wakes].toSorted(compareKey);
+    }
+    if (hasDelay) {
+      return ["delay"];
+    }
+    return [];
   }
   return [...actions].toSorted(compareKey);
 }
@@ -62,17 +73,36 @@ function initialPath(event: string, prior: ReadonlyMap<string, string>): string[
   return path;
 }
 
+function hasSuccessfulTerminal(exit: Exit): boolean {
+  if (exit.kind === "awakeable" && exit.isTimer === true) {
+    return hasSuccessfulTerminal(exit.onExpire);
+  }
+  return isSuccessfulStop(exit);
+}
+
+function collectLocalEmitPorts(exit: Exit, ports: string[]): void {
+  if (exit.kind === "emit") {
+    ports.push(exit.port);
+  } else if (exit.kind === "awakeable" && exit.isTimer === true) {
+    collectLocalEmitPorts(exit.onExpire, ports);
+  }
+}
+
 function requireInitialEvidence(index: ReadonlyMap<string, readonly Exit[]>): void {
-  // An internal emission is plumbing. Without a monitor it cannot certify its own input.
+  // An internal emission or timer delay is plumbing. Without a monitor it cannot certify its own input.
   const queue = ["program.started"];
   const prior = new Map<string, string>();
   for (const event of queue) {
     for (const exit of index.get(event) ?? []) {
-      if (exit.kind === "emit" && !prior.has(exit.port) && exit.port !== "program.started") {
-        prior.set(exit.port, event);
-        queue.push(exit.port);
+      const emitPorts: string[] = [];
+      collectLocalEmitPorts(exit, emitPorts);
+      for (const port of emitPorts) {
+        if (!prior.has(port) && port !== "program.started") {
+          prior.set(port, event);
+          queue.push(port);
+        }
       }
-      if (isSuccessfulStop(exit)) {
+      if (hasSuccessfulTerminal(exit)) {
         const path = initialPath(event, prior);
         throw new Error(`${path.join(" → ")}: missing independent proof`);
       }
@@ -83,7 +113,7 @@ function requireInitialEvidence(index: ReadonlyMap<string, readonly Exit[]>): vo
 function terminalProofs(index: ReadonlyMap<string, readonly Exit[]>): string[] {
   const events: string[] = [];
   for (const [event, exits] of index) {
-    if (exits.some(isSuccessfulStop)) {
+    if (exits.some(hasSuccessfulTerminal)) {
       events.push(event);
     }
   }

@@ -1,4 +1,5 @@
 import type { CheckObjective } from "./program.types.ts";
+import { BATCH_ENVELOPE_TAG, BATCH_ENVELOPE_VERSION } from "./proposal.ts";
 import { named } from "./requirements.policy.ts";
 import { isRecord, text } from "./schema.policy.ts";
 
@@ -18,7 +19,7 @@ interface Service {
   readonly queue: number;
 }
 
-interface Item {
+interface SlotRecord {
   readonly id: string;
   readonly subject: string;
 }
@@ -33,7 +34,7 @@ interface Completion {
 interface Batch {
   readonly completion?: Completion;
   readonly version: 1;
-  readonly slots: readonly Item[];
+  readonly slots: readonly SlotRecord[];
   readonly capacity: number;
   readonly maxActions: number;
   readonly service?: Service;
@@ -63,13 +64,14 @@ function serviceFor(value: unknown): Service {
 
 // Match the run identifiers accepted by the program host, including numeric slot keys.
 const itemKey = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,100}$/u;
+const prefixPattern = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,80}$/u;
 
-function worklist(value: unknown): Item[] {
+function worklist(value: unknown): SlotRecord[] {
   if (!Array.isArray(value) || value.length === 0) {
     throw new Error("Expected a nonempty batch worklist");
   }
   const ids = new Set<string>();
-  const slots: Item[] = [];
+  const slots: SlotRecord[] = [];
   for (const slot of value) {
     fields(slot, ["id", "subject"]);
     const { id, subject } = slot;
@@ -115,7 +117,11 @@ function completionFor(value: unknown, objective: CheckObjective): Completion {
   };
 }
 
-function batchSlots(value: unknown, completion: Completion | undefined, budget: number): readonly Item[] {
+function batchSlots(
+  value: unknown,
+  completion: Completion | undefined,
+  budget: number,
+): readonly SlotRecord[] {
   if (completion && Array.isArray(value) && value.length === 0) {
     return [];
   }
@@ -125,8 +131,96 @@ function batchSlots(value: unknown, completion: Completion | undefined, budget: 
   return worklist(value);
 }
 
+function formatSynthesizedSlotId(prefix: string, index: number): string {
+  if (prefix.endsWith("-") || prefix.endsWith("_") || prefix.endsWith(".")) {
+    return `${prefix}${index}`;
+  }
+  return `${prefix}-${index}`;
+}
+
+function normalizeSynthesizedSlot(
+  rawEntry: unknown,
+  prefix: string,
+  options: { readonly index: number },
+): unknown {
+  if (typeof rawEntry === "string") {
+    return { id: formatSynthesizedSlotId(prefix, options.index), subject: rawEntry };
+  }
+  if (isRecord(rawEntry)) {
+    fields(rawEntry, ["id", "subject"]);
+    let idValue: unknown = rawEntry.id;
+    if (idValue === undefined || idValue === null || idValue === "") {
+      idValue = formatSynthesizedSlotId(prefix, options.index);
+    }
+    return { id: idValue, subject: rawEntry.subject };
+  }
+  throw new Error("Expected string subject or { id?, subject } slot object in batchFrom");
+}
+
+function resolveBatchIdPrefix(rawPrefix: unknown): string {
+  if (rawPrefix === undefined || rawPrefix === null) {
+    return "slot";
+  }
+  if (typeof rawPrefix !== "string" || !prefixPattern.test(rawPrefix)) {
+    throw new Error("Expected alphanumeric idPrefix in batchFrom");
+  }
+  return rawPrefix;
+}
+
+function synthesizeMaxActions(
+  rawMaxActions: unknown,
+  slotCount: number,
+  options: { readonly objective: CheckObjective; readonly parsedCompletion: Completion | undefined },
+): unknown {
+  if (rawMaxActions !== undefined && rawMaxActions !== null) {
+    return rawMaxActions;
+  }
+  const attempts = slotCount + (options.parsedCompletion?.maxReplacements ?? 0);
+  return attempts * (requests(options.objective) + (options.objective.duties?.length ?? 0));
+}
+
+function unwrapBatchEnvelope(objective: CheckObjective, value: unknown): unknown {
+  if (!isRecord(value) || value[BATCH_ENVELOPE_TAG] !== BATCH_ENVELOPE_VERSION) {
+    return value;
+  }
+  fields(value, [
+    BATCH_ENVELOPE_TAG,
+    "entries",
+    "capacity",
+    "maxActions",
+    "idPrefix",
+    "completion",
+    "service",
+  ]);
+  if (!Array.isArray(value.entries)) {
+    throw new Error("Expected an array of batch entries in batchFrom");
+  }
+  const prefix = resolveBatchIdPrefix(value.idPrefix);
+  const synthesizedSlots = value.entries.map((entry, index) =>
+    normalizeSynthesizedSlot(entry, prefix, { index }),
+  );
+  const hasCompletion = value.completion !== undefined && value.completion !== null;
+  let parsedCompletion: Completion | undefined;
+  if (hasCompletion) {
+    parsedCompletion = completionFor(value.completion, objective);
+  }
+  const resolvedMaxActions = synthesizeMaxActions(value.maxActions, synthesizedSlots.length, {
+    objective,
+    parsedCompletion,
+  });
+  return {
+    version: 1,
+    slots: synthesizedSlots,
+    capacity: value.capacity,
+    maxActions: resolvedMaxActions,
+    ...(hasCompletion && { completion: value.completion }),
+    ...(value.service !== undefined && value.service !== null && { service: value.service }),
+  };
+}
+
 /** Each slot owns its own counters, including settlement even after an exhausted request budget. */
-function manifest(objective: CheckObjective, value: unknown): Batch {
+function manifest(objective: CheckObjective, rawValue: unknown): Batch {
+  const value = unwrapBatchEnvelope(objective, rawValue);
   fields(value, ["version", "slots", "capacity", "maxActions", "service", "completion"]);
   const { version, capacity, maxActions } = value;
   let completion: Completion | undefined;

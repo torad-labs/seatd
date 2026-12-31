@@ -1,13 +1,16 @@
-import { MAX_PROGRAM_PLAN_BYTES as MAX_PLAN_BYTES } from "@seatd/client/program-frames";
-import type { ProgramJsonObject } from "@seatd/client/program-types";
 import { type CheckObjective, type ProgramPlan, verifyReactions } from "@seatd/program/reactions";
 import { validOutput } from "@seatd/program/schema";
-import { isJsonObjectValue } from "@seatd/protocol/field-readers";
-import type { JsonValue } from "@seatd/protocol/json-value.types";
 import { type Command, programs, simulateProgram } from "../composition/program-router.ts";
+import { validateProgramInput } from "../run/initial.policy.ts";
 import { type History, type Receipt, replay } from "../run/reactions.policy.ts";
 import { compile } from "./author.adapter.ts";
 import { requireFit } from "./program-frames.policy.ts";
+import {
+  json,
+  parseRunInputOption,
+  jsonOrInlineObject as readJsonOrInlineObject,
+  required,
+} from "./program-json.adapter.ts";
 
 interface Options {
   root: string | undefined;
@@ -15,20 +18,8 @@ interface Options {
   spec: string | undefined;
   id: string | undefined;
   output: string | undefined;
+  input?: string | undefined;
   signals?: string | undefined;
-}
-function required(word: string | undefined): string {
-  if (word === undefined || word === "") {
-    throw new Error("Expected a program argument");
-  }
-  return word;
-}
-async function json<T>(path: string | undefined): Promise<T> {
-  const file = Bun.file(required(path));
-  if (file.size > MAX_PLAN_BYTES) {
-    throw new Error("Program input too large");
-  }
-  return await file.json();
 }
 
 async function submit(options: Options, request: Command): Promise<unknown> {
@@ -36,24 +27,6 @@ async function submit(options: Options, request: Command): Promise<unknown> {
     return await options.send(request);
   }
   return await programs(required(options.root), request);
-}
-
-async function jsonOrInlineObject(raw: string | undefined): Promise<ProgramJsonObject> {
-  const input = required(raw);
-  const trimmed = input.trim();
-  let parsed: JsonValue;
-  if (trimmed.startsWith("{")) {
-    if (new TextEncoder().encode(trimmed).byteLength > MAX_PLAN_BYTES) {
-      throw new Error("Program input too large");
-    }
-    parsed = JSON.parse(trimmed);
-  } else {
-    parsed = await json<JsonValue>(input);
-  }
-  if (!isJsonObjectValue(parsed)) {
-    throw new Error("Expected a JSON object payload");
-  }
-  return parsed;
 }
 
 const FIXTURE_ARITY = 3;
@@ -91,6 +64,22 @@ async function replayLocalPlan(
   return replay({ ...history, admission: { ...history.admission, plan: raw, objective } });
 }
 
+async function submitLocalRun(plan: ProgramPlan, words: string[], options: Options): Promise<unknown> {
+  const rawInputFields = await parseRunInputOption(options.input);
+  const validated = validateProgramInput(plan, {
+    subject: words.slice(2).join(" "),
+    inputFields: rawInputFields,
+  });
+  return await submit(options, {
+    action: "run",
+    id: options.id ?? crypto.randomUUID(),
+    plan,
+    subject: validated.subject,
+    ...(validated.inputFields !== undefined && { input: validated.inputFields }),
+    ...(options.signals !== undefined && { signals: options.signals }),
+  });
+}
+
 async function local(words: string[], options: Options): Promise<unknown> {
   const [action, file, fixture] = words;
   if (
@@ -115,8 +104,12 @@ async function local(words: string[], options: Options): Promise<unknown> {
   const plan = verifyReactions(raw, objective);
   requireFit(plan);
   if (action === "check") {
-    const objectiveSource = sourceOf(input, supplied);
-    return { ok: true, objectiveSource, subscriptions: plan.subscriptions, objective: plan.objective };
+    return {
+      ok: true,
+      objectiveSource: sourceOf(input, supplied),
+      subscriptions: plan.subscriptions,
+      objective: plan.objective,
+    };
   }
   if (action === "batch") {
     return submit(options, {
@@ -128,13 +121,7 @@ async function local(words: string[], options: Options): Promise<unknown> {
     });
   }
   if (action === "run") {
-    return await submit(options, {
-      action,
-      id: options.id ?? crypto.randomUUID(),
-      plan,
-      subject: words.slice(2).join(" "),
-      ...(options.signals !== undefined && { signals: options.signals }),
-    });
+    return await submitLocalRun(plan, words, options);
   }
   return await simulateProgram(plan, await json(fixture));
 }
@@ -288,5 +275,7 @@ async function tapRequest(words: string[], role: string | undefined): Promise<Re
   }
   return key;
 }
+
+const jsonOrInlineObject: typeof readJsonOrInlineObject = readJsonOrInlineObject;
 
 export { jsonOrInlineObject, LINK_ARITY, linkRequest, programClient, TAP_ARITY, tapRequest };

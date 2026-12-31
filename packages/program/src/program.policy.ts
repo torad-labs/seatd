@@ -17,7 +17,12 @@ import type {
   Source,
   SpecMonitor,
 } from "./program.types.ts";
-import { checkChoiceContext, possibleFromIntent, validatePatch } from "./program-checks.policy.ts";
+import {
+  checkChoiceContext,
+  possibleFromIntent,
+  validatePatch,
+  withExpiryRoutes,
+} from "./program-checks.policy.ts";
 import {
   checkExitReads,
   MAX_PROGRAM_FIELDS,
@@ -107,7 +112,7 @@ function progress(
       reached.set(event, depth);
       const exits = resolvedExits(index, event);
       collectActions(exits, actions);
-      if (exits.some(isSuccessfulStop)) {
+      if (exits.flatMap(withExpiryRoutes).some(isSuccessfulStop)) {
         pendingProofs.delete(event);
       }
       for (const exit of exits) {
@@ -259,6 +264,7 @@ function indexProgram(
     initial: source.initial,
     rules: Object.values(controllers),
     reducers: Object.values(reducers),
+    ...(source.input !== undefined && { input: source.input }),
     ...(source.endpoint && { endpoint: source.endpoint }),
     ...(caps && { caps }),
     ...(clusters && { clusters }),

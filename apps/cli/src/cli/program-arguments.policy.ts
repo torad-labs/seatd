@@ -1,13 +1,24 @@
 import { takeGlobalOptions } from "./global-options.policy.ts";
 
-const INLINE_OPTION = /^--(?:id|root|objective|spec|program-root)=/u;
+const INLINE_OPTION = /^--(?:id|root|objective|spec|program-root|input|signals|timeout)=/u;
 const DOCUMENT = /\.(?:ts|json|plan)$/u;
 
 function optionWidth(key: string): 0 | 1 | 2 {
-  if (["--id", "--root", "--objective", "--spec", "--program-root"].includes(key)) {
+  if (
+    [
+      "--id",
+      "--root",
+      "--objective",
+      "--spec",
+      "--program-root",
+      "--input",
+      "--signals",
+      "--timeout",
+    ].includes(key)
+  ) {
     return 2;
   }
-  if (key === "--json" || INLINE_OPTION.test(key)) {
+  if (key === "--json" || key === "--take" || INLINE_OPTION.test(key)) {
     return 1;
   }
   return 0;

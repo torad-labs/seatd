@@ -7,6 +7,7 @@ import { controlFields } from "./control-fields.policy.ts";
 import { completion } from "./declarations.policy.ts";
 import { endpointFor, pinConfined } from "./endpoint.policy.ts";
 import { cost } from "./extension.policy.ts";
+import { normalizeShape } from "./field-schema.policy.ts";
 import { checkNativeOutcomes } from "./native-outcomes.policy.ts";
 import {
   checkAttachmentPorts,
@@ -24,17 +25,11 @@ import {
 import { declaredPolicies as listDeclaredPolicies, policiesFor, policyFor } from "./pin-policy.policy.ts";
 import { pinRoutes } from "./pin-routes.policy.ts";
 import { indexProgram } from "./program.policy.ts";
-import type {
-  CheckObjective,
-  Controller,
-  ExtensionPort,
-  ProgramPlan,
-  Source,
-  Subscription,
-} from "./program.types.ts";
+import type { CheckObjective, ExtensionPort, ProgramPlan, Source, Subscription } from "./program.types.ts";
 import { isProofEvent as proofEvent } from "./proof-events.policy.ts";
 import {
   buildPlanExtras,
+  candidateSourceFromPlan,
   indexReactionRules,
   PROGRAM_VERSION,
   serialize,
@@ -42,6 +37,7 @@ import {
 } from "./reactions-serialize.policy.ts";
 import { certify, evidence, named, ordered } from "./requirements.policy.ts";
 import { isRecord } from "./schema.policy.ts";
+import { sameShape } from "./schema-match.policy.ts";
 import { checkStreamPorts } from "./stream-ports.policy.ts";
 import { checkWorkspaceWaits as workspaceWaits } from "./wait.policy.ts";
 
@@ -85,9 +81,10 @@ const deriveObjective: typeof objectiveFor = objectiveFor;
 function compileProgram(source: Source, objective: CheckObjective = deriveObjective(source)): ProgramPlan {
   return buildProgramPlan(source, objective, "admission");
 }
-function buildProgramPlan(source: Source, objective: CheckObjective, purpose: Purpose): ProgramPlan {
-  checkMode(source, objective);
-  checkAttachmentPorts(source, objective);
+function resolveProgramContract(
+  source: Source,
+  objective: CheckObjective,
+): NonNullable<CheckObjective["contract"]> {
   const { contract: independent, action, timeoutMs } = objective;
   if (
     !(independent && named(action) && Number.isSafeInteger(timeoutMs)) ||
@@ -96,15 +93,52 @@ function buildProgramPlan(source: Source, objective: CheckObjective, purpose: Pu
   ) {
     throw new Error("Invalid program objective");
   }
-  const contract = { ...independent, ...completion([independent, source]) };
+  if (
+    independent.input !== undefined &&
+    source.input !== undefined &&
+    !sameShape(independent.input, source.input)
+  ) {
+    throw new Error("Program input shape differs from independent objective");
+  }
+  const effectiveInput = independent.input ?? source.input;
+  return {
+    ...independent,
+    ...completion([independent, source]),
+    ...(effectiveInput !== undefined && { input: normalizeShape(effectiveInput) }),
+  };
+}
+
+function finalizeObjectivePolicies(
+  source: Source,
+  objective: CheckObjective,
+  options: { readonly pinned: CheckObjective; readonly extras: ReturnType<typeof buildPlanExtras> },
+): CheckObjective {
+  let { pinned } = options;
+  listDeclaredPolicies(objective);
+  const pinOptions = { ...(options.extras.caps !== undefined && { caps: options.extras.caps }) };
+  if (objective.policy !== undefined) {
+    pinned = { ...pinned, policy: policyFor(source, objective.policy, pinOptions) };
+  }
+  if (objective.policies !== undefined) {
+    pinned = { ...pinned, policies: policiesFor(source, objective.policies, pinOptions) };
+  }
+  if (objective.requires) {
+    return { ...pinned, requires: evidence(objective.requires) };
+  }
+  return pinned;
+}
+
+function buildProgramPlan(source: Source, objective: CheckObjective, purpose: Purpose): ProgramPlan {
+  checkMode(source, objective);
+  checkAttachmentPorts(source, objective);
+  const contract = resolveProgramContract(source, objective);
   if (objective.extension !== undefined || governed(objective)) {
     controlFields(source.rules, source.reducers);
   }
-  let pinned = pinRoutes(source, objective, contract);
+  const pinned = pinRoutes(source, objective, contract);
   const effects = authorContract(contract, pinned.routes ?? []);
   const { interests, controllers, reducers, actions, specs } = indexProgram(source, effects, {
     purpose,
-    // ordered() pins the control fields, not objective-only membership.
     objective: { ...pinned, ...(objective.clusters && { clusters: objective.clusters }) },
     ...(objective.specs !== undefined && { extraSpecs: objective.specs }),
     ...(objective.scopes !== undefined && { extraScopes: objective.scopes }),
@@ -112,26 +146,15 @@ function buildProgramPlan(source: Source, objective: CheckObjective, purpose: Pu
   });
   checkStartIntent(
     Object.values(controllers).find((rule) => rule.when === "program.started")?.intent,
-    action,
+    objective.action,
   );
-  checkStartup(source, contract, { action, hasSpecs: specs.length > 0 });
+  checkStartup(source, contract, { action: objective.action, hasSpecs: specs.length > 0 });
   const extras = buildPlanExtras(source, objective, { actions, specs });
-  listDeclaredPolicies(objective);
-  const pinOptions = { ...(extras.caps !== undefined && { caps: extras.caps }) };
-  if (objective.policy !== undefined) {
-    pinned = { ...pinned, policy: policyFor(source, objective.policy, pinOptions) };
-  }
-  if (objective.policies !== undefined) {
-    pinned = { ...pinned, policies: policiesFor(source, objective.policies, pinOptions) };
-  }
   if (purpose === "admission") {
     checkNativeOutcomes({ ...pinned, ...extras });
     checkStreamPorts({ ...objective, ...extras });
   }
-  let finalObjective = pinned;
-  if (objective.requires) {
-    finalObjective = { ...pinned, requires: evidence(objective.requires) };
-  }
+  const finalObjective = finalizeObjectivePolicies(source, objective, { pinned, extras });
   return serialize(
     {
       name: source.name,
@@ -171,25 +194,8 @@ function rebuild(value: unknown, objective: CheckObjective, purpose: Purpose): P
   }
   if (objective.contract) {
     const candidate: ProgramPlan = JSON.parse(JSON.stringify(value));
-    const rebuilt = buildProgramPlan(
-      {
-        name: candidate.name,
-        ...completion([candidate.objective?.contract ?? {}]),
-        ...(candidate.endpoint && { endpoint: candidate.endpoint }),
-        ...(candidate.caps && { caps: candidate.caps }),
-        ...(candidate.clusters && { clusters: candidate.clusters }),
-        ...(candidate.specs && { specs: candidate.specs }),
-        ...(candidate.scopes && { scopes: candidate.scopes }),
-        ...(candidate.schemas && { schemas: candidate.schemas }),
-        initial: candidate.initial ?? {},
-        rules: Object.values(candidate.bank).filter(
-          (rule): rule is Controller => typeof rule.intent !== "string",
-        ),
-        reducers: Object.values(candidate.reducers ?? {}),
-      },
-      objective,
-      purpose,
-    );
+    const source = candidateSourceFromPlan(candidate, completion([candidate.objective?.contract ?? {}]));
+    const rebuilt = buildProgramPlan(source, objective, purpose);
     if (JSON.stringify(value) !== JSON.stringify(rebuilt)) {
       throw new Error("Program indexes or objective changed");
     }
@@ -246,6 +252,8 @@ export type {
   ClusterSpec,
   Controller,
   ControllerIntent,
+  DelayIntent,
+  DelayOptions,
   Duty,
   Endpoint,
   EndpointCatalog,

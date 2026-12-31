@@ -120,6 +120,10 @@ function mergePolicies(parts: readonly Metadata[]): Pick<Metadata, "policy" | "p
 }
 
 function constraints(parts: readonly Metadata[]): Metadata {
+  const input = agreement(
+    "input",
+    parts.map((part) => part.input),
+  );
   const mode = agreement(
     "execution mode",
     parts.map((part) => part.mode),
@@ -149,6 +153,7 @@ function constraints(parts: readonly Metadata[]): Metadata {
     (port) => port.id,
   );
   return {
+    ...(input !== undefined && { input }),
     ...(mode !== undefined && { mode }),
     ...(realmPolicy !== undefined && { realmPolicy }),
     ...policySelection,

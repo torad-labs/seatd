@@ -28,8 +28,10 @@ function workingSet(before: Cut, next: Cut): Cut {
     id,
     { ...state, supersededKeys: state.supersededKeys.slice(-1) },
   ]);
+  const { timer, ...rest } = next;
   return {
-    ...next,
+    ...rest,
+    ...(timer?.status === "pending" && { timer }),
     ...(next.keyedScopes && { keyedScopes: Object.fromEntries(scopes) }),
     ...(next.awakeables && { awakeables: witnesses(next.awakeables) }),
     ...(next.archivedReplies && { archivedReplies: next.archivedReplies.slice(-1) }),

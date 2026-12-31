@@ -6,6 +6,7 @@ import type {
   Cut,
   FinalizerRecord,
   KeyedScopeState,
+  TimerRecord,
 } from "./reactions.types.ts";
 
 function activeScopeOf(cut: Cut): { readonly id?: string; readonly state?: KeyedScopeState } {
@@ -46,6 +47,18 @@ function cancelAwakeables(
   return cancelled;
 }
 
+function cancelTimer(timer: Cut["timer"], scopeKey?: string, scopeId?: string): TimerRecord | undefined {
+  if (!timer) {
+    return undefined;
+  }
+  const matchesKey = scopeKey === undefined || timer.scopeKey === scopeKey;
+  const matchesScope = scopeId === undefined || timer.scopeId === undefined || timer.scopeId === scopeId;
+  if (timer.status === "pending" && matchesKey && matchesScope) {
+    return { ...timer, status: "cancelled" };
+  }
+  return timer;
+}
+
 function drainFinalizers(
   finalizers: readonly FinalizerRecord[] | undefined,
   scopeKey?: string,
@@ -68,15 +81,17 @@ function drainFinalizers(
   });
 }
 
-type Held = Pick<Cut, "finalizers" | "awakeables">;
+type Held = Pick<Cut, "finalizers" | "awakeables" | "timer">;
 
 /** What a run still holds, as it stands once the run closes. Spread it over the closing cut. */
 function released(cut: Held): Held {
   const finalizers = drainFinalizers(cut.finalizers);
   const awakeables = cancelAwakeables(cut.awakeables);
+  const timer = cancelTimer(cut.timer);
   return {
     ...(finalizers !== undefined && { finalizers }),
     ...(awakeables !== undefined && { awakeables }),
+    ...(timer !== undefined && { timer }),
   };
 }
 
@@ -182,6 +197,7 @@ export {
   activeScopeOf,
   beginCleanup,
   cancelAwakeables,
+  cancelTimer,
   drainFinalizers,
   finishCleanup,
   handleDrainFinalizer,

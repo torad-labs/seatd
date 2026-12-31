@@ -9,6 +9,7 @@ import {
   attach as lowerAttach,
   awakeable as lowerAwakeable,
   choose as lowerChoose,
+  delay as lowerDelay,
   emit as lowerEmit,
   stop as lowerStop,
   type MonitorDefinition,
@@ -38,6 +39,9 @@ import {
 import type { Handles } from "./program-intents.types.ts";
 
 import {
+  BATCH_ENVELOPE_TAG as batchEnvelopeTag,
+  BATCH_ENVELOPE_VERSION as batchEnvelopeVersion,
+  batchFrom as makeBatchFrom,
   instantiate as makeInstantiation,
   serializeProposal as makeSerializedProposal,
   tsProposal as makeTsProposal,
@@ -50,6 +54,9 @@ import {
 // an unchecked constructor callback that the static lowering pass never saw.
 declare const programCheckedHandlerTag: string | undefined;
 const exits: typeof outcomes = outcomes;
+const BATCH_ENVELOPE_TAG: typeof batchEnvelopeTag = batchEnvelopeTag;
+const BATCH_ENVELOPE_VERSION: typeof batchEnvelopeVersion = batchEnvelopeVersion;
+const batchFrom: typeof makeBatchFrom = makeBatchFrom;
 const instantiate: typeof makeInstantiation = makeInstantiation;
 const PROPOSAL_ENVELOPE_TAG: typeof proposalEnvelopeTag = proposalEnvelopeTag;
 const PROPOSAL_ENVELOPE_VERSION: typeof proposalEnvelopeVersion = proposalEnvelopeVersion;
@@ -66,6 +73,7 @@ const scope: typeof scopes = scopes;
 const attach: typeof lowerAttach = lowerAttach;
 const awakeable: typeof lowerAwakeable = lowerAwakeable;
 const choose: typeof lowerChoose = lowerChoose;
+const delay: typeof lowerDelay = lowerDelay;
 const emit: typeof lowerEmit = lowerEmit;
 const movePort: typeof finiteMenu = finiteMenu;
 const stop: typeof lowerStop = lowerStop;
@@ -187,6 +195,8 @@ export type {
   Controller,
   ControllerIntent,
   Criterion,
+  DelayIntent,
+  DelayOptions,
   Duty,
   Effect,
   EmitIntent,
@@ -241,15 +251,26 @@ export type {
   StreamCapability,
   Subscription,
 } from "./program-data.types.ts";
-export type { ProposalEnvelope, TsProposalOptions } from "./proposal.ts";
+export type {
+  BatchCompletionOptions,
+  BatchEnvelope,
+  BatchFromOptions,
+  BatchSlotInput,
+  ProposalEnvelope,
+  TsProposalOptions,
+} from "./proposal.ts";
 export const MAX_REQUESTS: number = requestCeiling;
 export {
   attach,
   awakeable,
+  BATCH_ENVELOPE_TAG,
+  BATCH_ENVELOPE_VERSION,
+  batchFrom,
   callerAction,
   cap,
   choose,
   cluster,
+  delay,
   emit,
   exits,
   instantiate,
