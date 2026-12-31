@@ -53,6 +53,8 @@ function acquire(root: string): HeldPathLease {
   return held.value;
 }
 
+let cachedSignals: ProcessSignals | undefined;
+
 export { acquire, WriterHeld };
 
 export function controlInspector(): InspectPeer {
@@ -87,8 +89,12 @@ export function confinementBackend(): ConfinementBackend {
 }
 
 export function hostSignals(): ProcessSignals {
-  if (process.platform === "darwin") {
-    return createProcessSignals({ facts: createDarwinProcessFacts() });
+  if (cachedSignals === undefined) {
+    if (process.platform === "darwin") {
+      cachedSignals = createProcessSignals({ facts: createDarwinProcessFacts() });
+    } else {
+      cachedSignals = createProcessSignals({ facts: createLinuxProcessFacts() });
+    }
   }
-  return createProcessSignals({ facts: createLinuxProcessFacts() });
+  return cachedSignals;
 }

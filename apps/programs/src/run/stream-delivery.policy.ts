@@ -16,6 +16,9 @@ function hasExpiredWait(cut: Cut, at: number): boolean {
   if (at >= cut.deadline) {
     return true;
   }
+  if (cut.timer?.status === "pending" && at >= cut.timer.deadline) {
+    return true;
+  }
   return Object.values(cut.awakeables ?? {}).some(
     (entry) => entry.status === "pending" && at >= entry.deadline,
   );
@@ -27,7 +30,12 @@ function isQuiescentForStreamDelivery(cut: Cut, at: number): boolean {
 
 function streamOf(plan: ProgramPlan, obs: StreamObservation): StreamCapability {
   for (const entry of plan.caps ?? []) {
-    if (entry.kind === "daemon-stream" && entry.id === obs.capId) {
+    if (
+      entry.kind === "daemon-stream" &&
+      entry.id === obs.capId &&
+      entry.source === obs.source &&
+      (obs.kind !== "event" || entry.events.includes(obs.eventKind))
+    ) {
       return entry;
     }
   }

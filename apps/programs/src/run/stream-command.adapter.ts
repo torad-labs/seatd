@@ -12,6 +12,7 @@ import { cursorOf } from "./stream-routing.policy.ts";
 
 const STOP_GRACE_MS = 250;
 const MAX_STDERR_CHARS = 4096;
+const MAX_LINE_CHARS = 262_144;
 /** Past this many undelivered rows the feed stops reading, so a fast producer waits on its pipe. */
 const MAX_BUFFERED_ROWS = 1024;
 
@@ -50,6 +51,14 @@ async function tailOf(output: ReadableStream<Uint8Array>): Promise<string> {
   return tail.trim();
 }
 
+function checkLineLength(capability: StreamCapability, length: number): void {
+  if (length > MAX_LINE_CHARS) {
+    throw new Error(
+      `Command stream ${capability.id} exceeded the ${String(MAX_LINE_CHARS)}-character NDJSON line limit`,
+    );
+  }
+}
+
 async function readLines(feed: CommandFeed): Promise<void> {
   const decoder = new TextDecoder();
   let rest = "";
@@ -57,20 +66,39 @@ async function readLines(feed: CommandFeed): Promise<void> {
     const lines = (rest + decoder.decode(bytes, { stream: true })).split("\n");
     rest = lines.pop() ?? "";
     for (const line of lines) {
+      checkLineLength(feed.capability, line.length);
       ingest(feed, line);
     }
+    checkLineLength(feed.capability, rest.length);
     if (feed.buffered.length >= MAX_BUFFERED_ROWS) {
       feed.room = Promise.withResolvers<void>();
       await feed.room.promise;
     }
   }
-  ingest(feed, rest + decoder.decode());
+  const trailing = rest + decoder.decode();
+  checkLineLength(feed.capability, trailing.length);
+  ingest(feed, trailing);
+}
+
+async function readLinesOrStop(feed: CommandFeed): Promise<void> {
+  try {
+    await readLines(feed);
+  } catch (error) {
+    let stopFailure: unknown;
+    stopFeedInBackground(feed, (failure) => {
+      stopFailure = failure;
+    });
+    if (stopFailure !== undefined) {
+      throw new Error(`${String(error)} (${String(stopFailure)})`, { cause: error });
+    }
+    throw error;
+  }
 }
 
 /** Reads the producer to its end, and rejects when it breaks its contract or fails. */
 async function supervise(feed: CommandFeed): Promise<void> {
   const { child, capability } = feed;
-  const [stderr, exitCode] = await Promise.all([tailOf(child.stderr), child.exited, readLines(feed)]);
+  const [stderr, exitCode] = await Promise.all([tailOf(child.stderr), child.exited, readLinesOrStop(feed)]);
   if (exitCode !== 0) {
     throw new Error(`Command stream ${capability.id} exited with code ${exitCode}: ${stderr}`);
   }
@@ -80,7 +108,7 @@ function startCommandFeed({ run, capability, store }: ObserveStreamOptions): Com
   // Its own process group, so that a shell's pipeline is stopped with the shell.
   const child = Bun.spawn([...(capability.cmd ?? [])], {
     ...(capability.cwd !== undefined && { cwd: capability.cwd }),
-    env: commandEnvironment(),
+    env: commandEnvironment(Bun.env),
     stdin: "ignore",
     stdout: "pipe",
     stderr: "pipe",
@@ -140,15 +168,46 @@ function pollCommandStream(options: ObserveStreamOptions): StreamPollBatch {
   return { observations, cursorUpdate: { run, capId, source, watch: feed.watch, cursor } };
 }
 
-function signalGroup({ child, capability }: CommandFeed, signal: "SIGTERM" | "SIGKILL"): void {
+function deliverGroupSignal(
+  { child, capability }: CommandFeed,
+  signal: "SIGTERM" | "SIGKILL",
+): Error | undefined {
   const isReaped = child.exitCode !== null || child.signalCode !== null;
   const delivery = hostSignals().signalGroup(
     { pgid: child.pid, leader: { kind: "child", isReaped } },
     signal,
   );
   if (delivery === "refused" || delivery === "unknown") {
-    throw new Error(`Cannot stop command stream ${capability.id}: ${signal} was ${delivery}`);
+    return new Error(`Cannot stop command stream ${capability.id}: ${signal} was ${delivery}`);
   }
+  return undefined;
+}
+
+function stopFeedInBackground(feed: CommandFeed, onError: (error: unknown) => void): void {
+  if (feed.child.exitCode !== null || feed.child.signalCode !== null) {
+    return;
+  }
+  try {
+    const termError = deliverGroupSignal(feed, "SIGTERM");
+    if (termError !== undefined) {
+      onError(termError);
+    }
+  } catch (error) {
+    onError(error);
+  }
+  const killTimer = setTimeout(() => {
+    if (feed.child.exitCode === null && feed.child.signalCode === null) {
+      try {
+        const killError = deliverGroupSignal(feed, "SIGKILL");
+        if (killError !== undefined) {
+          onError(killError);
+        }
+      } catch (error) {
+        onError(error);
+      }
+    }
+  }, STOP_GRACE_MS);
+  killTimer.unref();
 }
 
 function takeFeeds(store: StreamCursorStore, run?: string): CommandFeed[] {
@@ -164,22 +223,40 @@ function takeFeeds(store: StreamCursorStore, run?: string): CommandFeed[] {
 }
 
 /** The coordinator is stopping and waits for nothing. */
-function releaseCommandStreams(store: StreamCursorStore): void {
+function releaseCommandStreams(store: StreamCursorStore, options?: { onError?(error: unknown): void }): void {
   for (const feed of takeFeeds(store)) {
-    signalGroup(feed, "SIGTERM");
+    stopFeedInBackground(feed, (error) => {
+      if (options?.onError === undefined) {
+        feed.failure ??= error;
+      } else {
+        options.onError(error);
+      }
+    });
   }
+}
+
+async function retireOneFeed(feed: CommandFeed): Promise<Error | undefined> {
+  const termError = deliverGroupSignal(feed, "SIGTERM");
+  await Promise.race([feed.child.exited, Bun.sleep(STOP_GRACE_MS)]);
+  const killError = deliverGroupSignal(feed, "SIGKILL");
+  if (killError === undefined) {
+    await Promise.race([feed.child.exited, Bun.sleep(STOP_GRACE_MS)]);
+  }
+  return termError ?? killError;
 }
 
 /** Resolves once this run's producers have ended. */
 async function retireCommandStreams(store: StreamCursorStore, run: string): Promise<void> {
-  await Promise.all(
-    takeFeeds(store, run).map(async (feed) => {
-      signalGroup(feed, "SIGTERM");
-      await Promise.race([feed.child.exited, Bun.sleep(STOP_GRACE_MS)]);
-      signalGroup(feed, "SIGKILL");
-      await feed.child.exited;
-    }),
+  const failures = (await Promise.all(takeFeeds(store, run).map(retireOneFeed))).filter(
+    (failure): failure is Error => failure !== undefined,
   );
+  const [first] = failures;
+  if (first !== undefined) {
+    if (failures.length === 1) {
+      throw first;
+    }
+    throw new AggregateError(failures, first.message);
+  }
 }
 
-export { pollCommandStream, releaseCommandStreams, retireCommandStreams };
+export { MAX_LINE_CHARS, pollCommandStream, releaseCommandStreams, retireCommandStreams };

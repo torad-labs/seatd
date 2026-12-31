@@ -2,17 +2,29 @@ import type { StreamCapability } from "@seatd/program/capabilities";
 import { isJsonObjectValue } from "@seatd/protocol/field-readers";
 import type { JsonValue } from "@seatd/protocol/json-value.types";
 import { envDenylistOf, isDenied, withoutSeatdOwn } from "@seatd/protocol/seatd-environment";
+import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
+import { describeVariableConflict, type Environment, readVariable } from "@seatd/protocol/variable-names";
 import type { StreamObservation } from "./stream-observer.types.ts";
 
 /** The coordinator's environment without seatd's own authority and the variables the operator withholds. */
-function commandEnvironment(): Record<string, string> {
-  const denylist = envDenylistOf(Bun.env);
+function commandEnvironment(hostEnv: Environment): Record<string, string> {
+  const denylist = envDenylistOf(hostEnv);
   if (!denylist.ok) {
     throw new Error(denylist.error);
   }
-  return Object.fromEntries(
-    Object.entries(withoutSeatdOwn(Bun.env)).filter(([key]) => !isDenied(key, denylist.value)),
+  const seatPath = readVariable(hostEnv, SEATD_VARIABLE.seatPath);
+  if (!seatPath.ok) {
+    throw new Error(describeVariableConflict(seatPath.error));
+  }
+  const base = Object.fromEntries(
+    Object.entries(withoutSeatdOwn(hostEnv)).filter(
+      ([key]) => key === "PATH" || !isDenied(key, denylist.value),
+    ),
   );
+  if (seatPath.value !== undefined) {
+    base.PATH = seatPath.value.value;
+  }
+  return base;
 }
 
 function parseLine(capability: StreamCapability, line: string): JsonValue {

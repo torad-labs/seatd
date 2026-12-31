@@ -173,6 +173,29 @@ async function attemptRunRetirement(
   }
 }
 
+async function retireStreamsAndCapabilities(
+  ctx: SettlementContext,
+  latest: Lifetime,
+  deadline: number,
+): Promise<SettlementOutcome> {
+  const { run } = latest;
+  let streamError: unknown;
+  try {
+    await retireRunStreams(ctx, run);
+  } catch (error) {
+    streamError = error;
+  }
+  const retirement = await attemptRunRetirement(ctx, run, { latest, deadline });
+  if (streamError === undefined || retirement.isDeferred === true) {
+    return retirement;
+  }
+  return {
+    isRetired: false,
+    cleanupError: retirement.cleanupError ?? streamError,
+    ...(retirement.held !== undefined && { held: retirement.held }),
+  };
+}
+
 async function settleRun(ctx: SettlementContext, row: Lifetime, deadline: number): Promise<void> {
   const { run } = row;
   const latest = currentRow(ctx, run);
@@ -195,8 +218,7 @@ async function settleRun(ctx: SettlementContext, row: Lifetime, deadline: number
     const current = currentRow(ctx, run);
     ctx.rows.save({ ...current, fault: current.fault ?? String(error) });
   }
-  await retireRunStreams(ctx, run);
-  const retirement = await attemptRunRetirement(ctx, run, { latest, deadline });
+  const retirement = await retireStreamsAndCapabilities(ctx, latest, deadline);
   const isResultKept = persistSettlement(ctx, run, retirement);
   const { cleanupError, isDeferred } = retirement;
   clearTimeout(ctx.timers.get(run));

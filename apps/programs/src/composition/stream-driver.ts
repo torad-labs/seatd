@@ -23,14 +23,16 @@ async function runSerializedStreamPoll<T>(
 ): Promise<T> {
   const polls = activePolls.get(rows) ?? new Map<string, Promise<unknown>>();
   activePolls.set(rows, polls);
-  // Its own caller hears how the prior poll ended.
-  await Promise.allSettled([polls.get(run)]);
-  const current = options.poll();
-  polls.set(run, current);
+  const prior = polls.get(run) ?? Promise.resolve();
+  const gate = Promise.withResolvers<void>();
+  const queued = prior.then(() => gate.promise);
+  polls.set(run, queued);
+  await prior;
   try {
-    return await current;
+    return await options.poll();
   } finally {
-    if (polls.get(run) === current) {
+    gate.resolve();
+    if (polls.get(run) === queued) {
       polls.delete(run);
     }
   }
@@ -157,18 +159,25 @@ function nextStreamWakeDeadline(rows: Endpoints, row: Lifetime, runDeadline: num
   return Math.min(runDeadline, ...due);
 }
 
-function releaseAllStreams(rows: Endpoints): void {
-  releaseCommandStreams(rows);
-  releaseDaemonStreams(rows);
+function releaseAllStreams(rows: Endpoints, options?: { onError?(error: unknown): void }): void {
+  try {
+    releaseCommandStreams(rows, options);
+  } finally {
+    releaseDaemonStreams(rows);
+  }
 }
 
 async function retireRunStreams(
   ctx: { readonly rows: Endpoints; readonly store: WorkflowStore },
   run: string,
 ): Promise<void> {
-  releaseDaemonStreams(ctx.rows, run);
-  await retireCommandStreams(ctx.rows, run);
-  discardStreamQueue(ctx.store.db, run);
+  await activePolls.get(ctx.rows)?.get(run);
+  try {
+    releaseDaemonStreams(ctx.rows, run);
+    await retireCommandStreams(ctx.rows, run);
+  } finally {
+    discardStreamQueue(ctx.store.db, run);
+  }
 }
 
 export {

@@ -9,7 +9,6 @@ import type {
   Endpoint,
   ExtensionPort,
   ProgramPlan,
-  SpecMonitor,
 } from "./program.types.ts";
 import { isRecord, json } from "./schema.policy.ts";
 import { isSubprogramCapability } from "./subprogram-binding.policy.ts";
@@ -66,7 +65,8 @@ function assertServiceWithinEnvelope(
     actual.serviceId === expected.serviceId &&
     actual.revision === expected.revision &&
     actual.capacity === expected.capacity &&
-    actual.queue === expected.queue;
+    actual.queue === expected.queue &&
+    (actual.lease ?? "run") === (expected.lease ?? "run");
   if (!isSameService) {
     throw new Error(`Service capability ${actual.id} alters pinned provider parameters`);
   }
@@ -81,15 +81,33 @@ function assertServiceWithinEnvelope(
   }
 }
 
+function assertStreamWithinEnvelope(
+  actual: Extract<Capability, { kind: "daemon-stream" }>,
+  expected: Extract<Capability, { kind: "daemon-stream" }>,
+): void {
+  const isSameCmd =
+    actual.cmd?.length === expected.cmd?.length &&
+    (actual.cmd ?? []).every((arg, index) => arg === expected.cmd?.[index]);
+  const isSameTarget = actual.scope === expected.scope && actual.keyField === expected.keyField;
+  const isSameSource =
+    actual.source === expected.source &&
+    actual.cwd === expected.cwd &&
+    actual.intervalMs === expected.intervalMs;
+  if (!(isSameCmd && isSameSource && isSameTarget)) {
+    throw new Error(`Stream capability ${actual.id} alters pinned stream parameters`);
+  }
+  if (actual.events.some((ev) => !expected.events.includes(ev))) {
+    throw new Error(`Stream capability ${actual.id} widens granted events`);
+  }
+}
+
 function assertCapabilityWithinEnvelope(actual: Capability, envelopeCaps: readonly Capability[]): void {
   const expected = envelopeCaps.find((candidate) => candidate.id === actual.id);
   if (!expected || expected.kind !== actual.kind || expected.mode !== actual.mode) {
     throw new Error(`Capability ${actual.id} is outside the port envelope`);
   }
   if (actual.kind === "daemon-stream" && expected.kind === "daemon-stream") {
-    if (actual.source !== expected.source || actual.events.some((ev) => !expected.events.includes(ev))) {
-      throw new Error(`Stream capability ${actual.id} widens granted events`);
-    }
+    assertStreamWithinEnvelope(actual, expected);
     return;
   }
   if (actual.kind === "service" && expected.kind === "service") {
@@ -109,14 +127,11 @@ function assertCapabilityWithinEnvelope(actual: Capability, envelopeCaps: readon
   }
 }
 
-function assertSealedMonitorsIntact(
-  actualSpecs: readonly SpecMonitor[] | undefined,
-  envelopeSpecs: readonly SpecMonitor[] | undefined,
-): void {
-  for (const requiredSpec of envelopeSpecs ?? []) {
+function assertSealedMonitorsIntact(actual: CheckObjective["specs"], pinned: CheckObjective["specs"]): void {
+  for (const requiredSpec of pinned ?? []) {
     if (requiredSpec.isSealed === true) {
       const normalizedRequired = JSON.stringify(validateMonitorSpec(requiredSpec));
-      const found = (actualSpecs ?? []).find((candidate) => candidate.name === requiredSpec.name);
+      const found = (actual ?? []).find((candidate) => candidate.name === requiredSpec.name);
       if (!found || JSON.stringify(validateMonitorSpec(found)) !== normalizedRequired) {
         throw new Error(`Sealed monitor ${requiredSpec.name} cannot be omitted or altered`);
       }
@@ -132,19 +147,9 @@ function referencedObjectiveActions(goal: CheckObjective): string[] {
       .filter((nested) => !(waits.some((wait) => wait.id === nested.id) || subprogramIds.has(nested.id)))
       .map((nested) => nested.id),
   );
-  const actions = new Set<string>();
-  if (!nestedPorts.has(goal.action)) {
-    actions.add(goal.action);
-  }
-  for (const effectName of Object.keys(goal.contract?.effects ?? {})) {
-    if (!nestedPorts.has(effectName)) {
-      actions.add(effectName);
-    }
-  }
-  for (const duty of goal.duties ?? []) {
-    actions.add(duty.action);
-  }
-  return [...actions];
+  const effects = Object.keys(goal.contract?.effects ?? {});
+  const own = [goal.action, ...effects].filter((id) => !nestedPorts.has(id));
+  return [...new Set([...own, ...(goal.duties ?? []).map((duty) => duty.action)])];
 }
 
 function inferGoalCapId(goal: CheckObjective, bare: string): string | undefined {
@@ -226,9 +231,7 @@ function assertNestedPortsWithinEnvelope(
     if (nestedPort.isOpenTopology === true && parentPortGrant.isOpenTopology !== true) {
       throw new Error(`Nested port ${nestedPort.id} cannot enable ungranted open topology`);
     }
-    const requiredDenied = [
-      ...new Set([...(grant.deniedPaths ?? []), ...(parentPortGrant.deniedPaths ?? [])]),
-    ];
+    const requiredDenied = [...(grant.deniedPaths ?? []), ...(parentPortGrant.deniedPaths ?? [])];
     const effectiveDenied = assertNestedPortDeniedPaths(nestedPort, requiredDenied);
     const portCeilingRealm = pinnedPort?.realmPolicy ?? pinnedPort?.child.realmPolicy ?? ceilingRealm;
     requireSubset(nestedPort.realmPolicy, portCeilingRealm, nestedPort.id);
@@ -263,10 +266,7 @@ function assertObjectiveWithinEnvelope(
 function verifyChildAgainstGrant(
   verifiedParent: ProgramPlan,
   portName: string,
-  options: {
-    readonly child: unknown;
-    rebuild(candidate: unknown, objective: CheckObjective): ProgramPlan;
-  },
+  options: { readonly child: unknown; rebuild(candidate: unknown, objective: CheckObjective): ProgramPlan },
 ): ProgramPlan {
   const grant = verifiedParent.objective.extension?.ports.find((entry) => entry.id === portName);
   if (!(grant && json(options.child, new Set()))) {

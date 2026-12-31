@@ -7,48 +7,30 @@ import { Endpoints } from "../adapters/sqlite/endpoints.sqlite.ts";
 import { ReactionStore } from "../adapters/sqlite/reactions.sqlite.ts";
 import { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
 import { standIn } from "./_daemon-stand-in.ts";
-import { buildTimerUnitPlan } from "./_stream-source-plans.ts";
+import {
+  buildTimerUnitPlan,
+  isPidAlive,
+  mismatchedTimerObservations,
+  waitForExit,
+  waitForPidFile,
+} from "./_stream-source-plans.ts";
 import { launch } from "./program.service.ts";
 import { replay } from "./reactions.policy.ts";
-import { retireCommandStreams } from "./stream-command.adapter.ts";
+import { MAX_LINE_CHARS, releaseCommandStreams, retireCommandStreams } from "./stream-command.adapter.ts";
+import { commandEnvironment } from "./stream-command.policy.ts";
 import { pollDaemonStreamBatch, type StreamPollBatch } from "./stream-observer.adapter.ts";
 
 const TIMEOUT_MS = 10_000;
 const TIMER_INTERVAL_MS = 25;
 const SLEEP_FOR_TICK_MS = 35;
 const PID_POLL_MS = 15;
-const MAX_PID_POLLS = 100;
+const OVERFLOW_EXTRA_CHARS = 64;
 
-function isPidAlive(pid: number): boolean {
-  const probe = Bun.spawnSync(["kill", "-0", String(pid)], { stdout: "ignore", stderr: "ignore" });
-  return probe.exitCode === 0;
-}
-
-async function waitForPidFile(pidPath: string): Promise<number> {
-  for (let attempt = 0; attempt < MAX_PID_POLLS; attempt += 1) {
-    const file = Bun.file(pidPath);
-    if (await file.exists()) {
-      const parsed = Number.parseInt((await file.text()).trim(), 10);
-      if (Number.isSafeInteger(parsed) && parsed > 0) {
-        return parsed;
-      }
-    }
-    await Bun.sleep(PID_POLL_MS);
-  }
-  throw new Error(`Timed out waiting for pid file ${pidPath}`);
-}
-
-/** The group is killed at once, but its orphans are reaped by init a moment later. */
-async function waitForExit(pid: number): Promise<void> {
-  for (let attempt = 0; attempt < MAX_PID_POLLS && isPidAlive(pid); attempt += 1) {
-    await Bun.sleep(PID_POLL_MS);
-  }
-}
-
-test("timer stream anchors on first poll, delivers idempotent keyed ticks, and replays offline", async () => {
-  using dir = replayDirectory();
-  using _edge = standIn(dir.path, [WAIT_FOR_CAPABILITY], {});
-  using db = new WorkflowStore(":memory:");
+function admitTimerRun(db: WorkflowStore): {
+  store: Endpoints;
+  journal: ReactionStore;
+  timer: ReturnType<typeof cap.stream>;
+} {
   const store = new Endpoints(db);
   const journal = new ReactionStore(db);
   const timer = cap.stream("heartbeat", {
@@ -58,20 +40,31 @@ test("timer stream anchors on first poll, delivers idempotent keyed ticks, and r
     scope: "ticks",
     keyField: "tick",
   });
-  const runId = "timer-run";
   journal.admit(
-    launch({ plan: buildTimerUnitPlan(timer), input: "subject-1", run: runId }, "launch-1"),
+    launch({ plan: buildTimerUnitPlan(timer), input: "subject-1", run: "timer-run" }, "launch-1"),
     Date.now(),
   );
-  journal.commit(runId, 0, { input: { kind: "reduce" }, at: Date.now() });
+  journal.commit("timer-run", 0, { input: { kind: "reduce" }, at: Date.now() });
+  return { store, journal, timer };
+}
 
+test("timer stream anchors on first poll, delivers idempotent keyed ticks, and replays offline", async () => {
+  using dir = replayDirectory();
+  using _edge = standIn(dir.path, [WAIT_FOR_CAPABILITY], {});
+  using db = new WorkflowStore(":memory:");
+  const { store, journal, timer } = admitTimerRun(db);
+  const runId = "timer-run";
   const limit = { deadline: Date.now() + TIMEOUT_MS, signal: new AbortController().signal };
   const anchored = await pollDaemonStreamBatch(dir.path, { run: runId, capability: timer, store, limit });
   expect(anchored.observations).toEqual([]);
   expect(store.commitStreamBatch(runId, { ...anchored, journal, subject: "subject-1", at: Date.now() })).toBe(
     0,
   );
-
+  for (const bad of mismatchedTimerObservations()) {
+    expect(() =>
+      store.commitStreamBatch(runId, { observations: [bad], journal, subject: "subject-1", at: Date.now() }),
+    ).toThrow("Observation outside the declared stream");
+  }
   await Bun.sleep(SLEEP_FOR_TICK_MS);
   const firstTick = await pollDaemonStreamBatch(dir.path, { run: runId, capability: timer, store, limit });
   const commitAt = Date.now();
@@ -166,4 +159,115 @@ test("rig.* channel signals carry their topic, and NDJSON lines page in order un
   await retireCommandStreams(store, run);
   await waitForExit(pid);
   expect(isPidAlive(pid)).toBe(false);
+});
+
+const envOf = (entries: readonly (readonly [string, string])[]): Record<string, string> =>
+  Object.fromEntries(entries);
+
+test("commandEnvironment applies SEATD_SEAT_PATH, exempts PATH from denylist, and propagates sanitized env to producers", async () => {
+  const sanitized = commandEnvironment(
+    envOf([
+      ["PATH", "/usr/bin"],
+      ["SEATD_SEAT_PATH", "/opt/seat/bin:/usr/bin"],
+      ["SEATD_ENV_DENYLIST", '["PATH","SECRET_*"]'],
+      ["SECRET_TOKEN", "withheld"],
+      ["KEEP_VAR", "present"],
+      ["SEATD_TOKEN", "authority"],
+    ]),
+  );
+  expect(sanitized).toEqual(
+    envOf([
+      ["PATH", "/opt/seat/bin:/usr/bin"],
+      ["KEEP_VAR", "present"],
+    ]),
+  );
+  const deniedOnly = commandEnvironment(
+    envOf([
+      ["PATH", "/usr/local/bin"],
+      ["SEATD_ENV_DENYLIST", '["PATH"]'],
+    ]),
+  );
+  expect(deniedOnly).toEqual(envOf([["PATH", "/usr/local/bin"]]));
+  expect(() => commandEnvironment(envOf([["SEATD_ENV_DENYLIST", "not-json"]]))).toThrow("JSON array");
+
+  using dir = replayDirectory();
+  using db = new WorkflowStore(":memory:");
+  const store = new Endpoints(db);
+  const limit = { deadline: Date.now() + TIMEOUT_MS, signal: new AbortController().signal };
+  const envPidPath = `${dir.path}/env-probe.pid`;
+  const envScript = `${dir.path}/env-probe.mjs`;
+  await Bun.write(
+    envScript,
+    `await Bun.write(${JSON.stringify(envPidPath)}, String(process.pid)); process.stdout.write(JSON.stringify({ event: "env.read", hasPath: Boolean(process.env.PATH), hasToken: Boolean(process.env.SEATD_TOKEN) }) + "\\n"); setInterval(() => {}, 1000);`,
+  );
+  const envCap = cap.stream("envProbe", {
+    source: "command",
+    cmd: [process.execPath, envScript],
+    events: ["env.read"],
+  });
+  const observed = await collectCommandEvents({ run: "env-run", capability: envCap, store, limit }, 1);
+  expect(observed).toMatchObject([{ payload: { hasPath: true, hasToken: false } }]);
+  const envPid = await waitForPidFile(envPidPath);
+  await retireCommandStreams(store, "env-run");
+  await waitForExit(envPid);
+  expect(isPidAlive(envPid)).toBe(false);
+});
+
+test("oversize NDJSON lines stop runaway producers immediately while preserving buffered prefix events", async () => {
+  using dir = replayDirectory();
+  using db = new WorkflowStore(":memory:");
+  const store = new Endpoints(db);
+  const limit = { deadline: Date.now() + TIMEOUT_MS, signal: new AbortController().signal };
+  const floodPidPath = `${dir.path}/flood.pid`;
+  const floodScript = `${dir.path}/flood.mjs`;
+  await Bun.write(
+    floodScript,
+    [
+      `await Bun.write(${JSON.stringify(floodPidPath)}, String(process.pid));`,
+      `process.stdout.write(JSON.stringify({ event: "metric.logged", key: "before-flood", loss: 0.2 }) + "\\n");`,
+      `process.stdout.write("x".repeat(${String(MAX_LINE_CHARS + OVERFLOW_EXTRA_CHARS)}));`,
+      "setInterval(() => {}, 1000);",
+    ].join("\n"),
+  );
+  const floodCap = cap.stream("flood", {
+    source: "command",
+    cmd: [process.execPath, floodScript],
+    events: ["metric.logged"],
+  });
+  const prefix = await collectCommandEvents({ run: "flood-run", capability: floodCap, store, limit }, 1);
+  expect(prefix).toMatchObject([{ cursor: 1, payload: { key: "before-flood", loss: 0.2 } }]);
+  const floodPid = await waitForPidFile(floodPidPath);
+  await waitForExit(floodPid);
+  expect(isPidAlive(floodPid)).toBe(false);
+  await expect(
+    pollDaemonStreamBatch("", { run: "flood-run", capability: floodCap, store, limit }),
+  ).rejects.toThrow("NDJSON line limit");
+});
+
+test("releaseCommandStreams escalates to SIGKILL when a detached producer ignores SIGTERM", async () => {
+  using dir = replayDirectory();
+  using db = new WorkflowStore(":memory:");
+  const store = new Endpoints(db);
+  const limit = { deadline: Date.now() + TIMEOUT_MS, signal: new AbortController().signal };
+  const stubbornPidPath = `${dir.path}/stubborn.pid`;
+  const stubbornScript = `${dir.path}/stubborn.mjs`;
+  await Bun.write(
+    stubbornScript,
+    [
+      'process.on("SIGTERM", () => {});',
+      `await Bun.write(${JSON.stringify(stubbornPidPath)}, String(process.pid));`,
+      "setInterval(() => {}, 1000);",
+    ].join("\n"),
+  );
+  const stubbornCap = cap.stream("stubborn", {
+    source: "command",
+    cmd: [process.execPath, stubbornScript],
+    events: ["metric.logged"],
+  });
+  await pollDaemonStreamBatch("", { run: "stubborn-run", capability: stubbornCap, store, limit });
+  const stubbornPid = await waitForPidFile(stubbornPidPath);
+  expect(isPidAlive(stubbornPid)).toBe(true);
+  releaseCommandStreams(store);
+  await waitForExit(stubbornPid);
+  expect(isPidAlive(stubbornPid)).toBe(false);
 });

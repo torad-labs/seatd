@@ -1,9 +1,12 @@
 import { cap, scope } from "@seatd/program/capabilities";
 import { type CheckObjective, on, type ProgramPlan, program, reduce, spec } from "@seatd/program/program";
 import { compileProgram } from "@seatd/program/reactions";
+import type { StreamPollBatch } from "./stream-observer.adapter.ts";
 
 const TIMEOUT_MS = 10_000;
 const PLAN_LIMIT = 6;
+const PID_POLL_MS = 15;
+const MAX_PID_POLLS = 100;
 
 const tool = cap.program("tool", {
   cmd: ["client"],
@@ -50,4 +53,41 @@ function buildTimerUnitPlan(timer: ReturnType<typeof cap.stream>): ProgramPlan {
   );
 }
 
-export { buildTimerUnitPlan };
+function isPidAlive(pid: number): boolean {
+  return Bun.spawnSync(["kill", "-0", String(pid)], { stdout: "ignore", stderr: "ignore" }).exitCode === 0;
+}
+
+async function waitForPidFile(pidPath: string): Promise<number> {
+  for (let attempt = 0; attempt < MAX_PID_POLLS; attempt += 1) {
+    const file = Bun.file(pidPath);
+    if (await file.exists()) {
+      const parsed = Number.parseInt((await file.text()).trim(), 10);
+      if (Number.isSafeInteger(parsed) && parsed > 0) {
+        return parsed;
+      }
+    }
+    await Bun.sleep(PID_POLL_MS);
+  }
+  throw new Error(`Timed out waiting for pid file ${pidPath}`);
+}
+
+/** The group is killed at once, but its orphans are reaped by init a moment later. */
+async function waitForExit(pid: number): Promise<void> {
+  for (let attempt = 0; attempt < MAX_PID_POLLS && isPidAlive(pid); attempt += 1) {
+    await Bun.sleep(PID_POLL_MS);
+  }
+}
+
+function mismatchedTimerObservations(): readonly StreamPollBatch["observations"][number][] {
+  const undeclared = {
+    kind: "event" as const,
+    capId: "heartbeat",
+    source: "timer",
+    cursor: 2,
+    eventKind: "idle.wait",
+    payload: {},
+  };
+  return [undeclared, { ...undeclared, source: "channels", eventKind: "poll.tick", payload: { tick: 2 } }];
+}
+
+export { buildTimerUnitPlan, isPidAlive, mismatchedTimerObservations, waitForExit, waitForPidFile };
