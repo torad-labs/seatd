@@ -1,4 +1,4 @@
-import type { Capability } from "@seatd/program/capabilities";
+import { type Capability, isDirectIsolateEndpoint } from "@seatd/program/capabilities";
 import type { Lifetime } from "../adapters/sqlite/endpoints.sqlite.ts";
 import type { ReactionStore } from "../adapters/sqlite/reactions.sqlite.ts";
 import { interruptInvocation } from "../run/cluster-interrupt.service.ts";
@@ -149,7 +149,7 @@ function isIsolated(row: Lifetime, owner: Capability | undefined): boolean {
     liveKind = row.capLives?.[owner.id]?.kind;
   }
   return (
-    row.plan.endpoint?.confinement?.provider === "isolate" ||
+    (row.plan.endpoint !== undefined && isDirectIsolateEndpoint(row.plan.endpoint)) ||
     liveKind === "isolate" ||
     liveKind === "subprogram"
   );

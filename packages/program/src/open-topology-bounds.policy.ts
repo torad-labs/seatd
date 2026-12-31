@@ -1,7 +1,8 @@
+import { effectiveSandboxNetwork } from "./agent-prompts.policy.ts";
 import { canonicalRoutes } from "./authority.policy.ts";
 import { cost } from "./extension.policy.ts";
 import { canonicalPolicies, declaredPolicies } from "./pin-policy.policy.ts";
-import type { CheckObjective, ExtensionPort, Policy, Route, ScopeSpec } from "./program.types.ts";
+import type { CheckObjective, Endpoint, ExtensionPort, Policy, Route, ScopeSpec } from "./program.types.ts";
 
 function areSamePolicies(
   left: { readonly policy?: Policy; readonly policies?: readonly Policy[] },
@@ -108,4 +109,21 @@ function assertOpenTopologyBounds(
   assertClustersWithinEnvelope(goal, grant);
 }
 
-export { assertOpenTopologyBounds };
+function isConfinementWithinEnvelope(actual: Endpoint, expected: Endpoint): boolean {
+  const actualConf = actual.confinement;
+  const expectedConf = expected.confinement;
+  if (actualConf?.provider !== "isolate" || expectedConf?.provider !== "isolate") {
+    return JSON.stringify(actualConf) === JSON.stringify(expectedConf);
+  }
+  if (effectiveSandboxNetwork(expected) === "none" && effectiveSandboxNetwork(actual) === "inherit") {
+    throw new Error(`Endpoint ${actual.template.id} cannot escalate sandbox network from none to inherit`);
+  }
+  return (
+    actualConf.profile === expectedConf.profile &&
+    actualConf.hasBrokerFd === expectedConf.hasBrokerFd &&
+    JSON.stringify(actualConf.readOnlyPaths) === JSON.stringify(expectedConf.readOnlyPaths) &&
+    (expectedConf.deniedPaths ?? []).every((path) => actualConf.deniedPaths?.includes(path) === true)
+  );
+}
+
+export { assertOpenTopologyBounds, isConfinementWithinEnvelope };

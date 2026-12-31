@@ -83,6 +83,10 @@ test("scope.keyed replace-by-key fences head 13, drains LIFO onExit finalizers, 
   const { head13Token, firstFinId, lastFinId } = setupSupersededHead(journal, run);
   const { cut } = journal.read(run);
 
+  expect(journal.history(run).entries[0]?.cut).toMatchObject({
+    phase: "waiting",
+    keyedScopes: { heads: { activeKey: "head-13" } },
+  });
   expect(cut.keyedScopes?.heads).toEqual({ activeKey: "head-14", epoch: 2, supersededKeys: ["head-13"] });
   expect(cut.awakeables?.[head13Token]?.status).toBe("cancelled");
   expect(cut.archivedReplies).toMatchObject([{ key: "head-13", event: "build.ready" }]);

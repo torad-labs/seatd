@@ -11,6 +11,7 @@ import type { BrokerArtifact, BrokerBinding } from "../adapters/sqlite/broker-gr
 import { confinementBackend } from "../composition/platform.ts";
 import { parseRequest } from "./broker-request.policy.ts";
 import { type Capture, chunksOf, encodeOutput, readBoundedStream } from "./confined-stream.adapter.ts";
+import { armDeadlineTimer, MAX_DELAY } from "./endpoint-wait.adapter.ts";
 
 const FRAME_OVERHEAD_BYTES = 16_384;
 const DEFAULT_MAX_ARTIFACT_BYTES = 262_144;
@@ -189,9 +190,9 @@ async function finishProcess(
 function attachSession(
   proc: ConfinedProcess,
   broker: Broker,
-  options: { readonly binding: BrokerBinding; readonly timeoutMs: number; readonly isPlain: boolean },
+  options: { readonly binding: BrokerBinding; readonly deadlineMs: number; readonly isPlain: boolean },
 ): ConfinedOsSession {
-  const { binding, timeoutMs, isPlain } = options;
+  const { binding, deadlineMs, isPlain } = options;
   const { launchKey } = binding;
   const channel = proc.broker;
   if (!isPlain && channel === undefined) {
@@ -213,10 +214,9 @@ function attachSession(
   const stdoutRead = readBoundedStream(proc.stdout, stop.signal);
   const stderrRead = readBoundedStream(proc.stderr, stop.signal);
   let artifact: BrokerArtifact | undefined;
-  let timer: ReturnType<typeof setTimeout> | undefined;
+  const cancelTimer = armDeadlineTimer(deadlineMs, revoke);
   let loop: Promise<void> | undefined;
   if (!isPlain && channel !== undefined) {
-    timer = setTimeout(revoke, timeoutMs);
     loop = serveBrokerChannel({
       channel,
       broker,
@@ -239,7 +239,7 @@ function attachSession(
         artifact: (): BrokerArtifact | undefined => artifact,
       });
     } finally {
-      clearTimeout(timer);
+      cancelTimer();
       detach();
       channel?.close();
       if (isPlain) {
@@ -261,19 +261,27 @@ async function startConfinedOs(broker: Broker, spec: ConfinedOsRunSpec): Promise
   if (!availability.available) {
     throw new Error(`confinement_unavailable: ${availability.reason}`);
   }
-  const remainingMs = spec.binding.deadlineMs - Date.now();
+  const nowMs = Date.now();
+  const remainingMs = spec.binding.deadlineMs - nowMs;
   if (remainingMs <= 0) {
     throw new Error("Expired confined grant");
   }
   broker.grants.registerGrant(spec.binding);
   const timeoutMs = Math.min(spec.launch.timeoutMs ?? remainingMs, remainingMs);
+  const deadlineMs = Math.min(spec.binding.deadlineMs, nowMs + Math.max(1, timeoutMs));
   const isPlain = spec.launch.stdin !== undefined;
   try {
     if (isPlain && broker.grants.claimBound(spec.binding) !== undefined) {
       throw new Error("Operation already completed; recover its bound artifact");
     }
-    const proc = await backend.spawn({ ...spec.launch, timeoutMs, shouldAttachBroker: !isPlain });
-    return attachSession(proc, broker, { binding: spec.binding, timeoutMs, isPlain });
+    // Bun.spawn also uses a bounded native timeout. The session owns longer deadlines.
+    const { timeoutMs: _timeoutMs, ...launch } = spec.launch;
+    const proc = await backend.spawn({
+      ...launch,
+      ...(timeoutMs <= MAX_DELAY && { timeoutMs }),
+      shouldAttachBroker: !isPlain,
+    });
+    return attachSession(proc, broker, { binding: spec.binding, deadlineMs, isPlain });
   } catch (error) {
     broker.revoke(spec.binding.launchKey);
     throw error;

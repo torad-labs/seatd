@@ -227,6 +227,7 @@ interface Cut {
   readonly awakeables?: Readonly<Record<string, AwakeableRecord>>;
   readonly timer?: TimerRecord;
   readonly keyedScopes?: Readonly<Record<string, KeyedScopeState>>;
+  readonly queuedKeyed?: readonly Extract<Input, { kind: "keyed" }>[];
   readonly activeScopeId?: string;
   readonly archivedReplies?: readonly ArchivedReply[];
   readonly microsteps?: readonly MicrostepRecord[];

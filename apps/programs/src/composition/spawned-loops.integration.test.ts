@@ -12,11 +12,14 @@ import {
 import type { JsonObject } from "@seatd/protocol/json-value.types";
 import { MANAGED_CAPABILITY, MANAGED_LAUNCH_SCOPED_CAPABILITY } from "@seatd/protocol/managed-pipes";
 import { replayDirectory } from "../adapters/host-files/program-files.adapter.ts";
+import { Endpoints } from "../adapters/sqlite/endpoints.sqlite.ts";
+import { Links } from "../adapters/sqlite/links.sqlite.ts";
 import { ReactionStore } from "../adapters/sqlite/reactions.sqlite.ts";
 import { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
 import { standIn } from "../run/_daemon-stand-in.ts";
 import { type Cut, replay } from "../run/reactions.policy.ts";
 import { rules } from "./_inspection.ts";
+import { isInFlightChildStillLive } from "./child-liveness.ts";
 import { startProgramCoordinators } from "./program-coordinators.ts";
 
 const PARENT_MS = 60_000;
@@ -235,4 +238,26 @@ test("a spawned loop interrupted by a restart while it opens still wakes its par
   using resources = new DisposableStack();
   start(store, dir.path, resources);
   expect(await finished(store)).toMatchObject({ values: { woke: child } });
+});
+
+test("a synchronous subprogram is live while its nested run opens and loses liveness on settlement", async () => {
+  using dir = replayDirectory();
+  using daemon = standIn(dir.path, advertised, { stallOp: "launch" });
+  using store = new WorkflowStore(`${dir.path}/workflows.sqlite`);
+  using resources = new DisposableStack();
+  const dispatch = start(store, dir.path, resources);
+  const pending = dispatch({ action: "run", id: parent, plan: runParent(child), subject: "sample" });
+  await until(() => daemon.asked.some(({ op }) => op === "launch"));
+  const ctx = {
+    rows: new Endpoints(store),
+    journal: new ReactionStore(store),
+    links: new Links(store),
+    store,
+    signal: new AbortController().signal,
+  };
+  const deadline = Date.now() + CHILD_MS;
+  expect(await isInFlightChildStillLive(ctx, parent, { deadline })).toBe(true);
+  await dispatch({ action: "cancel", id: parent });
+  await pending;
+  expect(await isInFlightChildStillLive(ctx, parent, { deadline })).toBe(false);
 });

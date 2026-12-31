@@ -189,11 +189,21 @@ function advanceKeyedWithEpochRoll(
   const { seq, at } = step;
   const isStale =
     step.isStale ?? before.keyedScopes?.[input.scope]?.supersededKeys.includes(input.key) ?? false;
-  if (!isStale && (before.phase === "committed" || before.phase === "sent")) {
-    const rolled = rollClosedServiceRequest(admission, before, { at });
-    return handleKeyed(admission, rolled, { input, seq, at, reduce, isStale });
-  }
-  return handleKeyed(admission, before, { input, seq, at, reduce, isStale });
+  // Only a wake that actually displaces work closes the prior request.
+  // Queued wakes retain the current epoch until the outstanding receipt lands.
+  return handleKeyed(admission, before, {
+    input,
+    seq,
+    at,
+    isStale,
+    reduce(context: Admission, activated: Cut, position: Pick<Entry, "seq" | "at">): Cut {
+      let active = activated;
+      if (before.phase === "committed" || before.phase === "sent") {
+        active = rollClosedServiceRequest(context, activated, { at });
+      }
+      return reduce(context, active, position);
+    },
+  });
 }
 
 export type { EpochHistory, ServiceEpochSummary };

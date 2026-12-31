@@ -35,6 +35,7 @@ import {
   scheduleDeadline,
   startRenewal,
 } from "./run-timers.ts";
+import { hasActiveStreamPoll } from "./stream-driver.ts";
 import { resetWorkspace } from "./workspace-reset.ts";
 
 interface Context extends SettlementContext {
@@ -201,7 +202,6 @@ async function cancel(ctx: Context, row: Lifetime): Promise<unknown> {
   }
   return result;
 }
-
 function submit(ctx: Context, command: Command): Promise<unknown> | undefined {
   ctx.host.signal.throwIfAborted();
   const { id, action } = command;
@@ -276,6 +276,7 @@ function runCoordinator(store: WorkflowStore, root: string, host: Host): Control
     onRestore: deferred.restore,
   });
   return {
+    isActive: (id: string): boolean => ctx.active.has(id) || hasActiveStreamPoll(rows, id),
     bindAttachments(continuation: ContinueRun, cancelDisplaced?: CancelDisplacedAttachment): void {
       binding.resolve(continuation);
       if (cancelDisplaced !== undefined) {

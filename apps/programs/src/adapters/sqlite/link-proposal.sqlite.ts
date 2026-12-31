@@ -4,6 +4,7 @@ import {
   type Controller,
   compileOpenTopologySource,
   compileProgram,
+  inheritAutoSealedConfinement,
   mergedOpenSpecs,
   type ProgramPlan,
   type Source,
@@ -111,6 +112,24 @@ function rehydrateOpenCompiledPlan(
   });
 }
 
+function compileEmbedded(source: JsonObject, objective: JsonObject, grant: CheckObjective): ProgramPlan {
+  const sealedSpecs = (grant.specs ?? []).filter((entry) => entry.isSealed === true);
+  const embeddedObjective: CheckObjective = JSON.parse(JSON.stringify(objective));
+  const embeddedSource: Source = JSON.parse(JSON.stringify(source));
+  const hydratedSourceSpecs = mergedOpenSpecs(embeddedSource.specs, sealedSpecs);
+  const hydratedObjSpecs = mergedOpenSpecs(embeddedObjective.specs ?? embeddedSource.specs, sealedSpecs);
+  return compileProgram(
+    {
+      ...inheritAutoSealedConfinement(embeddedSource, grant),
+      ...(hydratedSourceSpecs !== undefined && { specs: hydratedSourceSpecs }),
+    },
+    {
+      ...inheritAutoSealedConfinement(embeddedObjective, grant),
+      ...(hydratedObjSpecs !== undefined && { specs: hydratedObjSpecs }),
+    },
+  );
+}
+
 function compileCandidatePlan(
   candidate: JsonObject,
   port: NonNullable<ProgramPlan["objective"]["extension"]>["ports"][number],
@@ -118,20 +137,7 @@ function compileCandidatePlan(
   const sealedSpecs = (port.child.specs ?? []).filter((entry) => entry.isSealed === true);
   if (isJsonObjectValue(candidate.source) && isJsonObjectValue(candidate.objective)) {
     if (port.isOpenTopology === true) {
-      const embeddedObjective: CheckObjective = JSON.parse(JSON.stringify(candidate.objective));
-      const embeddedSource: Source = JSON.parse(JSON.stringify(candidate.source));
-      const hydratedSourceSpecs = mergedOpenSpecs(embeddedSource.specs, sealedSpecs);
-      const hydratedObjSpecs = mergedOpenSpecs(embeddedObjective.specs ?? embeddedSource.specs, sealedSpecs);
-      return compileProgram(
-        {
-          ...embeddedSource,
-          ...(hydratedSourceSpecs !== undefined && { specs: hydratedSourceSpecs }),
-        },
-        {
-          ...embeddedObjective,
-          ...(hydratedObjSpecs !== undefined && { specs: hydratedObjSpecs }),
-        },
-      );
+      return compileEmbedded(candidate.source, candidate.objective, port.child);
     }
     const fixedSource: Source = JSON.parse(JSON.stringify(candidate.source));
     return compileProgram(fixedSource, port.child);

@@ -8,7 +8,7 @@ import { revisedFrontier } from "./evidence.policy.ts";
 import { beginCleanup, drainFinalizers, finishCleanup, released } from "./finalizer.policy.ts";
 import { advanceFinalizer } from "./finalizer-claim.policy.ts";
 import { initial as initialCut, replayStart } from "./initial.policy.ts";
-import { resolveAwakeable, waiting } from "./keyed.policy.ts";
+import { resolveAwakeable, settleQuiescentKeyedState, waiting } from "./keyed.policy.ts";
 import { localStep } from "./local-step.policy.ts";
 import { idleWindow, resumeWindow, terminal } from "./program-status.policy.ts";
 import { propose, selected } from "./proposal.policy.ts";
@@ -192,12 +192,12 @@ function advance(admission: Admission, before: Cut, step: StepOptions): Cut {
     return finishCleanup(pending, step.input);
   }
   const current = resumeWindow(admission, before, step);
-  const budgetedNext = budgeted(
-    admission,
-    localStep(admission, current, { step, apply: () => transition(admission, current, step) }),
+  const transitioned = localStep(admission, current, {
     step,
-  );
-  let next = idleWindow(budgetedNext);
+    apply: () => transition(admission, current, step),
+  });
+  const drained = settleQuiescentKeyedState(admission, transitioned, step.seq);
+  let next = idleWindow(budgeted(admission, drained, step));
   if (next.phase === "answered" && next.forbidden !== undefined && next.cause === step.seq) {
     next = idleWindow(rollClosedServiceRequest(admission, next, { at: step.at }));
   }

@@ -147,8 +147,9 @@ const SEALED = ${JSON.stringify(paths.sealedDir)};
 const EVIDENCE = ${JSON.stringify(paths.evidenceDir)};
 const BUN = ${JSON.stringify(process.execPath)};
 const fastGate = cap.program("fastGate", {
-  cmd: [BUN, WORK + "/fast-gate.ts", LOG],
-  cwd: WORK,
+  cmd: [BUN, WORK + "/fast-gate.ts", LOG, SEALED + "/confirm.jsonl"],
+  cwd: EVIDENCE,
+  workspace: "shared",
   io: "jsonl",
   cleanupMs: 500,
   actions: {
@@ -235,7 +236,7 @@ async function setupOrganismE2eFixtures(home: string): Promise<OrganismFixturePa
     evidenceDir: `${home}/org-work/evidence`,
     proposalsDir: `${home}/org-work/proposals`,
     programTsPath: `${home}/org-work/organism.ts`,
-    stateLogPath: `${home}/org-work/events.jsonl`,
+    stateLogPath: `${home}/org-work/evidence/events.jsonl`,
   };
   await writePeerWorkers(paths);
   const branches = await writeProposalBranches(paths);

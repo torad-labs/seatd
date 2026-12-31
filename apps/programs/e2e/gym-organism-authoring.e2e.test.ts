@@ -66,7 +66,7 @@ test(
     const events = parseEventLines(await Bun.file(fixtures.stateLogPath).text());
     const gateCalls = events.filter((ev) => ev.worker === "gate");
     expect(gateCalls.length).toBeGreaterThanOrEqual(MIN_EXPECTED_GATE_CALLS);
-    expect(gateCalls[0]).toMatchObject({ checkCalls: 1, era: 1 });
+    expect(gateCalls[0]).toMatchObject({ checkCalls: 1, era: 1, isExamHidden: true });
     expect(gateCalls[1]).toMatchObject({ checkCalls: 2, era: 1 });
 
     const drillFocuses = events.filter((ev) => ev.worker === "drill").map((ev) => ev.focus);

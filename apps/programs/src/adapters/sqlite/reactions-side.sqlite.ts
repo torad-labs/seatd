@@ -1,5 +1,5 @@
 import { compareKey } from "@seatd/program/field-schema";
-import { duplicateTurn } from "../../run/keyed.policy.ts";
+import { isKeyActiveOrQueued } from "../../run/keyed.policy.ts";
 import { verifyLateReceipt } from "../../run/late-receipt.policy.ts";
 import type { Admission, CommitOptions, Cut, Entry, Receipt } from "../../run/reactions.types.ts";
 import type { WorkflowStore } from "./workflows.sqlite.ts";
@@ -94,7 +94,7 @@ function verifiedInput(
 }
 
 function staleKey(db: WorkflowStore["db"], run: string, cut: Cut, input: Entry["input"]): boolean {
-  if (input.kind !== "keyed" || cut.keyedScopes?.[input.scope]?.activeKey === input.key) {
+  if (input.kind !== "keyed" || isKeyActiveOrQueued(cut, input.scope, input.key)) {
     return false;
   }
   return (
@@ -105,6 +105,32 @@ function staleKey(db: WorkflowStore["db"], run: string, cut: Cut, input: Entry["
       )
       .get(run, input.scope, input.key) !== null
   );
+}
+
+function duplicateTurn(
+  before: Cut,
+  input: Extract<Entry["input"], { kind: "keyed" }>,
+  prior?: Entry,
+): boolean {
+  if (input.eventId === undefined && !isKeyActiveOrQueued(before, input.scope, input.key)) {
+    return (
+      before.archivedReplies?.some(
+        (entry) =>
+          entry.eventId === undefined &&
+          entry.scope === input.scope &&
+          entry.key === input.key &&
+          entry.event === input.event &&
+          Bun.deepEquals(entry.payload, input.payload),
+      ) === true
+    );
+  }
+  if (prior?.input.kind !== "keyed") {
+    return false;
+  }
+  if (prior.input.event !== input.event || !Bun.deepEquals(prior.input.payload, input.payload)) {
+    throw new Error("Conflicting keyed event payload");
+  }
+  return true;
 }
 
 function repeatedTurn(
@@ -125,7 +151,7 @@ function repeatedTurn(
     }
     return duplicateTurn(cut, input, JSON.parse(prior.entry));
   }
-  if (cut.keyedScopes?.[input.scope]?.activeKey !== input.key) {
+  if (!isKeyActiveOrQueued(cut, input.scope, input.key)) {
     // The first stale arrival is diagnostic. An identical later one is not,
     // even after another archive record displaced it from the live window.
     const prior = db

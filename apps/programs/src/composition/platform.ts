@@ -88,6 +88,26 @@ export function confinementBackend(): ConfinementBackend {
   return createLinuxConfinement();
 }
 
+/** Platform-native filesystem sandbox launcher used to wrap managed `seatd-pipe` endpoints. */
+export function filesystemSandboxBackend():
+  | { readonly backend: "linux-bwrap" | "darwin-sandbox-exec"; readonly executable: string }
+  | undefined {
+  if (process.platform === "darwin") {
+    const sandboxExec = Bun.which("sandbox-exec") ?? Bun.which("/usr/bin/sandbox-exec");
+    if (sandboxExec !== null) {
+      return { backend: "darwin-sandbox-exec", executable: sandboxExec };
+    }
+    return undefined;
+  }
+  if (process.platform === "linux") {
+    const bwrap = Bun.which("bwrap");
+    if (bwrap !== null) {
+      return { backend: "linux-bwrap", executable: bwrap };
+    }
+  }
+  return undefined;
+}
+
 export function hostSignals(): ProcessSignals {
   if (cachedSignals === undefined) {
     if (process.platform === "darwin") {

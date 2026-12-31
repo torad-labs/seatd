@@ -1,9 +1,32 @@
 import { watchEndpoint } from "../composition/platform.ts";
 import { EndpointDeadlineError } from "./late-cleanup.policy.ts";
 
+const MAX_DELAY = 2_147_483_647;
+
 interface Limit {
   readonly deadline: number;
   readonly signal: AbortSignal;
+}
+
+/**
+ * Arms a timer that invokes `onExpire` once `Date.now() >= deadlineMs`, clamping and re-arming across
+ * 32-bit `setTimeout` slices (`MAX_DELAY = 2_147_483_647` ms, ~24.85 days) so long-horizon deadlines
+ * never overflow to 1 ms. Returns an idempotent cancellation callback.
+ */
+function armDeadlineTimer(deadlineMs: number, onExpire: () => void): () => void {
+  let timer: ReturnType<typeof setTimeout>;
+  function schedule(): void {
+    const delay = Math.max(0, Math.min(MAX_DELAY, deadlineMs - Date.now()));
+    timer = setTimeout(() => {
+      if (Date.now() < deadlineMs) {
+        schedule();
+      } else {
+        onExpire();
+      }
+    }, delay);
+  }
+  schedule();
+  return () => clearTimeout(timer);
 }
 
 function checkTime({ deadline, signal }: Limit): void {
@@ -24,7 +47,7 @@ async function changed<T>(directory: string, limit: Limit, read: () => Promise<T
   }
   let stop = watchEndpoint(directory, notify);
   const resume = (): void => wake.resolve();
-  const timer = setTimeout(resume, limit.deadline - Date.now());
+  const cancelTimer = armDeadlineTimer(limit.deadline, resume);
   limit.signal.addEventListener("abort", resume);
 
   async function next(): Promise<T> {
@@ -49,46 +72,34 @@ async function changed<T>(directory: string, limit: Limit, read: () => Promise<T
     return await next();
   } finally {
     stop();
-    clearTimeout(timer);
+    cancelTimer();
     limit.signal.removeEventListener("abort", resume);
   }
 }
 
-const MAX_SLEEP_SLICE_MS = 2_147_483_647;
-
 /** Waits `ms`, or until the limit's signal aborts, and then holds the limit. */
 async function pause(limit: Limit, ms: number): Promise<void> {
-  const waited = Promise.withResolvers<void>();
-  const wake = (): void => waited.resolve();
-  const timer = setTimeout(wake, ms);
-  limit.signal.addEventListener("abort", wake);
-  try {
-    await waited.promise;
-  } finally {
-    clearTimeout(timer);
-    limit.signal.removeEventListener("abort", wake);
-  }
+  await sleepUntilOrAbort(Math.min(limit.deadline, Date.now() + ms), limit.signal);
   checkTime(limit);
 }
 
 /** Sleeps until `targetMs` (or aborts immediately on `signal`) without throwing `EndpointDeadlineError` on expiry. */
 async function sleepUntilOrAbort(targetMs: number, signal: AbortSignal): Promise<void> {
   signal.throwIfAborted();
-  const remaining = targetMs - Date.now();
-  if (remaining <= 0) {
+  if (targetMs - Date.now() <= 0) {
     return;
   }
   const waited = Promise.withResolvers<void>();
   const wake = (): void => waited.resolve();
-  const timer = setTimeout(wake, Math.min(remaining, MAX_SLEEP_SLICE_MS));
+  const cancelTimer = armDeadlineTimer(targetMs, wake);
   signal.addEventListener("abort", wake);
   try {
     await waited.promise;
   } finally {
-    clearTimeout(timer);
+    cancelTimer();
     signal.removeEventListener("abort", wake);
   }
   signal.throwIfAborted();
 }
 
-export { changed, checkTime, type Limit, pause, sleepUntilOrAbort };
+export { armDeadlineTimer, changed, checkTime, type Limit, MAX_DELAY, pause, sleepUntilOrAbort };

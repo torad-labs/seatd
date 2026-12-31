@@ -1,5 +1,10 @@
 import { expect, test } from "bun:test";
 import { CompilerError, compile } from "./_compiler.ts";
+import {
+  effectiveSandboxNetwork,
+  isDirectIsolateEndpoint,
+  isPipeSandboxedEndpoint,
+} from "./capabilities.types.ts";
 import { type AgentOperations, cap, on, program } from "./program.types.ts";
 import type { CheckObjective, Endpoint } from "./program-data.types.ts";
 
@@ -89,14 +94,18 @@ test("cap.agent configures providers, isolate sandbox roots and deniedPaths, and
       profile: "agent-sandbox",
       deniedPaths: ["/work/project/confirm", "/work/project/secrets"],
       readOnlyPaths: ["/opt/tools", "/usr/share/data", "/work/project"],
+      network: "inherit",
     });
+    expect(effectiveSandboxNetwork(declaration.endpoint)).toBe("inherit");
+    expect(isPipeSandboxedEndpoint(declaration.endpoint)).toBe(true);
+    expect(isDirectIsolateEndpoint(declaration.endpoint)).toBe(false);
   }
   expect(() =>
     compile("agent", "bad-sandbox", {
       provider: "claude",
       cwd: "/work",
       sandbox: { readOnlyRoots: ["relative/path"] },
-      actions: { audit: { input: {}, outcomes: { ok: {}, failed: {} } } },
+      actions: { audit: { prompt: "Inspect", input: {}, outcomes: { ok: {}, failed: {} } } },
     }),
   ).toThrow("readOnlyPaths");
   expect(() =>
@@ -104,7 +113,7 @@ test("cap.agent configures providers, isolate sandbox roots and deniedPaths, and
       provider: "codex",
       cwd: "/work",
       sandbox: { deniedPaths: ["relative/denied"] },
-      actions: { audit: { input: {}, outcomes: { ok: {}, failed: {} } } },
+      actions: { audit: { prompt: "Inspect", input: {}, outcomes: { ok: {}, failed: {} } } },
     }),
   ).toThrow("deniedPaths");
 });
@@ -235,4 +244,47 @@ test("cap.agent lowers custom domain actions to prompts with derived expectedSch
       compile("caps", forgedControlObjective(capEntry.endpoint, forbidden), [`reviewer.${forbidden}`]),
     ).toThrow(CompilerError);
   }
+});
+
+test("offline agents keep their translator and only networked tools bypass the offline broker", () => {
+  const offlineAgent = compile("agent", "offline-agent", {
+    provider: "claude",
+    cwd: "/work/project",
+    sandbox: { deniedPaths: ["/work/project/confirm"], network: "none" },
+    actions: { audit: { prompt: "Inspect", input: {}, outcomes: { ok: {}, failed: {} } } },
+  });
+  expect(offlineAgent.kind === "pipe-agent" && offlineAgent.endpoint.confinement).toEqual({
+    provider: "isolate",
+    profile: "agent-sandbox",
+    deniedPaths: ["/work/project/confirm"],
+    network: "none",
+  });
+  if (offlineAgent.kind !== "pipe-agent") {
+    throw new Error("Missing pipe endpoint");
+  }
+  expect(effectiveSandboxNetwork(offlineAgent.endpoint)).toBe("none");
+  expect(isPipeSandboxedEndpoint(offlineAgent.endpoint)).toBe(true);
+  const isolatedTool = compile("binding", "strict-tool", {
+    cmd: ["/bin/tool"],
+    cwd: "/work/project",
+    io: "jsonl",
+    sandbox: { profile: "k3-strict", deniedPaths: ["/work/project/confirm"] },
+    actions: { check: { input: {}, outcomes: { ok: {}, failed: {} } } },
+  });
+  const networkedTool = compile("binding", "http-tool", {
+    cmd: ["/bin/tool"],
+    cwd: "/work/project",
+    io: "jsonl",
+    sandbox: { deniedPaths: ["/work/project/confirm"], network: "inherit" },
+    actions: { check: { input: {}, outcomes: { ok: {}, failed: {} } } },
+  });
+  if (isolatedTool.kind !== "pipe-tool" || networkedTool.kind !== "pipe-tool") {
+    throw new Error("Missing pipe endpoint");
+  }
+  expect(effectiveSandboxNetwork(isolatedTool.endpoint)).toBe("none");
+  expect(isDirectIsolateEndpoint(isolatedTool.endpoint)).toBe(true);
+  expect(isPipeSandboxedEndpoint(isolatedTool.endpoint)).toBe(false);
+  expect(effectiveSandboxNetwork(networkedTool.endpoint)).toBe("inherit");
+  expect(isPipeSandboxedEndpoint(networkedTool.endpoint)).toBe(true);
+  expect(isDirectIsolateEndpoint(networkedTool.endpoint)).toBe(false);
 });
