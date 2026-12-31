@@ -7,7 +7,7 @@ import type {
   StreamCapability,
 } from "./capability-data.types.ts";
 import type { Shape } from "./field-schema.policy.ts";
-import { endpointOutcomes } from "./native-outcomes.policy.ts";
+import { endpointOutcomes, endpointTimeouts, withServiceTimeouts } from "./native-outcomes.policy.ts";
 import type {
   Action,
   Actions,
@@ -78,6 +78,7 @@ const defaultCleanupMs = 5000;
 function buildEndpoint(id: string, config: Launch, operations: Operations): Endpoint {
   const transport = resolveLaunchTransport(id, config);
   const outcomes = endpointOutcomes(operations, transport.isNativeStdio);
+  const timeouts = endpointTimeouts(operations);
   const confinement = buildSandboxConfinement(config.sandbox);
   return {
     template: {
@@ -94,6 +95,7 @@ function buildEndpoint(id: string, config: Launch, operations: Operations): Endp
     ...stdioFor(operations, transport.isNativeStdio),
     cleanupMs: config.cleanupMs ?? defaultCleanupMs,
     ...(Object.keys(outcomes).length > 0 && { outcomes }),
+    ...(Object.keys(timeouts).length > 0 && { timeouts }),
     ...(confinement !== undefined && { confinement }),
     ...(config.signals !== undefined && { signals: bindingRules(id, config.signals, operations) }),
   };
@@ -151,7 +153,7 @@ function serviceProvider(id: string, config: SharedOptions<Operations>): Endpoin
   const { actions } = config;
   let provider = config.endpoint;
   if (provider || config.cmd === undefined) {
-    provider = withServiceStdio(provider, actions);
+    provider = withServiceTimeouts(withServiceStdio(provider, actions), actions);
   }
   if (config.signals !== undefined && provider) {
     if (provider.signals !== undefined) {
@@ -178,6 +180,7 @@ function service(
     return { id, kind: "service", ...config };
   }
   const { actions } = config;
+  const lease = config.lease ?? "request";
   const provider = serviceProvider(id, config);
   function bind(name: string, options: ClientOptions<string>): Binding {
     const operations: Record<string, Operation> = {};
@@ -198,6 +201,7 @@ function service(
         id: name,
         serviceId: id,
         mode: "shared-service",
+        lease,
         revision: config.revision,
         capacity: config.capacity,
         queue: config.queue,

@@ -155,19 +155,21 @@ test("environment destinations cannot override seat authority, containment, load
   }
 });
 
-test("missing, inherited or non-string inputs and invalid OS strings never turn into launch words", async () => {
+const SAMPLE_COUNT = 12;
+
+test("missing, inherited, non-scalar or non-finite inputs and invalid OS strings never turn into launch words", async () => {
   const result = await invokeMapping({ argv: ["field"] }, { field: "broken\0word" });
   expect(result.code).not.toBe(0);
   expect(result.stdout).toBe("");
   expect(result.stderr).toContain("NUL");
   const fieldName = "FIELD";
-  const numericInput = 12;
-  for (const value of [null, numericInput, false, {}, "broken\0word"]) {
+  for (const value of [null, Number.NaN, Number.POSITIVE_INFINITY, {}, "broken\0word"]) {
     expect(() => programInput({ argv: ["field"] }, { field: value }, [])).toThrow();
     expect(() => programInput({ env: { [fieldName]: "field" } }, { field: value }, [])).toThrow();
   }
+  expect(() => programInput({ stdin: { field: "count" } }, { count: SAMPLE_COUNT }, [])).toThrow("string");
   expect(() => programInput({ stdin: { field: "missing" } }, {}, [])).toThrow("string");
-  expect(() => programInput({ argv: ["toString"] }, {}, [])).toThrow("string");
+  expect(() => programInput({ argv: ["toString"] }, {}, [])).toThrow();
 });
 
 test("oversize stdout keeps a complete UTF-8 prefix and hashes every byte, without parsing clipped JSON", async () => {

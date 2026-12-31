@@ -5,6 +5,7 @@ import { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
 import {
   BACKOFF_MS,
   buildClusterCappedRetryPlan,
+  buildConditionalRetryPlan,
   buildReplyRetryPlan,
   buildShortDeadlineRetryPlan,
   RUN_TIMEOUT_MS,
@@ -163,4 +164,65 @@ test("retry backoff past the run deadline sleeps only until cut.deadline and com
   const expired = step(db, runId, { input: { kind: "reduce" }, at: clock });
   expect(expired.disposition).toBe("expired");
   expect(await replayProgram(journal.history(runId))).toEqual(expired);
+});
+
+test("conditional retry.when retries only matching outcome fields and delivers non-matching failures directly", async () => {
+  using root = replayDirectory();
+  using db = new WorkflowStore(`${root.path}/conditional-retry.sqlite`);
+  const runId = "conditional-retry-run";
+  const admission = launch({ plan: buildConditionalRetryPlan(), run: runId, input: "s1" }, "host");
+  const journal = new ReactionStore(db);
+  journal.admit(admission, STARTED_AT);
+
+  const first = step(db, runId, { input: { kind: "reduce" }, at: STARTED_AT });
+  if (first.request === undefined) {
+    throw new Error("Expected initial request");
+  }
+  step(db, runId, { input: { kind: "dispatch", binding: admission.binding }, at: STARTED_AT });
+
+  const retryAt = STARTED_AT + RECEIPT_STEP_MS;
+  const retried = step(db, runId, {
+    input: {
+      kind: "receipt",
+      receipt: {
+        request: first.request,
+        application: "attempt-0",
+        outcome: "failed",
+        fields: { disposition: "retry" },
+      },
+    },
+    at: retryAt,
+  });
+  expect(retried.phase).toBe("committed");
+  expect(retried.retry?.attempt).toBe(1);
+
+  const secondSendAt = retried.retry?.notBefore ?? retryAt + BACKOFF_MS;
+  const secondSent = step(db, runId, {
+    input: { kind: "dispatch", binding: admission.binding },
+    at: secondSendAt,
+  });
+  if (secondSent.request === undefined) {
+    throw new Error("Expected retried request");
+  }
+
+  const fatalAt = secondSendAt + RECEIPT_STEP_MS;
+  const answered = step(db, runId, {
+    input: {
+      kind: "receipt",
+      receipt: {
+        request: secondSent.request,
+        application: "attempt-1",
+        outcome: "failed",
+        fields: { disposition: "fatal" },
+      },
+    },
+    at: fatalAt,
+  });
+  expect(answered.phase).toBe("answered");
+  expect(answered.retry).toBeUndefined();
+
+  const settled = step(db, runId, { input: { kind: "reduce" }, at: fatalAt });
+  expect(settled.phase).toBe("closed");
+  expect(settled.disposition).toBe("failure");
+  expect(await replayProgram(journal.history(runId))).toEqual(settled);
 });

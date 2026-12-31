@@ -1,22 +1,20 @@
 import type { EndpointCapability, ServiceCapability } from "@seatd/program/capabilities";
 import type { Broker } from "../adapters/sqlite/broker.sqlite.ts";
 import type { Endpoints } from "../adapters/sqlite/endpoints.sqlite.ts";
-import { deterministicUuidV4 } from "./cluster-order.policy.ts";
-import { endpointChecker, openEndpoint, type Spec } from "./endpoint.adapter.ts";
+import { capBinding, deterministicUuidV4 } from "./cluster-order.policy.ts";
+import { openEndpoint, type Spec } from "./endpoint.adapter.ts";
 import {
   acquireExclusiveLease,
   LEASE_RENEW_INTERVAL_MS,
   verifyAndRenewLease,
 } from "./lease-fence.adapter.ts";
 import type { CapabilityLive, LeaseFenceRecord, Lifetime } from "./lifetime.types.ts";
-import type { Binding, Receipt, Request } from "./reactions.policy.ts";
-import type { Checker } from "./reactions.service.ts";
+import type { Binding } from "./reactions.policy.ts";
 import { clientKey, provider, serviceEndpointDigest } from "./service-client-key.policy.ts";
 import type { ServicePool } from "./service-pool.service.ts";
 import { availableProvider } from "./service-pool-provider.adapter.ts";
 import type { SubprogramRuntime } from "./subprogram.types.ts";
 import { openTerminalEndpoint, retireTerminalEndpoint } from "./terminal-endpoint.adapter.ts";
-import { digest } from "./values.policy.ts";
 import { endpointWithWorkspace, resolveCapWorkspace } from "./workspace-target.service.ts";
 
 const MIN_LEASE_TTL_MS = 1000;
@@ -62,15 +60,48 @@ function serviceEndpointSpecFor(
   return { ...options, sessionRun: `service:${cap.id}`, endpoint: cap.endpoint };
 }
 
+function isPerRequestServiceLease(cap: ServiceCapability): boolean {
+  return cap.lease === "request";
+}
+
+function unleasedServiceLive(
+  row: Lifetime,
+  client: ServiceCapability,
+  options: { readonly cap: ServiceCapability; readonly resume?: string },
+): { readonly live: Extract<CapabilityLive, { kind: "service" }> } {
+  const { cap, resume } = options;
+  const prior = row.capLives?.[client.id];
+  let priorTicket: string | undefined;
+  let priorBinding: Binding | undefined;
+  if (prior?.kind === "service") {
+    priorTicket = prior.ticketId;
+    priorBinding = prior.binding;
+  }
+  const ticketId = priorTicket ?? resume ?? crypto.randomUUID();
+  const binding = priorBinding ?? capBinding(row.run, cap.id, ticketId);
+  return {
+    live: {
+      kind: "service",
+      serviceId: cap.id,
+      revision: cap.revision,
+      ticketId,
+      binding,
+    },
+  };
+}
+
 async function openServiceCap(
   ctx: ClusterRuntimeContext,
   row: Lifetime,
   client: ServiceCapability,
-  { deadline, resume }: { deadline: number; resume?: string },
+  { deadline, resume, isRequestAcquire }: { deadline: number; resume?: string; isRequestAcquire?: boolean },
 ): Promise<{ readonly live: Extract<CapabilityLive, { kind: "service" }> }> {
   const cap = provider(client);
   if (cap.endpoint === undefined) {
     throw new Error(`Shared service ${cap.id} requires a bound endpoint`);
+  }
+  if (isPerRequestServiceLease(client) && isRequestAcquire !== true) {
+    return unleasedServiceLive(row, client, { cap, ...(resume !== undefined && { resume }) });
   }
   const expectedDigest = serviceEndpointDigest(cap);
   const gate = JSON.stringify([ctx.root, cap.id]);
@@ -123,94 +154,6 @@ function retireServiceCap(ctx: ClusterRuntimeContext, row: Lifetime, client: Ser
   const cap = provider(client);
   // The provider outlives even its last client. Its owner controls shutdown.
   ctx.servicePool.release(cap.id, clientKey(row, client), cap.capacity);
-}
-
-async function serviceCheckerFor(
-  ctx: ClusterRuntimeContext,
-  row: Lifetime,
-  client: ServiceCapability,
-  options: {
-    readonly capLive: Extract<CapabilityLive, { kind: "service" }>;
-    readonly deadline: number;
-  },
-): Promise<Checker> {
-  const cap = provider(client);
-  const { capLive, deadline } = options;
-  const saved = ctx.rows.readServiceEndpoint(cap.id);
-  const endpointLive = capLive.endpointLive ?? saved?.live;
-  if (endpointLive === undefined || saved === undefined || cap.endpoint === undefined) {
-    throw new Error(`Shared service ${cap.id} has no live bound endpoint`);
-  }
-  if (saved.live.binding.launch !== capLive.binding.launch) {
-    throw new Error("Shared service ticket belongs to a retired provider");
-  }
-  const inner = await endpointChecker(
-    ctx.root,
-    serviceEndpointSpecFor(cap, { run: row.run, key: saved.key, deadline, capId: client.id }),
-    endpointLive,
-    ctx.signal,
-  );
-  const current = (): Binding | undefined => {
-    if (
-      !ctx.signal.aborted &&
-      ctx.rows.readServiceEndpoint(cap.id)?.key === saved.key &&
-      ctx.servicePool.isTicketActive(cap.id, clientKey(row, client), capLive.ticketId)
-    ) {
-      return endpointLive.binding;
-    }
-    return undefined;
-  };
-  return ticketChecker(inner, current, client, capLive.ticketId);
-}
-
-function ticketChecker(
-  inner: Checker,
-  current: () => Binding | undefined,
-  client: ServiceCapability,
-  ticketId: string,
-): Checker {
-  const verifyTicket = (): Binding => {
-    const binding = current();
-    if (binding === undefined) {
-      throw new Error(`Shared service ticket ${ticketId} is no longer active`);
-    }
-    return binding;
-  };
-  const deliver = async (
-    request: Request,
-    dispatch: (routed: Request) => Promise<Receipt | undefined>,
-  ): Promise<Receipt | undefined> => {
-    const binding = verifyTicket();
-    const ticket = {
-      id: ticketId,
-      provider: client.serviceId ?? client.id,
-      revision: client.snapshot ?? client.revision,
-      client: client.namespace ?? client.id,
-    };
-    let routed: Request = { ...request, binding };
-    if (client.serviceId !== undefined) {
-      if (request.ticket && JSON.stringify(request.ticket) !== JSON.stringify(ticket)) {
-        throw new Error("Service ticket changed since admission");
-      }
-      routed = { ...routed, ticket, fingerprint: digest([request.fingerprint, JSON.stringify(ticket)]) };
-    }
-    const receipt = await dispatch(routed);
-    verifyTicket();
-    if (client.serviceId === undefined || !receipt) {
-      return receipt;
-    }
-    if (receipt.served !== ticket.revision) {
-      throw new Error("Service receipt does not prove the requested revision");
-    }
-    return { ...receipt, request };
-  };
-  return {
-    current,
-    send: (request: Request): Promise<Receipt | undefined> =>
-      deliver(request, (routed) => inner.send(routed)),
-    lookup: (request: Request, mode?: "recorded"): Promise<Receipt | undefined> =>
-      deliver(request, (routed) => inner.lookup(routed, mode)),
-  };
 }
 
 async function acquireLeaseIfExclusive(
@@ -287,10 +230,10 @@ async function openTerminalWithLease(
 export type { ClusterRuntimeContext };
 export {
   acquireLeaseIfExclusive,
+  isPerRequestServiceLease,
   openServiceCap,
   openTerminalWithLease,
   retireServiceCap,
-  serviceCheckerFor,
   serviceEndpointSpecFor,
   withServiceGate,
 };

@@ -2,7 +2,7 @@ import type { ServiceCapability } from "@seatd/program/capabilities";
 import type { Endpoints } from "../adapters/sqlite/endpoints.sqlite.ts";
 import { serviceEndpointSpecFor, withServiceGate } from "./cluster-service.service.ts";
 import { retireEndpoint } from "./endpoint.adapter.ts";
-import { provider } from "./service-client-key.policy.ts";
+import { provider, serviceEndpointDigest } from "./service-client-key.policy.ts";
 
 async function retireIdleServiceProvider(
   ctx: { readonly root: string; readonly rows: Endpoints; readonly signal: AbortSignal },
@@ -19,20 +19,26 @@ async function retireIdleServiceProvider(
     if (ctx.rows.listServiceTickets(cap.id).length > 0) {
       return;
     }
+    const saved = ctx.rows.readServiceEndpoint(cap.id);
+    if (saved === undefined) {
+      return;
+    }
     const closingRuns = options?.closingRuns;
     const isReferencedByOpenRun = ctx.rows.pending().some((row) => {
       if (row.cancelled === true || closingRuns?.has(row.run) === true) {
         return false;
       }
-      return (row.plan.caps ?? []).some(
-        (candidate) => candidate.kind === "service" && (candidate.serviceId ?? candidate.id) === cap.id,
-      );
+      return (row.plan.caps ?? []).some((candidate) => {
+        if (candidate.kind !== "service" || (candidate.serviceId ?? candidate.id) !== cap.id) {
+          return false;
+        }
+        if (saved.endpointDigest !== undefined && candidate.endpoint !== undefined) {
+          return serviceEndpointDigest(provider(candidate)) === saved.endpointDigest;
+        }
+        return true;
+      });
     });
     if (isReferencedByOpenRun) {
-      return;
-    }
-    const saved = ctx.rows.readServiceEndpoint(cap.id);
-    if (saved === undefined) {
       return;
     }
     await retireEndpoint(

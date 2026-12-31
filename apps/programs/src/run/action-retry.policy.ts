@@ -1,3 +1,4 @@
+import { evalExpr } from "@seatd/program/expr-eval";
 import { type ActionRetrySpec, clustersForAction, type Fields } from "@seatd/program/reactions";
 import { validateFindings } from "./assessment.policy.ts";
 import { verifyOutcome } from "./contract-evidence.policy.ts";
@@ -63,6 +64,26 @@ function hasClusterBudgetForRetry(admission: Admission, before: Cut, notBefore: 
   return true;
 }
 
+function matchesRetryPredicate(
+  admission: Admission,
+  before: Cut,
+  options: { readonly declaredAction: string; readonly retry: ActionRetrySpec; readonly receipt: Receipt },
+): boolean {
+  const { declaredAction, retry, receipt } = options;
+  if (!retryOutcomesFor(admission, declaredAction, retry).includes(receipt.outcome)) {
+    return false;
+  }
+  if (retry.when === undefined) {
+    return true;
+  }
+  return (
+    evalExpr(retry.when, {
+      state: before.values ?? {},
+      event: receipt.fields ?? {},
+    }) === true
+  );
+}
+
 function nextRetryAttempt(
   admission: Admission,
   before: Cut,
@@ -86,8 +107,7 @@ function nextRetryAttempt(
   if (before.remaining <= dutiesReserve) {
     return undefined;
   }
-  const retryable = retryOutcomesFor(admission, declaredAction, retry);
-  if (!retryable.includes(options.receipt.outcome)) {
+  if (!matchesRetryPredicate(admission, before, { declaredAction, retry, receipt: options.receipt })) {
     return undefined;
   }
   const delayMs = computeRetryDelayMs(retry, currentAttempt);

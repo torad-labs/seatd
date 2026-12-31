@@ -23,25 +23,89 @@ interface ProgramInput {
   readonly stdin: string;
 }
 
-/** Keys come from a pinned launch. Action values never select the executable or a variable name. */
-function programInput(mapping: unknown, args: unknown, denylist: readonly string[]): ProgramInput {
-  if (!(isObject(args) && isObject(mapping))) {
-    throw new Error("Expected a stdio mapping and action arguments");
+type ProgramEnvPolicy =
+  | readonly string[]
+  | {
+      readonly denylist: readonly string[];
+      readonly hostEnv?: Readonly<Record<string, string | undefined>>;
+    };
+
+function textOf(input: Readonly<Record<string, unknown>>, key: unknown): string {
+  if (typeof key !== "string" || !Object.hasOwn(input, key) || typeof input[key] !== "string") {
+    throw new Error("Expected a string for each mapped program input");
   }
-  function textOf(input: Readonly<Record<string, unknown>>, key: unknown): string {
-    if (typeof key !== "string" || !Object.hasOwn(input, key) || typeof input[key] !== "string") {
-      throw new Error("Expected a string for each mapped program input");
-    }
-    return input[key];
+  return input[key];
+}
+
+function scalarWordOf(input: Readonly<Record<string, unknown>>, key: unknown): string {
+  if (typeof key !== "string" || !Object.hasOwn(input, key)) {
+    throw new Error("Expected a string, finite number or boolean for each mapped program input");
   }
-  function word(input: Readonly<Record<string, unknown>>, key: unknown): string {
-    const value = textOf(input, key);
+  const value = input[key];
+  if (typeof value === "string") {
     if (value.includes("\0")) {
       throw new Error("NUL is not valid in argv or environment values");
     }
     return value;
   }
-  const { argv = [], env = {}, stdin = "json" } = mapping;
+  if (typeof value === "number") {
+    if (!Number.isFinite(value)) {
+      throw new Error("Expected a finite number for mapped program input");
+    }
+    if (Object.is(value, -0)) {
+      return "0";
+    }
+    return String(value);
+  }
+  if (typeof value === "boolean") {
+    if (value) {
+      return "true";
+    }
+    return "false";
+  }
+  throw new Error("Expected a string, finite number or boolean for each mapped program input");
+}
+
+function passthroughEnvOf(
+  names: unknown,
+  denylist: readonly string[],
+  hostEnv: Readonly<Record<string, string | undefined>> | undefined,
+): Record<string, string> {
+  if (!Array.isArray(names)) {
+    throw new Error("Invalid stdio envPassthrough mapping");
+  }
+  const env: Record<string, string> = {};
+  for (const key of names) {
+    if (typeof key !== "string") {
+      throw new Error("Invalid stdio envPassthrough mapping");
+    }
+    checkProgramEnv(key, denylist);
+    if (hostEnv !== undefined && Object.hasOwn(hostEnv, key)) {
+      const inherited = hostEnv[key];
+      if (typeof inherited === "string") {
+        if (inherited.includes("\0")) {
+          throw new Error("NUL is not valid in argv or environment values");
+        }
+        env[key] = inherited;
+      }
+    }
+  }
+  return env;
+}
+
+/** Keys come from a pinned launch. Action values never select the executable or a variable name. */
+function programInput(mapping: unknown, args: unknown, policy: ProgramEnvPolicy): ProgramInput {
+  if (!(isObject(args) && isObject(mapping))) {
+    throw new Error("Expected a stdio mapping and action arguments");
+  }
+  let denylist: readonly string[];
+  let hostEnv: Readonly<Record<string, string | undefined>> | undefined;
+  if ("denylist" in policy) {
+    ({ denylist, hostEnv } = policy);
+  } else {
+    denylist = policy;
+  }
+  const { argv = [], env = {}, envPassthrough = [], stdin = "json" } = mapping;
   if (!(Array.isArray(argv) && isObject(env))) {
     throw new Error("Invalid stdio argv or environment mapping");
   }
@@ -53,16 +117,17 @@ function programInput(mapping: unknown, args: unknown, denylist: readonly string
   } else if (stdin !== "none") {
     throw new Error("Invalid stdin mapping");
   }
+  const resolvedEnv = passthroughEnvOf(envPassthrough, denylist, hostEnv);
+  for (const [key, source] of Object.entries(env)) {
+    checkProgramEnv(key, denylist);
+    resolvedEnv[key] = scalarWordOf(args, source);
+  }
   return {
     stdin: bytes,
-    argv: argv.map((key: unknown) => word(args, key)),
-    env: Object.fromEntries(
-      Object.entries(env).map(([key, source]) => {
-        checkProgramEnv(key, denylist);
-        return [key, word(args, source)];
-      }),
-    ),
+    argv: argv.map((key: unknown) => scalarWordOf(args, key)),
+    env: resolvedEnv,
   };
 }
 
+export type { ProgramEnvPolicy, ProgramInput };
 export { checkProgramEnv, programInput };
