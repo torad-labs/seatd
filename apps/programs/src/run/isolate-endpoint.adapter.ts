@@ -212,6 +212,10 @@ async function runIsolatedRequest(
       ...command,
       ...launchDir,
       deniedPaths: deniedPathsFor(root, endpoint),
+      ...(endpoint.confinement?.provider === "isolate" &&
+        endpoint.confinement.readOnlyPaths !== undefined && {
+          readOnlyPaths: endpoint.confinement.readOnlyPaths,
+        }),
       homeDir: hostHome,
       timeoutMs: Math.max(1, deadline - Date.now()),
     },

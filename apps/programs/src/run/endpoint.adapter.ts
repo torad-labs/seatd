@@ -9,11 +9,12 @@ import {
 } from "@seatd/protocol/managed-pipes";
 import { checkProgramEnv } from "@seatd/protocol/program-stdio";
 import { envDenylistOf } from "@seatd/protocol/seatd-environment";
+import { agentTurnPayloadOf } from "./agent-turn-payload.policy.ts";
 import { launchTemplate } from "./confined.adapter.ts";
 import { active, archiveAssignment, verifyAssignment } from "./endpoint-assignment.adapter.ts";
-import { turnClaim } from "./endpoint-catalog.policy.ts";
+import { turnClaim, wireAgentActionOf } from "./endpoint-catalog.policy.ts";
 import { declaredReceipt, managedTemplate } from "./endpoint-driver.policy.ts";
-import { agentTurnPayloadOf, bareActionName, payloadOf } from "./endpoint-evidence.policy.ts";
+import { payloadOf } from "./endpoint-evidence.policy.ts";
 import { endpointAction, identities, owned, ready, type Spec } from "./endpoint-identity.policy.ts";
 import { catalog, Recording, reconcile } from "./endpoint-recording.adapter.ts";
 import { confirmRetired } from "./endpoint-settled.adapter.ts";
@@ -153,7 +154,7 @@ async function send(
   const envelope = payloadOf(evidence.request);
   let actionPayload: JsonObject = envelope;
   if (evidence.isAgentTurn) {
-    actionPayload = agentTurnPayloadOf(evidence.request);
+    actionPayload = agentTurnPayloadOf(evidence.request, evidence.endpoint);
   }
   const { receipt } = await command(
     root,
@@ -209,7 +210,7 @@ async function endpointChecker(root: string, spec: Spec, live: Live, signal: Abo
 
   return {
     beforeClaim(request: Request): Promise<Claim | undefined> {
-      if (bareActionName(request.action) === "prompt") {
+      if (wireAgentActionOf(spec.endpoint, endpointAction(spec, request.action)) === "prompt") {
         return Promise.resolve({ turn: turnClaim(first.frame, request) });
       }
       return Promise.resolve(undefined);
@@ -232,7 +233,8 @@ async function endpointChecker(root: string, spec: Spec, live: Live, signal: Abo
           limit,
         );
         if (prior.receipt === null) {
-          await send(root, journal, { actionKind: endpointAction(spec, request.action), limit });
+          const actionKind = wireAgentActionOf(spec.endpoint, endpointAction(spec, request.action));
+          await send(root, journal, { actionKind, limit });
         }
       }
       return await result(journal);

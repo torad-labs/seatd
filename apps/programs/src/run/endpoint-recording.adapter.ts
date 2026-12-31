@@ -11,6 +11,7 @@ import type { Receipt, Request } from "./reactions.policy.ts";
 interface First {
   readonly frame: ReturnType<typeof catalogOf>;
   readonly offset: number;
+  readonly endpoint?: Endpoint;
 }
 
 async function catalog(endpoint: Endpoint, launch: ManagedLaunch): Promise<First> {
@@ -18,7 +19,7 @@ async function catalog(endpoint: Endpoint, launch: ManagedLaunch): Promise<First
   if (first?.frame.seq !== 1 || first.frame.source !== launch.source) {
     throw new Error("Missing endpoint catalog for this source");
   }
-  return { frame: catalogOf(endpoint, first.frame), offset: first.offset };
+  return { frame: catalogOf(endpoint, first.frame), offset: first.offset, endpoint };
 }
 
 class Recording {
@@ -32,7 +33,14 @@ class Recording {
     this.closed = false;
     this.launch = launch;
     this.offset = first.offset;
-    this.evidence = new Evidence(request, launch.seat, first.frame);
+    if (first.endpoint === undefined) {
+      this.evidence = new Evidence(request, launch.seat, first.frame);
+    } else {
+      this.evidence = new Evidence(request, launch.seat, {
+        catalog: first.frame,
+        endpoint: first.endpoint,
+      });
+    }
   }
 
   observe(frame: PipeStreamV2Frame): void {

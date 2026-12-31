@@ -1,19 +1,33 @@
+import { type AgentOperations, type AgentOptions, buildAgentDeclaration } from "./agent-binding.policy.ts";
+import { buildSandboxConfinement } from "./agent-prompts.policy.ts";
 import type {
-  BindingRule,
   Endpoint,
   EndpointCapability,
-  RealmPolicy,
   ServiceCapability,
-  StdioMapping,
   StreamCapability,
 } from "./capability-data.types.ts";
 import type { Shape } from "./field-schema.policy.ts";
-import type { NativeOperation } from "./native-outcomes.policy.ts";
 import { endpointOutcomes } from "./native-outcomes.policy.ts";
-import type { ActionRetrySpec } from "./program-data.types.ts";
-import type { RequestIntent, RequestOptions } from "./program-intents.types.ts";
+import type {
+  Action,
+  Actions,
+  AgentBinding,
+  Binding,
+  Connected,
+  EventRef,
+  Launch,
+  Operation,
+  Operations,
+  Port,
+} from "./shape-payload.types.ts";
 import { bindingRules } from "./signal-profile.policy.ts";
-import { defaultCatalogFor, stdioFor, withServiceStdio } from "./stdio.policy.ts";
+import {
+  defaultCatalogFor,
+  resolvedLaunchIo,
+  resolveLaunchTransport,
+  stdioFor,
+  withServiceStdio,
+} from "./stdio.policy.ts";
 import {
   buildSubprogramDeclaration,
   SUBPROGRAM_OPERATIONS,
@@ -23,18 +37,10 @@ import {
   selectSubprogramOperations,
 } from "./subprogram-binding.policy.ts";
 
-interface Port<T = unknown> {
-  readonly name: string;
-  readonly schema: Shape;
-  readonly payload?: T;
-  readonly owner?: string;
-}
-
 function port<T = unknown>(name: string, schema: Shape = {}): Port<T> {
   return { name, schema };
 }
 
-type EventRef = string | Port;
 function eventName(ref: EventRef): string {
   if (typeof ref === "string") {
     return ref;
@@ -42,51 +48,6 @@ function eventName(ref: EventRef): string {
   return ref.name;
 }
 
-interface Operation extends NativeOperation {
-  readonly stdio?: StdioMapping;
-  readonly input: Shape;
-  readonly retry?: ActionRetrySpec;
-}
-type Operations = Readonly<Record<string, Operation>>;
-type Input<S extends Shape> = {
-  [K in keyof S]: S[K] extends "string"
-    ? string
-    : S[K] extends "number"
-      ? number
-      : S[K] extends "boolean"
-        ? boolean
-        : unknown;
-};
-interface Action<T = never, Owner extends string | undefined = string> {
-  (input: T, options?: RequestOptions): RequestIntent;
-  readonly key: string;
-  readonly owner: Owner;
-  readonly input: Shape;
-}
-type Actions<A extends Operations> = {
-  [K in keyof A]: Action<string extends keyof A ? never : Input<A[K]["input"]>>;
-};
-interface Launch {
-  readonly cmd?: string | readonly string[];
-  readonly cwd?: string;
-  readonly io?: "stdio" | "jsonl" | "pty" | "agent";
-  readonly workspace?: "isolated" | "shared";
-  readonly mode?: "exclusive" | "partitioned";
-  readonly sandbox?: { readonly profile: string; readonly deniedPaths?: readonly string[] };
-  readonly adapter?: string;
-  readonly cleanupMs?: number;
-  readonly catalog?: Endpoint["catalog"];
-  readonly dependsOn?: readonly string[];
-  readonly signals?: readonly BindingRule[];
-  readonly realmPolicy?: RealmPolicy;
-}
-interface Binding<A extends Operations = Operations> {
-  readonly id: string;
-  readonly actions: Actions<A>;
-  readonly ports?: Readonly<Record<string, Port>>;
-  readonly declaration: EndpointCapability | ServiceCapability;
-  readonly operations: A;
-}
 function handles<A extends Operations>(id: string, operations: A): Actions<A>;
 function handles(id: string, operations: Operations): Record<string, Action> {
   const actions: Record<string, Action> = {};
@@ -113,40 +74,31 @@ function portsFor(id: string, operations: Operations): Record<string, Port> {
 }
 
 const defaultCleanupMs = 5000;
+
 function buildEndpoint(id: string, config: Launch, operations: Operations): Endpoint {
-  const { cmd } = config;
-  if (cmd === undefined || cmd === "") {
-    throw new Error(`${id}: missing cmd`);
-  }
-  const io = config.io ?? "stdio";
-  const adapter =
-    config.adapter ?? { stdio: "stdio", jsonl: "jsonl", agent: "pipe-agent:acp", pty: "terminal" }[io];
-  const isNativeStdio = io === "stdio" && config.adapter === undefined;
-  const outcomes = endpointOutcomes(operations, isNativeStdio);
-  let argv = cmd;
-  if (typeof argv === "string") {
-    argv = [argv];
-  }
+  const transport = resolveLaunchTransport(id, config);
+  const outcomes = endpointOutcomes(operations, transport.isNativeStdio);
+  const confinement = buildSandboxConfinement(config.sandbox);
   return {
     template: {
       id,
-      argv,
+      argv: transport.argv,
       cwd: config.cwd ?? process.cwd(),
       workspace: config.workspace ?? "isolated",
-      adapter,
-      ...(config.adapter === undefined && { io }),
+      adapter: transport.adapter,
+      ...(transport.hasTemplateIo && { io: transport.io }),
       ...(config.realmPolicy && { realmPolicy: config.realmPolicy }),
     },
-    catalog: config.catalog ?? defaultCatalogFor(config.io, config.adapter, adapter),
+    catalog: config.catalog ?? defaultCatalogFor(transport.io, config.adapter, transport.adapter),
     actions: Object.keys(operations),
-    ...stdioFor(operations, isNativeStdio),
+    ...stdioFor(operations, transport.isNativeStdio),
     cleanupMs: config.cleanupMs ?? defaultCleanupMs,
     ...(Object.keys(outcomes).length > 0 && { outcomes }),
-    ...(config.sandbox && { confinement: { provider: "isolate", ...config.sandbox } }),
+    ...(confinement !== undefined && { confinement }),
     ...(config.signals !== undefined && { signals: bindingRules(id, config.signals, operations) }),
   };
 }
-type Connected<A extends Operations> = Binding<A> & { readonly ports: Readonly<Record<string, Port>> };
+
 function executable<const A extends Operations>(
   id: string,
   config: Launch & { readonly actions: A },
@@ -160,13 +112,14 @@ function executable<const A extends Operations>(
     operations: config.actions,
     declaration: {
       id,
-      kind: kind[config.io ?? "stdio"],
+      kind: kind[resolvedLaunchIo(config)],
       endpoint: provider,
       mode: config.mode ?? "exclusive",
       ...(config.dependsOn && { dependsOn: config.dependsOn }),
     },
   };
 }
+
 function endpoint(id: string, config: Omit<EndpointCapability, "id">): EndpointCapability;
 function endpoint<const A extends Operations>(
   id: string,
@@ -181,6 +134,7 @@ function endpoint(
   }
   return executable(id, config);
 }
+
 interface ClientOptions<K> {
   readonly use: readonly K[];
   readonly namespace?: string;
@@ -192,6 +146,7 @@ interface Shared<A extends Operations> extends Binding<A> {
 type SharedOptions<A extends Operations> = Omit<ServiceCapability, "id" | "kind" | "mode" | "actions"> &
   Launch & { readonly access: "shared"; readonly actions: A };
 type ServiceOptions = Omit<ServiceCapability, "id" | "kind">;
+
 function serviceProvider(id: string, config: SharedOptions<Operations>): Endpoint | undefined {
   const { actions } = config;
   let provider = config.endpoint;
@@ -212,6 +167,7 @@ function serviceProvider(id: string, config: SharedOptions<Operations>): Endpoin
   }
   return provider;
 }
+
 function service(id: string, config: ServiceOptions): ServiceCapability;
 function service<const A extends Operations>(id: string, config: SharedOptions<A>): Shared<A>;
 function service(
@@ -255,6 +211,7 @@ function service(
   }
   return { ...bind(id, { use: Object.keys(config.actions) }), client: bind };
 }
+
 function stream(
   id: string,
   config: Omit<StreamCapability, "id" | "kind" | "mode" | "events"> & {
@@ -263,6 +220,7 @@ function stream(
 ): StreamCapability {
   return { id, kind: "daemon-stream", mode: "observe", ...config, events: config.events.map(eventName) };
 }
+
 function subprogram<const K extends SubprogramActionName = SubprogramActionName>(
   id: string,
   config?: SubprogramOptions<K>,
@@ -272,21 +230,52 @@ function subprogram(
   config?: SubprogramOptions,
 ): Binding & { readonly ports: Record<string, Port> } {
   const activeOps = selectSubprogramOperations(config?.actions);
+  const declaration = buildSubprogramDeclaration(id, config);
   return {
     id,
     ports: portsFor(id, SUBPROGRAM_OPERATIONS),
     actions: handles(id, activeOps),
     operations: activeOps,
-    declaration: buildSubprogramDeclaration(id, config),
+    declaration,
   };
 }
+
+function agent<const A extends AgentOperations>(id: string, config: AgentOptions<A>): AgentBinding<A>;
+function agent(id: string, config: AgentOptions): Binding & { readonly ports: Record<string, Port> } {
+  const { actions, schemas } = config;
+  const declaration = buildAgentDeclaration(id, config);
+  return {
+    id,
+    ports: portsFor(id, actions),
+    actions: handles(id, actions),
+    operations: actions,
+    declaration,
+    ...(schemas !== undefined && { schemas }),
+  };
+}
+
 const cap: {
   program: typeof executable;
+  agent: typeof agent;
   subprogram: typeof subprogram;
   endpoint: typeof endpoint;
   service: typeof service;
   stream: typeof stream;
-} = { program: executable, subprogram, endpoint, service, stream };
+} = { program: executable, agent, subprogram, endpoint, service, stream };
 
-export type { Action, Binding, EventRef, Input, Operations, Port };
+export type {
+  AgentOperation,
+  AgentOperations,
+  AgentOptions,
+  AgentProvider,
+} from "./agent-binding.policy.ts";
+export type { AgentSandbox } from "./agent-prompts.policy.ts";
+export type {
+  Action,
+  AgentBinding,
+  Binding,
+  EventRef,
+  Operations,
+  Port,
+} from "./shape-payload.types.ts";
 export { cap, eventName, port };

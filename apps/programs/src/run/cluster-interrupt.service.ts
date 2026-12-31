@@ -2,9 +2,9 @@ import type { ManagedLaunch } from "@seatd/protocol/managed-pipes";
 import { capLaunchKey, resolveCapabilityAction } from "./cluster-order.policy.ts";
 import { inspectEndpoint } from "./endpoint.adapter.ts";
 import { verifyAssignment } from "./endpoint-assignment.adapter.ts";
-import { turnClaim } from "./endpoint-catalog.policy.ts";
-import { bareActionName, payloadOf } from "./endpoint-evidence.policy.ts";
-import type { Spec } from "./endpoint-identity.policy.ts";
+import { turnClaim, wireAgentActionOf } from "./endpoint-catalog.policy.ts";
+import { payloadOf } from "./endpoint-evidence.policy.ts";
+import { endpointAction, type Spec } from "./endpoint-identity.policy.ts";
 import { catalog, Recording } from "./endpoint-recording.adapter.ts";
 import { changed, type Limit } from "./endpoint-wait.adapter.ts";
 import type { Lifetime, Live } from "./lifetime.types.ts";
@@ -53,7 +53,8 @@ async function interruptInvocation(
   const { spec, live } = invocation;
   const { io, adapter } = spec.endpoint.template;
   const isStdio = io === "stdio" && adapter === "stdio";
-  if (spec.endpoint.confinement || (!isStdio && bareActionName(request.action) !== "prompt")) {
+  const isPrompt = wireAgentActionOf(spec.endpoint, endpointAction(spec, request.action)) === "prompt";
+  if (spec.endpoint.confinement || !(isStdio || isPrompt)) {
     return;
   }
   const launch = await inspectEndpoint(root, spec, live, limit);

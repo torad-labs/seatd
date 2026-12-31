@@ -1,3 +1,4 @@
+import { capsFor } from "./capabilities.policy.ts";
 import { endpointFor, pin } from "./endpoint.policy.ts";
 import type { EvalScope, Expr, Fields, StateValue } from "./expr.policy.ts";
 import { evalExpr } from "./expr-eval.policy.ts";
@@ -27,8 +28,18 @@ function binding(...args: Parameters<typeof cap.program>): ReturnType<typeof cap
   return cap.program(...args).declaration;
 }
 
+function agentBinding(...args: Parameters<typeof cap.agent>): ReturnType<typeof cap.agent>["declaration"] {
+  return cap.agent(...args).declaration;
+}
+
+function capabilities(objective: CheckObjective, actions: readonly string[]): ReturnType<typeof capsFor> {
+  return capsFor(objective, new Set(actions));
+}
+
 interface Stages {
   binding: typeof binding;
+  agent: typeof agentBinding;
+  caps: typeof capabilities;
   program: typeof compileProgram;
   objective: typeof deriveObjective;
   child: typeof compileOpenTopologySource;
@@ -51,6 +62,10 @@ function run(request: Request): unknown {
   switch (request.stage) {
     case "binding":
       return binding(...request.args);
+    case "agent":
+      return agentBinding(...request.args);
+    case "caps":
+      return capabilities(...request.args);
     case "program":
       return compileProgram(...request.args);
     case "objective":

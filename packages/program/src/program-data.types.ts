@@ -209,6 +209,7 @@ interface ProgramPlan extends ProgramData {
 const MAX_REQUESTS = 256;
 
 export type {
+  AgentPromptMapping,
   BindingMode,
   Capability,
   CapabilityKind,
@@ -233,7 +234,6 @@ export type {
 } from "./capability-data.types.ts";
 export type { Expr, Fields, Scalar, StateValue } from "./expr.policy.ts";
 export type { FieldSchema, SchemaNode, SchemaRegistry, Shape } from "./field-schema.policy.ts";
-export type { Handles } from "./program-builders.ts";
 export type {
   AttachIntent,
   AwakeableIntent,
@@ -247,6 +247,7 @@ export type {
   EmitOptions,
   Exit,
   GuardedBranch,
+  Handles,
   MatchIntent,
   MenuChoice,
   MenuChoiceOptions,

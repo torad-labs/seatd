@@ -2,7 +2,7 @@ import { type Action, type Binding, type EventRef, eventName, type Port } from "
 import type { Capability, ClusterSpec, MonitorStateSpec, SpecMonitor } from "./capabilities.types.ts";
 import { agreement, declarations, dictionary, union } from "./declarations.policy.ts";
 import type { Expr, Fields } from "./expr.policy.ts";
-import { compareKey, type Shape } from "./field-schema.policy.ts";
+import { compareKey, type SchemaRegistry, type Shape } from "./field-schema.policy.ts";
 import type { ActionRetrySpec, Effect, Source } from "./program-data.types.ts";
 import type { Controller, ControllerIntent, Exit, Reducer } from "./program-intents.types.ts";
 
@@ -232,7 +232,6 @@ function collectRules({
       addControl(rule, result);
     }
   }
-
   return result;
 }
 function clusterSpecs(member: ClusterSpec | Unit): readonly ClusterSpec[] {
@@ -248,13 +247,21 @@ function assemble(def: Definition): Source {
     .filter((member): member is Unit => "spec" in member)
     .toSorted((a, b) => compareKey(a.spec.name, b.spec.name));
   const effects: Record<string, Effect> = {};
+  let bindingSchemas: SchemaRegistry = {};
   const owned = caps.map((member) => {
     const local: Record<string, Effect> = {};
     const cap = declareCapability(member, local);
     Object.assign(effects, dictionary("effect", [effects, local]));
+    if ("declaration" in member && member.schemas !== undefined) {
+      bindingSchemas = dictionary("schema", [bindingSchemas, member.schemas]);
+    }
     return cap;
   });
-  const metadata = declarations([base, { effects }, ...units]);
+  const metadata = declarations([
+    base,
+    { effects, ...(Object.keys(bindingSchemas).length > 0 && { schemas: bindingSchemas }) },
+    ...units,
+  ]);
   const allCaps = union(
     "capability",
     [...owned, ...units.flatMap((unit) => unit.caps ?? [])],

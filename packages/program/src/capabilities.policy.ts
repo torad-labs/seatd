@@ -1,4 +1,5 @@
 import { isBindingMode } from "@seatd/protocol/verb-spec";
+import { AGENT_TURN_NATIVE_ACTIONS, FORBIDDEN_AGENT_ACTIONS } from "./agent-prompts.policy.ts";
 import { actionsOf } from "./capability-actions.policy.ts";
 import { pin } from "./endpoint.policy.ts";
 import { compareKey } from "./field-schema.policy.ts";
@@ -50,7 +51,16 @@ function pinServiceCapability(
   };
 }
 
-const AGENT_TURN_ACTIONS = new Set<string>(["prompt", "steer", "cancelTurn"]);
+function isPermittedPipeAgentAction(endpoint: Endpoint, action: string): boolean {
+  if (AGENT_TURN_NATIVE_ACTIONS.has(action)) {
+    return true;
+  }
+  return (
+    !FORBIDDEN_AGENT_ACTIONS.has(action) &&
+    endpoint.prompts !== undefined &&
+    Object.hasOwn(endpoint.prompts, action)
+  );
+}
 
 function pinEndpointCapability(
   entry: Extract<Capability, { kind: "pipe-tool" | "pipe-agent" | "terminal" | "transform-wasm" }>,
@@ -66,8 +76,10 @@ function pinEndpointCapability(
   }
   if (entry.kind === "pipe-agent") {
     for (const action of endpoint.actions) {
-      if (!AGENT_TURN_ACTIONS.has(action)) {
-        throw new Error(`${entry.id}: pipe-agent only permits prompt, steer, or cancelTurn (${action})`);
+      if (!isPermittedPipeAgentAction(endpoint, action)) {
+        throw new Error(
+          `${entry.id}: pipe-agent only permits prompt, steer, cancelTurn, or prompt-lowered domain actions (${action})`,
+        );
       }
     }
   }

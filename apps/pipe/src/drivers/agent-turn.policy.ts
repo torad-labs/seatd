@@ -8,9 +8,13 @@ import type {
   AgentTurnPromptPayload,
   AgentTurnSteerPayload,
 } from "./agent-turn.types.ts";
+import {
+  extractFencedJsonCandidates,
+  matchesExpectedSchema,
+  tryParseJsonObject,
+} from "./agent-turn-schema.policy.ts";
 
 const AGENT_TURN_INTERFACE = "seatd/agent-turn@1" as const;
-const MAX_BOUNDED_TEXT = 4096;
 
 const STRING_FIELD = { type: "string" } as const;
 const OBJECT_FIELD = { type: "object" } as const;
@@ -175,10 +179,6 @@ function formatPromptText(prompt: AgentTurnPromptPayload): string {
   return parts.join("\n\n");
 }
 
-function boundText(text: string): string {
-  return text.slice(0, MAX_BOUNDED_TEXT);
-}
-
 function nonEmptyString(value: unknown): string | undefined {
   if (typeof value === "string" && value.length > 0) {
     return value;
@@ -196,6 +196,12 @@ function mapTurnOutcome(status: string, isCancelRequested: boolean): AgentTurnOu
   return "failed";
 }
 
+const MAX_BOUNDED_TEXT = 4096;
+
+function boundText(text: string): string {
+  return text.slice(0, MAX_BOUNDED_TEXT);
+}
+
 function parseStructuredResult(reply: string | null, expectedSchema?: Fields): Fields | undefined {
   if (reply === null) {
     return undefined;
@@ -204,19 +210,16 @@ function parseStructuredResult(reply: string | null, expectedSchema?: Fields): F
   if (trimmed.length === 0) {
     return undefined;
   }
-  if (expectedSchema !== undefined) {
-    try {
-      const parsed: unknown = JSON.parse(trimmed);
-      if (isObject(parsed)) {
-        return parsed;
-      }
-    } catch (error) {
-      if (!(error instanceof SyntaxError)) {
-        throw error;
-      }
+  if (expectedSchema === undefined) {
+    return { reply: boundText(reply) };
+  }
+  for (const candidate of [trimmed, ...extractFencedJsonCandidates(trimmed)]) {
+    const parsed = tryParseJsonObject(candidate);
+    if (parsed !== undefined && matchesExpectedSchema(parsed, expectedSchema)) {
+      return parsed;
     }
   }
-  return { reply: boundText(reply) };
+  return undefined;
 }
 
 export {

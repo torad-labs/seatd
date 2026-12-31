@@ -1,13 +1,18 @@
-import type { Fields } from "@seatd/program/reactions";
-import { isJsonObjectValue } from "@seatd/protocol/field-readers";
-import type { JsonObject, JsonValue } from "@seatd/protocol/json-value.types";
+import type { Endpoint, Fields } from "@seatd/program/reactions";
+import type { JsonObject } from "@seatd/protocol/json-value.types";
 import type { ActionReceipt } from "@seatd/protocol/pipe-actions.types";
 import { isObject } from "@seatd/protocol/pipe-interfaces-catalog";
 import type { PipeStreamV2Frame } from "@seatd/protocol/pipe-stream.types";
+import { agentTurnPayloadOf, isPromptActionFor } from "./agent-turn-payload.policy.ts";
 import { type Catalog, isAgentTurnCatalog, turnClaim } from "./endpoint-catalog.policy.ts";
 import { matchesReceipt } from "./proposal-issue.policy.ts";
 import type { Receipt, Request } from "./reactions.types.ts";
 import { digest, isSafeFieldKey, isStateFieldValue } from "./values.policy.ts";
+
+/** The verb of an action whose names hold no dot: a terminal's, an agent turn's or a subprogram's. */
+function bareActionName(action: string): string {
+  return action.slice(action.lastIndexOf(".") + 1);
+}
 
 interface AgentTurnObservation {
   readonly kind: "turn.started" | "turn.tool" | "turn.output" | "turn.completed";
@@ -107,50 +112,10 @@ function agentTurnReceiptOf(value: unknown, request: Request, started?: JsonObje
   };
 }
 
-/** The verb of an action whose names hold no dot: a terminal's, an agent turn's or a subprogram's. */
-function bareActionName(action: string): string {
-  return action.slice(action.lastIndexOf(".") + 1);
-}
-
 function payloadOf(request: Request): { id: string; request: JsonObject } {
   const id = digest([request.run, request.operation]);
   const { ticket, ...body } = request;
   return { id, request: { ...body, binding: { ...body.binding }, ...(ticket && { ticket: { ...ticket } }) } };
-}
-
-function stringOf(value: JsonValue | undefined): string | undefined {
-  if (typeof value === "string") {
-    return value;
-  }
-  return undefined;
-}
-
-function promptPayloadOf(
-  args: Record<string, JsonValue>,
-  subject: string | undefined,
-  fallback: string,
-): JsonObject {
-  const brief =
-    [stringOf(args.brief), subject].find((value) => value !== undefined && value.length > 0) ?? fallback;
-  return {
-    brief,
-    ...(isJsonObjectValue(args.context) && { context: args.context }),
-    ...(isJsonObjectValue(args.expectedSchema) && { expectedSchema: args.expectedSchema }),
-  };
-}
-
-function agentTurnPayloadOf(request: Request): JsonObject {
-  const bare = bareActionName(request.action);
-  const parsed: { subject?: string; arguments?: Record<string, JsonValue> } = JSON.parse(request.payload);
-  const args = parsed.arguments ?? {};
-  if (bare === "prompt") {
-    return promptPayloadOf(args, parsed.subject, request.action);
-  }
-  const turnActionId = stringOf(args.turnActionId) ?? digest([request.run, request.operation]);
-  if (bare === "steer") {
-    return { turnActionId, guidance: stringOf(args.guidance) ?? parsed.subject ?? "" };
-  }
-  return { turnActionId, ...(typeof args.reason === "string" && { reason: args.reason }) };
 }
 
 function isTurnFactKind(name: string): name is AgentTurnObservation["kind"] {
@@ -165,20 +130,36 @@ class Evidence {
   readonly sender: string;
   readonly id: string;
   readonly catalog: Catalog;
+  readonly endpoint: Endpoint | undefined;
   readonly isAgentTurn: boolean;
+  readonly isPromptAction: boolean;
   readonly turnFacts: AgentTurnObservation[] = [];
   admitted: boolean;
   applied: boolean;
   result?: Receipt;
 
-  constructor(request: Request, sender: string, catalog: Catalog) {
+  constructor(
+    request: Request,
+    sender: string,
+    target: Catalog | { readonly catalog: Catalog; readonly endpoint?: Endpoint },
+  ) {
+    let resolvedCatalog: Catalog;
+    let resolvedEndpoint: Endpoint | undefined;
+    if ("kind" in target) {
+      resolvedCatalog = target;
+    } else {
+      resolvedCatalog = target.catalog;
+      resolvedEndpoint = target.endpoint;
+    }
     this.request = request;
     this.admitted = false;
     this.applied = false;
     this.sender = sender;
     this.id = payloadOf(request).id;
-    this.catalog = catalog;
-    this.isAgentTurn = isAgentTurnCatalog(catalog);
+    this.catalog = resolvedCatalog;
+    this.endpoint = resolvedEndpoint;
+    this.isAgentTurn = isAgentTurnCatalog(resolvedCatalog);
+    this.isPromptAction = isPromptActionFor(request.action, resolvedEndpoint);
   }
 
   observe(frame: PipeStreamV2Frame): void {
@@ -221,12 +202,16 @@ class Evidence {
   private observeAction(frame: Extract<PipeStreamV2Frame, { kind: "action" }>): void {
     let expectedArgs: JsonObject = payloadOf(this.request);
     if (this.isAgentTurn) {
-      expectedArgs = agentTurnPayloadOf(this.request);
+      expectedArgs = agentTurnPayloadOf(this.request, this.endpoint);
     }
+    const matchesAction =
+      this.request.action === frame.action ||
+      this.request.action.endsWith(`.${frame.action}`) ||
+      (this.isPromptAction && frame.action === "prompt");
     if (
       this.admitted ||
       frame.sender !== this.sender ||
-      !(this.request.action === frame.action || this.request.action.endsWith(`.${frame.action}`)) ||
+      !matchesAction ||
       JSON.stringify(frame.args) !== JSON.stringify(expectedArgs)
     ) {
       throw new Error("Conflicting endpoint action");
@@ -248,7 +233,7 @@ class Evidence {
     if (this.isAgentTurn) {
       const started = this.turnFacts.find((entry) => entry.kind === "turn.started");
       resolved = agentTurnReceiptOf(receipt, this.request, started?.payload);
-      if (resolved?.fields?.turnOutcome === "cancelled" && bareActionName(this.request.action) === "prompt") {
+      if (resolved?.fields?.turnOutcome === "cancelled" && this.isPromptAction) {
         const turn = turnClaim(this.catalog, this.request);
         if (turn !== null) {
           const turnProof = digest([turn, resolved.application, resolved.fields.turnId]);
@@ -284,4 +269,4 @@ class Evidence {
 }
 
 export type { AgentTurnObservation };
-export { agentTurnPayloadOf, bareActionName, Evidence, payloadOf };
+export { bareActionName, Evidence, payloadOf };

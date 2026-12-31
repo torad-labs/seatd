@@ -23,6 +23,12 @@ interface StdioMapping {
   readonly env?: Readonly<Record<string, string>>;
 }
 
+interface AgentPromptMapping {
+  readonly brief?: string;
+  readonly briefField?: string;
+  readonly expectedSchema?: Fields;
+}
+
 type BindingMode = "observe" | "shared-service" | "partitioned" | "exclusive" | "admin";
 
 type CapabilityKind =
@@ -44,6 +50,7 @@ type ConfinementSpec =
       readonly profile: string;
       readonly hasBrokerFd?: boolean;
       readonly deniedPaths?: readonly string[];
+      readonly readOnlyPaths?: readonly string[];
     };
 
 interface RealmPolicy {
@@ -80,6 +87,7 @@ interface Endpoint {
       }
     >
   >;
+  readonly prompts?: Readonly<Record<string, AgentPromptMapping>>;
   readonly signals?: readonly BindingRule[];
   readonly stdio?: Readonly<Record<string, StdioMapping>>;
   readonly confinement?: ConfinementSpec;
@@ -185,6 +193,7 @@ interface KeyedScopeSpec {
 type ScopeSpec = KeyedScopeSpec;
 
 export type {
+  AgentPromptMapping,
   BindingMode,
   BindingRule,
   Capability,

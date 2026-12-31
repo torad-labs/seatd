@@ -1,3 +1,4 @@
+import { BUILTIN_PIPE_AGENT_CATALOGS, isBuiltInPipeAgentAdapter } from "./agent-prompts.policy.ts";
 import { actionsOf } from "./capability-actions.policy.ts";
 import type { StdioMapping } from "./capability-data.types.ts";
 import { isToken, MAX_ARRAY, MAX_KEYS } from "./expr.policy.ts";
@@ -129,8 +130,9 @@ function defaultCatalogFor(
   resolvedAdapter: string,
 ): Endpoint["catalog"] {
   const resolvedIo = io ?? "stdio";
-  if (customAdapter === undefined && resolvedIo === "agent") {
-    return { adapter: "agent-turn:acp", revision: "3" };
+  const builtInAgent = BUILTIN_PIPE_AGENT_CATALOGS[resolvedAdapter];
+  if ((io === undefined || resolvedIo === "agent") && builtInAgent !== undefined) {
+    return { adapter: builtInAgent.adapter, revision: builtInAgent.revision };
   }
   if (customAdapter === undefined && (resolvedIo === "stdio" || resolvedIo === "jsonl")) {
     return { adapter: `seatd:${resolvedIo}`, revision: "1" };
@@ -138,4 +140,64 @@ function defaultCatalogFor(
   return { adapter: resolvedAdapter, revision: "1" };
 }
 
-export { checkStdio, defaultCatalogFor, pinStdio, stdioFor, withServiceStdio };
+function resolvedLaunchIo(config: {
+  readonly io?: "stdio" | "jsonl" | "pty" | "agent" | undefined;
+  readonly adapter?: string | undefined;
+}): "stdio" | "jsonl" | "pty" | "agent" {
+  if (config.io !== undefined) {
+    return config.io;
+  }
+  if (isBuiltInPipeAgentAdapter(config.adapter)) {
+    return "agent";
+  }
+  return "stdio";
+}
+
+interface ResolvedLaunchTransport {
+  readonly argv: readonly string[];
+  readonly io: "stdio" | "jsonl" | "pty" | "agent";
+  readonly adapter: string;
+  readonly isNativeStdio: boolean;
+  readonly hasTemplateIo: boolean;
+}
+
+function resolveLaunchTransport(
+  id: string,
+  config: {
+    readonly cmd?: string | readonly string[] | undefined;
+    readonly io?: "stdio" | "jsonl" | "pty" | "agent" | undefined;
+    readonly adapter?: string | undefined;
+  },
+): ResolvedLaunchTransport {
+  const { cmd } = config;
+  if (cmd === undefined || cmd === "") {
+    throw new Error(`${id}: missing cmd`);
+  }
+  const io = resolvedLaunchIo(config);
+  const adapter =
+    config.adapter ?? { stdio: "stdio", jsonl: "jsonl", agent: "pipe-agent:acp", pty: "terminal" }[io];
+  const isNativeStdio = io === "stdio" && config.adapter === undefined;
+  const isNativeAgent =
+    io === "agent" && (config.adapter === undefined || isBuiltInPipeAgentAdapter(adapter));
+  let argv = cmd;
+  if (typeof argv === "string") {
+    argv = [argv];
+  }
+  return {
+    argv,
+    io,
+    adapter,
+    isNativeStdio,
+    hasTemplateIo: config.adapter === undefined || isNativeAgent,
+  };
+}
+
+export {
+  checkStdio,
+  defaultCatalogFor,
+  pinStdio,
+  resolvedLaunchIo,
+  resolveLaunchTransport,
+  stdioFor,
+  withServiceStdio,
+};
