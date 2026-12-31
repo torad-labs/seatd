@@ -4,7 +4,7 @@ import { cleanupBudgetFor } from "../run/cluster-lifecycle.service.ts";
 import { sleepUntilOrAbort } from "../run/endpoint-wait.adapter.ts";
 import { LEASE_RENEW_INTERVAL_MS, verifyAndRenewLease } from "../run/lease-fence.adapter.ts";
 import type { Cut } from "../run/reactions.policy.ts";
-import { releaseDaemonStreams } from "../run/stream-subscription.adapter.ts";
+import { releaseAllStreams } from "./stream-driver.ts";
 
 interface TimerContext {
   readonly journal: ReactionStore;
@@ -36,24 +36,28 @@ function earliestRunDeadline(ctx: TimerContext, run: string, fallbackDeadline: n
   return due;
 }
 
+/** Wakes the run at its earliest deadline. True when that has already passed, so no timer will: drive on now. */
 function scheduleDeadline(
   ctx: TimerContext,
   run: string,
   deadline: number,
   onWake: (id: string) => void,
-): void {
+): boolean {
   const effective = earliestRunDeadline(ctx, run, deadline);
   const delay = effective - Date.now();
   if (run.startsWith("batch:") || run.startsWith("child:")) {
-    return;
+    return false;
   }
   const prior = ctx.timers.get(run);
   if (prior !== undefined) {
     clearTimeout(prior);
     ctx.timers.delete(run);
   }
-  if (delay <= 0 || effective === Number.MAX_SAFE_INTEGER) {
-    return;
+  if (delay <= 0) {
+    return true;
+  }
+  if (effective === Number.MAX_SAFE_INTEGER) {
+    return false;
   }
   const timer = setTimeout(
     () => {
@@ -63,6 +67,7 @@ function scheduleDeadline(
     Math.min(MAX_DELAY, delay),
   );
   ctx.timers.set(run, timer);
+  return false;
 }
 
 interface RenewalContext extends TimerContext {
@@ -140,7 +145,7 @@ function activeDeadline(due: number, timeoutMs: number): number {
 }
 
 function registerAbortCleanup(ctx: {
-  readonly host: { readonly signal: AbortSignal };
+  readonly host: { readonly signal: AbortSignal; failed?(error: unknown): void };
   readonly rows: Endpoints;
   readonly timers: Map<string, ReturnType<typeof setTimeout>>;
   readonly renewals: Map<string, ReturnType<typeof setInterval>>;
@@ -150,11 +155,14 @@ function registerAbortCleanup(ctx: {
       clearTimeout(timer);
     }
     ctx.timers.clear();
-    releaseDaemonStreams(ctx.rows);
-    for (const timer of ctx.renewals.values()) {
-      clearInterval(timer);
+    try {
+      releaseAllStreams(ctx.rows, { onError: (error: unknown): void => ctx.host.failed?.(error) });
+    } finally {
+      for (const timer of ctx.renewals.values()) {
+        clearInterval(timer);
+      }
+      ctx.renewals.clear();
     }
-    ctx.renewals.clear();
   });
 }
 

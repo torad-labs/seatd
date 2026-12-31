@@ -1,13 +1,48 @@
 import type { StreamCapability } from "@seatd/program/capabilities";
+import type { JsonObject } from "@seatd/protocol/json-value.types";
 import { readWaitForResult } from "@seatd/protocol/verb-channels";
 import { withDaemon } from "./daemon-connection.adapter.ts";
 import { checkTime } from "./endpoint-wait.adapter.ts";
 import type { ObserveStreamOptions, StreamObservation, StreamPollBatch } from "./stream-observer.types.ts";
 
 const DEFAULT_MAX_EVENTS = 16;
+const MIN_NAMESPACE_SEGMENTS = 2;
+const MIN_RIG_SIGNAL_SEGMENTS = 3;
+
 interface GapDetail {
   readonly reason: string;
   readonly eventKind: string;
+}
+
+function channelPayloadOf(
+  channel: string,
+  options: { readonly cursor: number; readonly at: number },
+): JsonObject {
+  const segments = channel.split(".");
+  let namespace = "";
+  if (segments.length >= MIN_NAMESPACE_SEGMENTS) {
+    namespace = segments[0] ?? "";
+  }
+  let topic = channel;
+  let signal = "signaled";
+  if (segments[0] === "rig" && segments.length >= MIN_RIG_SIGNAL_SEGMENTS) {
+    topic = segments.slice(1, -1).join(".");
+    signal = segments.at(-1) ?? "signaled";
+  } else if (segments[0] === "rig" && segments.length === MIN_NAMESPACE_SEGMENTS) {
+    topic = segments[1] ?? channel;
+  } else if (segments.length >= MIN_NAMESPACE_SEGMENTS) {
+    topic = segments.slice(0, -1).join(".");
+    signal = segments.at(-1) ?? "signaled";
+  }
+  return {
+    channel,
+    namespace,
+    topic,
+    signal,
+    segments,
+    cursor: options.cursor,
+    at: options.at,
+  };
 }
 
 function makeGap(
@@ -67,7 +102,7 @@ async function receiveChannels(
             source,
             cursor: position,
             eventKind: channel,
-            payload: { channel },
+            payload: channelPayloadOf(channel, { cursor: position, at: Date.now() }),
           });
         } else {
           store.finishChannelRead(id);

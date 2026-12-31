@@ -1,6 +1,9 @@
 import { expect, test } from "bun:test";
 import { compile } from "./_compiler.ts";
+import { scope } from "./capabilities.types.ts";
+import { cap } from "./program.types.ts";
 import {
+  type Capability,
   type CheckObjective,
   compileReactions,
   type Endpoint,
@@ -11,6 +14,9 @@ import {
 } from "./reactions.policy.ts";
 
 const REQUESTS = 4;
+const TIMER_MS = 50;
+const ALT_TIMER_MS = 10;
+const WAIT_MS = 40;
 
 function endpoint(id: string, actions: readonly string[]): Endpoint {
   return {
@@ -38,12 +44,15 @@ function envelopeOf(outcomes: Readonly<Record<string, string>>): CheckObjective 
 }
 
 /** A parent whose open port pins `child`, and the grant a child is compiled against. */
-function parentOf(child: CheckObjective): { readonly parent: ProgramPlan; readonly grant: ExtensionPort } {
+function parentOf(
+  child: CheckObjective,
+  actions: readonly string[] = child.endpoint?.actions ?? [],
+): { readonly parent: ProgramPlan; readonly grant: ExtensionPort } {
   const grant: ExtensionPort = {
     id: "branch",
     isOpenTopology: true,
     child,
-    actions: child.endpoint?.actions ?? [],
+    actions,
     reserveMs: 20,
   };
   const parent = compileReactions(
@@ -172,4 +181,118 @@ test("a child cannot change what the pinned policy shows or where a pinned route
     grant,
   );
   expect(() => compile("link", parent, "branch", rerouted)).toThrow("cannot alter pinned port routes");
+});
+
+interface EnvelopeCapOverrides {
+  readonly cmd?: readonly string[];
+  readonly cwd?: string;
+  readonly intervalMs?: number;
+  readonly scope?: string;
+  readonly keyField?: string;
+  readonly lease?: "request" | "run";
+  readonly hasAltScope?: boolean;
+}
+
+function capabilityChildCaps(overrides: EnvelopeCapOverrides): NonNullable<Source["caps"]> {
+  const worker: Capability = {
+    id: "worker",
+    kind: "pipe-tool",
+    mode: "exclusive",
+    endpoint: endpoint("worker", ["finish"]),
+  };
+  const pool = cap.service("pool", {
+    mode: "shared-service",
+    revision: "r1",
+    capacity: 1,
+    queue: 0,
+    actions: ["step"],
+    ...(overrides.lease !== undefined && { lease: overrides.lease }),
+  });
+  const feed = cap.stream("feed", {
+    source: "command",
+    cmd: overrides.cmd ?? ["producer", "--json"],
+    cwd: overrides.cwd ?? "/lab",
+    events: ["job.ready"],
+    scope: overrides.scope ?? "jobs",
+    keyField: overrides.keyField ?? "jobId",
+  });
+  const pulse = cap.stream("pulse", {
+    source: "timer",
+    intervalMs: overrides.intervalMs ?? TIMER_MS,
+    events: ["poll.tick"],
+  });
+  return [worker, pool, feed, pulse];
+}
+
+function capabilityChildSource(overrides: EnvelopeCapOverrides = {}): Source {
+  const jobsScope = scope.keyed("jobs", {
+    keyField: "jobId",
+    policy: "replace-by-key",
+    events: ["job.ready"],
+  });
+  const scopes = [jobsScope];
+  if (overrides.hasAltScope === true) {
+    scopes.push({ ...jobsScope, id: "altJobs" });
+  }
+  return {
+    name: "streamed-child",
+    timeoutMs: 100,
+    limit: REQUESTS,
+    initial: {},
+    reducers: [],
+    caps: capabilityChildCaps(overrides),
+    scopes,
+    effects: {
+      "pool.step": { cap: "pool", input: {}, outcomes: { stepped: {} } },
+      "worker.finish": { cap: "worker", input: {}, outcomes: { finished: {} } },
+    },
+    emits: { "job.ready": { jobId: "string" } },
+    awakeables: { "poll.tick": {} },
+    rules: [
+      { id: "start", when: "program.started", intent: { kind: "request", action: "pool.step", reads: {} } },
+      {
+        id: "after-step",
+        when: "stepped",
+        wakes: ["poll.tick"],
+        intent: {
+          kind: "awakeable",
+          port: "poll.tick",
+          deadlineMs: WAIT_MS,
+          onExpire: { kind: "stop", disposition: "failure" },
+        },
+      },
+      { id: "on-tick", when: "poll.tick", intent: { kind: "request", action: "worker.finish", reads: {} } },
+      { id: "on-job", when: "job.ready", intent: { kind: "request", action: "worker.finish", reads: {} } },
+      { id: "done", when: "finished", intent: { kind: "stop", disposition: "success" } },
+    ],
+  };
+}
+
+test("a child cannot alter pinned stream parameters or service lease mode", () => {
+  const granted = compile("program", capabilityChildSource());
+  const { parent, grant } = parentOf(granted.objective, ["pool.step", "worker.finish"]);
+  const matching = compile("child", capabilityChildSource({ lease: "run" }), grant);
+  expect(compile("link", parent, "branch", matching)).toEqual(matching);
+
+  const rejected = [
+    { id: "feed", overrides: { cmd: ["producer", "--tampered"] } },
+    { id: "feed", overrides: { cwd: "/tmp" } },
+    { id: "pulse", overrides: { intervalMs: ALT_TIMER_MS } },
+    { id: "feed", overrides: { scope: "altJobs", hasAltScope: true } },
+    { id: "feed", overrides: { keyField: "otherId" } },
+  ] satisfies readonly { readonly id: string; readonly overrides: EnvelopeCapOverrides }[];
+  for (const candidate of rejected) {
+    const tampered = compile("child", capabilityChildSource(candidate.overrides), grant);
+    expect(() => compile("link", parent, "branch", tampered)).toThrow(
+      `Stream capability ${candidate.id} alters pinned stream parameters`,
+    );
+  }
+  const requestLeased = compile("child", capabilityChildSource({ lease: "request" }), grant);
+  expect(() => compile("link", parent, "branch", requestLeased)).toThrow("alters pinned provider parameters");
+  const requestGranted = compile("program", capabilityChildSource({ lease: "request" }));
+  const requestPort = parentOf(requestGranted.objective, ["pool.step", "worker.finish"]);
+  const runLeased = compile("child", capabilityChildSource(), requestPort.grant);
+  expect(() => compile("link", requestPort.parent, "branch", runLeased)).toThrow(
+    "Service capability pool alters pinned provider parameters",
+  );
 });

@@ -133,6 +133,11 @@ interface StreamCapability {
   readonly mode: "observe";
   readonly source: string;
   readonly events: readonly string[];
+  readonly scope?: string;
+  readonly keyField?: string;
+  readonly intervalMs?: number;
+  readonly cmd?: readonly string[];
+  readonly cwd?: string;
   readonly dependsOn?: readonly string[];
 }
 
