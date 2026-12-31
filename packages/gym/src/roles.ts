@@ -173,7 +173,7 @@ function validateParticipantRole(
     throw new Error(`Participant ${participant.id} with kind ${participant.kind} requires an endpoint`);
   }
   let defaultMode: "exclusive" | "partitioned" = "partitioned";
-  if (participant.endpoint.template.workspace !== "isolated") {
+  if (participant.kind !== "pipe-agent" && participant.endpoint.template.workspace !== "isolated") {
     defaultMode = "exclusive";
   }
   return {

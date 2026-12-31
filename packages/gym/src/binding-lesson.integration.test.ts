@@ -82,6 +82,7 @@ test("Binding-first environment and auto-wired cap.agent interactive lesson driv
     "student",
     "trainerSvc",
   ]);
+  expect(plan.caps?.find((entry) => entry.id === "student")).toMatchObject({ mode: "partitioned" });
   expect(plan.caps?.find((entry) => entry.id === "memoryClient")).toMatchObject({
     kind: "service",
     serviceId: "trainerSvc",
@@ -89,7 +90,6 @@ test("Binding-first environment and auto-wired cap.agent interactive lesson driv
     lease: "request",
     actions: ["lookup"],
   });
-
   const rollout = stepAgentRollout(built);
   expect(rollout.started.intent).toMatchObject({
     kind: "request",
@@ -132,6 +132,7 @@ interface SinglePolicyRolloutSteps {
   readonly goodReady: TransitionOutcome;
   readonly turnMenu: TransitionOutcome;
   readonly repeatedObs: TransitionOutcome;
+  readonly invalidClosed: TransitionOutcome;
 }
 
 function stepSinglePolicyRollout(singlePolicyLesson: LessonPlan): SinglePolicyRolloutSteps {
@@ -154,7 +155,12 @@ function stepSinglePolicyRollout(singlePolicyLesson: LessonPlan): SinglePolicyRo
     epoch: "e1",
     observationVersion: "v1",
   });
-  return { badReady, goodReady, turnMenu, repeatedObs };
+  const invalidClosed = transition({ rules: singleRules }, turnMenu.state, "closed", {
+    epoch: "other",
+    observationVersion: "v2",
+    evidence: "forged",
+  });
+  return { badReady, goodReady, turnMenu, repeatedObs, invalidClosed };
 }
 
 test("auto-wires single-policy fenced literal-union worlds and multi-policy unfenced worlds without manual participantRules", () => {
@@ -187,6 +193,7 @@ test("auto-wires single-policy fenced literal-union worlds and multi-policy unfe
     },
   });
   expect(single.repeatedObs.intent).toEqual({ kind: "emit", port: "lesson.observationRejected" });
+  expect(single.invalidClosed.intent).toEqual({ kind: "emit", port: "lesson.observationRejected" });
 });
 
 test("auto-wires multi-policy interactive lesson turns into capability and HTTP runners", () => {

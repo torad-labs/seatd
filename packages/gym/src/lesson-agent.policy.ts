@@ -139,6 +139,46 @@ function buildAgentControllers(
   return rules;
 }
 
+function buildAgentStateAndReducers(
+  ctx: AutoParticipantContext,
+  operation: RoleOperation,
+  options: {
+    readonly successOutcome: string;
+    readonly agentSuccessShape: Shape;
+    readonly agentReads: Readonly<Record<string, string>>;
+    readonly stepReads: Readonly<Record<string, string>>;
+  },
+): Pick<AutoParticipantWiring, "autoInitial" | "autoReducers"> {
+  const stepReadKeys = new Set(Object.values(options.stepReads));
+  const turnNeededKeys = new Set([
+    ...stepReadKeys,
+    ...Object.values(options.agentReads),
+    ...Object.values(ctx.gradingReads),
+  ]);
+  const autoInitial = buildContextAutoInitial(ctx, turnNeededKeys);
+  collectShapeDefaults(options.agentSuccessShape, autoInitial, {
+    sealedFields: ctx.sealedFields,
+    neededKeys: stepReadKeys,
+  });
+  collectMappedDefaults(operation.input, options.agentReads, {
+    target: autoInitial,
+    sealedFields: ctx.sealedFields,
+  });
+  collectMappedDefaults(ctx.stepInput, options.stepReads, {
+    target: autoInitial,
+    sealedFields: ctx.sealedFields,
+  });
+  const agentReducer = buildAutoPatchForShape(`auto.${options.successOutcome}`, options.successOutcome, {
+    shape: options.agentSuccessShape,
+    sealedFields: ctx.sealedFields,
+    neededKeys: stepReadKeys,
+  });
+  return {
+    autoInitial,
+    autoReducers: buildContextAutoReducers(ctx, { turnNeededKeys, extraEntries: [agentReducer] }),
+  };
+}
+
 function wireAgentParticipant(
   config: LessonConfig,
   ctx: AutoParticipantContext,
@@ -158,13 +198,11 @@ function wireAgentParticipant(
   const stepReads = resolveStepReadsWithAgentAlias(config, ctx, { agentSuccessShape });
   const manualEvents = new Set((config.participantRules ?? []).map((rule) => rule.when));
   const activeFailEvents = outcomeKeys.filter((key) => key !== successOutcome && !manualEvents.has(key));
-  const autoInitial = buildContextAutoInitial(ctx);
-  collectShapeDefaults(agentSuccessShape, autoInitial, { sealedFields: ctx.sealedFields });
-  collectMappedDefaults(operation.input, agentReads, { target: autoInitial, sealedFields: ctx.sealedFields });
-  collectMappedDefaults(ctx.stepInput, stepReads, { target: autoInitial, sealedFields: ctx.sealedFields });
-  const agentReducer = buildAutoPatchForShape(`auto.${successOutcome}`, successOutcome, {
-    shape: agentSuccessShape,
-    sealedFields: ctx.sealedFields,
+  const { autoInitial, autoReducers } = buildAgentStateAndReducers(ctx, operation, {
+    successOutcome,
+    agentSuccessShape,
+    agentReads,
+    stepReads,
   });
   return {
     handledTurnEvents: new Set([...manualEvents, ...options.unhandledTurns]),
@@ -187,7 +225,7 @@ function wireAgentParticipant(
       },
     },
     extraEmits: {},
-    autoReducers: buildContextAutoReducers(ctx, [agentReducer]),
+    autoReducers,
     autoInitial,
     extraLimit: ctx.maxSteps,
     stepReads,

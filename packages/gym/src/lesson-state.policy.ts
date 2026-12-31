@@ -51,11 +51,17 @@ interface AutoParticipantContext {
 function buildAutoPatchForShape(
   id: string,
   when: string,
-  options: { readonly shape: Shape; readonly sealedFields: ReadonlySet<string> },
+  options: {
+    readonly shape: Shape;
+    readonly sealedFields: ReadonlySet<string>;
+    readonly neededKeys: ReadonlySet<string>;
+  },
 ): Reducer | undefined {
   const patch: Record<string, string> = {};
   for (const key of Object.keys(options.shape)) {
-    if (!(RESERVED_HARNESS_STATE_KEYS.has(key) || options.sealedFields.has(key))) {
+    const shouldPatch =
+      options.neededKeys.has(key) && !(RESERVED_HARNESS_STATE_KEYS.has(key) || options.sealedFields.has(key));
+    if (shouldPatch) {
       patch[key] = key;
     }
   }
@@ -87,24 +93,28 @@ function collectMappedDefaults(
 function collectShapeDefaults(
   shape: Shape,
   target: Record<string, Fields[string]>,
-  options: { readonly sealedFields: ReadonlySet<string> },
+  options: { readonly sealedFields: ReadonlySet<string>; readonly neededKeys: ReadonlySet<string> },
 ): void {
   for (const [key, fieldSchema] of Object.entries(shape)) {
-    if (
-      !(RESERVED_HARNESS_STATE_KEYS.has(key) || options.sealedFields.has(key) || Object.hasOwn(target, key))
-    ) {
+    const shouldCollect =
+      options.neededKeys.has(key) &&
+      !(RESERVED_HARNESS_STATE_KEYS.has(key) || options.sealedFields.has(key) || Object.hasOwn(target, key));
+    if (shouldCollect) {
       target[key] = defaultValueForFieldSchema(fieldSchema, key);
     }
   }
 }
 
-function buildContextAutoInitial(ctx: AutoParticipantContext): Record<string, Fields[string]> {
+function buildContextAutoInitial(
+  ctx: AutoParticipantContext,
+  neededKeys: ReadonlySet<string>,
+): Record<string, Fields[string]> {
   const autoInitial: Record<string, Fields[string]> = {};
-  const sealOpts = { sealedFields: ctx.sealedFields };
-  collectShapeDefaults(ctx.entryInput, autoInitial, sealOpts);
-  collectShapeDefaults(ctx.readyShape, autoInitial, sealOpts);
-  collectShapeDefaults(ctx.advancedShape, autoInitial, sealOpts);
-  collectShapeDefaults(ctx.closedShape, autoInitial, sealOpts);
+  const shapeOptions = { sealedFields: ctx.sealedFields, neededKeys };
+  collectShapeDefaults(ctx.entryInput, autoInitial, shapeOptions);
+  collectShapeDefaults(ctx.readyShape, autoInitial, shapeOptions);
+  collectShapeDefaults(ctx.advancedShape, autoInitial, shapeOptions);
+  collectShapeDefaults(ctx.closedShape, autoInitial, shapeOptions);
   collectMappedDefaults(ctx.gradingInputShape, ctx.gradingReads, {
     target: autoInitial,
     sealedFields: ctx.sealedFields,
@@ -114,21 +124,28 @@ function buildContextAutoInitial(ctx: AutoParticipantContext): Record<string, Fi
 
 function buildContextAutoReducers(
   ctx: AutoParticipantContext,
-  extraEntries: readonly (Reducer | undefined)[] = [],
+  options: {
+    readonly turnNeededKeys: ReadonlySet<string>;
+    readonly extraEntries?: readonly (Reducer | undefined)[];
+  },
 ): readonly Reducer[] {
+  const gradingNeededKeys = new Set(Object.values(ctx.gradingReads));
   return [
     buildAutoPatchForShape("auto.ready", ctx.readyOutcome, {
       shape: ctx.readyShape,
       sealedFields: ctx.sealedFields,
+      neededKeys: options.turnNeededKeys,
     }),
     buildAutoPatchForShape("auto.advanced", ctx.advancedOutcome, {
       shape: ctx.advancedShape,
       sealedFields: ctx.sealedFields,
+      neededKeys: options.turnNeededKeys,
     }),
-    ...extraEntries,
+    ...(options.extraEntries ?? []),
     buildAutoPatchForShape("auto.closed", ctx.closedOutcome, {
       shape: ctx.closedShape,
       sealedFields: ctx.sealedFields,
+      neededKeys: gradingNeededKeys,
     }),
   ].filter((entry): entry is Reducer => entry !== undefined);
 }

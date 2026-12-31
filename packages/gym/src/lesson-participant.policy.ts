@@ -120,16 +120,24 @@ function wirePolicyParticipant(
     ...(defaultMove !== undefined && { defaultMove }),
     ctx,
   });
-  const autoInitial = buildContextAutoInitial(ctx);
+  const remainingStepReadKeys = Object.entries(ctx.baseStepReads)
+    .filter(([param]) => !overriddenKeys.has(param))
+    .map(([, stateKey]) => stateKey);
+  const declaredPolicies = participantDeclaredPolicies(participant);
+  const visibleKeys = declaredPolicies.flatMap((pol) => pol.visible);
+  const turnNeededKeys = new Set([
+    ...remainingStepReadKeys,
+    ...visibleKeys,
+    ...Object.values(ctx.gradingReads),
+  ]);
+  const autoInitial = buildContextAutoInitial(ctx, turnNeededKeys);
   collectMappedDefaults(remainingStepInput, ctx.baseStepReads, {
     target: autoInitial,
     sealedFields: ctx.sealedFields,
   });
-  for (const pol of participantDeclaredPolicies(participant)) {
-    for (const visKey of pol.visible) {
-      if (!(RESERVED_HARNESS_STATE_KEYS.has(visKey) || Object.hasOwn(autoInitial, visKey))) {
-        autoInitial[visKey] = "";
-      }
+  for (const visKey of visibleKeys) {
+    if (!(RESERVED_HARNESS_STATE_KEYS.has(visKey) || Object.hasOwn(autoInitial, visKey))) {
+      autoInitial[visKey] = "";
     }
   }
   const manualEvents = new Set((config.participantRules ?? []).map((rule) => rule.when));
@@ -139,7 +147,7 @@ function wirePolicyParticipant(
     failureEvents: [],
     extraEffects: {},
     extraEmits,
-    autoReducers: buildContextAutoReducers(ctx),
+    autoReducers: buildContextAutoReducers(ctx, { turnNeededKeys }),
     autoInitial,
     extraLimit: 0,
     stepReads: ctx.baseStepReads,
@@ -162,7 +170,8 @@ function resolveAutoParticipantWiring(
   if (unwiredPolicies.length > 0 && unhandledTurns.length > 0) {
     return wirePolicyParticipant(config, ctx, { unwiredPolicies, unhandledTurns });
   }
-  const autoInitial = buildContextAutoInitial(ctx);
+  const turnNeededKeys = new Set([...Object.values(ctx.baseStepReads), ...Object.values(ctx.gradingReads)]);
+  const autoInitial = buildContextAutoInitial(ctx, turnNeededKeys);
   collectMappedDefaults(ctx.stepInput, ctx.baseStepReads, {
     target: autoInitial,
     sealedFields: ctx.sealedFields,
@@ -173,7 +182,7 @@ function resolveAutoParticipantWiring(
     failureEvents: [],
     extraEffects: {},
     extraEmits: {},
-    autoReducers: buildContextAutoReducers(ctx),
+    autoReducers: buildContextAutoReducers(ctx, { turnNeededKeys }),
     autoInitial,
     extraLimit: 0,
     stepReads: ctx.baseStepReads,

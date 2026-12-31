@@ -188,16 +188,16 @@ function normalizeBuilderRole(input: BuilderRoleInput): BuilderRole {
 
 function resolveParticipantBindingMode(
   overrideMode: "exclusive" | "partitioned" | undefined,
-  declaredMode: string,
-  workspace: "shared" | "isolated",
+  kind: "pipe-agent" | "pipe-tool",
+  options: { readonly declaredMode: string; readonly workspace: "shared" | "isolated" },
 ): "exclusive" | "partitioned" | undefined {
   if (overrideMode !== undefined) {
     return overrideMode;
   }
-  if (declaredMode === "partitioned") {
+  if (options.declaredMode === "partitioned") {
     return "partitioned";
   }
-  if (declaredMode === "exclusive" && workspace === "shared") {
+  if (kind === "pipe-tool" && options.declaredMode === "exclusive" && options.workspace === "shared") {
     return "exclusive";
   }
   return undefined;
@@ -225,11 +225,10 @@ function participantRoleFromBinding(wrapped: ParticipantBindingRole): Participan
     throw new Error(`Participant ${capability.id} requires a pipe-agent or pipe-tool capability`);
   }
   const id = overrides.id ?? capability.id;
-  const mode = resolveParticipantBindingMode(
-    overrides.mode,
-    declaration.mode,
-    declaration.endpoint.template.workspace,
-  );
+  const mode = resolveParticipantBindingMode(overrides.mode, declaration.kind, {
+    declaredMode: declaration.mode,
+    workspace: declaration.endpoint.template.workspace,
+  });
   return {
     id,
     kind: declaration.kind,

@@ -4,6 +4,7 @@ import { environment, lesson, trials } from "./gym.ts";
 
 const student = cap.agent("student", {
   provider: "claude",
+  workspace: "shared",
   cwd: "/work/sim",
   sandbox: {
     deniedPaths: ["/sealed/exam"],

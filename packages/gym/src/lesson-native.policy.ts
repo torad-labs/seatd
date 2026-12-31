@@ -134,9 +134,11 @@ function buildNativeAutoState(
   sealedFieldList: readonly string[],
 ): { readonly autoInitial: Fields; readonly autoReducers: readonly Reducer[] } {
   const sealedFields = new Set(sealedFieldList);
+  const entryNeededKeys = new Set(Object.keys(shapes.entryInput));
+  const gradingNeededKeys = new Set(Object.values(grading.gradingReads));
   const autoInitial: Record<string, Fields[string]> = {};
-  collectShapeDefaults(shapes.entryInput, autoInitial, { sealedFields });
-  collectShapeDefaults(shapes.closeShape, autoInitial, { sealedFields });
+  collectShapeDefaults(shapes.entryInput, autoInitial, { sealedFields, neededKeys: entryNeededKeys });
+  collectShapeDefaults(shapes.closeShape, autoInitial, { sealedFields, neededKeys: gradingNeededKeys });
   collectMappedDefaults(grading.gradingInputShape, grading.gradingReads, {
     target: autoInitial,
     sealedFields,
@@ -144,6 +146,7 @@ function buildNativeAutoState(
   const closeReducer = buildAutoPatchForShape("auto.closed", shapes.closeOutcome, {
     shape: shapes.closeShape,
     sealedFields,
+    neededKeys: gradingNeededKeys,
   });
   const autoReducers: Reducer[] = [];
   if (closeReducer !== undefined) {
