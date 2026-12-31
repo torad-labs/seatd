@@ -98,6 +98,10 @@ export interface ListedActivity {
   readonly assessed: StatusActivityState | undefined;
   /** Whether the seat's program ran in another scope than the seat's own; false when no reading was taken. */
   readonly hasChangedScope: boolean;
+  /** Epoch milliseconds when this active seat last produced output; undefined when none or after exit. */
+  readonly lastOutputAt?: number | undefined;
+  /** Elapsed milliseconds since this active seat last produced output (or started); undefined after exit. */
+  readonly silenceMs?: number | undefined;
 }
 
 /** Cheap observations of the owned process set, independent of transcript descriptor inspection. */
@@ -152,6 +156,8 @@ export interface StatusActivity {
   readonly source: "process" | "profile" | "output";
   readonly observedAt: number;
   readonly lastOutputAt: number | undefined;
+  readonly silenceMs?: number | undefined;
+  readonly silentSince?: number | undefined;
   readonly evidence: StatusActivityEvidence;
 }
 
@@ -168,6 +174,10 @@ export interface StatusResult {
   readonly declarationSource: "declaration" | "damaged" | "none";
   readonly lastAssistant: StatusAssistantSnapshot;
   readonly activity?: StatusActivity | undefined;
+  /** Epoch milliseconds when this active seat last produced output; undefined when absent or after exit. */
+  readonly lastOutputAt?: number | undefined;
+  /** Elapsed milliseconds since this active seat last produced output (or started); undefined after exit. */
+  readonly silenceMs?: number | undefined;
   /** The work the seat is part of, as its caller labelled it; undefined when none did. */
   readonly work: string | undefined;
   /** What the seat runs and who started it; undefined for a seat with no generation of its own. */

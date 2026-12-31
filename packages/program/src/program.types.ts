@@ -171,8 +171,10 @@ export type {
   AgentProvider,
   AgentSandbox,
   Binding,
+  CleanupCallOptions,
   Operations,
   Port,
+  SandboxConfig,
 } from "./bindings.ts";
 export type {
   ActionRetrySpec,

@@ -721,6 +721,11 @@ A full-screen live roster (needs a TTY; no `--json`). Refresh every 2 s by defau
 
 ### status
 
+In `--json`, both a `status` result and each live `list` row can include `lastOutputAt` (epoch milliseconds)
+and `silenceMs` (elapsed milliseconds). Before the first output, only `silenceMs` is available, measured from
+screen opening or process start. These top-level fields are absent after exit and on older daemons.
+Silence measures output, not progress: a working process can be quiet.
+
 ```
 seatd status SEAT
 ```
@@ -838,7 +843,7 @@ final screen), or with `--provider`, raw UTF-8 text (plain or ANSI, not JSON) on
 ### subscribe
 
 ```
-seatd subscribe SEAT [--silent-for DURATION] [--until-stdin-closes]
+seatd subscribe SEAT [--events KINDS] [--silent-for DURATION] [--until-stdin-closes]
 seatd subscribe --group GROUP [--events KINDS] [--requester PRINCIPAL] [--until-stdin-closes]
 seatd subscribe --all [--events KINDS] [--requester PRINCIPAL] [--until-stdin-closes]
 seatd subscribe --memory-below SIZE [--memory-recovered SIZE] [--until-stdin-closes]
@@ -854,6 +859,16 @@ $ seatd --json subscribe worker-1
 {"event":"screen-hash-change","seat":"worker-1"}
 {"event":"exit","seat":"worker-1"}
 ```
+
+For one seat, `seatd --json subscribe worker-1 --events exited,idle` asks the daemon to send only
+`exit` and `activity` with `"activity":"idle"`. The acknowledgement echoes `"events":["exited","idle"]`.
+The daemon filters before queueing frames, so output cannot fill this subscriber's queue.
+
+Choose comma-separated names: `output`, `screen-hash-change`, `exit` (also `exited` or `dead`), `activity`
+(all states), or just the states `idle`, `waiting`, `working`. With `--silent-for`, select `silent` and/or
+`resumed` to receive those notifications. A dropped-events notice (`diverged`) is never filtered.
+An older daemon without `subscribe-filter` cannot apply the filter; the CLI exits 4 before sending the request.
+Omit `--events` for the original stream.
 
 Group-scoped (`--group GROUP`) and daemon-wide (`--all`) subscriptions negotiate the `subscribe-events` capability
 (older daemons are refused with `BACKEND_DENIED`, exit 4) and stream newline-delimited JSON events carrying seat
@@ -910,7 +925,7 @@ $ seatd --json subscribe worker-1 --silent-for 10m
   are unchanged and hear neither event. A daemon without the `silent-for` capability is refused with
   `BACKEND_DENIED`, exit 4, before anything is sent. `--group` and `--all` with `--silent-for` exit 2.
 
-**`--events KINDS`** and **`--requester PRINCIPAL`** (`--group` and `--all` only) narrow the stream, so a watcher that
+For `--group` and `--all`, **`--events KINDS`** and **`--requester PRINCIPAL`** narrow the stream, so a watcher that
 needs only part of it is sent only that. `--events` names the kinds wanted, comma-separated, from `spawned`,
 `activity`, `exit` and `output`; `diverged` is always sent. `--requester` keeps only seats that principal launched,
 spelled as `seatd list` shows a seat's requester: `host`, a role's name, or `seat:<name>`. A seat adopted from an
@@ -929,7 +944,7 @@ $ seatd --json subscribe --all --events spawned,exit --requester seat:lead
   not take it, and such a subscriber can never be marked `diverged` by output. The daemon admits up to 64 subscribers
   that take output and, counted apart, up to 256 that leave it out.
 - A filter needs the `subscribe-events-filter` capability. An older daemon would ignore it and send everything, so
-  against one the CLI sends nothing and is refused with `BACKEND_DENIED`, exit 4. `--events` or `--requester` with a
+  against one the CLI sends nothing and is refused with `BACKEND_DENIED`, exit 4. `--requester` with a
   single `SEAT` exits 2.
 
 **`--assessed`** (`--group` and `--all` only) adds what the other flags narrow: each `activity` event also carries

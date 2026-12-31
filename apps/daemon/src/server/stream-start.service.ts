@@ -28,6 +28,14 @@ interface StreamSetup {
 
 type SeatStreamOutcome = Extract<DispatchOutcome, { readonly kind: "attachStream" | "subscribeStream" }>;
 
+function shouldWatchActivityForEvents(events: readonly string[] | undefined): boolean {
+  return (
+    events?.some(
+      (kind) => kind === "activity" || kind === "idle" || kind === "waiting" || kind === "working",
+    ) === true
+  );
+}
+
 /** The stream a streaming verb's outcome opens: a subscriber, a raw attach or a viewport. */
 function setupOf(outcome: SeatStreamOutcome): StreamSetup {
   if (outcome.kind === "subscribeStream") {
@@ -35,7 +43,9 @@ function setupOf(outcome: SeatStreamOutcome): StreamSetup {
       flavor: {
         kind: "subscriber",
         isExitDetailed: outcome.isExitDetailed,
-        shouldWatchActivity: outcome.shouldWatchActivity === true,
+        shouldWatchActivity:
+          outcome.shouldWatchActivity === true || shouldWatchActivityForEvents(outcome.events),
+        ...(outcome.events !== undefined && { events: outcome.events }),
       },
       canonical: undefined,
     };
@@ -82,7 +92,11 @@ function replayOf(flavor: SeatStreamFlavor): EventReplay {
 function streamAck(seat: SeatName, setup: StreamSetup): JsonObject {
   const { flavor, canonical } = setup;
   if (flavor.kind === "subscriber") {
-    return { subscribed: true, seat };
+    return {
+      subscribed: true,
+      seat,
+      ...(flavor.events !== undefined && { events: [...flavor.events] }),
+    };
   }
   const ack: JsonObject = { attached: true, seat, writeEnc: [...WRITE_ENCODINGS] };
   if (flavor.kind === "viewport") {
@@ -110,6 +124,8 @@ function newStream(
     streamKind: "seat",
     shouldReceiveOutput: flavor.kind !== "subscriber",
     shouldWatchActivity: flavor.kind === "subscriber" && flavor.shouldWatchActivity === true,
+    ...(flavor.kind === "subscriber" &&
+      flavor.events !== undefined && { wantedEvents: new Set<string>(flavor.events) }),
     deliver(event: SeatEvent): DeliveryOutcome {
       // Ack-before-replay (SocketServer.kt:1424-1429,1495-1500): the events service delivers retained
       // history synchronously inside `subscribe`, so hold it locally until the ack has entered the

@@ -1,3 +1,4 @@
+import type { Fields } from "@seatd/program/reactions";
 import { resolveCapabilityAction } from "./cluster-order.policy.ts";
 import { handleDrainFinalizer, nextFinalizer } from "./finalizer.policy.ts";
 import { matchesReceipt } from "./proposal-issue.policy.ts";
@@ -53,7 +54,38 @@ function expectedSuccess(admission: Admission, action: string): string | undefin
   return (outcomes?.[action] ?? outcomes?.[action.slice(action.indexOf(".") + 1)])?.success;
 }
 
-function claim(admission: Admission, entry: FinalizerRecord, binding: Binding): Request {
+interface ClaimFinalizerOptions {
+  readonly binding: Binding;
+  readonly values: Fields | undefined;
+}
+
+function resolveFinalizerArguments(
+  admission: Admission,
+  entry: FinalizerRecord,
+  values: Fields | undefined,
+): Fields | undefined {
+  if (!entry.lateReads) {
+    return entry.arguments;
+  }
+  const merged: Record<string, Fields[string]> = { ...(entry.arguments ?? {}) };
+  const currentValues = values ?? admission.plan.initial ?? {};
+  for (const [target, source] of Object.entries(entry.lateReads)) {
+    const resolved = currentValues[source];
+    if (resolved !== undefined) {
+      merged[target] = resolved;
+    }
+  }
+  if (Object.keys(merged).length === 0) {
+    return undefined;
+  }
+  return merged;
+}
+
+function claim(
+  admission: Admission,
+  entry: FinalizerRecord,
+  { binding, values }: ClaimFinalizerOptions,
+): Request {
   if (entry.request) {
     throw new Error("Finalizer already claimed");
   }
@@ -62,9 +94,10 @@ function claim(admission: Admission, entry: FinalizerRecord, binding: Binding): 
   }
   const action = finalizerAction(entry);
   const ticket = ticketFor(admission, action);
+  const resolvedArguments = resolveFinalizerArguments(admission, entry, values);
   const payload = JSON.stringify({
     subject: admission.input,
-    ...(entry.arguments !== undefined && { arguments: entry.arguments }),
+    ...(resolvedArguments !== undefined && { arguments: resolvedArguments }),
   });
   return {
     run: admission.run ?? admission.binding.realm.run,
@@ -83,7 +116,10 @@ function advanceFinalizer(admission: Admission, before: Cut, input: FinalizerInp
   const top = nextFinalizer(before, input.id);
   let updated: FinalizerRecord;
   if (input.kind === "claimFinalizer") {
-    updated = { ...top, request: claim(admission, top, input.binding) };
+    updated = {
+      ...top,
+      request: claim(admission, top, { binding: input.binding, values: before.values }),
+    };
   } else {
     const { receipt } = input;
     if (

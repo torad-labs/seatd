@@ -6,6 +6,7 @@ import { SEAT_NAME_MAX_BYTES } from "#kernel/seat-name.ts";
 import {
   ANSWERS_AS_HOST,
   drainTransport,
+  errorOf,
   eventsRead,
   onlyResponse,
   probeConnection,
@@ -16,6 +17,8 @@ import {
   utf8,
 } from "./_connection-peer.ts";
 import { hostPeer, liveSeat, printed, startedWorld } from "./_connection-world.ts";
+
+const HIGH_RATE_OUTPUT_LINES = 100;
 
 test("only an opted-in subscriber hears a changed assessment on the same working word", async () => {
   const world = await startedWorld();
@@ -92,4 +95,62 @@ describe("a subscriber that stops reading", () => {
     expect(await probeConnection(peer)).toEqual(ANSWERS_AS_HOST);
     await world.server.close();
   });
+});
+
+test("subscribe with events drops high-rate output and hash frames at the socket boundary", async () => {
+  const world = await startedWorld();
+  const { seat, process } = await liveSeat(world, "agent-1");
+  const filtered = await hostPeer(world);
+  const plain = await hostPeer(world);
+
+  for (const invalid of [[], ["bogus"], ["idle", "idle"]]) {
+    filtered.verb("subscribe", { seat, events: invalid });
+    await untilUnread(filtered, 1);
+    expect(errorOf(onlyResponse(filtered.messages())).error, JSON.stringify(invalid)).toBe("MALFORMED");
+  }
+
+  filtered.verb("subscribe", { seat, events: ["exited", "idle"] });
+  plain.verb("subscribe", { seat });
+  await untilUnread(filtered, 1);
+  await untilUnread(plain, 1);
+  expect(subscribeAckOf(onlyResponse(filtered.messages()))).toEqual({
+    isSubscribed: true,
+    seat,
+    events: ["exited", "idle"],
+  });
+  expect(subscribeAckOf(onlyResponse(plain.messages()))).toEqual({ isSubscribed: true, seat });
+
+  for (let index = 0; index < HIGH_RATE_OUTPUT_LINES; index += 1) {
+    await printed(process, `line-${index}`);
+  }
+  world.features.events.activityChanged(seat, "working", { assessed: "unknown" });
+  world.features.events.activityChanged(seat, "working");
+  await settled();
+
+  expect(eventsRead(plain).length).toBeGreaterThanOrEqual(HIGH_RATE_OUTPUT_LINES);
+  expect(filtered.unreadCount()).toBe(0);
+
+  world.features.events.activityChanged(seat, "idle");
+  await settled();
+  expect(eventsRead(filtered)).toEqual([{ kind: "activity", seat, activity: "idle" }]);
+
+  process.exit({ code: 0, signal: undefined });
+  await settled();
+  expect(eventsRead(filtered)).toEqual([{ kind: "exit", seat }]);
+  await world.server.close();
+});
+
+test("a filter that omits exit tears down its stream on process exit without emitting an exit frame", async () => {
+  const world = await startedWorld();
+  const { seat, process } = await liveSeat(world, "agent-1");
+  const peer = await hostPeer(world);
+  peer.verb("subscribe", { seat, events: ["idle"] });
+  await untilUnread(peer, 1);
+  expect(subscribeAckOf(onlyResponse(peer.messages())).events).toEqual(["idle"]);
+
+  process.exit({ code: 0, signal: undefined });
+  await settled();
+  expect(peer.unreadCount()).toBe(0);
+  expect(await probeConnection(peer)).toEqual(ANSWERS_AS_HOST);
+  await world.server.close();
 });

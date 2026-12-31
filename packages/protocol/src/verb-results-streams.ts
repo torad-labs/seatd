@@ -5,6 +5,7 @@ import type { AttachAck, HelloMessage, SubscribeAck, ViewportAck } from "./messa
 import { malformed, ok, type ParseResult } from "./protocol-result.ts";
 import { PROTOCOL_VERSION_1 } from "./protocol-version.ts";
 import { numberOrUndefined, objectOf, requireNumber, requireString } from "./result-field-readers.ts";
+import { parseSeatSubscribeEvents } from "./verbs-streams.ts";
 
 function writeEncodingsOf(result: JsonObject): readonly WriteEncoding[] {
   const value = result.writeEnc;
@@ -122,5 +123,13 @@ export function readSubscribeAck(result: JsonValue): ParseResult<SubscribeAck> {
   if (!seat.ok) {
     return seat;
   }
-  return ok({ isSubscribed: true, seat: seat.value });
+  const events = parseSeatSubscribeEvents(shape.value.events, "reply");
+  if (!events.ok) {
+    return events;
+  }
+  return ok({
+    isSubscribed: true,
+    seat: seat.value,
+    ...(events.value !== undefined && { events: events.value }),
+  });
 }

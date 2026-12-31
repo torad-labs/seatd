@@ -86,6 +86,7 @@ function statusActivityWire(activity: StatusActivity): JsonObject {
     source: activity.source,
     observedAt: activity.observedAt,
     lastOutputAt: activity.lastOutputAt ?? null,
+    ...(activity.silenceMs !== undefined && { silenceMs: activity.silenceMs }),
   };
   if (activity.evidence === undefined) {
     return wire;
@@ -226,7 +227,13 @@ export function statusWire(result: StatusResult): JsonObject {
   if (result.activity === undefined) {
     return { ...wire, ...tail };
   }
-  return { ...wire, activity: statusActivityWire(result.activity), ...tail };
+  return {
+    ...wire,
+    activity: statusActivityWire(result.activity),
+    ...(result.lastOutputAt !== undefined && { lastOutputAt: result.lastOutputAt }),
+    ...(result.silenceMs !== undefined && { silenceMs: result.silenceMs }),
+    ...tail,
+  };
 }
 
 /**

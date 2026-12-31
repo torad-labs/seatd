@@ -4,6 +4,8 @@ interface CleanupIntent {
   readonly action: string;
   readonly cap?: string;
   readonly reads?: Readonly<Record<string, string>>;
+  /** Resolved at the first drain claim, overriding captured reads and payload fields. */
+  readonly lateReads?: Readonly<Record<string, string>>;
   readonly payload?: Readonly<Record<string, Expr>>;
 }
 

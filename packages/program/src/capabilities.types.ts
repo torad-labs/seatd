@@ -25,7 +25,7 @@ export type {
   AgentOptions,
   AgentProvider,
 } from "./agent-binding.policy.ts";
-export type { AgentSandbox } from "./agent-prompts.policy.ts";
+export type { AgentSandbox, SandboxConfig } from "./agent-prompts.policy.ts";
 export type {
   AgentPromptMapping,
   BindingMode,

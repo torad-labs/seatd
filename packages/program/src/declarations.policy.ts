@@ -1,6 +1,8 @@
+import { buildSandboxConfinement } from "./agent-prompts.policy.ts";
 import { isToken } from "./expr.policy.ts";
 import { byKey, compareKey } from "./field-schema.policy.ts";
-import type { Policy, Source } from "./program-data.types.ts";
+import type { Capability, Policy, SandboxConfig, Source } from "./program-data.types.ts";
+import { SUBPROGRAM_ADAPTER } from "./subprogram-binding.policy.ts";
 
 type Metadata = Omit<Source, "name" | "rules" | "initial" | "reducers" | "caps" | "clusters">;
 
@@ -203,4 +205,23 @@ function declarations(parts: readonly Metadata[]): Metadata {
   };
 }
 
-export { agreement, canonical, completion, declarations, dictionary, identity, union };
+function applyDefaultSandbox(caps: readonly Capability[], sandbox: SandboxConfig | undefined): Capability[] {
+  const confinement = buildSandboxConfinement(sandbox);
+  if (confinement === undefined) {
+    return [...caps];
+  }
+  return caps.map((member) => {
+    if (
+      member.kind === "service" ||
+      member.kind === "daemon-stream" ||
+      member.kind === "transform-wasm" ||
+      (member.kind === "pipe-tool" && member.endpoint.catalog.adapter === SUBPROGRAM_ADAPTER) ||
+      member.endpoint.confinement !== undefined
+    ) {
+      return member;
+    }
+    return { ...member, endpoint: { ...member.endpoint, confinement } };
+  });
+}
+
+export { agreement, applyDefaultSandbox, canonical, completion, declarations, dictionary, identity, union };

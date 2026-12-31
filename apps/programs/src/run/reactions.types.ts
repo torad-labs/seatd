@@ -93,6 +93,7 @@ interface FinalizerRecord {
   readonly scopeKey?: string;
   readonly epoch: number;
   readonly arguments?: Fields;
+  readonly lateReads?: Readonly<Record<string, string>>;
   readonly request?: Request;
   readonly receipt?: Receipt;
   readonly status: "armed" | "draining" | "drained";

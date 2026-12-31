@@ -121,7 +121,7 @@ export type ScopedSeatEvent =
  * (docs/architecture.md, encode once per chunk).
  */
 export type SeatEvent =
-  | { readonly kind: "activity"; readonly seat: SeatName }
+  | { readonly kind: "activity"; readonly seat: SeatName; readonly activity: ScopedEventActivity }
   | { readonly kind: "output"; readonly seat: SeatName; readonly bytes: Uint8Array }
   | { readonly kind: "screenHashChange"; readonly seat: SeatName; readonly hash: number }
   | { readonly kind: "exit"; readonly seat: SeatName; readonly exit: SeatExitNotice }

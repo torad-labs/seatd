@@ -9,6 +9,7 @@ import {
   TIMEOUT_MS,
   threeTrials,
 } from "./_lesson.ts";
+import { assertParticipantBoundary } from "./boundary.ts";
 import { environment, type LessonPlan, trials } from "./gym.ts";
 
 const ENV_MAX_ACTIONS = 12;
@@ -118,6 +119,21 @@ test("interactive lesson lowers participant.policies governing multiple distinct
 });
 
 test("rejects sealed examiner fields in participant.policies and simultaneous policy+policies", () => {
+  const leakyRule = on({ id: "leakyTeardown", when: "ready" }, ({ request, onExit }) =>
+    request(
+      "step",
+      { move: "move" },
+      { onExit: [onExit("cleanup", { lateReads: { leak: "heldOutRows" } })] },
+    ),
+  );
+  expect(() =>
+    assertParticipantBoundary([leakyRule], {
+      proofEvent: "verified",
+      sealedFields: ["heldOutRows"],
+      sealedActions: ["certify"],
+    }),
+  ).toThrow("Participant rule leakyTeardown cannot read sealed field: heldOutRows");
+
   const leakyPolicy: Policy = { ...firstPolicy, visible: ["heldOutRows"] };
   const baseWorld = {
     id: "world",

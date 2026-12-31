@@ -8,6 +8,7 @@ import type {
   InboundMessage,
   ResponseFrame,
   SeatEventMessage,
+  SubscribeAck,
 } from "@seatd/protocol/messages.types";
 import type { ResizeResult } from "@seatd/protocol/verb-results-seat-input";
 import { readResizeResult } from "@seatd/protocol/verb-results-seat-input";
@@ -202,7 +203,7 @@ export function resizeAckOf(response: ResponseFrame): Extract<ResizeResult, { re
 }
 
 /** Decodes a subscribe ack with the protocol's own reader, which refuses an ack that does not say subscribed. */
-export function subscribeAckOf(response: ResponseFrame): { readonly seat: string } {
+export function subscribeAckOf(response: ResponseFrame): SubscribeAck {
   const decoded = readSubscribeAck(okResult(response));
   if (!decoded.ok) {
     throw new Error(`the daemon wrote a bad subscribe ack: ${decoded.error.reason}`);

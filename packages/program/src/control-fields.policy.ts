@@ -1,4 +1,4 @@
-import type { Controller, ControllerIntent, Exit, Reducer } from "./program-data.types.ts";
+import type { CleanupIntent, Controller, ControllerIntent, Exit, Reducer } from "./program-data.types.ts";
 import { isRecord } from "./schema.policy.ts";
 
 function fields(value: unknown, names: readonly string[]): void {
@@ -7,10 +7,17 @@ function fields(value: unknown, names: readonly string[]): void {
   }
 }
 
+function cleanupFields(cleanups: readonly CleanupIntent[] | undefined): void {
+  for (const cleanup of cleanups ?? []) {
+    fields(cleanup, ["action", "cap", "reads", "lateReads", "payload"]);
+  }
+}
+
 function exitFields(exit: Exit): void {
   switch (exit.kind) {
     case "request":
       fields(exit, ["kind", "action", "reads", "cap", "caller", "payload", "onExit", "reply"]);
+      cleanupFields(exit.onExit);
       if (exit.reply) {
         fields(exit.reply, ["field", "accepted", "wake"]);
         exitFields(exit.reply.wake);
@@ -18,13 +25,16 @@ function exitFields(exit: Exit): void {
       return;
     case "emit":
       fields(exit, ["kind", "port", "reads", "payload", "onExit"]);
+      cleanupFields(exit.onExit);
       return;
     case "awakeable":
       fields(exit, ["kind", "isTimer", "port", "deadlineMs", "onExpire", "onExit"]);
+      cleanupFields(exit.onExit);
       exitFields(exit.onExpire);
       return;
     case "attach":
       fields(exit, ["kind", "port", "reads", "payload", "onExit"]);
+      cleanupFields(exit.onExit);
       return;
     case "stop":
       fields(exit, ["kind", "disposition", "label", "evidence"]);

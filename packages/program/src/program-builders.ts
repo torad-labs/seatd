@@ -130,6 +130,7 @@ const handles: Handles = {
       action,
       ...(options?.cap !== undefined && { cap: options.cap }),
       ...(options?.reads !== undefined && { reads: options.reads }),
+      ...(options?.lateReads !== undefined && { lateReads: options.lateReads }),
       ...(options?.payload !== undefined && { payload: options.payload }),
     };
   },

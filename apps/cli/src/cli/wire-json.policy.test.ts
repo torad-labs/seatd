@@ -265,6 +265,30 @@ test("a damaged declaration keeps activity evidence, with work and launch still 
     observedAt: 3000,
     lastOutputAt: null,
   });
+
+  const silentWire = statusWire({
+    ...status,
+    work: "feature/staged-checks",
+    launch,
+    activity: { state: "working", source: "process", observedAt: 9000, lastOutputAt: 2000, silenceMs: 7000 },
+    lastOutputAt: 2000,
+    silenceMs: 7000,
+  });
+  expect(silentWire).toMatchObject({
+    activity: {
+      state: "working",
+      source: "process",
+      observedAt: 9000,
+      lastOutputAt: 2000,
+      silenceMs: 7000,
+    },
+    lastOutputAt: 2000,
+    silenceMs: 7000,
+  });
+  expect(Object.entries(silentWire).slice(-2)).toEqual([
+    ["work", "feature/staged-checks"],
+    ["launch", launch],
+  ]);
 });
 
 describe("--json speaks the wire's names for whoami", () => {

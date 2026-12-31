@@ -197,3 +197,26 @@ test("a seat whose process exited is never reported silent, though its screen re
   expect(eventsRead(peer).map((event) => event.kind)).not.toContain("silent");
   await world.server.close();
 });
+
+test('a silence watch combined with events: ["silent"] emits only silent frames without output or resumed', async () => {
+  const world = await startedWorld();
+  const { seat, process } = await liveSeat(world, "agent-1");
+  await printed(process, "step 1");
+  const peer = await hostPeer(world);
+  peer.verb("subscribe", { seat, silentForMs: THRESHOLD_MS, events: ["silent"] });
+  await untilUnread(peer, 1);
+  expect(subscribeAckOf(onlyResponse(peer.messages())).events).toEqual(["silent"]);
+
+  await afterMs(world, THRESHOLD_MS);
+  await untilUnread(peer, 1);
+  expect(eventsRead(peer)).toMatchObject([{ kind: "silent", seat: "agent-1", silentForMs: THRESHOLD_MS }]);
+
+  await printed(process, "resumed work");
+  await settled();
+  expect(peer.unreadCount()).toBe(0);
+
+  await afterMs(world, THRESHOLD_MS);
+  await untilUnread(peer, 1);
+  expect(eventsRead(peer)).toMatchObject([{ kind: "silent", seat: "agent-1", silentForMs: THRESHOLD_MS }]);
+  await world.server.close();
+});

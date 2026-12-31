@@ -32,15 +32,23 @@ function scopedRecord<V>(
 
 /** What a request, emission, attachment or cleanup carries, under the names of the enclosing program. */
 function scopedInputs(
-  inputs: Pick<CleanupIntent, "reads" | "payload">,
+  inputs: Pick<CleanupIntent, "reads" | "lateReads" | "payload">,
   options: ScopeFns,
-): Pick<CleanupIntent, "reads" | "payload"> {
+): Pick<CleanupIntent, "reads" | "lateReads" | "payload"> {
   const reads = scopedRecord(inputs.reads, (field, key) => [options.identity(field), options.local(key)]);
+  const lateReads = scopedRecord(inputs.lateReads, (field, key) => [
+    options.identity(field),
+    options.local(key),
+  ]);
   const payload = scopedRecord(inputs.payload, (field, expression) => [
     options.identity(field),
     qualifyFragmentExpr(expression, (key) => options.local(key)),
   ]);
-  return { ...(reads !== undefined && { reads }), ...(payload !== undefined && { payload }) };
+  return {
+    ...(reads !== undefined && { reads }),
+    ...(lateReads !== undefined && { lateReads }),
+    ...(payload !== undefined && { payload }),
+  };
 }
 
 function scopedOnExit(

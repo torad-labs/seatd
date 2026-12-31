@@ -1,6 +1,7 @@
 import type { JsonObject } from "@seatd/protocol/json-value.types";
 import type { SubscribeEventsFilter } from "@seatd/protocol/subscribe-events-filter";
 import type { VerbReply } from "@seatd/protocol/verb-reply.types";
+import type { SeatSubscribeFilterEvent } from "@seatd/protocol/verbs-streams";
 import type { GridSize } from "#kernel/grid-size.ts";
 import type { Principal } from "#kernel/principal.ts";
 import type { CallerRealm } from "#kernel/realm.types.ts";
@@ -35,6 +36,8 @@ export type DispatchOutcome =
       readonly shouldWatchActivity?: boolean;
       /** Behind `silent-for`: the subscriber hears `silent` after this long without output, and `resumed`. */
       readonly silentForMs?: number | undefined;
+      /** Behind `subscribe-filter`: event kinds the subscriber narrowed its single-seat stream to. */
+      readonly events?: readonly SeatSubscribeFilterEvent[] | undefined;
       /** The name the stream's frames carry, the call's own for a renamed seat; absent, `seat`. */
       readonly label?: SeatName | undefined;
     }

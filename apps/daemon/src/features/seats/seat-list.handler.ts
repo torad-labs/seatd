@@ -29,6 +29,33 @@ function nonDefaultClassificationFields(row: SeatSummary): JsonObject {
   return json;
 }
 
+function lineageFieldsOf(row: SeatSummary, inbox: string | undefined): JsonObject {
+  let json: JsonObject = {};
+  if (inbox !== undefined) {
+    json = { ...json, inbox };
+  }
+  if (row.hostSession !== undefined) {
+    json = { ...json, hostSession: row.hostSession };
+  }
+  if (row.launch?.requester !== undefined) {
+    json = { ...json, requester: row.launch.requester };
+  }
+  if (row.id !== undefined) {
+    json = { ...json, id: row.id };
+  }
+  return json;
+}
+
+function activeTelemetryFields(row: SeatSummary, listed: ListedActivityOfRow): JsonObject {
+  if (row.hasExited) {
+    return {};
+  }
+  return {
+    ...(listed.lastOutputAt !== undefined && { lastOutputAt: listed.lastOutputAt }),
+    ...(listed.silenceMs !== undefined && { silenceMs: listed.silenceMs }),
+  };
+}
+
 /**
  * A `list` row: the legacy's fields first, as they always were, then what this port added after them, so a
  * client built before reads the row as it did.
@@ -66,22 +93,7 @@ function listRowBaseOf(row: SeatSummary, listed: ListedActivityOfRow, inbox: str
     // What the daemon assessed, `unknown` included, where `activity` says working for it.
     json = { ...json, assessedActivity: listed.assessed };
   }
-  if (inbox !== undefined) {
-    // The seat's turn-inbox socket under the name the row shows (docs/harness-profiles.md).
-    json = { ...json, inbox };
-  }
-  if (row.hostSession !== undefined) {
-    // The Claude Desktop session that started a pipe seat, which reaches it (docs/architecture.md).
-    json = { ...json, hostSession: row.hostSession };
-  }
-  if (row.launch?.requester !== undefined) {
-    // The principal that spawned this seat (e.g. `seat:<parent>`), appended after hostSession.
-    json = { ...json, requester: row.launch.requester };
-  }
-  if (row.id !== undefined) {
-    // Stable episode-scoped identifier (`seat_<episode>`), appended after requester.
-    json = { ...json, id: row.id };
-  }
+  json = { ...json, ...lineageFieldsOf(row, inbox), ...activeTelemetryFields(row, listed) };
   if (row.launch?.isolation !== undefined) {
     json = { ...json, isolation: { ...row.launch.isolation }, launch: writeSeatLaunchSection(row.launch) };
   }
@@ -93,6 +105,8 @@ interface ListedActivityOfRow {
   readonly reported: ActivityState;
   readonly assessed: ActivityState | undefined;
   readonly hasChangedScope: boolean;
+  readonly lastOutputAt?: number | undefined;
+  readonly silenceMs?: number | undefined;
 }
 
 /** What a row carries of a seat that was not read. */

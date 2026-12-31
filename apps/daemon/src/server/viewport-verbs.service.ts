@@ -143,6 +143,7 @@ export function runSubscribe(context: ServerVerbContext, args: SubscribeArgument
     isExitDetailed: args.isExitDetailed,
     ...(args.shouldWatchActivity === true && { shouldWatchActivity: true }),
     ...(args.silentForMs !== undefined && { silentForMs: args.silentForMs }),
+    ...(args.events !== undefined && { events: args.events }),
   });
 }
 

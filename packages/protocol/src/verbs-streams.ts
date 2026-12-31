@@ -1,8 +1,60 @@
 import { argumentsOf, isJsonObjectValue } from "./field-readers.ts";
-import type { JsonObject } from "./json-value.types.ts";
+import type { JsonObject, JsonValue } from "./json-value.types.ts";
 import { malformed, ok, type ParseResult } from "./protocol-result.ts";
 import { parseSilentForMs } from "./seat-silence.ts";
 import type { RawGridArguments } from "./verbs-seat-input.ts";
+
+/** Offered behind this capability: `subscribe`'s `events` server-side event filter. */
+const SUBSCRIBE_FILTER_CAPABILITY = "subscribe-filter";
+const SUBSCRIBE_FILTER_CAPABILITY_PLACE = 64;
+
+const SEAT_SUBSCRIBE_FILTER_EVENTS = [
+  "output",
+  "screen-hash-change",
+  "exit",
+  "exited",
+  "activity",
+  "idle",
+  "waiting",
+  "working",
+  "dead",
+  "silent",
+  "resumed",
+] as const;
+
+type SeatSubscribeFilterEvent = (typeof SEAT_SUBSCRIBE_FILTER_EVENTS)[number];
+
+const SEAT_SUBSCRIBE_EVENT_SET: ReadonlySet<JsonValue> = new Set<JsonValue>(SEAT_SUBSCRIBE_FILTER_EVENTS);
+const SEAT_SUBSCRIBE_EVENT_LIST: string = SEAT_SUBSCRIBE_FILTER_EVENTS.join(", ");
+
+function isSeatSubscribeFilterEvent(value: JsonValue): value is SeatSubscribeFilterEvent {
+  return SEAT_SUBSCRIBE_EVENT_SET.has(value);
+}
+
+function parseSeatSubscribeEvents(
+  value: JsonValue | undefined,
+  what: string,
+): ParseResult<readonly SeatSubscribeFilterEvent[] | undefined> {
+  if (value === undefined) {
+    return ok(undefined);
+  }
+  if (!Array.isArray(value) || value.length === 0) {
+    return malformed(`${what} events must be a non-empty list of ${SEAT_SUBSCRIBE_EVENT_LIST}`);
+  }
+  const events: SeatSubscribeFilterEvent[] = [];
+  for (const kind of value) {
+    if (!isSeatSubscribeFilterEvent(kind)) {
+      return malformed(
+        `${what} events names ${JSON.stringify(kind)}, not one of ${SEAT_SUBSCRIBE_EVENT_LIST}`,
+      );
+    }
+    if (events.includes(kind)) {
+      return malformed(`${what} events names ${kind} twice`);
+    }
+    events.push(kind);
+  }
+  return ok(events);
+}
 
 /**
  * `subscribe` and `attach` are answered at the socket layer, which names the missing argument its
@@ -16,22 +68,17 @@ function requireStreamSeat(args: JsonObject | undefined, verb: string): ParseRes
   return ok(seat);
 }
 
-export interface SubscribeArguments {
+interface SubscribeArguments {
   readonly shouldWatchActivity?: boolean;
   readonly seat: string;
-  /**
-   * `exitDetail: true`, behind `exit-detail`: the exit event names how the episode ended, its pid
-   * and labels, and the seat's retained exit follows the ack.
-   */
+  /** Include episode details and deliver a retained exit after the ack (exit-detail). */
   readonly isExitDetailed: boolean;
-  /**
-   * `silentForMs`, behind `silent-for`: the subscriber is sent `silent` once the seat has printed nothing for this
-   * long, and `resumed` when it prints again (seat-silence.ts).
-   */
+  /** Start the quiet timer for silent and resumed notifications (silent-for). */
   readonly silentForMs?: number | undefined;
+  readonly events?: readonly SeatSubscribeFilterEvent[] | undefined;
 }
 
-export interface AttachArguments {
+interface AttachArguments {
   readonly seat: string;
   /** A writable raw terminal receives and answers the program's own queries. */
   readonly shouldAnswerTerminalQueries?: boolean;
@@ -46,10 +93,7 @@ export interface AttachArguments {
  * axes then fail the grid validator with the same reason a missing one would
  * (`server/SocketServer.kt:515-518`).
  */
-export function parseViewportStream(
-  args: JsonObject | undefined,
-  verb: string,
-): ParseResult<AttachArguments> {
+function parseViewportStream(args: JsonObject | undefined, verb: string): ParseResult<AttachArguments> {
   const seat = requireStreamSeat(args, verb);
   if (!seat.ok) {
     return seat;
@@ -79,12 +123,12 @@ export function parseViewportStream(
   return ok({ seat: seat.value, shouldRestoreInputModes, viewport: grid });
 }
 
-export function parseAttach(args: JsonObject | undefined): ParseResult<AttachArguments> {
+function parseAttach(args: JsonObject | undefined): ParseResult<AttachArguments> {
   return parseViewportStream(args, "attach");
 }
 
 /** `exitDetail` is a boolean when present, and `null` is not one. */
-export function parseSubscribe(args: JsonObject | undefined): ParseResult<SubscribeArguments> {
+function parseSubscribe(args: JsonObject | undefined): ParseResult<SubscribeArguments> {
   const seat = requireStreamSeat(args, "subscribe");
   if (!seat.ok) {
     return seat;
@@ -101,10 +145,26 @@ export function parseSubscribe(args: JsonObject | undefined): ParseResult<Subscr
   if (activity !== undefined && typeof activity !== "boolean") {
     return malformed("subscribe activity must be a boolean");
   }
+  const events = parseSeatSubscribeEvents(argumentsOf(args).events, "subscribe");
+  if (!events.ok) {
+    return events;
+  }
   return ok({
     seat: seat.value,
     isExitDetailed: exitDetail === true,
     ...(activity === true && { shouldWatchActivity: true }),
     ...(silentForMs.value !== undefined && { silentForMs: silentForMs.value }),
+    ...(events.value !== undefined && { events: events.value }),
   });
 }
+
+export type { AttachArguments, SeatSubscribeFilterEvent, SubscribeArguments };
+export {
+  parseAttach,
+  parseSeatSubscribeEvents,
+  parseSubscribe,
+  parseViewportStream,
+  SEAT_SUBSCRIBE_FILTER_EVENTS,
+  SUBSCRIBE_FILTER_CAPABILITY,
+  SUBSCRIBE_FILTER_CAPABILITY_PLACE,
+};
