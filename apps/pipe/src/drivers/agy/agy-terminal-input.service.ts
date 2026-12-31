@@ -53,18 +53,7 @@ class TerminalDelivery {
   }
   waitingForEditor(): boolean {
     const wake = this.write?.wake;
-    return (
-      this.write?.stage === "review" &&
-      wake !== undefined &&
-      ("resolve" in wake || this.screenChange !== undefined)
-    );
-  }
-  spacingElapsed(w: Write): void {
-    w.wake = undefined;
-    if (this.write === w && w.stage === "review" && this.screenChange) {
-      w.wake = this.screenChange;
-      this.screenChange = undefined;
-    }
+    return this.write?.stage === "review" && wake !== undefined && "resolve" in wake;
   }
   view(): View | undefined {
     if (this.waitingForEditor()) {

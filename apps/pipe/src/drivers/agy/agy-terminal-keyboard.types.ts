@@ -46,7 +46,6 @@ interface TerminalKeyboard {
   release(w: Write): void;
   enter(w: Write, isAlternate?: boolean): void;
   waitForChange(): Promise<void>;
-  spacingElapsed(w: Write): void;
   redraw(): void;
   confirmPromotion(): void;
   resolve(status: "applied" | "uncertain" | "recalled" | "too_late"): void;

@@ -519,6 +519,7 @@ and same-editor row paints, but cannot guarantee an atomic frame.
 
 When an initial review overlaps a picker timeout, the physical writer keeps
 the existing repaint wait in `Write.wake`. That slot holds either the submit
-spacing timer or the shared repaint resolver. If spacing is still active, the
-timer rechecks the editor and takes over the existing wait when it expires.
+spacing timer or the shared repaint resolver. Only picker expiry can transfer
+the wait into that slot. A spacing timer already running rechecks the editor
+at its deadline and is cancelled if the writer closes first.
 The timed-out selection address is retired. No answer or model is cached.

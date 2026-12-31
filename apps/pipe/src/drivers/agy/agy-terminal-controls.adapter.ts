@@ -201,12 +201,18 @@ function holdEditor(keyboard: TerminalOwner["keyboard"]): void {
     keyboard.keyboardChanged();
     return;
   }
-  if (write.wake === undefined) {
-    write.wake = keyboard.screenChange ?? Promise.withResolvers<void>();
-    keyboard.screenChange = undefined;
-  } else if (!("resolve" in write.wake)) {
-    keyboard.screenChange ??= Promise.withResolvers<void>();
+  const timer = write.wake;
+  if (timer !== undefined) {
+    if ("resolve" in timer) {
+      return;
+    }
+    // Spacing still has to elapse. Retiring this writer also cancels its
+    // timer if the repaint wait now occupies its slot.
+    const cancel = (): void => clearTimeout(timer);
+    void write.done.then(cancel, cancel);
   }
+  write.wake = keyboard.screenChange ?? Promise.withResolvers<void>();
+  keyboard.screenChange = undefined;
 }
 
 // Never submit an expired gesture or clear an unrelated draft.

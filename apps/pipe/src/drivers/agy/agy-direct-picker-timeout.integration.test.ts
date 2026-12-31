@@ -209,3 +209,26 @@ test("the native Helium Low picker accepts both keyboard captions and requires b
     }
   }
 });
+
+test("a keyboard observer during submit spacing never becomes a picker hold", async () => {
+  const s = scene();
+  const { wall, writes } = s;
+  const gap = wall.keyboard.ui.submitSpacingMs;
+  const clock = { now: gap };
+  Object.assign(wall.keyboard, { clock: () => clock.now, lastEnter: gap });
+  jest.useFakeTimers();
+  try {
+    expect(await s.bound.send(send)).toBe("transferring");
+    const observed = wall.keyboard.waitForChange();
+    expect(writes).toEqual([]);
+    clock.now += gap;
+    jest.advanceTimersByTime(gap);
+    expect(writes).toEqual([`${paste("sample")}\r`]);
+    await observed;
+    wall.redraw();
+    expect(writes).toEqual([`${paste("sample")}\r`]);
+  } finally {
+    jest.useRealTimers();
+    await s.close();
+  }
+});
