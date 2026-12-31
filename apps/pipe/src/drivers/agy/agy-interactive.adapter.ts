@@ -307,20 +307,31 @@ class InteractiveAgy implements OperationAdapter {
         "--bind",profile,folder,"--ro-bind",join(folder,"cache/onboarding.json"),join(folder,"cache/onboarding.json"),
         "--bind",cwd,cwd,"--chdir",cwd])),binary,"--no-server",...(model?["--model",model]:[]),...(effort?["--effort",effort]:[]),...additions],
       env:{...stripChildCredentials(Bun.env),PATH:this.options.witness.binDir+":"+Bun.env.PATH,TERM:"xterm-256color"},
-      terminal:{...terminalSize,name:"xterm-256color",data:(_,bytes)=>{
-        if(this.stopped)return;
-        this.screen?.feed(bytes);
-        this.redraw();
-      }}
+      terminal: { ...terminalSize, name: "xterm-256color", data: (_: Bun.Terminal, bytes: Uint8Array) => this.redraw(bytes) }
     });
     processAgyChildren.own(child);
     this.term=child.terminal;
     if(!standard)this.watcher=watch(join(profile,"brain"),{recursive:true},()=>this.redraw());
     void child.exited.then(()=>this.finish());
   }
-  private redraw():void{
-    if(!this.term || this.stopped)return;
-    const frame=this.screen!.frame();
+  private redraw(bytes?: Uint8Array): void {
+    const { screen } = this;
+    if (this.stopped || !screen) {
+      return;
+    }
+    // During an initial handoff a hook or transcript callback can still
+    // see the pre-gesture editor. Compare only across this PTY feed.
+    let previous: string | undefined;
+    if (this.presenting && !this.turn && !this.address && this.keyboard.hasChangeWaiter()) {
+      previous = screen.frame();
+    }
+    if (bytes !== undefined) {
+      screen.feed(bytes);
+    }
+    if (!this.term) {
+      return;
+    }
+    const frame = screen.frame();
     try{
       if(this.opening){
         if(this.pendingLists && !this.closing)return;
@@ -347,7 +358,9 @@ class InteractiveAgy implements OperationAdapter {
         const flags=frame.trimEnd().split("\n").slice(-8).map(x=>x.startsWith("▸ ")?(x.endsWith(" (alt+m to send immediately)")?"Q":"q"):x.startsWith("─")?"-":x===""?"_":x===">"?">":x.startsWith("> ")?"d":x.includes("edit queued messages")?"E":"x").join("");
         if(!v)this.log("unrecognized editor layout "+flags);
       }
-      this.keyboard.redraw();
+      if (previous === undefined || !idle(previous) || !idle(frame) || !isDeepStrictEqual(footer(previous), footer(frame))) {
+        this.keyboard.redraw();
+      }
       if(this.presenting && this.turn?.step!==undefined && editor(frame))this.shown();
       if(this.closing)this.close();
     }catch{
@@ -556,7 +569,13 @@ class InteractiveAgy implements OperationAdapter {
       const deadline=setTimeout(()=>{
         if(this.address?.id===id){
           this.log("picker unconfirmed at "+this.address.phase);
-          this.address=undefined;this.problem(id,"uncertain");this.keyboard.redraw();
+          this.address = undefined;
+          if (this.presenting && !this.turn) {
+            this.keyboard.holdForChange();
+          } else {
+            this.keyboard.redraw();
+          }
+          this.problem(id, "uncertain");
         }
       },10000);
       this.address={id,target,phase:"gesture",prior:"",moves:0,deadline};
@@ -592,9 +611,10 @@ class InteractiveAgy implements OperationAdapter {
         if(this.stopped&&verdict==="approved"){reason="io_error";}
         if(reason!=="approved"){
           this.shown();
+          this.keyboard.keyboardChanged();
           this.observe({kind:"unavailable",id,isInput:true,reason});return;
         }
-        if (this.address !== undefined || !idle(this.screen!.frame())) {
+        if (this.address !== undefined || this.keyboard.hasChangeWaiter() || !idle(this.screen!.frame())) {
           void this.keyboard.waitForChange().then(()=>present("approved"));
           return;
         }

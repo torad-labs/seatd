@@ -80,7 +80,7 @@ class TerminalDelivery {
   private action?:Action;
   private write:Write|undefined;
   private screenChange?:PromiseWithResolvers<void>;
-  private keyboardChanged():void{
+  keyboardChanged():void{
     this.screenChange?.resolve();this.screenChange=undefined;
   }
   // One display delta for diagnostics only. Counts never authorize input.
@@ -132,6 +132,13 @@ class TerminalDelivery {
       }
     }
     return;
+  }
+  // A picker can expire before the initial review has returned to await the editor.
+  holdForChange(): void {
+    this.screenChange ??= Promise.withResolvers<void>();
+  }
+  hasChangeWaiter(): boolean {
+    return this.screenChange !== undefined;
   }
   waitForChange():Promise<void>{
     return (this.screenChange??=Promise.withResolvers<void>()).promise;

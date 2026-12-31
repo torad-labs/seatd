@@ -1,4 +1,4 @@
-import { afterAll, expect, test } from "bun:test";
+import { afterAll, expect, jest, test } from "bun:test";
 import { endOwned, ownFolder, owning } from "../../acp/_acp-owned-processes.ts";
 import { parseClaudeArgs } from "../../acp/acp-args.policy.ts";
 import type { Command, Dispatch, Observation, PromptReview } from "../../stream/operation.types.ts";
@@ -268,3 +268,33 @@ for (const verdict of ["approved", "review_blocked"] as const) {
     expect(sink.exitCode).toBe(0);
   });
 }
+
+const pickerDeadline = 10_000;
+test.each([0, pickerDeadline])("picker timeout rejects stale idle at approval %i ms", async (delay) => {
+  const events: Observation[] = [];
+  const adapter = openFixture("approved", events, false);
+  const sink = owning(Bun.spawn(["/bin/cat"], { stdin: "pipe", stdout: "pipe", env: {} }));
+  const bytes = new Response(sink.stdout).text();
+  Object.assign(adapter, { roster, term: { write: (key: string) => sink.stdin.write(key) } });
+  jest.useFakeTimers();
+  try {
+    expect(adapter.dispatch(input)).toBe("transferring");
+    await Promise.resolve();
+    expect(adapter.dispatch(switchModel)).toBe("requested");
+    jest.advanceTimersByTime(delay);
+    expect(resolveCallback(adapter, "approved", events)).toBe("answered");
+    await new Promise<void>((resolve) => process.nextTick(resolve));
+    jest.advanceTimersByTime(pickerDeadline - delay);
+    await new Promise<void>((resolve) => process.nextTick(resolve));
+  } finally {
+    jest.useRealTimers();
+    disconnect(adapter);
+    await adapter.ended;
+    await sink.stdin.end();
+    await sink.exited;
+  }
+  expect(await bytes).toBe("/model");
+  const expired: Observation = { kind: "unavailable", id: switchModel.id, reason: "uncertain" };
+  expect(events.filter((event) => event.id === switchModel.id)).toEqual([expired]);
+  expect(events.filter((event) => event.id === input.id)).toEqual(expectedResults("io_error"));
+});
