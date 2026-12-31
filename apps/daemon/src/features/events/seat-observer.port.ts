@@ -18,6 +18,8 @@ import type { DeliveryOutcome, ScopedSeatEvent, ScopedWantedKind, SeatEvent } fr
 export interface SeatObserver {
   readonly shouldReceiveOutput: boolean;
   readonly shouldWatchActivity?: boolean;
+  /** Event kinds a `subscribe` caller narrowed its single-seat stream to (`subscribe-filter`); undefined for all. */
+  readonly wantedEvents?: ReadonlySet<string> | undefined;
   deliver(event: SeatEvent): DeliveryOutcome;
 }
 

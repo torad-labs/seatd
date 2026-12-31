@@ -4,16 +4,22 @@ import {
   type ScopedFilterKind,
   type SubscribeEventsFilter,
 } from "@seatd/protocol/subscribe-events-filter";
+import { SEAT_SUBSCRIBE_FILTER_EVENTS, type SeatSubscribeFilterEvent } from "@seatd/protocol/verbs-streams";
 import type { CommandTokens } from "./command-tokens.policy.ts";
 
 /*
- * `subscribe --group|--all` narrowed: `--events` names the kinds wanted, comma-separated, and `--requester` the
- * principal whose seats are wanted, as `seatd list` shows a seat's requester. Either one alone, both, or neither.
- * `--assessed` asks that activity events also say what the daemon assessed.
+ * `subscribe` narrowed: on one seat, `--events` filters the seat's event stream at the daemon socket boundary; on
+ * `--group` or `--all`, `--events` names the scoped kinds wanted, `--requester` the principal whose seats are wanted,
+ * and `--assessed` asks that activity events also say what the daemon assessed.
  */
 
 function isFilterKind(word: string): word is ScopedFilterKind {
   const kinds: readonly string[] = SCOPED_FILTER_KINDS;
+  return kinds.includes(word);
+}
+
+function isSeatFilterEvent(word: string): word is SeatSubscribeFilterEvent {
+  const kinds: readonly string[] = SEAT_SUBSCRIBE_FILTER_EVENTS;
   return kinds.includes(word);
 }
 
@@ -34,6 +40,32 @@ function parseEvents(raw: string | undefined): Result<readonly ScopedFilterKind[
     kinds.push(word);
   }
   return ok(kinds);
+}
+
+/** The single-seat `--events` filter list, or undefined when `--events` is omitted. */
+export function parseSeatSubscribeFilter(
+  tokens: CommandTokens,
+): Result<readonly SeatSubscribeFilterEvent[] | undefined, string> {
+  if (tokens.values.get("--requester") !== undefined || tokens.switches.has("--assessed")) {
+    return err("subscribe --requester and --assessed are for --group or --all, not one seat");
+  }
+  const raw = tokens.values.get("--events");
+  if (raw === undefined) {
+    return ok(undefined);
+  }
+  const events: SeatSubscribeFilterEvent[] = [];
+  for (const word of raw.split(",")) {
+    if (!isSeatFilterEvent(word)) {
+      return err(
+        `--events for a seat takes ${SEAT_SUBSCRIBE_FILTER_EVENTS.join(", ")}, comma-separated, not ${JSON.stringify(word)}`,
+      );
+    }
+    if (events.includes(word)) {
+      return err(`--events names ${word} twice`);
+    }
+    events.push(word);
+  }
+  return ok(events);
 }
 
 /** The filter the flags name, or undefined when they name none. */

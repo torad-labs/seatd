@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { accepts, refusal } from "./_verb-result-rows.ts";
+import { readSubscribeAck } from "./verb-results-streams.ts";
 import { VERB_TABLE } from "./verbs.ts";
 
 const target = "builder-a";
@@ -49,6 +50,19 @@ test("subscribe distinguishes omitted and malformed exitDetail; only true opts i
     expect<unknown>(read({ exitDetail })).toEqual(refusal("subscribe requires seat arg"));
     expect<unknown>(read({ seat, exitDetail })).toEqual(refusal("subscribe exitDetail must be a boolean"));
   }
+  expect<unknown>(read({ seat, events: ["exited", "idle", "silent", "resumed"] })).toEqual(
+    accepts({ seat, isExitDetailed: false, events: ["exited", "idle", "silent", "resumed"] }),
+  );
+  for (const invalid of [[], "exit", ["exit", "exit"], ["unknown-kind"], [false]] as const) {
+    expect(read({ seat, events: invalid }).ok, JSON.stringify(invalid)).toBe(false);
+  }
+  expect<unknown>(readSubscribeAck({ subscribed: true, seat })).toEqual(
+    accepts({ isSubscribed: true, seat }),
+  );
+  expect<unknown>(readSubscribeAck({ subscribed: true, seat, events: ["exited", "idle"] })).toEqual(
+    accepts({ isSubscribed: true, seat, events: ["exited", "idle"] }),
+  );
+  expect(readSubscribeAck({ subscribed: true, seat, events: ["bogus"] }).ok).toBe(false);
 });
 
 test("a mint request names the seat, never a caller-chosen principal", () => {

@@ -2,6 +2,7 @@ import type { FrameDecoder } from "@seatd/protocol/frame-codec";
 import type { JsonObject } from "@seatd/protocol/json-value.types";
 import type { WireFailure } from "@seatd/protocol/protocol-result";
 import type { SubscribeEventsFilter } from "@seatd/protocol/subscribe-events-filter";
+import type { SeatSubscribeFilterEvent } from "@seatd/protocol/verbs-streams";
 import type { ScopedSeatEvent, SeatEvent } from "#features/events/event.types.ts";
 import type { EventSubscription } from "#features/events/events.service.ts";
 import type { ScopedSeatObserver, SeatObserver } from "#features/events/seat-observer.port.ts";
@@ -84,7 +85,12 @@ export interface ServerConnectionDeps {
 export type SeatStreamFlavor =
   | { readonly kind: "raw"; readonly shouldRestoreInputModes?: boolean }
   /** A detailed subscriber hears the exit's end, pid and labels, and a retained exit after its ack. */
-  | { readonly kind: "subscriber"; readonly isExitDetailed: boolean; readonly shouldWatchActivity?: boolean }
+  | {
+      readonly kind: "subscriber";
+      readonly isExitDetailed: boolean;
+      readonly shouldWatchActivity?: boolean;
+      readonly events?: readonly SeatSubscribeFilterEvent[] | undefined;
+    }
   // The crop is per connection, never per seat: a resize retargets only the streams on the
   // socket that asked (`SocketServer.kt:1160-1217`), so the field is reassigned on retarget.
   | {

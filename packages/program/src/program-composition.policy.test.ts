@@ -9,6 +9,19 @@ import { matchesShape } from "./schema-match.policy.ts";
 const BATCH_SLOTS = 2;
 const BATCH_MAX_ACTIONS = 8;
 const CAP_COUNT = 3;
+const CLUSTER_TOOL_SEAT = cap.program("tool", {
+  cmd: ["python3", "step.py"],
+  io: "jsonl",
+  cwd: "/workspace",
+  actions: { run: { input: {}, outcomes: { toolDone: {} } } },
+});
+const CLUSTER_CUSTOM_SEAT = cap.program("custom", {
+  cmd: ["python3", "custom.py"],
+  io: "jsonl",
+  cwd: "/workspace",
+  sandbox: { profile: "strict-custom", deniedPaths: ["/secrets"] },
+  actions: { check: { input: {}, outcomes: { customDone: {} } } },
+});
 
 test("unified version 2 composes caps, cluster, schemas, specs, scopes, chooseMenu, routes and batch orthogonally", () => {
   const { source, objective, schemas, drainOrder } = buildUnifiedFixture();
@@ -126,6 +139,7 @@ test("reject UNSEALED_CUT when stop(success) is reachable while a monitor can re
       sealed: { kind: "cold" },
     },
   });
+  const effects = { run: { input: {}, outcomes: { done: {}, audited: {} } } };
   const source = program({
     name: "unsealed",
     specs: [unsealedMonitor],
@@ -140,50 +154,54 @@ test("reject UNSEALED_CUT when stop(success) is reachable while a monitor can re
   const objective: CheckObjective = {
     action: "run",
     timeoutMs: 1000,
-    contract: spec({
-      scope: "seal",
-      limit: 2,
-      proof: "done",
-      effects: { run: { input: {}, outcomes: { done: {}, audited: {} } } },
-    }),
+    contract: spec({ scope: "seal", limit: 2, proof: "done", effects }),
   };
   expect(() => compileProgram(source, objective)).toThrow(
     "UNSEALED_CUT: program.started → done → stop(success) while monitor audit is hot (pending)",
   );
+
+  const aborting = program({
+    name: "hot-abort",
+    specs: [unsealedMonitor],
+    rules: [
+      on({ id: "start", when: "program.started" }, ({ request }) => request("run", {})),
+      on({ id: "fatal", when: "done" }, ({ stop }) => stop("failure")),
+      on({ id: "sealedOk", when: "audited" }, ({ stop }) => stop("success")),
+    ],
+  });
+  const abortContract = spec({ scope: "seal", limit: 2, proof: "audited", effects });
+  const abortPlan = compileProgram(aborting, { ...objective, contract: abortContract });
+  expect(verifyReactions(JSON.parse(JSON.stringify(abortPlan)), abortPlan.objective)).toEqual(abortPlan);
 });
 
 test("cluster rejects cyclic capability dependencies and drains a dependent before its dependency", () => {
-  const cyclicA: Capability = cap.service("a", {
-    mode: "shared-service",
-    revision: "1",
-    capacity: 1,
-    queue: 1,
-    actions: ["opA"],
-    dependsOn: ["b"],
-  });
-  const cyclicB: Capability = cap.service("b", {
-    mode: "shared-service",
-    revision: "1",
-    capacity: 1,
-    queue: 1,
-    actions: ["opB"],
-    dependsOn: ["a"],
-  });
-  expect(() => computeDrainOrder([cyclicA, cyclicB])).toThrow("Cyclic capability dependency");
+  const svc = (id: string, dependsOn?: readonly string[]): Capability =>
+    cap.service(id, {
+      mode: "shared-service",
+      revision: "1",
+      capacity: 1,
+      queue: 1,
+      actions: [id],
+      ...(dependsOn !== undefined && { dependsOn }),
+    });
+  expect(() => computeDrainOrder([svc("a", ["b"]), svc("b", ["a"])])).toThrow("Cyclic capability dependency");
 
   const built = cluster("two-stage", {
-    caps: [
-      cap.service("db", { mode: "shared-service", revision: "1", capacity: 1, queue: 1, actions: ["query"] }),
-      cap.service("api", {
-        mode: "shared-service",
-        revision: "1",
-        capacity: 1,
-        queue: 1,
-        actions: ["serve"],
-        dependsOn: ["db"],
-      }),
-    ],
+    sandbox: { profile: "cluster-default", readOnlyPaths: ["/datasets"] },
+    caps: [CLUSTER_TOOL_SEAT.declaration, CLUSTER_CUSTOM_SEAT.declaration, svc("db"), svc("api", ["db"])],
     budget: { maxActions: 4, timeoutMs: 1000 },
   });
-  expect(built.spec.drainOrder).toEqual(["api", "db"]);
+  expect(built.spec.drainOrder).toEqual(["tool", "custom", "api", "db"]);
+  const inherited = built.caps.find((entry) => entry.id === "tool");
+  const overridden = built.caps.find((entry) => entry.id === "custom");
+  expect(inherited !== undefined && "endpoint" in inherited && inherited.endpoint?.confinement).toEqual({
+    provider: "isolate",
+    profile: "cluster-default",
+    readOnlyPaths: ["/datasets"],
+  });
+  expect(overridden !== undefined && "endpoint" in overridden && overridden.endpoint?.confinement).toEqual({
+    provider: "isolate",
+    profile: "strict-custom",
+    deniedPaths: ["/secrets"],
+  });
 });

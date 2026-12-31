@@ -1,3 +1,4 @@
+import type { Fields } from "@seatd/program/reactions";
 import { claim } from "./finalizer-claim.policy.ts";
 import type { Binding, Journal, Receipt } from "./reactions.policy.ts";
 import type { Checker } from "./reactions.service.ts";
@@ -19,9 +20,10 @@ interface Application {
 async function applyFinalizer(
   options: DrainOptions,
   top: FinalizerRecord,
-  revision: number,
+  context: { readonly revision: number; readonly values: Fields | undefined },
 ): Promise<Application> {
   const { run, journal, checker } = options;
+  const { revision, values } = context;
   const binding = options.bindingFor(top);
   if (top.request) {
     if (JSON.stringify(binding) !== JSON.stringify(top.request.binding)) {
@@ -30,11 +32,18 @@ async function applyFinalizer(
     return { revision, receipt: await checker.lookup(top.request) };
   }
   // Preflight the exact frozen request before recording an irreversible send claim.
-  const candidate = claim(journal.admission(run), top, binding);
+  const admission = journal.admission(run);
+  const candidate = claim(admission, top, { binding, values });
   const preflight = await checker.beforeClaim?.(candidate);
   const current = journal.read(run);
   const pending = current.cut.finalizers?.findLast((entry) => entry.status === "draining");
-  if (!(pending && Bun.deepEquals(pending, top))) {
+  if (
+    !(
+      pending &&
+      Bun.deepEquals(pending, top) &&
+      Bun.deepEquals(claim(admission, pending, { binding, values: current.cut.values }), candidate)
+    )
+  ) {
     throw new Error(`Finalizer ${top.id} changed during preflight`);
   }
   const claimed = journal.commit(run, current.revision, {
@@ -63,7 +72,7 @@ async function drainFinalizerStack(options: DrainOptions): Promise<void> {
   if (top.receipt || cut.cleanup === "failed") {
     throw failed(top, top.receipt?.outcome ?? "none");
   }
-  const application = await applyFinalizer(options, top, revision);
+  const application = await applyFinalizer(options, top, { revision, values: cut.values });
   const { receipt } = application;
   if (!receipt) {
     throw failed(top, "none");

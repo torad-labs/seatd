@@ -45,6 +45,45 @@ test("an optional activity preserves the observation but rejects a malformed tim
       activity: { state: "working", source: "output", observedAt: "now", lastOutputAt: null },
     }),
   ).toEqual(refusal("reply has no observedAt"));
+  expect<unknown>(
+    readStatusResult({
+      ...fullStatus,
+      activity: {
+        state: "working",
+        source: "process",
+        observedAt: 7500,
+        lastOutputAt: 3000,
+        silenceMs: 4500,
+      },
+      lastOutputAt: 3000,
+      silenceMs: 4500,
+    }),
+  ).toEqual(
+    accepts({
+      ...readStatus,
+      activity: {
+        state: "working",
+        source: "process",
+        observedAt: 7500,
+        lastOutputAt: 3000,
+        silenceMs: 4500,
+      },
+      lastOutputAt: 3000,
+      silenceMs: 4500,
+    }),
+  );
+  expect<unknown>(
+    readStatusResult({
+      ...fullStatus,
+      activity: {
+        state: "working",
+        source: "process",
+        observedAt: 7500,
+        lastOutputAt: 3000,
+        silenceMs: "4500",
+      },
+    }),
+  ).toEqual(refusal("reply activity has invalid silenceMs"));
 });
 
 test("a newer status keeps its sections and times while unfamiliar sources and states read as unknown", () => {

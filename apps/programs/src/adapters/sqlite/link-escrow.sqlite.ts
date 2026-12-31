@@ -152,6 +152,19 @@ function admit(parent: Parent, proposal: Proposal): Reservation {
   };
 }
 
+interface SettleEscrowOptions {
+  readonly consumedActions?: number | undefined;
+  readonly isClean: boolean;
+}
+
+function settleEscrow(escrow: Escrow, options: SettleEscrowOptions): Escrow {
+  if (!options.isClean || options.consumedActions === undefined) {
+    return escrow;
+  }
+  const actions = Math.min(escrow.actions, Math.max(0, options.consumedActions));
+  return { ...escrow, actions };
+}
+
 function wakeAt(
   ceiling: number,
   child: { started: number; plan: ProgramPlan; settled?: true } | undefined,
@@ -163,4 +176,4 @@ function wakeAt(
 }
 
 export type { Escrow, Reservation };
-export { admit, checkTime, remaining, reserveWithin, waiting, wakeAt };
+export { admit, checkTime, remaining, reserveWithin, settleEscrow, waiting, wakeAt };

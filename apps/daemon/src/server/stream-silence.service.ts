@@ -95,15 +95,17 @@ function resume(target: WatchTarget, silentSince: number): void {
   watch.unwatch?.();
   watch.unwatch = undefined;
   watch.silentSince = undefined;
-  enqueueUncounted(ctx, {
-    stream,
-    payload: buildSilenceEventFrame({
-      kind: "resumed",
-      seat: stream.label,
-      silentForMs: drewAt - silentSince,
-      lastOutputAt: drewAt,
-    }),
-  });
+  if (stream.wantedEvents === undefined || stream.wantedEvents.has("resumed")) {
+    enqueueUncounted(ctx, {
+      stream,
+      payload: buildSilenceEventFrame({
+        kind: "resumed",
+        seat: stream.label,
+        silentForMs: drewAt - silentSince,
+        lastOutputAt: drewAt,
+      }),
+    });
+  }
   // Queuing the frame can end the connection; a watch it ended arms nothing.
   if (isWatching(target)) {
     arm(target, watch.silentForMs);
@@ -116,16 +118,18 @@ function reportSilent(target: WatchTarget, options: { marks: QuietMarks; evidenc
   const { since } = marks;
   watch.silentSince = since;
   watch.unwatch = ctx.features.screens.watchRevision(stream.seat, (): void => resume(target, since));
-  enqueueUncounted(ctx, {
-    stream,
-    payload: buildSilenceEventFrame({
-      kind: "silent",
-      seat: stream.label,
-      silentForMs: ctx.clock.now() - since,
-      lastOutputAt: marks.lastOutputAt,
-      ...evidence,
-    }),
-  });
+  if (stream.wantedEvents === undefined || stream.wantedEvents.has("silent")) {
+    enqueueUncounted(ctx, {
+      stream,
+      payload: buildSilenceEventFrame({
+        kind: "silent",
+        seat: stream.label,
+        silentForMs: ctx.clock.now() - since,
+        lastOutputAt: marks.lastOutputAt,
+        ...evidence,
+      }),
+    });
+  }
 }
 
 async function announce(target: WatchTarget): Promise<void> {

@@ -39,11 +39,13 @@ describe("observable seat activity", () => {
     expect(activityOf(false, { ...initial, observedAt: 3000 })).toMatchObject({
       state: "unknown",
       lastOutputAt: undefined,
+      silenceMs: 2000,
     });
     expect(activityOf(false, observation)).toMatchObject({
       state: "working",
       source: "output",
       lastOutputAt: 2000,
+      silenceMs: 1000,
     });
     const quiet = { ...observation, observedAt: 4000 };
     expect(activityOf(false, quiet)).toMatchObject({ state: "unknown", source: "process" });
@@ -114,14 +116,18 @@ describe("live process state", () => {
     expect(
       activityOf(false, { ...active, frame: "response required", program: { state: "working", at: 2000 } }),
     ).toMatchObject({ state: "waiting", source: "profile" });
-    expect(
-      activityOf(true, { ...active, frame: "response required", program: { state: "idle", at: 2000 } }),
-    ).toMatchObject({
+    const dead = activityOf(true, {
+      ...active,
+      frame: "response required",
+      program: { state: "idle", at: 2000 },
+    });
+    expect(dead).toMatchObject({
       state: "dead",
       source: "process",
       observedAt: 3000,
       lastOutputAt: 2000,
     });
+    expect(dead.silenceMs).toBeUndefined();
   });
 
   test("a question's words are only text while the working line or the empty prompt shows, or above the bottom rows", () => {

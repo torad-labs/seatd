@@ -143,6 +143,8 @@ export function createStatusScreenBridge(screens: ScreenService): StatusScreenPo
         ?.trim();
     },
     isIncomplete: (seat: SeatName): boolean => screens.isIncomplete(seat),
+    activityOf: (seat: SeatName): ReturnType<NonNullable<StatusScreenPort["activityOf"]>> =>
+      screens.activityOf(seat),
   };
 }
 

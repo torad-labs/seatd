@@ -38,6 +38,8 @@ const ADDED_FIELDS = [
   "hostSession",
   "requester",
   "id",
+  "lastOutputAt",
+  "silenceMs",
   "kind",
   "ephemeral",
   "tags",
@@ -194,7 +196,9 @@ describe("a reply grows at its end", () => {
     expect(grouped).toMatchObject({ workDir: folderOf("grouped"), group: GROUP });
     expect(grouped?.id).toMatch(SEAT_ID_PATTERN);
     expect(grouped?.activity).toBeOneOf<string | undefined>(ACTIVITIES);
+    expect(typeof grouped?.silenceMs).toBe("number");
     expect(seats.find((row) => row.seat === "exited")?.activity).toBe("dead");
+    expect(seats.find((row) => row.seat === "exited")?.silenceMs).toBeUndefined();
     const statusById = await daemon.cli.succeeded(["status", grouped?.id ?? ""]);
     expect(statusById).toMatchObject({ seat: grouped?.id });
   });

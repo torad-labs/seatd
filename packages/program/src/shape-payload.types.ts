@@ -10,7 +10,7 @@ import type {
 import type { FieldSchema, SchemaRegistry, Shape } from "./field-schema.policy.ts";
 import type { NativeOperation } from "./native-outcomes.policy.ts";
 import type { ActionRetrySpec } from "./program-data.types.ts";
-import type { RequestIntent, RequestOptions } from "./program-intents.types.ts";
+import type { CleanupIntent, RequestIntent, RequestOptions } from "./program-intents.types.ts";
 
 interface Port<T = unknown> {
   readonly name: string;
@@ -39,8 +39,11 @@ type Input<S extends Shape> = {
         : unknown;
 };
 
+type CleanupCallOptions = Pick<CleanupIntent, "reads" | "lateReads">;
+
 interface Action<T = never, Owner extends string | undefined = string> {
   (input: T, options?: RequestOptions): RequestIntent;
+  (input: Partial<T>, options: CleanupCallOptions): CleanupIntent;
   readonly key: string;
   readonly owner: Owner;
   readonly input: Shape;
@@ -127,6 +130,7 @@ export type {
   Actions,
   AgentBinding,
   Binding,
+  CleanupCallOptions,
   Connected,
   EventRef,
   FieldPayload,

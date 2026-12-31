@@ -19,17 +19,20 @@ interface Position {
 interface Reachability {
   readonly entries: Map<string, readonly string[]>;
   readonly cold: Set<string>;
+  readonly resolved: Set<string>;
   readonly predecessors: Map<string, Set<string>>;
   readonly unpaid: Map<string, Set<string>>;
   readonly hotTerminals: string[];
+  readonly hotWaits: Map<string, readonly string[]>;
   readonly hotSteps: Map<string, readonly string[]>;
 }
 const maxPositions = 16_384;
 type Step = Position & {
   successors: readonly string[];
+  waitPort: string | undefined;
   hasCost: boolean;
   isExpiryRoute: boolean;
-  isExpiredFailure: boolean;
+  isFailureAbort: boolean;
 };
 
 function link(graph: Reachability, from: string, to: string): void {
@@ -47,8 +50,11 @@ function recordTransition(
   const reached = JSON.stringify([node.event, state, target, node.isExpiry]);
   const origin = JSON.stringify([node.event, state, node.isExpiry]);
   link(graph, origin, reached);
-  if (node.isExpiredFailure || monitor.states[target]?.kind === "cold") {
+  if (monitor.states[target]?.kind === "cold") {
     graph.cold.add(reached);
+    graph.resolved.add(reached);
+  } else if (node.isFailureAbort) {
+    graph.resolved.add(reached);
   }
   let path = node.history.get(state) ?? [state];
   if (state !== target) {
@@ -58,7 +64,7 @@ function recordTransition(
     graph.entries.set(reached, path);
   }
   const isHot = monitor.states[target]?.kind === "hot";
-  if (node.successors.length === 0 && isHot && !node.isExpiredFailure) {
+  if (node.successors.length === 0 && isHot && !node.isFailureAbort) {
     graph.hotTerminals.push(node.path.join(" → "));
   }
   const isUnpaid = !node.hasCost && monitor.states[state]?.kind === "hot";
@@ -80,7 +86,11 @@ function recordSuccessors(
     const next = JSON.stringify([event, target, node.isExpiryRoute]);
     link(graph, reached, next);
     if (isHot) {
-      graph.hotSteps.set(next, [...node.path, event]);
+      const trace = [...node.path, event];
+      graph.hotSteps.set(next, trace);
+      if (node.waitPort === event) {
+        graph.hotWaits.set(next, trace);
+      }
       if (isUnpaid) {
         const successors = graph.unpaid.get(origin) ?? new Set<string>();
         successors.add(next);
@@ -114,30 +124,45 @@ function follow(
   return { ...node, states, history };
 }
 
-function hotTrap(monitor: SpecMonitor, graph: Reachability): void {
-  const { cold } = graph;
-  for (const target of cold) {
-    for (const before of graph.predecessors.get(target) ?? []) {
-      cold.add(before);
+function propagate(targets: Set<string>, predecessors: ReadonlyMap<string, ReadonlySet<string>>): void {
+  for (const target of targets) {
+    for (const before of predecessors.get(target) ?? []) {
+      targets.add(before);
     }
   }
+}
+
+function hotTrap(monitor: SpecMonitor, graph: Reachability): void {
+  propagate(graph.cold, graph.predecessors);
+  propagate(graph.resolved, graph.predecessors);
+  // A hot success still needs a real path to cold; an abort alone cannot certify it.
+  let destinations = graph.resolved;
+  if (graph.hotTerminals.length > 0) {
+    destinations = graph.cold;
+  }
   for (const [state, path] of graph.entries) {
-    if (!cold.has(state)) {
+    if (!destinations.has(state)) {
       throw new Error(`HOT_TRAP: ${monitor.name}: ${path.join(" → ")} → no produced path to cold`);
     }
   }
 }
 
 /** Check every successor, not just the first arm that can reach a cold state.
- * Only requests and attachments spend a non-renewable execution allowance. */
+ * Explicit failure aborts discharge an error branch without letting a hot state settle in success,
+ * park in a waiting dead-end with no path to cold, or loop in an unbounded unpaid hot cycle. */
 function checkHotPaths(monitor: SpecMonitor, reach: Reachability): void {
   const [terminal] = reach.hotTerminals;
   if (terminal !== undefined) {
     throw new Error(`HOT_TRAP: ${monitor.name}: ${terminal} → unresolved hot branch`);
   }
+  for (const [node, trace] of reach.hotWaits) {
+    if (!reach.cold.has(node)) {
+      throw new Error(`HOT_TRAP: ${monitor.name}: ${trace.join(" → ")} → unresolved hot branch`);
+    }
+  }
   const remaining = new Set(reach.hotSteps.keys());
   for (const [node, trace] of reach.hotSteps) {
-    if (!reach.cold.has(node)) {
+    if (!reach.resolved.has(node)) {
       throw new Error(`HOT_TRAP: ${monitor.name}: ${trace.join(" → ")} → unresolved hot branch`);
     }
   }
@@ -161,6 +186,16 @@ function spendsAllowance(exit: Exit): boolean {
   return exit.kind === "request" || exit.kind === "attach";
 }
 
+function waitPortOf(exit: Exit): string | undefined {
+  if (exit.kind === "awakeable" && exit.isTimer !== true) {
+    return exit.port;
+  }
+  if (exit.kind === "request" && exit.reply !== undefined) {
+    return exit.reply.wake.port;
+  }
+  return undefined;
+}
+
 function expiryRoute(node: Position, exit: Exit, hasExpired: boolean | undefined): boolean {
   return (
     hasExpired === true ||
@@ -180,11 +215,9 @@ function expand(
     return;
   }
   // Expiry is a distinct path, never an extra unpaid edge of the normal wake.
-  // Only a non-success termination on that path can discharge a hot wait.
   const branches = paths(rule.intent, graph.events.get(node.event) ?? {});
   for (const { exit, facts, hasExpired, hasCost } of branches) {
     const isExpiryRoute = expiryRoute(node, exit, hasExpired);
-    const isExpiredFailure = isExpiryRoute && exit.kind === "stop" && !isSuccessfulStop(exit);
     const events = directEvents(exit, graph.contract);
     if (node.event === "program.started" && exit.kind !== "stop") {
       events.push(...graph.roots.slice(1));
@@ -194,9 +227,10 @@ function expand(
       {
         ...node,
         successors: events,
+        waitPort: waitPortOf(exit),
         hasCost: hasCost === true || spendsAllowance(exit),
         isExpiryRoute,
-        isExpiredFailure,
+        isFailureAbort: exit.kind === "stop" && !isSuccessfulStop(exit),
       },
       facts,
       reach,
@@ -222,7 +256,9 @@ function checkMonitor(monitor: SpecMonitor, graph: Graph): void {
     entries: new Map(),
     predecessors: new Map(),
     cold: new Set(),
+    resolved: new Set(),
     hotTerminals: [],
+    hotWaits: new Map(),
     hotSteps: new Map(),
     unpaid: new Map(),
   };

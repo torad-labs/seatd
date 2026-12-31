@@ -105,9 +105,32 @@ A program-only consumer can import `connectPrograms` from `@seatd/client/program
 
 See [two Unix commands](../examples/programs/dispatch.ts), [the shared service](../examples/programs/service.ts), [its JSON lines peer](../examples/programs/catalog.ts), [the attended program](../examples/programs/attended.ts), and [the living self-evolving organism](../examples/programs/living-organism.ts). A cluster owns its seats and borrows clients. Its wires describe allowed connections, not permission to control another member. Set action and wall-time limits together. Cleanup drains dependents before providers.
 
+Set `sandbox` on a cluster to supply the default for its `cap.program` and `cap.agent` seats, for example
+`sandbox: { profile: "worker", readOnlyPaths: ["/data"] }`. A seat's explicit sandbox replaces this default.
+Sibling clusters can use different defaults. Borrowing a service does not change its confinement.
+
+For an `onExit` cleanup, `reads` and the payload capture values when the duty is registered. Use
+`lateReads` for state that changes later, such as an identifier returned by the acquisition itself:
+
+```ts
+pool.actions.acquire({}, {
+  onExit: [pool.actions.release({}, {
+    reads: { pool: "poolName" },
+    lateReads: { leaseId: "activeLease" },
+  })],
+})
+```
+
+The keys name arguments; the strings name state fields. Include both fields in the rule's explicit
+`reads` list if it has one. Late values override captured arguments at the first drain claim. Recovery
+uses that exact request, not a second read of the state.
+
 The stdio driver captures a bounded UTF-8 prefix and reports the complete stream’s `outputBytes` and `outputDigest`. It parses JSON only from complete output. A tool’s own JSON field named `truncated` keeps its value; otherwise that field describes the capture.
 
 A replacement fences the old key before interrupting its owned stdio invocation or targeting a supported agent turn. For a JSON lines tool or custom adapter without targeted cancellation, reconciliation waits within the run deadline. A revoked confined operation may remain unresolved; a successor cannot use it as proof. A shared ticket never authorizes stopping the provider. For a custom adapter, targeted cancellation depends on the verified agent-turn catalog advertising `prompt` and `cancelTurn`, not the capability label. Only a matching original application receipt can record a cancelled turn. It remains late evidence, never proof for the replacement.
+
+An explicit `stop("failure")` may abort while a `spec()` monitor is hot. It does not certify a success
+label, make a wait with no route to cold valid, or allow an unbounded hot cycle.
 
 An expiring wait can end in failure or exhaustion without proving success, including through a named expiry handler. A retry must spend a finite allowance. A success path must still satisfy the monitor and all required receipts. A policy that forbids a mandatory settlement duty is rejected before launch.
 
@@ -207,6 +230,13 @@ Every node in a Seatd program can itself be a full Seatd program: an inline `clu
 A managed program objective declares an `extension` with `maxProposals`, `maxActions`,
 `maxChildren`, `maxDepth` and a list of `ports`. Each port pins an `id`, an immutable child objective (`child`),
 the allowed `actions`, a positive `reserveMs` for the parent and optionally a successor role and `realmPolicy`.
+
+Each attachment reserves its worst-case action cost before launch. After a clean return, only
+the actions used by the child and its descendants stay charged to `extension.maxActions`.
+A fault, cancellation or incomplete return keeps the reservation. Neither proposal attempts
+nor child counts are refunded. With `--signals`, an authorized `operation.decision` report can
+credit a parent choice through the attachment, including through a batch slot.
+
 For an initial wait (where multiple heterogeneous children can run in parallel before the parent starts), declare required evidence with that `id`, `producer` and `generation: 1`. For a **mid-run dynamic expansion**, declare the port and its typed success/refusal outcomes in `effects`, then issue `attach` from a rule:
 
 ```ts
@@ -266,6 +296,15 @@ both `proposal` and `batch` in the `attach` payload. Seatd routes the child dire
 `BatchRunner` and returns `batchStatus`, `expected`, `success`, `loss`, `graded`, `skipped`,
 `invalid` and `replacements` on `returned`, keeping multi-hundred-slot campaigns well under
 the per-program 256-request ceiling with no outside driver loop.
+
+## Service request epochs
+
+For a finite program, `limit` is the total request budget (at most 256). For a program with
+`mode: "service"`, it is the budget per epoch. Closing the last request starts the next epoch
+in the same journal transaction. The run ID, state, receipts, active leases and pending
+`onExit` actions survive. Epochs do not extend an in-flight request deadline or renew
+topology budgets. `seatd inspect` shows `serviceEpoch` after the first rollover, and
+`terminalLabel` and a bounded `returned` summary when the program provides them.
 
 ## External event wakes
 

@@ -3,20 +3,24 @@ import type { Controller } from "@seatd/program/reactions";
 import { positive } from "@seatd/program/schema";
 import { clearRetry, isReadyToDispatch, validateAndPlanRetry } from "./action-retry.policy.ts";
 import { expireChoice, resolveChoice } from "./choice.policy.ts";
-import { budgeted, resumeBudget } from "./cluster-budget.policy.ts";
+import { budgeted } from "./cluster-budget.policy.ts";
 import { revisedFrontier } from "./evidence.policy.ts";
 import { beginCleanup, drainFinalizers, finishCleanup, released } from "./finalizer.policy.ts";
 import { advanceFinalizer } from "./finalizer-claim.policy.ts";
 import { initial as initialCut, replayStart } from "./initial.policy.ts";
-import { handleKeyed, resolveAwakeable, settleQuiescentKeyedState, waiting } from "./keyed.policy.ts";
-import { verifyLateReceipt } from "./late-receipt.policy.ts";
+import { resolveAwakeable, settleQuiescentKeyedState, waiting } from "./keyed.policy.ts";
 import { localStep } from "./local-step.policy.ts";
 import { idleWindow, resumeWindow, terminal } from "./program-status.policy.ts";
 import { propose, selected } from "./proposal.policy.ts";
 import { checkCriterion, issue, matchesReceipt, settle } from "./proposal-issue.policy.ts";
-import { rememberKey, workingSet } from "./reaction-window.policy.ts";
 import type { Admission, Cut, Entry, Input, Receipt } from "./reactions.types.ts";
 import { acknowledge } from "./reply-handle.policy.ts";
+import {
+  advanceKeyedWithEpochRoll,
+  type EpochHistory,
+  replayEpochWithAdvance,
+  rollClosedServiceRequest,
+} from "./service-epoch.policy.ts";
 
 const initial: typeof initialCut = initialCut;
 function reduce(admission: Admission, before: Cut, { seq, at }: { seq: number; at: number }): Cut {
@@ -132,7 +136,7 @@ function dispatch(admission: Admission, before: Cut, seq: number): Cut {
   return { ...before, phase: "sent", cause: seq };
 }
 function advanceSpecial(admission: Admission, before: Cut, step: StepOptions): Cut | undefined {
-  const { input, at, seq } = step;
+  const { input } = step;
   if (input.kind === "invalidate") {
     return invalidate(admission, before, input);
   }
@@ -140,16 +144,10 @@ function advanceSpecial(admission: Admission, before: Cut, step: StepOptions): C
     return advanceFinalizer(admission, before, input);
   }
   if (input.kind === "keyed") {
-    return handleKeyed(admission, before, {
-      input,
-      seq,
-      at,
-      reduce,
-      isStale: step.isStale ?? before.keyedScopes?.[input.scope]?.supersededKeys.includes(input.key) ?? false,
-    });
+    return advanceKeyedWithEpochRoll(admission, before, { input, step, reduce });
   }
   if (input.kind === "awake") {
-    return resolveAwakeable(admission, before, { input, seq, at, reduce });
+    return resolveAwakeable(admission, before, { input, seq: step.seq, at: step.at, reduce });
   }
   return undefined;
 }
@@ -163,17 +161,20 @@ function advanceCore(admission: Admission, before: Cut, step: StepOptions): Cut 
     return dispatch(admission, before, seq);
   }
   if (input.kind === "receipt" && before.phase === "sent") {
-    const retryIssue = validateAndPlanRetry(admission, before, { receipt: input.receipt, seq, at });
+    const active = rollClosedServiceRequest(admission, before, { at });
+    const retryIssue = validateAndPlanRetry(admission, active, { receipt: input.receipt, seq, at });
     if (retryIssue !== undefined) {
-      return issue(admission, before, retryIssue);
+      return issue(admission, active, retryIssue);
     }
-    return acknowledge(answer(clearRetry(before), input.receipt, { seq, at }));
+    return acknowledge(answer(clearRetry(active), input.receipt, { seq, at }));
   }
   if (input.kind === "unknown" && before.phase === "sent") {
-    return acknowledge({ ...clearRetry(before), phase: "answered", cause: seq, event: "check.unknown" });
+    const active = clearRetry(rollClosedServiceRequest(admission, before, { at }));
+    return acknowledge({ ...active, phase: "answered", cause: seq, event: "check.unknown" });
   }
   if (input.kind === "expire" && before.phase === "committed" && at >= before.deadline) {
-    return acknowledge({ ...clearRetry(before), phase: "answered", cause: seq, event: "check.expired" });
+    const active = clearRetry(rollClosedServiceRequest(admission, before, { at }));
+    return acknowledge({ ...active, phase: "answered", cause: seq, event: "check.expired" });
   }
   throw new Error(`Cannot ${input.kind} at ${before.phase} for ${admission.binding.realm.run}`);
 }
@@ -196,7 +197,10 @@ function advance(admission: Admission, before: Cut, step: StepOptions): Cut {
     apply: () => transition(admission, current, step),
   });
   const drained = settleQuiescentKeyedState(admission, transitioned, step.seq);
-  const next = idleWindow(budgeted(admission, drained, step));
+  let next = idleWindow(budgeted(admission, drained, step));
+  if (next.phase === "answered" && next.forbidden !== undefined && next.cause === step.seq) {
+    next = idleWindow(rollClosedServiceRequest(admission, next, { at: step.at }));
+  }
   if (
     !admission.isLegacyReduction &&
     before.phase !== "closed" &&
@@ -234,45 +238,25 @@ interface History {
   readonly entries: readonly Entry[];
 }
 
-function checkpoint(before: Cut, next: Cut, entry: Entry): Cut {
-  if (entry.compact) {
-    return workingSet(before, next);
-  }
-  return next;
-}
-
-/** Data only. Never accept a dispatcher, database connection or executable plan. */
+/** Full histories and archived windows replay exactly the same transitions. */
 function replay(history: History): Cut {
-  const { admission, started, entries } = history;
-  let cut = replayStart(history);
-  const seen = new Set<string>();
-  for (const [index, entry] of entries.entries()) {
-    if (index === history.clusterThrough) {
-      cut = resumeBudget(admission, cut, started, entries.slice(0, index));
-    }
-    if (entry.input.kind === "lateReceipt") {
-      const prior = entries[entry.input.dispatch - 1];
-      if (entry.input.dispatch >= entry.seq) {
-        throw new Error("Late receipt has no matching dispatch");
-      }
-      verifyLateReceipt(admission, prior, entry.input.receipt, history.turnThrough);
-    }
-    let reducer = admission;
-    if (index < (history.legacyThrough ?? 0)) {
-      reducer = { ...admission, isLegacyReduction: true };
-    }
-    const isStale = rememberKey(seen, cut, entry.input);
-    const next = advance(reducer, cut, { ...entry, isStale });
-    const expected = checkpoint(cut, next, entry);
-    if (entry.seq !== index + 1 || JSON.stringify(expected) !== JSON.stringify(entry.cut)) {
-      throw new Error(`Diverged after ${index}: ${cut.event} → ${expected.rule}, cause ${cut.cause}`);
-    }
-    cut = expected;
-  }
+  const cut = replayEpochWithAdvance(
+    {
+      ...history,
+      fromSeq: 1,
+      baseCut: replayStart(history),
+      seenKeys: [],
+    },
+    advance,
+  );
   if (cut.phase !== "closed") {
-    throw new Error(`Incomplete history at ${entries.length}: ${cut.phase}`);
+    throw new Error(`Incomplete history at ${history.entries.length}: ${cut.phase}`);
   }
   return cut;
+}
+
+function replayEpoch(history: EpochHistory): Cut {
+  return replayEpochWithAdvance(history, advance);
 }
 
 export type {
@@ -286,4 +270,4 @@ export type {
   Request,
 } from "./reactions.types.ts";
 export type { History };
-export { advance, initial, replay };
+export { advance, initial, replay, replayEpoch };

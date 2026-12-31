@@ -7,6 +7,7 @@ import { malformed, ok, type ParseResult } from "./protocol-result.ts";
 import {
   isNumber,
   isString,
+  numberOrUndefined,
   type OrUnknown,
   objectOf,
   requireBoolean,
@@ -128,19 +129,18 @@ function requireStatusAssistant(result: JsonObject): ParseResult<StatusAssistant
   return ok(section.value);
 }
 
-/**
- * The fields appended after the sourced sections, each read as a daemon that predates it leaves it out. Activity and
- * pressure are refused when malformed, the others read leniently.
- */
-function appendedFieldsOf(
-  result: JsonObject,
-): ParseResult<
-  Pick<
-    StatusResult,
-    "activity" | "work" | "launch" | "isolation" | "pressure" | "kind" | "isEphemeral" | "tags"
-  > &
-    ScopedSeat
-> {
+interface AppendedStatusFields extends SeatClassificationResult, ScopedSeat {
+  readonly isolation?: IsolationSummary | undefined;
+  readonly activity?: StatusActivity;
+  readonly lastOutputAt?: number | undefined;
+  readonly silenceMs?: number | undefined;
+  readonly work?: string | undefined;
+  readonly launch?: SeatLaunchSection | undefined;
+  readonly pressure?: StatusPressure | undefined;
+}
+
+/** Appended fields read leniently except activity and pressure, which fail when malformed. */
+function appendedFieldsOf(result: JsonObject): ParseResult<AppendedStatusFields> {
   const activity = readStatusActivity(result, STATUS_ACTIVITY_MEMBERS);
   if (!activity.ok) {
     return activity;
@@ -153,8 +153,12 @@ function appendedFieldsOf(
   if (!classification.ok) {
     return classification;
   }
+  const lastOutputAt = numberOrUndefined(result, "lastOutputAt");
+  const silenceMs = numberOrUndefined(result, "silenceMs");
   return ok({
     ...activity.value,
+    ...(lastOutputAt !== undefined && { lastOutputAt }),
+    ...(silenceMs !== undefined && { silenceMs }),
     isolation: readIsolation(result.isolation),
     work: stringOrUndefined(result, "work"),
     launch: readSeatLaunchSection(result),
@@ -264,37 +268,18 @@ export interface StatusAssistant {
   readonly source: StatusAssistantSource;
 }
 
-/**
- * `status` answers what the daemon can see and names where each part came from. Activity evidence
- * describes owned processes, terminal output, profile hints and uncertainty. Every source is one this
- * build knows or `"unknown"`, which a newer daemon's source reads as.
- */
-export interface StatusResult extends SeatClassificationResult, ScopedSeat {
-  readonly isolation?: IsolationSummary | undefined;
+/** `status` answers what the daemon observes, each section beside its source (`"unknown"` for newer sources). */
+export interface StatusResult extends AppendedStatusFields {
   readonly seat: string;
   readonly process: StatusProcess;
   readonly processSource: OrUnknown<"process">;
-  /** Absent when the seat has no screen yet. */
   readonly screen: StatusScreen | undefined;
   readonly screenSource: OrUnknown<"screen" | "none">;
-  /** Absent for an operational seat, which has no labeled episode. */
   readonly episode: StatusEpisode | undefined;
   readonly episodeSource: OrUnknown<"episode" | "none">;
-  /** Absent for a seat spawned ad hoc, with no stored row, and for a stored row that cannot be read. */
   readonly declaration: StatusDeclaration | undefined;
   readonly declarationSource: StatusDeclarationSource;
   readonly lastAssistant: StatusAssistant;
-  /** Absent when talking to a daemon predating activity status. */
-  readonly activity?: StatusActivity;
-  /** The seat's work label, behind `work-label`; undefined when it has none, or from a daemon that does not say. */
-  readonly work?: string | undefined;
-  /**
-   * What the seat runs, where, who started it and since when (`seat-launch.ts`), after `work`; undefined from a
-   * daemon that predates it and for a seat it has no launch for.
-   */
-  readonly launch?: SeatLaunchSection | undefined;
-  /** The pressure on the seat's run, after `launch`; absent when nothing in it is set (`status-pressure.ts`). */
-  readonly pressure?: StatusPressure | undefined;
 }
 
 export function readStatusResult(result: JsonValue): ParseResult<StatusResult> {

@@ -132,6 +132,45 @@ function faultsIn(store: WorkflowStore, id: string): { cleanupFault?: unknown; e
   };
 }
 
+const MAX_RETURNED_JSON_BYTES = 2048;
+const MAX_RETURNED_STRING_CHARS = 256;
+const MAX_RETURNED_KEYS = 16;
+
+function truncateReturnedString(text: string): string {
+  if (text.length <= MAX_RETURNED_STRING_CHARS) {
+    return text;
+  }
+  return `${text.slice(0, MAX_RETURNED_STRING_CHARS)}…`;
+}
+
+function summarizeReturned(returned: Exclude<Cut["returned"], undefined>): unknown {
+  if (typeof returned === "string") {
+    return truncateReturnedString(returned);
+  }
+  if (returned === null || typeof returned !== "object") {
+    return returned;
+  }
+  if (JSON.stringify(returned).length <= MAX_RETURNED_JSON_BYTES) {
+    return returned;
+  }
+  if (Array.isArray(returned)) {
+    return { kind: "array", length: returned.length };
+  }
+  const summary: Record<string, unknown> = {};
+  for (const [key, fieldValue] of Object.entries(returned).slice(0, MAX_RETURNED_KEYS)) {
+    if (typeof fieldValue === "string") {
+      summary[key] = truncateReturnedString(fieldValue);
+    } else if (fieldValue === null || typeof fieldValue !== "object") {
+      summary[key] = fieldValue;
+    } else if (Array.isArray(fieldValue)) {
+      summary[key] = `[array:${fieldValue.length}]`;
+    } else {
+      summary[key] = "[object]";
+    }
+  }
+  return summary;
+}
+
 // Inspection uses durable addresses only. Neither request payloads nor awakeable tokens are public.
 function causalInspection(store: WorkflowStore, id: string): unknown {
   return store.db.transaction(() => {
@@ -161,6 +200,9 @@ function causalInspection(store: WorkflowStore, id: string): unknown {
         .get(id, id) !== null && { kind: "terminal" }),
       ...(cut.ruleFailure && { ruleFailure: cut.ruleFailure }),
       ...(cut.disposition !== undefined && { disposition: cut.disposition }),
+      ...(cut.terminalLabel !== undefined && { terminalLabel: cut.terminalLabel }),
+      ...(cut.returned !== undefined && { returned: summarizeReturned(cut.returned) }),
+      ...(cut.serviceEpoch !== undefined && { serviceEpoch: cut.serviceEpoch }),
       ...(cut.cleanup && { cleanup: cut.cleanup }),
       ...faultsIn(store, id),
       event: cut.event,

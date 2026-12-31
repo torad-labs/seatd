@@ -1,6 +1,7 @@
 import type { Database } from "bun:sqlite";
 import { causalSchema } from "./causal.sqlite.ts";
 import { SIDE_SCHEMA } from "./reactions-side.sqlite.ts";
+import { SERVICE_EPOCHS_SCHEMA } from "./service-epochs.sqlite.ts";
 
 const SCHEMA = `
   CREATE TABLE IF NOT EXISTS reaction_runs(
@@ -30,7 +31,8 @@ const SCHEMA = `
   CREATE INDEX IF NOT EXISTS proof_source ON proof_revisions(run,source,ordinal);
   ${causalSchema}
   CREATE INDEX IF NOT EXISTS reaction_origin_steps ON reaction_origins(run,seq);
-  ${SIDE_SCHEMA}`;
+  ${SIDE_SCHEMA}
+  ${SERVICE_EPOCHS_SCHEMA}`;
 
 export function initializeJournal(db: Database): void {
   db.transaction(() => {

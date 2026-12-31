@@ -220,6 +220,7 @@ export type {
   PolicyRunner,
   RealmPolicy,
   SandboxConfig,
+  SandboxConfig as AgentSandbox,
   SandboxNetwork,
   ScopeSpec,
   ServiceCapability,

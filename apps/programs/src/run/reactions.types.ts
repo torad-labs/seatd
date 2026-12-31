@@ -93,6 +93,7 @@ interface FinalizerRecord {
   readonly scopeKey?: string;
   readonly epoch: number;
   readonly arguments?: Fields;
+  readonly lateReads?: Readonly<Record<string, string>>;
   readonly request?: Request;
   readonly receipt?: Receipt;
   readonly status: "armed" | "draining" | "drained";
@@ -206,6 +207,7 @@ interface Cut {
   readonly pendingDisposition?: "success" | "graduated";
   readonly returned?: Fields[string];
   readonly terminalLabel?: string;
+  readonly serviceEpoch?: number;
   readonly mode?: "attended" | "service" | "autonomous";
   readonly choice?: Menu;
   readonly selection?: Selection;

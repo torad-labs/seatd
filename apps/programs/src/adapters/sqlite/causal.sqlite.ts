@@ -1,17 +1,17 @@
 import { resolveCapabilityAction } from "../../run/cluster-order.policy.ts";
 import type { Admission, Cut, Entry } from "../../run/reactions.types.ts";
+import {
+  type Decision,
+  delegatedOrigin,
+  lineageFrames,
+  type Origin,
+  originFor,
+  references,
+} from "./causal-lineage.sqlite.ts";
 import { declarations, training } from "./tap-fields.sqlite.ts";
 import type { WorkflowStore } from "./workflows.sqlite.ts";
 
 type Database = WorkflowStore["db"];
-interface Decision {
-  id: string;
-  actor: string;
-  role: string;
-  checkpoint: string;
-  mode?: string | undefined;
-}
-
 const causalSchema = `
   CREATE TABLE IF NOT EXISTS reaction_origins(
     run TEXT NOT NULL REFERENCES reaction_runs(run) ON DELETE CASCADE,
@@ -79,10 +79,6 @@ interface Path {
 interface Blocked {
   restriction: "restricted-effect" | "restricted-decision" | "restricted-report";
 }
-interface Origin extends Decision {
-  operation: string;
-  learning: number | null;
-}
 function decision({ id, actor, role, checkpoint, mode }: Origin): Decision {
   if (mode === "model" && (actor !== role || actor === "host" || actor === "rule" || checkpoint === "")) {
     return { id, actor, role, checkpoint: "", mode: "unverified" };
@@ -99,30 +95,6 @@ interface Search {
   inputVersion: number;
   subject: string;
   seq: number;
-}
-
-function references(
-  payload: string,
-  context: { subject: string; contributor: unknown; direct: Origin | null },
-): Set<string> | undefined {
-  const { subject, contributor, direct } = context;
-  const body: { arguments?: Record<string, unknown> } = JSON.parse(payload);
-  if (!direct && body.arguments?.subject !== subject) {
-    return;
-  }
-  const refs = new Set<string>();
-  if (!direct) {
-    refs.add(subject);
-  }
-  if (contributor !== undefined) {
-    if (typeof contributor !== "string" || body.arguments?.contributor !== contributor) {
-      return;
-    }
-    if (contributor !== subject) {
-      refs.add(contributor);
-    }
-  }
-  return refs;
 }
 
 interface Applied extends Origin {
@@ -175,18 +147,29 @@ function applications(db: Database, run: string, search: Search): (ref: string) 
     lookup.all(run, ref, inputVersion, seq, reportAction, outcome, String(search.suite), codes);
 }
 
+function delegatedPath(origin: Origin | null, operation: string): Path | Blocked | undefined {
+  if (!origin) {
+    return;
+  }
+  if (origin.learning !== 1) {
+    return { restriction: "restricted-decision" };
+  }
+  return { operation, decisions: [decision(origin)] };
+}
+
 function collect(db: Database, run: string, search: Search): Path | Blocked | undefined {
   const { refs, direct, operation, subject } = search;
   // Inspect all matches before treating a missing or ambiguous link as unresolved.
   // A denied second contributor must not disappear behind a permitted first one.
-  const lookup = applications(db, run, search);
-  const decisions: Decision[] = [];
-  if (direct) {
-    decisions.push(direct);
-  }
+  const frames = lineageFrames(db, run, search.seq);
+  const lookups = frames.map((frame) => applications(db, frame.run, { ...search, seq: frame.beforeSeq }));
+  const decisions: Decision[] = [direct].filter((choice) => choice !== null);
   let origin = operation;
   for (const ref of refs) {
-    const rows = lookup(ref);
+    const rows = lookups.flatMap((lookup) => lookup(ref));
+    if (rows.length === 0 && refs.size === 1 && !direct) {
+      return delegatedPath(delegatedOrigin(db, frames), operation);
+    }
     if (rows.some((match) => Boolean(match.assisted) || !training(JSON.parse(match.fields)))) {
       return { restriction: "restricted-effect" };
     }
@@ -204,16 +187,6 @@ function collect(db: Database, run: string, search: Search): Path | Blocked | un
   if (decisions.length === refs.size + Number(direct !== null)) {
     return { operation: origin, decisions };
   }
-}
-
-function originFor(db: Database, run: string, operation: string): Origin | null {
-  return db
-    .query<Origin, [string, string]>(
-      `SELECT o.*,p.mode,p.learning FROM reaction_origins o
-       LEFT JOIN reaction_origin_policies p USING(run,operation)
-       WHERE o.run=? AND o.operation=?`,
-    )
-    .get(run, operation);
 }
 
 // A checker can attest an earlier subject only when the dispatched request named
@@ -292,4 +265,5 @@ function appliedPath(
   }
 }
 
-export { admissionFor, causalSchema, type Decision, issuer, recordOrigin, resolvePath, verdictOrigin };
+export type { Decision } from "./causal-lineage.sqlite.ts";
+export { admissionFor, causalSchema, issuer, recordOrigin, resolvePath, verdictOrigin };

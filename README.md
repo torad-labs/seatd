@@ -89,6 +89,8 @@ seatd inspect shipment7
 
 Import from `@seatd/program` (and Layer-2 helpers from `@seatd/gym` and `@seatd/signals`). Use `cap.program` for an owned executable, `cap.service` for a shared persistent worker, or `callerAction` / `programAction` when the caller or launch objective supplies execution. Build a plan only when you need a portable artifact. A caller with its own evidence requirements can supply `--objective FILE`. [Write rules](wiki/Language.md) · [Run a service or ask a person](wiki/Managed-Lab.md) · [Program SDK](docs/program-sdk.md) · [Recovery](wiki/Operations.md)
 
+To watch a seat without receiving every output notification, run `seatd --json subscribe worker-1 --events exited,idle`. For a snapshot, `seatd --json list` and `seatd --json status worker-1` report how long a live seat has been quiet. [Subscription filters](docs/cli-reference.md#subscribe)
+
 Run `seatd console` in the owner's login session to open the [local program console](docs/program-console.md). Inspect the process map, follow recorded events, answer decisions or callbacks, and message an owned terminal. Keep the printed URL private.
 
 ## Status and platforms

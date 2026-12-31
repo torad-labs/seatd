@@ -1,5 +1,5 @@
 import type { JsonObject } from "./json-value.types.ts";
-import { ok, type ParseResult } from "./protocol-result.ts";
+import { malformed, ok, type ParseResult } from "./protocol-result.ts";
 import {
   isNumber,
   type OrUnknown,
@@ -15,6 +15,7 @@ export interface StatusActivity {
   readonly source: OrUnknown<"process" | "profile" | "output">;
   readonly observedAt: number;
   readonly lastOutputAt: number | undefined;
+  readonly silenceMs?: number | undefined;
   readonly evidence?: StatusActivityEvidence;
 }
 
@@ -56,6 +57,14 @@ export function readStatusActivity(
   if (!lastOutputAt.ok) {
     return lastOutputAt;
   }
+  let silenceMs: number | undefined;
+  const { silenceMs: rawSilence } = section.value;
+  if (rawSilence !== undefined && rawSilence !== null) {
+    if (!isNumber(rawSilence)) {
+      return malformed("reply activity has invalid silenceMs");
+    }
+    silenceMs = rawSilence;
+  }
   const evidence = readActivityEvidence(section.value);
   if (!evidence.ok) {
     return evidence;
@@ -67,6 +76,7 @@ export function readStatusActivity(
       source: source.value,
       observedAt: observedAt.value,
       lastOutputAt: lastOutputAt.value,
+      ...(silenceMs !== undefined && { silenceMs }),
     },
   });
 }

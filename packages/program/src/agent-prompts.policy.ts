@@ -13,8 +13,6 @@ import { byKey, compareKey, type Shape } from "./field-schema.policy.ts";
 import type { CheckObjective } from "./program-data.types.ts";
 import { isRecord, text } from "./schema.policy.ts";
 
-type AgentSandbox = SandboxConfig;
-
 const DEFAULT_SANDBOX_PROFILE = "agent-sandbox";
 
 const BUILTIN_PIPE_AGENT_CATALOGS: Readonly<Record<string, EndpointCatalog>> = {
@@ -227,7 +225,7 @@ function checkPrompts(objective: CheckObjective): void {
   }
 }
 
-export type { AgentSandbox };
+export type { AgentSandbox, SandboxConfig } from "./program-data.types.ts";
 export {
   AGENT_TURN_NATIVE_ACTIONS,
   BUILTIN_PIPE_AGENT_CATALOGS,
