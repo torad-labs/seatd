@@ -1,31 +1,86 @@
-import { type Frontier, nextEvidence, type Observation } from "../../run/evidence.policy.ts";
-import { missingPorts } from "../../run/keyed-coverage.policy.ts";
-import type { Admission } from "../../run/reactions.types.ts";
+import type { Observation } from "../../run/evidence.policy.ts";
+import type { Admission, Input } from "../../run/reactions.types.ts";
+import {
+  isMidRunDeliverable,
+  isPreStartFrontier,
+  isQuiescentForStreamDelivery,
+  resolveMidRunStreamInput,
+  streamOf,
+} from "../../run/stream-delivery.policy.ts";
 import type {
   ChannelRead,
   StreamCursorRecord,
   StreamObservation,
 } from "../../run/stream-observer.adapter.ts";
-import { affectedByGap, routeStream } from "../../run/stream-routing.policy.ts";
+import {
+  cursorOf,
+  isAlreadyCommitted,
+  pendingAfterDelivery,
+  referenceOf,
+  streamMatcher,
+} from "../../run/stream-routing.policy.ts";
 import type { ReactionStore } from "./reactions.sqlite.ts";
-import { writeCursor } from "./stream-cursor.sqlite.ts";
+import { readCursor, writeCursor } from "./stream-cursor.sqlite.ts";
 import type { WorkflowStore } from "./workflows.sqlite.ts";
 
-function referenceOf(obs: StreamObservation): string {
-  let position: string;
-  if (obs.kind === "gap") {
-    position = `gap:${obs.fromCursor}:${obs.toCursor}`;
-  } else {
-    position = `${obs.cursor}:${obs.eventKind}`;
+type Db = WorkflowStore["db"];
+type StreamEvent = Extract<StreamObservation, { kind: "event" }>;
+
+const STREAM_QUEUE_SCHEMA = `
+  CREATE TABLE IF NOT EXISTS endpoint_stream_queue(
+    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+    run TEXT NOT NULL,
+    cap_id TEXT NOT NULL,
+    event_kind TEXT NOT NULL,
+    observation TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS endpoint_stream_queue_heads ON endpoint_stream_queue(run, cap_id, event_kind, seq);
+`;
+
+const initializedQueueDbs = new WeakSet<Db>();
+
+function ensureStreamQueueTable(db: Db): void {
+  if (!initializedQueueDbs.has(db)) {
+    db.run(STREAM_QUEUE_SCHEMA);
+    initializedQueueDbs.add(db);
   }
-  return `stream:${obs.capId}:${position}:${JSON.stringify(obs)}`;
 }
 
-function cursorOf(obs: StreamObservation): number {
+function hasQueuedStreamObservations(db: Db, run: string): boolean {
+  return db.query("SELECT 1 FROM endpoint_stream_queue WHERE run=? LIMIT 1").get(run) !== null;
+}
+
+/** A settled run takes no more events. */
+function discardStreamQueue(db: Db, run: string): void {
+  ensureStreamQueueTable(db);
+  db.run("DELETE FROM endpoint_stream_queue WHERE run=?", [run]);
+}
+
+/**
+ * Keep an event until the run can take it. A gap is no event: the started run goes on past it.
+ * Only the latest undelivered tick of a timer says anything new.
+ */
+function enqueueEvent(
+  db: Db,
+  run: string,
+  { plan, obs }: { plan: Admission["plan"]; obs: StreamObservation },
+): void {
   if (obs.kind === "gap") {
-    return obs.toCursor;
+    return;
   }
-  return obs.cursor;
+  const { capId, eventKind } = obs;
+  if (!isMidRunDeliverable(plan, obs) || isAlreadyCommitted(readCursor(db, { run, capId }), obs)) {
+    return;
+  }
+  if (obs.source === "timer") {
+    db.run("DELETE FROM endpoint_stream_queue WHERE run=? AND cap_id=?", [run, capId]);
+  }
+  db.run("INSERT INTO endpoint_stream_queue(run, cap_id, event_kind, observation) VALUES(?,?,?,?)", [
+    run,
+    capId,
+    eventKind,
+    JSON.stringify(obs),
+  ]);
 }
 
 function append(journal: ReactionStore, run: string, fact: Observation, at: number): boolean {
@@ -40,62 +95,10 @@ function append(journal: ReactionStore, run: string, fact: Observation, at: numb
   }
 }
 
-type StreamPort = Frontier["ports"][number];
-
-// Predict only the reductions already enabled by durable mailbox entries.
-// Nothing is consumed here; the reducer still records each actual winner.
-function pendingAfterDelivery(frontier: Frontier | undefined): ReadonlySet<string> {
-  if (!frontier) {
-    throw new Error("Missing stream frontier");
-  }
-  const consumed = [...frontier.consumed];
-  const projected = { ...frontier, consumed };
-  for (let next = nextEvidence(projected); next !== undefined; next = nextEvidence(projected)) {
-    consumed.push(next);
-  }
-  return new Set(missingPorts(projected).map((port) => port.id));
-}
-
-function streamMatcher(
-  plan: Admission["plan"],
-  ports: readonly StreamPort[],
-  capturedPorts: ReadonlySet<string>,
-  required: () => ReadonlySet<string>,
-): (obs: StreamObservation) => StreamPort | "gap" | undefined {
-  const streams = plan.caps?.filter((cap) => cap.kind === "daemon-stream") ?? [];
-  return (obs: StreamObservation): StreamPort | "gap" | undefined => {
-    // Bind to the declared producer first. A shared transport name must
-    // never let one stream satisfy another stream's evidence obligation.
-    const stream = streams.find((cap) => cap.id === obs.capId);
-    if (
-      streams.length > 0 &&
-      (!stream ||
-        stream.source !== obs.source ||
-        (obs.kind === "event" && !stream.events.includes(obs.eventKind)))
-    ) {
-      throw new Error("Observation outside the declared stream");
-    }
-
-    const unambiguous = !streams.some(
-      (cap) => cap.id !== obs.capId && (cap.source === obs.source || cap.id === obs.source),
-    );
-    const targets = ports.filter(
-      ({ producer }) => producer === obs.capId || (unambiguous && producer === obs.source),
-    );
-    if (obs.kind === "gap") {
-      const missing = required();
-      const affected = targets.filter((port) => missing.has(port.id) && !capturedPorts.has(port.id));
-      if (affectedByGap(stream, affected, obs)) {
-        return "gap";
-      }
-    }
-    return routeStream(stream, targets, { observation: obs, captured: capturedPorts });
-  };
-}
-
 /** The daemon cursor counts raw entries. The journal orders selected facts (including
  * explicit gaps) consecutively within each producer generation. */
-function captureStreamObservations(
+function captureFrontierObservations(
+  db: Db,
   run: string,
   options: {
     readonly observations: readonly StreamObservation[];
@@ -106,20 +109,18 @@ function captureStreamObservations(
 ): { readonly stored: number; readonly acknowledged: number; readonly lastStoredCursor?: number } {
   const { observations, journal, subject, at } = options;
   const { cut } = journal.read(run);
-  if (cut.phase !== "waiting" || cut.frontier === undefined) {
+  if (cut.frontier === undefined) {
     return { stored: 0, acknowledged: 0 };
   }
   const { ports, mailbox } = cut.frontier;
   const { version, plan } = journal.admission(run);
-
   const capturedPorts = new Set(mailbox.map(({ fact }) => fact.id));
   const required = (): ReadonlySet<string> => pendingAfterDelivery(journal.read(run).cut.frontier);
-  const matchPort = streamMatcher(plan, ports, capturedPorts, required);
+  const matchPort = streamMatcher(plan, ports, { capturedPorts, required });
   const references = new Set(mailbox.map(({ fact }) => fact.reference));
-  const received = new Map<string, number>();
-  for (const { fact } of mailbox) {
-    received.set(`${fact.producer}:${fact.generation}`, fact.sequence ?? 0);
-  }
+  const received = new Map(
+    mailbox.map(({ fact }): [string, number] => [`${fact.producer}:${fact.generation}`, fact.sequence ?? 0]),
+  );
   let stored = 0;
   let acknowledged = 0;
   let lastStoredCursor: number | undefined;
@@ -155,11 +156,58 @@ function captureStreamObservations(
       references.add(reference);
       received.set(key, sequence);
       stored += 1;
+    } else if (!matched) {
+      // No port needs it, but the started program may: this cursor will not come back to it.
+      enqueueEvent(db, run, { plan, obs });
     }
     acknowledged += 1;
     lastStoredCursor = cursorOf(obs);
   }
   return { stored, acknowledged, ...(lastStoredCursor !== undefined && { lastStoredCursor }) };
+}
+
+interface DrainOptions {
+  readonly plan: Admission["plan"];
+  readonly journal: ReactionStore;
+  readonly at: number;
+}
+
+/** The oldest event the run waits for now. One that nothing is armed for holds back only its own kind. */
+function nextDelivery(
+  db: Db,
+  run: string,
+  { plan, journal, at }: DrainOptions,
+): { readonly seq: number; readonly revision: number; readonly input: Input | "refused" } | undefined {
+  const { revision, cut } = journal.read(run);
+  if (!isQuiescentForStreamDelivery(cut, at)) {
+    return undefined;
+  }
+  const heads = db
+    .query<{ seq: number; observation: string }, [string]>(
+      "SELECT MIN(seq) AS seq, observation FROM endpoint_stream_queue WHERE run=? GROUP BY cap_id, event_kind ORDER BY 1",
+    )
+    .all(run);
+  for (const { seq, observation } of heads) {
+    const obs: StreamEvent = JSON.parse(observation);
+    const input = resolveMidRunStreamInput(plan, cut, { obs, at });
+    if (input !== undefined) {
+      return { seq, revision, input };
+    }
+  }
+  return undefined;
+}
+
+function drainStreamQueue(db: Db, run: string, options: DrainOptions): number {
+  const { journal, at } = options;
+  const delivered: number[] = [];
+  for (let next = nextDelivery(db, run, options); next !== undefined; next = nextDelivery(db, run, options)) {
+    db.run("DELETE FROM endpoint_stream_queue WHERE seq=?", [next.seq]);
+    if (next.input !== "refused") {
+      journal.commit(run, next.revision, { input: next.input, at });
+      delivered.push(next.seq);
+    }
+  }
+  return delivered.length;
 }
 
 interface StreamBatch {
@@ -168,12 +216,11 @@ interface StreamBatch {
   readonly journal: ReactionStore;
   readonly subject: string;
   readonly at: number;
+  /** The run is busy: keep what arrived, and deliver it once the run waits again. */
+  readonly isEnqueueOnly?: boolean;
 }
 
-function pendingChannelReads(
-  db: WorkflowStore["db"],
-  { run, capId }: { run: string; capId: string },
-): readonly ChannelRead[] {
+function pendingChannelReads(db: Db, { run, capId }: { run: string; capId: string }): readonly ChannelRead[] {
   return db
     .query<ChannelRead, [string, string]>(
       "SELECT id, channel, cursor FROM endpoint_channel_reads WHERE run=? AND cap_id=? ORDER BY cursor",
@@ -181,9 +228,45 @@ function pendingChannelReads(
     .all(run, capId);
 }
 
-function commitStreamBatch(db: WorkflowStore["db"], run: string, options: StreamBatch): number {
+function commitFrontierBatch(db: Db, run: string, options: StreamBatch): number {
   const { observations, cursorUpdate, journal, subject, at } = options;
-  if (observations.length === 0 && cursorUpdate === undefined) {
+  const captured = captureFrontierObservations(db, run, { observations, journal, subject, at });
+  if (cursorUpdate !== undefined && (observations.length === 0 || captured.acknowledged > 0)) {
+    let nextCursor = cursorUpdate.cursor;
+    if (captured.acknowledged < observations.length && captured.lastStoredCursor !== undefined) {
+      nextCursor = captured.lastStoredCursor;
+    }
+    writeCursor(db, {
+      ...cursorUpdate,
+      cursor: nextCursor,
+      ...(cursorUpdate.channelReadIds && {
+        channelReadIds: cursorUpdate.channelReadIds.slice(0, captured.acknowledged),
+      }),
+    });
+  }
+  return captured.stored;
+}
+
+function commitMidRunBatch(db: Db, run: string, options: StreamBatch): number {
+  const { observations, cursorUpdate, journal, at, isEnqueueOnly } = options;
+  const { plan } = journal.admission(run);
+  for (const obs of observations) {
+    streamOf(plan, obs);
+    enqueueEvent(db, run, { plan, obs });
+  }
+  if (cursorUpdate !== undefined) {
+    writeCursor(db, cursorUpdate);
+  }
+  if (isEnqueueOnly === true) {
+    return 0;
+  }
+  return drainStreamQueue(db, run, { plan, journal, at });
+}
+
+function commitStreamBatch(db: Db, run: string, options: StreamBatch): number {
+  ensureStreamQueueTable(db);
+  const { observations, cursorUpdate, journal } = options;
+  if (observations.length === 0 && cursorUpdate === undefined && !hasQueuedStreamObservations(db, run)) {
     return 0;
   }
   let stored = 0;
@@ -197,24 +280,15 @@ function commitStreamBatch(db: WorkflowStore["db"], run: string, options: Stream
       // A late batch cannot supersede a gap already committed by recovery.
       return;
     }
-    const captured = captureStreamObservations(run, { observations, journal, subject, at });
-    ({ stored } = captured);
-    if (cursorUpdate !== undefined && (observations.length === 0 || captured.acknowledged > 0)) {
-      let nextCursor = cursorUpdate.cursor;
-      if (captured.acknowledged < observations.length && captured.lastStoredCursor !== undefined) {
-        nextCursor = captured.lastStoredCursor;
-      }
-      writeCursor(db, {
-        ...cursorUpdate,
-        cursor: nextCursor,
-        ...(cursorUpdate.channelReadIds && {
-          channelReadIds: cursorUpdate.channelReadIds.slice(0, captured.acknowledged),
-        }),
-      });
+    const { cut } = journal.read(run);
+    if (isPreStartFrontier(cut)) {
+      stored = commitFrontierBatch(db, run, options);
+    } else if (cut.phase !== "closed") {
+      stored = commitMidRunBatch(db, run, options);
     }
   }).immediate();
   return stored;
 }
 
 export type { StreamBatch };
-export { commitStreamBatch, pendingChannelReads };
+export { commitStreamBatch, discardStreamQueue, pendingChannelReads };

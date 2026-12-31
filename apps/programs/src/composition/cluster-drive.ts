@@ -7,12 +7,14 @@ import { nextEvidence } from "../run/evidence.policy.ts";
 import type { Live } from "../run/lifetime.types.ts";
 import type { Cut, Receipt, Request } from "../run/reactions.policy.ts";
 import { progress } from "../run/reactions.service.ts";
+import { hasExpiredWait } from "../run/stream-delivery.policy.ts";
 import { clusterContext } from "./displaced-requests.ts";
 import { callerTurn } from "./managed-caller.ts";
 import { type PolicyInvokeOptions, stepActivePolicies } from "./policy-runner.ts";
 import type { ContinueRun } from "./run-host.types.ts";
 import { currentRow, type SettlementContext, waitClusterFrontier } from "./run-settlement.ts";
 import { guardedJournal } from "./run-single.ts";
+import { withBackgroundStreamCapture } from "./stream-driver.ts";
 
 interface Context extends SettlementContext {
   continuation: Promise<ContinueRun>;
@@ -108,7 +110,11 @@ async function driveCluster(ctx: Context, row: Lifetime, signal: AbortSignal): P
     return;
   }
   if (row.live && row.capLives !== undefined) {
-    return advanceCluster(ctx, row, row.live, signal);
+    const { live } = row;
+    return await withBackgroundStreamCapture(clusterContext(ctx, signal), row, {
+      journal: ctx.journal,
+      run: () => advanceCluster(ctx, row, live, signal),
+    });
   }
   if (Date.now() >= row.started + row.plan.objective.timeoutMs) {
     return;
@@ -117,7 +123,10 @@ async function driveCluster(ctx: Context, row: Lifetime, signal: AbortSignal): P
   signal.throwIfAborted();
   const updated = ctx.rows.bindCluster(row, bound, ctx.journal);
   ctx.openings.get(row.run)?.resolve();
-  return advanceCluster(ctx, updated, bound.primary, signal);
+  return await withBackgroundStreamCapture(clusterContext(ctx, signal), updated, {
+    journal: ctx.journal,
+    run: () => advanceCluster(ctx, updated, bound.primary, signal),
+  });
 }
 
 function consumeReady(ctx: Context, run: string, signal: AbortSignal): boolean {
@@ -127,7 +136,7 @@ function consumeReady(ctx: Context, run: string, signal: AbortSignal): boolean {
     return true;
   }
   const at = Date.now();
-  if (at >= cut.deadline) {
+  if (hasExpiredWait(cut, at)) {
     ctx.journal.commit(run, revision, { input: { kind: "expire" }, at });
     return true;
   }

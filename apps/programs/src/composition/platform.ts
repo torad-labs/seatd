@@ -9,6 +9,8 @@ import { createLinuxConfinement } from "@seatd/host/linux/confinement.adapter";
 import { createLinuxProcessFacts } from "@seatd/host/linux/process-facts.adapter";
 import { linuxPeerInspector } from "@seatd/host/linux/socket-peer.adapter";
 import type { HeldPathLease, PathLease } from "@seatd/host/path-lease.port";
+import { createProcessSignals } from "@seatd/host/posix/process-signals.adapter";
+import type { ProcessSignals } from "@seatd/host/process-signals.port";
 import type { InspectPeer } from "@seatd/host/socket-peer.port";
 import { subscribeEndpoint } from "../adapters/host-files/endpoint-watch.adapter.ts";
 import { observePath } from "../adapters/host-files/observation.adapter.ts";
@@ -82,4 +84,11 @@ export function confinementBackend(): ConfinementBackend {
     return createDarwinConfinement();
   }
   return createLinuxConfinement();
+}
+
+export function hostSignals(): ProcessSignals {
+  if (process.platform === "darwin") {
+    return createProcessSignals({ facts: createDarwinProcessFacts() });
+  }
+  return createProcessSignals({ facts: createLinuxProcessFacts() });
 }

@@ -2,7 +2,7 @@ import type { Endpoints, Lifetime } from "../adapters/sqlite/endpoints.sqlite.ts
 import type { ReactionStore } from "../adapters/sqlite/reactions.sqlite.ts";
 import { cleanupBudgetFor } from "../run/cluster-lifecycle.service.ts";
 import { LEASE_RENEW_INTERVAL_MS, verifyAndRenewLease } from "../run/lease-fence.adapter.ts";
-import { releaseDaemonStreams } from "../run/stream-subscription.adapter.ts";
+import { releaseAllStreams } from "./stream-driver.ts";
 
 interface TimerContext {
   readonly journal: ReactionStore;
@@ -145,7 +145,7 @@ function registerAbortCleanup(ctx: {
       clearTimeout(timer);
     }
     ctx.timers.clear();
-    releaseDaemonStreams(ctx.rows);
+    releaseAllStreams(ctx.rows);
     for (const timer of ctx.renewals.values()) {
       clearInterval(timer);
     }

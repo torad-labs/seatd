@@ -92,6 +92,59 @@ function pinEndpointCapability(
   };
 }
 
+function isValidStreamSourceConfig(entry: Extract<Capability, { kind: "daemon-stream" }>): boolean {
+  if (entry.source === "timer") {
+    return (
+      entry.events.length === 1 &&
+      entry.intervalMs !== undefined &&
+      Number.isSafeInteger(entry.intervalMs) &&
+      entry.intervalMs > 0 &&
+      entry.cmd === undefined &&
+      entry.cwd === undefined
+    );
+  }
+  if (entry.source === "command") {
+    return (
+      entry.events.length > 0 &&
+      Array.isArray(entry.cmd) &&
+      entry.cmd.length > 0 &&
+      entry.cmd.every(text) &&
+      (entry.cwd === undefined || text(entry.cwd)) &&
+      entry.intervalMs === undefined
+    );
+  }
+  return entry.intervalMs === undefined && entry.cmd === undefined && entry.cwd === undefined;
+}
+
+function pinStreamCapability(
+  entry: Extract<Capability, { kind: "daemon-stream" }>,
+  deps: readonly string[] | undefined,
+): Capability {
+  const isValidBase =
+    entry.mode === "observe" &&
+    text(entry.source) &&
+    Array.isArray(entry.events) &&
+    entry.events.every(named) &&
+    (entry.scope === undefined || named(entry.scope)) &&
+    (entry.keyField === undefined || named(entry.keyField));
+  if (!(isValidBase && isValidStreamSourceConfig(entry))) {
+    throw new Error(`${entry.id}: invalid stream capability`);
+  }
+  return {
+    id: entry.id,
+    kind: "daemon-stream",
+    mode: "observe",
+    source: entry.source,
+    events: entry.events.toSorted(),
+    ...(entry.scope !== undefined && { scope: entry.scope }),
+    ...(entry.keyField !== undefined && { keyField: entry.keyField }),
+    ...(entry.intervalMs !== undefined && { intervalMs: entry.intervalMs }),
+    ...(entry.cmd !== undefined && { cmd: [...entry.cmd] }),
+    ...(entry.cwd !== undefined && { cwd: entry.cwd }),
+    ...(deps !== undefined && { dependsOn: deps }),
+  };
+}
+
 function pinCapability(entry: Capability, timeoutMs: number): Capability {
   if (!(named(entry.id) && isBindingMode(entry.mode))) {
     throw new Error(`Invalid capability declaration: ${entry.id}`);
@@ -104,24 +157,7 @@ function pinCapability(entry: Capability, timeoutMs: number): Capability {
     return pinServiceCapability(entry, timeoutMs, deps);
   }
   if (entry.kind === "daemon-stream") {
-    if (
-      !(
-        entry.mode === "observe" &&
-        text(entry.source) &&
-        Array.isArray(entry.events) &&
-        entry.events.every(named)
-      )
-    ) {
-      throw new Error(`${entry.id}: invalid stream capability`);
-    }
-    return {
-      id: entry.id,
-      kind: "daemon-stream",
-      mode: "observe",
-      source: entry.source,
-      events: entry.events.toSorted(),
-      ...(deps !== undefined && { dependsOn: deps }),
-    };
+    return pinStreamCapability(entry, deps);
   }
   return pinEndpointCapability(entry, timeoutMs, deps);
 }

@@ -1,5 +1,6 @@
 import { connectToDaemon } from "@seatd/client/fleet-connection";
 import type { ClientEvent, SeatdClient } from "@seatd/client/seatd-client";
+import type { JsonObject } from "@seatd/protocol/json-value.types";
 import { daemonAddress } from "./daemon-address.adapter.ts";
 import { checkTime, type Limit } from "./endpoint-wait.adapter.ts";
 import { DEFAULT_MAX_EVENTS, makeGap } from "./stream-channels.adapter.ts";
@@ -11,9 +12,53 @@ import type {
 } from "./stream-observer.types.ts";
 
 const MAX_TIMER_MS = 2_147_483_647;
-const POLL_MS = 500;
+const POLL_MS = 25;
 const DRAIN_MS = 10;
 type Next = IteratorResult<ClientEvent, void>;
+
+function scopedFieldsOf(entry: ClientEvent): JsonObject {
+  if ("silentForMs" in entry || entry.kind === "screen-hash-change" || entry.kind === "unrecognized") {
+    return {};
+  }
+  return {
+    ...(entry.group !== undefined && { group: entry.group }),
+    ...(entry.pid !== undefined && { pid: entry.pid }),
+    ...(entry.io !== undefined && { io: entry.io }),
+    ...(entry.activity !== undefined && { activity: entry.activity }),
+    ...(entry.seq !== undefined && { seq: entry.seq }),
+    ...(entry.assessedActivity !== undefined && { assessedActivity: entry.assessedActivity }),
+  };
+}
+
+function daemonEventPayloadOf(entry: ClientEvent): JsonObject {
+  const base: JsonObject = { event: entry.kind, seat: entry.seat, ...scopedFieldsOf(entry) };
+  if (entry.kind === "exit") {
+    return {
+      ...base,
+      ...(entry.exitCode !== undefined && { exitCode: entry.exitCode }),
+      ...(entry.signal !== undefined && { signal: entry.signal }),
+      ...(entry.end !== undefined && { end: entry.end }),
+      ...(entry.labels !== undefined && { labels: { ...entry.labels } }),
+      ...(entry.omittedLabels !== undefined && { omittedLabels: [...entry.omittedLabels] }),
+    };
+  }
+  if (entry.kind === "output") {
+    return { ...base, ...(entry.chunk !== undefined && { chunk: entry.chunk }) };
+  }
+  if ("silentForMs" in entry) {
+    return {
+      ...base,
+      silentForMs: entry.silentForMs,
+      lastOutputAt: entry.lastOutputAt,
+      ...(entry.processCount !== undefined && { processCount: entry.processCount }),
+      ...(entry.cpuDeltaTicks !== undefined && { cpuDeltaTicks: entry.cpuDeltaTicks }),
+    };
+  }
+  if (entry.kind === "unrecognized") {
+    return { ...base, eventName: entry.eventName };
+  }
+  return base;
+}
 
 interface Subscription {
   readonly run: string;
@@ -129,7 +174,7 @@ function collect(feed: Subscription, options: ObserveStreamOptions): Promise<boo
       return false;
     }
     feed.cursor += 1;
-    const { kind, seat } = next.value;
+    const { kind } = next.value;
     if (capability.events.includes(kind)) {
       feed.buffered.push({
         kind: "event",
@@ -138,7 +183,7 @@ function collect(feed: Subscription, options: ObserveStreamOptions): Promise<boo
         watch: feed.watch,
         cursor: feed.cursor,
         eventKind: kind,
-        payload: { event: kind, seat },
+        payload: daemonEventPayloadOf(next.value),
       });
     }
     return readNext();

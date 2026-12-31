@@ -12,7 +12,6 @@ import { canDeferRetirement } from "../run/late-cleanup.policy.ts";
 import { recoverLeases } from "../run/lease-recovery.adapter.ts";
 import type { Cut } from "../run/reactions.types.ts";
 import type { ServicePool } from "../run/service-pool.service.ts";
-import { releaseDaemonStreams } from "../run/stream-subscription.adapter.ts";
 import type { SubprogramRuntime } from "../run/subprogram.types.ts";
 import { clusterContext, reconcileDisplaced } from "./displaced-requests.ts";
 import type { PolicyRunnerRuntime } from "./policy-runner.ts";
@@ -24,6 +23,12 @@ import {
   persistLiveSettlement,
   type SettlementOutcome,
 } from "./settlement-record.ts";
+import {
+  holdForStreams,
+  nextStreamWakeDeadline,
+  retireRunStreams,
+  runSerializedStreamPoll,
+} from "./stream-driver.ts";
 
 interface SettlementContext {
   readonly store: WorkflowStore;
@@ -191,9 +196,9 @@ async function settleRun(ctx: SettlementContext, row: Lifetime, deadline: number
     ctx.rows.save({ ...current, fault: current.fault ?? String(error) });
   }
   const retirement = await attemptRunRetirement(ctx, run, { latest, deadline });
+  await retireRunStreams(ctx, run);
   const isResultKept = persistSettlement(ctx, run, retirement);
   const { cleanupError, isDeferred } = retirement;
-  releaseDaemonStreams(ctx.rows, run);
   clearTimeout(ctx.timers.get(run));
   ctx.timers.delete(run);
   if (latest.live) {
@@ -213,7 +218,6 @@ async function settleRun(ctx: SettlementContext, row: Lifetime, deadline: number
   }
 }
 
-const STREAM_POLL_INTERVAL_MS = 10;
 async function waitClusterFrontier(
   ctx: SettlementContext,
   row: Lifetime,
@@ -225,11 +229,20 @@ async function waitClusterFrontier(
     scheduleDeadline(ctx, row.run, runDeadline, wake);
     return false;
   }
-  if ((await pollClusterStreams(clusterContext(ctx, signal), row, ctx.journal)) > 0) {
+  const { journal } = ctx;
+  const streamCtx = clusterContext(ctx, signal);
+  const poll = (): Promise<number> =>
+    runSerializedStreamPoll(ctx.rows, row.run, { poll: () => pollClusterStreams(streamCtx, row, journal) });
+  if (row.run.startsWith("batch:") || row.run.startsWith("child:")) {
+    await holdForStreams(streamCtx, row, { journal, poll });
     ctx.host.changed(row.run);
     return true;
   }
-  scheduleDeadline(ctx, row.run, Math.min(runDeadline, Date.now() + STREAM_POLL_INTERVAL_MS), wake);
+  if ((await poll()) > 0) {
+    ctx.host.changed(row.run);
+    return true;
+  }
+  scheduleDeadline(ctx, row.run, nextStreamWakeDeadline(ctx.rows, row, runDeadline), wake);
   return false;
 }
 

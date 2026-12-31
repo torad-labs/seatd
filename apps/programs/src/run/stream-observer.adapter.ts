@@ -9,6 +9,7 @@ import {
 import { withDaemon } from "./daemon-connection.adapter.ts";
 import { checkTime } from "./endpoint-wait.adapter.ts";
 import { DEFAULT_MAX_EVENTS, makeGap, pollChannels } from "./stream-channels.adapter.ts";
+import { pollCommandStream } from "./stream-command.adapter.ts";
 import type {
   ObserveStreamOptions,
   StreamCursorRecord,
@@ -16,6 +17,7 @@ import type {
   StreamPollBatch,
 } from "./stream-observer.types.ts";
 import { pollDaemonEvents } from "./stream-subscription.adapter.ts";
+import { pollTimerStream } from "./stream-timer.adapter.ts";
 
 const PROCESS_POLL_MS = 250;
 
@@ -124,6 +126,12 @@ async function pollDaemonStreamBatch(root: string, options: ObserveStreamOptions
   }
   if (capability.source === "channels") {
     return await pollChannels(root, options);
+  }
+  if (capability.source === "timer") {
+    return pollTimerStream(options);
+  }
+  if (capability.source === "command") {
+    return pollCommandStream(options);
   }
   const cursor = store.readStreamCursor(run, capability.id)?.cursor ?? 0;
   return {
