@@ -1,4 +1,5 @@
 import { aggregateBudget } from "./cluster-budget.policy.ts";
+import { declaredPolicies } from "./pin-policy.policy.ts";
 import type {
   AttachIntent,
   CheckObjective,
@@ -20,16 +21,38 @@ function cleanupsOf(exit: Exit): readonly string[] {
   return [];
 }
 
-/** Finalizer receipts are consumed by settlement, never by ordinary subscriptions. */
+function policyRunnerCapsOf(source: Source): Set<string> {
+  const caps = new Set<string>();
+  for (const policy of declaredPolicies(source)) {
+    if (policy.runner?.kind === "capability") {
+      caps.add(policy.runner.cap);
+    }
+    for (const override of policy.overrides ?? []) {
+      if (override.runner?.kind === "capability") {
+        caps.add(override.runner.cap);
+      }
+    }
+  }
+  return caps;
+}
+
+/** Finalizer and policy-runner receipts are consumed by the runtime, never by ordinary subscriptions. */
 function operationalEffects(source: Source): Contract["effects"] {
   const exits = source.rules.flatMap((rule) => {
     const reducer = source.reducers.find((patch) => patch.when === rule.when);
     return possibleFromIntent(rule.intent, reducer, rule.id);
   });
   const requests = exits.flatMap(withExpiryRoutes).filter((exit) => exit.kind === "request");
+  const runnerCaps = policyRunnerCapsOf(source);
+  const nonOperational = new Set(exits.flatMap(cleanupsOf));
+  for (const [name, effect] of Object.entries(source.effects ?? {})) {
+    if (effect.cap !== undefined && runnerCaps.has(effect.cap)) {
+      nonOperational.add(name);
+    }
+  }
   return filterEffects(source, {
     callers: new Set(requests.filter(({ caller }) => caller === true).map(({ action }) => action)),
-    cleanups: new Set(exits.flatMap(cleanupsOf)),
+    cleanups: nonOperational,
     actions: new Set(requests.map(({ action }) => action)),
   });
 }
@@ -88,9 +111,11 @@ function deriveObjective(source: Source): CheckObjective {
     resources,
     realmPolicy,
     policy,
+    policies,
     extension,
     requires,
   } = source;
+  declaredPolicies(source);
   return {
     ...objectiveContract(source),
     timeoutMs: source.timeoutMs ?? aggregateBudget(clusters).timeoutMs,
@@ -101,6 +126,7 @@ function deriveObjective(source: Source): CheckObjective {
     ...(scopes && { scopes }),
     ...(endpoint && { endpoint }),
     ...(policy && { policy }),
+    ...(policies && { policies }),
     ...(source.routes && { routes: source.routes }),
     ...(resources && { resources }),
     ...(realmPolicy && { realmPolicy }),
@@ -124,14 +150,15 @@ function checkMode(source: Source, objective: CheckObjective): void {
     throw new Error("Execution mode differs from independent objective");
   }
   if (mode === "autonomous") {
-    const manual = source.rules.find((rule) => isManual(rule.intent) && objective.policy?.rule !== rule.id);
-    if (
-      manual ||
-      objective.policy?.mode === "human" ||
-      objective.policy?.overrides?.some((override) => override.mode === "human")
-    ) {
+    const policies = declaredPolicies(objective);
+    const governedRules = new Set(policies.map((entry) => entry.rule));
+    const manual = source.rules.find((rule) => isManual(rule.intent) && !governedRules.has(rule.id));
+    const humanPolicy = policies.find(
+      (entry) => entry.mode === "human" || entry.overrides?.some((override) => override.mode === "human"),
+    );
+    if (manual !== undefined || humanPolicy !== undefined) {
       throw new Error(
-        `UNBOUNDED_PARK: autonomous → ${manual?.when ?? objective.policy?.rule} → human choice; declare attended mode`,
+        `UNBOUNDED_PARK: autonomous → ${manual?.when ?? humanPolicy?.rule} → human choice; declare attended mode`,
       );
     }
   }

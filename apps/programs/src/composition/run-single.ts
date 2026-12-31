@@ -12,11 +12,13 @@ import type { Admission, Binding, Cut, Journal } from "../run/reactions.policy.t
 import { progress } from "../run/reactions.service.ts";
 import { canonicalWorkspace } from "../run/workspace-target.service.ts";
 import { callerTurn } from "./managed-caller.ts";
+import { type PolicyRunnerRuntime, stepActivePolicies } from "./policy-runner.ts";
 import type { ContinueRun } from "./run-host.types.ts";
 
 const SEAT_LENGTH = 16;
 interface SingleDriveContext {
   readonly continuation?: Promise<ContinueRun>;
+  readonly policyRunner?: PolicyRunnerRuntime;
   readonly root: string;
   readonly rows: Endpoints;
   readonly journal: ReactionStore;
@@ -46,21 +48,13 @@ async function checkerForSingle(
   signal: AbortSignal,
 ): Promise<Awaited<ReturnType<typeof endpointChecker>>> {
   if (spec.endpoint.confinement?.provider === "isolate") {
-    const { profile } = spec.endpoint.confinement;
     const epoch = ctx.rows.read(spec.run)?.activeEpoch ?? 1;
-    const liveIsolate = {
-      kind: "isolate" as const,
-      launchKey: spec.key,
-      profile,
-      epoch,
-      binding: live.binding,
-    };
-    const { root, rows } = ctx;
+    const { profile } = spec.endpoint.confinement;
     return isolateChecker({
-      root,
-      broker: rows.broker,
+      root: ctx.root,
+      broker: ctx.rows.broker,
       endpoint: spec.endpoint,
-      live: liveIsolate,
+      live: { kind: "isolate", launchKey: spec.key, profile, epoch, binding: live.binding },
       deadline: spec.deadline,
       signal,
     });
@@ -77,14 +71,9 @@ async function drainSingleFinalizers(
     return;
   }
   const { live, signal } = options;
-  const deadline = Date.now() + endpoint.cleanupMs;
+  const spec = { run: row.run, key: row.key, endpoint, deadline: Date.now() + endpoint.cleanupMs };
+  const checker = await checkerForSingle(ctx, spec, live, signal);
   const journal = guardedJournal(ctx.journal, signal);
-  const checker = await checkerForSingle(
-    ctx,
-    { run: row.run, key: row.key, endpoint, deadline },
-    live,
-    signal,
-  );
   await drainFinalizerStack({ run: row.run, journal, checker, bindingFor: (): Binding => live.binding });
 }
 async function syncSingleEpochAndFinalizers(
@@ -125,7 +114,17 @@ async function advanceSingle(
   ctx.host.changed(run);
   const { cut } = ctx.journal.read(run);
   await syncSingleEpochAndFinalizers(ctx, run, cut, { live, signal });
-  if (cut.phase === "closed" || cut.phase === "waiting" || cut.phase === "choosing") {
+  const invoke = { deadline: Math.min(spec.deadline, cut.deadline), signal };
+  if (
+    await stepActivePolicies(ctx.policyRunner, run, {
+      cut,
+      invoke,
+      onCommitted: (id: string): void => ctx.host.changed(id),
+    })
+  ) {
+    return advanceSingle(ctx, spec, live, signal);
+  }
+  if (cut.phase === "choosing" || cut.phase === "closed" || cut.phase === "waiting") {
     if (cut.phase === "waiting") {
       ctx.scheduleWake?.(run, spec.deadline);
     }
@@ -175,14 +174,11 @@ async function driveSingle(
   options: { readonly row: Lifetime; readonly signal: AbortSignal },
 ): Promise<void> {
   const { row, signal } = options;
-  if (row.cancelled) {
+  if (row.cancelled || (!row.live && Date.now() >= spec.deadline)) {
     return;
   }
   if (row.live) {
     return advanceSingle(ctx, spec, row.live, signal);
-  }
-  if (Date.now() >= spec.deadline) {
-    return;
   }
   const isShared = isExclusiveSharedSingle(row, spec.endpoint);
   const workspace = canonicalWorkspace(spec.endpoint.template.cwd);
@@ -231,7 +227,6 @@ interface SettleSingleOptions {
   readonly signal: AbortSignal;
   readonly isClean: boolean;
   readonly minCleanupMs?: number;
-  /** A later try to stop the tool of a settled run: its finalizers are not drained again. */
   readonly isRecovery?: true;
 }
 
@@ -282,8 +277,7 @@ function isReadyToRetire(journal: Journal, deadline: number, row: Lifetime): boo
     return true;
   }
   if (row.live) {
-    const { cut } = journal.read(row.run);
-    return cut.phase === "closed";
+    return journal.read(row.run).cut.phase === "closed";
   }
   return Date.now() >= deadline;
 }

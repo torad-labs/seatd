@@ -15,6 +15,7 @@ import type { ServicePool } from "../run/service-pool.service.ts";
 import { releaseDaemonStreams } from "../run/stream-subscription.adapter.ts";
 import type { SubprogramRuntime } from "../run/subprogram.types.ts";
 import { clusterContext, reconcileDisplaced } from "./displaced-requests.ts";
+import type { PolicyRunnerRuntime } from "./policy-runner.ts";
 import { guardedJournal, isReadyToRetire, settleSingle } from "./run-single.ts";
 import { scheduleDeadline } from "./run-timers.ts";
 import {
@@ -36,6 +37,7 @@ interface SettlementContext {
     failed?(error: unknown): void;
   };
   readonly timers: Map<string, ReturnType<typeof setTimeout>>;
+  policyRunner?: PolicyRunnerRuntime;
   subprograms?: SubprogramRuntime;
   onDeferredRetirement?(run: string): void;
 }

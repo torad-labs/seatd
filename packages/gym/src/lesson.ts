@@ -25,9 +25,11 @@ import {
 } from "./lesson-grading.policy.ts";
 import {
   activeRoutesFor,
+  assertLessonViewPurpose,
   buildInteractiveStepRules,
   buildObservationReducers,
   isWorldOnlyEffects,
+  participantPolicyFields,
   resolveInteractiveShapes,
   resolveWorldLessonActions,
   withRefusalMonitor,
@@ -245,9 +247,7 @@ function lesson(name: string, config: LessonConfig): LessonPlan {
     throw new Error("Lesson requires a non-empty name");
   }
   const { environment: env, trials: trialPlan, mode } = config;
-  if (mode === "evaluate" && config.views?.some((entry) => entry.purpose === "training")) {
-    throw new Error("Evaluation evidence cannot feed training views");
-  }
+  assertLessonViewPurpose(mode, config.views);
   const { cleanup, duties, resetAction } = resolveWorldLessonActions(env.world);
   const grading = resolveLessonGrading(env.examiner, config.grading);
   const body = buildLessonBody(config, resetAction, {
@@ -276,7 +276,7 @@ function lesson(name: string, config: LessonConfig): LessonPlan {
     ...(source.specs && { specs: source.specs }),
     ...(duties !== undefined && { duties }),
     ...(activeRoutes.length > 0 && { routes: activeRoutes }),
-    ...(env.participant.policy !== undefined && { policy: env.participant.policy }),
+    ...participantPolicyFields(env.participant),
     contract,
   };
   return {

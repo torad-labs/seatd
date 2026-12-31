@@ -19,6 +19,7 @@ import type {
   Effect,
   Endpoint,
   Exit,
+  Policy,
   Reducer,
   Shape,
   Source,
@@ -193,19 +194,24 @@ function mergedCapabilities(parts: readonly Fragment[]): Pick<Source, "endpoint"
   return { ...(soleEndpoint !== undefined && { endpoint: soleEndpoint }), ...(caps.length > 0 && { caps }) };
 }
 
+function scopePolicy(part: Fragment, policy: Policy): Policy {
+  return {
+    ...policy,
+    rule: qualify(part.instance, policy.rule),
+    visible: policy.visible.map((key) => local(part, key)),
+  };
+}
+
 function fragmentMetadata(parts: readonly Fragment[]): ReturnType<typeof metadata> {
   const sources = parts.map((part) => {
-    const { policy } = part.source;
-    if (!policy) {
+    const { policy, policies } = part.source;
+    if (!(policy || policies)) {
       return part.source;
     }
     return {
       ...part.source,
-      policy: {
-        ...policy,
-        rule: qualify(part.instance, policy.rule),
-        visible: policy.visible.map((key) => local(part, key)),
-      },
+      ...(policy && { policy: scopePolicy(part, policy) }),
+      ...(policies && { policies: policies.map((entry) => scopePolicy(part, entry)) }),
     };
   });
   const clusters = union(

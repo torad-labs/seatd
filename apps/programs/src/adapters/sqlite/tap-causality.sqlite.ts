@@ -89,7 +89,7 @@ function publicReceipt(
       subject: textField(subject),
       suite: textField(suite),
       code: textField(code),
-      split,
+      split: split ?? "train",
     }),
     causality: path?.decisions.map(withPath) ?? [],
   };

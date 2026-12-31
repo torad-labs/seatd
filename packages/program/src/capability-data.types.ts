@@ -192,6 +192,39 @@ interface KeyedScopeSpec {
 
 type ScopeSpec = KeyedScopeSpec;
 
+type PolicyMode = "rule" | "control" | "shadow" | "human" | "model";
+type LearningPermission = boolean;
+
+type PolicyRunner =
+  | { readonly kind: "capability"; readonly cap: string; readonly action?: string }
+  | { readonly kind: "jsonl"; readonly cmd: readonly string[]; readonly cwd?: string }
+  | {
+      readonly kind: "http";
+      readonly url: string;
+      readonly model?: string;
+      readonly headers?: Readonly<Record<string, string>>;
+    };
+
+interface PolicyOverride {
+  readonly fromChoice: number;
+  readonly mode: PolicyMode;
+  readonly checkpoint: string;
+  readonly learning?: LearningPermission;
+  readonly runner?: PolicyRunner;
+}
+
+interface Policy {
+  readonly learning?: LearningPermission;
+  readonly overrides?: readonly PolicyOverride[];
+  readonly runner?: PolicyRunner;
+  readonly rule: string;
+  readonly role: string;
+  readonly checkpoint: string;
+  readonly visible: readonly string[];
+  readonly limit: number;
+  readonly mode: PolicyMode;
+}
+
 export type {
   AgentPromptMapping,
   BindingMode,
@@ -211,6 +244,10 @@ export type {
   MonitorStateKind,
   MonitorStateSpec,
   MonitorTransition,
+  Policy,
+  PolicyMode,
+  PolicyOverride,
+  PolicyRunner,
   RealmPolicy,
   ScopeSpec,
   ServiceCapability,

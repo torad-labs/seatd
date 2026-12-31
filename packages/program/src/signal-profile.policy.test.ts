@@ -4,8 +4,7 @@ import { cap } from "./bindings.ts";
 import type { BindingRule } from "./capability-data.types.ts";
 import { bindingRules } from "./signal-profile.policy.ts";
 
-const missingEvidence =
-  /grader\.verified.*unassisted.*completeContributors.*applied.*proposed.*baselineClean/u;
+const missingCode = /grader\.verified.*code:string/u;
 const observation: BindingRule = {
   issuer: "grader",
   on: "verified",
@@ -97,12 +96,25 @@ test("a JSON objective cannot bind a profile to a port absent from the approved 
   expect(() => compile("observations", { ...objective, contract: missing })).toThrow(CompilerError);
 });
 
-test("each binding outcome declares all evidence required by its allocation policy", () => {
-  const partial = { subject: "string", code: "string", suite: "string", split: "string" } as const;
-  const effects = { inspect: { input: {}, outcomes: { verified: partial } } };
-  expect(() => compile("binding", "grader", { ...launch, actions: effects, signals: [observation] })).toThrow(
-    missingEvidence,
-  );
+test("each binding outcome declares required evidence while defaulting omitted attestations", () => {
+  const ordinary = { subject: "string", code: "string", suite: "string" } as const;
+  const ordinaryEffects = { inspect: { input: {}, outcomes: { verified: ordinary } } };
+  expect(
+    compile("binding", "grader", { ...launch, actions: ordinaryEffects, signals: [observation] }).endpoint
+      ?.signals,
+  ).toEqual([observation]);
+
+  const missingRequired = { subject: "string", suite: "string" } as const;
+  const incompleteEffects = { inspect: { input: {}, outcomes: { verified: missingRequired } } };
+  expect(() =>
+    compile("binding", "grader", { ...launch, actions: incompleteEffects, signals: [observation] }),
+  ).toThrow(missingCode);
+
+  const unpairedPatch = { ...ordinary, applied: "string" } as const;
+  expect(() =>
+    compile("signals", "grader", [observation], { check: { outcomes: { verified: unpairedPatch } } }),
+  ).toThrow("proposed:string");
+
   const transfer = { ...observation, credit: { ...observation.credit, policy: "transfer@1" } } as const;
   expect(() => compile("binding", "grader", { ...launch, signals: [transfer] })).toThrow("comparison:string");
   const weighted = {

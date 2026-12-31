@@ -1,9 +1,6 @@
-import { isJsonObjectValue } from "@seatd/protocol/field-readers";
 import type { JsonObject } from "@seatd/protocol/json-value.types";
-import { Batches } from "../adapters/sqlite/batches.sqlite.ts";
-import { Choices } from "../adapters/sqlite/choices.sqlite.ts";
 import type { ReactionStore } from "../adapters/sqlite/reactions.sqlite.ts";
-import { Taps } from "../adapters/sqlite/taps.sqlite.ts";
+import type { Taps } from "../adapters/sqlite/taps.sqlite.ts";
 import type { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
 import { withDaemon } from "../run/daemon-connection.adapter.ts";
 import { programWakes } from "../run/program-wakes.service.ts";
@@ -13,52 +10,16 @@ import { causalInspection } from "./causal-inspection.ts";
 import { type Command, runOrdinary } from "./program-router.ts";
 import { runCoordinator } from "./run-coordinator.ts";
 import { SpawnedLoops } from "./spawned-loops.ts";
+import {
+  bindCommandSignals,
+  createSideCommand,
+  flushCommandProjection,
+  startCoordinatorTapProjection,
+  type TapProjection,
+} from "./tap-projection.ts";
 
 type Journal = ReactionStore;
 const HELD_SWEEP_MS = 30_000;
-
-function resolveSlotTarget(batches: Batches, payload: JsonObject): JsonObject {
-  if (typeof payload.slotId !== "string" || typeof payload.id !== "string") {
-    return payload;
-  }
-  const group = batches.read(payload.id);
-  if (!group) {
-    throw new Error("Unknown batch");
-  }
-  const slot = group.slots.find((candidate) => candidate.id === payload.slotId);
-  if (!slot) {
-    throw new Error("Missing batch slotId");
-  }
-  const { slotId: _slotId, ...rest } = payload;
-  const { selection } = payload;
-  if (isJsonObjectValue(selection) && selection.run === payload.id) {
-    return { ...rest, id: slot.run, selection: { ...selection, run: slot.run } };
-  }
-  return { ...rest, id: slot.run };
-}
-
-function auxiliary(
-  store: WorkflowStore,
-  wake: (run: string) => void,
-  taps: Taps,
-): (payload: JsonObject, actor: string) => unknown {
-  const choices = new Choices(store);
-  const batches = new Batches(store);
-  return function sideCommand(rawPayload: JsonObject, actor: string): unknown {
-    const payload = resolveSlotTarget(batches, rawPayload);
-    if (payload.action === "decisions" && actor === "host" && typeof payload.id === "string") {
-      return choices.inspect(payload.id);
-    }
-    if (payload.action !== "menu" && payload.action !== "select") {
-      return taps.submit(payload, actor);
-    }
-    const { reply, resume } = choices.submit(payload, actor);
-    if (resume !== undefined) {
-      wake(resume);
-    }
-    return reply;
-  };
-}
 
 async function inspect(id: string, store: WorkflowStore, { root }: { root: string }): Promise<unknown> {
   const inspection = causalInspection(store, id);
@@ -111,12 +72,14 @@ function dispatcher(
     children,
     groups,
     managed,
+    projection,
     changed,
   }: {
     journal: Journal;
     children: Attachments;
     groups: BatchRunner;
     managed: ReturnType<typeof runCoordinator>;
+    projection: TapProjection;
     changed(run: string): void;
   },
 ): (command: Command) => Promise<unknown> {
@@ -128,13 +91,16 @@ function dispatcher(
       }
       return withWaiting(await inspect(command.id, store, { root }), managed.standsBehind(command.id));
     }
+    bindCommandSignals(projection, command);
     const prior = priorCallback(journal, command);
     if (prior !== null) {
       return prior;
     }
     const handled = children.guard(command) ?? groups.submit(command);
     if (handled !== undefined) {
-      return await handled;
+      const reply = await handled;
+      await flushCommandProjection(projection, command.action);
+      return reply;
     }
     if (command.projection) {
       return journal.project(command.id, command.projection.consumer, command.projection.through);
@@ -143,6 +109,7 @@ function dispatcher(
       return journal.cursors(command.id);
     }
     const result = (await managed.submit(command)) ?? (await runOrdinary(store, journal, changed, command));
+    await flushCommandProjection(projection, command.action);
     return observationResult(journal, command, result);
   }
   return dispatch;
@@ -226,16 +193,13 @@ function startProgramCoordinators(
   let wakeRun: ((id: string) => void) | undefined;
   let loops: SpawnedLoops | undefined;
   let childrenRef: Attachments | undefined;
-  const taps = new Taps(store);
-  for (const id of options.journal.list()) {
-    taps.activate(id);
-  }
+  const tapBundle = startCoordinatorTapProjection(store, options.journal);
   const notify = programWakes(options.journal, options.failed, {
     resources: options.resources,
     onReady: (run: string): void => wakeRun?.(run),
   });
   const changed = (id: string): void => {
-    taps.activate(id);
+    tapBundle.onRunChanged(id);
     notify(id);
     loops?.onRunChanged(id);
     if (id.startsWith("child:")) {
@@ -262,13 +226,21 @@ function startProgramCoordinators(
   children.restore();
   groups.restore();
   loops.restore();
-  const dispatch = dispatcher(store, root, { journal: options.journal, children, groups, managed, changed });
+  tapBundle.projection.restore();
+  const dispatch = dispatcher(store, root, {
+    journal: options.journal,
+    children,
+    groups,
+    managed,
+    projection: tapBundle.projection,
+    changed,
+  });
   return {
     lifetimeSignal: lifetime.signal,
-    taps,
+    taps: tapBundle.taps,
     children,
     dispatch,
-    sideCommand: auxiliary(store, wakeRun, taps),
+    sideCommand: createSideCommand(store, { ...tapBundle, wake: wakeRun }),
   };
 }
 

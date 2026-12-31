@@ -1,3 +1,4 @@
+import { declaredPolicies } from "@seatd/program/reactions";
 import { isJsonObjectValue } from "@seatd/protocol/field-readers";
 import type { JsonObject, JsonValue } from "@seatd/protocol/json-value.types";
 import { matches } from "../../run/choice.policy.ts";
@@ -92,7 +93,8 @@ class Choices {
     }
     const admission = this.journal.admission(id);
     const { cut, revision } = this.journal.read(id);
-    if (actor !== "host" && actor !== admission.objective.policy?.role) {
+    const policies = declaredPolicies(admission.objective);
+    if (actor !== "host" && !policies.some((entry) => entry.role === actor)) {
       throw new Error(unavailable);
     }
     if (action === "menu") {
@@ -148,6 +150,47 @@ class Choices {
           actor,
           answer.answer,
         ]);
+      })
+      .immediate();
+  }
+
+  recordShadow(
+    payload: { readonly id: string; readonly selection: Selection; readonly servedCheckpoint?: string },
+    actor: string,
+  ): void {
+    const { id, selection, servedCheckpoint } = payload;
+    if (!this.db.query("SELECT 1 FROM reaction_runs WHERE run=?").get(id)) {
+      throw new Error(unavailable);
+    }
+    const prior = this.priorMenu(id, { ...selection });
+    if (
+      !(
+        prior &&
+        prior.policyMode === "shadow" &&
+        actor !== "host" &&
+        actor === prior.role &&
+        matches(prior, selection)
+      )
+    ) {
+      throw new Error("Invalid shadow policy selection");
+    }
+    if (servedCheckpoint !== undefined && servedCheckpoint !== prior.checkpoint) {
+      throw new Error("Serving checkpoint does not match the admitted provider and menu");
+    }
+    const answer = encode(actor, selection, servedCheckpoint);
+    if (this.accepted(answer)) {
+      return;
+    }
+    this.db
+      .transaction(() => {
+        if (!this.accepted(answer)) {
+          this.db.run("INSERT INTO policy_answers VALUES(?,?,?,?)", [
+            id,
+            answer.revision,
+            actor,
+            answer.answer,
+          ]);
+        }
       })
       .immediate();
   }

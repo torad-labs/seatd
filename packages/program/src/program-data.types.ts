@@ -9,6 +9,7 @@ import type {
   Capability,
   ClusterSpec,
   Endpoint,
+  Policy,
   RealmPolicy,
   ScopeSpec,
   SpecMonitor,
@@ -90,25 +91,6 @@ interface Extension {
   readonly ports: readonly ExtensionPort[];
 }
 
-type PolicyMode = "rule" | "control" | "shadow" | "human" | "model";
-
-type LearningPermission = boolean;
-interface Policy {
-  readonly learning?: LearningPermission;
-  readonly overrides?: readonly {
-    readonly fromChoice: number;
-    readonly mode: PolicyMode;
-    readonly checkpoint: string;
-    readonly learning?: LearningPermission;
-  }[];
-  readonly rule: string;
-  readonly role: string;
-  readonly checkpoint: string;
-  readonly visible: readonly string[];
-  readonly limit: number;
-  readonly mode: PolicyMode;
-}
-
 interface Route {
   readonly action: string;
   readonly redirect?: string;
@@ -130,6 +112,7 @@ interface Execution {
 /** The launchers' contract, supplied independently of the program being checked. */
 interface ProgramObjective extends Execution {
   readonly policy?: Policy;
+  readonly policies?: readonly Policy[];
   readonly routes?: readonly Route[];
   readonly extension?: Extension;
   readonly endpoint?: Endpoint;
@@ -156,6 +139,7 @@ interface Source extends Execution, Completion {
   readonly timeoutMs?: number;
   readonly limit?: number;
   readonly policy?: Policy;
+  readonly policies?: readonly Policy[];
   readonly extension?: Extension;
   readonly requires?: readonly EvidencePort[];
   readonly endpoint?: Endpoint;
@@ -226,6 +210,10 @@ export type {
   MonitorStateKind,
   MonitorStateSpec,
   MonitorTransition,
+  Policy,
+  PolicyMode,
+  PolicyOverride,
+  PolicyRunner,
   RealmPolicy,
   ScopeSpec,
   ServiceCapability,
@@ -268,8 +256,6 @@ export type {
   Extension,
   ExtensionPort,
   Outcome,
-  Policy,
-  PolicyMode,
   ProgramData,
   ProgramMonitor,
   ProgramObjective,

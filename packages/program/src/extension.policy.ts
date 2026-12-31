@@ -6,6 +6,7 @@ import { endpointFor } from "./endpoint.policy.ts";
 import { checkAttachmentOutcomes } from "./extension-outcomes.policy.ts";
 import { grant } from "./extension-port-grant.policy.ts";
 import { checkDelegation, requireSubset } from "./objective.policy.ts";
+import { declaredPolicies } from "./pin-policy.policy.ts";
 import type { Capability, CheckObjective, Endpoint, Extension, ExtensionPort } from "./program.types.ts";
 import { certify, evidence, named, ordered } from "./requirements.policy.ts";
 import { json, positive } from "./schema.policy.ts";
@@ -34,6 +35,7 @@ function declaration(objective: CheckObjective): void {
     "requires",
     "extension",
     "policy",
+    "policies",
     "routes",
   ]);
   for (const duty of objective.duties ?? []) {
@@ -153,12 +155,14 @@ function pinChild(goal: CheckObjective, port: ExtensionPort, deadline: number): 
   if (goal.timeoutMs + cleanup + port.reserveMs > deadline) {
     throw new Error(`${port.id}: child exceeds parent deadline including cleanup and reserve`);
   }
+  declaredPolicies(goal);
   let child: CheckObjective = {
     ...pinned,
     ...(endpoint && { endpoint }),
     ...(caps && { caps }),
     ...(goal.clusters && { clusters: goal.clusters }),
     ...(goal.policy !== undefined && { policy: goal.policy }),
+    ...(goal.policies !== undefined && { policies: goal.policies }),
     ...(goal.routes !== undefined && { routes: goal.routes }),
     ...(goal.specs !== undefined && { specs: goal.specs }),
     ...(goal.scopes !== undefined && { scopes: goal.scopes }),

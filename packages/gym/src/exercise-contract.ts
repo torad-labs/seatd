@@ -55,6 +55,7 @@ type Inherited = Pick<
   | "clusters"
   | "mode"
   | "policy"
+  | "policies"
   | "limit"
   | "timeoutMs"
 >;
@@ -244,6 +245,7 @@ function inherited(name: string, source: Source, ctx: Context): Inherited & { sp
     ...(clusters && { clusters }),
     ...(source.mode && { mode: source.mode }),
     ...(source.policy && { policy: source.policy }),
+    ...(source.policies && { policies: source.policies }),
     ...(source.limit !== undefined && { limit: source.limit + 1 }),
     ...(source.timeoutMs !== undefined && { timeoutMs: source.timeoutMs }),
   };

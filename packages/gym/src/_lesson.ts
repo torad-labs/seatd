@@ -1,5 +1,5 @@
 import { type Endpoint, type SpecMonitor, spec } from "@seatd/program/program";
-import { type EnvironmentDescriptor, environment, type Trial } from "./gym.ts";
+import { type EnvironmentConfig, type EnvironmentDescriptor, environment, type Trial } from "./gym.ts";
 
 const TIMEOUT_MS = 10_000;
 const CLEANUP_MS = 500;
@@ -86,4 +86,28 @@ const threeTrials: readonly Trial[] = [
   },
 ];
 
-export { makeEndpoint, makeFourRoleEnvironment, makeSealedMonitor, TIMEOUT_MS, threeTrials };
+function authoredEnvironmentError(name: string, config: EnvironmentConfig): string {
+  const proc = Bun.spawnSync({
+    cmd: [
+      process.execPath,
+      "-e",
+      `import { environment } from "@seatd/gym";
+       const { name, config } = await Bun.stdin.json();
+       environment(name, config);`,
+    ],
+    cwd: import.meta.dir,
+    stdin: new TextEncoder().encode(JSON.stringify({ name, config })),
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  return proc.stderr.toString();
+}
+
+export {
+  authoredEnvironmentError,
+  makeEndpoint,
+  makeFourRoleEnvironment,
+  makeSealedMonitor,
+  TIMEOUT_MS,
+  threeTrials,
+};

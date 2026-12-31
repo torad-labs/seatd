@@ -40,6 +40,7 @@ type ProgramRunRequest =
       readonly plan?: never;
       readonly objective?: never;
       readonly subject?: never;
+      readonly signals?: never;
     }
   | {
       readonly argv?: never;
@@ -48,6 +49,7 @@ type ProgramRunRequest =
       readonly plan: ProgramJsonObject;
       readonly objective?: ProgramJsonObject | undefined;
       readonly subject?: string | undefined;
+      readonly signals?: string | undefined;
       readonly onHeld?: ProgramOnHeld;
     };
 
@@ -56,6 +58,7 @@ interface ProgramBatchRequest {
   readonly plan: ProgramJsonObject;
   readonly objective?: ProgramJsonObject | undefined;
   readonly batch: ProgramJsonObject;
+  readonly signals?: string | undefined;
   readonly onHeld?: ProgramOnHeld;
 }
 

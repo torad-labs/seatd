@@ -1,12 +1,15 @@
 import { canonicalRoutes } from "./authority.policy.ts";
 import { cost } from "./extension.policy.ts";
-import { canonicalPolicy } from "./pin-policy.policy.ts";
+import { canonicalPolicies, declaredPolicies } from "./pin-policy.policy.ts";
 import type { CheckObjective, ExtensionPort, Policy, Route, ScopeSpec } from "./program.types.ts";
 
-function isSamePolicy(left: Policy | undefined, right: Policy): boolean {
-  return (
-    left !== undefined && JSON.stringify(canonicalPolicy(left)) === JSON.stringify(canonicalPolicy(right))
-  );
+function areSamePolicies(
+  left: { readonly policy?: Policy; readonly policies?: readonly Policy[] },
+  right: { readonly policy?: Policy; readonly policies?: readonly Policy[] },
+): boolean {
+  const actual = canonicalPolicies(declaredPolicies(left));
+  const expected = canonicalPolicies(declaredPolicies(right));
+  return actual.length === expected.length && JSON.stringify(actual) === JSON.stringify(expected);
 }
 
 function areSameRoutes(left: readonly Route[] | undefined, right: readonly Route[]): boolean {
@@ -23,7 +26,10 @@ function assertModeAndPolicyEnvelope(
   if ((options.parentMode ?? "autonomous") === "autonomous" && (goal.mode ?? "autonomous") !== "autonomous") {
     throw new Error(`${grant.id}: UNBOUNDED_PARK: cannot await ${goal.mode} termination`);
   }
-  if (grant.child.policy !== undefined && !isSamePolicy(goal.policy, grant.child.policy)) {
+  if (
+    (grant.child.policy !== undefined || grant.child.policies !== undefined) &&
+    !areSamePolicies(goal, grant.child)
+  ) {
     throw new Error("Open child cannot alter pinned port policy");
   }
   if (grant.child.routes !== undefined && !areSameRoutes(goal.routes, grant.child.routes)) {

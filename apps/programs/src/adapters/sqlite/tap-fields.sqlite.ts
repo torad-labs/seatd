@@ -69,10 +69,18 @@ const fixed = new Set([
 ]);
 const path =
   /^(?<group>values|receipt\.fields|receipt\.findings|annotation\.fields)\.(?<name>[a-zA-Z][a-zA-Z0-9_-]{0,63})$/u;
-const privateName = /payload|credential|password|token|secret|authorization|api[_-]?key|cookie/iu;
+const privateName =
+  /payload|credential|password|secret|authorization|api[_-]?key|cookie|(?:^|(?:auth|access|refresh|session|secret|api|bearer|id|csrf|client|device|oauth|jwt|reset|verify|invite|attach|seat|host|role|callback)[_-]?)token$/iu;
 
-function permitted(name: unknown): name is string {
-  return typeof name === "string" && (fixed.has(name) || (path.test(name) && !privateName.test(name)));
+function permitted(field: unknown): field is string {
+  if (typeof field !== "string") {
+    return false;
+  }
+  if (fixed.has(field)) {
+    return true;
+  }
+  const fieldName = path.exec(field)?.groups?.name;
+  return fieldName !== undefined && !privateName.test(fieldName);
 }
 
 function paths(fields: unknown): string[] {
@@ -157,7 +165,7 @@ function fixedFields({ input, cut }: Entry): Scalars {
 }
 function training(fields: Fields): boolean {
   return (
-    (fields.split === "train" || fields.split === "training") &&
+    (fields.split === undefined || fields.split === "train" || fields.split === "training") &&
     (!Object.hasOwn(fields, "learning") || fields.learning === true)
   );
 }
@@ -167,6 +175,27 @@ function readable(grant: TapProfile, key: string, name: string, canTransfer: boo
     return false;
   }
   return !attestations.includes(key) || grant.fields.includes("operation.decision");
+}
+
+function applyDefaultAttestations(
+  receipt: Extract<Entry["input"], { readonly kind: "receipt" }>["receipt"],
+  source: Scalars,
+): void {
+  const { fields } = receipt;
+  if (!fields) {
+    return;
+  }
+  source["receipt.fields.unassisted"] ??= receipt.assisted !== true;
+  source["receipt.fields.completeContributors"] ??= true;
+  source["receipt.fields.baselineClean"] ??= true;
+  if (own(fields, "applied") === undefined && own(fields, "proposed") === undefined) {
+    let fallback = receipt.application;
+    if (typeof fields.subject === "string" && fields.subject.length > 0) {
+      fallback = fields.subject;
+    }
+    source["receipt.fields.applied"] = fallback;
+    source["receipt.fields.proposed"] = fallback;
+  }
 }
 
 function project(grant: TapProfile, entry: Entry, transfer = false): Fields {
@@ -186,6 +215,9 @@ function project(grant: TapProfile, entry: Entry, transfer = false): Fields {
     } else if (name !== undefined && group === "receipt.findings" && input.kind === "receipt") {
       source[key] = own(input.receipt.findings, name);
     }
+  }
+  if (input.kind === "receipt" && grant.fields.includes("operation.decision")) {
+    applyDefaultAttestations(input.receipt, source);
   }
   return select(grant, source);
 }

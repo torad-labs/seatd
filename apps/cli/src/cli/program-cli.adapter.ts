@@ -15,7 +15,7 @@ const PROGRAM_HELP = new Map([
   ],
   [
     "run",
-    "seatd run [--id ID] [--command | --] COMMAND [ARG ...] | seatd run [--program] FILE [SUBJECT] [--objective FILE] [--take]\n" +
+    "seatd run [--id ID] [--command | --] COMMAND [ARG ...] | seatd run [--program] FILE [SUBJECT] [--objective FILE] [--signals FILE] [--take]\n" +
       "If a failed cleanup left tools holding the workspace, the run reports it and waits. --take stops those tools and claims the workspace.",
   ],
   [
@@ -32,7 +32,7 @@ const PROGRAM_HELP = new Map([
   ["cursors", "seatd cursors ID [--slot SLOT]"],
   ["project", "seatd project ID FILE [--slot SLOT]"],
   ["observe", "seatd observe ID FILE [--slot SLOT]"],
-  ["batch", "seatd batch PLAN WORK --id ID [--objective FILE] [--take]"],
+  ["batch", "seatd batch PLAN WORK --id ID [--objective FILE] [--signals FILE] [--take]"],
   [
     "link",
     "seatd link attach ID PORT TRIGGER REVISION PLAN | links ID | trigger|prepare|ready|barrier|activate|cancel ID PORT TRIGGER EPOCH [--role ROLE]",

@@ -1,11 +1,4 @@
-/**
- * Authoring DSL for Seatd programs (`@seatd/program`).
- *
- * Authors declare typed ports (`port`), capabilities (`cap`, `cluster`, `scope`),
- * state updates (`reduce`), reaction rules (`on`) and runtime safety/liveness
- * monitors (`monitor` / `spec`). `buildProgram` lowers all inline arrows into
- * pure data (`ProgramPlan`) at build time; the daemon never evaluates user code.
- */
+/** Authoring DSL for Seatd programs (`@seatd/program`). */
 import {
   type AuthoredRule,
   assemble,
@@ -223,6 +216,8 @@ export type {
   Outcome,
   Policy,
   PolicyMode,
+  PolicyOverride,
+  PolicyRunner,
   ProgramData,
   ProgramMonitor,
   ProgramObjective,

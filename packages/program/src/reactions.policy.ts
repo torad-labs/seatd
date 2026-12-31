@@ -21,7 +21,7 @@ import {
   mergedOpenSpecs as mergeOpenSpecs,
   parseSourceCandidate,
 } from "./open-topology-source.policy.ts";
-import { policyFor } from "./pin-policy.policy.ts";
+import { declaredPolicies as listDeclaredPolicies, policiesFor, policyFor } from "./pin-policy.policy.ts";
 import { pinRoutes } from "./pin-routes.policy.ts";
 import { indexProgram } from "./program.policy.ts";
 import type {
@@ -53,7 +53,7 @@ function compileReactions(
   { objective }: { objective: CheckObjective },
 ): ProgramPlan {
   const { action, timeoutMs } = objective;
-  if (objective.contract || objective.policy !== undefined) {
+  if (objective.contract || objective.policy !== undefined || objective.policies !== undefined) {
     throw new Error("Use program declarations for custom effects");
   }
   if (!(named(name) && named(action) && Number.isSafeInteger(timeoutMs) && timeoutMs > 0)) {
@@ -115,10 +115,15 @@ function buildProgramPlan(source: Source, objective: CheckObjective, purpose: Pu
     action,
   );
   checkStartup(source, contract, { action, hasSpecs: specs.length > 0 });
-  if (objective.policy !== undefined) {
-    pinned = { ...pinned, policy: policyFor(source, objective.policy) };
-  }
   const extras = buildPlanExtras(source, objective, { actions, specs });
+  listDeclaredPolicies(objective);
+  const pinOptions = { ...(extras.caps !== undefined && { caps: extras.caps }) };
+  if (objective.policy !== undefined) {
+    pinned = { ...pinned, policy: policyFor(source, objective.policy, pinOptions) };
+  }
+  if (objective.policies !== undefined) {
+    pinned = { ...pinned, policies: policiesFor(source, objective.policies, pinOptions) };
+  }
   if (purpose === "admission") {
     checkNativeOutcomes({ ...pinned, ...extras });
     checkStreamPorts({ ...objective, ...extras });
@@ -224,6 +229,7 @@ function verifyLink(parent: ProgramPlan, port: string, child: unknown): ProgramP
 
 const clustersForAction: typeof clusterOwners = clusterOwners;
 const confinedEndpoint: typeof pinConfined = pinConfined;
+const declaredPolicies: typeof listDeclaredPolicies = listDeclaredPolicies;
 const isProofEvent: typeof proofEvent = proofEvent;
 const checkWorkspaceWaits: typeof workspaceWaits = workspaceWaits;
 const mergedOpenSpecs: typeof mergeOpenSpecs = mergeOpenSpecs;
@@ -254,6 +260,8 @@ export type {
   Outcome,
   Policy,
   PolicyMode,
+  PolicyOverride,
+  PolicyRunner,
   ProgramMonitor,
   ProgramObjective,
   ProgramPlan,
@@ -270,6 +278,7 @@ export {
   compileProgram,
   compileReactions,
   confinedEndpoint,
+  declaredPolicies,
   deriveObjective,
   isProofEvent,
   linkCost,
