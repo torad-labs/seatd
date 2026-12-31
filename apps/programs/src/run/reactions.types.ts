@@ -206,6 +206,7 @@ interface Cut {
   readonly pendingDisposition?: "success" | "graduated";
   readonly returned?: Fields[string];
   readonly terminalLabel?: string;
+  readonly serviceEpoch?: number;
   readonly mode?: "attended" | "service" | "autonomous";
   readonly choice?: Menu;
   readonly selection?: Selection;

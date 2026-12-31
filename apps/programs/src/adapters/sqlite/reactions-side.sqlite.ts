@@ -1,7 +1,7 @@
 import { compareKey } from "@seatd/program/field-schema";
 import { duplicateTurn } from "../../run/keyed.policy.ts";
 import { verifyLateReceipt } from "../../run/late-receipt.policy.ts";
-import type { Admission, Cut, Entry, Receipt } from "../../run/reactions.types.ts";
+import type { Admission, CommitOptions, Cut, Entry, Receipt } from "../../run/reactions.types.ts";
 import type { WorkflowStore } from "./workflows.sqlite.ts";
 
 const SIDE_SCHEMA = `
@@ -157,4 +157,45 @@ function repeatedTurn(
   return duplicateTurn(cut, input, JSON.parse(prior.entry));
 }
 
-export { receiptBytes, repeatedTurn, SIDE_SCHEMA, staleKey, syncSideTables, turnPrefix, verifiedInput };
+function claimedOperation(input: Entry["input"], cut: Cut): string {
+  if (input.kind === "dispatch" && cut.phase === "sent" && cut.request) {
+    return cut.request.operation;
+  }
+  if (input.kind === "claimFinalizer") {
+    const entry = cut.finalizers?.find((duty) => duty.id === input.id);
+    if (entry?.request) {
+      return entry.request.operation;
+    }
+  }
+  throw new Error("Service launch requires a send claim");
+}
+
+function recordServiceDispatch(
+  db: WorkflowStore["db"],
+  run: string,
+  options: {
+    readonly input: Entry["input"];
+    readonly cut: Cut;
+    readonly serviceLaunch: CommitOptions["serviceLaunch"];
+  },
+): void {
+  if (options.serviceLaunch === undefined) {
+    return;
+  }
+  db.run(
+    `INSERT INTO service_dispatches(run, operation, launch) VALUES(?,?,?)
+     ON CONFLICT(run, operation) DO UPDATE SET launch=excluded.launch`,
+    [run, claimedOperation(options.input, options.cut), JSON.stringify(options.serviceLaunch)],
+  );
+}
+
+export {
+  receiptBytes,
+  recordServiceDispatch,
+  repeatedTurn,
+  SIDE_SCHEMA,
+  staleKey,
+  syncSideTables,
+  turnPrefix,
+  verifiedInput,
+};
