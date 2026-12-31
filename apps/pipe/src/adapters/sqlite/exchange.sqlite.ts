@@ -3,6 +3,39 @@ import { Database } from "bun:sqlite";
 import type { JsonRecord } from "../../acp/acp-json.types.ts";
 import type { Command, Dispatch, Observation } from "../../stream/operation.types.ts";
 
+// Only catalog tokens can appear verbatim. These patterns never govern model selection.
+const catalogModel = /^(?:gemini-(?:helium|4-neon|4-carbon)(?:-(?:minimal|low|medium|high|xhigh|max))?|claude-antigravity--gem-(?:helium|4-neon|4-carbon)(?:\[1m\])?)$/u;
+const nativeModelId = /^[\w.-]+$/u;
+const catalogEffort = /^(?:minimal|low|medium|high|xhigh|max)$/u;
+
+function modelField(
+  key: "requestedModel" | "selectedModel" | "requestedEffort" | "effort",
+  token: unknown,
+  alias: (id: string) => string,
+): JsonRecord {
+  if (typeof token !== "string" || token.trim().length === 0) {
+    return {};
+  }
+  const isEffort = key === "requestedEffort" || key === "effort";
+  if ((isEffort && catalogEffort.test(token)) || (!isEffort && catalogModel.test(token))) {
+    return { [key]: token };
+  }
+  return { [`${key}Alias`]: alias(token) };
+}
+
+function pickerEvidence(facts: JsonRecord, alias: (id: string) => string): JsonRecord {
+  const model = facts.selected_model;
+  if (facts.source !== "native_picker" || typeof model !== "string" || !nativeModelId.test(model)) {
+    return {};
+  }
+  return {
+    source: "native_picker",
+    ownerSelection: true,
+    ...modelField("selectedModel", model, alias),
+    ...modelField("effort", facts.effort, alias),
+  };
+}
+
 /** Closed projection. No raw UUIDs, unknown keys, free text, credentials, tool inputs or error strings. */
 function summary(exchange: Command | Observation, alias: (id: string) => string): JsonRecord {
   switch (exchange.kind) {
@@ -26,7 +59,8 @@ function summary(exchange: Command | Observation, alias: (id: string) => string)
       return { target: alias(exchange.target) };
     case "review":
       return { callback: alias(exchange.callback), call: alias(exchange.call) };
-    case "selectModel":return {explicit:exchange.model!==undefined};
+    case "selectModel":
+      return { explicit: exchange.model !== undefined, ...modelField("requestedModel", exchange.model, alias) };
     case "replaceTools":return {servers:exchange.names.length};
     case "toolRpc":
       return {server:alias(exchange.server),hasId:exchange.message.id!==undefined};
@@ -73,6 +107,8 @@ function detail(exchange: Command | Observation, alias: (id: string) => string):
         folders: exchange.folders?.length ?? 0,
         hasModel: exchange.model !== undefined,
         hasEffort: exchange.effort !== undefined,
+        ...modelField("requestedModel", exchange.model, alias),
+        ...modelField("requestedEffort", exchange.effort, alias),
       };
     case "defer":
     case "submit":
@@ -83,7 +119,13 @@ function detail(exchange: Command | Observation, alias: (id: string) => string):
         ...(exchange.call && {call:alias(exchange.call)}),
         ...(exchange.updatedPermissions && {permissionEdits:exchange.updatedPermissions.length}) };
     case "ready":
-      return { ...(exchange.conversation && {conversation:alias(exchange.conversation)}), ...(exchange.queuePromotion && {queuePromotion:true}), hasModel: exchange.model !== undefined };
+      return {
+        ...(exchange.conversation !== undefined && exchange.conversation !== "" && { conversation: alias(exchange.conversation) }),
+        ...(exchange.queuePromotion === true && { queuePromotion: true }),
+        hasModel: exchange.model !== undefined,
+        ...(exchange.model !== undefined && { source: "execution_endpoint" }),
+        ...modelField("selectedModel", exchange.model, alias),
+      };
     case "progress":
       return { step: exchange.step, length: exchange.text.length, isDone: exchange.state === "DONE" };
     case "stopHook":
@@ -100,7 +142,7 @@ function detail(exchange: Command | Observation, alias: (id: string) => string):
       return { call: alias(exchange.call), hasChild: exchange.child !== undefined };
     case "ack":
       if(exchange.facts.outcome==="applied"||exchange.facts.outcome==="too_late")return {outcome:exchange.facts.outcome,source:exchange.facts.source==="native_terminal"?"native_terminal":"seatd"};
-      return exchange.facts.source==="native_picker" ? {source:"native_picker",ownerSelection:true} : {};
+      return pickerEvidence(exchange.facts, alias);
     case "callbackIssue":
     case "unavailable":
       return { reason: exchange.reason, source:failureOwner(exchange.reason), cause:failureSources[exchange.reason] };
@@ -149,13 +191,18 @@ function exchangeJournal(dir: string): {
           readonly phase: "attempt" | "observation" | "outcome" | "failure" | Dispatch;
         },
       ): void {
+        const details = summary(exchange, alias);
+        let { phase } = options;
+        if (phase === "observation" && exchange.kind === "ack" && details.ownerSelection === true) {
+          phase = "outcome";
+        }
         insert.run(
           Date.now(),
           options.direction,
           exchange.kind,
           alias(exchange.id),
-          options.phase,
-          JSON.stringify(summary(exchange, alias)),
+          phase,
+          JSON.stringify(details),
         );
       },
       close: (): void => db.close(),
