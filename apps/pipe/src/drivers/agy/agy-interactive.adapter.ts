@@ -594,7 +594,7 @@ class InteractiveAgy implements OperationAdapter {
           this.shown();
           this.observe({kind:"unavailable",id,isInput:true,reason});return;
         }
-        if(!idle(this.screen!.frame())){
+        if (this.address !== undefined || !idle(this.screen!.frame())) {
           void this.keyboard.waitForChange().then(()=>present("approved"));
           return;
         }

@@ -1,8 +1,12 @@
-import { expect, test } from "bun:test";
+import { afterAll, expect, test } from "bun:test";
+import { endOwned, ownFolder, owning } from "../../acp/_acp-owned-processes.ts";
 import { parseClaudeArgs } from "../../acp/acp-args.policy.ts";
 import type { Command, Dispatch, Observation, PromptReview } from "../../stream/operation.types.ts";
 import { DirectHooks } from "./agy-direct-hooks.service.ts";
 import { InteractiveAgy } from "./agy-interactive.adapter.ts";
+import { agyRosterOf } from "./agy-roster.policy.ts";
+
+afterAll(endOwned);
 
 type Outcome = PromptReview | "no_hook" | "io_error";
 const outcomes: readonly Outcome[] = [
@@ -187,4 +191,80 @@ for (const path of ["initial", "active"]) {
       expect(child.exitCode).toBe(0);
     });
   }
+}
+
+function redrawPicker(endpoint: object, frame: string): void {
+  Object.assign(endpoint, { screen: { frame: () => frame, [Symbol.dispose]: () => undefined } });
+  if ("redraw" in endpoint && typeof endpoint.redraw === "function") {
+    endpoint.redraw();
+    return;
+  }
+  throw new Error("Missing terminal redraw");
+}
+
+const switchModel = { kind: "selectModel", id: "pick", model: "gemini-4-neon" } as const;
+const roster = agyRosterOf("gemini-helium-low\tGemini Helium (Low)\ngemini-4-neon-low\tGemini Neon (Low)");
+const pickerColumns = 112;
+const pickerBorder = "─".repeat(pickerColumns);
+const completion = [
+  pickerBorder,
+  "> /model",
+  pickerBorder,
+  "> /model  Set a model, or run a single prompt on another model",
+].join("\n");
+const menu = [
+  "",
+  "Switch Model",
+  "> Gemini Neon",
+  "  Gemini Helium (current)",
+  "",
+  "  Effort  ◂        ◉──────────────○",
+  "                  low          medium",
+  "Keyboard: ↑/↓ Navigate  ←/→ Effort  enter Select  esc Go Back",
+].join("\n");
+const selected = [pickerBorder, ">", pickerBorder, "? for shortcuts   Gemini Neon · low"].join("\n");
+
+for (const verdict of ["approved", "review_blocked"] as const) {
+  test(`initial review ${verdict} while the picker still owns the terminal`, async () => {
+    const events: Observation[] = [];
+    const adapter = openFixture(verdict, events, false);
+    const profile = `/tmp/seatd-picker-${crypto.randomUUID()}`;
+    const clean = ownFolder(profile);
+    const sink = owning(Bun.spawn(["/bin/cat"], { stdin: "pipe", stdout: "pipe", env: {} }));
+    const bytes = new Response(sink.stdout).text();
+    const writes: string[] = [];
+    const write = (keys: string): void => {
+      writes.push(keys);
+      sink.stdin.write(keys);
+    };
+    Object.assign(adapter, { profile, roster, term: { write } });
+    const expected = ["/model", "\r", "\r", ...expectedWrites(false, verdict)];
+    try {
+      expect(adapter.dispatch(input)).toBe("transferring");
+      await Promise.resolve();
+      expect(adapter.writable(switchModel)).toBeUndefined();
+      expect(adapter.dispatch(switchModel)).toBe("requested");
+      expect(resolveCallback(adapter, verdict, events)).toBe("answered");
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(writes).toEqual(["/model"]);
+      expect(events.filter((event) => event.id === input.id)).toEqual(expectedResults(verdict));
+      redrawPicker(adapter, completion);
+      redrawPicker(adapter, menu);
+      await Bun.write(`${profile}/settings.json`, JSON.stringify({ model: "Gemini Neon (Low)" }));
+      expect(writes).toEqual(["/model", "\r", "\r"]);
+      redrawPicker(adapter, selected);
+      expect(events.at(-1)).toMatchObject({ kind: "ack", id: switchModel.id });
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      redrawPicker(adapter, selected);
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(writes).toEqual(expected);
+    } finally {
+      disconnect(adapter);
+      await sink.stdin.end();
+      await sink.exited;
+      clean();
+    }
+    expect(await bytes).toBe(expected.join(""));
+    expect(sink.exitCode).toBe(0);
+  });
 }
