@@ -5,10 +5,12 @@ import type {
   ConfinementSpec,
   Endpoint,
   EndpointCatalog,
+  SandboxConfig,
+  SandboxNetwork,
 } from "./capability-data.types.ts";
 import { type Fields, isToken } from "./expr.policy.ts";
 import { byKey, compareKey, type Shape } from "./field-schema.policy.ts";
-import type { AgentSandbox, CheckObjective } from "./program-data.types.ts";
+import type { CheckObjective } from "./program-data.types.ts";
 import { isRecord, text } from "./schema.policy.ts";
 
 const DEFAULT_SANDBOX_PROFILE = "agent-sandbox";
@@ -64,7 +66,20 @@ function normalizeAbsoluteList(
   return sorted;
 }
 
-function buildSandboxConfinement(sandbox: AgentSandbox | undefined): ConfinementSpec | undefined {
+function validateSandboxNetwork(network: unknown): SandboxNetwork | undefined {
+  if (network === undefined) {
+    return undefined;
+  }
+  if (network === "inherit" || network === "none") {
+    return network;
+  }
+  throw new Error(`Expected isolate sandbox network "inherit" or "none"`);
+}
+
+function buildSandboxConfinement(
+  sandbox: SandboxConfig | undefined,
+  defaultNetwork?: SandboxNetwork,
+): ConfinementSpec | undefined {
   if (sandbox === undefined) {
     return undefined;
   }
@@ -72,6 +87,7 @@ function buildSandboxConfinement(sandbox: AgentSandbox | undefined): Confinement
   if (!text(profile)) {
     throw new Error("Expected a named isolate confinement profile");
   }
+  const network = validateSandboxNetwork(sandbox.network) ?? defaultNetwork;
   const deniedPaths = normalizeAbsoluteList("deniedPaths", sandbox.deniedPaths);
   let mergedReadOnly: readonly string[] | undefined;
   if (sandbox.readOnlyRoots !== undefined || sandbox.readOnlyPaths !== undefined) {
@@ -83,7 +99,38 @@ function buildSandboxConfinement(sandbox: AgentSandbox | undefined): Confinement
     profile,
     ...(deniedPaths !== undefined && { deniedPaths }),
     ...(readOnlyPaths !== undefined && { readOnlyPaths }),
+    ...(network !== undefined && { network }),
   };
+}
+
+function effectiveSandboxNetwork(endpoint: Endpoint): SandboxNetwork {
+  if (endpoint.confinement?.provider !== "isolate") {
+    return "inherit";
+  }
+  if (endpoint.confinement.network !== undefined) {
+    return endpoint.confinement.network;
+  }
+  if (endpoint.template.io === "agent" || isBuiltInPipeAgentAdapter(endpoint.template.adapter)) {
+    return "inherit";
+  }
+  return "none";
+}
+
+function isPipeSandboxedEndpoint(endpoint: Endpoint): boolean {
+  if (endpoint.confinement?.provider !== "isolate") {
+    return false;
+  }
+  return (
+    endpoint.template.io === "agent" ||
+    isBuiltInPipeAgentAdapter(endpoint.template.adapter) ||
+    endpoint.confinement.network === "inherit"
+  );
+}
+
+function isDirectIsolateEndpoint(
+  endpoint: Endpoint,
+): endpoint is Endpoint & { confinement: Extract<ConfinementSpec, { provider: "isolate" }> } {
+  return endpoint.confinement?.provider === "isolate" && !isPipeSandboxedEndpoint(endpoint);
 }
 
 function validateBriefFieldValue(briefField: unknown, input?: Shape): string | undefined {
@@ -184,8 +231,12 @@ export {
   BUILTIN_PIPE_AGENT_CATALOGS,
   buildSandboxConfinement,
   checkPrompts,
+  effectiveSandboxNetwork,
   FORBIDDEN_AGENT_ACTIONS,
   isBuiltInPipeAgentAdapter,
+  isDirectIsolateEndpoint,
+  isPipeSandboxedEndpoint,
   normalizeAbsoluteList,
   pinPrompts,
+  validateSandboxNetwork,
 };

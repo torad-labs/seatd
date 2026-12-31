@@ -240,6 +240,7 @@ export type {
   RequestIntent,
   RequestOptions,
   Route,
+  SandboxNetwork,
   Scalar,
   SchemaNode,
   SchemaRegistry,

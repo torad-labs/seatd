@@ -203,7 +203,7 @@ function buildAgentEndpoint(
   const adapter = config.adapter ?? providerSpec.adapter;
   const outcomes = endpointOutcomes(config.actions, false);
   const prompts = buildAgentPrompts(id, config.actions, { outcomes, schemas: config.schemas ?? {} });
-  const confinement = buildSandboxConfinement(config.sandbox);
+  const confinement = buildSandboxConfinement(config.sandbox, "inherit");
   const catalog = config.catalog ?? BUILTIN_PIPE_AGENT_CATALOGS[adapter] ?? { adapter, revision: "1" };
   const isNativeAgent = config.adapter === undefined || isBuiltInPipeAgentAdapter(adapter);
   return {

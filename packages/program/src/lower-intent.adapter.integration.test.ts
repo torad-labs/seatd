@@ -247,7 +247,7 @@ const TrainCluster = cluster("train", {
 });
 
 const SiblingCluster = cluster("sibling", {
-  sandbox: { profile: "sibling-sandbox" },
+  sandbox: { profile: "sibling-sandbox", network: "inherit" },
   seats: { otherTool: SiblingTool },
   budget: { maxActions: 4, maxWallMs: 5000 },
   rules: [
@@ -294,5 +294,6 @@ test("ProgramCluster sandbox defaults inherit onto cap.program and cap.agent sea
   expect(confinementOf("otherTool")).toEqual({
     provider: "isolate",
     profile: "sibling-sandbox",
+    network: "inherit",
   });
 });

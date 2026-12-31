@@ -1,31 +1,13 @@
 import { expect, test } from "bun:test";
 import { compile } from "./_compiler.ts";
+import { endpoint, parentOf, REQUESTS } from "./_topology-grant.ts";
 import { scope } from "./capabilities.types.ts";
 import { cap } from "./program.types.ts";
-import {
-  type Capability,
-  type CheckObjective,
-  compileReactions,
-  type Endpoint,
-  type ExtensionPort,
-  type Policy,
-  type ProgramPlan,
-  type Source,
-} from "./reactions.policy.ts";
+import type { Capability, CheckObjective, Policy, Source } from "./reactions.policy.ts";
 
-const REQUESTS = 4;
 const TIMER_MS = 50;
 const ALT_TIMER_MS = 10;
 const WAIT_MS = 40;
-
-function endpoint(id: string, actions: readonly string[]): Endpoint {
-  return {
-    template: { id, cwd: "/lab", workspace: "isolated", argv: [id], adapter: "lab" },
-    catalog: { adapter: "lab", revision: "r1" },
-    actions,
-    cleanupMs: 10,
-  };
-}
 
 /** What a port grants its child: a first `measure`, and these actions with the one outcome each ends in. */
 function envelopeOf(outcomes: Readonly<Record<string, string>>): CheckObjective {
@@ -41,40 +23,6 @@ function envelopeOf(outcomes: Readonly<Record<string, string>>): CheckObjective 
     endpoint: endpoint("worker", Object.keys(effects)),
     contract: { scope: "trial", limit: REQUESTS, proof: "finished", effects },
   };
-}
-
-/** A parent whose open port pins `child`, and the grant a child is compiled against. */
-function parentOf(
-  child: CheckObjective,
-  actions: readonly string[] = child.endpoint?.actions ?? [],
-): { readonly parent: ProgramPlan; readonly grant: ExtensionPort } {
-  const grant: ExtensionPort = {
-    id: "branch",
-    isOpenTopology: true,
-    child,
-    actions,
-    reserveMs: 20,
-  };
-  const parent = compileReactions(
-    "lab",
-    [
-      { id: "open", when: "program.started", intent: "inspect" },
-      { id: "pass", when: "check.passed", intent: "success" },
-      { id: "fail", when: "check.failed", intent: "failure" },
-      { id: "lost", when: "check.unknown", intent: "uncertain" },
-      { id: "late", when: "check.expired", intent: "expired" },
-    ],
-    {
-      objective: {
-        action: "inspect",
-        timeoutMs: 130,
-        endpoint: endpoint("reader", ["inspect"]),
-        requires: [{ id: "branch", producer: "branch", generation: 1, after: [] }],
-        extension: { maxActions: REQUESTS, maxChildren: 1, maxDepth: 1, maxProposals: 1, ports: [grant] },
-      },
-    },
-  );
-  return { parent, grant };
 }
 
 test("a child inherits a granted action that it requests only when a wait expires", () => {

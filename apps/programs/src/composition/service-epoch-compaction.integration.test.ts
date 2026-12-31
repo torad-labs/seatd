@@ -240,3 +240,49 @@ test("finite oneshot programs still enforce MAX_REQUESTS = 256 at compile time a
   });
   expect(exhausted).toMatchObject({ phase: "closed", disposition: "exhausted" });
 });
+
+test("a same-key wake at the service limit keeps the sent request in its epoch until its receipt", async () => {
+  using store = new WorkflowStore(":memory:");
+  const run = "keeper-queued";
+  const { journal, binding } = await admitKeeperWithLease(store, {
+    plan: verifiedPlan(buildKeeperPlan(true)),
+    run,
+    key: "queued-key",
+    input: "jobs",
+  });
+  driveJobRequests(journal, run, { binding, count: MAX_REQUESTS - 1 });
+  const at = MAX_REQUESTS;
+  const key = "last";
+  const job = { kind: "keyed", scope: "jobs", key, event: "job.arrived", payload: { job: key } } as const;
+  journal.commit(run, journal.read(run).revision, { at, input: job });
+  journal.commit(run, journal.read(run).revision, { at, input: { kind: "dispatch", binding } });
+  const { request } = journal.read(run).cut;
+  if (!request) {
+    throw new Error("Missing last request");
+  }
+  journal.commit(run, journal.read(run).revision, { at, input: { ...job, eventId: "follow-up" } });
+  expect(journal.epochs(run)).toEqual([]);
+  expect(journal.read(run).cut).toMatchObject({
+    phase: "sent",
+    request,
+    remaining: 0,
+    queuedKeyed: [{ eventId: "follow-up" }],
+  });
+  const receipt = {
+    request,
+    application: "last-check",
+    outcome: "health.ok",
+    fields: {},
+    ...(request.ticket && { served: request.ticket.revision }),
+  };
+  journal.commit(run, journal.read(run).revision, { at, input: { kind: "receipt", receipt } });
+  expect(journal.epochs(run)).toHaveLength(1);
+  journal.commit(run, journal.read(run).revision, { at, input: { kind: "reduce" } });
+  journal.commit(run, journal.read(run).revision, { at, input: { kind: "reduce" } });
+  expect(journal.read(run).cut).toMatchObject({
+    phase: "committed",
+    serviceEpoch: 2,
+    remaining: MAX_REQUESTS - 1,
+  });
+  expect(replayEpoch(journal.epochHistory(run, 2))).toEqual(journal.read(run).cut);
+});

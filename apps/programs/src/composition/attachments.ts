@@ -217,8 +217,11 @@ class Attachments {
       await driveBatchAttachment({ ...common, batches: this.batches, groups: this.groups }, link);
       return;
     }
-    const { root, rows, managed } = this;
-    await driveSingleAttachment({ ...common, ...(root !== undefined && { root }), rows, managed }, link);
+    const { root, store, rows, managed } = this;
+    await driveSingleAttachment(
+      { ...common, ...(root !== undefined && { root }), store, rows, managed },
+      link,
+    );
   }
 
   private async deliver(link: Link): Promise<void> {

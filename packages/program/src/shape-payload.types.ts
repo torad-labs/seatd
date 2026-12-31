@@ -1,9 +1,9 @@
-import type { SandboxConfig } from "./agent-prompts.policy.ts";
 import type {
   BindingRule,
   Endpoint,
   EndpointCapability,
   RealmPolicy,
+  SandboxConfig,
   ServiceCapability,
   StdioMapping,
 } from "./capability-data.types.ts";

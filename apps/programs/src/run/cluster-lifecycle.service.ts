@@ -1,4 +1,9 @@
-import { type Capability, type EndpointCapability, SUBPROGRAM_ADAPTER } from "@seatd/program/capabilities";
+import {
+  type Capability,
+  type EndpointCapability,
+  isDirectIsolateEndpoint,
+  SUBPROGRAM_ADAPTER,
+} from "@seatd/program/capabilities";
 import type { Broker } from "../adapters/sqlite/broker.sqlite.ts";
 import type { Endpoints } from "../adapters/sqlite/endpoints.sqlite.ts";
 import { capLaunchKey, resolveCapabilityAction, teardownOrder } from "./cluster-order.policy.ts";
@@ -165,7 +170,7 @@ async function retireOneCapability(
     await ctx.subprograms?.closeChildrenOf(row.run, { signal: ctx.signal });
     return;
   }
-  if (cap.endpoint.confinement?.provider === "isolate") {
+  if (isDirectIsolateEndpoint(cap.endpoint)) {
     revokeIsolateScope(capLaunchKey(row.key, cap.id), ctx.broker);
     if (cap.mode === "exclusive") {
       const workspace = resolveCapWorkspace(cap, row.run);

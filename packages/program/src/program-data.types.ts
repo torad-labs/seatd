@@ -18,15 +18,6 @@ import type { Expr, Fields } from "./expr.policy.ts";
 import type { SchemaRegistry, Shape } from "./field-schema.policy.ts";
 import type { Controller, Reducer } from "./program-intents.types.ts";
 
-interface AgentSandbox {
-  readonly profile?: string;
-  readonly deniedPaths?: readonly string[];
-  readonly readOnlyRoots?: readonly string[];
-  readonly readOnlyPaths?: readonly string[];
-}
-
-type SandboxConfig = AgentSandbox;
-
 interface ActionRetrySpec {
   readonly maxAttempts: number;
   readonly backoffMs: number;
@@ -228,6 +219,9 @@ export type {
   PolicyOverride,
   PolicyRunner,
   RealmPolicy,
+  SandboxConfig,
+  SandboxConfig as AgentSandbox,
+  SandboxNetwork,
   ScopeSpec,
   ServiceCapability,
   SpecMonitor,
@@ -261,7 +255,6 @@ export type {
 } from "./program-intents.types.ts";
 export type {
   ActionRetrySpec,
-  AgentSandbox,
   CheckObjective,
   Contract,
   Criterion,
@@ -278,7 +271,6 @@ export type {
   ProgramPlan,
   ReactionRule,
   Route,
-  SandboxConfig,
   Source,
   Subscription,
 };

@@ -10,6 +10,7 @@ import { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
 import { binding, plan, run } from "../composition/_inspection.ts";
 import { standIn } from "./_daemon-stand-in.ts";
 import { retireClusterCapabilities } from "./cluster-lifecycle.service.ts";
+import { EndpointDeadlineError } from "./late-cleanup.policy.ts";
 import type { LeaseFenceRecord, Lifetime } from "./lifetime.types.ts";
 import { ServicePool } from "./service-pool.service.ts";
 import { endpointSpecFor } from "./workspace-target.service.ts";
@@ -20,13 +21,13 @@ const SEAT_LENGTH = 16;
 const QUICK_ENVIRONMENT = "00000000-0000-4000-8000-00000000000a";
 const SLOW_ENVIRONMENT = "00000000-0000-4000-8000-00000000000b";
 
-function tool(id: string, cwd: string): ReturnType<typeof cap.program>["declaration"] {
+function tool(id: string, cwd: string, cleanupMs?: number): ReturnType<typeof cap.program>["declaration"] {
   return cap.program(id, {
     cmd: [id],
     cwd,
     io: "jsonl",
     workspace: "isolated",
-    cleanupMs: SHORT_CLEANUP_MS,
+    ...(cleanupMs !== undefined && { cleanupMs }),
     actions: { work: { input: {}, outcomes: { [`${id}Worked`]: {} } } },
   }).declaration;
 }
@@ -90,7 +91,8 @@ async function retire(root: string, rows: Endpoints, row: Lifetime): Promise<Pro
 /** Retires a run of two leased tools, `slow` first, and gives the lease changes asked for `quick`. */
 async function retireBeside(
   retireSlow: (launch: JsonObject) => JsonObject,
-): Promise<{ readonly isRefused: boolean; readonly quick: readonly string[] }> {
+  slowCleanupMs?: number,
+): Promise<{ readonly failure: unknown; readonly quick: readonly string[] }> {
   using dir = replayDirectory();
   using store = new WorkflowStore(`${dir.path}/workflows.sqlite`);
   const rows = new Endpoints(store);
@@ -102,7 +104,7 @@ async function retireBeside(
     plan: {
       ...plan,
       objective: { ...plan.objective, timeoutMs: RUN_TIMEOUT_MS },
-      caps: [tool("quick", dir.path), tool("slow", dir.path)],
+      caps: [tool("quick", dir.path), tool("slow", dir.path, slowCleanupMs)],
     },
     leaseBindings: { quick: lease(QUICK_ENVIRONMENT), slow: lease(SLOW_ENVIRONMENT) },
   };
@@ -118,8 +120,11 @@ async function retireBeside(
     retire: () => retireSlow(slow.reply),
   });
   const outcome = await retire(dir.path, rows, row);
+  if (outcome.status === "fulfilled") {
+    throw new Error("Expected the slow tool to fail retirement");
+  }
   return {
-    isRefused: outcome.status === "rejected",
+    failure: outcome.reason,
     quick: daemon.asked
       .filter((args) => args.environmentId === QUICK_ENVIRONMENT)
       .map((args) => text(args.action)),
@@ -127,19 +132,19 @@ async function retireBeside(
 }
 
 test("a tool that only runs out of time leaves the lease of the tool retired after it clean", async () => {
-  const { isRefused, quick } = await retireBeside((launch) => launch);
-  expect(isRefused).toBe(true);
+  const { failure, quick } = await retireBeside((launch) => launch, SHORT_CLEANUP_MS);
+  expect(failure).toBeInstanceOf(EndpointDeadlineError);
   expect(quick).toContain("reset");
   expect(quick).not.toContain("revoke");
 });
 
 test("a tool the daemon refuses to retire still quarantines the lease of the tool retired after it", async () => {
-  const { isRefused, quick } = await retireBeside(() => ({
+  const { failure, quick } = await retireBeside(() => ({
     ok: false,
     error: "BACKEND_DENIED",
     reason: "archived task conflict",
   }));
-  expect(isRefused).toBe(true);
+  expect(failure).toMatchObject({ message: "archived task conflict" });
   expect(quick).toContain("revoke");
   expect(quick).not.toContain("reset");
 });

@@ -19,6 +19,7 @@ import {
 import { verifyChildAgainstGrant } from "./open-topology.policy.ts";
 import {
   hydrateOpenTopologySource,
+  inheritAutoSealedConfinement as inheritMasks,
   mergedOpenSpecs as mergeOpenSpecs,
   parseSourceCandidate,
 } from "./open-topology-source.policy.ts";
@@ -42,7 +43,6 @@ import { checkStreamPorts } from "./stream-ports.policy.ts";
 import { checkWorkspaceWaits as workspaceWaits } from "./wait.policy.ts";
 
 type Purpose = "admission" | "historical-prefix";
-
 function compileReactions(
   name: string,
   rules: readonly Subscription[],
@@ -216,11 +216,9 @@ function verifyBatch(plan: ProgramPlan, batch: unknown): Batch {
   }
   return manifest(plan.objective, batch);
 }
-
 function linkCost(plan: ProgramPlan): number {
   return cost(plan.objective);
 }
-
 function compileOpenTopologySource(rawSource: unknown, grant: ExtensionPort): ProgramPlan {
   const hydrated = hydrateOpenTopologySource(parseSourceCandidate(rawSource), grant);
   const derived = deriveObjective(hydrated);
@@ -238,6 +236,7 @@ const confinedEndpoint: typeof pinConfined = pinConfined;
 const declaredPolicies: typeof listDeclaredPolicies = listDeclaredPolicies;
 const isProofEvent: typeof proofEvent = proofEvent;
 const checkWorkspaceWaits: typeof workspaceWaits = workspaceWaits;
+const inheritAutoSealedConfinement: typeof inheritMasks = inheritMasks;
 const mergedOpenSpecs: typeof mergeOpenSpecs = mergeOpenSpecs;
 const verifyProgramPlan: typeof verifyReactions = verifyReactions;
 
@@ -288,6 +287,7 @@ export {
   confinedEndpoint,
   declaredPolicies,
   deriveObjective,
+  inheritAutoSealedConfinement,
   isProofEvent,
   linkCost,
   mergedOpenSpecs,

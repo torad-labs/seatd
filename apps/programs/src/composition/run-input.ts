@@ -1,7 +1,9 @@
 import type { Lifetime } from "../adapters/sqlite/endpoints.sqlite.ts";
 import { fenceSupersededEpoch } from "../run/cluster-lifecycle.service.ts";
 import type { Observation } from "../run/evidence.policy.ts";
-import type { Request } from "../run/reactions.policy.ts";
+import type { Cut, Request } from "../run/reactions.policy.ts";
+import { outcome } from "./causal-inspection.ts";
+import { callerTurn } from "./managed-caller.ts";
 import { type Command, inputOf } from "./program-router.ts";
 import type { CancelDisplacedAttachment } from "./run-host.types.ts";
 import { currentRow, type SettlementContext } from "./run-settlement.ts";
@@ -51,14 +53,26 @@ async function replaceActive(
   return resume(latest);
 }
 
+function isParkedWhileQueued(ctx: Context, row: Lifetime, after: Cut): boolean {
+  if (ctx.active.has(row.run)) {
+    return true;
+  }
+  if (after.phase === "sent" && after.request?.attachment !== undefined) {
+    return true;
+  }
+  return after.phase === "choosing" || callerTurn(row.plan, after);
+}
+
 function applyRunInput(
   ctx: SettlementContext,
   row: Lifetime,
   command: Command,
 ): {
   readonly updated: Lifetime;
+  readonly after?: Cut;
   readonly displacedAttachment?: Request;
   readonly hasInterruptedTimer?: boolean;
+  readonly isQueuedOnly?: boolean;
 } {
   const { id } = command;
   const input = inputOf(command);
@@ -73,9 +87,14 @@ function applyRunInput(
     return { updated: row, ...(hadPendingTimer && { hasInterruptedTimer: true }) };
   }
   const after = ctx.journal.read(id).cut;
-  const updated = fenceSupersededEpoch(ctx.rows, row, after);
+  const isQueuedOnly = after.cause === before.cut.cause && after.phase === before.cut.phase;
+  let updated = row;
+  if (!isQueuedOnly) {
+    updated = fenceSupersededEpoch(ctx.rows, row, after);
+  }
   let displacedAttachment: Request | undefined;
   if (
+    !isQueuedOnly &&
     before.cut.phase === "sent" &&
     before.cut.request?.attachment !== undefined &&
     (after.phase !== "sent" || after.request?.operation !== before.cut.request.operation)
@@ -85,8 +104,10 @@ function applyRunInput(
   ctx.host.changed(id);
   return {
     updated,
+    after,
     ...(displacedAttachment !== undefined && { displacedAttachment }),
     ...(hadPendingTimer && after.phase !== "waiting" && { hasInterruptedTimer: true }),
+    ...(isQueuedOnly && { isQueuedOnly: true }),
   };
 }
 
@@ -100,7 +121,14 @@ function resumeInput(
   if (command.observation) {
     captureObservation(ctx, id, command.observation);
   }
-  const { updated, displacedAttachment, hasInterruptedTimer } = applyRunInput(ctx, row, command);
+  const { updated, after, displacedAttachment, hasInterruptedTimer, isQueuedOnly } = applyRunInput(
+    ctx,
+    row,
+    command,
+  );
+  if (isQueuedOnly === true && after !== undefined && isParkedWhileQueued(ctx, updated, after)) {
+    return Promise.resolve(outcome(ctx, updated));
+  }
   const prior = ctx.active.get(id);
   if (
     prior &&

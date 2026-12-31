@@ -1,6 +1,7 @@
-import type { Binding, Capability, Effect, Endpoint } from "@seatd/program/program";
+import type { Binding, Capability, Effect } from "@seatd/program/program";
 import { findSealedActionCollision } from "./boundary.ts";
 import type { OrganismBudgetConfig, OrganismChildEnvelope } from "./organism.types.ts";
+import { withMaskedSealedPaths } from "./organism-masking.policy.ts";
 import { isPositive, isPresent } from "./roles.ts";
 
 const DEFAULT_TIMEOUT_MS = 86_400_000;
@@ -101,34 +102,6 @@ function clampChildWindow(
   return { timeoutMs, reserveMs };
 }
 
-function withMaskedSealedPaths(endpoint: Endpoint, sealedPaths: readonly string[]): Endpoint {
-  if (sealedPaths.length === 0 || endpoint.confinement?.provider !== "isolate") {
-    return endpoint;
-  }
-  const merged = [...new Set([...(endpoint.confinement.deniedPaths ?? []), ...sealedPaths])];
-  return {
-    ...endpoint,
-    confinement: {
-      ...endpoint.confinement,
-      deniedPaths: merged,
-    },
-  };
-}
-
-function withMaskedBinding(binding: Binding, sealedPaths: readonly string[]): Binding {
-  if (sealedPaths.length === 0 || binding.declaration.endpoint === undefined) {
-    return binding;
-  }
-  const maskedEndpoint = withMaskedSealedPaths(binding.declaration.endpoint, sealedPaths);
-  if (maskedEndpoint === binding.declaration.endpoint) {
-    return binding;
-  }
-  return {
-    ...binding,
-    declaration: { ...binding.declaration, endpoint: maskedEndpoint },
-  };
-}
-
 function rawDeclarationOf(member: Capability | Binding): Capability {
   if ("declaration" in member) {
     return member.declaration;
@@ -201,7 +174,7 @@ function extractChildCapsAndEffects(
       throw new Error(`Sealed organism capability "${rawCap.id}" cannot be granted to childEnvelope`);
     }
     let adjustedCap: Capability = rawCap;
-    if (rawCap.kind !== "daemon-stream" && rawCap.endpoint !== undefined) {
+    if (rawCap.kind === "pipe-tool" || rawCap.kind === "pipe-agent") {
       adjustedCap = { ...rawCap, endpoint: withMaskedSealedPaths(rawCap.endpoint, options.sealedPaths) };
     }
     const rawActions = actionsOfCapability(adjustedCap);
@@ -276,6 +249,4 @@ export {
   extractChildCapsAndEffects,
   resolveDefaultActionAndProof,
   resolveOrganismBudget,
-  withMaskedBinding,
-  withMaskedSealedPaths,
 };

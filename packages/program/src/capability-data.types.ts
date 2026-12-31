@@ -43,6 +43,16 @@ type CapabilityKind =
   | "daemon-stream"
   | "transform-wasm";
 
+type SandboxNetwork = "inherit" | "none";
+
+interface SandboxConfig {
+  readonly profile?: string;
+  readonly deniedPaths?: readonly string[];
+  readonly readOnlyRoots?: readonly string[];
+  readonly readOnlyPaths?: readonly string[];
+  readonly network?: SandboxNetwork;
+}
+
 type ConfinementSpec =
   | {
       readonly provider: "wasm-v1";
@@ -55,6 +65,7 @@ type ConfinementSpec =
       readonly hasBrokerFd?: boolean;
       readonly deniedPaths?: readonly string[];
       readonly readOnlyPaths?: readonly string[];
+      readonly network?: SandboxNetwork;
     };
 
 interface RealmPolicy {
@@ -261,6 +272,8 @@ export type {
   PolicyOverride,
   PolicyRunner,
   RealmPolicy,
+  SandboxConfig,
+  SandboxNetwork,
   ScopeSpec,
   ServiceCapability,
   SpecMonitor,

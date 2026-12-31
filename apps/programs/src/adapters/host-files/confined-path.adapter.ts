@@ -1,8 +1,8 @@
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
-import { isPathWithin } from "@seatd/host/confinement.port";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, statSync } from "node:fs";
+import { isPathWithin, normalizeAbsolutePath } from "@seatd/host/confinement.port";
+import type { ResolvedSealedPath, SealedTargetKind } from "@seatd/host/filesystem-sandbox.policy";
 
 const ISOLATED_WORKSPACE_MODE = 0o700;
-
 function parentOf(path: string): string {
   const slash = path.lastIndexOf("/");
   if (slash <= 0) {
@@ -81,10 +81,37 @@ function createScratchWorkspace(prefix = "seatd-confined-"): { readonly path: st
   };
 }
 
+function resolveSealedPath(targetPath: string): ResolvedSealedPath {
+  const realPath = resolveCanonical(targetPath) ?? normalizeAbsolutePath(targetPath);
+  if (!existsSync(realPath)) {
+    return { requestedPath: targetPath, realPath, kind: "missing" };
+  }
+  let kind: SealedTargetKind = "file";
+  if (statSync(realPath).isDirectory()) {
+    kind = "directory";
+  }
+  return { requestedPath: targetPath, realPath, kind };
+}
+
+function findExistingReadableTmpPaths(candidates: readonly string[]): readonly string[] {
+  const resolved: string[] = [];
+  for (const candidate of candidates) {
+    if (candidate.startsWith("/")) {
+      const target = resolveSealedPath(candidate);
+      if (target.kind !== "missing" && target.realPath.startsWith("/tmp/")) {
+        resolved.push(target.realPath);
+      }
+    }
+  }
+  return [...new Set(resolved)];
+}
+
 export {
   canonicalConfinedPath,
   canonicalWorkspacePath,
   createScratchWorkspace,
   ensureDirectory,
+  findExistingReadableTmpPaths,
   hostHomeDir,
+  resolveSealedPath,
 };

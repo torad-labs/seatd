@@ -1,3 +1,4 @@
+import { isDirectIsolateEndpoint } from "@seatd/program/capabilities";
 import type { Endpoints, Lifetime } from "../adapters/sqlite/endpoints.sqlite.ts";
 import type { ReactionStore } from "../adapters/sqlite/reactions.sqlite.ts";
 import { retireEndpoint, type Spec } from "../run/endpoint.adapter.ts";
@@ -54,7 +55,7 @@ async function settleSingleRun(
     ctx.rows.broker.revoke(key);
   }
   let retireFailure: unknown;
-  if (plan.endpoint.confinement?.provider !== "isolate") {
+  if (!isDirectIsolateEndpoint(plan.endpoint)) {
     const cleanupMs = Math.max(plan.endpoint.cleanupMs, options.minCleanupMs ?? 0);
     const spec = { run, key, endpoint: plan.endpoint, deadline: options.deadline };
     try {

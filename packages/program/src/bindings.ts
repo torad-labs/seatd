@@ -79,7 +79,11 @@ function buildEndpoint(id: string, config: Launch, operations: Operations): Endp
   const transport = resolveLaunchTransport(id, config);
   const outcomes = endpointOutcomes(operations, transport.isNativeStdio);
   const timeouts = endpointTimeouts(operations);
-  const confinement = buildSandboxConfinement(config.sandbox);
+  let defaultNetwork: "inherit" | undefined;
+  if (transport.io === "agent") {
+    defaultNetwork = "inherit";
+  }
+  const confinement = buildSandboxConfinement(config.sandbox, defaultNetwork);
   return {
     template: {
       id,

@@ -136,6 +136,14 @@ Never assume a node in a Seatd graph has to be a bash script, a Python wrapper, 
 **Who writes the child's grant? (`verifyLink` invariant):**
 In `attach`, **only the parent/ancestor `CheckObjective` (`extension.ports[i].child`, `actions`, `realmPolicy`, `reserveMs`) defines the authority envelope** — never the agent's runtime proposal (`packages/program/src/reactions.policy.ts`). At runtime, an agent writes arbitrary child **control flow** (`Source` state, reducers, rules, branching, clusters, and `Batch` slots) within the capabilities granted on `port.child`. Seatd never dynamically `import()`s or executes arbitrary JavaScript from a proposal, and an invalid or over-budget proposal never crashes the parent — it debits 1 proposal and commits the port's typed `refused: { status: "refused", reason }` outcome. *(When a trusted architect node needs to synthesize and rehearse a standalone `.ts` Seatd program with brand-new local tool bindings, bind a capability that runs `seatd check` + `seatd test` + `seatd run --root SUBROOT` inside an isolated sandbox.)*
 
+### Network and filesystem masking
+
+`cap.agent` with `sandbox: { deniedPaths: ["/datasets/confirm"] }` keeps the agent-turn translator and host networking. Set `network: "none"` to isolate the agent's network too. A sandboxed `cap.program` defaults to offline isolation; for an HTTP tool use `sandbox: { network: "inherit", deniedPaths: ["/datasets/confirm"] }` to keep its stdio or JSONL translator. The managed wrapper masks the denied paths and allows writes in the effective workspace and temporary storage. It is not the offline broker sandbox: other host files can be readable, and network services can expose data independently of filesystem masks.
+
+`organism(name, config)` uses the organism's `sealedPaths` for its gate, architect, reviewer and granted child tools, but leaves the examiner access to the answers. A child cannot widen an offline network grant or remove the required masks.
+
+A keyed event arriving during an operation, attachment or batch waits in the journal until the run returns to a waiting state. Only a different key on the active `replace-by-key` scope can supersede the turn. `reject-duplicate` accepts distinct keys in order. Repeating the same event identity with the same payload is idempotent.
+
 ### 2.3 Trainable, replaceable coordinators and automatic causal signals everywhere
 
 Because Seatd represents coordination as typed events, state, and bounded choices rather than imperative glue code, **two properties emerge that static workflow engines cannot offer**:

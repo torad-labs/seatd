@@ -1,4 +1,9 @@
-import { type Capability, type EndpointCapability, SUBPROGRAM_ADAPTER } from "@seatd/program/capabilities";
+import {
+  type Capability,
+  type EndpointCapability,
+  isDirectIsolateEndpoint,
+  SUBPROGRAM_ADAPTER,
+} from "@seatd/program/capabilities";
 import { ensureDirectory } from "../adapters/host-files/confined-path.adapter.ts";
 import {
   capBinding,
@@ -46,7 +51,7 @@ async function openEndpointCap(
     if (cap.kind === "terminal") {
       return await openTerminalWithLease(ctx, row, cap, deadline);
     }
-    if (cap.endpoint.confinement?.provider === "isolate") {
+    if (isDirectIsolateEndpoint(cap.endpoint)) {
       return { live: isolateLiveOf(row, cap, cap.endpoint.confinement.profile) };
     }
     if (
