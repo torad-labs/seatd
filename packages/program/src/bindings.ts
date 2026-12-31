@@ -275,7 +275,6 @@ export type {
   AgentBinding,
   Binding,
   EventRef,
-  Input,
   Operations,
   Port,
 } from "./shape-payload.types.ts";
