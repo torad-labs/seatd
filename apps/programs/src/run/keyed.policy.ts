@@ -174,7 +174,8 @@ function handleKeyed(
     before.activeScopeId === scopeId &&
     current.activeKey !== undefined &&
     current.activeKey !== key;
-  if (!(isSupersedingActiveScope || isQuiescentWaitingCut(before))) {
+  // Before the first reduction there is no turn to interrupt: a key can start the run.
+  if (!(before.phase === "pending" || isSupersedingActiveScope || isQuiescentWaitingCut(before))) {
     return { ...before, queuedKeyed: [...(before.queuedKeyed ?? []), options.input] };
   }
   return options.reduce(admission, activateKey(before, options.input, options.seq), options);

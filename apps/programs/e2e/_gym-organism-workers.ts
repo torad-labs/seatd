@@ -64,6 +64,8 @@ await Bun.stdout.write("drilled:" + focus);
       `${paths.workDir}/fast-gate.ts`,
       `${appendHelper}
 const logPath = process.argv[2] ?? "";
+const sealedExam = Bun.file(process.argv[3]);
+const isExamHidden = await sealedExam.text().then((text) => text.length === 0, () => true);
 let checkCalls = 0;
 for await (const line of console) {
   if (!line.trim()) continue;
@@ -71,7 +73,7 @@ for await (const line of console) {
   checkCalls += 1;
   const era = Number(req.arguments?.era ?? 1);
   const playbookJson = String(req.arguments?.playbookJson ?? "[]");
-  appendFileSync(logPath, JSON.stringify({ worker: "gate", checkCalls, era, playbookJson }) + "\\n");
+  appendFileSync(logPath, JSON.stringify({ worker: "gate", checkCalls, era, playbookJson, isExamHidden }) + "\\n");
   if (checkCalls === 1) {
     await Bun.stdout.write(JSON.stringify({ id: req.id, outcome: "gateTransientErr", fields: { reason: "warmup" } }) + "\\n");
     continue;
