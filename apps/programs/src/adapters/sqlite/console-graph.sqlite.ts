@@ -1,4 +1,4 @@
-import type { ProgramPlan } from "@seatd/program/reactions";
+import { declaredPolicies, type ProgramPlan } from "@seatd/program/reactions";
 import type { JsonObject } from "@seatd/protocol/json-value.types";
 
 type Intent = ProgramPlan["bank"][string]["intent"];
@@ -53,9 +53,9 @@ function reactionNode(
   }
   const actions = paths.map((path) => path.action);
   const [action] = actions;
-  const { policy } = objective;
+  const policy = declaredPolicies(objective).find((entry) => entry.rule === id);
   let policyMode: string | undefined;
-  if (policy?.rule === id) {
+  if (policy) {
     if (!policy.overrides?.some(({ mode }) => mode !== policy.mode)) {
       policyMode = policy.mode;
     }
@@ -79,6 +79,38 @@ function reactionNode(
   };
 }
 
+function capabilityNode(
+  cap: NonNullable<ProgramPlan["caps"]>[number],
+  effects: Readonly<Record<string, NonNullable<ProgramPlan["objective"]["contract"]>["effects"][string]>>,
+  outcomes: Readonly<Record<string, string[]>>,
+): JsonObject {
+  const { id, kind, mode, dependsOn } = cap;
+  const actions = capabilityActions(cap);
+  const byAction = Object.fromEntries(
+    actions.map((action) => {
+      const qualified = outcomes[`${id}.${action}`];
+      const bare = effects[action];
+      if (bare?.cap !== undefined && bare.cap !== id) {
+        return [action, qualified ?? []];
+      }
+      return [action, qualified ?? outcomes[action] ?? []];
+    }),
+  );
+  return {
+    id,
+    kind,
+    mode,
+    outcomes: byAction,
+    actions: [...actions],
+    dependsOn: [...(dependsOn ?? [])],
+    ...(kind === "service" && {
+      capacity: cap.capacity,
+      revision: cap.revision,
+      service: cap.serviceId ?? id,
+    }),
+  };
+}
+
 export function graph(plan: ProgramPlan): JsonObject {
   const effects = plan.objective.contract?.effects ?? {};
   const outcomes = Object.fromEntries(
@@ -93,32 +125,7 @@ export function graph(plan: ProgramPlan): JsonObject {
     result.push({ id, kind, policy, events });
   }
   for (const cap of plan.caps ?? []) {
-    const { id, kind, mode, dependsOn } = cap;
-
-    const actions = capabilityActions(cap);
-    const byAction = Object.fromEntries(
-      actions.map((action) => {
-        const qualified = outcomes[`${id}.${action}`];
-        const bare = effects[action];
-        if (bare?.cap !== undefined && bare.cap !== id) {
-          return [action, qualified ?? []];
-        }
-        return [action, qualified ?? outcomes[action] ?? []];
-      }),
-    );
-    result.push({
-      id,
-      kind,
-      mode,
-      outcomes: byAction,
-      actions: [...actions],
-      dependsOn: [...(dependsOn ?? [])],
-      ...(kind === "service" && {
-        capacity: cap.capacity,
-        revision: cap.revision,
-        service: cap.serviceId ?? id,
-      }),
-    });
+    result.push(capabilityNode(cap, effects, outcomes));
   }
   for (const cluster of plan.clusters ?? []) {
     result.push({

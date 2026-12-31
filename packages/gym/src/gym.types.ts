@@ -109,6 +109,7 @@ interface ParticipantRole {
   readonly kind: "pipe-agent" | "policy";
   readonly endpoint?: Endpoint;
   readonly policy?: Policy;
+  readonly policies?: readonly Policy[];
   readonly reads?: readonly string[];
 }
 

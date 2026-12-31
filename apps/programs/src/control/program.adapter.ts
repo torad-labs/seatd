@@ -15,6 +15,7 @@ interface Options {
   spec: string | undefined;
   id: string | undefined;
   output: string | undefined;
+  signals?: string | undefined;
 }
 function required(word: string | undefined): string {
   if (word === undefined || word === "") {
@@ -77,6 +78,19 @@ function sourceOf(
   return "embedded";
 }
 
+async function replayLocalPlan(
+  raw: ProgramPlan,
+  objective: CheckObjective,
+  fixture: string | undefined,
+): Promise<ReturnType<typeof replay>> {
+  requireFit(raw);
+  const history: History = await Bun.file(required(fixture)).json();
+  if (JSON.stringify(history.admission.plan) !== JSON.stringify(raw)) {
+    throw new Error("Replay plan mismatch");
+  }
+  return replay({ ...history, admission: { ...history.admission, plan: raw, objective } });
+}
+
 async function local(words: string[], options: Options): Promise<unknown> {
   const [action, file, fixture] = words;
   if (
@@ -96,12 +110,7 @@ async function local(words: string[], options: Options): Promise<unknown> {
   const raw = await loadPlan(input, supplied);
   const objective = supplied ?? raw.objective;
   if (action === "replay") {
-    requireFit(raw);
-    const history: History = await Bun.file(required(fixture)).json();
-    if (JSON.stringify(history.admission.plan) !== JSON.stringify(raw)) {
-      throw new Error("Replay plan mismatch");
-    }
-    return replay({ ...history, admission: { ...history.admission, plan: raw, objective } });
+    return await replayLocalPlan(raw, objective, fixture);
   }
   const plan = verifyReactions(raw, objective);
   requireFit(plan);
@@ -110,7 +119,13 @@ async function local(words: string[], options: Options): Promise<unknown> {
     return { ok: true, objectiveSource, subscriptions: plan.subscriptions, objective: plan.objective };
   }
   if (action === "batch") {
-    return submit(options, { action, id: required(options.id), plan, batch: await json(required(fixture)) });
+    return submit(options, {
+      action,
+      id: required(options.id),
+      plan,
+      batch: await json(required(fixture)),
+      ...(options.signals !== undefined && { signals: options.signals }),
+    });
   }
   if (action === "run") {
     return await submit(options, {
@@ -118,6 +133,7 @@ async function local(words: string[], options: Options): Promise<unknown> {
       id: options.id ?? crypto.randomUUID(),
       plan,
       subject: words.slice(2).join(" "),
+      ...(options.signals !== undefined && { signals: options.signals }),
     });
   }
   return await simulateProgram(plan, await json(fixture));

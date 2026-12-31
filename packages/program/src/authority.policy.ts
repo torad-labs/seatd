@@ -8,7 +8,7 @@ import { matchesShape, sameShape } from "./schema-match.policy.ts";
 const maximum = 64;
 
 function governed(objective: CheckObjective): boolean {
-  return objective.policy !== undefined || objective.routes !== undefined;
+  return objective.policy !== undefined || objective.policies !== undefined || objective.routes !== undefined;
 }
 
 function compatible(left: Effect, right: Effect): boolean {

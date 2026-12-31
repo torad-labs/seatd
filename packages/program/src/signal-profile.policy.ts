@@ -80,6 +80,30 @@ function declaration(value: unknown, owner: string): BindingRule {
 
 type Effects = Readonly<Record<string, { readonly outcomes: Readonly<Record<string, Shape>> }>>;
 
+function collectEvidenceIssues(
+  outcomes: readonly (readonly [string, Shape])[],
+  options: {
+    readonly required: Readonly<Record<string, "string" | "boolean">>;
+    readonly optional: Readonly<Record<string, "string" | "boolean">>;
+    readonly isTransfer: boolean;
+  },
+): string[] {
+  const missing = Object.entries(options.required).filter(([field, type]) =>
+    outcomes.some(([, shape]) => shape[field] !== type),
+  );
+  const incompatible = Object.entries(options.optional).filter(([field, type]) =>
+    outcomes.some(([, shape]) => shape[field] !== undefined && shape[field] !== type),
+  );
+  const hasUnpairedPatch =
+    !options.isTransfer &&
+    outcomes.some(([, shape]) => (shape.applied !== undefined) !== (shape.proposed !== undefined));
+  const unpaired: (readonly [string, "string"])[] = [];
+  if (hasUnpairedPatch) {
+    unpaired.push(["applied", "string"], ["proposed", "string"]);
+  }
+  return [...new Set([...missing, ...incompatible, ...unpaired].map(([field, type]) => `${field}:${type}`))];
+}
+
 function validateEvidence(owner: string, { on, credit }: BindingRule, effects: Effects): void {
   const outcomes = Object.values(effects)
     .flatMap((effect) => Object.entries(effect.outcomes))
@@ -89,29 +113,28 @@ function validateEvidence(owner: string, { on, credit }: BindingRule, effects: E
   }
   const required: Record<string, "string" | "boolean"> = {
     code: "string",
-    split: "string",
     subject: "string",
     suite: "string",
+  };
+  const optional: Record<string, "string" | "boolean"> = {
+    split: "string",
     unassisted: "boolean",
     completeContributors: "boolean",
   };
-  if (credit.policy === "transfer@1") {
+  const isTransfer = credit.policy === "transfer@1";
+  if (isTransfer) {
     required.comparison = "string";
   } else {
-    required.applied = "string";
-    required.proposed = "string";
-    required.baselineClean = "boolean";
+    optional.applied = "string";
+    optional.proposed = "string";
+    optional.baselineClean = "boolean";
   }
   if (credit.weights && Object.hasOwn(credit.weights, "$contributor")) {
     required.contributor = "string";
   }
-  const missing = Object.entries(required).filter(([field, type]) =>
-    outcomes.some(([, shape]) => shape[field] !== type),
-  );
-  if (missing.length > 0) {
-    throw new Error(
-      `${owner}.${on}: missing or incompatible evidence: ${missing.map(([field, type]) => `${field}:${type}`).join(", ")}`,
-    );
+  const unique = collectEvidenceIssues(outcomes, { required, optional, isTransfer });
+  if (unique.length > 0) {
+    throw new Error(`${owner}.${on}: missing or incompatible evidence: ${unique.join(", ")}`);
   }
 }
 

@@ -76,23 +76,19 @@ interface Path {
   operation: string;
   decisions: Decision[];
 }
-
 interface Blocked {
   restriction: "restricted-effect" | "restricted-decision" | "restricted-report";
 }
-
 interface Origin extends Decision {
   operation: string;
   learning: number | null;
 }
-
 function decision({ id, actor, role, checkpoint, mode }: Origin): Decision {
   if (mode === "model" && (actor !== role || actor === "host" || actor === "rule" || checkpoint === "")) {
     return { id, actor, role, checkpoint: "", mode: "unverified" };
   }
   return { id, actor, role, checkpoint, mode };
 }
-
 interface Search {
   refs: Set<string>;
   reportAction: string;
@@ -141,8 +137,7 @@ function admissionFor(db: Database, run: string): Admission {
   if (!row) {
     throw new Error("Missing admission");
   }
-  const admission: Admission = JSON.parse(row.admission);
-  return admission;
+  return JSON.parse(row.admission);
 }
 
 function reportCodes(db: Database, run: string, search: Search): string[] {
@@ -175,17 +170,9 @@ function applications(db: Database, run: string, search: Search): (ref: string) 
           IS json_extract(e.entry,'$.input.receipt.fields.subject'))`,
   );
   const codes = JSON.stringify(reportCodes(db, run, search));
+  const { inputVersion, seq, reportAction, outcome } = search;
   return (ref: string): Applied[] =>
-    lookup.all(
-      run,
-      ref,
-      search.inputVersion,
-      search.seq,
-      search.reportAction,
-      search.outcome,
-      String(search.suite),
-      codes,
-    );
+    lookup.all(run, ref, inputVersion, seq, reportAction, outcome, String(search.suite), codes);
 }
 
 function collect(db: Database, run: string, search: Search): Path | Blocked | undefined {
@@ -248,7 +235,7 @@ function verdictOrigin(db: Database, run: string, entry: Entry): string | undefi
   if (entry.input.kind !== "receipt") {
     return;
   }
-  const split = entry.input.receipt.fields?.split;
+  const split = entry.input.receipt.fields?.split ?? "train";
   if (split !== "training" && split !== "train") {
     return;
   }
@@ -291,7 +278,7 @@ function appliedPath(
   }
   const refs = references(request.payload, { subject, contributor, direct });
   if (refs) {
-    const search = {
+    return collect(db, run, {
       refs,
       reportAction: request.action,
       outcome: entry.input.receipt.outcome,
@@ -301,8 +288,7 @@ function appliedPath(
       inputVersion,
       subject,
       seq: entry.seq,
-    };
-    return collect(db, run, search);
+    });
   }
 }
 

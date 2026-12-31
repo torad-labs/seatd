@@ -244,6 +244,7 @@ function clusterSpecs(member: ClusterSpec | Unit): readonly ClusterSpec[] {
 
 function assemble(def: Definition): Source {
   const { caps = [], clusters = [], rules, initial = {}, reducers = [], ...base } = def;
+  const { policy: _policy, policies: _policies, ...restBase } = base;
   const units = clusters
     .filter((member): member is Unit => "spec" in member)
     .toSorted((a, b) => compareKey(a.spec.name, b.spec.name));
@@ -273,7 +274,7 @@ function assemble(def: Definition): Source {
     units,
   });
   return {
-    ...base,
+    ...restBase,
     ...metadata,
     ...(limit !== undefined && { limit }),
     ...(timeoutMs !== undefined && { timeoutMs }),

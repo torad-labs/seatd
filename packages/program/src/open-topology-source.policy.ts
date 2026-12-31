@@ -151,6 +151,7 @@ function hydrateOpenTopologySource(source: Source, grant: ExtensionPort): Source
   const extension = inheritedExtension(source, grant, { usedActions, activeCaps });
   const realmPolicy = source.realmPolicy ?? grant.realmPolicy ?? grant.child.realmPolicy;
   const limit = source.limit ?? grant.child.contract?.limit;
+  const hasSourcePolicy = source.policy !== undefined || source.policies !== undefined;
   return {
     ...source,
     effects: mergedOpenEffects(source, grant, { usedActions, activeCaps }),
@@ -160,7 +161,8 @@ function hydrateOpenTopologySource(source: Source, grant: ExtensionPort): Source
     ...(source.endpoint === undefined &&
       grant.child.endpoint !== undefined && { endpoint: grant.child.endpoint }),
     ...(specs !== undefined && specs.length > 0 && { specs }),
-    ...(source.policy === undefined && grant.child.policy !== undefined && { policy: grant.child.policy }),
+    ...(!hasSourcePolicy && grant.child.policy !== undefined && { policy: grant.child.policy }),
+    ...(!hasSourcePolicy && grant.child.policies !== undefined && { policies: grant.child.policies }),
     ...(source.routes === undefined && grant.child.routes !== undefined && { routes: grant.child.routes }),
     ...(extension !== undefined && { extension }),
     ...(realmPolicy !== undefined && { realmPolicy }),

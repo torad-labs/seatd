@@ -10,6 +10,7 @@ import {
 import { bindingGrants, GRANT_PREFIX } from "./tap-bindings.sqlite.ts";
 import { projection } from "./tap-causality.sqlite.ts";
 import { identifier, numberIn, profile, type TapProfile } from "./tap-fields.sqlite.ts";
+import { bindTapSink, listTapSinkRuns, resolveTapSink, TAP_SINKS_SCHEMA } from "./tap-sinks.sqlite.ts";
 import type { WorkflowStore } from "./workflows.sqlite.ts";
 
 const MAX_PAGE = 64;
@@ -19,6 +20,7 @@ const schema = `
     subscriber TEXT NOT NULL, revision INTEGER NOT NULL, profile TEXT NOT NULL,
     delivered INTEGER NOT NULL DEFAULT 0, acknowledged INTEGER NOT NULL DEFAULT 0,
     revoked INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(run,subscriber,revision));
+  ${TAP_SINKS_SCHEMA}
   ${annotations}`;
 
 type Address = [string, string, number];
@@ -48,6 +50,18 @@ class Taps {
   constructor({ db }: WorkflowStore) {
     this.db = db;
     db.transaction(() => db.run(schema)).immediate();
+  }
+
+  bindSink(root: string, destination: string): void {
+    bindTapSink(this.db, { root, destination });
+  }
+
+  resolveSink(id: string): string | undefined {
+    return resolveTapSink(this.db, id);
+  }
+
+  sinkRuns(): { readonly run: string; readonly destination: string }[] {
+    return listTapSinkRuns(this.db);
   }
 
   /** Optional delivery happens after admission. A full or unavailable tap

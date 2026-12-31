@@ -14,6 +14,7 @@ import { awaitFinalCallerOutcome, createDeferredRetirements } from "./deferred-r
 import { reconcileDisplaced } from "./displaced-requests.ts";
 import { createHolds, type Holds, heldChoice } from "./held-environment.ts";
 import { acceptCaller, offerCaller } from "./managed-caller.ts";
+import { PolicyRunnerRuntime } from "./policy-runner.ts";
 import type { Command } from "./program-router.ts";
 import { admit, hasManagedCapabilities } from "./run-admission.ts";
 import type { CancelDisplacedAttachment, ContinueRun, Controller, Host } from "./run-host.types.ts";
@@ -139,6 +140,7 @@ async function processLifetime(
       recordFailure(ctx, id, { error, isBackground });
     }
   } finally {
+    await ctx.policyRunner?.drainShadows(id, signal);
     await finishLifetime(ctx, row, deadline);
   }
   return await awaitFinalCallerOutcome(ctx, ctx.waitDeferredRetirement, { id, signal, isBackground });
@@ -253,6 +255,7 @@ function runCoordinator(store: WorkflowStore, root: string, host: Host): Control
     waitDeferredRetirement: (id: string, signal: AbortSignal) => deferred.wait(id, signal),
     continuation: binding.promise,
     openings: new Map(),
+    policyRunner: new PolicyRunnerRuntime(store, root),
     store,
     root,
     host,

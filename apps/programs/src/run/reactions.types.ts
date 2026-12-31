@@ -198,6 +198,7 @@ interface Cut {
   readonly selection?: Selection;
   readonly actor?: string;
   readonly choices?: number;
+  readonly policyChoices?: Readonly<Record<string, number>>;
   readonly forbidden?: string;
   readonly assessments?: readonly Receipt[];
   readonly frontier?: Frontier;

@@ -210,12 +210,33 @@ function buildInteractiveStepRules(
   return stepRules;
 }
 
+function assertLessonViewPurpose(
+  mode: string,
+  views: readonly { readonly purpose: string }[] | undefined,
+): void {
+  if (mode === "evaluate" && views?.some((entry) => entry.purpose === "training")) {
+    throw new Error("Evaluation evidence cannot feed training views");
+  }
+}
+
+function participantPolicyFields(participant: {
+  readonly policy?: CheckObjective["policy"];
+  readonly policies?: CheckObjective["policies"];
+}): Pick<CheckObjective, "policy" | "policies"> {
+  return {
+    ...(participant.policy !== undefined && { policy: participant.policy }),
+    ...(participant.policies !== undefined && { policies: participant.policies }),
+  };
+}
+
 export {
   activeRoutesFor,
+  assertLessonViewPurpose,
   buildInteractiveStepController,
   buildInteractiveStepRules,
   buildObservationReducers,
   isWorldOnlyEffects,
+  participantPolicyFields,
   resolveInteractiveShapes,
   resolveWorldLessonActions,
   withRefusalMonitor,

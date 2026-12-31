@@ -46,7 +46,7 @@ function contradiction(noted: NotedReceipt, wire: string): string[] | undefined 
     typeof original !== "string" ||
     (note.suite !== undefined && note.suite !== fields.suite) ||
     (note.issuer !== undefined && note.issuer !== owner) ||
-    (note.split !== undefined && note.split !== fields.split)
+    (note.split !== undefined && note.split !== (fields.split ?? "train"))
   ) {
     return [];
   }

@@ -83,10 +83,10 @@
         "@seatd/host": "workspace:*",
         "@seatd/program": "workspace:*",
         "@seatd/protocol": "workspace:*",
+        "@seatd/signals": "workspace:*",
       },
       "devDependencies": {
         "@seatd/gym": "workspace:*",
-        "@seatd/signals": "workspace:*",
         "typescript": "6.0.3",
       },
     },

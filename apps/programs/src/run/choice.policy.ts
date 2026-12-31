@@ -1,4 +1,4 @@
-import type { Controller, Fields } from "@seatd/program/reactions";
+import type { CheckObjective, Controller, Fields, Policy } from "@seatd/program/reactions";
 import { validOutput } from "@seatd/program/schema";
 import { released } from "./finalizer.policy.ts";
 import type { Admission, Cut, Entry, Menu, Selection } from "./reactions.types.ts";
@@ -111,28 +111,73 @@ function visibleContext(values: Fields, options: DecideOptions, keys: readonly s
   return options.view ?? Object.fromEntries(Object.entries(values).filter(([key]) => visible.has(key)));
 }
 
-/** The menu belongs to the reduction that committed the patch, not to its triggering receipt. */
-function decide(admission: Admission, cut: Cut & { values: Fields }, options: DecideOptions): Decision {
-  const { rule, seq } = options;
-  const menuOptions = admittedMoves(options);
-  const { policy: declared, mode } = admission.plan.objective;
-  const choices = cut.choices ?? 0;
-  const override = declared?.overrides?.findLast(({ fromChoice }) => fromChoice <= choices + 1);
-  const policy = declared && { ...declared, ...override };
-  const manual =
-    !admission.isLegacyReduction &&
-    mode === "attended" &&
-    options.options !== undefined &&
-    options.defaultOption === undefined;
-  if (manual && policy?.rule !== rule.id) {
-    return attendedChoice(admission, cut, options, menuOptions);
+function declaredPolicyFor(objective: CheckObjective, ruleId: string): Policy | undefined {
+  if (objective.policies !== undefined) {
+    return objective.policies.find((entry) => entry.rule === ruleId);
   }
-  const fallbackOption = selectFallback(cut.values, options, menuOptions);
+  if (objective.policy?.rule === ruleId) {
+    return objective.policy;
+  }
+  return undefined;
+}
 
-  if (policy?.rule !== rule.id) {
-    return { cut, option: fallbackOption };
+function choicesUsedFor(
+  objective: CheckObjective,
+  cut: Pick<Cut, "choices" | "policyChoices">,
+  options: { readonly ruleId: string },
+): number {
+  if (objective.policies !== undefined) {
+    return cut.policyChoices?.[options.ruleId] ?? 0;
   }
-  const exhausted = choiceLimit(admission, cut, { choices, policy, isManual: manual, fallbackOption });
+  return cut.choices ?? 0;
+}
+
+function activePolicyAt(policy: Policy, choiceNumber: number): Policy {
+  const override = policy.overrides?.findLast(({ fromChoice }) => fromChoice <= choiceNumber);
+  if (!override) {
+    return policy;
+  }
+  return {
+    ...policy,
+    mode: override.mode,
+    checkpoint: override.checkpoint,
+    ...(override.learning !== undefined && { learning: override.learning }),
+    ...(override.runner !== undefined && { runner: override.runner }),
+  };
+}
+
+function committedChoicePolicy(
+  objective: CheckObjective,
+  cut: Pick<Cut, "choices" | "policyChoices">,
+  options: { readonly ruleId: string },
+): Policy | undefined {
+  const declared = declaredPolicyFor(objective, options.ruleId);
+  if (!declared) {
+    return undefined;
+  }
+  return activePolicyAt(declared, Math.max(1, choicesUsedFor(objective, cut, options)));
+}
+
+function buildPolicyDecision(
+  admission: Admission,
+  cut: Cut & { values: Fields },
+  options: {
+    readonly decideOptions: DecideOptions;
+    readonly policy: Policy;
+    readonly ruleChoices: number;
+    readonly fallbackOption: string;
+    readonly menuOptions: readonly string[];
+    readonly isManual: boolean;
+  },
+): Decision {
+  const { decideOptions, policy, ruleChoices, fallbackOption, menuOptions, isManual } = options;
+  const { rule, seq } = decideOptions;
+  const exhausted = choiceLimit(admission, cut, {
+    choices: ruleChoices,
+    policy,
+    isManual,
+    fallbackOption,
+  });
   if (exhausted !== undefined) {
     return exhausted;
   }
@@ -142,21 +187,56 @@ function decide(admission: Admission, cut: Cut & { values: Fields }, options: De
     revision: seq,
     checkpoint: policy.checkpoint,
   };
-  const context = visibleContext(cut.values, options, policy.visible);
   const choice: Menu = {
     ...address,
     role: policy.role,
     ...(!admission.isLegacyReduction && { policyMode: policy.mode }),
     ...(policy.learning !== undefined && { isLearningAllowed: policy.learning }),
     options: menuOptions,
-    context,
+    context: visibleContext(cut.values, decideOptions, policy.visible),
   };
   const { selection: _prior, actor: _actor, ...base } = cut;
-  const next = { ...base, choices: choices + 1, choice };
-  if (manual || isInteractiveMode(policy.mode)) {
+  const next = {
+    ...base,
+    choices: (cut.choices ?? 0) + 1,
+    ...(admission.plan.objective.policies !== undefined && {
+      policyChoices: { ...cut.policyChoices, [rule.id]: ruleChoices + 1 },
+    }),
+    choice,
+  };
+  if (isManual || isInteractiveMode(policy.mode)) {
     return { cut: { ...next, phase: "choosing" } };
   }
   return { cut: { ...next, selection: { ...address, option: fallbackOption } }, option: fallbackOption };
+}
+
+/** The menu belongs to the reduction that committed the patch, not to its triggering receipt. */
+function decide(admission: Admission, cut: Cut & { values: Fields }, options: DecideOptions): Decision {
+  const menuOptions = admittedMoves(options);
+  const { objective } = admission.plan;
+  const declared = declaredPolicyFor(objective, options.rule.id);
+  const ruleChoices = choicesUsedFor(objective, cut, { ruleId: options.rule.id });
+  const policy = declared && activePolicyAt(declared, ruleChoices + 1);
+  const isManual =
+    !admission.isLegacyReduction &&
+    objective.mode === "attended" &&
+    options.options !== undefined &&
+    options.defaultOption === undefined;
+  if (isManual && !policy) {
+    return attendedChoice(admission, cut, options, menuOptions);
+  }
+  const fallbackOption = selectFallback(cut.values, options, menuOptions);
+  if (!policy) {
+    return { cut, option: fallbackOption };
+  }
+  return buildPolicyDecision(admission, cut, {
+    decideOptions: options,
+    policy,
+    ruleChoices,
+    fallbackOption,
+    menuOptions,
+    isManual,
+  });
 }
 
 const schema = {
@@ -210,4 +290,4 @@ function expireChoice(admission: Admission, before: Cut, seq: number): Cut {
   };
 }
 
-export { decide, expireChoice, matches, resolveChoice };
+export { committedChoicePolicy, decide, expireChoice, matches, resolveChoice };

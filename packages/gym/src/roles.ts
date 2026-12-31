@@ -136,8 +136,15 @@ function validateParticipantRole(
   if (!isPresent(participant.id)) {
     throw new Error("Participant role requires a non-empty id");
   }
+  if (participant.policy !== undefined && participant.policies !== undefined) {
+    throw new Error(`Participant ${participant.id} must declare either policy or policies, not both`);
+  }
   const sealedFields = new Set(examiner.sealedFields);
-  for (const field of [...(participant.reads ?? []), ...(participant.policy?.visible ?? [])]) {
+  const policyVisible = [
+    ...(participant.policy?.visible ?? []),
+    ...(participant.policies?.flatMap((entry) => entry.visible) ?? []),
+  ];
+  for (const field of [...(participant.reads ?? []), ...policyVisible]) {
     if (sealedFields.has(field)) {
       throw new Error(`Sealed examiner field forbidden for participant ${participant.id}: ${field}`);
     }

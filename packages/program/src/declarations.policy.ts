@@ -1,6 +1,6 @@
 import { isToken } from "./expr.policy.ts";
-import { byKey } from "./field-schema.policy.ts";
-import type { Source } from "./program-data.types.ts";
+import { byKey, compareKey } from "./field-schema.policy.ts";
+import type { Policy, Source } from "./program-data.types.ts";
 
 type Metadata = Omit<Source, "name" | "rules" | "initial" | "reducers" | "caps" | "clusters">;
 
@@ -95,6 +95,30 @@ function completion(
   };
 }
 
+function mergePolicies(parts: readonly Metadata[]): Pick<Metadata, "policy" | "policies"> {
+  const entries: Policy[] = [];
+  let hasPlural = false;
+  for (const part of parts) {
+    if (part.policy !== undefined && part.policies !== undefined) {
+      throw new Error("Declare either policy or policies, not both");
+    }
+    if (part.policies !== undefined) {
+      hasPlural = true;
+      entries.push(...part.policies);
+    } else if (part.policy !== undefined) {
+      entries.push(part.policy);
+    }
+  }
+  const merged = union("policy", entries, (entry) => entry.rule);
+  if (merged.length === 0) {
+    return {};
+  }
+  if (!hasPlural && merged.length === 1 && merged[0] !== undefined) {
+    return { policy: merged[0] };
+  }
+  return { policies: merged.toSorted((left, right) => compareKey(left.rule, right.rule)) };
+}
+
 function constraints(parts: readonly Metadata[]): Metadata {
   const mode = agreement(
     "execution mode",
@@ -104,10 +128,7 @@ function constraints(parts: readonly Metadata[]): Metadata {
     "realm policy",
     parts.map((part) => part.realmPolicy),
   );
-  const policy = agreement(
-    "policy",
-    parts.map((part) => part.policy),
-  );
+  const policySelection = mergePolicies(parts);
   const extension = agreement(
     "extension",
     parts.map((part) => part.extension),
@@ -130,7 +151,7 @@ function constraints(parts: readonly Metadata[]): Metadata {
   return {
     ...(mode !== undefined && { mode }),
     ...(realmPolicy !== undefined && { realmPolicy }),
-    ...(policy !== undefined && { policy }),
+    ...policySelection,
     ...(extension !== undefined && { extension }),
     ...(resources.length > 0 && { resources }),
     ...(routes.length > 0 && { routes }),

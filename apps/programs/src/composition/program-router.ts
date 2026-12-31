@@ -1,10 +1,4 @@
-/**
- * Offline program store router and deterministic fixture simulator (`simulateProgram`).
- *
- * Handles offline `--program-root` store initialization, drain-copy snapshots, and single-run
- * reduction for plans without managed daemon endpoints. Managed capability runs route through
- * `runCoordinator` (`run-coordinator.ts`) under `programHost`.
- */
+/** Offline program store router and deterministic fixture simulator (`simulateProgram`). */
 import type { Batch, Fields, ProgramPlan, Ticket } from "@seatd/program/reactions";
 import { privateProgramRoot, verifyRoot } from "../adapters/host-files/program-files.adapter.ts";
 import { Batches } from "../adapters/sqlite/batches.sqlite.ts";
@@ -27,6 +21,8 @@ import type { Input } from "../run/reactions.types.ts";
 import { admittedServices } from "../run/service-ticket.policy.ts";
 import { copyForDrain } from "./drain.ts";
 import { acquire } from "./platform.ts";
+import { driveOrdinaryWithPolicies } from "./policy-runner.ts";
+import { withOfflineTapProjection } from "./tap-projection.ts";
 
 const IDENTIFIER = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,100}$/u;
 
@@ -44,11 +40,7 @@ interface Command {
   subject?: string;
   receipt?: Receipt;
   observation?: Observation;
-  awakeable?: {
-    readonly awakeableId: string;
-    readonly payload: Fields;
-    readonly callbackToken?: string;
-  };
+  awakeable?: { readonly awakeableId: string; readonly payload: Fields; readonly callbackToken?: string };
   keyed?: {
     readonly eventId?: string;
     readonly scope: string;
@@ -57,7 +49,7 @@ interface Command {
     readonly payload: Fields;
   };
   workspace?: string;
-  /** External requests default to "ask"; omitted on internal starts, which wait. */
+  signals?: string;
   onHeld?: "take" | "wait" | "ask";
 }
 
@@ -155,18 +147,16 @@ async function execute(store: WorkflowStore, command: Command): Promise<unknown>
   if (action === "replay") {
     return replay(journal.history(id));
   }
-  const { binding, version } = journal.admission(id);
+  const { version } = journal.admission(id);
   applyDirectInput(journal, command, version);
-  return await drive(journal, id, {
-    binding,
-    now: Date.now,
+  return await driveOrdinaryWithPolicies(store, journal, {
+    id,
     isRecovery: action === "recover" || action === "reconcile",
     ...(receipt && { receipt }),
   });
 }
 
-/** Under the writer lease, publish a missing image or fence a drained store in place.
- * Refuses an existing store that still has active v1 workflow blockers. */
+/** Under the writer lease, publish a missing image or fence a drained store in place. */
 async function preparePrograms(path: string): Promise<void> {
   if (!(await Bun.file(path).exists())) {
     initialize(path, "");
@@ -208,7 +198,10 @@ async function programs(directory: string, command: Command): Promise<unknown> {
     if (command.action === "init") {
       return inventory(store);
     }
-    return await execute(store, command);
+    return await withOfflineTapProjection(store, {
+      command,
+      runStep: (): Promise<unknown> => execute(store, command),
+    });
   } finally {
     lease.release();
   }

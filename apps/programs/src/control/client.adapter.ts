@@ -75,7 +75,7 @@ async function sendCommand(
   options: Route,
   build: { modules: string | undefined; map: string | undefined },
 ): Promise<unknown> {
-  const { path, id, role, output, programRoot, spec, slotId } = options;
+  const { path, id, role, output, signals, programRoot, spec, slotId } = options;
   const { modules, map } = build;
   const [action] = words;
   if (
@@ -83,7 +83,7 @@ async function sendCommand(
     words.length !== 1 ||
     command[0] === undefined ||
     command[0].length === 0 ||
-    [role, output, programRoot, spec, slotId, modules, map].some((value) => value !== undefined)
+    [role, output, signals, programRoot, spec, slotId, modules, map].some((value) => value !== undefined)
   ) {
     throw new Error("Use run [--id ID] -- COMMAND [ARG ...]");
   }
@@ -110,12 +110,23 @@ function needsProgram(words: string[], options: Route): boolean {
   );
 }
 
+function resolveSignalsPath(raw: string | undefined): string | undefined {
+  if (raw === undefined) {
+    return undefined;
+  }
+  return Bun.fileURLToPath(new URL(raw, Bun.pathToFileURL(`${process.cwd()}/`)));
+}
+
 async function routeProgram(words: string[], options: Route): Promise<unknown> {
   const { role, path, programRoot: root, spec, id, output, slotId, onHeld } = options;
+  const signals = resolveSignalsPath(options.signals);
   if (role !== undefined || (root !== undefined && path !== undefined)) {
     throw new Error("Use one program root without role credentials");
   }
   const [action = ""] = words;
+  if (signals !== undefined && !["run", "batch"].includes(action)) {
+    throw new Error("--signals goes with run or batch");
+  }
   if (onHeld !== undefined && !["run", "batch", "reconcile", "recover"].includes(action)) {
     throw new Error("--take goes with run, batch, reconcile or recover; for a run that waits, use take ID");
   }
@@ -128,6 +139,7 @@ async function routeProgram(words: string[], options: Route): Promise<unknown> {
       spec,
       id,
       output,
+      ...(signals !== undefined && { signals }),
       send: async (command: Command) =>
         sendProgram(
           await programsAt(path, undefined, {
@@ -139,7 +151,24 @@ async function routeProgram(words: string[], options: Route): Promise<unknown> {
         ),
     });
   }
-  return await programClient(words, { root, spec, id, output });
+  return await programClient(words, { root, spec, id, output, ...(signals !== undefined && { signals }) });
+}
+
+async function runTakeCommand(
+  file: string | undefined,
+  words: readonly string[],
+  parsed: ReturnType<typeof parseClientFlags>,
+): Promise<unknown> {
+  const { route, extras } = parsed;
+  forbidExtraFlags(extras);
+  if (file === undefined || words.length !== 2 || route.role !== undefined || route.slotId !== undefined) {
+    throw new Error(USAGE);
+  }
+  const takeClient = await programsAt(route.path, undefined, {
+    ...(route.timeoutMs !== undefined && { timeoutMs: route.timeoutMs }),
+    action: "take",
+  });
+  return await sendProgram(takeClient, route.path, { action: "take", id: file, onHeld: "take" });
 }
 
 async function dispatchParsedClient(
@@ -153,6 +182,9 @@ async function dispatchParsedClient(
     return await sendCommand(words, command, route, build);
   }
   const [action, file] = words;
+  if (route.signals !== undefined && action !== "run" && action !== "batch") {
+    throw new Error("--signals goes with run or batch");
+  }
   if (action === "build") {
     forbidExtraFlags(extras);
     if (route.role !== undefined || route.slotId !== undefined || file === undefined || words.length !== 2) {
@@ -164,15 +196,7 @@ async function dispatchParsedClient(
     throw new Error("Authoring modules and maps are build-only");
   }
   if (action === "take") {
-    forbidExtraFlags(extras);
-    if (file === undefined || words.length !== 2 || route.role !== undefined || route.slotId !== undefined) {
-      throw new Error(USAGE);
-    }
-    const takeClient = await programsAt(route.path, undefined, {
-      ...(route.timeoutMs !== undefined && { timeoutMs: route.timeoutMs }),
-      action: "take",
-    });
-    return await sendProgram(takeClient, route.path, { action, id: file, onHeld: "take" });
+    return await runTakeCommand(file, words, parsed);
   }
   if (route.slotId !== undefined) {
     selectSlot(words, route.spec);

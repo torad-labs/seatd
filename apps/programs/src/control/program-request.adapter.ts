@@ -42,9 +42,29 @@ function checkedPlan(payload: JsonObject, companion: string): ProgramPlan {
   return plan;
 }
 
+const ABSOLUTE_SIGNALS_PATH = /^\/[^\0]+$/u;
+
+function parseSignalsPath(payload: JsonObject): string | undefined {
+  const { signals } = payload;
+  if (signals === undefined) {
+    return undefined;
+  }
+  if (typeof signals !== "string" || !ABSOLUTE_SIGNALS_PATH.test(signals)) {
+    throw new Error("Expected an absolute --signals SQLite path");
+  }
+  return signals;
+}
+
 function parseBatchCommand(payload: JsonObject, id: string): Command {
   const plan = checkedPlan(payload, "batch manifest");
-  return { action: "batch", id, plan, batch: verifyBatch(plan, payload.batch) };
+  const signals = parseSignalsPath(payload);
+  return {
+    action: "batch",
+    id,
+    plan,
+    batch: verifyBatch(plan, payload.batch),
+    ...(signals !== undefined && { signals }),
+  };
 }
 
 function selected(payload: JsonObject, id: string): Command {
@@ -90,7 +110,14 @@ function admission(id: string, payload: JsonObject): Command {
   if (typeof subject !== "string") {
     throw new Error("Expected a program, launch objective and subject");
   }
-  return { action: "run", id, plan: checkedPlan(payload, "subject"), subject };
+  const signals = parseSignalsPath(payload);
+  return {
+    action: "run",
+    id,
+    plan: checkedPlan(payload, "subject"),
+    subject,
+    ...(signals !== undefined && { signals }),
+  };
 }
 function parseAwakeableOrKeyed(id: string, payload: JsonObject): Command | undefined {
   const { action } = payload;

@@ -1,13 +1,15 @@
 import type { Lifetime } from "../adapters/sqlite/endpoints.sqlite.ts";
 import { drainClusterFinalizers, fenceSupersededEpoch } from "../run/cluster-lifecycle.service.ts";
+import { invokePolicyCapability } from "../run/cluster-policy.service.ts";
 import { clusterChecker, openClusterCapabilities } from "../run/cluster-runtime.service.ts";
 import { sleepUntilOrAbort } from "../run/endpoint-wait.adapter.ts";
 import { nextEvidence } from "../run/evidence.policy.ts";
 import type { Live } from "../run/lifetime.types.ts";
-import type { Cut } from "../run/reactions.policy.ts";
+import type { Cut, Receipt, Request } from "../run/reactions.policy.ts";
 import { progress } from "../run/reactions.service.ts";
 import { clusterContext } from "./displaced-requests.ts";
 import { callerTurn } from "./managed-caller.ts";
+import { type PolicyInvokeOptions, stepActivePolicies } from "./policy-runner.ts";
 import type { ContinueRun } from "./run-host.types.ts";
 import { currentRow, type SettlementContext, waitClusterFrontier } from "./run-settlement.ts";
 import { guardedJournal } from "./run-single.ts";
@@ -17,6 +19,21 @@ interface Context extends SettlementContext {
   openings: Map<string, PromiseWithResolvers<void>>;
   wake(id: string): void;
 }
+
+function policyInvokeForCluster(
+  ctx: Context,
+  activeRow: Lifetime,
+  options: { readonly cut: Cut; readonly signal: AbortSignal },
+): PolicyInvokeOptions {
+  const clusterCtx = clusterContext(ctx, options.signal);
+  return {
+    deadline: options.cut.deadline,
+    signal: options.signal,
+    invokeCapability: (request: Request, deadline: number): Promise<Receipt | undefined> =>
+      invokePolicyCapability(clusterCtx, activeRow, { request, deadlineOverride: deadline }),
+  };
+}
+
 async function advanceCluster(
   ctx: Context,
   row: Lifetime,
@@ -27,16 +44,24 @@ async function advanceCluster(
   const { run } = row;
   ctx.host.changed(run);
   const { cut } = ctx.journal.read(run);
-  const clusterCtx = clusterContext(ctx, signal);
   const activeRow = await drainEpoch(ctx, row, { cut, signal, primary });
-  if (cut.phase === "closed" || cut.phase === "choosing" || callerTurn(row.plan, cut)) {
+  const invoke = policyInvokeForCluster(ctx, activeRow, { cut, signal });
+  const didStepPolicy = await stepActivePolicies(ctx.policyRunner, run, {
+    cut,
+    invoke,
+    onCommitted: (id: string): void => ctx.host.changed(id),
+  });
+  if (didStepPolicy) {
+    return advanceCluster(ctx, currentRow(ctx, run), primary, signal);
+  }
+  if (cut.phase === "choosing" || cut.phase === "closed" || callerTurn(row.plan, cut)) {
     return;
   }
   if (cut.phase === "waiting") {
     if (consumeReady(ctx, run, signal)) {
       return advanceCluster(ctx, currentRow(ctx, run), primary, signal);
     }
-    if (await waitClusterFrontier(ctx, activeRow, { signal, wake: (id: string) => ctx.wake(id) })) {
+    if (await waitClusterFrontier(ctx, activeRow, { signal, wake: (id: string): void => ctx.wake(id) })) {
       return advanceCluster(ctx, currentRow(ctx, run), primary, signal);
     }
     return;
@@ -50,6 +75,7 @@ async function advanceCluster(
     }
     return advanceCluster(ctx, currentRow(ctx, run), primary, signal);
   }
+  const clusterCtx = clusterContext(ctx, signal);
   const checker = clusterChecker(clusterCtx, activeRow, primary, { deadlineOverride: cut.deadline });
   await progress(guardedJournal(ctx.journal, signal), run, {
     checker,

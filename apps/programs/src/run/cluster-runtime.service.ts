@@ -284,4 +284,4 @@ function clusterChecker(
   };
 }
 
-export { clusterChecker, openClusterCapabilities };
+export { clusterChecker, driverFor, MIN_LEASE_TTL_MS, openClusterCapabilities };
