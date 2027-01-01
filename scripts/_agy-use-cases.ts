@@ -9,6 +9,7 @@
 //
 // It takes a few minutes and some of the quota, and needs `agy` signed in, so nothing runs it by itself.
 
+import { realPathOf } from "../apps/pipe/src/adapters/host-files/real-path.adapter.ts";
 import { messageOf } from "../packages/protocol/src/thrown-error.ts";
 import type { Outcome, Run } from "./_agy-use-case-flow.ts";
 import { messagesFlow } from "./_agy-use-case-messages.ts";
@@ -61,7 +62,8 @@ if (agy === null) {
 const began = Date.now();
 const reports = optionOf("--report") ?? `${TEMP_FOLDER}/seatd-agy-use-cases-${began}`;
 // The real path: AGY names its workspace by it, and /tmp is a link on macOS.
-const folder = (await Bun.$`mkdir -p ${reports} && cd ${reports} && pwd -P`.text()).trim();
+await Bun.$`mkdir -p ${reports}`;
+const folder: string = (await realPathOf(reports)) ?? reports;
 const chats = `${folder}/chats`;
 await Promise.all(Object.keys(FLOWS).map(async (name) => await Bun.$`mkdir -p ${chats}/${name}`));
 const run: Run = {

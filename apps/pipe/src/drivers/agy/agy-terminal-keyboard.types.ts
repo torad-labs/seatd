@@ -9,6 +9,8 @@ interface InputAddress {
   readonly isDirected: boolean;
   readonly length: number;
   readonly kind: Input["kind"];
+  /** The command the message begins with. AGY answers most of its own on its screen and nowhere else. */
+  readonly command?: string;
 }
 interface Write {
   id: string;

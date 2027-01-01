@@ -69,7 +69,29 @@ async function plain(flow: Flow): Promise<void> {
     needs(said.includes(`line ${LINES}`), `answered: ${said}`);
     return said;
   });
-  await flow.step("ends a slash command", async () => await desk.reply("/help"));
+  await flow.step("takes tabs, other line ends and blank lines", async () => {
+    const said = await desk.reply("\n\tif (x) {\r\n\t\tgo();\r\n\t}\r\n\nSay only TABS.\n\n");
+    needs(said.includes("TABS"), `answered: ${said}`);
+    return said;
+  });
+  await commands(flow);
+}
+
+async function commands(flow: Flow): Promise<void> {
+  const { desk } = flow;
+  await flow.step("answers a command of AGY's with what AGY shows", async () => {
+    const said = await desk.reply("/help");
+    needs(said.includes("Antigravity"), `answered: ${said}`);
+    return said.slice(0, SHOWN_CHARS);
+  });
+  await flow.step("says that AGY has no such command, and goes on", async () => {
+    const said = await desk.reply("/nosuchcommand");
+    needs(said.includes("Unknown command"), `answered: ${said}`);
+    const next = await desk.reply("Say only CLEAN.");
+    needs(next.includes("CLEAN"), `then answered: ${next}`);
+    return said;
+  });
+  await flow.step("makes the chat's history shorter", async () => await desk.reply("/compact"));
 }
 
 async function stopped(flow: Flow): Promise<void> {

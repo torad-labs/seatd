@@ -35,9 +35,7 @@ function requestFolder(
   command: Extract<Command, { kind: "addFolder" }>,
 ): "scope_mismatch" | "local" {
   const { id, path } = command;
-  const [, ...rest] = path;
-  const isOneLine = !(path.includes("\n") || path.includes("\r")) && safePaste(rest.join(""));
-  if (!(path.startsWith("/") && isOneLine)) {
+  if (!(path.startsWith("/") && safePaste(path)) || path.includes("\n")) {
     return "scope_mismatch";
   }
   connection.keyboard.typeLine(`${connection.keyboard.ui.keys.folder} ${path}`);

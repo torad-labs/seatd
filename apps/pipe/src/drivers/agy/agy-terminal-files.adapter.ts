@@ -1,17 +1,16 @@
 import { keepAttached } from "../../adapters/host-files/agy-handed-file.adapter.ts";
 import type { Input } from "./agy-terminal-keyboard.types.ts";
+import { pasteOf } from "./agy-terminal-text.policy.ts";
 
 const UNKEPT = "[A file sent with this message could not be kept for you to read.]";
 
 /**
- * A message with files, as AGY takes one: its text, and each file by name. The files are put in the private folder AGY
+ * A message as AGY takes one: its text as AGY reads a paste, and each file sent with it by name. The files are put in the private folder AGY
  * was given for this connection, which is removed with it.
  */
 function withFiles(dir: string, command: Input): Input {
-  const { files = [], parts } = command;
-  if (files.length === 0) {
-    return command;
-  }
+  const { files = [] } = command;
+  const body = pasteOf(command.parts.join(""));
   const named = files.map(({ extension, base64 }) => {
     const path = `${dir}/attached-${crypto.randomUUID()}.${extension}`;
     if (!keepAttached(path, base64)) {
@@ -19,7 +18,7 @@ function withFiles(dir: string, command: Input): Input {
     }
     return `@${path}`;
   });
-  const text = [parts.join(""), ...named].filter((part) => part !== "").join(" ");
+  const text = [body, ...named].filter((part) => part !== "").join(" ");
   return { ...command, parts: [text] };
 }
 

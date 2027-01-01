@@ -4,7 +4,7 @@ import type { AgyChildren } from "../../acp/acp-agy-children.adapter.ts";
 import type { AgyState } from "../../adapters/agy-state/agy-state.adapter.ts";
 import { stripChildCredentials } from "../../child-credentials.policy.ts";
 import { killedReasonOf } from "./agy-ended-early.policy.ts";
-import { agyRosterOf } from "./agy-roster.policy.ts";
+import { agyRosterOf, pickerRosterOf } from "./agy-roster.policy.ts";
 import { startSignedIn } from "./agy-sign-in.service.ts";
 
 /* Asks `agy` which models it serves. */
@@ -53,10 +53,13 @@ function agyRosterReader(options: RosterOptions): AcpSessionDeps["readAgyRoster"
     if (wanted?.isFresh === true) {
       reading = undefined;
     }
-    reading ??= startSignedIn(() => readRoster(options), options).catch((error: unknown): never => {
-      reading = undefined;
-      throw error;
-    });
+    reading ??= startSignedIn(() => readRoster(options), options).then(
+      pickerRosterOf,
+      (error: unknown): never => {
+        reading = undefined;
+        throw error;
+      },
+    );
     return reading;
   };
   read().catch((error: unknown): void => options.log(`seatd-pipe: ${messageOf(error)}`));

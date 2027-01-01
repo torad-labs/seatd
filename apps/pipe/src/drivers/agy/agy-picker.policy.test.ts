@@ -18,12 +18,17 @@ test("one installed SDK model command names one model AGY lists, at the effort i
     "gemini-4-carbon-low\tGemini Carbon (Low)\ngemini-4-carbon-high\tGemini Carbon (High)\ngemini-pro-orchestrator\tOrchestrator",
   );
   const choice = required(pickFor(model, "claude-antigravity--", roster, "low"));
-  expect(choice).toEqual({ model: "gemini-4-carbon", label: "Gemini Carbon", effort: "low" });
-  // AGY's own name for it is taken too. A model AGY does not list, or an effort it does not have, names nothing.
+  expect(choice).toEqual({ model: "gemini-4-carbon-low", label: "Gemini Carbon", effort: "low" });
+  // AGY's own name for it is taken too. A model AGY does not list names nothing. One without the effort in use is
+  // taken at the nearest it has, and one with no efforts by its name alone.
   expect(pickFor("gemini-4-carbon", "claude-antigravity--", roster, "high")?.effort).toBe("high");
   expect(pickFor("claude-antigravity--gem-4-neon", "claude-antigravity--", roster, "low")).toBeUndefined();
-  expect(pickFor(model, "claude-antigravity--", roster, "medium")).toBeUndefined();
-  expect(pickFor("gemini-pro-orchestrator", "claude-antigravity--", roster, "low")).toBeUndefined();
+  expect(pickFor(model, "claude-antigravity--", roster, "max")?.effort).toBe("high");
+  expect(pickFor("gemini-pro-orchestrator", "claude-antigravity--", roster, "low")).toEqual({
+    model: "gemini-pro-orchestrator",
+    label: "Orchestrator",
+    effort: "",
+  });
   const initial = "\n>\n──────\n? for shortcuts          Gemini Neon · low · 2 task(s) · /tasks\n";
   expect(idle(initial)).toBe(true);
   const jobs = initial.replace(

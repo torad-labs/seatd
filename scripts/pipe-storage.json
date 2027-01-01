@@ -94,7 +94,8 @@
     "fingerprint": "string",
     "length": "number",
     "isDirected": "boolean",
-    "kind": "Input[\"kind\"]"
+    "kind": "Input[\"kind\"]",
+    "command": "string"
   },
   "InteractiveAgy": {
     "finished": "Promise.withResolvers<void>()",

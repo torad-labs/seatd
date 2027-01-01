@@ -1,6 +1,6 @@
-import { required } from "../../stream/operation-value.policy.ts";
 import { editor } from "./agy-editor.policy.ts";
-import { footer, idle } from "./agy-picker.policy.ts";
+import { idle } from "./agy-picker.policy.ts";
+import { answerLocal } from "./agy-terminal-local.adapter.ts";
 import type { TerminalOwner } from "./agy-terminal-owner.types.ts";
 import { paintTerminal } from "./agy-terminal-paint.adapter.ts";
 import type { TerminalProfile } from "./agy-terminal-profile.policy.ts";
@@ -37,6 +37,7 @@ function projectFrame(connection: TerminalOwner, frame: string): void {
     if ((connection.keyboard.busy() || connection.keyboard.has()) && !editor(frame, connection.keyboard.ui)) {
       connection.log(`unrecognized editor layout ${layout(frame, connection.keyboard.ui)}`);
     }
+    answerLocal(connection, frame);
     connection.keyboard.redraw();
     if (connection.isClosing) {
       connection.sendEof();
@@ -98,25 +99,7 @@ function initialize(connection: TerminalOwner, frame: string, id: string): boole
     waiting(connection, frame);
     return false;
   }
-  const f = required(footer(frame, connection.keyboard.ui));
-  const { model, effort } = connection.options;
-  const scoped = connection.roster?.models.find((x) => {
-    if (model !== undefined && model !== "") {
-      return x.id === model || `${x.id}-${f.effort}` === model;
-    }
-    return x.label === f.name;
-  });
-  if (
-    !scoped ||
-    scoped.label !== f.name ||
-    (effort !== undefined && effort !== "" && f.effort !== effort) ||
-    (model !== undefined && model !== "" && model !== scoped.id && model !== `${scoped.id}-${f.effort}`)
-  ) {
-    connection.log("unverified terminal model");
-    return false;
-  }
-
-  publishReady(connection, id, `${scoped.id}-${f.effort}`);
+  publishReady(connection, id);
   return true;
 }
 

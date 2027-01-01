@@ -57,13 +57,19 @@ function addresses(io: TerminalKeyboard, text: string, hasCover: boolean): strin
   }
   return [];
 }
-/** One native input may name more than one Desktop UUID. Each is told once, then its address is gone. */
+/** One native input may name more than one Desktop UUID. */
 function receipt(io: TerminalKeyboard, text: string, step: number, hasCover = false): string[] {
   const group = addresses(io, text, hasCover);
-  const count = group.length;
-  if (!count) {
+  if (group.length === 0) {
     return group;
   }
+  taken(io, group, step);
+  return group;
+}
+
+/** AGY took these messages. Each is told once, then its address is gone. */
+function taken(io: TerminalKeyboard, group: readonly string[], step: number): void {
+  const count = group.length;
   io.observe({ kind: "inputReceipt", id: required(group[0]), step, members: group });
   for (const [ordinal, id] of group.entries()) {
     const address = io.inputIds.get(id);
@@ -78,7 +84,6 @@ function receipt(io: TerminalKeyboard, text: string, step: number, hasCover = fa
     }
   }
   io.keyboardChanged();
-  return group;
 }
 
 /**
@@ -100,4 +105,4 @@ function recalledTexts(io: TerminalKeyboard, text: string): Map<string, string> 
   return texts;
 }
 
-export { completeCover, recalledTexts, receipt };
+export { completeCover, recalledTexts, receipt, taken };

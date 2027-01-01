@@ -148,8 +148,8 @@ function answerTerminal(
 }
 
 /**
- * A model change is AGY's own command, typed whole on one line: the name AGY lists for that model at the effort its
- * footer shows now. AGY takes it at once, during an answer too, and draws the model it is on. Nothing of the request
+ * A model change is AGY's own command, typed whole on one line: the name AGY lists for that model, at the effort its
+ * footer shows now or the nearest that model has. AGY takes it at once, during an answer too, and draws the model it is on. Nothing of the request
  * is kept here. What Desktop is told is that the line was typed; the model AGY is on is what its screen shows.
  */
 function requestModel(
@@ -177,7 +177,7 @@ function requestModel(
   if (target === undefined) {
     return "scope_mismatch";
   }
-  const name = `${target.model}-${target.effort}`;
+  const name = target.model;
   connection.keyboard.typeLine(`${ui.keys.picker} ${name}`);
   connection.observe({
     kind: "ack",

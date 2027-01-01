@@ -6,20 +6,32 @@ import { defaultTerminal } from "./agy-terminal-profile.policy.ts";
 
 const ALIAS_SUFFIX = /\[\d+[km]\]$/iu;
 
+/** A model by the whole name AGY lists for it, with the effort that name holds: none for a model without efforts. */
 interface Pick {
   model: string;
   label: string;
   effort: string;
 }
 
+/** The effort a model has that is nearest to the one in use. Some models have none to choose. */
+function nearest(effort: string, efforts: readonly string[]): string | undefined {
+  const order = ["minimal", "low", "medium", "high", "xhigh", "max"];
+  const away = (one: string): number => Math.abs(order.indexOf(one) - order.indexOf(effort));
+  return efforts.toSorted((one, other) => away(one) - away(other))[0];
+}
+
 function pickFor(model: string, prefix: string, roster: AgyRoster, effort: string): Pick | undefined {
   const alias = model.replace(ALIAS_SUFFIX, "");
   const rows = roster.models.filter((row) => row.id === alias || desktopModelOf(row.id, prefix) === alias);
   const [entry] = rows;
-  if (!entry || rows.length !== 1 || !entry.efforts.includes(effort)) {
+  if (!entry || rows.length !== 1) {
     return undefined;
   }
-  return { model: entry.id, label: entry.label, effort };
+  const chosen = nearest(effort, entry.efforts);
+  if (chosen === undefined) {
+    return { model: entry.id, label: entry.label, effort: "" };
+  }
+  return { model: `${entry.id}-${chosen}`, label: entry.label, effort: chosen };
 }
 function footer(frame: string, ui = defaultTerminal): { name: string; effort: string } | undefined {
   const match = ui.patterns.modelFooter.exec(frame.trimEnd().split("\n").at(-1) ?? "");

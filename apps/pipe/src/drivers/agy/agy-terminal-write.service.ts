@@ -1,7 +1,7 @@
 import type { PromptReview } from "../../stream/operation.types.ts";
 import { digest, type View } from "./agy-editor.policy.ts";
 import type { Input, TerminalKeyboard, Write } from "./agy-terminal-keyboard.types.ts";
-import { safePaste } from "./agy-terminal-text.policy.ts";
+import { commandOf, safePaste, typedOf } from "./agy-terminal-text.policy.ts";
 
 // PromptModel.Update, installed 1.6.5 at byte 262935010, ignores nonempty
 // submits within 300 ms of a previous submit. This is keyboard flow control.
@@ -90,7 +90,9 @@ function typeInput(io: TerminalKeyboard, w: Write, command: Input): void {
     return;
   }
   w.stage = "enter";
+  const own = commandOf(text);
   io.inputIds.set(id, {
+    ...(own !== undefined && { command: own }),
     fingerprint: w.fingerprint,
     length: w.length,
     kind: command.kind,
@@ -103,7 +105,7 @@ function typeInput(io: TerminalKeyboard, w: Write, command: Input): void {
   } else {
     selectedEnter = io.ui.keys.submit;
   }
-  io.put(`\x1b[200~${text}\x1b[201~${selectedEnter}`);
+  io.put(`\x1b[200~${typedOf(text)}\x1b[201~${selectedEnter}`);
   io.keyboardChanged();
 }
 function enterDelay(io: TerminalKeyboard): number {

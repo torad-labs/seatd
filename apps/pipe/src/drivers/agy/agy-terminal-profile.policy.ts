@@ -52,6 +52,7 @@ function compile(configuration: Fields): TerminalProfile {
       modelFooter: new RegExp(p.modelFooter, "u"),
       permissionRow: new RegExp(p.permissionRow, "mu"),
       hint: new RegExp(p.hint, "u"),
+      panel: new RegExp(p.panel, "u"),
     },
   };
 }
