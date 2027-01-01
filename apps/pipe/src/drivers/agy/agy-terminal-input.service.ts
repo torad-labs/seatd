@@ -69,8 +69,9 @@ class TerminalDelivery {
   }
   /** A key is typed at a free editor only: after the message being typed, and never onto a draft or an overlay. */
   writable(command: Command): Promise<void> | undefined {
-    if (command.kind === "interrupt" && (this.write?.stage === "recall" || this.write?.stage === "return")) {
-      // AGY's queue is in its editor while one message is taken out of it. A Stop comes once AGY has the rest again.
+    if (command.kind === "interrupt" && this.write && this.write.stage !== "review") {
+      // AGY's cancel key is lost on a draft, and there is one until AGY has taken what is typed: a message, or its
+      // queue while one message is taken out of it. A Stop comes once AGY has it.
       return this.write.done;
     }
     const messages = ["submit", "defer", "steer", "queueUpdate", "withdraw", "promoteByInterrupt"];

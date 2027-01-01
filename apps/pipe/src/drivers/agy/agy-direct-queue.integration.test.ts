@@ -190,26 +190,34 @@ test("an answer AGY gives while it plans ends with its Stop, whatever AGY wrote 
   }
 });
 
-test("a Stop pressed while one message is taken out of AGY's queue follows once AGY has the rest again", async () => {
-  const s = scene();
-  try {
-    const { file, live, ids } = held(s);
-    writeFileSync(file, row("first", 0));
-    live(["B", "C"]);
-    const payload = { [desktopKeys.messageUuid]: ids[1] };
-    await s.control({ type: "control_request", name: "cancel_async_message", id: "cancel", payload });
-    const stop = s.control({ type: "control_request", name: "interrupt", id: "stop", payload: {} });
-    expect(handOver(s, "B\nC")).toEqual([{ draft: "C" }]);
-    live([], "C");
-    // AGY's cancel key would be lost on the draft it is still being given back.
-    expect(s.writes.at(-1)).toBe("\r");
-    live(["C"]);
-    expect(await stop).toBe("transferring");
-    expect(s.writes.at(-1)).toBe("\x1b");
-  } finally {
-    await s.close();
-  }
-});
+test.each(["while AGY's queue is out of its editor", "after the rest was typed back"])(
+  "a Stop pressed as one message is taken out of AGY's queue, %s, follows once AGY has the rest again",
+  async (when) => {
+    const s = scene();
+    const press = (): unknown =>
+      s.control({ type: "control_request", name: "interrupt", id: "stop", payload: {} });
+    try {
+      const { file, live, ids } = held(s);
+      writeFileSync(file, row("first", 0));
+      live(["B", "C"]);
+      const payload = { [desktopKeys.messageUuid]: ids[1] };
+      await s.control({ type: "control_request", name: "cancel_async_message", id: "cancel", payload });
+      const isEarly = when.startsWith("while");
+      const early = isEarly && press();
+      expect(handOver(s, "B\nC")).toEqual([{ draft: "C" }]);
+      live([], "C");
+      const stop = early || press();
+      // AGY's cancel key would be lost on the draft it is still being given back.
+      expect(s.writes.at(-1)).toBe("\r");
+      expect(s.frames.filter((f) => JSON.stringify(f).includes('"stop"'))).toEqual([]);
+      live(["C"]);
+      expect(await stop).toBe("transferring");
+      expect(s.writes.at(-1)).toBe("\x1b");
+    } finally {
+      await s.close();
+    }
+  },
+);
 
 test("cancel of a message AGY read before its queue came back is answered not cancelled, and the message runs", async () => {
   const s = scene();

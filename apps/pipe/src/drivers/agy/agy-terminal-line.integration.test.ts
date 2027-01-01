@@ -1,9 +1,19 @@
 import { expect, test } from "bun:test";
 import type { JsonRecord } from "../../acp/acp-json.types.ts";
+import { fixture } from "../../adapters/host-files/_native-fixture.ts";
 import { wireNames } from "../../stream/operation-keys.policy.ts";
 import { user } from "../../translators/_desktop-cases.ts";
 import { encodeDesktop } from "../../translators/desktop-wire.policy.ts";
-import { bar, type OwnershipScene, panel, paste, scene } from "./_ownership-scene.adapter.ts";
+import {
+  bar,
+  liveEditor,
+  type OwnershipScene,
+  panel,
+  paste,
+  queue,
+  row,
+  scene,
+} from "./_ownership-scene.adapter.ts";
 
 const MODE_KEY = "\x1b[9;2u";
 const PICTURE = /@(?<path>\S+\.png)/u;
@@ -89,6 +99,26 @@ test("messages sent while AGY opens wait for its editor, and are typed in their 
     s.show(panel);
     expect(await sent[1]).toBe("transferring");
     expect(s.writes).toEqual([`${paste("one")}\r`, `${paste("two")}\r`]);
+  } finally {
+    await s.close();
+  }
+});
+
+test("a Stop pressed as a message is typed follows once AGY has taken the message", async () => {
+  const s = scene();
+  try {
+    const { file, live } = liveEditor(s);
+    queue(s, live, [user(crypto.randomUUID(), "first")]);
+    fixture.writeFileSync(file, row("first", 0));
+    live([]);
+    expect(await s.bound.read(encodeDesktop(user(crypto.randomUUID(), "D", "next")))).toBe("transferring");
+    // AGY shows what was typed and has not taken it yet: its cancel key would only clear that.
+    live([], "D");
+    const stop = s.control({ type: "control_request", name: "interrupt", id: "stop", payload: {} });
+    expect([s.writes.at(-1), answers(s)]).toEqual([`${paste("D")}\r`, []]);
+    live(["D"]);
+    expect(await stop).toBe("transferring");
+    expect(s.writes.at(-1)).toBe("\x1b");
   } finally {
     await s.close();
   }
