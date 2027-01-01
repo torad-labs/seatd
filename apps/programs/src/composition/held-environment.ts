@@ -1,14 +1,17 @@
 import { isObject } from "@seatd/protocol/pipe-interfaces-catalog";
+import { Batches } from "../adapters/sqlite/batches.sqlite.ts";
 import type { Lifetime } from "../adapters/sqlite/endpoints.sqlite.ts";
+import type { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
 import { deterministicUuidV4 } from "../run/cluster-order.policy.ts";
 import { resetQuarantinedLease } from "../run/lease-reset.adapter.ts";
 import { abortableSleep } from "./deferred-retirement.ts";
-import { heldBelow } from "./held-below.ts";
+import { collectSubtree, heldBelow } from "./held-below.ts";
 import { createHeldRecovery } from "./held-recovery.ts";
-import type { HeldRecovery, StandsBehind, WaitingOn } from "./held-recovery.types.ts";
+import type { HeldRecovery, StandsBehind, StillHeld, WaitingOn } from "./held-recovery.types.ts";
 import type { Command } from "./program-router.ts";
 import type { SettlementContext } from "./run-settlement.ts";
 import { exclusiveTargets } from "./settlement-record.ts";
+import { subtreeRetirement } from "./subtree-retirement.ts";
 
 const HOLD_POLL_MS = 1000;
 const RESET_LEASE_MS = 10_000;
@@ -161,15 +164,47 @@ interface Holds extends HeldRecovery {
   behind(run: string): readonly StandsBehind[];
 }
 
-/** `take` on a run that has ended: stops what it and the runs under it left, and says what could not be stopped. */
+function settleAttachedBatches(store: WorkflowStore, attachedBatches: readonly string[]): void {
+  const batches = new Batches(store);
+  for (const batchId of attachedBatches) {
+    const record = batches.read(batchId);
+    if (record !== undefined) {
+      for (const slot of record.slots) {
+        if (slot.state === "queued") {
+          batches.cancel(batchId, slot.id);
+        } else if (slot.state === "quarantined" && subtreeRetirement(store, slot.run).isSubtreeRetired) {
+          batches.finish(slot.run, { disposition: "uncertain", isQuarantined: false });
+        }
+      }
+    }
+  }
+}
+
+/** `take` on a run that has ended: stops what it and the runs under it left, and closes retired attached batch holds. */
 async function takeSettled(
   ctx: SettlementContext,
   recovery: HeldRecovery,
   { row, begin }: { readonly row: Lifetime; readonly begin: StartOptions["begin"] },
 ): Promise<unknown> {
-  const runs = [row.run, ...heldBelow(ctx, row.run).map((below) => below.run)];
-  const answers = await Promise.all(runs.map((run) => recovery.recover(run, { isStopAllowed: true })));
-  const waitingOn = answers.filter((answer) => answer !== undefined);
+  const waitingOn: StillHeld[] = [];
+  const rootStill = await recovery.recover(row.run, { isStopAllowed: true });
+  if (rootStill !== undefined) {
+    waitingOn.push(rootStill);
+  }
+  const subtree = collectSubtree(ctx.store, row.run);
+  const descendants = new Set([
+    ...subtree.runs.filter((run) => run !== row.run),
+    ...heldBelow(ctx, row.run).map((below) => below.run),
+  ]);
+  const answers = await Promise.all(
+    [...descendants].map((run) => recovery.recover(run, { isStopAllowed: true })),
+  );
+  for (const answer of answers) {
+    if (answer !== undefined) {
+      waitingOn.push(answer);
+    }
+  }
+  settleAttachedBatches(ctx.store, subtree.attachedBatches);
   const result = await begin(ctx.rows.read(row.run) ?? row);
   if (waitingOn.length === 0) {
     return result;
