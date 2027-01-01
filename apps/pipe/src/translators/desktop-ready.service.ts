@@ -68,18 +68,13 @@ function ready(projection: DesktopOutput, event: Extract<Observation, { kind: "r
 function withdrawal(projection: DesktopOutput, event: Extract<Observation, { kind: "withdrawal" }>): void {
   const { id } = event;
   const { send } = projection;
-  if (event.disposition === "taken_back") {
-    send(controlOkFrame(id, { cancelled: true }));
-    projection.lifecycle(event.target, "cancelled");
-    return;
-  }
   // The SDK branches on response.cancelled and will re-key and resend on true.
   // The owner kept the message and will send it, so the answer is a plain no.
   send(
     controlOkFrame(id, {
       cancelled: false,
       [wireNames.seatdSource]: "seatd",
-      [wireNames.seatdReason]: event.disposition,
+      [wireNames.seatdReason]: "kept_queued",
       [wireNames.seatdUnavailable]: ["cancel_async_message"],
     }),
   );

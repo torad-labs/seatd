@@ -1,7 +1,6 @@
 import type { AgyRoster } from "../../acp/acp.types.ts";
 import { processAgyChildren } from "../../acp/acp-agy-children.adapter.ts";
 import { createTranslatorAgyState } from "../../acp/acp-agy-state.adapter.ts";
-import type { JsonRecord } from "../../acp/acp-json.types.ts";
 import type { listenForHooks } from "../../adapters/host-files/agy-hook-socket.adapter.ts";
 import type { NativeTerminal } from "../../composition/platform.ts";
 import type { Command, Dispatch, Observe, OperationAdapter } from "../../stream/operation.types.ts";
@@ -10,19 +9,18 @@ import { ChildWire } from "./agy-direct-child.adapter.ts";
 import { DirectHooks } from "./agy-direct-hooks.service.ts";
 import { DirectQueries } from "./agy-direct-queries.adapter.ts";
 import { DirectTools } from "./agy-direct-tools.adapter.ts";
-import type { View } from "./agy-editor.policy.ts";
+import { hasWork, type View } from "./agy-editor.policy.ts";
 import type { HeldTerminal } from "./agy-held-terminal.adapter.ts";
 import type { Options } from "./agy-interactive.types.ts";
 import { idle, pickerEditor } from "./agy-picker.policy.ts";
-import type { AgyHookRun } from "./agy-pipe.types.ts";
 import { dispatchTerminal } from "./agy-terminal-dispatch.adapter.ts";
 import { withFiles } from "./agy-terminal-files.adapter.ts";
 import { TerminalDelivery } from "./agy-terminal-input.service.ts";
 import type { Input } from "./agy-terminal-keyboard.types.ts";
-import { unaskedAnswer } from "./agy-terminal-leave.adapter.ts";
-import type { FsWatcher, Live, PermissionReply } from "./agy-terminal-owner.types.ts";
+import type { AskedQuestion, FsWatcher, Live } from "./agy-terminal-owner.types.ts";
+import { withdrawQuestion } from "./agy-terminal-question.adapter.ts";
 import { disconnectReplies } from "./agy-terminal-transcript.adapter.ts";
-import { redrawTerminal } from "./agy-terminal-view.adapter.ts";
+import { redrawTerminal, rereadTerminal } from "./agy-terminal-view.adapter.ts";
 
 /** AGY's own screen, on the terminal the pipe holds. Only the owner process may observe or change its preferences.
  * UI evidence and process I/O have one lifetime. No companion print owner or prompt replay. */
@@ -48,18 +46,17 @@ class InteractiveAgy implements OperationAdapter {
   profile = "";
   // Point lookup from the native step to its Desktop reply address.
   readonly outputIds = new Map<number, string>();
-  permission: PermissionReply | undefined;
+  question: AskedQuestion | undefined;
   cursor = 0;
-  /** The folders AGY was given for this chat. */
-  readonly folders: string[] = [];
   /** How much of the answer being written was passed on. */
   live: Live | undefined;
-  transcriptWatch?: FsWatcher;
+  /** The mode Desktop was last told AGY is in. */
+  mode = "";
+  transcriptWatch: FsWatcher | undefined;
   debug = "";
   isStopped: boolean;
   isClosing: boolean;
   isDisconnected: boolean;
-  endRequest: { id: string; timer: ReturnType<typeof setTimeout> } | undefined;
   isExiting: boolean;
   constructor(options: Options) {
     this.isExiting = false;
@@ -76,9 +73,6 @@ class InteractiveAgy implements OperationAdapter {
   bind(observe: Observe): void {
     this.observe = observe;
     this.routes = new DirectHooks(observe);
-    this.routes.unasked = (run: AgyHookRun): JsonRecord | undefined => unaskedAnswer(this, run);
-    this.routes.tasks.witness = (task: string, call: string): boolean =>
-      this.queries.actions.matches(task, call);
     this.keyboard = new TerminalDelivery({
       ...(this.options.ui && { ui: this.options.ui }),
       observe,
@@ -162,28 +156,22 @@ class InteractiveAgy implements OperationAdapter {
     this.listener?.close();
     this.tools.close();
     this.transcriptWatch?.close();
-    if (this.endRequest) {
-      clearTimeout(this.endRequest.timer);
-      this.problem(this.endRequest.id, "uncertain");
-      this.endRequest = undefined;
-    }
     if (this.opening !== undefined && this.opening !== "") {
       this.problem(this.opening, "io_error");
     }
-    if (this.permission?.reply) {
-      this.observe({ kind: "withdrawn", id: this.permission.reply.id });
-    }
-    this.permission = undefined;
+    withdrawQuestion(this);
     this.childWire.cursors.clear();
     this.queries.actions.launches.close();
     this.opening = undefined;
-    this.endRequest = undefined;
     this.term?.close();
     this.screen?.[Symbol.dispose]();
     this.finished.resolve();
   }
   redraw(bytes?: Uint8Array): void {
     redrawTerminal(this, bytes);
+  }
+  reread(): void {
+    rereadTerminal(this);
   }
   dispatch(command: Command): Dispatch {
     return dispatchTerminal(this, command);
@@ -192,12 +180,13 @@ class InteractiveAgy implements OperationAdapter {
     if (this.isStopped) {
       return;
     }
-    // The caller connection, unlike an explicit end_session request, is
-    // gone. No callback can arrive on it. Release only this binding's routes.
-    this.isDisconnected = true;
+    // The caller connection is gone. No callback can arrive on it. Release only this binding's routes. What AGY
+    // still runs in the background goes on, unless the session was ended before.
+    this.isDisconnected = !this.isClosing;
     this.isClosing = true;
     this.disconnectKeyboard();
     this.tools.close();
+    this.reread();
     this.sendEof();
   }
   sendEof(): void {
@@ -210,19 +199,11 @@ class InteractiveAgy implements OperationAdapter {
     }
     // Ctrl-D is EOF only at the empty editor. It must not edit a draft,
     // hit a permission/menu control, or discard background workers on a disconnect.
-    if (
-      !this.keyboard.busy() &&
-      idle(required(this.screen).frame(), this.keyboard.ui) &&
-      (this.endRequest || !required(this.screen).frame().includes("task(s)"))
-    ) {
+    const { ui } = this.keyboard;
+    const frame = required(this.screen).frame();
+    if (!this.keyboard.busy() && idle(frame, ui) && !(this.isDisconnected && hasWork(frame, ui))) {
       this.isExiting = true;
-      this.put(this.keyboard.ui.keys.eof);
-      if (this.endRequest) {
-        const { timer, id } = this.endRequest;
-        clearTimeout(timer);
-        this.endRequest = undefined;
-        this.observe({ kind: "ack", id, facts: { requested: true } });
-      }
+      this.put(ui.keys.eof);
     }
   }
 }

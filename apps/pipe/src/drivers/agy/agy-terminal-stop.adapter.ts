@@ -5,8 +5,8 @@ import { cutLive } from "./agy-terminal-live.adapter.ts";
 import type { TerminalOwner } from "./agy-terminal-owner.types.ts";
 
 /**
- * AGY runs no Stop hook for its own cancel key. Its screen is its word on a Stop typed as that key, read here on
- * each redraw while such a Stop waits for its answer, and never otherwise.
+ * AGY runs no Stop hook for its own cancel key, nor for a plain no to a question of its. Its screen is its word on
+ * either, read here on each redraw while one of them waits for it, and never otherwise.
  *
  * Stopped, AGY holds no message: it dropped an input it had not begun, and put what it held queued back in its own
  * editor, all of it together. The input it was answering ends here, interrupted. What is in its editor is fetched with
@@ -14,23 +14,25 @@ import type { TerminalOwner } from "./agy-terminal-owner.types.ts";
  * over text. With an empty editor there is nothing to fetch, and every address ends here.
  */
 function stopNotice(connection: TerminalOwner, frame: string, rows: readonly JsonRecord[]): void {
-  if (connection.routes.stopReplies.size === 0) {
+  const { routes, question } = connection;
+  if (routes.stopReplies.size === 0 && question?.state !== "declined") {
     return;
   }
   const { ui, inputIds } = connection.keyboard;
   const stopped = stoppedEditor(frame, ui);
-  if (stopped === undefined) {
+  const step = rows.findLast(opensAnswer)?.step_index;
+  if (stopped === undefined || stopped === "none") {
+    const isAnswering = typeof step === "number" && connection.outputIds.get(step) !== undefined;
+    if (stopped === "none" && inputIds.size === 0 && !isAnswering) {
+      routes.screenStop();
+    }
     return;
   }
-  if (stopped === "none") {
-    connection.routes.screenStop();
-    return;
-  }
+  connection.question = undefined;
   cutLive(connection);
   // One sent as a turn's own prompt ends as that turn. Only what waited behind an answer is taken back.
   const waiting = Array.from(inputIds).filter(([, { kind }]) => kind !== "submit");
-  connection.routes.screenStop(waiting.map(([id]) => id));
-  const step = rows.findLast(opensAnswer)?.step_index;
+  routes.screenStop(waiting.map(([id]) => id));
   if (typeof step === "number") {
     const id = connection.outputIds.get(step);
     if (id !== undefined) {
@@ -57,11 +59,7 @@ function endInterrupted(connection: TerminalOwner, id: string): void {
  */
 function takeDraft(connection: TerminalOwner, text: string): string {
   // What AGY read by now is in its transcript, and is no longer here to take back.
-  connection.redraw();
-  const rest = connection.keyboard.edited(text);
-  if (rest !== undefined) {
-    return rest;
-  }
+  connection.reread();
   for (const id of connection.keyboard.handBack(text)) {
     endInterrupted(connection, id);
   }

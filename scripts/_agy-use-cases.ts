@@ -1,5 +1,5 @@
 // Goes through every use case of Claude Desktop on AGY, on the real `agy` with the person's own login, and writes down
-// what works and what does not. Three chats run side by side, each a flow: a case is met once, in the chat a person
+// what works and what does not. Four chats run side by side, each a flow: a case is met once, in the chat a person
 // would meet it in, and nothing is opened again for it. No case stops another.
 //
 //   bun run check:agy-use-cases                    this tree
@@ -11,6 +11,7 @@
 
 import { realPathOf } from "../apps/pipe/src/adapters/host-files/real-path.adapter.ts";
 import { messageOf } from "../packages/protocol/src/thrown-error.ts";
+import { asksFlow } from "./_agy-use-case-asks.ts";
 import type { Outcome, Run } from "./_agy-use-case-flow.ts";
 import { messagesFlow } from "./_agy-use-case-messages.ts";
 import { sessionFlow } from "./_agy-use-case-session.ts";
@@ -22,6 +23,7 @@ const FLOWS: Readonly<Record<string, (run: Run) => Promise<void>>> = {
   tools: toolsFlow,
   messages: messagesFlow,
   session: sessionFlow,
+  asks: asksFlow,
 };
 
 /** What follows `name` on the command line. */

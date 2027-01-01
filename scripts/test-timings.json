@@ -1623,7 +1623,6 @@
     "apps/pipe/src/acp/acp-result-text.policy.test.ts": 1,
     "apps/pipe/src/actions/config-tickets.machine.test.ts": 1,
     "apps/pipe/src/actions/drain-barriers.machine.test.ts": 1,
-    "apps/pipe/src/drivers/agy/agy-leave.policy.test.ts": 1,
     "apps/pipe/src/drivers/drawn-lines.policy.test.ts": 1,
     "apps/pipe/src/pipe/pipe-control-desktop-effort.service.test.ts": 1,
     "apps/pipe/src/pipe/pipe-escape.policy.test.ts": 1,

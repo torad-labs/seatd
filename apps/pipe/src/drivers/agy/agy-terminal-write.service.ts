@@ -96,7 +96,6 @@ function typeInput(io: TerminalKeyboard, w: Write, command: Input): void {
     fingerprint: w.fingerprint,
     length: w.length,
     kind: command.kind,
-    isDirected: Boolean(command.origin),
   });
   io.lastEnter = io.clock();
   let selectedEnter: string;
@@ -129,12 +128,26 @@ function readyForEnter(io: TerminalKeyboard, w: Write, resume: () => void): bool
   }
   return true;
 }
-/** A blank editor after the Enter frees the physical writer for the next message. */
+/** A key of AGY's own. What is typed next waits for AGY to draw its editor, and so lands on what the key left there. */
+function pressKey(io: TerminalKeyboard, id: string, keys: string): void {
+  const signal = Promise.withResolvers<void>();
+  io.write ??= {
+    id,
+    fingerprint: "",
+    length: 0,
+    stage: "key",
+    isAlternate: false,
+    done: signal.promise,
+    release: signal.resolve,
+  };
+  io.put(keys);
+}
+/** AGY drew its editor: the key was taken, and a blank editor after an Enter says the message was. */
 function advanceInput(io: TerminalKeyboard, v: View): void {
   const w = io.write;
-  if (w?.stage === "enter" && !v.draft) {
+  if (w?.stage === "key" || (w?.stage === "enter" && !v.draft)) {
     io.release(w);
   }
 }
 
-export { advanceInput, enterDelay, readyForEnter, sendInput };
+export { advanceInput, enterDelay, pressKey, sendInput };

@@ -118,6 +118,7 @@ function scene(launch: readonly string[] = []): OwnershipScene {
   const wall = adapter;
   Object.assign(adapter, {
     profile: dir,
+    mode: "default",
     roster: agyRosterOf("gemini-helium-low\tGemini Helium (Low)"),
     screen: { frame: () => frame, [Symbol.dispose]: (): void => undefined },
     term: { write: (key: string) => writes.push(key), close: (): void => undefined },

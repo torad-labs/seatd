@@ -30,7 +30,7 @@ function stopCause(payload: JsonRecord): NonNullable<AgyHookRun["termination"]> 
     ?.toUpperCase()
     .replace("EXECUTOR_TERMINATION_REASON_", "");
   if (payload.continuationActive === true) {
-    return "other";
+    return "continuing";
   }
   if (typeof payload.error === "string" && payload.error.length > 0) {
     return "failed";

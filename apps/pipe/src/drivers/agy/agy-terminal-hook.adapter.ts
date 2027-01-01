@@ -3,9 +3,9 @@ import type { WaitingHook } from "../../adapters/host-files/agy-hook-socket.adap
 import type { AgyHookRun } from "./agy-pipe.types.ts";
 import { hookRunOf } from "./agy-pipe-lines.policy.ts";
 import { rootCall } from "./agy-terminal-cards.adapter.ts";
-import { stopEvidence } from "./agy-terminal-end.policy.ts";
+import { terminalHook } from "./agy-terminal-end.policy.ts";
 import type { TerminalOwner } from "./agy-terminal-owner.types.ts";
-import { publishIdentity } from "./agy-terminal-ready.adapter.ts";
+import { beginConversation } from "./agy-terminal-ready.adapter.ts";
 import { takeDraft } from "./agy-terminal-stop.adapter.ts";
 import { readTranscript } from "./agy-terminal-transcript.adapter.ts";
 import { desktopCall } from "./agy-tool-names.policy.ts";
@@ -28,13 +28,8 @@ function receiveHook(connection: TerminalOwner, hook: WaitingHook): void {
   const run = { ...told, call };
   // This hook socket was created for this single launch. Do not scan the
   // user's brain for a "new" session. Another process may start concurrently.
-  if (
-    !connection.queries.identity &&
-    run.event === "PreInvocation" &&
-    run.root === run.conversation &&
-    CONVERSATION.test(run.root)
-  ) {
-    publishIdentity(connection, run.root);
+  if (run.event === "PreInvocation" && run.root === run.conversation && CONVERSATION.test(run.root)) {
+    beginStep(connection, run.root);
   }
   const owner = connection.currentOwner();
   if (run.root !== owner) {
@@ -48,17 +43,25 @@ function receiveHook(connection: TerminalOwner, hook: WaitingHook): void {
   }
   if (run.event !== "Stop") {
     // What AGY said before this step is in its transcript, and is told before the step.
-    connection.redraw();
+    connection.reread();
   }
   rootCall(connection, run);
   connection.routes.take(run);
-  const stop = stopEvidence(run, owner);
-  if (stop && connection.screen !== undefined) {
-    readTranscript(connection, connection.screen.frame(), stop);
+  if (terminalHook(run)) {
+    readTranscript(connection, run.termination);
+  }
+}
+/** AGY goes on: with this chat, or with a new one when it was told to clear the old one. */
+function beginStep(connection: TerminalOwner, root: string): void {
+  if (connection.question?.state === "declined") {
+    connection.question = undefined;
+  }
+  if (root !== connection.currentOwner()) {
+    beginConversation(connection, root);
   }
 }
 function childHook(connection: TerminalOwner, run: AgyHookRun, owner: string): void {
-  connection.redraw();
+  connection.reread();
   const row = connection.routes.tasks.children.get(run.conversation);
   if (row?.root !== owner) {
     connection.routes.take(run);

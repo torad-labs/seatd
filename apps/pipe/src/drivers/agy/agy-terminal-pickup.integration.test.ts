@@ -44,21 +44,23 @@ test("a native input for the first of two leaves only the other, and a missing r
   expect(events.filter((e) => e.kind === "pickup").map((e) => e.id)).toEqual(["B", "A"]);
 });
 
-test("one native input that fits two outstanding messages names neither, and one that covers both names both", () => {
+test("of two messages with the same words AGY read the one typed first, and an input of both is both", () => {
   using transport = driver();
   const { io, show, events, writes } = transport;
   io.submit(next("one", "same"));
   show(["same"]);
   io.submit(next("two", "same"));
   show(["same", "same"]);
-  expect(io.pickup("same", 2)).toEqual([]);
-  expect(events.filter((e) => e.kind === "unresolvedInput").map((e) => e.id)).toEqual(["one", "two"]);
-  expect(events.some((e) => e.kind === "pickup")).toBe(false);
-  expect(io.has("one")).toBe(true);
-  expect(io.pickup("same\nsame", LATER_STEP)).toEqual(["one", "two"]);
-  expect(events.filter((e) => e.kind === "pickup").map((e) => e.id)).toEqual(["one", "two"]);
+  expect(io.pickup("same", 2)).toEqual(["one"]);
+  expect(io.has("two")).toBe(true);
+  io.submit(next("three", "same"));
+  show(["same", "same"]);
+  expect(io.pickup("same\nsame", LATER_STEP)).toEqual(["two", "three"]);
+  // Said once more, it is nobody's.
+  expect(io.pickup("same", LAST_STEP)).toEqual([]);
+  expect(events.filter((e) => e.kind === "pickup").map((e) => e.id)).toEqual(["one", "two", "three"]);
   expect(io.has()).toBe(false);
-  expect(writes).toEqual([paste("same"), paste("same")]);
+  expect(writes).toEqual([paste("same"), paste("same"), paste("same")]);
 });
 
 test("five queued messages sent by one key are one native input and five pickups, never five inputs", () => {

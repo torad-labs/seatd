@@ -2,9 +2,11 @@ import { desktopModelsOf } from "../../acp/acp-control-frames.policy.ts";
 import { catalogRows } from "../../adapters/host-files/agy-terminal-catalog.adapter.ts";
 import type { SessionFacts } from "../../stream/operation.types.ts";
 import { required } from "../../stream/operation-value.policy.ts";
+import { modeShown } from "./agy-modes.policy.ts";
 import { footer } from "./agy-picker.policy.ts";
 import { pickerRosterOf } from "./agy-roster.policy.ts";
 import type { TerminalOwner } from "./agy-terminal-owner.types.ts";
+import { disconnectReplies } from "./agy-terminal-transcript.adapter.ts";
 
 /** What the chat runs on: told when it opens, and again when AGY names the conversation it runs. */
 function sessionFacts(connection: TerminalOwner, model: string | undefined): SessionFacts {
@@ -39,6 +41,7 @@ function shownModel(connection: TerminalOwner): string | undefined {
 /** AGY's editor is free: the chat is open, on the model AGY shows. */
 function publishReady(connection: TerminalOwner, id: string): void {
   connection.opening = undefined;
+  connection.mode = modeShown(connection.keyboard.ui, connection.keyboard.view());
   connection.log("standard native Desktop owner ready");
   const { fork } = connection.options.launch;
   if (fork !== undefined) {
@@ -54,8 +57,19 @@ function publishReady(connection: TerminalOwner, id: string): void {
   });
 }
 
-/** AGY named the conversation it runs, which is this chat's name from now on. */
-function publishIdentity(connection: TerminalOwner, conversation: string): void {
+/**
+ * AGY named the conversation it runs, which is this chat's name from now on. One it began in the place of another, as
+ * when it is told to clear the chat, has a record of its own, and nothing that was addressed in the old one.
+ */
+function beginConversation(connection: TerminalOwner, conversation: string): void {
+  if (connection.currentOwner() !== undefined) {
+    disconnectReplies(connection);
+    connection.childWire.cursors.clear();
+    connection.routes.tasks.launches.clear();
+    connection.transcriptWatch?.close();
+    connection.transcriptWatch = undefined;
+    connection.cursor = 0;
+  }
   connection.queries.identity = { conversation, model: undefined };
   connection.observe({
     kind: "nativeIdentity",
@@ -65,4 +79,4 @@ function publishIdentity(connection: TerminalOwner, conversation: string): void 
   });
 }
 
-export { publishIdentity, publishReady };
+export { beginConversation, publishReady };

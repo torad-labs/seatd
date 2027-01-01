@@ -92,6 +92,10 @@ type Command = { readonly id: string } & (
       readonly call?: string;
       readonly answer?: JsonRecord;
       readonly updatedPermissions?: readonly JsonRecord[];
+      /** What was said with a no, for the model. */
+      readonly message?: string;
+      /** A no that also stops the turn. */
+      readonly isInterrupt?: boolean;
     }
   | { readonly kind: "cancel"; readonly error?: "timeout" | "callback" }
   | {
@@ -205,17 +209,15 @@ type Observation = { readonly id: string } & (
       readonly characters: number;
     }
   | { readonly kind: "withdrawn" }
+  /** A message asked back that the program keeps, and will read. */
+  | { readonly kind: "withdrawal"; readonly target: string }
+  /** The mode the program shows, by the front end's name for it. */
+  | { readonly kind: "mode"; readonly mode: string }
   | {
-      readonly kind: "withdrawal";
-      readonly target: string;
-      readonly disposition: "kept_queued" | "taken_back";
-    }
-  | {
-      readonly kind: "opportunity" | "stopHook";
-      readonly isIdle?: boolean;
-      readonly step?: number;
+      readonly kind: "stopHook";
+      readonly isIdle: boolean;
       readonly scope: string;
-      readonly termination?: "custom_hook" | "cancelled" | "natural" | "failed" | "other" | "absent";
+      readonly termination: string;
     }
   | {
       readonly kind: "unavailable";
@@ -233,7 +235,6 @@ type Observation = { readonly id: string } & (
         | "expired";
     }
   | { readonly kind: "callbackIssue"; readonly reason: CallbackIssue }
-  | { readonly kind: "unresolvedInput" }
   | { readonly kind: "inputReceipt"; readonly members: readonly string[]; readonly step: number }
   | ({ readonly kind: "nativeIdentity"; readonly conversation: string } & SessionFacts)
   /** The owner began a turn. One with no id it began by itself, and the turn's end has none either. */

@@ -149,7 +149,15 @@ function permission(id: string, body: JsonRecord, call: string | undefined): Com
   const answer = recordField(body, "updatedInput");
   const route = { ...(call !== undefined && { call }) };
   if (body.behavior === "deny") {
-    return { kind: "decision", id, ...route, verdict: "deny" };
+    const message = stringField(body, "message");
+    return {
+      kind: "decision",
+      id,
+      ...route,
+      verdict: "deny",
+      ...(message !== undefined && message.trim() !== "" && { message }),
+      ...(body.interrupt === true && { isInterrupt: true }),
+    };
   }
   const changes = body.updatedPermissions;
   if (

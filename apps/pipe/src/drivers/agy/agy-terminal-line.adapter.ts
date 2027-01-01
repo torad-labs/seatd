@@ -16,7 +16,6 @@ function requestFolder(
     return "scope_mismatch";
   }
   connection.keyboard.typeLine(`${connection.keyboard.ui.keys.folder} ${path}`);
-  connection.folders.push(path);
   connection.observe({ kind: "ack", id, facts: { source: "native_command" } });
   return "local";
 }

@@ -10,14 +10,24 @@ import type { DirectQueries } from "./agy-direct-queries.adapter.ts";
 import type { DirectTools } from "./agy-direct-tools.adapter.ts";
 import type { HeldTerminal } from "./agy-held-terminal.adapter.ts";
 import type { Options } from "./agy-interactive.types.ts";
+import type { Question } from "./agy-question.policy.ts";
 import type { TerminalDelivery } from "./agy-terminal-input.service.ts";
 import type { Input } from "./agy-terminal-keyboard.types.ts";
 
 type FsWatcher = ReturnType<typeof watchOwner>;
-interface PermissionReply {
-  readonly lineHash: string;
-  readonly planner: number;
-  reply?: { id: string; inputHash: string } | undefined;
+/**
+ * AGY's question on its screen, and the address of Desktop's answer to it. It goes when AGY takes the question off. A
+ * declined one stays until AGY says what came of it: its notice that it stopped, or its next step.
+ */
+interface AskedQuestion {
+  readonly id: string;
+  readonly call: string;
+  readonly address: string;
+  readonly step: number | undefined;
+  readonly inputHash: string;
+  readonly state: "asked" | "answered" | "declined";
+  /** An agent's question, refused, until AGY draws the page that has the no. */
+  readonly refused?: Question;
 }
 /** The step being passed on as AGY writes it, for the message it answers. */
 interface Live {
@@ -44,15 +54,15 @@ interface TerminalOwner {
   opening: string | undefined;
   profile: string;
   readonly outputIds: Map<number, string>;
-  permission: PermissionReply | undefined;
+  question: AskedQuestion | undefined;
   cursor: number;
-  readonly folders: string[];
   live: Live | undefined;
-  transcriptWatch?: FsWatcher;
+  /** The mode Desktop was last told AGY is in. */
+  mode: string;
+  transcriptWatch: FsWatcher | undefined;
   isStopped: boolean;
   isClosing: boolean;
   isDisconnected: boolean;
-  endRequest: { id: string; timer: ReturnType<typeof setTimeout> } | undefined;
   isExiting: boolean;
   currentOwner(): string | undefined;
   put(keys: string): void;
@@ -60,7 +70,8 @@ interface TerminalOwner {
   log(stage: string): void;
   finish(): void;
   redraw(bytes?: Uint8Array): void;
+  reread(): void;
   sendEof(): void;
 }
 
-export type { FsWatcher, Live, PermissionReply, TerminalOwner };
+export type { AskedQuestion, FsWatcher, Live, TerminalOwner };

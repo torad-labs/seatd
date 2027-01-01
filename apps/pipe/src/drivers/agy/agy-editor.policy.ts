@@ -7,16 +7,20 @@ const digest = (text: string): string => new Bun.CryptoHasher("sha256").update(t
 function emptyPrompt(row: string | undefined, ui: TerminalProfile): boolean {
   return row !== undefined && (row.trimEnd() === ui.labels.prompt || ui.patterns.hint.test(row.trimEnd()));
 }
-function promptOf(lines: string[], footer: string, ui: TerminalProfile): string | undefined {
-  if (footer.includes(ui.labels.task) && lines.at(-1)?.trim() !== ui.labels.prompt) {
-    const count = lines.length;
-    while (ui.patterns.taskRow.test(lines.at(-1) ?? "")) {
-      lines.pop();
-    }
-    if (lines.length === count || !ui.patterns.border.test(lines.pop() ?? "")) {
-      return;
-    }
+/** Takes off the list AGY draws under its editor while commands or agents of its own run, and the border over it. */
+function dropWork(lines: string[], ui: TerminalProfile): void {
+  const start = lines.findLastIndex((line) => !ui.patterns.taskRow.test(line));
+  if (start >= 0 && start < lines.length - 1 && ui.patterns.border.test(lines[start] ?? "")) {
+    lines.length = start;
   }
+}
+/** Whether AGY's footer counts commands or agents of its own that still run. */
+function hasWork(frame: string, ui = defaultTerminal): boolean {
+  const footer = frame.trimEnd().split("\n").at(-1)?.trimStart() ?? "";
+  return ui.patterns.badge.test(footer) || ui.patterns.taskCount.test(footer);
+}
+function promptOf(lines: string[], ui: TerminalProfile): string | undefined {
+  dropWork(lines, ui);
   let prompt = lines.pop();
   if (emptyPrompt(prompt, ui)) {
     // AGY's hint in an empty editor is its own text, never a draft.
@@ -42,7 +46,7 @@ function editor(frame: string, ui = defaultTerminal): View | undefined {
   if (!(match && ui.patterns.border.test(lines.pop() ?? ""))) {
     return;
   }
-  const prompt = promptOf(lines, footer, ui);
+  const prompt = promptOf(lines, ui);
   if (prompt === undefined) {
     return;
   }
@@ -55,6 +59,17 @@ function editor(frame: string, ui = defaultTerminal): View | undefined {
     effort: match.effort,
   };
 }
+/** The row over the editor. An agent's question stands in a box between the two. */
+function aboveEditor(lines: string[], ui: TerminalProfile): string {
+  const count = lines.length;
+  while (ui.patterns.boxed.test(lines.at(-1) ?? "")) {
+    lines.pop();
+  }
+  while (lines.length < count && lines.at(-1)?.trim() === "") {
+    lines.pop();
+  }
+  return lines.at(-1) ?? "";
+}
 /** The editor's rows between its borders, whatever it holds, and the row drawn above it. */
 function editorRows(frame: string, ui: TerminalProfile): { rows: string[]; above: string } | undefined {
   const lines = frame.trimEnd().split("\n");
@@ -62,6 +77,7 @@ function editorRows(frame: string, ui: TerminalProfile): { rows: string[]; above
   if (!ui.patterns.border.test(lines.pop() ?? "")) {
     return;
   }
+  dropWork(lines, ui);
   const rows: string[] = [];
   while (lines.length > 0 && !ui.patterns.border.test(lines.at(-1) ?? "")) {
     rows.unshift(lines.pop() ?? "");
@@ -74,7 +90,7 @@ function editorRows(frame: string, ui: TerminalProfile): { rows: string[]; above
   ) {
     return;
   }
-  return { rows, above: lines.at(-1) ?? "" };
+  return { rows, above: aboveEditor(lines, ui) };
 }
 /**
  * What AGY's editor says of a Stop typed as its own key. Its notice sits in the row above the editor until AGY takes
@@ -113,4 +129,4 @@ interface View {
   effort: string | undefined;
 }
 
-export { digest, editor, editorRows, emptyPrompt, stoppedEditor, type View };
+export { digest, dropWork, editor, editorRows, emptyPrompt, hasWork, stoppedEditor, type View };

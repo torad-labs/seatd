@@ -656,7 +656,6 @@ no-entrance	apps/pipe/src/drivers/acp/acp-adapter.service.test.ts	7
 no-entrance	apps/pipe/src/drivers/agent-turn-adapter.service.test.ts	2
 no-entrance	apps/pipe/src/drivers/agent-turn-stream.service.test.ts	2
 no-entrance	apps/pipe/src/drivers/agent-turn.policy.test.ts	4
-no-entrance	apps/pipe/src/drivers/agy/agy-leave.policy.test.ts	4
 no-entrance	apps/pipe/src/drivers/agy/agy-roster.policy.test.ts	1
 no-entrance	apps/pipe/src/drivers/claude-caller.service.test.ts	3
 no-entrance	apps/pipe/src/drivers/claude-observations.policy.test.ts	1

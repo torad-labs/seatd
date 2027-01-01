@@ -107,8 +107,8 @@ export function profileText(keys: JsonRecord): string {
   const terminal = {
     submitSpacingMs: 64,
     keys,
-    labels: { permission: "Review:" },
-    patterns: { permissionRow: "^Review:\\n(.+)\\n> Confirm$" },
+    labels: { approval: "Review:" },
+    patterns: { consent: "^Sure" },
   };
   return JSON.stringify([
     { provider: "claude", pipeHarnessMap: { harnesses: { antigravity: { terminal } } } },

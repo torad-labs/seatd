@@ -1,6 +1,7 @@
 import type { Command, Dispatch } from "../../stream/operation.types.ts";
 import { wireNames } from "../../stream/operation-keys.policy.ts";
 
+import { stopAnswer } from "./agy-direct-hooks.service.ts";
 import { limits } from "./agy-operation-limits.policy.ts";
 import {
   answerTerminal,
@@ -11,6 +12,7 @@ import {
 import { openTerminal } from "./agy-terminal-launch.adapter.ts";
 import { requestFolder } from "./agy-terminal-line.adapter.ts";
 import type { TerminalOwner } from "./agy-terminal-owner.types.ts";
+import { withdrawQuestion } from "./agy-terminal-question.adapter.ts";
 
 function dispatchTerminal(connection: TerminalOwner, command: Command): Dispatch {
   if (command.kind === "open") {
@@ -63,7 +65,11 @@ function control(connection: TerminalOwner, command: Command): Dispatch {
     return "local";
   }
   if (command.kind === "selectMode") {
-    return connection.keyboard.selectMode(command);
+    const phase = connection.keyboard.selectMode(command);
+    if (phase === "local") {
+      connection.mode = command.mode;
+    }
+    return phase;
   }
   if (command.kind === "addFolder") {
     return requestFolder(connection, command);
@@ -82,32 +88,38 @@ function queueControl(connection: TerminalOwner, command: Command): Dispatch {
   }
   return "no_transport";
 }
+/** A Stop is AGY's own cancel key, and AGY's screen answers it. */
 function interrupt(
   connection: TerminalOwner,
   command: Extract<Command, { kind: "interrupt" }>,
-): "no_transport" | "transferring" {
+): "no_transport" | "transferring" | "local" {
   const { id } = command;
+  const { keyboard, routes } = connection;
+  const live = keyboard.view();
+  const isAsking = live === undefined && connection.question !== undefined;
   // AGY's cancel key acts on the foreground. Never widen an explicitly
-  // addressed UUID into an unscoped interrupt.
-  if (command.target !== undefined) {
+  // addressed UUID into an unscoped interrupt. A draft takes the key for itself.
+  if (command.target !== undefined || !(isAsking || live?.draft === "")) {
     return "no_transport";
   }
   const omitted = [...(command.omitted ?? [])];
   if (command.shouldCancelLoopWakeups === true) {
     omitted.push("cancel_loop_wakeups");
   }
-  if (connection.routes.interrupt(id, connection.currentOwner(), omitted) === "transferring") {
-    return "transferring";
+  const isReviewed = routes.awaiting.size > 0;
+  routes.withdrawReview();
+  if (live?.isIdle === true) {
+    // AGY shows that it is doing nothing. What was stopped is a message it was not given yet, if any.
+    connection.observe(stopAnswer(id, omitted, isReviewed));
+    return "local";
   }
-  const live = connection.keyboard.view();
-  // AGY's cancel key acts while it answers, with or without messages queued behind the answer: those it puts
-  // back in its own editor, which is how it cancels them. A draft or an idle editor has nothing for the key to stop.
-  if (!live || live.draft || live.isIdle) {
-    return "no_transport";
+  routes.stopReplies.set(id, { omitted });
+  if (isAsking) {
+    withdrawQuestion(connection);
   }
-  connection.put(connection.keyboard.ui.keys.cancel);
-  // Addressed to the terminal, before AGY names its conversation too. AGY's screen answers it.
-  connection.routes.stopReplies.set(id, { root: "", omitted, step: undefined });
+  // While it answers, with or without messages queued behind the answer: those it puts back in its own editor, which
+  // is how it cancels them.
+  keyboard.press(id, keyboard.ui.keys.cancel);
   connection.observe({ kind: "terminationSent", id });
   return "transferring";
 }

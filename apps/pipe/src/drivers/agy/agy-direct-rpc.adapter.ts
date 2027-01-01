@@ -2,7 +2,6 @@ import type { AgyRegistration } from "../../acp/acp-agy-registration.adapter.ts"
 import { arrayField, recordField, stringField } from "../../acp/acp-json.policy.ts";
 import type { JsonRecord } from "../../acp/acp-json.types.ts";
 import { startSdkMcpBridge } from "../../acp/acp-mcp-bridge.adapter.ts";
-import { agyCatalogNameOf } from "../../acp/acp-mcp-status.policy.ts";
 import type {
   CallApproval,
   ListedPage,
@@ -81,23 +80,19 @@ function matchesTool(value: Answer, server: string, message: JsonRecord): boolea
     (rpc.result === undefined) !== (rpc.error === undefined)
   );
 }
-/** Asks Desktop about a call of its own tool, unless Desktop has answered for that tool already. */
-function approver(
-  connection: ToolRelay,
-  observe: Observe,
-  rules: RelayRules,
-): (server: string, message: JsonRecord, options: { signal: AbortSignal }) => Promise<CallApproval> {
-  return async (
-    server: string,
-    message: JsonRecord,
-    { signal }: { signal: AbortSignal },
-  ): Promise<CallApproval> => {
-    const name = stringField(recordField(message, "params"), "name") ?? "";
-    const tool = `mcp__${agyCatalogNameOf(server)}__${name}`;
-    if (connection.names.includes(server) && rules.isAnswered?.(tool) === true) {
-      return { approved: true, toolUseId: crypto.randomUUID() };
+/** AGY has asked for leave already where it wants it. A call of Desktop's own tool goes to Desktop as it is. */
+function approver(connection: ToolRelay): (server: string, message: JsonRecord) => Promise<CallApproval> {
+  return (server: string, message: JsonRecord): Promise<CallApproval> => {
+    const params = recordField(message, "params");
+    let approval: CallApproval = { approved: true, toolUseId: crypto.randomUUID() };
+    if (
+      (stringField(params, "name") ?? "") === "" ||
+      recordField(params, "arguments") === undefined ||
+      !connection.names.includes(server)
+    ) {
+      approval = "Unregistered tool or missing arguments";
     }
-    return await connection.approve(server, message, signal, observe);
+    return Promise.resolve(approval);
   };
 }
 function openRelay(
@@ -119,7 +114,7 @@ function openRelay(
     }),
 
     onToolsListed: listedPage(observe, lookup),
-    approveCall: approver(connection, observe, rules),
+    approveCall: approver(connection),
     forward: forwarder(connection, folder, observe),
   });
 }

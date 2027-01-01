@@ -78,26 +78,13 @@ for (const event of ["PreInvocation", "PreToolUse"]) {
       });
       expect(answers.some((v) => v.terminationBehavior === "terminate" || v.decision === "deny")).toBe(false);
       expect(s.writes).toEqual([`${paste("B")}\r`]);
-      expect(["unavailable", "no_transport"]).toContain(await outcome);
+      expect(await outcome).toBe("local");
       expect(s.frames.some((f) => f.type === "control_response")).toBe(true);
     } finally {
       await s.close();
     }
   });
 }
-test("a live invocation accepts an interrupt immediately and never relays it to another invocation", async () => {
-  const s = scene();
-  try {
-    owner(s);
-    const active = hook(s, { hookEventName: "PreInvocation", stepIdx: 1 });
-    await s.control(interrupt);
-    expect(active).toEqual([{ terminationBehavior: "terminate" }]);
-    const later = hook(s, { hookEventName: "PreInvocation", stepIdx: SECOND });
-    expect(later.some((x) => x.terminationBehavior === "terminate")).toBe(false);
-  } finally {
-    await s.close();
-  }
-});
 const AFTER_BOTH: unknown[] = [
   "transferring",
   "transferring",
@@ -121,11 +108,9 @@ for (const failure of [false, true]) {
     const s = scene();
     try {
       expect(independent(s)).toMatchObject(AFTER_BOTH);
-      const last = { ...stop, stepIdx: LAST, ...(failure && { error: "B failed" }) };
+      const last = { ...stop, ...(failure && { error: "B failed" }) };
       hook(s, last);
       hook(s, last);
-      // A's own Stop, come late, has nothing left to end.
-      hook(s, { ...stop, stepIdx: 2 });
       expect(results(s)).toHaveLength(2);
       expect(results(s)[1]).toMatchObject({
         [wireNames.userMessageUuid]: b,
@@ -137,19 +122,35 @@ for (const failure of [false, true]) {
     }
   });
 }
-test("a Stop that names no step ends the newest input once, and a late one changes nothing", async () => {
+test.each([
+  ["a reason nobody here knows", { terminationReason: "MAX_STEPS" }, "reply B", []],
+  ["no reason", { terminationReason: "" }, "reply B", []],
+  ["no words", {}, "", []],
+  // What AGY wrote before either of these is no answer of its own.
+  ["a tool called last", {}, "", [{ [wireNames.toolCalls]: [{ name: "work" }] }]],
+  ["its last words cut short", {}, "", [{ status: "RUNNING" }]],
+])("AGY's Stop ends its answer also with %s, once", async (_, given, result, later) => {
   const s = scene();
   try {
-    expect(independent(s)).toMatchObject(AFTER_BOTH);
-    hook(s, stop);
+    const path = owner(s);
+    s.bound.read(encodeDesktop(user(b, "B")));
+    const [input, reply] = pair("B", 1).split("\n");
+    let said = result;
+    if (later.length > 0) {
+      said = "reply B";
+    }
+    const rows = [input, String(reply).replace("reply B", said)];
+    const more = { ...JSON.parse(String(reply)), content: "more", [wireNames.stepIndex]: SECOND };
+    rows.push(...later.map((fields) => JSON.stringify({ ...more, ...fields })));
+    writeFileSync(path, rows.map((line) => `${line}\n`).join(""));
+    s.show(panel);
+    expect(results(s)).toEqual([]);
+    hook(s, { ...stop, ...given });
     hook(s, { ...stop, error: "late" });
-    hook(s, { ...stop, stepIdx: LAST });
-    expect(results(s)).toHaveLength(2);
-    expect(results(s)[1]).toMatchObject({
-      [wireNames.userMessageUuid]: b,
-      [wireNames.isError]: false,
-      result: "reply B",
-    });
+    expect(results(s)).toHaveLength(1);
+    expect(results(s)).toMatchObject([
+      { [wireNames.userMessageUuid]: b, [wireNames.isError]: false, result },
+    ]);
   } finally {
     await s.close();
   }
@@ -186,35 +187,20 @@ test("AGY's Stop ends its answer while a command goes on, and what AGY says when
 const next = (id: string, text = id) =>
   ({ kind: "defer", id, priority: "next", parts: [text], isInput: true }) as const;
 const click = { kind: "queueUpdate", id: "click", target: "A", priority: "now" } as const;
-test("a single ambiguous native row cannot acknowledge either of two independent identical pastes", () => {
-  using transport = driver();
-  const { io, show, writes, events } = transport;
-  for (const id of ["A", "B"]) {
-    io.submit(next(id, "same"));
-    show([], "same");
-    show([]);
-  }
-  expect(writes).toEqual([`${paste("same")}\r`, `${paste("same")}\r`]);
-  expect(io.pickup("same", SECOND)).toEqual([]);
-  expect(events.some((e) => e.kind === "pickup")).toBe(false);
-  expect(io.writable(next("C"))).toBeUndefined();
-});
-test("an unobserved multiline A cannot absorb a native B and C group that AGY's own key sent", () => {
+test("a Desktop message that was typed first is the one AGY's text names, also when two others could make it up", () => {
   using transport = driver();
   const { io, show, events, writes } = transport;
   io.submit(next("A", "x\ny"));
   show([]);
   io.submit(next("B", "x"));
-  show([], "x");
   show(["x"]);
   io.submit(next("C", "y"));
-  show(["x"], "y");
   show(["x", "y"]);
   expect(io.control({ ...click, target: "B" })).toBe("local");
   expect(writes.at(-1)).toBe("\x1bm");
-  const ids = io.pickup("x\ny", LAST);
-  expect([[], ["B", "C"]]).toContainEqual(ids);
-  expect(events.some((e) => e.kind === "pickup" && e.id === "A")).toBe(false);
+  expect(io.pickup("x\ny", LAST)).toEqual(["A"]);
+  expect(io.pickup("x\ny", LAST)).toEqual(["B", "C"]);
+  expect(events.filter((e) => e.kind === "pickup").map((e) => e.id)).toEqual(["A", "B", "C"]);
   show([]);
   expect(io.writable(next("D"))).toBeUndefined();
 });

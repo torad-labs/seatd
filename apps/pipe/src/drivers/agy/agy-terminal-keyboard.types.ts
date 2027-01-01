@@ -6,30 +6,21 @@ type Input = Extract<Command, { kind: "defer" | "steer" | "submit" }>;
 // Ephemeral wire addresses. No prompt body survives the write.
 interface InputAddress {
   readonly fingerprint: string;
-  readonly isDirected: boolean;
   readonly length: number;
   readonly kind: Input["kind"];
   /** The command the message begins with. AGY answers most of its own on its screen and nowhere else. */
   readonly command?: string;
 }
 interface Write {
-  id: string;
-  fingerprint: string;
-  length: number;
-  /**
-   * Under review, typed, AGY's queue on its way out of AGY's editor and back to it ("recall", "return"), or AGY's mode
-   * key on its way to a mode.
-   */
-  stage: "review" | "enter" | "recall" | "return" | "mode";
-  /** The queued message being taken back, or the mode asked for. */
-  readonly target?: string;
-  /** The mode AGY showed before the first press, and before the last one. */
-  readonly start?: string;
-  pressedAt?: string;
-  isAlternate: boolean;
+  readonly id: string;
+  readonly fingerprint: string;
+  readonly length: number;
+  /** A message under review, one typed, or a key of AGY's typed: the last two until AGY draws its editor after them. */
+  stage: "review" | "enter" | "key";
+  readonly isAlternate: boolean;
   release(): void;
-  done: Promise<void>;
-  // The physical writer's wait for submit spacing, or for AGY to show what a press did.
+  readonly done: Promise<void>;
+  // The physical writer's wait for submit spacing.
   wake?: ReturnType<typeof setTimeout> | undefined;
 }
 interface TerminalKeyboard {

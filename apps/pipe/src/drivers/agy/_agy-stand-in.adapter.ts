@@ -1,9 +1,16 @@
-import { arrayField, isJsonRecord, parseJsonRecordLine, stringField } from "../../acp/acp-json.policy.ts";
+import {
+  arrayField,
+  isJsonRecord,
+  parseJsonRecordLine,
+  recordField,
+  stringField,
+} from "../../acp/acp-json.policy.ts";
 import type { JsonRecord } from "../../acp/acp-json.types.ts";
 import { AGY_PROFILE } from "../../adapters/agy-state/agy-paths.policy.ts";
 import { fixture } from "../../adapters/host-files/_native-fixture.ts";
 import { wireNames } from "../../stream/operation-keys.policy.ts";
-import { QUEUED } from "./_agy-stand-in.policy.ts";
+import { asksCommand } from "./_agy-question-screens.policy.ts";
+import { isNamed, MODELS, QUEUED, RULES, valuesOf } from "./_agy-stand-in.policy.ts";
 import { defaultTerminal } from "./agy-terminal-profile.policy.ts";
 
 /*
@@ -11,15 +18,11 @@ import { defaultTerminal } from "./agy-terminal-profile.policy.ts";
  * editor and footer, takes AGY's keys, writes AGY's transcript and runs the hooks of each folder it was given. No model
  * is asked. An answer says which model it is on and what it was sent. Two messages are not answered at once: one that
  * begins with HOLD is being answered until the cancel key, and one that begins with RUN calls a command first. What it
- * holds queued is in the file QUEUED of its home, for a test to see.
+ * holds queued is in the file QUEUED of its home, for a test to see, and the rules it was started with are in RULES.
  */
 
 const HOLD = "hold";
 const RUN = "run ";
-const MODELS: ReadonlyMap<string, string> = new Map([
-  ["gemini-helium", "Gemini Helium"],
-  ["gemini-neon", "Gemini Neon"],
-]);
 const EFFORTS = ["low", "high"];
 const COLUMNS = 100;
 const PASTE = "\u001b[200~";
@@ -29,18 +32,7 @@ const CLEAR_SCREEN = `${ESCAPE}H${ESCAPE}2J`;
 const ANSWERING = "esc to cancel";
 const END_OF_INPUT = "\u0004";
 const { existsSync, join, mkdirSync, readFileSync, writeFileSync }: typeof fixture = fixture;
-const { keys, labels }: typeof defaultTerminal = defaultTerminal;
-
-/** The value after each `flag` among the arguments. */
-function valuesOf(args: readonly string[], flag: string): readonly string[] {
-  return args.flatMap((arg, at) => {
-    const value = args[at + 1];
-    if (arg !== flag || value === undefined) {
-      return [];
-    }
-    return [value];
-  });
-}
+const { keys, labels, launch }: typeof defaultTerminal = defaultTerminal;
 
 function hookCommands(folder: string, event: string): readonly string[] {
   const file = join(folder, ".agents/hooks.json");
@@ -67,13 +59,15 @@ async function runShell(command: string, input: string, args: readonly string[] 
 
 /** The key that what was typed begins with. */
 function keyAt(typed: string): string | undefined {
-  return [keys.alternate, keys.recall, keys.editor, keys.submit, END_OF_INPUT, keys.cancel].find((one) =>
+  return [keys.alternate, keys.editor, keys.submit, END_OF_INPUT, keys.cancel].find((one) =>
     typed.startsWith(one),
   );
 }
 
 class StandIn {
   readonly folders: readonly string[];
+  /** What it was told for this session of the tools it may and may not use. */
+  readonly rules: JsonRecord;
   readonly logs: string;
   readonly conversation = crypto.randomUUID();
   readonly rows: string[] = [];
@@ -82,6 +76,8 @@ class StandIn {
   effort: string;
   draft = "";
   notice = "";
+  /** AGY's question about a command, while it stands on the screen. */
+  question: { readonly command: string; readonly answer: PromiseWithResolvers<string> } | undefined;
   /** Settled by the cancel key. There is one exactly while a message is being answered. */
   stopped: PromiseWithResolvers<void> | undefined;
 
@@ -89,6 +85,9 @@ class StandIn {
     this.folders = valuesOf(args, "--add-dir");
     this.model = valuesOf(args, "--model").at(-1) ?? "gemini-helium";
     this.effort = valuesOf(args, "--effort").at(-1) ?? "low";
+    const settings = parseJsonRecordLine(valuesOf(args, launch.settings).at(-1) ?? "{}");
+    this.rules = recordField(settings, launch.rules) ?? {};
+    writeFileSync(join(Bun.env.HOME ?? "", RULES), JSON.stringify(this.rules));
     const brain = join(Bun.env.HOME ?? "", AGY_PROFILE, "brain");
     this.logs = join(brain, this.conversation, ".system_generated/logs");
   }
@@ -102,6 +101,11 @@ class StandIn {
   }
 
   draw(): void {
+    if (this.question !== undefined) {
+      const asked = asksCommand(this.question.command).split("\n").join("\r\n");
+      process.stdout.write(`${CLEAR_SCREEN}${asked}`);
+      return;
+    }
     const border = "─".repeat(COLUMNS);
     let status = labels.idle;
     if (this.isAnswering && this.queue.length > 0) {
@@ -154,8 +158,8 @@ class StandIn {
     if (message.startsWith(RUN)) {
       said = await this.call(message.slice(RUN.length));
     }
-    const stepIdx = this.record({ type: "PLANNER_RESPONSE", source: "MODEL", content: said });
-    await this.hooks("Stop", { stepIdx, terminationReason: "NO_TOOL_CALL", fullyIdle: true });
+    this.record({ type: "PLANNER_RESPONSE", source: "MODEL", content: said });
+    await this.hooks("Stop", { terminationReason: "NO_TOOL_CALL", fullyIdle: true });
     this.stopped = undefined;
     const next = this.queue.splice(0).join("\n");
     this.draw();
@@ -164,18 +168,44 @@ class StandIn {
     }
   }
 
-  /** Asks its hook before a command, as AGY does, and says what came of it. Nothing is run. */
+  /** Runs its hook before a command, then asks on its screen, as AGY does, and says what came of it. Nothing is run. */
   async call(command: string): Promise<string> {
     const args = { [wireNames.commandLine]: command, [wireNames.cwd]: process.cwd() };
-    const toolCall = { id: crypto.randomUUID(), name: "run_command", args };
+    const name = "run_command";
+    this.record({
+      type: "PLANNER_RESPONSE",
+      source: "MODEL",
+      content: "",
+      [wireNames.toolCalls]: [{ name, args }],
+    });
     const stepIdx = this.rows.length;
+    const toolCall = { id: crypto.randomUUID(), name, args };
     const { decision } = await this.hooks("PreToolUse", { toolCall, stepIdx });
-    if (decision === "deny") {
-      this.record({ type: "GENERIC", source: "MODEL", status: "ERROR", content: "refused" });
-      return `refused: ${command}`;
+    if (decision !== "allow") {
+      return `not asked: ${command}`;
     }
-    this.record({ type: "GENERIC", source: "MODEL", content: "done" });
-    return `ran: ${command}`;
+    if (isNamed(arrayField(this.rules, "deny"), command)) {
+      return `ruled out: ${command}`;
+    }
+    if (isNamed(arrayField(this.rules, "allow"), command)) {
+      return `ran: ${command}`;
+    }
+    const answer = Promise.withResolvers<string>();
+    this.question = { command, answer };
+    this.draw();
+    const typed = await answer.promise;
+    this.question = undefined;
+    this.draw();
+    if (typed === keys.submit) {
+      this.record({ type: "GENERIC", source: "MODEL", content: "done" });
+      return `ran: ${command}`;
+    }
+    // The words of a no are written down as an input.
+    const words = typed.slice(typed.indexOf(PASTE) + PASTE.length, typed.indexOf(PASTE_END));
+    this.record({ type: "GENERIC", source: "MODEL", status: "ERROR", content: "declined" });
+    const content = `<USER_REQUEST>\n${words}\n</USER_REQUEST>`;
+    this.record({ type: "USER_INPUT", source: "USER_EXPLICIT", content });
+    return `refused: ${command}, ${words}`;
   }
 
   /** What AGY does on its cancel key: no hook runs, and what it held queued is in its editor, all of it together. */
@@ -221,9 +251,6 @@ class StandIn {
       this.stopped?.resolve();
     } else if (key === keys.editor) {
       this.edit().catch(lost);
-    } else if (key === keys.recall) {
-      this.draft = this.queue.splice(0).join("\n");
-      this.draw();
     } else if (key === END_OF_INPUT) {
       process.exit(0);
     }
@@ -231,6 +258,10 @@ class StandIn {
 
   /** What was typed: pasted text, AGY's keys, and letters. */
   take(typed: string): void {
+    if (this.question !== undefined) {
+      this.question.answer.resolve(typed);
+      return;
+    }
     let rest = typed;
     while (rest !== "") {
       const end = rest.indexOf(PASTE_END);

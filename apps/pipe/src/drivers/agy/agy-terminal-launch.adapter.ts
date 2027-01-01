@@ -1,5 +1,7 @@
 import { messageOf } from "@seatd/protocol/thrown-error";
 import { processAgyChildren } from "../../acp/acp-agy-children.adapter.ts";
+import { arrayField, recordField } from "../../acp/acp-json.policy.ts";
+import type { JsonRecord } from "../../acp/acp-json.types.ts";
 import { DRAFT_EDITOR } from "../../acp/acp-launch-witness.policy.ts";
 import { listenForHooks } from "../../adapters/host-files/agy-hook-socket.adapter.ts";
 import { ownerProfile, resumeCursor } from "../../adapters/host-files/agy-interactive-profile.adapter.ts";
@@ -12,9 +14,9 @@ import { required } from "../../stream/operation-value.policy.ts";
 import { offeredModel } from "./agy-direct-model.policy.ts";
 import { leftOutServers } from "./agy-direct-tool-config.policy.ts";
 import { holdTerminal } from "./agy-held-terminal.adapter.ts";
+import { launchRules } from "./agy-launch-rules.policy.ts";
 import { readRoster } from "./agy-roster.adapter.ts";
 import { receiveHook } from "./agy-terminal-hook.adapter.ts";
-import { isAnswered } from "./agy-terminal-leave.adapter.ts";
 import type { TerminalOwner } from "./agy-terminal-owner.types.ts";
 
 /** The size of the terminal AGY is read on. The pipe is asked for one of this size, and the screen is read as one. */
@@ -22,16 +24,25 @@ const terminalSize = { cols: 112, rows: 35 };
 type Opening = Extract<Command, { kind: "open" }>;
 type Profile = ReturnType<typeof ownerProfile>;
 /** What AGY is told for this session only: it saves nothing it is told this way. */
-function sessionSettings({ keyboard, options }: TerminalOwner): string[] {
+function sessionSettings({ keyboard, options }: TerminalOwner, saved: JsonRecord | undefined): string[] {
   const { trust, mode, isUnasked } = options.standard;
   const { launch } = keyboard.ui;
-  const told: [string, string | string[]][] = [];
+  const { allow, deny } = launchRules(options.launch.toolRules);
+  const told: [string, unknown][] = [];
   if (trust !== undefined) {
     told.push([launch.trust, [trust]]);
   }
   if (isUnasked !== true && (mode === undefined || mode === "")) {
     // AGY starts in its automatic mode unless it is told another. The one that asks has an empty name, and no flag.
     told.push([launch.mode, ""]);
+  }
+  if (allow.length + deny.length > 0) {
+    // What AGY is told here takes the place of what it has saved, so the person's own rules are told with these.
+    const own = recordField(saved, launch.rules);
+    told.push([
+      launch.rules,
+      { ...own, allow: [...arrayField(own, "allow"), ...allow], deny: [...arrayField(own, "deny"), ...deny] },
+    ]);
   }
   if (told.length === 0) {
     return [];
@@ -48,7 +59,7 @@ function prepare(connection: TerminalOwner, command: Opening, opened: Profile): 
   if (standard.mode !== undefined && standard.mode !== "") {
     additions.push("--mode", standard.mode);
   }
-  additions.push(...sessionSettings(connection));
+  additions.push(...sessionSettings(connection, settings));
   if (standard.isUnasked === true) {
     additions.push(connection.keyboard.ui.launch.unasked);
   }
@@ -60,10 +71,10 @@ function prepare(connection: TerminalOwner, command: Opening, opened: Profile): 
     connection.queueKey = undefined;
   }
   connection.routes.cwd = cwd;
-  connection.folders.push(cwd, ...(launch.addDirs ?? []), ...(command.folders ?? []));
   connection.routes.configure(command.desktop);
-  if (standard.omitted !== undefined) {
-    connection.routes.omitted = [...(connection.routes.omitted ?? []), ...standard.omitted];
+  const left = [...(standard.omitted ?? []), ...launchRules(launch.toolRules).omitted];
+  if (left.length > 0) {
+    connection.routes.omitted = [...(connection.routes.omitted ?? []), ...left];
   }
   connection.listener = listenForHooks(witness.dir, (hook) => receiveHook(connection, hook));
   additions.push("--add-dir", witness.dir);
@@ -108,7 +119,6 @@ async function openTerminal(connection: TerminalOwner, command: Opening): Promis
     "--add-dir",
     await connection.tools.start(tools, connection.observe, configs, {
       lookup: command.lookup,
-      isAnswered: (tool: string) => isAnswered(connection, tool),
     }),
   );
   if (connection.isStopped) {

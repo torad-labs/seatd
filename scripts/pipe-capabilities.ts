@@ -2,13 +2,9 @@
 // cache (including a factory call, IIFE or seeded object) needs review.
 const tables = new Set([
   "BUILT_IN_PROFILES",
-  // Names of AGY's tools, by what a call of each needs.
-  "FREE",
-  "READS",
-  "EDITS",
-  "EDITING_MODES",
-  "FREE_TASK_ACTIONS",
   "REFUSALS",
+  // AGY's own name for each of Claude Code's rules about files.
+  "FILE_RULES",
   "wireNames",
   "failureSources",
   "descriptions",
@@ -41,7 +37,7 @@ const tables = new Set([
 const history = new Set([
   "recipients",
   "stop",
-  "permission",
+  "question",
   "refs",
   "inputIds",
   "outputIds",

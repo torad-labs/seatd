@@ -19,10 +19,13 @@ async function answerAt(
   const root = `/tmp/sd-hook-${crypto.randomUUID()}`;
   ownFolder(root);
   const hooks = new DirectHooks((event: Observation): void => {
-    if (event.kind === "ask" || event.kind === "opportunity") {
+    if (event.kind === "review") {
       decide(hooks, event.id);
     }
   });
+  hooks.cwd = root;
+  const reviews = [{ matcher: "read_file", callback: "before" }];
+  hooks.configure({ reviews, prompts: [], instructions: "", omitted: [] });
   const socket = listenForHooks(
     root,
     (waiting: Parameters<Parameters<typeof listenForHooks>[1]>[0]): void => {
@@ -58,15 +61,12 @@ async function answerAt(
   }
 }
 
-test("a late permission never authorizes a sibling or replaces a cancelled verdict", async () => {
+test("a late review never lets a sibling call through or replaces a cancelled verdict", async () => {
   const replies: string[] = [];
   const ask = { hookEventName: "PreToolUse", toolCall: { id: "a", name: "read_file", args: {} } };
   const answer = await answerAt(ask, (hooks, id): void => {
-    replies.push(hooks.answer({ kind: "decision", verdict: "allow", id: "other" }));
-    replies.push(
-      hooks.answer({ kind: "cancel", id }),
-      hooks.answer({ kind: "decision", verdict: "allow", id }),
-    );
+    replies.push(hooks.answer({ kind: "hostReply", result: {}, id: "other" }));
+    replies.push(hooks.answer({ kind: "cancel", id }), hooks.answer({ kind: "hostReply", result: {}, id }));
   });
   expect(replies).toEqual(["expired", "answered", "expired"]);
   expect(answer.decision).toBe("deny");

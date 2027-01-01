@@ -89,7 +89,10 @@ test("the standard binding keeps identical UUID-addressed inputs distinct throug
     );
     expect(s.db.query("select operation from exchange where operation='interrupt'").values()).toEqual([]);
     expect(s.writes.filter((key) => key === "\x1bm")).toHaveLength(1);
-    expect(s.frames.some((f) => f.type === "result")).toBe(false);
+    // C's input is the word that the answer before it is over, which is the pair's, once.
+    expect(s.frames.filter((f) => f.type === "result")).toMatchObject([
+      { [wireNames.userMessageUuid]: second.id, result: "both" },
+    ]);
   } finally {
     await s.close();
   }
@@ -157,67 +160,76 @@ function hookFiles(s: OwnershipScene): { owner: string; path: string } {
   });
   return { owner, path };
 }
-for (const early of [false, true]) {
-  test(`native receipts and Stop route independently of PreInvocation timing, stop first=${early}`, async () => {
-    const s = scene();
-    try {
-      const { owner, path } = hookFiles(s);
-      const first = crypto.randomUUID();
-      const second = crypto.randomUUID();
-      const invoke = { hookEventName: "PreInvocation" };
-      const stop = { hookEventName: "Stop", fullyIdle: true, terminationReason: "NO_TOOL_CALL" };
-      expect(s.bound.read(encodeDesktop(user(first, "first")))).toBe("transferring");
-      native(s, owner, invoke);
-      const a = row("first", 1);
-      writeFileSync(path, a);
+test("each answer ends with AGY's own Stop, once, whenever AGY names its conversation, and a goes-on Stop ends none", async () => {
+  const s = scene();
+  try {
+    const { owner, path } = hookFiles(s);
+    const first = crypto.randomUUID();
+    const second = crypto.randomUUID();
+    const invoke = { hookEventName: "PreInvocation" };
+    const stop = { hookEventName: "Stop", fullyIdle: true, terminationReason: "NO_TOOL_CALL" };
+    const results = (): JsonRecord[] => s.frames.filter((f) => f.type === "result");
+    expect(s.bound.read(encodeDesktop(user(first, "first")))).toBe("transferring");
+    native(s, owner, invoke);
+    const a = row("first", 1);
+    writeFileSync(path, a);
+    s.show(panel);
+    native(s, owner, { ...stop, continuationActive: true });
+    expect(results()).toEqual([]);
+    native(s, owner, { ...stop, error: "provider failure" });
+    expect(results()).toMatchObject([{ [wireNames.userMessageUuid]: first, [wireNames.isError]: true }]);
+    expect(s.bound.read(encodeDesktop(user(second, "second")))).toBe("transferring");
+    native(s, owner, invoke);
+    // The first answer's Stop, said again before AGY has read the second message, ends nothing.
+    native(s, owner, { ...stop, error: "late" });
+    writeFileSync(path, a + row("second", PAIR_STEP) + said("final", LATE_STEP));
+    s.show(panel);
+    expect(results()).toHaveLength(1);
+    native(s, owner, stop);
+    native(s, owner, stop);
+    expect(results()).toMatchObject([
+      { [wireNames.userMessageUuid]: first, [wireNames.isError]: true },
+      { [wireNames.userMessageUuid]: second, [wireNames.isError]: false, result: "final" },
+    ]);
+    expect(s.frames.filter((f) => f.native_conversation_id)).toMatchObject([
+      { [wireNames.nativeConversationId]: owner, [wireNames.sessionId]: owner, subtype: "init" },
+    ]);
+    expect(s.writes).toEqual([`${paste("first")}\r`, `${paste("second")}\r`]);
+    expect(JSON.stringify(s.db.query("select data from exchange").all())).not.toContain(owner);
+  } finally {
+    await s.close();
+  }
+});
+test("a chat cleared in AGY goes on under AGY's new name, its messages answered as before", async () => {
+  const s = scene();
+  try {
+    const old = hookFiles(s);
+    const fresh = hookFiles(s);
+    const stop = { hookEventName: "Stop", terminationReason: "NO_TOOL_CALL" };
+    const ids = [crypto.randomUUID(), crypto.randomUUID()] as const;
+    const both = [
+      { ...old, id: ids[0] },
+      { ...fresh, id: ids[1] },
+    ];
+    for (const [at, { owner, path, id }] of both.entries()) {
+      await s.bound.read(encodeDesktop(user(id, `message ${at}`)));
+      native(s, owner, { hookEventName: "PreInvocation" });
+      // Each conversation counts its steps from its own beginning.
+      writeFileSync(path, row(`message ${at}`, 0) + said(`answer ${at}`, 1));
       s.show(panel);
-      native(s, owner, { ...stop, continuationActive: true });
-      expect(s.frames.some((f) => f.type === "result")).toBe(false);
-      native(s, owner, { ...stop, error: "provider failure", stepIdx: 2 });
-      expect(s.frames.filter((f) => f.type === "result")).toMatchObject([
-        { [wireNames.userMessageUuid]: first, [wireNames.isError]: true },
-      ]);
-      expect(s.bound.read(encodeDesktop(user(second, "second")))).toBe("transferring");
-      native(s, owner, invoke);
-      native(s, owner, { ...stop, error: "late", stepIdx: 2 });
-      const both = a + row("second", PAIR_STEP);
-      writeFileSync(path, both);
-      s.show(panel);
-      const reply = JSON.stringify({
-        type: "PLANNER_RESPONSE",
-        source: "MODEL",
-        status: "DONE",
-        [wireNames.stepIndex]: LATE_STEP,
-        content: "final",
-      });
-      if (early) {
-        native(s, owner, { ...stop, stepIdx: LATE_STEP });
-      } else {
-        writeFileSync(path, `${both}${reply}\n`);
-        s.show(panel);
-      }
-      expect(s.frames.filter((f) => f.type === "result")).toHaveLength(1);
-      if (early) {
-        writeFileSync(path, `${both}${reply}\n`);
-        s.show(panel);
-      } else {
-        native(s, owner, { ...stop, stepIdx: LATE_STEP });
-      }
-      native(s, owner, { ...stop, stepIdx: LATE_STEP });
-      expect(s.frames.filter((f) => f.type === "result")).toMatchObject([
-        { [wireNames.userMessageUuid]: first, [wireNames.isError]: true },
-        { [wireNames.userMessageUuid]: second, [wireNames.isError]: false, result: "final" },
-      ]);
-      expect(s.frames.filter((f) => f.native_conversation_id)).toMatchObject([
-        { [wireNames.nativeConversationId]: owner, [wireNames.sessionId]: owner, subtype: "init" },
-      ]);
-      expect(s.writes).toEqual([`${paste("first")}\r`, `${paste("second")}\r`]);
-      expect(JSON.stringify(s.db.query("select data from exchange").all())).not.toContain(owner);
-    } finally {
-      await s.close();
+      native(s, owner, stop);
     }
-  });
-}
+    expect(s.frames.filter((f) => f.type === "result")).toMatchObject([
+      { [wireNames.userMessageUuid]: ids[0], result: "answer 0", [wireNames.sessionId]: old.owner },
+      { [wireNames.userMessageUuid]: ids[1], result: "answer 1", [wireNames.sessionId]: fresh.owner },
+    ]);
+    // A hook of the old conversation's, come late, ends nothing in the new one.
+    native(s, old.owner, stop);
+    expect(s.frames.filter((f) => f.type === "result")).toHaveLength(2);
+  } finally {
+    await s.close();
+  }
+});
 test("one transcript read preserves A and B+C as distinct equal-body receipts before D", async () => {
   const s = scene();
   try {
@@ -264,37 +276,3 @@ test("one transcript read preserves A and B+C as distinct equal-body receipts be
     await s.close();
   }
 });
-
-for (const [reason, content] of Object.entries({
-  incomplete: row("A", 2),
-  extra: row("A", 2) + row("A\nA", PAIR_STEP) + row("A", LATE_STEP),
-  replay: row("old", 2) + row("A", 2) + row("A\nA", PAIR_STEP),
-  truncated: row(["A", "</USER_REQUEST>", "other"].join("\n"), 2) + row("A\nA", PAIR_STEP),
-  duplicate: row("A", 2) + row("A\nA", 2),
-  reversed: row("A", PAIR_STEP) + row("A\nA", 2),
-  gap: row("A", 1) + row("different", 2) + row("A\nA", PAIR_STEP),
-  malformed: row("A", 1) + row("different", 2).replace("DONE", "PENDING") + row("A\nA", PAIR_STEP),
-  reordered: row("A", 2) + row("B\nA", PAIR_STEP),
-})) {
-  test(`ambiguous equal bodies cannot take addresses from a ${reason} read`, async () => {
-    const s = scene();
-    try {
-      const { file, live } = liveEditor(s);
-      const inputs = Array.from("ABC", () => user(crypto.randomUUID(), "A", "next"));
-      expect(queue(s, live, inputs)).toEqual(["transferring", "transferring", "transferring"]);
-      if (reason === "replay") {
-        writeFileSync(file, row("old", 2));
-        live(["A", "A", "A"]);
-      }
-      writeFileSync(file, content);
-      live([]);
-      live([]);
-      expect(s.frames.filter((f) => f.state === "started")).toEqual([]);
-      expect(s.db.query("select operation from exchange where operation='inputReceipt'").values()).toEqual(
-        [],
-      );
-    } finally {
-      await s.close();
-    }
-  });
-}

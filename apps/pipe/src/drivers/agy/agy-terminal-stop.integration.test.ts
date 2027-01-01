@@ -243,7 +243,7 @@ test("Stop before AGY began an input ends that turn, and a later message is type
   }
 });
 
-test("a Stop that AGY's key did not stop is answered uncertain by its idle editor, and hooks never answer it", async () => {
+test("a Stop that came too late is told by AGY's idle editor that it stopped nothing, and hooks never answer it", async () => {
   const s = scene();
   try {
     const { file, live } = liveEditor(s);
@@ -253,7 +253,8 @@ test("a Stop that AGY's key did not stop is answered uncertain by its idle edito
     live([]);
     const from = s.frames.length;
     expect(await s.control(press("late"))).toBe("transferring");
-    // AGY starts its next invocation and ends it. Neither hook is its word on a key typed at its terminal.
+    // AGY finished on its own. Neither of its hooks is its word on a key typed at its terminal.
+    writeFileSync(file, row("first", 0) + said("done", 1));
     const ending = { hookEventName: "Stop", fullyIdle: true, terminationReason: "NO_TOOL_CALL" };
     for (const payload of [{ hookEventName: "PreInvocation" }, ending]) {
       receiveHook(s.wall, {
@@ -263,13 +264,12 @@ test("a Stop that AGY's key did not stop is answered uncertain by its idle edito
       });
     }
     expect(told(s, from).filter((f) => f.type === "control_response")).toEqual([]);
-    // AGY finished on its own, and its idle editor shows no notice.
-    writeFileSync(file, row("first", 0) + said("done", 1));
+    // Its idle editor shows no notice.
     s.show(panel);
     s.show(panel);
     const after = told(s, from);
     expect(after.filter((f) => f.type === "control_response")).toMatchObject([
-      { response: { subtype: "error", [wireNames.requestId]: "late" } },
+      { response: { subtype: "success", [wireNames.requestId]: "late", response: { interrupted: false } } },
     ]);
     expect(after.filter((f) => f.type === "result")).toMatchObject([
       { [wireNames.userMessageUuid]: first.id, [wireNames.isError]: false, result: "done" },

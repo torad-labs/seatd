@@ -99,17 +99,20 @@ async function stopped(flow: Flow): Promise<void> {
   let held: string[] = [];
   let answered = "";
   const began = desk.frames.length;
-  await flow.step("takes one queued message back and leaves the others", async () => {
+  await flow.step("says that AGY keeps a queued message asked back alone", async () => {
     answered = await writing(desk, "a lighthouse keeper");
-    held = [await queue(desk, "Say only ALPHA."), await queue(desk, "Say only BRAVO.")];
-    const taken = await queue(desk, "Say only CHARLIE.");
+    held = [
+      await queue(desk, "Say only ALPHA."),
+      await queue(desk, "Say only BRAVO."),
+      await queue(desk, "Say only CHARLIE."),
+    ];
     const answer = await desk.request(
       wireObject([
         ["subtype", "cancel_async_message"],
-        ["message_uuid", taken],
+        ["message_uuid", held.at(-1)],
       ]),
     );
-    needs(answer.cancelled === true, `it answered ${JSON.stringify(answer)}`);
+    needs(answer.cancelled === false, `it answered ${JSON.stringify(answer)}`);
     return JSON.stringify(answer);
   });
   await flow.step("Stop puts the queued messages back in the box, together", async () => {
@@ -124,7 +127,7 @@ async function stopped(flow: Flow): Promise<void> {
     await Bun.sleep(HELD_MS);
     const texts = filled(desk, from);
     needs(
-      texts.length === 1 && texts[0]?.trim() === "Say only ALPHA.\nSay only BRAVO.",
+      texts.length === 1 && texts[0]?.trim() === "Say only ALPHA.\nSay only BRAVO.\nSay only CHARLIE.",
       `the box was given ${JSON.stringify(texts)}`,
     );
     return JSON.stringify(texts);
@@ -175,6 +178,25 @@ async function queued(flow: Flow, other: string): Promise<void> {
   });
 }
 
+async function repeated(flow: Flow): Promise<void> {
+  const { desk } = flow;
+  await flow.step("starts both of two queued messages with the same words", async () => {
+    await writing(desk, "a bell founder");
+    const two = [await queue(desk, "Say only ECHO."), await queue(desk, "Say only ECHO.")];
+    await Promise.all(two.map(async (uuid) => await desk.state(uuid, ["started"], START_MS * 2)));
+    const result = stringField(await desk.end(two.at(-1) ?? ""), "result") ?? "";
+    needs(result.includes("ECHO"), `answered: ${result}`);
+    return result.trim();
+  });
+  await flow.step("goes on in the same window once the chat is cleared", async () => {
+    await desk.reply("Remember the word MAGPIE. Say only OK.");
+    await desk.reply("/clear");
+    const said = await desk.reply("Say the word I asked you to remember, or only NONE if there is none.");
+    needs(said.includes("NONE"), `answered: ${said}`);
+    return said;
+  });
+}
+
 async function messagesFlow(run: Run): Promise<void> {
   const flow = new Flow("messages", run);
   const desk = flow.start();
@@ -186,6 +208,7 @@ async function messagesFlow(run: Run): Promise<void> {
   await plain(flow);
   await stopped(flow);
   await queued(flow, run.other);
+  await repeated(flow);
   await desk.close();
 }
 

@@ -18,7 +18,6 @@ type Notification = Extract<
       | "toolRpc"
       | "ask"
       | "withdrawn"
-      | "opportunity"
       | "stopHook"
       | "unavailable"
       | "lost";
@@ -70,7 +69,6 @@ function remaining(projection: DesktopOutput, event: Notification): void {
       projection.ask(event);
       return;
     case "withdrawn":
-    case "opportunity":
     case "stopHook":
       projection.hook(event);
       return;

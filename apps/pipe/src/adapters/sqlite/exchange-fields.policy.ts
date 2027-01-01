@@ -23,12 +23,10 @@ function summary(exchange: Command | Observation, alias: (id: string) => string)
         priority: exchange.priority,
         ...(typeof exchange.before === "string" && { before: alias(exchange.before) }),
       };
-    case "unresolvedInput":
-      return { source: "seatd", cause: "missing_evidence" };
     case "inputReceipt":
       return { step: exchange.step, source: "native_transcript", members: exchange.members.map(alias) };
     case "withdrawal":
-      return { source: "seatd", target: alias(exchange.target), disposition: exchange.disposition };
+      return { source: "seatd", target: alias(exchange.target) };
     default:
       return registrationSummary(exchange, alias);
   }
@@ -126,6 +124,7 @@ function editorSummary(exchange: Command | Observation, alias: (id: string) => s
       return { step: exchange.step };
     case "surface":
       return { act: exchange.act };
+    case "mode":
     case "selectMode":
       return { mode: alias(exchange.mode) };
     case "addFolder":
@@ -177,6 +176,8 @@ function detail(exchange: Command | Observation, alias: (id: string) => string):
         verdict: exchange.verdict,
         ...(exchange.call !== undefined && { call: alias(exchange.call) }),
         ...(exchange.updatedPermissions && { permissionEdits: exchange.updatedPermissions.length }),
+        ...(exchange.message !== undefined && { messageLength: exchange.message.length }),
+        ...(exchange.isInterrupt === true && { interrupts: true }),
       };
     default:
       return resultSummary(exchange, alias);
@@ -193,12 +194,11 @@ function resultSummary(exchange: Command | Observation, alias: (id: string) => s
         hasModel: exchange.model !== undefined,
       };
     case "stopHook":
-      return { termination: exchange.termination ?? "absent", idle: exchange.isIdle, step: exchange.step };
+      return { termination: exchange.termination, idle: exchange.isIdle };
     case "terminal":
       return {
         source: "execution_endpoint",
-        ...((exchange.result.source === "stop_and_planner" ||
-          exchange.result.source === "terminal_and_planner") && {
+        ...(exchange.result.source === "stop_and_planner" && {
           evidence: exchange.result.source,
           step: exchange.result.step,
         }),

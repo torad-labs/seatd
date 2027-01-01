@@ -1,5 +1,4 @@
 import type { AnsweredQuestionSummary } from "../../acp/acp-elicitation.types.ts";
-import type { JsonRecord } from "../../acp/acp-json.types.ts";
 import type {
   CallbackIssue,
   Command,
@@ -11,35 +10,31 @@ import type { DirectTasks } from "./agy-direct-tasks.service.ts";
 import type { AgyHookRun } from "./agy-pipe.types.ts";
 
 type Answer = Extract<Command, { kind: "decision" | "cancel" | "hostReply" }>;
+/** What AGY is told of a call: to judge it itself, or what Desktop's own reviews of it came to. */
+type CallVerdict = "allow" | "auto_approve" | "force_ask";
 interface ReplyAddress {
   readonly run: AgyHookRun;
   readonly hasReview: boolean;
   readonly next: number;
+  readonly verdict: CallVerdict;
   readonly call: string;
   readonly card: number;
   readonly summaries: readonly AnsweredQuestionSummary[];
 }
-// Only replies to an interrupt already written to the owner: to a hook of the root named, or, with no root, as
-// AGY's own key at its terminal.
+/** A Stop typed as AGY's own key. AGY's screen answers it. */
 interface StopReply {
-  readonly root: string;
-  readonly step: number | undefined;
   readonly omitted: readonly string[];
 }
 interface HookRoutes {
   readonly replies: Map<string, ReplyAddress>;
-  readonly children: Map<string, AgyHookRun>;
   checks: RegisteredReview[];
-  instructions: string;
   readonly awaiting: Map<string, (value: PromptReview) => void>;
   cwd: string | undefined;
   readonly observe: Observe;
-  opportunity: AgyHookRun | undefined;
   readonly stopReplies: Map<string, StopReply>;
   readonly tasks: DirectTasks;
   uuid(): string;
-  readonly unasked: ((run: AgyHookRun) => JsonRecord | undefined) | undefined;
-  incomplete(...callback: [id: string, run: AgyHookRun, reason: CallbackIssue]): void;
+  incomplete(...callback: [id: string, run: AgyHookRun, reason: CallbackIssue, said?: string]): void;
 }
 
-export type { Answer, HookRoutes, ReplyAddress, StopReply };
+export type { Answer, CallVerdict, HookRoutes, ReplyAddress, StopReply };

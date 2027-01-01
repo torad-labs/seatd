@@ -3,13 +3,14 @@ import { acceptedProfiles } from "../../pipe/pipe-accepted-profiles.policy.ts";
 import defaults from "./agy-terminal.json" with { type: "json" };
 
 type Fields = typeof defaults;
-type TerminalProfile = Pick<Fields, "keys" | "labels" | "launch" | "pressWaitMs" | "submitSpacingMs"> & {
+type TerminalProfile = Pick<Fields, "keys" | "labels" | "launch" | "submitSpacingMs"> & {
   readonly patterns: { [K in keyof Fields["patterns"]]: RegExp };
 };
 const ESCAPE_SUFFIX = /^\[?[a-zA-Z]$/u;
 const SLASH = /^\/[a-zA-Z0-9_-]+$/u;
 // A key press in the encoding that names the key by its number. One write can then hold the same key twice.
 const NUMBERED_KEY = /^\[\d{1,3}(?:;\d)?u$/u;
+const OPTION_NUMBER = /^\d$/u;
 const FIRST_PRINTABLE = 32;
 function safeKey(name: string, key: string): boolean {
   switch (name) {
@@ -23,6 +24,8 @@ function safeKey(name: string, key: string): boolean {
       return key === "\x04" || key === "\x04\x04";
     case "mode":
       return key.startsWith("\x1b") && NUMBERED_KEY.test(key.slice(1));
+    case "refuse":
+      return OPTION_NUMBER.test(key);
     default:
       if (key.startsWith("\x1b")) {
         return key.length === 1 || ESCAPE_SUFFIX.test(key.slice(1));
@@ -40,7 +43,6 @@ function compile(configuration: Fields): TerminalProfile {
   const p = configuration.patterns;
   return {
     submitSpacingMs: configuration.submitSpacingMs,
-    pressWaitMs: configuration.pressWaitMs,
     labels: configuration.labels,
     keys: configuration.keys,
     launch: configuration.launch,
@@ -51,7 +53,14 @@ function compile(configuration: Fields): TerminalProfile {
       taskRow: new RegExp(p.taskRow, "u"),
       border: new RegExp(p.border, "u"),
       modelFooter: new RegExp(p.modelFooter, "u"),
-      permissionRow: new RegExp(p.permissionRow, "mu"),
+      option: new RegExp(p.option, "u"),
+      consent: new RegExp(p.consent, "u"),
+      refusal: new RegExp(p.refusal, "u"),
+      hidden: new RegExp(p.hidden, "u"),
+      boxed: new RegExp(p.boxed, "u"),
+      boxTitle: new RegExp(p.boxTitle, "u"),
+      boxKeys: new RegExp(p.boxKeys, "u"),
+      page: new RegExp(p.page, "u"),
       hint: new RegExp(p.hint, "u"),
       panel: new RegExp(p.panel, "u"),
     },
@@ -92,8 +101,8 @@ function patch(configuration: Fields, fields: unknown, warn: (message: string) =
     throw new Error("Invalid terminal profile");
   }
   for (const [section, values] of Object.entries(fields)) {
-    if (section === "submitSpacingMs" || section === "pressWaitMs") {
-      configuration[section] = spacing(values);
+    if (section === "submitSpacingMs") {
+      configuration.submitSpacingMs = spacing(values);
     } else if (section === "keys" || section === "labels" || section === "launch" || section === "patterns") {
       patchSection(configuration[section], values, section === "keys", warn);
     } else {

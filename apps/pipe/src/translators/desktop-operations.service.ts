@@ -75,7 +75,7 @@ class DesktopProjection implements OperationTranslator {
       ),
     );
   }
-  hook(event: Extract<Observation, { kind: "withdrawn" | "opportunity" | "stopHook" }>): void {
+  hook(event: Extract<Observation, { kind: "withdrawn" | "stopHook" }>): void {
     const { id } = event;
     if (event.kind === "withdrawn") {
       this.write(
@@ -123,12 +123,6 @@ class DesktopProjection implements OperationTranslator {
           [wireNames.seatdReason]: event.reason,
         });
         return;
-      case "unresolvedInput":
-        this.system("notification", {
-          message: "seatd could not confirm pickup of an outstanding input. Delivery remains uncertain.",
-          [wireNames.commandUuid]: id,
-        });
-        return;
       case "nativeIdentity":
         // From here on the chat goes by AGY's own name for it, which is what Desktop opens it by again.
         this.context = { ...this.context, sessionId: event.conversation };
@@ -142,6 +136,9 @@ class DesktopProjection implements OperationTranslator {
         return;
       case "pickup":
         this.started(id);
+        return;
+      case "mode":
+        this.system("status", { status: null, permissionMode: event.mode });
         return;
       case "handedBack":
       case "draft":
@@ -185,7 +182,7 @@ class DesktopProjection implements OperationTranslator {
           | "taskStarted"
           | "taskEnded"
           | "callbackIssue"
-          | "unresolvedInput"
+          | "mode"
           | "nativeIdentity"
           | "ownerRead"
           | "pickup"

@@ -5,13 +5,10 @@ import { fixture } from "../../adapters/host-files/_native-fixture.ts";
 import { wireNames } from "../../stream/operation-keys.policy.ts";
 import { user } from "../../translators/_desktop-cases.ts";
 import { desktopKeys } from "../../translators/desktop-keys.policy.ts";
-import { encodeDesktop } from "../../translators/desktop-wire.policy.ts";
 import {
-  handOver,
   liveEditor,
   type OwnershipScene,
   panel,
-  paste,
   queue,
   row,
   said,
@@ -34,14 +31,13 @@ function held(s: OwnershipScene): ReturnType<typeof liveEditor> & { ids: [string
 const results = (s: OwnershipScene): JsonRecord[] => s.frames.filter((f) => f.type === "result");
 const started = (s: OwnershipScene): unknown[] =>
   s.frames.filter((f) => f.state === "started").map((f) => f.command_uuid);
-function ended(s: OwnershipScene, step: number | undefined, terminationReason = "NO_TOOL_CALL"): void {
+function ended(s: OwnershipScene, terminationReason = "NO_TOOL_CALL"): void {
   receiveHook(s.wall, {
     payload: {
       conversationId: "owned",
       hookEventName: "Stop",
       fullyIdle: true,
       terminationReason,
-      ...(step !== undefined && { stepIdx: step }),
     },
     gone: new Promise<void>(() => undefined),
     answer: (): void => undefined,
@@ -84,7 +80,9 @@ test("AGY's send-now key cuts off its answer: Desktop hears that once, then one 
     );
     writeFileSync(file, row("first", 0) + row("B\nC", 1) + said("both done", 2));
     s.show(panel);
-    s.show(panel);
+    expect(results(s)).toHaveLength(1);
+    ended(s);
+    ended(s);
     expect(results(s)).toHaveLength(2);
     expect(results(s)[1]).toMatchObject({
       [wireNames.userMessageUuid]: third,
@@ -104,14 +102,14 @@ test("an answer AGY finished is not called cut off, and the two messages it then
     const done = row("first", 0) + said("one", 1);
     writeFileSync(file, done);
     live(["B", "C"]);
-    ended(s, 1);
+    ended(s);
     expect(results(s)).toMatchObject([{ [wireNames.userMessageUuid]: first, result: "one" }]);
     writeFileSync(file, done + row("B\nC", 2));
     live([]);
     expect(results(s)).toHaveLength(1);
     writeFileSync(file, done + row("B\nC", 2) + said("two", LAST_STEP));
-    ended(s, LAST_STEP);
-    ended(s, LAST_STEP);
+    ended(s);
+    ended(s);
     expect(results(s)).toHaveLength(2);
     expect(results(s)[1]).toMatchObject({ [wireNames.userMessageUuid]: third, result: "two" });
   } finally {
@@ -136,7 +134,7 @@ test("an answer AGY finished before it took what was sent now ends whole, with n
     ]);
     expect(started(s)).toEqual([first, second, third]);
     writeFileSync(file, done + row("B\nC", 2) + said("two", LAST_STEP));
-    ended(s, LAST_STEP);
+    ended(s);
     expect(results(s)).toHaveLength(2);
     expect(results(s)[1]).toMatchObject({ [wireNames.userMessageUuid]: third, result: "two" });
   } finally {
@@ -156,8 +154,8 @@ test("AGY's own command for a shorter history ends well, and any other answer en
       queue(s, live, [message]);
       writeFileSync(file, row(text, 0));
       live([]);
-      ended(s, 1, "TERMINAL_CUSTOM_HOOK");
-      ended(s, 1, "TERMINAL_CUSTOM_HOOK");
+      ended(s, "TERMINAL_CUSTOM_HOOK");
+      ended(s, "TERMINAL_CUSTOM_HOOK");
       expect(results(s)).toHaveLength(1);
       expect(results(s)[0]).toMatchObject({
         [wireNames.userMessageUuid]: message.id,
@@ -181,8 +179,8 @@ test("an answer AGY gives while it plans ends with its Stop, whatever AGY wrote 
     writeFileSync(file, input + said("planned", 1));
     live([]);
     expect(started(s)).toEqual([message.id]);
-    ended(s, undefined);
-    ended(s, undefined);
+    ended(s);
+    ended(s);
     expect(results(s)).toHaveLength(1);
     expect(results(s)[0]).toMatchObject({ [wireNames.userMessageUuid]: message.id, result: "planned" });
   } finally {
@@ -190,101 +188,83 @@ test("an answer AGY gives while it plans ends with its Stop, whatever AGY wrote 
   }
 });
 
-test.each(["while AGY's queue is out of its editor", "after the rest was typed back"])(
-  "a Stop pressed as one message is taken out of AGY's queue, %s, follows once AGY has the rest again",
-  async (when) => {
-    const s = scene();
-    const press = (): unknown =>
-      s.control({ type: "control_request", name: "interrupt", id: "stop", payload: {} });
-    try {
-      const { file, live, ids } = held(s);
-      writeFileSync(file, row("first", 0));
-      live(["B", "C"]);
-      const payload = { [desktopKeys.messageUuid]: ids[1] };
-      await s.control({ type: "control_request", name: "cancel_async_message", id: "cancel", payload });
-      const isEarly = when.startsWith("while");
-      const early = isEarly && press();
-      expect(handOver(s, "B\nC")).toEqual([{ draft: "C" }]);
-      live([], "C");
-      const stop = early || press();
-      // AGY's cancel key would be lost on the draft it is still being given back.
-      expect(s.writes.at(-1)).toBe("\r");
-      expect(s.frames.filter((f) => JSON.stringify(f).includes('"stop"'))).toEqual([]);
-      live(["C"]);
-      expect(await stop).toBe("transferring");
-      expect(s.writes.at(-1)).toBe("\x1b");
-    } finally {
-      await s.close();
-    }
-  },
-);
-
-test("cancel of a message AGY read before its queue came back is answered not cancelled, and the message runs", async () => {
+test("a message asked back that AGY has is answered as kept at once, no key is typed, and AGY reads it", async () => {
   const s = scene();
-  try {
-    const { file, live } = liveEditor(s);
-    const message = user(crypto.randomUUID(), "A", "next");
-    expect(queue(s, live, [message])).toEqual(["transferring"]);
-    const cancel = {
+  const cancel = async (id: string, target: string): Promise<unknown> =>
+    await s.control({
       type: "control_request",
       name: "cancel_async_message",
-      id: "cancel",
-      payload: { [desktopKeys.messageUuid]: message.id },
-    } as const;
-    expect(await s.control(cancel)).toBe("transferring");
-    expect(s.writes).toEqual([`${paste("A")}\r`, "\x1b[A\x07"]);
-    writeFileSync(file, row("A", 2));
-    expect(handOver(s, "")).toEqual([{ draft: "" }]);
-    const answers = (): unknown[] => s.frames.filter((f) => f.type === "control_response");
-    expect(answers()).toMatchObject([
-      { response: { [wireNames.requestId]: "cancel", response: { cancelled: false } } },
-    ]);
+      id,
+      payload: { [desktopKeys.messageUuid]: target },
+    });
+  const answers = (): unknown[] => s.frames.filter((f) => f.type === "control_response");
+  try {
+    const { file, live, ids } = held(s);
+    const [first, second, third] = ids;
+    writeFileSync(file, row("first", 0));
+    live(["B", "C"]);
+    const typed = [...s.writes];
+    expect(await cancel("cancel", second)).toBe("local");
+    // While something covers AGY's editor the answer is the same, and waits for nothing.
+    s.show("overlay");
+    expect(await cancel("again", second)).toBe("local");
+    expect(answers()).toMatchObject(
+      ["cancel", "again"].map((id) => ({
+        response: { [wireNames.requestId]: id, response: { cancelled: false } },
+      })),
+    );
+    expect(s.writes).toEqual(typed);
+    writeFileSync(file, row("first", 0) + row("B\nC", 1));
     live([]);
-    // Asked again once AGY has read it, the same answer comes at once, with no key typed.
-    expect(await s.control({ ...cancel, id: "again" })).toBe("local");
-    expect(answers()).toHaveLength(2);
-    expect(s.writes).toHaveLength(2);
-    expect(s.frames.filter((f) => f.state === "started").map((f) => f.command_uuid)).toEqual([message.id]);
+    expect(started(s)).toEqual([first, second, third]);
   } finally {
     await s.close();
   }
 });
 
-test("one of three queued messages is taken back, AGY queues the other two again, and a later message is typed after", async () => {
+test("messages AGY takes up between two steps of an answer are started, and the answer stays the first message's", async () => {
+  for (const body of ["B", "B\nC"]) {
+    const s = scene();
+    try {
+      const { file, live, ids } = held(s);
+      const calls = [{ name: "run_command", args: {} }];
+      const planner = JSON.stringify({ ...JSON.parse(said("", 1)), [wireNames.toolCalls]: calls });
+      const rows = `${row("first", 0)}${planner}\n${row(body, 2)}`;
+      writeFileSync(file, rows);
+      live([]);
+      expect(started(s)).toEqual(ids.slice(0, 1 + body.split("\n").length));
+      expect(results(s)).toEqual([]);
+      writeFileSync(file, rows + said("done", LAST_STEP));
+      ended(s);
+      ended(s);
+      expect(results(s)).toMatchObject([{ [wireNames.userMessageUuid]: ids[0], result: "done" }]);
+      expect(results(s)).toHaveLength(1);
+    } finally {
+      await s.close();
+    }
+  }
+});
+
+test("equal messages are read in the order they were typed, and an input of nobody's takes none of them", async () => {
   const s = scene();
   try {
     const { file, live } = liveEditor(s);
-    const first = user(crypto.randomUUID(), "first");
-    const queued = ["B", "C", "D"].map((text) => user(crypto.randomUUID(), text, "next"));
-    queue(s, live, [first, ...queued]);
-    writeFileSync(file, row("first", 0));
-    live(["B", "C", "D"]);
-    const target = queued[1]?.id ?? "";
-    const from = s.frames.length;
-    const payload = { [desktopKeys.messageUuid]: target };
-    await s.control({ type: "control_request", name: "cancel_async_message", id: "cancel", payload });
-    const late = s.bound.read(encodeDesktop(user(crypto.randomUUID(), "E", "next")));
-    expect(handOver(s, "B\nC\nD")).toEqual([{ draft: "B\nD" }]);
-    // Asked a second time, AGY is left with the same text and nobody is told twice.
-    expect(handOver(s, "B\nD")).toEqual([{ draft: "B\nD" }]);
-    expect(s.frames.slice(from)).toMatchObject([
-      { response: { [wireNames.requestId]: "cancel", response: { cancelled: true } } },
-      { type: "command_lifecycle", [wireNames.commandUuid]: target, state: "cancelled" },
-    ]);
-    // No Enter before AGY shows the rest: it would be lost in the program AGY is still waiting for.
-    expect(s.writes.at(-1)).toBe("\x1b[A\x07");
-    live([], "B");
-    expect(s.writes.at(-1)).toBe("\r");
-    live(["B", "D"]);
-    expect(await late).toBe("transferring");
-    expect(s.writes.at(-1)).toBe(`${paste("E")}\r`);
-    writeFileSync(file, row("first", 0) + row("B\nD", 1));
+    const inputs = Array.from("ABC", () => user(crypto.randomUUID(), "A", "next"));
+    const [first, second, third] = inputs.map((one) => one.id);
+    queue(s, live, inputs);
+    let rows = row("different", 0);
+    for (const [index, expected] of [[], [first], [first, second], [first, second, third]].entries()) {
+      if (index > 0) {
+        rows += row("A", index);
+      }
+      writeFileSync(file, rows);
+      live([]);
+      live([]);
+      expect(started(s)).toEqual(expected);
+    }
+    writeFileSync(file, rows + row("A", LAST_STEP + 1));
     live([]);
-    expect(s.frames.filter((f) => f.state === "started").map((f) => f.command_uuid)).toEqual([
-      first.id,
-      queued[0]?.id,
-      queued[2]?.id,
-    ]);
+    expect(started(s)).toHaveLength(inputs.length);
   } finally {
     await s.close();
   }

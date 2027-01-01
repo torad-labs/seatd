@@ -401,11 +401,8 @@ Claude Desktop is a supported seatd client. The [versioned Desktop and AGY catal
 The [ownership check](../scripts/pipe-ownership.ts) enforces the [translator rules](../rules.md).
 A free editor can receive a command while an earlier transcript receipt is missing. The AGY
 transcript supplies the native input step for routing the result to the original Desktop UUID.
-An indexed Stop routes only to its matching exchange. A Stop without an index cannot select
-between outstanding addresses. An interrupt uses an open AGY hook or the live foreground
-cancel control. It never waits for a future invocation or answers a permission question.
-Child failures retain the original tool call ID. Ambiguous pastes stay unconfirmed and leave
-the editor available.
+AGY's Stop hook ends the answer AGY was giving, with whatever reason AGY names, and a hook for
+a command is answered at once. Child failures retain the original tool call ID.
 
 `bun run check:pipe-ownership` checks retained data shapes and traces dependencies of the
 writer through TypeScript symbols. It also replays [the failure cases](../apps/pipe/src/drivers/agy/agy-owner-boundary.integration.test.ts)
@@ -414,16 +411,25 @@ The first native root hook reports `native_conversation_id` to the caller in a s
 A caller can pass that ID to `--resume` and preserve its separate Desktop ID with `--session-id`.
 The journal records private aliases for IDs and callbacks. It separates requested model
 and effort from observed values. Only allowlisted catalog names and effort tokens may
-appear verbatim. A confirmed native selection records its source and outcome. A timeout
-remains uncertain even when the requested model appears later.
+appear verbatim. A confirmed native selection records its source and outcome.
 
-Desktop owns prompt review. A permission reply must still match the visible command
-and a unique native call in the current owner and planner step, including its arguments.
+Desktop owns prompt review, and its own reviews of a tool call are asked at AGY's hook. AGY
+decides everything else about leave. The hook is answered at once: with Desktop's word when a
+review gave one (`auto_approve`, `force_ask` or `deny`), otherwise with `allow`, which leaves the
+judgement to AGY's mode and rules. The launch's allowed and refused tools are given to AGY as
+rules of its own for the session (`launch.rules`). One AGY has no form for is named back to
+Desktop and never widened.
+
+When AGY asks on its screen, Desktop is asked the same, once, with the call AGY's transcript
+names for it. What Desktop answers is typed as AGY's own keys, if that question is still on the
+screen: Enter for a yes; for a no with words, the row of AGY's no, its key to add words, the words
+and Enter, in one write; for a plain no or one that stops the turn, AGY's cancel key. A yes to
+changed input is no yes to the call AGY asks about, and is typed as a no. A question that leaves
+the screen is taken back from Desktop. A subagent's question stands in a box over the free
+editor, so it holds no message back: a yes is AGY's key for it, and a no is given on the page AGY
+opens for that subagent. The only thing kept is the address of the question on the screen.
 The translator validates the optional MCP status flag before handing that typed choice
 to the driver. Server status still comes from the current process’s catalog.
-For repeated deferred inputs, multiple completed transcript rows in one read can
-establish their order when their full paste spans cover every pending address exactly.
-Incomplete or conflicting rows cannot supply that evidence.
 
 The [managed launcher](../apps/pipe/src/acp/acp-process.adapter.ts) selects a single native
 interactive AGY process on eligible Desktop launches, on Linux and on macOS. The existing
@@ -456,10 +462,14 @@ word for that folder. When AGY's saved settings do not already trust it, AGY is 
 for this one session through its session settings flag. Nothing is written to AGY's
 settings, and no question on AGY's screen is answered for the person.
 
+A mode is reached with AGY's mode key, pressed as often as its order of modes (`labels.cycle`)
+needs, in one write, so AGY never stands in a mode between. Desktop is told the mode AGY shows
+whenever that is not the one Desktop was last told.
+
 The [terminal profile](../apps/pipe/src/drivers/agy/agy-terminal.json) defines the
-editor, AGY's footer, permission prompts, AGY's model command, its send-now, cancel and
+editor, AGY's footer, its questions, AGY's model command, its send-now, cancel and
 clear keys, its notice that it stopped, and the
-launch words for session settings and trust (`launch.settings`, `launch.trust`). Its
+launch words for session settings, trust and rules (`launch.settings`, `launch.trust`, `launch.rules`). Its
 patterns accept AGY's own mode before the model in the footer, a blank status while a
 draft is typed, and the hint AGY shows in an empty editor (`patterns.hint`). The footer
 words are the installed AGY's: `labels.queued` is what it shows while it holds queued messages.
@@ -519,25 +529,24 @@ message or queues it, and sends what it queued when its answer ends.
   taken out with AGY's own editor key, typed only over text, and goes to Desktop's input
   as one text, in the order it was sent, after anything the person was typing there
   (`ui_prompt_fill`); each message in it is told by name as `cancelled`. An idle editor with no notice says the key
-  stopped nothing, and the Stop is answered as uncertain. Nothing is kept of a Stop past
-  its answer, and no message waits on one.
+  stopped nothing, and the Stop is answered `interrupted: false`. With nothing to stop no key is typed.
+  Nothing is kept of a Stop past its answer, and no message waits on one. A Stop of one subagent is
+  the answer to that subagent's next hook.
 
 Only AGY's transcript says a message was read. Each native input names the message IDs
-it covers, and a single native step can cover several. A native input that fits more
-than one outstanding message names none of them. A waiting notice by itself carries no
-message and supplies no pickup evidence.
+it covers, and a single native step can cover several. Of messages with the same words AGY
+reads the one typed first, so that one is named. A waiting notice by itself carries no
+message and supplies no pickup evidence. `/clear` and `/new` begin another conversation of
+AGY's in the same session, and the adapter reads that one from AGY's first hook in it.
 
 AGY answers an input once. When it sent several messages as one input, Desktop gets that
 one reply, addressed to the last of them. When the transcript shows AGY took an input
 with no reply to the one before it, as its send-now key makes it do, the earlier message
 is ended as interrupted: AGY runs no Stop for it, so the transcript is the only word.
 A task Stop accepts the bare SDK form and the manager’s optional boolean `by_person`.
-It needs a scoped task or child address and independent evidence of termination.
 
-Only a matching approval for the same inputs can authorize an operation. Native
-permission checks stay enabled. A missing route is reported separately from a
-decision by Desktop or AGY. After an ambiguous disconnect, never replay a command
-or infer completion from process exit.
+A missing route is reported separately from a decision by Desktop or AGY. After an
+ambiguous disconnect, never replay a command or infer completion from process exit.
 
 ### AGY terminal repaint
 

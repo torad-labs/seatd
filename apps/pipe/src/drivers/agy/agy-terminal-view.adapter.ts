@@ -1,9 +1,11 @@
 import { editor } from "./agy-editor.policy.ts";
+import { modeShown } from "./agy-modes.policy.ts";
 import { idle } from "./agy-picker.policy.ts";
 import { answerLocal } from "./agy-terminal-local.adapter.ts";
 import type { TerminalOwner } from "./agy-terminal-owner.types.ts";
 import { paintTerminal } from "./agy-terminal-paint.adapter.ts";
 import type { TerminalProfile } from "./agy-terminal-profile.policy.ts";
+import { relayQuestion } from "./agy-terminal-question.adapter.ts";
 import { publishReady } from "./agy-terminal-ready.adapter.ts";
 import { stopNotice } from "./agy-terminal-stop.adapter.ts";
 import { readTranscript } from "./agy-terminal-transcript.adapter.ts";
@@ -20,10 +22,30 @@ function redrawTerminal(connection: TerminalOwner, bytes?: Uint8Array): void {
   if (!connection.term || screen.isSynchronizing) {
     return;
   }
-  projectFrame(connection, screen.frame());
+  projectFrame(connection, screen.frame(), true);
+}
+/** AGY wrote in its record, or is to be read again. What it drew last is as it was, and frees no writer. */
+function rereadTerminal(connection: TerminalOwner): void {
+  const { screen, term } = connection;
+  if (!connection.isStopped && term && screen !== undefined && !screen.isSynchronizing) {
+    projectFrame(connection, screen.frame(), false);
+  }
+}
+/** The mode AGY shows, when it is another than the one Desktop was last told. */
+function tellMode(connection: TerminalOwner): void {
+  const { keyboard } = connection;
+  const view = keyboard.view();
+  if (view === undefined || keyboard.busy()) {
+    return;
+  }
+  const mode = modeShown(keyboard.ui, view);
+  if (mode !== connection.mode) {
+    connection.mode = mode;
+    connection.observe({ kind: "mode", id: connection.routes.uuid(), mode });
+  }
 }
 
-function projectFrame(connection: TerminalOwner, frame: string): void {
+function projectFrame(connection: TerminalOwner, frame: string, isDrawn: boolean): void {
   try {
     if (
       connection.opening !== undefined &&
@@ -33,12 +55,16 @@ function projectFrame(connection: TerminalOwner, frame: string): void {
       return;
     }
     // Before AGY names its conversation there is no transcript to read, and a Stop can still be answered.
-    stopNotice(connection, frame, readTranscript(connection, frame) ?? []);
+    stopNotice(connection, frame, readTranscript(connection) ?? []);
+    relayQuestion(connection, frame);
     if ((connection.keyboard.busy() || connection.keyboard.has()) && !editor(frame, connection.keyboard.ui)) {
       connection.log(`unrecognized editor layout ${layout(frame, connection.keyboard.ui)}`);
     }
     answerLocal(connection, frame);
-    connection.keyboard.redraw();
+    tellMode(connection);
+    if (isDrawn) {
+      connection.keyboard.redraw();
+    }
     if (connection.isClosing) {
       connection.sendEof();
     }
@@ -103,4 +129,4 @@ function initialize(connection: TerminalOwner, frame: string, id: string): boole
   return true;
 }
 
-export { redrawTerminal };
+export { redrawTerminal, rereadTerminal };

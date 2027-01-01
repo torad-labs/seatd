@@ -100,9 +100,9 @@ class Chat {
     return recordField(frame, "response") ?? {};
   }
 
-  /** Opens the chat as Desktop does, its window attached. */
-  async open(): Promise<void> {
-    await this.request({ subtype: "initialize" });
+  /** Opens the chat as Desktop does, its window attached, and answers what the pipe says of the chat. */
+  async open(): Promise<JsonRecord> {
+    const opened = await this.request({ subtype: "initialize" });
     await this.request(
       wireObject([
         ["subtype", "ui_attach"],
@@ -111,6 +111,7 @@ class Chat {
         ["answers", ["ui_prompt_fill"]],
       ]),
     );
+    return recordField(opened, "response") ?? {};
   }
 
   /** Types a message, and answers its name. */

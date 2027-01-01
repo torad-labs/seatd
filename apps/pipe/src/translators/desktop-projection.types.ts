@@ -13,7 +13,7 @@ interface DesktopOutput {
   lifecycle(id: string, state: "started" | "cancelled"): void;
   system(subtype: string, details: JsonRecord): void;
   ask(event: Extract<Observation, { kind: "ask" }>): void;
-  hook(event: Extract<Observation, { kind: "withdrawn" | "opportunity" | "stopHook" }>): void;
+  hook(event: Extract<Observation, { kind: "withdrawn" | "stopHook" }>): void;
   disconnect(id: string): void;
 }
 

@@ -1,4 +1,4 @@
-import { arrayField, isJsonRecord, stringField } from "../../acp/acp-json.policy.ts";
+import { arrayField, stringField } from "../../acp/acp-json.policy.ts";
 import type { JsonRecord } from "../../acp/acp-json.types.ts";
 import type { AgyHookRun } from "./agy-pipe.types.ts";
 
@@ -9,33 +9,16 @@ function opensAnswer(row: JsonRecord): boolean {
   return row.type === "USER_INPUT" || row.type === "SYSTEM_MESSAGE";
 }
 
-// Only the actual owner Stop observation can pair with a hooked planner.
-// It may precede the transcript. PreInvocation supplies no completion evidence.
-// The chat's own Stop ends its answer, also while a command or an agent it left running goes on.
-type Stop = Pick<AgyHookRun, "step" | "termination">;
-function terminalHook(
-  run: AgyHookRun,
-): run is AgyHookRun & { readonly termination: "natural" | "failed" | "cancelled" | "custom_hook" } {
+type Termination = NonNullable<AgyHookRun["termination"]>;
+/** Whether AGY's Stop is the end of what it stops: the chat's own answer, also while work it left running goes on. */
+function terminalHook(run: AgyHookRun): boolean {
   return (
     run.event === "Stop" &&
     (run.isIdle || run.root === run.conversation) &&
     run.termination !== undefined &&
-    run.termination !== "other" &&
-    run.termination !== "absent"
+    run.termination !== "continuing"
   );
 }
-function stopEvidence(run: AgyHookRun, owner: string | undefined): Stop | undefined {
-  if (run.root === owner && run.conversation === owner && terminalHook(run)) {
-    return { step: run.step, termination: run.termination };
-  }
-  return undefined;
-}
-// A failed invocation can end without a planner row. Require its exact
-// index or the step immediately after the input. A gap could hide a new input.
-function addressesFailure(rows: readonly JsonRecord[], input: number, end: number | undefined): boolean {
-  return end === undefined || end === input + 1 || rows.some((r) => r.step_index === end);
-}
-
 const USER_REQUEST = /^<USER_REQUEST>\n(?<message>[\s\S]*?)\n<\/USER_REQUEST>(?:\n|$)/u;
 /** What the person sent, without what AGY wrote around it. */
 function explicitInput(row: JsonRecord): string | undefined {
@@ -49,21 +32,14 @@ function isShortened(rows: readonly JsonRecord[], step: number, command: string)
   const input = rows.find((row) => row.step_index === step);
   return input !== undefined && explicitInput(input)?.split(" ")[0] === command;
 }
-/** What a Stop ends the answer to: the newest AGY has read. AGY waits for its Stop hook before it reads another. */
-function replyStep(rows: readonly JsonRecord[], stop: Stop | undefined): number | undefined {
-  const step = rows.findLast(opensAnswer)?.step_index;
-  if (typeof step === "number" && (stop?.step === undefined || step < stop.step)) {
-    return step;
-  }
-}
+/** What AGY said last in answer to the input at `step`: nothing while it still calls tools, or wrote no words. */
 function plannerEnd(
   rows: readonly JsonRecord[],
   step: number,
-  stop: Stop | undefined,
-  isTerminalIdle: boolean,
-): { response: string; model: JsonRecord[string]; step: number; source: string } | undefined {
+): { response: string; model: JsonRecord[string]; step: number } | undefined {
   // Never walk backwards past a new user record, tool call or partial planner.
   const last = rows.findLast((row) => row.type === "USER_INPUT" || row.type === "PLANNER_RESPONSE");
+  const response = stringField(last, "content")?.trim() ?? "";
   if (
     last?.type !== "PLANNER_RESPONSE" ||
     last.source !== "MODEL" ||
@@ -71,46 +47,11 @@ function plannerEnd(
     typeof last.step_index !== "number" ||
     last.step_index <= step ||
     arrayField(last, "tool_calls").length > 0 ||
-    (last.tool_calls !== undefined &&
-      last.tool_calls !== null &&
-      !(Array.isArray(last.tool_calls) && last.tool_calls.every(isJsonRecord)))
+    response === ""
   ) {
-    return;
+    return undefined;
   }
-  const response = stringField(last, "content")?.trim();
-  if (!response) {
-    return;
-  }
-  if (stop) {
-    if (stop.termination !== "natural" || (stop.step !== undefined && stop.step !== last.step_index)) {
-      return;
-    }
-  } else if (!isTerminalIdle) {
-    return;
-  }
-  let selectedSource: "stop_and_planner" | "terminal_and_planner";
-  if (stop) {
-    selectedSource = "stop_and_planner";
-  } else {
-    selectedSource = "terminal_and_planner";
-  }
-  return {
-    response,
-    model: last.model,
-    step: last.step_index,
-    source: selectedSource,
-  };
+  return { response, model: last.model, step: last.step_index };
 }
 
-export {
-  addressesFailure,
-  explicitInput,
-  isShortened,
-  opensAnswer,
-  plannerEnd,
-  replyStep,
-  type Stop,
-  stopEvidence,
-  terminalHook,
-  UNASKED,
-};
+export { explicitInput, isShortened, opensAnswer, plannerEnd, type Termination, terminalHook, UNASKED };

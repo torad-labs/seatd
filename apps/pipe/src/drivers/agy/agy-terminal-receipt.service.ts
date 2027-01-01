@@ -20,46 +20,20 @@ function span(io: TerminalKeyboard, text: string, keys: string[], start: number)
   return undefined;
 }
 
-// A single owner read can disambiguate repeated bodies only when every
-// pending deferred paste is covered, in order, with no residual span.
-function completeCover(io: TerminalKeyboard, inputs: readonly string[]): boolean {
-  if (
-    inputs.length < 2 ||
-    Array.from(io.inputIds.values()).some((ref) => ref.kind !== "defer" || ref.isDirected)
-  ) {
-    return false;
-  }
+/** AGY reads the messages it holds in the order they were typed, so an input of its is the first of them that it fits. */
+function addresses(io: TerminalKeyboard, text: string): string[] {
   const keys = Array.from(io.inputIds.keys());
-  let start = 0;
-  for (const text of inputs) {
-    const part = span(io, text, keys, start);
-    if (!part) {
-      return false;
+  for (const index of keys.keys()) {
+    const found = span(io, text, keys, index);
+    if (found !== undefined) {
+      return found;
     }
-    start += part.length;
-  }
-  return start === keys.length;
-}
-function addresses(io: TerminalKeyboard, text: string, hasCover: boolean): string[] {
-  const keys = Array.from(io.inputIds.keys());
-  if (hasCover) {
-    return span(io, text, keys, 0) ?? [];
-  }
-  const candidates = keys.map((_, index) => span(io, text, keys, index)).filter((ids) => ids !== undefined);
-  const [only] = candidates;
-  if (!only || candidates.length === 1) {
-    return only ?? [];
-  }
-  // One native input that fits more than one outstanding message names none of them.
-  const uncertain = new Set(candidates.flat());
-  for (const id of uncertain) {
-    io.observe({ kind: "unresolvedInput", id });
   }
   return [];
 }
 /** One native input may name more than one Desktop UUID. */
-function receipt(io: TerminalKeyboard, text: string, step: number, hasCover = false): string[] {
-  const group = addresses(io, text, hasCover);
+function receipt(io: TerminalKeyboard, text: string, step: number): string[] {
+  const group = addresses(io, text);
   if (group.length === 0) {
     return group;
   }
@@ -105,4 +79,4 @@ function recalledTexts(io: TerminalKeyboard, text: string): Map<string, string> 
   return texts;
 }
 
-export { completeCover, recalledTexts, receipt, taken };
+export { recalledTexts, receipt, taken };

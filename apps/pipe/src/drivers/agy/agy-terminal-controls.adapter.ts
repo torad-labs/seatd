@@ -1,19 +1,14 @@
-import { canonicalJsonOf } from "../../acp/acp-json.policy.ts";
 import { catalogRows } from "../../adapters/host-files/agy-terminal-catalog.adapter.ts";
 import type { Command, Dispatch } from "../../stream/operation.types.ts";
 import { wireNames } from "../../stream/operation-keys.policy.ts";
 import { required } from "../../stream/operation-value.policy.ts";
 import { directHookListing } from "./agy-direct-actions.adapter.ts";
-import { cancelledBy, permissionEdits } from "./agy-direct-approval.policy.ts";
 import { observedReport } from "./agy-direct-report.service.ts";
 import { editor } from "./agy-editor.policy.ts";
 import { pickerEditor, pickFor } from "./agy-picker.policy.ts";
-import { fingerprint } from "./agy-prompt.policy.ts";
 import type { TerminalOwner } from "./agy-terminal-owner.types.ts";
+import { answerQuestion } from "./agy-terminal-question.adapter.ts";
 
-import { currentPermission } from "./agy-terminal-permission.adapter.ts";
-
-const CLOSE_BUDGET = 15_000;
 function inspectTerminal(connection: TerminalOwner, command: Command, frame: string): Dispatch | undefined {
   const { id } = command;
   if (command.kind === "status") {
@@ -99,52 +94,16 @@ function settings(
   return "local";
 }
 
-function wrongCall(command: Extract<Command, { kind: "decision" | "cancel" }>): boolean {
-  return command.kind === "decision" && (command.call ?? "") !== "" && command.call !== command.id;
-}
 function answerTerminal(
   connection: TerminalOwner,
   command: Extract<Command, { kind: "decision" | "cancel" | "hostReply" }>,
   frame: string,
 ): Dispatch {
-  const { id } = command;
   const answer = connection.tools.answer(command) ?? connection.routes.answer(command);
-  if (answer === "answered" || command.kind === "hostReply") {
+  if (answer === "answered") {
     return answer;
   }
-  const choice = connection.permission;
-  if (!choice?.reply || choice.reply.id !== id || wrongCall(command)) {
-    return "expired";
-  }
-  if (currentPermission(connection, frame) !== choice.lineHash) {
-    connection.permission = undefined;
-    return "expired";
-  }
-  permissionEdits(command, connection.observe);
-  if (
-    command.kind === "decision" &&
-    command.verdict === "answer" &&
-    (!command.answer || fingerprint(canonicalJsonOf(command.answer)) !== choice.reply.inputHash)
-  ) {
-    connection.observe({ kind: "callbackIssue", id, reason: "updatedInput" });
-    // Do not approve the original command when the person authorized an edit.
-    choice.reply = undefined;
-    connection.put(connection.keyboard.ui.keys.cancel);
-    return "scope_mismatch";
-  }
-  choice.reply = undefined;
-  if (command.kind === "cancel") {
-    connection.observe({ kind: "callbackIssue", id, reason: cancelledBy(command) });
-  }
-  if (
-    command.kind === "decision" &&
-    (command.verdict === "allow" || (command.verdict === "answer" && command.answer !== undefined))
-  ) {
-    connection.put(connection.keyboard.ui.keys.submit);
-  } else {
-    connection.put(connection.keyboard.ui.keys.cancel);
-  }
-  return "answered";
+  return answerQuestion(connection, command, frame);
 }
 
 /**
@@ -184,27 +143,13 @@ function requestModel(
   return "local";
 }
 
-function requestEnd(
-  connection: TerminalOwner,
-  command: Extract<Command, { kind: "close" }>,
-): "uncertain" | "requested" {
-  const { id } = command;
-  if (connection.endRequest || connection.isExiting) {
-    return "uncertain";
-  }
-  // Explicit session close targets the owner’s editor. A lost connection
-  // has no such authority over background work (see sendEof).
-  const timer = setTimeout(() => {
-    if (connection.endRequest?.id === id) {
-      connection.endRequest = undefined;
-      connection.isClosing = connection.isDisconnected;
-      connection.problem(id, "unavailable");
-    }
-  }, CLOSE_BUDGET);
-  connection.endRequest = { id, timer };
+/** Desktop ends the session. AGY takes its own key for it at its free editor, with what it runs in the background. */
+function requestEnd(connection: TerminalOwner, command: Extract<Command, { kind: "close" }>): "local" {
   connection.isClosing = true;
+  connection.observe({ kind: "ack", id: command.id, facts: { requested: true } });
+  connection.reread();
   connection.sendEof();
-  return "requested";
+  return "local";
 }
 
 export { answerTerminal, inspectTerminal, requestEnd, requestModel };

@@ -23,44 +23,25 @@ class DirectQueries {
     if (!identity) {
       return "unavailable";
     }
-    if (command.kind === "stopTask" && command.target !== identity.conversation) {
-      const result = routes.tasks.stopChild(command, routes.children);
-      if (result !== undefined) {
-        return result;
+    if (command.kind === "stopTask") {
+      const phase = routes.tasks.stopChild(command);
+      if (phase !== undefined) {
+        return phase;
       }
     }
     const deliver = (response: Parameters<Observe>[0]): void => {
-      if (this.identity === identity) {
-        if (command.kind === "stopTask") {
-          if (!addresses || routes.tasks.stopping.get(command.target) !== addresses) {
-            return;
-          }
-          routes.tasks.settleShell(
-            command.target,
-            response.kind === "ack" && response.facts.stopped === true,
-          );
-          for (const id of addresses) {
-            routes.observe({ ...response, id });
-          }
-          return;
-        }
-        routes.observe(response);
+      if (this.identity === undefined) {
+        return;
       }
+      if (command.kind === "stopTask" && response.kind === "ack" && response.facts.stopped === true) {
+        routes.tasks.stoppedCommand(command.target);
+      }
+      routes.observe(response);
     };
-    if (command.kind === "stopTask" && !routes.tasks.beginStop(command.target, command.id)) {
-      return "requested";
-    }
-    let addresses: Set<string> | undefined;
-    if (command.kind === "stopTask") {
-      addresses = routes.tasks.stopping.get(command.target);
-    } else {
-      addresses = undefined;
-    }
-    const pending = this.resolveQuery(command, identity);
     const failure = (): void => {
       deliver({ kind: "unavailable", id: command.id, reason: "io_error" });
     };
-    pending.then(deliver, failure);
+    this.resolveQuery(command, identity).then(deliver, failure);
     return "requested";
   }
   resolveQuery(

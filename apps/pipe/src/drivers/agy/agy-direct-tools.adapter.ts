@@ -1,15 +1,11 @@
 import type { AcpMcpServer, SdkMcpManifest } from "../../acp/acp.types.ts";
 import { type AgyRegistration, createAgyRegistration } from "../../acp/acp-agy-registration.adapter.ts";
-import { recordField, stringField } from "../../acp/acp-json.policy.ts";
-import type { JsonRecord } from "../../acp/acp-json.types.ts";
 import { agyMcpServersOf } from "../../acp/acp-mcp.policy.ts";
 import { agyCatalogNameOf } from "../../acp/acp-mcp-status.policy.ts";
-import type { CallApproval, SdkBridgeHandle } from "../../acp/acp-sdk-bridge.types.ts";
+import type { SdkBridgeHandle } from "../../acp/acp-sdk-bridge.types.ts";
 import type { Observe } from "../../stream/operation.types.ts";
-import { failureMessage } from "../../stream/operation-failure.policy.ts";
 import { wireNames } from "../../stream/operation-keys.policy.ts";
 import { required } from "../../stream/operation-value.policy.ts";
-import { cancelledBy, permissionEdits } from "./agy-direct-approval.policy.ts";
 import type { Answer, RelayRules, ToolScope } from "./agy-direct-relay.types.ts";
 import { openRelay } from "./agy-direct-rpc.adapter.ts";
 import { registration } from "./agy-direct-tool-config.policy.ts";
@@ -114,47 +110,6 @@ class DirectTools {
       });
     }
     return folder.dir;
-  }
-  async approve(
-    server: string,
-    message: JsonRecord,
-    signal: AbortSignal,
-    observe: Observe,
-  ): Promise<CallApproval> {
-    const params = recordField(message, "params");
-    const input = recordField(params, "arguments");
-    const name = stringField(params, "name");
-    if (!(name !== undefined && name !== "" && input && this.names.includes(server))) {
-      return "Unregistered tool or missing arguments";
-    }
-    const id = crypto.randomUUID();
-    const call = crypto.randomUUID();
-
-    const result = await this.request(id, signal, observe, {
-      send: () =>
-        observe({ kind: "ask", id, call, name: `mcp__${agyCatalogNameOf(server)}__${name}`, input }),
-      matches: (value: Answer) =>
-        value.kind === "decision" && (value.call === undefined || value.call === call),
-    });
-    if (!(result !== undefined) || signal.aborted || !this.folder) {
-      return failureMessage("review_disconnected");
-    }
-    if (result.kind === "cancel") {
-      return failureMessage(cancelledBy(result));
-    }
-    if (result.kind !== "decision") {
-      return failureMessage("review_invalid");
-    }
-    permissionEdits(result, observe);
-    if (result.verdict === "deny") {
-      return "Desktop denied this tool call.";
-    }
-    if (result.verdict === "answer" && !result.answer) {
-      return failureMessage("review_invalid");
-    }
-    // Unlike PreToolUse, this bridge can forward the host's replacement
-    // arguments. Only the arguments change, never the addressed server or tool.
-    return { approved: true, toolUseId: call, ...(result.answer && { input: result.answer }) };
   }
   async request(
     id: string,

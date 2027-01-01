@@ -1,7 +1,7 @@
 import type { AgyRoster } from "../../acp/acp.types.ts";
 import { desktopModelOf } from "../../acp/acp-args.policy.ts";
 import { required } from "../../stream/operation-value.policy.ts";
-import { editor, emptyPrompt } from "./agy-editor.policy.ts";
+import { dropWork, editor, emptyPrompt } from "./agy-editor.policy.ts";
 import { defaultTerminal } from "./agy-terminal-profile.policy.ts";
 
 const ALIAS_SUFFIX = /\[\d+[km]\]$/iu;
@@ -48,22 +48,13 @@ function idle(frame: string, ui = defaultTerminal): boolean {
     return false;
   }
   const panel = frame.trimEnd().split("\n");
-  const help = panel.pop() ?? "";
-
+  panel.pop();
   if (!ui.patterns.border.test(panel.pop() ?? "")) {
     return false;
   }
   // With active commands the TUI draws a task list *under* the editor.
   // Its entries are live output, never the draft or the selected model.
-  if (help.includes(ui.labels.task) && panel.at(-1)?.trim() !== ui.labels.prompt) {
-    const size = panel.length;
-    while (ui.patterns.taskRow.test(panel.at(-1) ?? "")) {
-      panel.pop();
-    }
-    if (panel.length === size || !ui.patterns.border.test(panel.pop() ?? "")) {
-      return false;
-    }
-  }
+  dropWork(panel, ui);
   return emptyPrompt(panel.at(-1), ui);
 }
 // This is a transport address, not a claim that the conversation ended.

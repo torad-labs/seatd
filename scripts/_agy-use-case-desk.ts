@@ -18,7 +18,8 @@ const WINDOW = "desktop-1";
 /** What one window of Desktop says it can do for the program it runs. */
 const WINDOW_ANSWERS = ["ui_copy", "ui_prompt_read", "ui_prompt_fill"];
 
-type Ask = (request: JsonRecord) => JsonRecord;
+/** What Desktop answers a request, or nothing while the person has not answered it. */
+type Ask = (request: JsonRecord) => JsonRecord | undefined;
 interface Message {
   readonly content: JsonValue;
   /** As Desktop marks one sent while an answer is being written. */
@@ -67,10 +68,18 @@ class Desk extends LiveSession {
       return;
     }
     this.asked.push(request);
+    const answer = this.onAsk(request);
+    if (answer !== undefined) {
+      this.answer(frame, answer);
+    }
+  }
+
+  /** Answers the request `frame` carries. */
+  answer(frame: JsonRecord, answer: JsonRecord): void {
     const response = wireObject([
       ["subtype", "success"],
       ["request_id", frame.request_id],
-      ["response", this.onAsk(request)],
+      ["response", answer],
     ]);
     this.send(
       wireObject([
