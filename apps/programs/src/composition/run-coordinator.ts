@@ -10,7 +10,11 @@ import type { SubprogramRuntime } from "../run/subprogram.types.ts";
 import { showEndpoint } from "./causal-inspection.ts";
 import { driveCluster } from "./cluster-drive.ts";
 import { launchTerminal } from "./command-launch.ts";
-import { awaitFinalCallerOutcome, createDeferredRetirements } from "./deferred-retirement.ts";
+import {
+  abortActiveForCancel,
+  awaitFinalCallerOutcome,
+  createDeferredRetirements,
+} from "./deferred-retirement.ts";
 import { reconcileDisplaced } from "./displaced-requests.ts";
 import { createHolds, type Holds, heldChoice } from "./held-environment.ts";
 import { acceptCaller, offerCaller } from "./managed-caller.ts";
@@ -181,17 +185,11 @@ async function cancel(ctx: Context, row: Lifetime): Promise<unknown> {
   if (!row.cancelled && row.live && ctx.journal.read(row.run).cut.phase === "closed") {
     return resume(ctx, row);
   }
-  let cancelled = row;
   if (!row.cancelled) {
-    cancelled = ctx.rows.cancel(row, ctx.journal);
+    ctx.rows.cancel(row, ctx.journal);
   }
-  ctx.active.get(row.run)?.stop.abort();
-  const result = await resume(ctx, cancelled);
-  const latest = currentRow(ctx, row.run);
-  if (!latest.settled) {
-    return resume(ctx, latest);
-  }
-  return result;
+  await abortActiveForCancel(ctx, row.run);
+  return resume(ctx, currentRow(ctx, row.run));
 }
 function submit(ctx: Context, command: Command): Promise<unknown> | undefined {
   ctx.host.signal.throwIfAborted();

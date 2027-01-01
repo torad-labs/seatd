@@ -56,5 +56,75 @@ function heldBelow(
   return held.filter(({ run }) => findAncestor(parentOf, run, (ancestor) => ancestor === id) !== undefined);
 }
 
-export type { ParentOf };
-export { findAncestor, heldBelow, parentLookup };
+/** Descendant runs and attached child batches reachable under a root run (batches in post-order). */
+interface SubtreeMembers {
+  readonly runs: readonly string[];
+  readonly attachedBatches: readonly string[];
+}
+
+interface SubtreeStores {
+  readonly store: WorkflowStore;
+  readonly links: Links;
+  readonly batches: Batches;
+  readonly loops: SpawnedLoopStore;
+}
+
+interface SubtreeWalkState {
+  readonly visited: Set<string>;
+  readonly runs: string[];
+  readonly attachedBatches: string[];
+}
+
+function collectBatchChildren(stores: SubtreeStores, id: string, state: SubtreeWalkState): void {
+  const batch = stores.batches.read(id);
+  if (batch === undefined) {
+    return;
+  }
+  const slotRuns = new Set<string>(batch.slots.map((slot) => slot.run));
+  for (const replacement of batch.replacements ?? []) {
+    slotRuns.add(replacement.run);
+    slotRuns.add(replacement.supersedes);
+  }
+  const stored = stores.store.db
+    .query<{ run: string }, [string]>("SELECT run FROM batch_items WHERE client = ?")
+    .all(id);
+  for (const entry of stored) {
+    slotRuns.add(entry.run);
+  }
+  for (const run of slotRuns) {
+    walkSubtree(stores, run, state);
+  }
+  if (id.startsWith("child:")) {
+    state.attachedBatches.push(id);
+  }
+}
+
+function walkSubtree(stores: SubtreeStores, id: string, state: SubtreeWalkState): void {
+  if (state.visited.has(id)) {
+    return;
+  }
+  state.visited.add(id);
+  state.runs.push(id);
+  for (const link of stores.links.list(id)) {
+    walkSubtree(stores, link.child, state);
+  }
+  collectBatchChildren(stores, id, state);
+  for (const loop of stores.loops.childrenOf([id])) {
+    walkSubtree(stores, loop.child, state);
+  }
+}
+
+function collectSubtree(store: WorkflowStore, rootId: string): SubtreeMembers {
+  const stores: SubtreeStores = {
+    store,
+    links: new Links(store),
+    batches: new Batches(store),
+    loops: new SpawnedLoopStore(store),
+  };
+  const state: SubtreeWalkState = { visited: new Set(), runs: [], attachedBatches: [] };
+  walkSubtree(stores, rootId, state);
+  return { runs: state.runs, attachedBatches: state.attachedBatches };
+}
+
+export type { ParentOf, SubtreeMembers };
+export { collectSubtree, findAncestor, heldBelow, parentLookup };

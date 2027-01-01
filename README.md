@@ -96,7 +96,7 @@ Run `seatd console` in the owner's login session to open the [local program cons
 
 ## Status and platforms
 
-Seatd is pre-1.0 (version 0.5.3). See the [upgrade and rollback notes](docs/releases/0.5.3.md). Wire protocol 1 remains backward-compatible. Release archives include the runtime. The examples use Bun separately for their local tools.
+Seatd is pre-1.0 (version 0.5.4). See the [upgrade and rollback notes](docs/releases/0.5.3.md). Wire protocol 1 remains backward-compatible. Release archives include the runtime. The examples use Bun separately for their local tools.
 
 | Release target | Requirements |
 | --- | --- |
