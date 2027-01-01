@@ -6,7 +6,7 @@ Open index.html from a local checkout. These snapshots contain protocol names, o
 
 ## Reproduce offline
 
-For the Linux private screen, installed pipe and synthetic owner checks, see [Helium Low offline qualification](helium_offline/README.md). This fixture has no live mode.
+For the Linux private screen, installed pipe and synthetic owner checks, see [Helium Low offline qualification](helium_offline/README.md). This fixture supports a synthetic owner and a pinned native AGY with a local provider stand-in. It has no live mode.
 
 Run from this directory in the seatd tree. Set CLAUDE_DESKTOP_RESOURCES and AGY_BIN if installed elsewhere. Run the single check after generation. Dependencies are local Python 3.14, protobuf, Bun, bubblewrap, Git and seatd-pipe.
 
