@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import type { JsonRecord } from "../../acp/acp-json.types.ts";
+import { isStoppedResult } from "../../acp/acp-stop-reason.policy.ts";
 import { fixture } from "../../adapters/host-files/_native-fixture.ts";
 import { wireNames } from "../../stream/operation-keys.policy.ts";
 import { user } from "../../translators/_desktop-cases.ts";
@@ -73,6 +74,7 @@ test("AGY's send-now key cuts off its answer: Desktop hears that once, then one 
         [desktopKeys.stopReason]: "cancelled",
       },
     ]);
+    expect(results(s).every(isStoppedResult)).toBe(true);
     expect(started(s)).toEqual([first, second, third]);
     // The cut-off answer ends before Desktop hears the next messages started.
     expect(s.frames.findIndex((f) => f.type === "result")).toBeLessThan(

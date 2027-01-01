@@ -46,7 +46,11 @@ const answer = (id: string, response: JsonRecord): JsonRecord => ({
   type: "control_response",
   response: { [wireNames.requestId]: id, response },
 });
+/** A turn the person stopped, by the fields Desktop tells it from a failed one: it shows no error for it. */
 const cancelledTurn = (id: string): JsonRecord => ({
+  ...Object.fromEntries([["terminal_reason", "aborted_streaming"]]),
+  errors: ["[ede_diagnostic] interrupted"],
+  result: "",
   type: "result",
   [wireNames.userMessageUuid]: id,
   [wireNames.isError]: true,
