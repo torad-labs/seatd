@@ -215,8 +215,44 @@ async function awaitFinalCallerOutcome(
   return outcome(ctx, latest);
 }
 
+interface ActiveCancelContext {
+  readonly rows: SettlementContext["rows"];
+  readonly host: Pick<SettlementContext["host"], "signal">;
+  readonly active: ReadonlyMap<string, { readonly stop: AbortController; readonly result: Promise<unknown> }>;
+}
+
+/**
+ * Aborts an in-flight run during cancellation. If that prior attempt failed before closing
+ * (for example, lease loss after a crash) yet its finally block retired every tool, cancellation
+ * treats the retirement as complete instead of rethrowing the pre-cancel run fault.
+ */
+async function abortActiveForCancel(ctx: ActiveCancelContext, run: string): Promise<void> {
+  const prior = ctx.active.get(run);
+  if (prior === undefined) {
+    return;
+  }
+  prior.stop.abort();
+  try {
+    await prior.result;
+  } catch (error) {
+    if (ctx.host.signal.aborted) {
+      throw error;
+    }
+    const after = ctx.rows.read(run);
+    if (
+      after === undefined ||
+      !after.settled ||
+      after.isRetired !== true ||
+      after.cleanupFault !== undefined
+    ) {
+      throw error;
+    }
+  }
+}
+
 export type { DeferredRetirements };
 export {
+  abortActiveForCancel,
   abortableSleep,
   awaitFinalCallerOutcome,
   createDeferredRetirements,

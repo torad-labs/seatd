@@ -6,7 +6,7 @@ import { Links } from "../adapters/sqlite/links.sqlite.ts";
 import { ReactionStore } from "../adapters/sqlite/reactions.sqlite.ts";
 import type { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
 import { requireExecutables } from "../control/native-preflight.adapter.ts";
-import { decideBatchSlotFinish } from "./batch-grade.ts";
+import { decideBatchSlotFinish, isRetiredCleanRow } from "./batch-grade.ts";
 import { BatchHolds } from "./batch-held.ts";
 import { buildBatchView, inspectBatch } from "./batch-inspect.ts";
 import type { Command } from "./program-router.ts";
@@ -185,6 +185,10 @@ class BatchRunner {
         return;
       }
       const row = this.leases.read(run);
+      if (state === "withdrawing" && isRetiredCleanRow(row)) {
+        this.finish(group, slot);
+        return;
+      }
       if (!row || state === "withdrawing" || row.cancelled) {
         throw error;
       }

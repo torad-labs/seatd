@@ -159,6 +159,10 @@ type SlotFinishDecision =
       readonly isUnissued?: boolean;
     };
 
+function isRetiredCleanRow(row: Lifetime | undefined): boolean {
+  return row?.settled === true && row.isRetired === true && row.cleanupFault === undefined;
+}
+
 function decideBatchSlotFinish(
   ctx: SlotFinishContext,
   group: BatchRecord,
@@ -176,7 +180,12 @@ function decideBatchSlotFinish(
   if (isDeferredSlotRetirement(ctx.links, ctx.leases, { run, lifetime, batches: ctx.queue })) {
     return { kind: "park", deadline: Date.now() + DEFERRED_RETIRE_PARK_MS };
   }
-  if (isFailedRow(lifetime) || hasDescendantCleanupFailure(ctx.links, ctx.leases, ctx.queue, run)) {
+  const isRetiredCancelledSlot =
+    state === "withdrawing" && prior !== "uncertain" && isRetiredCleanRow(lifetime);
+  if (
+    (!isRetiredCancelledSlot && isFailedRow(lifetime)) ||
+    hasDescendantCleanupFailure(ctx.links, ctx.leases, ctx.queue, run)
+  ) {
     return { kind: "finish", disposition: "uncertain", isQuarantined: true };
   }
   if (group.batch.completion && state === "active" && prior !== "uncertain") {
@@ -192,4 +201,4 @@ function decideBatchSlotFinish(
   return { kind: "finish", disposition, isQuarantined: disposition === "uncertain" };
 }
 
-export { decideBatchSlotFinish, measured, measureSlot, resolveSlotDisposition };
+export { decideBatchSlotFinish, isRetiredCleanRow, measured, measureSlot, resolveSlotDisposition };
