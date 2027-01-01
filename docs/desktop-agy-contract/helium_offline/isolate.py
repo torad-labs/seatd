@@ -28,7 +28,7 @@ def readonly(source, dest):
     mount("-o", "remount,bind,ro,nosuid,nodev", dest)
 
 
-def bootstrap(mode, scratch, parent_ns, pipe, library, cli):
+def bootstrap(mode, scratch, parent_ns, pipe, library, agy, marker, cli):
     from launcher import CLI, PIN, namespaces
 
     os.umask(0o022)
@@ -74,6 +74,20 @@ def bootstrap(mode, scratch, parent_ns, pipe, library, cli):
     Path("isolated/native-store").mkdir(mode=0o700)
     Path("isolated/.gemini/antigravity-cli").mkdir(parents=True)
     mount("--bind", "isolated/native-store", "isolated/.gemini/antigravity-cli")
+    if agy != "-":
+        readonly(Path(agy), Path("release/agy"))
+    if marker != "-":
+        from launcher import verified_marker
+
+        source = Path(marker)
+        target = Path("isolated/.gemini/antigravity-cli/cache/onboarding.json")
+        verified_marker(source)
+        private = Path("isolated/.onboarding")
+        private.write_bytes(source.read_bytes())
+        verified_marker(private.absolute())
+        readonly(private, target)
+        private.unlink()
+        verified_marker(target.absolute())
     readonly(Path(pipe), Path("release/seatd-pipe"))
     readonly(Path(library), Path("release/libseatd_screen.so"))
     if cli != "-":

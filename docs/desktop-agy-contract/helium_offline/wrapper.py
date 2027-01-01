@@ -121,10 +121,11 @@ def main(args):
     adversarial_launch(args, cwd)
     Path("/tmp/foreground").touch(exist_ok=False)
     log({"launch": LAUNCH, "scratch": True, "mutationsDenied": True})
+    real = Path("/release/agy").exists()
     cmd = [
         "/release/seatd-pipe",
         "--agy",
-        "--agy-bin=/lab/native.py",
+        "--agy-bin=/release/agy" if real else "--agy-bin=/lab/native.py",
         "--stands-in-for=" + args[0],
         *LAUNCH,
     ]
@@ -133,11 +134,23 @@ def main(args):
         for k, v in os.environ.items()
         if k in ("LANG", "HOME", "USER", "XDG_RUNTIME_DIR", "PATH", "CLAUDE_CODE_HOST_SESSION_ID")
     }
+    if real:
+        from provider import environment
+
+        bare.update(environment())
     initialized = False
     with (
         open("/tmp/transport", "w") as errors,
         subprocess.Popen(cmd, env=bare, cwd="/work", stdin=subprocess.PIPE, stderr=errors) as c,
     ):
+        if real:
+            from attribution import record
+
+            proc = Path("/proc") / str(c.pid)
+            witness = record(proc)
+            assert witness["argv"] == cmd
+            with Path("/tmp/pipe-owner").open("x") as f:
+                json.dump(witness, f)
         for line in sys.stdin.buffer:
             frame = decode(line)
             if frame.get("type") == "control_request":

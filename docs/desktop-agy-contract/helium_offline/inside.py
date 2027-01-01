@@ -66,6 +66,20 @@ def main(mode, parent_net):
 
         run()
         return
+    if mode.startswith("native"):
+        from launcher import verified_marker
+
+        pinned(Path("/release/agy"))
+        marker = profile / "cache/onboarding.json"
+        if mode in ("native", "native-egress"):
+            before = verified_marker(marker)
+            assert os.statvfs(marker).f_flag & os.ST_RDONLY
+        else:
+            assert not marker.exists()
+        print(
+            json.dumps(dict(agy=PIN["agy"], readOnlyCompletedMarker=mode in ("native", "native-egress"))),
+            flush=True,
+        )
     pinned(Path("/isolated/.config/Claude-3p/claude-code") / CLI)
     app = Path("/usr/lib/claude-desktop")
     pinned(app / "claude-desktop")
@@ -130,6 +144,10 @@ def main(mode, parent_net):
         ],
         check=True,
     )
+
+    if mode in ("native", "native-egress"):
+        assert before == verified_marker(marker)
+        print(json.dumps(dict(snapshotUnchanged=True)))
 
 
 if __name__ == "__main__":

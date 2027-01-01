@@ -12,7 +12,10 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 CLI = "2.1.358/b6c7bb2d1f4e/claude"
+AGY = Path.home() / ".local/bin/agy"
+MARKER = Path.home() / ".gemini/antigravity-cli/cache/onboarding.json"
 PIN = {
+    "agy": "aecc6f5f38c7b8176a3b8ce4e5bf43f400a07a23d81cd892cb24cfcf73ab2eb6",
     "seatd-pipe": "61efefb972340107fe84949ca6d36c4dab3893301651d0d13f968b47606ea468",
     "libseatd_screen.so": "0f4adfa47f680d9ef203df8cd2fe0e90237ba19886659662ca30f9ad8e17a886",
     "claude": "b4867406bbf4053e627d466a46dde08b509962e4f0cd240deefc08ed440617d5",
@@ -30,6 +33,22 @@ def pinned(path):
         if hashlib.file_digest(f, "sha256").hexdigest() != PIN[path.name]:
             raise SystemExit("executable hash mismatch")
     return str(path)
+
+
+def verified_marker(path):
+    if not path.is_file() or path.is_symlink() or path.resolve() != path or path.stat().st_size > 256:
+        raise ValueError("unexpected onboarding marker")
+    data = path.read_bytes()
+    if (
+        hashlib.sha256(data).hexdigest()
+        != "0a15333421e0fc20a7ce66f36a003e53b3c2ec97ec07ce355445d33da60ee8a6"
+    ):
+        raise ValueError("already completed, pinned onboarding record required")
+    keys = ("consumerOnboardingComplete", "enterpriseOnboardingComplete", "onboardingComplete")
+    record = json.loads(data)
+    assert set(record) == set(keys) and all(record[k] is True for k in keys)
+    st = path.stat()
+    return (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
 
 
 NS = ("net", "pid", "mnt", "ipc", "uts", "user")
@@ -65,13 +84,21 @@ def command(mode, scratch):
         json.dumps(namespaces()),
         pinned(pipe),
         pinned(pipe.with_name("libseatd_screen.so")),
+        pinned(AGY) if mode.startswith("native") else "-",
+        str(MARKER) if mode in ("native", "native-egress") else "-",
         pinned(cli) if mode != "checks" else "-",
     ]
 
 
 if __name__ == "__main__":
-    if not __debug__ or len(sys.argv) != 2 or sys.argv[1] not in ("desktop", "checks", "broken", "code"):
-        raise SystemExit("use desktop, checks, broken or code")
+    if (
+        not __debug__
+        or len(sys.argv) != 2
+        or sys.argv[1]
+        not in ("desktop", "checks", "broken", "code", "native", "native-fresh", "native-egress")
+    ):
+        raise SystemExit("use desktop, checks, broken, code, native, native-egress or native-fresh")
+    marker = verified_marker(MARKER) if sys.argv[1] in ("native", "native-egress") else None
     with tempfile.TemporaryDirectory(prefix="helium-synthetic-") as tmp:
         result = subprocess.run(
             command(sys.argv[1], Path(tmp)),
@@ -82,7 +109,9 @@ if __name__ == "__main__":
             stdin=subprocess.DEVNULL,
             close_fds=True,
         )
-    assert not Path(tmp).exists()
     sys.stdout.buffer.write(result.stdout)
+    if marker is not None:
+        print(json.dumps(dict(sourceMarkerUnchanged=marker == verified_marker(MARKER))))
+    assert not Path(tmp).exists()
     print(json.dumps(dict(rootRemoved=True, exit=result.returncode)))
     sys.exit(result.returncode)
