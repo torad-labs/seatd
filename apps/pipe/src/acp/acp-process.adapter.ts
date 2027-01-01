@@ -238,12 +238,11 @@ async function runAcpProcess(
     fallbackVersion: await resolveFallbackClaudeVersion(bridge.restArgv, Bun.env),
   });
   const standard = desktopOwner(bridge, launch);
-  if (standard || bridge.isDirect === true || bridge.isInteractive === true) {
+  if (standard) {
     await runDirect({
       lookup: launchLookup(bridge.restArgv, Bun.env.ENABLE_TOOL_SEARCH, privateSettings),
       isStandIn: bridge.isLaunched,
-      isInteractive: Boolean(standard) || bridge.isInteractive === true,
-      ...(standard && { standard }),
+      standard,
       prefix: bridge.prefix,
       binary: bridge.binary,
       launch,

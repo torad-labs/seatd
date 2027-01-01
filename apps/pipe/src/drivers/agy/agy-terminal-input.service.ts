@@ -3,7 +3,7 @@ import { editor, type View } from "./agy-editor.policy.ts";
 import { applyControl, receipt } from "./agy-terminal-gesture.service.ts";
 import type { Action, Input, InputAddress, Write } from "./agy-terminal-keyboard.types.ts";
 import { defaultTerminal, type TerminalProfile } from "./agy-terminal-profile.policy.ts";
-import { advanceInput, observePending, sendInput } from "./agy-terminal-write.service.ts";
+import { advanceInput, enterDelay, observePending, sendInput } from "./agy-terminal-write.service.ts";
 
 type Control = Extract<Command, { kind: "withdraw" | "queueUpdate" }>;
 
@@ -51,14 +51,7 @@ class TerminalDelivery {
     this.matches = matches;
     this.clock = clock;
   }
-  waitingForEditor(): boolean {
-    const wake = this.write?.wake;
-    return this.write?.stage === "review" && wake !== undefined && "resolve" in wake;
-  }
   view(): View | undefined {
-    if (this.waitingForEditor()) {
-      return;
-    }
     const view = editor(this.frame(), [], this.ui);
     if (view && this.matches(view)) {
       return view;
@@ -85,11 +78,7 @@ class TerminalDelivery {
     if (this.write !== w) {
       return;
     }
-    if (w.wake !== undefined && "resolve" in w.wake) {
-      w.wake.resolve();
-    } else {
-      clearTimeout(w.wake);
-    }
+    clearTimeout(w.wake);
     this.write = undefined;
     w.release();
     this.keyboardChanged();
@@ -111,12 +100,17 @@ class TerminalDelivery {
     }
   }
   waitForChange(): Promise<void> {
-    const wake = this.write?.wake;
-    if (wake !== undefined && "resolve" in wake) {
-      return wake.promise;
-    }
     this.screenChange ??= Promise.withResolvers<void>();
     return this.screenChange.promise;
+  }
+  /** A wait for what is left of the gap AGY wants between two Enter presses; none when it takes one now. */
+  spaced(): Promise<void> | undefined {
+    const gap = enterDelay(this);
+    if (gap > 0) {
+      return new Promise<void>((resolve: () => void): void => {
+        setTimeout(resolve, gap);
+      });
+    }
   }
   has(id?: string): boolean {
     if (id === undefined) {

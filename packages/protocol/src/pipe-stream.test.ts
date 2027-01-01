@@ -14,6 +14,8 @@ const PARENT_PID = 1000;
 const MEMORY_BYTES = 1_048_576;
 const CPU_USER = 2500;
 const CPU_SYS = 500;
+const TERMINAL_COLS = 112;
+const TERMINAL_ROWS = 35;
 const CHUNK_ODD = 13;
 const CHUNK_PAGE = 4096;
 const LINE_FEED = 0x0a;
@@ -53,6 +55,7 @@ const bodies: readonly PipeStreamV2Body[] = [
     command: "/bin/sh",
     cwd: "/tmp",
     coverage: "complete",
+    terminal: { cols: TERMINAL_COLS, rows: TERMINAL_ROWS },
     use: { memoryBytes: MEMORY_BYTES, cpuUserUsec: CPU_USER, cpuSystemUsec: CPU_SYS },
   },
   { kind: "output", descriptor: "stdout", text: "hello\r\n" },
@@ -219,6 +222,19 @@ if (!validOutputFixture) {
   throw new Error("missing output fixture");
 }
 
+/** A process frame that is well formed but for `fields`. */
+function processLine(fields: object): Uint8Array {
+  const envelope = { v: 2, source: SOURCE, child: 1, seq: 1, at: 0, kind: "process" };
+  return rawLine({ ...envelope, pid: 1, parentPid: null, command: "sh", coverage: "complete", ...fields });
+}
+
+const BAD_TERMINALS: readonly (object | string)[] = [
+  { cols: 0, rows: TERMINAL_ROWS },
+  { cols: TERMINAL_COLS },
+  { cols: TERMINAL_COLS, rows: TERMINAL_ROWS, name: "x" },
+  "80x24",
+];
+
 const malformedCases: readonly (readonly [string, Uint8Array])[] = [
   ["v1 frame", rawLine({ ...validOutputFixture, v: 1 })],
   ["unknown kind", rawLine({ ...validOutputFixture, kind: "bogus" })],
@@ -231,41 +247,12 @@ const malformedCases: readonly (readonly [string, Uint8Array])[] = [
   ["partial false instead of omitted", rawLine({ ...validOutputFixture, partial: false })],
   ["output with child 0", rawLine({ ...validOutputFixture, child: 0 })],
   ["invalid UTF-8 bytes", Uint8Array.of(OPEN_BRACE, INVALID_UTF8, CLOSE_BRACE, LINE_FEED)],
-  [
-    "process with both code and signal",
-    rawLine({
-      v: 2,
-      source: SOURCE,
-      child: 1,
-      seq: 1,
-      at: 0,
-      kind: "process",
-      event: "exited",
-      pid: 1,
-      parentPid: null,
-      command: "sh",
-      coverage: "complete",
-      code: 0,
-      signal: "SIGTERM",
-    }),
-  ],
-  [
-    "process started with exit code",
-    rawLine({
-      v: 2,
-      source: SOURCE,
-      child: 1,
-      seq: 1,
-      at: 0,
-      kind: "process",
-      event: "started",
-      pid: 1,
-      parentPid: null,
-      command: "sh",
-      coverage: "complete",
-      code: 0,
-    }),
-  ],
+  ["process with both code and signal", processLine({ event: "exited", code: 0, signal: "SIGTERM" })],
+  ["process started with exit code", processLine({ event: "started", code: 0 })],
+  ...BAD_TERMINALS.map((terminal): readonly [string, Uint8Array] => [
+    `process on a terminal that is ${JSON.stringify(terminal)}`,
+    processLine({ event: "started", terminal }),
+  ]),
 ];
 
 describe("refused malformed v2 lines", () => {

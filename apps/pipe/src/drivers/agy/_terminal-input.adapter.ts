@@ -112,7 +112,7 @@ export function profileText(keys: JsonRecord): string {
   const terminal = {
     submitSpacingMs: 64,
     keys,
-    labels: { help: "Pick one", permission: "Review:" },
+    labels: { permission: "Review:" },
     patterns: { permissionRow: "^Review:\\n(.+)\\n> Confirm$" },
   };
   return JSON.stringify([

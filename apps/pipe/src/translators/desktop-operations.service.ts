@@ -1,26 +1,13 @@
-import {
-  assistantFrame,
-  errorResultFrame,
-  sessionStateChangedFrame,
-  streamEventFrame,
-} from "../acp/acp-frames.policy.ts";
+import { assistantFrame, errorResultFrame, sessionStateChangedFrame } from "../acp/acp-frames.policy.ts";
 import { stringField, wireObject } from "../acp/acp-json.policy.ts";
 import type { JsonRecord } from "../acp/acp-json.types.ts";
-import {
-  assistantMessageOf,
-  blockDeltaEvent,
-  blockStartEvent,
-  blockStopEvent,
-  messageEndEvents,
-  messageStartEvent,
-} from "../acp/acp-message-events.policy.ts";
+import { assistantMessageOf } from "../acp/acp-message-events.policy.ts";
 import type { Observation, OperationTranslator } from "../stream/operation.types.ts";
 import { failureMessage } from "../stream/operation-failure.policy.ts";
 import { wireNames } from "../stream/operation-keys.policy.ts";
 import { combineLookup } from "./desktop-lookup.policy.ts";
 import { notices } from "./desktop-notices.service.ts";
 import { desktopCommand } from "./desktop-operations.policy.ts";
-/** Only the framing of one unfinished streaming message. The final body comes from the owner's result. */
 import type { DesktopContext } from "./desktop-projection.types.ts";
 import { ready, version, withdrawal } from "./desktop-ready.service.ts";
 import { childFrame, taskFrame } from "./desktop-review.policy.ts";
@@ -28,8 +15,8 @@ import { type Terminal, terminalFrame } from "./desktop-terminal.policy.ts";
 import { controlOkFrame } from "./desktop-translator-replies.policy.ts";
 import { controlRequest } from "./desktop-wire.policy.ts";
 
+/** Each line in becomes one command, each observation out becomes its frames. Nothing is kept between them. */
 class DesktopProjection implements OperationTranslator {
-  stream: string | undefined;
   readonly context: DesktopContext;
   readonly send: (line: string) => void;
   read(line: string): ReturnType<typeof desktopCommand> {
@@ -46,9 +33,6 @@ class DesktopProjection implements OperationTranslator {
   write(frame: JsonRecord): void {
     this.send(`${JSON.stringify(frame)}\n`);
   }
-  part(event: JsonRecord): void {
-    this.write(streamEventFrame(this.context, event));
-  }
   system(subtype: string, details: JsonRecord): void {
     const { context } = this;
     this.write({
@@ -59,41 +43,18 @@ class DesktopProjection implements OperationTranslator {
       ...details,
     });
   }
-  text(delta: string, model = ""): void {
-    const { context } = this;
-    if (!delta) {
-      return;
-    }
-    if (this.stream === undefined) {
-      this.stream = context.uuid();
-      this.part(messageStartEvent(this.stream, model));
-      this.part(blockStartEvent(0, { type: "text", text: "" }));
-    }
-    this.part(blockDeltaEvent(0, "text", delta));
-  }
   finish(event: Terminal): void {
-    const { context, stream } = this;
+    const { context } = this;
     const model = stringField(event.result, "model") ?? "";
     const reply = stringField(event.result, "response");
     if (reply !== undefined && reply.length > 0 && event.status === "success") {
       const message = assistantMessageOf({
-        id: stream ?? context.uuid(),
+        id: context.uuid(),
         model,
         content: [{ type: "text", text: reply }],
         stopReason: "end_turn",
       });
       this.write(assistantFrame(context.sessionId, message, { uuid: context.uuid() }));
-    }
-    if (stream !== undefined) {
-      this.part(blockStopEvent(0));
-      let reason = "end_turn";
-      if (event.status !== "success") {
-        reason = "stop_sequence";
-      }
-      for (const end of messageEndEvents(reason)) {
-        this.part(end);
-      }
-      this.stream = undefined;
     }
     this.write(terminalFrame(context, event));
     if (event.isIdle === true) {
@@ -141,8 +102,6 @@ class DesktopProjection implements OperationTranslator {
     switch (kind) {
       case "terminationSent":
         // Hook answer alone is not a queue acceptance or a started command.
-        return;
-      case "transport":
         return;
       case "inputReceipt":
       case "terminalGesture":
@@ -194,7 +153,6 @@ class DesktopProjection implements OperationTranslator {
       {
         kind:
           | "terminationSent"
-          | "transport"
           | "inputReceipt"
           | "terminalGesture"
           | "pendingRows"
@@ -231,9 +189,6 @@ class DesktopProjection implements OperationTranslator {
       case "ack":
         this.send(controlOkFrame(id, event.facts));
         return;
-      case "progress":
-        this.text(event.text, stringField(event.detail, "model") ?? "");
-        return;
       case "terminal":
         this.finish(event);
         return;
@@ -255,13 +210,6 @@ class DesktopProjection implements OperationTranslator {
 
   disconnect(id: string): void {
     const { context } = this;
-    if (this.stream !== undefined) {
-      this.part(blockStopEvent(0));
-      for (const end of messageEndEvents("stop_sequence")) {
-        this.part(end);
-      }
-      this.stream = undefined;
-    }
     this.write(
       errorResultFrame(
         context,

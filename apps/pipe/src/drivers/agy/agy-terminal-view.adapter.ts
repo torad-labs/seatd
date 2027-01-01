@@ -1,36 +1,29 @@
 import { desktopModelsOf } from "../../acp/acp-control-frames.policy.ts";
-import { wireNames } from "../../stream/operation-keys.policy.ts";
+import { catalogRows } from "../../adapters/host-files/agy-terminal-catalog.adapter.ts";
 import { required } from "../../stream/operation-value.policy.ts";
 import { editor } from "./agy-editor.policy.ts";
-import { footer, idle, localPickerMenu, pickerEditor, selection } from "./agy-picker.policy.ts";
-import type { Address, TerminalOwner } from "./agy-terminal-owner.types.ts";
+import { footer, idle } from "./agy-picker.policy.ts";
+import type { TerminalOwner } from "./agy-terminal-owner.types.ts";
 import { paintTerminal } from "./agy-terminal-paint.adapter.ts";
 import type { TerminalProfile } from "./agy-terminal-profile.policy.ts";
 import { readTranscript } from "./agy-terminal-transcript.adapter.ts";
 
 const DIAGNOSTIC_ROWS = 8;
-const PICKER_MOVES = 16;
 function redrawTerminal(connection: TerminalOwner, bytes?: Uint8Array): void {
   if (connection.isStopped || connection.screen === undefined) {
     return;
   }
   const { screen } = connection;
-  const wasPicking = connection.address !== undefined;
-  let changed = false;
-  if (bytes !== undefined) {
-    const paint = paintTerminal(connection, screen, bytes);
-    if (paint === undefined) {
-      return;
-    }
-    changed = paint;
+  if (bytes !== undefined && !paintTerminal(connection, screen, bytes)) {
+    return;
   }
   if (!connection.term || screen.isSynchronizing) {
     return;
   }
-  projectFrame(connection, screen.frame(), changed || wasPicking);
+  projectFrame(connection, screen.frame());
 }
 
-function projectFrame(connection: TerminalOwner, frame: string, hasEvidence: boolean): void {
+function projectFrame(connection: TerminalOwner, frame: string): void {
   try {
     if (
       connection.opening !== undefined &&
@@ -38,9 +31,6 @@ function projectFrame(connection: TerminalOwner, frame: string, hasEvidence: boo
       !initialize(connection, frame, connection.opening)
     ) {
       return;
-    }
-    if (connection.address) {
-      pick(connection, frame, connection.address);
     }
     if (connection.currentOwner() !== undefined) {
       readTranscript(connection, frame);
@@ -51,7 +41,7 @@ function projectFrame(connection: TerminalOwner, frame: string, hasEvidence: boo
     ) {
       connection.log(`unrecognized editor layout ${layout(frame, connection.keyboard.ui)}`);
     }
-    resumeKeyboard(connection, hasEvidence);
+    connection.keyboard.redraw();
     if (connection.isClosing) {
       connection.sendEof();
     }
@@ -62,20 +52,6 @@ function projectFrame(connection: TerminalOwner, frame: string, hasEvidence: boo
     connection.log("unconfirmed terminal or transcript");
   }
 }
-function resumeKeyboard(connection: TerminalOwner, hasEvidence: boolean): void {
-  const { keyboard, address } = connection;
-  if (!address && hasEvidence) {
-    const { write } = keyboard;
-    if (write?.wake !== undefined && "resolve" in write.wake) {
-      write.wake.resolve();
-      write.wake = undefined;
-    }
-  }
-  if (!keyboard.waitingForEditor() || hasEvidence) {
-    keyboard.redraw();
-  }
-}
-
 function layout(frame: string, ui: TerminalProfile): string {
   return frame
     .trimEnd()
@@ -107,7 +83,6 @@ function symbolOf(x: string, ui: TerminalProfile): "q" | "-" | "_" | ">" | "d" |
 }
 function waiting(connection: TerminalOwner, frame: string): void {
   const issue = [
-    "bwrap:",
     "Permission denied",
     "Read-only file system",
     "Operation not permitted",
@@ -115,9 +90,7 @@ function waiting(connection: TerminalOwner, frame: string): void {
     "not found",
     "workspace trust",
     "Sign in",
-    "namespace",
     "failed to",
-    "cannot mount",
   ].filter((key) => frame.toLowerCase().includes(key.toLowerCase()));
   let selectedProgress: string;
   if (issue.length > 0) {
@@ -128,9 +101,6 @@ function waiting(connection: TerminalOwner, frame: string): void {
   connection.log(selectedProgress);
 }
 function initialize(connection: TerminalOwner, frame: string, id: string): boolean {
-  if (connection.hasPendingLists && !connection.isClosing) {
-    return false;
-  }
   if (!idle(frame, connection.keyboard.ui)) {
     waiting(connection, frame);
     return false;
@@ -158,65 +128,21 @@ function initialize(connection: TerminalOwner, frame: string, id: string): boole
 }
 function publishReady(connection: TerminalOwner, id: string, model: string): void {
   connection.opening = undefined;
-  let selectedValue: "standard native Desktop owner ready" | "idle";
-  if (connection.options.standard) {
-    selectedValue = "standard native Desktop owner ready";
-  } else {
-    selectedValue = "idle";
-  }
-  connection.log(selectedValue);
+  connection.log("standard native Desktop owner ready");
   connection.observe({
     kind: "ready",
     id,
-    ...(connection.options.standard && {
-      models: desktopModelsOf(connection.roster, { prefix: connection.options.prefix }),
-      servers: required(connection.catalog)
-        .rows(connection.tools.registered(), (name) => connection.tools.catalogName(name))
-        .map((row) => ({ name: required(row.name), status: required(row.status) })),
-      ...(connection.options.launch.resume !== undefined &&
-        connection.options.launch.resume !== "" && { conversation: connection.options.launch.resume }),
-    }),
+    models: desktopModelsOf(connection.roster, { prefix: connection.options.prefix }),
+    servers: catalogRows(connection.profile, connection.tools.registered()).map((row) => ({
+      name: required(row.name),
+      status: required(row.status),
+    })),
+    ...(connection.options.launch.resume !== undefined &&
+      connection.options.launch.resume !== "" && { conversation: connection.options.launch.resume }),
     model,
     cwd: process.cwd(),
     ...(connection.routes.omitted && { omitted: connection.routes.omitted }),
     hasQueuePromotion: connection.queueKey !== undefined,
-  });
-}
-function pick(connection: TerminalOwner, frame: string, address: Address): void {
-  const { target, phase } = address;
-  if (phase === "gesture") {
-    if (!localPickerMenu(frame, connection.keyboard.ui)) {
-      return;
-    }
-    address.phase = "options";
-    connection.put(connection.keyboard.ui.keys.submit);
-    return;
-  }
-  if (phase === "options") {
-    const key = selection(frame, target, connection.keyboard.ui);
-    const menu = frame.slice(frame.lastIndexOf(`\n${connection.keyboard.ui.labels.selector}\n`));
-    if (!(key !== undefined && key !== "") || menu === address.prior || address.moves >= PICKER_MOVES) {
-      return;
-    }
-    address.prior = menu;
-    address.moves += 1;
-    if (key === connection.keyboard.ui.keys.submit) {
-      address.phase = "commit";
-    }
-    connection.put(key);
-    return;
-  }
-  const active = pickerEditor(frame, connection.keyboard.ui);
-  if (active?.name !== target.label || active.effort !== target.effort) {
-    return;
-  }
-  // Observe the actual owner, not a preference file in a different mount.
-  clearTimeout(address.deadline);
-  connection.address = undefined;
-  connection.observe({
-    kind: "ack",
-    id: address.id,
-    facts: { [wireNames.selectedModel]: target.model, effort: target.effort, source: "native_picker" },
   });
 }
 

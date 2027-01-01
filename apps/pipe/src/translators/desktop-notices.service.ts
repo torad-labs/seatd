@@ -1,5 +1,4 @@
 import { errorResultFrame } from "../acp/acp-frames.policy.ts";
-import { wireObject } from "../acp/acp-json.policy.ts";
 import type { Observation } from "../stream/operation.types.ts";
 import { failureMessage } from "../stream/operation-failure.policy.ts";
 import { wireNames } from "../stream/operation-keys.policy.ts";
@@ -14,12 +13,9 @@ type Notification = Extract<
     kind:
       | "review"
       | "promptReview"
-      | "toolProgress"
       | "toolRegistration"
       | "toolsListed"
       | "toolRpc"
-      | "childProgress"
-      | "hostRequest"
       | "ask"
       | "withdrawn"
       | "opportunity"
@@ -50,29 +46,6 @@ function notices(projection: DesktopOutput, event: Notification): void {
       projection.write(reviewFrame(context, event));
       return;
     }
-    case "toolProgress":
-      projection.write(
-        wireObject([
-          ["type", "tool_progress"],
-          ["session_id", context.sessionId],
-          ["uuid", context.uuid()],
-          ["tool_name", event.name],
-          ["tool_use_id", `${id}/step-${event.step}`],
-          ["elapsed_time_seconds", event.elapsed],
-        ]),
-      );
-      return;
-    case "childProgress":
-      projection.system(
-        "task_progress",
-        wireObject([
-          ["task_id", event.child],
-          ["description", event.description],
-          ["summary", event.state],
-          ["task_type", "local_agent"],
-        ]),
-      );
-      return;
 
     default:
       remaining(projection, event);
@@ -92,9 +65,6 @@ function remaining(projection: DesktopOutput, event: Notification): void {
           message: event.message,
         }),
       );
-      return;
-    case "hostRequest":
-      projection.write(controlRequest(id, event.name, event.fields));
       return;
     case "ask":
       projection.ask(event);

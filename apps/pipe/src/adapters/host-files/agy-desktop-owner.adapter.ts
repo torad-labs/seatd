@@ -9,28 +9,30 @@ import { arrayField, parseJsonRecordLine } from "../../acp/acp-json.policy.ts";
 import { dirname, join } from "./agy-folder.policy.ts";
 
 const CONVERSATION = /^[a-f0-9-]{36}$/u;
-const OWNER_PERMISSIONS = 0o100;
+/** The screen library, as each system names one. */
+const LIBRARIES = ["libseatd_screen.so", "libseatd_screen.dylib"];
 
+/** AGY's own profile, as the person keeps it. AGY runs on it as it is: nothing is mounted over it or copied. */
 interface DesktopOwner {
   folder: string;
   library: string;
-  namespace: string[];
   mode?: string;
+  /** The launch's folder, when AGY's saved settings do not trust it: AGY is told so for this session alone. */
+  trust?: string;
 }
 
 // Select exactly once, before reading any Desktop frame or starting AGY. Never
-// switch an existing owner. Other programs, explicit transports, legacy forks
-// and sessions with no native address retain their existing entry points.
+// switch an existing owner. A launch by Desktop, or one that asks for the terminal
+// by name (`--agy-wire=interactive`), gets it. The ACP wires, forks and sessions
+// with no native address retain their existing entry points.
 function resolveDesktopOwner(
   bridge: AcpBridgeConfig,
   launch: ClaudeLaunchArgs,
   profileName: string,
 ): DesktopOwner | undefined {
   if (
-    !bridge.isLaunched ||
+    !(bridge.isLaunched || bridge.isInteractive === true) ||
     bridge.isRecorded === true ||
-    bridge.isDirect === true ||
-    bridge.isInteractive === true ||
     bridge.hasExplicitWire === true ||
     launch.fork ||
     !Bun.env.HOME
@@ -61,10 +63,9 @@ function desktopFiles(
 ): DesktopOwner | undefined {
   const { mode } = options;
   const folder = join(home, profileName);
-  const library = [
-    join(dirname(process.execPath), "libseatd_screen.so"),
-    join(home, ".local/lib/seatd/libseatd_screen.so"),
-  ].find(existsSync);
+  const library = [dirname(process.execPath), join(home, ".local/lib/seatd")]
+    .flatMap((place) => LIBRARIES.map((name) => join(place, name)))
+    .find(existsSync);
   if (!library || realpathSync(folder) !== folder || statSync(folder).uid !== process.getuid?.()) {
     return;
   }
@@ -73,11 +74,11 @@ function desktopFiles(
     return;
   }
   const config = parseJsonRecordLine(readFileSync(settings, "utf8"));
-  // A process wrapper cannot answer an AGY project trust question for the user.
+  // Desktop starts its agent in the folder the person opened the session in and asks nothing more there: the launch
+  // is their word for that folder. AGY is told so for this one session, and nothing is written to its settings. No
+  // question on AGY's screen is answered for them.
   const cwd = realpathSync(process.cwd());
-  if (!arrayField(config, "trustedWorkspaces").includes(cwd)) {
-    return;
-  }
+  const isSaved = arrayField(config, "trustedWorkspaces").includes(cwd);
   if (
     options.resume !== undefined &&
     options.resume !== "" &&
@@ -89,50 +90,7 @@ function desktopFiles(
     return;
   }
 
-  const namespace = mount(folder);
-  if (!namespace) {
-    return;
-  }
-  return { folder, library, namespace, ...(mode !== "" && { mode }) };
-}
-function mount(folder: string): string[] | undefined {
-  // A supervisor may already have provided a separate private native home.
-  // Otherwise the picker's preferences go into a disposable overlay. Only
-  // native conversation data is shared back. No settings or token copies.
-  const isolated =
-    statSync(folder).mode % OWNER_PERMISSIONS === 0 &&
-    readFileSync("/proc/self/mountinfo", "utf8")
-      .split("\n")
-      .some((line) => {
-        const fields = line.split(" ");
-        return fields[4] === folder && fields[3] !== folder && fields[3] !== "/";
-      });
-  const namespace: string[] = [];
-  if (!isolated) {
-    if (!existsSync("/usr/bin/bwrap")) {
-      return;
-    }
-    namespace.push(
-      "/usr/bin/bwrap",
-      "--bind",
-      "/",
-      "/",
-      "--die-with-parent",
-      "--overlay-src",
-      folder,
-      "--tmp-overlay",
-      folder,
-    );
-    for (const name of ["brain", "conversations", "annotations", "presence"]) {
-      const dir = join(folder, name);
-      if (existsSync(dir) && realpathSync(dir) === dir) {
-        namespace.push("--bind", dir, dir);
-      } else if (name === "brain" || name === "conversations") {
-        return;
-      }
-    }
-  }
-  return namespace;
+  return { folder, library, ...(mode !== "" && { mode }), ...(!isSaved && { trust: cwd }) };
 }
 
 export { type DesktopOwner, resolveDesktopOwner };

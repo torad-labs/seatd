@@ -14,9 +14,6 @@ function activePermission(frame: string, ui = defaultTerminal): string | undefin
     return;
   }
   const panel = frame.slice(start);
-  if (panel.includes(`\n${ui.labels.selector}\n`)) {
-    return;
-  }
   return ui.patterns.permissionRow.exec(panel)?.[1];
 }
 

@@ -124,4 +124,4 @@ function directHookListing(id: string): Observation {
   return { kind: "hooks", id, facts: { events, source: "native launch registration" } };
 }
 
-export { DirectActions, directHookListing, witnessedTarget };
+export { DirectActions, directHookListing };

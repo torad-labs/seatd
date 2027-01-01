@@ -26,8 +26,8 @@ interface Write {
   isAlternate: boolean;
   release(): void;
   done: Promise<void>;
-  // The physical writer can wait on submit spacing or a repaint, never both here.
-  wake?: ReturnType<typeof setTimeout> | PromiseWithResolvers<void> | undefined;
+  // The physical writer's wait for submit spacing.
+  wake?: ReturnType<typeof setTimeout> | undefined;
 }
 interface TerminalKeyboard {
   readonly ui: TerminalProfile;

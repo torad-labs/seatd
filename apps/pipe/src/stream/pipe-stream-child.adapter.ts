@@ -3,13 +3,15 @@ import type { PipeStreamV2Descriptor } from "@seatd/protocol/pipe-stream.types";
 import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
 import { messageOf } from "@seatd/protocol/thrown-error";
 import { ChildCapture, type ChildSubscriber } from "../pipe/pipe-child-capture.adapter.ts";
+import { startChild } from "../pipe/pipe-child-start.adapter.ts";
 import type { PipeObservation } from "../pipe/pipe-observation.adapter.ts";
+import type { PipeTerminal } from "../pipe/pipe-options.policy.ts";
 import {
   forwardToStderr,
   forwardToStdout,
   writeStderrWithBackpressure,
 } from "../pipe/pipe-output-writer.adapter.ts";
-import { childOf, sinkOf } from "../pipe/pipe-process.adapter.ts";
+import { childOf } from "../pipe/pipe-process.adapter.ts";
 import { createRelay, type Relay, type RelaySink } from "../pipe/pipe-relay.service.ts";
 import { ProgramEnded } from "../pipe/pipe-relay-framing.policy.ts";
 import type { ChildExit, PipeChild, PipeRunDeps } from "../pipe/pipe-run.types.ts";
@@ -116,7 +118,12 @@ function pumpCallerInput(
 function subscribersOf(
   run: StreamRun,
   actions: StreamV2ManagedActions | undefined,
-  program: { readonly pid: number; readonly command: string; readonly cwd: string },
+  program: {
+    readonly pid: number;
+    readonly command: string;
+    readonly cwd: string;
+    readonly terminal: PipeTerminal | undefined;
+  },
 ): ChildSubscriber[] {
   const subscribers: ChildSubscriber[] = [];
   if (run.events !== undefined) {
@@ -136,6 +143,8 @@ function startStreamChild(
     readonly actions: StreamV2ManagedActions | undefined;
     readonly isDriven: boolean;
     readonly isManaged: boolean;
+    /** The terminal this launch has the launcher hold for each of its programs; none for a program on pipes. */
+    readonly terminal: PipeTerminal | undefined;
     readonly callerInput: (() => AsyncIterable<Uint8Array>) | undefined;
   },
   call: {
@@ -143,29 +152,27 @@ function startStreamChild(
     readonly options: Parameters<PipeRunDeps["start"]>[1];
   },
 ): PipeChild {
-  const { run, actions, callerInput } = session;
+  const { run, actions, callerInput, terminal } = session;
   const { argv, options } = call;
-  const proc = Bun.spawn({
-    cmd: [...argv],
+  const started = startChild(argv, {
     cwd: options.cwd,
     env: {
       ...options.env,
       ...Object.fromEntries([starterBuildEntry(ownBuildIdentity(Bun.version))]),
       ...(actions !== undefined && { [SEATD_VARIABLE.pipeParentSource.current]: actions.source }),
     },
-    stdin: "pipe",
-    stdout: "pipe",
-    stderr: "pipe",
+    terminal,
   });
+  const proc = started.child;
   run.generation += 1;
   const childGeneration = run.generation;
   const capture = new ChildCapture(
     run,
-    proc,
+    started.captured,
     options.isStdoutRelayed === true && !session.isDriven,
-    subscribersOf(run, actions, { pid: proc.pid, command: argv[0] ?? "", cwd: options.cwd }),
+    subscribersOf(run, actions, { pid: proc.pid, command: argv[0] ?? "", cwd: options.cwd, terminal }),
   );
-  const guardedInput = createGuardedInput(actions, capture.input(sinkOf(proc)));
+  const guardedInput = createGuardedInput(actions, capture.input(started.input));
   // Registered launches bind the relay that also handles swaps. A standalone
   // launch needs the same single boundary-aware writer, without control hooks.
   let standalone: Relay | undefined;

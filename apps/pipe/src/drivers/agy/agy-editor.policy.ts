@@ -3,6 +3,10 @@ import { defaultTerminal, type TerminalProfile } from "./agy-terminal-profile.po
 
 const digest = (text: string): string => new Bun.CryptoHasher("sha256").update(text).digest("hex");
 
+/** Whether a row is the editor with nothing typed in it: the bare prompt, or the prompt showing AGY's own hint. */
+function emptyPrompt(row: string | undefined, ui: TerminalProfile): boolean {
+  return row !== undefined && (row.trimEnd() === ui.labels.prompt || ui.patterns.hint.test(row.trimEnd()));
+}
 function promptOf(lines: string[], footer: string, ui: TerminalProfile): string | undefined {
   if (footer.includes(ui.labels.task) && lines.at(-1)?.trim() !== ui.labels.prompt) {
     const count = lines.length;
@@ -13,7 +17,11 @@ function promptOf(lines: string[], footer: string, ui: TerminalProfile): string 
       return;
     }
   }
-  const prompt = lines.pop();
+  let prompt = lines.pop();
+  if (emptyPrompt(prompt, ui)) {
+    // AGY's hint in an empty editor is its own text, never a draft.
+    ({ prompt } = ui.labels);
+  }
   if (
     !prompt ||
     (prompt !== ui.labels.prompt && !prompt.startsWith(`${ui.labels.prompt} `)) ||
@@ -89,4 +97,4 @@ interface View {
   effort: string | undefined;
 }
 
-export { digest, editor, type View };
+export { digest, editor, emptyPrompt, type View };

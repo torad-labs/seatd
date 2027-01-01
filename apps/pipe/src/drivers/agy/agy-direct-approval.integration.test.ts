@@ -2,7 +2,6 @@ import { expect, test } from "bun:test";
 import { recordField, stringField } from "../../acp/acp-json.policy.ts";
 import type { JsonRecord } from "../../acp/acp-json.types.ts";
 import { fixture } from "../../adapters/host-files/_native-fixture.ts";
-import { TerminalCatalog } from "../../adapters/host-files/agy-terminal-catalog.adapter.ts";
 import { wireNames } from "../../stream/operation-keys.policy.ts";
 import { required } from "../../stream/operation-value.policy.ts";
 import { session, uuid } from "../../translators/_desktop-samples.ts";
@@ -21,7 +20,6 @@ test("initialization carries only observed permission settings and never asserts
     try {
       Object.assign(s.wall.options.launch, { permissionMode: permission });
       s.wall.opening = "open";
-      s.wall.catalog = new TerminalCatalog(s.dir, [], s.dir);
       s.show(panel);
       const reply = required(recordField(s.frames.at(-1), "response"));
       const fields = required(recordField(reply, "response"));

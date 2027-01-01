@@ -22,8 +22,9 @@ import type { TerminalProfile } from "./agy-terminal-profile.policy.ts";
 
 const TERMINAL_COLUMNS = 112;
 const SECOND_TASK = 3;
-const { join, rmSync, temporary, writeFileSync }: typeof fixture = fixture;
+const { rmSync, temporary, writeFileSync }: typeof fixture = fixture;
 
+const before = "gemini-helium-low";
 const after = "gemini-4-neon-low";
 const bar = "─".repeat(TERMINAL_COLUMNS);
 const input = (model: string, draft = ""): string =>
@@ -45,8 +46,11 @@ const change = encodeDesktop({
 });
 const settings = encodeDesktop({ type: "control_request", id: "read", name: "get_settings", payload: {} });
 function pickerAdapter(dir: string, ui?: TerminalProfile): InteractiveAgy {
-  const standard = { folder: dir, library: "", namespace: [] };
+  const standard = { folder: dir, library: "" };
   const adapter = new InteractiveAgy({
+    start: (): never => {
+      throw new Error("This scene starts no program");
+    },
     standard,
     ...(ui && { ui }),
     launch: parseClaudeArgs([], { fallbackVersion: "2.1.358" }),
@@ -109,39 +113,37 @@ function running(wall: InteractiveAgy): void {
     tasks.running(step, "root");
   }
 }
-function attempts(path: string): unknown[] {
+function journal(path: string, sql: string): unknown[][] {
   const db = exchangeRecords(path);
   try {
-    return db.query("select operation from exchange where phase='attempt'").values();
+    return db.query(sql).values();
   } finally {
     db.close();
   }
 }
-const confirmed = [
+const attempts = (path: string): unknown[][] =>
+  journal(path, "select operation from exchange where phase='attempt'");
+const MODELS =
+  "select json_extract(data,'$.model') from exchange where operation in ('selectModel','ack') and json_extract(data,'$.model') is not null";
+const modelLine: string = `/model ${after}\r`;
+// What Desktop is told when the line is typed: that it was typed, and the name on it.
+const typed: JsonRecord[] = [
   {
     response: {
       [wireNames.requestId]: "pick",
       subtype: "success",
-      response: { [wireNames.selectedModel]: "gemini-4-neon", source: "native_picker", effort: "low" },
+      response: { [wireNames.requestedModel]: after, source: "native_command" },
     },
   },
 ];
-function selections(path: string): unknown[][] {
-  const audit = exchangeRecords(path);
-  try {
-    const rows = audit
-      .query(
-        "select json_extract(data,'$.model') from exchange where operation in ('selectModel','ack') and json_extract(data,'$.model') is not null",
-      )
-      .values();
-    return rows;
-  } finally {
-    audit.close();
-  }
-}
-test("standard binding with two running workers routes a parent picker independently of result or idle", async () => {
-  // The final keyboard write is recorded only. These are supplied screen
-  // fixtures, not model or worker observations. No AGY executable is opened.
+const unlisted = encodeDesktop({
+  type: "control_request",
+  id: "unlisted",
+  name: "set_model",
+  payload: { model: "claude-antigravity--gem-4-carbon" },
+});
+test("standard binding with two running workers types the parent's model line independently of result or idle", async () => {
+  // Keyboard writes are recorded only, and the screens are supplied. No AGY executable is opened.
   const dir = temporary("seatd-picker-");
   const { wall, output, writes, bound, show, current } = windowOf(dir);
   try {
@@ -152,37 +154,42 @@ test("standard binding with two running workers routes a parent picker independe
     show("Requesting permission for:\ncommand\n> 1. Yes, run command");
     expect(writes).toEqual([]);
     show(input("Gemini Helium"));
-    expect(await pending).toBe("requested");
-    expect(writes).toEqual(["/model"]);
-    show(input("Gemini Helium", " /model"));
-    expect(writes).toEqual(["/model"]);
-    show(`Set a model, or run a single prompt on another model\n> /model x\n${bar}`);
-    expect(writes).toEqual(["/model"]);
-    show(`Set a model, or run a single prompt on another model\n> /model\n${bar}`);
-    const menu =
-      "\nSwitch Model\n> Gemini Neon\n  Gemini Helium (current)\n\n  Effort  ◂        ◉──────────────○\n                  low          medium\nKeyboard: ↑/↓ Navigate  ←/→ Effort  enter Select  esc Go Back";
-    show(menu);
-    show(menu);
-    expect(writes).toEqual(["/model", "\r", "\r"]);
-    expect(output.some((x) => x.type === "control_response")).toBe(false);
-    writeFileSync(join(dir, "settings.json"), JSON.stringify({ model: "Gemini Neon (Low)" }));
+    expect(await pending).toBe("local");
+    // AGY's own command, whole, on one line. Desktop is told it was typed, and nothing of the request stays here.
+    expect(writes).toEqual([modelLine]);
+    expect(output.filter((x) => x.type === "control_response")).toMatchObject(typed);
+    // A model AGY does not list is refused, and nothing is typed for it.
+    expect(await bound.read(unlisted)).toBe("scope_mismatch");
+    expect(writes).toEqual([modelLine]);
+    expect(output.at(-1)?.response).toMatchObject({ [wireNames.requestId]: "unlisted", subtype: "error" });
+    // The model AGY is on is what its screen shows, before it has drawn the change and after.
+    expect(await bound.read(settings)).toBe("local");
+    expect(output.at(-1)).toMatchObject({ response: { response: { effective: { model: before } } } });
     show(input("Gemini Neon"));
-    show(current());
-    expect(output.filter((x) => x.type === "control_response")).toMatchObject(confirmed);
-    const rows = selections(bound.path);
+    expect(await bound.read(settings)).toBe("local");
+    expect(output.at(-1)).toMatchObject({ response: { response: { effective: { model: after } } } });
+    // The same request again is typed again and answered again.
+    expect(await bound.read(change)).toBe("local");
+    expect(writes).toEqual([modelLine, modelLine]);
+    // The journal has them by alias alone: the model asked for, the one refused, and the name typed.
+    const rows = journal(bound.path, MODELS);
     const expectedAliases = 3;
-    expect(rows).toHaveLength(expectedAliases);
-    expect(new Set(rows.flat()).size).toBe(2);
+    expect(new Set(rows.flat()).size).toBe(expectedAliases);
     expect(JSON.stringify(rows)).not.toContain("neon");
     expect(tasks.shell.size).toBe(2);
     expect(output.some((x) => x.type === "result" || x.subtype === "task_notification")).toBe(false);
-    expect(await bound.read(settings)).toBe("local");
-    expect(output.at(-1)).toMatchObject({ response: { response: { effective: { model: after } } } });
     expect(editor(current())).toMatchObject({ model: "Gemini Neon", draft: "" });
     expect(await bound.read(encodeDesktop(user(crypto.randomUUID(), "Confirm")))).toBe("transferring");
     expect(writes.at(-1)).toBe(`${paste("Confirm")}\r`);
     expect(received(output)).toEqual(output);
-    expect(attempts(bound.path)).toEqual([["selectModel"], ["settings"], ["submit"]]);
+    expect(attempts(bound.path)).toEqual([
+      ["selectModel"],
+      ["selectModel"],
+      ["settings"],
+      ["settings"],
+      ["selectModel"],
+      ["submit"],
+    ]);
   } finally {
     wall.finish();
     await bound.close();
@@ -217,7 +224,7 @@ test("rapid root input waits for the native keyboard and preserves one command",
     rmSync(dir, { recursive: true, force: true });
   }
 });
-test("profile controls apply to a new owner and never enter unrecognized picker text", async () => {
+test("profile controls apply to a new owner, and a model line is never typed over a draft", async () => {
   const dir = temporary("seatd-ui-");
   const path = pathInRoot(dir, ROOT_FILE.harnessProfiles);
   const warnings: string[] = [];
@@ -233,16 +240,19 @@ test("profile controls apply to a new owner and never enter unrecognized picker 
     expect(wall.keyboard.ui.submitSpacingMs).toBe(configuredSpacing);
     expect(activePermission("Review:\nsynthetic\n> Confirm", ui)).toBe("synthetic");
     show(input("Gemini Helium"));
-    expect(await bound.read(change)).toBe("requested");
-    expect(writes).toEqual(["/choose"]);
+    expect(await bound.read(change)).toBe("local");
+    expect(writes).toEqual([`/choose ${after}\r`]);
     writeFileSync(path, profileText({ picker: "/bad\r" }));
     const next = await loadTerminalProfile(log, dir);
     expect(next.keys.picker).toBe("/model");
     expect(warnings).toHaveLength(1);
-    show("> /choose\n────");
-    expect(writes).toEqual(["/choose"]);
-    show("Pick one\n> /choose\n────");
-    expect(writes).toEqual(["/choose", "\r"]);
+    show(input("Gemini Helium", " unsent"));
+    const held = bound.read(change);
+    await Promise.resolve();
+    expect(writes).toHaveLength(1);
+    show(input("Gemini Helium"));
+    expect(await held).toBe("local");
+    expect(writes).toEqual([`/choose ${after}\r`, `/choose ${after}\r`]);
     expect(received(output).some((e) => e.type === "result")).toBe(false);
   } finally {
     wall.finish();
@@ -260,11 +270,15 @@ test("an active root preserves multiline follow-up as one paste and waits for th
     const text = "First paragraph\n\n最後";
     expect(await bound.read(encodeDesktop(user(id, text, "next")))).toBe("transferring");
     expect(writes).toEqual([`\x1b[200~${text}\x1b[201~\r`]);
+    const entered = wall.keyboard.lastEnter;
     const switching = bound.read(change);
     expect(writes).toHaveLength(1);
     show(input("Gemini Helium"));
-    expect(await switching).toBe("requested");
-    expect(writes.at(-1)).toBe("/model");
+    // The editor is free again, and AGY ignores an Enter pressed too soon after the last: the line waits out the gap.
+    expect(writes).toHaveLength(1);
+    expect(await switching).toBe("local");
+    expect(writes.at(-1)).toBe(modelLine);
+    expect(wall.keyboard.clock() - entered).toBeGreaterThanOrEqual(wall.keyboard.ui.submitSpacingMs);
     expect(wall.keyboard.pickup("First paragraph", 1)).toEqual([]);
     expect(wall.keyboard.pickup(text, 2)).toEqual([id]);
     expect(wall.keyboard.pickup(text, 2)).toEqual([]);

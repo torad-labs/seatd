@@ -22,7 +22,7 @@ test("a real pipe records a rejected command in both directions without exposing
   expect(lines[0]?.response).toMatchObject({
     [wireNames.requestId]: secret,
     subtype: "error",
-    error: "seatd [unsupported] No verified translation is available for this operation.",
+    error: "seatd [unavailable] Missing target, callback or owner evidence.",
   });
   expect(lines.some((line) => line.state === "refused")).toBe(false);
   expect(lines[1]).toMatchObject({
@@ -40,7 +40,7 @@ test("a real pipe records a rejected command in both directions without exposing
       .all();
     expect(rows.map((row) => row.phase)).toEqual([
       "attempt",
-      "unsupported",
+      "unavailable",
       "observation",
       "attempt",
       "unavailable",
@@ -55,7 +55,7 @@ test("a real pipe records a rejected command in both directions without exposing
       )
       .all();
     expect(sources).toEqual([
-      { layer: "seatd", cause: "translation_gap" },
+      { layer: "seatd", cause: "missing_evidence" },
       { layer: "seatd", cause: "missing_evidence" },
     ]);
   } finally {

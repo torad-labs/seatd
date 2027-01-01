@@ -10,7 +10,7 @@ import { addressesFailure, plannerEnd, replyStep, type Stop } from "./agy-termin
 import { completeCover } from "./agy-terminal-gesture.service.ts";
 import type { TerminalOwner } from "./agy-terminal-owner.types.ts";
 import { permission } from "./agy-terminal-permission.adapter.ts";
-import { legacyTask, terminalTask } from "./agy-terminal-task.policy.ts";
+import { terminalTask } from "./agy-terminal-task.policy.ts";
 
 const USER_REQUEST = /^<USER_REQUEST>\n(?<message>[\s\S]*?)\n<\/USER_REQUEST>(?:\n|$)/u;
 function readTranscript(connection: TerminalOwner, frame: string, stop?: Stop): void {
@@ -221,39 +221,33 @@ function moveAddress(connection: TerminalOwner, from: number, to: number): void 
   }
 }
 function observeTask(connection: TerminalOwner, row: JsonRecord, owner: string): void {
-  if (connection.options.standard) {
-    connection.routes.tasks.childResult(owner, row);
-    // A terminal foreground tool result retires its launch address.
-    // Only the independent background completion envelope can end a task.
-    if (
-      row.source === "MODEL" &&
-      row.type === "GENERIC" &&
-      (row.status === "ERROR" || row.status === "DONE") &&
-      !arrayField(row, "truncated_fields").includes("content")
-    ) {
-      connection.routes.tasks.step({ [wireNames.stepIndex]: row.step_index, state: row.status }, owner);
-    }
+  connection.routes.tasks.childResult(owner, row);
+  // A terminal foreground tool result retires its launch address.
+  // Only the independent background completion envelope can end a task.
+  if (
+    row.source === "MODEL" &&
+    row.type === "GENERIC" &&
+    (row.status === "ERROR" || row.status === "DONE") &&
+    !arrayField(row, "truncated_fields").includes("content")
+  ) {
+    connection.routes.tasks.step({ [wireNames.stepIndex]: row.step_index, state: row.status }, owner);
   }
   const task = terminalTask(row, owner);
   if (task) {
-    if (connection.options.standard) {
-      // The transcript and the next invocation can witness the same start.
-      // Consume the one launch address. A stopped address cannot finish twice.
-      if (task.state === "RUNNING") {
-        connection.routes.tasks.running(task.index, owner);
-      } else {
-        connection.routes.tasks.step(
-          {
-            state: task.state,
-            [wireNames.stepIndex]: task.index,
-            [wireNames.stepType]: "tool",
-            [wireNames.toolName]: "run_command",
-          },
-          owner,
-        );
-      }
+    // The transcript and the next invocation can witness the same start.
+    // Consume the one launch address. A stopped address cannot finish twice.
+    if (task.state === "RUNNING") {
+      connection.routes.tasks.running(task.index, owner);
     } else {
-      connection.observe(legacyTask(task));
+      connection.routes.tasks.step(
+        {
+          state: task.state,
+          [wireNames.stepIndex]: task.index,
+          [wireNames.stepType]: "tool",
+          [wireNames.toolName]: "run_command",
+        },
+        owner,
+      );
     }
   }
 }

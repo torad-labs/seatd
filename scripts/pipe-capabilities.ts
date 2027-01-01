@@ -15,7 +15,6 @@ const tables = new Set([
   "initFields",
   "outgoing",
   "requestIntents",
-  "callbackIntents",
   "ANSWER_KINDS",
   "TARGET_ENTITY_KINDS",
   "incoming",
@@ -87,7 +86,6 @@ const transportProperties = new Set([
   "frame",
   "isStopped",
   "isClosing",
-  "address",
   "keyboard",
   "ui",
   "write",
@@ -102,6 +100,7 @@ const transportProperties = new Set([
 const transportCalls = new Set([
   "includes",
   "waitForChange",
+  "spaced",
   "pickerEditor",
   "frame",
   "usesEditor",
@@ -118,10 +117,7 @@ const delegates: ReadonlyMap<string, string> = new Map([
     "dispatchTerminal",
     "begin connection.screen.frame answerTerminal inspectTerminal requestModel requestEnd connection.sendInput control",
   ],
-  [
-    "requestModel",
-    "pickerEditor connection.keyboard.usesEditor pickFor setTimeout expirePicker connection.put",
-  ],
+  ["requestModel", "pickerEditor connection.keyboard.usesEditor pickFor connection.put connection.observe"],
   [
     "sendInput",
     "this.keyboard.submit this.routes.reviewPrompt command.parts.join safePaste Promise.withResolvers digest io.release io.observe typeInput type review.then",

@@ -438,20 +438,40 @@ establish their order when their full paste spans cover every pending address ex
 Incomplete or conflicting rows cannot supply that evidence.
 
 The [managed launcher](../apps/pipe/src/acp/acp-process.adapter.ts) selects a single native
-interactive AGY process on eligible Linux Desktop launches. The existing Desktop command
-line needs no extra flag. The [owner check](../apps/pipe/src/adapters/host-files/agy-desktop-owner.adapter.ts)
-requires a supported permission mode, the screen library, a trusted working directory
-and an isolated profile or a private bubblewrap overlay. A named resume also needs its
-native transcript. Explicit wire modes, recordings, forks and launches without the
-necessary resources retain their own entry paths. A running session never changes
-transport to retry a command.
+interactive AGY process on eligible Desktop launches, on Linux and on macOS. The existing
+Desktop command line needs no extra flag. The [owner check](../apps/pipe/src/adapters/host-files/agy-desktop-owner.adapter.ts)
+requires a supported permission mode and the screen library. A named resume also needs its
+native transcript. `--agy-wire=interactive` asks for the same terminal by name and is
+refused, with what is missing, when the profile or the screen library is not there. The
+ACP wires, recordings, forks and launches without the necessary resources retain their own
+entry paths. A running session never changes transport to retry a command.
+
+The pipe starts that AGY process, on a terminal the pipe holds: the same start every
+program of a `seatd-pipe` launch goes through
+([`pipe-child-start.adapter.ts`](../apps/pipe/src/pipe/pipe-child-start.adapter.ts)). The
+adapter is given that start and nothing else. It types keys on the terminal and reads what
+AGY draws. It opens no terminal and starts no AGY of its own.
+
+AGY runs on the person's own profile, as it is, on every system. Nothing is mounted over
+it and nothing is copied. Every server the launch names is registered once, in the one
+folder AGY is given for the session. The status of a server is what AGY's own catalog in
+that profile lists when it is asked.
+
+The launch's working directory is trusted for the session. Desktop starts its agent in the
+folder the person opened the session in and asks nothing more there, so the launch is their
+word for that folder. When AGY's saved settings do not already trust it, AGY is told so
+for this one session through its session settings flag. Nothing is written to AGY's
+settings, and no question on AGY's screen is answered for the person.
 
 The [terminal profile](../apps/pipe/src/drivers/agy/agy-terminal.json) defines the
-editor, pending rows, permission prompts, local model selector and keyboard gestures.
+editor, pending rows, permission prompts, AGY's model command, keyboard gestures, and the
+launch words for session settings and trust (`launch.settings`, `launch.trust`). Its
+patterns accept AGY's own mode before the model in the footer, a blank status while a
+draft is typed, and the hint AGY shows in an empty editor (`patterns.hint`).
 Override individual fields in `harness-profiles.json` under the Claude profile’s
 `pipeHarnessMap.harnesses.antigravity.terminal`. The pipe reads the file on each
 new launch. Live prompts retain their original controls. For example, to change
-the local selector and its expected native help line together, use this override.
+the word of AGY's model command, use this override.
 
 ```json
 [{
@@ -460,8 +480,7 @@ the local selector and its expected native help line together, use this override
     "harnesses": {
       "antigravity": {
         "terminal": {
-          "keys": { "picker": "/choose" },
-          "labels": { "help": "Pick one" }
+          "keys": { "picker": "/choose" }
         }
       }
     }
@@ -495,12 +514,6 @@ itself carries no message and supplies no pickup evidence. Cancel targets one me
 A task Stop accepts the bare SDK form and the manager’s optional boolean `by_person`.
 It needs a scoped task or child address and independent evidence of termination.
 
-The explicit `seatd-pipe --agy --agy-wire=direct --agy-bin=/absolute/path/to/agy`
-route uses the print stream. A root PreInvocation hook has a 250 ms response window.
-It can carry one immediate message while open. It cannot promote work that was already
-written. The pipe does not reconstruct a batch from waiting notices or interrupt work
-to steer.
-
 Only a matching approval for the same inputs can authorize an operation. Native
 permission checks stay enabled. A missing route is reported separately from a
 decision by Desktop or AGY. After an ambiguous disconnect, never replay a command
@@ -508,18 +521,34 @@ or infer completion from process exit.
 
 ### AGY terminal repaint
 
-The Linux AGY terminal uses the matching native screen library with
+The AGY terminal uses the matching native screen library with
 `sd_take_sync_end` to answer a mode 2026 query. When AGY brackets a repaint,
-the writer waits for the end marker before inspecting the updated editor.
-A timed-out update alone provides no repaint evidence. An expired picker cannot confirm a late selection.
-Older libraries keep the unmarked path and do not advertise this capability.
-Without markers, PTY chunks can split the editor and draft or effort at a point
-indistinguishable from a complete repaint. The fallback checks visible changes
-and same-editor row paints, but cannot guarantee an atomic frame.
+the screen is read only after the end marker. An update the terminal lets go of
+by a timeout or an overflow is not read as a finished drawing. Older libraries
+keep the unmarked path and do not advertise this capability: without markers,
+every delivery is read as it arrives.
 
-When an initial review overlaps a picker timeout, the physical writer keeps
-the existing repaint wait in `Write.wake`. That slot holds either the submit
-spacing timer or the shared repaint resolver. Only picker expiry can transfer
-the wait into that slot. A spacing timer already running rechecks the editor
-at its deadline and is cancelled if the writer closes first.
-The timed-out selection address is retired. No answer or model is cached.
+`Write.wake` holds the submit spacing timer and nothing else. A spacing timer
+already running rechecks the editor at its deadline and is cancelled if the
+writer closes first.
+
+### AGY model change
+
+A model change from Desktop is AGY's own command, typed whole on one line: the
+command word from the profile (`keys.picker`, `/model` by default), then the name
+AGY lists for that model at the effort its footer shows, then Enter. AGY takes
+the line at once, during an answer too, and the answer goes on. No menu is
+opened, nothing is walked, and nothing waits for the turn to end.
+
+The line goes to the empty editor only: it waits in the binding while a draft, a
+permission prompt or another write has the keyboard, and for the gap AGY wants
+between two Enter presses (`submitSpacingMs`), since AGY ignores an Enter pressed
+sooner. The adapter keeps nothing of the request. Desktop is told the line was
+typed (`source: native_command`, with the name typed), which is what this side
+can know. The model AGY is on is what its screen shows, and that is what a
+settings request reports. A model AGY does not list, or an effort that model
+does not have, is refused with nothing typed.
+
+AGY saves the model as the one it opens with next. AGY runs on the person's own
+profile, so a change made from Desktop is the change they would see after typing
+the same command in AGY themselves.

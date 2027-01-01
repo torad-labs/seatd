@@ -58,22 +58,6 @@ async function answerAt(
   }
 }
 
-test("one root hook preserves a single multipart message and excludes late C", async () => {
-  const replies: string[] = [];
-  const answer = await answerAt({ hookEventName: "PreInvocation" }, (hooks): void => {
-    replies.push(hooks.steer(["A", "B", "B"]), hooks.steer(["C"]));
-  });
-  expect(replies).toEqual(["answered", "unavailable"]);
-  expect(answer).toEqual({ injectSteps: [{ userMessage: "ABB" }] });
-  const child = await answerAt(
-    { hookEventName: "PreInvocation", rootConversationId: "parent" },
-    (hooks): void => {
-      hooks.steer(["C"]);
-    },
-  );
-  expect(child).toEqual({});
-});
-
 test("a late permission never authorizes a sibling or replaces a cancelled verdict", async () => {
   const replies: string[] = [];
   const ask = { hookEventName: "PreToolUse", toolCall: { id: "a", name: "read_file", args: {} } };

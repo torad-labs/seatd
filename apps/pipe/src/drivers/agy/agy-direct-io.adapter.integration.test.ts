@@ -138,7 +138,7 @@ function transport(
             return "expired";
           }
           pending = writer.write(`${JSON.stringify(command)}\n`).then((status) => {
-            observe({ kind: "transport", id: command.id, status });
+            observe({ kind: "ack", id: command.id, facts: { status } });
           });
           return "transferring";
         },
@@ -186,7 +186,7 @@ test("one complete command per handoff, independent events and controls during w
     expect(events.map((e) => e.kind)).toEqual(["ask", "unavailable"]);
     const output = new Response(proc.stdout).text();
     await drain();
-    expect(events.at(-1)).toEqual({ kind: "transport", id, status: "flushed" });
+    expect(events.at(-1)).toEqual({ kind: "ack", id, facts: { status: "flushed" } });
     await pair.close();
     await finish();
     expect(await output).toBe(`${"!".repeat(2 ** OUTPUT_BITS)}${JSON.stringify(calls[0])}\n`);
@@ -202,7 +202,7 @@ test("one complete command per handoff, independent events and controls during w
         "interrupt",
         "interrupt",
         "unavailable",
-        "transport",
+        "ack",
       ]);
     } finally {
       journal.close();

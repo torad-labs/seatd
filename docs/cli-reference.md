@@ -1972,7 +1972,7 @@ Exit 0 on success or help, 1 on any error (including bad usage). No JSON output.
 ## Pipe seats: seatd-pipe
 
 ```
-seatd-pipe [--name NAME] [--program WORD] [--group GROUP] [--kind interactive|worker] [--ephemeral] [--tag KEY=VALUE]... [--root PATH] [--events NEW_DIR | --stream-v2 NEW_DIR] [--adapter NAME | --pipe-profile FILE] [--translator NAME] [--] PROGRAM [ARGS...]
+seatd-pipe [--name NAME] [--program WORD] [--group GROUP] [--kind interactive|worker] [--ephemeral] [--tag KEY=VALUE]... [--root PATH] [--tty] [--tty-size COLSxROWS] [--events NEW_DIR | --stream-v2 NEW_DIR] [--adapter NAME | --pipe-profile FILE] [--translator NAME] [--] PROGRAM [ARGS...]
 seatd-pipe --subscribe DIR
 seatd-pipe --sources-v2
 seatd-pipe --read-v2 (DIR | --source UUID) [--after SEQ | --range FROM:TO | --snapshot [SEQ]] [--translator NAME]
@@ -1998,6 +1998,8 @@ Selecting an [adapter or translator](pipe-drivers.md) explicitly starts a standa
 | `--ephemeral` | off | Marks the seat as short-lived (`ephemeral: true`) so `seatd list --exclude-ephemeral` hides it. |
 | `--tag KEY=VALUE` | none | Repeatable metadata tag (later values override earlier keys). Bounded to 16 entries, key `[A-Za-z0-9._:/-]{1,64}`, value 1–128 Unicode code points with no control characters or lone surrogates, and 256 UTF-8 bytes after `JSON.stringify(tags)`. |
 | `--root PATH` | discovered | Daemon root. |
+| `--tty` | off | Run the program on a terminal the launcher holds, 80 columns by 24 rows, and not on pipes. See [a program that needs a terminal](#a-program-that-needs-a-terminal). |
+| `--tty-size COLSxROWS` | `80x24` | The same, on a terminal of this size: each from 1 to 999. |
 | `--events NEW_DIR` | off | Publish [Pipe Events v1](pipe-events.md) in a new private directory. Raw I/O can contain secrets. |
 | `--subscribe DIR` | separate command | Stream that launcher's events as NDJSON. No input or control access. |
 | `--stream-v2 NEW_DIR` | automatic directory | Choose a new absolute directory instead. Mutually exclusive with `--events`. Keep journals, action payloads and owner tokens private. |
@@ -2009,7 +2011,8 @@ Selecting an [adapter or translator](pipe-drivers.md) explicitly starts a standa
 
 Options take a separate value (no `=`) and go before the program. Absolute paths are used as given, relative paths
 containing `/` resolve from the working directory, and bare names use `PATH`. No shell is used; the daemon's launch
-plan can wrap the command or add arguments. If `--kind`, `--ephemeral`, or `--tag` is passed to an older daemon that
+plan can wrap the command or add arguments. One file is the exception: an executable file that the system says is no
+program it can run, a script with no `#!` line, is run by `/bin/sh`, as a shell runs it. If `--kind`, `--ephemeral`, or `--tag` is passed to an older daemon that
 does not advertise `seat-classification`, `seatd-pipe` logs a warning to stderr and omits those fields so the program
 still runs.
 
@@ -2040,6 +2043,36 @@ still runs.
 | 0 | Help (`-h`, `--help`, printed on stderr) |
 | 2 | Bad invocation |
 | 127 | Program not found, or could not be spawned unseated |
+
+### A program that needs a terminal
+
+A program that draws a screen, or asks whether it is talking to a person before it turns its interactive side on,
+does nothing useful on pipes. With `--tty` the launcher opens a terminal, holds it, and starts the program on it. The
+launch is the same pipe seat in every other way: the same journal, stream, adapters, translators and actions.
+
+```sh
+seatd-pipe --tty -- vim notes.txt
+seatd-pipe --tty-size 112x35 --stream-v2 /run/user/1000/agent -- agy
+```
+
+- **Output.** A terminal is one stream. What the program writes to its output or its errors comes out as the
+  launcher's standard output, and is recorded as `stdout`; nothing is recorded as `stderr`. The bytes are the
+  terminal's own: line ends are a return and a line feed, and a program that draws a screen writes the escape
+  sequences that draw it. The launcher reads no screen and answers no query the program sends the terminal. An
+  adapter that wants the screen makes one from the bytes.
+- **Input.** What the caller writes is typed, as keys. The terminal shows what is typed unless the program turned
+  that off.
+- **End of input.** When the caller's input ends, Ctrl-D is typed once: a terminal has no other way to say that
+  nothing more will be typed. A program reading lines takes it as the end of its input, and a program reading keys
+  takes it as that key. Keep the input open for as long as the program should run.
+- **The program's end.** The program leads the terminal's session. When it ends, the system hangs the terminal up,
+  as when a terminal window closes: what the program left running there is sent the hang-up signal, and the launch
+  ends with the program's exit. On pipes, what a program leaves behind runs on. A process that must outlive a program
+  on a terminal detaches itself from it (`nohup`, `setsid`), as from any terminal.
+- **`TERM`.** The program gets the caller's `TERM`, or `xterm-256color` when the caller has none.
+- **Size.** The terminal keeps the size it was started with.
+- **Journal.** The program's `process` frames carry `terminal` with its `cols` and `rows`. A reader older than
+  this field refuses those frames.
 
 A leading `--agy` or `--codex` selects a Desktop bridge mode instead; a leading `--sync-agy [--watch]` mirrors
 transcripts without launching a pipe seat, leaving out conversations held in an agent check's own folder. See the [Desktop Pipe Seats](https://github.com/torad-labs/seatd/wiki/Desktop-Pipe-Seats) wiki page.

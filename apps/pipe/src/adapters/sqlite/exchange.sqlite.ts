@@ -36,10 +36,7 @@ function exchangeJournal(dir: string): {
         },
       ): void {
         const details = summary(exchange, alias);
-        let { phase } = options;
-        if (phase === "observation" && exchange.kind === "ack" && details.ownerSelection === true) {
-          phase = "outcome";
-        }
+        const { phase } = options;
         insert.run(
           Date.now(),
           options.direction,
@@ -57,18 +54,9 @@ function exchangeJournal(dir: string): {
   }
 }
 
-function readJournal(path: string): unknown[] {
-  const db = new Database(path, { readonly: true });
-  try {
-    return db.query("SELECT seq,direction,phase,operation,correlation FROM exchange ORDER BY seq").all();
-  } finally {
-    db.close();
-  }
-}
-
 /** Integration assertions may inspect an existing journal, never write into one. */
 function exchangeRecords(path: string): Database {
   return new Database(path, { readonly: true });
 }
 
-export { exchangeJournal, exchangeRecords, readJournal };
+export { exchangeJournal, exchangeRecords };

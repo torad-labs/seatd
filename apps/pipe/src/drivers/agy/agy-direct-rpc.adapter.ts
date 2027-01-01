@@ -15,7 +15,6 @@ import type { Answer, ToolRelay } from "./agy-direct-relay.types.ts";
 import { eagerCount, nativeList } from "./agy-tool-lookup.policy.ts";
 
 function listedPage(
-  connection: ToolRelay,
   observe: Observe,
   lookup: ToolLookup | undefined,
 ): (server: string, listing: ListedPage) => void {
@@ -31,20 +30,6 @@ function listedPage(
       ...(lookup && { lookup }),
       characters: JSON.stringify(page).length,
     });
-    if (!hasCursor && connection.opening.delete(server)) {
-      if (eagerCount(list) < list.length) {
-        connection.lazy.add(server);
-      }
-      if (connection.opening.size > 0) {
-        return;
-      }
-      const listed = connection.opened;
-      connection.opened = undefined;
-      // Finish responding to the MCP request before notifying the PTY.
-      if (listed) {
-        setImmediate(listed);
-      }
-    }
   };
 }
 function forwarder(connection: ToolRelay, folder: AgyRegistration, observe: Observe): SdkMessageForwarder {
@@ -111,7 +96,7 @@ function openRelay(
       },
     }),
 
-    onToolsListed: listedPage(connection, observe, lookup),
+    onToolsListed: listedPage(observe, lookup),
     approveCall: (server: string, message: JsonRecord, { signal }: { signal: AbortSignal }) =>
       connection.approve(server, message, signal, observe),
     forward: forwarder(connection, folder, observe),

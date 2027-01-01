@@ -8,15 +8,6 @@ type ToolScope = NonNullable<Extract<Command, { kind: "open" }>["tools"]>;
 type Answer = Extract<Command, { kind: "hostReply" | "decision" | "cancel" }>;
 interface ToolRelay {
   folder: AgyRegistration | undefined;
-  readonly bundles: Array<{
-    source: AgyRegistration;
-    release(): void;
-    keys: Map<string, string>;
-    prefix: string;
-  }>;
-  readonly opening: Set<string>;
-  opened: (() => void) | undefined;
-  readonly lazy: Set<string>;
   manifests: ReadonlyMap<string, SdkMcpManifest> | undefined;
   names: readonly string[];
   approve(

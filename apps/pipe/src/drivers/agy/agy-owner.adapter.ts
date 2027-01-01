@@ -1,32 +1,20 @@
 import type { ClaudeLaunchArgs } from "../../acp/acp.types.ts";
 import type { AcpBridgeConfig } from "../../acp/acp-bridge-config.policy.ts";
-import { AGY_PLUGINS, AGY_PROFILE } from "../../adapters/agy-state/agy-paths.policy.ts";
+import { AGY_PROFILE } from "../../adapters/agy-state/agy-paths.policy.ts";
 import {
   type DesktopOwner,
   resolveDesktopOwner,
 } from "../../adapters/host-files/agy-desktop-owner.adapter.ts";
-import { join } from "../../adapters/host-files/agy-folder.policy.ts";
-import { registerBundle } from "../../adapters/host-files/agy-terminal-registration.adapter.ts";
-import { hasLinuxTerminal } from "../../composition/platform.ts";
 
 function desktopOwner(bridge: AcpBridgeConfig, launch: ClaudeLaunchArgs): DesktopOwner | undefined {
-  if (!hasLinuxTerminal()) {
-    return;
+  const owner = resolveDesktopOwner(bridge, launch, AGY_PROFILE);
+  if (!owner && bridge.isInteractive === true) {
+    // The terminal was asked for by name, and there is nothing to run AGY on. No other way is tried in its place.
+    throw new Error(
+      "--agy-wire=interactive found nothing to run AGY on: it needs AGY's own profile under HOME with its settings.json, seatd's screen library beside seatd-pipe or in ~/.local/lib/seatd, a permission mode AGY has, and for a resume that conversation's transcript",
+    );
   }
-  return resolveDesktopOwner(bridge, launch, AGY_PROFILE);
-}
-function mountSdkBundle(
-  source: string,
-  home: string,
-  namespace: string[],
-  name: "ccd" | "seatd-desktop" = "seatd-desktop",
-): (() => void) | undefined {
-  return registerBundle(
-    source,
-    { plugins: join(home, AGY_PLUGINS), profile: join(home, AGY_PROFILE) },
-    namespace,
-    name,
-  );
+  return owner;
 }
 
-export { desktopOwner, mountSdkBundle };
+export { desktopOwner };

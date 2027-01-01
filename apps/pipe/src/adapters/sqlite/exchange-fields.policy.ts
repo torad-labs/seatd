@@ -1,7 +1,7 @@
 import type { JsonRecord } from "../../acp/acp-json.types.ts";
 import type { Command, Observation } from "../../stream/operation.types.ts";
 import { failureOwner, failureSources } from "../../stream/operation-failure.policy.ts";
-import { modelField, pickerEvidence } from "./exchange-model.policy.ts";
+import { modelField, typedModel } from "./exchange-model.policy.ts";
 
 function boundaryDetails(command: Extract<Command, { kind: "boundary" }>): JsonRecord {
   const { intent } = command;
@@ -80,8 +80,6 @@ function registrationSummary(exchange: Command | Observation, alias: (id: string
     case "toolRegistration":
       return {
         source: "seatd",
-        bundled: exchange.isBundled,
-        early: exchange.early,
         servers: exchange.servers,
         manifests: exchange.manifests,
         eager: exchange.eager,
@@ -120,10 +118,6 @@ function taskSummary(exchange: Command | Observation, alias: (id: string) => str
         item: exchange.contentBlock.kind,
         ...("call" in exchange.contentBlock && { call: alias(exchange.contentBlock.call) }),
       };
-    case "childProgress":
-      return { child: alias(exchange.child), step: exchange.step };
-    case "transport":
-      return { status: exchange.status };
     case "pickup":
       return {
         step: exchange.step,
@@ -134,7 +128,6 @@ function taskSummary(exchange: Command | Observation, alias: (id: string) => str
         }),
       };
     case "ownerRead":
-    case "toolProgress":
       return { step: exchange.step };
     default:
       return detail(exchange, alias);
@@ -195,8 +188,6 @@ function resultSummary(exchange: Command | Observation, alias: (id: string) => s
         ...(exchange.hasQueuePromotion === true && { queuePromotion: true }),
         hasModel: exchange.model !== undefined,
       };
-    case "progress":
-      return { step: exchange.step, length: exchange.text.length, isDone: exchange.state === "DONE" };
     case "stopHook":
       return { termination: exchange.termination ?? "absent", idle: exchange.isIdle, step: exchange.step };
     case "terminal":
@@ -243,7 +234,7 @@ function responseSummary(exchange: Command | Observation, alias: (id: string) =>
           source: selectedSource,
         };
       }
-      return pickerEvidence(exchange.facts, alias);
+      return typedModel(exchange.facts, alias);
     case "callbackIssue":
     case "unavailable":
       return {

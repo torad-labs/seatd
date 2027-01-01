@@ -1,6 +1,5 @@
 import { expect, test } from "bun:test";
 import type { JsonRecord } from "../../acp/acp-json.types.ts";
-import { AGY_PLUGINS } from "../../adapters/agy-state/agy-paths.policy.ts";
 import { fixture } from "../../adapters/host-files/_native-fixture.ts";
 import type { Command, Observation } from "../../stream/operation.types.ts";
 import { wireNames } from "../../stream/operation-keys.policy.ts";
@@ -13,7 +12,7 @@ import { nativeList } from "./agy-tool-lookup.policy.ts";
 const DESCRIPTION_COPIES = 2500;
 const HTTP_OK = 200;
 const REPLACEMENT_RPC = 3;
-const { join, mkdirSync, readdirSync, readFileSync, rmSync, temporary }: typeof fixture = fixture;
+const { join, readFileSync }: typeof fixture = fixture;
 
 const host = "anthropic/alwaysLoad";
 const native = "antigravity/alwaysLoad";
@@ -184,19 +183,8 @@ test("the bound SDK manifest, cursor and replacement use the same private MCP br
   }
 });
 
-async function early(
-  service: DirectTools,
-  home: string,
-): Promise<{
-  dir: string;
-  names: string[];
-  namespace: string[];
-  registered(folder: string): Record<string, { url: string; tools: unknown }>;
-  observed: Observation[];
-  readyCount(): number;
-}> {
-  const plugins = join(home, AGY_PLUGINS);
-  const namespace = ["/usr/bin/bwrap"];
+test("every server a launch names is registered once, under its own name, in the one folder AGY is given", async () => {
+  const service = new DirectTools();
   const observed: Observation[] = [];
   const names = ["ccd_session", "Desk", "plain"];
   const quiet = { toolsListResult: { tools: [first] } };
@@ -205,44 +193,19 @@ async function early(
     [wireNames.desk]: { toolsListResult: page },
     plain: quiet,
   };
-  mkdirSync(plugins, { recursive: true });
-  const signal = { count: 0 };
-  const dir = await service.start({ names, manifests }, (event) => observed.push(event), [], {
-    lookup: launchLookup([], "force"),
-    terminal: {
-      home,
-      namespace,
-      listed: () => {
-        signal.count += 1;
-      },
-    },
-  });
-  const registered = (folder: string): Record<string, { url: string; tools: unknown }> =>
-    JSON.parse(readFileSync(join(folder, "mcp_config.json"), "utf8")).mcpServers;
-  return { dir, names, namespace, registered, observed, readyCount: (): number => signal.count };
-}
-test("startup keeps ccd names stable, scopes early lists and leaves unrelated SDK tools on their original path", async () => {
-  const home = temporary("seatd-early-");
-  const service = new DirectTools();
   try {
-    const plugins = join(home, AGY_PLUGINS);
-    const { dir, names, namespace, registered, observed, readyCount } = await early(service, home);
-    expect(namespace.filter((x) => x === "--tmp-overlay")).toHaveLength(1);
-    expect(readdirSync(plugins)).toEqual([]);
-    const group = (prefix: string): Record<string, { url: string; tools: unknown }> =>
-      registered(required(namespace[namespace.indexOf(join(plugins, prefix)) - 1]));
-    expect(Object.keys(registered(join(dir, ".agents")))).toEqual(["plain"]);
-    expect(Object.keys(group("ccd"))).toEqual(["session"]);
-    expect(new URL(required(group("ccd").session).url).pathname.endsWith("/ccd_session")).toBe(true);
-    expect(required(group("seatd-desktop").Desk).tools).toEqual({ last: { eager: true } });
-    expect(names.map((name) => service.catalogName(name))).toEqual([
-      "ccd_session",
-      "seatd-desktop_Desk",
-      "plain",
-    ]);
+    const dir = await service.start({ names, manifests }, (event) => observed.push(event), [], {
+      lookup: launchLookup([], "force"),
+    });
+    const registered = (): Record<string, { url: string; tools: unknown }> =>
+      JSON.parse(readFileSync(join(dir, ".agents/mcp_config.json"), "utf8")).mcpServers;
+    expect(new Set(Object.keys(registered()))).toEqual(new Set(names));
+    expect(new URL(required(registered().ccd_session).url).pathname.endsWith("/ccd_session")).toBe(true);
+    expect(required(registered().Desk).tools).toEqual({ last: { eager: true } });
+    expect(observed.filter((e) => e.kind === "toolRegistration")).toMatchObject([{ servers: 3, eager: 1 }]);
+    // Each of them answers AGY's own request for its list, through the one relay.
     const bridge = required(service.bridge);
-    for (const [id, server] of ["plain", "Desk", "Desk", "ccd_session"].entries()) {
-      expect(service.awaitingLists()).toBe(true);
+    for (const [id, server] of names.entries()) {
       const res = await fetch(`${bridge.urlPrefix}/${server}`, {
         method: "POST",
         headers: { [wireNames.authorization]: `Bearer ${bridge.token}`, "Content-Type": "application/json" },
@@ -250,16 +213,10 @@ test("startup keeps ccd names stable, scopes early lists and leaves unrelated SD
       });
       expect(await res.json()).toMatchObject({ id });
     }
-    await new Promise<void>((resolve) => setImmediate(resolve));
-    expect(readyCount()).toBe(1);
-    expect(service.awaitingLists()).toBe(false);
-    expect(observed.filter((e) => e.kind === "toolRegistration")).toMatchObject([{ early: 2, eager: 1 }]);
+    expect(observed.filter((e) => e.kind === "toolsListed").map((e) => e.server)).toEqual(names);
     expect(service.replace("replace", ["plain", "new"], (event) => observed.push(event))).toBe("local");
-    expect(Object.keys(group("ccd"))).toEqual([]);
-    expect(Object.keys(group("seatd-desktop"))).toEqual([]);
-    expect(Object.keys(registered(join(dir, ".agents")))).toEqual(["new", "plain"]);
+    expect(new Set(Object.keys(registered()))).toEqual(new Set(["new", "plain"]));
   } finally {
     service.close();
-    rmSync(home, { recursive: true, force: true });
   }
 });

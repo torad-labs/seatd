@@ -43,6 +43,7 @@ async function relay(request: Request, stream?: PipeStreamV2Session): Promise<nu
       timer: deps.timer,
       signals: deps.signals,
       callerInput: deps.callerInput,
+      terminal: asked.terminal,
     });
   }
   const start = children?.start ?? deps.start;
@@ -150,6 +151,7 @@ function open(
     ...partsOf(profile, isAlone),
     isManaged,
     isScoped: asked.isScoped === true,
+    terminal: asked.terminal,
     ...(isManaged && { onUnhealthy: lost }),
     ...(!isManaged && { callerInput: deps.callerInput }),
     err: deps.err,

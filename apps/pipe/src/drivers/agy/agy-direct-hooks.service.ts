@@ -20,7 +20,6 @@ import {
 import { answerPrompt, answerReview, deliverQuestion, resolveDecision } from "./agy-direct-review.service.ts";
 import { DirectTasks } from "./agy-direct-tasks.service.ts";
 import type { AgyHookRun } from "./agy-pipe.types.ts";
-import { steerAtOpenHook } from "./agy-steer-transfer.service.ts";
 import { terminalHook } from "./agy-terminal-end.policy.ts";
 
 class DirectHooks {
@@ -211,15 +210,6 @@ class DirectHooks {
         this.observe({ kind: "unavailable", id, reason: "uncertain" });
       }
     });
-  }
-
-  steer(parts: readonly string[]): "answered" | "unavailable" {
-    const hook = this.opportunity;
-    if (hook === undefined) {
-      return "unavailable";
-    }
-    this.opportunity = undefined;
-    return steerAtOpenHook(hook, parts);
   }
 
   close(): void {

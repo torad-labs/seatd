@@ -7,14 +7,6 @@
     "isIssued": "boolean",
     "step": "number"
   },
-  "Address": {
-    "id": "string",
-    "target": "Pick",
-    "phase": "PickerPhase",
-    "prior": "string",
-    "moves": "number",
-    "deadline": "ReturnType<typeofsetTimeout>"
-  },
   "AgyCall": {
     "id": "string",
     "name": "string",
@@ -31,10 +23,6 @@
     "termination": "\"custom_hook\"|\"cancelled\"|\"natural\"|\"failed\"|\"other\"|\"absent\"",
     "gone": "Promise<void>"
   },
-  "CallbackAddress": {
-    "run": "AgyHookRun",
-    "hasReview": "boolean"
-  },
   "Channel": {
     "adapter": "OperationAdapter",
     "journal": "ReturnType<typeofexchangeJournal>",
@@ -49,7 +37,6 @@
     "parent": "string"
   },
   "DesktopProjection": {
-    "stream": "string|undefined",
     "context": "DesktopContext",
     "send": "(line:string)=>void"
   },
@@ -75,9 +62,9 @@
     "stopReplies": "newMap<string,StopReply>()"
   },
   "DirectQueries": {
-    "options": "DirectOptions|IsolatedBoundary",
+    "options": "DirectOptions",
     "identity": "{readonlyconversation:string;readonlymodel:string|undefined}|undefined",
-    "actions": "DirectActions|undefined"
+    "actions": "DirectActions"
   },
   "DirectTasks": {
     "observe": "Observe",
@@ -92,10 +79,6 @@
     "calls": "newMap<string,Address>()",
     "bridge": "SdkBridgeHandle|undefined",
     "folder": "AgyRegistration|undefined",
-    "bundles": "Array<{source:AgyRegistration;release():void;keys:Map<string,string>;prefix:string}>",
-    "opening": "newSet<string>()",
-    "opened": "(()=>void)|undefined",
-    "lazy": "newSet<string>()",
     "manifests": "ReadonlyMap<string,SdkMcpManifest>|undefined",
     "names": "readonlystring[]",
     "launch": "readonlystring[]"
@@ -125,11 +108,10 @@
     "options": "Options",
     "observe": "Observe",
     "screen": "ReturnType<typeofNativeTerminal>",
-    "term": "Bun.Terminal|undefined",
+    "term": "HeldTerminal|undefined",
     "state": "createTranslatorAgyState(Bun.env.HOME)",
     "childWire": "newChildWire()",
     "queries": "DirectQueries",
-    "catalog": "TerminalCatalog",
     "tools": "newDirectTools()",
     "routes": "DirectHooks",
     "listener": "ReturnType<typeoflistenForHooks>",
@@ -137,15 +119,8 @@
     "queueKey": "\"queue\"|\"send-immediately\"|undefined",
     "roster": "AgyRoster",
     "opening": "string|undefined",
-    "listWatch": "FsWatcher|undefined",
-    "listBudget": "ReturnType<typeofsetTimeout>|undefined",
-    "hasPendingLists": "boolean",
-    "refreshLists": "()=>void",
     "profile": "\"\"",
-    "initial": "newSet<string>()",
-    "address": "Address|undefined",
     "permission": "PermissionReply|undefined",
-    "watcher": "FsWatcher",
     "cursor": "0",
     "transcriptWatch": "FsWatcher",
     "debug": "\"\"",
@@ -227,11 +202,10 @@
     "options": "Options",
     "observe": "Observe",
     "screen": "ReturnType<typeofNativeTerminal>",
-    "term": "Bun.Terminal|undefined",
+    "term": "HeldTerminal|undefined",
     "state": "ReturnType<typeofcreateTranslatorAgyState>",
     "childWire": "ChildWire",
     "queries": "DirectQueries",
-    "catalog": "TerminalCatalog",
     "tools": "DirectTools",
     "routes": "DirectHooks",
     "listener": "ReturnType<typeoflistenForHooks>",
@@ -239,12 +213,8 @@
     "queueKey": "\"queue\"|\"send-immediately\"|undefined",
     "roster": "AgyRoster",
     "opening": "string|undefined",
-    "hasPendingLists": "boolean",
     "profile": "string",
-    "initial": "Set<string>",
-    "address": "Address|undefined",
     "permission": "PermissionReply|undefined",
-    "watcher": "FsWatcher",
     "cursor": "number",
     "transcriptWatch": "FsWatcher",
     "isStopped": "boolean",
@@ -266,6 +236,6 @@
     "stage": "\"review\"|\"draft\"|\"enter\"",
     "isAlternate": "boolean",
     "done": "Promise<void>",
-    "wake": "ReturnType<typeofsetTimeout>|PromiseWithResolvers<void>|undefined"
+    "wake": "ReturnType<typeofsetTimeout>|undefined"
   }
 }

@@ -242,12 +242,8 @@ function hostWatchesSeeWrites(): boolean {
 function NativeTerminal(options: ConstructorParameters<typeof TerminalView>[0]): TerminalView {
   return new TerminalView(options);
 }
-function hasLinuxTerminal(): boolean {
-  return process.platform === "linux";
-}
 
 export {
-  hasLinuxTerminal,
   hostBootId,
   hostFolderLease,
   hostLinuxPid,

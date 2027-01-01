@@ -101,9 +101,6 @@ function begin(
     return "busy";
   }
   if (
-    (!connection.options.standard &&
-      connection.options.launch.resume !== undefined &&
-      connection.options.launch.resume !== "") ||
     (command.effort !== undefined && command.effort !== "" && command.effort !== connection.options.effort) ||
     (command.model !== undefined &&
       command.model !== "" &&

@@ -3,7 +3,6 @@ import { messageOf } from "@seatd/protocol/thrown-error";
 import type { AgyChildren } from "../../acp/acp-agy-children.adapter.ts";
 import { linesOfBytes } from "../../acp/acp-files.adapter.ts";
 import { stripChildCredentials } from "../../child-credentials.policy.ts";
-import { directLines } from "../../stream/direct-lines.service.ts";
 import { agyCommand } from "./agy-command.policy.ts";
 import { DirectWriter, type Transfer } from "./agy-direct-io.adapter.ts";
 import type { AgyPipeDeps, AgyProgram } from "./agy-pipe.types.ts";
@@ -17,8 +16,6 @@ const END_GRACE_MS = 3000;
 const EXIT_DRAIN_GRACE_MS = 250;
 interface AgyProcessOptions {
   readonly binary: string;
-  /** Keep native approval checks in addition to the hook on a direct binding. */
-  readonly hasNativeApproval?: boolean;
   /** Where it starts when the conversation names no folder; where this process is when neither does. */
   readonly cwd?: string | undefined;
   readonly env: Readonly<Record<string, string | undefined>>;
@@ -63,13 +60,7 @@ function outputReader(
     output: ReadableStream<Uint8Array>,
     isForDriver: (line: string) => boolean,
   ): Promise<void> => {
-    let lines: AsyncIterable<string>;
-    if (options.hasNativeApproval === true && isForDriver === isPipeLine) {
-      lines = directLines(output, (kind) => options.onWords(`Malformed native frame: ${kind}`));
-    } else {
-      lines = linesOfBytes(output);
-    }
-    for await (const line of lines) {
+    for await (const line of linesOfBytes(output)) {
       if (isForDriver(line)) {
         started.onLine(line);
       } else {

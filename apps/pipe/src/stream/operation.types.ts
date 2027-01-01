@@ -120,13 +120,6 @@ type Observation = { readonly id: string } & (
       readonly facts: JsonRecord;
     }
   | {
-      readonly kind: "progress";
-      readonly step: number;
-      readonly state: string;
-      readonly text: string;
-      readonly detail: JsonRecord;
-    }
-  | {
       readonly kind: "terminal";
       readonly isIdle?: boolean;
       readonly elapsedMs?: number;
@@ -150,13 +143,6 @@ type Observation = { readonly id: string } & (
       readonly child?: string;
     }
   | {
-      readonly kind: "toolProgress";
-      readonly step: number;
-      readonly name: string;
-      readonly state: string;
-      readonly elapsed?: number;
-    }
-  | {
       readonly kind: "childMessage";
       readonly child: string;
       readonly parent: string;
@@ -165,13 +151,6 @@ type Observation = { readonly id: string } & (
         | { kind: "text"; text: string; model: string }
         | { kind: "tool"; name: string; input: JsonRecord; call: string }
         | { kind: "result"; call: string; text: string; isError: boolean };
-    }
-  | {
-      readonly kind: "childProgress";
-      readonly step: number;
-      readonly child: string;
-      readonly description: string;
-      readonly state: string;
     }
   | {
       readonly kind: "taskStarted" | "taskEnded";
@@ -190,8 +169,6 @@ type Observation = { readonly id: string } & (
   | { readonly kind: "toolRpc"; readonly server: string; readonly message: JsonRecord }
   | {
       readonly kind: "toolRegistration";
-      readonly isBundled: boolean;
-      readonly early: number;
       readonly lookup: ToolLookup;
       readonly servers: number;
       readonly manifests: number;
@@ -206,7 +183,6 @@ type Observation = { readonly id: string } & (
       readonly count: number;
       readonly characters: number;
     }
-  | { readonly kind: "hostRequest"; readonly name: string; readonly fields: JsonRecord }
   | { readonly kind: "withdrawn" }
   | {
       readonly kind: "withdrawal";
@@ -227,7 +203,6 @@ type Observation = { readonly id: string } & (
         | Limitation
         | ReviewFailure
         | "handoff_closed"
-        | "isolated"
         | "unsupported"
         | "invalid"
         | "busy"
@@ -236,7 +211,6 @@ type Observation = { readonly id: string } & (
         | "unavailable"
         | "expired";
     }
-  | { readonly kind: "transport"; readonly status: "unwritten" | "partial" | "unknown" | "flushed" }
   | { readonly kind: "callbackIssue"; readonly reason: CallbackIssue }
   | { readonly kind: "unresolvedInput" }
   | { readonly kind: "pendingInput"; readonly count: number }
@@ -259,7 +233,6 @@ type Observation = { readonly id: string } & (
 type Dispatch =
   | Limitation
   | "io_error"
-  | "isolated"
   | "transferring"
   | "written"
   | "answered"

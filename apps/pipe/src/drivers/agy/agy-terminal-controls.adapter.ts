@@ -1,17 +1,18 @@
 import { canonicalJsonOf } from "../../acp/acp-json.policy.ts";
+import { catalogRows } from "../../adapters/host-files/agy-terminal-catalog.adapter.ts";
 import type { Command, Dispatch } from "../../stream/operation.types.ts";
+import { wireNames } from "../../stream/operation-keys.policy.ts";
 import { required } from "../../stream/operation-value.policy.ts";
 import { directHookListing } from "./agy-direct-actions.adapter.ts";
 import { cancelledBy, permissionEdits } from "./agy-direct-approval.policy.ts";
 import { observedReport } from "./agy-direct-report.service.ts";
 import { editor } from "./agy-editor.policy.ts";
-import { localPickerMenu, pickerEditor, pickFor, selection } from "./agy-picker.policy.ts";
+import { pickerEditor, pickFor } from "./agy-picker.policy.ts";
 import { fingerprint } from "./agy-prompt.policy.ts";
 import type { TerminalOwner } from "./agy-terminal-owner.types.ts";
 
 import { currentPermission } from "./agy-terminal-permission.adapter.ts";
 
-const REPLY_BUDGET = 10_000;
 const CLOSE_BUDGET = 15_000;
 function inspectTerminal(connection: TerminalOwner, command: Command, frame: string): Dispatch | undefined {
   const { id } = command;
@@ -19,7 +20,7 @@ function inspectTerminal(connection: TerminalOwner, command: Command, frame: str
     return "invalid";
   }
   if (command.kind === "status") {
-    connection.observe({ kind: "status", id, facts: { connected: !required(connection.term).closed } });
+    connection.observe({ kind: "status", id, facts: { connected: !required(connection.term).isClosed } });
     return "local";
   }
   if (command.kind === "hooks") {
@@ -44,23 +45,16 @@ function inspectTerminal(connection: TerminalOwner, command: Command, frame: str
   if (command.kind === "replaceTools") {
     return connection.tools.replace(id, command.names, connection.observe);
   }
-  if (command.kind === "boundary" && command.intent === "mcp.status" && connection.catalog) {
+  if (command.kind === "boundary" && command.intent === "mcp.status" && connection.profile !== "") {
     connection.observe({
       kind: "ack",
       id,
-      facts: {
-        mcpServers: connection.catalog.rows(connection.tools.registered(), (name) =>
-          connection.tools.catalogName(name),
-        ),
-      },
+      facts: { mcpServers: catalogRows(connection.profile, connection.tools.registered()) },
     });
     return "local";
   }
 }
-function version(connection: TerminalOwner, id: string): "no_transport" | "requested" {
-  if (!connection.queries.actions) {
-    return "no_transport";
-  }
+function version(connection: TerminalOwner, id: string): "requested" {
   void connection.queries.actions.version(id).then(
     (event) => {
       if (!connection.isStopped) {
@@ -95,12 +89,7 @@ function settings(
     active = pickerEditor(frame, connection.keyboard.ui);
   }
   const entry = active && connection.roster?.models.find((m) => m.label === active.name);
-  if (
-    !connection.address &&
-    active?.effort !== undefined &&
-    active.effort !== "" &&
-    entry?.efforts.includes(active.effort)
-  ) {
+  if (active?.effort !== undefined && active.effort !== "" && entry?.efforts.includes(active.effort)) {
     connection.observe(observedReport(command, `${entry.id}-${active.effort}`, ""));
     return "local";
   }
@@ -161,14 +150,20 @@ function answerTerminal(
   return "answered";
 }
 
+/**
+ * A model change is AGY's own command, typed whole on one line: the name AGY lists for that model at the effort its
+ * footer shows now. AGY takes it at once, during an answer too, and draws the model it is on. Nothing of the request
+ * is kept here. What Desktop is told is that the line was typed; the model AGY is on is what its screen shows.
+ */
 function requestModel(
   connection: TerminalOwner,
   command: Extract<Command, { kind: "selectModel" }>,
   frame: string,
-): "unavailable" | "scope_mismatch" | "requested" {
+): "unavailable" | "scope_mismatch" | "local" {
   const { id } = command;
-  const active = pickerEditor(frame, connection.keyboard.ui);
-  if (connection.isClosing || connection.address || connection.keyboard.usesEditor() || !active) {
+  const { ui } = connection.keyboard;
+  const active = pickerEditor(frame, ui);
+  if (connection.isClosing || connection.keyboard.usesEditor() || !active) {
     return "unavailable";
   }
   const { effort } = active;
@@ -182,60 +177,17 @@ function requestModel(
     return "scope_mismatch";
   }
   const target = pickFor(command.model, connection.options.prefix, connection.roster, effort);
-  if (!target) {
+  if (target === undefined) {
     return "scope_mismatch";
   }
-  const deadline = setTimeout(() => expirePicker(connection, id), REPLY_BUDGET);
-  connection.address = { id, target, phase: "gesture", prior: "", moves: 0, deadline };
-  // Only a local TUI menu gesture. No Return accompanies this write.
-  // pick() requires the live, matching native command completion first.
-  connection.put(connection.keyboard.ui.keys.picker);
-  return "requested";
-}
-
-// Transfer the existing wait. Once the editor changes, ordinary waits
-// may resume even if a multi-feed repaint has not yet restored the footer.
-function holdEditor(keyboard: TerminalOwner["keyboard"]): void {
-  const { write } = keyboard;
-  if (write?.stage !== "review") {
-    keyboard.keyboardChanged();
-    return;
-  }
-  const timer = write.wake;
-  if (timer !== undefined) {
-    if ("resolve" in timer) {
-      return;
-    }
-    // Spacing still has to elapse. Retiring this writer also cancels its
-    // timer if the repaint wait now occupies its slot.
-    const cancel = (): void => clearTimeout(timer);
-    void write.done.then(cancel, cancel);
-  }
-  write.wake = keyboard.screenChange ?? Promise.withResolvers<void>();
-  keyboard.screenChange = undefined;
-}
-
-// Never submit an expired gesture or clear an unrelated draft.
-function expirePicker(connection: TerminalOwner, id: string): void {
-  const { address } = connection;
-  if (address?.id !== id) {
-    return;
-  }
-  clearTimeout(address.deadline);
-  const frame = required(connection.screen).frame();
-  const { ui } = connection.keyboard;
-  connection.address = undefined;
-  connection.log(`picker unconfirmed at ${address.phase}`);
-  holdEditor(connection.keyboard);
-  connection.problem(id, "uncertain");
-  if (
-    address.phase === "gesture" &&
-    (editor(frame, [], ui)?.draft === ui.keys.picker || localPickerMenu(frame, ui))
-  ) {
-    connection.put(ui.keys.clear);
-  } else if (address.phase === "options" && selection(frame, address.target, ui) !== undefined) {
-    connection.put(ui.keys.cancel);
-  }
+  const name = `${target.model}-${target.effort}`;
+  connection.put(`${ui.keys.picker} ${name}${ui.keys.submit}`);
+  connection.observe({
+    kind: "ack",
+    id,
+    facts: { [wireNames.requestedModel]: name, source: "native_command" },
+  });
+  return "local";
 }
 
 function requestEnd(
@@ -261,4 +213,4 @@ function requestEnd(
   return "requested";
 }
 
-export { answerTerminal, expirePicker, inspectTerminal, requestEnd, requestModel };
+export { answerTerminal, inspectTerminal, requestEnd, requestModel };

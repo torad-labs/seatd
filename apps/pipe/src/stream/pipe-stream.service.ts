@@ -11,6 +11,7 @@ import { openPipeJournalFiles } from "../adapters/host-files/pipe-journal-store.
 import { openPipeStreamV2Socket } from "../adapters/host-files/pipe-stream-socket.adapter.ts";
 import type { PipeReader } from "../drivers/pipe-adapter.port.ts";
 import type { PipeObservation } from "../pipe/pipe-observation.adapter.ts";
+import type { PipeTerminal } from "../pipe/pipe-options.policy.ts";
 import type { PipeChild, PipeRunDeps } from "../pipe/pipe-run.types.ts";
 import type { PipeTimer } from "../pipe/pipe-timer.service.ts";
 import { AdapterReader } from "./pipe-adapter-reader.service.ts";
@@ -36,6 +37,8 @@ interface ChildOptions {
   readonly hasTranslator?: boolean;
   readonly isManaged?: boolean;
   readonly isScoped?: boolean;
+  /** The terminal the launcher holds for each program of this launch, when it asked for one (`--tty`). */
+  readonly terminal?: PipeTerminal | undefined;
   callerInput?(): AsyncIterable<Uint8Array>;
 }
 
@@ -197,6 +200,7 @@ function streamChildren(
     callerInput: options.callerInput,
     isDriven: options.isDriven === true || options.hasTranslator === true,
     isManaged: options.isManaged === true,
+    terminal: options.terminal,
   };
   return {
     start: (argv: readonly string[], startOptions: Parameters<PipeRunDeps["start"]>[1]): PipeChild =>

@@ -1,7 +1,6 @@
 type AgyRuleName = "AGENTS.md" | "GEMINI.md";
 
 const AGY_PROFILE = ".gemini/antigravity-cli";
-const AGY_PLUGINS = ".gemini/config/plugins";
 const BRAIN_DIR = "antigravity-cli/brain";
 const CATALOG_DIR = "antigravity-cli/mcp";
 const MCP_CONFIG = "config/mcp_config.json";
@@ -88,7 +87,6 @@ function serverDirOf(server: string): string | undefined {
 
 export type { AgyRuleName };
 export {
-  AGY_PLUGINS,
   AGY_PROFILE,
   agyRootOf,
   BRAIN_DIR,

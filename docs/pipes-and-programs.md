@@ -55,6 +55,12 @@ notice (a REPL that buffers its prompt, a tool that drops color). The stdio cont
 program's descriptor semantics where it can, documents where interception changes them, and its tests cover terminal
 detection, buffering, end of input, broken pipes, slow callers and descendants that keep a descriptor open.
 
+A program that needs a terminal gets one from the same launcher: `--tty` has the launcher hold a pseudo-terminal and
+start the program on it ([CLI reference](cli-reference.md#a-program-that-needs-a-terminal)). Nothing else about the
+pipe changes. The terminal's bytes are the program's output in the same frames, its `process` frames say that it ran
+on a terminal and how large, and what a client sends is typed. There is no terminal beside the pipe, and no second
+stream.
+
 A program with no adapter gets exactly this: its output, its processes, its exit. seatd adds no meaning it does not
 know.
 

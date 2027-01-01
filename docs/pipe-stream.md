@@ -88,7 +88,9 @@ runs on until it is stopped. When nobody reads the pipe the launcher writes to a
 launcher stops reading that output, and the program's next write there fails, which ends most programs.
 
 The direct child's start and exit come from the actual spawn and wait, and carry the coverage
-**partial**. Every process below it is reported when it starts and when it ends, with its command,
+**partial**. When the launcher held a terminal for the program (`--tty`), they also carry `terminal` with its `cols`
+and `rows`: the program's `stdout` frames are then that terminal's bytes, what it wrote to either descriptor, and
+there are no `stderr` frames. Every process below it is reported when it starts and when it ends, with its command,
 working directory, parent, how it ended and what it had used when that could be read. The CPU time is at
 most about a second old. Memory costs far more to read, so it is read less often as a process runs on: it is at
 most about as old as half the process's run and a second, and never much over 30 seconds. Memory that can no

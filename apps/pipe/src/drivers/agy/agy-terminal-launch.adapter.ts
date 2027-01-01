@@ -1,37 +1,36 @@
-import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
+import { messageOf } from "@seatd/protocol/thrown-error";
 import { processAgyChildren } from "../../acp/acp-agy-children.adapter.ts";
-import { AGY_PROFILE } from "../../adapters/agy-state/agy-paths.policy.ts";
-import { join } from "../../adapters/host-files/agy-folder.policy.ts";
 import { listenForHooks } from "../../adapters/host-files/agy-hook-socket.adapter.ts";
-import {
-  ownerEntries,
-  ownerProfile,
-  resumeCursor,
-  watchFolder,
-} from "../../adapters/host-files/agy-interactive-profile.adapter.ts";
-import { TerminalCatalog } from "../../adapters/host-files/agy-terminal-catalog.adapter.ts";
+import { ownerProfile, resumeCursor } from "../../adapters/host-files/agy-interactive-profile.adapter.ts";
 import { resolveMcpLaunchInputs } from "../../adapters/host-files/mcp-launch-files.adapter.ts";
 import { stripChildCredentials } from "../../child-credentials.policy.ts";
-import { hasLinuxTerminal, NativeTerminal } from "../../composition/platform.ts";
+import { NativeTerminal } from "../../composition/platform.ts";
 import type { Command } from "../../stream/operation.types.ts";
 import { wireNames } from "../../stream/operation-keys.policy.ts";
 import { validTools } from "./agy-direct-tool-config.policy.ts";
+import { holdTerminal } from "./agy-held-terminal.adapter.ts";
 import { readRoster } from "./agy-roster.adapter.ts";
 import { receiveHook } from "./agy-terminal-hook.adapter.ts";
 import type { TerminalOwner } from "./agy-terminal-owner.types.ts";
 
+/** The size of the terminal AGY is read on. The pipe is asked for one of this size, and the screen is read as one. */
 const terminalSize = { cols: 112, rows: 35 };
 type Opening = Extract<Command, { kind: "open" }>;
 type Profile = ReturnType<typeof ownerProfile>;
 function prepare(connection: TerminalOwner, command: Opening, opened: Profile): string[] {
-  const { standard, launch } = connection.options;
+  const { standard, launch, witness } = connection.options;
   const { profile, cwd, settings } = opened;
   const additions = [...(launch.addDirs ?? []), ...(command.folders ?? [])].flatMap((dir) => [
     "--add-dir",
     dir,
   ]);
-  if (standard?.mode !== undefined && standard?.mode !== "") {
+  if (standard.mode !== undefined && standard.mode !== "") {
     additions.push("--mode", standard.mode);
+  }
+  if (standard.trust !== undefined) {
+    // For this session only: AGY saves nothing it is told this way.
+    const told = connection.keyboard.ui.launch;
+    additions.push(told.settings, JSON.stringify({ [told.trust]: [standard.trust] }));
   }
   if (launch.resume !== undefined && launch.resume !== "") {
     connection.cursor = resumeCursor(profile, launch.resume);
@@ -47,22 +46,14 @@ function prepare(connection: TerminalOwner, command: Opening, opened: Profile): 
   }
   connection.routes.cwd = cwd;
   connection.routes.configure(command.desktop);
-  if (standard || command.desktop || command.review) {
-    const { witness } = connection.options;
-    connection.listener = listenForHooks(witness.dir, (hook) => receiveHook(connection, hook));
-    additions.push("--add-dir", witness.dir);
-  }
+  connection.listener = listenForHooks(witness.dir, (hook) => receiveHook(connection, hook));
+  additions.push("--add-dir", witness.dir);
   return additions;
 }
 async function openTerminal(connection: TerminalOwner, command: Opening): Promise<void> {
-  const { binary, log, model } = connection.options;
-  const { standard } = connection.options;
-  if (!hasLinuxTerminal()) {
-    throw new Error("Linux terminal unavailable");
-  }
-  const opened = ownerProfile(standard, model, AGY_PROFILE);
-  const { home, profile } = opened;
-  connection.profile = profile;
+  const { binary, log, standard, launch } = connection.options;
+  const opened = ownerProfile(standard);
+  connection.profile = opened.profile;
   connection.roster = await readRoster({
     binary,
     env: Bun.env,
@@ -74,104 +65,23 @@ async function openTerminal(connection: TerminalOwner, command: Opening): Promis
     return;
   }
   const additions = prepare(connection, command, opened);
-  const namespace = await registerTools(connection, command, { home, additions });
+  const configs = resolveMcpLaunchInputs(launch.mcpConfigs ?? []);
+  const tools = command.tools ?? { names: [], manifests: {} };
+  if (!validTools(tools, configs)) {
+    throw new Error("Unmapped launch server");
+  }
+  additions.push(
+    "--add-dir",
+    await connection.tools.start(tools, connection.observe, configs, { lookup: command.lookup }),
+  );
   if (connection.isStopped) {
     return;
   }
-  if (!standard) {
-    connection.initial = new Set(ownerEntries(profile));
-  }
-  connection.screen = NativeTerminal({
-    ...terminalSize,
-    libraryPath: standard?.library ?? Bun.env[SEATD_VARIABLE.screenLibrary.current],
-  });
-
-  if (standard && namespace) {
-    connection.catalog = new TerminalCatalog(
-      profile,
-      namespace,
-      connection.options.witness.dir,
-      standard.namespace.length > 0,
-    );
-    connection.startupCatalog();
-  }
-  startTerminal(connection, opened, additions, namespace);
+  connection.screen = NativeTerminal({ ...terminalSize, libraryPath: standard.library });
+  startTerminal(connection, additions);
 }
-async function registerTools(
-  connection: TerminalOwner,
-  command: Opening,
-  { home, additions }: { home: string; additions: string[] },
-): Promise<string[] | undefined> {
-  const { standard, launch } = connection.options;
-  let namespace: string[] | undefined;
-  if (standard) {
-    namespace = [...standard.namespace];
-  } else {
-    namespace = undefined;
-  }
-  const configs = resolveMcpLaunchInputs(launch.mcpConfigs ?? []);
-  if (standard || command.tools || configs.length > 0 || command.desktop) {
-    const tools = command.tools ?? { names: [], manifests: {} };
-    if (!validTools(tools, configs)) {
-      throw new Error("Unmapped launch server");
-    }
-    let selectedMount: { home: string; namespace: string[]; listed(): void } | undefined;
-    if (namespace) {
-      selectedMount = { home, namespace, listed: (): void => connection.refreshLists() };
-    } else {
-      selectedMount = undefined;
-    }
-    additions.push(
-      "--add-dir",
-      await connection.tools.start(tools, connection.observe, configs, {
-        lookup: command.lookup,
-        terminal: selectedMount,
-      }),
-    );
-  }
-
-  return namespace;
-}
-function sandbox({ isMounted, folder, profile, cwd }: Profile): string[] {
-  let selectedIsolation: string[];
-  if (isMounted) {
-    selectedIsolation = [];
-  } else {
-    selectedIsolation = [
-      "/usr/bin/bwrap",
-      "--ro-bind",
-      "/",
-      "/",
-      "--dev",
-      "/dev",
-      "--unshare-pid",
-      "--proc",
-      "/proc",
-      "--die-with-parent",
-      "--bind",
-      profile,
-      folder,
-      "--ro-bind",
-      join(folder, "cache/onboarding.json"),
-      join(folder, "cache/onboarding.json"),
-      "--bind",
-      cwd,
-      cwd,
-      "--chdir",
-      cwd,
-    ];
-  }
-
-  return selectedIsolation;
-}
-function startTerminal(
-  connection: TerminalOwner,
-  opened: Profile,
-  additions: string[],
-  namespace: string[] | undefined,
-): void {
-  const { binary, model, effort, standard } = connection.options;
-  const { profile } = opened;
+function startTerminal(connection: TerminalOwner, additions: string[]): void {
+  const { binary, model, effort } = connection.options;
   let selectedModelArgs: string[];
   if (model !== undefined && model !== "") {
     selectedModelArgs = ["--model", model];
@@ -184,36 +94,25 @@ function startTerminal(
   } else {
     selectedEffortArgs = [];
   }
-  const child = Bun.spawn({
-    cmd: [
-      ...(namespace ?? sandbox(opened)),
-      binary,
-      "--no-server",
-      ...selectedModelArgs,
-      ...selectedEffortArgs,
-      ...additions,
-    ],
-    env: {
+  // The pipe starts AGY, on the terminal the pipe holds. This adapter types on it and reads what is drawn.
+  const child = connection.options.start(
+    [binary, "--no-server", ...selectedModelArgs, ...selectedEffortArgs, ...additions],
+    {
       ...stripChildCredentials(Bun.env),
       [wireNames.nativePath]: `${connection.options.witness.binDir}:${Bun.env.PATH}`,
       [wireNames.term]: "xterm-256color",
     },
-    terminal: {
-      ...terminalSize,
-      name: "xterm-256color",
-      data: (_: Bun.Terminal, bytes: Uint8Array<ArrayBuffer>) => {
-        if (connection.isStopped) {
-          return;
-        }
+  );
+  processAgyChildren.own({ exited: child.exited, kill: (signal: string): void => child.signal(signal) });
+  connection.term = holdTerminal(child, {
+    show: (bytes: Uint8Array): void => {
+      if (!connection.isStopped) {
         connection.redraw(bytes);
-      },
+      }
     },
+    lost: (error: unknown): void =>
+      connection.options.log(`seatd-pipe: AGY's terminal failed: ${messageOf(error)}`),
   });
-  processAgyChildren.own(child);
-  connection.term = child.terminal;
-  if (!standard) {
-    connection.watcher = watchFolder(join(profile, "brain"), () => connection.redraw());
-  }
 
   child.exited.then(
     () => connection.finish(),
@@ -226,4 +125,4 @@ function startTerminal(
   );
 }
 
-export { openTerminal };
+export { openTerminal, terminalSize };

@@ -100,11 +100,8 @@ test("a stale, child, interrupted or non-idle hook cannot complete this root", (
 });
 test("partial text, later tools and new user input cannot complete a previous response", () => {
   const t = notify();
-  expect(
-    project([
-      { kind: "progress", id: "running", step: 7, state: "RUNNING", text: "partial", detail: {} },
-    ]).some((f) => f.type === "result"),
-  ).toBe(false);
+  // Input that was picked up and is still being worked on is shown as started, never as a result.
+  expect(project([{ kind: "pickup", id: "running", step: 7 }]).some((f) => f.type === "result")).toBe(false);
   for (const extra of [
     { type: "USER_INPUT" },
     { status: "RUNNING" },

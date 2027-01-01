@@ -10,23 +10,26 @@ import {
 } from "../acp/acp-launch-witness.adapter.ts";
 import type { AcpShutdownSignals } from "../acp/acp-shutdown-signals.adapter.ts";
 import type { DesktopOwner } from "../adapters/host-files/agy-desktop-owner.adapter.ts";
-import { resolveMcpLaunchInputs } from "../adapters/host-files/mcp-launch-files.adapter.ts";
-import { DirectAgy } from "../drivers/agy/agy-direct.adapter.ts";
+import { realPathOf } from "../adapters/host-files/real-path.adapter.ts";
+import { pipeHost } from "../composition/platform.ts";
 import { resolvePicker } from "../drivers/agy/agy-direct-model.policy.ts";
 import { InteractiveAgy } from "../drivers/agy/agy-interactive.adapter.ts";
 import { readRoster } from "../drivers/agy/agy-roster.adapter.ts";
+import { terminalSize } from "../drivers/agy/agy-terminal-launch.adapter.ts";
 import { loadTerminalProfile } from "../drivers/agy/agy-terminal-profile.adapter.ts";
+import type { PipeChild } from "../pipe/pipe-run.types.ts";
+import { SYSTEM_TIMER } from "../pipe/pipe-timer.service.ts";
 import { desktopOperations } from "../translators/desktop-operations.service.ts";
 import { directLines } from "./direct-lines.service.ts";
 import { bindOperations } from "./operation-binding.service.ts";
+import { streamChildren } from "./pipe-stream.service.ts";
 import type { ToolLookup } from "./tool-lookup.types.ts";
 
-/** An explicit direct launch. No session takeover, saved Desktop conversation, or automatic replay. */
+/** AGY on the terminal the pipe holds. No session takeover, saved Desktop conversation, or automatic replay. */
 interface Launch {
   readonly binary: string;
   readonly prefix: string;
-  readonly isInteractive: boolean;
-  readonly standard?: DesktopOwner;
+  readonly standard: DesktopOwner;
   readonly isStandIn: boolean;
   readonly lookup?: ToolLookup;
   readonly launch: ClaudeLaunchArgs;
@@ -36,10 +39,13 @@ interface Launch {
 }
 async function runDirect(options: Launch): Promise<void> {
   const { launch } = options;
-  if (launch.fork !== undefined || (!options.standard && launch.permissionMode !== "default")) {
-    throw new Error("Direct launch requires default permissions, no fork");
+  if (launch.fork !== undefined) {
+    throw new Error("AGY's terminal takes no fork");
   }
-  const root = runtimeRootsOf(Bun.env)[0] ?? "/tmp";
+  const named = runtimeRootsOf(Bun.env)[0] ?? "/tmp";
+  // The folder itself, whatever name the host gave it: the exchange journal sits under real folders only, and a
+  // host's temporary folder is often named through a link, with a slash after it.
+  const root = (await realPathOf(named)) ?? named;
   const made = makeLaunchWitness(
     { root, name: newWitnessName() },
     { env: Bun.env, isScheduleDenied: true, generation: crypto.randomUUID() },
@@ -90,7 +96,7 @@ async function runDirect(options: Launch): Promise<void> {
     await binding.close();
   }
 }
-async function createAdapter(options: Launch, witness: LaunchWitness): Promise<DirectAgy | InteractiveAgy> {
+async function createAdapter(options: Launch, witness: LaunchWitness): Promise<InteractiveAgy> {
   const { launch, binary } = options;
   const state = createTranslatorAgyState(Bun.env.HOME);
   let picker: string | undefined;
@@ -110,33 +116,21 @@ async function createAdapter(options: Launch, witness: LaunchWitness): Promise<D
     });
     model = resolvePicker(picker, options.prefix, listed);
   }
-  if (options.isInteractive) {
-    return new InteractiveAgy({
-      ui: await loadTerminalProfile(options.log),
-      ...(options.standard && { standard: options.standard }),
-      binary,
-      model,
-      effort: launch.effort,
-      prefix: options.prefix,
-      launch,
-      log: options.log,
-      witness,
-    });
-  }
-  return new DirectAgy({
-    picker,
+  // The pipe's one start (`pipe-child-start.adapter.ts`), on a terminal the pipe holds. The adapter is given this
+  // and nothing else to start AGY with.
+  const pipe = streamChildren({ signals: pipeHost().signals, timer: SYSTEM_TIMER, terminal: terminalSize });
+  return new InteractiveAgy({
+    start: (argv: readonly string[], env: Record<string, string>): PipeChild =>
+      pipe.start(argv, { cwd: process.cwd(), env, isRelayed: true, isStdoutRelayed: true }),
+    ui: await loadTerminalProfile(options.log),
+    standard: options.standard,
     binary,
-    launchMcp: resolveMcpLaunchInputs(launch.mcpConfigs ?? []),
-    state,
+    model,
+    effort: launch.effort,
+    prefix: options.prefix,
+    launch,
     log: options.log,
     witness,
-    children: processAgyChildren,
-    opening: {
-      conversation: launch.resume,
-      model,
-      effort: launch.effort,
-      folders: launch.addDirs,
-    },
   });
 }
 

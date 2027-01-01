@@ -1,28 +1,19 @@
 import type { AgyRoster } from "../../acp/acp.types.ts";
 import type { createTranslatorAgyState } from "../../acp/acp-agy-state.adapter.ts";
 import type { listenForHooks } from "../../adapters/host-files/agy-hook-socket.adapter.ts";
-import type { watchFolder } from "../../adapters/host-files/agy-interactive-profile.adapter.ts";
-import type { TerminalCatalog } from "../../adapters/host-files/agy-terminal-catalog.adapter.ts";
+import type { watchOwner } from "../../adapters/host-files/agy-interactive-profile.adapter.ts";
 import type { NativeTerminal } from "../../composition/platform.ts";
 import type { Dispatch, Observe } from "../../stream/operation.types.ts";
 import type { ChildWire } from "./agy-direct-child.adapter.ts";
 import type { DirectHooks } from "./agy-direct-hooks.service.ts";
 import type { DirectQueries } from "./agy-direct-queries.adapter.ts";
 import type { DirectTools } from "./agy-direct-tools.adapter.ts";
+import type { HeldTerminal } from "./agy-held-terminal.adapter.ts";
 import type { Options } from "./agy-interactive.types.ts";
-import type { Pick, PickerPhase } from "./agy-picker.policy.ts";
 import type { TerminalDelivery } from "./agy-terminal-input.service.ts";
 import type { Input } from "./agy-terminal-keyboard.types.ts";
 
-type FsWatcher = ReturnType<typeof watchFolder>;
-interface Address {
-  id: string;
-  target: Pick;
-  phase: PickerPhase;
-  prior: string;
-  moves: number;
-  deadline: ReturnType<typeof setTimeout>;
-}
+type FsWatcher = ReturnType<typeof watchOwner>;
 interface PermissionReply {
   readonly lineHash: string;
   readonly planner: number;
@@ -32,11 +23,10 @@ interface TerminalOwner {
   readonly options: Options;
   observe: Observe;
   screen?: ReturnType<typeof NativeTerminal>;
-  term: Bun.Terminal | undefined;
+  term: HeldTerminal | undefined;
   readonly state: ReturnType<typeof createTranslatorAgyState>;
   readonly childWire: ChildWire;
   readonly queries: DirectQueries;
-  catalog?: TerminalCatalog;
   readonly tools: DirectTools;
   routes: DirectHooks;
   listener?: ReturnType<typeof listenForHooks>;
@@ -45,15 +35,9 @@ interface TerminalOwner {
   queueKey: "queue" | "send-immediately" | undefined;
   roster?: AgyRoster;
   opening: string | undefined;
-  hasPendingLists: boolean;
-  startupCatalog(): void;
-  refreshLists(): void;
   profile: string;
-  initial: Set<string>;
-  address: Address | undefined;
   readonly outputIds: Map<number, string>;
   permission: PermissionReply | undefined;
-  watcher?: FsWatcher;
   cursor: number;
   transcriptWatch?: FsWatcher;
   isStopped: boolean;
@@ -70,4 +54,4 @@ interface TerminalOwner {
   sendEof(): void;
 }
 
-export type { Address, FsWatcher, PermissionReply, TerminalOwner };
+export type { FsWatcher, PermissionReply, TerminalOwner };

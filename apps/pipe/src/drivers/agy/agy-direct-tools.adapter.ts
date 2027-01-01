@@ -11,7 +11,6 @@ import { wireNames } from "../../stream/operation-keys.policy.ts";
 import { required } from "../../stream/operation-value.policy.ts";
 import type { ToolLookup } from "../../stream/tool-lookup.types.ts";
 import { cancelledBy, permissionEdits } from "./agy-direct-approval.policy.ts";
-import { startup, type TerminalRegistration } from "./agy-direct-registration.adapter.ts";
 import type { Answer, ToolScope } from "./agy-direct-relay.types.ts";
 import { openRelay } from "./agy-direct-rpc.adapter.ts";
 import { registration, validTools } from "./agy-direct-tool-config.policy.ts";
@@ -28,68 +27,14 @@ class DirectTools {
   readonly calls = new Map<string, Address>();
   bridge: SdkBridgeHandle | undefined;
   folder: AgyRegistration | undefined;
-  readonly bundles: Array<{
-    source: AgyRegistration;
-    release(): void;
-    keys: Map<string, string>;
-    prefix: string;
-  }> = [];
-  // Only outstanding first-page addresses for this opening handshake.
-  readonly opening = new Set<string>();
-  opened: (() => void) | undefined;
-  readonly lazy = new Set<string>();
-  lazyServers(): readonly string[] {
-    return [...this.lazy];
-  }
-  endRegistration(): void {
-    this.opened = undefined;
-    this.opening.clear();
-    this.lazy.clear();
-  }
-  awaitingLists(): boolean {
-    return this.opening.size > 0;
-  }
-  get initialServers(): number {
-    return this.bundles.reduce((sum, b) => sum + b.keys.size, 0);
-  }
   manifests: ReadonlyMap<string, SdkMcpManifest> | undefined;
   names: readonly string[] = [];
   launch: readonly string[] = [];
   registered(): readonly string[] {
     return registration({ names: this.names, manifests: {} }, this.launch).allNames;
   }
-  catalogName(name: string): string {
-    for (const bundle of this.bundles) {
-      const key = bundle.keys.get(name);
-      if (key !== undefined && key !== "") {
-        return `${bundle.prefix}_${key}`;
-      }
-    }
-    return agyCatalogNameOf(name);
-  }
   install(servers: readonly AcpMcpServer[], upfront?: ReadonlyMap<string, readonly string[]>): void {
-    const mounted = new Set<string>();
-    for (const { source, keys } of this.bundles) {
-      const options = new Map<string, readonly string[]>();
-      const subset = servers.flatMap((server) => {
-        const name = keys.get(server.name);
-        if (!(name !== undefined && name !== "")) {
-          return [];
-        }
-        mounted.add(server.name);
-        const eager = upfront?.get(server.name);
-        if (eager) {
-          options.set(name, eager);
-        }
-        // Keep the original, scoped URL. Only the native config key changes.
-        return [{ ...server, name }];
-      });
-      source.write(subset, options);
-    }
-    required(this.folder).write(
-      servers.filter((server) => !mounted.has(server.name)),
-      upfront,
-    );
+    required(this.folder).write(servers, upfront);
   }
 
   replace(
@@ -107,7 +52,7 @@ class DirectTools {
     const added = names.filter((name) => !this.names.includes(name));
     const removed = this.names.filter((name) => !names.includes(name));
     const parsed = registration(set, this.launch);
-    const routes = parsed.allNames.map((name) => this.catalogName(name));
+    const routes = parsed.allNames.map(agyCatalogNameOf);
     if (new Set(routes).size !== routes.length) {
       return "scope_mismatch";
     }
@@ -123,15 +68,6 @@ class DirectTools {
     // list requests go to Desktop. Existing RPCs keep their own addresses.
     this.manifests = undefined;
     this.names = [...names];
-    for (const name of removed) {
-      this.opening.delete(name);
-      this.lazy.delete(name);
-    }
-    if (this.opening.size === 0 && this.opened) {
-      const listed = this.opened;
-      this.opened = undefined;
-      setImmediate(listed);
-    }
     observe({
       kind: "ack",
       id,
@@ -144,10 +80,7 @@ class DirectTools {
     tools: ToolScope,
     observe: Observe,
     launch: readonly string[] = [],
-    {
-      lookup,
-      terminal,
-    }: { lookup?: ToolLookup | undefined; terminal?: TerminalRegistration | undefined } = {},
+    { lookup }: { lookup?: ToolLookup | undefined } = {},
   ): Promise<string> {
     this.names = tools.names;
     this.launch = launch;
@@ -172,20 +105,12 @@ class DirectTools {
     } else {
       upfront = undefined;
     }
-    // Native plugins are discovered at startup. Workspace registrations may
-    // first be consulted at turn load. Register each server exactly once.
-    if (terminal && upfront && parsed.manifests.size > 0) {
-      startup(this, tools, terminal, { upfront, all: parsed.allNames });
-    }
     this.install(agyMcpServersOf(parsed, bridge), upfront);
-    const bundled = this.initialServers > 0;
     if (lookup && upfront) {
       observe({
         kind: "toolRegistration",
         id: crypto.randomUUID(),
         lookup,
-        isBundled: bundled,
-        early: this.initialServers,
         servers: parsed.sdkNames.length,
         manifests: parsed.manifests.size,
         eager: Array.from(upfront.values()).reduce((count, names) => count + names.length, 0),
@@ -283,14 +208,6 @@ class DirectTools {
     this.calls.clear();
     this.bridge?.close();
     this.bridge = undefined;
-    this.endRegistration();
-    for (const { source, release } of this.bundles.splice(0)) {
-      try {
-        release();
-      } finally {
-        source.close();
-      }
-    }
     this.folder?.close();
     this.folder = undefined;
   }

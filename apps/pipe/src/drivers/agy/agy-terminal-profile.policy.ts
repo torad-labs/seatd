@@ -3,7 +3,7 @@ import { acceptedProfiles } from "../../check/check-profiles.policy.ts";
 import defaults from "./agy-terminal.json" with { type: "json" };
 
 type Fields = typeof defaults;
-type TerminalProfile = Pick<Fields, "keys" | "labels" | "submitSpacingMs"> & {
+type TerminalProfile = Pick<Fields, "keys" | "labels" | "launch" | "submitSpacingMs"> & {
   readonly patterns: { [K in keyof Fields["patterns"]]: RegExp };
 };
 const ESCAPE_SUFFIX = /^\[?[a-zA-Z]$/u;
@@ -36,6 +36,7 @@ function compile(configuration: Fields): TerminalProfile {
     submitSpacingMs: configuration.submitSpacingMs,
     labels: configuration.labels,
     keys: configuration.keys,
+    launch: configuration.launch,
     patterns: {
       badge: new RegExp(p.badge, "u"),
       taskCount: new RegExp(p.taskCount, "u"),
@@ -44,10 +45,8 @@ function compile(configuration: Fields): TerminalProfile {
       decoration: new RegExp(p.decoration, "u"),
       border: new RegExp(p.border, "u"),
       modelFooter: new RegExp(p.modelFooter, "u"),
-      prompt: new RegExp(p.prompt, "u"),
-      modelRow: new RegExp(p.modelRow, "u"),
-      currentModel: new RegExp(p.currentModel, "u"),
       permissionRow: new RegExp(p.permissionRow, "mu"),
+      hint: new RegExp(p.hint, "u"),
     },
   };
 }
@@ -88,7 +87,7 @@ function patch(configuration: Fields, fields: unknown, warn: (message: string) =
   for (const [section, values] of Object.entries(fields)) {
     if (section === "submitSpacingMs") {
       configuration.submitSpacingMs = spacing(values);
-    } else if (section === "keys" || section === "labels" || section === "patterns") {
+    } else if (section === "keys" || section === "labels" || section === "launch" || section === "patterns") {
       patchSection(configuration[section], values, section === "keys", warn);
     } else {
       warn("Unknown terminal section");

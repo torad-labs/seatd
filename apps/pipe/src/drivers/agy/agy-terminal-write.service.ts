@@ -182,4 +182,4 @@ function observePending(io: TerminalKeyboard, v: View): void {
   }
 }
 
-export { advanceInput, observePending, sendInput };
+export { advanceInput, enterDelay, observePending, sendInput };

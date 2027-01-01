@@ -40,12 +40,15 @@ const violations = [
   ["interface TerminalOwner { stop?: {step:number} }", "unreviewed storage"],
   ["class DirectHooks { stopRequest?: {root:string, hasAnswered:boolean} }", "unreviewed storage"],
   ["interface HookRoutes { future?: {id:string, root:string} }", "unreviewed storage"],
-  ["interface Address { prior: string; next?: boolean }", "unreviewed storage"],
-  ["interface Address { target: Pick & { holding:boolean } }", "changed correlation shape"],
+  // A model request is typed and answered at once. Neither end of the adapter may hold one again.
+  ["class InteractiveAgy { address?: {id:string, deadline:number} }", "unreviewed storage"],
+  ["interface TerminalOwner { address: Address | undefined }", "unreviewed storage"],
+  ["interface Pick { label: string & { holding:boolean } }", "changed correlation shape"],
   ["interface Pick { label: string; phase:boolean }", "unreviewed storage"],
   ["interface InputAddress { fingerprint:string; unseen:boolean }", "unreviewed storage"],
+  // The writer's wait is its spacing timer. A second kind of wait in the same slot is a change to review.
   [
-    "interface Write { wake?: ReturnType<typeof setTimeout> | PromiseWithResolvers<void> | string | undefined }",
+    "interface Write { wake?: ReturnType<typeof setTimeout> | PromiseWithResolvers<void> | undefined }",
     "changed correlation shape",
   ],
   ["interface Write { type: () => void }", "unreviewed storage"],

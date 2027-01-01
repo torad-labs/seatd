@@ -42,7 +42,10 @@ interface OwnershipScene {
 
 function terminal(dir: string): InteractiveAgy {
   const adapter = new InteractiveAgy({
-    standard: { folder: dir, library: "", namespace: [] },
+    start: (): never => {
+      throw new Error("This scene starts no program");
+    },
+    standard: { folder: dir, library: "" },
     binary: "",
     prefix: "claude-antigravity--",
     launch: parseClaudeArgs([], { fallbackVersion: "2.1.358" }),
