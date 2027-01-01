@@ -6,6 +6,7 @@ import { replayDirectory } from "../adapters/host-files/program-files.adapter.ts
 import { standIn } from "./_daemon-stand-in.ts";
 import {
   action,
+  applied,
   args,
   catalog,
   transport as delivery,
@@ -19,7 +20,7 @@ import {
 } from "./_recording.ts";
 import { catalogOf, turnClaim } from "./endpoint-catalog.policy.ts";
 import { payloadOf } from "./endpoint-evidence.policy.ts";
-import { Recording } from "./endpoint-recording.adapter.ts";
+import { Recording, reconcile } from "./endpoint-recording.adapter.ts";
 import { command } from "./managed.adapter.ts";
 
 async function lookup(): Promise<ActionReceipt> {
@@ -141,4 +142,95 @@ test("only the verified prompt owner can attest a targeted cancellation", async 
       binding: { ...prompt.binding, generation: prompt.binding.generation + 1 },
     }),
   ).not.toBe(claim);
+});
+
+const RECONCILE_LIMIT_MS = 10_000;
+const MAX_TERMINAL_EXIT_MS = 2000;
+const TRANSIENT_FAILURES = 2;
+const EXPECTED_ATTEMPTS = 3;
+const INCOMPLETE_REASON = "managed operation incomplete; reconcile the keyed receipt";
+
+async function writeJournal(directory: string, frames: readonly unknown[]): Promise<Recording> {
+  await Bun.write(`${directory}/journal.ndjson`, `${frames.map((row) => JSON.stringify(row)).join("\n")}\n`);
+  const firstOffset = `${JSON.stringify(catalog)}\n`.length;
+  return new Recording(
+    { ...launch, directory },
+    { frame: catalogOf(endpoint, catalog), offset: firstOffset },
+    request,
+  );
+}
+
+test("reconcile retries transient incomplete lookup while dying and returns a committed receipt", async () => {
+  using directory = replayDirectory();
+  const journal = await writeJournal(directory.path, [catalog, action, applied, fact]);
+  let attempts = 0;
+  using _daemon = standIn(directory.path, [MANAGED_CAPABILITY.lookup, MANAGED_CAPABILITY.inspect], {
+    lookup: (): JsonObject => {
+      attempts += 1;
+      if (attempts <= TRANSIENT_FAILURES) {
+        return { ok: false, error: "BACKEND_DENIED", reason: INCOMPLETE_REASON };
+      }
+      return { ok: true, result: { receipt: delivery } };
+    },
+    inspect: (): JsonObject => ({
+      ok: true,
+      result: { ...launch, directory: directory.path, status: "exited" },
+    }),
+  });
+  const limit = { deadline: Date.now() + RECONCILE_LIMIT_MS, signal: new AbortController().signal };
+  expect(await reconcile(directory.path, journal, limit)).toEqual(receipt);
+  expect(attempts).toBe(EXPECTED_ATTEMPTS);
+});
+
+test("reconcile settles promptly to undefined when a launch exits without a closed frame", async () => {
+  using directory = replayDirectory();
+  const journal = await writeJournal(directory.path, [catalog, action]);
+  using _daemon = standIn(directory.path, [MANAGED_CAPABILITY.lookup, MANAGED_CAPABILITY.inspect], {
+    lookup: (): JsonObject => ({ ok: true, result: { receipt: { ...delivery, outcome: "uncertain" } } }),
+    inspect: (): JsonObject => ({
+      ok: true,
+      result: { ...launch, directory: directory.path, status: "exited" },
+    }),
+  });
+  const startedAt = Date.now();
+  const limit = { deadline: startedAt + RECONCILE_LIMIT_MS, signal: new AbortController().signal };
+  expect(await reconcile(directory.path, journal, limit)).toBeUndefined();
+  expect(Date.now() - startedAt).toBeLessThan(MAX_TERMINAL_EXIT_MS);
+});
+
+test("reconcile rethrows incomplete lookup when the launch stays live", async () => {
+  using directory = replayDirectory();
+  const journal = await writeJournal(directory.path, [catalog, action]);
+  using _daemon = standIn(directory.path, [MANAGED_CAPABILITY.lookup, MANAGED_CAPABILITY.inspect], {
+    lookup: (): JsonObject => ({ ok: false, error: "BACKEND_DENIED", reason: INCOMPLETE_REASON }),
+    inspect: (): JsonObject => ({
+      ok: true,
+      result: { ...launch, directory: directory.path, status: "ready" },
+    }),
+  });
+  const limit = { deadline: Date.now() + RECONCILE_LIMIT_MS, signal: new AbortController().signal };
+  await expect(reconcile(directory.path, journal, limit)).rejects.toThrow(INCOMPLETE_REASON);
+});
+
+test("reconcile treats a retired transport refusal as unresolved while other refusals throw", async () => {
+  using directory = replayDirectory();
+  const retiredJournal = await writeJournal(directory.path, [
+    catalog,
+    action,
+    { ...applied, status: "refused", reason: "retired" },
+  ]);
+  using _daemon = standIn(directory.path, [MANAGED_CAPABILITY.lookup], {
+    lookup: (): JsonObject => ({
+      ok: true,
+      result: { receipt: { ...delivery, outcome: "refused", reason: "retired" } },
+    }),
+  });
+  const limit = { deadline: Date.now() + RECONCILE_LIMIT_MS, signal: new AbortController().signal };
+  expect(await reconcile(directory.path, retiredJournal, limit)).toBeUndefined();
+  expect(() =>
+    retiredJournal.evidence.confirmed({ ...delivery, outcome: "refused", reason: "forbidden" }),
+  ).toThrow("Wrong endpoint transport receipt");
+  expect(() =>
+    retiredJournal.observe({ ...applied, seq: 4, status: "refused", reason: "forbidden" }),
+  ).toThrow("Unconfirmed endpoint transport");
 });

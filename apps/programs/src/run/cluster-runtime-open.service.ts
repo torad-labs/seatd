@@ -18,7 +18,8 @@ import {
   openServiceCap,
   openTerminalWithLease,
 } from "./cluster-service.service.ts";
-import { openEndpoint, retireEndpoint } from "./endpoint.adapter.ts";
+import { openEndpoint } from "./endpoint.adapter.ts";
+import { retireEndpoint } from "./endpoint-settled.adapter.ts";
 import { assertEnvironmentAvailable } from "./lease-reset.adapter.ts";
 import type { CapabilityLive, LeaseFenceRecord, Lifetime } from "./lifetime.types.ts";
 import { endpointSpecFor, resolveCapWorkspace } from "./workspace-target.service.ts";

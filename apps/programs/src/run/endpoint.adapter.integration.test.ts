@@ -4,7 +4,8 @@ import type { JsonObject } from "@seatd/protocol/json-value.types";
 import { MANAGED_CAPABILITY, MANAGED_LAUNCH_SCOPED_CAPABILITY } from "@seatd/protocol/managed-pipes";
 import { publish, replayDirectory } from "../adapters/host-files/program-files.adapter.ts";
 import { HOST_TOKEN, standIn } from "./_daemon-stand-in.ts";
-import { openEndpoint, retireEndpoint, type Spec } from "./endpoint.adapter.ts";
+import { openEndpoint, type Spec } from "./endpoint.adapter.ts";
+import { retireEndpoint } from "./endpoint-settled.adapter.ts";
 
 const SEAT_LENGTH = 16;
 // Lost-reply cases need time for several socket handshakes under parallel CI.

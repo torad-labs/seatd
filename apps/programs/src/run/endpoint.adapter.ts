@@ -1,26 +1,26 @@
 import type { Endpoint } from "@seatd/program/reactions";
 import type { JsonObject } from "@seatd/protocol/json-value.types";
-import {
-  MANAGED_UNKNOWN_BUNDLE,
-  MANAGED_UNKNOWN_LAUNCH,
-  type ManagedLaunch,
-  type ManagedReply,
-  type ManagedRequest,
-} from "@seatd/protocol/managed-pipes";
+import type { ManagedLaunch, ManagedReply, ManagedRequest } from "@seatd/protocol/managed-pipes";
 import { checkProgramEnv } from "@seatd/protocol/program-stdio";
 import { envDenylistOf } from "@seatd/protocol/seatd-environment";
 import { agentTurnPayloadOf } from "./agent-turn-payload.policy.ts";
 import { launchTemplate } from "./confined.adapter.ts";
-import { active, archiveAssignment, verifyAssignment } from "./endpoint-assignment.adapter.ts";
+import { active, verifyAssignment } from "./endpoint-assignment.adapter.ts";
 import { turnClaim, wireAgentActionOf } from "./endpoint-catalog.policy.ts";
 import { declaredReceipt, managedTemplate } from "./endpoint-driver.policy.ts";
 import { payloadOf } from "./endpoint-evidence.policy.ts";
 import { endpointAction, identities, owned, ready, type Spec } from "./endpoint-identity.policy.ts";
-import { catalog, Recording, reconcile } from "./endpoint-recording.adapter.ts";
-import { confirmRetired } from "./endpoint-settled.adapter.ts";
+import {
+  catalog,
+  isLaunchTerminal,
+  isTerminalLaunchStatus,
+  isTerminalSendFailure,
+  Recording,
+  reconcile,
+} from "./endpoint-recording.adapter.ts";
 import { changed, checkTime, type Limit, pause } from "./endpoint-wait.adapter.ts";
 import type { Live } from "./lifetime.types.ts";
-import { command, DaemonRefusal } from "./managed.adapter.ts";
+import { command } from "./managed.adapter.ts";
 import type { Binding, Receipt, Request } from "./reactions.policy.ts";
 import type { Checker, Claim } from "./reactions.service.ts";
 
@@ -183,13 +183,63 @@ async function send(
   evidence.confirmed(receipt);
 }
 
+async function verifyReadyAssignment(
+  root: string,
+  spec: Spec,
+  options: { readonly row: ManagedLaunch; readonly attempt: number; readonly limit: Limit },
+): Promise<void> {
+  const { row, attempt, limit } = options;
+  if (row.status !== "ready") {
+    return;
+  }
+  try {
+    await verifyAssignment(root, row, { id: identities(spec).id, attempt }, limit);
+  } catch (error) {
+    if (!(await isLaunchTerminal(root, spec.key, { limit }))) {
+      throw error;
+    }
+  }
+}
+
+async function submitAndReconcile(
+  root: string,
+  spec: Spec,
+  options: { readonly journal: Recording; readonly request: Request; readonly limit: Limit },
+): Promise<Receipt | undefined> {
+  const { journal, request, limit } = options;
+  await journal.read(limit);
+  if (!(journal.evidence.admitted || journal.closed)) {
+    try {
+      const prior = await command(
+        root,
+        { op: "lookup", launchKey: spec.key, id: journal.evidence.id },
+        limit,
+      );
+      if (prior.receipt === null) {
+        const actionKind = wireAgentActionOf(spec.endpoint, endpointAction(spec, request.action));
+        await send(root, journal, { actionKind, limit });
+      }
+    } catch (error) {
+      const failure = await isTerminalSendFailure(root, spec.key, { limit, error });
+      if (failure === "live") {
+        throw error;
+      }
+      if (failure === "unknown-launch") {
+        return undefined;
+      }
+      const recorded = await reconcile(root, journal, limit, "recorded");
+      return recorded && declaredReceipt(spec, recorded);
+    }
+  }
+  const receipt = await reconcile(root, journal, limit);
+  return receipt && declaredReceipt(spec, receipt);
+}
+
 async function endpointChecker(root: string, spec: Spec, live: Live, signal: AbortSignal): Promise<Checker> {
   const limit = { deadline: spec.deadline, signal };
   const row = await inspect(root, spec, live, limit);
   const first = await catalog(spec.endpoint, row);
-  if (row.status === "ready") {
-    await verifyAssignment(root, row, { id: identities(spec).id, attempt: live.attempt }, limit);
-  }
+  await verifyReadyAssignment(root, spec, { row, attempt: live.attempt, limit });
 
   function recording(request: Request, launch: ManagedLaunch): Recording {
     checkTime(limit);
@@ -223,74 +273,15 @@ async function endpointChecker(root: string, spec: Spec, live: Live, signal: Abo
     },
     async send(request: Request): Promise<Receipt | undefined> {
       const current = await inspect(root, spec, live, limit);
-      ready(spec, current);
-      const journal = recording(request, current);
-      await journal.read(limit);
-      if (!(journal.evidence.admitted || journal.closed)) {
-        const prior = await command(
-          root,
-          { op: "lookup", launchKey: spec.key, id: journal.evidence.id },
-          limit,
-        );
-        if (prior.receipt === null) {
-          const actionKind = wireAgentActionOf(spec.endpoint, endpointAction(spec, request.action));
-          await send(root, journal, { actionKind, limit });
-        }
+      if (isTerminalLaunchStatus(current.status)) {
+        return await result(recording(request, current), "recorded");
       }
-      return await result(journal);
+      ready(spec, current);
+      return await submitAndReconcile(root, spec, { journal: recording(request, current), request, limit });
     },
     lookup: (request: Request, mode?: "recorded") => result(recording(request, row), mode),
   };
 }
 
-async function retireEndpoint(
-  root: string,
-  spec: Spec,
-  signal: AbortSignal,
-  cleanupMs = spec.endpoint.cleanupMs,
-): Promise<void> {
-  const { bundle, launchKey } = identities(spec);
-  const limit = { signal, deadline: Date.now() + cleanupMs };
-  try {
-    await command(root, { op: "release", bundle }, limit);
-  } catch (error) {
-    if (!(error instanceof DaemonRefusal && error.message === MANAGED_UNKNOWN_BUNDLE)) {
-      throw error;
-    }
-  }
-  let row: ManagedLaunch;
-  try {
-    row = await command(root, { op: "inspect", launchKey }, limit);
-  } catch (error) {
-    if (error instanceof DaemonRefusal && error.message === MANAGED_UNKNOWN_LAUNCH) {
-      return;
-    }
-    throw error;
-  }
-  owned(spec, row);
-  if (row.episode === undefined && row.status !== "failed") {
-    row = await changed(row.directory, limit, async () => {
-      const observed = await command(root, { op: "inspect", launchKey }, limit);
-      owned(spec, observed);
-      if (observed.episode === undefined && observed.status !== "failed") {
-        return;
-      }
-      return observed;
-    });
-  }
-  if (row.status === "failed") {
-    return;
-  }
-  const { episode } = row;
-  if (episode === undefined) {
-    throw new Error("Endpoint registration still in progress");
-  }
-  const activeEpisode = (await archiveAssignment(root, row, limit)) ?? episode;
-  const retired = await command(root, { op: "retire", launchKey, episode: activeEpisode }, limit);
-  if (retired.status !== "settled") {
-    await confirmRetired(root, retired, limit);
-  }
-}
-
 export type { Spec } from "./endpoint-identity.policy.ts";
-export { endpointChecker, inspect as inspectEndpoint, openEndpoint, retireEndpoint };
+export { endpointChecker, inspect as inspectEndpoint, openEndpoint };

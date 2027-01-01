@@ -45,8 +45,11 @@ function ticketChecker(
       routed = { ...routed, ticket, fingerprint: digest([request.fingerprint, JSON.stringify(ticket)]) };
     }
     const receipt = await dispatch(routed);
-    verifyTicket();
-    if (client.serviceId === undefined || !receipt) {
+    if (receipt === undefined) {
+      verifyTicket();
+      return undefined;
+    }
+    if (client.serviceId === undefined) {
       return receipt;
     }
     if (receipt.served !== ticket.revision) {
@@ -82,12 +85,22 @@ async function serviceCheckerFor(
   if (saved.live.binding.launch !== capLive.binding.launch) {
     throw new ServiceProviderLostError("Shared service ticket belongs to a retired provider");
   }
-  const inner = await endpointChecker(
-    ctx.root,
-    serviceEndpointSpecFor(cap, { run: row.run, key: saved.key, deadline, capId: client.id }),
-    endpointLive,
-    ctx.signal,
-  );
+  let inner: Checker;
+  try {
+    inner = await endpointChecker(
+      ctx.root,
+      serviceEndpointSpecFor(cap, { run: row.run, key: saved.key, deadline, capId: client.id }),
+      endpointLive,
+      ctx.signal,
+    );
+  } catch (error) {
+    if (ctx.rows.readServiceEndpoint(cap.id)?.key !== saved.key) {
+      throw new ServiceProviderLostError("Shared service ticket belongs to a retired provider", {
+        cause: error,
+      });
+    }
+    throw error;
+  }
   const current = (): Binding | undefined => {
     if (
       !ctx.signal.aborted &&

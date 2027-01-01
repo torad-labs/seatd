@@ -121,7 +121,7 @@ async function openServiceCap(
         acquiring: ticketLive.ticketId,
       });
       if (!ctx.servicePool.isTicketActive(cap.id, keyForClient, ticketLive.ticketId)) {
-        throw new Error("Provider generation changed during admission");
+        return;
       }
       if (existing !== undefined) {
         return existing;
@@ -141,6 +141,14 @@ async function openServiceCap(
       throw error;
     }
   });
+  if (saved === undefined) {
+    ctx.signal.throwIfAborted();
+    return await openServiceCap(ctx, row, client, {
+      deadline,
+      ...(resume !== undefined && { resume }),
+      ...(isRequestAcquire !== undefined && { isRequestAcquire }),
+    });
+  }
   return {
     live: {
       ...ticketLive,

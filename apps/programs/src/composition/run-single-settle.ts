@@ -1,7 +1,8 @@
 import { isDirectIsolateEndpoint } from "@seatd/program/capabilities";
 import type { Endpoints, Lifetime } from "../adapters/sqlite/endpoints.sqlite.ts";
 import type { ReactionStore } from "../adapters/sqlite/reactions.sqlite.ts";
-import { retireEndpoint, type Spec } from "../run/endpoint.adapter.ts";
+import type { Spec } from "../run/endpoint.adapter.ts";
+import { retireEndpoint } from "../run/endpoint-settled.adapter.ts";
 import { revokeIsolateScope } from "../run/isolate-endpoint.adapter.ts";
 import type { Live } from "../run/lifetime.types.ts";
 import type { Journal } from "../run/reactions.policy.ts";
