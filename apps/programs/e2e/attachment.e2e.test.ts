@@ -115,7 +115,11 @@ test(
     const link = { child, ...KEY, epoch: 2, state: "returned" };
     expect(result).toMatchObject({ reply: { child, state: "returned" } });
     expect(await send(daemon, { action: "links" })).toMatchObject({ ok: true, reply: [link] });
-    expect(await send(daemon, { action: "show", id: child })).toMatchObject({ ok: false });
+    expect(await send(daemon, { action: "show", id: child })).toMatchObject({
+      ok: true,
+      reply: { isSubtreeRetired: true },
+    });
+    expect(await send(daemon, { action: "cancel", id: child })).toMatchObject({ ok: false });
     expect(receipt.outcome).toBe("check.passed");
     const proofs = [{ id: "start", receipt }];
     const cut = { phase: "closed", disposition: "success", frontier, receipt, proofs };
@@ -140,7 +144,11 @@ test(
     expect(result).toMatchObject({ ok: true, reply: { child, state: "returned" } });
     const link = { child, ...INITIAL, state: "returned" };
     expect(await send(daemon, { action: "links" })).toMatchObject({ ok: true, reply: [link] });
-    expect(await send(daemon, { action: "show", id: child })).toMatchObject({ ok: false });
+    expect(await send(daemon, { action: "show", id: child })).toMatchObject({
+      ok: true,
+      reply: { isSubtreeRetired: true },
+    });
+    expect(await send(daemon, { action: "cancel", id: child })).toMatchObject({ ok: false });
     expect(receipt.outcome).toBe("check.failed");
     const cut = { phase: "closed", disposition: "failure", frontier, receipt };
     expect(await send(daemon, { action: "show" })).toMatchObject({ ok: true, reply: { cut } });

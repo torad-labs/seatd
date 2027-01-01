@@ -81,7 +81,7 @@ test(
     using _writer = writer(root);
     expect(await send(daemon, { id, ...submission(ECHO, subject) })).toEqual({
       ok: true,
-      reply: { cut: original },
+      reply: { cut: original, isSubtreeRetired: true },
     });
     expect(await send(daemon, { id, action: "replay" })).toEqual({ ok: true, reply: original });
     expect(await send(daemon, { id, ...submission(ECHO, "other") })).toMatchObject({ ok: false });
