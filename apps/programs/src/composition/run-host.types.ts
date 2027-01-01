@@ -7,6 +7,7 @@ import type { Command } from "./program-router.ts";
 interface Host {
   signal: AbortSignal;
   shouldDeferRestore?: boolean;
+  wakeDeadline?(run: string): void;
   changed(run: string): void;
   failed(error: unknown): void;
 }
