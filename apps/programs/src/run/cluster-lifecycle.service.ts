@@ -9,7 +9,7 @@ import type { Endpoints } from "../adapters/sqlite/endpoints.sqlite.ts";
 import { capLaunchKey, resolveCapabilityAction, teardownOrder } from "./cluster-order.policy.ts";
 import { clusterChecker } from "./cluster-runtime.service.ts";
 import { type ClusterRuntimeContext, retireServiceCap } from "./cluster-service.service.ts";
-import { retireEndpoint } from "./endpoint.adapter.ts";
+import { retireEndpoint } from "./endpoint-settled.adapter.ts";
 import { finalizerAction } from "./finalizer-claim.policy.ts";
 import { drainFinalizerStack } from "./finalizer-drain.service.ts";
 import { terminatingChecker } from "./finalizer-terminal.service.ts";

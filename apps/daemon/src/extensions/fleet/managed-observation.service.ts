@@ -5,7 +5,17 @@ import type { ManagedDeps, TaskStore } from "./task-store.port.ts";
 
 /* What a managed launch has come to, by its seat's episode and by what its launcher recorded of itself. */
 
-function save(store: TaskStore, value: Registration): Registration {
+interface ObserveDeps {
+  readonly features: { readonly seats: Pick<ManagedDeps["features"]["seats"], "liveRun"> };
+  readonly episodes: Pick<ManagedDeps["episodes"], "get">;
+  readonly io: Pick<ManagedDeps["io"], "registration" | "lastWords" | "bootId" | "program" | "facts"> & {
+    readonly launchers: Pick<ManagedDeps["io"]["launchers"], "get" | "put">;
+  };
+}
+
+type ObserveStore = Pick<TaskStore, "launch" | "saveLaunch">;
+
+function save(store: ObserveStore, value: Registration): Registration {
   store.saveLaunch(value);
   if (value.receipt.restore === undefined) {
     return value;
@@ -14,7 +24,7 @@ function save(store: TaskStore, value: Registration): Registration {
   return store.launch(value.request.launchKey) ?? value;
 }
 function status(
-  store: TaskStore,
+  store: ObserveStore,
   record: Registration,
   state: ManagedLaunch["status"],
   reason?: string,
@@ -63,11 +73,11 @@ function reservedAgain(store: TaskStore, record: Registration): Registration | u
   }
   return save(store, { ...record, receipt: { ...receipt, status: "reserved" } });
 }
-function liveEpisode(deps: ManagedDeps, record: Registration): boolean {
+function liveEpisode(deps: Pick<ObserveDeps, "features">, record: Registration): boolean {
   const run = deps.features.seats.liveRun(record.seat);
   return run !== undefined && formatSeatId(run) === record.receipt.episode;
 }
-function offline(deps: ManagedDeps, store: TaskStore, record: Registration): Registration {
+function offline(deps: ObserveDeps, store: ObserveStore, record: Registration): Registration {
   const { receipt } = record;
   // A prior daemon's truncated episode is not evidence the process has exited.
   const id = parseSeatId(receipt.episode ?? "");
@@ -97,7 +107,7 @@ function stateOf(seen: { readonly isReady: boolean; readonly hasEnded: boolean }
   return "registered";
 }
 function endedBecause(
-  deps: ManagedDeps,
+  deps: Pick<ObserveDeps, "io">,
   record: Registration,
   state: ManagedLaunch["status"],
 ): string | undefined {
@@ -107,7 +117,11 @@ function endedBecause(
   return undefined;
 }
 /** Only the daemon's pre-exec registration can establish a scoped receiver. Never mint one on reconnect. */
-function bindingOf(deps: ManagedDeps, record: Registration, generation: number): ManagedBinding | undefined {
+function bindingOf(
+  deps: Pick<ObserveDeps, "io">,
+  record: Registration,
+  generation: number,
+): ManagedBinding | undefined {
   if (record.request.scoped !== true) {
     return;
   }
@@ -145,7 +159,7 @@ function bindingOf(deps: ManagedDeps, record: Registration, generation: number):
   return { launch, realm: { ...realm }, child, generation };
 }
 
-function observe(deps: ManagedDeps, store: TaskStore, record: Registration): Registration {
+function observe(deps: ObserveDeps, store: ObserveStore, record: Registration): Registration {
   const { receipt } = record;
   if (receipt.status === "settled" || receipt.status === "failed" || receipt.status === "retiring") {
     return record;
@@ -169,8 +183,8 @@ function ensureBinding(original: ManagedBinding | undefined, binding: ManagedBin
   }
 }
 function updateRegistration(
-  deps: ManagedDeps,
-  store: TaskStore,
+  deps: ObserveDeps,
+  store: ObserveStore,
   record: Registration,
   seen: NonNullable<ReturnType<ManagedDeps["io"]["registration"]>>,
 ): Registration {
@@ -207,4 +221,5 @@ function updateRegistration(
   });
 }
 
+export type { ObserveDeps, ObserveStore };
 export { liveEpisode, observe, reservedAgain, save, status, unstarted };

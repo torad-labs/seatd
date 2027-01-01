@@ -1,7 +1,8 @@
 import type { ServiceCapability } from "@seatd/program/capabilities";
 import { MANAGED_UNKNOWN_LAUNCH, type ManagedReply } from "@seatd/protocol/managed-pipes";
 import type { Endpoints } from "../adapters/sqlite/endpoints.sqlite.ts";
-import { inspectEndpoint, retireEndpoint, type Spec } from "./endpoint.adapter.ts";
+import { inspectEndpoint, type Spec } from "./endpoint.adapter.ts";
+import { retireEndpoint } from "./endpoint-settled.adapter.ts";
 import { checkTime } from "./endpoint-wait.adapter.ts";
 import { command, DaemonRefusal } from "./managed.adapter.ts";
 import type { ServicePool } from "./service-pool.service.ts";
@@ -27,6 +28,12 @@ function verifyOwnership(row: ManagedReply<"inspect">, saved: NonNullable<Saved>
   }
 }
 
+const TERMINAL_PROVIDER_STATUSES = new Set(["settled", "failed", "exited", "retiring"]);
+
+type ReadyCheck =
+  | { readonly kind: "ready"; readonly saved: Saved }
+  | { readonly kind: "dead"; readonly row: ManagedReply<"inspect"> };
+
 async function resolveReadyProvider(
   ctx: Context,
   cap: ServiceCapability,
@@ -38,11 +45,11 @@ async function resolveReadyProvider(
     readonly acquiring?: string;
     readonly limit: { readonly deadline: number; readonly signal: AbortSignal };
   },
-): Promise<Saved> {
+): Promise<ReadyCheck> {
   const { saved, row, spec, digest, acquiring, limit } = options;
   const { endpoint } = cap;
   if (endpoint === undefined) {
-    return undefined;
+    return { kind: "ready", saved: undefined };
   }
   if (saved.endpointDigest !== undefined && saved.endpointDigest !== digest) {
     if (!ctx.servicePool.hasActiveOther(cap.id, acquiring)) {
@@ -51,18 +58,21 @@ async function resolveReadyProvider(
       await retireEndpoint(ctx.root, { ...spec, endpoint: { ...endpoint, template } }, ctx.signal);
       checkTime(limit);
       ctx.rows.deleteServiceEndpoint(cap.id);
-      return undefined;
+      return { kind: "ready", saved: undefined };
     }
     if (acquiring === undefined && ctx.servicePool.canDrainToRevision(cap.id, cap)) {
-      return saved;
+      return { kind: "ready", saved };
     }
     throw new Error(`Shared service ${cap.id} has a different admission policy`);
   }
   const current = await inspectEndpoint(ctx.root, spec, saved.live, limit);
+  if (TERMINAL_PROVIDER_STATUSES.has(current.status)) {
+    return { kind: "dead", row: current };
+  }
   if (current.status !== "ready" || !current.binding) {
     throw new Error(`Shared service ${cap.id} changed during admission`);
   }
-  return saved;
+  return { kind: "ready", saved };
 }
 
 /** Only terminal evidence releases the provider. Failed handshakes, changes of
@@ -81,9 +91,9 @@ async function availableProvider(
   const limit = { deadline, signal };
   const spec: Spec = { run: `service:${cap.id}`, key: saved.key, deadline, endpoint: cap.endpoint };
   try {
-    const row = await command(root, { op: "inspect", launchKey: saved.key }, limit);
+    let row = await command(root, { op: "inspect", launchKey: saved.key }, limit);
     if (row.status === "ready") {
-      return await resolveReadyProvider(ctx, cap, {
+      const resolved = await resolveReadyProvider(ctx, cap, {
         saved,
         row,
         spec,
@@ -91,8 +101,12 @@ async function availableProvider(
         ...(options.acquiring !== undefined && { acquiring: options.acquiring }),
         limit,
       });
+      if (resolved.kind === "ready") {
+        return resolved.saved;
+      }
+      ({ row } = resolved);
     }
-    if (!["settled", "failed", "exited", "retiring"].includes(row.status)) {
+    if (!TERMINAL_PROVIDER_STATUSES.has(row.status)) {
       throw new Error(`Shared service ${cap.id} is not ready: ${row.status}`);
     }
     verifyOwnership(row, saved, cap.id);

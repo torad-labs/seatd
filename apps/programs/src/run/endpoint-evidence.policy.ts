@@ -170,6 +170,9 @@ class Evidence {
       this.observeAction(frame);
     }
     if (frame.kind === "outcome" && frame.actionId === this.id) {
+      if (this.admitted && frame.status === "refused" && frame.reason === "retired") {
+        return;
+      }
       if (!(this.admitted && ["accepted", "uncertain", "entered", "applied"].includes(frame.status))) {
         throw new Error("Unconfirmed endpoint transport");
       }
@@ -256,9 +259,14 @@ class Evidence {
     if (
       transport.id !== this.id ||
       transport.sender !== this.sender ||
-      transport.generation !== this.request.binding.generation ||
-      !["accepted", "uncertain", "entered", "applied"].includes(transport.outcome)
+      transport.generation !== this.request.binding.generation
     ) {
+      throw new Error("Wrong endpoint transport receipt");
+    }
+    if (transport.outcome === "refused" && transport.reason === "retired") {
+      return undefined;
+    }
+    if (!["accepted", "uncertain", "entered", "applied"].includes(transport.outcome)) {
       throw new Error("Wrong endpoint transport receipt");
     }
     if (this.isAgentTurn || (this.applied && transport.outcome === "applied")) {

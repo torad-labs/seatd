@@ -1,7 +1,7 @@
 import type { ServiceCapability } from "@seatd/program/capabilities";
 import type { Endpoints } from "../adapters/sqlite/endpoints.sqlite.ts";
 import { serviceEndpointSpecFor, withServiceGate } from "./cluster-service.service.ts";
-import { retireEndpoint } from "./endpoint.adapter.ts";
+import { retireEndpoint } from "./endpoint-settled.adapter.ts";
 import { provider, serviceEndpointDigest } from "./service-client-key.policy.ts";
 
 async function retireIdleServiceProvider(

@@ -3,7 +3,8 @@ import type { JsonObject } from "@seatd/protocol/json-value.types";
 import { MANAGED_CAPABILITY } from "@seatd/protocol/managed-pipes";
 import { replayDirectory } from "../adapters/host-files/program-files.adapter.ts";
 import { standIn } from "./_daemon-stand-in.ts";
-import { retireEndpoint, type Spec } from "./endpoint.adapter.ts";
+import type { Spec } from "./endpoint.adapter.ts";
+import { retireEndpoint } from "./endpoint-settled.adapter.ts";
 
 const SEAT_LENGTH = 16;
 const LIMIT_MS = 15_000;
