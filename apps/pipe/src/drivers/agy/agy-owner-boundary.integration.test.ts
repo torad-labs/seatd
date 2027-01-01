@@ -149,35 +149,6 @@ test("an unindexed late Stop cannot choose between A and B", async () => {
 const next = (id: string, text = id) =>
   ({ kind: "defer", id, priority: "next", parts: [text], isInput: true }) as const;
 const click = { kind: "queueUpdate", id: "click", target: "A", priority: "now" } as const;
-for (const folded of [true, false]) {
-  test(`no unissued click can hold a free editor without a transcript, folded=${folded}`, () => {
-    using transport = driver();
-    const { io, show, events, writes } = transport;
-    if (folded) {
-      io.submit(next("A", "one\ntwo"));
-      show(["one…"]);
-      io.submit(next("B"));
-      show(["one…"], "B");
-      show(["one…", "B"]);
-    } else {
-      io.submit(next("A"));
-      show([], "A");
-      show(["A"]);
-      show([]);
-    }
-    io.control(click);
-    show([]);
-    expect(io.writable(next("C"))).toBeUndefined();
-    io.submit(next("C"));
-    show([], "C");
-    show(["C"]);
-    expect(writes.slice(-2)).toEqual([paste("C"), "\r"]);
-    expect(writes).not.toContain("\x1bm");
-    expect(events.filter((e) => e.id === "click")).toMatchObject([
-      { kind: "unavailable", reason: "uncertain" },
-    ]);
-  });
-}
 test("a single ambiguous native row cannot acknowledge either of two independent identical pastes", () => {
   using transport = driver();
   const { io, show, writes, events } = transport;
@@ -186,12 +157,12 @@ test("a single ambiguous native row cannot acknowledge either of two independent
     show([], "same");
     show([]);
   }
-  expect(writes).toEqual([paste("same"), "\r", paste("same"), "\r"]);
+  expect(writes).toEqual([`${paste("same")}\r`, `${paste("same")}\r`]);
   expect(io.pickup("same", SECOND)).toEqual([]);
   expect(events.some((e) => e.kind === "pickup")).toBe(false);
   expect(io.writable(next("C"))).toBeUndefined();
 });
-test("an unobserved multiline A cannot absorb a native B and C group", () => {
+test("an unobserved multiline A cannot absorb a native B and C group that AGY's own key sent", () => {
   using transport = driver();
   const { io, show, events, writes } = transport;
   io.submit(next("A", "x\ny"));
@@ -202,7 +173,7 @@ test("an unobserved multiline A cannot absorb a native B and C group", () => {
   io.submit(next("C", "y"));
   show(["x"], "y");
   show(["x", "y"]);
-  io.control({ ...click, target: "B" });
+  expect(io.control({ ...click, target: "B" })).toBe("local");
   expect(writes.at(-1)).toBe("\x1bm");
   const ids = io.pickup("x\ny", LAST);
   expect([[], ["B", "C"]]).toContainEqual(ids);

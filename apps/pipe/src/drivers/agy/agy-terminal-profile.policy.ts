@@ -42,7 +42,6 @@ function compile(configuration: Fields): TerminalProfile {
       taskCount: new RegExp(p.taskCount, "u"),
       footer: new RegExp(p.footer, "u"),
       taskRow: new RegExp(p.taskRow, "u"),
-      decoration: new RegExp(p.decoration, "u"),
       border: new RegExp(p.border, "u"),
       modelFooter: new RegExp(p.modelFooter, "u"),
       permissionRow: new RegExp(p.permissionRow, "mu"),

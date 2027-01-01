@@ -7,9 +7,9 @@ import { required } from "../../stream/operation-value.policy.ts";
 import { editor } from "./agy-editor.policy.ts";
 import { idle } from "./agy-picker.policy.ts";
 import { addressesFailure, plannerEnd, replyStep, type Stop } from "./agy-terminal-end.policy.ts";
-import { completeCover } from "./agy-terminal-gesture.service.ts";
 import type { TerminalOwner } from "./agy-terminal-owner.types.ts";
 import { permission } from "./agy-terminal-permission.adapter.ts";
+import { completeCover } from "./agy-terminal-receipt.service.ts";
 import { terminalTask } from "./agy-terminal-task.policy.ts";
 
 const USER_REQUEST = /^<USER_REQUEST>\n(?<message>[\s\S]*?)\n<\/USER_REQUEST>(?:\n|$)/u;
@@ -260,7 +260,7 @@ function clearPrevious(connection: TerminalOwner, index: number, frame: string):
   }
   if (
     connection.permission?.reply &&
-    (editor(frame, [], connection.keyboard.ui) || idle(frame, connection.keyboard.ui))
+    (editor(frame, connection.keyboard.ui) || idle(frame, connection.keyboard.ui))
   ) {
     connection.observe({ kind: "withdrawn", id: connection.permission.reply.id });
     // A complete editor confirms this prompt is no longer addressed.

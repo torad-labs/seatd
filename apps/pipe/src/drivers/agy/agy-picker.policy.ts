@@ -57,7 +57,7 @@ function pickerEditor(
   frame: string,
   ui = defaultTerminal,
 ): { name: string; effort: string | undefined } | undefined {
-  const view = editor(frame, [], ui);
+  const view = editor(frame, ui);
   if (view && !view.draft) {
     return { name: view.model, effort: view.effort };
   }

@@ -53,11 +53,16 @@ function control(connection: TerminalOwner, command: Command): Dispatch {
     });
     return "local";
   }
-  if (command.kind === "queueUpdate" || command.kind === "withdraw") {
+  if (command.kind === "queueUpdate") {
     if (connection.queueKey === undefined) {
       return "no_transport";
     }
     return connection.keyboard.control(command);
+  }
+  if (command.kind === "withdraw") {
+    // AGY has no key that takes one queued message back. It keeps the message and sends it: say so.
+    connection.observe({ kind: "withdrawal", id, target: command.target, disposition: "kept_queued" });
+    return "local";
   }
   return "no_transport";
 }
@@ -83,8 +88,9 @@ function interrupt(
     return "transferring";
   }
   const live = connection.keyboard.view();
-  // Only the native "esc to cancel" surface has a foreground cancel key.
-  if (root === undefined || root === "" || !live || live.draft || live.isIdle || live.rows.length > 0) {
+  // Only the native "esc to cancel" surface has a foreground cancel key. While AGY
+  // holds messages queued, its footer offers them instead and the key puts them back in the editor.
+  if (root === undefined || root === "" || !live || live.draft || live.isIdle || live.isQueued) {
     return "no_transport";
   }
   connection.put(connection.keyboard.ui.keys.cancel);

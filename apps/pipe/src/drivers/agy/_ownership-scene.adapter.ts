@@ -178,9 +178,9 @@ function liveEditor(s: OwnershipScene): { file: string; live(bodies: string[], d
     } else {
       selectedPrompt = ">";
     }
-    let selectedHint: "Press up to edit queued messages" | "esc to cancel";
+    let selectedHint: "press ↑ to edit queued messages" | "esc to cancel";
     if (bodies.length > 0) {
-      selectedHint = "Press up to edit queued messages";
+      selectedHint = "press ↑ to edit queued messages";
     } else {
       selectedHint = "esc to cancel";
     }

@@ -6,7 +6,7 @@ const fingerprint = (text: string): string => new Bun.CryptoHasher("sha256").upd
 function activePermission(frame: string, ui = defaultTerminal): string | undefined {
   // The scrollback may still contain a previous confirmation. Never type
   // an approval at an editor, selector or unrelated newer permission.
-  if (editor(frame, [], ui) || idle(frame, ui)) {
+  if (editor(frame, ui) || idle(frame, ui)) {
     return;
   }
   const start = frame.lastIndexOf(ui.labels.permission);

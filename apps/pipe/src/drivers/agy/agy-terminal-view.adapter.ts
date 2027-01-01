@@ -35,10 +35,7 @@ function projectFrame(connection: TerminalOwner, frame: string): void {
     if (connection.currentOwner() !== undefined) {
       readTranscript(connection, frame);
     }
-    if (
-      (connection.keyboard.busy() || connection.keyboard.has()) &&
-      !editor(frame, [], connection.keyboard.ui)
-    ) {
+    if ((connection.keyboard.busy() || connection.keyboard.has()) && !editor(frame, connection.keyboard.ui)) {
       connection.log(`unrecognized editor layout ${layout(frame, connection.keyboard.ui)}`);
     }
     connection.keyboard.redraw();
@@ -60,10 +57,7 @@ function layout(frame: string, ui: TerminalProfile): string {
     .map((line) => symbolOf(line, ui))
     .join("");
 }
-function symbolOf(x: string, ui: TerminalProfile): "q" | "-" | "_" | ">" | "d" | "E" | "x" {
-  if (x.startsWith(ui.labels.pending)) {
-    return "q";
-  }
+function symbolOf(x: string, ui: TerminalProfile): "-" | "_" | ">" | "d" | "E" | "x" {
   if (ui.patterns.border.test(x)) {
     return "-";
   }

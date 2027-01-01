@@ -81,7 +81,7 @@ function settings(
   const { id } = command;
   // A completed planner names the model of that reply. Only the owner
   // display can name a more recent selection before the next prompt.
-  const view = editor(frame, [], connection.keyboard.ui);
+  const view = editor(frame, connection.keyboard.ui);
   let active: { name: string; effort: string | undefined } | undefined;
   if (view) {
     active = { name: view.model, effort: view.effort };

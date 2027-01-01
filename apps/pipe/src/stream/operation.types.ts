@@ -187,7 +187,7 @@ type Observation = { readonly id: string } & (
   | {
       readonly kind: "withdrawal";
       readonly target: string;
-      readonly disposition: "before_dispatch" | "native_recalled" | "handoff_started" | "already_read";
+      readonly disposition: "kept_queued";
     }
   | {
       readonly kind: "opportunity" | "stopHook";
@@ -213,16 +213,7 @@ type Observation = { readonly id: string } & (
     }
   | { readonly kind: "callbackIssue"; readonly reason: CallbackIssue }
   | { readonly kind: "unresolvedInput" }
-  | { readonly kind: "pendingInput"; readonly count: number }
   | { readonly kind: "inputReceipt"; readonly members: readonly string[]; readonly step: number }
-  | {
-      readonly kind: "terminalGesture";
-      readonly target: string;
-      readonly count: number;
-      readonly action: "recall" | "promote";
-    }
-  | { readonly kind: "pendingRows"; readonly previous: number; readonly members: readonly string[] }
-  | { readonly kind: "nativePromotion"; readonly target: string; readonly count: number }
   | { readonly kind: "nativeIdentity"; readonly conversation: string }
   | { readonly kind: "ownerRead"; readonly step: number }
   | { readonly kind: "pickup"; readonly ordinal?: number; readonly count?: number; readonly step: number }

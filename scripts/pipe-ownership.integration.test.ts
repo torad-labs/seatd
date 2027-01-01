@@ -52,7 +52,19 @@ const violations = [
     "changed correlation shape",
   ],
   ["interface Write { type: () => void }", "unreviewed storage"],
+  // A message is one write. A stage between its paste and its Enter is a second step to review.
+  ['interface Write { stage: "review" | "draft" | "enter" }', "changed correlation shape"],
+  // Send now is a key typed once. Neither the keyboard nor a record by this name may hold a request
+  // waiting on AGY's queue again, or a count of the rows AGY draws for it.
   ["interface Action { isReceived: boolean }", "unreviewed storage"],
+  ["interface Action { id: string; target: string; isIssued: boolean }", "unreviewed storage"],
+  ["class TerminalDelivery { action?: { id: string; target: string } }", "unreviewed storage"],
+  ["interface TerminalKeyboard { visibleCount: number }", "unreviewed storage"],
+  // The key's own target is looked up. Listing what else is outstanding would rebuild AGY's queue here.
+  [
+    "type Control = { target: string }; class TerminalDelivery { readonly inputIds = new Map<string, InputAddress>(); control(command: Control) { return Array.from(this.inputIds.keys()).indexOf(command.target); } }",
+    "outbound route reads",
+  ],
   ["class DirectHooks { instructions=new Map() }", "changed correlation shape"],
   ["class TerminalDelivery { write:Write & {queue:string[]} }", "changed correlation shape"],
   ["function project(x) {return x.outputIds.values().next().value}", "native step lookup"],

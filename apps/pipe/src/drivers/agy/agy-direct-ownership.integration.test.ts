@@ -42,7 +42,7 @@ function group(): { trace: Trace; first: DesktopInput; second: DesktopInput; cli
   }
   return { trace, first, second, click };
 }
-test("the standard binding keeps identical UUID-addressed inputs distinct through one group gesture and a late arrival", async () => {
+test("the standard binding keeps identical UUID-addressed inputs distinct through AGY's send-now key and a late arrival", async () => {
   const s = scene();
   try {
     const { trace, first, second, click } = group();
@@ -50,31 +50,31 @@ test("the standard binding keeps identical UUID-addressed inputs distinct throug
     expect(first.id).not.toBe(second.id);
     const { file, live } = liveEditor(s);
     expect(queue(s, live, [first, second])).toEqual(["transferring", "transferring"]);
-    expect(s.frames.filter((f) => f.state === "queued").map((f) => f.command_uuid)).toEqual([
-      first.id,
-      second.id,
+    // What AGY holds queued is AGY's to say. Desktop hears of a message when AGY reads it.
+    expect(s.frames.some((f) => f.type === "command_lifecycle")).toBe(false);
+    expect(s.bound.read(encodeDesktop(click))).toBe("local");
+    expect(s.writes).toEqual([`${paste("A")}\r`, `${paste("A")}\r`, "\x1bm"]);
+    // The key is answered as typed, at once, and it says what AGY's key does. Nothing waits on it.
+    expect(s.frames.filter((f) => f.type === "control_response")).toMatchObject([
+      {
+        response: {
+          [wireNames.requestId]: click.id,
+          response: { source: "native_key", sends: "all_queued" },
+        },
+      },
     ]);
-    expect(s.bound.read(encodeDesktop(click))).toBe("requested");
-    const c = s.bound.read(encodeDesktop(user(trace.arrival.id, "C", "next")));
-    expect(c).toBeInstanceOf(Promise);
-    expect(s.writes).toEqual([paste("A"), "\r", paste("A"), "\r", "\x1bm"]);
-    live([]);
-    expect(s.frames.some((f) => f.state === "started" || f.type === "control_response")).toBe(false);
+    expect(s.bound.read(encodeDesktop(user(trace.arrival.id, "C", "next")))).toBe("transferring");
+    live(["A", "A", "C"]);
+    expect(s.frames.some((f) => f.state === "started")).toBe(false);
     // Supply the real transcript shape. One USER_INPUT is one receipt even
-    // when it accounts for two separately observed rows and two UUIDs.
+    // when it accounts for two separately typed messages and two UUIDs.
     const firstReceipt = row("A\nA", PAIR_STEP);
     writeFileSync(file, firstReceipt);
-    live([]);
-    expect(await c).toBe("transferring");
+    live(["C"]);
     expect(s.frames.filter((f) => f.state === "started").map((f) => f.command_uuid)).toEqual([
       first.id,
       second.id,
     ]);
-    expect(s.frames.filter((f) => f.type === "control_response")).toMatchObject([
-      { response: { [wireNames.requestId]: click.id, response: { outcome: "applied" } } },
-    ]);
-    live([], "C");
-    live(["C"]);
     writeFileSync(file, firstReceipt + row("C", LATE_STEP));
     live([]);
     live([]);

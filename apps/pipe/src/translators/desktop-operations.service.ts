@@ -104,9 +104,6 @@ class DesktopProjection implements OperationTranslator {
         // Hook answer alone is not a queue acceptance or a started command.
         return;
       case "inputReceipt":
-      case "terminalGesture":
-      case "pendingRows":
-      case "nativePromotion":
         return;
 
       case "childMessage":
@@ -130,18 +127,15 @@ class DesktopProjection implements OperationTranslator {
           [wireNames.commandUuid]: id,
         });
         return;
-      case "pendingInput":
-        this.lifecycle(id, "queued");
-        return;
       case "nativeIdentity":
         this.system("notification", wireObject([[wireNames.nativeConversationId, event.conversation]]));
         return;
       case "ownerRead":
         this.write(sessionStateChangedFrame(this.context, "running"));
-        this.lifecycle(id, "started");
+        this.started(id);
         return;
       case "pickup":
-        this.lifecycle(id, "started");
+        this.started(id);
         return;
       default:
         this.status(event);
@@ -154,15 +148,11 @@ class DesktopProjection implements OperationTranslator {
         kind:
           | "terminationSent"
           | "inputReceipt"
-          | "terminalGesture"
-          | "pendingRows"
-          | "nativePromotion"
           | "childMessage"
           | "taskStarted"
           | "taskEnded"
           | "callbackIssue"
           | "unresolvedInput"
-          | "pendingInput"
           | "nativeIdentity"
           | "ownerRead"
           | "pickup";
@@ -197,12 +187,13 @@ class DesktopProjection implements OperationTranslator {
     }
   }
 
-  private lifecycle(id: string, state: "queued" | "started"): void {
+  /** The owner read this message. Until then Desktop hears nothing of it: what waits in AGY is AGY's to say. */
+  private started(id: string): void {
     this.write(
       wireObject([
         ["type", "command_lifecycle"],
         ["command_uuid", id],
-        ["state", state],
+        ["state", "started"],
         ["session_id", this.context.sessionId],
       ]),
     );

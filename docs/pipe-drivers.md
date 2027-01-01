@@ -464,10 +464,11 @@ for this one session through its session settings flag. Nothing is written to AG
 settings, and no question on AGY's screen is answered for the person.
 
 The [terminal profile](../apps/pipe/src/drivers/agy/agy-terminal.json) defines the
-editor, pending rows, permission prompts, AGY's model command, keyboard gestures, and the
+editor, AGY's footer, permission prompts, AGY's model command, its send-now key, and the
 launch words for session settings and trust (`launch.settings`, `launch.trust`). Its
 patterns accept AGY's own mode before the model in the footer, a blank status while a
-draft is typed, and the hint AGY shows in an empty editor (`patterns.hint`).
+draft is typed, and the hint AGY shows in an empty editor (`patterns.hint`). The footer
+words are the installed AGY's: `labels.queued` is what it shows while it holds queued messages.
 Override individual fields in `harness-profiles.json` under the Claude profile’s
 `pipeHarnessMap.harnesses.antigravity.terminal`. The pipe reads the file on each
 new launch. Live prompts retain their original controls. For example, to change
@@ -491,11 +492,10 @@ the word of AGY's model command, use this override.
 The same terminal object accepts `submitSpacingMs` (default 301). This is the
 minimum interval between nonempty submissions. It applies to root, queued and
 multiline input. The keyboard guard does not set a deadline for a turn or approval.
-When the editor folds a multiline submission, only the entire native input can
-confirm receipt. A partial preview never authorizes an edit or group operation.
+Only the entire native input in AGY's transcript confirms that a message was read.
 
-These example strings must match the installed owner. Enter is sent only when
-the corresponding local completion is visible. The remaining fields inherit
+These example strings must match the installed owner. A message is one write: its
+paste and its Enter, at a free editor. The remaining fields inherit
 their defaults. Keep capture groups in the order shown in the profile when
 changing patterns. Unrecognized fields produce warnings. Invalid key sequences
 and malformed patterns leave the built-in profile in effect.
@@ -506,11 +506,23 @@ Rows record the order, time, direction, operation, opaque correlation and phase,
 an allowlisted summary. Raw text, tool arguments, IDs and arbitrary errors stay out.
 A write records an attempt. The journal never drives routing, delivery or recovery.
 
-Desktop owns unsent messages. AGY owns its pending rows. For a group Send Now, Desktop
-addresses the first eligible ID even when the button is on another row. The adapter
-checks the owner’s pending rows and correlates the departing group with native input
-evidence. A single native step can cover distinct message IDs. A waiting notice by
-itself carries no message and supplies no pickup evidence. Cancel targets one message.
+Desktop owns unsent messages. AGY owns its queue. The adapter keeps no copy of that
+queue, does not read its rows and holds no request waiting on it. AGY starts a typed
+message or queues it, and sends what it queued when its answer ends.
+
+- **Send Now** is AGY's own key (`keys.alternate`), typed once at a free editor. AGY
+  sends every message it holds queued, not one of them, and the answer to Desktop says
+  that: `source: native_key`, `sends: all_queued`. A Send Now for a message AGY already
+  read is answered as no longer there. The key does nothing when AGY holds nothing.
+- **Cancel** of one queued message has no key in AGY. Desktop is answered
+  `cancelled: false`: the message stays with AGY, which sends it.
+- **Stop** is not typed while AGY's footer says it holds queued messages, because its
+  cancel key would put them back in its editor as one draft.
+
+Only AGY's transcript says a message was read. Each native input names the message IDs
+it covers, and a single native step can cover several. A native input that fits more
+than one outstanding message names none of them. A waiting notice by itself carries no
+message and supplies no pickup evidence.
 A task Stop accepts the bare SDK form and the manager’s optional boolean `by_person`.
 It needs a scoped task or child address and independent evidence of termination.
 

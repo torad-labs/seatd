@@ -91,10 +91,6 @@ const transportProperties = new Set([
   "write",
   "stage",
   "done",
-  "action",
-  "rows",
-  "length",
-  "isIssued",
   "draft",
 ]);
 const transportCalls = new Set([

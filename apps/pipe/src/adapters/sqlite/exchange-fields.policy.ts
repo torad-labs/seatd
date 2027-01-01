@@ -25,34 +25,10 @@ function summary(exchange: Command | Observation, alias: (id: string) => string)
       };
     case "unresolvedInput":
       return { source: "seatd", cause: "missing_evidence" };
-    case "pendingInput":
-      return { source: "native_terminal", count: exchange.count };
     case "inputReceipt":
       return { step: exchange.step, source: "native_transcript", members: exchange.members.map(alias) };
-    case "terminalGesture":
-      return {
-        source: "seatd",
-        action: exchange.action,
-        target: alias(exchange.target),
-        count: exchange.count,
-      };
-    case "pendingRows":
-      return { source: "native_terminal", previous: exchange.previous, members: exchange.members.map(alias) };
-    case "nativePromotion":
-      return { target: alias(exchange.target), count: exchange.count, source: "receipt_after_gesture" };
-    case "withdrawal": {
-      let selectedSource: "native_terminal" | "seatd";
-      if (exchange.disposition === "native_recalled") {
-        selectedSource = "native_terminal";
-      } else {
-        selectedSource = "seatd";
-      }
-      return {
-        source: selectedSource,
-        target: alias(exchange.target),
-        disposition: exchange.disposition,
-      };
-    }
+    case "withdrawal":
+      return { source: "seatd", target: alias(exchange.target), disposition: exchange.disposition };
     default:
       return registrationSummary(exchange, alias);
   }
@@ -222,17 +198,9 @@ function responseSummary(exchange: Command | Observation, alias: (id: string) =>
       if (exchange.facts.seatd_source === "registration") {
         return { source: "seatd", registration: true };
       }
-      if (exchange.facts.outcome === "applied" || exchange.facts.outcome === "too_late") {
-        let selectedSource: "native_terminal" | "seatd";
-        if (exchange.facts.source === "native_terminal") {
-          selectedSource = "native_terminal";
-        } else {
-          selectedSource = "seatd";
-        }
-        return {
-          outcome: exchange.facts.outcome,
-          source: selectedSource,
-        };
+      if (exchange.facts.source === "native_key") {
+        // The owner's send-now key was typed. Nothing here says what the owner then did.
+        return { source: "native_key" };
       }
       return typedModel(exchange.facts, alias);
     case "callbackIssue":

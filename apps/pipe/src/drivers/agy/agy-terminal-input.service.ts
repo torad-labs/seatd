@@ -1,11 +1,11 @@
 import type { Command, Dispatch, Observe, PromptReview } from "../../stream/operation.types.ts";
 import { editor, type View } from "./agy-editor.policy.ts";
-import { applyControl, receipt } from "./agy-terminal-gesture.service.ts";
-import type { Action, Input, InputAddress, Write } from "./agy-terminal-keyboard.types.ts";
+import type { Input, InputAddress, Write } from "./agy-terminal-keyboard.types.ts";
 import { defaultTerminal, type TerminalProfile } from "./agy-terminal-profile.policy.ts";
-import { advanceInput, enterDelay, observePending, sendInput } from "./agy-terminal-write.service.ts";
+import { receipt } from "./agy-terminal-receipt.service.ts";
+import { advanceInput, enterDelay, sendInput } from "./agy-terminal-write.service.ts";
 
-type Control = Extract<Command, { kind: "withdraw" | "queueUpdate" }>;
+type Control = Extract<Command, { kind: "queueUpdate" }>;
 
 interface Keyboard {
   readonly ui?: TerminalProfile;
@@ -16,18 +16,16 @@ interface Keyboard {
   clock?(): number;
 }
 /** Addresses bridge the UUID-less terminal wire until the native input appears.
- * No prompt body or command callback survives the physical write. */
+ * No prompt body or command callback survives the physical write. AGY holds its
+ * own queue: this keyboard keeps no copy of it and no request waiting on it. */
 class TerminalDelivery {
   readonly inputIds = new Map<string, InputAddress>();
-  action: Action | undefined;
   write: Write | undefined;
   screenChange: PromiseWithResolvers<void> | undefined;
   keyboardChanged(): void {
     this.screenChange?.resolve();
     this.screenChange = undefined;
   }
-  // One display delta for diagnostics only. Counts never authorize input.
-  visibleCount = 0;
   readonly ui: TerminalProfile;
   lastEnter = Number.NEGATIVE_INFINITY;
   readonly observe: Observe;
@@ -52,27 +50,11 @@ class TerminalDelivery {
     this.clock = clock;
   }
   view(): View | undefined {
-    const view = editor(this.frame(), [], this.ui);
+    const view = editor(this.frame(), this.ui);
     if (view && this.matches(view)) {
       return view;
     }
     return undefined;
-  }
-  addressedView(): View | undefined {
-    const v = editor(
-      this.frame(),
-      Array.from(this.inputIds.values(), (ref) => ref.fingerprint),
-      this.ui,
-    );
-    if (v && this.matches(v)) {
-      return v;
-    }
-    return undefined;
-  }
-  same(v: View, ids = Array.from(this.inputIds.keys())): boolean {
-    return (
-      ids.length === v.rows.length && ids.every((id, i) => this.inputIds.get(id)?.fingerprint === v.rows[i])
-    );
   }
   release(w: Write): void {
     if (this.write !== w) {
@@ -83,19 +65,15 @@ class TerminalDelivery {
     w.release();
     this.keyboardChanged();
   }
+  /** A key is typed at a free editor only: after the message being typed, and never onto a draft or an overlay. */
   writable(command: Command): Promise<void> | undefined {
-    if (!["submit", "defer", "steer", "queueUpdate", "withdraw"].includes(command.kind)) {
+    if (!["submit", "defer", "steer", "queueUpdate"].includes(command.kind)) {
       return;
     }
     if (this.write) {
       return this.write.done;
     }
-    const current = this.view();
-    // Respect an in-progress key effect only on an occupied editor.
-    if (this.action?.isIssued === true && current && current.rows.length > 0) {
-      return this.waitForChange();
-    }
-    if (["defer", "steer", "submit"].includes(command.kind) && current?.draft !== "") {
+    if (this.view()?.draft !== "") {
       return this.waitForChange();
     }
   }
@@ -118,27 +96,12 @@ class TerminalDelivery {
     }
     return this.inputIds.has(id);
   }
-  // A review or unconfirmed promotion has no draft of its own. Recall,
-  // typing, and the first post-Enter redraw can still change the editor.
+  // A message under review has typed nothing yet. One being typed owns the editor until AGY draws it blank.
   usesEditor(): boolean {
-    return (
-      (this.write !== undefined && (this.write.stage !== "review" || !this.view())) ||
-      (this.action !== undefined && this.action.kind !== "promote" && this.action.isIssued)
-    );
+    return this.write !== undefined && (this.write.stage !== "review" || !this.view());
   }
   busy(): boolean {
-    return this.write !== undefined || this.usesEditor();
-  }
-  ownerFinished(): void {
-    // An owner result is authoritative even with incomplete input evidence.
-    // Report unresolved addresses separately. Never synthesize an answer.
-    this.keyboardChanged();
-    if (this.action) {
-      this.resolve("uncertain");
-    }
-    for (const id of this.inputIds.keys()) {
-      this.observe({ kind: "unresolvedInput", id });
-    }
+    return this.write !== undefined;
   }
   fail(): void {
     this.keyboardChanged();
@@ -149,9 +112,6 @@ class TerminalDelivery {
         this.observe({ kind: "lost", id: w.id });
       }
     }
-    if (this.action) {
-      this.resolve("uncertain");
-    }
     for (const id of this.inputIds.keys()) {
       this.observe({ kind: "lost", id });
     }
@@ -160,117 +120,26 @@ class TerminalDelivery {
   submit(command: Input, review?: Promise<PromptReview>, immediateByDefault = false): Dispatch {
     return sendInput(this, command, review, immediateByDefault);
   }
-  enter(w: Write, isAlternate = false): void {
-    w.stage = "enter";
-    this.inputIds.set(w.id, {
-      fingerprint: w.fingerprint,
-      length: w.length,
-      kind: "defer",
-      isDirected: false,
-    });
-    this.lastEnter = this.clock();
-    let selectedEnter: string;
-    if (isAlternate) {
-      selectedEnter = this.ui.keys.alternate;
-    } else {
-      selectedEnter = this.ui.keys.submit;
-    }
-    this.put(selectedEnter);
-  }
   redraw(): void {
     this.keyboardChanged();
-    const v = this.addressedView();
-    if (!v) {
-      return;
-    }
-
-    observePending(this, v);
-    if (!advanceInput(this, v)) {
-      applyControl(this, v);
+    const v = this.view();
+    if (v) {
+      advanceInput(this, v);
     }
   }
-  confirmPromotion(): void {
-    const a = this.action;
-    if (a?.step === undefined || this.view()?.rows.length !== 0) {
-      return;
-    }
-    this.observe({ kind: "nativePromotion", id: a.id, target: a.target, count: a.count });
-    this.resolve("applied");
-  }
-  resolve(status: "applied" | "uncertain" | "recalled" | "too_late"): void {
-    const a = this.action;
-    if (!a) {
-      return;
-    }
-    this.action = undefined;
-    this.keyboardChanged();
-    if (status === "uncertain") {
-      this.observe({ kind: "unavailable", id: a.id, reason: "uncertain" });
-    } else if (a.kind === "promote") {
-      this.observe({ kind: "ack", id: a.id, facts: { outcome: status, source: "native_terminal" } });
-    } else {
-      let selectedDisposition: "already_read" | "native_recalled";
-      if (status === "recalled") {
-        selectedDisposition = "native_recalled";
-      } else {
-        selectedDisposition = "already_read";
-      }
-      this.observe({
-        kind: "withdrawal",
-        id: a.id,
-        target: a.target,
-        disposition: selectedDisposition,
-      });
-    }
-  }
+  /** Send now is AGY's own key, typed once. AGY sends every message it holds queued, which the answer says.
+   * Nothing is kept of the request: the transcript names each message AGY then reads. */
   control(command: Control): Dispatch {
-    const { id, target } = command;
-    const promote = command.kind === "queueUpdate";
-    const all = Array.from(this.inputIds.keys());
-    if (command.kind === "withdraw" && command.task !== undefined) {
-      return "scope_mismatch";
-    }
-    if (command.kind === "queueUpdate" && (command.priority !== "now" || command.before !== undefined)) {
+    if (command.priority !== "now" || command.before !== undefined) {
       return "no_transport";
     }
-    const index = all.indexOf(target);
-    if (index < 0) {
+    // A message AGY already read is no longer here to send.
+    if (this.inputIds.get(command.target) === undefined) {
       return "unavailable";
     }
-    const ids = all.slice(index);
-    const view = this.view();
-    // Address the suffix AGY still displays. A delayed transcript for an
-    // earlier row cannot reorder the button press behind a later write.
-    if (index > 0 && view?.rows.length === all.length) {
-      return "scope_mismatch";
-    }
-    // Installed LV → r1 receives (pressed UUID, group) but sends the
-    // first eligible UUID even for a button on the last row. Do not turn
-    // an unrelated single UUID, especially Cancel, into a group operation.
-    if (
-      (!promote && ids.length !== 1) ||
-      (promote && ids.some((key) => this.inputIds.get(key)?.isDirected))
-    ) {
-      return "scope_mismatch";
-    }
-    return this.gesture(id, target, ids.length, promote);
-  }
-  private gesture(id: string, target: string, count: number, shouldPromote: boolean): Dispatch {
-    if (this.action) {
-      if (this.action.id === id) {
-        return "requested";
-      }
-      return "uncertain";
-    }
-    let selectedVerb: "promote" | "recall";
-    if (shouldPromote) {
-      selectedVerb = "promote";
-    } else {
-      selectedVerb = "recall";
-    }
-    this.action = { id, target, count, isIssued: false, kind: selectedVerb };
-    this.redraw();
-    return "requested";
+    this.put(this.ui.keys.alternate);
+    this.observe({ kind: "ack", id: command.id, facts: { source: "native_key", sends: "all_queued" } });
+    return "local";
   }
   // One native input may name more than one Desktop UUID.
   pickup(text: string, step: number, hasCover = false): string[] {

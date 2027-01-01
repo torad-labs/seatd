@@ -66,21 +66,14 @@ function ready(projection: DesktopOutput, event: Extract<Observation, { kind: "r
 function withdrawal(projection: DesktopOutput, event: Extract<Observation, { kind: "withdrawal" }>): void {
   const { id } = event;
   const { send } = projection;
-  // The SDK branches on response.cancelled and will re-key and resend
-  // on true. Require a provably unsent transfer or witnessed owner recall and draft removal.
-  const cancelled = event.disposition === "before_dispatch" || event.disposition === "native_recalled";
-  let selectedSource: "native_terminal" | "seatd";
-  if (event.disposition === "native_recalled") {
-    selectedSource = "native_terminal";
-  } else {
-    selectedSource = "seatd";
-  }
+  // The SDK branches on response.cancelled and will re-key and resend on true.
+  // The owner kept the message and will send it, so the answer is a plain no.
   send(
     controlOkFrame(id, {
-      cancelled,
-      [wireNames.seatdSource]: selectedSource,
+      cancelled: false,
+      [wireNames.seatdSource]: "seatd",
       [wireNames.seatdReason]: event.disposition,
-      ...(!cancelled && { [wireNames.seatdUnavailable]: ["cancel_async_message"] }),
+      [wireNames.seatdUnavailable]: ["cancel_async_message"],
     }),
   );
 }

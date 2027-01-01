@@ -57,7 +57,6 @@ for (const stopFirst of [false, true]) {
     const endpoint = desktopOperations({ sessionId: session, uuid: () => crypto.randomUUID() }, (line) =>
       out.push(JSON.parse(line)),
     );
-    endpoint.tell({ kind: "pendingInput", id: "unknown", count: 1 });
     endpoint.tell({ kind: "terminal", id: "root", status: "success", result: required(result) });
     endpoint.tell({ kind: "unresolvedInput", id: "unknown" });
     expect(received(out)).toEqual(out);

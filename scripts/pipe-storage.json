@@ -1,12 +1,5 @@
 {
-  "Action": {
-    "id": "string",
-    "target": "string",
-    "kind": "\"promote\"|\"recall\"|\"clear\"",
-    "count": "number",
-    "isIssued": "boolean",
-    "step": "number"
-  },
+  "Action": {},
   "AgyCall": {
     "id": "string",
     "name": "string",
@@ -176,10 +169,8 @@
     "step": "number|undefined"
   },
   "TerminalDelivery": {
-    "action": "Action|undefined",
     "write": "Write|undefined",
     "screenChange": "PromiseWithResolvers<void>|undefined",
-    "visibleCount": "0",
     "ui": "TerminalProfile",
     "lastEnter": "Number.NEGATIVE_INFINITY",
     "observe": "Observe",
@@ -191,9 +182,7 @@
   },
   "TerminalKeyboard": {
     "ui": "TerminalProfile",
-    "action": "Action|undefined",
     "write": "Write|undefined",
-    "visibleCount": "number",
     "lastEnter": "number",
     "observe": "Observe",
     "inputIds": "Map<string,InputAddress>"
@@ -233,7 +222,7 @@
     "id": "string",
     "fingerprint": "string",
     "length": "number",
-    "stage": "\"review\"|\"draft\"|\"enter\"",
+    "stage": "\"review\"|\"enter\"",
     "isAlternate": "boolean",
     "done": "Promise<void>",
     "wake": "ReturnType<typeofsetTimeout>|undefined"

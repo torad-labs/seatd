@@ -246,3 +246,23 @@ test("a model answer that names no model records none", async () => {
   expect(parseJsonRecordLine(entry(rows, "ack").details)?.source).toBeUndefined();
   expect(JSON.stringify(rows)).not.toContain(hidden);
 });
+
+test("journal records the owner's send-now key as typed, with no outcome of its own", async () => {
+  const id = crypto.randomUUID();
+  const target = crypto.randomUUID();
+  const rows = await diagnosticRows([
+    {
+      request: { kind: "queueUpdate", id, target, priority: "now" },
+      observations: [
+        { kind: "ack", id, facts: { source: "native_key", sends: "all_queued", token: hidden } },
+      ],
+    },
+  ]);
+  expect(parseJsonRecordLine(entry(rows, "queueUpdate").details)).toMatchObject({ priority: "now" });
+  expect(parseJsonRecordLine(entry(rows, "ack").details)).toMatchObject({ source: "native_key" });
+  expect(entry(rows, "ack").phase).toBe("observation");
+  expect(rows.some((row) => row.phase === "outcome")).toBe(false);
+  expect(JSON.stringify(rows)).not.toContain(hidden);
+  expect(JSON.stringify(rows)).not.toContain(target);
+  expect(JSON.stringify(rows)).not.toContain(id);
+});
