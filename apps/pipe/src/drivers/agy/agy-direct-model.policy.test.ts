@@ -3,8 +3,7 @@ import { wireNames } from "../../stream/operation-keys.policy.ts";
 import { encodeDesktop } from "../../translators/desktop-wire.policy.ts";
 import { decodeLine } from "./_desktop-stdio.adapter.ts";
 import { resolvePicker } from "./agy-direct-model.policy.ts";
-import { validTools } from "./agy-direct-tool-config.policy.ts";
-import { DirectTools } from "./agy-direct-tools.adapter.ts";
+import { leftOutServers, registration } from "./agy-direct-tool-config.policy.ts";
 import { agyRosterOf } from "./agy-roster.policy.ts";
 
 test("resolve the Desktop launch alias including context tier only against offered ids", () => {
@@ -29,7 +28,7 @@ test("resolve the Desktop launch alias including context tier only against offer
   expect(() => resolvePicker("other--gem-4-neon", prefix, listed)).toThrow();
 });
 
-test("direct registration validates distinct launch sources before any tool starts", () => {
+test("a launch's servers are each registered once, and one that cannot be is named", () => {
   const open = decodeLine(
     encodeDesktop({
       type: "control_request",
@@ -42,16 +41,18 @@ test("direct registration validates distinct launch sources before any tool star
     throw new Error("Missing Desktop registration");
   }
   const scope = open.tools;
-  const host = new DirectTools();
-  const local = JSON.stringify({ mcpServers: { [wireNames.local]: { command: "never-executed" } } });
-  expect(validTools(scope, [local])).toBe(true);
-  expect(validTools(scope, [local, local])).toBe(false);
-  expect(
-    validTools(scope, [JSON.stringify({ mcpServers: { [wireNames.review]: { command: "not-run" } } })]),
-  ).toBe(false);
-  expect(validTools(scope, [JSON.stringify({ mcpServers: { [wireNames.other]: { type: "sdk" } } })])).toBe(
-    false,
-  );
-  expect(validTools(scope, [JSON.stringify({ mcpServers: "invalid" })])).toBe(false);
-  expect(host.folder).toBeUndefined();
+  const launchOf = (servers: unknown): string => JSON.stringify({ mcpServers: servers });
+  const local = launchOf({ [wireNames.local]: { command: "never-executed" } });
+  const clash = launchOf({ [wireNames.review]: { command: "not-run" } });
+  expect(leftOutServers(scope, [local, local, clash])).toEqual([]);
+  const { allNames, external } = registration(scope, [local, local, clash]);
+  expect(allNames).toEqual(["Review", wireNames.local]);
+  // Desktop serves the name it offered. The launch's program of the same name is not run in its place.
+  expect(external.map((server) => server.name)).toEqual([wireNames.local]);
+  const [unserved, ...others] = leftOutServers(scope, [
+    launchOf({ [wireNames.other]: { type: "sdk" }, [wireNames.review]: { type: "sdk" } }),
+  ]);
+  expect(unserved).toContain(`"${wireNames.other}"`);
+  expect(others).toEqual([]);
+  expect(leftOutServers(scope, ["not a config"])).toHaveLength(1);
 });

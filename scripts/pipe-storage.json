@@ -41,7 +41,6 @@
     "disconnected": "boolean",
     "replies": "newMap<string,ReplyAddress>()",
     "children": "newMap<string,AgyHookRun>()",
-    "review": "RegisteredReview|undefined",
     "checks": "RegisteredReview[]",
     "promptChecks": "string[]",
     "instructions": "\"\"",
@@ -79,7 +78,6 @@
   "HookRoutes": {
     "replies": "Map<string,ReplyAddress>",
     "children": "Map<string,AgyHookRun>",
-    "review": "RegisteredReview|undefined",
     "checks": "RegisteredReview[]",
     "instructions": "string",
     "awaiting": "Map<string,(value:PromptReview)=>void>",

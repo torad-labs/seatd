@@ -5,44 +5,27 @@ import {
   parseInitializeMcpRequest,
   withLaunchMcpConfigs,
 } from "../../acp/acp-mcp.policy.ts";
-import { agyCatalogNameOf } from "../../acp/acp-mcp-status.policy.ts";
 
 import type { ToolScope } from "./agy-direct-relay.types.ts";
 
-function validTools(tools: ToolScope, launch: readonly string[]): boolean {
-  if (leftOutLaunchServerLines(launch).length > 0) {
-    return false;
-  }
-  // The generic merge de-duplicates names and skips SDK-only launch declarations.
-  // A direct launch must not silently drop either kind of input.
-  const seen = new Set(tools.names.map(agyCatalogNameOf));
-  for (const raw of launch) {
+/**
+ * Each server a launch names that this session goes without, as a line for the log: one that cannot be read, and one
+ * that only Desktop can serve when Desktop's opening did not offer it. A server named twice is registered once.
+ */
+function leftOutServers(tools: ToolScope, launch: readonly string[]): string[] {
+  const unserved = launch.flatMap((raw) => {
     const config = parseJsonRecordLine(raw);
     const specs = recordField(config, "mcpServers") ?? recordField(config, "servers");
-    if (!specs || (config?.mcpServers !== undefined && config.servers !== undefined)) {
-      return false;
-    }
-    for (const name of Object.keys(specs)) {
-      const key = agyCatalogNameOf(name);
-      if (
-        !name.trim() ||
-        name === "." ||
-        name === ".." ||
-        seen.has(key) ||
-        recordField(specs, name)?.type === "sdk"
-      ) {
-        return false;
-      }
-      seen.add(key);
-    }
-  }
-  const parsed = registration(tools, launch);
-  const sources = registration({ names: [], manifests: {} }, launch);
-  return (
-    parsed.allNames.length === seen.size &&
-    parsed.allNames.length === tools.names.length + sources.external.length &&
-    parsed.allNames.length === new Set(parsed.allNames.map(agyCatalogNameOf)).size
-  );
+    return Object.keys(specs ?? {}).filter(
+      (name) => recordField(specs, name)?.type === "sdk" && !tools.names.includes(name),
+    );
+  });
+  return [
+    ...leftOutLaunchServerLines(launch),
+    ...unserved.map(
+      (name) => `seatd-pipe: left out --mcp-config's MCP server "${name}": Desktop did not offer to serve it`,
+    ),
+  ];
 }
 
 function registration(tools: ToolScope, launch: readonly string[]): ParsedMcpServers {
@@ -52,4 +35,4 @@ function registration(tools: ToolScope, launch: readonly string[]): ParsedMcpSer
   );
 }
 
-export { registration, validTools };
+export { leftOutServers, registration };

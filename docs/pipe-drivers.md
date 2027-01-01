@@ -452,8 +452,14 @@ program of a `seatd-pipe` launch goes through
 adapter is given that start and nothing else. It types keys on the terminal and reads what
 AGY draws. It opens no terminal and starts no AGY of its own.
 
+A session Desktop asks for opens. What its opening request names that AGY has no place for
+is left out and named back to Desktop in `seatd_unavailable`, by name alone, so a Desktop
+release that asks for something new still starts. A stop that carries an unfamiliar option
+is still a stop, and its answer names the option.
+
 AGY runs on the person's own profile, as it is, on every system. Nothing is mounted over
-it and nothing is copied. Every server the launch names is registered once, in the one
+it and nothing is copied, and a profile AGY has saved no settings in yet is run on the
+same way. Every server the launch names is registered once, in the one
 folder AGY is given for the session. The status of a server is what AGY's own catalog in
 that profile lists when it is asked.
 

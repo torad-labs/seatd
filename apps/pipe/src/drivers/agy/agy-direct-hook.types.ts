@@ -28,7 +28,6 @@ interface StopReply {
 interface HookRoutes {
   readonly replies: Map<string, ReplyAddress>;
   readonly children: Map<string, AgyHookRun>;
-  review: RegisteredReview | undefined;
   checks: RegisteredReview[];
   instructions: string;
   readonly awaiting: Map<string, (value: PromptReview) => void>;

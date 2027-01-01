@@ -26,7 +26,6 @@ class DirectHooks {
   disconnected: boolean;
   readonly replies = new Map<string, ReplyAddress>();
   readonly children = new Map<string, AgyHookRun>();
-  review: RegisteredReview | undefined;
   checks: RegisteredReview[] = [];
   promptChecks: string[] = [];
   instructions = "";
@@ -252,7 +251,6 @@ class DirectHooks {
       address.answer({});
     }
     this.children.clear();
-    this.review = undefined;
     this.withdrawReview("review_disconnected");
     this.checks = [];
     this.promptChecks = [];

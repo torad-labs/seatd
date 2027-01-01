@@ -210,6 +210,7 @@ export {
   hasManagedSetting,
   hookTableOf,
   keptSourcesOf,
+  matcherPatternOf,
   matcherTakes,
   mergeHookSources,
   POST_TOOL_USE_FAILURE,

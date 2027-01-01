@@ -13,7 +13,7 @@ import type { ToolLookup } from "../../stream/tool-lookup.types.ts";
 import { cancelledBy, permissionEdits } from "./agy-direct-approval.policy.ts";
 import type { Answer, ToolScope } from "./agy-direct-relay.types.ts";
 import { openRelay } from "./agy-direct-rpc.adapter.ts";
-import { registration, validTools } from "./agy-direct-tool-config.policy.ts";
+import { registration } from "./agy-direct-tool-config.policy.ts";
 import { upfrontNames } from "./agy-tool-lookup.policy.ts";
 
 interface Address {
@@ -46,9 +46,6 @@ class DirectTools {
       return "unavailable";
     }
     const set = { names, manifests: {} };
-    if (!validTools(set, this.launch)) {
-      return "scope_mismatch";
-    }
     const added = names.filter((name) => !this.names.includes(name));
     const removed = this.names.filter((name) => !names.includes(name));
     const parsed = registration(set, this.launch);

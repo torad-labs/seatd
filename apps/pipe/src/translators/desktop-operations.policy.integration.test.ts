@@ -35,14 +35,15 @@ test("a waiting preview and a queued update cannot become new prompts", async ()
   for (const [i, id] of ["set_message_waiting", "update_queued_message"].entries()) {
     expect(lines[i]?.response).toMatchObject({ [wireNames.requestId]: id, subtype: "error" });
   }
-  for (const [i, reason] of ["unavailable", "unavailable", "unsupported"].entries()) {
-    expect(lines.some((row) => row.state === "refused")).toBe(false);
-    expect(lines[2 + i]).toMatchObject({
+  // AGY has not been opened, so none of the three has anywhere to go, the one for its queue included.
+  expect(lines.some((row) => row.state === "refused")).toBe(false);
+  for (const line of lines.slice(2)) {
+    expect(line).toMatchObject({
       type: "result",
       [wireNames.isError]: true,
       [wireNames.numTurns]: 0,
       [wireNames.userMessageUuid]: "a",
-      result: expect.stringMatching(new RegExp(`^seatd \\[${reason}\\] `, "u")),
+      result: expect.stringContaining("seatd [unavailable] "),
     });
   }
   expect(desktopCommand(JSON.stringify(frame))).toEqual({ kind: "submit", id: "a", parts: ["one", "two"] });

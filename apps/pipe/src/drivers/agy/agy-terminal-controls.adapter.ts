@@ -16,9 +16,6 @@ import { currentPermission } from "./agy-terminal-permission.adapter.ts";
 const CLOSE_BUDGET = 15_000;
 function inspectTerminal(connection: TerminalOwner, command: Command, frame: string): Dispatch | undefined {
   const { id } = command;
-  if (command.kind === "invalid") {
-    return "invalid";
-  }
   if (command.kind === "status") {
     connection.observe({ kind: "status", id, facts: { connected: !required(connection.term).isClosed } });
     return "local";

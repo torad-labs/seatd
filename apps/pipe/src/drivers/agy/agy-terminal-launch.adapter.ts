@@ -7,7 +7,9 @@ import { stripChildCredentials } from "../../child-credentials.policy.ts";
 import { NativeTerminal } from "../../composition/platform.ts";
 import type { Command } from "../../stream/operation.types.ts";
 import { wireNames } from "../../stream/operation-keys.policy.ts";
-import { validTools } from "./agy-direct-tool-config.policy.ts";
+import { required } from "../../stream/operation-value.policy.ts";
+import { offeredModel } from "./agy-direct-model.policy.ts";
+import { leftOutServers } from "./agy-direct-tool-config.policy.ts";
 import { holdTerminal } from "./agy-held-terminal.adapter.ts";
 import { readRoster } from "./agy-roster.adapter.ts";
 import { receiveHook } from "./agy-terminal-hook.adapter.ts";
@@ -37,7 +39,6 @@ function prepare(connection: TerminalOwner, command: Opening, opened: Profile): 
     additions.push("--conversation", launch.resume);
     connection.queries.identity = { conversation: launch.resume, model: undefined };
   }
-  connection.routes.review = command.review;
   const mode = settings?.queuedMessages ?? "queue";
   if (mode === "queue" || mode === "send-immediately") {
     connection.queueKey = mode;
@@ -67,9 +68,7 @@ async function openTerminal(connection: TerminalOwner, command: Opening): Promis
   const additions = prepare(connection, command, opened);
   const configs = resolveMcpLaunchInputs(launch.mcpConfigs ?? []);
   const tools = command.tools ?? { names: [], manifests: {} };
-  if (!validTools(tools, configs)) {
-    throw new Error("Unmapped launch server");
-  }
+  leftOutServers(tools, configs).forEach(log);
   additions.push(
     "--add-dir",
     await connection.tools.start(tools, connection.observe, configs, { lookup: command.lookup }),
@@ -78,31 +77,30 @@ async function openTerminal(connection: TerminalOwner, command: Opening): Promis
     return;
   }
   connection.screen = NativeTerminal({ ...terminalSize, libraryPath: standard.library });
-  startTerminal(connection, additions);
+  startTerminal(connection, [...choiceOf(connection, command), ...additions]);
+}
+/** The model and effort AGY is started on: the opening's own when it names one AGY offers, else the launch's. */
+function choiceOf(connection: TerminalOwner, asked: Opening): string[] {
+  const { model, effort, launch, prefix } = connection.options;
+  const chosen = { model, effort: asked.effort ?? effort };
+  if (asked.model !== undefined && asked.model !== launch.model) {
+    chosen.model = offeredModel(asked.model, prefix, required(connection.roster)) ?? model;
+  }
+  return Object.entries(chosen).flatMap(([name, value]) => {
+    if (value === undefined || value === "") {
+      return [];
+    }
+    return [`--${name}`, value];
+  });
 }
 function startTerminal(connection: TerminalOwner, additions: string[]): void {
-  const { binary, model, effort } = connection.options;
-  let selectedModelArgs: string[];
-  if (model !== undefined && model !== "") {
-    selectedModelArgs = ["--model", model];
-  } else {
-    selectedModelArgs = [];
-  }
-  let selectedEffortArgs: string[];
-  if (effort !== undefined && effort !== "") {
-    selectedEffortArgs = ["--effort", effort];
-  } else {
-    selectedEffortArgs = [];
-  }
+  const { binary } = connection.options;
   // The pipe starts AGY, on the terminal the pipe holds. This adapter types on it and reads what is drawn.
-  const child = connection.options.start(
-    [binary, "--no-server", ...selectedModelArgs, ...selectedEffortArgs, ...additions],
-    {
-      ...stripChildCredentials(Bun.env),
-      [wireNames.nativePath]: `${connection.options.witness.binDir}:${Bun.env.PATH}`,
-      [wireNames.term]: "xterm-256color",
-    },
-  );
+  const child = connection.options.start([binary, "--no-server", ...additions], {
+    ...stripChildCredentials(Bun.env),
+    [wireNames.nativePath]: `${connection.options.witness.binDir}:${Bun.env.PATH}`,
+    [wireNames.term]: "xterm-256color",
+  });
   processAgyChildren.own({ exited: child.exited, kill: (signal: string): void => child.signal(signal) });
   connection.term = holdTerminal(child, {
     show: (bytes: Uint8Array): void => {

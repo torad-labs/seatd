@@ -88,12 +88,18 @@ test("the launch and SDK variants carry only the lookup decision", () => {
       managedSettings: { env: { [wireNames.enableToolSearch]: "force" } },
     }),
   ).toMatchObject({ lookup: { mode: "force", source: "managedInitialize" } });
-  expect(
-    decode([], undefined, { settings: { env: { [wireNames.nativeOther]: "unrelated" } } }).kind,
-  ).not.toEqual("open");
-  expect(decode([], undefined, { managedSettings: { permissions: { allow: ["all"] } } }).kind).not.toEqual(
-    "open",
-  );
+  // A setting that is not carried is named to Desktop, without what it holds, and the session opens.
+  const others = decode([], undefined, {
+    settings: { env: { [wireNames.nativeOther]: "never log this" } },
+    managedSettings: { permissions: { allow: ["all"] } },
+  });
+  expect(others).toMatchObject({
+    kind: "open",
+    lookup: { mode: "default" },
+    desktop: { omitted: [`settings.env.${wireNames.nativeOther}`, "managedSettings.permissions"] },
+  });
+  expect(JSON.stringify(others)).not.toContain("never log this");
+  expect(JSON.stringify(others)).not.toContain("all");
   expect(raw._meta).not.toHaveProperty(native);
 });
 

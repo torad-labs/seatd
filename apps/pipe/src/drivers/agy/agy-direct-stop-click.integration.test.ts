@@ -25,11 +25,23 @@ test("installed Stop additions preserve the main action and never invent queue c
     id: "press",
     shouldCancelQueued: true,
   });
-  expect(decode({ [wireNames.cancelQueued]: "true" }).kind).toBe("invalid");
-  expect(decode({ [wireNames.cancelLoopWakeups]: 1 }).kind).toBe("invalid");
+  // A stop with an option nobody here knows, or one that cannot be read, is still a stop. The option is named.
+  expect(decode({ [wireNames.cancelQueued]: true, futureOption: true })).toEqual({
+    kind: "interrupt",
+    id: "press",
+    shouldCancelQueued: true,
+    omitted: ["futureOption"],
+  });
+  expect(decode({ [wireNames.cancelQueued]: "true" })).toEqual({
+    kind: "interrupt",
+    id: "press",
+    omitted: [wireNames.cancelQueued],
+  });
+  // One addressed to a message keeps its address: it is never widened to whatever is running.
   expect(
-    decode({ [wireNames.cancelQueued]: true, [wireNames.forUserMessageUuids]: ["another"] }).kind,
-  ).not.toBe("interrupt");
+    decode({ [wireNames.cancelQueued]: true, [wireNames.forUserMessageUuids]: ["another"] }),
+  ).toMatchObject({ kind: "interrupt", target: "another" });
+  expect(decode({ [wireNames.forUserMessageUuids]: ["one", "two"] }).kind).not.toBe("interrupt");
   expect(
     decode({ [wireNames.cancelQueued]: true, [wireNames.sendNow]: true, [wireNames.messageUuid]: "m" }).kind,
   ).not.toBe("interrupt");

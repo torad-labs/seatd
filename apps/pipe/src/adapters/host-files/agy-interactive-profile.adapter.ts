@@ -4,7 +4,7 @@ import { isJsonRecord, parseJsonRecordLine } from "../../acp/acp-json.policy.ts"
 
 import type { JsonRecord } from "../../acp/acp-json.types.ts";
 
-import type { DesktopOwner } from "./agy-desktop-owner.adapter.ts";
+import { type DesktopOwner, savedSettings } from "./agy-desktop-owner.adapter.ts";
 
 import { join } from "./agy-folder.policy.ts";
 
@@ -16,14 +16,14 @@ interface Profile {
 /** The person's own AGY profile: its folder, and the settings AGY reads there. */
 function ownerProfile(standard: DesktopOwner): Profile {
   const profile = standard.folder;
-  const path = join(profile, "settings.json");
-  if (realpathSync(path) !== path || realpathSync(join(profile, "brain")) !== join(profile, "brain")) {
+  const settings = savedSettings(profile);
+  if (realpathSync(join(profile, "brain")) !== join(profile, "brain")) {
     throw new Error("Profile link");
   }
   return {
     profile,
     cwd: realpathSync(process.cwd()),
-    settings: parseJsonRecordLine(readFileSync(path, "utf8")),
+    settings,
   };
 }
 function watchOwner(path: string, refresh: () => void): FSWatcher {

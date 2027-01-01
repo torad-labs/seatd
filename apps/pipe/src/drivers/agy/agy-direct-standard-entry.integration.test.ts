@@ -16,7 +16,8 @@ import { encodeDesktop } from "../../translators/desktop-wire.policy.ts";
 import { project, received } from "./_desktop-stdio.adapter.ts";
 import { desktopOwner } from "./agy-owner.adapter.ts";
 
-const { join, mkdirSync, readFileSync, rmSync, temporary, writeFileSync }: typeof fixture = fixture;
+const { existsSync, join, mkdirSync, readFileSync, rmSync, temporary, writeFileSync }: typeof fixture =
+  fixture;
 
 test("cooperative termination never asserts cancellation", () => {
   const response = terminalFrame(
@@ -99,6 +100,15 @@ test("a launch by Desktop, or one that asks for the terminal by name, runs AGY o
     // A folder AGY's settings do not name is trusted for the session alone, and nothing is saved.
     expect(desktopOwner(config, launch)).toEqual({ folder, library, trust: cwd });
     expect(JSON.parse(readFileSync(settings, "utf8")).trustedWorkspaces).toEqual([]);
+    // A profile AGY has saved no settings in yet, as on a new machine, is run on the same way, and none are written.
+    rmSync(settings);
+    expect(desktopOwner(config, launch)).toEqual({ folder, library, trust: cwd });
+    const fresh = await askedByName(home);
+    expect({ code: fresh.code, hasJournal: fresh.errors.includes("private exchange journal ") }).toEqual({
+      code: 0,
+      hasJournal: true,
+    });
+    expect(existsSync(settings)).toBe(false);
     writeFileSync(settings, authorize);
     expect(desktopOwner(config, launch)).toEqual({ folder, library });
     // Asked for by name, it is the same profile, with or without Desktop's launch.

@@ -85,13 +85,7 @@ function matchingReview(
   if (card !== 0) {
     return;
   }
-  let selectedValue: RegisteredReview[];
-  if (hooks.review) {
-    selectedValue = [hooks.review];
-  } else {
-    selectedValue = hooks.checks;
-  }
-  return selectedValue.filter((entry) => matcherTakes(entry.matcher, name))[index];
+  return hooks.checks.filter((entry) => matcherTakes(entry.matcher, name))[index];
 }
 function watchReply(hooks: HookRoutes, run: AgyHookRun, id: string): void {
   const expire = (): void => {

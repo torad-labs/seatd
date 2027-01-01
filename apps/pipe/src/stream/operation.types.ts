@@ -36,7 +36,6 @@ type Command = { readonly id: string } & (
   | {
       readonly kind: "open";
       readonly lookup?: ToolLookup;
-      readonly review?: RegisteredReview;
       readonly desktop?: {
         instructions: string;
         reviews: RegisteredReview[];
@@ -92,6 +91,8 @@ type Command = { readonly id: string } & (
       readonly target?: string;
       readonly shouldCancelQueued?: boolean;
       readonly shouldCancelLoopWakeups?: boolean;
+      /** What was asked with the stop and is not carried, by name. */
+      readonly omitted?: readonly string[];
     }
   | {
       readonly kind: "unmapped";

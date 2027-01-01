@@ -15,6 +15,9 @@ function dispatchTerminal(connection: TerminalOwner, command: Command): Dispatch
   if (command.kind === "open") {
     return begin(connection, command);
   }
+  if (command.kind === "invalid") {
+    return "invalid";
+  }
   if (!connection.term || connection.screen === undefined || connection.isStopped) {
     return "unavailable";
   }
@@ -76,7 +79,7 @@ function interrupt(
   if (command.target !== undefined) {
     return "no_transport";
   }
-  const omitted: string[] = [];
+  const omitted = [...(command.omitted ?? [])];
   if (command.shouldCancelLoopWakeups === true) {
     omitted.push("cancel_loop_wakeups");
   }
@@ -95,21 +98,10 @@ function interrupt(
   connection.observe({ kind: "terminationSent", id });
   return "transferring";
 }
-function begin(
-  connection: TerminalOwner,
-  command: Extract<Command, { kind: "open" }>,
-): "busy" | "scope_mismatch" | "requested" {
+function begin(connection: TerminalOwner, command: Extract<Command, { kind: "open" }>): "busy" | "requested" {
   const { id } = command;
   if ((connection.opening !== undefined && connection.opening !== "") || connection.term) {
     return "busy";
-  }
-  if (
-    (command.effort !== undefined && command.effort !== "" && command.effort !== connection.options.effort) ||
-    (command.model !== undefined &&
-      command.model !== "" &&
-      ![connection.options.model, connection.options.launch.model].includes(command.model))
-  ) {
-    return "scope_mismatch";
   }
   connection.opening = id;
   openTerminal(connection, command).catch((error: unknown) => {

@@ -126,7 +126,7 @@ function detail(exchange: Command | Observation, alias: (id: string) => string):
         servers: exchange.tools?.names.length ?? 0,
         lookup: exchange.lookup?.mode,
         lookupSource: exchange.lookup?.source,
-        hasReview: exchange.review !== undefined || Boolean(exchange.desktop?.reviews.length),
+        hasReview: Boolean(exchange.desktop?.reviews.length),
         ...(exchange.desktop && {
           promptHooks: exchange.desktop.prompts.length,
           instructionLength: exchange.desktop.instructions.length,

@@ -56,11 +56,7 @@ function directed(frame: JsonRecord, id: string, command: Command): Command {
   return command;
 }
 function userPriority(frame: JsonRecord, id: string, parts: string[]): Command {
-  if (
-    (frame.quick_reply !== undefined && typeof frame.quick_reply !== "boolean") ||
-    frame.quick_reply === true ||
-    (frame.send_now === true && frame.priority === "later")
-  ) {
+  if (frame.send_now === true && frame.priority === "later") {
     return { kind: "unmapped", name: "user-options", id, isInput: true };
   }
   if (frame.priority === "later" || (frame.priority === "next" && frame.send_now !== true)) {

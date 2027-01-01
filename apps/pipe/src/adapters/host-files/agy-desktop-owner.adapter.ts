@@ -6,6 +6,8 @@ import type { AcpBridgeConfig } from "../../acp/acp-bridge-config.policy.ts";
 
 import { arrayField, parseJsonRecordLine } from "../../acp/acp-json.policy.ts";
 
+import type { JsonRecord } from "../../acp/acp-json.types.ts";
+
 import { dirname, join } from "./agy-folder.policy.ts";
 
 const CONVERSATION = /^[a-f0-9-]{36}$/u;
@@ -56,6 +58,17 @@ function resolveDesktopOwner(
     }
   }
 }
+/** What AGY has saved in its profile. One it has saved nothing in yet, as after a first sign-in, is an empty one. */
+function savedSettings(folder: string): JsonRecord | undefined {
+  const path = join(folder, "settings.json");
+  if (!existsSync(path)) {
+    return {};
+  }
+  if (realpathSync(path) !== path) {
+    throw new Error("Profile link");
+  }
+  return parseJsonRecordLine(readFileSync(path, "utf8"));
+}
 function desktopFiles(
   home: string,
   profileName: string,
@@ -69,11 +82,7 @@ function desktopFiles(
   if (!library || realpathSync(folder) !== folder || statSync(folder).uid !== process.getuid?.()) {
     return;
   }
-  const settings = join(folder, "settings.json");
-  if (realpathSync(settings) !== settings) {
-    return;
-  }
-  const config = parseJsonRecordLine(readFileSync(settings, "utf8"));
+  const config = savedSettings(folder);
   // Desktop starts its agent in the folder the person opened the session in and asks nothing more there: the launch
   // is their word for that folder. AGY is told so for this one session, and nothing is written to its settings. No
   // question on AGY's screen is answered for them.
@@ -93,4 +102,4 @@ function desktopFiles(
   return { folder, library, ...(mode !== "" && { mode }), ...(!isSaved && { trust: cwd }) };
 }
 
-export { type DesktopOwner, resolveDesktopOwner };
+export { type DesktopOwner, resolveDesktopOwner, savedSettings };
