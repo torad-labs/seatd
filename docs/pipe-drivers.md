@@ -531,6 +531,8 @@ message or queues it, and sends what it queued when its answer ends.
   as one text, in the order it was sent, after anything the person was typing there
   (`ui_prompt_fill`); each message in it is told by name as `cancelled`. An idle editor with no notice says the key
   stopped nothing, and the Stop is answered `interrupted: false`. With nothing to stop no key is typed.
+  A message that still waits for AGY's editor when the Stop comes, as one sent while AGY asks a question
+  does, goes back the same way and is never typed. One that comes after the Stop is typed as any other.
   Nothing is kept of a Stop past its answer, and no message waits on one. A Stop of one subagent is
   the answer to that subagent's next hook.
 

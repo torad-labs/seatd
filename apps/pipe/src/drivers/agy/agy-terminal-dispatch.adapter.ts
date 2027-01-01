@@ -12,7 +12,8 @@ import {
 import { openTerminal } from "./agy-terminal-launch.adapter.ts";
 import { requestFolder } from "./agy-terminal-line.adapter.ts";
 import type { TerminalOwner } from "./agy-terminal-owner.types.ts";
-import { withdrawQuestion } from "./agy-terminal-question.adapter.ts";
+import { stopQuestion } from "./agy-terminal-question.adapter.ts";
+import { giveBack } from "./agy-terminal-stop.adapter.ts";
 
 function dispatchTerminal(connection: TerminalOwner, command: Command): Dispatch {
   if (command.kind === "open") {
@@ -93,13 +94,14 @@ function interrupt(
   connection: TerminalOwner,
   command: Extract<Command, { kind: "interrupt" }>,
 ): "no_transport" | "transferring" | "local" {
-  const { id } = command;
+  const { id, returned = [] } = command;
   const { keyboard, routes } = connection;
   const live = keyboard.view();
   const isAsking = live === undefined && connection.question !== undefined;
   // AGY's cancel key acts on the foreground. Never widen an explicitly
   // addressed UUID into an unscoped interrupt. A draft takes the key for itself.
   if (command.target !== undefined || !(isAsking || live?.draft === "")) {
+    giveBack(connection, returned);
     return "no_transport";
   }
   const omitted = [...(command.omitted ?? [])];
@@ -110,12 +112,14 @@ function interrupt(
   routes.withdrawReview();
   if (live?.isIdle === true) {
     // AGY shows that it is doing nothing. What was stopped is a message it was not given yet, if any.
-    connection.observe(stopAnswer(id, omitted, isReviewed));
+    const ids = returned.map((message) => message.id);
+    connection.observe(stopAnswer(id, omitted, isReviewed, ids));
+    giveBack(connection, returned);
     return "local";
   }
-  routes.stopReplies.set(id, { omitted });
+  routes.stopReplies.set(id, { omitted, returned });
   if (isAsking) {
-    withdrawQuestion(connection);
+    stopQuestion(connection);
   }
   // While it answers, with or without messages queued behind the answer: those it puts back in its own editor, which
   // is how it cancels them.

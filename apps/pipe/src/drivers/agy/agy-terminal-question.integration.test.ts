@@ -3,6 +3,8 @@ import { recordField } from "../../acp/acp-json.policy.ts";
 import type { JsonRecord } from "../../acp/acp-json.types.ts";
 import { fixture } from "../../adapters/host-files/_native-fixture.ts";
 import { wireNames } from "../../stream/operation-keys.policy.ts";
+import { user } from "../../translators/_desktop-cases.ts";
+import { encodeDesktop } from "../../translators/desktop-wire.policy.ts";
 import {
   answer,
   answering,
@@ -189,19 +191,66 @@ test("two calls with the same words are asked about one after the other, each un
   }
 });
 
+/** AGY's editor half drawn over its question: what it said before is there, and the list is not gone yet. */
+const LEFTOVER = [
+  "",
+  bar,
+  "> work",
+  "",
+  "● Ran a command (ctrl+o",
+  "> 1. Yes, run command",
+  "  4. No, cancel",
+].join("\n");
 test("a Stop over AGY's question takes the card back, types AGY's key, and is answered by AGY's notice", async () => {
-  const { s, id } = answering(runs("touch a"));
+  const { s, id, file, record } = answering(runs("touch a"));
   try {
     s.show(asksCommand("touch a"));
     const card = newest(s);
     const stop = { type: "control_request", name: "interrupt", id: "stop", payload: {} } as const;
     expect(await s.control(stop)).toBe("transferring");
     expect([withdrawn(s), s.writes]).toEqual([[card], [ESCAPE]]);
+    // AGY has written the call down as over, and draws its question once more on the way to its editor.
+    writeFileSync(file, record + doneAt(2));
+    s.show(asksCommand("touch a"));
+    s.show(LEFTOVER);
     stopped(s);
+    expect([cards(s).length, withdrawn(s)]).toEqual([1, [card]]);
     expect(s.frames.filter((frame) => frame.type === "control_response")).toMatchObject([
       { response: { [wireNames.requestId]: "stop", response: { interrupted: true } } },
     ]);
     expect(results(s)).toMatchObject([{ [wireNames.userMessageUuid]: id }]);
+  } finally {
+    await s.close();
+  }
+});
+
+test("messages sent while AGY asks go back into the input box together with a Stop, and a later one is typed", async () => {
+  const { s } = answering(runs("touch a"));
+  const payload = Object.fromEntries([["client_id", "desktop-2"]]);
+  try {
+    await s.control({ type: "control_request", name: "ui_attach", id: "window", payload });
+    s.show(asksCommand("touch a"));
+    const waiting = ["B", "C"].map((text) => user(crypto.randomUUID(), text, "next"));
+    const ids = waiting.map(({ id }) => id);
+    const sent = waiting.map((message) => s.bound.read(encodeDesktop(message)));
+    const stop = { type: "control_request", name: "interrupt", id: "stop", payload: {} } as const;
+    expect(await s.control(stop)).toBe("transferring");
+    stopped(s);
+    await Promise.all(sent);
+    const reply = s.frames.findLast(
+      (frame) => recordField(frame, "response")?.[wireNames.requestId] === "stop",
+    );
+    expect(reply).toMatchObject({ response: { response: { interrupted: true, cancelled: ids } } });
+    // Each goes back once. A Stop that comes again finds none on the way, and nothing to stop.
+    expect(await s.control({ ...stop, id: "again" })).toBe("local");
+    expect(s.writes).toEqual([ESCAPE]);
+    expect(s.frames.filter((frame) => frame.state === "cancelled").map((f) => f.command_uuid)).toEqual(ids);
+    const fills = s.frames
+      .map((frame) => recordField(frame, "request"))
+      .filter((r) => r?.subtype === "ui_prompt_fill");
+    expect(fills).toMatchObject([{ text: " B\nC" }]);
+    s.bound.read(encodeDesktop(user(crypto.randomUUID(), "D")));
+    expect(s.writes).toEqual([ESCAPE, `${paste("D")}\r`]);
   } finally {
     await s.close();
   }

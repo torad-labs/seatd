@@ -128,11 +128,12 @@ const delegates: ReadonlyMap<string, string> = new Map([
   ["attempt", "journal.write includes tell handoff"],
   [
     "handoff",
-    "adapter.writable failed deliver resolve reject signal.addEventListener signal.removeEventListener handoff ready waiting.then",
+    // A message that waits to be written listens for a Stop, which takes it back. Writing it, or a Stop, ends that.
+    "adapter.writable failed deliver resolve reject signal.addEventListener signal.removeEventListener handoff ready waiting.then stop.detail.push command.parts.join",
   ],
   [
     "bindOperations",
-    "createPrivateJournalDir crypto.randomUUID exchangeJournal relay adapter.bind journal.close attempt lifetime.abort adapter.ended.then adapter.close send translator.read close",
+    "createPrivateJournalDir crypto.randomUUID exchangeJournal relay adapter.bind journal.close attempt takingBack lifetime.abort adapter.ended.then adapter.close send translator.read close",
   ],
 ]);
 

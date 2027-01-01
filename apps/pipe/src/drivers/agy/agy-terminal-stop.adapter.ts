@@ -1,8 +1,10 @@
 import type { JsonRecord } from "../../acp/acp-json.types.ts";
+import type { ReturnedMessage } from "../../stream/operation-intents.types.ts";
 import { stoppedEditor } from "./agy-editor.policy.ts";
 import { opensAnswer } from "./agy-terminal-end.policy.ts";
 import { cutLive } from "./agy-terminal-live.adapter.ts";
 import type { TerminalOwner } from "./agy-terminal-owner.types.ts";
+import { withdrawQuestion } from "./agy-terminal-question.adapter.ts";
 
 /**
  * AGY runs no Stop hook for its own cancel key, nor for a plain no to a question of its. Its screen is its word on
@@ -24,15 +26,15 @@ function stopNotice(connection: TerminalOwner, frame: string, rows: readonly Jso
   if (stopped === undefined || stopped === "none") {
     const isAnswering = typeof step === "number" && connection.outputIds.get(step) !== undefined;
     if (stopped === "none" && inputIds.size === 0 && !isAnswering) {
-      routes.screenStop();
+      giveBack(connection, routes.screenStop());
     }
     return;
   }
-  connection.question = undefined;
+  withdrawQuestion(connection);
   cutLive(connection);
   // One sent as a turn's own prompt ends as that turn. Only what waited behind an answer is taken back.
   const waiting = Array.from(inputIds).filter(([, { kind }]) => kind !== "submit");
-  routes.screenStop(waiting.map(([id]) => id));
+  const returned = routes.screenStop(waiting.map(([id]) => id));
   if (typeof step === "number") {
     const id = connection.outputIds.get(step);
     if (id !== undefined) {
@@ -41,11 +43,23 @@ function stopNotice(connection: TerminalOwner, frame: string, rows: readonly Jso
     }
   }
   if (stopped === "text") {
+    giveBack(connection, returned);
     connection.put(ui.keys.editor);
     return;
   }
   for (const id of connection.keyboard.handBack("")) {
     endInterrupted(connection, id);
+  }
+  giveBack(connection, returned);
+}
+/** Messages a Stop met on their way to AGY's editor. AGY never had them: they are their sender's again, together. */
+function giveBack(connection: TerminalOwner, returned: readonly ReturnedMessage[]): void {
+  for (const { id, text } of returned) {
+    connection.observe({ kind: "handedBack", id, text });
+  }
+  if (returned.length > 0) {
+    const text = returned.map((message) => message.text).join("\n");
+    connection.observe({ kind: "draft", id: connection.routes.uuid(), text });
   }
 }
 function endInterrupted(connection: TerminalOwner, id: string): void {
@@ -69,4 +83,4 @@ function takeDraft(connection: TerminalOwner, text: string): string {
   return "";
 }
 
-export { stopNotice, takeDraft };
+export { giveBack, stopNotice, takeDraft };

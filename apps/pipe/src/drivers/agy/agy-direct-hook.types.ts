@@ -6,6 +6,7 @@ import type {
   PromptReview,
   RegisteredReview,
 } from "../../stream/operation.types.ts";
+import type { ReturnedMessage } from "../../stream/operation-intents.types.ts";
 import type { DirectTasks } from "./agy-direct-tasks.service.ts";
 import type { AgyHookRun } from "./agy-pipe.types.ts";
 
@@ -21,9 +22,10 @@ interface ReplyAddress {
   readonly card: number;
   readonly summaries: readonly AnsweredQuestionSummary[];
 }
-/** A Stop typed as AGY's own key. AGY's screen answers it. */
+/** A Stop typed as AGY's own key. AGY's screen answers it, and its answer names the messages it took back on the way. */
 interface StopReply {
   readonly omitted: readonly string[];
+  readonly returned: readonly ReturnedMessage[];
 }
 interface HookRoutes {
   readonly replies: Map<string, ReplyAddress>;

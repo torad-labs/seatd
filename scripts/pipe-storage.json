@@ -172,7 +172,8 @@
     "category": "\"command\"|\"agent\""
   },
   "StopReply": {
-    "omitted": "readonlystring[]"
+    "omitted": "readonlystring[]",
+    "returned": "readonlyReturnedMessage[]"
   },
   "TerminalDelivery": {
     "write": "Write|undefined",

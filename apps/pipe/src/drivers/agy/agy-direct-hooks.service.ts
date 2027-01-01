@@ -8,6 +8,7 @@ import type {
   RegisteredReview,
 } from "../../stream/operation.types.ts";
 import { failureMessage } from "../../stream/operation-failure.policy.ts";
+import type { ReturnedMessage } from "../../stream/operation-intents.types.ts";
 import { wireNames } from "../../stream/operation-keys.policy.ts";
 import type { Answer, ReplyAddress, StopReply } from "./agy-direct-hook.types.ts";
 import { answerCards, answerPrompt, answerReview, deliverQuestion } from "./agy-direct-review.service.ts";
@@ -23,7 +24,7 @@ function stopAnswer(
   back: readonly string[] = [],
 ): Observation {
   let facts: JsonRecord = { source: "native_notice", interrupted: isInterrupted };
-  if (isInterrupted) {
+  if (isInterrupted || back.length > 0) {
     facts = { ...facts, cancelled: [...back], [wireNames.stillQueued]: [] };
   }
   if (omitted.length > 0) {
@@ -177,11 +178,15 @@ class DirectHooks {
 
   /** AGY runs no hook for its own cancel key, so its screen answers a Stop typed as that key. Its notice says it
    * stopped, with the messages it handed back. An idle editor with no notice says the key stopped nothing. */
-  screenStop(back?: readonly string[]): void {
-    for (const [id, { omitted }] of this.stopReplies) {
+  screenStop(back?: readonly string[]): ReturnedMessage[] {
+    const messages: ReturnedMessage[] = [];
+    for (const [id, { omitted, returned }] of this.stopReplies) {
       this.stopReplies.delete(id);
-      this.observe(stopAnswer(id, omitted, back !== undefined, back));
+      const ids = [...(back ?? []), ...returned.map((message) => message.id)];
+      this.observe(stopAnswer(id, omitted, back !== undefined, ids));
+      messages.push(...returned);
     }
+    return messages;
   }
 
   close(): void {
@@ -190,8 +195,11 @@ class DirectHooks {
     }
     this.disconnected = true;
     this.tasks.close();
-    for (const id of this.stopReplies.keys()) {
+    for (const [id, { returned }] of this.stopReplies) {
       this.observe({ kind: "unavailable", id, reason: "uncertain" });
+      for (const message of returned) {
+        this.observe({ kind: "lost", id: message.id });
+      }
     }
     this.stopReplies.clear();
     this.withdrawReview("review_disconnected");

@@ -100,6 +100,13 @@ function withdrawQuestion(connection: TerminalOwner): void {
     connection.observe({ kind: "withdrawn", id: question.id });
   }
 }
+/** A Stop is AGY's Esc, its plain no to the question on its screen. Desktop has nothing to answer any more, and what
+ * AGY still draws of the question until its editor is back is not another one. */
+function stopQuestion(connection: TerminalOwner): void {
+  const { question } = connection;
+  withdrawQuestion(connection);
+  connection.question = question && { ...question, state: "declined" };
+}
 function ask(connection: TerminalOwner, question: Question, call: OpenCall | undefined): void {
   const id = crypto.randomUUID();
   let name = question.title;
@@ -130,11 +137,17 @@ function ask(connection: TerminalOwner, question: Question, call: OpenCall | und
 
 /**
  * Whether this is the question asked before, drawn again. AGY may draw one in parts, and may draw it once more when it
- * has its answer and has recorded the call as over. Two calls with the same words are two questions.
+ * has its answer and has recorded the call as over. Two calls with the same words are two questions. After its Esc AGY
+ * draws its editor over the question, and what is left of the list by then is about no call it has open.
  */
-function isSameQuestion({ shown, at }: AskedQuestion, question: Question, call?: CallAddress): boolean {
+function isSameQuestion(
+  { shown, at, state }: AskedQuestion,
+  question: Question,
+  call?: CallAddress,
+): boolean {
   if (at === undefined || call === undefined) {
-    return shown.address === question.address;
+    const isLeftOver = state === "declined" && question.agent === undefined && call === undefined;
+    return isLeftOver || shown.address === question.address;
   }
   return at.step === call.step && at.conversation === call.conversation;
 }
@@ -207,9 +220,6 @@ function relayQuestion(connection: TerminalOwner, frame: string): void {
   withdrawQuestion(connection);
   ask(connection, question, call);
 }
-function decline(connection: TerminalOwner, asked: AskedQuestion): void {
-  connection.question = { ...asked, state: "declined" };
-}
 
 /**
  * A no, and the reason given with it. AGY takes a reason as the text under its own no, all in one write: down to that
@@ -228,11 +238,12 @@ function refuse(
     connection.put(keys.manage);
     return;
   }
-  decline(connection, asked);
   if (reason === undefined || !safePaste(reason)) {
+    connection.question = { ...asked, state: "declined" };
     connection.put(keys.cancel);
     return;
   }
+  connection.question = { ...asked, state: "answered" };
   const down = `${keys.down}${keys.between}`.repeat(question.refusal);
   connection.put(`${down}${keys.amend}\x1b[200~${reason}\x1b[201~${keys.submit}`);
 }
@@ -291,4 +302,4 @@ function answerQuestion(
   return "answered";
 }
 
-export { answerQuestion, isBeingDrawn, relayQuestion, withdrawQuestion };
+export { answerQuestion, isBeingDrawn, relayQuestion, stopQuestion, withdrawQuestion };

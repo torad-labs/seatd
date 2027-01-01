@@ -7,12 +7,25 @@ import type {
   OperationAdapter,
   OperationTranslator,
 } from "./operation.types.ts";
+import type { ReturnedMessage } from "./operation-intents.types.ts";
 
 interface Channel {
   readonly adapter: OperationAdapter;
   readonly journal: ReturnType<typeof exchangeJournal>;
   readonly signal: AbortSignal;
   tell(event: Observation): void;
+}
+/**
+ * A Stop on its way out. Each message that still waits behind the answer it stops gets on it, and goes back to its
+ * sender with the Stop's own answer. Nothing is kept: a message that waits listens, and one that was written does not.
+ */
+function takingBack(signal: AbortSignal, command: Command): Command {
+  if (command.kind !== "interrupt" || command.target !== undefined) {
+    return command;
+  }
+  const returned: ReturnedMessage[] = [];
+  signal.dispatchEvent(new CustomEvent("stop", { detail: returned }));
+  return { ...command, returned };
 }
 
 function relay(translator: OperationTranslator, journal: Channel["journal"]): (event: Observation) => void {
@@ -112,11 +125,22 @@ function handoff(
       }
     };
     signal.addEventListener("abort", abort, { once: true });
+    let isTaken = false;
+    const takeBack = (stop: Event): void => {
+      if (stop instanceof CustomEvent && command.kind === "defer") {
+        isTaken = true;
+        stop.detail.push({ id: command.id, text: command.parts.join("") });
+        signal.removeEventListener("abort", abort);
+        resolve("local");
+      }
+    };
+    signal.addEventListener("stop", takeBack, { once: true });
     const ready = (isReady: boolean): void => {
-      if (signal.aborted) {
+      if (signal.aborted || isTaken) {
         return;
       }
       signal.removeEventListener("abort", abort);
+      signal.removeEventListener("stop", takeBack);
       try {
         let selectedResult: Dispatch | Promise<Dispatch>;
         if (isReady) {
@@ -159,7 +183,8 @@ function bindOperations(
     throw error;
   }
   const channel = { adapter, tell, journal, signal };
-  const send = (command: Command): Dispatch | Promise<Dispatch> => attempt(channel, command);
+  const send = (command: Command): Dispatch | Promise<Dispatch> =>
+    attempt(channel, takingBack(signal, command));
   const end = (): void => lifetime.abort();
   void adapter.ended.then(end, end);
   async function close(): Promise<void> {

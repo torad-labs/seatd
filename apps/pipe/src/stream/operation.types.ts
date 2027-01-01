@@ -1,6 +1,6 @@
 import type { JsonRecord } from "../acp/acp-json.types.ts";
 /** The identity is a reply address. It never implies delivery or a turn state. */
-import type { BoundaryCommand } from "./operation-intents.types.ts";
+import type { BoundaryCommand, ReturnedMessage } from "./operation-intents.types.ts";
 import type { ToolLookup } from "./tool-lookup.types.ts";
 
 type Limitation =
@@ -126,6 +126,8 @@ type Command = { readonly id: string } & (
       readonly shouldCancelLoopWakeups?: boolean;
       /** What was asked with the stop and is not carried, by name. */
       readonly omitted?: readonly string[];
+      /** The messages it met on their way to the owner, which goes on without them. */
+      readonly returned?: readonly ReturnedMessage[];
     }
   | {
       readonly kind: "unmapped";

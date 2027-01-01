@@ -142,6 +142,7 @@ function detail(exchange: Command | Observation, alias: (id: string) => string):
       return {
         cancelQueued: exchange.shouldCancelQueued === true,
         cancelLoopWakeups: exchange.shouldCancelLoopWakeups === true,
+        ...(exchange.returned?.length && { returned: exchange.returned.length }),
         ...(exchange.target !== undefined && { target: alias(exchange.target) }),
       };
     case "waiting":

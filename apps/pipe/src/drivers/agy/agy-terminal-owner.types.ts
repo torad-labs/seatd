@@ -26,7 +26,7 @@ interface AskedQuestion {
   readonly at: CallAddress | undefined;
   readonly inputHash: string;
   /** The no to an agent's question is typed on that agent's page: `opened` until AGY draws the question there, and
-   * `refused` until the page asks nothing and can be closed. */
+   * `refused` until the page asks nothing and can be closed. `declined` is AGY's Esc, until its editor is back. */
   readonly state: "asked" | "answered" | "opened" | "refused" | "declined";
 }
 /** Where AGY records a call: the conversation that makes it, and its step there. */
