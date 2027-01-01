@@ -15,6 +15,7 @@ import {
   paste,
   queue,
   row,
+  said,
   scene,
 } from "./_ownership-scene.adapter.ts";
 import { receiveHook } from "./agy-terminal-hook.adapter.ts";
@@ -66,8 +67,7 @@ test("the standard binding keeps identical UUID-addressed inputs distinct throug
     expect(s.bound.read(encodeDesktop(user(trace.arrival.id, "C", "next")))).toBe("transferring");
     live(["A", "A", "C"]);
     expect(s.frames.some((f) => f.state === "started")).toBe(false);
-    // Supply the real transcript shape. One USER_INPUT is one receipt even
-    // when it accounts for two separately typed messages and two UUIDs.
+    // One USER_INPUT is one receipt even when it accounts for two separately typed messages and two UUIDs.
     const firstReceipt = row("A\nA", PAIR_STEP);
     writeFileSync(file, firstReceipt);
     live(["C"]);
@@ -75,7 +75,8 @@ test("the standard binding keeps identical UUID-addressed inputs distinct throug
       first.id,
       second.id,
     ]);
-    writeFileSync(file, firstReceipt + row("C", LATE_STEP));
+    // AGY answered the pair before it took C: an input straight after another says an answer was cut off.
+    writeFileSync(file, firstReceipt + said("both", PAIR_STEP + 1) + row("C", LATE_STEP));
     live([]);
     live([]);
     expect(s.frames.filter((f) => f.state === "started").map((f) => f.command_uuid)).toEqual([

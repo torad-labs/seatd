@@ -225,4 +225,14 @@ const row = (content: string, index: number): string =>
     [wireNames.stepIndex]: index,
   })}\n`;
 
-export { bar, liveEditor, type OwnershipScene, panel, paste, queue, row, scene };
+/** AGY's finished answer, as its transcript records one. */
+const said = (content: string, index: number): string =>
+  `${JSON.stringify({
+    type: "PLANNER_RESPONSE",
+    status: "DONE",
+    source: "MODEL",
+    content,
+    [wireNames.stepIndex]: index,
+  })}\n`;
+
+export { bar, liveEditor, type OwnershipScene, panel, paste, queue, row, said, scene };

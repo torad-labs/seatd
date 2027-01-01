@@ -174,6 +174,7 @@ function resultSummary(exchange: Command | Observation, alias: (id: string) => s
           evidence: exchange.result.source,
           step: exchange.result.step,
         }),
+        ...(exchange.result.source === "native_transcript" && { evidence: "native_transcript" }),
         status: exchange.status,
         hasUsage: exchange.result.usage !== undefined,
       };

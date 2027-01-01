@@ -523,6 +523,11 @@ Only AGY's transcript says a message was read. Each native input names the messa
 it covers, and a single native step can cover several. A native input that fits more
 than one outstanding message names none of them. A waiting notice by itself carries no
 message and supplies no pickup evidence.
+
+AGY answers an input once. When it sent several messages as one input, Desktop gets that
+one reply, addressed to the last of them. When the transcript shows AGY took an input
+with no reply to the one before it, as its send-now key makes it do, the earlier message
+is ended as interrupted: AGY runs no Stop for it, so the transcript is the only word.
 A task Stop accepts the bare SDK form and the manager’s optional boolean `by_person`.
 It needs a scoped task or child address and independent evidence of termination.
 

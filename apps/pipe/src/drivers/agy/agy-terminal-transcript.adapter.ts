@@ -3,7 +3,6 @@ import type { JsonRecord } from "../../acp/acp-json.types.ts";
 import { join } from "../../adapters/host-files/agy-folder.policy.ts";
 import { ownerRows, watchOwner } from "../../adapters/host-files/agy-interactive-profile.adapter.ts";
 import { wireNames } from "../../stream/operation-keys.policy.ts";
-import { required } from "../../stream/operation-value.policy.ts";
 import { editor } from "./agy-editor.policy.ts";
 import { idle } from "./agy-picker.policy.ts";
 import { addressesFailure, plannerEnd, replyStep, type Stop } from "./agy-terminal-end.policy.ts";
@@ -195,29 +194,32 @@ function inputAddress(
   if (typeof step !== "number" || payload === undefined) {
     return;
   }
-  const group = connection.keyboard.pickup(payload, step, hasCover);
-  if (group.length === 1) {
-    connection.outputIds.set(step, required(group[0]));
-  } else if (group.length > 1) {
-    // A grouped USER_INPUT names multiple messages. Route the single
-    // reply only when AGY shows the parent tool call it continued.
-    const prior = rows.slice(0, connection.cursor);
-    const planner = prior.findLast((r) => r.type === "PLANNER_RESPONSE" || r.type === "USER_INPUT");
-    const parent = prior.findLast((r) => r.type === "USER_INPUT")?.step_index;
-    if (
-      planner?.type === "PLANNER_RESPONSE" &&
-      arrayField(planner, "tool_calls").length > 0 &&
-      typeof parent === "number"
-    ) {
-      moveAddress(connection, parent, step);
-    }
+  const prior = rows.slice(0, connection.cursor);
+  const before = prior.findLast((r) => r.type === "PLANNER_RESPONSE" || r.type === "USER_INPUT");
+  const parent = prior.findLast((r) => r.type === "USER_INPUT")?.step_index;
+  let id: string | undefined;
+  if (typeof parent === "number") {
+    id = connection.outputIds.get(parent);
   }
-}
-function moveAddress(connection: TerminalOwner, from: number, to: number): void {
-  const id = connection.outputIds.get(from);
-  if (id !== undefined) {
-    connection.outputIds.delete(from);
-    connection.outputIds.set(to, id);
+  if (before?.type === "USER_INPUT" && typeof parent === "number" && id !== undefined) {
+    // AGY took this input with no reply to the one before it. That answer was cut off, as its own send-now key
+    // does, and only the transcript says so: AGY runs no Stop for it. Desktop hears that before the new input.
+    const result = { termination: "cancelled", source: "native_transcript" };
+    connection.outputIds.delete(parent);
+    connection.observe({ kind: "terminal", id, status: "interrupted", isIdle: false, result });
+  }
+  const group = connection.keyboard.pickup(payload, step, hasCover);
+  const isSteer = before?.type === "PLANNER_RESPONSE" && arrayField(before, "tool_calls").length > 0;
+  if (isSteer && group.length > 1 && typeof parent === "number" && id !== undefined) {
+    // A group that continues the parent's tool call is answered by the parent's reply.
+    connection.outputIds.delete(parent);
+    connection.outputIds.set(step, id);
+    return;
+  }
+  const last = group.at(-1);
+  if (last !== undefined) {
+    // AGY answers an input once. Messages it sent as one input share that reply, addressed to the last of them.
+    connection.outputIds.set(step, last);
   }
 }
 function observeTask(connection: TerminalOwner, row: JsonRecord, owner: string): void {
