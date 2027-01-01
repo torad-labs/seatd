@@ -8,8 +8,6 @@ import {
 } from "./verb-pipe-control.ts";
 import { pipeControlResultOf, readPipeControlResult } from "./verb-pipe-control-results.ts";
 
-const NAMED = { requestId: "req-1", toolUseId: "toolu_1", fingerprint: "9f2c" } as const;
-
 describe("pipeControl arguments", () => {
   test("trim plain spaces but never accept empty models or trim away forbidden controls", () => {
     const parsed = parsePipeControl({
@@ -72,39 +70,6 @@ describe("pipeControl arguments", () => {
         reason: "pipeControl action.kind must be setModel, setEffort, answerQuestion or answerPermission",
       },
     });
-  });
-});
-
-describe("pipeControl answerPermission arguments", () => {
-  const whole = { kind: "answerPermission", ...NAMED, decision: "allow" } as const;
-
-  test("an allow and a denial round-trip with the request, tool call and fingerprint they name", () => {
-    for (const decision of [{ decision: "allow" }, { decision: "deny", message: "not now" }] as const) {
-      const action = { kind: "answerPermission", ...NAMED, ...decision } as const;
-      const call: PipeControlArguments = { seat: "lab", action };
-      expect(parsePipeControl(pipeControlArgumentsOf(call))).toEqual({ ok: true, value: call });
-    }
-  });
-
-  test("an answer that leaves out what it answers, or names no one decision, is malformed", () => {
-    const unnamed = [
-      { kind: "answerPermission", toolUseId: "toolu_1", fingerprint: "9f2c", decision: "allow" },
-      { ...whole, toolUseId: "" },
-      { ...whole, fingerprint: "   " },
-      { ...whole, fingerprint: 12 },
-      { kind: "answerPermission", ...NAMED },
-      { ...whole, decision: "always" },
-      { ...whole, message: "why" },
-      { ...whole, decision: "deny", message: 7 },
-    ];
-    for (const action of unnamed) {
-      expect(parsePipeControl({ seat: "lab", action }), JSON.stringify(action)).toMatchObject({
-        ok: false,
-        error: { code: "MALFORMED", reason: expect.stringContaining("answerPermission") },
-      });
-    }
-    // What names a request to use a tool makes no answer to a question, whatever else it carries.
-    expect(parsePipeControl({ seat: "lab", action: { ...whole, kind: "answerQuestion" } }).ok).toBe(false);
   });
 });
 

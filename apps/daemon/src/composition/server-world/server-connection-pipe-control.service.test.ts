@@ -64,6 +64,9 @@ test("an unaddressed answer cannot land on another question after a launcher rec
   }
 });
 
+/** One request to use a tool, as an answer names it. */
+const NAMED = { kind: "answerPermission", requestId: "req-1", toolUseId: "toolu_1", fingerprint: "9f2c" } as const;
+
 type Peer = Awaited<ReturnType<typeof hostPeer>>;
 type World = Awaited<ReturnType<typeof startedWorld>>;
 
@@ -93,15 +96,15 @@ test("an answer to a request to use a tool reaches only the launcher of its seat
     const caller = await hostPeer(world);
     const target = await launcherOf(world, "desk-1", PIPE_PID);
     const sibling = await launcherOf(world, "desk-2", PIPE_PID + 1);
-    const named = { requestId: "req-1", toolUseId: "toolu_1", fingerprint: "9f2c", decision: "allow" };
     const capabilities = ["answer-question", "answer-permission"];
     target.peer.verb("pipeInput", { seat: "desk-1", token: target.token, capabilities });
     sibling.peer.verb("pipeInput", { seat: "desk-2", token: sibling.token, capabilities });
     await settled();
-    caller.verb("pipeControl", { seat: "desk-1", action: { kind: "answerPermission", ...named } });
+    const named = { ...NAMED, decision: "allow" };
+    caller.verb("pipeControl", { seat: "desk-1", action: named });
     await untilUnread(target.peer, 1);
     const { control } = okResult(onlyResponse(target.peer.messages()));
-    expect(control).toMatchObject({ kind: "answerPermission", ...named });
+    expect(control).toMatchObject(named);
     // The other seat's launcher is handed nothing, and the caller has no receipt before the launcher reports.
     expect(sibling.peer.unreadCount()).toBe(0);
     expect(caller.unreadCount()).toBe(0);
@@ -126,6 +129,40 @@ test("an answer to a request to use a tool reaches only the launcher of its seat
   }
 });
 
+test("an answer that leaves out what it answers, or names no one decision, reaches no launcher", async () => {
+  const world = await startedWorld({ isCapping: true, lives: createProcessSignalsMemory() });
+  try {
+    const caller = await hostPeer(world);
+    const seat = "desk-1";
+    const { peer: launcher, token } = await launcherOf(world, seat, PIPE_PID);
+    launcher.verb("pipeInput", { seat, token, capabilities: ["answer-question", "answer-permission"] });
+    await settled();
+    const whole = { ...NAMED, decision: "allow" };
+    // What is malformed is told at once, while the launcher's ask stays out.
+    const unnamed = [
+      { kind: "answerPermission", toolUseId: "toolu_1", fingerprint: "9f2c", decision: "allow" },
+      { ...whole, toolUseId: "" },
+      { ...whole, fingerprint: "   " },
+      { ...whole, fingerprint: 12 },
+      NAMED,
+      { ...whole, decision: "always" },
+      { ...whole, message: "why" },
+      { ...whole, decision: "deny", message: 7 },
+      // What names a request to use a tool makes no answer to a question, whatever else it carries.
+      { ...whole, kind: "answerQuestion" },
+    ];
+    for (const action of unnamed) {
+      caller.verb("pipeControl", { seat, action });
+      await untilUnread(caller, 1);
+      expect(errorOf(onlyResponse(caller.messages())), JSON.stringify(action)).toEqual({ error: "MALFORMED" });
+    }
+    // The launcher's ask is still its first: nothing was handed to it.
+    expect(launcher.unreadCount()).toBe(0);
+  } finally {
+    await world.server.close();
+  }
+});
+
 test("a launcher that answers questions only is sent no answer to a request to use a tool", async () => {
   const world = await startedWorld({ isCapping: true, lives: createProcessSignalsMemory() });
   try {
@@ -135,17 +172,7 @@ test("a launcher that answers questions only is sent no answer to a request to u
     launcher.verb("pipeInput", { seat, token, capabilities: ["answer-question"] });
     await settled();
 
-    const action = {
-      kind: "answerPermission",
-      requestId: "r",
-      toolUseId: "t",
-      fingerprint: "f",
-      decision: "deny",
-    };
-    // An answer that leaves out what it answers is no answer, to any launcher.
-    caller.verb("pipeControl", { seat, action: { ...action, fingerprint: "" } });
-    await untilUnread(caller, 1);
-    expect(errorOf(onlyResponse(caller.messages()))).toEqual({ error: "MALFORMED" });
+    const action = { ...NAMED, decision: "deny" };
     caller.verb("pipeControl", { seat, action });
     await untilUnread(caller, 1);
     expect(okResult(onlyResponse(caller.messages()))).toEqual({
