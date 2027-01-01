@@ -1,4 +1,5 @@
 import type { ServiceCapability } from "@seatd/program/capabilities";
+import { ServiceProviderLostError } from "./cluster-runtime-timeout.policy.ts";
 import { type ClusterRuntimeContext, openServiceCap } from "./cluster-service.service.ts";
 import { serviceCheckerFor } from "./cluster-service-checker.service.ts";
 import type { CapabilityLive, Lifetime } from "./lifetime.types.ts";
@@ -30,7 +31,7 @@ async function resolveService(
     const expected = ctx.rows.serviceLaunch(row.run, request.operation) ?? JSON.stringify(capLive.binding);
     const saved = ctx.rows.readServiceEndpoint(capLive.serviceId);
     if (!saved || JSON.stringify(saved.live.binding) !== expected) {
-      throw new Error("Shared service operation belongs to a retired provider");
+      throw new ServiceProviderLostError("Shared service operation belongs to a retired provider");
     }
     live = { ...capLive, endpointLive: saved.live, binding: saved.live.binding };
   }

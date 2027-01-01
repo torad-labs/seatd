@@ -47,6 +47,14 @@ function servingCheckpoint(payload: JsonObject, prior: Menu, actor: string): str
   return servedCheckpoint;
 }
 
+function isManagedRun(admission: ReturnType<ReactionStore["admission"]>): boolean {
+  return (
+    admission.plan.endpoint !== undefined ||
+    (admission.plan.caps?.length ?? 0) > 0 ||
+    (admission.plan.objective.extension?.ports.length ?? 0) > 0
+  );
+}
+
 /** Acknowledgement is separate from dispatch. Only the current owner may collect an outbox. */
 class Choices {
   private readonly journal: ReactionStore;
@@ -115,7 +123,7 @@ class Choices {
       throw new Error("Stale policy selection");
     }
     this.save(answer, selection, { cut, at, revision, servedCheckpoint });
-    if (cut.phase === "choosing" && (admission.plan.endpoint || admission.plan.caps?.length)) {
+    if (cut.phase === "choosing" && isManagedRun(admission)) {
       return { reply, resume: id };
     }
     return { reply };

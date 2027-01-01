@@ -29,6 +29,15 @@ export async function authorSources(): Promise<Record<string, string>> {
     "fragment-scope.policy.ts",
     "fragments.ts",
     "cluster.ts",
+    "cluster-budget.policy.ts",
+    "schema-match.policy.ts",
+    "proof-events.policy.ts",
+    "program-input-checks.policy.ts",
+    "program-checks.policy.ts",
+    "startup.policy.ts",
+    "pin-policy.policy.ts",
+    "objective.policy.ts",
+    "child-port.policy.ts",
     "proposal.ts",
   ];
   const entries = names.map(

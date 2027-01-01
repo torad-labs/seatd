@@ -1,7 +1,7 @@
 import { actionsOf } from "./capability-actions.policy.ts";
+import { isToken } from "./expr.policy.ts";
 import { compareKey } from "./field-schema.policy.ts";
-import type { Capability, Policy, PolicyOverride, PolicyRunner, Source } from "./program.types.ts";
-import { named } from "./requirements.policy.ts";
+import type { Capability, Policy, PolicyOverride, PolicyRunner, Source } from "./program-data.types.ts";
 import { isRecord, positive, text } from "./schema.policy.ts";
 
 const maximum = 64;
@@ -35,8 +35,8 @@ function validateCapabilityRunner(
 ): void {
   if (
     Object.keys(runner).some((key) => !capabilityRunnerFields.has(key)) ||
-    !named(runner.cap) ||
-    (runner.action !== undefined && !named(runner.action))
+    !isToken(runner.cap) ||
+    (runner.action !== undefined && !isToken(runner.action))
   ) {
     throw new Error("Expected a named policy runner capability and optional action");
   }
@@ -257,7 +257,7 @@ function policyFor(source: Source, policy: Policy, options?: PinPolicyOptions): 
   if (
     !Array.isArray(visible) ||
     visible.length > maximum ||
-    ![...visible].every((key) => named(key) && Object.hasOwn(source.initial, key)) ||
+    ![...visible].every((key) => isToken(key) && Object.hasOwn(source.initial, key)) ||
     new Set(visible).size !== visible.length
   ) {
     throw new Error("Expected distinct visible state keys");

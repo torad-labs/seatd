@@ -205,7 +205,9 @@ function advance(admission: Admission, before: Cut, step: StepOptions): Cut {
     !admission.isLegacyReduction &&
     before.phase !== "closed" &&
     admission.principal === "host" &&
-    (admission.plan.endpoint || admission.plan.caps?.length)
+    (admission.plan.endpoint !== undefined ||
+      (admission.plan.caps?.length ?? 0) > 0 ||
+      (admission.plan.objective.extension?.ports.length ?? 0) > 0)
   ) {
     return beginCleanup(next);
   }

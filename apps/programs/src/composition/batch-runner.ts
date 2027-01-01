@@ -159,13 +159,15 @@ class BatchRunner {
   private park(run: string, deadline: number): void {
     this.unpark(run);
     const delay = Math.min(MAX_DELAY, Math.max(0, deadline - Date.now()));
-    this.parked.set(
-      run,
-      setTimeout(() => {
-        this.parked.delete(run);
+    const onWake = (): void => {
+      this.parked.delete(run);
+      if (Date.now() < deadline) {
+        this.park(run, deadline);
+      } else {
         this.pump();
-      }, delay),
-    );
+      }
+    };
+    this.parked.set(run, setTimeout(onWake, delay));
   }
 
   private async perform(group: BatchRecord, slot: Slot, request: Command): Promise<void> {

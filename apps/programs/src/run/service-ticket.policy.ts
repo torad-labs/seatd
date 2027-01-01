@@ -52,7 +52,10 @@ function verifyTicket({ ticket, plan }: Admission): void {
     return;
   }
   const schema = { id: "string", provider: "string", revision: "string", client: "string" } as const;
-  const hasEndpoint = plan.endpoint !== undefined || (plan.caps?.length ?? 0) > 0;
+  const hasEndpoint =
+    plan.endpoint !== undefined ||
+    (plan.caps?.length ?? 0) > 0 ||
+    (plan.objective.extension?.ports.length ?? 0) > 0;
   const parts = [ticket.id, ticket.provider, ticket.revision, ticket.client];
   if (
     !(hasEndpoint && validOutput(schema, ticket)) ||

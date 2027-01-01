@@ -63,6 +63,10 @@ function scheduleDeadline(
   const timer = setTimeout(
     () => {
       ctx.timers.delete(run);
+      if (Date.now() < effective) {
+        scheduleDeadline(ctx, run, deadline, onWake);
+        return;
+      }
       (ctx.host.wakeDeadline ?? onWake)(run);
     },
     Math.min(MAX_DELAY, delay),

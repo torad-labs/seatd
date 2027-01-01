@@ -13,6 +13,7 @@ interface Authority {
 interface Link extends Reservation, Authority {
   readonly continuation?: true;
   readonly result?: ChildResult;
+  readonly serviceEpoch?: number;
   id: string;
   port: string;
   trigger: string;
@@ -20,11 +21,18 @@ interface Link extends Reservation, Authority {
   digest: string;
 }
 
+function isOpenLinkState(state: State): boolean {
+  return state !== "returned" && state !== "failed" && state !== "cancelled";
+}
+
 const open = "state NOT IN ('returned','failed','cancelled')";
 const schema = `
   CREATE TABLE IF NOT EXISTS extension_attempts(
     id TEXT NOT NULL REFERENCES reaction_runs(run), fingerprint TEXT NOT NULL,
     accepted INTEGER NOT NULL, PRIMARY KEY(id,fingerprint));
+  CREATE TABLE IF NOT EXISTS extension_attempt_epochs(
+    id TEXT NOT NULL REFERENCES reaction_runs(run), fingerprint TEXT NOT NULL,
+    service_epoch INTEGER NOT NULL, PRIMARY KEY(id,fingerprint));
   CREATE TABLE IF NOT EXISTS extension_links(
     id TEXT NOT NULL REFERENCES reaction_runs(run), port TEXT NOT NULL,
     child TEXT NOT NULL UNIQUE, pin TEXT NOT NULL,
@@ -112,4 +120,4 @@ function finalLinkState(status: ChildResult["status"]): Final {
   return "failed";
 }
 
-export { authorize, decode, type Final, finalLinkState, type Link, open, type Row, schema };
+export { authorize, decode, type Final, finalLinkState, isOpenLinkState, type Link, open, type Row, schema };

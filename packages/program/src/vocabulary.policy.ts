@@ -9,7 +9,7 @@ import {
   type Shape,
 } from "./program-data.types.ts";
 import { MAX_PROGRAM_FIELDS, requireBoundedRecord, requireToken } from "./program-input-checks.policy.ts";
-import { sameShape } from "./schema-match.policy.ts";
+import { matchesShape, sameShape } from "./schema-match.policy.ts";
 
 function registerPorts(
   ports: Readonly<Record<string, Shape>> | undefined,
@@ -141,6 +141,36 @@ function validateEffectRetry(action: string, effect: Effect, proofs: ReadonlySet
   }
 }
 
+function validateEffectProviderLost(
+  action: string,
+  effect: Effect,
+  options: { readonly proofs: ReadonlySet<string>; readonly registry: SchemaRegistry },
+): void {
+  const target = effect.onProviderLost;
+  if (target === undefined) {
+    return;
+  }
+  if (effect.caller === true) {
+    throw new Error(`${action}: caller actions cannot declare onProviderLost`);
+  }
+  if (typeof target !== "string" || !Object.hasOwn(effect.outcomes, target) || options.proofs.has(target)) {
+    throw new Error(`${action}: invalid or proof onProviderLost outcome ${String(target)}`);
+  }
+  const shape = effect.outcomes[target];
+  if (shape === undefined) {
+    throw new Error(`${action}: missing shape for onProviderLost outcome ${target}`);
+  }
+  const rawFields = { providerLost: true, reason: "provider_lost" } as const;
+  const projected = Object.fromEntries(
+    Object.entries(rawFields).filter(([key]) => Object.hasOwn(shape, key)),
+  );
+  if (!matchesShape(shape, projected, options.registry)) {
+    throw new Error(
+      `${action}: onProviderLost outcome ${target} must accept empty or { providerLost?, reason? } fields`,
+    );
+  }
+}
+
 function programStartedShape(spec: Contract, registry: SchemaRegistry): Shape {
   if (spec.input === undefined) {
     return { subject: "string" };
@@ -173,6 +203,7 @@ function vocabulary(spec: Contract, extraSchemas?: SchemaRegistry): Map<string, 
       throw new Error(`${action}: no outcomes`);
     }
     validateEffectRetry(action, effect, proofs);
+    validateEffectProviderLost(action, effect, { proofs, registry });
     for (const [event, shape] of Object.entries(effect.outcomes)) {
       const previous = events.get(event);
       if (

@@ -1,17 +1,12 @@
 import type { Capability } from "@seatd/program/capabilities";
-import {
-  primaryBindingOf,
-  projectContractReceipt,
-  resolveCapabilityAction,
-  startupOrder,
-} from "./cluster-order.policy.ts";
+import { primaryBindingOf, resolveCapabilityAction, startupOrder } from "./cluster-order.policy.ts";
+import { runServiceAware, type ServiceDriver } from "./cluster-provider-recovery.service.ts";
 import { openOneCapability } from "./cluster-runtime-open.service.ts";
-import { catchableTimeoutReceipt, nonStdioActionTimeoutOf } from "./cluster-runtime-timeout.policy.ts";
+import { nonStdioActionTimeoutOf } from "./cluster-runtime-timeout.policy.ts";
 import { type ClusterRuntimeContext, retireServiceCap } from "./cluster-service.service.ts";
 import { resolveService } from "./cluster-service-route.service.ts";
 import { endpointChecker } from "./endpoint.adapter.ts";
 import { isolateChecker } from "./isolate-endpoint.adapter.ts";
-import { EndpointDeadlineError } from "./late-cleanup.policy.ts";
 import { verifyAndRenewLease } from "./lease-fence.adapter.ts";
 import type { CapabilityLive, LeaseFenceRecord, Lifetime, Live } from "./lifetime.types.ts";
 import type { Binding, Receipt, Request } from "./reactions.policy.ts";
@@ -100,25 +95,16 @@ async function checkerForCapability(
   throw new Error(`Capability ${cap.id} (${cap.kind}) cannot execute actions`);
 }
 
-interface Driver {
-  capability: Capability;
-  checker: Checker;
-  binding: Binding;
-}
-
 function driverFor(
   ctx: ClusterRuntimeContext,
   row: Lifetime,
   effectiveDeadline: number,
-): (request: Request, isPreflight?: boolean) => Promise<Driver> {
+): (request: Request, isPreflight?: boolean) => Promise<ServiceDriver> {
   const caps = row.plan.caps ?? [];
   const capLives = row.capLives ?? {};
   const cache = new Map<string, Checker>();
 
-  return async function resolveDriver(
-    request: Request,
-    isPreflight = false,
-  ): Promise<{ readonly capability: Capability; readonly checker: Checker; readonly binding: Binding }> {
+  return async function resolveDriver(request: Request, isPreflight = false): Promise<ServiceDriver> {
     const routed = resolveCapabilityAction(caps, request.action);
     if (routed === undefined) {
       throw new Error(`No capability owns action ${request.action}`);
@@ -163,6 +149,53 @@ function driverFor(
     return { capability: routed.capability, checker, binding: capLive.binding };
   };
 }
+
+function scheduleServiceRetire(
+  ctx: ClusterRuntimeContext,
+  row: Lifetime,
+  capability: Extract<Capability, { kind: "service" }>,
+): () => void {
+  const timer = setTimeout(() => {
+    if (!ctx.signal.aborted) {
+      retireServiceCap(ctx, row, capability);
+    }
+  }, 0);
+  return (): void => {
+    clearTimeout(timer);
+  };
+}
+
+async function preflightClaim(
+  ctx: ClusterRuntimeContext,
+  row: Lifetime,
+  options: {
+    readonly request: Request;
+    readonly driver: ServiceDriver;
+    readonly effectiveDeadline: number;
+    armServiceRetire(cap: Extract<Capability, { kind: "service" }>): void;
+  },
+): Promise<Claim | undefined> {
+  const { request, driver, effectiveDeadline, armServiceRetire } = options;
+  const { capability, binding, checker } = driver;
+  const lease = row.leaseBindings?.[capability.id];
+  // A successful close can end the leased process before its exit receipt is read.
+  // The read is fenced by the original episode; it cannot address a replacement.
+  const isExitRead = capability.kind === "terminal" && request.action.endsWith(".waitExit");
+  if (lease !== undefined && !isExitRead) {
+    await verifyAndRenewLease(ctx.root, lease, {
+      ttlMs: Math.max(MIN_LEASE_TTL_MS, effectiveDeadline - Date.now()),
+      limit: { deadline: effectiveDeadline, signal: ctx.signal },
+    });
+  }
+  if (capability.kind === "service") {
+    if (capability.lease === "request") {
+      armServiceRetire(capability);
+    }
+    return { serviceLaunch: binding };
+  }
+  return checker.beforeClaim?.({ ...request, binding });
+}
+
 function clusterChecker(
   ctx: ClusterRuntimeContext,
   row: Lifetime,
@@ -172,6 +205,7 @@ function clusterChecker(
   const effectiveDeadline = options?.deadlineOverride ?? row.started + row.plan.objective.timeoutMs;
   const resolveDriver = driverFor(ctx, row, effectiveDeadline);
   let clearPendingServiceClaim: (() => void) | undefined;
+
   return {
     current(): Binding | undefined {
       if (ctx.signal.aborted) {
@@ -180,62 +214,36 @@ function clusterChecker(
       return primary.binding;
     },
     async beforeClaim(request: Request): Promise<Claim | undefined> {
-      const { capability, binding, checker } = await resolveDriver(request, true);
-      const lease = row.leaseBindings?.[capability.id];
-      // A successful close can end the leased process before its exit receipt is read.
-      // The read is fenced by the original episode; it cannot address a replacement.
-      const isExitRead = capability.kind === "terminal" && request.action.endsWith(".waitExit");
-      if (lease !== undefined && !isExitRead) {
-        await verifyAndRenewLease(ctx.root, lease, {
-          ttlMs: Math.max(MIN_LEASE_TTL_MS, effectiveDeadline - Date.now()),
-          limit: { deadline: effectiveDeadline, signal: ctx.signal },
-        });
-      }
-      if (capability.kind === "service") {
-        if (capability.lease === "request") {
+      const driver = await resolveDriver(request, true);
+      return await preflightClaim(ctx, row, {
+        request,
+        driver,
+        effectiveDeadline,
+        armServiceRetire: (cap: Extract<Capability, { kind: "service" }>): void => {
           clearPendingServiceClaim?.();
-          const timer = setTimeout(() => {
-            clearPendingServiceClaim = undefined;
-            if (!ctx.signal.aborted) {
-              retireServiceCap(ctx, row, capability);
-            }
-          }, 0);
-          clearPendingServiceClaim = (): void => {
-            clearTimeout(timer);
-          };
-        }
-        return { serviceLaunch: binding };
-      }
-      return checker.beforeClaim?.({ ...request, binding });
+          clearPendingServiceClaim = scheduleServiceRetire(ctx, row, cap);
+        },
+      });
     },
     async send(request: Request): Promise<Receipt | undefined> {
       clearPendingServiceClaim?.();
       clearPendingServiceClaim = undefined;
-      const { capability, checker, binding } = await resolveDriver(request);
-      let reply: Receipt | undefined;
-      try {
-        reply = await checker.send({ ...request, binding });
-      } catch (error) {
-        if (error instanceof EndpointDeadlineError && !ctx.signal.aborted && Date.now() < effectiveDeadline) {
-          const fallback = catchableTimeoutReceipt(row, capability, { request });
-          if (fallback !== undefined) {
-            return projectContractReceipt(row, request, fallback);
-          }
-        }
-        throw error;
-      }
-      if (reply !== undefined) {
-        return projectContractReceipt(row, request, reply);
-      }
-      return undefined;
+      return await runServiceAware(ctx, row, {
+        request,
+        resolveDriver,
+        runWithDriver: ({ checker, binding }: ServiceDriver): Promise<Receipt | undefined> =>
+          checker.send({ ...request, binding }),
+        policy: { canCatchTimeout: true, canCatchProviderLost: true, effectiveDeadline },
+      });
     },
     async lookup(request: Request, mode?: "recorded"): Promise<Receipt | undefined> {
-      const { checker, binding } = await resolveDriver(request);
-      const reply = await checker.lookup({ ...request, binding }, mode);
-      if (reply !== undefined) {
-        return projectContractReceipt(row, request, reply);
-      }
-      return undefined;
+      return await runServiceAware(ctx, row, {
+        request,
+        resolveDriver,
+        runWithDriver: ({ checker, binding }: ServiceDriver): Promise<Receipt | undefined> =>
+          checker.lookup({ ...request, binding }, mode),
+        policy: { canCatchTimeout: false, canCatchProviderLost: mode !== "recorded", effectiveDeadline },
+      });
     },
   };
 }

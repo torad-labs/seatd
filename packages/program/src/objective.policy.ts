@@ -1,6 +1,7 @@
 import { aggregateBudget } from "./cluster-budget.policy.ts";
 import { normalizeShape } from "./field-schema.policy.ts";
 import { declaredPolicies } from "./pin-policy.policy.ts";
+import { possibleFromIntent, withExpiryRoutes } from "./program-checks.policy.ts";
 import type {
   AttachIntent,
   CheckObjective,
@@ -10,8 +11,7 @@ import type {
   Exit,
   RealmPolicy,
   Source,
-} from "./program.types.ts";
-import { possibleFromIntent, withExpiryRoutes } from "./program-checks.policy.ts";
+} from "./program-data.types.ts";
 import { exitsByEvent, firstActions, requireInitialEvidence, terminalProofs } from "./startup.policy.ts";
 import { isSubprogramCapability } from "./subprogram-binding.policy.ts";
 
