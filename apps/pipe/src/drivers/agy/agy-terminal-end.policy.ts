@@ -38,18 +38,39 @@ function addressesFailure(rows: readonly JsonRecord[], input: number, end: numbe
 
 // A Stop without a step can also identify a reply by the owner's
 // finalModelOutput or lastUserInput. Compare only within this observation.
-function matchesLast(rows: readonly JsonRecord[], kind: string, text: string): boolean {
+function matchesLast(
+  rows: readonly JsonRecord[],
+  kind: string,
+  match: (row: JsonRecord) => boolean,
+): boolean {
   const records = rows.filter((r) => r.type === kind);
-  const matches = records.filter((r) => r.content === text);
+  const matches = records.filter(match);
   return matches.length === 1 && matches[0] === records.at(-1);
 }
+// AGY appends local metadata outside USER_REQUEST. Stop.lastUserInput carries only the original text.
+const NATIVE_NOTE =
+  /^\n<ADDITIONAL_METADATA>\n[^<>\r\n]+\n<\/ADDITIONAL_METADATA>(?:\n<USER_SETTINGS_CHANGE>\n[^<>\r\n]+\n<\/USER_SETTINGS_CHANGE>)?$/u;
+
+function matchesInput(row: JsonRecord, body: string, wrapped: string): boolean {
+  const content = stringField(row, "content");
+  if (content === body || content === wrapped) {
+    return true;
+  }
+  return (
+    row.source === "USER_EXPLICIT" &&
+    row.status === "DONE" &&
+    row.isTruncated !== true &&
+    typeof content === "string" &&
+    content.startsWith(wrapped) &&
+    NATIVE_NOTE.test(content.slice(wrapped.length))
+  );
+}
+
 function identifiesInput(rows: readonly JsonRecord[], stop: Stop): boolean {
   const body = stop.lastUserInput;
   if (body !== undefined && body !== "") {
-    return (
-      matchesLast(rows, "USER_INPUT", body) ||
-      matchesLast(rows, "USER_INPUT", `<USER_REQUEST>\n${body}\n</USER_REQUEST>`)
-    );
+    const wrapped = `<USER_REQUEST>\n${body}\n</USER_REQUEST>`;
+    return matchesLast(rows, "USER_INPUT", (row) => matchesInput(row, body, wrapped));
   }
   return rows.filter((row) => row.type === "USER_INPUT").length === 1;
 }
@@ -57,7 +78,7 @@ function replyStep(rows: readonly JsonRecord[], stop: Stop | undefined): number 
   if (stop && stop.step === undefined) {
     const output = stop.finalModelOutput;
     if (stop.termination === "natural" && output !== undefined && output !== "") {
-      if (!matchesLast(rows, "PLANNER_RESPONSE", output)) {
+      if (!matchesLast(rows, "PLANNER_RESPONSE", (row) => row.content === output)) {
         return;
       }
     } else if (!identifiesInput(rows, stop)) {
