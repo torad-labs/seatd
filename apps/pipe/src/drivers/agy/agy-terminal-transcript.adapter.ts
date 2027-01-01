@@ -12,7 +12,11 @@ import { completeCover } from "./agy-terminal-receipt.service.ts";
 import { terminalTask } from "./agy-terminal-task.policy.ts";
 
 const USER_REQUEST = /^<USER_REQUEST>\n(?<message>[\s\S]*?)\n<\/USER_REQUEST>(?:\n|$)/u;
-function readTranscript(connection: TerminalOwner, frame: string, stop?: Stop): void {
+function readTranscript(
+  connection: TerminalOwner,
+  frame: string,
+  stop?: Stop,
+): readonly JsonRecord[] | undefined {
   const root = join(connection.profile, "brain");
   const owner = connection.currentOwner();
   if (!(owner !== undefined && owner !== "")) {
@@ -42,6 +46,7 @@ function readTranscript(connection: TerminalOwner, frame: string, stop?: Stop): 
   if (stop || (connection.listener === undefined && idle(frame, connection.keyboard.ui))) {
     projectResult(connection, rows, stop);
   }
+  return rows;
 }
 
 // A Stop with an index addresses exactly that slice of the native log. An

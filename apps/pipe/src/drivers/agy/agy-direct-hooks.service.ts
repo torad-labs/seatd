@@ -118,8 +118,9 @@ class DirectHooks {
       observeStop(this, run, id);
       this.closeHook(run);
     } else if (run.root === run.conversation) {
-      // A new invocation is never a destination for an older interrupt.
-      this.settleStop(false);
+      // A new invocation is never a destination for an older interrupt answered to a hook of this conversation.
+      // A Stop typed as AGY's key is addressed to no hook: AGY's screen answers it.
+      this.settleStop(false, false, run);
       rootOpportunity(this, run, id);
     } else {
       childOpportunity(this, run);
@@ -209,6 +210,32 @@ class DirectHooks {
       } else {
         this.observe({ kind: "unavailable", id, reason: "uncertain" });
       }
+    });
+  }
+
+  /** AGY runs no hook for its own cancel key, so its screen answers a Stop typed as that key. Its notice says
+   * it stopped: every Stop still waiting is answered, with the messages AGY handed back. An idle editor with no
+   * notice says the key stopped nothing; a Stop answered to a hook still waits for that hook. */
+  screenStop(back?: readonly string[]): void {
+    this.stopReplies.forEach(({ root, omitted }, id) => {
+      if (back === undefined && root !== "") {
+        return;
+      }
+      this.stopReplies.delete(id);
+      if (back === undefined) {
+        this.observe({ kind: "unavailable", id, reason: "uncertain" });
+        return;
+      }
+      let facts: JsonRecord = {
+        source: "native_notice",
+        interrupted: true,
+        cancelled: [...back],
+        [wireNames.stillQueued]: [],
+      };
+      if (omitted.length > 0) {
+        facts = { ...facts, [wireNames.seatdUnavailable]: [...omitted] };
+      }
+      this.observe({ kind: "ack", id, facts });
     });
   }
 

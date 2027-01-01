@@ -77,24 +77,21 @@ function interrupt(
     return "no_transport";
   }
   const omitted: string[] = [];
-  if (command.shouldCancelQueued === true) {
-    omitted.push("cancel_queued");
-  }
   if (command.shouldCancelLoopWakeups === true) {
     omitted.push("cancel_loop_wakeups");
   }
-  const root = connection.currentOwner();
-  if (connection.routes.interrupt(id, root, omitted) === "transferring") {
+  if (connection.routes.interrupt(id, connection.currentOwner(), omitted) === "transferring") {
     return "transferring";
   }
   const live = connection.keyboard.view();
-  // Only the native "esc to cancel" surface has a foreground cancel key. While AGY
-  // holds messages queued, its footer offers them instead and the key puts them back in the editor.
-  if (root === undefined || root === "" || !live || live.draft || live.isIdle || live.isQueued) {
+  // AGY's cancel key acts while it answers, with or without messages queued behind the answer: those it puts
+  // back in its own editor, which is how it cancels them. A draft or an idle editor has nothing for the key to stop.
+  if (!live || live.draft || live.isIdle) {
     return "no_transport";
   }
   connection.put(connection.keyboard.ui.keys.cancel);
-  connection.routes.stopReplies.set(id, { root, omitted, step: undefined });
+  // Addressed to the terminal, before AGY names its conversation too. AGY's screen answers it.
+  connection.routes.stopReplies.set(id, { root: "", omitted, step: undefined });
   connection.observe({ kind: "terminationSent", id });
   return "transferring";
 }

@@ -117,6 +117,13 @@ class TerminalDelivery {
     }
     this.inputIds.clear();
   }
+  /** AGY, stopped, holds no message: it dropped an input it had not begun, and put what it held queued back in
+   * its own editor. So every address ends here, and each message is named once for its sender to take back. */
+  giveBack(): { id: string; kind: Input["kind"] }[] {
+    const given = Array.from(this.inputIds, ([id, address]) => ({ id, kind: address.kind }));
+    this.inputIds.clear();
+    return given;
+  }
   submit(command: Input, review?: Promise<PromptReview>, immediateByDefault = false): Dispatch {
     return sendInput(this, command, review, immediateByDefault);
   }

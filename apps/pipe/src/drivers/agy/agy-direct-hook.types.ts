@@ -18,7 +18,8 @@ interface ReplyAddress {
   readonly card: number;
   readonly summaries: readonly AnsweredQuestionSummary[];
 }
-// Only replies to an interrupt already written to a specific owner.
+// Only replies to an interrupt already written to the owner: to a hook of the root named, or, with no root, as
+// AGY's own key at its terminal.
 interface StopReply {
   readonly root: string;
   readonly step: number | undefined;

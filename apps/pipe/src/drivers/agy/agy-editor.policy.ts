@@ -54,6 +54,53 @@ function editor(frame: string, ui = defaultTerminal): View | undefined {
     effort: match[3],
   };
 }
+/** The editor's rows between its borders, whatever it holds, and the row drawn above it. */
+function editorRows(frame: string, ui: TerminalProfile): { rows: string[]; above: string } | undefined {
+  const lines = frame.trimEnd().split("\n");
+  lines.pop();
+  if (!ui.patterns.border.test(lines.pop() ?? "")) {
+    return;
+  }
+  const rows: string[] = [];
+  while (lines.length > 0 && !ui.patterns.border.test(lines.at(-1) ?? "")) {
+    rows.unshift(lines.pop() ?? "");
+  }
+  lines.pop();
+  const [first] = rows;
+  if (
+    first === undefined ||
+    !(first.trimEnd() === ui.labels.prompt || first.startsWith(`${ui.labels.prompt} `))
+  ) {
+    return;
+  }
+  return { rows, above: lines.at(-1) ?? "" };
+}
+/**
+ * What AGY's editor says of a Stop typed as its own key. Its notice sits in the row above the editor until AGY takes
+ * its next input. Under it the editor holds "text", what AGY put back: the messages it had queued. Or it is "empty".
+ * With no notice, an idle empty editor says "none": the key stopped nothing. An empty editor counts only once the
+ * footer is idle again, since AGY draws the footer last. Any other screen says nothing yet.
+ */
+function stoppedEditor(frame: string, ui = defaultTerminal): "text" | "empty" | "none" | undefined {
+  const shown = editorRows(frame, ui);
+  if (!shown) {
+    return;
+  }
+  const hasNotice = shown.above.includes(ui.labels.stopped);
+  if (shown.rows.length > 1 || !emptyPrompt(shown.rows[0], ui)) {
+    if (hasNotice) {
+      return "text";
+    }
+    return;
+  }
+  if (editor(frame, ui)?.isIdle !== true) {
+    return;
+  }
+  if (hasNotice) {
+    return "empty";
+  }
+  return "none";
+}
 interface View {
   draft: string;
   isIdle: boolean;
@@ -63,4 +110,4 @@ interface View {
   effort: string | undefined;
 }
 
-export { digest, editor, emptyPrompt, type View };
+export { digest, editor, emptyPrompt, stoppedEditor, type View };

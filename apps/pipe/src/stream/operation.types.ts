@@ -216,6 +216,7 @@ type Observation = { readonly id: string } & (
   | { readonly kind: "inputReceipt"; readonly members: readonly string[]; readonly step: number }
   | { readonly kind: "nativeIdentity"; readonly conversation: string }
   | { readonly kind: "ownerRead"; readonly step: number }
+  | { readonly kind: "handedBack" }
   | { readonly kind: "pickup"; readonly ordinal?: number; readonly count?: number; readonly step: number }
   | { readonly kind: "terminationSent" }
   | { readonly kind: "lost" }

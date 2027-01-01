@@ -89,6 +89,7 @@ const wireNames = {
   nativeConversationId: "native_conversation_id",
   sessionId: "session_id",
   stepIndex: "step_index",
+  stillQueued: "still_queued",
   stepType: "step_type",
   stepUpdate: "step_update",
   stop: "Stop",

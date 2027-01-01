@@ -464,7 +464,8 @@ for this one session through its session settings flag. Nothing is written to AG
 settings, and no question on AGY's screen is answered for the person.
 
 The [terminal profile](../apps/pipe/src/drivers/agy/agy-terminal.json) defines the
-editor, AGY's footer, permission prompts, AGY's model command, its send-now key, and the
+editor, AGY's footer, permission prompts, AGY's model command, its send-now, cancel and
+clear keys, its notice that it stopped, and the
 launch words for session settings and trust (`launch.settings`, `launch.trust`). Its
 patterns accept AGY's own mode before the model in the footer, a blank status while a
 draft is typed, and the hint AGY shows in an empty editor (`patterns.hint`). The footer
@@ -516,8 +517,19 @@ message or queues it, and sends what it queued when its answer ends.
   read is answered as no longer there. The key does nothing when AGY holds nothing.
 - **Cancel** of one queued message has no key in AGY. Desktop is answered
   `cancelled: false`: the message stays with AGY, which sends it.
-- **Stop** is not typed while AGY's footer says it holds queued messages, because its
-  cancel key would put them back in its editor as one draft.
+- **Stop** is AGY's cancel key (`keys.cancel`), typed while AGY answers, with or without
+  messages queued behind the answer. AGY runs no Stop hook for that key. Its screen is its
+  word: the notice in the row above its editor (`labels.stopped`) answers the Stop as
+  `interrupted`, with `source: native_notice`. Stopped, AGY holds no message. It puts
+  what it had queued back in its own editor, all of it together, and drops an input it
+  had not begun. So every message typed that AGY never read is told to Desktop at that
+  notice, once: a queued one by name, in the answer's `cancelled` and as a `cancelled`
+  command, which is how Desktop returns it to its input; a turn's own prompt, and the
+  input AGY was answering, as that turn ended `cancelled`. AGY's copy in its editor is
+  then cleared with its own key (`keys.clear`), typed only over text: on an empty editor
+  AGY opens its rewind menu for that key. An idle editor with no notice says the key
+  stopped nothing, and the Stop is answered as uncertain. Nothing is kept of a Stop past
+  its answer, and no message waits on one.
 
 Only AGY's transcript says a message was read. Each native input names the message IDs
 it covers, and a single native step can cover several. A native input that fits more

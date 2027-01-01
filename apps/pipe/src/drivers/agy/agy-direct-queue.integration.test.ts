@@ -115,7 +115,7 @@ test("an answer AGY finished is not called cut off, and the two messages it then
   }
 });
 
-test("cancel of a queued message is answered not cancelled, Stop is not typed over AGY's queue, and the message still runs", async () => {
+test("cancel of a queued message is answered not cancelled, and the message still runs", async () => {
   const s = scene();
   try {
     const { file, live } = liveEditor(s);
@@ -131,19 +131,10 @@ test("cancel of a queued message is answered not cancelled, Stop is not typed ov
     expect(s.frames.at(-1)).toMatchObject({
       response: { [wireNames.requestId]: "cancel", response: { cancelled: false } },
     });
-    // AGY's footer offers its queue, so its cancel key would put the message back in the editor.
-    expect(await s.control({ type: "control_request", name: "interrupt", id: "held", payload: {} })).toBe(
-      "no_transport",
-    );
     expect(s.writes).toEqual([`${paste("A")}\r`]);
     writeFileSync(file, row("A", 2));
     live([]);
     expect(s.frames.filter((f) => f.state === "started").map((f) => f.command_uuid)).toEqual([message.id]);
-    // With nothing queued the footer offers the cancel key, and Stop is that key.
-    expect(await s.control({ type: "control_request", name: "interrupt", id: "stop", payload: {} })).toBe(
-      "transferring",
-    );
-    expect(s.writes.at(-1)).toBe("\x1b");
     expect(s.db.query("select operation from exchange where operation='withdrawal'").values()).toHaveLength(
       1,
     );

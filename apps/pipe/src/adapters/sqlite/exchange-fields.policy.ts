@@ -105,6 +105,8 @@ function taskSummary(exchange: Command | Observation, alias: (id: string) => str
       };
     case "ownerRead":
       return { step: exchange.step };
+    case "handedBack":
+      return { source: "native_notice" };
     default:
       return detail(exchange, alias);
   }
@@ -174,7 +176,10 @@ function resultSummary(exchange: Command | Observation, alias: (id: string) => s
           evidence: exchange.result.source,
           step: exchange.result.step,
         }),
-        ...(exchange.result.source === "native_transcript" && { evidence: "native_transcript" }),
+        ...((exchange.result.source === "native_transcript" ||
+          exchange.result.source === "native_notice") && {
+          evidence: exchange.result.source,
+        }),
         status: exchange.status,
         hasUsage: exchange.result.usage !== undefined,
       };
@@ -198,6 +203,10 @@ function responseSummary(exchange: Command | Observation, alias: (id: string) =>
       }
       if (exchange.facts.seatd_source === "registration") {
         return { source: "seatd", registration: true };
+      }
+      if (exchange.facts.source === "native_notice") {
+        // The owner's own notice that it stopped. The messages it handed back are each journaled by name.
+        return { source: "native_notice", interrupted: exchange.facts.interrupted === true };
       }
       if (exchange.facts.source === "native_key") {
         // The owner's send-now key was typed. Nothing here says what the owner then did.

@@ -245,7 +245,10 @@ test("profile controls apply to a new owner, and a model line is never typed ove
     writeFileSync(path, profileText({ picker: "/bad\r" }));
     const next = await loadTerminalProfile(log, dir);
     expect(next.keys.picker).toBe("/model");
-    expect(warnings).toHaveLength(1);
+    // A clear key must be numbered key presses. A plain Escape is AGY's cancel key.
+    writeFileSync(path, profileText({ clear: "\x1b" }));
+    expect((await loadTerminalProfile(log, dir)).keys.clear).toBe("\x1b[27u\x1b[27u");
+    expect(warnings).toHaveLength(2);
     show(input("Gemini Helium", " unsent"));
     const held = bound.read(change);
     await Promise.resolve();

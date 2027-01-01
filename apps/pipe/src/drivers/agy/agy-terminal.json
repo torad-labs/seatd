@@ -11,6 +11,7 @@
     "task": "task(s)",
     "queued": "press ↑ to edit queued messages",
     "idle": "? for shortcuts",
+    "stopped": "Interrupted · What should Antigravity CLI do instead?",
     "permission": "Requesting permission for:"
   },
   "keys": {
@@ -18,6 +19,7 @@
     "submit": "\r",
     "cancel": "\u001b",
     "alternate": "\u001bm",
+    "clear": "\u001b[27u\u001b[27u",
     "eof": "\u0004\u0004"
   },
   "patterns": {

@@ -6,6 +6,7 @@ import { footer, idle } from "./agy-picker.policy.ts";
 import type { TerminalOwner } from "./agy-terminal-owner.types.ts";
 import { paintTerminal } from "./agy-terminal-paint.adapter.ts";
 import type { TerminalProfile } from "./agy-terminal-profile.policy.ts";
+import { stopNotice } from "./agy-terminal-stop.adapter.ts";
 import { readTranscript } from "./agy-terminal-transcript.adapter.ts";
 
 const DIAGNOSTIC_ROWS = 8;
@@ -32,9 +33,8 @@ function projectFrame(connection: TerminalOwner, frame: string): void {
     ) {
       return;
     }
-    if (connection.currentOwner() !== undefined) {
-      readTranscript(connection, frame);
-    }
+    // Before AGY names its conversation there is no transcript to read, and a Stop can still be answered.
+    stopNotice(connection, frame, readTranscript(connection, frame) ?? []);
     if ((connection.keyboard.busy() || connection.keyboard.has()) && !editor(frame, connection.keyboard.ui)) {
       connection.log(`unrecognized editor layout ${layout(frame, connection.keyboard.ui)}`);
     }

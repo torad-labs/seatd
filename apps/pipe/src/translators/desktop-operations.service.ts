@@ -137,6 +137,10 @@ class DesktopProjection implements OperationTranslator {
       case "pickup":
         this.started(id);
         return;
+      case "handedBack":
+        // The owner stopped and holds this message no more. Desktop's word for that is a cancelled command.
+        this.lifecycle(id, "cancelled");
+        return;
       default:
         this.status(event);
     }
@@ -155,7 +159,8 @@ class DesktopProjection implements OperationTranslator {
           | "unresolvedInput"
           | "nativeIdentity"
           | "ownerRead"
-          | "pickup";
+          | "pickup"
+          | "handedBack";
       }
     >,
   ): void {
@@ -189,11 +194,14 @@ class DesktopProjection implements OperationTranslator {
 
   /** The owner read this message. Until then Desktop hears nothing of it: what waits in AGY is AGY's to say. */
   private started(id: string): void {
+    this.lifecycle(id, "started");
+  }
+  private lifecycle(id: string, state: "started" | "cancelled"): void {
     this.write(
       wireObject([
         ["type", "command_lifecycle"],
         ["command_uuid", id],
-        ["state", "started"],
+        ["state", state],
         ["session_id", this.context.sessionId],
       ]),
     );
