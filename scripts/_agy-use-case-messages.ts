@@ -148,6 +148,19 @@ async function stopped(flow: Flow): Promise<void> {
   });
 }
 
+async function early(flow: Flow): Promise<void> {
+  const { desk } = flow;
+  await flow.step("a Stop right after a message is sent stops that message", async () => {
+    const uuid = desk.type({ content: story("a ferry pilot") });
+    const answer = await desk.request({ subtype: "interrupt" });
+    needs(answer.interrupted === true, `it answered ${JSON.stringify(answer)}`);
+    await Promise.any([desk.state(uuid, BACK, BACK_MS), desk.end(uuid, BACK_MS)]);
+    const said = await desk.reply("Say only INDIA.");
+    needs(said.includes("INDIA"), `then answered: ${said}`);
+    return JSON.stringify(answer);
+  });
+}
+
 async function queued(flow: Flow, other: string): Promise<void> {
   const { desk } = flow;
   await flow.step("Send now hands AGY the queued message, and both answers end", async () => {
@@ -207,6 +220,7 @@ async function messagesFlow(run: Run): Promise<void> {
   });
   await plain(flow);
   await stopped(flow);
+  await early(flow);
   await queued(flow, run.other);
   await repeated(flow);
   await desk.close();

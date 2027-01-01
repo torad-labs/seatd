@@ -2,6 +2,8 @@ import { questionCardOf } from "../../acp/acp-elicitation.policy.ts";
 import { arrayField, stringField } from "../../acp/acp-json.policy.ts";
 import type { JsonRecord } from "../../acp/acp-json.types.ts";
 import { stepStatusOf } from "../../acp/acp-wakeup.policy.ts";
+import { join } from "../../adapters/host-files/agy-folder.policy.ts";
+import { ownerRows } from "../../adapters/host-files/agy-interactive-profile.adapter.ts";
 import { wireNames } from "../../stream/operation-keys.policy.ts";
 import { questions } from "./agy-direct-approval.policy.ts";
 import type { AgyHookRun } from "./agy-pipe.types.ts";
@@ -101,4 +103,20 @@ function observeTask(connection: TerminalOwner, row: JsonRecord, owner: string):
   }
 }
 
-export { observeTask, rootCall, rootRow };
+/**
+ * AGY ends an agent at the person's no to a call of its, and runs no hook for it: the last row of that agent's record
+ * is the refused call. Read on each redraw while a no typed is not in it yet, and never otherwise.
+ */
+function endRefused(connection: TerminalOwner): void {
+  const { childWire, profile, routes } = connection;
+  for (const [child, step] of routes.tasks.refusals) {
+    const path = join(profile, "brain", child, ".system_generated/logs/transcript_full.jsonl");
+    const row = ownerRows(path)?.at(-1);
+    if (row?.step_index === step && (row.status === "ERROR" || row.status === "CANCELED")) {
+      childWire.last(child, row, connection.observe);
+      routes.tasks.refusedChild(child);
+    }
+  }
+}
+
+export { endRefused, observeTask, rootCall, rootRow };

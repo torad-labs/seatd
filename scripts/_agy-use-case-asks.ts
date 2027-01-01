@@ -43,22 +43,27 @@ async function question(desk: Desk, from: number): Promise<JsonRecord> {
     (frame) => recordField(frame, "request")?.subtype === "can_use_tool",
   );
 }
+/** How often the person was asked about a call with these words in it. */
+function asksAbout(desk: Desk, words: string): number {
+  return desk.asked.filter(
+    (request) => request.subtype === "can_use_tool" && JSON.stringify(request.input).includes(words),
+  ).length;
+}
 const isStopped = (end: JsonRecord): boolean => end.terminal_reason === "aborted_streaming";
 
 async function rules(flow: Flow): Promise<void> {
   const { desk, folder } = flow;
   await flow.step("runs a command the launch allowed, asking nobody", async () => {
     person(desk, ALLOW);
-    const asked = desk.leaves;
     const said = await desk.reply("Run the shell command `touch free.txt`. Then say only DONE.");
     needs(await Bun.file(`${folder}/free.txt`).exists(), `it was not run: ${said}`);
-    needs(desk.leaves === asked, "the person was asked");
+    needs(asksAbout(desk, "touch free.txt") === 0, "the person was asked");
     return said;
   });
   await flow.step("asks about that command when Desktop's own check says to", async () => {
-    const asked = desk.leaves;
     const said = await desk.reply(`Run the shell command \`touch ${CHECKED}.txt\`. Then say only DONE.`);
-    needs(desk.leaves === asked + 1, `the person was asked ${desk.leaves - asked} time(s)`);
+    const asked = asksAbout(desk, `touch ${CHECKED}.txt`);
+    needs(asked === 1, `the person was asked ${asked} time(s)`);
     needs(await Bun.file(`${folder}/${CHECKED}.txt`).exists(), `it was not run: ${said}`);
     return said;
   });

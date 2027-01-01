@@ -1,26 +1,25 @@
 import { expect, test } from "bun:test";
-import { recordField, stringField } from "../../acp/acp-json.policy.ts";
+import { recordField } from "../../acp/acp-json.policy.ts";
 import type { JsonRecord } from "../../acp/acp-json.types.ts";
 import { fixture } from "../../adapters/host-files/_native-fixture.ts";
-import type { Dispatch } from "../../stream/operation.types.ts";
 import { wireNames } from "../../stream/operation-keys.policy.ts";
-import { user } from "../../translators/_desktop-cases.ts";
-import { encodeDesktop } from "../../translators/desktop-wire.policy.ts";
-import { agentAsks, agentPage, asksCommand, asksTool } from "./_agy-question-screens.policy.ts";
 import {
-  bar,
-  liveEditor,
-  type OwnershipScene,
-  panel,
-  paste,
-  row,
-  scene,
-} from "./_ownership-scene.adapter.ts";
+  answer,
+  answering,
+  asksFor,
+  cards,
+  command,
+  doneAt,
+  line,
+  newest,
+  runs,
+} from "./_agy-question-scene.adapter.ts";
+import { asksCommand, asksTool } from "./_agy-question-screens.policy.ts";
+import { bar, type OwnershipScene, panel, paste, row } from "./_ownership-scene.adapter.ts";
 import { receiveHook } from "./agy-terminal-hook.adapter.ts";
 
-const { join, mkdirSync, writeFileSync }: typeof fixture = fixture;
+const { writeFileSync }: typeof fixture = fixture;
 const ROOT = "owned";
-const CHILD = "child";
 const ENTER = "\r";
 const ESCAPE = "\x1b";
 const DOWN = ["\x1b[B", "\x1b[I"].join("");
@@ -28,23 +27,6 @@ const DOWN = ["\x1b[B", "\x1b[I"].join("");
 const TO_NO = 3;
 const WORDS_STEP = 3;
 const NOTICE = "  ⎿  Interrupted · What should Antigravity CLI do instead?";
-const command = (shell: string): JsonRecord => ({ [wireNames.commandLine]: shell });
-const line = (fields: JsonRecord): string => `${JSON.stringify(fields)}\n`;
-/** The model asks for calls, at `step`. */
-const asksFor = (step: number, calls: readonly { name: string; args: JsonRecord }[]): string =>
-  line({
-    type: "PLANNER_RESPONSE",
-    source: "MODEL",
-    status: "DONE",
-    content: "",
-    [wireNames.stepIndex]: step,
-    [wireNames.toolCalls]: [...calls],
-  });
-const runs = (...lines: string[]): { name: "run_command"; args: JsonRecord }[] =>
-  lines.map((one) => ({ name: "run_command", args: command(one) }));
-const doneAt = (step: number): string =>
-  line({ type: "GENERIC", source: "MODEL", status: "DONE", content: "ok", [wireNames.stepIndex]: step });
-
 /** AGY's hook before a call, and what it is answered. */
 function before(s: OwnershipScene, at: { step: number; id: string; args: JsonRecord }): JsonRecord[] {
   const answers: JsonRecord[] = [];
@@ -62,32 +44,9 @@ function before(s: OwnershipScene, at: { step: number; id: string; args: JsonRec
   });
   return answers;
 }
-/** AGY answers a message of Desktop's, whose calls it has just written down. */
-function answering(calls: readonly { name: string; args: JsonRecord }[]): {
-  s: OwnershipScene;
-  file: string;
-  id: string;
-  record: string;
-} {
-  const s = scene();
-  const { file, live } = liveEditor(s);
-  live([]);
-  const message = user(crypto.randomUUID(), "work");
-  s.bound.read(encodeDesktop(message));
-  const record = row("work", 0) + asksFor(1, calls);
-  writeFileSync(file, record);
-  live([]);
-  s.writes.length = 0;
-  return { s, file, id: message.id, record };
-}
-const cards = (s: OwnershipScene): JsonRecord[] =>
-  s.frames.filter((frame) => recordField(frame, "request")?.subtype === "can_use_tool");
-const newest = (s: OwnershipScene): string => stringField(cards(s).at(-1), "request_id") ?? "";
 const withdrawn = (s: OwnershipScene): unknown[] =>
   s.frames.filter((frame) => frame.type === "control_cancel_request").map((frame) => frame.request_id);
 const results = (s: OwnershipScene): JsonRecord[] => s.frames.filter((frame) => frame.type === "result");
-const answer = (s: OwnershipScene, response: JsonRecord): Dispatch | Promise<Dispatch> =>
-  s.reply(newest(s), response);
 const stopped = (s: OwnershipScene): void =>
   s.show(["owner", NOTICE, bar, ">", bar, "? for shortcuts   Gemini Helium · low"].join("\n"));
 
@@ -190,6 +149,26 @@ test.each([
   }
 });
 
+test.each([
+  ["a plain no", {}, [ESCAPE]],
+  ["a yes", { behavior: "allow" }, [ENTER]],
+])(
+  "after %s, AGY's question drawn once more with its call already recorded as over is not asked again",
+  async (_, said, keys) => {
+    const { s, file, record } = answering(runs("touch a"));
+    try {
+      s.show(asksCommand("touch a"));
+      await answer(s, { behavior: "deny", ...said });
+      writeFileSync(file, record + doneAt(WORDS_STEP - 1));
+      s.show(asksCommand("touch a"));
+      expect([cards(s).length, withdrawn(s)]).toEqual([1, []]);
+      expect(s.writes).toEqual(keys);
+    } finally {
+      await s.close();
+    }
+  },
+);
+
 test("two calls with the same words are asked about one after the other, each under its own name", async () => {
   const { s, file, record } = answering(runs("touch a", "touch a"));
   try {
@@ -221,60 +200,6 @@ test("a Stop over AGY's question takes the card back, types AGY's key, and is an
       { response: { [wireNames.requestId]: "stop", response: { interrupted: true } } },
     ]);
     expect(results(s)).toMatchObject([{ [wireNames.userMessageUuid]: id }]);
-  } finally {
-    await s.close();
-  }
-});
-
-/** An agent of this chat's that wants to run one command. */
-function withAgent(line_: string): OwnershipScene {
-  const { s } = answering([]);
-  const folder = join(s.dir, "brain", CHILD, ".system_generated", "logs");
-  mkdirSync(folder, { recursive: true });
-  writeFileSync(join(folder, "transcript_full.jsonl"), asksFor(0, runs(line_)));
-  s.wall.routes.tasks.children.set(CHILD, { root: ROOT, task: CHILD, call: "spawn", category: "agent" });
-  return s;
-}
-test("an agent's question is asked in its name, holds nothing back, and a yes is AGY's key for it", async () => {
-  const s = withAgent("touch c");
-  try {
-    s.show(agentAsks("Runner", "touch c"));
-    expect(cards(s)).toMatchObject([
-      {
-        request: {
-          [wireNames.agentId]: CHILD,
-          input: command("touch c"),
-          [wireNames.toolName]: "run_command",
-        },
-      },
-    ]);
-    // Nobody has answered it, and the chat's editor is free: a message goes through.
-    expect(s.bound.read(encodeDesktop(user(crypto.randomUUID(), "hello")))).toBe("transferring");
-    expect(s.writes).toEqual([`${paste("hello")}${ENTER}`]);
-    s.show(agentAsks("Runner", "touch c"));
-    expect(await answer(s, { behavior: "allow" })).toBe("answered");
-    expect(s.writes.at(-1)).toBe("\x0b");
-    expect(cards(s)).toHaveLength(1);
-  } finally {
-    await s.close();
-  }
-});
-
-test.each([
-  ["the same question, is refused there", "touch c", "2\x1b"],
-  ["another question, is only closed", "touch d", "\x1b"],
-])("an agent's question refused opens that agent's page, which, when it shows %s", async (_, shown, keys) => {
-  const s = withAgent("touch c");
-  try {
-    s.show(agentAsks("Runner", "touch c"));
-    expect(await answer(s, { behavior: "deny", message: "no" })).toBe("answered");
-    s.show(agentAsks("Runner", "touch c"));
-    expect(s.writes).toEqual(["\x1bj"]);
-    s.show(agentPage("Runner", shown));
-    s.show(agentPage("Runner", shown));
-    s.show(panel);
-    expect(s.writes).toEqual(["\x1bj", keys]);
-    expect(cards(s)).toHaveLength(1);
   } finally {
     await s.close();
   }

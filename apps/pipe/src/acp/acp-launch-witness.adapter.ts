@@ -201,10 +201,10 @@ async function callReplyOf(input: JsonRecord, dir: string): Promise<JsonRecord> 
     if (decided.decision === "deny") {
       return decided;
     }
-    if (decided.decision === "auto_approve") {
-      // An affirmative, call-scoped answer from the direct Desktop port.
+    if (decided.decision === "auto_approve" || decided.decision === "force_ask") {
+      // Desktop's own check of this call says yes to it, or that the person is to be asked. AGY does either.
       // Keep command witnessing and all pre-existing launch denials intact.
-      return { ...announcedReplyOf(verdict, dir), decision: "auto_approve" };
+      return { ...announcedReplyOf(verdict, dir), decision: decided.decision };
     }
     if (decided.decision !== "allow") {
       throw new Error("the session neither allowed nor denied the call");

@@ -12,6 +12,7 @@ import type { AgyHookRun } from "./agy-pipe.types.ts";
 import type { Row } from "./agy-task-address.types.ts";
 import { terminalHook } from "./agy-terminal-end.policy.ts";
 
+type Outcome = "completed" | "failed" | "stopped";
 /** Only live launch, hook and reply addresses. No replay or reconstruction from an earlier process. */
 class DirectTasks {
   readonly observe: Observe;
@@ -20,6 +21,8 @@ class DirectTasks {
   readonly shell = new Map<string, Row>();
   /** Requests to stop an agent, by that agent. AGY ends one only as the answer to its own next hook. */
   readonly stops = new Map<string, readonly string[]>();
+  /** The step at which AGY records that a call of an agent was refused, by that agent, until it has. */
+  readonly refusals = new Map<string, number>();
   constructor(observe: Observe) {
     this.observe = observe;
   }
@@ -127,6 +130,8 @@ class DirectTasks {
     if (row?.root !== run.root) {
       return undefined;
     }
+    // An agent that goes on was not ended by a no.
+    this.refusals.delete(run.conversation);
     if (terminalHook(run)) {
       this.finishChild(run, row);
       return undefined;
@@ -144,13 +149,23 @@ class DirectTasks {
     return { terminationBehavior: "terminate" };
   }
   private finishChild(run: AgyHookRun, row: Row): void {
-    const task = run.conversation;
-    let outcome: "completed" | "failed" | "stopped" = "completed";
+    let outcome: Outcome = "completed";
     if (run.termination === "failed") {
       outcome = "failed";
     } else if (run.termination === "cancelled" || run.termination === "custom_hook") {
       outcome = "stopped";
     }
+    this.endChild(run.conversation, row, outcome);
+  }
+  /** AGY recorded the no to a call of this agent's, which ends the agent with no hook. */
+  refusedChild(task: string): void {
+    this.refusals.delete(task);
+    const row = this.children.get(task);
+    if (row !== undefined) {
+      this.endChild(task, row, "stopped");
+    }
+  }
+  private endChild(task: string, row: Row, outcome: Outcome): void {
     this.children.delete(task);
     for (const id of this.stops.get(task) ?? []) {
       this.observe({ kind: "ack", id, facts: { stopped: outcome === "stopped" } });
@@ -195,6 +210,7 @@ class DirectTasks {
       this.observe({ kind: "unavailable", id, reason: "uncertain" });
     }
     this.stops.clear();
+    this.refusals.clear();
     this.children.clear();
     this.shell.clear();
     this.launches.clear();

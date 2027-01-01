@@ -171,7 +171,7 @@ class TerminalDelivery {
     return "local";
   }
   // One native input may name more than one Desktop UUID.
-  pickup(text: string, step: number): string[] {
+  pickup(text: string, step: number): readonly string[] {
     return receipt(this, text, step);
   }
 }

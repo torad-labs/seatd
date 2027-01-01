@@ -1,6 +1,7 @@
 import { editor } from "./agy-editor.policy.ts";
 import { modeShown } from "./agy-modes.policy.ts";
 import { idle } from "./agy-picker.policy.ts";
+import { endRefused } from "./agy-terminal-cards.adapter.ts";
 import { answerLocal } from "./agy-terminal-local.adapter.ts";
 import type { TerminalOwner } from "./agy-terminal-owner.types.ts";
 import { paintTerminal } from "./agy-terminal-paint.adapter.ts";
@@ -57,6 +58,7 @@ function projectFrame(connection: TerminalOwner, frame: string, isDrawn: boolean
     // Before AGY names its conversation there is no transcript to read, and a Stop can still be answered.
     stopNotice(connection, frame, readTranscript(connection) ?? []);
     relayQuestion(connection, frame);
+    endRefused(connection);
     if ((connection.keyboard.busy() || connection.keyboard.has()) && !editor(frame, connection.keyboard.ui)) {
       connection.log(`unrecognized editor layout ${layout(frame, connection.keyboard.ui)}`);
     }

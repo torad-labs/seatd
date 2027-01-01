@@ -181,13 +181,13 @@ class StandIn {
     const stepIdx = this.rows.length;
     const toolCall = { id: crypto.randomUUID(), name, args };
     const { decision } = await this.hooks("PreToolUse", { toolCall, stepIdx });
-    if (decision !== "allow") {
+    if (decision !== "allow" && decision !== "force_ask") {
       return `not asked: ${command}`;
     }
     if (isNamed(arrayField(this.rules, "deny"), command)) {
       return `ruled out: ${command}`;
     }
-    if (isNamed(arrayField(this.rules, "allow"), command)) {
+    if (decision === "allow" && isNamed(arrayField(this.rules, "allow"), command)) {
       return `ran: ${command}`;
     }
     const answer = Promise.withResolvers<string>();

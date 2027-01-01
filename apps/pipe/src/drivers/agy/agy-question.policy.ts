@@ -72,7 +72,8 @@ function boxOf(rows: readonly string[], ui: TerminalProfile): Question | undefin
     details,
     refusal: 0,
     agent: title.agent,
-    address: squeeze([box[0], details].join("\n")),
+    // Not the tool's name: AGY draws the same box first with one name for it and then with another.
+    address: squeeze([title.agent, details].join("\n")),
   };
 }
 function questionOf(frame: string, ui = defaultTerminal): Question | undefined {
@@ -80,16 +81,33 @@ function questionOf(frame: string, ui = defaultTerminal): Question | undefined {
   return listOf(rows, ui) ?? boxOf(rows, ui);
 }
 
-/** Whether the page AGY opens for an agent shows this same question of it. */
-function isOnPage(frame: string, { agent, title, details }: Question, ui = defaultTerminal): boolean {
-  const page = squeeze(frame);
-  const at = page.lastIndexOf(squeeze(ui.labels.approval));
-  return (
-    at >= 0 &&
-    agent !== undefined &&
-    page.slice(0, at).includes(squeeze(agent)) &&
-    page.slice(at).includes(squeeze(`${title}${details}`))
+/** What the page AGY opens for an agent asks: nothing that takes a key now, this question of that agent, or another. */
+function pageOf(
+  frame: string,
+  { agent, details }: Question,
+  ui = defaultTerminal,
+): "nothing" | "this" | "another" | undefined {
+  const rows = rowsOf(frame);
+  const top = rows.findIndex((row) => ui.patterns.page.test(row));
+  if (top < 0) {
+    return undefined;
+  }
+  const at = rows.findLastIndex((row) => row.includes(ui.labels.approval));
+  const asked = rows.slice(at);
+  const isAsked = asked.some((row) =>
+    ui.patterns.refusal.test(ui.patterns.option.exec(`  ${row.trim()}`)?.groups?.text ?? ""),
   );
+  if (at < 0 || !isAsked) {
+    return "nothing";
+  }
+  const isThis =
+    agent !== undefined &&
+    squeeze(rows[top] ?? "").includes(squeeze(agent)) &&
+    squeeze(asked.join("\n")).includes(squeeze(details));
+  if (isThis) {
+    return "this";
+  }
+  return "another";
 }
 
 /** How many of these texts the question shows. AGY hides all but the first rows of a long one. */
@@ -105,4 +123,4 @@ function shownIn({ details }: Question, texts: readonly string[], ui = defaultTe
   return texts.filter((text) => text.trim() !== "" && shown.includes(squeeze(text).slice(0, length))).length;
 }
 
-export { isOnPage, type Question, questionOf, shownIn };
+export { pageOf, type Question, questionOf, shownIn };

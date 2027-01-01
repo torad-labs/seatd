@@ -4,35 +4,40 @@ import type { TerminalKeyboard } from "./agy-terminal-keyboard.types.ts";
 
 // AGY can log multiple pastes in one USER_INPUT. Match complete spans
 // at the original paste lengths, including embedded LFs and duplicates.
-function span(io: TerminalKeyboard, text: string, keys: string[], start: number): string[] | undefined {
+function opening(
+  io: TerminalKeyboard,
+  text: string,
+  keys: readonly string[],
+): { readonly ids: readonly string[]; readonly isWhole: boolean } {
+  const ids: string[] = [];
   let offset = 0;
-  for (let index = start; index < keys.length; index += 1) {
-    const ref = required(io.inputIds.get(required(keys[index])));
+  for (const key of keys) {
+    const ref = required(io.inputIds.get(key));
     const end = offset + ref.length;
     if ((end !== text.length && text[end] !== "\n") || digest(text.slice(offset, end)) !== ref.fingerprint) {
-      return;
+      break;
     }
+    ids.push(key);
     if (end === text.length) {
-      return keys.slice(start, index + 1);
+      return { ids, isWhole: true };
     }
     offset = end + 1;
   }
-  return undefined;
+  return { ids, isWhole: false };
 }
 
-/** AGY reads the messages it holds in the order they were typed, so an input of its is the first of them that it fits. */
-function addresses(io: TerminalKeyboard, text: string): string[] {
+/**
+ * AGY reads the messages it holds in the order they were typed, so an input of its is the first of them that it fits.
+ * When a person says no to a call in so many words, AGY adds those words behind the messages it holds, all in one
+ * input: what that begins with are the messages.
+ */
+function addresses(io: TerminalKeyboard, text: string): readonly string[] {
   const keys = Array.from(io.inputIds.keys());
-  for (const index of keys.keys()) {
-    const found = span(io, text, keys, index);
-    if (found !== undefined) {
-      return found;
-    }
-  }
-  return [];
+  const found = keys.map((_, index) => opening(io, text, keys.slice(index)));
+  return (found.find(({ isWhole }) => isWhole) ?? found.find(({ ids }) => ids.length > 0))?.ids ?? [];
 }
 /** One native input may name more than one Desktop UUID. */
-function receipt(io: TerminalKeyboard, text: string, step: number): string[] {
+function receipt(io: TerminalKeyboard, text: string, step: number): readonly string[] {
   const group = addresses(io, text);
   if (group.length === 0) {
     return group;
@@ -67,11 +72,11 @@ function taken(io: TerminalKeyboard, group: readonly string[], step: number): vo
 function recalledTexts(io: TerminalKeyboard, text: string): Map<string, string> {
   const keys = Array.from(io.inputIds.keys());
   const texts = new Map<string, string>();
-  const ids = keys
-    .map((_, index) => span(io, text, keys, index))
-    .find((found) => found !== undefined && found.at(-1) === keys.at(-1));
+  const newest = keys
+    .map((_, index) => opening(io, text, keys.slice(index)))
+    .find(({ ids, isWhole }) => isWhole && ids.at(-1) === keys.at(-1));
   let offset = 0;
-  for (const id of ids ?? []) {
+  for (const id of newest?.ids ?? []) {
     const { length } = required(io.inputIds.get(id));
     texts.set(id, text.slice(offset, offset + length));
     offset += length + 1;

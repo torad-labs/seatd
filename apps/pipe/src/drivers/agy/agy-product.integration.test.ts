@@ -103,6 +103,21 @@ test("what the launch allows and refuses are AGY's own rules, and one AGY has no
   await chat.close();
 });
 
+test("Desktop's own check of a call can have the person asked about one the launch allows", async () => {
+  const chat = await openChat((root) => [...desktopArgs(root), "--allowedTools=Bash(git log:*)"]);
+  await chat.open({
+    hooks: wireObject([["PreToolUse", [{ matcher: "run_command|Bash", hookCallbackIds: ["check"] }]]]),
+  });
+  const reply = chat.reply("run git log");
+  const verdict = { hookEventName: "PreToolUse", permissionDecision: "ask" };
+  await chat.asked("hook_callback", 0, { hookSpecificOutput: verdict });
+  expect(await chat.asked("can_use_tool", 0, { behavior: "allow" })).toMatchObject({
+    input: { [wireNames.commandLine]: "git log" },
+  });
+  expect(await reply).toBe("ran: git log");
+  await chat.close();
+});
+
 test("an AGY that a workflow starts by name is spoken to on the same terminal", async () => {
   const chat = await openChat((root) => {
     const run = `${root}/run`;

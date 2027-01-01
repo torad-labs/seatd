@@ -14,8 +14,8 @@ import type { Dispatch } from "../../stream/operation.types.ts";
 import { cancelledBy, permissionEdits } from "./agy-direct-approval.policy.ts";
 import type { Answer } from "./agy-direct-hook.types.ts";
 import { digest, editorRows } from "./agy-editor.policy.ts";
-import { isOnPage, type Question, questionOf, shownIn } from "./agy-question.policy.ts";
-import type { AskedQuestion, TerminalOwner } from "./agy-terminal-owner.types.ts";
+import { pageOf, type Question, questionOf, shownIn } from "./agy-question.policy.ts";
+import type { AskedQuestion, CallAddress, TerminalOwner } from "./agy-terminal-owner.types.ts";
 import { safePaste } from "./agy-terminal-text.policy.ts";
 import { desktopCall } from "./agy-tool-names.policy.ts";
 
@@ -28,9 +28,7 @@ import { desktopCall } from "./agy-tool-names.policy.ts";
 const MCP_PREFIX = /^mcp_/u;
 
 /** A call AGY has made and not finished, as its own record of the conversation has it. */
-interface OpenCall {
-  readonly conversation: string;
-  readonly step: number;
+interface OpenCall extends CallAddress {
   readonly name: string;
   readonly input: JsonRecord;
 }
@@ -118,8 +116,8 @@ function ask(connection: TerminalOwner, question: Question, call: OpenCall | und
   connection.question = {
     id,
     call: use,
-    address: question.address,
-    step: call?.step,
+    shown: question,
+    at: call && { conversation: call.conversation, step: call.step },
     inputHash: digest(canonicalJsonOf(input)),
     state: "asked",
   };
@@ -130,30 +128,56 @@ function ask(connection: TerminalOwner, question: Question, call: OpenCall | und
   connection.observe({ kind: "ask", id, call: use, name, input, ...child });
 }
 
-/** AGY opened the page of the agent that asks, which alone has a no. A page of another question is only closed. */
+/**
+ * Whether this is the question asked before, drawn again. AGY may draw one in parts, and may draw it once more when it
+ * has its answer and has recorded the call as over. Two calls with the same words are two questions.
+ */
+function isSameQuestion({ shown, at }: AskedQuestion, question: Question, call?: CallAddress): boolean {
+  if (at === undefined || call === undefined) {
+    return shown.address === question.address;
+  }
+  return at.step === call.step && at.conversation === call.conversation;
+}
+/**
+ * The page of the agent that asks, which alone has a no. One key for each screen AGY draws: its no to the question, or
+ * its Esc to another one, and its Esc once more when the page asks nothing. AGY draws the page before the question on
+ * it, so that one is waited on while the call is open in that agent's record.
+ */
 function refuseOnPage(connection: TerminalOwner, frame: string, asked: AskedQuestion): boolean {
   const { ui } = connection.keyboard;
-  const { refused } = asked;
-  if (refused === undefined) {
-    return false;
+  const { shown, at, state } = asked;
+  const page = pageOf(frame, shown, ui);
+  if (page === undefined) {
+    const now = questionOf(frame, ui);
+    return state === "opened" && (now === undefined || isSameQuestion(asked, now, callOf(connection, now)));
   }
-  if (!frame.split("\n").some((row) => ui.patterns.page.test(row))) {
-    // Until AGY draws the page the box stands there as it did.
-    return questionOf(frame, ui)?.address === asked.address;
+  if (page === "nothing") {
+    const open = at && openCalls(connection, at.conversation).find(({ step }) => step === at.step);
+    if (state === "refused" || open === undefined) {
+      connection.question = undefined;
+      connection.put(ui.keys.cancel);
+    }
+    return true;
   }
-  let keys = ui.keys.cancel;
-  if (isOnPage(frame, refused, ui)) {
-    keys = `${ui.keys.refuse}${ui.keys.cancel}`;
+  if (state === "opened") {
+    connection.question = { ...asked, state: "refused" };
+    if (page === "another") {
+      connection.put(ui.keys.cancel);
+      return true;
+    }
+    if (at !== undefined) {
+      connection.routes.tasks.refusals.set(at.conversation, at.step);
+    }
+    connection.put(ui.keys.refuse);
   }
-  connection.question = undefined;
-  connection.put(keys);
   return true;
 }
 /** What AGY asks on the screen it has just drawn. */
 function relayQuestion(connection: TerminalOwner, frame: string): void {
   const { ui } = connection.keyboard;
   const open = connection.question;
-  if (open && refuseOnPage(connection, frame, open)) {
+  const isOnItsPage = open?.state === "opened" || open?.state === "refused";
+  if (isOnItsPage && refuseOnPage(connection, frame, open)) {
     return;
   }
   const question = questionOf(frame, ui);
@@ -172,12 +196,12 @@ function relayQuestion(connection: TerminalOwner, frame: string): void {
     }
     return;
   }
-  const isSame = open?.address === question.address;
-  if (isSame && open?.state === "asked") {
+  if (open?.state === "asked" && open.shown.address === question.address) {
     return;
   }
   const call = callOf(connection, question);
-  if (isSame && open?.step === call?.step) {
+  if (open && isSameQuestion(open, question, call)) {
+    connection.question = { ...open, shown: question };
     return;
   }
   withdrawQuestion(connection);
@@ -200,7 +224,7 @@ function refuse(
 ): void {
   const { keys } = connection.keyboard.ui;
   if (question.agent !== undefined) {
-    connection.question = { ...asked, state: "answered", refused: question };
+    connection.question = { ...asked, state: "opened" };
     connection.put(keys.manage);
     return;
   }
@@ -225,7 +249,7 @@ function answerQuestion(
   }
   const question = questionOf(frame, ui);
   const isOther = command.kind === "decision" && command.call !== undefined && command.call !== asked.call;
-  if (isOther || question?.address !== asked.address) {
+  if (isOther || question?.address !== asked.shown.address) {
     return "expired";
   }
   if (command.kind === "cancel") {

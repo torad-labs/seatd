@@ -22,12 +22,17 @@ type FsWatcher = ReturnType<typeof watchOwner>;
 interface AskedQuestion {
   readonly id: string;
   readonly call: string;
-  readonly address: string;
-  readonly step: number | undefined;
+  readonly shown: Question;
+  readonly at: CallAddress | undefined;
   readonly inputHash: string;
-  readonly state: "asked" | "answered" | "declined";
-  /** An agent's question, refused, until AGY draws the page that has the no. */
-  readonly refused?: Question;
+  /** The no to an agent's question is typed on that agent's page: `opened` until AGY draws the question there, and
+   * `refused` until the page asks nothing and can be closed. */
+  readonly state: "asked" | "answered" | "opened" | "refused" | "declined";
+}
+/** Where AGY records a call: the conversation that makes it, and its step there. */
+interface CallAddress {
+  readonly conversation: string;
+  readonly step: number;
 }
 /** The step being passed on as AGY writes it, for the message it answers. */
 interface Live {
@@ -74,4 +79,4 @@ interface TerminalOwner {
   sendEof(): void;
 }
 
-export type { AskedQuestion, FsWatcher, Live, TerminalOwner };
+export type { AskedQuestion, CallAddress, FsWatcher, Live, TerminalOwner };

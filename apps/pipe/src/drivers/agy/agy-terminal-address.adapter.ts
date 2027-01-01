@@ -83,7 +83,7 @@ function ownNews(connection: TerminalOwner, rows: readonly JsonRecord[], row: Js
   connection.outputIds.set(step, parent.id);
 }
 /** The messages one input of AGY's is. While it plans, AGY records an input behind the command that says so. */
-function messagesOf(connection: TerminalOwner, row: JsonRecord, step: number): string[] {
+function messagesOf(connection: TerminalOwner, row: JsonRecord, step: number): readonly string[] {
   const { keyboard } = connection;
   const { planned } = keyboard.ui.labels;
   const payload = explicitInput(row);
@@ -112,8 +112,10 @@ function inputAddress(connection: TerminalOwner, rows: readonly JsonRecord[], ro
     endBefore(connection, parent.id, prior, parent.step);
   }
   const last = messagesOf(connection, row, step).at(-1);
-  if (parent !== undefined && isSteer) {
-    // What comes between two steps of an answer is taken up in that answer, which stays the one it was given to.
+  const isOwned = parent !== undefined && (parent.id !== UNASKED || last === undefined);
+  if (isOwned && isSteer) {
+    // What comes between two steps of an answer is taken up in that answer, which stays the one it was given to. One
+    // that nobody asked for becomes the answer to what it takes up.
     connection.outputIds.set(step, parent.id);
   } else if (last === undefined) {
     beginUnasked(connection, step);

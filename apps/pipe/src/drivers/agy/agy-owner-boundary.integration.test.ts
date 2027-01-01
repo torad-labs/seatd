@@ -5,7 +5,15 @@ import { wireNames } from "../../stream/operation-keys.policy.ts";
 import { user } from "../../translators/_desktop-cases.ts";
 import { a, b } from "../../translators/_desktop-samples.ts";
 import { encodeDesktop } from "../../translators/desktop-wire.policy.ts";
-import { type OwnershipScene, panel, paste, scene } from "./_ownership-scene.adapter.ts";
+import {
+  liveEditor,
+  type OwnershipScene,
+  panel,
+  paste,
+  queue,
+  row,
+  scene,
+} from "./_ownership-scene.adapter.ts";
 import { driver } from "./_terminal-input.adapter.ts";
 import { receiveHook } from "./agy-terminal-hook.adapter.ts";
 
@@ -204,6 +212,32 @@ test("a Desktop message that was typed first is the one AGY's text names, also w
   show([]);
   expect(io.writable(next("D"))).toBeUndefined();
 });
+test("equal messages are read in the order they were typed, and an input of nobody's takes none of them", async () => {
+  const s = scene();
+  const started = (): unknown[] => s.frames.filter((f) => f.state === "started").map((f) => f.command_uuid);
+  try {
+    const { file, live } = liveEditor(s);
+    const inputs = Array.from("ABC", () => user(crypto.randomUUID(), "A", "next"));
+    const [first, second, third] = inputs.map((one) => one.id);
+    queue(s, live, inputs);
+    let rows = row("different", 0);
+    for (const [index, expected] of [[], [first], [first, second], [first, second, third]].entries()) {
+      if (index > 0) {
+        rows += row("A", index);
+      }
+      writeFileSync(file, rows);
+      live([]);
+      live([]);
+      expect(started()).toEqual(expected);
+    }
+    writeFileSync(file, rows + row("A", LAST));
+    live([]);
+    expect(started()).toHaveLength(inputs.length);
+  } finally {
+    await s.close();
+  }
+});
+
 test("a failed child reports its own bound call once, leaving sibling and parent independent", async () => {
   const s = scene();
   try {

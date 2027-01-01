@@ -52,9 +52,9 @@ function asksTool(tool: string): string {
   ].join("\n");
 }
 /** An agent the chat started asks about a command, over the chat's free editor. */
-function agentAsks(agent: string, command: string): string {
+function agentAsks(agent: string, command: string, tool = "Bash"): string {
   return [
-    ` ┃ self: ${agent} needs approval for Bash`,
+    ` ┃ self: ${agent} needs approval for ${tool}`,
     ` ┃ ${"─".repeat(COLUMNS - EDGE)}`,
     " ┃",
     ` ┃ ${command}`,
@@ -68,13 +68,15 @@ function agentAsks(agent: string, command: string): string {
     `? for shortcuts     ${FOOTER} · 1 subagent · /agents · ⚑ 1 needs you · alt+[ a`,
   ].join("\n");
 }
-/** The page AGY opens for that agent, where the question has a no. */
-function agentPage(agent: string, command: string): string {
+/** The page AGY opens for that agent, where the question has a no. AGY draws it first with no question on it. */
+function agentPage(agent: string, command?: string): string {
   const inner = `  ${"─".repeat(COLUMNS - 2)}`;
+  const top = [`  main › self: ${agent}`, "  ● running · Gemini Helium (Low) · 5s · 3 steps", inner];
+  if (command === undefined) {
+    return [...top, "  ↑/↓ scroll · pgup/pgdown page · esc back"].join("\n");
+  }
   return [
-    `  main › self: ${agent}`,
-    "  ● running · Gemini Helium (Low) · 5s · 3 steps",
-    inner,
+    ...top,
     "  ⚠ Approval Required",
     "    > Bash",
     `      ${command}`,

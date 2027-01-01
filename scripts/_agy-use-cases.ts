@@ -5,6 +5,7 @@
 //   bun run check:agy-use-cases                    this tree
 //   bun run check:agy-use-cases --pipe <program>   a built seatd-pipe
 //       --model <id> --other <id>                  the model to talk to, and the one to switch to
+//       --only <flow>                              one of the four: tools, messages, session or asks
 //       --report <folder>                          where the report and the logs of what fails go
 //
 // It takes a few minutes and some of the quota, and needs `agy` signed in, so nothing runs it by itself.
@@ -61,6 +62,11 @@ if (agy === null) {
   console.error("agy is not on the PATH");
   process.exit(1);
 }
+const only = optionOf("--only");
+if (only !== undefined && !(only in FLOWS)) {
+  console.error(`there is no flow ${only}: ${Object.keys(FLOWS).join(", ")}`);
+  process.exit(1);
+}
 const began = Date.now();
 const reports = optionOf("--report") ?? `${TEMP_FOLDER}/seatd-agy-use-cases-${began}`;
 // The real path: AGY names its workspace by it, and /tmp is a link on macOS.
@@ -79,6 +85,9 @@ const run: Run = {
 console.log(`${run.command.join(" ")}\non ${run.model}, switching to ${run.other}\n`);
 await Promise.all(
   Object.entries(FLOWS).map(async ([flow, play]) => {
+    if (only !== undefined && only !== flow) {
+      return;
+    }
     try {
       await play(run);
     } catch (error: unknown) {

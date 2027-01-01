@@ -101,8 +101,8 @@ class Chat {
   }
 
   /** Opens the chat as Desktop does, its window attached, and answers what the pipe says of the chat. */
-  async open(): Promise<JsonRecord> {
-    const opened = await this.request({ subtype: "initialize" });
+  async open(fields: JsonRecord = {}): Promise<JsonRecord> {
+    const opened = await this.request({ subtype: "initialize", ...fields });
     await this.request(
       wireObject([
         ["subtype", "ui_attach"],

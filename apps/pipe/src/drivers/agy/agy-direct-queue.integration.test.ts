@@ -18,6 +18,11 @@ import { receiveHook } from "./agy-terminal-hook.adapter.ts";
 
 const { writeFileSync }: typeof fixture = fixture;
 const LAST_STEP = 3;
+/** AGY calls a tool at this step, and so goes on with its answer. */
+const works = (step: number): string => {
+  const calls = [{ name: "run_command", args: {} }];
+  return `${JSON.stringify({ ...JSON.parse(said("", step)), [wireNames.toolCalls]: calls })}\n`;
+};
 
 /** One answer in progress and two messages AGY holds queued behind it. */
 function held(s: OwnershipScene): ReturnType<typeof liveEditor> & { ids: [string, string, string] } {
@@ -222,49 +227,51 @@ test("a message asked back that AGY has is answered as kept at once, no key is t
   }
 });
 
-test("messages AGY takes up between two steps of an answer are started, and the answer stays the first message's", async () => {
-  for (const body of ["B", "B\nC"]) {
+test.each([
+  ["B", 1],
+  ["B\nC", 2],
+  // A no in so many words, which AGY adds behind what it holds.
+  ["B\nC\nno, not that", 2],
+  ["B\nCD", 1],
+])(
+  "%j, taken up between two steps of an answer, is started, and the answer stays the first message's",
+  async (body, taken) => {
     const s = scene();
     try {
       const { file, live, ids } = held(s);
-      const calls = [{ name: "run_command", args: {} }];
-      const planner = JSON.stringify({ ...JSON.parse(said("", 1)), [wireNames.toolCalls]: calls });
-      const rows = `${row("first", 0)}${planner}\n${row(body, 2)}`;
+      const rows = row("first", 0) + works(1) + row(body, 2);
       writeFileSync(file, rows);
       live([]);
-      expect(started(s)).toEqual(ids.slice(0, 1 + body.split("\n").length));
-      expect(results(s)).toEqual([]);
+      expect([started(s), results(s)]).toEqual([ids.slice(0, 1 + taken), []]);
       writeFileSync(file, rows + said("done", LAST_STEP));
       ended(s);
       ended(s);
       expect(results(s)).toMatchObject([{ [wireNames.userMessageUuid]: ids[0], result: "done" }]);
-      expect(results(s)).toHaveLength(1);
     } finally {
       await s.close();
     }
-  }
-});
+  },
+);
 
-test("equal messages are read in the order they were typed, and an input of nobody's takes none of them", async () => {
+test("a message AGY takes up in a turn nobody asked for is answered by that turn, once", async () => {
   const s = scene();
   try {
-    const { file, live } = liveEditor(s);
-    const inputs = Array.from("ABC", () => user(crypto.randomUUID(), "A", "next"));
-    const [first, second, third] = inputs.map((one) => one.id);
-    queue(s, live, inputs);
-    let rows = row("different", 0);
-    for (const [index, expected] of [[], [first], [first, second], [first, second, third]].entries()) {
-      if (index > 0) {
-        rows += row("A", index);
-      }
-      writeFileSync(file, rows);
-      live([]);
-      live([]);
-      expect(started(s)).toEqual(expected);
-    }
-    writeFileSync(file, rows + row("A", LAST_STEP + 1));
+    const { file, live, ids } = held(s);
+    const answered = row("first", 0) + said("one", 1);
+    writeFileSync(file, answered);
     live([]);
-    expect(started(s)).toHaveLength(inputs.length);
+    ended(s);
+    const news = row("the command ended", 2).replace("USER_INPUT", "SYSTEM_MESSAGE");
+    const rows = answered + news + works(LAST_STEP) + row("B\nC", LAST_STEP + 1);
+    writeFileSync(file, rows);
+    live([]);
+    expect(results(s)).toHaveLength(1);
+    writeFileSync(file, rows + said("two", LAST_STEP + 2));
+    ended(s);
+    expect(results(s)).toMatchObject([
+      { [wireNames.userMessageUuid]: ids[0], result: "one" },
+      { [wireNames.userMessageUuid]: ids[2], result: "two" },
+    ]);
   } finally {
     await s.close();
   }

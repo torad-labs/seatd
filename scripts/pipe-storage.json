@@ -19,11 +19,14 @@
   "AskedQuestion": {
     "id": "string",
     "call": "string",
-    "address": "string",
-    "step": "number|undefined",
+    "shown": "Question",
+    "at": "CallAddress|undefined",
     "inputHash": "string",
-    "state": "\"asked\"|\"answered\"|\"declined\"",
-    "refused": "Question"
+    "state": "\"asked\"|\"answered\"|\"opened\"|\"refused\"|\"declined\""
+  },
+  "CallAddress": {
+    "conversation": "string",
+    "step": "number"
   },
   "Channel": {
     "adapter": "OperationAdapter",
@@ -71,7 +74,8 @@
     "launches": "newMap<number,Row>()",
     "children": "newMap<string,Row>()",
     "shell": "newMap<string,Row>()",
-    "stops": "newMap<string,readonlystring[]>()"
+    "stops": "newMap<string,readonlystring[]>()",
+    "refusals": "newMap<string,number>()"
   },
   "DirectTools": {
     "calls": "newMap<string,Address>()",
