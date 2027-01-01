@@ -18,7 +18,7 @@ import { withFiles } from "./agy-terminal-files.adapter.ts";
 import { TerminalDelivery } from "./agy-terminal-input.service.ts";
 import type { Input } from "./agy-terminal-keyboard.types.ts";
 import type { AskedQuestion, FsWatcher, Live } from "./agy-terminal-owner.types.ts";
-import { withdrawQuestion } from "./agy-terminal-question.adapter.ts";
+import { isBeingDrawn, withdrawQuestion } from "./agy-terminal-question.adapter.ts";
 import { disconnectReplies } from "./agy-terminal-transcript.adapter.ts";
 import { redrawTerminal, rereadTerminal } from "./agy-terminal-view.adapter.ts";
 
@@ -90,6 +90,9 @@ class InteractiveAgy implements OperationAdapter {
       if (["open", "invalid", "decision", "cancel", "hostReply"].includes(command.kind)) {
         return;
       }
+      return this.keyboard.waitForChange();
+    }
+    if (isBeingDrawn(this, command)) {
       return this.keyboard.waitForChange();
     }
     // The model line and input share only the physical keyboard. A live turn

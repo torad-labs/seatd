@@ -422,7 +422,7 @@ Desktop and never widened.
 
 When AGY asks on its screen, Desktop is asked the same, once, with the call AGY's transcript
 names for it. What Desktop answers is typed as AGY's own keys, if that question is still on the
-screen: Enter for a yes; for a no with words, the row of AGY's no, its key to add words, the words
+screen (an answer that comes while AGY is drawing waits for the next screen): Enter for a yes; for a no with words, the row of AGY's no, its key to add words, the words
 and Enter, in one write; for a plain no or one that stops the turn, AGY's cancel key. A yes to
 changed input is no yes to the call AGY asks about, and is typed as a no. A question that leaves
 the screen is taken back from Desktop. A subagent's question stands in a box over the free

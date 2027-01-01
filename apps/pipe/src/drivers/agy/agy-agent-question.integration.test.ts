@@ -47,6 +47,29 @@ test("an agent's question is asked in its name, holds nothing back, and a yes is
   }
 });
 
+test("a no to an agent's question that comes while AGY draws is given once the question is drawn again", async () => {
+  const s = withAgent("touch c");
+  try {
+    s.show(agentAsks("Runner", "touch c"));
+    s.show("owner");
+    const no = answer(s, { behavior: "deny", message: "no" });
+    // The chat's editor is not the question's: a message waits for neither the answer nor its question.
+    const sent = s.bound.read(encodeDesktop(user(crypto.randomUUID(), "hello")));
+    s.show(panel.replace("owner", "drawing"));
+    expect(await sent).toBe("transferring");
+    expect(await no).toBe("expired");
+    expect(s.writes).toEqual([`${paste("hello")}${ENTER}`]);
+    s.show(agentAsks("Runner", "touch c"));
+    s.show("owner");
+    const again = answer(s, { behavior: "deny", message: "no" });
+    s.show(agentAsks("Runner", "touch c"));
+    expect(await again).toBe("answered");
+    expect(s.writes.slice(1)).toEqual(["\x1bj"]);
+  } finally {
+    await s.close();
+  }
+});
+
 test.each([
   ["the same question, is refused there, and closed once the question is off it", "touch c", ["2", "\x1b"]],
   ["another question, is only closed", "touch d", ["\x1b", "\x1b"]],

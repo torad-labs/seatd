@@ -27,6 +27,8 @@ const DOWN = ["\x1b[B", "\x1b[I"].join("");
 const TO_NO = 3;
 const WORDS_STEP = 3;
 const NOTICE = "  ⎿  Interrupted · What should Antigravity CLI do instead?";
+/** AGY's screen halfway through a drawing: neither its question nor its editor. */
+const HALF = ["owner", bar].join("\n");
 /** AGY's hook before a call, and what it is answered. */
 function before(s: OwnershipScene, at: { step: number; id: string; args: JsonRecord }): JsonRecord[] {
   const answers: JsonRecord[] = [];
@@ -200,6 +202,46 @@ test("a Stop over AGY's question takes the card back, types AGY's key, and is an
       { response: { [wireNames.requestId]: "stop", response: { interrupted: true } } },
     ]);
     expect(results(s)).toMatchObject([{ [wireNames.userMessageUuid]: id }]);
+  } finally {
+    await s.close();
+  }
+});
+
+test.each([
+  ["a yes", undefined, ENTER],
+  ["word that Desktop could not ask", "callback failed", ESCAPE],
+])(
+  "%s that comes while AGY draws is typed when its question is on the screen again",
+  async (_, error, key) => {
+    const { s } = answering(runs("touch a"));
+    try {
+      s.show(asksCommand("touch a"));
+      s.show(HALF);
+      const given = s.reply(newest(s), { behavior: "allow" }, error);
+      s.show(HALF);
+      expect(s.writes).toEqual([]);
+      s.show(asksCommand("touch a"));
+      expect(await given).toBe("answered");
+      expect(s.writes).toEqual([key]);
+    } finally {
+      await s.close();
+    }
+  },
+);
+
+test("an answer that comes while AGY draws types nothing when its question is gone from the next screen", async () => {
+  const { s } = answering(runs("touch a", "touch b"));
+  try {
+    s.show(asksCommand("touch a"));
+    s.show(HALF);
+    const late = answer(s, { behavior: "allow" });
+    s.show(asksCommand("touch b"));
+    expect(await late).toBe("expired");
+    s.show(HALF);
+    const later = answer(s, { behavior: "allow" });
+    s.show(panel);
+    expect(await later).toBe("expired");
+    expect(s.writes).toEqual([]);
   } finally {
     await s.close();
   }

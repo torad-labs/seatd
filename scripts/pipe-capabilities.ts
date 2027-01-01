@@ -94,6 +94,9 @@ const transportProperties = new Set([
 ]);
 const transportCalls = new Set([
   "includes",
+  // Whether the screen, halfway through a drawing, lacks the question an answer is typed at. It looks at the one open
+  // question's address, which goes when the question does, and holds back nothing but that answer.
+  "isBeingDrawn",
   "waitForChange",
   "spaced",
   "pickerEditor",

@@ -10,7 +10,7 @@ import type { JsonRecord } from "../../acp/acp-json.types.ts";
 import { stepStatusOf } from "../../acp/acp-wakeup.policy.ts";
 import { join } from "../../adapters/host-files/agy-folder.policy.ts";
 import { ownerRows } from "../../adapters/host-files/agy-interactive-profile.adapter.ts";
-import type { Dispatch } from "../../stream/operation.types.ts";
+import type { Command, Dispatch } from "../../stream/operation.types.ts";
 import { cancelledBy, permissionEdits } from "./agy-direct-approval.policy.ts";
 import type { Answer } from "./agy-direct-hook.types.ts";
 import { digest, editorRows } from "./agy-editor.policy.ts";
@@ -236,6 +236,16 @@ function refuse(
   const down = `${keys.down}${keys.between}`.repeat(question.refusal);
   connection.put(`${down}${keys.amend}\x1b[200~${reason}\x1b[201~${keys.submit}`);
 }
+/** An answer is typed at its question. Halfway through a drawing the screen may lack it, and the next one settles it:
+ * the question is there again, or AGY has taken it away and the answer is late. */
+function isBeingDrawn({ question, keyboard }: TerminalOwner, command: Command): boolean {
+  return (
+    (command.kind === "decision" || command.kind === "cancel") &&
+    question?.state === "asked" &&
+    question.id === command.id &&
+    questionOf(keyboard.frame(), keyboard.ui)?.address !== question.shown.address
+  );
+}
 function answerQuestion(
   connection: TerminalOwner,
   command: Answer,
@@ -281,4 +291,4 @@ function answerQuestion(
   return "answered";
 }
 
-export { answerQuestion, relayQuestion, withdrawQuestion };
+export { answerQuestion, isBeingDrawn, relayQuestion, withdrawQuestion };
