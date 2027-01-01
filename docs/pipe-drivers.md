@@ -463,8 +463,9 @@ for this one session through its session settings flag. Nothing is written to AG
 settings, and no question on AGY's screen is answered for the person.
 
 A mode is reached with AGY's mode key, pressed as often as its order of modes (`labels.cycle`)
-needs, in one write, so AGY never stands in a mode between. Desktop is told the mode AGY shows
-whenever that is not the one Desktop was last told.
+needs, one press at a time (`keySpacingMs`, default 60), since AGY can take two that come at once for
+one. No message is typed before the last press. Desktop is told the mode AGY shows whenever that is
+not the one Desktop was last told.
 
 The [terminal profile](../apps/pipe/src/drivers/agy/agy-terminal.json) defines the
 editor, AGY's footer, its questions, AGY's model command, its send-now, cancel and

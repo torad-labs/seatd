@@ -27,6 +27,8 @@ interface Run {
   readonly model: string;
   /** The model the switch goes to. */
   readonly other: string;
+  /** Words of the one case to try. Without them every case is tried. */
+  readonly wanted?: string;
   readonly outcomes: Outcome[];
 }
 
@@ -75,8 +77,19 @@ class Flow {
     this.run.outcomes.push({ flow: this.name, name, hasWorked: false, isLacking: true, detail, seconds: 0 });
   }
 
-  /** One use case: it works when `tried` returns, and what it throws says why it does not. */
+  /** One use case. It is left out when another one was asked for. */
   async step(name: string, tried: () => Promise<string>): Promise<void> {
+    const { wanted } = this.run;
+    if (wanted === undefined || name.includes(wanted)) {
+      await this.opening(name, tried);
+    }
+  }
+
+  /**
+   * The case every other one of its flow stands on, which is never left out. A case works when `tried` returns, and
+   * what it throws says why it does not.
+   */
+  async opening(name: string, tried: () => Promise<string>): Promise<void> {
     const began = Date.now();
     const desk = this.current;
     const from = desk?.frames.length ?? 0;

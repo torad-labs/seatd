@@ -20,7 +20,7 @@ interface Write {
   readonly isAlternate: boolean;
   release(): void;
   readonly done: Promise<void>;
-  // The physical writer's wait for submit spacing.
+  // The physical writer's wait for the spacing AGY needs between two Enters, or between two presses of one key.
   wake?: ReturnType<typeof setTimeout> | undefined;
 }
 interface TerminalKeyboard {

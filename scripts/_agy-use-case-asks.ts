@@ -22,8 +22,11 @@ function checkOf(request: JsonRecord): JsonRecord {
   }
   return { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "ask" } };
 }
-/** The person answers `answer` to what AGY asks. With none, the question stays open. */
-function person(desk: Desk, answer: JsonRecord | undefined): void {
+const isAbout = (request: JsonRecord | undefined, words: string): boolean =>
+  request?.subtype === "can_use_tool" && JSON.stringify(request.input).includes(words);
+
+/** The person answers `answer` to what AGY asks about `words`, and yes to the rest. With none, a question stays open. */
+function person(desk: Desk, answer: JsonRecord | undefined, words = ""): void {
   desk.onAsk = (request: JsonRecord): JsonRecord | undefined => {
     if (request.subtype === "hook_callback") {
       return checkOf(request);
@@ -31,23 +34,21 @@ function person(desk: Desk, answer: JsonRecord | undefined): void {
     if (request.subtype !== "can_use_tool") {
       return {};
     }
+    if (!isAbout(request, words)) {
+      return ALLOW;
+    }
     return answer;
   };
 }
-/** The next question of the person, once AGY asks it. */
-async function question(desk: Desk, from: number): Promise<JsonRecord> {
-  return await desk.find(
-    "a question",
-    from,
-    ASK_MS,
-    (frame) => recordField(frame, "request")?.subtype === "can_use_tool",
+/** The next question of the person about `words`, once AGY asks it. */
+async function question(desk: Desk, from: number, words = ""): Promise<JsonRecord> {
+  return await desk.find("a question", from, ASK_MS, (frame) =>
+    isAbout(recordField(frame, "request"), words),
   );
 }
 /** How often the person was asked about a call with these words in it. */
 function asksAbout(desk: Desk, words: string): number {
-  return desk.asked.filter(
-    (request) => request.subtype === "can_use_tool" && JSON.stringify(request.input).includes(words),
-  ).length;
+  return desk.asked.filter((request) => isAbout(request, words)).length;
 }
 const isStopped = (end: JsonRecord): boolean => end.terminal_reason === "aborted_streaming";
 
@@ -152,10 +153,10 @@ async function agents(flow: Flow): Promise<void> {
     },
   );
   await flow.step("a no to a subagent's question keeps its command from running", async () => {
-    person(desk, { behavior: "deny", message: "The person said no." });
+    person(desk, { behavior: "deny", message: "The person said no." }, "mkdir yew");
     const from = desk.frames.length;
     await desk.reply(spawns("yew"));
-    await question(desk, from);
+    await question(desk, from, "mkdir yew");
     await desk.find("the subagent's end", from, ASK_MS, (frame) => frame.subtype === "task_notification");
     needs(!(await Bun.$`ls ${folder}`.text()).includes("yew"), "the command was run all the same");
     const said = await desk.reply("Say only LAST.");
@@ -168,7 +169,7 @@ async function asksFlow(run: Run): Promise<void> {
   const flow = new Flow("asks", run);
   const desk = flow.start(["--allowedTools=Bash(touch:*)", "--disallowedTools=Bash(mv:*)"]);
   person(desk, ALLOW);
-  await flow.step("opens with a check of Desktop's own on every command", async () => {
+  await flow.opening("opens with a check of Desktop's own on every command", async () => {
     await desk.open({
       hooks: wireObject([["PreToolUse", [{ matcher: "run_command|Bash", hookCallbackIds: [CHECK] }]]]),
     });

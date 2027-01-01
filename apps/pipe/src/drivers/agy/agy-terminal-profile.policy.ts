@@ -3,7 +3,7 @@ import { acceptedProfiles } from "../../pipe/pipe-accepted-profiles.policy.ts";
 import defaults from "./agy-terminal.json" with { type: "json" };
 
 type Fields = typeof defaults;
-type TerminalProfile = Pick<Fields, "keys" | "labels" | "launch" | "submitSpacingMs"> & {
+type TerminalProfile = Pick<Fields, "keys" | "labels" | "launch" | "submitSpacingMs" | "keySpacingMs"> & {
   readonly patterns: { [K in keyof Fields["patterns"]]: RegExp };
 };
 const ESCAPE_SUFFIX = /^\[?[a-zA-Z]$/u;
@@ -43,6 +43,7 @@ function compile(configuration: Fields): TerminalProfile {
   const p = configuration.patterns;
   return {
     submitSpacingMs: configuration.submitSpacingMs,
+    keySpacingMs: configuration.keySpacingMs,
     labels: configuration.labels,
     keys: configuration.keys,
     launch: configuration.launch,
@@ -101,8 +102,8 @@ function patch(configuration: Fields, fields: unknown, warn: (message: string) =
     throw new Error("Invalid terminal profile");
   }
   for (const [section, values] of Object.entries(fields)) {
-    if (section === "submitSpacingMs") {
-      configuration.submitSpacingMs = spacing(values);
+    if (section === "submitSpacingMs" || section === "keySpacingMs") {
+      configuration[section] = spacing(values);
     } else if (section === "keys" || section === "labels" || section === "launch" || section === "patterns") {
       patchSection(configuration[section], values, section === "keys", warn);
     } else {

@@ -143,7 +143,7 @@ function recalls(said: string): void {
 async function sessionFlow(run: Run): Promise<void> {
   const flow = new Flow("session", run);
   const desk = flow.start();
-  await flow.step("opens", async () => {
+  await flow.opening("opens", async () => {
     await desk.open();
     return await desk.reply(`Remember the word ${WORD}. Say only OK.`);
   });

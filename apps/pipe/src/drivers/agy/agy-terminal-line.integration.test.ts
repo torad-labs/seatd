@@ -18,7 +18,6 @@ import {
 const MODE_KEY = "\x1b[9;2u";
 const PICTURE = /@(?<path>\S+\.png)/u;
 const shownIn = (mode: string): string => panel.replace("Gemini Helium", `${mode} · Gemini Helium`);
-const FOCUS = "\x1b[I";
 const choose = (s: OwnershipScene, mode: string): unknown =>
   s.control({ type: "control_request", name: "set_permission_mode", id: mode, payload: { mode } });
 const answers = (s: OwnershipScene): JsonRecord[] => s.frames.filter((f) => f.type === "control_response");
@@ -26,24 +25,42 @@ const answers = (s: OwnershipScene): JsonRecord[] => s.frames.filter((f) => f.ty
 const modes = (s: OwnershipScene): unknown[] =>
   s.frames.filter((f) => f.type === "system" && f.subtype === "status").map((f) => f.permissionMode);
 
-test("a mode is reached in one write that stops at none between, and what is typed next waits for AGY to draw", async () => {
+test("a mode is reached by AGY's key, pressed once at a time, and what is typed next waits for the last press", async () => {
   const s = scene();
   try {
+    Object.assign(s.adapter.keyboard, { ui: { ...s.adapter.keyboard.ui, keySpacingMs: 1 } });
     s.show(panel);
     expect(await choose(s, "plan")).toBe("local");
-    expect(s.writes).toEqual([[MODE_KEY, MODE_KEY, MODE_KEY].join(FOCUS)]);
+    expect(s.writes).toEqual([MODE_KEY]);
     expect(answers(s)).toMatchObject([{ response: { response: { mode: "plan" } } }]);
     const late = s.bound.read(encodeDesktop(user(crypto.randomUUID(), "hello")));
-    expect(s.writes).toHaveLength(1);
+    s.show(shownIn("accept-edits"));
+    expect(s.writes).toEqual([MODE_KEY]);
+    const presses = [MODE_KEY, MODE_KEY, MODE_KEY];
+    while (s.writes.length < presses.length) {
+      await Bun.sleep(1);
+    }
+    expect(s.writes).toEqual(presses);
     s.show(shownIn("plan"));
     expect(await late).toBe("transferring");
-    expect(s.writes.at(-1)).toBe(`${paste("hello")}\r`);
+    expect(s.writes).toEqual([...presses, `${paste("hello")}\r`]);
     s.show(shownIn("plan"));
     // Desktop asked for it, so there is nothing to tell.
     expect(modes(s)).toEqual([]);
   } finally {
     await s.close();
   }
+});
+
+test("an AGY that ends between two presses of its mode key gets no more of them", async () => {
+  const s = scene();
+  Object.assign(s.adapter.keyboard, { ui: { ...s.adapter.keyboard.ui, keySpacingMs: 1 } });
+  s.show(panel);
+  await choose(s, "plan");
+  s.adapter.keyboard.fail();
+  await s.close();
+  await Bun.sleep(2 + 2);
+  expect(s.writes).toEqual([MODE_KEY]);
 });
 
 test("a mode AGY is in already takes no key, one it does not have is refused, and the mode it shows is told once", async () => {
@@ -189,7 +206,7 @@ test("AGY's screen with an overlay over its editor takes no mode key", async () 
     expect(s.writes).toEqual([]);
     s.show(panel);
     expect(await asked).toBe("local");
-    expect(s.writes).toEqual([[MODE_KEY, MODE_KEY, MODE_KEY].join(FOCUS)]);
+    expect(s.writes).toEqual([MODE_KEY]);
   } finally {
     await s.close();
   }

@@ -246,7 +246,7 @@ async function toolsFlow(run: Run): Promise<void> {
   const desk = flow.start([`--allowedTools=mcp__${SERVER}__${FREE_TOOL}`]);
   const will = { isWilling: true };
   person(desk, () => will.isWilling);
-  await flow.step("opens with a tool server of Desktop's", async () => {
+  await flow.opening("opens with a tool server of Desktop's", async () => {
     await desk.open({ sdkMcpServers: [SERVER] });
     return "";
   });

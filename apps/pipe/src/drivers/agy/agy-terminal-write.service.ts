@@ -142,12 +142,25 @@ function pressKey(io: TerminalKeyboard, id: string, keys: string): void {
   };
   io.put(keys);
 }
+/** The same key several times. AGY can take two that come at once for one, so each is typed a moment after the last. */
+function pressTimes(io: TerminalKeyboard, id: string, key: string, times: number): void {
+  pressKey(io, id, key);
+  const w = io.write;
+  if (times > 1 && w !== undefined) {
+    w.wake = setTimeout(() => {
+      w.wake = undefined;
+      if (io.write === w) {
+        pressTimes(io, id, key, times - 1);
+      }
+    }, io.ui.keySpacingMs);
+  }
+}
 /** AGY drew its editor: the key was taken, and a blank editor after an Enter says the message was. */
 function advanceInput(io: TerminalKeyboard, v: View): void {
   const w = io.write;
-  if (w?.stage === "key" || (w?.stage === "enter" && !v.draft)) {
+  if ((w?.stage === "key" && w.wake === undefined) || (w?.stage === "enter" && !v.draft)) {
     io.release(w);
   }
 }
 
-export { advanceInput, enterDelay, pressKey, sendInput };
+export { advanceInput, enterDelay, pressKey, pressTimes, sendInput };

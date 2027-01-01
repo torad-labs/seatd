@@ -2,12 +2,12 @@ import { agyModes } from "../../acp/agy-mode-names.policy.ts";
 import type { Command } from "../../stream/operation.types.ts";
 import { nativeMode } from "./agy-modes.policy.ts";
 import type { TerminalKeyboard } from "./agy-terminal-keyboard.types.ts";
-import { pressKey } from "./agy-terminal-write.service.ts";
+import { pressTimes } from "./agy-terminal-write.service.ts";
 
 /**
- * AGY goes through its modes with one key. It is typed as often as the mode asked for is away from the one AGY shows,
- * all in one write, so that AGY runs in none of those between. AGY loses a press that follows another at once, and
- * takes it with a key of no effect before it. Which mode AGY is then in is what its screen says.
+ * AGY goes through its modes with one key, and has no way to name one. The key is typed as often as the mode asked for
+ * is away from the one AGY shows, and no message is typed before the last. Which mode AGY is then in is what its
+ * screen says.
  */
 function chooseMode(
   io: TerminalKeyboard,
@@ -27,7 +27,7 @@ function chooseMode(
   }
   const presses = (asked - shown + cycle.length) % cycle.length;
   if (presses > 0) {
-    pressKey(io, id, Array.from({ length: presses }, () => keys.mode).join(keys.between));
+    pressTimes(io, id, keys.mode, presses);
   }
   io.observe({ kind: "ack", id, facts: { mode, source: "native_key" } });
   return "local";

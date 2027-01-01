@@ -1,5 +1,6 @@
 {
   "submitSpacingMs": 301,
+  "keySpacingMs": 60,
   "harness": "antigravity",
   "profileNames": ["claude"],
   "launch": {
