@@ -111,11 +111,12 @@ async function asking(
   host.send(`${INITIALIZE}\n`);
   const running = launch(scene);
   await until(() => daemon.sent("pipeInput").length > 0, "the launcher asked for lines");
-  expect(daemon.sent("pipeInput")[0]?.capabilities).toContain("answer-permission");
   const [program] = host.started;
   for (const line of [TURN_LINE, ...asked]) {
     program?.say(line);
   }
+  // Desktop answers only what it was shown, and the launcher follows a request as it shows it.
+  await until(() => asked.every((line) => running.seen().includes(line)), "Desktop has the requests");
   const fingerprint = await shownFingerprint(asked[0] ?? "");
   return {
     running,
@@ -135,6 +136,8 @@ test.each([
 ] as const)("a request to use a tool takes %s once, as Desktop would give it, and Desktop's prompt is closed", async (decision, given, more) => {
   await inScene({ pipeInput: [] }, async (scene) => {
     const { running, program, named } = await asking(scene, [ASKED, SIBLING]);
+    // The launcher says on its asks that it takes such an answer, which is what the daemon sends it by.
+    expect(scene.daemon.sent("pipeInput")[0]?.capabilities).toContain("answer-permission");
     const control = { ...named, decision, ...more };
     expect(await command(scene, running, { program, control: { id: "a1", ...control } })).toEqual([
       ["a1", "req-1", "toolu_1", decision],
@@ -196,22 +199,33 @@ test("an answer that names another request, tool call or input reaches no reques
   });
 });
 
-const WITHDRAWN = JSON.stringify({ type: "control_cancel_request", ...wireObject([["request_id", "req-1"]]) });
+const WITHDRAWN: string = JSON.stringify({
+  type: "control_cancel_request",
+  ...wireObject([["request_id", "req-1"]]),
+});
 const DESKTOPS = { subtype: "success", ...wireObject([["request_id", "req-1"]]), response: { behavior: "deny" } };
+
+function tookItBack(program: Program): Promise<void> {
+  program?.say(WITHDRAWN);
+  return Promise.resolve();
+}
+
+function endedItsTurn(program: Program): Promise<void> {
+  program?.say(RESULT);
+  return Promise.resolve();
+}
+
+async function answeredInDesktop(program: Program, scene: Scene): Promise<void> {
+  scene.host.send(`${desktopReplyLine("req-1", "deny")}\n`);
+  await until(() => inputOf(program).answers.length > 0, "Desktop's own answer reached the program");
+}
+
 /** Each way a request ends before an answer comes, and what is then on the program's input. */
-const ENDINGS: readonly (readonly [string, (program: Program, scene: Scene) => Promise<void>, readonly unknown[]])[] =
-  [
-    ["the program took it back", (program) => Promise.resolve(program?.say(WITHDRAWN)), []],
-    ["its turn ended", (program) => Promise.resolve(program?.say(RESULT)), []],
-    [
-      "Desktop answered it",
-      async (program, scene) => {
-        scene.host.send(`${desktopReplyLine("req-1", "deny")}\n`);
-        await until(() => inputOf(program).answers.length > 0, "Desktop's own answer reached the program");
-      },
-      [DESKTOPS],
-    ],
-  ];
+const ENDINGS = [
+  ["the program took it back", tookItBack, []],
+  ["its turn ended", endedItsTurn, []],
+  ["Desktop answered it", answeredInDesktop, [DESKTOPS]],
+] as const;
 
 test.each(ENDINGS)("an answer that comes after %s is for nothing", async (_ending, end, desktops) => {
   await inScene({ pipeInput: [] }, async (scene) => {

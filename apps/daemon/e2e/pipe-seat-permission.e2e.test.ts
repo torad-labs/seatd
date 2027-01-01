@@ -23,6 +23,8 @@ const DESKTOP_ID = "local_5e55a0f0-0000-4000-8000-000000000021";
 const INPUT = { marker: "synthetic", path: "/nowhere/at/all" };
 const ASKED: Asked = { request: "req-perm-1", id: "toolu_perm_1", name: "FixtureOnly", input: INPUT };
 const SIBLING: Asked = { ...ASKED, request: "req-perm-2", id: "toolu_perm_2", input: { marker: "another" } };
+/** A line the program writes while it still runs, after every answer: what Desktop is told past it, it is told at the end. */
+const STILL_RUNNING = { type: "system", subtype: "still-running" } as const;
 /** What each decision gives the program beside the decision: the call's own input back, or nothing of it. */
 const GIVEN = { allow: { updatedInput: INPUT }, deny: {} } as const;
 
@@ -50,12 +52,30 @@ async function answer(
   return jsonOf(await seatdDriven(scene.daemon, ["answer", "desk", ...words]));
 }
 
+/** Has the session's program write `line` on its output, as Claude Code writes a line of its own. */
+function says(scene: InboxScene, line: Readonly<Record<string, unknown>>): Promise<void> {
+  return scene.desktop.write(JSON.stringify({ type: "stand_in", do: "say", line }));
+}
+
+/** The program's request for leave to make one call, as Claude Code asks Desktop. */
+function askOf({ request, id, name, input }: Asked): Readonly<Record<string, unknown>> {
+  const call = Object.fromEntries([
+    ["tool_name", name],
+    ["tool_use_id", id],
+  ]);
+  return {
+    type: "control_request",
+    ...Object.fromEntries([["request_id", request]]),
+    request: { subtype: "can_use_tool", ...call, input },
+  };
+}
+
 /** A session in a turn of Desktop's own that asked leave for each of `asks`, once its launcher follows them all. */
 async function asking(...asks: readonly Asked[]): Promise<InboxScene> {
   const scene = await desktopInboxScene(world, SESSION, DESKTOP_ID);
   await startDesktopTurn(scene.daemon, scene.desktop);
   for (const asked of asks) {
-    await scene.desktop.write(JSON.stringify({ type: "stand_in", do: "askTool", ...asked }));
+    await says(scene, askOf(asked));
     // The launcher follows a request once an answer with another call's fingerprint is told so, and not before.
     await awaitValue(
       scene.daemon,
@@ -76,12 +96,21 @@ function answersRead(stdout: string): readonly Readonly<Record<string, unknown>>
   return linesRead(stdout).filter((line) => line.type === "control_response");
 }
 
-/** The requests Desktop was told are over, by the lines that reached its side. */
-function closedForDesktop(stdout: string): readonly unknown[] {
-  return stdout
-    .split("\n")
-    .filter((line) => line.startsWith('{"type":"control_cancel_request"'))
-    .map((line) => JSON.parse(line).request_id);
+/**
+ * The requests Desktop was told are over: `live` while the program still ran, and `atEnd` once it had ended, when the
+ * launcher closes for Desktop whatever the program still asked.
+ */
+function closedForDesktop(stdout: string): { readonly live: readonly unknown[]; readonly atEnd: readonly unknown[] } {
+  const lines = stdout.split("\n");
+  const ended = lines.indexOf(JSON.stringify(STILL_RUNNING));
+  if (ended === -1) {
+    throw new Error("the program never said it still ran");
+  }
+  const closed = (part: readonly string[]): unknown[] =>
+    part
+      .filter((line) => line.startsWith('{"type":"control_cancel_request"'))
+      .map((line) => JSON.parse(line).request_id);
+  return { live: closed(lines.slice(0, ended)), atEnd: closed(lines.slice(ended)) };
 }
 
 test.each([
@@ -109,6 +138,7 @@ test.each([
       expect(await answer(scene, again), again).toMatchObject({ ok: false, error: "NOT_PENDING" });
     }
 
+    await says(scene, STILL_RUNNING);
     const { code, stdout } = await scene.desktop.end();
     expect(code).toBe(0);
     const written = answersRead(stdout);
@@ -118,8 +148,8 @@ test.each([
       ...Object.fromEntries([["request_id", ASKED.request]]),
       response: { behavior, ...GIVEN[behavior], ...Object.fromEntries([["toolUseID", ASKED.id]]) },
     });
-    // Desktop is told to close the prompt that was answered, and not the one the program still asks.
-    expect(closedForDesktop(stdout)).toEqual([ASKED.request]);
+    // Desktop is told to close the prompt that was answered. The one the program still asks stays open until it ends.
+    expect(closedForDesktop(stdout)).toEqual({ live: [ASKED.request], atEnd: [SIBLING.request] });
     // Nothing was put to the program as words.
     expect(linesRead(stdout).filter((line) => line.type === "user")).toEqual([]);
   },
@@ -149,7 +179,7 @@ test(
       });
     }
     // The program takes its request back: an answer that comes after is for nothing.
-    await scene.desktop.write(JSON.stringify({ type: "stand_in", do: "withdrawAsk", request: ASKED.request }));
+    await says(scene, { type: "control_cancel_request", ...Object.fromEntries([["request_id", ASKED.request]]) });
     await awaitValue(
       scene.daemon,
       async () => {
@@ -161,11 +191,12 @@ test(
       { what: "the withdrawn request gone" },
     );
 
+    await says(scene, STILL_RUNNING);
     const { stdout } = await scene.desktop.end();
     expect(answersRead(stdout)).toEqual([]);
     expect(linesRead(stdout).filter((line) => line.type === "user")).toEqual([]);
-    // Only the program's own withdrawal reached Desktop: no answer here closed a prompt.
-    expect(closedForDesktop(stdout)).toEqual([ASKED.request]);
+    // While the program ran, only its own withdrawal reached Desktop: no answer here closed a prompt.
+    expect(closedForDesktop(stdout)).toEqual({ live: [ASKED.request], atEnd: [SIBLING.request] });
   },
   LONG_TEST_TIMEOUT_MS,
 );

@@ -214,7 +214,7 @@ function pipeControlResultOf(result: PipeControlResult): JsonObject {
   if ("status" in result && result.status !== "answered") {
     return { seat, kind, status: result.status, reason: result.reason };
   }
-  if (result.kind === "answerQuestion" || result.kind === "answerPermission") {
+  if ("status" in result) {
     return {
       seat,
       kind,

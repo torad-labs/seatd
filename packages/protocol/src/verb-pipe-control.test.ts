@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
+  type PipeControlAnswerQuestionResult,
   type PipeControlArguments,
   type PipeControlResult,
   parsePipeControl,
@@ -45,11 +46,6 @@ describe("pipeControl arguments", () => {
     };
     expect(parsePipeControl(pipeControlArgumentsOf(deny))).toEqual({ ok: true, value: deny });
 
-    // An answer to a request to use a tool names its request, tool call and fingerprint, and one decision.
-    for (const decision of [{ decision: "allow" }, { decision: "deny", message: "not now" }] as const) {
-      const call: PipeControlArguments = { seat: "lab", action: { kind: "answerPermission", ...NAMED, ...decision } };
-      expect(parsePipeControl(pipeControlArgumentsOf(call))).toEqual({ ok: true, value: call });
-    }
   });
 
   test("an answer cannot drop contradictory or mistyped fields to look like an allow or denial", () => {
@@ -71,7 +67,26 @@ describe("pipeControl arguments", () => {
         error: { code: "MALFORMED", reason: expect.stringContaining("answerQuestion") },
       });
     }
-    const whole = { kind: "answerPermission", ...NAMED, decision: "allow" };
+    expect(parsePipeControl({ seat: "lab", action: { kind: "unknown" } })).toMatchObject({
+      ok: false,
+      error: { reason: "pipeControl action.kind must be setModel, setEffort, answerQuestion or answerPermission" },
+    });
+  });
+
+});
+
+describe("pipeControl answerPermission arguments", () => {
+  const whole = { kind: "answerPermission", ...NAMED, decision: "allow" } as const;
+
+  test("an allow and a denial round-trip with the request, tool call and fingerprint they name", () => {
+    for (const decision of [{ decision: "allow" }, { decision: "deny", message: "not now" }] as const) {
+      const action = { kind: "answerPermission", ...NAMED, ...decision } as const;
+      const call: PipeControlArguments = { seat: "lab", action };
+      expect(parsePipeControl(pipeControlArgumentsOf(call))).toEqual({ ok: true, value: call });
+    }
+  });
+
+  test("an answer that leaves out what it answers, or names no one decision, is malformed", () => {
     const unnamed = [
       { kind: "answerPermission", toolUseId: "toolu_1", fingerprint: "9f2c", decision: "allow" },
       { ...whole, toolUseId: "" },
@@ -90,12 +105,7 @@ describe("pipeControl arguments", () => {
     }
     // What names a request to use a tool makes no answer to a question, whatever else it carries.
     expect(parsePipeControl({ seat: "lab", action: { ...whole, kind: "answerQuestion" } }).ok).toBe(false);
-    expect(parsePipeControl({ seat: "lab", action: { kind: "unknown" } })).toMatchObject({
-      ok: false,
-      error: { reason: "pipeControl action.kind must be setModel, setEffort, answerQuestion or answerPermission" },
-    });
   });
-
 });
 
 test("only an explicit opt-in allows the daemon to send an uncertain result", () => {
@@ -133,7 +143,7 @@ describe("pipeControl results", () => {
   });
 
   test("round-trips answerQuestion answered, not-pending, unsupported, and uncertain replies", () => {
-    const replies: readonly PipeControlResult[] = [
+    const replies: readonly PipeControlAnswerQuestionResult[] = [
       {
         seat: "lab",
         kind: "answerQuestion",
@@ -164,7 +174,7 @@ describe("pipeControl results", () => {
     for (const reply of replies) {
       expect(readPipeControlResult(pipeControlResultOf(reply))).toEqual({ ok: true, value: reply });
       // The same words answer a request to use a tool, under its own kind.
-      const permission: PipeControlResult = { ...reply, kind: "answerPermission" };
+      const permission: PipeControlAnswerQuestionResult = { ...reply, kind: "answerPermission" };
       expect(readPipeControlResult(pipeControlResultOf(permission))).toEqual({ ok: true, value: permission });
     }
   });

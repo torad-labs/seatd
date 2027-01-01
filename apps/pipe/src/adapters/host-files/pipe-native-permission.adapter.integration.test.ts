@@ -19,6 +19,7 @@ const POLL_MS = 20;
 const PROGRAM = `
 const ask = {type:"control_request",request_id:"req-1",request:{subtype:"can_use_tool",tool_name:"FixtureOnly",tool_use_id:"toolu_1",input:{marker:"synthetic"}}};
 for await (const line of console) {
+  if (line.trim() === "") continue;
   const read = JSON.parse(line);
   if (read.type === "control_request") {
     console.log(JSON.stringify({type:"assistant",message:{role:"assistant",content:[]}}));

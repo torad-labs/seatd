@@ -198,7 +198,7 @@ test("an answer that was not taken keeps a stable error for its reason", async (
 
 const NAMED = ["--request", "req-1", "--tool-use", "toolu_1", "--fingerprint", "9f2c"];
 const PERMISSION = { kind: "answerPermission", requestId: "req-1", toolUseId: "toolu_1", fingerprint: "9f2c" };
-const TAKES_PERMISSIONS = [PIPE_CONTROL_CAPABILITY, PIPE_CONTROL_PERMISSION_CAPABILITY];
+const TAKES_PERMISSIONS: readonly string[] = [PIPE_CONTROL_CAPABILITY, PIPE_CONTROL_PERMISSION_CAPABILITY];
 /** What the CLI exits with for a command it was given wrongly. */
 const USAGE = 2;
 

@@ -20,9 +20,9 @@
  * December 25, 2026). A `stop_task` request for a background task is answered as the test said when it started it.
  * The test plays Desktop's part in the turn with `{"type":"stand_in","do":...}` lines: `startTurn`, `toolStep`,
  * `endTurn`, `runTool` with the tool use's `id` and `name`, and `runTask` with the task's `id` and what it does `onStop`:
- * `stop`, `refuse`, or `exit`, which ends the session with the request unanswered. `askTool` asks leave for a tool call,
- * under the `request`, `id`, `name` and `input` the line gives, as Claude Code asks Desktop; `withdrawAsk` takes the
- * request `request` back. Each line read is said on standard output with when.
+ * `stop`, `refuse`, or `exit`, which ends the session with the request unanswered. `say` writes the `line` it is given
+ * on standard output, as Claude Code writes a request of its own: leave for a tool call, or taking such a request
+ * back. Each line read is said on standard output with when.
  *
  *   _pipe-claude.ts <records folder> <transcript path> <session id>
  */
@@ -290,15 +290,8 @@ const standIn = async (read: Line): Promise<void> => {
     case "runTask":
       tasks.set(String(read.id), read.onStop);
       return;
-    case "askTool":
-      process.stdout.write(
-        `{"type":"control_request","request_id":${JSON.stringify(read.request)},"request":{"subtype":"can_use_tool","tool_name":${JSON.stringify(read.name)},"input":${JSON.stringify(read.input)},"tool_use_id":${JSON.stringify(read.id)}}}\n`,
-      );
-      return;
-    case "withdrawAsk":
-      process.stdout.write(
-        `{"type":"control_cancel_request","request_id":${JSON.stringify(read.request)}}\n`,
-      );
+    case "say":
+      process.stdout.write(`${JSON.stringify(read.line)}\n`);
       return;
     case "ignoreCancel":
       isCancelIgnored = true;
