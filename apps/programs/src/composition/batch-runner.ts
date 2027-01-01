@@ -1,5 +1,5 @@
 /** Bounded multi-slot batch worklist runner (`seatd batch`). */
-import { type BatchRecord, isAtWork, isPending, summary } from "../adapters/sqlite/batch-summary.sqlite.ts";
+import { type BatchRecord, isAtWork, isPending } from "../adapters/sqlite/batch-summary.sqlite.ts";
 import { Batches } from "../adapters/sqlite/batches.sqlite.ts";
 import { Endpoints } from "../adapters/sqlite/endpoints.sqlite.ts";
 import { Links } from "../adapters/sqlite/links.sqlite.ts";
@@ -8,8 +8,7 @@ import type { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
 import { requireExecutables } from "../control/native-preflight.adapter.ts";
 import { decideBatchSlotFinish } from "./batch-grade.ts";
 import { BatchHolds } from "./batch-held.ts";
-import { inspectBatch } from "./batch-inspect.ts";
-import { waitingView } from "./batch-waiting.ts";
+import { buildBatchView, inspectBatch } from "./batch-inspect.ts";
 import type { Command } from "./program-router.ts";
 import type { Controller } from "./run-host.types.ts";
 
@@ -217,10 +216,7 @@ class BatchRunner {
   }
 
   private view(group: BatchRecord): unknown {
-    const { id, replacements, batch } = group;
-    const waiting = waitingView(this.queue, group, this.holds.heldRuns());
-    const graded = batch.completion && { replacements, ...summary(group) };
-    return { id, ...waiting, events: this.queue.events(id), ...graded, ...this.holds.view(group) };
+    return buildBatchView({ store: this.store, queue: this.queue, holds: this.holds }, group);
   }
 
   private admit({ id, plan, batch }: Command): void {

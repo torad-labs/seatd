@@ -25,6 +25,8 @@ import { runSimulatedProgram } from "./program-simulate.ts";
 import { withOfflineTapProjection } from "./tap-projection.ts";
 
 const IDENTIFIER = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,100}$/u;
+/** Read-only inspection also accepts daemon-minted child and batch run IDs. */
+const READABLE_RUN_ID = /^(?:(?:child|batch):)?[a-zA-Z0-9][a-zA-Z0-9._-]{0,100}$/u;
 
 type Journal = ReactionStore;
 interface Command {
@@ -240,4 +242,4 @@ async function runOrdinary(
 const simulateProgram: typeof runSimulatedProgram = runSimulatedProgram;
 
 export type { Command };
-export { IDENTIFIER, inputOf, preparePrograms, programs, runOrdinary, simulateProgram };
+export { IDENTIFIER, inputOf, preparePrograms, programs, READABLE_RUN_ID, runOrdinary, simulateProgram };

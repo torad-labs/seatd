@@ -8,6 +8,7 @@ import { pendingDispatches } from "./displaced-requests.ts";
 import { heldBelow } from "./held-below.ts";
 import { prebindInspection } from "./prebind-inspection.ts";
 import type { SettlementContext } from "./run-settlement.ts";
+import { readSubtreeRetirement, subtreeRetirement, subtreeRetirementFields } from "./subtree-retirement.ts";
 
 interface Edge {
   from: string;
@@ -173,10 +174,12 @@ function summarizeReturned(returned: Exclude<Cut["returned"], undefined>): unkno
 
 // Inspection uses durable addresses only. Neither request payloads nor awakeable tokens are public.
 function causalInspection(store: WorkflowStore, id: string): unknown {
+  const hasReaction = store.db.query("SELECT 1 FROM reaction_runs WHERE run=?").get(id) !== null;
+  if (!hasReaction) {
+    return prebindInspection(store, id);
+  }
   return store.db.transaction(() => {
-    if (!store.db.query("SELECT 1 FROM reaction_runs WHERE run=?").get(id)) {
-      return prebindInspection(store, id);
-    }
+    const retirement = readSubtreeRetirement(store, id);
     const journal = new ReactionStore(store);
     const { cut, revision } = journal.read(id);
     const admission = journal.admission(id);
@@ -205,6 +208,7 @@ function causalInspection(store: WorkflowStore, id: string): unknown {
       ...(cut.serviceEpoch !== undefined && { serviceEpoch: cut.serviceEpoch }),
       ...(cut.cleanup && { cleanup: cut.cleanup }),
       ...faultsIn(store, id),
+      ...subtreeRetirementFields(retirement),
       event: cut.event,
       deadline: cut.deadline,
       owner: cut.owner ?? admission.principal,
@@ -223,6 +227,7 @@ function causalInspection(store: WorkflowStore, id: string): unknown {
 }
 
 function outcome(ctx: SettlementContext, row: Lifetime): unknown {
+  const retirement = subtreeRetirementFields(subtreeRetirement(ctx.store, row.run));
   if (row.live) {
     const { cut } = ctx.journal.read(row.run);
     const below = heldBelow(ctx, row.run);
@@ -231,17 +236,19 @@ function outcome(ctx: SettlementContext, row: Lifetime): unknown {
       ...(row.cleanupFault && { cleanupFault: row.cleanupFault }),
       ...(row.exitFault && { exitFault: row.exitFault }),
       ...(below.length > 0 && { heldBelow: below }),
+      ...retirement,
       ...(cut.mode && programStatus(cut)),
     };
   }
-  return { cancelled: Boolean(row.cancelled), expired: !row.cancelled };
+  return { cancelled: Boolean(row.cancelled), expired: !row.cancelled, ...retirement };
 }
 
 /** `waitingOn`: what a run that has not started stands behind, when failed cleanups hold what it needs. */
 function showEndpoint(ctx: SettlementContext, row: Lifetime, waitingOn: readonly unknown[] = []): unknown {
   const { run: id } = row;
+  const retirement = subtreeRetirementFields(subtreeRetirement(ctx.store, id));
   if (!row.live) {
-    return { endpoint: row, ...(waitingOn.length > 0 && { waitingOn }) };
+    return { endpoint: row, ...retirement, ...(waitingOn.length > 0 && { waitingOn }) };
   }
   const artifacts = ctx.rows.broker.artifacts(id);
   const artifact = artifacts.at(-1) ?? ctx.rows.broker.grants.boundArtifact(id);
@@ -254,6 +261,7 @@ function showEndpoint(ctx: SettlementContext, row: Lifetime, waitingOn: readonly
     history,
     ...(unresolvedDispatches.length > 0 && { unresolvedDispatches }),
     ...snapshot,
+    ...retirement,
     ...(proofRevision && { proofRevision }),
     ...(row.plan.objective.mode && programStatus(snapshot.cut)),
     ...(artifact && { artifact }),

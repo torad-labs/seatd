@@ -17,7 +17,13 @@ import { acceptCaller, offerCaller } from "./managed-caller.ts";
 import { PolicyRunnerRuntime } from "./policy-runner.ts";
 import type { Command } from "./program-router.ts";
 import { admit, hasManagedCapabilities } from "./run-admission.ts";
-import type { CancelDisplacedAttachment, ContinueRun, Controller, Host } from "./run-host.types.ts";
+import type {
+  AttachmentHandlers,
+  CancelDisplacedAttachment,
+  ContinueRun,
+  Controller,
+  Host,
+} from "./run-host.types.ts";
 import { captureObservation, resumeInput } from "./run-input.ts";
 import {
   currentRow,
@@ -31,6 +37,7 @@ import {
   activeDeadline,
   createCoordinatorRestorer,
   isReadablePendingRun,
+  recordRunFailure,
   registerAbortCleanup,
   scheduleDeadline,
   startRenewal,
@@ -72,22 +79,6 @@ async function finishLifetime(ctx: Context, row: Lifetime, deadline: number): Pr
     if (cut.deadline === Number.MAX_SAFE_INTEGER && !plan.caps?.some((cap) => cap.kind === "daemon-stream")) {
       ctx.scheduleWake(id, cut.deadline);
     }
-  }
-}
-
-function recordFailure(
-  ctx: Context,
-  id: string,
-  options: { readonly error: unknown; readonly isBackground: boolean },
-): void {
-  const { error, isBackground } = options;
-  const latest = currentRow(ctx, id);
-  ctx.rows.save({ ...latest, fault: String(error) });
-  if (latest.live) {
-    ctx.host.changed(id);
-  }
-  if (!isBackground) {
-    throw error;
   }
 }
 
@@ -138,7 +129,7 @@ async function processLifetime(
     }
   } catch (error) {
     if (!signal.aborted) {
-      recordFailure(ctx, id, { error, isBackground });
+      recordRunFailure(ctx, id, { error, isBackground });
     }
   } finally {
     await ctx.policyRunner?.drainShadows(id, signal);
@@ -277,10 +268,13 @@ function runCoordinator(store: WorkflowStore, root: string, host: Host): Control
   });
   return {
     isActive: (id: string): boolean => ctx.active.has(id) || hasActiveStreamPoll(rows, id),
-    bindAttachments(continuation: ContinueRun, cancelDisplaced?: CancelDisplacedAttachment): void {
+    bindAttachments(continuation: ContinueRun, handlers?: AttachmentHandlers): void {
       binding.resolve(continuation);
-      if (cancelDisplaced !== undefined) {
-        ctx.cancelDisplacedAttachment = cancelDisplaced;
+      if (handlers?.cancelDisplaced !== undefined) {
+        ctx.cancelDisplacedAttachment = handlers.cancelDisplaced;
+      }
+      if (handlers?.closeOpenLinksOf !== undefined) {
+        ctx.closeAttachmentsOf = handlers.closeOpenLinksOf;
       }
     },
     bindSubprograms(subprograms: SubprogramRuntime): void {

@@ -95,38 +95,6 @@ function inspectBody(body: ts.ConciseBody, names: ReadonlySet<string>, scope: Co
   inspect(body);
 }
 
-function isForbiddenProposalNode(node: ts.Node): boolean {
-  return (
-    ts.isAwaitExpression(node) ||
-    ts.isDeleteExpression(node) ||
-    ts.isNewExpression(node) ||
-    ts.isPostfixUnaryExpression(node)
-  );
-}
-
-function collectBindingNames(name: ts.BindingName, out: Set<string>): void {
-  if (ts.isIdentifier(name)) {
-    out.add(name.text);
-    return;
-  }
-  for (const element of name.elements) {
-    if (ts.isBindingElement(element)) {
-      collectBindingNames(element.name, out);
-    }
-  }
-}
-
-function extendArrowLocals(fn: ts.ArrowFunction, prior: ReadonlySet<string>): Set<string> {
-  if (!ts.isCallExpression(fn.parent)) {
-    fail(fn);
-  }
-  const next = new Set(prior);
-  for (const param of fn.parameters) {
-    collectBindingNames(param.name, next);
-  }
-  return next;
-}
-
 function isImportBinding(decl: ts.Declaration): boolean {
   return ts.isImportSpecifier(decl) || ts.isNamespaceImport(decl) || ts.isImportClause(decl);
 }
@@ -142,56 +110,65 @@ function isExternalModuleImport(decl: ts.Declaration | undefined): boolean {
   return !statement.moduleSpecifier.text.startsWith(".");
 }
 
-function shouldSkipCaptureIdentifier(
-  node: ts.Identifier,
-  localParams: ReadonlySet<string>,
-  scope: ConstructorScope,
-): boolean {
-  const { parent } = node;
-  if ((ts.isPropertyAccessExpression(parent) || ts.isPropertyAssignment(parent)) && parent.name === node) {
-    return true;
+function unwrapStatic(node: ts.Expression): ts.Expression {
+  let current = node;
+  while (
+    ts.isParenthesizedExpression(current) ||
+    ts.isAsExpression(current) ||
+    ts.isSatisfiesExpression(current) ||
+    ts.isNonNullExpression(current)
+  ) {
+    current = current.expression;
   }
-  return localParams.has(node.text) || isExternalModuleImport(scope.declaration(node));
+  return current;
 }
 
+function staticCaptureIdentifier(node: ts.Expression): ts.Identifier {
+  let current = unwrapStatic(node);
+  while (ts.isPropertyAccessExpression(current)) {
+    current = unwrapStatic(current.expression);
+  }
+  if (!ts.isIdentifier(current)) {
+    fail(node);
+  }
+  return current;
+}
+
+/**
+ * Validates that a build-time `instantiate(template, ...)` template argument refers only to an
+ * immutable local `const` / static import binding (or alias chain) and registers the resolved value
+ * for origin deep-freezing without descending into build-time helper function bodies.
+ */
 function inspectStaticCapture(value: ts.Expression, scope: ConstructorScope): void {
   const active = new Set<ts.Expression>();
   const checked = new Set<ts.Expression>();
-  function visitTarget(target: ts.Expression, at: ts.Identifier): void {
+  function visitTarget(target: ts.Expression, rootId: ts.Identifier): void {
     if (checked.has(target)) {
       return;
     }
     if (active.has(target)) {
-      fail(at, "cyclic constructor capture");
+      fail(rootId, "cyclic constructor capture");
     }
     active.add(target);
-    visit(target, new Set());
+    const unwrapped = unwrapStatic(target);
+    if (ts.isIdentifier(unwrapped) || ts.isPropertyAccessExpression(unwrapped)) {
+      follow(unwrapped);
+    } else {
+      scope.captures.add(target);
+    }
     active.delete(target);
     checked.add(target);
-    scope.captures.add(target);
   }
-  function visit(node: ts.Node, localParams: ReadonlySet<string>): void {
-    if (ts.isTypeNode(node)) {
-      return;
+  function follow(expr: ts.Expression): void {
+    const rootId = staticCaptureIdentifier(expr);
+    if (isExternalModuleImport(scope.declaration(rootId))) {
+      fail(rootId);
     }
-    if (ts.isArrowFunction(node)) {
-      visit(node.body, extendArrowLocals(node, localParams));
-      return;
+    for (const target of captures(rootId, scope)) {
+      visitTarget(target, rootId);
     }
-    if (ts.isIdentifier(node)) {
-      if (!shouldSkipCaptureIdentifier(node, localParams, scope)) {
-        for (const target of captures(node, scope)) {
-          visitTarget(target, node);
-        }
-      }
-      return;
-    }
-    if (isForbiddenProposalNode(node)) {
-      fail(node);
-    }
-    ts.forEachChild(node, (child) => visit(child, localParams));
   }
-  visit(value, new Set());
+  follow(value);
 }
 
 export { constructors, inspectStaticCapture };

@@ -44,6 +44,7 @@ interface SettlementContext {
   readonly timers: Map<string, ReturnType<typeof setTimeout>>;
   policyRunner?: PolicyRunnerRuntime;
   subprograms?: SubprogramRuntime;
+  closeAttachmentsOf?(parentRun: string): Promise<void>;
   onDeferredRetirement?(run: string): void;
 }
 
@@ -97,12 +98,8 @@ async function recoverDrainingLeases(
 interface RetireOptions {
   readonly deadline: number;
   readonly minCleanupMs?: number;
-  /** Filled with the capabilities whose retirement failed. */
   readonly unstopped?: string[];
-  /**
-   * A later try to stop the tools of a settled run. Its finalizers are not drained again, and its
-   * leases and locks are left for the caller to give back once every tool is stopped.
-   */
+  /** Recovery retry for a settled run: skip finalizers and leave leases for the caller. */
   readonly isRecovery?: true;
 }
 
@@ -111,13 +108,15 @@ async function retireRun(ctx: SettlementContext, row: Lifetime, options: RetireO
   const { deadline, minCleanupMs, unstopped, isRecovery } = options;
   const isClean = isRecovery !== true && isCleanDisposition(ctx, row);
   if (!isMultiCap(row)) {
-    return settleSingle(ctx, row, {
+    const finalizerError = await settleSingle(ctx, row, {
       deadline,
       signal,
       isClean,
       ...(minCleanupMs !== undefined && { minCleanupMs }),
       ...(isRecovery && { isRecovery }),
     });
+    await ctx.closeAttachmentsOf?.(row.run);
+    return finalizerError;
   }
   const clusterCtx = clusterContext(ctx, signal);
   let finalizerError: unknown;
@@ -140,6 +139,7 @@ async function retireRun(ctx: SettlementContext, row: Lifetime, options: RetireO
     ...(unstopped !== undefined && { unstopped }),
   });
   await ctx.subprograms?.closeChildrenOf(row.run, { signal });
+  await ctx.closeAttachmentsOf?.(row.run);
   return finalizerError;
 }
 

@@ -195,6 +195,43 @@ function restoreAttachments(
   }
 }
 
+const MAX_LINK_DELAY = 2_147_483_647;
+
+function scheduleLinkDeadline(
+  ctx: {
+    readonly links: Links;
+    readonly rows: Endpoints;
+    readonly journal: ReactionStore;
+    readonly timers: Map<string, ReturnType<typeof setTimeout>>;
+  },
+  link: Link,
+  handlers: {
+    fail(current: Link): Promise<void>;
+    report(run: string, error: unknown): void;
+  },
+): void {
+  const { child } = link;
+  clearTimeout(ctx.timers.get(child));
+  ctx.timers.delete(child);
+  const deadline = deadlineForLink(link, ctx.rows, { journal: ctx.journal });
+  const timer = setTimeout(
+    () => {
+      ctx.timers.delete(child);
+      const current = ctx.links.parent(child);
+      if (!current || ["returned", "cancelled", "failed"].includes(current.state)) {
+        return;
+      }
+      if (Date.now() < deadlineForLink(current, ctx.rows, { journal: ctx.journal })) {
+        scheduleLinkDeadline(ctx, current, handlers);
+        return;
+      }
+      void handlers.fail(current).catch((error: unknown) => handlers.report(current.id, error));
+    },
+    Math.min(MAX_LINK_DELAY, Math.max(0, deadline - Date.now())),
+  );
+  ctx.timers.set(child, timer);
+}
+
 export {
   assertSettledPortReturn,
   cancellationTarget,
@@ -207,6 +244,7 @@ export {
   linkCommand,
   listAttachments,
   restoreAttachments,
+  scheduleLinkDeadline,
   settledChildOutcome,
   summary,
 };

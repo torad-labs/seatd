@@ -2,6 +2,7 @@ import type { Lifetime } from "../adapters/sqlite/endpoints.sqlite.ts";
 import type { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
 import { clientKey } from "../run/service-client-key.policy.ts";
 import { IDENTIFIER } from "./program-router.ts";
+import { subtreeRetirement, subtreeRetirementFields } from "./subtree-retirement.ts";
 
 // Binding writes the journal and the live endpoint together. Keep journal history, adding only
 // independently addressable admissions that have not reached that transaction.
@@ -54,7 +55,15 @@ function prebindInspection(store: WorkflowStore, id: string): unknown {
     if (row.settled) {
       status = "closed";
     }
-    return { id, phase: status, status, disposition, deadline, waits: [] };
+    return {
+      id,
+      phase: status,
+      status,
+      disposition,
+      deadline,
+      waits: [],
+      ...subtreeRetirementFields(subtreeRetirement(store, id)),
+    };
   }
   const waits = capacityWaits(store, row);
   let status = "starting";
