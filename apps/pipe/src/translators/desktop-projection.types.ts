@@ -10,7 +10,7 @@ interface DesktopOutput {
   readonly context: DesktopContext;
   send(line: string): void;
   write(frame: JsonRecord): void;
-  lifecycle(id: string, state: "started" | "cancelled"): void;
+  lifecycle(id: string, state: "started" | "completed" | "cancelled"): void;
   system(subtype: string, details: JsonRecord): void;
   ask(event: Extract<Observation, { kind: "ask" }>): void;
   hook(event: Extract<Observation, { kind: "withdrawn" | "stopHook" }>): void;

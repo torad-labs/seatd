@@ -111,9 +111,14 @@ function inputAddress(connection: TerminalOwner, rows: readonly JsonRecord[], ro
   if (parent !== undefined && !isSteer) {
     endBefore(connection, parent.id, prior, parent.step);
   }
-  const last = messagesOf(connection, row, step).at(-1);
+  const group = messagesOf(connection, row, step);
+  const last = group.at(-1);
   const isOwned = parent !== undefined && (parent.id !== UNASKED || last === undefined);
-  if (isOwned && isSteer) {
+  const isTakenUp = isOwned && isSteer;
+  for (const id of group.filter((one) => isTakenUp || one !== last)) {
+    connection.observe({ kind: "joined", id, step });
+  }
+  if (isTakenUp) {
     // What comes between two steps of an answer is taken up in that answer, which stays the one it was given to. One
     // that nobody asked for becomes the answer to what it takes up.
     connection.outputIds.set(step, parent.id);

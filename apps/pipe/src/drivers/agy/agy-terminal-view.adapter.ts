@@ -36,7 +36,8 @@ function rereadTerminal(connection: TerminalOwner): void {
 function tellMode(connection: TerminalOwner): void {
   const { keyboard } = connection;
   const view = keyboard.view();
-  if (view === undefined || keyboard.busy()) {
+  // AGY draws no mode as it says goodbye, which is not the mode the chat is in.
+  if (view === undefined || keyboard.busy() || connection.isClosing) {
     return;
   }
   const mode = modeShown(keyboard.ui, view);

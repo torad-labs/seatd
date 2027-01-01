@@ -59,6 +59,11 @@ const cancelledTurn = (id: string): JsonRecord => ({
   [wireNames.isError]: true,
   [desktopKeys.stopReason]: "cancelled",
 });
+/** That turn, and the message it answered over with it. */
+const over = (id: string): JsonRecord[] => [
+  cancelledTurn(id),
+  { type: "command_lifecycle", [wireNames.commandUuid]: id, state: "completed" },
+];
 /** An answer AGY cut off, as its transcript records one. */
 const cut = (content: string, index: number): string =>
   `${JSON.stringify({
@@ -117,7 +122,7 @@ test("Stop over AGY's queue types its cancel key, and the queued messages go bac
         cancelled: [second, third],
         [wireNames.stillQueued]: [],
       }),
-      cancelledTurn(first),
+      ...over(first),
       ...handed(second, "B"),
       ...handed(third, "C"),
       {
@@ -204,7 +209,7 @@ test("Stop with nothing queued ends the turn AGY was answering, and never opens 
         [wireNames.stillQueued]: [],
         [wireNames.seatdUnavailable]: ["cancel_loop_wakeups"],
       }),
-      cancelledTurn(first.id),
+      ...over(first.id),
     ]);
   } finally {
     await s.close();
@@ -223,7 +228,7 @@ test("Stop before AGY began an input ends that turn, and a later message is type
     stopped(s);
     expect(told(s, from)).toMatchObject([
       answer("early", { interrupted: true, cancelled: [] }),
-      cancelledTurn(first.id),
+      ...over(first.id),
     ]);
     const second = user(crypto.randomUUID(), "second");
     expect(s.bound.read(encodeDesktop(second))).toBe("transferring");

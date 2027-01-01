@@ -465,7 +465,7 @@ settings, and no question on AGY's screen is answered for the person.
 A mode is reached with AGY's mode key, pressed as often as its order of modes (`labels.cycle`)
 needs, one press at a time (`keySpacingMs`, default 60), since AGY can take two that come at once for
 one. No message is typed before the last press. Desktop is told the mode AGY shows whenever that is
-not the one Desktop was last told.
+not the one Desktop was last told, until AGY is told to close: what it draws then is its goodbye.
 
 The [terminal profile](../apps/pipe/src/drivers/agy/agy-terminal.json) defines the
 editor, AGY's footer, its questions, AGY's model command, its send-now, cancel and
@@ -541,7 +541,9 @@ message and supplies no pickup evidence. `/clear` and `/new` begin another conve
 AGY's in the same session, and the adapter reads that one from AGY's first hook in it.
 
 AGY answers an input once. When it sent several messages as one input, Desktop gets that
-one reply, addressed to the last of them. When the transcript shows AGY took an input
+one reply, addressed to the last of them. Desktop hears `completed` for each message when the
+turn that read it is over, and for one AGY took into another's answer as soon as AGY read it:
+until then Desktop keeps the message as one it may have to send again. When the transcript shows AGY took an input
 with no reply to the one before it, as its send-now key makes it do, the earlier message
 is ended as interrupted: AGY runs no Stop for it, so the transcript is the only word.
 A task Stop accepts the bare SDK form and the manager’s optional boolean `by_person`.

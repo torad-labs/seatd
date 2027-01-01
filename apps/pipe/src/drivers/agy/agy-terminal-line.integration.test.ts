@@ -87,6 +87,18 @@ test("a mode AGY is in already takes no key, one it does not have is refused, an
   }
 });
 
+test("the screen AGY closes on, which shows no mode, is not told as a change of mode", async () => {
+  const s = scene();
+  try {
+    s.show(shownIn("plan"));
+    await s.control({ type: "control_request", name: "end_session", id: "end", payload: {} });
+    s.show(panel);
+    expect(modes(s)).toEqual(["plan"]);
+  } finally {
+    await s.close();
+  }
+});
+
 /** AGY was asked to open, and its terminal is not there yet: the scene's own, to be given back. */
 function opening(s: OwnershipScene): unknown {
   const { term } = s.adapter;

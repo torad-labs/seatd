@@ -239,6 +239,8 @@ type Observation = { readonly id: string } & (
   | ({ readonly kind: "nativeIdentity"; readonly conversation: string } & SessionFacts)
   /** The owner began a turn. One with no id it began by itself, and the turn's end has none either. */
   | { readonly kind: "ownerRead"; readonly step: number }
+  /** The owner read this message as part of an answer that is another message's, so it has no end of its own. */
+  | { readonly kind: "joined"; readonly step: number }
   /** A queued message is its sender's again. */
   | { readonly kind: "handedBack"; readonly text?: string }
   /** What the program put back for the person to go on writing. */

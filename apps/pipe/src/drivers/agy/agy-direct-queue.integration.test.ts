@@ -36,6 +36,9 @@ function held(s: OwnershipScene): ReturnType<typeof liveEditor> & { ids: [string
 const results = (s: OwnershipScene): JsonRecord[] => s.frames.filter((f) => f.type === "result");
 const started = (s: OwnershipScene): unknown[] =>
   s.frames.filter((f) => f.state === "started").map((f) => f.command_uuid);
+/** The messages Desktop was told are over, which it otherwise keeps as ones it may have to send again. */
+const over = (s: OwnershipScene): unknown[] =>
+  s.frames.filter((f) => f.state === "completed").map((f) => f.command_uuid);
 function ended(s: OwnershipScene, terminationReason = "NO_TOOL_CALL"): void {
   receiveHook(s.wall, {
     payload: {
@@ -86,9 +89,11 @@ test("AGY's send-now key cuts off its answer: Desktop hears that once, then one 
     writeFileSync(file, row("first", 0) + row("B\nC", 1) + said("both done", 2));
     s.show(panel);
     expect(results(s)).toHaveLength(1);
+    expect(over(s)).toEqual([first, second]);
     ended(s);
     ended(s);
     expect(results(s)).toHaveLength(2);
+    expect(over(s)).toEqual([first, second, third]);
     expect(results(s)[1]).toMatchObject({
       [wireNames.userMessageUuid]: third,
       [wireNames.isError]: false,
@@ -243,10 +248,12 @@ test.each([
       writeFileSync(file, rows);
       live([]);
       expect([started(s), results(s)]).toEqual([ids.slice(0, 1 + taken), []]);
+      expect(over(s)).toEqual(ids.slice(1, 1 + taken));
       writeFileSync(file, rows + said("done", LAST_STEP));
       ended(s);
       ended(s);
       expect(results(s)).toMatchObject([{ [wireNames.userMessageUuid]: ids[0], result: "done" }]);
+      expect(over(s)).toEqual([...ids.slice(1, 1 + taken), ids[0]]);
     } finally {
       await s.close();
     }
@@ -272,6 +279,7 @@ test("a message AGY takes up in a turn nobody asked for is answered by that turn
       { [wireNames.userMessageUuid]: ids[0], result: "one" },
       { [wireNames.userMessageUuid]: ids[2], result: "two" },
     ]);
+    expect(over(s)).toEqual(ids);
   } finally {
     await s.close();
   }

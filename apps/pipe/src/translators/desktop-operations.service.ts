@@ -56,6 +56,9 @@ class DesktopProjection implements OperationTranslator {
   finish(event: Terminal): void {
     const { context } = this;
     this.write(terminalFrame(context, event));
+    if (event.id !== "") {
+      this.lifecycle(event.id, "completed");
+    }
     if (event.isIdle === true) {
       this.write(sessionStateChangedFrame(context, "idle"));
     }
@@ -100,11 +103,9 @@ class DesktopProjection implements OperationTranslator {
     const { id, kind } = event;
     switch (kind) {
       case "terminationSent":
+      case "inputReceipt":
         // Hook answer alone is not a queue acceptance or a started command.
         return;
-      case "inputReceipt":
-        return;
-
       case "childMessage":
       case "message":
       case "partial":
@@ -136,6 +137,9 @@ class DesktopProjection implements OperationTranslator {
         return;
       case "pickup":
         this.started(id);
+        return;
+      case "joined":
+        this.lifecycle(id, "completed");
         return;
       case "mode":
         this.system("status", { status: null, permissionMode: event.mode });
@@ -186,6 +190,7 @@ class DesktopProjection implements OperationTranslator {
           | "nativeIdentity"
           | "ownerRead"
           | "pickup"
+          | "joined"
           | "handedBack";
       }
     >,
@@ -222,7 +227,8 @@ class DesktopProjection implements OperationTranslator {
   private started(id: string): void {
     this.lifecycle(id, "started");
   }
-  lifecycle(id: string, state: "started" | "cancelled"): void {
+  /** Desktop keeps a message as one it may have to send again until it hears that the turn that read it is over. */
+  lifecycle(id: string, state: "started" | "completed" | "cancelled"): void {
     this.write(
       wireObject([
         ["type", "command_lifecycle"],

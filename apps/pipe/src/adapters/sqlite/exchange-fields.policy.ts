@@ -103,6 +103,7 @@ function taskSummary(exchange: Command | Observation, alias: (id: string) => str
         }),
       };
     case "ownerRead":
+    case "joined":
       return { step: exchange.step };
     default:
       return editorSummary(exchange, alias);
