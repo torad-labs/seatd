@@ -2,6 +2,7 @@
 
 import http.server
 import json
+import secrets
 import threading
 from pathlib import Path
 
@@ -12,12 +13,13 @@ from provider_checks import controls, socket_control
 
 PORT = 19185
 HOST = f"127.0.0.1:{PORT}"
+PLACEHOLDER = Path("/run/offline/gateway-placeholder")
 
 
 def environment():
     return dict(
         AGY_LLM_GATEWAY_URL="http://" + HOST,
-        AGY_LLM_GATEWAY_API_KEY="offline-synthetic-placeholder",
+        AGY_LLM_GATEWAY_API_KEY=PLACEHOLDER.read_text(),
         AGY_LLM_GATEWAY_MODELS="gemini-helium-low,gemini-helium-high",
     )
 
@@ -42,6 +44,8 @@ class Provider:
 
 
 def start():
+    with PLACEHOLDER.open("x") as file:
+        file.write(secrets.token_hex(16))
     listener = http.server.ThreadingHTTPServer(("127.0.0.1", PORT), Gate)
     listener.provider = Provider()
     listener.events = []
