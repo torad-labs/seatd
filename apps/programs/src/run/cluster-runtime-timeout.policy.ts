@@ -70,4 +70,56 @@ function catchableTimeoutReceipt(
   };
 }
 
-export { catchableTimeoutReceipt, nonStdioActionTimeoutOf };
+class ServiceProviderLostError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "ServiceProviderLostError";
+  }
+}
+
+function catchableProviderLostReceipt(
+  row: Lifetime,
+  capability: Capability,
+  options: { readonly request: Request },
+): Receipt | undefined {
+  if (capability.kind !== "service") {
+    return undefined;
+  }
+  const { request } = options;
+  const { contract } = row.plan.objective;
+  const effect = contract?.effects[request.action];
+  const targetOutcome = effect?.onProviderLost;
+  if (
+    !(contract && effect) ||
+    targetOutcome === undefined ||
+    !Object.hasOwn(effect.outcomes, targetOutcome)
+  ) {
+    return undefined;
+  }
+  const shape = effect.outcomes[targetOutcome];
+  if (shape === undefined) {
+    return undefined;
+  }
+  const rawFields = { providerLost: true, reason: "provider_lost" } as const;
+  const projected = Object.fromEntries(
+    Object.entries(rawFields).filter(([key]) => Object.hasOwn(shape, key)),
+  );
+  const registry = { ...contract.schemas, ...row.plan.schemas };
+  if (!matchesShape(shape, projected, registry)) {
+    return undefined;
+  }
+  return {
+    request,
+    application: `provider-lost:${request.operation}`,
+    outcome: targetOutcome,
+    fields: projected,
+    ...(request.ticket !== undefined && { served: request.ticket.revision }),
+  };
+}
+
+export {
+  catchableProviderLostReceipt,
+  catchableTimeoutReceipt,
+  nonStdioActionTimeoutOf,
+  ServiceProviderLostError,
+};

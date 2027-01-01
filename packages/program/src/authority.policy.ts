@@ -14,7 +14,8 @@ function governed(objective: CheckObjective): boolean {
 function compatible(left: Effect, right: Effect): boolean {
   if (
     !sameShape(left.input, right.input) ||
-    JSON.stringify(left.retry ?? null) !== JSON.stringify(right.retry ?? null)
+    JSON.stringify(left.retry ?? null) !== JSON.stringify(right.retry ?? null) ||
+    (left.onProviderLost ?? null) !== (right.onProviderLost ?? null)
   ) {
     return false;
   }

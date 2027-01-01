@@ -1,3 +1,4 @@
+import { routesFor } from "./authority.policy.ts";
 import { capsFor } from "./capabilities.policy.ts";
 import { union } from "./declarations.policy.ts";
 import { endpointFor } from "./endpoint.policy.ts";
@@ -20,8 +21,9 @@ import {
   type Subscription,
 } from "./program.types.ts";
 import { checkProviders } from "./provider-contract.policy.ts";
-import { named } from "./requirements.policy.ts";
+import { certify, evidence, named, ordered } from "./requirements.policy.ts";
 import { isRecord } from "./schema.policy.ts";
+import { checkStreamPorts } from "./stream-ports.policy.ts";
 
 const PROGRAM_VERSION = 2 as const;
 
@@ -80,7 +82,15 @@ function serialize(details: ProgramData, extras: PlanExtras, original: CheckObje
   let objective: CheckObjective = { ...details.objective, ...declared };
   checkDelegation(objective);
   if (original.extension !== undefined) {
-    if (!(extras.endpoint || extras.caps?.length)) {
+    const effectEntries = Object.entries(objective.contract?.effects ?? {});
+    const isZeroCapOrchestrator =
+      objective.contract !== undefined &&
+      effectEntries.length > 0 &&
+      effectEntries.every(
+        ([effectName, effect]) =>
+          effect.caller === true || original.extension?.ports.some((port) => port.id === effectName) === true,
+      );
+    if (!(extras.endpoint || extras.caps?.length || isZeroCapOrchestrator)) {
       throw new Error("Attachments require a managed endpoint or capability");
     }
     objective = { ...objective, extension: extensionFor(objective, original) };
@@ -169,9 +179,43 @@ function candidateSourceFromPlan(candidate: ProgramPlan, completionFields: Parti
   };
 }
 
+function compileReactions(
+  name: string,
+  rules: readonly Subscription[],
+  { objective }: { objective: CheckObjective },
+): ProgramPlan {
+  const { action, timeoutMs } = objective;
+  if (objective.contract || objective.policy !== undefined || objective.policies !== undefined) {
+    throw new Error("Use program declarations for custom effects");
+  }
+  if (!(named(name) && named(action) && Number.isSafeInteger(timeoutMs) && timeoutMs > 0)) {
+    throw new Error("Expected a named program, action and finite deadline");
+  }
+  const { bank, subscriptions, ids } = indexReactionRules(name, rules, action);
+  let pinned = ordered(objective, ids);
+  if (objective.criterion !== undefined) {
+    pinned = { ...pinned, criterion: certify(objective.criterion) };
+  }
+  if (objective.requires !== undefined) {
+    pinned = { ...pinned, requires: evidence(objective.requires) };
+  }
+  if (objective.routes !== undefined) {
+    pinned = { ...pinned, routes: routesFor(objective, objective.routes) };
+  }
+  const endpoint = endpointFor(objective, new Set([action]));
+  const caps = capsFor(objective, new Set([action]));
+  checkStreamPorts(objective);
+  return serialize(
+    { name, subscriptions, bank, objective: pinned },
+    { ...(endpoint !== undefined && { endpoint }), ...(caps !== undefined && { caps }) },
+    objective,
+  );
+}
+
 export {
   buildPlanExtras,
   candidateSourceFromPlan,
+  compileReactions,
   indexReactionRules,
   PROGRAM_VERSION,
   serialize,

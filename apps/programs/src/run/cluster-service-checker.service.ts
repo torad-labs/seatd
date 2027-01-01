@@ -1,4 +1,5 @@
 import type { ServiceCapability } from "@seatd/program/capabilities";
+import { ServiceProviderLostError } from "./cluster-runtime-timeout.policy.ts";
 import {
   type ClusterRuntimeContext,
   isPerRequestServiceLease,
@@ -21,7 +22,7 @@ function ticketChecker(
   const verifyTicket = (): Binding => {
     const binding = current();
     if (binding === undefined) {
-      throw new Error(`Shared service ticket ${ticketId} is no longer active`);
+      throw new ServiceProviderLostError(`Shared service ticket ${ticketId} is no longer active`);
     }
     return binding;
   };
@@ -76,10 +77,10 @@ async function serviceCheckerFor(
   const saved = ctx.rows.readServiceEndpoint(cap.id);
   const endpointLive = capLive.endpointLive ?? saved?.live;
   if (endpointLive === undefined || saved === undefined || cap.endpoint === undefined) {
-    throw new Error(`Shared service ${cap.id} has no live bound endpoint`);
+    throw new ServiceProviderLostError(`Shared service ${cap.id} has no live bound endpoint`);
   }
   if (saved.live.binding.launch !== capLive.binding.launch) {
-    throw new Error("Shared service ticket belongs to a retired provider");
+    throw new ServiceProviderLostError("Shared service ticket belongs to a retired provider");
   }
   const inner = await endpointChecker(
     ctx.root,

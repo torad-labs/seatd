@@ -1,11 +1,11 @@
 /** Pure compilation (`compileProgram`) and independent verification (`verifyReactions`, `verifyLink`) of `ProgramPlan` data. */
-import { authorContract, governed, routesFor } from "./authority.policy.ts";
+import { authorContract, governed } from "./authority.policy.ts";
 import { type Batch, manifest } from "./batch.policy.ts";
-import { capsFor } from "./capabilities.policy.ts";
+import { childPort as makeChildPort, extensionBudget as makeExtensionBudget } from "./child-port.policy.ts";
 import { clustersForAction as clusterOwners } from "./cluster-budget.policy.ts";
 import { controlFields } from "./control-fields.policy.ts";
 import { completion } from "./declarations.policy.ts";
-import { endpointFor, pinConfined } from "./endpoint.policy.ts";
+import { pinConfined } from "./endpoint.policy.ts";
 import { cost } from "./extension.policy.ts";
 import { normalizeShape } from "./field-schema.policy.ts";
 import { checkNativeOutcomes } from "./native-outcomes.policy.ts";
@@ -26,56 +26,24 @@ import {
 import { declaredPolicies as listDeclaredPolicies, policiesFor, policyFor } from "./pin-policy.policy.ts";
 import { pinRoutes } from "./pin-routes.policy.ts";
 import { indexProgram } from "./program.policy.ts";
-import type { CheckObjective, ExtensionPort, ProgramPlan, Source, Subscription } from "./program.types.ts";
+import type { CheckObjective, ExtensionPort, ProgramPlan, Source } from "./program.types.ts";
 import { isProofEvent as proofEvent } from "./proof-events.policy.ts";
 import {
   buildPlanExtras,
   candidateSourceFromPlan,
-  indexReactionRules,
+  compileReactions as compileReactionRules,
   PROGRAM_VERSION,
   serialize,
   subscription,
 } from "./reactions-serialize.policy.ts";
-import { certify, evidence, named, ordered } from "./requirements.policy.ts";
+import { evidence, named } from "./requirements.policy.ts";
 import { isRecord } from "./schema.policy.ts";
 import { sameShape } from "./schema-match.policy.ts";
 import { checkStreamPorts } from "./stream-ports.policy.ts";
 import { checkWorkspaceWaits as workspaceWaits } from "./wait.policy.ts";
 
 type Purpose = "admission" | "historical-prefix";
-function compileReactions(
-  name: string,
-  rules: readonly Subscription[],
-  { objective }: { objective: CheckObjective },
-): ProgramPlan {
-  const { action, timeoutMs } = objective;
-  if (objective.contract || objective.policy !== undefined || objective.policies !== undefined) {
-    throw new Error("Use program declarations for custom effects");
-  }
-  if (!(named(name) && named(action) && Number.isSafeInteger(timeoutMs) && timeoutMs > 0)) {
-    throw new Error("Expected a named program, action and finite deadline");
-  }
-  const { bank, subscriptions, ids } = indexReactionRules(name, rules, action);
-  let pinned = ordered(objective, ids);
-  if (objective.criterion !== undefined) {
-    pinned = { ...pinned, criterion: certify(objective.criterion) };
-  }
-  if (objective.requires !== undefined) {
-    pinned = { ...pinned, requires: evidence(objective.requires) };
-  }
-  if (objective.routes !== undefined) {
-    pinned = { ...pinned, routes: routesFor(objective, objective.routes) };
-  }
-  const endpoint = endpointFor(objective, new Set([action]));
-  const caps = capsFor(objective, new Set([action]));
-  checkStreamPorts(objective);
-  return serialize(
-    { name, subscriptions, bank, objective: pinned },
-    { ...(endpoint !== undefined && { endpoint }), ...(caps !== undefined && { caps }) },
-    objective,
-  );
-}
-
+const compileReactions: typeof compileReactionRules = compileReactionRules;
 const deriveObjective: typeof objectiveFor = objectiveFor;
 
 function compileProgram(source: Source, objective: CheckObjective = deriveObjective(source)): ProgramPlan {
@@ -211,7 +179,10 @@ function rebuild(value: unknown, objective: CheckObjective, purpose: Purpose): P
 
 /** Accept only an independently verified managed template. Composes freely with policy, routes, and extensions. */
 function verifyBatch(plan: ProgramPlan, batch: unknown): Batch {
-  if (plan.version !== PROGRAM_VERSION || !(plan.endpoint || plan.caps?.length)) {
+  if (
+    plan.version !== PROGRAM_VERSION ||
+    !(plan.endpoint || plan.caps?.length || plan.objective.extension?.ports.length)
+  ) {
     throw new Error("Batch admission requires a version 2 managed endpoint plan");
   }
   return manifest(plan.objective, batch);
@@ -231,9 +202,11 @@ function verifyLink(parent: ProgramPlan, port: string, child: unknown): ProgramP
   return verifyChildAgainstGrant(verified, port, { child, rebuild: verifyReactions });
 }
 
+const childPort: typeof makeChildPort = makeChildPort;
 const clustersForAction: typeof clusterOwners = clusterOwners;
 const confinedEndpoint: typeof pinConfined = pinConfined;
 const declaredPolicies: typeof listDeclaredPolicies = listDeclaredPolicies;
+const extensionBudget: typeof makeExtensionBudget = makeExtensionBudget;
 const isProofEvent: typeof proofEvent = proofEvent;
 const checkWorkspaceWaits: typeof workspaceWaits = workspaceWaits;
 const inheritAutoSealedConfinement: typeof inheritMasks = inheritMasks;
@@ -241,6 +214,11 @@ const mergedOpenSpecs: typeof mergeOpenSpecs = mergeOpenSpecs;
 const verifyProgramPlan: typeof verifyReactions = verifyReactions;
 
 export type { Batch, Ticket } from "./batch.policy.ts";
+export type {
+  ChildPortOptions,
+  ExtensionBudgetEntry,
+  ExtensionBudgetOptions,
+} from "./child-port.policy.ts";
 export type {
   ActionRetrySpec,
   BindingMode,
@@ -280,6 +258,7 @@ export type {
 } from "./program.types.ts";
 export {
   checkWorkspaceWaits,
+  childPort,
   clustersForAction,
   compileOpenTopologySource,
   compileProgram,
@@ -287,6 +266,7 @@ export {
   confinedEndpoint,
   declaredPolicies,
   deriveObjective,
+  extensionBudget,
   inheritAutoSealedConfinement,
   isProofEvent,
   linkCost,

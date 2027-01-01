@@ -167,11 +167,13 @@ function declareCapability(member: Capability | Binding, effects: Record<string,
   }
   for (const [key, op] of Object.entries(member.operations)) {
     const retry: ActionRetrySpec | undefined = op.retry;
+    const { onProviderLost } = op;
     effects[`${member.id}.${key}`] = {
       input: op.input,
       outcomes: op.outcomes,
       cap: member.id,
       ...(retry !== undefined && { retry }),
+      ...(onProviderLost !== undefined && { onProviderLost }),
     };
   }
   return member.declaration;

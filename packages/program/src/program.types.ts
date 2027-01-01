@@ -1,10 +1,5 @@
 /** Authoring DSL for Seatd programs (`@seatd/program`). */
 import {
-  type AuthoredRule,
-  assemble,
-  type Context,
-  controller,
-  type Definition,
   movePort as finiteMenu,
   attach as lowerAttach,
   awakeable as lowerAwakeable,
@@ -12,32 +7,24 @@ import {
   delay as lowerDelay,
   emit as lowerEmit,
   stop as lowerStop,
-  type MonitorDefinition,
-  monitorState,
-  type Signature,
 } from "./authoring.ts";
-import { cap as capabilities, eventName, port as makePort, type Port } from "./bindings.ts";
+import { cap as capabilities, port as makePort } from "./bindings.ts";
 import { scope as scopes } from "./capabilities.types.ts";
+import {
+  DEFAULT_CHILD_PORT_RESERVE_MS as defaultChildPortReserveMs,
+  childPort as makeChildPort,
+  extensionBudget as makeExtensionBudget,
+} from "./child-port.policy.ts";
 import { cluster as makeCluster } from "./cluster.ts";
 import {
-  buildController,
   callerAction as makeCallerAction,
+  on as makeOn,
+  program as makeProgram,
   programAction as makeProgramAction,
+  reduce as makeReduce,
+  spec as makeSpec,
 } from "./program-builders.ts";
-import {
-  type Contract,
-  type Controller,
-  type ControllerIntent,
-  type Expr,
-  type Fields,
-  exits as outcomes,
-  type Reducer,
-  MAX_REQUESTS as requestCeiling,
-  type Source,
-  type SpecMonitor,
-} from "./program-data.types.ts";
-import type { Handles } from "./program-intents.types.ts";
-
+import { exits as outcomes, MAX_REQUESTS as requestCeiling } from "./program-data.types.ts";
 import {
   BATCH_ENVELOPE_TAG as batchEnvelopeTag,
   BATCH_ENVELOPE_VERSION as batchEnvelopeVersion,
@@ -50,13 +37,13 @@ import {
   stripCompilerLocations as stripSourceLocations,
 } from "./proposal.ts";
 
-// Only the authoring bundle sets this marker. An indirect call must not run
-// an unchecked constructor callback that the static lowering pass never saw.
-declare const programCheckedHandlerTag: string | undefined;
 const exits: typeof outcomes = outcomes;
 const BATCH_ENVELOPE_TAG: typeof batchEnvelopeTag = batchEnvelopeTag;
 const BATCH_ENVELOPE_VERSION: typeof batchEnvelopeVersion = batchEnvelopeVersion;
 const batchFrom: typeof makeBatchFrom = makeBatchFrom;
+const childPort: typeof makeChildPort = makeChildPort;
+const DEFAULT_CHILD_PORT_RESERVE_MS: typeof defaultChildPortReserveMs = defaultChildPortReserveMs;
+const extensionBudget: typeof makeExtensionBudget = makeExtensionBudget;
 const instantiate: typeof makeInstantiation = makeInstantiation;
 const PROPOSAL_ENVELOPE_TAG: typeof proposalEnvelopeTag = proposalEnvelopeTag;
 const PROPOSAL_ENVELOPE_VERSION: typeof proposalEnvelopeVersion = proposalEnvelopeVersion;
@@ -65,6 +52,11 @@ const stripCompilerLocations: typeof stripSourceLocations = stripSourceLocations
 const tsProposal: typeof makeTsProposal = makeTsProposal;
 const programAction: typeof makeProgramAction = makeProgramAction;
 const callerAction: typeof makeCallerAction = makeCallerAction;
+const on: typeof makeOn = makeOn;
+const reduce: typeof makeReduce = makeReduce;
+const program: typeof makeProgram = makeProgram;
+const spec: typeof makeSpec = makeSpec;
+const monitor: typeof makeSpec = makeSpec;
 
 const cap: typeof capabilities = capabilities;
 const port: typeof makePort = makePort;
@@ -77,90 +69,6 @@ const delay: typeof lowerDelay = lowerDelay;
 const emit: typeof lowerEmit = lowerEmit;
 const movePort: typeof finiteMenu = finiteMenu;
 const stop: typeof lowerStop = lowerStop;
-function on(
-  signature: Omit<Controller, "intent">,
-  handler: (constructors: Handles) => ControllerIntent,
-): Controller;
-function on<T = Fields, S extends Fields = Fields>(
-  signature: Signature<T>,
-  handler: (event: T, ctx: Context<S>) => ControllerIntent,
-): AuthoredRule;
-function on(
-  ...args: [
-    Signature<unknown> | Omit<Controller, "intent">,
-    ((event: never, ctx: Context) => ControllerIntent) | ControllerIntent,
-  ]
-): Controller {
-  if (isConstructorRule(args)) {
-    if (typeof programCheckedHandlerTag === "string" && !Object.hasOwn(args[1], programCheckedHandlerTag)) {
-      throw new Error("Unchecked program handler: use a statically resolved on() declaration");
-    }
-    return buildController(args[0], args[1]);
-  }
-  const [signature, handler] = args;
-  if (typeof handler === "function" || !isAuthored(signature)) {
-    throw new Error("Compile typed handlers with buildProgram");
-  }
-  return controller(signature, handler);
-}
-function isAuthored(
-  signature: Signature<unknown> | Omit<Controller, "intent">,
-): signature is Signature<unknown> {
-  return signature.requests?.every((request) => typeof request !== "string") ?? true;
-}
-function isConstructorRule(
-  args: readonly [Signature<unknown> | Omit<Controller, "intent">, unknown],
-): args is [Omit<Controller, "intent">, (constructors: Handles) => ControllerIntent] {
-  const [signature, handler] = args;
-  return (
-    typeof handler === "function" && typeof signature.when === "string" && typeof signature.id === "string"
-  );
-}
-function reduce<T = Fields, S = Readonly<Record<string, number>>>(
-  when: string | Port<T>,
-  handler: (state: S, event: T) => Fields,
-): Reducer;
-function reduce(
-  signature: Pick<Reducer, "id" | "when">,
-  patch: Reducer["patch"],
-  options?: { readonly compute?: Readonly<Record<string, Expr>> },
-): Reducer;
-function reduce(
-  signature: Pick<Reducer, "id" | "when"> | string | Port,
-  patch: Reducer["patch"] | ((state: never, event: never) => Fields),
-  options?: { readonly compute?: Readonly<Record<string, Expr>> },
-): Reducer {
-  if (typeof patch === "function") {
-    throw new Error("Compile typed reducers with buildProgram");
-  }
-  if (typeof signature === "string" || "name" in signature) {
-    const when = eventName(signature);
-    return { id: `reduce.${when}`, when, patch: {}, ...options };
-  }
-  return { ...signature, patch, ...options };
-}
-function program(source: Definition): Source {
-  return assemble(source);
-}
-function spec(contract: Contract): Contract;
-function spec(name: string, definition: MonitorDefinition): SpecMonitor;
-function spec(contractOrName: Contract | string, definition?: MonitorDefinition): Contract | SpecMonitor {
-  if (typeof contractOrName !== "string") {
-    return contractOrName;
-  }
-  if (!definition) {
-    throw new Error("Expected monitor definition");
-  }
-  return {
-    name: contractOrName,
-    ...definition,
-    observes: definition.observes.map(eventName),
-    states: Object.fromEntries(
-      Object.entries(definition.states).map(([key, state]) => [key, monitorState(state)]),
-    ),
-  };
-}
-const monitor: typeof spec = spec;
 
 export type {
   Action,
@@ -176,6 +84,11 @@ export type {
   Port,
   SandboxConfig,
 } from "./bindings.ts";
+export type {
+  ChildPortOptions,
+  ExtensionBudgetEntry,
+  ExtensionBudgetOptions,
+} from "./child-port.policy.ts";
 export type {
   ActionRetrySpec,
   AgentPromptMapping,
@@ -271,11 +184,14 @@ export {
   batchFrom,
   callerAction,
   cap,
+  childPort,
   choose,
   cluster,
+  DEFAULT_CHILD_PORT_RESERVE_MS,
   delay,
   emit,
   exits,
+  extensionBudget,
   instantiate,
   monitor,
   movePort,

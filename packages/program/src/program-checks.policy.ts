@@ -1,5 +1,5 @@
 import { validateExpr } from "./expr.policy.ts";
-import type { ControllerIntent, Exit, Fields, Reducer, Shape } from "./program.types.ts";
+import type { ControllerIntent, Exit, Fields, Reducer, Shape } from "./program-data.types.ts";
 import { MAX_PROGRAM_FIELDS, requireBoundedRecord, requireToken } from "./program-input-checks.policy.ts";
 
 const minMenuOptions = 2;

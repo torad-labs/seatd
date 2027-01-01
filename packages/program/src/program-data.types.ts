@@ -33,6 +33,7 @@ interface Effect {
   readonly outcomes: Readonly<Record<string, Shape>>;
   readonly cap?: string;
   readonly retry?: ActionRetrySpec;
+  readonly onProviderLost?: string;
 }
 
 interface Completion {

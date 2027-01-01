@@ -115,7 +115,7 @@ A program-only consumer can import `connectPrograms` from `@seatd/client/program
 | Nested loops & child runs | `cap.subprogram` (`run`, `spawnLoop`, `cancelLoop`) | Grant-verified (`extension.ports` matching `cap.id`, shared parent escrow) child run/batch supervision, crash-safe `scope.keyed` wake events, and automatic subtree/service teardown on `cancelLoop` or parent settlement. |
 | Human decision | `mode: "attended"` and a human policy | A selection for the open menu and checkpoint. |
 
-See [two Unix commands](../examples/programs/dispatch.ts), [the shared service](../examples/programs/service.ts), [its JSON lines peer](../examples/programs/catalog.ts), [the attended program](../examples/programs/attended.ts), and [the living self-evolving organism](../examples/programs/living-organism.ts). A cluster owns its seats and borrows clients. Its wires describe allowed connections, not permission to control another member. Set action and wall-time limits together. Cleanup drains dependents before providers.
+See [two Unix commands](../examples/programs/dispatch.ts), [the shared service](../examples/programs/service.ts), [its JSON lines peer](../examples/programs/catalog.ts), [the attended program](../examples/programs/attended.ts), [the self-healing zero-cap supervisor](../examples/programs/self-healing-supervisor.ts), [the capacity-governed job coordinator](../examples/programs/capacity-job-coordinator.ts), [the multi-stage RSI lab](../examples/programs/multi-stage-rsi-lab.ts), and [the living self-evolving organism](../examples/programs/living-organism.ts). A cluster owns its seats and borrows clients. Its wires describe allowed connections, not permission to control another member. Set action and wall-time limits together. Cleanup drains dependents before providers.
 
 Set `sandbox` on a cluster to supply the default for its `cap.program` and `cap.agent` seats, for example
 `sandbox: { profile: "worker", readOnlyPaths: ["/data"] }`. A seat's explicit sandbox replaces this default.
@@ -135,7 +135,12 @@ pool.actions.acquire({}, {
 
 The keys name arguments; the strings name state fields. Include both fields in the rule's explicit
 `reads` list if it has one. Late values override captured arguments at the first drain claim. Recovery
-uses that exact request, not a second read of the state.
+uses that exact request, not a second read of the state. Because `lateReads` resolves at drain time
+rather than acting as an acquisition predicate, make the cleanup action idempotent and treat an empty
+identifier (`""`, when acquisition was denied/lost or the resource was already released explicitly) as a
+harmless success no-op. Note also that `cap.service({ lease: "request" })` releases the service's RPC
+invocation slot after each call, not a logical grant inside the service: release logical grants explicitly
+as soon as work settles (before long external approvals), and keep `onExit` as the crash safety net.
 
 The stdio driver captures a bounded UTF-8 prefix and reports the complete stream’s `outputBytes` and `outputDigest`. It parses JSON only from complete output. A tool’s own JSON field named `truncated` keeps its value; otherwise that field describes the capture.
 
@@ -146,7 +151,7 @@ label, make a wait with no route to cold valid, or allow an unbounded hot cycle.
 
 An expiring wait can end in failure or exhaustion without proving success, including through a named expiry handler. A retry must spend a finite allowance. A success path must still satisfy the monitor and all required receipts. A policy that forbids a mandatory settlement duty is rejected before launch.
 
-A service client can rebind to a replacement provider only before a fresh claim. Delivery and recovery of an outstanding operation stay pinned to the original provider.
+A service client can rebind to a replacement provider only before a fresh claim. Delivery and recovery of an outstanding operation stay pinned to the original provider by default. When an action on a `cap.service` is explicitly idempotent, declare `onProviderLost: "OutcomeName"` on that action (pointing to a declared non-proof outcome accepting empty or `{ providerLost?, reason? }` fields, optionally paired with `retry: { retryOutcomes: ["OutcomeName"], ... }`): if the provider dies or is retired mid-call, Seatd journals that typed outcome instead of faulting the calling run so the program (or its retry rule) can re-acquire a fresh provider generation and reconcile safely. Non-service capabilities and unmarked service actions remain fail-closed.
 
 A stream gap that could hide a required observation still missing from the current evidence set invalidates that set as `withdrawn`. A later event cannot fill the gap. A gap confined to an unrelated channel does not invalidate the proof.
 
@@ -241,7 +246,45 @@ Every node in a Seatd program can itself be a full Seatd program: an inline `clu
 
 A managed program objective declares an `extension` with `maxProposals`, `maxActions`,
 `maxChildren`, `maxDepth` and a list of `ports`. Each port pins an `id`, an immutable child objective (`child`),
-the allowed `actions`, a positive `reserveMs` for the parent and optionally a successor role and `realmPolicy`.
+the allowed `actions`, a positive `reserveMs` for the parent and optionally a successor role, `deniedPaths`,
+`isOpenTopology`, and `realmPolicy`.
+
+Use `childPort(id, childSourceOrPlan, options?)` and `extensionBudget(entries, options?)` from
+`@seatd/program` instead of hand-stripping `__source_*` keys or computing escrow totals by hand:
+
+```ts
+import { attach, childPort, extensionBudget, instantiate, on, program } from "@seatd/program";
+
+const workerPort = childPort("worker", workerProgram, { reserveMs: 5_000 });
+
+export default program({
+  name: "zero-cap-supervisor",
+  mode: "service",
+  // Pure orchestrators need no dummy cap.stream: extension ports alone make a program managed.
+  limit: 2,
+  timeoutMs: 3_600_000,
+  extension: extensionBudget([{ port: workerPort, count: 2 }]),
+  effects: {
+    worker: {
+      input: { proposal: "string" },
+      outcomes: { workerDone: { child: "string" }, workerRefused: { reason: "string" } },
+    },
+  },
+  initial: { generation: 1 },
+  rules: [
+    on({ when: "program.started", reads: ["generation"], attaches: ["worker"] }, (_, ctx) =>
+      attach("worker", { proposal: instantiate(workerProgram, { generation: ctx.state.generation }) }),
+    ),
+    // ...
+  ],
+});
+```
+
+`extensionBudget` accepts bare `ExtensionPort` values or `{ port, count?, maxBatchSlots? }` entries
+and computes the exact `maxProposals`, `maxChildren`, `maxActions`, and `maxDepth` matching Seatd's
+static and runtime escrow rules across nested children and `batchFrom` waves. A pure orchestrator or
+supervisor program with `caps: []` and `extension.ports.length > 0` runs directly on the managed
+program host without needing a dummy capability or `cap.stream`.
 
 Each attachment reserves its worst-case action cost before launch. After a clean return, only
 the actions used by the child and its descendants stay charged to `extension.maxActions`.
@@ -314,9 +357,15 @@ the per-program 256-request ceiling with no outside driver loop.
 For a finite program, `limit` is the total request budget (at most 256). For a program with
 `mode: "service"`, it is the budget per epoch. Closing the last request starts the next epoch
 in the same journal transaction. The run ID, state, receipts, active leases and pending
-`onExit` actions survive. Epochs do not extend an in-flight request deadline or renew
-topology budgets. `seatd inspect` shows `serviceEpoch` after the first rollover, and
-`terminalLabel` and a bounded `returned` summary when the program provides them.
+`onExit` actions survive. Settled child attachments (`extension_links`) and settled `cap.subprogram`
+loops from prior service epochs drop out of active escrow accounting once the new epoch begins,
+while every historical row stays persisted for audit and any still-running child or loop from an
+earlier epoch stays charged until it settles. Pairing `mode: "service"` with `limit: K` and
+`extensionBudget([{ port, count: K }])` lets a supervisor restart children indefinitely across
+crashes and epochs without an outer shell or systemd respawn loop. Epochs do not extend an
+in-flight request deadline or relax `mode: "autonomous"` bounds. `seatd inspect` shows `serviceEpoch`
+after the first rollover, and `terminalLabel` and a bounded `returned` summary when the program
+provides them.
 
 ## External event wakes
 

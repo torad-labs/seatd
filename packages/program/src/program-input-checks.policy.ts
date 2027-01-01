@@ -1,5 +1,5 @@
 import { isToken, validateExpr } from "./expr.policy.ts";
-import type { CleanupIntent, Contract, Exit, Fields, Shape } from "./program.types.ts";
+import type { CleanupIntent, Contract, Exit, Fields, Shape } from "./program-data.types.ts";
 import { isProofEvent, isSuccessfulStop } from "./proof-events.policy.ts";
 import { isRecord } from "./schema.policy.ts";
 import { matchesFieldSchema } from "./schema-match.policy.ts";

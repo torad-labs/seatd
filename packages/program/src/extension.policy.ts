@@ -62,7 +62,7 @@ function declaration(objective: CheckObjective): void {
       "members",
     ]);
     for (const effect of Object.values(objective.contract.effects)) {
-      fields(effect, ["input", "outcomes", "cap", "caller", "retry"]);
+      fields(effect, ["input", "outcomes", "cap", "caller", "retry", "onProviderLost"]);
     }
   }
 }
@@ -111,7 +111,11 @@ function checker(goal: CheckObjective): CheckObjective {
 
 function cleanupFor(
   port: ExtensionPort,
-  { caps, endpoint }: { caps: readonly Capability[] | undefined; endpoint: Endpoint | undefined },
+  {
+    caps,
+    endpoint,
+    hasExtension,
+  }: { caps: readonly Capability[] | undefined; endpoint: Endpoint | undefined; hasExtension: boolean },
 ): number {
   const widened = caps?.some((cap) =>
     actionsOf(cap).some(
@@ -119,9 +123,9 @@ function cleanupFor(
     ),
   );
   if (
-    (!endpoint && (caps?.length ?? 0) === 0) ||
-    widened ||
-    endpoint?.actions.some((action) => !port.actions.includes(action))
+    (endpoint === undefined && (caps?.length ?? 0) === 0 && !hasExtension) ||
+    widened === true ||
+    endpoint?.actions.some((action) => !port.actions.includes(action)) === true
   ) {
     throw new Error(`${port.id}: child needs a managed endpoint within its action grant`);
   }
@@ -152,7 +156,11 @@ function pinChild(goal: CheckObjective, port: ExtensionPort, deadline: number): 
   validateClusters(goal.clusters, caps);
   requireSubset(goal.realmPolicy, port.realmPolicy, port.id);
   checkDelegation(goal);
-  const cleanup = cleanupFor(port, { endpoint, caps });
+  const cleanup = cleanupFor(port, {
+    endpoint,
+    caps,
+    hasExtension: (goal.extension?.ports.length ?? 0) > 0,
+  });
   if (goal.timeoutMs + cleanup + port.reserveMs > deadline) {
     throw new Error(`${port.id}: child exceeds parent deadline including cleanup and reserve`);
   }

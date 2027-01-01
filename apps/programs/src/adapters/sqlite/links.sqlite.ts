@@ -5,15 +5,15 @@ import type { PrecompiledProposalInput } from "../../run/proposal-envelope.polic
 import type { Admission, Request } from "../../run/reactions.policy.ts";
 import type { Broker } from "./broker.sqlite.ts";
 import { fingerprint, type LinkCommand } from "./link-command.sqlite.ts";
-import { admit, checkTime, type Reservation, remaining, waiting } from "./link-escrow.sqlite.ts";
+import { admit, checkTime, type Escrow, type Reservation, waiting } from "./link-escrow.sqlite.ts";
 import { hashedReservation, populateDynamicProposal } from "./link-proposal.sqlite.ts";
 import { authorize, decode, type Final, type Link, open, type Row } from "./link-state.sqlite.ts";
 import { settleLinkRow } from "./link-usage.sqlite.ts";
 import { ReactionStore } from "./reactions.sqlite.ts";
 import {
   ancestorCeilingOf,
+  computeAvailableEscrow,
   initExtensionTables,
-  readSubprogramEscrowUsage,
 } from "./subprogram-schema.sqlite.ts";
 import type { WorkflowStore } from "./workflows.sqlite.ts";
 
@@ -64,6 +64,10 @@ class Links {
     return row?.total ?? 0;
   }
 
+  availableEscrow(id: string, limits: Extension): Escrow {
+    return computeAvailableEscrow(this.db, this.journal, { id, limits, links: this.list(id) });
+  }
+
   private ancestors(run: string): number {
     return ancestorCeilingOf(this.db, this.journal, { run });
   }
@@ -71,10 +75,10 @@ class Links {
   private register(
     command: LinkCommand,
     reservation: Reservation,
-    fingerprintKey: string,
-    slot?: string,
+    options: { readonly fingerprintKey: string; readonly serviceEpoch: number; readonly slot?: string },
   ): Link {
     const { id, port, trigger } = command;
+    const { fingerprintKey, serviceEpoch, slot } = options;
     const child = `child:${crypto.randomUUID()}`;
     const digest = Bun.SHA256.hash(JSON.stringify(hashedReservation(reservation)), "hex");
     const pin = {
@@ -83,10 +87,16 @@ class Links {
       trigger,
       child,
       digest,
+      serviceEpoch,
       ...reservation,
       ...(slot !== undefined && { continuation: true as const }),
     };
     this.db.run("INSERT INTO extension_attempts VALUES(?,?,1)", [id, fingerprintKey]);
+    this.db.run("INSERT OR REPLACE INTO extension_attempt_epochs VALUES(?,?,?)", [
+      id,
+      fingerprintKey,
+      serviceEpoch,
+    ]);
     this.db.run("INSERT INTO extension_links VALUES(?,?,?,?,'host',1,'attached')", [
       id,
       slot ?? port,
@@ -110,16 +120,14 @@ class Links {
   private availableFor(id: string): {
     admission: Admission;
     limits: Extension;
-    available: ReturnType<typeof remaining>;
+    available: Escrow;
   } {
     const admission = this.journal.admission(id);
     const limits = admission.plan.objective.extension;
     if (!limits) {
       throw new Error("Parent has no extension ports");
     }
-    const sub = readSubprogramEscrowUsage(this.db, id);
-    const escrows = [...this.list(id).map((link) => link.escrow), ...sub.escrows];
-    return { admission, limits, available: remaining(limits, escrows, this.attemptCount(id) + sub.attempts) };
+    return { admission, limits, available: this.availableEscrow(id, limits) };
   }
 
   private attach(
@@ -142,6 +150,7 @@ class Links {
       throw exhausted;
     }
     const { revision, cut } = this.journal.read(id);
+    const serviceEpoch = cut.serviceEpoch ?? 1;
     const deadline = Math.min(this.ancestors(id), cut.deadline);
     const parent = { cut: { ...cut, deadline }, revision, plan: admission.plan, limits, available };
     let reservation: Reservation;
@@ -161,9 +170,14 @@ class Links {
         throw error;
       }
       this.db.run("INSERT INTO extension_attempts VALUES(?,?,0)", [id, key]);
+      this.db.run("INSERT OR REPLACE INTO extension_attempt_epochs VALUES(?,?,?)", [id, key, serviceEpoch]);
       return error;
     }
-    return this.register(command, reservation, key, dynamic?.slot);
+    return this.register(command, reservation, {
+      fingerprintKey: key,
+      serviceEpoch,
+      ...(dynamic !== undefined && { slot: dynamic.slot }),
+    });
   }
 
   private move(command: LinkCommand, actor: string, link: Link): Link {

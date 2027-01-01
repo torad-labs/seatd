@@ -14,7 +14,11 @@ interface Context {
 }
 
 function hasManagedCapabilities(plan: Command["plan"]): boolean {
-  return plan?.endpoint !== undefined || (plan?.caps !== undefined && plan.caps.length > 0);
+  return (
+    plan?.endpoint !== undefined ||
+    (plan?.caps !== undefined && plan.caps.length > 0) ||
+    (plan?.objective.extension?.ports.length ?? 0) > 0
+  );
 }
 
 function admit(ctx: Context, command: Command, existing: Lifetime | undefined): Lifetime {

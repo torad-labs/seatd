@@ -1,5 +1,17 @@
-import type { Expr } from "./expr.policy.ts";
+import {
+  type AuthoredRule,
+  assemble,
+  type Context,
+  controller,
+  type Definition,
+  type MonitorDefinition,
+  monitorState,
+  type Signature,
+} from "./authoring.ts";
+import { eventName, type Port } from "./bindings.ts";
+import type { Expr, Fields } from "./expr.policy.ts";
 import type { Shape } from "./field-schema.policy.ts";
+import type { Contract, Source, SpecMonitor } from "./program-data.types.ts";
 import type {
   AttachIntent,
   AwakeableIntent,
@@ -18,11 +30,16 @@ import type {
   MatchIntent,
   MenuChoice,
   MenuChoiceOptions,
+  Reducer,
   RequestIntent,
   RequestOptions,
   StopIntent,
 } from "./program-intents.types.ts";
 import type { Action, Input } from "./shape-payload.types.ts";
+
+// Only the authoring bundle sets this marker. An indirect call must not run
+// an unchecked constructor callback that the static lowering pass never saw.
+declare const programCheckedHandlerTag: string | undefined;
 
 interface ProgramAction<S extends Shape> extends Action<Input<S>, undefined> {
   from(reads: Readonly<Record<keyof S, string>>): RequestIntent;
@@ -143,5 +160,94 @@ function buildController(
   return { ...signature, intent: handler(handles) };
 }
 
+function isAuthored(
+  signature: Signature<unknown> | Omit<Controller, "intent">,
+): signature is Signature<unknown> {
+  return signature.requests?.every((request) => typeof request !== "string") ?? true;
+}
+
+function isConstructorRule(
+  args: readonly [Signature<unknown> | Omit<Controller, "intent">, unknown],
+): args is [Omit<Controller, "intent">, (constructors: Handles) => ControllerIntent] {
+  const [signature, handler] = args;
+  return (
+    typeof handler === "function" && typeof signature.when === "string" && typeof signature.id === "string"
+  );
+}
+
+function on(
+  signature: Omit<Controller, "intent">,
+  handler: (constructors: Handles) => ControllerIntent,
+): Controller;
+function on<T = Fields, S extends Fields = Fields>(
+  signature: Signature<T>,
+  handler: (event: T, ctx: Context<S>) => ControllerIntent,
+): AuthoredRule;
+function on(
+  ...args: [
+    Signature<unknown> | Omit<Controller, "intent">,
+    ((event: never, ctx: Context) => ControllerIntent) | ControllerIntent,
+  ]
+): Controller {
+  if (isConstructorRule(args)) {
+    if (typeof programCheckedHandlerTag === "string" && !Object.hasOwn(args[1], programCheckedHandlerTag)) {
+      throw new Error("Unchecked program handler: use a statically resolved on() declaration");
+    }
+    return buildController(args[0], args[1]);
+  }
+  const [signature, handler] = args;
+  if (typeof handler === "function" || !isAuthored(signature)) {
+    throw new Error("Compile typed handlers with buildProgram");
+  }
+  return controller(signature, handler);
+}
+
+function reduce<T = Fields, S = Readonly<Record<string, number>>>(
+  when: string | Port<T>,
+  handler: (state: S, event: T) => Fields,
+): Reducer;
+function reduce(
+  signature: Pick<Reducer, "id" | "when">,
+  patch: Reducer["patch"],
+  options?: { readonly compute?: Readonly<Record<string, Expr>> },
+): Reducer;
+function reduce(
+  signature: Pick<Reducer, "id" | "when"> | string | Port,
+  patch: Reducer["patch"] | ((state: never, event: never) => Fields),
+  options?: { readonly compute?: Readonly<Record<string, Expr>> },
+): Reducer {
+  if (typeof patch === "function") {
+    throw new Error("Compile typed reducers with buildProgram");
+  }
+  if (typeof signature === "string" || "name" in signature) {
+    const when = eventName(signature);
+    return { id: `reduce.${when}`, when, patch: {}, ...options };
+  }
+  return { ...signature, patch, ...options };
+}
+
+function program(source: Definition): Source {
+  return assemble(source);
+}
+
+function spec(contract: Contract): Contract;
+function spec(name: string, definition: MonitorDefinition): SpecMonitor;
+function spec(contractOrName: Contract | string, definition?: MonitorDefinition): Contract | SpecMonitor {
+  if (typeof contractOrName !== "string") {
+    return contractOrName;
+  }
+  if (!definition) {
+    throw new Error("Expected monitor definition");
+  }
+  return {
+    name: contractOrName,
+    ...definition,
+    observes: definition.observes.map(eventName),
+    states: Object.fromEntries(
+      Object.entries(definition.states).map(([key, state]) => [key, monitorState(state)]),
+    ),
+  };
+}
+
 export type { ProgramAction };
-export { buildController, callerAction, programAction };
+export { buildController, callerAction, on, program, programAction, reduce, spec };

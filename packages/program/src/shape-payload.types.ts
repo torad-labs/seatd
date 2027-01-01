@@ -25,6 +25,7 @@ interface Operation extends NativeOperation {
   readonly stdio?: StdioMapping;
   readonly input: Shape;
   readonly retry?: ActionRetrySpec;
+  readonly onProviderLost?: string;
 }
 
 type Operations = Readonly<Record<string, Operation>>;

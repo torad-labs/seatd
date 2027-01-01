@@ -48,7 +48,10 @@ interface SettlementContext {
 }
 
 function isMultiCap(row: Lifetime): boolean {
-  return row.plan.caps !== undefined && row.plan.caps.length > 0;
+  return (
+    (row.plan.caps !== undefined && row.plan.caps.length > 0) ||
+    (row.plan.endpoint === undefined && (row.plan.objective.extension?.ports.length ?? 0) > 0)
+  );
 }
 
 function isCleanDisposition(ctx: SettlementContext, row: Lifetime): boolean {

@@ -74,7 +74,7 @@ class SpawnedLoopStore {
     this.db.transaction(() => this.db.run(SUBPROGRAM_SCHEMA)).immediate();
   }
 
-  register(record: SpawnedLoopRecord): void {
+  register(record: SpawnedLoopRecord, options?: { readonly serviceEpoch?: number }): void {
     this.db.run(
       `INSERT INTO spawned_loops(
          child, parent, operation, kind, subject, is_batch, batch_json, escrow_json,
@@ -98,14 +98,29 @@ class SpawnedLoopStore {
         JSON.stringify(record.plan),
       ],
     );
+    if (options?.serviceEpoch !== undefined) {
+      this.db.run("INSERT OR REPLACE INTO spawned_loop_epochs(child, service_epoch) VALUES(?,?)", [
+        record.child,
+        options.serviceEpoch,
+      ]);
+    }
   }
 
-  recordAttempt(parent: string, operation: string, isAccepted: boolean): void {
-    this.db.run("INSERT OR IGNORE INTO subprogram_attempts(parent, operation, accepted) VALUES(?,?,?)", [
-      parent,
-      operation,
-      Number(isAccepted),
-    ]);
+  recordAttempt(
+    parent: string,
+    operation: string,
+    options: { readonly isAccepted: boolean; readonly serviceEpoch?: number },
+  ): void {
+    const inserted = this.db.run(
+      "INSERT OR IGNORE INTO subprogram_attempts(parent, operation, accepted) VALUES(?,?,?)",
+      [parent, operation, Number(options.isAccepted)],
+    );
+    if (inserted.changes > 0 && options.serviceEpoch !== undefined) {
+      this.db.run(
+        "INSERT OR REPLACE INTO subprogram_attempt_epochs(parent, operation, service_epoch) VALUES(?,?,?)",
+        [parent, operation, options.serviceEpoch],
+      );
+    }
   }
 
   read(child: string): SpawnedLoopRecord | undefined {

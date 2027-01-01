@@ -1,7 +1,7 @@
 import type { Batch, Extension, ProgramPlan } from "@seatd/program/reactions";
 import type { Batches } from "../adapters/sqlite/batches.sqlite.ts";
 import type { Endpoints } from "../adapters/sqlite/endpoints.sqlite.ts";
-import { checkTime, type Escrow, remaining, reserveWithin } from "../adapters/sqlite/link-escrow.sqlite.ts";
+import { checkTime, type Escrow, reserveWithin } from "../adapters/sqlite/link-escrow.sqlite.ts";
 import type { Links } from "../adapters/sqlite/links.sqlite.ts";
 import type { ReactionStore } from "../adapters/sqlite/reactions.sqlite.ts";
 import type {
@@ -9,11 +9,7 @@ import type {
   SpawnedLoopRecord,
   SpawnedLoopStore,
 } from "../adapters/sqlite/spawned-loops.sqlite.ts";
-import {
-  ancestorCeilingOf,
-  hasForeignRunReference,
-  readSubprogramEscrowUsage,
-} from "../adapters/sqlite/subprogram-schema.sqlite.ts";
+import { ancestorCeilingOf, hasForeignRunReference } from "../adapters/sqlite/subprogram-schema.sqlite.ts";
 import type { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
 import { admit as admitRun } from "./run-admission.ts";
 import type { CompiledSubprogramProposal } from "./spawned-loop-proposal.ts";
@@ -72,12 +68,7 @@ function isSameOwnedExecution(existing: SpawnedLoopRecord, req: SubprogramAdmiss
 }
 
 function availableEscrowFor(ctx: SubprogramAdmissionContext, limits: Extension, parentRun: string): Escrow {
-  const subUsage = readSubprogramEscrowUsage(ctx.store.db, parentRun);
-  return remaining(
-    limits,
-    [...ctx.links.list(parentRun).map((link) => link.escrow), ...subUsage.escrows],
-    ctx.links.attemptCount(parentRun) + subUsage.attempts,
-  );
+  return ctx.links.availableEscrow(parentRun, limits);
 }
 
 function subprogramDeadlineOf(ctx: SubprogramAdmissionContext, req: SubprogramAdmissionRequest): number {
@@ -126,7 +117,11 @@ function debitRefusedSubprogramAttempt(
   ctx.store.db
     .transaction(() => {
       if (availableEscrowFor(ctx, extension, options.parentRun).proposals >= 1) {
-        ctx.loops.recordAttempt(options.parentRun, options.operation, false);
+        const serviceEpoch = ctx.journal.read(options.parentRun).cut.serviceEpoch ?? 1;
+        ctx.loops.recordAttempt(options.parentRun, options.operation, {
+          isAccepted: false,
+          serviceEpoch,
+        });
       }
     })
     .immediate();
@@ -189,9 +184,10 @@ function admitSubprogramExecution(
       } else {
         ctx.batches.admit(req.childRunId, plan, batch);
       }
+      const serviceEpoch = ctx.journal.read(req.parentRun).cut.serviceEpoch ?? 1;
       const record = buildAdmittedLoopRecord(req, { escrow, deadline });
-      ctx.loops.recordAttempt(req.parentRun, req.operation, true);
-      ctx.loops.register(record);
+      ctx.loops.recordAttempt(req.parentRun, req.operation, { isAccepted: true, serviceEpoch });
+      ctx.loops.register(record, { serviceEpoch });
       return record;
     })
     .immediate();

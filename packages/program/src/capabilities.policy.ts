@@ -1,6 +1,6 @@
 import { isBindingMode } from "@seatd/protocol/verb-spec";
 import { AGENT_TURN_NATIVE_ACTIONS, FORBIDDEN_AGENT_ACTIONS } from "./agent-prompts.policy.ts";
-import { actionsOf } from "./capability-actions.policy.ts";
+import { actionsOf, checkProviderLostOwnership } from "./capability-actions.policy.ts";
 import { pin } from "./endpoint.policy.ts";
 import { compareKey } from "./field-schema.policy.ts";
 import type { Capability, CheckObjective, Endpoint } from "./program.types.ts";
@@ -263,6 +263,7 @@ function capsFor(
     if (declared !== undefined && declared.length > 0 && objective.endpoint === undefined) {
       throw new Error("Supply capabilities in the independent objective");
     }
+    checkProviderLostOwnership(objective, undefined);
     return undefined;
   }
   const ids = new Set<string>();
@@ -287,12 +288,9 @@ function capsFor(
       throw new Error("Declared capabilities do not match the launch objective");
     }
   }
-  checkAuthorization(
-    callers,
-    collectRequiredActions(objective, requests),
-    qualifiedActions,
-    unqualifiedCounts,
-  );
+  const required = collectRequiredActions(objective, requests);
+  checkAuthorization(callers, required, qualifiedActions, unqualifiedCounts);
+  checkProviderLostOwnership(objective, sorted);
   return sorted;
 }
 
