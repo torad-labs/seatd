@@ -169,7 +169,13 @@ function buildPermissionAnswer(
   if (isAllow) {
     return ok({ requestId, toolUseId, fingerprint, decision: "allow" });
   }
-  return ok({ requestId, toolUseId, fingerprint, decision: "deny", ...(message !== undefined && { message }) });
+  return ok({
+    requestId,
+    toolUseId,
+    fingerprint,
+    decision: "deny",
+    ...(message !== undefined && { message }),
+  });
 }
 
 function buildAnswerCommand(tokens: CommandTokens): Result<AnswerCommand, string> {

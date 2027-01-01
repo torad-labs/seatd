@@ -5,10 +5,6 @@ import type {
 } from "@seatd/protocol/pipe-control-wire";
 import { isJsonRecord, parseJsonRecordLine, recordField, stringField } from "../acp/acp-json.policy.ts";
 import { callFingerprintOf } from "../drivers/claude-call-fingerprint.policy.ts";
-import { type SeatFrame, seatLineOf, seatLineOfFrame } from "./pipe-open-turn.policy.ts";
-import type { OpenTurnWatch } from "./pipe-open-turn.service.ts";
-import type { DecodedChildLine } from "./pipe-open-turn-output.service.ts";
-import { createOwnQuestions, type OwnQuestions } from "./pipe-own-questions.service.ts";
 import {
   type Answering,
   type AnswerTarget,
@@ -16,6 +12,10 @@ import {
   closeAnswered,
   closePrompt,
 } from "./pipe-answer-gate.service.ts";
+import { type SeatFrame, seatLineOf, seatLineOfFrame } from "./pipe-open-turn.policy.ts";
+import type { OpenTurnWatch } from "./pipe-open-turn.service.ts";
+import type { DecodedChildLine } from "./pipe-open-turn-output.service.ts";
+import { createOwnQuestions, type OwnQuestions } from "./pipe-own-questions.service.ts";
 import { permissionLineOf, selectPermission } from "./pipe-permission-answer.policy.ts";
 import { type PendingQuestion, responseLineOf } from "./pipe-questions.policy.ts";
 import type { Insertion } from "./pipe-relay.types.ts";
@@ -90,7 +90,12 @@ function observePermission(state: TrackerState, frame: SeatFrame, requestId: str
   }
   const toolUseId = stringField(request, "tool_use_id") ?? "";
   const isTurns = stringField(request, "agent_id") === undefined && state.openTurn.hasTurnStarted();
-  const asked: PendingQuestion = { requestId, toolUseId, input: recordField(request, "input") ?? {}, isTurns };
+  const asked: PendingQuestion = {
+    requestId,
+    toolUseId,
+    input: recordField(request, "input") ?? {},
+    isTurns,
+  };
   if (tool === ASK_USER_QUESTION_TOOL) {
     state.approvals.delete(requestId);
     if (!isReplayOf(state.pending.get(requestId), asked)) {
@@ -193,7 +198,11 @@ async function writeAnswer(state: TrackerState, answering: Answering): Promise<P
   const insertion = bounded.value;
   if (insertion === "replaced") {
     if (state.generation !== askedIn) {
-      return failedAnswer(id, "the program that asked was replaced before the answer reached it", "not-pending");
+      return failedAnswer(
+        id,
+        "the program that asked was replaced before the answer reached it",
+        "not-pending",
+      );
     }
     const reason =
       "the prompt was answered in Desktop, withdrawn, or ended with its turn before this answer was written";

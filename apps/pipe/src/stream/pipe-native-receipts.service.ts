@@ -66,7 +66,8 @@ class NativeReceipts extends DriverState {
     const command = permissionCommandOf(action);
     const { controls } = this.actions.driver;
     if (command === undefined) {
-      const detail = "the answer does not name its prompt, request, tool call and fingerprint with a decision";
+      const detail =
+        "the answer does not name its prompt, request, tool call and fingerprint with a decision";
       return { outcome: "refused", detail };
     }
     if (controls === undefined) {

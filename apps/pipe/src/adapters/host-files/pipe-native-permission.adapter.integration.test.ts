@@ -188,36 +188,39 @@ test("a native Desktop seat shows the prompt it has open and refuses every answe
 test.each([
   ["allow", "allowed"],
   ["deny", "denied"],
-] as const)("a native Desktop seat takes %s for its open prompt once, and closes Desktop's prompt", async (decision, settled) => {
-  await withSession(async (session) => {
-    expect(await answerPrompt(session, "answer", { payload: { decision } })).toMatchObject({
-      outcome: "accepted",
-    });
-    expect(await until(() => outcomeOf(session, "answer"))).toBe("applied");
-    await until(() => factsOf(session, "promptSettled")[0]);
-    // A second answer finds no open prompt, and the first one sent again is told its own receipt.
-    expect(await answerPrompt(session, "again", { payload: { decision } })).toMatchObject({
-      outcome: "refused",
-      reason: "stale_target",
-    });
-    expect(await answerPrompt(session, "answer", { payload: { decision } })).toMatchObject({
-      id: "answer",
-      outcome: "applied",
-    });
-    expect(await ended(session)).toBe(0);
-    expect(answeredOf(session).map((said) => said.read)).toMatchObject([
-      {
-        type: "control_response",
-        response: {
-          subtype: "success",
-          ...Object.fromEntries([["request_id", "req-1"]]),
-          response: { behavior: decision, ...Object.fromEntries([["toolUseID", "toolu_1"]]) },
+] as const)(
+  "a native Desktop seat takes %s for its open prompt once, and closes Desktop's prompt",
+  async (decision, settled) => {
+    await withSession(async (session) => {
+      expect(await answerPrompt(session, "answer", { payload: { decision } })).toMatchObject({
+        outcome: "accepted",
+      });
+      expect(await until(() => outcomeOf(session, "answer"))).toBe("applied");
+      await until(() => factsOf(session, "promptSettled")[0]);
+      // A second answer finds no open prompt, and the first one sent again is told its own receipt.
+      expect(await answerPrompt(session, "again", { payload: { decision } })).toMatchObject({
+        outcome: "refused",
+        reason: "stale_target",
+      });
+      expect(await answerPrompt(session, "answer", { payload: { decision } })).toMatchObject({
+        id: "answer",
+        outcome: "applied",
+      });
+      expect(await ended(session)).toBe(0);
+      expect(answeredOf(session).map((said) => said.read)).toMatchObject([
+        {
+          type: "control_response",
+          response: {
+            subtype: "success",
+            ...Object.fromEntries([["request_id", "req-1"]]),
+            response: { behavior: decision, ...Object.fromEntries([["toolUseID", "toolu_1"]]) },
+          },
         },
-      },
-    ]);
-    expect(factsOf(session, "promptSettled")).toMatchObject([{ native: "req-1", outcome: settled }]);
-    expect(session.seen.filter((line) => line.includes('"control_cancel_request"'))).toEqual([
-      '{"type":"control_cancel_request","request_id":"req-1"}',
-    ]);
-  });
-});
+      ]);
+      expect(factsOf(session, "promptSettled")).toMatchObject([{ native: "req-1", outcome: settled }]);
+      expect(session.seen.filter((line) => line.includes('"control_cancel_request"'))).toEqual([
+        '{"type":"control_cancel_request","request_id":"req-1"}',
+      ]);
+    });
+  },
+);

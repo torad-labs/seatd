@@ -100,7 +100,10 @@ function answersRead(stdout: string): readonly Readonly<Record<string, unknown>>
  * The requests Desktop was told are over: `live` while the program still ran, and `atEnd` once it had ended, when the
  * launcher closes for Desktop whatever the program still asked.
  */
-function closedForDesktop(stdout: string): { readonly live: readonly unknown[]; readonly atEnd: readonly unknown[] } {
+function closedForDesktop(stdout: string): {
+  readonly live: readonly unknown[];
+  readonly atEnd: readonly unknown[];
+} {
   const lines = stdout.split("\n");
   const ended = lines.indexOf(JSON.stringify(STILL_RUNNING));
   if (ended === -1) {
@@ -179,7 +182,10 @@ test(
       });
     }
     // The program takes its request back: an answer that comes after is for nothing.
-    await says(scene, { type: "control_cancel_request", ...Object.fromEntries([["request_id", ASKED.request]]) });
+    await says(scene, {
+      type: "control_cancel_request",
+      ...Object.fromEntries([["request_id", ASKED.request]]),
+    });
     await awaitValue(
       scene.daemon,
       async () => {

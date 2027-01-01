@@ -92,7 +92,8 @@ const FLAG_DESCRIPTIONS: Readonly<Record<string, string>> = {
   "--tool-use-id": "alias for --tool-use",
   "--answers": "JSON object mapping question text to answer string",
   "--annotations": "JSON object mapping question text to { notes?: string }",
-  "--request": "request id of one pending request to use a tool, allowed or denied with --tool-use and --fingerprint",
+  "--request":
+    "request id of one pending request to use a tool, allowed or denied with --tool-use and --fingerprint",
   "--fingerprint": "the fingerprint of that tool call, as its open prompt gives it (callFingerprint)",
   "--allow": "allow the request to use a tool that --request, --tool-use and --fingerprint name",
   "--deny": "decline the pending AskUserQuestion, or deny the request to use a tool that --request names",

@@ -1,5 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import { PIPE_CONTROL_CAPABILITY, PIPE_CONTROL_PERMISSION_CAPABILITY } from "@seatd/protocol/verb-pipe-control";
+import {
+  PIPE_CONTROL_CAPABILITY,
+  PIPE_CONTROL_PERMISSION_CAPABILITY,
+} from "@seatd/protocol/verb-pipe-control";
 import { connectTo, helloWith, startRecordingDaemon } from "./_fake-daemon.ts";
 
 const CONTROL_HELLO = helloWith("write-enc", PIPE_CONTROL_CAPABILITY);
@@ -135,7 +138,12 @@ describe("pipeControl answerQuestion client helper", () => {
 });
 
 describe("pipeControl answerPermission client helper", () => {
-  const request = { requestId: "req-1", toolUseId: "toolu_1", fingerprint: "9f2c", decision: "allow" } as const;
+  const request = {
+    requestId: "req-1",
+    toolUseId: "toolu_1",
+    fingerprint: "9f2c",
+    decision: "allow",
+  } as const;
 
   test("answerPermission sends the request's three names and its decision, and reads the receipt", async () => {
     const answered = { seat: "lab", kind: "answerPermission", status: "answered", behavior: "allow" };

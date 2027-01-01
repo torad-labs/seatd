@@ -45,7 +45,6 @@ describe("pipeControl arguments", () => {
       action: { kind: "answerQuestion", deny: true, message: "not now" },
     };
     expect(parsePipeControl(pipeControlArgumentsOf(deny))).toEqual({ ok: true, value: deny });
-
   });
 
   test("an answer cannot drop contradictory or mistyped fields to look like an allow or denial", () => {
@@ -69,10 +68,11 @@ describe("pipeControl arguments", () => {
     }
     expect(parsePipeControl({ seat: "lab", action: { kind: "unknown" } })).toMatchObject({
       ok: false,
-      error: { reason: "pipeControl action.kind must be setModel, setEffort, answerQuestion or answerPermission" },
+      error: {
+        reason: "pipeControl action.kind must be setModel, setEffort, answerQuestion or answerPermission",
+      },
     });
   });
-
 });
 
 describe("pipeControl answerPermission arguments", () => {

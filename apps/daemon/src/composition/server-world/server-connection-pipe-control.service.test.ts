@@ -108,7 +108,12 @@ test("an answer to a request to use a tool reaches only the launcher of its seat
 
     const receipt = { requestId: "req-1", toolUseId: "toolu_1", behavior: "allow" };
     const controlResult = { id: objectOf(control ?? null).id ?? null, ok: true, ...receipt };
-    target.peer.verb("pipeInput", { seat: "desk-1", token: target.token, controlResult, isControlReport: true });
+    target.peer.verb("pipeInput", {
+      seat: "desk-1",
+      token: target.token,
+      controlResult,
+      isControlReport: true,
+    });
     await untilUnread(caller, 1);
     expect(okResult(onlyResponse(caller.messages()))).toEqual({
       seat: "desk-1",
@@ -130,7 +135,13 @@ test("a launcher that answers questions only is sent no answer to a request to u
     launcher.verb("pipeInput", { seat, token, capabilities: ["answer-question"] });
     await settled();
 
-    const action = { kind: "answerPermission", requestId: "r", toolUseId: "t", fingerprint: "f", decision: "deny" };
+    const action = {
+      kind: "answerPermission",
+      requestId: "r",
+      toolUseId: "t",
+      fingerprint: "f",
+      decision: "deny",
+    };
     // An answer that leaves out what it answers is no answer, to any launcher.
     caller.verb("pipeControl", { seat, action: { ...action, fingerprint: "" } });
     await untilUnread(caller, 1);

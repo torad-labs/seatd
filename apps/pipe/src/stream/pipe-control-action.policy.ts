@@ -70,7 +70,11 @@ function promptOf(command: PipeControlCommand): CurrentEntity | undefined {
 }
 
 /** The command an `answer_prompt` action is, or none when it leaves out any of what it must name. */
-function permissionCommandOf({ id, payload, targetEntity }: PipeAction): PipeAnswerPermissionCommand | undefined {
+function permissionCommandOf({
+  id,
+  payload,
+  targetEntity,
+}: PipeAction): PipeAnswerPermissionCommand | undefined {
   if (!isJsonObjectValue(payload) || targetEntity?.id !== payload.prompt) {
     return undefined;
   }

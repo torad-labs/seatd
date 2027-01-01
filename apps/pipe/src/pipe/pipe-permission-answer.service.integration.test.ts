@@ -68,7 +68,10 @@ function decisionsOf({ daemon }: Scene): readonly unknown[] {
 type Program = Scene["host"]["started"][number] | undefined;
 
 /** The answers on a program's input, each whole, and anything that reached it as a message. */
-function inputOf(program: Program): { readonly answers: readonly unknown[]; readonly words: readonly string[] } {
+function inputOf(program: Program): {
+  readonly answers: readonly unknown[];
+  readonly words: readonly string[];
+} {
   const lines = (program?.read?.join("") ?? "").split("\n").filter((line) => line.length > 0);
   return {
     answers: lines
@@ -106,7 +109,11 @@ async function command(
 async function asking(
   scene: Scene,
   asked: readonly string[],
-): Promise<{ readonly running: ReturnType<typeof launch>; readonly program: Program; readonly named: JsonObject }> {
+): Promise<{
+  readonly running: ReturnType<typeof launch>;
+  readonly program: Program;
+  readonly named: JsonObject;
+}> {
   const { host, daemon } = scene;
   host.send(`${INITIALIZE}\n`);
   const running = launch(scene);
@@ -133,40 +140,43 @@ function endOf(scene: Scene, running: { finish(): Promise<number> }): Promise<nu
 test.each([
   ["allow", { behavior: "allow", updatedInput: INPUT }, {}],
   ["deny", { behavior: "deny", message: "not on this machine" }, { message: "not on this machine" }],
-] as const)("a request to use a tool takes %s once, as Desktop would give it, and Desktop's prompt is closed", async (decision, given, more) => {
-  await inScene({ pipeInput: [] }, async (scene) => {
-    const { running, program, named } = await asking(scene, [ASKED, SIBLING]);
-    // The launcher says on its asks that it takes such an answer, which is what the daemon sends it by.
-    expect(scene.daemon.sent("pipeInput")[0]?.capabilities).toContain("answer-permission");
-    const control = { ...named, decision, ...more };
-    expect(await command(scene, running, { program, control: { id: "a1", ...control } })).toEqual([
-      ["a1", "req-1", "toolu_1", decision],
-    ]);
-    // The same answer again, and the other decision, find nothing to answer and write nothing.
-    for (const [id, again] of [
-      ["a2", control],
-      ["a3", { ...named, decision: "deny" }],
-      ["a4", { ...named, decision: "allow" }],
-    ] as const) {
-      expect(await command(scene, running, { program, control: { id, ...again } }), id).toEqual([
-        [id, false, "not-pending"],
+] as const)(
+  "a request to use a tool takes %s once, as Desktop would give it, and Desktop's prompt is closed",
+  async (decision, given, more) => {
+    await inScene({ pipeInput: [] }, async (scene) => {
+      const { running, program, named } = await asking(scene, [ASKED, SIBLING]);
+      // The launcher says on its asks that it takes such an answer, which is what the daemon sends it by.
+      expect(scene.daemon.sent("pipeInput")[0]?.capabilities).toContain("answer-permission");
+      const control = { ...named, decision, ...more };
+      expect(await command(scene, running, { program, control: { id: "a1", ...control } })).toEqual([
+        ["a1", "req-1", "toolu_1", decision],
       ]);
-    }
-    expect(inputOf(program)).toEqual({
-      answers: [
-        {
-          subtype: "success",
-          ...wireObject([["request_id", "req-1"]]),
-          response: { ...given, ...wireObject([["toolUseID", "toolu_1"]]) },
-        },
-      ],
-      words: [],
+      // The same answer again, and the other decision, find nothing to answer and write nothing.
+      for (const [id, again] of [
+        ["a2", control],
+        ["a3", { ...named, decision: "deny" }],
+        ["a4", { ...named, decision: "allow" }],
+      ] as const) {
+        expect(await command(scene, running, { program, control: { id, ...again } }), id).toEqual([
+          [id, false, "not-pending"],
+        ]);
+      }
+      expect(inputOf(program)).toEqual({
+        answers: [
+          {
+            subtype: "success",
+            ...wireObject([["request_id", "req-1"]]),
+            response: { ...given, ...wireObject([["toolUseID", "toolu_1"]]) },
+          },
+        ],
+        words: [],
+      });
+      // Desktop is told to close the prompt that was answered, and not the one the program still asks.
+      expect(closedOf(running.seen())).toEqual(["req-1"]);
+      expect(await endOf(scene, running)).toBe(0);
     });
-    // Desktop is told to close the prompt that was answered, and not the one the program still asks.
-    expect(closedOf(running.seen())).toEqual(["req-1"]);
-    expect(await endOf(scene, running)).toBe(0);
-  });
-});
+  },
+);
 
 test("an answer that names another request, tool call or input reaches no request, and each keeps its own answer", async () => {
   await inScene({ pipeInput: [] }, async (scene) => {
@@ -187,7 +197,12 @@ test("an answer that names another request, tool call or input reaches no reques
     expect(inputOf(program)).toEqual({ answers: [], words: [] });
     expect(closedOf(running.seen())).toEqual([]);
     // The one named whole is answered, and the other still takes its own.
-    const second = { kind: "answerPermission", requestId: "req-2", toolUseId: "toolu_2", fingerprint: siblings };
+    const second = {
+      kind: "answerPermission",
+      requestId: "req-2",
+      toolUseId: "toolu_2",
+      fingerprint: siblings,
+    };
     expect(
       await command(scene, running, { program, control: { id: "r1", ...named, decision: "allow" } }),
     ).toEqual([["r1", "req-1", "toolu_1", "allow"]]);
@@ -261,7 +276,11 @@ test("neither kind of prompt is answered as the other, and nothing reaches the p
       ]);
     }
     // An allow that names the question is not for it either.
-    const asQuestion = { requestId: "req-q", toolUseId: "toolu_q", fingerprint: await shownFingerprint(question) };
+    const asQuestion = {
+      requestId: "req-q",
+      toolUseId: "toolu_q",
+      fingerprint: await shownFingerprint(question),
+    };
     const control = { id: "p", ...named, ...asQuestion, decision: "allow" };
     expect(await command(scene, running, { program, control })).toEqual([["p", false, "not-pending"]]);
     expect(inputOf(program)).toEqual({ answers: [], words: [] });
