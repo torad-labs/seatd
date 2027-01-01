@@ -63,6 +63,54 @@ test("a mode AGY is in already takes no key, and one it does not have is refused
   }
 });
 
+/** AGY was asked to open, and its terminal is not there yet: the scene's own, to be given back. */
+function opening(s: OwnershipScene): unknown {
+  const { term } = s.adapter;
+  Object.assign(s.adapter, { opening: "opening", term: undefined });
+  return term;
+}
+
+test("messages sent while AGY opens wait for its editor, and are typed in their order after the chat is open", async () => {
+  const s = scene();
+  try {
+    Object.assign(s.adapter.keyboard, { ui: { ...s.adapter.keyboard.ui, submitSpacingMs: 0 } });
+    const term = opening(s);
+    const sent = ["one", "two"].map((text) => s.bound.read(encodeDesktop(user(crypto.randomUUID(), text))));
+    // What is drawn before AGY has an editor frees nothing.
+    Object.assign(s.adapter, { term });
+    s.show("starting");
+    await Bun.sleep(0);
+    expect([s.frames, s.writes]).toEqual([[], []]);
+    s.show(panel);
+    expect(await sent[0]).toBe("transferring");
+    expect(answers(s)).toMatchObject([
+      { response: { subtype: "success", ...Object.fromEntries([["request_id", "opening"]]) } },
+    ]);
+    s.show(panel);
+    expect(await sent[1]).toBe("transferring");
+    expect(s.writes).toEqual([`${paste("one")}\r`, `${paste("two")}\r`]);
+  } finally {
+    await s.close();
+  }
+});
+
+test("a message that waited for an AGY that never opened is told to have failed, once", async () => {
+  const s = scene();
+  try {
+    // It waits for the terminal alone, whether or not anyone has asked AGY to open.
+    Object.assign(s.adapter, { term: undefined });
+    const uuid = crypto.randomUUID();
+    const sent = s.bound.read(encodeDesktop(user(uuid, "hello")));
+    s.wall.finish();
+    expect(await sent).toBe("unavailable");
+    const ends = s.frames.filter((frame) => frame.type === "result");
+    expect(ends).toMatchObject([{ [wireNames.userMessageUuid]: uuid, [wireNames.isError]: true }]);
+    expect(s.writes).toEqual([]);
+  } finally {
+    await s.close();
+  }
+});
+
 test("a folder added to the chat is one line typed at AGY, and a path that is no one line is never typed", async () => {
   const s = scene();
   const add = (path: string): unknown => {

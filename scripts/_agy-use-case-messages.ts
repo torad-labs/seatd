@@ -178,9 +178,10 @@ async function queued(flow: Flow, other: string): Promise<void> {
 async function messagesFlow(run: Run): Promise<void> {
   const flow = new Flow("messages", run);
   const desk = flow.start();
-  await flow.step("opens", async () => {
-    await desk.open();
-    return "";
+  await flow.step("opens, and answers a message sent before it had", async () => {
+    const [, said] = await Promise.all([desk.open(), desk.reply("Say only EARLY.")]);
+    needs(said.includes("EARLY"), `answered: ${said}`);
+    return said;
   });
   await plain(flow);
   await stopped(flow);

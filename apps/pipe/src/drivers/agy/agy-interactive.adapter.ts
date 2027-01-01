@@ -88,8 +88,15 @@ class InteractiveAgy implements OperationAdapter {
     });
   }
   writable(command: Command): Promise<void> | undefined {
-    if (this.isStopped || !this.term || this.screen === undefined) {
+    if (this.isStopped) {
       return;
+    }
+    if (!this.term || this.screen === undefined) {
+      // What is sent before AGY is there waits in the binding for AGY's editor, as it would in any pipe.
+      if (["open", "invalid", "decision", "cancel", "hostReply"].includes(command.kind)) {
+        return;
+      }
+      return this.keyboard.waitForChange();
     }
     // The model line and input share only the physical keyboard. A live turn
     // or command does not own it. Keep the original request in the binding
