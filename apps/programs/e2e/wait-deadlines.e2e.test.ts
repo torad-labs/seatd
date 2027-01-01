@@ -139,6 +139,20 @@ async function world(
   return { dispatch, journal, plan, echoCap, links: new Links(store) };
 }
 
+// The parent can already be closed while cleanup still owns the final disposition.
+function settledResult(journal: ReactionStore, id: string): Promise<string> {
+  return waitUntil(
+    `${id} settled`,
+    () => {
+      const { cut } = journal.read(id);
+      if (cut.phase === "closed" && cut.disposition !== "settling") {
+        return cut.disposition;
+      }
+    },
+    { timeoutMs: SLACK_MS },
+  );
+}
+
 function expiry(journal: ReactionStore, id: string): { lateness: number; payload: string | undefined } {
   const history = journal.history(id);
   const expired = history.entries.find(({ input }) => input.kind === "expire");
@@ -202,7 +216,7 @@ for (const owner of ["root", "child"] as const) {
       const closed = journal.read(id);
       await send();
       expect(journal.read(id)).toEqual(closed);
-      expect(journal.read("root").cut.disposition).toBe("success");
+      expect(await settledResult(journal, "root")).toBe("success");
     },
     LIMIT_MS,
   );
@@ -225,25 +239,16 @@ for (const owner of ["child", "batch"] as const) {
         await dispatch({ action: "batch", id: "group", plan, batch });
       } else {
         await dispatch({ action: "run", id: "root", plan: parentPlan(echoCap, plan), subject: "start" });
-        await waitUntil(
-          "child result",
-          () => {
-            if (journal.read("root").cut.phase === "closed") {
-              return true;
-            }
-          },
-          { timeoutMs: SLACK_MS },
-        );
       }
       const id = journal.list().find((run) => run.startsWith(`${owner}:`));
       if (!id) {
         throw new Error(`Missing ${owner} run`);
       }
+      expect(await settledResult(journal, links.parent(id)?.id ?? id)).toBe("success");
       const { lateness, payload } = expiry(journal, id);
       expect(lateness).toBeGreaterThanOrEqual(0);
       expect(lateness).toBeLessThan(SLACK_MS);
       expect(payload).toContain("expired");
-      expect(journal.read(links.parent(id)?.id ?? id).cut.disposition).toBe("success");
       expect(replay(journal.history(id))).toMatchObject({ phase: "closed", disposition: "success" });
     },
     LIMIT_MS,
