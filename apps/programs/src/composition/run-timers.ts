@@ -10,7 +10,7 @@ interface TimerContext {
   readonly journal: ReactionStore;
   readonly rows: Endpoints;
   readonly timers: Map<string, ReturnType<typeof setTimeout>>;
-  readonly host: { readonly signal: AbortSignal };
+  readonly host: { readonly signal: AbortSignal; wakeDeadline?(run: string): void };
   readonly root: string;
 }
 
@@ -45,13 +45,14 @@ function scheduleDeadline(
 ): boolean {
   const effective = earliestRunDeadline(ctx, run, deadline);
   const delay = effective - Date.now();
-  if (run.startsWith("batch:") || run.startsWith("child:")) {
-    return false;
-  }
   const prior = ctx.timers.get(run);
   if (prior !== undefined) {
     clearTimeout(prior);
     ctx.timers.delete(run);
+  }
+  // The link or batch owns the outer timeout. Only park an earlier local wait here.
+  if ((run.startsWith("batch:") || run.startsWith("child:")) && effective >= deadline) {
+    return false;
   }
   if (delay <= 0) {
     return true;
@@ -62,7 +63,7 @@ function scheduleDeadline(
   const timer = setTimeout(
     () => {
       ctx.timers.delete(run);
-      onWake(run);
+      (ctx.host.wakeDeadline ?? onWake)(run);
     },
     Math.min(MAX_DELAY, delay),
   );

@@ -81,6 +81,7 @@ function applyRunInput(
   }
   const before = ctx.journal.read(id);
   const hadPendingTimer = before.cut.phase === "waiting" && before.cut.timer?.status === "pending";
+  const beforeTimerId = before.cut.timer?.id;
   ctx.journal.commit(id, before.revision, { input, at: Date.now() });
   if (input.kind !== "keyed") {
     ctx.host.changed(id);
@@ -106,7 +107,12 @@ function applyRunInput(
     updated,
     after,
     ...(displacedAttachment !== undefined && { displacedAttachment }),
-    ...(hadPendingTimer && after.phase !== "waiting" && { hasInterruptedTimer: true }),
+    ...(hadPendingTimer &&
+      (after.phase !== "waiting" ||
+        after.timer?.status !== "pending" ||
+        after.timer.id !== beforeTimerId) && {
+        hasInterruptedTimer: true,
+      }),
     ...(isQueuedOnly && { isQueuedOnly: true }),
   };
 }

@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { connectPrograms } from "@seatd/client/program-client";
-import { buildProgram } from "@seatd/program/compiler";
+import { buildProgram, buildSource } from "@seatd/program/compiler";
 import { isRecord } from "@seatd/program/schema";
 import { MANAGED_CAPABILITY } from "@seatd/protocol/managed-pipes";
 import { replayDirectory } from "../adapters/host-files/program-files.adapter.ts";
@@ -174,6 +174,47 @@ test("seatd run --input <json|@path> delivers typed fields on program.started an
 
   const legacyReply = await client(["--root", dir.path, "run", legacyPath, "hello-world", "--id", "leg-1"]);
   expect(readDispatchedArguments(legacyReply)).toEqual({ subject: "hello-world" });
+});
+
+test("check, run --program and socket admission accept --build-source data without an objective", async () => {
+  using dir = replayDirectory();
+  using store = new WorkflowStore(`${dir.path}/workflows.sqlite`);
+  using _host = startTestHost(store, dir.path);
+  const { legacyPath } = await writeInputFixtures(dir.path);
+  const path = `${dir.path}/source.json`;
+  const source = await buildSource(legacyPath);
+  await Bun.write(path, JSON.stringify(source));
+
+  expect(await client(["check", path])).toMatchObject({
+    ok: true,
+    objectiveSource: "derived",
+    objective: (await buildProgram(legacyPath)).objective,
+  });
+  const result = await runSeatdCli(["--root", dir.path, "run", "--program", path, "hello"], dir.path);
+  expect(result.exitCode).toBe(0);
+  expect(readDispatchedArguments(JSON.parse(result.stdout))).toEqual({ subject: "hello" });
+
+  const socket = connectPrograms(programAddress(dir.path), { token: HOST_TOKEN });
+  const reply = await socket.run({
+    id: "from-source",
+    plan: JSON.parse(JSON.stringify(source)),
+    subject: "sdk",
+  });
+  expect(readDispatchedArguments(reply)).toEqual({ subject: "sdk" });
+});
+
+const guidance = /ProgramPlan.*seatd build FILE -o plan\.json.*\.ts program.*--objective FILE/u;
+
+test("incomplete JSON explains how to supply a plan, source or objective before dispatch", async () => {
+  using dir = replayDirectory();
+  const path = `${dir.path}/incomplete.json`;
+  for (const raw of [{ name: "unfinished" }, { rules: [] }, null]) {
+    await Bun.write(path, JSON.stringify(raw));
+    await expect(client(["check", path])).rejects.toThrow(guidance);
+    const result = await runSeatdCli(["--root", dir.path, "run", "--program", path], dir.path);
+    expect(result.exitCode).not.toBe(0);
+    expect(result.stderr).toMatch(guidance);
+  }
 });
 
 test("ProgramClient.run({ input }) delivers typed input over the daemon socket", async () => {

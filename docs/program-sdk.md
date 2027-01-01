@@ -69,6 +69,18 @@ seatd replay read.plan history.json
 
 Build, check, test and run accept trusted TypeScript source directly — including imports from both `@seatd/program` and `@seatd/gym` (`organism`, `lesson`, `environment`, `episode`, `exercise`, `trials`, `trainingReview`) without extra `--modules` flags; use a compiled plan to work with data alone. Blocking lifecycle commands (`seatd run`, `seatd batch`, `seatd reconcile`, `seatd take`, and `programs.run` / `programs.batch`) wait until the run or batch settles with no 180-second cutoff; pass `--timeout DURATION` (for example `30s`, `5m`, `24h`, or `0`) when a caller wants an explicit client wait bound. The compiler lowers the arrows into a version 2 plan. A handler returns a proposal, not a promise or a process. It may read its event and declared state, not the clock, network or filesystem. Keep those operations inside executables.
 
+A JSON file from `buildSource` (the `--build-source` compiler output) contains
+rules, not a compiled bank. You can pass it directly to `seatd check source.json`
+or `seatd run --program source.json`. Seatd compiles the rules against the
+supplied objective or derives one as it would for TypeScript. For offline
+replay, save the canonical plan with `seatd build read.ts -o plan.json`.
+
+For one wake, use [`delay`](../examples/programs/delayed-label.ts). A keyed
+rule can replace that wake with another delay. The new deadline applies even
+if both rules leave the run waiting. For repeated events, pair a timer or
+command stream with a declared [awakeable port](../examples/programs/stream-label.ts)
+or keyed scope. A child's wait expires independently of the outer run timeout.
+
 ## Who decides what counts?
 
 For a trusted launch the compiler can derive the objective. An independent caller can instead supply `seatd check read.ts --objective caller.json` and `seatd run read.ts P42 --objective caller.json`. That file pins allowed actions, outcomes, budget, capabilities and proof. A child's declaration does not grant it access to the parent's resources. Retain the original plan and objective for replay.

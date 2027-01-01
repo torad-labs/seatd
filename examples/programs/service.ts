@@ -3,6 +3,7 @@ import { cap, cluster, on, stop } from "@seatd/program";
 // The provider survives individual requests. A client borrows one namespace.
 const index = cap.service("index", {
   access: "shared",
+  lease: "request",
   revision: "1",
   cmd: ["bun", "catalog.ts"],
   io: "jsonl",

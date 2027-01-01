@@ -7,6 +7,7 @@ import { type Command, IDENTIFIER } from "../composition/program-router.ts";
 import { validateProgramInput } from "../run/initial.policy.ts";
 import { commandProgram } from "./command-program.policy.ts";
 import { requireBoundServices, requireFit } from "./program-frames.policy.ts";
+import { resolveProgramData } from "./program-json.adapter.ts";
 
 function isFieldsObject(value: unknown): value is Fields {
   return isRecord(value) && isStateValue(value);
@@ -34,16 +35,8 @@ function parse(payload: JsonObject): Command {
   return { ...command, onHeld };
 }
 
-/** The payload's plan, checked against the objective beside it or, without one, its own. */
-function checkedPlan(payload: JsonObject, companion: string): ProgramPlan {
-  let { objective } = payload;
-  if (objective === undefined && isJsonObjectValue(payload.plan)) {
-    ({ objective } = payload.plan);
-  }
-  if (!isJsonObjectValue(objective)) {
-    throw new Error(`Expected a program, launch objective and ${companion}`);
-  }
-  const plan = verifyReactions(payload.plan, JSON.parse(JSON.stringify(objective)));
+function checkedPlan(payload: JsonObject): ProgramPlan {
+  const { plan } = resolveProgramData(payload.plan, payload.objective);
   requireFit(plan);
   requireBoundServices(plan);
   return plan;
@@ -63,7 +56,7 @@ function parseSignalsPath(payload: JsonObject): string | undefined {
 }
 
 function parseBatchCommand(payload: JsonObject, id: string): Command {
-  const plan = checkedPlan(payload, "batch manifest");
+  const plan = checkedPlan(payload);
   const signals = parseSignalsPath(payload);
   return {
     action: "batch",
@@ -129,7 +122,7 @@ function admission(id: string, payload: JsonObject): Command {
     inputFields = clonedInput;
   }
   const signals = parseSignalsPath(payload);
-  const plan = checkedPlan(payload, "subject");
+  const plan = checkedPlan(payload);
   const validated = validateProgramInput(plan, { subject, inputFields });
   return {
     action: "run",

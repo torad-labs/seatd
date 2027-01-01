@@ -247,7 +247,8 @@ class Attachments {
       return;
     }
     const { id } = link;
-    if (link.continuation && this.pending.has(link.child)) {
+    // A deadline can drive a parked child after its parent's original continuation returned.
+    if (link.continuation && this.managed.isActive(id)) {
       return;
     }
     await this.managed.submit({ action: "recover", id });

@@ -59,6 +59,15 @@ Use `--json` on seat commands when a program reads the answer (`{ok, command, re
   - `seatd tap subscribe|read|ack|annotate|revoke ... [--slot SLOT]` · `seatd events ID ...` (read-only field-scoped delta streams)
 - **Programmatic client (`@seatd/client`):** Use `client.programs` on `SeatdClient`, or `connectPrograms(socketPath, { token, role })` from `@seatd/client/program-client` (discover custom roots via `resolveDaemonSocket` from `@seatd/client/daemon-address`). For model-credited choices in `@seatd/signals`, call `programs.call("select", { id, slotId, selection, servedCheckpoint })` on the authenticated role connection.
 
+## Choose a program pattern (0.5.2)
+
+- **Take structured input.** Declare `input` and pass `--input '{"label":"ab-123"}'` or `--input @params.json` to `run`. Read those fields on `program.started`. Both `seatd check source.json` and `seatd run --program source.json` accept self-contained `--build-source` JSON. Use `--objective FILE` for independent checks and keep the compiled plan for offline replay.
+- **Wait once or listen continuously.** Use `delay(250, intent)` or `delay("2s", intent)` for one journaled wake. A replacing key can set a new deadline; reuse `--event-id` only for redelivery. Non-superseding keys wait in `queuedKeyed` during active work. For repeated input bind `cap.stream("clock", { source: "timer", intervalMs: 250, events: ["Tick"] })` or `cap.stream("orders", { source: "command", cmd: ["bun", "orders.ts"], events: ["Order"] })`. Write one JSON object per line with an `event` name. Declare a matching awakeable or keyed scope. Try `examples/programs/delayed-label.ts` and `examples/programs/stream-label.ts`.
+- **Share a worker.** Use `lease: "request"` on a shared `cap.service` so waiting clients give back capacity. Choose `lease: "run"` only when a ticket must survive between requests. For `io: "stdio"`, set `outcomeField` to the result discriminator, bound each action with `timeoutMs` and filter retries with `retry.when`.
+- **Delegate a decision.** Bind a typed prompt with `cap.agent` (providers: `claude`, `codex`, `agy`, `acp`). To hide local evaluation data while allowing network calls, set `sandbox: { network: "inherit", deniedPaths: ["/data/held-out"] }`. A cluster can supply a common sandbox. Pass `sealedPaths` to `organism()` for automatic masking. For separate `choose` rules declare `policies`; use `--signals /absolute/path/signals.sqlite` on `run` or `batch` to project declared credit, including eligible parent decisions behind child results.
+- **Fan out and return.** Build a runtime batch with `batchFrom(ev.targets, { capacity: 2 })` and pass it as the attachment's `batch`. Return typed fields with `stop("success", { score: ev.score })`; declare them in the parent outcome. Clean settlement refunds unused reserved actions, not child or proposal counts. A `mode: "service"` program can replenish its action budget at an epoch boundary while retaining state.
+- **Clean up and diagnose.** Use `reads` on an `onExit` action for values known at registration and `lateReads: { leaseId: "activeLease" }` for state needed at cleanup time. Check `seatd inspect ID` for the terminal label and returned summary. An explicit failure can exit a hot monitor; unresolved hot paths still fail `HOT_TRAP`.
+
 ## See what is running (seats)
 
 - `seatd list` (or `seatd list --by work`): live seats grouped by repository and work label.
@@ -66,7 +75,7 @@ Use `--json` on seat commands when a program reads the answer (`{ok, command, re
 - `seatd readScreen <seat>`: the parsed screen now. `seatd capture <seat> --lines 500`: plain-text scrollback.
 - `seatd seatInfo <seat>`: process tree, foreground program and viewers.
 - `seatd attach <seat> --read-only`: watch live (`Ctrl-A` then `d` detaches; omit `--read-only` to type).
-- `seatd subscribe <seat> --json`: streaming events (`output`, `screen-hash-change`, `exit`) without polling.
+- `seatd subscribe <seat> --json`: stream events without polling. Add `--events exited,idle` to omit output notifications.
 
 ## Follow an existing worker or fleet assignment
 

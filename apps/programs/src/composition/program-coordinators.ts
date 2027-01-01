@@ -211,6 +211,7 @@ function startProgramCoordinators(
   const managed = runCoordinator(store, root, {
     signal: lifetime.signal,
     shouldDeferRestore: true,
+    wakeDeadline: (run: string): void => wakeRun?.(run),
     changed,
     failed: options.failed,
   });

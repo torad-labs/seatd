@@ -10,6 +10,7 @@ import {
   parseRunInputOption,
   jsonOrInlineObject as readJsonOrInlineObject,
   required,
+  resolveProgramData,
 } from "./program-json.adapter.ts";
 
 interface Options {
@@ -31,24 +32,19 @@ async function submit(options: Options, request: Command): Promise<unknown> {
 
 const FIXTURE_ARITY = 3;
 
-async function loadPlan(source: string, supplied: CheckObjective | undefined): Promise<ProgramPlan> {
-  if (source.endsWith(".ts")) {
-    return await compile(source, supplied);
-  }
-  return await json<ProgramPlan>(source);
-}
-
-function sourceOf(
+async function loadPlan(
   input: string,
   supplied: CheckObjective | undefined,
-): "independent" | "derived" | "embedded" {
-  if (supplied) {
-    return "independent";
+): Promise<ReturnType<typeof resolveProgramData>> {
+  if (!input.endsWith(".ts")) {
+    return resolveProgramData(await json(input), supplied);
   }
-  if (input.endsWith(".ts")) {
-    return "derived";
+  const raw = await compile(input, supplied);
+  const plan = verifyReactions(raw, supplied ?? raw.objective);
+  if (supplied === undefined) {
+    return { plan, objectiveSource: "derived" };
   }
-  return "embedded";
+  return { plan, objectiveSource: "independent" };
 }
 
 async function replayLocalPlan(
@@ -96,17 +92,16 @@ async function local(words: string[], options: Options): Promise<unknown> {
   if (action === "replay" && input.endsWith(".ts")) {
     throw new Error("Replay requires a data-only plan, not TypeScript. Build the trusted declaration first.");
   }
-  const raw = await loadPlan(input, supplied);
-  const objective = supplied ?? raw.objective;
   if (action === "replay") {
-    return await replayLocalPlan(raw, objective, fixture);
+    const raw = await json<ProgramPlan>(input);
+    return await replayLocalPlan(raw, supplied ?? raw.objective, fixture);
   }
-  const plan = verifyReactions(raw, objective);
+  const { plan, objectiveSource } = await loadPlan(input, supplied);
   requireFit(plan);
   if (action === "check") {
     return {
       ok: true,
-      objectiveSource: sourceOf(input, supplied),
+      objectiveSource,
       subscriptions: plan.subscriptions,
       objective: plan.objective,
     };

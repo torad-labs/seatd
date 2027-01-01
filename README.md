@@ -85,6 +85,7 @@ seatd stop shell1
 seatd check examples/programs/dispatch.ts
 seatd run examples/programs/dispatch.ts ab-123 --id shipment7
 seatd inspect shipment7
+seatd run --program examples/programs/delayed-label.ts --input '{"label":"ab-123"}'
 ```
 
 Import from `@seatd/program` (and Layer-2 helpers from `@seatd/gym` and `@seatd/signals`). Use `cap.program` for an owned executable, `cap.service` for a shared persistent worker, or `callerAction` / `programAction` when the caller or launch objective supplies execution. Build a plan only when you need a portable artifact. A caller with its own evidence requirements can supply `--objective FILE`. [Write rules](wiki/Language.md) · [Run a service or ask a person](wiki/Managed-Lab.md) · [Program SDK](docs/program-sdk.md) · [Recovery](wiki/Operations.md)
@@ -95,7 +96,7 @@ Run `seatd console` in the owner's login session to open the [local program cons
 
 ## Status and platforms
 
-Seatd is pre-1.0 (version 0.5.1). See the [upgrade and rollback notes](docs/releases/0.5.0.md). Wire protocol 1 remains backward-compatible. Release archives include the runtime. The examples use Bun separately for their local tools.
+Seatd is pre-1.0 (version 0.5.2). See the [upgrade and rollback notes](docs/releases/0.5.2.md). Wire protocol 1 remains backward-compatible. Release archives include the runtime. The examples use Bun separately for their local tools.
 
 | Release target | Requirements |
 | --- | --- |

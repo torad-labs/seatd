@@ -39,19 +39,19 @@ function policyInvokeForCluster(
 async function waitClusterWaitingPhase(
   ctx: Context,
   activeRow: Lifetime,
-  options: { readonly cut: Cut; readonly signal: AbortSignal },
+  signal: AbortSignal,
 ): Promise<boolean> {
   const { run } = activeRow;
-  const { cut, signal } = options;
-  if (consumeReady(ctx, run, signal)) {
+  const snapshot = ctx.journal.read(run);
+  if (consumeReady(ctx, run, signal, snapshot)) {
     return true;
   }
+  const { cut } = snapshot;
   const hasStreams = (activeRow.plan.caps ?? []).some((cap) => cap.kind === "daemon-stream");
   if (!hasStreams && cut.timer?.status === "pending") {
     await sleepUntilOrAbort(Math.min(cut.timer.deadline, cut.deadline), signal);
-    if (consumeReady(ctx, run, signal)) {
-      return true;
-    }
+    // The wake may belong to a previous timer. Only the current cut can expire.
+    return waitClusterWaitingPhase(ctx, activeRow, signal);
   }
   return await waitClusterFrontier(ctx, activeRow, { signal, wake: (id: string): void => ctx.wake(id) });
 }
@@ -80,7 +80,7 @@ async function advanceCluster(
     return;
   }
   if (cut.phase === "waiting") {
-    if (await waitClusterWaitingPhase(ctx, activeRow, { cut, signal })) {
+    if (await waitClusterWaitingPhase(ctx, activeRow, signal)) {
       return advanceCluster(ctx, currentRow(ctx, run), primary, signal);
     }
     return;
@@ -146,9 +146,13 @@ async function driveCluster(ctx: Context, row: Lifetime, signal: AbortSignal): P
   });
 }
 
-function consumeReady(ctx: Context, run: string, signal: AbortSignal): boolean {
+function consumeReady(
+  ctx: Context,
+  run: string,
+  signal: AbortSignal,
+  { cut, revision }: { cut: Cut; revision: number },
+): boolean {
   signal.throwIfAborted();
-  const { cut, revision } = ctx.journal.read(run);
   if (cut.phase !== "waiting") {
     return true;
   }
