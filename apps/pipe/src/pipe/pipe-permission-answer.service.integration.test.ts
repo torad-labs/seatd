@@ -203,7 +203,11 @@ const WITHDRAWN: string = JSON.stringify({
   type: "control_cancel_request",
   ...wireObject([["request_id", "req-1"]]),
 });
-const DESKTOPS = { subtype: "success", ...wireObject([["request_id", "req-1"]]), response: { behavior: "deny" } };
+const DESKTOPS: unknown = {
+  subtype: "success",
+  ...wireObject([["request_id", "req-1"]]),
+  response: { behavior: "deny" },
+};
 
 function tookItBack(program: Program): Promise<void> {
   program?.say(WITHDRAWN);
@@ -220,12 +224,14 @@ async function answeredInDesktop(program: Program, scene: Scene): Promise<void> 
   await until(() => inputOf(program).answers.length > 0, "Desktop's own answer reached the program");
 }
 
+type Ending = readonly [string, (program: Program, scene: Scene) => Promise<void>, readonly unknown[]];
+
 /** Each way a request ends before an answer comes, and what is then on the program's input. */
-const ENDINGS = [
+const ENDINGS: readonly Ending[] = [
   ["the program took it back", tookItBack, []],
   ["its turn ended", endedItsTurn, []],
   ["Desktop answered it", answeredInDesktop, [DESKTOPS]],
-] as const;
+];
 
 test.each(ENDINGS)("an answer that comes after %s is for nothing", async (_ending, end, desktops) => {
   await inScene({ pipeInput: [] }, async (scene) => {
