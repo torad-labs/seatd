@@ -65,7 +65,12 @@ test("an unaddressed answer cannot land on another question after a launcher rec
 });
 
 /** One request to use a tool, as an answer names it. */
-const NAMED = { kind: "answerPermission", requestId: "req-1", toolUseId: "toolu_1", fingerprint: "9f2c" } as const;
+const NAMED = {
+  kind: "answerPermission",
+  requestId: "req-1",
+  toolUseId: "toolu_1",
+  fingerprint: "9f2c",
+} as const;
 
 type Peer = Awaited<ReturnType<typeof hostPeer>>;
 type World = Awaited<ReturnType<typeof startedWorld>>;
@@ -154,7 +159,9 @@ test("an answer that leaves out what it answers, or names no one decision, reach
     for (const action of unnamed) {
       caller.verb("pipeControl", { seat, action });
       await untilUnread(caller, 1);
-      expect(errorOf(onlyResponse(caller.messages())), JSON.stringify(action)).toEqual({ error: "MALFORMED" });
+      expect(errorOf(onlyResponse(caller.messages())), JSON.stringify(action)).toEqual({
+        error: "MALFORMED",
+      });
     }
     // The launcher's ask is still its first: nothing was handed to it.
     expect(launcher.unreadCount()).toBe(0);
