@@ -5,6 +5,13 @@ import { stoppedResultFieldsOf } from "../acp/acp-stop-reason.policy.ts";
 import type { Observation } from "../stream/operation.types.ts";
 
 type Terminal = Extract<Observation, { kind: "terminal" }>;
+/** The message a turn answers. One the program began by itself answers none. */
+function messageOf({ id }: Terminal): string | undefined {
+  if (id === "") {
+    return undefined;
+  }
+  return id;
+}
 function terminalFrame(context: FrameContext, event: Terminal): JsonRecord {
   if (event.status === "interrupted") {
     // A turn the person stopped is no failure. Desktop tells the two apart by these fields alone.
@@ -13,7 +20,7 @@ function terminalFrame(context: FrameContext, event: Terminal): JsonRecord {
       isToolCut: false,
     });
     return {
-      ...errorResultFrame(context, "", event.id),
+      ...errorResultFrame(context, "", messageOf(event)),
       ...wireObject([
         ["duration_ms", event.elapsedMs],
         ["errors", errors],
@@ -24,7 +31,7 @@ function terminalFrame(context: FrameContext, event: Terminal): JsonRecord {
   }
   if (event.status !== "success") {
     return {
-      ...errorResultFrame(context, `Native turn ${event.status}`, event.id),
+      ...errorResultFrame(context, `Native turn ${event.status}`, messageOf(event)),
       ...wireObject([["duration_ms", event.elapsedMs]]),
     };
   }
@@ -35,7 +42,7 @@ function terminalFrame(context: FrameContext, event: Terminal): JsonRecord {
     ["subtype", "success"],
     ["is_error", false],
     ["result", result.response],
-    ["user_message_uuid", event.id],
+    ["user_message_uuid", messageOf(event)],
     ["uuid", context.uuid()],
     ["session_id", context.sessionId],
     ["duration_ms", duration],

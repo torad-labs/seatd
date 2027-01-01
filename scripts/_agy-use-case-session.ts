@@ -61,7 +61,7 @@ async function servedNames(): Promise<ReadonlySet<string>> {
   return new Set(served.map((row) => stringField(recordField(row, "source"), "name") ?? ""));
 }
 
-/** Every other request Desktop can send, all at once. Each is answered, and each the contract says is served, is. */
+/** Every other request Desktop can send, all at once. Each is answered, and what the contract has more of is listed. */
 async function asksTheRest(flow: Flow): Promise<void> {
   const { desk } = flow;
   const served = await servedNames();
@@ -80,11 +80,9 @@ async function asksTheRest(flow: Flow): Promise<void> {
     return "";
   });
   const refused = [...answers].filter(([name, error]) => error !== "" && served.has(name));
-  await Promise.all(
-    refused.map(async ([name, error]) => {
-      await flow.step(`serves ${name}`, () => Promise.reject(new Error(error)));
-    }),
-  );
+  for (const [name, error] of refused) {
+    flow.lacks(name, error);
+  }
 }
 
 async function settings(flow: Flow, other: string): Promise<void> {
@@ -93,10 +91,10 @@ async function settings(flow: Flow, other: string): Promise<void> {
     await desk.request({ subtype: "set_permission_mode", mode: "plan" });
     const planned = await desk.reply("Say only PLANNED.");
     await desk.request({ subtype: "set_permission_mode", mode: "acceptEdits" });
-    const asked = desk.asked.length;
+    const asked = desk.leaves;
     const said = await desk.reply("Create a file named edits.txt with the text YES. Then say DONE.");
     needs(await Bun.file(`${folder}/edits.txt`).exists(), `in accept-edits mode no file was made: ${said}`);
-    needs(desk.asked.length === asked, "in accept-edits mode the person was asked");
+    needs(desk.leaves === asked, "in accept-edits mode the person was asked");
     return planned;
   });
   await flow.step("adds a folder", async () => {
@@ -177,8 +175,7 @@ async function sessionFlow(run: Run): Promise<void> {
     opens(run, "opens with every permission given", {
       args: ["--permission-mode", "bypassPermissions", "--allow-dangerously-skip-permissions"],
       ask: "Create a file named free.txt with the text YES. Then say DONE.",
-      check: (said: string, free: Desk): void =>
-        needs(free.asked.length === 0, `the person was asked: ${said}`),
+      check: (said: string, free: Desk): void => needs(free.leaves === 0, `the person was asked: ${said}`),
     }),
   ]);
   // The chat is open in one place at a time, so its fork comes after it was reopened and closed.

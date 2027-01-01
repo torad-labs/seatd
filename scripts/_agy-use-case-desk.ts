@@ -80,6 +80,11 @@ class Desk extends LiveSession {
     );
   }
 
+  /** How often the person was asked to allow something. */
+  get leaves(): number {
+    return this.asked.filter((request) => request.subtype === "can_use_tool").length;
+  }
+
   /** The id Desktop keeps for this chat: the newest one the program named. */
   get chat(): string {
     const named = this.frames.findLast(({ frame }) => (stringField(frame, "session_id") ?? "") !== "");

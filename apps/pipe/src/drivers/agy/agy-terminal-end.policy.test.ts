@@ -4,10 +4,9 @@ import { wireNames } from "../../stream/operation-keys.policy.ts";
 import { required } from "../../stream/operation-value.policy.ts";
 import { session } from "../../translators/_desktop-samples.ts";
 import { desktopOperations } from "../../translators/desktop-operations.service.ts";
-import { encodeDesktop } from "../../translators/desktop-wire.policy.ts";
-import { decodeLine, project, received } from "./_desktop-stdio.adapter.ts";
+import { project, received } from "./_desktop-stdio.adapter.ts";
 import { hookRunOf } from "./agy-pipe-lines.policy.ts";
-import { plannerEnd, replyStep, type Stop, stopEvidence } from "./agy-terminal-end.policy.ts";
+import { plannerEnd, type Stop, stopEvidence } from "./agy-terminal-end.policy.ts";
 
 const LATER_STEP = 6;
 
@@ -33,7 +32,7 @@ function notify(values: JsonRecord = {}): Stop | undefined {
   if (!hook) {
     throw new Error("invalid supplied callback");
   }
-  return stopEvidence(hook, "owner", values);
+  return stopEvidence(hook, "owner");
 }
 for (const stopFirst of [false, true]) {
   test(`root completion before render even with unresolved IDs, Stop first=${stopFirst}`, () => {
@@ -73,7 +72,7 @@ test("a stale, child, interrupted or non-idle hook cannot complete this root", (
     { conversationId: "other" },
     { stepIdx: 3 },
     { stepIdx: 9 },
-    { fullyIdle: false },
+    { fullyIdle: false, conversationId: "child", rootConversationId: "owner" },
     { continuationActive: true },
     { terminationReason: "USER_CANCELED" },
     { terminationReason: "TERMINAL_CUSTOM_HOOK" },
@@ -112,79 +111,4 @@ test("partial text, later tools and new user input cannot complete a previous re
       plannerEnd([planner, { ...planner, ...extra, [wireNames.stepIndex]: 8 }], 1, t, false),
     ).toBeUndefined();
   }
-});
-
-const lastUserInput = "first block\nsecond block";
-const wrapped = `<USER_REQUEST>\n${lastUserInput}\n</USER_REQUEST>`;
-const note =
-  "\n<ADDITIONAL_METADATA>\nThe current local time is: 2027-01-01T02:59:00Z.\n</ADDITIONAL_METADATA>";
-const settings = "\n<USER_SETTINGS_CHANGE>\nModel set to Gemini Helium (Low).\n</USER_SETTINGS_CHANGE>";
-const augmented: string = wrapped + note + settings;
-const explicit: JsonRecord = {
-  type: "USER_INPUT",
-  status: "DONE",
-  source: "USER_EXPLICIT",
-  [wireNames.stepIndex]: 0,
-  content: augmented,
-};
-
-function submittedStop(): Stop {
-  const content = [
-    { type: "text", text: "first block\n" },
-    { type: "text", text: "second block" },
-  ];
-  const command = decodeLine(
-    encodeDesktop({ type: "user", session: "sample", id: crypto.randomUUID(), content }),
-  );
-  if (command.kind !== "submit") {
-    throw new Error("expected Desktop submission");
-  }
-  return required(notify({ lastUserInput: command.parts.join("") }));
-}
-
-test("an unindexed root Stop names the exact input before AGY's native metadata", () => {
-  const stop = submittedStop();
-  for (const content of [augmented, wrapped + note, wrapped, lastUserInput]) {
-    const rows = [{ ...explicit, content }, planner];
-    const step = required(replyStep(rows, stop));
-    expect(step).toBe(0);
-    expect(plannerEnd(rows, step, stop, false)?.response).toBe(planner.content);
-  }
-});
-
-test("a Stop cannot choose among repeated raw, wrapped and annotated inputs", () => {
-  const stop = submittedStop();
-  for (const content of [augmented, wrapped + note, wrapped, lastUserInput]) {
-    for (const latest of [augmented, wrapped, lastUserInput, "later input"]) {
-      const rows = [
-        { ...explicit, content },
-        { ...explicit, content: latest, [wireNames.stepIndex]: 1 },
-      ];
-      expect(replyStep(rows, stop)).toBeUndefined();
-    }
-  }
-});
-
-test("partial, malformed and foreign metadata cannot identify a completed input", () => {
-  const stop = submittedStop();
-  for (const override of [
-    { content: wrapped + note.slice(0, -1) },
-    { content: wrapped + settings },
-    { content: wrapped + note + settings.slice(0, -1) },
-    { content: wrapped + note + wrapped },
-    { content: `${wrapped}${note}unrelated` },
-    { content: wrapped + note.replace("The current", "<USER_REQUEST>") },
-    { content: wrapped.replace("first", "First") + note },
-    { status: "PENDING" },
-    { source: "MODEL" },
-    { isTruncated: true },
-  ]) {
-    expect(replyStep([{ ...explicit, ...override }, planner], stop)).toBeUndefined();
-  }
-  expect(notify({ lastUserInput, conversationId: "foreign" })).toBeUndefined();
-  const rows = [explicit, planner];
-  expect(replyStep(rows, notify({ lastUserInput, finalModelOutput: "mismatch" }))).toBeUndefined();
-  expect(replyStep(rows, notify({ lastUserInput: "other", finalModelOutput: planner.content }))).toBe(0);
-  expect(replyStep(rows, notify({ lastUserInput: "other", stepIdx: 7 }))).toBe(0);
-  expect(plannerEnd(rows, 0, notify({ lastUserInput, error: "failure" }), false)).toBeUndefined();
 });

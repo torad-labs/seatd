@@ -7,7 +7,6 @@ import { agyRosterOf } from "./agy-roster.policy.ts";
 /* Protects that what the person types is AGY's to take as it is, its own commands included, and that a chat opens on
  * whatever model AGY shows. The rows are as AGY 1.6.7 draws them. */
 
-const MODE_KEY = "\x1b[9;2u";
 const FOOTER = "auto · Claude Sonnet 5.5 · low";
 const drawn = (...rows: string[]): string =>
   [...rows, bar, ">", bar, "? for shortcuts   Gemini Helium · low"].join("\n");
@@ -25,7 +24,7 @@ const say = (s: OwnershipScene, text: string): unknown =>
 const results = (s: OwnershipScene): unknown[] =>
   s.frames.filter((f) => f.type === "result").map((f) => f.result);
 
-test("a chat is open once AGY's editor is free, on any model AGY shows, and asks about all unless told otherwise", async () => {
+test("a chat is open once AGY's editor is free, on any model AGY shows", async () => {
   const s = scene();
   try {
     const roster = agyRosterOf(
@@ -36,8 +35,7 @@ test("a chat is open once AGY's editor is free, on any model AGY shows, and asks
     expect(s.adapter.opening).toBe("open");
     s.show(["owner", bar, ">", bar, `? for shortcuts   ${FOOTER}`].join("\n"));
     expect(s.adapter.opening).toBeUndefined();
-    // AGY starts in its automatic mode. Two presses of its mode key lead from there to its first one.
-    expect(s.writes).toEqual([MODE_KEY.repeat(2)]);
+    expect(s.writes).toEqual([]);
     const payload = { model: "claude-opus-5-5" };
     expect(await s.control({ type: "control_request", name: "set_model", id: "model", payload })).toBe(
       "local",

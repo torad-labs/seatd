@@ -2,31 +2,31 @@ import { arrayField, isJsonRecord, stringField } from "../../acp/acp-json.policy
 import type { JsonRecord } from "../../acp/acp-json.types.ts";
 import type { AgyHookRun } from "./agy-pipe.types.ts";
 
+/** Who an answer is for that AGY began by itself: nobody. */
+const UNASKED = "";
+/** What AGY answers: an input, or news of its own, as when a command it left running has ended. */
+function opensAnswer(row: JsonRecord): boolean {
+  return row.type === "USER_INPUT" || row.type === "SYSTEM_MESSAGE";
+}
+
 // Only the actual owner Stop observation can pair with a hooked planner.
 // It may precede the transcript. PreInvocation supplies no completion evidence.
-type Stop = Pick<AgyHookRun, "step" | "termination"> & {
-  readonly finalModelOutput?: string | undefined;
-  readonly lastUserInput?: string | undefined;
-};
+// The chat's own Stop ends its answer, also while a command or an agent it left running goes on.
+type Stop = Pick<AgyHookRun, "step" | "termination">;
 function terminalHook(
   run: AgyHookRun,
 ): run is AgyHookRun & { readonly termination: "natural" | "failed" | "cancelled" | "custom_hook" } {
   return (
     run.event === "Stop" &&
-    run.isIdle &&
+    (run.isIdle || run.root === run.conversation) &&
     run.termination !== undefined &&
     run.termination !== "other" &&
     run.termination !== "absent"
   );
 }
-function stopEvidence(run: AgyHookRun, owner: string | undefined, native?: JsonRecord): Stop | undefined {
+function stopEvidence(run: AgyHookRun, owner: string | undefined): Stop | undefined {
   if (run.root === owner && run.conversation === owner && terminalHook(run)) {
-    return {
-      step: run.step,
-      termination: run.termination,
-      finalModelOutput: stringField(native, "finalModelOutput"),
-      lastUserInput: stringField(native, "lastUserInput"),
-    };
+    return { step: run.step, termination: run.termination };
   }
   return undefined;
 }
@@ -36,56 +36,22 @@ function addressesFailure(rows: readonly JsonRecord[], input: number, end: numbe
   return end === undefined || end === input + 1 || rows.some((r) => r.step_index === end);
 }
 
-// A Stop without a step can also identify a reply by the owner's
-// finalModelOutput or lastUserInput. Compare only within this observation.
-function matchesLast(
-  rows: readonly JsonRecord[],
-  kind: string,
-  match: (row: JsonRecord) => boolean,
-): boolean {
-  const records = rows.filter((r) => r.type === kind);
-  const matches = records.filter(match);
-  return matches.length === 1 && matches[0] === records.at(-1);
-}
-// AGY appends local metadata outside USER_REQUEST. Stop.lastUserInput carries only the original text.
-const NATIVE_NOTE =
-  /^\n<ADDITIONAL_METADATA>\n[^<>\r\n]+\n<\/ADDITIONAL_METADATA>(?:\n<USER_SETTINGS_CHANGE>\n[^<>\r\n]+\n<\/USER_SETTINGS_CHANGE>)?$/u;
-
-function matchesInput(row: JsonRecord, body: string, wrapped: string): boolean {
-  const content = stringField(row, "content");
-  if (content === body || content === wrapped) {
-    return true;
+const USER_REQUEST = /^<USER_REQUEST>\n(?<message>[\s\S]*?)\n<\/USER_REQUEST>(?:\n|$)/u;
+/** What the person sent, without what AGY wrote around it. */
+function explicitInput(row: JsonRecord): string | undefined {
+  if (row.type !== "USER_INPUT" || row.source !== "USER_EXPLICIT" || row.status !== "DONE") {
+    return;
   }
-  return (
-    row.source === "USER_EXPLICIT" &&
-    row.status === "DONE" &&
-    row.isTruncated !== true &&
-    typeof content === "string" &&
-    content.startsWith(wrapped) &&
-    NATIVE_NOTE.test(content.slice(wrapped.length))
-  );
+  return USER_REQUEST.exec(stringField(row, "content") ?? "")?.[1];
 }
-
-function identifiesInput(rows: readonly JsonRecord[], stop: Stop): boolean {
-  const body = stop.lastUserInput;
-  if (body !== undefined && body !== "") {
-    const wrapped = `<USER_REQUEST>\n${body}\n</USER_REQUEST>`;
-    return matchesLast(rows, "USER_INPUT", (row) => matchesInput(row, body, wrapped));
-  }
-  return rows.filter((row) => row.type === "USER_INPUT").length === 1;
+/** AGY made the chat's history shorter, as it was told to. Its Stop then names a reason of its own, and no answer. */
+function isShortened(rows: readonly JsonRecord[], step: number, command: string): boolean {
+  const input = rows.find((row) => row.step_index === step);
+  return input !== undefined && explicitInput(input)?.split(" ")[0] === command;
 }
+/** What a Stop ends the answer to: the newest AGY has read. AGY waits for its Stop hook before it reads another. */
 function replyStep(rows: readonly JsonRecord[], stop: Stop | undefined): number | undefined {
-  if (stop && stop.step === undefined) {
-    const output = stop.finalModelOutput;
-    if (stop.termination === "natural" && output !== undefined && output !== "") {
-      if (!matchesLast(rows, "PLANNER_RESPONSE", (row) => row.content === output)) {
-        return;
-      }
-    } else if (!identifiesInput(rows, stop)) {
-      return;
-    }
-  }
-  const step = rows.findLast((r) => r.type === "USER_INPUT")?.step_index;
+  const step = rows.findLast(opensAnswer)?.step_index;
   if (typeof step === "number" && (stop?.step === undefined || step < stop.step)) {
     return step;
   }
@@ -136,4 +102,15 @@ function plannerEnd(
   };
 }
 
-export { addressesFailure, plannerEnd, replyStep, type Stop, stopEvidence, terminalHook };
+export {
+  addressesFailure,
+  explicitInput,
+  isShortened,
+  opensAnswer,
+  plannerEnd,
+  replyStep,
+  type Stop,
+  stopEvidence,
+  terminalHook,
+  UNASKED,
+};

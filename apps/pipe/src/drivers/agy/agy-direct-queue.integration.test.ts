@@ -34,14 +34,14 @@ function held(s: OwnershipScene): ReturnType<typeof liveEditor> & { ids: [string
 const results = (s: OwnershipScene): JsonRecord[] => s.frames.filter((f) => f.type === "result");
 const started = (s: OwnershipScene): unknown[] =>
   s.frames.filter((f) => f.state === "started").map((f) => f.command_uuid);
-function ended(s: OwnershipScene, step: number): void {
+function ended(s: OwnershipScene, step: number | undefined, terminationReason = "NO_TOOL_CALL"): void {
   receiveHook(s.wall, {
     payload: {
       conversationId: "owned",
       hookEventName: "Stop",
       fullyIdle: true,
-      terminationReason: "NO_TOOL_CALL",
-      stepIdx: step,
+      terminationReason,
+      ...(step !== undefined && { stepIdx: step }),
     },
     gone: new Promise<void>(() => undefined),
     answer: (): void => undefined,
@@ -114,6 +114,98 @@ test("an answer AGY finished is not called cut off, and the two messages it then
     ended(s, LAST_STEP);
     expect(results(s)).toHaveLength(2);
     expect(results(s)[1]).toMatchObject({ [wireNames.userMessageUuid]: third, result: "two" });
+  } finally {
+    await s.close();
+  }
+});
+
+test("an answer AGY finished before it took what was sent now ends whole, with no Stop of AGY's to say so", async () => {
+  const s = scene();
+  try {
+    const { file, live, ids } = held(s);
+    const [first, second, third] = ids;
+    const done = row("first", 0) + said("one", 1);
+    writeFileSync(file, done);
+    live(["B", "C"]);
+    expect(results(s)).toEqual([]);
+    writeFileSync(file, done + row("B\nC", 2));
+    live([]);
+    live([]);
+    expect(results(s)).toMatchObject([
+      { [wireNames.userMessageUuid]: first, [wireNames.isError]: false, result: "one" },
+    ]);
+    expect(started(s)).toEqual([first, second, third]);
+    writeFileSync(file, done + row("B\nC", 2) + said("two", LAST_STEP));
+    ended(s, LAST_STEP);
+    expect(results(s)).toHaveLength(2);
+    expect(results(s)[1]).toMatchObject({ [wireNames.userMessageUuid]: third, result: "two" });
+  } finally {
+    await s.close();
+  }
+});
+
+test("AGY's own command for a shorter history ends well, and any other answer ended that way ends as stopped", async () => {
+  for (const [text, isError] of [
+    ["/compact", false],
+    ["hello", true],
+  ] as const) {
+    const s = scene();
+    try {
+      const { file, live } = liveEditor(s);
+      const message = user(crypto.randomUUID(), text);
+      queue(s, live, [message]);
+      writeFileSync(file, row(text, 0));
+      live([]);
+      ended(s, 1, "TERMINAL_CUSTOM_HOOK");
+      ended(s, 1, "TERMINAL_CUSTOM_HOOK");
+      expect(results(s)).toHaveLength(1);
+      expect(results(s)[0]).toMatchObject({
+        [wireNames.userMessageUuid]: message.id,
+        [wireNames.isError]: isError,
+      });
+    } finally {
+      await s.close();
+    }
+  }
+});
+
+test("an answer AGY gives while it plans ends with its Stop, whatever AGY wrote around the person's words", async () => {
+  const s = scene();
+  try {
+    const { file, live } = liveEditor(s);
+    const message = user(crypto.randomUUID(), "hello");
+    queue(s, live, [message]);
+    // AGY writes its own rules for planning after the person's words, over many lines.
+    const around = ["", "**Rules**", "- one", "<two>"].join("\n");
+    const input = row("/plan hello", 0).replace('","step', `${JSON.stringify(around).slice(1, -1)}","step`);
+    writeFileSync(file, input + said("planned", 1));
+    live([]);
+    expect(started(s)).toEqual([message.id]);
+    ended(s, undefined);
+    ended(s, undefined);
+    expect(results(s)).toHaveLength(1);
+    expect(results(s)[0]).toMatchObject({ [wireNames.userMessageUuid]: message.id, result: "planned" });
+  } finally {
+    await s.close();
+  }
+});
+
+test("a Stop pressed while one message is taken out of AGY's queue follows once AGY has the rest again", async () => {
+  const s = scene();
+  try {
+    const { file, live, ids } = held(s);
+    writeFileSync(file, row("first", 0));
+    live(["B", "C"]);
+    const payload = { [desktopKeys.messageUuid]: ids[1] };
+    await s.control({ type: "control_request", name: "cancel_async_message", id: "cancel", payload });
+    const stop = s.control({ type: "control_request", name: "interrupt", id: "stop", payload: {} });
+    expect(handOver(s, "B\nC")).toEqual([{ draft: "C" }]);
+    live([], "C");
+    // AGY's cancel key would be lost on the draft it is still being given back.
+    expect(s.writes.at(-1)).toBe("\r");
+    live(["C"]);
+    expect(await stop).toBe("transferring");
+    expect(s.writes.at(-1)).toBe("\x1b");
   } finally {
     await s.close();
   }

@@ -136,7 +136,9 @@ class DesktopProjection implements OperationTranslator {
         return;
       case "ownerRead":
         this.write(sessionStateChangedFrame(this.context, "running"));
-        this.started(id);
+        if (id !== "") {
+          this.started(id);
+        }
         return;
       case "pickup":
         this.started(id);

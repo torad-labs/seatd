@@ -1,6 +1,7 @@
 import type { JsonRecord } from "../../acp/acp-json.types.ts";
 import { answerBeingWritten } from "../../adapters/agy-state/agy-live-answer.sqlite.ts";
 import { join } from "../../adapters/host-files/agy-folder.policy.ts";
+import { opensAnswer } from "./agy-terminal-end.policy.ts";
 import type { Live, TerminalOwner } from "./agy-terminal-owner.types.ts";
 
 /*
@@ -18,7 +19,7 @@ function recordOf(connection: TerminalOwner): string {
 function streamAnswer(connection: TerminalOwner, rows: readonly JsonRecord[]): void {
   const { live } = connection;
   const now = performance.now();
-  const input = rows.findLast((row) => row.type === "USER_INPUT")?.step_index;
+  const input = rows.findLast(opensAnswer)?.step_index;
   if (typeof input !== "number" || (live !== undefined && now - live.at < LOOK_MS)) {
     return;
   }

@@ -6,35 +6,58 @@ import { encodeDesktop } from "../../translators/desktop-wire.policy.ts";
 import { bar, type OwnershipScene, panel, paste, scene } from "./_ownership-scene.adapter.ts";
 
 const MODE_KEY = "\x1b[9;2u";
-/** From AGY's first mode, past accept-edits and auto. */
-const TO_PLAN = 3;
 const PICTURE = /@(?<path>\S+\.png)/u;
 const shownIn = (mode: string): string => panel.replace("Gemini Helium", `${mode} · Gemini Helium`);
+const PRESS_WAIT_MS = 30;
 const choose = (s: OwnershipScene, mode: string): unknown =>
   s.control({ type: "control_request", name: "set_permission_mode", id: mode, payload: { mode } });
 const answers = (s: OwnershipScene): JsonRecord[] => s.frames.filter((f) => f.type === "control_response");
 
-test("a mode is reached with AGY's own mode key, from the mode its screen shows, and one it has not is refused", async () => {
+test("AGY's mode key is pressed until AGY shows the mode asked for, whatever modes AGY has, and a message waits", async () => {
   const s = scene();
   try {
     s.show(panel);
-    expect(await choose(s, "plan")).toBe("local");
-    expect(s.writes).toEqual([MODE_KEY.repeat(TO_PLAN)]);
+    expect(await choose(s, "plan")).toBe("transferring");
+    const late = s.bound.read(encodeDesktop(user(crypto.randomUUID(), "hello")));
+    // Drawn again as it was, AGY has not taken the press yet.
+    s.show(panel);
+    expect(s.writes).toEqual([MODE_KEY]);
+    s.show(shownIn("accept-edits"));
+    expect(s.writes).toEqual([MODE_KEY, MODE_KEY]);
+    expect(answers(s)).toEqual([]);
+    // This AGY goes from there straight to its plan mode: it has no automatic one.
     s.show(shownIn("plan"));
-    expect(await choose(s, "acceptEdits")).toBe("local");
-    expect(s.writes.at(-1)).toBe(MODE_KEY.repeat(2));
-    // Asked for the mode AGY is in already, nothing is typed.
+    s.show(shownIn("plan"));
+    expect(answers(s)).toMatchObject([{ response: { response: { mode: "plan" } } }]);
+    expect(await late).toBe("transferring");
+    expect(s.writes).toEqual([MODE_KEY, MODE_KEY, `${paste("hello")}\r`]);
+  } finally {
+    await s.close();
+  }
+});
+
+test("a mode AGY is in already takes no key, and one it does not have is refused after one round or at once", async () => {
+  const s = scene();
+  const failed = (): boolean[] => answers(s).map((f) => JSON.stringify(f).includes('"subtype":"error"'));
+  try {
+    Object.assign(s.adapter.keyboard, {
+      ui: { ...s.adapter.keyboard.ui, pressWaitMs: PRESS_WAIT_MS },
+    });
     s.show(shownIn("accept-edits"));
     expect(await choose(s, "acceptEdits")).toBe("local");
-    expect(s.writes).toHaveLength(2);
     expect(await choose(s, "dontAsk")).toBe("launch_only");
-    expect(s.writes).toHaveLength(2);
-    expect(answers(s).map((f) => JSON.stringify(f).includes('"subtype":"error"'))).toEqual([
-      false,
-      false,
-      false,
-      true,
-    ]);
+    expect(s.writes).toEqual([]);
+    expect(await choose(s, "auto")).toBe("transferring");
+    for (const shown of [shownIn("plan"), panel, shownIn("accept-edits"), shownIn("accept-edits")]) {
+      s.show(shown);
+    }
+    expect(s.writes).toEqual([MODE_KEY, MODE_KEY, MODE_KEY]);
+    expect(failed()).toEqual([false, true, true]);
+    // A press AGY shows nothing of is answered, and the keyboard is free again.
+    expect(await choose(s, "plan")).toBe("transferring");
+    await Bun.sleep(PRESS_WAIT_MS * 2);
+    expect(failed()).toEqual([false, true, true, true]);
+    expect(s.adapter.keyboard.busy()).toBe(false);
   } finally {
     await s.close();
   }
@@ -62,6 +85,9 @@ test("nobody is asked about a read in the chat's folders; another place and a co
   const s = scene();
   try {
     s.show(panel);
+    // What the person attached is theirs to have read, wherever it is kept.
+    const attached = Object.fromEntries([["AbsolutePath", `${s.dir}/attached.png`]]);
+    expect(s.ask("view_file", "zero", attached).answers).toEqual([{ decision: "auto_approve" }]);
     s.adapter.folders.push(s.dir);
     const inside = s.ask("view_file", "one", Object.fromEntries([["AbsolutePath", `${s.dir}/a.txt`]]));
     expect(inside.answers).toEqual([{ decision: "auto_approve" }]);
@@ -79,6 +105,10 @@ test("nobody is asked about a read in the chat's folders; another place and a co
     s.show(shownIn("auto"));
     const judged = s.ask("run_command", "six", { [wireNames.commandLine]: "ls" });
     expect(judged.answers).toEqual([{ decision: "allow" }]);
+    // What else it would ask about on its own screen, where nobody is, the person is asked.
+    const before = s.frames.length;
+    expect(s.ask("mcp_parcels_lookup", "seven", { parcel: "A1" }).answers).toEqual([]);
+    expect(s.frames).toHaveLength(before + 1);
   } finally {
     await s.close();
   }
@@ -116,8 +146,8 @@ test("AGY's screen with an overlay over its editor takes no mode key", async () 
     const asked = choose(s, "plan");
     expect(s.writes).toEqual([]);
     s.show(panel);
-    expect(await asked).toBe("local");
-    expect(s.writes).toEqual([MODE_KEY.repeat(TO_PLAN)]);
+    expect(await asked).toBe("transferring");
+    expect(s.writes).toEqual([MODE_KEY]);
   } finally {
     await s.close();
   }

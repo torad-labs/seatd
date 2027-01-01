@@ -9,7 +9,7 @@ import {
   requestModel,
 } from "./agy-terminal-controls.adapter.ts";
 import { openTerminal } from "./agy-terminal-launch.adapter.ts";
-import { requestFolder, requestMode } from "./agy-terminal-line.adapter.ts";
+import { requestFolder } from "./agy-terminal-line.adapter.ts";
 import type { TerminalOwner } from "./agy-terminal-owner.types.ts";
 
 function dispatchTerminal(connection: TerminalOwner, command: Command): Dispatch {
@@ -63,7 +63,7 @@ function control(connection: TerminalOwner, command: Command): Dispatch {
     return "local";
   }
   if (command.kind === "selectMode") {
-    return requestMode(connection, command);
+    return connection.keyboard.selectMode(command);
   }
   if (command.kind === "addFolder") {
     return requestFolder(connection, command);

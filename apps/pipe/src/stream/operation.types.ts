@@ -235,6 +235,7 @@ type Observation = { readonly id: string } & (
   | { readonly kind: "unresolvedInput" }
   | { readonly kind: "inputReceipt"; readonly members: readonly string[]; readonly step: number }
   | ({ readonly kind: "nativeIdentity"; readonly conversation: string } & SessionFacts)
+  /** The owner began a turn. One with no id it began by itself, and the turn's end has none either. */
   | { readonly kind: "ownerRead"; readonly step: number }
   /** A queued message is its sender's again. */
   | { readonly kind: "handedBack"; readonly text?: string }

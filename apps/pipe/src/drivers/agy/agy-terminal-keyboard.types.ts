@@ -16,14 +16,20 @@ interface Write {
   id: string;
   fingerprint: string;
   length: number;
-  /** Under review, typed, or AGY's queue on its way out of AGY's editor and back to it ("recall", "return"). */
-  stage: "review" | "enter" | "recall" | "return";
-  /** The queued message being taken back. */
+  /**
+   * Under review, typed, AGY's queue on its way out of AGY's editor and back to it ("recall", "return"), or AGY's mode
+   * key on its way to a mode.
+   */
+  stage: "review" | "enter" | "recall" | "return" | "mode";
+  /** The queued message being taken back, or the mode asked for. */
   readonly target?: string;
+  /** The mode AGY showed before the first press, and before the last one. */
+  readonly start?: string;
+  pressedAt?: string;
   isAlternate: boolean;
   release(): void;
   done: Promise<void>;
-  // The physical writer's wait for submit spacing.
+  // The physical writer's wait for submit spacing, or for AGY to show what a press did.
   wake?: ReturnType<typeof setTimeout> | undefined;
 }
 interface TerminalKeyboard {

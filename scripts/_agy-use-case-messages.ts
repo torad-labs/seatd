@@ -98,6 +98,7 @@ async function stopped(flow: Flow): Promise<void> {
   const { desk } = flow;
   let held: string[] = [];
   let answered = "";
+  const began = desk.frames.length;
   await flow.step("takes one queued message back and leaves the others", async () => {
     answered = await writing(desk, "a lighthouse keeper");
     held = [await queue(desk, "Say only ALPHA."), await queue(desk, "Say only BRAVO.")];
@@ -130,11 +131,12 @@ async function stopped(flow: Flow): Promise<void> {
   });
   await flow.step("a stopped answer ends as stopped and keeps its text", async () => {
     const end = await desk.end(answered, BACK_MS);
-    const shown = desk.frames.some(
-      ({ frame }) => frame.type === "assistant" && frame.user_message_uuid === answered,
-    );
-    needs(end.is_error !== true, `it ended as ${JSON.stringify(end).slice(0, SHOWN_CHARS)}`);
-    return `${stringField(end, "terminal_reason") ?? stringField(end, "subtype")}, text shown: ${shown}`;
+    // By this field Desktop tells a turn the person stopped from one that failed.
+    const why = stringField(end, "terminal_reason") ?? "";
+    needs(why === "aborted_streaming", `it ended as ${JSON.stringify(end).slice(0, SHOWN_CHARS)}`);
+    const text = desk.blocks(began, "text").map((block) => stringField(block, "text") ?? "");
+    needs(text.join("").length > 0, "what AGY had written by then was not kept");
+    return why;
   });
   await flow.step("answers the next message after a Stop, and nothing else", async () => {
     const said = (await desk.reply("Say only DELTA.")).trim();
@@ -145,7 +147,7 @@ async function stopped(flow: Flow): Promise<void> {
 
 async function queued(flow: Flow, other: string): Promise<void> {
   const { desk } = flow;
-  await flow.step("Send now cuts the answer and sends the queued message", async () => {
+  await flow.step("Send now hands AGY the queued message, and both answers end", async () => {
     const answered = await writing(desk, "a clock maker");
     const uuid = await queue(desk, "Stop the story. Say only FOXTROT.");
     await desk.request(
@@ -156,6 +158,7 @@ async function queued(flow: Flow, other: string): Promise<void> {
       ]),
     );
     const result = stringField(await desk.end(uuid), "result") ?? "";
+    // AGY takes it at its next break: a step it finished, or the end of what it was writing.
     await desk.end(answered, BACK_MS);
     needs(result.includes("FOXTROT"), `answered: ${result}`);
     return result.trim();

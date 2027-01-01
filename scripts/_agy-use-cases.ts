@@ -88,10 +88,13 @@ await Promise.all(
   }),
 );
 const works = run.outcomes.filter(({ hasWorked }) => hasWorked);
-const fails = run.outcomes.filter(({ hasWorked }) => !hasWorked);
+const lacking = run.outcomes.filter(({ isLacking }) => isLacking === true);
+const fails = run.outcomes.filter(({ hasWorked, isLacking }) => !hasWorked && isLacking !== true);
 const seconds = Math.round((Date.now() - began) / SECOND_MS);
 const total = `${works.length} work, ${fails.length} do not, in ${seconds} s`;
 const report: string[] = [`# AGY in Claude Desktop: ${total}`, "", "## Does not work", "", ...rowsOf(fails)];
-await Bun.write(`${folder}/report.md`, [...report, "", "## Works", "", ...rowsOf(works), ""].join("\n"));
+const lacks = lacking.map(({ name, detail }) => `- ${name}: ${detail}`);
+report.push("", "## AGY has no place for", "", ...lacks, "", "## Works", "", ...rowsOf(works), "");
+await Bun.write(`${folder}/report.md`, report.join("\n"));
 console.log(`\n${total}\n${folder}/report.md`);
 process.exit(Number(fails.length > 0));

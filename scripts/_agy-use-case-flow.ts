@@ -12,6 +12,8 @@ interface Outcome {
   readonly flow: string;
   readonly name: string;
   readonly hasWorked: boolean;
+  /** Nothing went wrong: AGY has no such thing, and Desktop was told so. */
+  readonly isLacking?: boolean;
   readonly detail: string;
   readonly seconds: number;
   /** What went over the wire during the case, for one that failed. */
@@ -66,6 +68,11 @@ class Flow {
       args: ["--model", model, "--effort", "low", ...args],
     });
     return this.current;
+  }
+
+  /** What Desktop can ask and AGY has no place for, with the words Desktop was given. */
+  lacks(name: string, detail: string): void {
+    this.run.outcomes.push({ flow: this.name, name, hasWorked: false, isLacking: true, detail, seconds: 0 });
   }
 
   /** One use case: it works when `tried` returns, and what it throws says why it does not. */

@@ -48,7 +48,7 @@ function receiveHook(connection: TerminalOwner, hook: WaitingHook): void {
   }
   rootCall(connection, run);
   connection.routes.take(run);
-  const stop = stopEvidence(run, owner, hook.payload);
+  const stop = stopEvidence(run, owner);
   if (stop && connection.screen !== undefined) {
     readTranscript(connection, connection.screen.frame(), stop);
   }

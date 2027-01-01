@@ -1,5 +1,6 @@
 import type { JsonRecord } from "../../acp/acp-json.types.ts";
 import { stoppedEditor } from "./agy-editor.policy.ts";
+import { opensAnswer } from "./agy-terminal-end.policy.ts";
 import { cutLive } from "./agy-terminal-live.adapter.ts";
 import type { TerminalOwner } from "./agy-terminal-owner.types.ts";
 
@@ -29,7 +30,7 @@ function stopNotice(connection: TerminalOwner, frame: string, rows: readonly Jso
   // One sent as a turn's own prompt ends as that turn. Only what waited behind an answer is taken back.
   const waiting = Array.from(inputIds).filter(([, { kind }]) => kind !== "submit");
   connection.routes.screenStop(waiting.map(([id]) => id));
-  const step = rows.findLast((row) => row.type === "USER_INPUT")?.step_index;
+  const step = rows.findLast(opensAnswer)?.step_index;
   if (typeof step === "number") {
     const id = connection.outputIds.get(step);
     if (id !== undefined) {

@@ -20,6 +20,23 @@ import type { TerminalOwner } from "./agy-terminal-owner.types.ts";
 const terminalSize = { cols: 112, rows: 35 };
 type Opening = Extract<Command, { kind: "open" }>;
 type Profile = ReturnType<typeof ownerProfile>;
+/** What AGY is told for this session only: it saves nothing it is told this way. */
+function sessionSettings({ keyboard, options }: TerminalOwner): string[] {
+  const { trust, mode, isUnasked } = options.standard;
+  const { launch } = keyboard.ui;
+  const told: [string, string | string[]][] = [];
+  if (trust !== undefined) {
+    told.push([launch.trust, [trust]]);
+  }
+  if (isUnasked !== true && (mode === undefined || mode === "")) {
+    // AGY starts in its automatic mode unless it is told another. The one that asks has an empty name, and no flag.
+    told.push([launch.mode, ""]);
+  }
+  if (told.length === 0) {
+    return [];
+  }
+  return [launch.settings, JSON.stringify(Object.fromEntries(told))];
+}
 function prepare(connection: TerminalOwner, command: Opening, opened: Profile): string[] {
   const { standard, launch, witness } = connection.options;
   const { profile, cwd, settings } = opened;
@@ -30,11 +47,7 @@ function prepare(connection: TerminalOwner, command: Opening, opened: Profile): 
   if (standard.mode !== undefined && standard.mode !== "") {
     additions.push("--mode", standard.mode);
   }
-  if (standard.trust !== undefined) {
-    // For this session only: AGY saves nothing it is told this way.
-    const told = connection.keyboard.ui.launch;
-    additions.push(told.settings, JSON.stringify({ [told.trust]: [standard.trust] }));
-  }
+  additions.push(...sessionSettings(connection));
   if (standard.isUnasked === true) {
     additions.push(connection.keyboard.ui.launch.unasked);
   }

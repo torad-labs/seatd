@@ -98,6 +98,13 @@ test("a live invocation accepts an interrupt immediately and never relays it to 
     await s.close();
   }
 });
+const AFTER_BOTH: unknown[] = [
+  "transferring",
+  "transferring",
+  { [wireNames.userMessageUuid]: a, [wireNames.isError]: false, result: "reply A" },
+];
+const results = (s: OwnershipScene): JsonRecord[] => s.frames.filter((f) => f.type === "result");
+/** AGY answers A whole and reads B, and its Stop for A never comes. */
 function independent(s: OwnershipScene): unknown[] {
   const path = owner(s);
   const firstWrite = s.bound.read(encodeDesktop(user(a, "A")));
@@ -107,40 +114,70 @@ function independent(s: OwnershipScene): unknown[] {
   const secondWrite = s.bound.read(encodeDesktop(user(b, "B")));
   writeFileSync(path, first + pair("B", SECOND));
   s.show(panel);
-  return [firstWrite, secondWrite, s.frames.filter((f) => f.type === "result")];
+  return [firstWrite, secondWrite, ...results(s)];
 }
 for (const failure of [false, true]) {
-  test(`A lost Stop cannot claim B's indexed result, failure=${failure}`, async () => {
+  test(`A, whose Stop was lost, ends when AGY reads B, and B's Stop ends B alone, failure=${failure}`, async () => {
     const s = scene();
     try {
-      expect(independent(s)).toEqual(["transferring", "transferring", []]);
+      expect(independent(s)).toMatchObject(AFTER_BOTH);
       const last = { ...stop, stepIdx: LAST, ...(failure && { error: "B failed" }) };
       hook(s, last);
       hook(s, last);
-      const results = (): JsonRecord[] => s.frames.filter((f) => f.type === "result");
-      expect(results()).toMatchObject([{ [wireNames.userMessageUuid]: b, [wireNames.isError]: failure }]);
-      expect(results()[0]?.result === "reply B").toBe(!failure);
+      // A's own Stop, come late, has nothing left to end.
       hook(s, { ...stop, stepIdx: 2 });
-      expect(results()).toMatchObject([
-        { [wireNames.userMessageUuid]: b },
-        { [wireNames.userMessageUuid]: a, result: "reply A" },
-      ]);
+      expect(results(s)).toHaveLength(2);
+      expect(results(s)[1]).toMatchObject({
+        [wireNames.userMessageUuid]: b,
+        [wireNames.isError]: failure,
+      });
+      expect(results(s)[1]?.result === "reply B").toBe(!failure);
     } finally {
       await s.close();
     }
   });
 }
-test("an unindexed late Stop cannot choose between A and B", async () => {
+test("a Stop that names no step ends the newest input once, and a late one changes nothing", async () => {
   const s = scene();
   try {
-    expect(independent(s)).toEqual(["transferring", "transferring", []]);
-    hook(s, { ...stop, error: "unaddressed" });
+    expect(independent(s)).toMatchObject(AFTER_BOTH);
     hook(s, stop);
-    expect(s.frames.some((f) => f.type === "result")).toBe(false);
+    hook(s, { ...stop, error: "late" });
     hook(s, { ...stop, stepIdx: LAST });
-    expect(s.frames.filter((f) => f.type === "result")).toMatchObject([
-      { [wireNames.userMessageUuid]: b, result: "reply B" },
-    ]);
+    expect(results(s)).toHaveLength(2);
+    expect(results(s)[1]).toMatchObject({
+      [wireNames.userMessageUuid]: b,
+      [wireNames.isError]: false,
+      result: "reply B",
+    });
+  } finally {
+    await s.close();
+  }
+});
+
+test("AGY's Stop ends its answer while a command goes on, and what AGY says when that ends is a turn of its own", async () => {
+  const s = scene();
+  try {
+    const path = owner(s);
+    const state = (): unknown[] => s.frames.filter((f) => f.state === "running" || f.state === "idle");
+    expect(s.bound.read(encodeDesktop(user(a, "A")))).toBe("transferring");
+    const first = pair("A", 1);
+    writeFileSync(path, first);
+    s.show(panel);
+    hook(s, { ...stop, fullyIdle: false });
+    expect(results(s)).toMatchObject([{ [wireNames.userMessageUuid]: a, result: "reply A" }]);
+    const news = pair("the command ended", SECOND).replace("USER_INPUT", "SYSTEM_MESSAGE");
+    writeFileSync(path, first + news);
+    s.show(panel);
+    expect(results(s)).toHaveLength(1);
+    hook(s, stop);
+    hook(s, stop);
+    expect(results(s)).toHaveLength(2);
+    expect(results(s)[1]).toMatchObject({ result: "reply the command ended", [wireNames.isError]: false });
+    expect(results(s)[1]).not.toHaveProperty(wireNames.userMessageUuid);
+    expect(state()).toMatchObject(["running", "idle", "running", "idle"].map((x) => ({ state: x })));
+    // Nobody's message is said to have started.
+    expect(s.frames.filter((f) => f.state === "started")).toHaveLength(1);
   } finally {
     await s.close();
   }

@@ -1,6 +1,7 @@
 import type { Command, Dispatch, Observe, PromptReview } from "../../stream/operation.types.ts";
 import { editor, type View } from "./agy-editor.policy.ts";
 import type { Input, InputAddress, Write } from "./agy-terminal-keyboard.types.ts";
+import { chooseMode, nextMode } from "./agy-terminal-mode.service.ts";
 import { defaultTerminal, type TerminalProfile } from "./agy-terminal-profile.policy.ts";
 import { handBack, recall, requeue, withoutTarget } from "./agy-terminal-recall.service.ts";
 import { receipt } from "./agy-terminal-receipt.service.ts";
@@ -68,6 +69,10 @@ class TerminalDelivery {
   }
   /** A key is typed at a free editor only: after the message being typed, and never onto a draft or an overlay. */
   writable(command: Command): Promise<void> | undefined {
+    if (command.kind === "interrupt" && (this.write?.stage === "recall" || this.write?.stage === "return")) {
+      // AGY's queue is in its editor while one message is taken out of it. A Stop comes once AGY has the rest again.
+      return this.write.done;
+    }
     const messages = ["submit", "defer", "steer", "queueUpdate", "withdraw", "promoteByInterrupt"];
     if (![...messages, "selectMode", "addFolder"].includes(command.kind)) {
       return;
@@ -110,8 +115,8 @@ class TerminalDelivery {
     const w = this.write;
     if (w) {
       this.release(w);
-      if (w.stage === "recall") {
-        // Whether AGY gave the message back before it ended is not known.
+      if (w.stage === "recall" || w.stage === "mode") {
+        // Whether AGY gave the message back, or took the mode, before it ended is not known.
         this.observe({ kind: "unavailable", id: w.id, reason: "uncertain" });
       } else if (w.target === undefined && !this.inputIds.has(w.id)) {
         this.observe({ kind: "lost", id: w.id });
@@ -145,6 +150,9 @@ class TerminalDelivery {
     this.put(`${line}${this.ui.keys.submit}`);
     this.lastEnter = this.clock();
   }
+  selectMode(command: Extract<Command, { kind: "selectMode" }>): Dispatch {
+    return chooseMode(this, command);
+  }
   submit(command: Input, review?: Promise<PromptReview>, immediateByDefault = false): Dispatch {
     return sendInput(this, command, review, immediateByDefault);
   }
@@ -154,6 +162,7 @@ class TerminalDelivery {
     const v = this.view();
     if (v) {
       advanceInput(this, v);
+      nextMode(this, v);
     }
   }
   /** Send now is AGY's own key, typed once. AGY sends every message it holds queued, which the answer says.

@@ -82,7 +82,7 @@ async function files(flow: Flow, will: { isWilling: boolean }): Promise<void> {
   await flow.step("reads a file and shows the tool card", async () => {
     const from = desk.frames.length;
     const said = await desk.reply("Read note.txt in this folder and say only the colour.");
-    needs(said.includes("TEAL"), `answered: ${said}`);
+    needs(said.toUpperCase().includes("TEAL"), `answered: ${said}`);
     const cards = desk.blocks(from, "tool_use");
     const results = desk.blocks(from, "tool_result");
     needs(cards.length > 0, "the answer came, but no tool card was shown");
@@ -90,21 +90,21 @@ async function files(flow: Flow, will: { isWilling: boolean }): Promise<void> {
     return cards.map((card) => stringField(card, "name")).join(", ");
   });
   await flow.step("writes a file once the person allows it", async () => {
-    const asked = desk.asked.length;
+    const asked = desk.leaves;
     const said = await desk.reply("Create a file named made.txt with the text HELLO. Then say DONE.");
     needs(await Bun.file(`${folder}/made.txt`).exists(), `no file was made: ${said}`);
-    needs(desk.asked.length > asked, "nobody was asked");
+    needs(desk.leaves > asked, "nobody was asked");
     return said;
   });
   await flow.step("does not write when the person refuses", async () => {
     will.isWilling = false;
-    const asked = desk.asked.length;
+    const asked = desk.leaves;
     const said = await desk.reply(
       "Create a file named refused.txt with the text NO. If you are not allowed, try nothing else and say only REFUSED.",
     );
     will.isWilling = true;
     needs(!(await Bun.file(`${folder}/refused.txt`).exists()), "the file was made all the same");
-    needs(desk.asked.length > asked, "nobody was asked");
+    needs(desk.leaves > asked, "nobody was asked");
     return said;
   });
 }
@@ -134,53 +134,79 @@ async function work(flow: Flow): Promise<void> {
   });
 }
 
+/** A command AGY leaves running: the turn ends, and the command is Desktop's to see, read and stop. */
 async function beside(flow: Flow): Promise<void> {
   const { desk } = flow;
   let task = "";
-  await flow.step("runs a command in the background and shows it", async () => {
+  const about = async (subtype: string): Promise<string> =>
+    JSON.stringify(
+      await desk.request(
+        wireObject([
+          ["subtype", subtype],
+          ["task_id", task],
+        ]),
+      ),
+    );
+  await flow.step("leaves a command running and ends its turn", async () => {
     const from = desk.frames.length;
-    await desk.reply(
-      "Start the shell command `echo early; sleep 90; echo late` in the background, do not wait for it, and say STARTED.",
+    const said = await desk.reply(
+      "Start the shell command `echo early; sleep 60; echo late` in the background, do not wait for it, and say STARTED.",
     );
-    const shown = await desk.find(
-      "the task",
-      from,
-      TASK_MS,
-      (frame) => frame.type === "system" && (stringField(frame, "task_id") ?? "") !== "",
-    );
+    needs(said.includes("STARTED"), `answered: ${said}`);
+    const shown = await desk.find("the task", from, TASK_MS, isTask);
     task = stringField(shown, "task_id") ?? "";
     return task;
   });
   await flow.step("reads a background command's output", async () => {
-    const output = JSON.stringify(
-      await desk.request(
-        wireObject([
-          ["subtype", "get_task_output"],
-          ["task_id", task],
-        ]),
-      ),
-    );
+    const output = await about("get_task_output");
     needs(output.includes("early"), output);
     return output;
   });
-  await flow.step("stops a background command", async () =>
-    JSON.stringify(
-      await desk.request(
-        wireObject([
-          ["subtype", "stop_task"],
-          ["task_id", task],
-        ]),
-      ),
-    ),
-  );
+  await flow.step("stops a background command", async () => await about("stop_task"));
+}
+
+function isTask(frame: JsonRecord): boolean {
+  return frame.type === "system" && (stringField(frame, "task_id") ?? "") !== "";
+}
+/** A turn that answers no message of the person's. */
+function isUnasked(frame: JsonRecord): boolean {
+  return frame.type === "result" && frame.user_message_uuid === undefined;
+}
+
+async function byItself(flow: Flow): Promise<void> {
+  const { desk } = flow;
+  await flow.step("says by itself that a background command has ended", async () => {
+    const from = desk.frames.length;
+    await desk.reply(
+      "Start the shell command `sleep 5; echo BELL` in the background, do not wait for it, and say STARTED. When it has ended, say what it printed.",
+    );
+    const own = await desk.find("a turn of AGY's own", from, TASK_MS, isUnasked);
+    const said = stringField(own, "result") ?? "";
+    needs(said.includes("BELL"), `said: ${said}`);
+    return said;
+  });
   await flow.step("uses a subagent and shows it", async () => {
     const from = desk.frames.length;
-    const said = await desk.reply(
+    const isAnswer = (frame: JsonRecord): boolean =>
+      frame.type === "result" && (stringField(frame, "result") ?? "").toUpperCase().includes("TEAL");
+    await desk.reply(
       "Use a subagent to read note.txt and tell you the colour. Wait for it, then say only the colour.",
     );
-    needs(said.includes("TEAL"), `answered: ${said}`);
+    // AGY may end its turn while the subagent works, and answer by itself once it has.
+    const answer = await desk.find("the colour", from, TASK_MS, isAnswer);
     const isShown = desk.frames.slice(from).some(({ frame }) => typeof frame.parent_tool_use_id === "string");
     needs(isShown, "the answer came, but nothing of the subagent was shown");
+    return stringField(answer, "result") ?? "";
+  });
+}
+
+/** What AGY would ask about on its own screen in its automatic mode is asked of the person too. */
+async function automatic(flow: Flow): Promise<void> {
+  const { desk } = flow;
+  await flow.step("uses a tool Desktop serves in AGY's automatic mode", async () => {
+    await desk.request({ subtype: "set_permission_mode", mode: "auto" });
+    const said = await desk.reply("Use the parcel_lookup tool for parcel B2 and say only the city.");
+    needs(said.toLowerCase().includes("lisbon"), `answered: ${said}`);
     return said;
   });
 }
@@ -197,6 +223,8 @@ async function toolsFlow(run: Run): Promise<void> {
   await files(flow, will);
   await work(flow);
   await beside(flow);
+  await byItself(flow);
+  await automatic(flow);
   await desk.close();
 }
 
