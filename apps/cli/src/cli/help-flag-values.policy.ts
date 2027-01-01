@@ -47,6 +47,8 @@ export const FLAG_VALUE_NAMES: Readonly<Record<string, string>> = {
   "--io-weight": "<n>",
   "--tool-use": "<id>",
   "--tool-use-id": "<id>",
+  "--request": "<id>",
+  "--fingerprint": "<sha256>",
   "--answers": "<json>",
   "--annotations": "<json>",
   "--message": "<text>",

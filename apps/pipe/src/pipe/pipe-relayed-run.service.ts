@@ -114,6 +114,7 @@ function attachRelayedProgram(deps: PipeRunDeps, input: RelayedInput): RelayedPr
       heldChange: program.heldChange,
       timer: deps.timer,
     });
+    activeDeps.bindManagedControl?.(pipeControl);
   }
   return {
     deps: activeDeps,

@@ -1,6 +1,7 @@
 import type { AdapterFact, Fields } from "@seatd/protocol/pipe-interfaces.types";
 import { isObject } from "@seatd/protocol/pipe-interfaces-catalog";
 import { isName } from "@seatd/protocol/pipe-interfaces-core";
+import { callFingerprintOf } from "./claude-call-fingerprint.policy.ts";
 import { accepted, refused } from "./pipe-adapter.service.ts";
 import type { DriverAction, DriverResult } from "./pipe-adapter.types.ts";
 import type { Evidence } from "./pipe-evidence.service.ts";
@@ -67,11 +68,8 @@ function promptDetailsOf(request: Fields): {
   } else if (tool !== undefined && isName(input.description)) {
     title = `${tool}: ${input.description}`;
   }
-  const callFingerprint = Bun.CryptoHasher.hash(
-    "sha256",
-    JSON.stringify([tool ?? "", request.tool_use_id, input, request.message, request.requested_schema]),
-    "hex",
-  );
+  const { tool_use_id: call, message, requested_schema: form } = request;
+  const callFingerprint = callFingerprintOf({ tool, call, input, message, form });
   return {
     ...(isName(request.agent_id) && { agent: request.agent_id }),
     ...(tool !== undefined && { tool }),

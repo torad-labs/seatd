@@ -87,11 +87,15 @@ const FLAG_DESCRIPTIONS: Readonly<Record<string, string>> = {
   "--cpu-weight": "CPU weight, 1 to 10000; none removes the setting",
   "--io-weight": "I/O weight, 1 to 10000; none removes the setting",
   "--tool-use":
-    "tool_use_id (or request id) of the pending AskUserQuestion to answer; optional when only one is pending",
+    "tool_use_id (or request id) of the pending AskUserQuestion to answer, optional when only one is pending; " +
+    "with --request, the tool call that request to use a tool is for",
   "--tool-use-id": "alias for --tool-use",
   "--answers": "JSON object mapping question text to answer string",
   "--annotations": "JSON object mapping question text to { notes?: string }",
-  "--deny": "decline the pending AskUserQuestion instead of answering it",
+  "--request": "request id of one pending request to use a tool, allowed or denied with --tool-use and --fingerprint",
+  "--fingerprint": "the fingerprint of that tool call, as its open prompt gives it (callFingerprint)",
+  "--allow": "allow the request to use a tool that --request, --tool-use and --fingerprint name",
+  "--deny": "decline the pending AskUserQuestion, or deny the request to use a tool that --request names",
   "--message": "optional refusal text sent with --deny",
   "--draft":
     "press Enter once on the text whose id a look printed; without it, submit-draft only looks and presses nothing",

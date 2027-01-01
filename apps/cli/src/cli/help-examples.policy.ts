@@ -82,8 +82,8 @@ const EXAMPLES: Readonly<Record<HelpTopic, readonly (readonly string[])[]>> = {
   ],
   answer: [
     ["answer", "demo", "--tool-use", "toolu_123", "--answers", '{"Question?":"Option A"}'],
-    ["answer", "demo", "--tool-use", "toolu_123", "--answers", '{"Question?":"Option A"}', "--json"],
     ["answer", "demo", "--tool-use", "toolu_123", "--deny", "--json"],
+    ["answer", "demo", "--request", "req_1", "--tool-use", "toolu_456", "--fingerprint", "9f2c", "--allow"],
   ],
   resize: [
     ["resize", "demo", "120x40"],

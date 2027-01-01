@@ -60,6 +60,7 @@ type PipeControlCapabilityName =
   | "desktop-set-effort"
   | "pipe-set-effort"
   | "answer-question"
+  | "answer-permission"
   | "child-seats-changed"
   | "stop-task";
 
@@ -79,6 +80,14 @@ type PipeControlCommandDraft =
       readonly answers?: Readonly<Record<string, string>> | undefined;
       readonly annotations?: Readonly<Record<string, PipeQuestionAnnotation>> | undefined;
       readonly deny?: true | undefined;
+      readonly message?: string | undefined;
+    }
+  | {
+      readonly kind: "answerPermission";
+      readonly requestId: string;
+      readonly toolUseId: string;
+      readonly fingerprint: string;
+      readonly decision: "allow" | "deny";
       readonly message?: string | undefined;
     };
 
@@ -156,7 +165,7 @@ interface PipeInputs {
   refusalOf(seat: SeatName, sent: SentLineOptions): PipeNotTaken | undefined;
   /** The session `seat`'s process runs, which a line sent to it now is sent to; undefined while none runs. */
   sessionOf(seat: SeatName): EpisodeId | undefined;
-  /** Offer a control command (`desktopSetModel`, `pipeSetModel`, `desktopSetEffort`, `pipeSetEffort`, `stopTask`, `answerQuestion`) to the seat's launcher. */
+  /** Offer a control command (`desktopSetModel`, `pipeSetModel`, `desktopSetEffort`, `pipeSetEffort`, `stopTask`, `answerQuestion`, `answerPermission`) to the seat's launcher. */
   offerControl(
     seat: SeatName,
     command: PipeControlCommandDraft,

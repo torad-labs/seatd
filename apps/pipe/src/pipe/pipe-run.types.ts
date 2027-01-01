@@ -187,6 +187,8 @@ export interface PipeRunDeps {
     command: PipeControlCommand,
     runner: { execute(command: PipeControlCommand): Promise<PipeControlOutcome> },
   ): Promise<PipeControlOutcome>;
+  /** Gives the Stream v2 managed action driver what runs the seat's control commands, for one its socket brings. */
+  bindManagedControl?(runner: { execute(command: PipeControlCommand): Promise<PipeControlOutcome> }): void;
   /** The session id the running process recorded for `pid`, when the launch argv named no session to resume. */
   sessionIdOfPid(pid: number): Promise<string | undefined>;
   /** Whether a non-empty Claude transcript file already exists on disk for `sessionId`, of a session in `at.cwd`. */

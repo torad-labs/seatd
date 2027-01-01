@@ -26,8 +26,8 @@ const COMMAND_USAGE: Readonly<Record<CommandName, readonly [synopsis: string, su
     "set a live pipe seat's thinking effort (the level the program names, such as low, medium, high or max) through its own Desktop session",
   ],
   answer: [
-    "answer <seat> [--tool-use <id>] [--answers <json>] [--annotations <json>] [--deny] [--message <text>]",
-    "answer or deny a pending AskUserQuestion prompt on a live Desktop pipe seat and close Desktop's dialog",
+    "answer <seat> [--tool-use <id>] [--answers <json>] [--annotations <json>] [--request <id>] [--fingerprint <sha256>] [--allow] [--deny] [--message <text>]",
+    "answer or deny a pending AskUserQuestion prompt on a live Desktop pipe seat, or allow or deny the one pending request to use a tool that --request, --tool-use and --fingerprint name, and close Desktop's dialog",
   ],
   resize: [
     "resize <seat> <cols>x<rows>",

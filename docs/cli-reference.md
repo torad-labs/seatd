@@ -2048,12 +2048,13 @@ transcripts without launching a pipe seat, leaving out conversations held in an 
 seatd set-model SEAT MODEL
 seatd set-effort SEAT EFFORT
 seatd answer SEAT [--tool-use ID] (--answers JSON [--annotations JSON] | --deny [--message TEXT])
+seatd answer SEAT --request ID --tool-use ID --fingerprint SHA256 (--allow | --deny [--message TEXT])
 ```
 
 All three act on a live Desktop pipe seat, named by seat name, alias or Desktop `local_…` session id, through the
 `pipeControl` verb; a daemon that does not advertise `pipe-control` is not asked, and the answer is `unsupported`.
 `set-effort` needs `pipe-control-effort` as well, so a daemon that predates it is told apart from a seat that refused
-the level. If the launcher is busy or reconnecting, the request waits for the same session while connected.
+the level, and `answer --request` needs `pipe-control-permission` the same way. If the launcher is busy or reconnecting, the request waits for the same session while connected.
 Close the caller to cancel before pickup. Once picked up, a change can still take effect after disconnect.
 When answering during reconnect, pass `--tool-use ID` so the answer can reach only that question.
 
@@ -2086,6 +2087,24 @@ answered the same way; denying it is `Wait`. An answer is written only if its pr
 stays pending, unless it fails with `"status":"uncertain"` and `"error":"UNCERTAIN"`: it was already being written and
 may still land, so a caller does not answer again blindly.
 
+`answer --request` allows or denies one pending request to use a tool, which Desktop shows as a permission prompt,
+and closes Desktop's dialog. It names all of what it answers and reaches nothing else:
+
+| Flag | What it names | Where it comes from |
+|---|---|---|
+| `--request` | The program's request | `native` of the open prompt, the `request_id` of its `can_use_tool` |
+| `--tool-use` | The tool call the request is for | `call` of the open prompt, its `tool_use_id` |
+| `--fingerprint` | That call as the prompt showed it: the tool, the call's id and its exact input | `callFingerprint` of the open prompt |
+
+The open prompt is a `promptOpened` fact of the seat's [stream](pipe-stream.md). An answer whose request is not
+pending, whose tool call is another one, or whose fingerprint differs (another call, or the same call with another
+input) is `not-pending` and writes nothing to the program. So is a second answer to a request already answered, and one
+that comes after the program took the request back, its turn ended, or Desktop answered it. `--allow` gives the call
+the input the prompt showed, unchanged. `--deny` takes `--message` for what the program is told. It allows or denies
+that one call: it never adds a rule, and never changes the session's permission mode. A request that names no tool
+call has none to be named by, and is answered in Desktop. An answer to a question (`--answers`, or `--deny` alone) is
+never an answer to a request to use a tool, and the other way round.
+
 ```json
 {"ok":true,"command":"setModel","seat":"worker","model":"claude-opus-4-6","via":"desktop","persistedInDesktop":true,"note":"…","result":{…}}
 {"ok":false,"command":"setModel","status":"uncertain","seat":"worker","error":"UNCERTAIN","reason":"…","result":{…}}
@@ -2094,6 +2113,8 @@ may still land, so a caller does not answer again blindly.
 {"ok":true,"command":"answer","status":"answered","seat":"worker","requestId":"…","toolUseId":"toolu_…","behavior":"allow","result":{…}}
 {"ok":false,"command":"answer","status":"not-pending","seat":"worker","error":"NOT_PENDING","reason":"no pending AskUserQuestion on seat","result":{…}}
 {"ok":false,"command":"answer","status":"uncertain","seat":"worker","error":"UNCERTAIN","reason":"…","result":{…}}
+{"ok":true,"command":"answer","status":"answered","seat":"worker","requestId":"…","toolUseId":"toolu_…","behavior":"deny","result":{"kind":"answerPermission",…}}
+{"ok":false,"command":"answer","status":"not-pending","seat":"worker","error":"NOT_PENDING","reason":"no request to use a tool is pending under request id \"…\"","result":{…}}
 ```
 
 A failure carries `status`: `unsupported` (the daemon, seat or launcher cannot do it), `uncertain` (sent, not

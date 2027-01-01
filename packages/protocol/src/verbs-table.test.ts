@@ -150,6 +150,7 @@ const HELLO: readonly string[] = [
   "delivery-state-wait",
   "memory-wait",
   "subscribe-filter",
+  "pipe-control-permission",
 ];
 
 const CALLERS = { everyone: "anyone", hostOnly: "host" };

@@ -31,7 +31,7 @@ describe("pipeInput argument extensions", () => {
       seat: "lab",
       token: "tok",
       written: undefined,
-      capabilities: ["desktop-set-model", "pipe-set-model", "answer-question"],
+      capabilities: ["desktop-set-model", "pipe-set-model", "answer-question", "answer-permission"],
       controlResult,
       begunMessage: "5eed0000-0000-4000-8000-000000000001",
       isControlReport: true,
@@ -92,6 +92,15 @@ describe("pipeInput control results", () => {
         annotations: { question: { notes: "clear" } },
       },
       { id: "c4", kind: "stopTask", task: "b1d5ag194" },
+      {
+        id: "c5",
+        kind: "answerPermission",
+        requestId: "req-1",
+        toolUseId: "toolu_1",
+        fingerprint: "9f2c",
+        decision: "deny",
+        message: "not now",
+      },
     ];
     const replies: readonly PipeInputResult[] = [
       ...commands.map((control) => ({ next: undefined, control })),
@@ -101,6 +110,13 @@ describe("pipeInput control results", () => {
     ];
     for (const reply of replies) {
       expect(readPipeInputResult(pipeInputResultOf(reply))).toEqual({ ok: true, value: reply });
+    }
+    // A launcher is never handed an answer that leaves out what it answers, or names no decision.
+    const whole = { id: "c6", kind: "answerPermission", requestId: "r", toolUseId: "t", fingerprint: "f" };
+    expect(readPipeInputResult({ control: { ...whole, decision: "allow" } }).ok).toBe(true);
+    for (const missing of ["requestId", "toolUseId", "fingerprint", "decision"]) {
+      const partial = { ...whole, decision: "allow", [missing]: "" };
+      expect(readPipeInputResult({ control: partial }).ok, missing).toBe(false);
     }
     expect(pipeInputResultOf({ next: undefined })).toEqual({});
     expect(readPipeInputResult({ childSeatsChanged: false }).ok).toBe(false);

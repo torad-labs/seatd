@@ -1,11 +1,12 @@
 import { isJsonObjectValue } from "./field-readers.ts";
 import type { JsonObject, JsonValue } from "./json-value.types.ts";
-import type { PipeControlQuestionAnnotation } from "./pipe-control-fields.ts";
+import type { PipeControlPermissionAnswer, PipeControlQuestionAnnotation } from "./pipe-control-fields.ts";
 import { malformed, ok, type ParseResult } from "./protocol-result.ts";
 
 /*
  * Wire shapes carried over `pipeInput` for daemon-to-launcher pipe control commands (Desktop MCP
- * `set_session_model`, pipe-local `set_model`, stopping one task, and `AskUserQuestion` answering) and their outcomes.
+ * `set_session_model`, pipe-local `set_model`, stopping one task, and answering an `AskUserQuestion` or a request to
+ * use a tool) and their outcomes.
  */
 
 /** `child-seats-changed`: the launcher shows the seats its program starts, and its ask may be answered when they change. */
@@ -17,6 +18,7 @@ const PIPE_CONTROL_CAPABILITIES = [
   "pipe-set-effort",
   "desktop-set-effort",
   "stop-task",
+  "answer-permission",
 ] as const;
 type PipeControlCapability = (typeof PIPE_CONTROL_CAPABILITIES)[number];
 
@@ -65,7 +67,14 @@ interface PipeAnswerQuestionCommand {
   readonly message?: string | undefined;
 }
 
+/** Allows or denies one request to use a tool, named by its request, its tool call and that call's fingerprint. */
+interface PipeAnswerPermissionCommand extends PipeControlPermissionAnswer {
+  readonly id: string;
+  readonly kind: "answerPermission";
+}
+
 type PipeControlCommand =
+  | PipeAnswerPermissionCommand
   | PipeDesktopSetModelCommand
   | PipeLocalSetModelCommand
   | PipeLocalSetEffortCommand
@@ -198,6 +207,7 @@ function pipeControlOutcomeJson(outcome: PipeControlOutcome): JsonObject {
 
 export type { PipeControlQuestionAnnotation } from "./pipe-control-fields.ts";
 export type {
+  PipeAnswerPermissionCommand,
   PipeAnswerQuestionCommand,
   PipeControlCapability,
   PipeControlCommand,

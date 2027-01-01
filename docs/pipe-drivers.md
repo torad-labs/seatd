@@ -163,7 +163,12 @@ These are control actions; include the generation and live prompt target and cop
 `native`, `prompt`, `call` and `callFingerprint` from the open card. Supply either
 `answers` or a `decision` of `allow` or `deny`. A question takes `answers`, or `deny` from somebody who gives none: it
 is then `withdrawn`, since nobody answered it. The owner can grant delivery of one
-exact decision; the delegate cannot choose a different call or decision. Use
+exact decision; the delegate cannot choose a different call or decision.
+An ordinary Desktop seat, which no adapter drives, takes `answer_prompt` for a permission it has open the same way:
+the answer is given by what follows the seat's prompts for Desktop, which also closes Desktop's own prompt and drops
+its late reply. `seatd answer SEAT --request` sends the same answer through the daemon
+([set-model, set-effort and answer](cli-reference.md#set-model-set-effort-and-answer)). Such a seat answers a question
+through `seatd answer` alone. Use
 `interrupt` with the live turn target and `{"turn":"…"}`. A `drain` returns transport,
 settlement and handover independently. Partial process coverage prevents asserting
 handover. The private `usage.json` projection follows committed input, turn, prompt

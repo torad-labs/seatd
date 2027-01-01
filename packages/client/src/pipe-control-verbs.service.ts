@@ -2,6 +2,7 @@ import { err, ok, type Result } from "@seatd/protocol/protocol-result";
 import {
   PIPE_CONTROL_CAPABILITY,
   PIPE_CONTROL_EFFORT_CAPABILITY,
+  PIPE_CONTROL_PERMISSION_CAPABILITY,
   type PipeControlAction,
   type PipeControlAnswerQuestionResult,
   type PipeControlResult,
@@ -11,8 +12,18 @@ import {
 } from "@seatd/protocol/verb-pipe-control";
 import { type ClientFailure, protocolFailure } from "./client-failure.ts";
 import { unadvertisedFailure } from "./launch-capabilities.service.ts";
-import type { AnswerQuestionRequest, PipeControlClientVerbs } from "./pipe-control-verbs.types.ts";
+import type {
+  AnswerPermissionRequest,
+  AnswerQuestionRequest,
+  PipeControlClientVerbs,
+} from "./pipe-control-verbs.types.ts";
 import type { SeatdConnection } from "./seatd-connection.service.ts";
+
+/** The capability a daemon added an action with, after `pipe-control` itself. */
+const ADDED_WITH: Partial<Record<PipeControlAction["kind"], string>> = {
+  setEffort: PIPE_CONTROL_EFFORT_CAPABILITY,
+  answerPermission: PIPE_CONTROL_PERMISSION_CAPABILITY,
+};
 
 function sendPipeControl(
   connection: SeatdConnection,
@@ -22,11 +33,9 @@ function sendPipeControl(
   if (!connection.hello.capabilities.includes(PIPE_CONTROL_CAPABILITY)) {
     return Promise.resolve(err(unadvertisedFailure(PIPE_CONTROL_CAPABILITY)));
   }
-  if (
-    action.kind === "setEffort" &&
-    !connection.hello.capabilities.includes(PIPE_CONTROL_EFFORT_CAPABILITY)
-  ) {
-    return Promise.resolve(err(unadvertisedFailure(PIPE_CONTROL_EFFORT_CAPABILITY)));
+  const added = ADDED_WITH[action.kind];
+  if (added !== undefined && !connection.hello.capabilities.includes(added)) {
+    return Promise.resolve(err(unadvertisedFailure(added)));
   }
   return connection.sendVerb(
     "pipeControl",
@@ -76,6 +85,19 @@ export function pipeControlVerbsOf(connection: SeatdConnection): PipeControlClie
       }
       if (outcome.value.kind !== "answerQuestion") {
         return err(protocolFailure(`pipeControl replied with ${outcome.value.kind} for answerQuestion`));
+      }
+      return ok(outcome.value);
+    },
+    answerPermission: async (
+      seat: string,
+      request: AnswerPermissionRequest,
+    ): Promise<Result<PipeControlAnswerQuestionResult, ClientFailure>> => {
+      const outcome = await sendPipeControl(connection, seat, { kind: "answerPermission", ...request });
+      if (!outcome.ok) {
+        return outcome;
+      }
+      if (outcome.value.kind !== "answerPermission") {
+        return err(protocolFailure(`pipeControl replied with ${outcome.value.kind} for answerPermission`));
       }
       return ok(outcome.value);
     },

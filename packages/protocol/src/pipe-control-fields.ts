@@ -2,7 +2,7 @@ import { isJsonObjectValue } from "./field-readers.ts";
 import type { JsonObject, JsonValue } from "./json-value.types.ts";
 import { malformed, ok, type ParseResult } from "./protocol-result.ts";
 
-/* Shared answer-map and annotation codecs used by both `pipeControl` and `pipeInput` control frames. */
+/* Shared answer codecs used by both `pipeControl` and `pipeInput` control frames. */
 
 interface PipeControlQuestionAnnotation {
   readonly notes?: string | undefined;
@@ -67,5 +67,41 @@ function annotationsJsonOf(annotations: Readonly<Record<string, PipeControlQuest
   return out;
 }
 
-export type { PipeControlQuestionAnnotation };
-export { annotationsJsonOf, parseAnnotations, parseAnswerMap };
+/**
+ * An answer to a request to use a tool. It names all three of what it answers, so it can reach no other call: the
+ * program's request, the tool call that request is for, and the fingerprint of that call as its open prompt shows it.
+ */
+interface PipeControlPermissionAnswer {
+  readonly requestId: string;
+  readonly toolUseId: string;
+  readonly fingerprint: string;
+  readonly decision: "allow" | "deny";
+  /** What the program is told of a denial. */
+  readonly message?: string | undefined;
+}
+
+function isNamed(value: JsonValue | undefined): value is string {
+  return typeof value === "string" && value.trim().length > 0;
+}
+
+function parsePermissionAnswer(fields: JsonObject, label: string): ParseResult<PipeControlPermissionAnswer> {
+  const { requestId, toolUseId, fingerprint, decision, message } = fields;
+  if (!(isNamed(requestId) && isNamed(toolUseId) && isNamed(fingerprint))) {
+    return malformed(`${label} requires requestId, toolUseId and fingerprint, each a non-empty string`);
+  }
+  if (decision !== "allow" && decision !== "deny") {
+    return malformed(`${label} decision must be allow or deny`);
+  }
+  if (message !== undefined && (typeof message !== "string" || decision !== "deny")) {
+    return malformed(`${label} message is a denial's reason: a string, with decision deny`);
+  }
+  return ok({ requestId, toolUseId, fingerprint, decision, ...(message !== undefined && { message }) });
+}
+
+function permissionAnswerJson(answer: PipeControlPermissionAnswer): JsonObject {
+  const { requestId, toolUseId, fingerprint, decision, message } = answer;
+  return { requestId, toolUseId, fingerprint, decision, ...(message !== undefined && { message }) };
+}
+
+export type { PipeControlPermissionAnswer, PipeControlQuestionAnnotation };
+export { annotationsJsonOf, parseAnnotations, parseAnswerMap, parsePermissionAnswer, permissionAnswerJson };

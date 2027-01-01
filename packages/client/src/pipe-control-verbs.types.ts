@@ -1,6 +1,7 @@
 import type { Result } from "@seatd/protocol/protocol-result";
 import type {
   PipeControlAction,
+  PipeControlAnswerPermissionAction,
   PipeControlAnswerQuestionAction,
   PipeControlAnswerQuestionResult,
   PipeControlResult,
@@ -10,8 +11,12 @@ import type {
 import type { ClientFailure } from "./client-failure.ts";
 
 type AnswerQuestionRequest = Omit<PipeControlAnswerQuestionAction, "kind">;
+type AnswerPermissionRequest = Omit<PipeControlAnswerPermissionAction, "kind">;
 
-/** `pipeControl` and its ergonomic helpers (`setModel`, `setEffort`, `answerQuestion`), behind `pipe-control`. */
+/**
+ * `pipeControl` and its ergonomic helpers (`setModel`, `setEffort`, `answerQuestion`, `answerPermission`), behind
+ * `pipe-control`.
+ */
 export interface PipeControlClientVerbs {
   pipeControl(seat: string, action: PipeControlAction): Promise<Result<PipeControlResult, ClientFailure>>;
   setModel(seat: string, model: string): Promise<Result<PipeControlSetModelResult, ClientFailure>>;
@@ -21,6 +26,11 @@ export interface PipeControlClientVerbs {
     seat: string,
     request: AnswerQuestionRequest,
   ): Promise<Result<PipeControlAnswerQuestionResult, ClientFailure>>;
+  /** Behind `pipe-control-permission` as well: a daemon with `pipe-control` alone does not take it. */
+  answerPermission(
+    seat: string,
+    request: AnswerPermissionRequest,
+  ): Promise<Result<PipeControlAnswerQuestionResult, ClientFailure>>;
 }
 
-export type { AnswerQuestionRequest };
+export type { AnswerPermissionRequest, AnswerQuestionRequest };

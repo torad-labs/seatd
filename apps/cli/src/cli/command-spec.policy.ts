@@ -95,8 +95,16 @@ const SPEC_TABLE = {
   setEffort: spec({ operands: ["seat", "effort"] }),
   answer: spec({
     operands: ["seat"],
-    valueFlags: ["--tool-use", "--tool-use-id", "--answers", "--annotations", "--message"],
-    switchFlags: ["--deny"],
+    valueFlags: [
+      "--tool-use",
+      "--tool-use-id",
+      "--answers",
+      "--annotations",
+      "--message",
+      "--request",
+      "--fingerprint",
+    ],
+    switchFlags: ["--deny", "--allow"],
   }),
   resize: spec({ operands: ["seat", "size"] }),
   resume: spec({ operands: ["seat"], valueFlags: ["--session"] }),

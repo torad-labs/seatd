@@ -286,6 +286,9 @@ function withManagedActions(deps: PipeRunDeps, actions: StreamV2ManagedActions):
     bindManagedRelay: actions.bindRelayInsert.bind(actions),
     putManagedLine: actions.putDaemonLine.bind(actions),
     runManagedControl: actions.runDaemonControl.bind(actions),
+    bindManagedControl(runner: ControlExecutor): void {
+      actions.driver.controls = runner;
+    },
   };
 }
 

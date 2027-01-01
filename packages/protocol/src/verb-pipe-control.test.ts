@@ -7,6 +7,8 @@ import {
 } from "./verb-pipe-control.ts";
 import { pipeControlResultOf, readPipeControlResult } from "./verb-pipe-control-results.ts";
 
+const NAMED = { requestId: "req-1", toolUseId: "toolu_1", fingerprint: "9f2c" } as const;
+
 describe("pipeControl arguments", () => {
   test("trim plain spaces but never accept empty models or trim away forbidden controls", () => {
     const parsed = parsePipeControl({
@@ -42,6 +44,12 @@ describe("pipeControl arguments", () => {
       action: { kind: "answerQuestion", deny: true, message: "not now" },
     };
     expect(parsePipeControl(pipeControlArgumentsOf(deny))).toEqual({ ok: true, value: deny });
+
+    // An answer to a request to use a tool names its request, tool call and fingerprint, and one decision.
+    for (const decision of [{ decision: "allow" }, { decision: "deny", message: "not now" }] as const) {
+      const call: PipeControlArguments = { seat: "lab", action: { kind: "answerPermission", ...NAMED, ...decision } };
+      expect(parsePipeControl(pipeControlArgumentsOf(call))).toEqual({ ok: true, value: call });
+    }
   });
 
   test("an answer cannot drop contradictory or mistyped fields to look like an allow or denial", () => {
@@ -63,11 +71,31 @@ describe("pipeControl arguments", () => {
         error: { code: "MALFORMED", reason: expect.stringContaining("answerQuestion") },
       });
     }
+    const whole = { kind: "answerPermission", ...NAMED, decision: "allow" };
+    const unnamed = [
+      { kind: "answerPermission", toolUseId: "toolu_1", fingerprint: "9f2c", decision: "allow" },
+      { ...whole, toolUseId: "" },
+      { ...whole, fingerprint: "   " },
+      { ...whole, fingerprint: 12 },
+      { kind: "answerPermission", ...NAMED },
+      { ...whole, decision: "always" },
+      { ...whole, message: "why" },
+      { ...whole, decision: "deny", message: 7 },
+    ];
+    for (const action of unnamed) {
+      expect(parsePipeControl({ seat: "lab", action }), JSON.stringify(action)).toMatchObject({
+        ok: false,
+        error: { code: "MALFORMED", reason: expect.stringContaining("answerPermission") },
+      });
+    }
+    // What names a request to use a tool makes no answer to a question, whatever else it carries.
+    expect(parsePipeControl({ seat: "lab", action: { ...whole, kind: "answerQuestion" } }).ok).toBe(false);
     expect(parsePipeControl({ seat: "lab", action: { kind: "unknown" } })).toMatchObject({
       ok: false,
-      error: { reason: "pipeControl action.kind must be setModel, setEffort or answerQuestion" },
+      error: { reason: "pipeControl action.kind must be setModel, setEffort, answerQuestion or answerPermission" },
     });
   });
+
 });
 
 test("only an explicit opt-in allows the daemon to send an uncertain result", () => {
@@ -135,6 +163,9 @@ describe("pipeControl results", () => {
     ];
     for (const reply of replies) {
       expect(readPipeControlResult(pipeControlResultOf(reply))).toEqual({ ok: true, value: reply });
+      // The same words answer a request to use a tool, under its own kind.
+      const permission: PipeControlResult = { ...reply, kind: "answerPermission" };
+      expect(readPipeControlResult(pipeControlResultOf(permission))).toEqual({ ok: true, value: permission });
     }
   });
 });

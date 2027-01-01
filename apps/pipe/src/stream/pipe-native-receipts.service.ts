@@ -1,6 +1,7 @@
 import type { PipeAction } from "@seatd/protocol/pipe-actions.types";
 import type { TranslatorAction } from "@seatd/protocol/pipe-translators.types";
 import type { DrainState } from "../actions/drain-barriers.machine.ts";
+import { type DriverOutcome, driverOutcomeOf, permissionCommandOf } from "./pipe-control-action.policy.ts";
 import { DriverState } from "./pipe-driver-state.service.ts";
 import type { StreamV2ManagedActions } from "./pipe-stream-actions.service.ts";
 
@@ -55,6 +56,23 @@ class NativeReceipts extends DriverState {
     } finally {
       driver.pending.delete(id);
     }
+  }
+
+  /**
+   * An answer to a request to use a tool is given by whoever follows the seat's prompts for its caller, which also
+   * closes the caller's own prompt. It decides, when the answer would be written, whether the program still asks.
+   */
+  async answerPrompt(action: PipeAction): Promise<DriverOutcome> {
+    const command = permissionCommandOf(action);
+    const { controls } = this.actions.driver;
+    if (command === undefined) {
+      const detail = "the answer does not name its prompt, request, tool call and fingerprint with a decision";
+      return { outcome: "refused", detail };
+    }
+    if (controls === undefined) {
+      return { outcome: "refused", detail: "this seat gives its program no answer from outside its caller" };
+    }
+    return driverOutcomeOf(await controls.execute(command));
   }
 
   dispatch({ pipeAction, id }: TranslatorAction): ((isWritten: boolean) => void) | undefined {

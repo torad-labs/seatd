@@ -2,9 +2,12 @@ import { argumentsOf, hasControlCharacter, isJsonObjectValue, requireStringField
 import type { JsonObject } from "./json-value.types.ts";
 import {
   annotationsJsonOf,
+  type PipeControlPermissionAnswer,
   type PipeControlQuestionAnnotation,
   parseAnnotations,
   parseAnswerMap,
+  parsePermissionAnswer,
+  permissionAnswerJson,
 } from "./pipe-control-fields.ts";
 import { malformed, ok, type ParseResult } from "./protocol-result.ts";
 import { type PipeControlResult, readPipeControlResult } from "./verb-pipe-control-results.ts";
@@ -13,8 +16,9 @@ import { CORE_VERB_ACCESS, type VerbSpec } from "./verb-spec.ts";
 
 /*
  * `pipeControl`: unified control verb for live pipe seats, covering Desktop-backed or pipe-local
- * model switches (`setModel`), the thinking effort a live seat runs at (`setEffort`), and answering
- * pending `AskUserQuestion` prompts (`answerQuestion`).
+ * model switches (`setModel`), the thinking effort a live seat runs at (`setEffort`), answering
+ * pending `AskUserQuestion` prompts (`answerQuestion`), and allowing or denying one pending request to use a tool
+ * (`answerPermission`).
  */
 
 declare module "./verb-set.types.ts" {
@@ -28,6 +32,9 @@ const PIPE_CONTROL_CAPABILITY = "pipe-control";
 /** Its own capability: a daemon that takes `setModel` and `answerQuestion` may predate `setEffort`. */
 const PIPE_CONTROL_EFFORT_CAPABILITY = "pipe-control-effort";
 const PIPE_CONTROL_EFFORT_PLACE = 59;
+/** Its own capability: a daemon that takes the other actions may predate `answerPermission`. */
+const PIPE_CONTROL_PERMISSION_CAPABILITY = "pipe-control-permission";
+const PIPE_CONTROL_PERMISSION_PLACE = 65;
 const MAX_MODEL_LENGTH = 256;
 const MAX_EFFORT_LENGTH = 64;
 
@@ -54,10 +61,16 @@ interface PipeControlAnswerQuestionAction {
   readonly message?: string | undefined;
 }
 
+/** The request to use a tool that is allowed or denied, and no other: see `PipeControlPermissionAnswer`. */
+interface PipeControlAnswerPermissionAction extends PipeControlPermissionAnswer {
+  readonly kind: "answerPermission";
+}
+
 type PipeControlAction =
   | PipeControlSetModelAction
   | PipeControlSetEffortAction
-  | PipeControlAnswerQuestionAction;
+  | PipeControlAnswerQuestionAction
+  | PipeControlAnswerPermissionAction;
 
 interface PipeControlArguments {
   readonly seat: string;
@@ -172,7 +185,14 @@ function parsePipeControl(args: JsonObject | undefined): ParseResult<PipeControl
     }
     return ok({ ...request, action: parsed.value });
   }
-  return malformed("pipeControl action.kind must be setModel, setEffort or answerQuestion");
+  if (action.kind === "answerPermission") {
+    const answer = parsePermissionAnswer(action, "pipeControl answerPermission");
+    if (!answer.ok) {
+      return answer;
+    }
+    return ok({ ...request, action: { kind: "answerPermission", ...answer.value } });
+  }
+  return malformed("pipeControl action.kind must be setModel, setEffort, answerQuestion or answerPermission");
 }
 
 function pipeControlArgumentsOf(args: PipeControlArguments): JsonObject {
@@ -186,6 +206,9 @@ function pipeControlArgumentsOf(args: PipeControlArguments): JsonObject {
   }
   if (action.kind === "setEffort") {
     return { ...request, action: { kind: "setEffort", effort: action.effort } };
+  }
+  if (action.kind === "answerPermission") {
+    return { ...request, action: { kind: "answerPermission", ...permissionAnswerJson(action) } };
   }
   return {
     ...request,
@@ -208,6 +231,7 @@ const PIPE_CONTROL_VERB: VerbSpec<PipeControlArguments, PipeControlResult> = {
   addedCapabilities: [
     { capability: PIPE_CONTROL_CAPABILITY, place: CAPABILITY_PLACE },
     { capability: PIPE_CONTROL_EFFORT_CAPABILITY, place: PIPE_CONTROL_EFFORT_PLACE },
+    { capability: PIPE_CONTROL_PERMISSION_CAPABILITY, place: PIPE_CONTROL_PERMISSION_PLACE },
   ],
   parseArguments: parsePipeControl,
   readResult: readPipeControlResult,
@@ -227,6 +251,7 @@ export type {
 } from "./verb-pipe-control-results.ts";
 export type {
   PipeControlAction,
+  PipeControlAnswerPermissionAction,
   PipeControlAnswerQuestionAction,
   PipeControlArguments,
   PipeControlSetEffortAction,
@@ -235,6 +260,7 @@ export type {
 export {
   PIPE_CONTROL_CAPABILITY,
   PIPE_CONTROL_EFFORT_CAPABILITY,
+  PIPE_CONTROL_PERMISSION_CAPABILITY,
   PIPE_CONTROL_VERB,
   parsePipeControl,
   pipeControlArgumentsOf,

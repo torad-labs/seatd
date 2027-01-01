@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { PIPE_CONTROL_CAPABILITY, PIPE_CONTROL_PERMISSION_CAPABILITY } from "@seatd/protocol/verb-pipe-control";
 import { EXIT, runCli } from "./_pipe-control-cli.ts";
 
 test("set-model reports where a change landed and whether a late Desktop call is still possible", async () => {
@@ -193,4 +194,89 @@ test("an answer that was not taken keeps a stable error for its reason", async (
     seat: "lab",
   });
   expect(oldDaemon.asked).toEqual([]);
+});
+
+const NAMED = ["--request", "req-1", "--tool-use", "toolu_1", "--fingerprint", "9f2c"];
+const PERMISSION = { kind: "answerPermission", requestId: "req-1", toolUseId: "toolu_1", fingerprint: "9f2c" };
+const TAKES_PERMISSIONS = [PIPE_CONTROL_CAPABILITY, PIPE_CONTROL_PERMISSION_CAPABILITY];
+/** What the CLI exits with for a command it was given wrongly. */
+const USAGE = 2;
+
+test("answer --allow and --deny send one request to use a tool by its three names, and never a question's answer", async () => {
+  for (const [flags, decision] of [
+    [["--allow"], { decision: "allow" }],
+    [["--deny", "--message", "later"], { decision: "deny", message: "later" }],
+  ] as const) {
+    const result = { ...accepted, kind: "answerPermission", behavior: decision.decision };
+    const ran = await runCli(["answer", "lab", ...NAMED, ...flags, "--json"], {
+      reply: { ok: true, result },
+      capabilities: TAKES_PERMISSIONS,
+    });
+    expect(ran.code, decision.decision).toBe(EXIT.ok);
+    expect<unknown>(ran.asked.map((request) => request.args)).toEqual([
+      { seat: "lab", acceptUncertain: true, action: { ...PERMISSION, ...decision } },
+    ]);
+    expect(JSON.parse(ran.out[0] ?? ""), decision.decision).toMatchObject({
+      ok: true,
+      command: "answer",
+      status: "answered",
+      requestId: "req-1",
+      toolUseId: "toolu_1",
+      behavior: decision.decision,
+    });
+  }
+});
+
+test("a request that is over, or a daemon that predates the answer, is said as that and nothing else is sent", async () => {
+  const reason = 'no request to use a tool is pending under request id "req-1"';
+  const gone = await runCli(["answer", "lab", ...NAMED, "--allow", "--json"], {
+    reply: { ok: true, result: { seat: "lab", kind: "answerPermission", status: "not-pending", reason } },
+    capabilities: TAKES_PERMISSIONS,
+  });
+  expect(gone.code).toBe(EXIT.refused);
+  expect(JSON.parse(gone.out[0] ?? "")).toMatchObject({
+    ok: false,
+    command: "answer",
+    status: "not-pending",
+    error: "NOT_PENDING",
+    reason,
+  });
+  expect(gone.asked).toHaveLength(1);
+
+  // A daemon with pipe-control alone is never sent the action, and is not sent a question's answer in its place.
+  const older = await runCli(["answer", "lab", ...NAMED, "--allow", "--json"], {
+    reply: { ok: false, error: "MALFORMED", reason: "unused" },
+  });
+  expect(older.code).toBe(EXIT.refused);
+  expect(JSON.parse(older.out[0] ?? "")).toMatchObject({
+    ok: false,
+    command: "answer",
+    status: "unsupported",
+    seat: "lab",
+  });
+  expect(older.out[0]).toContain(PIPE_CONTROL_PERMISSION_CAPABILITY);
+  expect(older.asked).toEqual([]);
+});
+
+test("an answer that does not name its request, tool call and fingerprint with one decision is never sent", async () => {
+  const without = (flag: string): string[] => NAMED.toSpliced(NAMED.indexOf(flag), 2);
+  for (const [flags, reason] of [
+    [[...without("--request"), "--allow"], "--request and --fingerprint are both needed"],
+    [[...without("--fingerprint"), "--allow"], "--request and --fingerprint are both needed"],
+    [[...without("--tool-use"), "--allow"], "--tool-use names the tool call"],
+    [["--request", " ", "--tool-use", "toolu_1", "--fingerprint", "9f2c", "--allow"], "neither may be empty"],
+    [NAMED, "give one of --allow and --deny"],
+    [[...NAMED, "--allow", "--deny"], "give one of --allow and --deny"],
+    [[...NAMED, "--allow", "--message", "why"], "--message is the reason a denial gives"],
+    [[...NAMED, "--allow", "--answers", '{"Q":"A"}'], "--answers and --annotations answer a question"],
+    [["--allow"], "--request and --fingerprint are both needed"],
+  ] as const) {
+    const ran = await runCli(["answer", "lab", ...flags], {
+      reply: { ok: true, result: accepted },
+      capabilities: TAKES_PERMISSIONS,
+    });
+    expect(ran.code, JSON.stringify(flags)).toBe(USAGE);
+    expect(ran.err.join("\n"), JSON.stringify(flags)).toContain(reason);
+    expect(ran.asked, JSON.stringify(flags)).toEqual([]);
+  }
 });

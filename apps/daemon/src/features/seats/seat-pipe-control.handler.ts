@@ -1,5 +1,6 @@
 import { REFUSAL_REASON } from "@seatd/protocol/error-codes";
 import type {
+  PipeControlAnswerPermissionAction,
   PipeControlAnswerQuestionAction,
   PipeControlArguments,
 } from "@seatd/protocol/verb-pipe-control";
@@ -19,7 +20,11 @@ import {
   switched,
 } from "./seat-pipe-set-model-reply.service.ts";
 
-/* A command belongs to one live seat. A Desktop refusal or lost reply never authorizes a second switch. */
+/*
+ * A command belongs to one live seat. A Desktop refusal or lost reply never authorizes a second switch. An answer to
+ * a request to use a tool goes to the launcher as it came, naming its request, tool call and fingerprint: the daemon
+ * picks no request for it, and an answer to a question is never sent in its place.
+ */
 
 type PipeControlContext = VerbContext<PipeControlVerbPorts>;
 
@@ -88,30 +93,19 @@ async function runSwitch(
   return switched(attempt, { via, note: outcome.note });
 }
 
-async function runAnswerQuestion(
-  context: PipeControlContext,
-  target: SeatSummary,
-  options: {
-    readonly action: PipeControlAnswerQuestionAction;
-    readonly shouldReportUncertain: true | undefined;
-  },
-): Promise<VerbReply> {
-  const { action, shouldReportUncertain } = options;
-  const { inputs } = context.features.seats.pipes;
-  if (!inputs.hasCapability(target.seat, "answer-question")) {
-    return {
-      kind: "reply",
-      result: pipeControlResultOf({
-        seat: target.seat,
-        kind: "answerQuestion",
-        status: "unsupported",
-        reason: `pipe seat ${target.seat} launcher does not advertise answer-question`,
-      }),
-    };
+type AnswerAction = PipeControlAnswerQuestionAction | PipeControlAnswerPermissionAction;
+
+/** The launcher's command for an answer, and the capability a launcher that takes it says it has. */
+function answerCommandOf(action: AnswerAction): {
+  readonly draft: PipeControlCommandDraft;
+  readonly capability: "answer-question" | "answer-permission";
+} {
+  if (action.kind === "answerPermission") {
+    return { draft: action, capability: "answer-permission" };
   }
-  const outcome = await inputs.offerControl(
-    target.seat,
-    {
+  return {
+    capability: "answer-question",
+    draft: {
       kind: "answerQuestion",
       ...(action.toolUseId !== undefined && { toolUseId: action.toolUseId }),
       ...(action.answers !== undefined && { answers: action.answers }),
@@ -119,14 +113,36 @@ async function runAnswerQuestion(
       ...(action.deny === true && { deny: true }),
       ...(action.message !== undefined && { message: action.message }),
     },
-    { connectionLost: context.connectionLost },
-  );
+  };
+}
+
+async function runAnswer(
+  context: PipeControlContext,
+  target: SeatSummary,
+  options: { readonly action: AnswerAction; readonly shouldReportUncertain: true | undefined },
+): Promise<VerbReply> {
+  const { action, shouldReportUncertain } = options;
+  const { kind } = action;
+  const { inputs } = context.features.seats.pipes;
+  const { draft, capability } = answerCommandOf(action);
+  if (!inputs.hasCapability(target.seat, capability)) {
+    return {
+      kind: "reply",
+      result: pipeControlResultOf({
+        seat: target.seat,
+        kind,
+        status: "unsupported",
+        reason: `pipe seat ${target.seat} launcher does not advertise ${capability}`,
+      }),
+    };
+  }
+  const outcome = await inputs.offerControl(target.seat, draft, { connectionLost: context.connectionLost });
   if (outcome.ok && outcome.requestId !== undefined && outcome.behavior !== undefined) {
     return {
       kind: "reply",
       result: pipeControlResultOf({
         seat: target.seat,
-        kind: "answerQuestion",
+        kind,
         status: "answered",
         requestId: outcome.requestId,
         toolUseId: outcome.toolUseId ?? "",
@@ -142,7 +158,7 @@ async function runAnswerQuestion(
       kind: "reply",
       result: pipeControlResultOf({
         seat: target.seat,
-        kind: "answerQuestion",
+        kind,
         status: outcome.errorKind,
         reason: outcome.reason,
       }),
@@ -153,7 +169,7 @@ async function runAnswerQuestion(
   }
   return {
     kind: "refused",
-    failure: { code: "BACKEND_DENIED", reason: "launcher returned incomplete answerQuestion outcome" },
+    failure: { code: "BACKEND_DENIED", reason: `launcher returned incomplete ${kind} outcome` },
   };
 }
 
@@ -237,8 +253,8 @@ function serveControl(
   args: PipeControlArguments,
 ): Promise<VerbReply> {
   const { action, shouldReportUncertain } = args;
-  if (action.kind === "answerQuestion") {
-    return runAnswerQuestion(context, target, { action, shouldReportUncertain });
+  if (action.kind === "answerQuestion" || action.kind === "answerPermission") {
+    return runAnswer(context, target, { action, shouldReportUncertain });
   }
   return runSwitch(context, target, { action, shouldReportUncertain });
 }

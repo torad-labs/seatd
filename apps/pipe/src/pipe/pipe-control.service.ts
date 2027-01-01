@@ -25,7 +25,7 @@ import { type PipeTimer, SYSTEM_TIMER } from "./pipe-timer.service.ts";
  *   seat runs native Claude, `--agy` Gemini, or Codex.
  * - `stopTask`: asks the program to stop one background task, as Desktop's own Stop on it does
  *   (`pipe-control-stop-task.service.ts`).
- * - `answerQuestion`: delegates to `QuestionTracker`.
+ * - `answerQuestion` and `answerPermission`: delegate to `QuestionTracker`.
  */
 
 const DESKTOP_SET_MODEL_TIMEOUT_MS = 15_000;
@@ -42,7 +42,7 @@ interface PipeControlOptions extends StopTaskPorts {
   readonly openTurn?: Pick<OpenTurnWatch, "hasQueuedMessages"> | undefined;
   /** What a model change held in the launcher waits for, in words; undefined while none is held. */
   heldChange?(): string | undefined;
-  readonly questions?: Pick<QuestionTracker, "answer"> | undefined;
+  readonly questions?: Pick<QuestionTracker, "answer" | "answerPermission"> | undefined;
   readonly desktopTimeoutMs?: number | undefined;
   readonly stopTaskTimeoutMs?: number | undefined;
   readonly timer?: PipeTimer | undefined;
@@ -131,9 +131,12 @@ function executeCommand(state: RunnerState, command: PipeControlCommand): Promis
     return Promise.resolve({
       id: command.id,
       ok: false,
-      reason: "AskUserQuestion tracking is unavailable on this seat",
+      reason: "this seat does not follow what its program asks, so it answers none of it",
       errorKind: "refused",
     });
+  }
+  if (command.kind === "answerPermission") {
+    return questions.answerPermission(command);
   }
   return questions.answer(command);
 }
@@ -162,7 +165,7 @@ function createPipeControl(options: PipeControlOptions): PipeControlRunner {
         caps.push("stop-task");
       }
       if (options.questions !== undefined && options.relay !== undefined && options.stdout !== undefined) {
-        caps.push("answer-question");
+        caps.push("answer-question", "answer-permission");
       }
       return caps;
     },

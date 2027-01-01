@@ -1,7 +1,14 @@
 import { isJsonObjectValue } from "./field-readers.ts";
 import type { JsonObject, JsonValue } from "./json-value.types.ts";
-import { annotationsJsonOf, parseAnnotations, parseAnswerMap } from "./pipe-control-fields.ts";
+import {
+  annotationsJsonOf,
+  parseAnnotations,
+  parseAnswerMap,
+  parsePermissionAnswer,
+  permissionAnswerJson,
+} from "./pipe-control-fields.ts";
 import type {
+  PipeAnswerPermissionCommand,
   PipeAnswerQuestionCommand,
   PipeControlCommand,
   PipeDesktopSetEffortCommand,
@@ -88,9 +95,18 @@ function readAnswerCommand(fields: JsonObject, id: string): ParseResult<PipeAnsw
   });
 }
 
+function readAnswerPermission(fields: JsonObject, id: string): ParseResult<PipeAnswerPermissionCommand> {
+  const answer = parsePermissionAnswer(fields, "pipeInput control");
+  if (!answer.ok) {
+    return answer;
+  }
+  return ok({ id, kind: "answerPermission", ...answer.value });
+}
+
 type CommandReader = (fields: JsonObject, id: string) => ParseResult<PipeControlCommand>;
 
 const COMMAND_READERS = new Map<string, CommandReader>([
+  ["answerPermission", readAnswerPermission],
   ["answerQuestion", readAnswerCommand],
   ["desktopSetEffort", readDesktopSetEffort],
   ["desktopSetModel", readDesktopSetModel],
@@ -138,6 +154,9 @@ function pipeControlCommandJson(command: PipeControlCommand): JsonObject {
   }
   if (command.kind === "stopTask") {
     return { id: command.id, kind: command.kind, task: command.task };
+  }
+  if (command.kind === "answerPermission") {
+    return { id: command.id, kind: command.kind, ...permissionAnswerJson(command) };
   }
   return {
     id: command.id,

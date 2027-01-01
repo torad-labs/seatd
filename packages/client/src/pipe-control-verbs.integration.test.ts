@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { PIPE_CONTROL_CAPABILITY } from "@seatd/protocol/verb-pipe-control";
+import { PIPE_CONTROL_CAPABILITY, PIPE_CONTROL_PERMISSION_CAPABILITY } from "@seatd/protocol/verb-pipe-control";
 import { connectTo, helloWith, startRecordingDaemon } from "./_fake-daemon.ts";
 
 const CONTROL_HELLO = helloWith("write-enc", PIPE_CONTROL_CAPABILITY);
@@ -127,6 +127,45 @@ describe("pipeControl answerQuestion client helper", () => {
           args: { seat: "lab", acceptUncertain: true, action: { kind: "answerQuestion", deny: true } },
         },
       ]);
+    } finally {
+      client.close();
+      daemon.stop();
+    }
+  });
+});
+
+describe("pipeControl answerPermission client helper", () => {
+  const request = { requestId: "req-1", toolUseId: "toolu_1", fingerprint: "9f2c", decision: "allow" } as const;
+
+  test("answerPermission sends the request's three names and its decision, and reads the receipt", async () => {
+    const answered = { seat: "lab", kind: "answerPermission", status: "answered", behavior: "allow" };
+    const receipt = { ...answered, requestId: "req-1", toolUseId: "toolu_1" };
+    const hello = helloWith("write-enc", PIPE_CONTROL_CAPABILITY, PIPE_CONTROL_PERMISSION_CAPABILITY);
+    const { daemon, seen } = startRecordingDaemon([{ ok: true, result: receipt }], hello);
+    const client = await connectTo(daemon);
+    try {
+      expect<unknown>(await client.answerPermission("lab", request)).toEqual({ ok: true, value: receipt });
+      expect(seen).toEqual([
+        {
+          verb: "pipeControl",
+          args: { seat: "lab", acceptUncertain: true, action: { kind: "answerPermission", ...request } },
+        },
+      ]);
+    } finally {
+      client.close();
+      daemon.stop();
+    }
+  });
+
+  test("a daemon that takes questions only is sent nothing, and is named as lacking the answer", async () => {
+    const { daemon, seen } = startRecordingDaemon([], CONTROL_HELLO);
+    const client = await connectTo(daemon);
+    try {
+      expect(await client.answerPermission("lab", request)).toMatchObject({
+        ok: false,
+        error: { kind: "refused", reason: expect.stringContaining(PIPE_CONTROL_PERMISSION_CAPABILITY) },
+      });
+      expect(seen).toEqual([]);
     } finally {
       client.close();
       daemon.stop();

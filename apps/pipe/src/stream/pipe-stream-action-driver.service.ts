@@ -6,8 +6,13 @@ import type { DrainState } from "../actions/drain-barriers.machine.ts";
 import type { CurrentEntity } from "../actions/pipe-capability.policy.ts";
 import type { Insertion } from "../pipe/pipe-relay.types.ts";
 import type { PipeRunDeps } from "../pipe/pipe-run.types.ts";
+import {
+  controlFields,
+  type DriverOutcome,
+  driverOutcomeOf,
+  promptOf,
+} from "./pipe-control-action.policy.ts";
 
-type DriverOutcome = Awaited<ReturnType<ActionDriver["actuate"]>>;
 type ControlExecutor = Parameters<NonNullable<PipeRunDeps["runManagedControl"]>>[1];
 type ManagedLine = Parameters<NonNullable<PipeRunDeps["putManagedLine"]>>[0];
 type RelayInserter = (line: string, isCurrent?: () => boolean) => Promise<Insertion>;
@@ -16,35 +21,23 @@ interface LiveChild {
   signal(name: string): void;
 }
 interface Pending {
-  readonly promptId?: string;
+  /** The prompt a daemon's answer stands for while it is admitted. */
+  readonly prompt?: CurrentEntity | undefined;
   execute(): Promise<DriverOutcome>;
   finish(receipt: ActionReply): void;
+}
+/** A seat whose program speaks its caller's own protocol, as what reads that protocol knows it. */
+interface NativeSeat {
+  activity(): DrainState;
+  holdsLane(action: PipeAction): boolean;
+  entity(target: TargetEntity): CurrentEntity | undefined;
+  answerPrompt(action: PipeAction): Promise<DriverOutcome>;
 }
 interface Destination {
   readonly source: string;
   readonly owner: string;
   readonly token: string;
   readonly daemon: DaemonBridge;
-}
-
-function controlFields(
-  command: PipeControlCommand,
-): Pick<PipeAction, "kind" | "class" | "payload" | "targetEntity"> {
-  if (command.kind === "answerQuestion") {
-    return {
-      kind: "answer_question",
-      class: "control",
-      targetEntity: { kind: "prompt", id: command.toolUseId ?? command.id },
-      payload: JSON.parse(JSON.stringify(command)),
-    };
-  }
-  if (command.kind === "stopTask") {
-    return { kind: "stop_task", class: "control", payload: { ...command } };
-  }
-  if (command.kind === "pipeSetModel" || command.kind === "desktopSetModel") {
-    return { kind: "set_model", class: "ordinary", payload: { ...command, value: command.model } };
-  }
-  return { kind: "set_effort", class: "ordinary", payload: { ...command, value: command.effort } };
 }
 
 function insertionOutcome(result: Insertion): DriverOutcome {
@@ -86,7 +79,9 @@ function lineResult(reply: ActionReply): Insertion {
 class StreamActionDriver implements ActionDriver {
   child: LiveChild | undefined;
   protocol: ActionDriver | undefined;
-  native: { activity(): DrainState; holdsLane(action: PipeAction): boolean } | undefined;
+  native: NativeSeat | undefined;
+  /** What runs the seat's control commands, for an answer that comes by the socket. */
+  controls: ControlExecutor | undefined;
   isRelayIdle: (() => boolean) | undefined;
   insert: RelayInserter | undefined;
   readonly pending = new Map<string, Pending>();
@@ -96,10 +91,18 @@ class StreamActionDriver implements ActionDriver {
     if (this.protocol !== undefined) {
       return this.protocol.entity(target);
     }
-    for (const pending of this.pending.values()) {
-      if (target.kind === "prompt" && pending.promptId === target.id) {
-        return { kind: "prompt", id: target.id, state: "open", promptType: "question" };
+    if (target.kind !== "prompt") {
+      return undefined;
+    }
+    for (const { prompt } of this.pending.values()) {
+      if (prompt?.id === target.id) {
+        return prompt;
       }
+    }
+    // Only a request to use a tool is answered by the socket here; a question keeps its own way in.
+    const asked = this.native?.entity(target);
+    if (asked?.promptType === "permission") {
+      return asked;
     }
     return undefined;
   }
@@ -138,6 +141,9 @@ class StreamActionDriver implements ActionDriver {
     }
     if (this.protocol !== undefined) {
       return await this.protocol.actuate(action);
+    }
+    if (action.kind === "answer_prompt" && this.native !== undefined) {
+      return await this.native.answerPrompt(action);
     }
     if (action.kind === "interrupt") {
       child.signal("SIGINT");
@@ -265,18 +271,12 @@ class StreamActionDriver implements ActionDriver {
       action,
       route,
       {
-        ...(action.targetEntity !== undefined && { promptId: action.targetEntity.id }),
+        prompt: promptOf(command),
         async execute(): Promise<DriverOutcome> {
           try {
             const result = await runner.execute(command);
             done.resolve(result);
-            if (result.ok) {
-              return { outcome: "applied" };
-            }
-            if (result.errorKind === "uncertain") {
-              return { outcome: "uncertain" };
-            }
-            return { outcome: "refused", detail: result.reason };
+            return driverOutcomeOf(result);
           } catch (error) {
             done.resolve({ id, ok: false, reason: "control execution failed", errorKind: "uncertain" });
             throw error;

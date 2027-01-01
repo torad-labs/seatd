@@ -55,9 +55,12 @@ type PipeControlSetEffortResult = PipeControlSetEffortSet | PipeControlSetEffort
 
 type PipeControlQuestionBehavior = "allow" | "deny";
 
+/** What was answered: a question, or a request to use a tool. Both are answered, or not, in the same words. */
+type PipeControlAnswerKind = "answerQuestion" | "answerPermission";
+
 interface PipeControlAnswerQuestionAnswered {
   readonly seat: string;
-  readonly kind: "answerQuestion";
+  readonly kind: PipeControlAnswerKind;
   readonly status: "answered";
   readonly requestId: string;
   readonly toolUseId: string;
@@ -67,7 +70,7 @@ interface PipeControlAnswerQuestionAnswered {
 /** An answer not given: `uncertain` means it was being written when it failed, so it may still land. */
 interface PipeControlAnswerQuestionUnanswered {
   readonly seat: string;
-  readonly kind: "answerQuestion";
+  readonly kind: PipeControlAnswerKind;
   readonly status: "not-pending" | "unsupported" | "uncertain";
   readonly reason: string;
 }
@@ -142,7 +145,7 @@ function readSetEffortResult(fields: JsonObject, seat: string): ParseResult<Pipe
 
 function readAnswerQuestionResult(
   fields: JsonObject,
-  seat: string,
+  { seat, kind }: { readonly seat: string; readonly kind: PipeControlAnswerKind },
 ): ParseResult<PipeControlAnswerQuestionResult> {
   const { status, behavior } = fields;
   if (status === "not-pending" || status === "unsupported" || status === "uncertain") {
@@ -150,7 +153,7 @@ function readAnswerQuestionResult(
     if (!reason.ok) {
       return reason;
     }
-    return ok({ seat, kind: "answerQuestion", status, reason: reason.value });
+    return ok({ seat, kind, status, reason: reason.value });
   }
   if (status !== "answered") {
     return malformed("reply status must be answered, not-pending, unsupported, or uncertain");
@@ -168,7 +171,7 @@ function readAnswerQuestionResult(
   }
   return ok({
     seat,
-    kind: "answerQuestion",
+    kind,
     status: "answered",
     requestId: requestId.value,
     toolUseId: toolUseId.value,
@@ -191,10 +194,11 @@ function readPipeControlResult(result: JsonValue): ParseResult<PipeControlResult
   if (shape.value.kind === "setEffort") {
     return readSetEffortResult(shape.value, seat.value);
   }
-  if (shape.value.kind === "answerQuestion") {
-    return readAnswerQuestionResult(shape.value, seat.value);
+  const { kind } = shape.value;
+  if (kind === "answerQuestion" || kind === "answerPermission") {
+    return readAnswerQuestionResult(shape.value, { seat: seat.value, kind });
   }
-  return malformed("reply kind must be setModel, setEffort or answerQuestion");
+  return malformed("reply kind must be setModel, setEffort, answerQuestion or answerPermission");
 }
 
 /** The new setting as the wire names it. */
@@ -210,7 +214,7 @@ function pipeControlResultOf(result: PipeControlResult): JsonObject {
   if ("status" in result && result.status !== "answered") {
     return { seat, kind, status: result.status, reason: result.reason };
   }
-  if (result.kind === "answerQuestion") {
+  if (result.kind === "answerQuestion" || result.kind === "answerPermission") {
     return {
       seat,
       kind,

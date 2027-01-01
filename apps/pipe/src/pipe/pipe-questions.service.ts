@@ -1,20 +1,34 @@
-import type { PipeAnswerQuestionCommand, PipeControlOutcome } from "@seatd/protocol/pipe-control-wire";
-import { controlCancelRequest } from "../acp/acp-control-frames.policy.ts";
+import type {
+  PipeAnswerPermissionCommand,
+  PipeAnswerQuestionCommand,
+  PipeControlOutcome,
+} from "@seatd/protocol/pipe-control-wire";
 import { isJsonRecord, parseJsonRecordLine, recordField, stringField } from "../acp/acp-json.policy.ts";
+import { callFingerprintOf } from "../drivers/claude-call-fingerprint.policy.ts";
 import { type SeatFrame, seatLineOf, seatLineOfFrame } from "./pipe-open-turn.policy.ts";
 import type { OpenTurnWatch } from "./pipe-open-turn.service.ts";
 import type { DecodedChildLine } from "./pipe-open-turn-output.service.ts";
 import { createOwnQuestions, type OwnQuestions } from "./pipe-own-questions.service.ts";
+import {
+  type Answering,
+  type AnswerTarget,
+  answerGate,
+  closeAnswered,
+  closePrompt,
+} from "./pipe-answer-gate.service.ts";
+import { permissionLineOf, selectPermission } from "./pipe-permission-answer.policy.ts";
 import { type PendingQuestion, responseLineOf } from "./pipe-questions.policy.ts";
 import type { Insertion } from "./pipe-relay.types.ts";
 import type { StdoutRelay } from "./pipe-stdout-relay.service.ts";
 import { type PipeTimer, SYSTEM_TIMER, within } from "./pipe-timer.service.ts";
 
 /*
- * Permission requests other than AskUserQuestion are observed by id only, never answerable here.
- * Tracks open `AskUserQuestion` `can_use_tool` prompts emitted by a Desktop pipe seat's child so
- * `seatd answer` (via `pipeControl`) can answer or deny them out-of-band, close Desktop's open prompt via
- * `control_cancel_request`, and drop any late racing Desktop `control_response` before it reaches the child.
+ * Tracks the open `can_use_tool` prompts emitted by a Desktop pipe seat's child, its `AskUserQuestion` questions and
+ * its requests to use any other tool, so `seatd answer` (via `pipeControl`) can answer or deny one out-of-band,
+ * close Desktop's open prompt via `control_cancel_request`, and drop any late racing Desktop `control_response`
+ * before it reaches the child. A question is answered by its tool use, or alone when it is the only one. A request to
+ * use a tool is allowed or denied only by an answer that names its request, its tool call and that call's
+ * fingerprint (`pipe-permission-answer.policy.ts`): no text and no question's answer stands in for one.
  * A prompt lives no longer than the program that asked it and the turn it was asked in: the program cancelling
  * it, the turn's `result`, or the program being replaced ends it, and an answer still queued for a program that
  * was replaced is never written to the one that took its place. A subagent's prompt, which names it (`agent_id`),
@@ -36,28 +50,12 @@ interface QuestionTracker {
   readonly ask: OwnQuestions["ask"];
   bindInsert(insert: (line: string, isCurrent: () => boolean) => Promise<Insertion>): void;
   answer(command: PipeAnswerQuestionCommand): Promise<PipeControlOutcome>;
+  answerPermission(command: PipeAnswerPermissionCommand): Promise<PipeControlOutcome>;
   stop(): void;
 }
 
-/** An open permission request, observed only. */
-type Approval = Pick<PendingQuestion, "toolUseId" | "isTurns">;
-
-interface TrackerState extends Pick<QuestionTrackerOptions, "stdout" | "openTurn"> {
-  readonly pending: Map<string, PendingQuestion>;
+interface TrackerState extends AnswerTarget {
   readonly own: OwnQuestions;
-  readonly approvals: Map<string, Approval>;
-  /** Prompts of the running program answered here, whose racing Desktop reply is dropped. */
-  readonly answered: Map<string, string>;
-  insertToChild: ((line: string, isCurrent: () => boolean) => Promise<Insertion>) | undefined;
-  /** Counts the programs that have run under the seat; an answer is written only to the one that asked. */
-  generation: number;
-  readonly timer: PipeTimer;
-  isStopped: boolean;
-}
-
-function closePrompt(state: TrackerState, requestId: string): void {
-  state.pending.delete(requestId);
-  state.approvals.delete(requestId);
 }
 
 function clearPrompts(state: TrackerState): void {
@@ -76,29 +74,35 @@ function endTurnPrompts(state: TrackerState): void {
   }
 }
 
+/** The queued answer belongs to the prompt object it was asked of. A replay is not a replacement. */
+function isReplayOf(open: PendingQuestion | undefined, asked: PendingQuestion): boolean {
+  return open?.toolUseId === asked.toolUseId && Bun.deepEquals(open.input, asked.input, true);
+}
+
 function observePermission(state: TrackerState, frame: SeatFrame, requestId: string): void {
   if (!isJsonRecord(frame)) {
     return;
   }
   const request = recordField(frame, "request");
   const tool = stringField(request, "tool_name");
-  if (tool === undefined || tool.trim().length === 0) {
+  if (request === undefined || tool === undefined || tool.trim().length === 0) {
     return;
   }
   const toolUseId = stringField(request, "tool_use_id") ?? "";
   const isTurns = stringField(request, "agent_id") === undefined && state.openTurn.hasTurnStarted();
+  const asked: PendingQuestion = { requestId, toolUseId, input: recordField(request, "input") ?? {}, isTurns };
   if (tool === ASK_USER_QUESTION_TOOL) {
     state.approvals.delete(requestId);
-    const input = recordField(request, "input") ?? {};
-    // The queued answer belongs to this prompt object. A replay is not a replacement.
-    const current = state.pending.get(requestId);
-    if (current?.toolUseId === toolUseId && Bun.deepEquals(current.input, input, true)) {
-      return;
+    if (!isReplayOf(state.pending.get(requestId), asked)) {
+      state.pending.set(requestId, asked);
     }
-    state.pending.set(requestId, { requestId, toolUseId, input, isTurns });
-  } else {
-    state.pending.delete(requestId);
-    state.approvals.set(requestId, { toolUseId, isTurns });
+    return;
+  }
+  state.pending.delete(requestId);
+  if (!isReplayOf(state.approvals.get(requestId), asked)) {
+    const { tool_use_id: call, message, requested_schema: form } = request;
+    const fingerprint = callFingerprintOf({ tool, call, input: asked.input, message, form });
+    state.approvals.set(requestId, { ...asked, fingerprint });
   }
 }
 
@@ -157,65 +161,19 @@ function failedAnswer(
   return { id, ok: false, reason, errorKind };
 }
 
-/** Once the program has the answer: it no longer waits on the prompt, and Desktop closes its own. */
-function closeAnswered(state: TrackerState, requestId: string): void {
-  state.openTurn.clearProgramRequest(requestId);
-  state.stdout.insertLine(JSON.stringify(controlCancelRequest(requestId)));
-}
-
-/**
- * The answer is written only if, at the moment its turn to be written comes, the prompt is still the running
- * program's and still open: not answered in Desktop, withdrawn, ended with its turn, or given up on here. That same
- * moment takes it from the open prompts.
- */
-function answerGate(
-  state: TrackerState,
-  match: PendingQuestion,
-): { readonly isWriting: boolean; isCurrent(): boolean; giveUp(): void } {
-  const askedIn = state.generation;
-  let isGivenUp = false;
-  const gate = {
-    isWriting: false,
-    isCurrent: (): boolean => {
-      if (
-        isGivenUp ||
-        state.isStopped ||
-        state.generation !== askedIn ||
-        state.pending.get(match.requestId) !== match
-      ) {
-        return false;
-      }
-      closePrompt(state, match.requestId);
-      state.answered.set(match.requestId, match.toolUseId);
-      gate.isWriting = true;
-      return true;
-    },
-    giveUp: (): void => {
-      isGivenUp = true;
-    },
-  };
-  return gate;
-}
-
-async function answerPending(
-  state: TrackerState,
-  command: PipeAnswerQuestionCommand,
-): Promise<PipeControlOutcome> {
+/** Gives the program its answer to one open prompt, a question or a request to use a tool, if it still asks. */
+async function writeAnswer(state: TrackerState, answering: Answering): Promise<PipeControlOutcome> {
+  const { id, open, match, line, behavior } = answering;
   const insert = state.insertToChild;
   if (state.isStopped || insert === undefined) {
-    return failedAnswer(command.id, "seat input is closed", "transport");
+    return failedAnswer(id, "seat input is closed", "transport");
   }
-  const selected = state.own.select(state.pending, command);
-  if (!selected.ok) {
-    return selected.outcome;
-  }
-  const { match } = selected;
   const askedIn = state.generation;
-  const gate = answerGate(state, match);
-  const inserted = insert(responseLineOf(match, command), gate.isCurrent);
+  const gate = answerGate(state, answering);
+  const inserted = insert(line, gate.isCurrent);
   // However late it is written, the program then has its answer, so Desktop's prompt is closed.
   const delivered = inserted.then((result: Insertion): Insertion => {
-    if (result === "written" && state.generation === askedIn && !state.pending.has(match.requestId)) {
+    if (result === "written" && state.generation === askedIn && !open.has(match.requestId)) {
       closeAnswered(state, match.requestId);
     } else if (gate.isWriting && result !== "written" && state.generation === askedIn) {
       state.answered.delete(match.requestId);
@@ -227,36 +185,56 @@ async function answerPending(
     gate.giveUp();
     if (gate.isWriting) {
       const reason = `the answer was still being written to the program when ${ANSWER_TIMEOUT_MS} ms ran out; it may still land`;
-      return failedAnswer(command.id, reason, "uncertain");
+      return failedAnswer(id, reason, "uncertain");
     }
-    const reason = `the answer could not be written to the program within ${ANSWER_TIMEOUT_MS} ms; nothing was written and the question is still open`;
-    return failedAnswer(command.id, reason, "transport");
+    const reason = `the answer could not be written to the program within ${ANSWER_TIMEOUT_MS} ms; nothing was written and the prompt is still open`;
+    return failedAnswer(id, reason, "transport");
   }
   const insertion = bounded.value;
   if (insertion === "replaced") {
     if (state.generation !== askedIn) {
-      return failedAnswer(
-        command.id,
-        "the program that asked was replaced before the answer reached it",
-        "not-pending",
-      );
+      return failedAnswer(id, "the program that asked was replaced before the answer reached it", "not-pending");
     }
     const reason =
-      "the question was answered in Desktop, withdrawn, or ended with its turn before this answer was written";
-    return failedAnswer(command.id, reason, "not-pending");
+      "the prompt was answered in Desktop, withdrawn, or ended with its turn before this answer was written";
+    return failedAnswer(id, reason, "not-pending");
   }
   if (insertion !== "written") {
-    return failedAnswer(
-      command.id,
-      `could not deliver AskUserQuestion response to child (${insertion})`,
-      "transport",
-    );
+    return failedAnswer(id, `could not deliver the answer to the program (${insertion})`, "transport");
   }
+  return { id, ok: true, requestId: match.requestId, toolUseId: match.toolUseId, behavior };
+}
+
+function answerPending(state: TrackerState, command: PipeAnswerQuestionCommand): Promise<PipeControlOutcome> {
+  // An answer to the launcher's own question is settled as it is selected, so a closed seat is told first.
+  if (state.isStopped || state.insertToChild === undefined) {
+    return Promise.resolve(failedAnswer(command.id, "seat input is closed", "transport"));
+  }
+  const selected = state.own.select(state.pending, command);
+  if (!selected.ok) {
+    return Promise.resolve(selected.outcome);
+  }
+  const { match } = selected;
   let behavior: "allow" | "deny" = "allow";
   if (command.deny === true) {
     behavior = "deny";
   }
-  return { id: command.id, ok: true, requestId: match.requestId, toolUseId: match.toolUseId, behavior };
+  const line = responseLineOf(match, command);
+  return writeAnswer(state, { id: command.id, open: state.pending, match, line, behavior });
+}
+
+function answerPermission(
+  state: TrackerState,
+  command: PipeAnswerPermissionCommand,
+): Promise<PipeControlOutcome> {
+  const selected = selectPermission(state.approvals, command);
+  if (!selected.ok) {
+    return Promise.resolve(selected.outcome);
+  }
+  const { match } = selected;
+  const line = permissionLineOf(match, command);
+  const { id, decision: behavior } = command;
+  return writeAnswer(state, { id, open: state.approvals, match, line, behavior });
 }
 
 interface QuestionTrackerOptions {
@@ -291,6 +269,8 @@ function createQuestionTracker(options: QuestionTrackerOptions): QuestionTracker
     },
     answer: (command: PipeAnswerQuestionCommand): Promise<PipeControlOutcome> =>
       answerPending(state, command),
+    answerPermission: (command: PipeAnswerPermissionCommand): Promise<PipeControlOutcome> =>
+      answerPermission(state, command),
     stop: (): void => {
       state.isStopped = true;
       clearPrompts(state);

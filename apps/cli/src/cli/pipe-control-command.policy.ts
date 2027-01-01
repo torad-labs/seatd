@@ -1,5 +1,6 @@
 import type { JsonValue } from "@seatd/protocol/json-value.types";
 import {
+  type PipeControlPermissionAnswer,
   type PipeControlQuestionAnnotation,
   parseAnnotations,
   parseAnswerMap,
@@ -27,6 +28,8 @@ interface AnswerCommand {
   readonly annotations?: Readonly<Record<string, PipeControlQuestionAnnotation>> | undefined;
   readonly deny?: true | undefined;
   readonly message?: string | undefined;
+  /** Allows or denies one request to use a tool. An answer that has it has none of the fields above. */
+  readonly permission?: PipeControlPermissionAnswer | undefined;
 }
 
 type PipeControlCommand = SetModelCommand | SetEffortCommand | AnswerCommand;
@@ -133,11 +136,54 @@ function mixedAnswerFlags(given: {
   return ok(undefined);
 }
 
+/** The flags that say an answer is to a request to use a tool, and not to a question. */
+const PERMISSION_FLAGS = ["--request", "--fingerprint"] as const;
+const PERMISSION_FORM =
+  "a request to use a tool is answered with --request <id> --tool-use <id> --fingerprint <sha256> and --allow or --deny";
+
+/** An allow or a denial of one request to use a tool, which names all of what it answers. */
+function buildPermissionAnswer(
+  tokens: CommandTokens,
+  toolUseId: string | undefined,
+): Result<PipeControlPermissionAnswer, string> {
+  const requestId = tokens.values.get("--request")?.trim() ?? "";
+  const fingerprint = tokens.values.get("--fingerprint")?.trim() ?? "";
+  const isAllow = tokens.switches.has("--allow");
+  const isDeny = tokens.switches.has("--deny");
+  const message = tokens.values.get("--message");
+  if (tokens.values.has("--answers") || tokens.values.has("--annotations")) {
+    return err(`--answers and --annotations answer a question: ${PERMISSION_FORM}`);
+  }
+  if (requestId === "" || fingerprint === "") {
+    return err(`${PERMISSION_FORM}; --request and --fingerprint are both needed, and neither may be empty`);
+  }
+  if (toolUseId === undefined) {
+    return err(`${PERMISSION_FORM}; --tool-use names the tool call the request is for`);
+  }
+  if (isAllow === isDeny) {
+    return err(`${PERMISSION_FORM}; give one of --allow and --deny, not both`);
+  }
+  if (isAllow && message !== undefined) {
+    return err("--message is the reason a denial gives, so it needs --deny");
+  }
+  if (isAllow) {
+    return ok({ requestId, toolUseId, fingerprint, decision: "allow" });
+  }
+  return ok({ requestId, toolUseId, fingerprint, decision: "deny", ...(message !== undefined && { message }) });
+}
+
 function buildAnswerCommand(tokens: CommandTokens): Result<AnswerCommand, string> {
   const seat = operandAt(tokens, 0);
   const toolUseId = resolveToolUseId(tokens);
   if (!toolUseId.ok) {
     return toolUseId;
+  }
+  if (tokens.switches.has("--allow") || PERMISSION_FLAGS.some((flag) => tokens.values.has(flag))) {
+    const permission = buildPermissionAnswer(tokens, toolUseId.value);
+    if (!permission.ok) {
+      return permission;
+    }
+    return ok({ name: "answer", seat, permission: permission.value });
   }
   const isDeny = tokens.switches.has("--deny");
   const message = tokens.values.get("--message");
