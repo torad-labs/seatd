@@ -159,7 +159,7 @@ function runBatchReturnScenario(
   }
   settleBatchSlots(store, batches, { batchId: link.child, childPlan: options.childPlan, manifest });
   const batchResult = evaluateSettledBatch(link, batches, { rows, journal });
-  if (batchResult === "pending") {
+  if (batchResult === "pending" || batchResult === "expired") {
     throw new Error("Expected settled batch outcome");
   }
   const isDelivered = returnChild({ store, links, rows, journal }, link, batchResult);

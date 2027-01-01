@@ -130,7 +130,7 @@ function evaluateSettledBatch(
   link: Link,
   batches: Batches,
   options?: BatchEvaluationOptions,
-): ChildResult | "pending" {
+): ChildResult | "pending" | "expired" {
   const record = batches.read(link.child);
   if (record === undefined) {
     return "pending";
@@ -141,8 +141,11 @@ function evaluateSettledBatch(
     if (wasCancelled) {
       return { status: "cancelled" };
     }
-    if (Date.now() >= link.deadline || isHaltedWithQuarantine(record)) {
+    if (isHaltedWithQuarantine(record)) {
       return { status: "incomplete" };
+    }
+    if (Date.now() >= link.deadline) {
+      return "expired";
     }
     return "pending";
   }

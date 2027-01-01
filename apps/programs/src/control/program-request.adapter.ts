@@ -3,7 +3,7 @@ import { type Fields, type ProgramPlan, verifyBatch, verifyReactions } from "@se
 import { isRecord } from "@seatd/program/schema";
 import { isJsonObjectValue } from "@seatd/protocol/field-readers";
 import type { JsonObject } from "@seatd/protocol/json-value.types";
-import { type Command, IDENTIFIER } from "../composition/program-router.ts";
+import { type Command, IDENTIFIER, READABLE_RUN_ID } from "../composition/program-router.ts";
 import { validateProgramInput } from "../run/initial.policy.ts";
 import { commandProgram } from "./command-program.policy.ts";
 import { requireBoundServices, requireFit } from "./program-frames.policy.ts";
@@ -11,6 +11,18 @@ import { resolveProgramData } from "./program-json.adapter.ts";
 
 function isFieldsObject(value: unknown): value is Fields {
   return isRecord(value) && isStateValue(value);
+}
+
+const READ_ONLY_ACTIONS: ReadonlySet<string> = new Set(["show", "inspect", "replay", "cursors"]);
+
+function isValidRunId(action: unknown, id: unknown): id is string {
+  if (typeof id !== "string") {
+    return false;
+  }
+  if (typeof action === "string" && READ_ONLY_ACTIONS.has(action)) {
+    return READABLE_RUN_ID.test(id);
+  }
+  return IDENTIFIER.test(id);
 }
 
 function parse(payload: JsonObject): Command {
@@ -21,7 +33,7 @@ function parse(payload: JsonObject): Command {
   if (action === "resetWorkspace" && typeof payload.workspace === "string" && payload.workspace.length > 0) {
     return { action, id: "", workspace: payload.workspace };
   }
-  if (typeof id !== "string" || !IDENTIFIER.test(id)) {
+  if (!isValidRunId(action, id)) {
     throw new Error("invalid run id");
   }
   const command = selected(payload, id);

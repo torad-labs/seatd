@@ -13,11 +13,17 @@ interface Host {
 }
 type ContinueRun = (request: Request) => Promise<void>;
 type CancelDisplacedAttachment = (request: Request) => Promise<void>;
+type CloseOpenAttachments = (parentRun: string) => Promise<void>;
+
+interface AttachmentHandlers {
+  readonly cancelDisplaced?: CancelDisplacedAttachment;
+  readonly closeOpenLinksOf?: CloseOpenAttachments;
+}
 
 interface Controller {
   isActive(id: string): boolean;
   observe(run: string, fact: Observation): void;
-  bindAttachments(continuation: ContinueRun, cancelDisplaced?: CancelDisplacedAttachment): void;
+  bindAttachments(continuation: ContinueRun, handlers?: AttachmentHandlers): void;
   bindSubprograms(subprograms: SubprogramRuntime): void;
   restore(): void;
   submit(command: Command): Promise<unknown> | undefined;
@@ -30,4 +36,11 @@ interface Controller {
   standsBehind(run: string): readonly StandsBehind[];
 }
 
-export type { CancelDisplacedAttachment, ContinueRun, Controller, Host };
+export type {
+  AttachmentHandlers,
+  CancelDisplacedAttachment,
+  CloseOpenAttachments,
+  ContinueRun,
+  Controller,
+  Host,
+};

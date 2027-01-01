@@ -10,22 +10,26 @@ import {
   assertSettledPortReturn,
   cancellationTarget,
   continuationLinkFor,
-  deadlineForLink,
   hasProvenSettledChild,
   isClosingCleanChild,
   listAttachments,
   restoreAttachments,
+  scheduleLinkDeadline,
   settledChildOutcome,
   summary,
 } from "./attachment-selection.ts";
-import { cancelAttachmentSubtree, driveBatchAttachment, driveSingleAttachment } from "./batch-attachment.ts";
+import {
+  cancelAttachmentSubtree,
+  closeOpenAttachments,
+  driveBatchAttachment,
+  driveSingleAttachment,
+  type SubtreeCancelContext,
+} from "./batch-attachment.ts";
 import { evaluateSettledBatch } from "./batch-evaluation.ts";
 import type { BatchRunner } from "./batch-runner.ts";
 import { assertDisplacedCleanup } from "./descendant-retirement.ts";
 import type { Command } from "./program-router.ts";
 import type { runCoordinator } from "./run-coordinator.ts";
-
-const MAX_DELAY = 2_147_483_647;
 
 class Attachments {
   private readonly root: string | undefined;
@@ -54,10 +58,10 @@ class Attachments {
     this.journal = new ReactionStore(store);
     this.rows = new Endpoints(store);
     this.signal = options.signal;
-    this.managed.bindAttachments(
-      (request) => this.continueRun(request),
-      (request) => this.cancelDisplaced(request),
-    );
+    this.managed.bindAttachments((request) => this.continueRun(request), {
+      cancelDisplaced: (request: Request): Promise<void> => this.cancelDisplaced(request),
+      closeOpenLinksOf: (parentRun: string): Promise<void> => this.closeOpenLinksOf(parentRun),
+    });
     this.signal.addEventListener("abort", () => {
       for (const timer of this.timers.values()) {
         clearTimeout(timer);
@@ -99,6 +103,10 @@ class Attachments {
     return this.cancel(id);
   }
 
+  closeOpenLinksOf(parentRun: string): Promise<void> {
+    return closeOpenAttachments(this.cancelContext(), parentRun);
+  }
+
   restore(): void {
     restoreAttachments(
       { rows: this.rows, links: this.links, journal: this.journal },
@@ -124,25 +132,14 @@ class Attachments {
   }
 
   private schedule(link: Link): void {
-    const { child } = link;
-    this.unschedule(child);
-    const deadline = deadlineForLink(link, this.rows, { journal: this.journal });
-    const timer = setTimeout(
-      () => {
-        this.timers.delete(child);
-        const current = this.links.parent(child);
-        if (!current || ["returned", "cancelled", "failed"].includes(current.state)) {
-          return;
-        }
-        if (Date.now() < deadlineForLink(current, this.rows, { journal: this.journal })) {
-          this.schedule(current);
-          return;
-        }
-        void this.fail(current).catch((error: unknown) => this.report(current.id, error));
+    scheduleLinkDeadline(
+      { links: this.links, rows: this.rows, journal: this.journal, timers: this.timers },
+      link,
+      {
+        fail: (current: Link): Promise<void> => this.fail(current),
+        report: (run: string, error: unknown): void => this.report(run, error),
       },
-      Math.min(MAX_DELAY, Math.max(0, deadline - Date.now())),
     );
-    this.timers.set(child, timer);
   }
 
   async submit(command: LinkCommand, actor: string): Promise<unknown> {
@@ -228,7 +225,7 @@ class Attachments {
     if (this.links.parent(link.child)?.state !== "running") {
       return;
     }
-    let outcome: ChildResult | "pending";
+    let outcome: ChildResult | "pending" | "expired";
     if (link.batch === undefined) {
       outcome = settledChildOutcome(link, this.rows, { journal: this.journal });
     } else {
@@ -236,6 +233,10 @@ class Attachments {
     }
     if (outcome === "pending") {
       this.schedule(link);
+      return;
+    }
+    if (outcome === "expired") {
+      await this.fail(link, "incomplete");
       return;
     }
     await this.finish(link, outcome);
@@ -264,13 +265,13 @@ class Attachments {
     this.timers.delete(child);
   }
 
-  private async cancel(id: string): Promise<unknown> {
-    const { store, links, batches, rows, journal, groups, managed, signal } = this;
-    const unschedule = this.unschedule.bind(this);
-    return await cancelAttachmentSubtree(
-      { store, links, batches, rows, journal, groups, managed, signal, unschedule },
-      id,
-    );
+  private cancelContext(): SubtreeCancelContext {
+    const { batches, groups, managed, signal } = this;
+    return { ...this.context(), batches, groups, managed, signal, unschedule: this.unschedule.bind(this) };
+  }
+
+  private cancel(id: string): Promise<unknown> {
+    return cancelAttachmentSubtree(this.cancelContext(), id);
   }
 
   private async fail(link: Link, status: "cancelled" | "incomplete" = "incomplete"): Promise<void> {

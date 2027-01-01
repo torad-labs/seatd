@@ -8,6 +8,7 @@ import { isReadyChildLink } from "./attachment-selection.ts";
 import type { BatchRunner } from "./batch-runner.ts";
 import { isInFlightChildStillLive } from "./child-liveness.ts";
 import type { runCoordinator } from "./run-coordinator.ts";
+import { subtreeRetirement } from "./subtree-retirement.ts";
 
 function submitBatchLink(
   groups: BatchRunner,
@@ -150,6 +151,39 @@ async function cancelAttachmentSubtree(ctx: SubtreeCancelContext, id: string): P
   return ctx.managed.submit({ action: "show", id });
 }
 
+const CLOSED_LINK_STATES = new Set(["returned", "cancelled", "failed"]);
+
+/** Stops attachments still open (or cancelled with an unretired subtree) under a closing parent. */
+async function closeOpenAttachments(ctx: SubtreeCancelContext, parentRun: string): Promise<void> {
+  const targets = ctx.links
+    .list(parentRun)
+    .filter(
+      (link) =>
+        !CLOSED_LINK_STATES.has(link.state) ||
+        (link.state === "cancelled" && !subtreeRetirement(ctx.store, link.child).isSubtreeRetired),
+    );
+  if (targets.length === 0) {
+    return;
+  }
+  for (const link of targets) {
+    ctx.unschedule(link.child);
+  }
+  ctx.links.cancel(parentRun);
+  const errors: unknown[] = [];
+  await Promise.all(
+    targets.map(async (link) => {
+      try {
+        await cancelAttachmentSubtree(ctx, link.child);
+      } catch (error) {
+        errors.push(error);
+      }
+    }),
+  );
+  if (errors.length > 0) {
+    throw new AggregateError(errors, "Open attachment cleanup failed");
+  }
+}
+
 interface SingleAttachmentDriver {
   readonly root?: string;
   readonly store?: WorkflowStore;
@@ -213,5 +247,5 @@ async function driveSingleAttachment(driver: SingleAttachmentDriver, link: Link)
   await driver.deliver(link);
 }
 
-export type { SingleAttachmentDriver };
-export { cancelAttachmentSubtree, driveBatchAttachment, driveSingleAttachment };
+export type { SingleAttachmentDriver, SubtreeCancelContext };
+export { cancelAttachmentSubtree, closeOpenAttachments, driveBatchAttachment, driveSingleAttachment };

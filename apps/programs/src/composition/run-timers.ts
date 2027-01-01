@@ -252,10 +252,33 @@ async function waitPendingSingleTimer(
   return false;
 }
 
+function recordRunFailure(
+  ctx: {
+    readonly rows: Endpoints;
+    readonly host: { readonly signal: AbortSignal; changed(run: string): void };
+  },
+  id: string,
+  options: { readonly error: unknown; readonly isBackground: boolean },
+): void {
+  ctx.host.signal.throwIfAborted();
+  const latest = ctx.rows.read(id);
+  if (latest === undefined) {
+    throw new Error("Unknown endpoint");
+  }
+  ctx.rows.save({ ...latest, fault: String(options.error) });
+  if (latest.live) {
+    ctx.host.changed(id);
+  }
+  if (!options.isBackground) {
+    throw options.error;
+  }
+}
+
 export {
   activeDeadline,
   createCoordinatorRestorer,
   isReadablePendingRun,
+  recordRunFailure,
   registerAbortCleanup,
   scheduleDeadline,
   startRenewal,
