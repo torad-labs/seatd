@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test";
 import { becomes } from "../../daemon/e2e/_real-daemon.ts";
 import { cli, isolated, LIMIT_MS } from "./_program-session.ts";
+import { providerLossService } from "./_provider-loss-service.ts";
 
-const SERVICE = `${import.meta.dir}/_provider-loss-service.ts`;
 const POLL_PAUSE_MS = 50;
 
 interface CallEntry {
@@ -30,7 +30,7 @@ const pool = cap.service("cap-svc", {
   queue: 4,
   cwd: ${JSON.stringify(serviceDir)},
   io: "jsonl",
-  cmd: ${JSON.stringify([process.execPath, SERVICE, mode, serviceDir])},
+  cmd: ${JSON.stringify([process.execPath, providerLossService, mode, serviceDir])},
   actions: {
     ask: {
       input: {},

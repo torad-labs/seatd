@@ -1,14 +1,13 @@
 /** Stateful JSONL service fixture exercising mid-request provider death and recovery. */
-const [mode, dir] = Bun.argv.slice(2);
-if (!(mode && dir)) {
-  throw new Error("Expected <mode> <dir>");
+const providerLossService: string = import.meta.path;
+
+interface IncomingCall {
+  readonly id: string;
+  readonly name: string;
+  readonly client?: { readonly snapshot?: string };
 }
 
-const logPath = `${dir}/calls.jsonl`;
-const firstAskMarker = `${dir}/ask-1.started`;
-const mutateMarker = `${dir}/mutate.started`;
-
-async function logCall(entry: Record<string, unknown>): Promise<number> {
+async function logCall(logPath: string, entry: Record<string, unknown>): Promise<number> {
   const file = Bun.file(logPath);
   let prior = "";
   if (await file.exists()) {
@@ -24,28 +23,56 @@ async function logCall(entry: Record<string, unknown>): Promise<number> {
     .filter((row) => row.name === entry.name).length;
 }
 
-for await (const line of console) {
-  const { id, name, client }: { id: string; name: string; client?: { snapshot?: string } } = JSON.parse(line);
-  const served = client?.snapshot ?? "1";
-  const count = await logCall({ id, name, pid: process.pid });
-
-  if (name === "ask") {
-    if (mode === "stop-and-kill" && count === 1) {
-      await Bun.write(firstAskMarker, String(process.pid));
-      // Stay open in flight until the test sends SIGSTOP then SIGKILL.
-      await new Promise<never>(() => undefined);
-    }
-    const answer = `${JSON.stringify({ id, outcome: "Granted", fields: { pid: process.pid, attempt: count }, served })}\n`;
-    await Bun.stdout.write(answer);
-    if (mode === "reply-then-die" && count === 1) {
-      process.exit(1);
-    }
-  } else if (name === "mutate") {
-    if (mode === "kill-unmarked") {
-      await Bun.write(mutateMarker, String(process.pid));
-      await new Promise<never>(() => undefined);
-    }
-    const answer = `${JSON.stringify({ id, outcome: "Mutated", fields: { pid: process.pid }, served })}\n`;
-    await Bun.stdout.write(answer);
+async function handleAsk(
+  dir: string,
+  options: { readonly mode: string; readonly id: string; readonly count: number; readonly served: string },
+): Promise<void> {
+  const { mode, id, count, served } = options;
+  if (mode === "stop-and-kill" && count === 1) {
+    await Bun.write(`${dir}/ask-1.started`, String(process.pid));
+    // Stay open in flight until the test sends SIGSTOP then SIGKILL.
+    await new Promise<never>(() => undefined);
+  }
+  const answer = `${JSON.stringify({ id, outcome: "Granted", fields: { pid: process.pid, attempt: count }, served })}\n`;
+  await Bun.stdout.write(answer);
+  if (mode === "reply-then-die" && count === 1) {
+    process.exit(1);
   }
 }
+
+async function handleMutate(
+  dir: string,
+  options: { readonly mode: string; readonly id: string; readonly served: string },
+): Promise<void> {
+  const { mode, id, served } = options;
+  if (mode === "kill-unmarked") {
+    await Bun.write(`${dir}/mutate.started`, String(process.pid));
+    await new Promise<never>(() => undefined);
+  }
+  const answer = `${JSON.stringify({ id, outcome: "Mutated", fields: { pid: process.pid }, served })}\n`;
+  await Bun.stdout.write(answer);
+}
+
+async function runService(mode: string, dir: string): Promise<void> {
+  const logPath = `${dir}/calls.jsonl`;
+  for await (const line of console) {
+    const { id, name, client }: IncomingCall = JSON.parse(line);
+    const served = client?.snapshot ?? "1";
+    const count = await logCall(logPath, { id, name, pid: process.pid });
+    if (name === "ask") {
+      await handleAsk(dir, { mode, id, count, served });
+    } else if (name === "mutate") {
+      await handleMutate(dir, { mode, id, served });
+    }
+  }
+}
+
+if (Bun.main === providerLossService) {
+  const [mode, dir] = Bun.argv.slice(2);
+  if (!(mode && dir)) {
+    throw new Error("Expected <mode> <dir>");
+  }
+  await runService(mode, dir);
+}
+
+export { providerLossService };
