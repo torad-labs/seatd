@@ -9,9 +9,8 @@ import type { Observe } from "../../stream/operation.types.ts";
 import { failureMessage } from "../../stream/operation-failure.policy.ts";
 import { wireNames } from "../../stream/operation-keys.policy.ts";
 import { required } from "../../stream/operation-value.policy.ts";
-import type { ToolLookup } from "../../stream/tool-lookup.types.ts";
 import { cancelledBy, permissionEdits } from "./agy-direct-approval.policy.ts";
-import type { Answer, ToolScope } from "./agy-direct-relay.types.ts";
+import type { Answer, RelayRules, ToolScope } from "./agy-direct-relay.types.ts";
 import { openRelay } from "./agy-direct-rpc.adapter.ts";
 import { registration } from "./agy-direct-tool-config.policy.ts";
 import { upfrontNames } from "./agy-tool-lookup.policy.ts";
@@ -77,8 +76,9 @@ class DirectTools {
     tools: ToolScope,
     observe: Observe,
     launch: readonly string[] = [],
-    { lookup }: { lookup?: ToolLookup | undefined } = {},
+    rules: RelayRules = {},
   ): Promise<string> {
+    const { lookup } = rules;
     this.names = tools.names;
     this.launch = launch;
     const parsed = registration(tools, launch);
@@ -90,7 +90,7 @@ class DirectTools {
     });
     this.folder = folder;
 
-    const bridge = await openRelay(this, observe, folder, lookup);
+    const bridge = await openRelay(this, observe, folder, rules);
     if (this.folder !== folder) {
       bridge.close();
       throw new Error("Registration closed");

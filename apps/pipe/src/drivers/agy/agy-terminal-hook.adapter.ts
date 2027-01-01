@@ -8,6 +8,7 @@ import type { TerminalOwner } from "./agy-terminal-owner.types.ts";
 import { publishIdentity } from "./agy-terminal-ready.adapter.ts";
 import { takeDraft } from "./agy-terminal-stop.adapter.ts";
 import { readTranscript } from "./agy-terminal-transcript.adapter.ts";
+import { desktopCall } from "./agy-tool-names.policy.ts";
 
 const CONVERSATION = /^[a-f0-9-]{36}$/u;
 function receiveHook(connection: TerminalOwner, hook: WaitingHook): void {
@@ -17,11 +18,14 @@ function receiveHook(connection: TerminalOwner, hook: WaitingHook): void {
     hook.answer({ draft: takeDraft(connection, draft) });
     return;
   }
-  const run = hookRunOf(hook);
-  if (!run) {
+  const told = hookRunOf(hook);
+  if (!told) {
     hook.answer({});
     return;
   }
+  // The one place a call comes in, and so the one place it gets the name Desktop knows it by.
+  const call = told.call && desktopCall(told.call, connection.tools.registered());
+  const run = { ...told, call };
   // This hook socket was created for this single launch. Do not scan the
   // user's brain for a "new" session. Another process may start concurrently.
   if (

@@ -12,6 +12,8 @@ interface AgyCall {
   readonly id: string;
   readonly name: string;
   readonly input: JsonRecord;
+  /** The MCP servers whose tool AGY's name for it can mean: more than one when their names begin alike. */
+  readonly servers?: readonly string[];
 }
 
 /** One run of the session's hook. `agy` does nothing further in that conversation until it is answered. */

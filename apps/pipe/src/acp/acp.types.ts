@@ -29,6 +29,12 @@ interface AgyRoster {
   readonly contextWindow: number;
 }
 
+/** The tools Desktop has answered for before the session began: each rule as Desktop wrote it. */
+interface ToolRules {
+  readonly allowed: readonly string[];
+  readonly refused: readonly string[];
+}
+
 interface ClaudeLaunchArgs {
   readonly model: string | undefined;
   /** The session it goes on with; none for one that forks, until its copy is made (`acp-fork.service.ts`). */
@@ -41,6 +47,7 @@ interface ClaudeLaunchArgs {
   readonly addDirs: readonly string[];
   readonly version: string;
   readonly mcpConfigs?: readonly string[] | undefined;
+  readonly toolRules?: ToolRules | undefined;
 }
 
 interface ParsedMcpServers {
@@ -299,6 +306,7 @@ export type {
   SessionRecordStore,
   SessionWork,
   ToolResultStep,
+  ToolRules,
   TranscriptStore,
   TurnEnd,
   TurnUsage,

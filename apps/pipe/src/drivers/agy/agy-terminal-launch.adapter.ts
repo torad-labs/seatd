@@ -14,6 +14,7 @@ import { leftOutServers } from "./agy-direct-tool-config.policy.ts";
 import { holdTerminal } from "./agy-held-terminal.adapter.ts";
 import { readRoster } from "./agy-roster.adapter.ts";
 import { receiveHook } from "./agy-terminal-hook.adapter.ts";
+import { isAnswered } from "./agy-terminal-leave.adapter.ts";
 import type { TerminalOwner } from "./agy-terminal-owner.types.ts";
 
 /** The size of the terminal AGY is read on. The pipe is asked for one of this size, and the screen is read as one. */
@@ -105,7 +106,10 @@ async function openTerminal(connection: TerminalOwner, command: Opening): Promis
   leftOutServers(tools, configs).forEach(log);
   additions.push(
     "--add-dir",
-    await connection.tools.start(tools, connection.observe, configs, { lookup: command.lookup }),
+    await connection.tools.start(tools, connection.observe, configs, {
+      lookup: command.lookup,
+      isAnswered: (tool: string) => isAnswered(connection, tool),
+    }),
   );
   if (connection.isStopped) {
     return;

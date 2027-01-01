@@ -3,7 +3,8 @@
   "AgyCall": {
     "id": "string",
     "name": "string",
-    "input": "JsonRecord"
+    "input": "JsonRecord",
+    "servers": "readonlystring[]"
   },
   "AgyHookRun": {
     "event": "AgyHookEvent",

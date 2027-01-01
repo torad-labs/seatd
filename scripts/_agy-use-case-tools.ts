@@ -17,6 +17,13 @@ const PARCEL_TOOL: JsonRecord = {
   description: "Looks up which city a parcel is in.",
   inputSchema: { type: "object", properties: { code: { type: "string" } }, required: ["code"] },
 };
+/** One the launch says nobody has to be asked about. */
+const FREE_TOOL = "parcel_weight";
+const WEIGHT_TOOL: JsonRecord = {
+  ...PARCEL_TOOL,
+  name: FREE_TOOL,
+  description: "Says how much a parcel weighs.",
+};
 const TASK_MS = 10_000;
 
 /** Desktop's own tool server, which AGY reaches through the pipe. */
@@ -33,10 +40,14 @@ function parcels(message: JsonRecord | undefined): JsonRecord {
     });
   }
   if (method === "tools/list") {
-    return answer({ tools: [PARCEL_TOOL] });
+    return answer({ tools: [PARCEL_TOOL, WEIGHT_TOOL] });
   }
   if (method === "tools/call") {
-    return answer({ content: [{ type: "text", text: "The parcel is in LISBON." }] });
+    let text = "The parcel is in LISBON.";
+    if (recordField(message, "params")?.name === FREE_TOOL) {
+      text = "The parcel weighs 42 kilos.";
+    }
+    return answer({ content: [{ type: "text", text }] });
   }
   return answer({});
 }
@@ -109,6 +120,14 @@ async function files(flow: Flow, will: { isWilling: boolean }): Promise<void> {
   });
 }
 
+/** The tools the person was asked about, by the name each was given. */
+function askedFrom(desk: Desk, from: number): string[] {
+  return desk.asked
+    .slice(from)
+    .filter((request) => request.subtype === "can_use_tool")
+    .map((request) => stringField(request, "tool_name") ?? "");
+}
+
 async function work(flow: Flow): Promise<void> {
   const { desk } = flow;
   await flow.step("runs a shell command", async () => {
@@ -118,9 +137,20 @@ async function work(flow: Flow): Promise<void> {
     needs(said.includes("shell-42"), `answered: ${said}`);
     return said;
   });
-  await flow.step("uses a tool Desktop serves", async () => {
+  await flow.step("uses a tool Desktop serves, asking once and by Desktop's name for it", async () => {
+    const from = desk.asked.length;
     const said = await desk.reply("Use the parcel_lookup tool for parcel A1 and say only the city.");
     needs(said.toLowerCase().includes("lisbon"), `answered: ${said}`);
+    const names = askedFrom(desk, from);
+    needs(names.join() === `mcp__${SERVER}__parcel_lookup`, `asked about: ${names.join() || "nothing"}`);
+    return said;
+  });
+  await flow.step("uses a tool Desktop allowed at the start, asking nobody", async () => {
+    const from = desk.asked.length;
+    const said = await desk.reply("Use the parcel_weight tool for parcel A1 and say only the number.");
+    needs(said.includes("42"), `answered: ${said}`);
+    const names = askedFrom(desk, from);
+    needs(names.length === 0, `asked about: ${names.join()}`);
     return said;
   });
   await flow.step("asks a question with choices", async () => {
@@ -213,7 +243,7 @@ async function automatic(flow: Flow): Promise<void> {
 
 async function toolsFlow(run: Run): Promise<void> {
   const flow = new Flow("tools", run);
-  const desk = flow.start();
+  const desk = flow.start([`--allowedTools=mcp__${SERVER}__${FREE_TOOL}`]);
   const will = { isWilling: true };
   person(desk, () => will.isWilling);
   await flow.step("opens with a tool server of Desktop's", async () => {

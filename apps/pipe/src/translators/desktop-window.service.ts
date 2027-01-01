@@ -56,7 +56,8 @@ function windows(
         wireObject([
           ["client_id", window],
           ["plugin", "seatd"],
-          ["text", event.text],
+          // Desktop adds it to what the person has typed with nothing between them, so the space comes with it.
+          ["text", ` ${event.text}`],
           ["mode", "append"],
         ]),
       ),

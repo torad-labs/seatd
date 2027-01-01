@@ -122,7 +122,7 @@ test("Stop over AGY's queue types its cancel key, and the queued messages go bac
       ...handed(third, "C"),
       {
         type: "control_request",
-        request: { subtype: "ui_prompt_fill", ...Object.fromEntries([["client_id", WINDOW]]), text: "B\nC" },
+        request: { subtype: "ui_prompt_fill", ...Object.fromEntries([["client_id", WINDOW]]), text: " B\nC" },
       },
     ]);
     // AGY draws its notice again, then its cleared editor, and later records the answer it cut off.

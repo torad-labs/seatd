@@ -41,7 +41,7 @@ interface OwnershipScene {
   close(): Promise<void>;
 }
 
-function terminal(dir: string): InteractiveAgy {
+function terminal(dir: string, launch: readonly string[]): InteractiveAgy {
   const adapter = new InteractiveAgy({
     start: (): never => {
       throw new Error("This scene starts no program");
@@ -49,7 +49,7 @@ function terminal(dir: string): InteractiveAgy {
     standard: { folder: dir, library: "" },
     binary: "",
     prefix: "claude-antigravity--",
-    launch: parseClaudeArgs([], { fallbackVersion: "2.1.358" }),
+    launch: parseClaudeArgs(launch, { fallbackVersion: "2.1.358" }),
     model: "gemini-helium",
     effort: "low",
     log: (): void => undefined,
@@ -105,12 +105,12 @@ function callers(
   };
   return { reply, control, ask };
 }
-function scene(): OwnershipScene {
+function scene(launch: readonly string[] = []): OwnershipScene {
   const dir = temporary("seatd-ownership-");
   const writes: string[] = [];
   const frames: JsonRecord[] = [];
   let frame = panel;
-  const adapter = terminal(dir);
+  const adapter = terminal(dir, launch);
   const translator = desktopOperations({ sessionId: session, uuid: () => crypto.randomUUID() }, (line) => {
     frames.push(JSON.parse(line));
   });

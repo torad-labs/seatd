@@ -2,7 +2,9 @@ import type { AgyRegistration } from "../../acp/acp-agy-registration.adapter.ts"
 import { arrayField, recordField, stringField } from "../../acp/acp-json.policy.ts";
 import type { JsonRecord } from "../../acp/acp-json.types.ts";
 import { startSdkMcpBridge } from "../../acp/acp-mcp-bridge.adapter.ts";
+import { agyCatalogNameOf } from "../../acp/acp-mcp-status.policy.ts";
 import type {
+  CallApproval,
   ListedPage,
   SdkBridgeHandle,
   SdkCaller,
@@ -11,7 +13,7 @@ import type {
 import type { Observe } from "../../stream/operation.types.ts";
 import type { ToolLookup } from "../../stream/tool-lookup.types.ts";
 
-import type { Answer, ToolRelay } from "./agy-direct-relay.types.ts";
+import type { Answer, RelayRules, ToolRelay } from "./agy-direct-relay.types.ts";
 import { eagerCount, nativeList } from "./agy-tool-lookup.policy.ts";
 
 function listedPage(
@@ -79,12 +81,32 @@ function matchesTool(value: Answer, server: string, message: JsonRecord): boolea
     (rpc.result === undefined) !== (rpc.error === undefined)
   );
 }
+/** Asks Desktop about a call of its own tool, unless Desktop has answered for that tool already. */
+function approver(
+  connection: ToolRelay,
+  observe: Observe,
+  rules: RelayRules,
+): (server: string, message: JsonRecord, options: { signal: AbortSignal }) => Promise<CallApproval> {
+  return async (
+    server: string,
+    message: JsonRecord,
+    { signal }: { signal: AbortSignal },
+  ): Promise<CallApproval> => {
+    const name = stringField(recordField(message, "params"), "name") ?? "";
+    const tool = `mcp__${agyCatalogNameOf(server)}__${name}`;
+    if (connection.names.includes(server) && rules.isAnswered?.(tool) === true) {
+      return { approved: true, toolUseId: crypto.randomUUID() };
+    }
+    return await connection.approve(server, message, signal, observe);
+  };
+}
 function openRelay(
   connection: ToolRelay,
   observe: Observe,
   folder: AgyRegistration,
-  lookup: ToolLookup | undefined,
+  rules: RelayRules,
 ): Promise<SdkBridgeHandle> {
+  const { lookup } = rules;
   return startSdkMcpBridge({
     hostSessionId: Bun.env.CLAUDE_CODE_HOST_SESSION_ID,
     log: () => undefined,
@@ -97,8 +119,7 @@ function openRelay(
     }),
 
     onToolsListed: listedPage(observe, lookup),
-    approveCall: (server: string, message: JsonRecord, { signal }: { signal: AbortSignal }) =>
-      connection.approve(server, message, signal, observe),
+    approveCall: approver(connection, observe, rules),
     forward: forwarder(connection, folder, observe),
   });
 }
