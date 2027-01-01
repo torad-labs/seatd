@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, it } from "bun:test";
 import { connectPrograms } from "@seatd/client/program-client";
 import { buildProgram, buildSource } from "@seatd/program/compiler";
 import { isRecord } from "@seatd/program/schema";
@@ -9,6 +9,9 @@ import { programHost } from "../composition/program-host.ts";
 import { HOST_TOKEN, standIn } from "../run/_daemon-stand-in.ts";
 import { programAddress } from "../run/daemon-address.adapter.ts";
 import { client } from "./client.adapter.ts";
+
+// CLI subprocesses depend on both the program host and peer lookup running on this test event loop.
+const test: typeof it.serial = it.serial;
 
 const SEATD_CLI_ENTRY = Bun.fileURLToPath(new URL("../../../cli/src/cli/seatd-entry.ts", import.meta.url));
 
