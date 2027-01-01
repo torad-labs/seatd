@@ -19,6 +19,13 @@ interface PermissionReply {
   readonly planner: number;
   reply?: { id: string; inputHash: string } | undefined;
 }
+/** The step being passed on as AGY writes it, for the message it answers. */
+interface Live {
+  readonly id: string;
+  readonly step: number;
+  sent: number;
+  at: number;
+}
 interface TerminalOwner {
   readonly options: Options;
   observe: Observe;
@@ -39,6 +46,8 @@ interface TerminalOwner {
   readonly outputIds: Map<number, string>;
   permission: PermissionReply | undefined;
   cursor: number;
+  readonly folders: string[];
+  live: Live | undefined;
   transcriptWatch?: FsWatcher;
   isStopped: boolean;
   isClosing: boolean;
@@ -54,4 +63,4 @@ interface TerminalOwner {
   sendEof(): void;
 }
 
-export type { FsWatcher, PermissionReply, TerminalOwner };
+export type { FsWatcher, Live, PermissionReply, TerminalOwner };

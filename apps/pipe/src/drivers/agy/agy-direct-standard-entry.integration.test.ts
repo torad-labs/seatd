@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { runtimeEnvOf } from "../../acp/_acp-reconnect-scene.ts";
 import { parseClaudeArgs } from "../../acp/acp-args.policy.ts";
 import { parseAcpBridgeConfig } from "../../acp/acp-bridge-config.policy.ts";
+import { recordField } from "../../acp/acp-json.policy.ts";
 import type { JsonRecord } from "../../acp/acp-json.types.ts";
 import { AGY_PROFILE } from "../../adapters/agy-state/agy-paths.policy.ts";
 import { fixture } from "../../adapters/host-files/_native-fixture.ts";
@@ -116,6 +117,17 @@ test("a launch by Desktop, or one that asks for the terminal by name, runs AGY o
       expect(desktopOwner(parseAcpBridgeConfig(asked), launch)).toEqual({ folder, library });
     }
     expect(desktopOwner(config, { ...launch, permissionMode: "plan" })?.mode).toBe("plan");
+    // Whatever else a launch by Desktop asks for, it opens there. What AGY has no place for is named.
+    const through = crypto.randomUUID();
+    for (const [asked, facts] of [
+      [{ resume: "unknown" }, {}],
+      [{ permissionMode: "bypassPermissions" }, { isUnasked: true }],
+      [{ permissionMode: "dontAsk" }, { omitted: ["permissionMode.dontAsk"] }],
+      [{ fork: { from: session, through: undefined } }, {}],
+      [{ fork: { from: session, through } }, { omitted: ["resumeSessionAt"] }],
+    ] as const) {
+      expect(desktopOwner(config, { ...launch, ...asked })).toEqual({ folder, library, ...facts });
+    }
     // AGY's own catalog in that profile is read as it is: what AGY listed, and nothing for a server it has not.
     mkdirSync(join(folder, "mcp/listed"), { recursive: true });
     writeFileSync(
@@ -150,16 +162,14 @@ test("with nothing to run AGY on, the terminal asked for by name is refused and 
         desktopOwner(parseAcpBridgeConfig([`--agy-wire=${transport}`, ...input]), launch),
       ).toBeUndefined();
     }
-    // A launch by Desktop that names a conversation AGY does not have keeps its existing entry.
-    expect(desktopOwner(config, { ...launch, resume: "unknown" })).toBeUndefined();
-    expect(() =>
-      desktopOwner(parseAcpBridgeConfig(["--agy-wire=interactive"]), { ...launch, resume: "unknown" }),
-    ).toThrow("--agy-wire=interactive found nothing to run AGY on");
     // The program itself says what is missing once the screen library is gone.
     rmSync(library);
+    for (const asked of [config, parseAcpBridgeConfig(["--agy-wire=interactive"])]) {
+      expect(() => desktopOwner(asked, launch)).toThrow("found nothing to run AGY on");
+    }
     const refused = await askedByName(home);
     expect(refused.code).not.toBe(0);
-    expect(refused.errors).toContain("--agy-wire=interactive found nothing to run AGY on");
+    expect(refused.errors).toContain("found nothing to run AGY on");
   } finally {
     close();
   }
@@ -182,29 +192,45 @@ test("resume preserves the original wire address through translator and response
   const id = crypto.randomUUID();
   const original = user(id, "Follow up");
   expect(endpoint.read(encodeDesktop(original))).toMatchObject({ kind: "submit", id });
-  expect(endpoint.read(encodeDesktop({ ...original, session: crypto.randomUUID() })).kind).not.toBe("submit");
   endpoint.tell({ kind: "terminal", id, status: "success", result: { content: "visible" } });
   expect(received(frames).find((v) => v.type === "result")?.session_id).toBe(session);
+  // AGY names the chat. Desktop is told by that name from then on, and a message it addressed before still counts.
+  endpoint.tell({ kind: "nativeIdentity", id: native, conversation: native, model: "one" });
+  endpoint.tell({ kind: "terminal", id, status: "success", result: { content: "visible" } });
+  expect(received(frames).slice(-2)).toMatchObject([
+    { subtype: "init", [wireNames.sessionId]: native },
+    { type: "result", [wireNames.sessionId]: native },
+  ]);
+  expect(endpoint.read(encodeDesktop({ ...original, session }))).toMatchObject({ kind: "submit", id });
 });
-test("assistant metadata uses only the current reply's planner, even after a model change", () => {
-  const low = "gemini-helium-low";
+test("an answer is one message: its words as they come, then the whole with the model that wrote it", () => {
   const after = "gemini-4-neon-low";
   const out: JsonRecord[] = [];
   const projection = desktopOperations({ sessionId: session, uuid: () => crypto.randomUUID() }, (line) =>
     out.push(JSON.parse(line)),
   );
-  projection.tell({ kind: "ready", id: "open", model: low });
-  projection.tell({ kind: "terminal", id: "first", status: "success", result: { response: "first" } });
-  projection.tell({
-    kind: "terminal",
-    id: "later",
-    status: "success",
-    result: { response: "one", model: after },
-  });
-  projection.tell({ kind: "terminal", id: "without", status: "success", result: { response: "two" } });
-  expect(received(out).filter((v) => v.type === "assistant")).toMatchObject([
-    { message: { model: "" } },
-    { message: { model: after } },
-    { message: { model: "" } },
+  const contentBlock = { kind: "text", text: "one two", model: after } as const;
+  projection.tell({ kind: "partial", id: "first", step: 1, text: "one", isFirst: true });
+  projection.tell({ kind: "partial", id: "first", step: 1, text: " two", isFirst: false });
+  projection.tell({ kind: "message", id: "chat", step: 1, contentBlock });
+  projection.tell({ kind: "partialEnd", id: "first", step: 1 });
+  projection.tell({ kind: "terminal", id: "first", status: "success", result: { response: "one two" } });
+  const shown = received(out);
+  expect(shown.map((v) => recordField(v, "event")?.type ?? v.type)).toEqual([
+    "message_start",
+    "content_block_start",
+    "content_block_delta",
+    "content_block_delta",
+    "assistant",
+    "content_block_stop",
+    "message_delta",
+    "message_stop",
+    "result",
   ]);
+  const whole = recordField(
+    shown.find((v) => v.type === "assistant"),
+    "message",
+  );
+  expect(whole).toMatchObject({ model: after, content: [{ text: "one two" }] });
+  expect(recordField(recordField(shown[0], "event"), "message")?.id).toBe(whole?.id);
 });

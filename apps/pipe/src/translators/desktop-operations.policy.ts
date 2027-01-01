@@ -6,7 +6,7 @@ import {
   stringField,
 } from "../acp/acp-json.policy.ts";
 import type { JsonRecord } from "../acp/acp-json.types.ts";
-import type { Command } from "../stream/operation.types.ts";
+import type { Command, SurfaceAct } from "../stream/operation.types.ts";
 import type { OperationIntent } from "../stream/operation-intents.types.ts";
 import { init } from "./desktop-init.policy.ts";
 import { decision, user } from "./desktop-input.policy.ts";
@@ -125,7 +125,34 @@ function replaceTools(id: string, request: JsonRecord): Command {
   }
   return { kind: "replaceTools", id, names: Object.keys(servers) };
 }
+/** What Desktop asks of a program that draws into its window. Only these are answered: AGY draws nothing there. */
+function surface(act: SurfaceAct): Decode {
+  return (id: string, request: JsonRecord): Command => {
+    const window = stringField(request, "client_id");
+    return { kind: "surface", id, act, ...(window !== undefined && { window }) };
+  };
+}
+function addFolder(id: string, request: JsonRecord): Command {
+  const path = stringField(request, "mount_path") ?? "";
+  if (path === "") {
+    return { kind: "invalid", id };
+  }
+  return { kind: "addFolder", id, path };
+}
+function selectMode(id: string, request: JsonRecord): Command {
+  const mode = stringField(request, "mode") ?? "";
+  if (mode === "") {
+    return { kind: "invalid", id };
+  }
+  return { kind: "selectMode", id, mode };
+}
 const controls = new Map<keyof typeof outgoing, Decode>([
+  ["ui_attach", surface("attach")],
+  ["ui_detach", surface("detach")],
+  ["ui_panes", surface("panes")],
+  ["ui_render", surface("render")],
+  ["add_directory", addFolder],
+  ["set_permission_mode", selectMode],
   ["set_message_waiting", waiting],
   ["update_queued_message", queued],
   ["cancel_async_message", queued],
@@ -207,12 +234,12 @@ function control(frame: JsonRecord, id: string): Command {
   }
   return { kind: "invalid", id };
 }
-function desktopCommand(line: string, session?: string): Command {
+function desktopCommand(line: string): Command {
   const frame = parseJsonRecordLine(line);
   const id = stringField(frame, "request_id") ?? "";
   switch (frame?.type) {
     case "user":
-      return user(frame, session);
+      return user(frame);
     case "update_environment_variables":
       return { kind: "unmapped", id, name: frame.type };
     case "control_response":

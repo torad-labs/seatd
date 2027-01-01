@@ -28,6 +28,9 @@ const SCHEDULE_REFUSAL =
 /** The shells `agy` may run a command in; each found on PATH gets a shim. */
 const WITNESSED_SHELLS: readonly string[] = ["bash", "sh", "zsh"];
 
+/** What `agy` runs as its text editor on the terminal the pipe holds: a program that hands its text to the session. */
+const DRAFT_EDITOR = "seatd-draft";
+
 interface LaunchAnnouncement {
   readonly conversationId: string;
   readonly callId: string;
@@ -131,6 +134,26 @@ function shellWord(text: string): string {
   return `'${text.replaceAll("'", "'\\''")}'`;
 }
 
+/** A command of `agy`'s is edited with what the person edits with. The session's own editor is `agy`'s alone. */
+function ownEditorLines(env: Readonly<Record<string, string | undefined>> | undefined): string {
+  if (env === undefined) {
+    return "";
+  }
+  const lines = ["EDITOR", "VISUAL"].map((name) => {
+    const own = env[name];
+    if (own === undefined) {
+      return `\nunset ${name}`;
+    }
+    return `\n${name}=${shellWord(own)}`;
+  });
+  return lines.join("");
+}
+
+/** The program `agy` edits its text with, which hands the text to the session whose folder is `dir`. */
+function draftEditorOf(command: readonly string[]): string {
+  return `#!/bin/sh\nexec ${command.map(shellWord).join(" ")} "$1"\n`;
+}
+
 /**
  * The shim only has the arrival of the binding its own hook attached recorded, strips the comment, and execs the
  * original argv. It writes no record itself: a shell cannot look at what it has opened. It has the translator's own
@@ -147,6 +170,8 @@ function launchShimOf(options: {
   readonly scope: string;
   /** The words that run this program to record a shim's arrival. */
   readonly helper: readonly string[];
+  /** The environment the person's own editor is named in, where `agy` is given another. */
+  readonly editors?: Readonly<Record<string, string | undefined>> | undefined;
 }): string {
   const helper = options.helper.map(shellWord).join(" ");
   return `#!/bin/sh
@@ -160,7 +185,7 @@ while :; do
   esac
 done
 __seatd_p=\${__seatd_p#:}
-PATH=\${__seatd_p%:}
+PATH=\${__seatd_p%:}${ownEditorLines(options.editors)}
 __seatd_lf='
 '
 if [ "\${1-}" = -c ] && [ "$#" -ge 2 ]; then
@@ -186,6 +211,8 @@ exec ${shellWord(options.realShell)} "$@"
 export type { LaunchAnnouncement, LaunchHookVerdict };
 export {
   agyTaskOf,
+  DRAFT_EDITOR,
+  draftEditorOf,
   launchHookReplyOf,
   launchHookVerdictOf,
   launchNameOfTask,

@@ -1,22 +1,20 @@
 import { wireObject } from "../acp/acp-json.policy.ts";
 import type { JsonRecord } from "../acp/acp-json.types.ts";
-import type { Observation } from "../stream/operation.types.ts";
+import type { Observation, SessionFacts } from "../stream/operation.types.ts";
 import { wireNames } from "../stream/operation-keys.policy.ts";
 import type { DesktopOutput } from "./desktop-projection.types.ts";
 import { controlOkFrame } from "./desktop-translator-replies.policy.ts";
 
-function capabilities(event: Extract<Observation, { kind: "ready" }>): string[] {
-  let selectedCapabilities: string[];
+function capabilities(event: SessionFacts): string[] {
+  // A window attaches itself only to a program that says it takes one, and only then can its input box be filled.
+  const named = ["ui_surface_v1"];
   if (event.hasQueuePromotion === true) {
-    selectedCapabilities = ["update_queued_message_v1"];
-  } else {
-    selectedCapabilities = [];
+    named.push("update_queued_message_v1");
   }
-  return selectedCapabilities;
+  return named;
 }
-function ready(projection: DesktopOutput, event: Extract<Observation, { kind: "ready" }>): void {
-  const { id } = event;
-  const selectedCapabilities = capabilities(event);
+/** What the chat is. Desktop names the chat by the session of the newest of these, and opens it again by that name. */
+function announce(projection: DesktopOutput, event: SessionFacts & { readonly conversation?: string }): void {
   projection.system(
     "init",
     wireObject([
@@ -28,7 +26,7 @@ function ready(projection: DesktopOutput, event: Extract<Observation, { kind: "r
       ["plugins", []],
       ["cwd", event.cwd],
       ["native_permission_mode", event.permission],
-      ["capabilities", selectedCapabilities],
+      ["capabilities", capabilities(event)],
       ["native_conversation_id", event.conversation],
       ["claude_code_version", projection.context.contractVersion],
       [
@@ -39,6 +37,10 @@ function ready(projection: DesktopOutput, event: Extract<Observation, { kind: "r
       ],
     ]),
   );
+}
+function ready(projection: DesktopOutput, event: Extract<Observation, { kind: "ready" }>): void {
+  const { id } = event;
+  announce(projection, event);
   const selectedModels = [...(event.models ?? [])];
   projection.send(
     controlOkFrame(
@@ -57,7 +59,7 @@ function ready(projection: DesktopOutput, event: Extract<Observation, { kind: "r
         ["commands", []],
         ["agents", []],
         ["models", selectedModels],
-        ["capabilities", selectedCapabilities],
+        ["capabilities", capabilities(event)],
         ["current_permission_mode", event.permission],
       ]),
     ),
@@ -66,6 +68,11 @@ function ready(projection: DesktopOutput, event: Extract<Observation, { kind: "r
 function withdrawal(projection: DesktopOutput, event: Extract<Observation, { kind: "withdrawal" }>): void {
   const { id } = event;
   const { send } = projection;
+  if (event.disposition === "taken_back") {
+    send(controlOkFrame(id, { cancelled: true }));
+    projection.lifecycle(event.target, "cancelled");
+    return;
+  }
   // The SDK branches on response.cancelled and will re-key and resend on true.
   // The owner kept the message and will send it, so the answer is a plain no.
   send(
@@ -96,4 +103,4 @@ function version(projection: DesktopOutput, event: { id: string; facts: JsonReco
   send(controlOkFrame(id, selectedResponse));
 }
 
-export { ready, version, withdrawal };
+export { announce, ready, version, withdrawal };

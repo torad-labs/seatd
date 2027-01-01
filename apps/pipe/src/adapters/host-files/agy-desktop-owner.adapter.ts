@@ -8,9 +8,10 @@ import { arrayField, parseJsonRecordLine } from "../../acp/acp-json.policy.ts";
 
 import type { JsonRecord } from "../../acp/acp-json.types.ts";
 
+import { agyModes } from "../../acp/agy-mode-names.policy.ts";
+
 import { dirname, join } from "./agy-folder.policy.ts";
 
-const CONVERSATION = /^[a-f0-9-]{36}$/u;
 /** The screen library, as each system names one. */
 const LIBRARIES = ["libseatd_screen.so", "libseatd_screen.dylib"];
 
@@ -21,12 +22,16 @@ interface DesktopOwner {
   mode?: string;
   /** The launch's folder, when AGY's saved settings do not trust it: AGY is told so for this session alone. */
   trust?: string;
+  /** The person wants nothing asked at all. */
+  isUnasked?: boolean;
+  /** What the launch asks for that AGY has no place for. */
+  omitted?: readonly string[];
 }
 
 // Select exactly once, before reading any Desktop frame or starting AGY. Never
 // switch an existing owner. A launch by Desktop, or one that asks for the terminal
-// by name (`--agy-wire=interactive`), gets it. The ACP wires, forks and sessions
-// with no native address retain their existing entry points.
+// by name (`--agy-wire=interactive`), gets it, whatever else it asks for: what AGY
+// has no place for is named in the opening. Only the ACP wires have another way in.
 function resolveDesktopOwner(
   bridge: AcpBridgeConfig,
   launch: ClaudeLaunchArgs,
@@ -36,22 +41,30 @@ function resolveDesktopOwner(
     !(bridge.isLaunched || bridge.isInteractive === true) ||
     bridge.isRecorded === true ||
     bridge.hasExplicitWire === true ||
-    launch.fork ||
     !Bun.env.HOME
   ) {
     return;
   }
-  const mode = new Map([
-    ["default", ""],
-    ["acceptEdits", "accept-edits"],
-    ["auto", "auto"],
-    ["plan", "plan"],
-  ]).get(launch.permissionMode);
-  if (mode === undefined) {
-    return;
+  const { permissionMode, fork } = launch;
+  const mode = agyModes.get(permissionMode) ?? "default";
+  const isUnasked = permissionMode === "bypassPermissions";
+  const omitted: string[] = [];
+  if (!(isUnasked || agyModes.has(permissionMode))) {
+    omitted.push(`permissionMode.${permissionMode}`);
+  }
+  if (fork?.through !== undefined) {
+    omitted.push("resumeSessionAt");
   }
   try {
-    return desktopFiles(realpathSync(Bun.env.HOME), profileName, { mode, resume: launch.resume });
+    const files = desktopFiles(realpathSync(Bun.env.HOME), profileName);
+    return (
+      files && {
+        ...files,
+        ...(mode !== "default" && { mode }),
+        ...(isUnasked && { isUnasked }),
+        ...(omitted.length > 0 && { omitted }),
+      }
+    );
   } catch (error: unknown) {
     if (!(error instanceof Error)) {
       throw error;
@@ -69,12 +82,7 @@ function savedSettings(folder: string): JsonRecord | undefined {
   }
   return parseJsonRecordLine(readFileSync(path, "utf8"));
 }
-function desktopFiles(
-  home: string,
-  profileName: string,
-  options: { mode: string; resume: string | undefined },
-): DesktopOwner | undefined {
-  const { mode } = options;
+function desktopFiles(home: string, profileName: string): DesktopOwner | undefined {
   const folder = join(home, profileName);
   const library = [dirname(process.execPath), join(home, ".local/lib/seatd")]
     .flatMap((place) => LIBRARIES.map((name) => join(place, name)))
@@ -88,18 +96,7 @@ function desktopFiles(
   // question on AGY's screen is answered for them.
   const cwd = realpathSync(process.cwd());
   const isSaved = arrayField(config, "trustedWorkspaces").includes(cwd);
-  if (
-    options.resume !== undefined &&
-    options.resume !== "" &&
-    !(
-      CONVERSATION.test(options.resume) &&
-      existsSync(join(folder, "brain", options.resume, ".system_generated/logs/transcript_full.jsonl"))
-    )
-  ) {
-    return;
-  }
-
-  return { folder, library, ...(mode !== "" && { mode }), ...(!isSaved && { trust: cwd }) };
+  return { folder, library, ...(!isSaved && { trust: cwd }) };
 }
 
 export { type DesktopOwner, resolveDesktopOwner, savedSettings };

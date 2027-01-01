@@ -2,10 +2,11 @@ import type { Command, Dispatch, Observe, PromptReview } from "../../stream/oper
 import { editor, type View } from "./agy-editor.policy.ts";
 import type { Input, InputAddress, Write } from "./agy-terminal-keyboard.types.ts";
 import { defaultTerminal, type TerminalProfile } from "./agy-terminal-profile.policy.ts";
+import { handBack, recall, requeue, withoutTarget } from "./agy-terminal-recall.service.ts";
 import { receipt } from "./agy-terminal-receipt.service.ts";
 import { advanceInput, enterDelay, sendInput } from "./agy-terminal-write.service.ts";
 
-type Control = Extract<Command, { kind: "queueUpdate" }>;
+type Control = Extract<Command, { kind: "queueUpdate" | "withdraw" | "promoteByInterrupt" }>;
 
 interface Keyboard {
   readonly ui?: TerminalProfile;
@@ -67,7 +68,8 @@ class TerminalDelivery {
   }
   /** A key is typed at a free editor only: after the message being typed, and never onto a draft or an overlay. */
   writable(command: Command): Promise<void> | undefined {
-    if (!["submit", "defer", "steer", "queueUpdate"].includes(command.kind)) {
+    const messages = ["submit", "defer", "steer", "queueUpdate", "withdraw", "promoteByInterrupt"];
+    if (![...messages, "selectMode", "addFolder"].includes(command.kind)) {
       return;
     }
     if (this.write) {
@@ -108,7 +110,10 @@ class TerminalDelivery {
     const w = this.write;
     if (w) {
       this.release(w);
-      if (!this.inputIds.has(w.id)) {
+      if (w.stage === "recall") {
+        // Whether AGY gave the message back before it ended is not known.
+        this.observe({ kind: "unavailable", id: w.id, reason: "uncertain" });
+      } else if (w.target === undefined && !this.inputIds.has(w.id)) {
         this.observe({ kind: "lost", id: w.id });
       }
     }
@@ -117,18 +122,35 @@ class TerminalDelivery {
     }
     this.inputIds.clear();
   }
-  /** AGY, stopped, holds no message: it dropped an input it had not begun, and put what it held queued back in
-   * its own editor. So every address ends here, and each message is named once for its sender to take back. */
-  giveBack(): { id: string; kind: Input["kind"] }[] {
-    const given = Array.from(this.inputIds, ([id, address]) => ({ id, kind: address.kind }));
-    this.inputIds.clear();
-    return given;
+  /** AGY, stopped, holds no message. Those it put in its editor, as `text`, go back to their sender, and the
+   * names of those it dropped before they began are returned. */
+  handBack(text: string): string[] {
+    return handBack(this, text);
+  }
+  /** AGY's editor program asks what to leave in the editor: the queue without the message being taken back. None is
+   * being taken back when AGY was stopped, and its editor is emptied. */
+  edited(text: string): string | undefined {
+    const w = this.write;
+    if (w?.stage === "return") {
+      // AGY has the rest already, and is about to queue it. Asked again, it keeps what it shows.
+      return text;
+    }
+    if (w?.stage !== "recall") {
+      return undefined;
+    }
+    return withoutTarget(this, w, text);
+  }
+  /** One of AGY's own commands, typed whole. AGY ignores an Enter that follows it too soon, as after any other. */
+  typeLine(line: string): void {
+    this.put(`${line}${this.ui.keys.submit}`);
+    this.lastEnter = this.clock();
   }
   submit(command: Input, review?: Promise<PromptReview>, immediateByDefault = false): Dispatch {
     return sendInput(this, command, review, immediateByDefault);
   }
   redraw(): void {
     this.keyboardChanged();
+    requeue(this);
     const v = this.view();
     if (v) {
       advanceInput(this, v);
@@ -137,15 +159,24 @@ class TerminalDelivery {
   /** Send now is AGY's own key, typed once. AGY sends every message it holds queued, which the answer says.
    * Nothing is kept of the request: the transcript names each message AGY then reads. */
   control(command: Control): Dispatch {
-    if (command.priority !== "now" || command.before !== undefined) {
+    const { id, target } = command;
+    // A message AGY already read is no longer here to send or to take back.
+    const isHere = this.inputIds.get(target) !== undefined;
+    if (command.kind === "withdraw") {
+      if (isHere && this.view()?.isQueued === true) {
+        return recall(this, command);
+      }
+      this.observe({ kind: "withdrawal", id, target, disposition: "kept_queued" });
+      return "local";
+    }
+    if (command.kind === "queueUpdate" && (command.priority !== "now" || command.before !== undefined)) {
       return "no_transport";
     }
-    // A message AGY already read is no longer here to send.
-    if (this.inputIds.get(command.target) === undefined) {
+    if (!isHere) {
       return "unavailable";
     }
     this.put(this.ui.keys.alternate);
-    this.observe({ kind: "ack", id: command.id, facts: { source: "native_key", sends: "all_queued" } });
+    this.observe({ kind: "ack", id, facts: { source: "native_key", sends: "all_queued" } });
     return "local";
   }
   // One native input may name more than one Desktop UUID.

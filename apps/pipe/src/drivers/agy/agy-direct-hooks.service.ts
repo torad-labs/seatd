@@ -83,6 +83,8 @@ class DirectHooks {
     }, Promise.resolve("approved"));
   }
   cwd: string | undefined;
+  /** What is answered of a call with nobody asked. */
+  unasked: ((run: AgyHookRun) => JsonRecord | undefined) | undefined;
   readonly observe: Observe;
   opportunity: AgyHookRun | undefined;
 

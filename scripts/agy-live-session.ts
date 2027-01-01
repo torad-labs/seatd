@@ -94,10 +94,15 @@ class LiveSession {
       for (const line of lines.filter((text) => text !== "")) {
         const frame: unknown = JSON.parse(line);
         if (isJsonRecord(frame)) {
-          this.frames.push({ at: Date.now(), frame });
+          this.seen(frame);
         }
       }
     }
+  }
+
+  /** A frame arrived. This one answers nothing. A session that answers what it is asked does so here. */
+  seen(frame: JsonRecord): void {
+    this.frames.push({ at: Date.now(), frame });
   }
 
   say(content: string): void {

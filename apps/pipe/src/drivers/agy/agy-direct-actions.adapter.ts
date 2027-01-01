@@ -51,6 +51,7 @@ class DirectActions {
       origin: witness.origin,
       facts: hostProcesses,
       host: { pidDomain: hostPidDomain(), bootId: hostBootId() },
+      log: (line: string): void => options.log(line),
     });
   }
 

@@ -13,6 +13,22 @@ import { cancelledBy, questions, reviewVerdict } from "./agy-direct-approval.pol
 import type { Answer, HookRoutes, ReplyAddress } from "./agy-direct-hook.types.ts";
 import type { AgyHookRun } from "./agy-pipe.types.ts";
 
+/** Each card after a call's first is asked as a call of its own. */
+function cardCall(id: string, card: number): string {
+  if (card === 0) {
+    return id;
+  }
+  return `${id}-${card + 1}`;
+}
+
+/** The one AGY started that makes the call, when it is not the chat itself. */
+function childOf({ root, conversation }: AgyHookRun): { child?: string } {
+  if (root === conversation) {
+    return {};
+  }
+  return { child: conversation };
+}
+
 function deliverQuestion(
   hooks: HookRoutes,
   id: string,
@@ -39,20 +55,17 @@ function deliverQuestion(
     hooks.incomplete(id, run, "review_missing");
     return;
   }
-  let use: string;
-  if (card === 0) {
-    use = call.id;
-  } else {
-    use = `${call.id}-${card + 1}`;
+  if (!(check || batch)) {
+    const free = hooks.unasked?.(run);
+    if (free) {
+      run.answer(free);
+      return;
+    }
   }
+  const use = cardCall(call.id, card);
   hooks.replies.set(id, { run, hasReview: Boolean(check), next: index + 1, call: use, card, summaries });
   watchReply(hooks, run, id);
-  let child: { child?: string };
-  if (run.root === run.conversation) {
-    child = {};
-  } else {
-    child = { child: run.conversation };
-  }
+  const child = childOf(run);
   if (check && cwd !== undefined && cwd !== "") {
     hooks.observe({
       kind: "review",

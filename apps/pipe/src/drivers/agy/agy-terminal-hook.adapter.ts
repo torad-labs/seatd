@@ -1,12 +1,22 @@
+import { stringField } from "../../acp/acp-json.policy.ts";
 import type { WaitingHook } from "../../adapters/host-files/agy-hook-socket.adapter.ts";
 import type { AgyHookRun } from "./agy-pipe.types.ts";
 import { hookRunOf } from "./agy-pipe-lines.policy.ts";
+import { rootCall } from "./agy-terminal-cards.adapter.ts";
 import { stopEvidence } from "./agy-terminal-end.policy.ts";
 import type { TerminalOwner } from "./agy-terminal-owner.types.ts";
+import { publishIdentity } from "./agy-terminal-ready.adapter.ts";
+import { takeDraft } from "./agy-terminal-stop.adapter.ts";
 import { readTranscript } from "./agy-terminal-transcript.adapter.ts";
 
 const CONVERSATION = /^[a-f0-9-]{36}$/u;
 function receiveHook(connection: TerminalOwner, hook: WaitingHook): void {
+  const draft = stringField(hook.payload, "draft");
+  if (draft !== undefined) {
+    // AGY's editor program, and not one of its hooks: it waits for the text to leave in AGY's editor.
+    hook.answer({ draft: takeDraft(connection, draft) });
+    return;
+  }
   const run = hookRunOf(hook);
   if (!run) {
     hook.answer({});
@@ -20,8 +30,7 @@ function receiveHook(connection: TerminalOwner, hook: WaitingHook): void {
     run.root === run.conversation &&
     CONVERSATION.test(run.root)
   ) {
-    connection.queries.identity = { conversation: run.root, model: undefined };
-    connection.observe({ kind: "nativeIdentity", id: run.root, conversation: run.root });
+    publishIdentity(connection, run.root);
   }
   const owner = connection.currentOwner();
   if (run.root !== owner) {
@@ -33,9 +42,11 @@ function receiveHook(connection: TerminalOwner, hook: WaitingHook): void {
     childHook(connection, run, owner);
     return;
   }
-  if (run.event === "PreInvocation") {
+  if (run.event !== "Stop") {
+    // What AGY said before this step is in its transcript, and is told before the step.
     connection.redraw();
   }
+  rootCall(connection, run);
   connection.routes.take(run);
   const stop = stopEvidence(run, owner, hook.payload);
   if (stop && connection.screen !== undefined) {

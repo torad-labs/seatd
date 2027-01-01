@@ -1,5 +1,6 @@
 import { messageOf } from "@seatd/protocol/thrown-error";
 import { processAgyChildren } from "../../acp/acp-agy-children.adapter.ts";
+import { DRAFT_EDITOR } from "../../acp/acp-launch-witness.policy.ts";
 import { listenForHooks } from "../../adapters/host-files/agy-hook-socket.adapter.ts";
 import { ownerProfile, resumeCursor } from "../../adapters/host-files/agy-interactive-profile.adapter.ts";
 import { resolveMcpLaunchInputs } from "../../adapters/host-files/mcp-launch-files.adapter.ts";
@@ -34,11 +35,10 @@ function prepare(connection: TerminalOwner, command: Opening, opened: Profile): 
     const told = connection.keyboard.ui.launch;
     additions.push(told.settings, JSON.stringify({ [told.trust]: [standard.trust] }));
   }
-  if (launch.resume !== undefined && launch.resume !== "") {
-    connection.cursor = resumeCursor(profile, launch.resume);
-    additions.push("--conversation", launch.resume);
-    connection.queries.identity = { conversation: launch.resume, model: undefined };
+  if (standard.isUnasked === true) {
+    additions.push(connection.keyboard.ui.launch.unasked);
   }
+  resume(connection, profile, additions);
   const mode = settings?.queuedMessages ?? "queue";
   if (mode === "queue" || mode === "send-immediately") {
     connection.queueKey = mode;
@@ -46,10 +46,31 @@ function prepare(connection: TerminalOwner, command: Opening, opened: Profile): 
     connection.queueKey = undefined;
   }
   connection.routes.cwd = cwd;
+  connection.folders.push(cwd, ...(launch.addDirs ?? []), ...(command.folders ?? []));
   connection.routes.configure(command.desktop);
+  if (standard.omitted !== undefined) {
+    connection.routes.omitted = [...(connection.routes.omitted ?? []), ...standard.omitted];
+  }
   connection.listener = listenForHooks(witness.dir, (hook) => receiveHook(connection, hook));
   additions.push("--add-dir", witness.dir);
   return additions;
+}
+/**
+ * The conversation AGY goes on with. One it has no record of it starts anew, under a name of its own. One that is to be
+ * forked it opens first, and its fork gets a name of its own: both are named by AGY's first hook.
+ */
+function resume(connection: TerminalOwner, profile: string, additions: string[]): void {
+  const { resume: conversation, fork } = connection.options.launch;
+  const from = fork?.from ?? conversation ?? "";
+  if (from === "") {
+    return;
+  }
+  additions.push("--conversation", from);
+  const cursor = resumeCursor(profile, from);
+  if (fork === undefined && cursor !== undefined) {
+    connection.cursor = cursor;
+    connection.queries.identity = { conversation: from, model: undefined };
+  }
 }
 async function openTerminal(connection: TerminalOwner, command: Opening): Promise<void> {
   const { binary, log, standard, launch } = connection.options;
@@ -96,9 +117,13 @@ function choiceOf(connection: TerminalOwner, asked: Opening): string[] {
 function startTerminal(connection: TerminalOwner, additions: string[]): void {
   const { binary } = connection.options;
   // The pipe starts AGY, on the terminal the pipe holds. This adapter types on it and reads what is drawn.
+  // AGY splits its editor's name at spaces and adds the file it is to edit.
+  const editor = `/bin/sh ${connection.options.witness.binDir}/${DRAFT_EDITOR}`;
   const child = connection.options.start([binary, "--no-server", ...additions], {
     ...stripChildCredentials(Bun.env),
     [wireNames.nativePath]: `${connection.options.witness.binDir}:${Bun.env.PATH}`,
+    [wireNames.editor]: editor,
+    [wireNames.visual]: editor,
     [wireNames.term]: "xterm-256color",
   });
   processAgyChildren.own({ exited: child.exited, kill: (signal: string): void => child.signal(signal) });

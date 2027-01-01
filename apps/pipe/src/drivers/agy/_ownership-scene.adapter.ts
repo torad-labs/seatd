@@ -12,6 +12,7 @@ import { received } from "./_desktop-stdio.adapter.ts";
 import { InteractiveAgy } from "./agy-interactive.adapter.ts";
 import { hookRunOf } from "./agy-pipe-lines.policy.ts";
 import { agyRosterOf } from "./agy-roster.policy.ts";
+import { receiveHook } from "./agy-terminal-hook.adapter.ts";
 
 const COLUMNS = 80;
 const { rmSync, temporary }: typeof fixture = fixture;
@@ -151,6 +152,18 @@ function scene(): OwnershipScene {
     },
   };
 }
+/** AGY's editor program hands over the text in AGY's editor. The reply is what the editor is left with. */
+function handOver(s: OwnershipScene, draft: string): JsonRecord[] {
+  const answers: JsonRecord[] = [];
+  receiveHook(s.wall, {
+    payload: { draft },
+    gone: new Promise<void>(() => undefined),
+    answer: (value: JsonRecord): void => {
+      answers.push(value);
+    },
+  });
+  return answers;
+}
 function paste(text: string): string {
   return `\x1b[200~${text}\x1b[201~`;
 }
@@ -235,4 +248,4 @@ const said = (content: string, index: number): string =>
     [wireNames.stepIndex]: index,
   })}\n`;
 
-export { bar, liveEditor, type OwnershipScene, panel, paste, queue, row, said, scene };
+export { bar, handOver, liveEditor, type OwnershipScene, panel, paste, queue, row, said, scene };

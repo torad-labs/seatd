@@ -220,7 +220,7 @@ If something fails, fix it and run the command again. A test file that passed
 isn't run again until it or its source changes. Knip, tests elsewhere,
 the native build and the other platform are CI's.
 
-The changed-file check is offline with respect to Gemini. Run `bun run check:agy-live` explicitly only when you intend to use the signed-in account and its quota.
+The changed-file check is offline with respect to Gemini. Run `bun run check:agy-live` explicitly only when you intend to use the signed-in account and its quota. So does `bun run check:agy-use-cases --pipe <built seatd-pipe>`: it takes one chat through every use case Claude Desktop has of AGY, and writes a report of what works and what fails, with the logs.
 
 ### The full check
 

@@ -35,12 +35,9 @@ function ownerRows(path: string): JsonRecord[] | undefined {
   }
   return readFileSync(path, "utf8").split("\n").slice(0, -1).map(parseJsonRecordLine).filter(isJsonRecord);
 }
-function resumeCursor(profile: string, owner: string): number {
-  const rows = ownerRows(join(profile, "brain", owner, ".system_generated/logs/transcript_full.jsonl"));
-  if (!rows) {
-    throw new Error("Resume transcript outside owner");
-  }
-  return rows.length;
+/** How much AGY's record of `owner` holds already; nothing when AGY has no such conversation. */
+function resumeCursor(profile: string, owner: string): number | undefined {
+  return ownerRows(join(profile, "brain", owner, ".system_generated/logs/transcript_full.jsonl"))?.length;
 }
 
 export { ownerProfile, ownerRows, resumeCursor, watchOwner };

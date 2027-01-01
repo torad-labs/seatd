@@ -101,6 +101,12 @@ function windowOf(
   };
   return { wall, show, writes, output, bound, current: (): string => frame };
 }
+/** AGY takes no Enter right after another, a model line's included. A message waits for that, never for a turn's end. */
+async function spaced(wall: InteractiveAgy, isTyped: () => boolean): Promise<void> {
+  if (!isTyped()) {
+    await wall.keyboard.waitForChange();
+  }
+}
 function running(wall: InteractiveAgy): void {
   const { tasks } = wall.routes;
   for (const step of [2, SECOND_TASK]) {
@@ -148,7 +154,6 @@ test("standard binding with two running workers types the parent's model line in
   const { wall, output, writes, bound, show, current } = windowOf(dir);
   try {
     running(wall);
-    const { tasks } = wall.routes;
     const pending = bound.read(change);
     expect(writes).toEqual([]);
     show("Requesting permission for:\ncommand\n> 1. Yes, run command");
@@ -176,10 +181,11 @@ test("standard binding with two running workers types the parent's model line in
     const expectedAliases = 3;
     expect(new Set(rows.flat()).size).toBe(expectedAliases);
     expect(JSON.stringify(rows)).not.toContain("neon");
-    expect(tasks.shell.size).toBe(2);
+    expect(wall.routes.tasks.shell.size).toBe(2);
     expect(output.some((x) => x.type === "result" || x.subtype === "task_notification")).toBe(false);
     expect(editor(current())).toMatchObject({ model: "Gemini Neon", draft: "" });
     expect(await bound.read(encodeDesktop(user(crypto.randomUUID(), "Confirm")))).toBe("transferring");
+    await spaced(wall, () => writes.length > 2);
     expect(writes.at(-1)).toBe(`${paste("Confirm")}\r`);
     expect(received(output)).toEqual(output);
     expect(attempts(bound.path)).toEqual([
@@ -210,10 +216,7 @@ test("rapid root input waits for the native keyboard and preserves one command",
     expect(await dispatch).toBe("transferring");
     expect(await bound.read(settings)).toBe("local");
     expect(received(output).at(-1)?.type).toBe("control_response");
-    // Wait for the transport notification, never the end of the turn.
-    if (writes.length === 0) {
-      await wall.keyboard.waitForChange();
-    }
+    await spaced(wall, () => writes.length > 0);
     const minimumGap = 300;
     expect(wall.keyboard.lastEnter - previous).toBeGreaterThanOrEqual(minimumGap);
     expect(writes).toEqual([`\x1b[200~${followUp}\x1b[201~\r`]);
@@ -245,9 +248,9 @@ test("profile controls apply to a new owner, and a model line is never typed ove
     writeFileSync(path, profileText({ picker: "/bad\r" }));
     const next = await loadTerminalProfile(log, dir);
     expect(next.keys.picker).toBe("/model");
-    // A clear key must be numbered key presses. A plain Escape is AGY's cancel key.
-    writeFileSync(path, profileText({ clear: "\x1b" }));
-    expect((await loadTerminalProfile(log, dir)).keys.clear).toBe("\x1b[27u\x1b[27u");
+    // The mode key must be a numbered key press, which one write can hold many of. A plain Escape is AGY's cancel key.
+    writeFileSync(path, profileText({ mode: "\x1b" }));
+    expect((await loadTerminalProfile(log, dir)).keys.mode).toBe("\x1b[9;2u");
     expect(warnings).toHaveLength(2);
     show(input("Gemini Helium", " unsent"));
     const held = bound.read(change);

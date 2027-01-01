@@ -38,7 +38,7 @@ function editor(frame: string, ui = defaultTerminal): View | undefined {
   const footer = lines.pop()?.trimStart() ?? "";
   // Background task badges can follow the model or precede the editor hint.
   const status = footer.replace(ui.patterns.badge, "").replace(ui.patterns.taskCount, "");
-  const match = ui.patterns.footer.exec(status);
+  const match = ui.patterns.footer.exec(status)?.groups;
   if (!(match && ui.patterns.border.test(lines.pop() ?? ""))) {
     return;
   }
@@ -48,10 +48,11 @@ function editor(frame: string, ui = defaultTerminal): View | undefined {
   }
   return {
     draft: prompt.slice(ui.labels.prompt.length + 1),
-    isIdle: match[1] === ui.labels.idle,
-    isQueued: match[1] === ui.labels.queued,
-    model: required(match[2]).trim(),
-    effort: match[3],
+    isIdle: match.status === ui.labels.idle,
+    isQueued: match.status === ui.labels.queued,
+    mode: match.mode?.trim(),
+    model: required(match.model).trim(),
+    effort: match.effort,
   };
 }
 /** The editor's rows between its borders, whatever it holds, and the row drawn above it. */
@@ -106,8 +107,10 @@ interface View {
   isIdle: boolean;
   /** AGY's own footer says it holds messages queued. Which ones they are is AGY's to know. */
   isQueued: boolean;
+  /** The mode AGY names beside its model. It names none in its usual mode. */
+  mode: string | undefined;
   model: string;
   effort: string | undefined;
 }
 
-export { digest, editor, emptyPrompt, stoppedEditor, type View };
+export { digest, editor, editorRows, emptyPrompt, stoppedEditor, type View };

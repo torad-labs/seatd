@@ -1,11 +1,10 @@
-import { desktopModelsOf } from "../../acp/acp-control-frames.policy.ts";
-import { catalogRows } from "../../adapters/host-files/agy-terminal-catalog.adapter.ts";
 import { required } from "../../stream/operation-value.policy.ts";
 import { editor } from "./agy-editor.policy.ts";
 import { footer, idle } from "./agy-picker.policy.ts";
 import type { TerminalOwner } from "./agy-terminal-owner.types.ts";
 import { paintTerminal } from "./agy-terminal-paint.adapter.ts";
 import type { TerminalProfile } from "./agy-terminal-profile.policy.ts";
+import { publishReady } from "./agy-terminal-ready.adapter.ts";
 import { stopNotice } from "./agy-terminal-stop.adapter.ts";
 import { readTranscript } from "./agy-terminal-transcript.adapter.ts";
 
@@ -119,25 +118,6 @@ function initialize(connection: TerminalOwner, frame: string, id: string): boole
 
   publishReady(connection, id, `${scoped.id}-${f.effort}`);
   return true;
-}
-function publishReady(connection: TerminalOwner, id: string, model: string): void {
-  connection.opening = undefined;
-  connection.log("standard native Desktop owner ready");
-  connection.observe({
-    kind: "ready",
-    id,
-    models: desktopModelsOf(connection.roster, { prefix: connection.options.prefix }),
-    servers: catalogRows(connection.profile, connection.tools.registered()).map((row) => ({
-      name: required(row.name),
-      status: required(row.status),
-    })),
-    ...(connection.options.launch.resume !== undefined &&
-      connection.options.launch.resume !== "" && { conversation: connection.options.launch.resume }),
-    model,
-    cwd: process.cwd(),
-    ...(connection.routes.omitted && { omitted: connection.routes.omitted }),
-    hasQueuePromotion: connection.queueKey !== undefined,
-  });
 }
 
 export { redrawTerminal };

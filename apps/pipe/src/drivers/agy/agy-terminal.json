@@ -4,7 +4,8 @@
   "profileNames": ["claude"],
   "launch": {
     "settings": "--settings",
-    "trust": "trustedWorkspaces"
+    "trust": "trustedWorkspaces",
+    "unasked": "--dangerously-skip-permissions"
   },
   "labels": {
     "prompt": ">",
@@ -12,20 +13,26 @@
     "queued": "press ↑ to edit queued messages",
     "idle": "? for shortcuts",
     "stopped": "Interrupted · What should Antigravity CLI do instead?",
-    "permission": "Requesting permission for:"
+    "permission": "Requesting permission for:",
+    "planned": "/plan ",
+    "cycle": "default,accept-edits,auto,plan"
   },
   "keys": {
     "picker": "/model",
     "submit": "\r",
     "cancel": "\u001b",
     "alternate": "\u001bm",
-    "clear": "\u001b[27u\u001b[27u",
+    "editor": "\u0007",
+    "recall": "\u001b[A",
+    "mode": "\u001b[9;2u",
+    "folder": "/add-dir",
+    "fork": "/fork",
     "eof": "\u0004\u0004"
   },
   "patterns": {
     "badge": "^.*?task\\(s\\).*?(?=\\? for shortcuts)",
     "taskCount": "\\s*·\\s*\\d+ task\\(s\\)(?:\\s*·\\s*\\/tasks)?$",
-    "footer": "^(?<status>esc to cancel|press ↑ to edit queued messages|\\? for shortcuts)?\\s*(?:[^·]+·\\s*)?(?<model>[^·]+)·\\s*(?<effort>low|medium|high|xhigh|minimal|max)\\s*$",
+    "footer": "^(?<status>esc to cancel|press ↑ to edit queued messages|\\? for shortcuts)?\\s*(?:(?<mode>[^·]+?)\\s*·\\s*)?(?<model>[^·]+)·\\s*(?<effort>low|medium|high|xhigh|minimal|max)\\s*$",
     "taskRow": "^\\s*● \\[\\d+:\\d+:\\d+\\] ",
     "border": "^─+$",
     "modelFooter": "\\? for shortcuts\\s+(?:[^·\\n]+·\\s*)?(?<model>[^·\\n]+?)\\s*·\\s*(?<effort>low|medium|high|xhigh|max|minimal)\\b",

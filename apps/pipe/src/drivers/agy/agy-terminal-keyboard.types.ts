@@ -14,7 +14,10 @@ interface Write {
   id: string;
   fingerprint: string;
   length: number;
-  stage: "review" | "enter";
+  /** Under review, typed, or AGY's queue on its way out of AGY's editor and back to it ("recall", "return"). */
+  stage: "review" | "enter" | "recall" | "return";
+  /** The queued message being taken back. */
+  readonly target?: string;
   isAlternate: boolean;
   release(): void;
   done: Promise<void>;
@@ -30,6 +33,7 @@ interface TerminalKeyboard {
   readonly observe: Observe;
   put(keys: string): void;
   clock(): number;
+  frame(): string;
   view(): View | undefined;
   release(w: Write): void;
   waitForChange(): Promise<void>;

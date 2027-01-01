@@ -1,4 +1,5 @@
 import type { AnsweredQuestionSummary } from "../../acp/acp-elicitation.types.ts";
+import type { JsonRecord } from "../../acp/acp-json.types.ts";
 import type {
   CallbackIssue,
   Command,
@@ -37,6 +38,7 @@ interface HookRoutes {
   readonly stopReplies: Map<string, StopReply>;
   readonly tasks: DirectTasks;
   uuid(): string;
+  readonly unasked: ((run: AgyHookRun) => JsonRecord | undefined) | undefined;
   incomplete(...callback: [id: string, run: AgyHookRun, reason: CallbackIssue]): void;
 }
 

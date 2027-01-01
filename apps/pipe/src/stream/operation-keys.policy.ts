@@ -18,6 +18,7 @@ const wireNames = {
   desktopCancel: "desktop_cancel",
   desktopError: "desktop_error",
   desktopTimeout: "desktop_timeout",
+  editor: "EDITOR",
   enableToolSearch: "ENABLE_TOOL_SEARCH",
   expiredAddress: "expired_address",
   failedIo: "failed_io",
@@ -107,6 +108,7 @@ const wireNames = {
   unknownOutcome: "unknown_outcome",
   userMessageUuid: "user_message_uuid",
   userPromptSubmit: "UserPromptSubmit",
+  visual: "VISUAL",
 } as const;
 
 export { wireNames };

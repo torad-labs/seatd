@@ -8,6 +8,7 @@ import { desktopKeys } from "../../translators/desktop-keys.policy.ts";
 import { encodeDesktop } from "../../translators/desktop-wire.policy.ts";
 import {
   bar,
+  handOver,
   liveEditor,
   type OwnershipScene,
   panel,
@@ -21,10 +22,12 @@ import { receiveHook } from "./agy-terminal-hook.adapter.ts";
 
 const { writeFileSync }: typeof fixture = fixture;
 const ESCAPE = "\x1b";
-const CLEAR = "\x1b[27u\x1b[27u";
+/** AGY's own key for its editor program, which is this pipe's. */
+const EDITOR = "\x07";
+const WINDOW = "desktop-2";
 // AGY 1.6.7's own words after its cancel key, in the row above its editor.
 const NOTICE = "  ⎿  Interrupted · What should Antigravity CLI do instead?";
-const TOLD = ["control_response", "command_lifecycle", "result"];
+const TOLD = ["control_response", "command_lifecycle", "result", "user", "control_request"];
 
 /** AGY's screen once stopped: its notice, and in its editor what it had queued, all of it together. */
 function stopped(s: OwnershipScene, recalled: string[] = []): void {
@@ -66,16 +69,38 @@ const cut = (content: string, index: number): string =>
     [wireNames.stepIndex]: index,
   })}\n`;
 
-test("Stop over AGY's queue types its cancel key, and its notice hands every queued message back together", async () => {
+/** A message Desktop sent, named to it once more and then as cancelled: Desktop counts it as its own again. */
+const handed = (id: string, text: string): JsonRecord[] => [
+  { type: "user", uuid: id, isReplay: true, message: { role: "user", content: [{ type: "text", text }] } },
+  { type: "command_lifecycle", [wireNames.commandUuid]: id, state: "cancelled" },
+];
+/** A window of Desktop attaches itself to the chat, as Desktop does once the chat is open. */
+async function window(s: OwnershipScene, name: "ui_attach" | "ui_detach"): Promise<void> {
+  const payload = Object.fromEntries([["client_id", WINDOW]]);
+  await s.control({ type: "control_request", name, id: name, payload });
+}
+/** The message AGY answers and two it holds queued behind it. */
+async function holding(s: OwnershipScene): Promise<{
+  editor: ReturnType<typeof liveEditor>;
+  ids: [string, string, string];
+}> {
+  const editor = liveEditor(s);
+  await window(s, "ui_attach");
+  const first = user(crypto.randomUUID(), "first");
+  const second = user(crypto.randomUUID(), "B", "next");
+  const third = user(crypto.randomUUID(), "C", "next");
+  queue(s, editor.live, [first, second, third]);
+  writeFileSync(editor.file, row("first", 0));
+  editor.live(["B", "C"]);
+  return { editor, ids: [first.id, second.id, third.id] };
+}
+
+test("Stop over AGY's queue types its cancel key, and the queued messages go back into the input box together", async () => {
   const s = scene();
   try {
-    const { file, live } = liveEditor(s);
-    const first = user(crypto.randomUUID(), "first");
-    const second = user(crypto.randomUUID(), "B", "next");
-    const third = user(crypto.randomUUID(), "C", "next");
-    queue(s, live, [first, second, third]);
-    writeFileSync(file, row("first", 0));
-    live(["B", "C"]);
+    const { editor, ids } = await holding(s);
+    const { file, live } = editor;
+    const [first, second, third] = ids;
     const from = s.frames.length;
     expect(await s.control(press("stop", { [wireNames.cancelQueued]: true }))).toBe("transferring");
     expect(s.writes.at(-1)).toBe(ESCAPE);
@@ -83,17 +108,22 @@ test("Stop over AGY's queue types its cancel key, and its notice hands every que
     live(["B", "C"]);
     expect(told(s, from)).toEqual([]);
     stopped(s, ["B", "C"]);
-    // The messages are Desktop's again, so AGY's copy of them is cleared with its own key.
-    expect(s.writes.at(-1)).toBe(CLEAR);
+    // What AGY put in its editor is fetched with AGY's own key, and its editor is left empty.
+    expect(s.writes.at(-1)).toBe(EDITOR);
+    expect(handOver(s, "B\nC")).toEqual([{ draft: "" }]);
     expect(told(s, from)).toMatchObject([
       answer("stop", {
         interrupted: true,
-        cancelled: [second.id, third.id],
+        cancelled: [second, third],
         [wireNames.stillQueued]: [],
       }),
-      { type: "command_lifecycle", [wireNames.commandUuid]: second.id, state: "cancelled" },
-      { type: "command_lifecycle", [wireNames.commandUuid]: third.id, state: "cancelled" },
-      cancelledTurn(first.id),
+      cancelledTurn(first),
+      ...handed(second, "B"),
+      ...handed(third, "C"),
+      {
+        type: "control_request",
+        request: { subtype: "ui_prompt_fill", ...Object.fromEntries([["client_id", WINDOW]]), text: "B\nC" },
+      },
     ]);
     // AGY draws its notice again, then its cleared editor, and later records the answer it cut off.
     const once = told(s, from);
@@ -113,13 +143,46 @@ test("Stop over AGY's queue types its cancel key, and its notice hands every que
       "handedBack",
       "terminal",
     ]);
-    expect(JSON.stringify(journal)).not.toContain(second.id);
+    expect(JSON.stringify(journal)).not.toContain(second);
+    // Nothing of the text is journaled, only how long it was.
+    expect(s.db.query("select data from exchange where operation='draft'").values()).toEqual([
+      [expect.stringContaining('"length":3')],
+    ]);
   } finally {
     await s.close();
   }
 });
 
-test("Stop with nothing queued ends the turn AGY was answering, and never types the clear key on an empty editor", async () => {
+test("with no window to put text into, a Stop still names every queued message back, and the next one is typed", async () => {
+  const s = scene();
+  try {
+    const { file, live } = liveEditor(s);
+    const first = user(crypto.randomUUID(), "first");
+    const second = user(crypto.randomUUID(), "B", "next");
+    await window(s, "ui_attach");
+    await window(s, "ui_detach");
+    queue(s, live, [first, second]);
+    writeFileSync(file, row("first", 0));
+    live(["B"]);
+    const from = s.frames.length;
+    await s.control(press("stop"));
+    stopped(s, ["B"]);
+    // Typed before AGY's editor is free again, a message waits for that and for nothing else.
+    const third = user(crypto.randomUUID(), "D");
+    const typed = s.bound.read(encodeDesktop(third));
+    expect(s.writes.at(-1)).toBe(EDITOR);
+    handOver(s, "B");
+    expect(told(s, from).slice(-2)).toMatchObject(handed(second.id, "B"));
+    expect(told(s, from).some((f) => f.type === "control_request")).toBe(false);
+    stopped(s);
+    expect(await typed).toBe("transferring");
+    expect(s.writes.at(-1)).toBe(`${paste("D")}\r`);
+  } finally {
+    await s.close();
+  }
+});
+
+test("Stop with nothing queued ends the turn AGY was answering, and never opens an empty editor", async () => {
   const s = scene();
   try {
     const { file, live } = liveEditor(s);
@@ -133,7 +196,6 @@ test("Stop with nothing queued ends the turn AGY was answering, and never types 
     s.show(["owner", NOTICE, bar, ">", bar, "esc to cancel    Gemini Helium · low"].join("\n"));
     expect(told(s, from)).toEqual([]);
     stopped(s);
-    // On an empty editor AGY gives the clear key another meaning: it opens its rewind menu.
     expect(s.writes.at(-1)).toBe(ESCAPE);
     expect(told(s, from)).toMatchObject([
       answer("stop", {

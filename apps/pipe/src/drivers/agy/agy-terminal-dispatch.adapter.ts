@@ -9,6 +9,7 @@ import {
   requestModel,
 } from "./agy-terminal-controls.adapter.ts";
 import { openTerminal } from "./agy-terminal-launch.adapter.ts";
+import { requestFolder, requestMode } from "./agy-terminal-line.adapter.ts";
 import type { TerminalOwner } from "./agy-terminal-owner.types.ts";
 
 function dispatchTerminal(connection: TerminalOwner, command: Command): Dispatch {
@@ -56,16 +57,28 @@ function control(connection: TerminalOwner, command: Command): Dispatch {
     });
     return "local";
   }
-  if (command.kind === "queueUpdate") {
-    if (connection.queueKey === undefined) {
-      return "no_transport";
-    }
+  if (command.kind === "surface") {
+    // What a window of Desktop asks of the program it shows. AGY draws nothing there.
+    connection.observe({ kind: "surface", id, act: command.act });
+    return "local";
+  }
+  if (command.kind === "selectMode") {
+    return requestMode(connection, command);
+  }
+  if (command.kind === "addFolder") {
+    return requestFolder(connection, command);
+  }
+  return queueControl(connection, command);
+}
+function queueControl(connection: TerminalOwner, command: Command): Dispatch {
+  if (command.kind === "withdraw") {
     return connection.keyboard.control(command);
   }
-  if (command.kind === "withdraw") {
-    // AGY has no key that takes one queued message back. It keeps the message and sends it: say so.
-    connection.observe({ kind: "withdrawal", id, target: command.target, disposition: "kept_queued" });
-    return "local";
+  if (
+    connection.queueKey !== undefined &&
+    (command.kind === "queueUpdate" || command.kind === "promoteByInterrupt")
+  ) {
+    return connection.keyboard.control(command);
   }
   return "no_transport";
 }

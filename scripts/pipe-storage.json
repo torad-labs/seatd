@@ -31,7 +31,8 @@
   },
   "DesktopProjection": {
     "context": "DesktopContext",
-    "send": "(line:string)=>void"
+    "send": "(line:string)=>void",
+    "window": "string|undefined"
   },
   "DirectActions": {
     "options": "ActionOptions",
@@ -51,7 +52,8 @@
     "opportunity": "AgyHookRun|undefined",
     "tasks": "DirectTasks",
     "uuid": "()=>string",
-    "stopReplies": "newMap<string,StopReply>()"
+    "stopReplies": "newMap<string,StopReply>()",
+    "unasked": "((run:AgyHookRun)=>JsonRecord|undefined)|undefined"
   },
   "DirectQueries": {
     "options": "DirectOptions",
@@ -85,7 +87,8 @@
     "observe": "Observe",
     "opportunity": "AgyHookRun|undefined",
     "tasks": "DirectTasks",
-    "stopReplies": "Map<string,StopReply>"
+    "stopReplies": "Map<string,StopReply>",
+    "unasked": "((run:AgyHookRun)=>JsonRecord|undefined)|undefined"
   },
   "InputAddress": {
     "fingerprint": "string",
@@ -120,7 +123,15 @@
     "isDisconnected": "boolean",
     "endRequest": "{id:string;timer:ReturnType<typeofsetTimeout>}|undefined",
     "isExiting": "boolean",
-    "outputIds": "newMap<number,string>()"
+    "outputIds": "newMap<number,string>()",
+    "folders": "string[]",
+    "live": "Live|undefined"
+  },
+  "Live": {
+    "id": "string",
+    "step": "number",
+    "sent": "number",
+    "at": "number"
   },
   "OperationAdapter": {
     "ended": "Promise<void>"
@@ -209,7 +220,9 @@
     "isDisconnected": "boolean",
     "endRequest": "{id:string;timer:ReturnType<typeofsetTimeout>}|undefined",
     "isExiting": "boolean",
-    "outputIds": "Map<number,string>"
+    "outputIds": "Map<number,string>",
+    "folders": "string[]",
+    "live": "Live|undefined"
   },
   "Termination": {
     "requests": "Set<string>",
@@ -220,9 +233,10 @@
     "id": "string",
     "fingerprint": "string",
     "length": "number",
-    "stage": "\"review\"|\"enter\"",
+    "stage": "\"review\"|\"enter\"|\"recall\"|\"return\"",
     "isAlternate": "boolean",
     "done": "Promise<void>",
-    "wake": "ReturnType<typeofsetTimeout>|undefined"
+    "wake": "ReturnType<typeofsetTimeout>|undefined",
+    "target": "string"
   }
 }

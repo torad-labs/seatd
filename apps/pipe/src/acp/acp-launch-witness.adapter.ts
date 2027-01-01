@@ -1,5 +1,6 @@
 import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
 import { messageOf } from "@seatd/protocol/thrown-error";
+import { leaveDraft } from "../adapters/host-files/agy-handed-file.adapter.ts";
 import { askSession } from "../adapters/host-files/agy-hook-socket.adapter.ts";
 import {
   announceLaunchSync,
@@ -17,6 +18,8 @@ import { parseJsonRecordLine, recordField, wireObject } from "./acp-json.policy.
 import type { JsonRecord } from "./acp-json.types.ts";
 import { type LaunchIdentity, launchIdentityOf } from "./acp-launch-identity.policy.ts";
 import {
+  DRAFT_EDITOR,
+  draftEditorOf,
   type LaunchHookVerdict,
   launchHookReplyOf,
   launchHookVerdictOf,
@@ -38,6 +41,7 @@ import type { WitnessedRow } from "./acp-task-lifecycle.types.ts";
 const BOUND_LAUNCH_FLAG = "--bound-launch";
 const DENY_SCHEDULE_FLAG = "--deny-schedule";
 const ASK_SESSION_FLAG = "--ask-session";
+const DRAFT_FLAG = "--draft";
 const PATH_VARIABLE = "PATH";
 const DEFAULT_TEMP_DIR = "/tmp";
 
@@ -69,6 +73,8 @@ interface LaunchWitnessOptions {
   readonly ownerJson?: string | undefined;
   /** The pid space and the boot the witness is made in; the platform's own unless given. */
   readonly origin?: FolderOrigin | undefined;
+  /** `agy` is given an editor that hands its text to the session (`DRAFT_EDITOR`). */
+  readonly isEditorHeld?: boolean;
 }
 
 /** Do not put a user's directory name into shell input. */
@@ -128,6 +134,10 @@ function makeLaunchWitness(
   if (options.isScheduleDenied) {
     hookArgv.push(DENY_SCHEDULE_FLAG);
   }
+  let editors: LaunchWitnessOptions["env"] | undefined;
+  if (options.isEditorHeld === true) {
+    editors = env;
+  }
   const shims = WITNESSED_SHELLS.flatMap((shell) => {
     if (env.PATH === undefined) {
       return [];
@@ -137,8 +147,12 @@ function makeLaunchWitness(
       return [];
     }
     const helper = [...commandPrefix, ACP_LAUNCH_START_FLAG];
-    return [{ name: shell, script: launchShimOf({ dir, realShell, scope: scopeOf(dir), helper }) }];
+    return [{ name: shell, script: launchShimOf({ dir, realShell, scope: scopeOf(dir), helper, editors }) }];
   });
+  if (editors !== undefined) {
+    const command = [...commandPrefix, ACP_LAUNCH_HOOK_FLAG, dir, DRAFT_FLAG];
+    shims.push({ name: DRAFT_EDITOR, script: draftEditorOf(command) });
+  }
   try {
     createLaunchWitnessDirSync(place.root, place.name, {
       hooksJson: JSON.stringify(hooksFileOf(hookArgv.map(shellWord).join(" "))),
@@ -228,12 +242,31 @@ async function sessionAnswerOf(
   return `${ASKED_MARK}${JSON.stringify(await callReplyOf(input, hook))}`;
 }
 
+/** `agy`'s text in the file at `path`, handed to the session, which says what is left in it. */
+async function editDraft(dir: string, path: string): Promise<0 | 1> {
+  try {
+    const { draft } = await askSession(dir, { draft: await Bun.file(path).text() });
+    if (typeof draft !== "string") {
+      throw new Error("the session did not take the text");
+    }
+    leaveDraft(path, draft);
+    return 0;
+  } catch (error: unknown) {
+    process.stderr.write(`seatd-pipe: ${DRAFT_EDITOR}: ${messageOf(error)}\n`);
+    return 1;
+  }
+}
+
 /**
  * With `--ask-session` the session answers, and a run that could not ask it fails (`agy-hooks-file.policy.ts`). Hooks
  * registered by an older translator have no such flag and run until its `agy` ends: they only announce commands.
  */
 async function runAcpLaunchHook(argv: readonly string[]): Promise<0 | 1> {
   const [dir, ...flags] = argv;
+  const [flag, path] = flags;
+  if (flag === DRAFT_FLAG && dir !== undefined && path !== undefined) {
+    return await editDraft(dir, path);
+  }
   const isAsking = flags.includes(ASK_SESSION_FLAG);
   const isScheduleDenied = flags.includes(DENY_SCHEDULE_FLAG);
   let answer: string;

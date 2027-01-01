@@ -135,4 +135,4 @@ function advanceInput(io: TerminalKeyboard, v: View): void {
   }
 }
 
-export { advanceInput, enterDelay, sendInput };
+export { advanceInput, enterDelay, readyForEnter, sendInput };

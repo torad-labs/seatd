@@ -209,7 +209,7 @@ for (const early of [false, true]) {
         { [wireNames.userMessageUuid]: second, [wireNames.isError]: false, result: "final" },
       ]);
       expect(s.frames.filter((f) => f.native_conversation_id)).toMatchObject([
-        { [wireNames.nativeConversationId]: owner, [wireNames.sessionId]: session },
+        { [wireNames.nativeConversationId]: owner, [wireNames.sessionId]: owner, subtype: "init" },
       ]);
       expect(s.writes).toEqual([`${paste("first")}\r`, `${paste("second")}\r`]);
       expect(JSON.stringify(s.db.query("select data from exchange").all())).not.toContain(owner);

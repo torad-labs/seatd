@@ -87,9 +87,9 @@ function taskSummary(exchange: Command | Observation, alias: (id: string) => str
         outcome: exchange.outcome ?? "open",
       };
     case "childMessage":
+    case "message":
       return {
-        child: alias(exchange.child),
-        parent: alias(exchange.parent),
+        ...("child" in exchange && { child: alias(exchange.child), parent: alias(exchange.parent) }),
         step: exchange.step,
         item: exchange.contentBlock.kind,
         ...("call" in exchange.contentBlock && { call: alias(exchange.contentBlock.call) }),
@@ -105,8 +105,32 @@ function taskSummary(exchange: Command | Observation, alias: (id: string) => str
       };
     case "ownerRead":
       return { step: exchange.step };
+    default:
+      return editorSummary(exchange, alias);
+  }
+}
+/** What goes in and out of the owner's own editor and screen. Of a text, only its length. */
+function editorSummary(exchange: Command | Observation, alias: (id: string) => string): JsonRecord {
+  switch (exchange.kind) {
     case "handedBack":
-      return { source: "native_notice" };
+      return {
+        source: "native_notice",
+        ...(exchange.text !== undefined && { length: exchange.text.length }),
+      };
+    case "draft":
+      return { source: "native_editor", length: exchange.text.length };
+    case "partial":
+      return { step: exchange.step, length: exchange.text.length };
+    case "partialEnd":
+      return { step: exchange.step };
+    case "surface":
+      return { act: exchange.act };
+    case "selectMode":
+      return { mode: alias(exchange.mode) };
+    case "addFolder":
+      return { folder: alias(exchange.path) };
+    case "promoteByInterrupt":
+      return { target: alias(exchange.target) };
     default:
       return detail(exchange, alias);
   }
@@ -144,6 +168,7 @@ function detail(exchange: Command | Observation, alias: (id: string) => string):
       return {
         ...("origin" in exchange && { origin: exchange.origin }),
         lengths: exchange.parts.map((part) => part.length),
+        ...(exchange.files !== undefined && { files: exchange.files.length }),
       };
     case "decision":
       return {

@@ -2,6 +2,12 @@
 // cache (including a factory call, IIFE or seeded object) needs review.
 const tables = new Set([
   "BUILT_IN_PROFILES",
+  // Names of AGY's tools, by what a call of each needs.
+  "FREE",
+  "READS",
+  "EDITS",
+  "EDITING_MODES",
+  "FREE_TASK_ACTIONS",
   "REFUSALS",
   "wireNames",
   "failureSources",
@@ -110,10 +116,13 @@ const delegates: ReadonlyMap<string, string> = new Map([
     "dispatchTerminal",
     "begin connection.screen.frame answerTerminal inspectTerminal requestModel requestEnd connection.sendInput control",
   ],
-  ["requestModel", "pickerEditor connection.keyboard.usesEditor pickFor connection.put connection.observe"],
+  [
+    "requestModel",
+    "pickerEditor connection.keyboard.usesEditor pickFor connection.keyboard.typeLine connection.observe",
+  ],
   [
     "sendInput",
-    "this.keyboard.submit this.routes.reviewPrompt command.parts.join safePaste Promise.withResolvers digest io.release io.observe typeInput type review.then",
+    "this.keyboard.submit withFiles this.routes.reviewPrompt command.parts.join safePaste Promise.withResolvers digest io.release io.observe typeInput type review.then",
   ],
   ["submit", "sendInput"],
   ["deliver", "adapter.dispatch journal.write tell"],

@@ -9,26 +9,20 @@ type TerminalProfile = Pick<Fields, "keys" | "labels" | "launch" | "submitSpacin
 const ESCAPE_SUFFIX = /^\[?[a-zA-Z]$/u;
 const SLASH = /^\/[a-zA-Z0-9_-]+$/u;
 // A key press in the encoding that names the key by its number. One write can then hold the same key twice.
-const NUMBERED_KEY = /^\[\d{1,3}u$/u;
-const MOST_PRESSES = 4;
+const NUMBERED_KEY = /^\[\d{1,3}(?:;\d)?u$/u;
 const FIRST_PRINTABLE = 32;
 function safeKey(name: string, key: string): boolean {
   switch (name) {
     case "picker":
+    case "folder":
+    case "fork":
       return SLASH.test(key);
     case "submit":
       return key === "\r" || key === "\n";
     case "eof":
       return key === "\x04" || key === "\x04\x04";
-    case "clear": {
-      const [lead, ...presses] = key.split("\x1b");
-      return (
-        lead === "" &&
-        presses.length > 0 &&
-        presses.length <= MOST_PRESSES &&
-        presses.every((press) => NUMBERED_KEY.test(press))
-      );
-    }
+    case "mode":
+      return key.startsWith("\x1b") && NUMBERED_KEY.test(key.slice(1));
     default:
       if (key.startsWith("\x1b")) {
         return key.length === 1 || ESCAPE_SUFFIX.test(key.slice(1));

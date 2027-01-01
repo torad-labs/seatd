@@ -178,7 +178,7 @@ function requestModel(
     return "scope_mismatch";
   }
   const name = `${target.model}-${target.effort}`;
-  connection.put(`${ui.keys.picker} ${name}${ui.keys.submit}`);
+  connection.keyboard.typeLine(`${ui.keys.picker} ${name}`);
   connection.observe({
     kind: "ack",
     id,

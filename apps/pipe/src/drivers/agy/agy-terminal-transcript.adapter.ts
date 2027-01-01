@@ -2,14 +2,14 @@ import { arrayField, stringField } from "../../acp/acp-json.policy.ts";
 import type { JsonRecord } from "../../acp/acp-json.types.ts";
 import { join } from "../../adapters/host-files/agy-folder.policy.ts";
 import { ownerRows, watchOwner } from "../../adapters/host-files/agy-interactive-profile.adapter.ts";
-import { wireNames } from "../../stream/operation-keys.policy.ts";
 import { editor } from "./agy-editor.policy.ts";
 import { idle } from "./agy-picker.policy.ts";
+import { observeTask, rootRow } from "./agy-terminal-cards.adapter.ts";
 import { addressesFailure, plannerEnd, replyStep, type Stop } from "./agy-terminal-end.policy.ts";
+import { endLive, streamAnswer } from "./agy-terminal-live.adapter.ts";
 import type { TerminalOwner } from "./agy-terminal-owner.types.ts";
 import { permission } from "./agy-terminal-permission.adapter.ts";
 import { completeCover } from "./agy-terminal-receipt.service.ts";
-import { terminalTask } from "./agy-terminal-task.policy.ts";
 
 const USER_REQUEST = /^<USER_REQUEST>\n(?<message>[\s\S]*?)\n<\/USER_REQUEST>(?:\n|$)/u;
 function readTranscript(
@@ -31,6 +31,7 @@ function readTranscript(
   const fresh = rows.slice(connection.cursor);
   const hasCover = orderedRead(connection, rows, fresh);
   for (const row of fresh) {
+    rootRow(connection, row, owner);
     inputAddress(connection, rows, row, hasCover);
     indexedReply(connection, rows, row);
     observeTask(connection, row, owner);
@@ -46,6 +47,7 @@ function readTranscript(
   if (stop || (connection.listener === undefined && idle(frame, connection.keyboard.ui))) {
     projectResult(connection, rows, stop);
   }
+  streamAnswer(connection, rows);
   return rows;
 }
 
@@ -143,6 +145,7 @@ function finishStop(
   if (termination === "custom_hook") {
     status = "stopped";
   }
+  endLive(connection);
   connection.observe({
     kind: "terminal",
     id,
@@ -210,10 +213,16 @@ function inputAddress(
     // AGY took this input with no reply to the one before it. That answer was cut off, as its own send-now key
     // does, and only the transcript says so: AGY runs no Stop for it. Desktop hears that before the new input.
     const result = { termination: "cancelled", source: "native_transcript" };
+    endLive(connection);
     connection.outputIds.delete(parent);
     connection.observe({ kind: "terminal", id, status: "interrupted", isIdle: false, result });
   }
-  const group = connection.keyboard.pickup(payload, step, hasCover);
+  let group = connection.keyboard.pickup(payload, step, hasCover);
+  const { planned } = connection.keyboard.ui.labels;
+  if (group.length === 0 && payload.startsWith(planned)) {
+    // While it plans, AGY records an input behind the command that says so.
+    group = connection.keyboard.pickup(payload.slice(planned.length), step);
+  }
   const isSteer = before?.type === "PLANNER_RESPONSE" && arrayField(before, "tool_calls").length > 0;
   if (isSteer && group.length > 1 && typeof parent === "number" && id !== undefined) {
     // A group that continues the parent's tool call is answered by the parent's reply.
@@ -225,37 +234,6 @@ function inputAddress(
   if (last !== undefined) {
     // AGY answers an input once. Messages it sent as one input share that reply, addressed to the last of them.
     connection.outputIds.set(step, last);
-  }
-}
-function observeTask(connection: TerminalOwner, row: JsonRecord, owner: string): void {
-  connection.routes.tasks.childResult(owner, row);
-  // A terminal foreground tool result retires its launch address.
-  // Only the independent background completion envelope can end a task.
-  if (
-    row.source === "MODEL" &&
-    row.type === "GENERIC" &&
-    (row.status === "ERROR" || row.status === "DONE") &&
-    !arrayField(row, "truncated_fields").includes("content")
-  ) {
-    connection.routes.tasks.step({ [wireNames.stepIndex]: row.step_index, state: row.status }, owner);
-  }
-  const task = terminalTask(row, owner);
-  if (task) {
-    // The transcript and the next invocation can witness the same start.
-    // Consume the one launch address. A stopped address cannot finish twice.
-    if (task.state === "RUNNING") {
-      connection.routes.tasks.running(task.index, owner);
-    } else {
-      connection.routes.tasks.step(
-        {
-          state: task.state,
-          [wireNames.stepIndex]: task.index,
-          [wireNames.stepType]: "tool",
-          [wireNames.toolName]: "run_command",
-        },
-        owner,
-      );
-    }
   }
 }
 function clearPrevious(connection: TerminalOwner, index: number, frame: string): void {
@@ -278,6 +256,7 @@ function clearPrevious(connection: TerminalOwner, index: number, frame: string):
 
 function disconnectReplies(connection: TerminalOwner): void {
   const owner = connection.currentOwner();
+  endLive(connection);
   if (owner === undefined || owner === "") {
     return;
   }

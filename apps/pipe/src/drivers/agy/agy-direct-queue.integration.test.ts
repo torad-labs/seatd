@@ -5,7 +5,9 @@ import { fixture } from "../../adapters/host-files/_native-fixture.ts";
 import { wireNames } from "../../stream/operation-keys.policy.ts";
 import { user } from "../../translators/_desktop-cases.ts";
 import { desktopKeys } from "../../translators/desktop-keys.policy.ts";
+import { encodeDesktop } from "../../translators/desktop-wire.policy.ts";
 import {
+  handOver,
   liveEditor,
   type OwnershipScene,
   panel,
@@ -117,7 +119,7 @@ test("an answer AGY finished is not called cut off, and the two messages it then
   }
 });
 
-test("cancel of a queued message is answered not cancelled, and the message still runs", async () => {
+test("cancel of a message AGY read before its queue came back is answered not cancelled, and the message runs", async () => {
   const s = scene();
   try {
     const { file, live } = liveEditor(s);
@@ -129,17 +131,60 @@ test("cancel of a queued message is answered not cancelled, and the message stil
       id: "cancel",
       payload: { [desktopKeys.messageUuid]: message.id },
     } as const;
-    expect(await s.control(cancel)).toBe("local");
-    expect(s.frames.at(-1)).toMatchObject({
-      response: { [wireNames.requestId]: "cancel", response: { cancelled: false } },
-    });
-    expect(s.writes).toEqual([`${paste("A")}\r`]);
+    expect(await s.control(cancel)).toBe("transferring");
+    expect(s.writes).toEqual([`${paste("A")}\r`, "\x1b[A\x07"]);
     writeFileSync(file, row("A", 2));
+    expect(handOver(s, "")).toEqual([{ draft: "" }]);
+    const answers = (): unknown[] => s.frames.filter((f) => f.type === "control_response");
+    expect(answers()).toMatchObject([
+      { response: { [wireNames.requestId]: "cancel", response: { cancelled: false } } },
+    ]);
     live([]);
+    // Asked again once AGY has read it, the same answer comes at once, with no key typed.
+    expect(await s.control({ ...cancel, id: "again" })).toBe("local");
+    expect(answers()).toHaveLength(2);
+    expect(s.writes).toHaveLength(2);
     expect(s.frames.filter((f) => f.state === "started").map((f) => f.command_uuid)).toEqual([message.id]);
-    expect(s.db.query("select operation from exchange where operation='withdrawal'").values()).toHaveLength(
-      1,
-    );
+  } finally {
+    await s.close();
+  }
+});
+
+test("one of three queued messages is taken back, AGY queues the other two again, and a later message is typed after", async () => {
+  const s = scene();
+  try {
+    const { file, live } = liveEditor(s);
+    const first = user(crypto.randomUUID(), "first");
+    const queued = ["B", "C", "D"].map((text) => user(crypto.randomUUID(), text, "next"));
+    queue(s, live, [first, ...queued]);
+    writeFileSync(file, row("first", 0));
+    live(["B", "C", "D"]);
+    const target = queued[1]?.id ?? "";
+    const from = s.frames.length;
+    const payload = { [desktopKeys.messageUuid]: target };
+    await s.control({ type: "control_request", name: "cancel_async_message", id: "cancel", payload });
+    const late = s.bound.read(encodeDesktop(user(crypto.randomUUID(), "E", "next")));
+    expect(handOver(s, "B\nC\nD")).toEqual([{ draft: "B\nD" }]);
+    // Asked a second time, AGY is left with the same text and nobody is told twice.
+    expect(handOver(s, "B\nD")).toEqual([{ draft: "B\nD" }]);
+    expect(s.frames.slice(from)).toMatchObject([
+      { response: { [wireNames.requestId]: "cancel", response: { cancelled: true } } },
+      { type: "command_lifecycle", [wireNames.commandUuid]: target, state: "cancelled" },
+    ]);
+    // No Enter before AGY shows the rest: it would be lost in the program AGY is still waiting for.
+    expect(s.writes.at(-1)).toBe("\x1b[A\x07");
+    live([], "B");
+    expect(s.writes.at(-1)).toBe("\r");
+    live(["B", "D"]);
+    expect(await late).toBe("transferring");
+    expect(s.writes.at(-1)).toBe(`${paste("E")}\r`);
+    writeFileSync(file, row("first", 0) + row("B\nD", 1));
+    live([]);
+    expect(s.frames.filter((f) => f.state === "started").map((f) => f.command_uuid)).toEqual([
+      first.id,
+      queued[0]?.id,
+      queued[2]?.id,
+    ]);
   } finally {
     await s.close();
   }

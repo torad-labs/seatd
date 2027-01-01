@@ -1,5 +1,6 @@
 import type { JsonRecord } from "../../acp/acp-json.types.ts";
 import { stoppedEditor } from "./agy-editor.policy.ts";
+import { cutLive } from "./agy-terminal-live.adapter.ts";
 import type { TerminalOwner } from "./agy-terminal-owner.types.ts";
 
 /**
@@ -7,17 +8,15 @@ import type { TerminalOwner } from "./agy-terminal-owner.types.ts";
  * each redraw while such a Stop waits for its answer, and never otherwise.
  *
  * Stopped, AGY holds no message: it dropped an input it had not begun, and put what it held queued back in its own
- * editor, all of it together. So each message typed that AGY never read is told here, once. One sent to wait behind
- * an answer is handed back by name, which is how Desktop returns it to its own input. One sent as a turn's prompt
- * ends as that turn, interrupted, and so does the input AGY had read and was answering. The copy in AGY's editor is
- * cleared with AGY's own key, because those messages are Desktop's again. That key is typed only over text: on an
- * empty editor AGY gives it another meaning. Every address ends here, and nothing is kept of the Stop.
+ * editor, all of it together. The input it was answering ends here, interrupted. What is in its editor is fetched with
+ * AGY's own editor key, which hands the text over (`takeDraft`) and leaves the editor empty. That key is typed only
+ * over text. With an empty editor there is nothing to fetch, and every address ends here.
  */
 function stopNotice(connection: TerminalOwner, frame: string, rows: readonly JsonRecord[]): void {
   if (connection.routes.stopReplies.size === 0) {
     return;
   }
-  const { ui } = connection.keyboard;
+  const { ui, inputIds } = connection.keyboard;
   const stopped = stoppedEditor(frame, ui);
   if (stopped === undefined) {
     return;
@@ -26,34 +25,49 @@ function stopNotice(connection: TerminalOwner, frame: string, rows: readonly Jso
     connection.routes.screenStop();
     return;
   }
-  if (stopped === "text") {
-    connection.put(ui.keys.clear);
-  }
-  const ended: string[] = [];
+  cutLive(connection);
+  // One sent as a turn's own prompt ends as that turn. Only what waited behind an answer is taken back.
+  const waiting = Array.from(inputIds).filter(([, { kind }]) => kind !== "submit");
+  connection.routes.screenStop(waiting.map(([id]) => id));
   const step = rows.findLast((row) => row.type === "USER_INPUT")?.step_index;
   if (typeof step === "number") {
     const id = connection.outputIds.get(step);
     if (id !== undefined) {
       connection.outputIds.delete(step);
-      ended.push(id);
+      endInterrupted(connection, id);
     }
   }
-  const back: string[] = [];
-  for (const { id, kind } of connection.keyboard.giveBack()) {
-    if (kind === "submit") {
-      ended.push(id);
-    } else {
-      back.push(id);
-    }
+  if (stopped === "text") {
+    connection.put(ui.keys.editor);
+    return;
   }
-  connection.routes.screenStop(back);
-  for (const id of back) {
-    connection.observe({ kind: "handedBack", id });
-  }
-  for (const id of ended) {
-    const result = { termination: "cancelled", source: "native_notice" };
-    connection.observe({ kind: "terminal", id, status: "interrupted", isIdle: true, result });
+  for (const id of connection.keyboard.handBack("")) {
+    endInterrupted(connection, id);
   }
 }
+function endInterrupted(connection: TerminalOwner, id: string): void {
+  const result = { termination: "cancelled", source: "native_notice" };
+  connection.observe({ kind: "terminal", id, status: "interrupted", isIdle: true, result });
+}
 
-export { stopNotice };
+/**
+ * The text in AGY's editor, which AGY opened in its editor program. The answer is what the editor is left with. After
+ * a Stop that is nothing: the messages are their sender's again, each told by name, and the text as AGY put it together.
+ */
+function takeDraft(connection: TerminalOwner, text: string): string {
+  // What AGY read by now is in its transcript, and is no longer here to take back.
+  connection.redraw();
+  const rest = connection.keyboard.edited(text);
+  if (rest !== undefined) {
+    return rest;
+  }
+  for (const id of connection.keyboard.handBack(text)) {
+    endInterrupted(connection, id);
+  }
+  if (text !== "") {
+    connection.observe({ kind: "draft", id: connection.routes.uuid(), text });
+  }
+  return "";
+}
+
+export { stopNotice, takeDraft };

@@ -1,7 +1,6 @@
-import { assistantFrame, errorResultFrame, sessionStateChangedFrame } from "../acp/acp-frames.policy.ts";
-import { stringField, wireObject } from "../acp/acp-json.policy.ts";
+import { errorResultFrame, sessionStateChangedFrame } from "../acp/acp-frames.policy.ts";
+import { wireObject } from "../acp/acp-json.policy.ts";
 import type { JsonRecord } from "../acp/acp-json.types.ts";
-import { assistantMessageOf } from "../acp/acp-message-events.policy.ts";
 import type { Observation, OperationTranslator } from "../stream/operation.types.ts";
 import { failureMessage } from "../stream/operation-failure.policy.ts";
 import { wireNames } from "../stream/operation-keys.policy.ts";
@@ -9,18 +8,29 @@ import { combineLookup } from "./desktop-lookup.policy.ts";
 import { notices } from "./desktop-notices.service.ts";
 import { desktopCommand } from "./desktop-operations.policy.ts";
 import type { DesktopContext } from "./desktop-projection.types.ts";
-import { ready, version, withdrawal } from "./desktop-ready.service.ts";
-import { childFrame, taskFrame } from "./desktop-review.policy.ts";
+import { announce, ready, version, withdrawal } from "./desktop-ready.service.ts";
+import { childFrame, messageFrame, partialFrames, taskFrame } from "./desktop-review.policy.ts";
 import { type Terminal, terminalFrame } from "./desktop-terminal.policy.ts";
 import { controlOkFrame } from "./desktop-translator-replies.policy.ts";
+import { windows } from "./desktop-window.service.ts";
 import { controlRequest } from "./desktop-wire.policy.ts";
 
-/** Each line in becomes one command, each observation out becomes its frames. Nothing is kept between them. */
+/**
+ * Each line in becomes one command, each observation out becomes its frames. Two addresses are kept between them: the
+ * chat's name, which is AGY's own once AGY gives it, and the window attached to the chat, until it is detached.
+ */
 class DesktopProjection implements OperationTranslator {
-  readonly context: DesktopContext;
+  context: DesktopContext;
+  window: string | undefined;
   readonly send: (line: string) => void;
   read(line: string): ReturnType<typeof desktopCommand> {
-    const command = desktopCommand(line, this.context.sessionId);
+    const command = desktopCommand(line);
+    if (command.kind === "surface" && command.act === "attach") {
+      this.window = command.window;
+    }
+    if (command.kind === "surface" && command.act === "detach" && command.window === this.window) {
+      this.window = undefined;
+    }
     if (command.kind !== "open" || !this.context.lookup) {
       return command;
     }
@@ -45,17 +55,6 @@ class DesktopProjection implements OperationTranslator {
   }
   finish(event: Terminal): void {
     const { context } = this;
-    const model = stringField(event.result, "model") ?? "";
-    const reply = stringField(event.result, "response");
-    if (reply !== undefined && reply.length > 0 && event.status === "success") {
-      const message = assistantMessageOf({
-        id: context.uuid(),
-        model,
-        content: [{ type: "text", text: reply }],
-        stopReason: "end_turn",
-      });
-      this.write(assistantFrame(context.sessionId, message, { uuid: context.uuid() }));
-    }
     this.write(terminalFrame(context, event));
     if (event.isIdle === true) {
       this.write(sessionStateChangedFrame(context, "idle"));
@@ -107,7 +106,10 @@ class DesktopProjection implements OperationTranslator {
         return;
 
       case "childMessage":
-        this.write(childFrame(this.context, event));
+      case "message":
+      case "partial":
+      case "partialEnd":
+        this.words(event);
         return;
       case "taskStarted":
       case "taskEnded":
@@ -128,7 +130,9 @@ class DesktopProjection implements OperationTranslator {
         });
         return;
       case "nativeIdentity":
-        this.system("notification", wireObject([[wireNames.nativeConversationId, event.conversation]]));
+        // From here on the chat goes by AGY's own name for it, which is what Desktop opens it by again.
+        this.context = { ...this.context, sessionId: event.conversation };
+        announce(this, event);
         return;
       case "ownerRead":
         this.write(sessionStateChangedFrame(this.context, "running"));
@@ -138,11 +142,29 @@ class DesktopProjection implements OperationTranslator {
         this.started(id);
         return;
       case "handedBack":
-        // The owner stopped and holds this message no more. Desktop's word for that is a cancelled command.
-        this.lifecycle(id, "cancelled");
+      case "draft":
+      case "surface":
+        windows(this, event);
         return;
       default:
         this.status(event);
+    }
+  }
+  /** What was said and done in the chat, by AGY or by one it started. */
+  private words(
+    event: Extract<Observation, { kind: "childMessage" | "message" | "partial" | "partialEnd" }>,
+  ): void {
+    switch (event.kind) {
+      case "childMessage":
+        this.write(childFrame(this.context, event));
+        return;
+      case "message":
+        this.write(messageFrame(this.context, event));
+        return;
+      default:
+        for (const frame of partialFrames(this.context, event)) {
+          this.write(frame);
+        }
     }
   }
   private status(
@@ -153,6 +175,11 @@ class DesktopProjection implements OperationTranslator {
           | "terminationSent"
           | "inputReceipt"
           | "childMessage"
+          | "message"
+          | "partial"
+          | "partialEnd"
+          | "draft"
+          | "surface"
           | "taskStarted"
           | "taskEnded"
           | "callbackIssue"
@@ -196,7 +223,7 @@ class DesktopProjection implements OperationTranslator {
   private started(id: string): void {
     this.lifecycle(id, "started");
   }
-  private lifecycle(id: string, state: "started" | "cancelled"): void {
+  lifecycle(id: string, state: "started" | "cancelled"): void {
     this.write(
       wireObject([
         ["type", "command_lifecycle"],

@@ -1,6 +1,7 @@
 import type { AgyRoster } from "../../acp/acp.types.ts";
 import { processAgyChildren } from "../../acp/acp-agy-children.adapter.ts";
 import { createTranslatorAgyState } from "../../acp/acp-agy-state.adapter.ts";
+import type { JsonRecord } from "../../acp/acp-json.types.ts";
 import type { listenForHooks } from "../../adapters/host-files/agy-hook-socket.adapter.ts";
 import type { NativeTerminal } from "../../composition/platform.ts";
 import type { Command, Dispatch, Observe, OperationAdapter } from "../../stream/operation.types.ts";
@@ -13,10 +14,13 @@ import type { View } from "./agy-editor.policy.ts";
 import type { HeldTerminal } from "./agy-held-terminal.adapter.ts";
 import type { Options } from "./agy-interactive.types.ts";
 import { idle, pickerEditor } from "./agy-picker.policy.ts";
+import type { AgyHookRun } from "./agy-pipe.types.ts";
 import { dispatchTerminal } from "./agy-terminal-dispatch.adapter.ts";
+import { withFiles } from "./agy-terminal-files.adapter.ts";
 import { TerminalDelivery } from "./agy-terminal-input.service.ts";
 import type { Input } from "./agy-terminal-keyboard.types.ts";
-import type { FsWatcher, PermissionReply } from "./agy-terminal-owner.types.ts";
+import { unaskedAnswer } from "./agy-terminal-leave.adapter.ts";
+import type { FsWatcher, Live, PermissionReply } from "./agy-terminal-owner.types.ts";
 import { disconnectReplies } from "./agy-terminal-transcript.adapter.ts";
 import { redrawTerminal } from "./agy-terminal-view.adapter.ts";
 
@@ -46,6 +50,10 @@ class InteractiveAgy implements OperationAdapter {
   readonly outputIds = new Map<number, string>();
   permission: PermissionReply | undefined;
   cursor = 0;
+  /** The folders AGY was given for this chat. */
+  readonly folders: string[] = [];
+  /** How much of the answer being written was passed on. */
+  live: Live | undefined;
   transcriptWatch?: FsWatcher;
   debug = "";
   isStopped: boolean;
@@ -68,6 +76,7 @@ class InteractiveAgy implements OperationAdapter {
   bind(observe: Observe): void {
     this.observe = observe;
     this.routes = new DirectHooks(observe);
+    this.routes.unasked = (run: AgyHookRun): JsonRecord | undefined => unaskedAnswer(this, run);
     this.routes.tasks.witness = (task: string, call: string): boolean =>
       this.queries.actions.matches(task, call);
     this.keyboard = new TerminalDelivery({
@@ -95,13 +104,14 @@ class InteractiveAgy implements OperationAdapter {
       // AGY ignores an Enter pressed too soon after another. The line waits out that gap, as every input does.
       return this.keyboard.spaced();
     }
-    if (["defer", "steer", "submit", "withdraw", "queueUpdate"].includes(command.kind)) {
-      return this.keyboard.writable(command);
+    if (command.kind === "addFolder") {
+      return this.keyboard.writable(command) ?? this.keyboard.spaced();
     }
+    return this.keyboard.writable(command);
   }
   sendInput(command: Input): Dispatch {
     return this.keyboard.submit(
-      command,
+      withFiles(this.options.witness.dir, command),
       this.routes.reviewPrompt(command.parts.join(""), () => this.isStopped),
       this.queueKey === "send-immediately",
     );

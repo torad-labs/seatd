@@ -81,4 +81,23 @@ function receipt(io: TerminalKeyboard, text: string, step: number, hasCover = fa
   return group;
 }
 
-export { completeCover, receipt };
+/**
+ * The messages AGY put in its editor, each with its own text, when they are the newest of those it has not read. Text
+ * that is not exactly theirs names none of them.
+ */
+function recalledTexts(io: TerminalKeyboard, text: string): Map<string, string> {
+  const keys = Array.from(io.inputIds.keys());
+  const texts = new Map<string, string>();
+  const ids = keys
+    .map((_, index) => span(io, text, keys, index))
+    .find((found) => found !== undefined && found.at(-1) === keys.at(-1));
+  let offset = 0;
+  for (const id of ids ?? []) {
+    const { length } = required(io.inputIds.get(id));
+    texts.set(id, text.slice(offset, offset + length));
+    offset += length + 1;
+  }
+  return texts;
+}
+
+export { completeCover, recalledTexts, receipt };
