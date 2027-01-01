@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { recordField, stringField, wireObject } from "./acp-json.policy.ts";
-import { type StopVerdict, stopDiagnosticOf, stopReplyOf } from "./acp-session-stop.policy.ts";
+import { type StopVerdict, stopReplyOf } from "./acp-session-stop.policy.ts";
 
 /*
  * What Desktop is told of a `stop_task`. Desktop shows every error as a lost connection, so an error is said only of a
@@ -8,15 +8,9 @@ import { type StopVerdict, stopDiagnosticOf, stopReplyOf } from "./acp-session-s
  * only of a command another session holds.
  */
 
-/** Far more than a log line may carry of one id. */
-const LONG = 200;
-/** Room for the line's fixed words and two ids cut to a token each. */
-const LINE_LIMIT = 260;
-
 const LOOKED_INTO: readonly StopVerdict[] = [
   { owner: "command", outcome: "stopped" },
   { owner: "command", outcome: "pending" },
-  { owner: "command", outcome: "uncertain" },
   { owner: "command", outcome: "none" },
   { owner: "command", outcome: "ambiguous" },
   { owner: "command", outcome: "unidentified" },
@@ -74,20 +68,4 @@ test("a Stop that could not be looked into is an error that says why, and only a
     });
     expect(stringField(response, "error"), outcome).toStartWith("stop_task: ");
   }
-});
-
-test("an id is logged as one short token, so nothing it carries reads as a line or a field of its own", () => {
-  const line = stopDiagnosticOf({
-    event: "answered",
-    requestId: `stop 1\nseatd-pipe: forged (owner=${"x".repeat(LONG)})`,
-    generation: "00000000000000000000000000000000.1",
-    taskId: "rm -rf $HOME; echo 'done'",
-    owner: "none",
-    outcome: "malformed",
-    reply: "error",
-  });
-  expect(line).not.toContain("\n");
-  expect(line.split(" ").filter((field) => field.startsWith("owner="))).toEqual(["owner=none"]);
-  expect(line).toContain("task=rm_-rf__HOME__echo__done_ ");
-  expect(line.length).toBeLessThan(LINE_LIMIT);
 });

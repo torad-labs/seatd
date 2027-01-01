@@ -10,7 +10,6 @@ import { numberField, recordField, stringField, wireObject } from "./acp-json.po
  */
 
 const RUN_COMMAND = "run_command";
-const NATIVE_SCHEDULE = "schedule";
 /** What may name a file here: a conversation's or a call's id as `agy` writes them. */
 const SAFE_NAME = /^[\w-]{1,128}$/u;
 /** The task `agy` makes of a command it leaves running: its conversation and the step of the call. */
@@ -20,10 +19,6 @@ const NATIVE_TASK = /^(?<conversation>[\w-]+)\/task-(?<step>\d+)$/u;
  * name, then `+` and the call's own id. Each call left running so owns a name, and a row, of its own.
  */
 const OWNED_TASK = /^(?<task>[\w-]+\/task-\d+)\+(?<call>[\w-]{1,128})$/u;
-const SCHEDULE_REFUSAL =
-  "This session's schedules are run by Seatd, so that each one can be stopped on its own. Call the `schedule` tool " +
-  "of the `seatd_owned_schedules` MCP server instead, with `prompt` and exactly one of `delaySeconds` or `cron`; its " +
-  "`list_schedules` and `cancel_schedule` tools list and cancel them.";
 
 /** The shells `agy` may run a command in; each found on PATH gets a shim. */
 const WITNESSED_SHELLS: readonly string[] = ["bash", "sh", "zsh"];
@@ -44,15 +39,9 @@ type LaunchHookVerdict =
   | { readonly kind: "allow"; readonly announcement: LaunchAnnouncement | undefined };
 
 /** What the hook answers a tool call `agy` is about to run, and the launch it announces for a command. */
-function launchHookVerdictOf(
-  input: JsonRecord | undefined,
-  options: { readonly isScheduleDenied: boolean },
-): LaunchHookVerdict {
+function launchHookVerdictOf(input: JsonRecord | undefined): LaunchHookVerdict {
   const call = recordField(input, "toolCall");
   const name = stringField(call, "name");
-  if (name === NATIVE_SCHEDULE && options.isScheduleDenied) {
-    return { kind: "deny", reason: SCHEDULE_REFUSAL };
-  }
   if (name === undefined) {
     return { kind: "deny", reason: "Launch hook could not identify the tool call." };
   }

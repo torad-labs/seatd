@@ -2,8 +2,6 @@ import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 
 import type { ClaudeLaunchArgs } from "../../acp/acp.types.ts";
 
-import type { AcpBridgeConfig } from "../../acp/acp-bridge-config.policy.ts";
-
 import { arrayField, parseJsonRecordLine } from "../../acp/acp-json.policy.ts";
 
 import type { JsonRecord } from "../../acp/acp-json.types.ts";
@@ -28,21 +26,11 @@ interface DesktopOwner {
   omitted?: readonly string[];
 }
 
-// Select exactly once, before reading any Desktop frame or starting AGY. Never
-// switch an existing owner. A launch by Desktop, or one that asks for the terminal
-// by name (`--agy-wire=interactive`), gets it, whatever else it asks for: what AGY
-// has no place for is named in the opening. Only the ACP wires have another way in.
-function resolveDesktopOwner(
-  bridge: AcpBridgeConfig,
-  launch: ClaudeLaunchArgs,
-  profileName: string,
-): DesktopOwner | undefined {
-  if (
-    !(bridge.isLaunched || bridge.isInteractive === true) ||
-    bridge.isRecorded === true ||
-    bridge.hasExplicitWire === true ||
-    !Bun.env.HOME
-  ) {
+// Select exactly once, before reading any frame or starting AGY. Never switch an
+// existing owner. Whatever a launch asks for, AGY runs on its terminal: what it has
+// no place for is named in the opening.
+function resolveDesktopOwner(launch: ClaudeLaunchArgs, profileName: string): DesktopOwner | undefined {
+  if (!Bun.env.HOME) {
     return;
   }
   const { permissionMode, fork } = launch;

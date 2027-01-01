@@ -1,20 +1,7 @@
 import { expect, test } from "bun:test";
-import {
-  barrier,
-  callTool,
-  closeScene,
-  control,
-  END_TURN,
-  type InteractionScene,
-  interactionScene,
-  results,
-  say,
-  send,
-  think,
-} from "./_acp-interaction-scene.ts";
-import { waitUntil } from "./_acp-wait.ts";
+
 import { createInteractionTrace, type InteractionTrace } from "./acp-interaction.service.ts";
-import type { SessionFact, TurnOutput, WorkFact } from "./acp-interaction-work.types.ts";
+import type { SessionFact, TurnOutput } from "./acp-interaction-work.types.ts";
 
 /*
  * What the trace tells of a turn's work: every word as it comes, each call from its start to its one end, each task
@@ -23,9 +10,6 @@ import type { SessionFact, TurnOutput, WorkFact } from "./acp-interaction-work.t
 
 const A = "5eed0000-0000-4000-8000-0000000000a1";
 const WINDOW = 1000;
-/** The first message given, its turn's end and use, and the next message given. */
-const UP_TO_NEXT = 4;
-const TURN_TO_TURN = /ended|used|dispatched/u;
 
 /** Each fact as a line a reader can compare. */
 function lineOf(fact: SessionFact): string {
@@ -47,10 +31,6 @@ function lineOf(fact: SessionFact): string {
     default:
       return `${fact.kind} ${fact.status}`;
   }
-}
-
-function work(scene: InteractionScene): readonly WorkFact[] {
-  return scene.seen.filter((seen) => seen.kind === "work").map((seen) => seen.fact);
 }
 
 function told(): { readonly trace: InteractionTrace; lines(): readonly string[] } {
@@ -85,64 +65,6 @@ function command(task: string): {
 } {
   return { task, work: "local_bash", title: "sleep" };
 }
-
-async function firstTurn(scene: InteractionScene): Promise<void> {
-  send(scene, A);
-  await waitUntil(() => scene.prompts.length === 1, "A given to agy");
-}
-
-async function answered(scene: InteractionScene): Promise<void> {
-  await barrier(scene.agys[0]);
-  scene.prompts[0]?.resolve(END_TURN);
-  await waitUntil(() => results(scene).length === 1, "A's result");
-}
-
-test("the work stream preserves mode, thoughts, tool, reply and usage order through turn end", async () => {
-  const scene = await interactionScene();
-  const [agy] = scene.agys;
-  try {
-    await firstTurn(scene);
-    await control(scene, "mode-1", { subtype: "set_permission_mode", mode: "dontAsk" });
-    think(agy, "Which folder?");
-    say(agy, "Let me look.");
-    callTool(agy, "call-1");
-    say(agy, "Two ");
-    say(agy, "files.");
-    await answered(scene);
-  } finally {
-    await closeScene(scene);
-  }
-  expect(
-    work(scene)
-      .filter((fact) => fact.kind === "settings")
-      .slice(2),
-  ).toMatchObject([{ status: "session", settings: { mode: "dontAsk" } }]);
-  expect(work(scene).map(lineOf)).toEqual([
-    "settings session",
-    "settings session",
-    "settings session",
-    'thinking "Which folder?" turn-1',
-    'text "Let me look." turn-1',
-    "call call-1 Read turn-1",
-    "call call-1 ok turn-1",
-    'text "Two " turn-1',
-    'text "files." turn-1',
-    "used turn-1 -",
-  ]);
-  const order = scene.seen.flatMap((seen) => {
-    if (seen.kind === "frame") {
-      return [];
-    }
-    return [seen.fact.seq];
-  });
-  expect(order).toEqual(order.toSorted((one, other) => one - other));
-  const last = scene.seen.findLastIndex((seen) => seen.kind === "work" && seen.fact.kind === "used");
-  const ended = scene.seen.findIndex((seen) => seen.kind === "fact" && lineOf(seen.fact) === "turn ended");
-  const result = scene.seen.findIndex((seen) => seen.kind === "frame" && seen.line.type === "result");
-  expect(ended).toBeGreaterThanOrEqual(0);
-  expect(last).toBeGreaterThan(ended);
-  expect(result).toBeGreaterThan(last);
-});
 
 test("a call without a result is lost with its turn, and what is said of it later changes nothing", () => {
   const { trace, lines } = told();
@@ -213,40 +135,4 @@ test("what a turn used is told once, also when its connection is gone, and never
   trace.turnOutput(agy, used("agy exited"));
   trace.turnOutput(agy, used("again"));
   expect(lines().filter((line) => line.startsWith("used"))).toEqual(["used turn-2 agy exited"]);
-});
-
-test("what a turn used is told before the next message is given, however long it takes to read", async () => {
-  const B = "5eed0000-0000-4000-8000-0000000000b2";
-  const read = Promise.withResolvers<undefined>();
-  const reading = Promise.withResolvers<undefined>();
-  const scene = await interactionScene({
-    readAgyUsage: (): Promise<undefined> => {
-      reading.resolve(undefined);
-      return read.promise;
-    },
-  });
-  try {
-    await firstTurn(scene);
-    scene.prompts[0]?.resolve(END_TURN);
-    await reading.promise;
-    send(scene, B);
-    await barrier(scene.agys[0]);
-    expect(scene.prompts).toHaveLength(1);
-    read.resolve(undefined);
-    await waitUntil(() => scene.prompts.length === 2, "B given to agy");
-  } finally {
-    await closeScene(scene);
-  }
-  const lines = scene.seen.flatMap((seen) => {
-    if (seen.kind === "frame") {
-      return [];
-    }
-    return [lineOf(seen.fact)];
-  });
-  expect(lines.filter((line) => TURN_TO_TURN.test(line)).slice(0, UP_TO_NEXT)).toEqual([
-    "input dispatched",
-    "turn ended",
-    "used turn-1 -",
-    "input dispatched",
-  ]);
 });

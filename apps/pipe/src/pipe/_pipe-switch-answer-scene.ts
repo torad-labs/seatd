@@ -1,123 +1,20 @@
-import { createLineStream, createSessionHarness } from "../acp/_acp-fake.ts";
-import { createFakeAgy, ROSTER_RESULT, updateOf } from "../acp/_acp-fake-connection.ts";
-import type { AgentAnswer, JsonRecord } from "../acp/acp.types.ts";
 import { parseJsonRecordLine, recordField, stringField } from "../acp/acp-json.policy.ts";
-import { runAcpSession } from "../acp/acp-session.service.ts";
 import { FABLE, GEMINI, initOf, launchArgsOn, onSession, typed } from "./_pipe-clear-scene.ts";
 import type { FakeProcess, Host } from "./_pipe-host.ts";
-import { childInput } from "./_pipe-live-codex.ts";
 import { SCOPE, until } from "./_pipe-scene.ts";
 import type { StandIn } from "./_pipe-stand-in.ts";
+import { ARGON, FORKED_ID, type RunningTranslator, runTranslatorAs } from "./_pipe-switch-bridge.ts";
 
 /*
  * A Desktop session, on plain Claude unless the test says otherwise, whose model the person switches, driven through
- * the whole launcher with the production `agy` translator for every `agy` model and only `agy` scripted. `agy` takes
- * one of its models and refuses the other, as an account without it does, and answers which model it opens on only
- * once the test lets it. Plain Claude is the test's hand: it says what the test has it say.
+ * the whole launcher with a stand-in for the `agy` bridge (`_pipe-switch-bridge.ts`). Plain Claude is the test's hand:
+ * it says what the test has it say.
  */
 
-const ARGON = "claude-antigravity--gem-4-argon";
-const ARGON_UPSTREAM = "gemini-4-argon";
-const NOT_OFFERED = `Model ${ARGON_UPSTREAM} is not available to this account`;
-/** The conversation plain Claude forked from the one Desktop resumed, as it says at its start. */
-const FORKED_ID = "cfb182dd-0000-4000-8000-0000000000f1";
 const TO_ARGON = `{"type":"control_request","request_id":"to-argon","request":{"subtype":"set_model","model":"${ARGON}"}}`;
 const TO_GEMINI = `{"type":"control_request","request_id":"to-gemini","request":{"subtype":"set_model","model":"${GEMINI}"}}`;
 const NEXT_WORDS = "What next?";
 const NEXT = typed(NEXT_WORDS, "", "next-1");
-/** How often the translator reads what the launcher wrote to it; the launcher writes whole lines. */
-const READ_EVERY_MS = 1;
-const MODEL_FLAG = "--model";
-
-/** The production `agy` translator, started as `process`: it reads what the launcher wrote and says what it writes. */
-interface RunningTranslator {
-  readonly process: FakeProcess;
-  /** What `agy` was asked to run, each prompt as it was sent. */
-  readonly prompts: readonly string[];
-  stop(): Promise<void>;
-}
-
-/**
- * An `agy` that opens once `opens` lets it, on any model but argon once `gate` opens, and answers a prompt with one
- * line of text.
- */
-function scriptedAgy(
-  prompts: string[],
-  gates: { readonly gate: Promise<void>; readonly opens: Promise<void> },
-): ReturnType<typeof createFakeAgy> {
-  const { gate, opens } = gates;
-  return createFakeAgy(async (method, params, self): Promise<AgentAnswer> => {
-    if (method === "open" || method === "reopen") {
-      await opens;
-      await gate;
-      if (params.model === ARGON_UPSTREAM) {
-        return { kind: "refused", message: NOT_OFFERED };
-      }
-      return { kind: "result", result: ROSTER_RESULT };
-    }
-    if (method === "prompt") {
-      prompts.push(JSON.stringify(params.prompt));
-      self.emit(updateOf({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Done." } }));
-      return { kind: "result", result: { stopReason: "end_turn" } };
-    }
-    return { kind: "result", result: {} };
-  });
-}
-
-/** The translator's own arguments: what follows its mode flag, as the translator's entry hands them on. */
-function translatorArgsOf(argv: readonly string[]): readonly string[] {
-  return argv.slice(argv.indexOf("--agy") + 1);
-}
-
-async function readInput(feed: () => void, isOver: () => boolean): Promise<void> {
-  if (isOver()) {
-    return;
-  }
-  feed();
-  await Bun.sleep(READ_EVERY_MS);
-  await readInput(feed, isOver);
-}
-
-function runTranslatorAs(
-  process: FakeProcess,
-  gates: { readonly gate: Promise<void>; readonly opens: Promise<void> },
-): RunningTranslator {
-  const prompts: string[] = [];
-  const stdin = createLineStream();
-  const shutdown = Promise.withResolvers<void>();
-  const harness = createSessionHarness({
-    argv: translatorArgsOf(process.argv),
-    agy: scriptedAgy(prompts, gates),
-  });
-  let isOver = false;
-  const session = runAcpSession(
-    {
-      ...harness.deps,
-      writeLine: (frame: JsonRecord): void => {
-        if (!isOver) {
-          process.say(JSON.stringify(frame));
-        }
-      },
-    },
-    stdin.iterable,
-    { shutdown: shutdown.promise },
-  );
-  const reading = readInput(childInput(process, stdin).feed, () => isOver);
-  let stopped: Promise<void> | undefined;
-  return {
-    process,
-    prompts,
-    stop: (): Promise<void> => {
-      if (stopped === undefined) {
-        isOver = true;
-        shutdown.resolve();
-        stdin.end();
-        stopped = Promise.all([session, reading]).then(() => undefined);
-      }
-      return stopped;
-    },
-  };
-}
 
 /** A running session, its programs in the order started, the translators among them, and the daemon. */
 interface AnswerScene {
@@ -166,7 +63,7 @@ function endOnSignal(host: Host, translators: readonly RunningTranslator[]): voi
 
 /**
  * Runs `body` on a session Desktop launched on `on`, its first program up and on its own conversation. Every program
- * started for an `agy` model is the production translator; `fates` says, by start order, which end at once.
+ * started for an `agy` model is the stand-in bridge; `fates` says, by start order, which end at once.
  */
 async function onClaudeSession(
   body: (scene: AnswerScene) => Promise<void>,
@@ -239,32 +136,5 @@ function resultsFor(seen: readonly string[], uuid?: string): readonly string[] {
   );
 }
 
-/** The model a started program was given, whichever way its flag is spelled. */
-function modelOf(process: FakeProcess | undefined): string | undefined {
-  const argv = process?.argv ?? [];
-  const joined = argv.find((arg) => arg.startsWith(`${MODEL_FLAG}=`));
-  if (joined !== undefined) {
-    return joined.slice(MODEL_FLAG.length + 1);
-  }
-  const at = argv.indexOf(MODEL_FLAG);
-  if (at === -1) {
-    return undefined;
-  }
-  return argv[at + 1];
-}
-
-export type { AnswerScene, RunningTranslator };
-export {
-  answersTo,
-  echoOf,
-  FORKED_ID,
-  modelOf,
-  NEXT,
-  NEXT_WORDS,
-  NOT_OFFERED,
-  onClaudeSession,
-  resultFor,
-  resultsFor,
-  TO_ARGON,
-  TO_GEMINI,
-};
+export type { AnswerScene };
+export { answersTo, echoOf, NEXT, NEXT_WORDS, onClaudeSession, resultFor, resultsFor, TO_ARGON, TO_GEMINI };

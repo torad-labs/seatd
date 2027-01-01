@@ -216,7 +216,7 @@ seatd doctor
 `doctor` runs eight checks in order: the socket exists, a token is readable, the daemon answers the protocol 1
 handshake, it advertises every capability this CLI needs, the harness profiles load, the terminal holder answers, this
 shell reaches the user's systemd where seats need it, and the daemon is this seatd's build. An installed `seatd` with
-`seatd-pipe` beside it adds its agent check lines after these, and counts them in the last line. A healthy install
+`seatd-pipe` beside it adds its `pipe-builds` line after these, and counts it in the last line. A healthy install
 prints something like this:
 
 ```

@@ -58,21 +58,11 @@ test("a prose exemption requires a real scope decision and a reader that still r
   expect(ciShardFindings(missingNeed).some((finding) => finding.includes("without also needing"))).toBe(true);
 });
 
-test("a shard leaves files out only by the scope job's answer, and never on a push", () => {
-  const answer = "github.event_name == 'pull_request' && needs.scope.outputs.left-out || ''";
-  const leaving = (value: string, argument: string): string =>
-    AUDITED_WORKFLOW.replace(
-      "          SHARD:",
-      () => `          LEFT_OUT: ${value}\n          SHARD:`,
-    ).replace("--timings=", () => `\${LEFT_OUT:+--path-ignore-patterns="${argument}"} --timings=`);
-  expect(ciShardFindings(leaving(expression(answer), "$LEFT_OUT"))).toEqual([]);
-  for (const [value, argument] of [
-    [expression(answer), "apps/**"],
-    ["apps/**", "$LEFT_OUT"],
-    [expression("needs.scope.outputs.left-out"), "$LEFT_OUT"],
-    [expression("matrix.part == '1/2' && 'apps/**' || ''"), "$LEFT_OUT"],
-  ] as const) {
-    const findings = ciShardFindings(leaving(value, argument));
-    expect(findings.length === 1 && findings[0]?.includes("leaves out"), `${value} ${argument}`).toBe(true);
+test("a shard that leaves files out is refused, whatever names them", () => {
+  const leaving = (argument: string): string =>
+    AUDITED_WORKFLOW.replace("--timings=", () => `--path-ignore-patterns=${argument} --timings=`);
+  for (const argument of ["apps/**", '"$LEFT_OUT"']) {
+    const findings = ciShardFindings(leaving(argument));
+    expect(findings.length === 1 && findings[0]?.includes("leaves out"), argument).toBe(true);
   }
 });

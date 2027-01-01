@@ -1,8 +1,8 @@
 import type { JsonRecord, JsonValue } from "./acp.types.ts";
-import { isAlwaysLoaded } from "./acp-brief.policy.ts";
-import type { AgyTranscriptHead, ContextMcpTool, ContextUsageInput } from "./acp-context.types.ts";
+
+import type { ContextUsageInput } from "./acp-context.types.ts";
 import { controlOk } from "./acp-control-frames.policy.ts";
-import { arrayField, isJsonRecord, stringField, wireObject } from "./acp-json.policy.ts";
+import { wireObject } from "./acp-json.policy.ts";
 
 /*
  * Desktop's `get_context_usage` answer for `seatd-pipe --agy`, in Claude Code 2.1.331's shape: the context `agy`
@@ -37,34 +37,6 @@ interface Estimate {
   readonly row: "mcp" | "memory" | "skills";
   readonly entry: JsonRecord;
   readonly raw: number;
-}
-
-/**
- * The tools of a server's `tools/list` result that are in `agy`'s context, each sized as given: those the session's
- * brief writes out, which Desktop marks as always loaded (`acp-brief.policy.ts`).
- */
-function briefedToolsOf(
-  serverName: string,
-  toolsListResult: JsonRecord | undefined,
-): readonly ContextMcpTool[] {
-  return arrayField(toolsListResult, "tools")
-    .filter(isJsonRecord)
-    .filter(isAlwaysLoaded)
-    .map((tool) => ({
-      serverName,
-      name: stringField(tool, "name") ?? "",
-      bytes: JSON.stringify(tool).length,
-    }));
-}
-
-/** What `agy` sent before any message: the first call, less the first prompt at the append's measured rate. */
-function contextBaselineOf(head: AgyTranscriptHead, promptChars: number): number {
-  return Math.max(0, head.firstCallTokens - Math.round(promptChars / PROMPT_CHARS_PER_TOKEN_ESTIMATE));
-}
-
-/** What a skill's name and description, all of it that is loaded, take of the context. */
-function skillTokensOf(skill: { readonly name: string; readonly description: string }): number {
-  return Math.round((skill.name.length + skill.description.length) / SKILL_CHARS_PER_TOKEN_ESTIMATE);
 }
 
 function estimatesOf(input: ContextUsageInput): readonly Estimate[] {
@@ -302,4 +274,4 @@ function contextUsageResponse(requestId: string, input: ContextUsageInput): Json
   });
 }
 
-export { briefedToolsOf, contextBaselineOf, contextUsageResponse, skillTokensOf };
+export { contextUsageResponse };

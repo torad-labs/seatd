@@ -112,7 +112,7 @@ class DirectActions {
     if (stop.outcome === "stopped") {
       return { kind: "ack", id, facts: { stopped: true } };
     }
-    if (stop.outcome === "pending" || stop.outcome === "uncertain") {
+    if (stop.outcome === "pending") {
       return { kind: "unavailable", id, reason: "uncertain" };
     }
     return { kind: "unavailable", id, reason: "unavailable" };

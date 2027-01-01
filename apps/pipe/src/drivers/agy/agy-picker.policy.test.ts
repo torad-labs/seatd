@@ -19,9 +19,12 @@ test("one installed SDK model command names one model AGY lists, at the effort i
   );
   const choice = required(pickFor(model, "claude-antigravity--", roster, "low"));
   expect(choice).toEqual({ model: "gemini-4-carbon-low", label: "Gemini Carbon", effort: "low" });
-  // AGY's own name for it is taken too. A model AGY does not list names nothing. One without the effort in use is
+  // AGY's own name for it is taken too, and the one its screen shows. A model AGY does not list names nothing. One without the effort in use is
   // taken at the nearest it has, and one with no efforts by its name alone.
   expect(pickFor("gemini-4-carbon", "claude-antigravity--", roster, "high")?.effort).toBe("high");
+  expect(pickFor("Gemini Carbon", "claude-antigravity--", roster, "high")?.model).toBe(
+    "gemini-4-carbon-high",
+  );
   expect(pickFor("claude-antigravity--gem-4-neon", "claude-antigravity--", roster, "low")).toBeUndefined();
   expect(pickFor(model, "claude-antigravity--", roster, "max")?.effort).toBe("high");
   expect(pickFor("gemini-pro-orchestrator", "claude-antigravity--", roster, "low")).toEqual({

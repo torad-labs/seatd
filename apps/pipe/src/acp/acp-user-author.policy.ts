@@ -33,9 +33,7 @@ import { isJsonRecord, recordField, stringField, wireObject } from "./acp-json.p
 
 /** What Claude Code names the source of a wake-up a schedule made. */
 const SCHEDULE_WAKEUP = "schedule_wakeup";
-/** The origin kind of a message the person typed, and how Claude Code says one came through the SDK. */
-const HUMAN_ORIGIN = "human";
-const SDK_PROMPT = "sdk";
+
 /** The origin of a message that has `agy` end a task, in the queue while no `agy` is open to be told at once. */
 const STOP_ORIGIN = "seatd_stop";
 
@@ -143,25 +141,6 @@ function ownUserLine(uuid: string, own: OwnMessage): JsonRecord {
   return { type: "user", uuid, isSynthetic: true, origin: { kind: STOP_ORIGIN }, message };
 }
 
-/**
- * What a client that never sent a message needs to draw it, from its frame: a peer's came over the socket and a
- * wake-up from the session's own schedule, so no client holds either line. Nothing for a line a client sent.
- */
-function ownShownOf(frame: JsonRecord): JsonRecord {
-  const origin = recordField(frame, "origin");
-  const content = stringField(recordField(frame, "message"), "content");
-  if (frame.isMeta !== true || content === undefined) {
-    return {};
-  }
-  if (wakeupSourceOf(frame) !== undefined) {
-    return { wakeup: { content } };
-  }
-  if (origin?.kind === "peer") {
-    return { peer: { origin, content } };
-  }
-  return {};
-}
-
 /** The line `ownShownOf` told of, for the client to frame under `uuid`; undefined when it told of none. */
 function ownShownLine(uuid: string, shown: Readonly<Record<string, unknown>>): JsonRecord | undefined {
   const { peer, wakeup } = shown;
@@ -182,42 +161,6 @@ function ownShownLine(uuid: string, shown: Readonly<Record<string, unknown>>): J
   return ownUserLine(uuid, { author: "peer", content, origin });
 }
 
-/** The note as an origin holds it. */
-function notedOrigin(note: InboxNote): JsonRecord {
-  let inboxIntake: string | undefined;
-  if (note.isIntakePending) {
-    inboxIntake = "pending";
-  }
-  return wireObject([
-    ["seatdInbox", true],
-    ["agySessionId", note.agySessionId],
-    ["inboxIntake", inboxIntake],
-  ]);
-}
-
-/**
- * Who the row of a message seatd's inbox delivered says wrote it, with seatd's note in its origin. The person's
- * message, whose line bears no author's mark, is recorded as Claude Code records one typed through the SDK: the
- * origin kind `human` and `promptSource` `sdk`, which Desktop counts as the person's own turn. A message of another
- * author keeps the marks its line gives it.
- */
-function inboxAuthorOf(line: JsonRecord, note: InboxNote): RecordedAuthor {
-  const author = recordedAuthorOf(line);
-  if (author.isMeta === true) {
-    return { ...author, origin: { ...author.origin, ...notedOrigin(note) } };
-  }
-  const origin = { kind: HUMAN_ORIGIN, ...author.origin, ...notedOrigin(note) };
-  return { origin, promptSource: SDK_PROMPT };
-}
-
-/**
- * The origin of the queue record of a message seatd's inbox delivered while a turn ran: the line's own, marked as
- * the inbox's, which the daemon reads there.
- */
-function inboxQueuedOrigin(origin: JsonRecord | undefined): JsonRecord {
-  return { ...origin, seatdInbox: true };
-}
-
 /**
  * The note on a transcript's user row, if seatd's inbox delivered its message. It is read from the origin whatever
  * kind the origin names: rows written before the kind was hold the note with none.
@@ -234,14 +177,4 @@ function inboxNoteOf(record: JsonRecord): InboxNote | undefined {
 }
 
 export type { OwnMessage, RecordedAuthor };
-export {
-  inboxAuthorOf,
-  inboxNoteOf,
-  inboxQueuedOrigin,
-  ownShownLine,
-  ownShownOf,
-  ownUserLine,
-  recordedAuthorOf,
-  STOP_ORIGIN,
-  userReplayFrame,
-};
+export { inboxNoteOf, ownShownLine, ownUserLine, recordedAuthorOf, STOP_ORIGIN, userReplayFrame };

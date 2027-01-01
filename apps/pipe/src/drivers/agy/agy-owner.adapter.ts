@@ -1,18 +1,14 @@
 import type { ClaudeLaunchArgs } from "../../acp/acp.types.ts";
-import type { AcpBridgeConfig } from "../../acp/acp-bridge-config.policy.ts";
 import { AGY_PROFILE } from "../../adapters/agy-state/agy-paths.policy.ts";
 import {
   type DesktopOwner,
   resolveDesktopOwner,
 } from "../../adapters/host-files/agy-desktop-owner.adapter.ts";
 
-function desktopOwner(bridge: AcpBridgeConfig, launch: ClaudeLaunchArgs): DesktopOwner | undefined {
-  const owner = resolveDesktopOwner(bridge, launch, AGY_PROFILE);
-  const isOnTerminal =
-    bridge.isInteractive === true ||
-    (bridge.isLaunched && bridge.isRecorded !== true && bridge.hasExplicitWire !== true);
-  if (!owner && isOnTerminal) {
-    // There is nothing to run AGY on. No other way is tried in its place.
+/** What AGY runs on. There is one way to run it, and no other is tried in its place. */
+function desktopOwner(launch: ClaudeLaunchArgs): DesktopOwner {
+  const owner = resolveDesktopOwner(launch, AGY_PROFILE);
+  if (!owner) {
     throw new Error(
       "found nothing to run AGY on: it needs AGY's own profile under HOME, and seatd's screen library beside seatd-pipe or in ~/.local/lib/seatd",
     );

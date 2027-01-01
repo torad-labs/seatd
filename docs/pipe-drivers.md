@@ -39,18 +39,12 @@ seatd-pipe --pipe-profile /path/to/profile.json -- /path/to/program
 These explicit driver commands run standalone and negotiate before starting the program. `agy` and
 `codex` run the program behind the same bridge a Desktop session gets, so an agent behaves the same
 wherever it runs; name the program itself, and give it the options Claude Code would get, such as
-`--model`. What decides about the bridge goes before the program: `--extra-settings`.
+`--model`.
 `acp` is for any other agent that speaks the Agent Client Protocol: the command after `--` is the protocol program.
 
-`codex` reads its bridge's output as Claude Code's stream, as `claude-stream` does. `agy` reads its
-bridge's own record of the session, the [interaction trace](pipe-interaction-identity.md): the bridge is
-started with `--agy-wire=record`, writes each fact of the trace as a JSON line, and reads each action as one
-(`{"action":"id","name":"set_model","payload":{"value":"…"}}`), answering a setting or a stop with
-`{"kind":"answer","action":"id","status":"done"}` or `"refused"` and a `detail`. A local Desktop launch runs the same
-`agy` adapter, record decoder and `desktop` translator together in the agent process. The launcher keeps its private drain
-handshake separate from the actions another consumer may request. Agent notices, task
-progress and MCP exchanges have named records. A notice cannot grant permission. A user
-message can carry pictures as well as text.
+`agy` and `codex` read their bridge's output as Claude Code's stream, as `claude-stream` does. AGY always runs on a
+terminal the pipe holds, for Desktop and for any other caller: there is no second way to drive it. A caller that opens
+with its first message instead of `initialize` has the session opened for it.
 
 Use
 `--stream-v2 NEW_DIR` to choose the journal. Omit the translator to get `filter`
@@ -186,17 +180,11 @@ which sends it. The program is asked once: whoever asks while it has not answere
 asks after its yes is told so at once. It is settled as a `setup` fact, `ready` or `failed` with the program's own
 words, and its receipt as `applied` or `refused`. What the program answered with is not copied into the fact: it is in
 the journal as the line the program wrote, like all its output. A receipt waits for that answer only under an adapter
-whose catalog has the `setup` fact. `agy` has none: its session answers `initialize` as it answers every request of a
-front, with a `sessionReply`, and the receipt is settled when the request is written.
+whose catalog has the `setup` fact.
 `desktop` lets a call run only when Desktop approved exactly the call its card showed: an edited argument, another
 call's id or an error refuses it. A refusal preserves the distinction between the person's decision, an unavailable
 card and a different call or input. None grants permission. A call whose `input` is missing or clipped is refused
-without a card, since nobody could see what they approve. What it shows for `agy` is held beside what the bridge shows by
-[the parity test](../apps/pipe/src/translators/desktop-translator-parity.service.test.ts).
-The [model test](../apps/pipe/src/translators/desktop-translator-model.service.test.ts) compares the
-answers and session states across generated orderings. The ordinary Desktop route is also exercised
-by [real session tests](../apps/pipe/src/stream/pipe-agy-desktop.service.test.ts)
-and the packaged Stop tests.
+without a card, since nobody could see what they approve.
 
 The `filter` translator accepts one JSON client line like
 `{"id":"u1","name":"input","payload":{"text":"hello"}}`. A message that does nothing is answered
@@ -441,10 +429,9 @@ The [managed launcher](../apps/pipe/src/acp/acp-process.adapter.ts) selects a si
 interactive AGY process on eligible Desktop launches, on Linux and on macOS. The existing
 Desktop command line needs no extra flag. The [owner check](../apps/pipe/src/adapters/host-files/agy-desktop-owner.adapter.ts)
 requires a supported permission mode and the screen library. A named resume also needs its
-native transcript. `--agy-wire=interactive` asks for the same terminal by name and is
-refused, with what is missing, when the profile or the screen library is not there. The
-ACP wires, recordings, forks and launches without the necessary resources retain their own
-entry paths. A running session never changes transport to retry a command.
+native transcript. A launch with no AGY profile or no screen library is refused, with what is
+missing: there is no other transport to fall back to. `--agy-wire=interactive`, which older launchers
+pass, names the same terminal; any other value is refused.
 
 The pipe starts that AGY process, on a terminal the pipe holds: the same start every
 program of a `seatd-pipe` launch goes through
@@ -528,12 +515,10 @@ message or queues it, and sends what it queued when its answer ends.
   word: the notice in the row above its editor (`labels.stopped`) answers the Stop as
   `interrupted`, with `source: native_notice`. Stopped, AGY holds no message. It puts
   what it had queued back in its own editor, all of it together, and drops an input it
-  had not begun. So every message typed that AGY never read is told to Desktop at that
-  notice, once: a queued one by name, in the answer's `cancelled` and as a `cancelled`
-  command, which is how Desktop returns it to its input; a turn's own prompt, and the
-  input AGY was answering, as that turn ended `cancelled`. AGY's copy in its editor is
-  then cleared with its own key (`keys.clear`), typed only over text: on an empty editor
-  AGY opens its rewind menu for that key. An idle editor with no notice says the key
+  had not begun. The input AGY was answering ends `cancelled`. What AGY put in its editor is
+  taken out with AGY's own editor key, typed only over text, and goes to Desktop's input
+  as one text, in the order it was sent, after anything the person was typing there
+  (`ui_prompt_fill`); each message in it is told by name as `cancelled`. An idle editor with no notice says the key
   stopped nothing, and the Stop is answered as uncertain. Nothing is kept of a Stop past
   its answer, and no message waits on one.
 

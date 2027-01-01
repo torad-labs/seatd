@@ -22,8 +22,7 @@ import { startRelayPump } from "./_pipe-launcher-relay.ts";
  * words in the request that asks for its turn, and the bridge writes the message's row as it asks, with no note that
  * its intake is pending. The shipped `started` rule reads any user row as the message's turn begun, so the sender is
  * told the message entered, and is never told its delivery is uncertain. That is what Codex does today, pinned here
- * as it is: unlike `agy`, which takes a message in only at a read its transcript shows
- * (`pipe-seat-acp-steer-stop.integration.test.ts`), Codex has the words once it has the request.
+ * as it is: unlike `agy`, which takes a message in only at a read its transcript shows, Codex has the words once it has the request.
  */
 
 const TARGET = { childId: "codex-stop", cancelScope: "codex-stop-scope" };

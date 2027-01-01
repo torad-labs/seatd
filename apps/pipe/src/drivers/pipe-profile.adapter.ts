@@ -3,7 +3,6 @@ import { isName } from "@seatd/protocol/pipe-interfaces-core";
 import { TERMINAL_ADAPTER, terminalAdapter } from "../terminal/terminal-adapter.service.ts";
 import { createAcpAdapter } from "./acp/acp-adapter.service.ts";
 import { createAgentTurnAdapter } from "./agent-turn-adapter.service.ts";
-import { agyAdapter } from "./agy/agy-adapter.service.ts";
 import { claudeStreamAdapter } from "./claude-stream-adapter.service.ts";
 import { declarativeAdapter } from "./declarative-adapter.service.ts";
 import { executableAdapter } from "./executable-adapter.adapter.ts";
@@ -14,12 +13,15 @@ import { programAdapter } from "./program-adapter.service.ts";
 
 /** The adapters a profile may give by name alone. */
 const NAMED: ReadonlyMap<unknown, (owner: string) => PipeAdapter> = new Map([
-  ["agy", agyAdapter],
+  ["agy", (owner: string): PipeAdapter => claudeStreamAdapter(owner, "agy")],
   ["claude-stream", (owner: string): PipeAdapter => claudeStreamAdapter(owner, "claude-stream")],
   ["codex", (owner: string): PipeAdapter => claudeStreamAdapter(owner, "codex")],
   [TERMINAL_ADAPTER, terminalAdapter],
   ["acp", (owner: string): PipeAdapter => createAcpAdapter({ owner, cwd: process.cwd() })],
-  ["pipe-agent:agy", (owner: string): PipeAdapter => createAgentTurnAdapter(agyAdapter(owner))],
+  [
+    "pipe-agent:agy",
+    (owner: string): PipeAdapter => createAgentTurnAdapter(claudeStreamAdapter(owner, "agy")),
+  ],
   [
     "pipe-agent:claude-stream",
     (owner: string): PipeAdapter => createAgentTurnAdapter(claudeStreamAdapter(owner, "claude-stream")),

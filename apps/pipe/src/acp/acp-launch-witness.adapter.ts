@@ -34,12 +34,11 @@ import type { WitnessedRow } from "./acp-task-lifecycle.types.ts";
  * The launch witness of a `seatd-pipe --agy` process (`acp-launch-witness.policy.ts`): its private folder, and the
  * hook `agy` runs from it, which is this program started as `seatd-pipe --acp-launch-hook <folder>`. A witness made
  * here alone is removed whole with its connection; the process's witnesses keep the records of a command that
- * outlives the connection (`acp-connection-witnesses.adapter.ts`).
+ * outlives the connection.
  */
 
 /** An older build put at this program's path binds a launch to its invocation only when it is given this. */
 const BOUND_LAUNCH_FLAG = "--bound-launch";
-const DENY_SCHEDULE_FLAG = "--deny-schedule";
 const ASK_SESSION_FLAG = "--ask-session";
 const DRAFT_FLAG = "--draft";
 const PATH_VARIABLE = "PATH";
@@ -65,12 +64,8 @@ interface LaunchWitness {
 
 interface LaunchWitnessOptions {
   readonly env: Readonly<Record<string, string | undefined>>;
-  /** The hook refuses `agy`'s native `schedule`, which the session runs itself. */
-  readonly isScheduleDenied: boolean;
   /** The connection the witness is made for. */
   readonly generation: string;
-  /** The folder's owner record, for a folder that may outlive its connection; none removes it whole on close. */
-  readonly ownerJson?: string | undefined;
   /** The pid space and the boot the witness is made in; the platform's own unless given. */
   readonly origin?: FolderOrigin | undefined;
   /** `agy` is given an editor that hands its text to the session (`DRAFT_EDITOR`). */
@@ -131,9 +126,6 @@ function makeLaunchWitness(
   const self = ownSurvivingSelfCommand();
   const commandPrefix = [self.path, ...self.leadingArgs];
   const hookArgv = [...commandPrefix, ACP_LAUNCH_HOOK_FLAG, dir, BOUND_LAUNCH_FLAG, ASK_SESSION_FLAG];
-  if (options.isScheduleDenied) {
-    hookArgv.push(DENY_SCHEDULE_FLAG);
-  }
   let editors: LaunchWitnessOptions["env"] | undefined;
   if (options.isEditorHeld === true) {
     editors = env;
@@ -157,7 +149,6 @@ function makeLaunchWitness(
     createLaunchWitnessDirSync(place.root, place.name, {
       hooksJson: JSON.stringify(hooksFileOf(hookArgv.map(shellWord).join(" "))),
       shims,
-      ownerJson: options.ownerJson,
     });
   } catch (error: unknown) {
     return { failure: messageOf(error) };
@@ -171,11 +162,6 @@ function makeLaunchWitness(
       close: (): void => removeLaunchWitnessDirSync(dir),
     },
   };
-}
-
-/** Says, once, that no folder could be made for a connection's witness. */
-function logNoWitness(options: { log(line: string): void }, failure: string): void {
-  options.log(`seatd-pipe: cannot identify command processes for Stop Task; no launch witness (${failure})`);
 }
 
 /** The answer that lets a command run, once its launch is announced in the witness's folder. */
@@ -198,12 +184,8 @@ function askOf(dir: string, input: JsonRecord): Promise<JsonRecord> {
 }
 
 /** The answer to a call: the session's, announced when it lets the call run, or a refusal it is not asked about. */
-async function callReplyOf(
-  input: JsonRecord,
-  hook: { readonly dir: string; readonly isScheduleDenied: boolean },
-): Promise<JsonRecord> {
-  const { dir } = hook;
-  const verdict = launchHookVerdictOf(input, hook);
+async function callReplyOf(input: JsonRecord, dir: string): Promise<JsonRecord> {
+  const verdict = launchHookVerdictOf(input);
   if (verdict.kind === "allow") {
     const decided = await askOf(dir, input);
     // AGY's PreToolUse wire has no answered variant. For ask_question
@@ -232,14 +214,11 @@ async function callReplyOf(
 }
 
 /** What the session answers `agy`'s step, as the hook file's shell takes it (`agy-hooks-file.policy.ts`). */
-async function sessionAnswerOf(
-  input: JsonRecord,
-  hook: { readonly dir: string; readonly isScheduleDenied: boolean },
-): Promise<string> {
+async function sessionAnswerOf(input: JsonRecord, dir: string): Promise<string> {
   if (recordField(input, "toolCall") === undefined) {
-    return JSON.stringify(await askOf(hook.dir, input));
+    return JSON.stringify(await askOf(dir, input));
   }
-  return `${ASKED_MARK}${JSON.stringify(await callReplyOf(input, hook))}`;
+  return `${ASKED_MARK}${JSON.stringify(await callReplyOf(input, dir))}`;
 }
 
 /** `agy`'s text in the file at `path`, handed to the session, which says what is left in it. */
@@ -268,7 +247,6 @@ async function runAcpLaunchHook(argv: readonly string[]): Promise<0 | 1> {
     return await editDraft(dir, path);
   }
   const isAsking = flags.includes(ASK_SESSION_FLAG);
-  const isScheduleDenied = flags.includes(DENY_SCHEDULE_FLAG);
   let answer: string;
   try {
     const input = parseJsonRecordLine(await Bun.stdin.text());
@@ -276,10 +254,9 @@ async function runAcpLaunchHook(argv: readonly string[]): Promise<0 | 1> {
       throw new Error("missing launch directory or input");
     }
     if (isAsking) {
-      answer = await sessionAnswerOf(input, { dir, isScheduleDenied });
+      answer = await sessionAnswerOf(input, dir);
     } else {
-      const verdict = launchHookVerdictOf(input, { isScheduleDenied });
-      answer = JSON.stringify(announcedReplyOf(verdict, dir));
+      answer = JSON.stringify(announcedReplyOf(launchHookVerdictOf(input), dir));
     }
   } catch (error: unknown) {
     process.stderr.write(`seatd-pipe: launch hook: ${messageOf(error)}\n`);
@@ -295,11 +272,4 @@ async function runAcpLaunchHook(argv: readonly string[]): Promise<0 | 1> {
 }
 
 export type { LaunchWitness };
-export {
-  logNoWitness,
-  makeLaunchWitness,
-  newWitnessName,
-  recordedLaunchOf,
-  runAcpLaunchHook,
-  runtimeRootsOf,
-};
+export { makeLaunchWitness, newWitnessName, recordedLaunchOf, runAcpLaunchHook, runtimeRootsOf };

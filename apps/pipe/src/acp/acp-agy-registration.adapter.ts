@@ -10,7 +10,7 @@ import type { AcpMcpServer, McpRegistration } from "./acp.types.ts";
 import { agyMcpConfigOf, folderOwnerJsonOf, isFolderOwnerDead } from "./acp-agy-registration.policy.ts";
 import type { FolderOrigin } from "./acp-carried-records.policy.ts";
 import { runtimeRootsOf } from "./acp-launch-witness.adapter.ts";
-import { readLauncherIdentity } from "./acp-process-witnesses.adapter.ts";
+import { readLauncherIdentity } from "./acp-parent-watch.adapter.ts";
 
 /*
  * The MCP folder of a `seatd-pipe --agy` process (`acp-agy-registration.policy.ts`): made once before `agy` starts,

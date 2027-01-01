@@ -28,13 +28,11 @@ const UNIT_TEST_FILE = "apps/pipe/src/acp/acp-cases.test.ts";
 const SCENE_FILE = "apps/pipe/src/acp/_acp-cases-scene.ts";
 const OWNER_FILES = [
   "apps/pipe/src/acp/_acp-owned-groups.ts",
-  "apps/pipe/src/acp/_acp-fake-agy-jobs.ts",
-  "apps/pipe/src/acp/_acp-product-world.adapter.ts",
   "apps/pipe/src/acp/_acp-product-build-folder.adapter.ts",
 ];
 /** The one function of each owner that starts the spawn the owner is for. */
-const OWNER_FUNCTIONS = ["startShell", "startJob", "startLauncher", "startRemover"];
-const PRODUCT_FILE = "apps/pipe/src/acp/acp-hook-run.adapter.ts";
+const OWNER_FUNCTIONS = ["startShell", "startRemover"];
+const PRODUCT_FILE = "apps/pipe/src/acp/acp-process.adapter.ts";
 const OTHER_FOLDER = "apps/pipe/src/pipe/pipe-cases.integration.test.ts";
 
 const SHELLS: readonly SourceLine[] = [

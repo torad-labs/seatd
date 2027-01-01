@@ -2,7 +2,6 @@ import { expandHomePath } from "@seatd/pipe-plan/model-switch";
 import { MODEL_PREFIX } from "./acp-args.policy.ts";
 import { lastNonBlank, STAND_IN_FLAG } from "./acp-claude-flags.policy.ts";
 import { LAUNCHER_FLAGS, type LauncherSaid, launcherSaidOf } from "./acp-launcher-identity.policy.ts";
-import type { PeerSocketMode } from "./acp-peer-record.policy.ts";
 
 /*
  * Declarative bridge flags for `seatd-pipe --agy` and `seatd-pipe --codex`, passed via
@@ -13,62 +12,33 @@ import type { PeerSocketMode } from "./acp-peer-record.policy.ts";
 const DEFAULT_AGY_BINARY = "agy";
 const DEFAULT_CODEX_BINARY = "codex";
 const DEFAULT_CODEX_PREFIX = "claude-oai--";
-/**
- * Where agy compacts on its own: in 15 compactions across 8 real transcripts the last call before agy's `CHECKPOINT`
- * held 488,933 to 511,468 tokens, and agy 1.5.15's checkpointer defaults to `max_token_limit: "512000"`.
- */
-const DEFAULT_AGY_COMPACT_AT = 512_000;
-const WHOLE_TOKENS = /^\d+$/u;
-const EXTRA_SETTINGS = "--extra-settings";
 /** Where `agy` is, for a launcher that found it itself. */
 const AGY_BIN = "--agy-bin";
-const PEER_SOCKET = "--peer-socket";
-/** Who the session speaks to: Desktop, unless an adapter runs it (`acp-record-wire.service.ts`). */
+/** How the bridge speaks to AGY. There is one way, on AGY's own terminal, which a launcher may still name. */
 const WIRE = "--agy-wire";
+const TERMINAL_WIRE = "interactive";
 /**
  * Flags whose value is a word: written bare they take none, so the value reader refuses them by name. A launcher's
  * flags are among them: one written bare was still given, and is read as said in no usable way, never as not said.
  */
-const WORD_FLAGS = new Set([PEER_SOCKET, WIRE, ...LAUNCHER_FLAGS]);
-
-const AGY_FLAGS = new Set([
-  PEER_SOCKET,
-  WIRE,
-  AGY_BIN,
-  "--agy-prefix",
+const WORD_FLAGS = new Set(["--peer-socket", WIRE, ...LAUNCHER_FLAGS]);
+/** What a launcher may still say of a session the bridge kept itself. AGY keeps its own, so nothing is done with it. */
+const UNUSED_FLAGS = [
+  "--peer-socket",
   "--agy-mcp-share",
   "--agy-compact-at",
   "--agy-own-mcp-config",
   "--agy-schedule-owner",
-  ...LAUNCHER_FLAGS,
-  EXTRA_SETTINGS,
-]);
+  "--extra-settings",
+];
+
+const AGY_FLAGS = new Set([WIRE, AGY_BIN, "--agy-prefix", ...LAUNCHER_FLAGS, ...UNUSED_FLAGS]);
 const CODEX_FLAGS = new Set(["--codex-bin", "--codex-prefix"]);
 
 /** What the launcher that started the translator said of itself (`acp-launcher-identity.policy.ts`) is part of it. */
 interface AcpBridgeConfig extends Partial<LauncherSaid> {
   readonly prefix: string;
   readonly binary: string;
-  /** The session arms schedules itself and refuses the agent's own (`acp-owned-schedule-mcp.service.ts`). */
-  readonly isScheduleOwner?: boolean | undefined;
-  /** The person's MCP share file: servers kept from the agent or routed through the bridge. */
-  readonly mcpSharePath?: string | undefined;
-  /** The context size at which the agent compacts on its own (`--agy-compact-at`); `0` says it never does. */
-  readonly compactAt: number | undefined;
-  /** The agent's own MCP config, which it loads itself (`--agy-own-mcp-config`); its servers are listed too. */
-  readonly ownMcpConfigPath: string | undefined;
-  /**
-   * What a launcher said of the daemon holding this seat (`--peer-socket`), and `undefined` when none said anything.
-   * `acp-peer-record.policy.ts` turns it into what the session record says of the socket this bridge serves.
-   */
-  readonly peerSocket: PeerSocketMode | undefined;
-  /** An adapter runs the session and reads the record it keeps, in place of Desktop and its frames. */
-  readonly hasExplicitWire?: boolean;
-  /** AGY's own screen was asked for by name (`--agy-wire=interactive`): the terminal the pipe holds. */
-  readonly isInteractive?: boolean;
-  readonly isRecorded?: boolean | undefined;
-  /** Claude Code settings files whose hooks run beside the standard sources' (`--extra-settings`, repeatable). */
-  readonly extraSettingsPaths: readonly string[];
   /**
    * A launcher started this translator in place of a program (`--stands-in-for`, which only a launcher passes), and
    * kills it a few seconds after SIGTERM at a model swap (`pipe-child-stop.service.ts`).
@@ -146,73 +116,22 @@ function extractBridgeFlags(
   return { values, restArgv, boundary: argv[index] };
 }
 
-function pathGivenTo(
-  flag: string,
-  values: ReadonlyMap<string, string[]>,
-  homeDir: string | undefined,
-): string | undefined {
-  const raw = lastNonBlank(values.get(flag));
-  if (raw === undefined) {
-    return undefined;
+/** Refuses a way of speaking to AGY that there is no more, and says what there is. */
+function checkWire(values: ReadonlyMap<string, readonly string[]>): void {
+  const other = values.get(WIRE)?.find((wire) => wire !== TERMINAL_WIRE);
+  if (other !== undefined) {
+    throw new Error(
+      `--agy-wire=${other} is no more: AGY runs on its own terminal, and the bridge speaks as Claude Code does. Leave --agy-wire out`,
+    );
   }
-  return pathUnderHome(raw, homeDir);
-}
-
-function peerSocketModeOf(values: ReadonlyMap<string, string[]>): PeerSocketMode | undefined {
-  let mode: PeerSocketMode | undefined;
-  for (const value of values.get(PEER_SOCKET) ?? []) {
-    if (value !== "on" && value !== "off") {
-      throw new Error("--peer-socket must be on or off");
-    }
-    mode = value;
-  }
-  return mode;
-}
-
-function isRecordedBy(values: ReadonlyMap<string, readonly string[]>): boolean {
-  const wires = values.get(WIRE) ?? [];
-  if (wires.some((wire) => wire !== "record" && wire !== "desktop" && wire !== "interactive")) {
-    throw new Error("--agy-wire must be desktop or record or interactive");
-  }
-  return wires.at(-1) === "record";
-}
-
-function compactAtOf(values: ReadonlyMap<string, string[]>): number | undefined {
-  const raw = lastNonBlank(values.get("--agy-compact-at"))?.trim();
-  let tokens = DEFAULT_AGY_COMPACT_AT;
-  if (raw !== undefined && WHOLE_TOKENS.test(raw)) {
-    tokens = Number(raw);
-  }
-  if (tokens === 0) {
-    return undefined;
-  }
-  return tokens;
-}
-
-/**
- * Whether the session runs schedules itself, since `agy`'s own are ones nothing outside it can cancel, unless
- * `--agy-schedule-owner=agy` leaves them to it.
- */
-function isScheduleOwnerBy(values: ReadonlyMap<string, readonly string[]>): boolean {
-  return lastNonBlank(values.get("--agy-schedule-owner")) !== "agy";
 }
 
 function parseAcpBridgeConfig(argv: readonly string[], homeDir?: string | undefined): AcpBridgeConfig {
   const { values, restArgv, boundary } = extractBridgeFlags(argv, AGY_FLAGS);
+  checkWire(values);
   return {
     prefix: lastNonBlank(values.get("--agy-prefix")) ?? MODEL_PREFIX,
     binary: pathUnderHome(lastNonBlank(values.get(AGY_BIN)) ?? DEFAULT_AGY_BINARY, homeDir),
-    ...(isScheduleOwnerBy(values) && { isScheduleOwner: true }),
-    mcpSharePath: pathGivenTo("--agy-mcp-share", values, homeDir),
-    compactAt: compactAtOf(values),
-    ownMcpConfigPath: pathGivenTo("--agy-own-mcp-config", values, homeDir),
-    peerSocket: peerSocketModeOf(values),
-    ...(values.get(WIRE)?.at(-1) === "desktop" && { hasExplicitWire: true }),
-    ...(values.get(WIRE)?.at(-1) === "interactive" && { isInteractive: true }),
-    ...(isRecordedBy(values) && { isRecorded: true }),
-    extraSettingsPaths: (values.get(EXTRA_SETTINGS) ?? [])
-      .filter((path) => path.trim().length > 0)
-      .map((path) => pathUnderHome(path, homeDir)),
     // Only the boundary the translator's own flags end at: past `--`, a `--stands-in-for` is an operand's text.
     isLaunched: isStandInFlag(boundary),
     ...launcherSaidOf(values),

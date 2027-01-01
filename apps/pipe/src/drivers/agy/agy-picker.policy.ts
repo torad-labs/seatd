@@ -20,9 +20,12 @@ function nearest(effort: string, efforts: readonly string[]): string | undefined
   return efforts.toSorted((one, other) => away(one) - away(other))[0];
 }
 
+/** The model Desktop names, AGY's own name for it, or the one its footer shows, at the effort nearest the one asked. */
 function pickFor(model: string, prefix: string, roster: AgyRoster, effort: string): Pick | undefined {
   const alias = model.replace(ALIAS_SUFFIX, "");
-  const rows = roster.models.filter((row) => row.id === alias || desktopModelOf(row.id, prefix) === alias);
+  const rows = roster.models.filter((row) =>
+    [row.id, row.label, desktopModelOf(row.id, prefix)].includes(alias),
+  );
   const [entry] = rows;
   if (!entry || rows.length !== 1) {
     return undefined;

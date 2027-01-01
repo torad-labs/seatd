@@ -9,8 +9,7 @@ import {
 } from "./product-check-verdict.ts";
 
 /*
- * What a release may conclude from a run of the Desktop Stop and Gemini delivery product check. A green `bun test` that ran fewer
- * scenarios, skipped one, or checked a launcher it built itself would ship a `seatd-pipe` nothing had checked, and
+ * What a release may conclude from a run of the product check. A green `bun test` that ran fewer scenarios, skipped one, or checked a launcher it built itself would ship a `seatd-pipe` nothing had checked, and
  * so would a check of one of the two forms the launcher ships in under both their names.
  */
 
@@ -85,12 +84,13 @@ test("missing and malformed forms are parse failures, unlike a named form with a
 });
 
 test("a launcher that is not there, and each file of the check that is missing, is said", () => {
-  const [first, second] = PRODUCT_FILES;
+  const [first] = PRODUCT_FILES;
+  const second = "apps/pipe/src/another.integration.test.ts";
   expect(
     productPreconditionFaults({
       ...THERE,
       isLauncherThere: false,
-      missingFiles: [first ?? "", second ?? ""],
+      missingFiles: [first ?? "", second],
     }),
   ).toEqual([
     `its launcher ${SLIM} is not there`,
@@ -108,7 +108,7 @@ test("a full scenario count is necessary but cannot hide a missing product file"
   const [absent] = PRODUCT_FILES;
   const cases: string[] = [];
   for (let index = 0; index < PRODUCT_SCENARIOS; index += 1) {
-    cases.push(testCase(PRODUCT_FILES[1] ?? "", `scenario ${index}`));
+    cases.push(testCase("apps/pipe/src/another.integration.test.ts", `scenario ${index}`));
   }
   const faults = productRunFaults(`<testsuites>${cases.join("")}</testsuites>`);
   expect(faults).toContain(`no scenario of ${absent} ran`);

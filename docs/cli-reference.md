@@ -51,7 +51,7 @@ This reference covers Seatd’s command-line programs. For a guided first run, s
 - [Pipe seats: seatd-pipe](#pipe-seats-seatd-pipe)
   - [set-model, set-effort and answer](#set-model-set-effort-and-answer)
   - [managed: a managed-session request on stdin](#managed)
-  - [Agent checks: seatd-pipe --check](#agent-checks-seatd-pipe---check)
+  - [Which build running sessions use: seatd-pipe --check --status](#which-build-running-sessions-use-seatd-pipe---check---status)
 - [Maintenance](#maintenance)
   - [doctor](#doctor) · [version](#version) · [upgrade](#upgrade) · [logOutput](#logoutput) · [legacy](#legacy)
   - [seatd-daemon and seatd-holder](#seatd-daemon-and-seatd-holder)
@@ -2075,7 +2075,7 @@ seatd-pipe --tty-size 112x35 --stream-v2 /run/user/1000/agent -- agy
   this field refuses those frames.
 
 A leading `--agy` or `--codex` selects a Desktop bridge mode instead; a leading `--sync-agy [--watch]` mirrors
-transcripts without launching a pipe seat, leaving out conversations held in an agent check's own folder. See the [Desktop Pipe Seats](https://github.com/torad-labs/seatd/wiki/Desktop-Pipe-Seats) wiki page.
+transcripts without launching a pipe seat. See the [Desktop Pipe Seats](https://github.com/torad-labs/seatd/wiki/Desktop-Pipe-Seats) wiki page.
 
 ### set-model, set-effort and answer
 
@@ -2188,305 +2188,18 @@ with that refusal. With `--json`, the reply is the `result` of the usual envelop
 | `2` | Standard input is a terminal, is not a JSON object, or is not a managed request (the protocol reader's own words, such as `invalid managed pipe request`); a wait given with another `op`; both waits at once. Nothing was sent. |
 | `4` | The daemon refused, with its code and reason (`BACKEND_DENIED` and `unknown managed launch` for a key the host does not have; `daemon does not advertise ...` for an operation the daemon lacks). Also `LAUNCH_ENDED`: under `--wait-ready` the launch ended without becoming ready. Its last receipt is still printed on standard output (as `result` under `--json`), and the message carries the receipt's `reason`. |
 
-### Agent checks: seatd-pipe --check
+### Which build running sessions use: seatd-pipe --check --status
 
 ```
-seatd-pipe --check [HARNESS|AGENT] [--only QUESTION[,QUESTION...]] [--json] [--keep DIR] [--root DIR]
-                   [--trigger install|agentChange]
 seatd-pipe --check --status [--json] [--root DIR]
-seatd-pipe --check --answer KEPT_RUN [--json] [--root DIR]
 ```
 
-Plays the person's questions about a Desktop bridge against the real agent, through this build's own translator,
-and says which pass. It starts the translator as Desktop starts it, with the agent on `PATH` and a recorder in its
-place that passes every byte through and keeps a timeline, then sends each scenario's messages as Desktop sends
-them. The questions, for `antigravity` (`agy`):
+Says whether the running `seatd-pipe` processes run the build that is installed now. On Linux it names the ones that
+run the installed file as it was before it was replaced on disk (`/proc/<pid>/exe` shows it deleted), and counts apart
+those that run an install at another path or whose file cannot be read, such as another user's. Elsewhere it says that
+this cannot be read. It only reads, and starts no agent. [`seatd doctor`](#doctor) shows the line as `pipe-builds`.
 
-| Question | Asks |
-|---|---|
-| `turn-ends-at-reply` | After a reply with a background command still running, is Desktop told the turn ended, and is the next message read promptly? |
-| `parallel-commands` | With several commands started in one step, one in the background, does the turn end at the reply? |
-| `mid-turn-foreground` | Is a message sent mid-turn given to the agent and read promptly, with no background command? |
-| `mid-turn-background` | The same while a background command runs. |
-| `mid-turn-waiting` | The same while the agent waits on its background command. |
-| `mid-turn-thinking` | Is a message sent while the agent thinks given to it at once, read at its next step, and shown to Desktop only when the agent reads it? |
-| `send-now` | Is Send now on a message already handed over answered at once, and is a message sent after it given to the agent in the turn then running, without waiting for that turn to end? |
-| `held-at-stop` | When the person presses Stop while the agent holds two messages it has not read, does each run once and show once, with one result for both? |
-| `exit-holding` | When the agent ends while it holds a message it has not read, and is started again, does the message run once and show once, with one result for it? |
-| `model-change-mid-turn` | When the person picks another model while the turn's command runs, is the change shown as waiting and made once that command ended, does the command run once, and is the message sent next held until then and answered by the new model? |
-| `model-change-background` | When the person picks another model while a background command runs, is the change shown as waiting and made once the command ends, is the next message held until then and answered by the new model, and is the command's end still brought up? |
-| `model-change-subagent` | The same while a subagent runs. |
-| `model-change-stop-task` | After the person picks another model and effort while a background command runs, does Desktop's stop end that command, are the changes made once it ended, and does the session answer the next message as the model and effort picked? |
-| `model-change-endless-now` | With a background command that never ends, another model picked and the next message held, does Switch now end the command, make the change and have the new model answer the message? |
-| `model-change-endless-keep` | The same, when the person sends the held message with the model in force: is the change dropped, the message answered by that model, and the command left running? |
-| `model-change-endless-wait` | The same, when the person waits: a minute on, is the message still held, the change still waiting, the command still running, and the card with the ways past the wait still open? |
-| `starts-session` | When the person asks for a session in another folder, does it start on the agent's first call, with no permission card and no second call? |
-
-Each question prints one line: `PASS`, `FAIL`, `UNANSWERED` (the agent did not do what the scenario needed, so the
-question asked nothing) or `NOT APPLICABLE` (the agent has nothing the question is about, which neither passes nor fails
-the run; `seatd doctor` names such questions), then each measure with its time and bound; a failed measure ends with what the message was
-waiting behind when its bound ran out. `--json` prints the same as one JSON line.
-
-`--only QUESTION[,QUESTION...]` plays the scenarios of the questions named and no other, in their usual order, which
-saves the agent's quota while one behaviour is worked on. A name that is no question's is refused with the list of
-them, and nothing is started. Such a run is partial. Its first line ends with the questions it asked (`asked only
-...`), its last says how many others were not asked and names them, and `--json` and the run's record carry them as
-`only` (`null` for a run of every question). A partial run is never the build's check, whatever it found: `--status`
-and `seatd doctor` read the latest run of every question and name a later partial one beside it, the `install` and
-`agentChange` triggers still find the build unchecked, and a triggered run with `--only` leaves no mark of a check
-started. A caller that finds a check running joins its result only when both asked for the same questions.
-
-`turn-ends-at-reply` and `parallel-commands` are also held to *the first message's own turn answered it*, judged from
-the translator's driver witness ([pipe-interaction-identity.md](pipe-interaction-identity.md)): the one turn the first
-message opened ended in success on the connection it entered on, its final reply said the word asked for, and Desktop
-was given one result for that message that is no error. The same words in another turn never pass it. A kept run with
-no witness, as every run kept before it, answers it as *identity unavailable*.
-
-Giving a message to the agent is seatd's part, measured from Desktop sending it. Reading it is the agent's: an agent
-reads a message that arrives mid-turn when the step it is in ends, before its next model step. So a mid-turn read is
-measured from the end of the step the agent was in when the message was given (`read after the agent's "sleep 45"
-ended`), against `afterStepMs`, and it must also come before the agent went on without it: before it took another model
-step, whether that chose a call or none, before the turn's reply, and before the turn's end. A read that comes only
-after one of these fails, saying which came first, whatever its time. The time from the send is printed beside it as
-information and never judged, so a command or thought of the agent's own fails no question by its length, once it
-ended.
-
-The agent's steps are read from its own transcript, never from its output: `agy` holds its output back while a
-background command runs. A background command can end while the agent is still choosing a status call. A model step
-that chooses no call is a step too, however long the agent thinks in it: the transcript dates its record when it
-started and writes it when it ended, so a read is measured from there (`read after the agent's "PLANNER_RESPONSE"
-ended`). The agent is idle then, with nothing left to wait for, so that read has the short bound `readAfterUpdateMs`.
-A message given while the agent was in no step is measured from when it was given, against `afterStepMs`. So is one
-given in a thought that had not ended when the check stopped watching: the transcript shows no such step, and an agent
-the translator left stuck looks the same, so a thought that outlasts the check fails the question.
-
-The agent writes its transcript in batches at a step's boundary, so its order, not the time, tells whether a model step
-came before the read. It cannot tell a read in the reply's step from one at the turn's end, as an idle agent reads a
-message handed to it at the turn's end a fraction of a second later. There what Desktop shows decides: a read that
-comes after the reply or the turn's end passes only when the later message's answer was shown before the turn's
-result, that is, within the turn.
-
-`mid-turn-thinking` sends its message 4 s into the thought the agent starts after its background command, and holds
-the order, never the thought's length: the message is given within `givenMs`; the agent's transcript shows it read
-as the step after the one it was in, with no step it started after the handover before it; the read comes within
-`readAfterUpdateMs` of the end of the step it waited behind; and Desktop is shown the
-message as taken in (its echo) no earlier than the read and within `echoMs` after it. The time from the
-send to the read is printed as information, with the step it waited behind. The check data's `step` names the
-transcript's records of the agent's own steps. What the agent is only told, such as that a background command ended, is
-none, and neither is the error `agy` records when its model step came back empty: `agy` writes all that waited for its
-step to end together, in the order it came.
-
-`send-now` steers a message in 3 s after the background command started, waits until the translator handed it to the
-agent, presses Send now on it, and 12 s later sends another message. Send now on a message the agent was given and has
-not read takes it back and stops the turn, and the message opens the next turn, so the later message is sent while that
-turn runs, not the first message's. It is held to *the steered message handed over* within `givenMs` of its send (Send
-now is pressed once it was, or after that long), *Send now answered* within `answerMs`, and the later message *given to
-the agent* within `givenMs`. Whether a turn was open as the later message was sent is read from the driver witness: its
-last turn record by then says `opened`. Where it says `ended`, or there is none, the run asks nothing of the later
-message and is unanswered.
-
-`held-at-stop` sends two messages 4 s into the same thought, each asking the agent to run `echo` with the message's own
-marker, and presses Stop 2 s later, before the agent reads them. It is judged by counts over the whole run, never by
-time: each message's command started exactly once, Desktop shown each message as taken in exactly once, and one result
-for the turn they make, naming the first of them, not an error, with the agent's answer shown to Desktop before it. A
-run in which the agent read either message before the Stop asks nothing and is unanswered.
-
-`exit-holding` sends one such message 4 s into the same thought and, 2 s later, before the agent reads it, ends the
-agent as a person's kill would: a stop signal to the recorder, which passes it on. The translator starts the agent
-again on the conversation and gives it the message again. It is judged as `held-at-stop` is, by counts: the message's
-command started exactly once, Desktop shown it as taken in exactly once, and one result naming it, not an error, with
-the agent's answer shown before it. A run in which the agent read the message before it ended asks nothing. Whether an
-agent started again also reads the copy the one before it kept is not judged.
-
-The seven `model-change` questions pick another model with Desktop's own request while the agent has work running, then
-send the next message. The model is the first Desktop was offered when the session opened that takes an effort and is
-not the one in force (the launch's, until a change is answered with success), so no model is named in the check. One that
-takes no effort, as agy's orchestrators, runs on another model, which the transcript names in its place. An agent whose
-list holds the model in force and no other that takes an effort is `NOT APPLICABLE`, and is sent nothing; any other list
-with nothing to pick, an empty one or one without the model in force, fails.
-
-An agent such as `agy` takes its model only as it starts, and one conversation has one of it. So a change asked for
-while work runs waits for that work, and the message sent after it is held until the change is made. Every one of these
-questions is held to that:
-
-- *The change shown as waiting*: Desktop is sent the card of the change, naming the model picked, within `answerMs` of
-  the request. The check answers the card as a person who waits: `Wait` where the card offers it, and the card that
-  stays after, with the two ways past the wait, is left open.
-- *Model change answered* (and *effort change answered*): each request is answered with success no sooner than the
-  work ended, and within `answerMs` of it. Where the agent still ran a turn from that end, as the one in which it
-  speaks of it, the time counts from that turn's end, since the agent is not at rest before. An answer that came before
-  the work ended fails, saying by how much. A refusal fails the question however soon it came, and its words are in the
-  line, though the work had ended by then; the same holds for Send now and for the stop of a task.
-- The next message is *held until the change was answered* (the driver witness shows the agent given it no earlier),
-  *given to the agent once the change was answered* within `givenMs`, counted from that answer or from the send where
-  the person sent it after, and *read after it was given* within `readMs`.
-- *The reply after the change* is run by the model picked: that is read from the agent's transcript (the check data's
-  `stepModelField` names the field of a model step's record), since Desktop being told of the new model does not show
-  which one answered; Desktop must be shown the reply under the model picked too.
-- The agent must read each message once, Desktop must be shown each as taken in once and be given one result for each
-  message, in a turn of its own (`model-change-mid-turn` allows one more shape, below), and no turn of the scenario may
-  end in an error.
-
-Desktop's lines are dated as the check read them and the driver witness as the translator kept it, so two such times
-count as one moment within `times.sameMomentMs`. A change that finds the work over is answered at once, within `answerMs`
-of the request, and asks nothing.
-
-In `model-change-mid-turn` the work is the turn's own command, which ends as the transcript's record of it ends, or at
-the first message's result where the transcript shows no end. An answer before that end fails. The agent then still
-writes its reply to the first message and is at rest once Desktop was shown it, so the answer must come within
-`answerMs` of the later of the two; one that came before the reply was shown counts as 0 ms. The turn's command starts
-once and Desktop is told once that it finished. The message sent into that turn either has a result of its own, one for
-each message, or joined the first message's turn: no result names it and its reply was shown before the result that
-names the first, which is then the *one result for the turn*. A later message with neither fails. In the background
-questions the work must start once, and its command must not be run again after
-the change, by the agent or a subagent of its; a subagent whose work it is runs it once. Desktop must be told once that
-the work ended as it should, no sooner than its command takes (`backgroundMs`), and the agent must speak of that end
-within `broughtUpMs`; words that hold what the next message asked for are its answer, and no word on the end.
-`model-change-stop-task` changes the effort with the model, and looks at the run's processes: one runs the command as its
-stop is sent, none within `stoppedMs` after, Desktop is told once that it stopped, both changes are made at that end, and
-none runs it once the next message was answered, as that message is what starts the agent again. Work that had not
-started at the change, or had ended by then, or a command whose time was up before its stop, asks nothing.
-
-The three `model-change-endless` questions leave the check data's `endlessCommand` in the background, which never ends,
-so the change is made only by what the person chooses. The check leaves the change's own card open and sends the next
-message. The translator must then write a card for that held message within `answerMs` of it (*the card written for the
-held message*), which offers `Wait`, `Switch now` and `Send with` the model in force, and the check answers that one:
-
-- `model-change-endless-now` picks `Switch now`: none of the run's processes runs the command within `stoppedMs`
-  of the choice, Desktop is told once that it stopped, the change is answered with success at that end, the held message
-  is given, read and answered by the model picked, and the command is not started again.
-- `model-change-endless-keep` picks `Send with` the model in force: the change is answered as cancelled within
-  `answerMs` of the choice (*the change dropped*; an answer of success fails, and so does any other refusal), the held
-  message is given and read as above and answered by the model in force, at its effort and shown under it, the command
-  still runs at a look taken after that message's result, and Desktop was told no end of it.
-- `model-change-endless-wait` picks `Wait`: a card with `Switch now` and `Send with`, and no `Wait`, is sent within
-  `answerMs` of the choice (*the card that stays after Wait*). Then nothing may move for `times.heldMs`: at the look that
-  ends the hold that card is neither answered nor withdrawn, the agent was not given the held message, which has no
-  reply and no result, the change is not answered, and the command runs. A hold watched for less than `heldMs` leaves
-  the question unanswered.
-
-Each of the three leaves nothing running. Once it is done watching, the check drops a change whose card is still open,
-by that card's last choice, and stops a command Desktop was told no end of with Desktop's own stop of its task. Nothing
-from that stop on is judged.
-
-`starts-session` asks the agent for a session in `/tmp` through `start_session`, a tool Desktop itself serves. The check
-serves it in Desktop's place and starts nothing. It keeps Desktop's rule: a call is taken only when Desktop's
-`PreToolUse` hook ran for it, under the same tool-use id, and is refused in Desktop's words otherwise. The question
-passes when the first call was taken, it was the only one, Desktop was asked no permission card for it, and it came
-under the id the hook was given. A refusal's words are in the line, and a second call that works does not mend it. A
-call the agent made that never reached Desktop fails; an agent that never called the tool leaves the question
-unanswered. The server and the hook are there from the session's start, in every scenario; only this one uses them.
-
-After each scenario the agent must come to rest. A turn that does not end even after the check presses Stop, or an agent
-that keeps working, fails the scenario it is in, the last one too; a turn that ended only because of that Stop leaves it
-unanswered.
-
-An agent whose account runs out of quota refuses its turns, whatever seatd does. When an error result of a scenario holds
-the check data's `outOfQuota`, its question is `UNANSWERED` with the agent's own words, which say when the quota is back,
-and no further scenario is played. Run the check again then. A first message whose turn ended without what the scenario
-waits for is not waited on: the line says so, with the error that ended it.
-
-A complete run with agy 1.6.4 took about fifteen minutes in one conversation, with 28 user messages, before the three
-`model-change-endless` questions; they add six messages and about three minutes, one of them the `Wait` question's
-hold. Counts and durations vary with the agent. The agent
-runs only `sleep` and `echo` commands. It runs in a private folder of its own, with its own Claude config folder. When it ends, its lock is given back and every
-process it started is ended, and that folder is removed unless `--keep DIR` keeps it or a process of the run outlived its
-end. The first stop signal is acknowledged on stderr, and the run ends as usual. A second stop signal ends the run at once: it kills every process of the run it has seen (each as it was seen, by
-pid and command line), gives them up to a second to go, removes the folder and exits 130, without asking the agent's
-delete. Each read of the process table it makes is given three seconds; if `ps` cannot be read in that time, it ends
-the translator through its own handle, kills those of the run the last reading (taken every two seconds while the run
-goes on) showed running, on Linux only each that still has the start time that reading saw, leaves the folder with a
-note naming them as not confirmed ended, or saying that no reading had finished, and still exits 130. A folder left any of these ways is named on
-stderr with what may still run, since that may still use it, and holds a note of who its run was. The next check's start removes such a folder once it can prove that run
-is gone: its own process and every process of it the run knew have ended (by pid and command line) and, on Linux, no
-process carries its mark. A run killed outright writes no note, and its folder stays for you to remove. A kept folder holds the timeline, the recorder's wire record, the translator's stderr and the scenario runs (`runs.json`). Every line is scrubbed of credentials as it is written (a
-header, field or environment entry named as one, a `Bearer` or `Basic` value, a token in a URL); the bytes between the
-translator and the agent pass unchanged.
-
-**Each run leaves one conversation in agy's own history** until agy deletes it. The check never writes agy's files or
-its index of conversations; only agy knows which of them a conversation is. A run that is not kept asks agy itself,
-with the command the check data's `forget` names (for agy, `agy conversations clean --yes <id>`, with the id agy gave
-the run's conversation as it started), and agy removes the conversation's file, its annotations and its index rows together; agy
-itself keeps the conversation's `brain/<id>` folder and its cached metadata. The delete is asked once per run, however
-many stop signals arrive, and has an end the check controls: it is ended after `times.forgetMs`, and a process it
-leaves holding its output never holds the run. The delete is started with the translator's environment: seatd's
-variables (a seat's identity and token among them) and the calling session's are not passed to it, so a check run
-from inside a seat hands the agent none of that seat's. A first stop signal lets the run end in order and write its
-record; a second ends it at once, ending the delete, and the record says the conversation may still be there. Either
-way the run gives its lock back and exits 130; the run takes its stop signals before its lock, so a signal at any
-moment the lock is held ends it this way. A kept run asks nothing, so its conversation stays, and so does a run a
-process of which outlived its end, since agy may still be writing that conversation. A run whose end fails part way
-still writes its record, saying the conversation was not deleted and why. A run that ends before agy named the
-conversation it may have opened records one with no id, not deleted; it can be found in agy's list by its first
-prompt. The run's record (`conversation` in `<root>/agent-checks/<harness>.jsonl`) and its report name
-that conversation and say whether agy deleted it, and why not; when the delete fails, agy's words go to the run's
-stderr. Every
-prompt's first line begins `Seatd check`, so the conversation is recognizable in agy's list. To remove one yourself:
-
-```
-agy conversations clean <id>
-```
-
-**A kept run is private.** Only credentials are scrubbed. It holds your home path and folders, the agent's whole
-conversation, and the context the agent loaded (such as its list of skills), and the translator's stderr is kept as
-text. Keep it on the machine that made it to read or answer again; do not publish it, attach it to an issue, or use
-it as a test fixture.
-
-The folder the agent works in holds a `.seatd-agent-check` mark, and `seatd-pipe --sync-agy` copies no conversation
-from a marked folder, so a check's conversation never joins the person's project list. Every process the run started
-is ended when it ends: those under the translator by pid and command line, read every two seconds, and on Linux
-also those the system gave to another parent, by the run's own environment mark, `SEATD_AGENT_CHECK_RUN`. So on
-Linux only a process that both clears its environment and leaves the translator's tree within two seconds of
-starting can outlive a run. macOS shows no other process's environment, so there any process that leaves the tree
-within two seconds of starting (a background command whose shell exits at once) can. A process of the agent's own
-program that the run's recorder did not start is never ended: an agent may start a server of its own that other
-sessions then share, which carries the mark. The outcome is appended
-to `<root>/agent-checks/<harness>.jsonl` with the agent's version and file and this build's version, commit and
-file. One run of a check holds its lock at a time. A lock is put in place already holding its holder's pid, and one
-whose holder has died is taken over by exactly one run; a run that died while taking one over is taken over the same
-way, so no run is refused for good by one that is gone. A lock is written under a draft named for its writer's
-pid first; a draft whose writer died before putting it in place is removed by the next run.
-
-`--answer KEPT_RUN` starts no agent: it answers a kept run's questions again from its timeline with the check data in
-force now, so a changed bound or rule can be judged against what was once measured. Its exit is a run's.
-
-The scenarios, prompts, what counts as read (a transcript record rule) and every bound are data: the built-in check
-in the pipe, overridden by `pipeHarnessMap.harnesses.<id>.check` in `<root>/harness-profiles.json`
-([harness-profiles.md](harness-profiles.md)).
-
-`--status` runs nothing: it reads the records and says, for each check, whether the agent as installed passed on
-this build and when, failed (naming the questions), changed since its check, or was never checked on this build. Only
-a run of every question counts; where the latest run on this build asked some questions by name (`--only`), the line
-adds when, which, and how it ended, and that it is no check of the build. An
-agent that is not installed is an ordinary line, not a warning: most people never run one. Check data that does not
-read (a malformed override, or a profiles file the daemon would refuse) is a `check-data` warning saying what is wrong,
-since a check it names is not run, by a person or a trigger. On Linux it also says which running `seatd-pipe`
-processes run the installed file as it was before it was replaced on disk (`/proc/<pid>/exe` shows it deleted), and
-counts apart those that run an install at another path or whose file cannot be read, such as another user's.
-[`seatd doctor`](#doctor) shows these lines.
-
-Live checks use real agent turns. Both automatic triggers are off by default. A manual
-`seatd-pipe --check` works with either setting. To opt in, enable the relevant switch in the
-[agent check profile](harness-profiles.md).
-
-- `--trigger install` requires `onInstall: true`. An installer can request it for a build that has
-  yet to be checked with the installed agent. Neither `seatd upgrade` nor the shipped installer starts it.
-- `--trigger agentChange` requires `onAgentChange: true`. A translator starting for a session launches it,
-  detached, when the agent's file changed since its latest check and no run was started for that file yet. A root
-  with no record is left to the person or their installer, so a session never starts the first check. Its output is
-  appended to
-  `<root>/agent-checks/<harness>-agentChange.log` (and `-agentChange-errors.log`), so a second start never cuts
-  the first's. Each file is created readable and writable by its owner alone (0600) whatever the umask, so the next
-  start can open it. Such a run is unseen, so when its errors log changed after the check's latest run began, the check's
-  `doctor` line names that file (such as a conversation agy could not delete); a later run of the check clears it.
-
-| Exit | Meaning |
-|---|---|
-| 0 | Every question passed, or the start was not due |
-| 1 | A question failed or went unanswered |
-| 2 | Bad invocation or no root |
-| 3 | The agent could not be run, another run holds the lock, or a process outlived the run |
-| 130 | A stop signal ended the run; its record was written and its lock given back, and no further check is run |
+Without `--status`, `--check` is refused with the usage (exit 2).
 
 ## Programs
 
@@ -2546,7 +2259,7 @@ See [Dispatch](../wiki/Dispatch.md) for fixture input and [the Program SDK](prog
 seatd doctor
 ```
 
-Runs eight checks in order, then, for an installed `seatd`, the agent lines below, and lists all failures:
+Runs eight checks in order, then, for an installed `seatd`, the `seatd-pipe` line below, and lists all failures:
 
 | Check | What it verifies |
 |---|---|
@@ -2559,7 +2272,7 @@ Runs eight checks in order, then, for an installed `seatd`, the agent lines belo
 | `systemd` | On Linux, this shell reaches the user's systemd, through which every seat's scope starts. An unreachable bus or a missing `systemd-run` warns; a Mac needs none. |
 | `build` | The daemon is this seatd's build, as its `builds` verb names it. An install replaces files, not running programs, so a daemon a restart missed, or one older than build identities, warns with the command that restarts it (no seat ends while the holder runs). The holder's build is said on the same line and never warned of: it keeps its build across daemon upgrades by design, and the daemon refuses a holder of another holder protocol at its welcome, so the holder it names always serves it. Builds run from source are not compared, and a daemon that lists `builds` but could not be asked is skipped with the reason, never taken for an older one. Commits are compared whole and shown by their first seven characters. |
 | `rosetta` | Only on a Mac with Apple silicon where Rosetta 2 translates some of seatd: whether this `seatd` is an Intel build, and which of your running seatd programs are, by pid. It names the step that changes each, and only warns. |
-| `agent-check`, `pipe-builds` | Only for an installed `seatd` with `seatd-pipe` beside it: what that pipe's [agent checks](#agent-checks-seatd-pipe---check) found for the agent and build installed now, and whether running pipe sessions run a build replaced on disk. These lines only warn. |
+| `pipe-builds` | Only for an installed `seatd` with `seatd-pipe` beside it: whether [running pipe sessions](#which-build-running-sessions-use-seatd-pipe---check---status) run a build replaced on disk. It only warns. |
 
 A check that depends on a failed one is `skipped`; a warning does not fail `doctor`. Each failing or warning check
 carries a `remediation` that names what to run on this host, and the result lists the `startOrder`. A start command
@@ -2573,7 +2286,7 @@ seatd answers on this root's socket, naming the root and the socket, and the ste
 or retire that program, then install or start the seatd service. When a seatd daemon answers with another protocol
 version, `hello` keeps `PROTOCOL: unsupported protocol version: N` and says to install the CLI and the daemon from the
 same release. `doctor` does not reload profiles or start a test program; it asks `seatd-pipe --check --status`, which
-reads records and runs no agent.
+only reads.
 
 ```json
 {"ok":false,"command":"doctor","error":"DOCTOR_FAILED","reason":"3 of 8 checks failed: socket, token, holder","result":{"checks":[{"name":"socket","status":"fail","detail":"no socket at .../seatd.sock; is the daemon running?","remediation":"start the daemon, holder first: ..."},{"name":"token","status":"fail","detail":"no host token at .../host.token","remediation":"start the daemon, which writes host.token; ..."},{"name":"hello","status":"skipped","detail":"needs the socket","remediation":null},{"name":"capabilities","status":"skipped","detail":"needs the hello","remediation":null},{"name":"profiles","status":"ok","detail":"built-in profiles (no harness-profiles.json) (read here: no daemon answered to judge them)","remediation":null},{"name":"holder","status":"fail","detail":"no holder at .../holder.sock; seatd-holder starts first, then seatd-daemon","remediation":"start the terminal holder before the daemon: ..."},{"name":"systemd","status":"ok","detail":"not needed: seats here run in session containment","remediation":null},{"name":"build","status":"skipped","detail":"needs the hello","remediation":null}],"startOrder":["seatd-holder","seatd-daemon"]}}

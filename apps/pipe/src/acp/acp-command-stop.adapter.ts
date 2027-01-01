@@ -4,24 +4,14 @@ import { messageOf } from "@seatd/protocol/thrown-error";
 import { readLaunchArrivalsSync } from "../adapters/host-files/launch-witness-files.adapter.ts";
 import { hostStartForm, signalsOver } from "../composition/platform.ts";
 import { originScopeOf } from "./acp-carried-launches.policy.ts";
-import { afterSignal } from "./acp-command-signal.policy.ts";
-import { type RecordScope, type WitnessedGroup, witnessedGroupOf } from "./acp-command-stop.policy.ts";
-import {
-  forgetIntent,
-  markOf,
-  noteIntent,
-  noteSent,
-  type StopMark,
-} from "./acp-command-stop-markers.adapter.ts";
+import { type WitnessedGroup, witnessedGroupOf } from "./acp-command-stop.policy.ts";
 import {
   FIRST_LOOK_MS,
   joinedAnswer,
-  type LaunchGroup,
   LONGEST_LOOK_MS,
   processReadsOf,
   type StopPlace,
   type Stops,
-  uncertainAnswer,
   unsignalledAnswer,
   watch,
 } from "./acp-command-watch.adapter.ts";
@@ -37,18 +27,12 @@ import type { CommandStopResult, CommandStopTarget, ConnectionLaunches } from ".
  * process the number went to since can be the one touched. One read of the pid says its start and its group, and the
  * signal follows that read in the same turn, with nothing awaited between them. A pid and a start name a process only
  * in the pid space and on the boot they were recorded in: where either is not known, of the folder or of this host,
- * no launch is verified, on a live connection as in a folder taken over, and nothing is signalled or watched.
+ * no launch is verified, and nothing is signalled or watched.
  *
  * A signal is a request. The stop is answered as `stopped` only once every process of the group has been seen to have
  * ended; a group that outlives the wait is answered as `pending`, and is watched until it ends or its connection
- * closes. A press of Stop alone sends a launch SIGTERM at most once, whichever connection or translator is asked: what
- * was done is written in the launch's folder before the signal and completed after it
- * (`acp-command-stop-markers.adapter.ts`), and a launch with any such mark is only watched. A mark completed says the
- * signal was sent, and a later stop joins it. A mark left unfinished, or one that cannot be read, says only that it may
- * have been: that stop is `uncertain`, is never said to have signalled, and the command's later end is not called its
- * doing. So is a stop of a launch whose mark is missing: that is lost history, never proof that nothing was sent. The
- * person is then asked (`acp-command-stop-ask.service.ts`), and what they choose is sent (`CommandStopTarget.again`) to
- * the group, verified anew. A stop whose mark cannot be written is made all the same: only its record is lost.
+ * closes. While that watch goes on, another stop of the same launch waits on it and sends nothing more. Nothing is
+ * written of a stop.
  *
  * The same watch can be begun with no signal at all (`watchCommand`), for a command whose turn was interrupted from
  * under it: it says when the launch's group is seen gone, and a stop of that launch afterwards still signals it once.
@@ -110,7 +94,7 @@ async function refusedAnswer(
   return await unsignalledAnswer(stops, { pgid: group.pgid, taskId, why: LEADERLESS[group.why] });
 }
 
-/** What a press of Stop sends a launch's group, unless the person chose another signal for one signalled before. */
+/** What a press of Stop sends a launch's group. */
 const STOP_SIGNAL = "SIGTERM";
 
 /**
@@ -119,17 +103,12 @@ const STOP_SIGNAL = "SIGTERM";
  * (`ProcessSignals.signalGroup`). Answers what was read when nothing was signalled.
  */
 function signalWitnessed(
+  stops: Stops,
   launch: RecordedLaunch,
-  how: {
-    readonly facts: ProcessFacts;
-    readonly ownForm: ArrivalForm | undefined;
-    readonly scope: RecordScope;
-    readonly signal: string;
-  },
+  facts: ProcessFacts,
 ): Delivery | Exclude<WitnessedGroup, { readonly kind: "live" }> {
-  const { ownForm, scope } = how;
-  const fact = how.facts.fact(launch.pid);
-  const group = witnessedGroupOf(launch, { fact, ownForm, scope });
+  const fact = facts.fact(launch.pid);
+  const group = witnessedGroupOf(launch, { fact, ownForm: stops.ownForm, scope: stops.scope });
   if (group.kind !== "live") {
     return group;
   }
@@ -137,94 +116,41 @@ function signalWitnessed(
     return "unknown";
   }
   const leader = { kind: "life", start: fact.value.start } as const;
-  return signalsOver(how.facts).signalGroup({ pgid: group.pgid, leader }, how.signal);
+  return signalsOver(facts).signalGroup({ pgid: group.pgid, leader }, STOP_SIGNAL);
 }
 
-/** Signals a launch verified live, with what is done written before and after it. `before` is what it had been sent. */
-async function signalMarked(
-  stops: Stops,
-  group: LaunchGroup,
-  how: { readonly before: StopMark; signal(): ReturnType<typeof signalWitnessed> },
-): Promise<CommandStopResult> {
-  const { place } = stops;
-  const { token, taskId } = group;
-  if (!noteIntent(place, token)) {
-    place.log?.(`seatd-pipe: stop_task ${taskId}: a later stop will not know that this one was made`);
-  }
-  const done = how.signal();
-  const wasSent = typeof done === "string" && afterSignal(done).mark === "sent";
-  if (wasSent || how.before === "sent") {
-    noteSent(place, token);
-  } else if (how.before === "none") {
-    forgetIntent(place, token);
-  }
-  if (typeof done !== "string") {
-    return await refusedAnswer(stops, { taskId, group: done });
-  }
-  const next = afterSignal(done).answer;
-  if (next === "joined") {
-    // A watch begun for an interrupt is this stop's too: the launch is watched once.
-    return await joinedAnswer(stops, group, { isEarlier: false });
-  }
-  if (next === "none") {
-    return { outcome: "none" };
-  }
-  return await unsignalledAnswer(stops, { ...group, why: "the system refused the signal" });
-}
-
-/** What sends the launch the signal the target asks for, once it was verified; or why nothing may be sent. */
-async function signalOf(
-  stops: Stops,
-  launch: RecordedLaunch,
-  target: CommandStopTarget,
-): Promise<CommandStopResult | (() => ReturnType<typeof signalWitnessed>)> {
-  const { taskId, again: signal = STOP_SIGNAL } = target;
-  const facts = processReadsOf(stops.place, taskId);
-  if (facts === undefined) {
-    return { outcome: "unverified" };
-  }
-  const how = { facts, ownForm: stops.ownForm, scope: stops.scope, signal };
-  const group = witnessedGroupOf(launch, { ...how, fact: facts.fact(launch.pid) });
-  if (group.kind !== "live") {
-    return await refusedAnswer(stops, { taskId, group });
-  }
-  return (): ReturnType<typeof signalWitnessed> => signalWitnessed(launch, how);
-}
-
-/** What stopping a command did: its witnessed group signalled once and watched, or why nothing was signalled. */
+/** What stopping a command did: its witnessed group signalled and watched, or why nothing was signalled. */
 async function stopCommandUnder(stops: Stops, target: CommandStopTarget): Promise<CommandStopResult> {
   const { place } = stops;
+  const { taskId } = target;
   if (stops.isClosed) {
-    // Its connection ended, or its folder was let go: whoever holds the folder now makes its stops, and nobody here.
-    place.log?.(`seatd-pipe: stop_task ${target.taskId}: nothing was signalled; its connection is closed`);
+    place.log?.(`seatd-pipe: stop_task ${taskId}: nothing was signalled; its connection is closed`);
     return { outcome: "unverified" };
   }
   const launch = recordedLaunchOf(place, target);
   if ("outcome" in launch) {
     return launch;
   }
-  const marked = { ...target, token: launch.token, pgid: launch.pid };
-  if (target.again === undefined && stops.watched.get(launch.token)?.isSignalled === true) {
-    return await joinedAnswer(stops, marked, { isEarlier: true });
+  const group = { taskId, token: launch.token, pgid: launch.pid };
+  if (stops.watched.get(launch.token)?.isSignalled === true) {
+    return await joinedAnswer(stops, group);
   }
-  const signal = await signalOf(stops, launch, target);
-  if (typeof signal !== "function") {
-    return signal;
+  const facts = processReadsOf(place, taskId);
+  if (facts === undefined) {
+    return { outcome: "unverified" };
   }
-  const before = markOf(place, launch.token);
-  if (target.again !== undefined || before === "none") {
-    return await signalMarked(stops, marked, { before, signal });
+  const done = signalWitnessed(stops, launch, facts);
+  if (typeof done !== "string") {
+    return await refusedAnswer(stops, { taskId, group: done });
   }
-  if (before === "sent") {
-    // Signalled before, on this connection or another: this stop joins that one, and the person says what follows.
-    return await joinedAnswer(stops, marked, { isEarlier: true });
+  if (done === "sent") {
+    return await joinedAnswer(stops, group);
   }
-  // A stop was begun and nothing says it was sent, or nothing says whether one was begun at all. One that may have
-  // been sent is not claimed, and the person says whether it is sent again.
-  place.log?.(
-    `seatd-pipe: stop_task ${target.taskId}: nothing was signalled; an earlier stop of it may have been sent`,
-  );
-  return await uncertainAnswer(stops, marked);
+  if (done === "gone") {
+    return { outcome: "none" };
+  }
+  // macOS refuses a signal to a group whose processes have all exited, so what is left of it is read again.
+  return await unsignalledAnswer(stops, { ...group, why: "the system refused the signal" });
 }
 
 /**

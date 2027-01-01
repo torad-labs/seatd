@@ -1,5 +1,4 @@
-import { TOKEN } from "./launch-carry-files.adapter.ts";
-import { readIfPresent, readLaunchBindingSync } from "./launch-witness-files.adapter.ts";
+import { readIfPresent, readLaunchBindingSync, TOKEN } from "./launch-witness-files.adapter.ts";
 import { listPrivateFolderSync } from "./private-record.adapter.ts";
 
 /*

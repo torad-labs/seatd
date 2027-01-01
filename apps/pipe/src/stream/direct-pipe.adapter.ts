@@ -22,6 +22,7 @@ import { SYSTEM_TIMER } from "../pipe/pipe-timer.service.ts";
 import { desktopOperations } from "../translators/desktop-operations.service.ts";
 import { chatHistory } from "./direct-history.adapter.ts";
 import { directLines } from "./direct-lines.service.ts";
+import { openedLines } from "./direct-opening.policy.ts";
 import type { Command, Observation } from "./operation.types.ts";
 import { bindOperations } from "./operation-binding.service.ts";
 import { streamChildren } from "./pipe-stream.service.ts";
@@ -66,7 +67,7 @@ async function runDirect(options: Launch): Promise<void> {
   const root = (await realPathOf(named)) ?? named;
   const made = makeLaunchWitness(
     { root, name: newWitnessName() },
-    { env: Bun.env, isScheduleDenied: true, generation: crypto.randomUUID(), isEditorHeld: true },
+    { env: Bun.env, generation: crypto.randomUUID(), isEditorHeld: true },
   );
   if ("failure" in made) {
     throw new Error("Unable to create a private hook directory");
@@ -99,9 +100,10 @@ async function runDirect(options: Launch): Promise<void> {
   );
   options.log(`seatd-pipe: private exchange journal ${binding.path}`);
   const read = async (): Promise<void> => {
-    for await (const line of directLines(process.stdin, (reason): void =>
+    const lines = directLines(process.stdin, (reason): void =>
       options.log(`Discarded incomplete Desktop record: ${reason}`),
-    )) {
+    );
+    for await (const line of openedLines(lines)) {
       // UserPromptSubmit replies arrive on this same stream. Waiting here
       // for the previous input's review would prevent reading its answer.
       // Only competing writes wait in the binding. Controls stay receptive.

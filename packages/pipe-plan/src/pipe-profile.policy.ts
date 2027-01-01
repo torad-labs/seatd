@@ -28,8 +28,8 @@ const PIPE_HARNESS_MAP_KEYS: readonly string[] = [
   "inactiveHarnesses",
 ];
 /**
- * `check` is the harness's agent check (`seatd-pipe --check`, apps/pipe/src/check): `seatd-pipe` reads it from the
- * profiles file itself, so the daemon knows the key and takes nothing from it.
+ * `terminal` is what `seatd-pipe` knows of AGY's screen and keys. It reads it from the profiles file itself, so the
+ * daemon knows the key and takes nothing from it. `check` is an older file's, and nothing reads it.
  */
 const PIPE_HARNESS_KEYS: readonly string[] = [
   "prefixes",
@@ -37,7 +37,6 @@ const PIPE_HARNESS_KEYS: readonly string[] = [
   "translatorArgs",
   "standInFlag",
   "check",
-  // Read directly by the native pipe alongside check data.
   "terminal",
 ];
 /*

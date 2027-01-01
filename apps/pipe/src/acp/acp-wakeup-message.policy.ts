@@ -19,8 +19,8 @@ import forms from "./acp-wakeup-message-forms.json" with { type: "json" };
  *
  * One kind of task ends without a banner: a one-shot timer of `agy`'s own scheduler, which sends its prompt once,
  * when it fires, and is over. The message has no wording to know it by, so it is known by who sent it: the task
- * `agy` described as a timer when it began (`isOneShotTimer`). `acp-wakeup-reports.service.ts` keeps which tasks
- * those are and ends one on its own message.
+ * `agy` described as a timer when it began (`isOneShotTimer`), and ends on its own
+ * message.
  */
 
 const SUMMARY_LIMIT = 140;
@@ -31,7 +31,7 @@ const EXIT_CODE = new RegExp(forms.taskExitCode, "u");
 const FAILED_HEADER = new RegExp(forms.failureMarks.header, "iu");
 const FAILED_CONTENT = new RegExp(forms.failureMarks.content, "iu");
 const IDLE_SUBAGENT = new RegExp(forms.idleSubagent.content, "u");
-const ONE_SHOT_TIMER = new RegExp(forms.oneShotTimer, "u");
+
 // agy can truncate the nested status before its closing brace. The CLI writes the match first.
 const WAIT_RESULT =
   /Command output:\s*[^\n{]*\{"ok":true,"command":"wait","result":\{"seat":"(?<seat>[\w.:-]+)","matched":"(?<state>idle|working|waiting|dead)"/u;
@@ -44,17 +44,6 @@ const TASK_EXITS: readonly (readonly [TaskEnd, RegExp])[] = [
   ["failed", new RegExp(forms.taskExits.failed, "u")],
   ["completed", new RegExp(forms.taskExits.completed, "u")],
 ];
-
-/** What a `[Message]` reports, and the one name it reports it of. */
-type WakeupReport =
-  /** A task's own banner of its end. */
-  | { readonly kind: "exit"; readonly name: string; readonly outcome: TaskEnd }
-  /** A task's note that is not its end. */
-  | { readonly kind: "progress"; readonly name: string }
-  /** A conversation's report to its parent: the end of that subagent's run. */
-  | { readonly kind: "report"; readonly name: string; readonly outcome: TaskEnd }
-  /** Nothing in it says which task it is about, or what became of one. */
-  | { readonly kind: "unrecognized" };
 
 /** `text` on one line, cut to `limit` characters. */
 function clipText(text: string, limit: number): string {
@@ -155,29 +144,5 @@ function parseSystemMessage(record: JsonRecord): WakeupTranscriptStep | undefine
   };
 }
 
-/** Whether `agy` describes a task, as it begins, as a one-shot timer: a recurring schedule is described otherwise. */
-function isOneShotTimer(description: string | undefined): boolean {
-  return description !== undefined && ONE_SHOT_TIMER.test(description);
-}
-
-/**
- * What a step reports, of which name. A task is named by its banner alone, which ends it; whatever else a task sends
- * leaves it running.
- */
-function wakeupReportOf(step: WakeupMessageStep): WakeupReport {
-  const { taskId, status } = step;
-  const name = taskId ?? step.sender;
-  if (name === undefined) {
-    return { kind: "unrecognized" };
-  }
-  if (status === "running") {
-    return { kind: "progress", name };
-  }
-  if (taskId !== undefined) {
-    return { kind: "exit", name, outcome: status };
-  }
-  return { kind: "report", name, outcome: status };
-}
-
-export type { WakeupMessageStep, WakeupReport };
-export { clipText, isOneShotTimer, parseSystemMessage, wakeupReportOf };
+export type { WakeupMessageStep };
+export { clipText, parseSystemMessage };

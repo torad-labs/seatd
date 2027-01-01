@@ -29,9 +29,7 @@ import { stringField } from "./acp-json.policy.ts";
  * interrupted from under it, and one `agy` left running that a stop found gone. The interrupt tells a row no end. It
  * ends once: with what `agy` reports, or as a command that no longer runs and whose outcome nobody reported, which is
  * told no terminal status and leaves the list, and is told its end when `agy` reports it after all. Which launch is a
- * command's is read from a real witness folder (`_acp-task-lifecycle-witness.ts`). No shell runs here, so nothing is watched: what the connection's watch does
- * when a command's processes are seen gone is tested over real shells and the host's own process table in
- * `acp-task-unconfirmed.service.integration.test.ts`.
+ * command's is read from a real witness folder (`_acp-task-lifecycle-witness.ts`). No shell runs here, so nothing is watched.
  */
 
 afterAll(endOwned);

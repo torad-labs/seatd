@@ -197,8 +197,8 @@ function hostBootId(): string | undefined {
 const FOLDER_LEASE_PREFIX = "seatd-pipe-folder-";
 
 /**
- * The lease one translator holds on a launch witness's folder for as long as it may write to it
- * (`acp-carried-folders.adapter.ts`), given back by the host when the translator ends; none on a platform seatd does
+ * The lease one translator holds on a launch witness's folder for as long as it may write to it,
+ * given back by the host when the translator ends; none on a platform seatd does
  * not run on, where no folder outlives its connection.
  */
 function hostFolderLease(): PathLease | undefined {

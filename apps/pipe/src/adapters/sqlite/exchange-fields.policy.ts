@@ -46,6 +46,7 @@ function registrationSummary(exchange: Command | Observation, alias: (id: string
     case "selectModel":
       return {
         explicit: exchange.model !== undefined,
+        ...(exchange.effort !== undefined && { isEffort: true }),
         ...modelField("requestedModel", exchange.model, alias),
         ...(exchange.model !== undefined && { model: alias(exchange.model) }),
       };

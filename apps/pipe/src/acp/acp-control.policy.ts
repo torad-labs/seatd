@@ -1,4 +1,4 @@
-import type { AgentAnswer, JsonRecord, JsonValue, TurnEnd, TurnUsage } from "./acp.types.ts";
+import type { JsonRecord, JsonValue, TurnEnd, TurnUsage } from "./acp.types.ts";
 import { arrayField, isJsonRecord, numberField, recordField, stringField } from "./acp-json.policy.ts";
 
 /*
@@ -7,12 +7,6 @@ import { arrayField, isJsonRecord, numberField, recordField, stringField } from 
  */
 
 const AUTH_REQUIRED_CODE = -32_000;
-/** Said of a settings change the session closed before agy answered; the session, not agy, refused it. */
-const CLOSED_BEFORE_ANSWER = "session closed before agy answered";
-/** Said of any Desktop control request still owed an answer when the session closes (`answerPendingControls`). */
-const CLOSED_UNANSWERED = "session closed before the request was answered";
-/** Said of an `agy` that ended with no word of why: nothing says that its account had a part in it. */
-const AGY_CRASHED = "it was killed or it crashed, and gave no reason";
 
 const EMPTY_USAGE: TurnUsage = {
   inputTokens: 0,
@@ -126,19 +120,6 @@ function stopReasonOf(result: JsonRecord): string | undefined {
   return stringField(result, "stopReason") ?? stringField(result, "stop_reason");
 }
 
-/** Why `agy` could not start, for the person, from what it said of that. */
-function unstartedReasonOf(words: string): string {
-  return `agy could not start: ${words.trim() || AGY_CRASHED}`;
-}
-
-/** Why `agy` does not run, for the person. */
-function unusableReasonOf(answer: AgentAnswer, lastWords: string): string {
-  if (answer.kind === "refused") {
-    return `agy refused: ${answer.message}`;
-  }
-  return `agy exited: ${lastWords.trim() || AGY_CRASHED}`;
-}
-
 function contentEntryTextOf(entry: JsonRecord): string | undefined {
   const kind = stringField(entry, "type");
   if (kind === "content") {
@@ -175,8 +156,6 @@ function toolResultTextOf(call: JsonRecord): string {
 export type { PromptUsage };
 export {
   AUTH_REQUIRED_CODE,
-  CLOSED_BEFORE_ANSWER,
-  CLOSED_UNANSWERED,
   contextSizeOf,
   EMPTY_USAGE,
   hasNonZeroUsage,
@@ -184,8 +163,6 @@ export {
   pickPermissionOption,
   stopReasonOf,
   toolResultTextOf,
-  unstartedReasonOf,
-  unusableReasonOf,
   usageOfPromptResult,
   usageOfSessionUpdate,
 };

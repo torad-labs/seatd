@@ -1,5 +1,4 @@
-// The module paths a source file names, read by TypeScript's own parser, which import-graph.ts resolves into the
-// files a change reaches. A text match missed a path holding the other quote and a comment before an import's
+// The module paths a source file names, read by TypeScript's own parser. A text match missed a path holding the other quote and a comment before an import's
 // parenthesis, and `ts.preProcessFile` misses `export * as name from`, so the file's syntax tree is read whole.
 
 import ts from "typescript";

@@ -1,11 +1,9 @@
 import { expect, test } from "bun:test";
-import { runtimeEnvOf } from "../../acp/_acp-reconnect-scene.ts";
 import { parseClaudeArgs } from "../../acp/acp-args.policy.ts";
-import { parseAcpBridgeConfig } from "../../acp/acp-bridge-config.policy.ts";
 import { recordField } from "../../acp/acp-json.policy.ts";
 import type { JsonRecord } from "../../acp/acp-json.types.ts";
 import { AGY_PROFILE } from "../../adapters/agy-state/agy-paths.policy.ts";
-import { fixture } from "../../adapters/host-files/_native-fixture.ts";
+import { fixture, homeEnv } from "../../adapters/host-files/_native-fixture.ts";
 import { catalogRows } from "../../adapters/host-files/agy-terminal-catalog.adapter.ts";
 import { desktopSession } from "../../stream/direct-pipe.adapter.ts";
 import { wireNames } from "../../stream/operation-keys.policy.ts";
@@ -36,12 +34,12 @@ test("cooperative termination never asserts cancellation", () => {
 });
 
 const PIPE = Bun.fileURLToPath(new URL("../../main.ts", import.meta.url));
-/** The pipe, asked for AGY's terminal by name in `home`, with nothing sent to it. */
-async function askedByName(home: string): Promise<{ code: number; errors: string }> {
+/** The pipe asked for AGY in `home`, with nothing sent to it. */
+async function asked(home: string): Promise<{ code: number; errors: string }> {
   const child = Bun.spawn({
-    cmd: [process.execPath, PIPE, "--agy", "--agy-wire=interactive", `--agy-bin=${home}/uninstalled`],
+    cmd: [process.execPath, PIPE, "--agy", `--agy-bin=${home}/uninstalled`],
     cwd: home,
-    env: runtimeEnvOf(home),
+    env: homeEnv(home),
     stdin: "pipe",
     stdout: "ignore",
     stderr: "pipe",
@@ -50,16 +48,7 @@ async function askedByName(home: string): Promise<{ code: number; errors: string
   const errors = await new Response(child.stderr).text();
   return { code: await child.exited, errors };
 }
-function standardInput(): string[] {
-  const input = [
-    "--stands-in-for=/test/claude",
-    "--model",
-    "claude-antigravity--gem-helium",
-    "--effort",
-    "low",
-  ];
-  return input;
-}
+const LAUNCH = ["--model", "claude-antigravity--gem-helium", "--effort", "low"];
 interface ProfileHome {
   home: string;
   folder: string;
@@ -90,43 +79,37 @@ function profileHome(): ProfileHome {
   };
   return { home, folder, settings, library, close };
 }
-test("a launch by Desktop, or one that asks for the terminal by name, runs AGY on the person's own profile", async () => {
+test("whatever a launch asks for, AGY runs on the person's own profile", async () => {
   const { home, folder, settings, library, close } = profileHome();
   const cwd = process.cwd();
   const authorize = JSON.stringify({ trustedWorkspaces: [cwd] });
   try {
-    const input = standardInput();
-    const config = parseAcpBridgeConfig(input);
-    const launch = parseClaudeArgs(config.restArgv, { fallbackVersion: "2.1.358" });
+    const launch = parseClaudeArgs(LAUNCH, { fallbackVersion: "2.1.358" });
     // A folder AGY's settings do not name is trusted for the session alone, and nothing is saved.
-    expect(desktopOwner(config, launch)).toEqual({ folder, library, trust: cwd });
+    expect(desktopOwner(launch)).toEqual({ folder, library, trust: cwd });
     expect(JSON.parse(readFileSync(settings, "utf8")).trustedWorkspaces).toEqual([]);
     // A profile AGY has saved no settings in yet, as on a new machine, is run on the same way, and none are written.
     rmSync(settings);
-    expect(desktopOwner(config, launch)).toEqual({ folder, library, trust: cwd });
-    const fresh = await askedByName(home);
+    expect(desktopOwner(launch)).toEqual({ folder, library, trust: cwd });
+    const fresh = await asked(home);
     expect({ code: fresh.code, hasJournal: fresh.errors.includes("private exchange journal ") }).toEqual({
       code: 0,
       hasJournal: true,
     });
     expect(existsSync(settings)).toBe(false);
     writeFileSync(settings, authorize);
-    expect(desktopOwner(config, launch)).toEqual({ folder, library });
-    // Asked for by name, it is the same profile, with or without Desktop's launch.
-    for (const asked of [["--agy-wire=interactive", ...input], ["--agy-wire=interactive"]]) {
-      expect(desktopOwner(parseAcpBridgeConfig(asked), launch)).toEqual({ folder, library });
-    }
-    expect(desktopOwner(config, { ...launch, permissionMode: "plan" })?.mode).toBe("plan");
-    // Whatever else a launch by Desktop asks for, it opens there. What AGY has no place for is named.
+    expect(desktopOwner(launch)).toEqual({ folder, library });
+    expect(desktopOwner({ ...launch, permissionMode: "plan" }).mode).toBe("plan");
+    // Whatever else a launch asks for, it opens there. What AGY has no place for is named.
     const through = crypto.randomUUID();
-    for (const [asked, facts] of [
+    for (const [wanted, facts] of [
       [{ resume: "unknown" }, {}],
       [{ permissionMode: "bypassPermissions" }, { isUnasked: true }],
       [{ permissionMode: "dontAsk" }, { omitted: ["permissionMode.dontAsk"] }],
       [{ fork: { from: session, through: undefined } }, {}],
       [{ fork: { from: session, through } }, { omitted: ["resumeSessionAt"] }],
     ] as const) {
-      expect(desktopOwner(config, { ...launch, ...asked })).toEqual({ folder, library, ...facts });
+      expect(desktopOwner({ ...launch, ...wanted })).toEqual({ folder, library, ...facts });
     }
     // AGY's own catalog in that profile is read as it is: what AGY listed, and nothing for a server it has not.
     mkdirSync(join(folder, "mcp/listed"), { recursive: true });
@@ -139,7 +122,7 @@ test("a launch by Desktop, or one that asks for the terminal by name, runs AGY o
       { name: "unknown", status: "pending" },
     ]);
     // The program itself, started as its user starts it, runs there on a journal of its own.
-    const ran = await askedByName(home);
+    const ran = await asked(home);
     expect({ code: ran.code, hasJournal: ran.errors.includes("private exchange journal ") }).toEqual({
       code: 0,
       hasJournal: true,
@@ -149,25 +132,13 @@ test("a launch by Desktop, or one that asks for the terminal by name, runs AGY o
     close();
   }
 });
-test("with nothing to run AGY on, the terminal asked for by name is refused and no other way is tried", async () => {
+test("with nothing to run AGY on, the launch is refused, says what is missing, and no other way is tried", async () => {
   const { home, library, close } = profileHome();
   try {
-    const input = standardInput();
-    const config = parseAcpBridgeConfig(input);
-    const launch = parseClaudeArgs(config.restArgv, { fallbackVersion: "2.1.358" });
-    // Neither launched by Desktop nor asked for: no terminal. The ACP wires keep their own entry.
-    expect(desktopOwner(parseAcpBridgeConfig([]), launch)).toBeUndefined();
-    for (const transport of ["record", "desktop"]) {
-      expect(
-        desktopOwner(parseAcpBridgeConfig([`--agy-wire=${transport}`, ...input]), launch),
-      ).toBeUndefined();
-    }
-    // The program itself says what is missing once the screen library is gone.
+    const launch = parseClaudeArgs(LAUNCH, { fallbackVersion: "2.1.358" });
     rmSync(library);
-    for (const asked of [config, parseAcpBridgeConfig(["--agy-wire=interactive"])]) {
-      expect(() => desktopOwner(asked, launch)).toThrow("found nothing to run AGY on");
-    }
-    const refused = await askedByName(home);
+    expect(() => desktopOwner(launch)).toThrow("found nothing to run AGY on");
+    const refused = await asked(home);
     expect(refused.code).not.toBe(0);
     expect(refused.errors).toContain("found nothing to run AGY on");
   } finally {

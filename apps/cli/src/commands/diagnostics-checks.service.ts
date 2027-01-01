@@ -25,13 +25,13 @@ import { hostPlatform } from "../composition/platform.ts";
 import { installedOf } from "../upgrade/installed-folder.service.ts";
 import { daemonBuildsOf } from "./daemon-builds.service.ts";
 import { installedServices, isAnsweringAt, translatedHere, userBus } from "./diagnostics-host.adapter.ts";
-import { agentCheckLines } from "./doctor-agents.adapter.ts";
+import { pipeLines } from "./doctor-pipe.adapter.ts";
 import { daemonProfilesCheck, offlineProfilesCheck } from "./doctor-profiles.service.ts";
 
 /*
  * `seatd doctor`'s checks, in order: socket, token, hello, capabilities and profiles, then the terminal holder and the
- * user's systemd, which a seat needs to start, then what the `seatd-pipe` installed beside `seatd` knows of its agent
- * checks. Whether the daemon is this seatd's build comes before the agent lines. A check that needs an earlier one that failed is skipped, and
+ * user's systemd, which a seat needs to start, then what the `seatd-pipe` installed beside `seatd` says of its
+ * sessions. Whether the daemon is this seatd's build comes before that. A check that needs an earlier one that failed is skipped, and
  * each check that failed or warned carries what a new user does about it (doctor-remediation.policy.ts).
  */
 
@@ -316,7 +316,7 @@ export async function runChecks(input: {
   const restart = restartDaemonCommand(platform);
   checks.push(buildCheck({ own: CLI_BUILD, builds: handshake.builds, restart }));
   checks.push(...rosettaLines(input.isReplaced === true, restart));
-  checks.push(...(await agentCheckLines(input.env, root)));
+  checks.push(...(await pipeLines(input.env, root)));
   const installed = await installedFor(input.env, checks);
   return checks.map((entry) => withRemediation(entry, platform, { installed }));
 }

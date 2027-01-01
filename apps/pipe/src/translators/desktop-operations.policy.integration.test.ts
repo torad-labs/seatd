@@ -1,65 +1,69 @@
-import { afterAll, expect, test } from "bun:test";
+import { afterAll, expect, setDefaultTimeout, test } from "bun:test";
 import { endOwned } from "../acp/_acp-owned-processes.ts";
 import { wireObject } from "../acp/acp-json.policy.ts";
-import { directClient } from "../stream/_direct-client.adapter.ts";
+import type { JsonRecord } from "../acp/acp-json.types.ts";
+import { desktopArgs, openChat } from "../drivers/agy/_agy-stand-in-world.adapter.ts";
 import { wireNames } from "../stream/operation-keys.policy.ts";
 import { desktopCommand } from "./desktop-operations.policy.ts";
 
+/*
+ * What Desktop sends that is no message of the person's, or not one that can be carried whole, makes AGY answer
+ * nothing. Each is sent on a chat of the built pipe, and the next message is then the only one answered.
+ */
+
+const LIMIT_MS = 60_000;
+setDefaultTimeout(LIMIT_MS);
 afterAll(endOwned);
 
+function resultsOf(frames: readonly JsonRecord[]): readonly unknown[] {
+  return frames.filter((frame) => frame.type === "result").map((frame) => frame.result);
+}
+
 test("a waiting preview and a queued update cannot become new prompts", async () => {
-  const controls = ["set_message_waiting", "update_queued_message"].map((subtype) =>
-    wireObject([
-      ["type", "control_request"],
-      ["request_id", subtype],
-      ["request", { subtype, priority: "now", messages: [{ uuid: "a", text: "one" }] }],
-    ]),
-  );
-  const message = {
-    role: "user",
-    content: [
-      { type: "text", text: "one" },
-      { type: "text", text: "two" },
-    ],
-  };
-  const frame = { type: "user", uuid: "a", message };
-  const steer = wireObject([...Object.entries(frame), ["send_now", true]]);
-  const { lines } = await directClient([...controls, frame, steer, { ...frame, priority: "later" }]);
-  expect(lines.map((line) => line.type)).toEqual([
-    "control_response",
-    "control_response",
-    "result",
-    "result",
-    "result",
+  const chat = await openChat(desktopArgs);
+  await chat.open();
+  const preview = wireObject([
+    ["uuid", "a"],
+    ["text", "one"],
+    ["image_count", 0],
   ]);
-  for (const [i, id] of ["set_message_waiting", "update_queued_message"].entries()) {
-    expect(lines[i]?.response).toMatchObject({ [wireNames.requestId]: id, subtype: "error" });
-  }
-  // AGY has not been opened, so none of the three has anywhere to go, the one for its queue included.
-  expect(lines.some((row) => row.state === "refused")).toBe(false);
-  for (const line of lines.slice(2)) {
-    expect(line).toMatchObject({
-      type: "result",
-      [wireNames.isError]: true,
-      [wireNames.numTurns]: 0,
-      [wireNames.userMessageUuid]: "a",
-      result: expect.stringContaining("seatd [unavailable] "),
-    });
-  }
-  expect(desktopCommand(JSON.stringify(frame))).toEqual({ kind: "submit", id: "a", parts: ["one", "two"] });
-  expect(desktopCommand(JSON.stringify(steer))).toEqual({ kind: "steer", id: "a", parts: ["one", "two"] });
+  await chat.request({ subtype: "set_message_waiting", waiting: true, messages: [preview] });
+  const update = [
+    ["subtype", "update_queued_message"],
+    ["message_uuid", "a"],
+    ["priority", "now"],
+  ] as const;
+  expect(await chat.request(wireObject(update))).toMatchObject({ subtype: "error" });
+  expect(await chat.reply("next")).toBe("Gemini Helium · low: next");
+  expect(resultsOf(chat.reading.frames)).toEqual(["Gemini Helium · low: next"]);
+  await chat.close();
 });
 
 test("a mixed unsupported attachment never sends a truncated text-only message", async () => {
+  const chat = await openChat(desktopArgs);
+  await chat.open();
   const message = { role: "user", content: [{ type: "text", text: "one" }, { type: "image" }] };
-  const { lines } = await directClient([{ type: "user", message, uuid: "b" }]);
-  expect(lines).toHaveLength(1);
-  expect(lines.some((row) => row.state === "refused")).toBe(false);
-  expect(lines[0]).toMatchObject({
-    type: "result",
-    [wireNames.userMessageUuid]: "b",
+  chat.send([
+    ["type", "user"],
+    ["uuid", "b"],
+    ["message", message],
+  ]);
+  const refused = "seatd [invalid] Invalid input or address.";
+  expect(await chat.end("b")).toMatchObject({
     [wireNames.isError]: true,
     [wireNames.numTurns]: 0,
-    result: "seatd [invalid] Invalid input or address.",
+    result: refused,
   });
+  expect(await chat.reply("next")).toBe("Gemini Helium · low: next");
+  expect(resultsOf(chat.reading.frames)).toEqual([refused, "Gemini Helium · low: next"]);
+  await chat.close();
+  // One of several parts that can all be carried is one message, sent now or in its turn.
+  const content = [
+    { type: "text", text: "one" },
+    { type: "text", text: "two" },
+  ];
+  const frame = { type: "user", uuid: "a", message: { role: "user", content } };
+  const steer = wireObject([...Object.entries(frame), ["send_now", true]]);
+  expect(desktopCommand(JSON.stringify(frame))).toEqual({ kind: "submit", id: "a", parts: ["one", "two"] });
+  expect(desktopCommand(JSON.stringify(steer))).toEqual({ kind: "steer", id: "a", parts: ["one", "two"] });
 });

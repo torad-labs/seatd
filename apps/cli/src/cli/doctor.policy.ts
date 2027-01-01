@@ -9,11 +9,9 @@ const START_ORDER: readonly string[] = ["seatd-holder", "seatd-daemon"];
  * skipped when that one failed, so one missing socket is one failing line and not four. `holder` is the
  * terminal holder's socket, which must be up before the daemon starts, and `systemd` is the user manager
  * a Linux seat's scope is started through. `build` is whether the daemon runs this seatd's build, with its holder's
- * said beside it (doctor-build.policy.ts). For an installed seatd with `seatd-pipe` beside it, `agent-check` says,
- * for each agent a Desktop session can run on, whether it passed on the installed build, and `pipe-builds` whether
- * running sessions run that build, `workflow-sessions` that it is too old to run a workflow's, when it is, and
- * `check-data` what is wrong with the agent check data, when anything is (doctor-agents.policy.ts); none ever fails
- * doctor. `rosetta` is there only on a Mac with Apple silicon that runs an Intel seatd (doctor-rosetta.policy.ts).
+ * said beside it (doctor-build.policy.ts). For an installed seatd with `seatd-pipe` beside it, `pipe-builds` says
+ * whether running sessions run that build, and `workflow-sessions` that it is too old to run a workflow's, when it is
+ * (doctor-pipe.policy.ts); neither ever fails doctor. `rosetta` is there only on a Mac with Apple silicon that runs an Intel seatd (doctor-rosetta.policy.ts).
  */
 export type DoctorCheckName =
   | "socket"
@@ -25,10 +23,8 @@ export type DoctorCheckName =
   | "systemd"
   | "build"
   | "rosetta"
-  | "agent-check"
   | "pipe-builds"
-  | "workflow-sessions"
-  | "check-data";
+  | "workflow-sessions";
 
 /** A check passed (`ok`, the wire value scripts already read), failed, passed with a warning, or could not run. */
 export type DoctorStatus = "ok" | "fail" | "warn" | "skipped";

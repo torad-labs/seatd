@@ -197,7 +197,7 @@ unchanged. No event archive or new database is required.
 
 ### Desktop pipe bridge
 
-For Claude Desktop sessions, `seatd-pipe` merges parent and background-task snapshots on line boundaries, preserves conversation and accepted model/effort/permission state across driver replacements, starts and recovers one `agy` process per conversation, and enforces Desktop tool-approval hooks. See [Desktop pipe bridge](desktop-pipe-bridge.md) for the complete protocol and state rules.
+For Claude Desktop sessions, `seatd-pipe` merges parent and background-task snapshots on line boundaries, preserves conversation and accepted model/effort/permission state across driver replacements, and runs AGY on a terminal it holds, as a cable between the two: AGY keeps the conversation, the queue and the settings. See [Desktop pipe bridge](desktop-pipe-bridge.md) and [Pipe drivers](pipe-drivers.md#desktop-operation-binding).
 
 ## Workspace layout
 

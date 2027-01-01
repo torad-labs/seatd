@@ -1,3 +1,4 @@
+import { flagWriteOf } from "../acp/acp-flag-settings.policy.ts";
 import {
   arrayField,
   isJsonRecord,
@@ -146,7 +147,17 @@ function selectMode(id: string, request: JsonRecord): Command {
   }
   return { kind: "selectMode", id, mode };
 }
+/** Desktop's effort picker. Any other setting is the agent's own to have. */
+function applySettings(id: string, request: JsonRecord): Command {
+  const settings = recordField(request, "settings");
+  const { effort, notTaken } = flagWriteOf(settings);
+  if (effort === undefined || notTaken.length > 0 || settings?.permissions !== undefined) {
+    return boundary(requestIntents.apply_flag_settings, id, request);
+  }
+  return { kind: "selectModel", id, effort };
+}
 const controls = new Map<keyof typeof outgoing, Decode>([
+  ["apply_flag_settings", applySettings],
   ["ui_attach", surface("attach")],
   ["ui_detach", surface("detach")],
   ["ui_panes", surface("panes")],

@@ -41,17 +41,6 @@ function readVarint(
   return undefined;
 }
 
-function encodeVarint(value: number): number[] {
-  const out: number[] = [];
-  let rest = value;
-  while (rest >= SEVEN_BITS) {
-    out.push((rest % SEVEN_BITS) + SEVEN_BITS);
-    rest = Math.floor(rest / SEVEN_BITS);
-  }
-  out.push(rest);
-  return out;
-}
-
 function valueEndOf(bytes: Uint8Array, wire: number, at: number): { start: number; end: number } | undefined {
   if (wire === WIRE_VARINT) {
     const read = readVarint(bytes, at);
@@ -116,16 +105,6 @@ function textOf(bytes: Uint8Array): string | undefined {
   return text;
 }
 
-function concat(parts: Uint8Array[]): Uint8Array {
-  return new Uint8Array(Bun.concatArrayBuffers(parts));
-}
-
-/** A length-delimited field written whole: its tag as it was, then the new value's length and the value. */
-function rewrittenField(bytes: Uint8Array, field: WireField, value: Uint8Array): Uint8Array {
-  const tagEnd = readVarint(bytes, field.start)?.next ?? field.start;
-  return concat([bytes.subarray(field.start, tagEnd), Uint8Array.from(encodeVarint(value.length)), value]);
-}
-
 /** The text at a place in a message, named by the field number of each message on the way; the last one written there. */
 function textAt(message: Uint8Array, path: readonly number[]): string | undefined {
   let bytes = message;
@@ -139,4 +118,4 @@ function textAt(message: Uint8Array, path: readonly number[]): string | undefine
   return textOf(bytes);
 }
 
-export { concat, fieldsOf, fieldValueOf, rewrittenField, textAt, textOf, WIRE_BYTES };
+export { fieldsOf, fieldValueOf, textAt, textOf, WIRE_BYTES };

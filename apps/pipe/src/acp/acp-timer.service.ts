@@ -1,12 +1,14 @@
 import { type PipeTimer, SYSTEM_TIMER } from "../pipe/pipe-timer.service.ts";
-import type { AcpSessionDeps } from "./acp.types.ts";
 
 /*
  * The translator's one timer port: the clock its waits run on. Production uses the system clock; the generated model
  * and the services' own tests give a manual one, which moves only when they advance it.
  */
 
-type TimerDeps = Pick<AcpSessionDeps, "turnTimer">;
+interface TimerDeps {
+  /** The clock the session's waits run on: the system's when none is given; tests move a manual one. */
+  readonly turnTimer?: PipeTimer | undefined;
+}
 
 interface TimerWait {
   readonly done: Promise<void>;

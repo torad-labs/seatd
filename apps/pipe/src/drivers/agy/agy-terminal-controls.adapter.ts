@@ -163,17 +163,14 @@ function requestModel(
   if (connection.isClosing || connection.keyboard.usesEditor() || !active) {
     return "unavailable";
   }
-  const { effort } = active;
-  if (
-    command.model === undefined ||
-    command.model === "" ||
-    effort === undefined ||
-    effort === "" ||
-    !connection.roster
-  ) {
+  const { roster, options } = connection;
+  const effort = command.effort ?? active.effort;
+  const { model = active.name } = command;
+  const isNothingAsked = command.model === undefined && command.effort === undefined;
+  if (isNothingAsked || effort === undefined || roster === undefined) {
     return "scope_mismatch";
   }
-  const target = pickFor(command.model, connection.options.prefix, connection.roster, effort);
+  const target = pickFor(model, options.prefix, roster, effort);
   if (target === undefined) {
     return "scope_mismatch";
   }

@@ -1,11 +1,9 @@
-import { messageOf } from "@seatd/protocol/thrown-error";
-import type { AcpSessionDeps, AgyRoster } from "../../acp/acp.types.ts";
+import type { AgyRoster } from "../../acp/acp.types.ts";
 import type { AgyChildren } from "../../acp/acp-agy-children.adapter.ts";
 import type { AgyState } from "../../adapters/agy-state/agy-state.adapter.ts";
 import { stripChildCredentials } from "../../child-credentials.policy.ts";
 import { killedReasonOf } from "./agy-ended-early.policy.ts";
-import { agyRosterOf, pickerRosterOf } from "./agy-roster.policy.ts";
-import { startSignedIn } from "./agy-sign-in.service.ts";
+import { agyRosterOf } from "./agy-roster.policy.ts";
 
 /* Asks `agy` which models it serves. */
 
@@ -41,29 +39,4 @@ async function readRoster(options: RosterOptions): Promise<AgyRoster> {
   return roster;
 }
 
-/**
- * The models, asked for at once so a session need not wait for them; asked again after a failure, or when the caller
- * wants what `agy` serves now, which later callers are then given too.
- */
-function agyRosterReader(options: RosterOptions): AcpSessionDeps["readAgyRoster"] {
-  let reading: Promise<AgyRoster> | undefined;
-  const read: AcpSessionDeps["readAgyRoster"] = (wanted?: {
-    readonly isFresh: boolean;
-  }): Promise<AgyRoster> => {
-    if (wanted?.isFresh === true) {
-      reading = undefined;
-    }
-    reading ??= startSignedIn(() => readRoster(options), options).then(
-      pickerRosterOf,
-      (error: unknown): never => {
-        reading = undefined;
-        throw error;
-      },
-    );
-    return reading;
-  };
-  read().catch((error: unknown): void => options.log(`seatd-pipe: ${messageOf(error)}`));
-  return read;
-}
-
-export { agyRosterReader, readRoster };
+export { readRoster };

@@ -36,8 +36,7 @@ async function connectForPipe(input: {
  * nothing of another app.
  */
 const pipeBindings: PipeCommandBindings = {
-  runAcp: (argv: readonly string[]): Promise<number> =>
-    runAcp(argv, { canSeeWrites: hostWatchesSeeWrites() }),
+  runAcp,
   runAcpLaunchHook,
   runAcpLaunchStart,
   runCodex,

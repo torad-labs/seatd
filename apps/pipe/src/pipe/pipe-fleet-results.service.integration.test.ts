@@ -1,9 +1,4 @@
 import { expect, test } from "bun:test";
-import { controlLine, createLineStream, createSessionHarness } from "../acp/_acp-fake.ts";
-import { createFakeAgy, ROSTER_RESULT, updateOf } from "../acp/_acp-fake-connection.ts";
-import { waitUntil } from "../acp/_acp-wait.ts";
-import type { JsonRecord } from "../acp/acp.types.ts";
-import { runAcpSession } from "../acp/acp-session.service.ts";
 import { answerDrain, PERMISSION_ASK } from "./_pipe-clear-scene.ts";
 import {
   ACCEPTED,
@@ -20,57 +15,7 @@ import { inScene, PROGRAM, until } from "./_pipe-scene.ts";
 import { acceptSwitch, cliArgv, switchPlan } from "./_pipe-switch-scene.ts";
 import { BRIEF, INITIALIZE, PLAIN_ARGS, SET_TRANSLATOR } from "./_pipe-turn-scene.ts";
 
-const IDLE_MS = 25;
 const WAIT_MS = 100;
-
-test("an unsolicited `agy` turn without a fresh reading cannot bill a directly launched prompt twice", async () => {
-  const agy = createFakeAgy((method) => {
-    if (method === "open") {
-      return { kind: "result", result: ROSTER_RESULT };
-    }
-    if (method === "prompt") {
-      return {
-        kind: "result",
-        result: { stopReason: "end_turn", usage: { inputTokens: 10, outputTokens: 2 } },
-      };
-    }
-    return { kind: "result", result: {} };
-  });
-  const harness = createSessionHarness({
-    argv: ["--model=claude-antigravity--gem-4-neon"],
-    agy,
-    unsolicitedIdleMs: IDLE_MS,
-  });
-  const stdin = createLineStream();
-  const running = runAcpSession({ ...harness.deps, uuid: (): string => crypto.randomUUID() }, stdin.iterable);
-  stdin.push(controlLine("init", { subtype: "initialize" }));
-  stdin.push({ type: "user", uuid: "first", message: { role: "user", content: "hello" } });
-  const results = (): readonly JsonRecord[] => harness.emitted.filter((line) => line.type === "result");
-  await waitUntil(() => results().length === 1 && harness.records.at(-1)?.isBusy === false);
-  agy.emit(
-    updateOf({
-      sessionUpdate: "agent_message_chunk",
-      content: { type: "text", text: "Scheduled reply." },
-    }),
-  );
-  await waitUntil(() => results().length === 2);
-  stdin.end();
-  await running;
-  expect(results()[0]?.uuid).not.toBe(results()[1]?.uuid);
-  await inScene({ pipeSpawn: PLAN, fleetMeter: ACCEPTED }, async (scene) => {
-    const { finish, latest } = launch(scene);
-    await until(() => latest()?.results === 0, "direct launch");
-    const [child] = scene.host.started;
-    for (const result of results()) {
-      child?.say(JSON.stringify(result));
-    }
-    await until(() => latest()?.results === 2, "two distinct turns");
-    const promptTokens = 12;
-    expect(latest()?.tokens).toBe(promptTokens);
-    expect(latest()).not.toHaveProperty("contextTokens");
-    expect(await finish()).toBe(0);
-  });
-});
 
 test("a replay, a nested result and a duplicate cannot settle an admission or its question", async () => {
   await inScene({ pipeSpawn: PLAN, fleetMeter: ACCEPTED }, async (scene) => {

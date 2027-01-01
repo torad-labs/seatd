@@ -3,19 +3,15 @@ import { TEST_TIMEOUT_MS } from "../test-timeout.ts";
 import { astGrepFindings, expectedLinesOf, type SourceLine, sourceOf } from "./_check-rules-tree.ts";
 
 /*
- * The rules that keep a file seatd-pipe creates at the mode it asks for whatever the umask, and the one that keeps a
- * check run from ending the process. pipe-file-created-once lets only the creator name a creating flag;
+ * The rules that keep a file seatd-pipe creates at the mode it asks for whatever the umask. pipe-file-created-once lets only the creator name a creating flag;
  * pipe-file-created-exclusively holds the creator to exclusive creates; pipe-file-created-owned holds every open that
- * gives a mode, the creator's own among them, to an fchmod of the descriptor it returned, in the same function;
- * check-ends-without-exit refuses every way to reach an exit in the check, where it would skip the `finally` that
- * gives the lock back.
+ * gives a mode, the creator's own among them, to an fchmod of the descriptor it returned, in the same function.
  */
 
 setDefaultTimeout(TEST_TIMEOUT_MS);
 
 const CREATOR = "apps/pipe/src/adapters/host-files/append-file.adapter.ts";
 const ADAPTER = "apps/pipe/src/adapters/host-files/widget-files.adapter.ts";
-const CHECK = "apps/pipe/src/check/check-end.adapter.ts";
 
 /** The lines `ruleId` reported in `file`. */
 async function reportedLines(ruleId: string, file: string, source: string): Promise<number[]> {
@@ -93,28 +89,5 @@ describe("pipe-file-created-owned", () => {
     expect(await reportedLines("pipe-file-created-owned", CREATOR, sourceOf(lines))).toEqual(
       expectedLinesOf(lines),
     );
-  });
-});
-
-describe("check-ends-without-exit", () => {
-  test("nothing in the check reaches an exit, however it is named; its tests and scenes may", async () => {
-    const lines: SourceLine[] = [
-      { code: 'import { exit } from "node:process";', reports: 1 },
-      { code: "process.exit(130);", reports: 1 },
-      { code: "process.reallyExit(1);", reports: 1 },
-      // A computed member, written in parts so it reads as code rather than as a high-entropy string.
-      { code: ["process", '["exit"]', "(130);"].join(""), reports: 1 },
-      { code: "const { exit: leave } = process;", reports: 1 },
-      { code: "const host = process;", reports: 1 },
-      { code: "process.exitCode = 130;" },
-      { code: 'process.kill(pid, "SIGTERM");' },
-      { code: "const pid = process.pid;" },
-    ];
-    const source = sourceOf(lines);
-
-    expect(await reportedLines("check-ends-without-exit", CHECK, source)).toEqual(expectedLinesOf(lines));
-    expect(
-      await reportedLines("check-ends-without-exit", "apps/pipe/src/check/_check-scene.ts", source),
-    ).toEqual([]);
   });
 });

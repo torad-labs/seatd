@@ -1,8 +1,8 @@
 import { afterAll, expect, test } from "bun:test";
 import { endOwned, ownFolder, owning } from "../../acp/_acp-owned-processes.ts";
-import { runtimeEnvOf } from "../../acp/_acp-reconnect-scene.ts";
 import { parseJsonRecordLine } from "../../acp/acp-json.policy.ts";
 import type { JsonRecord } from "../../acp/acp-json.types.ts";
+import { homeEnv } from "../../adapters/host-files/_native-fixture.ts";
 import { listenForHooks } from "../../adapters/host-files/agy-hook-socket.adapter.ts";
 import type { Observation } from "../../stream/operation.types.ts";
 import { DirectHooks } from "./agy-direct-hooks.service.ts";
@@ -39,7 +39,7 @@ async function answerAt(
       Bun.spawn({
         cmd: [process.execPath, PIPE, "--acp-launch-hook", root, "--ask-session"],
         cwd: root,
-        env: runtimeEnvOf(root),
+        env: homeEnv(root),
         stdin: "pipe",
         stdout: "pipe",
         stderr: "pipe",

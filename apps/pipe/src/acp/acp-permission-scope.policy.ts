@@ -1,6 +1,6 @@
 import { isJsonRecord, recordField } from "./acp-json.policy.ts";
 import type { JsonRecord } from "./acp-json.types.ts";
-import { type LaunchRules, START_SESSION } from "./acp-launch-rules.policy.ts";
+
 import {
   askInsteadOf,
   EVERY_TOOL,
@@ -165,18 +165,5 @@ function leftOutNoticeOf(leftOut: readonly LeftOutRule[]): string {
   return `These permission rules cannot be read as they are written:\n${told.join("\n")}`;
 }
 
-function isLaunchRule(rule: PermissionRule): boolean {
-  return (
-    rule.tool === START_SESSION ||
-    rule.tool === EVERY_TOOL ||
-    (rule.mcpServer !== undefined && START_SESSION.startsWith(`${rule.tool}__`))
-  );
-}
-
-/** The launch rules a scope holds: whether the launch tool is asked and whether it is denied. */
-function launchRulesOf(scope: PermissionScope): LaunchRules {
-  return { shouldAsk: scope.ask.some(isLaunchRule), isDenied: scope.deny.some(isLaunchRule) };
-}
-
 export type { LeftOutRule, PermissionScope, PermissionsRead };
-export { launchRulesOf, leftOutNoticeOf, permissionScopeOf, permissionsReadOf, RULE_KINDS };
+export { leftOutNoticeOf, permissionScopeOf, permissionsReadOf, RULE_KINDS };

@@ -206,15 +206,6 @@ function withLaunchMcpConfigs(
   };
 }
 
-/** Server names whose direct `mcp_<server>_<tool>` calls map to Claude's `mcp__<server>__<tool>` cards. */
-function sessionCardServerNamesOf(
-  parsed: ParsedMcpServers,
-  ownMcpServers?: readonly OwnMcpServer[],
-): readonly string[] {
-  const own = (ownMcpServers ?? []).filter((server) => !server.isDisabled).map((server) => server.name);
-  return [...new Set([...parsed.allNames, ...own])];
-}
-
 /** The servers Desktop configured that `share` keeps from `agy`, in Desktop's order. */
 function offServerNamesOf(parsed: ParsedMcpServers, share: McpShare | undefined): readonly string[] {
   return parsed.allNames.filter((name) => shareOfServer(share ?? EMPTY_SHARE, name).isOff);
@@ -273,6 +264,5 @@ export {
   offServerNamesOf,
   parseDesktopMcpServers,
   parseInitializeMcpRequest,
-  sessionCardServerNamesOf,
   withLaunchMcpConfigs,
 };

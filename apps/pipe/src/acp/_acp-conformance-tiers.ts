@@ -151,22 +151,5 @@ const REQUIRED_INIT_CAPABILITIES = [
   "mcp_servers_applied",
 ] as const;
 
-const EXPECTED_MILESTONES: readonly string[] = [
-  "system/init",
-  "control_response:req-init:success",
-  "system/session_state_changed:running",
-  "system/session_state_changed:requires_action",
-  "control_request:can_use_tool",
-  "system/session_state_changed:running",
-  "control_request:mcp_message",
-  "result:success",
-  "system/session_state_changed:idle",
-  "control_response:req-model-1:success",
-  "system/session_state_changed:running",
-  "control_response:req-int-1:success",
-  "result:error_during_execution",
-  "system/session_state_changed:idle",
-];
-
 export type { RunnerTierSets };
-export { actualSubtypeTierOf, EXPECTED_MILESTONES, expectedSubtypeTierOf, REQUIRED_INIT_CAPABILITIES };
+export { actualSubtypeTierOf, expectedSubtypeTierOf, REQUIRED_INIT_CAPABILITIES };

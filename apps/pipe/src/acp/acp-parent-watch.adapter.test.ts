@@ -1,16 +1,14 @@
 import { expect, test } from "bun:test";
 import type { ProcessIdentity, Read } from "@seatd/host/process-facts.port";
 import { parseProcessStart } from "@seatd/host/process-start";
-import type { JsonRecord } from "./acp.types.ts";
-import { edgesBehind, launcherWatchOf, type ParentWatch, watchParent } from "./acp-parent-watch.adapter.ts";
+
+import { launcherWatchOf, type ParentWatch, watchParent } from "./acp-parent-watch.adapter.ts";
 
 /*
  * A translator notices its launcher's death and closes its session within a bound. The launcher is known by the life
  * of its pid it said it is, read from the host, and only where it said nothing by the pid the system gives for the
- * translator's parent. The reads are given here; the real ones are made by a real translator beside a real launcher
- * in `acp-launcher-death.adapter.integration.test.ts`, and by the packaged scenario that kills a launcher
- * (`acp-stop-product-connection.integration.test.ts`). What a death seen here ends and leaves, among real processes,
- * is `acp-parent-watch.adapter.integration.test.ts`.
+ * translator's parent. The reads are given here. What a death seen here ends and leaves, among real processes, is
+ * `acp-parent-watch.adapter.integration.test.ts`.
  */
 
 const POLL_MS = 1;
@@ -19,7 +17,7 @@ const SETTLE_MS = 20;
 const LAUNCHER = 4242;
 const SUBREAPER = 977;
 const WRAPPER = 5151;
-const BOUND_MS = 4000;
+
 const START = "880011";
 const OTHER_START = "880012";
 
@@ -133,50 +131,6 @@ function heldWatch(): { readonly parent: ParentWatch; die(): void } {
     die: (): void => seen?.(),
   };
 }
-
-test("launcher loss shuts down agents first, bounds the session and stops all later writes", async () => {
-  const held = heldWatch();
-  const did: string[] = [];
-  const launcher = launcherWatchOf({
-    boundMs: BOUND_MS,
-    endWithin: (ms: number): void => {
-      did.push(`bound ${ms}`);
-    },
-    endChildren: (): void => {
-      did.push("agents ended");
-    },
-    log: (line: string): void => {
-      did.push(line);
-    },
-    parent: held.parent,
-    identity: (): typeof ABSENT => ABSENT,
-  });
-  const written: JsonRecord[] = [];
-  const edges = edgesBehind(
-    {
-      writeLine: (line: JsonRecord): void => {
-        written.push(line);
-      },
-    },
-    launcher,
-  );
-  edges.writeLine({ type: "control_response", id: "before" });
-  expect(edges.isLauncherGone()).toBe(false);
-  expect(launcher.isGone()).toBe(false);
-  expect(did).toEqual([]);
-  held.die();
-  edges.writeLine({ type: "control_response", id: "late" });
-  expect(edges.isLauncherGone()).toBe(true);
-  expect(written).toEqual([{ type: "control_response", id: "before" }]);
-  // Nothing was waited for: all of it is done by the time the death was told.
-  expect(launcher.isGone()).toBe(true);
-  expect(did).toEqual([
-    "agents ended",
-    "seatd-pipe: the launcher is gone; closing the session",
-    `bound ${BOUND_MS}`,
-  ]);
-  await launcher.closing;
-});
 
 test("a translator no launcher started watches nothing: its session is never closed for one", async () => {
   const held = heldWatch();

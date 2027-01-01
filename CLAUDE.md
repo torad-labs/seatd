@@ -79,9 +79,8 @@ proven separately; and live messaging and the watchdog are verified under load.
 - **Then check once:** `bun run check:changed` (`rig-check` runs the same thing, so never both). It lints and tests only
   the files that changed, plus the type check. On a branch that carries other work too, name your files after it. If
   something fails, fix it and run it again: what passed is not repeated.
-- **Never by hand:** `bun run check`, `bun run test`, the session model sweep, tests of files you didn't change, or a
-  second run of anything that passed. The whole suite is the PR's CI and nothing else. The sweep
-  (`bun run sweep:acp-model:rig`) runs once before a release, if the session model changed since the last one.
+- **Never by hand:** `bun run check`, `bun run test`, tests of files you didn't change, or a
+  second run of anything that passed. The whole suite is the PR's CI and nothing else.
 - Unit and integration tests check behavior, never which function was called or how often. They never mock the project's own
   code: the `.memory.ts` implementations are real, and fakes sit only at the edges (the PTY, systemd, the clock and the
   socket). Each state machine's transition table is its test table (`docs/architecture.md`). A test that can't say what

@@ -13,10 +13,8 @@ note: >-
   as shorthand, or leave its content to a spread; and the options of a Bun.spawn or Bun.spawnSync call are an object
   literal where they are given (an array of words alone, or one object literal, is the only other call). The rule reads
   the call by what it says, so what it cannot read it refuses, and a spawn reached under another name is not held. The
-  four functions that may detach are the one spawn each of them is for: startShell, the stand-in agy's startJob (its
-  group is ended by the test through the job probe, _acp-job-probe.adapter.ts), startLauncher (the packaged launcher's
-  world, the same probe) and startRemover (the build folder's remover, tied to its owner by a pipe, whatever ended
-  it). They are named by function, in any file of the folder, so a function of those names is the one place a spawn may
+  two functions that may detach are the one spawn each of them is for: startShell, and startRemover (the build
+  folder's remover, tied to its owner by a pipe, whatever ended it). They are named by function, in any file of the folder, so a function of those names is the one place a spawn may
   detach.
 files:
   - apps/pipe/src/acp/**/*.test.ts
@@ -81,4 +79,4 @@ rule:
           kind: function_declaration
           has:
             field: name
-            regex: ^(startShell|startJob|startLauncher|startRemover)$
+            regex: ^(startShell|startRemover)$

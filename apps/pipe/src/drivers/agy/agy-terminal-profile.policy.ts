@@ -1,5 +1,5 @@
 import { isJsonRecord, recordField } from "../../acp/acp-json.policy.ts";
-import { acceptedProfiles } from "../../check/check-profiles.policy.ts";
+import { acceptedProfiles } from "../../pipe/pipe-accepted-profiles.policy.ts";
 import defaults from "./agy-terminal.json" with { type: "json" };
 
 type Fields = typeof defaults;

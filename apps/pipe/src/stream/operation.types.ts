@@ -70,7 +70,8 @@ type Command = { readonly id: string } & (
       readonly model?: string;
       readonly effort?: string;
     }
-  | { readonly kind: "selectModel"; readonly model?: string }
+  /** With no model, the one the agent is on, at another effort. */
+  | { readonly kind: "selectModel"; readonly model?: string; readonly effort?: string }
   | { readonly kind: "selectMode"; readonly mode: string }
   | { readonly kind: "addFolder"; readonly path: string }
   | { readonly kind: "surface"; readonly act: SurfaceAct; readonly window?: string }
