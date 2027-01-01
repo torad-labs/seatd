@@ -63,12 +63,31 @@ async function driveBatchAttachment(driver: BatchAttachmentDriver, link: Link): 
   await driver.deliver(link);
 }
 
-async function cancelBatchIds(groups: BatchRunner, batchIds: readonly string[]): Promise<unknown[]> {
+const OPEN_BATCH_SLOT_STATES = new Set(["active", "queued", "withdrawing", "quarantined"]);
+
+function clearRetiredAttachedQuarantine(ctx: SubtreeCancelContext, batchId: string): void {
+  if (!batchId.startsWith("child:")) {
+    return;
+  }
+  const record = ctx.batches.read(batchId);
+  if (record === undefined) {
+    return;
+  }
+  for (const slot of record.slots) {
+    if (slot.state === "quarantined" && subtreeRetirement(ctx.store, slot.run).isSubtreeRetired) {
+      ctx.batches.cancel(batchId, slot.id);
+      ctx.batches.finish(slot.run, { disposition: "uncertain", isQuarantined: false });
+    }
+  }
+}
+
+async function cancelBatchIds(ctx: SubtreeCancelContext, batchIds: readonly string[]): Promise<unknown[]> {
   const errors: unknown[] = [];
   await batchIds.reduce(async (prior, batchId) => {
     await prior;
     try {
-      await groups.submit({ id: batchId, action: "cancel" });
+      await ctx.groups.submit({ id: batchId, action: "cancel" });
+      clearRetiredAttachedQuarantine(ctx, batchId);
     } catch (error) {
       errors.push(error);
     }
@@ -112,7 +131,7 @@ function freezeSubtree(
       }
       ctx.links.cancel(slot.run);
     }
-    if (batchRecord.slots.some((slot) => ["active", "queued", "withdrawing"].includes(slot.state))) {
+    if (batchRecord.slots.some((slot) => OPEN_BATCH_SLOT_STATES.has(slot.state))) {
       acc.batchStops.push(id);
     }
   }
@@ -132,7 +151,7 @@ async function cancelAttachmentSubtree(ctx: SubtreeCancelContext, id: string): P
   ctx.store.db.transaction(() => freezeSubtree(ctx, id, { stops, batchStops }, new Set())).immediate();
   const stopErrors: unknown[] = [];
   const [batchErrors] = await Promise.all([
-    cancelBatchIds(ctx.groups, batchStops),
+    cancelBatchIds(ctx, batchStops),
     Promise.all(
       stops.map(async (run) => {
         try {
