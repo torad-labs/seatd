@@ -9,7 +9,7 @@ import { makeLaunchWitness, newWitnessName, runtimeRootsOf } from "../acp/acp-la
 import type { AcpShutdownSignals } from "../acp/acp-shutdown-signals.adapter.ts";
 import {resolveMcpLaunchInputs} from "../adapters/host-files/mcp-launch-files.adapter.ts";
 import { DirectAgy } from "../drivers/agy/agy-direct.adapter.ts";
-import { desktopOperations } from "../translators/desktop-operations.service.ts";
+import { desktopOperations, interactiveDesktopOperations } from "../translators/desktop-operations.service.ts";
 import { bindOperations } from "./operation-binding.service.ts";
 
 /** An explicit direct launch. No session takeover, saved Desktop conversation, or automatic replay. */
@@ -72,7 +72,11 @@ async function runDirect(options: {
   });
   const host=Bun.env.CLAUDE_CODE_HOST_SESSION_ID;
   const first=host && isHostSession(host)?host.slice("local_".length):undefined;
-  const translator = desktopOperations(
+  let projection = desktopOperations;
+  if (options.interactive) {
+    projection = interactiveDesktopOperations;
+  }
+  const translator = projection(
     { ...(options.lookup && {lookup: options.lookup}), ...(options.standIn && {contractVersion:launch.version}),sessionId: launch.sessionId ?? first ?? crypto.randomUUID(), uuid: (): string => crypto.randomUUID() },
     (line: string): void => {
       process.stdout.write(line);

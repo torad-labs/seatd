@@ -18,6 +18,7 @@ import { buildIdentityDefines } from "./build-identity.ts";
 import { INTEL_MAC_ARCH, INTEL_MAC_LIBRARY_PATH } from "./build-native-target.ts";
 import { type BuildRequest, buildRequestOf, type Executable, INTEL_MAC_BUN_TARGET } from "./build-request.ts";
 import { isOnPinnedBun, RUNNING_BUN, UNPINNED_EXIT } from "./bun-pin.ts";
+import { requireDesktopMapping } from "./desktop-mapping.ts";
 
 const WEB_APP_DIR = Bun.fileURLToPath(new URL("../apps/web/", import.meta.url));
 
@@ -196,6 +197,9 @@ const stageExecutables = async (
 
 const build = async (request: BuildRequest): Promise<boolean> => {
   const { out, built, target } = request;
+  if (built.some(({ name }) => name === "seatd-pipe" || name === MULTICALL_NAME)) {
+    await requireDesktopMapping();
+  }
   const stage = `${out}/.stage-${crypto.randomUUID()}`;
   try {
     const libraries = await stageLibrary(stage, request);

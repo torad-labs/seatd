@@ -1,5 +1,5 @@
 import {createHash} from "node:crypto";
-import type {Command, Dispatch, Observe} from "../../stream/operation.types.ts";
+import type {Command, Dispatch, Observe, PromptReview} from "../../stream/operation.types.ts";
 
 type Control=Extract<Command,{kind:"withdraw"|"queueUpdate"}>;
 type Input=Extract<Command,{kind:"defer"|"steer"|"submit"}>;
@@ -143,7 +143,7 @@ class TerminalDelivery {
   }
   // Root sends are serialized only through the native input handoff.
   rootSent():void{this.lastEnter=this.clock();}
-  submit(command:Input,review?:Promise<boolean>):Dispatch{
+  submit(command:Input,review?:Promise<PromptReview>):Dispatch{
     const {id}=command;
     const text=command.parts.join("");
     if(!(command.origin?safePaste(text):acceptable(text))|| (command.kind==="defer"&&command.priority!=="next"))return "scope_mismatch";
@@ -153,9 +153,9 @@ class TerminalDelivery {
     this.directed=!!command.origin;
     const signal=Promise.withResolvers<void>();
     const w:Write=this.write={id,fingerprint:digest(text),stage:"review",done:signal.promise,release:signal.resolve,immediate:command.kind==="steer"};
-    const type=(ok:boolean)=>{
+    const type=(verdict:PromptReview)=>{
       if(w!==this.write)return;
-      if(!ok){this.release(w);this.observe({kind:"unavailable",id,isInput:true,reason:"host_only"});return;}
+      if(verdict!=="approved"){this.release(w);this.observe({kind:"unavailable",id,isInput:true,reason:verdict});return;}
       w.type=()=>{
         if(command.origin){
           // Desktop's peer envelope is multiline. The editor folds such
@@ -177,8 +177,8 @@ class TerminalDelivery {
       };
       this.redraw();
     };
-    if(review)void review.then(type,()=>type(false));
-    else type(true);
+    if(review)void review.then(type,()=>type("review_error"));
+    else type("approved");
     return "transferring";
   }
   private enter(w:Write,immediate=false):void{

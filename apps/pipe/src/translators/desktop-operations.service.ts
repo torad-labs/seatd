@@ -19,6 +19,7 @@ import {
   messageStartEvent,
 } from "../acp/acp-message-events.policy.ts";
 import type { Observation, OperationTranslator } from "../stream/operation.types.ts";
+import { controlReply, interactiveObservation, lifecycleFrame, permissionRequest, toolRequest } from "./desktop-vocabulary.policy.ts";
 import { desktopCommand } from "./desktop-operations.policy.ts";
 import {childFrame, reviewFrame, taskFrame } from "./desktop-review.policy.ts";
 import { type Terminal, terminalFrame } from "./desktop-terminal.policy.ts";
@@ -33,6 +34,9 @@ type Notification = Extract<
       | "promptReview"
       | "toolProgress"
       | "childProgress"
+      | "toolRpc"
+      | "toolRegistration"
+      | "toolsListed"
       | "hostRequest"
       | "ask"
       | "withdrawn"
@@ -154,19 +158,7 @@ class DesktopProjection implements OperationTranslator {
     );
   }
   ask(event: Extract<Observation, { kind: "ask" }>): void {
-    const { id } = event;
-    this.write(
-      controlRequest(
-        id,
-        "can_use_tool",
-        wireObject([
-          ["tool_name", event.name],
-          ["tool_use_id", event.call],
-          ["input", event.input],
-          ["agent_id", event.child],
-        ]),
-      ),
-    );
+    this.write(permissionRequest(event));
   }
   hook(event: Extract<Observation, { kind: "withdrawn" | "opportunity" | "stopHook" }>): void {
     const { id } = event;
@@ -229,21 +221,12 @@ class DesktopProjection implements OperationTranslator {
       case "nativePromotion":
         return;
       case "pendingInput":
-        this.write(wireObject([["type","command_lifecycle"],["command_uuid",id],["state","queued"],["session_id",context.sessionId]]));
+      case "pickup":
+        this.write(lifecycleFrame(event, context.sessionId));
         return;
       case "ownerRead":
         this.write(sessionStateChangedFrame(context,"running"));
-        this.write(wireObject([["type","command_lifecycle"],["command_uuid",id],["state","started"],["session_id",context.sessionId]]));
-        return;
-      case "pickup":
-        this.write(
-          wireObject([
-            ["type", "command_lifecycle"],
-            ["command_uuid", id],
-            ["state", "started"],
-            ["session_id", context.sessionId],
-          ]),
-        );
+        this.write(lifecycleFrame(event, context.sessionId));
         return;
       case "ready":
         this.ready(event);
@@ -264,7 +247,7 @@ class DesktopProjection implements OperationTranslator {
       case "taskOutput":
       case "hooks":
       case "ack":
-        send(controlOkFrame(id, event.facts));
+        this.write(controlReply(event));
         return;
       case "progress":
         this.text(event.text);
@@ -325,7 +308,7 @@ class DesktopProjection implements OperationTranslator {
       case "toolsListed":
         return;
       case "toolRpc":
-        this.write(controlRequest(id,"mcp_message",{server_name:event.server,message:event.message}));
+        this.write(toolRequest(event));
         return;
       case "hostRequest":
         this.write(controlRequest(id, event.name, event.fields));
@@ -359,4 +342,22 @@ function desktopOperations(context: DesktopContext, send: (line: string) => void
   return new DesktopProjection(context, send);
 }
 
-export { desktopOperations };
+function interactiveDesktopOperations(
+  context: DesktopContext,
+  send: (line: string) => void,
+): OperationTranslator {
+  const desktop = desktopOperations(context, send);
+  return {
+    read(line: string): ReturnType<typeof desktopCommand> {
+      return desktop.read(line);
+    },
+    tell(event: Observation): void {
+      const projected = interactiveObservation(event);
+      if (projected !== undefined) {
+        desktop.tell(projected);
+      }
+    },
+  };
+}
+
+export { desktopOperations, interactiveDesktopOperations };

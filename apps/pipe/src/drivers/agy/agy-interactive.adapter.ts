@@ -1,3 +1,4 @@
+import { pickerGesture, pickerObservation } from "./agy-picker-projection.policy.ts";
 import {terminalTask} from "./agy-terminal-task.policy.ts";
 import {TerminalCatalog} from "./agy-terminal-catalog.adapter.ts";
 import {desktopModelsOf} from "../../acp/acp-control-frames.policy.ts";
@@ -24,7 +25,7 @@ import type {AgyRoster,ClaudeLaunchArgs} from "../../acp/acp.types.ts";
 import {parseJsonRecordLine,recordField,stringField,arrayField,isJsonRecord} from "../../acp/acp-json.policy.ts";
 import {processAgyChildren} from "../../acp/acp-agy-children.adapter.ts";
 import {stripChildCredentials} from "../../child-credentials.policy.ts";
-import type {Command,Dispatch,Observe,OperationAdapter} from "../../stream/operation.types.ts";
+import type {Command,Dispatch,Observe,OperationAdapter,PromptReview} from "../../stream/operation.types.ts";
 import {limits} from "./agy-operation-limits.policy.ts";
 import {footer,idle,pickFor,selection,pickerEditor,localPickerMenu,type Pick,type PickerPhase} from "./agy-picker.policy.ts";
 import {readRoster} from "./agy-roster.adapter.ts";
@@ -59,7 +60,6 @@ class InteractiveAgy implements OperationAdapter {
   private listener?:ReturnType<typeof listenForHooks>;
   private keyboard!:TerminalDelivery;
   private presenting?:PromiseWithResolvers<void>;
-  private expectedModel?:string;
   private eligible=false;
   private roster?:AgyRoster;
   private opening?:string;
@@ -114,8 +114,8 @@ class InteractiveAgy implements OperationAdapter {
     this.observe=observe;
     this.routes=new DirectHooks(observe);
     this.routes.tasks.witness=(task,call)=>this.queries.actions?.matches(task,call)===true;
-    this.keyboard=new TerminalDelivery(observe,k=>this.put(k),()=>this.screen!.frame(),v=>
-      !!this.expectedModel && v.model===this.expectedModel && !this.address);
+    this.keyboard=new TerminalDelivery(observe,k=>this.put(k),()=>this.screen!.frame(),()=>
+      this.opening===undefined && this.address===undefined);
   }
   writable(command:Command):Promise<void>|undefined{
     if(this.stopped||!this.term||!this.screen)return;
@@ -124,7 +124,7 @@ class InteractiveAgy implements OperationAdapter {
     // while another write, draft, approval or partial redraw owns the editor.
     if(command.kind==="selectModel"){
       if(this.closing)return;
-      if(this.address || this.keyboard.busy() || !pickerEditor(this.screen.frame(),this.expectedModel))
+      if(this.opening!==undefined || this.address || this.keyboard.busy() || !idle(this.screen.frame()))
         return this.keyboard.waitForChange();
       return;
     }
@@ -295,7 +295,6 @@ class InteractiveAgy implements OperationAdapter {
         const scoped=this.roster?.models.find(x=>model?x.id===model||x.id+"-"+f.effort===model:x.label===f.name);
         if(!scoped||scoped.label!==f.name||(effort&&f.effort!==effort)||
            (model && model!==scoped.id && model!==scoped.id+"-"+f.effort)){this.log("unverified terminal model");return;}
-        this.expectedModel=f.name;
         const id=this.opening;this.opening=undefined;
         this.log(this.options.standard?"standard native Desktop owner ready":"idle");
         this.observe({kind:"ready",id,...(this.options.standard&&{
@@ -337,8 +336,8 @@ class InteractiveAgy implements OperationAdapter {
     const settings=parseJsonRecordLine(readFileSync(join(this.profile,"settings.json"),"utf8"));
     const label=target.label+" ("+target.effort+")";
     if(!this.options.standard?.namespace.length && stringField(settings,"model")?.toLowerCase()!==label.toLowerCase())return;
-    clearTimeout(address.deadline);this.address=undefined;this.expectedModel=target.label;
-    this.observe({kind:"ack",id:address.id,facts:{selected_model:target.model,effort:target.effort,source:"native_picker"}});
+    clearTimeout(address.deadline);this.address=undefined;
+    this.observe(pickerObservation(address.id, target));
   }
   private read(frame:string,turn?:Turn):void{
     const root=join(this.profile,"brain");
@@ -465,7 +464,6 @@ class InteractiveAgy implements OperationAdapter {
       this.observe({kind:"ack",id,facts:{}});return "local";
     }
     if(command.kind==="queueUpdate"||command.kind==="withdraw"){
-      if(!this.eligible)return "no_transport";
       return this.keyboard.control(command);
     }
     if((this.turn||this.keyboard.has()) && (command.kind==="defer"||command.kind==="steer"||command.kind==="submit")){
@@ -474,7 +472,7 @@ class InteractiveAgy implements OperationAdapter {
       return this.keyboard.submit(command,this.routes.reviewPrompt(command.parts.join(""),()=>this.stopped));
     }
     if(command.kind==="selectModel"){
-      if(this.closing || this.address || this.keyboard.busy() || !pickerEditor(frame,this.expectedModel))return "unavailable";
+      if(this.closing || this.opening!==undefined || this.address || this.keyboard.busy() || !idle(frame))return "unavailable";
       const effort=footer(frame)?.effort;
       const target=command.model && effort && this.roster && pickFor(command.model,this.options.prefix,this.roster,effort);
       if(!target)return "scope_mismatch";
@@ -487,7 +485,7 @@ class InteractiveAgy implements OperationAdapter {
       this.address={id,target,phase:"gesture",prior:"",moves:0,deadline};
       // Only a local TUI menu gesture. No Return accompanies this write.
       // pick() requires the live, matching native command completion first.
-      this.put("/model");
+      this.put(pickerGesture);
       return "requested";
     }
     if(this.address || this.turn || this.closing)return "busy";
@@ -511,21 +509,21 @@ class InteractiveAgy implements OperationAdapter {
       if(!safePaste(text))return "scope_mismatch";
       const root=this.turn={id,fingerprint:createHash("sha256").update(text).digest("hex")};
       this.presenting=Promise.withResolvers<void>();
-      const present=(ok:boolean)=>{
+      const present=(verdict:PromptReview)=>{
         if(this.stopped||this.turn!==root)return;
-        if(ok&&!idle(this.screen!.frame())){
-          void this.keyboard.waitForChange().then(()=>present(true));
+        if(verdict==="approved"&&!idle(this.screen!.frame())){
+          void this.keyboard.waitForChange().then(()=>present(verdict));
           return;
         }
-        if(!ok){
+        if(verdict!=="approved"){
           this.turn=undefined;this.shown();
-          this.observe({kind:"unavailable",id,isInput:true,reason:"host_only"});return;
+          this.observe({kind:"unavailable",id,isInput:true,reason:verdict});return;
         }
         this.keyboard.rootSent();
         this.put("\x1b[200~"+text+"\x1b[201~\r");
       };
       const review=this.routes.reviewPrompt(text,()=>this.stopped);
-      if(review)void review.then(present,()=>present(false));else present(true);
+      if(review)void review.then(present,()=>present("review_error"));else present("approved");
       return "transferring";
     }
     return "no_transport";

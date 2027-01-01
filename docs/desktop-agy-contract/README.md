@@ -118,3 +118,11 @@ To rebuild the searchable private and sanitized views from completed evidence, r
 ```sh
 seatd-pipe --group checks --kind worker --ephemeral -- python3 -B batch_views.py "$FINISHED_BATCH"
 ```
+
+## Production mapping source
+
+From the repository root, run `bun scripts/desktop-mapping.ts` to emit the two pure TypeScript modules. The pipe and multicall builds compare both modules byte for byte with fresh output in memory. Run `bun scripts/desktop-mapping.ts --check` for the same read-only comparison. The script never updates `scripts/desktop-mapping.review.json`, which holds the reviewed control binding digest, the two emitted-source digests and the entry, binding and wire module digests. Review changes to those entry points before updating their SHA-256 values, including formatting changes. The binding digest covers the UTF-8 JSON encoding of the array of control ID and intent pairs, sorted by ID without whitespace.
+
+The compiler consumes the directional control vocabulary, 16 command mappings, user priority mapping, lifecycle states and nine field copies. These include native picker selection and observation, task and queue targets, permission and MCP requests and facts replies. The interactive translator leaves local diagnostics in the journal while preserving correlated control replies and native terminal events. Print retains its own framing. Copy keys are destination fields and values are typed source fields. Envelope identity and native picker provenance are fixed. Documentation and mechanism descriptions are inert. Catalog regeneration preserves copies by row ID and intent.
+
+The endpoint still validates payloads, owns approval exchanges and drives the native terminal. The picker observation projects the existing confirmed target. The projections do not establish that the shared binding, device lifecycle or terminal interaction are stateless.

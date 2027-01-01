@@ -16,6 +16,7 @@ import {
   AGY_MODE_FLAG,
   CODEX_MODE_FLAG,
 } from "./pipe/pipe-model-launch.policy.ts";
+import { pipeOptionsOf } from "./pipe/pipe-options.policy.ts";
 import { createPipeProcessDeps } from "./pipe/pipe-process.adapter.ts";
 import { runPipe } from "./pipe/pipe-run.service.ts";
 import { starterMismatchLine } from "./pipe/pipe-starter-build.policy.ts";
@@ -102,6 +103,14 @@ async function subscribe(args: readonly string[]): Promise<number> {
   return await subscribeToPipe(args[1]);
 }
 
+function isStandaloneQuery(args: readonly string[]): boolean {
+  if (args.length !== 1) {
+    return false;
+  }
+  const option = pipeOptionsOf(args);
+  return option === "help" || option === "version";
+}
+
 /** `seatd-pipe`: the launcher, or one of the translators it starts itself as, by the first argument. */
 async function runPipeCommand(args: readonly string[]): Promise<number> {
   sayStarterMismatch(args);
@@ -135,8 +144,8 @@ async function runPipeCommand(args: readonly string[]): Promise<number> {
   if (args[0] === ACP_LAUNCH_START_FLAG) {
     return pipeBindings.runAcpLaunchStart(args.slice(1));
   }
-  if (args[0] === "--managed-v2") {
-    // Already placed by the daemon. Never escape this supervisor's scope.
+  if (args[0] === "--managed-v2" || isStandaloneQuery(args)) {
+    // Managed launches are already placed. Help and version start no program.
     return await runPipe(args, createPipeProcessDeps(pipeHost(), pipeBindings.process));
   }
   const escaped = await pipeEscape().run(args);

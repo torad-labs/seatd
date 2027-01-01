@@ -1,0 +1,18 @@
+{
+  "routes": "00b0619074288be2d2316c16c11db844aec2610f542f613d16ef9baea9446a15",
+  "desktop": "efdae2dc4e489be174ecdb0d5e919cb215033e1008bf0e19f12217558535c41d",
+  "native": "9fa3e7b486f52f5bd52aab675e130fdc358308e3c57d06e153f60028ff27f9f9",
+  "callers": {
+    "translators/desktop-operations.policy.ts": "8002a9b6d687c45a86a48e5cbd2b257348099a0248c64ed7a3c9956cb3fb7a12",
+    "translators/desktop-operations.service.ts": "d1d61d9c990c6d5fcc4a452d569ef37682eb2fba532a6348e716b34aa9f8b747",
+    "drivers/agy/agy-interactive.adapter.ts": "785bfe90155ad5dd636add8b8f1b289fa9951b026c955ca07dba1442f234894d",
+    "stream/direct-pipe.adapter.ts": "4785889b358d2b922171baef4c40131b114c1ee22734c273a9529d2d1673e6ce",
+    "stream/operation-binding.service.ts": "0ce27c19d7efe3af099f52e5abbd024a717b599f4ad33e161ab1d4c14f532fb0",
+    "translators/desktop-requests.policy.ts": "d5b1ea1ec1ebce6fdc7912d0e1d30f20b6bffb5da1448bd9259908245965b5a9",
+    "translators/desktop-wire.policy.ts": "7cf4d5681774300f53407a4dec4ff5074b31a560faca876cbe12cc91b317c99b",
+    "translators/desktop-keys.policy.ts": "653c9d00a4e378b181ef7289496d02e4b1d497f806a4a8a1b6b9a458579a48d0",
+    "translators/desktop-event-keys.policy.ts": "e0cadd3be397b4036add726b57439af8dac32e5e4ceacba0ccc002df8854719e",
+    "translators/desktop-callbacks.policy.ts": "f1c9b83793fe6a33e51f22ac23f1a4fe0584a044d442de02a264460479df3d26",
+    "acp/acp-json.policy.ts": "68d96035936c286df109e8626e6abc8030e85597c5830e8ddeb0e615d3a92a2a"
+  }
+}

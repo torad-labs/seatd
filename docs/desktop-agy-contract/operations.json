@@ -1128,7 +1128,11 @@
           "store.(*Manager).userInputLoop @ 257361223",
           "store.(*Manager).recallSendingMessages @ 257752704",
           "backend.(*ServerBackend).DeletePendingAgentMessage @ 235396832"
-        ]
+        ],
+        "command": "withdraw",
+        "copy": {
+          "target": "message_uuid"
+        }
       },
       "confirmation": "Only local removal before handoff is conclusive without native confirmation. Loss of queue membership is ambiguous.",
       "review": "process-map.html#delivery"
@@ -1826,7 +1830,8 @@
         "evidence": [
           "printmode.runStreamMessages @ 264322848",
           "printmode.ExitCode @ 264276320"
-        ]
+        ],
+        "command": "close"
       },
       "confirmation": "Check process exit independently from each result.status and finished_reason.",
       "review": "process-map.html#session"
@@ -2221,7 +2226,8 @@
         "references": [],
         "evidence": [
           "isolated agy --version · 1.6.5"
-        ]
+        ],
+        "command": "version"
       },
       "confirmation": "Match the version and pinned file digest independently of any live session.",
       "review": "process-map.html#session"
@@ -2417,7 +2423,8 @@
         "evidence": [
           "steps.BuildJSONOutput @ 224747904",
           "printmode.buildResultOutput @ 264198508"
-        ]
+        ],
+        "command": "context"
       },
       "confirmation": "Do not sum overlapping snapshots. Check input_tokens, output_tokens, thinking_tokens and cache_read_tokens.",
       "review": "process-map.html#settings"
@@ -2516,7 +2523,8 @@
         ],
         "evidence": [
           "hook descriptor @ 158072234"
-        ]
+        ],
+        "command": "hooks"
       },
       "confirmation": "Match hookEventName, conversationId, executionId and any toolCall.id. Check effects independently.",
       "review": "process-map.html#asks"
@@ -2806,7 +2814,8 @@
             "site": "AGY · printmode/printmode.(*streamJSONEmitter).EmitInit @ 264194880–264195135"
           }
         ],
-        "evidence": []
+        "evidence": [],
+        "command": "settings"
       },
       "confirmation": "Separate requested state, pending launch and observed effective settings.",
       "review": "process-map.html#settings"
@@ -3041,7 +3050,8 @@
         "evidence": [
           "printmode.runStreamInput @ 264322630",
           "printmode.runStreamInput @ 264322670"
-        ]
+        ],
+        "command": "status"
       },
       "confirmation": "Compare identity, model, cwd and tools. Confirm only reported settings.",
       "review": "process-map.html#session"
@@ -3200,7 +3210,11 @@
           "store.(*TaskManager).GetBackgroundTasks @ 257906176",
           "store.taskKey @ 296454904",
           "printmode.pollResponse @ 264266048"
-        ]
+        ],
+        "copy": {
+          "target": "task_id"
+        },
+        "command": "taskOutput"
       },
       "confirmation": "Confirm a named task status. Root idle, parent step end and child process exit are different facts.",
       "review": "process-map.html#tasks"
@@ -3309,7 +3323,8 @@
         "evidence": [
           "steps.BuildJSONOutput @ 224747904",
           "printmode.buildResultOutput @ 264198508"
-        ]
+        ],
+        "command": "usage"
       },
       "confirmation": "Do not sum overlapping snapshots. Check input_tokens, output_tokens, thinking_tokens and cache_read_tokens.",
       "review": "process-map.html#settings"
@@ -3724,7 +3739,8 @@
         "evidence": [
           "printmode.runStreamInput @ 264322630",
           "printmode.runStreamInput @ 264322670"
-        ]
+        ],
+        "command": "open"
       },
       "confirmation": "Compare identity, model, cwd and tools. Confirm only reported settings.",
       "review": "process-map.html#session",
@@ -3934,7 +3950,8 @@
         "evidence": [
           "store.(*Manager).CancelConversation @ 257211840",
           "printmode.run @ 264276754"
-        ]
+        ],
+        "command": "interrupt"
       },
       "confirmation": "Seek interrupted or terminal outcome for the same root, then account for surviving tasks.",
       "review": "process-map.html#tasks"
@@ -5005,7 +5022,8 @@
         ],
         "evidence": [
           "printmode.(*session).handleStreamMessage @ 264324096"
-        ]
+        ],
+        "command": "replaceTools"
       },
       "confirmation": "Use actual configured server and advertised tool evidence. Do not fabricate a correlated JSON-RPC result.",
       "review": "process-map.html#tools",
@@ -7660,7 +7678,8 @@
           "store.(*Manager).userInputLoop @ 257363074",
           "store.(*Manager).userInputLoop.func14 @ 258148937",
           "store.joinNonBlankInputs @ 257386080"
-        ]
+        ],
+        "command": "waiting"
       },
       "confirmation": "A preview does not transfer ownership or justify reporting a user echo.",
       "review": null
@@ -7840,7 +7859,11 @@
           "store.(*Manager).SetRequestedEffort @ 257404096",
           "backend.(*ServerBackend).SetThinkingLevelOverride @ 235412320",
           "backend.(*ServerBackend).SetSelectedModelOverride @ 235411040"
-        ]
+        ],
+        "copy": {
+          "model": "model"
+        },
+        "command": "selectModel"
       },
       "confirmation": "Read init.model and relevant refusal or report. No per-change print acknowledgement for effort.",
       "review": "process-map.html#settings"
@@ -8780,7 +8803,11 @@
           "store.(*Manager).CancelSubagent @ 257874368",
           "backend.(*ServerBackend).CancelSubagent @ 235418357",
           "store.(*TaskManager).KillBackgroundTask @ 257900864"
-        ]
+        ],
+        "command": "stopTask",
+        "copy": {
+          "target": "task_id"
+        }
       },
       "confirmation": "Check a targeted outcome, error and sibling continuity. CancelPending, a killed label or a request alone is insufficient.",
       "review": "process-map.html#tasks"
@@ -10430,7 +10457,11 @@
           "store.(*Manager).userInputLoop @ 257363074",
           "store.(*Manager).userInputLoop.func14 @ 258148937",
           "store.joinNonBlankInputs @ 257386080"
-        ]
+        ],
+        "command": "queueUpdate",
+        "copy": {
+          "target": "message_uuid"
+        }
       },
       "confirmation": "Watch subsequent input and work. No public per-ID applied acknowledgement. Unknown ownership rules out resubmission.",
       "review": "process-map.html#delivery"
@@ -10754,7 +10785,13 @@
         "evidence": [
           "store.(*Manager).RespondToToolConfirmation @ 257967456",
           "backend.(*ServerBackend).RespondToToolConfirmation @ 235428896"
-        ]
+        ],
+        "copy": {
+          "tool_name": "name",
+          "tool_use_id": "call",
+          "input": "input",
+          "agent_id": "child"
+        }
       },
       "confirmation": "Commit a single supported callback reply. Verify effect separately. Retire withdrawn or obsolete hooks.",
       "review": "process-map.html#asks"
@@ -11050,7 +11087,11 @@
         ],
         "evidence": [
           "printmode.(*session).handleStreamMessage @ 264324096"
-        ]
+        ],
+        "copy": {
+          "server_name": "server",
+          "message": "message"
+        }
       },
       "confirmation": "Use actual configured server and advertised tool evidence. Do not fabricate a correlated JSON-RPC result.",
       "review": "process-map.html#tools",
@@ -13568,7 +13609,10 @@
         "evidence": [
           "printmode.(*session).handleStreamMessage @ 264324096",
           "printmode.(*session).handleStreamMessage @ 264325248"
-        ]
+        ],
+        "copy": {
+          "response": "facts"
+        }
       },
       "confirmation": "Do not forward the control. Use an explicit unsupported outcome if a response is owed.",
       "review": null
@@ -13853,7 +13897,14 @@
           "store.(*Manager).userInputLoop @ 257363074",
           "store.(*Manager).userInputLoop.func14 @ 258148937",
           "store.joinNonBlankInputs @ 257386080"
-        ]
+        ],
+        "priorities": {
+          "default": "submit",
+          "now": "steer",
+          "next": "defer",
+          "later": "defer",
+          "sendNow": "steer"
+        }
       },
       "confirmation": "A write is an attempt. Look for attributable user_input, work and result. No UUID receipt is declared.",
       "review": "process-map.html#delivery"
@@ -14027,7 +14078,12 @@
           "printmode.runStreamMessages @ 264323328",
           "printmode.(*session).handleStreamMessage @ 264324396",
           "printmode.(*session).runTurn @ 264315593"
-        ]
+        ],
+        "states": {
+          "pendingInput": "queued",
+          "ownerRead": "started",
+          "pickup": "started"
+        }
       },
       "confirmation": "A write is an attempt. Look for attributable user_input, work and result. No UUID receipt is declared.",
       "review": "process-map.html#delivery"
@@ -61871,7 +61927,11 @@
         "mode": "terminal",
         "mechanism": "No corresponding Desktop obligation identified in this scope.",
         "references": [],
-        "evidence": []
+        "evidence": [],
+        "copy": {
+          "selected_model": "model",
+          "effort": "effort"
+        }
       },
       "confirmation": "Use only in the indicated mode and verify the actual resulting state.",
       "review": null

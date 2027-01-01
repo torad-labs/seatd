@@ -174,14 +174,18 @@ class DirectAgy extends DirectQueries implements OperationAdapter {
     const check=this.routes?.reviewPrompt(command.parts.join(""), () => review.withdrawn);
     if(check){
       this.reviewPending=review;
-      this.sending=check.then(async approved=>{
+      this.sending=check.then(async verdict=>{
         this.reviewPending=undefined;
         if(review.withdrawn){this.sending=undefined;return;}
-        if(approved && this.owner?.program===program){finish(await program.sendFrame(line));return;}
+        if(verdict==="approved" && this.owner?.program===program){finish(await program.sendFrame(line));return;}
         this.sending=undefined;
         if(this.input===id){this.input=undefined;this.submittedAt=undefined;}
         this.inFlightInputs.delete(id);
-        this.routes?.observe({kind:"unavailable",id,isInput:true,reason:"host_only"});
+        if(verdict==="approved"){
+          this.routes?.observe({kind:"unavailable",id,isInput:true,reason:"host_only"});
+          return;
+        }
+        this.routes?.observe({kind:"unavailable",id,isInput:true,reason:verdict});
       }).catch(()=>{this.reviewPending=undefined;finish("unknown");});
     }else this.sending=program.sendFrame(line).then(finish,()=>finish("unknown"));
     return "transferring";

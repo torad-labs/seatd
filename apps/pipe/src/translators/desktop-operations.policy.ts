@@ -9,10 +9,8 @@ import type { JsonRecord } from "../acp/acp-json.types.ts";
 import type { Command } from "../stream/operation.types.ts";
 import { init } from "./desktop-init.policy.ts";
 import { outgoing } from "./desktop-requests.policy.ts";
-import { requestIntents } from "./desktop-vocabulary.policy.ts";
+import { priorityRequest, projectRequest, requestIntents } from "./desktop-vocabulary.policy.ts";
 import { known } from "./desktop-wire.policy.ts";
-
-type Decode = (id: string, frame: JsonRecord) => Command;
 
 function endSession(id: string, request: JsonRecord): Command {
   const reason = stringField(request, "reason");
@@ -80,12 +78,15 @@ function waiting(id: string, request: JsonRecord): Command {
   }
   return { kind: "waiting", id, isWaiting: request.waiting, previews };
 }
-function queued(id: string, request: JsonRecord): Command {
-  const target = stringField(request, "message_uuid");
-  if (target === undefined || target.length === 0) {
+function queued(
+  command: { readonly id: string; readonly kind: string; readonly target: unknown },
+  request: JsonRecord,
+): Command {
+  const { id, target } = command;
+  if (typeof target !== "string" || target.length === 0) {
     return { kind: "invalid", id };
   }
-  if (request.subtype === "cancel_async_message") {
+  if (command.kind === "withdraw") {
     const task = stringField(request, "task_id");
     if (request.task_id !== undefined && !task?.trim()) return { kind: "invalid", id };
     if (Object.keys(request).some(k => !["subtype","task_id","message_uuid"].includes(k))) {
@@ -105,10 +106,9 @@ function queued(id: string, request: JsonRecord): Command {
   return { kind: "queueUpdate", id, target, priority, ...(before !== undefined && { before }) };
 }
 /** A person flag identifies the issuer, never the authority or the scope. */
-function stopTask(id: string, request: JsonRecord): Command {
-  const target = stringField(request, "task_id");
+function stopTask(id: string, request: JsonRecord, target: unknown): Command {
   if (
-    target === undefined ||
+    typeof target !== "string" ||
     target.trim().length === 0 ||
     (request.by_person !== undefined && typeof request.by_person !== "boolean")
   ) {
@@ -134,34 +134,6 @@ function replaceTools(id:string,request:JsonRecord):Command{
  }
  return {kind:"replaceTools",id,names:Object.keys(servers)};
 }
-const controls = new Map<keyof typeof outgoing, Decode>([
-  ["set_message_waiting", waiting],
-  ["update_queued_message", queued],
-  ["cancel_async_message", queued],
-  ["initialize", init],
-  ["mcp_set_servers",replaceTools],
-  ["set_model",(id, request):Command => {
-    const model=stringField(request,"model");
-    return {kind:"selectModel",id,...(model && {model})};
-  }],
-  ["end_session", endSession],
-  ["get_hooks_listing", (id: string): Command => ({ kind: "hooks", id })],
-  ["get_binary_version", (id: string): Command => ({ kind: "version", id })],
-  [
-    "get_task_output",
-    (id: string, request: JsonRecord): Command => ({
-      kind: "taskOutput",
-      id,
-      target: stringField(request, "task_id") ?? "",
-    }),
-  ],
-  ["get_settings", (id: string): Command => ({ kind: "settings", id })],
-  ["stop_task", stopTask],
-  ["interrupt", interrupt],
-  ["get_usage", (id: string): Command => ({ kind: "usage", id })],
-  ["get_context_usage", (id: string): Command => ({ kind: "context", id })],
-  ["get_status", (id: string): Command => ({ kind: "status", id })],
-]);
 function textParts(message: JsonRecord | undefined): string[] {
   const raw = stringField(message, "content");
   const parts: string[] = [];
@@ -214,21 +186,16 @@ function userPriority(frame: JsonRecord, id: string, parts: string[]): Command {
   ) {
     return { kind: "unmapped", name: "user-options", id, isInput: true };
   }
-  if (frame.priority === "later" || (frame.priority === "next" && frame.send_now !== true)) {
-    return { kind: "defer", id, parts, priority: frame.priority, isInput: true };
-  }
   if (
     frame.priority !== undefined &&
     frame.priority !== "now" &&
     frame.priority !== "next" &&
+    frame.priority !== "later" &&
     frame.priority !== "default"
   ) {
     return { kind: "invalid", id, isInput: true };
   }
-  if (frame.send_now === true || frame.priority === "now") {
-    return { kind: "steer", parts, id };
-  }
-  return { kind: "submit", parts, id };
+  return priorityRequest(frame.priority, frame.send_now === true, id, parts);
 }
 
 function decision(response: JsonRecord | undefined): Command {
@@ -278,14 +245,26 @@ function requestCommand(name: string, id: string, request: JsonRecord): Command 
   ) {
     return { kind: "unmapped", id, name, fields: request };
   }
-  return (
-    controls.get(name)?.(id, request) ?? {
-      kind: "boundary",
-      id,
-      intent: requestIntents[name],
-      fields: request,
-    }
-  );
+  const projected = projectRequest(requestIntents[name], id, request);
+  switch (projected.kind) {
+    case "waiting":
+      return waiting(projected.id, request);
+    case "queueUpdate":
+    case "withdraw":
+      return queued(projected, request);
+    case "open":
+      return init(projected.id, request);
+    case "replaceTools":
+      return replaceTools(projected.id, request);
+    case "close":
+      return endSession(projected.id, request);
+    case "stopTask":
+      return stopTask(projected.id, request, projected.target);
+    case "interrupt":
+      return interrupt(projected.id, request);
+    default:
+      return projected;
+  }
 }
 function control(frame: JsonRecord, id: string): Command {
   const request = recordField(frame, "request");

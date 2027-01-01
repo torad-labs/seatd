@@ -155,6 +155,17 @@ onhashchange=followRow;searchRows();followRow();"""
 def build():
  rows=project();reverse_rows=reverse(rows)
  both=rows+reverse_rows
+ # Carry the closed mapping properties attached to the same source and intent.
+ # The build compiler checks the full endpoint schema before emitting TypeScript.
+ previous_file=here/'operations.json'
+ previous=json.loads(previous_file.read_text()) if previous_file.exists() else dict(desktop_rows=[],native_rows=[])
+ fields={'copy','command','states','priorities'}
+ mappings={(row['id'],row['intent']):{k:v for k,v in row['projection'].items() if k in fields}
+           for row in previous['desktop_rows']+previous['native_rows'] if fields.intersection(row['projection'])}
+ for row in both:
+  key=(row['id'],row['intent'])
+  if key in mappings:row['projection'].update(mappings.pop(key))
+ if mappings:raise ValueError('Mappings lost their source '+str(list(mappings)))
  def count(rows):return dict(collections.Counter(r['source']['group'] for r in rows))
  counts=dict(desktop=count(rows),native=count(reverse_rows),desktop_classification=dict(collections.Counter(r['classification'] for r in rows)),total=len(both))
  overview='The operation is the intended effect. Bind the translator once to an adapter that can describe its native projection, available mode, correlation keys and confirmation. Treat a command attempt, its observation and its outcome separately. Keep the UI with Desktop and execution with AGY. No second session or queue is proposed.'
