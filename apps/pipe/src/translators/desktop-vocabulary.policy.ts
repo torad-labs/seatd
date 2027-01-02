@@ -117,4 +117,22 @@ const requestIntents = {
   [desktopKeys.waitForHost]: "host.wait",
 } as const;
 
-export { requestIntents };
+const callbackIntents = {
+  [desktopKeys.canUseTool]: "permission.decide",
+  elicitation: "question.elicit",
+  [desktopKeys.hookCallback]: "hook.invoke",
+  [desktopKeys.hostAuthTokenRefresh]: "identity.host_refresh",
+  [desktopKeys.mcpMessage]: "mcp.to_host",
+  [desktopKeys.oauthTokenRefresh]: "identity.refresh",
+  [desktopKeys.remoteControlWorkSecret]: "remote.identity",
+  [desktopKeys.requestUserDialog]: "dialog.ask",
+  [desktopKeys.uiCopy]: "clipboard.write",
+  [desktopKeys.uiPromptFill]: "composer.fill",
+  [desktopKeys.uiPromptPaint]: "composer.paint",
+  [desktopKeys.uiPromptRead]: "composer.read",
+  [desktopKeys.uiPromptSuggest]: "composer.suggest",
+  [desktopKeys.uiReadSelection]: "surface.read_selection",
+  [desktopKeys.uiView]: "surface.view",
+} as const;
+
+export { callbackIntents, requestIntents };

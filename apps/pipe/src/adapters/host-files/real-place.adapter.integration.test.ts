@@ -4,8 +4,8 @@ import { tmpdir } from "node:os";
 import { realFolderOf, realPlaceOf } from "./real-place.adapter.ts";
 
 /*
- * Where a path really lands, read from a real folder laid out with links: what a folder grant is
- * decided by. A place that cannot be known is undefined, never the spelled path.
+ * Where a path really lands, read from a real folder laid out with links: what a permission rule or a folder grant is
+ * decided by (`acp-permission-rules.policy.ts`). A place that cannot be known is undefined, never the spelled path.
  */
 
 const ROOT = realpathSync(mkdtempSync(`${tmpdir()}/seatd-real-place-`));

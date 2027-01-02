@@ -1,7 +1,7 @@
 # Checks the two forms seatd-pipe ships in for macOS on GitHub's runner, before any tag is pushed. For each macOS
 # archive a release builds (darwin-arm64, and darwin-x86_64 run under Rosetta 2) it runs the build release.yml runs:
 # scripts/build-pinned.sh with its bun .tool-versions pin and Rust rust-toolchain.toml pin, packing through
-# scripts/pack-release.sh. It unpacks the two archives and runs the product check
+# scripts/pack-release.sh. It unpacks the two archives and runs the Desktop Stop product check
 # (scripts/product-check.ts) against the slim archive's seatd-pipe and the full archive's seatd-pipe, the symlink to
 # the multi-call seatd. It publishes nothing: its token can only read the repository, and a run leaves its logs and
 # the archives it checked as artifacts. These are check builds, named by the commit they were built from; a release's
@@ -282,7 +282,7 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-      # scripts/product-check.ts runs the check's files, a chat on AGY's terminal, against the assigned forms
+      # scripts/product-check.ts runs the Stop and Gemini delivery files against the assigned forms
       # with separate reports, and exits 1 unless, for each, the launcher is there, each file ran, and exactly
       # the check's scenarios ran, all passing and none skipped (scripts/product-check-verdict.ts). The scenarios run
       # on the same pinned native Bun as the build; each starts the form's seatd-pipe as it was unpacked.

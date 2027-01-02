@@ -23,6 +23,7 @@ import type { CommandStopResult } from "./acp-session-deps.types.ts";
 
 afterAll(endOwned);
 
+const PLAIN = { isScheduleDenied: false };
 /** A stop given this long always sees a command end that does end, and answers as soon as it has. */
 const UNTIL_SEEN_MS = 60_000;
 /** A stop given this long answers a command that does not end as still running, at once. */
@@ -53,7 +54,7 @@ function hostReadsBut(
 }
 
 test("stops that race their commands' own exits each say stopped or not running, and a neighbour runs on", async () => {
-  await inScene(async (scene) => {
+  await inScene(PLAIN, async (scene) => {
     const neighbour = await launchCall(scene, { callId: "call-ending-neighbour", command: SERVE });
     await heard(neighbour).until("ready");
     const stops = stopsUnder({
@@ -85,7 +86,7 @@ test.each([
     const folder = `${Bun.env.TMPDIR ?? "/tmp"}/seatd-stop-unanswered-${crypto.randomUUID()}`;
     const endFolder = ownFolder(folder);
     try {
-      await inScene(async (scene) => {
+      await inScene(PLAIN, async (scene) => {
         const go = `${folder}/go`;
         const child = await launchCall(scene, { callId: "call-unanswered", command: countingUntil(go) });
         const endGroup = ownGroup(process, child);

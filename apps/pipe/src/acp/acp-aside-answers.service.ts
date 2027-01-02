@@ -8,8 +8,8 @@ import { appendGeneratedTitle } from "./acp-session-title.service.ts";
 
 /*
  * How Desktop's side question and title are answered on any translated session: each is put, as words, to an agent
- * started for that one answer. Which agent, and how it is started, is the session's (`codex-aside.service.ts` for
- * Codex).
+ * started for that one answer. Which agent, and how it is started, is the session's (`acp-aside.service.ts` for `agy`,
+ * `codex-aside.service.ts` for Codex).
  */
 
 interface AsideSession {

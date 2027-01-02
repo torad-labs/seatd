@@ -1,36 +1,39 @@
-import { errorResultFrame, sessionStateChangedFrame } from "../acp/acp-frames.policy.ts";
-import { wireObject } from "../acp/acp-json.policy.ts";
+import {
+  assistantFrame,
+  errorResultFrame,
+  sessionStateChangedFrame,
+  streamEventFrame,
+} from "../acp/acp-frames.policy.ts";
+import { stringField, wireObject } from "../acp/acp-json.policy.ts";
 import type { JsonRecord } from "../acp/acp-json.types.ts";
+import {
+  assistantMessageOf,
+  blockDeltaEvent,
+  blockStartEvent,
+  blockStopEvent,
+  messageEndEvents,
+  messageStartEvent,
+} from "../acp/acp-message-events.policy.ts";
 import type { Observation, OperationTranslator } from "../stream/operation.types.ts";
 import { failureMessage } from "../stream/operation-failure.policy.ts";
 import { wireNames } from "../stream/operation-keys.policy.ts";
 import { combineLookup } from "./desktop-lookup.policy.ts";
 import { notices } from "./desktop-notices.service.ts";
 import { desktopCommand } from "./desktop-operations.policy.ts";
+/** Only the framing of one unfinished streaming message. The final body comes from the owner's result. */
 import type { DesktopContext } from "./desktop-projection.types.ts";
-import { announce, ready, version, withdrawal } from "./desktop-ready.service.ts";
-import { childFrame, messageFrame, partialFrames, taskFrame } from "./desktop-review.policy.ts";
+import { ready, version, withdrawal } from "./desktop-ready.service.ts";
+import { childFrame, taskFrame } from "./desktop-review.policy.ts";
 import { type Terminal, terminalFrame } from "./desktop-terminal.policy.ts";
 import { controlOkFrame } from "./desktop-translator-replies.policy.ts";
-import { windows } from "./desktop-window.service.ts";
 import { controlRequest } from "./desktop-wire.policy.ts";
 
-/**
- * Each line in becomes one command, each observation out becomes its frames. Two addresses are kept between them: the
- * chat's name, which is AGY's own once AGY gives it, and the window attached to the chat, until it is detached.
- */
 class DesktopProjection implements OperationTranslator {
-  context: DesktopContext;
-  window: string | undefined;
+  stream: string | undefined;
+  readonly context: DesktopContext;
   readonly send: (line: string) => void;
   read(line: string): ReturnType<typeof desktopCommand> {
-    const command = desktopCommand(line);
-    if (command.kind === "surface" && command.act === "attach") {
-      this.window = command.window;
-    }
-    if (command.kind === "surface" && command.act === "detach" && command.window === this.window) {
-      this.window = undefined;
-    }
+    const command = desktopCommand(line, this.context.sessionId);
     if (command.kind !== "open" || !this.context.lookup) {
       return command;
     }
@@ -43,6 +46,9 @@ class DesktopProjection implements OperationTranslator {
   write(frame: JsonRecord): void {
     this.send(`${JSON.stringify(frame)}\n`);
   }
+  part(event: JsonRecord): void {
+    this.write(streamEventFrame(this.context, event));
+  }
   system(subtype: string, details: JsonRecord): void {
     const { context } = this;
     this.write({
@@ -53,12 +59,43 @@ class DesktopProjection implements OperationTranslator {
       ...details,
     });
   }
-  finish(event: Terminal): void {
+  text(delta: string, model = ""): void {
     const { context } = this;
-    this.write(terminalFrame(context, event));
-    if (event.id !== "") {
-      this.lifecycle(event.id, "completed");
+    if (!delta) {
+      return;
     }
+    if (this.stream === undefined) {
+      this.stream = context.uuid();
+      this.part(messageStartEvent(this.stream, model));
+      this.part(blockStartEvent(0, { type: "text", text: "" }));
+    }
+    this.part(blockDeltaEvent(0, "text", delta));
+  }
+  finish(event: Terminal): void {
+    const { context, stream } = this;
+    const model = stringField(event.result, "model") ?? "";
+    const reply = stringField(event.result, "response");
+    if (reply !== undefined && reply.length > 0 && event.status === "success") {
+      const message = assistantMessageOf({
+        id: stream ?? context.uuid(),
+        model,
+        content: [{ type: "text", text: reply }],
+        stopReason: "end_turn",
+      });
+      this.write(assistantFrame(context.sessionId, message, { uuid: context.uuid() }));
+    }
+    if (stream !== undefined) {
+      this.part(blockStopEvent(0));
+      let reason = "end_turn";
+      if (event.status !== "success") {
+        reason = "stop_sequence";
+      }
+      for (const end of messageEndEvents(reason)) {
+        this.part(end);
+      }
+      this.stream = undefined;
+    }
+    this.write(terminalFrame(context, event));
     if (event.isIdle === true) {
       this.write(sessionStateChangedFrame(context, "idle"));
     }
@@ -78,7 +115,7 @@ class DesktopProjection implements OperationTranslator {
       ),
     );
   }
-  hook(event: Extract<Observation, { kind: "withdrawn" | "stopHook" }>): void {
+  hook(event: Extract<Observation, { kind: "withdrawn" | "opportunity" | "stopHook" }>): void {
     const { id } = event;
     if (event.kind === "withdrawn") {
       this.write(
@@ -103,14 +140,18 @@ class DesktopProjection implements OperationTranslator {
     const { id, kind } = event;
     switch (kind) {
       case "terminationSent":
-      case "inputReceipt":
         // Hook answer alone is not a queue acceptance or a started command.
         return;
+      case "transport":
+        return;
+      case "inputReceipt":
+      case "terminalGesture":
+      case "pendingRows":
+      case "nativePromotion":
+        return;
+
       case "childMessage":
-      case "message":
-      case "partial":
-      case "partialEnd":
-        this.words(event);
+        this.write(childFrame(this.context, event));
         return;
       case "taskStarted":
       case "taskEnded":
@@ -124,49 +165,27 @@ class DesktopProjection implements OperationTranslator {
           [wireNames.seatdReason]: event.reason,
         });
         return;
+      case "unresolvedInput":
+        this.system("notification", {
+          message: "seatd could not confirm pickup of an outstanding input. Delivery remains uncertain.",
+          [wireNames.commandUuid]: id,
+        });
+        return;
+      case "pendingInput":
+        this.lifecycle(id, "queued");
+        return;
       case "nativeIdentity":
-        // From here on the chat goes by AGY's own name for it, which is what Desktop opens it by again.
-        this.context = { ...this.context, sessionId: event.conversation };
-        announce(this, event);
+        this.system("notification", wireObject([[wireNames.nativeConversationId, event.conversation]]));
         return;
       case "ownerRead":
-      case "pickup":
-        // A message that waited, or came from another program, begins a turn as well as any.
         this.write(sessionStateChangedFrame(this.context, "running"));
-        if (id !== "") {
-          this.started(id);
-        }
+        this.lifecycle(id, "started");
         return;
-      case "joined":
-        this.lifecycle(id, "completed");
-        return;
-      case "mode":
-        this.system("status", { status: null, permissionMode: event.mode });
-        return;
-      case "handedBack":
-      case "draft":
-      case "surface":
-        windows(this, event);
+      case "pickup":
+        this.lifecycle(id, "started");
         return;
       default:
         this.status(event);
-    }
-  }
-  /** What was said and done in the chat, by AGY or by one it started. */
-  private words(
-    event: Extract<Observation, { kind: "childMessage" | "message" | "partial" | "partialEnd" }>,
-  ): void {
-    switch (event.kind) {
-      case "childMessage":
-        this.write(childFrame(this.context, event));
-        return;
-      case "message":
-        this.write(messageFrame(this.context, event));
-        return;
-      default:
-        for (const frame of partialFrames(this.context, event)) {
-          this.write(frame);
-        }
     }
   }
   private status(
@@ -175,22 +194,20 @@ class DesktopProjection implements OperationTranslator {
       {
         kind:
           | "terminationSent"
+          | "transport"
           | "inputReceipt"
+          | "terminalGesture"
+          | "pendingRows"
+          | "nativePromotion"
           | "childMessage"
-          | "message"
-          | "partial"
-          | "partialEnd"
-          | "draft"
-          | "surface"
           | "taskStarted"
           | "taskEnded"
           | "callbackIssue"
-          | "mode"
+          | "unresolvedInput"
+          | "pendingInput"
           | "nativeIdentity"
           | "ownerRead"
-          | "pickup"
-          | "joined"
-          | "handedBack";
+          | "pickup";
       }
     >,
   ): void {
@@ -214,6 +231,9 @@ class DesktopProjection implements OperationTranslator {
       case "ack":
         this.send(controlOkFrame(id, event.facts));
         return;
+      case "progress":
+        this.text(event.text, stringField(event.detail, "model") ?? "");
+        return;
       case "terminal":
         this.finish(event);
         return;
@@ -222,12 +242,7 @@ class DesktopProjection implements OperationTranslator {
     }
   }
 
-  /** The owner read this message. Until then Desktop hears nothing of it: what waits in AGY is AGY's to say. */
-  private started(id: string): void {
-    this.lifecycle(id, "started");
-  }
-  /** Desktop keeps a message as one it may have to send again until it hears that the turn that read it is over. */
-  lifecycle(id: string, state: "started" | "completed" | "cancelled"): void {
+  private lifecycle(id: string, state: "queued" | "started"): void {
     this.write(
       wireObject([
         ["type", "command_lifecycle"],
@@ -240,6 +255,13 @@ class DesktopProjection implements OperationTranslator {
 
   disconnect(id: string): void {
     const { context } = this;
+    if (this.stream !== undefined) {
+      this.part(blockStopEvent(0));
+      for (const end of messageEndEvents("stop_sequence")) {
+        this.part(end);
+      }
+      this.stream = undefined;
+    }
     this.write(
       errorResultFrame(
         context,

@@ -8,7 +8,6 @@ import {
   validateConfinementSpec,
 } from "../confinement.port.ts";
 import { assertDisjoint, buildSafeEnv, shellQuote } from "../confinement-launch.ts";
-import type { PipeLauncher } from "../piped-launch.ts";
 import type { BrokerPair } from "../posix/broker-channel.ts";
 import { spawnWithBroker } from "../posix/confined-spawn.ts";
 import { createDarwinBrokerPair } from "./broker-channel.adapter.ts";
@@ -19,11 +18,7 @@ import { buildSeatbeltProfile } from "./seatbelt-profile.ts";
 interface DarwinConfinementOptions {
   /** Override path to `sandbox-exec`; set to empty string to disable. */
   readonly sandboxExecPath?: string;
-  /** The pipe each sandbox is started through. Without one it is started directly. */
-  readonly launcher?: PipeLauncher;
 }
-
-type LaunchOptions = Pick<DarwinConfinementOptions, "launcher"> & { readonly binary: string };
 
 const DEFAULT_SANDBOX_EXEC = "/usr/bin/sandbox-exec";
 const DARWIN_PERL = "/usr/bin/perl";
@@ -84,29 +79,19 @@ function resolveDarwinPaths(
 
 function launchInScratch(
   spec: ConfinementLaunchSpec,
-  options: LaunchOptions & { readonly scratchPath: string },
+  options: { readonly binary: string; readonly scratchPath: string },
 ): ConfinedProcess {
-  const { launcher } = options;
-  // What this launch and others before it wrote is in the pipe's journals, and no confined program's to read.
-  const journals = [...(launcher?.folders ?? [])];
-  if (launcher?.journals !== undefined) {
-    journals.push(launcher.journals);
-  }
-  const { workspace, scratchDir, denied } = resolveDarwinPaths(
-    { ...spec, deniedPaths: [...spec.deniedPaths, ...journals] },
-    options.scratchPath,
-  );
+  const { workspace, scratchDir, denied } = resolveDarwinPaths(spec, options.scratchPath);
   const profile = buildSeatbeltProfile({ writableDirs: [workspace, scratchDir], deniedPaths: denied });
   const env = buildSafeEnv(spec, { workspace, tmpDir: scratchDir });
   let brokerPair: BrokerPair | undefined;
   if (spec.shouldAttachBroker === true) {
     brokerPair = createDarwinBrokerPair();
   }
-  // A launcher leads a group of its own, and the sandbox is in it.
-  const isGroupLeader = launcher === undefined && existsSync(DARWIN_PERL);
+  const hasOwnProcessGroup = existsSync(DARWIN_PERL);
   const [program = "", ...programArgs] = spec.argv;
   let innerCmd: readonly string[] = [resolvedProgram(program, env.PATH), ...programArgs];
-  if (isGroupLeader) {
+  if (hasOwnProcessGroup) {
     innerCmd = [DARWIN_PERL, "-e", SETPGID_EXEC, "--", ...innerCmd];
   }
   const launchCmd = [options.binary, "-p", profile, ...innerCmd];
@@ -118,7 +103,6 @@ function launchInScratch(
       timeoutMs: spec.timeoutMs,
       input: spec.stdin,
       brokerPair,
-      launcher,
     });
   } catch (error) {
     brokerPair?.closeChildFd();
@@ -126,9 +110,7 @@ function launchInScratch(
     throw error;
   }
   brokerPair?.closeChildFd();
-  const tracker = trackDarwinProcessTree(child.pid, {
-    hasOwnProcessGroup: isGroupLeader || launcher !== undefined,
-  });
+  const tracker = trackDarwinProcessTree(child.pid, { hasOwnProcessGroup });
   return {
     pid: child.pid,
     backend: "darwin-sandbox-exec",
@@ -151,10 +133,10 @@ function launchInScratch(
 }
 
 /** Launches with a scratch folder of its own, which goes when the launch fails or ends. */
-function launchDarwinConfined(options: LaunchOptions, spec: ConfinementLaunchSpec): ConfinedProcess {
+function launchDarwinConfined(binary: string, spec: ConfinementLaunchSpec): ConfinedProcess {
   const scratchPath = mkdtempSync("/tmp/seatd-k3-scratch-");
   try {
-    return launchInScratch(spec, { ...options, scratchPath });
+    return launchInScratch(spec, { binary, scratchPath });
   } catch (error) {
     rmSync(scratchPath, { recursive: true, force: true });
     throw error;
@@ -191,7 +173,7 @@ function createDarwinConfinement(options: DarwinConfinementOptions = {}): Confin
       if (!availability.available) {
         throw new Error(`confinement_unavailable: ${availability.reason}`);
       }
-      return launchDarwinConfined({ ...options, binary }, spec);
+      return launchDarwinConfined(binary, spec);
     },
   };
 }

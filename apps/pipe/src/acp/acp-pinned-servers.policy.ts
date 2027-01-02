@@ -7,8 +7,42 @@ import { isJsonRecord, stringField } from "./acp-json.policy.ts";
  * those for the conversation's whole life (seen in agy 1.5.22's own conversation store, December 2026): each is the
  * loopback bridge of the launcher that created the conversation, at a port and with a bearer that died with it. Such
  * a conversation, and one no record says was created without them, goes on in a new conversation, unless its store
- * can be cleaned first. The session map records which it is (`hasPinnedServers`).
+ * can be cleaned first (`agy-pinned-servers.sqlite.ts`). The session map records which it is (`hasPinnedServers`).
  */
+
+interface AgyResume {
+  /** The conversation `agy` is asked to resume; none when a new one is opened. */
+  readonly agySessionId: string | undefined;
+  /** Where the map says `agy` stands in the Claude transcript; only for the conversation it is asked to resume. */
+  readonly lastSyncedUuid: string | null | undefined;
+  /** Why the conversation the map names is not asked for, for the log; none when it is, or there was none. */
+  readonly why: string | undefined;
+}
+
+const NO_RESUME: AgyResume = { agySessionId: undefined, lastSyncedUuid: undefined, why: undefined };
+
+function handedOver(why: string): AgyResume {
+  return { agySessionId: undefined, lastSyncedUuid: undefined, why };
+}
+
+/** What an open of `resumeId` does with the conversation `mapped` names. */
+function agyResumeOf(resumeId: string | undefined, mapped: AcpSessionMapping | undefined): AgyResume {
+  if (resumeId === undefined) {
+    return NO_RESUME;
+  }
+  const agySessionId = mapped?.agySessionId ?? resumeId;
+  if (mapped?.hasPinnedServers === false) {
+    return { agySessionId, lastSyncedUuid: deliveredThrough(mapped), why: undefined };
+  }
+  if (mapped?.hasPinnedServers === true) {
+    return handedOver(
+      `its conversation ${agySessionId} holds MCP servers from the launcher that created it, which this one cannot replace`,
+    );
+  }
+  return handedOver(
+    `no record says its conversation ${agySessionId} was created without MCP servers, which this launcher could not replace`,
+  );
+}
 
 /** A session map file's record; none when it names no conversation of `agy`'s. */
 function sessionMappingOf(parsed: unknown): AcpSessionMapping | undefined {
@@ -54,4 +88,12 @@ function pendingHistoryOf(pendingHistoryAfter: unknown): Pick<AcpSessionMapping,
   return {};
 }
 
-export { mappingAfterWrite, pendingHistoryOf, sessionMappingOf };
+function deliveredThrough(mapped: AcpSessionMapping | undefined): string | null | undefined {
+  if (mapped?.pendingHistoryAfter !== undefined) {
+    return mapped.pendingHistoryAfter;
+  }
+  return mapped?.lastSyncedUuid;
+}
+
+export type { AgyResume };
+export { agyResumeOf, deliveredThrough, mappingAfterWrite, pendingHistoryOf, sessionMappingOf };

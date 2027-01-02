@@ -100,13 +100,11 @@ test("a change that owes only the other platform's tests passes, and a test of t
   const [other = ""] = ["linux", "darwin"].filter((name) => name !== process.platform);
   const ofBun = 'import { test } from "bun:test";';
   const ofTheOther = `import { describe, test } from "../_${other}-tests.ts";`;
-  const ofTheOtherPackage = `import { afterAll, test } from "@seatd/host/_${other}-tests";`;
   const block = `testsOn("${other}", () => {\n  test("a", run);\n});`;
   const theirs = {
     "block.test.ts": [ofBun, block],
     "blocks.test.ts": [ofBun, "beforeAll(open);", block, block],
     "whole.test.ts": [ofTheOther, 'describe("a", () => {\n  test("b", run);\n});'],
-    "package.test.ts": [ofTheOtherPackage, "afterAll(close);", 'test("a", run);'],
   };
   const ours = {
     "plain.test.ts": [ofBun],
@@ -116,11 +114,6 @@ test("a change that owes only the other platform's tests passes, and a test of t
     "contract.test.ts": [ofBun, block, "leaseContract(open);"],
     "whole-contract.test.ts": [ofTheOther, "leaseContract(open);"],
     "expects.test.ts": [ofBun, `import { expect } from "../_${other}-tests.ts";`, 'test("b", run);'],
-    "package-expects.test.ts": [
-      ofBun,
-      `import { expect } from "@seatd/host/_${other}-tests";`,
-      'test("b", run);',
-    ],
   };
   const files = Object.entries({ ...theirs, ...ours }).map(([path, lines]) => [path, lines.join("\n")]);
   await withTree(Object.fromEntries(files), async (root) => {

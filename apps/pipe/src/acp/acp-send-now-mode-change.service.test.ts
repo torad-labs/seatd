@@ -1,0 +1,175 @@
+import { expect, test } from "bun:test";
+import { controlLine } from "./_acp-fake.ts";
+import {
+  commandHook,
+  type HooksScene,
+  INITIALIZE,
+  sendNow,
+  settingsOf,
+  startHooksScene,
+  userLine,
+} from "./_acp-hooks-scene.ts";
+import { promptsOf } from "./_acp-stop-reopen-scene.ts";
+import { waitUntil } from "./_acp-wait.ts";
+import type { AgentAnswer, JsonRecord } from "./acp.types.ts";
+import { stringField } from "./acp-json.policy.ts";
+
+/*
+ * Send now on a message whose UserPromptSubmit hooks wait for a mode change queued behind work the runner took for
+ * `agy`, on the real translator with only its edges faked. Whether the work can be stopped for it depends on whether
+ * that change begins while the work runs: with nothing ahead of it, it begins as the work's turn starts, the hooks
+ * admit the message mid-turn, and the work is stopped for it; behind a request served only in its turn (a rename), it
+ * begins only once the work ends, so nothing can be stopped and Send now is too late, whenever it is pressed; behind a
+ * request served while `agy` is open (a read of the settings sent before it opened), it begins with the turn too.
+ */
+
+const PROMPT_HOOK = "/state/prompt-hook.sh";
+const SETTINGS: JsonRecord = settingsOf([["UserPromptSubmit", [commandHook(PROMPT_HOOK)]]]);
+const TAKEN = "the task already taken";
+const URGENT = "the urgent task";
+const END: AgentAnswer = { kind: "result", result: { stopReason: "end_turn" } };
+const CANCELLED: AgentAnswer = { kind: "result", result: { stopReason: "cancelled" } };
+
+interface Taken {
+  readonly scene: HooksScene;
+  /** Lets the taken message's hook admit it, so its turn starts. */
+  admitTaken(): void;
+  /** Ends the taken message's turn, as `agy` ends a cancelled one if it was stopped. */
+  endTakenTurn(): void;
+  stops(): number;
+}
+
+/**
+ * What waits in the queue ahead of the mode change: nothing; a rename, served only in its turn; or a read of the
+ * settings sent before `agy` is open, served at once once it is, mid-turn included; or an earlier mode change and then a
+ * rename, so the change the message waits for is the later one, held by the rename.
+ */
+type Ahead = "nothing" | "rename" | "settings-read" | "mode-then-rename";
+
+/** A scene whose message taken waits at its hook until `admitTaken`, its turn running until `endTakenTurn`. */
+function sceneOf(): Taken {
+  const taken = Promise.withResolvers<void>();
+  const turn = Promise.withResolvers<AgentAnswer>();
+  const scene = startHooksScene({
+    settings: SETTINGS,
+    answers: {
+      [PROMPT_HOOK]: (payload: JsonRecord) => {
+        if (payload.prompt === TAKEN) {
+          return { until: taken.promise };
+        }
+        return {};
+      },
+    },
+    prompt: (index: number): Promise<AgentAnswer> | AgentAnswer => {
+      if (index > 0) {
+        return END;
+      }
+      return turn.promise;
+    },
+  });
+  const stops = (): number => scene.agy.calls.filter((call) => call.method === "stop").length;
+  const endTakenTurn = (): void => {
+    if (stops() > 0) {
+      turn.resolve(CANCELLED);
+      return;
+    }
+    turn.resolve(END);
+  };
+  return { scene, admitTaken: taken.resolve, endTakenTurn, stops };
+}
+
+/**
+ * A session whose runner took a message for `agy` and holds it at its hook, with a mode change queued behind it,
+ * `ahead` of that change, and a message whose hooks wait for the change.
+ */
+async function takenWithModeBehind(ahead: Ahead): Promise<Taken> {
+  const taken = sceneOf();
+  const { scene } = taken;
+  // Without `initialize` first, `agy` is opened only for the message taken, once its hook admits it.
+  if (ahead !== "settings-read") {
+    scene.stdin.push(INITIALIZE);
+  }
+  scene.stdin.push(userLine("u-taken", TAKEN));
+  await waitUntil(
+    () => scene.runs.some((run) => run.payload.prompt === TAKEN),
+    "the taken message's hook runs",
+  );
+  if (ahead === "mode-then-rename") {
+    scene.stdin.push(controlLine("mode-0", { subtype: "set_permission_mode", mode: "acceptEdits" }));
+  }
+  if (ahead === "rename" || ahead === "mode-then-rename") {
+    scene.stdin.push(controlLine("rename-1", { subtype: "rename_session", title: "Renamed" }));
+  } else if (ahead === "settings-read") {
+    scene.stdin.push(controlLine("settings-1", { subtype: "get_settings" }));
+  }
+  scene.stdin.push(controlLine("mode-1", { subtype: "set_permission_mode", mode: "plan" }));
+  scene.stdin.push(userLine("u-urgent", URGENT));
+  return taken;
+}
+
+function resultsOf(scene: HooksScene): readonly (string | undefined)[] {
+  return scene.harness.emitted
+    .filter((line) => line.type === "result")
+    .map((line) => stringField(line, "user_message_uuid"));
+}
+
+/** Lets the session finish what is queued and close. */
+async function finish(taken: Taken): Promise<void> {
+  taken.admitTaken();
+  taken.endTakenTurn();
+  taken.scene.stdin.end();
+  await taken.scene.running;
+}
+
+test("a mode queued behind taken work lets Send now stop that work even if a settings read precedes it", async () => {
+  for (const before of ["nothing", "settings-read"] as const) {
+    const taken = await takenWithModeBehind(before);
+    const { scene } = taken;
+    let outcome: string | undefined;
+    try {
+      outcome = await sendNow(scene, "send-now-1", "u-urgent");
+      taken.admitTaken();
+      // Stopped for the message, or, too late, the message given into the taken work's own turn.
+      await waitUntil(
+        () => taken.stops() > 0 || promptsOf(scene.agy).length > 1,
+        "the message admitted mid-turn",
+      );
+      taken.endTakenTurn();
+      await waitUntil(() => resultsOf(scene).includes("u-taken"), "the taken work's result");
+    } finally {
+      await finish(taken);
+    }
+    expect(outcome, before).toBe("applied");
+    expect(taken.stops(), before).toBe(1);
+    expect(promptsOf(scene.agy), before).toEqual([
+      expect.stringContaining(TAKEN),
+      expect.stringContaining(URGENT),
+    ]);
+    expect(resultsOf(scene), before).toEqual(["u-taken", "u-urgent"]);
+  }
+});
+
+test("a queued rename lets Send now interrupt once and retains the urgent message through a repeated press", async () => {
+  for (const before of ["rename", "mode-then-rename"] as const) {
+    const taken = await takenWithModeBehind(before);
+    const { scene } = taken;
+    const outcomes: (string | undefined)[] = [];
+    try {
+      outcomes.push(await sendNow(scene, "send-now-1", "u-urgent"));
+      taken.admitTaken();
+      await waitUntil(() => promptsOf(scene.agy).length > 0, "the taken work's turn starts");
+      outcomes.push(await sendNow(scene, "send-now-2", "u-urgent"));
+      taken.endTakenTurn();
+      await waitUntil(() => resultsOf(scene).includes("u-taken"), "the taken work's result");
+    } finally {
+      await finish(taken);
+    }
+    expect(outcomes, before).toEqual(["applied", "applied"]);
+    expect(taken.stops(), before).toBe(1);
+    expect(promptsOf(scene.agy), before).toEqual([
+      expect.stringContaining(TAKEN),
+      expect.stringContaining(URGENT),
+    ]);
+    expect(resultsOf(scene), before).toEqual(["u-taken", "u-urgent"]);
+  }
+});

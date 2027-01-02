@@ -26,7 +26,7 @@ const THINKING_HEARTBEAT_MS = 1000;
 
 /**
  * Lists the rows still running. The rows of commands that outlived an earlier connection are listed with this
- * connection's own: a list without them would tell Desktop they had ended.
+ * connection's own (`acp-carried-launches.service.ts`): a list without them would tell Desktop they had ended.
  */
 function emitBackgroundTasksSnapshot(state: DrawerState, shouldDraw = true): void {
   const tasks: ActiveTaskSummary[] = [...(state.deps.carriedRows?.() ?? [])];

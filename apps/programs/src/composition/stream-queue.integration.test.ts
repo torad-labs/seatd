@@ -104,7 +104,7 @@ test("runSerializedStreamPoll serializes three same-tick callers and retireRunSt
   const thirdPoll = runSerializedStreamPoll(rows, "gate-run", {
     poll: async (): Promise<number> => {
       trace.push("enter-3");
-      await pollDaemonStreamBatch(ws.path, { run: "gate-run", capability, store: rows, limit });
+      await pollDaemonStreamBatch("", { run: "gate-run", capability, store: rows, limit });
       const pid = await waitForPidFile(pidPath);
       await Bun.sleep(GATE_SHORT_MS);
       trace.push("exit-3");

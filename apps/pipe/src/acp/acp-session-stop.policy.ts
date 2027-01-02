@@ -4,7 +4,7 @@ import { unsupportedReplyOf } from "./acp-desktop-commands.policy.ts";
 import type { CommandStop } from "./acp-session-deps.types.ts";
 
 /*
- * What Desktop is told of a `stop_task`, and what the log is told of it.
+ * What Desktop is told of a `stop_task`, and what the log is told of it (`acp-session-stop.service.ts`).
  *
  * Desktop acts on the kind of reply, never on its words (read from Desktop 20.3155.1), and takes none 20 s after the
  * press for an error:
@@ -25,7 +25,7 @@ import type { CommandStop } from "./acp-session-deps.types.ts";
  * What a stop only `agy` can make did, of a subagent, a schedule it keeps or a workflow run:
  * - `stopped`: `agy` was told to end it, and then confirmed through the driver that it ended;
  * - `pending`: a subagent was told to end and still runs. It ends at its next step, or as the person chooses who is
- *   asked;
+ *   asked (`acp-subagent-end.service.ts`);
  * - `waiting`: no conversation is proven to be its own yet, and the stop is made as soon as `agy` names one on its
  *   spawn's own call. A conversation only acknowledged in the parent's transcript, or only matched by its prompt, is
  *   never cancelled on;
@@ -36,8 +36,8 @@ import type { CommandStop } from "./acp-session-deps.types.ts";
 type AgyStop = "stopped" | "pending" | "waiting" | "asked" | "gone";
 
 /**
- * What a command's Stop came to: what seatd-pipe did or found (`CommandStop`), or what the person then
- * chose: `left` running; or ended by whoever holds it, and not seen to have ended yet,
+ * What a command's Stop came to: what seatd-pipe did or found (`CommandStop`), or what the person then chose
+ * (`acp-command-stop-ask.service.ts`): `left` running; or ended by whoever holds it, and not seen to have ended yet,
  * `asked` by `agy` and `interrupted` with the turn that runs it. `waiting` is one not decided yet when Desktop would
  * wait for its answer no longer.
  */
@@ -56,6 +56,9 @@ interface StopReply {
   readonly kind: StopReplyKind;
   readonly frame: JsonRecord;
 }
+
+/** The longest id a log line carries. */
+const TOKEN_LIMIT = 96;
 
 /**
  * How long (ms) a command seen gone after the fact is left for `agy` to report that command's own outcome, before
@@ -93,5 +96,41 @@ function stopReplyOf(requestId: string, verdict: StopVerdict, named: string): St
   return { kind: "error", frame: controlError(requestId, refusal) };
 }
 
+/** An id as one token of a log line: nothing that could pass for another field, or carry text of any length. */
+function tokenOf(id: string | undefined): string {
+  if (id === undefined || id.length === 0) {
+    return "none";
+  }
+  return id.slice(0, TOKEN_LIMIT).replaceAll(/[^\w.:/@-]/gu, "_");
+}
+
+interface StopDiagnostic {
+  /** `answered` when Desktop was replied to; `settled` when a stop that was left waiting learned what became of it. */
+  readonly event: "answered" | "settled";
+  readonly requestId: string;
+  /** The connection whose row was named; none when no session was live. */
+  readonly generation: string | undefined;
+  /** The task behind the row; none when the row was not found. */
+  readonly taskId: string | undefined;
+  readonly owner: StopVerdict["owner"];
+  readonly outcome: string;
+  readonly reply?: StopReplyKind | undefined;
+}
+
+/** One line of what a `stop_task` came to, with nothing of what the task was doing or was told. */
+function stopDiagnosticOf(said: StopDiagnostic): string {
+  const fields = [
+    `request=${tokenOf(said.requestId)}`,
+    `generation=${said.generation ?? "unknown"}`,
+    `task=${tokenOf(said.taskId)}`,
+    `owner=${said.owner}`,
+    `outcome=${said.outcome}`,
+  ];
+  if (said.reply !== undefined) {
+    fields.push(`reply=${said.reply}`);
+  }
+  return `seatd-pipe: stop_task ${said.event} (${fields.join(" ")})`;
+}
+
 export type { AgyStop, CommandStopVerdict, StopVerdict };
-export { STOP_SETTLE_MS, stopReplyOf };
+export { STOP_SETTLE_MS, stopDiagnosticOf, stopReplyOf };

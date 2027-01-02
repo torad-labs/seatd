@@ -5,7 +5,7 @@ import type { Call } from "./desktop-wire.policy.ts";
 const WIDTH = 12;
 const SECOND_INPUT = 3;
 const LATE_INPUT = 4;
-
+const ROOT_INPUT = 5;
 function uuid(n: number): string {
   return `00000000-0000-4000-8000-${String(n).padStart(WIDTH, "0")}`;
 }
@@ -13,7 +13,7 @@ const session = uuid(1);
 const a = uuid(2);
 const b = uuid(SECOND_INPUT);
 const c = uuid(LATE_INPUT);
-
+const opener = uuid(ROOT_INPUT);
 const task = "task-7";
 const tool = "call-7";
 const server = "local-example";
@@ -264,4 +264,4 @@ const samples: { [K in Call["name"]]: Extract<Call, { name: K }>["payload"] } = 
   [desktopKeys.waitForHost]: {},
 };
 
-export { a, address, b, c, path, rpc, samples, server, session, stamp, task, tool, url, uuid };
+export { a, address, b, c, opener, path, rpc, samples, server, session, stamp, task, tool, url, uuid };

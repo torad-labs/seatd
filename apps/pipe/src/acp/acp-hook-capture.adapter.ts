@@ -75,4 +75,4 @@ function captureOf(stream: ReadableStream<Uint8Array>): PipeCapture {
 }
 
 export type { PipeCapture };
-export { captureOf };
+export { captureOf, MAX_HOOK_OUTPUT_BYTES };

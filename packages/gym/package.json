@@ -4,7 +4,6 @@
   "type": "module",
   "dependencies": {
     "@seatd/host": "workspace:*",
-    "@seatd/protocol": "workspace:*",
     "@seatd/signals": "workspace:*",
     "@seatd/program": "workspace:*"
   },

@@ -1,11 +1,11 @@
 id: agy-bridge-speaks-no-acp
 language: TypeScript
 severity: error
-message: Claude Desktop's Gemini sessions never speak ACP to `agy`. Drive `agy` through its own terminal and hooks (apps/pipe/src/drivers/agy), not an ACP session method.
+message: Claude Desktop's Gemini sessions never speak ACP to `agy`. Drive `agy` through its own pipe and hooks (apps/pipe/src/drivers/agy), not an ACP session method.
 note: >-
-  Claude Desktop reaches `agy` through seatd's own adapter and translator: the `agy` adapter over `agy`'s own
-  terminal and the hooks it runs, what both share under apps/pipe/src/acp (a folder name, not the protocol) and the
-  `desktop` translator. ACP reports no subprocesses, so over it a subagent could not be stopped, watched, read or announced as
+  Claude Desktop reaches `agy` through seatd's own adapter and translator: the `agy` adapter over `agy`'s own pipe and
+  the hooks it runs, the bridge session under apps/pipe/src/acp (a folder name, not the protocol) and the `desktop`
+  translator. ACP reports no subprocesses, so over it a subagent could not be stopped, watched, read or announced as
   ended, and the session would not behave as Claude Code does. Those sessions ran over ACP until December 2026 and
   subagent control broke five times in a month, each fix another guess from `agy`'s files. This rule refuses the
   name of an ACP session method anywhere in that code, tests included, since a test that speaks ACP there is the
@@ -15,7 +15,8 @@ note: >-
 files:
   - "apps/pipe/src/acp/**/*.ts"
   - "apps/pipe/src/drivers/agy/**/*.ts"
-  - "apps/pipe/src/translators/desktop-*.ts"
+  - "apps/pipe/src/stream/pipe-agy-desktop*.ts"
+  - "apps/pipe/src/translators/desktop-translator*.ts"
 rule:
   kind: string_fragment
   regex: "^session/(new|load|resume|prompt|cancel|update|request_permission|set_mode|set_model|set_config_option)$"

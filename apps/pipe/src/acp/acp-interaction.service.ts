@@ -161,5 +161,6 @@ function createInteractionTrace(options: {
   };
 }
 
+export type { TurnEnding } from "./acp-interaction-state.types.ts";
 export type { InteractionTrace };
 export { createInteractionTrace };

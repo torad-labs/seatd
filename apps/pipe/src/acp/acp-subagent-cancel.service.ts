@@ -7,7 +7,7 @@ import type { DrawerState } from "./acp-turn-drawer.types.ts";
 import { completeTrackedTask } from "./acp-turn-tasks.service.ts";
 
 /*
- * A Desktop stop made of a subagent: `agy` is told to end it at its next step, and is
+ * A Desktop stop made of a subagent (`acp-session-stop.service.ts`): `agy` is told to end it at its next step, and is
  * then waited on to confirm, through the driver, that it ended. The wait has a deadline, the drawer's close ends it
  * too, and the stop is answered once, with whichever of these came first:
  * - `stopped`: the driver confirmed the subagent's end;

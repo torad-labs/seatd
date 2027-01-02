@@ -3,7 +3,6 @@ import { arrayField, recordField, stringField } from "../../acp/acp-json.policy.
 import type { JsonRecord } from "../../acp/acp-json.types.ts";
 import { startSdkMcpBridge } from "../../acp/acp-mcp-bridge.adapter.ts";
 import type {
-  CallApproval,
   ListedPage,
   SdkBridgeHandle,
   SdkCaller,
@@ -11,14 +10,12 @@ import type {
 } from "../../acp/acp-sdk-bridge.types.ts";
 import type { Observe } from "../../stream/operation.types.ts";
 import type { ToolLookup } from "../../stream/tool-lookup.types.ts";
-import type { Answer, RelayRules, ToolRelay } from "./agy-direct-relay.types.ts";
+
+import type { Answer, ToolRelay } from "./agy-direct-relay.types.ts";
 import { eagerCount, nativeList } from "./agy-tool-lookup.policy.ts";
 
-/** How long an answer may wait for the tools of a new server, and for AGY to take in the last it was told. */
-const LISTING_MS = 10_000;
-const TAKEN_IN_MS = 300;
-
 function listedPage(
+  connection: ToolRelay,
   observe: Observe,
   lookup: ToolLookup | undefined,
 ): (server: string, listing: ListedPage) => void {
@@ -34,6 +31,20 @@ function listedPage(
       ...(lookup && { lookup }),
       characters: JSON.stringify(page).length,
     });
+    if (!hasCursor && connection.opening.delete(server)) {
+      if (eagerCount(list) < list.length) {
+        connection.lazy.add(server);
+      }
+      if (connection.opening.size > 0) {
+        return;
+      }
+      const listed = connection.opened;
+      connection.opened = undefined;
+      // Finish responding to the MCP request before notifying the PTY.
+      if (listed) {
+        setImmediate(listed);
+      }
+    }
   };
 }
 function forwarder(connection: ToolRelay, folder: AgyRegistration, observe: Observe): SdkMessageForwarder {
@@ -45,7 +56,7 @@ function forwarder(connection: ToolRelay, folder: AgyRegistration, observe: Obse
     const approved = message.method === "tools/call" && stringField(meta, "claudecode/toolUseId");
     if (
       connection.folder !== folder ||
-      !((typeof approved === "string" && approved !== "") || connection.serves(server))
+      !((typeof approved === "string" && approved !== "") || connection.names.includes(server))
     ) {
       return;
     }
@@ -60,10 +71,6 @@ function forwarder(connection: ToolRelay, folder: AgyRegistration, observe: Obse
       body = recordField(reply.result, "mcp_response");
     } else {
       body = undefined;
-    }
-    if (body?.result === undefined && (message.method === "initialize" || message.method === "tools/list")) {
-      // A server that does not answer as AGY comes for it has no tools to wait for.
-      connection.came(server);
     }
     if (
       body?.jsonrpc !== "2.0" ||
@@ -87,46 +94,16 @@ function matchesTool(value: Answer, server: string, message: JsonRecord): boolea
     (rpc.result === undefined) !== (rpc.error === undefined)
   );
 }
-/** AGY has asked for leave already where it wants it. A call of Desktop's own tool goes to Desktop as it is. */
-function approver(connection: ToolRelay): (server: string, message: JsonRecord) => Promise<CallApproval> {
-  return (server: string, message: JsonRecord): Promise<CallApproval> => {
-    const params = recordField(message, "params");
-    let approval: CallApproval = { approved: true, toolUseId: crypto.randomUUID() };
-    if (
-      (stringField(params, "name") ?? "") === "" ||
-      recordField(params, "arguments") === undefined ||
-      !connection.serves(server)
-    ) {
-      approval = "Unregistered tool or missing arguments";
-    }
-    return Promise.resolve(approval);
-  };
-}
-/** Waits until each of these servers has listed its tools, and AGY has taken them in. */
-async function allListed(relayed: readonly (Promise<void> | undefined)[]): Promise<void> {
-  const limit = Promise.withResolvers<"late">();
-  const timer = setTimeout(limit.resolve, LISTING_MS, "late");
-  try {
-    if ((await Promise.race([Promise.all(relayed), limit.promise])) !== "late") {
-      await Bun.sleep(TAKEN_IN_MS);
-    }
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
 function openRelay(
   connection: ToolRelay,
   observe: Observe,
   folder: AgyRegistration,
-  rules: RelayRules,
+  lookup: ToolLookup | undefined,
 ): Promise<SdkBridgeHandle> {
-  const { lookup } = rules;
-  const observed = listedPage(observe, lookup);
   return startSdkMcpBridge({
     hostSessionId: Bun.env.CLAUDE_CODE_HOST_SESSION_ID,
     log: () => undefined,
-    manifestOf: (name: string) => connection.manifestOf(name),
+    manifestOf: (name: string) => connection.manifests?.get(name),
     ...(lookup && {
       reshape: {
         initialize: (_server: string, result: JsonRecord) => result,
@@ -134,14 +111,11 @@ function openRelay(
       },
     }),
 
-    onInitialized: (server: string, result: JsonRecord): void => connection.introduced(server, result),
-    onToolsListed: (server: string, listing: ListedPage): void => {
-      connection.listed(server, listing);
-      observed(server, listing);
-    },
-    approveCall: approver(connection),
+    onToolsListed: listedPage(connection, observe, lookup),
+    approveCall: (server: string, message: JsonRecord, { signal }: { signal: AbortSignal }) =>
+      connection.approve(server, message, signal, observe),
     forward: forwarder(connection, folder, observe),
   });
 }
 
-export { allListed, openRelay };
+export { openRelay };

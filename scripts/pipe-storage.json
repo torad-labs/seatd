@@ -1,5 +1,20 @@
 {
-  "Action": {},
+  "Action": {
+    "id": "string",
+    "target": "string",
+    "kind": "\"promote\"|\"recall\"|\"clear\"",
+    "count": "number",
+    "isIssued": "boolean",
+    "step": "number"
+  },
+  "Address": {
+    "id": "string",
+    "target": "Pick",
+    "phase": "PickerPhase",
+    "prior": "string",
+    "moves": "number",
+    "deadline": "ReturnType<typeofsetTimeout>"
+  },
   "AgyCall": {
     "id": "string",
     "name": "string",
@@ -13,21 +28,12 @@
     "call": "AgyCall|undefined",
     "step": "number|undefined",
     "isIdle": "boolean",
-    "termination": "|\"custom_hook\"|\"cancelled\"|\"natural\"|\"failed\"|\"continuing\"|\"other\"|\"absent\"",
-    "gone": "Promise<void>",
-    "failure": "string"
+    "termination": "\"custom_hook\"|\"cancelled\"|\"natural\"|\"failed\"|\"other\"|\"absent\"",
+    "gone": "Promise<void>"
   },
-  "AskedQuestion": {
-    "id": "string",
-    "call": "string",
-    "shown": "Question",
-    "at": "CallAddress|undefined",
-    "inputHash": "string",
-    "state": "\"asked\"|\"answered\"|\"opened\"|\"refused\"|\"declined\""
-  },
-  "CallAddress": {
-    "conversation": "string",
-    "step": "number"
+  "CallbackAddress": {
+    "run": "AgyHookRun",
+    "hasReview": "boolean"
   },
   "Channel": {
     "adapter": "OperationAdapter",
@@ -43,9 +49,9 @@
     "parent": "string"
   },
   "DesktopProjection": {
+    "stream": "string|undefined",
     "context": "DesktopContext",
-    "send": "(line:string)=>void",
-    "window": "string|undefined"
+    "send": "(line:string)=>void"
   },
   "DirectActions": {
     "options": "ActionOptions",
@@ -54,6 +60,8 @@
   "DirectHooks": {
     "disconnected": "boolean",
     "replies": "newMap<string,ReplyAddress>()",
+    "children": "newMap<string,AgyHookRun>()",
+    "review": "RegisteredReview|undefined",
     "checks": "RegisteredReview[]",
     "promptChecks": "string[]",
     "instructions": "\"\"",
@@ -61,49 +69,55 @@
     "awaiting": "newMap<string,(value:PromptReview)=>void>()",
     "cwd": "string|undefined",
     "observe": "Observe",
+    "opportunity": "AgyHookRun|undefined",
     "tasks": "DirectTasks",
     "uuid": "()=>string",
     "stopReplies": "newMap<string,StopReply>()"
   },
   "DirectQueries": {
-    "options": "DirectOptions",
+    "options": "DirectOptions|IsolatedBoundary",
     "identity": "{readonlyconversation:string;readonlymodel:string|undefined}|undefined",
-    "actions": "DirectActions"
+    "actions": "DirectActions|undefined"
   },
   "DirectTasks": {
     "observe": "Observe",
     "launches": "newMap<number,Row>()",
     "children": "newMap<string,Row>()",
     "shell": "newMap<string,Row>()",
-    "stops": "newMap<string,readonlystring[]>()",
-    "refusals": "newMap<string,number>()"
+    "waiting": "newMap<string,Termination>()",
+    "stopping": "newMap<string,Set<string>>()",
+    "witness": "(task:string,call:string)=>boolean"
   },
   "DirectTools": {
     "calls": "newMap<string,Address>()",
     "bridge": "SdkBridgeHandle|undefined",
     "folder": "AgyRegistration|undefined",
-    "asked": "ParsedMcpServers",
-    "launch": "readonlystring[]",
-    "share": "McpShare",
-    "upfront": "ReadonlyMap<string,readonlystring[]>|undefined",
-    "described": "newMap<string,SdkMcpManifest>()",
-    "awaited": "newMap<string,PromiseWithResolvers<void>>()"
+    "bundles": "Array<{source:AgyRegistration;release():void;keys:Map<string,string>;prefix:string}>",
+    "opening": "newSet<string>()",
+    "opened": "(()=>void)|undefined",
+    "lazy": "newSet<string>()",
+    "manifests": "ReadonlyMap<string,SdkMcpManifest>|undefined",
+    "names": "readonlystring[]",
+    "launch": "readonlystring[]"
   },
   "HookRoutes": {
     "replies": "Map<string,ReplyAddress>",
+    "children": "Map<string,AgyHookRun>",
+    "review": "RegisteredReview|undefined",
     "checks": "RegisteredReview[]",
+    "instructions": "string",
     "awaiting": "Map<string,(value:PromptReview)=>void>",
     "cwd": "string|undefined",
     "observe": "Observe",
+    "opportunity": "AgyHookRun|undefined",
     "tasks": "DirectTasks",
     "stopReplies": "Map<string,StopReply>"
   },
   "InputAddress": {
     "fingerprint": "string",
     "length": "number",
-    "kind": "Input[\"kind\"]",
-    "command": "string",
-    "isForeign": "boolean"
+    "isDirected": "boolean",
+    "kind": "Input[\"kind\"]"
   },
   "InteractiveAgy": {
     "finished": "Promise.withResolvers<void>()",
@@ -111,10 +125,11 @@
     "options": "Options",
     "observe": "Observe",
     "screen": "ReturnType<typeofNativeTerminal>",
-    "term": "HeldTerminal|undefined",
+    "term": "Bun.Terminal|undefined",
     "state": "createTranslatorAgyState(Bun.env.HOME)",
     "childWire": "newChildWire()",
     "queries": "DirectQueries",
+    "catalog": "TerminalCatalog",
     "tools": "newDirectTools()",
     "routes": "DirectHooks",
     "listener": "ReturnType<typeoflistenForHooks>",
@@ -122,25 +137,24 @@
     "queueKey": "\"queue\"|\"send-immediately\"|undefined",
     "roster": "AgyRoster",
     "opening": "string|undefined",
+    "listWatch": "FsWatcher|undefined",
+    "listBudget": "ReturnType<typeofsetTimeout>|undefined",
+    "hasPendingLists": "boolean",
+    "refreshLists": "()=>void",
     "profile": "\"\"",
+    "initial": "newSet<string>()",
+    "address": "Address|undefined",
+    "permission": "PermissionReply|undefined",
+    "watcher": "FsWatcher",
     "cursor": "0",
-    "transcriptWatch": "FsWatcher|undefined",
+    "transcriptWatch": "FsWatcher",
     "debug": "\"\"",
-    "isQuotaShown": "false",
     "isStopped": "boolean",
     "isClosing": "boolean",
     "isDisconnected": "boolean",
+    "endRequest": "{id:string;timer:ReturnType<typeofsetTimeout>}|undefined",
     "isExiting": "boolean",
-    "outputIds": "newMap<number,string>()",
-    "live": "Live|undefined",
-    "question": "AskedQuestion|undefined",
-    "mode": "\"\""
-  },
-  "Live": {
-    "id": "string",
-    "step": "number",
-    "sent": "number",
-    "at": "number"
+    "outputIds": "newMap<number,string>()"
   },
   "OperationAdapter": {
     "ended": "Promise<void>"
@@ -154,8 +168,12 @@
     "model": "string|undefined",
     "effort": "string|undefined",
     "launch": "ClaudeLaunchArgs",
-    "claude": "ClaudePlaces",
     "witness": "LaunchWitness"
+  },
+  "PermissionReply": {
+    "lineHash": "string",
+    "planner": "number",
+    "reply": "{id:string;inputHash:string}|undefined"
   },
   "Pick": {
     "model": "string",
@@ -169,8 +187,7 @@
     "next": "number",
     "call": "string",
     "card": "number",
-    "summaries": "readonlyAnsweredQuestionSummary[]",
-    "verdict": "CallVerdict"
+    "summaries": "readonlyAnsweredQuestionSummary[]"
   },
   "Row": {
     "root": "string",
@@ -179,12 +196,15 @@
     "category": "\"command\"|\"agent\""
   },
   "StopReply": {
+    "root": "string",
     "omitted": "readonlystring[]",
-    "returned": "readonlyReturnedMessage[]"
+    "step": "number|undefined"
   },
   "TerminalDelivery": {
+    "action": "Action|undefined",
     "write": "Write|undefined",
     "screenChange": "PromiseWithResolvers<void>|undefined",
+    "visibleCount": "0",
     "ui": "TerminalProfile",
     "lastEnter": "Number.NEGATIVE_INFINITY",
     "observe": "Observe",
@@ -196,7 +216,9 @@
   },
   "TerminalKeyboard": {
     "ui": "TerminalProfile",
+    "action": "Action|undefined",
     "write": "Write|undefined",
+    "visibleCount": "number",
     "lastEnter": "number",
     "observe": "Observe",
     "inputIds": "Map<string,InputAddress>"
@@ -205,10 +227,11 @@
     "options": "Options",
     "observe": "Observe",
     "screen": "ReturnType<typeofNativeTerminal>",
-    "term": "HeldTerminal|undefined",
+    "term": "Bun.Terminal|undefined",
     "state": "ReturnType<typeofcreateTranslatorAgyState>",
     "childWire": "ChildWire",
     "queries": "DirectQueries",
+    "catalog": "TerminalCatalog",
     "tools": "DirectTools",
     "routes": "DirectHooks",
     "listener": "ReturnType<typeoflistenForHooks>",
@@ -216,26 +239,33 @@
     "queueKey": "\"queue\"|\"send-immediately\"|undefined",
     "roster": "AgyRoster",
     "opening": "string|undefined",
+    "hasPendingLists": "boolean",
     "profile": "string",
+    "initial": "Set<string>",
+    "address": "Address|undefined",
+    "permission": "PermissionReply|undefined",
+    "watcher": "FsWatcher",
     "cursor": "number",
-    "transcriptWatch": "FsWatcher|undefined",
-    "isQuotaShown": "boolean",
+    "transcriptWatch": "FsWatcher",
     "isStopped": "boolean",
     "isClosing": "boolean",
     "isDisconnected": "boolean",
+    "endRequest": "{id:string;timer:ReturnType<typeofsetTimeout>}|undefined",
     "isExiting": "boolean",
-    "outputIds": "Map<number,string>",
-    "live": "Live|undefined",
-    "question": "AskedQuestion|undefined",
-    "mode": "string"
+    "outputIds": "Map<number,string>"
+  },
+  "Termination": {
+    "requests": "Set<string>",
+    "root": "string",
+    "timer": "ReturnType<typeofsetTimeout>"
   },
   "Write": {
     "id": "string",
     "fingerprint": "string",
     "length": "number",
-    "stage": "\"review\"|\"enter\"|\"key\"",
+    "stage": "\"review\"|\"draft\"|\"enter\"",
     "isAlternate": "boolean",
     "done": "Promise<void>",
-    "wake": "ReturnType<typeofsetTimeout>|undefined"
+    "wake": "ReturnType<typeofsetTimeout>|PromiseWithResolvers<void>|undefined"
   }
 }

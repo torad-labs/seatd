@@ -1,0 +1,56 @@
+import { afterAll, expect, test } from "bun:test";
+import { CARRIED_TEST_MS } from "./_acp-carried-rows-scene.ts";
+import { endOwned } from "./_acp-owned-processes.ts";
+import { inReconnectScene } from "./_acp-reconnect-scene.ts";
+import { cameTo } from "./_acp-stop-outcome.ts";
+
+/*
+ * A Stop of a row this session does not hold is answered by where the row is recorded, and as nobody's
+ * only when every place it could be recorded was read. While the recovery root cannot be listed, or something under
+ * it that has a folder's name cannot be looked at, a row another session's folder may record is said to be one that
+ * could not be looked up, and nothing is stopped. Through the real session, witnesses and folders; what cannot be read
+ * is made so as the file system makes it: it is no longer private.
+ */
+
+afterAll(endOwned);
+
+/** A row id as the session mints one, which no folder of the scene records. */
+const ELSEWHERE = "acp-task-00000000-0000-4000-8000-0000000000e1";
+
+/** A Stop of the row that could not be looked into, which is an error. */
+const UNREAD = {
+  response: {
+    subtype: "error",
+    error: `stop_task: task ${ELSEWHERE} could not be looked up just now, so nothing was stopped; try again`,
+  },
+  outcome: "unread",
+};
+
+test(
+  "a missing row is conclusive only while the entire recovery tree is readable",
+  async () => {
+    await inReconnectScene(async (scene) => {
+      await scene.begin("zero");
+      const [witness] = scene.witnesses;
+      if (witness === undefined) {
+        throw new Error("the connection has no witness");
+      }
+      const root = witness.dir.slice(0, witness.dir.lastIndexOf("/"));
+      // Anybody may enter the root now: it is not this user's own any more, and nothing under it is listed.
+      await Bun.$`chmod 755 ${root}`.quiet();
+      try {
+        expect(await scene.stop(ELSEWHERE, "unlistable")).toMatchObject(UNREAD);
+      } finally {
+        await Bun.$`chmod 700 ${root}`.quiet();
+      }
+      expect(await scene.stop(ELSEWHERE, "listable")).toMatchObject(cameTo("not_found"));
+      const other = `${root}/seatd-pipe-launches-${crypto.randomUUID()}`;
+      await Bun.$`mkdir ${other}`.quiet();
+      await Bun.$`chmod 755 ${other}`.quiet();
+      expect(await scene.stop(ELSEWHERE, "unlookable")).toMatchObject(UNREAD);
+      await Bun.$`chmod 700 ${other}`.quiet();
+      expect(await scene.stop(ELSEWHERE, "lookable")).toMatchObject(cameTo("not_found"));
+    });
+  },
+  CARRIED_TEST_MS,
+);

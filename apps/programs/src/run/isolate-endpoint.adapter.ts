@@ -202,9 +202,9 @@ async function runIsolatedRequest(
   trackGrantKey(live.launchKey, live.epoch, grantKey);
   let onAbort: (() => void) | undefined;
   try {
+    const hostHome = hostHomeDir();
     const launchDir = resolveLaunchWorkspace(endpoint, options.isolatedWorkspace);
     const session = await startConfinedOs(broker, {
-      root,
       binding: {
         run: request.run,
         realm: live.binding.realm.id,
@@ -222,7 +222,7 @@ async function runIsolatedRequest(
           endpoint.confinement.readOnlyPaths !== undefined && {
             readOnlyPaths: endpoint.confinement.readOnlyPaths,
           }),
-        homeDir: hostHomeDir(),
+        homeDir: hostHome,
         timeoutMs: Math.max(1, deadline - Date.now()),
       },
     });

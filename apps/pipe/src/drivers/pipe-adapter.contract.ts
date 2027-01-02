@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { verifyInterfaceConformance } from "@seatd/protocol/pipe-conformance";
 import type { AdapterFact } from "@seatd/protocol/pipe-interfaces.types";
 import { isAdapterCatalog, isCatalogFact } from "@seatd/protocol/pipe-interfaces-catalog";
+import { CORE, isCoreName } from "@seatd/protocol/pipe-interfaces-core";
 import type { PipeAdapter } from "./pipe-adapter.port.ts";
 import type { DriverAction } from "./pipe-adapter.types.ts";
 
@@ -19,6 +20,28 @@ interface Fixture {
 /** The facts the adapter makes of `chunk`, said by the program's first launch. */
 async function observe({ driver }: PipeAdapter, chunk: string): Promise<readonly AdapterFact[]> {
   return (await driver.receive({ generation: 1, chunk })).facts;
+}
+
+function interfaceOf(fact: string): string {
+  if (isCoreName(fact)) {
+    return CORE[fact];
+  }
+  return fact;
+}
+
+/** Throws when what an adapter told of one program, from its start to its end, does not hold together. */
+function holdTogether({ catalog }: PipeAdapter, facts: readonly AdapterFact[]): void {
+  if (!facts.every((fact) => isCatalogFact(fact, catalog))) {
+    throw new Error("a fact is not as the catalog has it");
+  }
+  const told = new Set(facts.map(({ name }) => interfaceOf(name)));
+  const verdict = verifyInterfaceConformance(
+    facts,
+    catalog.interfaces.filter((name) => told.has(name)),
+  );
+  if (!verdict.ok) {
+    throw new Error(`the facts do not hold together: ${verdict.reason}`);
+  }
 }
 
 function adapterContract(name: string, fixture: Fixture): void {
@@ -62,4 +85,4 @@ async function failureOf(operation: Promise<unknown>): Promise<string> {
   return failure.message;
 }
 
-export { adapterContract, failureOf, observe };
+export { adapterContract, failureOf, holdTogether, observe };

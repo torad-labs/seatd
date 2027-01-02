@@ -9,17 +9,15 @@ import {
   workIn,
   writeSkill,
 } from "./_acp-skills-fixture.ts";
+import { INDEX_HEADER } from "./_acp-skills-scene.ts";
 import { createSkillCatalog } from "./acp-skills.adapter.ts";
-
-const INDEX_HEADER =
-  "Local skills available (read the SKILL.md at the path when a task matches; do not load them otherwise):";
 
 /*
  * Integration tests for skill discovery on real folder trees: the person's skills win, then the nearest along the
  * ancestor walk to the git root (a `.git` file counts), home bounds the walk, the Desktop plugin manifest disables by
  * any of its name keys, linked documents and folders do not duplicate, and the 1000-entry folder cap that logs once.
- * One file's bounded read is in `acp-skill-scan.adapter.integration.test.ts`, and what AGY is told of them in
- * `agy-terminal-context.integration.test.ts`.
+ * One file's bounded read is in `acp-skill-scan.adapter.integration.test.ts`, and what a session is given over linked
+ * folders in `acp-session-skills.service.integration.test.ts`.
  */
 
 test("the person's skills win, then the nearest workspace's, and the gitfile stops ancestor discovery", async () => {
@@ -126,7 +124,7 @@ test("linked skill documents have canonical paths and aliases and loops do not a
     const [only] = found.commands;
     expect(only?.name).toBe("a-skill");
     // The project's entry leads to a document outside it, so the menu says where its document lies,
-    // and neither body nor folder is carried: `agy-terminal-context.integration.test.ts` holds what typing it sends.
+    // and neither body nor folder is carried: `acp-session-skill-outside.service.integration.test.ts` holds that.
     expect(only?.description).toBe(`Outside this project: ${await realPathOf(target)}`);
     expect(only?.body).toBeUndefined();
     expect(only?.folder).toBeUndefined();

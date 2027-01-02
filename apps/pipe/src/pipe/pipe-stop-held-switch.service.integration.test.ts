@@ -8,12 +8,12 @@ import {
   NEXT,
   NEXT_WORDS,
   onClaudeSession,
+  type RunningTranslator,
   resultFor,
   resultsFor,
   TO_ARGON,
   TO_GEMINI,
 } from "./_pipe-switch-answer-scene.ts";
-import type { RunningTranslator } from "./_pipe-switch-bridge.ts";
 
 /*
  * Stop pressed while the launcher holds a message for a model switch's answer (#119), through the whole launcher with

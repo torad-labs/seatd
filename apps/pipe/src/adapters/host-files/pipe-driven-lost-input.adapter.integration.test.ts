@@ -258,10 +258,12 @@ test("passthrough gives any program its client's bytes, and is refused where the
       code: 0,
       said: [{ loss: 1 }, { loss: 2 }],
     });
-    expect(await run("acp", "acp")).toMatchObject({
-      code: 1,
-      said: [],
-      stderr: expect.stringContaining("the acp adapter would both speak to the program"),
-    });
+    for (const adapter of ["acp", "agy"]) {
+      expect(await run(adapter, adapter)).toMatchObject({
+        code: 1,
+        said: [],
+        stderr: expect.stringContaining(`the ${adapter} adapter would both speak to the program`),
+      });
+    }
   });
 });

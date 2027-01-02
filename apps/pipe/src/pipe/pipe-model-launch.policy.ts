@@ -29,8 +29,6 @@ const FORMER_AGY_MODE_FLAG = "--acp";
 const ACP_LAUNCH_HOOK_FLAG = "--acp-launch-hook";
 /** The translator's own answer to a launch shim that asks for its start (`acp/acp-launch-start.adapter.ts`). */
 const ACP_LAUNCH_START_FLAG = "--acp-launch-start";
-/** The person's Claude Code hooks for one of `agy`'s, started by `agy` itself (`acp/acp-claude-hook.adapter.ts`). */
-const CLAUDE_HOOK_FLAG = "--claude-hook";
 
 /**
  * Where the named mode flag of a translator is among `command`'s words; none for any other program. The
@@ -117,9 +115,6 @@ function wrapperOf(plan: PipeSpawnResult, executable: string, args: readonly str
  * Rewrites the first launch onto a matching translator directly when the caller started the plain program with a
  * `--model=<prefix>...` argument, keeping containment and any extra appended flags intact.
  */
-/** One-shot bypass flag appended to argv when the plan carries `firstLaunchBypass` (docs/architecture.md s3). */
-const FIRST_LAUNCH_BYPASS_ARGV = ["--permission-mode", "bypassPermissions"] as const;
-
 function initialLaunchArgvOf(
   plan: PipeSpawnResult,
   options: {
@@ -237,9 +232,7 @@ export {
   ACP_LAUNCH_HOOK_FLAG,
   ACP_LAUNCH_START_FLAG,
   AGY_MODE_FLAG,
-  CLAUDE_HOOK_FLAG,
   CODEX_MODE_FLAG,
-  FIRST_LAUNCH_BYPASS_ARGV,
   initialLaunchArgvOf,
   isNativeDesktopProgram,
   nativeAdapterOf,

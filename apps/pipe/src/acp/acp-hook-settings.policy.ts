@@ -1,12 +1,13 @@
 import type { JsonRecord } from "./acp.types.ts";
-import type { HookCommand, HookEvent, HookGroup, HookTable } from "./acp-hook.types.ts";
+import type { HookCommand, HookEvent, HookGroup, HookTable } from "./acp-hook-edge.types.ts";
 import { arrayField, isJsonRecord, numberField, recordField, stringField } from "./acp-json.policy.ts";
 
 /*
- * Claude Code's settings hooks as `seatd-pipe --claude-hook` runs them for an `agy` chat. A settings file's `hooks` maps
- * an event to matcher groups, each `{matcher?, hooks: [{type: "command", command, timeout?, async?}]}`; only `command`
- * hooks run (a `prompt` or `agent` hook asks a Claude model, which an `agy` chat has none of). Sources are read in
- * Claude Code's order (managed, user, project, local) and their groups are concatenated per event: no source replaces
+ * Claude Code's settings hooks as `seatd-pipe --agy` runs them for an `agy` session. A settings file's `hooks` maps an
+ * event to matcher groups, each `{matcher?, hooks: [{type: "command", command, timeout?, async?}]}`; only `command` hooks run
+ * (a `prompt` or `agent` hook asks a Claude model, which an `agy` session has none of). Sources are read in Claude
+ * Code's order (managed, user, project, local, then Desktop's `--settings` and each `--extra-settings` file) and their
+ * groups are concatenated per event, as Splice's `LoginInterception.concat` merges overlays: no source replaces
  * another's hooks. `disableAllHooks: true` turns off the hooks of its own source's tier and of those below it, and in
  * managed settings every hook; there, `allowManagedHooksOnly: true` keeps only the managed hooks. A matcher is a
  * tool-name pattern for PreToolUse and PostToolUse (absent, empty and `*` match all; otherwise a whole-name regular
@@ -39,9 +40,11 @@ const MS_PER_SECOND = 1000;
 /** The longest a timer waits (2^31 - 1 ms); a longer `timeout` would fire at once. */
 const MAX_TIMEOUT_MS = 2_147_483_647;
 const MATCH_ALL = "*";
+const SETTINGS_FLAG = "--settings";
+const OPERANDS = "--";
 
 /** Authority tier of a settings source: lower tiers can never disable or override higher tiers' hooks. */
-type SettingsScope = "managed" | "user" | "local" | "project";
+type SettingsScope = "managed" | "extra" | "user" | "local" | "project";
 
 /** One settings source as read: where it came from (for the log), its authority tier, and its parsed JSON. */
 interface SettingsSource {
@@ -56,11 +59,12 @@ function commandOf(raw: JsonRecord): HookCommand | undefined {
     return undefined;
   }
   const seconds = numberField(raw, "timeout");
+  const hasOwnTimeout = seconds !== undefined && seconds > 0;
   let timeoutMs = DEFAULT_TIMEOUT_MS;
-  if (seconds !== undefined && seconds > 0) {
+  if (hasOwnTimeout) {
     timeoutMs = Math.min(Math.round(seconds * MS_PER_SECOND), MAX_TIMEOUT_MS);
   }
-  return { command, timeoutMs, isAsync: raw.async === true };
+  return { command, timeoutMs, hasOwnTimeout, isAsync: raw.async === true };
 }
 
 function groupOf(raw: JsonRecord): HookGroup | undefined {
@@ -103,7 +107,8 @@ function concatHookTables(tables: readonly HookTable[]): HookTable {
 }
 
 const SCOPE_RANK: Readonly<Record<SettingsScope, number>> = {
-  managed: 3,
+  managed: 4,
+  extra: 3,
   user: 2,
   local: 1,
   project: 0,
@@ -120,7 +125,7 @@ function hasManagedSetting(
 /**
  * The sources whose hooks run, with managed-only and scoped `disableAllHooks` applied: managed policy always wins,
  * and `disableAllHooks` in a lower-authority source (such as a project repo) never silences higher-authority hooks
- * (managed or user).
+ * (managed, `--extra-settings`, or user).
  */
 function keptSourcesOf(sources: readonly SettingsSource[]): readonly SettingsSource[] {
   if (hasManagedSetting(sources, "disableAllHooks")) {
@@ -182,14 +187,31 @@ function commandsFor(
     .flatMap((group) => group.commands);
 }
 
+/** Desktop's `--settings` values among Claude's own options (before any `--`), each a path or inline JSON, in order. */
+function settingsFlagValuesOf(args: readonly string[]): readonly string[] {
+  const values: string[] = [];
+  for (let at = 0; at < args.length && args[at] !== OPERANDS; at += 1) {
+    const arg = args[at] ?? "";
+    const next = args[at + 1];
+    if (arg.startsWith(`${SETTINGS_FLAG}=`)) {
+      values.push(arg.slice(SETTINGS_FLAG.length + 1));
+    } else if (arg === SETTINGS_FLAG && next !== undefined) {
+      values.push(next);
+      at += 1;
+    }
+  }
+  return values.filter((value) => value.trim().length > 0);
+}
+
 export type { SettingsScope, SettingsSource };
 export {
   brokenMatchersOf,
   commandsFor,
+  hasManagedSetting,
   hookTableOf,
   keptSourcesOf,
-  matcherPatternOf,
   matcherTakes,
   mergeHookSources,
   POST_TOOL_USE_FAILURE,
+  settingsFlagValuesOf,
 };

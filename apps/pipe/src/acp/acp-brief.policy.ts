@@ -15,15 +15,23 @@ import { agyCatalogNameOf } from "./acp-mcp-status.policy.ts";
  * server's `instructions` are given whole; a tool Desktop marks as always loaded (`_meta["anthropic/alwaysLoad"]`,
  * the tools a Claude session holds from its first message) is given with its whole description and input schema,
  * and every other tool by name, as a Claude session is given it, with where its whole definition is read. The model
- * ids Desktop accepts are listed, or it is said that there are none. How the brief
- * reaches the agent is the session's to decide; nothing here knows.
+ * ids Desktop accepts are listed, or the reason there are none is said. `acp-delivery.service.ts` decides how the
+ * brief reaches the agent; nothing here knows.
  */
 
 const ALWAYS_LOAD = "anthropic/alwaysLoad";
 
+/** The model ids a session tool takes, or why there are none. */
+type BriefModelIds =
+  | { readonly kind: "desktop"; readonly ids: readonly string[] }
+  | { readonly kind: "gateway"; readonly ids: readonly string[] }
+  | { readonly kind: "none"; readonly reason: string };
+
 interface BriefServer {
   /** The name the agent calls the server by. */
   readonly name: string;
+  /** The agent's own config has a server of this name, and that one is the server its calls reach. */
+  readonly isAgentsOwn?: boolean | undefined;
   /** The server's own `instructions`, as its `initialize` result gave them. */
   readonly instructions: string | undefined;
   /** The server's tools as its `tools/list` gave them; none when the session never saw its list. */
@@ -32,16 +40,15 @@ interface BriefServer {
 
 interface BriefInput {
   /** Desktop's `systemPrompt` and `appendSystemPrompt`, whole. */
-  readonly desktopPrompt: string;
+  readonly desktopPrompt: string | undefined;
   readonly servers: readonly BriefServer[];
-  /** Servers of Desktop's that are turned off for the session. */
+  /** Servers Desktop configured that the person's share keeps from the agent. */
   readonly offServerNames: readonly string[];
-  /** The model ids Desktop accepts; none when it gave no list. */
-  readonly models: readonly string[];
+  readonly models: BriefModelIds;
   /** Claude's memory files, as `acp-memory.policy.ts` gives them. */
-  readonly memory?: string | undefined;
+  readonly memory: string | undefined;
   /** The local skill index, as `acp-skill-index.policy.ts` gives it. */
-  readonly skillIndex?: string | undefined;
+  readonly skillIndex: string | undefined;
 }
 
 // Claude Code attributes a request with a volatile standalone header. Keep real instructions verbatim.
@@ -107,19 +114,24 @@ function namedToolsOf(tools: readonly JsonRecord[]): readonly { name: string; to
 const CALLING_SECTION = [
   "## How Claude Desktop's tools are called here",
   'Claude Desktop names its tools `mcp__<server>__<tool>`. Here each one is the tool `<tool>` of the MCP server `<server>`, called with `call_mcp_tool` (`ServerName: "<server>"`, `ToolName: "<tool>"`, `Arguments: { ... }`). No tool of these servers is declared to you under a name of its own, and none goes through a `call_tool` tool.',
-  "These servers connect as you begin to answer, so `call_mcp_tool` may be missing from the tools declared to you in the first step of an answer. That is no sign that they are unavailable: it is declared to you from your next step on. When you need one of their tools and `call_mcp_tool` is not declared yet, read that tool's schema file first, which is a step of its own, and then call the tool. Never say that a tool listed here cannot be called before you have tried it.",
   "A tool whose description and input schema are written below is called from what is written. Any other tool's whole description and input schema are in its schema file, `<appDataDir>/mcp/<server>/<tool>.json`, the folder your MCP server list describes: read that file before your first call to the tool.",
 ];
 
-function modelSectionOf(models: readonly string[]): readonly string[] {
+function modelSectionOf(models: BriefModelIds): readonly string[] {
   const heading = "## Model ids";
-  if (models.length === 0) {
+  if (models.kind === "none") {
     return [
       heading,
-      "No list of model ids reached this session: Claude Desktop passed none. Where a tool takes `model`, pass an id only when the person or a tool result gave it to you exactly; otherwise leave `model` out so the session inherits, and say that you did.",
+      `No list of model ids reached this session: ${models.reason} Where a tool takes \`model\`, pass an id only when the person or a tool result gave it to you exactly; otherwise leave \`model\` out so the session inherits, and say that you did.`,
     ];
   }
-  const listed = models.map((id) => `\`${id}\``).join(", ");
+  const listed = models.ids.map((id) => `\`${id}\``).join(", ");
+  if (models.kind === "gateway") {
+    return [
+      heading,
+      `Claude Desktop gave this session no list of model ids, so these are the ids its gateway serves, exactly as written. Pass one whole wherever a tool takes \`model\`: ${listed}.`,
+    ];
+  }
   return [
     heading,
     `These are the model ids Claude Desktop accepts, exactly as written. Pass one whole wherever a tool takes \`model\`: ${listed}.`,
@@ -147,6 +159,11 @@ function unseenServerLineOf(server: BriefServer): string {
 
 function serverSectionOf(server: BriefServer): readonly string[] {
   const sections = [`### Server \`${server.name}\``];
+  if (server.isAgentsOwn === true) {
+    sections.push(
+      "Your own configuration has an MCP server of this name, and that one is the server your calls reach, not a second one from Claude Desktop.",
+    );
+  }
   if (server.instructions !== undefined && server.instructions.trim().length > 0) {
     sections.push(server.instructions);
   }
@@ -172,7 +189,7 @@ function serverSectionOf(server: BriefServer): readonly string[] {
 /** The whole brief; none when there is nothing of Desktop's or the person's to give. */
 function sessionBriefOf(input: BriefInput): string | undefined {
   const hasContent =
-    input.desktopPrompt !== "" ||
+    input.desktopPrompt !== undefined ||
     input.servers.length > 0 ||
     input.offServerNames.length > 0 ||
     input.memory !== undefined ||
@@ -188,7 +205,7 @@ function sessionBriefOf(input: BriefInput): string | undefined {
     sections.push(...CALLING_SECTION);
   }
   sections.push(...modelSectionOf(input.models));
-  if (input.desktopPrompt !== "") {
+  if (input.desktopPrompt !== undefined) {
     sections.push("## Claude Desktop's instructions", input.desktopPrompt);
   }
   if (input.servers.length > 0) {
@@ -203,18 +220,17 @@ function sessionBriefOf(input: BriefInput): string | undefined {
       .map((name) => `\`${name}\``)
       .join(", ");
     sections.push(
-      `## MCP servers turned off in this session\nThese servers of Claude Desktop are turned off here, so their tools cannot be called: ${off}.`,
+      `## MCP servers kept from this session\nThe person's MCP share keeps these servers of Claude Desktop out of this session, so their tools cannot be called here: ${off}.`,
     );
   }
   if (input.memory !== undefined) {
     sections.push(input.memory);
   }
   if (input.skillIndex !== undefined) {
-    // Under its own heading, so a change to the memory files above does not tell the index again, nor the reverse.
-    sections.push("## Claude skills", input.skillIndex);
+    sections.push(input.skillIndex);
   }
   return sections.join("\n\n");
 }
 
-export type { BriefServer };
-export { desktopPromptOf, sessionBriefOf, textPartsOf, toolRecordsOf };
+export type { BriefInput, BriefModelIds, BriefServer };
+export { desktopPromptOf, isAlwaysLoaded, sessionBriefOf, textPartsOf, toolRecordsOf };

@@ -1,7 +1,6 @@
 import { parseClaudeArgs } from "../../acp/acp-args.policy.ts";
 import type { JsonRecord } from "../../acp/acp-json.types.ts";
 import { fixture } from "../../adapters/host-files/_native-fixture.ts";
-import type { ClaudePlaces } from "../../adapters/host-files/claude-typed-skill.adapter.ts";
 import { exchangeRecords } from "../../adapters/sqlite/exchange.sqlite.ts";
 import type { Dispatch } from "../../stream/operation.types.ts";
 import { bindOperations } from "../../stream/operation-binding.service.ts";
@@ -13,7 +12,6 @@ import { received } from "./_desktop-stdio.adapter.ts";
 import { InteractiveAgy } from "./agy-interactive.adapter.ts";
 import { hookRunOf } from "./agy-pipe-lines.policy.ts";
 import { agyRosterOf } from "./agy-roster.policy.ts";
-import { receiveHook } from "./agy-terminal-hook.adapter.ts";
 
 const COLUMNS = 80;
 const { rmSync, temporary }: typeof fixture = fixture;
@@ -42,16 +40,12 @@ interface OwnershipScene {
   close(): Promise<void>;
 }
 
-/** A scene's AGY, told the person's Claude setup at `claude` when the scene names one. */
-function terminal(dir: string, launch: readonly string[], claude?: ClaudePlaces): InteractiveAgy {
+function terminal(dir: string): InteractiveAgy {
   const adapter = new InteractiveAgy({
-    start: (): never => {
-      throw new Error("This scene starts no program");
-    },
-    standard: { folder: dir, library: "" },
+    standard: { folder: dir, library: "", namespace: [] },
     binary: "",
     prefix: "claude-antigravity--",
-    launch: parseClaudeArgs(launch, { fallbackVersion: "2.1.358" }),
+    launch: parseClaudeArgs([], { fallbackVersion: "2.1.358" }),
     model: "gemini-helium",
     effort: "low",
     log: (): void => undefined,
@@ -62,7 +56,6 @@ function terminal(dir: string, launch: readonly string[], claude?: ClaudePlaces)
       origin: { bootId: undefined, pidDomain: undefined },
       close: (): void => undefined,
     },
-    ...(claude && { claude }),
   });
   return adapter;
 }
@@ -108,13 +101,12 @@ function callers(
   };
   return { reply, control, ask };
 }
-/** `claude` says where in the scene's folder the person's Claude setup lies, when it has one. */
-function scene(launch: readonly string[] = [], claude?: (dir: string) => ClaudePlaces): OwnershipScene {
+function scene(): OwnershipScene {
   const dir = temporary("seatd-ownership-");
   const writes: string[] = [];
   const frames: JsonRecord[] = [];
   let frame = panel;
-  const adapter = terminal(dir, launch, claude?.(dir));
+  const adapter = terminal(dir);
   const translator = desktopOperations({ sessionId: session, uuid: () => crypto.randomUUID() }, (line) => {
     frames.push(JSON.parse(line));
   });
@@ -122,7 +114,6 @@ function scene(launch: readonly string[] = [], claude?: (dir: string) => ClaudeP
   const wall = adapter;
   Object.assign(adapter, {
     profile: dir,
-    mode: "default",
     roster: agyRosterOf("gemini-helium-low\tGemini Helium (Low)"),
     screen: { frame: () => frame, [Symbol.dispose]: (): void => undefined },
     term: { write: (key: string) => writes.push(key), close: (): void => undefined },
@@ -157,18 +148,6 @@ function scene(launch: readonly string[] = [], claude?: (dir: string) => ClaudeP
     },
   };
 }
-/** AGY's editor program hands over the text in AGY's editor. The reply is what the editor is left with. */
-function handOver(s: OwnershipScene, draft: string): JsonRecord[] {
-  const answers: JsonRecord[] = [];
-  receiveHook(s.wall, {
-    payload: { draft },
-    gone: new Promise<void>(() => undefined),
-    answer: (value: JsonRecord): void => {
-      answers.push(value);
-    },
-  });
-  return answers;
-}
 function paste(text: string): string {
   return `\x1b[200~${text}\x1b[201~`;
 }
@@ -196,9 +175,9 @@ function liveEditor(s: OwnershipScene): { file: string; live(bodies: string[], d
     } else {
       selectedPrompt = ">";
     }
-    let selectedHint: "press ↑ to edit queued messages" | "esc to cancel";
+    let selectedHint: "Press up to edit queued messages" | "esc to cancel";
     if (bodies.length > 0) {
-      selectedHint = "press ↑ to edit queued messages";
+      selectedHint = "Press up to edit queued messages";
     } else {
       selectedHint = "esc to cancel";
     }
@@ -243,14 +222,4 @@ const row = (content: string, index: number): string =>
     [wireNames.stepIndex]: index,
   })}\n`;
 
-/** AGY's finished answer, as its transcript records one. */
-const said = (content: string, index: number): string =>
-  `${JSON.stringify({
-    type: "PLANNER_RESPONSE",
-    status: "DONE",
-    source: "MODEL",
-    content,
-    [wireNames.stepIndex]: index,
-  })}\n`;
-
-export { bar, handOver, liveEditor, type OwnershipScene, panel, paste, queue, row, said, scene };
+export { bar, liveEditor, type OwnershipScene, panel, paste, queue, row, scene };

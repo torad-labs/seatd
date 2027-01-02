@@ -1,7 +1,7 @@
 import type { JsonRecord } from "../../acp/acp-json.types.ts";
 import type { Command, Observation } from "../../stream/operation.types.ts";
 import { failureOwner, failureSources } from "../../stream/operation-failure.policy.ts";
-import { modelField, typedModel } from "./exchange-model.policy.ts";
+import { modelField, pickerEvidence } from "./exchange-model.policy.ts";
 
 function boundaryDetails(command: Extract<Command, { kind: "boundary" }>): JsonRecord {
   const { intent } = command;
@@ -23,10 +23,36 @@ function summary(exchange: Command | Observation, alias: (id: string) => string)
         priority: exchange.priority,
         ...(typeof exchange.before === "string" && { before: alias(exchange.before) }),
       };
+    case "unresolvedInput":
+      return { source: "seatd", cause: "missing_evidence" };
+    case "pendingInput":
+      return { source: "native_terminal", count: exchange.count };
     case "inputReceipt":
       return { step: exchange.step, source: "native_transcript", members: exchange.members.map(alias) };
-    case "withdrawal":
-      return { source: "seatd", target: alias(exchange.target) };
+    case "terminalGesture":
+      return {
+        source: "seatd",
+        action: exchange.action,
+        target: alias(exchange.target),
+        count: exchange.count,
+      };
+    case "pendingRows":
+      return { source: "native_terminal", previous: exchange.previous, members: exchange.members.map(alias) };
+    case "nativePromotion":
+      return { target: alias(exchange.target), count: exchange.count, source: "receipt_after_gesture" };
+    case "withdrawal": {
+      let selectedSource: "native_terminal" | "seatd";
+      if (exchange.disposition === "native_recalled") {
+        selectedSource = "native_terminal";
+      } else {
+        selectedSource = "seatd";
+      }
+      return {
+        source: selectedSource,
+        target: alias(exchange.target),
+        disposition: exchange.disposition,
+      };
+    }
     default:
       return registrationSummary(exchange, alias);
   }
@@ -44,21 +70,18 @@ function registrationSummary(exchange: Command | Observation, alias: (id: string
     case "selectModel":
       return {
         explicit: exchange.model !== undefined,
-        ...(exchange.effort !== undefined && { isEffort: true }),
         ...modelField("requestedModel", exchange.model, alias),
         ...(exchange.model !== undefined && { model: alias(exchange.model) }),
       };
     case "replaceTools":
-      return { servers: exchange.servers.allNames.length };
-    case "reconnectTools":
-      return { server: alias(exchange.server) };
-    case "switchTools":
-      return { server: alias(exchange.server), on: exchange.isOn };
+      return { servers: exchange.names.length };
     case "toolRpc":
       return { server: alias(exchange.server), hasId: exchange.message.id !== undefined };
     case "toolRegistration":
       return {
         source: "seatd",
+        bundled: exchange.isBundled,
+        early: exchange.early,
         servers: exchange.servers,
         manifests: exchange.manifests,
         eager: exchange.eager,
@@ -90,13 +113,17 @@ function taskSummary(exchange: Command | Observation, alias: (id: string) => str
         outcome: exchange.outcome ?? "open",
       };
     case "childMessage":
-    case "message":
       return {
-        ...("child" in exchange && { child: alias(exchange.child), parent: alias(exchange.parent) }),
+        child: alias(exchange.child),
+        parent: alias(exchange.parent),
         step: exchange.step,
         item: exchange.contentBlock.kind,
         ...("call" in exchange.contentBlock && { call: alias(exchange.contentBlock.call) }),
       };
+    case "childProgress":
+      return { child: alias(exchange.child), step: exchange.step };
+    case "transport":
+      return { status: exchange.status };
     case "pickup":
       return {
         step: exchange.step,
@@ -107,35 +134,8 @@ function taskSummary(exchange: Command | Observation, alias: (id: string) => str
         }),
       };
     case "ownerRead":
-    case "joined":
+    case "toolProgress":
       return { step: exchange.step };
-    default:
-      return editorSummary(exchange, alias);
-  }
-}
-/** What goes in and out of the owner's own editor and screen. Of a text, only its length. */
-function editorSummary(exchange: Command | Observation, alias: (id: string) => string): JsonRecord {
-  switch (exchange.kind) {
-    case "handedBack":
-      return {
-        source: "native_notice",
-        ...(exchange.text !== undefined && { length: exchange.text.length }),
-      };
-    case "draft":
-      return { source: "native_editor", length: exchange.text.length };
-    case "partial":
-      return { step: exchange.step, length: exchange.text.length };
-    case "partialEnd":
-      return { step: exchange.step };
-    case "surface":
-      return { act: exchange.act };
-    case "mode":
-    case "selectMode":
-      return { mode: alias(exchange.mode) };
-    case "addFolder":
-      return { folder: alias(exchange.path) };
-    case "promoteByInterrupt":
-      return { target: alias(exchange.target) };
     default:
       return detail(exchange, alias);
   }
@@ -146,17 +146,16 @@ function detail(exchange: Command | Observation, alias: (id: string) => string):
       return {
         cancelQueued: exchange.shouldCancelQueued === true,
         cancelLoopWakeups: exchange.shouldCancelLoopWakeups === true,
-        ...(exchange.returned?.length && { returned: exchange.returned.length }),
         ...(exchange.target !== undefined && { target: alias(exchange.target) }),
       };
     case "waiting":
       return { waiting: exchange.isWaiting, count: exchange.previews.length };
     case "open":
       return {
-        servers: exchange.tools?.allNames.length ?? 0,
+        servers: exchange.tools?.names.length ?? 0,
         lookup: exchange.lookup?.mode,
         lookupSource: exchange.lookup?.source,
-        hasReview: Boolean(exchange.desktop?.reviews.length),
+        hasReview: exchange.review !== undefined || Boolean(exchange.desktop?.reviews.length),
         ...(exchange.desktop && {
           promptHooks: exchange.desktop.prompts.length,
           instructionLength: exchange.desktop.instructions.length,
@@ -174,7 +173,6 @@ function detail(exchange: Command | Observation, alias: (id: string) => string):
       return {
         ...("origin" in exchange && { origin: exchange.origin }),
         lengths: exchange.parts.map((part) => part.length),
-        ...(exchange.files !== undefined && { files: exchange.files.length }),
       };
     case "decision":
       return {
@@ -182,8 +180,6 @@ function detail(exchange: Command | Observation, alias: (id: string) => string):
         verdict: exchange.verdict,
         ...(exchange.call !== undefined && { call: alias(exchange.call) }),
         ...(exchange.updatedPermissions && { permissionEdits: exchange.updatedPermissions.length }),
-        ...(exchange.message !== undefined && { messageLength: exchange.message.length }),
-        ...(exchange.isInterrupt === true && { interrupts: true }),
       };
     default:
       return resultSummary(exchange, alias);
@@ -199,18 +195,17 @@ function resultSummary(exchange: Command | Observation, alias: (id: string) => s
         ...(exchange.hasQueuePromotion === true && { queuePromotion: true }),
         hasModel: exchange.model !== undefined,
       };
+    case "progress":
+      return { step: exchange.step, length: exchange.text.length, isDone: exchange.state === "DONE" };
     case "stopHook":
-      return { termination: exchange.termination, idle: exchange.isIdle };
+      return { termination: exchange.termination ?? "absent", idle: exchange.isIdle, step: exchange.step };
     case "terminal":
       return {
         source: "execution_endpoint",
-        ...(exchange.result.source === "stop_and_planner" && {
+        ...((exchange.result.source === "stop_and_planner" ||
+          exchange.result.source === "terminal_and_planner") && {
           evidence: exchange.result.source,
           step: exchange.result.step,
-        }),
-        ...((exchange.result.source === "native_transcript" ||
-          exchange.result.source === "native_notice") && {
-          evidence: exchange.result.source,
         }),
         status: exchange.status,
         hasUsage: exchange.result.usage !== undefined,
@@ -236,15 +231,19 @@ function responseSummary(exchange: Command | Observation, alias: (id: string) =>
       if (exchange.facts.seatd_source === "registration") {
         return { source: "seatd", registration: true };
       }
-      if (exchange.facts.source === "native_notice") {
-        // The owner's own notice that it stopped. The messages it handed back are each journaled by name.
-        return { source: "native_notice", interrupted: exchange.facts.interrupted === true };
+      if (exchange.facts.outcome === "applied" || exchange.facts.outcome === "too_late") {
+        let selectedSource: "native_terminal" | "seatd";
+        if (exchange.facts.source === "native_terminal") {
+          selectedSource = "native_terminal";
+        } else {
+          selectedSource = "seatd";
+        }
+        return {
+          outcome: exchange.facts.outcome,
+          source: selectedSource,
+        };
       }
-      if (exchange.facts.source === "native_key") {
-        // The owner's send-now key was typed. Nothing here says what the owner then did.
-        return { source: "native_key" };
-      }
-      return typedModel(exchange.facts, alias);
+      return pickerEvidence(exchange.facts, alias);
     case "callbackIssue":
     case "unavailable":
       return {

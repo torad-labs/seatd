@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { usageOfSessionUpdate } from "./acp-control.policy.ts";
 import { wireObject } from "./acp-json.policy.ts";
-import { parseWakeupStepsFromChunk } from "./acp-wakeup.policy.ts";
+import { chatQuestionReadOf, parseWakeupStepsFromChunk } from "./acp-wakeup.policy.ts";
 
 /*
  * Behavior tests for pure reactive wakeup parsing (`agy` `transcript.jsonl`), JSON-encoded transcript arg
@@ -127,6 +127,38 @@ test("parses reactive [Message] wakeups, PLANNER_RESPONSE steps, and GENERIC res
   ]);
 });
 
+test("a read agy cut short is marked so, since part of a message is not the message", () => {
+  const content = "<USER_REQUEST>\nA long brief that agy cut…";
+  const line = JSON.stringify(
+    wireObject([
+      ["type", "USER_INPUT"],
+      ["step_index", CUT_READ_STEP],
+      ["content", content],
+      ["truncated_fields", ["content"]],
+    ]),
+  );
+
+  expect(parseWakeupStepsFromChunk(line)).toEqual([
+    { kind: "user_input", stepIndex: CUT_READ_STEP, content, isTruncated: true },
+  ]);
+
+  const cutGeneric = JSON.stringify(
+    wireObject([
+      ["type", "GENERIC"],
+      ["source", "MODEL"],
+      ["status", "DONE"],
+      ["content", "User responded to your questions:\nQ1: Approach?\nA1: Short"],
+      ["truncated_fields", ["content"]],
+    ]),
+  );
+  const [genericStep] = parseWakeupStepsFromChunk(cutGeneric);
+  expect(genericStep).toMatchObject({ kind: "tool_result", isTruncated: true });
+  if (genericStep?.kind !== "tool_result") {
+    throw new Error("Expected tool_result step");
+  }
+  expect(chatQuestionReadOf(genericStep)).toBeUndefined();
+});
+
 /** What the parser makes of a command's step as `agy` records it: its status, its exit code and its text. */
 function commandStatusOf(step: {
   readonly status: string;
@@ -209,3 +241,5 @@ test("a window capacity or incomplete step breakdown alone gives no context meas
     outputTokens: SAMPLE_OUTPUT_TOKENS,
   });
 });
+
+const CUT_READ_STEP = 12;

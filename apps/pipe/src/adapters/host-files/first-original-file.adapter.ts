@@ -1,0 +1,100 @@
+import {
+  closeSync,
+  constants,
+  fstatSync,
+  mkdirSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+} from "node:fs";
+import { writePrivateFile } from "@seatd/host/files/private-file";
+import { codeOf } from "@seatd/protocol/thrown-error";
+import { noteWritten } from "./replace-file.adapter.ts";
+
+/*
+ * Confined `node:fs` for keeping the first original of something seatd-pipe is about to change in another program's
+ * store (`agy-pinned-servers.sqlite.ts`), so it can be put back by hand. The original is made new at its place by
+ * `@seatd/host/files/private-file`'s `writePrivateFile`, the one whole-file write: written whole, owner-only and
+ * synced under a dotted name of its own in the same folder, then linked to its place, which link(2) refuses when
+ * anything is already there, a dangling link included, and replaces nothing. So the place holds either nothing or a
+ * whole, synced original, wherever the process stops. What is already at the place is handed back, its bytes when
+ * it is a regular file, for the caller to judge whether it is an original; nothing is judged here. A save stopped
+ * part way leaves its own name behind, holding part of an original; each save of the same original removes those
+ * first, and only those: the dotted name, then a random UUID, then `.tmp` (or nothing, as saves before it left
+ * them). Bun's file API takes no creation mode and cannot refuse an existing file. `CONTRIBUTING.md` lists
+ * the exception.
+ */
+
+const OWNER_ONLY = 0o600;
+const OWNER_DIR = 0o700;
+/** The random part of a save's own name, as `crypto.randomUUID` writes it, and the temporary's suffix. */
+const SAVE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?:\.tmp)?$/u;
+const READ_WITHOUT_FOLLOWING: number = constants.O_RDONLY + constants.O_NOFOLLOW + constants.O_NONBLOCK;
+
+type FirstOriginal =
+  /** The original is now whole and synced at its place. */
+  | { readonly kind: "saved" }
+  /** Something was already at its place and was left there: its bytes when it is a regular file, else none. */
+  | { readonly kind: "found"; readonly existing: Uint8Array | undefined };
+
+/** The bytes at `path` when it is a regular file; none for a link, a folder or anything else. */
+function regularFileBytesSync(path: string): Uint8Array | undefined {
+  let descriptor: number;
+  try {
+    descriptor = openSync(path, READ_WITHOUT_FOLLOWING);
+  } catch (error: unknown) {
+    if (codeOf(error) === "ELOOP") {
+      return undefined;
+    }
+    throw error;
+  }
+  try {
+    if (!fstatSync(descriptor).isFile()) {
+      return undefined;
+    }
+    return new Uint8Array(readFileSync(descriptor));
+  } finally {
+    closeSync(descriptor);
+  }
+}
+
+/** Removes what earlier saves of `name` left in `dir` when they stopped part way. */
+function removeStoppedSavesSync(dir: string, name: string): void {
+  const prefix = `.${name}.`;
+  for (const entry of readdirSync(dir)) {
+    if (entry.startsWith(prefix) && SAVE_ID.test(entry.slice(prefix.length))) {
+      rmSync(`${dir}/${entry}`, { force: true });
+    }
+  }
+}
+
+/**
+ * Keeps `bytes` at `dir/name`, owner-only and synced with its folder, unless something is already there, which is
+ * left as it is and handed back. Throws when it can do neither, or when the folder's sync is not confirmed, so the
+ * caller changes nothing.
+ */
+function keepFirstOriginalSync(dir: string, name: string, bytes: Uint8Array): FirstOriginal {
+  mkdirSync(dir, { recursive: true, mode: OWNER_DIR });
+  removeStoppedSavesSync(dir, name);
+  const place = `${dir}/${name}`;
+  const written = writePrivateFile(place, bytes, {
+    mode: OWNER_ONLY,
+    unique: crypto.randomUUID(),
+    isHidden: true,
+  });
+  if (!written.ok) {
+    if (codeOf(written.error.cause) !== "EEXIST") {
+      throw written.error.cause;
+    }
+    return { kind: "found", existing: regularFileBytesSync(place) };
+  }
+  if (written.value.folderSync === "unconfirmed") {
+    throw written.value.cause;
+  }
+  noteWritten(place, written.value);
+  return { kind: "saved" };
+}
+
+export type { FirstOriginal };
+export { keepFirstOriginalSync };

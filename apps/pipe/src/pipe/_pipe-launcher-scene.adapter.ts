@@ -1,4 +1,5 @@
-import { isProcessRunning, ownGroup } from "../acp/_acp-launch-witness-scene.ts";
+import { isThere } from "../acp/_acp-fake-agy-control.adapter.ts";
+import { ownGroup } from "../acp/_acp-launch-witness-scene.ts";
 import { type End, endEach, ownFolder } from "../acp/_acp-owned-processes.ts";
 import { realPathOf } from "../adapters/host-files/real-path.adapter.ts";
 import { ownStateHome } from "./_pipe-state-home.ts";
@@ -49,7 +50,7 @@ async function launcherScene(name: string): Promise<LauncherScene> {
 }
 
 async function untilSeenToEnd(pid: number): Promise<void> {
-  while (isProcessRunning(pid)) {
+  while (isThere(pid)) {
     await Bun.sleep(1);
   }
 }

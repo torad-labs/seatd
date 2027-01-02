@@ -10,8 +10,6 @@ import { launchRecorded } from "./pipe-stream-launch.service.ts";
 const SETTLE_MS = 300;
 const SHELL = "/bin/sh";
 const EXIT = 5;
-/** How often the wait for the program's end looks, a millisecond apart: many times what a shell takes to end. */
-const ENDED_LOOKS = 5000;
 let folder = "";
 
 beforeAll(async () => {
@@ -72,14 +70,7 @@ async function* typedAsItEnds(): AsyncGenerator<Uint8Array> {
       children?.kind === "known" && children.value.some((pid) => processes?.isExitedUnreaped?.(pid) === true)
     );
   };
-  // The wait holds this process still, so no timeout of the test's can end it. It ends itself, and says what it saw.
-  for (let looks = 0; !isEnded(); looks += 1) {
-    if (looks === ENDED_LOOKS) {
-      const children = JSON.stringify(processes?.children(process.pid));
-      throw new Error(
-        `no child of this process was seen ended and not yet collected; its children: ${children}`,
-      );
-    }
+  while (!isEnded()) {
     Bun.sleepSync(1);
   }
   yield await Promise.resolve(new TextEncoder().encode("too late\n"));

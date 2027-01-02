@@ -1,11 +1,9 @@
 import { expect, test } from "bun:test";
-import type { JsonRecord } from "../../acp/acp-json.types.ts";
 import type { Observation } from "../../stream/operation.types.ts";
 import { wireNames } from "../../stream/operation-keys.policy.ts";
 import { required } from "../../stream/operation-value.policy.ts";
 import { project } from "./_desktop-stdio.adapter.ts";
 import { DirectTasks } from "./agy-direct-tasks.service.ts";
-import { hookRunOf } from "./agy-pipe-lines.policy.ts";
 import { terminalTask } from "./agy-terminal-task.policy.ts";
 
 const TASK_STEP_3 = 3;
@@ -37,7 +35,8 @@ test("terminal task, hook launch and late host completion identify one address",
     const end = required(terminalTask(done, root));
     expect(end.state).toBe("DONE");
     if (index === TASK_STEP_3) {
-      tasks.stoppedCommand(task);
+      tasks.beginStop(task);
+      tasks.settleShell(task, true);
     }
     tasks.step(
       {
@@ -92,7 +91,7 @@ test("only a complete native spawn result binds a child to its actual tool call"
   expect(tasks.children.get(id)?.root).toBe(root);
 });
 
-test("a command that ended by itself is not called stopped by a Stop that comes late, and its sibling goes on", () => {
+test("an owner completion during a stop request is reported immediately and cannot be relabelled", () => {
   const seen: Observation[] = [];
   const tasks = new DirectTasks((event) => seen.push(event));
   const task = `${root}/task-1`;
@@ -101,6 +100,9 @@ test("a command that ended by itself is not called stopped by a Stop that comes 
     tasks.launches.set(i + 1, { root, category: "command", task: address, call: `call-${i}` });
     tasks.running(i + 1, root);
   }
+  expect(tasks.beginStop(task, "click")).toBe(true);
+  expect(tasks.beginStop(task, "also")).toBe(false);
+  expect([...required(tasks.stopping.get(task))]).toEqual(["click", "also"]);
   tasks.step(
     {
       state: "DONE",
@@ -111,54 +113,17 @@ test("a command that ended by itself is not called stopped by a Stop that comes 
     root,
   );
   expect(seen.at(-1)).toMatchObject({ kind: "taskEnded", id: task, outcome: "completed" });
-  tasks.stoppedCommand(task);
+  expect(seen.filter((e) => e.kind === "unavailable")).toEqual([
+    { kind: "unavailable", id: "click", reason: "uncertain" },
+    { kind: "unavailable", id: "also", reason: "uncertain" },
+  ]);
+  expect(tasks.stopping.has(task)).toBe(false);
+  tasks.settleShell(task, true);
   expect(seen.filter((e) => e.kind === "taskEnded")).toHaveLength(1);
   expect([...tasks.shell.keys()]).toEqual([sibling]);
   expect(project(seen).filter((row) => row.subtype === "task_notification")).toMatchObject([
     { [wireNames.taskId]: task, status: "completed" },
   ]);
+  expect(tasks.stopping.size).toBe(0);
   tasks.close();
-});
-
-test("a Stop of an agent is the answer to that agent's next hook, and is told once the agent has ended", () => {
-  const seen: Observation[] = [];
-  const tasks = new DirectTasks((event) => seen.push(event));
-  const hook = (child: string, payload: JsonRecord): JsonRecord | undefined =>
-    tasks.hook(
-      required(
-        hookRunOf({
-          payload: { conversationId: child, rootConversationId: root, ...payload },
-          gone: new Promise<void>(() => undefined),
-          answer: () => undefined,
-        }),
-      ),
-    );
-  const invocation = { hookEventName: "PreInvocation" };
-  for (const child of ["left", "right"]) {
-    tasks.children.set(child, { root, category: "agent", task: child, call: `call-${child}` });
-  }
-  expect(tasks.stopChild({ kind: "stopTask", id: "none", target: "other" })).toBeUndefined();
-  expect(tasks.stopChild({ kind: "stopTask", id: "click", target: "left" })).toBe("transferring");
-  expect(tasks.stopChild({ kind: "stopTask", id: "again", target: "left" })).toBe("transferring");
-  expect(seen).toEqual([]);
-  // Its sibling goes on, and so does the chat.
-  expect(hook("right", invocation)).toBeUndefined();
-  const call = { id: "a", name: "run_command", args: {} };
-  expect(hook("left", { hookEventName: "PreToolUse", toolCall: call })?.decision).toBe("deny");
-  expect(hook("left", invocation)).toEqual({ terminationBehavior: "terminate" });
-  const end = { hookEventName: "Stop", fullyIdle: true, terminationReason: "TERMINAL_CUSTOM_HOOK" };
-  expect(hook("left", end)).toBeUndefined();
-  expect(hook("left", end)).toBeUndefined();
-  expect(seen.filter((e) => e.kind === "ack")).toMatchObject([
-    { id: "click", facts: { stopped: true } },
-    { id: "again", facts: { stopped: true } },
-  ]);
-  // One that ends by itself first was not stopped, whatever was asked.
-  tasks.stopChild({ kind: "stopTask", id: "late", target: "right" });
-  hook("right", { ...end, terminationReason: "NO_TOOL_CALL" });
-  expect(seen.at(-2)).toMatchObject({ kind: "ack", id: "late", facts: { stopped: false } });
-  expect(project(seen).filter((row) => row.subtype === "task_notification")).toMatchObject([
-    { [wireNames.taskId]: "left", status: "stopped" },
-    { [wireNames.taskId]: "right", status: "completed" },
-  ]);
 });

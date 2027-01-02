@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
-# Pack a staged build as NAME.tar.gz and its checksum. PIPE_NAME adds a flat archive of the pipe, the screen library it
-# reads a terminal with and, in a Mac's build, the recorder it shows windows with.
+# Pack a staged build as NAME.tar.gz and its checksum. PIPE_NAME adds a flat, pipe-only archive.
 #   scripts/pack-release.sh OUT NAME PACKED [PIPE_NAME]
 set -euo pipefail
 
@@ -34,18 +33,10 @@ valid_pipe_source() {
   [ -f "$out/seatd-pipe" ] && [ -x "$out/seatd-pipe" ]
 }
 archive_name "$name"
-libraries=()
 if [ "$#" -ge 4 ]; then
   archive_name "$pipe_name"
   if [ "$name" = "$pipe_name" ] || ! valid_pipe_source; then
     printf "%s\n" "pack-release: a pipe archive needs its own name and a built seatd-pipe executable" >&2
-    exit 64
-  fi
-  for library in "$out/libseatd_screen.so" "$out/libseatd_screen.dylib"; do
-    if [ -f "$library" ]; then libraries+=("$library"); fi
-  done
-  if [ "${#libraries[@]}" -eq 0 ]; then
-    printf "%s\n" "pack-release: a pipe archive needs the screen library beside seatd-pipe, which cannot read a terminal without it" >&2
     exit 64
   fi
 fi
@@ -60,7 +51,6 @@ mkdir -m 0755 "$stage/$name" "$stage/.pipe"
 # Each mode's files go in by one install(1); the notices go last, so they replace any of the same name.
 shopt -s dotglob nullglob
 programs=()
-pipe_programs=(seatd-pipe)
 data=()
 for artifact in "$out/"*; do
   if [ -L "$artifact" ]; then
@@ -75,7 +65,7 @@ for artifact in "$out/"*; do
   fi
   [ -f "$artifact" ] || continue
   case "${artifact##*/}" in
-    seat | seatd | seatd-daemon | seatd-holder | seatd-attach | seatd-send | seatd-pipe | seatd-web | seatd-window | seatd-workflows) programs+=("$artifact") ;;
+    seat | seatd | seatd-daemon | seatd-holder | seatd-attach | seatd-send | seatd-pipe | seatd-web | seatd-workflows) programs+=("$artifact") ;;
     *) data+=("$artifact") ;;
   esac
 done
@@ -89,11 +79,7 @@ if [ -n "$pipe_name" ]; then
   else
     install -m 0755 "$stage/$name/seatd-pipe" "$stage/.pipe/seatd-pipe"
   fi
-  install -m 0644 "$root/LICENSE" "$root/THIRD_PARTY_NOTICES.md" "${libraries[@]}" "$stage/.pipe/"
-  if [ -f "$out/seatd-window" ]; then
-    install -m 0755 "$out/seatd-window" "$stage/.pipe/"
-    pipe_programs+=(seatd-window)
-  fi
+  install -m 0644 "$root/LICENSE" "$root/THIRD_PARTY_NOTICES.md" "$stage/.pipe/"
 fi
 TZ=UTC touch -h -t 197001010000 "$stage/$name" "$stage/$name/"* "$stage/.pipe" "$stage/.pipe/"*
 
@@ -108,5 +94,5 @@ tar --no-xattrs "${owners[@]}" -C "$stage" -czf "$packed/$name.tar.gz" "$name"
 if [ -z "$pipe_name" ]; then
   (cd "$packed" && sha256sum "$name.tar.gz" > "$name.tar.gz.sha256")
 else
-  tar --no-xattrs "${owners[@]}" -C "$stage/.pipe" -czf "$packed/$pipe_name.tar.gz" "${pipe_programs[@]}" "${libraries[@]##*/}" LICENSE THIRD_PARTY_NOTICES.md
+  tar --no-xattrs "${owners[@]}" -C "$stage/.pipe" -czf "$packed/$pipe_name.tar.gz" seatd-pipe LICENSE THIRD_PARTY_NOTICES.md
 fi

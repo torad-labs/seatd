@@ -21,9 +21,9 @@ function panel(texts: string[], draft = "", tip = true): string {
   } else {
     selectedPrompt = ">";
   }
-  let selectedHint: "esc to cancel" | "  press ↑ to edit queued messages";
+  let selectedHint: "esc to cancel" | "  Press up to edit queued messages";
   if (texts.length > 0) {
-    selectedHint = "  press ↑ to edit queued messages";
+    selectedHint = "  Press up to edit queued messages";
   } else {
     selectedHint = "esc to cancel";
   }
@@ -45,9 +45,14 @@ function panel(texts: string[], draft = "", tip = true): string {
     `${selectedHint}   Gemini Helium · low`,
   ].join("\n");
 }
-/** Desktop hears of a message once, when AGY's transcript shows AGY read it. */
 function matchesReceipt(command: Observation, row: JsonRecord | undefined): boolean {
-  return row !== undefined && row.command_uuid === command.id && row.state === "started";
+  if (!row || row.command_uuid !== command.id) {
+    return false;
+  }
+  if (command.kind === "pickup") {
+    return row.state === "started";
+  }
+  return row.state === "queued";
 }
 function driver(): {
   io: TerminalDelivery;
@@ -86,12 +91,12 @@ function driver(): {
     show,
     [Symbol.dispose](): void {
       const lifecycle = project(events).filter((row) => row.type === "command_lifecycle");
-      const commands = events.filter((e) => e.kind === "ownerRead" || e.kind === "pickup");
+      const commands = events.filter((e) => e.kind === "pendingInput" || e.kind === "pickup");
       if (
         lifecycle.length !== commands.length ||
         !commands.every((command, i) => matchesReceipt(command, lifecycle[i]))
       ) {
-        throw new Error("Desktop command lifecycle lost a pickup or reported one AGY never made");
+        throw new Error("Desktop command lifecycle lost a pending row or a pickup");
       }
     },
     hide(): void {
@@ -101,14 +106,14 @@ function driver(): {
   };
 }
 
-export { driver };
+export { driver, panel };
 
 export function profileText(keys: JsonRecord): string {
   const terminal = {
     submitSpacingMs: 64,
     keys,
-    labels: { approval: "Review:" },
-    patterns: { consent: "^Sure" },
+    labels: { help: "Pick one", permission: "Review:" },
+    patterns: { permissionRow: "^Review:\\n(.+)\\n> Confirm$" },
   };
   return JSON.stringify([
     { provider: "claude", pipeHarnessMap: { harnesses: { antigravity: { terminal } } } },

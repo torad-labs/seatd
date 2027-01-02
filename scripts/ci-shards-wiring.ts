@@ -14,6 +14,8 @@ const SPELLED_SHARDS = /\d+\/\d+/gu;
 const SHARD_ARGUMENT = /--shard=(?<argument>\S+)/u;
 /** Each pattern a `bun test` is given to leave files out. */
 const IGNORE_ARGUMENTS = /--path-ignore-patterns[=\s](?<argument>[^\s}]+)/gu;
+/** The one value that may leave files out: the scope job's answer, the same for every leg, and never on a push. */
+const LEFT_OUT = `\${{ github.event_name == 'pull_request' && needs.scope.outputs.left-out || '' }}`;
 /** The quotes a workflow may put around such an argument. */
 const ARGUMENT_QUOTES = /["']/gu;
 /** The name a `$VAR` or `${VAR}` argument reads. */
@@ -120,14 +122,24 @@ function shardSourceFindings(
   return findings;
 }
 
-/** What is wrong with a shard that leaves files out: a run would go green without them. */
-function leftOutFindings(job: string, shardSteps: readonly Step[]): string[] {
-  return shardSteps.flatMap((step) =>
-    [...String(step.run ?? "").matchAll(IGNORE_ARGUMENTS)].map((found) => {
-      const argument = (found.groups?.argument ?? "").replaceAll(ARGUMENT_QUOTES, "");
-      return `a sharded \`bun test\` of \`${job}\` leaves out ${describeArgument(argument)}: every file of the suite runs`;
-    }),
-  );
+/** What is wrong with a shard that leaves files out by anything but LEFT_OUT: a run would go green without them. */
+function leftOutFindings(
+  jobs: Readonly<Record<string, unknown>>,
+  job: string,
+  shardSteps: readonly Step[],
+): string[] {
+  const jobEnvironment = mappingOf(mappingOf(jobs[job]).env);
+  return shardSteps.flatMap((step) => {
+    const environment = { ...jobEnvironment, ...mappingOf(step.env) };
+    return [...String(step.run ?? "").matchAll(IGNORE_ARGUMENTS)]
+      .map((found) => (found.groups?.argument ?? "").replaceAll(ARGUMENT_QUOTES, ""))
+      .filter((argument) => environment[variableRead(argument)] !== LEFT_OUT)
+      .map(
+        (argument) =>
+          `a sharded \`bun test\` of \`${job}\` leaves out ${describeArgument(argument)}, which is not ` +
+          `\`${LEFT_OUT}\`: only what the scope job names may go unrun, and only on a pull request`,
+      );
+  });
 }
 
 /**
@@ -233,7 +245,7 @@ function wiringFindings(jobs: Readonly<Record<string, unknown>>, job: string): s
   const shardSteps = steps.filter((step) => String(step.run ?? "").includes("--shard="));
   const findings: string[] = [
     ...shardSourceFindings(jobs, job, shardSteps),
-    ...leftOutFindings(job, shardSteps),
+    ...leftOutFindings(jobs, job, shardSteps),
     ...excusedLegFindings(jobs, job, steps),
   ];
   for (const step of shardSteps) {

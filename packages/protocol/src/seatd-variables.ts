@@ -11,6 +11,7 @@
 
 /** Every variable, by the key the code reads it under. A key's entry is its seatd name, then its former names. */
 const SEATD_VARIABLE = {
+  agyInteractiveDir: { current: "SEATD_AGY_INTERACTIVE_DIR", former: [] },
   screenLibrary: { current: "SEATD_SCREEN_LIBRARY", former: [] },
   // A seat's identity, which the daemon alone sets on every seat under both names.
   seat: { current: "SEATD_SEAT", former: ["TORAD_SEAT"] },
@@ -97,12 +98,22 @@ const SEATD_VARIABLE = {
   agyProcess: { current: "SEATD_AGY_PROCESS", former: [] },
   // The bytes every pipe journal of a user may hold together, in place of a tenth of the disk.
   pipeJournalBytes: { current: "SEATD_PIPE_JOURNAL_BYTES", former: [] },
-  // The recorder that shows a program's windows, in place of the one installed beside the launcher.
-  windowRecorder: { current: "SEATD_WINDOW_RECORDER", former: [] },
   managedLauncher: { current: "SEATD_MANAGED_LAUNCHER", former: [] },
   managedAdapter: { current: "SEATD_MANAGED_ADAPTER", former: [] },
   managedSource: { current: "SEATD_MANAGED_SOURCE", former: [] },
   managedEpisode: { current: "SEATD_MANAGED_EPISODE", former: [] },
+
+  // The pipe's agent check (`seatd-pipe --check`): the mark every process of a check run carries, by which the run
+  // finds its own and a translator knows not to start a check of its own; and what the recorder put in the agent's
+  // place runs and writes, which it takes out again before it starts the real agent.
+  agentCheckRun: { current: "SEATD_AGENT_CHECK_RUN", former: [] },
+  checkRecordSelf: { current: "SEATD_CHECK_RECORD_SELF", former: [] },
+  checkRecordLead: { current: "SEATD_CHECK_RECORD_LEAD", former: [] },
+  checkRecordWire: { current: "SEATD_CHECK_RECORD_WIRE", former: [] },
+  checkRecordAgent: { current: "SEATD_CHECK_RECORD_AGENT", former: [] },
+  // The file a check run's translator keeps its interaction trace in, as text-free records: read only beside the run's
+  // mark, and taken out of the translator's environment at once, so nothing it starts sees it.
+  checkInteractionWitness: { current: "SEATD_CHECK_INTERACTION_WITNESS", former: [] },
 
   // The build and the release checks.
   releaseCommit: { current: "SEATD_RELEASE_COMMIT", former: [] },

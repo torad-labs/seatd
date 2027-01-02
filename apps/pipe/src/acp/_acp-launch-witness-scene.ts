@@ -3,14 +3,8 @@ import { listenForHooks } from "../adapters/host-files/agy-hook-socket.adapter.t
 import { endGroup, type Leader, startShell } from "./_acp-owned-groups.ts";
 import { type End, endEach, type Killer, own, ownChild, waitFor } from "./_acp-owned-processes.ts";
 import type { JsonRecord } from "./acp.types.ts";
-import {
-  arrayField,
-  isJsonRecord,
-  parseJsonRecordLine,
-  recordField,
-  stringField,
-  wireObject,
-} from "./acp-json.policy.ts";
+import { generationOf } from "./acp-carried-records.policy.ts";
+import { parseJsonRecordLine, recordField, stringField, wireObject } from "./acp-json.policy.ts";
 import {
   type LaunchWitness,
   makeLaunchWitness,
@@ -27,7 +21,7 @@ import {
 const CONVERSATION = "conv-1";
 const CONVERSATION_VARIABLE = "ANTIGRAVITY_CONVERSATION_ID";
 const PATH_VARIABLE = "PATH";
-const SEATD_GROUP = "seatd-pipe";
+const HOOK_COMMAND = /"command":"(?<command>(?:[^"\\]|\\.)*)"/u;
 const STEP = 7;
 /** A command that says each stop signal it is sent, and goes on. */
 const COUNTING = "trap 'echo term' TERM; echo ready; while :; do sleep 0.05; done";
@@ -48,12 +42,16 @@ interface Scene {
   launch(command: string, options?: LaunchOptions): Launched;
 }
 
+interface SceneOptions {
+  readonly isScheduleDenied: boolean;
+}
+
 /** A witness for one test, whose folder goes whole when it closes. */
-function witnessOfItsOwn(): LaunchWitness {
+function witnessOfItsOwn(options: SceneOptions): LaunchWitness {
   const epoch = crypto.randomUUID().replaceAll("-", "");
   const made = makeLaunchWitness(
     { root: "/tmp", name: newWitnessName() },
-    { env: Bun.env, generation: `${epoch}.1` },
+    { env: Bun.env, isScheduleDenied: options.isScheduleDenied, generation: generationOf(epoch, 1) },
   );
   if ("failure" in made) {
     throw new Error(`no launch witness could be made: ${made.failure}`);
@@ -61,8 +59,8 @@ function witnessOfItsOwn(): LaunchWitness {
   return made.witness;
 }
 
-async function inScene(body: (scene: Scene) => Promise<void>): Promise<void> {
-  const witness = witnessOfItsOwn();
+async function inScene(options: SceneOptions, body: (scene: Scene) => Promise<void>): Promise<void> {
+  const witness = witnessOfItsOwn(options);
   // Ended last: the folder goes after every process the scene started.
   const ends: End[] = [own(() => witness.close())];
   const launch = (command: string, how: LaunchOptions = {}): Launched =>
@@ -81,13 +79,11 @@ async function inScene(body: (scene: Scene) => Promise<void>): Promise<void> {
   }
 }
 
-/** The command line seatd's group of the hook file tells `agy` to run before a tool call. */
+/** The command line the hook file tells `agy` to run. */
 async function hookCommandOf(witness: LaunchWitness): Promise<string> {
-  const file = parseJsonRecordLine(await Bun.file(`${witness.dir}/.agents/hooks.json`).text());
-  const [entry] = arrayField(recordField(file, SEATD_GROUP), "PreToolUse").filter(isJsonRecord);
-  const [hook] = arrayField(entry, "hooks").filter(isJsonRecord);
-  const command = stringField(hook, "command");
-  if (command === undefined || command.length === 0) {
+  const text = await Bun.file(`${witness.dir}/.agents/hooks.json`).text();
+  const command: unknown = JSON.parse(`"${HOOK_COMMAND.exec(text)?.groups?.command ?? ""}"`);
+  if (typeof command !== "string" || command.length === 0) {
     throw new Error("the hook file names no command");
   }
   return command;
@@ -163,6 +159,11 @@ function boundCommandOf(reply: JsonRecord): string {
 
 async function announcedCommand(witness: LaunchWitness, call: JsonRecord): Promise<string> {
   return boundCommandOf(await runHook(witness, call));
+}
+
+/** The same, asked of the session whose connection listens on the witness. */
+async function commandAllowedBySession(witness: LaunchWitness, call: JsonRecord): Promise<string> {
+  return boundCommandOf(await answerOfHook(witness, JSON.stringify(call)));
 }
 
 /** One call as `agy` makes it: the hook first, then the launch, which the shim records. */
@@ -277,11 +278,12 @@ async function waitReady(child: Launched): Promise<void> {
   }
 }
 
-export type { Heard, Launched, Scene };
+export type { Heard, Launched, Scene, SceneOptions };
 export {
   announcedCommand,
   CONVERSATION,
   COUNTING,
+  commandAllowedBySession,
   commandCall,
   heard,
   inScene,

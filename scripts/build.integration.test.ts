@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { LIBRARY_FILE_NAME } from "../packages/screen-engine/src/rio-screen-library.ts";
-import { APPLETS, recordersOf, serviceFilesOf } from "./_build-files.ts";
+import { APPLETS, serviceFilesOf } from "./_build-files.ts";
 import { consoleSession } from "./_console-session.ts";
 import { RUNNING_BUN_ENV, runToEnd } from "./_temp-tree.ts";
 import type { Environment } from "./environment.ts";
@@ -16,7 +16,7 @@ const TEST_TIMEOUT_MS = 60_000;
 
 setDefaultTimeout(TEST_TIMEOUT_MS);
 
-const BUILD_TIMEOUT_MS = 240_000;
+const BUILD_TIMEOUT_MS = 120_000;
 const VERSION_LINE = /^seatd \d+\.\d+\.\d+/u;
 const CHECKOUT = Bun.fileURLToPath(new URL("..", import.meta.url));
 const BUILD_SCRIPT = Bun.fileURLToPath(new URL("build.ts", import.meta.url));
@@ -29,7 +29,6 @@ const EXPECTED_FILES: string[] = [
   LIBRARY_FILE_NAME,
   "seatd",
   ...APPLETS,
-  ...recordersOf(process.platform),
   ...serviceFilesOf(process.platform),
 ].sort();
 const START_BOUND_MS = 10_000;
@@ -142,7 +141,7 @@ describe("the single-file build's daemon", () => {
   test("builds a daemon that starts from a clean environment and answers seatd doctor", async () => {
     const doctor = await doctorOfCleanStart();
     // ASCII marks: a clean environment names no locale. No agent is on its PATH, and no warning is counted.
-    expect(doctor.stdout).toEndWith("\n+ all 9 checks passed\n");
+    expect(doctor.stdout).toEndWith("\n+ all 10 checks passed\n");
     expect(doctor.exit).toBe(0);
   });
 });

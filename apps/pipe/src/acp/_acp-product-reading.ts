@@ -3,7 +3,7 @@ import { linesOfBytes } from "./acp-files.adapter.ts";
 import { parseJsonRecordLine } from "./acp-json.policy.ts";
 
 /*
- * What a product test has read of its launcher (`drivers/agy/_agy-stand-in-world.adapter.ts`): every frame written to Desktop,
+ * What a product test has read of its launcher (`_acp-product-world.adapter.ts`): every frame written to Desktop,
  * in order, and whoever waits on them. A waiter is asked again at each frame and at each tick of the world, and is
  * failed with the launcher's last words when the launcher ends first: nothing here waits a count of milliseconds
  * for the product to do something.

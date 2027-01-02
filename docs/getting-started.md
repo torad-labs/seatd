@@ -103,7 +103,6 @@ Everything lands in `dist/`, which git ignores:
 | `seatd-pipe` | runs a program as a *pipe seat*, which keeps its caller's stdin and stdout and has no PTY |
 | `seatd-web` | the optional loopback browser gateway |
 | `libseatd_screen.so` (Linux) or `libseatd_screen.dylib` (macOS) | the Rust screen library. The compiled daemon looks for it in its own folder |
-| `seatd-window` (macOS) | shows a program's windows to `seatd-pipe --window`, which looks for it in its own folder |
 | `seatd.service`, `seatd-holder.service`, `seatd-web.service`, `seatd-agy-mirror.service` (Linux) or `ai.torad.seatd.plist`, `ai.torad.seatd-holder.plist`, `ai.torad.seatd-web.plist` (macOS) | the service definitions; see [deployment.md](deployment.md) |
 
 The compiled `seatd` binary is roughly 110 MB because it carries the Bun runtime; the other program names in `dist/` are relative symlinks to `seatd`.
@@ -143,7 +142,6 @@ for p in seatd-daemon seatd-holder seat seatd-attach seatd-send seatd-pipe seatd
   ln -sf seatd ~/.local/lib/seatd/$p
 done
 install -m 0644 libseatd_screen.* ~/.local/lib/seatd/
-[ ! -f seatd-window ] || install -m 0755 seatd-window ~/.local/lib/seatd/
 for p in seat seatd seatd-attach seatd-send seatd-pipe seatd-web; do ln -sf ~/.local/lib/seatd/$p ~/.local/bin/; done
 ```
 
@@ -218,7 +216,7 @@ seatd doctor
 `doctor` runs eight checks in order: the socket exists, a token is readable, the daemon answers the protocol 1
 handshake, it advertises every capability this CLI needs, the harness profiles load, the terminal holder answers, this
 shell reaches the user's systemd where seats need it, and the daemon is this seatd's build. An installed `seatd` with
-`seatd-pipe` beside it adds its `pipe-builds` line after these, and counts it in the last line. A healthy install
+`seatd-pipe` beside it adds its agent check lines after these, and counts them in the last line. A healthy install
 prints something like this:
 
 ```

@@ -1,20 +1,30 @@
 import { afterAll, expect, test } from "bun:test";
+import {
+  makeFolderSync,
+  makePrivateFolderSync,
+  removeFolderSync,
+  writeOwnTextSync,
+} from "../adapters/host-files/check-files.adapter.ts";
+import { writePrivateFileSync } from "../adapters/host-files/replace-file.adapter.ts";
+import { CHECK_WORKSPACE_MARK, CHECK_WORKSPACE_MARK_TEXT } from "../check/check-workspace.policy.ts";
 import { createMirrorWorld, userLine } from "./_agy-mirror-world.ts";
+import { ASIDE_WORKSPACE_MARK, ASIDE_WORKSPACE_MARK_TEXT } from "./acp-aside.policy.ts";
 import { syncAgySessionsOnce } from "./agy-mirror.service.ts";
 import type { AgyConversationSummary } from "./agy-mirror.types.ts";
 import { isMirroredWorkspace, NO_MIRROR_MARK } from "./agy-mirror-workspace.adapter.ts";
 
 /*
  * The `--sync-agy` mirror over real folders: it copies a conversation held in the person's folder into their project
- * list, and leaves out one held in a folder another program marked as its own, and one whose folder is gone. This
- * protects the person's project list from the conversations a program opens with `agy` for itself.
+ * list, and leaves out one held in a folder an agent check marked as its own, a session asked something aside in or
+ * another program marked as its own, and one whose folder is gone. This
+ * protects the person's project list from the conversations `seatd-pipe --check` opens with the real agent.
  */
 
 const folders: string[] = [];
 
-afterAll(async () => {
+afterAll(() => {
   for (const folder of folders.splice(0)) {
-    await Bun.$`rm -rf ${folder}`.quiet();
+    removeFolderSync(folder);
   }
 });
 
@@ -27,23 +37,33 @@ function summaryOf(conversationId: string, workspace: string): AgyConversationSu
   };
 }
 
-test("the mirror copies the person's conversations and leaves out another program's and a removed folder's", async () => {
-  const made = await Bun.$`mktemp -d`.text();
-  const folder = made.trim();
+test("the mirror copies the person's conversations and leaves out an agent check's, one asked aside, another program's and a removed folder's", async () => {
+  const folder = makePrivateFolderSync(Bun.env.TMPDIR ?? "/tmp", "seatd-mirror-test-");
   folders.push(folder);
   const person = `${folder}/project`;
+  const check = `${folder}/check/work`;
+  const aside = `${folder}/aside`;
   const program = `${folder}/program`;
-  await Bun.$`mkdir ${person} ${program}`.quiet();
-  await Bun.write(`${program}/${NO_MIRROR_MARK}`, "");
+  makeFolderSync(person);
+  makeFolderSync(check);
+  makeFolderSync(aside);
+  makeFolderSync(program);
+  writeOwnTextSync(`${program}/${NO_MIRROR_MARK}`, "");
+  writeOwnTextSync(`${check}/${CHECK_WORKSPACE_MARK}`, CHECK_WORKSPACE_MARK_TEXT);
+  writePrivateFileSync(`${aside}/${ASIDE_WORKSPACE_MARK}`, ASIDE_WORKSPACE_MARK_TEXT);
   const warnings: string[] = [];
   const world = createMirrorWorld({
     conversations: [
       summaryOf("persons-chat", person),
+      summaryOf("checks-chat", check),
+      summaryOf("aside-chat", aside),
       summaryOf("programs-chat", program),
       summaryOf("gone-chat", `${folder}/removed`),
     ],
     agyLogs: new Map([
       ["persons-chat", userLine("Hello")],
+      ["checks-chat", userLine("Reply with the single word DONE.")],
+      ["aside-chat", userLine("What next?")],
       ["programs-chat", userLine("Read all 132 pages before acting.")],
       ["gone-chat", userLine("Hello")],
     ]),

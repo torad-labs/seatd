@@ -1,6 +1,6 @@
 import { afterAll, expect, test } from "bun:test";
 import { createTranslatorAgyState } from "./acp-agy-state.adapter.ts";
-
+import { createContextBaselineStore } from "./acp-context.adapter.ts";
 import { createSessionMapStore } from "./acp-files.adapter.ts";
 import { createSessionRecordStore } from "./acp-session-record.adapter.ts";
 import { createTranscriptStore } from "./acp-transcript-store.adapter.ts";
@@ -12,7 +12,7 @@ import { createTranscriptStore } from "./acp-transcript-store.adapter.ts";
 
 const OCTAL = 8;
 const OWNER_ONLY = "600";
-
+const BASELINE_TOKENS = 12_345;
 const scratchDirs: string[] = [];
 
 afterAll(async () => {
@@ -77,6 +77,18 @@ test("sessionMap.write creates private 0600 files atomically and serializes conc
   const mapPath = `${sessionsDir}/acp-map-sess-1.json`;
   expect((await Bun.file(mapPath).stat()).mode.toString(OCTAL).slice(-OWNER_ONLY.length)).toBe(OWNER_ONLY);
   expect(await store.read("sess-1")).toEqual({ agySessionId: "agy-1", lastSyncedUuid: "u-3" });
+});
+
+test("contextBaseline.write creates missing parent dirs and writes private 0600 files atomically", async () => {
+  const root = tempRoot("ctx");
+  const sessionsDir = `${root}/nested/sessions`;
+  const store = createContextBaselineStore(sessionsDir);
+
+  await store.write("agy-ctx-1", BASELINE_TOKENS);
+
+  const filePath = `${sessionsDir}/acp-context-agy-ctx-1.json`;
+  expect((await Bun.file(filePath).stat()).mode.toString(OCTAL).slice(-OWNER_ONLY.length)).toBe(OWNER_ONLY);
+  expect(await store.read("agy-ctx-1")).toBe(BASELINE_TOKENS);
 });
 
 test("sessionRecord.remove resolves cleanly on ENOENT and unexpected unlink targets without throwing", async () => {

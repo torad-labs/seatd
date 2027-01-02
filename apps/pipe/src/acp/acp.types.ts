@@ -1,11 +1,16 @@
+import type { PipeTimer } from "../pipe/pipe-timer.service.ts";
 import type { CheckpointStep } from "./acp-compaction.types.ts";
-
+import type { DeliveryEdges } from "./acp-delivery.types.ts";
+import type { InteractionObserver } from "./acp-interaction-work.types.ts";
 import type { JsonRecord } from "./acp-json.types.ts";
 import type { AppliedMcpServer } from "./acp-mcp-status.types.ts";
 import type { AcpMcpServer } from "./acp-mcp-transport.types.ts";
-import type { SdkMcpManifest } from "./acp-sdk-bridge.types.ts";
-
-import type { AgyCommand } from "./acp-skills.types.ts";
+import type { SdkBridgeHandle, SdkBridgeOptions, SdkMcpManifest } from "./acp-sdk-bridge.types.ts";
+import type { PressQueue, SendNowRows } from "./acp-send-now.types.ts";
+import type { AcpSessionEdges } from "./acp-session-deps.types.ts";
+import type { AgyCommand, DiscoveredSkills } from "./acp-skills.types.ts";
+import type { SubagentWatchPort } from "./acp-subagent.types.ts";
+import type { AgyConnection } from "./agy-connection.types.ts";
 
 /*
  * Shapes for `seatd-pipe --agy` (Claude Desktop stream-json <-> `agy`'s driver): protocol records, parsed CLI
@@ -24,12 +29,6 @@ interface AgyRoster {
   readonly contextWindow: number;
 }
 
-/** The tools Desktop has answered for before the session began: each rule as Desktop wrote it. */
-interface ToolRules {
-  readonly allowed: readonly string[];
-  readonly refused: readonly string[];
-}
-
 interface ClaudeLaunchArgs {
   readonly model: string | undefined;
   /** The session it goes on with; none for one that forks, until its copy is made (`acp-fork.service.ts`). */
@@ -42,9 +41,6 @@ interface ClaudeLaunchArgs {
   readonly addDirs: readonly string[];
   readonly version: string;
   readonly mcpConfigs?: readonly string[] | undefined;
-  readonly toolRules?: ToolRules | undefined;
-  /** The ids of Desktop's model picker, which its own tools take; none when it gave no list. */
-  readonly modelIds?: readonly string[] | undefined;
 }
 
 interface ParsedMcpServers {
@@ -116,6 +112,24 @@ interface SessionRecordStore {
   removeSync?(): void;
 }
 
+/** Work a session can have under way: a prompt being answered, and a turn `agy` began on its own. */
+type SessionWork = "prompt" | "wakeup";
+
+/** A session's hold on its record, which says busy while any of its work is under way. */
+interface SessionRecord {
+  setPeerSocket(path: string): void;
+  rename(title: UserSessionTitle): Promise<void>;
+  /** Says which session the record is for. Its status stays what the work under way makes it. */
+  identify(session: {
+    readonly sessionId: string;
+    readonly userTitle?: UserSessionTitle | undefined;
+  }): Promise<void>;
+  setWorking(work: SessionWork, isUnderWay: boolean): Promise<void>;
+  remove(): Promise<void>;
+  /** `remove`, done synchronously and waiting for no write, for a forced exit. */
+  removeSync(): void;
+}
+
 interface AcpSessionMapping {
   readonly agySessionId: string;
   readonly lastSyncedUuid: string | null;
@@ -181,37 +195,116 @@ type WakeupTranscriptStep =
   /** `agy`'s note that a model call or a reply attempt failed. It may try again after it, or give up. */
   | { readonly kind: "retry_note"; readonly stepIndex?: number | undefined };
 
+type PlannerStep = Extract<WakeupTranscriptStep, { readonly kind: "planner" }>;
+type ToolResultStep = Extract<WakeupTranscriptStep, { readonly kind: "tool_result" }>;
+
+interface WakeupWatcher {
+  resumeFromEnd(): Promise<void>;
+  pollNow?(): Promise<void>;
+  stop(): void;
+}
+
+interface WakeupWatchPort {
+  watch(options: { readonly agySessionId: string; onStep(step: WakeupTranscriptStep): void }): WakeupWatcher;
+}
+
+interface AcpSessionDeps extends AcpSessionEdges, DeliveryEdges {
+  readonly hostSessionId?: string | undefined;
+  readonly cwd: string;
+  readonly prefix: string;
+  readonly launch: ClaudeLaunchArgs;
+  readonly pid?: number | undefined;
+  now(): number;
+  uuid(): string;
+  writeLine(line: JsonRecord): void;
+  log(line: string): void;
+  /**
+   * A connection to `agy`, which runs once a conversation is opened; or why there is none. One that `isAside` answers
+   * beside the session's own, with none of its folders or MCP servers and in a folder that goes with it.
+   */
+  startAgy(options: { readonly hookEnv: Readonly<Record<string, string>>; readonly isAside?: boolean }): {
+    readonly connection: AgyConnection | undefined;
+    readonly reason: string;
+  };
+  startSdkBridge(options: SdkBridgeOptions): Promise<SdkBridgeHandle>;
+  openTranscript(sessionId: string): TranscriptStore;
+  openSessionRecord(sessionId: string): SessionRecordStore;
+  readonly sessionMap?: AcpSessionMapStore;
+  /** The models `agy` serves, by its own names for them; `isFresh` for those it serves now, not when first asked. */
+  readAgyRoster(options?: { readonly isFresh: boolean }): Promise<AgyRoster>;
+  readAgyUsage?(agySessionId: string): Promise<TurnUsage | undefined>;
+  /**
+   * A path's real form, symbolic links followed through its longest existing part; undefined when it cannot be read,
+   * and then no path or folder rule lets a call that names it through (`acp-permission-rules.policy.ts`).
+   */
+  realPlaceOf(path: string): string | undefined;
+  /** The home folder `~/` rules and folders name; without it they are not understood. */
+  readonly home?: string | undefined;
+  discoverSkills?(): Promise<DiscoveredSkills>;
+  readonly subagentWatch?: SubagentWatchPort | undefined;
+  readonly wakeupWatch?: WakeupWatchPort | undefined;
+  readonly unsolicitedIdleMs?: number | undefined;
+  /**
+   * The clock the session's waits run on: idle and reply settles, discarded-attempt retry, roster settle, inbox
+   * cancel and read waits, immediate-reply grace, open gate, forwarded MCP call timeout, stop settles, hook shutdown
+   * budget, and subagent cancel deadlines. The system's when none is given; tests move a manual one.
+   */
+  readonly turnTimer?: PipeTimer | undefined;
+  /** How long (ms) a turn waits for `agy` to try again after it threw an attempt at its reply away. */
+  readonly retryWaitMs?: number | undefined;
+  /**
+   * The rows Send now is decided by (`acp-send-now.policy.ts`); its one table, `SEND_NOW_ROWS`, when unset. A test of
+   * the Send now checker gives a copy with one row changed, decided by the same code.
+   */
+  readonly sendNowRows?: SendNowRows | undefined;
+  observeSendNow?(id: string, snapshot: PressQueue): void;
+  /**
+   * Where the session's interaction facts go (`acp-interaction.types.ts`); none keeps them nowhere. The facts never
+   * change what Desktop is told.
+   */
+  readonly observeInteraction?: InteractionObserver | undefined;
+}
+
 export type { McpRegistration } from "./acp-delivery.types.ts";
 export type { JsonRecord, JsonValue } from "./acp-json.types.ts";
 export type { AcpMcpServer, NameValuePair, RemoteMcpServer } from "./acp-mcp-transport.types.ts";
 export type {
+  CallApproval,
   SdkBridgeHandle,
   SdkBridgeOptions,
   SdkMcpManifest,
+  SdkMessageForwarder,
 } from "./acp-sdk-bridge.types.ts";
 // The skill shapes live with the catalog; every other bridge file reads them through here.
-export type { AgyCommand } from "./acp-skills.types.ts";
+export type { AgyCommand, DiscoveredSkills } from "./acp-skills.types.ts";
 export type {
   SubagentStepEvent,
   SubagentWatcher,
   SubagentWatchPort,
   ToolCard,
 } from "./acp-subagent.types.ts";
+export type { AgentAnswer, AgyConnection, AgyNews } from "./agy-connection.types.ts";
 export type {
+  AcpSessionDeps,
   AcpSessionMapping,
   AcpSessionMapStore,
   AgyModelEntry,
   AgyRoster,
   ClaudeLaunchArgs,
   ParsedMcpServers,
+  PlannerStep,
   RequestedMcpServers,
   SessionLook,
+  SessionRecord,
   SessionRecordStore,
-  ToolRules,
+  SessionWork,
+  ToolResultStep,
   TranscriptStore,
   TurnEnd,
   TurnUsage,
   UserSessionTitle,
   WakeupToolCall,
   WakeupTranscriptStep,
+  WakeupWatcher,
+  WakeupWatchPort,
 };

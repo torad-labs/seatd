@@ -66,8 +66,7 @@ flowchart LR
   a read open that prevents this until three copies in a row were quick. While the disk is slow the log
   grows instead. Past 64 MiB, a write of the daemon's copies it after all, as SQLite does by itself.
 - **`seatd-holder`** owns the PTYs and terminal children. It forwards bytes and keeps bounded
-  replay so a new daemon can take over. It starts a seat's program through `seatd-pipe --exec`, which becomes the
-  program in the same process, so the holder's child is the program itself. It does not emulate a terminal or implement client
+  replay so a new daemon can take over. It does not emulate a terminal or implement client
   verbs. Restarting the daemon does not end held terminals; restarting the holder does.
   With `SEATD_TERMINAL_HOLDER=off`, the daemon owns the PTYs and restarting it ends those seats.
 - **`seatd-web`** is a separate gateway. Browsers connect to it over HTTP and WebSocket; it
@@ -198,7 +197,7 @@ unchanged. No event archive or new database is required.
 
 ### Desktop pipe bridge
 
-For Claude Desktop sessions, `seatd-pipe` merges parent and background-task snapshots on line boundaries, preserves conversation and accepted model/effort/permission state across driver replacements, and runs AGY on a terminal it holds, as a cable between the two: AGY keeps the conversation, the queue and the settings. See [Desktop pipe bridge](desktop-pipe-bridge.md) and [Pipe drivers](pipe-drivers.md#desktop-operation-binding).
+For Claude Desktop sessions, `seatd-pipe` merges parent and background-task snapshots on line boundaries, preserves conversation and accepted model/effort/permission state across driver replacements, starts and recovers one `agy` process per conversation, and enforces Desktop tool-approval hooks. See [Desktop pipe bridge](desktop-pipe-bridge.md) for the complete protocol and state rules.
 
 ## Workspace layout
 
@@ -514,16 +513,7 @@ and missing evidence. A subscriber's projection is separate from full inspection
 page; a retained history gap is not an empty page. See [observers](../wiki/Observers.md) and
 [recovery](../wiki/Operations.md).
 
-Every program a workflow starts for itself goes through the pipe, with a daemon or without one: a stream command, a
-policy's `jsonl` runner, a confined step, a proposal's compile and a training review. `seatd-pipe --no-seat` starts it and
-records it under the program root's `workflows.pipes`, or in the launcher's own folder for a training review, which has no
-root. `pipedLaunch` in `@seatd/host` is the one place its command is built. What seatd starts of itself is not a program
-of a workflow and has no pipe: the WebAssembly worker and the probe that a sandbox works. A coordinator built as a
-separate program needs `seatd-pipe` beside it. Confinement is unchanged: the launcher runs outside the sandbox and starts `bwrap` or `sandbox-exec` inside the
-pipe. Two capabilities are physical and hold nothing. The launcher holds the broker's descriptor 3 from its own start
-until the sandbox runs, then closes it. It looks whether its starter is still its parent until the program has ended.
-
-Keep the daemon root private. `workflows.sqlite`, `workflows.pipes` and managed journals may contain project code,
+Keep the daemon root private. `workflows.sqlite` and managed journals may contain project code,
 prompts, responses, resource data and answers. Archiving a task does not erase them.
 
 ## A seat's own Done

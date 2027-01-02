@@ -72,4 +72,25 @@ function watchOf(result: CommandStopResult): Promise<boolean> {
   return result.ended;
 }
 
-export { here, stopNamed, stopsUnder, tokenNamed, watchNamed, watchOf };
+const OWNER_ONLY = "600";
+const PRIVATE = "700";
+
+/**
+ * An earlier stop of the one launch the folder `dir` records wrote down that it was about to signal it, and ended
+ * before it said the signal was sent: the mark it left, by its path.
+ */
+async function intentLeftIn(dir: string): Promise<string> {
+  const launches = await Array.fromAsync(new Bun.Glob("*").scan({ cwd: `${dir}/launches` }));
+  const [token] = launches;
+  if (token === undefined || launches.length !== 1) {
+    throw new Error(`the folder records ${launches.length} launches, not one`);
+  }
+  const mark = `${dir}/signalled/${token}`;
+  await Bun.$`mkdir -p ${dir}/signalled`.quiet();
+  await Bun.$`chmod ${PRIVATE} ${dir}/signalled`.quiet();
+  await Bun.write(mark, "intent\n");
+  await Bun.$`chmod ${OWNER_ONLY} ${mark}`.quiet();
+  return mark;
+}
+
+export { here, intentLeftIn, stopNamed, stopsUnder, tokenNamed, watchNamed, watchOf };

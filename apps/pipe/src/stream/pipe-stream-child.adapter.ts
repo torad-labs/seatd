@@ -1,31 +1,25 @@
 import { ownBuildIdentity, starterBuildEntry } from "@seatd/protocol/build-identity";
-import type { PipeProcessWindow, PipeStreamV2Descriptor } from "@seatd/protocol/pipe-stream.types";
+import type { PipeStreamV2Descriptor } from "@seatd/protocol/pipe-stream.types";
 import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
 import { messageOf } from "@seatd/protocol/thrown-error";
 import { ChildCapture, type ChildSubscriber } from "../pipe/pipe-child-capture.adapter.ts";
-import { startChild } from "../pipe/pipe-child-start.adapter.ts";
 import type { PipeObservation } from "../pipe/pipe-observation.adapter.ts";
-import type { PipeTerminal } from "../pipe/pipe-options.policy.ts";
 import {
   forwardToStderr,
   forwardToStdout,
   writeStderrWithBackpressure,
 } from "../pipe/pipe-output-writer.adapter.ts";
-import { childOf } from "../pipe/pipe-process.adapter.ts";
+import { childOf, sinkOf } from "../pipe/pipe-process.adapter.ts";
 import { createRelay, type Relay, type RelaySink } from "../pipe/pipe-relay.service.ts";
 import { ProgramEnded } from "../pipe/pipe-relay-framing.policy.ts";
 import type { ChildExit, PipeChild, PipeRunDeps } from "../pipe/pipe-run.types.ts";
 import { readStreamWithDrain } from "../pipe/pipe-stream-drain.service.ts";
-import type { PipeJournal } from "./pipe-journal.port.ts";
-import type { SeatlessStart } from "./pipe-seatless-start.policy.ts";
 import type { StreamV2ManagedActions } from "./pipe-stream-actions.service.ts";
 import { recordStreamChild, type StreamV2CaptureRun } from "./pipe-stream-capture.adapter.ts";
 
 interface StreamRun extends Omit<StreamV2CaptureRun, "journal"> {
   readonly events?: PipeObservation | undefined;
   readonly pending: Set<ChildCapture>;
-  /** Whether the outputs are read until they end, however long after the program that is. */
-  readonly isReadToEnd?: boolean;
   generation: number;
 }
 
@@ -121,58 +115,27 @@ function pumpCallerInput(
 
 function subscribersOf(
   run: StreamRun,
-  journal: PipeJournal | undefined,
-  program: {
-    readonly pid: number;
-    readonly command: string;
-    readonly cwd: string;
-    readonly terminal: PipeTerminal | undefined;
-    readonly window: PipeProcessWindow | undefined;
-  },
+  actions: StreamV2ManagedActions | undefined,
+  program: { readonly pid: number; readonly command: string; readonly cwd: string },
 ): ChildSubscriber[] {
   const subscribers: ChildSubscriber[] = [];
   if (run.events !== undefined) {
     subscribers.push(run.events.observe(run.generation, program.pid));
   }
-  if (journal !== undefined) {
-    subscribers.push(recordStreamChild({ ...run, journal }, run.generation, program));
+  if (actions !== undefined) {
+    subscribers.push(
+      recordStreamChild({ ...run, journal: actions.options.journal }, run.generation, program),
+    );
   }
   return subscribers;
-}
-
-/** What the program finds in its environment: what it was given, and which pipe it runs in unless it has no seat. */
-function environmentOf(
-  given: Record<string, string>,
-  session: {
-    readonly seatless: SeatlessStart | undefined;
-    readonly actions: StreamV2ManagedActions | undefined;
-  },
-): Record<string, string> {
-  const { seatless, actions } = session;
-  if (seatless !== undefined) {
-    return given;
-  }
-  return {
-    ...given,
-    ...Object.fromEntries([starterBuildEntry(ownBuildIdentity(Bun.version))]),
-    ...(actions !== undefined && { [SEATD_VARIABLE.pipeParentSource.current]: actions.source }),
-  };
 }
 
 function startStreamChild(
   session: {
     readonly run: StreamRun;
-    /** Where the program is recorded; none for a launch that lost its journal. */
-    readonly journal: PipeJournal | undefined;
-    /** What reaches the program from outside; none for a launch without a journal or a seat. */
     readonly actions: StreamV2ManagedActions | undefined;
-    readonly seatless: SeatlessStart | undefined;
     readonly isDriven: boolean;
     readonly isManaged: boolean;
-    /** The terminal this launch has the launcher hold for each of its programs; none for a program on pipes. */
-    readonly terminal: PipeTerminal | undefined;
-    /** How the windows of each of its programs are shown; none for a launch that did not ask. */
-    readonly window: PipeProcessWindow | undefined;
     readonly callerInput: (() => AsyncIterable<Uint8Array>) | undefined;
   },
   call: {
@@ -180,38 +143,36 @@ function startStreamChild(
     readonly options: Parameters<PipeRunDeps["start"]>[1];
   },
 ): PipeChild {
-  const { run, actions, callerInput, seatless } = session;
-  const shownOn = { terminal: session.terminal, window: session.window };
+  const { run, actions, callerInput } = session;
   const { argv, options } = call;
-  const started = startChild(argv, {
+  const proc = Bun.spawn({
+    cmd: [...argv],
     cwd: options.cwd,
-    env: environmentOf(options.env, session),
-    ...shownOn,
-    hasInput: seatless?.hasInput !== false,
-    hasChannel: seatless?.hasChannel === true,
+    env: {
+      ...options.env,
+      ...Object.fromEntries([starterBuildEntry(ownBuildIdentity(Bun.version))]),
+      ...(actions !== undefined && { [SEATD_VARIABLE.pipeParentSource.current]: actions.source }),
+    },
+    stdin: "pipe",
+    stdout: "pipe",
+    stderr: "pipe",
   });
-  const proc = started.child;
   run.generation += 1;
   const childGeneration = run.generation;
   const capture = new ChildCapture(
     run,
-    started.captured,
+    proc,
     options.isStdoutRelayed === true && !session.isDriven,
-    subscribersOf(run, session.journal, {
-      pid: proc.pid,
-      command: argv[0] ?? "",
-      cwd: options.cwd,
-      ...shownOn,
-    }),
+    subscribersOf(run, actions, { pid: proc.pid, command: argv[0] ?? "", cwd: options.cwd }),
   );
-  const guardedInput = createGuardedInput(actions, capture.input(started.input));
+  const guardedInput = createGuardedInput(actions, capture.input(sinkOf(proc)));
   // Registered launches bind the relay that also handles swaps. A standalone
   // launch needs the same single boundary-aware writer, without control hooks.
   let standalone: Relay | undefined;
   if (options.isRelayed !== true) {
     standalone = createRelay(guardedInput);
     actions?.bindRelayInsert(standalone.insertManaged);
-    if (callerInput !== undefined && seatless?.hasInput !== false) {
+    if (callerInput !== undefined) {
       pumpCallerInput(capture, { relay: standalone, input: guardedInput, source: callerInput() });
     }
   }

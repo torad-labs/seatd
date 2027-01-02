@@ -63,8 +63,6 @@ proven separately; and live messaging and the watchdog are verified under load.
   Playwright is a Bun-run browser test tool. `CONTRIBUTING.md` and `.dependency-cruiser.mjs` list these boundaries and the
   confined I/O exceptions.
 - **The screen engine is Rust.** `packages/screen-engine` wraps rio-vt in a C ABI, loaded through `bun:ffi`. No Zig.
-- **The window recorder is Swift.** `apps/pipe/native/seatd-window.swift` is a macOS program of its own, with no
-  dependencies, that `seatd-pipe --window` holds as it holds a terminal. There is no other native code.
 - Biome formats and lints. dependency-cruiser holds every import rule. knip finds unused code. ast-grep holds the file
   suffixes and naming rules Biome cannot express. Their configs are described in `CONTRIBUTING.md`.
 - No rule is switched off in a file to get past it. A rule that seems to forbid what the design needs means the design
@@ -81,8 +79,9 @@ proven separately; and live messaging and the watchdog are verified under load.
 - **Then check once:** `bun run check:changed` (`rig-check` runs the same thing, so never both). It lints and tests only
   the files that changed, plus the type check. On a branch that carries other work too, name your files after it. If
   something fails, fix it and run it again: what passed is not repeated.
-- **Never by hand:** `bun run check`, `bun run test`, tests of files you didn't change, or a
-  second run of anything that passed. The whole suite is the PR's CI and nothing else.
+- **Never by hand:** `bun run check`, `bun run test`, the session model sweep, tests of files you didn't change, or a
+  second run of anything that passed. The whole suite is the PR's CI and nothing else. The sweep
+  (`bun run sweep:acp-model:rig`) runs once before a release, if the session model changed since the last one.
 - Unit and integration tests check behavior, never which function was called or how often. They never mock the project's own
   code: the `.memory.ts` implementations are real, and fakes sit only at the edges (the PTY, systemd, the clock and the
   socket). Each state machine's transition table is its test table (`docs/architecture.md`). A test that can't say what

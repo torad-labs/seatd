@@ -264,7 +264,7 @@ function runCoordinator(store: WorkflowStore, root: string, host: Host): Control
     waitDeferredRetirement: (id: string, signal: AbortSignal) => deferred.wait(id, signal),
     continuation: binding.promise,
     openings: new Map(),
-    policyRunner: new PolicyRunnerRuntime(store, { cwd: root, root }),
+    policyRunner: new PolicyRunnerRuntime(store, root),
     store,
     root,
     host,

@@ -9,6 +9,7 @@ import {
   launchCall,
   runHook,
   runHookOn,
+  type SceneOptions,
   STEP,
   waitReady,
 } from "./_acp-launch-witness-scene.ts";
@@ -24,6 +25,8 @@ import type { CommandStop } from "./acp-session-deps.types.ts";
 // A scene whose test Bun timed out never reached its `finally`: the file's own scope ends what it left.
 afterAll(endOwned);
 
+const PLAIN: SceneOptions = { isScheduleDenied: false };
+const DENYING: SceneOptions = { isScheduleDenied: true };
 /** The program the hook's shell runs, in the place where the shell takes its answer. */
 const HOOK_PROGRAM = /^said=\$\('(?<exe>[^']+)'/u;
 const PROC_EXE_PATH = /^\/proc\/\d+\/exe$/u;
@@ -34,7 +37,7 @@ async function stop(witnessDir: string, taskId: string): Promise<CommandStop> {
 }
 
 test("colliding task names never take either call or a literal dash spelling with them", async () => {
-  await inScene(async ({ witness }) => {
+  await inScene(PLAIN, async ({ witness }) => {
     const nativeTask = `${CONVERSATION}/task-${STEP}`;
     const literalCall = `${CONVERSATION}-task-${STEP}`;
     await runHook(witness, commandCall("call_first", "printf first"));
@@ -53,7 +56,7 @@ test("colliding task names never take either call or a literal dash spelling wit
 });
 
 test("identical commands bind by marker in reverse order and a duplicate spoils only its own binding", async () => {
-  await inScene(async ({ witness, launch }) => {
+  await inScene(PLAIN, async ({ witness, launch }) => {
     const command = "printf ready";
     const a = await announcedCommand(witness, commandCall("call_a", command));
     const b = await announcedCommand(witness, { ...commandCall("call_b", command), stepIdx: STEP + 1 });
@@ -81,7 +84,7 @@ test("identical commands bind by marker in reverse order and a duplicate spoils 
 });
 
 test("the shim records its shell's start as the host itself reads it, so one life of a pid is told from another", async () => {
-  await inScene(async (scene) => {
+  await inScene(PLAIN, async (scene) => {
     const child = await launchCall(scene, { callId: "call_start", command: "printf r; exec sleep 600" });
     await waitReady(child);
     const identity = recordedLaunchOf(scene.witness.dir, "call_start")?.identity;
@@ -99,22 +102,28 @@ test("the shim records its shell's start as the host itself reads it, so one lif
   });
 });
 
-test("agy runs its own schedules", async () => {
+test("the hook refuses agy's native schedule only for a session that runs schedules itself", async () => {
   const schedule = { conversationId: CONVERSATION, toolCall: { id: "call_s", name: "schedule", args: {} } };
-  await inScene(async ({ witness }) => {
+  await inScene(DENYING, async ({ witness }) => {
+    expect(await runHook(witness, schedule)).toEqual({
+      decision: "deny",
+      reason: expect.stringContaining("seatd_owned_schedules"),
+    });
+  });
+  await inScene(PLAIN, async ({ witness }) => {
     expect(await runHook(witness, schedule)).toEqual({ decision: "allow" });
   });
 });
 
 test("unreadable hook input cannot start an unrecorded command", async () => {
-  await inScene(async ({ witness }) => {
+  await inScene(DENYING, async ({ witness }) => {
     expect((await runHookOn(witness, "not json")).decision).toBe("deny");
     expect((await runHook(witness, commandCall("", "printf ready"))).decision).toBe("deny");
   });
 });
 
 test("a command with an id no launch can be recorded under runs with its session's leave, each time, and is never signalled by guess", async () => {
-  await inScene(async ({ witness }) => {
+  await inScene(PLAIN, async ({ witness }) => {
     const call = commandCall("call/7 (retry)", "printf ready");
     expect(await runHook(witness, call)).toEqual({ decision: "allow" });
     expect(await runHook(witness, call)).toEqual({ decision: "allow" });
@@ -127,7 +136,7 @@ test("a command with an id no launch can be recorded under runs with its session
 });
 
 test("a call its session neither allows nor denies is refused, and so is one it denies, in the session's words", async () => {
-  await inScene(async ({ witness }) => {
+  await inScene(PLAIN, async ({ witness }) => {
     const call = JSON.stringify(commandCall("call_u", "printf ready"));
     expect((await runHookOn(witness, call, {})).decision).toBe("deny");
     const denied = { decision: "deny", reason: "Not this one." };
@@ -138,7 +147,7 @@ test("a call its session neither allows nor denies is refused, and so is one it 
 test("the disposable hook points outside the witness folder to an executable that survives it", async () => {
   let path = "";
   let program = "";
-  await inScene(async ({ witness }) => {
+  await inScene(PLAIN, async ({ witness }) => {
     path = `${witness.dir}/.agents/hooks.json`;
     expect(await Bun.file(path).exists()).toBe(true);
     const hooks = await Bun.file(path).json();

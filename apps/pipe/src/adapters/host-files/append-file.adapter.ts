@@ -14,7 +14,7 @@ import { codeOf } from "@seatd/protocol/thrown-error";
 
 /*
  * Confined `node:fs` O_APPEND file writer for multi-process JSONL transcripts (`seatd-pipe --agy`, `--codex`,
- * and `--sync-agy`). Bun's file API has no
+ * and `--sync-agy`), and the opener of a log a detached agent check appends its output to. Bun's file API has no
  * O_APPEND flag and no creation mode; read-and-rewrite would race across processes and
  * scale O(file size) per line. Allowed by `.dependency-cruiser.mjs` (`node-only-in-host-files`).
  *
@@ -178,6 +178,15 @@ function openOwnedSync(filePath: string, flags: number): number {
   );
 }
 
+/**
+ * A file opened to add to its end, only this user able to read it, for a detached process's output: every writer
+ * adds after the others and none cuts what another wrote. The caller closes it once the process has it.
+ */
+function openToAppendSync(filePath: string): number {
+  const { O_WRONLY, O_APPEND } = constants;
+  return openOwnedSync(filePath, O_WRONLY + O_APPEND);
+}
+
 /** Atomically appends UTF-8 `text` to `filePath` using OS-level `O_APPEND`, creating parent dirs if needed. */
 function appendFileTextSync(filePath: string, text: string): void {
   if (text.length === 0) {
@@ -203,4 +212,4 @@ function appendFileTextSync(filePath: string, text: string): void {
   }
 }
 
-export { appendFileTextSync, createOwnedSync, openOwnedSync, writeAllBytesSync };
+export { appendFileTextSync, createOwnedSync, openOwnedSync, openToAppendSync, writeAllBytesSync };

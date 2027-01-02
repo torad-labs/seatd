@@ -1,43 +1,55 @@
-import type { ParsedMcpServers, RequestedMcpServers } from "../../acp/acp.types.ts";
+import type { ParsedMcpServers } from "../../acp/acp.types.ts";
 import { parseJsonRecordLine, recordField } from "../../acp/acp-json.policy.ts";
 import {
   leftOutLaunchServerLines,
-  leftOutServerLines,
+  parseInitializeMcpRequest,
   withLaunchMcpConfigs,
 } from "../../acp/acp-mcp.policy.ts";
+import { agyCatalogNameOf } from "../../acp/acp-mcp-status.policy.ts";
 
-/**
- * Each server this session goes without, as a line for the log: one of Desktop's or of the launch's that cannot be
- * read, and one the launch names that only Desktop can serve when Desktop's opening did not offer it. A server named
- * twice is registered once.
- */
-function leftOutServers(asked: RequestedMcpServers | undefined, launch: readonly string[]): string[] {
-  const unserved = launch.flatMap((raw) => {
+import type { ToolScope } from "./agy-direct-relay.types.ts";
+
+function validTools(tools: ToolScope, launch: readonly string[]): boolean {
+  if (leftOutLaunchServerLines(launch).length > 0) {
+    return false;
+  }
+  // The generic merge de-duplicates names and skips SDK-only launch declarations.
+  // A direct launch must not silently drop either kind of input.
+  const seen = new Set(tools.names.map(agyCatalogNameOf));
+  for (const raw of launch) {
     const config = parseJsonRecordLine(raw);
     const specs = recordField(config, "mcpServers") ?? recordField(config, "servers");
-    return Object.keys(specs ?? {}).filter(
-      (name) => recordField(specs, name)?.type === "sdk" && asked?.sdkNames.includes(name) !== true,
-    );
-  });
-  return [
-    ...((asked && leftOutServerLines("Claude Desktop", asked)) ?? []),
-    ...leftOutLaunchServerLines(launch),
-    ...unserved.map(
-      (name) => `seatd-pipe: left out --mcp-config's MCP server "${name}": Desktop did not offer to serve it`,
-    ),
-  ];
+    if (!specs || (config?.mcpServers !== undefined && config.servers !== undefined)) {
+      return false;
+    }
+    for (const name of Object.keys(specs)) {
+      const key = agyCatalogNameOf(name);
+      if (
+        !name.trim() ||
+        name === "." ||
+        name === ".." ||
+        seen.has(key) ||
+        recordField(specs, name)?.type === "sdk"
+      ) {
+        return false;
+      }
+      seen.add(key);
+    }
+  }
+  const parsed = registration(tools, launch);
+  const sources = registration({ names: [], manifests: {} }, launch);
+  return (
+    parsed.allNames.length === seen.size &&
+    parsed.allNames.length === tools.names.length + sources.external.length &&
+    parsed.allNames.length === new Set(parsed.allNames.map(agyCatalogNameOf)).size
+  );
 }
 
-/** Whether the server `name` is another one than it was: at another address, or no longer served by Desktop itself. */
-function isMoved(before: ParsedMcpServers, now: ParsedMcpServers, name: string): boolean {
-  const address = ({ external }: ParsedMcpServers): string =>
-    JSON.stringify(external.filter((server) => server.name === name));
-  return address(before) !== address(now);
+function registration(tools: ToolScope, launch: readonly string[]): ParsedMcpServers {
+  return withLaunchMcpConfigs(
+    parseInitializeMcpRequest({ sdkMcpServers: [...tools.names], sdkMcpServerManifests: tools.manifests }),
+    launch,
+  );
 }
 
-/** Desktop's servers, and those of the launch that Desktop does not name. */
-function registration(asked: ParsedMcpServers, launch: readonly string[]): ParsedMcpServers {
-  return withLaunchMcpConfigs(asked, launch);
-}
-
-export { isMoved, leftOutServers, registration };
+export { registration, validTools };

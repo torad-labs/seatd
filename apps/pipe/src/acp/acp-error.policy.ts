@@ -15,7 +15,6 @@ export function isClosedPipeError(error: unknown): boolean {
   return hasErrorCode(error, CLOSED_PIPE_CODES);
 }
 
-/** A read that finds nothing there answers nothing; any other failure is logged with `message` and answers nothing. */
 export function ignoreExpectedFsError(
   log: (line: string) => void,
   message: string,

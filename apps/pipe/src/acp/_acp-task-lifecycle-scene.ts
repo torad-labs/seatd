@@ -12,7 +12,8 @@ import { createTurnDrawer, type TurnDrawer } from "./acp-turn.service.ts";
  * folder, written as the hook writes it and read through the connection's own bindings
  * (`_acp-task-lifecycle-witness.ts`), and a launch is watched by the connection's real watch over that folder and the
  * host's own process reads. No shell runs in this scene, so no launch of it is one the watch can verify, and it
- * watches none.
+ * watches none: what a watch does when a command's processes are seen gone is tested over real shells
+ * (`acp-task-unconfirmed.service.integration.test.ts`).
  */
 
 const CLOCK = 1_700_000_000_000;

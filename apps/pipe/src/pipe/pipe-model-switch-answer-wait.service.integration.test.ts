@@ -5,14 +5,15 @@ import { until } from "./_pipe-scene.ts";
 import {
   type AnswerScene,
   answersTo,
+  modelOf,
   NEXT,
   NEXT_WORDS,
   onClaudeSession,
+  type RunningTranslator,
   resultsFor,
   TO_ARGON,
   TO_GEMINI,
 } from "./_pipe-switch-answer-scene.ts";
-import { modelOf, type RunningTranslator } from "./_pipe-switch-bridge.ts";
 
 /*
  * What a person sees while the program started for a model switch has not yet answered it, through the whole

@@ -1,0 +1,276 @@
+import { cliFrameKeyOf } from "../pipe/pipe-protocol-corpus.policy.ts";
+import type { AgentReply } from "./_acp-fake-connection.ts";
+import type { ConfigEvent } from "./_acp-model-config-event.ts";
+import type { AgentAnswer, JsonRecord } from "./acp.types.ts";
+import { arrayField, isJsonRecord, recordField, stringField } from "./acp-json.policy.ts";
+import type { PressQueue } from "./acp-send-now.types.ts";
+import { isStoppedResult } from "./acp-stop-reason.policy.ts";
+
+/** What `agy` waits on: leave to run a call, or the person's answer to a question. */
+type AgentAskKind = "leave" | "question";
+
+/** How `agy` ended a prompt: done, stopped as cancelled, refused, or by its connection ending. */
+type PromptEnding = "done" | "cancelled" | "refused" | "ended";
+
+/** Invariants read only this ordered edge trace, so synthetic traces can challenge the checker. */
+type TraceEvent =
+  /** servedAt is the event count at service; atPress records queue ownership before a Send now. */
+  | {
+      readonly kind: "control";
+      readonly id: string;
+      readonly request: JsonRecord;
+      servedAt?: number;
+      atPress?: PressQueue;
+    }
+  /** A message sent at its default priority or deferred until the running turn ends. */
+  | { readonly kind: "user"; readonly uuid: string; readonly priority?: "later" | undefined }
+  /** Desktop answered a question card. */
+  | { readonly kind: "card_answer"; readonly id: string }
+  | { readonly kind: "input_closed" }
+  /** The run's operations are over: what follows is the session finishing its work and closing. */
+  | { readonly kind: "ops_end" }
+  /** A line the translator wrote Desktop. */
+  | { readonly kind: "frame"; readonly line: JsonRecord }
+  /**
+   * Launch `launch` of `agy` was given prompt number `prompt`, carrying Desktop's message `message`, if any, and after
+   * it the messages `joined`, when the one prompt gives several.
+   */
+  | {
+      readonly kind: "prompt";
+      readonly launch: number;
+      readonly prompt: number;
+      readonly message: string | undefined;
+      readonly joined?: readonly string[] | undefined;
+    }
+  /** Prompt `prompt` ended as `ending`, with every other prompt of its turn; `isUngiven` before `agy` was given it. */
+  | {
+      readonly kind: "prompt_end";
+      readonly prompt: number;
+      readonly ending: PromptEnding;
+      readonly isUngiven?: boolean;
+    }
+  /** `agy`'s transcript shows it read prompt number `prompt`, in a step it cut short (`isCut`) or whole. */
+  | { readonly kind: "read"; readonly launch: number; readonly prompt: number; readonly isCut: boolean }
+  /** `agy` asked for leave to run a call, or asked the person the questions of one. */
+  | { readonly kind: "ask"; readonly launch: number; readonly id: string; readonly ask: AgentAskKind }
+  /** The translator answered something `agy` asked, on that launch's connection. */
+  | ({ readonly kind: "reply"; readonly launch: number } & Pick<AgentReply, "id" | "decision">)
+  /** `agy` waits no more on something it asked and no one answered. */
+  | { readonly kind: "withdrawn"; readonly launch: number; readonly id: string }
+  /** `agy` told an update of this kind. */
+  | { readonly kind: "update"; readonly launch: number; readonly update: string }
+  /** `agy` streamed this text, as an agent message or thought chunk. */
+  | { readonly kind: "said"; readonly launch: number; readonly text: string }
+  /** `agy` was asked for a model or an effort (`_acp-model-config-event.ts`). */
+  | ConfigEvent
+  /** `agy` exited on its own. */
+  | { readonly kind: "exited"; readonly launch: number }
+  /** `agy` holds its answer to the session's open, as a slow open does, and later gives it. */
+  | { readonly kind: "open_held"; readonly launch: number }
+  | { readonly kind: "open_released"; readonly launch: number }
+  /** `agy` answered the session's open : the model and effort it was asked for come next. */
+  | { readonly kind: "opened"; readonly launch: number }
+  /**
+   * The session closed this launch's connection. `unread` are the ids of what `agy` asked that the session had not
+   * read yet: it reads them only once the connection is closed, so no answer reaches `agy`.
+   */
+  | { readonly kind: "closed"; readonly launch: number; readonly unread?: readonly string[] }
+  /**
+   * A message's UserPromptSubmit hooks began deciding whether it may run, or finished. The generated model runs no
+   * hooks and records none; a hand-built trace states them for the Send now check.
+   */
+  | { readonly kind: "hooks"; readonly uuid: string; readonly isDeciding: boolean }
+  /** The translator stopped launch `launch` of `agy` while it ran a turn. */
+  | { readonly kind: "cancel"; readonly launch: number }
+  /** The session tried to start `agy`, and it could not start. */
+  | { readonly kind: "start_failed" }
+  /** The session's promise settled; `failure` when it rejected. */
+  | { readonly kind: "settled"; readonly failure: string | undefined };
+
+type Trace = readonly TraceEvent[];
+
+function endingOf(answer: AgentAnswer): PromptEnding {
+  if (answer.kind === "result") {
+    if (answer.result.stopReason === "cancelled") {
+      return "cancelled";
+    }
+    return "done";
+  }
+  return answer.kind;
+}
+
+/** The words of Desktop's message `uuid`, which the prompt carrying it ends with. */
+function messageText(uuid: string): string {
+  return `message ${uuid}`;
+}
+
+const MESSAGE_TEXT = /^message (?<uuid>user-\d+)$/v;
+
+/**
+ * The Desktop messages a prompt carries, in order: each is a block of the message's own text, after any the
+ * translator puts first.
+ */
+function messagesOfPrompt(params: JsonRecord): readonly string[] {
+  return arrayField(params, "prompt")
+    .filter(isJsonRecord)
+    .flatMap((block) => MESSAGE_TEXT.exec(stringField(block, "text") ?? "")?.groups?.uuid ?? []);
+}
+
+/** A `prompt` event's message and the messages joined to it in the one prompt. */
+function promptMessagesOf(params: JsonRecord): {
+  readonly message: string | undefined;
+  readonly joined?: string[];
+} {
+  const [message, ...joined] = messagesOfPrompt(params);
+  if (joined.length === 0) {
+    return { message };
+  }
+  return { message, joined };
+}
+
+function framesOf(trace: Trace): readonly JsonRecord[] {
+  const frames: JsonRecord[] = [];
+  for (const event of trace) {
+    if (event.kind === "frame") {
+      frames.push(event.line);
+    }
+  }
+  return frames;
+}
+
+function typeOf(line: JsonRecord): string | undefined {
+  return stringField(line, "type");
+}
+
+/** A Desktop-bound line's contract key: `control_request:<subtype>` for a request, else the contract's frame key. */
+function frameKeyOf(line: JsonRecord): string {
+  if (typeOf(line) === "control_request") {
+    return `control_request:${stringField(recordField(line, "request"), "subtype") ?? "?"}`;
+  }
+  return cliFrameKeyOf(line) ?? "?";
+}
+
+/** The id of the Desktop request a `control_response` frame answers. */
+function answeredIdOf(line: JsonRecord): string | undefined {
+  if (typeOf(line) !== "control_response") {
+    return undefined;
+  }
+  return stringField(recordField(line, "response"), "request_id");
+}
+
+/** The message an echo shows Desktop as taken in: the `isReplay` user line. */
+function echoedOf(line: JsonRecord): string | undefined {
+  if (line.type !== "user" || line.isReplay !== true) {
+    return undefined;
+  }
+  return stringField(line, "uuid");
+}
+
+/** The message a withdrawal answer says Desktop withdrew. */
+function withdrawnOf(line: JsonRecord): string | undefined {
+  const body = recordField(recordField(line, "response"), "response");
+  if (typeOf(line) !== "control_response" || body?.cancelled !== true) {
+    return undefined;
+  }
+  return stringField(body, "message_uuid");
+}
+
+/**
+ * A `result` frame's `user_message_uuid` (a Desktop message's, `null` for a turn `agy` began itself), whether it is an
+ * error, and whether it says the turn was stopped, as `stoppedResultFieldsOf` ends one.
+ */
+function resultOf(
+  line: JsonRecord,
+): { readonly uuid: string | null; readonly isError: boolean; readonly isStopped: boolean } | undefined {
+  if (typeOf(line) !== "result") {
+    return undefined;
+  }
+  return {
+    uuid: stringField(line, "user_message_uuid") ?? null,
+    isError: line.is_error === true,
+    isStopped: isStoppedResult(line),
+  };
+}
+
+/** Frame types that are always `agy`'s own work in a turn. */
+const WORK_TYPES: ReadonlySet<string> = new Set([
+  "assistant",
+  "stream_event",
+  "tool_progress",
+  "tool_use_summary",
+]);
+
+/** Outbound `control_request` subtypes that carry `agy`'s own work (questions, dialogs, MCP tool calls). */
+const AGENT_WORK_CONTROLS: ReadonlySet<string> = new Set([
+  "can_use_tool",
+  "elicitation",
+  "request_user_dialog",
+  "mcp_message",
+]);
+
+/**
+ * Whether Desktop shows this frame as `agy`'s work: what `agy` wrote or drew, a tool's card, progress, summary or
+ * result, a question or MCP call for the person, or a task it started. The translator's own frames (the turn's state,
+ * the echo of a message, answers to Desktop's requests, translator notices, warnings or control requests such as token
+ * refreshes, the result) are not.
+ */
+function isAgentWorkFrame(line: JsonRecord): boolean {
+  const type = typeOf(line) ?? "";
+  if (WORK_TYPES.has(type)) {
+    return true;
+  }
+  if (type === "control_request") {
+    return AGENT_WORK_CONTROLS.has(stringField(recordField(line, "request"), "subtype") ?? "");
+  }
+  if (type === "system") {
+    return stringField(line, "subtype")?.startsWith("task_") === true;
+  }
+  const content = arrayField(recordField(line, "message"), "content").filter(isJsonRecord);
+  return type === "user" && content.some((block) => block.type === "tool_result");
+}
+
+/** The text a `content_block_delta` stream event draws, message or thinking. */
+function drawnTextOf(line: JsonRecord): string | undefined {
+  const event = recordField(line, "event");
+  if (typeOf(line) !== "stream_event" || stringField(event, "type") !== "content_block_delta") {
+    return undefined;
+  }
+  const delta = recordField(event, "delta");
+  return stringField(delta, "text") ?? stringField(delta, "thinking");
+}
+
+/** The card id of a question card the translator sent Desktop. */
+function cardIdOf(line: JsonRecord): string | undefined {
+  const isCard =
+    typeOf(line) === "control_request" &&
+    stringField(recordField(line, "request"), "subtype") === "can_use_tool";
+  if (!isCard) {
+    return undefined;
+  }
+  return stringField(line, "request_id");
+}
+
+function cancelledCardOf(line: JsonRecord): string | undefined {
+  if (typeOf(line) !== "control_cancel_request") {
+    return undefined;
+  }
+  return stringField(line, "request_id");
+}
+
+export type { AgentAskKind, PromptEnding, Trace, TraceEvent };
+export {
+  answeredIdOf,
+  cancelledCardOf,
+  cardIdOf,
+  drawnTextOf,
+  echoedOf,
+  endingOf,
+  frameKeyOf,
+  framesOf,
+  isAgentWorkFrame,
+  messageText,
+  promptMessagesOf,
+  resultOf,
+  typeOf,
+  withdrawnOf,
+};

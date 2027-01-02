@@ -53,8 +53,8 @@ type LaunchBinding = string | "conflict" | "ambiguous" | undefined;
  * Marks the invocation, and the one that holds its launch when one does, as bound to no launch.
  *
  * A launch either of them was bound to is nobody's from here on, and its rows are recorded as bound to it. They are
- * recorded again below one at a time, so the launch is first recorded as nobody's, in the one record of it:
- * a translator that ends before every row is recorded again leaves no row a
+ * recorded again below one at a time, so the launch is first recorded as nobody's, in the one record of it
+ * (`acp-carried-refusals.adapter.ts`): a translator that ends before every row is recorded again leaves no row a
  * later one reaches the launch through.
  */
 function refuse(state: DrawerState, record: TaskLifecycle, holder?: TaskLifecycle): "conflict" {
@@ -357,7 +357,7 @@ function recordStopOf(state: DrawerState, name: string): void {
 
 /**
  * Desktop is shown a row for the invocation a name means. A command's row is recorded with its connection's witness,
- * so that the row outlives the connection as the command may. Ids alone are
+ * so that the row outlives the connection as the command may (`acp-connection-witnesses.adapter.ts`). Ids alone are
  * written; what the row says is not.
  */
 function noteRow(

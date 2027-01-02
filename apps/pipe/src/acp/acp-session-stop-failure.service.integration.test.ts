@@ -1,0 +1,94 @@
+import { afterAll, expect, test } from "bun:test";
+import { CARRIED_TEST_MS, endsOf, listedNow, recordedRows } from "./_acp-carried-rows-scene.ts";
+import { updateOf } from "./_acp-fake-connection.ts";
+import { openCallShown, turnEnded, witnessOf } from "./_acp-launch-reuse-scene.ts";
+import {
+  commandAllowedBySession,
+  commandCall,
+  isProcessRunning,
+  recorded,
+  waitReady,
+} from "./_acp-launch-witness-scene.ts";
+import { type End, endEach, endOwned } from "./_acp-owned-processes.ts";
+import { CONVERSATION, inReconnectScene, OPEN_CALL, type ReconnectScene } from "./_acp-reconnect-scene.ts";
+import { type Launched, startedUnder } from "./_acp-reconnect-shells.ts";
+import { cameTo } from "./_acp-stop-outcome.ts";
+import { waitUntil } from "./_acp-wait.ts";
+
+afterAll(endOwned);
+
+const RESISTANT = "trap '' TERM; echo ready; exec sleep 60";
+const PENDING = cameTo("pending");
+
+interface Pending {
+  readonly scene: ReconnectScene;
+  readonly row: string;
+  readonly shell: Launched;
+  readonly started: readonly End[];
+  readonly reply: unknown;
+}
+
+async function reportedAfterStop(
+  status: "failed" | "cancelled",
+  check: (pending: Pending) => Promise<void>,
+): Promise<void> {
+  await inReconnectScene(async (scene) => {
+    const started: End[] = [];
+    try {
+      const row = await openCallShown(scene);
+      const witness = witnessOf(scene);
+      const command = await commandAllowedBySession(witness, commandCall(OPEN_CALL, RESISTANT, CONVERSATION));
+      const shell = startedUnder(witness, started, { command });
+      await waitReady(shell);
+      await recorded(witness, OPEN_CALL);
+      const reply = await scene.stop(row, "initial");
+
+      const sent = scene.emitted.length;
+      scene.agySays(updateOf({ sessionUpdate: "tool_call_update", toolCallId: OPEN_CALL, status }));
+      await waitUntil(
+        () => scene.emitted.slice(sent).some((line) => line.type === "user"),
+        "the tool result",
+      );
+      await check({ scene, row, shell, started, reply });
+    } finally {
+      endEach(started);
+    }
+  });
+}
+
+test(
+  "a failed foreground call after a pending Stop stays listed and stoppable until its real group exits, then reads stopped",
+  async () => {
+    await reportedAfterStop("failed", async ({ scene, row, shell, started, reply }) => {
+      expect(reply).toMatchObject(PENDING);
+      await turnEnded(scene, "end_turn");
+      expect(isProcessRunning(shell.pid)).toBe(true);
+      expect(endsOf(scene, row)).toEqual([]);
+      expect(listedNow(scene)).toContain(row);
+      expect(await recordedRows(witnessOf(scene))).toContain(row);
+      expect(await scene.stop(row, "again")).toMatchObject(PENDING);
+      expect(isProcessRunning(shell.pid)).toBe(true);
+      endEach(started);
+      await shell.exited;
+      await waitUntil(() => endsOf(scene, row).length > 0, "a confirmed exit");
+      expect(endsOf(scene, row).map((end) => end.status)).toEqual(["stopped"]);
+      expect(listedNow(scene)).not.toContain(row);
+      expect(await recordedRows(witnessOf(scene))).not.toContain(row);
+    });
+  },
+  CARRIED_TEST_MS,
+);
+
+test(
+  "an explicit cancellation from agy confirms a pending Stop without waiting for the exit watch",
+  async () => {
+    await reportedAfterStop("cancelled", async ({ scene, row, shell, reply }) => {
+      expect(reply).toMatchObject(PENDING);
+      await waitUntil(() => endsOf(scene, row).length > 0, "the reported cancellation");
+      expect(endsOf(scene, row).map((end) => end.status)).toEqual(["stopped"]);
+      expect(await recordedRows(witnessOf(scene))).not.toContain(row);
+      expect(isProcessRunning(shell.pid)).toBe(true);
+    });
+  },
+  CARRIED_TEST_MS,
+);

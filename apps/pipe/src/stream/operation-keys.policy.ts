@@ -18,7 +18,6 @@ const wireNames = {
   desktopCancel: "desktop_cancel",
   desktopError: "desktop_error",
   desktopTimeout: "desktop_timeout",
-  editor: "EDITOR",
   enableToolSearch: "ENABLE_TOOL_SEARCH",
   expiredAddress: "expired_address",
   failedIo: "failed_io",
@@ -65,7 +64,6 @@ const wireNames = {
   q6: "Q6",
   q7: "Q7",
   q8: "Q8",
-  requestedModel: "requested_model",
   requestId: "request_id",
   review: "Review",
   reviewAsync: "review_async",
@@ -84,13 +82,13 @@ const wireNames = {
   seatdReason: "seatd_reason",
   seatdSource: "seatd_source",
   seatdUnavailable: "seatd_unavailable",
+  selectedModel: "selected_model",
   sendNow: "send_now",
   separateInterface: "separate_interface",
   serverName: "ServerName",
   nativeConversationId: "native_conversation_id",
   sessionId: "session_id",
   stepIndex: "step_index",
-  stillQueued: "still_queued",
   stepType: "step_type",
   stepUpdate: "step_update",
   stop: "Stop",
@@ -108,7 +106,6 @@ const wireNames = {
   unknownOutcome: "unknown_outcome",
   userMessageUuid: "user_message_uuid",
   userPromptSubmit: "UserPromptSubmit",
-  visual: "VISUAL",
 } as const;
 
 export { wireNames };

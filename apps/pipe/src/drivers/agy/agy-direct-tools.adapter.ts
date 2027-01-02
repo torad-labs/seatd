@@ -1,36 +1,26 @@
-import type { ParsedMcpServers, RequestedMcpServers, SdkMcpManifest } from "../../acp/acp.types.ts";
+import type { AcpMcpServer, SdkMcpManifest } from "../../acp/acp.types.ts";
 import { type AgyRegistration, createAgyRegistration } from "../../acp/acp-agy-registration.adapter.ts";
-import { type BriefServer, toolRecordsOf } from "../../acp/acp-brief.policy.ts";
 import { recordField, stringField } from "../../acp/acp-json.policy.ts";
 import type { JsonRecord } from "../../acp/acp-json.types.ts";
-import { agyMcpServersOf, parseInitializeMcpRequest } from "../../acp/acp-mcp.policy.ts";
-import { EMPTY_SHARE, shareOfServer, shareWith } from "../../acp/acp-mcp-share.policy.ts";
-import type { McpShare } from "../../acp/acp-mcp-share.types.ts";
+import { agyMcpServersOf } from "../../acp/acp-mcp.policy.ts";
 import { agyCatalogNameOf } from "../../acp/acp-mcp-status.policy.ts";
-import type { ListedPage, SdkBridgeHandle } from "../../acp/acp-sdk-bridge.types.ts";
+import type { CallApproval, SdkBridgeHandle } from "../../acp/acp-sdk-bridge.types.ts";
 import type { Observe } from "../../stream/operation.types.ts";
+import { failureMessage } from "../../stream/operation-failure.policy.ts";
 import { wireNames } from "../../stream/operation-keys.policy.ts";
 import { required } from "../../stream/operation-value.policy.ts";
-import type { Answer, RelayRules } from "./agy-direct-relay.types.ts";
-import { allListed, openRelay } from "./agy-direct-rpc.adapter.ts";
-import { isMoved, registration } from "./agy-direct-tool-config.policy.ts";
-import type { AgyCall } from "./agy-pipe.types.ts";
+import type { ToolLookup } from "../../stream/tool-lookup.types.ts";
+import { cancelledBy, permissionEdits } from "./agy-direct-approval.policy.ts";
+import { startup, type TerminalRegistration } from "./agy-direct-registration.adapter.ts";
+import type { Answer, ToolScope } from "./agy-direct-relay.types.ts";
+import { openRelay } from "./agy-direct-rpc.adapter.ts";
+import { registration, validTools } from "./agy-direct-tool-config.policy.ts";
 import { upfrontNames } from "./agy-tool-lookup.policy.ts";
-import { calledServer } from "./agy-tool-names.policy.ts";
 
 interface Address {
   matches(reply: Answer): boolean;
   resume(reply: Answer | undefined): void;
   withdraw(): void;
-}
-type Change = "local" | "unavailable" | "scope_mismatch" | "io_error";
-/** What Desktop changes of its servers. What it does not name stays, but for the tools declared at once. */
-interface Asked {
-  readonly id: string;
-  readonly asked?: ParsedMcpServers;
-  readonly share?: McpShare;
-  readonly upfront?: DirectTools["upfront"];
-  readonly facts?: JsonRecord;
 }
 
 /** One registration. Only live RPC reply addresses survive between calls. */
@@ -38,189 +28,131 @@ class DirectTools {
   readonly calls = new Map<string, Address>();
   bridge: SdkBridgeHandle | undefined;
   folder: AgyRegistration | undefined;
-  /** The servers Desktop asked for last. */
-  asked: ParsedMcpServers = parseInitializeMcpRequest({});
+  readonly bundles: Array<{
+    source: AgyRegistration;
+    release(): void;
+    keys: Map<string, string>;
+    prefix: string;
+  }> = [];
+  // Only outstanding first-page addresses for this opening handshake.
+  readonly opening = new Set<string>();
+  opened: (() => void) | undefined;
+  readonly lazy = new Set<string>();
+  lazyServers(): readonly string[] {
+    return [...this.lazy];
+  }
+  endRegistration(): void {
+    this.opened = undefined;
+    this.opening.clear();
+    this.lazy.clear();
+  }
+  awaitingLists(): boolean {
+    return this.opening.size > 0;
+  }
+  get initialServers(): number {
+    return this.bundles.reduce((sum, b) => sum + b.keys.size, 0);
+  }
+  manifests: ReadonlyMap<string, SdkMcpManifest> | undefined;
+  names: readonly string[] = [];
   launch: readonly string[] = [];
-  /** Which servers Desktop turned off. */
-  share: McpShare = EMPTY_SHARE;
-  /** The tools AGY is to declare to its model at once, by server, until Desktop asks for other servers. */
-  upfront: ReadonlyMap<string, readonly string[]> | undefined;
-  /**
-   * Each server AGY was given, with what it was told of it. AGY keeps its connection to one that is taken away, and
-   * asks nothing again when that one comes back, so this is kept as long as the relay is.
-   */
-  readonly described = new Map<string, SdkMcpManifest>();
-  /** The servers AGY was given and has not come for, which it does as it starts to answer. */
-  readonly awaited = new Map<string, PromiseWithResolvers<void>>();
-
   registered(): readonly string[] {
-    return registration(this.asked, this.launch).allNames;
+    return registration({ names: this.names, manifests: {} }, this.launch).allNames;
   }
-  off(): readonly string[] {
-    return this.registered().filter((name) => shareOfServer(this.share, name).isOff);
+  catalogName(name: string): string {
+    for (const bundle of this.bundles) {
+      const key = bundle.keys.get(name);
+      if (key !== undefined && key !== "") {
+        return `${bundle.prefix}_${key}`;
+      }
+    }
+    return agyCatalogNameOf(name);
   }
-  serves(server: string): boolean {
-    return this.asked.sdkNames.includes(server) && !shareOfServer(this.share, server).isOff;
-  }
-  manifestOf(server: string): SdkMcpManifest | undefined {
-    return this.asked.manifests.get(server);
-  }
-
-  /** The servers whose tools AGY can call now, by the names it calls them by. */
-  known(): readonly BriefServer[] {
-    const off = this.off();
-    return this.registered()
-      .filter((name) => !(off.includes(name) || this.awaited.has(name)))
-      .map((name) => {
-        const said = this.described.get(name);
-        return {
-          name: agyCatalogNameOf(name),
-          instructions: stringField(said?.initializeResult, "instructions"),
-          tools: toolRecordsOf(said?.toolsListResult),
-        };
+  install(servers: readonly AcpMcpServer[], upfront?: ReadonlyMap<string, readonly string[]>): void {
+    const mounted = new Set<string>();
+    for (const { source, keys } of this.bundles) {
+      const options = new Map<string, readonly string[]>();
+      const subset = servers.flatMap((server) => {
+        const name = keys.get(server.name);
+        if (!(name !== undefined && name !== "")) {
+          return [];
+        }
+        mounted.add(server.name);
+        const eager = upfront?.get(server.name);
+        if (eager) {
+          options.set(name, eager);
+        }
+        // Keep the original, scoped URL. Only the native config key changes.
+        return [{ ...server, name }];
       });
-  }
-  /** The server of this call when it was taken from AGY, which still has its connection to it. */
-  withheld(call: AgyCall): string | undefined {
-    const server = calledServer(call, [...this.described.keys()]);
-    if (server !== undefined && (!this.registered().includes(server) || this.off().includes(server))) {
-      return server;
+      source.write(subset, options);
     }
-  }
-
-  introduced(server: string, result: JsonRecord): void {
-    this.describe(server, { initializeResult: result });
-    if (recordField(result, "capabilities")?.tools === undefined) {
-      this.came(server);
-    }
-  }
-  listed(server: string, { page, hasCursor }: ListedPage): void {
-    let tools = toolRecordsOf(page) ?? [];
-    if (hasCursor) {
-      tools = [...(toolRecordsOf(this.described.get(server)?.toolsListResult) ?? []), ...tools];
-    }
-    this.describe(server, { toolsListResult: { tools: [...tools] } });
-    if (stringField(page, "nextCursor") === undefined) {
-      this.came(server);
-    }
-  }
-  came(server: string): void {
-    this.awaited.get(server)?.resolve();
-    this.awaited.delete(server);
-  }
-  private describe(server: string, said: Partial<SdkMcpManifest>): void {
-    const before = this.described.get(server) ?? { initializeResult: undefined, toolsListResult: undefined };
-    this.described.set(server, { ...before, ...said });
+    required(this.folder).write(
+      servers.filter((server) => !mounted.has(server.name)),
+      upfront,
+    );
   }
 
-  /**
-   * AGY starts an answer, and comes for the servers it does not have yet. It refuses a call of a tool it has not
-   * listed, so the answer waits for the servers that are relayed here. One with an address of its own is out of sight.
-   */
-  met(): Promise<void> | undefined {
-    const names = [...this.awaited.keys()];
-    const release = (): void => {
-      for (const name of names) {
-        this.came(name);
-      }
-    };
-    const relayed = names.filter((name) => this.serves(name)).map((name) => this.awaited.get(name)?.promise);
-    if (relayed.length > 0) {
-      return allListed(relayed).finally(release);
-    }
-    release();
-  }
-
-  /** Writes the folder AGY reads as it starts to answer. What is asked holds only once it is written. */
-  private give(asked: ParsedMcpServers, share: McpShare, upfront: DirectTools["upfront"]): void {
-    const parsed = registration(asked, this.launch);
-    required(this.folder).write(agyMcpServersOf(parsed, required(this.bridge), share), upfront);
-    for (const name of asked.allNames.filter((one) => isMoved(this.asked, asked, one))) {
-      // Another server by the name of an earlier one: what was said of that one is not true of it.
-      this.came(name);
-      this.described.delete(name);
-    }
-    this.upfront = upfront;
-    this.asked = asked;
-    this.share = share;
-    const given = parsed.allNames.filter((name) => !shareOfServer(share, name).isOff);
-    for (const name of this.awaited.keys()) {
-      if (!given.includes(name)) {
-        // Taken away before AGY came for it: AGY has no connection to it.
-        this.came(name);
-        this.described.delete(name);
-      }
-    }
-    for (const name of given) {
-      if (!this.described.has(name)) {
-        this.describe(name, asked.manifests.get(name) ?? {});
-        this.awaited.set(name, Promise.withResolvers());
-      }
-    }
-  }
-  /** Gives AGY what Desktop changed, and tells Desktop when it is given. */
-  private change(
-    { id, asked = this.asked, share = this.share, upfront, facts = {} }: Asked,
+  replace(
+    id: string,
+    names: readonly string[],
     observe: Observe,
-  ): Change {
+  ): "local" | "unavailable" | "scope_mismatch" | "io_error" {
     if (!(this.folder && this.bridge)) {
       return "unavailable";
     }
-    const routes = registration(asked, this.launch).allNames.map(agyCatalogNameOf);
+    const set = { names, manifests: {} };
+    if (!validTools(set, this.launch)) {
+      return "scope_mismatch";
+    }
+    const added = names.filter((name) => !this.names.includes(name));
+    const removed = this.names.filter((name) => !names.includes(name));
+    const parsed = registration(set, this.launch);
+    const routes = parsed.allNames.map((name) => this.catalogName(name));
     if (new Set(routes).size !== routes.length) {
       return "scope_mismatch";
     }
     try {
-      this.give(asked, share, upfront);
+      this.install(agyMcpServersOf(parsed, this.bridge));
     } catch (error: unknown) {
       if (!(error instanceof Error)) {
         throw error;
       }
       return "io_error";
     }
-    observe({ kind: "ack", id, facts: { ...facts, [wireNames.seatdSource]: "registration" } });
+    // A refresh invalidates even a same-name launch snapshot. Subsequent
+    // list requests go to Desktop. Existing RPCs keep their own addresses.
+    this.manifests = undefined;
+    this.names = [...names];
+    for (const name of removed) {
+      this.opening.delete(name);
+      this.lazy.delete(name);
+    }
+    if (this.opening.size === 0 && this.opened) {
+      const listed = this.opened;
+      this.opened = undefined;
+      setImmediate(listed);
+    }
+    observe({
+      kind: "ack",
+      id,
+      facts: { added, removed, errors: {}, [wireNames.seatdSource]: "registration" },
+    });
     return "local";
   }
 
-  /**
-   * What Desktop said of a server ahead of time holds for the opening alone, also for one that stays. Later lists are
-   * asked of Desktop. Existing RPCs keep their own addresses.
-   */
-  replace(id: string, servers: RequestedMcpServers, observe: Observe): Change {
-    const { errors, ...asked } = servers;
-    const before = this.asked.allNames;
-    const added = asked.allNames.filter((name) => !before.includes(name));
-    const removed = before.filter((name) => !asked.allNames.includes(name));
-    const facts = { added, removed, errors: { ...errors } };
-    return this.change({ id, asked, facts }, observe);
-  }
-  /** Desktop has a server back. AGY goes to one it has no connection to as it reads the folder again. */
-  reconnect(id: string, server: string, observe: Observe): Change {
-    if (!this.registered().includes(server)) {
-      return "unavailable";
-    }
-    const change = this.change({ id, upfront: this.upfront }, observe);
-    if (change === "local" && this.serves(server) && !this.described.get(server)?.toolsListResult) {
-      this.awaited.set(server, Promise.withResolvers());
-    }
-    return change;
-  }
-  switch(id: string, server: string, isOn: boolean, observe: Observe): Change {
-    if (!this.registered().includes(server)) {
-      return "unavailable";
-    }
-    const share = shareWith(this.share, server, !isOn);
-    return this.change({ id, share, upfront: this.upfront }, observe);
-  }
-
   async start(
-    asked: ParsedMcpServers,
+    tools: ToolScope,
     observe: Observe,
     launch: readonly string[] = [],
-    rules: RelayRules = {},
+    {
+      lookup,
+      terminal,
+    }: { lookup?: ToolLookup | undefined; terminal?: TerminalRegistration | undefined } = {},
   ): Promise<string> {
-    const { lookup } = rules;
+    this.names = tools.names;
     this.launch = launch;
+    const parsed = registration(tools, launch);
+    this.manifests = parsed.manifests;
     const folder = createAgyRegistration({
       env: Bun.env,
       shouldPreserveExisting: true,
@@ -228,25 +160,79 @@ class DirectTools {
     });
     this.folder = folder;
 
-    const bridge = await openRelay(this, observe, folder, rules);
+    const bridge = await openRelay(this, observe, folder, lookup);
     if (this.folder !== folder) {
       bridge.close();
       throw new Error("Registration closed");
     }
     this.bridge = bridge;
-    const upfront = lookup && upfrontNames(asked.manifests, lookup);
-    this.give(asked, EMPTY_SHARE, upfront);
+    let upfront: ReadonlyMap<string, readonly string[]> | undefined;
+    if (lookup) {
+      upfront = upfrontNames(parsed.manifests, lookup);
+    } else {
+      upfront = undefined;
+    }
+    // Native plugins are discovered at startup. Workspace registrations may
+    // first be consulted at turn load. Register each server exactly once.
+    if (terminal && upfront && parsed.manifests.size > 0) {
+      startup(this, tools, terminal, { upfront, all: parsed.allNames });
+    }
+    this.install(agyMcpServersOf(parsed, bridge), upfront);
+    const bundled = this.initialServers > 0;
     if (lookup && upfront) {
       observe({
         kind: "toolRegistration",
         id: crypto.randomUUID(),
         lookup,
-        servers: asked.sdkNames.length,
-        manifests: asked.manifests.size,
+        isBundled: bundled,
+        early: this.initialServers,
+        servers: parsed.sdkNames.length,
+        manifests: parsed.manifests.size,
         eager: Array.from(upfront.values()).reduce((count, names) => count + names.length, 0),
       });
     }
     return folder.dir;
+  }
+  async approve(
+    server: string,
+    message: JsonRecord,
+    signal: AbortSignal,
+    observe: Observe,
+  ): Promise<CallApproval> {
+    const params = recordField(message, "params");
+    const input = recordField(params, "arguments");
+    const name = stringField(params, "name");
+    if (!(name !== undefined && name !== "" && input && this.names.includes(server))) {
+      return "Unregistered tool or missing arguments";
+    }
+    const id = crypto.randomUUID();
+    const call = crypto.randomUUID();
+
+    const result = await this.request(id, signal, observe, {
+      send: () =>
+        observe({ kind: "ask", id, call, name: `mcp__${agyCatalogNameOf(server)}__${name}`, input }),
+      matches: (value: Answer) =>
+        value.kind === "decision" && (value.call === undefined || value.call === call),
+    });
+    if (!(result !== undefined) || signal.aborted || !this.folder) {
+      return failureMessage("review_disconnected");
+    }
+    if (result.kind === "cancel") {
+      return failureMessage(cancelledBy(result));
+    }
+    if (result.kind !== "decision") {
+      return failureMessage("review_invalid");
+    }
+    permissionEdits(result, observe);
+    if (result.verdict === "deny") {
+      return "Desktop denied this tool call.";
+    }
+    if (result.verdict === "answer" && !result.answer) {
+      return failureMessage("review_invalid");
+    }
+    // Unlike PreToolUse, this bridge can forward the host's replacement
+    // arguments. Only the arguments change, never the addressed server or tool.
+    return { approved: true, toolUseId: call, ...(result.answer && { input: result.answer }) };
   }
   async request(
     id: string,
@@ -291,15 +277,20 @@ class DirectTools {
     for (const address of this.calls.values()) {
       address.withdraw();
     }
-    for (const server of this.awaited.keys()) {
-      this.came(server);
-    }
-    this.described.clear();
-    this.asked = parseInitializeMcpRequest({});
+    this.manifests = undefined;
+    this.names = [];
     this.launch = [];
     this.calls.clear();
     this.bridge?.close();
     this.bridge = undefined;
+    this.endRegistration();
+    for (const { source, release } of this.bundles.splice(0)) {
+      try {
+        release();
+      } finally {
+        source.close();
+      }
+    }
     this.folder?.close();
     this.folder = undefined;
   }

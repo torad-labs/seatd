@@ -1,6 +1,6 @@
 import { isJsonRecord, recordField } from "./acp-json.policy.ts";
 import type { JsonRecord } from "./acp-json.types.ts";
-
+import { type LaunchRules, START_SESSION } from "./acp-launch-rules.policy.ts";
 import {
   askInsteadOf,
   EVERY_TOOL,
@@ -23,7 +23,8 @@ import { namesListOf } from "./acp-refusal-names.policy.ts";
  * call when not even its tool can be read. Each is reported (`leftOut`), so the person is told of it by name.
  *
  * A write that is no object, or that has a kind other than the four, is refused, naming kinds and keys, never a rule or
- * a folder (`acp-refusal-names.policy.ts`): such a kind may forbid what the rules beside it allow.
+ * a folder (`acp-refusal-names.policy.ts`): such a kind may forbid what the rules beside it allow. How a scope decides a
+ * call is `acp-permission-rules.policy.ts`.
  */
 
 const PERMISSIONS = "permissions";
@@ -164,5 +165,18 @@ function leftOutNoticeOf(leftOut: readonly LeftOutRule[]): string {
   return `These permission rules cannot be read as they are written:\n${told.join("\n")}`;
 }
 
+function isLaunchRule(rule: PermissionRule): boolean {
+  return (
+    rule.tool === START_SESSION ||
+    rule.tool === EVERY_TOOL ||
+    (rule.mcpServer !== undefined && START_SESSION.startsWith(`${rule.tool}__`))
+  );
+}
+
+/** The launch rules a scope holds: whether the launch tool is asked and whether it is denied. */
+function launchRulesOf(scope: PermissionScope): LaunchRules {
+  return { shouldAsk: scope.ask.some(isLaunchRule), isDenied: scope.deny.some(isLaunchRule) };
+}
+
 export type { LeftOutRule, PermissionScope, PermissionsRead };
-export { leftOutNoticeOf, permissionScopeOf, permissionsReadOf, RULE_KINDS };
+export { launchRulesOf, leftOutNoticeOf, permissionScopeOf, permissionsReadOf, RULE_KINDS };

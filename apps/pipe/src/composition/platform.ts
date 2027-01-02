@@ -1,15 +1,12 @@
 import type { ContainmentMembership, Membership } from "@seatd/host/containment-membership.port";
-import { darwinExecInPlace } from "@seatd/host/darwin/exec-in-place.adapter";
 import { createFlockPathLease } from "@seatd/host/darwin/flock-path-lease.adapter";
 import { createDarwinHostFacts } from "@seatd/host/darwin/host-facts.adapter";
 import { openDarwinProcessEvents } from "@seatd/host/darwin/process-events.adapter";
 import { createDarwinProcessFacts } from "@seatd/host/darwin/process-facts.adapter";
-import type { ExecInPlace } from "@seatd/host/exec-in-place.port";
 import type { HostFacts } from "@seatd/host/host-facts.port";
 import { type HostPlatform, hostPlatformOf } from "@seatd/host/host-platform";
 import { createAbstractPathLease } from "@seatd/host/linux/abstract-path-lease.adapter";
 import { createCgroupMembership } from "@seatd/host/linux/cgroup-membership.adapter";
-import { linuxExecInPlace } from "@seatd/host/linux/exec-in-place.adapter";
 import { createLinuxHostFacts } from "@seatd/host/linux/host-facts.adapter";
 import { openLinuxProcessEvents } from "@seatd/host/linux/process-events.adapter";
 import { createLinuxProcessFacts } from "@seatd/host/linux/process-facts.adapter";
@@ -25,27 +22,8 @@ import { type ArrivalForm, ownFormOf } from "../acp/acp-launch-identity.policy.t
 import type { LauncherIdentity } from "../acp/acp-launcher-identity.policy.ts";
 import { createPipeEscapeDeps } from "../pipe/pipe-escape.adapter.ts";
 import { createPipeEscape, type PipeEscape } from "../pipe/pipe-escape.service.ts";
-import { type ExecFailureExit, runPipeExec } from "../pipe/pipe-exec.adapter.ts";
-import { ownGroupOf } from "../pipe/pipe-own-group.service.ts";
-import type { OwnGroup, PipeHost } from "../pipe/pipe-run.types.ts";
+import type { PipeHost } from "../pipe/pipe-run.types.ts";
 import { signalExitOf } from "../pipe/pipe-signals.policy.ts";
-
-/** How this platform replaces a process with another; where seatd does not run, nothing is replaced. */
-function execInPlaceHere(): ExecInPlace {
-  const platform = hostPlatformOf(process.platform);
-  if (platform === "darwin") {
-    return darwinExecInPlace;
-  }
-  if (platform === "linux") {
-    return linuxExecInPlace;
-  }
-  return (): string => "ENOSYS";
-}
-
-/** `seatd-pipe --exec ARGS`: becomes the program, or says why it could not. */
-function runExecCommand(args: readonly string[]): ExecFailureExit {
-  return runPipeExec(args, execInPlaceHere());
-}
 
 /** Who is in a containment on `platform`: the cgroup on Linux, the placement variable and its evidence on macOS. */
 function membershipOn(platform: HostPlatform): ContainmentMembership {
@@ -102,7 +80,6 @@ function pipeHost(): PipeHost {
       membership.membership({ id: scope, leader: pid }, pid),
     signals: signalNumbersOf(platform),
     processes: hostProcesses(),
-    ownGroup: hostOwnGroup(),
     openProcessEvents: ownProcessEvents,
     launcher: ownIdentity(),
     ...(linuxLauncherPid !== undefined && { linuxLauncherPid }),
@@ -182,20 +159,6 @@ function hostSignals(): ProcessSignals {
   return cachedSignals;
 }
 
-/** The process group this launcher leads; none when it is in its starter's, or where the host does not say. */
-function hostOwnGroup(): OwnGroup | undefined {
-  const facts = hostProcesses();
-  if (facts === undefined) {
-    return undefined;
-  }
-  return ownGroupOf({
-    pid: process.pid,
-    facts,
-    signals: hostSignals(),
-    sleep: (ms: number) => Bun.sleep(ms),
-  });
-}
-
 /**
  * Presence and signals over the facts a caller already reads a process by, so the life it verified and the life a
  * signal is checked against are read the same way (a command stop's, `acp-command-stop.adapter.ts`).
@@ -234,8 +197,8 @@ function hostBootId(): string | undefined {
 const FOLDER_LEASE_PREFIX = "seatd-pipe-folder-";
 
 /**
- * The lease one translator holds on a launch witness's folder for as long as it may write to it,
- * given back by the host when the translator ends; none on a platform seatd does
+ * The lease one translator holds on a launch witness's folder for as long as it may write to it
+ * (`acp-carried-folders.adapter.ts`), given back by the host when the translator ends; none on a platform seatd does
  * not run on, where no folder outlives its connection.
  */
 function hostFolderLease(): PathLease | undefined {
@@ -279,8 +242,12 @@ function hostWatchesSeeWrites(): boolean {
 function NativeTerminal(options: ConstructorParameters<typeof TerminalView>[0]): TerminalView {
   return new TerminalView(options);
 }
+function hasLinuxTerminal(): boolean {
+  return process.platform === "linux";
+}
 
 export {
+  hasLinuxTerminal,
   hostBootId,
   hostFolderLease,
   hostLinuxPid,
@@ -293,6 +260,5 @@ export {
   pipeEscape,
   pipeHost,
   readProcStart,
-  runExecCommand,
   signalsOver,
 };

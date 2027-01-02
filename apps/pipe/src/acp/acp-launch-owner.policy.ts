@@ -3,7 +3,7 @@ import type { NamedLaunch } from "./acp-task-lifecycle.types.ts";
 /*
  * Whose a witnessed launch is: the one decision by which an invocation takes a launch as its own. It is asked by the
  * turn drawer on the invocation's own connection (`acp-task-launch.service.ts`), and of a row a closed connection
- * left behind, and nothing else gives an invocation a launch.
+ * left behind (`acp-carried-claims.adapter.ts`), and nothing else gives an invocation a launch.
  *
  * The hook records a launch with the id of the call it was asked about (`acp-launch-witness.policy.ts`). That id, as
  * the launch's own record says it, is the one thing that says whose the launch is: a launch is an invocation's only

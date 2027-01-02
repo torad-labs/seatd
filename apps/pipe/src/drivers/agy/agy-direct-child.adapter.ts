@@ -1,5 +1,4 @@
 import { numberField, parseJsonRecordLine, stringField } from "../../acp/acp-json.policy.ts";
-import type { JsonRecord } from "../../acp/acp-json.types.ts";
 import { stepStatusOf } from "../../acp/acp-wakeup.policy.ts";
 import type { TranscriptSource } from "../../adapters/agy-state/agy-state.types.ts";
 import type { Observation, Observe } from "../../stream/operation.types.ts";
@@ -43,7 +42,7 @@ class ChildWire {
       cursor.offset += end;
       const lines = new TextDecoder().decode(fragment.bytes.subarray(0, end));
       for (const line of lines.split("\n")) {
-        ChildWire.project(parseJsonRecordLine(line), cursor, emit);
+        ChildWire.project(line, cursor, emit);
       }
     }
     const { step, call } = run;
@@ -55,22 +54,8 @@ class ChildWire {
       this.cursors.delete(child);
     }
   }
-  /** The last row of an agent that AGY ended with no hook. */
-  last(child: string, row: JsonRecord, observe: Observe): void {
-    const cursor = this.cursors.get(child);
-    this.cursors.delete(child);
-    if (cursor !== undefined) {
-      const { parent } = cursor;
-      ChildWire.project(row, cursor, (contentBlock, step) =>
-        observe({ kind: "childMessage", id: child, child, parent, step, contentBlock }),
-      );
-    }
-  }
-  static project(
-    record: JsonRecord | undefined,
-    cursor: Cursor,
-    emit: (contentBlock: Item, step: number) => void,
-  ): void {
+  static project(line: string, cursor: Cursor, emit: (contentBlock: Item, step: number) => void): void {
+    const record = parseJsonRecordLine(line);
     const step = numberField(record, "step_index");
     if (!record || step === undefined || record.source !== "MODEL") {
       return;

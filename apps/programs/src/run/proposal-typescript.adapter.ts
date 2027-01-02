@@ -142,7 +142,7 @@ async function compileTsDescriptorInSandbox(
 ): Promise<PrecompiledProposalInput> {
   const scratch = createScratchWorkspace("seatd-ts-proposal-");
   try {
-    const backend = confinementBackend(options.root);
+    const backend = confinementBackend();
     const availability = await backend.preflight();
     if (!availability.available) {
       throw new Error(`confinement_unavailable: ${availability.reason}`);

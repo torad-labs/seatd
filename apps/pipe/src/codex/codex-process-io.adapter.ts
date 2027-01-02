@@ -1,9 +1,10 @@
 import { messageOf } from "@seatd/protocol/thrown-error";
+import type { SessionRecordStore, UserSessionTitle } from "../acp/acp.types.ts";
 import { isClosedPipeError } from "../acp/acp-error.policy.ts";
 import { bytesOfReader, linesOfBytes } from "../acp/acp-files.adapter.ts";
 
 /*
- * Subprocess stdio and stdin-reader disposal helpers for `codex-process.adapter.ts`.
+ * Subprocess stdio, stdin-reader disposal, and serialized session-record helpers for `codex-process.adapter.ts`.
  */
 
 type CodexProcess = Bun.Subprocess<"pipe", "pipe", "pipe">;
@@ -90,5 +91,40 @@ function openCodexInput(
   };
 }
 
+/**
+ * Serializes session-record writes without letting one transient write failure poison subsequent writes.
+ * Once removal starts, it waits for any in-flight write to settle and never recreates the record.
+ */
+function ownedRecord(store: SessionRecordStore): SessionRecordStore {
+  let written: Promise<void> = Promise.resolve();
+  let removed: Promise<void> | undefined;
+  const remove = (): Promise<void> => store.remove();
+  const enqueue = (change: () => Promise<void>): Promise<void> => {
+    if (removed !== undefined) {
+      return removed;
+    }
+    const previous = written;
+    const done = Promise.withResolvers<void>();
+    written = done.promise;
+    return previous.then(async (): Promise<void> => {
+      try {
+        await change();
+      } finally {
+        done.resolve();
+      }
+    });
+  };
+  return {
+    write: (input: Parameters<SessionRecordStore["write"]>[0]): Promise<void> =>
+      enqueue(() => store.write(input)),
+    rename: (title: UserSessionTitle): Promise<void> =>
+      enqueue(() => store.rename?.(title) ?? Promise.resolve()),
+    remove(): Promise<void> {
+      removed ??= written.then(remove);
+      return removed;
+    },
+  };
+}
+
 export type { CodexProcess };
-export { closeCodexProcess, openCodexInput, writeCodexStderr };
+export { closeCodexProcess, openCodexInput, ownedRecord, writeCodexStderr };

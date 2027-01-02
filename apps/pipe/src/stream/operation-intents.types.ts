@@ -1,4 +1,3 @@
-import type { RequestedMcpServers } from "../acp/acp.types.ts";
 import type { JsonRecord } from "../acp/acp-json.types.ts";
 
 /** Stable operation names. A vocabulary entry alone conveys no backend support. */
@@ -131,12 +130,6 @@ type OperationIntent =
   | "surface.read_selection"
   | "surface.view";
 
-/** Which MCP servers the chat has: all of them anew, one connected again, and one turned on or off. */
-type ServerCommand =
-  | { readonly kind: "replaceTools"; readonly servers: RequestedMcpServers }
-  | { readonly kind: "reconnectTools"; readonly server: string }
-  | { readonly kind: "switchTools"; readonly server: string; readonly isOn: boolean };
-
 type BoundaryCommand =
   | {
       readonly kind: "boundary";
@@ -149,24 +142,5 @@ type BoundaryCommand =
       readonly intent: Exclude<OperationIntent, "mcp.status">;
       readonly fields: JsonRecord;
     };
-/** A picture or a document sent with a message, as the bytes of a file of one kind. */
-interface SentFile {
-  readonly extension: string;
-  readonly base64: string;
-}
-/** What is sent for the owner to read. */
-interface SentInput {
-  readonly parts: readonly string[];
-  readonly files?: readonly SentFile[];
-  /** The front end did not send it, so its text never goes into the person's input box. */
-  readonly isForeign?: boolean;
-}
-/** A message that reached nobody, for its sender to take back. */
-interface ReturnedMessage {
-  readonly id: string;
-  readonly text: string;
-  /** The front end did not send it. */
-  readonly isForeign?: boolean;
-}
 
-export type { BoundaryCommand, OperationIntent, ReturnedMessage, SentFile, SentInput, ServerCommand };
+export type { BoundaryCommand, OperationIntent };

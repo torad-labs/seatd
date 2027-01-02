@@ -16,8 +16,6 @@ import {
  */
 
 const SLEEPER = ["-c", "exec sleep 900"];
-/** What every seat here becomes, past the pipe and the shell that start it. */
-const PROGRAM = "sleep";
 /** A seat that outlives its daemon: it ignores the hangup the daemon's end sends its terminal. */
 const SURVIVOR = ["-c", "trap '' HUP; exec sleep 900"];
 const SCOPE_UNIT = /seatd-spawn-[A-Za-z0-9_.-]+?[.]scope/gu;
@@ -34,21 +32,17 @@ const daemons: PlainDaemon[] = [];
 const places: PlainPlace[] = [];
 const unmarked: Bun.Subprocess[] = [];
 
-/** A file of a process under /proc, or undefined once it has ended. */
-async function procFile(pid: number, name: string): Promise<string | undefined> {
+/** The seatd-spawn scope a pid runs in, if any. */
+async function scopeNamedFor(pid: number): Promise<string | undefined> {
+  let cgroup = "";
   try {
-    return await Bun.file(`/proc/${pid}/${name}`).text();
+    cgroup = await Bun.file(`/proc/${pid}/cgroup`).text();
   } catch (error: unknown) {
     if (!(error instanceof Error && "code" in error && (error.code === "ENOENT" || error.code === "ESRCH"))) {
       throw error;
     }
     return undefined;
   }
-}
-
-/** The seatd-spawn scope a pid runs in, if any. */
-async function scopeNamedFor(pid: number): Promise<string | undefined> {
-  const cgroup = (await procFile(pid, "cgroup")) ?? "";
   return cgroup
     .split(CGROUP_SEGMENT_BREAK)
     .find((segment) => segment.startsWith("seatd-spawn-") && segment.endsWith(".scope"));
@@ -71,21 +65,6 @@ async function scopeOf(pid: number): Promise<string> {
     await Bun.sleep(POLL_MS);
   }
   throw new Error(`pid ${pid} ran in no seat scope of its own`);
-}
-
-/**
- * Waits until a seat's process is its program. Until then what started it is still starting, and a seat that is to
- * outlive its daemon has not yet set its hangup aside.
- */
-async function untilProgram(pid: number): Promise<void> {
-  const deadline = Date.now() + WAIT_MS;
-  while (Date.now() < deadline) {
-    if ((await procFile(pid, "comm"))?.trim() === PROGRAM) {
-      return;
-    }
-    await Bun.sleep(POLL_MS);
-  }
-  throw new Error(`pid ${pid} did not become ${PROGRAM}`);
 }
 
 /** Every seat scope a refusal names, each once. */
@@ -121,7 +100,6 @@ async function spawn(
   }
   const scope = await scopeOf(spawned.value.pid);
   started.push(scope);
-  await untilProgram(spawned.value.pid);
   return { scope };
 }
 

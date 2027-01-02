@@ -12,9 +12,7 @@ import type {
   PipeProcessCoverage,
   PipeProcessEventKind,
   PipeProcessFrameBody,
-  PipeProcessTerminal,
   PipeProcessUse,
-  PipeProcessWindow,
   PipeStreamV2Descriptor,
 } from "./pipe-stream.types.ts";
 
@@ -25,8 +23,6 @@ const MAX_BASE64_CHARS = 21_848;
 const BASE64_PATTERN =
   /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/][AQgw]==|[A-Za-z0-9+/]{2}[AEIMQUYcgkosw048]=)?$/u;
 const PROCESS_USE_KEYS = 3;
-/** A terminal's fields, and a window's. */
-const PLACE_KEYS = 2;
 
 function isWhole(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
@@ -176,44 +172,6 @@ function parseExitFields(
   };
 }
 
-/** A terminal's size in cells; undefined for anything else, which a frame that names a terminal may not carry. */
-function parseProcessTerminal(value: JsonValue | undefined): PipeProcessTerminal | undefined {
-  if (!isJsonObjectValue(value) || Object.keys(value).length !== PLACE_KEYS) {
-    return undefined;
-  }
-  const { cols, rows } = value;
-  if (isPositive(cols) && isPositive(rows)) {
-    return { cols, rows };
-  }
-  return undefined;
-}
-
-function parseProcessWindow(value: JsonValue | undefined): PipeProcessWindow | undefined {
-  if (!isJsonObjectValue(value) || Object.keys(value).length !== PLACE_KEYS) {
-    return undefined;
-  }
-  const { fps, hasAccessibility } = value;
-  if (isPositive(fps) && typeof hasAccessibility === "boolean") {
-    return { fps, hasAccessibility };
-  }
-  return undefined;
-}
-
-type ProcessPlace = Pick<PipeProcessFrameBody, "terminal" | "window">;
-/** What a program was started on besides pipes; undefined when a frame says it in a way no frame may. */
-function parseProcessPlace(fields: JsonObject): ProcessPlace | undefined {
-  const parsedTerminal = parseProcessTerminal(fields.terminal);
-  const parsedWindow = parseProcessWindow(fields.window);
-  const hasBadTerminal = fields.terminal !== undefined && parsedTerminal === undefined;
-  if (hasBadTerminal || (fields.window !== undefined && parsedWindow === undefined)) {
-    return undefined;
-  }
-  return {
-    ...(parsedTerminal !== undefined && { terminal: parsedTerminal }),
-    ...(parsedWindow !== undefined && { window: parsedWindow }),
-  };
-}
-
 function parseProcessBody(fields: JsonObject, child: number): PipeProcessFrameBody | undefined {
   const { event, pid, parentPid, command, cwd, coverage, use } = fields;
   const isValidHeader =
@@ -229,10 +187,9 @@ function parseProcessBody(fields: JsonObject, child: number): PipeProcessFrameBo
   }
   const parsedUse = parseProcessUse(use);
   const hasBadUse = use !== undefined && parsedUse === undefined;
-  const place = parseProcessPlace(fields);
   const exitFields = parseExitFields(fields);
   const hasExitOnNonExit = event !== "exited" && (fields.code !== undefined || fields.signal !== undefined);
-  if (hasBadUse || place === undefined || exitFields === undefined || hasExitOnNonExit) {
+  if (hasBadUse || exitFields === undefined || hasExitOnNonExit) {
     return undefined;
   }
   return {
@@ -243,7 +200,6 @@ function parseProcessBody(fields: JsonObject, child: number): PipeProcessFrameBo
     command,
     ...(cwd !== undefined && { cwd }),
     coverage,
-    ...place,
     ...exitFields,
     ...(parsedUse !== undefined && { use: parsedUse }),
   };

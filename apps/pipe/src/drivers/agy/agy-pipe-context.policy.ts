@@ -1,4 +1,4 @@
-import { stringField } from "../../acp/acp-json.policy.ts";
+import { parseJsonRecordLine, stringField } from "../../acp/acp-json.policy.ts";
 import type { JsonRecord } from "../../acp/acp-json.types.ts";
 
 /*
@@ -24,26 +24,32 @@ interface Passage {
   readonly text: string;
 }
 
-/** `text` in pieces of at most `MAX_PART_BYTES`, each ending with a line, or with a character of a longer line. */
+/** `text` in pieces of at most `MAX_PART_BYTES`, none of them ending inside a character. */
 function partsOf(text: string): readonly string[] {
   const piece = new Uint8Array(MAX_PART_BYTES);
   const parts: string[] = [];
   let start = 0;
   do {
     const { read } = encoder.encodeInto(text.slice(start, start + MAX_PART_BYTES), piece);
-    let end = start + read;
-    const line = text.lastIndexOf("\n", end - 1) + 1;
-    if (end < text.length && line > start) {
-      end = line;
-    }
-    parts.push(text.slice(start, end));
-    start = end;
+    parts.push(text.slice(start, start + read));
+    start += read;
   } while (start < text.length);
   return parts;
 }
 
 function systemStep(heading: string, text: string): JsonRecord {
   return { systemMessage: { systemMessage: `[${heading}]\n${text}` } };
+}
+
+function systemStepsOf(title: string, text: string): readonly JsonRecord[] {
+  const parts = partsOf(text);
+  return parts.map((part, index) => {
+    let heading = title;
+    if (parts.length > 1) {
+      heading = `${title}, part ${index + 1} of ${parts.length}`;
+    }
+    return systemStep(heading, part);
+  });
 }
 
 /** The instructions as passages: one for each heading, and more for one longer than a message holds. */
@@ -84,28 +90,22 @@ function marksInForce(message: string): readonly string[] | undefined {
   return line.split(" ");
 }
 
-/** The marks in force at the end of AGY's record of the chat, which a compaction leaves none of. */
-function marksHeldIn(rows: readonly JsonRecord[]): ReadonlySet<string> {
+/** The marks in force at the end of a transcript, which a compaction leaves none of. */
+function marksHeldIn(transcript: string): readonly string[] {
   let held: readonly string[] = [];
-  for (const row of rows) {
-    if (row.type === COMPACTED) {
-      held = [];
-    } else if (row.type === "SYSTEM_MESSAGE") {
-      held = marksInForce(stringField(row, "content") ?? "") ?? held;
+  for (const line of transcript.split("\n")) {
+    if (line.includes(IN_FORCE) || line.includes(COMPACTED)) {
+      const record = parseJsonRecordLine(line);
+      const kind = stringField(record, "type");
+      if (kind === COMPACTED) {
+        held = [];
+      } else if (kind === "SYSTEM_MESSAGE") {
+        held = marksInForce(stringField(record, "content") ?? "") ?? held;
+      }
     }
   }
-  return new Set(held.filter((mark) => mark !== ""));
+  return held;
 }
 
-/** What AGY is to be told for its chat to hold the whole of `brief` and nothing it no longer says. */
-function contextSteps(brief: string | undefined, rows: readonly JsonRecord[]): readonly JsonRecord[] {
-  const passages = passagesOf(brief ?? "");
-  const held = marksHeldIn(rows);
-  const marks = new Set(passages.map(({ mark }) => mark));
-  if (marks.size === held.size && passages.every(({ mark }) => held.has(mark))) {
-    return [];
-  }
-  return instructionStepsOf(passages, held);
-}
-
-export { contextSteps };
+export type { Passage };
+export { instructionStepsOf, marksHeldIn, marksInForce, passagesOf, systemStepsOf };
