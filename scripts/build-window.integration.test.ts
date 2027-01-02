@@ -147,7 +147,10 @@ class Shown {
     return await this.next(`an answer to ${String(request.type)}`, (line) => line.id === id);
   }
 
-  /** The element of a role in the program's window, once it is as wanted, and the tree that names it. */
+  /**
+   * The element of a role in the program's window, once it is as wanted, and the tree that names it. While a window is
+   * recorded macOS gives the program a second one, with its own button for sharing.
+   */
   async element(
     what: string,
     role: string,
@@ -156,8 +159,9 @@ class Shown {
     const end = performance.now() + SEEN_MS;
     for (;;) {
       const { tree, windows = [] } = await this.ask({ type: "tree" });
-      const found = all(windows).find((element) => element.role === role && isWanted(element));
-      if (found !== undefined && windows[0]?.title === TITLE) {
+      const own = windows.filter(({ title }) => title === TITLE);
+      const found = all(own).find((element) => element.role === role && isWanted(element));
+      if (found !== undefined) {
         return { tree, found };
       }
       if (performance.now() > end) {
