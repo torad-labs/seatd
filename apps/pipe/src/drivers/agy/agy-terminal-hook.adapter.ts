@@ -1,3 +1,4 @@
+import { messageOf } from "@seatd/protocol/thrown-error";
 import { sessionBriefOf } from "../../acp/acp-brief.policy.ts";
 import { stringField } from "../../acp/acp-json.policy.ts";
 import type { WaitingHook } from "../../adapters/host-files/agy-hook-socket.adapter.ts";
@@ -5,6 +6,7 @@ import type { AgyHookRun } from "./agy-pipe.types.ts";
 import { contextSteps } from "./agy-pipe-context.policy.ts";
 import { hookRunOf } from "./agy-pipe-lines.policy.ts";
 import { rootCall } from "./agy-terminal-cards.adapter.ts";
+import { type ClaudeContext, readClaudeContext } from "./agy-terminal-context.adapter.ts";
 import { isMidAnswer, terminalHook } from "./agy-terminal-end.policy.ts";
 import type { TerminalOwner } from "./agy-terminal-owner.types.ts";
 import { beginConversation } from "./agy-terminal-ready.adapter.ts";
@@ -71,18 +73,21 @@ function receiveHook(connection: TerminalOwner, hook: WaitingHook): void {
   }
 }
 /**
- * AGY is about to ask its model. It is told what Desktop tells a model and its chat does not hold: all of it at first
- * and after a compaction, and what changed otherwise. AGY's own record says what the chat holds, so nothing of it is
+ * AGY is about to ask its model. It is told what Desktop tells a model, and the person's Claude memory and skill index,
+ * that its chat does not hold: all of it at first and after a compaction, and what changed otherwise. AGY's own record
+ * says what the chat holds, and the memory and skills are read from disk again for each call, so nothing of either is
  * kept here. An answer that AGY starts has the tools it is told of first.
  */
 function beginInvocation(connection: TerminalOwner, run: AgyHookRun): void {
   const { options, routes, tools } = connection;
-  const tell = (): void => {
+  const tell = (context: ClaudeContext): void => {
     const brief = sessionBriefOf({
       desktopPrompt: routes.instructions,
       servers: tools.known(),
       offServerNames: tools.off(),
       models: options.launch.modelIds ?? [],
+      memory: context.memory,
+      skillIndex: context.skillIndex,
     });
     routes.take(run, contextSteps(brief, chatRows(connection)));
   };
@@ -90,11 +95,27 @@ function beginInvocation(connection: TerminalOwner, run: AgyHookRun): void {
   if (!isMidAnswer(chatRows(connection))) {
     listing = tools.met();
   }
-  if (listing === undefined) {
-    tell();
+  const { cwd } = routes;
+  const places = options.claude;
+  if (cwd === undefined || places === undefined) {
+    // Nothing of the person's Claude setup is named, so only Desktop's words are told.
+    const told = (): void => tell({});
+    if (listing === undefined) {
+      told();
+      return;
+    }
+    void listing.then(told, told);
     return;
   }
-  void listing.then(tell, tell);
+  const read = (): Promise<ClaudeContext> => readClaudeContext(cwd, places, options.log);
+  const unread = (error: unknown): void => {
+    // What the chat holds of them stays in force: it is told nothing rather than told they are gone.
+    options.log(
+      `seatd-pipe: the Claude memory and skills could not be read for this model call: ${messageOf(error)}`,
+    );
+    routes.take(run);
+  };
+  void (listing ?? Promise.resolve()).then(read, read).then(tell, unread);
 }
 /** AGY goes on: with this chat, or with a new one when it was told to clear the old one. */
 function beginStep(connection: TerminalOwner, root: string): void {

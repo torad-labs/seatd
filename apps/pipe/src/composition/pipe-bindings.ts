@@ -4,6 +4,7 @@ import type { SeatdClient } from "@seatd/client/seatd-client";
 import { privateKeyText } from "@seatd/host/private-channel";
 import { err, type Result } from "@seatd/protocol/protocol-result";
 import type { Environment } from "@seatd/protocol/variable-names";
+import { runClaudeHook } from "../acp/acp-claude-hook.adapter.ts";
 import { runAcpLaunchStart } from "../acp/acp-launch-start.adapter.ts";
 import { runAcpLaunchHook } from "../acp/acp-launch-witness.adapter.ts";
 import { runAcp } from "../acp/acp-process.adapter.ts";
@@ -39,6 +40,7 @@ const pipeBindings: PipeCommandBindings = {
   runAcp,
   runAcpLaunchHook,
   runAcpLaunchStart,
+  runClaudeHook,
   runCodex,
   runSyncAgy: (argv: readonly string[]): Promise<void> =>
     runSyncAgy(argv, { canSeeWrites: hostWatchesSeeWrites() }),

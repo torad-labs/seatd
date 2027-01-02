@@ -6,6 +6,7 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -31,8 +32,9 @@ const fixture: {
   readdirSync: typeof readdirSync;
   readFileSync: typeof readFileSync;
   rmSync: typeof rmSync;
+  symlinkSync: typeof symlinkSync;
   temporary: typeof temporary;
   writeFileSync: typeof writeFileSync;
-} = { existsSync, join, mkdirSync, readdirSync, readFileSync, rmSync, temporary, writeFileSync };
+} = { existsSync, join, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, temporary, writeFileSync };
 
 export { fixture, homeEnv };

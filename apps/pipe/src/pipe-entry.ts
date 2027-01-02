@@ -11,6 +11,7 @@ import {
   ACP_LAUNCH_HOOK_FLAG,
   ACP_LAUNCH_START_FLAG,
   AGY_MODE_FLAG,
+  CLAUDE_HOOK_FLAG,
   CODEX_MODE_FLAG,
 } from "./pipe/pipe-model-launch.policy.ts";
 import { createPipeProcessDeps } from "./pipe/pipe-process.adapter.ts";
@@ -129,6 +130,9 @@ async function runPipeCommand(args: readonly string[]): Promise<number> {
   }
   if (args[0] === ACP_LAUNCH_START_FLAG) {
     return pipeBindings.runAcpLaunchStart(args.slice(1));
+  }
+  if (args[0] === CLAUDE_HOOK_FLAG) {
+    return await pipeBindings.runClaudeHook();
   }
   if (args[0] === "--managed-v2" || args[0] === SEATLESS_MODE_FLAG) {
     // Already placed, by the daemon or by the program that started it. Never escape this supervisor's scope.

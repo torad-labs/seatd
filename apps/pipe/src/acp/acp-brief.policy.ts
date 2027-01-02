@@ -38,6 +38,10 @@ interface BriefInput {
   readonly offServerNames: readonly string[];
   /** The model ids Desktop accepts; none when it gave no list. */
   readonly models: readonly string[];
+  /** Claude's memory files, as `acp-memory.policy.ts` gives them. */
+  readonly memory?: string | undefined;
+  /** The local skill index, as `acp-skill-index.policy.ts` gives it. */
+  readonly skillIndex?: string | undefined;
 }
 
 // Claude Code attributes a request with a volatile standalone header. Keep real instructions verbatim.
@@ -165,10 +169,14 @@ function serverSectionOf(server: BriefServer): readonly string[] {
   return sections;
 }
 
-/** The whole brief; none when there is nothing of Desktop's to give. */
+/** The whole brief; none when there is nothing of Desktop's or the person's to give. */
 function sessionBriefOf(input: BriefInput): string | undefined {
   const hasContent =
-    input.desktopPrompt !== "" || input.servers.length > 0 || input.offServerNames.length > 0;
+    input.desktopPrompt !== "" ||
+    input.servers.length > 0 ||
+    input.offServerNames.length > 0 ||
+    input.memory !== undefined ||
+    input.skillIndex !== undefined;
   if (!hasContent) {
     return undefined;
   }
@@ -197,6 +205,13 @@ function sessionBriefOf(input: BriefInput): string | undefined {
     sections.push(
       `## MCP servers turned off in this session\nThese servers of Claude Desktop are turned off here, so their tools cannot be called: ${off}.`,
     );
+  }
+  if (input.memory !== undefined) {
+    sections.push(input.memory);
+  }
+  if (input.skillIndex !== undefined) {
+    // Under its own heading, so a change to the memory files above does not tell the index again, nor the reverse.
+    sections.push("## Claude skills", input.skillIndex);
   }
   return sections.join("\n\n");
 }

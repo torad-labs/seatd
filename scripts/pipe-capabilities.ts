@@ -121,7 +121,8 @@ const delegates: ReadonlyMap<string, string> = new Map([
   ],
   [
     "sendInput",
-    "this.keyboard.submit withFiles this.routes.reviewPrompt command.parts.join safePaste Promise.withResolvers digest io.release io.observe typeInput type review.then",
+    // withTypedSkill reads one skill file as the line is sent, and keeps nothing (agy-terminal-context.adapter.ts).
+    "this.keyboard.submit withFiles withTypedSkill this.routes.reviewPrompt command.parts.join safePaste Promise.withResolvers digest io.release io.observe typeInput type review.then",
   ],
   ["submit", "sendInput"],
   ["deliver", "adapter.dispatch journal.write tell"],

@@ -1,6 +1,7 @@
 import { parseClaudeArgs } from "../../acp/acp-args.policy.ts";
 import type { JsonRecord } from "../../acp/acp-json.types.ts";
 import { fixture } from "../../adapters/host-files/_native-fixture.ts";
+import type { ClaudePlaces } from "../../adapters/host-files/claude-typed-skill.adapter.ts";
 import { exchangeRecords } from "../../adapters/sqlite/exchange.sqlite.ts";
 import type { Dispatch } from "../../stream/operation.types.ts";
 import { bindOperations } from "../../stream/operation-binding.service.ts";
@@ -41,7 +42,8 @@ interface OwnershipScene {
   close(): Promise<void>;
 }
 
-function terminal(dir: string, launch: readonly string[]): InteractiveAgy {
+/** A scene's AGY, told the person's Claude setup at `claude` when the scene names one. */
+function terminal(dir: string, launch: readonly string[], claude?: ClaudePlaces): InteractiveAgy {
   const adapter = new InteractiveAgy({
     start: (): never => {
       throw new Error("This scene starts no program");
@@ -60,6 +62,7 @@ function terminal(dir: string, launch: readonly string[]): InteractiveAgy {
       origin: { bootId: undefined, pidDomain: undefined },
       close: (): void => undefined,
     },
+    ...(claude && { claude }),
   });
   return adapter;
 }
@@ -105,12 +108,13 @@ function callers(
   };
   return { reply, control, ask };
 }
-function scene(launch: readonly string[] = []): OwnershipScene {
+/** `claude` says where in the scene's folder the person's Claude setup lies, when it has one. */
+function scene(launch: readonly string[] = [], claude?: (dir: string) => ClaudePlaces): OwnershipScene {
   const dir = temporary("seatd-ownership-");
   const writes: string[] = [];
   const frames: JsonRecord[] = [];
   let frame = panel;
-  const adapter = terminal(dir, launch);
+  const adapter = terminal(dir, launch, claude?.(dir));
   const translator = desktopOperations({ sessionId: session, uuid: () => crypto.randomUUID() }, (line) => {
     frames.push(JSON.parse(line));
   });
