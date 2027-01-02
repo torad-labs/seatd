@@ -1,8 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import { confinementFolders, launchProbe, probeReport } from "./_confined-probe.ts";
-import type { ConfinementBackend } from "./confinement.port.ts";
+import type { ConfinedProcess, ConfinementBackend } from "./confinement.port.ts";
 import { run } from "./posix/_socket-files.ts";
 
+const SETTLE_MS = 500;
+const KILLED = 137;
 const UNAVAILABLE_RE = /confinement_unavailable/u;
 const INVALID_SPEC_RE = /confinement_invalid_spec/u;
 const OVERLAP_RE = /confinement_invalid_spec: workspace overlaps denied path/u;
@@ -14,6 +16,7 @@ const CREDENTIAL_FOLDERS: readonly string[] = [
   ".config",
   ".gnupg",
   ".aws",
+  ".seatd-pipes",
   "Library/Keychains",
 ];
 
@@ -107,10 +110,51 @@ function boundaryTest(subject: ConfinementContractSubject): void {
   });
 }
 
+/** The ways a launch is ended from outside: by its caller, and as at its time limit, when one process is killed. */
+const ENDS: readonly (readonly [string, (launched: ConfinedProcess) => unknown])[] = [
+  ["by its caller", (launched: ConfinedProcess): void => launched.kill()],
+  [
+    "at its time limit",
+    (launched: ConfinedProcess): Promise<unknown> => run(["kill", "-KILL", String(launched.pid)]),
+  ],
+];
+
+function endTests(subject: ConfinementContractSubject): void {
+  for (const [way, end] of ENDS) {
+    test(`a launch ended ${way} ends with everything it started`, async () => {
+      const { workspace, deniedPath, homeDir, remove } = await confinementFolders();
+      try {
+        const launched = await subject.createAvailable().spawn({
+          argv: [
+            "/bin/sh",
+            "-c",
+            "echo >> beats; (while :; do echo >> beats; sleep 0.1; done) & echo started; sleep 60",
+          ],
+          workspace,
+          deniedPaths: [deniedPath],
+          homeDir,
+        });
+        const { value } = await launched.stdout.getReader().read();
+        expect(new TextDecoder().decode(value)).toBe("started\n");
+        await end(launched);
+        expect(await launched.exited).toBe(KILLED);
+        await Bun.sleep(SETTLE_MS);
+        const beats = await Bun.file(`${workspace}/beats`).text();
+        await Bun.sleep(SETTLE_MS);
+        expect(beats).not.toBe("");
+        expect(await Bun.file(`${workspace}/beats`).text()).toBe(beats);
+      } finally {
+        await remove();
+      }
+    });
+  }
+}
+
 function confinementContract(subject: ConfinementContractSubject): void {
   describe(`ConfinementBackend contract: ${subject.name}`, () => {
     refusalTests(subject);
     boundaryTest(subject);
+    endTests(subject);
   });
 }
 

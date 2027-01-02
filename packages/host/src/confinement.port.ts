@@ -93,6 +93,7 @@ export const DEFAULT_DENIED_HOME_SUBDIRS: readonly string[] = [
   ".npmrc",
   ".docker",
   ".kube",
+  ".seatd-pipes",
   "Library/Keychains",
 ];
 

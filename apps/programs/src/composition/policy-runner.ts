@@ -5,7 +5,7 @@ import type { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
 import { committedChoicePolicy } from "../run/choice.policy.ts";
 import { drive } from "../run/program.service.ts";
 import type { Admission, Cut, Menu, Receipt } from "../run/reactions.types.ts";
-import { executePolicyRunner, type PolicyInvokeOptions } from "./policy-runner-dispatch.ts";
+import { executePolicyRunner, type PolicyInvokeOptions, type PolicyPlace } from "./policy-runner-dispatch.ts";
 
 function errorReason(error: unknown): string {
   if (error instanceof Error) {
@@ -22,16 +22,16 @@ class PolicyRunnerRuntime {
   private readonly store: WorkflowStore;
   private readonly journal: ReactionStore;
   private readonly choices: Choices;
-  private readonly root: string;
+  private readonly place: PolicyPlace;
   private readonly scannedSeq = new Map<string, number>();
   private readonly dispatchedShadows = new Set<string>();
   private readonly pendingShadows = new Map<string, Set<Promise<void>>>();
 
-  constructor(store: WorkflowStore, root: string) {
+  constructor(store: WorkflowStore, place: PolicyPlace) {
     this.store = store;
     this.journal = new ReactionStore(store);
     this.choices = new Choices(store);
-    this.root = root;
+    this.place = place;
   }
 
   private hasRecordedAnswer(run: string, revision: number): boolean {
@@ -77,7 +77,7 @@ class PolicyRunnerRuntime {
       this.pendingShadows.set(run, bucket);
     }
     const activeBucket = bucket;
-    const task = executePolicyRunner(runner, admission, { menu, root: this.root, invoke })
+    const task = executePolicyRunner(runner, admission, { menu, place: this.place, invoke })
       .then((answer) => {
         const selection = {
           run: menu.run,
@@ -151,7 +151,7 @@ class PolicyRunnerRuntime {
     const effectiveDeadline = Math.min(invoke.deadline, cut.deadline);
     const answer = await executePolicyRunner(runner, admission, {
       menu,
-      root: this.root,
+      place: this.place,
       invoke: { ...invoke, deadline: effectiveDeadline },
     });
     const servedCheckpoint = answer.servedCheckpoint ?? menu.checkpoint;
@@ -215,6 +215,15 @@ async function advanceOrdinaryStep(
   return await advanceOrdinaryStep(journal, id, { ...options, currentStep: nextStep });
 }
 
+/** Where an ordinary run's policy runners work: the caller's folder, for the program root its store is in. */
+function ordinaryPlace({ db }: WorkflowStore): PolicyPlace {
+  const { filename } = db;
+  return {
+    cwd: process.cwd(),
+    ...(filename.startsWith("/") && { root: filename.slice(0, filename.lastIndexOf("/")) }),
+  };
+}
+
 async function driveOrdinaryWithPolicies(
   store: WorkflowStore,
   journal: ReactionStore,
@@ -222,7 +231,7 @@ async function driveOrdinaryWithPolicies(
 ): Promise<Awaited<ReturnType<typeof drive>>> {
   const { id, isRecovery, receipt } = options;
   const { binding } = journal.admission(id);
-  const policyRunner = new PolicyRunnerRuntime(store, process.cwd());
+  const policyRunner = new PolicyRunnerRuntime(store, ordinaryPlace(store));
   const abortController = new AbortController();
   const initialStep = await drive(journal, id, {
     binding,

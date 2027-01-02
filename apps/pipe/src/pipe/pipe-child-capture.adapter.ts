@@ -40,6 +40,8 @@ interface CapturedProcess {
 interface ObservationRun {
   readonly pending: Set<ChildCapture>;
   readonly timer: PipeTimer;
+  /** Whether each output is read until it ends, whoever holds it. The launcher then ends no sooner than the last. */
+  readonly isReadToEnd?: boolean;
 }
 
 const ENDED: IteratorResult<Uint8Array> = { done: true, value: undefined };
@@ -56,7 +58,7 @@ class ChildCapture {
   readonly #observesInput: boolean;
   readonly #remaining = new Map<Output, Uint8Array>();
   readonly #readers = new Map<Output, OutputReader>();
-  /** Only the streams the launcher pumps. A relayed stdout is bounded by the relay that owns it. */
+  /** The streams the launcher pumps and may give up on. A relayed stdout is bounded by the relay that owns it. */
   readonly #patience = new Map<Output, ExitPatience>();
   readonly #death: DrainTrigger = createDrainTrigger();
   readonly #finished = Promise.withResolvers<{ error: unknown } | undefined>();
@@ -82,6 +84,9 @@ class ChildCapture {
     run.pending.add(this);
     this.#readers.set("stdout", proc.stdout.getReader());
     this.#readers.set("stderr", proc.stderr.getReader());
+    if (run.isReadToEnd === true) {
+      return;
+    }
     this.#patience.set("stderr", createExitPatience());
     if (!isStdoutRelayed) {
       this.#patience.set("stdout", createExitPatience());

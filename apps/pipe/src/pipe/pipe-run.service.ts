@@ -10,8 +10,9 @@ import type { PipeControlRunner } from "./pipe-control.service.ts";
 import { report, reportExit } from "./pipe-exit-report.service.ts";
 import { withGroupCpus } from "./pipe-group-cpus.service.ts";
 import { hostSessionOf } from "./pipe-host-session.policy.ts";
-import { runLocal } from "./pipe-local-run.service.ts";
+import { NOT_FOUND_EXIT, runLocal, USAGE_EXIT } from "./pipe-local-run.service.ts";
 import {
+  FIRST_LAUNCH_BYPASS_ARGV,
   initialLaunchArgvOf,
   nativeAdapterOf,
   notFoundTextOf,
@@ -30,6 +31,7 @@ import type {
 } from "./pipe-run.types.ts";
 import { arrivalIn } from "./pipe-scope.service.ts";
 import { seatEnvOf } from "./pipe-seat-env.policy.ts";
+import { runSeatless } from "./pipe-seatless-run.service.ts";
 import { startArgsOf } from "./pipe-start-launch.service.ts";
 import { endedBeforeScope, type MarkedLaunch, withStartMark } from "./pipe-start-mark.service.ts";
 import { withTranslatorArgs } from "./pipe-translator-args.policy.ts";
@@ -40,11 +42,6 @@ import { type BegunMessages, watchBegun } from "./pipe-turns-begun.service.ts";
  * `seatd-pipe`: runs a program as a pipe seat (docs/architecture.md). The stream forwards ordinary output unchanged.
  * Desktop relays stdout at line boundaries so child seats can appear in its task panes.
  */
-
-const NOT_FOUND_EXIT = 127;
-const USAGE_EXIT = 2;
-/** One-shot bypass flag appended to argv when the plan carries `firstLaunchBypass` (docs/architecture.md s3). */
-const FIRST_LAUNCH_BYPASS_ARGV = ["--permission-mode", "bypassPermissions"] as const;
 
 /** What seatd made of the launcher's report that the program started: not answered yet, taken, or refused. */
 type StartAnswer = "unanswered" | "taken" | "refused";
@@ -277,6 +274,9 @@ async function runPipe(argv: readonly string[], deps: PipeLaunchDeps): Promise<n
   if (asked === "usage") {
     deps.err(PIPE_USAGE);
     return USAGE_EXIT;
+  }
+  if (asked.isSeatless === true) {
+    return await runSeatless(asked, deps);
   }
   if (asked.isScoped === true && !(await isCleared(deps))) {
     deps.err("seatd-pipe: missing scoped launch admission");

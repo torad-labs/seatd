@@ -131,7 +131,7 @@ async function pollDaemonStreamBatch(root: string, options: ObserveStreamOptions
     return pollTimerStream(options);
   }
   if (capability.source === "command") {
-    return pollCommandStream(options);
+    return pollCommandStream(root, options);
   }
   const cursor = store.readStreamCursor(run, capability.id)?.cursor ?? 0;
   return {

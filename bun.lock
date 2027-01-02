@@ -118,6 +118,7 @@
       "dependencies": {
         "@seatd/host": "workspace:*",
         "@seatd/program": "workspace:*",
+        "@seatd/protocol": "workspace:*",
         "@seatd/signals": "workspace:*",
       },
     },

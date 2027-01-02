@@ -1973,6 +1973,7 @@ Exit 0 on success or help, 1 on any error (including bad usage). No JSON output.
 
 ```
 seatd-pipe [--name NAME] [--program WORD] [--group GROUP] [--kind interactive|worker] [--ephemeral] [--tag KEY=VALUE]... [--root PATH] [--tty] [--tty-size COLSxROWS] [--events NEW_DIR | --stream-v2 NEW_DIR] [--adapter NAME | --pipe-profile FILE] [--translator NAME] [--] PROGRAM [ARGS...]
+seatd-pipe --no-seat [--journals DIR] [--cwd DIR] [--journal-bytes N] [--no-input] [--channel] [--end-with PID | --group-stops] [--tty] [--tty-size COLSxROWS] [--] PROGRAM [ARGS...]
 seatd-pipe --subscribe DIR
 seatd-pipe --sources-v2
 seatd-pipe --read-v2 (DIR | --source UUID) [--after SEQ | --range FROM:TO | --snapshot [SEQ]] [--translator NAME]
@@ -2073,6 +2074,31 @@ seatd-pipe --tty-size 112x35 --stream-v2 /run/user/1000/agent -- agy
 - **Size.** The terminal keeps the size it was started with.
 - **Journal.** The program's `process` frames carry `terminal` with its `cols` and `rows`. A reader older than
   this field refuses those frames.
+
+### A program its starter runs for itself
+
+With `--no-seat` as its first word, the launcher is the pipe and nothing else. It asks no daemon, registers no seat and
+opens no socket, so nobody but its starter reaches the program. Streams, exit codes, signals and the journal are as in
+every other launch. seatd runs what a workflow starts for itself this way: stream commands, policy runners, confined
+steps and training reviews.
+
+| Option | Default | Meaning |
+|---|---|---|
+| `--journals DIR` | the launcher's own folder | The absolute folder the journal is made in, with [the same budget](pipe-stream.md) as the launcher's own. Read one with `--read-v2`. |
+| `--journal-bytes N` | `SEATD_PIPE_JOURNAL_BYTES` | What the journals of that folder may hold together, for a launcher whose environment is the program's. |
+| `--cwd DIR` | working directory | The absolute folder the program runs in. |
+| `--no-input` | off | The program's input is empty, as from `/dev/null`. Without it the program reads what the starter writes to the launcher. |
+| `--channel` | off | Hands descriptor 3 of the launcher to the program as its own descriptor 3. The launcher closes its copy once the program runs, so the far end hears the program close it. |
+| `--end-with PID` | off | `PID` is the starter. Everything in the launcher's process group ends when the program ends, when the launcher is told to stop, or when the starter is gone. The launcher must lead its own group (start it detached); otherwise it exits 2 and starts nothing. |
+| `--group-stops` | off | The starter stops the launcher's whole process group, so a stop has reached the program already and the launcher does not pass it on. |
+
+Without `--end-with`, what the program leaves running is heard until it closes the output, as on a shell's pipe.
+`--tty` takes none of `--no-input`, `--channel` and `--group-stops`, and `--end-with` excludes `--group-stops`. The
+options of a seat (`--name`, `--root`, `--tag` and the others) and of a driver are a usage error here, as these are in a
+seated launch.
+
+The program gets the launcher's environment. A starter that wants the program to have another one, and nothing of the
+launcher's, puts it in `SEATD_PIPE_PROGRAM_ENV` as one JSON object of strings.
 
 A leading `--agy` or `--codex` selects a Desktop bridge mode instead; a leading `--sync-agy [--watch]` mirrors
 transcripts without launching a pipe seat. See the [Desktop Pipe Seats](https://github.com/torad-labs/seatd/wiki/Desktop-Pipe-Seats) wiki page.

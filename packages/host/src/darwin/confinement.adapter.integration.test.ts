@@ -1,7 +1,8 @@
-import { describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { bareNameOutput } from "../_bare-name-launch.ts";
 import { confinementFolders } from "../_confined-probe.ts";
+import { pipeIn } from "../_pipe-launcher.ts";
 import { testsOn } from "../_platform-tests.ts";
 import { confinementContract } from "../confinement.contract.ts";
 import { createDarwinConfinement } from "./confinement.adapter.ts";
@@ -64,7 +65,17 @@ async function runHardeningProbes(backend: ReturnType<typeof createDarwinConfine
   }
 }
 
-async function runBgChildProbe(): Promise<{ readonly exitCode: number; readonly hasMarker: boolean }> {
+type Backend = ReturnType<typeof createDarwinConfinement>;
+
+/** The two ways a sandbox is started: by its caller itself, and through the pipe, whose journals go in the folder. */
+const WAYS: readonly (readonly [string, (folder: string) => Backend])[] = [
+  ["by its caller", (): Backend => createDarwinConfinement()],
+  ["through the pipe", (folder: string): Backend => createDarwinConfinement({ launcher: pipeIn(folder) })],
+];
+
+async function runBgChildProbe(
+  backendIn: (folder: string) => Backend,
+): Promise<{ readonly exitCode: number; readonly hasMarker: boolean }> {
   const root = mkdtempSync("/tmp/seatd-darwin-k3-bg-");
   try {
     const workspace = `${root}/workspace`;
@@ -72,7 +83,7 @@ async function runBgChildProbe(): Promise<{ readonly exitCode: number; readonly 
     mkdirSync(workspace, { recursive: true });
     mkdirSync(fakeHome, { recursive: true });
     const marker = `${workspace}/bg-survived.txt`;
-    const proc = await createDarwinConfinement().spawn({
+    const proc = await backendIn(root).spawn({
       argv: ["/bin/sh", "-c", `(sleep 0.5; touch ${marker}) & exit 0`],
       workspace,
       deniedPaths: [],
@@ -88,7 +99,18 @@ async function runBgChildProbe(): Promise<{ readonly exitCode: number; readonly 
 }
 
 testsOn("darwin", () => {
+  const journals = mkdtempSync("/tmp/seatd-darwin-k3-pipes-");
+  afterAll(() => {
+    rmSync(journals, { recursive: true, force: true });
+  });
+
   describe("darwin K3 confinement adapter", () => {
+    confinementContract({
+      name: "darwin, through the pipe",
+      trueProgram: "/usr/bin/true",
+      createUnavailable: () => createDarwinConfinement({ sandboxExecPath: "", launcher: pipeIn(journals) }),
+      createAvailable: () => createDarwinConfinement({ launcher: pipeIn(journals) }),
+    });
     confinementContract({
       name: "darwin",
       trueProgram: "/usr/bin/true",
@@ -131,18 +153,43 @@ testsOn("darwin", () => {
 });
 
 testsOn("darwin", () => {
-  test("requires homeDir, denies signals to external processes, and isolates scratchDir outside workspace", async () => {
-    const result = await runHardeningProbes(createDarwinConfinement());
-    expect(result.missingHomeError).toMatch(HOME_DIR_REQUIRED_RE);
-    expect(result.signalOut).toBe("DENIED");
-    expect(result.turn1Code).toBe(0);
-    expect(result.turn2Code).toBe(0);
-    expect(result.turn2Out).toBe("DENIED");
+  const journals = mkdtempSync("/tmp/seatd-darwin-k3-pipes-");
+  afterAll(() => {
+    rmSync(journals, { recursive: true, force: true });
   });
 
-  test("terminates background children when the confined process exits normally", async () => {
-    const result = await runBgChildProbe();
-    expect(result.exitCode).toBe(0);
-    expect(result.hasMarker).toBe(false);
+  test("a confined program reads none of the journals the pipe keeps, wherever they are", async () => {
+    const { workspace, deniedPath, homeDir, remove } = await confinementFolders();
+    const elsewhere = `${journals}/elsewhere`;
+    await Bun.write(`${elsewhere}/journal.ndjson`, "recorded");
+    try {
+      const backend = createDarwinConfinement({ launcher: { ...pipeIn(journals), folders: [elsewhere] } });
+      const launched = await backend.spawn({
+        argv: ["/bin/sh", "-c", `cat ${elsewhere}/journal.ndjson || ls ${journals}/pipes || echo DENIED`],
+        workspace,
+        deniedPaths: [deniedPath],
+        homeDir,
+      });
+      expect(await new Response(launched.stdout).text()).toBe("DENIED\n");
+    } finally {
+      await remove();
+    }
   });
+
+  for (const [way, backendIn] of WAYS) {
+    test(`started ${way}, requires homeDir, denies signals to external processes, and isolates scratchDir outside workspace`, async () => {
+      const result = await runHardeningProbes(backendIn(journals));
+      expect(result.missingHomeError).toMatch(HOME_DIR_REQUIRED_RE);
+      expect(result.signalOut).toBe("DENIED");
+      expect(result.turn1Code).toBe(0);
+      expect(result.turn2Code).toBe(0);
+      expect(result.turn2Out).toBe("DENIED");
+    });
+
+    test(`started ${way}, terminates background children when the confined process exits normally`, async () => {
+      const result = await runBgChildProbe(backendIn);
+      expect(result.exitCode).toBe(0);
+      expect(result.hasMarker).toBe(false);
+    });
+  }
 });

@@ -513,7 +513,16 @@ and missing evidence. A subscriber's projection is separate from full inspection
 page; a retained history gap is not an empty page. See [observers](../wiki/Observers.md) and
 [recovery](../wiki/Operations.md).
 
-Keep the daemon root private. `workflows.sqlite` and managed journals may contain project code,
+Every program a workflow starts for itself goes through the pipe, with a daemon or without one: a stream command, a
+policy's `jsonl` runner, a confined step, a proposal's compile and a training review. `seatd-pipe --no-seat` starts it and
+records it under the program root's `workflows.pipes`, or in the launcher's own folder for a training review, which has no
+root. `pipedLaunch` in `@seatd/host` is the one place its command is built. What seatd starts of itself is not a program
+of a workflow and has no pipe: the WebAssembly worker and the probe that a sandbox works. A coordinator built as a
+separate program needs `seatd-pipe` beside it. Confinement is unchanged: the launcher runs outside the sandbox and starts `bwrap` or `sandbox-exec` inside the
+pipe. Two capabilities are physical and hold nothing. The launcher holds the broker's descriptor 3 from its own start
+until the sandbox runs, then closes it. It looks whether its starter is still its parent until the program has ended.
+
+Keep the daemon root private. `workflows.sqlite`, `workflows.pipes` and managed journals may contain project code,
 prompts, responses, resource data and answers. Archiving a task does not erase them.
 
 ## A seat's own Done

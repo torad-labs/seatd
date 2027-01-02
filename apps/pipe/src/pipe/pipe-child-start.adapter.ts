@@ -1,4 +1,8 @@
 import { codeOf, messageOf } from "@seatd/protocol/thrown-error";
+import {
+  closeInheritedChannel,
+  INHERITED_CHANNEL,
+} from "../adapters/host-files/inherited-channel.adapter.ts";
 import type { CapturedProcess } from "./pipe-child-capture.adapter.ts";
 import type { PipeTerminal } from "./pipe-options.policy.ts";
 import { sinkOf } from "./pipe-process.adapter.ts";
@@ -33,6 +37,10 @@ interface ChildStart {
   readonly env: Readonly<Record<string, string | undefined>>;
   /** The terminal the launcher holds for the program; none for a program on the launcher's pipes. */
   readonly terminal: PipeTerminal | undefined;
+  /** Whether the program reads from the launcher. One that does not has no input, as from `/dev/null`. */
+  readonly hasInput?: boolean;
+  /** Whether the program gets the channel the launcher was started with, as the same descriptor. */
+  readonly hasChannel?: boolean;
 }
 
 /** A started program as the launcher's capture, relay and supervisor take it, whatever it was started on. */
@@ -42,15 +50,25 @@ interface StartedChild {
   readonly input: RelaySink;
 }
 
+/** The input of a program that was given none: nothing goes in, and there is nothing to close. */
+const NO_INPUT: RelaySink = {
+  write: (): void => {
+    throw new ProgramEnded("the program was given no input");
+  },
+  end: (): void => undefined,
+};
+
 function onPipes(argv: readonly string[], start: ChildStart): StartedChild {
-  const child = Bun.spawn({
-    cmd: [...argv],
-    cwd: start.cwd,
-    env: { ...start.env },
-    stdin: "pipe",
-    stdout: "pipe",
-    stderr: "pipe",
-  });
+  const place = { cwd: start.cwd, env: { ...start.env } };
+  const channel: number[] = [];
+  if (start.hasChannel === true) {
+    channel.push(INHERITED_CHANNEL);
+  }
+  if (start.hasInput === false) {
+    const reader = Bun.spawn([...argv], { ...place, stdio: ["ignore", "pipe", "pipe", ...channel] });
+    return { child: reader, captured: reader, input: NO_INPUT };
+  }
+  const child = Bun.spawn([...argv], { ...place, stdio: ["pipe", "pipe", "pipe", ...channel] });
   return { child, captured: child, input: sinkOf(child) };
 }
 
@@ -178,7 +196,7 @@ function started(argv: readonly string[], start: ChildStart): StartedChild {
  * Starts the program. A file the system says is no program it can run, a script with no `#!` line, is run by the
  * system's shell, as a shell runs it: the system started nothing, so nothing runs twice.
  */
-function startChild(argv: readonly string[], start: ChildStart): StartedChild {
+function startedByEither(argv: readonly string[], start: ChildStart): StartedChild {
   try {
     return started(argv, start);
   } catch (error: unknown) {
@@ -193,6 +211,15 @@ function startChild(argv: readonly string[], start: ChildStart): StartedChild {
       });
     }
   }
+}
+
+/** Starts the program. Its channel is then its own: who is at the other end hears of its end, not the launcher's. */
+function startChild(argv: readonly string[], start: ChildStart): StartedChild {
+  const child = startedByEither(argv, start);
+  if (start.hasChannel === true) {
+    closeInheritedChannel();
+  }
+  return child;
 }
 
 export { startChild };

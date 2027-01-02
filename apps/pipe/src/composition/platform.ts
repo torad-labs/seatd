@@ -22,7 +22,8 @@ import { type ArrivalForm, ownFormOf } from "../acp/acp-launch-identity.policy.t
 import type { LauncherIdentity } from "../acp/acp-launcher-identity.policy.ts";
 import { createPipeEscapeDeps } from "../pipe/pipe-escape.adapter.ts";
 import { createPipeEscape, type PipeEscape } from "../pipe/pipe-escape.service.ts";
-import type { PipeHost } from "../pipe/pipe-run.types.ts";
+import { ownGroupOf } from "../pipe/pipe-own-group.service.ts";
+import type { OwnGroup, PipeHost } from "../pipe/pipe-run.types.ts";
 import { signalExitOf } from "../pipe/pipe-signals.policy.ts";
 
 /** Who is in a containment on `platform`: the cgroup on Linux, the placement variable and its evidence on macOS. */
@@ -80,6 +81,7 @@ function pipeHost(): PipeHost {
       membership.membership({ id: scope, leader: pid }, pid),
     signals: signalNumbersOf(platform),
     processes: hostProcesses(),
+    ownGroup: hostOwnGroup(),
     openProcessEvents: ownProcessEvents,
     launcher: ownIdentity(),
     ...(linuxLauncherPid !== undefined && { linuxLauncherPid }),
@@ -157,6 +159,20 @@ let cachedSignals: ProcessSignals | undefined;
 function hostSignals(): ProcessSignals {
   cachedSignals ??= createProcessSignals({ facts: hostProcessFacts()?.facts ?? NO_FACTS });
   return cachedSignals;
+}
+
+/** The process group this launcher leads; none when it is in its starter's, or where the host does not say. */
+function hostOwnGroup(): OwnGroup | undefined {
+  const facts = hostProcesses();
+  if (facts === undefined) {
+    return undefined;
+  }
+  return ownGroupOf({
+    pid: process.pid,
+    facts,
+    signals: hostSignals(),
+    sleep: (ms: number) => Bun.sleep(ms),
+  });
 }
 
 /**

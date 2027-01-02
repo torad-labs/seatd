@@ -1,6 +1,6 @@
 import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
 import { messageOf } from "@seatd/protocol/thrown-error";
-import { sourceRoot } from "../adapters/host-files/pipe-sources.adapter.ts";
+import { journalsAt, sourceRoot } from "../adapters/host-files/pipe-sources.adapter.ts";
 import { CATALOG } from "../drivers/claude-catalog.policy.ts";
 import { hostSessionOf } from "../pipe/pipe-host-session.policy.ts";
 import { openPipeObservation, type PipeObservation } from "../pipe/pipe-observation.adapter.ts";
@@ -11,6 +11,7 @@ import { type Unopened, withProfile } from "./pipe-driven-launch.service.ts";
 import { drive, RAW } from "./pipe-driven-session.service.ts";
 import { catalogBody } from "./pipe-launch-profile.adapter.ts";
 import { nativeSession } from "./pipe-native-session.service.ts";
+import { seatlessOf } from "./pipe-seatless-start.policy.ts";
 import {
   openPipeStreamV2,
   type PipeStreamV2Options,
@@ -20,6 +21,7 @@ import {
 import { withManagedActions } from "./pipe-stream-actions.service.ts";
 
 const USAGE_EXIT = 2;
+
 type Launch = (asked: PipeOptions, deps: PipeRunDeps) => Promise<number>;
 interface Request {
   readonly asked: PipeOptions;
@@ -44,6 +46,7 @@ async function relay(request: Request, stream?: PipeStreamV2Session): Promise<nu
       signals: deps.signals,
       callerInput: deps.callerInput,
       terminal: asked.terminal,
+      seatless: seatlessOf(asked),
     });
   }
   const start = children?.start ?? deps.start;
@@ -147,24 +150,34 @@ function open(
     processEvents,
     timer: deps.timer,
     parentPid: deps.launcher?.pid ?? null,
-    journalBytes: deps.env[SEATD_VARIABLE.pipeJournalBytes.current],
+    isFolderNamed: asked.journals !== undefined,
+    journalBytes: asked.journalBytes ?? deps.env[SEATD_VARIABLE.pipeJournalBytes.current],
     ...partsOf(profile, isAlone),
     isManaged,
     isScoped: asked.isScoped === true,
     terminal: asked.terminal,
+    seatless: seatlessOf(asked),
     ...(isManaged && { onUnhealthy: lost }),
     ...(!isManaged && { callerInput: deps.callerInput }),
     err: deps.err,
   });
 }
 
+/** The daemon's word of the program's processes. A launch that asks no daemon for anything has none. */
+function processEventsOf({
+  asked,
+  deps,
+}: Request): ReturnType<NonNullable<PipeRunDeps["openProcessEvents"]>> | undefined {
+  if (asked.isScoped === true || asked.isSeatless === true) {
+    return undefined;
+  }
+  return deps.openProcessEvents?.(asked.root);
+}
+
 async function run(request: Request, requested: string, profile?: Unopened): Promise<number> {
   const { deps, asked } = request;
   const lost = Promise.withResolvers<string>();
-  let processEvents: ReturnType<NonNullable<PipeRunDeps["openProcessEvents"]>> | undefined;
-  if (asked.isScoped !== true) {
-    processEvents = deps.openProcessEvents?.(asked.root);
-  }
+  const processEvents = processEventsOf(request);
   const isAlone = isLeftAlone(request, profile);
   const opening = { processEvents, isAlone, lost: lost.resolve };
   let directory = requested;
@@ -217,6 +230,9 @@ function directoryOf(request: Request, isRequired: boolean): string | undefined 
     return named;
   }
   try {
+    if (asked.journals !== undefined) {
+      return `${journalsAt(asked.journals)}/${source}`;
+    }
     return `${sourceRoot(deps.env)}/${source}`;
   } catch (error) {
     deps.err(`seatd-pipe: no folder for a journal: ${messageOf(error)}`);
@@ -244,7 +260,8 @@ async function launchRecorded(asked: PipeOptions, deps: PipeLaunchDeps, launch?:
     launch,
     events,
     source,
-    isDesktop: hostSessionOf(deps.env) !== undefined && deps.desktop !== undefined,
+    isDesktop:
+      asked.isSeatless !== true && hostSessionOf(deps.env) !== undefined && deps.desktop !== undefined,
   };
   const profiled =
     asked.adapter !== undefined ||

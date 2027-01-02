@@ -1,6 +1,7 @@
 import type { PolicyRunner } from "@seatd/program/reactions";
 import { isJsonObjectValue } from "@seatd/protocol/field-readers";
 import type { JsonObject, JsonValue } from "@seatd/protocol/json-value.types";
+import { throughPipe } from "../run/program-pipe.adapter.ts";
 import type { Admission, Menu, Receipt, Request } from "../run/reactions.types.ts";
 import { digest } from "../run/values.policy.ts";
 
@@ -8,6 +9,14 @@ interface PolicyInvokeOptions {
   readonly deadline: number;
   readonly signal: AbortSignal;
   invokeCapability?(request: Request, deadline: number): Promise<Receipt | undefined>;
+}
+
+/** Where a policy's runner works. */
+interface PolicyPlace {
+  /** The folder of a runner that names none. */
+  readonly cwd: string;
+  /** The program root of the workflows it answers, when they have one. */
+  readonly root?: string;
 }
 
 interface ParsedRunnerChoice {
@@ -94,15 +103,20 @@ function parseRunnerReply(raw: JsonValue | undefined, menu: Menu): ParsedRunnerC
 async function runJsonlPolicy(
   runner: Extract<PolicyRunner, { readonly kind: "jsonl" }>,
   payload: JsonObject,
-  options: { readonly root: string; readonly deadline: number; readonly signal: AbortSignal },
+  options: { readonly place: PolicyPlace; readonly deadline: number; readonly signal: AbortSignal },
 ): Promise<JsonValue> {
   const remainingMs = options.deadline - Date.now();
   if (remainingMs <= 0) {
     throw new Error("Policy JSONL runner deadline exceeded");
   }
   const callSignal = AbortSignal.any([options.signal, AbortSignal.timeout(remainingMs)]);
-  const child = Bun.spawn([...runner.cmd], {
-    cwd: runner.cwd ?? options.root,
+  const { cmd, cwd } = throughPipe(options.place.root, {
+    argv: runner.cmd,
+    cwd: runner.cwd ?? options.place.cwd,
+    hasInput: true,
+  });
+  const child = Bun.spawn(cmd, {
+    cwd,
     stdin: new TextEncoder().encode(`${JSON.stringify(payload)}\n`),
     stdout: "pipe",
     stderr: "pipe",
@@ -188,14 +202,14 @@ function buildCapabilityPolicyRequest(
 async function executePolicyRunner(
   runner: PolicyRunner,
   admission: Admission,
-  options: { readonly menu: Menu; readonly root: string; readonly invoke: PolicyInvokeOptions },
+  options: { readonly menu: Menu; readonly place: PolicyPlace; readonly invoke: PolicyInvokeOptions },
 ): Promise<ParsedRunnerChoice> {
-  const { menu, root, invoke } = options;
+  const { menu, place, invoke } = options;
   const payload = menuPayloadOf(menu);
   const deadline = Math.min(invoke.deadline, Date.now() + admission.plan.objective.timeoutMs);
   if (runner.kind === "jsonl") {
     return parseRunnerReply(
-      await runJsonlPolicy(runner, payload, { root, deadline, signal: invoke.signal }),
+      await runJsonlPolicy(runner, payload, { place, deadline, signal: invoke.signal }),
       menu,
     );
   }
@@ -213,5 +227,5 @@ async function executePolicyRunner(
   return parseRunnerReply(receipt.fields ?? {}, menu);
 }
 
-export type { ParsedRunnerChoice, PolicyInvokeOptions };
+export type { ParsedRunnerChoice, PolicyInvokeOptions, PolicyPlace };
 export { executePolicyRunner };

@@ -91,7 +91,7 @@ When a capability must run untrusted native code rather than a Core WebAssembly 
 - **Linux** uses bubblewrap (`bwrap`) with an empty `tmpfs` root and bind-mounted disposable workspace.
 - **macOS** uses Seatbelt (`sandbox-exec`) with explicit deny rules for `deniedPaths` and host credential directories.
 - Both backends run a **fail-closed preflight** before launch: if the host cannot enforce file denial, launch fails rather than falling back to an unconfined process.
-- Standard host credential directories (`.claude`, `.splice`, `.ssh`, `.config`, `.gnupg`, `.aws`, `Library/Keychains`) are excluded automatically alongside any caller-supplied `deniedPaths`.
+- Standard host credential directories (`.claude`, `.splice`, `.ssh`, `.config`, `.gnupg`, `.aws`, `.seatd-pipes`, `Library/Keychains`) are excluded automatically alongside any caller-supplied `deniedPaths`.
 - When `hasBrokerFd: true`, the host attaches a pre-connected `AF_UNIX` socketpair as `SEATD_BROKER_FD` bound to a single-turn `(run, realm, launchKey, epoch)` grant. Aborting, revoking, or retiring the turn severs the host end immediately.
 
 ## Use a confined transform for a bounded text operation

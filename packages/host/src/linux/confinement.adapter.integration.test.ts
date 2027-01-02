@@ -1,8 +1,9 @@
 import { expect } from "bun:test";
-import { mkdirSync, symlinkSync } from "node:fs";
+import { mkdirSync, rmSync, symlinkSync } from "node:fs";
 import { bareNameOutput } from "../_bare-name-launch.ts";
 import { confinementFolders } from "../_confined-probe.ts";
-import { describe, test } from "../_linux-tests.ts";
+import { afterAll, beforeAll, describe, test } from "../_linux-tests.ts";
+import { pipeIn } from "../_pipe-launcher.ts";
 import { confinementContract } from "../confinement.contract.ts";
 import { createLinuxConfinement } from "./confinement.adapter.ts";
 
@@ -52,7 +53,22 @@ async function runReadOnlySymlinkProbe(): Promise<{ readonly exitCode: number; r
   }
 }
 
+const journals = `/tmp/seatd-linux-k3-pipes-${process.pid}`;
+
+beforeAll(() => {
+  mkdirSync(journals);
+});
+afterAll(() => {
+  rmSync(journals, { recursive: true, force: true });
+});
+
 describe("linux K3 confinement adapter", () => {
+  confinementContract({
+    name: "linux, through the pipe",
+    trueProgram: "/bin/true",
+    createUnavailable: () => createLinuxConfinement({ bwrapPath: "", launcher: pipeIn(journals) }),
+    createAvailable: () => createLinuxConfinement({ launcher: pipeIn(journals) }),
+  });
   confinementContract({
     name: "linux",
     trueProgram: "/bin/true",

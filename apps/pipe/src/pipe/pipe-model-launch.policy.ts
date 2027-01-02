@@ -115,6 +115,9 @@ function wrapperOf(plan: PipeSpawnResult, executable: string, args: readonly str
  * Rewrites the first launch onto a matching translator directly when the caller started the plain program with a
  * `--model=<prefix>...` argument, keeping containment and any extra appended flags intact.
  */
+/** One-shot bypass flag appended to argv when the plan carries `firstLaunchBypass` (docs/architecture.md s3). */
+const FIRST_LAUNCH_BYPASS_ARGV = ["--permission-mode", "bypassPermissions"] as const;
+
 function initialLaunchArgvOf(
   plan: PipeSpawnResult,
   options: {
@@ -233,6 +236,7 @@ export {
   ACP_LAUNCH_START_FLAG,
   AGY_MODE_FLAG,
   CODEX_MODE_FLAG,
+  FIRST_LAUNCH_BYPASS_ARGV,
   initialLaunchArgvOf,
   isNativeDesktopProgram,
   nativeAdapterOf,
