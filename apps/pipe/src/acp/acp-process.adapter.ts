@@ -41,7 +41,7 @@ async function runAcpProcess(
   await runDirect({
     lookup: launchLookup(bridge.restArgv, Bun.env.ENABLE_TOOL_SEARCH, privateSettings),
     isStandIn: bridge.isLaunched,
-    standard: desktopOwner(launch),
+    standard: desktopOwner(launch, Bun.env.HOME),
     prefix: bridge.prefix,
     binary: bridge.binary,
     launch,

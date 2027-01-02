@@ -60,7 +60,6 @@ interface ProfileHome {
  * is no real configuration or account. */
 function profileHome(): ProfileHome {
   const home = temporary("seatd-standard-");
-  const before = Bun.env.HOME;
   const folder = join(home, AGY_PROFILE);
   const settings = join(folder, "settings.json");
   const library = join(home, ".local/lib/seatd/libseatd_screen.so");
@@ -68,17 +67,34 @@ function profileHome(): ProfileHome {
   mkdirSync(join(home, ".local/lib/seatd"), { recursive: true });
   writeFileSync(library, "");
   writeFileSync(settings, JSON.stringify({ trustedWorkspaces: [] }));
-  Bun.env.HOME = home;
-  const close = (): void => {
-    if (before === undefined) {
-      Bun.env.HOME = undefined;
-    } else {
-      Bun.env.HOME = before;
-    }
-    rmSync(home, { recursive: true, force: true });
-  };
+  const close = (): void => rmSync(home, { recursive: true, force: true });
   return { home, folder, settings, library, close };
 }
+test("overlapping launches keep their own profile, screen library and workspace trust", async () => {
+  const launch = parseClaudeArgs(LAUNCH, { fallbackVersion: "2.1.358" });
+  const first = profileHome();
+  const second = profileHome();
+  const cwd = process.cwd();
+  try {
+    writeFileSync(first.settings, JSON.stringify({ trustedWorkspaces: [cwd] }));
+    expect(desktopOwner(launch, first.home)).toEqual({ folder: first.folder, library: first.library });
+    expect(desktopOwner(launch, second.home)).toEqual({
+      folder: second.folder,
+      library: second.library,
+      trust: cwd,
+    });
+    rmSync(second.library);
+    const [ran, refused] = await Promise.all([asked(first.home), asked(second.home)]);
+    expect(ran.code).toBe(0);
+    expect(refused.code).not.toBe(0);
+    expect(refused.errors).toContain("found nothing to run AGY on");
+    expect(() => desktopOwner(launch, second.home)).toThrow("found nothing to run AGY on");
+    expect(desktopOwner(launch, first.home)).toEqual({ folder: first.folder, library: first.library });
+  } finally {
+    second.close();
+    first.close();
+  }
+});
 test("whatever a launch asks for, AGY runs on the person's own profile", async () => {
   const { home, folder, settings, library, close } = profileHome();
   const cwd = process.cwd();
@@ -86,11 +102,11 @@ test("whatever a launch asks for, AGY runs on the person's own profile", async (
   try {
     const launch = parseClaudeArgs(LAUNCH, { fallbackVersion: "2.1.358" });
     // A folder AGY's settings do not name is trusted for the session alone, and nothing is saved.
-    expect(desktopOwner(launch)).toEqual({ folder, library, trust: cwd });
+    expect(desktopOwner(launch, home)).toEqual({ folder, library, trust: cwd });
     expect(JSON.parse(readFileSync(settings, "utf8")).trustedWorkspaces).toEqual([]);
     // A profile AGY has saved no settings in yet, as on a new machine, is run on the same way, and none are written.
     rmSync(settings);
-    expect(desktopOwner(launch)).toEqual({ folder, library, trust: cwd });
+    expect(desktopOwner(launch, home)).toEqual({ folder, library, trust: cwd });
     const fresh = await asked(home);
     expect({ code: fresh.code, hasJournal: fresh.errors.includes("private exchange journal ") }).toEqual({
       code: 0,
@@ -98,8 +114,8 @@ test("whatever a launch asks for, AGY runs on the person's own profile", async (
     });
     expect(existsSync(settings)).toBe(false);
     writeFileSync(settings, authorize);
-    expect(desktopOwner(launch)).toEqual({ folder, library });
-    expect(desktopOwner({ ...launch, permissionMode: "plan" }).mode).toBe("plan");
+    expect(desktopOwner(launch, home)).toEqual({ folder, library });
+    expect(desktopOwner({ ...launch, permissionMode: "plan" }, home).mode).toBe("plan");
     // Whatever else a launch asks for, it opens there. What AGY has no place for is named.
     const through = crypto.randomUUID();
     for (const [wanted, facts] of [
@@ -109,7 +125,7 @@ test("whatever a launch asks for, AGY runs on the person's own profile", async (
       [{ fork: { from: session, through: undefined } }, {}],
       [{ fork: { from: session, through } }, { omitted: ["resumeSessionAt"] }],
     ] as const) {
-      expect(desktopOwner({ ...launch, ...wanted })).toEqual({ folder, library, ...facts });
+      expect(desktopOwner({ ...launch, ...wanted }, home)).toEqual({ folder, library, ...facts });
     }
     // AGY's own catalog in that profile is read as it is: what AGY listed, and nothing for a server it has not.
     mkdirSync(join(folder, "mcp/listed"), { recursive: true });
@@ -128,19 +144,6 @@ test("whatever a launch asks for, AGY runs on the person's own profile", async (
       hasJournal: true,
     });
     expect(readFileSync(settings, "utf8")).toBe(authorize);
-  } finally {
-    close();
-  }
-});
-test("with nothing to run AGY on, the launch is refused, says what is missing, and no other way is tried", async () => {
-  const { home, library, close } = profileHome();
-  try {
-    const launch = parseClaudeArgs(LAUNCH, { fallbackVersion: "2.1.358" });
-    rmSync(library);
-    expect(() => desktopOwner(launch)).toThrow("found nothing to run AGY on");
-    const refused = await asked(home);
-    expect(refused.code).not.toBe(0);
-    expect(refused.errors).toContain("found nothing to run AGY on");
   } finally {
     close();
   }
