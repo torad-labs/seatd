@@ -13,6 +13,7 @@ import { init } from "./desktop-init.policy.ts";
 import { decision, user } from "./desktop-input.policy.ts";
 import { desktopKeys } from "./desktop-keys.policy.ts";
 import { outgoing } from "./desktop-requests.policy.ts";
+import { reconnectTools, replaceTools, switchTools } from "./desktop-servers.policy.ts";
 import { requestIntents } from "./desktop-vocabulary.policy.ts";
 import { known } from "./desktop-wire.policy.ts";
 
@@ -114,18 +115,6 @@ function stopTask(id: string, request: JsonRecord): Command {
     ...(typeof request.by_person === "boolean" && { isByPerson: request.by_person }),
   };
 }
-function replaceTools(id: string, request: JsonRecord): Command {
-  const servers = recordField(request, "servers");
-  if (!servers) {
-    return { kind: "invalid", id };
-  }
-  for (const [name, entry] of Object.entries(servers)) {
-    if (!(name.trim() && isJsonRecord(entry)) || entry.type !== "sdk") {
-      return { kind: "unmapped", name: "mcp_set_servers", id, fields: request };
-    }
-  }
-  return { kind: "replaceTools", id, names: Object.keys(servers) };
-}
 /** What Desktop asks of a program that draws into its window. Only these are answered: AGY draws nothing there. */
 function surface(act: SurfaceAct): Decode {
   return (id: string, request: JsonRecord): Command => {
@@ -169,6 +158,8 @@ const controls = new Map<keyof typeof outgoing, Decode>([
   ["cancel_async_message", queued],
   ["initialize", init],
   ["mcp_set_servers", replaceTools],
+  ["mcp_reconnect", reconnectTools],
+  ["mcp_toggle", switchTools],
   [
     "set_model",
     (id: string, request: JsonRecord): Command => {

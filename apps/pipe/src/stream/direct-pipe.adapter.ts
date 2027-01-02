@@ -2,12 +2,14 @@ import { isHostSession } from "@seatd/protocol/host-session";
 import type { ClaudeLaunchArgs } from "../acp/acp.types.ts";
 import { processAgyChildren } from "../acp/acp-agy-children.adapter.ts";
 import { createTranslatorAgyState } from "../acp/acp-agy-state.adapter.ts";
+import type { JsonRecord } from "../acp/acp-json.types.ts";
 import {
   type LaunchWitness,
   makeLaunchWitness,
   newWitnessName,
   runtimeRootsOf,
 } from "../acp/acp-launch-witness.adapter.ts";
+import type { PeerSocketMode } from "../acp/acp-peer-record.policy.ts";
 import type { AcpShutdownSignals } from "../acp/acp-shutdown-signals.adapter.ts";
 import type { DesktopOwner } from "../adapters/host-files/agy-desktop-owner.adapter.ts";
 import { realPathOf } from "../adapters/host-files/real-path.adapter.ts";
@@ -21,8 +23,10 @@ import type { PipeChild } from "../pipe/pipe-run.types.ts";
 import { SYSTEM_TIMER } from "../pipe/pipe-timer.service.ts";
 import { desktopOperations } from "../translators/desktop-operations.service.ts";
 import { chatHistory } from "./direct-history.adapter.ts";
+import type { HistoryNote } from "./direct-history.policy.ts";
 import { directLines } from "./direct-lines.service.ts";
 import { openedLines } from "./direct-opening.policy.ts";
+import { ChatPresence } from "./direct-presence.adapter.ts";
 import type { Command, Observation } from "./operation.types.ts";
 import { bindOperations } from "./operation-binding.service.ts";
 import { streamChildren } from "./pipe-stream.service.ts";
@@ -34,6 +38,7 @@ interface Launch {
   readonly prefix: string;
   readonly standard: DesktopOwner;
   readonly isStandIn: boolean;
+  readonly peerSocket: PeerSocketMode | undefined;
   readonly lookup?: ToolLookup;
   readonly launch: ClaudeLaunchArgs;
   readonly shutdown: Promise<unknown>;
@@ -41,17 +46,21 @@ interface Launch {
   log(line: string): void;
 }
 type Translator = ReturnType<typeof desktopOperations>;
-function createTranslator({ launch, lookup, isStandIn }: Launch): Translator {
+/** The name Desktop has for the chat as it opens it. */
+function openedSession(launch: ClaudeLaunchArgs): string {
   const host = Bun.env.CLAUDE_CODE_HOST_SESSION_ID;
   let first: string | undefined;
   if (host && isHostSession(host)) {
     first = host.slice("local_".length);
   }
+  return desktopSession(launch, first);
+}
+function createTranslator({ launch, lookup, isStandIn }: Launch, sessionId: string): Translator {
   return desktopOperations(
     {
       ...(lookup && { lookup }),
       ...(isStandIn && { contractVersion: launch.version }),
-      sessionId: desktopSession(launch, first),
+      sessionId,
       uuid: (): string => crypto.randomUUID(),
     },
     (line: string): void => {
@@ -59,12 +68,38 @@ function createTranslator({ launch, lookup, isStandIn }: Launch): Translator {
     },
   );
 }
-async function runDirect(options: Launch): Promise<void> {
-  const { launch } = options;
-  const named = runtimeRootsOf(Bun.env)[0] ?? "/tmp";
-  // The folder itself, whatever name the host gave it: the exchange journal sits under real folders only, and a
-  // host's temporary folder is often named through a link, with a slash after it.
-  const root = (await realPathOf(named)) ?? named;
+/** Gives every line of Desktop's, until it hangs up. */
+async function readDesktop(
+  options: Launch,
+  presence: ChatPresence,
+  give: (line: string) => void,
+): Promise<void> {
+  const lines = directLines(process.stdin, (reason): void =>
+    options.log(`Discarded incomplete Desktop record: ${reason}`),
+  );
+  for await (const line of openedLines(lines)) {
+    give(presence.heard(line));
+  }
+}
+/** How other programs find the chat and write to it. `keep` writes in its history what became of their messages. */
+function createPresence(
+  { launch, peerSocket, cleanup, log }: Launch,
+  sessionId: string,
+  keep: (conversation: string, note: HistoryNote) => void,
+): ChatPresence {
+  return new ChatPresence({
+    version: launch.version,
+    sessionId,
+    peerSocket,
+    cleanup,
+    show: (frame: JsonRecord): void => {
+      process.stdout.write(`${JSON.stringify(frame)}\n`);
+    },
+    keep,
+    log,
+  });
+}
+function createWitness(root: string): LaunchWitness {
   const made = makeLaunchWitness(
     { root, name: newWitnessName() },
     { env: Bun.env, generation: crypto.randomUUID(), isEditorHeld: true },
@@ -72,16 +107,28 @@ async function runDirect(options: Launch): Promise<void> {
   if ("failure" in made) {
     throw new Error("Unable to create a private hook directory");
   }
-  const { witness } = made;
+  return made.witness;
+}
+async function runDirect(options: Launch): Promise<void> {
+  const { launch } = options;
+  const named = runtimeRootsOf(Bun.env)[0] ?? "/tmp";
+  // The folder itself, whatever name the host gave it: the exchange journal sits under real folders only, and a
+  // host's temporary folder is often named through a link, with a slash after it.
+  const root = (await realPathOf(named)) ?? named;
+  const witness = createWitness(root);
   options.cleanup.add((): void => witness.close());
   const adapter = await createAdapter(options, witness);
-  const translator = createTranslator(options);
+  const sessionId = openedSession(launch);
+  const translator = createTranslator(options, sessionId);
   const failed = Promise.withResolvers<never>();
   const history = chatHistory({
     profile: options.standard.folder,
     version: launch.version,
     from: launch.fork?.from ?? launch.resume,
     log: options.log,
+  });
+  const presence = createPresence(options, sessionId, (conversation: string, note: HistoryNote): void => {
+    void history(conversation, note).catch(failed.reject);
   });
   const binding = bindOperations(
     {
@@ -90,6 +137,7 @@ async function runDirect(options: Launch): Promise<void> {
         read: (line: string): Command => translator.read(line),
         tell: (event: Observation): void => {
           translator.tell(event);
+          presence.tell(event);
           if (event.kind === "terminal") {
             void history(adapter.currentOwner()).catch(failed.reject);
           }
@@ -99,25 +147,27 @@ async function runDirect(options: Launch): Promise<void> {
     root,
   );
   options.log(`seatd-pipe: private exchange journal ${binding.path}`);
-  const read = async (): Promise<void> => {
-    const lines = directLines(process.stdin, (reason): void =>
-      options.log(`Discarded incomplete Desktop record: ${reason}`),
-    );
-    for await (const line of openedLines(lines)) {
-      // UserPromptSubmit replies arrive on this same stream. Waiting here
-      // for the previous input's review would prevent reading its answer.
-      // Only competing writes wait in the binding. Controls stay receptive.
-      const handoff = binding.read(line);
-      if (typeof handoff !== "string") {
-        void handoff.catch(failed.reject);
-      }
+  const give = (line: string): void => {
+    // UserPromptSubmit replies arrive on this same stream. Waiting here
+    // for the previous input's review would prevent reading its answer.
+    // Only competing writes wait in the binding. Controls stay receptive.
+    const handoff = binding.read(line);
+    if (typeof handoff !== "string") {
+      void handoff.catch(failed.reject);
     }
   };
+  presence.listen(give);
   try {
-    await Promise.race([read(), failed.promise, options.shutdown, binding.ended]);
+    await Promise.race([
+      readDesktop(options, presence, give),
+      failed.promise,
+      options.shutdown,
+      binding.ended,
+    ]);
   } finally {
     const conversation = adapter.currentOwner();
     await binding.close();
+    await presence.close();
     await history(conversation);
   }
 }

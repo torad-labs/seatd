@@ -69,12 +69,8 @@ function user(frame: JsonRecord): Command {
 function directed(frame: JsonRecord, id: string, command: Command): Command {
   const origin = recordField(frame, "origin");
   if (origin?.kind === "peer" || origin?.kind === "auto-continuation") {
-    // A directed notice is never a fragment of a person's Send Now batch.
-    if (origin.kind === "peer" && !stringField(origin, "from")?.trim()) {
-      return { kind: "invalid", id, isInput: true };
-    }
-    // Desktop marks a directed message next when the receiving window is busy.
-    // Preserve that origin so a peer can never complete a person's held batch.
+    // A directed notice is never a fragment of a person's Send Now batch. Who sent it is the sender's to say: seatd's
+    // daemon names the process it verified, and no address. Desktop marks it next when the receiving window is busy.
     if (origin.kind === "peer" && command.kind === "defer" && command.priority === "next") {
       return { ...command, origin: "peer" };
     }

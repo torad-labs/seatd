@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { arrayField, isJsonRecord, recordField, stringField } from "../../acp/acp-json.policy.ts";
 import type { JsonRecord } from "../../acp/acp-json.types.ts";
+import { parseInitializeMcpRequest } from "../../acp/acp-mcp.policy.ts";
 import type { Observation } from "../../stream/operation.types.ts";
 import { wireNames } from "../../stream/operation-keys.policy.ts";
 import { required } from "../../stream/operation-value.policy.ts";
@@ -16,10 +17,12 @@ const LAUNCHED = JSON.stringify({
   ),
 });
 
+const PARCELS = parseInitializeMcpRequest({ sdkMcpServers: ["parcels"] });
+
 function withServers(): OwnershipScene {
   const s = scene();
   Object.assign(s.wall.queries, { identity: { conversation: "root", model: undefined } });
-  Object.assign(s.wall.tools, { names: ["parcels"], launch: [LAUNCHED] });
+  Object.assign(s.wall.tools, { asked: PARCELS, launch: [LAUNCHED] });
   return s;
 }
 /** AGY is about to call a tool: what its hook is answered, and what Desktop is told of the call. */
@@ -116,7 +119,7 @@ test("a call of a tool Desktop serves goes to Desktop as it is, and whether to a
   const s = withServers();
   const { requests, observe, settled } = desktopSide(s);
   try {
-    await s.wall.tools.start({ names: ["parcels"], manifests: {} }, observe, [LAUNCHED], {});
+    await s.wall.tools.start(PARCELS, observe, [LAUNCHED], {});
     expect(call(s, "mcp_parcels_find")).toEqual({
       answers: LET_THROUGH,
       cards: [["mcp__parcels__find", {}]],
@@ -124,6 +127,39 @@ test("a call of a tool Desktop serves goes to Desktop as it is, and whether to a
     expect(await relayed(s, "find")).toMatchObject({ result: { text: "Lisbon" } });
     expect(requests).toEqual(["mcp_message"]);
     await settled();
+  } finally {
+    await s.close();
+  }
+});
+
+test("a server turned off is called no more, though AGY still has it, and is called again once it is back on", async () => {
+  const s = withServers();
+  const change = (name: "mcp_toggle" | "mcp_set_servers", payload: JsonRecord): unknown =>
+    s.control({ type: "control_request", id: crypto.randomUUID(), name, payload });
+  const toggle = (isOn: boolean): unknown => change("mcp_toggle", { serverName: "wiki", enabled: isOn });
+  const generic = Object.fromEntries([
+    ["ServerName", "wiki"],
+    ["ToolName", "read_page"],
+    ["Arguments", {}],
+  ]);
+  try {
+    await s.wall.tools.start(PARCELS, () => undefined, [LAUNCHED], {});
+    // AGY starts an answer, and has come for every server.
+    const met = s.wall.tools.met();
+    s.wall.tools.came("parcels");
+    await met;
+    expect(call(s, "call_mcp_tool", generic).answers).toEqual(LET_THROUGH);
+    expect(toggle(false)).toBe("local");
+    expect(call(s, "call_mcp_tool", generic).answers).toMatchObject([{ decision: "deny" }]);
+    expect(call(s, "mcp_wiki_read_page").answers).toMatchObject([{ decision: "deny" }]);
+    expect(call(s, "mcp_notes_find").answers).toEqual(LET_THROUGH);
+    // A list that no longer names Desktop's own server takes it away. The launch's servers stay.
+    expect(change("mcp_set_servers", { servers: {} })).toBe("local");
+    expect(call(s, "mcp_parcels_find").answers).toMatchObject([{ decision: "deny" }]);
+    expect(toggle(true)).toBe("local");
+    expect(call(s, "call_mcp_tool", generic).answers).toEqual(LET_THROUGH);
+    expect(change("mcp_toggle", { serverName: "nobody", enabled: true })).toBe("unavailable");
+    expect(change("mcp_toggle", { serverName: "wiki" })).toBe("invalid");
   } finally {
     await s.close();
   }

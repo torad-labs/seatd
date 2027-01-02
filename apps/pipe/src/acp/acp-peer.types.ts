@@ -9,4 +9,27 @@ interface PeerDelivery {
   drop(detail: string): void;
 }
 
-export type { PeerDelivery };
+interface PeerWireMessage {
+  readonly kind: "message";
+  readonly id?: string | undefined;
+  readonly address?: string | undefined;
+  readonly name?: string | undefined;
+  readonly text: string;
+}
+
+type PeerStatus = "delivered" | "dropped" | "refused" | "denied";
+
+interface PeerOutcome {
+  readonly status: PeerStatus;
+  readonly detail?: string | undefined;
+}
+
+interface PeerInbox {
+  readonly socketPath: string;
+  /** Stops listening and removes the socket and key, then waits for the receipts still being written. */
+  close(): Promise<void>;
+  /** Stops listening and removes the socket and key synchronously, waiting for no receipt, for a forced exit. */
+  closeSync(): void;
+}
+
+export type { PeerDelivery, PeerInbox, PeerOutcome, PeerWireMessage };

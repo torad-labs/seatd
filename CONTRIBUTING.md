@@ -476,10 +476,11 @@ bun test agy-product
 
 It starts the packaged `seatd-pipe` the way Desktop starts a session, and as a program on the managed wire, with a
 stand-in `agy` that draws AGY's screen, takes its keys, runs its hooks and writes its transcript
-(`apps/pipe/src/drivers/agy/_agy-stand-in.adapter.ts`), and no daemon. The five scenarios hold that a chat is
+(`apps/pipe/src/drivers/agy/_agy-stand-in.adapter.ts`), and no daemon. The scenarios hold that a chat is
 answered and Stop gives back what was queued, together; that a message sent before AGY is open waits for it; that the
-model and the effort change with the next answer; that a command runs only once it is allowed; and that a program's
-`agy` is the same terminal. Without `SEATD_PIPE_UNDER_TEST` the file builds the launcher once; set it to the path of a
+model and the effort change with the next answer; that a command runs only once it is allowed; that a program's
+`agy` is the same terminal; that AGY has the servers Desktop gives a chat, and what Desktop says of them, before it
+answers; and that other sessions find the chat, write to it and hear what became of their message. Without `SEATD_PIPE_UNDER_TEST` the file builds the launcher once; set it to the path of a
 built `seatd-pipe` to check that program instead. The stand-in is not `agy` and nothing here starts Desktop, so a pass
 proves neither: `bun run check:agy-use-cases` runs the real `agy`.
 

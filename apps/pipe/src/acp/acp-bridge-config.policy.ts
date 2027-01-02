@@ -2,6 +2,7 @@ import { expandHomePath } from "@seatd/pipe-plan/model-switch";
 import { MODEL_PREFIX } from "./acp-args.policy.ts";
 import { lastNonBlank, STAND_IN_FLAG } from "./acp-claude-flags.policy.ts";
 import { LAUNCHER_FLAGS, type LauncherSaid, launcherSaidOf } from "./acp-launcher-identity.policy.ts";
+import type { PeerSocketMode } from "./acp-peer-record.policy.ts";
 
 /*
  * Declarative bridge flags for `seatd-pipe --agy` and `seatd-pipe --codex`, passed via
@@ -14,6 +15,8 @@ const DEFAULT_CODEX_BINARY = "codex";
 const DEFAULT_CODEX_PREFIX = "claude-oai--";
 /** Where `agy` is, for a launcher that found it itself. */
 const AGY_BIN = "--agy-bin";
+/** Whether the session record names the socket the bridge serves (`acp-peer-record.policy.ts`). */
+const PEER_SOCKET = "--peer-socket";
 /** How the bridge speaks to AGY. There is one way, on AGY's own terminal, which a launcher may still name. */
 const WIRE = "--agy-wire";
 const TERMINAL_WIRE = "interactive";
@@ -21,10 +24,9 @@ const TERMINAL_WIRE = "interactive";
  * Flags whose value is a word: written bare they take none, so the value reader refuses them by name. A launcher's
  * flags are among them: one written bare was still given, and is read as said in no usable way, never as not said.
  */
-const WORD_FLAGS = new Set(["--peer-socket", WIRE, ...LAUNCHER_FLAGS]);
+const WORD_FLAGS = new Set([PEER_SOCKET, WIRE, ...LAUNCHER_FLAGS]);
 /** What a launcher may still say of a session the bridge kept itself. AGY keeps its own, so nothing is done with it. */
 const UNUSED_FLAGS = [
-  "--peer-socket",
   "--agy-mcp-share",
   "--agy-compact-at",
   "--agy-own-mcp-config",
@@ -32,7 +34,7 @@ const UNUSED_FLAGS = [
   "--extra-settings",
 ];
 
-const AGY_FLAGS = new Set([WIRE, AGY_BIN, "--agy-prefix", ...LAUNCHER_FLAGS, ...UNUSED_FLAGS]);
+const AGY_FLAGS = new Set([PEER_SOCKET, WIRE, AGY_BIN, "--agy-prefix", ...LAUNCHER_FLAGS, ...UNUSED_FLAGS]);
 const CODEX_FLAGS = new Set(["--codex-bin", "--codex-prefix"]);
 
 /** What the launcher that started the translator said of itself (`acp-launcher-identity.policy.ts`) is part of it. */
@@ -44,6 +46,8 @@ interface AcpBridgeConfig extends Partial<LauncherSaid> {
    * kills it a few seconds after SIGTERM at a model swap (`pipe-child-stop.service.ts`).
    */
   readonly isLaunched: boolean;
+  /** What a launcher said of the daemon holding this seat, and `undefined` when none said anything. */
+  readonly peerSocket: PeerSocketMode | undefined;
   readonly restArgv: readonly string[];
 }
 
@@ -126,6 +130,17 @@ function checkWire(values: ReadonlyMap<string, readonly string[]>): void {
   }
 }
 
+function peerSocketModeOf(values: ReadonlyMap<string, readonly string[]>): PeerSocketMode | undefined {
+  let mode: PeerSocketMode | undefined;
+  for (const value of values.get(PEER_SOCKET) ?? []) {
+    if (value !== "on" && value !== "off") {
+      throw new Error("--peer-socket must be on or off");
+    }
+    mode = value;
+  }
+  return mode;
+}
+
 function parseAcpBridgeConfig(argv: readonly string[], homeDir?: string | undefined): AcpBridgeConfig {
   const { values, restArgv, boundary } = extractBridgeFlags(argv, AGY_FLAGS);
   checkWire(values);
@@ -134,6 +149,7 @@ function parseAcpBridgeConfig(argv: readonly string[], homeDir?: string | undefi
     binary: pathUnderHome(lastNonBlank(values.get(AGY_BIN)) ?? DEFAULT_AGY_BINARY, homeDir),
     // Only the boundary the translator's own flags end at: past `--`, a `--stands-in-for` is an operand's text.
     isLaunched: isStandInFlag(boundary),
+    peerSocket: peerSocketModeOf(values),
     ...launcherSaidOf(values),
     restArgv,
   };

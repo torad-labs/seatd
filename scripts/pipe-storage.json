@@ -81,9 +81,11 @@
     "calls": "newMap<string,Address>()",
     "bridge": "SdkBridgeHandle|undefined",
     "folder": "AgyRegistration|undefined",
-    "manifests": "ReadonlyMap<string,SdkMcpManifest>|undefined",
-    "names": "readonlystring[]",
-    "launch": "readonlystring[]"
+    "asked": "ParsedMcpServers",
+    "launch": "readonlystring[]",
+    "share": "McpShare",
+    "described": "newMap<string,SdkMcpManifest>()",
+    "awaited": "newMap<string,PromiseWithResolvers<void>>()"
   },
   "HookRoutes": {
     "replies": "Map<string,ReplyAddress>",

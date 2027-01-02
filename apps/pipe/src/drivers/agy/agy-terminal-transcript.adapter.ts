@@ -13,14 +13,27 @@ import {
 import { endLive, streamAnswer } from "./agy-terminal-live.adapter.ts";
 import type { TerminalOwner } from "./agy-terminal-owner.types.ts";
 
+/** Where AGY keeps its record of a chat. */
+function recordPath(connection: TerminalOwner, conversation: string): string {
+  return join(connection.profile, "brain", conversation, ".system_generated/logs/transcript_full.jsonl");
+}
+
+/** AGY's own record of the chat as it is now; none when AGY has not begun one. */
+function chatRows(connection: TerminalOwner): readonly JsonRecord[] {
+  const owner = connection.currentOwner() ?? "";
+  if (owner === "") {
+    return [];
+  }
+  return ownerRows(recordPath(connection, owner)) ?? [];
+}
+
 /** Passes on what is new in AGY's own record of the chat, and the end of an answer when AGY's Stop says it ended. */
 function readTranscript(connection: TerminalOwner, stop?: Termination): readonly JsonRecord[] | undefined {
-  const root = join(connection.profile, "brain");
   const owner = connection.currentOwner();
   if (!(owner !== undefined && owner !== "")) {
     return;
   }
-  const path = join(root, owner, ".system_generated/logs/transcript_full.jsonl");
+  const path = recordPath(connection, owner);
   const rows = ownerRows(path);
   if (!rows) {
     return;
@@ -86,8 +99,7 @@ function disconnectReplies(connection: TerminalOwner): void {
   if (owner === undefined || owner === "") {
     return;
   }
-  const path = join(connection.profile, "brain", owner, ".system_generated/logs/transcript_full.jsonl");
-  for (const row of ownerRows(path) ?? []) {
+  for (const row of ownerRows(recordPath(connection, owner)) ?? []) {
     const step = row.step_index;
     if (opensAnswer(row) && typeof step === "number") {
       const id = connection.outputIds.get(step);
@@ -99,4 +111,4 @@ function disconnectReplies(connection: TerminalOwner): void {
   }
 }
 
-export { disconnectReplies, readTranscript };
+export { chatRows, disconnectReplies, readTranscript };

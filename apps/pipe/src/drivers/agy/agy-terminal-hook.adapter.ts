@@ -1,13 +1,15 @@
+import { sessionBriefOf } from "../../acp/acp-brief.policy.ts";
 import { stringField } from "../../acp/acp-json.policy.ts";
 import type { WaitingHook } from "../../adapters/host-files/agy-hook-socket.adapter.ts";
 import type { AgyHookRun } from "./agy-pipe.types.ts";
+import { contextSteps } from "./agy-pipe-context.policy.ts";
 import { hookRunOf } from "./agy-pipe-lines.policy.ts";
 import { rootCall } from "./agy-terminal-cards.adapter.ts";
-import { terminalHook } from "./agy-terminal-end.policy.ts";
+import { isMidAnswer, terminalHook } from "./agy-terminal-end.policy.ts";
 import type { TerminalOwner } from "./agy-terminal-owner.types.ts";
 import { beginConversation } from "./agy-terminal-ready.adapter.ts";
 import { takeDraft } from "./agy-terminal-stop.adapter.ts";
-import { readTranscript } from "./agy-terminal-transcript.adapter.ts";
+import { chatRows, readTranscript } from "./agy-terminal-transcript.adapter.ts";
 import { desktopCall } from "./agy-tool-names.policy.ts";
 
 const CONVERSATION = /^[a-f0-9-]{36}$/u;
@@ -37,7 +39,11 @@ function receiveHook(connection: TerminalOwner, hook: WaitingHook): void {
     run.answer({});
     return;
   }
-  if (run.root !== run.conversation) {
+  let withheld: string | undefined;
+  if (run.event === "PreToolUse" && told.call) {
+    withheld = connection.tools.withheld(told.call);
+  }
+  if (run.root !== run.conversation && withheld === undefined) {
     childHook(connection, run, owner);
     return;
   }
@@ -45,11 +51,50 @@ function receiveHook(connection: TerminalOwner, hook: WaitingHook): void {
     // What AGY said before this step is in its transcript, and is told before the step.
     connection.reread();
   }
-  rootCall(connection, run);
+  if (run.root === run.conversation) {
+    rootCall(connection, run);
+  }
+  if (withheld !== undefined) {
+    run.answer({
+      decision: "deny",
+      reason: `The MCP server "${withheld}" is turned off in this session, or was taken out of it.`,
+    });
+    return;
+  }
+  if (run.event === "PreInvocation") {
+    beginInvocation(connection, run);
+    return;
+  }
   connection.routes.take(run);
   if (terminalHook(run)) {
     readTranscript(connection, run.termination);
   }
+}
+/**
+ * AGY is about to ask its model. It is told what Desktop tells a model and its chat does not hold: all of it at first
+ * and after a compaction, and what changed otherwise. AGY's own record says what the chat holds, so nothing of it is
+ * kept here. An answer that AGY starts has the tools it is told of first.
+ */
+function beginInvocation(connection: TerminalOwner, run: AgyHookRun): void {
+  const { options, routes, tools } = connection;
+  const tell = (): void => {
+    const brief = sessionBriefOf({
+      desktopPrompt: routes.instructions,
+      servers: tools.known(),
+      offServerNames: tools.off(),
+      models: options.launch.modelIds ?? [],
+    });
+    routes.take(run, contextSteps(brief, chatRows(connection)));
+  };
+  let listing: Promise<void> | undefined;
+  if (!isMidAnswer(chatRows(connection).at(-1))) {
+    listing = tools.met();
+  }
+  if (listing === undefined) {
+    tell();
+    return;
+  }
+  void listing.then(tell, tell);
 }
 /** AGY goes on: with this chat, or with a new one when it was told to clear the old one. */
 function beginStep(connection: TerminalOwner, root: string): void {

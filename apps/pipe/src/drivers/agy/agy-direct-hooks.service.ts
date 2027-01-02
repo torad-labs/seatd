@@ -14,7 +14,6 @@ import type { Answer, ReplyAddress, StopReply } from "./agy-direct-hook.types.ts
 import { answerCards, answerPrompt, answerReview, deliverQuestion } from "./agy-direct-review.service.ts";
 import { DirectTasks } from "./agy-direct-tasks.service.ts";
 import type { AgyHookRun } from "./agy-pipe.types.ts";
-import { systemStepsOf } from "./agy-pipe-context.policy.ts";
 
 /** What Desktop is told of a Stop, by AGY's screen: whether it stopped anything, and the messages it gave back. */
 function stopAnswer(
@@ -38,6 +37,7 @@ class DirectHooks {
   readonly replies = new Map<string, ReplyAddress>();
   checks: RegisteredReview[] = [];
   promptChecks: string[] = [];
+  /** What Desktop tells the model of every chat it opens. */
   instructions = "";
   omitted: string[] | undefined;
   readonly awaiting = new Map<string, (value: PromptReview) => void>();
@@ -104,7 +104,8 @@ class DirectHooks {
     this.tasks = new DirectTasks(observe);
   }
 
-  take(native: AgyHookRun): void {
+  /** `told` is what AGY is given to read before it goes on, at the start of a step. */
+  take(native: AgyHookRun, told: readonly JsonRecord[] = []): void {
     if (this.disconnected) {
       let selectedReply: { decision?: "deny"; reason?: string };
       if (native.event === "PreToolUse") {
@@ -131,18 +132,11 @@ class DirectHooks {
         isIdle: native.isIdle,
       });
       native.answer({ decision: "" });
+    } else if (told.length > 0) {
+      native.answer({ injectSteps: [...told] });
     } else {
-      native.answer(this.invocation(native));
+      native.answer({});
     }
-  }
-  /** AGY begins a step. The chat's first is given what Desktop tells the model, once. */
-  private invocation({ root, conversation }: AgyHookRun): JsonRecord {
-    const { instructions } = this;
-    if (root !== conversation || instructions === "") {
-      return {};
-    }
-    this.instructions = "";
-    return { injectSteps: systemStepsOf("Session instructions from Claude Desktop", instructions) };
   }
   incomplete(id: string, run: AgyHookRun, reason: CallbackIssue, said = failureMessage(reason)): void {
     this.tasks.retireLaunch(run);

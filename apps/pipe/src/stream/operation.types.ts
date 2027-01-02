@@ -1,6 +1,7 @@
+import type { RequestedMcpServers } from "../acp/acp.types.ts";
 import type { JsonRecord } from "../acp/acp-json.types.ts";
 /** The identity is a reply address. It never implies delivery or a turn state. */
-import type { BoundaryCommand, ReturnedMessage } from "./operation-intents.types.ts";
+import type { BoundaryCommand, ReturnedMessage, ServerCommand } from "./operation-intents.types.ts";
 import type { ToolLookup } from "./tool-lookup.types.ts";
 
 type Limitation =
@@ -65,7 +66,7 @@ type Command = { readonly id: string } & (
         prompts: string[];
         omitted: string[];
       };
-      readonly tools?: { readonly names: readonly string[]; readonly manifests: JsonRecord };
+      readonly tools?: RequestedMcpServers;
       readonly folders?: readonly string[];
       readonly model?: string;
       readonly effort?: string;
@@ -75,7 +76,7 @@ type Command = { readonly id: string } & (
   | { readonly kind: "selectMode"; readonly mode: string }
   | { readonly kind: "addFolder"; readonly path: string }
   | { readonly kind: "surface"; readonly act: SurfaceAct; readonly window?: string }
-  | { readonly kind: "replaceTools"; readonly names: readonly string[] }
+  | ServerCommand
   | { readonly kind: "close"; readonly reason: string }
   | BoundaryCommand
   | { readonly kind: "version" | "hooks" }

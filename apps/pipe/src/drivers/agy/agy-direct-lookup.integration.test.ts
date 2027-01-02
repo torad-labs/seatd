@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import type { JsonRecord } from "../../acp/acp-json.types.ts";
+import { parseInitializeMcpRequest } from "../../acp/acp-mcp.policy.ts";
 import { fixture } from "../../adapters/host-files/_native-fixture.ts";
 import type { Command, Observation } from "../../stream/operation.types.ts";
 import { wireNames } from "../../stream/operation-keys.policy.ts";
@@ -99,7 +100,7 @@ test("the launch and SDK variants carry only the lookup decision", () => {
     desktop: { omitted: [`settings.env.${wireNames.nativeOther}`, "managedSettings.permissions"] },
   });
   expect(JSON.stringify(others)).not.toContain("never log this");
-  expect(JSON.stringify(others)).not.toContain("all");
+  expect(JSON.stringify(others)).not.toContain('"all"');
   expect(raw._meta).not.toHaveProperty(native);
 });
 
@@ -135,14 +136,16 @@ function observePages(service: DirectTools, seen: Observation[]): (event: Observ
 }
 test("the bound SDK manifest, cursor and replacement use the same private MCP bridge projection", async () => {
   const command = decode(["--managed-settings", settings("force")]);
-  if (command.kind !== "open" || !command.tools || !command.lookup) {
+  if (command.kind !== "open" || !command.lookup) {
     throw new Error("lookup missing");
   }
+  const sdkMcpServerManifests = { local: { toolsListResult: page } };
+  const asked = parseInitializeMcpRequest({ sdkMcpServers: ["local"], sdkMcpServerManifests });
   const service = new DirectTools();
   const seen: Observation[] = [];
   const observe = observePages(service, seen);
   try {
-    await service.start(command.tools, observe, [], { lookup: command.lookup });
+    await service.start(asked, observe, [], { lookup: command.lookup });
     // Read only the synthetic declaration. Never expose the one-use relay credential.
     const config = (): { local: JsonRecord; replacement: JsonRecord } =>
       JSON.parse(readFileSync(join(required(service.folder).dir, ".agents/mcp_config.json"), "utf8"))
@@ -168,7 +171,8 @@ test("the bound SDK manifest, cursor and replacement use the same private MCP br
       id: 2,
       result: { tools: [selected] },
     });
-    expect(service.replace("change", ["replacement"], observe)).toBe("local");
+    const next = parseInitializeMcpRequest({ sdkMcpServers: ["replacement"] });
+    expect(service.replace("change", next, observe)).toBe("local");
     expect(Object.keys(config())).toEqual(["replacement"]);
     expect(config().replacement.tools).toBeUndefined();
     expect(await listed("replacement", REPLACEMENT_RPC, {})).toEqual({
@@ -194,13 +198,14 @@ test("every server a launch names is registered once, under its own name, in the
   const observed: Observation[] = [];
   const names = ["ccd_session", "Desk", "plain"];
   const quiet = { toolsListResult: { tools: [first] } };
-  const manifests = {
+  const sdkMcpServerManifests = {
     [wireNames.ccdSession]: quiet,
     [wireNames.desk]: { toolsListResult: page },
     plain: quiet,
   };
   try {
-    const dir = await service.start({ names, manifests }, (event) => observed.push(event), [], {
+    const asked = parseInitializeMcpRequest({ sdkMcpServers: names, sdkMcpServerManifests });
+    const dir = await service.start(asked, (event) => observed.push(event), [], {
       lookup: launchLookup([], "force"),
     });
     const registered = (): Record<string, { url: string; tools: unknown }> =>
@@ -220,7 +225,8 @@ test("every server a launch names is registered once, under its own name, in the
       expect(await res.json()).toMatchObject({ id });
     }
     expect(observed.filter((e) => e.kind === "toolsListed").map((e) => e.server)).toEqual(names);
-    expect(service.replace("replace", ["plain", "new"], (event) => observed.push(event))).toBe("local");
+    const next = parseInitializeMcpRequest({ sdkMcpServers: ["plain", "new"] });
+    expect(service.replace("replace", next, (event) => observed.push(event))).toBe("local");
     expect(new Set(Object.keys(registered()))).toEqual(new Set(["new", "plain"]));
   } finally {
     service.close();

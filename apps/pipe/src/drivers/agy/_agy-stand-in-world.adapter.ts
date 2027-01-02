@@ -49,8 +49,13 @@ class Chat {
   readonly reading: Reading = newReading();
   readonly child: Bun.Subprocess<"pipe", "pipe", "pipe">;
 
-  constructor(given: { readonly root: string; readonly argv: readonly string[]; readonly ends: End[] }) {
-    const { root, argv, ends } = given;
+  constructor(given: {
+    readonly root: string;
+    readonly argv: readonly string[];
+    readonly ends: End[];
+    readonly env: Readonly<Record<string, string>>;
+  }) {
+    const { root, argv, ends, env } = given;
     this.root = root;
     this.ends = ends;
     this.child = Bun.spawn({
@@ -65,6 +70,7 @@ class Chat {
           [SEATD_VARIABLE.managedSource.current, "test"],
           [SEATD_VARIABLE.managedAdapter.current, "agy"],
         ]),
+        ...env,
       },
       stdin: "pipe",
       stdout: "pipe",
@@ -190,13 +196,16 @@ class Chat {
   }
 }
 
-/** Starts the built pipe in a home of its own, with the arguments `argvOf` gives for that home. */
-async function openChat(argvOf: (root: string) => readonly string[]): Promise<Chat> {
+/** Starts the built pipe in a home of its own, with the arguments `argvOf` gives for that home, and `env` besides. */
+async function openChat(
+  argvOf: (root: string) => readonly string[],
+  env: Readonly<Record<string, string>> = {},
+): Promise<Chat> {
   const pipe = await packagedPipe();
   const root = parent();
   const ends = [own(() => rmSync(root, { recursive: true, force: true }))];
   layHome(root);
-  return new Chat({ root, argv: [pipe, ...argvOf(root)], ends });
+  return new Chat({ root, argv: [pipe, ...argvOf(root)], ends, env });
 }
 
 /** The arguments of a chat opened by Desktop on one of AGY's models. */

@@ -4,6 +4,7 @@ import {
   parseJsonRecordLine,
   recordField,
   stringField,
+  wireObject,
 } from "../../acp/acp-json.policy.ts";
 import type { JsonRecord } from "../../acp/acp-json.types.ts";
 import { AGY_PROFILE } from "../../adapters/agy-state/agy-paths.policy.ts";
@@ -11,6 +12,7 @@ import { fixture } from "../../adapters/host-files/_native-fixture.ts";
 import { wireNames } from "../../stream/operation-keys.policy.ts";
 import { asksCommand } from "./_agy-question-screens.policy.ts";
 import { isNamed, MODELS, QUEUED, RULES, valuesOf } from "./_agy-stand-in.policy.ts";
+import { hookCommands, runShell, StandInServers } from "./_agy-stand-in-folders.adapter.ts";
 import { defaultTerminal } from "./agy-terminal-profile.policy.ts";
 
 /*
@@ -19,10 +21,13 @@ import { defaultTerminal } from "./agy-terminal-profile.policy.ts";
  * is asked. An answer says which model it is on and what it was sent. Two messages are not answered at once: one that
  * begins with HOLD is being answered until the cancel key, and one that begins with RUN calls a command first. What it
  * holds queued is in the file QUEUED of its home, for a test to see, and the rules it was started with are in RULES.
+ * As it starts to answer it comes for the servers in its folders that it has no connection to, and asks its hooks
+ * meanwhile. An answer to TOOLS says which tools it had listed when the hooks let it go on, and what they told it.
  */
 
 const HOLD = "hold";
 const RUN = "run ";
+const TOOLS = "tools";
 const EFFORTS = ["low", "high"];
 const COLUMNS = 100;
 const PASTE = "\u001b[200~";
@@ -31,31 +36,8 @@ const ESCAPE = "\u001b[";
 const CLEAR_SCREEN = `${ESCAPE}H${ESCAPE}2J`;
 const ANSWERING = "esc to cancel";
 const END_OF_INPUT = "\u0004";
-const { existsSync, join, mkdirSync, readFileSync, writeFileSync }: typeof fixture = fixture;
+const { join, mkdirSync, readFileSync, writeFileSync }: typeof fixture = fixture;
 const { keys, labels, launch }: typeof defaultTerminal = defaultTerminal;
-
-function hookCommands(folder: string, event: string): readonly string[] {
-  const file = join(folder, ".agents/hooks.json");
-  if (!existsSync(file)) {
-    return [];
-  }
-  return Object.values(parseJsonRecordLine(readFileSync(file, "utf8")) ?? {})
-    .filter(isJsonRecord)
-    .flatMap((group) => arrayField(group, event))
-    .filter(isJsonRecord)
-    .flatMap((entry) => [entry, ...arrayField(entry, "hooks").filter(isJsonRecord)])
-    .flatMap((hook) => stringField(hook, "command") ?? []);
-}
-
-async function runShell(command: string, input: string, args: readonly string[] = []): Promise<string> {
-  const child = Bun.spawn(["/bin/sh", "-c", command, "sh", ...args], {
-    stdin: new Blob([input]),
-    stdout: "pipe",
-    stderr: "ignore",
-  });
-  const [said] = await Promise.all([new Response(child.stdout).text(), child.exited]);
-  return said;
-}
 
 /** The key that what was typed begins with. */
 function keyAt(typed: string): string | undefined {
@@ -72,6 +54,7 @@ class StandIn {
   readonly conversation = crypto.randomUUID();
   readonly rows: string[] = [];
   readonly queue: string[] = [];
+  readonly servers = new StandInServers();
   model: string;
   effort: string;
   draft = "";
@@ -121,7 +104,11 @@ class StandIn {
   /** Writes the next row of the transcript, and answers its step. */
   record(fields: JsonRecord): number {
     const step = this.rows.length;
-    this.rows.push(JSON.stringify({ [wireNames.stepIndex]: step, status: "DONE", ...fields }));
+    const own = wireObject([
+      ["step_index", step],
+      ["created_at", new Date().toISOString()],
+    ]);
+    this.rows.push(JSON.stringify({ ...own, status: "DONE", ...fields }));
     mkdirSync(this.logs, { recursive: true });
     writeFileSync(join(this.logs, "transcript_full.jsonl"), `${this.rows.join("\n")}\n`);
     return step;
@@ -142,13 +129,25 @@ class StandIn {
     return said;
   }
 
+  /** What its hooks tell it before it asks its model, which it keeps in its record. */
+  async beginInvocation(): Promise<string[]> {
+    const steps = arrayField(await this.hooks("PreInvocation"), "injectSteps").filter(isJsonRecord);
+    return steps.map((step) => {
+      const content = stringField(recordField(step, "systemMessage"), "systemMessage") ?? "";
+      this.record({ type: "SYSTEM_MESSAGE", source: "SYSTEM", content });
+      return content;
+    });
+  }
+
   async answer(message: string): Promise<void> {
     this.notice = "";
     this.stopped = Promise.withResolvers<void>();
     this.draw();
-    await this.hooks("PreInvocation");
     const content = `<USER_REQUEST>\n${message}\n</USER_REQUEST>`;
     this.record({ type: "USER_INPUT", source: "USER_EXPLICIT", content });
+    this.servers.connect(this.folders).catch(lost);
+    const told = await this.beginInvocation();
+    const tools = Object.fromEntries(this.servers.tools);
     if (message.startsWith(HOLD)) {
       await this.stopped.promise;
       this.cancel();
@@ -157,6 +156,8 @@ class StandIn {
     let said = `${this.label}: ${message}`;
     if (message.startsWith(RUN)) {
       said = await this.call(message.slice(RUN.length));
+    } else if (message.startsWith(TOOLS)) {
+      said = JSON.stringify({ tools, told });
     }
     this.record({ type: "PLANNER_RESPONSE", source: "MODEL", content: said });
     await this.hooks("Stop", { terminationReason: "NO_TOOL_CALL", fullyIdle: true });

@@ -12,6 +12,7 @@ import {
 import { forkedLaunchOf } from "../acp/acp-fork.service.ts";
 import { fetchGatewayModelIds } from "../acp/acp-gateway-models.adapter.ts";
 import { startSdkMcpBridge } from "../acp/acp-mcp-bridge.adapter.ts";
+import { ownedRecord } from "../acp/acp-owned-record.service.ts";
 import { createSessionRecordStore } from "../acp/acp-session-record.adapter.ts";
 import { resolveFallbackClaudeVersion } from "../acp/acp-version.adapter.ts";
 import type { AttachedFile } from "../acp/agy-connection.types.ts";
@@ -27,7 +28,6 @@ import {
   type CodexProcess,
   closeCodexProcess,
   openCodexInput,
-  ownedRecord,
   writeCodexStderr,
 } from "./codex-process-io.adapter.ts";
 import { readCodexRolloutTail } from "./codex-rollout.adapter.ts";

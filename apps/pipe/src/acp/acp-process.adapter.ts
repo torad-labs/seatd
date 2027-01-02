@@ -1,5 +1,6 @@
 import { privateSettings } from "../adapters/host-files/mcp-launch-files.adapter.ts";
 import { desktopOwner } from "../drivers/agy/agy-owner.adapter.ts";
+import { pickerModelsOf } from "../pipe/pipe-start-model.policy.ts";
 import { runDirect } from "../stream/direct-pipe.adapter.ts";
 import { launchLookup } from "../translators/desktop-lookup.policy.ts";
 import { processAgyChildren } from "./acp-agy-children.adapter.ts";
@@ -35,12 +36,16 @@ async function runAcpProcess(
   signals: AcpShutdownSignals,
   launcher: LauncherWatch,
 ): Promise<void> {
-  const launch = parseClaudeArgs(bridge.restArgv, {
-    fallbackVersion: await resolveFallbackClaudeVersion(bridge.restArgv, Bun.env),
-  });
+  const launch = {
+    ...parseClaudeArgs(bridge.restArgv, {
+      fallbackVersion: await resolveFallbackClaudeVersion(bridge.restArgv, Bun.env),
+    }),
+    modelIds: [...new Set(pickerModelsOf(bridge.restArgv))],
+  };
   await runDirect({
     lookup: launchLookup(bridge.restArgv, Bun.env.ENABLE_TOOL_SEARCH, privateSettings),
     isStandIn: bridge.isLaunched,
+    peerSocket: bridge.peerSocket,
     standard: desktopOwner(launch),
     prefix: bridge.prefix,
     binary: bridge.binary,

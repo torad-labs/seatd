@@ -1,3 +1,4 @@
+import type { RequestedMcpServers } from "../acp/acp.types.ts";
 import type { JsonRecord } from "../acp/acp-json.types.ts";
 
 /** Stable operation names. A vocabulary entry alone conveys no backend support. */
@@ -130,6 +131,12 @@ type OperationIntent =
   | "surface.read_selection"
   | "surface.view";
 
+/** Which MCP servers the chat has: all of them anew, one connected again, and one turned on or off. */
+type ServerCommand =
+  | { readonly kind: "replaceTools"; readonly servers: RequestedMcpServers }
+  | { readonly kind: "reconnectTools"; readonly server: string }
+  | { readonly kind: "switchTools"; readonly server: string; readonly isOn: boolean };
+
 type BoundaryCommand =
   | {
       readonly kind: "boundary";
@@ -148,4 +155,4 @@ interface ReturnedMessage {
   readonly text: string;
 }
 
-export type { BoundaryCommand, OperationIntent, ReturnedMessage };
+export type { BoundaryCommand, OperationIntent, ReturnedMessage, ServerCommand };

@@ -14,16 +14,15 @@ import { isJsonRecord, recordField, stringField, wireObject } from "./acp-json.p
  * at all, or the origin kind `human` with `promptSource` `sdk`, which is how Claude Code records a message typed
  * through the SDK: an origin of any other kind, or of no kind, counts as not typed.
  *
- * What seatd notes on the row of a message its inbox delivered (`InboxNote`) is in the row's `origin`, where the
- * daemon reads it (`pipeInbox.records.provisional` matches `origin.inboxIntake`), a daemon older than this launcher
- * included. So that row is written as a typed message that came through the SDK, and Desktop counts it as the
- * person's own (`inboxAuthorOf`). The row's inbox origin is made here and read here (`inboxNoteOf`), nowhere else.
+ * A message seatd's inbox delivered is the person's own, and its row says no more of it: what became of it is in the
+ * history beside the row, as a queue operation (`direct-presence.adapter.ts`). A row written before AGY ran on the
+ * pipe's terminal has a note of it in the row's `origin` (`InboxNote`), which is still read (`inboxNoteOf`).
  *
  * The frame is always the line itself.
  *
  *  author                         the line                         the row
  *  the person, in Desktop         no mark                          no mark
- *  the person, by the seat inbox  seatdInbox                       origin human with the inbox note, promptSource sdk
+ *  the person, by the seat inbox  seatdInbox                       no mark
  *  a program's notice             isSynthetic                      isMeta, origin unclassified
  *  Desktop itself                 isSynthetic and its origin       isMeta, that origin
  *  another session                origin peer, isMeta or not       isMeta, that origin
