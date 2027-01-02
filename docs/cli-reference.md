@@ -2103,7 +2103,7 @@ starts another to draw its windows, as a script does, is shown by that one's.
   turn, with the request's `id` if it had one. `{"type":"done"}` says that macOS or the program took it; what came of it
   is in a later picture or tree. `{"type":"refused","reason":"…"}` says that nothing was done, as while the program
   shows no window. `{"type":"unknown","reason":"…"}` says that the program did not answer within two seconds, as one
-  that opens a question does not: it may have been done, so look before you ask again. Requests go to the program
+  that opens a question does not, or said only that something failed: it may have been done, so look before you ask again. Requests go to the program
   alone: your pointer stays where it is.
 
 | Request | Fields | Does |

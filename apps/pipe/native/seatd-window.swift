@@ -33,6 +33,8 @@ let mostDeep = 200
 let answerWithin: Float = 2
 /// How long a click holds the button, in microseconds, as a quick finger does.
 let holdFor: useconds_t = 25_000
+/// How long the pointer rests where it clicks before it presses, in microseconds.
+let moveFor: useconds_t = 8_000
 /// The system takes this many UTF-16 units of typed text in one event.
 let textPiece = 20
 let pictureQuality = 0.7
@@ -472,8 +474,11 @@ final class Requests {
 
   private func act(on element: AXUIElement, _ action: (AXUIElement) -> AXError) throws {
     let answer = action(element)
-    if answer == .cannotComplete {
-      throw Refusal(reason: "the program has not answered; look at it before asking again", type: "unknown")
+    // A program that did not answer, or that says only that something failed, may have done it all the same.
+    if answer == .cannotComplete || answer == .failure {
+      throw Refusal(
+        reason: "the program did not say it was done (AXError \(answer.rawValue)); look at it before asking again",
+        type: "unknown")
     }
     guard answer == .success else { throw Refusal(reason: "the program did not take it (AXError \(answer.rawValue))") }
   }
@@ -511,22 +516,34 @@ final class Requests {
     let isRight = asked["button"] as? String == "right"
     let down: NSEvent.EventType = isRight ? .rightMouseDown : .leftMouseDown
     let up: NSEvent.EventType = isRight ? .rightMouseUp : .leftMouseUp
-    // Only an event of AppKit's carries the window's number, without which the program gives the click to no window. Its
-    // point is counted from the window's upper left corner, and upwards from the lower edge of the main display.
+    try post(mouse(.mouseMoved, at: at, in: window, number: 0, count: 0))
+    usleep(moveFor)
+    for count in 1...max(1, min(3, asked["count"] as? Int ?? 1)) {
+      // The press and the release of one click share a number, and the next click has another.
+      let number = now() % Int(Int32.max)
+      try post(mouse(down, at: at, in: window, number: number, count: count))
+      usleep(holdFor)
+      // Made after the hold: an event carries the time it was made, and a program may measure the press by it.
+      try post(mouse(up, at: at, in: window, number: number, count: count))
+    }
+  }
+
+  /// A pointer event of AppKit's, which alone carries the window's number: without it the program gives the event to no
+  /// window. Its point is counted from the window's upper left corner, and upwards from the lower edge of the main display.
+  private func mouse(
+    _ kind: NSEvent.EventType, at: CGPoint, in window: (number: Int, frame: CGRect), number: Int, count: Int
+  ) throws -> CGEvent? {
     let inWindow = CGPoint(
       x: at.x - window.frame.minX, y: CGDisplayBounds(CGMainDisplayID()).height - (at.y - window.frame.minY))
-    for count in 1...max(1, min(3, asked["count"] as? Int ?? 1)) {
-      for kind in [down, up] {
-        let event = NSEvent.mouseEvent(
-          with: kind, location: inWindow, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
-          windowNumber: window.number, context: nil, eventNumber: 0, clickCount: count, pressure: kind == down ? 1 : 0
-        )?.cgEvent
-        event?.setIntegerValueField(.mouseEventWindowUnderMousePointer, value: Int64(window.number))
-        event?.setIntegerValueField(.mouseEventWindowUnderMousePointerThatCanHandleThisEvent, value: Int64(window.number))
-        try post(event)
-        usleep(holdFor)
-      }
-    }
+    let isPressed = kind == .leftMouseDown || kind == .rightMouseDown
+    let event = NSEvent.mouseEvent(
+      with: kind, location: inWindow, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+      windowNumber: window.number, context: nil, eventNumber: number, clickCount: count, pressure: isPressed ? 1 : 0
+    )?.cgEvent
+    event?.setIntegerValueField(.eventTargetUnixProcessID, value: Int64(try program()))
+    event?.setIntegerValueField(.mouseEventWindowUnderMousePointer, value: Int64(window.number))
+    event?.setIntegerValueField(.mouseEventWindowUnderMousePointerThatCanHandleThisEvent, value: Int64(window.number))
+    return event
   }
 
   private func scroll(_ asked: [String: Any], in tree: Tree) throws {
