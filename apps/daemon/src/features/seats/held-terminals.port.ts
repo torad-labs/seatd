@@ -1,6 +1,7 @@
 import type { ProcessSignals } from "@seatd/host/process-signals.port";
 import type { Clock } from "#kernel/clock.port.ts";
 import type { Logger } from "#kernel/logger.port.ts";
+import type { SeatExecPipe } from "./seat-exec-pipe.port.ts";
 import type { TerminalHolder } from "./terminal-holder.port.ts";
 
 /*
@@ -25,4 +26,6 @@ export interface HeldTerminalsDeps {
    * once the host says no process has the pid, so every holding must be given it.
    */
   readonly processes: Pick<ProcessSignals, "lifeOf">;
+  /** The pipe each seat's program starts through; without one, each starts by itself. */
+  readonly execPipe?: SeatExecPipe | undefined;
 }

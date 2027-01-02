@@ -66,7 +66,8 @@ flowchart LR
   a read open that prevents this until three copies in a row were quick. While the disk is slow the log
   grows instead. Past 64 MiB, a write of the daemon's copies it after all, as SQLite does by itself.
 - **`seatd-holder`** owns the PTYs and terminal children. It forwards bytes and keeps bounded
-  replay so a new daemon can take over. It does not emulate a terminal or implement client
+  replay so a new daemon can take over. It starts a seat's program through `seatd-pipe --exec`, which becomes the
+  program in the same process, so the holder's child is the program itself. It does not emulate a terminal or implement client
   verbs. Restarting the daemon does not end held terminals; restarting the holder does.
   With `SEATD_TERMINAL_HOLDER=off`, the daemon owns the PTYs and restarting it ends those seats.
 - **`seatd-web`** is a separate gateway. Browsers connect to it over HTTP and WebSocket; it

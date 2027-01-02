@@ -1,12 +1,15 @@
 import type { ContainmentMembership, Membership } from "@seatd/host/containment-membership.port";
+import { darwinExecInPlace } from "@seatd/host/darwin/exec-in-place.adapter";
 import { createFlockPathLease } from "@seatd/host/darwin/flock-path-lease.adapter";
 import { createDarwinHostFacts } from "@seatd/host/darwin/host-facts.adapter";
 import { openDarwinProcessEvents } from "@seatd/host/darwin/process-events.adapter";
 import { createDarwinProcessFacts } from "@seatd/host/darwin/process-facts.adapter";
+import type { ExecInPlace } from "@seatd/host/exec-in-place.port";
 import type { HostFacts } from "@seatd/host/host-facts.port";
 import { type HostPlatform, hostPlatformOf } from "@seatd/host/host-platform";
 import { createAbstractPathLease } from "@seatd/host/linux/abstract-path-lease.adapter";
 import { createCgroupMembership } from "@seatd/host/linux/cgroup-membership.adapter";
+import { linuxExecInPlace } from "@seatd/host/linux/exec-in-place.adapter";
 import { createLinuxHostFacts } from "@seatd/host/linux/host-facts.adapter";
 import { openLinuxProcessEvents } from "@seatd/host/linux/process-events.adapter";
 import { createLinuxProcessFacts } from "@seatd/host/linux/process-facts.adapter";
@@ -22,9 +25,27 @@ import { type ArrivalForm, ownFormOf } from "../acp/acp-launch-identity.policy.t
 import type { LauncherIdentity } from "../acp/acp-launcher-identity.policy.ts";
 import { createPipeEscapeDeps } from "../pipe/pipe-escape.adapter.ts";
 import { createPipeEscape, type PipeEscape } from "../pipe/pipe-escape.service.ts";
+import { type ExecFailureExit, runPipeExec } from "../pipe/pipe-exec.adapter.ts";
 import { ownGroupOf } from "../pipe/pipe-own-group.service.ts";
 import type { OwnGroup, PipeHost } from "../pipe/pipe-run.types.ts";
 import { signalExitOf } from "../pipe/pipe-signals.policy.ts";
+
+/** How this platform replaces a process with another; where seatd does not run, nothing is replaced. */
+function execInPlaceHere(): ExecInPlace {
+  const platform = hostPlatformOf(process.platform);
+  if (platform === "darwin") {
+    return darwinExecInPlace;
+  }
+  if (platform === "linux") {
+    return linuxExecInPlace;
+  }
+  return (): string => "ENOSYS";
+}
+
+/** `seatd-pipe --exec ARGS`: becomes the program, or says why it could not. */
+function runExecCommand(args: readonly string[]): ExecFailureExit {
+  return runPipeExec(args, execInPlaceHere());
+}
 
 /** Who is in a containment on `platform`: the cgroup on Linux, the placement variable and its evidence on macOS. */
 function membershipOn(platform: HostPlatform): ContainmentMembership {
@@ -272,5 +293,6 @@ export {
   pipeEscape,
   pipeHost,
   readProcStart,
+  runExecCommand,
   signalsOver,
 };

@@ -1,6 +1,7 @@
 import { killProcessExactly, processExitOf } from "@seatd/host/exact-stop";
 import { codeOf, hasErrorCode, messageOf } from "@seatd/protocol/thrown-error";
 import type { SeatSignal } from "#features/seats/seat.types.ts";
+import type { SeatExecPipe, TerminalCommand } from "#features/seats/seat-exec-pipe.port.ts";
 import type { WriteOutcome } from "#features/seats/seat-input.types.ts";
 import type {
   ProcessExit,
@@ -13,15 +14,6 @@ import type { Clock } from "#kernel/clock.port.ts";
 import type { GridSize } from "#kernel/grid-size.ts";
 import { err, ok, type Result } from "#kernel/result.ts";
 import { SEAT_TERMINAL_NAME, seatTerminalEnv } from "#kernel/seat-terminal-env.ts";
-
-/**
- * The scope's wrapper, if any, goes before the executable, as Linux's `systemd-run ... -- choom -n 300 --`. What the
- * scope's launch sets in the environment is already in `spec.env`.
- */
-function commandOf(spec: ProcessSpec): string[] {
-  const wrapper = spec.scope?.argvPrefix ?? [];
-  return [...wrapper, spec.executable, ...spec.args];
-}
 
 type ChunkListener = (chunk: Uint8Array) => void;
 
@@ -153,15 +145,19 @@ function createSeatProcess(options: {
   };
 }
 
-/** Starts the process in this turn, so the launcher answers in the same turn it is asked. */
-function spawnNow(spec: ProcessSpec): Result<SeatProcess, ProcessSpawnFailure> {
+/**
+ * Starts `command`, which starts the program of `spec`, in this turn, so the launcher answers in the turn it has the
+ * command. The scope's wrapper, if any, goes before it, as Linux's `systemd-run ... -- choom -n 300 --`. What the
+ * scope's launch sets in the environment is already in `spec.env`.
+ */
+function spawnNow(spec: ProcessSpec, command: TerminalCommand): Result<SeatProcess, ProcessSpawnFailure> {
   const inbox = createInbox();
   let subprocess: Bun.Subprocess;
   try {
     subprocess = Bun.spawn({
-      cmd: commandOf(spec),
+      cmd: [...(spec.scope?.argvPrefix ?? []), ...command.argv],
       cwd: spec.cwd,
-      env: seatTerminalEnv(spec.env),
+      env: { ...command.env },
       terminal: {
         cols: spec.size.cols,
         rows: spec.size.rows,
@@ -185,11 +181,23 @@ function spawnNow(spec: ProcessSpec): Result<SeatProcess, ProcessSpawnFailure> {
  * copied (docs/architecture.md). Bun has no read pause, so none is offered.
  *
  * The process runs with exactly the environment it is given, plus the terminfo defaults above. The
- * seat service disposes the `SeatProcess` once the seat settles, which closes the PTY.
+ * seat service disposes the `SeatProcess` once the seat settles, which closes the PTY. Each seat's program starts
+ * through `execPipe` where there is one, and by itself where there is none.
  */
-export function createBunTerminalAdapter(): SeatLauncher {
+export function createBunTerminalAdapter(
+  options: { readonly execPipe?: SeatExecPipe | undefined } = {},
+): SeatLauncher {
   return {
-    spawn: (spec: ProcessSpec): Promise<Result<SeatProcess, ProcessSpawnFailure>> =>
-      Promise.resolve(spawnNow(spec)),
+    spawn: async (spec: ProcessSpec): Promise<Result<SeatProcess, ProcessSpawnFailure>> => {
+      const program: TerminalCommand = {
+        argv: [spec.executable, ...spec.args],
+        env: seatTerminalEnv(spec.env),
+      };
+      // An isolated workload runs as another identity, which need not reach the owner's pipe: it starts by itself.
+      if (options.execPipe === undefined || spec.owner.isolation !== undefined) {
+        return spawnNow(spec, program);
+      }
+      return spawnNow(spec, await options.execPipe.launch(program));
+    },
   };
 }
