@@ -11,9 +11,9 @@ import type { JsonRecord } from "../../acp/acp-json.types.ts";
  * The program at the hook's path may be replaced by an older one while the session runs, and that one lets every call
  * run without asking anybody. So an answer the session gave is marked, and the shell takes no other.
  *
- * Before seatd's own hooks come the person's Claude Code hooks (`--claude-hook`), one run of the program for each of
- * AGY's hooks. It can refuse a call or add context and never allows one: when it has nothing to say of a call it
- * gives no answer, and AGY passes it over, so the call still goes to seatd's asking.
+ * The person's Claude Code hooks have a group of their own (`--claude-hook`) only for the hooks seatd has none of:
+ * `SessionStart` and `PostToolUse`. For a call and for a model call seatd's own hook runs them before it answers, so
+ * AGY is given one answer for each, whatever it would make of two.
  */
 
 const LONGEST_WAIT_SECONDS = 2_592_000;
@@ -38,8 +38,6 @@ function hooksFileOf(command: string, claude?: string): JsonRecord {
       "claude-settings",
       wireObject([
         ["SessionStart", [own]],
-        ["PreInvocation", [own]],
-        ["PreToolUse", [{ matcher: "*", hooks: [own] }]],
         ["PostToolUse", [{ matcher: "*", hooks: [own] }]],
       ]),
     ]);

@@ -425,13 +425,16 @@ kept nowhere. Before each model call AGY is told their memory files (`CLAUDE.md`
 imports) and an index of their skills that names each `SKILL.md`, each under a heading of its
 own, once while they stay the same. A message that begins with the name of one of their skills
 or commands is sent as that skill's document with its arguments, as Claude Code expands it; a
-project's skill whose file lies outside the project is not sent. Their settings hooks run through
-`seatd-pipe --claude-hook`, a hook group of its own that AGY starts for each of its hooks, with
-Claude Code's payloads, matchers and workspace trust: SessionStart, UserPromptSubmit (the first
-model call of a turn), PreToolUse, PostToolUse and PostToolUseFailure. A hook may refuse a call
-or a prompt and add context. It never allows a call, so the call still goes to Desktop's review.
-Stop and SessionEnd hooks are not run, since AGY's Stop ends the answer Desktop is told of, and
-neither are hooks from Desktop's own `--settings` or from plugins.
+project's skill whose file lies outside the project is not sent, nor hides the person's own
+command of that name. Their settings hooks run with Claude Code's payloads, matchers and workspace
+trust: SessionStart, UserPromptSubmit (the first model call of a turn), PreToolUse, PostToolUse and
+PostToolUseFailure. For a call and for a model call seatd's own hook runs them before it answers,
+so AGY is given one answer and it does not matter how AGY would weigh two; SessionStart and
+PostToolUse run through `seatd-pipe --claude-hook`, a hook group of its own. A hook may refuse a
+call or a prompt, have the person asked about a call (AGY's `force_ask`), and add context. It
+never allows a call, so a call no hook refuses still goes to Desktop's review, and one it
+refuses is never put to Desktop. Stop and SessionEnd hooks are not run, since AGY's Stop ends the
+answer Desktop is told of, and neither are hooks from Desktop's own `--settings` or from plugins.
 
 When AGY asks on its screen, Desktop is asked the same, once, with the call AGY's transcript
 names for it. What Desktop answers is typed as AGY's own keys, if that question is still on the

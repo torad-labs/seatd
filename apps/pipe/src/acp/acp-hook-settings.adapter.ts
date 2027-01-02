@@ -127,26 +127,22 @@ async function readSettingsSources(places: HookSettingsPlaces): Promise<readonly
   const { cwd, configDir, log, resolve } = places;
   const realCwd = (await realPathOf(cwd)) ?? cwd;
   const folders = places.managedFolders ?? MANAGED_SETTINGS_FOLDERS;
-  const [managedPaths, trusted] = await Promise.all([
+  const projectPaths = [`${cwd}/.claude/settings.json`, `${cwd}/.claude/settings.local.json`] as const;
+  const [managedPaths, hasProject] = await Promise.all([
     Promise.all(folders.map((folder) => managedPathsOf(folder, { resolve, log }))).then((groups) =>
       groups.flat(),
     ),
-    isWorkspaceTrusted({
-      realCwd,
-      configDir,
-      homeDir: places.homeDir,
-      resolve,
-    }),
+    hasAnyFile(projectPaths, log),
   ]);
-  const projectPaths = [`${cwd}/.claude/settings.json`, `${cwd}/.claude/settings.local.json`] as const;
   const projectSources: Promise<SettingsSource>[] = [];
-  if (trusted) {
+  // Claude Code's trust store can be large: it is read only for a project that has settings of its own.
+  if (hasProject && (await isWorkspaceTrusted({ realCwd, configDir, homeDir: places.homeDir, resolve }))) {
     projectSources.push(
       fileSource(projectPaths[0], { scope: "project", confinedTo: realCwd, log, resolve }),
       fileSource(projectPaths[1], { scope: "local", confinedTo: realCwd, log, resolve }),
     );
-  } else if (await hasAnyFile(projectPaths, log)) {
-    log(`seatd-pipe: skipped project hooks in untrusted workspace ${cwd}`);
+  } else if (hasProject) {
+    log(`seatd-pipe: skipped project hooks: Claude Code's trust store does not mark ${cwd} trusted`);
   }
   const userSources: Promise<SettingsSource>[] = [];
   if (configDir?.startsWith("/") === true) {

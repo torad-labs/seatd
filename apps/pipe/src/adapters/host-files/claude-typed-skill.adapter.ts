@@ -1,4 +1,4 @@
-import { closeSync, openSync, readSync, realpathSync, statSync } from "node:fs";
+import { closeSync, constants, fstatSync, openSync, readSync, realpathSync, statSync } from "node:fs";
 import { codeOf } from "@seatd/protocol/thrown-error";
 import { logicalPathOf } from "../../acp/acp-memory.policy.ts";
 import { skillPromptOf, typedNameOf } from "../../acp/acp-skill-invocation.policy.ts";
@@ -66,6 +66,7 @@ const COMMAND_SUFFIX = ".md";
 const GIT_MARKER = ".git";
 const MANIFEST_FILE = "manifest.json";
 const NONE: ReadonlySet<string> = new Set();
+const READ_ONLY_NO_FOLLOW: number = constants.O_RDONLY + constants.O_NOFOLLOW + constants.O_NONBLOCK;
 
 /** Where a path leads, links followed, and what is there; nothing when it leads nowhere that may be read. */
 function realOf(
@@ -97,11 +98,17 @@ function namedOf(value: string | undefined): string | undefined {
   return canonicalOf(named);
 }
 
-/** The first `limit` bytes of a file. */
+/**
+ * The first `limit` bytes of a file; none when what is there now is no plain file. It is opened without waiting and
+ * without following a link, so a pipe or a link put in its place since it was looked at is not read.
+ */
 function headOf(file: string, limit: number): Uint8Array {
   const bytes = new Uint8Array(limit);
-  const descriptor = openSync(file, "r");
+  const descriptor = openSync(file, READ_ONLY_NO_FOLLOW);
   try {
+    if (!fstatSync(descriptor).isFile()) {
+      return bytes.subarray(0, 0);
+    }
     let length = 0;
     while (length < limit) {
       const read = readSync(descriptor, bytes, length, limit - length, null);
@@ -178,7 +185,10 @@ function entryOf(found: Found, name: string): AgyCommand | false | undefined {
   return commandOfLocalSkill(skill);
 }
 
-/** The first entry that answers to `name`, skills before commands, each in the catalog's order. */
+/**
+ * The first entry that answers to `name`, skills before commands, each in the catalog's order; one whose document
+ * lies outside the project only when no other answers, as the catalog ranks them.
+ */
 function typedEntryOf(name: string, cwd: string, places: ClaudePlaces): AgyCommand | undefined {
   const configDir = namedOf(places.configDir);
   const homeDir = namedOf(places.homeDir);
@@ -200,17 +210,19 @@ function typedEntryOf(name: string, cwd: string, places: ClaudePlaces): AgyComma
       (root) => (): Found | undefined => commandIn(root, name),
     ),
   ];
+  let outside: AgyCommand | undefined;
   for (const look of looks) {
     const found = look();
     const entry = found && entryOf(found, name);
     if (entry === false) {
-      return undefined;
+      return outside;
     }
-    if (entry !== undefined) {
+    if (entry?.unaccountedFile === undefined && entry !== undefined) {
       return entry;
     }
+    outside ??= entry;
   }
-  return undefined;
+  return outside;
 }
 
 /**

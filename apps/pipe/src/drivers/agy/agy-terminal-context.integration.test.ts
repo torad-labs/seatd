@@ -114,7 +114,7 @@ async function typedInto(lay: (dir: string) => void, text: string): Promise<stri
   }
 }
 
-test("a skill the person types is sent to AGY as its document, and a project's skill that leads outside is not", async () => {
+test("a skill the person types is sent to AGY as its document, and a project's skill that leads outside is not, nor hides theirs", async () => {
   const deploy = (dir: string): void =>
     put(join(placesIn(dir).configDir ?? "", "skills/deploy/SKILL.md"), DEPLOY);
   const sent = await typedInto(deploy, "/deploy production");
@@ -131,12 +131,22 @@ test("a skill the person types is sent to AGY as its document, and a project's s
       join(elsewhere, "secret/SKILL.md"),
       "---\nname: secret\ndescription: Not yours\n---\nThe key is 42.\n",
     );
-    const refused = await typedInto((dir) => {
+    const linked = (dir: string): void => {
       mkdirSync(join(dir, ".claude/skills"), { recursive: true });
       symlinkSync(join(elsewhere, "secret"), join(dir, ".claude/skills/secret"));
-    }, "/secret");
+    };
+    const refused = await typedInto(linked, "/secret");
     expect(refused).toContain("This skill's document lies outside this project, so it was not sent.");
     expect(refused).not.toContain("The key is 42.");
+    // The person's own command of that name is theirs to type: the project's link takes it from them no more than
+    // the skill menu lets it.
+    const own = await typedInto((dir) => {
+      linked(dir);
+      put(join(placesIn(dir).configDir ?? "", "commands/secret.md"), "Your own secret is 7.\n");
+    }, "/secret");
+    expect(own).toContain("Your own secret is 7.");
+    expect(own).not.toContain("The key is 42.");
+    expect(own).not.toContain("so it was not sent");
   } finally {
     rmSync(elsewhere, { recursive: true, force: true });
   }

@@ -6,8 +6,8 @@ import { parseJsonRecordLine, recordField, stringField } from "./acp-json.policy
  * What a Claude Code command hook's ending says, read as Claude Code reads it. Exit 0 with a JSON object on stdout is a
  * decision: `decision: "block"` with a `reason`, `continue: false` with a `stopReason`, or a PreToolUse
  * `hookSpecificOutput.permissionDecision: "deny"` with its `permissionDecisionReason`, blocks; `hookSpecificOutput.
- * additionalContext` adds context. A hook's "allow" or "ask" decides nothing here: whether a call may run stays with
- * AGY's own asking. Exit 0 with plain stdout adds that text as context on UserPromptSubmit and
+ * additionalContext` adds context. A PreToolUse `permissionDecision: "ask"` has the person asked even when their mode
+ * would let the call run. A hook's "allow" decides nothing here: whether a call may run stays with Desktop's review. Exit 0 with plain stdout adds that text as context on UserPromptSubmit and
  * SessionStart only. Exit 2 blocks with stderr as the reason. Any other exit, a timeout or a command that never
  * started is a non-blocking error: the hook is passed over, as Claude Code goes on without it.
  */
@@ -19,6 +19,8 @@ const BLOCKING_EXIT = 2;
 /** What one hook's ending decided. */
 interface HookDecision {
   readonly isBlocking: boolean;
+  /** Whether the hook has the person asked about the call. */
+  readonly isAsking?: boolean;
   readonly reason: string | undefined;
   readonly context: string | undefined;
 }
@@ -38,6 +40,9 @@ function decisionOfJson(output: JsonRecord): HookDecision {
   const context = nonEmpty(stringField(specific, "additionalContext"));
   if (stringField(specific, "permissionDecision") === "deny") {
     return { isBlocking: true, reason: nonEmpty(stringField(specific, "permissionDecisionReason")), context };
+  }
+  if (stringField(specific, "permissionDecision") === "ask") {
+    return { isBlocking: false, isAsking: true, reason: undefined, context };
   }
   if (stringField(output, "decision") === "block") {
     return { isBlocking: true, reason: nonEmpty(stringField(output, "reason")), context };

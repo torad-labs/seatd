@@ -18,7 +18,9 @@ import {
 } from "../pipe/pipe-model-launch.policy.ts";
 import { writeStdoutWithBackpressure } from "../pipe/pipe-output-writer.adapter.ts";
 import type { FolderOrigin } from "./acp-carried-records.policy.ts";
-import { parseJsonRecordLine, recordField, wireObject } from "./acp-json.policy.ts";
+import { claudeAnswerInHookOf } from "./acp-claude-hook.adapter.ts";
+import { invocationAnswerOf, toolAnswerOf } from "./acp-claude-hook.policy.ts";
+import { parseJsonRecordLine, recordField, stringField, wireObject } from "./acp-json.policy.ts";
 import type { JsonRecord } from "./acp-json.types.ts";
 import { type LaunchIdentity, launchIdentityOf } from "./acp-launch-identity.policy.ts";
 import {
@@ -192,38 +194,59 @@ function askOf(dir: string, input: JsonRecord): Promise<JsonRecord> {
   });
 }
 
-/** The answer to a call: the session's, announced when it lets the call run, or a refusal it is not asked about. */
+/**
+ * The answer to a call: the session's, announced when it lets the call run, or a refusal it is not asked about: one
+ * of the launch's own, or of the person's Claude hooks, which are asked first.
+ */
 async function callReplyOf(input: JsonRecord, dir: string): Promise<JsonRecord> {
   const verdict = launchHookVerdictOf(input);
   if (verdict.kind === "allow") {
-    const decided = await askOf(dir, input);
-    // AGY's PreToolUse wire has no answered variant. For ask_question
-    // only, suppress the duplicate native question and return Desktop's answer
-    // in the hook reason. This is distinct from a Desktop permission denial.
-    if (
-      decided.decision === "answer" &&
-      recordField(input, "toolCall")?.name === "ask_question" &&
-      typeof decided.reason === "string"
-    ) {
-      return { decision: "deny", reason: decided.reason };
+    const claude = await claudeAnswerInHookOf(input);
+    if (claude?.decision === "deny") {
+      return claude;
     }
-    if (decided.decision === "deny") {
-      return decided;
-    }
-    if (decided.decision === "auto_approve" || decided.decision === "force_ask") {
-      // Desktop's own check of this call says yes to it, or that the person is to be asked. AGY does either.
-      // Keep command witnessing and all pre-existing launch denials intact.
-      return { ...announcedReplyOf(verdict, dir), decision: decided.decision };
-    }
-    if (decided.decision !== "allow") {
-      throw new Error("the session neither allowed nor denied the call");
-    }
+    return toolAnswerOf(claude, await sessionReplyOf(input, dir, verdict));
+  }
+  return announcedReplyOf(verdict, dir);
+}
+
+/** What the session says of a call the launch lets run. */
+async function sessionReplyOf(
+  input: JsonRecord,
+  dir: string,
+  verdict: LaunchHookVerdict,
+): Promise<JsonRecord> {
+  const decided = await askOf(dir, input);
+  // AGY's PreToolUse wire has no answered variant. For ask_question
+  // only, suppress the duplicate native question and return Desktop's answer
+  // in the hook reason. This is distinct from a Desktop permission denial.
+  if (
+    decided.decision === "answer" &&
+    recordField(input, "toolCall")?.name === "ask_question" &&
+    typeof decided.reason === "string"
+  ) {
+    return { decision: "deny", reason: decided.reason };
+  }
+  if (decided.decision === "deny") {
+    return decided;
+  }
+  if (decided.decision === "auto_approve" || decided.decision === "force_ask") {
+    // Desktop's own check of this call says yes to it, or that the person is to be asked. AGY does either.
+    // Keep command witnessing and all pre-existing launch denials intact.
+    return { ...announcedReplyOf(verdict, dir), decision: decided.decision };
+  }
+  if (decided.decision !== "allow") {
+    throw new Error("the session neither allowed nor denied the call");
   }
   return announcedReplyOf(verdict, dir);
 }
 
 /** What the session answers `agy`'s step, as the hook file's shell takes it (`agy-hooks-file.policy.ts`). */
 async function sessionAnswerOf(input: JsonRecord, dir: string): Promise<string> {
+  if (stringField(input, "hookEventName") === "PreInvocation") {
+    const [session, claude] = await Promise.all([askOf(dir, input), claudeAnswerInHookOf(input)]);
+    return JSON.stringify(invocationAnswerOf(claude, session));
+  }
   if (recordField(input, "toolCall") === undefined) {
     return JSON.stringify(await askOf(dir, input));
   }

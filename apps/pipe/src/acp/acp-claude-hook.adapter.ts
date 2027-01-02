@@ -9,12 +9,14 @@ import { captureOf } from "./acp-hook-capture.adapter.ts";
 import { hookDecisionOf } from "./acp-hook-output.policy.ts";
 import { readHookSettings } from "./acp-hook-settings.adapter.ts";
 import { commandsFor } from "./acp-hook-settings.policy.ts";
-import { parseJsonRecordLine, stringField } from "./acp-json.policy.ts";
+import { parseJsonRecordLine } from "./acp-json.policy.ts";
+import type { JsonRecord } from "./acp-json.types.ts";
 
 /*
- * `seatd-pipe --claude-hook`: AGY runs it for each of its hooks in a Desktop chat, and it runs the person's Claude Code
- * hooks for that one hook, then ends. The settings are read again each time, and nothing is kept from one hook to the
- * next (`acp-claude-hook.policy.ts` says which Claude event each of AGY's hooks is).
+ * The person's Claude Code hooks for one of AGY's hooks in a Desktop chat. seatd's own hook runs them for a call and
+ * for a model call before it answers (`acp-launch-witness.adapter.ts`); `seatd-pipe --claude-hook` runs them for the
+ * hooks seatd has none of, `SessionStart` and `PostToolUse`. The settings are read again each time, and nothing is kept
+ * from one hook to the next (`acp-claude-hook.policy.ts` says which Claude event each of AGY's hooks is).
  *
  * A hook command is shell source from the person's own settings, so it runs through `sh -c` in the chat's folder, as
  * Claude Code runs it, with the event's JSON on stdin and `CLAUDE_PROJECT_DIR` set; its environment is AGY's, less
@@ -26,19 +28,8 @@ import { parseJsonRecordLine, stringField } from "./acp-json.policy.ts";
 const SHELL = "/bin/sh";
 /** Once the hook exited, how long a pipe a child of it still holds may take to hand over what the hook wrote. */
 const EXIT_DRAIN_GRACE_MS = 100;
-/** What this ends with when it has no answer for AGY, which then passes it over. */
-const UNANSWERED = 3;
 /** Where Claude Code tells a hook the project is. */
 const PROJECT_DIR_VARIABLE = "CLAUDE_PROJECT_DIR";
-const NOTHING: string = JSON.stringify({});
-
-/** No answer: for `PreToolUse` none at all, so AGY's own asking stands; for any other hook, an empty one. */
-function unansweredOf(isToolCall: boolean): string | undefined {
-  if (isToolCall) {
-    return undefined;
-  }
-  return NOTHING;
-}
 
 interface ClaudeHookOptions {
   readonly env: Readonly<Record<string, string | undefined>>;
@@ -111,15 +102,16 @@ async function runCommand(
 }
 
 /**
- * What AGY is answered for the hook whose payload is `stdin`: the answer's JSON, or `undefined` when there is none,
- * which for `PreToolUse` leaves the call to AGY's own asking.
+ * What the Claude hooks answer AGY for the hook whose payload is `payload`; `undefined` when they said nothing AGY acts
+ * on, which for a call leaves it to Desktop's review.
  */
-async function answerClaudeHook(stdin: string, options: ClaudeHookOptions): Promise<string | undefined> {
-  const payload = parseJsonRecordLine(stdin);
-  const isToolCall = stringField(payload, "hookEventName") === "PreToolUse";
-  const call = payload && claudeCallOf(payload);
+async function claudeAnswerOf(
+  payload: JsonRecord,
+  options: ClaudeHookOptions,
+): Promise<JsonRecord | undefined> {
+  const call = claudeCallOf(payload);
   if (call === undefined) {
-    return unansweredOf(isToolCall);
+    return undefined;
   }
   const { env } = options;
   const table = await readHookSettings({
@@ -142,30 +134,36 @@ async function answerClaudeHook(stdin: string, options: ClaudeHookOptions): Prom
     hooks.filter((each) => !each.isAsync).map((hook) => runCommand(hook, call, childEnv)),
   );
   const decisions = outcomes.map((outcome) => hookDecisionOf(outcome, takesPlainContext(call.event)));
-  const answer = agyAnswerOf(call.event, decisions);
-  if (answer === undefined) {
-    return unansweredOf(isToolCall);
+  return agyAnswerOf(call.event, decisions);
+}
+
+function logLine(line: string): void {
+  process.stderr.write(`${line}\n`);
+}
+
+/**
+ * The Claude hooks' answer for seatd's own hook, in AGY's environment: `undefined` when they said nothing, or could not
+ * be run, so seatd's answer goes on without them, as Claude Code goes on without a hook that failed.
+ */
+async function claudeAnswerInHookOf(payload: JsonRecord): Promise<JsonRecord | undefined> {
+  try {
+    return await claudeAnswerOf(payload, { env: Bun.env, log: logLine });
+  } catch (error: unknown) {
+    logLine(`seatd-pipe: the Claude hooks could not be run: ${messageOf(error)}`);
+    return undefined;
   }
-  return JSON.stringify(answer);
 }
 
 /** Runs `seatd-pipe --claude-hook` for one of AGY's hooks: its payload on stdin, the answer on stdout. */
-async function runClaudeHook(): Promise<0 | typeof UNANSWERED> {
-  const log = (line: string): void => {
-    process.stderr.write(`${line}\n`);
-  };
-  let answer: string | undefined;
-  try {
-    answer = await answerClaudeHook(await Bun.stdin.text(), { env: Bun.env, log });
-  } catch (error: unknown) {
-    log(`seatd-pipe: the Claude hooks could not be run: ${messageOf(error)}`);
-    return UNANSWERED;
+async function runClaudeHook(): Promise<0 | 1> {
+  const payload = parseJsonRecordLine(await Bun.stdin.text());
+  if (payload === undefined) {
+    logLine("seatd-pipe: the Claude hooks were given no hook to run");
+    return 1;
   }
-  if (answer === undefined) {
-    return UNANSWERED;
-  }
-  await Bun.stdout.write(answer);
+  const answer = await claudeAnswerInHookOf(payload);
+  await Bun.stdout.write(JSON.stringify(answer ?? {}));
   return 0;
 }
 
-export { runClaudeHook };
+export { claudeAnswerInHookOf, runClaudeHook };

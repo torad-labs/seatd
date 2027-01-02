@@ -33,8 +33,8 @@ test("trust is not inherited through either a real non-git subfolder or a symlin
   expect(await readAt(extracted)).toEqual({});
   expect(await readAt(`${trusted}/link`)).toEqual({});
   expect(logged).toEqual([
-    `seatd-pipe: skipped project hooks in untrusted workspace ${extracted}`,
-    `seatd-pipe: skipped project hooks in untrusted workspace ${trusted}/link`,
+    `seatd-pipe: skipped project hooks: Claude Code's trust store does not mark ${extracted} trusted`,
+    `seatd-pipe: skipped project hooks: Claude Code's trust store does not mark ${trusted}/link trusted`,
   ]);
 });
 

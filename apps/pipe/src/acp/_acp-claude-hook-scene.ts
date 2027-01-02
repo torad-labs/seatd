@@ -1,3 +1,4 @@
+import { listenForHooks } from "../adapters/host-files/agy-hook-socket.adapter.ts";
 import { ownChild } from "./_acp-owned-processes.ts";
 import type { JsonRecord } from "./acp.types.ts";
 import {
@@ -10,52 +11,76 @@ import {
 import type { LaunchWitness } from "./acp-launch-witness.adapter.ts";
 
 /*
- * The person's Claude Code hooks as `agy` runs them in a chat (`acp-claude-hook.adapter.integration.test.ts`): the
- * group the chat's hook file names for them, started through a shell with one of `agy`'s hooks on stdin.
+ * One of `agy`'s hooks in a chat, run as `agy` runs it (`acp-claude-hook.adapter.integration.test.ts`): the command the
+ * chat's hook file names for that hook, seatd's own group's if it has one, else the group for the person's Claude Code
+ * hooks, started through a shell with the hook's payload on stdin. A session that answers `reply` stands in for the
+ * chat, and what it was asked is kept.
  */
 
-const CLAUDE_GROUP = "claude-settings";
+const GROUPS = ["seatd-pipe", "claude-settings"];
 
-/** The command line the hook file's group for the person's Claude Code hooks tells `agy` to run. */
-async function claudeHookCommandOf(witness: LaunchWitness): Promise<string> {
+interface HookRun {
+  /** What `agy` is answered; `undefined` when the hook failed, which `agy` passes over. */
+  readonly answer: JsonRecord | undefined;
+  /** What the session was asked, in order. */
+  readonly asked: readonly JsonRecord[];
+}
+
+function commandIn(group: JsonRecord | undefined, event: string): string | undefined {
+  const [entry] = arrayField(group, event).filter(isJsonRecord);
+  const [hook] = arrayField(entry, "hooks").filter(isJsonRecord);
+  return stringField(hook ?? entry, "command");
+}
+
+async function commandFor(witness: LaunchWitness, event: string): Promise<string> {
   const file = parseJsonRecordLine(await Bun.file(`${witness.dir}/.agents/hooks.json`).text());
-  const [hook] = arrayField(recordField(file, CLAUDE_GROUP), "SessionStart").filter(isJsonRecord);
-  const command = stringField(hook, "command");
-  if (command === undefined || command.length === 0) {
-    throw new Error("the hook file names no command for the Claude Code hooks");
+  const command = GROUPS.map((group) => commandIn(recordField(file, group), event)).find(
+    (each) => each !== undefined,
+  );
+  if (command === undefined) {
+    throw new Error(`the hook file names no command for ${event}`);
   }
   return command;
 }
 
-/**
- * What the person's Claude Code hooks answer `agy` for one of its hooks, run as `agy` runs them, in `env`;
- * `undefined` when they give no answer, which `agy` passes over.
- */
-async function claudeHookAnswer(
+/** `agy`'s hook of `payload` run in `env`, in a chat whose session answers `reply`. */
+async function hookRunOf(
   witness: LaunchWitness,
   payload: JsonRecord,
   env: Readonly<Record<string, string | undefined>>,
-): Promise<JsonRecord | undefined> {
-  const hook = Bun.spawn(["sh", "-c", await claudeHookCommandOf(witness)], {
-    stdin: new Blob([JSON.stringify(payload)]),
-    env,
-    stdout: "pipe",
-    stderr: "ignore",
+  reply: JsonRecord,
+): Promise<HookRun> {
+  const asked: JsonRecord[] = [];
+  const session = listenForHooks(witness.dir, (hook) => {
+    asked.push(hook.payload);
+    hook.answer(reply);
   });
-  const endHook = ownChild(hook);
   try {
-    const text = await new Response(hook.stdout).text();
-    if ((await hook.exited) !== 0) {
-      return undefined;
+    const command = await commandFor(witness, stringField(payload, "hookEventName") ?? "");
+    const hook = Bun.spawn(["sh", "-c", command], {
+      stdin: new Blob([JSON.stringify(payload)]),
+      env,
+      stdout: "pipe",
+      stderr: "ignore",
+    });
+    const endHook = ownChild(hook);
+    try {
+      const text = await new Response(hook.stdout).text();
+      if ((await hook.exited) !== 0) {
+        return { answer: undefined, asked };
+      }
+      const answer = parseJsonRecordLine(text);
+      if (answer === undefined) {
+        throw new Error(`agy was answered what it cannot read: ${text}`);
+      }
+      return { answer, asked };
+    } finally {
+      endHook();
     }
-    const answer = parseJsonRecordLine(text);
-    if (answer === undefined) {
-      throw new Error(`the Claude Code hooks answered what agy cannot read: ${text}`);
-    }
-    return answer;
   } finally {
-    endHook();
+    session.close();
   }
 }
 
-export { claudeHookAnswer };
+export type { HookRun };
+export { hookRunOf };
