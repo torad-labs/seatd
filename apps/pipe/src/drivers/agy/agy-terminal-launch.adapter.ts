@@ -23,6 +23,27 @@ import type { TerminalOwner } from "./agy-terminal-owner.types.ts";
 const terminalSize = { cols: 112, rows: 35 };
 type Opening = Extract<Command, { kind: "open" }>;
 type Profile = ReturnType<typeof ownerProfile>;
+function applyStandardFlags(connection: TerminalOwner, profile: string, additions: string[]): void {
+  const { standard, launch } = connection.options;
+  if (standard?.mode !== undefined && standard.mode !== "") {
+    additions.push("--mode", standard.mode);
+  }
+  if (standard?.isBypassPermissions === true) {
+    additions.push("--dangerously-skip-permissions");
+  }
+  if (standard?.trustedWorkspaces !== undefined && standard.trustedWorkspaces.length > 0) {
+    additions.push("--settings", JSON.stringify({ trustedWorkspaces: standard.trustedWorkspaces }));
+  }
+  let resumed = launch.resume;
+  if (standard !== undefined) {
+    resumed = standard.nativeConversation;
+  }
+  if (resumed !== undefined && resumed !== "") {
+    connection.cursor = resumeCursor(profile, resumed);
+    additions.push("--conversation", resumed);
+    connection.queries.identity = { conversation: resumed, model: undefined };
+  }
+}
 function prepare(connection: TerminalOwner, command: Opening, opened: Profile): string[] {
   const { standard, launch } = connection.options;
   const { profile, cwd, settings } = opened;
@@ -30,14 +51,7 @@ function prepare(connection: TerminalOwner, command: Opening, opened: Profile): 
     "--add-dir",
     dir,
   ]);
-  if (standard?.mode !== undefined && standard?.mode !== "") {
-    additions.push("--mode", standard.mode);
-  }
-  if (launch.resume !== undefined && launch.resume !== "") {
-    connection.cursor = resumeCursor(profile, launch.resume);
-    additions.push("--conversation", launch.resume);
-    connection.queries.identity = { conversation: launch.resume, model: undefined };
-  }
+  applyStandardFlags(connection, profile, additions);
   connection.routes.review = command.review;
   const mode = settings?.queuedMessages ?? "queue";
   if (mode === "queue" || mode === "send-immediately") {
@@ -93,7 +107,6 @@ async function openTerminal(connection: TerminalOwner, command: Opening): Promis
       connection.options.witness.dir,
       standard.namespace.length > 0,
     );
-    connection.startupCatalog();
   }
   startTerminal(connection, opened, additions, namespace);
 }
@@ -115,15 +128,16 @@ async function registerTools(
     if (!validTools(tools, configs)) {
       throw new Error("Unmapped launch server");
     }
-    let selectedMount: { home: string; namespace: string[]; listed(): void } | undefined;
+    let selectedMount: { home: string; namespace: string[] } | undefined;
     if (namespace) {
-      selectedMount = { home, namespace, listed: (): void => connection.refreshLists() };
+      selectedMount = { home, namespace };
     } else {
       selectedMount = undefined;
     }
     additions.push(
       "--add-dir",
-      await connection.tools.start(tools, connection.observe, configs, {
+      await connection.tools.start(tools, connection.observe, {
+        launch: configs,
         lookup: command.lookup,
         terminal: selectedMount,
       }),

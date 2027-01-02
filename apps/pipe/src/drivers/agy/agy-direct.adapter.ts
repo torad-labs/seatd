@@ -145,7 +145,11 @@ class DirectAgy extends DirectOutput implements OperationAdapter {
       this.options.capture({ channel: "registration", names: command.names, manifests: {} });
       return "isolated";
     }
-    return this.tools.replace(command.id, command.names, routes.observe);
+    return this.tools.replace(command.id, routes.observe, {
+      names: command.names,
+      external: command.external,
+      errors: command.errors,
+    });
   }
   private static waiting(command: Extract<Command, { kind: "waiting" }>, routes: DirectHooks): "local" {
     // Acknowledge this notice locally. No queue, echo, wakeup or prompt.

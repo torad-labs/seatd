@@ -1,17 +1,23 @@
-import type { AcpMcpServer, SdkMcpManifest } from "../../acp/acp.types.ts";
+import type { AcpMcpServer } from "../../acp/acp.types.ts";
 import { type AgyRegistration, createAgyRegistration } from "../../acp/acp-agy-registration.adapter.ts";
-import { recordField, stringField } from "../../acp/acp-json.policy.ts";
-import type { JsonRecord } from "../../acp/acp-json.types.ts";
 import { agyMcpServersOf } from "../../acp/acp-mcp.policy.ts";
 import { agyCatalogNameOf } from "../../acp/acp-mcp-status.policy.ts";
-import type { CallApproval, SdkBridgeHandle } from "../../acp/acp-sdk-bridge.types.ts";
+import type { SdkBridgeHandle } from "../../acp/acp-sdk-bridge.types.ts";
+import {
+  type RegisteredMcpEntry,
+  type RegisteredMcpSource,
+  readRegisteredServers,
+  reconnectRegisteredServer,
+  toggleRegisteredServer,
+} from "../../adapters/host-files/agy-mcp-config-files.adapter.ts";
 import type { Observe } from "../../stream/operation.types.ts";
-import { failureMessage } from "../../stream/operation-failure.policy.ts";
 import { wireNames } from "../../stream/operation-keys.policy.ts";
-import { required } from "../../stream/operation-value.policy.ts";
 import type { ToolLookup } from "../../stream/tool-lookup.types.ts";
-import { cancelledBy, permissionEdits } from "./agy-direct-approval.policy.ts";
-import { startup, type TerminalRegistration } from "./agy-direct-registration.adapter.ts";
+import {
+  startup,
+  type TerminalRegistration,
+  writeRegisteredServers,
+} from "./agy-direct-registration.adapter.ts";
 import type { Answer, ToolScope } from "./agy-direct-relay.types.ts";
 import { openRelay } from "./agy-direct-rpc.adapter.ts";
 import { registration, validTools } from "./agy-direct-tool-config.policy.ts";
@@ -23,7 +29,19 @@ interface Address {
   withdraw(): void;
 }
 
-/** One registration. Only live RPC reply addresses survive between calls. */
+interface ReplaceToolsOptions {
+  readonly names: readonly string[];
+  readonly external?: readonly AcpMcpServer[] | undefined;
+  readonly errors?: Readonly<Record<string, string>> | undefined;
+}
+
+interface StartToolsOptions {
+  readonly launch?: readonly string[] | undefined;
+  readonly lookup?: ToolLookup | undefined;
+  readonly terminal?: TerminalRegistration | undefined;
+}
+
+/** One registration. Only physical handles and live RPC reply addresses survive between calls. */
 class DirectTools {
   readonly calls = new Map<string, Address>();
   bridge: SdkBridgeHandle | undefined;
@@ -34,30 +52,36 @@ class DirectTools {
     keys: Map<string, string>;
     prefix: string;
   }> = [];
-  // Only outstanding first-page addresses for this opening handshake.
-  readonly opening = new Set<string>();
-  opened: (() => void) | undefined;
-  readonly lazy = new Set<string>();
-  lazyServers(): readonly string[] {
-    return [...this.lazy];
+
+  private sources(): readonly RegisteredMcpSource[] {
+    const listed: RegisteredMcpSource[] = [];
+    for (const bundle of this.bundles) {
+      listed.push({ dir: bundle.source.dir, prefix: bundle.prefix });
+    }
+    if (this.folder !== undefined) {
+      listed.push({ dir: this.folder.dir });
+    }
+    return listed;
   }
-  endRegistration(): void {
-    this.opened = undefined;
-    this.opening.clear();
-    this.lazy.clear();
+
+  entries(): readonly RegisteredMcpEntry[] {
+    return readRegisteredServers(this.sources(), this.bridge?.urlPrefix);
   }
-  awaitingLists(): boolean {
-    return this.opening.size > 0;
+
+  registered(): readonly string[] {
+    return this.entries().map((entry) => entry.name);
   }
+
+  serves(server: string): boolean {
+    return this.entries().some(
+      (entry) => !entry.isDisabled && entry.transport === "sdk" && entry.name === server,
+    );
+  }
+
   get initialServers(): number {
     return this.bundles.reduce((sum, b) => sum + b.keys.size, 0);
   }
-  manifests: ReadonlyMap<string, SdkMcpManifest> | undefined;
-  names: readonly string[] = [];
-  launch: readonly string[] = [];
-  registered(): readonly string[] {
-    return registration({ names: this.names, manifests: {} }, this.launch).allNames;
-  }
+
   catalogName(name: string): string {
     for (const bundle of this.bundles) {
       const key = bundle.keys.get(name);
@@ -67,48 +91,50 @@ class DirectTools {
     }
     return agyCatalogNameOf(name);
   }
+
   install(servers: readonly AcpMcpServer[], upfront?: ReadonlyMap<string, readonly string[]>): void {
-    const mounted = new Set<string>();
-    for (const { source, keys } of this.bundles) {
-      const options = new Map<string, readonly string[]>();
-      const subset = servers.flatMap((server) => {
-        const name = keys.get(server.name);
-        if (!(name !== undefined && name !== "")) {
-          return [];
-        }
-        mounted.add(server.name);
-        const eager = upfront?.get(server.name);
-        if (eager) {
-          options.set(name, eager);
-        }
-        // Keep the original, scoped URL. Only the native config key changes.
-        return [{ ...server, name }];
-      });
-      source.write(subset, options);
+    writeRegisteredServers(this, servers, { upfront });
+  }
+
+  private mutateRegistration(
+    id: string,
+    observe: Observe,
+    apply: () => boolean,
+  ): "local" | "unavailable" | "scope_mismatch" | "io_error" {
+    if (!this.folder) {
+      return "unavailable";
     }
-    required(this.folder).write(
-      servers.filter((server) => !mounted.has(server.name)),
-      upfront,
-    );
+    try {
+      if (!apply()) {
+        return "scope_mismatch";
+      }
+    } catch (error: unknown) {
+      if (!(error instanceof Error)) {
+        throw error;
+      }
+      return "io_error";
+    }
+    observe({ kind: "ack", id, facts: { [wireNames.seatdSource]: "registration" } });
+    return "local";
   }
 
   replace(
     id: string,
-    names: readonly string[],
     observe: Observe,
+    requested: ReplaceToolsOptions,
   ): "local" | "unavailable" | "scope_mismatch" | "io_error" {
     if (!(this.folder && this.bridge)) {
       return "unavailable";
     }
-    const set = { names, manifests: {} };
-    if (!validTools(set, this.launch)) {
-      return "scope_mismatch";
-    }
-    const added = names.filter((name) => !this.names.includes(name));
-    const removed = this.names.filter((name) => !names.includes(name));
-    const parsed = registration(set, this.launch);
+    const set: ToolScope = {
+      names: requested.names,
+      manifests: {},
+      ...(requested.external !== undefined && { external: requested.external }),
+    };
+    const previous = this.registered();
+    const parsed = registration(set, []);
     const routes = parsed.allNames.map((name) => this.catalogName(name));
-    if (new Set(routes).size !== routes.length) {
+    if (!validTools(set, []) || new Set(routes).size !== routes.length) {
       return "scope_mismatch";
     }
     try {
@@ -119,40 +145,52 @@ class DirectTools {
       }
       return "io_error";
     }
-    // A refresh invalidates even a same-name launch snapshot. Subsequent
-    // list requests go to Desktop. Existing RPCs keep their own addresses.
-    this.manifests = undefined;
-    this.names = [...names];
-    for (const name of removed) {
-      this.opening.delete(name);
-      this.lazy.delete(name);
-    }
-    if (this.opening.size === 0 && this.opened) {
-      const listed = this.opened;
-      this.opened = undefined;
-      setImmediate(listed);
-    }
+    const added = parsed.allNames.filter((name) => !previous.includes(name));
+    const removed = previous.filter((name) => !parsed.allNames.includes(name));
     observe({
       kind: "ack",
       id,
-      facts: { added, removed, errors: {}, [wireNames.seatdSource]: "registration" },
+      facts: { added, removed, errors: requested.errors ?? {}, [wireNames.seatdSource]: "registration" },
     });
     return "local";
   }
 
-  async start(
-    tools: ToolScope,
+  toggle(
+    id: string,
     observe: Observe,
-    launch: readonly string[] = [],
-    {
-      lookup,
-      terminal,
-    }: { lookup?: ToolLookup | undefined; terminal?: TerminalRegistration | undefined } = {},
-  ): Promise<string> {
-    this.names = tools.names;
-    this.launch = launch;
+    options: { readonly serverName: string; readonly isEnabled: boolean },
+  ): "local" | "unavailable" | "scope_mismatch" | "io_error" {
+    return this.mutateRegistration(id, observe, () =>
+      toggleRegisteredServer(this.sources(), {
+        bridgeUrlPrefix: this.bridge?.urlPrefix,
+        serverName: options.serverName,
+        isEnabled: options.isEnabled,
+      }),
+    );
+  }
+
+  reconnect(
+    id: string,
+    observe: Observe,
+    options: { readonly serverName: string; readonly clearCatalog?: ((key: string) => void) | undefined },
+  ): "local" | "unavailable" | "scope_mismatch" | "io_error" {
+    return this.mutateRegistration(id, observe, () => {
+      const key = reconnectRegisteredServer(this.sources(), {
+        bridgeUrlPrefix: this.bridge?.urlPrefix,
+        serverName: options.serverName,
+      });
+      if (key === undefined) {
+        return false;
+      }
+      options.clearCatalog?.(key);
+      return true;
+    });
+  }
+
+  async start(tools: ToolScope, observe: Observe, options: StartToolsOptions = {}): Promise<string> {
+    const launch = options.launch ?? [];
+    const { lookup, terminal } = options;
     const parsed = registration(tools, launch);
-    this.manifests = parsed.manifests;
     const folder = createAgyRegistration({
       env: Bun.env,
       shouldPreserveExisting: true,
@@ -160,7 +198,7 @@ class DirectTools {
     });
     this.folder = folder;
 
-    const bridge = await openRelay(this, observe, folder, lookup);
+    const bridge = await openRelay(this, observe, { folder, lookup, manifests: parsed.manifests });
     if (this.folder !== folder) {
       bridge.close();
       throw new Error("Registration closed");
@@ -175,16 +213,16 @@ class DirectTools {
     // Native plugins are discovered at startup. Workspace registrations may
     // first be consulted at turn load. Register each server exactly once.
     if (terminal && upfront && parsed.manifests.size > 0) {
-      startup(this, tools, terminal, { upfront, all: parsed.allNames });
+      startup(this, tools, { terminal, upfront, all: parsed.allNames });
     }
     this.install(agyMcpServersOf(parsed, bridge), upfront);
-    const bundled = this.initialServers > 0;
+    const isBundled = this.initialServers > 0;
     if (lookup && upfront) {
       observe({
         kind: "toolRegistration",
         id: crypto.randomUUID(),
         lookup,
-        isBundled: bundled,
+        isBundled,
         early: this.initialServers,
         servers: parsed.sdkNames.length,
         manifests: parsed.manifests.size,
@@ -192,47 +230,6 @@ class DirectTools {
       });
     }
     return folder.dir;
-  }
-  async approve(
-    server: string,
-    message: JsonRecord,
-    signal: AbortSignal,
-    observe: Observe,
-  ): Promise<CallApproval> {
-    const params = recordField(message, "params");
-    const input = recordField(params, "arguments");
-    const name = stringField(params, "name");
-    if (!(name !== undefined && name !== "" && input && this.names.includes(server))) {
-      return "Unregistered tool or missing arguments";
-    }
-    const id = crypto.randomUUID();
-    const call = crypto.randomUUID();
-
-    const result = await this.request(id, signal, observe, {
-      send: () =>
-        observe({ kind: "ask", id, call, name: `mcp__${agyCatalogNameOf(server)}__${name}`, input }),
-      matches: (value: Answer) =>
-        value.kind === "decision" && (value.call === undefined || value.call === call),
-    });
-    if (!(result !== undefined) || signal.aborted || !this.folder) {
-      return failureMessage("review_disconnected");
-    }
-    if (result.kind === "cancel") {
-      return failureMessage(cancelledBy(result));
-    }
-    if (result.kind !== "decision") {
-      return failureMessage("review_invalid");
-    }
-    permissionEdits(result, observe);
-    if (result.verdict === "deny") {
-      return "Desktop denied this tool call.";
-    }
-    if (result.verdict === "answer" && !result.answer) {
-      return failureMessage("review_invalid");
-    }
-    // Unlike PreToolUse, this bridge can forward the host's replacement
-    // arguments. Only the arguments change, never the addressed server or tool.
-    return { approved: true, toolUseId: call, ...(result.answer && { input: result.answer }) };
   }
   async request(
     id: string,
@@ -277,13 +274,9 @@ class DirectTools {
     for (const address of this.calls.values()) {
       address.withdraw();
     }
-    this.manifests = undefined;
-    this.names = [];
-    this.launch = [];
     this.calls.clear();
     this.bridge?.close();
     this.bridge = undefined;
-    this.endRegistration();
     for (const { source, release } of this.bundles.splice(0)) {
       try {
         release();

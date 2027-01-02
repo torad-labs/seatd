@@ -36,6 +36,7 @@ const wireNames = {
   local: "Local",
   malformedQuestion: "malformed_question",
   mcpResponse: "mcp_response",
+  mcpServersApplied: "mcp_servers_applied",
   messageUuid: "message_uuid",
   missingEvidence: "missing_evidence",
   nativeOther: "OTHER",

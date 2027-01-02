@@ -15,7 +15,7 @@ import { arrayField, isJsonRecord, parseJsonRecordLine } from "../../acp/acp-jso
 
 import type { JsonRecord } from "../../acp/acp-json.types.ts";
 
-import type { DesktopOwner } from "./agy-desktop-owner.adapter.ts";
+import { type DesktopOwner, isWorkspaceTrusted } from "./agy-desktop-owner.adapter.ts";
 
 import { join } from "./agy-folder.policy.ts";
 
@@ -98,7 +98,7 @@ function ownerProfile(
     throw new Error("Profile link");
   }
   const settings = parseJsonRecordLine(readFileSync(path, "utf8"));
-  if (!arrayField(settings, "trustedWorkspaces").includes(cwd)) {
+  if (!isWorkspaceTrusted(arrayField(settings, "trustedWorkspaces"), cwd)) {
     throw new Error("Workspace not trusted by interactive profile");
   }
   return { profile, folder, cwd, home, isMounted, settings };

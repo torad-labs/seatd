@@ -11,18 +11,44 @@ const searchServers = `${searchExemptions}McpServers`;
 const nested = "forwardNestedSubagent";
 const forwardCalls = `${nested}ToolCalls`;
 const postTool = "PostToolUse";
+const autoModePrefix = "askWhenAuto";
+const autoModeCheck = `${autoModePrefix}ModeCannotCheck`;
 const metadata = new Set([
-  "appendSystemPrompt",
-  "systemPromptSnapshot",
-  "toolAliases",
-  "codeRunningMcpTools",
-  searchServers,
-  "supportedDialogKinds",
-  "perTaskStopAffordance",
-  "rapidFollowupPreempt",
-  forwardCalls,
+  "additionalDirectories",
+  "agentProgressSummaries",
   "agentSdkVersion",
+  "agents",
+  "appendSubagentSystemPrompt",
+  "appendSystemPrompt",
+  autoModeCheck,
+  "codeRunningMcpTools",
+  "disallowedTools",
+  "excludeDynamicSections",
+  forwardCalls,
+  "forwardSubagentText",
+  "hooks",
+  "jsonSchema",
+  "keepsBypassHeld",
+  "managedSettings",
+  "mcpServers",
+  "offersBypassSwitchBack",
+  "perTaskStopAffordance",
+  "planModeInstructions",
   "plugins",
+  "promptSuggestions",
+  "rapidFollowupPreempt",
+  sdkConfigs,
+  "sdkMcpServerManifests",
+  "sdkMcpServers",
+  "settings",
+  "skills",
+  "supportedDialogKinds",
+  "systemPrompt",
+  "systemPromptSnapshot",
+  "title",
+  "toolAliases",
+  searchServers,
+  "workspaceTrust",
 ]);
 const supportedHooks = new Set(["PreToolUse", "UserPromptSubmit"]);
 const advisory = new Set([
@@ -40,25 +66,45 @@ interface Registration {
   prompts: string[];
   omitted: string[];
 }
+function isCarriedRootKey(key: string): boolean {
+  return [
+    "subtype",
+    "hooks",
+    "settings",
+    "managedSettings",
+    "additionalDirectories",
+    "mcpServers",
+    "sdkMcpServers",
+    "sdkMcpServerManifests",
+    sdkConfigs,
+    "forwardSubagentText",
+    "agentSdkVersion",
+    "appendSystemPrompt",
+    "systemPrompt",
+    "systemPromptSnapshot",
+  ].includes(key);
+}
+function hasValidMetadataShape(key: string, value: unknown): boolean {
+  if (["toolAliases", "codeRunningMcpTools"].includes(key)) {
+    return isJsonRecord(value);
+  }
+  if ([searchServers, "supportedDialogKinds", "plugins"].includes(key)) {
+    return Array.isArray(value);
+  }
+  if (["perTaskStopAffordance", "rapidFollowupPreempt", forwardCalls, "promptSuggestions"].includes(key)) {
+    return typeof value === "boolean";
+  }
+  return true;
+}
 function optionalFields(request: JsonRecord): string[] | undefined {
   const omitted: string[] = [];
   for (const [key, value] of Object.entries(request)) {
-    if (["toolAliases", "codeRunningMcpTools"].includes(key) && !isJsonRecord(value)) {
+    if (!hasValidMetadataShape(key, value)) {
       return;
     }
-    if ([searchServers, "supportedDialogKinds", "plugins"].includes(key) && !Array.isArray(value)) {
-      return;
-    }
-    if (
-      ["perTaskStopAffordance", "rapidFollowupPreempt", forwardCalls, "promptSuggestions"].includes(key) &&
-      typeof value !== "boolean"
-    ) {
-      return;
-    }
-    if (
-      (metadata.has(key) || key === "promptSuggestions") &&
-      !["agentSdkVersion", "appendSystemPrompt", "systemPromptSnapshot"].includes(key)
-    ) {
+    if (key === "systemPrompt" && isJsonRecord(value)) {
+      omitted.push("systemPrompt");
+    } else if (metadata.has(key) && !isCarriedRootKey(key) && value !== false && value !== null) {
       omitted.push(key);
     }
   }
@@ -135,21 +181,44 @@ function addCallbacks(
 
 /** Additional options observed on the installed Code tab. A requested feature is
  * not negotiated merely by being present. Never execute SDK config as a local server. */
-function isGroup(name: string, group: unknown): group is unknown[] {
-  return Array.isArray(group) && (supportedHooks.has(name) || advisory.has(name));
-}
 function validDesktop(request: JsonRecord): boolean {
   return (
-    request.agentSdkVersion === "0.3.358" &&
+    typeof request.agentSdkVersion === "string" &&
+    request.agentSdkVersion.length > 0 &&
     request.systemPromptSnapshot === true &&
     Array.isArray(request.sdkMcpServers)
   );
 }
-function desktopOptions(request: JsonRecord): Opening["desktop"] | undefined {
+function instructionsOf(request: JsonRecord): string | undefined {
+  if (request.appendSystemPrompt !== undefined && typeof request.appendSystemPrompt !== "string") {
+    return undefined;
+  }
   if (
-    !(validDesktop(request) && isJsonRecord(request.hooks)) ||
-    typeof request.appendSystemPrompt !== "string"
+    request.systemPrompt !== undefined &&
+    typeof request.systemPrompt !== "string" &&
+    !isJsonRecord(request.systemPrompt)
   ) {
+    return undefined;
+  }
+  const parts: string[] = [];
+  if (typeof request.systemPrompt === "string" && request.systemPrompt.length > 0) {
+    parts.push(request.systemPrompt);
+  }
+  if (typeof request.appendSystemPrompt === "string" && request.appendSystemPrompt.length > 0) {
+    parts.push(request.appendSystemPrompt);
+  }
+  if (
+    parts.length === 0 &&
+    typeof request.appendSystemPrompt !== "string" &&
+    request.systemPrompt === undefined
+  ) {
+    return undefined;
+  }
+  return parts.join("\n\n");
+}
+function desktopOptions(request: JsonRecord): Opening["desktop"] | undefined {
+  const instructions = instructionsOf(request);
+  if (!(validDesktop(request) && isJsonRecord(request.hooks)) || instructions === undefined) {
     return;
   }
   const omitted = optionalFields(request);
@@ -158,17 +227,16 @@ function desktopOptions(request: JsonRecord): Opening["desktop"] | undefined {
   }
   const registration: Registration = { reviews: [], prompts: [], omitted };
   for (const [name, group] of Object.entries(request.hooks)) {
-    if (!isGroup(name, group)) {
+    if (!Array.isArray(group)) {
       return;
     }
-    if (advisory.has(name)) {
+    if (advisory.has(name) || !supportedHooks.has(name)) {
       omitted.push(`hooks.${name}`);
-    }
-    if (!group.every((entry) => addEntry(registration, name, entry))) {
+    } else if (!group.every((entry) => addEntry(registration, name, entry))) {
       return;
     }
   }
-  return { instructions: request.appendSystemPrompt, ...registration };
+  return { instructions, ...registration };
 }
 
 export { desktopOptions, metadata, sdkConfigs };

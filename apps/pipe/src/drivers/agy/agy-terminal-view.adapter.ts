@@ -128,9 +128,6 @@ function waiting(connection: TerminalOwner, frame: string): void {
   connection.log(selectedProgress);
 }
 function initialize(connection: TerminalOwner, frame: string, id: string): boolean {
-  if (connection.hasPendingLists && !connection.isClosing) {
-    return false;
-  }
   if (!idle(frame, connection.keyboard.ui)) {
     waiting(connection, frame);
     return false;
@@ -165,16 +162,19 @@ function publishReady(connection: TerminalOwner, id: string, model: string): voi
     selectedValue = "idle";
   }
   connection.log(selectedValue);
+  const registered = connection.tools.registered();
+  const nativeConversation = connection.currentOwner();
   connection.observe({
     kind: "ready",
     id,
     ...(connection.options.standard && {
       models: desktopModelsOf(connection.roster, { prefix: connection.options.prefix }),
       servers: required(connection.catalog)
-        .rows(connection.tools.registered(), (name) => connection.tools.catalogName(name))
+        .rows(registered, (name) => connection.tools.catalogName(name))
         .map((row) => ({ name: required(row.name), status: required(row.status) })),
-      ...(connection.options.launch.resume !== undefined &&
-        connection.options.launch.resume !== "" && { conversation: connection.options.launch.resume }),
+      hasAppliedMcp: registered.length > 0,
+      ...(nativeConversation !== undefined &&
+        nativeConversation !== "" && { conversation: nativeConversation }),
     }),
     model,
     cwd: process.cwd(),

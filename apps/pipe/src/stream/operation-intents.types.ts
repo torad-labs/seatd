@@ -1,3 +1,4 @@
+import type { AcpMcpServer } from "../acp/acp.types.ts";
 import type { JsonRecord } from "../acp/acp-json.types.ts";
 
 /** Stable operation names. A vocabulary entry alone conveys no backend support. */
@@ -130,6 +131,19 @@ type OperationIntent =
   | "surface.read_selection"
   | "surface.view";
 
+interface ToolRegistration {
+  readonly names: readonly string[];
+  readonly manifests: JsonRecord;
+  readonly external?: readonly AcpMcpServer[];
+}
+
+interface ToolReplacement {
+  readonly kind: "replaceTools";
+  readonly names: readonly string[];
+  readonly external?: readonly AcpMcpServer[];
+  readonly errors?: Readonly<Record<string, string>>;
+}
+
 type BoundaryCommand =
   | {
       readonly kind: "boundary";
@@ -143,4 +157,4 @@ type BoundaryCommand =
       readonly fields: JsonRecord;
     };
 
-export type { BoundaryCommand, OperationIntent };
+export type { BoundaryCommand, OperationIntent, ToolRegistration, ToolReplacement };

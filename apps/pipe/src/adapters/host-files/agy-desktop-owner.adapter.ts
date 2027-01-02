@@ -1,21 +1,140 @@
 import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 
 import type { ClaudeLaunchArgs } from "../../acp/acp.types.ts";
-
+import { claudeProjectFolderOf } from "../../acp/acp-args.policy.ts";
 import type { AcpBridgeConfig } from "../../acp/acp-bridge-config.policy.ts";
-
-import { arrayField, parseJsonRecordLine } from "../../acp/acp-json.policy.ts";
-
-import { dirname, join } from "./agy-folder.policy.ts";
+import {
+  claudeConfigDirOf,
+  claudeSessionsDirOf,
+  claudeTranscriptPathOf,
+} from "../../acp/acp-files.adapter.ts";
+import { arrayField, parseJsonRecordLine, stringField } from "../../acp/acp-json.policy.ts";
+import { dirname, FULL_TRANSCRIPT_NAME, join } from "./agy-folder.policy.ts";
 
 const CONVERSATION = /^[a-f0-9-]{36}$/u;
 const OWNER_PERMISSIONS = 0o100;
+const TRAILING_SLASHES = /\/+$/u;
+
+function resolveTrustedWorkspace(raw: unknown): string | undefined {
+  if (typeof raw !== "string" || raw.length === 0) {
+    return undefined;
+  }
+  const trimmed = raw.replace(TRAILING_SLASHES, "");
+  if (trimmed.length === 0) {
+    return "/";
+  }
+  if (!existsSync(trimmed)) {
+    return trimmed;
+  }
+  try {
+    return realpathSync(trimmed);
+  } catch (error: unknown) {
+    if (!(error instanceof Error)) {
+      throw error;
+    }
+    return trimmed;
+  }
+}
+
+function isWorkspaceTrusted(trustedWorkspaces: readonly unknown[], cwd: string): boolean {
+  for (const raw of trustedWorkspaces) {
+    const resolved = resolveTrustedWorkspace(raw);
+    if (resolved !== undefined && (resolved === "/" || resolved === cwd || cwd.startsWith(`${resolved}/`))) {
+      return true;
+    }
+  }
+  return false;
+}
 
 interface DesktopOwner {
   folder: string;
   library: string;
   namespace: string[];
   mode?: string;
+  isBypassPermissions?: boolean;
+  trustedWorkspaces?: readonly string[];
+  nativeConversation?: string;
+}
+
+interface ResolvedResume {
+  readonly isAllowed: boolean;
+  readonly nativeConversation?: string;
+}
+
+function hasAgyConversation(folder: string, id: string): boolean {
+  return (
+    CONVERSATION.test(id) &&
+    existsSync(join(folder, "brain", id, ".system_generated/logs", FULL_TRANSCRIPT_NAME))
+  );
+}
+
+function mappedAgyConversationOf(folder: string, resumeId: string): string | undefined {
+  const sessionsDir = claudeSessionsDirOf(claudeConfigDirOf(Bun.env));
+  if (sessionsDir === undefined) {
+    return undefined;
+  }
+  const mapPath = join(sessionsDir, `acp-map-${resumeId}.json`);
+  if (!existsSync(mapPath) || realpathSync(mapPath) !== mapPath) {
+    return undefined;
+  }
+  const record = parseJsonRecordLine(readFileSync(mapPath, "utf8"));
+  const mapped = stringField(record, "agySessionId");
+  if (mapped !== undefined && hasAgyConversation(folder, mapped)) {
+    return mapped;
+  }
+  return undefined;
+}
+
+function hasClaudeTranscript(cwdPaths: readonly string[], resumeId: string): boolean {
+  const configDir = claudeConfigDirOf(Bun.env);
+  for (const dir of cwdPaths) {
+    const path = claudeTranscriptPathOf(configDir, {
+      projectSlug: claudeProjectFolderOf(dir),
+      sessionId: resumeId,
+    });
+    if (path !== undefined && existsSync(path) && realpathSync(path) === path) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function resolveResume(
+  folder: string,
+  cwdPaths: readonly string[],
+  resume: string | undefined,
+): ResolvedResume {
+  if (resume === undefined || resume === "") {
+    return { isAllowed: true };
+  }
+  if (!CONVERSATION.test(resume)) {
+    return { isAllowed: false };
+  }
+  if (hasAgyConversation(folder, resume)) {
+    return { isAllowed: true, nativeConversation: resume };
+  }
+  const mapped = mappedAgyConversationOf(folder, resume);
+  if (mapped !== undefined) {
+    return { isAllowed: true, nativeConversation: mapped };
+  }
+  if (hasClaudeTranscript(cwdPaths, resume)) {
+    return { isAllowed: true };
+  }
+  return { isAllowed: false };
+}
+
+function verifiedWorkingPaths(cwd: string): readonly string[] {
+  const paths = [cwd];
+  const logical = Bun.env.PWD;
+  if (
+    logical?.startsWith("/") === true &&
+    logical !== cwd &&
+    existsSync(logical) &&
+    realpathSync(logical) === cwd
+  ) {
+    paths.push(logical);
+  }
+  return paths;
 }
 
 // Select exactly once, before reading any Desktop frame or starting AGY. Never
@@ -42,12 +161,18 @@ function resolveDesktopOwner(
     ["acceptEdits", "accept-edits"],
     ["auto", "auto"],
     ["plan", "plan"],
+    ["bypassPermissions", ""],
   ]).get(launch.permissionMode);
   if (mode === undefined) {
     return;
   }
+  const isBypassPermissions = launch.permissionMode === "bypassPermissions";
   try {
-    return desktopFiles(realpathSync(Bun.env.HOME), profileName, { mode, resume: launch.resume });
+    return desktopFiles(realpathSync(Bun.env.HOME), profileName, {
+      mode,
+      isBypassPermissions,
+      resume: launch.resume,
+    });
   } catch (error: unknown) {
     if (!(error instanceof Error)) {
       throw error;
@@ -57,9 +182,9 @@ function resolveDesktopOwner(
 function desktopFiles(
   home: string,
   profileName: string,
-  options: { mode: string; resume: string | undefined },
+  options: { mode: string; isBypassPermissions: boolean; resume: string | undefined },
 ): DesktopOwner | undefined {
-  const { mode } = options;
+  const { mode, isBypassPermissions } = options;
   const folder = join(home, profileName);
   const library = [
     join(dirname(process.execPath), "libseatd_screen.so"),
@@ -75,17 +200,16 @@ function desktopFiles(
   const config = parseJsonRecordLine(readFileSync(settings, "utf8"));
   // A process wrapper cannot answer an AGY project trust question for the user.
   const cwd = realpathSync(process.cwd());
-  if (!arrayField(config, "trustedWorkspaces").includes(cwd)) {
+  const savedWorkspaces = arrayField(config, "trustedWorkspaces").filter(
+    (entry): entry is string => typeof entry === "string" && entry.length > 0,
+  );
+  if (!isWorkspaceTrusted(savedWorkspaces, cwd)) {
     return;
   }
-  if (
-    options.resume !== undefined &&
-    options.resume !== "" &&
-    !(
-      CONVERSATION.test(options.resume) &&
-      existsSync(join(folder, "brain", options.resume, ".system_generated/logs/transcript_full.jsonl"))
-    )
-  ) {
+  const cwdPaths = verifiedWorkingPaths(cwd);
+  const missingExact = cwdPaths.filter((dir) => !savedWorkspaces.includes(dir));
+  const resumed = resolveResume(folder, cwdPaths, options.resume);
+  if (!resumed.isAllowed) {
     return;
   }
 
@@ -93,7 +217,15 @@ function desktopFiles(
   if (!namespace) {
     return;
   }
-  return { folder, library, namespace, ...(mode !== "" && { mode }) };
+  return {
+    folder,
+    library,
+    namespace,
+    ...(mode !== "" && { mode }),
+    ...(isBypassPermissions && { isBypassPermissions: true }),
+    ...(missingExact.length > 0 && { trustedWorkspaces: [...savedWorkspaces, ...missingExact] }),
+    ...(resumed.nativeConversation !== undefined && { nativeConversation: resumed.nativeConversation }),
+  };
 }
 function mount(folder: string): string[] | undefined {
   // A supervisor may already have provided a separate private native home.
@@ -135,4 +267,4 @@ function mount(folder: string): string[] | undefined {
   return namespace;
 }
 
-export { type DesktopOwner, resolveDesktopOwner };
+export { type DesktopOwner, isWorkspaceTrusted, resolveDesktopOwner };

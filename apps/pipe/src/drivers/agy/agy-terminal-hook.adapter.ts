@@ -1,4 +1,6 @@
+import { arrayField, isJsonRecord } from "../../acp/acp-json.policy.ts";
 import type { WaitingHook } from "../../adapters/host-files/agy-hook-socket.adapter.ts";
+import { readCrossProviderHandoff } from "../../adapters/host-files/agy-transcript-handoff.adapter.ts";
 import type { AgyHookRun } from "./agy-pipe.types.ts";
 import { hookRunOf } from "./agy-pipe-lines.policy.ts";
 import { stopEvidence } from "./agy-terminal-end.policy.ts";
@@ -6,6 +8,36 @@ import type { TerminalOwner } from "./agy-terminal-owner.types.ts";
 import { readTranscript } from "./agy-terminal-transcript.adapter.ts";
 
 const CONVERSATION = /^[a-f0-9-]{36}$/u;
+
+function withDesktopHandoff(connection: TerminalOwner, run: AgyHookRun): AgyHookRun {
+  if (!connection.options.standard || run.event !== "PreInvocation" || run.conversation !== run.root) {
+    return run;
+  }
+  const handoffSteps = readCrossProviderHandoff({
+    profile: connection.profile,
+    agyConversationId: run.root,
+    launch: connection.options.launch,
+    cwd: connection.routes.cwd,
+    prefix: connection.options.prefix,
+  });
+  if (handoffSteps.length === 0) {
+    return run;
+  }
+  const original = run;
+  return {
+    ...run,
+    answer: (reply: Parameters<AgyHookRun["answer"]>[0]): void => {
+      if (reply.terminationBehavior !== undefined) {
+        original.answer(reply);
+        return;
+      }
+      const existing = arrayField(reply, "injectSteps").filter(isJsonRecord);
+      const systemPrefix = existing.filter((step) => "systemMessage" in step);
+      const rest = existing.filter((step) => !("systemMessage" in step));
+      original.answer({ ...reply, injectSteps: [...systemPrefix, ...handoffSteps, ...rest] });
+    },
+  };
+}
 function receiveHook(connection: TerminalOwner, hook: WaitingHook): void {
   const { standard } = connection.options;
   const run = hookRunOf(hook);
@@ -42,7 +74,7 @@ function receiveHook(connection: TerminalOwner, hook: WaitingHook): void {
   if (run.event === "PreInvocation") {
     connection.redraw();
   }
-  connection.routes.take(run);
+  connection.routes.take(withDesktopHandoff(connection, run));
   const stop = stopEvidence(run, owner, hook.payload);
   if (stop && connection.screen !== undefined) {
     readTranscript(connection, connection.screen.frame(), stop);
