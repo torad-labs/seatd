@@ -21,7 +21,6 @@ function isMidAnswer(rows: readonly JsonRecord[]): boolean {
   return newest.type !== "PLANNER_RESPONSE" || arrayField(newest, "tool_calls").length > 0;
 }
 
-type Termination = NonNullable<AgyHookRun["termination"]>;
 /** Whether AGY's Stop is the end of what it stops: the chat's own answer, also while work it left running goes on. */
 function terminalHook(run: AgyHookRun): boolean {
   return (
@@ -67,13 +66,4 @@ function plannerEnd(
   return { response, model: last.model, step: last.step_index };
 }
 
-export {
-  explicitInput,
-  isMidAnswer,
-  isShortened,
-  opensAnswer,
-  plannerEnd,
-  type Termination,
-  terminalHook,
-  UNASKED,
-};
+export { explicitInput, isMidAnswer, isShortened, opensAnswer, plannerEnd, terminalHook, UNASKED };
