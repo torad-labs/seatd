@@ -66,4 +66,28 @@ function plannerEnd(
   return { response, model: last.model, step: last.step_index };
 }
 
-export { explicitInput, isMidAnswer, isShortened, opensAnswer, plannerEnd, terminalHook, UNASKED };
+/**
+ * What a hook said when it refused the input at `step` and ended the turn: AGY records the words as an error of its own
+ * hook runner's, which its notes on a failed try of its own are not.
+ */
+function hookRefusal(rows: readonly JsonRecord[], step: number): string | undefined {
+  const refusal = rows.findLast(
+    (row) =>
+      row.type === "ERROR_MESSAGE" &&
+      row.source === "SYSTEM_SDK" &&
+      typeof row.step_index === "number" &&
+      row.step_index > step,
+  );
+  return stringField(refusal, "error");
+}
+
+export {
+  explicitInput,
+  hookRefusal,
+  isMidAnswer,
+  isShortened,
+  opensAnswer,
+  plannerEnd,
+  terminalHook,
+  UNASKED,
+};

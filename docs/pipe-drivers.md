@@ -433,7 +433,8 @@ so AGY is given one answer and it does not matter how AGY would weigh two; Sessi
 PostToolUse run through `seatd-pipe --claude-hook`, a hook group of its own. A hook may refuse a
 call or a prompt, have the person asked about a call (AGY's `force_ask`), and add context. It
 never allows a call, so a call no hook refuses still goes to Desktop's review, and one it
-refuses is never put to Desktop. Stop and SessionEnd hooks are not run, since AGY's Stop ends the
+refuses is never put to Desktop. A refused prompt ends the turn with the hook's words, read from
+AGY's record, where AGY writes them as its hook runner's error. Stop and SessionEnd hooks are not run, since AGY's Stop ends the
 answer Desktop is told of, and neither are hooks from Desktop's own `--settings` or from plugins.
 
 When AGY asks on its screen, Desktop is asked the same, once, with the call AGY's transcript

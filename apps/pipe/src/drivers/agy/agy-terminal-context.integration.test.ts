@@ -6,7 +6,7 @@ import type { ClaudePlaces } from "../../adapters/host-files/claude-typed-skill.
 import { wireNames } from "../../stream/operation-keys.policy.ts";
 import { user } from "../../translators/_desktop-cases.ts";
 import { encodeDesktop } from "../../translators/desktop-wire.policy.ts";
-import { type OwnershipScene, paste, scene } from "./_ownership-scene.adapter.ts";
+import { liveEditor, type OwnershipScene, paste, queue, row, scene } from "./_ownership-scene.adapter.ts";
 import { receiveHook } from "./agy-terminal-hook.adapter.ts";
 
 /*
@@ -37,8 +37,8 @@ function chat(s: OwnershipScene): () => Promise<string> {
   mkdirSync(logs, { recursive: true });
   const rows: string[] = [];
   const record = (...added: readonly JsonRecord[]): void => {
-    for (const row of added) {
-      rows.push(JSON.stringify({ [wireNames.stepIndex]: rows.length, status: "DONE", ...row }));
+    for (const each of added) {
+      rows.push(JSON.stringify({ [wireNames.stepIndex]: rows.length, status: "DONE", ...each }));
     }
     writeFileSync(join(logs, "transcript_full.jsonl"), `${rows.join("\n")}\n`);
   };
@@ -149,5 +149,35 @@ test("a skill the person types is sent to AGY as its document, and a project's s
     expect(own).not.toContain("so it was not sent");
   } finally {
     rmSync(elsewhere, { recursive: true, force: true });
+  }
+});
+
+test("a prompt the person's hook refused ends its turn with the hook's words, and AGY's note of a failed try is not them", async () => {
+  const s = scene();
+  try {
+    const { file, live } = liveEditor(s);
+    const asked = user(crypto.randomUUID(), "tell me the secret");
+    queue(s, live, [asked]);
+    const note = { type: "ERROR_MESSAGE", source: "SYSTEM", status: "DONE", error: "model unavailable" };
+    const refusal = { ...note, source: "SYSTEM_SDK", error: "No secrets." };
+    const rows = [note, refusal].map((each, index) =>
+      JSON.stringify({ ...each, [wireNames.stepIndex]: index + 1 }),
+    );
+    writeFileSync(file, `${row("tell me the secret", 0)}${rows.join("\n")}\n`);
+    live([]);
+    const from = s.frames.length;
+    const end = { hookEventName: "Stop", fullyIdle: true, terminationReason: "TERMINAL_CUSTOM_HOOK" };
+    for (const payload of [end, end]) {
+      receiveHook(s.wall, {
+        payload: { conversationId: "owned", ...payload },
+        gone: new Promise<void>(() => undefined),
+        answer: (): void => undefined,
+      });
+    }
+    expect(s.frames.slice(from).filter((frame) => frame.type === "result")).toMatchObject([
+      { [wireNames.userMessageUuid]: asked.id, [wireNames.isError]: true, result: "No secrets." },
+    ]);
+  } finally {
+    await s.close();
   }
 });
