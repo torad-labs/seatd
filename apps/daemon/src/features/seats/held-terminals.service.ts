@@ -7,6 +7,7 @@ import type { HeldTerminalsDeps, HoldingLimits } from "./held-terminals.port.ts"
 import { bind, openLink } from "./holder-link.service.ts";
 import { holderProcessOf } from "./holder-presence.service.ts";
 import type { HolderProcess } from "./holder-process.types.ts";
+import type { TerminalCommand } from "./seat-exec-pipe.port.ts";
 import type { HoldingListener, SeatHolding, TakenTerminal } from "./seat-holding.port.ts";
 import type { ProcessSpawnFailure, ProcessSpec, SeatLauncher, SeatProcess } from "./seat-launcher.port.ts";
 import type { ScreenDrawing } from "./seat-screens.port.ts";
@@ -24,11 +25,12 @@ import type { TerminalWaitObservation } from "./terminal-wait.port.ts";
 const UNREACHABLE = "the terminal holder is unreachable";
 const HANDED_OVER = "this daemon has handed its seats to the terminal holder for the next one";
 
-function terminalSpawnOf(spec: ProcessSpec): TerminalSpawn {
+/** The terminal's command for `spec`: the scope's wrapper, then `command`, which starts the program. */
+function terminalSpawnOf(spec: ProcessSpec, command: TerminalCommand): TerminalSpawn {
   return {
-    argv: [...(spec.scope?.argvPrefix ?? []), spec.executable, ...spec.args],
+    argv: [...(spec.scope?.argvPrefix ?? []), ...command.argv],
     cwd: spec.cwd,
-    env: seatTerminalEnv(spec.env),
+    env: command.env,
     size: spec.size,
     terminalName: SEAT_TERMINAL_NAME,
     tag: writeSeatTag({
@@ -77,6 +79,13 @@ async function takeOver(
 }
 
 async function spawn(holding: Holding, spec: ProcessSpec): Promise<Result<SeatProcess, ProcessSpawnFailure>> {
+  let command: TerminalCommand = { argv: [spec.executable, ...spec.args], env: seatTerminalEnv(spec.env) };
+  const { execPipe } = holding.deps;
+  // An isolated workload runs as another identity, which need not reach the owner's pipe: it starts by itself.
+  if (execPipe !== undefined && spec.owner.isolation === undefined) {
+    // Asked first: the holder's state is read after it, as the spawn finds it.
+    command = await execPipe.launch(command);
+  }
   const { connection, isDetached } = holding.state;
   if (isDetached) {
     return err({ kind: "launchFailed", reason: HANDED_OVER });
@@ -93,7 +102,7 @@ async function spawn(holding: Holding, spec: ProcessSpec): Promise<Result<SeatPr
   }
   const { state } = holding;
   state.pendingSpawns += 1;
-  const started = await connection.spawn(terminalSpawnOf(spec));
+  const started = await connection.spawn(terminalSpawnOf(spec, command));
   state.pendingSpawns -= 1;
   if (!started.ok) {
     dropUnclaimed(holding);

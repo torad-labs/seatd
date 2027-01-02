@@ -19,7 +19,16 @@ function launcherCommand(execPath: string, env: Environment): readonly string[] 
     return [named];
   }
   if (!import.meta.path.startsWith(COMPILED_MODULE_ROOT)) {
-    return [execPath, "--no-install", `${import.meta.dir}/../../../apps/pipe/src/main.ts`];
+    // A launcher starts in other people's folders, whose .env and bunfig.toml are theirs, as a compiled one never reads
+    // either: this tree's own config is the one it reads.
+    const tree = `${import.meta.dir}/../../..`;
+    return [
+      execPath,
+      `--config=${tree}/bunfig.toml`,
+      "--no-install",
+      "--no-env-file",
+      `${tree}/apps/pipe/src/main.ts`,
+    ];
   }
   if (isMulticallBinary()) {
     return [execPath, "pipe"];

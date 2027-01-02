@@ -10,6 +10,7 @@ import type { ProcessFacts } from "@seatd/host/process-facts.port";
 import type { LeaseRefused, SocketLease } from "@seatd/host/socket-lease.port";
 import { createSystemClock } from "@seatd/host/system-clock.adapter";
 import { createBunTerminalAdapter } from "#adapters/bun-terminal/seat-launcher.adapter.ts";
+import { createSeatExecPipe } from "#adapters/host-files/seat-exec-pipe.adapter.ts";
 import { createRioScreenEngineFactory } from "#adapters/rio-screen/rio-screen.adapter.ts";
 import { createDatabaseCheckpoints } from "#adapters/sqlite/database-checkpoints.adapter.ts";
 import { createTerminalHolderAdapter } from "#adapters/terminal-holder/terminal-holder.adapter.ts";
@@ -26,6 +27,7 @@ import {
   DEFAULT_HOLDING_LIMITS,
   type HeldTerminals,
 } from "#features/seats/held-terminals.service.ts";
+import type { SeatExecPipe } from "#features/seats/seat-exec-pipe.port.ts";
 import type { SeatLauncher } from "#features/seats/seat-launcher.port.ts";
 import type { TerminalHolder } from "#features/seats/terminal-holder.port.ts";
 import type { Clock } from "#kernel/clock.port.ts";
@@ -90,9 +92,14 @@ function seatTerminalsOf(
   if (edges.launcher !== undefined) {
     return { launcher: edges.launcher(), holding: undefined };
   }
+  // A test's own holder starts nothing, so only the holder beside `holder.sock` starts seats through this build's pipe.
+  let execPipe: SeatExecPipe | undefined = edges.execPipe;
+  if (edges.holder === undefined) {
+    execPipe ??= createSeatExecPipe({ execPath: process.execPath, env: Bun.env, logger: parts.logger });
+  }
   const holder = holderOf(config, edges, parts);
   if (holder === undefined) {
-    return { launcher: createBunTerminalAdapter(), holding: undefined };
+    return { launcher: createBunTerminalAdapter({ execPipe }), holding: undefined };
   }
   const holding = createHeldTerminals({
     holder,
@@ -101,6 +108,7 @@ function seatTerminalsOf(
     limits: DEFAULT_HOLDING_LIMITS,
     // The holder is a real process whatever a test scripts of the seats', so the host's own facts name it.
     processes: createProcessSignals({ facts: edges.host.facts }),
+    execPipe,
   });
   return { launcher: holding.launcher, holding };
 }
@@ -177,6 +185,8 @@ export interface BaseEdges {
   readonly launcher?: LauncherFactory | undefined;
   /** The terminal holder to reach in place of the one beside `holder.sock`, as a test's memory holder. */
   readonly holder?: HolderFactory | undefined;
+  /** The pipe seats' programs start through in place of this build's own. With a test's holder, none unless given. */
+  readonly execPipe?: SeatExecPipe | undefined;
   /** Where log lines go in place of standard error, as a test's memory logger. */
   readonly logger?: Logger | undefined;
 }

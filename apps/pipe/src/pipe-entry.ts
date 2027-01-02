@@ -1,11 +1,12 @@
 import { sayOnStderr } from "@seatd/host/stderr/say-on-stderr";
 import { ownBuildIdentity } from "@seatd/protocol/build-identity";
+import { PIPE_EXEC_FLAG } from "@seatd/protocol/pipe-exec";
 import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
 import { buildAdapterCommand } from "./adapters/host-files/adapter-build.adapter.ts";
 import { runPipeStatus } from "./adapters/host-files/pipe-builds.adapter.ts";
 import { findSource, listSources } from "./adapters/host-files/pipe-sources.adapter.ts";
 import { pipeBindings } from "./composition/pipe-bindings.ts";
-import { pipeEscape, pipeHost } from "./composition/platform.ts";
+import { pipeEscape, pipeHost, runExecCommand } from "./composition/platform.ts";
 import { runStdio, runStdioOwner } from "./drivers/program-stdio.adapter.ts";
 import {
   ACP_LAUNCH_HOOK_FLAG,
@@ -156,6 +157,10 @@ async function runPipeCommand(args: readonly string[]): Promise<number> {
 }
 
 async function runPipeEntry(args: readonly string[]): Promise<never> {
+  if (args[0] === PIPE_EXEC_FLAG) {
+    // A seat's program, which the pipe becomes: nothing of the pipe's own is said on the seat's terminal.
+    process.exit(runExecCommand(args.slice(1)));
+  }
   process.exit(await runPipeCommand(args));
 }
 

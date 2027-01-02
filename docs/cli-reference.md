@@ -1974,6 +1974,7 @@ Exit 0 on success or help, 1 on any error (including bad usage). No JSON output.
 ```
 seatd-pipe [--name NAME] [--program WORD] [--group GROUP] [--kind interactive|worker] [--ephemeral] [--tag KEY=VALUE]... [--root PATH] [--tty [--tty-size COLSxROWS] | --window [--accessibility] [--fps N]] [--events NEW_DIR | --stream-v2 NEW_DIR] [--adapter NAME | --pipe-profile FILE] [--translator NAME] [--] PROGRAM [ARGS...]
 seatd-pipe --no-seat [--journals DIR] [--cwd DIR] [--journal-bytes N] [--no-input] [--channel] [--end-with PID | --group-stops] [--tty [--tty-size COLSxROWS] | --window [--accessibility] [--fps N]] [--] PROGRAM [ARGS...]
+seatd-pipe --exec [--set NAME=VALUE]... -- PROGRAM [ARGS...]
 seatd-pipe --subscribe DIR
 seatd-pipe --sources-v2
 seatd-pipe --read-v2 (DIR | --source UUID) [--after SEQ | --range FROM:TO | --snapshot [SEQ]] [--translator NAME]
@@ -2154,6 +2155,26 @@ seated launch.
 
 The program gets the launcher's environment. A starter that wants the program to have another one, and nothing of the
 launcher's, puts it in `SEATD_PIPE_PROGRAM_ENV` as one JSON object of strings.
+
+### A terminal seat's program: seatd-pipe --exec
+
+The daemon starts each terminal seat's program through the pipe. The holder starts `seatd-pipe --exec -- PROGRAM ARGS`
+on the seat's terminal, and the pipe replaces itself with the program, which is found as in every other launch: an
+application's folder is the program inside it, a name is looked up on the program's `PATH`, and a file with no `#!`
+line is run by `/bin/sh`. The program keeps the pid, the terminal and the session the seat was given, starts with every
+signal at its default and none blocked, and has only descriptors 0, 1 and 2 open. The pipe keeps nothing of it.
+
+The program's environment is the pipe's. `--set NAME=VALUE` gives back what Bun reads as it starts, which would
+change the pipe itself: `BUN_BE_BUN`, `BUN_OPTIONS` and `BUN_INSPECT`. The daemon moves those out of a seat's
+environment into `--set`; nothing else can be set that way. When the program cannot start, the pipe says why on
+standard error and exits 127 if there is no such program, 126 if it cannot run, and 2 for a request it cannot read. So
+a program that is there but cannot run (a file the system will not execute, or one for another processor) starts its
+seat, which ends at once with that exit and the reason on its screen.
+
+A `seatd-pipe` installed apart from the daemon is asked once, and again when its file changes, whether it takes
+`--exec`. Where one does not, or none is there, each seat's program starts by itself, as before, and the daemon's log
+says why once. A `SEATD_MANAGED_LAUNCHER` that is a script run by `env` or Bun is not used either: it would start with
+each seat's `PATH` and folder, not the daemon's. An isolated seat's program always starts by itself: it runs as another identity.
 
 A leading `--agy` or `--codex` selects a Desktop bridge mode instead; a leading `--sync-agy [--watch]` mirrors
 transcripts without launching a pipe seat. See the [Desktop Pipe Seats](https://github.com/torad-labs/seatd/wiki/Desktop-Pipe-Seats) wiki page.
