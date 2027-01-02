@@ -15,9 +15,12 @@ function tool(file: string): JsonRecord {
   return { name: listed.name, description: stringField(listed, "description") ?? "" };
 }
 /** What AGY's own catalog, in its profile, lists for each server right now. Read each time, and never written. */
-function catalogRows(profile: string, names: readonly string[]): JsonRecord[] {
+function catalogRows(profile: string, names: readonly string[], off: readonly string[] = []): JsonRecord[] {
   const catalog = join(profile, "mcp");
   return names.map((name) => {
+    if (off.includes(name)) {
+      return { name, status: "disabled" };
+    }
     const path = join(catalog, agyCatalogNameOf(name));
     const tools: JsonRecord[] = [];
     try {

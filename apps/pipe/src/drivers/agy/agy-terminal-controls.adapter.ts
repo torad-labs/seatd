@@ -34,16 +34,25 @@ function inspectTerminal(connection: TerminalOwner, command: Command, frame: str
   ) {
     return connection.queries.inspect(command, connection.routes);
   }
-  if (command.kind === "replaceTools") {
-    return connection.tools.replace(id, command.names, connection.observe);
-  }
   if (command.kind === "boundary" && command.intent === "mcp.status" && connection.profile !== "") {
-    connection.observe({
-      kind: "ack",
-      id,
-      facts: { mcpServers: catalogRows(connection.profile, connection.tools.registered()) },
-    });
+    const { profile, tools } = connection;
+    const mcpServers = catalogRows(profile, tools.registered(), tools.off());
+    connection.observe({ kind: "ack", id, facts: { mcpServers } });
     return "local";
+  }
+  return changeTools(connection, command);
+}
+function changeTools({ observe, tools }: TerminalOwner, command: Command): Dispatch | undefined {
+  const { id } = command;
+  switch (command.kind) {
+    case "replaceTools":
+      return tools.replace(id, command.servers, observe);
+    case "reconnectTools":
+      return tools.reconnect(id, command.server, observe);
+    case "switchTools":
+      return tools.switch(id, command.server, command.isOn, observe);
+    default:
+      return undefined;
   }
 }
 function version(connection: TerminalOwner, id: string): "requested" {

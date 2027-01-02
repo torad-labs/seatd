@@ -13,10 +13,12 @@ function sessionFacts(connection: TerminalOwner, model: string | undefined): Ses
   const { roster } = connection;
   return {
     models: desktopModelsOf(roster && pickerRosterOf(roster), { prefix: connection.options.prefix }),
-    servers: catalogRows(connection.profile, connection.tools.registered()).map((row) => ({
-      name: required(row.name),
-      status: required(row.status),
-    })),
+    servers: catalogRows(connection.profile, connection.tools.registered(), connection.tools.off()).map(
+      (row) => ({
+        name: required(row.name),
+        status: required(row.status),
+      }),
+    ),
     model,
     cwd: process.cwd(),
     ...(connection.routes.omitted && { omitted: connection.routes.omitted }),

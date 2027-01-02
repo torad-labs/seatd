@@ -3,6 +3,8 @@
  * agent's in a box over the free editor, and the page it opens for that agent.
  */
 
+const ESCAPE = "\u001b[";
+const CLEAR_SCREEN = `${ESCAPE}H${ESCAPE}2J`;
 const COLUMNS = 80;
 /** What the edge of an agent's box takes of a row. */
 const EDGE = 3;
@@ -31,6 +33,28 @@ function asksCommand(command: string): string {
     `esc to cancel     ${FOOTER} · ⚑ 1 needs you · alt+[ agents`,
   ].join("\n");
 }
+/** AGY's editor with what is typed in it, under its notice and over its footer. */
+function editorScreen(typed: string, notice: string, footer: string): string {
+  return [`  ${notice}`, border, typed.split("\n").join("\r\n  "), border, footer].join("\r\n");
+}
+/** The panel AGY puts up once its quota is used up, over its editor. */
+const QUOTA_PANEL = [
+  "> say hi",
+  "",
+  "⚠ You've reached your quota limit. Resets 7:39 AM.",
+  border,
+  "Antigravity CLI  quota limit reached",
+  "Quota limit reached  (Google AI)",
+  "",
+  "> Use AI credits",
+  "  Use existing AI credits when plan quota runs out",
+  "  Not now",
+  "  Wait until quota resets 7:39 AM",
+  "",
+  "Keyboard: ↑/↓ navigate  enter select  esc close",
+  "",
+  `? for shortcuts   ${FOOTER}`,
+].join("\n");
 /** AGY asks about a tool of an MCP server, with more than one way to say no. */
 function asksTool(tool: string): string {
   return [
@@ -88,4 +112,4 @@ function agentPage(agent: string, command?: string): string {
   ].join("\n");
 }
 
-export { agentAsks, agentPage, asksCommand, asksTool };
+export { agentAsks, agentPage, asksCommand, asksTool, CLEAR_SCREEN, editorScreen, QUOTA_PANEL };

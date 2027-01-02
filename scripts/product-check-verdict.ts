@@ -34,10 +34,14 @@ function namedForm(arg: string, earlier: readonly ProductForm[]): ProductForm | 
 }
 
 /** The files of the product check (`CONTRIBUTING.md`, "Tests"), from the repository's root. */
-export const PRODUCT_FILES: readonly string[] = ["apps/pipe/src/drivers/agy/agy-product.integration.test.ts"];
+export const PRODUCT_FILES: readonly string[] = [
+  "apps/pipe/src/drivers/agy/agy-product.integration.test.ts",
+  "apps/pipe/src/drivers/agy/agy-product-servers.integration.test.ts",
+  "apps/pipe/src/drivers/agy/agy-product-peers.integration.test.ts",
+];
 
 /** How many scenarios those files hold. A scenario added or removed changes this number with it. */
-export const PRODUCT_SCENARIOS = 7;
+export const PRODUCT_SCENARIOS = 15;
 
 /** Where a scenario reads the launcher under test from (`_acp-product-build.adapter.ts`). */
 export const PIPE_UNDER_TEST: string = SEATD_VARIABLE.pipeUnderTest.current;

@@ -49,7 +49,11 @@ function registrationSummary(exchange: Command | Observation, alias: (id: string
         ...(exchange.model !== undefined && { model: alias(exchange.model) }),
       };
     case "replaceTools":
-      return { servers: exchange.names.length };
+      return { servers: exchange.servers.allNames.length };
+    case "reconnectTools":
+      return { server: alias(exchange.server) };
+    case "switchTools":
+      return { server: alias(exchange.server), on: exchange.isOn };
     case "toolRpc":
       return { server: alias(exchange.server), hasId: exchange.message.id !== undefined };
     case "toolRegistration":
@@ -149,7 +153,7 @@ function detail(exchange: Command | Observation, alias: (id: string) => string):
       return { waiting: exchange.isWaiting, count: exchange.previews.length };
     case "open":
       return {
-        servers: exchange.tools?.names.length ?? 0,
+        servers: exchange.tools?.allNames.length ?? 0,
         lookup: exchange.lookup?.mode,
         lookupSource: exchange.lookup?.source,
         hasReview: Boolean(exchange.desktop?.reviews.length),

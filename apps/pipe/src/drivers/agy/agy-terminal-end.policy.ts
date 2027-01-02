@@ -9,7 +9,18 @@ function opensAnswer(row: JsonRecord): boolean {
   return row.type === "USER_INPUT" || row.type === "SYSTEM_MESSAGE";
 }
 
-type Termination = NonNullable<AgyHookRun["termination"]>;
+/**
+ * Whether AGY is in the middle of an answer by the newest row of its record: it called a tool, or has the result. That
+ * it made the chat shorter says nothing of it, which it also does before it starts an answer.
+ */
+function isMidAnswer(rows: readonly JsonRecord[]): boolean {
+  const newest = rows.findLast((row) => row.type !== "CHECKPOINT");
+  if (newest === undefined || opensAnswer(newest)) {
+    return false;
+  }
+  return newest.type !== "PLANNER_RESPONSE" || arrayField(newest, "tool_calls").length > 0;
+}
+
 /** Whether AGY's Stop is the end of what it stops: the chat's own answer, also while work it left running goes on. */
 function terminalHook(run: AgyHookRun): boolean {
   return (
@@ -19,7 +30,8 @@ function terminalHook(run: AgyHookRun): boolean {
     run.termination !== "continuing"
   );
 }
-const USER_REQUEST = /^<USER_REQUEST>\n(?<message>[\s\S]*?)\n<\/USER_REQUEST>(?:\n|$)/u;
+// Up to the last end mark: the message may have one in it.
+const USER_REQUEST = /^<USER_REQUEST>\n(?<message>[\s\S]*)\n<\/USER_REQUEST>(?:\n|$)/u;
 /** What the person sent, without what AGY wrote around it. */
 function explicitInput(row: JsonRecord): string | undefined {
   if (row.type !== "USER_INPUT" || row.source !== "USER_EXPLICIT" || row.status !== "DONE") {
@@ -54,4 +66,4 @@ function plannerEnd(
   return { response, model: last.model, step: last.step_index };
 }
 
-export { explicitInput, isShortened, opensAnswer, plannerEnd, type Termination, terminalHook, UNASKED };
+export { explicitInput, isMidAnswer, isShortened, opensAnswer, plannerEnd, terminalHook, UNASKED };

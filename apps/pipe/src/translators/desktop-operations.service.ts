@@ -130,13 +130,12 @@ class DesktopProjection implements OperationTranslator {
         announce(this, event);
         return;
       case "ownerRead":
+      case "pickup":
+        // A message that waited, or came from another program, begins a turn as well as any.
         this.write(sessionStateChangedFrame(this.context, "running"));
         if (id !== "") {
           this.started(id);
         }
-        return;
-      case "pickup":
-        this.started(id);
         return;
       case "joined":
         this.lifecycle(id, "completed");

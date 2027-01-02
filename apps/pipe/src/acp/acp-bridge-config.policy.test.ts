@@ -16,6 +16,7 @@ test("a literal -- leaves all following operands untouched, including fake launc
     prefix: "claude-antigravity--",
     binary: "agy",
     isLaunched: false,
+    peerSocket: undefined,
     unsettled: [],
     restArgv: args,
   });
@@ -49,6 +50,7 @@ test("only translator arguments before the stand-in may configure the bridge", (
     prefix: "claude-other--",
     binary: "/home/operator/bin/agy",
     isLaunched: true,
+    peerSocket: undefined,
     unsettled: [],
     restArgv: ["--model=x", ...operands],
   });

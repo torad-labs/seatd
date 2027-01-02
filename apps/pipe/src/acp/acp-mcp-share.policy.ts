@@ -18,4 +18,11 @@ function shareOfServer(share: McpShare, serverName: string): ServerShare {
   return { isOff: false, ...named };
 }
 
-export { EMPTY_SHARE, shareOfServer };
+/** `share` with the server turned off or on, and everything else the share says of it kept. */
+function shareWith(share: McpShare, serverName: string, isOff: boolean): McpShare {
+  return {
+    servers: new Map([...share.servers, [serverName, { ...shareOfServer(share, serverName), isOff }]]),
+  };
+}
+
+export { EMPTY_SHARE, shareOfServer, shareWith };

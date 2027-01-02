@@ -49,7 +49,11 @@ class Chat {
   readonly reading: Reading = newReading();
   readonly child: Bun.Subprocess<"pipe", "pipe", "pipe">;
 
-  constructor(given: { readonly root: string; readonly argv: readonly string[]; readonly ends: End[] }) {
+  constructor(given: {
+    readonly root: string;
+    readonly argv: readonly string[];
+    readonly ends: End[];
+  }) {
     const { root, argv, ends } = given;
     this.root = root;
     this.ends = ends;

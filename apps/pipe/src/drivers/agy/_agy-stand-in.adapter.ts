@@ -6,80 +6,64 @@ import {
   stringField,
 } from "../../acp/acp-json.policy.ts";
 import type { JsonRecord } from "../../acp/acp-json.types.ts";
-import { AGY_PROFILE } from "../../adapters/agy-state/agy-paths.policy.ts";
 import { fixture } from "../../adapters/host-files/_native-fixture.ts";
 import { wireNames } from "../../stream/operation-keys.policy.ts";
-import { asksCommand } from "./_agy-question-screens.policy.ts";
-import { isNamed, MODELS, QUEUED, RULES, valuesOf } from "./_agy-stand-in.policy.ts";
+import { asksCommand, CLEAR_SCREEN, editorScreen, QUOTA_PANEL } from "./_agy-question-screens.policy.ts";
+import {
+  END_OF_INPUT,
+  isNamed,
+  keyAt,
+  MODELS,
+  modelRows,
+  OUT_OF_QUOTA,
+  pickedOf,
+  QUEUED,
+  QUOTA_FAILURE,
+  RULES,
+  valuesOf,
+} from "./_agy-stand-in.policy.ts";
+import { runHooks, runShell, StandInServers } from "./_agy-stand-in-folders.adapter.ts";
+import { inputRow, StandInRecord } from "./_agy-stand-in-record.adapter.ts";
 import { defaultTerminal } from "./agy-terminal-profile.policy.ts";
 
 /*
  * A stand-in for AGY, which the pipe starts as it starts AGY: on a terminal, with AGY's arguments. It draws AGY's
  * editor and footer, takes AGY's keys, writes AGY's transcript and runs the hooks of each folder it was given. No model
  * is asked. An answer says which model it is on and what it was sent. Two messages are not answered at once: one that
- * begins with HOLD is being answered until the cancel key, and one that begins with RUN calls a command first. What it
- * holds queued is in the file QUEUED of its home, for a test to see, and the rules it was started with are in RULES.
+ * begins with HOLD is being answered until the cancel key or the send-now key, and one that begins with RUN calls a
+ * command first, which runs until a message is queued when it begins with HOLD. What it holds queued it takes up after
+ * a command. That is in the file QUEUED of its home, for a test to see, and the rules it was started with are in RULES.
+ * As it starts to answer it comes for the servers in its folders that it has no connection to, and asks its hooks
+ * meanwhile. It has no quota left for QUOTA. An answer to TOOLS says which tools it had listed when the hooks let it go on, and what they told it.
  */
 
 const HOLD = "hold";
 const RUN = "run ";
-const EFFORTS = ["low", "high"];
-const COLUMNS = 100;
+const TOOLS = "tools";
+const QUOTA = "quota";
 const PASTE = "\u001b[200~";
 const PASTE_END = "\u001b[201~";
-const ESCAPE = "\u001b[";
-const CLEAR_SCREEN = `${ESCAPE}H${ESCAPE}2J`;
 const ANSWERING = "esc to cancel";
-const END_OF_INPUT = "\u0004";
-const { existsSync, join, mkdirSync, readFileSync, writeFileSync }: typeof fixture = fixture;
+const { join, mkdirSync, readFileSync, writeFileSync }: typeof fixture = fixture;
 const { keys, labels, launch }: typeof defaultTerminal = defaultTerminal;
-
-function hookCommands(folder: string, event: string): readonly string[] {
-  const file = join(folder, ".agents/hooks.json");
-  if (!existsSync(file)) {
-    return [];
-  }
-  return Object.values(parseJsonRecordLine(readFileSync(file, "utf8")) ?? {})
-    .filter(isJsonRecord)
-    .flatMap((group) => arrayField(group, event))
-    .filter(isJsonRecord)
-    .flatMap((entry) => [entry, ...arrayField(entry, "hooks").filter(isJsonRecord)])
-    .flatMap((hook) => stringField(hook, "command") ?? []);
-}
-
-async function runShell(command: string, input: string, args: readonly string[] = []): Promise<string> {
-  const child = Bun.spawn(["/bin/sh", "-c", command, "sh", ...args], {
-    stdin: new Blob([input]),
-    stdout: "pipe",
-    stderr: "ignore",
-  });
-  const [said] = await Promise.all([new Response(child.stdout).text(), child.exited]);
-  return said;
-}
-
-/** The key that what was typed begins with. */
-function keyAt(typed: string): string | undefined {
-  return [keys.alternate, keys.editor, keys.submit, END_OF_INPUT, keys.cancel].find((one) =>
-    typed.startsWith(one),
-  );
-}
 
 class StandIn {
   readonly folders: readonly string[];
   /** What it was told for this session of the tools it may and may not use. */
   readonly rules: JsonRecord;
-  readonly logs: string;
-  readonly conversation = crypto.randomUUID();
-  readonly rows: string[] = [];
+  readonly record: StandInRecord;
   readonly queue: string[] = [];
+  readonly servers = new StandInServers();
   model: string;
   effort: string;
   draft = "";
   notice = "";
-  /** AGY's question about a command, while it stands on the screen. */
-  question: { readonly command: string; readonly answer: PromiseWithResolvers<string> } | undefined;
-  /** Settled by the cancel key. There is one exactly while a message is being answered. */
-  stopped: PromiseWithResolvers<void> | undefined;
+  /** What stands on the screen in the place of its editor, until the keys typed at it. */
+  question: { readonly screen: string; readonly answer: PromiseWithResolvers<string> } | undefined;
+  /** Settled by the cancel key, or by the send-now key with a yes. Set exactly while a message is being answered. */
+  stopped: PromiseWithResolvers<boolean> | undefined;
+  /** Settled by the next message it holds, for a command that runs until there is one. */
+  arrival: PromiseWithResolvers<void> | undefined;
 
   constructor(args: readonly string[]) {
     this.folders = valuesOf(args, "--add-dir");
@@ -88,8 +72,8 @@ class StandIn {
     const settings = parseJsonRecordLine(valuesOf(args, launch.settings).at(-1) ?? "{}");
     this.rules = recordField(settings, launch.rules) ?? {};
     writeFileSync(join(Bun.env.HOME ?? "", RULES), JSON.stringify(this.rules));
-    const brain = join(Bun.env.HOME ?? "", AGY_PROFILE, "brain");
-    this.logs = join(brain, this.conversation, ".system_generated/logs");
+    const conversation = valuesOf(args, "--conversation").at(-1) ?? crypto.randomUUID();
+    this.record = new StandInRecord(Bun.env.HOME ?? "", conversation);
   }
 
   get isAnswering(): boolean {
@@ -102,64 +86,83 @@ class StandIn {
 
   draw(): void {
     if (this.question !== undefined) {
-      const asked = asksCommand(this.question.command).split("\n").join("\r\n");
-      process.stdout.write(`${CLEAR_SCREEN}${asked}`);
+      process.stdout.write(`${CLEAR_SCREEN}${this.question.screen.split("\n").join("\r\n")}`);
       return;
     }
-    const border = "─".repeat(COLUMNS);
     let status = labels.idle;
     if (this.isAnswering && this.queue.length > 0) {
       status = labels.queued;
     } else if (this.isAnswering) {
       status = ANSWERING;
     }
-    const typed = `${labels.prompt} ${this.draft}`.trimEnd().split("\n").join("\r\n  ");
-    const shown = [`  ${this.notice}`, border, typed, border, `${status}   ${this.label}`];
-    process.stdout.write(`${CLEAR_SCREEN}${shown.join("\r\n")}`);
+    const typed = `${labels.prompt} ${this.draft}`.trimEnd();
+    process.stdout.write(`${CLEAR_SCREEN}${editorScreen(typed, this.notice, `${status}   ${this.label}`)}`);
   }
 
-  /** Writes the next row of the transcript, and answers its step. */
-  record(fields: JsonRecord): number {
-    const step = this.rows.length;
-    this.rows.push(JSON.stringify({ [wireNames.stepIndex]: step, status: "DONE", ...fields }));
-    mkdirSync(this.logs, { recursive: true });
-    writeFileSync(join(this.logs, "transcript_full.jsonl"), `${this.rows.join("\n")}\n`);
-    return step;
+  /** Shows a screen in the place of its editor, and answers what is typed at it. */
+  async ask(screen: string): Promise<string> {
+    const answer = Promise.withResolvers<string>();
+    this.question = { screen, answer };
+    this.draw();
+    const typed = await answer.promise;
+    this.question = undefined;
+    this.draw();
+    return typed;
   }
 
   async hooks(event: string, about: JsonRecord = {}): Promise<JsonRecord> {
-    const input = JSON.stringify({
-      hookEventName: event,
-      cwd: process.cwd(),
-      conversationId: this.conversation,
-      rootConversationId: this.conversation,
-      ...about,
+    return await runHooks(this.folders, { event, conversation: this.record.conversation, about });
+  }
+
+  /** What its hooks tell it before it asks its model, which it keeps in its record. */
+  async beginInvocation(): Promise<string[]> {
+    const steps = arrayField(await this.hooks("PreInvocation"), "injectSteps").filter(isJsonRecord);
+    return steps.map((step) => {
+      const content = stringField(recordField(step, "systemMessage"), "systemMessage") ?? "";
+      this.record.add({ type: "SYSTEM_MESSAGE", source: "SYSTEM", content });
+      return content;
     });
-    let said: JsonRecord = {};
-    for (const command of this.folders.flatMap((folder) => hookCommands(folder, event))) {
-      said = parseJsonRecordLine(await runShell(command, input)) ?? said;
-    }
-    return said;
   }
 
   async answer(message: string): Promise<void> {
     this.notice = "";
-    this.stopped = Promise.withResolvers<void>();
+    this.stopped = Promise.withResolvers<boolean>();
     this.draw();
-    await this.hooks("PreInvocation");
-    const content = `<USER_REQUEST>\n${message}\n</USER_REQUEST>`;
-    this.record({ type: "USER_INPUT", source: "USER_EXPLICIT", content });
+    this.record.add(inputRow(message));
+    this.servers.connect(this.folders).catch(lost);
+    const told = await this.beginInvocation();
     if (message.startsWith(HOLD)) {
-      await this.stopped.promise;
-      this.cancel();
+      const isSentNow = await this.stopped.promise;
+      this.record.add({ type: "PLANNER_RESPONSE", source: "MODEL", status: "CANCELED", content: "" });
+      if (isSentNow) {
+        await this.goOn();
+      } else {
+        this.cancel();
+      }
+      return;
+    }
+    if (message.startsWith(QUOTA)) {
+      await this.hooks("Stop", { terminationReason: "ERROR", error: QUOTA_FAILURE, fullyIdle: true });
+      if ((await this.ask(QUOTA_PANEL)) !== keys.cancel) {
+        throw new Error("a key chose to spend credits");
+      }
+      writeFileSync(join(Bun.env.HOME ?? "", OUT_OF_QUOTA), "");
+      await this.goOn();
       return;
     }
     let said = `${this.label}: ${message}`;
     if (message.startsWith(RUN)) {
       said = await this.call(message.slice(RUN.length));
+    } else if (message.startsWith(TOOLS)) {
+      said = JSON.stringify({ tools: Object.fromEntries(this.servers.tools), told });
     }
-    this.record({ type: "PLANNER_RESPONSE", source: "MODEL", content: said });
+    this.record.add({ type: "PLANNER_RESPONSE", source: "MODEL", content: said });
     await this.hooks("Stop", { terminationReason: "NO_TOOL_CALL", fullyIdle: true });
+    await this.goOn();
+  }
+
+  /** Is done with one message, and goes on with those it holds queued, all of them as one. */
+  async goOn(): Promise<void> {
     this.stopped = undefined;
     const next = this.queue.splice(0).join("\n");
     this.draw();
@@ -172,13 +175,13 @@ class StandIn {
   async call(command: string): Promise<string> {
     const args = { [wireNames.commandLine]: command, [wireNames.cwd]: process.cwd() };
     const name = "run_command";
-    this.record({
+    this.record.add({
       type: "PLANNER_RESPONSE",
       source: "MODEL",
       content: "",
       [wireNames.toolCalls]: [{ name, args }],
     });
-    const stepIdx = this.rows.length;
+    const stepIdx = this.record.rows.length;
     const toolCall = { id: crypto.randomUUID(), name, args };
     const { decision } = await this.hooks("PreToolUse", { toolCall, stepIdx });
     if (decision !== "allow" && decision !== "force_ask") {
@@ -190,27 +193,28 @@ class StandIn {
     if (decision === "allow" && isNamed(arrayField(this.rules, "allow"), command)) {
       return `ran: ${command}`;
     }
-    const answer = Promise.withResolvers<string>();
-    this.question = { command, answer };
-    this.draw();
-    const typed = await answer.promise;
-    this.question = undefined;
-    this.draw();
+    const typed = await this.ask(asksCommand(command));
     if (typed === keys.submit) {
-      this.record({ type: "GENERIC", source: "MODEL", content: "done" });
+      if (command.startsWith(HOLD)) {
+        this.arrival = Promise.withResolvers<void>();
+        await this.arrival.promise;
+      }
+      this.record.add({ type: "GENERIC", source: "MODEL", content: "done" });
+      const held = this.queue.splice(0).join("\n");
+      if (held !== "") {
+        this.record.add(inputRow(held));
+      }
       return `ran: ${command}`;
     }
     // The words of a no are written down as an input.
     const words = typed.slice(typed.indexOf(PASTE) + PASTE.length, typed.indexOf(PASTE_END));
-    this.record({ type: "GENERIC", source: "MODEL", status: "ERROR", content: "declined" });
-    const content = `<USER_REQUEST>\n${words}\n</USER_REQUEST>`;
-    this.record({ type: "USER_INPUT", source: "USER_EXPLICIT", content });
+    this.record.add({ type: "GENERIC", source: "MODEL", status: "ERROR", content: "declined" });
+    this.record.add(inputRow(words));
     return `refused: ${command}, ${words}`;
   }
 
   /** What AGY does on its cancel key: no hook runs, and what it held queued is in its editor, all of it together. */
   cancel(): void {
-    this.record({ type: "PLANNER_RESPONSE", source: "MODEL", status: "CANCELED", content: "" });
     this.stopped = undefined;
     this.draft = this.queue.splice(0).join("\n");
     this.notice = `${labels.answer} ${labels.stopped}`;
@@ -219,8 +223,8 @@ class StandIn {
 
   /** Opens the editor's text in the program it was started with as its editor. */
   async edit(): Promise<void> {
-    mkdirSync(this.logs, { recursive: true });
-    const file = join(this.logs, "draft.txt");
+    mkdirSync(this.record.folder, { recursive: true });
+    const file = join(this.record.folder, "draft.txt");
     writeFileSync(file, this.draft);
     await runShell(`${Bun.env[wireNames.editor]} "$1"`, "", [file]);
     this.draft = readFileSync(file, "utf8").trimEnd();
@@ -232,11 +236,10 @@ class StandIn {
     this.draft = "";
     const [command, name = ""] = message.split(" ");
     if (command === keys.picker) {
-      const at = name.lastIndexOf("-");
-      this.model = name.slice(0, at);
-      this.effort = name.slice(at + 1);
+      [this.model, this.effort] = pickedOf(name);
     } else if (this.isAnswering) {
       this.queue.push(message);
+      this.arrival?.resolve();
       writeFileSync(join(Bun.env.HOME ?? "", QUEUED), this.queue.join("\n"));
     } else if (message !== "") {
       this.answer(message).catch(lost);
@@ -245,10 +248,14 @@ class StandIn {
   }
 
   press(key: string): void {
-    if (key === keys.submit || key === keys.alternate) {
+    if (key === keys.submit) {
       this.enter();
+    } else if (key === keys.alternate) {
+      const { stopped } = this;
+      this.enter();
+      stopped?.resolve(true);
     } else if (key === keys.cancel) {
-      this.stopped?.resolve();
+      this.stopped?.resolve(false);
     } else if (key === keys.editor) {
       this.edit().catch(lost);
     } else if (key === END_OF_INPUT) {
@@ -289,10 +296,7 @@ function lost(error: unknown): void {
 const OWN_ARGUMENTS = 2;
 const given: readonly string[] = process.argv.slice(OWN_ARGUMENTS);
 if (given[0] === "models") {
-  const rows = Array.from(MODELS).flatMap(([id, label]) =>
-    EFFORTS.map((effort) => `${id}-${effort}\t${label} (${effort})`),
-  );
-  process.stdout.write(`${rows.join("\n")}\n`);
+  process.stdout.write(modelRows());
 } else {
   const agy = new StandIn(given);
   process.stdin.setRawMode(true);

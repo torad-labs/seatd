@@ -43,6 +43,8 @@ interface ClaudeLaunchArgs {
   readonly version: string;
   readonly mcpConfigs?: readonly string[] | undefined;
   readonly toolRules?: ToolRules | undefined;
+  /** The ids of Desktop's model picker, which its own tools take; none when it gave no list. */
+  readonly modelIds?: readonly string[] | undefined;
 }
 
 interface ParsedMcpServers {

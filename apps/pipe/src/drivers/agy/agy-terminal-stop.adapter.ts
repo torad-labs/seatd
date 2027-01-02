@@ -47,18 +47,22 @@ function stopNotice(connection: TerminalOwner, frame: string, rows: readonly Jso
     connection.put(ui.keys.editor);
     return;
   }
-  for (const id of connection.keyboard.handBack("")) {
+  for (const id of connection.keyboard.handBack("").dropped) {
     endInterrupted(connection, id);
   }
   giveBack(connection, returned);
 }
 /** Messages a Stop met on their way to AGY's editor. AGY never had them: they are their sender's again, together. */
 function giveBack(connection: TerminalOwner, returned: readonly ReturnedMessage[]): void {
-  for (const { id, text } of returned) {
-    connection.observe({ kind: "handedBack", id, text });
+  for (const message of returned) {
+    connection.observe({ kind: "handedBack", ...message });
   }
-  if (returned.length > 0) {
-    const text = returned.map((message) => message.text).join("\n");
+  const typed = returned.filter(({ isForeign }) => isForeign !== true);
+  putBack(connection, typed.map(({ text }) => text).join("\n"));
+}
+/** What the person has back in their input box, to go on writing. */
+function putBack(connection: TerminalOwner, text: string): void {
+  if (text !== "") {
     connection.observe({ kind: "draft", id: connection.routes.uuid(), text });
   }
 }
@@ -74,12 +78,11 @@ function endInterrupted(connection: TerminalOwner, id: string): void {
 function takeDraft(connection: TerminalOwner, text: string): string {
   // What AGY read by now is in its transcript, and is no longer here to take back.
   connection.reread();
-  for (const id of connection.keyboard.handBack(text)) {
+  const { dropped, draft } = connection.keyboard.handBack(text);
+  for (const id of dropped) {
     endInterrupted(connection, id);
   }
-  if (text !== "") {
-    connection.observe({ kind: "draft", id: connection.routes.uuid(), text });
-  }
+  putBack(connection, draft);
   return "";
 }
 

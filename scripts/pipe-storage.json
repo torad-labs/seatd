@@ -14,7 +14,8 @@
     "step": "number|undefined",
     "isIdle": "boolean",
     "termination": "|\"custom_hook\"|\"cancelled\"|\"natural\"|\"failed\"|\"continuing\"|\"other\"|\"absent\"",
-    "gone": "Promise<void>"
+    "gone": "Promise<void>",
+    "failure": "string"
   },
   "AskedQuestion": {
     "id": "string",
@@ -81,9 +82,12 @@
     "calls": "newMap<string,Address>()",
     "bridge": "SdkBridgeHandle|undefined",
     "folder": "AgyRegistration|undefined",
-    "manifests": "ReadonlyMap<string,SdkMcpManifest>|undefined",
-    "names": "readonlystring[]",
-    "launch": "readonlystring[]"
+    "asked": "ParsedMcpServers",
+    "launch": "readonlystring[]",
+    "share": "McpShare",
+    "upfront": "ReadonlyMap<string,readonlystring[]>|undefined",
+    "described": "newMap<string,SdkMcpManifest>()",
+    "awaited": "newMap<string,PromiseWithResolvers<void>>()"
   },
   "HookRoutes": {
     "replies": "Map<string,ReplyAddress>",
@@ -98,7 +102,8 @@
     "fingerprint": "string",
     "length": "number",
     "kind": "Input[\"kind\"]",
-    "command": "string"
+    "command": "string",
+    "isForeign": "boolean"
   },
   "InteractiveAgy": {
     "finished": "Promise.withResolvers<void>()",
@@ -121,6 +126,7 @@
     "cursor": "0",
     "transcriptWatch": "FsWatcher|undefined",
     "debug": "\"\"",
+    "isQuotaShown": "false",
     "isStopped": "boolean",
     "isClosing": "boolean",
     "isDisconnected": "boolean",
@@ -212,6 +218,7 @@
     "profile": "string",
     "cursor": "number",
     "transcriptWatch": "FsWatcher|undefined",
+    "isQuotaShown": "boolean",
     "isStopped": "boolean",
     "isClosing": "boolean",
     "isDisconnected": "boolean",

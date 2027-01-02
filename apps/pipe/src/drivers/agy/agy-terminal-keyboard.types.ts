@@ -10,6 +10,15 @@ interface InputAddress {
   readonly kind: Input["kind"];
   /** The command the message begins with. AGY answers most of its own on its screen and nowhere else. */
   readonly command?: string;
+  /** The front end did not send it. */
+  readonly isForeign?: boolean;
+}
+/** What a Stop left of the messages AGY held. */
+interface HandedBack {
+  /** Those AGY dropped before it began them, by name. Each one's turn ends with the Stop. */
+  readonly dropped: readonly string[];
+  /** The text the person has back to go on writing. */
+  readonly draft: string;
 }
 interface Write {
   readonly id: string;
@@ -38,4 +47,4 @@ interface TerminalKeyboard {
   waitForChange(): Promise<void>;
 }
 
-export type { Input, InputAddress, TerminalKeyboard, Write };
+export type { HandedBack, Input, InputAddress, TerminalKeyboard, Write };

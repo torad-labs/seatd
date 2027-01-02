@@ -1,8 +1,10 @@
 import { arrayField, isJsonRecord, recordField, stringField } from "../acp/acp-json.policy.ts";
 
 import type { JsonRecord } from "../acp/acp-json.types.ts";
+import { isForeignLine } from "../acp/acp-user-author.policy.ts";
 
-import type { Command, SentFile } from "../stream/operation.types.ts";
+import type { Command } from "../stream/operation.types.ts";
+import type { SentFile, SentInput } from "../stream/operation-intents.types.ts";
 
 const CALLBACK_TIMEOUT = /^(?:timeout|timed out|ETIMEDOUT)$/iu;
 /** The end of a file's name, from what Desktop says the file is: `image/png`, `application/pdf`. */
@@ -63,18 +65,19 @@ function user(frame: JsonRecord): Command {
   ) {
     return { kind: "invalid", id, isInput: true };
   }
-  const sent = { id, parts, ...(files.length > 0 && { files }) };
+  const sent = {
+    id,
+    parts,
+    ...(files.length > 0 && { files }),
+    ...(isForeignLine(frame) && { isForeign: true }),
+  };
   return directed(frame, id, userPriority(frame, sent));
 }
 function directed(frame: JsonRecord, id: string, command: Command): Command {
   const origin = recordField(frame, "origin");
   if (origin?.kind === "peer" || origin?.kind === "auto-continuation") {
-    // A directed notice is never a fragment of a person's Send Now batch.
-    if (origin.kind === "peer" && !stringField(origin, "from")?.trim()) {
-      return { kind: "invalid", id, isInput: true };
-    }
-    // Desktop marks a directed message next when the receiving window is busy.
-    // Preserve that origin so a peer can never complete a person's held batch.
+    // A directed notice is never a fragment of a person's Send Now batch. Who sent it is the sender's to say: seatd's
+    // daemon names the process it verified, and no address. Desktop marks it next when the receiving window is busy.
     if (origin.kind === "peer" && command.kind === "defer" && command.priority === "next") {
       return { ...command, origin: "peer" };
     }
@@ -85,10 +88,7 @@ function directed(frame: JsonRecord, id: string, command: Command): Command {
   }
   return command;
 }
-function userPriority(
-  frame: JsonRecord,
-  sent: { readonly id: string; readonly parts: string[]; readonly files?: SentFile[] },
-): Command {
+function userPriority(frame: JsonRecord, sent: SentInput & { readonly id: string }): Command {
   const { id } = sent;
   if (frame.send_now === true && frame.priority === "later") {
     return { kind: "unmapped", name: "user-options", id, isInput: true };

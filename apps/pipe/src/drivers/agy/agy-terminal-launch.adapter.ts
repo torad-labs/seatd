@@ -3,6 +3,7 @@ import { processAgyChildren } from "../../acp/acp-agy-children.adapter.ts";
 import { arrayField, recordField } from "../../acp/acp-json.policy.ts";
 import type { JsonRecord } from "../../acp/acp-json.types.ts";
 import { DRAFT_EDITOR } from "../../acp/acp-launch-witness.policy.ts";
+import { parseInitializeMcpRequest } from "../../acp/acp-mcp.policy.ts";
 import { listenForHooks } from "../../adapters/host-files/agy-hook-socket.adapter.ts";
 import { ownerProfile, resumeCursor } from "../../adapters/host-files/agy-interactive-profile.adapter.ts";
 import { resolveMcpLaunchInputs } from "../../adapters/host-files/mcp-launch-files.adapter.ts";
@@ -113,8 +114,8 @@ async function openTerminal(connection: TerminalOwner, command: Opening): Promis
   }
   const additions = prepare(connection, command, opened);
   const configs = resolveMcpLaunchInputs(launch.mcpConfigs ?? []);
-  const tools = command.tools ?? { names: [], manifests: {} };
-  leftOutServers(tools, configs).forEach(log);
+  leftOutServers(command.tools, configs).forEach(log);
+  const tools = command.tools ?? parseInitializeMcpRequest({});
   additions.push(
     "--add-dir",
     await connection.tools.start(tools, connection.observe, configs, {

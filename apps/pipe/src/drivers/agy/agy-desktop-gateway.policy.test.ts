@@ -44,7 +44,7 @@ test("manager request preserves SDK tools and preflight while excluding unsuppor
   if (command.kind !== "open") {
     throw new Error("missing registration");
   }
-  expect(command.tools?.names).toEqual(["Tools"]);
+  expect(command.tools?.sdkNames).toEqual(["Tools"]);
   expect(command.desktop?.omitted).toContain("hooks.Stop");
   const events: Observation[] = [];
   const callbacks = new DirectHooks((event) => events.push(event));
@@ -73,6 +73,8 @@ test("an opening always opens, and what AGY has no place for is named to Desktop
     [{ hooks: { [wireNames.stop]: [{ hookCallbackIds: ["required"], onFailure: "block" }] } }, "hooks.Stop"],
     [{ sdkMcpServers: ["Tools", ".."] }, "sdkMcpServers"],
     [{ settings: { effortLevel: "beyond" } }, "settings.effortLevel"],
+    [{ systemPrompt: { type: "preset", preset: "claude_code" } }, "systemPrompt"],
+    [{ mcpServers: { broken: { type: "http" }, whole: { command: "true" } } }, "mcpServers.broken"],
   ] as const) {
     expect(asked(extra).desktop?.omitted).toContain(name);
   }
@@ -99,7 +101,7 @@ test("the short opening Desktop sends to read a session's commands opens too", (
   ).toEqual({
     kind: "open",
     id: "short",
-    desktop: { instructions: "", reviews: [], prompts: [], omitted: ["systemPrompt", "plugins"] },
+    desktop: { instructions: "", reviews: [], prompts: [], omitted: ["plugins"] },
   });
 });
 

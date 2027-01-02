@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { stringField } from "../../acp/acp-json.policy.ts";
 import type { JsonRecord } from "../../acp/acp-json.types.ts";
+import { parseInitializeMcpRequest } from "../../acp/acp-mcp.policy.ts";
 import type { Dispatch, Observation } from "../../stream/operation.types.ts";
 import { wireNames } from "../../stream/operation-keys.policy.ts";
 import { required } from "../../stream/operation-value.policy.ts";
@@ -30,7 +31,7 @@ async function connected(s: OwnershipScene): Promise<Connection> {
     pending.push(wait);
     return wait.promise;
   }
-  await tools.start({ names: ["previous"], manifests: {} }, observe);
+  await tools.start(parseInitializeMcpRequest({ sdkMcpServers: ["previous"] }), observe);
   const bridge = required(tools.bridge);
   function invoke(server: string, method: string): Promise<unknown> {
     let selectedParams: JsonRecord;

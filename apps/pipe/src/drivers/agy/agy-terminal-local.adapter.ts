@@ -41,16 +41,21 @@ function beneath(rows: readonly string[], command: string, ui: TerminalProfile):
   return { text: lines.map((line) => line.trim()).join("\n") };
 }
 
+/** What is drawn of a frame, without the blank rows. */
+function drawnRows(frame: string): string[] {
+  return frame
+    .split("\n")
+    .map((row) => row.trimEnd())
+    .filter((row) => row !== "");
+}
+
 function localAnswer(
   frame: string,
   command: string,
   ui: TerminalProfile,
   view: View | undefined,
 ): LocalAnswer | undefined {
-  const rows = frame
-    .split("\n")
-    .map((row) => row.trimEnd())
-    .filter((row) => row !== "");
+  const rows = drawnRows(frame);
   if (view === undefined) {
     return panelOf(rows, ui);
   }
@@ -68,6 +73,22 @@ function localAnswer(
   return beneath(rows, command, ui);
 }
 
+/**
+ * With its quota used up AGY puts a panel over its editor, and nothing can be typed until it is gone. Its first choice
+ * is to spend credits, so a key may never choose there: AGY's cancel key is its "not now". The person has AGY's words
+ * from the answer that failed, and Desktop has its own way to change the model.
+ */
+function closeQuota(connection: TerminalOwner, frame: string): boolean {
+  const { ui } = connection.keyboard;
+  const shown = panelOf(drawnRows(frame), ui)?.text.split("\n") ?? [];
+  const isShown = shown.some((row) => ui.patterns.outOfQuota.test(row));
+  if (isShown && !connection.isQuotaShown) {
+    connection.put(ui.keys.cancel);
+  }
+  connection.isQuotaShown = isShown;
+  return isShown;
+}
+
 /** Tells the oldest command AGY has not answered what its screen says to it. */
 function answerLocal(connection: TerminalOwner, frame: string): void {
   const { keyboard } = connection;
@@ -81,7 +102,7 @@ function answerLocal(connection: TerminalOwner, frame: string): void {
   }
   const step = Date.now();
   const { text, key } = answer;
-  taken(keyboard, [id], step);
+  taken(keyboard, [id], { step, isJoined: false });
   if (key !== undefined) {
     connection.put(key);
   }
@@ -95,4 +116,4 @@ function answerLocal(connection: TerminalOwner, frame: string): void {
   connection.observe({ kind: "terminal", id, status: "success", isIdle, result });
 }
 
-export { answerLocal };
+export { answerLocal, closeQuota };

@@ -1,3 +1,4 @@
+import { desktopPromptOf } from "../acp/acp-brief.policy.ts";
 import { matcherPatternOf } from "../acp/acp-hook-settings.policy.ts";
 import { arrayField, isJsonRecord, stringField } from "../acp/acp-json.policy.ts";
 import type { JsonRecord } from "../acp/acp-json.types.ts";
@@ -24,8 +25,11 @@ const carried = new Set([
   "managedSettings.env",
   `managedSettings.env.${LOOKUP_ENV}`,
   "additionalDirectories",
+  "mcpServers",
+  "servers",
   "sdkMcpServers",
   "sdkMcpServerManifests",
+  "systemPrompt",
   "appendSystemPrompt",
   "forwardSubagentText",
   "agentSdkVersion",
@@ -76,6 +80,10 @@ function takeHook(registration: Registration, event: string, entry: unknown): bo
 
 function desktopOptions(request: JsonRecord): NonNullable<Opening["desktop"]> {
   const registration: Registration = { reviews: [], prompts: [], omitted: strayFields(request) };
+  if (isJsonRecord(request.systemPrompt)) {
+    // A prompt by the name of a preset holds no words that could be passed on.
+    registration.omitted.push("systemPrompt");
+  }
   for (const [event, group] of Object.entries(request.hooks ?? {})) {
     const entries = [group].flat();
     const taken = entries.filter((entry) => takeHook(registration, event, entry));
@@ -83,7 +91,7 @@ function desktopOptions(request: JsonRecord): NonNullable<Opening["desktop"]> {
       registration.omitted.push(`hooks.${event}`);
     }
   }
-  return { instructions: stringField(request, "appendSystemPrompt") ?? "", ...registration };
+  return { instructions: desktopPromptOf(request) ?? "", ...registration };
 }
 
 export { desktopOptions, strayFields };

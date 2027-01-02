@@ -57,6 +57,8 @@
     "boxKeys": "^ctrl\\+k approve\\b",
     "page": "^\\s*main › ",
     "hint": "^> .+\\(shift\\+tab to cycle\\)$",
-    "panel": "\\besc (?:close|go back|clear search/exit)$"
+    "panel": "\\besc (?:close|go back|clear search/exit)$",
+    "outOfQuota": "\\bquota limit reached$",
+    "failure": "\\(code \\d+\\): (?<words>[\\s\\S]+)$"
   }
 }
