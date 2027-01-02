@@ -1,8 +1,8 @@
 import { afterAll, expect, test } from "bun:test";
 import { endOwned, ownFolder, owning } from "../../acp/_acp-owned-processes.ts";
-import { runtimeEnvOf } from "../../acp/_acp-reconnect-scene.ts";
 import { parseJsonRecordLine } from "../../acp/acp-json.policy.ts";
 import type { JsonRecord } from "../../acp/acp-json.types.ts";
+import { homeEnv } from "../../adapters/host-files/_native-fixture.ts";
 import { listenForHooks } from "../../adapters/host-files/agy-hook-socket.adapter.ts";
 import type { Observation } from "../../stream/operation.types.ts";
 import { DirectHooks } from "./agy-direct-hooks.service.ts";
@@ -19,10 +19,13 @@ async function answerAt(
   const root = `/tmp/sd-hook-${crypto.randomUUID()}`;
   ownFolder(root);
   const hooks = new DirectHooks((event: Observation): void => {
-    if (event.kind === "ask" || event.kind === "opportunity") {
+    if (event.kind === "review") {
       decide(hooks, event.id);
     }
   });
+  hooks.cwd = root;
+  const reviews = [{ matcher: "read_file", callback: "before" }];
+  hooks.configure({ reviews, prompts: [], instructions: "", omitted: [] });
   const socket = listenForHooks(
     root,
     (waiting: Parameters<Parameters<typeof listenForHooks>[1]>[0]): void => {
@@ -39,7 +42,7 @@ async function answerAt(
       Bun.spawn({
         cmd: [process.execPath, PIPE, "--acp-launch-hook", root, "--ask-session"],
         cwd: root,
-        env: runtimeEnvOf(root),
+        env: homeEnv(root),
         stdin: "pipe",
         stdout: "pipe",
         stderr: "pipe",
@@ -58,31 +61,12 @@ async function answerAt(
   }
 }
 
-test("one root hook preserves a single multipart message and excludes late C", async () => {
-  const replies: string[] = [];
-  const answer = await answerAt({ hookEventName: "PreInvocation" }, (hooks): void => {
-    replies.push(hooks.steer(["A", "B", "B"]), hooks.steer(["C"]));
-  });
-  expect(replies).toEqual(["answered", "unavailable"]);
-  expect(answer).toEqual({ injectSteps: [{ userMessage: "ABB" }] });
-  const child = await answerAt(
-    { hookEventName: "PreInvocation", rootConversationId: "parent" },
-    (hooks): void => {
-      hooks.steer(["C"]);
-    },
-  );
-  expect(child).toEqual({});
-});
-
-test("a late permission never authorizes a sibling or replaces a cancelled verdict", async () => {
+test("a late review never lets a sibling call through or replaces a cancelled verdict", async () => {
   const replies: string[] = [];
   const ask = { hookEventName: "PreToolUse", toolCall: { id: "a", name: "read_file", args: {} } };
   const answer = await answerAt(ask, (hooks, id): void => {
-    replies.push(hooks.answer({ kind: "decision", verdict: "allow", id: "other" }));
-    replies.push(
-      hooks.answer({ kind: "cancel", id }),
-      hooks.answer({ kind: "decision", verdict: "allow", id }),
-    );
+    replies.push(hooks.answer({ kind: "hostReply", result: {}, id: "other" }));
+    replies.push(hooks.answer({ kind: "cancel", id }), hooks.answer({ kind: "hostReply", result: {}, id }));
   });
   expect(replies).toEqual(["expired", "answered", "expired"]);
   expect(answer.decision).toBe("deny");

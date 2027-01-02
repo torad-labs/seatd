@@ -29,9 +29,8 @@ const PULL_REQUEST = /^gh\s+pr\s+create\b/u;
 const TOOL_FIXES = /\s--(?:write|fix|update-all|version|help)\b/u;
 const OTHER_CHECKS: readonly RegExp[] = [
   /^(?:\S*\/)?bun\s+(?:--\S+\s+)*test\b/u,
-  /^(?:\S*\/)?bun\s+run\s+(?:--\S+\s+)*(?:test|check|typecheck|sweep:\S+)(?=\s|$)/u,
-  /^(?:\S*\/)?bun\s+(?:run\s+)?(?:\.\/)?scripts\/(?:check|test-full|sweep-acp-model)\.ts\b/u,
-  /^(?:(?:ba)?sh\s+)?(?:\.\/)?scripts\/sweep-acp-model-rig\.sh\b/u,
+  /^(?:\S*\/)?bun\s+run\s+(?:--\S+\s+)*(?:test|check|typecheck)(?=\s|$)/u,
+  /^(?:\S*\/)?bun\s+(?:run\s+)?(?:\.\/)?scripts\/(?:check|test-full)\.ts\b/u,
   /^(?:(?:\S*\/)?bunx?\s+(?:--bun\s+)?(?:x\s+)?(?:--\S+\s+)*|(?:\S*\/)?node_modules\/\.bin\/)?(?:tsc|biome|knip|depcruise|ast-grep\s+scan)(?=\s|$)/u,
 ];
 

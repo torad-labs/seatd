@@ -1,9 +1,9 @@
 import { expect, test } from "bun:test";
-import { agyRosterOf } from "./agy-roster.policy.ts";
+import { agyRosterOf, pickerRosterOf } from "./agy-roster.policy.ts";
 
 /* Protects that a session finds the model Desktop picked, and its efforts, in what `agy models` prints (agy 1.6.2). */
 
-test("each model is listed once with its efforts, and Desktop's own Claude models are not", () => {
+test("each model is listed once with its efforts, and Desktop's picker is given none of Desktop's own Claude models", () => {
   const listed = [
     "Fetching available models...",
     "gemini-4-neon-high\tGemini Neon (High)",
@@ -13,7 +13,9 @@ test("each model is listed once with its efforts, and Desktop's own Claude model
     "claude-opus-5-5-low\tClaude Opus 5.5 (Low)",
     "",
   ].join("\n");
-  expect(agyRosterOf(listed).models).toEqual([
+  const roster = agyRosterOf(listed);
+  expect(roster.models.at(-1)).toMatchObject({ id: "claude-opus-5-5", efforts: ["low"] });
+  expect(pickerRosterOf(roster).models).toEqual([
     { id: "gemini-4-neon", label: "Gemini Neon", efforts: ["high", "xhigh"], defaultEffort: undefined },
     {
       id: "gemini-pro-orchestrator-neon",

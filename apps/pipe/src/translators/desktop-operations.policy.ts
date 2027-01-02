@@ -1,3 +1,4 @@
+import { flagWriteOf } from "../acp/acp-flag-settings.policy.ts";
 import {
   arrayField,
   isJsonRecord,
@@ -6,7 +7,7 @@ import {
   stringField,
 } from "../acp/acp-json.policy.ts";
 import type { JsonRecord } from "../acp/acp-json.types.ts";
-import type { Command } from "../stream/operation.types.ts";
+import type { Command, SurfaceAct } from "../stream/operation.types.ts";
 import type { OperationIntent } from "../stream/operation-intents.types.ts";
 import { init } from "./desktop-init.policy.ts";
 import { decision, user } from "./desktop-input.policy.ts";
@@ -18,62 +19,41 @@ import { known } from "./desktop-wire.policy.ts";
 type Decode = (id: string, frame: JsonRecord) => Command;
 
 function endSession(id: string, request: JsonRecord): Command {
-  const reason = stringField(request, "reason");
-  if (reason !== "host_closing" || Object.keys(request).length !== 2) {
-    return { kind: "unmapped", name: "end_session", id, fields: request };
-  }
-  return { kind: "close", id, reason };
+  return { kind: "close", id, reason: stringField(request, "reason") ?? "" };
 }
+/** A stop is a stop whatever else is asked with it: an option that is not carried is named in the answer. */
 function interrupt(id: string, request: JsonRecord): Command {
-  if (
-    request.send_now === true &&
-    Object.keys(request).every((key) => ["subtype", "send_now", "message_uuid"].includes(key))
-  ) {
+  if (request.send_now === true) {
     const target = stringField(request, "message_uuid");
     if (target !== undefined && target.length > 0) {
       return { kind: "promoteByInterrupt", id, target };
     }
     return { kind: "invalid", id };
   }
-  // The installed SDK adds these separately to a foreground interrupt.
-  // These are not the UUID-based Send Now fallback or stop_task.
-  if (request.cancel_loop_wakeups !== undefined || request.cancel_queued !== undefined) {
-    return interruptOptions(id, request);
-  }
   const targets = arrayField(request, "for_user_message_uuids");
-  if (
-    Object.keys(request).some((key) => key !== "subtype" && key !== "for_user_message_uuids") ||
-    targets.length > 1
-  ) {
-    return { kind: "unmapped", id, name: "interrupt", fields: request };
-  }
   const [target] = targets;
-  if (typeof target === "string" && target.length > 0) {
-    return { kind: "interrupt", id, target };
-  }
-  if (request.for_user_message_uuids !== undefined) {
+  if (request.for_user_message_uuids !== undefined && !(typeof target === "string" && target.length > 0)) {
     return { kind: "invalid", id };
   }
-  return { kind: "interrupt", id };
-}
-function interruptOptions(id: string, request: JsonRecord): Command {
-  if (Object.keys(request).some((k) => !["subtype", "cancel_loop_wakeups", "cancel_queued"].includes(k))) {
+  if (targets.length > 1) {
     return { kind: "unmapped", id, name: "interrupt", fields: request };
   }
-  if (
-    [request.cancel_loop_wakeups, request.cancel_queued].some(
-      (v) => v !== undefined && typeof v !== "boolean",
-    )
-  ) {
-    return { kind: "invalid", id };
-  }
+  const options = ["cancel_queued", "cancel_loop_wakeups"];
+  const omitted = [
+    ...Object.keys(request).filter(
+      (key) => !["subtype", "send_now", "for_user_message_uuids", ...options].includes(key),
+    ),
+    ...options.filter((key) => request[key] !== undefined && typeof request[key] !== "boolean"),
+  ];
   return {
     kind: "interrupt",
     id,
+    ...(typeof target === "string" && { target }),
     ...(typeof request.cancel_queued === "boolean" && { shouldCancelQueued: request.cancel_queued }),
     ...(typeof request.cancel_loop_wakeups === "boolean" && {
       shouldCancelLoopWakeups: request.cancel_loop_wakeups,
     }),
+    ...(omitted.length > 0 && { omitted }),
   };
 }
 function waiting(id: string, request: JsonRecord): Command {
@@ -105,17 +85,11 @@ function queued(id: string, request: JsonRecord): Command {
     if (request.task_id !== undefined && !task?.trim()) {
       return { kind: "invalid", id };
     }
-    if (Object.keys(request).some((k) => !["subtype", "task_id", "message_uuid"].includes(k))) {
-      return { kind: "unmapped", name: "cancel_async_message", id, fields: request };
-    }
     return { kind: "withdraw", id, target, ...(task !== undefined && { task }) };
   }
   const { priority } = request;
   const before = request.before_message_uuid;
   if (
-    Object.keys(request).some(
-      (key) => !["subtype", "message_uuid", "priority", "before_message_uuid"].includes(key),
-    ) ||
     (priority !== "now" && priority !== "next" && priority !== "later") ||
     (before !== null && before !== undefined && typeof before !== "string")
   ) {
@@ -133,9 +107,6 @@ function stopTask(id: string, request: JsonRecord): Command {
   ) {
     return { kind: "invalid", id };
   }
-  if (Object.keys(request).some((key) => !["task_id", "subtype", "by_person"].includes(key))) {
-    return { kind: "unmapped", name: "stop_task", id, fields: request };
-  }
   return {
     kind: "stopTask",
     id,
@@ -145,26 +116,54 @@ function stopTask(id: string, request: JsonRecord): Command {
 }
 function replaceTools(id: string, request: JsonRecord): Command {
   const servers = recordField(request, "servers");
-  if (
-    !servers ||
-    Object.keys(request).some((key) => !["subtype", "servers", "connect_in_background"].includes(key)) ||
-    (request.connect_in_background !== undefined && typeof request.connect_in_background !== "boolean")
-  ) {
+  if (!servers) {
     return { kind: "invalid", id };
   }
   for (const [name, entry] of Object.entries(servers)) {
-    if (
-      !(name.trim() && isJsonRecord(entry)) ||
-      entry.type !== "sdk" ||
-      entry.name !== name ||
-      Object.keys(entry).some((key) => key !== "type" && key !== "name")
-    ) {
+    if (!(name.trim() && isJsonRecord(entry)) || entry.type !== "sdk") {
       return { kind: "unmapped", name: "mcp_set_servers", id, fields: request };
     }
   }
   return { kind: "replaceTools", id, names: Object.keys(servers) };
 }
+/** What Desktop asks of a program that draws into its window. Only these are answered: AGY draws nothing there. */
+function surface(act: SurfaceAct): Decode {
+  return (id: string, request: JsonRecord): Command => {
+    const window = stringField(request, "client_id");
+    return { kind: "surface", id, act, ...(window !== undefined && { window }) };
+  };
+}
+function addFolder(id: string, request: JsonRecord): Command {
+  const path = stringField(request, "mount_path") ?? "";
+  if (path === "") {
+    return { kind: "invalid", id };
+  }
+  return { kind: "addFolder", id, path };
+}
+function selectMode(id: string, request: JsonRecord): Command {
+  const mode = stringField(request, "mode") ?? "";
+  if (mode === "") {
+    return { kind: "invalid", id };
+  }
+  return { kind: "selectMode", id, mode };
+}
+/** Desktop's effort picker. Any other setting is the agent's own to have. */
+function applySettings(id: string, request: JsonRecord): Command {
+  const settings = recordField(request, "settings");
+  const { effort, notTaken } = flagWriteOf(settings);
+  if (effort === undefined || notTaken.length > 0 || settings?.permissions !== undefined) {
+    return boundary(requestIntents.apply_flag_settings, id, request);
+  }
+  return { kind: "selectModel", id, effort };
+}
 const controls = new Map<keyof typeof outgoing, Decode>([
+  ["apply_flag_settings", applySettings],
+  ["ui_attach", surface("attach")],
+  ["ui_detach", surface("detach")],
+  ["ui_panes", surface("panes")],
+  ["ui_render", surface("render")],
+  ["add_directory", addFolder],
+  ["set_permission_mode", selectMode],
   ["set_message_waiting", waiting],
   ["update_queued_message", queued],
   ["cancel_async_message", queued],
@@ -196,21 +195,14 @@ const controls = new Map<keyof typeof outgoing, Decode>([
   ["get_status", (id: string): Command => ({ kind: "status", id })],
 ]);
 function invalidModel(name: string, request: JsonRecord): boolean {
-  return (
-    name === "set_model" &&
-    ((request.model !== undefined && !stringField(request, "model")?.trim()) ||
-      Object.keys(request).some((key) => key !== "subtype" && key !== "model"))
-  );
+  return name === "set_model" && request.model !== undefined && !stringField(request, "model")?.trim();
 }
 function boundary(intent: OperationIntent, id: string, request: JsonRecord): Command {
   if (intent !== "mcp.status") {
     return { kind: "boundary", id, intent, fields: request };
   }
   const shouldIncludeConfigErrors = request[desktopKeys.withConfigErrors];
-  if (
-    Object.keys(request).some((key) => key !== "subtype" && key !== desktopKeys.withConfigErrors) ||
-    (shouldIncludeConfigErrors !== undefined && typeof shouldIncludeConfigErrors !== "boolean")
-  ) {
+  if (shouldIncludeConfigErrors !== undefined && typeof shouldIncludeConfigErrors !== "boolean") {
     return { kind: "invalid", id };
   }
   return {
@@ -253,12 +245,12 @@ function control(frame: JsonRecord, id: string): Command {
   }
   return { kind: "invalid", id };
 }
-function desktopCommand(line: string, session?: string): Command {
+function desktopCommand(line: string): Command {
   const frame = parseJsonRecordLine(line);
   const id = stringField(frame, "request_id") ?? "";
   switch (frame?.type) {
     case "user":
-      return user(frame, session);
+      return user(frame);
     case "update_environment_variables":
       return { kind: "unmapped", id, name: frame.type };
     case "control_response":

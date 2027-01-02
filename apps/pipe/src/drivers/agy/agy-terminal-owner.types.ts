@@ -1,42 +1,54 @@
 import type { AgyRoster } from "../../acp/acp.types.ts";
 import type { createTranslatorAgyState } from "../../acp/acp-agy-state.adapter.ts";
 import type { listenForHooks } from "../../adapters/host-files/agy-hook-socket.adapter.ts";
-import type { watchFolder } from "../../adapters/host-files/agy-interactive-profile.adapter.ts";
-import type { TerminalCatalog } from "../../adapters/host-files/agy-terminal-catalog.adapter.ts";
+import type { watchOwner } from "../../adapters/host-files/agy-interactive-profile.adapter.ts";
 import type { NativeTerminal } from "../../composition/platform.ts";
 import type { Dispatch, Observe } from "../../stream/operation.types.ts";
 import type { ChildWire } from "./agy-direct-child.adapter.ts";
 import type { DirectHooks } from "./agy-direct-hooks.service.ts";
 import type { DirectQueries } from "./agy-direct-queries.adapter.ts";
 import type { DirectTools } from "./agy-direct-tools.adapter.ts";
+import type { HeldTerminal } from "./agy-held-terminal.adapter.ts";
 import type { Options } from "./agy-interactive.types.ts";
-import type { Pick, PickerPhase } from "./agy-picker.policy.ts";
+import type { Question } from "./agy-question.policy.ts";
 import type { TerminalDelivery } from "./agy-terminal-input.service.ts";
 import type { Input } from "./agy-terminal-keyboard.types.ts";
 
-type FsWatcher = ReturnType<typeof watchFolder>;
-interface Address {
-  id: string;
-  target: Pick;
-  phase: PickerPhase;
-  prior: string;
-  moves: number;
-  deadline: ReturnType<typeof setTimeout>;
+type FsWatcher = ReturnType<typeof watchOwner>;
+/**
+ * AGY's question on its screen, and the address of Desktop's answer to it. It goes when AGY takes the question off. A
+ * declined one stays until AGY says what came of it: its notice that it stopped, or its next step.
+ */
+interface AskedQuestion {
+  readonly id: string;
+  readonly call: string;
+  readonly shown: Question;
+  readonly at: CallAddress | undefined;
+  readonly inputHash: string;
+  /** The no to an agent's question is typed on that agent's page: `opened` until AGY draws the question there, and
+   * `refused` until the page asks nothing and can be closed. `declined` is AGY's Esc, until its editor is back. */
+  readonly state: "asked" | "answered" | "opened" | "refused" | "declined";
 }
-interface PermissionReply {
-  readonly lineHash: string;
-  readonly planner: number;
-  reply?: { id: string; inputHash: string } | undefined;
+/** Where AGY records a call: the conversation that makes it, and its step there. */
+interface CallAddress {
+  readonly conversation: string;
+  readonly step: number;
+}
+/** The step being passed on as AGY writes it, for the message it answers. */
+interface Live {
+  readonly id: string;
+  readonly step: number;
+  sent: number;
+  at: number;
 }
 interface TerminalOwner {
   readonly options: Options;
   observe: Observe;
   screen?: ReturnType<typeof NativeTerminal>;
-  term: Bun.Terminal | undefined;
+  term: HeldTerminal | undefined;
   readonly state: ReturnType<typeof createTranslatorAgyState>;
   readonly childWire: ChildWire;
   readonly queries: DirectQueries;
-  catalog?: TerminalCatalog;
   readonly tools: DirectTools;
   routes: DirectHooks;
   listener?: ReturnType<typeof listenForHooks>;
@@ -45,21 +57,17 @@ interface TerminalOwner {
   queueKey: "queue" | "send-immediately" | undefined;
   roster?: AgyRoster;
   opening: string | undefined;
-  hasPendingLists: boolean;
-  startupCatalog(): void;
-  refreshLists(): void;
   profile: string;
-  initial: Set<string>;
-  address: Address | undefined;
   readonly outputIds: Map<number, string>;
-  permission: PermissionReply | undefined;
-  watcher?: FsWatcher;
+  question: AskedQuestion | undefined;
   cursor: number;
-  transcriptWatch?: FsWatcher;
+  live: Live | undefined;
+  /** The mode Desktop was last told AGY is in. */
+  mode: string;
+  transcriptWatch: FsWatcher | undefined;
   isStopped: boolean;
   isClosing: boolean;
   isDisconnected: boolean;
-  endRequest: { id: string; timer: ReturnType<typeof setTimeout> } | undefined;
   isExiting: boolean;
   currentOwner(): string | undefined;
   put(keys: string): void;
@@ -67,7 +75,8 @@ interface TerminalOwner {
   log(stage: string): void;
   finish(): void;
   redraw(bytes?: Uint8Array): void;
+  reread(): void;
   sendEof(): void;
 }
 
-export type { Address, FsWatcher, PermissionReply, TerminalOwner };
+export type { AskedQuestion, CallAddress, FsWatcher, Live, TerminalOwner };

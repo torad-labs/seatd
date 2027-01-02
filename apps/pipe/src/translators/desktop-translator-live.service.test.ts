@@ -21,8 +21,7 @@ import {
 import type { TranslatorSession } from "./pipe-translator.port.ts";
 
 /*
- * What Desktop is shown while the model writes, and what the end of a turn adds to it. A whole turn, beside the one
- * the bridge shows, is in `desktop-translator-parity.service.test.ts`.
+ * What Desktop is shown while the model writes, and what the end of a turn adds to it.
  */
 
 const OPENED = makeFact("open", "turnOpened", { payload: RUNNING });

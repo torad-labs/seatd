@@ -1,19 +1,20 @@
-import { arrayField, stringField } from "../../acp/acp-json.policy.ts";
 import type { JsonRecord } from "../../acp/acp-json.types.ts";
 import { join } from "../../adapters/host-files/agy-folder.policy.ts";
 import { ownerRows, watchOwner } from "../../adapters/host-files/agy-interactive-profile.adapter.ts";
-import { wireNames } from "../../stream/operation-keys.policy.ts";
-import { required } from "../../stream/operation-value.policy.ts";
-import { editor } from "./agy-editor.policy.ts";
-import { idle } from "./agy-picker.policy.ts";
-import { addressesFailure, plannerEnd, replyStep, type Stop } from "./agy-terminal-end.policy.ts";
-import { completeCover } from "./agy-terminal-gesture.service.ts";
+import { finishReply, inputAddress, ownNews } from "./agy-terminal-address.adapter.ts";
+import { observeTask, rootRow } from "./agy-terminal-cards.adapter.ts";
+import {
+  isShortened,
+  opensAnswer,
+  plannerEnd,
+  type Termination,
+  UNASKED,
+} from "./agy-terminal-end.policy.ts";
+import { endLive, streamAnswer } from "./agy-terminal-live.adapter.ts";
 import type { TerminalOwner } from "./agy-terminal-owner.types.ts";
-import { permission } from "./agy-terminal-permission.adapter.ts";
-import { legacyTask, terminalTask } from "./agy-terminal-task.policy.ts";
 
-const USER_REQUEST = /^<USER_REQUEST>\n(?<message>[\s\S]*?)\n<\/USER_REQUEST>(?:\n|$)/u;
-function readTranscript(connection: TerminalOwner, frame: string, stop?: Stop): void {
+/** Passes on what is new in AGY's own record of the chat, and the end of an answer when AGY's Stop says it ended. */
+function readTranscript(connection: TerminalOwner, stop?: Termination): readonly JsonRecord[] | undefined {
   const root = join(connection.profile, "brain");
   const owner = connection.currentOwner();
   if (!(owner !== undefined && owner !== "")) {
@@ -24,113 +25,48 @@ function readTranscript(connection: TerminalOwner, frame: string, stop?: Stop): 
   if (!rows) {
     return;
   }
-  connection.transcriptWatch ??= watchOwner(path, () => connection.redraw());
-  const fresh = rows.slice(connection.cursor);
-  const hasCover = orderedRead(connection, rows, fresh);
-  for (const row of fresh) {
-    inputAddress(connection, rows, row, hasCover);
-    indexedReply(connection, rows, row);
+  connection.transcriptWatch ??= watchOwner(path, () => connection.reread());
+  for (const row of rows.slice(connection.cursor)) {
+    rootRow(connection, row, owner);
+    ownNews(connection, rows, row);
+    inputAddress(connection, rows, row);
     observeTask(connection, row, owner);
     connection.cursor += 1;
   }
-  const latest = rows.findLast((row) => row.type === "PLANNER_RESPONSE" || row.type === "USER_INPUT");
-  if (latest && typeof latest.step_index === "number") {
-    clearPrevious(connection, latest.step_index, frame);
+  if (stop !== undefined) {
+    endAnswer(connection, rows, stop);
   }
-  if (latest?.type === "PLANNER_RESPONSE" && latest.status === "DONE" && latest.source === "MODEL") {
-    permission(connection, latest, frame, owner);
-  }
-  if (stop || (connection.listener === undefined && idle(frame, connection.keyboard.ui))) {
-    projectResult(connection, rows, stop);
-  }
+  streamAnswer(connection, rows);
+  return rows;
 }
 
-// A Stop with an index addresses exactly that slice of the native log. An
-// unindexed Stop cannot disambiguate two outstanding Desktop reply addresses.
-function projectResult(connection: TerminalOwner, rows: readonly JsonRecord[], stop?: Stop): void {
-  const end = stop?.step;
-  let source = rows;
-  if (end !== undefined) {
-    source = rows.filter((r) => typeof r.step_index === "number" && r.step_index <= end);
-  }
-  const step = replyStep(source, stop);
-  if (step === undefined) {
-    connection.log("unaddressed result");
+/** AGY's Stop ends the newest input it has read, and what it said to that is in its record by then. */
+function endAnswer(connection: TerminalOwner, rows: readonly JsonRecord[], termination: Termination): void {
+  const step = rows.findLast(opensAnswer)?.step_index;
+  if (typeof step !== "number") {
     return;
   }
   const id = connection.outputIds.get(step);
-  if (id === undefined) {
-    return;
-  }
-  const isIdle = source.length === rows.length;
-  if (stop && stop.termination !== "natural") {
-    if (!addressesFailure(source, step, end)) {
-      connection.log("unaddressed Stop");
-      return;
-    }
-    if (
-      connection.permission &&
-      connection.permission.planner > step &&
-      (end === undefined || connection.permission.planner <= end)
-    ) {
-      clearPrevious(connection, step, "");
-    }
-    connection.outputIds.delete(step);
-    finishStop(connection, id, stop.termination, isIdle);
-    return;
-  }
-  const result = plannerEnd(source, step, stop, !stop);
-  if (result) {
-    connection.outputIds.delete(step);
-    finishReply(connection, id, result, isIdle);
-    return;
-  }
-  // Stop can beat its planner to disk. Recheck both native step
-  // addresses when it arrives, in case an intervening input appears.
-  if (
-    end !== undefined &&
-    end > step &&
-    !source.some((row) => row.step_index === end) &&
-    !plannerEnd(source, step, undefined, true)
-  ) {
-    connection.outputIds.set(end, id);
-  }
-}
-function indexedReply(connection: TerminalOwner, rows: readonly JsonRecord[], row: JsonRecord): void {
-  const step = row.step_index;
-  if (row.type !== "PLANNER_RESPONSE" || typeof step !== "number") {
-    return;
-  }
-  const id = connection.outputIds.get(step);
-  if (id === undefined) {
-    return;
-  }
   connection.outputIds.delete(step);
-  const input = rows.slice(0, connection.cursor).findLast((r) => r.type === "USER_INPUT")?.step_index;
-  if (typeof input !== "number" || connection.outputIds.get(input) !== id) {
-    connection.log("unaddressed planner");
+  if (id === undefined) {
+    connection.log("unaddressed Stop");
     return;
   }
-  const result = plannerEnd([row], input, { termination: "natural", step }, false);
-  if (result) {
-    connection.outputIds.delete(input);
-    finishReply(connection, id, result, connection.cursor === rows.length - 1);
+  const isCompaction =
+    termination === "custom_hook" && isShortened(rows, step, connection.keyboard.ui.labels.compact);
+  if (isCompaction) {
+    finishReply(connection, id, { response: "", model: undefined, step, source: "compaction" }, true);
+  } else if (termination === "cancelled" || termination === "custom_hook" || termination === "failed") {
+    finishStop(connection, id, termination);
+  } else {
+    const said = plannerEnd(rows, step) ?? { response: "", model: undefined, step };
+    finishReply(connection, id, { ...said, source: "stop_and_planner" }, true);
   }
-}
-function finishReply(
-  connection: TerminalOwner,
-  id: string,
-  result: NonNullable<ReturnType<typeof plannerEnd>>,
-  isIdle: boolean,
-): void {
-  connection.log(result.source);
-  connection.observe({ kind: "terminal", id, status: "success", isIdle, result });
 }
 function finishStop(
   connection: TerminalOwner,
   id: string,
-  termination: Stop["termination"],
-  isIdle: boolean,
+  termination: "cancelled" | "custom_hook" | "failed",
 ): void {
   let status: "interrupted" | "stopped" | "failed" = "failed";
   if (termination === "cancelled") {
@@ -139,154 +75,24 @@ function finishStop(
   if (termination === "custom_hook") {
     status = "stopped";
   }
-  connection.observe({
-    kind: "terminal",
-    id,
-    status,
-    isIdle,
-    result: { termination, source: "native_stop" },
-  });
-}
-function explicitInput(row: JsonRecord): string | undefined {
-  if (row.type !== "USER_INPUT" || row.source !== "USER_EXPLICIT" || row.status !== "DONE") {
-    return;
-  }
-  return USER_REQUEST.exec(stringField(row, "content") ?? "")?.[1];
-}
-function orderedRead(
-  connection: TerminalOwner,
-  rows: readonly JsonRecord[],
-  fresh: readonly JsonRecord[],
-): boolean {
-  const inputs: string[] = [];
-  const explicit = fresh.filter((record) => record.type === "USER_INPUT");
-  if (explicit.length < 2) {
-    return false;
-  }
-  const prior = rows
-    .slice(0, connection.cursor)
-    .findLast((record) => record.type === "USER_INPUT")?.step_index;
-  let previous = -1;
-  if (typeof prior === "number") {
-    previous = prior;
-  }
-  for (const row of explicit) {
-    const text = explicitInput(row);
-    const step = row.step_index;
-    if (text === undefined || typeof step !== "number" || !Number.isSafeInteger(step) || step <= previous) {
-      return false;
-    }
-    if (row.content !== `<USER_REQUEST>\n${text}\n</USER_REQUEST>`) {
-      return false;
-    }
-    previous = step;
-    inputs.push(text);
-  }
-  return completeCover(connection.keyboard, inputs);
-}
-function inputAddress(
-  connection: TerminalOwner,
-  rows: readonly JsonRecord[],
-  row: JsonRecord,
-  hasCover: boolean,
-): void {
-  const step = row.step_index;
-  const payload = explicitInput(row);
-  if (typeof step !== "number" || payload === undefined) {
-    return;
-  }
-  const group = connection.keyboard.pickup(payload, step, hasCover);
-  if (group.length === 1) {
-    connection.outputIds.set(step, required(group[0]));
-  } else if (group.length > 1) {
-    // A grouped USER_INPUT names multiple messages. Route the single
-    // reply only when AGY shows the parent tool call it continued.
-    const prior = rows.slice(0, connection.cursor);
-    const planner = prior.findLast((r) => r.type === "PLANNER_RESPONSE" || r.type === "USER_INPUT");
-    const parent = prior.findLast((r) => r.type === "USER_INPUT")?.step_index;
-    if (
-      planner?.type === "PLANNER_RESPONSE" &&
-      arrayField(planner, "tool_calls").length > 0 &&
-      typeof parent === "number"
-    ) {
-      moveAddress(connection, parent, step);
-    }
-  }
-}
-function moveAddress(connection: TerminalOwner, from: number, to: number): void {
-  const id = connection.outputIds.get(from);
-  if (id !== undefined) {
-    connection.outputIds.delete(from);
-    connection.outputIds.set(to, id);
-  }
-}
-function observeTask(connection: TerminalOwner, row: JsonRecord, owner: string): void {
-  if (connection.options.standard) {
-    connection.routes.tasks.childResult(owner, row);
-    // A terminal foreground tool result retires its launch address.
-    // Only the independent background completion envelope can end a task.
-    if (
-      row.source === "MODEL" &&
-      row.type === "GENERIC" &&
-      (row.status === "ERROR" || row.status === "DONE") &&
-      !arrayField(row, "truncated_fields").includes("content")
-    ) {
-      connection.routes.tasks.step({ [wireNames.stepIndex]: row.step_index, state: row.status }, owner);
-    }
-  }
-  const task = terminalTask(row, owner);
-  if (task) {
-    if (connection.options.standard) {
-      // The transcript and the next invocation can witness the same start.
-      // Consume the one launch address. A stopped address cannot finish twice.
-      if (task.state === "RUNNING") {
-        connection.routes.tasks.running(task.index, owner);
-      } else {
-        connection.routes.tasks.step(
-          {
-            state: task.state,
-            [wireNames.stepIndex]: task.index,
-            [wireNames.stepType]: "tool",
-            [wireNames.toolName]: "run_command",
-          },
-          owner,
-        );
-      }
-    } else {
-      connection.observe(legacyTask(task));
-    }
-  }
-}
-function clearPrevious(connection: TerminalOwner, index: number, frame: string): void {
-  if (connection.permission && connection.permission.planner !== index) {
-    if (connection.permission.reply) {
-      connection.observe({ kind: "withdrawn", id: connection.permission.reply.id });
-    }
-    connection.permission = undefined;
-  }
-  if (
-    connection.permission?.reply &&
-    (editor(frame, [], connection.keyboard.ui) || idle(frame, connection.keyboard.ui))
-  ) {
-    connection.observe({ kind: "withdrawn", id: connection.permission.reply.id });
-    // A complete editor confirms this prompt is no longer addressed.
-    // Keep only its planner cursor to suppress a stale redraw.
-    connection.permission.reply = undefined;
-  }
+  endLive(connection);
+  const result = { termination, source: "native_stop" };
+  connection.observe({ kind: "terminal", id, status, isIdle: true, result });
 }
 
 function disconnectReplies(connection: TerminalOwner): void {
   const owner = connection.currentOwner();
+  endLive(connection);
   if (owner === undefined || owner === "") {
     return;
   }
   const path = join(connection.profile, "brain", owner, ".system_generated/logs/transcript_full.jsonl");
   for (const row of ownerRows(path) ?? []) {
     const step = row.step_index;
-    if (row.type === "USER_INPUT" && typeof step === "number") {
+    if (opensAnswer(row) && typeof step === "number") {
       const id = connection.outputIds.get(step);
-      if (id !== undefined) {
-        connection.outputIds.delete(step);
+      connection.outputIds.delete(step);
+      if (id !== undefined && id !== UNASKED) {
         connection.observe({ kind: "lost", id });
       }
     }

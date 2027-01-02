@@ -1,6 +1,10 @@
 import type { ProcessEvents } from "@seatd/host/process-events.port";
 import { PipeLineFramer } from "@seatd/protocol/pipe-line-framer";
-import type { PipeOutputFrameBody, PipeStreamV2Descriptor } from "@seatd/protocol/pipe-stream.types";
+import type {
+  PipeOutputFrameBody,
+  PipeProcessTerminal,
+  PipeStreamV2Descriptor,
+} from "@seatd/protocol/pipe-stream.types";
 import type { ChildSubscriber, OutputCut } from "../pipe/pipe-child-capture.adapter.ts";
 import type { ChildExit, PipeRunDeps } from "../pipe/pipe-run.types.ts";
 import { signalExitOf } from "../pipe/pipe-signals.policy.ts";
@@ -36,7 +40,13 @@ function framerOf(
 function recordStreamChild(
   run: StreamV2CaptureRun,
   child: number,
-  program: { readonly pid: number; readonly command: string; readonly cwd: string },
+  program: {
+    readonly pid: number;
+    readonly command: string;
+    readonly cwd: string;
+    /** The terminal the launcher holds for this program, which its frames then say. */
+    readonly terminal?: PipeProcessTerminal | undefined;
+  },
 ): ChildSubscriber {
   const { journal, timer, parentPid } = run;
   const meta = (): { child: number; at: number } => ({ child, at: timer.now() });
@@ -46,6 +56,7 @@ function recordStreamChild(
     command: program.command,
     cwd: program.cwd,
     coverage: "partial",
+    ...(program.terminal !== undefined && { terminal: program.terminal }),
   } as const;
   const stop = observeProcesses({ ...run, generation: child }, program.pid);
   const record = (body: PipeOutputFrameBody): void => {

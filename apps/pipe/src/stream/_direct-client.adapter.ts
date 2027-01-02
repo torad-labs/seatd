@@ -1,7 +1,8 @@
 import { ownFolder, owning } from "../acp/_acp-owned-processes.ts";
-import { runtimeEnvOf } from "../acp/_acp-reconnect-scene.ts";
 import { parseJsonRecordLine } from "../acp/acp-json.policy.ts";
 import type { JsonRecord } from "../acp/acp-json.types.ts";
+import { AGY_PROFILE } from "../adapters/agy-state/agy-paths.policy.ts";
+import { homeEnv } from "../adapters/host-files/_native-fixture.ts";
 import { realPathOf } from "../adapters/host-files/real-path.adapter.ts";
 
 const PIPE = Bun.fileURLToPath(new URL("../main.ts", import.meta.url));
@@ -11,11 +12,15 @@ async function directClient(
   const folder = `/tmp/sd-direct-${crypto.randomUUID()}`;
   ownFolder(folder);
   const root = (await realPathOf(folder)) ?? folder;
+  // What the terminal needs to exist before it is asked for: a profile and the screen library's place. No frame here
+  // opens AGY, so neither is read.
+  await Bun.write(`${root}/${AGY_PROFILE}/settings.json`, "{}");
+  await Bun.write(`${root}/.local/lib/seatd/libseatd_screen.so`, "");
   const child = owning(
     Bun.spawn({
-      cmd: [process.execPath, PIPE, "--agy", "--agy-wire=direct", `--agy-bin=${root}/uninstalled`],
+      cmd: [process.execPath, PIPE, "--agy", "--agy-wire=interactive", `--agy-bin=${root}/uninstalled`],
       cwd: root,
-      env: runtimeEnvOf(root),
+      env: homeEnv(root),
       stdin: "pipe",
       stdout: "pipe",
       stderr: "pipe",

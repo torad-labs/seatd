@@ -32,7 +32,7 @@ const DAEMON_ENTRY = "apps/daemon/src/main.ts";
 /** The terminal holder is started by its own unit, seatd-holder.service, and has no bin either. */
 const HOLDER_NAME = "seatd-holder";
 const HOLDER_ENTRY = "apps/holder/src/main.ts";
-const NO_SCREEN_LIBRARY = new Set(["seatd-pipe", "seatd-workflows"]);
+const NO_SCREEN_LIBRARY = new Set(["seatd-workflows"]);
 const MULTICALL_NAME = "seatd";
 const MULTICALL_ENTRY = "scripts/seatd-multicall.ts";
 const MULTICALL_DEFINE: string = `${SEATD_BUILD_DEFINE.multicall}=true`;
@@ -136,7 +136,7 @@ const stageLibrary = async (
   stage: string,
   { built, target }: BuildRequest,
 ): Promise<string[] | undefined> => {
-  // Neither the standalone pipe nor the coordinator opens the screen engine.
+  // The coordinator alone never opens the screen engine.
   if (built.every(({ name }) => NO_SCREEN_LIBRARY.has(name))) {
     return [];
   }

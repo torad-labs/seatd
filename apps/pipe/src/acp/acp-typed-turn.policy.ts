@@ -21,8 +21,4 @@ function isTypedTurn(entry: Pick<QueuedUserAction, "origin">): boolean {
   return entry.origin === undefined || entry.origin.kind === "human";
 }
 
-function isPriorityNow({ line, origin }: Pick<QueuedUserAction, "line" | "origin">): boolean {
-  return origin?.kind !== "peer" && line.priority === "now";
-}
-
-export { isPriorityNow, isTypedTurn, queuedOriginOf };
+export { isTypedTurn, queuedOriginOf };

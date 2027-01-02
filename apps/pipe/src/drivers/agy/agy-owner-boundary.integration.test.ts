@@ -5,7 +5,15 @@ import { wireNames } from "../../stream/operation-keys.policy.ts";
 import { user } from "../../translators/_desktop-cases.ts";
 import { a, b } from "../../translators/_desktop-samples.ts";
 import { encodeDesktop } from "../../translators/desktop-wire.policy.ts";
-import { type OwnershipScene, panel, paste, scene } from "./_ownership-scene.adapter.ts";
+import {
+  liveEditor,
+  type OwnershipScene,
+  panel,
+  paste,
+  queue,
+  row,
+  scene,
+} from "./_ownership-scene.adapter.ts";
 import { driver } from "./_terminal-input.adapter.ts";
 import { receiveHook } from "./agy-terminal-hook.adapter.ts";
 
@@ -78,26 +86,20 @@ for (const event of ["PreInvocation", "PreToolUse"]) {
       });
       expect(answers.some((v) => v.terminationBehavior === "terminate" || v.decision === "deny")).toBe(false);
       expect(s.writes).toEqual([`${paste("B")}\r`]);
-      expect(["unavailable", "no_transport"]).toContain(await outcome);
+      expect(await outcome).toBe("local");
       expect(s.frames.some((f) => f.type === "control_response")).toBe(true);
     } finally {
       await s.close();
     }
   });
 }
-test("a live invocation accepts an interrupt immediately and never relays it to another invocation", async () => {
-  const s = scene();
-  try {
-    owner(s);
-    const active = hook(s, { hookEventName: "PreInvocation", stepIdx: 1 });
-    await s.control(interrupt);
-    expect(active).toEqual([{ terminationBehavior: "terminate" }]);
-    const later = hook(s, { hookEventName: "PreInvocation", stepIdx: SECOND });
-    expect(later.some((x) => x.terminationBehavior === "terminate")).toBe(false);
-  } finally {
-    await s.close();
-  }
-});
+const AFTER_BOTH: unknown[] = [
+  "transferring",
+  "transferring",
+  { [wireNames.userMessageUuid]: a, [wireNames.isError]: false, result: "reply A" },
+];
+const results = (s: OwnershipScene): JsonRecord[] => s.frames.filter((f) => f.type === "result");
+/** AGY answers A whole and reads B, and its Stop for A never comes. */
 function independent(s: OwnershipScene): unknown[] {
   const path = owner(s);
   const firstWrite = s.bound.read(encodeDesktop(user(a, "A")));
@@ -107,40 +109,84 @@ function independent(s: OwnershipScene): unknown[] {
   const secondWrite = s.bound.read(encodeDesktop(user(b, "B")));
   writeFileSync(path, first + pair("B", SECOND));
   s.show(panel);
-  return [firstWrite, secondWrite, s.frames.filter((f) => f.type === "result")];
+  return [firstWrite, secondWrite, ...results(s)];
 }
 for (const failure of [false, true]) {
-  test(`A lost Stop cannot claim B's indexed result, failure=${failure}`, async () => {
+  test(`A, whose Stop was lost, ends when AGY reads B, and B's Stop ends B alone, failure=${failure}`, async () => {
     const s = scene();
     try {
-      expect(independent(s)).toEqual(["transferring", "transferring", []]);
-      const last = { ...stop, stepIdx: LAST, ...(failure && { error: "B failed" }) };
+      expect(independent(s)).toMatchObject(AFTER_BOTH);
+      const last = { ...stop, ...(failure && { error: "B failed" }) };
       hook(s, last);
       hook(s, last);
-      const results = (): JsonRecord[] => s.frames.filter((f) => f.type === "result");
-      expect(results()).toMatchObject([{ [wireNames.userMessageUuid]: b, [wireNames.isError]: failure }]);
-      expect(results()[0]?.result === "reply B").toBe(!failure);
-      hook(s, { ...stop, stepIdx: 2 });
-      expect(results()).toMatchObject([
-        { [wireNames.userMessageUuid]: b },
-        { [wireNames.userMessageUuid]: a, result: "reply A" },
-      ]);
+      expect(results(s)).toHaveLength(2);
+      expect(results(s)[1]).toMatchObject({
+        [wireNames.userMessageUuid]: b,
+        [wireNames.isError]: failure,
+      });
+      expect(results(s)[1]?.result === "reply B").toBe(!failure);
     } finally {
       await s.close();
     }
   });
 }
-test("an unindexed late Stop cannot choose between A and B", async () => {
+test.each([
+  ["a reason nobody here knows", { terminationReason: "MAX_STEPS" }, "reply B", []],
+  ["no reason", { terminationReason: "" }, "reply B", []],
+  ["no words", {}, "", []],
+  // What AGY wrote before either of these is no answer of its own.
+  ["a tool called last", {}, "", [{ [wireNames.toolCalls]: [{ name: "work" }] }]],
+  ["its last words cut short", {}, "", [{ status: "RUNNING" }]],
+])("AGY's Stop ends its answer also with %s, once", async (_, given, result, later) => {
   const s = scene();
   try {
-    expect(independent(s)).toEqual(["transferring", "transferring", []]);
-    hook(s, { ...stop, error: "unaddressed" });
-    hook(s, stop);
-    expect(s.frames.some((f) => f.type === "result")).toBe(false);
-    hook(s, { ...stop, stepIdx: LAST });
-    expect(s.frames.filter((f) => f.type === "result")).toMatchObject([
-      { [wireNames.userMessageUuid]: b, result: "reply B" },
+    const path = owner(s);
+    s.bound.read(encodeDesktop(user(b, "B")));
+    const [input, reply] = pair("B", 1).split("\n");
+    let said = result;
+    if (later.length > 0) {
+      said = "reply B";
+    }
+    const rows = [input, String(reply).replace("reply B", said)];
+    const more = { ...JSON.parse(String(reply)), content: "more", [wireNames.stepIndex]: SECOND };
+    rows.push(...later.map((fields) => JSON.stringify({ ...more, ...fields })));
+    writeFileSync(path, rows.map((line) => `${line}\n`).join(""));
+    s.show(panel);
+    expect(results(s)).toEqual([]);
+    hook(s, { ...stop, ...given });
+    hook(s, { ...stop, error: "late" });
+    expect(results(s)).toHaveLength(1);
+    expect(results(s)).toMatchObject([
+      { [wireNames.userMessageUuid]: b, [wireNames.isError]: false, result },
     ]);
+  } finally {
+    await s.close();
+  }
+});
+
+test("AGY's Stop ends its answer while a command goes on, and what AGY says when that ends is a turn of its own", async () => {
+  const s = scene();
+  try {
+    const path = owner(s);
+    const state = (): unknown[] => s.frames.filter((f) => f.state === "running" || f.state === "idle");
+    expect(s.bound.read(encodeDesktop(user(a, "A")))).toBe("transferring");
+    const first = pair("A", 1);
+    writeFileSync(path, first);
+    s.show(panel);
+    hook(s, { ...stop, fullyIdle: false });
+    expect(results(s)).toMatchObject([{ [wireNames.userMessageUuid]: a, result: "reply A" }]);
+    const news = pair("the command ended", SECOND).replace("USER_INPUT", "SYSTEM_MESSAGE");
+    writeFileSync(path, first + news);
+    s.show(panel);
+    expect(results(s)).toHaveLength(1);
+    hook(s, stop);
+    hook(s, stop);
+    expect(results(s)).toHaveLength(2);
+    expect(results(s)[1]).toMatchObject({ result: "reply the command ended", [wireNames.isError]: false });
+    expect(results(s)[1]).not.toHaveProperty(wireNames.userMessageUuid);
+    expect(state()).toMatchObject(["running", "idle", "running", "idle"].map((x) => ({ state: x })));
+    // Nobody's message is said to have started.
+    expect(s.frames.filter((f) => f.state === "started")).toHaveLength(1);
   } finally {
     await s.close();
   }
@@ -149,67 +195,49 @@ test("an unindexed late Stop cannot choose between A and B", async () => {
 const next = (id: string, text = id) =>
   ({ kind: "defer", id, priority: "next", parts: [text], isInput: true }) as const;
 const click = { kind: "queueUpdate", id: "click", target: "A", priority: "now" } as const;
-for (const folded of [true, false]) {
-  test(`no unissued click can hold a free editor without a transcript, folded=${folded}`, () => {
-    using transport = driver();
-    const { io, show, events, writes } = transport;
-    if (folded) {
-      io.submit(next("A", "one\ntwo"));
-      show(["one…"]);
-      io.submit(next("B"));
-      show(["one…"], "B");
-      show(["one…", "B"]);
-    } else {
-      io.submit(next("A"));
-      show([], "A");
-      show(["A"]);
-      show([]);
-    }
-    io.control(click);
-    show([]);
-    expect(io.writable(next("C"))).toBeUndefined();
-    io.submit(next("C"));
-    show([], "C");
-    show(["C"]);
-    expect(writes.slice(-2)).toEqual([paste("C"), "\r"]);
-    expect(writes).not.toContain("\x1bm");
-    expect(events.filter((e) => e.id === "click")).toMatchObject([
-      { kind: "unavailable", reason: "uncertain" },
-    ]);
-  });
-}
-test("a single ambiguous native row cannot acknowledge either of two independent identical pastes", () => {
-  using transport = driver();
-  const { io, show, writes, events } = transport;
-  for (const id of ["A", "B"]) {
-    io.submit(next(id, "same"));
-    show([], "same");
-    show([]);
-  }
-  expect(writes).toEqual([paste("same"), "\r", paste("same"), "\r"]);
-  expect(io.pickup("same", SECOND)).toEqual([]);
-  expect(events.some((e) => e.kind === "pickup")).toBe(false);
-  expect(io.writable(next("C"))).toBeUndefined();
-});
-test("an unobserved multiline A cannot absorb a native B and C group", () => {
+test("a Desktop message that was typed first is the one AGY's text names, also when two others could make it up", () => {
   using transport = driver();
   const { io, show, events, writes } = transport;
   io.submit(next("A", "x\ny"));
   show([]);
   io.submit(next("B", "x"));
-  show([], "x");
   show(["x"]);
   io.submit(next("C", "y"));
-  show(["x"], "y");
   show(["x", "y"]);
-  io.control({ ...click, target: "B" });
+  expect(io.control({ ...click, target: "B" })).toBe("local");
   expect(writes.at(-1)).toBe("\x1bm");
-  const ids = io.pickup("x\ny", LAST);
-  expect([[], ["B", "C"]]).toContainEqual(ids);
-  expect(events.some((e) => e.kind === "pickup" && e.id === "A")).toBe(false);
+  expect(io.pickup("x\ny", LAST)).toEqual(["A"]);
+  expect(io.pickup("x\ny", LAST)).toEqual(["B", "C"]);
+  expect(events.filter((e) => e.kind === "pickup").map((e) => e.id)).toEqual(["A", "B", "C"]);
   show([]);
   expect(io.writable(next("D"))).toBeUndefined();
 });
+test("equal messages are read in the order they were typed, and an input of nobody's takes none of them", async () => {
+  const s = scene();
+  const started = (): unknown[] => s.frames.filter((f) => f.state === "started").map((f) => f.command_uuid);
+  try {
+    const { file, live } = liveEditor(s);
+    const inputs = Array.from("ABC", () => user(crypto.randomUUID(), "A", "next"));
+    const [first, second, third] = inputs.map((one) => one.id);
+    queue(s, live, inputs);
+    let rows = row("different", 0);
+    for (const [index, expected] of [[], [first], [first, second], [first, second, third]].entries()) {
+      if (index > 0) {
+        rows += row("A", index);
+      }
+      writeFileSync(file, rows);
+      live([]);
+      live([]);
+      expect(started()).toEqual(expected);
+    }
+    writeFileSync(file, rows + row("A", LAST));
+    live([]);
+    expect(started()).toHaveLength(inputs.length);
+  } finally {
+    await s.close();
+  }
+});
+
 test("a failed child reports its own bound call once, leaving sibling and parent independent", async () => {
   const s = scene();
   try {

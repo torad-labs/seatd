@@ -7,7 +7,6 @@ import type {
   TurnEndedFact,
   TurnOutcome,
 } from "./acp-interaction.types.ts";
-import { isInteractionFact } from "./acp-interaction-kinds.policy.ts";
 import type { SessionFact } from "./acp-interaction-work.types.ts";
 
 /*
@@ -19,6 +18,11 @@ const SOURCE = "desktop-session";
 const A = "5eed0000-0000-4000-8000-0000000000a1";
 const B = "5eed0000-0000-4000-8000-0000000000b2";
 const S = "5eed0000-0000-4000-8000-0000000000c3";
+
+const KINDS: readonly string[] = ["generation", "input", "turn", "prompt"];
+function isInteractionFact(fact: SessionFact): fact is InteractionFact {
+  return KINDS.includes(fact.kind);
+}
 
 const SETTLED_OR_DROPPED = /withdrawn|dropped/u;
 

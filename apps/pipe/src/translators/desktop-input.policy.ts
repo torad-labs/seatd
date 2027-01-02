@@ -2,39 +2,69 @@ import { arrayField, isJsonRecord, recordField, stringField } from "../acp/acp-j
 
 import type { JsonRecord } from "../acp/acp-json.types.ts";
 
-import type { Command } from "../stream/operation.types.ts";
+import type { Command, SentFile } from "../stream/operation.types.ts";
 
 const CALLBACK_TIMEOUT = /^(?:timeout|timed out|ETIMEDOUT)$/iu;
-function textParts(message: JsonRecord | undefined): string[] {
-  const raw = stringField(message, "content");
-  const parts: string[] = [];
-  if (raw === undefined) {
-    for (const block of arrayField(message, "content")) {
-      if (!isJsonRecord(block) || block.type !== "text" || typeof block.text !== "string") {
-        return [];
-      }
-      parts.push(block.text);
-    }
-  } else {
-    parts.push(raw);
-  }
-  return parts;
+/** The end of a file's name, from what Desktop says the file is: `image/png`, `application/pdf`. */
+const FILE_KIND = /\/(?<kind>[a-z0-9]{1,8})$/u;
+
+interface Content {
+  readonly parts: string[];
+  readonly files: SentFile[];
 }
-function user(frame: JsonRecord, session?: string): Command {
+/** Adds one block of a message, or says that it is none a person's message has. */
+function addBlock(content: Content, block: unknown): boolean {
+  if (!isJsonRecord(block)) {
+    return false;
+  }
+  const source = recordField(block, "source");
+  const body = stringField(source, "data");
+  if (block.type === "text" && typeof block.text === "string") {
+    content.parts.push(block.text);
+    return true;
+  }
+  if (block.type !== "image" && block.type !== "document") {
+    return false;
+  }
+  const link = stringField(source, "url");
+  if (source?.type === "base64" && body !== undefined) {
+    const extension = FILE_KIND.exec(stringField(source, "media_type") ?? "")?.groups?.kind ?? "file";
+    content.files.push({ extension, base64: body });
+    return true;
+  }
+  const text = body ?? link;
+  if (text === undefined) {
+    return false;
+  }
+  content.parts.push(text);
+  return true;
+}
+function contentOf(message: JsonRecord | undefined): Content {
+  const raw = stringField(message, "content");
+  if (raw !== undefined) {
+    return { parts: [raw], files: [] };
+  }
+  const content: Content = { parts: [], files: [] };
+  if (arrayField(message, "content").every((block) => addBlock(content, block))) {
+    return content;
+  }
+  return { parts: [], files: [] };
+}
+function user(frame: JsonRecord): Command {
   const id = stringField(frame, "uuid") ?? "";
   const message = recordField(frame, "message");
-  const parts = textParts(message);
+  const { parts, files } = contentOf(message);
   if (
     id.length === 0 ||
     message?.role !== "user" ||
-    (session !== undefined && frame.session_id !== undefined && frame.session_id !== session) ||
     (frame.send_now !== undefined && typeof frame.send_now !== "boolean") ||
-    !parts.some((text) => text.trim()) ||
+    !(files.length > 0 || parts.some((text) => text.trim())) ||
     (frame.parent_tool_use_id !== null && frame.parent_tool_use_id !== undefined)
   ) {
     return { kind: "invalid", id, isInput: true };
   }
-  return directed(frame, id, userPriority(frame, id, parts));
+  const sent = { id, parts, ...(files.length > 0 && { files }) };
+  return directed(frame, id, userPriority(frame, sent));
 }
 function directed(frame: JsonRecord, id: string, command: Command): Command {
   const origin = recordField(frame, "origin");
@@ -55,16 +85,16 @@ function directed(frame: JsonRecord, id: string, command: Command): Command {
   }
   return command;
 }
-function userPriority(frame: JsonRecord, id: string, parts: string[]): Command {
-  if (
-    (frame.quick_reply !== undefined && typeof frame.quick_reply !== "boolean") ||
-    frame.quick_reply === true ||
-    (frame.send_now === true && frame.priority === "later")
-  ) {
+function userPriority(
+  frame: JsonRecord,
+  sent: { readonly id: string; readonly parts: string[]; readonly files?: SentFile[] },
+): Command {
+  const { id } = sent;
+  if (frame.send_now === true && frame.priority === "later") {
     return { kind: "unmapped", name: "user-options", id, isInput: true };
   }
   if (frame.priority === "later" || (frame.priority === "next" && frame.send_now !== true)) {
-    return { kind: "defer", id, parts, priority: frame.priority, isInput: true };
+    return { kind: "defer", ...sent, priority: frame.priority, isInput: true };
   }
   if (
     frame.priority !== undefined &&
@@ -75,9 +105,9 @@ function userPriority(frame: JsonRecord, id: string, parts: string[]): Command {
     return { kind: "invalid", id, isInput: true };
   }
   if (frame.send_now === true || frame.priority === "now") {
-    return { kind: "steer", parts, id };
+    return { kind: "steer", ...sent };
   }
-  return { kind: "submit", parts, id };
+  return { kind: "submit", ...sent };
 }
 
 function callbackError(id: string, response: JsonRecord): Command {
@@ -119,7 +149,15 @@ function permission(id: string, body: JsonRecord, call: string | undefined): Com
   const answer = recordField(body, "updatedInput");
   const route = { ...(call !== undefined && { call }) };
   if (body.behavior === "deny") {
-    return { kind: "decision", id, ...route, verdict: "deny" };
+    const message = stringField(body, "message");
+    return {
+      kind: "decision",
+      id,
+      ...route,
+      verdict: "deny",
+      ...(message !== undefined && message.trim() !== "" && { message }),
+      ...(body.interrupt === true && { isInterrupt: true }),
+    };
   }
   const changes = body.updatedPermissions;
   if (

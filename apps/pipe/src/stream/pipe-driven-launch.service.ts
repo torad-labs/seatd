@@ -16,7 +16,7 @@ import { type Configured, type DrivenOptions, RAW } from "./pipe-driven-session.
 import { launchProfileOf } from "./pipe-launch-profile.adapter.ts";
 
 /** Adapters that hold the program's own conversation, which no client's lines may come between. */
-const SPEAKS_ALONE: ReadonlySet<unknown> = new Set(["acp", "agy"]);
+const SPEAKS_ALONE: ReadonlySet<unknown> = new Set(["acp"]);
 
 async function translationOf(
   spec: unknown,

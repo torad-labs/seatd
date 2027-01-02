@@ -1,6 +1,5 @@
 import { expect, test } from "bun:test";
 import { controlLine, findControlReply } from "../acp/_acp-fake.ts";
-import { answerTo as agyAnswerTo } from "../acp/_acp-settings-write.ts";
 import { waitUntil } from "../acp/_acp-wait.ts";
 import { recordField, stringField } from "../acp/acp-json.policy.ts";
 import type { JsonValue } from "../acp/acp-json.types.ts";
@@ -14,10 +13,10 @@ import {
 } from "./_codex-send-now-world.ts";
 
 /*
- * A settings write on a Codex session gets the answer the agy translator gives: an effort is applied whatever rides
- * along, the keys not taken named in the reply, and a write with nothing to take is refused by the names of its keys and
- * permission kinds, never their values. Codex enforces none of Claude Code's permission rules, so the start-session
- * launch rule the agy translator takes is said here not to be in force, naming its kind. Issue #135: Desktop is never
+ * A settings write on a Codex session: an effort is applied whatever rides along, the keys not taken named in the
+ * reply, and a write with nothing to take is refused by the names of its keys and permission kinds, never their values.
+ * Codex enforces none of Claude Code's permission rules, so the start-session launch rule is said not to be in force,
+ * naming its kind. Issue #135: Desktop is never
  * told rules are in force when nothing applies them. What a permissions write does change is
  * `codex-session-folders.service.test.ts`.
  */
@@ -96,18 +95,15 @@ const REFUSED_WRITES = [
   ["an effort value of only spaces", { effortLevel: "  " }],
   ["many keys", MANY_KEY_SETTINGS],
 ] as const;
-test("Codex and agy refuse the same unsupported settings without applying effort or exposing values", async () => {
+test("Codex refuses unsupported settings without applying effort or exposing values", async () => {
   const messages = await codexAnswers(REFUSED_WRITES);
-  for (const [name, settings] of REFUSED_WRITES) {
-    const agy = await agyAnswerTo(settings);
+  for (const [name] of REFUSED_WRITES) {
     const codex = messages.get(name);
     if (codex === undefined) {
       throw new Error(name);
     }
     expect(codex.subtype, name).toBe("error");
     expect(codex.code, name).toBe("unsupported_request");
-    expect(codex.subtype, name).toBe(agy.subtype);
-    expect(codex.text, name).toBe(agy.text);
     expect(codex.text, name).toStartWith("Unsupported settings; no settings changed.");
     expect(codex.nextTurnEffort, name).toBeUndefined();
     expect(leaksIn(codex.text), name).toEqual([]);
@@ -128,14 +124,12 @@ test("boolean Ultracode preserves the requested effort and cannot set one on its
   ] as const;
   // Keep the effort cases independent: a previous high effort must not make the next write pass.
   for (const [name, settings, effort] of writes) {
-    const agy = await agyAnswerTo(settings);
     const answers = await codexAnswers([[name, settings]]);
-    expect(agy.subtype, name).toBe("success");
     expect(answers.get(name), name).toMatchObject({ subtype: "success", nextTurnEffort: effort });
   }
 });
 
-test("an effort beside keys Codex and agy do not take is applied, and the reply names those keys alone", async () => {
+test("an effort beside keys Codex does not take is applied, and the reply names those keys alone", async () => {
   const writes = [
     ["another key", { effortLevel: "high", autoMode: { rules: [RULE_TEXT] } }, "Keys not applied: autoMode."],
     ["a malformed Ultracode", { effortLevel: "low", ultracode: "false" }, "Keys not applied: ultracode."],
@@ -148,8 +142,6 @@ test("an effort beside keys Codex and agy do not take is applied, and the reply 
   ] as const;
   const answers = await codexAnswers(writes.map(([name, settings]) => [name, settings] as const));
   for (const [name, settings, text] of writes) {
-    const agy = await agyAnswerTo(settings);
-    expect(agy, name).toMatchObject({ subtype: "success", text });
     expect(answers.get(name), name).toMatchObject({
       subtype: "success",
       text,
@@ -160,7 +152,6 @@ test("an effort beside keys Codex and agy do not take is applied, and the reply 
 
 test("Codex takes what it can of a permissions write, and names the rules it does not enforce", async () => {
   const launch = { permissions: { ask: [START_SESSION_RULE] } };
-  expect((await agyAnswerTo(launch)).subtype).not.toBe("error");
   const mixed = {
     permissions: { allow: [RULE_TEXT], additionalDirectories: [FOLDER_PATH] },
     autoMode: { rules: [RULE_TEXT] },

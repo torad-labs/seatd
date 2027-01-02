@@ -170,7 +170,7 @@ type NamedPart = string | "ambiguous" | "unreadable" | undefined;
  * What a connection's own launch witness recorded when `agy` asked its hook about a command. Each answer is one of
  * three: what was recorded, that it is verified nothing was, or that it could not be read. The witness is also told
  * of each row Desktop is shown for a command and of that row's end, so that a command that outlives the connection
- * still has its row (`acp-connection-witnesses.adapter.ts`).
+ * still has its row.
  */
 interface LaunchBindings {
   /** The call a task's name was announced with. It says which call a task is shown under, and binds no launch. */

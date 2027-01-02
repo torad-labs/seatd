@@ -1,6 +1,4 @@
-import type { WakeupTranscriptStep } from "./acp.types.ts";
 import { arrayField, numberField, parseJsonRecordLine, stringField } from "./acp-json.policy.ts";
-import { resultTextOf } from "./acp-result-text.policy.ts";
 
 /*
  * `agy` cuts a long step short in `transcript.jsonl` and keeps the whole of it in `transcript_full.jsonl` beside it,
@@ -35,32 +33,4 @@ function fullStepContentOf(
   return undefined;
 }
 
-/** Replaces a cut transcript step's summary or content with its whole text from `transcript_full.jsonl` when present. */
-function wholeStepFromTail(step: WakeupTranscriptStep, fullTail: string): WakeupTranscriptStep {
-  if (step.stepIndex === undefined) {
-    return step;
-  }
-  if (step.kind === "checkpoint") {
-    const summary = fullStepContentOf(fullTail, { kind: "CHECKPOINT", stepIndex: step.stepIndex });
-    if (summary !== undefined) {
-      return { ...step, summary, isTruncated: false };
-    }
-  } else if (step.kind === "user_input" || step.kind === "planner") {
-    let kind: "USER_INPUT" | "PLANNER_RESPONSE" = "USER_INPUT";
-    if (step.kind === "planner") {
-      kind = "PLANNER_RESPONSE";
-    }
-    const content = fullStepContentOf(fullTail, { kind, stepIndex: step.stepIndex });
-    if (content !== undefined) {
-      return { ...step, content, isTruncated: false };
-    }
-  } else if (step.kind === "tool_result") {
-    const content = fullStepContentOf(fullTail, { kind: "GENERIC", stepIndex: step.stepIndex });
-    if (content !== undefined) {
-      return { ...step, content: resultTextOf(content, step.status === "RUNNING"), isTruncated: false };
-    }
-  }
-  return step;
-}
-
-export { fullStepContentOf, wholeStepFromTail };
+export { fullStepContentOf };

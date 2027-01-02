@@ -54,7 +54,7 @@ async function answerOfHelper(dir: string, token: string): Promise<string> {
 }
 
 test("a running shim of an earlier build hears whether its arrival was recorded, so it writes no line of its own", async () => {
-  await inScene({ isScheduleDenied: false }, async ({ witness }) => {
+  await inScene(async ({ witness }) => {
     const command = await announcedCommand(witness, commandCall(CALL_ID, COMMAND));
     const token = TOKEN.exec(command)?.groups?.token ?? "";
     expect(await answerOfHelper(witness.dir, token)).toBe("recorded\n");

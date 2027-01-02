@@ -121,29 +121,6 @@ function promote(
   }
   return removed;
 }
-function clickCases(): Click[] {
-  const flags = [false, true];
-  return (["held", "deferred"] as const).flatMap((mode) =>
-    flags.flatMap((capability) =>
-      flags.flatMap((accepted) =>
-        flags.flatMap((equal) =>
-          branches({ mode, capability, accepted, equal, late: false, removable: false }),
-        ),
-      ),
-    ),
-  );
-}
-function branches(example: Click): Click[] {
-  const { mode, capability, accepted } = example;
-  const cases = [example];
-  if (capability && !accepted) {
-    cases.push({ ...example, late: true });
-  }
-  if (!(capability || accepted) && mode === "deferred") {
-    cases.push({ ...example, removable: true });
-  }
-  return cases;
-}
 
-export type { Click, Trace };
-export { clickCases, clickTrace };
+export type { Trace };
+export { clickTrace };

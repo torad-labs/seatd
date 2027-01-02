@@ -29,19 +29,14 @@ test("only prose unused by builds and checks can bypass both workflows", () => {
   expect(isUnconsumedProse("README.md")).toBe(false);
   expect(isUnconsumedProse("SECURITY.md")).toBe(false);
   expect(isUnconsumedProse("THIRD_PARTY_NOTICES.md")).toBe(false);
-  expect(isUnconsumedProse("docs/harness-profiles.md")).toBe(false);
   expect(isUnconsumedProse("AGENTS.md")).toBe(false);
 
-  // README, SECURITY, and harness-profiles still run CI tests, while skipping macOS archive builds.
+  // README and SECURITY still run CI tests, while skipping macOS archive builds.
   expect(classifyWorkflowEntries([textEntry("README.md")])).toMatchObject({
     ci: "full",
     packaged: "skip",
   });
   expect(classifyWorkflowEntries([textEntry("SECURITY.md")])).toMatchObject({
-    ci: "full",
-    packaged: "skip",
-  });
-  expect(classifyWorkflowEntries([textEntry("docs/harness-profiles.md")])).toMatchObject({
     ci: "full",
     packaged: "skip",
   });
@@ -55,7 +50,7 @@ test("only prose unused by builds and checks can bypass both workflows", () => {
 
 test("test-only Linux changes may skip packaging but runtime helpers and Desktop checks cannot", () => {
   const entries = [
-    textEntry("apps/pipe/src/acp/acp-ownership-rivals-claim.service.integration.test.ts", "000000", "100644"),
+    textEntry("apps/pipe/src/acp/acp-command-group.adapter.integration.test.ts", "000000", "100644"),
     textEntry("apps/daemon/e2e/turn-inbox-restart.e2e.test.ts"),
     textEntry("packaging/systemd/seatd.service"),
     textEntry("scripts/test-timings.json"),
@@ -66,8 +61,8 @@ test("test-only Linux changes may skip packaging but runtime helpers and Desktop
     ci: "full",
     packaged: "skip",
   });
-  expect(isNonPackagedPath("apps/pipe/src/acp/acp-stop-product-rows.integration.test.ts")).toBe(false);
-  expect(isNonPackagedPath("apps/pipe/src/acp/_acp-ownership-rivals-sweep.ts")).toBe(false);
+  expect(isNonPackagedPath("apps/pipe/src/drivers/agy/agy-product.integration.test.ts")).toBe(false);
+  expect(isNonPackagedPath("apps/pipe/src/drivers/agy/_agy-stand-in.adapter.ts")).toBe(false);
   expect(isNonPackagedPath("fixtures/splice-harness-map/desktop-harnesses.v1.json")).toBe(false);
   expect(isNonPackagedPath("scripts/skipped-tests.ts")).toBe(false);
   expect(isNonPackagedPath("apps/pipe/src/main.ts")).toBe(false);
@@ -84,7 +79,7 @@ test("test-only Linux changes may skip packaging but runtime helpers and Desktop
   expect(
     classifyWorkflowEntries([
       textEntry("docs/architecture.md"),
-      textEntry("apps/pipe/src/acp/acp-stop-product-rows.integration.test.ts"),
+      textEntry("apps/pipe/src/drivers/agy/agy-product.integration.test.ts"),
     ]),
   ).toMatchObject({ ci: "full", packaged: "run" });
 });

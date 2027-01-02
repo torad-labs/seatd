@@ -139,21 +139,6 @@ function owedPeerMessagesOf(records: readonly JsonRecord[]): readonly OwedPeerMe
   return messagesOf(marks, (uuid) => !isDone(marks, uuid));
 }
 
-/** The peer messages a conversation `agy` took back is owed: those it never showed it read, in the order taken. */
-function unreadPeerMessagesOf(
-  records: readonly JsonRecord[],
-  agySessionId: string,
-): readonly OwedPeerMessage[] {
-  const marks = peerMarksOf(records, agySessionId);
-  return messagesOf(marks, (uuid) => !(isDone(marks, uuid) || marks.read.has(uuid)));
-}
-
-/** The peer messages a conversation `agy` took back has read and not answered: it holds them, so is not handed them. */
-function heldPeerUuidsOf(records: readonly JsonRecord[], agySessionId: string): readonly string[] {
-  const marks = peerMarksOf(records, agySessionId);
-  return messagesOf(marks, (uuid) => marks.read.has(uuid) && !isDone(marks, uuid)).map(({ uuid }) => uuid);
-}
-
 /** The records with each of these messages read as the user's turn at its `dequeue`, where `agy` was given it. */
 function withPeerTurns(
   records: readonly JsonRecord[],
@@ -198,11 +183,4 @@ function withAnsweredPeerTurns(records: readonly JsonRecord[]): readonly JsonRec
 }
 
 export type { OwedPeerMessage };
-export {
-  heldPeerUuidsOf,
-  owedPeerMessagesOf,
-  PEER_READ_REASON,
-  unreadPeerMessagesOf,
-  withAnsweredPeerTurns,
-  withOwedPeerTurns,
-};
+export { owedPeerMessagesOf, PEER_READ_REASON, withAnsweredPeerTurns, withOwedPeerTurns };

@@ -889,7 +889,7 @@ Every source file under `apps/*/src/` and structured feature directories names i
 
 - **Declarative CLI knowledge (`default-profiles.json` / `<root>/harness-profiles.json`):** Busy patterns, dialog prompts, session-resume flags, transcript paths, and model-switch routes belong in JSON profile data (`docs/harness-profiles.md`), reloadable on `SIGHUP`, with zero code changes.
 - **Built-in protocol drivers (`apps/pipe/src/`):**
-  - `apps/pipe/src/acp/` (`agy` and general ACP translators) is verified by the 5,000-case `fast-check` state-space property suite (`acp-session-model.service.test.ts`, `acp-turn-background-model.service.test.ts`, `acp-agent-surface.service.test.ts`). Use the injected `turnTimer` port (never raw `setTimeout` / `Bun.sleep`) for session waits, and record trace events before sending across edges.
+  - `apps/pipe/src/drivers/agy/` runs AGY on a terminal the pipe holds. It keeps no session of its own: read [rules.md](../rules.md) before changing it, and run `bun run check:agy-use-cases` against the real `agy` after. `apps/pipe/src/acp/` is a folder name, not the protocol: it holds what the Codex bridge and the terminal share.
   - `apps/pipe/src/codex/` routes events and ends turns through its single-owner tables (`codex-events-by-table`, `codex-turn-ends-in-one-place`).
 
 ### 6.5 Adding a daemon verb and CLI command on wire protocol 1

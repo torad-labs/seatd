@@ -1,36 +1,53 @@
-import { desktopModelsOf } from "../../acp/acp-control-frames.policy.ts";
-import { wireNames } from "../../stream/operation-keys.policy.ts";
-import { required } from "../../stream/operation-value.policy.ts";
 import { editor } from "./agy-editor.policy.ts";
-import { footer, idle, localPickerMenu, pickerEditor, selection } from "./agy-picker.policy.ts";
-import type { Address, TerminalOwner } from "./agy-terminal-owner.types.ts";
+import { modeShown } from "./agy-modes.policy.ts";
+import { idle } from "./agy-picker.policy.ts";
+import { endRefused } from "./agy-terminal-cards.adapter.ts";
+import { answerLocal } from "./agy-terminal-local.adapter.ts";
+import type { TerminalOwner } from "./agy-terminal-owner.types.ts";
 import { paintTerminal } from "./agy-terminal-paint.adapter.ts";
 import type { TerminalProfile } from "./agy-terminal-profile.policy.ts";
+import { relayQuestion } from "./agy-terminal-question.adapter.ts";
+import { publishReady } from "./agy-terminal-ready.adapter.ts";
+import { stopNotice } from "./agy-terminal-stop.adapter.ts";
 import { readTranscript } from "./agy-terminal-transcript.adapter.ts";
 
 const DIAGNOSTIC_ROWS = 8;
-const PICKER_MOVES = 16;
 function redrawTerminal(connection: TerminalOwner, bytes?: Uint8Array): void {
   if (connection.isStopped || connection.screen === undefined) {
     return;
   }
   const { screen } = connection;
-  const wasPicking = connection.address !== undefined;
-  let changed = false;
-  if (bytes !== undefined) {
-    const paint = paintTerminal(connection, screen, bytes);
-    if (paint === undefined) {
-      return;
-    }
-    changed = paint;
+  if (bytes !== undefined && !paintTerminal(connection, screen, bytes)) {
+    return;
   }
   if (!connection.term || screen.isSynchronizing) {
     return;
   }
-  projectFrame(connection, screen.frame(), changed || wasPicking);
+  projectFrame(connection, screen.frame(), true);
+}
+/** AGY wrote in its record, or is to be read again. What it drew last is as it was, and frees no writer. */
+function rereadTerminal(connection: TerminalOwner): void {
+  const { screen, term } = connection;
+  if (!connection.isStopped && term && screen !== undefined && !screen.isSynchronizing) {
+    projectFrame(connection, screen.frame(), false);
+  }
+}
+/** The mode AGY shows, when it is another than the one Desktop was last told. */
+function tellMode(connection: TerminalOwner): void {
+  const { keyboard } = connection;
+  const view = keyboard.view();
+  // AGY draws no mode as it says goodbye, which is not the mode the chat is in.
+  if (view === undefined || keyboard.busy() || connection.isClosing) {
+    return;
+  }
+  const mode = modeShown(keyboard.ui, view);
+  if (mode !== connection.mode) {
+    connection.mode = mode;
+    connection.observe({ kind: "mode", id: connection.routes.uuid(), mode });
+  }
 }
 
-function projectFrame(connection: TerminalOwner, frame: string, hasEvidence: boolean): void {
+function projectFrame(connection: TerminalOwner, frame: string, isDrawn: boolean): void {
   try {
     if (
       connection.opening !== undefined &&
@@ -39,19 +56,18 @@ function projectFrame(connection: TerminalOwner, frame: string, hasEvidence: boo
     ) {
       return;
     }
-    if (connection.address) {
-      pick(connection, frame, connection.address);
-    }
-    if (connection.currentOwner() !== undefined) {
-      readTranscript(connection, frame);
-    }
-    if (
-      (connection.keyboard.busy() || connection.keyboard.has()) &&
-      !editor(frame, [], connection.keyboard.ui)
-    ) {
+    // Before AGY names its conversation there is no transcript to read, and a Stop can still be answered.
+    stopNotice(connection, frame, readTranscript(connection) ?? []);
+    relayQuestion(connection, frame);
+    endRefused(connection);
+    if ((connection.keyboard.busy() || connection.keyboard.has()) && !editor(frame, connection.keyboard.ui)) {
       connection.log(`unrecognized editor layout ${layout(frame, connection.keyboard.ui)}`);
     }
-    resumeKeyboard(connection, hasEvidence);
+    answerLocal(connection, frame);
+    tellMode(connection);
+    if (isDrawn) {
+      connection.keyboard.redraw();
+    }
     if (connection.isClosing) {
       connection.sendEof();
     }
@@ -62,20 +78,6 @@ function projectFrame(connection: TerminalOwner, frame: string, hasEvidence: boo
     connection.log("unconfirmed terminal or transcript");
   }
 }
-function resumeKeyboard(connection: TerminalOwner, hasEvidence: boolean): void {
-  const { keyboard, address } = connection;
-  if (!address && hasEvidence) {
-    const { write } = keyboard;
-    if (write?.wake !== undefined && "resolve" in write.wake) {
-      write.wake.resolve();
-      write.wake = undefined;
-    }
-  }
-  if (!keyboard.waitingForEditor() || hasEvidence) {
-    keyboard.redraw();
-  }
-}
-
 function layout(frame: string, ui: TerminalProfile): string {
   return frame
     .trimEnd()
@@ -84,10 +86,7 @@ function layout(frame: string, ui: TerminalProfile): string {
     .map((line) => symbolOf(line, ui))
     .join("");
 }
-function symbolOf(x: string, ui: TerminalProfile): "q" | "-" | "_" | ">" | "d" | "E" | "x" {
-  if (x.startsWith(ui.labels.pending)) {
-    return "q";
-  }
+function symbolOf(x: string, ui: TerminalProfile): "-" | "_" | ">" | "d" | "E" | "x" {
   if (ui.patterns.border.test(x)) {
     return "-";
   }
@@ -107,7 +106,6 @@ function symbolOf(x: string, ui: TerminalProfile): "q" | "-" | "_" | ">" | "d" |
 }
 function waiting(connection: TerminalOwner, frame: string): void {
   const issue = [
-    "bwrap:",
     "Permission denied",
     "Read-only file system",
     "Operation not permitted",
@@ -115,9 +113,7 @@ function waiting(connection: TerminalOwner, frame: string): void {
     "not found",
     "workspace trust",
     "Sign in",
-    "namespace",
     "failed to",
-    "cannot mount",
   ].filter((key) => frame.toLowerCase().includes(key.toLowerCase()));
   let selectedProgress: string;
   if (issue.length > 0) {
@@ -128,96 +124,12 @@ function waiting(connection: TerminalOwner, frame: string): void {
   connection.log(selectedProgress);
 }
 function initialize(connection: TerminalOwner, frame: string, id: string): boolean {
-  if (connection.hasPendingLists && !connection.isClosing) {
-    return false;
-  }
   if (!idle(frame, connection.keyboard.ui)) {
     waiting(connection, frame);
     return false;
   }
-  const f = required(footer(frame, connection.keyboard.ui));
-  const { model, effort } = connection.options;
-  const scoped = connection.roster?.models.find((x) => {
-    if (model !== undefined && model !== "") {
-      return x.id === model || `${x.id}-${f.effort}` === model;
-    }
-    return x.label === f.name;
-  });
-  if (
-    !scoped ||
-    scoped.label !== f.name ||
-    (effort !== undefined && effort !== "" && f.effort !== effort) ||
-    (model !== undefined && model !== "" && model !== scoped.id && model !== `${scoped.id}-${f.effort}`)
-  ) {
-    connection.log("unverified terminal model");
-    return false;
-  }
-
-  publishReady(connection, id, `${scoped.id}-${f.effort}`);
+  publishReady(connection, id);
   return true;
 }
-function publishReady(connection: TerminalOwner, id: string, model: string): void {
-  connection.opening = undefined;
-  let selectedValue: "standard native Desktop owner ready" | "idle";
-  if (connection.options.standard) {
-    selectedValue = "standard native Desktop owner ready";
-  } else {
-    selectedValue = "idle";
-  }
-  connection.log(selectedValue);
-  connection.observe({
-    kind: "ready",
-    id,
-    ...(connection.options.standard && {
-      models: desktopModelsOf(connection.roster, { prefix: connection.options.prefix }),
-      servers: required(connection.catalog)
-        .rows(connection.tools.registered(), (name) => connection.tools.catalogName(name))
-        .map((row) => ({ name: required(row.name), status: required(row.status) })),
-      ...(connection.options.launch.resume !== undefined &&
-        connection.options.launch.resume !== "" && { conversation: connection.options.launch.resume }),
-    }),
-    model,
-    cwd: process.cwd(),
-    ...(connection.routes.omitted && { omitted: connection.routes.omitted }),
-    hasQueuePromotion: connection.queueKey !== undefined,
-  });
-}
-function pick(connection: TerminalOwner, frame: string, address: Address): void {
-  const { target, phase } = address;
-  if (phase === "gesture") {
-    if (!localPickerMenu(frame, connection.keyboard.ui)) {
-      return;
-    }
-    address.phase = "options";
-    connection.put(connection.keyboard.ui.keys.submit);
-    return;
-  }
-  if (phase === "options") {
-    const key = selection(frame, target, connection.keyboard.ui);
-    const menu = frame.slice(frame.lastIndexOf(`\n${connection.keyboard.ui.labels.selector}\n`));
-    if (!(key !== undefined && key !== "") || menu === address.prior || address.moves >= PICKER_MOVES) {
-      return;
-    }
-    address.prior = menu;
-    address.moves += 1;
-    if (key === connection.keyboard.ui.keys.submit) {
-      address.phase = "commit";
-    }
-    connection.put(key);
-    return;
-  }
-  const active = pickerEditor(frame, connection.keyboard.ui);
-  if (active?.name !== target.label || active.effort !== target.effort) {
-    return;
-  }
-  // Observe the actual owner, not a preference file in a different mount.
-  clearTimeout(address.deadline);
-  connection.address = undefined;
-  connection.observe({
-    kind: "ack",
-    id: address.id,
-    facts: { [wireNames.selectedModel]: target.model, effort: target.effort, source: "native_picker" },
-  });
-}
 
-export { redrawTerminal };
+export { redrawTerminal, rereadTerminal };

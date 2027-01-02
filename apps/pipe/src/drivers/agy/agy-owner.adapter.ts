@@ -1,32 +1,19 @@
 import type { ClaudeLaunchArgs } from "../../acp/acp.types.ts";
-import type { AcpBridgeConfig } from "../../acp/acp-bridge-config.policy.ts";
-import { AGY_PLUGINS, AGY_PROFILE } from "../../adapters/agy-state/agy-paths.policy.ts";
+import { AGY_PROFILE } from "../../adapters/agy-state/agy-paths.policy.ts";
 import {
   type DesktopOwner,
   resolveDesktopOwner,
 } from "../../adapters/host-files/agy-desktop-owner.adapter.ts";
-import { join } from "../../adapters/host-files/agy-folder.policy.ts";
-import { registerBundle } from "../../adapters/host-files/agy-terminal-registration.adapter.ts";
-import { hasLinuxTerminal } from "../../composition/platform.ts";
 
-function desktopOwner(bridge: AcpBridgeConfig, launch: ClaudeLaunchArgs): DesktopOwner | undefined {
-  if (!hasLinuxTerminal()) {
-    return;
+/** What AGY runs on. There is one way to run it, and no other is tried in its place. */
+function desktopOwner(launch: ClaudeLaunchArgs): DesktopOwner {
+  const owner = resolveDesktopOwner(launch, AGY_PROFILE);
+  if (!owner) {
+    throw new Error(
+      "found nothing to run AGY on: it needs AGY's own profile under HOME, and seatd's screen library beside seatd-pipe or in ~/.local/lib/seatd",
+    );
   }
-  return resolveDesktopOwner(bridge, launch, AGY_PROFILE);
-}
-function mountSdkBundle(
-  source: string,
-  home: string,
-  namespace: string[],
-  name: "ccd" | "seatd-desktop" = "seatd-desktop",
-): (() => void) | undefined {
-  return registerBundle(
-    source,
-    { plugins: join(home, AGY_PLUGINS), profile: join(home, AGY_PROFILE) },
-    namespace,
-    name,
-  );
+  return owner;
 }
 
-export { desktopOwner, mountSdkBundle };
+export { desktopOwner };

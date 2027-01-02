@@ -1,7 +1,6 @@
 import type { JsonRecord, ToolCard } from "./acp.types.ts";
 import { isJsonRecord, recordField, stringField } from "./acp-json.policy.ts";
-import { agyCatalogNameOf, ownRowsOf } from "./acp-mcp-status.policy.ts";
-import type { AppliedMcpServer, OwnMcpServer } from "./acp-mcp-status.types.ts";
+import { agyCatalogNameOf } from "./acp-mcp-status.policy.ts";
 
 /*
  * MCP calls as Claude Desktop's `mcp__<server>__<tool>` tool cards (`acp-tool-cards.policy.ts`), the name Desktop's
@@ -128,58 +127,5 @@ interface CanUseToolMcpMetadata {
   readonly askOnlyFalseCause?: "other";
 }
 
-interface PermissionContext {
-  readonly appliedMcp: readonly AppliedMcpServer[];
-  readonly ownMcpServers: readonly OwnMcpServer[];
-  readonly permissionMode: string;
-}
-
-/** Use the original name where possible. A rewritten name shared by two servers proves no ownership. */
-function permissionServerOf(name: string, context: PermissionContext): CanUseToolMcpMetadata["mcpServer"] {
-  const servers = [...context.appliedMcp, ...ownRowsOf(context.appliedMcp, context.ownMcpServers)];
-  let found = servers.find((server) => server.name === name);
-  if (found === undefined) {
-    const matches = servers.filter((server) => agyCatalogNameOf(server.name) === name);
-    if (matches.length === 1) {
-      [found] = matches;
-    }
-  }
-  if (found === undefined || found.status === "disabled") {
-    return undefined;
-  }
-  if (found.scope === "user") {
-    return { name: found.name, source: "user" };
-  }
-  if (found.scope !== "dynamic") {
-    return undefined;
-  }
-  if (found.transport === "sdk") {
-    return { name: found.name, source: "sdk" };
-  }
-  return { name: found.name, source: "dynamic" };
-}
-
-/** Only a question the bridge raises solely for Desktop can be policy-only. The driver does not say why it asked. */
-function canUseToolMcpMetadataOf(
-  serverName: string | undefined,
-  context: PermissionContext,
-  origin: "driver" | "desktop" = "driver",
-): CanUseToolMcpMetadata {
-  if (serverName === undefined) {
-    return {};
-  }
-  const mcpServer = permissionServerOf(serverName, context);
-  if (mcpServer === undefined) {
-    return {};
-  }
-  if (mcpServer.source !== "sdk") {
-    return { mcpServer };
-  }
-  if (origin === "desktop" && context.permissionMode !== "plan") {
-    return { mcpServer, isServerPolicyAskOnly: true };
-  }
-  return { mcpServer, isServerPolicyAskOnly: false, askOnlyFalseCause: "other" };
-}
-
 export type { CanUseToolMcpMetadata };
-export { canUseToolMcpMetadataOf, DIRECT_MCP_PREFIX, directMcpCardOf, mcpToolCardOf, unmatchedMcpCardOf };
+export { directMcpCardOf, mcpToolCardOf, unmatchedMcpCardOf };

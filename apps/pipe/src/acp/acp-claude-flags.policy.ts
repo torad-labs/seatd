@@ -1,3 +1,5 @@
+import type { ToolRules } from "./acp.types.ts";
+
 /*
  * The values of the flags Desktop gives `claude`, collected once for everyone who reads them: the translator, which
  * runs the session they name (`acp-args.policy.ts`), and the launcher that starts it, which hands that session on at
@@ -15,6 +17,8 @@ const SESSION_ID_FLAG = "--session-id";
 const FORK_FLAG = "--fork-session";
 /** The last message a fork keeps of the session it begins from: how Desktop rewinds a session by starting it again. */
 const RESUME_AT_FLAG = "--resume-session-at";
+const ALLOWED_FLAGS = ["--allowedTools", "--allowed-tools"];
+const REFUSED_FLAGS = ["--disallowedTools", "--disallowed-tools"];
 const FLAG_VALUE_STEP = 2;
 const VALUE_FLAGS = new Set([
   "--settings",
@@ -28,8 +32,11 @@ const VALUE_FLAGS = new Set([
   ADD_DIR_FLAG,
   STAND_IN_FLAG,
   RESUME_AT_FLAG,
+  ...ALLOWED_FLAGS,
+  ...REFUSED_FLAGS,
 ]);
-const VARIADIC_FLAGS = new Set([ADD_DIR_FLAG, MCP_CONFIG_FLAG]);
+const VARIADIC_FLAGS = new Set([ADD_DIR_FLAG, MCP_CONFIG_FLAG, ...ALLOWED_FLAGS, ...REFUSED_FLAGS]);
+const BETWEEN_RULES = /[\s,]/u;
 
 /**
  * Takes the values the flag at `at` was given. A flag that takes one value and is the last argument was given, with
@@ -88,6 +95,36 @@ function collectFlagValues(args: readonly string[]): Map<string, string[]> {
   return collected;
 }
 
+/** The rules the flags were given. A comma or a space ends one, save inside its own brackets. */
+function rulesOf(collected: ReadonlyMap<string, readonly string[]>, flags: readonly string[]): string[] {
+  const rules: string[] = [];
+  let rule = "";
+  let depth = 0;
+  for (const letter of `${flags.flatMap((flag) => collected.get(flag) ?? []).join(",")},`) {
+    if (letter === "(") {
+      depth += 1;
+    } else if (letter === ")") {
+      depth = Math.max(0, depth - 1);
+    }
+    if (depth > 0 || !BETWEEN_RULES.test(letter)) {
+      rule += letter;
+    } else {
+      rules.push(rule);
+      rule = "";
+    }
+  }
+  return rules.filter((text) => text !== "");
+}
+
+/** What the launch says of tools; nothing when it says nothing. */
+function toolRulesIn(collected: ReadonlyMap<string, readonly string[]>): ToolRules | undefined {
+  const rules = { allowed: rulesOf(collected, ALLOWED_FLAGS), refused: rulesOf(collected, REFUSED_FLAGS) };
+  if (rules.allowed.length + rules.refused.length === 0) {
+    return undefined;
+  }
+  return rules;
+}
+
 /** What a launch's arguments say of the session it runs. */
 interface SessionSelectors {
   /** The session `--resume` names: the last value given, as `claude` reads a flag given twice. */
@@ -137,4 +174,5 @@ export {
   selectorsIn,
   sessionSelectorsOf,
   takeFlagValues,
+  toolRulesIn,
 };

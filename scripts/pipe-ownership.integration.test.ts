@@ -40,16 +40,31 @@ const violations = [
   ["interface TerminalOwner { stop?: {step:number} }", "unreviewed storage"],
   ["class DirectHooks { stopRequest?: {root:string, hasAnswered:boolean} }", "unreviewed storage"],
   ["interface HookRoutes { future?: {id:string, root:string} }", "unreviewed storage"],
-  ["interface Address { prior: string; next?: boolean }", "unreviewed storage"],
-  ["interface Address { target: Pick & { holding:boolean } }", "changed correlation shape"],
+  // A model request is typed and answered at once. Neither end of the adapter may hold one again.
+  ["class InteractiveAgy { address?: {id:string, deadline:number} }", "unreviewed storage"],
+  ["interface TerminalOwner { address: Address | undefined }", "unreviewed storage"],
+  ["interface Pick { label: string & { holding:boolean } }", "changed correlation shape"],
   ["interface Pick { label: string; phase:boolean }", "unreviewed storage"],
   ["interface InputAddress { fingerprint:string; unseen:boolean }", "unreviewed storage"],
+  // The writer's wait is its spacing timer. A second kind of wait in the same slot is a change to review.
   [
-    "interface Write { wake?: ReturnType<typeof setTimeout> | PromiseWithResolvers<void> | string | undefined }",
+    "interface Write { wake?: ReturnType<typeof setTimeout> | PromiseWithResolvers<void> | undefined }",
     "changed correlation shape",
   ],
   ["interface Write { type: () => void }", "unreviewed storage"],
+  // A message is one write. A stage between its paste and its Enter is a second step to review.
+  ['interface Write { stage: "review" | "draft" | "enter" }', "changed correlation shape"],
+  // Send now is a key typed once. Neither the keyboard nor a record by this name may hold a request
+  // waiting on AGY's queue again, or a count of the rows AGY draws for it.
   ["interface Action { isReceived: boolean }", "unreviewed storage"],
+  ["interface Action { id: string; target: string; isIssued: boolean }", "unreviewed storage"],
+  ["class TerminalDelivery { action?: { id: string; target: string } }", "unreviewed storage"],
+  ["interface TerminalKeyboard { visibleCount: number }", "unreviewed storage"],
+  // The key's own target is looked up. Listing what else is outstanding would rebuild AGY's queue here.
+  [
+    "type Control = { target: string }; class TerminalDelivery { readonly inputIds = new Map<string, InputAddress>(); control(command: Control) { return Array.from(this.inputIds.keys()).indexOf(command.target); } }",
+    "outbound route reads",
+  ],
   ["class DirectHooks { instructions=new Map() }", "changed correlation shape"],
   ["class TerminalDelivery { write:Write & {queue:string[]} }", "changed correlation shape"],
   ["function project(x) {return x.outputIds.values().next().value}", "native step lookup"],

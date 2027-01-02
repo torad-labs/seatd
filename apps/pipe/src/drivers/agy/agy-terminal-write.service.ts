@@ -1,11 +1,13 @@
 import type { PromptReview } from "../../stream/operation.types.ts";
 import { digest, type View } from "./agy-editor.policy.ts";
 import type { Input, TerminalKeyboard, Write } from "./agy-terminal-keyboard.types.ts";
-import { requiresFullReceipt, safePaste } from "./agy-terminal-text.policy.ts";
+import { commandOf, safePaste, typedOf } from "./agy-terminal-text.policy.ts";
 
 // PromptModel.Update, installed 1.6.5 at byte 262935010, ignores nonempty
 // submits within 300 ms of a previous submit. This is keyboard flow control.
 // It never determines membership, steerability, cancellation or pickup.
+// A message is one write: its paste and its Enter. What AGY then does with it,
+// start it or queue it, is AGY's own, and only AGY's transcript says it was read.
 
 function sendInput(
   io: TerminalKeyboard,
@@ -65,7 +67,6 @@ function sendInput(
 }
 function typeInput(io: TerminalKeyboard, w: Write, command: Input): void {
   const text = command.parts.join("");
-  const isDirected = Boolean(command.origin);
   const { id } = w;
   if (io.write !== w) {
     return;
@@ -85,29 +86,26 @@ function typeInput(io: TerminalKeyboard, w: Write, command: Input): void {
       });
     return;
   }
-  const isAtIdle = editor.isIdle;
-  if (isAtIdle || requiresFullReceipt(command)) {
-    // Desktop can send several paragraphs or a peer envelope. AGY folds these
-    // drafts. Use a single bracketed paste and correlate the next
-    // physical input with its entire original digest, never a preview.
-    if (!readyForEnter(io, w, () => typeInput(io, w, command))) {
-      return;
-    }
-    w.stage = "enter";
-    io.inputIds.set(id, { fingerprint: w.fingerprint, length: w.length, kind: command.kind, isDirected });
-    io.lastEnter = io.clock();
-    let selectedEnter: string;
-    if (w.isAlternate && !isAtIdle) {
-      selectedEnter = io.ui.keys.alternate;
-    } else {
-      selectedEnter = io.ui.keys.submit;
-    }
-    io.put(`\x1b[200~${text}\x1b[201~${selectedEnter}`);
-    io.keyboardChanged();
+  if (!readyForEnter(io, w, () => typeInput(io, w, command))) {
     return;
   }
-  w.stage = "draft";
-  io.put(`\x1b[200~${text}\x1b[201~`);
+  w.stage = "enter";
+  const own = commandOf(text);
+  io.inputIds.set(id, {
+    ...(own !== undefined && { command: own }),
+    fingerprint: w.fingerprint,
+    length: w.length,
+    kind: command.kind,
+  });
+  io.lastEnter = io.clock();
+  let selectedEnter: string;
+  if (w.isAlternate && !editor.isIdle) {
+    selectedEnter = io.ui.keys.alternate;
+  } else {
+    selectedEnter = io.ui.keys.submit;
+  }
+  io.put(`\x1b[200~${typedOf(text)}\x1b[201~${selectedEnter}`);
+  io.keyboardChanged();
 }
 function enterDelay(io: TerminalKeyboard): number {
   return Math.ceil(io.lastEnter + io.ui.submitSpacingMs - io.clock());
@@ -130,56 +128,39 @@ function readyForEnter(io: TerminalKeyboard, w: Write, resume: () => void): bool
   }
   return true;
 }
-function advanceInput(io: TerminalKeyboard, v: View): boolean {
-  const w = io.write;
-  if (!w) {
-    return false;
-  }
-  if (w.stage === "draft" && v.draft && digest(v.draft) === w.fingerprint) {
-    if (readyForEnter(io, w, () => io.redraw())) {
-      io.enter(w, w.isAlternate && !v.isIdle);
-    }
-    return true;
-  }
-  if (w.stage === "enter" && !v.draft) {
-    // A new blank editor frees the physical writer, including after a folded
-    // paste. Only exact native rows can report a pending message to Desktop.
-    // This write owns the new editor. A prior click with no native
-    // confirmation has no claim on its rows, even if text repeats.
-    if (io.action?.kind === "promote" && io.action.isIssued) {
-      io.resolve("uncertain");
-    }
-    io.release(w);
-  }
-  return false;
+/** A key of AGY's own. What is typed next waits for AGY to draw its editor, and so lands on what the key left there. */
+function pressKey(io: TerminalKeyboard, id: string, keys: string): void {
+  const signal = Promise.withResolvers<void>();
+  io.write ??= {
+    id,
+    fingerprint: "",
+    length: 0,
+    stage: "key",
+    isAlternate: false,
+    done: signal.promise,
+    release: signal.resolve,
+  };
+  io.put(keys);
 }
-function observePending(io: TerminalKeyboard, v: View): void {
-  if (v.draft || io.action?.kind === "clear" || io.action?.kind === "recall") {
-    return;
+/** The same key several times. AGY can take two that come at once for one, so each is typed a moment after the last. */
+function pressTimes(io: TerminalKeyboard, id: string, key: string, times: number): void {
+  pressKey(io, id, key);
+  const w = io.write;
+  if (times > 1 && w !== undefined) {
+    w.wake = setTimeout(() => {
+      w.wake = undefined;
+      if (io.write === w) {
+        pressTimes(io, id, key, times - 1);
+      }
+    }, io.ui.keySpacingMs);
   }
-  const ids = Array.from(io.inputIds.keys());
-  const visible = ids.slice(ids.length - v.rows.length);
-  const previous = io.visibleCount;
-  const replaced =
-    io.write?.stage === "enter" &&
-    io.write.id === visible.at(-1) &&
-    !io.same(v, ids.slice(0, -1).slice(-v.rows.length));
-  if ((previous === v.rows.length && !replaced) || !io.same(v, visible)) {
-    return;
-  }
-  io.observe({
-    kind: "pendingRows",
-    id: visible[0] ?? io.action?.id ?? ids[0] ?? "terminal",
-    previous,
-    members: visible,
-  });
-  io.visibleCount = v.rows.length;
-  if (replaced && previous >= visible.length && io.write) {
-    io.observe({ kind: "pendingInput", id: io.write.id, count: visible.length });
-  }
-  for (const id of visible.slice(previous)) {
-    io.observe({ kind: "pendingInput", id, count: visible.length });
+}
+/** AGY drew its editor: the key was taken, and a blank editor after an Enter says the message was. */
+function advanceInput(io: TerminalKeyboard, v: View): void {
+  const w = io.write;
+  if ((w?.stage === "key" && w.wake === undefined) || (w?.stage === "enter" && !v.draft)) {
+    io.release(w);
   }
 }
 
-export { advanceInput, observePending, sendInput };
+export { advanceInput, enterDelay, pressKey, pressTimes, sendInput };

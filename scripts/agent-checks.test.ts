@@ -26,8 +26,6 @@ describe("an agent is kept to the one check", () => {
     "seatd-pipe --group checks --kind worker --ephemeral -- bash -c 'bun test a.test.ts'",
     "rig run -- bun run check",
     "bun run test",
-    "bun run sweep:acp-model:rig",
-    "bash scripts/sweep-acp-model-rig.sh",
     "bun --bun x --no-install tsc --noEmit -p tsconfig.json",
     "node_modules/.bin/biome ci .",
     "FOO=1 timeout 60 bun test a.test.ts",

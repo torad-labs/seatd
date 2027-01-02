@@ -15,8 +15,9 @@ setDefaultTimeout(TEST_TIMEOUT_MS);
 const PACKER = Bun.fileURLToPath(new URL("pack-release.sh", import.meta.url));
 const REFUSED = 64;
 
-/** A build's folder: two programs and a staging folder the build left behind, which is no part of a release. */
+/** A build's folder: its programs, the screen library, and a staging folder the build left behind, which is no part of a release. */
 const BUILD: Readonly<Record<string, string>> = {
+  "out/libseatd_screen.so": "library\n",
   "out/seatd": "daemon\n",
   "out/seat": "client\n",
   "out/staging/object.o": "left over\n",
@@ -41,6 +42,7 @@ describe("pack-release.sh", () => {
       expect(await Bun.file(`${tree}/packed/${name}`).text()).toBe("an earlier file\n");
       expect((await listing(`${tree}/packed/${name}.tar.gz`)).sort((a, b) => a.localeCompare(b))).toEqual([
         `${name}/`,
+        `${name}/libseatd_screen.so`,
         `${name}/LICENSE`,
         `${name}/seat`,
         `${name}/seatd`,
@@ -62,6 +64,7 @@ describe("pack-release.sh", () => {
 test("ships the workflow and pipe applets as links but the slim pipe as a standalone executable", async () => {
   await withTree(
     {
+      "out/libseatd_screen.so": "library\n",
       "out/seatd": "#!/bin/sh\nexit 0\n",
       "outside/exec": "#!/bin/sh\nexit 1\n",
       "unpacked-full/.keep": "",
@@ -90,7 +93,12 @@ test("ships the workflow and pipe applets as links but the slim pipe as a standa
 
 test("refuses a slim pipe archive when out/seatd-pipe is a symlink pointing outside seatd, whatever CDPATH names", async () => {
   await withTree(
-    { "out/seatd": "#!/bin/sh\nexit 0\n", "outside/exec": "#!/bin/sh\nexit 0\n", "shadow/out/seatd": "x\n" },
+    {
+      "out/libseatd_screen.so": "library\n",
+      "out/seatd": "#!/bin/sh\nexit 0\n",
+      "outside/exec": "#!/bin/sh\nexit 0\n",
+      "shadow/out/seatd": "x\n",
+    },
     async (tree) => {
       await setUp(["chmod", "+x", "out/seatd", "outside/exec"], { cwd: tree });
       await setUp(["ln", "-s", "../outside/exec", "out/seatd-pipe"], { cwd: tree });
@@ -105,6 +113,17 @@ test("refuses a slim pipe archive when out/seatd-pipe is a symlink pointing outs
       expect((await runToEnd(["test", "-e", "packed"], { cwd: tree })).exit).toBe(1);
     },
   );
+});
+
+test("refuses a slim pipe archive without the screen library, which the pipe reads a terminal with", async () => {
+  const { "out/libseatd_screen.so": _library, ...without } = BUILD;
+  await withTree(without, async (tree) => {
+    await setUp(["chmod", "+x", "out/seatd-pipe"], { cwd: tree });
+    const run = await runToEnd([PACKER, "out", "full", "packed", "slim"], { cwd: tree });
+    expect(run.exit).toBe(REFUSED);
+    expect(run.stderr).toContain("needs the screen library");
+    expect((await runToEnd(["test", "-e", "packed"], { cwd: tree })).exit).toBe(1);
+  });
 });
 
 const ROOT_IDS = /^\S+\s+(?:\d+\s+)?0(?:\/|\s+)0\s/u;
@@ -124,7 +143,6 @@ test("both archives record neutral owners and fixed file modes, not the builder'
   const staged = {
     ...BUILD,
     "out/seatd.service": "service\n",
-    "out/libseatd_screen.so": "library\n",
     "unpacked/.keep": "",
   };
   await withTree(staged, async (tree) => {
@@ -135,6 +153,7 @@ test("both archives record neutral owners and fixed file modes, not the builder'
     await setUp([PACKER, "out", "full", "packed", "slim"], { cwd: tree });
     const slim = "packed/slim.tar.gz";
     expect((await listing(`${tree}/${slim}`)).sort((a, b) => a.localeCompare(b))).toEqual([
+      "libseatd_screen.so",
       "LICENSE",
       "seatd-pipe",
       "THIRD_PARTY_NOTICES.md",

@@ -6,7 +6,6 @@ import {
   inScene,
   launchCall,
   launchesIn,
-  type SceneOptions,
   STEP,
 } from "./_acp-launch-witness-scene.ts";
 import { endOwned } from "./_acp-owned-processes.ts";
@@ -14,12 +13,10 @@ import { recordedLaunchOf } from "./acp-launch-witness.adapter.ts";
 
 afterAll(endOwned);
 
-const PLAIN: SceneOptions = { isScheduleDenied: false };
-
 test.each(["sh", "bash", "zsh"])(
   "the witness preserves %s availability and command arguments",
   async (shell) => {
-    await inScene(PLAIN, async ({ witness, launch }) => {
+    await inScene(async ({ witness, launch }) => {
       const available = Bun.which(shell) !== null;
       expect(await Bun.file(`${witness.binDir}/${shell}`).exists()).toBe(available);
       if (!available) {
@@ -42,7 +39,7 @@ test.each(["sh", "bash", "zsh"])(
 );
 
 test("the command's output is its own even when the witness is no longer available", async () => {
-  await inScene(PLAIN, async ({ witness, launch }) => {
+  await inScene(async ({ witness, launch }) => {
     const command = await announcedCommand(witness, commandCall("call_torn", "printf done"));
     await Bun.$`mv ${witness.dir}/launches ${witness.dir}/unavailable`;
     const child = launch(command);
@@ -53,7 +50,7 @@ test("the command's output is its own even when the witness is no longer availab
 });
 
 test("what the command starts never meets the shim, and a shell nobody announced records nothing", async () => {
-  await inScene(PLAIN, async (scene) => {
+  await inScene(async (scene) => {
     const command = 'printf %s "$PATH"; bash -c true';
     const child = await launchCall(scene, { callId: "call_path", command });
     expect(await new Response(child.stdout).text()).toBe(Bun.env.PATH ?? "");

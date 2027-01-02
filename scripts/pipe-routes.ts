@@ -114,7 +114,7 @@ function inspectRoutes(files: readonly ts.SourceFile[], report: Report): void {
     const name = nameOf(n);
     if (name !== undefined && roots.has(name)) {
       if (isEdit(n)) {
-        // An addressed queue edit may resolve its own target only.
+        // An addressed queue edit may look up its own target only, never list the others.
         inspectEdit(n, report, checker);
       } else {
         follow(n);
@@ -157,7 +157,7 @@ function inspectEdit(n: ts.Node, report: Report, checker: ts.TypeChecker): void 
       ts.isPropertyAccessExpression(n) &&
       n.name.text === "inputIds" &&
       ts.isPropertyAccessExpression(n.parent) &&
-      ["keys", "get"].includes(n.parent.name.text)
+      n.parent.name.text === "get"
     )
   ) {
     access(n, report, checker);

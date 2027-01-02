@@ -1,174 +1,89 @@
+import { matcherPatternOf } from "../acp/acp-hook-settings.policy.ts";
 import { arrayField, isJsonRecord, stringField } from "../acp/acp-json.policy.ts";
 import type { JsonRecord } from "../acp/acp-json.types.ts";
 import type { Command, RegisteredReview } from "../stream/operation.types.ts";
+import { LOOKUP_ENV } from "./desktop-lookup.policy.ts";
+
+/*
+ * What Desktop registers when it opens a session. A session always opens: what the agent has no place for is left
+ * out by name, and the ready message tells Desktop those names. A new Desktop release that asks for something more is
+ * one more name there, never a session that does not start.
+ */
 
 type Opening = Extract<Command, { kind: "open" }>;
-const serverPrefix = "sdkMcpServer";
-const sdkConfigs = `${serverPrefix}Configs`;
-const search = "webSearch";
-const searchExemptions = `${search}IsolationExempt`;
-const searchServers = `${searchExemptions}McpServers`;
-const nested = "forwardNestedSubagent";
-const forwardCalls = `${nested}ToolCalls`;
-const postTool = "PostToolUse";
-const metadata = new Set([
+/** The fields an opening carries over, by their place in it. The SDK's version and the snapshot flag ask for nothing. */
+const carried = new Set([
+  "subtype",
+  "hooks",
+  "settings",
+  "settings.model",
+  "settings.effortLevel",
+  "settings.env",
+  `settings.env.${LOOKUP_ENV}`,
+  "managedSettings",
+  "managedSettings.env",
+  `managedSettings.env.${LOOKUP_ENV}`,
+  "additionalDirectories",
+  "sdkMcpServers",
+  "sdkMcpServerManifests",
   "appendSystemPrompt",
-  "systemPromptSnapshot",
-  "toolAliases",
-  "codeRunningMcpTools",
-  searchServers,
-  "supportedDialogKinds",
-  "perTaskStopAffordance",
-  "rapidFollowupPreempt",
-  forwardCalls,
+  "forwardSubagentText",
   "agentSdkVersion",
-  "plugins",
+  "systemPromptSnapshot",
 ]);
-const supportedHooks = new Set(["PreToolUse", "UserPromptSubmit"]);
-const advisory = new Set([
-  "PermissionDenied",
-  "Stop",
-  "PostToolUse",
-  `${postTool}Failure`,
-  "SubagentStop",
-  "PostToolBatch",
-  "SessionStart",
-]);
+const EVERY_CALL = "*";
 
 interface Registration {
-  reviews: RegisteredReview[];
-  prompts: string[];
-  omitted: string[];
-}
-function optionalFields(request: JsonRecord): string[] | undefined {
-  const omitted: string[] = [];
-  for (const [key, value] of Object.entries(request)) {
-    if (["toolAliases", "codeRunningMcpTools"].includes(key) && !isJsonRecord(value)) {
-      return;
-    }
-    if ([searchServers, "supportedDialogKinds", "plugins"].includes(key) && !Array.isArray(value)) {
-      return;
-    }
-    if (
-      ["perTaskStopAffordance", "rapidFollowupPreempt", forwardCalls, "promptSuggestions"].includes(key) &&
-      typeof value !== "boolean"
-    ) {
-      return;
-    }
-    if (
-      (metadata.has(key) || key === "promptSuggestions") &&
-      !["agentSdkVersion", "appendSystemPrompt", "systemPromptSnapshot"].includes(key)
-    ) {
-      omitted.push(key);
-    }
-  }
-  return omitted;
-}
-function validSpec(spec: unknown): boolean {
-  if (!isJsonRecord(spec)) {
-    return false;
-  }
-  return Object.entries(spec).every(
-    ([key, value]) =>
-      (key === "dataFlowServer" && isJsonRecord(value)) ||
-      ((key === "tools" || key === "remoteControlMetaKeys") && Array.isArray(value)),
-  );
-}
-function validServers(request: JsonRecord): boolean {
-  const names = arrayField(request, "sdkMcpServers");
-  const configs = request.sdkMcpServerConfigs;
-  return (
-    configs === undefined ||
-    (isJsonRecord(configs) &&
-      Object.entries(configs).every(([name, spec]) => names.includes(name) && validSpec(spec)))
-  );
-}
-const allowedKeys = new Set(["hookCallbackIds", "matcher", "onFailure", "replacedByFrame", "timeout"]);
-function validMatcher(matcher: string): boolean {
-  if (matcher === "*") {
-    return true;
-  }
-  try {
-    return new RegExp(matcher, "u").source.length > 0;
-  } catch (error: unknown) {
-    if (!(error instanceof SyntaxError)) {
-      throw error;
-    }
-    return false;
-  }
-}
-function addEntry(result: Registration, name: string, entry: unknown): boolean {
-  if (!isJsonRecord(entry) || Object.keys(entry).some((k) => !allowedKeys.has(k))) {
-    return false;
-  }
-  const ids = arrayField(entry, "hookCallbackIds");
-  if (ids.length === 0 || (entry.matcher !== undefined && typeof entry.matcher !== "string")) {
-    return false;
-  }
-  if (entry.onFailure === "block" && !supportedHooks.has(name)) {
-    return false;
-  }
-  const matcher = stringField(entry, "matcher") ?? "*";
-  if (name === "PreToolUse" && !validMatcher(matcher)) {
-    return false;
-  }
-  return addCallbacks(result, ids, { name, matcher });
-}
-function addCallbacks(
-  result: Registration,
-  ids: readonly unknown[],
-  { name, matcher }: { name: string; matcher: string },
-): boolean {
-  for (const callback of ids) {
-    if (typeof callback !== "string" || callback === "") {
-      return false;
-    }
-    if (name === "PreToolUse") {
-      result.reviews.push({ matcher, callback });
-    }
-    if (name === "UserPromptSubmit") {
-      result.prompts.push(callback);
-    }
-  }
-  return true;
+  readonly reviews: RegisteredReview[];
+  readonly prompts: string[];
+  readonly omitted: string[];
 }
 
-/** Additional options observed on the installed Code tab. A requested feature is
- * not negotiated merely by being present. Never execute SDK config as a local server. */
-function isGroup(name: string, group: unknown): group is unknown[] {
-  return Array.isArray(group) && (supportedHooks.has(name) || advisory.has(name));
-}
-function validDesktop(request: JsonRecord): boolean {
-  return (
-    request.agentSdkVersion === "0.3.358" &&
-    request.systemPromptSnapshot === true &&
-    Array.isArray(request.sdkMcpServers)
-  );
-}
-function desktopOptions(request: JsonRecord): Opening["desktop"] | undefined {
-  if (
-    !(validDesktop(request) && isJsonRecord(request.hooks)) ||
-    typeof request.appendSystemPrompt !== "string"
-  ) {
-    return;
-  }
-  const omitted = optionalFields(request);
-  if (!(omitted && validServers(request))) {
-    return;
-  }
-  const registration: Registration = { reviews: [], prompts: [], omitted };
-  for (const [name, group] of Object.entries(request.hooks)) {
-    if (!isGroup(name, group)) {
-      return;
-    }
-    if (advisory.has(name)) {
-      omitted.push(`hooks.${name}`);
-    }
-    if (!group.every((entry) => addEntry(registration, name, entry))) {
-      return;
-    }
-  }
-  return { instructions: request.appendSystemPrompt, ...registration };
+/** What `record` asks at `place` of the opening that is not carried, by name. A field set to `false` asks nothing. */
+function strayFields(record: JsonRecord | undefined, place = ""): string[] {
+  return Object.entries(record ?? {})
+    .filter(([key, value]) => !carried.has(`${place}${key}`) && value !== false && value !== null)
+    .map(([key]) => `${place}${key}`);
 }
 
-export { desktopOptions, metadata, sdkConfigs };
+/** The calls a review is for. A matcher that cannot be read is for every call: a review is never dropped for it. */
+function matcherOf(entry: JsonRecord): string {
+  const matcher = stringField(entry, "matcher");
+  if (matcher === undefined || matcherPatternOf(matcher) === undefined) {
+    return EVERY_CALL;
+  }
+  return matcher;
+}
+
+/** Takes one event's callbacks. False when the agent has no such event, or Desktop named nothing to call for it. */
+function takeHook(registration: Registration, event: string, entry: unknown): boolean {
+  if (!isJsonRecord(entry)) {
+    return false;
+  }
+  const callbacks = arrayField(entry, "hookCallbackIds").filter(
+    (id): id is string => typeof id === "string" && id !== "",
+  );
+  if (event === "PreToolUse") {
+    const matcher = matcherOf(entry);
+    registration.reviews.push(...callbacks.map((callback) => ({ matcher, callback })));
+  } else if (event === "UserPromptSubmit") {
+    registration.prompts.push(...callbacks);
+  } else {
+    return false;
+  }
+  return callbacks.length > 0;
+}
+
+function desktopOptions(request: JsonRecord): NonNullable<Opening["desktop"]> {
+  const registration: Registration = { reviews: [], prompts: [], omitted: strayFields(request) };
+  for (const [event, group] of Object.entries(request.hooks ?? {})) {
+    const entries = [group].flat();
+    const taken = entries.filter((entry) => takeHook(registration, event, entry));
+    if (taken.length < entries.length) {
+      registration.omitted.push(`hooks.${event}`);
+    }
+  }
+  return { instructions: stringField(request, "appendSystemPrompt") ?? "", ...registration };
+}
+
+export { desktopOptions, strayFields };

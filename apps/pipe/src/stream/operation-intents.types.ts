@@ -142,5 +142,10 @@ type BoundaryCommand =
       readonly intent: Exclude<OperationIntent, "mcp.status">;
       readonly fields: JsonRecord;
     };
+/** A message that reached nobody, for its sender to take back. */
+interface ReturnedMessage {
+  readonly id: string;
+  readonly text: string;
+}
 
-export type { BoundaryCommand, OperationIntent };
+export type { BoundaryCommand, OperationIntent, ReturnedMessage };

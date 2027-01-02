@@ -1,9 +1,16 @@
-import type { Input } from "./agy-terminal-keyboard.types.ts";
-
 const FIRST_PRINTABLE = 32;
 const DELETE_KEY = 127;
+const LINE_END = /\r\n?/gu;
+const COMMAND = /^\/\S+/u;
+
+/** A message as AGY reads any paste: one kind of line end, a tab as four spaces, and nothing blank around it. */
+function pasteOf(text: string): string {
+  return text.replaceAll(LINE_END, "\n").replaceAll("\t", "    ").trim();
+}
+
+/** Whether the text can be pasted whole: it holds no key that would end the paste or press anything. */
 function safePaste(text: string): boolean {
-  if (!text || text.startsWith("/") || text !== text.trim()) {
+  if (!text) {
     return false;
   }
   for (const character of text) {
@@ -15,10 +22,20 @@ function safePaste(text: string): boolean {
   return true;
 }
 
-// The terminal folds multiline drafts into a preview. Only a full receipt can
-// identify these or an addressed envelope. Never send their lines separately.
-function requiresFullReceipt(command: Input): boolean {
-  return Boolean(command.origin) || command.parts.some((part) => part.includes("\n"));
+/** The command a message begins with, as `/help`. */
+function commandOf(text: string): string | undefined {
+  return COMMAND.exec(text)?.[0];
 }
 
-export { requiresFullReceipt, safePaste };
+/**
+ * What is typed for a message. A command alone is followed by a space, which AGY drops: without it AGY's menu is open,
+ * and Enter takes the command the menu finds nearest and not the one that was sent.
+ */
+function typedOf(text: string): string {
+  if (commandOf(text) === text) {
+    return `${text} `;
+  }
+  return text;
+}
+
+export { commandOf, pasteOf, safePaste, typedOf };

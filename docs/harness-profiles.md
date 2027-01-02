@@ -280,9 +280,9 @@ fact, whatever the other lists would read in it. The message it names has not en
 { "match": { "type": "user", "origin.inboxIntake": "pending" } }
 ```
 
-The `seatd-pipe --agy` bridge writes `origin.inboxIntake` on the row of an inbox message that `agy` has not yet
-shown it took in. Without the rule, `started` would read that row's UUID as a turn that began. An override of
-`provisional` replaces the whole list.
+A `seatd-pipe --agy` bridge from before AGY ran on a terminal wrote `origin.inboxIntake` on the row of an inbox
+message that `agy` had not yet shown it took in. Without the rule, `started` would read that row's UUID as a turn that
+began. An override of `provisional` replaces the whole list.
 
 A route in `pipeModelSwitch` or `pipeModelSwitches` contains `prefix` (model-name prefix),
 `translator` (absolute or `~/` executable path), optional `translatorArgs` (argv for the
@@ -299,63 +299,9 @@ ID under `harnesses`, keeping GPT sessions on Claude Code by default while still
 overrides merge field by field. A `null` entry under `harnesses` removes a target definition. This
 is separate from PTY profile matching.
 
-A target may also carry `check`, the data `seatd-pipe --check` plays against the real agent
-([cli-reference.md](cli-reference.md#agent-checks-seatd-pipe---check)). The built-in check for
-`antigravity` ships with the pipe. A profile's `check` is laid over it field by field (objects
-merge, anything else replaces). The entry carrying it must be one the daemon takes, like any other:
-it patches the built-in `claude` profile by naming it as its `provider`, so the rest of that
-profile's `pipeHarnessMap` stays as shipped. This whole file changes one bound:
-
-<!-- agent-check-override-example -->
-```json
-[
-  {
-    "provider": "claude",
-    "pipeHarnessMap": {
-      "harnesses": {
-        "antigravity": { "check": { "bounds": { "givenMs": 8000 } } }
-      }
-    }
-  }
-]
-```
-
-Live checks use real agent quota. By default only an explicit `seatd-pipe --check` runs one.
-Use `{"check":{"onAgentChange":true}}` in the same place to opt into a check on a session start
-after an agent change. Set `onInstall` to `true` independently for installers that request that trigger.
-Setting either switch to `false` disables that trigger. Setting `"check": null` removes the check. An entry with no `provider` and no `executable` is refused by the daemon, which
-then refuses the whole file and does not start; the pipe reads no check override from such a file,
-and `seatd doctor` shows a `check-data` line saying why. So is an entry that patches a profile
-without the harness, such as `"provider": "codex"`, unless it gives the map whole (its `file`, and
-the harness's `prefixes` and `translator`): the check data's `profileNames` names the profile that
-ships each harness it checks. The bounds
-are `turnEndMs` (the turn's end after the reply), `givenMs` (a message given to the agent after
-Desktop sent it), `readMs` (a message read after a turn, from the send), `afterStepMs` (a message
-sent mid-turn read after the call the agent was in ended, or after it was given when the agent was in no step),
-`readAfterUpdateMs` (a message sent while the agent thinks read after that thought, or the step it waited behind,
-ended), `echoMs` (Desktop shown that message as taken in
-after the agent read it), `answerMs` (Send now, a change of model or effort, or a task's stop answered), `broughtUpMs`
-(the agent's words on background work after Desktop was told it ended) and `stoppedMs` (no process left of a command
-after its stop), each in milliseconds. The waits are `times`: `startMs` (the agent's start), `scenarioMs` (a scenario's
-turn), `quietMs` (rest between scenarios), `stopMs` (a turn the check stopped, to end),
-`forgetMs` (the agent's own delete of the run's conversation), `sameMomentMs` (how close a time the
-agent's transcript or the translator's witness shows and one the check saw count as one moment) and `heldMs` (how long
-nothing may move after the person chose `Wait` on a held message's card). `backgroundCommand` and `backgroundMs` are the
-command the scenarios leave in the background and how long it takes; `endlessCommand` is the one that never ends, for
-the `model-change-endless` questions, which a prompt names as `{endless}`. `outOfQuota` is
-text the agent's error holds when its account has no quota left, which leaves the questions unanswered. `scenarios` holds
-what the agent is asked in each, such as `startsSession.prompt`, which names the folder and the tool of the session it
-asks for. `forget` is the agent's own command that deletes one conversation, as
-arguments after the agent's program with `{session}` as one whole argument, once (for agy,
-`["conversations","clean","--yes","{session}"]`); `[]` asks nothing and leaves the conversation in the agent's
-history. An override may only rename the built-in command's words, argument by argument: it keeps as many arguments,
-`{session}` and every flag (an argument beginning with `-`) exactly where the built-in command has them, and in a word's
-place only a word. An added flag such as `--older-than`, a flag dropped or swapped (such as `--yes`, whose absence
-lets the agent ask instead), or a word where `{session}` goes could delete more than the run's own conversation, or
-another one, so such a check is refused, with a `check-data`
-warning saying which argument and why, and nothing is run or deleted. A harness with no built-in check may give only
-`[]`. The check never writes the agent's store itself. The pipe reads `<root>/harness-profiles.json` afresh on each check, so no reload
-is needed. The daemon only accepts the key; it never reads its content.
+A target may also carry `terminal`, what `seatd-pipe` knows of AGY's screen and keys
+([pipe-drivers.md](pipe-drivers.md#desktop-operation-binding)). `seatd-pipe` reads it from the file at each launch. An
+older file's `check` is taken and read by nothing.
 
 ## Environment and execution policy
 

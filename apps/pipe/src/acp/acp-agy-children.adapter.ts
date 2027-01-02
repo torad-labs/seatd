@@ -1,8 +1,8 @@
 import { messageOf } from "@seatd/protocol/thrown-error";
 
 /*
- * Every `agy` a `seatd-pipe --agy` process started and has not yet seen exit (`agy-process.adapter.ts`). A session
- * knows the `agy` of its live connection and of the connections it is opening; one it has closed it has let go of,
+ * Every `agy` a `seatd-pipe --agy` process started and has not yet seen exit. A session
+ * knows the `agy` it runs; one it has closed it has let go of,
  * though the process may still be there: asked to end, and not yet gone. When the launcher dies nobody is left to
  * wait for any of them (`acp-parent-watch.adapter.ts`), so each is killed through the handle it was started by,
  * whatever the session still knows of it, and none is started after.

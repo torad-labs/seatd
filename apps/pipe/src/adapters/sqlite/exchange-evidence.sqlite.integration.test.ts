@@ -24,7 +24,8 @@ const desktopModel = "claude-antigravity--gem-4-neon[1m]";
 const nativeModel = "gemini-4-neon";
 const aliasPattern = /^[a-f0-9]{64}$/u;
 
-function picker(model: string, effort: string): Exchange {
+/** A model request, and the answer the adapter gives when it has typed the program's own model command. */
+function typed(model: string): Exchange {
   const id = crypto.randomUUID();
   return {
     request: { kind: "selectModel", id, model },
@@ -33,9 +34,8 @@ function picker(model: string, effort: string): Exchange {
         kind: "ack",
         id,
         facts: wireObject([
-          ["source", "native_picker"],
-          ["selected_model", model],
-          ["effort", effort],
+          ["source", "native_command"],
+          ["requested_model", model],
           ["token", hidden],
         ]),
       },
@@ -113,8 +113,8 @@ function entry(rows: JournalEntry[], operation: string): JournalEntry {
   return row;
 }
 
-test("journal distinguishes Desktop selection from the native model and effort actually acknowledged", async () => {
-  const exchange = picker(nativeModel, "low");
+test("journal records a model request and the line typed for it, and never calls that the owner's selection", async () => {
+  const exchange = typed(`${nativeModel}-low`);
   const { id } = exchange.request;
   const rows = await diagnosticRows([
     { ...exchange, request: { kind: "selectModel", id, model: desktopModel } },
@@ -124,12 +124,12 @@ test("journal distinguishes Desktop selection from the native model and effort a
   expect(attempt.phase).toBe("attempt");
   expect(parseJsonRecordLine(attempt.details)).toMatchObject({ requestedModel: desktopModel });
   expect(ack.correlation).toBe(attempt.correlation);
-  expect(ack.phase).toBe("outcome");
-  expect(parseJsonRecordLine(ack.details)).toMatchObject({
-    source: "native_picker",
-    selectedModel: nativeModel,
-    effort: "low",
-  });
+  // Typed is an observation of this side's own write. Only the program shows the model it is on.
+  expect(ack.phase).toBe("observation");
+  const answer = parseJsonRecordLine(ack.details);
+  expect(answer).toMatchObject({ source: "native_command", requestedModel: `${nativeModel}-low` });
+  expect(answer?.selectedModel).toBeUndefined();
+  expect(rows.some((row) => row.phase === "outcome")).toBe(false);
   expect(JSON.stringify(rows)).not.toContain(hidden);
   expect(JSON.stringify(rows)).not.toContain(id);
 });
@@ -154,29 +154,29 @@ test("journal reports requested startup effort separately from the owner's obser
 });
 
 test("unknown model and effort values remain opaque with stable per-journal aliases", async () => {
-  const exchange = picker(unknownModel, hidden);
-  const rows = await diagnosticRows([exchange]);
+  const exchange = typed(unknownModel);
+  const opening: Exchange = {
+    request: { kind: "open", id: crypto.randomUUID(), model: unknownModel, effort: hidden },
+    observations: [],
+  };
+  const rows = await diagnosticRows([opening, exchange]);
   const other = await diagnosticRows([exchange]);
   const requested = parseJsonRecordLine(entry(rows, "selectModel").details);
-  const selected = parseJsonRecordLine(entry(rows, "ack").details);
+  const answered = parseJsonRecordLine(entry(rows, "ack").details);
+  const opened = parseJsonRecordLine(entry(rows, "open").details);
   expect(JSON.stringify([rows, other])).not.toContain(hidden);
   expect(requested?.requestedModelAlias).toMatch(aliasPattern);
-  expect(selected?.selectedModelAlias).toBe(requested?.requestedModelAlias);
-  expect(selected?.effortAlias).toMatch(aliasPattern);
-  expect(selected?.effortAlias).not.toBe(requested?.requestedModelAlias);
+  expect(answered?.requestedModelAlias).toBe(requested?.requestedModelAlias);
+  expect(opened?.requestedEffortAlias).toMatch(aliasPattern);
+  expect(opened?.requestedEffortAlias).not.toBe(requested?.requestedModelAlias);
   expect(parseJsonRecordLine(entry(other, "selectModel").details)?.requestedModelAlias).not.toBe(
     requested?.requestedModelAlias,
   );
 });
 
-test("picker timeout remains uncertain and an unrelated acknowledgement is never a selection", async () => {
-  const id = crypto.randomUUID();
+test("an acknowledgement that does not come from the typed model command records no model", async () => {
   const other = crypto.randomUUID();
   const rows = await diagnosticRows([
-    {
-      request: { kind: "selectModel", id, model: "gemini-4-carbon" },
-      observations: [{ kind: "unavailable", id, reason: "uncertain" }],
-    },
     {
       request: { kind: "status", id: other },
       observations: [
@@ -184,22 +184,15 @@ test("picker timeout remains uncertain and an unrelated acknowledgement is never
           kind: "ack",
           id: other,
           facts: wireObject([
-            ["selected_model", hidden],
+            ["requested_model", hidden],
             ["source", hidden],
           ]),
         },
       ],
     },
   ]);
-  const timeout = entry(rows, "unavailable");
-  expect(timeout.correlation).toBe(entry(rows, "selectModel").correlation);
-  expect(parseJsonRecordLine(timeout.details)).toEqual({
-    source: "seatd",
-    reason: "uncertain",
-    cause: "unknown_outcome",
-  });
   expect(entry(rows, "ack").phase).toBe("observation");
-  expect(JSON.stringify(rows)).not.toContain("selectedModel");
+  expect(JSON.stringify(rows)).not.toContain("requestedModel");
   expect(JSON.stringify(rows)).not.toContain(hidden);
 });
 
@@ -237,11 +230,11 @@ for (const [reason, cause, source] of failures) {
   });
 }
 
-test("a picker acknowledgement with no selected model cannot confirm a selection", async () => {
+test("a model answer that names no model records none", async () => {
   const id = crypto.randomUUID();
   const facts = wireObject([
-    ["source", "native_picker"],
-    ["selected_model", { token: hidden }],
+    ["source", "native_command"],
+    ["requested_model", { token: hidden }],
   ]);
   const rows = await diagnosticRows([
     {
@@ -250,6 +243,26 @@ test("a picker acknowledgement with no selected model cannot confirm a selection
     },
   ]);
   expect(entry(rows, "ack").phase).toBe("observation");
-  expect(parseJsonRecordLine(entry(rows, "ack").details)?.ownerSelection).toBeUndefined();
+  expect(parseJsonRecordLine(entry(rows, "ack").details)?.source).toBeUndefined();
   expect(JSON.stringify(rows)).not.toContain(hidden);
+});
+
+test("journal records the owner's send-now key as typed, with no outcome of its own", async () => {
+  const id = crypto.randomUUID();
+  const target = crypto.randomUUID();
+  const rows = await diagnosticRows([
+    {
+      request: { kind: "queueUpdate", id, target, priority: "now" },
+      observations: [
+        { kind: "ack", id, facts: { source: "native_key", sends: "all_queued", token: hidden } },
+      ],
+    },
+  ]);
+  expect(parseJsonRecordLine(entry(rows, "queueUpdate").details)).toMatchObject({ priority: "now" });
+  expect(parseJsonRecordLine(entry(rows, "ack").details)).toMatchObject({ source: "native_key" });
+  expect(entry(rows, "ack").phase).toBe("observation");
+  expect(rows.some((row) => row.phase === "outcome")).toBe(false);
+  expect(JSON.stringify(rows)).not.toContain(hidden);
+  expect(JSON.stringify(rows)).not.toContain(target);
+  expect(JSON.stringify(rows)).not.toContain(id);
 });

@@ -15,9 +15,4 @@ function toldCallOf(generation: number, drawn: string): string {
   return `${drawn}_g${generation}`;
 }
 
-/** The id the drawer knows the call by that the trace told as `told`. */
-function drawnCallOf(told: string): string {
-  return told.replace(NUMBERED, "");
-}
-
-export { drawnCallOf, toldCallOf };
+export { toldCallOf };

@@ -201,14 +201,4 @@ function askInsteadOf(entry: unknown, home: string | undefined): PermissionRule 
 }
 
 export type { PermissionRule, Specifier };
-export {
-  askInsteadOf,
-  CONTROL_CHARACTER,
-  EDIT_FAMILY,
-  EVERY_TOOL,
-  folderFrom,
-  folderOf,
-  normalPathOf,
-  READ_FAMILY,
-  ruleOf,
-};
+export { askInsteadOf, EDIT_FAMILY, EVERY_TOOL, folderFrom, folderOf, normalPathOf, READ_FAMILY, ruleOf };

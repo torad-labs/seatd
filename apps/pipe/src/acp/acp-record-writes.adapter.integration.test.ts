@@ -27,7 +27,6 @@ import { recordedLaunchOf } from "./acp-launch-witness.adapter.ts";
 
 afterAll(endOwned);
 
-const PLAIN = { isScheduleDenied: false };
 const SERVE = "echo ready; exec sleep 600";
 /** A stop given this long always sees a command end that does end, and answers as soon as it has. */
 const UNTIL_SEEN_MS = 60_000;
@@ -104,7 +103,7 @@ async function stopOutcome(stops: WitnessLaunches, name: string): Promise<string
 const NO_AUTHORITY = ["unidentified", "unread"];
 
 test("an ordinary launch is recorded by both writers, and its command is stopped", async () => {
-  await inScene(PLAIN, async (scene) => {
+  await inScene(async (scene) => {
     const child = await serving(scene, "call-plain");
     const { dir } = scene.witness;
     expect(recordedLaunchOf(dir, "call-plain")).toMatchObject({
@@ -119,7 +118,7 @@ test("an ordinary launch is recorded by both writers, and its command is stopped
 
 test("neither writer follows a link or pipe, and refusal preserves the neighbouring launch", async () => {
   for (const { label, kind } of NOT_RECORDS) {
-    await inScene(PLAIN, async (scene) => {
+    await inScene(async (scene) => {
       const other = await another();
       try {
         const { dir } = scene.witness;
@@ -158,7 +157,7 @@ test("neither writer follows a link or pipe, and refusal preserves the neighbour
 });
 
 test("an arrival is recorded only for an invocation the hook announced: a token it never gave records nothing", async () => {
-  await inScene(PLAIN, async (scene) => {
+  await inScene(async (scene) => {
     const { dir } = scene.witness;
     const command = await announcedCommand(scene.witness, commandCall("call-known", SERVE));
     const given = tokenOf(command);

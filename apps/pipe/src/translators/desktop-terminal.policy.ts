@@ -1,22 +1,38 @@
 import { errorResultFrame, type FrameContext } from "../acp/acp-frames.policy.ts";
 import { recordField, wireObject } from "../acp/acp-json.policy.ts";
 import type { JsonRecord } from "../acp/acp-json.types.ts";
+import { stoppedResultFieldsOf } from "../acp/acp-stop-reason.policy.ts";
 import type { Observation } from "../stream/operation.types.ts";
 
 type Terminal = Extract<Observation, { kind: "terminal" }>;
+/** The message a turn answers. One the program began by itself answers none. */
+function messageOf({ id }: Terminal): string | undefined {
+  if (id === "") {
+    return undefined;
+  }
+  return id;
+}
 function terminalFrame(context: FrameContext, event: Terminal): JsonRecord {
-  if (event.status !== "success") {
-    const error = errorResultFrame(context, `Native turn ${event.status}`, event.id);
-    let reason: string | undefined;
-    if (event.status === "interrupted") {
-      reason = "cancelled";
-    }
+  if (event.status === "interrupted") {
+    // A turn the person stopped is no failure. Desktop tells the two apart by these fields alone.
+    const { errors, terminalReason, stopReason } = stoppedResultFieldsOf({
+      error: undefined,
+      isToolCut: false,
+    });
     return {
-      ...error,
+      ...errorResultFrame(context, "", messageOf(event)),
       ...wireObject([
         ["duration_ms", event.elapsedMs],
-        ["stop_reason", reason],
+        ["errors", errors],
+        ["terminal_reason", terminalReason],
+        ["stop_reason", stopReason],
       ]),
+    };
+  }
+  if (event.status !== "success") {
+    return {
+      ...errorResultFrame(context, `Native turn ${event.status}`, messageOf(event)),
+      ...wireObject([["duration_ms", event.elapsedMs]]),
     };
   }
   const { result } = event;
@@ -26,7 +42,7 @@ function terminalFrame(context: FrameContext, event: Terminal): JsonRecord {
     ["subtype", "success"],
     ["is_error", false],
     ["result", result.response],
-    ["user_message_uuid", event.id],
+    ["user_message_uuid", messageOf(event)],
     ["uuid", context.uuid()],
     ["session_id", context.sessionId],
     ["duration_ms", duration],

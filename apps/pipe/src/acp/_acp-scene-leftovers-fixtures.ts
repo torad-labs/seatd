@@ -134,7 +134,7 @@ function hasRunningMember(group: number): boolean {
 }
 
 test("the scene ${ending}", async () => {
-  await inScene({ isScheduleDenied: false }, async (scene) => {${launchOf(shape)}
+  await inScene(async (scene) => {${launchOf(shape)}
     ${ENDS[ending]}
   });
 }${limit});

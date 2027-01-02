@@ -33,7 +33,7 @@ afterAll((): void => {
 
 /** A witness's folder of its own, as a connection is given one. */
 function witnessDir(): string {
-  const witness = witnessOfItsOwn({ isScheduleDenied: false });
+  const witness = witnessOfItsOwn();
   made.push(witness);
   return witness.dir;
 }

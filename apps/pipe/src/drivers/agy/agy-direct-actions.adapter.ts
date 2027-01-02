@@ -51,6 +51,7 @@ class DirectActions {
       origin: witness.origin,
       facts: hostProcesses,
       host: { pidDomain: hostPidDomain(), bootId: hostBootId() },
+      log: (line: string): void => options.log(line),
     });
   }
 
@@ -75,16 +76,6 @@ class DirectActions {
     return { kind: "version", id, facts: { version } };
   }
 
-  matches(task: string, call: string): boolean {
-    const { witness, log } = this.options;
-    const address = launchBindingsOf(witness, log).bindingOf?.(task);
-    return (
-      typeof address === "object" &&
-      address.callId === call &&
-      address.task === task &&
-      isToken(address.token)
-    );
-  }
   async task(command: TaskCommand, conversation: string): Promise<Observation> {
     const { id, target } = command;
     const { witness, state, log } = this.options;
@@ -111,8 +102,9 @@ class DirectActions {
     if (stop.outcome === "stopped") {
       return { kind: "ack", id, facts: { stopped: true } };
     }
-    if (stop.outcome === "pending" || stop.outcome === "uncertain") {
-      return { kind: "unavailable", id, reason: "uncertain" };
+    if (stop.outcome === "pending") {
+      // It was told to end and has not yet. AGY says when it has.
+      return { kind: "ack", id, facts: { stopped: false, requested: true } };
     }
     return { kind: "unavailable", id, reason: "unavailable" };
   }
@@ -124,4 +116,4 @@ function directHookListing(id: string): Observation {
   return { kind: "hooks", id, facts: { events, source: "native launch registration" } };
 }
 
-export { DirectActions, directHookListing, witnessedTarget };
+export { DirectActions, directHookListing };

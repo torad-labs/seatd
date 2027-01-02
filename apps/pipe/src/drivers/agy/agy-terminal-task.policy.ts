@@ -1,6 +1,5 @@
 import { numberField, stringField } from "../../acp/acp-json.policy.ts";
 import type { JsonRecord } from "../../acp/acp-json.types.ts";
-import type { Observation } from "../../stream/operation.types.ts";
 
 const TASK_LAUNCH =
   /^Created At: [^\n]+\nTool is running as a background task with task id: (?<value>[a-f0-9-]+\/task-\d+)\n/u;
@@ -36,29 +35,4 @@ function terminalTask(
   return { index: Number(end[2]), task: end[1], state: selectedState } as const;
 }
 
-function legacyTask(task: NonNullable<ReturnType<typeof terminalTask>>): Observation {
-  let kind: "taskStarted" | "taskEnded";
-  if (task.state === "RUNNING") {
-    kind = "taskStarted";
-  } else {
-    kind = "taskEnded";
-  }
-
-  let outcome: "failed" | "completed";
-  if (task.state === "DONE") {
-    outcome = "completed";
-  } else {
-    outcome = "failed";
-  }
-  return {
-    kind,
-    task: task.task,
-    call: task.task,
-    id: task.task,
-    category: "command",
-    description: "Background command",
-    ...(task.state !== "RUNNING" && { outcome }),
-  };
-}
-
-export { legacyTask, terminalTask };
+export { terminalTask };

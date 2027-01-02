@@ -57,6 +57,12 @@ type PipeOutputFrameBody =
       readonly partial?: true;
     };
 
+/** The terminal a launcher held for its program, in character cells. */
+interface PipeProcessTerminal {
+  readonly cols: number;
+  readonly rows: number;
+}
+
 interface PipeProcessFrameBody {
   readonly kind: "process";
   readonly event: PipeProcessEventKind;
@@ -65,6 +71,12 @@ interface PipeProcessFrameBody {
   readonly command: string;
   readonly cwd?: string;
   readonly coverage: PipeProcessCoverage;
+  /**
+   * Present when the program ran on a terminal the launcher held, and not on two pipes. Its `stdout` frames are then
+   * that terminal's bytes, what the program wrote to either descriptor as the terminal passed it on, and it has no
+   * `stderr` frames.
+   */
+  readonly terminal?: PipeProcessTerminal;
   readonly code?: number | null;
   readonly signal?: string | null;
   readonly use?: PipeProcessUse;
@@ -198,6 +210,7 @@ export type {
   PipeProcessCoverage,
   PipeProcessEventKind,
   PipeProcessFrameBody,
+  PipeProcessTerminal,
   PipeProcessUse,
   PipeStreamV2Body,
   PipeStreamV2Descriptor,

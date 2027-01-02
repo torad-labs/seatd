@@ -3,7 +3,6 @@ import { listenForHooks } from "../adapters/host-files/agy-hook-socket.adapter.t
 import { endGroup, type Leader, startShell } from "./_acp-owned-groups.ts";
 import { type End, endEach, type Killer, own, ownChild, waitFor } from "./_acp-owned-processes.ts";
 import type { JsonRecord } from "./acp.types.ts";
-import { generationOf } from "./acp-carried-records.policy.ts";
 import { parseJsonRecordLine, recordField, stringField, wireObject } from "./acp-json.policy.ts";
 import {
   type LaunchWitness,
@@ -42,16 +41,12 @@ interface Scene {
   launch(command: string, options?: LaunchOptions): Launched;
 }
 
-interface SceneOptions {
-  readonly isScheduleDenied: boolean;
-}
-
 /** A witness for one test, whose folder goes whole when it closes. */
-function witnessOfItsOwn(options: SceneOptions): LaunchWitness {
+function witnessOfItsOwn(): LaunchWitness {
   const epoch = crypto.randomUUID().replaceAll("-", "");
   const made = makeLaunchWitness(
     { root: "/tmp", name: newWitnessName() },
-    { env: Bun.env, isScheduleDenied: options.isScheduleDenied, generation: generationOf(epoch, 1) },
+    { env: Bun.env, generation: `${epoch}.1` },
   );
   if ("failure" in made) {
     throw new Error(`no launch witness could be made: ${made.failure}`);
@@ -59,8 +54,8 @@ function witnessOfItsOwn(options: SceneOptions): LaunchWitness {
   return made.witness;
 }
 
-async function inScene(options: SceneOptions, body: (scene: Scene) => Promise<void>): Promise<void> {
-  const witness = witnessOfItsOwn(options);
+async function inScene(body: (scene: Scene) => Promise<void>): Promise<void> {
+  const witness = witnessOfItsOwn();
   // Ended last: the folder goes after every process the scene started.
   const ends: End[] = [own(() => witness.close())];
   const launch = (command: string, how: LaunchOptions = {}): Launched =>
@@ -159,11 +154,6 @@ function boundCommandOf(reply: JsonRecord): string {
 
 async function announcedCommand(witness: LaunchWitness, call: JsonRecord): Promise<string> {
   return boundCommandOf(await runHook(witness, call));
-}
-
-/** The same, asked of the session whose connection listens on the witness. */
-async function commandAllowedBySession(witness: LaunchWitness, call: JsonRecord): Promise<string> {
-  return boundCommandOf(await answerOfHook(witness, JSON.stringify(call)));
 }
 
 /** One call as `agy` makes it: the hook first, then the launch, which the shim records. */
@@ -278,12 +268,11 @@ async function waitReady(child: Launched): Promise<void> {
   }
 }
 
-export type { Heard, Launched, Scene, SceneOptions };
+export type { Heard, Launched, Scene };
 export {
   announcedCommand,
   CONVERSATION,
   COUNTING,
-  commandAllowedBySession,
   commandCall,
   heard,
   inScene,

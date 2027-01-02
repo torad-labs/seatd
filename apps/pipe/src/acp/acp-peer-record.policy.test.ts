@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { canNamePeerSocket, peerRecordFields } from "./acp-peer-record.policy.ts";
+import { peerRecordFields } from "./acp-peer-record.policy.ts";
 
 /*
  * What the session record tells a peer about the socket this bridge serves. Splice's `splice peer` and a Claude Code
@@ -10,29 +10,8 @@ import { canNamePeerSocket, peerRecordFields } from "./acp-peer-record.policy.ts
  * bridge nothing and the record stays as it was.
  */
 
-const SEAT = "seatd-dev-desktop";
-/** A seat's environment as the daemon sets it, under both names. */
-const SEATED = Object.fromEntries([
-  ["SEATD_SEAT", SEAT],
-  ["TORAD_SEAT", SEAT],
-]);
-const UNSEATED = Object.fromEntries([["HOME", "/home/user"]]);
 const SOCKET = "/run/user/1000/cc-socks/41.sock";
 const NAMED_AT = 1_795_975_081_138;
-
-test("only an unseated launch names a peer socket by default; explicit on and off override either identity", () => {
-  const launches = [
-    ["unseated", UNSEATED, true],
-    ["both names", SEATED, false],
-    ["legacy name", Object.fromEntries([["TORAD_SEAT", SEAT]]), false],
-    ["current name", Object.fromEntries([["SEATD_SEAT", SEAT]]), false],
-  ] as const;
-  for (const [label, env, defaultMode] of launches) {
-    expect(canNamePeerSocket({ mode: undefined, env }), label).toBe(defaultMode);
-    expect(canNamePeerSocket({ mode: "on", env }), label).toBe(true);
-    expect(canNamePeerSocket({ mode: "off", env }), label).toBe(false);
-  }
-});
 
 test("process identity stands alone; a reachable socket publishes the protocol and only a nonblank name's timestamp", () => {
   const identity = { procStart: "32713329", pidDomain: "boot-1" };

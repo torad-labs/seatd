@@ -1,27 +1,40 @@
 import type { AgyRoster } from "../../acp/acp.types.ts";
 import { desktopModelOf } from "../../acp/acp-args.policy.ts";
 import { required } from "../../stream/operation-value.policy.ts";
-import { editor } from "./agy-editor.policy.ts";
+import { dropWork, editor, emptyPrompt } from "./agy-editor.policy.ts";
 import { defaultTerminal } from "./agy-terminal-profile.policy.ts";
 
 const ALIAS_SUFFIX = /\[\d+[km]\]$/iu;
-const SPACE = /\s+/u;
 
+/** A model by the whole name AGY lists for it, with the effort that name holds: none for a model without efforts. */
 interface Pick {
   model: string;
   label: string;
   effort: string;
 }
-type PickerPhase = "gesture" | "options" | "commit";
 
+/** The effort a model has that is nearest to the one in use. Some models have none to choose. */
+function nearest(effort: string, efforts: readonly string[]): string | undefined {
+  const order = ["minimal", "low", "medium", "high", "xhigh", "max"];
+  const away = (one: string): number => Math.abs(order.indexOf(one) - order.indexOf(effort));
+  return efforts.toSorted((one, other) => away(one) - away(other))[0];
+}
+
+/** The model Desktop names, AGY's own name for it, or the one its footer shows, at the effort nearest the one asked. */
 function pickFor(model: string, prefix: string, roster: AgyRoster, effort: string): Pick | undefined {
   const alias = model.replace(ALIAS_SUFFIX, "");
-  const rows = roster.models.filter((row) => row.id === alias || desktopModelOf(row.id, prefix) === alias);
+  const rows = roster.models.filter((row) =>
+    [row.id, row.label, desktopModelOf(row.id, prefix)].includes(alias),
+  );
   const [entry] = rows;
-  if (!entry || rows.length !== 1 || !entry.efforts.includes(effort)) {
+  if (!entry || rows.length !== 1) {
     return undefined;
   }
-  return { model: entry.id, label: entry.label, effort };
+  const chosen = nearest(effort, entry.efforts);
+  if (chosen === undefined) {
+    return { model: entry.id, label: entry.label, effort: "" };
+  }
+  return { model: `${entry.id}-${chosen}`, label: entry.label, effort: chosen };
 }
 function footer(frame: string, ui = defaultTerminal): { name: string; effort: string } | undefined {
   const match = ui.patterns.modelFooter.exec(frame.trimEnd().split("\n").at(-1) ?? "");
@@ -35,23 +48,14 @@ function idle(frame: string, ui = defaultTerminal): boolean {
     return false;
   }
   const panel = frame.trimEnd().split("\n");
-  const help = panel.pop() ?? "";
-
+  panel.pop();
   if (!ui.patterns.border.test(panel.pop() ?? "")) {
     return false;
   }
   // With active commands the TUI draws a task list *under* the editor.
   // Its entries are live output, never the draft or the selected model.
-  if (help.includes(ui.labels.task) && panel.at(-1)?.trim() !== ui.labels.prompt) {
-    const size = panel.length;
-    while (ui.patterns.taskRow.test(panel.at(-1) ?? "")) {
-      panel.pop();
-    }
-    if (panel.length === size || !ui.patterns.border.test(panel.pop() ?? "")) {
-      return false;
-    }
-  }
-  return panel.at(-1)?.trimEnd() === ui.labels.prompt;
+  dropWork(panel, ui);
+  return emptyPrompt(panel.at(-1), ui);
 }
 // This is a transport address, not a claim that the conversation ended.
 // AGY also presents this empty command editor beneath a live task panel.
@@ -59,7 +63,7 @@ function pickerEditor(
   frame: string,
   ui = defaultTerminal,
 ): { name: string; effort: string | undefined } | undefined {
-  const view = editor(frame, [], ui);
+  const view = editor(frame, ui);
   if (view && !view.draft) {
     return { name: view.model, effort: view.effort };
   }
@@ -69,91 +73,4 @@ function pickerEditor(
   return undefined;
 }
 
-function localPickerMenu(frame: string, ui = defaultTerminal): boolean {
-  const lines = frame.trimEnd().split("\n");
-  // The highlighted suggestion may have the same prefix as the editor. It is not
-  // the draft. Both the exact editor and AGY's local help must be on
-  // this surface. Never press Return on the basis of the draft alone.
-  const suggestion = (v: string): boolean => {
-    const text = v.trim().replace(ui.patterns.prompt, "");
-    return (
-      text === ui.labels.help ||
-      (text.startsWith(`${ui.keys.picker} `) &&
-        text.slice(ui.keys.picker.length + 1).trim() === ui.labels.help)
-    );
-  };
-  const prompt = lines.findLastIndex((v) => v.startsWith(ui.labels.prompt) && !suggestion(v));
-  if (prompt < 0 || lines[prompt] !== `${ui.labels.prompt} ${ui.keys.picker}`) {
-    return false;
-  }
-  const previous = lines
-    .slice(0, prompt)
-    .findLastIndex((v) => v.startsWith(ui.labels.prompt) && !suggestion(v));
-  // A help string embedded in older model or tool output is not a
-  // command completion. It must belong to this prompt surface.
-  const start = Math.max(
-    previous + 1,
-    lines.slice(0, prompt).findLastIndex((v) => ui.patterns.border.test(v)) + 1,
-  );
-  return lines.slice(start).some(suggestion);
-}
-// The built-in keyboard caption also appears in lowercase. Custom
-// labels remain exact, including their capitalization.
-function hasHint(menu: string, hint: string, original: string): boolean {
-  return menu.includes(hint) || (hint === original && menu.includes(original.toLowerCase()));
-}
-
-// Never press Return on text in an unrecognized screen. The menu and the highlighted
-// entry must be present on this redraw. No model name is ever typed into a prompt.
-function selection(frame: string, target: Pick, ui = defaultTerminal): string | undefined {
-  const menu = frame.slice(frame.lastIndexOf(`\n${ui.labels.selector}\n`));
-  const defaults = defaultTerminal.labels;
-  if (
-    !(
-      hasHint(menu, ui.labels.select, defaults.select) &&
-      hasHint(menu, ui.labels.effortKeys, defaults.effortKeys)
-    )
-  ) {
-    return;
-  }
-  const rows = menu
-    .split("\n")
-    .slice(2)
-    .filter((s) => ui.patterns.modelRow.test(s) && !s.trimStart().startsWith(ui.labels.effort));
-  const selected = rows.findIndex((s) => s.startsWith(ui.labels.highlight));
-  const index = rows.findIndex(
-    (s) => s.slice(ui.labels.highlight.length).replace(ui.patterns.currentModel, "").trim() === target.label,
-  );
-  if (index < 0 || selected < 0) {
-    return;
-  }
-  if (index !== selected) {
-    if (index > selected) {
-      return ui.keys.down;
-    }
-    return ui.keys.up;
-  }
-  const lines = menu.split("\n");
-  const k = lines.findIndex((s) => s.includes(ui.labels.effort) && s.includes(ui.labels.marker));
-  const labels = lines[k + 1]?.trim().split(SPACE) ?? [];
-  let at: number;
-  if (k < 0) {
-    at = -1;
-  } else {
-    at = required(lines[k]).indexOf(ui.labels.marker);
-  }
-  const pos = lines[k + 1]?.indexOf(target.effort) ?? -1;
-  if (!labels.includes(target.effort) || at < 0 || pos < 0) {
-    return;
-  }
-  if (at < pos) {
-    return ui.keys.right;
-  }
-  if (at >= pos + target.effort.length) {
-    return ui.keys.left;
-  }
-  return ui.keys.submit;
-}
-
-export type { Pick, PickerPhase };
-export { footer, idle, localPickerMenu, pickerEditor, pickFor, selection };
+export { footer, idle, pickerEditor, pickFor };

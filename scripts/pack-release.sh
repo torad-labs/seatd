@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Pack a staged build as NAME.tar.gz and its checksum. PIPE_NAME adds a flat, pipe-only archive.
+# Pack a staged build as NAME.tar.gz and its checksum. PIPE_NAME adds a flat archive of the pipe and the screen
+# library it reads a terminal with.
 #   scripts/pack-release.sh OUT NAME PACKED [PIPE_NAME]
 set -euo pipefail
 
@@ -33,10 +34,18 @@ valid_pipe_source() {
   [ -f "$out/seatd-pipe" ] && [ -x "$out/seatd-pipe" ]
 }
 archive_name "$name"
+libraries=()
 if [ "$#" -ge 4 ]; then
   archive_name "$pipe_name"
   if [ "$name" = "$pipe_name" ] || ! valid_pipe_source; then
     printf "%s\n" "pack-release: a pipe archive needs its own name and a built seatd-pipe executable" >&2
+    exit 64
+  fi
+  for library in "$out/libseatd_screen.so" "$out/libseatd_screen.dylib"; do
+    if [ -f "$library" ]; then libraries+=("$library"); fi
+  done
+  if [ "${#libraries[@]}" -eq 0 ]; then
+    printf "%s\n" "pack-release: a pipe archive needs the screen library beside seatd-pipe, which cannot read a terminal without it" >&2
     exit 64
   fi
 fi
@@ -79,7 +88,7 @@ if [ -n "$pipe_name" ]; then
   else
     install -m 0755 "$stage/$name/seatd-pipe" "$stage/.pipe/seatd-pipe"
   fi
-  install -m 0644 "$root/LICENSE" "$root/THIRD_PARTY_NOTICES.md" "$stage/.pipe/"
+  install -m 0644 "$root/LICENSE" "$root/THIRD_PARTY_NOTICES.md" "${libraries[@]}" "$stage/.pipe/"
 fi
 TZ=UTC touch -h -t 197001010000 "$stage/$name" "$stage/$name/"* "$stage/.pipe" "$stage/.pipe/"*
 
@@ -94,5 +103,5 @@ tar --no-xattrs "${owners[@]}" -C "$stage" -czf "$packed/$name.tar.gz" "$name"
 if [ -z "$pipe_name" ]; then
   (cd "$packed" && sha256sum "$name.tar.gz" > "$name.tar.gz.sha256")
 else
-  tar --no-xattrs "${owners[@]}" -C "$stage/.pipe" -czf "$packed/$pipe_name.tar.gz" seatd-pipe LICENSE THIRD_PARTY_NOTICES.md
+  tar --no-xattrs "${owners[@]}" -C "$stage/.pipe" -czf "$packed/$pipe_name.tar.gz" seatd-pipe "${libraries[@]##*/}" LICENSE THIRD_PARTY_NOTICES.md
 fi

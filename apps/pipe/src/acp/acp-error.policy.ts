@@ -1,4 +1,4 @@
-import { hasErrorCode, messageOf } from "@seatd/protocol/thrown-error";
+import { hasErrorCode } from "@seatd/protocol/thrown-error";
 
 /** Which file and pipe errors the bridge expects. */
 
@@ -13,15 +13,4 @@ export function isExpectedFsError(error: unknown): boolean {
 /** Whether a write failed because the other end of the pipe is closed. */
 export function isClosedPipeError(error: unknown): boolean {
   return hasErrorCode(error, CLOSED_PIPE_CODES);
-}
-
-export function ignoreExpectedFsError(
-  log: (line: string) => void,
-  message: string,
-): (error: unknown) => undefined {
-  return (error: unknown): undefined => {
-    if (!isExpectedFsError(error)) {
-      log(`${message}: ${messageOf(error)}`);
-    }
-  };
 }

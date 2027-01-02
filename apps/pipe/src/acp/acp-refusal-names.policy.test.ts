@@ -1,6 +1,5 @@
 import { expect, test } from "bun:test";
-import { START_SESSION } from "./acp-launch-rules.policy.ts";
-import { launchRulesOf, permissionScopeOf } from "./acp-permission-scope.policy.ts";
+
 import { appliedReplyOf, namesListOf, settingsRefusalOf } from "./acp-refusal-names.policy.ts";
 
 const CUT_AT = 40;
@@ -19,11 +18,6 @@ test("a settings refusal lists keys independently of their order and never inclu
   expect(settingsRefusalOf({ b: 1, a: 2 })).toBe(settingsRefusalOf({ a: 2, b: 1 }));
   const refusal = settingsRefusalOf({ model: "private-value", effortLevel: "private-effort" });
   expect(refusal).not.toContain("private");
-});
-
-test("a permissions write the session takes sets its launch rules", () => {
-  const scope = permissionScopeOf({ permissions: { ask: [START_SESSION], deny: [] } }, undefined);
-  expect(scope && launchRulesOf(scope)).toEqual({ shouldAsk: true, isDenied: false });
 });
 
 test("a write taken whole is answered with nothing more, and one taken in part names what was not applied", () => {

@@ -82,7 +82,7 @@ const CATALOG: AdapterCatalog = {
 };
 
 /** Programs whose bridge keeps a message for the next turn, so none can be promised to the one that runs. */
-const QUEUES: ReadonlySet<string> = new Set(["codex"]);
+const QUEUES: ReadonlySet<string> = new Set(["agy", "codex"]);
 
 function catalogOf(adapter: string): AdapterCatalog {
   if (!QUEUES.has(adapter)) {

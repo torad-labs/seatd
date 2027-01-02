@@ -1,7 +1,6 @@
 type AgyRuleName = "AGENTS.md" | "GEMINI.md";
 
 const AGY_PROFILE = ".gemini/antigravity-cli";
-const AGY_PLUGINS = ".gemini/config/plugins";
 const BRAIN_DIR = "antigravity-cli/brain";
 const CATALOG_DIR = "antigravity-cli/mcp";
 const MCP_CONFIG = "config/mcp_config.json";
@@ -14,14 +13,6 @@ const SESSION_ID = /^[A-Za-z0-9._-]+$/u;
 /** The task `agy` makes of a command it leaves running: its conversation, and the name its log bears. */
 const TASK = /^(?<conversation>[^/]+)\/(?<name>task-\d+)$/u;
 const SERVER_NAME = /^[A-Za-z0-9_-]+$/u;
-
-/** What `agy` reads to know its tools and skills, under the home folder. */
-const OWN_READS: readonly string[] = [`.gemini/${CATALOG_DIR}`, ".gemini/config/skills", ".agents/skills"];
-
-/** Where `agy` keeps the conversation's own files, its plan among them, under the home folder. */
-function conversationFilesOf(id: string): string {
-  return `.gemini/${BRAIN_DIR}/${id}`;
-}
 
 function absolutePathOf(path: string): string | undefined {
   if (!path.startsWith("/")) {
@@ -88,18 +79,15 @@ function serverDirOf(server: string): string | undefined {
 
 export type { AgyRuleName };
 export {
-  AGY_PLUGINS,
   AGY_PROFILE,
   agyRootOf,
   BRAIN_DIR,
   CATALOG_DIR,
-  conversationFilesOf,
   FULL_TRANSCRIPT_NAME,
   isSessionId,
   isWithinRoot,
   logsDirOf,
   MCP_CONFIG,
-  OWN_READS,
   pathUnderRoot,
   STORE_SILENT_NOTE,
   SUMMARIES_DB,

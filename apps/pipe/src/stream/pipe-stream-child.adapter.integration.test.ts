@@ -133,3 +133,43 @@ test.each([true, false])(
     expect(frames.at(-1)).toMatchObject({ kind: "closed", code: EXIT });
   },
 );
+
+const COLS = 112;
+const ROWS = 35;
+
+test("--tty runs the program on a terminal the launcher holds, and its journal says so", async () => {
+  const root = (await Bun.$`mktemp -d ${await realPathOf("/tmp")}/pc-XXXXXX`.text()).trim();
+  const directory = `${root}/journal`;
+  const env: Record<string, string> = {};
+  env.HOME = root;
+  env.PATH = "/usr/bin:/bin";
+  const script = `test -t 0 && test -t 1 && test -t 2 && stty size; exit ${EXIT}`;
+  const size = `${COLS}x${ROWS}`;
+  const args = ["--root", root, "--tty-size", size, "--stream-v2", directory, "--", "/bin/sh", "-c", script];
+  // Its input stays open: the end of it would be typed to the program.
+  const launcher = Bun.spawn([process.execPath, ENTRY, ...args], {
+    env,
+    stdin: "pipe",
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  try {
+    const written = joined(await Array.fromAsync(launcher.stdout));
+    expect(await launcher.exited).toBe(EXIT);
+    expect(new TextDecoder().decode(written)).toBe(`${ROWS} ${COLS}\r\n`);
+
+    const frames = openPipeJournalReader(directory).reader.after(0);
+    const terminal = { cols: COLS, rows: ROWS };
+    expect(frames.filter((frame) => frame.kind === "process" && frame.coverage === "partial")).toMatchObject([
+      { event: "started", child: 1, terminal },
+      { event: "exited", child: 1, code: EXIT, terminal },
+    ]);
+    // One terminal is one stream: what the program wrote to either descriptor is its stdout, and no stderr is recorded.
+    expect(outputBytesOf(frames, "stdout")).toEqual(written);
+    expect(outputBytesOf(frames, "stderr")).toEqual(new Uint8Array(0));
+    expect(frames.at(-1)).toMatchObject({ kind: "closed", code: EXIT });
+  } finally {
+    launcher.kill();
+    await Bun.$`rm -r ${root}`.quiet();
+  }
+});

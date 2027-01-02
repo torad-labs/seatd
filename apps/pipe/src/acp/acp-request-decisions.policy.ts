@@ -18,11 +18,11 @@ import {
  * and `acp-request-decisions.policy.test.ts` holds the names to Desktop's own.
  *
  * - `served`: the session does what the request asks. Its route says when:
- *   - `at-once`: answered as soon as it is read, in any state (`AT_ONCE`, `acp-session-immediate.service.ts`);
+ *   - `at-once`: answered as soon as it is read, in any state (`AT_ONCE`);
  *   - `once-initialized`: at once once the session has answered `initialize`, from the queue before that;
  *   - `with-agy`: at once while an `agy` is open, mid-turn included, since `agy` takes it from its next model call;
  *     from the queue while none is;
- *   - `in-queue`: from the queue, in its turn (`FROM_QUEUE`, `acp-session-controls.service.ts`);
+ *   - `in-queue`: from the queue, in its turn (`FROM_QUEUE`);
  *   - `drain`: held for the launcher until the queue has run (`acp-action-drain.service.ts`).
  *   `shouldKeepOrder` says whether a message Desktop sent after it, while it is still queued, keeps its place behind it.
  *   Only a change the person made before writing the message, which the message is written for, does: model, effort,
@@ -164,11 +164,6 @@ const SHARED_FEATURES: readonly (readonly [string, readonly ServedOn<Route>[]])[
   ["update_queued_message_v1", ["update_queued_message"]],
 ];
 const SHARED_FEATURE_NAMES = SHARED_FEATURES.map(([feature]) => feature);
-const DECLARED_FEATURES: typeof SHARED_FEATURES = [
-  ...SHARED_FEATURES,
-  ["mcp_read_resource_v1", ["mcp_read_resource"]],
-  ["mcp_tool_ui_meta_v1", ["mcp_status"]],
-];
 
 function isUnservedRow(row: DecisionRow): row is UnservedRow {
   return row[1].kind !== "served";
@@ -200,7 +195,7 @@ function isServedOn<R extends Route>(name: RequestName, route: R): name is Serve
 /**
  * Whether a request served from the queue is served at once while an `agy` is open, mid-turn included, instead of in
  * its turn: what the queue's head waits on in a running turn (`canServeNow`, `releaseReadyHead`) and what Send now
- * reads to know whether a mode change behind it begins before that turn ends (`acp-send-now.service.ts`).
+ * reads to know whether a mode change behind it begins before that turn ends.
  */
 function isServedWhileAgyOpen(name: RequestName): boolean {
   return isServedOn(name, "once-initialized") || isServedOn(name, "with-agy");
@@ -210,46 +205,13 @@ function isQueued(name: RequestName): name is QueuedRequest {
   return isServedWhileAgyOpen(name) || isServedOn(name, "in-queue");
 }
 
-/** Whether a queued request keeps the messages Desktop sent after it behind it. */
-function keepsOrderWithMessages(request: JsonRecord): boolean {
-  const name = requestNameOf(request);
-  if (name === undefined) {
-    return false;
-  }
-  const decision = decisionOf(name);
-  return decision.kind === "served" && decision.shouldKeepOrder;
-}
-
-/** The changes of what `agy` takes only as it starts (`AgySettings`) that are served while it runs. */
-const SETTINGS_CHANGES: ReadonlySet<string> = new Set([
-  "set_model",
-  "apply_flag_settings",
-  "add_directory",
-  "set_cwd",
-  "mcp_toggle",
-]);
-
-/**
- * Whether a request is a change of `agy`'s settings the messages sent after it are written for: one that takes a while
- * to be served, so it keeps its place ahead of them until `agy` was given it.
- */
-function isSettingsChange(request: JsonRecord): boolean {
-  return keepsOrderWithMessages(request) && SETTINGS_CHANGES.has(requestNameOf(request) ?? "");
-}
-
-const DECLARED_FEATURE_NAMES: readonly string[] = DECLARED_FEATURES.map(([feature]) => feature);
-
 export type { QueuedRequest, RequestName, ServedOn, UnservedRequest };
 export {
   DECISION_ROWS,
-  DECLARED_FEATURE_NAMES,
-  DECLARED_FEATURES,
   decisionOf,
   isQueued,
   isServedOn,
   isServedWhileAgyOpen,
-  isSettingsChange,
-  keepsOrderWithMessages,
   requestNameOf,
   SHARED_FEATURE_NAMES,
   SHARED_FEATURES,

@@ -18,7 +18,7 @@ Seatd separates **process supervision**, **reactive coordination**, and **domain
 
 [Message delivery](docs/cli-reference.md#sendmessage-and-deliverystatus): a saved message wakes its own seat. Idle queues no longer run a one-second scan. Send now can prioritize a held terminal turn without clearing a draft or interrupting a later turn.
 
-[Desktop pipe inbox](docs/desktop-pipe-bridge.md): Send now waits for the bridge to confirm whether a queued message entered or was taken back. Only a confirmed withdrawal permits a priority resend.
+[Desktop pipe bridge](docs/desktop-pipe-bridge.md): what the launcher tells Desktop, and when a message counts as read.
 
 [Claude Desktop and AGY](docs/pipe-drivers.md#desktop-operation-binding) own their respective queues and decisions. See [AGY synchronized repaint and fallback](docs/pipe-drivers.md#agy-terminal-repaint) for native library requirements and limits. Run `bun run check:pipe-ownership` to check their translation boundary and replay the regression cases offline.
 

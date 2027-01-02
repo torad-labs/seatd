@@ -1,4 +1,4 @@
-import type { JsonRecord, JsonValue, SubagentStepEvent, ToolCard } from "./acp.types.ts";
+import type { JsonRecord, JsonValue, SubagentStepEvent } from "./acp.types.ts";
 import { taskProgressFrame } from "./acp-control-frames.policy.ts";
 import { assistantFrame, type FrameContext } from "./acp-frames.policy.ts";
 import {
@@ -10,21 +10,17 @@ import {
   wireObject,
 } from "./acp-json.policy.ts";
 import { assistantMessageOf } from "./acp-message-events.policy.ts";
-import { toolCardOf } from "./acp-tool-cards.policy.ts";
-import { clipText } from "./acp-wakeup-message.policy.ts";
 
 /*
  * Pure parser for `agy` subagent transcripts
  * (`~/.gemini/antigravity-cli/brain/<id>/.system_generated/logs/transcript.jsonl`): extracts subagent conversation
  * ids from tool updates and turns `PLANNER_RESPONSE` lines into live Desktop `task_progress` summaries and
- * `parent_tool_use_id`-scoped tool cards. Which transcript quotes a spawn's prompt is
- * `acp-subagent-prompt-match.policy.ts`.
+ * `parent_tool_use_id`-scoped tool cards.
  */
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
 const TIMESTAMP_HEADER_PATTERN = /^(?:Created At:[^\r\n]*\r?\n\s*)?(?:Completed At:[^\r\n]*\r?\n\s*)?/u;
 const NUMERIC_PATTERN = /^-?\d+(?:\.\d+)?$/u;
-const SUMMARY_LIMIT = 120;
 
 /** Extracts a subagent UUID from tool result text such as `Created the following subagent: { "conversationId": "..." }`. */
 function subagentConversationIdFromText(text: string): string | undefined {
@@ -110,73 +106,6 @@ function rawInputFromToolCall(toolCall: JsonRecord): JsonRecord {
   return normalizeTranscriptArgs(args ?? {});
 }
 
-function summaryForCard(card: ToolCard): string {
-  const command = stringField(card.input, "command");
-  if (card.name === "Bash" && command !== undefined) {
-    return clipText(`Running ${command}`, SUMMARY_LIMIT);
-  }
-  const filePath = stringField(card.input, "file_path");
-  if (filePath !== undefined && filePath.length > 0) {
-    const base = filePath.split("/").findLast((part) => part.length > 0) ?? filePath;
-    return clipText(`${card.name} ${base}`, SUMMARY_LIMIT);
-  }
-  const pattern = stringField(card.input, "pattern") ?? stringField(card.input, "query");
-  if (pattern !== undefined && pattern.length > 0) {
-    return clipText(`${card.name} ${pattern}`, SUMMARY_LIMIT);
-  }
-  if (card.title.length > 0) {
-    return clipText(card.title, SUMMARY_LIMIT);
-  }
-  return clipText(card.name, SUMMARY_LIMIT);
-}
-
-function stepFromPlannerRecord(
-  record: JsonRecord,
-  mcpServerNames: readonly string[],
-): SubagentStepEvent | undefined {
-  const calls = arrayField(record, "tool_calls").filter(isJsonRecord);
-  if (calls.length > 0) {
-    const toolCards: ToolCard[] = [];
-    for (const call of calls) {
-      const name = stringField(call, "name");
-      if (name !== undefined && name.length > 0) {
-        const rawInput = rawInputFromToolCall(call);
-        toolCards.push(toolCardOf({ name, title: name, rawInput }, mcpServerNames));
-      }
-    }
-    if (toolCards.length > 0) {
-      const summaries = toolCards.map((card) => summaryForCard(card));
-      return { summary: clipText(summaries.join(" · "), SUMMARY_LIMIT), toolCards };
-    }
-  }
-  const thinking = stringField(record, "thinking")?.trim();
-  if (thinking !== undefined && thinking.length > 0) {
-    return { summary: clipText(thinking, SUMMARY_LIMIT), toolCards: [] };
-  }
-  return undefined;
-}
-
-/**
- * Parses newly appended `agy` `transcript.jsonl` lines into live Desktop progress steps; `mcpServerNames` are the
- * session's MCP servers, so a direct `mcp_<server>_<tool>` call is drawn as the live session draws it.
- */
-function subagentStepsFromChunk(
-  jsonlChunk: string,
-  mcpServerNames: readonly string[],
-): readonly SubagentStepEvent[] {
-  const steps: SubagentStepEvent[] = [];
-  for (const rawLine of jsonlChunk.split("\n")) {
-    const record = parseJsonRecordLine(rawLine);
-    if (record !== undefined && stringField(record, "type") === "PLANNER_RESPONSE") {
-      const step = stepFromPlannerRecord(record, mcpServerNames);
-      if (step !== undefined) {
-        steps.push(step);
-      }
-    }
-  }
-  return steps;
-}
-
 /** Builds Desktop `task_progress` and `parent_tool_use_id`-scoped `assistant` tool frames for one subagent step. */
 function subagentStepFramesOf(
   context: FrameContext,
@@ -228,5 +157,4 @@ export {
   rawInputFromToolCall,
   subagentConversationIdFromText,
   subagentStepFramesOf,
-  subagentStepsFromChunk,
 };

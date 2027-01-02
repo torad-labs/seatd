@@ -1,7 +1,6 @@
 import { expect, test } from "bun:test";
 import type { JsonRecord } from "../../acp/acp-json.types.ts";
 import { fixture } from "../../adapters/host-files/_native-fixture.ts";
-import { TerminalCatalog } from "../../adapters/host-files/agy-terminal-catalog.adapter.ts";
 import { wireNames } from "../../stream/operation-keys.policy.ts";
 import { desktopKeys } from "../../translators/desktop-keys.policy.ts";
 import { controlRequest } from "../../translators/desktop-wire.policy.ts";
@@ -34,8 +33,13 @@ test("only the optional typed config error choice crosses the status boundary", 
       ...details,
     });
   }
+  // What else a request holds is neither refused nor passed on.
+  expect(decodeLine(status("more", { extra: secret }))).toEqual({
+    id: "more",
+    kind: "boundary",
+    intent: "mcp.status",
+  });
   for (const invalid of [
-    { extra: secret },
     { [desktopKeys.withConfigErrors]: secret },
     { [desktopKeys.withConfigErrors]: null },
   ]) {
@@ -45,12 +49,10 @@ test("only the optional typed config error choice crosses the status boundary", 
 test("catalog status projects tools and journals only the operation and optional boolean", async () => {
   const s = scene();
   try {
-    const catalog = new TerminalCatalog(s.dir, [], s.dir);
-    s.wall.catalog = catalog;
     Object.assign(s.wall.tools, { names: ["local", "pending"] });
     const tool = { name: "read", description: "Read" };
     await Bun.write(
-      fixture.join(catalog.path, "local", "read.json"),
+      fixture.join(s.dir, "mcp", "local", "read.json"),
       JSON.stringify({ ...tool, token: secret }),
     );
     const mcpServers = [
@@ -63,9 +65,11 @@ test("catalog status projects tools and journals only the operation and optional
         response: { [wireNames.requestId]: id, subtype: "success", response: { mcpServers } },
       });
     }
-    Object.assign(s.wall, { catalog: undefined });
+    // Before AGY is opened there is no profile to read a catalog from.
+    Object.assign(s.wall, { profile: "" });
     expect(await s.bound.read(status("unavailable", {}))).toBe("separate_interface");
-    expect(await s.bound.read(status("bad", { extra: secret }))).toBe("invalid");
+    const bad = { extra: secret, [desktopKeys.withConfigErrors]: secret };
+    expect(await s.bound.read(status("bad", bad))).toBe("invalid");
     expect(
       await s.bound.read(JSON.stringify(controlRequest("other", "mcp_reconnect", { serverName: secret }))),
     ).toBe("unverified");

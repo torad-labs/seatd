@@ -1,7 +1,6 @@
 import { expect, test } from "bun:test";
 import type { PipeAction } from "@seatd/protocol/pipe-actions.types";
 import { ACP_CATALOG } from "../drivers/acp/rpc-catalog.policy.ts";
-import { agyAdapter } from "../drivers/agy/agy-adapter.service.ts";
 import { claudeStreamAdapter } from "../drivers/claude-stream-adapter.service.ts";
 import type { DriverAction } from "../drivers/pipe-adapter.types.ts";
 import { canJoin, driverAction } from "./pipe-driver-action.policy.ts";
@@ -78,7 +77,7 @@ test("only an adapter that can add to a running turn is given an input for one",
   });
   const steer = given({ text: "more", turn: "t" });
   expect(canJoin(steer, claudeStreamAdapter("owner").catalog)).toBe(true);
-  expect(canJoin(steer, agyAdapter("owner").catalog)).toBe(false);
+  expect(canJoin(steer, claudeStreamAdapter("owner", "agy").catalog)).toBe(false);
   expect(canJoin(steer, claudeStreamAdapter("owner", "codex").catalog)).toBe(false);
   expect(canJoin(steer, ACP_CATALOG)).toBe(false);
   expect(canJoin(given({ text: "next" }), ACP_CATALOG)).toBe(true);

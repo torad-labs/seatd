@@ -13,7 +13,7 @@ import { createOwnedSync, openOwnedSync, writeAllBytesSync } from "./append-file
 
 /*
  * Reads and writes of the records `seatd-pipe` keeps for itself in a folder of its own (a launch witness's folder,
- * `launch-carry-files.adapter.ts`). A record is a regular file of this user that nobody else can read or write, and
+ * `launch-witness-files.adapter.ts`). A record is a regular file of this user that nobody else can read or write, and
  * the folder it is in is a real directory of this user that nobody else can enter. Nothing here follows a link,
  * waits on a file that is not a regular one, or reads more than a bound: a link, a pipe, another user's file, one
  * with looser permissions and one larger than a record can be are each refused, saying why, and never read.
@@ -154,26 +154,6 @@ function privateFolderRefusalSync(path: string): string | "absent" | undefined {
   }
 }
 
-/** What the system says is at a name, no link followed, and the user that asks, where the platform has one. */
-interface PlaceStat {
-  readonly isDirectory: boolean;
-  readonly uid: number;
-  readonly self: number | undefined;
-}
-
-/** What is at `path`, no link followed; `absent` when nothing is there, `unread` when it could not be looked at. */
-function placeStatSync(path: string): PlaceStat | "absent" | "unread" {
-  try {
-    const stats = lstatSync(path);
-    return { isDirectory: stats.isDirectory(), uid: stats.uid, self: process.getuid?.() };
-  } catch (error: unknown) {
-    if (hasErrorCode(error, ABSENT)) {
-      return "absent";
-    }
-    return "unread";
-  }
-}
-
 /** How a record is opened for each making; one that is made is the owner's alone whatever the umask. */
 const OPENERS: Readonly<Record<RecordMaking, (path: string) => number>> = {
   new: (path: string): number => createOwnedSync(path, APPEND_FLAGS),
@@ -266,7 +246,6 @@ export {
   listPrivateFolderSync,
   NOT_A_DIRECTORY,
   openPrivateReadSync,
-  placeStatSync,
   privateFolderRefusalSync,
   readBounded,
   readPrivateRecordSync,

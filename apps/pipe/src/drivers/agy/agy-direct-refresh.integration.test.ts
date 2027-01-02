@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { recordField, stringField } from "../../acp/acp-json.policy.ts";
+import { stringField } from "../../acp/acp-json.policy.ts";
 import type { JsonRecord } from "../../acp/acp-json.types.ts";
 import type { Dispatch, Observation } from "../../stream/operation.types.ts";
 import { wireNames } from "../../stream/operation-keys.policy.ts";
@@ -64,35 +64,7 @@ const rpc = (id: number, text: string, server: string): JsonRecord => ({
   [wireNames.mcpResponse]: { id, jsonrpc: "2.0", result: { text } },
 });
 const flat = (r: JsonRecord): string => required(stringField(r, "request_id"));
-async function authorize(
-  s: OwnershipScene,
-  connection: Connection,
-): Promise<{
-  call: string;
-  old: Promise<unknown>;
-  first: JsonRecord;
-  status: Outcome;
-  wrong: Outcome;
-  accepted: Outcome;
-}> {
-  const { invoke, change, next } = connection;
-  const permission = next();
-  const old = invoke("previous", "tools/call");
-  const card = await permission;
-  const call = required(stringField(recordField(card, "request"), "tool_use_id"));
-  const status = change("switch", "current");
-  const wrong = s.reply(flat(card), { behavior: "allow", [wireNames.toolUseId]: "foreign" });
-  const asked = next();
-  const accepted = s.reply(required(stringField(card, "request_id")), {
-    behavior: "allow",
-    [wireNames.toolUseId]: call,
-    updatedInput: { edited: 2 },
-    updatedPermissions: [],
-  });
-  const first = await asked;
-  return { call, old, first, status, wrong, accepted };
-}
-test("MCP refresh with an old approval and two open RPCs preserves each address and corrects only the approved arguments", async () => {
+test("MCP refresh with two open RPCs preserves each address, and a call goes to Desktop as AGY made it, asking nobody", async () => {
   const s = scene();
   const { tools } = s.wall;
   // Testing the SDK endpoint directly over its private loopback. No tool
@@ -100,18 +72,14 @@ test("MCP refresh with an old approval and two open RPCs preserves each address 
   try {
     const context = await connected(s);
     const { invoke, change, next } = context;
-    const { call, old, first, status, wrong, accepted } = await authorize(s, context);
-    expect(status).toBe("local");
-    expect(wrong).toBe("expired");
-    expect(accepted).toBe("answered");
+    const called = next();
+    const old = invoke("previous", "tools/call");
+    const first = await called;
+    expect(change("switch", "current")).toBe("local");
     expect(first.request).toMatchObject({
       [wireNames.nativeServerName]: "previous",
-      message: {
-        id: 7,
-        params: { name: "local", arguments: { edited: 2 }, _meta: { "claudecode/toolUseId": call } },
-      },
+      message: { id: 7, params: { name: "local", arguments: { original: 1 } } },
     });
-    expect(JSON.stringify(first)).not.toContain("original");
     const listing = next();
     const current = invoke("current", "tools/list");
     const second = await listing;

@@ -104,7 +104,7 @@ seatd doctor
 ```
 
 (Paths are shown with `~` here; yours are absolute. Counts vary by version. With `seatd-pipe` installed beside
-`seatd`, its agent check lines follow these and are counted in the last line.) If a check fails, the line under it says
+`seatd`, its `pipe-builds` line follows these and is counted in the last line.) If a check fails, the line under it says
 what to do next, and [Troubleshooting](Troubleshooting.md) explains each one.
 
 ## 5. Run something

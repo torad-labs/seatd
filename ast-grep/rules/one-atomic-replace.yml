@@ -111,7 +111,6 @@ ignores:
   - "apps/daemon/src/adapters/host-files/harness-map-files.adapter.ts"
   - "apps/daemon/src/adapters/transcripts/transcript-bytes.adapter.ts"
   - "apps/daemon/src/adapters/transcripts/transcript-files.ts"
-  - "apps/pipe/src/adapters/host-files/first-original-file.adapter.ts"
   - "apps/pipe/src/adapters/host-files/mcp-launch-files.adapter.ts"
   - "apps/pipe/src/adapters/host-files/peer-files.adapter.ts"
   - "apps/pipe/src/adapters/host-files/peer-key-files.adapter.ts"
@@ -122,9 +121,8 @@ ignores:
   - "apps/programs/src/adapters/host-files/observation.adapter.ts"
   - "packages/host/src/linux/environment.ts"
   - "packages/host/src/linux/proc-root.ts"
-  # Exclusive creates: an empty database file, the hook's environment file, a lock file.
+  # Exclusive creates: an empty database file, a lock file.
   - "apps/daemon/src/adapters/host-files/database-files.adapter.ts"
-  - "apps/pipe/src/adapters/host-files/hook-env-file.adapter.ts"
   - "packages/host/src/darwin/exlock-file.ts"
   # Appends.
   - "apps/daemon/src/adapters/host-files/output-log.adapter.ts"

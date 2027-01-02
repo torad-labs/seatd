@@ -5,13 +5,29 @@ import {
   parseElicitationBatchAnswer,
 } from "../../acp/acp-elicitation-answers.policy.ts";
 import { matcherTakes } from "../../acp/acp-hook-settings.policy.ts";
-import { canonicalJsonOf, recordField, stringField } from "../../acp/acp-json.policy.ts";
+import { recordField, stringField } from "../../acp/acp-json.policy.ts";
 import type { JsonRecord } from "../../acp/acp-json.types.ts";
 import type { CallbackIssue, PromptReview, RegisteredReview } from "../../stream/operation.types.ts";
 import { failureMessage } from "../../stream/operation-failure.policy.ts";
 import { cancelledBy, questions, reviewVerdict } from "./agy-direct-approval.policy.ts";
-import type { Answer, HookRoutes, ReplyAddress } from "./agy-direct-hook.types.ts";
+import type { Answer, CallVerdict, HookRoutes, ReplyAddress } from "./agy-direct-hook.types.ts";
 import type { AgyHookRun } from "./agy-pipe.types.ts";
+
+/** Each card after a call's first is asked as a call of its own. */
+function cardCall(id: string, card: number): string {
+  if (card === 0) {
+    return id;
+  }
+  return `${id}-${card + 1}`;
+}
+
+/** The one AGY started that makes the call, when it is not the chat itself. */
+function childOf({ root, conversation }: AgyHookRun): { child?: string } {
+  if (root === conversation) {
+    return {};
+  }
+  return { child: conversation };
+}
 
 function deliverQuestion(
   hooks: HookRoutes,
@@ -21,7 +37,13 @@ function deliverQuestion(
     index = 0,
     card = 0,
     summaries = [],
-  }: { index?: number; card?: number; summaries?: readonly AnsweredQuestionSummary[] } = {},
+    verdict = "allow",
+  }: {
+    index?: number;
+    card?: number;
+    summaries?: readonly AnsweredQuestionSummary[];
+    verdict?: CallVerdict;
+  } = {},
 ): void {
   const { call } = run;
   if (!call) {
@@ -39,20 +61,23 @@ function deliverQuestion(
     hooks.incomplete(id, run, "review_missing");
     return;
   }
-  let use: string;
-  if (card === 0) {
-    use = call.id;
-  } else {
-    use = `${call.id}-${card + 1}`;
+  if (!(check || batch)) {
+    // Whether anyone is asked about the call is AGY's to say, and AGY asks on its own screen.
+    run.answer({ decision: verdict });
+    return;
   }
-  hooks.replies.set(id, { run, hasReview: Boolean(check), next: index + 1, call: use, card, summaries });
+  const use = cardCall(call.id, card);
+  hooks.replies.set(id, {
+    run,
+    hasReview: Boolean(check),
+    next: index + 1,
+    verdict,
+    call: use,
+    card,
+    summaries,
+  });
   watchReply(hooks, run, id);
-  let child: { child?: string };
-  if (run.root === run.conversation) {
-    child = {};
-  } else {
-    child = { child: run.conversation };
-  }
+  const child = childOf(run);
   if (check && cwd !== undefined && cwd !== "") {
     hooks.observe({
       kind: "review",
@@ -85,13 +110,7 @@ function matchingReview(
   if (card !== 0) {
     return;
   }
-  let selectedValue: RegisteredReview[];
-  if (hooks.review) {
-    selectedValue = [hooks.review];
-  } else {
-    selectedValue = hooks.checks;
-  }
-  return selectedValue.filter((entry) => matcherTakes(entry.matcher, name))[index];
+  return hooks.checks.filter((entry) => matcherTakes(entry.matcher, name))[index];
 }
 function watchReply(hooks: HookRoutes, run: AgyHookRun, id: string): void {
   const expire = (): void => {
@@ -102,26 +121,46 @@ function watchReply(hooks: HookRoutes, run: AgyHookRun, id: string): void {
   };
   run.gone.then(expire, expire);
 }
+/** Of several reviews of one call, one that wants the person asked is not outdone by another that allows it. */
+function verdictAfter(previous: CallVerdict, result: JsonRecord): CallVerdict {
+  const said = recordField(result, "hookSpecificOutput")?.permissionDecision;
+  if (previous === "force_ask" || said === "ask") {
+    return "force_ask";
+  }
+  if (said === "allow" || result.decision === "approve") {
+    return "auto_approve";
+  }
+  return previous;
+}
+/** Why Desktop's review refused the call, in its own words. */
+function refusalOf(result: JsonRecord): string | undefined {
+  const words = [
+    stringField(recordField(result, "hookSpecificOutput"), "permissionDecisionReason"),
+    stringField(result, "reason"),
+    stringField(result, "stopReason"),
+  ];
+  return words.find((text) => text !== undefined && text.trim() !== "");
+}
 function answerReview(hooks: HookRoutes, command: Answer, address: ReplyAddress): void {
   const { id } = command;
   const { run } = address;
-  let result: PromptReview | "updatedInput";
-  if (command.kind === "hostReply") {
-    result = reviewVerdict(command.result, "PreToolUse", run.call?.input);
-  } else {
-    result = cancelledBy(command);
+  if (command.kind !== "hostReply") {
+    hooks.incomplete(id, run, cancelledBy(command));
+    return;
   }
-  if (command.kind === "hostReply") {
-    const edits = recordField(command.result, "hookSpecificOutput")?.updatedPermissions;
-    if (edits !== undefined && (!Array.isArray(edits) || edits.length > 0)) {
-      hooks.observe({ kind: "callbackIssue", id, reason: "updatedPermissions" });
-    }
+  const { result } = command;
+  const edits = recordField(result, "hookSpecificOutput")?.updatedPermissions;
+  if (edits !== undefined && (!Array.isArray(edits) || edits.length > 0)) {
+    hooks.observe({ kind: "callbackIssue", id, reason: "updatedPermissions" });
   }
-  // Passing a host check does not grant permission to execute the tool.
-  if (result === "approved") {
-    deliverQuestion(hooks, hooks.uuid(), run, { index: address.next });
+  const outcome = reviewVerdict(result, "PreToolUse", run.call?.input);
+  if (outcome === "approved") {
+    const verdict = verdictAfter(address.verdict, result);
+    deliverQuestion(hooks, hooks.uuid(), run, { index: address.next, verdict });
+  } else if (outcome === "review_blocked") {
+    hooks.incomplete(id, run, outcome, refusalOf(result));
   } else {
-    hooks.incomplete(id, run, result);
+    hooks.incomplete(id, run, outcome);
   }
 }
 function answerPrompt(
@@ -166,38 +205,13 @@ function answerPrompt(
   pending(selectedValue);
   return "answered";
 }
-function resolveDecision(hooks: HookRoutes, address: ReplyAddress, command: Answer): void {
-  const { id } = command;
-  const { run } = address;
-  if (answerCards(hooks, address, command)) {
-    return;
-  }
-  if (command.kind !== "decision") {
-    hooks.incomplete(id, run, cancelledBy(command));
-    return;
-  }
-  if (command.verdict === "deny") {
-    hooks.tasks.retireLaunch(run);
-    run.answer({ decision: "deny", reason: "Desktop denied this call." });
-    return;
-  }
-  if (command.verdict === "allow") {
-    run.answer({ decision: "allow" });
-    return;
-  }
-  if (!(command.answer && run.call) || canonicalJsonOf(command.answer) !== canonicalJsonOf(run.call.input)) {
-    hooks.incomplete(id, run, "updatedInput");
-    return;
-  }
-  run.answer({ decision: "auto_approve" });
-}
-function answerCards(hooks: HookRoutes, address: ReplyAddress, command: Answer): boolean {
+function answerCards(hooks: HookRoutes, address: ReplyAddress, command: Answer): void {
   const { run, card, summaries } = address;
   const batches = questions(run);
   const batch = batches?.[card];
   const { id } = command;
   if (!(batch && batches)) {
-    return false;
+    return;
   }
   // The same native hook owns all cards. Carry only the answers required
   // by its one response. Partial answers never become synthetic choices.
@@ -210,7 +224,7 @@ function answerCards(hooks: HookRoutes, address: ReplyAddress, command: Answer):
   const received = [...summaries, ...result.summaries];
   if (allowed && batches[card + 1]) {
     deliverQuestion(hooks, hooks.uuid(), run, { card: card + 1, summaries: received });
-    return true;
+    return;
   }
   const complete = received.length === batches.reduce((n, b) => n + b.questions.length, 0);
   let reason: CallbackIssue;
@@ -226,10 +240,9 @@ function answerCards(hooks: HookRoutes, address: ReplyAddress, command: Answer):
   }
   if (complete && allowed) {
     run.answer({ decision: "answer", reason: formatAskUserQuestionResult(received) });
-    return true;
+    return;
   }
   run.answer({ decision: "deny", reason: cardSummary(received, reason) });
-  return true;
 }
 function cardSummary(received: AnsweredQuestionSummary[], reason: CallbackIssue): string {
   let message = failureMessage(reason);
@@ -239,4 +252,4 @@ function cardSummary(received: AnsweredQuestionSummary[], reason: CallbackIssue)
   return message;
 }
 
-export { answerPrompt, answerReview, deliverQuestion, resolveDecision };
+export { answerCards, answerPrompt, answerReview, deliverQuestion };

@@ -3,52 +3,39 @@ import type { View } from "./agy-editor.policy.ts";
 import type { TerminalProfile } from "./agy-terminal-profile.policy.ts";
 
 type Input = Extract<Command, { kind: "defer" | "steer" | "submit" }>;
-interface Action {
-  id: string;
-  target: string;
-  kind: "promote" | "recall" | "clear";
-  count: number;
-  isIssued: boolean;
-  step?: number;
-}
 // Ephemeral wire addresses. No prompt body survives the write.
 interface InputAddress {
   readonly fingerprint: string;
-  readonly isDirected: boolean;
   readonly length: number;
   readonly kind: Input["kind"];
+  /** The command the message begins with. AGY answers most of its own on its screen and nowhere else. */
+  readonly command?: string;
 }
 interface Write {
-  id: string;
-  fingerprint: string;
-  length: number;
-  stage: "review" | "draft" | "enter";
-  isAlternate: boolean;
+  readonly id: string;
+  readonly fingerprint: string;
+  readonly length: number;
+  /** A message under review, one typed, or a key of AGY's typed: the last two until AGY draws its editor after them. */
+  stage: "review" | "enter" | "key";
+  readonly isAlternate: boolean;
   release(): void;
-  done: Promise<void>;
-  // The physical writer can wait on submit spacing or a repaint, never both here.
-  wake?: ReturnType<typeof setTimeout> | PromiseWithResolvers<void> | undefined;
+  readonly done: Promise<void>;
+  // The physical writer's wait for the spacing AGY needs between two Enters, or between two presses of one key.
+  wake?: ReturnType<typeof setTimeout> | undefined;
 }
 interface TerminalKeyboard {
   readonly ui: TerminalProfile;
   readonly inputIds: Map<string, InputAddress>;
-  action: Action | undefined;
   write: Write | undefined;
   keyboardChanged(): void;
-  visibleCount: number;
   lastEnter: number;
   readonly observe: Observe;
   put(keys: string): void;
   clock(): number;
+  frame(): string;
   view(): View | undefined;
-  addressedView(): View | undefined;
-  same(v: View, ids?: string[]): boolean;
   release(w: Write): void;
-  enter(w: Write, isAlternate?: boolean): void;
   waitForChange(): Promise<void>;
-  redraw(): void;
-  confirmPromotion(): void;
-  resolve(status: "applied" | "uncertain" | "recalled" | "too_late"): void;
 }
 
-export type { Action, Input, InputAddress, TerminalKeyboard, Write };
+export type { Input, InputAddress, TerminalKeyboard, Write };

@@ -138,7 +138,7 @@ function setCodexModel(state: CodexState, { requestId, request }: CodexAsked): v
 }
 
 /**
- * A settings write is answered as the agy translator answers one (`acp-settings-write.service.ts`): an effort is applied
+ * A settings write is answered in parts: an effort is applied
  * whatever rides along, the reply names what is not, by key and permission kind and never by value, and a write of which
  * nothing is taken is refused. Codex has no Ultracode, which `get_settings` tells Desktop; the key is taken as asked and
  * changes nothing. Of a permissions write Codex takes the folders and none of the rules (`applyCodexPermissions`).

@@ -5,7 +5,7 @@ import type { FolderOrigin } from "./acp-carried-records.policy.ts";
 import { type GroupState, groupStateOf, isMemberSeenRunning } from "./acp-command-group.adapter.ts";
 import type { RecordScope } from "./acp-command-stop.policy.ts";
 import type { ArrivalForm } from "./acp-launch-identity.policy.ts";
-import type { CommandStopResult, CommandStopTarget } from "./acp-session-deps.types.ts";
+import type { CommandStopResult } from "./acp-session-deps.types.ts";
 
 /*
  * The watches of one connection's command stops (`acp-command-stop.adapter.ts`): one for each launch whose group's
@@ -26,9 +26,9 @@ interface StopPlace {
    */
   facts(): ProcessFacts | undefined;
   /**
-   * The pid space and the boot the folder's launches were recorded in, as the folder has said since it was made, and
-   * those of the host a stop is asked on. A stop verifies a launch only where both are known and the same
-   * (`originScopeOf`): with either missing, no launch is verified and none is signalled.
+   * The pid space and the boot the folder's launches were recorded in, and those of the host a stop is asked on. A
+   * stop verifies a launch only where both are known and the same (`originScopeOf`): with either missing, no launch
+   * is verified and none is signalled.
    */
   readonly origin: FolderOrigin;
   readonly host: FolderOrigin;
@@ -64,8 +64,7 @@ interface GroupOf {
 }
 
 /** A launch's group as its one watch is kept: under the launch's invocation token. */
-interface LaunchGroup extends CommandStopTarget {
-  readonly pgid: number;
+interface LaunchGroup extends GroupOf {
   readonly token: string;
 }
 
@@ -219,43 +218,19 @@ async function unsignalledAnswer(
 
 /**
  * The answer of a stop whose launch has been signalled: it joins the launch's one watch, and looks for the end itself
- * as well while it waits (`isSeenWithinWait`). Unseen when the wait is over, it is `pending` on the watch. `isEarlier`
- * when the signal was an earlier stop's, and this one sent none.
+ * as well while it waits (`isSeenWithinWait`). Unseen when the wait is over, it is `pending` on the watch.
  */
 async function joinedAnswer(
   stops: Stops,
   group: LaunchGroup,
-  { isEarlier }: { readonly isEarlier: boolean },
-): Promise<CommandStopResult> {
+): Promise<Extract<CommandStopResult, { readonly outcome: "stopped" | "pending" }>> {
   const signalled = watch(stops, group);
   signalled.isSignalled = true;
-  group.noteDelivered?.();
   if (await isSeenWithinWait(stops, group, signalled.ended)) {
     return { outcome: "stopped" };
   }
-  return { outcome: "pending", ended: signalled.ended, isEarlier };
+  return { outcome: "pending", ended: signalled.ended };
 }
 
-/**
- * The answer of a stop whose launch an earlier stop may have signalled: nothing says whether that signal was sent.
- * It is not sent again, and it is not claimed: the launch is watched as one nobody is known to have signalled. Seen
- * gone within the wait, the command is no longer running, by whose doing nothing says; else it is `uncertain`.
- */
-async function uncertainAnswer(stops: Stops, group: LaunchGroup): Promise<CommandStopResult> {
-  const { ended } = watch(stops, group);
-  if (await isSeenWithinWait(stops, group, ended)) {
-    return { outcome: "none" };
-  }
-  return { outcome: "uncertain", ended };
-}
-
-export type { LaunchGroup, StopPlace, Stops };
-export {
-  FIRST_LOOK_MS,
-  joinedAnswer,
-  LONGEST_LOOK_MS,
-  processReadsOf,
-  uncertainAnswer,
-  unsignalledAnswer,
-  watch,
-};
+export type { StopPlace, Stops };
+export { FIRST_LOOK_MS, joinedAnswer, LONGEST_LOOK_MS, processReadsOf, unsignalledAnswer, watch };

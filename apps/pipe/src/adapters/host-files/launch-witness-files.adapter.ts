@@ -1,7 +1,4 @@
 import { rmSync } from "node:fs";
-import { TOKEN } from "./launch-carry-files.adapter.ts";
-import { forgetLaunchesSync } from "./launch-stop-ledger-files.adapter.ts";
-import { mintLaunchTokenSync } from "./launch-token.adapter.ts";
 import {
   appendPrivateRecordSync,
   type RecordMaking,
@@ -10,7 +7,7 @@ import {
 } from "./private-record.adapter.ts";
 
 /*
- * Each hook invocation gets an empty private arrival file, and before it its record that no stop was begun on it.
+ * Each hook invocation gets an empty private arrival file, named by a token of its own.
  * A name binds to that invocation, not its command text. A second claimant appends; shared names authorize no stop.
  *
  * What is read back is read as a private record (`private-record.adapter.ts`): no link is followed, nothing that is
@@ -23,6 +20,8 @@ import {
  * one no stop is made of. What the folder holds whole, its hook, shims and owner, is written in
  * `launch-witness-folder.adapter.ts`.
  */
+/** What names a launch: an invocation token as the hook mints it. */
+const TOKEN = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/u;
 const CALL_NAME = /^[\w-]{1,128}$/u;
 const TASK_NAME = /^[\w-]{1,128}\/task-\d+$/u;
 /** The longest a binding or an arrival record can be: a name many launches claim, each on a line of its own. */
@@ -82,9 +81,9 @@ function mustBeWritten(wrote: RecordWrite): void {
   }
 }
 
-/** The hook's write of a launch: its record of no stop where one can be made, its arrival record, then its bindings. */
+/** The hook's write of a launch: its arrival record, then its bindings. */
 function announceLaunchSync(dir: string, call: AnnouncedCall): string {
-  const token = mintLaunchTokenSync(dir);
+  const token = crypto.randomUUID();
   const empty = { text: "", making: "new" } as const;
   mustBeWritten(appendIn({ dir, folder: "launches", path: `${dir}/launches/${token}` }, empty));
   const binding = `${token} ${call.names.join(" ")}\n`;
@@ -156,30 +155,6 @@ function soleBindingOf(dir: string, name: string): SoleBinding | "ambiguous" | "
     return "unreadable";
   }
   return { ...sole, line: binding };
-}
-
-/**
- * Every launch recorded under a name, by its token: one for a name one launch claims, more for a name several do.
- * `unreadable` when any of what is there is cut short or is no binding, since the launch it would name is then not
- * known; nothing when no record is there at all. It says what a name may stand for, and binds nothing.
- */
-function readLaunchClaimantsSync(dir: string, name: string): readonly string[] | "unreadable" | undefined {
-  const bindings = readIfPresent(namePath(dir, name));
-  if (bindings === undefined) {
-    return undefined;
-  }
-  if (!bindings.endsWith("\n")) {
-    return "unreadable";
-  }
-  const tokens = new Set<string>();
-  for (const line of bindings.slice(0, -1).split("\n")) {
-    const binding = bindingIn(line, name);
-    if (binding === undefined) {
-      return "unreadable";
-    }
-    tokens.add(binding.token);
-  }
-  return [...tokens];
 }
 
 function callNamesOf(dir: string, name: string): CallNames | "ambiguous" | undefined {
@@ -258,22 +233,8 @@ function readLaunchRecordSync(dir: string, name: string): LaunchRecord | "ambigu
   };
 }
 
-/**
- * Removes a folder. What its stops did is kept outside it and stays: a launch of it may still run, and a copy of the
- * folder put back would otherwise show nothing of a stop that signalled it.
- */
 function removeLaunchWitnessDirSync(dir: string): void {
   rmSync(dir, { recursive: true, force: true });
-}
-
-/**
- * Removes a folder whose launches `ended` were each verified ended, with what its stops did to those alone: no
- * launch of them is left that a copy put back could signal again, and one that came into the folder after they were
- * read keeps its own.
- */
-function removeEndedLaunchDirSync(dir: string, ended: readonly string[]): void {
-  rmSync(dir, { recursive: true, force: true });
-  forgetLaunchesSync(dir, ended);
 }
 
 export {
@@ -282,10 +243,9 @@ export {
   readLaunchArrivalsSync,
   readLaunchBindingSync,
   readLaunchCallSync,
-  readLaunchClaimantsSync,
   readLaunchRecordSync,
   readLaunchTokenSync,
   recordLaunchArrivalSync,
-  removeEndedLaunchDirSync,
   removeLaunchWitnessDirSync,
+  TOKEN,
 };

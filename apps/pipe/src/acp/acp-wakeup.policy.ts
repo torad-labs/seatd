@@ -1,10 +1,4 @@
-import type {
-  JsonRecord,
-  ToolResultStep,
-  TurnUsage,
-  WakeupToolCall,
-  WakeupTranscriptStep,
-} from "./acp.types.ts";
+import type { JsonRecord, TurnUsage, WakeupToolCall, WakeupTranscriptStep } from "./acp.types.ts";
 import {
   arrayField,
   isJsonRecord,
@@ -209,53 +203,10 @@ function backgroundTaskFromText(
   return { taskId, description: backgroundDescriptionOf(text) };
 }
 
-const TOOL_RESULT_STATUS: ReadonlyMap<string, "completed" | "failed" | "cancelled"> = new Map([
-  ["ERROR", "failed"],
-  ["CANCELLED", "cancelled"],
-]);
-
-/** Projects a transcript `GENERIC` tool result into a synthetic `tool_call_update` frame. */
-function toolResultUpdateOf(toolCallId: string, step: ToolResultStep): JsonRecord {
-  return {
-    sessionUpdate: "tool_call_update",
-    toolCallId,
-    status: TOOL_RESULT_STATUS.get(step.status) ?? "completed",
-    rawOutput: step.content,
-  };
-}
-
-const CHAT_ANSWER_PREFIX = "User responded to your questions:\n";
-const CHAT_FIRST_ANSWER_MARKER = "\nA1: ";
-
-function isChatQuestionStep(step: WakeupTranscriptStep): boolean {
-  return step.kind === "tool_result" && step.status === "DONE" && step.content.startsWith(CHAT_ANSWER_PREFIX);
-}
-
-/**
- * When `agy`'s chat fallback (`askQuestionInChat`) consumes a user prompt as a `GENERIC` tool result instead of writing
- * a `USER_INPUT` step, reconstructs the `<USER_REQUEST>` envelope so `withRead` matches the exact prompt text.
- */
-function chatQuestionReadOf(
-  step: ToolResultStep,
-): { readonly content: string; readonly isTruncated: false } | undefined {
-  if (!isChatQuestionStep(step) || step.isTruncated === true) {
-    return undefined;
-  }
-  const markerAt = step.content.indexOf(CHAT_FIRST_ANSWER_MARKER);
-  if (markerAt < 0) {
-    return undefined;
-  }
-  const answer = step.content.slice(markerAt + CHAT_FIRST_ANSWER_MARKER.length);
-  return { content: `<USER_REQUEST>\n${answer}\n</USER_REQUEST>`, isTruncated: false };
-}
-
 export {
   backgroundTaskFromText,
-  chatQuestionReadOf,
-  isChatQuestionStep,
   parseWakeupStepsFromChunk,
   stepStatusOf,
   toolCallsFromPlannerRecord,
-  toolResultUpdateOf,
   usageFromPlannerRecord,
 };

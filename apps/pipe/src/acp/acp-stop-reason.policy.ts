@@ -1,7 +1,7 @@
 /*
  * How a stopped turn ends, said once for every program that ends one: a turn `agy` or Codex stopped (`endPromptTurn`,
- * `resultFrame`), a message a Stop reached before any program ran it (`acp-stop-unsent.service.ts`,
- * `codex-stop.service.ts`), and a message the launcher holds while a model switch waits for its answer
+ * `resultFrame`), a message a Stop reached before any program ran it (`codex-stop.service.ts`),
+ * and a message the launcher holds while a model switch waits for its answer
  * (`pipe-held-stop.policy.ts`).
  *
  * Claude Code ends a turn the person stopped with an error result: subtype `error_during_execution`, `is_error` true,

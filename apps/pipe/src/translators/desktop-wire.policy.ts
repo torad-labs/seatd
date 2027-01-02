@@ -39,7 +39,6 @@ interface UserInput {
   readonly origin?: JsonRecord;
 }
 type Call = { readonly type: "control_request"; readonly id: string } & Variant<typeof outgoing>;
-type Callback = { readonly id: string } & Variant<typeof incoming>;
 type DesktopInput =
   | UserInput
   | Call
@@ -116,18 +115,6 @@ function encodeDesktop(input: DesktopInput): string {
   }
 }
 
-function replyToDesktopCallback(callback: Callback, result: JsonRecord): DesktopInput {
-  const { id, name, payload } = callback;
-  if (name === "can_use_tool") {
-    return {
-      type: "control_response",
-      id,
-      result: { ...result, [desktopKeys.replyToolUseId]: payload.tool_use_id },
-    };
-  }
-  return { type: "control_response", id, result };
-}
-
 function known<V extends Fields>(catalog: V, name: string): name is keyof V & string {
   return Object.hasOwn(catalog, name);
 }
@@ -189,5 +176,5 @@ function appendNested(variants: string[], blocks: readonly unknown[]): void {
   }
 }
 
-export type { Call, Callback, DesktopInput, UserInput };
-export { controlRequest, encodeDesktop, known, readDesktopOutput, replyToDesktopCallback };
+export type { Call, DesktopInput, UserInput };
+export { controlRequest, encodeDesktop, known, readDesktopOutput };
