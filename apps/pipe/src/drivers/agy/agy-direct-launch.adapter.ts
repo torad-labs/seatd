@@ -98,7 +98,7 @@ function register(
     }
   };
   connection.tools
-    .start(tools, routes.observe, launch, { lookup: command.lookup })
+    .start(tools, routes.observe, { launch, lookup: command.lookup })
     .then((folder): void => {
       if (connection.opening !== id) {
         connection.tools.close();

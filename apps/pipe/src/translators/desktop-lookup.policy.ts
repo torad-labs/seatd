@@ -113,4 +113,4 @@ function initializeLookup(settings: unknown, managed: unknown): ToolLookup | fal
   return combineLookup(settingsLookup(settings, "initialize"), settingsLookup(managed, "managedInitialize"));
 }
 
-export { combineLookup, initializeLookup, launchLookup };
+export { combineLookup, initializeLookup, launchLookup, settingsLookup };

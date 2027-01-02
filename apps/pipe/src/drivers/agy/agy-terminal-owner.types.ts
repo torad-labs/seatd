@@ -45,9 +45,6 @@ interface TerminalOwner {
   queueKey: "queue" | "send-immediately" | undefined;
   roster?: AgyRoster;
   opening: string | undefined;
-  hasPendingLists: boolean;
-  startupCatalog(): void;
-  refreshLists(): void;
   profile: string;
   initial: Set<string>;
   address: Address | undefined;

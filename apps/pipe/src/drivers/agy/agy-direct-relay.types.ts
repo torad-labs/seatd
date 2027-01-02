@@ -1,7 +1,4 @@
-import type { SdkMcpManifest } from "../../acp/acp.types.ts";
 import type { AgyRegistration } from "../../acp/acp-agy-registration.adapter.ts";
-import type { JsonRecord } from "../../acp/acp-json.types.ts";
-import type { CallApproval } from "../../acp/acp-sdk-bridge.types.ts";
 import type { Command, Observe } from "../../stream/operation.types.ts";
 
 type ToolScope = NonNullable<Extract<Command, { kind: "open" }>["tools"]>;
@@ -14,14 +11,7 @@ interface ToolRelay {
     keys: Map<string, string>;
     prefix: string;
   }>;
-  readonly opening: Set<string>;
-  opened: (() => void) | undefined;
-  readonly lazy: Set<string>;
-  manifests: ReadonlyMap<string, SdkMcpManifest> | undefined;
-  names: readonly string[];
-  approve(
-    ...invocation: [server: string, message: JsonRecord, signal: AbortSignal, observe: Observe]
-  ): Promise<CallApproval>;
+  serves(server: string): boolean;
   request(
     ...exchange: [
       id: string,

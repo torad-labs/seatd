@@ -137,7 +137,7 @@ test("the bound SDK manifest, cursor and replacement use the same private MCP br
   const seen: Observation[] = [];
   const observe = observePages(service, seen);
   try {
-    await service.start(command.tools, observe, [], { lookup: command.lookup });
+    await service.start(command.tools, observe, { lookup: command.lookup });
     // Read only the synthetic declaration. Never expose the one-use relay credential.
     const config = (): { local: JsonRecord; replacement: JsonRecord } =>
       JSON.parse(readFileSync(join(required(service.folder).dir, ".agents/mcp_config.json"), "utf8"))
@@ -163,7 +163,7 @@ test("the bound SDK manifest, cursor and replacement use the same private MCP br
       id: 2,
       result: { tools: [selected] },
     });
-    expect(service.replace("change", ["replacement"], observe)).toBe("local");
+    expect(service.replace("change", observe, { names: ["replacement"] })).toBe("local");
     expect(Object.keys(config())).toEqual(["replacement"]);
     expect(config().replacement.tools).toBeUndefined();
     expect(await listed("replacement", REPLACEMENT_RPC, {})).toEqual({
@@ -193,7 +193,6 @@ async function early(
   namespace: string[];
   registered(folder: string): Record<string, { url: string; tools: unknown }>;
   observed: Observation[];
-  readyCount(): number;
 }> {
   const plugins = join(home, AGY_PLUGINS);
   const namespace = ["/usr/bin/bwrap"];
@@ -206,27 +205,20 @@ async function early(
     plain: quiet,
   };
   mkdirSync(plugins, { recursive: true });
-  const signal = { count: 0 };
-  const dir = await service.start({ names, manifests }, (event) => observed.push(event), [], {
+  const dir = await service.start({ names, manifests }, (event) => observed.push(event), {
     lookup: launchLookup([], "force"),
-    terminal: {
-      home,
-      namespace,
-      listed: () => {
-        signal.count += 1;
-      },
-    },
+    terminal: { home, namespace },
   });
   const registered = (folder: string): Record<string, { url: string; tools: unknown }> =>
     JSON.parse(readFileSync(join(folder, "mcp_config.json"), "utf8")).mcpServers;
-  return { dir, names, namespace, registered, observed, readyCount: (): number => signal.count };
+  return { dir, names, namespace, registered, observed };
 }
 test("startup keeps ccd names stable, scopes early lists and leaves unrelated SDK tools on their original path", async () => {
   const home = temporary("seatd-early-");
   const service = new DirectTools();
   try {
     const plugins = join(home, AGY_PLUGINS);
-    const { dir, names, namespace, registered, observed, readyCount } = await early(service, home);
+    const { dir, names, namespace, registered, observed } = await early(service, home);
     expect(namespace.filter((x) => x === "--tmp-overlay")).toHaveLength(1);
     expect(readdirSync(plugins)).toEqual([]);
     const group = (prefix: string): Record<string, { url: string; tools: unknown }> =>
@@ -242,7 +234,6 @@ test("startup keeps ccd names stable, scopes early lists and leaves unrelated SD
     ]);
     const bridge = required(service.bridge);
     for (const [id, server] of ["plain", "Desk", "Desk", "ccd_session"].entries()) {
-      expect(service.awaitingLists()).toBe(true);
       const res = await fetch(`${bridge.urlPrefix}/${server}`, {
         method: "POST",
         headers: { [wireNames.authorization]: `Bearer ${bridge.token}`, "Content-Type": "application/json" },
@@ -250,11 +241,10 @@ test("startup keeps ccd names stable, scopes early lists and leaves unrelated SD
       });
       expect(await res.json()).toMatchObject({ id });
     }
-    await new Promise<void>((resolve) => setImmediate(resolve));
-    expect(readyCount()).toBe(1);
-    expect(service.awaitingLists()).toBe(false);
     expect(observed.filter((e) => e.kind === "toolRegistration")).toMatchObject([{ early: 2, eager: 1 }]);
-    expect(service.replace("replace", ["plain", "new"], (event) => observed.push(event))).toBe("local");
+    expect(service.replace("replace", (event) => observed.push(event), { names: ["plain", "new"] })).toBe(
+      "local",
+    );
     expect(Object.keys(group("ccd"))).toEqual([]);
     expect(Object.keys(group("seatd-desktop"))).toEqual([]);
     expect(Object.keys(registered(join(dir, ".agents")))).toEqual(["new", "plain"]);

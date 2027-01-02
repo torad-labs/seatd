@@ -1,4 +1,5 @@
-import { canonicalJsonOf } from "../../acp/acp-json.policy.ts";
+import { canonicalJsonOf, stringField } from "../../acp/acp-json.policy.ts";
+import type { TerminalCatalog } from "../../adapters/host-files/agy-terminal-catalog.adapter.ts";
 import type { Command, Dispatch } from "../../stream/operation.types.ts";
 import { required } from "../../stream/operation-value.policy.ts";
 import { directHookListing } from "./agy-direct-actions.adapter.ts";
@@ -42,19 +43,54 @@ function inspectTerminal(connection: TerminalOwner, command: Command, frame: str
     return connection.queries.inspect(command, connection.routes);
   }
   if (command.kind === "replaceTools") {
-    return connection.tools.replace(id, command.names, connection.observe);
+    return connection.tools.replace(id, connection.observe, {
+      names: command.names,
+      external: command.external,
+      errors: command.errors,
+    });
   }
-  if (command.kind === "boundary" && command.intent === "mcp.status" && connection.catalog) {
+  if (command.kind === "boundary" && connection.catalog !== undefined) {
+    return inspectMcpBoundary(connection, command, connection.catalog);
+  }
+}
+function inspectMcpBoundary(
+  connection: TerminalOwner,
+  command: Extract<Command, { kind: "boundary" }>,
+  catalog: TerminalCatalog,
+): Dispatch | undefined {
+  const { id } = command;
+  if (command.intent === "mcp.status") {
     connection.observe({
       kind: "ack",
       id,
-      facts: {
-        mcpServers: connection.catalog.rows(connection.tools.registered(), (name) =>
-          connection.tools.catalogName(name),
-        ),
-      },
+      facts: { mcpServers: catalog.statusRows(connection.tools.entries(), connection.profile) },
     });
     return "local";
+  }
+  if (command.intent === "mcp.enable") {
+    const serverName = stringField(command.fields, "serverName")?.trim() ?? "";
+    const { enabled: isEnabled } = command.fields;
+    if (
+      serverName.length === 0 ||
+      typeof isEnabled !== "boolean" ||
+      Object.keys(command.fields).some((key) => !["subtype", "serverName", "enabled"].includes(key))
+    ) {
+      return "invalid";
+    }
+    return connection.tools.toggle(id, connection.observe, { serverName, isEnabled });
+  }
+  if (command.intent === "mcp.reconnect") {
+    const serverName = stringField(command.fields, "serverName")?.trim() ?? "";
+    if (
+      serverName.length === 0 ||
+      Object.keys(command.fields).some((key) => !["subtype", "serverName"].includes(key))
+    ) {
+      return "invalid";
+    }
+    return connection.tools.reconnect(id, connection.observe, {
+      serverName,
+      clearCatalog: (key: string): void => catalog.clearServer(key),
+    });
   }
 }
 function version(connection: TerminalOwner, id: string): "no_transport" | "requested" {

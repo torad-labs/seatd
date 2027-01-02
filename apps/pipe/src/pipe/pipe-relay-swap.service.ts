@@ -68,9 +68,13 @@ async function isPrepared(
 async function runSwapDecision(
   host: RelayControlHost,
   options: RelayOptions,
-  decision: SwapDecision,
-  line: Uint8Array,
+  input: {
+    readonly decision: SwapDecision;
+    readonly held: { readonly text: string; readonly isUser: boolean };
+    readonly line: Uint8Array;
+  },
 ): Promise<void> {
+  const { decision, held, line } = input;
   try {
     if (!(await isPrepared(host, decision, line))) {
       return;
@@ -93,8 +97,12 @@ async function runSwapDecision(
       again.map((asked) => encoder.encode(`${asked}\n`)),
       0,
     );
-    if (!(host.isClosed() || isRolledBack === true) && decision.shouldSendLine !== false) {
-      await sendSwapLine(host, decision, line);
+    if (!host.isClosed() && decision.shouldSendLine !== false) {
+      if (held.isUser) {
+        await host.sendCaller(line, options.onUserLine?.(held.text));
+      } else if (isRolledBack !== true) {
+        await sendSwapLine(host, decision, line);
+      }
     }
   } catch (error) {
     host.close();

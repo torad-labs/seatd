@@ -92,13 +92,7 @@
     "calls": "newMap<string,Address>()",
     "bridge": "SdkBridgeHandle|undefined",
     "folder": "AgyRegistration|undefined",
-    "bundles": "Array<{source:AgyRegistration;release():void;keys:Map<string,string>;prefix:string}>",
-    "opening": "newSet<string>()",
-    "opened": "(()=>void)|undefined",
-    "lazy": "newSet<string>()",
-    "manifests": "ReadonlyMap<string,SdkMcpManifest>|undefined",
-    "names": "readonlystring[]",
-    "launch": "readonlystring[]"
+    "bundles": "Array<{source:AgyRegistration;release():void;keys:Map<string,string>;prefix:string}>"
   },
   "HookRoutes": {
     "replies": "Map<string,ReplyAddress>",
@@ -137,10 +131,6 @@
     "queueKey": "\"queue\"|\"send-immediately\"|undefined",
     "roster": "AgyRoster",
     "opening": "string|undefined",
-    "listWatch": "FsWatcher|undefined",
-    "listBudget": "ReturnType<typeofsetTimeout>|undefined",
-    "hasPendingLists": "boolean",
-    "refreshLists": "()=>void",
     "profile": "\"\"",
     "initial": "newSet<string>()",
     "address": "Address|undefined",
@@ -239,7 +229,6 @@
     "queueKey": "\"queue\"|\"send-immediately\"|undefined",
     "roster": "AgyRoster",
     "opening": "string|undefined",
-    "hasPendingLists": "boolean",
     "profile": "string",
     "initial": "Set<string>",
     "address": "Address|undefined",

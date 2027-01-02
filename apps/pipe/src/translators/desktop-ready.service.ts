@@ -59,6 +59,7 @@ function ready(projection: DesktopOutput, event: Extract<Observation, { kind: "r
         ["models", selectedModels],
         ["capabilities", selectedCapabilities],
         ["current_permission_mode", event.permission],
+        ["mcp_servers_applied", event.hasAppliedMcp],
       ]),
     ),
   );

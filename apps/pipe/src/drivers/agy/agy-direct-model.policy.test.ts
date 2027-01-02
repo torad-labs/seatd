@@ -3,7 +3,7 @@ import { wireNames } from "../../stream/operation-keys.policy.ts";
 import { encodeDesktop } from "../../translators/desktop-wire.policy.ts";
 import { decodeLine } from "./_desktop-stdio.adapter.ts";
 import { resolvePicker } from "./agy-direct-model.policy.ts";
-import { validTools } from "./agy-direct-tool-config.policy.ts";
+import { registration, validTools } from "./agy-direct-tool-config.policy.ts";
 import { DirectTools } from "./agy-direct-tools.adapter.ts";
 import { agyRosterOf } from "./agy-roster.policy.ts";
 
@@ -44,11 +44,12 @@ test("direct registration validates distinct launch sources before any tool star
   const scope = open.tools;
   const host = new DirectTools();
   const local = JSON.stringify({ mcpServers: { [wireNames.local]: { command: "never-executed" } } });
+  const overlap = JSON.stringify({ mcpServers: { [wireNames.review]: { command: "not-run" } } });
   expect(validTools(scope, [local])).toBe(true);
   expect(validTools(scope, [local, local])).toBe(false);
-  expect(
-    validTools(scope, [JSON.stringify({ mcpServers: { [wireNames.review]: { command: "not-run" } } })]),
-  ).toBe(false);
+  expect(validTools(scope, [overlap])).toBe(true);
+  expect(registration(scope, [overlap]).external).toEqual([]);
+  expect(registration(scope, [overlap]).sdkNames).toEqual(["Review"]);
   expect(validTools(scope, [JSON.stringify({ mcpServers: { [wireNames.other]: { type: "sdk" } } })])).toBe(
     false,
   );

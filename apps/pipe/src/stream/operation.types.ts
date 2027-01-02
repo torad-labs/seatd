@@ -1,6 +1,5 @@
 import type { JsonRecord } from "../acp/acp-json.types.ts";
-/** The identity is a reply address. It never implies delivery or a turn state. */
-import type { BoundaryCommand } from "./operation-intents.types.ts";
+import type { BoundaryCommand, ToolRegistration, ToolReplacement } from "./operation-intents.types.ts";
 import type { ToolLookup } from "./tool-lookup.types.ts";
 
 type Limitation =
@@ -43,13 +42,13 @@ type Command = { readonly id: string } & (
         prompts: string[];
         omitted: string[];
       };
-      readonly tools?: { readonly names: readonly string[]; readonly manifests: JsonRecord };
+      readonly tools?: ToolRegistration;
       readonly folders?: readonly string[];
       readonly model?: string;
       readonly effort?: string;
     }
   | { readonly kind: "selectModel"; readonly model?: string }
-  | { readonly kind: "replaceTools"; readonly names: readonly string[] }
+  | ToolReplacement
   | { readonly kind: "close"; readonly reason: string }
   | BoundaryCommand
   | { readonly kind: "version" | "hooks" }
@@ -108,6 +107,7 @@ type Observation = { readonly id: string } & (
       readonly servers?: JsonRecord[];
       readonly models?: readonly JsonRecord[];
       readonly hasQueuePromotion?: boolean;
+      readonly hasAppliedMcp?: boolean;
       readonly omitted?: readonly string[];
       readonly conversation?: string;
       readonly model: string | undefined;

@@ -6,6 +6,7 @@ import {
   stringField,
 } from "../acp/acp-json.policy.ts";
 import type { JsonRecord } from "../acp/acp-json.types.ts";
+import { parseDesktopMcpServers } from "../acp/acp-mcp.policy.ts";
 import type { Command } from "../stream/operation.types.ts";
 import type { OperationIntent } from "../stream/operation-intents.types.ts";
 import { init } from "./desktop-init.policy.ts";
@@ -153,16 +154,25 @@ function replaceTools(id: string, request: JsonRecord): Command {
     return { kind: "invalid", id };
   }
   for (const [name, entry] of Object.entries(servers)) {
+    if (!(name.trim().length > 0 && name !== "." && name !== ".." && isJsonRecord(entry))) {
+      return { kind: "unmapped", name: "mcp_set_servers", id, fields: request };
+    }
     if (
-      !(name.trim() && isJsonRecord(entry)) ||
-      entry.type !== "sdk" ||
-      entry.name !== name ||
-      Object.keys(entry).some((key) => key !== "type" && key !== "name")
+      entry.type === "sdk" &&
+      ((entry.name !== undefined && entry.name !== name) ||
+        Object.keys(entry).some((key) => key !== "type" && key !== "name"))
     ) {
       return { kind: "unmapped", name: "mcp_set_servers", id, fields: request };
     }
   }
-  return { kind: "replaceTools", id, names: Object.keys(servers) };
+  const parsed = parseDesktopMcpServers(servers);
+  return {
+    kind: "replaceTools",
+    id,
+    names: parsed.sdkNames,
+    ...(parsed.external.length > 0 && { external: parsed.external }),
+    ...(Object.keys(parsed.errors).length > 0 && { errors: parsed.errors }),
+  };
 }
 const controls = new Map<keyof typeof outgoing, Decode>([
   ["set_message_waiting", waiting],

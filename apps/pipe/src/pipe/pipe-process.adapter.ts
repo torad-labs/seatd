@@ -2,6 +2,8 @@ import type { SeatdClient } from "@seatd/client/seatd-client";
 import type { SelfCommand } from "@seatd/pipe-plan/local-plan";
 import { err as errOf, ok, type Result } from "@seatd/protocol/protocol-result";
 import type { Environment } from "@seatd/protocol/variable-names";
+import { AGY_AUTH_MARKERS } from "../adapters/agy-state/agy-paths.policy.ts";
+import { readAgyAuthStamp } from "../adapters/host-files/agy-auth-stamp.adapter.ts";
 import { groupCpusCommand } from "../adapters/host-files/group-cpus.adapter.ts";
 import { ownSelfCommand } from "../adapters/host-files/pipe-self.adapter.ts";
 import { createStartMark } from "../adapters/host-files/pipe-start-mark.adapter.ts";
@@ -206,6 +208,7 @@ function createPipeProcessDeps(host: PipeHost, bindings: PipeProcessBindings): P
     ...(host.pathLease !== undefined && { pathLease: host.pathLease }),
     sessionIdOfPid: (pid: number) => bindings.sessionIdOfPid(env, pid),
     realPlaceOf,
+    readAgyAuthStamp: () => readAgyAuthStamp(env, AGY_AUTH_MARKERS),
     hasTranscript: (
       sessionId: string,
       at: { readonly cwd: string; readonly env: Readonly<Record<string, string | undefined>> },

@@ -2,7 +2,7 @@ import type { AgyRoster } from "../../acp/acp.types.ts";
 import { processAgyChildren } from "../../acp/acp-agy-children.adapter.ts";
 import { createTranslatorAgyState } from "../../acp/acp-agy-state.adapter.ts";
 import type { listenForHooks } from "../../adapters/host-files/agy-hook-socket.adapter.ts";
-import { ownerEntries, watchFolder } from "../../adapters/host-files/agy-interactive-profile.adapter.ts";
+import { ownerEntries } from "../../adapters/host-files/agy-interactive-profile.adapter.ts";
 import type { TerminalCatalog } from "../../adapters/host-files/agy-terminal-catalog.adapter.ts";
 import type { NativeTerminal } from "../../composition/platform.ts";
 import type { Command, Dispatch, Observe, OperationAdapter } from "../../stream/operation.types.ts";
@@ -22,8 +22,6 @@ import { disconnectReplies } from "./agy-terminal-transcript.adapter.ts";
 import { redrawTerminal } from "./agy-terminal-view.adapter.ts";
 
 const UUID = /^[0-9a-f-]{36}$/u;
-
-const DISCOVERY_BUDGET = 10_000;
 
 /** Linux Desktop PTY. Only the owner process may observe or change its preferences.
  * UI evidence and process I/O have one lifetime. No companion print owner or prompt replay. */
@@ -47,46 +45,6 @@ class InteractiveAgy implements OperationAdapter {
   queueKey: "queue" | "send-immediately" | undefined = "queue";
   roster?: AgyRoster;
   opening: string | undefined;
-  listWatch: FsWatcher | undefined;
-  listBudget: ReturnType<typeof setTimeout> | undefined;
-  hasPendingLists: boolean;
-  releaseLists(): void {
-    this.tools.endRegistration();
-    this.listWatch?.close();
-    this.listWatch = undefined;
-    if (this.listBudget !== undefined) {
-      clearTimeout(this.listBudget);
-    }
-    this.listBudget = undefined;
-    this.hasPendingLists = false;
-  }
-  startupCatalog(): void {
-    if (!(this.catalog && this.tools.awaitingLists())) {
-      return;
-    }
-    this.hasPendingLists = true;
-    const refresh = (): void => {
-      if (!this.hasPendingLists || this.isStopped || !this.catalog || this.tools.awaitingLists()) {
-        return;
-      }
-      const visible = this.catalog.rows(this.tools.lazyServers(), (name) => this.tools.catalogName(name));
-      if (visible.some((row) => row.status !== "connected")) {
-        return;
-      }
-      this.releaseLists();
-      this.redraw();
-    };
-    this.refreshLists = refresh;
-    this.listWatch = watchFolder(this.catalog.path, refresh);
-    // The installed SDK allows 60s for initialize. Leave unavailable servers
-    // pending if plugin startup stalls. Expiration never means connected.
-    this.listBudget = setTimeout(() => {
-      this.log("initial MCP discovery unresolved; reporting actual server status");
-      this.releaseLists();
-      this.redraw();
-    }, DISCOVERY_BUDGET);
-  }
-  refreshLists: () => void;
   profile = "";
   initial = new Set<string>();
   address: Address | undefined;
@@ -106,9 +64,7 @@ class InteractiveAgy implements OperationAdapter {
     this.isExiting = false;
     this.isClosing = false;
     this.isStopped = false;
-    this.hasPendingLists = false;
     this.isDisconnected = false;
-    this.refreshLists = (): void => undefined;
     this.options = options;
     this.queries = new DirectQueries({
       ...options,
@@ -209,7 +165,6 @@ class InteractiveAgy implements OperationAdapter {
       return;
     }
     this.isStopped = true;
-    this.releaseLists();
     disconnectReplies(this);
     this.queries.identity = undefined;
     this.disconnectKeyboard();

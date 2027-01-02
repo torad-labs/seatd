@@ -1,6 +1,8 @@
+import type { AcpMcpServer } from "../../acp/acp.types.ts";
 import { createAgyRegistration } from "../../acp/acp-agy-registration.adapter.ts";
 import { recordField } from "../../acp/acp-json.policy.ts";
 import { agyCatalogNameOf } from "../../acp/acp-mcp-status.policy.ts";
+import { required } from "../../stream/operation-value.policy.ts";
 import type { ToolRelay, ToolScope } from "./agy-direct-relay.types.ts";
 import { mountSdkBundle } from "./agy-owner.adapter.ts";
 
@@ -10,7 +12,6 @@ type Upfront = ReadonlyMap<string, readonly string[]>;
 interface TerminalRegistration {
   home: string;
   namespace: string[];
-  listed(): void;
 }
 function eligible(
   tools: ToolScope,
@@ -56,18 +57,14 @@ function eligible(
 function startup(
   connection: ToolRelay,
   tools: ToolScope,
-  terminal: TerminalRegistration,
-  { upfront, all }: { upfront: Upfront; all: readonly string[] },
+  options: { terminal: TerminalRegistration; upfront: Upfront; all: readonly string[] },
 ): void {
-  const occupied = new Set(all.map(agyCatalogNameOf));
+  const occupied = new Set(options.all.map(agyCatalogNameOf));
   for (const prefix of ["ccd", "seatd-desktop"] as const) {
-    const keys = eligible(tools, upfront, occupied, prefix);
+    const keys = eligible(tools, options.upfront, occupied, prefix);
     if (keys.size > 0) {
-      mount(connection, terminal, prefix, keys);
+      mount(connection, options.terminal, prefix, keys);
     }
-  }
-  if (connection.opening.size > 0) {
-    connection.opened = terminal.listed;
   }
 }
 
@@ -89,13 +86,40 @@ function mount(
       return;
     }
     connection.bundles.push({ source, keys, release, prefix });
-    for (const server of keys.keys()) {
-      connection.opening.add(server);
-    }
   } catch (error) {
     source.close();
     throw error;
   }
 }
 
-export { startup, type TerminalRegistration };
+function writeRegisteredServers(
+  connection: Pick<ToolRelay, "bundles" | "folder">,
+  servers: readonly AcpMcpServer[],
+  options: { readonly upfront?: Upfront | undefined } = {},
+): void {
+  const { upfront } = options;
+  const mounted = new Set<string>();
+  for (const { source, keys } of connection.bundles) {
+    const bundleUpfront = new Map<string, readonly string[]>();
+    const subset = servers.flatMap((server) => {
+      const name = keys.get(server.name);
+      if (!(name !== undefined && name !== "")) {
+        return [];
+      }
+      mounted.add(server.name);
+      const eager = upfront?.get(server.name);
+      if (eager) {
+        bundleUpfront.set(name, eager);
+      }
+      // Keep the original, scoped URL. Only the native config key changes.
+      return [{ ...server, name }];
+    });
+    source.write(subset, bundleUpfront);
+  }
+  required(connection.folder).write(
+    servers.filter((server) => !mounted.has(server.name)),
+    upfront,
+  );
+}
+
+export { startup, type TerminalRegistration, writeRegisteredServers };
