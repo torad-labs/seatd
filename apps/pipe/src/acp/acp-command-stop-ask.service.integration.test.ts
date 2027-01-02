@@ -150,9 +150,12 @@ test("a person who takes longer than Desktop waits and then leaves the command r
 });
 
 test("a second Stop of a command that went on through the first asks what is to happen to it, and ends it by force once the person chooses that", async () => {
-  await resisting(async (world, { row, pid, beside }) => {
+  await resisting(async (world, { row, pid, beside, waitForTerms }) => {
     expect(await world.stop(row, "stop-1")).toMatchObject(cameTo("pending"));
     expect(stopQuestionsIn(world.emitted)).toEqual([]);
+    // The second Stop asks about a command that resisted the first, which the command's own signal is the word for.
+    // Without waiting for it, the second Stop is the first one's answer still pending, and nothing is asked.
+    await waitForTerms(1);
     expect(await world.stop(row, "stop-2", { choice: NOW })).toMatchObject(cameTo("stopped"));
     const [question] = stopQuestionsIn(world.emitted);
     expect(saidBy(question).question).toContain("was asked to end and still runs");
