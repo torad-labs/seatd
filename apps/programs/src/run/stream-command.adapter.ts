@@ -1,5 +1,6 @@
 import type { StreamCapability } from "@seatd/program/capabilities";
 import { hostSignals } from "../composition/platform.ts";
+import { throughPipe } from "./program-pipe.adapter.ts";
 import { DEFAULT_MAX_EVENTS, makeGap } from "./stream-channels.adapter.ts";
 import { commandEnvironment, readCommandLine } from "./stream-command.policy.ts";
 import type {
@@ -104,10 +105,16 @@ async function supervise(feed: CommandFeed): Promise<void> {
   }
 }
 
-function startCommandFeed({ run, capability, store }: ObserveStreamOptions): CommandFeed {
-  // Its own process group, so that a shell's pipeline is stopped with the shell.
-  const child = Bun.spawn([...(capability.cmd ?? [])], {
-    ...(capability.cwd !== undefined && { cwd: capability.cwd }),
+function startCommandFeed(root: string, { run, capability, store }: ObserveStreamOptions): CommandFeed {
+  const { cmd, cwd } = throughPipe(root, {
+    argv: capability.cmd ?? [],
+    cwd: capability.cwd,
+    hasInput: false,
+    isStoppedAsGroup: true,
+  });
+  // Its own process group, so that a shell's pipeline is stopped with the shell and the launcher.
+  const child = Bun.spawn(cmd, {
+    cwd,
     env: commandEnvironment(Bun.env),
     stdin: "ignore",
     stdout: "pipe",
@@ -140,13 +147,13 @@ function startCommandFeed({ run, capability, store }: ObserveStreamOptions): Com
   return feed;
 }
 
-function pollCommandStream(options: ObserveStreamOptions): StreamPollBatch {
+function pollCommandStream(root: string, options: ObserveStreamOptions): StreamPollBatch {
   const { store, run, capability, maxEvents = DEFAULT_MAX_EVENTS } = options;
   const { id: capId, source } = capability;
   const feeds = commandFeeds.get(store) ?? new Map<string, CommandFeed>();
   commandFeeds.set(store, feeds);
   const key = JSON.stringify([run, capId]);
-  const feed = feeds.get(key) ?? startCommandFeed(options);
+  const feed = feeds.get(key) ?? startCommandFeed(root, options);
   feeds.set(key, feed);
   const saved = store.readStreamCursor(run, capId);
   if (saved?.watch === feed.watch) {

@@ -15,6 +15,7 @@ import {
 } from "./pipe/pipe-model-launch.policy.ts";
 import { createPipeProcessDeps } from "./pipe/pipe-process.adapter.ts";
 import { runPipe } from "./pipe/pipe-run.service.ts";
+import { SEATLESS_MODE_FLAG } from "./pipe/pipe-seatless-options.policy.ts";
 import { starterMismatchLine } from "./pipe/pipe-starter-build.policy.ts";
 import { subscribeToPipe } from "./pipe/pipe-subscribe.adapter.ts";
 import { checkLivePipe } from "./stream/pipe-live-check.service.ts";
@@ -129,8 +130,8 @@ async function runPipeCommand(args: readonly string[]): Promise<number> {
   if (args[0] === ACP_LAUNCH_START_FLAG) {
     return pipeBindings.runAcpLaunchStart(args.slice(1));
   }
-  if (args[0] === "--managed-v2") {
-    // Already placed by the daemon. Never escape this supervisor's scope.
+  if (args[0] === "--managed-v2" || args[0] === SEATLESS_MODE_FLAG) {
+    // Already placed, by the daemon or by the program that started it. Never escape this supervisor's scope.
     return await runPipe(args, createPipeProcessDeps(pipeHost(), pipeBindings.process));
   }
   const escaped = await pipeEscape().run(args);

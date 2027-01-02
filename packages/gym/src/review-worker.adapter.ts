@@ -1,3 +1,5 @@
+import { pipedLaunch } from "@seatd/host/piped-launch";
+import { pipeLauncher } from "@seatd/protocol/pipe-launcher";
 import type { ReviewAuditInput } from "./review.types.ts";
 import {
   parseJsonlFrame,
@@ -33,22 +35,41 @@ import { buildConfinedReviewCommand, type ResolvedSealedPath } from "./review-sa
 
 const COMPILED_FS_PREFIX = "/$bunfs/";
 
+/** How long the pipe has to end the whole review once it is told to, before it is ended itself. */
+const STOP_GRACE_MS = 10_000;
+
+/** Runs the confined review through the pipe, which ends all of it at the time limit and when this worker ends. */
 async function runConfinedProcess(
   launchCommand: readonly string[],
-  options: { readonly cwd: string; readonly env: Record<string, string>; readonly timeoutMs: number },
+  options: {
+    readonly cwd: string;
+    readonly env: Record<string, string>;
+    readonly hostEnv: Readonly<Record<string, string | undefined>>;
+    readonly timeoutMs: number;
+  },
 ): Promise<SpawnedReviewRun> {
-  const child = Bun.spawn([...launchCommand], {
-    cwd: options.cwd,
-    env: options.env,
+  const { cmd, ...place } = pipedLaunch(
+    pipeLauncher({ execPath: process.execPath, env: options.hostEnv, uid: process.getuid?.() }),
+    {
+      argv: launchCommand,
+      cwd: options.cwd,
+      env: options.env,
+      hasInput: false,
+      endWith: process.pid,
+    },
+  );
+  const child = Bun.spawn(cmd, {
+    ...place,
     stdin: "ignore",
     stdout: "pipe",
     stderr: "pipe",
-    killSignal: "SIGKILL",
+    detached: true,
   });
   let hasTimedOut = false;
-  const timer = setTimeout(() => {
+  let timer = setTimeout(() => {
     hasTimedOut = true;
-    child.kill();
+    child.kill("SIGTERM");
+    timer = setTimeout(() => child.kill("SIGKILL"), STOP_GRACE_MS);
   }, options.timeoutMs);
   try {
     const [exitCode, stdoutText, stderrText] = await Promise.all([
@@ -100,6 +121,7 @@ async function runSandboxedReview(options: {
     const run = await runConfinedProcess(launchCommand, {
       cwd: options.cwdRealPath,
       env: childEnv,
+      hostEnv: options.env,
       timeoutMs: options.config.timeoutMs,
     });
     return settleProcessOutput(options.config, run, { sealedTargets: options.sealedTargets });

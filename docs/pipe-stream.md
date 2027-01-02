@@ -161,10 +161,10 @@ when reading the files yourself.
 
 All journals of one folder together hold at most a tenth of the disk they could have: what is free
 and what they hold already. `SEATD_PIPE_JOURNAL_BYTES` sets a fixed number of bytes instead. Past it
-the oldest ended journals are removed first. That goes for the launcher's own folder and the daemon's,
-and only for the journals they made there; in a folder you chose, nothing but the journal itself is
-managed. A running one is never removed; when the ended ones were
-not enough it gives up its own oldest files. A managed journal is kept for a day after its last
+the oldest ended journals are removed first. That goes for the launcher's own folder, the daemon's and a program root's `workflows.pipes`,
+and only for the journals they made there; in a folder you chose with `--stream-v2`, nothing but the journal itself is
+managed. A program root's folder also keeps no more than its last 2,000 journals. A running one is never
+removed; when the ended ones were not enough it gives up its own oldest files. A managed journal is kept for a day after its last
 change, so a workflow can still read it. A reader whose place is gone starts at the oldest frame kept.
 
 The launchers of one folder share this work: one at a time looks through it, under a lease of the folder,

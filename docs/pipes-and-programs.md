@@ -66,6 +66,11 @@ know.
 
 ### Where the stream lives
 
+A program a workflow starts for itself (a stream command, a `jsonl` policy runner, a confined step, a training review)
+has the same journal as any other. It is kept in `workflows.pipes` under the program root, or in the launcher's own
+folder for a training review, and
+[`seatd-pipe --no-seat`](cli-reference.md#a-program-its-starter-runs-for-itself) is what runs it.
+
 Pipe Events v1 stays as it is, so its readers keep working; they refuse unknown kinds and sequence gaps
 (`packages/protocol/src/pipe-events.ts`). The stream above is v2, on its own endpoint, and it is durable:
 

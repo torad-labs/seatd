@@ -773,7 +773,7 @@ Never rely on an ephemeral working directory for security; ephemeral seats still
 
 | Need | Mechanism | Key properties |
 | --- | --- | --- |
-| Run untrusted native binaries, Python tests, compilers, or student patches | **OS confinement (`isolate`)** on capability endpoints (`packages/host/src/`) | Linux `bwrap` (`tmpfs` root + disposable workspace) and macOS `sandbox-exec` (Seatbelt deny rules); fail-closed preflight; automatic exclusion of `.claude`, `.splice`, `.ssh`, `.config`, `.gnupg`, `.aws`, `Library/Keychains` plus `deniedPaths`; optional single-turn `SEATD_BROKER_FD` Unix socketpair severed on turn retirement; `attempt-leases` workspace `reset` / `quarantined` checks. |
+| Run untrusted native binaries, Python tests, compilers, or student patches | **OS confinement (`isolate`)** on capability endpoints (`packages/host/src/`) | Linux `bwrap` (`tmpfs` root + disposable workspace) and macOS `sandbox-exec` (Seatbelt deny rules); fail-closed preflight; started through [`seatd-pipe --no-seat`](cli-reference.md#a-program-its-starter-runs-for-itself), which records it; automatic exclusion of `.claude`, `.splice`, `.ssh`, `.config`, `.gnupg`, `.aws`, `.seatd-pipes`, `Library/Keychains` plus `deniedPaths`; optional single-turn `SEATD_BROKER_FD` Unix socketpair severed on turn retirement; `attempt-leases` workspace `reset` / `quarantined` checks. |
 | Ship a tiny, portable, deterministic byte transform inside the plan itself | **Core WebAssembly (`confinedEndpoint`)** (`apps/programs/src/`) | Pinned 1–32 KiB WASM module by digest; single 64 KiB page (`seatd.memory`), exports only `transform(i32) -> i32`, ≤ 4096 UTF-8 bytes in/out, single-use VM with zero WASI/filesystem/network imports. |
 
 ---

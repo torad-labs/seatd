@@ -21,6 +21,8 @@ interface ConfinedOsRunSpec {
   readonly binding: BrokerBinding;
   readonly launch: Omit<ConfinementLaunchSpec, "shouldAttachBroker">;
   readonly backend?: ConfinementBackend;
+  /** The program root the workload belongs to, which keeps the journal of its pipe. */
+  readonly root?: string;
 }
 
 interface ConfinedOsRunResult {
@@ -256,7 +258,7 @@ function attachSession(
  * OS confinement preflight fails.
  */
 async function startConfinedOs(broker: Broker, spec: ConfinedOsRunSpec): Promise<ConfinedOsSession> {
-  const backend = spec.backend ?? confinementBackend();
+  const backend = spec.backend ?? confinementBackend(spec.root);
   const availability = await backend.preflight();
   if (!availability.available) {
     throw new Error(`confinement_unavailable: ${availability.reason}`);

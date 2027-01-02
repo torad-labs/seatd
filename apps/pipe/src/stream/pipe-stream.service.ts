@@ -16,6 +16,8 @@ import type { PipeChild, PipeRunDeps } from "../pipe/pipe-run.types.ts";
 import type { PipeTimer } from "../pipe/pipe-timer.service.ts";
 import { AdapterReader } from "./pipe-adapter-reader.service.ts";
 import type { PipeJournal } from "./pipe-journal.port.ts";
+import { lastSweep } from "./pipe-last-sweep.service.ts";
+import type { SeatlessStart } from "./pipe-seatless-start.policy.ts";
 import { StreamV2ManagedActions } from "./pipe-stream-actions.service.ts";
 import { type StreamRun, startStreamChild } from "./pipe-stream-child.adapter.ts";
 import { followUsage } from "./pipe-usage.service.ts";
@@ -39,6 +41,8 @@ interface ChildOptions {
   readonly isScoped?: boolean;
   /** The terminal the launcher holds for each program of this launch, when it asked for one (`--tty`). */
   readonly terminal?: PipeTerminal | undefined;
+  /** Set for a program its starter runs for itself. It has a journal, and no socket anybody could reach it through. */
+  readonly seatless?: SeatlessStart | undefined;
   callerInput?(): AsyncIterable<Uint8Array>;
 }
 
@@ -46,6 +50,8 @@ interface PipeStreamV2Options extends ChildOptions {
   readonly directory: string;
   /** Whose folder the directory is in (`JournalRetention`). */
   readonly folder: "sources" | "managed" | "asked";
+  /** Whether the starter named that folder (`--journals`), and it is not the launcher's own. */
+  readonly isFolderNamed?: boolean;
   readonly cwd: string;
   readonly argv: readonly string[];
   readonly pathLease: PathLease;
@@ -73,6 +79,8 @@ interface PipeStreamV2Session {
 }
 
 const SWEEP_DELAY_MS = 5000;
+/** What a folder its starter named may hold: the last launches of its workflows, few enough to look through at once. */
+const NAMED_FOLDER_JOURNALS = 2000;
 
 function publishers(
   journal: PipeJournal,
@@ -92,7 +100,7 @@ function publishers(
 
 interface Resources {
   opened: ReturnType<typeof openPipeJournalFiles>;
-  socketServer: ReturnType<typeof openPipeStreamV2Socket>;
+  socketServer: ReturnType<typeof openPipeStreamV2Socket> | undefined;
   managedActions: StreamV2ManagedActions;
   release(): void;
 }
@@ -128,7 +136,9 @@ function openResources(options: PipeStreamV2Options, retention: JournalRetention
       episode: options.episode ?? source,
       ...(options.parentSource !== undefined && { parentSource: options.parentSource }),
     });
-    socketServer = openPipeStreamV2Socket({ directory: options.directory, journal: opened.journal });
+    if (options.seatless === undefined) {
+      socketServer = openPipeStreamV2Socket({ directory: options.directory, journal: opened.journal });
+    }
     managedActions = new StreamV2ManagedActions({
       ...options,
       journal: opened.journal,
@@ -145,7 +155,7 @@ function openResources(options: PipeStreamV2Options, retention: JournalRetention
     at: options.timer.now(),
   });
   if (!first.ok) {
-    socketServer.close();
+    socketServer?.close();
     lease.value.release();
     opened.close();
     throw new Error(first.reason);
@@ -167,8 +177,8 @@ async function closeResources(
       }
     }
   } finally {
-    socketServer.close();
-    await socketServer.drained;
+    socketServer?.close();
+    await socketServer?.drained;
     opened.close();
     release();
   }
@@ -179,7 +189,7 @@ type StreamChildren = Pick<PipeStreamV2Session, "start" | "drain">;
 /** Starts the program's children. A launch without its journal loses the recording and actions, not the live events. */
 function streamChildren(
   options: ChildOptions,
-  actions?: StreamV2ManagedActions,
+  recorded?: { readonly journal: PipeJournal; readonly actions: StreamV2ManagedActions | undefined },
   reader?: AdapterReader,
 ): StreamChildren {
   const run: StreamRun = {
@@ -189,6 +199,7 @@ function streamChildren(
     processes: options.processes,
     processEvents: options.processEvents,
     pending: new Set(),
+    isReadToEnd: options.seatless?.isReadToEnd === true,
     timer: options.timer,
     quietFlushMs: DEFAULT_QUIET_FLUSH_MS,
     parentPid: options.parentPid ?? null,
@@ -196,11 +207,13 @@ function streamChildren(
   };
   const session = {
     run,
-    actions,
+    journal: recorded?.journal,
+    actions: recorded?.actions,
     callerInput: options.callerInput,
     isDriven: options.isDriven === true || options.hasTranslator === true,
     isManaged: options.isManaged === true,
     terminal: options.terminal,
+    seatless: options.seatless,
   };
   return {
     start: (argv: readonly string[], startOptions: Parameters<PipeRunDeps["start"]>[1]): PipeChild =>
@@ -218,6 +231,7 @@ function openPipeStreamV2(options: PipeStreamV2Options): PipeStreamV2Session {
     folder: options.folder,
     lease: options.pathLease,
     budget: options.journalBytes,
+    ...(options.isFolderNamed === true && { most: NAMED_FOLDER_JOURNALS }),
     now: (): number => options.timer.now(),
   });
   const resources = openResources(options, retention);
@@ -240,7 +254,11 @@ function openPipeStreamV2(options: PipeStreamV2Options): PipeStreamV2Session {
       options.err,
     );
   }
-  const { start, drain } = streamChildren(options, managedActions, reader);
+  let actions: StreamV2ManagedActions | undefined = managedActions;
+  if (options.seatless !== undefined) {
+    actions = undefined;
+  }
+  const { start, drain } = streamChildren(options, { journal: opened.journal, actions }, reader);
   let isClosed = false;
 
   return {
@@ -263,7 +281,7 @@ function openPipeStreamV2(options: PipeStreamV2Options): PipeStreamV2Session {
         try {
           await closeResources(resources, options, exitCode);
         } finally {
-          await retention.sweep().catch(sweepFailed);
+          await lastSweep(() => retention.sweep(), options).catch(sweepFailed);
         }
       }
     },

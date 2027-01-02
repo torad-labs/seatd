@@ -12,6 +12,8 @@ const SCOPE_VARIABLE = "SEATD_SCOPE";
 const SCOPE_GROUP_VARIABLE = "SEATD_SCOPE_GROUP";
 /** The inherited socketpair descriptor number carrying the K3 capability broker channel. */
 const BROKER_FD_VARIABLE = "SEATD_BROKER_FD";
+/** The whole environment of a program its launcher starts for it, as JSON: read by the launcher and never passed on. */
+const PROGRAM_ENV_VARIABLE = "SEATD_PIPE_PROGRAM_ENV";
 const ISOLATED_SCOPE_VARIABLE = "PTY_SCOPE_ID";
 const SCOPE_VARIABLES: readonly string[] = [SCOPE_VARIABLE, SCOPE_GROUP_VARIABLE];
 /** Every variable that places a process in a scope. */
@@ -62,6 +64,7 @@ export {
   ISOLATED_SCOPE_VARIABLE,
   launchVariablesOf,
   PLACEMENT_VARIABLES,
+  PROGRAM_ENV_VARIABLE,
   placedScopeOf,
   placementOf,
   SCOPE_GROUP_VARIABLE,
