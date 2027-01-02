@@ -232,7 +232,8 @@ function desktopOptions(request: JsonRecord): Opening["desktop"] | undefined {
     }
     if (advisory.has(name) || !supportedHooks.has(name)) {
       omitted.push(`hooks.${name}`);
-    } else if (!group.every((entry) => addEntry(registration, name, entry))) {
+    }
+    if (!group.every((entry) => addEntry(registration, name, entry))) {
       return;
     }
   }

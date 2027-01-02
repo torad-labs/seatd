@@ -13,19 +13,18 @@ function validName(name: string): boolean {
   return name.trim().length > 0 && name !== "." && name !== "..";
 }
 
-function isValidLaunchEntry(raw: string): boolean {
+function isValidLaunchEntry(raw: string, launchKeys: Set<string>): boolean {
   const config = parseJsonRecordLine(raw);
   const specs = recordField(config, "mcpServers") ?? recordField(config, "servers");
   if (!specs || (config?.mcpServers !== undefined && config.servers !== undefined)) {
     return false;
   }
-  const configKeys = new Set<string>();
   for (const name of Object.keys(specs)) {
     const key = agyCatalogNameOf(name);
-    if (!validName(name) || configKeys.has(key) || recordField(specs, name)?.type === "sdk") {
+    if (!validName(name) || launchKeys.has(key) || recordField(specs, name)?.type === "sdk") {
       return false;
     }
-    configKeys.add(key);
+    launchKeys.add(key);
   }
   return true;
 }
@@ -43,7 +42,8 @@ function validTools(tools: ToolScope, launch: readonly string[]): boolean {
   if (new Set(requestedCatalogKeys).size !== requestedCatalogKeys.length) {
     return false;
   }
-  if (!launch.every(isValidLaunchEntry)) {
+  const launchKeys = new Set<string>();
+  if (!launch.every((raw) => isValidLaunchEntry(raw, launchKeys))) {
     return false;
   }
   const parsed = registration(tools, launch);
