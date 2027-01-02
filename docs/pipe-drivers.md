@@ -513,7 +513,11 @@ A write records an attempt. The journal never drives routing, delivery or recove
 
 Desktop owns unsent messages. AGY owns its queue. The adapter keeps no copy of that
 queue, does not read its rows and holds no request waiting on it. AGY starts a typed
-message or queues it, and sends what it queued when its answer ends.
+message or queues it, and sends what it queued when its answer ends. So a message
+Desktop marks `next` or `later`, and one it sends for someone other than the person (a
+note from a session it started, another session's message, a loop or task coming round:
+`origin` peer or auto-continuation), is typed like the person's own, and wakes an idle
+chat. Only a message from someone else that would cut into the answer is not typed.
 
 - **Send Now** is AGY's own key (`keys.alternate`), typed once at a free editor. AGY
   sends every message it holds queued, not one of them, and the answer to Desktop says
