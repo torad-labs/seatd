@@ -64,6 +64,8 @@ function compile(configuration: Fields): TerminalProfile {
       page: new RegExp(p.page, "u"),
       hint: new RegExp(p.hint, "u"),
       panel: new RegExp(p.panel, "u"),
+      outOfQuota: new RegExp(p.outOfQuota, "u"),
+      failure: new RegExp(p.failure, "u"),
     },
   };
 }

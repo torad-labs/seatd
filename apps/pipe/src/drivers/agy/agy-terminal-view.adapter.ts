@@ -2,7 +2,7 @@ import { editor } from "./agy-editor.policy.ts";
 import { modeShown } from "./agy-modes.policy.ts";
 import { idle } from "./agy-picker.policy.ts";
 import { endRefused } from "./agy-terminal-cards.adapter.ts";
-import { answerLocal } from "./agy-terminal-local.adapter.ts";
+import { answerLocal, closeQuota } from "./agy-terminal-local.adapter.ts";
 import type { TerminalOwner } from "./agy-terminal-owner.types.ts";
 import { paintTerminal } from "./agy-terminal-paint.adapter.ts";
 import type { TerminalProfile } from "./agy-terminal-profile.policy.ts";
@@ -63,7 +63,9 @@ function projectFrame(connection: TerminalOwner, frame: string, isDrawn: boolean
     if ((connection.keyboard.busy() || connection.keyboard.has()) && !editor(frame, connection.keyboard.ui)) {
       connection.log(`unrecognized editor layout ${layout(frame, connection.keyboard.ui)}`);
     }
-    answerLocal(connection, frame);
+    if (!closeQuota(connection, frame)) {
+      answerLocal(connection, frame);
+    }
     tellMode(connection);
     if (isDrawn) {
       connection.keyboard.redraw();

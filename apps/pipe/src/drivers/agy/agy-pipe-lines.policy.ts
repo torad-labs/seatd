@@ -59,6 +59,7 @@ function hookRunOf(
   if (!isHookEvent(event) || conversation === undefined) {
     return undefined;
   }
+  const failure = stringField(payload, "error") ?? "";
   return {
     event,
     conversation,
@@ -68,6 +69,7 @@ function hookRunOf(
     step: numberField(payload, "stepIdx"),
     isIdle: payload.fullyIdle === true,
     ...(event === "Stop" && { termination: stopCause(payload) }),
+    ...(event === "Stop" && failure !== "" && { failure }),
     gone,
     answer,
   };

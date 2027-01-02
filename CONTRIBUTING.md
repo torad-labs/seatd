@@ -510,7 +510,7 @@ in separate Bun processes with separate JUnit reports. The two forms run
 serially on a host. It prints one line
 per form in argument order after all finish, even when one fails. It
 exits 1 unless, for every form, the launcher named is there, the
-check's file is, and exactly its 14 scenarios ran, all passing and none
+check's file is, and exactly its 15 scenarios ran, all passing and none
 skipped. Name the full archive's `seatd-pipe` as it was unpacked: a copy or
 a renamed `seatd` is the other form. The script checks only the forms it
 is named and refuses to run with none; it does not itself require both, so
@@ -701,7 +701,7 @@ by their version alone. So a version names exactly one build:
   checked, by either name an install can give it. It runs both through
   `scripts/product-check.ts`, which reports each form under its label and
   fails the release unless, for each, that launcher is there, the
-  check's file is, and exactly its 14 scenarios ran, all passing and none
+  check's file is, and exactly its 15 scenarios ran, all passing and none
   skipped. A scenario added or removed changes that number in
   `scripts/product-check-verdict.ts` with it. The Intel Mac archive's
   programs run under Rosetta 2 there, as in its other checks. The release

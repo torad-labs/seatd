@@ -8,9 +8,21 @@ import {
 import type { JsonRecord } from "../../acp/acp-json.types.ts";
 import { fixture } from "../../adapters/host-files/_native-fixture.ts";
 import { wireNames } from "../../stream/operation-keys.policy.ts";
-import { asksCommand } from "./_agy-question-screens.policy.ts";
-import { END_OF_INPUT, isNamed, keyAt, MODELS, QUEUED, RULES, valuesOf } from "./_agy-stand-in.policy.ts";
-import { hookCommands, runShell, StandInServers } from "./_agy-stand-in-folders.adapter.ts";
+import { asksCommand, CLEAR_SCREEN, editorScreen, QUOTA_PANEL } from "./_agy-question-screens.policy.ts";
+import {
+  END_OF_INPUT,
+  isNamed,
+  keyAt,
+  MODELS,
+  modelRows,
+  OUT_OF_QUOTA,
+  pickedOf,
+  QUEUED,
+  QUOTA_FAILURE,
+  RULES,
+  valuesOf,
+} from "./_agy-stand-in.policy.ts";
+import { runHooks, runShell, StandInServers } from "./_agy-stand-in-folders.adapter.ts";
 import { inputRow, StandInRecord } from "./_agy-stand-in-record.adapter.ts";
 import { defaultTerminal } from "./agy-terminal-profile.policy.ts";
 
@@ -22,18 +34,15 @@ import { defaultTerminal } from "./agy-terminal-profile.policy.ts";
  * command first, which runs until a message is queued when it begins with HOLD. What it holds queued it takes up after
  * a command. That is in the file QUEUED of its home, for a test to see, and the rules it was started with are in RULES.
  * As it starts to answer it comes for the servers in its folders that it has no connection to, and asks its hooks
- * meanwhile. An answer to TOOLS says which tools it had listed when the hooks let it go on, and what they told it.
+ * meanwhile. It has no quota left for QUOTA. An answer to TOOLS says which tools it had listed when the hooks let it go on, and what they told it.
  */
 
 const HOLD = "hold";
 const RUN = "run ";
 const TOOLS = "tools";
-const EFFORTS = ["low", "high"];
-const COLUMNS = 100;
+const QUOTA = "quota";
 const PASTE = "\u001b[200~";
 const PASTE_END = "\u001b[201~";
-const ESCAPE = "\u001b[";
-const CLEAR_SCREEN = `${ESCAPE}H${ESCAPE}2J`;
 const ANSWERING = "esc to cancel";
 const { join, mkdirSync, readFileSync, writeFileSync }: typeof fixture = fixture;
 const { keys, labels, launch }: typeof defaultTerminal = defaultTerminal;
@@ -49,12 +58,9 @@ class StandIn {
   effort: string;
   draft = "";
   notice = "";
-  /** AGY's question about a command, while it stands on the screen. */
-  question: { readonly command: string; readonly answer: PromiseWithResolvers<string> } | undefined;
-  /**
-   * Settled by the cancel key, or by the send-now key with a yes. There is one exactly while a message is being
-   * answered.
-   */
+  /** What stands on the screen in the place of its editor, until the keys typed at it. */
+  question: { readonly screen: string; readonly answer: PromiseWithResolvers<string> } | undefined;
+  /** Settled by the cancel key, or by the send-now key with a yes. Set exactly while a message is being answered. */
   stopped: PromiseWithResolvers<boolean> | undefined;
   /** Settled by the next message it holds, for a command that runs until there is one. */
   arrival: PromiseWithResolvers<void> | undefined;
@@ -80,35 +86,32 @@ class StandIn {
 
   draw(): void {
     if (this.question !== undefined) {
-      const asked = asksCommand(this.question.command).split("\n").join("\r\n");
-      process.stdout.write(`${CLEAR_SCREEN}${asked}`);
+      process.stdout.write(`${CLEAR_SCREEN}${this.question.screen.split("\n").join("\r\n")}`);
       return;
     }
-    const border = "─".repeat(COLUMNS);
     let status = labels.idle;
     if (this.isAnswering && this.queue.length > 0) {
       status = labels.queued;
     } else if (this.isAnswering) {
       status = ANSWERING;
     }
-    const typed = `${labels.prompt} ${this.draft}`.trimEnd().split("\n").join("\r\n  ");
-    const shown = [`  ${this.notice}`, border, typed, border, `${status}   ${this.label}`];
-    process.stdout.write(`${CLEAR_SCREEN}${shown.join("\r\n")}`);
+    const typed = `${labels.prompt} ${this.draft}`.trimEnd();
+    process.stdout.write(`${CLEAR_SCREEN}${editorScreen(typed, this.notice, `${status}   ${this.label}`)}`);
+  }
+
+  /** Shows a screen in the place of its editor, and answers what is typed at it. */
+  async ask(screen: string): Promise<string> {
+    const answer = Promise.withResolvers<string>();
+    this.question = { screen, answer };
+    this.draw();
+    const typed = await answer.promise;
+    this.question = undefined;
+    this.draw();
+    return typed;
   }
 
   async hooks(event: string, about: JsonRecord = {}): Promise<JsonRecord> {
-    const input = JSON.stringify({
-      hookEventName: event,
-      cwd: process.cwd(),
-      conversationId: this.record.conversation,
-      rootConversationId: this.record.conversation,
-      ...about,
-    });
-    let said: JsonRecord = {};
-    for (const command of this.folders.flatMap((folder) => hookCommands(folder, event))) {
-      said = parseJsonRecordLine(await runShell(command, input)) ?? said;
-    }
-    return said;
+    return await runHooks(this.folders, { event, conversation: this.record.conversation, about });
   }
 
   /** What its hooks tell it before it asks its model, which it keeps in its record. */
@@ -128,7 +131,6 @@ class StandIn {
     this.record.add(inputRow(message));
     this.servers.connect(this.folders).catch(lost);
     const told = await this.beginInvocation();
-    const tools = Object.fromEntries(this.servers.tools);
     if (message.startsWith(HOLD)) {
       const isSentNow = await this.stopped.promise;
       this.record.add({ type: "PLANNER_RESPONSE", source: "MODEL", status: "CANCELED", content: "" });
@@ -139,11 +141,20 @@ class StandIn {
       }
       return;
     }
+    if (message.startsWith(QUOTA)) {
+      await this.hooks("Stop", { terminationReason: "ERROR", error: QUOTA_FAILURE, fullyIdle: true });
+      if ((await this.ask(QUOTA_PANEL)) !== keys.cancel) {
+        throw new Error("a key chose to spend credits");
+      }
+      writeFileSync(join(Bun.env.HOME ?? "", OUT_OF_QUOTA), "");
+      await this.goOn();
+      return;
+    }
     let said = `${this.label}: ${message}`;
     if (message.startsWith(RUN)) {
       said = await this.call(message.slice(RUN.length));
     } else if (message.startsWith(TOOLS)) {
-      said = JSON.stringify({ tools, told });
+      said = JSON.stringify({ tools: Object.fromEntries(this.servers.tools), told });
     }
     this.record.add({ type: "PLANNER_RESPONSE", source: "MODEL", content: said });
     await this.hooks("Stop", { terminationReason: "NO_TOOL_CALL", fullyIdle: true });
@@ -182,12 +193,7 @@ class StandIn {
     if (decision === "allow" && isNamed(arrayField(this.rules, "allow"), command)) {
       return `ran: ${command}`;
     }
-    const answer = Promise.withResolvers<string>();
-    this.question = { command, answer };
-    this.draw();
-    const typed = await answer.promise;
-    this.question = undefined;
-    this.draw();
+    const typed = await this.ask(asksCommand(command));
     if (typed === keys.submit) {
       if (command.startsWith(HOLD)) {
         this.arrival = Promise.withResolvers<void>();
@@ -230,9 +236,7 @@ class StandIn {
     this.draft = "";
     const [command, name = ""] = message.split(" ");
     if (command === keys.picker) {
-      const at = name.lastIndexOf("-");
-      this.model = name.slice(0, at);
-      this.effort = name.slice(at + 1);
+      [this.model, this.effort] = pickedOf(name);
     } else if (this.isAnswering) {
       this.queue.push(message);
       this.arrival?.resolve();
@@ -292,10 +296,7 @@ function lost(error: unknown): void {
 const OWN_ARGUMENTS = 2;
 const given: readonly string[] = process.argv.slice(OWN_ARGUMENTS);
 if (given[0] === "models") {
-  const rows = Array.from(MODELS).flatMap(([id, label]) =>
-    EFFORTS.map((effort) => `${id}-${effort}\t${label} (${effort})`),
-  );
-  process.stdout.write(`${rows.join("\n")}\n`);
+  process.stdout.write(modelRows());
 } else {
   const agy = new StandIn(given);
   process.stdin.setRawMode(true);

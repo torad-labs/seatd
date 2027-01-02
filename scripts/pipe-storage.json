@@ -14,7 +14,8 @@
     "step": "number|undefined",
     "isIdle": "boolean",
     "termination": "|\"custom_hook\"|\"cancelled\"|\"natural\"|\"failed\"|\"continuing\"|\"other\"|\"absent\"",
-    "gone": "Promise<void>"
+    "gone": "Promise<void>",
+    "failure": "string"
   },
   "AskedQuestion": {
     "id": "string",
@@ -125,6 +126,7 @@
     "cursor": "0",
     "transcriptWatch": "FsWatcher|undefined",
     "debug": "\"\"",
+    "isQuotaShown": "false",
     "isStopped": "boolean",
     "isClosing": "boolean",
     "isDisconnected": "boolean",
@@ -216,6 +218,7 @@
     "profile": "string",
     "cursor": "number",
     "transcriptWatch": "FsWatcher|undefined",
+    "isQuotaShown": "boolean",
     "isStopped": "boolean",
     "isClosing": "boolean",
     "isDisconnected": "boolean",

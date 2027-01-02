@@ -1,5 +1,5 @@
 import { errorResultFrame, type FrameContext } from "../acp/acp-frames.policy.ts";
-import { recordField, wireObject } from "../acp/acp-json.policy.ts";
+import { recordField, stringField, wireObject } from "../acp/acp-json.policy.ts";
 import type { JsonRecord } from "../acp/acp-json.types.ts";
 import { stoppedResultFieldsOf } from "../acp/acp-stop-reason.policy.ts";
 import type { Observation } from "../stream/operation.types.ts";
@@ -30,8 +30,9 @@ function terminalFrame(context: FrameContext, event: Terminal): JsonRecord {
     };
   }
   if (event.status !== "success") {
+    const said = stringField(event.result, "error") ?? `Native turn ${event.status}`;
     return {
-      ...errorResultFrame(context, `Native turn ${event.status}`, messageOf(event)),
+      ...errorResultFrame(context, said, messageOf(event)),
       ...wireObject([["duration_ms", event.elapsedMs]]),
     };
   }

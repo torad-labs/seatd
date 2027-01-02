@@ -4,7 +4,7 @@ import { arrayField, wireObject } from "../../acp/acp-json.policy.ts";
 import { framesOf, registered, send, until } from "../../adapters/host-files/_managed-launch.ts";
 import { wireNames } from "../../stream/operation-keys.policy.ts";
 import { bridgedCommand } from "../bridged-program.policy.ts";
-import { QUEUED, RULES } from "./_agy-stand-in.policy.ts";
+import { OUT_OF_QUOTA, QUEUED, RULES } from "./_agy-stand-in.policy.ts";
 import { desktopArgs, openChat } from "./_agy-stand-in-world.adapter.ts";
 
 /*
@@ -42,6 +42,20 @@ test("a message sent before AGY is open is answered, also from a caller that ope
     bridgedCommand("agy", { path: "", leadingArgs: [] }, { path: `${root}/bin/agy`, args: [] }).slice(1),
   );
   expect(await chat.reply("early")).toBe("Gemini Helium · low: early");
+  await chat.close();
+});
+
+test("an answer AGY has no quota for says so in AGY's words, and the next message is not held by its panel", async () => {
+  const chat = await openChat(desktopArgs);
+  await chat.open();
+  expect(await chat.end(chat.type("quota"))).toMatchObject(
+    wireObject([
+      ["is_error", true],
+      ["result", "Quota reached. Resets in 2h."],
+    ]),
+  );
+  await chat.file(OUT_OF_QUOTA, "");
+  expect(await chat.reply("after")).toBe("Gemini Helium · low: after");
   await chat.close();
 });
 

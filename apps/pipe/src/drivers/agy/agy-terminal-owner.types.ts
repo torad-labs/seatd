@@ -65,6 +65,8 @@ interface TerminalOwner {
   /** The mode Desktop was last told AGY is in. */
   mode: string;
   transcriptWatch: FsWatcher | undefined;
+  /** Whether AGY's screen showed its quota panel when it was last read, which was closed as it came up. */
+  isQuotaShown: boolean;
   isStopped: boolean;
   isClosing: boolean;
   isDisconnected: boolean;

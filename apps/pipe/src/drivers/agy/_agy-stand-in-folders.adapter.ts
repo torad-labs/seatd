@@ -89,4 +89,23 @@ class StandInServers {
   }
 }
 
-export { hookCommands, runShell, StandInServers };
+/** Runs what its folders name for an event of a chat, and answers what the last of them that spoke said. */
+async function runHooks(
+  folders: readonly string[],
+  { event, conversation, about }: { event: string; conversation: string; about: JsonRecord },
+): Promise<JsonRecord> {
+  const input = JSON.stringify({
+    hookEventName: event,
+    cwd: process.cwd(),
+    conversationId: conversation,
+    rootConversationId: conversation,
+    ...about,
+  });
+  let said: JsonRecord = {};
+  for (const command of folders.flatMap((folder) => hookCommands(folder, event))) {
+    said = parseJsonRecordLine(await runShell(command, input)) ?? said;
+  }
+  return said;
+}
+
+export { runHooks, runShell, StandInServers };

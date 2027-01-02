@@ -67,7 +67,7 @@ function receiveHook(connection: TerminalOwner, hook: WaitingHook): void {
   }
   connection.routes.take(run);
   if (terminalHook(run)) {
-    readTranscript(connection, run.termination);
+    readTranscript(connection, run);
   }
 }
 /**

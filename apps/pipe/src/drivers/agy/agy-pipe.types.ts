@@ -32,6 +32,8 @@ interface AgyHookRun {
     | "continuing"
     | "other"
     | "absent";
+  /** At a `Stop` that is a failure: what went wrong, in `agy`'s own words. */
+  readonly failure?: string;
   /** Settled once `agy` waits for this run no more, answered or not. */
   readonly gone: Promise<void>;
   answer(reply: JsonRecord): void;

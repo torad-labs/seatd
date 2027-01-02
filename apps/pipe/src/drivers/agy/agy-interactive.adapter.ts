@@ -54,6 +54,7 @@ class InteractiveAgy implements OperationAdapter {
   mode = "";
   transcriptWatch: FsWatcher | undefined;
   debug = "";
+  isQuotaShown = false;
   isStopped: boolean;
   isClosing: boolean;
   isDisconnected: boolean;
